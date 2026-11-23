@@ -226,7 +226,7 @@ fn candidate_ips(listed: &[(String, IpAddr)]) -> Vec<IpAddr> {
 /// first: up, neither loopback nor link-local, canonical.
 pub(crate) fn host_addresses() -> Vec<IpAddr> {
 	let mut ips = Vec::new();
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	{
 		let interfaces = crate::Interfaces::current();
 		for network in crate::Network::ALL {

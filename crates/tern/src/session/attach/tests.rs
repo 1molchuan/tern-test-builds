@@ -4,7 +4,7 @@ use crate::session::hosts::HostState;
 /// A remote host whose connection drops says so unless its notices are
 /// off (that host's, or every host's); its status says it either way.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn a_lost_host_says_so_only_with_its_notices_on() {
 	let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 	let lost = |s: &mut Session, address: &str| {
@@ -808,7 +808,7 @@ fn a_window_closed_for_good_leaves_its_daemon() {
 /// that Tern tears down (its process not gone yet) takes the first
 /// window's key and sessions instead of a key of its own.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn a_quitting_window_leaves_its_daemon_and_a_launch_takes_its_sessions() {
 	use std::time::{Duration, Instant};
 

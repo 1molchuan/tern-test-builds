@@ -71,7 +71,7 @@ pub mod cache;
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 mod either;
 mod faults;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod shader;
 #[cfg(test)]
 mod trace;
@@ -85,7 +85,7 @@ pub mod gl;
 pub mod metal;
 #[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub mod vulkan;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub mod webgpu;
 
 use std::{
@@ -134,7 +134,7 @@ pub type Native = Either<d3d11::Direct3D11, Either<vulkan::Vulkan, gl::Gl>>;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub type Native = Either<vulkan::Vulkan, gl::Gl>;
 /// The backend of this target: the browser's WebGPU.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub type Native = webgpu::WebGpu;
 
 /// The handles gfx holds, as descriptors name them ([`Handles`]).
@@ -170,7 +170,7 @@ impl<B: Backend> Adapter<B> {
 	/// The adapters that run the renderer, the system's preferred one
 	/// first.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::future_not_send, reason = "WebGPU objects belong to the page's thread")
 	)]
 	pub async fn list(desc: InstanceDesc) -> Vec<Self> {
@@ -188,7 +188,7 @@ impl<B: Backend> Adapter<B> {
 	/// # Errors
 	/// [`Error::Device`] when the driver refuses a device.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::future_not_send, reason = "WebGPU objects belong to the page's thread")
 	)]
 	pub async fn open(&self) -> Result<Device<B>, Error> {
@@ -250,7 +250,7 @@ impl<B: Backend> Device<B> {
 	/// ([`Caps::fragment_storage`]), for tests of what the renderer does on
 	/// a device that offers no more. Only a device nothing shares yet takes
 	/// it: what was built on it already went by the count it had.
-	#[cfg(all(test, not(target_arch = "wasm32")))]
+	#[cfg(all(test, native))]
 	pub(crate) fn limit_fragment_storage(&mut self, most: u32) {
 		let core = Arc::get_mut(&mut self.0).expect("nothing shares the device yet");
 		core.caps.fragment_storage = core.caps.fragment_storage.min(most);
@@ -462,7 +462,7 @@ impl<B: Backend> Device<B> {
 	/// turn where it would only make them wait for each other.
 	#[must_use]
 	pub fn pipelines<const N: usize>(&self, descs: [PipelineDesc<'_, B>; N]) -> [Pipeline<B>; N] {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if self.0.caps.parallel_pipelines && N > 1 {
 			let mut built: [Option<Pipeline<B>>; N] = [const { None }; N];
 			stencil_thread::pool(stencil_thread::Qos::Interactive).scope(|scope| {
@@ -598,7 +598,7 @@ impl<B: Backend> Device<B> {
 	/// The texels of `rect` (`[x, y, width, height]`) of `texture`, row after
 	/// row without padding, once the GPU ran everything submitted: blocks
 	/// until then. Zeros for a void texture or when the read fails.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[must_use]
 	pub fn read_texture(&self, texture: &Texture<B>, rect: [u32; 4]) -> Vec<u8> {
 		let sound = admit(
@@ -631,7 +631,7 @@ impl<B: Backend> Device<B> {
 
 	/// Blocks until the GPU ran everything submitted; the stopwatch laps
 	/// that work stamped are read by then.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn wait(&self) {
 		self.0.raw.wait();
 	}

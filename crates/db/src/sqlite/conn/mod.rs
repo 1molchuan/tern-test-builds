@@ -28,10 +28,10 @@ use crate::sqlite::{
 	schema::{Field, Table},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod engine;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use engine::Conn;
 
 /// Where a log entry came from (the SQL Log's three sources).

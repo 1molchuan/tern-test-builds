@@ -18,6 +18,9 @@ tracing.workspace = true
 
 # The VM and the shared `tern` API: desktop and iOS (mlua has no
 # wasm32-unknown-unknown backend).
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # `os.time` reads a date table in the system time zone.
 jiff.workspace = true

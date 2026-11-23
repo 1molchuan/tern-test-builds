@@ -127,7 +127,7 @@ pub(super) fn groups() -> Vec<stencil_kit::prefs::Group<Page>> {
 	use stencil_kit::prefs::Group;
 	let app = Page::ALL
 		.into_iter()
-		.filter(|&p| p != Page::Hosts && !(cfg!(target_arch = "wasm32") && p == Page::Keyboard))
+		.filter(|&p| p != Page::Hosts && !(cfg!(wasm) && p == Page::Keyboard))
 		.collect();
 	vec![Group::new("Connections", vec![Page::Hosts]), Group::new("App", app)]
 }
@@ -208,9 +208,9 @@ pub(super) fn nav_group(app: &mut Tern, label: &'static str, items: NodeId) {
 /// Pair a computer: the scanner, which reads the code Connect from mobile
 /// shows on the computer.
 fn pair(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	crate::view::scan::open(app);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = app;
 }
 
@@ -228,9 +228,9 @@ pub(super) fn feel(app: &mut Tern, feel: Feel) {
 pub(super) fn suggest(label: &str, value: &str) -> Vec<String> {
 	match label {
 		"Shell" => {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			let listed = String::new();
 			shells(&listed, value)
 		},

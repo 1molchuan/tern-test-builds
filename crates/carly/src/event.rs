@@ -125,7 +125,7 @@ pub struct Image {
 impl Image {
 	/// The image as an omp content block (a prompt's `images`, a tool
 	/// result's `content`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn content(self) -> Value {
 		serde_json::json!({ "type": "image", "data": self.data, "mimeType": self.mime })
 	}

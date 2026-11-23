@@ -159,7 +159,7 @@ pub fn space_key() -> String {
 }
 
 /// 128 bits from the system's randomness.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn random() -> Option<u128> {
 	let mut bytes = [0u8; 16];
 	getrandom::fill(&mut bytes).ok()?;
@@ -167,7 +167,7 @@ fn random() -> Option<u128> {
 }
 
 /// 128 bits from the browser's randomness.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn random() -> Option<u128> {
 	let crypto = web_sys::window()?.crypto().ok()?;
 	let mut bytes = [0u8; 16];

@@ -32,7 +32,7 @@ use crate::ios::spelling as imp;
 use crate::linux::spelling as imp;
 #[cfg(target_os = "macos")]
 use crate::mac::spelling as imp;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use crate::web::spelling as imp;
 #[cfg(windows)]
 use crate::win::spelling as imp;

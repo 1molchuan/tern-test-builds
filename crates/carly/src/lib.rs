@@ -33,26 +33,26 @@
 //! processes and a disk, so it is not built for wasm32; the window's types
 //! build everywhere.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod agent;
 pub mod event;
 pub mod heartbeat;
 pub mod history;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod memory;
 pub mod prompt;
 pub mod remote;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod rpc;
 pub mod schedule;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod worker;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use agent::{Agent, Config, IDLE};
 pub use event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice};
 pub use history::{Exchange, Step};
 pub use prompt::{Asked, Mention, MentionKind, Request};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use rpc::Launcher;
 pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

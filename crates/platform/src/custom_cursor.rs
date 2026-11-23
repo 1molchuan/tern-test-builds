@@ -44,7 +44,7 @@ pub fn svg(image: &CursorImage, angle: u16) -> String {
 /// `image` turned `angle` degrees clockwise at `scale` pixels per point
 /// (`size × scale` pixels square, rounded up); `None` if it cannot be
 /// drawn.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image> {
 	let scale = if scale.is_finite() && scale > 0.0 {
 		scale
@@ -80,7 +80,7 @@ pub fn hotspot_px(image: &CursorImage, pixel_scale: f64) -> (u32, u32) {
 	(px(image.hotspot.0), px(image.hotspot.1))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use super::*;
 

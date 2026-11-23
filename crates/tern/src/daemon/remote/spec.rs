@@ -79,13 +79,13 @@ pub(super) fn endpoint_id(text: &str) -> Option<[u8; 32]> {
 
 /// Whether `bytes` is an Ed25519 public key (a point on the curve), as an
 /// endpoint id must be.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn valid_key(bytes: &[u8; 32]) -> bool {
 	stencil_net::NodeId(*bytes).is_key()
 }
 
 /// Any key: a browser tab has no stencil-net to check one with.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn valid_key(_bytes: &[u8; 32]) -> bool {
 	true
 }

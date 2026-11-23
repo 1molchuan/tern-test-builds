@@ -31,7 +31,7 @@ mod parse;
 mod poller;
 #[cfg(unix)]
 mod port;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod reader;
 #[cfg(unix)]
 pub(crate) mod spawn;
@@ -42,7 +42,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{
 	borrow::Cow,
 	path::{Path, PathBuf},
@@ -58,7 +58,7 @@ use std::{
 
 use bytes::{Bytes, BytesMut};
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 use web_time::Instant;
 
@@ -70,7 +70,7 @@ use crate::{
 	CellSize, Event, Key, KeyAction, KeyEvent, Mods, MouseButton, MouseEvent, RelayedBlob,
 	RelayedImage, Screen,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::{Config, TermProgram, shell, terminfo};
 
 /// How long a synchronized update may keep the screen from being drawn before
@@ -81,7 +81,7 @@ pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 const PREDICTION_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Why a terminal could not start.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug, thiserror::Error)]
 pub enum TermError {
 	/// Opening the pseudoterminal failed.
@@ -108,7 +108,7 @@ pub enum TermError {
 ///
 /// The scripts themselves live in the crate's `shell` module; this only
 /// selects what the child's environment asks for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ShellIntegration {
 	/// Install the scripts and point the supported shells at them, with
@@ -133,7 +133,7 @@ pub enum ShellIntegration {
 	NativePrompt(crate::PromptStyle),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl ShellIntegration {
 	/// The `KITTY_SHELL_INTEGRATION` value this choice exports.
 	fn flags(&self) -> Cow<'_, str> {
@@ -150,7 +150,7 @@ impl ShellIntegration {
 ///
 /// [`Terminal::spawn`] and [`Terminal::spawn_command`] are the shortcuts for
 /// the shell and for an arbitrary program with default settings.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug)]
 pub struct SpawnOptions<'a> {
 	/// The program to run; resolved through `PATH` when it is not absolute.
@@ -189,7 +189,7 @@ pub struct SpawnOptions<'a> {
 /// have run: zsh and fish at the first prompt, bash, PowerShell, xonsh and
 /// nushell after reading the user's files. The shell never passes it on, and it
 /// is never inherited from this process.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub const PATH_PREPEND_ENV: &str = "TERN_PATH_PREPEND";
 
 /// Lets [`Terminal::remote`] take a concrete link or one already boxed (a
@@ -268,7 +268,7 @@ impl Link for Silent {
 }
 
 /// What [`Terminal::clear`] queues as program output: home, ED 2, ED 3.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 /// Parsed credit and whether to flush a partial return at a burst boundary.
@@ -286,7 +286,7 @@ pub struct Inbox {
 	consumed: Option<ConsumedHook>,
 	/// The job parsing this output in the background, while its terminal
 	/// lives.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	job:      Arc<Mutex<std::sync::Weak<parse::Job>>>,
 }
 
@@ -323,10 +323,10 @@ impl Inbox {
 	#[must_use]
 	pub fn with_on_consumed(on_consumed: impl Fn(u64, bool) + Send + Sync + 'static) -> Self {
 		Self {
-			queue: Arc::default(),
-			consumed: Some(Arc::new(on_consumed)),
-			#[cfg(not(target_arch = "wasm32"))]
-			job: Arc::default(),
+			queue:              Arc::default(),
+			consumed:           Some(Arc::new(on_consumed)),
+			#[cfg(native)]
+			job:                Arc::default(),
 		}
 	}
 
@@ -395,13 +395,13 @@ impl Inbox {
 			queue.push_back(Output::Bytes { bytes, credit });
 		}
 		drop(queue);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.kick();
 	}
 
 	fn enqueue(&self, output: Output) {
 		self.queue.lock().push_back(output);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.kick();
 	}
 
@@ -427,14 +427,14 @@ impl Inbox {
 	/// this inbox, so whoever pushes need not wake the terminal. If the OS
 	/// refuses a parser thread, a push wakes the owner to parse instead.
 	#[must_use]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn parses_in_background(&self) -> bool {
 		self.job.lock().strong_count() > 0
 	}
 
 	/// Never parses in the background on wasm: there is no job to hold.
 	#[must_use]
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub const fn parses_in_background(&self) -> bool {
 		false
 	}
@@ -445,7 +445,7 @@ impl Inbox {
 	}
 
 	/// Starts the job parsing this output, if one does.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn kick(&self) {
 		let job = self.job.lock().upgrade();
 		if let Some(job) = job {
@@ -479,14 +479,14 @@ pub struct Tee {
 enum Backend {
 	/// A child on a local pseudoterminal; dropping it hangs up on the
 	/// program.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Pty(Local),
 	/// A program served elsewhere.
 	Remote { link: Box<dyn Link>, inbox: Inbox },
 }
 
 /// A program for a platform's `Local::spawn`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Spawn<'a> {
 	/// The program: a path, or a name looked up in `PATH`.
 	program: &'a str,
@@ -603,7 +603,7 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the shell or the reader thread cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn spawn(cwd: &Path, cols: u16, rows: u16, wake: Wake) -> Result<Self, TermError> {
 		let (program, args) = shell();
 		Self::spawn_with(
@@ -627,7 +627,7 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn spawn_command(
 		program: &str,
 		args: &[&str],
@@ -666,7 +666,7 @@ impl Terminal {
 	///
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn spawn_with(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
 		Self::open(options, wake)
 	}
@@ -713,12 +713,12 @@ impl Terminal {
 	/// pseudoconsole stays open until the terminal drops.
 	#[must_use]
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::missing_const_for_fn, reason = "no local pseudoterminal on the web")
 	)]
 	pub fn output_closed(&self) -> bool {
 		match &self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => local.out().closed(),
 			Backend::Remote { .. } => false,
 		}
@@ -727,7 +727,7 @@ impl Terminal {
 	/// Opens the pseudoterminal and starts the program, whose output, read
 	/// in the background, runs `wake` when it arrives or the pseudoterminal
 	/// closes, and again when an exit becomes reportable after the output ends.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn open(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
 		let SpawnOptions {
 			program,
@@ -963,7 +963,7 @@ impl Terminal {
 	/// A quiet pane retains no thread. If the OS cannot start a worker,
 	/// pushes wake the owner to parse in its pump instead. Nothing for a
 	/// local terminal, nor a second time.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn parse_in_background(&mut self, wake: Wake) {
 		if let Backend::Remote { inbox, .. } = &self.backend {
 			self.state.parse_in_background(inbox, wake);
@@ -989,12 +989,12 @@ impl Terminal {
 	/// periodic checks. Never for a remote terminal.
 	#[must_use]
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::missing_const_for_fn, reason = "no local pseudoterminal on the web")
 	)]
 	pub fn output_pending(&self) -> bool {
 		match &self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => self.screen().mid_sequence() || local.out().pending(),
 			Backend::Remote { .. } => false,
 		}
@@ -1019,7 +1019,7 @@ impl Terminal {
 	/// so back-to-back updates still show the frames they complete.
 	fn pump_inner(&mut self, tee: Option<&mut Tee>) -> bool {
 		let mut changed = match &mut self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => {
 				let bytes = local.take_output();
 				let n = bytes.len();
@@ -1134,7 +1134,7 @@ impl Terminal {
 			return;
 		}
 		#[cfg_attr(
-			target_arch = "wasm32",
+			wasm,
 			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
 		)]
 		if let Backend::Remote { link, .. } = &mut self.backend {
@@ -1329,7 +1329,7 @@ impl Terminal {
 				link.clear();
 				self.state.screen_mut().scroll_display(i32::MIN);
 			},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => {
 				local.out().inject(CLEAR);
 				self.write(b"\x0c");
@@ -1407,7 +1407,7 @@ impl Terminal {
 			let pixels =
 				(u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX));
 			match &mut self.backend {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
 				Backend::Remote { link, .. } => link.resize(cols, rows, pixels.0, pixels.1),
 			}
@@ -1471,7 +1471,7 @@ impl Terminal {
 	pub fn exit_status(&mut self) -> Option<i32> {
 		if self.status.is_none() {
 			self.status = match &mut self.backend {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Backend::Pty(local) => local.try_wait(),
 				Backend::Remote { link, .. } => link.exit_status(),
 			};
@@ -1525,7 +1525,7 @@ impl Terminal {
 	}
 
 	/// The program's process id (`None` for a remote terminal).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[must_use]
 	pub fn child_pid(&self) -> Option<u32> {
 		match &self.backend {
@@ -1542,7 +1542,7 @@ impl Terminal {
 	/// each level, the program itself at a shell's prompt. `None` for a
 	/// remote terminal or once the pseudoterminal closed (the program is
 	/// gone).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[must_use]
 	pub fn foreground_pgid(&self) -> Option<i32> {
 		match &self.backend {
@@ -1564,7 +1564,7 @@ impl Terminal {
 		// A failed resize leaves the program at the old size; the screen
 		// still follows the view so nothing is drawn out of bounds.
 		match &mut self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
 			Backend::Remote { link, .. } => link.resize(cols, rows, pixels.0, pixels.1),
 		}
@@ -1647,7 +1647,7 @@ impl Terminal {
 	/// for itself.
 	fn answer_kittens(&mut self) {
 		let requests = self.state.screen_mut().take_kitten_requests();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if !self.is_remote() {
 			use crate::kitten::Request;
 			for request in requests {
@@ -1665,7 +1665,7 @@ impl Terminal {
 				}
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		drop(requests);
 	}
 
@@ -1762,7 +1762,7 @@ impl Terminal {
 	/// far end decides for itself what its answers reach.
 	fn local_exited(&mut self) -> bool {
 		match self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(_) => self.exit_status().is_some(),
 			Backend::Remote { .. } => false,
 		}
@@ -1772,7 +1772,7 @@ impl Terminal {
 	/// [`Terminal::exit_status`] reports, so the bytes are dropped.
 	fn send(&mut self, bytes: &[u8]) {
 		match &mut self.backend {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Backend::Pty(local) => local.send(bytes),
 			Backend::Remote { link, .. } => link.write(bytes),
 		}
@@ -1781,7 +1781,7 @@ impl Terminal {
 
 /// The variable that tells the shell how many blank columns a native
 /// prompt takes ([`crate::PromptConfig::prompt_columns`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 
 /// The environment a child is started with: `base` when given, else the
@@ -1798,7 +1798,7 @@ const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 /// reads `HOME`, `ZDOTDIR` and `XDG_DATA_DIRS` to decide how to reach each
 /// shell, and a preset native prompt adds `TERN_PROMPT_COLUMNS`
 /// (`TERN_PROMPT_FILE` and `TERN_PROMPT_ENV` are never inherited either).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn child_env(
 	base: Option<&[(String, String)]>,
 	cwd: &Path,
@@ -1858,7 +1858,7 @@ fn child_env(
 
 /// Sets `key` in `env`, replacing an earlier entry with the same key: the last
 /// writer wins, as in a process's environment.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 	if let Some(entry) = env.iter_mut().find(|(existing, _)| existing == key) {
 		value.clone_into(&mut entry.1);
@@ -1868,7 +1868,7 @@ fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
 }
 
 /// The shell to run and its arguments.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn shell() -> (String, Vec<&'static str>) {
 	if cfg!(windows) {
 		let program = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned());
@@ -1888,7 +1888,7 @@ fn shell() -> (String, Vec<&'static str>) {
 }
 
 /// The next window id, unique within the process; kitty's ids start at one.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn next_window_id() -> u64 {
 	static NEXT: AtomicU64 = AtomicU64::new(1);
 	NEXT.fetch_add(1, Ordering::Relaxed)
@@ -1896,7 +1896,7 @@ fn next_window_id() -> u64 {
 
 /// The terminal core's per-user cache directory
 /// ([`Env::cache_dir`](stencil_sys::user::Env::cache_dir)).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn cache_dir() -> Option<PathBuf> {
 	stencil_sys::user::Env::current().cache_dir("stencil-term")
 }
@@ -1908,7 +1908,7 @@ fn cache_dir() -> Option<PathBuf> {
 /// and cache cleaners purge caches while the terminal runs, and a program
 /// pointed at a deleted directory loses what it was to read there (a zsh whose
 /// `ZDOTDIR` is gone skips the user's startup files).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct CacheFiles {
 	/// What the files are, for the log.
 	what:      &'static str,
@@ -1923,7 +1923,7 @@ struct CacheFiles {
 	installed: Mutex<bool>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl CacheFiles {
 	/// Files to keep in `dir`.
 	fn new(
@@ -1957,7 +1957,7 @@ impl CacheFiles {
 /// The directory holding the compiled terminfo entry (see [`CacheFiles`]);
 /// `None` when it could not be written, in which case the child runs without
 /// `TERMINFO`, as `TERM=xterm-256color`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn terminfo_dir() -> Option<&'static Path> {
 	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
 		CacheFiles::new(
@@ -1973,7 +1973,7 @@ fn terminfo_dir() -> Option<&'static Path> {
 /// The directory holding the shell-integration scripts (see [`CacheFiles`]);
 /// `None` when they could not be written, in which case the shell starts
 /// without integration, from its usual startup files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn shell_dir() -> Option<&'static Path> {
 	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
 		CacheFiles::new(
@@ -2037,7 +2037,7 @@ fn one_time_password() -> String {
 	static COUNTER: AtomicU64 = AtomicU64::new(0);
 	let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
 	hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	hasher.write_u32(std::process::id());
 	hasher.write_u128(
 		web_time::SystemTime::now()

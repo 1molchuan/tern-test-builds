@@ -23,7 +23,7 @@ use mlua::{Function, Lua, Table, Value};
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos, Wake};
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use crate::vm::children::Exit;
 use crate::vm::{Cap, ProcessExit, Profile, Ready, State};
 
@@ -59,19 +59,19 @@ pub(crate) struct Finished {
 
 impl Finished {
 	/// Child `exit`'s end for its callback or awaitable `id`, ending now.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn process(id: u64, exit: Exit) -> Self {
 		Self { id, at: Instant::now(), outcome: Outcome::Process(exit) }
 	}
 
 	/// The end of spawned child `id`, ending now.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn spawned(id: u64, exit: Exit) -> Self {
 		Self { id, at: Instant::now(), outcome: Outcome::Spawned(exit) }
 	}
 
 	/// `output` of spawned child `id`, read now.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn output(id: u64, output: process::Output) -> Self {
 		Self { id, at: Instant::now(), outcome: Outcome::Output(output) }
 	}
@@ -81,13 +81,13 @@ impl Finished {
 /// streamed request handed over.
 enum Outcome {
 	/// `tern.process.run`'s exit.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Process(Exit),
 	/// What a `tern.process.spawn` child wrote.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Output(process::Output),
 	/// `tern.process.spawn`'s exit, after the last of its output.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	Spawned(Exit),
 	/// A streamed `tern.fetch`'s status and headers, before its body.
 	Head(fetch::Head),
@@ -158,7 +158,7 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	for Finished { id, at: ended, outcome } in done {
 		let at = state.clock.stamp(ended);
 		match outcome {
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Process(exit) => {
 				if state.profile == Profile::Carly {
 					let ok = exit.status == 0 && !exit.timed_out;
@@ -166,9 +166,9 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 				}
 				answer(lua, state, id, at, "process", process::table(lua, &exit), &mut ready);
 			},
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Output(output) => process::output(lua, state, id, at, &output, &mut ready),
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Spawned(exit) => {
 				ready.extend(process::ended(lua, state, id, &exit).map(|r| (at, r)));
 			},
@@ -253,13 +253,13 @@ fn take(state: &State) -> Vec<Finished> {
 	let (wait, done) = std::mem::take(&mut *queue)
 		.into_iter()
 		.partition(|f| match &f.outcome {
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Output(_) | Outcome::Spawned(_) => process,
 			Outcome::Head(_) | Outcome::Chunk(_) => fetch,
 			Outcome::Fetch(_) => fetch && streams.contains_key(&f.id),
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Process(_) | Outcome::Bytes(_) => false,
-			#[cfg(any(target_os = "ios", target_os = "android"))]
+			#[cfg(not(hosts))]
 			Outcome::Bytes(_) => false,
 		});
 	*queue = wait;
@@ -273,7 +273,7 @@ pub(crate) fn orphaned(done: Vec<Finished>) -> Vec<ProcessExit> {
 	done
 		.into_iter()
 		.filter_map(|f| match f.outcome {
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			Outcome::Process(exit) | Outcome::Spawned(exit) => Some(exit.orphaned()),
 			_ => None,
 		})

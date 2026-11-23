@@ -515,7 +515,7 @@ fn apply_fk(app: &mut Tern, id: u64, clear: bool) {
 
 /// What a world command can do to the open popover: Apply with these
 /// columns (picker) or this key (editor).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn apply_columns(app: &mut Tern, id: u64, columns: Vec<String>) -> bool {
 	let Some((_, p)) = items_mut(app, id) else {
 		return false;

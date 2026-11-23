@@ -59,10 +59,10 @@ pub enum End {
 	Canceled,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use native::{project_root, run};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod native {
 	use std::{
 		io::{self, Read},

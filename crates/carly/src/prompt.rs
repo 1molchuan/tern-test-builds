@@ -8,12 +8,12 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::memory::Workspace;
 use crate::{event::Attachment, heartbeat, schedule::TaskId};
 
 /// The system prompt's template (`{{…}}` filled by [`system`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SYSTEM: &str = include_str!("../prompts/system.md");
 
 /// The realtime voice's instructions: a Handlebars template omp renders with
@@ -125,7 +125,7 @@ pub struct Host {
 /// The system prompt: Carly's identity and rules, the host's guide, and the
 /// workspace's files as they stand (`memory`, from
 /// [`Workspace::bootstrap`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn system(host: &Host, workspace: &Workspace, memory: &str) -> String {
 	let memory = if memory.is_empty() { "(empty)" } else { memory };
 	fill(SYSTEM, &[
@@ -311,7 +311,7 @@ fn blocks(mut blocks: &str) -> Option<Vec<Mention>> {
 
 /// `template` with each `{{key}}` replaced by its value; values are not
 /// scanned again, so a file quoting `{{memory}}` stays as written.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn fill(template: &str, values: &[(&str, &str)]) -> String {
 	let mut out =
 		String::with_capacity(template.len() + values.iter().map(|(_, v)| v.len()).sum::<usize>());

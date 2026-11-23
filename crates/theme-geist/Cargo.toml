@@ -10,5 +10,8 @@ authors.workspace = true
 stencil-kit.workspace = true
 stencil-ui.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [lints]
 workspace = true

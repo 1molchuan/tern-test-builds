@@ -17,7 +17,7 @@
 	target_os = "android",
 	windows,
 	target_os = "linux",
-	target_arch = "wasm32"
+	wasm
 )))]
 compile_error!("stencil-os supports macOS, iOS, Android, Windows, Linux and wasm32 only");
 
@@ -25,9 +25,9 @@ compile_error!("stencil-os supports macOS, iOS, Android, Windows, Linux and wasm
 pub mod errno;
 #[cfg(unix)]
 pub mod fd;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod hangup;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod net;
 #[cfg(unix)]
 pub mod open_files;
@@ -36,7 +36,7 @@ pub mod path;
 pub mod responsibility;
 #[cfg(unix)]
 pub mod signal;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 pub mod strict;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod watch;

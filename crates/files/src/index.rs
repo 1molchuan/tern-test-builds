@@ -1670,14 +1670,10 @@ mod tests {
 	fn indexer_streams_supersedes_and_patches() {
 		let dir = fixture();
 		let (tx, rx) = flume::unbounded();
-		let indexer = Indexer::start(
-			dir.path().to_path_buf(),
-			WalkOpts::default(),
-			ignore,
-			move |found| {
+		let indexer =
+			Indexer::start(dir.path().to_path_buf(), WalkOpts::default(), ignore, move |found| {
 				let _ = tx.send(found);
-			},
-		);
+			});
 		let wait_done = |generation: u32| loop {
 			let found = rx.recv_timeout(Duration::from_secs(10)).expect("results");
 			if found.done && found.generation == generation {

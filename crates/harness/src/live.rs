@@ -876,9 +876,7 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			now(Ok(None))
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
-		Control::Quit if cfg!(any(target_os = "ios", target_os = "android")) => {
-			now(Err("quit: a phone app does not quit".to_owned()))
-		},
+		Control::Quit if cfg!(not(hosts)) => now(Err("quit: a phone app does not quit".to_owned())),
 		Control::Quit => {
 			tracing::info!(window = window.name(), "quit requested over the control channel");
 			live(window).quit = Quit::Asked;

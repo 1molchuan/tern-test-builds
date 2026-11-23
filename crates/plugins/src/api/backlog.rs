@@ -35,7 +35,7 @@ impl Backlog {
 	}
 
 	/// Waits until `cost` more fits, and holds it.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(super) async fn reserve(self: &Arc<Self>, cost: usize) -> Held {
 		loop {
 			// Registered before the check: a release after it still wakes.

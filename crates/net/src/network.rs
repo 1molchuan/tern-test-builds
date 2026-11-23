@@ -36,7 +36,7 @@ const TAILNET_V6: [u16; 3] = [0xfd7a, 0x115c, 0xa1e0];
 const CLOUDFLARE_V6: [u16; 2] = [0x2606, 0x4700];
 /// The address every Cloudflare One Client shares when its organization
 /// does not give each device one of its own: nobody reaches a device there.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const SHARED_WARP: Ipv4Addr = Ipv4Addr::new(172, 16, 0, 2);
 
 /// A private network a direct address can be on.
@@ -50,7 +50,7 @@ pub enum Network {
 
 impl Network {
 	/// Every network, in the order a host offers its addresses on them.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub const ALL: [Self; 2] = [Self::Tailscale, Self::Mesh];
 
 	/// The network of interface `name`, as `listed` (every interface's
@@ -167,7 +167,7 @@ impl Interfaces {
 
 	/// This machine's addresses on `network` that its peers there can
 	/// reach, IPv4 first.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub fn addresses(&self, network: Network) -> impl Iterator<Item = IpAddr> + '_ {
 		let family = move |v4: bool| {
 			self
@@ -251,7 +251,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	fn a_host_offers_reachable_addresses_ipv4_first() {
 		let interfaces = Interfaces::of(&listed());
 		let offered = |network| interfaces.addresses(network).collect::<Vec<_>>();

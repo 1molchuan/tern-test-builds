@@ -440,7 +440,7 @@ fn axis_aligned(m: &Affine2) -> bool {
 
 /// `m` as a 3D matrix (layer transforms).
 #[cfg_attr(
-	target_arch = "wasm32",
+	wasm,
 	expect(
 		clippy::missing_const_for_fn,
 		reason = "glam's SIMD constructors are const only on wasm32"

@@ -15,7 +15,7 @@
 use stencil_code::find::{
 	FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode, ReplaceScope,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_db::sqlite::{
 	Value,
 	conn::coerce_edit,
@@ -234,7 +234,7 @@ pub fn step(app: &mut Tern, id: u64, back: bool) {
 }
 
 /// The matcher for the bar's text, or the reason it can't be built.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn matcher(app: &Tern, id: u64) -> Option<Result<Matcher, String>> {
 	let bar = &app.stage.sqlite(id)?.browse.find;
 	let text = bar.field.value(&app.ui);
@@ -327,7 +327,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Replace: the current cell when it matches (else the next match is
 /// found first, as DB4S's replace-next includes the start cell).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn replace(app: &mut Tern, id: u64) {
 	let Some(Ok(matcher)) = matcher(app, id) else {
 		return;
@@ -371,7 +371,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 /// Replace on the engine (a browser tab): the current cell, replaced when it
 /// matches (the engine says "No match" otherwise, and a bad pattern), then
 /// the next match is found.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn replace(app: &mut Tern, id: u64) {
 	let Some(tab) = app.stage.sqlite(id).and_then(tab) else {
 		return;
@@ -388,7 +388,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 
 /// Replace All: every matching cell of the shown columns, once.
 pub fn replace_all(app: &mut Tern, id: u64) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	match matcher(app, id) {
 		Some(Ok(_)) => {},
 		Some(Err(e)) => {

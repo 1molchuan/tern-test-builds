@@ -74,7 +74,7 @@ use std::{
 	sync::Arc,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_db::sqlite::Db;
 use stencil_db::sqlite::{
 	ObjectId,
@@ -120,7 +120,7 @@ const NARROW: f32 = 720.0;
 pub struct Sqlite {
 	/// The window's wake (`Doc::waker`), for in-process engines (a
 	/// daemon session wakes through its connection).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	wake:        stencil_thread::Wake,
 	/// The folder dialogs used last while Tern runs (the Session location
 	/// policy).
@@ -148,7 +148,7 @@ pub struct Sqlite {
 	warned:      bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Sqlite {
 	/// Hands new connections the window's wake (`Doc::waker`).
 	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
@@ -935,7 +935,7 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 		Some(_) => {},
 		None => return false,
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if hosts::on_this_machine(host) {
 		let db = Db::spawn(app.sqlite.wake());
 		if let Some(view) = app.stage.sqlite_mut(id) {

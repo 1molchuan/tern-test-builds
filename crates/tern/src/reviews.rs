@@ -307,7 +307,7 @@ impl Reviews {
 	}
 
 	/// The file of `root` on the host identified as `host`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn file(&self, host: &str, root: &Place) -> Option<PathBuf> {
 		let key = format!("{host}\0{}", root.root.display());
 		let name = format!("{:016x}.json", stencil_hash::stable_hash(key.as_bytes()));
@@ -315,7 +315,7 @@ impl Reviews {
 	}
 
 	/// A browser tab keeps no files.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	const fn file(&self, _: &str, _: &Place) -> Option<PathBuf> {
 		None
 	}
@@ -375,7 +375,7 @@ impl Reviews {
 
 /// Reads the notes at `path`; `None` when there are none (or they do not
 /// decode).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn read(path: &std::path::Path) -> Option<Notes> {
 	let _span = tracing::debug_span!("review_notes_load", path = %path.display()).entered();
 	match std::fs::read(path) {
@@ -393,17 +393,17 @@ fn read(path: &std::path::Path) -> Option<Notes> {
 }
 
 /// A browser tab keeps no files.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn read(_: &std::path::Path) -> Option<Notes> {
 	None
 }
 
 /// The shared writer: windows never race on one temporary file.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static WRITER: parking_lot::Mutex<Option<Writer>> = parking_lot::Mutex::new(None);
 
 /// A file to write (`None`: to remove).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Write {
 	/// The file.
 	path: PathBuf,
@@ -411,7 +411,7 @@ struct Write {
 	text: Option<Vec<u8>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Write {
 	/// Replaces (or removes) the file atomically.
 	fn apply(self) {
@@ -443,7 +443,7 @@ impl Write {
 
 /// One background thread writing queued files in order until its sender
 /// closes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Writer {
 	/// Queues files.
 	tx:     flume::Sender<Write>,
@@ -452,7 +452,7 @@ struct Writer {
 }
 
 /// Queues writing `text` to `path` (`None`: removing it).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn save(path: PathBuf, text: Option<Vec<u8>>) {
 	let mut writer = WRITER.lock();
 	if writer.is_none() {
@@ -487,14 +487,14 @@ fn save(path: PathBuf, text: Option<Vec<u8>>) {
 }
 
 /// A browser tab keeps no files.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn save(_: PathBuf, _: Option<Vec<u8>>) {}
 
 /// Finishes every queued write (the window is closing).
 pub fn finish() {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let writer = WRITER.lock().take();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(writer) = writer {
 		drop(writer.tx);
 		if writer.thread.join().is_err() {
@@ -577,7 +577,7 @@ mod tests {
 		assert_eq!(Source::of(Some(&tip)), on_branch);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn notes_survive_reopening_and_an_emptied_repository_loses_its_file() {
 		let dir = tempfile::tempdir().unwrap();

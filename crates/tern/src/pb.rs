@@ -43,7 +43,7 @@ pub(crate) mod files {
 
 /// `package tern.remote`: the network service's handshake.
 // Only `daemon::remote::proto` reads it, and wasm32 has no network service.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[allow(
 	clippy::all,
 	clippy::pedantic,

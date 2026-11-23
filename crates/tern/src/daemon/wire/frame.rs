@@ -29,7 +29,7 @@ pub(super) fn encode_sized_frame(msg: &impl Message, len: usize) -> io::Result<B
 /// The generated `metadata` message has its final bytes field taken out.
 /// Encode its envelope and that field's key/length only; the socket writer
 /// appends `tail` itself, without copying it into a protobuf buffer.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn frame_with_tail(
 	kind: u32,
 	metadata: &impl Message,
@@ -102,7 +102,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Vec<u8>> {
 ///
 /// # Errors
 /// When the stream fails.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub async fn write_frame_async(
 	w: &mut (impl tokio::io::AsyncWrite + Unpin),
 	frame: &[u8],
@@ -117,7 +117,7 @@ pub async fn write_frame_async(
 ///
 /// # Errors
 /// When the stream fails or ends, or the frame is larger than [`MAX_FRAME`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub async fn read_frame_async(r: &mut (impl tokio::io::AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
 	use tokio::io::AsyncReadExt as _;
 

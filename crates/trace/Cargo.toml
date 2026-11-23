@@ -10,6 +10,9 @@ authors.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jiff.workspace = true
 libc.workspace = true

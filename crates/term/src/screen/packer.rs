@@ -22,7 +22,7 @@
 //! writes to a row then miss its cache.
 
 use std::{cell::OnceCell, sync::Arc};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{
 	cell::RefCell,
 	sync::{
@@ -32,10 +32,10 @@ use std::{
 };
 
 use flume::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Condvar;
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Qos, pool};
 
 use super::pack::{self, Codec, Corrupt, Writer};
@@ -49,7 +49,7 @@ type Done = (Arc<[u8]>, Vec<Buffer>);
 pub(super) type Buffer = (Vec<Cell>, usize);
 
 /// Pages waiting for the pool at most; sealing one more packs it in place.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const BACKLOG: usize = 12;
 
 /// A page's packed bytes, possibly still being packed.
@@ -68,7 +68,7 @@ pub(super) struct Packed {
 
 /// A page handed to a pool job.
 #[derive(Debug)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "wasm32 packs every page in place"))]
+#[cfg_attr(wasm, allow(dead_code, reason = "wasm32 packs every page in place"))]
 struct Pending {
 	/// The job's answer.
 	answer: Receiver<Done>,
@@ -217,7 +217,7 @@ fn compress(lines: &[Line]) -> Arc<[u8]> {
 
 /// The pages handed to the pool: how many wait for it, and how many are
 /// unfinished, including pages already evicted.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Packer {
 	/// Jobs not started yet, at most [`BACKLOG`].
 	waiting:  AtomicUsize,
@@ -225,14 +225,14 @@ struct Packer {
 	progress: Arc<Progress>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 struct Progress {
 	outstanding: Mutex<usize>,
 	settled:     Condvar,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Progress {
 	fn begin(self: &Arc<Self>) -> Completion {
 		*self.outstanding.lock() += 1;
@@ -248,10 +248,10 @@ impl Progress {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Completion(Arc<Progress>);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Completion {
 	fn drop(&mut self) {
 		let mut outstanding = self.0.outstanding.lock();
@@ -262,13 +262,13 @@ impl Drop for Completion {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static PACKER: LazyLock<Packer> = LazyLock::new(|| Packer {
 	waiting:  AtomicUsize::new(0),
 	progress: Arc::new(Progress::default()),
 });
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 thread_local! {
 	/// A pool thread's packed bytes before compression, reused page to page.
 	static RAW: RefCell<Writer> = RefCell::default();
@@ -277,7 +277,7 @@ thread_local! {
 /// Waits for all issued work on the shared pool; benchmarks run in isolation.
 #[cfg(any(test, feature = "bench"))]
 pub(super) fn settle() {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	PACKER.progress.settle();
 }
 
@@ -285,7 +285,7 @@ pub(super) fn settle() {
 /// [`BACKLOG`] pages wait for it already, or while the clock is pinned (a
 /// headless run packs every page in place, so what the scrollback holds and
 /// takes at a shot never depends on the pool's pace).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 	if stencil_time::clock::pinned().is_some() {
 		return Err(lines);
@@ -325,12 +325,12 @@ fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 }
 
 /// No threads: the page packs in place.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 	Err(lines)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::time::Duration;
 

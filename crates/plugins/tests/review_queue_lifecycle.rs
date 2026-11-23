@@ -1,5 +1,5 @@
 //! Review Queue discards work from replaced block instances.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(native)]
 
 use mlua::Lua;
 

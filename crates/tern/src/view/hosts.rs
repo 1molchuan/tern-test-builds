@@ -39,7 +39,7 @@
 //! a slow shimmer while reconnecting (a still tint and the attempt count
 //! under reduced motion), a `--bad` dot with Retry once it gave up.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::Receiver;
 use stencil_kit::{Kbd, Kbds};
 use stencil_tern_icons::Icon;
@@ -125,7 +125,7 @@ pub struct Peer {
 }
 
 /// What the dialog's discovery worker finds, as it finds it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 enum Found {
 	/// The hosts in `~/.ssh/config` (quick: sent first).
 	Ssh(Vec<String>),
@@ -198,10 +198,10 @@ struct Dialog {
 	/// still says it, the primary button sets it up.
 	ssh_pick: Option<String>,
 	/// Discovery running on a worker.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	discover: Option<Receiver<Found>>,
 	/// The phone's Hosts page started a discovery already.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	looked:   bool,
 	/// The host state last shown (host, state, a setup showing).
 	shown:    Option<(Option<HostId>, Option<HostState>, bool)>,
@@ -830,7 +830,7 @@ fn render_popover(app: &mut Tern) {
 	{
 		ui!(ui, card => <div class="tn-hp-err">{error.clone()}</div>);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if state.retryable() {
 		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
 			app.session.retry_host(id);
@@ -1017,7 +1017,7 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 		super::ask::discard(app, id, machine, &name);
 		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.disconnect_host(id);
 	stencil_kit::toast(
 		&mut app.ui,
@@ -1048,7 +1048,7 @@ pub fn open_pick(app: &mut Tern, pick: Pick) {
 /// is the way back to a host whose first connection failed, which has no
 /// session to open its host menu (and Retry) from.
 pub fn pick(app: &mut Tern, id: HostId) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if app.hosts.pick == Pick::Switch
 		&& app
 			.session
@@ -1085,12 +1085,12 @@ pub fn pick(app: &mut Tern, id: HostId) {
 pub fn pick_saved(app: &mut Tern, n: usize) {
 	let saved = app.hosts.saved.get(n).cloned();
 	app.hosts.pick = Pick::Switch;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(crate::daemon::remote::SavedHost { spec, name }) = saved {
 		let name = name.unwrap_or_else(|| spec.name());
 		forget_saved(app, &spec, &name);
 	}
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = saved;
 	app.render();
 }
@@ -1120,7 +1120,7 @@ fn unconnected(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 ///
 /// The way to remove a host that is saved but not connected: Settings ›
 /// Hosts' saved rows and the palette's Forget saved host… call it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
 	use stencil_system::{DialogResult, MessageBox, MessageKind};
 	let address = spec.to_string();
@@ -1153,7 +1153,7 @@ pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpe
 }
 
 /// Forgets host `spec`, shown as `name` ([`forget_saved`], once confirmed).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
 	use crate::daemon::remote;
 	let address = spec.to_string();
@@ -1226,7 +1226,7 @@ pub(crate) fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec,
 }
 
 /// Tern's pinned host keys (none in a session that saves nothing).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn known_hosts(app: &Tern) -> Option<stencil_net::pins::KnownHosts> {
 	(!app.session.is_ephemeral())
 		.then(crate::daemon::remote::known_hosts_path)
@@ -1237,7 +1237,7 @@ fn known_hosts(app: &Tern) -> Option<stencil_net::pins::KnownHosts> {
 /// Un-pins the keys pinned for `spec`'s host (any port), unless another
 /// saved host on that machine still goes by them; the pins removed, as
 /// `(authority, fingerprint)`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn unpin(app: &mut Tern, spec: &crate::daemon::remote::HostSpec) -> Vec<(String, String)> {
 	let Some(known) = known_hosts(app) else {
 		return Vec::new();
@@ -1269,7 +1269,7 @@ fn unpin(app: &mut Tern, spec: &crate::daemon::remote::HostSpec) -> Vec<(String,
 /// The pins of the host going by any of `names` (any port), and every other
 /// way to it pinned to the same key (its relay endpoint id, its other
 /// addresses), as `(authority, fingerprint)` in file order.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn pins_of(
 	known: &stencil_net::pins::KnownHosts,
 	names: &[&str],
@@ -1638,7 +1638,7 @@ fn open_titled(app: &mut Tern, address: &str, title: &str) {
 	let (host, user) = (d.host, d.user);
 	app.ui.set_input_value(host, address);
 	app.ui.set_input_value(user, "");
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !app.session.is_ephemeral() {
 		discover(app);
 	}
@@ -1698,7 +1698,7 @@ fn show_device_key(app: &mut Tern) {
 /// whose "Connect from mobile" code it reads.
 fn scan_code(app: &mut Tern) {
 	cancel_dialog(app);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	super::scan::open(app);
 }
 
@@ -1709,7 +1709,7 @@ pub const fn dialog_open(app: &Tern) -> bool {
 
 /// Lists the hosts in `~/.ssh/config`, then looks for peers, on a worker
 /// thread (`poll` takes them).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn discover(app: &mut Tern) {
 	let (tx, rx) = flume::unbounded();
 	let wake = app.source_wake(super::woken::Source::Hosts);
@@ -1747,7 +1747,7 @@ fn discover(app: &mut Tern) {
 
 /// Takes what discovery found and the running setup's news (called on
 /// wakes).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn poll(app: &mut Tern) {
 	while let Some(rx) = &app.hosts.dialog.discover
 		&& let Ok(found) = rx.try_recv()
@@ -1779,7 +1779,7 @@ pub fn set_ssh_hosts(app: &mut Tern, hosts: Vec<String>) {
 /// offers to set them up); looks for them once in a window when none are
 /// known.
 pub fn ssh_suggestions(app: &mut Tern) -> Vec<String> {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if app.hosts.dialog.ssh.is_empty()
 		&& app.hosts.dialog.discover.is_none()
 		&& !app.hosts.dialog.open
@@ -1801,7 +1801,7 @@ pub fn ssh_suggestions(app: &mut Tern) -> Vec<String> {
 /// Lists `peers` in the dialog.
 pub fn set_peers(app: &mut Tern, peers: Vec<Peer>) {
 	app.hosts.dialog.found = peers;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.hosts.dialog.discover = None;
 	}
@@ -1810,11 +1810,11 @@ pub fn set_peers(app: &mut Tern, peers: Vec<Peer>) {
 
 /// Whether discovery still runs.
 const fn discovering(app: &Tern) -> bool {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.hosts.dialog.discover.is_some()
 	}
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		let _ = app;
 		false
@@ -2011,12 +2011,12 @@ fn submit(app: &mut Tern) {
 		show_error(app, "Type a host name or pick one below");
 		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	match app.session.add_host(&address) {
 		Ok(id) => app.hosts.dialog.pending = Some(id),
 		Err(error) => show_error(app, &error),
 	}
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	show_error(app, "A browser tab reaches only the machine serving it: add hosts in the Tern app");
 	app.render();
 }
@@ -2080,7 +2080,7 @@ fn sync_primary(app: &mut Tern) {
 
 /// Trust and connect: pins the waiting host's key.
 fn trust(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(id) = app.hosts.dialog.pending {
 		app.session.trust_host(id);
 		if let Some(s) = app.hosts.dialog.sheet.as_mut() {
@@ -2097,7 +2097,7 @@ fn cancel_dialog(app: &mut Tern) {
 	setup::cancel(app);
 	let d = &mut app.hosts.dialog;
 	d.open = false;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		d.discover.take();
 		if let Some(id) = d.pending.take()
@@ -2451,7 +2451,7 @@ mod tests {
 		assert!(others.iter().all(|o| o.name == "me@laptop"));
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn this_machines_popover_names_it_only_while_sessions_run_elsewhere_too() {
 		use std::path::PathBuf;

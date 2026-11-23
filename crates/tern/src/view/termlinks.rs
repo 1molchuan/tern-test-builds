@@ -553,7 +553,7 @@ fn update(app: &mut Tern) {
 			},
 			Some(Kind::Missing) => None,
 			None => {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				if !links.exists.started() {
 					let wake = session.waker_for(super::woken::Source::Termlinks);
 					links.exists.start(wake);
@@ -1134,7 +1134,7 @@ fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
 		m.cwd.clone_from(&pane.dir.path);
 		m.scan = Some(key);
 		m.place = None;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if !exists.started() && m.marks.iter().any(|k| matches!(k.link, Link::Path { .. })) {
 			exists.start(session.waker_for(super::woken::Source::Termlinks));
 		}

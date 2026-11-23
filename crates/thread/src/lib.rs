@@ -173,7 +173,7 @@ pub enum Qos {
 	Background,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Qos {
 	/// The class's lowercase name, used in thread names here and by
 	/// `stencil-io` for its runtime threads.
@@ -364,7 +364,7 @@ impl Builder {
 /// # Panics
 ///
 /// The OS refused to start the pool's first thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 	use std::sync::LazyLock;
 
@@ -381,7 +381,7 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 }
 
 /// Builds the pool [`pool`] returns for `qos`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn start(qos: Qos) -> rayon::ThreadPool {
 	#[expect(clippy::disallowed_methods, reason = "the one place pools start")]
 	let builder = rayon::ThreadPoolBuilder::new();

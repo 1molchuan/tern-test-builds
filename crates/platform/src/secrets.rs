@@ -31,7 +31,7 @@ use crate::ios::secrets as imp;
 use crate::linux::secrets as imp;
 #[cfg(target_os = "macos")]
 use crate::mac::secrets as imp;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use crate::web::secrets as imp;
 #[cfg(windows)]
 use crate::win::secrets as imp;

@@ -219,9 +219,9 @@ pub fn client_number() -> u64 {
 /// `recordings/<UTC time>` in the user's state directory; `None` where
 /// there is none (the web).
 pub fn default_dir() -> Option<PathBuf> {
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	return None;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
 		Some(crate::daemon::state_dir()?.join("recordings").join(stamp))

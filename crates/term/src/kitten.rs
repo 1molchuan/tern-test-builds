@@ -27,14 +27,14 @@
 //! daemon hands its panes to its successor, and the password in the user's own
 //! object is what proves the request genuine.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod answer;
 
 #[cfg(all(test, unix))]
 pub(crate) use self::answer::fixtures;
 #[cfg(unix)]
 pub(crate) use self::answer::{Ask, Outcome};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) use self::answer::{echo, ssh_data};
 
 /// Longest payload a request may carry; real ones are a few hundred bytes.

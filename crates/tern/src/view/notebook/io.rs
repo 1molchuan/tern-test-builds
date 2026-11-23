@@ -1066,7 +1066,7 @@ pub fn new_notebook(app: &mut Tern) {
 		.focused()
 		.filter(|p| host_of(p.id) == host)
 		.map(|p| p.dir.path.clone());
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let dir = dir.filter(|d| !on_this_machine(host) || d.is_dir());
 	// Another host's home is `~`, which its hub expands.
 	let dir = dir.unwrap_or_else(|| {

@@ -27,7 +27,7 @@ use stencil_ui::{
 };
 use web_time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::channel::Channel;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::extension::Route;
@@ -192,7 +192,7 @@ pub struct DocWindow<D: Doc> {
 	applied:                Option<SystemMedia>,
 	/// The extensions' overrides of [`DocWindow::settings`]
 	/// ([`Driver::emulate`](crate::Driver::emulate)).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) emulated:    crate::Emulation,
 	/// The windows the extensions opened beside this one
 	/// ([`Driver::open`](crate::Driver::open)), by name: they close with it.
@@ -242,10 +242,10 @@ pub struct DocWindow<D: Doc> {
 	scrolls:                Resampler,
 	/// The window's control channel, if the process has any
 	/// ([`set_channels`](crate::set_channels)).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) channel:     Option<Channel>,
 	/// The app's `state` (the app's own windows only, [`DocWindow::app`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) state:       Option<fn(&mut D) -> serde_json::Value>,
 	/// The launch's open requests, delivered once the window attached.
 	opens:                  Vec<Event>,
@@ -395,7 +395,7 @@ pub fn open_app<A: crate::App>(
 /// ([`stencil_ui::gfx::translucent_windows`]; asked only for translucent
 /// windows, so others never wait for it). Elsewhere, and with Direct3D 11,
 /// as given.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn shown(options: &WindowOptions) -> WindowOptions {
 	#[cfg(windows)]
 	if options.translucent() && !stencil_ui::gfx::translucent_windows() {
@@ -444,34 +444,34 @@ impl DocClock {
 	}
 
 	/// Whether it stands still (`freeze-anims`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub const fn frozen(&self) -> bool {
 		self.frozen
 	}
 
 	/// Restarts the timeline's span at app time `now`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn rebase(&mut self, now: f64) {
 		self.at = self.at(now);
 		self.from = now;
 	}
 
 	/// Stops it at app time `now`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn freeze(&mut self, now: f64) {
 		self.rebase(now);
 		self.frozen = true;
 	}
 
 	/// Runs it again from app time `now`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn thaw(&mut self, now: f64) {
 		self.rebase(now);
 		self.frozen = false;
 	}
 
 	/// Runs it at `rate` × app time from app time `now` (negative: 0).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn set_rate(&mut self, now: f64, rate: f64) {
 		self.rebase(now);
 		self.rate = rate.max(0.0);
@@ -540,7 +540,7 @@ impl SystemMedia {
 	}
 
 	/// These settings with an extension's overrides `media`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn emulated(self, media: crate::Emulation) -> Self {
 		Self {
 			dark: media.dark.unwrap_or(self.dark),
@@ -694,7 +694,7 @@ fn keyboard_layout() -> Option<stencil_ui::Atom> {
 
 /// A [`Wake`](Wake) over the page's proxy: workers, sockets and
 /// timers wake a document on the web the way they do in a native window.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn page_wake(proxy: stencil_platform::Proxy) -> Wake {
 	/// The proxy, shareable the way a wake must be.
 	struct PageProxy(stencil_platform::Proxy);
@@ -748,7 +748,7 @@ impl<D: Doc> DocWindow<D> {
 	/// ([`App::extensions`](crate::App::extensions)): another window
 	/// ([`open`]) or the web build's canvas (`web::mount`). An app's main
 	/// window boots through its `App` only.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, wasm))]
 	pub(crate) fn new(
 		gpu: Rc<Gpu>,
 		doc: Box<D>,
@@ -767,7 +767,7 @@ impl<D: Doc> DocWindow<D> {
 		options: &WindowOptions,
 		app: bool,
 	) -> Self {
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let _ = app;
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
@@ -825,7 +825,7 @@ impl<D: Doc> DocWindow<D> {
 			timeline: DocClock::default(),
 			settings: SystemMedia::default(),
 			applied: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			emulated: crate::Emulation::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			opened: Vec::new(),
@@ -847,9 +847,9 @@ impl<D: Doc> DocWindow<D> {
 			display_hz: None,
 			pending_move: None,
 			scrolls: Resampler::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			channel: crate::channel::channel(app),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			state: None,
 			opens: Vec::new(),
 			#[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -953,9 +953,9 @@ impl<D: Doc> DocWindow<D> {
 	/// Tells the document the system settings, with the extensions'
 	/// overrides, that changed since it last heard.
 	pub(crate) fn sync_media(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let media = self.settings.emulated(self.emulated);
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let media = self.settings;
 		media.apply(&mut *self.doc, &mut self.applied);
 	}
@@ -1085,14 +1085,14 @@ impl<D: Doc> DocWindow<D> {
 		if self.injecting {
 			self.synced.drop_drag(self.doc.ui());
 		}
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		if Ui::drag_inside(&mut *self.doc) {
 			host.request_frame();
 		}
 		// A browser drags out only from the mouse or pen press it is
 		// delivering; one asked for later (past a move threshold, as pane and
 		// file drags are) or from a finger is carried inside the page.
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		if !host.drags_out() && Ui::drag_inside(&mut *self.doc) {
 			host.request_frame();
 		}
@@ -1233,7 +1233,7 @@ impl<D: Doc> DocWindow<D> {
 
 	/// Closes the shown context menu (the host's, or on Linux and Android
 	/// the drawn one); `MenuClosed` follows.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[cfg_attr(
 		not(any(target_os = "linux", target_os = "android")),
 		expect(
@@ -1313,7 +1313,7 @@ impl<D: Doc> DocWindow<D> {
 
 	/// Delivers an event through [`PlatformApp::event`] as injected by the
 	/// control channel.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn inject(&mut self, host: &mut Host, event: Event) -> bool {
 		self.injecting = true;
 		let handled = PlatformApp::event(self, host, event);
@@ -1370,13 +1370,13 @@ impl<D: Doc> DocWindow<D> {
 			} else {
 				Vec::new()
 			};
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let touch_down = matches!(event, Event::PointerDown {
 			pointer: stencil_platform::Pointer { kind: stencil_platform::PointerType::Touch, .. },
 			..
 		});
 		let handled = translate(event).is_some_and(|input| {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if self.intercept_extensions(host, &input) {
 				return true;
 			}
@@ -1401,7 +1401,7 @@ impl<D: Doc> DocWindow<D> {
 		});
 		// iOS recognizes pinches itself: it hands further fingers over raw
 		// where the document asks for them (`touch-action`).
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		if touch_down {
 			host.set_raw_touches(self.doc.ui().input().raw_touches());
 		}
@@ -1511,7 +1511,7 @@ impl<D: Doc> DocWindow<D> {
 		sample.web = web;
 		sample.gfx = self.renderer.frame_timings();
 		self.record(sample, at, more);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if self.perf.frames() == 1 {
 			host.proxy().wake();
 		}
@@ -1537,7 +1537,7 @@ impl<D: Doc> DocWindow<D> {
 	/// `more` whether it asked for the next.
 	fn record(&mut self, sample: perf::Sample, at: f64, more: bool) {
 		let gpu = self.renderer.take_gpu_times();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.frame_extensions(&sample, gpu.last().copied());
 		self.perf.record(sample, &gpu, Some(at), more);
 	}
@@ -1614,7 +1614,7 @@ impl<D: Doc> DocWindow<D> {
 		if matches!(event, Event::Key { down: true, .. }) {
 			self.sync_keyboard_layout();
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if matches!(event, Event::Key { .. }) && self.key_extensions(host, &event) {
 			return true;
 		}
@@ -1649,7 +1649,7 @@ impl<D: Doc> DocWindow<D> {
 				true
 			},
 			// An extension holds the document's focus where it set it.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Event::WindowFocus(_) if self.emulated.focused.is_some() => true,
 			Event::Fullscreen(_) => {
 				self.sync_inset(host);
@@ -1789,7 +1789,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// SAFETY: the activity's window lives until `surface_destroyed`, which
 		// drops the surface first.
 		let surface = unsafe { Surface::from_android_window(&self.gpu, host.native_window()) };
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());
 		let surface = surface.map(|mut surface| {
 			// An opaque swapchain ignores alpha: clearing it transparent
@@ -1826,10 +1826,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			kinetic_wheel:     cfg!(any(target_os = "linux", target_os = "ios")),
 			// Apple Pencil and Android styluses draw right on the screen: they
 			// scroll and tap as fingers do.
-			direct_pens:       cfg!(any(target_os = "ios", target_os = "android")),
+			direct_pens:       cfg!(not(hosts)),
 			// UIKit and Android's floating toolbar show the edit menu a long
 			// press on text offers Copy in.
-			edit_menus:        cfg!(any(target_os = "ios", target_os = "android")),
+			edit_menus:        cfg!(not(hosts)),
 			// iOS asks the user about a read of what another app copied,
 			// unless its own Paste was chosen.
 			guarded_clipboard: cfg!(target_os = "ios"),
@@ -1852,27 +1852,27 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if let Some(gpu) = self.doc.gpu() {
 			gpu.opened(&self.gpu.info);
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let proxy = host.proxy();
 			let wake = Wake::new(move || proxy.wake());
 			self.doc.waker(wake);
 			self.channel_attach(host);
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		self.doc.waker(page_wake(host.proxy()));
 		self.sync_media();
 		self.extensions.attached(host, Lent::new(&mut *self.doc));
 		self.doc.attached(host);
 		// The control sources the document added as it attached.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.channel_adopt();
 		for open in std::mem::take(&mut self.opens) {
 			if let Err(open) = self.extension_event(host, open) {
 				self.doc.host_event(host, &open);
 			}
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.pump(host);
 		self.deliver_queued(host);
 		crate::perf::launch_mark("hooks");
@@ -1995,9 +1995,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// 30 Hz repaints, half that while the machine saves power, every frame
 		// while the timeline stands still (`motion-at` shows its exact time).
 		let saving = self.battery.unwrap_or_else(stencil_platform::saving_power);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let frozen = self.timeline.frozen();
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let frozen = false;
 		let pace = stencil_ui::anim::Pace::of(saving, frozen);
 		let interacting = self.now - self.input_at < INPUT_HOLD_MS;
@@ -2034,9 +2034,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let more = extension_updated || work.more;
 		// What the extensions serve (the devtools agent's requests and
 		// overlay) applies before this frame paints.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let served = self.serve_extensions(host);
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let served = false;
 		let more = if served {
 			// The update applies it now; its resulting app work runs next.
@@ -2052,7 +2052,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
 		// Around the view (status bar, home indicator) shows the page's color.
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		host.set_background(clear);
 		let was_lost = self.lost;
 		let lost = self.device_lost();
@@ -2285,7 +2285,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		} else if drawn {
 			self.record(sample, time.now, more);
 			// The launch is interactive at the run loop's next turn.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if self.perf.frames() == 1 {
 				host.proxy().wake();
 			}
@@ -2302,7 +2302,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let due = ms / 1000.0;
 			host.request_frame_after(paced.map_or(due, |wait| wait.max(due)));
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.pump(host);
 		self.deliver_queued(host);
 	}
@@ -2333,7 +2333,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.flush_move(host);
 		// Host precise scrolls go out with the frames that show them; browsers
 		// already pace wheel events and scroll the page by what the app leaves.
-		if !cfg!(target_arch = "wasm32")
+		if !cfg!(wasm)
 			&& !self.injecting
 			&& let Some(report) = host.event_time().and_then(|time| Report::of(&event, time))
 		{
@@ -2365,11 +2365,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// document learns whether it shows before it handles what woke it.
 		self.doc.ui().set_occluded(!on_screen(host));
 		self.doc.refresh();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.serve_extensions(host);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.channel_woke();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.pump(host);
 		self.sync(host);
 		self.deliver_queued(host);

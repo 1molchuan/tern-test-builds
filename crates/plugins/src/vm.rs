@@ -51,7 +51,7 @@ pub(crate) mod children;
 mod cpu;
 mod os_time;
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 pub use children::Running;
 pub use children::{Children, ProcessExit};
 
@@ -457,7 +457,7 @@ pub(crate) struct State {
 	pub(crate) callbacks: RefCell<HashMap<u64, (Function, u64)>>,
 	/// Children of `tern.process.spawn` whose end has not reached the VM, by
 	/// id: their callbacks and stdin.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) spawned: RefCell<HashMap<u64, api::process::Spawned>>,
 	/// Streamed requests whose result has not reached the VM, by id: their
 	/// callbacks and how to stop them.
@@ -474,7 +474,7 @@ pub(crate) struct State {
 impl State {
 	/// The plugin's children the processes this VM starts join, and the
 	/// VM's serial among the plugin's VMs.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn children(&self) -> (Children, u64) {
 		self.children.borrow().clone()
 	}
@@ -649,7 +649,7 @@ impl Vm {
 			next_id: Cell::new(0),
 			timers: RefCell::default(),
 			callbacks: RefCell::default(),
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			#[cfg(hosts)]
 			spawned: RefCell::default(),
 			streams: RefCell::default(),
 			finished,
@@ -1134,7 +1134,7 @@ impl Drop for Vm {
 		self.state.timers.borrow_mut().clear();
 		self.state.callbacks.borrow_mut().clear();
 		// Their stdin closes after what was queued.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		self.state.spawned.borrow_mut().clear();
 		// Their threads stop at their next read.
 		for stream in self.state.streams.take().into_values() {

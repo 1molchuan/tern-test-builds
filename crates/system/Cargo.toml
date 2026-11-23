@@ -21,6 +21,9 @@ stencil-thread.workspace = true
 stencil-window = { workspace = true, features = ["share"] }
 tracing.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 stencil-harness.workspace = true
 stencil-ui.workspace = true

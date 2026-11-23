@@ -20,7 +20,7 @@
 //! A browser tab reads nothing: its panes' directories are on the daemon's
 //! machine, and it has no worker threads.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::sync::{
 	Arc,
 	atomic::{AtomicU64, Ordering},
@@ -31,9 +31,9 @@ use std::{
 	time::Duration,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::{Receiver, RecvTimeoutError, Sender};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 pub use stencil_vcs::WorktreeSummary as Summary;
 use web_time::Instant;
@@ -68,7 +68,7 @@ const KEEP: usize = 64;
 /// How long an off-screen directory's summary stays warm.
 const GRACE: Duration = Duration::from_secs(30);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Cached {
 	checkout:  Option<Checkout>,
 	read_at:   Instant,
@@ -78,14 +78,14 @@ struct Cached {
 
 /// Scheduling state, separate from I/O so transitions can be tested with
 /// a deterministic clock.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 struct Reads {
 	watched: Vec<PathBuf>,
 	last:    HashMap<PathBuf, Cached>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Reads {
 	fn watch(&mut self, ask: Ask, now: Instant) -> (Vec<PathBuf>, Vec<Found>) {
 		for (dir, entry) in &mut self.last {
@@ -154,7 +154,7 @@ impl Reads {
 /// spelled may hold no `.git` or another checkout's. The root comes back as
 /// spelled only when it is the same directory as the one found.
 pub fn root_of(path: &Path) -> Option<PathBuf> {
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		return None;
 	}
 	let up = |path: &Path| {
@@ -176,7 +176,7 @@ pub fn root_of(path: &Path) -> Option<PathBuf> {
 
 /// A request to the worker: the directories on screen (those new to it are
 /// read now) and which of them to read again.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Ask {
 	watched: Vec<PathBuf>,
 	stale:   Vec<PathBuf>,
@@ -185,7 +185,7 @@ struct Ask {
 }
 
 /// A directory and what it shows (`None`: not in a git checkout).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 type Found = (PathBuf, Option<Checkout>);
 
 struct Known {
@@ -197,31 +197,31 @@ struct Known {
 #[derive(Default)]
 pub struct GitInfo {
 	/// Requests to the worker, once it runs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	tx:      Option<Sender<Ask>>,
 	/// Its results.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	rx:      Option<Receiver<Found>>,
 	/// The latest result per directory.
 	known:   HashMap<PathBuf, Known>,
 	/// The directories on screen, as last told.
 	watched: Vec<PathBuf>,
 	/// Watched directories to read again, sent with the next watch.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	stale:   Vec<PathBuf>,
 	/// The number of the last ask sent.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	sent:    u64,
 	/// The number of the last ask the worker answered (its results sent),
 	/// shared with it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	done:    Arc<AtomicU64>,
 }
 
 impl GitInfo {
 	/// Starts the worker (once); `wake` wakes the window when a result
 	/// arrives.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn start(&mut self, wake: Wake) {
 		if self.tx.is_some() {
 			return;
@@ -259,11 +259,11 @@ impl GitInfo {
 	/// [`Self::refresh`] mark included) came back and was taken
 	/// ([`Self::poll`]): what `dir` shows is what its checkout holds now.
 	pub fn settled(&self, dir: &Path) -> bool {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let pending = !self.stale.is_empty()
 			|| self.done.load(Ordering::Acquire) < self.sent
 			|| self.rx.as_ref().is_some_and(|rx| !rx.is_empty());
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let pending = false;
 		self.has_read(dir) && !pending
 	}
@@ -279,7 +279,7 @@ impl GitInfo {
 		if moved {
 			self.watched = dirs;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if moved || !self.stale.is_empty() {
 			let stale = std::mem::take(&mut self.stale);
 			self.send(stale);
@@ -322,7 +322,7 @@ impl GitInfo {
 
 	/// Marks `dir` to read again with the next [`Self::watch`]. Hidden
 	/// directories remember the invalidation but are read only on return.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn refresh(&mut self, dir: &Path) {
 		if !self.stale.iter().any(|d| d == dir) {
 			self.stale.push(dir.to_path_buf());
@@ -331,7 +331,7 @@ impl GitInfo {
 
 	/// Asks the worker, when it runs, for the watched directories and to
 	/// read `stale` again.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn send(&mut self, stale: Vec<PathBuf>) {
 		if let Some(tx) = &self.tx {
 			self.sent += 1;
@@ -340,7 +340,7 @@ impl GitInfo {
 	}
 
 	/// Takes the worker's results; true when one changed what is known.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn poll(&mut self) -> bool {
 		let Some(rx) = &self.rx else {
 			return false;
@@ -359,7 +359,7 @@ impl GitInfo {
 
 /// The worker: reads what is asked for, and the watched directories every
 /// [`POLL`], sending what changed; stops when the view goes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &AtomicU64) {
 	let mut reads = Reads::default();
 	let mut next = Instant::now() + POLL;
@@ -422,7 +422,7 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &Atomi
 
 /// What `dir` shows: `Ok(None)` outside a git checkout, `Err` (already
 /// logged) when the read failed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
 	let _span = tracing::debug_span!("git_summary", path = %dir.display()).entered();
 	match stencil_vcs::detect(dir) {
@@ -445,7 +445,7 @@ fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
 	}
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::process::Command;
 

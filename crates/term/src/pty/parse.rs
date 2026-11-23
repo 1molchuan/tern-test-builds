@@ -27,15 +27,15 @@
 //! [`Terminal::release`]: super::Terminal::release
 //! [`Terminal::parse_in_background`]: super::Terminal::parse_in_background
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
 use std::{cell::OnceCell, collections::VecDeque, sync::Arc, time::Duration};
 
 use bytes::Buf as _;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Condvar;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Builder, Qos, Wake};
 use web_time::Instant;
 
@@ -55,22 +55,22 @@ const PARSE_CHUNK: usize = 64 * 1024;
 /// The bytes a background job parses between checks for an owner waiting
 /// for the screen: tens of microseconds of text, the longest the owner
 /// waits.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const JOB_CHUNK: usize = 16 * 1024;
 
 /// How long a background job parses before it lets go of the screen to
 /// wake the owner with what it parsed: half a 120 Hz frame.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const JOB_SLICE: Duration = Duration::from_millis(4);
 
 /// Let a streaming sender refill an empty inbox before flushing a partial
 /// credit return. A sender waiting on that credit needs no further input
 /// to trigger the flush.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const DRAIN_GRACE: Duration = JOB_SLICE;
 
 /// Keep the same worker through frame-sized gaps, but not for a quiet pane.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const WORKER_IDLE: Duration = Duration::from_millis(250);
 
 /// What parsing changes: the screen, and a remote terminal's output taken
@@ -81,7 +81,7 @@ pub(super) struct Parsed {
 	/// The host's latest surface-clock sample and when it was taken. The
 	/// background parser advances it before stamping incoming node ages;
 	/// an idle owner's last poll is not the time new output arrived.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	surface_clock:     Option<(u64, Instant)>,
 	/// Output taken from the inbox; consumed chunks are released as they finish.
 	backlog:           VecDeque<Output>,
@@ -90,7 +90,7 @@ pub(super) struct Parsed {
 impl Parsed {
 	/// Advance a realtime clock for an opted-in background mirror, even
 	/// when its owner must do the parsing. A virtual sample is untouched.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn advance_surface_clock(&mut self) {
 		if let Some((clock, at)) = self.surface_clock {
 			let elapsed = u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -188,7 +188,7 @@ pub(super) struct Lease {
 	/// The lock the owner holds, from its first access until its turn ends.
 	held:  OnceCell<ArcMutexGuard<RawMutex, Parsed>>,
 	/// The job parsing in the background, once there is one.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	job:   Option<Arc<Job>>,
 }
 
@@ -198,15 +198,15 @@ impl Lease {
 	pub(super) fn new(screen: Screen) -> Self {
 		let parsed = Parsed {
 			screen,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			surface_clock: None,
 			backlog: VecDeque::new(),
 		};
 		Self {
-			state: Arc::new(Mutex::new(parsed)),
-			held: OnceCell::new(),
-			#[cfg(not(target_arch = "wasm32"))]
-			job: None,
+			state:              Arc::new(Mutex::new(parsed)),
+			held:               OnceCell::new(),
+			#[cfg(native)]
+			job:                None,
 		}
 	}
 
@@ -232,7 +232,7 @@ impl Lease {
 			SurfaceClock::Fixed(ms) => ms,
 		};
 		state.screen.set_surface_clock(now);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			state.surface_clock = match clock {
 				SurfaceClock::Realtime { ms, at } => Some((ms, at)),
@@ -261,7 +261,7 @@ impl Lease {
 		if let Some(guard) = self.state.try_lock_arc() {
 			return guard;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(job) = &self.job {
 			return job.hand_over();
 		}
@@ -273,7 +273,7 @@ impl Lease {
 	/// to start on output pushed, or parsed output the owner has not pumped
 	/// (its events wait in the screen).
 	pub(super) fn backlogged(&self) -> bool {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(job) = &self.job {
 			let phase = job.phase.load(Ordering::Acquire);
 			// SETTLING keeps frames coming across a brief refill gap. An
@@ -293,7 +293,7 @@ impl Lease {
 	/// lease: a worker settling its credit timer isn't unparsed output.
 	pub(super) fn exit_pending(&self, inbox: &Inbox) -> bool {
 		let pending = self.get().backlogged() || inbox.pending();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(job) = &self.job {
 			if pending {
 				// The owner already knows there is work. Even if it consists
@@ -311,7 +311,7 @@ impl Lease {
 	/// [`PARSE_BUDGET`], copied to `tee` when given. True when the screen
 	/// changed.
 	pub(super) fn pump(&mut self, inbox: &Inbox, tee: Option<&mut Tee>) -> bool {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(job) = &self.job {
 			// Locked for the owner's turn first: whatever the job marked
 			// fresh is in the screen by now.
@@ -341,7 +341,7 @@ impl Lease {
 	/// Ends the owner's turn: a job that parked while the owner held the
 	/// state parses on. Nothing without a job, whose owner keeps the lock.
 	pub(super) fn release(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(job) = &self.job
 			&& job.phase.load(Ordering::Acquire) != ON_OWNER
 		{
@@ -356,7 +356,7 @@ impl Lease {
 	/// Hands parsing to a [`Job`] fed by `inbox`, waking the owner with
 	/// `wake`, and starts it on what `inbox` holds already. Nothing when a
 	/// job parses already.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn parse_in_background(&mut self, inbox: &Inbox, wake: Wake) {
 		if self.job.is_some() {
 			return;
@@ -386,7 +386,7 @@ impl Lease {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Lease {
 	fn drop(&mut self) {
 		if let Some(job) = &self.job {
@@ -404,26 +404,26 @@ impl Drop for Lease {
 }
 
 /// A [`Job`] neither queued nor parsing: output pushed starts it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const IDLE: u8 = 0;
 /// A [`Job`] with a slice ready to parse.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const RUNNING: u8 = 1;
 /// A [`Job`] waiting for the owner's turn to end ([`Lease::release`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PARKED: u8 = 2;
 /// The inbox just ran dry. More output wakes the same worker; confirmed
 /// silence ends the busy period and flushes any partial credit return.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SETTLING: u8 = 3;
 /// The OS refused the burst thread. The inbox still owns delivery wakes,
 /// but the owner pumps the queue directly from now on.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const ON_OWNER: u8 = 4;
 
 /// Whether a burst has a worker. Its mutex serializes starting a thread
 /// with retiring it; the phase says whether that thread has work.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Worker {
 	Absent,
@@ -439,7 +439,7 @@ enum Worker {
 /// while [`Lease::backlogged`] says so, and once it ends. Waking it for
 /// every slice parsed would only have it take the state from the job
 /// more often than it draws.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) struct Job {
 	/// The state the owner leases.
 	state:  Arc<Mutex<Parsed>>,
@@ -466,7 +466,7 @@ pub(super) struct Job {
 	wake:   Wake,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Job {
 	/// Output arrived: starts the job, unless it runs already (it takes the
 	/// output before it stops) or waits for the owner's turn to end.
@@ -682,7 +682,7 @@ impl Job {
 	}
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::{
 		fmt::Write as _,

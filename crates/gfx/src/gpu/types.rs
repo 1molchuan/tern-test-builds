@@ -718,7 +718,7 @@ pub enum SurfaceTarget {
 	#[cfg(target_os = "android")]
 	Window(NonNull<c_void>),
 	/// An HTML canvas.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	Canvas(web_sys::HtmlCanvasElement),
 }
 

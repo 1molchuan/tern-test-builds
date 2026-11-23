@@ -231,7 +231,7 @@ enum Mode {
 	/// Move a pane or a tab to another window.
 	MoveToWindow(Moving),
 	/// Show one of host `0`'s windows.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	HostWindows(HostId),
 	/// Float pane `0` over a block.
 	PipOver(u64),
@@ -271,12 +271,12 @@ enum Pick {
 	/// A new window.
 	NewWindow,
 	/// The host's window of key `0`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	HostWindow(String),
 }
 
 /// A remote host's windows as Switch host window… follows them.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct HostWindows {
 	/// Its daemon's summaries.
 	feed:    crate::daemon::client::AttentionFeed,
@@ -359,7 +359,7 @@ pub struct Picker {
 	/// The open host path ask.
 	asked:    Option<PathPick>,
 	/// The host windows Switch host window… lists.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	windows:  Option<HostWindows>,
 }
 
@@ -582,7 +582,7 @@ pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
 /// Its windows arrive from its daemon and stay current while the picker
 /// shows them. A toast says why when the host can't list them (not
 /// connected, or too old).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn open_host_windows(app: &mut Tern, host: HostId) {
 	let name = app.session.host(host).map_or_default(|h| h.name.clone());
 	let feed = match app.session.follow_host_windows(host) {
@@ -814,7 +814,7 @@ fn dismiss(app: &mut Tern) {
 	app.picker.walk = None;
 	app.picker.listing = None;
 	app.picker.walked.clear();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.picker.windows = None;
 		app.picker.walking = false;
@@ -936,7 +936,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::MoveTo(_) => ("move", None),
 		Mode::MoveToSession(_) => ("move-session", None),
 		Mode::MoveToWindow(_) => ("move-window", None),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Mode::HostWindows(_) => ("host-windows", None),
 		Mode::PipOver(_) => ("pip-over", None),
 		Mode::SendTo(_) => ("send", None),
@@ -963,9 +963,9 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 /// Takes the children and what the background walk found so far and
 /// re-lists (called on wakes).
 pub fn poll(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let windows = take_windows(app);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let windows = false;
 	if take_listed(app) | windows {
 		render(app);
@@ -974,7 +974,7 @@ pub fn poll(app: &mut Tern) {
 
 /// Takes the host's newest summary of its windows; true when it changed
 /// and the list should be rebuilt.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn take_windows(app: &mut Tern) -> bool {
 	let Some(windows) = &mut app.picker.windows else {
 		return false;
@@ -1438,7 +1438,7 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
 		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),
 		Some(Mode::MoveToWindow(_)) => window_rows(app, query),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Some(Mode::HostWindows(host)) => host_window_rows(app, *host, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
 		Some(Mode::SendTo(_)) => agent_rows(app, query),
@@ -1679,7 +1679,7 @@ fn window_rows(app: &Tern, query: &str) -> Vec<Row> {
 /// last listed them, the first window first (the ones a window shows, then
 /// those whose sessions run with no window open), each with its panes; the
 /// one this window shows is checked. Nothing until the first list arrives.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn host_window_rows(app: &Tern, host: HostId, query: &str) -> Vec<Row> {
 	let Some(summary) = app.picker.windows.as_ref().and_then(|w| w.summary.as_ref()) else {
 		return Vec::new();
@@ -1883,7 +1883,7 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			app.render();
 			super::stage::focus_grid(app);
 		},
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		(Mode::HostWindows(host), Pick::HostWindow(key)) => {
 			dismiss(app);
 			app.session.show_host_window(host, key);
@@ -2137,7 +2137,7 @@ mod tests {
 	/// the one with no window open, each with its panes, and checks the one
 	/// shown; it follows the host's later lists.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn switch_host_window_lists_every_window_of_the_host() {
 		use crate::{
 			attention::AttentionState,

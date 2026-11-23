@@ -12,6 +12,9 @@ serde.workspace = true
 
 # Browsers and iOS have no process table to sample: only the data types build
 # there.
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 parking_lot.workspace = true
 # `user::Account`: process owners' names.

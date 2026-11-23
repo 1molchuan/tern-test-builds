@@ -4,12 +4,12 @@
 
 use std::any::Any;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::{Value, json};
 #[cfg(feature = "tray")]
 use stencil_platform::Tray;
 use stencil_platform::{Action, Host, Menu, Point};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
@@ -205,7 +205,7 @@ impl Menus {
 	/// Headless: applies context-menu requests without a host (a close
 	/// request closes the open menu, a new one replaces it). Returns whether
 	/// an open menu closed.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn settle(&mut self) -> bool {
 		let closed = std::mem::take(&mut self.close) && self.open.take().is_some();
 		match self.pending.take() {
@@ -221,7 +221,7 @@ impl Menus {
 	}
 
 	/// Whether a context menu is shown.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub const fn popup_open(&self) -> bool {
 		self.open.is_some()
 	}
@@ -229,7 +229,7 @@ impl Menus {
 	/// Where the enabled action `id` can be chosen: in the open context menu
 	/// (`Some(true)`), the menu bar, Dock menu or tray menu (`Some(false)`),
 	/// or nowhere (`None`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn find(&self, id: &str) -> Option<bool> {
 		if self
 			.open
@@ -253,7 +253,7 @@ impl Menus {
 	/// The `menus` control command's JSON: the menu bar, Dock menu, tray and
 	/// open context menu (`dock` and `tray` are `null` without the `tray`
 	/// feature).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn json(&self) -> Value {
 		#[cfg(feature = "tray")]
 		let (dock, tray) = (
@@ -279,7 +279,7 @@ impl Menus {
 }
 
 /// The `menus` JSON of a document without [`Menus`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn no_menus_json() -> Value {
 	Menus::default().json()
 }
@@ -294,7 +294,7 @@ pub fn swallowed_release(doc: &Document) -> Option<InputEvent> {
 }
 
 /// A menu's rows as JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn menu_json(menu: &Menu) -> Value {
 	Value::Array(menu.items.iter().map(item_json).collect())
 }
@@ -302,7 +302,7 @@ fn menu_json(menu: &Menu) -> Value {
 /// One row as JSON: actions with their state, nested submenus, roles as
 /// `{"role":"copy"}`, separators, headers, and share rows as
 /// `{"share":label,"title":…,"text":…,"urls":[…],"files":[…]}`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn item_json(item: &MenuItem) -> Value {
 	match item {
 		MenuItem::Action(action) => action_json(action),
@@ -334,7 +334,7 @@ fn item_json(item: &MenuItem) -> Value {
 
 /// An action row: id, label, enabled, and its check mark, shortcut and
 /// sublabel when it has them.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn action_json(action: &Action) -> Value {
 	let mut row = json!({ "id": action.id, "label": action.label, "enabled": action.enabled });
 	if let Some(check) = action.check {
@@ -351,7 +351,7 @@ fn action_json(action: &Action) -> Value {
 }
 
 /// A submenu row with its rows nested.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn submenu_json(sub: &Submenu) -> Value {
 	let mut row =
 		json!({ "label": sub.label, "enabled": sub.enabled, "items": menu_json(&sub.menu) });
@@ -368,7 +368,7 @@ fn submenu_json(sub: &Submenu) -> Value {
 }
 
 /// A role's JSON name (lower camel case).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const fn role_name(role: Role) -> &'static str {
 	match role {
 		Role::About => "about",
@@ -391,7 +391,7 @@ const fn role_name(role: Role) -> &'static str {
 	}
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use super::*;
 

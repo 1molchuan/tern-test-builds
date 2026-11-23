@@ -70,6 +70,7 @@ stencil-thread.workspace = true
 [build-dependencies]
 prost-build.workspace = true
 protox.workspace = true
+stencil-cfg.workspace = true
 # Unused: the runtime features of prost-build's and protox's dependencies, so
 # the script and the runtime share one build of each ("One build", workspace
 # manifest).

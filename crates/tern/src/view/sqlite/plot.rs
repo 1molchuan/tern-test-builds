@@ -50,7 +50,7 @@ use stencil_db::sqlite::{
 	project::{LineStyle, PlotSeries, PlotSettings, PointShape},
 	rows::RowCache,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Chip, ColorPicker, ColorPickerHandle, Empty, MenuItem, Select, SelectHandle, SelectOption,
@@ -1730,7 +1730,7 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 			_ => None,
 		})
 		.unwrap_or_else(|| String::from("plot.png"));
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		render(app, id, Format::Png, move |app, bytes| match bytes {
 			Ok(bytes) => {
 				super::save_file_then(
@@ -2172,7 +2172,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |m: &str| CommandError::Failed(m.to_owned());
 		let column = |app: &Tern, name: &str| {

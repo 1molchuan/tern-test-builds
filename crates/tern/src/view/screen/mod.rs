@@ -45,7 +45,7 @@
 
 mod input;
 mod paint;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};

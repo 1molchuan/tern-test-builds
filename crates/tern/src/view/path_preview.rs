@@ -56,7 +56,7 @@ const AROUND: u32 = 3;
 /// Most characters of a line kept (the card clips long lines anyway).
 const MAX_CHARS: usize = 240;
 /// Most bytes read of a file on this machine before giving up on the line.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SCAN_BYTES: u64 = 8 << 20;
 /// The card's inset from the screen's sides (px).
 const MARGIN: f32 = 16.0;
@@ -80,8 +80,7 @@ const RADIUS: f32 = 14.0;
 const FADE_MS: f64 = 160.0;
 /// Whether the platform has a share sheet for Share… (Android's is not
 /// reached yet; Linux has none).
-const SHARES: bool =
-	cfg!(any(target_os = "ios", target_os = "macos", windows, target_arch = "wasm32"));
+const SHARES: bool = cfg!(any(target_os = "ios", target_os = "macos", windows, wasm));
 
 /// The preview's state.
 #[derive(Default)]
@@ -111,7 +110,7 @@ struct Pop {
 	/// What it previews.
 	target:   Target,
 	/// The worker reading the lines on this machine.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	rx:       Option<flume::Receiver<Option<Lines>>>,
 	/// The lines are being fetched through the host's hub.
 	fetching: bool,
@@ -221,7 +220,7 @@ fn pick(bytes: &[u8], line: u32) -> Option<Lines> {
 
 /// The lines around `line` in file `path` on this machine, read until
 /// them (at most [`SCAN_BYTES`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn read_local(path: &Path, line: u32) -> Option<Lines> {
 	use std::io::{BufRead, Read};
 	let file = std::fs::File::open(path).ok()?;
@@ -395,7 +394,7 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 		layer: Some(layer),
 		pane,
 		target,
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		rx: None,
 		fetching: false,
 	});
@@ -544,7 +543,7 @@ fn load(app: &mut Tern) {
 		show(app, picker.done());
 		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if hosts::on_this_machine(file.host) {
 		let (tx, rx) = flume::bounded(1);
 		let wake = app.session.waker_for(super::woken::Source::Termlinks);
@@ -581,7 +580,7 @@ pub(super) fn poll(app: &mut Tern) {
 	let Some(pop) = app.links.preview.pop.as_mut() else {
 		return;
 	};
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(rx) = &pop.rx
 		&& let Ok(lines) = rx.try_recv()
 	{

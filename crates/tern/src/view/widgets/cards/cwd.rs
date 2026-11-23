@@ -450,7 +450,7 @@ impl Worker {
 	fn start(wake: stencil_thread::Wake) -> Option<Self> {
 		let (ask, asks) = flume::unbounded::<PathBuf>();
 		let (tell, done) = flume::unbounded::<Listing>();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let run = move || {
 				while let Ok(mut dir) = asks.recv() {
@@ -473,7 +473,7 @@ impl Worker {
 			}
 			Some(Self { ask, done })
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		{
 			let _ = (wake, asks, tell);
 			drop((ask, done));

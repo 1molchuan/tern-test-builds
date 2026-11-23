@@ -11,6 +11,9 @@ flume.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon.workspace = true
 

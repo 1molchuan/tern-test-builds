@@ -98,13 +98,13 @@ impl std::fmt::Display for Nth {
 impl Arg for Nth {}
 
 /// Settle time after a `pip` command (ms): the landing spring and a bit.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) const SCRIPT_MS: f64 = 650.0;
 
 impl Script {
 	/// The `PiP` a command names: `#n` in the active tab's list, else the
 	/// focused `PiP`, else the newest.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn pick(app: &Tern, nth: Option<Nth>) -> Option<u64> {
 		let tab = app.session.tab()?;
 		match nth {
@@ -117,7 +117,7 @@ impl Script {
 	}
 
 	/// Runs it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(
 		&self,
 		app: &mut Tern,
@@ -265,7 +265,7 @@ impl Script {
 }
 
 /// Lifts `PiP` `id` as a press on its center would (scripts).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::CommandError> {
 	let fail = || {
 		stencil_harness::CommandError::Failed(String::from("that picture in picture is not shown"))

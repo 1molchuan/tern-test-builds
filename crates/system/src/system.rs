@@ -13,12 +13,12 @@ use std::{
 	fmt,
 	path::{Path, PathBuf},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{collections::VecDeque, fs, sync::Arc};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::{Value, json};
 use stencil_platform::{
 	self as platform, Accelerator, AppPhase, ClipboardData, Contents, DialogId, DialogResult,
@@ -26,15 +26,15 @@ use stencil_platform::{
 	KeepAwake, LiveActivity, LiveActivityEnd, MessageBox, Notification, OpenDialog, Permission,
 	PowerEvent, Progress, PushKey, PushToken, Rect, SaveDialog, ShareData, Sound,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_window::associations;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::commands::DialogAnswer;
 
 /// How many requests the `system` command's `log` keeps.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const LOG_LEN: usize = 256;
 
 /// Seconds between re-reads of the permissions while one asked for is not
@@ -355,7 +355,7 @@ impl AssocJob {
 
 	/// Headless: its result without touching the system, given whether the
 	/// associations are registered (updated).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn simulate(self, registered: &mut bool) -> SystemEvent {
 		match self {
 			Self::Register => {
@@ -454,7 +454,7 @@ pub struct System {
 	/// The last haptic id handed out.
 	last_haptic:       u64,
 	/// Haptic requests awaiting headless replies.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	haptics:           Vec<(HapticId, HapticFeedback)>,
 	/// The app's haptic preference (false by default, so requests are allowed).
 	haptics_disabled:  bool,
@@ -470,16 +470,16 @@ pub struct System {
 	posted:            Vec<Notification>,
 	/// The app asked to register with the push service, for inspection and
 	/// the `push-token` command.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	push_asked:        bool,
 	/// The keys last given for pushed payloads, for inspection.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	push_keys:         Vec<PushKey>,
 	/// Whether the host shows live surfaces, as it said at attach and at
 	/// the app's last phase; `None` headless.
 	live_allowed:      Option<bool>,
 	/// The live surfaces shown and not ended, for inspection.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	live:              Vec<LiveActivity>,
 	/// Recent documents added, oldest first (since the last clear).
 	recent:            Vec<PathBuf>,
@@ -505,16 +505,16 @@ pub struct System {
 	/// Host time of the next permission re-read while one is awaited.
 	next_poll:         f64,
 	/// Results of calls running on worker threads.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	inbox:             Arc<Mutex<Vec<SystemEvent>>>,
 	/// The latest one-shot requests, for inspection.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	log:               VecDeque<Value>,
 }
 
 impl System {
 	/// Remembers a one-shot request for the `system` control command.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn record(&mut self, entry: Value) {
 		if self.log.len() == LOG_LEN {
 			self.log.pop_front();
@@ -526,7 +526,7 @@ impl System {
 	fn dialog(&mut self, dialog: Dialog, then: Then) -> DialogId {
 		self.last_dialog += 1;
 		let id = DialogId(self.last_dialog);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "dialog", "id": id.0, "kind": dialog.kind() }));
 		self.pending.push((id, dialog));
 		self.thens.push((id, then));
@@ -536,7 +536,7 @@ impl System {
 
 	/// Queues shell call `call`.
 	fn shell(&mut self, call: Call) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(call_json(&call));
 		self.queue.push(Request::Shell(call));
 	}
@@ -656,7 +656,7 @@ impl System {
 	pub fn haptic(&mut self, feedback: HapticFeedback) -> HapticId {
 		self.last_haptic += 1;
 		let id = HapticId(self.last_haptic);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "haptic", "id": id.0, "feedback": feedback.name() }));
 		self.queue.push(Request::Haptic(id, feedback));
 		id
@@ -696,7 +696,7 @@ impl System {
 
 	/// Plays the system alert sound.
 	pub fn beep(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "beep" }));
 		self.queue.push(Request::Beep);
 	}
@@ -704,7 +704,7 @@ impl System {
 	/// Posts `notification`, replacing a posted one with the same id; a
 	/// click arrives as [`SystemEvent::NotificationClicked`].
 	pub fn notify(&mut self, notification: Notification) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "notify", "id": notification.id }));
 		match self.posted.iter_mut().find(|n| n.id == notification.id) {
 			Some(posted) => posted.clone_from(&notification),
@@ -730,7 +730,7 @@ impl System {
 	/// arrives as [`SystemEvent::PushToken`], and again whenever the system
 	/// replaces it. No-op on a desktop and the web, where no event follows.
 	pub fn register_push(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.record(json!({ "op": "register-push" }));
 			self.push_asked = true;
@@ -743,7 +743,7 @@ impl System {
 	/// and what shows it runs while the app does not. No-op on a desktop and
 	/// the web.
 	pub fn set_push_keys(&mut self, keys: &[PushKey]) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.record(json!({
 				"op": "push-keys",
@@ -770,7 +770,7 @@ impl System {
 	/// [`SystemEvent::LiveActivityAnswer`]. A refusal is logged; nothing
 	/// shows where [`System::live_activities`] is false.
 	pub fn live_activity(&mut self, activity: LiveActivity) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.record(json!({
 				"op": "live-activity", "id": activity.id, "alert": activity.alert,
@@ -785,7 +785,7 @@ impl System {
 
 	/// The live surfaces shown and not ended, oldest first, as `system`
 	/// lists them: what a test of a document asserts.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn shown_live_activities(&self) -> &[LiveActivity] {
 		&self.live
 	}
@@ -793,7 +793,7 @@ impl System {
 	/// Ends the live surface `id` on `state` (`None`: the state it shows),
 	/// leaving the screen as `end` says. No-op without one.
 	pub fn end_live_activity(&mut self, id: &str, state: Option<&str>, end: LiveActivityEnd) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.record(json!({
 				"op": "end-live-activity",
@@ -818,7 +818,7 @@ impl System {
 	/// the outcome arrives as [`SystemEvent::ShareFinished`], a refusal as
 	/// [`SystemEvent::Failed`].
 	pub fn share(&mut self, data: ShareData, anchor: Rect) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let mut entry = share_json(&data);
 			entry["op"] = json!("share");
@@ -833,7 +833,7 @@ impl System {
 	/// handler of its schemes, on a worker thread: success arrives as
 	/// [`SystemEvent::Associations`], a refusal as [`SystemEvent::Failed`].
 	pub fn register_associations(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "register-associations" }));
 		self.queue.push(Request::Associations(AssocJob::Register));
 	}
@@ -843,7 +843,7 @@ impl System {
 	/// result arrives as [`SystemEvent::Associations`] or
 	/// [`SystemEvent::Failed`].
 	pub fn unregister_associations(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "unregister-associations" }));
 		self.queue.push(Request::Associations(AssocJob::Unregister));
 	}
@@ -852,7 +852,7 @@ impl System {
 	/// `isDefaultProtocolClient`), on a worker thread; the answer arrives as
 	/// [`SystemEvent::DefaultForScheme`].
 	pub fn is_default_for_scheme(&mut self, scheme: &str) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "is-default-for-scheme", "scheme": scheme }));
 		self
 			.queue
@@ -861,7 +861,7 @@ impl System {
 
 	/// Removes the notification `id` (posted or delivered).
 	pub fn remove_notification(&mut self, id: &str) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "remove-notification", "id": id }));
 		self.posted.retain(|n| n.id != id);
 		self.queue.push(Request::RemoveNotification(id.to_owned()));
@@ -869,7 +869,7 @@ impl System {
 
 	/// Replaces the clipboard with `data`'s flavors.
 	pub fn set_clipboard(&mut self, data: ClipboardData) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(clipboard_json(&data));
 		self.queue.push(Request::Clipboard(data));
 	}
@@ -877,7 +877,7 @@ impl System {
 	/// Bounces the Dock icon / flashes the taskbar button: once, or
 	/// (`critical`) until the app is activated.
 	pub fn request_attention(&mut self, critical: bool) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "attention", "critical": critical }));
 		self.queue.push(Request::Attention(critical));
 	}
@@ -887,7 +887,7 @@ impl System {
 	/// the window restored and in the foreground (Windows), raised as far as
 	/// the server lets (Linux).
 	pub fn activate_app(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "activate-app" }));
 		self.queue.push(Request::Activate);
 	}
@@ -895,7 +895,7 @@ impl System {
 	/// Gives the front back to the app before this one: hidden (macOS ⌘H),
 	/// the window minimized (Windows, Linux).
 	pub fn hide_app(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "hide-app" }));
 		self.queue.push(Request::Hide);
 	}
@@ -906,7 +906,7 @@ impl System {
 		if self.recent.last().is_some_and(|last| last == path) {
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "add-recent", "path": path.to_string_lossy() }));
 		self.recent.retain(|p| p != path);
 		self.recent.push(path.to_owned());
@@ -919,7 +919,7 @@ impl System {
 		if self.cleared {
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "clear-recent" }));
 		self.recent.clear();
 		self.cleared = true;
@@ -1045,7 +1045,7 @@ impl System {
 	/// it once per permission until answered in System Settings); the
 	/// answer shows in [`System::permission`] once granted.
 	pub fn request_permission(&mut self, permission: Permission) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "request-permission", "permission": permission.name() }));
 		self.awaiting[slot(permission)] = true;
 		self.queue.push(Request::PermissionPrompt(permission));
@@ -1056,7 +1056,7 @@ impl System {
 	/// [`System::permission`] once granted, a failure (no such pane off
 	/// macOS) arrives as [`SystemEvent::Failed`].
 	pub fn open_permission_settings(&mut self, permission: Permission) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "open-permission-settings", "permission": permission.name() }));
 		self.awaiting[slot(permission)] = true;
 		self.queue.push(Request::PermissionSettings(permission));
@@ -1066,7 +1066,7 @@ impl System {
 	/// failure (undecodable audio, no sound off macOS) arrives as
 	/// [`SystemEvent::Failed`].
 	pub fn play_sound(&mut self, key: &'static str, sound: Sound) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({
 			"op": "play-sound", "key": key, "bytes": sound.data.len(),
 			"volume": sound.clamped_volume(), "looped": sound.looped,
@@ -1076,7 +1076,7 @@ impl System {
 
 	/// Stops what plays under `key`.
 	pub fn stop_sound(&mut self, key: &'static str) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.record(json!({ "op": "stop-sound", "key": key }));
 		self.queue.push(Request::StopSound(key));
 	}
@@ -1177,24 +1177,24 @@ impl System {
 				},
 				Request::NotificationPermission => {
 					tracing::debug!("system request: notification permission");
-					#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+					#[cfg(not(desktop))]
 					host.request_notification_permission();
 				},
 				Request::PushRegister => {
 					tracing::debug!("system request: push registration");
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					host.register_push();
 				},
 				Request::PushKeys(keys) => {
 					tracing::debug!(grants = keys.len(), "system request: push keys");
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					host.set_push_keys(&keys);
 				},
 				Request::LiveActivity(activity) => {
 					tracing::debug!("system request: live activity");
 					if let Err(error) = host.live_activity(&activity) {
 						tracing::warn!(%error, "the host failed to show a live activity");
-						#[cfg(not(target_arch = "wasm32"))]
+						#[cfg(native)]
 						self.live.retain(|a| a.id != activity.id);
 					}
 				},
@@ -1309,7 +1309,7 @@ impl System {
 	/// through [`System::take_events`] (waking the host); inline where there
 	/// are no threads (the web) or none could start.
 	fn spawn(&mut self, host: &Host, job: AssocJob) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let inbox = Arc::clone(&self.inbox);
 			let proxy = host.proxy();
@@ -1326,7 +1326,7 @@ impl System {
 				self.events.push(fallback.run());
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		{
 			let _ = host;
 			self.events.push(job.run());
@@ -1393,7 +1393,7 @@ impl System {
 	/// The failures and results of the pushes (and of their worker threads)
 	/// since the last call.
 	pub(crate) fn take_events(&mut self) -> Vec<SystemEvent> {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.events.append(&mut self.inbox.lock());
 		std::mem::take(&mut self.events)
 	}
@@ -1425,7 +1425,7 @@ impl System {
 }
 
 /// Driver answers and inspection.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl System {
 	/// Headless: applies requests without a host. Haptics wait for an explicit
 	/// scenario reply; disabled haptics and registration results wait in
@@ -1645,7 +1645,7 @@ impl System {
 }
 
 /// The truthful backend acknowledgement or explicit failure as inspection JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn haptic_result_json(result: &Result<HapticOutcome, HostError>) -> Value {
 	match result {
 		Ok(HapticOutcome::Submitted) => json!({ "status": "submitted" }),
@@ -1669,12 +1669,12 @@ const fn slot(permission: Permission) -> usize {
 }
 
 /// The `system` JSON of a document without [`System`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn no_system_json() -> Value {
 	System::default().json()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Dialog {
 	/// The kind's JSON name.
 	const fn kind(&self) -> &'static str {
@@ -1828,7 +1828,7 @@ impl Dialog {
 }
 
 /// File filters as JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn filters_json(filters: &[platform::FileFilter]) -> Value {
 	filters
 		.iter()
@@ -1854,7 +1854,7 @@ const fn call_kind(call: &Call) -> &'static str {
 }
 
 /// A shell call's log entry.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn call_json(call: &Call) -> Value {
 	match call {
 		Call::OpenUrl(url) => json!({ "op": "open-url", "url": url }),
@@ -1880,7 +1880,7 @@ fn call_json(call: &Call) -> Value {
 }
 
 /// What a share carries, as JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn share_json(data: &ShareData) -> Value {
 	json!({
 		"title": data.title,
@@ -1891,7 +1891,7 @@ pub fn share_json(data: &ShareData) -> Value {
 }
 
 /// A clipboard write's log entry (an image as its pixel size).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn clipboard_json(data: &ClipboardData) -> Value {
 	json!({
 		"op": "clipboard",
@@ -1904,7 +1904,7 @@ fn clipboard_json(data: &ClipboardData) -> Value {
 
 /// A live surface as JSON, its state as the object it encodes (as text
 /// when it is none).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn live_activity_json(activity: &LiveActivity) -> Value {
 	let state = serde_json::from_str(&activity.state).unwrap_or_else(|_| json!(activity.state));
 	json!({
@@ -1916,7 +1916,7 @@ fn live_activity_json(activity: &LiveActivity) -> Value {
 }
 
 /// A notification as JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn notification_json(n: &Notification) -> Value {
 	json!({
 		"id": n.id,
@@ -1938,7 +1938,7 @@ fn notification_json(n: &Notification) -> Value {
 
 /// A progress indicator as JSON: `{"state":…}` plus the fraction when it
 /// has one.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn progress_json(progress: Progress) -> Value {
 	match progress {
 		Progress::None => json!({ "state": "none" }),
@@ -1950,7 +1950,7 @@ fn progress_json(progress: Progress) -> Value {
 }
 
 /// A display as JSON (rects as `[x, y, w, h]` in screen points).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn display_json(d: &Display) -> Value {
 	let rect = |r: platform::Rect| [r.x, r.y, r.w, r.h];
 	json!({
@@ -1961,7 +1961,7 @@ fn display_json(d: &Display) -> Value {
 	})
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use super::*;
 

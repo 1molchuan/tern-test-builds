@@ -49,7 +49,7 @@ mod io;
 mod ops;
 mod phone;
 mod render;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 
 use std::{
@@ -105,7 +105,7 @@ pub struct Boards {
 	/// older look.
 	probes:           u64,
 	/// Closed files retain model identities across API edits.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) files: std::sync::Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
 }
 

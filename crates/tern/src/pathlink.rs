@@ -19,9 +19,9 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::{Receiver, Sender};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 
 use crate::session::hosts::{self, HostId};
@@ -401,17 +401,17 @@ pub struct Exists {
 	/// Questions to other machines' hubs in flight, by file service ticket.
 	tickets: HashMap<u64, (HostId, PathBuf)>,
 	/// Questions to the worker, once it runs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	tx:      Option<Sender<PathBuf>>,
 	/// Its answers.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	rx:      Option<Receiver<(PathBuf, Kind)>>,
 }
 
 impl Exists {
 	/// Starts the worker (once); `wake` wakes the window when answers
 	/// arrive.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn start(&mut self, wake: Wake) {
 		if self.tx.is_some() {
 			return;
@@ -430,7 +430,7 @@ impl Exists {
 	}
 
 	/// Whether the worker runs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub const fn started(&self) -> bool {
 		self.tx.is_some()
 	}
@@ -454,7 +454,7 @@ impl Exists {
 			return;
 		}
 		if hosts::on_this_machine(host) {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if let Some(tx) = &self.tx
 				&& tx.send(path.to_path_buf()).is_ok()
 			{
@@ -504,7 +504,7 @@ impl Exists {
 	}
 
 	/// Takes the worker's answers; true when any arrived.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn poll(&mut self) -> bool {
 		let mut any = false;
 		while let Some(Ok((path, kind))) = self.rx.as_ref().map(Receiver::try_recv) {
@@ -515,7 +515,7 @@ impl Exists {
 	}
 
 	/// Takes the worker's answers: a browser tab has none.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub const fn poll(&mut self) -> bool {
 		false
 	}
@@ -523,7 +523,7 @@ impl Exists {
 
 /// The worker: answers each path asked, a batch at a time, waking the
 /// window after each batch; stops when the view goes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn work(asks: &Receiver<PathBuf>, answers: &Sender<(PathBuf, Kind)>, wake: &Wake) {
 	while let Ok(first) = asks.recv() {
 		let mut batch = vec![first];

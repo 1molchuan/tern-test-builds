@@ -19,6 +19,7 @@ use tempfile as _;
 const PROTO: &str = "proto/term.proto";
 
 fn main() {
+	stencil_cfg::emit();
 	println!("cargo::rerun-if-changed={PROTO}");
 	let descriptors = protox::compile([PROTO], ["proto"])
 		.unwrap_or_else(|error| panic!("the snapshot schema does not compile:\n{error:?}"));

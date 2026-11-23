@@ -31,6 +31,9 @@ stencil-window.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

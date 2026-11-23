@@ -76,7 +76,7 @@ use stencil_git::{
 	asset::Blob,
 	repos::{Opening, Place},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
@@ -106,7 +106,7 @@ const IDS: u64 = 0b0111 << 60;
 const KEPT_BYTES: usize = 256 << 20;
 
 /// Settle time after `media wait` holds (ms): the shown frame.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SETTLED_MS: f64 = 200.0;
 
 /// Whether `id` is a surface media viewer's (top four bits `0111`, see the
@@ -1154,7 +1154,7 @@ impl Script {
 	///
 	/// # Errors
 	/// None so far: every form runs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Wait => {

@@ -9,6 +9,9 @@ authors.workspace = true
 [dependencies]
 serde.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tracing.workspace = true
 

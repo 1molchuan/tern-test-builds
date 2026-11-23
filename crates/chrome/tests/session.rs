@@ -1,6 +1,6 @@
 //! [`Chrome`] and the kit's sheets in headless sessions: the tooltip overlay
 //! and chrome text selection.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(native)]
 
 use std::path::PathBuf;
 

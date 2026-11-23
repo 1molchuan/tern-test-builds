@@ -82,7 +82,7 @@ impl<T> Registry<T> {
 
 	/// Every session with its id, cloned out so the lock can go before they
 	/// act.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn cloned(&self) -> Vec<(u64, T)>
 	where
 		T: Clone,
@@ -160,7 +160,7 @@ pub(super) struct ConnMeta {
 	/// This phone's app left the front ([`Client::presence`]): said again
 	/// to each connection a reconnected link reaches, which would take it
 	/// for active.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) away:     AtomicBool,
 	/// [`Panes::pull`]'s generation, stored under the panes lock whenever it
 	/// can change, so pane credit and the link's queue check it without
@@ -318,7 +318,7 @@ impl Shared {
 				focused: AtomicBool::new(true),
 				quit: AtomicBool::new(false),
 				stalled: AtomicBool::new(false),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				away: AtomicBool::new(false),
 				pull_gen,
 			},
@@ -341,7 +341,7 @@ impl Shared {
 
 	/// Notes what the remote host's service said it is at a login (each
 	/// reconnect may reach another build).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn serviced(&self, service: crate::daemon::remote::Service) {
 		self.session.lock().service = Some(service);
 		self.mark(Source::All);
@@ -500,7 +500,7 @@ impl Shared {
 
 	/// Whether a sync request made for connection `generation` may still go
 	/// out: the link has not dropped since.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn pull_current(&self, generation: u64) -> bool {
 		self.meta.pull_gen.load(Ordering::Relaxed) == generation
 	}
@@ -1063,7 +1063,7 @@ impl Shared {
 
 	/// Whether a git request sent in `epoch` may still go out: the link has
 	/// not dropped since.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn git_current(&self, epoch: u64) -> bool {
 		self.git_line().current(epoch)
 	}
@@ -1106,7 +1106,7 @@ impl Shared {
 			session.attention = None;
 		}
 		let line = self.git_line();
-		if cfg!(target_arch = "wasm32") {
+		if cfg!(wasm) {
 			line.end();
 		} else {
 			line.lose();
@@ -1120,7 +1120,7 @@ impl Shared {
 	/// lets SQLite ops through again, then has every session reconnect in
 	/// turn (Files trees, git, screens, processes, profiles, omp, notebooks,
 	/// SQLite: each track re-sends what its engine needs).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn reconnected(&self) {
 		let (events, attending) = {
 			let session = self.session.lock();

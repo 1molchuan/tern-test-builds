@@ -637,7 +637,7 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 	}
 	match reach(from, at, app.tree.drag.session.is_some(), p.term.is_some()) {
 		Some(Reach::There) => Some(Ok(())),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Some(Reach::Upload) => Some(crate::view::upload::client(app, at, "attach").map(drop)),
 		_ => {
 			Some(Err(format!("Files on {} aren't on {}", host_label(app, from), host_label(app, at))))
@@ -875,7 +875,7 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	} else if host != hosts::host_of(pane) {
 		// This machine's files onto another host's terminal (the verdict
 		// lets no other through): their copies there are handed over.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			use crate::view::upload::{self, Target};
 			upload::start(app, hosts::host_of(pane), paths, Target::Pane { pane, paste: false });
@@ -959,13 +959,13 @@ fn tab_verdict(app: &Tern, ev: &Event) -> Option<bool> {
 }
 
 /// Whether `path` on `host` is a folder, as far as this machine can tell.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn is_folder(host: HostId, path: &Path) -> bool {
 	host == hosts::LOCAL && path.is_dir()
 }
 
 /// Never: a browser tab can't tell.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn is_folder(_: HostId, _: &Path) -> bool {
 	false
 }

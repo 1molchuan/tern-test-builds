@@ -603,7 +603,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("shift+cmd+b", Action::Run(Command::NewBrowserBlock)),
 	("alt+shift+cmd+b", Action::Run(Command::NewBrowserPip)),
 	("alt+cmd+g", Action::Run(Command::NewGitBlock)),
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	("alt+cmd+k", Action::Run(Command::NewBoardBlock)),
 	("alt+cmd+e", Action::Run(Command::NewCanvasBlock)),
 	("pc:ctrl+f2", Action::Code(CodeChord::SelectAllMatches)),

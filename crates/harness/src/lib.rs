@@ -24,7 +24,7 @@
 //! ([`control::Control`]). Each line's first word names the
 //! command set that runs it ([`commands`]).
 //! Each gets one JSON line back: `{"ok":true,…}` or `{"ok":false,"error":…}`.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(native)]
 // Unix-domain control sockets on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 

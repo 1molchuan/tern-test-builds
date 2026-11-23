@@ -34,7 +34,7 @@
 mod pen;
 mod source;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
 	cell::RefCell,
@@ -47,7 +47,7 @@ use std::{
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
 use stencil_hash::{HashMap, HashSet};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
@@ -237,7 +237,7 @@ fn run(job: Job) -> Done {
 }
 
 /// Runs jobs in the user pool (the figure on screen waits for its drawing).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Worker {
 	/// Cloned into each job to report back.
 	finished: flume::Sender<Done>,
@@ -245,7 +245,7 @@ struct Worker {
 	done:     flume::Receiver<Done>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Worker {
 	/// No job yet.
 	fn new() -> Self {
@@ -281,13 +281,13 @@ impl Worker {
 }
 
 /// Jobs run on the UI thread when collected (wasm32 has no threads).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 struct Worker {
 	/// Jobs not run yet.
 	queued: VecDeque<Job>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Worker {
 	/// An empty queue.
 	const fn new() -> Self {

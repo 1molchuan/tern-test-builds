@@ -39,7 +39,7 @@ use stencil_platform::{
 	menu::{Command, Entry},
 };
 use stencil_ui::{Document, HasUi, NodeId, Ui};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use {
 	crate::{
 		Driver, FrameTiming,
@@ -285,7 +285,7 @@ pub trait Extension<A: 'static>: 'static {
 	/// The command words it runs ([`Extension::command`]; the devtools'
 	/// `devtools`), which no other set may claim
 	/// (`stencil-harness`'s `Commands`); `None` for none.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn commands(&self) -> Option<CommandSet> {
 		None
 	}
@@ -296,7 +296,7 @@ pub trait Extension<A: 'static>: 'static {
 	///
 	/// # Errors
 	/// The line does not read or fails.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn command(
 		&mut self,
 		_driver: &mut dyn Driver,
@@ -309,7 +309,7 @@ pub trait Extension<A: 'static>: 'static {
 
 	/// Whether the reply to the command it just ran ([`Extension::command`],
 	/// which returned `Ok(None)`) comes later, from [`Extension::reply`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn awaits(&self) -> bool {
 		false
 	}
@@ -318,20 +318,20 @@ pub trait Extension<A: 'static>: 'static {
 	/// ready; `None` while it waits. Windows ask after every event, wake and
 	/// frame until it comes or the control channel's timeout passes; a
 	/// headless session asks once, right after the command's frame.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn reply(&mut self, _driver: &mut dyn Driver) -> Option<Result<Option<Json>, String>> {
 		None
 	}
 
 	/// Adds its entries to the reply of the `stats` control command on
 	/// `doc` (the web views' `webviews`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn stats(&mut self, _doc: &mut Document, _stats: &mut serde_json::Map<String, Json>) {}
 
 	/// A raw host key event, before the document sees it (windows only):
 	/// whether the extension took it, so the document never sees it (the
 	/// devtools' ⌥⌘I / F12).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn key(&mut self, _driver: &mut dyn Driver, _event: &Event) -> bool {
 		false
 	}
@@ -339,29 +339,29 @@ pub trait Extension<A: 'static>: 'static {
 	/// Runs after each frame's update of the document and on every wake of
 	/// its driver: returns whether it changed the document, so the frame
 	/// updates it again before painting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn serve(&mut self, _driver: &mut dyn Driver) -> bool {
 		false
 	}
 
 	/// Input about to reach the document: whether the extension took it, so
 	/// the document never sees it (the devtools' element picker).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn intercept(&mut self, _driver: &mut dyn Driver, _event: &InputEvent) -> bool {
 		false
 	}
 
 	/// A frame of the document was drawn (the devtools' Performance panel).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn frame(&mut self, _timing: &FrameTiming<'_>) {}
 }
 
 /// What stands in for an extension while it is lent its driver
 /// ([`Extensions::take`]): nothing.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Vacant;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<A: 'static> Extension<A> for Vacant {}
 
 /// The extensions a driver runs around one document of app type `A`, in
@@ -395,13 +395,13 @@ impl<A: 'static> Extensions<A> {
 	}
 
 	/// How many there are.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn len(&self) -> usize {
 		self.list.len()
 	}
 
 	/// Whether there are none.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn is_empty(&self) -> bool {
 		self.list.is_empty()
 	}
@@ -409,25 +409,25 @@ impl<A: 'static> Extensions<A> {
 	/// Takes extension `i` out to lend it its driver, leaving a stand-in
 	/// that does nothing until [`Extensions::put`] puts it back (a
 	/// zero-sized box: no allocation).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take(&mut self, i: usize) -> Box<dyn Extension<A>> {
 		std::mem::replace(&mut self.list[i], Box::new(Vacant))
 	}
 
 	/// Puts extension `i` back after [`Extensions::take`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn put(&mut self, i: usize, extension: Box<dyn Extension<A>>) {
 		self.list[i] = extension;
 	}
 
 	/// Their command sets ([`Extension::commands`]), in registration order.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn commands(&self) -> Vec<CommandSet> {
 		self.list.iter().filter_map(|e| e.commands()).collect()
 	}
 
 	/// The extension whose command set is named `set`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn find(&self, set: &str) -> Option<usize> {
 		self
 			.list
@@ -436,7 +436,7 @@ impl<A: 'static> Extensions<A> {
 	}
 
 	/// [`Extension::frame`] of every extension.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn frame(&mut self, timing: &FrameTiming<'_>) {
 		for extension in &mut self.list {
 			extension.frame(timing);
@@ -541,13 +541,13 @@ impl<A: 'static> Extensions<A> {
 
 	/// Whether extension `i`'s last command replies later
 	/// ([`Extension::awaits`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn awaits(&self, i: usize) -> bool {
 		self.list[i].awaits()
 	}
 
 	/// [`Extension::stats`] of every extension.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn stats(&mut self, doc: &mut Document, stats: &mut serde_json::Map<String, Json>) {
 		for extension in &mut self.list {
 			extension.stats(doc, stats);

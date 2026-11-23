@@ -41,7 +41,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 		return Ok(Some(format!("owned by uid {}", meta.uid())));
 	}
 	// A group whose one member is this user (`umask 002`) counts as nobody.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	if stencil_os::strict::foreign_writers(&meta, me).is_none() {
 		return Ok(None);
 	}
@@ -362,9 +362,9 @@ mod tests {
 		// Debian ships it lets in too (`stencil_os::strict`). Which one the
 		// file's group is depends on who runs the test.
 		let meta = std::fs::metadata(known.path()).expect("stat");
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(hosts)]
 		let shared = stencil_os::strict::foreign_writers(&meta, meta.uid()).is_some();
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		#[cfg(not(hosts))]
 		let shared = true;
 		let want = if shared {
 			Check::Unknown

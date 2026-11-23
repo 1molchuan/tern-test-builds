@@ -21,6 +21,9 @@ web-time.workspace = true
 
 # The engine proper (SQLite, the `REGEXP` dialect, data files as tables, the
 # worker thread): a browser tab only names its data types and the formats.
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arrow-array.workspace = true
 arrow-buffer.workspace = true

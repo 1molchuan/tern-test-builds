@@ -164,7 +164,7 @@ impl EditorHost for Tern {
 		let Some(image) = self.files.pasted.take() else {
 			return false;
 		};
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let Some(name) = save_pasted(self, id, &image) else {
 				stencil_kit::toast(&mut self.ui, "The pasted image can't be saved here", "");
@@ -180,7 +180,7 @@ impl EditorHost for Tern {
 			}
 			true
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		{
 			let _ = (id, image);
 			false

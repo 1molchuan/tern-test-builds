@@ -20,11 +20,11 @@
 //! [`client::Canvases`] in [`wire`] messages inside the daemon protocol.
 
 pub mod client;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod hub;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod store;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests;
 pub mod wire;
 

@@ -16,20 +16,20 @@
 //! A browser's own chooser already offers the three: on the web client
 //! the + opens it at once, for pictures.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{fs::File, io::Read as _, path::Path};
 use std::{io, path::PathBuf};
 
 use stencil_kit::ToastLevel;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_kit::{Menu, MenuItem};
 use stencil_system::{DialogResult, FileFilter, OpenDialog, PickSource};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_tern_icons::Icon;
 use stencil_ui::{Blob, NodeId};
 
 use super::{Tern, menus, touch::Haptic};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::session::hosts;
 
 /// The pictures a program reading pastes takes, by the type it reads them
@@ -47,7 +47,7 @@ const NO_PICTURE: &str = "Only PNG, JPEG, GIF and WebP pictures can be attached"
 /// Opens the + menu of pane `pane`'s composer over its button `anchor`
 /// (which toggles it): Photo Library, Take Photo and Choose Files, each
 /// asking its picker for what to attach ([`pick`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 	let item = |label: &str, icon: Icon, source: PickSource| {
 		MenuItem::new(label)
@@ -67,7 +67,7 @@ pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 
 /// Asks the browser's chooser for a picture to attach to pane `pane`'s
 /// prompt: it offers the photo library, the camera and files itself.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn menu(app: &mut Tern, pane: u64, _anchor: NodeId) {
 	pick(app, pane, PickSource::Photos);
 }
@@ -126,7 +126,7 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 				let picture = mime_of(&blob.bytes).map(|mime| (mime, blob.bytes.to_vec()));
 				Some((blob.name.clone(), Ok(picture)))
 			},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			([], [path]) => Some((super::upload::name_of(path), picture_at(path))),
 			_ => None,
 		};
@@ -147,7 +147,7 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 /// copies them to another machine's pane first), those a picker handed
 /// over whole (Android's documents) copied to the pane's host and pasted
 /// by their paths there.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn files(app: &mut Tern, pane: u64, paths: &[PathBuf], blobs: &[Blob]) {
 	if !paths.is_empty() {
 		super::window::paste_files(app, pane, paths.to_vec());
@@ -166,7 +166,7 @@ fn files(app: &mut Tern, pane: u64, paths: &[PathBuf], blobs: &[Blob]) {
 
 /// The web client attaches pictures alone: a browser's files have no path,
 /// and its host takes none of them.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn files(app: &mut Tern, _pane: u64, _: &[PathBuf], blobs: &[Blob]) {
 	if let Some(first) = blobs.first() {
 		failed(app, &first.name, NO_PICTURE);
@@ -190,7 +190,7 @@ fn failed(app: &mut Tern, name: &str, why: &str) {
 ///
 /// # Errors
 /// The file can't be opened or read.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn picture_at(path: &Path) -> io::Result<Option<(&'static str, Vec<u8>)>> {
 	let mut file = File::open(path)?;
 	let mut bytes = Vec::new();

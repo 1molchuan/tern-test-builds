@@ -44,7 +44,7 @@ use crate::ios::associations as imp;
 use crate::linux::associations as imp;
 #[cfg(all(feature = "associations", target_os = "macos"))]
 use crate::mac::associations as imp;
-#[cfg(all(feature = "associations", target_arch = "wasm32"))]
+#[cfg(all(feature = "associations", wasm))]
 use crate::web::associations as imp;
 #[cfg(all(feature = "associations", windows))]
 use crate::win::associations as imp;

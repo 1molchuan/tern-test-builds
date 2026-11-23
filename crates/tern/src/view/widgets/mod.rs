@@ -32,7 +32,7 @@ mod face;
 mod feeds;
 pub(crate) use feeds::reattach;
 mod pane;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod script;
 mod skins;
 mod tree;
@@ -40,7 +40,7 @@ mod tree;
 use stencil_kit::MenuItem;
 use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Retention, Ui, ui};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use self::script::{Script, state};
 use self::{
 	draw::{Act, Face, Parts},

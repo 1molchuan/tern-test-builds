@@ -20,6 +20,7 @@ use syntect::parsing::SyntaxDefinition;
 use {crc32fast as _, phf as _, phf_shared as _, serde as _, serde_json as _, simd_adler32 as _};
 
 fn main() {
+	stencil_cfg::emit();
 	let dir = PathBuf::from("src/syntaxes");
 	println!("cargo::rerun-if-changed={}", dir.display());
 	if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {

@@ -131,9 +131,9 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 		Body::Browser(page) => json!({ "url": page.url, "title": page.title,
 			"loading": page.loading.is_some(), "progress": page.loading, "error": page.error,
 			"back": page.back, "forward": page.forward, "driven": app.automation.drives(id) }),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Body::File(_) => super::fileworld::read(app, id, caps),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Body::Git(_) => super::gitworld::read(app, id, caps),
 		Body::Sqlite(_) => super::sqlite::read(app, id, caps),
 		Body::Notebook(_) => super::notebook::read(app, id, caps),
@@ -144,7 +144,7 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 		Body::Profile(_) => super::profiler::read(app, id, caps),
 		Body::Carly => super::carly::block::read(app, caps),
 		Body::Chooser => super::chooser::read(app, id),
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		_ => json!({}),
 	};
 	let fields = value.as_object_mut()?;
@@ -318,7 +318,7 @@ pub fn surface(app: &Tern, id: u64, root: Option<&str>, caps: &Caps) -> Option<V
 }
 
 /// The visible block's accessibility subtree, without ids or bounds.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn view(app: &mut Tern, id: u64, caps: &Caps) -> Option<Value> {
 	let root = stencil_ui::a11y::node_id(app.stage.pane_root(id)?);
 	let mut value = stencil_harness::control::a11y_subtree_json(&mut app.ui, root)?;

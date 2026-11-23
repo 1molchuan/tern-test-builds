@@ -15,6 +15,9 @@ stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 stencil-color.workspace = true
 

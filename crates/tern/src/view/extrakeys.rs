@@ -65,7 +65,7 @@ use super::{
 /// window above the software keyboard, so the row at its foot rides the
 /// keyboard; a phone's browser lays its keyboard over the page instead,
 /// which would hide a row at the window's foot.
-const DRAWN: bool = !cfg!(target_arch = "wasm32");
+const DRAWN: bool = !cfg!(wasm);
 
 /// How long a finger rests on a cap with alternates before they show (ms).
 const HOLD_MS: f64 = 400.0;
@@ -1041,7 +1041,7 @@ mod tests {
 	/// the user's keys ride over it: a cap per key that names keys, which
 	/// presses its chords in turn.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn the_row_rides_the_keyboard_without_the_shell_with_the_users_keys() {
 		use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
@@ -1094,7 +1094,7 @@ mod tests {
 	/// shell's clear and suspend to a terminal, their arrows going with
 	/// Control.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn a_chats_composer_gets_the_row_as_hardware_keys() {
 		use std::{cell::RefCell, path::PathBuf, rc::Rc};
 

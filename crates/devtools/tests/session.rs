@@ -2,7 +2,7 @@
 //! them as the companion document `devtools`, the element picker takes the
 //! clicks it picks with, and an app whose keymap binds the toggle
 //! (`Devtools::new().shortcut(false)`) opens and closes them itself.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(native)]
 
 use std::path::{Path, PathBuf};
 

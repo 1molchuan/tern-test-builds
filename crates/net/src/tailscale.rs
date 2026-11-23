@@ -18,7 +18,7 @@
 
 #[cfg(target_os = "macos")]
 use std::net::Ipv4Addr;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::net::SocketAddr;
 use std::{
 	io,
@@ -172,7 +172,7 @@ pub fn is_tailnet(ip: IpAddr) -> bool {
 }
 
 /// Who a tailnet peer is.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Whois {
 	/// Its identity for the policy: the owner's login (`user@github`), or
@@ -187,7 +187,7 @@ pub struct Whois {
 /// # Errors
 /// When neither the `LocalAPI` nor the CLI answers ([`ask`]), or the peer
 /// is unknown.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn whois(addr: SocketAddr) -> Result<Whois, Error> {
 	let _span = tracing::debug_span!("tailscale_whois", address = %addr).entered();
 	let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
@@ -201,7 +201,7 @@ pub fn whois(addr: SocketAddr) -> Result<Whois, Error> {
 }
 
 /// A `whois` answer as [`Whois`].
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn parse_whois(v: &Value) -> Result<Whois, Error> {
 	let node = v["Node"]["Name"]
 		.as_str()
@@ -588,7 +588,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn whois_names_logins_and_tagged_nodes() {
 		let parse_whois = |out: &[u8]| super::parse_whois(&json(out).expect("JSON"));
 		let user = br#"{"Node":{"Name":"laptop.tail1.ts.net.","Tags":null},"UserProfile":{"LoginName":"alice@github"}}"#;

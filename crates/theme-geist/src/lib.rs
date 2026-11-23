@@ -78,7 +78,7 @@ const FACES: [FontFace; 4] = [
 /// walks the other page families): Inter's symbols and scripts, then the
 /// remaining symbol blocks, then emoji. `tools/web-fonts.py`
 /// (`just web-fonts`) builds them.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const FALLBACKS: &[FallbackFace] = &[
 	FallbackFace { name: "Inter", data: include_bytes!("../fonts/web/Inter-Fallback.ttf") },
 	FallbackFace {
@@ -89,7 +89,7 @@ const FALLBACKS: &[FallbackFace] = &[
 ];
 
 /// No cascade fallbacks off the web: installed fonts back the cascade.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const FALLBACKS: &[FallbackFace] = &[];
 
 #[cfg(test)]

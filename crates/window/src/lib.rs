@@ -200,53 +200,53 @@
 extern crate self as stencil_window;
 
 mod app;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod boot;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod bundle;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod channel;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod cli;
 mod convert;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod driver;
 mod extension;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod gpu_env;
 pub mod grammar;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod hooks;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod hung_gpus;
 mod launch;
 mod menus;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod pane;
 pub mod perf;
 mod resample;
 mod shared;
 pub mod tap;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub mod web;
 mod window;
 
 pub use app::{App, Mode};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use channel::{Channel, ChannelHooks, ChannelWindow, set_channels};
 pub use convert::translate;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
 pub use extension::{Extension, Extensions, Lent, PopupEnded, Route, Service, Synced};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use gpu_env::{GpuEnvError, gpu_options, gpu_preference};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use hung_gpus::HungGpus;
 pub use launch::{associations, opens, second_instance, set_associations};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use menus::no_menus_json;
 pub use menus::{Menus, swallowed_release};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use pane::Pane;
 pub use serde_json::Value as Json;
 pub use shared::Shared;
@@ -1097,23 +1097,23 @@ impl HostSync {
 					// A tap that focused a field brings its keyboard up (phone
 					// browsers' too); elsewhere no software keyboard waits for
 					// one.
-					#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+					#[cfg(not(desktop))]
 					host.tapped(kind);
-					#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+					#[cfg(desktop)]
 					let _ = kind;
 				},
 				HostRequest::EditMenu(menu) => {
 					// iOS and Android show one.
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					host.show_edit_menu(&convert::host_edit_menu(menu));
-					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					#[cfg(hosts)]
 					let _ = menu;
 				},
 				HostRequest::Loupe(at) => {
 					// iOS and Android magnify a dragged selection handle.
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					host.show_loupe(at.map(|[x, y]| platform::Point::new(x, y)));
-					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					#[cfg(hosts)]
 					let _ = at;
 				},
 				HostRequest::Clipboard { text, html } => match html {
@@ -1133,13 +1133,13 @@ impl HostSync {
 				HostRequest::HidePointer => host.hide_pointer(),
 				HostRequest::EndComposition => host.end_composition(),
 				HostRequest::StartDrag(out) => {
-					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					#[cfg(hosts)]
 					{
 						let image = out.image.as_ref().map(convert::host_drag_image);
 						let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
 						host.start_drag(&out.data, image, out.allowed);
 					}
-					#[cfg(any(target_os = "ios", target_os = "android"))]
+					#[cfg(not(hosts))]
 					drop(out);
 				},
 			}

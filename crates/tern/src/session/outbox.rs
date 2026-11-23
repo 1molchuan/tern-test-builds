@@ -25,19 +25,19 @@ pub struct Outbox {
 	pub(super) browser_calls:  Vec<web::BrowserCall>,
 	/// `tern open` requests the daemons relayed, by host, oldest first, for
 	/// the view to run ([`Self::take_relayed_opens`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) relayed_opens:  Vec<(hosts::HostId, crate::daemon::open::Incoming)>,
 	/// This machine's daemon asked for a restart since the view last
 	/// looked ([`Self::take_relaunch`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) relaunch:       bool,
 	/// This machine's daemon said it stops for its user since the view last
 	/// looked ([`Self::take_quit`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) quit:           bool,
 	/// What the tray asked this window to show since the view last looked
 	/// ([`Self::take_shows`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) shows:          Vec<crate::daemon::wire::Show>,
 	/// Remote hosts whose own settings say they update automatically, as
 	/// their first answer since attaching said
@@ -46,7 +46,7 @@ pub struct Outbox {
 	/// Canvas actions window Lua sent with `cx.session:event`, delivered
 	/// like clicks once the call returns ([`crate::plugins::poll`]), with
 	/// the canvas as the sender left it (`None`: nothing readable yet).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) canvas_actions:
 		Vec<(u64, serde_json::Value, Option<stencil_plugins::block::canvas::Canvas>)>,
 	/// What host plugins asked of the window (toasts, opens, copies), with
@@ -179,7 +179,7 @@ impl Outbox {
 
 	/// The `tern open` requests the daemons relayed since the last call,
 	/// with the host each came from.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take_relayed_opens(&mut self) -> Vec<(hosts::HostId, crate::daemon::open::Incoming)> {
 		std::mem::take(&mut self.relayed_opens)
 	}
@@ -211,21 +211,21 @@ impl Outbox {
 
 	/// Whether a restart was asked since the last call: the view starts
 	/// Tern again.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take_relaunch(&mut self) -> bool {
 		std::mem::take(&mut self.relaunch)
 	}
 
 	/// Whether this machine's daemon said it stops for its user since the
 	/// last call: the view quits Tern, keeping its sessions.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take_quit(&mut self) -> bool {
 		std::mem::take(&mut self.quit)
 	}
 
 	/// What the tray asked this window to show since the last call, in
 	/// order: the view shows each.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take_shows(&mut self) -> Vec<crate::daemon::wire::Show> {
 		std::mem::take(&mut self.shows)
 	}

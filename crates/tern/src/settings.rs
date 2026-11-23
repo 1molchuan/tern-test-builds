@@ -1215,7 +1215,7 @@ impl Settings {
 
 	/// The saved settings, or the defaults; waits for this process's queued
 	/// saves first.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn load() -> Self {
 		flush();
 		config_dir().map_or_default(|dir| Self::load_from(&dir))
@@ -1223,7 +1223,7 @@ impl Settings {
 
 	/// The saved [`Settings::renderer`] alone, or the default: read while the
 	/// app boots, before its device opens, without building every setting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn saved_renderer() -> Renderer {
 		/// The one field read of `settings.json`.
 		#[derive(Default, Deserialize)]
@@ -1238,7 +1238,7 @@ impl Settings {
 	/// The saved [`Settings::crash_reports`] alone, or the default: what a
 	/// crash report sender reads (`tern crash-report send` has no window),
 	/// without building every setting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn saved_crash_reports() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
@@ -1259,7 +1259,7 @@ impl Settings {
 	/// The saved [`Settings::tray_icon`] alone, or the default: what the
 	/// session daemon reads again and again to start and end its tray
 	/// helper as the setting changes, without building every setting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn saved_tray_icon() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
@@ -1280,7 +1280,7 @@ impl Settings {
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
 	/// the tray's Share Sessions row checks each time the file changes,
 	/// without building every setting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn saved_share_sessions() -> bool {
 		/// The one field read of `settings.json`.
 		#[derive(Deserialize)]
@@ -1299,7 +1299,7 @@ impl Settings {
 	}
 
 	/// The settings the page's local storage keeps, or the defaults.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub fn load() -> Self {
 		let text = local_storage().and_then(|storage| storage.get_item(FILE).ok().flatten());
 		Self::parse(text.unwrap_or_default().as_bytes())
@@ -1478,7 +1478,7 @@ impl Settings {
 	/// # Errors
 	/// No configuration directory, or the settings do not serialize. A failed
 	/// write comes later from [`save_failure`], waking `wake`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
@@ -1494,7 +1494,7 @@ impl Settings {
 	/// # Errors
 	/// No configuration directory, or the settings do not serialize or
 	/// write.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn save_now(&self) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
@@ -1507,7 +1507,7 @@ impl Settings {
 	///
 	/// # Errors
 	/// No local storage, or the browser refused the write.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let _ = wake;
 		let storage = local_storage()
@@ -1633,7 +1633,7 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 /// Writes `changes` ([`Settings::changes`]) to `dir/settings.json`
 /// atomically, keeping what the file held that the settings did not read
 /// ([`with_unread`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
 	std::fs::create_dir_all(dir)?;
@@ -1646,14 +1646,14 @@ fn write(dir: &Path, changes: Value) -> io::Result<()> {
 }
 
 /// Why the last queued save failed to write, once (a window shows it).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn save_failure() -> Option<String> {
 	writer::take_failure()
 }
 
 /// Waits until this process's queued saves are on disk: before reading
 /// the file back, and as the app quits.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn flush() {
 	writer::flush();
 }
@@ -1671,18 +1671,18 @@ mod shell;
 pub mod side;
 pub mod sqlite;
 mod theme;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod writer;
 
 /// The page's local storage, when the browser allows it.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn local_storage() -> Option<web_sys::Storage> {
 	web_sys::window()?.local_storage().ok().flatten()
 }
 
 /// The fields `T` reads of the saved `settings.json`, or `T`'s defaults
 /// when it is missing or unreadable.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn saved<T: serde::de::DeserializeOwned + Default>() -> T {
 	let Some(path) = config_dir().map(|dir| dir.join(FILE)) else {
 		return T::default();
@@ -1696,7 +1696,7 @@ fn saved<T: serde::de::DeserializeOwned + Default>() -> T {
 /// The file the settings are saved in (`settings.json` in [`config_dir`]),
 /// whether or not it exists yet: what a process that follows another's
 /// saves watches (`crate::tray`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn file() -> Option<PathBuf> {
 	config_dir().map(|dir| dir.join(FILE))
 }

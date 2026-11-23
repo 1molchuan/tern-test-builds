@@ -59,28 +59,25 @@ pub mod glob;
 pub mod lens;
 pub mod widget;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod api;
 // iOS reads and updates canvases its hosts run; only a host runs blocks.
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(
-	any(target_os = "ios", target_os = "android"),
-	allow(dead_code, reason = "block output is written by hosts")
-)]
+#[cfg(native)]
+#[cfg_attr(not(hosts), allow(dead_code, reason = "block output is written by hosts"))]
 pub mod block;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod clock;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod host;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod manifest;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod vm;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod watch;
 
 // Listed only for their features ("One build" in the workspace manifest).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use {either as _, toml_datetime as _, toml_parser as _, winnow as _};
 
 /// Luau type definitions of the `tern` module for luau-lsp (`tern plugin

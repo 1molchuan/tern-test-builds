@@ -179,7 +179,7 @@ fn list(app: &mut Tern) {
 		host_row(app, rows, item);
 		any = true;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		any |= saved(app, rows);
 	}
@@ -189,7 +189,7 @@ fn list(app: &mut Tern) {
 			<div class="pf-row tn-hr-none">"No remote hosts yet. Add one by address or scan a computer's code."</div>
 		);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		shared(app);
 		let rows = section(app, "Notices");
@@ -325,7 +325,7 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 }
 
 /// Saved hosts not in the window now, each with Connect; whether any.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn saved(app: &mut Tern, rows: NodeId) -> bool {
 	if app.session.is_ephemeral() {
 		return false;
@@ -385,7 +385,7 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 /// The hosts your hosts' machines saved and share, not saved here, each
 /// with Connect ([`crate::session::Session::shared_hosts`]); nothing when
 /// there are none.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn shared(app: &mut Tern) {
 	let offered = app.session.shared_hosts();
 	if offered.is_empty() {
@@ -432,15 +432,15 @@ fn bar(app: &mut Tern, first: NodeId) {
 			<button class="ps-primary tp-press" on:click={|app: &mut Tern, _| hostview::open_dialog(app, "")}><i:plus/>"Add host"</button>
 		</div>
 	);
-	ui.set_attr(r.scan, "hidden", cfg!(target_arch = "wasm32"));
+	ui.set_attr(r.scan, "hidden", cfg!(wasm));
 }
 
 /// Scan code: the scanner, which pairs with the computer whose code it
 /// reads.
 fn scan(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	crate::view::scan::open(app);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = app;
 }
 
@@ -568,7 +568,7 @@ fn page(app: &mut Tern, item: &Item) {
 			<div class="tn-hl-bar">
 				<button class="ps-primary tp-press" data-key="retry" on:click={move |app: &mut Tern, _| {
 					touch::haptic(app, Haptic::Light);
-					#[cfg(not(target_arch = "wasm32"))]
+					#[cfg(native)]
 					app.session.retry_host(id);
 					app.render();
 				}}><i:refresh/>"Retry now"</button>
@@ -779,7 +779,7 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 		&format!("Tern stops reconnecting, and the {tabs} from {name} close on this phone."),
 		String::from("Disconnect"),
 		move |app| {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			app.session.detach_host(id);
 			app.prefs.host = None;
 			app.render();
@@ -789,9 +789,9 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 
 /// Moves host `id` one place up (`up`) or down in every host list.
 pub(crate) fn move_host(app: &mut Tern, id: HostId, up: bool) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.move_host(id, up);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = (id, up);
 	touch::haptic(app, Haptic::Selection);
 	app.render();
@@ -817,7 +817,7 @@ pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
 		),
 		String::from("Trust and connect"),
 		move |app| {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			app.session.retrust_host(id);
 			app.render();
 		},
@@ -826,7 +826,7 @@ pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
 
 /// Forget… on saved host `spec`, not in the window, shown as `name`:
 /// confirms, then removes it and its pinned keys, offering Undo.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn confirm_forget_saved(
 	app: &mut Tern,
 	spec: crate::daemon::remote::HostSpec,
@@ -875,18 +875,18 @@ fn forget(app: &mut Tern, id: HostId) {
 	let Some(item) = Item::of(app, id) else {
 		return;
 	};
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let pins = unpin(app, &item);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.disconnect_host(id);
 	app.prefs.host = None;
 	touch::haptic(app, Haptic::Success);
 	app.render();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let address = item.address;
 	let name = item.name;
 	phone_sheet::undo_toast(app, &format!("Forgot {name}"), move |app| {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(known) = known(app) {
 			for (authority, fingerprint) in &pins {
 				if let Err(error) = known.trust(authority, fingerprint) {
@@ -894,7 +894,7 @@ fn forget(app: &mut Tern, id: HostId) {
 				}
 			}
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		match app.session.add_host(&address) {
 			Ok(id) => app.session.rename_host(id, &name),
 			Err(error) => stencil_kit::toast_level(
@@ -910,7 +910,7 @@ fn forget(app: &mut Tern, id: HostId) {
 
 /// The pinned host keys, where Tern keeps them: the automation's fixture,
 /// else Tern's `known_hosts` (none for headless runs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn known(app: &Tern) -> Option<stencil_net::pins::KnownHosts> {
 	app.prefs
 		.known
@@ -925,7 +925,7 @@ fn known(app: &Tern) -> Option<stencil_net::pins::KnownHosts> {
 
 /// Un-pins `item`'s keys (those pinned for its host name or its address's
 /// host, any port); the pins removed, as `(authority, fingerprint)`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn unpin(app: &mut Tern, item: &Item) -> Vec<(String, String)> {
 	let Some(known) = known(app) else {
 		return Vec::new();

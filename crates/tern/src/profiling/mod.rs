@@ -57,11 +57,11 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 mod model;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod record;
 pub mod sample;
 mod symbol;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod synthetic;
 #[cfg(test)]
 mod tests;
@@ -70,9 +70,9 @@ mod win;
 
 use std::{fmt, io, path::Path};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) use self::record::Job;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use self::record::{Phase, Recording};
 pub use self::{
 	model::{Builder, Frame, Function, Label, Meta, Node, Profile, Shape, Stack, Tree},

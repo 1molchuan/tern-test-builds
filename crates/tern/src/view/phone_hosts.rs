@@ -71,7 +71,7 @@ struct Item {
 
 /// A host the page offers to connect to: saved here, or saved and shared by
 /// a host's machine.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 enum Offer {
 	/// Saved here, not in the window.
 	Saved(crate::daemon::remote::SavedHost),
@@ -101,7 +101,7 @@ pub fn mount(app: &mut Tern) {
 					<button ref=scan class="ps-row hp-add tp-press" type="button"
 						on:click={|app: &mut Tern, _| {
 							close(app);
-							#[cfg(not(target_arch = "wasm32"))]
+							#[cfg(native)]
 							super::scan::open(app);
 						}}>
 						<i:scan-qr/><span class="ps-lbl">"Connect a computer"</span><span class="ps-val">"scan its code"</span>
@@ -228,9 +228,9 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let next = items(app);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let saved: Vec<String> = saved(app).iter().map(|h| h.spec.to_string()).collect();
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let saved: Vec<String> = Vec::new();
 	if app.phone_ui.bar.hosts.shown.as_ref() == Some(&next) && app.phone_ui.bar.hosts.saved == saved
 	{
@@ -253,7 +253,7 @@ pub fn sync(app: &mut Tern) {
 			row(ui, group, item);
 		}
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	offers(app, list);
 	app.phone_ui.bar.hosts.shown = Some(next);
 	app.phone_ui.bar.hosts.saved = saved;
@@ -261,7 +261,7 @@ pub fn sync(app: &mut Tern) {
 
 /// The saved hosts not in the window now (none in a session that saves no
 /// hosts).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn saved(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 	if app.session.is_ephemeral() {
 		return Vec::new();
@@ -278,7 +278,7 @@ fn saved(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
 /// The saved hosts not in the window now, then the hosts your hosts'
 /// machines saved and share, under their headings in `list`; a tap
 /// connects one. No saved ones in a session that saves no hosts.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn offers(app: &mut Tern, list: NodeId) {
 	let saved: Vec<Offer> = saved(app).into_iter().map(Offer::Saved).collect();
 	let shared: Vec<Offer> = app
@@ -303,7 +303,7 @@ fn offers(app: &mut Tern, list: NodeId) {
 
 /// Mounts `offer`'s row into `group`: its name, address and where it is
 /// saved; a tap connects to it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 	let (name, address, status) = match &offer {
 		Offer::Saved(h) => (
@@ -375,7 +375,7 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 }
 
 /// Saved host `spec`'s long-press menu, shown as `name`: Connect, Forget.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: String) {
 	let sheet = Spec::new(name.clone())
 		.at(phone_sheet::Detent::Medium)
@@ -495,7 +495,7 @@ fn disconnect(app: &mut Tern, id: HostId) {
 		super::ask::discard(app, id, machine, &name);
 		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.detach_host(id);
 	stencil_kit::toast(
 		&mut app.ui,
@@ -519,7 +519,7 @@ fn menu(app: &mut Tern, id: HostId) {
 	};
 	let (name, remote) = (host.name.clone(), !host.is_local());
 	let changed = host.changed_key.is_some();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let connected = host.link.state == HostState::Connected;
 	phone_sheet::open(
 		app,
@@ -536,7 +536,7 @@ fn menu(app: &mut Tern, id: HostId) {
 					choose(app, id);
 				})
 				.mount(ui, group);
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if remote && connected {
 				Row::new("Windows…")
 					.icon(Icon::Monitor)
@@ -658,7 +658,7 @@ mod tests {
 	/// Disconnect on a phone host row takes it out of the window and keeps it
 	/// saved, for Settings › Hosts to connect again.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn disconnecting_a_host_row_keeps_it_saved() {
 		use crate::{daemon::remote, session::Session, settings};
 

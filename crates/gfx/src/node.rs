@@ -65,10 +65,10 @@ pub trait NodeState: Any + std::fmt::Debug {
 }
 
 /// A renderer's [`NodeState`]s (they share its threads off wasm32).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 type BoxedState = Box<dyn NodeState + Send + Sync>;
 /// A renderer's [`NodeState`]s.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 type BoxedState = Box<dyn NodeState>;
 
 /// Every [`NodeState`] of a renderer, by type.

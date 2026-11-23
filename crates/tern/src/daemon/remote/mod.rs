@@ -334,13 +334,13 @@ pub use spec::{
 mod access;
 // The direct addresses hosts reached by endpoint id answered at, kept
 // beside `known_hosts`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod addresses;
 // The client side (QUIC, keys from ssh-agent or files, pinned host keys,
 // discovery) runs wherever there are sockets: Unix and Windows.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod client;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod discover;
 // The doctor checks the service's side where it serves (the system
 // service's on Unix alone); an iOS app has no command line.
@@ -358,19 +358,19 @@ mod control;
 mod login;
 // "Connect from mobile": the link every client reads; offers on the
 // serving side.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod pair;
 // Browser blocks' pages through the host: the proxy on this machine.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod pages;
 #[cfg(all(unix, hosts))]
 mod pam;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod profile;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod proto;
 // The client's way through the relay, to a host by its endpoint id.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod relay;
 #[cfg(desktop)]
 mod serve;
@@ -378,10 +378,10 @@ mod serve;
 #[cfg(desktop)]
 mod setup;
 // Connections the host makes for a client, over the link.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod tunnel;
 /// `known_hosts` in Tern's config directory: the host keys it pins.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn known_hosts_path() -> Option<std::path::PathBuf> {
 	crate::settings::config_dir().map(|dir| dir.join("known_hosts"))
 }
@@ -393,19 +393,19 @@ mod upgrade;
 #[cfg(all(unix, hosts))]
 mod utmp;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::process::ExitCode;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use client::{
 	Auth, ConnectError, Denial, DenialStage, OfferedKey, Options, Unreachable, Way, connect,
 	connect_with, trust, warm_relay,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use discover::{Peer, PeerSource, discover};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use pages::PageProxy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[doc(hidden)]
 pub use relay::use_relay;
 #[cfg(desktop)]
@@ -415,7 +415,7 @@ pub use upgrade::{HostUpdate, UpdateEvent};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
 /// only the tools).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(2).collect();
 	let (command, rest) = args.split_first().map_or_default(|(c, r)| (c.as_str(), r));
@@ -574,7 +574,7 @@ pub(super) fn tailnet_identity(
 /// `tern remote forget ADDRESS`: takes a host out of the hosts the user
 /// added, named as `tern remote hosts` prints it (its pinned key stays; a
 /// window showing it keeps it until it is closed).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn forget_main(args: &[String]) -> ExitCode {
 	let [address] = args else {
 		stencil_trace::errln!("usage: tern remote forget ADDRESS");
@@ -599,7 +599,7 @@ fn forget_main(args: &[String]) -> ExitCode {
 /// `tern remote trust HOST[:PORT] SHA256:…`, run on the connecting device:
 /// pins (or re-pins, after a deliberate host key change) a host's
 /// fingerprint as `tern remote host-key` prints it on the host.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn trust_main(args: &[String]) -> ExitCode {
 	let [host, fingerprint] = args else {
 		stencil_trace::errln!(

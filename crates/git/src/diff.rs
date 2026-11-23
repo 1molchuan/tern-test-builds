@@ -9,9 +9,9 @@
 
 use std::borrow::Cow;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub(crate) use exec::{EMPTY_TREE, first_parent, git_diff, unstaged_patch};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use exec::{bases, diff, file, whole};
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 	model::{DiffRow, Hunk, Line, RowKind},
 };
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod exec;
 #[cfg(test)]
 pub(crate) use exec::tests;

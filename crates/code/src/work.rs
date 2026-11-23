@@ -16,7 +16,7 @@
 //! Results arrive through the task's [`Handle`], which the view drains in
 //! its tick. Dropping the handle cancels the task.
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use std::cell::{Cell, RefCell};
 use std::{
 	collections::VecDeque,
@@ -27,10 +27,10 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::{Condvar, Mutex};
 use stencil_thread::Wake;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{HasUi, Ui};
 use web_time::Instant;
@@ -176,11 +176,11 @@ pub fn spawn<T: Task>(task: T, wake: Wake) -> Handle<T::Out> {
 /// longer non-yielding task (such as image decoding) run without stalling
 /// short 4 ms slices (wrap measurement, search counts), while idle workers
 /// park on [`WAKE`] without spinning.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const WORKERS: usize = 2;
 
 /// Process-wide queue and worker-pool state.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct WorkQueue {
 	/// Queued jobs, front first.
 	jobs:    VecDeque<Box<dyn Job>>,
@@ -191,17 +191,17 @@ struct WorkQueue {
 }
 
 /// Shared queue of resumable jobs.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static QUEUE: Mutex<WorkQueue> =
 	Mutex::new(WorkQueue { jobs: VecDeque::new(), workers: 0, busy: 0 });
 
 /// Parks idle workers until a job is queued.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static WAKE: Condvar = Condvar::new();
 
 /// Wakes a parked worker or reserves a new worker slot when queued work
 /// exceeds idle workers.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn wake_or_spawn(q: &mut WorkQueue) -> Option<usize> {
 	let idle = q.workers.saturating_sub(q.busy);
 	if q.jobs.len() > idle && q.workers < WORKERS {
@@ -217,7 +217,7 @@ fn wake_or_spawn(q: &mut WorkQueue) -> Option<usize> {
 
 /// Spawns worker `id` when `wake_or_spawn` reserved a slot, rolling back on
 /// failure.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn maybe_spawn(id: Option<usize>) {
 	let Some(id) = id else {
 		return;
@@ -234,7 +234,7 @@ fn maybe_spawn(id: Option<usize>) {
 }
 
 /// Queues a job at the back and wakes or lazily starts a worker.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn queue(job: impl Job + 'static) {
 	let spawn_id = {
 		let mut q = QUEUE.lock();
@@ -246,7 +246,7 @@ fn queue(job: impl Job + 'static) {
 
 /// Worker loop: runs the front job one slice, requeuing unfinished jobs at
 /// the back for round-robin fairness, and parks when the queue is empty.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn worker_loop() {
 	let mut q = QUEUE.lock();
 	loop {
@@ -282,12 +282,12 @@ fn worker_loop() {
 
 /// Keeps cooperative work going on targets without threads; nothing to do
 /// natively (dedicated workers run on their own).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
 
 // ---------------------------------------------------------------- wasm32
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 thread_local! {
 	/// Queued jobs, front first.
 	static JOBS: RefCell<VecDeque<Box<dyn Job>>> = const { RefCell::new(VecDeque::new()) };
@@ -296,13 +296,13 @@ thread_local! {
 }
 
 /// Queues a job.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn queue(job: impl Job + 'static) {
 	JOBS.with(|jobs| jobs.borrow_mut().push_back(Box::new(job)));
 }
 
 /// Runs the front job for one slice; true while jobs remain.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn pump() -> bool {
 	let Some(mut job) = JOBS.with(|jobs| jobs.borrow_mut().pop_front()) else {
 		return false;
@@ -319,7 +319,7 @@ fn pump() -> bool {
 
 /// Schedules one cooperative slice with `ui.after(0)` while jobs are
 /// queued, each slice scheduling the next.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn drive<A: HasUi>(ui: &mut Ui<A>) {
 	if SCHEDULED.with(Cell::get) || JOBS.with(|jobs| jobs.borrow().is_empty()) {
 		return;

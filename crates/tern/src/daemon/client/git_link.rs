@@ -309,7 +309,7 @@ impl GitLine {
 
 	/// Whether a git request sent in `epoch` may still go out: the link has
 	/// not dropped since.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn current(&self, epoch: u64) -> bool {
 		self.epoch.load(Ordering::Relaxed) == epoch
 	}

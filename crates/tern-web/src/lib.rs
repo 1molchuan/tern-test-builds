@@ -17,6 +17,6 @@
 //! CSS sizes the canvas; Tern follows its size and the device pixel ratio.
 //! `just tern-web` builds the module and its page (`index.html`) into
 //! `target/tern-web`, which `tern web serve` serves. Empty on native targets.
-#![cfg(target_arch = "wasm32")]
+#![cfg(wasm)]
 
 pub use stencil_tern::view::app::mount;

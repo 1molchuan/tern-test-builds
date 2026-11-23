@@ -19,7 +19,7 @@ use std::{ffi::c_void, ptr::NonNull};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_quartz_core::CAMetalLayer;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::canvas::Showing;
 use crate::{
 	Error, Gpu, RenderOptions,
@@ -70,7 +70,7 @@ pub struct Surface {
 	/// shows frames ahead): the drawable it holds is out until then, so
 	/// whatever reconfigures or drops the surface waits for it first
 	/// ([`Self::settle`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	showing:               parking_lot::Mutex<Option<Showing>>,
 	/// The `CAMetalLayer` backing the surface.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -190,7 +190,7 @@ impl Surface {
 	///
 	/// # Errors
 	/// [`Error::CreateSurface`] or [`Error::NoSurfaceFormat`].
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub fn from_canvas(gpu: &Gpu, canvas: web_sys::HtmlCanvasElement) -> Result<Self, Error> {
 		// SAFETY: the canvas is owned by the target, so it lives as long as
 		// the surface.
@@ -243,7 +243,7 @@ impl Surface {
 			content: None,
 			translucent: caps.translucent,
 			pacings: caps.pacings,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			showing: parking_lot::Mutex::new(None),
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			layer,
@@ -330,7 +330,7 @@ impl Surface {
 	/// surface outdated, not hidden: it has a size to show in, so each frame
 	/// tries again ([`Self::acquire`]) and is late until one takes.
 	fn reconfigure(&mut self, gpu: &Gpu) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.settle();
 		tracing::debug!(config = ?self.config, "configuring the surface");
 		self.configured = true;
@@ -368,7 +368,7 @@ impl Surface {
 
 	/// Whether the next frame presents inside a Core Animation transaction:
 	/// never off Apple's hosts.
-	#[cfg(not(any(target_os = "macos", target_os = "ios", target_arch = "wasm32")))]
+	#[cfg(not(any(target_os = "macos", target_os = "ios", wasm)))]
 	pub(crate) const fn presents_with_transaction(&self) -> bool {
 		false
 	}
@@ -379,7 +379,7 @@ impl Surface {
 	/// ([`Presented::Late`]).
 	pub(crate) fn acquire(&mut self, gpu: &Gpu) -> Acquired {
 		// One drawable is out at a time.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.settle();
 		for attempt in 0..2 {
 			if !self.configured {
@@ -411,7 +411,7 @@ impl Surface {
 
 	/// `frame` is on its way to the surface from another thread
 	/// ([`Self::settle`] waits for it).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn showing(&self, frame: Showing) {
 		*self.showing.lock() = Some(frame);
 	}
@@ -419,7 +419,7 @@ impl Surface {
 	/// Returns once no frame is on its way to the surface from another
 	/// thread: the swapchain is the caller's to acquire from, reconfigure
 	/// or drop. Free when none is.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn settle(&self) {
 		let frame = self.showing.lock().take();
 		if let Some(frame) = frame {
@@ -428,7 +428,7 @@ impl Surface {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Surface {
 	fn drop(&mut self) {
 		self.settle();

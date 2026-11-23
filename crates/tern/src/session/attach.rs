@@ -35,16 +35,16 @@ use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	panic::AssertUnwindSafe,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{sync::Arc, thread, time::Duration};
 
 use bytes::Bytes;
 use flume::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 use stencil_webview::WebProfile;
 use web_time::Instant;
@@ -55,9 +55,9 @@ use super::{
 	layout_sync, profile,
 };
 // A browser tab redials the address it came from (it cannot start a daemon).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use crate::daemon::websocket::redial;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::daemon::{
 	client::{Attach, ConnectError, Programs, Restart, RestartError},
 	wire,
@@ -79,16 +79,16 @@ use crate::{
 pub const MIN_WINDOW: (u32, u32) = (720, 440);
 
 /// The first wait before redialling this machine's lost daemon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const REDIAL_FIRST: Duration = Duration::from_millis(250);
 /// The longest wait between two redials.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const REDIAL_MOST: Duration = Duration::from_secs(2);
 /// How long a window waits for this machine's daemon that holds its socket
 /// but leaves the hello unanswered ([`Session::wait_for_daemon`]) before it
 /// runs its programs itself: one becoming another build in place on a
 /// machine busy building has taken two minutes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const AWAIT: Duration = Duration::from_secs(180);
 
 /// Screens of panes out of sight a poll restores at most
@@ -310,7 +310,7 @@ pub(super) struct Attached {
 	/// The window takes its key as it is at launch ([`Attach::Restore`]):
 	/// a restart's replacement showing its predecessor's window
 	/// ([`Session::restore_windows`]), not a launch opening afresh.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	restore:               bool,
 	/// The address of the remote host whose session the window last showed,
 	/// as remembered for the next launch
@@ -354,12 +354,12 @@ pub(super) struct Redial {
 	/// it reaches instead of handing the connection over. The worker holds
 	/// it while it hands one over, so a connection it reached is either on
 	/// `rx` before the window looks or closed by the worker.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	closed:  Arc<Mutex<bool>>,
 	/// The window waits for this daemon to open its sessions: it held its
 	/// socket but left the hello unanswered ([`Session::wait_for_daemon`]).
 	/// Else it went away after the window attached.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	awaited: bool,
 }
 
@@ -589,10 +589,7 @@ pub struct SavedPane {
 }
 
 /// Whether a count is zero (serde skips writing it).
-#[cfg_attr(
-	not(target_arch = "wasm32"),
-	expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")
-)]
+#[cfg_attr(native, expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference"))]
 const fn is_zero(n: &u64) -> bool {
 	*n == 0
 }
@@ -705,7 +702,7 @@ impl Session {
 	/// older build's daemon is offered for replacement
 	/// ([`Session::stale_daemon`], [`Session::replace_daemon`]).
 	/// Remote hosts the last session used reconnect once the wake exists.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn attach_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		self.daemon.restore.get_or_insert_default();
@@ -746,7 +743,7 @@ impl Session {
 	///
 	/// # Errors
 	/// As [`Client::connect_running`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn join_daemon(&mut self, attach: Attach) -> Result<(), ConnectError> {
 		let _span = tracing::debug_span!("daemon_handshake").entered();
 		let (client, welcome) = Client::connect_running(&self.window_key, attach)?;
@@ -759,7 +756,7 @@ impl Session {
 	/// frame ([`Session::set_wake`]), with no move to Applications, stale
 	/// daemon question or silent daemon pending, so the structure blocks
 	/// open into stays.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub const fn local_settled(&self) -> bool {
 		self.wakes.ready && !self.daemon.holds_panes() && !self.awaiting_daemon()
 	}
@@ -767,7 +764,7 @@ impl Session {
 	/// Whether the window waits for this machine's daemon to open its
 	/// sessions ([`Session::wait_for_daemon`]); this machine's panes wait
 	/// with it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) const fn awaiting_daemon(&self) -> bool {
 		matches!(self.attached.redial, Some(Redial { awaited: true, .. }))
 	}
@@ -779,7 +776,7 @@ impl Session {
 	/// ([`Session::awaiting_daemon`]) and its sessions open once it answers
 	/// ([`Session::poll_awaited`]). Before the window has its wake,
 	/// [`Session::set_wake`] starts the wait.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn wait_for_daemon(&mut self) {
 		if !self.wakes.ready {
 			self.daemon.silent = true;
@@ -811,7 +808,7 @@ impl Session {
 	/// one replaced, a lost one redialled) serves its own notes and unsaved
 	/// buffers instead of an empty in-process hub. A window closed for good
 	/// ([`Session::close_window`]), its daemon link gone with it, takes none.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn files_in_process(&self) -> bool {
 		!self.attached.closed
 			&& self.local_settled()
@@ -852,7 +849,7 @@ impl Session {
 	}
 
 	/// Connects to the daemon [`Session::attach_daemon`] started, if it did.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn finish_attach(&mut self) {
 		let _span = tracing::debug_span!("daemon_launched_handshake").entered();
 		if !std::mem::take(&mut self.daemon.starting) {
@@ -869,7 +866,7 @@ impl Session {
 	/// build's, attaches to it and starts the waiting panes there. Asks the
 	/// socket again first: another window may have replaced it already, or
 	/// it may be gone.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn replace_daemon(&mut self) {
 		let _span = tracing::debug_span!("daemon_replace").entered();
 		if self.daemon.stale.take().is_none() {
@@ -899,7 +896,7 @@ impl Session {
 	/// packaged window's: it serves the window, but runs that build's code
 	/// until [`Session::restart_daemon`]. A newer daemon is never offered a
 	/// restart: it would downgrade.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn daemon_outdated(&self) -> bool {
 		self.daemon.older() && self.daemon_restartable()
 	}
@@ -910,7 +907,7 @@ impl Session {
 	/// builds carry no commit, so [`Session::daemon_outdated`] cannot tell
 	/// two of them apart; the palette's Restart session daemon stays
 	/// available for them.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn daemon_restartable(&self) -> bool {
 		self.daemon.not_newer() && self.attached()
 	}
@@ -944,7 +941,7 @@ impl Session {
 	/// Whether restarting this machine's attached daemon
 	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
 	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "macos")))]
+	#[cfg(not(any(wasm, target_os = "macos")))]
 	pub const fn daemon_restart_keeps_programs(&self) -> bool {
 		self.daemon.upgrades_in_place()
 	}
@@ -957,7 +954,7 @@ impl Session {
 	/// (`rests`). False when the daemon can't say (one before
 	/// [`wire::PROCS_LEVEL`], a question unanswered). Asks the daemon, so it
 	/// blocks while it answers.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn daemon_restart_loses_nothing(&self) -> bool {
 		if self.attached.reopen.has_others() || !self.daemon.lists_procs() {
 			return false;
@@ -991,7 +988,7 @@ impl Session {
 	/// Why the daemon runs on unchanged, still attached, when it could not
 	/// become this build in place and [`Programs::Keep`] allowed nothing
 	/// else: the caller may offer the restart that ends its programs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn restart_daemon(&mut self, programs: Programs) -> Option<String> {
 		let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
 		let client = self.host(LOCAL).and_then(|h| h.link.client().cloned())?;
@@ -1039,7 +1036,7 @@ impl Session {
 
 	/// Keeps the older daemon [`Session::stale_daemon`] names: this window's
 	/// programs run in the window.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn keep_stale_daemon(&mut self) {
 		if let Some(stale) = self.daemon.stale.take() {
 			self.no_daemon(&stale.reason);
@@ -1048,7 +1045,7 @@ impl Session {
 	}
 
 	/// Says programs run in this window because the daemon is unavailable.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn no_daemon(&mut self, error: &str) {
 		tracing::warn!(error, "session daemon unavailable; running programs in window");
 		self.out.toasts.push(Toast {
@@ -1086,7 +1083,7 @@ impl Session {
 		// guest of the machine serving it, whose own settings its daemon
 		// has: its page's would turn that machine's prompts and panes to the
 		// defaults.
-		if !cfg!(target_arch = "wasm32") {
+		if !cfg!(wasm) {
 			self.tell_looks(&client);
 		}
 		// Scripts on this machine send their browser ops to its desktop
@@ -1098,21 +1095,21 @@ impl Session {
 		}
 		// Only a view that consumes opens takes them away from the daemon's
 		// structure-edit path; a session alone cannot answer relayed calls.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if self.daemon.open_routes {
 			client.take_opens();
 		}
 		// What its machine saved and shares, for this window to offer
 		// (automation's in-process daemons would share this machine's own).
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if host != LOCAL && !self.ephemeral {
 			client.shared_hosts();
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.offer_controls(host, &client);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.offer_relaunch(host, &client);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if host == LOCAL {
 			self
 				.daemon
@@ -1122,7 +1119,7 @@ impl Session {
 		// whose key another window shows gets one of its own. A remote host
 		// may give it sessions it kept under another key, which the window
 		// asks for again (reconnecting) and closes for good.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let given = if host == LOCAL {
 			None
 		} else {
@@ -1142,12 +1139,12 @@ impl Session {
 		h.link.attach(client, welcome.identity);
 		self.out.reattached.push(host);
 		let Some(h) = self.host_mut(host) else { return };
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(given) = &given {
 			h.key = Some(given.clone());
 		}
 		let show = h.show.take();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(given) = &given {
 			self.picked_gone(host, given);
 		}
@@ -1199,7 +1196,7 @@ impl Session {
 		// Only a native window reconnects the remote hosts it showed,
 		// one whose sessions were all on a remote host (it kept none
 		// here) included.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if host == LOCAL
 			&& !rejoin
 			&& let Some(structure) = &mut saved
@@ -1345,7 +1342,7 @@ impl Session {
 	/// Lets this launch's first window reopen its siblings after attaching.
 	/// On restart it takes its predecessor's first key as-is. The other
 	/// keys and the daemon's detached windows share one startup limit.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn restore_windows(&mut self, mut keys: Vec<String>) {
 		// The first window's key first: that window carries the account and
 		// the updater.
@@ -1363,7 +1360,7 @@ impl Session {
 	/// How this window takes its key as it attaches at launch: as it is for
 	/// a restart's replacement ([`Session::restore_windows`]), else afresh
 	/// (another window may show it).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const fn boot_attach(&self) -> Attach {
 		if self.attached.restore {
 			Attach::Restore
@@ -1391,9 +1388,9 @@ impl Session {
 	/// it there once it reaches one ([`Redial::closed`]). The window
 	/// publishes nothing more.
 	pub fn close_window(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let key = self.window_key.clone();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(redial) = self.attached.redial.take() {
 			// A window still waiting for its daemon showed none of the
 			// sessions there: they stay.
@@ -1408,21 +1405,21 @@ impl Session {
 				client.detach();
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		{
 			self.attached.redial = None;
 		}
 		for host in &mut self.hosts {
 			// A window of the host the user picked to show here is another
 			// window's: it stays.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if host.picked.is_some() {
 				if let Some(client) = host.link.client.take() {
 					client.detach();
 				}
 				continue;
 			}
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if let Some(spec) = host.spec.clone() {
 				let key = host.key.clone().unwrap_or_else(|| key.clone());
 				Self::close_remote(spec, key, host.link.client.take());
@@ -1446,7 +1443,7 @@ impl Session {
 	/// window that left without closing for good. A connection a redial
 	/// reached goes too; remote hosts' end with the process. The window
 	/// publishes nothing more.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn leave_daemon(&mut self) {
 		self.publish();
 		if let Some(redial) = self.attached.redial.take()
@@ -2349,21 +2346,21 @@ impl Session {
 				Update::BrowserCall { call, json, conn } => {
 					self.queue_browser_call(host, &daemon, (call, conn), json);
 				},
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Update::ControlCall { call, line, conn } => {
 					self.hear_control_call(host, &daemon, (call, conn), line);
 				},
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				Update::ControlCall { .. } => {},
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Update::Relaunch => self.hear_relaunch(host),
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				Update::Relaunch => {},
 				// A restart this window would have left failed: it stays, on
 				// the daemon as it was, and says so.
 				Update::RestartFailed(error) => {
 					if host == LOCAL {
-						#[cfg(not(target_arch = "wasm32"))]
+						#[cfg(native)]
 						{
 							self.out.relaunch = false;
 						}
@@ -2375,11 +2372,11 @@ impl Session {
 						});
 					}
 				},
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Update::Quit => self.hear_quit(host),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Update::Show(what) => self.hear_show(host, what),
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				Update::Quit | Update::Show(_) => {},
 				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
 				Update::HostSettings { settings, error } => {
@@ -2400,11 +2397,11 @@ impl Session {
 						news.apply(term.screen_mut());
 					}
 				},
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				Update::OpenCall { call, request } => {
 					self.hear_open_call(host, &daemon, call, &request);
 				},
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				Update::OpenCall { .. } => {},
 				Update::Tmux { pane, view } => {
 					let view = view.map(|v| super::tmux::tagged(host, v));
@@ -2438,10 +2435,10 @@ impl Session {
 		self.attached.presence.remove(&host);
 		if local {
 			// A browser tab always attaches as the first window.
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			let redial = Some(Redial { rx: redial(self.wakes.wake.clone()) });
 			// One its user stopped stays stopped.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			let redial = (!self.daemon_stopped())
 				.then(|| redial(self.wakes.wake.clone(), self.window_key.clone()));
 			self.attached.redial = redial;
@@ -2462,7 +2459,7 @@ impl Session {
 			(
 				String::from("Lost the session daemon"),
 				// A browser tab has no programs of its own to restart.
-				String::from(if cfg!(target_arch = "wasm32") {
+				String::from(if cfg!(wasm) {
 					"Reconnecting…"
 				} else {
 					"Reconnecting… · press ↵ in a pane to restart it here"
@@ -2513,7 +2510,7 @@ impl Session {
 		let Some(redial) = &self.attached.redial else {
 			return false;
 		};
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if redial.awaited {
 			return self.poll_awaited();
 		}
@@ -2535,7 +2532,7 @@ impl Session {
 	/// Opens this machine's daemon's sessions once the wait for it reached
 	/// it ([`Session::wait_for_daemon`]), or runs this machine's panes in
 	/// the window once the wait ran out; true when either happened.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn poll_awaited(&mut self) -> bool {
 		let Some(redial) = &self.attached.redial else {
 			return false;
@@ -2922,7 +2919,7 @@ pub struct Place {
 /// for its prompt (no command of its own) alone, or an agent between turns
 /// whose session the next daemon resumes. An agent's turn counts only from
 /// daemons that say whether it works (they report how long it was quiet).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 	use crate::program::Program;
 	if pane.exited.is_some() {
@@ -3131,7 +3128,7 @@ fn seed(pane: &mut Pane) {
 /// starts one (which restores the state the lost one saved). The client
 /// (window key `window`, taken as it is) and welcome arrive on the
 /// receiver, with `wake`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn redial(wake: Wake, window: String) -> Redial {
 	redial_with(
 		wake,
@@ -3144,7 +3141,7 @@ fn redial(wake: Wake, window: String) -> Redial {
 /// Starts this machine's daemon again with `launch` after a redial missed
 /// it, unless its sessions are `held` ([`crate::daemon::held`]): its user
 /// stopped them, and only opening Tern brings them back.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn relaunch(held: bool, launch: impl FnOnce() -> Result<(), String>) {
 	if held {
 		tracing::info!("sessions are held: not relaunching the session daemon");
@@ -3161,7 +3158,7 @@ fn relaunch(held: bool, launch: impl FnOnce() -> Result<(), String>) {
 /// `until` passed: the receiver then closes. A window closed for good
 /// meanwhile ([`Redial::closed`]) says so at the daemon reached and leaves
 /// it, and the worker ends.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn redial_with(
 	wake: Wake,
 	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,

@@ -1209,7 +1209,7 @@ fn sync_face(app: &mut Tern) {
 	}
 	app.stage.face = Some(faces);
 	// The host's faces for what the tab's fonts lack follow the settings.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	crate::web::fonts::follow_settings(app);
 }
 
@@ -3612,7 +3612,7 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 			Some((pane.term.as_mut()?, planned.fit.resize?))
 		})
 		.collect();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if jobs.len() > 1 {
 		let _span = tracing::trace_span!("pane_resizes", count = jobs.len()).entered();
 		stencil_thread::pool(stencil_thread::Qos::Interactive).scope(|scope| {

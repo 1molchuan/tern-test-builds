@@ -16,7 +16,7 @@
 	target_os = "android",
 	windows,
 	target_os = "linux",
-	target_arch = "wasm32"
+	wasm
 )))]
 compile_error!("stencil-sys supports macOS, iOS, Android, Windows, Linux and wasm32 only");
 

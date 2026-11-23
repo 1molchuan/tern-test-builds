@@ -44,6 +44,9 @@ tracing.workspace = true
 usvg.workspace = true
 web-time.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 accesskit_consumer.workspace = true
 resvg.workspace = true

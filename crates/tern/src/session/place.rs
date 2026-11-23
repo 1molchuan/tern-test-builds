@@ -42,7 +42,7 @@ pub struct Place {
 static SCRATCH: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
 	let mut roots = Vec::new();
 	// A browser tab has no filesystem; the daemon's machine has the rest.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	roots.push(std::env::temp_dir());
 	if cfg!(windows) {
 		roots.extend(

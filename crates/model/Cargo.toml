@@ -27,6 +27,9 @@ stencil-time.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 jiff.workspace = true
 # `tests/gles.rs` translates the model shaders to GLSL on any host.

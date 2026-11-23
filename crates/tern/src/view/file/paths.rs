@@ -136,7 +136,7 @@ pub fn resolve_at(
 ) -> PathBuf {
 	let path = anchored(host, path, base);
 	if crate::session::hosts::on_this_machine(host) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Ok(canonical) = dunce::canonicalize(&path) {
 			return canonical;
 		}

@@ -13,14 +13,14 @@
 //! Import CSV, Export and the `csv` table ([`file`], native targets) all go
 //! through them, so a file splits into the same rows and fields everywhere.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod file;
 use std::{
 	io::{self, Read, Write},
 	ops::Range,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) use file::open;
 use serde::{Deserialize, Serialize};
 use stencil_encoding::base64::{Engine as _, STANDARD};

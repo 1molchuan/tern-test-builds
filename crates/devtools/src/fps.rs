@@ -98,7 +98,7 @@ pub fn toggle(doc: &mut Document) {
 
 /// Shows the meter in `doc` (`Some(true)`), hides it (`Some(false)`) or
 /// toggles it (`None`): the `fps` command.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn set(doc: &mut Document, on: Option<bool>) {
 	if on.is_none_or(|on| on != is_open(doc)) {
 		toggle(doc);

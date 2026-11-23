@@ -587,8 +587,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					// A remote file streams to a local copy first.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
-					if crate::session::hosts::on_this_machine(file.host) || cfg!(target_arch = "wasm32")
-					{
+					if crate::session::hosts::on_this_machine(file.host) || cfg!(wasm) {
 						// The card's Modified row (the hub sent only the size).
 						d.mtime = local_mtime(&file.path);
 						d.load = Load::Ready;

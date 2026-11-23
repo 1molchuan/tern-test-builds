@@ -33,7 +33,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::{Receiver, Sender};
 use stencil_lens::Registry;
 use stencil_plugins::{
@@ -41,16 +41,16 @@ use stencil_plugins::{
 	lens::{Lenses, Rules},
 	widget::HostWidget,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 use web_time::Instant;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::{DEFAULT_SPACE, Toast};
 use super::{Park, PathBuf, Session, Space};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::daemon::client::Update;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::daemon::{
 	client::Welcome,
 	remote::{self, ConnectError, HostSpec},
@@ -64,7 +64,7 @@ use crate::daemon::{
 
 /// The longest wait between two tries to close a window on a remote host
 /// ([`Session::close_remote`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const CLOSE_RETRY_MOST: Duration = Duration::from_secs(30);
 
 /// The shortest interval between lifecycle checks for a reconnecting host.
@@ -122,7 +122,7 @@ pub const THIS_MACHINE_LABEL: &str = if cfg!(target_os = "macos") {
 /// except in a browser tab, whose one host is the machine serving the page
 /// (a directory, shell or home there is its daemon's to resolve).
 pub const fn on_this_machine(host: HostId) -> bool {
-	host == LOCAL && !cfg!(target_arch = "wasm32")
+	host == LOCAL && !cfg!(wasm)
 }
 
 /// Whether host `host`'s repositories run in this process (git, workers,
@@ -284,22 +284,22 @@ pub struct Host {
 	/// Its plugins ([`HostPlugins`]).
 	pub plugins:       HostPlugins,
 	/// How to reach it (remote hosts).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) spec:   Option<HostSpec>,
 	/// Whether [`Self::name`] is a display name the user gave it (kept over
 	/// the name its identity suggests).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) named:  bool,
 	/// The window key its daemon took this window as, as its last welcome
 	/// said (remote hosts): it may hand the window sessions it kept under
 	/// another key ([`Session::connect_host`], [`Session::close_remote`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) key:    Option<String>,
 	/// The window of its own the user chose for this window to show there
 	/// ([`Session::show_host_window`]): asked for over [`Self::key`] and
 	/// this window's own key, and never closed with this window (another
 	/// window, there or elsewhere, owns it).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) picked: Option<String>,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
 	#[cfg(desktop)]
@@ -323,7 +323,7 @@ pub struct Host {
 	/// The user asked for its current connection attempt (added it,
 	/// Retry, trusted its key): a failure says why even when its notices
 	/// are off ([`Session::host_notices`]). Taken as the attempt ends.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) asked:  bool,
 }
 
@@ -334,7 +334,7 @@ pub(super) enum Show {
 	Saved,
 	/// This session (daemon id), then its tab (daemon id).
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(dead_code, reason = "only a relaunch reconnecting remote hosts shows one")
 	)]
 	At(u64, Option<u64>),
@@ -469,7 +469,7 @@ impl HostLink {
 	}
 
 	/// Puts it in `state`, with no retry scheduled.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn set_state(&mut self, state: HostState) {
 		self.state = state;
 		self.retry_at = None;
@@ -477,7 +477,7 @@ impl HostLink {
 
 	/// Has a reconnecting link try again `after` from now; false when it is
 	/// not reconnecting.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn retry_in(&mut self, after: Duration) -> bool {
 		if !matches!(self.state, HostState::Reconnecting { .. }) {
 			return false;
@@ -488,7 +488,7 @@ impl HostLink {
 
 	/// The client ended its backoff: the next attempt starts now. False when
 	/// it waited for none.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn retry_now(&mut self) -> bool {
 		if self.retry_at.is_none() {
 			return false;
@@ -605,13 +605,13 @@ impl Host {
 			show: None,
 			start: None,
 			git: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			spec: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			named: false,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			key: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			picked: None,
 			#[cfg(desktop)]
 			cloud_resume: CloudResume::default(),
@@ -620,7 +620,7 @@ impl Host {
 			staged: None,
 			prefs: None,
 			shared: Vec::new(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			asked: false,
 		}
 	}
@@ -679,7 +679,7 @@ pub(super) struct Shown {
 
 /// A host another host's machine saved and shares, for this window to
 /// connect to as well ([`Session::shared_hosts`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offered {
 	/// The remote host whose machine shares it.
@@ -691,7 +691,7 @@ pub struct Offered {
 }
 
 /// Remote hosts to reconnect to at the next wake (a relaunch).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, Default)]
 pub(super) struct Restore {
 	/// The remote session the window showed last, to show again.
@@ -701,13 +701,13 @@ pub(super) struct Restore {
 /// How long a remote client waits before reconnect attempt `attempt`
 /// ([`stencil_net::live::backoff`]: the client draws its own jitter, so
 /// this is its wait give or take a fifth).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn retry_wait(attempt: u32) -> Duration {
 	stencil_net::live::backoff(attempt)
 }
 
 /// A browser tab's link never reconnects on its own.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn retry_wait(_attempt: u32) -> Duration {
 	Duration::ZERO
 }
@@ -800,7 +800,7 @@ impl CloudResume {
 }
 
 /// A connection attempt's outcome, from its worker thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) enum Attempt {
 	/// A finished handshake.
 	Finished { host: HostId, result: Result<(Client, Welcome), ConnectError> },
@@ -823,7 +823,7 @@ pub(super) enum Attempt {
 }
 
 /// The channel connection workers report on.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) struct Attempts {
 	/// Cloned into each worker.
 	tx: Sender<Attempt>,
@@ -831,7 +831,7 @@ pub(super) struct Attempts {
 	rx: Receiver<Attempt>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Default for Attempts {
 	fn default() -> Self {
 		let (tx, rx) = flume::unbounded();
@@ -1154,7 +1154,7 @@ impl Session {
 	/// Drops host `id`'s sessions, tabs and panes from the window (their
 	/// programs keep running on it); the current session moves to this
 	/// machine when it was there.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn drop_host_state(&mut self, id: HostId) {
 		if let Some(host) = self.host_mut(id) {
 			host.git = None;
@@ -1293,7 +1293,7 @@ impl Session {
 
 // Remote hosts are reached over QUIC, which a browser tab cannot speak: the
 // one host it has is the page's.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Session {
 	/// Connects to the host at `address` (`user@host:port`, port and user
 	/// optional) and shows its sessions once attached; a host already
@@ -2065,7 +2065,7 @@ impl Session {
 	/// order); it is given up only when the host refuses this machine for
 	/// good. One still undelivered when Tern quits is lost: that window's
 	/// sessions keep running there, as after a quit.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn close_remote(spec: HostSpec, key: String, client: Option<Client>) {
 		let spawned = stencil_thread::Builder::new(
 			"tern-close-window",
@@ -2522,13 +2522,13 @@ fn resume_cloud(
 }
 
 /// `address` as a host spec.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn parse(address: &str) -> Result<HostSpec, String> {
 	address.trim().parse().map_err(|e| format!("{e}"))
 }
 
 /// Marks host `id` failed with `error` and says so.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn host_failed(session: &mut Session, id: HostId, error: String) {
 	tracing::warn!(host = id, error = %error, "remote daemon connection failed");
 	let Some(host) = session.host_mut(id) else {

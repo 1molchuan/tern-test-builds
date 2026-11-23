@@ -90,10 +90,10 @@ pub fn paste(app: &mut Tern, data: ClipboardData) {
 			for body in list {
 				add(app, input, body);
 			}
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			upload(app, input, files);
 			// A browser tab reads no files by their paths.
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			drop(files);
 		},
 		None => {},
@@ -123,7 +123,7 @@ fn split(list: Vec<Attachment>, local: bool) -> (Vec<Attachment>, Vec<PathBuf>) 
 
 /// Copies `files` to her host ([`crate::view::upload`]), attached to field
 /// `input` once there ([`uploaded`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn upload(app: &mut Tern, input: NodeId, files: Vec<PathBuf>) {
 	let home = app
 		.carly

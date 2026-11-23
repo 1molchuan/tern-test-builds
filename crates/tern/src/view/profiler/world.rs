@@ -2,22 +2,22 @@
 //! fixture), record the focused task-manager block's selected process, and
 //! drive the focused profile block's graph for goldens and tests.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::Sort;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::{Show, Tern, input};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::session::file::FileRef;
 use crate::view::fixture::Fixture;
 
 /// Where the committed profile fixtures live, under the crate.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const FIXTURES: &str = "goldens/fixtures/profile";
 /// How long `profile record` lets the recording run before it settles (ms).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const RECORDED_MS: f64 = 1500.0;
 
 /// A `profile` world command: drives profile blocks.
@@ -94,7 +94,7 @@ pub enum Script {
 impl Script {
 	/// Runs it on the focused profile block (`fixture`, `open`, `record`:
 	/// a new one).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		const SETTLED_MS: f64 = 400.0;
 		match self {
@@ -185,7 +185,7 @@ impl Script {
 }
 
 /// Whether the focused profile block shows its graph or why it can't.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn settled(app: &Tern) -> bool {
 	app.session
 		.focus_id()
@@ -195,7 +195,7 @@ fn settled(app: &Tern) -> bool {
 
 /// The frame of block `id`'s profile named `name`: its whole name, else
 /// its short name, else the busiest whose name holds it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	let view = app
 		.stage
@@ -221,7 +221,7 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 }
 
 /// The heaviest box of the function [`frame`] names in block `id`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	let frame = frame(app, id, name)?;
 	app.stage
@@ -232,7 +232,7 @@ fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 
 /// Puts block `id`'s pointer over `node`: it lights and its hover card
 /// shows, as a real pointer would.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn hover(app: &mut Tern, id: u64, node: u32) {
 	let Some(view) = app.stage.profiler_mut(id) else {
 		return;

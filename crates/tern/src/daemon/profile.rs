@@ -10,7 +10,7 @@
 //! ([`Recorded`]); windows read the file through the host's file hub. Built
 //! on every target: the window side runs everywhere.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -128,7 +128,7 @@ impl From<&crate::profiling::Error> for Failure {
 
 /// Where a profile of `process` (`pid`) recorded at `since` goes on this
 /// machine: `<cache>/profiles/<process>-<pid>-<since>.<ext>`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
 	let dir = stencil_sys::user::Env::current()
 		.cache_dir("Tern")?
@@ -149,7 +149,7 @@ pub fn profile_path(process: &str, pid: u32, since: u64) -> Option<PathBuf> {
 
 /// Removes `path` when it is a profile Tern recorded (in this machine's
 /// cache's `profiles` folder).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn forget(path: &Path) {
 	let ours = stencil_sys::user::Env::current()
 		.cache_dir("Tern")

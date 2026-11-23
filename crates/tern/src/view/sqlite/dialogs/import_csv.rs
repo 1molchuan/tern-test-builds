@@ -20,7 +20,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::num::NonZero;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -41,10 +41,10 @@ use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::grammar::OnOff;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::Words;
 use super::{
 	super::grid::{GridArea, key as grid_key},
@@ -121,19 +121,19 @@ struct CharSetting {
 
 impl CharSetting {
 	/// The setting picking `pick`, the typed fields empty.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const fn pick(pick: CharPick) -> Self {
 		Self { pick, other: String::new(), code: 0 }
 	}
 
 	/// Other (printable) with `text` typed.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn other(text: &str) -> Self {
 		Self { pick: CharPick::Other, other: text.to_owned(), code: 0 }
 	}
 
 	/// Other (code) with `code`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const fn code(code: u32) -> Self {
 		Self { pick: CharPick::Code, other: String::new(), code }
 	}
@@ -1885,7 +1885,7 @@ pub(super) fn state(d: &ImportCsv) -> serde_json::Value {
 }
 
 /// A field separator as world words name it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum SepMark {
 	/// `,`.
@@ -1911,7 +1911,7 @@ enum SepMark {
 	Char(char),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl SepMark {
 	/// The setting it names.
 	fn setting(&self) -> CharSetting {
@@ -1928,7 +1928,7 @@ impl SepMark {
 }
 
 /// A quote character as world words name it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum QuoteMark {
 	/// `"`.
@@ -1951,7 +1951,7 @@ enum QuoteMark {
 	Char(char),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl QuoteMark {
 	/// The setting it names.
 	fn setting(&self) -> CharSetting {
@@ -1967,7 +1967,7 @@ impl QuoteMark {
 }
 
 /// A conflict strategy as world words name it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Strategy {
 	/// Abort the import.
@@ -1982,7 +1982,7 @@ enum Strategy {
 }
 
 /// An answer to the inline question as world words name it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
 enum Reply {
 	/// Yes.
@@ -2001,7 +2001,7 @@ enum Reply {
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open. Files are numbered from 1.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// Folds or unfolds the advanced options.
@@ -2046,7 +2046,7 @@ enum Verb {
 }
 
 /// Runs the open dialog's world verbs (see the module docs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let files = get(app, id).map_or_default(|d| d.files.len());

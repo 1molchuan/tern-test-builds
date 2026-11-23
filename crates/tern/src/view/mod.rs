@@ -70,27 +70,27 @@ pub mod complete;
 mod composer;
 pub mod crumbs;
 pub mod csd;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod daemon;
 pub mod deck;
 mod edge_panel;
 pub mod extrakeys;
 pub mod file;
 pub mod files;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod filesworld;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod fileworld;
 pub mod find;
 pub mod fixture;
 pub mod framing;
 pub mod git;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod gitworld;
 pub mod glass;
 pub mod glimpse;
 pub mod guard;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod hangs;
 pub mod hosts;
 pub mod inbox;
@@ -103,15 +103,15 @@ pub mod managed;
 pub mod melt;
 pub mod menus;
 pub mod monochrome;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod navworld;
 pub mod notebook;
 pub mod notices;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod open;
 #[cfg(desktop)]
 mod page_stills;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod pair;
 pub mod palette;
 pub mod panedrag;
@@ -141,9 +141,9 @@ pub mod plugins;
 pub mod prefs;
 pub mod procs;
 pub mod profiler;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod push;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod qol;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod quick;
@@ -152,21 +152,21 @@ pub mod read;
 pub(crate) mod reconnect;
 #[cfg(target_os = "macos")]
 pub mod relocate;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod remoteworld;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod replay;
 pub mod runs;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod scan;
 pub mod screen;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod screenshot;
 pub mod secure;
 #[cfg(desktop)]
 pub mod session_link;
 pub mod sessions;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod sessworld;
 pub mod shell;
 pub mod sidebar;
@@ -196,7 +196,7 @@ mod transcript;
 pub mod transfer;
 #[cfg(desktop)]
 pub mod update;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod upload;
 pub mod vtabs;
 pub mod webdata;
@@ -205,7 +205,7 @@ pub mod window;
 pub mod windows;
 pub(crate) mod woken;
 // The app's command line, scenarios and world commands: native binaries only.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 pub mod zoom;
 
@@ -469,7 +469,7 @@ pub struct Tern {
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub script:         world::Script,
 	/// Shell calls to the system (open files and links).
 	pub system:         stencil_system::System,
@@ -509,7 +509,7 @@ pub struct Tern {
 	pub notices:        notices::Notices,
 	/// What lets remote hosts notify a phone while Tern is closed: its
 	/// registration, the grants held and a pushed notification's click.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub push:           push::View,
 	/// The phone shell's views ([`PhoneUi`]).
 	pub phone_ui:       PhoneUi,
@@ -575,17 +575,17 @@ pub struct Tern {
 	/// The file reads surface views asked for.
 	pub surface_reads:  surface_read::SurfaceReads,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub plays:          surface::Plays,
 	/// `tern record` recordings playing back (`session-replay`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub replays:        replay::Replays,
 	/// Shell code blocks' runs ([`runs`]).
 	pub runs:           runs::Runs,
 	/// Scripts driving browser blocks' pages ([`automation`]).
 	pub automation:     automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub opens:          open::Opens,
 	/// ⌘-click on file paths in terminal output.
 	pub links:          termlinks::TermLinks,
@@ -595,10 +595,10 @@ pub struct Tern {
 	pub close_window:   bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub daemon_ux:      DaemonPrompts,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub hangs:          hangs::Hangs,
 	/// The release notes since the version launched before this one
 	/// ([`crate::changelog`]), waiting to open as a note once the window
@@ -615,14 +615,14 @@ pub struct Tern {
 	pub windows:        windows::Window,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub uploads:        upload::Uploads,
 	/// The searches Google predicts for what is typed into browser blocks'
 	/// address fields ([`browser::Predictions`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub predictions:    browser::Predictions,
 	/// The in-app scanner for pairing codes ([`scan`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub scan:           scan::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
@@ -634,7 +634,7 @@ pub struct Tern {
 	pub plugin_sheets:  plugins::Sheets,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
 	/// characters its own lack ([`crate::web::fonts`]).
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub web_fonts:      crate::web::fonts::Fonts,
 	/// The session's private home ([`Session::private_home`]). The last field:
 	/// it goes after everything above ended its programs.
@@ -750,7 +750,7 @@ pub struct ViewWakes {
 }
 
 /// The window's questions and offers about this machine's daemon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub struct DaemonPrompts {
 	/// The question whether to replace a stale daemon is open
@@ -777,7 +777,7 @@ struct Producer {
 /// The service, file, host, account and agent producers in producer→consumer
 /// order: a consumer comes after every producer whose results it reads.
 const PRODUCERS: &[Producer] = &[
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	Producer { wakes: &[Source::WebFonts], poll: crate::web::fonts::land },
 	Producer { wakes: &[Source::Git], poll: poll_git_state },
 	Producer { wakes: &[Source::Picker, Source::Browse], poll: picker::poll },
@@ -790,7 +790,7 @@ const PRODUCERS: &[Producer] = &[
 	// replies.
 	Producer { wakes: &[Source::Widgets, Source::Procs], poll: widgets::poll },
 	Producer { wakes: &[Source::Screen], poll: screen::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Scan], poll: scan::poll },
 	Producer { wakes: &[Source::Git, Source::Files], poll: git::poll },
 	Producer { wakes: &[Source::Sqlite, Source::Files], poll: sqlite::poll },
@@ -801,13 +801,13 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Canvases], poll: canvas::poll },
 	Producer { wakes: &[Source::Profiles, Source::Files], poll: profiler::poll },
 	Producer { wakes: &[Source::Termlinks, Source::Files], poll: termlinks::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Hosts], poll: hosts::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Open], poll: open::poll },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::Account], poll: account::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Picture], poll: picture::poll },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::Update], poll: update::poll },
@@ -822,13 +822,13 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Pair], poll: pair::poll },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::SessionLinks], poll: session_link::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Upload], poll: poll_uploads },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Push], poll: push::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[Source::Predictions], poll: browser::poll },
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Producer { wakes: &[], poll: crate::plugins::pending::poll },
 	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
 ];
@@ -843,7 +843,7 @@ fn poll_git_state(app: &mut Tern) {
 
 /// Drains uploads and, on the desktop, transfers: both report on the
 /// upload wake.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn poll_uploads(app: &mut Tern) {
 	upload::poll(app);
 	#[cfg(desktop)]
@@ -895,7 +895,7 @@ impl Tern {
 			menus: menus::Menus::default(),
 			input: Input::default(),
 			quit: false,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			script: world::Script::default(),
 			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),
@@ -913,7 +913,7 @@ impl Tern {
 			inbox: inbox::Inbox::default(),
 			banners: banners::Banners::default(),
 			notices: notices::Notices::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			push: push::View::default(),
 			phone_ui: PhoneUi::default(),
 			peek: peek::Peek::default(),
@@ -945,20 +945,20 @@ impl Tern {
 			lightbox: lightbox::Lightbox::default(),
 			surface_media: surface_media::SurfaceMedia::default(),
 			surface_reads: surface_read::SurfaceReads::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			plays: surface::Plays::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			replays: replay::Replays::default(),
 			runs: runs::Runs::default(),
 			automation: automation::Automation::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			opens: open::Opens::default(),
 			links: termlinks::TermLinks::default(),
 			asks: ask::Asks::default(),
 			close_window: false,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			daemon_ux: DaemonPrompts::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			hangs: hangs::Hangs::default(),
 			whats_new: None,
 			account: account::View::default(),
@@ -966,25 +966,25 @@ impl Tern {
 			desktop: Desktop::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			uploads: upload::Uploads::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			predictions: browser::Predictions::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			scan: scan::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			plugins: crate::plugins::Window::default(),
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			plugins: crate::plugins::Window,
 			plugin_sheets: plugins::Sheets::default(),
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			web_fonts: crate::web::fonts::Fonts::default(),
 			#[cfg(unix)]
 			_home: home,
 		};
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		app.session.enable_open_routes();
 		// Browser blocks draw the pages they showed before at once; headless
 		// sessions leave no files and keep none.
@@ -1123,7 +1123,7 @@ impl Tern {
 		banners::sync(self);
 		inbox::sync(self);
 		notices::sync(self);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		push::sync(self);
 		attention::sync(self);
 		link::sync(self);
@@ -1136,7 +1136,7 @@ impl Tern {
 		#[cfg(desktop)]
 		cloud::sync(self);
 		carly::configure(self);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		daemon::offer(self);
 		#[cfg(target_os = "macos")]
 		daemon::renew(self);
@@ -1166,7 +1166,7 @@ impl Tern {
 			self.ui.set_primary_selection(text);
 		}
 		ask::sync(self);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		open::sync(self);
 		self.session.publish();
 	}
@@ -1748,7 +1748,7 @@ pub(crate) fn follow_link(
 			return;
 		}
 		app.session.focus(id);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if host == crate::session::hosts::LOCAL && path.is_dir() {
 			files::open_dir(app, &file::FileRef { host, path });
 			return;

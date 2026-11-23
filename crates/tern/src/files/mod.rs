@@ -17,14 +17,14 @@
 
 pub mod client;
 pub mod diff;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod disk;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod git;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod hub;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod journal;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests;
 pub mod wire;

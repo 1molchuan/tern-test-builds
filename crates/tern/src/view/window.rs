@@ -142,7 +142,7 @@ fn draggable(frame: Rect, displays: &[Display]) -> bool {
 /// a restart or relaunch reopens it on the display it was on, where that
 /// display still shows it ([`draggable`]), maximized again when it was;
 /// else it stays where the system opened it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn reopen(app: &mut Tern, host: &mut Host) {
 	let place = app.session.take_open_place();
 	if let Some((width, height)) = place.size {
@@ -452,7 +452,7 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	if last {
 		super::clawdi::quit();
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	crate::settings::flush();
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
@@ -556,7 +556,7 @@ fn pane_data(clipboard: &dyn stencil_window::Clipboard) -> stencil_window::Clipb
 /// Pastes `files` (on this machine) into terminal pane `pane` as a drop
 /// hands them over ([`paste_pane`]): what a file picker answers with
 /// ([`super::attach`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathBuf>) {
 	let data = stencil_window::ClipboardData { files, ..Default::default() };
 	paste_pane(app, pane, data);
@@ -580,7 +580,7 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// into another machine's pane are copied there first and pasted as their
 /// copies' paths ([`super::upload`]).
 fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !data.files.is_empty() && !hosts::on_this_machine(hosts::host_of(pane)) {
 		let target = super::upload::Target::Pane { pane, paste: true };
 		super::upload::start(app, hosts::host_of(pane), data.files, target);
@@ -729,13 +729,13 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 	let Some(to) = app.input.paste.take() else {
 		return;
 	};
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let image = matches!(to, super::Paste::Pane)
 		&& (super::sqlite::wants_image(app) || super::notebook::wants_image(app));
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let image = false;
 	match image.then(|| clipboard.data()) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Some(data) if data.text.is_none() && data.image.is_some() => {
 			// A notebook's markdown cell takes it as an attachment, else a
 			// SQLite cell does.
@@ -857,7 +857,7 @@ impl Doc for Tern {
 
 	// A phone's or tablet's browser gets the phone client's shell and
 	// software-keyboard rules, as the iOS app does.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	fn attached(&mut self, host: &mut Host) {
 		super::phone::touch_first(self, host.touch_first());
 	}
@@ -868,15 +868,15 @@ impl Doc for Tern {
 		self.files.set_wake(woken.tagged(Source::Files));
 		self.procs.set_wake(woken.tagged(Source::Procs));
 		super::widgets::set_wake(self, woken.tagged(Source::Widgets));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.sqlite.set_wake(woken.tagged(Source::Sqlite));
 		self.notebooks.set_wake(woken.tagged(Source::Notebooks));
 		self.runs.set_wake(woken.tagged(Source::Runs));
 		self.canvases.set_wake(woken.tagged(Source::Canvases));
 		self.profiles.set_wake(woken.tagged(Source::Profiles));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.picture.set_wake(woken.tagged(Source::Picture));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.scan.set_wake(woken.tagged(Source::Scan));
 		#[cfg(desktop)]
 		{
@@ -891,7 +891,7 @@ impl Doc for Tern {
 		super::carly::set_wake(self, woken.tagged(Source::Carly));
 		super::windows::attach(self, woken.tagged(Source::Windows));
 		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
 		self.launch = Launch {
 			wake: woken.tagged(Source::Session),
@@ -1064,7 +1064,7 @@ impl Doc for Tern {
 		}
 		// The daemon settling and pane exits arrive by session wake. They
 		// release launch work and the permissions guide below.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if self.whats_new.is_some()
 			&& self.session.local_settled()
 			&& let Some(text) = self.whats_new.take()
@@ -1073,7 +1073,7 @@ impl Doc for Tern {
 		}
 		#[cfg(target_os = "macos")]
 		super::permissions::tick(self);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
 		}
@@ -1190,7 +1190,7 @@ impl HasSystem for Tern {
 				return;
 			},
 			// A browser tab never gets one: each page is its own instance.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			SystemEvent::SecondInstance { args, cwd } => {
 				super::world::second_launch(self, args, cwd);
 				return;
@@ -1210,25 +1210,25 @@ impl HasSystem for Tern {
 			// (`<grant>.activity`): its session opens on the pane, whatever
 			// button the click names (only what this window posted answers
 			// an approval).
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			SystemEvent::NotificationClicked { id, .. } if super::push::clicked(self, id) => {
 				return;
 			},
 			// The system's push token, or why a phone has none.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			SystemEvent::PushToken(token) => {
 				super::push::token(self, token);
 				return;
 			},
 			// A live activity's push token, or that it is gone.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			SystemEvent::LiveActivityToken { id, token } => {
 				super::push::live_token(self, id.as_deref(), token.as_deref());
 				return;
 			},
 			// Allow or Deny on a host's live activity: the host hears
 			// through the push gateway, connected or not.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			SystemEvent::LiveActivityAnswer { id, ask, answer } => {
 				super::push::answered(self, id, ask, answer);
 				return;
@@ -1247,7 +1247,7 @@ impl HasSystem for Tern {
 			// an omp session comes back to it; any other opens as a link in
 			// the focused pane would.
 			SystemEvent::OpenUrl(url) => {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				if super::pair::open_url(self, url) {
 					return;
 				}
@@ -1286,19 +1286,19 @@ impl HasSystem for Tern {
 
 impl GpuPolicy for Tern {
 	fn opened(&mut self, info: &stencil_ui::gfx::GpuInfo) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		super::hangs::attach(self);
 		#[cfg(desktop)]
 		crate::crash::gpu(info);
 		super::prefs::set_gpu(self, info);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
 		super::hangs::stopped(self, info, hangs);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn lost(&mut self, info: &stencil_ui::gfx::GpuInfo, reason: Option<&str>) {
 		super::hangs::lost(self, info, reason);
 	}
@@ -1369,7 +1369,7 @@ impl Tern {
 			// for the next launch (a browser tab's page size is no window's);
 			// its place as it quits ([`keep_place`]). The quick terminal places
 			// itself ([`super::quick::sync`]).
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if !self.is_quick() {
 				reopen(self, host);
 				let size = host.size();
@@ -1391,7 +1391,7 @@ impl Tern {
 				}
 			}
 			super::git::host_sync(self);
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			super::daemon::ask(self);
 			// Before the window brings the web views in step.
 			super::browser::sync(self);

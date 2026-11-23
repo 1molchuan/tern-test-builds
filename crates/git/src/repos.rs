@@ -43,7 +43,7 @@ use crate::{
 	settings::GitSettings,
 	worker::Engine,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::{
 	avatars::Avatars,
 	omp::{self, Omp},
@@ -197,7 +197,7 @@ pub enum Create {
 impl Create {
 	/// Runs it with `config` on this machine, then finds the new worktree's
 	/// root.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn run(&self, config: &GitConfig) -> Found {
 		let made = match self {
 			Self::Init { dir, branch } => crate::ops::init(config, dir, branch),
@@ -252,12 +252,12 @@ enum Route<'a> {
 	/// Through the host's link.
 	Link(&'a dyn Link),
 	/// In process ([`Repos::run_here`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	Here,
 }
 
 /// This machine's in-process engine ([`Repos::run_here`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Here {
 	/// Where snapshot caches live; `None` caches nothing.
 	cache:   Option<PathBuf>,
@@ -297,7 +297,7 @@ pub struct Repos {
 	/// Open repositories by worktree root.
 	entries:      BTreeMap<Place, Entry>,
 	/// This machine's in-process engine, once [`Self::run_here`] started it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	here:         Option<Here>,
 	/// Hosts' AI gateways by host slot (`Err`: why the host has none).
 	gateways:     BTreeMap<u8, Result<Box<dyn Gateway>, String>>,
@@ -327,7 +327,7 @@ impl Repos {
 			creating: None,
 			version: 1,
 			entries: BTreeMap::new(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			here: None,
 			gateways: BTreeMap::new(),
 			next_ticket: 1,
@@ -344,7 +344,7 @@ impl Repos {
 	/// `cache` (`None` caches nothing: ephemeral, headless sessions), and AI
 	/// help from one omp inference server started from the command `launch`
 	/// builds.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	pub fn run_here(&mut self, cache: Option<PathBuf>, launch: omp::Launcher) {
 		let local =
 			omp::Local::new(Omp::new(launch), stencil_thread::Wake::Later(self.waker.clone()));
@@ -455,7 +455,7 @@ impl Repos {
 
 	/// Whether host `host`'s repositories run in process: [`LOCAL`] without
 	/// a link, once [`Self::run_here`] was called.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[cfg(desktop)]
 	fn runs_here(&self, host: u8) -> bool {
 		host == LOCAL && self.here.is_some() && !self.linked(host)
 	}
@@ -466,7 +466,7 @@ impl Repos {
 		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
 			return Ok(Route::Link(link.as_ref()));
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		if self.runs_here(host) {
 			return Ok(Route::Here);
 		}
@@ -591,7 +591,7 @@ impl Repos {
 				link.find(&dir.root, &config.for_remote(), Box::new(done));
 				Ok(())
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Ok(Route::Here) => {
 				let path = dir.root.clone();
 				stencil_thread::Builder::new("git-find", stencil_thread::Qos::User)
@@ -624,7 +624,7 @@ impl Repos {
 			Route::Link(link) => {
 				RepoSession::with_engine(root.clone(), link.open(&root.root, config.for_remote()))
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Route::Here => {
 				let cache = self.here.as_ref().and_then(|here| here.cache.clone());
 				RepoSession::open(root.root.clone(), config, cache, &self.waker)
@@ -789,7 +789,7 @@ impl Repos {
 				link.create(how, &config.for_remote(), Box::new(done));
 				None
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			Ok(Route::Here) => stencil_thread::Builder::new("git-create", stencil_thread::Qos::User)
 				.spawn(move || {
 					let found = {
@@ -827,7 +827,7 @@ impl Repos {
 		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
 			link.avatar(email, github);
 		} else {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			#[cfg(desktop)]
 			if self.runs_here(host)
 				&& let Some(here) = &self.here
 			{
@@ -850,12 +850,12 @@ impl Repos {
 			.values()
 			.filter_map(|linked| linked.link.as_ref())
 			.flat_map(|link| link.avatars());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		#[cfg(desktop)]
 		let here = self
 			.here
 			.as_ref()
 			.map_or_default(|here| here.avatars.lock().as_ref().map_or_default(Avatars::drain));
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+		#[cfg(not(desktop))]
 		let here = Vec::new();
 		linked.chain(here).collect()
 	}

@@ -30,10 +30,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::sqlite::{conn::Rows, lexer::StatementKind};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod exec;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use exec::{Run, batch};
 
 /// Which part of the editor a run executes (DB4S's three execute actions).

@@ -260,9 +260,9 @@ impl super::Session {
 	/// Applies git summaries and repository results without polling terminals.
 	pub(crate) fn poll_git(&mut self) -> bool {
 		self.watch_git();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let changed = self.git.poll();
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let changed = false;
 		// After the summaries this poll applied: the first one names the
 		// branch, and the git reader wakes again only when one changes.

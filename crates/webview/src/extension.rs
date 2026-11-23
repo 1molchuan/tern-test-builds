@@ -3,10 +3,10 @@
 //! web views ([`Views`]), delivers what pages report and hands the app's
 //! calls to its pages.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::collections::VecDeque;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_platform::WebAnswer;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use stencil_platform::menu::Command;
@@ -16,7 +16,7 @@ use stencil_ui::{
 	gfx::{ImageData, ImageFormat},
 };
 use stencil_window::{Doc, Extension, Lent, Synced};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use {
 	serde_json::{Map, Value as Json},
 	stencil_window::{
@@ -35,7 +35,7 @@ use crate::{
 };
 
 /// How many page reports a window keeps for `webreports`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const WEB_REPORTS: usize = 500;
 
 /// The web views of one document, as an extension every app showing pages
@@ -45,16 +45,16 @@ pub struct WebViews {
 	/// The window's native views.
 	views:    Views,
 	/// The last call id the control channel's `webcall` gave out.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	calls:    u64,
 	/// The `webcall` whose answer the control channel waits for.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	awaiting: Option<u64>,
 	/// The answer to a `webcall` that arrived last.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	answer:   Option<(u64, Result<WebAnswer, String>)>,
 	/// The latest reports of the document's driven pages, oldest first.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	reports:  VecDeque<(NodeId, Json)>,
 	/// The context menu a page asked for, until the window takes it
 	/// ([`Extension::menu`]).
@@ -69,13 +69,13 @@ impl Default for WebViews {
 	fn default() -> Self {
 		Self {
 			views: Views::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			calls: crate::call::DRIVER_CALLS,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			awaiting: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			answer: None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			reports: VecDeque::new(),
 			#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 			asked: None,
@@ -138,12 +138,12 @@ impl<D: Doc> Extension<D> for WebViews {
 		}
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn commands(&self) -> Option<CommandSet> {
 		Some(crate::commands::COMMANDS)
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn command(
 		&mut self,
 		driver: &mut dyn Driver,
@@ -159,12 +159,12 @@ impl<D: Doc> Extension<D> for WebViews {
 		}
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn awaits(&self) -> bool {
 		self.awaiting.is_some()
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn reply(&mut self, _driver: &mut dyn Driver) -> Option<Result<Option<Json>, String>> {
 		let call = self.awaiting?;
 		if self.answer.as_ref().is_none_or(|(id, _)| *id != call) {
@@ -175,7 +175,7 @@ impl<D: Doc> Extension<D> for WebViews {
 		Some(result.map(|a| Some(crate::call::answer_json(a))))
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn stats(&mut self, doc: &mut Document, stats: &mut Map<String, Json>) {
 		stats.insert(String::from("webviews"), crate::commands::webviews_json(doc));
 		if let Some(e) = self.views.evidence() {
@@ -309,7 +309,7 @@ impl WebViews {
 	/// answers to the control channel's own calls, which go to it alone; a
 	/// page's own report is remembered for `webreports` too.
 	fn report(&mut self, doc: &mut Lent<'_>, node: NodeId, report: WebReport) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let report = match report {
 			WebReport::Answer { call, result } if call >= crate::call::DRIVER_CALLS => {
 				self.answer = Some((call, result));
@@ -368,7 +368,7 @@ impl WebViews {
 	/// replying with its answer now or once it arrives
 	/// ([`Extension::reply`]). A headless session shows no pages and fails
 	/// it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn webcall(&mut self, driver: &mut dyn Driver, line: &str) -> Result<Option<Json>, String> {
 		let (selector, call) = crate::commands::parse_webcall(line)?;
 		let mut cx = driver.synced();
@@ -393,7 +393,7 @@ impl WebViews {
 	/// `SELECTOR` that embeds one reported lately while driven, oldest
 	/// first (the last [`WEB_REPORTS`] of the document's pages' reports).
 	/// A headless session shows no pages and fails it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn webreports(&self, driver: &mut dyn Driver, line: &str) -> Result<Option<Json>, String> {
 		let selector = crate::commands::parse_webreports(line)?;
 		let mut cx = driver.synced();

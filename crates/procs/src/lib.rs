@@ -43,31 +43,31 @@ use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod gpu;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod monitor;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod sampler;
 #[cfg_attr(
-	any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
+	not(desktop),
 	expect(dead_code, reason = "no monitor samples the table on these targets")
 )]
 mod synthetic;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod threads;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod users;
 mod vitals;
 #[cfg(target_os = "macos")]
 mod vm;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use monitor::Monitor;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use sampler::Sampler;
 pub use synthetic::{force_synthetic, is_synthetic, own_pid, synthetic};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use vitals::VitalsMonitor;
 pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
 
@@ -80,7 +80,7 @@ pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
 /// # Errors
 /// The system's refusal; [`std::io::ErrorKind::Unsupported`] for a process
 /// of the synthetic table.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result<()> {
 	if synthetic() && is_synthetic(pid) {
 		return Err(std::io::Error::new(
@@ -93,8 +93,7 @@ pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
 /// exist).
-pub const SUPPORTED: bool =
-	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+pub const SUPPORTED: bool = cfg!(desktop);
 
 /// The most a group of processes could be given on this machine
 /// ([`capacity`]; Tern's tab resource limits).
@@ -107,7 +106,7 @@ pub struct Capacity {
 }
 
 /// This machine's [`Capacity`].
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub fn capacity() -> Capacity {
 	use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 

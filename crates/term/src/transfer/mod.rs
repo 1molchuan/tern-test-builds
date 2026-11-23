@@ -504,7 +504,7 @@ impl TransferError {
 }
 
 /// The name of the `errno` an OS call failed with, as kitty reports it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn errno_name(err: &io::Error) -> &'static str {
 	let Some(raw) = err.raw_os_error() else {
 		return "EFAIL";
@@ -554,7 +554,7 @@ fn errno_name(err: &io::Error) -> &'static str {
 
 /// The name of the `errno` an OS call failed with: wasm32 has no OS calls,
 /// so there is none.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn errno_name(_err: &io::Error) -> &'static str {
 	"EFAIL"
 }
@@ -986,10 +986,10 @@ impl Drop for PatchSink {
 fn create_temp_path(dir: &Path) -> PathBuf {
 	static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 	let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let name = format!(".stencil-transfer-{}-{n}.tmp", std::process::id());
 	// wasm32 has no process ids, nor another process to share a directory with.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let name = format!(".stencil-transfer-{n}.tmp");
 	dir.join(name)
 }

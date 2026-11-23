@@ -33,6 +33,7 @@ phf_shared.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 simd-adler32.workspace = true
+stencil-cfg.workspace = true
 
 [lints]
 workspace = true

@@ -75,7 +75,7 @@ impl Keyboard {
 		Self::Windows
 	} else if cfg!(any(target_os = "linux", target_os = "android")) {
 		Self::Linux
-	} else if cfg!(target_arch = "wasm32") {
+	} else if cfg!(wasm) {
 		Self::Web
 	} else {
 		Self::Apple

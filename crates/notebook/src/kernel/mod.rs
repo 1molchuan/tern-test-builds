@@ -16,16 +16,16 @@
 //! fds 0, 1 and 2 at the null device and pipes it drains, so output from C
 //! extensions and subprocesses lands in the running cell.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod package;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod process;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod wire;
 
 use std::{collections::HashMap, path::PathBuf};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use process::{Kernel, Process};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

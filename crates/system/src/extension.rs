@@ -3,20 +3,20 @@
 //! them headless), hands the
 //! system's events to the document and runs the `system` words.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::{Value as Json, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_platform::DialogId;
 use stencil_platform::{Event, Host};
 use stencil_window::{Doc, Extension, Lent, Synced};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::{
 	Driver,
 	grammar::{CommandSet, Token},
 };
 
 use crate::{HasSystem, SystemEvent, SystemService, system::system_event};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::{
 	commands::{COMMANDS, DialogAnswer, Word},
 	system::no_system_json,
@@ -33,7 +33,7 @@ use crate::{
 pub struct Integration {
 	/// The live `dialog` answer whose reply waits for the result to reach
 	/// the document, and that reply.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	awaiting: Option<DialogId>,
 }
 
@@ -61,7 +61,7 @@ fn sync(cx: &mut Synced<'_>) -> bool {
 		system.sync_secure_input(focused, password);
 		match cx.host.as_deref_mut() {
 			Some(host) => system.push(host),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			None => {
 				if let Some(data) = system.settle()
 					&& let Some(clipboard) = cx.clipboard.as_deref_mut()
@@ -69,7 +69,7 @@ fn sync(cx: &mut Synced<'_>) -> bool {
 					*clipboard = data;
 				}
 			},
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			None => {},
 		}
 		if let Some(title) = system.title()
@@ -148,12 +148,12 @@ impl<D: Doc> Extension<D> for Integration {
 		Ok(deliver(host, &mut doc, event))
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn commands(&self) -> Option<CommandSet> {
 		Some(COMMANDS)
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn command(
 		&mut self,
 		driver: &mut dyn Driver,
@@ -170,12 +170,12 @@ impl<D: Doc> Extension<D> for Integration {
 		}
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn awaits(&self) -> bool {
 		self.awaiting.is_some()
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn reply(&mut self, driver: &mut dyn Driver) -> Option<Result<Option<Json>, String>> {
 		let id = self.awaiting?;
 		let mut cx = driver.synced();
@@ -190,13 +190,13 @@ impl<D: Doc> Extension<D> for Integration {
 
 /// The targeted document's [`System`](crate::System), or `missing` as the
 /// error.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn target<'a>(cx: &'a mut Synced<'_>, missing: &str) -> Result<&'a mut dyn HasSystem, String> {
 	has_system(&mut cx.doc).ok_or_else(|| missing.to_owned())
 }
 
 /// Hands `event` to the targeted document, telling `driver` it changed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn deliver_target(driver: &mut dyn Driver, event: SystemEvent) {
 	let mut cx = driver.synced();
 	deliver(cx.host.as_deref_mut(), &mut cx.doc, event);
@@ -204,7 +204,7 @@ fn deliver_target(driver: &mut dyn Driver, event: SystemEvent) {
 }
 
 /// Runs `word` in a headless session, which answers what the system would.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String> {
 	match word {
 		Word::Inspect => {
@@ -334,7 +334,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 	Ok(None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Integration {
 	/// Runs `word` on a window, whose system answers itself: the words
 	/// deliver the host events the system would send, and `dialog` answers
@@ -429,7 +429,7 @@ impl Integration {
 /// Answers the native dialog `id` (the newest showing one when `None`) of
 /// the window's document with `answer`: its runtime id, whose result then
 /// reaches the document.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn live_dialog(
 	driver: &mut dyn Driver,
 	id: Option<u64>,

@@ -66,63 +66,63 @@
 //! `webview` introspects the document's web views (`stencil-webview`: the
 //! Application panel's list, the Elements tree's badge and properties row).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod a11y;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod agent;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod animations;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod application;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod audits;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod console;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod device;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod edits;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod elements;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod extension;
 pub mod fps;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod layers;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod link;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod memory;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod node;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod overlay;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod perf;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod recorder;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod rendering;
-#[cfg(all(feature = "sources", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "sources", native))]
 pub mod sources;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod styles;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod target;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 pub(crate) mod testing;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod view;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use agent::{Core, Cx, Inspector, Level, Log};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use extension::{Devtools, NAME, toggle};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use link::{DrawerTab, Link, Model, Request, SideTab, Tab, View};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use target::FrameStats;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use view::{Effect, Front};
 
 /// The attribute marking the devtools' own DOM in the inspected document:

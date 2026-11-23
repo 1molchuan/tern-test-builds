@@ -24,6 +24,9 @@ tracing.workspace = true
 usvg.workspace = true
 web-time.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-quartz-core.workspace = true
 

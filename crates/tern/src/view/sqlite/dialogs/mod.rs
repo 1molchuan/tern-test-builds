@@ -21,7 +21,7 @@ mod import_csv;
 mod import_sql;
 mod select_items;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::num::NonZero;
 use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
@@ -32,7 +32,7 @@ use stencil_db::sqlite::{
 	import::Source,
 	ops::{Dest, Op, Reply, Ticket},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
@@ -764,7 +764,7 @@ fn export_dest(app: &Tern, id: u64, path: &std::path::Path) -> (Dest, Option<u64
 /// browser tab offered as a download of that name. `result` is the
 /// engine's; a delivery that fails turns it into the failure.
 #[cfg_attr(
-	not(target_arch = "wasm32"),
+	native,
 	expect(
 		clippy::needless_pass_by_ref_mut,
 		reason = "a browser tab's download needs the app mutably"
@@ -786,9 +786,9 @@ fn deliver(
 	let bytes = session.take_download(transfer);
 	let rows = result?;
 	let bytes = bytes.map_err(Some)?;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	std::fs::write(path, bytes).map_err(|e| Some(e.to_string()))?;
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		let name = path
 			.file_name()
@@ -1206,7 +1206,7 @@ pub struct Words(Vec<String>);
 
 impl Words {
 	/// The words read as grammar `T`'s command (a dialog's own words).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn read<T: FromStr<Err = String>>(&self) -> Result<T, String> {
 		self.to_string().parse()
 	}
@@ -1241,7 +1241,7 @@ impl Arg for Words {}
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |e: String| CommandError::Failed(e);
 		let object = |app: &Tern, name: &str| -> Result<ObjectId, CommandError> {
@@ -1374,7 +1374,7 @@ impl Script {
 }
 
 /// `n` (from 1) as an index into `rows` for world commands.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn row(n: NonZero<usize>, rows: usize) -> Result<usize, String> {
 	(n.get() <= rows)
 		.then(|| n.get() - 1)

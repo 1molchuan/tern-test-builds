@@ -1221,7 +1221,7 @@ pub(super) fn is_field(app: &Tern, node: NodeId) -> bool {
 }
 
 /// Runs a named action through the same dispatch as a shortcut.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn named(app: &mut Tern, name: &str) -> Result<(), String> {
 	run(app, name.parse::<Action>().map_err(|error| error.to_string())?);
 	Ok(())

@@ -41,14 +41,14 @@
 //! what a web view would report is the scenario's `webview` (`webview
 //! ".tn-pane.on .kit-web-page" title "…"`).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::{Receiver, Sender};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_kit::browser::predictions;
 use stencil_kit::{
 	TextField,
@@ -56,7 +56,7 @@ use stencil_kit::{
 };
 use stencil_platform::ShareData;
 use stencil_tern_icons::Icon;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{Component, Event, EventKind, NodeId, Ui, ui};
 use stencil_webview::{
@@ -85,26 +85,26 @@ pub const POLICY: BrowserPolicy = BrowserPolicy {
 };
 
 /// Settle time after a `browser` world command (ms).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SETTLED_MS: f64 = 450.0;
 
 /// How long Google may take to predict searches: later ones come too late
 /// to help.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PREDICT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The largest answer read from Google's predictions, in bytes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PREDICT_BYTES: u64 = 64 * 1024;
 
 /// What an address field asks the worker: the browser view's id, the text
 /// typed and the window's wake.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 type Ask = (u64, String, Wake);
 
 /// What the worker answers: the browser view's id, the text and the
 /// searches predicted for it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 type Answer = (u64, String, Vec<String>);
 
 /// The searches Google predicts for what is typed into address fields
@@ -112,7 +112,7 @@ type Answer = (u64, String, Vec<String>);
 ///
 /// A worker started on the first ask fetches for the latest text only,
 /// skipping any typed while it waited.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub struct Predictions {
 	/// The worker's asks and answers, once it started.
@@ -223,7 +223,7 @@ impl BrowserHost for Tern {
 	}
 
 	/// Asks the worker ([`Predictions`]), started now the first time.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn predict(&mut self, id: u64, text: &str) {
 		let wake = self.source_wake(super::woken::Source::Predictions);
 		if self.predictions.worker.is_none() {
@@ -237,7 +237,7 @@ impl BrowserHost for Tern {
 
 /// Starts the prediction worker; `None` when its thread does not start
 /// (nothing is predicted).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn start_predicting() -> Option<(Sender<Ask>, Receiver<Answer>)> {
 	let (ask, asks) = flume::unbounded::<Ask>();
 	let (answer, answers) = flume::unbounded();
@@ -275,7 +275,7 @@ fn start_predicting() -> Option<(Sender<Ask>, Receiver<Answer>)> {
 
 /// The HTTP agent asking Google: rustls with the platform's trust store,
 /// each request done within [`PREDICT_TIMEOUT`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn predict_agent() -> ureq::Agent {
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 	let tls = TlsConfig::builder()
@@ -291,7 +291,7 @@ fn predict_agent() -> ureq::Agent {
 }
 
 /// The searches Google predicts for `text`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn predict_fetch(agent: &ureq::Agent, text: &str) -> Result<Vec<String>, ureq::Error> {
 	let Some(url) = POLICY.predict_url(text) else {
 		return Ok(Vec::new());
@@ -307,7 +307,7 @@ fn predict_fetch(agent: &ureq::Agent, text: &str) -> Result<Vec<String>, ureq::E
 
 /// Lists the searches the worker predicted under the address fields that
 /// asked (each drops what no longer matches its text).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn poll(app: &mut Tern) {
 	while let Some((id, text, queries)) = app
 		.predictions
@@ -431,12 +431,12 @@ pub fn open(app: &mut Tern, url: &str) {
 ///
 /// [`Session::page_route`]: crate::session::Session::page_route
 pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(String, WebProxy)> {
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		let _ = (session, id);
 		None
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		if !stencil_platform::webview_proxies() {
 			return None;
@@ -871,7 +871,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Open(input) => {

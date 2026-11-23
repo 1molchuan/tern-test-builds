@@ -47,7 +47,7 @@ impl ErrorScope {
 	/// # Errors
 	/// The fault.
 	pub fn end(self) -> Result<(), Error> {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.device.wait();
 		self.faults.take_since(self.mark).map_or(Ok(()), Err)
 	}

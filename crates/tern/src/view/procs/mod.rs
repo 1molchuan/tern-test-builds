@@ -54,7 +54,7 @@ use std::{
 	time::Duration,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, rows as vrows};
 use stencil_procs::{Proc, Snapshot};
@@ -2102,7 +2102,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on the focused task-manager block (`open`: a new one).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		const SETTLED_MS: f64 = 450.0;
 		if *self == Self::Open {
@@ -2196,7 +2196,7 @@ impl Script {
 
 /// Whether the focused task-manager block shows the sample `procs sample`
 /// asked for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn resampled(app: &Tern) -> bool {
 	app.session
 		.focus_id()
@@ -2205,7 +2205,7 @@ fn resampled(app: &Tern) -> bool {
 }
 
 /// Whether the focused task-manager block shows a sample.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn sampled(app: &Tern) -> bool {
 	app.session
 		.focus_id()

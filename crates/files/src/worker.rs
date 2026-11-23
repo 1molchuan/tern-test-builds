@@ -1293,14 +1293,9 @@ impl Main {
 			};
 			let (tx, session) = (self.tx.clone(), root.session);
 			let walk = WalkOpts { hidden: opts.hidden, search_ignored: opts.search_ignored, cap };
-			root.index = Some(Indexer::start(
-				root.path.clone(),
-				walk,
-				ignore,
-				move |found| {
-					let _ = tx.send(Msg::Found { session, found });
-				},
-			));
+			root.index = Some(Indexer::start(root.path.clone(), walk, ignore, move |found| {
+				let _ = tx.send(Msg::Found { session, found });
+			}));
 		}
 		if let Some(ix) = &root.index {
 			ix.query(generation, query);

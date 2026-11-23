@@ -18,7 +18,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use super::FilesTab;
 
 /// The file's name in the configuration directory.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const FILE: &str = "files.json";
 /// Roots remembered.
 const MAX_ROOTS: usize = 64;
@@ -28,17 +28,17 @@ pub const MAX_OPEN: usize = 4096;
 const FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The shared writer keeps windows from racing on the same temporary file.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static WRITER: parking_lot::Mutex<Option<Writer>> = parking_lot::Mutex::new(None);
 
 /// A document waiting to be written.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Write {
 	dir:  PathBuf,
 	text: Vec<u8>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Write {
 	/// Replaces the saved state atomically.
 	fn save(self) {
@@ -68,13 +68,13 @@ impl Write {
 }
 
 /// A single background thread drains saves in order until its sender closes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Writer {
 	tx:     flume::Sender<Write>,
 	thread: std::thread::JoinHandle<()>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Writer {
 	/// Starts the writer on the first asynchronous save.
 	fn start() -> std::io::Result<Self> {
@@ -166,7 +166,7 @@ impl Store {
 
 	/// Loads the file on first use (never before the pane first shows).
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::missing_const_for_fn, reason = "a browser tab has no file to load")
 	)]
 	fn load(&mut self) {
@@ -174,7 +174,7 @@ impl Store {
 			return;
 		}
 		self.loaded = true;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(dir) = &self.dir {
 			let path = dir.join(FILE);
 			let _span = tracing::debug_span!("filetree_state_load", path = %path.display()).entered();
@@ -252,9 +252,9 @@ impl Store {
 	/// Queues changes [`FLUSH_AFTER`] old, or drains and writes synchronously
 	/// when quitting.
 	pub fn flush_due(&mut self, now: bool) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let mut writer = (now && self.dir.is_some()).then(|| WRITER.lock());
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(writer) = writer.as_deref_mut()
 			&& let Some(writer) = writer.take()
 		{
@@ -274,7 +274,7 @@ impl Store {
 				return;
 			},
 		};
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let write = Write { dir, text };
 			let mut writer = writer.unwrap_or_else(|| WRITER.lock());
@@ -297,7 +297,7 @@ impl Store {
 				}
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let _ = (dir, text);
 	}
 
@@ -320,7 +320,7 @@ impl Store {
 mod tests {
 	use super::*;
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn queued_saves_finish_before_quitting() {
 		for changed_at_quit in [false, true] {

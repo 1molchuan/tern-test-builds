@@ -1630,7 +1630,7 @@ fn end_peek(app: &mut Tern) {
 	app.render();
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::path::PathBuf;
 

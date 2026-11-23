@@ -305,9 +305,9 @@ pub fn sync(app: &mut Tern) {
 		pane,
 		failed,
 		attempt,
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		held: app.session.held_keys(pane),
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		held: 0,
 		secs: (lost_ms / 1000.0) as u64,
 		busy,
@@ -429,9 +429,9 @@ fn retry(app: &mut Tern) {
 	};
 	touch::haptic(app, Haptic::Light);
 	app.phone_ui.link.retried = Some(app.ui.now);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.retry_host(host);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = host;
 	// Busy at least a moment, and no longer than its news takes.
 	app.ui.after(BUSY_MS.0, |app: &mut Tern| sync(app));
@@ -475,9 +475,9 @@ fn keys_menu(app: &mut Tern, ev: &mut Event) {
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				app.session.drop_held(pane);
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				let _ = pane;
 				touch::haptic(app, Haptic::Rigid);
 				app.render();
@@ -706,9 +706,9 @@ fn cold_retry(app: &mut Tern) {
 		return;
 	};
 	touch::haptic(app, Haptic::Light);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.session.retry_host(host);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = host;
 	app.render();
 }

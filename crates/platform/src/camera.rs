@@ -14,7 +14,7 @@
 use std::fmt;
 
 /// Whether this target has a camera [`open`] can start.
-pub const SUPPORTED: bool = cfg!(any(target_os = "android", target_os = "ios"));
+pub const SUPPORTED: bool = cfg!(not(hosts));
 
 /// The frames [`open`] hands over: which part of the picture, how large and
 /// in which pixel formats. Read once, when the camera opens.
@@ -120,14 +120,14 @@ pub fn open(
 
 /// Whether the app may use the camera (never prompts). True where no
 /// permission gates it.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(hosts)]
 pub const fn access() -> bool {
 	imp::access()
 }
 
 /// Whether the app may use the camera (never prompts): the system's
 /// camera permission.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(not(hosts))]
 pub fn access() -> bool {
 	imp::access()
 }
@@ -141,10 +141,7 @@ pub fn request_access(done: impl FnOnce(bool) + Send + 'static) {
 
 /// A YUV 4:2:0 picture's planes, as cameras hand them over: chroma at half
 /// the resolution in both directions, interleaved or not (`uv_pixel`).
-#[cfg_attr(
-	not(any(target_os = "android", target_os = "ios")),
-	allow(dead_code, reason = "only mobile cameras convert; tested everywhere")
-)]
+#[cfg_attr(hosts, allow(dead_code, reason = "only mobile cameras convert; tested everywhere"))]
 pub(crate) struct Planes<'a> {
 	/// The picture's width, in pixels.
 	pub width:    u32,
@@ -168,10 +165,7 @@ pub(crate) struct Planes<'a> {
 /// others count as 0), cropped and scaled as `config` asks (the longest side
 /// at most [`CameraConfig::max_side`]). Full-range BT.601, as camera YUV is;
 /// bytes missing from a plane read as black luma and neutral chroma.
-#[cfg_attr(
-	not(any(target_os = "android", target_os = "ios")),
-	allow(dead_code, reason = "only mobile cameras convert; tested everywhere")
-)]
+#[cfg_attr(hosts, allow(dead_code, reason = "only mobile cameras convert; tested everywhere"))]
 pub(crate) fn frame(planes: &Planes<'_>, rotation: u32, config: CameraConfig) -> Frame {
 	let (width, height) = (planes.width as usize, planes.height as usize);
 	// The crop, in the sensor's orientation.
@@ -239,7 +233,7 @@ use crate::android::camera as imp;
 #[cfg(target_os = "ios")]
 use crate::ios::camera as imp;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(hosts)]
 mod imp {
 	use super::{CameraConfig, CameraError, Frame};
 

@@ -66,7 +66,7 @@ use crate::{
 	},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 
 /// Most rows mounted at once; the rest are a filter away.

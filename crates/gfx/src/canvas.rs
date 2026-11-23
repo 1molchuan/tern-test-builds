@@ -101,12 +101,12 @@ use std::{
 };
 
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::{Condvar, MutexGuard};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_hash::{HashMap, HashSet};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Qos;
 use web_time::Instant;
 
@@ -130,7 +130,7 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use fragments::Showing;
 use fragments::*;
 pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach};
@@ -140,14 +140,14 @@ pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach};
 const MAX_DEPTH: usize = 16;
 /// Estimated render cost (ms) per scene command of a canvas without a
 /// measured render to go by (never rendered, or redrawing in full).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const CMD_MS: f64 = 0.001;
 /// Cost (ms) of handing a canvas to a planning job and taking it back
 /// (queueing, moving the canvas, a recorder of its own, the caller's cut
 /// early): a canvas cheaper than it never leaves the caller's thread. Waking
 /// a planning thread is not in it: the caller runs the jobs none started in
 /// time.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const HANDOFF_MS: f64 = 0.25;
 
 /// How planning reaches the shared state.

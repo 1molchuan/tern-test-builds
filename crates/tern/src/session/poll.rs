@@ -18,10 +18,10 @@ impl Session {
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {
 		let _span = tracing::trace_span!("session_poll", panes = self.panes.len()).entered();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let daemon_changed =
 			self.poll_attempts() | self.apply_daemon() | self.poll_plugins() | self.poll_prompts();
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let daemon_changed = self.apply_daemon() | self.poll_prompts();
 		self.flush_canvas();
 		let heard = self.plugin.events.len();
@@ -44,7 +44,7 @@ impl Session {
 		let held = self.held_hosts();
 		let clipboard_policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let parsed = self.parse_wake();
 		for pane in &mut self.panes {
 			let Some(term) = pane.term.as_mut() else {
@@ -54,7 +54,7 @@ impl Session {
 				continue;
 			}
 			term.set_surface_clock(clock);
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if let Some(wake) = &parsed {
 				term.parse_in_background(wake.clone());
 			}
@@ -66,7 +66,7 @@ impl Session {
 			screens |= term.pump();
 			let events = term.events();
 			let seen = focus == Some(pane.id);
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			let local = hosts::on_this_machine(hosts::host_of(pane.id));
 			// A streamed surface frame (not the command's first surface) is
 			// the pane's screen alone unless it changed what other views
@@ -171,7 +171,7 @@ impl Session {
 							continue;
 						};
 						// The command may have committed, staged or checked out.
-						#[cfg(not(target_arch = "wasm32"))]
+						#[cfg(native)]
 						if local {
 							self.git.refresh(&pane.dir.path);
 							#[cfg(hosts)]
@@ -461,7 +461,7 @@ impl Session {
 		if primary.is_some() {
 			self.out.primary = primary;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(error) = crate::settings::save_failure() {
 			toasts.push(unsaved_toast(error));
 			changed = true;
@@ -477,7 +477,7 @@ impl Session {
 			changed |= self.agents.poll();
 		}
 		self.release_screens();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.poll_backlog_later();
 		if changed {
 			if !git_changed {

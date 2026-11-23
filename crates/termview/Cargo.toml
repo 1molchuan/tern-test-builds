@@ -18,6 +18,9 @@ tiny-skia.workspace = true
 tracing.workspace = true
 xutf.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 stencil-effects.workspace = true
 

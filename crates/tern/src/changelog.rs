@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 pub const CHANGELOG: &str = include_str!("../CHANGELOG.md");
 
 /// The file in the state directory naming the last version launched.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const LAST_VERSION: &str = "last-version";
 
 /// Records `current` as the version launched last.
@@ -29,7 +29,7 @@ const LAST_VERSION: &str = "last-version";
 /// a first launch (nothing recorded yet), a relaunch of the same version, or
 /// when the state directory can't be read; a failed write is ignored (the next
 /// launch asks again).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn launched(current: &str) -> Option<String> {
 	let dir = crate::daemon::state_dir()?;
 	let path = dir.join(LAST_VERSION);

@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_sys::console::windowless;
 use stencil_thread::{Builder, Qos};
 
@@ -53,7 +53,7 @@ pub(crate) fn run(
 		// Its own group, so a timeout kills what it started too.
 		cmd.process_group(0);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	windowless(&mut cmd);
 	let mut child = match cmd.spawn() {
 		Ok(child) => child,

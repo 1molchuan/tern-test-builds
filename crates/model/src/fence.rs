@@ -35,7 +35,7 @@
 //!   app's callbacks afterwards to show them. wasm32 has no threads: there a
 //!   job runs when the poll collects it, one frame after the request.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
 	cell::RefCell,
@@ -48,7 +48,7 @@ use std::{
 use stencil_diagram_view::figure::STREAM_MS;
 use stencil_hash::HashMap;
 use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Qos;
 use stencil_ui::{HasUi, NodeId, Ui};
 
@@ -276,7 +276,7 @@ fn run(job: Job) -> Done {
 }
 
 /// Runs jobs in the user pool (the fence on screen waits for its model).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Worker {
 	/// Cloned into each job to report back.
 	finished: flume::Sender<Done>,
@@ -284,7 +284,7 @@ struct Worker {
 	done:     flume::Receiver<Done>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Worker {
 	/// No job yet.
 	fn new() -> Self {
@@ -323,13 +323,13 @@ impl Worker {
 }
 
 /// Jobs run on the UI thread when collected (wasm32 has no threads).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 struct Worker {
 	/// Jobs not run yet.
 	queued: VecDeque<Job>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Worker {
 	/// An empty queue.
 	const fn new() -> Self {

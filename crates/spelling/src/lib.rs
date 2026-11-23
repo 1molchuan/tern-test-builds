@@ -53,11 +53,11 @@
 //! }
 //! ```
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod dictionary;
 mod extension;
 mod menu;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod worker;
 
 pub use extension::Spelling;

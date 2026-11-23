@@ -155,7 +155,7 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 /// layout still clamps it ([`clamp_size`]). `Err` says why not:
 /// it does not float, the window has not laid out yet (a share), or no
 /// terminal has measured its cell yet (cells).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f32), &'static str> {
 	let tab = app
 		.session
@@ -182,7 +182,7 @@ pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f
 
 /// [`requested_size`] against an owner frame of `frame` px and a terminal
 /// cell of `cell` px, under a head strip `strip` px tall.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn sized(
 	(w, h): (f32, f32),
 	frame: Option<(f32, f32)>,
@@ -416,7 +416,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 // ------------------------------------------------------------ state
 
 /// The `state` JSON of the active tab's `PiPs`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn state(app: &Tern) -> serde_json::Value {
 	let Some(tab) = app.session.tab() else {
 		return serde_json::Value::Array(Vec::new());

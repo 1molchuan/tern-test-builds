@@ -7,16 +7,16 @@
 //! …), flattened in. Every command waits until the focused block's jobs
 //! settled ([`super::settled`]).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::path::{Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{browse, cell, dialogs, execute, plot, pragmas, structure, tools};
 use crate::session::sqlite::{Area, Sheet};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::{
 	session::{
 		file::Where,
@@ -30,7 +30,7 @@ use crate::{
 pub const SETTLE_MS: f64 = 300.0;
 
 /// Where the committed SQL fixtures live, under the crate.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const FIXTURES: &str = "goldens/fixtures/sqlite";
 
 /// A `sqlite` world command.
@@ -143,7 +143,7 @@ pub enum Script {
 impl Script {
 	/// Runs it: opening commands open a block, the rest act on the focused
 	/// one; then waits for its jobs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::debug_span!("sqlite_world").entered();
 		let settle = Settle::Until { done: super::settled, then: SETTLE_MS };
@@ -245,7 +245,7 @@ impl Script {
 /// Builds fixture `name` (`goldens/fixtures/sqlite/NAME.sql`) into a fresh
 /// `sqlite/NAME.db` in the session's scratch folder: created, the script
 /// run and written, on an engine session of its own.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn fixture(name: &str) -> Result<PathBuf, String> {
 	use stencil_db::sqlite::{
 		engine::{Generations, Session},

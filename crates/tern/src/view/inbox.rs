@@ -977,7 +977,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	})
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::path::PathBuf;
 

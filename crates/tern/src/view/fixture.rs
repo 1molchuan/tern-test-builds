@@ -52,7 +52,7 @@ impl FromStr for Fixture {
 }
 
 /// `path` under the crate directory (`STENCIL_FIXTURE_ROOT`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 	stencil_harness::fixture_root!()
 		.map(|root| root.join(path))
@@ -60,7 +60,7 @@ fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 }
 
 /// The web client has no crate directory: the path as given.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 #[expect(clippy::unnecessary_wraps, reason = "the desktop's, which can fail, has this signature")]
 const fn under_crate(path: PathBuf) -> Result<PathBuf, String> {
 	Ok(path)

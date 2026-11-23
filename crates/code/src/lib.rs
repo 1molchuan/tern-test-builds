@@ -953,11 +953,11 @@ fn comments(grammar: &Grammar) -> (Option<&'static str>, Option<(&'static str, &
 
 /// The display name of `grammar`'s language.
 #[cfg_attr(
-	target_arch = "wasm32",
+	wasm,
 	expect(clippy::missing_const_for_fn, reason = "wasm32 has no grammars to look up")
 )]
 fn language_name(grammar: &Grammar) -> Option<&'static str> {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let lang = match grammar {
 			Grammar::Path(p) => stencil_highlight::language(p),
@@ -965,7 +965,7 @@ fn language_name(grammar: &Grammar) -> Option<&'static str> {
 		};
 		lang.map(|l| l.name())
 	}
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		let _ = grammar;
 		None

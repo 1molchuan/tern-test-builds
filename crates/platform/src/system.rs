@@ -197,7 +197,7 @@ pub enum HapticOutcome {
 
 /// macOS (AppKit's three trackpad patterns) and the hosts without haptics;
 /// the iOS and Android hosts define their own.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl crate::Host {
 	/// Reports backend capability without triggering haptics. AppKit cannot
 	/// detect unavailable hardware through its public feedback API; other

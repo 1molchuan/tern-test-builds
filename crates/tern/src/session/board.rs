@@ -237,7 +237,7 @@ mod tests {
 		assert_eq!(s.current_host(), LOCAL);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn each_host_finds_only_its_own_board_on_a_path() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);

@@ -518,7 +518,7 @@ impl Views {
 	/// The transactional geometry evidence so far; `None` before a frame
 	/// staged any (a headless session stages none).
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(dead_code, reason = "read by the control channel, which the web has not")
 	)]
 	pub fn evidence(&self) -> Option<Evidence> {

@@ -242,7 +242,7 @@ fn notifications(app: &mut Tern) {
 		|s| s.agents.notify_turn_finished,
 		|s, v| s.agents.notify_turn_finished = v,
 	);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if crate::view::push::live_offered(app) {
 		switch(
 			app,
@@ -255,7 +255,7 @@ fn notifications(app: &mut Tern) {
 			|s, v| s.agents.live_activity = v,
 		);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(line) = push_line(app) {
 		let ctl = row(app, sec, "While Tern is closed", &line);
 		if let Some(status) = app.ui.parent(ctl) {
@@ -267,7 +267,7 @@ fn notifications(app: &mut Tern) {
 /// What the Notifications section says about notifications reaching a phone
 /// while Tern is closed ([`crate::view::push::status`]); `None` on a
 /// desktop, which no push service reaches.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn push_line(app: &Tern) -> Option<String> {
 	crate::view::phone::client(app).then(|| crate::view::push::status(app).line())
 }

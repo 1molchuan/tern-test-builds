@@ -367,7 +367,7 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 
 /// [`super::world::Script::Find`]: opens block `id`'s bar (with the
 /// replace row holding `with`) searching for `text` from the active cell.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	open(app, id, with.is_some());
 	let Tern { ui, stage, .. } = app;

@@ -50,7 +50,7 @@ const TOPICS: &[&str] = &[
 	"Editor",
 	"Databases",
 	"Notebooks",
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	"Boards",
 	"Canvases",
 	"Git",
@@ -95,11 +95,11 @@ struct Row {
 pub fn build(app: &mut Tern) {
 	// The web client draws no key row: a phone's browser lays its keyboard
 	// over the page's foot.
-	if phone::client(app) && cfg!(not(target_arch = "wasm32")) {
+	if phone::client(app) && cfg!(native) {
 		key_row(app);
 	}
 	if phone::on(app) {
-		if cfg!(not(target_arch = "wasm32")) {
+		if cfg!(native) {
 			input_method(app);
 		}
 		return;
@@ -115,7 +115,7 @@ pub fn build(app: &mut Tern) {
 		quick_terminal(app);
 	}
 	// Browsers give a page no way to turn the input method off.
-	if cfg!(not(target_arch = "wasm32")) {
+	if cfg!(native) {
 		input_method(app);
 	}
 	let sec = section(app, "Preset");

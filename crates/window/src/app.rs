@@ -2,13 +2,13 @@
 //! identity, window, boot, URL schemes and file types, extensions and
 //! inspection state.
 
-#[cfg(all(feature = "webview", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "webview", native))]
 use stencil_platform::WebViewPolicy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_platform::{AppIcon, BundleConfig};
 use stencil_platform::{AppIdentity, WindowOptions};
 use stencil_ui::Ui;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_ui::gfx::GpuChoice;
 
 use crate::{Doc, Extensions};
@@ -51,7 +51,7 @@ pub trait App: Doc + Sized {
 	/// Dock icon of unbundled macOS runs, the Windows executable, window and
 	/// file-type icon, the Linux window and desktop-entry icon. `None`: the
 	/// system's generic one.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const ICON: Option<&'static AppIcon> = None;
 	/// The app's packaging metadata (`#[app(bundle = BUNDLE)]`): privacy
 	/// usage descriptions and launch agents `<app> bundle` writes
@@ -61,18 +61,18 @@ pub trait App: Doc + Sized {
 	/// one reaches the app as its `SystemEvent::OpenUrl` / `OpenFiles`), its
 	/// `Info.plist` policy and its Linux desktop entry.
 	/// [`BundleConfig::DEFAULT`] by default.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const BUNDLE: BundleConfig = BundleConfig::DEFAULT;
 	/// What the app's web views let their pages do (`#[app(web_views =
 	/// POLICY)]`), set before anything else
 	/// ([`stencil_platform::set_webview_policy`]).
 	/// [`WebViewPolicy::DEFAULT`] by default. Only with the `webview`
 	/// feature, which an app naming `web_views` enables.
-	#[cfg(all(feature = "webview", not(target_arch = "wasm32")))]
+	#[cfg(all(feature = "webview", native))]
 	const WEB_VIEWS: WebViewPolicy = WebViewPolicy::DEFAULT;
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
 	/// with it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const VALUE_FLAGS: &'static [&'static str] = &[];
 	/// Whether the window mode is single-instance: it claims the lock of the
 	/// app id before booting ([`stencil_platform::single_instance`]), and a
@@ -82,7 +82,7 @@ pub trait App: Doc + Sized {
 	/// its open requests as `OpenUrl` / `OpenFiles`) and exits 0. Headless
 	/// sessions and `ctl` never claim it. `false`: every launch opens its
 	/// own window.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const SINGLE_INSTANCE: bool = false;
 
 	/// The main window.
@@ -92,7 +92,7 @@ pub trait App: Doc + Sized {
 	///
 	/// # Errors
 	/// Bad arguments or unavailable resources; printed with the usage.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn boot(args: &[String], mode: Mode) -> Result<Self, String>;
 
 	/// Boots the app in a browser tab from the arguments the page passed to
@@ -103,7 +103,7 @@ pub trait App: Doc + Sized {
 	/// # Errors
 	/// Bad arguments or unavailable resources; `mount` rejects with the
 	/// message.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	fn web_boot(args: Vec<String>) -> impl Future<Output = Result<Self, String>>;
 
 	/// The app's identity: [`App::ID`], [`App::DISPLAY_NAME`], and natively
@@ -112,16 +112,16 @@ pub trait App: Doc + Sized {
 	/// anything else.
 	fn identity() -> AppIdentity {
 		AppIdentity {
-			id: Self::ID.to_owned(),
-			name: Self::DISPLAY_NAME.to_owned(),
-			#[cfg(not(target_arch = "wasm32"))]
-			icon: Self::ICON,
-			#[cfg(target_arch = "wasm32")]
-			icon: None,
-			#[cfg(not(target_arch = "wasm32"))]
-			bundle: Self::BUNDLE,
-			#[cfg(target_arch = "wasm32")]
-			bundle: stencil_platform::BundleConfig::DEFAULT,
+			id:                    Self::ID.to_owned(),
+			name:                  Self::DISPLAY_NAME.to_owned(),
+			#[cfg(native)]
+			icon:                  Self::ICON,
+			#[cfg(wasm)]
+			icon:                  None,
+			#[cfg(native)]
+			bundle:                Self::BUNDLE,
+			#[cfg(wasm)]
+			bundle:                stencil_platform::BundleConfig::DEFAULT,
 		}
 	}
 
@@ -129,7 +129,7 @@ pub trait App: Doc + Sized {
 	/// app's renderer setting and its record of GPUs that hung. Called once,
 	/// on the thread that opens the window's device while the app boots;
 	/// `STENCIL_GPU` overrides it. Headless sessions always use the default.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn gpu_choice() -> GpuChoice {
 		GpuChoice::default()
 	}
@@ -146,7 +146,7 @@ pub trait App: Doc + Sized {
 
 	/// Rewrites the command line (without the program name) before parsing:
 	/// legacy spellings such as `SHOT_DIR`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn argv(args: Vec<String>) -> Vec<String> {
 		args
 	}
@@ -185,7 +185,7 @@ pub trait App: Doc + Sized {
 
 	/// App state for the `state` control command and
 	/// [`Driver::state`](crate::Driver::state) (for assertions).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn state(&mut self) -> serde_json::Value {
 		serde_json::Value::Null
 	}

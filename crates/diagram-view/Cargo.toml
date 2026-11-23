@@ -19,6 +19,9 @@ tiny-skia.workspace = true
 tracing.workspace = true
 usvg.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [dev-dependencies]
 # The page fonts of the figure tests.
 stencil-theme-geist.workspace = true

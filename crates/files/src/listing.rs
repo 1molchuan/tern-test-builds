@@ -281,7 +281,7 @@ pub const fn never_shown(name: &[u8]) -> bool {
 ///
 /// # Errors
 /// The folder can't be read (missing, permission, not a folder).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn read(
 	dir: &std::path::Path,
 	rel: &[u8],
@@ -339,13 +339,13 @@ pub fn read(
 
 /// Whether a file's icon depends on its executable bit (its name alone
 /// doesn't classify it).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn needs_exec_bit(name: &[u8]) -> bool {
 	crate::kind::FileKind::of(name, false, false) == crate::kind::FileKind::Other
 }
 
 /// Whether a directory entry has an executable bit.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[cfg_attr(
 	not(unix),
 	expect(clippy::missing_const_for_fn, reason = "only Unix reads the entry's mode")

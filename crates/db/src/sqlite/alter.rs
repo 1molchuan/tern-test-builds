@@ -13,7 +13,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::sqlite::{
 	Error, ObjectId, Result,
 	conn::{Conn, RESTOREPOINT, Source, generate_savepoint_name},
@@ -78,7 +78,7 @@ impl Altered {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 /// Changes table `table` into `new_table` (DB4S `alterTable`).
 ///
 /// Moves it to `new_schema` when given. `track` says which old column
@@ -162,7 +162,7 @@ pub fn alter_table(
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 /// Parts 2 and 3 of [`alter_table`], inside its savepoint (rolled back by
 /// the caller on error).
 fn rebuild(
@@ -304,7 +304,7 @@ fn rebuild(
 	Ok(altered)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 /// The statements that recreate the indices and triggers of table `name`
 /// in `schema` after it is dropped (DB4S `saveRelatedObjects`): indices
 /// with renamed columns renamed and dropped ones removed (an index left

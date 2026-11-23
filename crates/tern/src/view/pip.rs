@@ -91,7 +91,7 @@ pub use actions::{
 	dock_focused, fit, focused, key_resize, new_browser, pip_menu, rect_of, stash_all, thumbs, tick,
 	to_corner, toggle, toggle_expand,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use actions::{requested_size, state};
 use animate::*;
 use drag::*;
@@ -197,7 +197,7 @@ pub enum Mode {
 
 impl Mode {
 	/// Its name in `state`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const fn name(self) -> &'static str {
 		match self {
 			Self::Glance => "glance",
@@ -583,7 +583,7 @@ impl Aspect {
 	}
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use super::{actions::sized, *};
 	use crate::plugins::Event;

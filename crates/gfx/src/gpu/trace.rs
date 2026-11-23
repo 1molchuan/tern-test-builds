@@ -205,7 +205,7 @@ impl Device<Trace> for TraceDevice {
 		Ok(())
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn read_texture(&self, _: &Handle, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
 		Ok(vec![0; rect[2] as usize * rect[3] as usize * 4])
 	}
@@ -214,7 +214,7 @@ impl Device<Trace> for TraceDevice {
 		None
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn wait(&self) {}
 
 	fn lost(&self) -> bool {

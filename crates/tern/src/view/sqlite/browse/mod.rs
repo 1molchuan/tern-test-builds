@@ -47,7 +47,7 @@ use stencil_db::sqlite::{
 	query::Query,
 	schema::{Relation, Schema},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Empty, MenuItem, PageAction, Pager, Select, SelectHandle, SelectOption, Tabs, TextField,
@@ -2440,7 +2440,7 @@ pub enum TabOp {
 
 /// The grid column `name` names in `tab` (a column name, `rowid`, or a
 /// 1-based number).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn column_index(tab: &Tab, name: &str) -> Option<usize> {
 	if name == "rowid" {
 		return Some(0);
@@ -2536,7 +2536,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let fail = |m: String| CommandError::Failed(m);
 		let pos = |app: &Tern, at: &CellAt| -> Result<Pos, CommandError> {
@@ -2646,7 +2646,7 @@ impl Script {
 /// Opens the context menu of record `row` (`header`) or of cell
 /// (`row`, `col`) of block `id` as a secondary click there does: the grid
 /// takes focus and selects first.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn script_menu(app: &mut Tern, id: u64, row: usize, col: usize, header: bool) {
 	let at = app
 		.stage

@@ -12,7 +12,7 @@
 //! [`TTL`] and asked again lazily after that: a change shows within a
 //! couple of seconds, without a thread or OS notifications.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{
 	sync::{
 		LazyLock,
@@ -22,17 +22,17 @@ use std::{
 };
 
 /// How long (ms) an answer stands before the system is asked again.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const TTL: u64 = 2_000;
 
 /// The last answer: the app time (ms since [`EPOCH`]) it expires at,
 /// shifted left one bit, with whether the machine saved power in the low
 /// bit. Zero (expired at once) until the first ask.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static ANSWER: AtomicU64 = AtomicU64::new(0);
 
 /// The first ask: [`ANSWER`]'s clock starts there.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Whether the machine saves power: it runs on battery, or in a
@@ -43,11 +43,11 @@ static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// is asked at most once every two seconds, from whichever thread asks first
 /// after that.
 pub fn saving_power() -> bool {
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		false
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let now = u64::try_from(EPOCH.elapsed().as_millis()).unwrap_or(u64::MAX >> 2);
 		let answer = ANSWER.load(Ordering::Relaxed);

@@ -19,7 +19,7 @@
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s;
 //! `restore` asks no confirmation.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::num::NonZero;
 
 use stencil_db::sqlite::{
@@ -31,10 +31,10 @@ use stencil_kit::{Dialog, DialogHandle, DialogSize, Empty, EmptySize, MenuItem, 
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::grammar::Grammar;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::Words;
 use crate::view::{
 	Tern,
@@ -664,7 +664,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 // World commands and state.
 
 /// A `sqlite dialogs …` verb for the open dialog (module docs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let d = super::get::<AddRecord>(app, id).ok_or_else(|| String::from("Add Record isn't open"))?;
@@ -689,7 +689,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open. Fields are numbered from 1.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// Sets every field back to its default entry.

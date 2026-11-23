@@ -51,7 +51,7 @@
 pub mod account;
 #[cfg(desktop)]
 pub mod acp;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod activity;
 #[cfg(desktop)]
 pub mod agents;
@@ -68,14 +68,14 @@ pub mod crash;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod device;
 pub mod files;
 pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod firstrun;
 pub mod gitinfo;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod gpu;
 pub mod inbox;
 pub mod layout;
@@ -93,13 +93,13 @@ pub mod profile;
 pub mod profiling;
 pub mod program;
 pub mod pulls;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod push;
 pub mod record;
 pub mod reviews;
 #[cfg(desktop)]
 pub mod sandbox;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod sealed;
 pub mod session;
 pub mod settings;
@@ -107,7 +107,7 @@ pub mod settings;
 pub mod snippet;
 #[cfg(all(unix, hosts))]
 pub mod ssh;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod syntaxes;
 pub mod themes;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -117,7 +117,7 @@ pub mod unwind;
 pub mod update;
 pub mod usage;
 pub mod view;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub mod web;
 pub mod widgets;
 

@@ -12,45 +12,45 @@
 //! window half's render here, a host half's on its host, whose last render
 //! each host's daemon hands every window attached to it.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod cli;
 pub(crate) mod css;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod cx;
 pub mod ops;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod pending;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod window;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::path::PathBuf;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_plugins::manifest::{Paths, Switches};
 
 use crate::session::{Pane, Session, Tab, file::Where};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::settings::Settings;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use crate::view::Tern;
 
 /// The plugins directory [`use_dir`] put in place of the user's, for
 /// goldens and tests (world command `plugins fixtures`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static OVERRIDE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Makes [`dir`] answer `dir` in this process from now on (world command
 /// `plugins fixtures`, tests); the runtimes see it at their next load.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn use_dir(dir: PathBuf) {
 	*OVERRIDE.lock() = Some(dir);
 }
 
 /// Whether [`use_dir`] put a directory in place of the user's.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn overridden() -> bool {
 	OVERRIDE.lock().is_some()
 }
@@ -60,7 +60,7 @@ pub(crate) fn overridden() -> bool {
 ///
 /// `<config>/plugins`, on iOS and Android `<home>/Documents/Plugins` (on iOS
 /// the Files app's "On My iPhone/iPad › Tern › Plugins").
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn dir() -> Option<PathBuf> {
 	let overridden = OVERRIDE.lock().clone();
 	if overridden.is_some() {
@@ -74,13 +74,13 @@ pub fn dir() -> Option<PathBuf> {
 
 /// The plugins directory and the root of their data directories
 /// (`<state>/plugin-data`, each plugin's `TERN_PLUGIN_DATA` beneath it).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn paths() -> Option<Paths> {
 	Some(Paths { plugins: dir()?, data: crate::daemon::state_dir()?.join("plugin-data") })
 }
 
 /// Which plugins `settings` lets load.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn switches(settings: &Settings) -> Switches {
 	Switches { enabled: settings.plugins, disabled: settings.plugins_disabled.clone() }
 }
@@ -90,7 +90,7 @@ pub fn switches(settings: &Settings) -> Switches {
 /// The saved settings', as the daemon reads them at every load (a hand
 /// edit applies at the next reload, as it does there); a headless
 /// session's own, which never reads `settings.json`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn switches_for(session: &Session) -> Switches {
 	if session.ephemeral() {
 		return switches(&session.settings);
@@ -132,31 +132,31 @@ pub fn lens_seed(
 	})
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 pub(crate) use window::load_entry;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use window::{
 	Window, files_button, load, override_command, palette_commands, poll, reload, reload_one,
 	route_link, route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn cancel_exports(app: &crate::view::Tern, lua: &mlua::Lua, scope: u64) {
 	window::carly::cancel(app, lua, Some(scope));
 }
 
 /// Bounded request data from locally installed plugins the user enabled for
 /// Carly.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn carly_context(app: &mut crate::view::Tern) -> String {
 	window::carly::context(app)
 }
 
 /// The web client loads no plugins: nothing to add to Carly's requests.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn carly_context(_: &mut Tern) -> String {
 	String::new()
 }
@@ -164,7 +164,7 @@ pub const fn carly_context(_: &mut Tern) -> String {
 /// Delivers a canvas surface's `event`: a click to its owner in this
 /// window, or its durable fallback; a split let go of to the canvas, which
 /// keeps its shares, and to its owner (`canvas_resized`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn canvas_event(app: &mut crate::view::Tern, pane: u64, event: serde_json::Value) {
 	let ev = event.get("ev").and_then(serde_json::Value::as_str);
 	if ev != Some("action") && ev != Some("change") {
@@ -188,7 +188,7 @@ pub fn canvas_event(app: &mut crate::view::Tern, pane: u64, event: serde_json::V
 /// `cx.canvas:get` reads them, then the owner's `canvas_resized` handlers
 /// hear of it in this window (Carly keeps the sizes and hears nothing). A
 /// `change` of another node does nothing.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn canvas_resized(
 	app: &mut crate::view::Tern,
 	pane: u64,
@@ -221,7 +221,7 @@ fn canvas_resized(
 
 /// Delivers action `event` on pane `pane`'s `canvas` (the node's text read
 /// from it) to the canvas's owner in this window, or its durable fallback.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn deliver_canvas_action(
 	app: &mut crate::view::Tern,
 	pane: u64,
@@ -261,7 +261,7 @@ fn deliver_canvas_action(
 /// ([`crate::view::carly::act`]); the web client runs no window Lua, so other
 /// owners' clicks toast, and a split let go of keeps its shares only in this
 /// view.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	use serde_json::{Value, json};
 
@@ -324,7 +324,7 @@ pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 }
 
 /// A canvas payload with its pane id made exact for Lua.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn canvas_table(
 	lua: &mlua::Lua,
 	event: &serde_json::Value,
@@ -786,7 +786,7 @@ pub fn widget_action(
 	pane: Option<&PaneInput>,
 ) {
 	if app.plugins.offers(plugin, &action.widget) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if !window::widget_action(app, plugin, &action) {
 			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Info,
@@ -1062,11 +1062,11 @@ pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
 
 /// The web client's window half: no Lua, so no plugins, and every call says
 /// no plugin acted.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 #[derive(Debug, Default)]
 pub struct Window;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Window {
 	/// Bumps on every (re)load; always 0 here.
 	pub const fn version(&self) -> u64 {
@@ -1145,63 +1145,63 @@ impl Window {
 }
 
 /// Loads nothing: the web client runs no Lua.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn load(_: &mut Tern) {}
 
 /// Reloads nothing.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn reload(_: &mut Tern) {}
 
 /// Reloads nothing.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn reload_one(_: &mut Tern, _: &str) {}
 
 /// No plugin action runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn run_action(_: &mut Tern, _: &str) -> bool {
 	false
 }
 
 /// No Files pane button runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> bool {
 	false
 }
 
 /// No override runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn override_command(_: &mut Tern, _: &str) -> bool {
 	false
 }
 
 /// No route runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn route_open(_: &mut Tern, _: &OpenRequest) -> Option<Decision> {
 	None
 }
 
 /// No route runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn route_link(_: &mut Tern, _: &LinkRequest) -> Option<Decision> {
 	None
 }
 
 /// No plugin rows here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn palette_commands(_: &mut Tern) -> Vec<Command> {
 	Vec::new()
 }
 
 /// No window hook runs here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn window_start(_: &mut Tern) {}
 
 /// No plugin wakes the window here.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn set_wake(_: &mut Tern, _: stencil_thread::Wake) {}
 
 /// Drops the session's events (no handler hears them here); no timer runs.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn poll(app: &mut Tern) -> Option<web_time::Instant> {
 	app.session.plugin.events.clear();
 	None

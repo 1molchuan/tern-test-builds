@@ -25,7 +25,7 @@ use std::{
 use stencil_diagram::{Diagram, Fonts, Parsed};
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::Theme;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Painted, Tag, Ui, gfx};
 
@@ -391,7 +391,7 @@ impl Jobs {
 }
 
 /// The worker thread's channels.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Worker {
 	/// Requests to the worker.
 	jobs: flume::Sender<Job>,
@@ -399,7 +399,7 @@ struct Worker {
 	done: flume::Receiver<Done>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Worker {
 	/// Starts the worker thread, in the user class: diagrams on screen wait
 	/// for it.
@@ -431,7 +431,7 @@ impl Worker {
 }
 
 /// SVG preparation queued for the UI thread (wasm32 has no threads).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 struct Worker {
 	/// Job execution.
 	jobs:   Jobs,
@@ -439,7 +439,7 @@ struct Worker {
 	queued: VecDeque<Job>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Worker {
 	/// An empty queue.
 	fn spawn() -> Self {
@@ -462,7 +462,7 @@ impl Worker {
 
 /// The worker loop: runs jobs until the UI thread hangs up, requested
 /// geometry first and theme prefetches when none is queued.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn work(requests: &flume::Receiver<Job>, finished: &flume::Sender<Done>) {
 	let jobs = Jobs::new();
 	let mut renders = VecDeque::new();
@@ -492,7 +492,7 @@ fn work(requests: &flume::Receiver<Job>, finished: &flume::Sender<Done>) {
 /// Prepares `source` for the other theme, so a switch finds both its layout
 /// and retained geometry cached. wasm32 skips this speculative work.
 fn prefetch(source: &Arc<str>, theme: Theme) {
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		return;
 	}
 	let other = match theme {

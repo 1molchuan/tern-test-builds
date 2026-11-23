@@ -38,7 +38,7 @@ pub const MAX_ENTRIES: usize = 20_000;
 /// Deepest level a walk descends to below its root.
 pub const MAX_DEPTH: usize = 10;
 /// Entries per batch sent to the window.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const BATCH: usize = 512;
 
 /// A file or directory below a browsed directory.
@@ -82,7 +82,7 @@ pub fn children(dir: &Path, dirs_only: bool, hidden: bool) -> Vec<Entry> {
 /// Folder `dir` (`rel` below the walked root) as
 /// [`stencil_files::listing::read`] lists it, `ignored` answering git's
 /// excludes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn read(
 	dir: &Path,
 	rel: &[u8],
@@ -92,7 +92,7 @@ fn read(
 }
 
 /// A browser tab has no filesystem to read.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn read(
 	_dir: &Path,
 	_rel: &[u8],
@@ -103,7 +103,7 @@ fn read(
 
 /// Git's excludes for one walk: the matcher of the git repository holding
 /// the root and the root's path in it (`/`-terminated, empty at the top).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Ignores {
 	/// The matcher and the root's prefix; `None` outside a git repository
 	/// (nothing is ignored there).
@@ -112,7 +112,7 @@ struct Ignores {
 	path: Vec<u8>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Ignores {
 	/// The excludes of the repository holding `root`, discovered once.
 	fn of(root: &Path) -> Self {
@@ -289,7 +289,7 @@ impl Listing {
 
 /// Starts the walk's worker thread; false when there is none (a browser
 /// tab has no filesystem to walk).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn spawn(
 	root: &Path,
 	dirs_only: bool,
@@ -310,7 +310,7 @@ fn spawn(
 }
 
 /// A browser tab has no filesystem to walk.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn spawn(
 	_root: &Path,
 	_dirs_only: bool,
@@ -324,7 +324,7 @@ fn spawn(
 /// The worker: breadth-first from `root`, batches to `tx`; git's excludes
 /// of the repository holding `root` keep ignored entries out and ignored
 /// folders unwalked.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake: &Wake) {
 	let _span = tracing::debug_span!("directory_walk", path = %root.display()).entered();
 	let send = |batch: Batch| {

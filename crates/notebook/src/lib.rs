@@ -27,6 +27,6 @@ pub mod outputs;
 pub mod python;
 pub mod store;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use kernel::Kernel;
 pub use nbformat::{Cell, CellKind, MimeBundle, Notebook, Output, Stream};

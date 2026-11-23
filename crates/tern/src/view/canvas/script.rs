@@ -26,7 +26,7 @@ use stencil_hash::HashSet;
 use stencil_plugins::catalog::CANVAS;
 
 use super::Phase;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::files::hub::expand_home;
 use crate::view::{Tern, read::kind as block_kind};
 
@@ -854,14 +854,14 @@ impl Script {
 					.get("path")
 					.and_then(Value::as_str)
 					.ok_or("image takes a `path`")?;
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				{
 					let bytes = std::fs::read(expand_home(path))
 						.map_err(|e| format!("can't read {path}: {e}"))?;
 					Make::Image { bytes, at: at()?, width: number(edit, "w")? }
 				}
 				// A browser tab reads no files of its own.
-				#[cfg(target_arch = "wasm32")]
+				#[cfg(wasm)]
 				return Err(format!("can't read {path}: a browser tab has no files"));
 			},
 		})

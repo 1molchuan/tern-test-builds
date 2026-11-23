@@ -57,7 +57,7 @@
 
 use std::any::Any;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod commands;
 mod extension;
 mod system;

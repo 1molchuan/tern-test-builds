@@ -79,12 +79,12 @@ mod prompt;
 mod remote;
 mod segments;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::path::PathBuf;
 
 pub use remote::At;
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
 use stencil_tern_icons::Icon;
@@ -358,7 +358,7 @@ pub struct Prefs {
 	seen:           Option<Settings>,
 	/// Where the Hosts page reads pinned keys instead of Tern's
 	/// `known_hosts` (automation: a fixture).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	known:          Option<PathBuf>,
 	/// The dim under the window (`.tn-pf-scrim`).
 	scrim:          NodeId,
@@ -594,9 +594,9 @@ impl PrefsApp for Tern {
 		#[cfg(not(desktop))]
 		let agents = 0;
 		let remote = remote::key(self);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let push = (agents::push_line(self), crate::view::push::live_offered(self));
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let push = (None, false);
 		let host = self.prefs.host;
 		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote, host, push)
@@ -1071,7 +1071,7 @@ impl Script {
 	///
 	/// # Errors
 	/// A theme no gallery tile shows.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Open(page) => open(app, *page),

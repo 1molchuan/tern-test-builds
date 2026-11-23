@@ -48,10 +48,10 @@ pub enum Source {
 	/// Profile recordings and reads.
 	Profiles,
 	/// Account avatar reads.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Picture,
 	/// Pairing scanner replies.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Scan,
 	/// Account and access changes.
 	#[cfg(desktop)]
@@ -72,7 +72,7 @@ pub enum Source {
 	/// Window plugin VM work.
 	Plugins,
 	/// Browser-host font reads.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	WebFonts,
 	/// Terminal output, prompts and session structure changes.
 	Session,
@@ -81,7 +81,7 @@ pub enum Source {
 	/// Palette path searches.
 	Palette,
 	/// Host installation and connection jobs.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Hosts,
 	/// Cloud environment requests.
 	#[cfg(desktop)]
@@ -93,13 +93,13 @@ pub enum Source {
 	#[cfg(desktop)]
 	SessionLinks,
 	/// Upload and transfer progress and completion.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Upload,
 	/// The push worker's grants, and a pushed notification's click to follow.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Push,
 	/// Searches predicted for browser blocks' address fields.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Predictions,
 	/// Preferences jobs whose results are applied by the common tail.
 	#[cfg(desktop)]

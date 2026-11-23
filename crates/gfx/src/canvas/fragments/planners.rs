@@ -4,7 +4,7 @@ use super::*;
 
 /// A fragment canvas to plan, upload and record in a planning job, with
 /// everything it reads.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) struct Job {
 	/// Its place among the level's offloaded recorders (submission order).
 	pub(in crate::canvas) slot:      usize,
@@ -22,7 +22,7 @@ pub(in crate::canvas) struct Job {
 /// ([`Fragments::render_parallel`]): started on the first such level,
 /// parked on [`Batch::ready`] while no job is queued (never spinning or
 /// yielding) and joined on drop.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) struct Planners {
 	/// The jobs and results shared with the threads.
 	pub(in crate::canvas) batch:   Arc<Batch>,
@@ -33,7 +33,7 @@ pub(in crate::canvas) struct Planners {
 	pub(in crate::canvas) lanes:   usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Default for Planners {
 	/// Not started, sized by [`RenderOptions::default`].
 	fn default() -> Self {
@@ -45,7 +45,7 @@ impl Default for Planners {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Planners {
 	/// Sizes the threads by [`RenderOptions::planner_lanes`] `max` while
 	/// they have not started; started ones stay as they are.
@@ -75,7 +75,7 @@ impl Planners {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Planners {
 	fn drop(&mut self) {
 		let Some(threads) = self.threads.take() else {
@@ -91,7 +91,7 @@ impl Drop for Planners {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl std::fmt::Debug for Planners {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		let threads = self.threads.as_ref().map(Vec::len);
@@ -105,7 +105,7 @@ impl std::fmt::Debug for Planners {
 /// and the caller, which takes back the jobs no planner started once its
 /// own canvases are done and then waits (parked, never spinning or
 /// yielding) only for the jobs running. Between levels it is empty.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Batch {
 	pub(in crate::canvas) pending: Mutex<Pending>,
@@ -118,7 +118,7 @@ pub(in crate::canvas) struct Batch {
 
 /// What a [`Batch`] has left and what came back; the lock is only held to
 /// move a job or result in or out (or while the caller queues a level).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Pending {
 	/// Jobs no thread started yet, the next one last.
@@ -131,7 +131,7 @@ pub(in crate::canvas) struct Pending {
 	pub(in crate::canvas) stop:    bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Batch {
 	/// A planner's loop: runs the jobs no thread started, parked on
 	/// [`Self::ready`] while none is queued, until stopped.
@@ -171,7 +171,7 @@ impl Batch {
 /// A planning job's result: the canvas back with its recorder, render
 /// passes and whether it wrote the start timestamp; `None` when planning
 /// panicked.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) struct Done {
 	/// The job's [`Job::slot`].
 	pub(in crate::canvas) slot: usize,
@@ -179,7 +179,7 @@ pub(in crate::canvas) struct Done {
 	pub(in crate::canvas) out:  Option<(FragCanvas, Encoded)>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Job {
 	/// Renders the canvas read-only into a recorder of its own
 	/// ([`FragCanvas::render_alone`]). The shared
@@ -203,7 +203,7 @@ impl Job {
 }
 
 /// Work the courier thread does for the caller ([`Flight`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) trait Cargo: Send + 'static {
 	/// What the work yields.
 	type Out: Send + 'static;
@@ -215,7 +215,7 @@ pub(in crate::canvas) trait Cargo: Send + 'static {
 /// A frame's passes to submit ([`Fragments::submit_ahead`]) and, for a frame
 /// whose last pass copied into a drawable, that drawable to present with
 /// them ([`Fragments::show_ahead`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) struct Outgoing {
 	pub(in crate::canvas) device:   gpu::Device,
 	pub(in crate::canvas) rendered: Rendered,
@@ -223,7 +223,7 @@ pub(in crate::canvas) struct Outgoing {
 	pub(in crate::canvas) show:     Option<gpu::Drawable>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Cargo for Outgoing {
 	type Out = ();
 
@@ -238,11 +238,11 @@ impl Cargo for Outgoing {
 /// A window frame the courier is submitting and presenting
 /// ([`Fragments::show_ahead`]), for the surface it presents into: nothing
 /// may reconfigure or drop the surface before [`Self::wait`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug)]
 pub struct Showing(pub(super) Arc<Flight<Outgoing>>);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Showing {
 	/// Returns once the frame was presented (or dropped by a panic),
 	/// presenting it here when the courier has not started on it.
@@ -252,7 +252,7 @@ impl Showing {
 }
 
 /// A [`Flight`] as the courier thread sees it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) trait Fly: Send + Sync {
 	/// Runs the cargo on this thread, unless the caller took it back.
 	fn fly(&self);
@@ -261,7 +261,7 @@ pub(in crate::canvas) trait Fly: Send + Sync {
 /// One piece of work handed to the [`Courier`], shared with the caller:
 /// whoever gets to it first runs it, exactly once, and the caller collects
 /// what it yields ([`Self::land`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) struct Flight<C: Cargo> {
 	pub(in crate::canvas) state:  Mutex<FlightState<C>>,
 	/// Signalled when the courier is done with it.
@@ -269,7 +269,7 @@ pub(in crate::canvas) struct Flight<C: Cargo> {
 }
 
 /// Where a [`Flight`]'s cargo is.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::canvas) enum FlightState<C: Cargo> {
 	/// With no thread yet.
 	Queued(C),
@@ -281,7 +281,7 @@ pub(in crate::canvas) enum FlightState<C: Cargo> {
 	Taken,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<C: Cargo> Flight<C> {
 	pub(in crate::canvas) fn new(cargo: C) -> Arc<Self> {
 		Arc::new(Self { state: Mutex::new(FlightState::Queued(cargo)), landed: Condvar::new() })
@@ -320,7 +320,7 @@ impl<C: Cargo> Flight<C> {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<C: Cargo> Fly for Flight<C> {
 	fn fly(&self) {
 		let cargo = {
@@ -339,7 +339,7 @@ impl<C: Cargo> Fly for Flight<C> {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<C: Cargo> std::fmt::Debug for Flight<C> {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Flight").finish_non_exhaustive()
@@ -352,7 +352,7 @@ impl<C: Cargo> std::fmt::Debug for Flight<C> {
 /// runs beside the caller instead of in its frame. Started on the first flight,
 /// parked on [`Desk::ready`] between flights and joined on drop; flights still
 /// queued then are dropped.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Courier {
 	/// The flights shared with the thread.
@@ -363,7 +363,7 @@ pub(in crate::canvas) struct Courier {
 	pub(in crate::canvas) tried:  bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Courier {
 	/// Queues `flight` for the thread, starting it on the first. False,
 	/// with nothing queued, when the OS refuses the thread: the caller runs
@@ -385,7 +385,7 @@ impl Courier {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Courier {
 	fn drop(&mut self) {
 		let Some(thread) = self.thread.take() else {
@@ -399,7 +399,7 @@ impl Drop for Courier {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl std::fmt::Debug for Courier {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Courier")
@@ -409,7 +409,7 @@ impl std::fmt::Debug for Courier {
 }
 
 /// What the [`Courier`] shares with its thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Desk {
 	pub(in crate::canvas) outbox: Mutex<Outbox>,
@@ -419,7 +419,7 @@ pub(in crate::canvas) struct Desk {
 
 /// The flights sent to the [`Courier`]'s thread; the lock is held only to
 /// move one in or out.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub(in crate::canvas) struct Outbox {
 	/// Flights the thread has not looked at, the next one first.
@@ -428,7 +428,7 @@ pub(in crate::canvas) struct Outbox {
 	pub(in crate::canvas) stop:    bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Desk {
 	/// The thread's loop: flies the flights in the order sent, parked on
 	/// [`Self::ready`] while none is queued, until stopped.
@@ -446,7 +446,7 @@ impl Desk {
 
 // What crosses to the planning threads and the courier must be `Send` (and
 // what they share `Sync`), without unsafe impls.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const _: fn() = || {
 	const fn send<T: Send>() {}
 	const fn sync<T: Sync>() {}

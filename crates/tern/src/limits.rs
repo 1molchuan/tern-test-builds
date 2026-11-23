@@ -182,7 +182,7 @@ pub fn allow_helper() {
 ///
 /// # Errors
 /// When this executable's path cannot be read.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn confine(limits: Option<&TabLimits>, scope: &str) -> Result<Vec<String>, String> {
 	let Some(limits) = limits else {
 		return Ok(Vec::new());

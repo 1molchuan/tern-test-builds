@@ -29,7 +29,7 @@ pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> boo
 /// Saves the pasted image of block `id` beside its document as
 /// `<doc-stem>-<n>.png` (the first free `n`): its name, relative to the
 /// document. `None` for documents not on this machine or not saved yet.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn save_pasted(app: &Tern, id: u64, image: &stencil_window::Image) -> Option<String> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
 	let path = &block.file.path;

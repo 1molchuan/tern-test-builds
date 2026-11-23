@@ -192,7 +192,7 @@ pub(super) fn link_hosts(app: &mut Tern) {
 		files.linked.retain(|(h, _)| h != host);
 		files.linked.push((*host, Some(client.clone())));
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !files.is_linked(crate::session::hosts::LOCAL) && !files.local && session.files_in_process() {
 		files.local = true;
 		if let Some(hub) = local_hub(session.is_ephemeral()) {
@@ -215,7 +215,7 @@ pub(super) fn link_hosts(app: &mut Tern) {
 /// (one per process, shared by its windows, journaling into the window
 /// state directory for hot exit). Ephemeral sessions (headless shots,
 /// tests) get a hub of their own that journals nothing.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> {
 	use std::sync::Weak;
 

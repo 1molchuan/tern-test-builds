@@ -607,7 +607,7 @@ fn write_image_ref(serial: u64, out: &mut Vec<u8>) {
 /// its allocation; small tails must not pin a large reader buffer in replay.
 pub(crate) enum Feed<'a> {
 	Borrowed(&'a [u8]),
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Owned(&'a mut Vec<u8>),
 }
 
@@ -623,7 +623,7 @@ impl Deref for Feed<'_> {
 	fn deref(&self) -> &[u8] {
 		match self {
 			Self::Borrowed(bytes) => bytes,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Owned(bytes) => bytes,
 		}
 	}
@@ -632,7 +632,7 @@ impl Deref for Feed<'_> {
 impl Feed<'_> {
 	fn transferable(&mut self) -> Option<&mut Vec<u8>> {
 		match self {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Owned(bytes) if bytes.len() >= 4096 && bytes.len() >= bytes.capacity() / 2 => Some(bytes),
 			_ => None,
 		}
@@ -2499,7 +2499,7 @@ mod tests {
 		assert_eq!(tee(&mut parser, &mut recorder, b"f"), ("\x1b_Gm=1;A\x1b\\f".into(), vec![]));
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn interrupted_images_forward_the_original_bytes_across_owned_batches() {
 		let mut parser = Parser::new();

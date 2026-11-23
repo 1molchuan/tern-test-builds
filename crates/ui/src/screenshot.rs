@@ -83,7 +83,7 @@ impl Document {
 }
 
 /// Honors a pending request with the freshly built scene.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) {
 	let Some(compose) = doc.screenshot.pending.take() else {
 		return;
@@ -110,7 +110,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 }
 
 /// The browser cannot read the GPU back: requests are dropped.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub(crate) fn end_scene(doc: &mut Document, _gpu: &gfx::Gpu, _renderer: &mut gfx::Renderer) {
 	if doc.screenshot.pending.is_some() {
 		tracing::warn!("screenshot unavailable in the browser");

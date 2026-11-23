@@ -64,6 +64,7 @@ zbus.workspace = true
 [build-dependencies]
 prost-build.workspace = true
 protox.workspace = true
+stencil-cfg.workspace = true
 
 [lints]
 workspace = true

@@ -21,6 +21,9 @@ web-time.workspace = true
 xutf.workspace = true
 
 # The kernel process, its pipes and its installed package: process targets only.
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 flume.workspace = true
 parking_lot.workspace = true

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use rusqlite::types::{ToSqlOutput, ValueRef};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use stencil_encoding::base64::{Engine as _, STANDARD};
@@ -67,7 +67,7 @@ impl Value {
 	}
 
 	/// Reads a column of a row as SQLite returned it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn from_ref(value: ValueRef<'_>, encoding: Option<&'static encoding_rs::Encoding>) -> Self {
 		match value {
 			ValueRef::Null => Self::Null,
@@ -107,7 +107,7 @@ impl Value {
 	/// any text without an encoding (or UTF-8), binds as is. Record edits
 	/// bind through it so a table read through [`Value::from_text_bytes`]
 	/// gets back the bytes it had.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn encoded(&self, encoding: Option<&'static encoding_rs::Encoding>) -> Encoded<'_> {
 		let text = match self {
 			Self::Text(s) if let std::borrow::Cow::Owned(bytes) = encode_text(s, encoding) => {
@@ -144,7 +144,7 @@ pub fn encode_text<'a>(
 }
 
 /// A [`Value`] bound through a table encoding ([`Value::encoded`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug)]
 pub struct Encoded<'a> {
 	/// The value.
@@ -153,7 +153,7 @@ pub struct Encoded<'a> {
 	text:  Option<Vec<u8>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl rusqlite::ToSql for Encoded<'_> {
 	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
 		match &self.text {
@@ -178,7 +178,7 @@ impl fmt::Display for Value {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl rusqlite::ToSql for Value {
 	fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
 		Ok(ToSqlOutput::Borrowed(match self {
@@ -191,7 +191,7 @@ impl rusqlite::ToSql for Value {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl rusqlite::types::FromSql for Value {
 	fn column_result(value: ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
 		Ok(Self::from_ref(value, None))

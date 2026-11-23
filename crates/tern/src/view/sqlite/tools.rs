@@ -20,7 +20,7 @@ use stencil_db::sqlite::{
 	conn::default_alias,
 	ops::{Op, Reply, Ticket},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
@@ -1030,7 +1030,7 @@ impl From<DropOption> for Chord {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let failed = |what: &str| CommandError::Failed(what.to_owned());
 		let run_ready = |app: &mut Tern, chord: Chord| {

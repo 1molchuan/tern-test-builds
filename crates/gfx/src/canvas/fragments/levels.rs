@@ -97,7 +97,7 @@ impl Fragments {
 	) -> Schedule {
 		// Planning writes glyphs, images and the canvases' streams, which the
 		// passes of the frame before must not see.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
 		let Self { map, born, newest, scheduling, settling, .. } = self;
 		let mut out = std::mem::take(&mut scheduling.spare);
@@ -460,7 +460,7 @@ impl Fragments {
 			// Snapshot the persistent views in O(1) for this level's readers;
 			// drop it before republishing so `self.views` updates in place.
 			let views = self.views.clone();
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			let local =
 				self.render_offloaded(sh, &gpu.device, &views, schedule, local, &mut stamp, &mut out);
 			for &id in &local {
@@ -546,7 +546,7 @@ impl Fragments {
 		rendered: Rendered,
 		commands: gpu::Commands,
 	) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.land();
 			if !self.past_setup {
@@ -555,7 +555,7 @@ impl Fragments {
 			}
 			self.send_ahead(Outgoing { device: device.clone(), rendered, commands, show: None });
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		rendered.submit(device, commands, None);
 	}
 
@@ -567,7 +567,7 @@ impl Fragments {
 	/// [`Showing::wait`], for the surface. `None` when it was submitted and
 	/// presented here instead: the courier cannot start, or a window is
 	/// setting up ([`Self::end_setup`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn show_ahead(
 		&mut self,
 		device: &gpu::Device,
@@ -585,7 +585,7 @@ impl Fragments {
 
 	/// Hands `cargo`, a frame to submit, to the courier; `None` when the
 	/// courier cannot start and it ran here.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::canvas) fn send_ahead(&mut self, cargo: Outgoing) -> Option<Showing> {
 		let flight = Flight::new(cargo);
 		let fly = Arc::clone(&flight);
@@ -600,7 +600,7 @@ impl Fragments {
 
 	/// Whether a window frame was submitted on the caller's thread
 	/// ([`Self::end_setup`]): the courier takes the next ones.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) const fn past_setup(&self) -> bool {
 		self.past_setup
 	}
@@ -610,7 +610,7 @@ impl Fragments {
 	/// presented (running them here when it has not started them). Nothing
 	/// to wait for is free.
 	pub(crate) fn land(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let Some(flight) = self.ahead.take() else {
 				return;
@@ -628,7 +628,7 @@ impl Fragments {
 	/// are a window's setup, whose faults the window collects as it goes
 	/// ([`crate::ErrorScope`]), so they stay on it.
 	pub(crate) const fn end_setup(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			self.past_setup = true;
 		}
@@ -663,7 +663,7 @@ impl Fragments {
 	/// ([`Self::render_parallel`]).
 	/// Returns the canvases left to render in turn on the caller's thread:
 	/// none when the level went parallel, else all of `readers`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::canvas) fn render_offloaded(
 		&mut self,
 		sh: &Arc<Shared>,
@@ -710,7 +710,7 @@ impl Fragments {
 	/// took it yet; the jobs' recorders go out in send order. A
 	/// canvas whose plan panicked in a job is dropped (the next frame
 	/// plans it anew).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::canvas) fn render_parallel(
 		&mut self,
 		sh: &Arc<Shared>,
@@ -781,7 +781,7 @@ impl Fragments {
 	}
 
 	/// Takes a job's canvas back and records its result in its slot.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::canvas) fn finish(
 		&mut self,
 		done: Done,
@@ -816,7 +816,7 @@ impl Fragments {
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
 		// Ending a frame frees its targets for the next plan, which a
 		// submission still to come could yet draw into.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		debug_assert!(self.ahead.is_none(), "a frame ends once its passes are submitted");
 		let graph = &mut self.scheduling.graph;
 		let now = evict.then(Instant::now);
@@ -852,7 +852,7 @@ impl Fragments {
 	/// they start. Called with every frame's options, so it only copies.
 	pub(crate) fn set_options(&mut self, options: &RenderOptions) {
 		self.retain = Retention::of(options);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.planners.set_max(options.planner_lanes);
 	}
 

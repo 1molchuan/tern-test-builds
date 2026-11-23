@@ -861,7 +861,7 @@ impl TryFrom<pb::Reply> for Reply {
 
 impl Reply {
 	/// A live output with a receipt, sharing the plain replay frame's payload.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn with_output_credit(&self, credit: u64) -> Option<Self> {
 		let Self::Output { pane, bytes, seq, .. } = self else {
 			return None;
@@ -887,7 +887,7 @@ impl Reply {
 
 	/// A pane broadcast or replay entry. Check the exact size before
 	/// allocating; a disconnected viewer's replay may not admit this frame.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn shared_frame(
 		&self,
 		limit: usize,

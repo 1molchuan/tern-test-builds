@@ -290,7 +290,7 @@ pub enum World {
 	RecordStop,
 	/// Plays a `tern record` recording back: its hosts as they started,
 	/// their daemons' replies on the document clock ([`super::replay`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[op("session-replay {dir}")]
 	Replay(Fixture),
 	/// Crashes a pane's surface view through its panic boundary, mounting
@@ -882,7 +882,7 @@ impl scenario::World for World {
 					.map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
 				return Ok(Settle::After(0.0));
 			},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Replay(dir) => {
 				super::replay::start(app, dir.path())
 					.map_err(|e| CommandError::Failed(format!("session-replay: {e}")))?;
@@ -1597,7 +1597,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// Headless runs (shots, goldens) highlight with the built-in grammars
 	// only, whatever the machine has in its syntax folder.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !headless {
 		crate::syntaxes::install();
 	}

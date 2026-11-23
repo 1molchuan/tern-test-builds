@@ -115,24 +115,24 @@
 //!   reader may leave first (a closed pipe, terminal or SSH session), which
 //!   drops the line where `println!`/`eprintln!` panic.
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 mod console;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod crash;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod file;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod profile;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod ring;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use crash::crash_context;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use native::image_base;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 
@@ -179,19 +179,19 @@ pub struct Config<'a> {
 	/// The prefix of the variables that steer diagnostics (`STENCIL`).
 	env:     &'a str,
 	/// The log directory instead of the system's one for the app.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
+	#[cfg_attr(wasm, expect(dead_code, reason = "a browser has no files"))]
 	log_dir: Option<&'a std::path::Path>,
 	/// Directives a default profile records besides the own targets' spans.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser records no profiles"))]
+	#[cfg_attr(wasm, expect(dead_code, reason = "a browser records no profiles"))]
 	profile: Option<&'a str>,
 	/// Whether the process writes a log file.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
+	#[cfg_attr(wasm, expect(dead_code, reason = "a browser has no files"))]
 	file:    bool,
 	/// Whether the process logs to standard error.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser logs to its console"))]
+	#[cfg_attr(wasm, expect(dead_code, reason = "a browser logs to its console"))]
 	stderr:  bool,
 	/// Crash reports, when the app wants them.
-	#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "a browser has no files"))]
+	#[cfg_attr(wasm, expect(dead_code, reason = "a browser has no files"))]
 	crash:   Option<CrashHooks>,
 }
 
@@ -275,9 +275,9 @@ impl<'a> Config<'a> {
 pub fn init(config: Config<'_>) {
 	static ONCE: std::sync::Once = std::sync::Once::new();
 	ONCE.call_once(|| {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		native::install(config);
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		console::install(config);
 	});
 }
@@ -285,7 +285,7 @@ pub fn init(config: Config<'_>) {
 /// The folder this process writes its log file and profiles to (`None`
 /// before [`init`], and without a home directory or `STENCIL_LOG_DIR`).
 /// Apps show it to people (an Open logs command).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn log_dir() -> Option<&'static std::path::Path> {
 	native::HOME.get().and_then(|home| home.dir.as_deref())
 }
@@ -295,7 +295,7 @@ pub fn log_dir() -> Option<&'static std::path::Path> {
 ///
 /// For a process about to end without running `atexit` handlers
 /// (`std::process::exit` on Windows, `abort`). A no-op before [`init`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn flush() {
 	profile::flush();
 	file::flush();
@@ -347,12 +347,12 @@ fn custom(var: &str, directives: Option<&str>) -> Option<Result<Targets, String>
 }
 
 /// Standard error's filter without `STENCIL_LOG`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STDERR_DEFAULT: LevelFilter = LevelFilter::WARN;
 
 /// The most verbose level `filter` lets through for any target outside
 /// `ours`: what dependencies' `log` callsites must reach.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn dependency_level(filter: &Targets, ours: &[String]) -> LevelFilter {
 	filter
 		.iter()
@@ -364,7 +364,7 @@ fn dependency_level(filter: &Targets, ours: &[String]) -> LevelFilter {
 }
 
 /// The most verbose level `filter` lets through for any target.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn max_level(filter: &Targets) -> LevelFilter {
 	filter
 		.iter()
@@ -379,7 +379,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn dependency_level_ignores_our_targets() {
 		let parse = |s: &str| s.parse::<Targets>().expect("directives");
 		let ours = ours(&Config::new("App", "app").with_targets(&["myapp"]));

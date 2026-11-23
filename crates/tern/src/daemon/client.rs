@@ -29,7 +29,7 @@ use std::{
 	},
 	time::Duration,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{thread, time::Instant};
 
 use bytes::Bytes;
@@ -48,10 +48,10 @@ use stencil_term::{
 
 #[cfg(unix)]
 use super::identity::PANE_SOCKET_ENV;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::transport::{self, Stream};
 pub use super::wire::Depth;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
@@ -69,7 +69,7 @@ use crate::{
 
 mod fs_session;
 mod git_link;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod launch;
 mod listing;
 mod notebook_session;
@@ -86,7 +86,7 @@ pub use fs_session::FsSession;
 use fs_session::Tree;
 use git_link::GitLine;
 pub use git_link::{GitLink, GitSession};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) use launch::*;
 use listing::Listed;
 pub use listing::Listing;
@@ -108,22 +108,22 @@ use sqlite_session::SqliteTrack;
 
 /// How long the handshake may take before the window gives up on the
 /// daemon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const HANDSHAKE: Duration = Duration::from_secs(2);
 /// How long a freshly started daemon gets to open its socket.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STARTUP: Duration = Duration::from_secs(2);
 /// How long a daemon being replaced gets to stop: after SIGTERM, and again
 /// after SIGKILL, or after `TerminateProcess` ([`Client::replace`]), or
 /// after [`Request::Stop`] ([`Client::restart_local`]). Longer on Windows,
 /// where a daemon stopping closes each pane's pseudoconsole, which waits for
 /// its console host and the programs in it to end.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STOP: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 2 });
 /// How long a daemon upgrading in place gets to hand everything over and
 /// its new image to take it ([`Client::restart_local`]): every scrollback
 /// goes through a file both ways.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const UPGRADE: Duration = Duration::from_secs(10);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
@@ -152,7 +152,7 @@ pub struct SavedPane {
 /// How long a restarting daemon gets to see the windows it told leave
 /// ([`wire::RESTART_WAIT`] at most) and hand itself over
 /// ([`Client::restart`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const RESTART: Duration = Duration::from_secs(wire::RESTART_WAIT.as_secs() + UPGRADE.as_secs());
 /// How long the daemon gets to write one [`Client::put`] chunk (a slow
 /// disk, a crowded relay).
@@ -161,7 +161,7 @@ const PUT_WAIT: Duration = Duration::from_secs(60);
 /// Whether a daemon of protocol level `version` on this machine becomes
 /// another build in place, keeping every program running
 /// ([`Request::Upgrade`]; Unix only: Windows has no `exec`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub const fn upgrades_in_place(version: u32) -> bool {
 	cfg!(unix) && version >= wire::HANDOFF
 }
@@ -182,7 +182,7 @@ fn fill(source: &mut impl io::Read, buf: &mut [u8]) -> io::Result<usize> {
 }
 
 /// How [`Client::restart_local`] restarted the daemon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Restart {
 	/// It became this build in place: every program runs on.
@@ -195,7 +195,7 @@ pub enum Restart {
 
 /// What [`Client::restart_local`] may do to the programs the daemon runs:
 /// the consent its caller has from its user.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Programs {
 	/// Keep them running: the daemon becomes this build in place, or else
@@ -212,7 +212,7 @@ pub enum Programs {
 }
 
 /// Why [`Client::restart_local`] did not restart the daemon.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RestartError {
 	/// It could not become this build in place, which was all
@@ -226,7 +226,7 @@ pub enum RestartError {
 }
 
 /// What [`Client::restart`] (`tern restart`) did.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restarted {
 	/// How many windows told to start again left to do so (from a daemon
@@ -283,7 +283,7 @@ pub enum Attach {
 
 /// An older build's daemon holds the socket: it hung up on the hello
 /// without a word (every daemon before protocol 12 reads one as malformed).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stale {
 	/// Its process: the socket's peer credentials, the pipe's server on
@@ -293,18 +293,18 @@ pub struct Stale {
 	pub reason: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl std::fmt::Display for Stale {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.write_str(&self.reason)
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl std::error::Error for Stale {}
 
 /// Why attaching to this machine's daemon failed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug)]
 pub enum ConnectError {
 	/// An older build's daemon holds the socket and hung up on the hello
@@ -319,7 +319,7 @@ pub enum ConnectError {
 	Failed(String),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl std::fmt::Display for ConnectError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
@@ -330,7 +330,7 @@ impl std::fmt::Display for ConnectError {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl From<io::Error> for ConnectError {
 	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error,
 	/// and tells a hello nobody answered ([`ConnectError::Silent`]).
@@ -349,7 +349,7 @@ impl From<io::Error> for ConnectError {
 /// Whether `error` is the hello's wait running out ([`Client::handshake`]'s
 /// read timeout): `WouldBlock` (`EAGAIN`) on Unix sockets, `TimedOut` on
 /// Windows pipes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn unanswered(error: &io::Error) -> bool {
 	matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
@@ -583,7 +583,7 @@ impl Client {
 	/// the hello (one from before protocol 12 reads it as malformed);
 	/// [`ConnectError::Silent`] when one leaves it unanswered;
 	/// [`ConnectError::Failed`] when none answers or the handshake breaks.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_running(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
@@ -609,7 +609,7 @@ impl Client {
 	///
 	/// # Errors
 	/// As [`Client::connect_as`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_window(
 		socket: &Path,
 		window: &str,
@@ -642,7 +642,7 @@ impl Client {
 	/// # Errors
 	/// When the executable or the socket's directory is unknown, or the
 	/// process cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn launch() -> Result<(), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -658,7 +658,7 @@ impl Client {
 	/// # Errors
 	/// As [`Client::await_daemon`], and when the socket's directory is
 	/// unknown.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_launched(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
@@ -679,7 +679,7 @@ impl Client {
 	/// When `stale` has no pid, it still accepts connections after being
 	/// stopped (SIGTERM, then SIGKILL, or `TerminateProcess`, each given
 	/// [`STOP`]), the new daemon cannot start, or it never answers.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn replace(
 		exe: &Path,
 		socket: &Path,
@@ -716,7 +716,7 @@ impl Client {
 	/// executable or the socket's directory is unknown, the old daemon
 	/// still accepts connections after [`STOP`], the new daemon cannot
 	/// start, or it never answers.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn restart_local(
 		&self,
 		window: &str,
@@ -749,7 +749,7 @@ impl Client {
 	/// client to quit: a successor would undo that stop), the executable or
 	/// the socket's directory is unknown, the old daemon still accepts
 	/// connections after [`STOP`], or the new daemon cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn restart_unattached(
 		&self,
 		version: u32,
@@ -792,7 +792,7 @@ impl Client {
 	/// place for [`Client::restart_unattached`], where it can: done, or why
 	/// not (it [`upgrades_in_place`] not, moves under Tern's launch agent,
 	/// or [`Client::upgrade`] failed), in its user's words.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn in_place(&self, exe: &Path, version: u32) -> Result<(), String> {
 		#[cfg(target_os = "macos")]
 		if self.moves_to_agent() {
@@ -859,7 +859,7 @@ impl Client {
 	///
 	/// # Errors
 	/// When it answers why it cannot, or does not close within [`UPGRADE`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn upgrade(&self, exe: &Path) -> io::Result<()> {
 		let exe = daemon_program(exe).to_string_lossy().into_owned();
 		match self.ask(|id| Request::Upgrade { id, exe }, Some(UPGRADE)) {
@@ -875,7 +875,7 @@ impl Client {
 	///
 	/// # Errors
 	/// When the daemon cannot start or never answers.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn succeed(
 		exe: &Path,
 		socket: &Path,
@@ -892,7 +892,7 @@ impl Client {
 	/// # Errors
 	/// As [`Client::replace`], and when the executable or the socket's
 	/// directory is unknown.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn replace_local(
 		stale: &Stale,
 		window: &str,
@@ -910,7 +910,7 @@ impl Client {
 	/// When it never answers: no socket (the daemon never started), a
 	/// hello it left unanswered ([`ConnectError::Silent`]) or the last
 	/// attempt's error.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn await_daemon(
 		socket: &Path,
 		window: &str,
@@ -943,7 +943,7 @@ impl Client {
 	/// # Errors
 	/// When nothing listens there, the daemon refuses this window or the
 	/// handshake breaks.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_to(socket: &Path) -> io::Result<(Self, Welcome)> {
 		Self::connect_as(socket, ClientKind::Window, "")
 	}
@@ -956,7 +956,7 @@ impl Client {
 	/// # Errors
 	/// As [`Client::connect_as`]; a daemon before [`wire::TRAY_LEVEL`]
 	/// never answers a tray's hello, so the handshake times out.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_tray(socket: &Path) -> Result<(Self, Welcome), ConnectError> {
 		Self::connect_as(socket, ClientKind::Tray, "").map_err(ConnectError::from)
 	}
@@ -969,7 +969,7 @@ impl Client {
 	/// # Errors
 	/// When nothing listens there (or, on Windows, another user serves the
 	/// pipe), an older daemon hangs up ([`Stale`]) or the handshake breaks.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn connect_as(socket: &Path, kind: ClientKind, window: &str) -> io::Result<(Self, Welcome)> {
 		let _span = tracing::debug_span!(
 			"daemon_connect",
@@ -986,7 +986,7 @@ impl Client {
 	///
 	/// # Errors
 	/// As [`Client::connect_as`], once connected.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn over(
 		stream: Stream,
 		kind: ClientKind,
@@ -997,7 +997,7 @@ impl Client {
 
 	/// [`Client::over`], taking the key as `attach` says and giving the
 	/// daemon `wait` to welcome it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn handshake(
 		mut stream: Stream,
 		kind: ClientKind,
@@ -1621,7 +1621,7 @@ impl Client {
 	/// When the daemon refuses, cannot hand itself over (saying why), does
 	/// not answer or hand over in time, or the connection drops before it
 	/// answered.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn restart(&self) -> io::Result<Restarted> {
 		let (tx, rx) = flume::unbounded();
 		let id = self.shared.subsystems().answers.insert(tx);
@@ -1680,7 +1680,7 @@ impl Client {
 	///
 	/// # Errors
 	/// When the daemon is still there after that wait and [`STOP`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(in crate::daemon) fn await_stop(&self, socket: &Path) -> Result<(), String> {
 		let deadline = Instant::now() + wire::RESTART_WAIT + STOP;
 		while !self.quit_requested() && Instant::now() < deadline {
@@ -1714,7 +1714,7 @@ impl Client {
 	/// programs end, its state stays for the next one) and waits up to
 	/// `within` for it to let go of `socket`, the one it serves. Whether it
 	/// did. A daemon heeds only a local window's.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn stop(&self, socket: &Path, within: Duration) -> bool {
 		self.shared.send(&Request::Stop);
 		gone_within(socket, within)
@@ -1906,7 +1906,7 @@ impl Client {
 	/// A link that reconnects says it again by itself. Nothing is sent to a
 	/// daemon older than [`wire::PUSH_LEVEL`].
 	pub fn presence(&self, active: bool) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.shared.meta.away.store(!active, Ordering::Relaxed);
 		if self.pushes() {
 			self.shared.send(&Request::Presence { active });
@@ -2119,7 +2119,7 @@ impl Client {
 	/// the link, through reconnects): `None` for a daemon on this machine,
 	/// or while the host's service does not forward connections for this
 	/// login (its access policy, or a Tern before forwarding).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
 		if !self.service().is_some_and(|service| service.forward) {
 			return None;
@@ -2437,11 +2437,11 @@ impl AttentionFeed {
 
 /// The window's client nonce ([`Client::nonce`]).
 fn client_nonce() -> u128 {
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		super::websocket::nonce()
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		static NONCE: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
 			let mut bytes = [0u8; 16];

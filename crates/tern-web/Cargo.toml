@@ -9,6 +9,9 @@ authors.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 # Empty on native targets; on wasm32 Tern's own `mount` (`#[app]`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 stencil-tern.workspace = true

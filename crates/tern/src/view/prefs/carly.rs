@@ -490,7 +490,7 @@ fn open_memory(app: &mut Tern) {
 	use super::super::carly;
 
 	if carly::thinks_here(app) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		open_local_memory(app);
 	} else {
 		match carly::memory(app) {
@@ -506,7 +506,7 @@ fn open_memory(app: &mut Tern) {
 }
 
 /// Opens this machine's memory folder, seeded first so it is never empty.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn open_local_memory(app: &mut Tern) {
 	let Some(dir) = super::super::carly::workspace() else {
 		return;

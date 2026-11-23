@@ -1799,7 +1799,7 @@ impl Command {
 			// A connected remote host shown.
 			Self::SwitchHostWindow => {
 				let s = &app.session;
-				cfg!(not(target_arch = "wasm32"))
+				cfg!(native)
 					&& s.host(s.current_host()).is_some_and(|h| {
 						!h.is_local() && h.link.state == crate::session::hosts::HostState::Connected
 					})
@@ -1837,9 +1837,9 @@ impl Command {
 			// The web client and iOS don't update or restart themselves.
 			#[cfg(not(desktop))]
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			Self::RestartSessionDaemon => false,
 			// A desktop window: Install until Tern manages omp, then the rest.
 			#[cfg(desktop)]
@@ -1873,7 +1873,7 @@ impl Command {
 			#[cfg(not(desktop))]
 			Self::UpdateRemoteHost => false,
 			// A window that saves the hosts it adds (a browser tab has none).
-			Self::ForgetHost => cfg!(not(target_arch = "wasm32")) && !app.session.is_ephemeral(),
+			Self::ForgetHost => cfg!(native) && !app.session.is_ephemeral(),
 			// A machine that serves its sessions: macOS, Linux and Windows.
 			Self::ConnectMobile => {
 				cfg!(desktop)
@@ -2582,7 +2582,7 @@ impl Command {
 				return;
 			},
 			Self::SwitchHostWindow => {
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				picker::open_host_windows(app, app.session.current_host());
 				return;
 			},
@@ -2650,7 +2650,7 @@ impl Command {
 				return;
 			},
 			Self::Devtools => {
-				#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+				#[cfg(all(feature = "devtools", native))]
 				stencil_devtools::toggle(&app.ui);
 				return;
 			},
@@ -2758,7 +2758,7 @@ impl Command {
 			},
 			Self::RestartSessionDaemon => {
 				palette::close(app);
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				super::daemon::restart(app);
 				return;
 			},
@@ -2798,14 +2798,14 @@ impl Command {
 }
 
 /// Takes a framed screenshot of the window ([`super::screenshot`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn screenshot(app: &mut Tern) {
 	super::screenshot::take(app);
 	app.render();
 }
 
 /// A browser tab cannot read its canvas back: says so.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn screenshot(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
@@ -2881,7 +2881,7 @@ fn fold_output(app: &mut Tern) {
 /// whole of it, [`stencil_termview::TermHost::grid_output`]) to a
 /// temporary file and opens it in the default editor, as
 /// [`open_scrollback`] does the scrollback.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 	let path = std::env::temp_dir().join(format!(
 		"tern-output-{}-{pane}-{}.txt",
@@ -2900,7 +2900,7 @@ pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 }
 
 /// A browser tab has no files or editors: says so.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 	stencil_kit::toast_level(
 		&mut app.ui,
@@ -2912,7 +2912,7 @@ pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 
 /// Writes the focused pane's scrollback to a temporary file and opens it in
 /// the default editor.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn open_scrollback(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
@@ -2934,7 +2934,7 @@ fn open_scrollback(app: &mut Tern) {
 }
 
 /// A browser tab has no files or editors: says so.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn open_scrollback(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
@@ -2953,7 +2953,7 @@ fn open_config(app: &mut Tern) {
 }
 
 /// The live state snapshot's name in the log folder ([`open_logs`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STATE_SNAPSHOT: &str = "tern-state.json";
 
 /// Open logs and app state: writes the log's buffered lines out and a
@@ -2962,7 +2962,7 @@ const STATE_SNAPSHOT: &str = "tern-state.json";
 /// in the log folder, then opens the folder in Files and the snapshot in a
 /// preview block. The snapshot holds the running command line and the
 /// selection: it is written only when asked for.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn open_logs(app: &mut Tern) {
 	use stencil_sys::user::Env;
 
@@ -3013,7 +3013,7 @@ fn open_logs(app: &mut Tern) {
 }
 
 /// A browser tab keeps its log in the browser's console: says so.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn open_logs(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
@@ -3026,7 +3026,7 @@ fn open_logs(app: &mut Tern) {
 /// Open app data folder: Tern's state folder in Files (the session
 /// daemon's state, hot-exit journals, the crash log; settings.json too on
 /// macOS).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn open_app_data(app: &mut Tern) {
 	match crate::daemon::state_dir() {
 		Some(dir) => super::files::open_dir(app, &super::file::FileRef::local(dir)),
@@ -3040,7 +3040,7 @@ fn open_app_data(app: &mut Tern) {
 }
 
 /// A browser tab keeps no files.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn open_app_data(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,

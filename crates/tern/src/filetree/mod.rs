@@ -78,7 +78,7 @@ pub struct RootKey {
 /// An engine: this machine's threads, or a remote daemon's session.
 pub enum Backend {
 	/// In-process.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Local(stencil_files::worker::Worker),
 	/// A daemon's.
 	Remote(crate::daemon::client::FsSession),
@@ -88,7 +88,7 @@ impl Backend {
 	/// Sends a request.
 	fn send(&self, request: Request) {
 		match self {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Local(worker) => worker.send(request),
 			Self::Remote(session) => session.send(request),
 		}
@@ -97,7 +97,7 @@ impl Backend {
 	/// The next event.
 	fn try_recv(&self) -> Option<Event> {
 		match self {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Local(worker) => worker.try_recv(),
 			Self::Remote(session) => session.try_recv(),
 		}
@@ -477,7 +477,7 @@ pub const fn view_of(settings: &crate::settings::FileTreeSettings) -> View {
 /// For [`stencil_files::worker::Config::quiet`]: a Files pane on a git
 /// checkout holding them (a dotfiles repo at home) runs no `git status` per
 /// log line or autosave.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn quiet_dirs() -> Vec<PathBuf> {
 	let mut dirs: Vec<PathBuf> = [
 		stencil_trace::log_dir().map(Path::to_path_buf),
@@ -515,7 +515,7 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 		return true;
 	}
 	let backend = if host == LOCAL && crate::session::hosts::on_this_machine(host) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			if !session.wake_ready() {
 				return false;
@@ -537,7 +537,7 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 				},
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		return false;
 	} else {
 		let Some(client) = session.files_client(host) else {

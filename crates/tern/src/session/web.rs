@@ -13,7 +13,7 @@
 //! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_webview::WebProxy;
 use stencil_webview::{WebEvent, WebProfile};
 
@@ -219,7 +219,7 @@ impl Session {
 	/// pages keep their data in). `None`, loaded from this machine: a block
 	/// of this machine's, a host not attached, or one whose service
 	/// forwards nothing (its access policy, or a Tern before forwarding).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn page_route(&self, id: u64) -> Option<(String, WebProxy)> {
 		let host = super::hosts::host_of(id);
 		if super::hosts::on_this_machine(host) {

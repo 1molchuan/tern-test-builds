@@ -54,11 +54,11 @@
 //!
 //! The web has one instance per page.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::io::Write as _;
 use std::{env, path::PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Mutex;
 
 /// A second launch's command line, forwarded to the primary instance.
@@ -73,7 +73,7 @@ pub struct Forwarded {
 /// A forwarded launch waiting for the host, its launcher waiting for the
 /// answer (see the module docs): [`Pending::accept`] takes it; dropped
 /// untaken, it is turned down and its launcher runs on its own.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug)]
 pub struct Pending {
 	/// The launch.
@@ -82,7 +82,7 @@ pub struct Pending {
 	launcher: imp::UnixStream,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Pending {
 	/// Takes the launch for the window that shows it, answering its launcher,
 	/// which exits then. `None` when the launcher stopped waiting and runs
@@ -99,15 +99,15 @@ impl Pending {
 }
 
 /// The primary's answer that it took the launch ([`Pending::accept`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const TAKEN: u8 = 1;
 
 /// The primary's answer that it still starts: the launch waits longer.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STARTING: u8 = 2;
 
 /// Forwarded launches not yet delivered, and how to wake the host for them.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Inbox {
 	/// Launches waiting for the host.
 	pending: Vec<Pending>,
@@ -115,7 +115,7 @@ struct Inbox {
 	wake:    Option<Box<dyn Fn() + Send + Sync>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox { pending: Vec::new(), wake: None });
 
 /// Claims the single-instance lock named `id` (a reverse-DNS app id such as
@@ -143,7 +143,7 @@ pub fn single_instance(id: &str, args: Vec<String>) -> bool {
 /// For a process that runs either way, such as an app's restart started
 /// while the instance it replaces still quits: call it once that one exited.
 /// False when another process is the primary, and where no lock can be taken.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn claim_instance(id: &str) -> bool {
 	imp::take_over(id)
 }
@@ -152,7 +152,7 @@ pub fn claim_instance(id: &str) -> bool {
 /// launch already forwarded wakes it right away. Hosts then [`take`] the
 /// pending launches. Until then a launch hears that the primary still
 /// starts.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 	let mut inbox = INBOX.lock();
 	if !inbox.pending.is_empty() {
@@ -164,14 +164,14 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 /// Drains the forwarded launches waiting for delivery: the host accepts
 /// each it shows ([`Pending::accept`]) and drops one no window can show,
 /// whose launcher then opens its own.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn take() -> Vec<Pending> {
 	std::mem::take(&mut INBOX.lock().pending)
 }
 
 /// Queues a forwarded launch and wakes the host, or tells its launcher
 /// that the host does not take launches yet ([`set_waker`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn deliver(mut pending: Pending) {
 	let mut inbox = INBOX.lock();
 	if inbox.wake.is_none() {
@@ -185,7 +185,7 @@ fn deliver(mut pending: Pending) {
 }
 
 /// Serializes a launch: working directory then arguments, NUL-separated.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no handoff on the web"))]
+#[cfg_attr(wasm, allow(dead_code, reason = "no handoff on the web"))]
 fn encode(launch: &Forwarded) -> Vec<u8> {
 	let mut out = launch.cwd.to_string_lossy().into_owned().into_bytes();
 	for arg in &launch.args {
@@ -196,7 +196,7 @@ fn encode(launch: &Forwarded) -> Vec<u8> {
 }
 
 /// Parses [`encode`]'s output (lossy UTF-8).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no handoff on the web"))]
+#[cfg_attr(wasm, allow(dead_code, reason = "no handoff on the web"))]
 fn decode(bytes: &[u8]) -> Forwarded {
 	let mut parts = bytes
 		.split(|&b| b == 0)
@@ -205,7 +205,7 @@ fn decode(bytes: &[u8]) -> Forwarded {
 	Forwarded { args: parts.collect(), cwd }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod imp {
 	#[cfg(unix)]
 	pub(super) use std::os::unix::net::{UnixListener, UnixStream};
@@ -603,7 +603,7 @@ mod imp {
 	}
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 mod imp {
 	use super::Forwarded;
 
@@ -630,7 +630,7 @@ mod tests {
 
 	/// The second launch waits for the first to take its launch, then
 	/// exits.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn the_second_claim_forwards_to_the_first() {
 		let id = format!("so.stencil.test-{}", std::process::id());
@@ -809,7 +809,7 @@ mod tests {
 
 	/// Of launches claiming together, all finding nobody listening, one
 	/// becomes the primary: each primary opens a window of its own.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn launches_claiming_together_make_one_primary() {
 		const LAUNCHES: usize = 8;

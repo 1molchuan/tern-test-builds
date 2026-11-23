@@ -94,7 +94,7 @@ const RING: f32 = 251.327;
 #[derive(Default)]
 pub struct Profiles {
 	/// The recordings this window runs (this machine's processes).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	live:    live::Live,
 	/// Hosts' recordings followed, by block.
 	hosted:  HashMap<u64, Hosted>,
@@ -111,13 +111,13 @@ impl Profiles {
 	/// Hands the recordings the window's wake (`Doc::waker`); a host's
 	/// replies wake the window through its connection.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		allow(clippy::needless_pass_by_ref_mut, reason = "the desktop build keeps the wake")
 	)]
 	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.live.set_wake(wake);
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		drop(wake);
 	}
 }
@@ -182,7 +182,7 @@ fn now_ms() -> u64 {
 
 /// This machine's processes' recordings, run in the window (a browser tab
 /// has no machine of its own: its host's daemon records).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod live {
 	use std::{collections::HashMap, path::PathBuf, time::Duration};
 
@@ -752,7 +752,7 @@ pub fn record_for(
 	let since = now_ms();
 	let from = origin(app);
 	tracing::debug!(host, pid, "profile recording");
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if hosts::on_this_machine(host) {
 		let path = crate::daemon::profile::profile_path(process, pid, since)
 			.ok_or_else(|| String::from("Tern has no cache folder to keep the profile in."))?;
@@ -801,9 +801,9 @@ pub fn again(app: &mut Tern, id: u64) {
 	let host = hosts::host_of(id);
 	let since = now_ms();
 	let (path, hosted) = if hosts::on_this_machine(host) {
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		return;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let Some(path) = crate::daemon::profile::profile_path(&block.process, block.pid, since)
 			else {
@@ -863,7 +863,7 @@ pub fn stop(app: &mut Tern, id: u64) {
 		hosted.session.stop();
 		app.render();
 	} else {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if app.profiles.live.stop(id) {
 			app.render();
 		}
@@ -875,7 +875,7 @@ fn cancel(app: &mut Tern, id: u64) {
 	if let Some(hosted) = app.profiles.hosted.remove(&id) {
 		hosted.session.cancel();
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.profiles.live.cancel(id);
 	super::guard::close(app, super::guard::Target::Pane(id));
 }
@@ -944,9 +944,9 @@ pub fn focused(app: &Tern) -> bool {
 /// Takes recordings that ended since the last sync (the wake) and what
 /// hosts said of theirs, and brings the blocks up to date.
 pub fn poll(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let here = poll_here(app);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let here = false;
 	if poll_hosted(app) || here {
 		app.render();
@@ -1019,7 +1019,7 @@ fn poll_hosted(app: &mut Tern) -> bool {
 
 /// Takes the recordings this window ran that ended; whether the blocks
 /// changed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn poll_here(app: &mut Tern) -> bool {
 	let mut changed = false;
 	for (id, result, ms) in app.profiles.live.finished(app.ui.now) {
@@ -1230,7 +1230,7 @@ fn show_of(app: &Tern, id: u64, block: &ProfileBlock) -> Show {
 		Take::Failed { title, detail } => Show::Failed(title.clone(), detail.clone()),
 		Take::Recording { hosted: true, .. } => hosted_show(app, id),
 		Take::Recording { since, secs, .. } => {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			match app.profiles.live.state(id, app.ui.now) {
 				Some(live::Local::Sampling { .. }) => return Show::Sampling,
 				Some(live::Local::Reading) => return Show::Reading,
@@ -1808,7 +1808,7 @@ fn tick_dial(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock, profi
 
 /// The time block `id`'s recording in this window sampled (ms) and whether
 /// it stops, while it samples.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn sampled_here(profiles: &Profiles, id: u64, now: f64) -> Option<(u64, bool)> {
 	match profiles.live.state(id, now) {
 		Some(live::Local::Sampling { elapsed, stopping }) => {
@@ -1819,7 +1819,7 @@ fn sampled_here(profiles: &Profiles, id: u64, now: f64) -> Option<(u64, bool)> {
 }
 
 /// Nothing samples in a browser tab's window.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn sampled_here(_profiles: &Profiles, _id: u64, _now: f64) -> Option<(u64, bool)> {
 	None
 }

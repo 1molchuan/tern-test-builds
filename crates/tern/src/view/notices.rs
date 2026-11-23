@@ -138,13 +138,13 @@ pub fn sync(app: &mut Tern) {
 	let active = active(app.notices.phase, super::windows::any_focused(app));
 	// With nothing new, `due` only forgets the panes whose entries are gone,
 	// and what the hosts push does not matter.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let pushed = if from < next {
 		super::push::pushing(app)
 	} else {
 		Vec::new()
 	};
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let pushed: Vec<(HostId, Pushes)> = Vec::new();
 	for notification in due(&app.session, from, active, &pushed, &mut app.notices.posted) {
 		if app.notices.phase.is_some()
@@ -175,7 +175,7 @@ const fn active(phase: Option<AppPhase>, focused: bool) -> bool {
 /// gone (seen, dismissed or closed meanwhile).
 pub fn phase(app: &mut Tern, phase: AppPhase) {
 	app.notices.phase = Some(phase);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	super::push::presence(app, phase == AppPhase::Active);
 	if phase != AppPhase::Active {
 		return;
@@ -201,7 +201,7 @@ fn in_sight(s: &Session, pane: u64) -> bool {
 /// attention or Turn finished is on and a remote host is connected, so a
 /// program there may call for the user while the app is in the background.
 #[cfg_attr(
-	all(target_arch = "wasm32", not(test)),
+	all(wasm, not(test)),
 	expect(dead_code, reason = "a browser tab neither asks ahead nor registers for push")
 )]
 pub(super) fn asks_ahead(agents: &AgentSettings, hosts: &[Host]) -> bool {
@@ -593,7 +593,7 @@ mod tests {
 		assert!(app.notices.shown.is_empty(), "seen: its notification is removed");
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn a_phone_asks_ahead_once_a_remote_host_is_connected_with_needs_attention_on() {
 		let mut s = session(AgentSettings::default());
@@ -658,7 +658,7 @@ mod tests {
 		assert!(!posts_here(Alert::Waiting, false, &agents(false, true), none), "the setting is off");
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[test]
 	fn a_pane_posts_here_only_for_what_its_host_does_not_push() {
 		let mut s = session(agents(true, true));

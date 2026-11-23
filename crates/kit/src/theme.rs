@@ -148,7 +148,7 @@ impl ThemePack {
 					|e| tracing::warn!(family = face.family, error = %e, "cannot parse a font"),
 				)?;
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		for face in self.fallbacks {
 			fonts
 				.add_fallback_data(face.name, face.data, 0)

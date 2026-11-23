@@ -7,6 +7,7 @@
 const PROTO: &str = "proto/files.proto";
 
 fn main() {
+	stencil_cfg::emit();
 	println!("cargo::rerun-if-changed={PROTO}");
 	let descriptors = protox::compile([PROTO], ["proto"])
 		.unwrap_or_else(|error| panic!("the files protocol schema does not compile:\n{error:?}"));

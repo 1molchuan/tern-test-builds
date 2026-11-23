@@ -171,7 +171,7 @@ pub fn invalid(text: &str) -> Option<String> {
 }
 
 /// Why `pattern` does not compile in the dialect `REGEXP` runs.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn pattern_error(pattern: &str) -> Option<String> {
 	stencil_db::sqlite::regex::Regex::new(pattern)
 		.err()
@@ -187,7 +187,7 @@ fn pattern_error(pattern: &str) -> Option<String> {
 
 /// A browser tab has no regex engine of its own: the query reports a bad
 /// pattern.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn pattern_error(_pattern: &str) -> Option<String> {
 	None
 }

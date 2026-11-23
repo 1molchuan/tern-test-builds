@@ -436,7 +436,7 @@ impl<'a> Reading<'a> {
 	/// under the agent's directory.
 	fn path(&self, node: &Node) -> Option<PathBuf> {
 		// The web client has no file URLs to read: its cards go by the target.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let linked = text(node, "href")
 				.and_then(|href| url::Url::parse(href).ok())

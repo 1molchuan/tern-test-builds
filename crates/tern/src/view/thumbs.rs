@@ -904,7 +904,7 @@ pub fn retire(app: &mut Tern) {
 
 fn freeze_page(app: &mut Tern, id: u64) -> bool {
 	use stencil_webview::WebDocument as _;
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		return false;
 	}
 	if let Some(page) = app.thumbs.frozen.iter().find(|p| p.pane == id) {

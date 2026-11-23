@@ -21,7 +21,7 @@ pub fn quit(app: &mut Tern) {
 	for closed in std::mem::take(&mut app.files.closing) {
 		app.files.client.delete_note(&closed.file);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.files.client.flush();
 }
 

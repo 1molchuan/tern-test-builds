@@ -24,6 +24,9 @@ webview = ["dep:stencil-webview"]
 stencil-hash.workspace = true
 stencil-ui.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jiff.workspace = true
 flume.workspace = true

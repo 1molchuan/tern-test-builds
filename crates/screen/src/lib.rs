@@ -56,15 +56,15 @@ pub mod keys;
 mod mirror;
 mod pb;
 pub mod proto;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod scale;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod server;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod source;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod stream;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 mod synthetic;
 
 #[cfg(target_os = "linux")]
@@ -75,13 +75,12 @@ mod mac;
 mod win;
 
 pub use mirror::{Mirror, Region};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub use server::Server;
 
 /// Whether this target can host a screen ([`Server`] and [`source`] exist).
 /// Every target can view one ([`Mirror`]).
-pub const SUPPORTED: bool =
-	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+pub const SUPPORTED: bool = cfg!(desktop);
 
 /// A rectangle of pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

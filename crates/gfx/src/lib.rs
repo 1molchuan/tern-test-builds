@@ -308,7 +308,7 @@ struct Candidate {
 /// Why [`pick`] draws on an adapter, as the log says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
-	any(target_os = "macos", target_arch = "wasm32"),
+	any(target_os = "macos", wasm),
 	allow(dead_code, reason = "only `rank` makes most of them, and not on Metal or WebGPU")
 )]
 enum Reason {
@@ -333,7 +333,7 @@ enum Reason {
 	/// In place of a GPU that hung before ([`GpuChoice::Auto`]'s `avoid`).
 	AvoidHung,
 	/// The system's pick: Metal's or the browser's.
-	#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+	#[cfg(any(target_os = "macos", wasm))]
 	System,
 }
 
@@ -350,7 +350,7 @@ impl std::fmt::Display for Reason {
 			Self::Software => "no hardware adapter runs the renderer",
 			Self::Cpu => "the cpu renderer, as asked",
 			Self::AvoidHung => "avoiding a gpu that hung before",
-			#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+			#[cfg(any(target_os = "macos", wasm))]
 			Self::System => "the system's pick",
 		})
 	}
@@ -371,7 +371,7 @@ impl Apis {
 	}
 
 	/// The place of `api` in the order (an unnamed one last).
-	#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+	#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 	const fn place(self, api: gpu::Api) -> u8 {
 		match self.places[api as usize] {
 			0 => u8::MAX,
@@ -435,7 +435,7 @@ fn named_apis() -> Option<Apis> {
 /// # Errors
 /// [`Error::Adapter`] when none runs the renderer.
 #[cfg_attr(
-	target_arch = "wasm32",
+	wasm,
 	expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")
 )]
 async fn pick(
@@ -481,7 +481,7 @@ async fn pick(
 	if adapters.is_empty() {
 		return Err(Error::Adapter("no graphics driver runs the renderer".to_owned()));
 	}
-	#[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+	#[cfg(any(target_os = "macos", wasm))]
 	let (first, rest, cpu) = {
 		// The system's pick comes first.
 		#[cfg(target_os = "macos")]
@@ -491,7 +491,7 @@ async fn pick(
 		let adapter = adapters.swap_remove(at);
 		(Candidate { adapter, reason: Reason::System }, Vec::new(), false)
 	};
-	#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+	#[cfg(not(any(target_os = "macos", wasm)))]
 	let (first, rest, cpu) = {
 		let policy = Policy {
 			forced,
@@ -528,11 +528,11 @@ async fn pick(
 
 /// PCI vendor id of Intel's GPUs, as Vulkan and GL (from the vendor
 /// string) report it.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 const INTEL: u32 = 0x8086;
 
 /// How [`rank`] orders adapters.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 #[derive(Clone, Copy, Debug, Default)]
 struct Policy {
 	/// `STENCIL_GPU_API`'s APIs: only theirs count, in its order, without
@@ -558,7 +558,7 @@ struct Policy {
 /// integrated GPU gives way to the first hardware GL adapter of an Intel
 /// GPU, and NVK on a Kepler GPU to the first hardware GL adapter; Vulkan
 /// stays next in line, for when GL's device fails.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 	let hardware = |info: &gpu::AdapterInfo| !is_software(info.kind, &info.name);
 	let mut order: Vec<usize> = (0..adapters.len())
@@ -621,7 +621,7 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 
 /// [`rank`]'s order of adapter kinds: discrete GPUs first, or integrated
 /// ones when `low_power`, then other, virtual and CPU ones.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 const fn device_order(kind: gpu::AdapterKind, low_power: bool) -> u8 {
 	match kind {
 		gpu::AdapterKind::Integrated if low_power => 0,
@@ -636,7 +636,7 @@ const fn device_order(kind: gpu::AdapterKind, low_power: bool) -> u8 {
 
 /// [`rank`]'s order of APIs for one GPU: the system's own, then Vulkan,
 /// then GL.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 const fn api_order(api: gpu::Api) -> u8 {
 	match api {
 		gpu::Api::Direct3D11 | gpu::Api::Metal | gpu::Api::WebGpu => 0,
@@ -733,7 +733,7 @@ fn integrated_over_amd(adapters: &[gpu::Adapter]) -> Option<usize> {
 /// a CPU rasterizer among them; nothing else stays in line then. Returns
 /// whether it is now the CPU renderer. On macOS `choose_metal` does this
 /// with Metal's device properties.
-#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
+#[cfg(not(any(target_os = "macos", wasm)))]
 fn avoid_hung(avoid: &[String], first: &mut Candidate, rest: &mut Vec<Candidate>) -> bool {
 	let avoided = first.adapter.info().name.clone();
 	if !avoid.contains(&avoided) {
@@ -777,7 +777,7 @@ fn avoid_hung(avoid: &[String], first: &mut Candidate, rest: &mut Vec<Candidate>
 /// text right. NVK names devices after their chipset, `NVIDIA GeForce GT 710
 /// (NVK GK208B)` (or `NVK GK20A` when the chipset is the only name), and
 /// Kepler's chipsets are the `GK` ones.
-#[cfg(any(not(any(target_os = "macos", target_arch = "wasm32")), test))]
+#[cfg(any(not(any(target_os = "macos", wasm)), test))]
 fn is_nvk_kepler(api: gpu::Api, name: &str) -> bool {
 	api == gpu::Api::Vulkan && name.contains("NVK GK")
 }
@@ -824,7 +824,7 @@ impl Gpu {
 	/// ([`GpuChoice::Auto`], avoiding nothing). The only constructor on
 	/// wasm32, where the browser resolves adapter and device asynchronously.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(
 			clippy::future_not_send,
 			reason = "WebGPU handles are JS objects of the page's thread"
@@ -858,7 +858,7 @@ impl Gpu {
 	/// [`Error::Adapter`] when no adapter runs the renderer, and the last
 	/// adapter's [`Error::Device`] when every one refuses a device.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(
 			clippy::future_not_send,
 			reason = "WebGPU handles are JS objects of the page's thread"
@@ -914,7 +914,7 @@ impl Gpu {
 	/// [`Self::open_with_options`] among the adapters an instance of `desc`
 	/// finds.
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(
 			clippy::future_not_send,
 			reason = "WebGPU handles are JS objects of the page's thread"
@@ -1012,7 +1012,7 @@ impl Gpu {
 	///
 	/// # Errors
 	/// As [`Self::open_with_options`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn new() -> Result<Self, Error> {
 		Self::with_options(GpuOptions::default())
 	}
@@ -1022,7 +1022,7 @@ impl Gpu {
 	///
 	/// # Errors
 	/// As [`Self::open_with_options`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn with_options(options: GpuOptions) -> Result<Self, Error> {
 		pollster::block_on(Self::open_with_options(options))
 	}
@@ -1034,7 +1034,7 @@ impl Gpu {
 	///
 	/// # Errors
 	/// As [`Self::open_with_options`].
-	#[cfg(all(test, not(target_arch = "wasm32")))]
+	#[cfg(all(test, native))]
 	pub(crate) fn without_path_store() -> Result<Self, Error> {
 		let mut gpu = Self::new()?;
 		gpu.device.limit_fragment_storage(3);
@@ -1069,7 +1069,7 @@ impl Gpu {
 
 	/// Blocks until the GPU has finished all submitted work. Native only:
 	/// the browser cannot block on the GPU.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn wait_idle(&self) {
 		self.device.wait();
 	}

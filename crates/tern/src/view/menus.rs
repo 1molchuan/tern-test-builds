@@ -129,10 +129,10 @@ enum Renaming {
 	/// ([`super::webdata::new_profile`]).
 	Profile(u64),
 	/// A remote host in the window.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Host(crate::session::hosts::HostId),
 	/// A host in the hosts file, not in the window.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Saved(crate::daemon::remote::HostSpec),
 }
 
@@ -1248,7 +1248,7 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 /// Opens the rename field under `anchor` for remote host `id`, holding
 /// `current`: the name Tern shows for it. Cosmetic: no reconnect, the
 /// pinned key stays.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn rename_host(
 	app: &mut Tern,
 	anchor: NodeId,
@@ -1262,7 +1262,7 @@ pub fn rename_host(
 
 /// Opens the rename field under `anchor` for saved host `spec` (in the
 /// hosts file, not in the window), holding `current`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn rename_saved_host(
 	app: &mut Tern,
 	anchor: NodeId,
@@ -1321,9 +1321,9 @@ fn rename_commit(app: &mut Tern, name: &str) {
 		Renaming::Tab(id) => app.session.name_tab(id, Some(name)),
 		Renaming::Session(id) => app.session.rename_space(id, name.to_owned()),
 		Renaming::Profile(id) => super::webdata::new_profile(app, id, name),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Renaming::Host(id) => app.session.rename_host(id, name),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Renaming::Saved(spec) => {
 			if let Err(error) = crate::daemon::remote::rename_host(&spec, Some(name)) {
 				stencil_kit::toast_level(
@@ -1382,7 +1382,7 @@ mod tests {
 	/// under the menu. Typing on puts it away; a menu holding the keys
 	/// stays for them.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn a_menu_over_its_control_leaves_the_keys_in_the_field() {
 		let (mut app, id, input) = typing();
 		let body = app.ui.body();
@@ -1417,7 +1417,7 @@ mod tests {
 	/// the field as a tap off it does, gives the field the keys back and
 	/// keeps typing engaged, so the phone's keyboard comes back up.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn a_fields_menu_offers_paste_and_gives_the_keys_back() {
 		let (mut app, id, input) = typing();
 

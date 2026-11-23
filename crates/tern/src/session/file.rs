@@ -31,7 +31,7 @@ use super::{
 	Body, Pane, Session,
 	hosts::{self, HostId},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::view::woken::Source;
 use crate::{
 	files::wire::{NOTE_PREFIX, note_id},
@@ -1131,7 +1131,7 @@ impl Session {
 	/// this window ([`crate::daemon::open`]): its socket (started with the
 	/// first such pane) and the pane's id. Nothing when the socket cannot
 	/// be made (`tern open` then goes to the daemon).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn open_env(&mut self, pane: u64) -> Vec<(String, String)> {
 		use crate::daemon::open::{Listener, WINDOW_PANE_ENV, WINDOW_SOCKET_ENV};
 		if self.daemon.opens.is_none() {
@@ -1151,7 +1151,7 @@ impl Session {
 
 	/// The `tern open` requests this window's panes made since the last
 	/// call.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn take_opens(&self) -> Vec<crate::daemon::open::Incoming> {
 		self.daemon.take_opens()
 	}
@@ -1160,7 +1160,7 @@ impl Session {
 	/// its opens. Existing and subsequently attached hosts then route
 	/// `tern open` through that view's plugins; session-only clients leave
 	/// the requests to the daemon's structure-edit path.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn enable_open_routes(&mut self) {
 		if !self.daemon.enable_open_routes() {
 			return;
@@ -1174,7 +1174,7 @@ impl Session {
 	/// as call `call` (`request`: `open::Request` JSON, its pane the
 	/// daemon's id) for the view, and wakes the window; a request that does
 	/// not decode is answered failed at once.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn hear_open_call(
 		&mut self,
 		host: HostId,
@@ -1400,14 +1400,14 @@ impl Session {
 	/// sequence in ephemeral sessions, so headless runs repeat).
 	pub(super) fn new_note_id(&mut self) -> String {
 		let mut bytes = [0u8; 16];
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let random = !self.ephemeral
 			&& getrandom::fill(&mut bytes)
 				.inspect_err(|error| {
 					tracing::warn!(error = %error, "cannot randomize note identity; using session sequence");
 				})
 				.is_ok();
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let random = false;
 		if !random {
 			// The session's seeded sequence (its clock outside ephemeral

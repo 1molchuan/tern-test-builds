@@ -40,10 +40,10 @@ use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::grammar::OnOff;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::Words;
 use super::{Kind, Open};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
@@ -592,7 +592,7 @@ impl Picker {
 	}
 
 	/// The listed object shown as `name` (`t`, `aux.t`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn find(&self, name: &str) -> Option<ObjectId> {
 		self
 			.entries
@@ -618,7 +618,7 @@ impl Picker {
 	}
 
 	/// Runs the list's world words.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn check(&mut self, ui: &mut Ui<Tern>, check: &Check) -> Result<(), String> {
 		match check {
 			Check::All => self.set_all(ui, true),
@@ -635,7 +635,7 @@ impl Picker {
 }
 
 /// The table list's world words (both export dialogs').
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub(super) enum Check {
 	/// Checks or unchecks a listed table or view (`aux.t` outside main).
@@ -679,7 +679,7 @@ enum Controls {
 	/// CSV's.
 	Csv(Box<CsvControls>),
 	/// JSON's Pretty print.
-	Json(#[cfg(not(target_arch = "wasm32"))] CheckboxHandle),
+	Json(#[cfg(native)] CheckboxHandle),
 }
 
 /// The open Export CSV / JSON dialog.
@@ -918,10 +918,10 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 				rows,
 				"Integers and reals as numbers, text as strings, blobs as Base64, NULL as null.",
 			);
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			let _ = check;
 			Controls::Json(
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				check,
 			)
 		},
@@ -1070,7 +1070,7 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		return;
 	}
 	// A browser tab downloads each file under its name.
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		let path = if many {
 			PathBuf::new()
 		} else {
@@ -1298,7 +1298,7 @@ fn landed_many(
 }
 
 /// The dialog's world words (see the module docs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
 	let done = super::with::<ExportData, _>(app, id, |ui, d| d.run(ui, verb))
@@ -1309,7 +1309,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// The table list's words.
@@ -1343,7 +1343,7 @@ enum Verb {
 	Pretty(OnOff),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl ExportData {
 	/// Runs `verb`.
 	fn run(&mut self, ui: &mut Ui<Tern>, verb: Verb) -> Result<(), String> {

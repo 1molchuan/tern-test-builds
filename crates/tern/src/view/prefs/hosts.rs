@@ -11,25 +11,25 @@
 //! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
 //! the secret store, never `settings.json`).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::path::PathBuf;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_kit::prefs::refresh;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_kit::prefs::switch;
 #[cfg(cloud)]
 use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
 use stencil_kit::prefs::{actions, section};
 use stencil_tern_icons::Icon;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_ui::Ui;
 #[cfg(cloud)]
 use stencil_ui::{Event, Key};
 use stencil_ui::{NodeId, ui};
 
 use super::Tern;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::session::hosts::HostId;
 #[cfg(desktop)]
 use crate::settings::cloud::{CloudSettings, SelfHosted};
@@ -63,7 +63,7 @@ pub(super) fn discrete(cloud: &CloudSettings) -> CloudSettings {
 /// What a host's row shows, read from the session.
 struct Row {
 	/// Its slot.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	id:       HostId,
 	/// Its name.
 	name:     String,
@@ -117,23 +117,23 @@ pub fn build(app: &mut Tern) {
 		.hosts()
 		.iter()
 		.map(|h| Row {
-			#[cfg(not(target_arch = "wasm32"))]
-			id: h.id,
-			name: h.name.clone(),
-			address: h.address().to_owned(),
-			state: h.link.state.clone(),
-			identity: h.link.identity.as_ref().map(ToString::to_string),
-			local: h.is_local(),
+			#[cfg(native)]
+			id:                      h.id,
+			name:                    h.name.clone(),
+			address:                 h.address().to_owned(),
+			state:                   h.link.state.clone(),
+			identity:                h.link.identity.as_ref().map(ToString::to_string),
+			local:                   h.is_local(),
 			#[cfg(desktop)]
-			service: h.service(),
+			service:                 h.service(),
 		})
 		.collect();
 	for row in &rows {
 		host(app, list, row);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	saved(app, list);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		shared(app);
 		let sec = section(app, "Notices");
@@ -161,7 +161,7 @@ pub fn build(app: &mut Tern) {
 		<button class="btn sm" title={Command::AddRemoteHost.title()}
 			on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}><i:plus/>"Add remote host…"</button>
 	);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	known(app);
 	#[cfg(cloud)]
 	cloud(app);
@@ -223,7 +223,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		);
 	}
 	// A browser tab has no remote hosts: its one host is the page's.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !local {
 		toggles(app, r.acts, address, name);
 		remote_actions(&mut app.ui, r.acts, row.id, name, state);
@@ -234,7 +234,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 /// a bell that quiets its notices (a moon while quiet) and, where this
 /// machine serves its sessions, whether the devices that connect here are
 /// offered it (people while shared, a lock while private).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 	let quiet = app.session.host_quiet(address);
 	let (label, title) = if quiet {
@@ -303,7 +303,7 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 /// The hosts the machines of the remote hosts in the window saved and
 /// share, not saved here ([`crate::session::Session::shared_hosts`]), each
 /// with Connect; nothing when there are none.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn shared(app: &mut Tern) {
 	let offered = app.session.shared_hosts();
 	if offered.is_empty() {
@@ -341,7 +341,7 @@ fn shared(app: &mut Tern) {
 }
 
 /// A remote host's Trust key / Retry and Disconnect buttons.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state: &HostState) {
 	let (label, icon_title) =
 		(format!("Disconnect {name}"), format!("Disconnect {name} and forget it"));
@@ -370,13 +370,13 @@ fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state
 }
 
 /// The rename buttons' tooltip.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const RENAME_TITLE: &str = "Rename: only what Tern shows; no reconnect, the key stays trusted";
 
 /// Hosts saved for relaunch but not in the window now (reconnecting at
 /// launch is off, or they were never reached), each with Rename, Connect and
 /// Forget (which asks first: `crate::view::hosts::forget_saved`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn saved(app: &mut Tern, list: NodeId) {
 	if app.session.is_ephemeral() {
 		return;
@@ -434,7 +434,7 @@ fn saved(app: &mut Tern, list: NodeId) {
 
 /// Where the pinned keys are read: the automation's fixture, else Tern's
 /// `known_hosts` (none for headless runs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn known_path(app: &Tern) -> Option<PathBuf> {
 	app.prefs.known.clone().or_else(|| {
 		(!app.session.is_ephemeral())
@@ -701,7 +701,7 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// The pinned host keys, each with Forget.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn known(app: &mut Tern) {
 	use stencil_net::pins::KnownHosts;
 	let sec = section(app, "Host keys");

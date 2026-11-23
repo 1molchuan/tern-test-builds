@@ -153,7 +153,7 @@ impl Pictures {
 			};
 			self.landed.insert(src.clone());
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		if busy {
 			work::drive(ui);
 		}

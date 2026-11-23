@@ -21,15 +21,15 @@ use stencil_thread::Wake;
 
 use crate::api::{self, Finished};
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 mod handover;
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(unix, hosts))]
 pub use handover::Running;
 
 /// Most bytes of each stream a [`ProcessExit`] keeps (64 KiB): the last
 /// ones the child wrote.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub const TAIL: usize = 64 << 10;
 
 /// Most ends a plugin keeps while none of its VMs takes them; the oldest
@@ -88,7 +88,7 @@ struct Brood {
 	serial: u64,
 	/// The running children by process id, each with how a handover stops
 	/// its watcher.
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(all(unix, hosts))]
 	live:   HashMap<u32, handover::Stop>,
 }
 
@@ -177,7 +177,7 @@ impl Children {
 	/// Child `exit.pid`, started by VM `origin` for the callback, awaitable
 	/// or spawned child `id`, ended: its result (`result(id, exit)`) goes to
 	/// that VM while it is there, its end to the newest VM otherwise.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn finish(
 		&self,
 		origin: u64,
@@ -200,7 +200,7 @@ impl Children {
 
 	/// Queues `output` of a running child for VM `origin` and wakes its
 	/// owner; drops it when that VM is gone.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	#[cfg(hosts)]
 	pub(crate) fn deliver(&self, origin: u64, output: Finished) {
 		let brood = self.0.lock();
 		let Some(sink) = brood.vms.get(&origin) else {
@@ -215,7 +215,7 @@ impl Children {
 
 /// How a child of `tern.process.run` or `tern.process.spawn` ended, with
 /// what it wrote.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub struct Exit {
 	/// Its process id.
 	pub pid:       u32,
@@ -229,7 +229,7 @@ pub struct Exit {
 	pub timed_out: bool,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl Exit {
 	/// The end as `process_exit` tells it, with the tails of its output.
 	pub fn orphaned(&self) -> ProcessExit {
@@ -245,7 +245,7 @@ impl Exit {
 
 /// What a child wrote on one stream: its first bytes, up to a cap (its
 /// callback's), and the last [`TAIL`] after them.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 #[derive(Debug, Default)]
 pub struct Capture {
 	/// Most bytes `head` keeps.
@@ -257,7 +257,7 @@ pub struct Capture {
 	rest: Vec<u8>,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl Capture {
 	/// Keeps the first `cap` bytes and the last [`TAIL`].
 	pub const fn new(cap: usize) -> Self {
@@ -289,7 +289,7 @@ impl Capture {
 }
 
 /// Reads `pipe` to its end into `seen`.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub async fn read(
 	pipe: Option<&mut (impl tokio::io::AsyncRead + Unpin + Send)>,
 	seen: &mut Capture,
@@ -305,7 +305,7 @@ pub async fn read(
 	}
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, hosts))]
 mod tests {
 	use super::*;
 

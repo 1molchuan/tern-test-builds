@@ -43,10 +43,10 @@ pub struct TableFormat {
 	/// The module `CREATE VIRTUAL TABLE … USING` names.
 	pub module:           &'static str,
 	/// Opens a file of it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) open:      crate::table::Open,
 	/// Registers its SQL functions on a connection.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) functions: Option<fn(&rusqlite::Connection) -> rusqlite::Result<()>>,
 }
 
@@ -68,11 +68,11 @@ pub const PARQUET: Format = Format {
 	magic:      b"PAR1",
 	text:       false,
 	opens:      Opens::Table(TableFormat {
-		module: "parquet",
-		#[cfg(not(target_arch = "wasm32"))]
-		open: crate::parquet::open,
-		#[cfg(not(target_arch = "wasm32"))]
-		functions: Some(crate::parquet::register_functions),
+		module:                   "parquet",
+		#[cfg(native)]
+		open:                     crate::parquet::open,
+		#[cfg(native)]
+		functions:                Some(crate::parquet::register_functions),
 	}),
 };
 
@@ -84,11 +84,11 @@ pub const CSV: Format = Format {
 	magic:      b"",
 	text:       true,
 	opens:      Opens::Table(TableFormat {
-		module: "csv",
-		#[cfg(not(target_arch = "wasm32"))]
-		open: crate::csv::open,
-		#[cfg(not(target_arch = "wasm32"))]
-		functions: None,
+		module:                   "csv",
+		#[cfg(native)]
+		open:                     crate::csv::open,
+		#[cfg(native)]
+		functions:                None,
 	}),
 };
 

@@ -17,7 +17,7 @@
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::time::Duration;
 use std::{
 	cell::RefCell,
@@ -33,7 +33,7 @@ use stencil_hash::HashMap;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{MarkdownView, OnImage, Picture};
 use stencil_notebook::MimeBundle;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	ImageKey, Ui,
@@ -63,7 +63,7 @@ const LIMITS: Limits = Limits { side: 32_768, pixels: 128 * 1024 * 1024 };
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How long a download may take, headers and body.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What an image is: its cache key.
@@ -105,7 +105,7 @@ enum Source {
 	/// A local file.
 	Path(PathBuf),
 	/// A web address.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Url(String),
 }
 
@@ -181,7 +181,7 @@ struct Entry {
 pub struct Hold(#[expect(dead_code, reason = "held for its reference count")] Rc<()>);
 
 /// The channel decodes report on.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Results {
 	/// Handed to each job.
 	tx: flume::Sender<Done>,
@@ -195,10 +195,10 @@ struct State {
 	/// Entries by key.
 	entries:  HashMap<Key, Entry>,
 	/// Where decodes report, once one job was asked for.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	results:  Option<Results>,
 	/// The decodes queued in the cooperative work queue.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	tasks:    Vec<stencil_code::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
 	wake:     stencil_thread::Wake,
@@ -252,13 +252,13 @@ impl Images {
 	pub fn poll(&self) -> bool {
 		let mut state = self.0.borrow_mut();
 		let mut done = Vec::new();
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(results) = &state.results {
 			while let Ok(d) = results.rx.try_recv() {
 				done.push(d);
 			}
 		}
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		state.tasks.retain(|task| !task.drain(|d| done.push(d)));
 		let changed = std::mem::take(&mut state.changed);
 		if done.is_empty() {
@@ -385,13 +385,13 @@ impl Images {
 				state.wanted.push((block, path.to_owned()));
 				return;
 			},
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			Src::Url(url) => {
 				drop(state);
 				browser_fetch(Rc::downgrade(&self.0), key.clone(), url.to_owned());
 				return;
 			},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Src::Url(url) => Source::Url(url.to_owned()),
 		};
 		state.send(Job { key: key.clone(), source, fonts: Some(fonts) });
@@ -548,7 +548,7 @@ fn read_from<R>(
 impl State {
 	/// Decodes `job` off the UI thread: in the shared user pool, or on a
 	/// thread of its own when it downloads (the network blocks).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn send(&mut self, job: Job) {
 		let results = self.results.get_or_insert_with(|| {
 			let (tx, rx) = flume::unbounded();
@@ -574,7 +574,7 @@ impl State {
 	}
 
 	/// Queues `job` in the cooperative work queue (one decode per slice).
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	fn send(&mut self, job: Job) {
 		let wake = self.wake.clone();
 		self
@@ -652,7 +652,7 @@ fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<(Decoded, Arc<[u8]>)
 			.into(),
 		Source::Bytes(bytes) => Arc::clone(bytes),
 		Source::Path(path) => read_file(path)?.into(),
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Source::Url(url) => fetch(url)?.into(),
 	};
 	if let Some(format) = Format::sniff(&bytes) {
@@ -694,10 +694,10 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// One image decode in the cooperative work queue (a browser tab).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 struct Decode(Option<Job>);
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl stencil_code::work::Task for Decode {
 	type Out = Done;
 
@@ -715,7 +715,7 @@ impl stencil_code::work::Task for Decode {
 /// link) and lands its bytes under `key` in the cache `images` (still
 /// there). The fetch is a local future on the single wasm thread, so it
 /// needs no `Send`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 	wasm_bindgen_futures::spawn_local(async move {
 		let bytes = browser_get(&url).await;
@@ -732,7 +732,7 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 
 /// The body of `url` as the browser's `fetch` gets it, at most
 /// [`MAX_BYTES`] (CORS applies).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 	use wasm_bindgen::{JsCast as _, JsValue};
 	use wasm_bindgen_futures::JsFuture;
@@ -766,7 +766,7 @@ pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Downloads `url` within [`FETCH_TIMEOUT`], at most [`MAX_BYTES`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 	let tls = TlsConfig::builder()

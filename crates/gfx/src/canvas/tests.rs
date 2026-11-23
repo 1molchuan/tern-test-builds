@@ -200,7 +200,7 @@ fn fragments_draw_like_their_inline_layer() {
 /// Four dirty fragment canvases never rendered, each with enough
 /// commands to cost more than the handoff ([`CMD_MS`], [`HANDOFF_MS`]),
 /// plan on the planning threads and draw like their content inlined.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 	let gpu = Gpu::new().unwrap();
@@ -778,7 +778,7 @@ fn pieces_drawn_by_the_copy_advance_the_frame_version() {
 /// submitted on the caller's thread do, and a side render that follows
 /// waits for them: it composites the canvases they drew without planning
 /// them again.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn passes_submitted_ahead_draw_like_passes_submitted_here() {
 	let gpu = Gpu::new().unwrap();
@@ -809,7 +809,7 @@ fn passes_submitted_ahead_draw_like_passes_submitted_here() {
 /// render plans: the books kept between frames do not wait for it, a
 /// side render does, lets its canvases end their frame and draws what a
 /// renderer that submitted on its own thread draws.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn a_frame_shown_ahead_ends_before_the_next_render() {
 	let gpu = Gpu::new().unwrap();
@@ -843,7 +843,7 @@ fn a_frame_shown_ahead_ends_before_the_next_render() {
 /// collects what it yielded once, and nothing when it panicked there.
 /// Waiting for one (a surface for the frame on its way to it) runs it
 /// when nobody has and leaves what it yielded to collect.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn a_flight_runs_its_cargo_once() {
 	use std::sync::atomic::{AtomicU32, Ordering};
@@ -886,7 +886,7 @@ fn a_flight_runs_its_cargo_once() {
 
 /// A lone canvas, canvases cheaper than the handoff, or no worker keep
 /// a level on the caller's thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
 	let mut s = OffloadScratch::default();
@@ -905,7 +905,7 @@ fn offload_keeps_cheap_or_lone_canvases_on_the_caller() {
 /// Two or more costly independent canvases spread over the workers, the
 /// costliest staying on the caller's thread, each worker taking a
 /// canvas only while that ends the level sooner.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn offload_spreads_costly_canvases_over_the_workers() {
 	let mut s = OffloadScratch::default();
@@ -1894,7 +1894,7 @@ fn persistent_views_track_publish_update_overwrite_and_eviction() {
 
 /// Reusing [`OffloadScratch`] across schedules of varying sizes and worker
 /// counts produces the exact same decisions as fresh allocations.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn offload_reused_scratch_matches_fresh_scratch() {
 	let cases: &[(&[f64], usize)] = &[

@@ -70,12 +70,12 @@ fn arg<'a>(call: &'a Call, key: &str) -> &'a str {
 }
 
 /// What Carly is told about Tern: with Lua on the desktop and iOS.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub const GUIDE: &str = include_str!("prompt.md");
 
 /// What Carly is told about Tern in a browser tab: the direct tools in
 /// place of Lua.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const GUIDE: &str = include_str!("prompt-web.md");
 
 /// The tools omp's agent sees.
@@ -330,9 +330,9 @@ fn build_registry() -> Vec<Builtin> {
 			},
 		},
 	];
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	builtins.push(Builtin { tool: super::lua::definition(), run: super::lua::run });
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	builtins.extend(direct());
 	builtins.extend(super::canvas::builtins());
 	builtins
@@ -340,7 +340,7 @@ fn build_registry() -> Vec<Builtin> {
 
 /// The direct tools for what Lua does elsewhere: `open`, `agents` and
 /// `tasks`, offered where `lua` isn't (the web client).
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn direct() -> [Builtin; 3] {
 	let how = json!({
 		"type": "string",
@@ -446,7 +446,7 @@ fn caller(app: &Tern, call: &Call) -> Caller {
 }
 
 /// `open`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn open(app: &mut Tern, call: &Call) -> Outcome {
 	match open_in(app, call) {
 		Ok(()) => {
@@ -458,7 +458,7 @@ fn open(app: &mut Tern, call: &Call) -> Outcome {
 	}
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 	let args = &call.args;
 	let text = |key: &str| text_arg(args, key);
@@ -526,7 +526,7 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 }
 
 /// A call's nonblank string argument `key`, trimmed.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn text_arg(args: &Value, key: &str) -> Option<String> {
 	args
 		.get(key)
@@ -537,7 +537,7 @@ fn text_arg(args: &Value, key: &str) -> Option<String> {
 }
 
 /// `agents`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn agents(app: &mut Tern, call: &Call) -> Outcome {
 	let result = match text_arg(&call.args, "operation").as_deref() {
 		None | Some("start") => start_agent(app, call),
@@ -548,7 +548,7 @@ fn agents(app: &mut Tern, call: &Call) -> Outcome {
 }
 
 /// `agents operation=start`: `cx.agents:start`'s op.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn start_agent(app: &mut Tern, call: &Call) -> Result<Value, String> {
 	let args = &call.args;
 	let placement = text_arg(args, "how")
@@ -573,7 +573,7 @@ fn start_agent(app: &mut Tern, call: &Call) -> Result<Value, String> {
 }
 
 /// `agents operation=prompt`: `cx.agents:ask`'s op.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 	let spec = text_arg(args, "block").ok_or("prompt needs the agent's block")?;
 	let id = app
@@ -590,7 +590,7 @@ fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 
 /// `tasks`: prompt-only tasks through the schedule Lua's `tern.carly`
 /// uses.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(wasm, test))]
 fn tasks(app: &mut Tern, args: &Value) -> Answer {
 	use stencil_carly::schedule::{By, TaskId};
 
@@ -678,7 +678,7 @@ pub enum Pending {
 	/// A terminal's command output.
 	Term(Wait),
 	/// A sliced Lua call.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Lua(super::lua::LuaCall),
 	/// The process monitor's first snapshot.
 	Processes(ProcessWait),
@@ -691,7 +691,7 @@ impl Pending {
 	pub fn step(&mut self, app: &mut Tern, now: Instant) -> Option<Answer> {
 		match self {
 			Self::Term(wait) => finish(app, wait, now),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Lua(call) => super::lua::step(app, call, now),
 			Self::Processes(wait) => wait.step(app, now),
 			Self::HostPrefs(wait) => wait.step(app, now),
@@ -702,7 +702,7 @@ impl Pending {
 	pub fn due(&self, app: &Tern, now: Instant) -> bool {
 		match self {
 			Self::Term(wait) => finish(app, wait, now).is_some(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Lua(call) => call.due(now),
 			Self::Processes(wait) => wait.due(now),
 			Self::HostPrefs(wait) => wait.due(app, now),
@@ -710,7 +710,7 @@ impl Pending {
 	}
 
 	/// The next driver slice, process poll or terminal deadline.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	pub const fn deadline(&self) -> Instant {
 		match self {
 			Self::Term(wait) => deadline(wait),
@@ -720,7 +720,7 @@ impl Pending {
 	}
 
 	/// The next driver slice, process poll or terminal deadline.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn deadline(&self) -> Instant {
 		match self {
 			Self::Term(wait) => deadline(wait),

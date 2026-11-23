@@ -7,7 +7,7 @@
 //! dragged; a double-click on the grip goes back to following it.
 
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{
 	hash::Hasher as _,
 	path::{Path, PathBuf},
@@ -98,7 +98,7 @@ pub fn reported_height(title: &str) -> Option<f32> {
 }
 
 /// `path` as a `file://` address.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn file_url(path: &Path) -> String {
 	let raw = path.to_string_lossy().replace('\\', "/");
 	let mut out = String::from("file://");
@@ -117,7 +117,7 @@ pub fn file_url(path: &Path) -> String {
 
 /// Writes `content`'s page under `runtime` (once per content and theme);
 /// its path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Result<PathBuf> {
 	let html = page(content, dark);
 	let mut h = stencil_hash::hasher();
@@ -133,11 +133,11 @@ pub fn write(runtime: &Path, content: Content<'_>, dark: bool) -> std::io::Resul
 
 /// A page as a `blob:` URL (a browser tab, where outputs have no files),
 /// revoked when dropped with its output.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 #[derive(Debug)]
 pub struct Blob(String);
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Blob {
 	/// `content`'s page, styled for the dark theme or the light one.
 	///
@@ -162,7 +162,7 @@ impl Blob {
 	}
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl Drop for Blob {
 	fn drop(&mut self) {
 		let _ = web_sys::Url::revoke_object_url(&self.0);

@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_ui::a11y::{self, accesskit};
 use stencil_ui::{
 	ComputedStyle, Document, NodeId, NodeKind, ScrollBlock,
@@ -436,7 +436,7 @@ pub fn center_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String>
 /// # Errors
 /// The selector does not parse or matches nothing, or a text selection's
 /// target is not a text field.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn a11y_request(
 	doc: &mut Document,
 	selector: &str,

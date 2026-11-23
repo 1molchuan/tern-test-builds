@@ -14,39 +14,39 @@
 //! block, until the VM takes what waits.
 
 use std::rc::Rc;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use std::{rc::Weak, sync::Arc, time::Instant};
 
 use mlua::{AnyUserData, Function, Lua, Table, Value};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use mlua::{UserData, UserDataFields, UserDataMethods};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_thread::Qos;
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use super::{
 	Finished,
 	backlog::{BACKLOG, Backlog, Held, PIECE},
 };
 use crate::vm::{Awaitable, Cap, Profile, State};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use crate::vm::{
 	Children, Ready,
 	children::{Capture, Exit},
 };
 
 /// The hook every process callback runs as.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const HOOK: &str = "process";
 
 /// Longest line a spawned child's `stdout` or `stderr` callback gets whole;
 /// a longer one comes in pieces of this size.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const LINE: usize = 16 << 20;
 
 /// Most bytes one read of a spawned child's output takes (a `"chunks"`
 /// piece).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 const READ: usize = 64 << 10;
 
 /// Installs `tern.process`.
@@ -93,7 +93,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 }
 
 /// The argument of `tern.process.run`'s callback for `exit`.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub(super) fn table(lua: &Lua, exit: &Exit) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
 	t.set("status", exit.status)?;
@@ -104,12 +104,12 @@ pub(super) fn table(lua: &Lua, exit: &Exit) -> mlua::Result<Table> {
 }
 
 /// Why `tern.process` raises on iOS.
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn unavailable() -> mlua::Error {
 	mlua::Error::runtime("tern.process is not available on iOS")
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn run(
 	_state: &Rc<State>,
 	_argv: &[String],
@@ -120,7 +120,7 @@ fn run(
 	Err(unavailable())
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 fn spawn(
 	_lua: &Lua,
 	_state: &Rc<State>,
@@ -136,7 +136,7 @@ fn spawn(
 ///
 /// # Errors
 /// When `argv` is empty or `cwd` or `env` has the wrong type.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn command(
 	state: &State,
 	call: &str,
@@ -178,7 +178,7 @@ fn command(
 ///
 /// # Errors
 /// When the program cannot be started: `<call> <program>: <error>`.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn start(cmd: std::process::Command, call: &str) -> mlua::Result<tokio::process::Child> {
 	let mut cmd = tokio::process::Command::from(cmd);
 	let _runtime = stencil_io::io(Qos::User).enter();
@@ -190,7 +190,7 @@ fn start(cmd: std::process::Command, call: &str) -> mlua::Result<tokio::process:
 
 /// Starts `argv` for `tern.process.run`; its result goes to `cb`, or to
 /// awaitable `id` without one.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn run(
 	state: &Rc<State>,
 	argv: &[String],
@@ -305,7 +305,7 @@ fn run(
 
 /// A child of `tern.process.spawn` as its VM keeps it until its end
 /// arrives ([`ended`]).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub struct Spawned {
 	/// `opts.stdout`.
 	stdout: Option<Function>,
@@ -321,7 +321,7 @@ pub struct Spawned {
 }
 
 /// What `tern.process.spawn` returns.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 struct Child {
 	/// The child's id in its VM ([`State::spawned`]).
 	id:      u64,
@@ -333,7 +333,7 @@ struct Child {
 	signals: flume::Sender<Signal>,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl UserData for Child {
 	fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
 		fields.add_field_method_get("pid", |_, child| Ok(child.pid));
@@ -382,7 +382,7 @@ impl UserData for Child {
 }
 
 /// What `child:kill` sends.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 #[derive(Clone, Copy, Debug)]
 enum Signal {
 	/// SIGTERM: asks the child to end.
@@ -393,7 +393,7 @@ enum Signal {
 	Kill,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl Signal {
 	/// Sends it to `child` unless tokio reaped it already.
 	#[cfg(unix)]
@@ -428,7 +428,7 @@ impl Signal {
 }
 
 /// How a spawned child's output is cut for its callbacks (`opts.split`).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 #[derive(Clone, Copy, Debug)]
 enum Split {
 	/// Complete lines without their line ends, then the unterminated rest.
@@ -438,7 +438,7 @@ enum Split {
 }
 
 /// One output stream of a spawned child.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 #[derive(Clone, Copy, Debug)]
 enum Stream {
 	/// Standard output, for `opts.stdout`.
@@ -448,7 +448,7 @@ enum Stream {
 }
 
 /// Pieces of one stream of a spawned child on their way to its VM.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub struct Output {
 	/// The stream they came on.
 	stream: Stream,
@@ -460,7 +460,7 @@ pub struct Output {
 
 /// Where one stream of a spawned child goes: the callback of the VM that
 /// spawned it, through the plugin's children.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 struct Outlet {
 	/// The plugin's children.
 	children: Children,
@@ -478,7 +478,7 @@ struct Outlet {
 	backlog:  Arc<Backlog>,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl Outlet {
 	/// Reads `pipe` to its end into `seen`, handing the callback what it
 	/// read as it comes.
@@ -547,7 +547,7 @@ impl Outlet {
 
 /// Cuts a stream into lines without their `\n` or `\r\n`; a line longer
 /// than `most` bytes comes in pieces of `most`, then its rest.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 struct Lines {
 	/// Longest piece.
 	most: usize,
@@ -557,7 +557,7 @@ struct Lines {
 	cut:  bool,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 impl Lines {
 	/// Lines cut at `most` bytes.
 	const fn new(most: usize) -> Self {
@@ -603,7 +603,7 @@ impl Lines {
 }
 
 /// Starts `argv` for `tern.process.spawn` and returns its handle.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn spawn(
 	lua: &Lua,
 	state: &Rc<State>,
@@ -734,7 +734,7 @@ fn spawn(
 
 /// Readies the callback of spawned child `id` for `output`, one call per
 /// piece, each due at `at`; none once the child's end arrived.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub(super) fn output(
 	lua: &Lua,
 	state: &State,
@@ -772,7 +772,7 @@ pub(super) fn output(
 
 /// Spawned child `id` ended with `exit`: forgets its callbacks and stdin;
 /// its `exit` callback, ready with `{pid, status, stderr}`.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub(super) fn ended(lua: &Lua, state: &State, id: u64, exit: &Exit) -> Option<Ready> {
 	let child = state.spawned.borrow_mut().remove(&id)?;
 	let func = child.exit?;
@@ -787,7 +787,7 @@ pub(super) fn ended(lua: &Lua, state: &State, id: u64, exit: &Exit) -> Option<Re
 
 /// The `exit` callback's argument: `{pid, status, stderr}`, `stderr` the
 /// tail of the child's standard error when `tail`, else empty.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 fn exit_table(lua: &Lua, exit: &Exit, tail: bool) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
 	t.set("pid", exit.pid)?;
@@ -797,7 +797,7 @@ fn exit_table(lua: &Lua, exit: &Exit, tail: bool) -> mlua::Result<Table> {
 	Ok(t)
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, hosts))]
 mod tests {
 	use super::*;
 

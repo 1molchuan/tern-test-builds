@@ -13,13 +13,13 @@ use crate::{
 };
 
 /// The user's home on `host` for an explicit `~` path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn home(host: hosts::HostId) -> PathBuf {
 	crate::session::Session::shell_home(host)
 }
 
 /// `~`: every host is remote to the web client, and its daemon expands it.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn home(_: hosts::HostId) -> PathBuf {
 	PathBuf::from("~")
 }

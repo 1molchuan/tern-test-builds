@@ -19,8 +19,8 @@
 
 pub mod csv;
 pub mod format;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod parquet;
 pub mod sqlite;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod table;

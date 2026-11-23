@@ -253,7 +253,7 @@ pub fn thread_cpu_ms() -> f64 {
 /// Wall time in ms: the web exposes no thread CPU clock (the page's main
 /// thread is the one doing the work), and Windows' (`GetThreadTimes`)
 /// advances only at scheduler ticks, far coarser than a frame.
-#[cfg(any(target_arch = "wasm32", windows))]
+#[cfg(any(wasm, windows))]
 pub fn thread_cpu_ms() -> f64 {
 	thread_local! {
 		/// The clock's origin.
@@ -536,7 +536,7 @@ impl Perf {
 	}
 
 	/// Frames drawn since launch.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub const fn frames(&self) -> u64 {
 		self.count
 	}
@@ -651,7 +651,7 @@ impl Perf {
 			tracing::info!(ms = %marks, "startup");
 			// On disk now, whatever the process does next: a launch that took
 			// long is the one someone looks into.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			stencil_trace::flush();
 		}
 		if self.every > 0 {
@@ -730,7 +730,7 @@ impl Perf {
 
 	/// The summary since the last [`Perf::reset`], with the [`launch`]
 	/// marks.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn summary(&self) -> serde_json::Value {
 		let mut summary = self.all.summary();
 		if let Some(map) = summary.as_object_mut() {
@@ -740,7 +740,7 @@ impl Perf {
 	}
 
 	/// Starts a new collection.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn reset(&mut self) {
 		self.all = Window::default();
 		self.last = None;

@@ -41,7 +41,7 @@ use stencil_db::sqlite::{
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	MenuItem, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
@@ -2219,7 +2219,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let find = |app: &Tern, sheet: bool, name: &str| -> Result<String, CommandError> {
 			let (object, field) = match name.split_once('/') {

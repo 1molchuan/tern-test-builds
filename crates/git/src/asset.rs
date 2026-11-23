@@ -21,7 +21,7 @@ use std::{
 use stencil_image::Format;
 
 use crate::model::Scope;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::{
 	GitError, Repo,
 	diff::{EMPTY_TREE, first_parent},
@@ -238,7 +238,7 @@ pub enum Source {
 	Worktree(String),
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// The old and new sources of `req`'s sides.
 pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitError> {
 	let old_path = req.old_path.as_deref().unwrap_or(&req.path);
@@ -268,7 +268,7 @@ pub fn sources(repo: &Repo, req: &DiffRequest) -> Result<(Source, Source), GitEr
 	})
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// The size of a source (`None` when it does not exist).
 fn size_of(repo: &Repo, source: &Source) -> Option<u64> {
 	match source {
@@ -283,7 +283,7 @@ fn size_of(repo: &Repo, source: &Source) -> Option<u64> {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// The bytes of a source (`None` when it does not exist).
 fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
 	match source {
@@ -293,7 +293,7 @@ fn bytes_of(repo: &Repo, source: &Source) -> Option<Vec<u8>> {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// One side of `path` from `source` of `size` bytes (`None`: it does not
 /// exist): over [`MAX_FILE_BYTES`] a placeholder, else read and classified
 /// with LFS pointers resolved from `store`.
@@ -305,7 +305,7 @@ fn side(repo: &Repo, source: &Source, size: Option<u64>, path: &str, store: Opti
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// The size guard: when either side exceeds [`MAX_FILE_BYTES`], that side's
 /// placeholder beside the other one classified, else `None`.
 pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
@@ -322,7 +322,7 @@ pub fn sizes_exceed(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, Gi
 	}))
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// Both sides of `req` classified (LFS pointers resolved, media with their
 /// bytes), or `None` when both are diffable text.
 pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> {
@@ -337,7 +337,7 @@ pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> 
 	Ok((!assets.is_text()).then_some(assets))
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// Reads `spec` (`<rev>:<repo-relative path>`, `:0:<path>` for the index)
 /// for a viewer: its bytes up to [`MAX_BLOB_BYTES`], an LFS pointer
 /// resolved from the local store.
@@ -386,7 +386,7 @@ pub fn blob(repo: &Repo, spec: &str) -> Blob {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 /// The local LFS object directory: `lfs.storage` (relative to the common
 /// git dir) or `<common-dir>/lfs`, plus `objects`.
 fn lfs_store(repo: &Repo) -> Option<PathBuf> {

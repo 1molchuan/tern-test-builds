@@ -185,7 +185,7 @@ impl Session {
 	}
 
 	/// Writes a canvas envelope once its terminal transport exists.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn write_canvas(&mut self, pane: u64, bytes: Vec<u8>) {
 		self.plugin.pending_canvas.push((pane, bytes));
 		self.wakes.wake.wake();
@@ -195,7 +195,7 @@ impl Session {
 	/// be after the Lua call that sent it returns, on the canvas as the
 	/// sender left it: its updates still queued here are flushed to the pane
 	/// before the pane shows them.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn queue_canvas_action(&mut self, pane: u64, event: serde_json::Value) {
 		let canvas = crate::plugins::cx::canvas::get(self, pane);
 		self.out.canvas_actions.push((pane, event, canvas));
@@ -206,7 +206,7 @@ impl Session {
 	/// (so their handlers can update it), oldest first, each with the canvas
 	/// as its sender left it. The rest wait for their canvas to arrive (one
 	/// opened in the same call), and go with their pane.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn take_canvas_actions(
 		&mut self,
 	) -> Vec<(u64, serde_json::Value, stencil_plugins::block::canvas::Canvas)> {
@@ -232,7 +232,7 @@ impl Session {
 	}
 
 	/// Canvas envelopes not yet flushed, in input order.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn queued_canvas(&self, pane: u64) -> impl Iterator<Item = &[u8]> {
 		self
 			.plugin
@@ -582,7 +582,7 @@ impl Session {
 
 	/// The lenses of pane `id` running here: its plugins' claims run on
 	/// their workers, the rest are the built-in lenses this window leaves on.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
 		let builtin = self.lenses.clone();
 		#[cfg(hosts)]
@@ -596,7 +596,7 @@ impl Session {
 	/// Runs the plugins' `spawn` filters on a shell about to start here:
 	/// `program` with `args` in `cwd`, `env` set over its environment (a
 	/// directory that is not one is ignored).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn filter_spawn_here(
 		&mut self,
 		program: &mut String,
@@ -690,7 +690,7 @@ impl Session {
 
 	/// Tells this machine's plugins here which of its panes run
 	/// (`tern.pane.list()`).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn sync_panes_here(&self) {
 		#[cfg(hosts)]
 		if let Some(local) = &self.plugin.local {
@@ -784,7 +784,7 @@ impl Session {
 
 	/// Applies what this machine's plugins here sent (reloading them first
 	/// when their directory changed); true when the session changed.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn poll_plugins(&mut self) -> bool {
 		#[cfg(hosts)]
 		{

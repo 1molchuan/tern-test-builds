@@ -459,14 +459,14 @@ pub struct Snapshot {
 
 /// A window key's exclusive right to fire its tasks: an advisory lock on
 /// `owners/<key>.lock`, released when dropped.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug)]
 pub struct Lease {
 	/// The locked file.
 	_file: fs::File,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Lease {
 	/// Takes the lease at `path`, or `None` while another handle (in this
 	/// process or another) holds it.
@@ -1585,7 +1585,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn the_lease_is_exclusive_across_two_handles_on_one_path() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("owners").join("main.lock");

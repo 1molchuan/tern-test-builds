@@ -155,7 +155,7 @@ enum Ask {
 	},
 	/// A `tern://pair` link pairs with the host it names: button 0 pins its
 	/// key, saves the host and connects.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Pair(crate::daemon::remote::pair::Link),
 }
 
@@ -617,7 +617,7 @@ pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 /// scanner read it); the question shows its name, address and host key.
 /// Pairing trusts the key, saves the host and connects with this device's
 /// keys ([`super::pair::pair`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 	let name = paste::replace_controls(&link.name);
 	let mut facts = vec![format!("Address: {}", link.spec())];
@@ -668,7 +668,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 				"Couldn't ask before resuming the session",
 				"Install zenity or kdialog so Tern can ask before it acts on a link.",
 			)),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Ask::Pair(_) => Some((
 				"Couldn't ask before pairing",
 				"Install zenity or kdialog so Tern can ask before it acts on a link.",
@@ -727,7 +727,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		Ask::Resume { host, file } if button == 0 => {
 			super::session_link::resume_confirmed(app, host, &file);
 		},
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		Ask::Pair(link) if button == 0 => super::pair::pair(app, &link),
 		#[cfg(desktop)]
 		Ask::DiscardDiscovery { sandbox } => {

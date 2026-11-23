@@ -245,7 +245,7 @@
 	target_os = "android",
 	windows,
 	target_os = "linux",
-	target_arch = "wasm32"
+	wasm
 )))]
 compile_error!("stencil-platform supports macOS, iOS, Android, Windows, Linux and wasm32 only");
 
@@ -269,7 +269,7 @@ pub mod camera;
 	)
 )]
 mod conventions;
-#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, wasm))]
 mod custom_cursor;
 mod dialog;
 // Shared libraries loaded at run time: the web engines, Linux's sounds.
@@ -283,7 +283,7 @@ mod drawables;
 #[cfg(feature = "global-input")]
 mod global_input;
 mod helper;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod host_trash;
 mod identity;
 mod input;
@@ -362,7 +362,7 @@ mod text_input;
 	allow(dead_code, reason = "only its tests run without the Windows and Linux sound backends")
 )]
 mod wav;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 mod web;
 #[cfg(feature = "webview-drive")]
 mod webcall;
@@ -423,7 +423,7 @@ pub use identity::{
 	AppIcon, AppIdentity, BundleConfig, DesktopEntry, MacBundle, app_identity, set_app_identity,
 };
 pub use input::{Event, PointerSample, keyboard_layout};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use instance::claim_instance;
 pub use instance::single_instance;
 #[cfg(target_os = "ios")]
@@ -461,7 +461,7 @@ pub use system::{
 	NotificationChannel, PushKey, PushService, PushToken,
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub use web::{Host, Mount, Proxy};
 #[cfg(feature = "webview-drive")]
 pub use webcall::{
@@ -848,38 +848,20 @@ pub(crate) fn refreshes_per_frame(display_hz: f64, hz: Option<f64>) -> u32 {
 
 /// Main-thread frame spacing on hosts whose display callback may run even
 /// when the next frame is not due. All times are seconds on the host clock.
-#[cfg(any(
-	test,
-	target_os = "macos",
-	target_os = "ios",
-	target_os = "android",
-	target_arch = "wasm32"
-))]
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "android", wasm))]
 pub(crate) struct FrameGate {
 	limit: std::cell::Cell<Option<f64>>,
 	last:  std::cell::Cell<f64>,
 }
 
-#[cfg(any(
-	test,
-	target_os = "macos",
-	target_os = "ios",
-	target_os = "android",
-	target_arch = "wasm32"
-))]
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "android", wasm))]
 impl Default for FrameGate {
 	fn default() -> Self {
 		Self { limit: None.into(), last: f64::NEG_INFINITY.into() }
 	}
 }
 
-#[cfg(any(
-	test,
-	target_os = "macos",
-	target_os = "ios",
-	target_os = "android",
-	target_arch = "wasm32"
-))]
+#[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "android", wasm))]
 impl FrameGate {
 	fn limit(&self) -> Option<f64> {
 		self.limit.get()
@@ -1086,7 +1068,7 @@ pub fn run(options: WindowOptions, app: impl App) -> ! {
 /// size times `devicePixelRatio`), and only `options.background` applies.
 /// The app runs until the returned [`Mount`] is unmounted or dropped, or the
 /// app calls [`Host::quit`].
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn run(canvas: web_sys::HtmlCanvasElement, options: WindowOptions, app: impl App) -> Mount {
 	web::run(canvas, &options, Box::new(app))
 }

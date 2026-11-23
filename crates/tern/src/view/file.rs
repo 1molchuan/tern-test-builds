@@ -98,10 +98,10 @@ pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_pane, guard_close, quit, show_table};
 pub(super) use content::open_text;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) use content::read_content;
 pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, text};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
 pub use context_menu::menu;
 use context_menu::*;

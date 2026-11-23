@@ -6,7 +6,7 @@
 //! the item went, so a trash can be undone with [`untrash`].
 
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{fs, io, path::Path};
 
 #[cfg(target_os = "android")]
@@ -27,7 +27,7 @@ mod win;
 use win as imp;
 #[cfg(windows)]
 pub use win::trash_owned;
-#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "ios")))]
+#[cfg(all(test, native, not(target_os = "ios")))]
 mod tests;
 
 /// Where a trashed item went.
@@ -46,7 +46,7 @@ pub struct Trashed {
 /// `.trashinfo`), Windows `IFileOperation` with a progress sink for the
 /// recycled item's location. Relative paths are resolved against the
 /// current directory.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[must_use]
 pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	imp::trash(paths)
@@ -54,7 +54,7 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 
 /// Runs `trash` (one platform's move of `paths`) inside a `trash` span and
 /// logs each outcome.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn traced(
 	paths: &[PathBuf],
 	trash: impl FnOnce() -> Vec<io::Result<Trashed>>,
@@ -74,7 +74,7 @@ fn traced(
 
 /// Whether this machine has a trash for `path` (false e.g. on Linux with no
 /// writable trash directory on that volume, or a Windows network drive).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[must_use]
 pub fn has_trash(path: &Path) -> bool {
 	std::path::absolute(path).is_ok_and(|path| imp::has_trash(&path))
@@ -101,7 +101,7 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// [`io::ErrorKind::AlreadyExists`] when something now occupies the
 /// original path, and with the rename's error when the item left the trash
 /// or its folder is gone.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn untrash(trashed: &Trashed) -> io::Result<()> {
 	let _span = tracing::debug_span!("untrash").entered();
 	if fs::symlink_metadata(&trashed.from).is_ok() {
@@ -117,7 +117,7 @@ pub fn untrash(trashed: &Trashed) -> io::Result<()> {
 }
 
 /// The error for a put-back onto an existing path.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn occupied(path: &Path) -> io::Error {
 	io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()))
 }

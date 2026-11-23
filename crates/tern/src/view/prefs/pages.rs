@@ -1020,7 +1020,7 @@ pub fn advanced(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| Command::OpenAppData.run(app)}><i:database/>"Open app data"</button>
 		</div>
 	);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(dir) = stencil_trace::log_dir() {
 		value(
 			app,
@@ -1052,7 +1052,7 @@ pub fn advanced(app: &mut Tern) {
 		);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(dir) = crate::syntaxes::folder() {
 		value(
 			app,
@@ -1064,7 +1064,7 @@ pub fn advanced(app: &mut Tern) {
 		);
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	omp_folder(app, sec);
 }
 
@@ -1072,7 +1072,7 @@ pub fn advanced(app: &mut Tern) {
 /// the path picker's drop-down of folders, empty showing the folder omp's
 /// environment selects. On Android, the shared storage access a folder
 /// outside Tern's own needs.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn omp_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 

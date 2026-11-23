@@ -32,7 +32,7 @@
 //! deletes it; an empty one goes at once.
 
 pub mod script;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 
 use std::cell::Ref;
@@ -126,7 +126,7 @@ impl Default for Canvases {
 
 /// Random bits (the clock where the platform gives no randomness).
 fn salt() -> u64 {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let mut bytes = [0u8; 8];
 		if getrandom::fill(&mut bytes).is_ok() {
@@ -153,7 +153,7 @@ enum Ask {
 	/// An image to insert into block `.0` at page point `.1`.
 	Image(u64, DVec2),
 	/// Where to export block `.0` as `.1`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Export(u64, Export),
 }
 
@@ -514,7 +514,7 @@ fn link_hosts(app: &mut Tern) {
 		canvases.linked.retain(|(h, _)| h != host);
 		canvases.linked.push((*host, Some(daemon.clone())));
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if !canvases.local && !canvases.client.is_linked(hosts::LOCAL) && session.files_in_process() {
 		canvases.local = true;
 		if let Some(hub) = crate::canvas::hub::local(session.is_ephemeral()) {
@@ -706,7 +706,7 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 	let Some(host) = app.stage.canvas(id).map(|v| v.host) else {
 		return;
 	};
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if hosts::on_this_machine(host) {
 		let text = "This canvas change needs a newer session daemon";
 		let sub = "Run Restart session daemon";
@@ -949,7 +949,7 @@ fn bitmap(bytes: &[u8]) -> Option<stencil_window::Image> {
 fn put_clip(app: &mut Tern, id: u64, clip: Clip, png_bytes: Option<Vec<u8>>) {
 	let png_bytes = png_bytes.or_else(|| png(app, id, Some(&clip.ids)));
 	let image = png_bytes.as_deref().and_then(bitmap);
-	let html = cfg!(target_arch = "wasm32").then(|| clip.html());
+	let html = cfg!(wasm).then(|| clip.html());
 	app.system.set_clipboard(ClipboardData {
 		text: clip.text,
 		html,
@@ -1040,9 +1040,7 @@ pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 fn object_menu(key: u64, mut entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuItem<Tern>> {
 	fn prepare(entries: &mut Vec<MenuData<MenuCommand>>) {
 		let exports = |e: &MenuData<MenuCommand>| matches!(e.command, Some(MenuCommand::ExportAs(_)));
-		entries.retain(|entry| {
-			!cfg!(target_arch = "wasm32") || !(exports(entry) || entry.submenu.iter().any(exports))
-		});
+		entries.retain(|entry| !cfg!(wasm) || !(exports(entry) || entry.submenu.iter().any(exports)));
 		for entry in entries {
 			if let Some(command) = entry.command {
 				entry.keys = Some(shortcut(command));
@@ -1164,7 +1162,7 @@ pub fn import(app: &mut Tern, name: &str, bytes: &[u8]) {
 fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	match (ask, result) {
 		(Ask::Open, DialogResult::Open { files, blobs }) => {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			for path in files {
 				let name = path
 					.file_name()
@@ -1179,16 +1177,16 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 					),
 				}
 			}
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			let _ = files;
 			for blob in blobs {
 				import(app, &blob.name, &blob.bytes);
 			}
 		},
 		(Ask::Image(block, at), DialogResult::Open { files, blobs }) => {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			let read = files.iter().filter_map(|p| std::fs::read(p).ok());
-			#[cfg(target_arch = "wasm32")]
+			#[cfg(wasm)]
 			let read = {
 				let _ = files;
 				std::iter::empty()
@@ -1196,7 +1194,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			let bytes = read.chain(blobs.iter().map(|b| b.bytes.to_vec())).collect();
 			CanvasView::paste_images(app, block, bytes, Some(at));
 		},
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		(Ask::Export(block, what), DialogResult::Save(Some(path))) => {
 			write_export(app, block, what, path);
 		},
@@ -1205,7 +1203,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 }
 
 /// Asks where to export block `id` as `what`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 	let (title, button, ext, kind) = match what {
 		Export::Png => ("Export as PNG", "Export", "png", "PNG image"),
@@ -1231,12 +1229,12 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 }
 
 /// The web client saves no files: nothing to ask.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn export_dialog(_: &mut Tern, _: u64, _: Export) {}
 
 /// Block `id` as `what`: the selection (else the whole canvas) for the
 /// pictures, the whole canvas for the canvas file.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String> {
 	let dark = app.theme == Theme::Dark;
 	let Tern { stage, ui, .. } = app;
@@ -1259,7 +1257,7 @@ fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String
 }
 
 /// Writes block `id` as `what` to `path`; a failure says why.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
 	let written = export_bytes(app, id, what).and_then(|bytes| {
 		crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes.as_slice())])
@@ -1303,7 +1301,7 @@ fn copy_png(app: &mut Tern, id: u64) {
 /// The pane menu's canvas rows for block `id`: export and copy as a
 /// picture.
 #[cfg_attr(
-	target_arch = "wasm32",
+	wasm,
 	expect(clippy::vec_init_then_push, reason = "the desktop's export rows come first")
 )]
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
@@ -1312,7 +1310,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	};
 	let empty = view.phase != Phase::Ready || view.view.editor().doc().paint_order().is_empty();
 	let mut items = Vec::new();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let export = |label: &str, icon: Icon, what: Export, disabled: bool| {
 			MenuItem::new(label)
@@ -1488,7 +1486,7 @@ pub fn quit(app: &mut Tern) {
 			app.canvases.client.delete(host, &block.canvas);
 		}
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.canvases.client.flush();
 }
 

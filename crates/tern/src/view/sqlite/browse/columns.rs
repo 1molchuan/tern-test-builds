@@ -28,7 +28,7 @@ use stencil_db::sqlite::{
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
@@ -1288,7 +1288,7 @@ pub struct Col(pub String);
 
 impl Col {
 	/// The grid column it names in block `id`'s current tab.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn resolve(&self, app: &Tern, id: u64) -> Result<usize, String> {
 		let tab = app
 			.stage
@@ -1361,7 +1361,7 @@ pub struct ColumnChord(pub Chord);
 
 impl ColumnChord {
 	/// Runs it on block `id`, when it applies there.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let Self(c) = self;
 		if !app.stage.sqlite(id).is_some_and(|v| applies(app, v, c)) {
@@ -1436,7 +1436,7 @@ pub enum Fmt {
 
 impl Fmt {
 	/// Applies it to the selected cells of block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn run(&self, app: &mut Tern, id: u64) {
 		use formats::Change;
 		match self {
@@ -1547,7 +1547,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let fail = |e: String| CommandError::Failed(e);
 		let at = |app: &Tern, c: &Col| c.resolve(app, id).map_err(fail);

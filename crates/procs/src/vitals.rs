@@ -1,7 +1,7 @@
 //! Machine-wide vital signs: a sampler far cheaper than
 //! [`Sampler`](crate::Sampler) (no process table), and the thread that runs it.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use std::{
 	path::Path,
 	sync::Arc,
@@ -9,22 +9,17 @@ use std::{
 	time::{Duration, Instant},
 };
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use stencil_thread::{Builder, Qos, Wake};
-#[cfg(not(any(
-	target_os = "macos",
-	target_arch = "wasm32",
-	target_os = "ios",
-	target_os = "android"
-)))]
+#[cfg(not(any(target_os = "macos", wasm, target_os = "ios", target_os = "android")))]
 use sysinfo::Networks;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 use crate::gpu::Gpu;
 
 /// This machine's vital signs: what the widget bar's meters show.
@@ -189,7 +184,7 @@ fn tasks() -> Option<Tasks> {
 #[cfg(not(any(
 	target_os = "macos",
 	target_os = "linux",
-	target_arch = "wasm32",
+	wasm,
 	target_os = "ios",
 	target_os = "android"
 )))]
@@ -199,7 +194,7 @@ const fn tasks() -> Option<Tasks> {
 
 /// Synchronous vitals sampler; network rates are deltas against its previous
 /// call.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Probe {
 	sys:      System,
 	gpu:      Gpu,
@@ -216,7 +211,7 @@ struct Probe {
 	seq:      u64,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl Probe {
 	fn new() -> Self {
 		let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing())
@@ -317,7 +312,7 @@ impl Probe {
 }
 
 /// Index of the mount point holding `home`: the longest one it lies under.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn home_volume<'a>(home: &Path, mounts: impl Iterator<Item = &'a Path>) -> Option<usize> {
 	mounts
 		.enumerate()
@@ -390,12 +385,7 @@ fn network_totals() -> (u64, u64) {
 }
 
 /// Whether an interface only loops back: named so, or all its addresses are.
-#[cfg(not(any(
-	target_os = "macos",
-	target_arch = "wasm32",
-	target_os = "ios",
-	target_os = "android"
-)))]
+#[cfg(not(any(target_os = "macos", wasm, target_os = "ios", target_os = "android")))]
 fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bool {
 	if name == "lo" || name == "lo0" || name.contains("Loopback") {
 		return true;
@@ -408,7 +398,7 @@ fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bo
 
 /// Bytes per second between two cumulative counters `secs` apart; a counter
 /// that went backwards (reset, interface gone) reads 0.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn rate(prev: u64, now: u64, secs: f64) -> u64 {
 	if secs <= 0.0 || now < prev {
 		return 0;
@@ -421,14 +411,14 @@ fn rate(prev: u64, now: u64, secs: f64) -> u64 {
 ///
 /// Over the synthetic machine ([`crate::synthetic`]) it samples at once and
 /// then only on [`VitalsMonitor::refresh`].
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub struct VitalsMonitor {
 	shared: Arc<Shared>,
 	thread: Option<JoinHandle<()>>,
 }
 
 /// State the thread and the handle share.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Shared {
 	control: Mutex<Control>,
 	changed: Condvar,
@@ -436,7 +426,7 @@ struct Shared {
 }
 
 /// What the handle asks of the thread.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 struct Control {
 	interval: Duration,
 	paused:   bool,
@@ -445,7 +435,7 @@ struct Control {
 	stop:     bool,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl VitalsMonitor {
 	/// Starts the thread: samples at once, then every `interval`.
 	pub fn start(interval: Duration, wake: Wake) -> Self {
@@ -487,7 +477,7 @@ impl VitalsMonitor {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl Drop for VitalsMonitor {
 	fn drop(&mut self) {
 		self.shared.control.lock().stop = true;
@@ -502,7 +492,7 @@ impl Drop for VitalsMonitor {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 impl std::fmt::Debug for VitalsMonitor {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		let c = self.shared.control.lock();
@@ -514,7 +504,7 @@ impl std::fmt::Debug for VitalsMonitor {
 }
 
 /// The thread: sample, publish, wait for the next turn or a stop.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 fn run(shared: &Shared, wake: &Wake) {
 	tracing::debug!("vitals thread started");
 	// `None`: the synthetic machine, numbered by `seq`.
@@ -560,7 +550,7 @@ fn run(shared: &Shared, wake: &Wake) {
 	}
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+#[cfg(all(test, desktop))]
 mod tests {
 	#[cfg(not(target_os = "macos"))]
 	use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

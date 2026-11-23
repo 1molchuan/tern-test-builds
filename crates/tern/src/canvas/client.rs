@@ -59,7 +59,7 @@ use parking_lot::Mutex;
 use stencil_canvas::model::{Change, Snapshot};
 use stencil_thread::Wake;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::hub::{Access, Hub, Sink};
 use super::{
 	canvas_id,
@@ -267,7 +267,7 @@ enum Link {
 		up:     bool,
 	},
 	/// A hub in this process (shared by its windows).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Hub {
 		/// What its news carries, as a daemon link's.
 		id:   u64,
@@ -278,7 +278,7 @@ enum Link {
 	},
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Link {
 	fn drop(&mut self) {
 		if let Self::Hub { hub, conn, .. } = self {
@@ -294,7 +294,7 @@ impl Link {
 		match self {
 			Self::Daemon { client, up: true, .. } => client.canvas(request),
 			Self::Daemon { up: false, .. } => {},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { hub, conn, .. } => hub.request(*conn, request),
 		}
 	}
@@ -303,7 +303,7 @@ impl Link {
 	const fn id(&self) -> u64 {
 		match self {
 			Self::Daemon { id, .. } => *id,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { id, .. } => *id,
 		}
 	}
@@ -312,7 +312,7 @@ impl Link {
 	const fn up(&self) -> bool {
 		match self {
 			Self::Daemon { up, .. } => *up,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { .. } => true,
 		}
 	}
@@ -322,7 +322,7 @@ impl Link {
 	fn keeps_canvases(&self) -> bool {
 		match self {
 			Self::Daemon { client, .. } => client.runs_canvases(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { .. } => true,
 		}
 	}
@@ -407,7 +407,7 @@ impl Default for Canvases {
 /// A random client id (the clock and a counter where the platform gives
 /// no randomness).
 fn client_id() -> u64 {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let mut bytes = [0u8; 8];
 		match getrandom::fill(&mut bytes) {
@@ -492,7 +492,7 @@ impl Canvases {
 	/// Host `host`'s canvases go through `hub`, a hub in this process (one
 	/// per process, shared by its windows: [`super::hub::local`]), in place
 	/// of any link it had; documents already open there resync.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
 		let (id, outbox, wake, me) = (self.ticket(), self.outbox.clone(), self.wake.clone(), self.me);
@@ -516,7 +516,7 @@ impl Canvases {
 	/// Makes in-process hubs save what is not on disk yet ([`Hub::flush`])
 	/// before the process quits; a daemon's hub outlives the window and
 	/// saves by itself.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn flush(&self) {
 		for link in self.links.values() {
 			// A window quitting has nothing left to try: the hub logged it.

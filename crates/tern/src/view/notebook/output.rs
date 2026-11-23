@@ -232,7 +232,7 @@ enum Body {
 	Markdown(Box<MarkdownHandle<Tern>>),
 	/// A web view on a `blob:` page, revoked with the output (a browser
 	/// tab).
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	Web(#[expect(dead_code, reason = "held to revoke its URL on drop")] web::Blob),
 }
 
@@ -688,7 +688,7 @@ fn text_body(
 /// Mounts a web view body showing `content`; `html`: the fragment, for
 /// Copy's rich flavor. In a browser tab the page is a `blob:` URL in a
 /// sandboxed frame. Without a page, a notice and the plain text.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn web_body(
 	ui: &mut Ui<Tern>,
 	body: NodeId,
@@ -724,7 +724,7 @@ fn web_body(
 /// Mounts a web view body showing `content`; `html`: the fragment, for
 /// Copy's rich flavor. Without a page (the runtime directory is not
 /// writable), a notice and the plain text.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn web_body(
 	ui: &mut Ui<Tern>,
 	body: NodeId,

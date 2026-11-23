@@ -29,7 +29,7 @@ mod sheets;
 mod table;
 
 use stencil_db::sqlite::{Class, ObjectId, Value, project::BrowseSettings, query::Query};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::grid::{CellStyle, Grid, GridEvent};
 use stencil_ui::{NodeId, Ui};
@@ -730,7 +730,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let fail = |m: String| Err(CommandError::Failed(m));
 		match self {

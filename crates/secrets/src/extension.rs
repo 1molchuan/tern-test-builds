@@ -1,17 +1,17 @@
 //! [`Accounts`]: the extension owning the `secrets` command word, which
 //! lists the account names (never values) of the running driver's store.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::Value as Json;
 use stencil_window::Extension;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::{
 	Driver,
 	grammar::{Args, CommandSet, Form, Token},
 };
 
 /// The extension's command word.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::text(
 	"secrets",
 	"",
@@ -29,12 +29,12 @@ const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::text(
 pub struct Accounts;
 
 impl<A: 'static> Extension<A> for Accounts {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn commands(&self) -> Option<CommandSet> {
 		Some(COMMANDS)
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn command(
 		&mut self,
 		_driver: &mut dyn Driver,

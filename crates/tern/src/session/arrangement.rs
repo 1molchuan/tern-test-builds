@@ -101,7 +101,7 @@ pub struct TabLayout {
 }
 
 /// The shown window state held around a non-revealing caller operation.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub struct Shown {
 	space:        u64,
 	tab:          Option<u64>,
@@ -113,7 +113,7 @@ pub struct Shown {
 	recent:       Option<u64>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Shown {
 	/// Captures shown focus and its event bookkeeping without marking a block
 	/// seen.

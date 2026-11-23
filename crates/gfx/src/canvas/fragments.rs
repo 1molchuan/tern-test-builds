@@ -196,15 +196,15 @@ pub(super) struct Scheduling {
 	/// Whether the next recycle is taking back a side render's schedule.
 	pub(super) side:          bool,
 	/// Estimated render costs of the current level's read-only canvases.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) offload_costs: Vec<f64>,
 	/// Working buffers of [`offload`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) offload:       OffloadScratch,
 }
 
 /// Reusable working buffers of [`offload`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug, Default)]
 pub(super) struct OffloadScratch {
 	pub(super) off:     Vec<bool>,
@@ -711,7 +711,7 @@ impl Rendered {
 
 	/// Sets the open recorder, if any, aside as the next in submission: a
 	/// level's worker recorders must follow it.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn cut(&mut self) {
 		self.closed.extend(self.open.take());
 	}
@@ -771,7 +771,7 @@ pub fn bounds_reach(b: &Rect, origin: [f32; 2], scale: f32, rect: [u32; 4]) -> b
 /// A canvas a planning worker rendered: its recorder, what it recorded (the
 /// render passes it began and draws it issued) and whether it wrote the
 /// start timestamp.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) type Encoded = (gpu::Commands, Recorded, bool);
 
 /// The canvases of the fragments frames draw, by [`FragmentId`]. Canvases a
@@ -795,7 +795,7 @@ pub struct Fragments {
 	/// What of those stays ([`Self::set_options`]).
 	pub(super) retain:     Retention,
 	/// Threads planning the canvases a parallel level hands over.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) planners:   Planners,
 	/// [`Self::schedule`]'s working memory.
 	pub(super) scheduling: Scheduling,
@@ -806,15 +806,15 @@ pub struct Fragments {
 	pub(super) settling:   bool,
 	/// The thread submitting frames off the caller's
 	/// ([`Self::submit_ahead`], [`Self::show_ahead`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) courier:    Courier,
 	/// A window frame was submitted on the caller's thread
 	/// ([`Self::end_setup`]): the next ones may go through the courier.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) past_setup: bool,
 	/// A frame's passes the courier is submitting ([`Self::submit_ahead`]),
 	/// until [`Self::land`].
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) ahead:      Option<Arc<Flight<Outgoing>>>,
 }
 
@@ -1297,7 +1297,7 @@ impl FragCanvas {
 	/// Estimated wall time (ms) of rendering it this frame: its last
 	/// measured render, or at least [`CMD_MS`] per command of the recording
 	/// when it was never rendered or redraws in full.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn estimate(&self) -> f64 {
 		let cold = self.cmds as f64 * CMD_MS;
 		match self.cost {
@@ -1380,7 +1380,7 @@ impl FragCanvas {
 	/// [`Self::render`] into a recorder of its own; the first pass takes
 	/// `stamp`, if given. Returns the recorder, what it recorded and whether
 	/// `stamp` was written.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(super) fn render_alone(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -1410,7 +1410,7 @@ pub(super) fn ms_since(start: web_time::Instant) -> f64 {
 /// at [`HANDOFF_MS`] more (ties stay on the caller, and so does every
 /// canvas cheaper than the handoff). All `false` when handing over gains
 /// nothing: the level then renders in turn on the caller's thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn offload<'a>(
 	costs: &[f64],
 	workers: usize,
@@ -1450,7 +1450,7 @@ pub(super) fn offload<'a>(
 /// most `max` ([`RenderOptions::planner_lanes`]) and at least one. The
 /// parallelism is read once: the query is a syscall (cgroup files on
 /// Linux), and the planners it sizes do not grow either.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn lanes(max: usize) -> usize {
 	static PARALLELISM: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
 		std::thread::available_parallelism().map_or(1, std::num::NonZero::get)

@@ -37,10 +37,10 @@
 //! text. The `EditorHost` callbacks reach a cell's view through its editor
 //! id ([`code_id`]: the block and the cell's key under the top two bits).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod api;
 pub mod output;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod world;
 
 mod cells;
@@ -1638,7 +1638,7 @@ pub fn opens(path: &Path) -> bool {
 /// when the host is not attached. Only this machine's paths are made
 /// canonical here: a host's hub names its own.
 pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let file = if hosts::on_this_machine(file.host) {
 		FileRef { path: std::fs::canonicalize(&file.path).unwrap_or(file.path), host: file.host }
 	} else {

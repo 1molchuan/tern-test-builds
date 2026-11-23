@@ -496,7 +496,7 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 /// Whether the save block `id`'s last change asked has settled: `Ok` once
 /// written (or with nothing to write), the reason it wasn't, `None` while it
 /// runs (a conflict merge too).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	let Some(view) = app.stage.board(id) else {
 		return Some(Err(String::from("board view disappeared")));

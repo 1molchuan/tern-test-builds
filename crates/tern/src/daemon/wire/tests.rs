@@ -3,7 +3,7 @@ use stencil_term::Layout;
 use super::*;
 /// The daemon's frames and remoting's (`stencil_net::frame`) are two
 /// copies by design (this one also serves wasm); their bytes agree.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn daemon_and_remoting_frames_share_their_length_prefix() {
 	for len in [0, 1, 65_536, u32::MAX as usize] {
@@ -17,7 +17,7 @@ fn daemon_and_remoting_frames_share_their_length_prefix() {
 	assert!(frame_prefix(u32::MAX as usize + 1).is_err());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[tokio::test]
 async fn asynchronous_frames_match_the_synchronous_format() {
 	let payload = b"\0binary payload\n";
@@ -30,7 +30,7 @@ async fn asynchronous_frames_match_the_synchronous_format() {
 	assert_eq!(read_frame(&mut encoded.as_ref()).expect("sync read"), payload);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[tokio::test]
 async fn asynchronous_frames_reject_oversized_and_truncated_payloads() {
 	let oversized = u32::try_from(MAX_FRAME + 1).expect("length").to_le_bytes();
@@ -1116,7 +1116,7 @@ fn unknown_kinds_and_values_are_a_newer_peers_and_garbage_is_malformed() {
 	assert!(read_frame(&mut huge.as_slice()).is_err());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[test]
 fn shared_image_frames_match_prost_and_their_limit_includes_both_prefixes() {
 	let bytes = Bytes::from(vec![0xaa; 1 << 15]);

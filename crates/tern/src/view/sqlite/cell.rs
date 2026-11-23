@@ -60,7 +60,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply, Ticket},
 };
 use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Chip, Empty, Kbds, MenuItem, Select, SelectHandle, SelectOption, SubmitPolicy, TextArea,
@@ -91,7 +91,7 @@ const WATCH_MS: f64 = 1000.0;
 /// Whether the sheet names this window's paths (a file reference, the
 /// external editor): not in a browser tab, whose pages name none (import
 /// and export go through the browser's chooser and downloads there).
-const WINDOW_PATHS: bool = cfg!(not(target_arch = "wasm32"));
+const WINDOW_PATHS: bool = cfg!(native);
 
 /// The grid a cell comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,7 +294,7 @@ struct External {
 enum Job {
 	/// A cell read by `sqlite cell load`: the cell, its value and row to
 	/// come.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Load(Ticket, CellRef),
 	/// An evaluation for `cell`.
 	Eval(Ticket, CellRef),
@@ -1870,23 +1870,23 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut landed: Vec<Result<Result<CellRef, String>, _>> = Vec::new();
 	let mut i = 0;
 	while i < view.cell.jobs.len() {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let (Job::Load(ticket, _) | Job::Eval(ticket, _)) = view.cell.jobs[i];
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		let Job::Eval(ticket, _) = view.cell.jobs[i];
 		let Some(reply) = view.inbox.take_ticket(ticket) else {
 			i += 1;
 			continue;
 		};
 		landed.push(match (view.cell.jobs.remove(i), reply) {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			(Job::Load(_, cell), Reply::Cell(read)) => Ok(read.map(|read| CellRef {
 				value: read.value,
 				row: usize::try_from(read.row).unwrap_or(usize::MAX),
 				..cell
 			})),
 			(Job::Eval(_, cell), Reply::Value(value)) => Err(Box::new((cell, value))),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			(Job::Load(..), other) => Ok(Err(format!("unexpected reply: {other:?}"))),
 			(Job::Eval(_, cell), other) => {
 				Err(Box::new((cell, Err(format!("unexpected reply: {other:?}")))))
@@ -1940,7 +1940,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 
 /// Reads `column` of the row with rowid `rowid` in `table` into the sheet
 /// (`sqlite cell load`), as Browse Data's grid would hand it over.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn load_cell(
 	app: &mut Tern,
 	id: u64,
@@ -2690,7 +2690,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let has_cell = app.stage.sqlite(id).is_some_and(|v| v.cell.cell.is_some());
 		if !matches!(self, Self::Load(..)) && !has_cell {

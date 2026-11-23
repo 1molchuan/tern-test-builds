@@ -31,7 +31,7 @@
 pub mod alter;
 pub mod conn;
 pub mod data;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod engine;
 mod error;
 pub mod export;
@@ -46,17 +46,17 @@ pub mod ops;
 pub mod parse;
 pub mod project;
 pub mod query;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod regex;
 pub mod rows;
 pub mod run;
 pub mod schema;
 pub mod value;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod worker;
 
 pub use error::{Error, Result};
 pub use ident::ObjectId;
 pub use value::{Class, Value};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use worker::Db;

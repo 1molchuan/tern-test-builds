@@ -134,7 +134,7 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 		Fetching::Copy(doc, out, copy) => {
 			// Closed before the copy shows, so it reads complete.
 			#[cfg_attr(
-				target_arch = "wasm32",
+				wasm,
 				expect(clippy::drop_non_drop, reason = "the web's `File` holds nothing to close")
 			)]
 			drop(out);

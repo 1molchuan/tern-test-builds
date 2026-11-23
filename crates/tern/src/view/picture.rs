@@ -10,34 +10,34 @@
 //! level that covers its device pixels. Until it arrives, and when it fails,
 //! the avatar keeps its initial. Signing out or another account drops it.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{io::Read as _, path::Path};
 use std::{path::PathBuf, rc::Rc};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use flume::Receiver;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_image::{Format, Limits, PixelRect, PremulBitmap};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_ui::{ImageKey, NodeId, PaintCx, Painted, Ui, gfx};
 
 use super::{Tern, account};
 
 /// The largest picture file or download read, in bytes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Pictures with more pixels than this are refused.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MAX_PIXELS: u64 = 16 * 1024 * 1024;
 
 /// The largest level kept, in px a side (Stencil serves 256).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MAX_SIDE: u32 = 256;
 
 /// The smallest level kept, in px a side.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MIN_SIDE: u32 = 16;
 
 /// Where a picture comes from.
@@ -57,16 +57,16 @@ pub struct Picture {
 	/// Its uploaded levels, largest first: side in px and image.
 	levels:  Rc<[(u32, ImageKey)]>,
 	/// The decoded levels of [`Self::source`], until they arrive.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	loading: Option<Receiver<Option<Vec<PremulBitmap>>>>,
 	/// Wakes the window when they do.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	wake:    stencil_thread::Wake,
 }
 
 impl Picture {
 	/// Takes the window's wake for the loads to come.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		self.wake = wake;
 	}
@@ -125,7 +125,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.remove_image(key);
 	}
 	app.picture.levels = Rc::new([]);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.picture.loading = wanted.clone().map(|source| {
 			let (tx, rx) = flume::unbounded();
@@ -155,7 +155,7 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Whether the account's picture has loaded (or failed to), or it has none.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn settled(app: &Tern) -> bool {
 	account::picture(app).is_none_or(|wanted| {
 		app.picture.source.as_ref() == Some(wanted) && app.picture.loading.is_none()
@@ -163,7 +163,7 @@ pub fn settled(app: &Tern) -> bool {
 }
 
 /// Uploads the picture once it loaded and shows it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn poll(app: &mut Tern) {
 	let Some(rx) = &app.picture.loading else {
 		return;
@@ -196,7 +196,7 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// Reads and decodes `source`'s picture.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 	match source {
 		Source::File(path) => {
@@ -268,7 +268,7 @@ fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 }
 
 /// The file at `path`, refused past [`MAX_BYTES`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 	let mut bytes = Vec::new();
 	std::fs::File::open(path)?
@@ -298,7 +298,7 @@ fn store(path: &Path, bytes: &[u8]) {
 /// Decodes a PNG, JPEG, GIF or WebP picture into premultiplied levels,
 /// largest first: its center square halved down to at most [`MAX_SIDE`],
 /// then halved again down to [`MIN_SIDE`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn levels(bytes: &[u8]) -> Result<Vec<PremulBitmap>, String> {
 	let _span = tracing::debug_span!("picture_decode", bytes = bytes.len()).entered();
 	let format = Format::sniff(bytes).ok_or("not a PNG, JPEG, GIF or WebP image")?;

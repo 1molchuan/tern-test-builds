@@ -36,7 +36,7 @@
 //! adopts what it kept and publishes changes), so they outlive the window;
 //! headless sessions and a window without a daemon run them here.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	cell::RefCell,
@@ -57,7 +57,7 @@ use stencil_term::{
 	Terminal,
 	status::{Record, Records, State, Update},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_term::{ShellIntegration, SpawnOptions};
 use stencil_thread::Wake;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
@@ -88,7 +88,7 @@ const LONG_COMMAND: Duration = Duration::from_secs(5);
 /// frame meanwhile, so this paces the panes it gets no frames for (a
 /// window out of sight), whose jobs wake it only as their output starts
 /// and ends.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const BACKLOG_POLL: Duration = Duration::from_millis(250);
 /// How far one keyboard resize step moves a divider (fraction of the
 /// split's area).
@@ -156,7 +156,7 @@ pub struct Session {
 	/// [`Settings::notification_filters`], parsed.
 	filters:               NotificationFilters,
 	/// This machine's daemon as the window knows it ([`LocalDaemon`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub daemon:            LocalDaemon,
 	/// The window has key focus.
 	pub window_focused:    bool,
@@ -288,7 +288,7 @@ pub struct Nav {
 /// This machine's daemon as the window knows it: starting, silent, stale,
 /// deferred or stopped, its build and level, and the routes the window runs
 /// for it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub struct LocalDaemon {
 	/// The owning view consumes relayed opens ([`Self::enable_open_routes`]).
 	open_routes:    bool,
@@ -337,7 +337,7 @@ pub struct LocalDaemon {
 	opens:          Option<crate::daemon::open::Listener>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl LocalDaemon {
 	/// Whether this machine's panes wait on it: an older build awaits the
 	/// user's answer ([`Session::replace_daemon`]), or it is not asked for
@@ -492,7 +492,7 @@ pub(crate) struct Wakes {
 	pub(crate) woken: Option<Woken>,
 	/// A wake to poll after [`BACKLOG_POLL`] is on its way
 	/// ([`Self::poll_backlog_later`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	backlog_poll:     Arc<AtomicBool>,
 }
 
@@ -578,16 +578,16 @@ impl Session {
 				copy_asks: Vec::new(),
 				completions: Vec::new(),
 				browser_calls: Vec::new(),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				relayed_opens: Vec::new(),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				relaunch: false,
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				quit: false,
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				shows: Vec::new(),
 				auto_updates: Vec::new(),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				canvas_actions: Vec::new(),
 				plugin_effects: Vec::new(),
 				window_reload: None,
@@ -595,7 +595,7 @@ impl Session {
 				reattached: Vec::new(),
 			},
 			filters: NotificationFilters::default(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			daemon: LocalDaemon {
 				open_routes: false,
 				control_calls: None,
@@ -646,7 +646,7 @@ impl Session {
 				wake: Wake::Noop,
 				ready: false,
 				woken: None,
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				backlog_poll: Arc::default(),
 			},
 			home: dir,
@@ -735,7 +735,7 @@ impl Session {
 	}
 
 	/// Whether the window has installed its wake.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) const fn wake_ready(&self) -> bool {
 		self.wakes.ready
 	}
@@ -757,7 +757,7 @@ impl Session {
 			.woken
 			.as_ref()
 			.map_or(wake, |woken| woken.tagged(Source::Session));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.finish_attach();
 		for client in self.clients() {
 			if let Some(woken) = &self.wakes.woken {
@@ -771,7 +771,7 @@ impl Session {
 			.woken
 			.as_ref()
 			.map_or_else(|| wake.clone(), |woken| woken.tagged(Source::Git));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.git.start(git_wake.clone());
 		// Headless sessions ask GitHub nothing, so their output does not
 		// depend on this machine's `gh`.
@@ -789,11 +789,11 @@ impl Session {
 		}
 		self.wakes.wake = wake;
 		self.wakes.ready = true;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if std::mem::take(&mut self.daemon.silent) {
 			self.wait_for_daemon();
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if let Some(restore) = self.daemon.restore.take()
 			&& self.settings.reconnect_hosts
 		{
@@ -1154,7 +1154,7 @@ impl Session {
 	}
 
 	/// The user's home for an explicit `~` path (remote `~` is daemon-expanded).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn shell_home(host: hosts::HostId) -> PathBuf {
 		if hosts::on_this_machine(host) {
 			home_dir()
@@ -1300,7 +1300,7 @@ impl Session {
 		let here = hosts::on_this_machine(host);
 		// Where this machine's panes run waits on the stale daemon's answer,
 		// on a deferred daemon and on a silent one.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if here && (self.daemon.holds_panes() || self.awaiting_daemon()) {
 			return;
 		}
@@ -1402,10 +1402,10 @@ impl Session {
 			pane.ended = None;
 			pane.error = None;
 			// A browser tab has nothing after: it spawns through the daemon only.
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			return;
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		self.spawn_here(id, &program, &args, &cwd, limits);
 	}
 
@@ -1454,7 +1454,7 @@ impl Session {
 	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
 	/// of this process (no daemon: headless sessions, a window whose daemon
 	/// is unavailable), in its tab's sandbox when `limits` names one.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn spawn_here(
 		&mut self,
 		id: u64,
@@ -2211,7 +2211,7 @@ impl Session {
 	/// the host is not connected.
 	pub fn retry(&mut self, id: u64) {
 		// The web client has no other hosts to reconnect to.
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let host = hosts::host_of(id);
 			if host != hosts::LOCAL && self.host(host).is_some_and(|h| !h.link.attached()) {
@@ -3660,7 +3660,7 @@ impl Session {
 	/// keeps off the window's thread. Headless sessions keep their explicit
 	/// surface clock even when they install routes. `None` for a session
 	/// without routes, whose terminals parse in its polls.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn parse_wake(&self) -> Option<Wake> {
 		self
 			.wakes
@@ -3710,7 +3710,7 @@ impl Session {
 	/// wakes the window. Nothing in a session without routes (headless,
 	/// whose terminals parse in its polls), nor while such a wake is on its
 	/// way.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn poll_backlog_later(&self) {
 		let Some(woken) = &self.wakes.woken else {
 			return;
@@ -3772,7 +3772,7 @@ mod outbox;
 mod pane;
 mod poll;
 mod tab;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use arrangement::Shown;
 pub use arrangement::{
 	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
@@ -3789,7 +3789,7 @@ pub mod canvas;
 pub mod carly;
 pub mod chooser;
 mod closed;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod control;
 pub mod file;
 pub mod git;
@@ -3808,7 +3808,7 @@ pub mod procs;
 pub mod profiler;
 pub(crate) mod prompt;
 mod record;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod relaunch;
 pub mod screen;
 pub mod shell_events;
@@ -3923,7 +3923,7 @@ pub fn duration(d: Duration) -> String {
 /// the one the process made last); in a browser tab, which has none, `~`
 /// for the daemon's machine to expand.
 pub fn home_dir() -> PathBuf {
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		return hosts::remote_home();
 	}
 	#[cfg(unix)]

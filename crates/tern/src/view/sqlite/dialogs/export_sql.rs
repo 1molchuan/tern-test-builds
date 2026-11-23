@@ -41,14 +41,14 @@ use stencil_kit::{
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{
 	Open,
 	export_data::{Picker, Picks},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::{Words, export_data::Check};
 use crate::{settings::sqlite::DialogMemory, view::Tern};
 
@@ -492,7 +492,7 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 		_ => (None, None),
 	};
 	// A browser tab downloads the dump under that name.
-	if cfg!(target_arch = "wasm32") {
+	if cfg!(wasm) {
 		start(app, id, PathBuf::from(name.unwrap_or_else(|| String::from("dump.sql"))));
 		return;
 	}
@@ -584,7 +584,7 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<Strin
 }
 
 /// The dialog's world words (see the module docs).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let change: Box<dyn FnOnce(&mut DumpChoices)> = match words.read::<Verb>()? {
 		Verb::Check(check) => {
@@ -614,7 +614,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is
 /// open.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 enum Verb {
 	/// The table list's words.

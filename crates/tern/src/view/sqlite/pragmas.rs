@@ -23,7 +23,7 @@ use stencil_db::sqlite::{
 	conn::{JOURNAL_MODES, LOCKING_MODES},
 	ops::{Op, Reply, Ticket},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
@@ -825,7 +825,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Set(name, value) => {

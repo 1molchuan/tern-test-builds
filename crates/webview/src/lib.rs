@@ -32,7 +32,7 @@
 //! page reported lately.
 
 pub mod call;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod commands;
 mod convert;
 mod extension;

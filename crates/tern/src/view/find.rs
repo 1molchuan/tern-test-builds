@@ -30,7 +30,7 @@
 //! under it. Each step ticks, a step that wraps around gives a light
 //! impact, and a query matching nothing a warning.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::sync::{
 	Arc,
 	atomic::{AtomicBool, Ordering},
@@ -47,7 +47,7 @@ use stencil_ui::{
 	gfx, ui,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::woken::Source;
 use super::{
 	Tern, phone,
@@ -80,10 +80,10 @@ impl Hit {
 const DODGE_GAP: f32 = 6.0;
 /// Scrollback length above which interactive typing debounces and searches
 /// off the UI thread over a shared [`stencil_term::SearchSnapshot`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const ASYNC_SEARCH_THRESHOLD: usize = 1024;
 /// Debounce interval for off-thread scrollback search (ms, document clock).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SEARCH_DEBOUNCE_MS: f64 = 40.0;
 
 /// Cached identity of the last completed search so `n`/`N` steps in O(1)
@@ -96,7 +96,7 @@ struct SearchCache {
 }
 
 /// Completed off-thread scrollback search handed back via [`Source::Find`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct SearchDone {
 	generation:     u64,
 	pane:           u64,
@@ -136,10 +136,10 @@ pub struct Find {
 	/// Identity of `hits` so stepping on an unchanged screen skips re-scan.
 	cached:     Option<SearchCache>,
 	/// Cancellation flag for the active background search worker.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	cancel:     Arc<AtomicBool>,
 	/// Channel receiving the active background search's cell hits.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pending_rx: Option<flume::Receiver<SearchDone>>,
 }
 
@@ -403,7 +403,7 @@ pub fn follow(app: &mut Tern) {
 /// Cancels any debounced or running background scrollback search.
 fn cancel_search(app: &mut Tern) {
 	app.find.generation = app.find.generation.wrapping_add(1);
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.find.cancel.store(true, Ordering::Relaxed);
 		app.find.pending_rx = None;
@@ -492,7 +492,7 @@ fn apply(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let text = app.ui.input_value(app.find.input).to_owned();
 		let history_len = app
@@ -520,7 +520,7 @@ fn apply(app: &mut Tern) {
 
 /// Dispatches an off-thread scrollback scan over an [`Arc`]-shared
 /// [`stencil_term::SearchSnapshot`] once the typing debounce settles.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn start_async_search(app: &mut Tern, generation: u64) {
 	if app.find.generation != generation {
 		return;
@@ -563,12 +563,12 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 
 /// Applies completed background scrollback search results ([`Source::Find`]).
 pub fn poll(app: &mut Tern) -> bool {
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	{
 		let _ = app;
 		false
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let done = match app.find.pending_rx.as_ref().map(flume::Receiver::try_recv) {
 			Some(Ok(done)) => {

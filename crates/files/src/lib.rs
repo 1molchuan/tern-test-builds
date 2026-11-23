@@ -22,7 +22,7 @@
 //! On wasm32 (the web client, where every tree is remote) only the model,
 //! the sort, the matcher, the protocol and search results build.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod index;
 pub mod kind;
 pub mod listing;
@@ -34,7 +34,7 @@ pub mod proto;
 pub mod search;
 pub mod sort;
 pub mod status;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod watch;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod worker;

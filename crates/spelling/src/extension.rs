@@ -2,30 +2,30 @@
 //! platform checker on a worker thread in a window, the `spelling` word's
 //! dictionary headless) and runs the `spelling` word.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{ops::Range, sync::Arc};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::Value as Json;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_platform::Host;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Wake;
 use stencil_ui::Document;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_ui::SpellChecker;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::{
 	Driver, Lent,
 	grammar::{Args, CommandSet, Form, Token},
 };
 use stencil_window::{Extension, Synced};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::{dictionary::Dictionary, worker::Worker};
 
 /// The extension's command word.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const COMMANDS: CommandSet = CommandSet::new("spelling", &[Form::text(
 	"spelling",
 	"[WORD[=GUESS,…]…] | off",
@@ -39,15 +39,15 @@ const COMMANDS: CommandSet = CommandSet::new("spelling", &[Form::text(
 #[derive(Default)]
 pub struct Spelling {
 	/// The window's checking, once it attached; `None` headless.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	window:    Option<Window>,
 	/// The headless document has its dictionary.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	installed: bool,
 }
 
 impl<A: 'static> Extension<A> for Spelling {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn updated(&mut self, doc: &mut Document) -> bool {
 		if let Some(window) = &mut self.window {
 			window.pump(doc);
@@ -64,13 +64,13 @@ impl<A: 'static> Extension<A> for Spelling {
 	}
 
 	/// The web has no threads, and no checker unless the app installs one.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	fn updated(&mut self, doc: &mut Document) -> bool {
 		doc.check_spelling_now();
 		false
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn attached(&mut self, host: &mut Host, mut doc: Lent<'_>) {
 		let proxy = host.proxy();
 		let wake = Wake::new(move || proxy.wake());
@@ -78,7 +78,7 @@ impl<A: 'static> Extension<A> for Spelling {
 		doc.ui().set_spell_checker(Some(Arc::new(Platform)));
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn synced(&mut self, cx: &mut Synced<'_>) -> bool {
 		self
 			.window
@@ -86,18 +86,18 @@ impl<A: 'static> Extension<A> for Spelling {
 			.is_some_and(|window| window.pump(cx.doc.ui()))
 	}
 
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	fn synced(&mut self, cx: &mut Synced<'_>) -> bool {
 		cx.doc.ui().check_spelling_now();
 		false
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn commands(&self) -> Option<CommandSet> {
 		Some(COMMANDS)
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn command(
 		&mut self,
 		driver: &mut dyn Driver,
@@ -116,7 +116,7 @@ impl<A: 'static> Extension<A> for Spelling {
 ///
 /// # Errors
 /// The line is empty or not a `spelling` line.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn parse(words: &[Token]) -> Result<Option<Vec<String>>, String> {
 	let a = Args::new(words).ok_or_else(|| String::from("an empty line"))?;
 	if a.head != "spelling" {
@@ -130,14 +130,14 @@ fn parse(words: &[Token]) -> Result<Option<Vec<String>>, String> {
 
 /// Installs the `spelling` word's checker on `doc`: a [`Dictionary`] of
 /// `entries`, or none (`spelling off`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn install(doc: &mut Document, entries: Option<&[String]>) {
 	let checker = entries.map(|entries| Arc::new(Dictionary::of(entries)) as Arc<dyn SpellChecker>);
 	doc.set_spell_checker(checker);
 }
 
 /// A window's spell checking: the platform checker on a worker thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Window {
 	/// The worker, started on the first check.
 	worker: Option<Worker>,
@@ -145,7 +145,7 @@ struct Window {
 	wake:   Wake,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Window {
 	/// Sends the document's queued checks to the worker and applies the
 	/// results it finished: whether any applied.
@@ -172,10 +172,10 @@ impl Window {
 }
 
 /// The platform's spelling service, in the user's language.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Platform;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl SpellChecker for Platform {
 	fn check(&self, text: &str) -> Vec<Range<usize>> {
 		stencil_platform::spelling::check(text, None)

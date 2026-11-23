@@ -30,7 +30,7 @@ use std::{fmt, str::FromStr, sync::LazyLock};
 
 use smallvec::{SmallVec, smallvec};
 use stencil_effects::screen::{self, FilterTransition, ScreenTransition};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::Settle;
 use stencil_ui::gfx;
 use stencil_window::grammar::Arg;
@@ -53,7 +53,7 @@ pub fn hold(app: &mut Tern) -> bool {
 ///
 /// Under Reduce Motion the engine plays a fade instead, so `progress` is of the
 /// fade's shorter run.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	let space = app.session.space;
 	app.session.close_space(space);

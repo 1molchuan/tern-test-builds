@@ -144,9 +144,9 @@ fn folder(app: &mut Tern, sec: NodeId) {
 		</div>
 	)
 	.root;
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let _ = btns;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let ui = &mut app.ui;
 		ui!(ui, btns =>
@@ -172,7 +172,7 @@ fn folder(app: &mut Tern, sec: NodeId) {
 }
 
 /// Opens the plugins folder, creating it first.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn open_folder(app: &mut Tern) {
 	match crate::plugins::dir() {
 		Some(dir) => match std::fs::create_dir_all(&dir) {

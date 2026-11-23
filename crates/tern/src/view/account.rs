@@ -37,7 +37,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Button, Chip, Dialog, DialogHandle, DotState, Kbd, StatusDot, ToastLevel};
 use stencil_tern_icons::Icon;
@@ -770,7 +770,7 @@ impl Script {
 	///
 	/// # Errors
 	/// None: every state applies.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		stop_waiting(app);
 		let acct = &mut app.account;

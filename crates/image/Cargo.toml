@@ -22,6 +22,9 @@ tracing.workspace = true
 usvg.workspace = true
 zune-jpeg.workspace = true
 
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true

@@ -77,7 +77,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_surface::{
 	Chat, Env, Hosts, Output, Ran, RunId, Shell, SpineWidth, View,
@@ -89,17 +89,17 @@ use stencil_ui::{EventKind, Key, KeyPress, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::session::Pane;
 use crate::{session::place::Place, view::notebook::output::Images};
 
 /// Largest APC body the player sends in one message (the protocol's
 /// default `apc` limit); longer ones are chunked.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const CHUNK: usize = 65_536;
 /// Settle time after a played recording (ms): layout, then the views'
 /// arrivals.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PLAYED_MS: f64 = 450.0;
 
 /// One surface's views in a pane.
@@ -2586,7 +2586,7 @@ pub fn find_hits(term: &Terminal, views: &Views, query: &Query) -> Vec<NodeHit> 
 
 /// Whether a node of one of `term`'s surfaces (their documents and lens
 /// blocks' native views) holds `text` in its own text.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn shows(term: &Terminal, text: &str) -> bool {
 	term.screen().surfaces().iter().any(|surface| {
 		let doc = surface.doc();
@@ -2703,7 +2703,7 @@ pub struct Mark {
 
 impl Mark {
 	/// Whether frame `body` is this one.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn is(&self, body: &Value) -> bool {
 		body.get("s").and_then(Value::as_u64) == Some(self.seq)
 			&& self
@@ -2741,7 +2741,7 @@ impl Arg for Mark {}
 
 impl Play {
 	/// The pace: this many times faster than recorded; `None`: at once.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	const fn pace(&self) -> Option<f64> {
 		match self {
 			Self::Recording { paced: true, .. } => Some(1.0),
@@ -2752,7 +2752,7 @@ impl Play {
 
 	/// Feeds the recording into the focused pane: at once ([`feed`]), or
 	/// paced ([`Plays`]).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let (Self::Recording { file, from, until, .. } | Self::Faster { file, from, until, .. }) =
 			self;
@@ -2801,7 +2801,7 @@ impl Play {
 
 /// Recordings playing at their recorded pace (`surface-play … paced`), each
 /// into the pane it started in; [`pump`] feeds them on the document clock.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Default)]
 pub struct Plays {
 	/// The recordings with messages still to feed.
@@ -2811,7 +2811,7 @@ pub struct Plays {
 }
 
 /// A recording playing at its pace ([`Plays`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Paced {
 	/// The pane it plays into.
 	pane:  u64,
@@ -2826,7 +2826,7 @@ struct Paced {
 /// Feeds every paced recording's messages due by now into its pane (one
 /// whose pane closed stops), applies what they raised, and sets a timer for
 /// the next one due.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn pump(app: &mut Tern) {
 	let now = app.ui.now;
 	let Tern { plays, session, .. } = app;
@@ -2870,7 +2870,7 @@ fn pump(app: &mut Tern) {
 ///
 /// # Errors
 /// No pane has focus.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn feed(app: &mut Tern, bytes: &[u8]) -> Result<Settle<Tern>, CommandError> {
 	let Some(id) = listener(app)? else {
 		return Ok(Settle::Retry(listening));
@@ -2890,7 +2890,7 @@ pub fn feed(app: &mut Tern, bytes: &[u8]) -> Result<Settle<Tern>, CommandError> 
 ///
 /// # Errors
 /// No pane has focus.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn listener(app: &mut Tern) -> Result<Option<u64>, CommandError> {
 	let unfocused = || CommandError::Failed(String::from("no pane has focus"));
 	let id = app.session.focus_id().ok_or_else(unfocused)?;
@@ -2914,7 +2914,7 @@ fn listener(app: &mut Tern) -> Result<Option<u64>, CommandError> {
 /// pane is restarted as a block running the stand-in ([`STAND_IN`]) through
 /// the login shell, the way an agent block runs its command: no prompt,
 /// no shell integration, the same screen on every machine.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StandIn {
 	/// It runs, echo off, and reads: play.
@@ -2930,11 +2930,11 @@ enum StandIn {
 /// its first frame, then reads its input into nothing until Ctrl+C. The
 /// cursor goes only after the terminal is set up, so a hidden cursor means
 /// it listens.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const STAND_IN: &str =
 	"stty -echo -icanon; printf '\\033]2;omp\\007\\033[?25l'; exec cat >/dev/null";
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl StandIn {
 	/// Where `pane` is.
 	fn of(pane: &Pane) -> Self {
@@ -2955,7 +2955,7 @@ impl StandIn {
 }
 
 /// The focused pane's stand-in listens (a [`Settle::Retry`] condition).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn listening(app: &Tern) -> bool {
 	app.session
 		.focus_id()
@@ -2973,7 +2973,7 @@ fn listening(app: &Tern) -> bool {
 ///
 /// # Errors
 /// A line that is not JSON.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn messages(
 	recording: &str,
 	from: Option<&Mark>,
@@ -3067,7 +3067,7 @@ pub(crate) fn recorded(recording: &str) -> Vec<u8> {
 /// Appends one TSP message:
 /// `ESC _ tsp;<verb><params>[;c=<id>[;m=1]];<body> ESC \` (`params` is
 /// `;k=v…` or empty).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn encode(out: &mut Vec<u8>, verb: &str, params: &str, chunk: Option<(&str, bool)>, body: &[u8]) {
 	out.extend_from_slice(b"\x1b_tsp;");
 	out.extend_from_slice(verb.as_bytes());

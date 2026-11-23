@@ -43,7 +43,7 @@ use crate::{
 };
 
 /// A `/regex/` condition's compiled pattern.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 enum Pattern {
 	/// It compiled.
 	Valid(stencil_db::sqlite::regex::Regex),
@@ -56,7 +56,7 @@ struct Rule {
 	/// The format.
 	format: CondFormat,
 	/// A `/regex/` condition's pattern, compiled.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	regex:  Option<Pattern>,
 	/// The look it gives.
 	style:  CellStyle,
@@ -65,13 +65,13 @@ struct Rule {
 impl Rule {
 	/// Compiles `format`.
 	fn new(format: &CondFormat) -> Self {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let regex = regex_pattern(&format.filter).map(|p| {
 			stencil_db::sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid)
 		});
 		Self {
 			format: format.clone(),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			regex,
 			style: look(format),
 		}
@@ -82,7 +82,7 @@ impl Rule {
 	/// (comparisons of integers past 2^53 or `inf`/`nan`, and in a browser
 	/// tab regexes).
 	fn matches(&self, text: &str, escape: Option<char>) -> Option<bool> {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		match &self.regex {
 			Some(Pattern::Valid(re)) => return Some(re.is_match(text)),
 			Some(Pattern::Invalid) => return Some(false),
@@ -104,7 +104,7 @@ type ByText<V> = HashMap<Slot, V>;
 
 /// The pattern of a `/regex/` filter (DB4S: wrapped in `/`, longer than
 /// two characters).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn regex_pattern(filter: &str) -> Option<&str> {
 	filter.strip_circumfix('/', '/').filter(|p| !p.is_empty())
 }

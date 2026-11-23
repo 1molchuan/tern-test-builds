@@ -25,11 +25,11 @@
 //! input.
 
 use std::ops::Range;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use stencil_color::Rgba8;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Qos;
 
 use crate::{Bitmap, Error, Format, Limits, Orientation, exif, malformed, orient};
@@ -57,7 +57,7 @@ pub fn threads() -> usize {
 /// Runs `band` on each of `jobs` at once: the first on this thread, the
 /// others in the user pool (whoever decodes waits for the image). The first
 /// error, a band that panicked included.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn in_bands<J: Send>(
 	jobs: Vec<J>,
 	band: &(impl Fn(J) -> Result<(), Error> + Sync),
@@ -83,7 +83,7 @@ pub fn in_bands<J: Send>(
 
 /// Runs `band` on each of `jobs` in turn (wasm32 has no threads). The first
 /// error.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub fn in_bands<J>(jobs: Vec<J>, band: &impl Fn(J) -> Result<(), Error>) -> Result<(), Error> {
 	jobs.into_iter().try_fold((), |(), job| band(job))
 }

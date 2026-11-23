@@ -587,7 +587,7 @@ fn shared_texture(
 	at: usize,
 ) -> Arc<gpu::Texture> {
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(
 			clippy::arc_with_non_send_sync,
 			reason = "WebGPU textures are JS objects of the page's one thread"

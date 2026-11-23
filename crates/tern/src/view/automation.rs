@@ -62,12 +62,12 @@
 
 use std::collections::{HashMap, VecDeque};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use mlua::Lua;
 use serde_json::{Value as Json, json};
 use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_plugins::vm::Awaitable;
 use stencil_ui::NodeId;
 use stencil_webview::{
@@ -231,11 +231,11 @@ enum To {
 	/// A request relayed by the daemon.
 	Script(Caller),
 	/// An awaitable owned by the original Lua VM, never a replacement VM.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Lua { lua: Lua, id: u64 },
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl To {
 	/// Whether this answer belongs to the Lua VM being reset.
 	fn owns(&self, lua: &Lua) -> bool {
@@ -374,7 +374,7 @@ pub fn run(app: &mut Tern) {
 }
 
 /// Runs a browser operation for an awaitable held by `lua`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn call(app: &mut Tern, lua: &Lua, id: u64, op: &Json) {
 	let to = To::Lua { lua: lua.clone(), id };
 	if let Some(answer) = execute(app, &to, op) {
@@ -384,7 +384,7 @@ pub fn call(app: &mut Tern, lua: &Lua, id: u64, op: &Json) {
 
 /// Drops in-flight answers belonging to a reset VM; late native results are
 /// ignored.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn cancel(app: &mut Tern, lua: &Lua) {
 	app.automation.waiting.retain(|_, waiting| match waiting {
 		Waiting::Relay { to, .. }
@@ -494,7 +494,7 @@ fn reply(app: &Tern, to: &To, answer: Answer) {
 			};
 			app.session.answer_browser(caller, json);
 		},
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		To::Lua { lua, id } => {
 			let value = match answer {
 				Ok(value) => json!({ "ok": value }),
@@ -568,7 +568,7 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 			let after = op.get("after").and_then(Json::as_u64).unwrap_or(0);
 			let answer = match to {
 				To::Script(_) => driven(app, block, node).ring.since(after),
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				To::Lua { .. } => app
 					.automation
 					.blocks

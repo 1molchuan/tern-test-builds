@@ -697,11 +697,7 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 /// A weak view and per-blob generation keep unmount/replacement callbacks
 /// from reviving DOM or uploads.
 fn poll_image<A: HasUi>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: String, epoch: u64) {
-	let delay = if cfg!(target_arch = "wasm32") {
-		0.0
-	} else {
-		16.0
-	};
+	let delay = if cfg!(wasm) { 0.0 } else { 16.0 };
 	ui.after(delay, move |app: &mut A| {
 		let Some(strong) = rc.upgrade() else { return };
 		let ui = app.ui();

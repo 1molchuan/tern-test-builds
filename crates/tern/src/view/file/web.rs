@@ -40,7 +40,7 @@ pub fn start(app: &mut Tern, id: u64, url: &str) {
 	let tx = app.files.web.tx.clone();
 	let wake = app.files.waker.clone();
 	let address = url.to_owned();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		let spawned = stencil_thread::Builder::new("tern-web-image", stencil_thread::Qos::User)
 			.spawn(move || {
@@ -53,7 +53,7 @@ pub fn start(app: &mut Tern, id: u64, url: &str) {
 			super::answer_asset(app, id, url, Err(error.to_string()));
 		}
 	}
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	wasm_bindgen_futures::spawn_local(async move {
 		let bytes = crate::view::notebook::output::images::browser_get(&address).await;
 		let _ = tx.send((id, address, bytes));

@@ -64,7 +64,7 @@
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
 
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{DotState, StatusDot};
 use stencil_tern_icons::Icon;
@@ -566,9 +566,9 @@ pub fn mount(app: &mut Tern) {
 				</ol>
 				<div class="hl-acts">
 					<button ref=scan class="btn accent hl-add hl-scan tp-press tp-btn" on:click={|app: &mut Tern, _| {
-						#[cfg(not(target_arch = "wasm32"))]
+						#[cfg(native)]
 						super::scan::open(app);
-						#[cfg(target_arch = "wasm32")]
+						#[cfg(wasm)]
 						let _ = app;
 					}}>
 						<i:scan-qr/>"Scan the code"
@@ -671,7 +671,7 @@ pub const fn client(app: &Tern) -> bool {
 /// Makes the web client the phone client when its browser runs on a
 /// touch-first device (`touch_first`); a desktop browser keeps the desktop's
 /// layout and rules.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 	app.phone_ui.bar.client = touch_first;
 }
@@ -1186,7 +1186,7 @@ fn sync_drawer(app: &mut Tern) {
 		ui!(ui, d.retry =>
 			<button class="dw-retry tp-press tp-btn" title={format!("Reconnect to {}", next.host)}
 				on:click={|app: &mut Tern, _| {
-					#[cfg(not(target_arch = "wasm32"))]
+					#[cfg(native)]
 					app.session.retry_host(app.session.current_host());
 					app.render();
 				}}>"Retry"</button>
@@ -1900,7 +1900,7 @@ pub enum Script {
 
 impl Script {
 	/// Runs it and settles.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::NoHost => app.phone_ui.bar.hostless = true,

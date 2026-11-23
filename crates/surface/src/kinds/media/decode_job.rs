@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_thread::Qos;
 
 /// Premultiplied decoded frames, ready for a UI-thread upload.
@@ -63,7 +63,7 @@ impl Job {
 			result:   None,
 			canceled: false,
 		})));
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			let job = Arc::downgrade(&shared);
 			// The user waits for the image to show.
@@ -82,7 +82,7 @@ impl Job {
 	/// wasm calls this only from the deferred `ui.after(0)` callback.
 	#[expect(clippy::option_option, reason = "outer: finished; inner: decode succeeded")]
 	pub(super) fn take(&self) -> Option<Option<Raster>> {
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		self.0.run();
 		self.0.0.lock().result.take()
 	}
@@ -98,10 +98,10 @@ impl Drop for Job {
 }
 
 /// A codec panic must not leave its image loading forever.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Running<'a>(&'a Shared);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Running<'_> {
 	fn drop(&mut self) {
 		if std::thread::panicking() {

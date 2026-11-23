@@ -42,18 +42,18 @@ use stencil_ui::{
 mod comments;
 mod fill;
 mod isa;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod job;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 mod plain;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod syntax;
 mod tags;
 mod token;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod tracker;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub use self::plain::{Job, Tracker};
 pub use self::{
 	comments::{Comments, comments},
@@ -61,7 +61,7 @@ pub use self::{
 	tags::{Tags, tags},
 	token::{Exact, Lines, Run, Spans, Token},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use self::{
 	job::Job,
 	syntax::{HighlightStream, Lang, language, lookup, user_syntaxes, warm},
@@ -101,7 +101,7 @@ pub enum Grammar {
 
 impl Grammar {
 	/// The resolved grammar (`None`: the text stays plain).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn resolve(&self) -> Option<Lang> {
 		match self {
 			Self::Path(path) => language(path),

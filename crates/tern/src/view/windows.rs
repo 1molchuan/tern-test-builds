@@ -967,7 +967,7 @@ pub fn request(app: &mut Tern) {
 
 /// Says why window `app` can't open another ([`can_open`]).
 fn refuse(app: &mut Tern) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if super::daemon::outdated(app) {
 		super::daemon::refuse_window(app);
 		return;

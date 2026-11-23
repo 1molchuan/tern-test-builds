@@ -59,39 +59,39 @@ use super::{
 
 /// [`Send`] and [`Sync`] wherever threads share the GPU: everywhere but
 /// wasm32, whose WebGPU objects belong to the page's thread.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub trait Threaded: Send + Sync {}
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<T: Send + Sync + ?Sized> Threaded for T {}
 
 /// [`Send`] and [`Sync`] wherever threads share the GPU: everywhere but
 /// wasm32, whose WebGPU objects belong to the page's thread.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub trait Threaded {}
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl<T: ?Sized> Threaded for T {}
 
 /// [`Send`] wherever threads share the GPU: what one thread at a time owns
 /// and hands to another (a recorder, a stream, a drawable).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub trait Sendable: Send {}
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<T: Send + ?Sized> Sendable for T {}
 
 /// [`Send`] wherever threads share the GPU: what one thread at a time owns
 /// and hands to another (a recorder, a stream, a drawable).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub trait Sendable {}
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 impl<T: ?Sized> Sendable for T {}
 
 /// The answer to a request the browser resolves later; ready at once off
 /// wasm32, where it is [`Send`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub type Wait<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// The answer to a request the browser resolves later; ready at once off
 /// wasm32.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub type Wait<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
 /// A reference-counted GPU resource: cloning shares it.
@@ -225,7 +225,7 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// ([`Uses::COPY_SRC`](super::Uses::COPY_SRC), single-sample, not an
 	/// array), row after row without padding, once the GPU ran everything
 	/// submitted: blocks until then.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn read_texture(&self, texture: &B::Texture, rect: [u32; 4]) -> Result<Vec<u8>, Error>;
 
 	/// A stopwatch of `laps` laps; `None` where passes cannot write
@@ -235,7 +235,7 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 	/// Blocks until the GPU ran everything submitted; every stopwatch lap
 	/// that work stamped answers [`Lap::Done`] or [`Lap::Lost`] from then
 	/// on.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn wait(&self);
 
 	/// Whether the device is gone: its driver removed or reset it. Every

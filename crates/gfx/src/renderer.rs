@@ -18,7 +18,7 @@
 //! the root canvas's first pass or the final drawable pass takes it, and the
 //! passes of the other fragment canvases then precede the timed span.
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 use std::rc::Rc;
 use std::{
 	borrow::Cow,
@@ -29,7 +29,7 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_color::Rgba;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::HashMap;
 
@@ -79,7 +79,7 @@ const SCRATCH_FRAMES: u64 = 600;
 /// transaction (`CAMetalLayer.presentsWithTransaction`: native views moving
 /// with it, a live resize), which presents on the thread committing that
 /// transaction. The other hosts present without waiting.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const SHOW_AHEAD: bool = cfg!(any(target_os = "android", target_os = "macos"));
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
@@ -439,9 +439,9 @@ pub struct Pipelines {
 
 /// Handle to [`Shared`]: `Arc` where planning threads share it, `Rc` on
 /// wasm32 (one thread; WebGPU handles are `!Send` there).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub type SharedRef = Arc<Shared>;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub type SharedRef = Rc<Shared>;
 
 /// State every canvas plans and encodes against: pipelines, the glyph atlas,
@@ -2124,7 +2124,7 @@ impl Renderer {
 			},
 		};
 		drawable.set_damage(damage);
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if self.shows_ahead(surface) {
 			self.show_frame(gpu, surface, drawable, drawn);
 			self.screen = Some(screen);
@@ -2201,7 +2201,7 @@ impl Renderer {
 	/// caller's thread, inside its setup's error scopes
 	/// ([`Fragments::end_setup`]), nor one `surface` presents inside its Core
 	/// Animation transaction.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	#[cfg_attr(
 		not(any(target_os = "macos", target_os = "ios")),
 		expect(clippy::missing_const_for_fn, reason = "not const where the layer is read")
@@ -2613,7 +2613,7 @@ impl Renderer {
 	/// `drawable`. The frame ends at [`Self::finish_shown`]; `surface`
 	/// waits for it too. [`FrameTimings::present_ms`](crate::FrameTimings) is
 	/// the handing over and what this thread waited for the frame before.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn show_frame(&mut self, gpu: &Gpu, surface: &Surface, drawable: gpu::Drawable, drawn: Drawn) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
@@ -2940,7 +2940,7 @@ impl Renderer {
 	/// it back (straight alpha). Native only: the readback blocks on the GPU,
 	/// which the browser cannot do. Like every side render it draws a scratch
 	/// canvas of its size, never the window's.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn render_to_image(
 		&mut self,
 		gpu: &Gpu,

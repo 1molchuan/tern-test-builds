@@ -7,12 +7,12 @@
 //! ([`Pages`]), so rows a grid hasn't loaded are searched too, and cells
 //! are matched with a [`Matcher`] in the dialect SQL `REGEXP` runs.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::sqlite::{
 	Value,
 	conn::Conn,
@@ -20,7 +20,7 @@ use crate::sqlite::{
 };
 
 /// Rows a search reads per page.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const PAGE: usize = 2000;
 
 /// The find options.
@@ -86,7 +86,7 @@ pub fn order(search: &Search) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 /// What a search looks for, compiled with the engine's regex (the one
 /// SQL `REGEXP` runs, Perl syntax as DB4S's `QRegularExpression`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub struct Matcher {
 	/// The pattern (escaped text unless a regular expression), anchored
 	/// for whole cells.
@@ -95,7 +95,7 @@ pub struct Matcher {
 	expands: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Matcher {
 	/// Compiles `text` under `options`; a bad regular expression fails
 	/// with its message.
@@ -128,7 +128,7 @@ impl Matcher {
 }
 
 /// `text` as a pattern matching it literally: ASCII punctuation escaped.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn escape(text: &str) -> String {
 	let mut out = String::with_capacity(text.len() * 2);
 	for c in text.chars() {
@@ -141,7 +141,7 @@ fn escape(text: &str) -> String {
 }
 
 /// Every match of `find` in `text` replaced by `with`, taken literally.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn literal_replace<'a>(find: &Regex, text: &'a str, with: &str) -> Cow<'a, str> {
 	let mut out = String::new();
 	let mut done = 0;
@@ -171,7 +171,7 @@ fn literal_replace<'a>(find: &Regex, text: &'a str, with: &str) -> Cow<'a, str> 
 }
 
 /// A value as find reads it (`None`: `NULL` or binary, never matched).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn searchable<'a>(
 	value: &'a Value,
 	encoding: Option<&'static encoding_rs::Encoding>,
@@ -184,7 +184,7 @@ pub fn searchable<'a>(
 }
 
 /// Pages of a search's query, read lazily.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub struct Pages<'a> {
 	/// The connection.
 	conn:   &'a Conn,
@@ -194,7 +194,7 @@ pub struct Pages<'a> {
 	page:   Option<(usize, Vec<Vec<Value>>)>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl<'a> Pages<'a> {
 	/// Nothing read yet.
 	pub const fn new(conn: &'a Conn, search: &'a Search) -> Self {
@@ -229,7 +229,7 @@ impl<'a> Pages<'a> {
 }
 
 /// The first match in search order: (row, row value).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn find_next(
 	conn: &Conn,
 	search: &Search,

@@ -3,7 +3,7 @@
 
 use stencil_platform::{self as platform, Event};
 // iOS and Android drag nothing out of the window.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 use stencil_ui::input::DragImage;
 use stencil_ui::{
 	Document, InputEvent, NodeId, Physical,
@@ -49,7 +49,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 
 /// Document → platform edit menu
 /// ([`stencil_ui::HostRequest::EditMenu`]).
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(not(hosts))]
 pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 	let [x, y, w, h] = menu.rect;
 	platform::EditMenu {
@@ -114,7 +114,7 @@ pub fn text_field_node(doc: &Document, id: u64) -> Option<NodeId> {
 
 /// Document → platform drag image and the point holding it (view points =
 /// CSS px from its top-left; pixels shared).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+#[cfg(hosts)]
 pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) {
 	let [x, y] = image.grab;
 	let bitmap = platform::Image {

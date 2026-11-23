@@ -18,10 +18,10 @@ use std::{fmt, path::PathBuf};
 
 use stencil_sys::trash::Trashed;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod local;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use local::{free_name, revert, run};
 
 /// One file operation on absolute paths.

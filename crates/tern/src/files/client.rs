@@ -42,7 +42,7 @@ use stencil_files::proto::path_string;
 use stencil_textbuf::{ChangeSet, ot};
 use stencil_thread::Wake;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::hub::{Access, Hub, Sink};
 use super::wire::{
 	DISK, Disk, DiskChange, Error, GitBases, Meta, Reply, Request, SaveFailure, Stat as WireStat,
@@ -263,7 +263,7 @@ enum Link {
 		up:     bool,
 	},
 	/// A hub in this process (shared by its windows).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Hub {
 		/// What its news carries, as a daemon link's.
 		id:   u64,
@@ -274,7 +274,7 @@ enum Link {
 	},
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Drop for Link {
 	fn drop(&mut self) {
 		if let Self::Hub { hub, conn, .. } = self {
@@ -291,7 +291,7 @@ impl Link {
 		match self {
 			Self::Daemon { client, up: true, .. } => client.file(request),
 			Self::Daemon { up: false, .. } => {},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { hub, conn, .. } => hub.request(*conn, request),
 		}
 	}
@@ -300,7 +300,7 @@ impl Link {
 	const fn id(&self) -> u64 {
 		match self {
 			Self::Daemon { id, .. } => *id,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { id, .. } => *id,
 		}
 	}
@@ -309,7 +309,7 @@ impl Link {
 	const fn up(&self) -> bool {
 		match self {
 			Self::Daemon { up, .. } => *up,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Self::Hub { .. } => true,
 		}
 	}
@@ -468,7 +468,7 @@ impl Files {
 	/// Host `host`'s files go through `hub`, a hub in this process (one per
 	/// process, shared by its windows: [`Hub::start`]), in place of any link
 	/// it had; documents already open there resume.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
 		let (id, outbox, wake) = (self.ticket(), self.outbox.clone(), self.wake.clone());
@@ -488,7 +488,7 @@ impl Files {
 	/// Makes in-process hubs write what is not on disk yet ([`Hub::flush`]:
 	/// notes saved, other unsaved text journaled) before the process quits;
 	/// a daemon's hub outlives the window and writes by itself.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn flush(&self) {
 		for link in self.links.values() {
 			if let Link::Hub { hub, .. } = link {

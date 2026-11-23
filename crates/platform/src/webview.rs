@@ -521,7 +521,7 @@ const post = (y) => view.postMessage({ stencilScroll: y });"
 
 /// The [`WebViewEvent::Scrolled`] of a page now at offset `y` that was at
 /// `last` (which takes `y`); `None` while it has not moved a whole px.
-#[cfg(any(target_os = "macos", target_os = "ios", windows, target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows, wasm))]
 pub fn scrolled(last: &std::cell::Cell<f64>, y: f64) -> Option<WebViewEvent> {
 	let was = last.get();
 	if !y.is_finite() || (y - was).abs() < 1.0 {

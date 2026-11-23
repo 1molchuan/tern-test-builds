@@ -27,20 +27,20 @@
 //! [`GitRepo::excludes`]: git::GitRepo::excludes
 
 pub mod error;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod git;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod jj;
 pub mod types;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{path::Path, sync::Arc};
 
 pub use error::{Error, Result};
 pub use types::*;
 
 /// The version control that owns a directory.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Debug, Clone)]
 pub enum Repo {
 	/// Git owns the directory (including jj-git colocated workspaces).
@@ -58,7 +58,7 @@ pub enum Repo {
 /// Colocated jj-git workspaces (same root) resolve to [`Repo::Git`] — git
 /// automation is safe there. Returns `Ok(None)` for directories backed by
 /// neither tool.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn detect(dir: &Path) -> Result<Option<Repo>> {
 	let jj = jj::JjWorkspace::discover(dir)?;
 	let Some(jj) = jj else {
@@ -78,7 +78,7 @@ pub fn detect(dir: &Path) -> Result<Option<Repo>> {
 /// colocated workspaces resolve to [`Repo::Jj`]. A strictly deeper nested
 /// git checkout still wins (it is the tree the user works in). Git-mutating
 /// policy keeps using [`detect`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn detect_for_display(dir: &Path) -> Result<Option<Repo>> {
 	let jj = jj::JjWorkspace::discover(dir)?;
 	let Some(jj) = jj else {
@@ -94,12 +94,12 @@ pub fn detect_for_display(dir: &Path) -> Result<Option<Repo>> {
 
 /// Whether `child` is a strict descendant of `ancestor` (equal paths are not).
 /// Both must be absolute; the comparison is lexical.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn is_strict_descendant(child: &Path, ancestor: &Path) -> bool {
 	child != ancestor && child.starts_with(ancestor)
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::{fs, path::Path, process::Command};
 

@@ -46,7 +46,7 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	/// The proxy that loads pages through a network link's host, started
 	/// the first time ([`Client::page_proxy`]); `None` for a local socket,
 	/// or when it cannot start.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
 		None
 	}
@@ -74,11 +74,11 @@ impl Transport for Silent {
 /// written before the transport drops/closes the stalled connection instead of
 /// blocking the sending thread (UI thread). A single frame sent into an empty
 /// queue always fits (so a paste of any size goes at once).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::daemon) const SEND_BUDGET: usize = 64 << 20;
 
 /// Result of attempting a non-blocking budgeted enqueue on [`BoundedQueue`].
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::daemon) enum PushOutcome {
 	/// The frame was accepted and enqueued within the byte budget.
@@ -96,7 +96,7 @@ pub(in crate::daemon) enum PushOutcome {
 
 /// Non-blocking byte-budgeted queue accounting shared by local ([`Socket`])
 /// and remote (`crate::daemon::remote::client::Remote`) transports.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::daemon) struct BoundedQueue {
 	/// Bytes sent and not yet taken by the writer; `None` once closed.
 	bytes:  Mutex<Option<usize>>,
@@ -104,7 +104,7 @@ pub(in crate::daemon) struct BoundedQueue {
 	budget: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl BoundedQueue {
 	/// Creates an open queue enforcing `budget` queued bytes.
 	pub(in crate::daemon) const fn new(budget: usize) -> Self {
@@ -173,7 +173,7 @@ impl BoundedQueue {
 /// threads (the window's UI thread: every key, paste and resize) never block
 /// on a stalled daemon. Exceeding [`SEND_BUDGET`] while frames wait closes the
 /// connection immediately so normal link-lost / reconnect handling takes over.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(in crate::daemon) struct Socket {
 	/// Frames for the writer thread, oldest first; `None` ends the connection
 	/// once the frames before it went out.
@@ -185,7 +185,7 @@ pub(in crate::daemon) struct Socket {
 	abort:             Stream,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Socket {
 	/// Starts the thread writing what is sent to `stream`, the clone of the
 	/// connection the reader thread does not read, holding at most `budget`
@@ -219,7 +219,7 @@ impl Socket {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Transport for Socket {
 	fn send(&self, request: &Request) {
 		// Encoded on the sending thread: the writer only writes.

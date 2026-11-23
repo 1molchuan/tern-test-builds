@@ -17,14 +17,14 @@ use std::{
 };
 
 use jiff::{SignedDuration, Timestamp, ToSpan};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use mlua::{Function, Value};
 use serde_json::{Value as Json, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_carly::schedule::Lease;
 use stencil_carly::schedule::{By, Outcome, Run, Schedule, Task, TaskId, When};
 use stencil_hash::HashMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_plugins::{
 	api::json::{from_json, to_json_at},
 	clock::Clock,
@@ -37,7 +37,7 @@ use crate::plugins::{
 	Event,
 	ops::{app_id, lua_id},
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::plugins::{cx, ops::Caller};
 
 const MAX_NAP: Duration = Duration::from_mins(5);
@@ -46,13 +46,13 @@ const RETRY: Duration = Duration::from_mins(1);
 /// that key is due: the holder fires it, and this window takes over within
 /// this once the holder closes.
 const LEASE_RETRY: Duration = Duration::from_mins(1);
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const CHECK_LIMIT: Duration = Duration::from_millis(50);
 /// How long reads trust the schedule files' last check: edits from other
 /// windows show within this, and the reads of one poll stat them once.
 const RECHECK: Duration = Duration::from_secs(1);
 /// What a check's run records where Luau doesn't run.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const NO_CHECKS: &str = "Luau checks run in Tern on the desktop or iOS";
 
 /// Window-local compiled checks and the shared persistent schedule.
@@ -61,7 +61,7 @@ pub struct State {
 	store:   RefCell<Option<Schedule>>,
 	/// When `store` last checked its files ([`RECHECK`]).
 	checked: Cell<Option<Instant>>,
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	checks:  HashMap<TaskId, Check>,
 	pending: HashMap<TaskId, String>,
 	retries: HashMap<TaskId, Instant>,
@@ -71,7 +71,7 @@ pub struct State {
 	/// for [`due`], which doesn't try to take the lease.
 	owner:   bool,
 	/// The window key whose tasks this window fires, with its lease.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	lease:   Option<(String, Lease)>,
 }
 
@@ -94,7 +94,7 @@ fn leased(app: &mut Tern) -> bool {
 }
 
 /// Takes this machine's lease file for the window's key ([`leased`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn file_lease(app: &mut Tern) -> bool {
 	let key = app.session.window_key();
 	if app
@@ -127,13 +127,13 @@ fn file_lease(app: &mut Tern) -> bool {
 
 /// A browser tab has no lease file: before its hosted Carly exists, it
 /// fires nothing.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 const fn file_lease(_: &Tern) -> bool {
 	false
 }
 
 /// A task's compiled check.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Check {
 	source: String,
 	vm:     Vm,
@@ -486,7 +486,7 @@ pub fn adopt(app: &mut Tern) {
 }
 
 /// A browser tab compiles no checks.
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn no_checks(task: &Task) -> Result<(), String> {
 	match task.check {
 		Some(_) => Err(format!("check: {NO_CHECKS}")),
@@ -494,7 +494,7 @@ fn no_checks(task: &Task) -> Result<(), String> {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 	let dir = super::workspace().ok_or("check: no Carly workspace")?;
 	let cache = stencil_sys::user::Env::current()
@@ -531,7 +531,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 	Ok(Check { source: source.to_owned(), vm, func })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn evaluate(
 	app: &mut Tern,
 	check: &Check,
@@ -629,14 +629,14 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		paused: boolean("paused", false)?,
 	};
 	task.validate().map_err(|why| why.to_string())?;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let initial = if let Some(source) = &task.check {
 		let check = compile(app, id, source)?;
 		Some(evaluate(app, &check, id, &json!({"ev":"dry_run"}), &json!({}))?.1)
 	} else {
 		None
 	};
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let initial: Option<Json> = {
 		no_checks(&task)?;
 		None
@@ -647,7 +647,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 			.set_state(id, state)
 			.map_err(|why| why.to_string())?;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.carly.tasks.checks.remove(&id);
 	app.carly.tasks.pending.remove(&id);
 	app.carly.tasks.retries.remove(&id);
@@ -664,7 +664,7 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 		.find(|t| t.id == id)
 		.cloned()
 		.ok_or("id: task not found")?;
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let had = old.check.clone();
 	let mut task = old;
 	task.title = edit.title;
@@ -675,7 +675,7 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 	task.check = edit.check;
 	task.prompt = edit.prompt;
 	task.validate().map_err(|why| why.to_string())?;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(source) = &task.check {
 		let check = compile(app, id, source)?;
 		let state = store(app).state(id);
@@ -683,12 +683,12 @@ pub fn edit(app: &mut Tern, id: TaskId, edit: TaskEdit) -> Result<(), String> {
 		evaluate(app, &check, id, &json!({"ev":"dry_run"}), &state)?;
 	}
 	// A check written elsewhere stays as it is; a new one can't dry-run here.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	if task.check != had {
 		no_checks(&task)?;
 	}
 	store(app).upsert(task).map_err(|why| why.to_string())?;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	app.carly.tasks.checks.remove(&id);
 	app.carly.tasks.pending.remove(&id);
 	app.carly.tasks.retries.remove(&id);
@@ -718,7 +718,7 @@ pub fn remove(app: &mut Tern, id: TaskId) {
 pub fn cancel(app: &mut Tern, id: TaskId) -> bool {
 	let removed = store(app).remove(id).is_ok();
 	if removed {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		app.carly.tasks.checks.remove(&id);
 		app.carly.tasks.pending.remove(&id);
 		app.carly.tasks.retries.remove(&id);
@@ -773,7 +773,7 @@ pub fn run_now(app: &mut Tern, id: TaskId) {
 
 /// Runs task `id`'s check `source` on `event`, keeping its state: what it
 /// returned.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn check(app: &mut Tern, id: TaskId, source: &str, event: &Json) -> Result<Json, String> {
 	let mut checks = std::mem::take(&mut app.carly.tasks.checks);
 	let result = (|| {
@@ -795,7 +795,7 @@ fn check(app: &mut Tern, id: TaskId, source: &str, event: &Json) -> Result<Json,
 }
 
 /// A browser tab runs no checks ([`fire`] skips their tasks first).
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 fn check(_: &mut Tern, _: TaskId, _: &str, _: &Json) -> Result<Json, String> {
 	Err(String::from(NO_CHECKS))
 }
@@ -821,7 +821,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	}
 	// A browser tab runs no Luau: the run skips (not a failure, so the task
 	// doesn't pause) and waits for its next occurrence.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	if task.check.is_some() && !app.carly.tasks.pending.contains_key(&id) {
 		let _ = store(app).record(id, Run {
 			at:      stencil_time::clock::now(),

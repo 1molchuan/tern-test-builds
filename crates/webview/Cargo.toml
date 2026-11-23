@@ -15,6 +15,9 @@ stencil-window.workspace = true
 tracing.workspace = true
 
 # The element paths and selector queries of its command words (`commands`).
+[build-dependencies]
+stencil-cfg.workspace = true
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 stencil-harness.workspace = true
 

@@ -41,7 +41,7 @@
 //! ```
 
 use std::cell::RefCell;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::{
 	collections::BTreeMap,
 	fs, io,
@@ -49,14 +49,14 @@ use std::{
 	sync::{Arc, LazyLock, Once, OnceLock},
 };
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use parking_lot::Mutex;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_encoding::hex;
 use stencil_platform::HostError;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_window::Mode;
 
 mod extension;
@@ -64,19 +64,19 @@ mod extension;
 pub use extension::Accounts;
 
 /// Marks what an unprotected store's [`Secrets::encrypt`] produced.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MASK_MAGIC: &[u8] = b"stencil-masked:";
 /// What an unprotected store's [`Secrets::encrypt`] XORs bytes with (keeps
 /// plain text out of snapshots and files; not encryption).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 const MASK: u8 = 0xa5;
 
 /// The process's store once a window chose it ([`use_window_store`]).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static WINDOW: OnceLock<Secrets> = OnceLock::new();
 
 /// The process's in-memory store, when no window chose one.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 static MEMORY: LazyLock<Secrets> = LazyLock::new(Secrets::memory);
 
 thread_local! {
@@ -95,14 +95,14 @@ enum Store {
 	/// leaves a marker file that hides the system's stale copy until the
 	/// system deletes it too. A secret the system keeps locked is an error,
 	/// not missing.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Fallback(Files),
 	/// These files alone (development builds).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Files(Files),
 	/// Accounts and their secrets in memory (headless sessions; the web has
 	/// only the system's).
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>),
 }
 
@@ -124,7 +124,7 @@ pub struct Secrets(Store);
 
 impl Secrets {
 	/// A fresh, empty in-memory store.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn memory() -> Self {
 		Self(Store::Memory(Arc::default()))
 	}
@@ -150,11 +150,11 @@ impl Secrets {
 	pub fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::get(Self::service(), account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(files) => files.get_over(&Platform, account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Files(files) => files.get(account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Memory(map) => Ok(map.lock().get(account).cloned()),
 		}
 	}
@@ -167,11 +167,11 @@ impl Secrets {
 	pub fn set(&self, account: &str, secret: &[u8]) -> Result<(), HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::set(Self::service(), account, secret),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(files) => files.set_over(&Platform, account, secret),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Files(files) => files.set(account, secret),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Memory(map) => {
 				map.lock().insert(account.to_owned(), secret.to_owned());
 				Ok(())
@@ -186,11 +186,11 @@ impl Secrets {
 	pub fn delete(&self, account: &str) -> Result<bool, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::delete(Self::service(), account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(files) => files.delete_over(&Platform, account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Files(files) => files.delete(account),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Memory(map) => Ok(map.lock().remove(account).is_some()),
 		}
 	}
@@ -204,11 +204,11 @@ impl Secrets {
 	pub fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::encrypt(Self::service(), plain),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(files) => Ok(files
 				.recover(stencil_platform::secrets::encrypt(Self::service(), plain))
 				.unwrap_or_else(|| mask(plain))),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			_ => Ok(mask(plain)),
 		}
 	}
@@ -221,11 +221,11 @@ impl Secrets {
 	pub fn decrypt(&self, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
 		match &self.0 {
 			Store::Platform => stencil_platform::secrets::decrypt(Self::service(), cipher),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(_) if !cipher.starts_with(MASK_MAGIC) => {
 				stencil_platform::secrets::decrypt(Self::service(), cipher)
 			},
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			_ => cipher
 				.strip_prefix(MASK_MAGIC)
 				.map(|masked| masked.iter().map(|b| b ^ MASK).collect())
@@ -236,31 +236,31 @@ impl Secrets {
 	/// The accounts with a secret, sorted, for a development or in-memory
 	/// store; `None` for a window's (the system's are never listed).
 	#[cfg_attr(
-		target_arch = "wasm32",
+		wasm,
 		expect(clippy::missing_const_for_fn, reason = "the web has only the system store")
 	)]
 	pub fn accounts(&self) -> Option<Vec<String>> {
 		match &self.0 {
 			Store::Platform => None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Fallback(_) => None,
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Files(files) => Some(files.accounts()),
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			Store::Memory(map) => Some(map.lock().keys().cloned().collect()),
 		}
 	}
 
 	/// The `secrets` command word's answer: the account names of a
 	/// development or in-memory store, `null` for a window's.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) fn json(&self) -> Value {
 		json!(self.accounts())
 	}
 }
 
 /// `plain` as an unprotected store's [`Secrets::encrypt`] keeps it.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn mask(plain: &[u8]) -> Vec<u8> {
 	let mut cipher = MASK_MAGIC.to_vec();
 	cipher.extend(plain.iter().map(|b| b ^ MASK));
@@ -268,7 +268,7 @@ fn mask(plain: &[u8]) -> Vec<u8> {
 }
 
 /// The system store a [`Store::Fallback`] backs with files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 trait System {
 	/// The secret stored for `account`, `None` when there is none.
 	fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError>;
@@ -279,10 +279,10 @@ trait System {
 }
 
 /// The platform's store, service = the app id.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 struct Platform;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl System for Platform {
 	fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 		stencil_platform::secrets::get(Secrets::service(), account)
@@ -301,11 +301,11 @@ impl System for Platform {
 /// account's bytes in lowercase hex (any account name is one safe path
 /// component); as a [`Store::Fallback`]'s, also an empty
 /// `<name>.deleted` marker per deletion the system missed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 #[derive(Clone, Debug)]
 struct Files(Arc<Path>);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 impl Files {
 	/// `account`'s secret, `None` when it has no file.
 	fn get(&self, account: &str) -> Result<Option<Vec<u8>>, HostError> {
@@ -453,27 +453,27 @@ impl Files {
 
 /// `account`'s file name in a [`Files`] directory: its bytes in lowercase
 /// hex.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn file_name(account: &str) -> String {
 	hex::encode(account.as_bytes())
 }
 
 /// The name of the mark of a deletion of `account` a [`Store::Fallback`]'s
 /// system missed.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn deleted_name(account: &str) -> String {
 	format!("{}.deleted", file_name(account))
 }
 
 /// The account a [`Files`] directory's file `name` holds, `None` for other
 /// files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn account_name(name: &str) -> Option<String> {
 	String::from_utf8(hex::decode(name.as_bytes())?).ok()
 }
 
 /// `e` on `path` as a store failure.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn file_failure(path: &Path, e: &io::Error) -> HostError {
 	HostError::Failed(format!("{}: {e}", path.display()))
 }
@@ -483,11 +483,11 @@ fn file_failure(path: &Path, e: &io::Error) -> HostError {
 /// on the web, an in-memory one otherwise).
 pub fn secrets() -> Secrets {
 	SESSION.with_borrow(Clone::clone).unwrap_or_else(|| {
-		#[cfg(target_arch = "wasm32")]
+		#[cfg(wasm)]
 		{
 			Secrets::platform()
 		}
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		{
 			WINDOW.get().unwrap_or(&MEMORY).clone()
 		}
@@ -500,7 +500,7 @@ pub fn secrets() -> Secrets {
 ///
 /// Call it first thing in the app's `boot`, on the thread that boots (the web
 /// has only the system's store).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn boot(mode: Mode) {
 	match mode {
 		Mode::Window => use_window_store(),
@@ -517,7 +517,7 @@ pub fn boot(mode: Mode) {
 /// there alone. Without a home directory: the system's alone, or memory.
 /// [`boot`] calls it for a window; a process without one (a daemon) calls it
 /// to share the window's store.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn use_window_store() {
 	WINDOW.get_or_init(|| {
 		let state =
@@ -532,12 +532,12 @@ pub fn use_window_store() {
 }
 
 /// A headless boot: a fresh in-memory store for this thread's session.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn headless() {
 	SESSION.set(Some(Secrets::memory()));
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use super::*;
 

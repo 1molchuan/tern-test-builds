@@ -134,7 +134,7 @@ impl FileLoader {
 	}
 
 	/// Starts loading `url` on the worker pool.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn spawn(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 		use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -154,7 +154,7 @@ impl FileLoader {
 	}
 
 	/// Loads `url` now: the browser has no worker threads.
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	#[expect(clippy::unused_self, reason = "the native loader's signature")]
 	fn spawn(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 		load(url, limits, fonts)

@@ -22,7 +22,7 @@ use crate::session::hosts::LOCAL;
 /// Whether this machine's plugin sheets are the window runtime's (a native
 /// window) rather than its catalog's (the web tab, whose runtime runs no
 /// Lua).
-const RUNTIME_OWNS_LOCAL: bool = cfg!(not(target_arch = "wasm32"));
+const RUNTIME_OWNS_LOCAL: bool = cfg!(native);
 
 /// The catalogs' plugin sheets in the document.
 #[derive(Debug, Default)]

@@ -154,11 +154,11 @@ pub struct HostWidget {
 	pub view:        Option<WidgetView>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use lua::{Spec, check_id, spec, view};
 
 /// Reading specs and views from Lua.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod lua {
 	use mlua::{Function, Table, Value};
 

@@ -11,9 +11,9 @@
 //! - [`home`]: a private, empty home the programs of a headless session run in
 //!   instead of the user's, startup files and all (Unix).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod env;
 #[cfg(unix)]
 pub mod home;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(desktop)]
 pub mod omp;

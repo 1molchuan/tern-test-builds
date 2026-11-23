@@ -134,7 +134,7 @@ impl<A: 'static> Ui<A> {
 		compose: impl FnOnce(crate::screenshot::Capture) -> crate::screenshot::Composed + 'static,
 		then: impl FnOnce(&mut A, crate::gfx::Image) + 'static,
 	) {
-		if cfg!(target_arch = "wasm32") {
+		if cfg!(wasm) {
 			return;
 		}
 		self.doc.request_screenshot(compose);

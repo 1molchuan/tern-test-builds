@@ -50,7 +50,7 @@ pub mod attach;
 pub mod block;
 pub mod brain;
 pub mod canvas;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod lua;
 pub mod tasks;
 pub mod tools;
@@ -128,18 +128,18 @@ pub struct Carly {
 	/// `send_input` calls waiting for output, by call id.
 	waits: Vec<(String, tools::Pending)>,
 	/// Scratch VM shared by this conversation's Lua calls.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	lua: Option<lua::State>,
 	/// The first pre-mutation arrangement in the current Carly turn.
 	pub(crate) arrangement: Option<(u64, Origin, crate::session::Arrangement)>,
 	/// Window operations awaiting terminal output, held by their Lua VM.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) pending: Vec<crate::plugins::pending::Pending>,
 	/// The one timer re-polling window-kind awaits.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub(crate) pending_timer: Option<Instant>,
 	/// Wakes this window when Carly's VM workers complete.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	wake: Wake,
 	/// When the poll timer fires.
 	timer: Option<Instant>,
@@ -575,7 +575,7 @@ fn links(ui: &mut Ui<Tern>, root: NodeId, pane: Option<u64>) {
 /// Gives Carly her brain once the window can be woken, unless it keeps no
 /// state (headless runs never start omp).
 pub fn set_wake(app: &mut Tern, wake: Wake) {
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	{
 		app.carly.wake = wake.clone();
 	}
@@ -1021,7 +1021,7 @@ pub fn new_conversation(app: &mut Tern) {
 	app.carly.past = Past::Loaded;
 	app.carly.epoch += 1;
 	app.carly.notice = None;
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	if let Some(state) = app.carly.lua.take() {
 		crate::plugins::pending::cancel(app, state.vm().lua());
 	}
@@ -1056,7 +1056,7 @@ pub(super) fn poll_news(app: &mut Tern) {
 	for event in events {
 		apply(app, event);
 	}
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	lua::poll(app);
 	tasks::poll(app);
 	if changed {
@@ -1143,7 +1143,7 @@ fn apply(app: &mut Tern, event: Event) {
 		Event::Tool(id, label, state) => record(app, Step { id, label, state, command: false }),
 		Event::Call(call) => run_call(app, &call),
 		Event::Cancel(id) => {
-			#[cfg(not(target_arch = "wasm32"))]
+			#[cfg(native)]
 			if let Some((_, tools::Pending::Lua(call))) =
 				app.carly.waits.iter().find(|(w, _)| *w == id)
 			{
@@ -2013,9 +2013,9 @@ fn fold(app: &mut Tern, ev: &mut UiEvent) {
 fn schedule(app: &mut Tern) {
 	tasks::flush(app);
 	let now = Instant::now();
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	let lua = lua::deadline(app);
-	#[cfg(target_arch = "wasm32")]
+	#[cfg(wasm)]
 	let lua: Option<Instant> = None;
 	let waits = app
 		.carly

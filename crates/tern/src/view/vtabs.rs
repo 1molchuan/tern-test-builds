@@ -951,7 +951,7 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 		ui!(ui, root =>
 			<button class="tn-vt-host-retry" title={format!("Reconnect to {}", head.name)}
 				on:click={move |app: &mut Tern, _| {
-					#[cfg(not(target_arch = "wasm32"))]
+					#[cfg(native)]
 					app.session.retry_host(host);
 					app.render();
 				}}>"Retry"</button>
@@ -1056,7 +1056,7 @@ pub fn toggle(app: &mut Tern) {
 	}
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, native))]
 mod tests {
 	use std::path::PathBuf;
 

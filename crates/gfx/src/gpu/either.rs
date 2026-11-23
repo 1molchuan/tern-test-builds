@@ -485,7 +485,7 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 		}
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn read_texture(
 		&self,
 		texture: &Either<A::Texture, B::Texture>,
@@ -502,7 +502,7 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 			device.stopwatch(laps).map(Either::B))
 	}
 
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn wait(&self) {
 		each!(&self.raw, device => device.wait(), device.wait());
 	}

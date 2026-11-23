@@ -4,7 +4,7 @@ use super::*;
 /// (all hosts', or that one's); a connection the user asked for says
 /// why it failed either way, once.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
@@ -49,7 +49,7 @@ fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
 /// first host sharing them and under the name it gave, but not those
 /// saved here or in the window already.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn shared_hosts_leave_out_those_saved_or_shown_here() {
 	let dir = tempfile::tempdir().expect("a config directory");
 	// SAFETY: nextest runs each test in a process of its own; nothing
@@ -93,7 +93,7 @@ fn shared_hosts_leave_out_those_saved_or_shown_here() {
 /// say again that the host is not connected) and keeps its card until
 /// the host's daemon hands its program back.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn retrying_a_pane_on_an_unconnected_host_leaves_it_to_the_host() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
@@ -117,7 +117,7 @@ fn retrying_a_pane_on_an_unconnected_host_leaves_it_to_the_host() {
 /// on its way only while one connects without having attached: once it
 /// failed, it is how to connect a computer again.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn a_host_is_arriving_only_while_it_first_connects() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
@@ -133,7 +133,7 @@ fn a_host_is_arriving_only_while_it_first_connects() {
 /// Moving a host reorders the window's hosts and the hosts file alike;
 /// the ends and this machine stay put, and disconnecting keeps it saved.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn moving_a_host_reorders_hosts_and_the_saved_list() {
 	let dir = tempfile::tempdir().expect("a config directory");
 	// SAFETY: nextest runs each test in a process of its own; nothing
@@ -421,7 +421,7 @@ fn a_shells_directory_is_on_the_machine_its_daemon_connection_reached() {
 /// one refused after it (the code was taken, the login failed) or a
 /// computer that never answered says what happened instead.
 #[test]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);

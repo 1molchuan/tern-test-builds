@@ -364,7 +364,7 @@ mod tests {
 	/// once would move the button from under it), then the tap clicks the
 	/// button and the field lets go, the keyboard with it.
 	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	fn a_tap_off_the_field_lets_go_of_it_once_it_landed() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(390.0, 844.0, 1.0);

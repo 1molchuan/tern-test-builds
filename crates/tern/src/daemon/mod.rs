@@ -657,16 +657,16 @@
 //! remote chain starts has Tern's `pbcopy` first on its `PATH`, copying to
 //! the clipboard of the machine the user sits at ([`copy`]).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod cli;
 pub mod client;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod copy;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod ctl;
 pub mod git;
 pub mod identity;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod json;
 #[cfg(desktop)]
 mod keepalive;
@@ -674,46 +674,46 @@ pub(crate) mod legacy;
 pub mod looks;
 pub mod notebook;
 pub mod omp;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod open;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod outbox;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) mod process;
 pub mod procs;
 pub mod profile;
 #[cfg(desktop)]
 mod push;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod relay;
 pub mod remote;
 #[cfg(unix)]
 mod rescue;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub mod script;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod server;
 pub mod sqlite;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod state;
 #[cfg(desktop)]
 pub(crate) use state::{session_file, typed_resume};
 pub mod sync;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod tmux;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod transport;
 // The browser bridge serves from a desktop host; an iOS app is only a client.
 #[cfg(desktop)]
 pub mod web;
-#[cfg(target_arch = "wasm32")]
+#[cfg(wasm)]
 pub mod websocket;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 mod whoami;
 pub mod wire;
 
 use std::path::PathBuf;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use std::process::ExitCode;
 
 #[cfg(all(test, desktop))]
@@ -721,15 +721,15 @@ pub(crate) use server::carly_for_tests;
 /// Runs a session daemon on `socket` in this process until it idles out
 /// (`tern daemon`, and in-process stand-ins for hosts in goldens and
 /// tests); returns at once when another daemon holds the socket's lock.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use server::serve;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use state::{held_marker, is_held};
 use stencil_platform::Agent;
 use stencil_sys::user::Env;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub use whoami::main as whoami;
 
 /// Environment variable naming the daemon's socket (tests, several
@@ -816,7 +816,7 @@ pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
 ///
 /// # Errors
 /// When there is no state directory or the marker cannot be written.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn hold() -> std::io::Result<()> {
 	let marker = socket_path()
 		.and_then(|socket| held_marker(&socket))
@@ -827,13 +827,13 @@ pub fn hold() -> std::io::Result<()> {
 /// Whether this machine's sessions are held ([`hold`]): nothing but a
 /// person opening Tern, `tern daemon` or the login agent starts the daemon
 /// on [`socket_path`] then.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn held() -> bool {
 	socket_path().is_some_and(|socket| held_on(&socket))
 }
 
 /// [`held`] for the daemon on `socket`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn held_on(socket: &std::path::Path) -> bool {
 	held_marker(socket).is_some_and(|marker| is_held(&marker))
 }
@@ -841,7 +841,7 @@ pub(crate) fn held_on(socket: &std::path::Path) -> bool {
 /// Ends [`held`]: a daemon starting to serve on [`socket_path`] does it for
 /// its own marker; this is the same file for whoever knows the user is
 /// back.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn release() {
 	if let Some(marker) = socket_path().and_then(|socket| held_marker(&socket)) {
 		state::release(&marker);
@@ -851,7 +851,7 @@ pub fn release() {
 /// What a client on another machine hears, while the sessions of the
 /// daemon on `socket` at `host` are held, instead of a daemon started for
 /// it; `None` when they are not, and one may start.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub(crate) fn held_refusal(socket: &std::path::Path, host: &str) -> Option<String> {
 	held_on(socket).then(|| {
 		format!("Sessions on {host} were stopped there. Open Tern on it to start them again.")
@@ -900,7 +900,7 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 /// program runs, when a window asks it to stop, or (on Unix) on
 /// SIGTERM, SIGHUP or SIGINT, which exit with 128 plus the signal after the
 /// state is written.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 pub fn main() -> ExitCode {
 	let mut args = std::env::args().skip(2);
 	let mut socket = None;
@@ -957,7 +957,7 @@ pub fn main() -> ExitCode {
 ///
 /// Fails when the executable is unknown or the daemon's process cannot
 /// start.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn start_at_login(socket: &std::path::Path) -> ExitCode {
 	if transport::connect(socket).is_ok() {
 		tracing::info!(path = %socket.display(), "session daemon already running at login");

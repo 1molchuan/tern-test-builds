@@ -244,7 +244,7 @@ pub fn associations() -> stencil_window::Associations {
 /// ([`Session::launch_in`](crate::session::Session::launch_in)).
 pub fn open_files(app: &mut Tern, paths: &[PathBuf]) {
 	for path in paths {
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		if path.is_dir() {
 			app.session.launch_in(path.clone(), None);
 			continue;

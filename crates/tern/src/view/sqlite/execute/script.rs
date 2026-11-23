@@ -6,16 +6,16 @@
 use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_db::sqlite::conn::Source;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_db::sqlite::run::Scope;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 
 use super::{Chord, results};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use super::{complete, log, run, tabs};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 use crate::view::Tern;
 
 /// A `sqlite execute …` world command.
@@ -226,7 +226,7 @@ impl Arg for Text {
 
 impl Script {
 	/// Runs it on block `id`.
-	#[cfg(not(target_arch = "wasm32"))]
+	#[cfg(native)]
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let settle = Settle::Until {
 			done: crate::view::sqlite::settled,
@@ -312,7 +312,7 @@ impl Script {
 }
 
 /// The current tab's key.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(native)]
 fn current_key(app: &Tern, id: u64) -> Result<u32, CommandError> {
 	app.stage
 		.sqlite(id)

@@ -218,7 +218,7 @@ impl Session {
 	) -> bool {
 		let policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != crate::settings::Permission::Deny;
-		#[cfg(not(target_arch = "wasm32"))]
+		#[cfg(native)]
 		let parsed = self.parse_wake();
 		let mut screens = false;
 		for pane in &mut self.panes {
@@ -234,7 +234,7 @@ impl Session {
 					continue;
 				};
 				term.set_surface_clock(clock);
-				#[cfg(not(target_arch = "wasm32"))]
+				#[cfg(native)]
 				if let Some(wake) = &parsed {
 					term.parse_in_background(wake.clone());
 				}
