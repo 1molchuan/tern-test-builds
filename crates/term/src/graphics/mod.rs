@@ -128,9 +128,6 @@ pub struct Outcome {
 pub struct Upload {
 	/// The command started the upload.
 	pub first: bool,
-	/// For a first chunk, the size of the upload's image data when known up
-	/// front (uncompressed RGB or RGBA); zero otherwise.
-	pub size:  usize,
 	/// Where the upload stands after it.
 	pub state: UploadState,
 }
@@ -453,14 +450,7 @@ impl Graphics {
 				None if direct && self.loading.loading_for.is_some() => UploadState::Loading,
 				None => UploadState::Failed,
 			};
-			let start = &self.loading.start_command;
-			let known = first && !start.compressed && start.format != FORMAT_PNG;
-			let size = if known && state == UploadState::Loading {
-				self.loading.data_size
-			} else {
-				0
-			};
-			outcome.upload = Some(Upload { first, size, state });
+			outcome.upload = Some(Upload { first, state });
 		}
 		if self.loading.loading_for.is_none() {
 			self.loading.release_buffers();

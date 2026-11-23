@@ -71,20 +71,12 @@ impl ImageRelay {
 			return Chunk::None;
 		}
 		let first = upload.first;
-		// The escape codes the upload is expected to take: chunks like its
-		// first one until its data is in.
-		let mut size = 0;
 		if first {
 			let control = memchr::memchr(b';', body).map_or(body, |end| &body[..end]);
-			let encoded = upload.size.div_ceil(3) * 4;
-			size = match body.len().saturating_sub(control.len() + 1) {
-				0 => encoded,
-				payload => encoded.div_ceil(payload) * (body.len() + 5),
-			};
 			self.command = Some(control.to_vec());
 		}
 		match upload.state {
-			UploadState::Loading => Chunk::More { first, size },
+			UploadState::Loading => Chunk::More { first },
 			UploadState::Failed => {
 				self.command = None;
 				Chunk::Ended { first }

@@ -25,7 +25,7 @@
 //!   the same text and the same non-text events in the same order whatever the
 //!   split.
 
-use std::fmt;
+use std::{collections::VecDeque, fmt, mem, ops::Deref};
 
 use xutf::{Utf8Decoder, Utf8Step};
 
@@ -414,13 +414,10 @@ pub(crate) enum Chunk {
 	/// Not a chunk of one, or not relaying.
 	#[default]
 	None,
-	/// A chunk with more to come; `first` when it started the upload, which
-	/// is expected to take about `size` bytes of escape codes (0: unknown).
+	/// A chunk with more to come.
 	More {
 		/// It started the upload.
 		first: bool,
-		/// The escape codes the whole upload is expected to take.
-		size:  usize,
 	},
 	/// The last chunk: the screen relays the image as `serial`.
 	Relayed {
@@ -496,6 +493,53 @@ fn write_image_ref(serial: u64, out: &mut Vec<u8>) {
 	out.extend_from_slice(b"\x1b\\");
 }
 
+/// An input batch. Only the last mirror consuming a local PTY batch may take
+/// its allocation; small tails must not pin a large reader buffer in replay.
+pub(crate) enum Feed<'a> {
+	Borrowed(&'a [u8]),
+	#[cfg(not(target_arch = "wasm32"))]
+	Owned(&'a mut Vec<u8>),
+}
+
+impl<'a> From<&'a [u8]> for Feed<'a> {
+	fn from(bytes: &'a [u8]) -> Self {
+		Self::Borrowed(bytes)
+	}
+}
+
+impl Deref for Feed<'_> {
+	type Target = [u8];
+
+	fn deref(&self) -> &[u8] {
+		match self {
+			Self::Borrowed(bytes) => bytes,
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Owned(bytes) => bytes,
+		}
+	}
+}
+
+impl Feed<'_> {
+	fn transferable(&mut self) -> Option<&mut Vec<u8>> {
+		match self {
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Owned(bytes) if bytes.len() >= 4096 && bytes.len() >= bytes.capacity() / 2 => Some(bytes),
+			_ => None,
+		}
+	}
+
+	/// Forwards the batch intact, handing off its allocation when possible.
+	pub(crate) fn forward(&mut self, out: &mut Vec<u8>) {
+		if out.is_empty()
+			&& let Some(bytes) = self.transferable()
+		{
+			mem::swap(out, bytes);
+		} else {
+			out.extend_from_slice(self);
+		}
+	}
+}
+
 /// One copy of the output for mirrors ([`Parser::advance_tee`]).
 #[derive(Clone, Debug, Default)]
 struct TeeCopy {
@@ -522,7 +566,7 @@ impl TeeCopy {
 	/// empties [`IMAGE_REF`]s the program wrote.
 	fn extend(
 		&mut self,
-		input: &[u8],
+		mut input: Feed<'_>,
 		base: u64,
 		apcs: &[ApcEnd],
 		pending: Option<u64>,
@@ -531,20 +575,20 @@ impl TeeCopy {
 	) {
 		let end = base + input.len() as u64;
 		let held = &mut self.held;
-		if held.from + held.bytes.len() as u64 != base {
-			// Output was parsed without this copy: what it held passes on,
-			// an upload included.
-			out.extend_from_slice(&held.bytes);
-			held.bytes.clear();
-			held.from = base;
+		if held.end != base {
+			// A gap ends any upload this mirror was holding for a replacement.
+			held.copy_past(held.from, held.end, out);
+			held.discard_before(base);
 			self.upload = None;
+		}
+		if held.from == base && self.upload.is_none() && apcs.is_empty() && pending.is_none() {
+			input.forward(out);
+			held.from = end;
+			held.end = end;
+			return;
 		}
 		// Everything before `done` is copied or dropped.
 		let mut done = held.from;
-		// Whether this output held back an upload, and the escape codes one
-		// that began in it is expected to take.
-		let mut uploading = self.upload.is_some();
-		let mut reserve = 0;
 		for apc in apcs {
 			if apc.begin < done {
 				// Begun before this copy picked up.
@@ -552,7 +596,7 @@ impl TeeCopy {
 			}
 			let Some(relayed) = relayed.as_deref_mut() else {
 				if apc.kind == ApcKind::Blob {
-					held.copy(input, base, done, apc.begin, out);
+					held.copy(&input, base, done, apc.begin, out);
 					done = apc.end;
 				}
 				continue;
@@ -565,12 +609,12 @@ impl TeeCopy {
 				&& apc.begin == last
 			{
 				match chunk {
-					Chunk::More { first: false, .. } => {
+					Chunk::More { first: false } => {
 						self.upload = Some((first, apc.end));
 						continue;
 					},
 					Chunk::Relayed { first: false, serial } => {
-						held.copy(input, base, done, first, out);
+						held.copy(&input, base, done, first, out);
 						write_image_ref(serial, out);
 						relayed.push(serial);
 						done = apc.end;
@@ -584,21 +628,19 @@ impl TeeCopy {
 			// Anything else interrupts an upload held back, which passes on.
 			match apc.kind {
 				ApcKind::Blob => {
-					held.copy(input, base, done, apc.begin, out);
+					held.copy(&input, base, done, apc.begin, out);
 					done = apc.end;
 				},
 				ApcKind::Forged => {
-					held.copy(input, base, done, apc.begin, out);
+					held.copy(&input, base, done, apc.begin, out);
 					out.extend_from_slice(EMPTY_APC);
 					done = apc.end;
 				},
-				ApcKind::Upload(Chunk::More { first: true, size }) => {
+				ApcKind::Upload(Chunk::More { first: true }) => {
 					self.upload = Some((apc.begin, apc.end));
-					uploading = true;
-					reserve = size;
 				},
 				ApcKind::Upload(Chunk::Relayed { first: true, serial }) => {
-					held.copy(input, base, done, apc.begin, out);
+					held.copy(&input, base, done, apc.begin, out);
 					write_image_ref(serial, out);
 					relayed.push(serial);
 					done = apc.end;
@@ -617,42 +659,90 @@ impl TeeCopy {
 			Some((first, _)) => first,
 			None => pending.filter(|&from| from >= done).unwrap_or(end),
 		};
-		held.copy(input, base, done, keep, out);
-		if keep < base {
-			held.bytes.drain(..(keep - held.from) as usize);
+		held.copy(&input, base, done, keep, out);
+		held.discard_before(keep);
+		let start = (keep.max(base) - base) as usize;
+		if start == 0
+			&& let Some(bytes) = input.transferable()
+		{
+			held.push_batch(bytes);
 		} else {
-			held.bytes.clear();
+			held.tail.extend_from_slice(&input[start..]);
 		}
-		if !uploading && held.bytes.capacity() > HELD_KEEP {
-			// The uploads that needed the room are over.
-			held.bytes.shrink_to(held.bytes.len() + input.len());
-		}
-		if self.upload.is_some() {
-			let room = reserve.min(MAX_UPLOAD_RESERVE);
-			held.bytes.reserve(room.saturating_sub(held.bytes.len()));
-		}
-		held
-			.bytes
-			.extend_from_slice(&input[(keep.max(base) - base) as usize..]);
-		held.from = keep;
+		held.end = end;
 	}
 }
-
-/// The most [`TeeCopy`] reserves up front for an upload it holds back.
-const MAX_UPLOAD_RESERVE: usize = 64 << 20;
 
 /// Output [`Parser::advance_tee`] has not copied yet: the stream from the
 /// start of an escape sequence that is, or may still become, an APC string
 /// to the end of the input so far.
 #[derive(Clone, Debug, Default)]
 struct Held {
-	/// The bytes.
-	bytes: Vec<u8>,
-	/// Stream offset of the first of them.
-	from:  u64,
+	/// Whole PTY batches in order, before the small copied tail. An upload's
+	/// raw bytes need materializing together only when the upload fails.
+	batches: VecDeque<Vec<u8>>,
+	tail:    Vec<u8>,
+	from:    u64,
+	end:     u64,
 }
 
 impl Held {
+	fn push_batch(&mut self, bytes: &mut Vec<u8>) {
+		if !self.tail.is_empty() {
+			self.batches.push_back(mem::take(&mut self.tail));
+		}
+		// Hand the producer back any empty scratch buffer.
+		mem::swap(&mut self.tail, bytes);
+	}
+
+	/// Forgets data before `keep`; a partial first batch can survive when
+	/// an interrupted upload ended just as another one began.
+	fn discard_before(&mut self, keep: u64) {
+		if keep >= self.end {
+			self.batches.clear();
+			self.tail.clear();
+			if self.tail.capacity() > HELD_KEEP {
+				self.tail = Vec::new();
+			}
+		} else {
+			let mut drop = (keep - self.from) as usize;
+			while drop > 0 {
+				let Some(first) = self.batches.front_mut() else {
+					self.tail.drain(..drop);
+					break;
+				};
+				if drop < first.len() {
+					first.drain(..drop);
+					break;
+				}
+				drop -= first.len();
+				self.batches.pop_front();
+			}
+		}
+		self.from = keep;
+		self.end = self.end.max(keep);
+	}
+
+	fn copy_past(&self, start: u64, end: u64, out: &mut Vec<u8>) {
+		if start >= end {
+			return;
+		}
+		out.reserve((end - start) as usize);
+		let mut at = self.from;
+		for batch in self.batches.iter().chain([&self.tail]) {
+			let next = at + batch.len() as u64;
+			if start < next {
+				out.extend_from_slice(
+					&batch[start.saturating_sub(at) as usize..(end.min(next) - at) as usize],
+				);
+			}
+			if next >= end {
+				break;
+			}
+			at = next;
+		}
+	}
+
 	/// Copies stream bytes `start..end` to `out`, from the held bytes and
 	/// `input`, the call's input starting at stream offset `base` right
 	/// after them.
@@ -661,8 +751,7 @@ impl Held {
 			return;
 		}
 		if start < base {
-			let held = (start - self.from) as usize..(end.min(base) - self.from) as usize;
-			out.extend_from_slice(&self.bytes[held]);
+			self.copy_past(start, end.min(base), out);
 		}
 		if end > base {
 			out.extend_from_slice(&input[(start.max(base) - base) as usize..(end - base) as usize]);
@@ -753,12 +842,12 @@ impl Parser {
 	pub(crate) fn advance_tee<H: Handler>(
 		&mut self,
 		handler: &mut H,
-		bytes: &[u8],
+		bytes: Feed<'_>,
 		blobless: Option<&mut Vec<u8>>,
 		imageless: Option<&mut Vec<u8>>,
 	) {
 		let base = self.base;
-		self.advance(handler, bytes);
+		self.advance(handler, &bytes);
 		self.relayed.clear();
 		let pending = match self.state {
 			State::Esc => Some(self.esc_at),
@@ -767,7 +856,13 @@ impl Parser {
 		};
 		let apcs = &self.apc_ends;
 		if let Some(out) = blobless {
-			self.blobless.extend(bytes, base, apcs, pending, None, out);
+			if imageless.is_none() {
+				self.blobless.extend(bytes, base, apcs, pending, None, out);
+				return;
+			}
+			self
+				.blobless
+				.extend(Feed::Borrowed(&bytes), base, apcs, pending, None, out);
 		}
 		if let Some(out) = imageless {
 			let relayed = Some(&mut self.relayed);
@@ -1994,7 +2089,7 @@ mod tests {
 		let mut recorder = Recorder::default();
 		let mut tee = |bytes: &[u8]| {
 			let mut out = Vec::new();
-			parser.advance_tee(&mut recorder, bytes, Some(&mut out), None);
+			parser.advance_tee(&mut recorder, Feed::Borrowed(bytes), Some(&mut out), None);
 			String::from_utf8(out).expect("ascii")
 		};
 		// A trailing ESC may begin an APC; the APC is held until it ends, and
@@ -2021,7 +2116,7 @@ mod tests {
 		assert_eq!(tee(b"\x1b_tsp;b;"), "");
 		parser.advance(&mut recorder, b"x");
 		let mut out = Vec::new();
-		parser.advance_tee(&mut recorder, b"y\x1b\\f", Some(&mut out), None);
+		parser.advance_tee(&mut recorder, Feed::Borrowed(b"y\x1b\\f"), Some(&mut out), None);
 		assert_eq!(out, b"\x1b_tsp;b;y\x1b\\f");
 	}
 
@@ -2030,12 +2125,12 @@ mod tests {
 		/// The imageless copy of `bytes`, and the serials it referenced.
 		fn tee(parser: &mut Parser, recorder: &mut Recorder, bytes: &[u8]) -> (String, Vec<u64>) {
 			let mut out = Vec::new();
-			parser.advance_tee(recorder, bytes, None, Some(&mut out));
+			parser.advance_tee(recorder, Feed::Borrowed(bytes), None, Some(&mut out));
 			(String::from_utf8(out).expect("ascii"), parser.relayed().to_vec())
 		}
 		let mut parser = Parser::new();
 		let mut recorder = Recorder::default();
-		let more = |first| Chunk::More { first, size: 0 };
+		let more = |first| Chunk::More { first };
 		let mut copy = |recorder: &mut Recorder, bytes: &[u8]| tee(&mut parser, recorder, bytes);
 		// Chunks back to back are held back, across calls and split anywhere,
 		// and give way to one reference where the last one ended.
@@ -2090,6 +2185,40 @@ mod tests {
 		assert_eq!(tee(&mut parser, &mut recorder, b"\x1b_Gm=1;A\x1b\\"), (String::new(), vec![]));
 		parser.advance(&mut recorder, b"e");
 		assert_eq!(tee(&mut parser, &mut recorder, b"f"), ("\x1b_Gm=1;A\x1b\\f".into(), vec![]));
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn interrupted_images_forward_the_original_bytes_across_owned_batches() {
+		let mut parser = Parser::new();
+		let mut recorder = Recorder::default();
+		recorder.chunks.extend([
+			Chunk::More { first: true },
+			Chunk::More { first: true },
+			Chunk::Ended { first: false },
+		]);
+		let mut first = b"\x1b_Gm=1;".to_vec();
+		first.resize(16_000, b'A');
+		first.extend_from_slice(b"\x1b\\");
+		let mut start = first.clone();
+		start.extend_from_slice(b"\x1b_Gm=1;B");
+		let mut middle = vec![b'B'; 8192];
+		let mut finish = b"\x1b\\".to_vec();
+		let mut out = Vec::new();
+		for batch in [&mut start, &mut middle, &mut finish] {
+			parser.advance_tee(&mut recorder, Feed::Owned(batch), None, Some(&mut out));
+		}
+		// Starting the second upload interrupted the first; the second is
+		// still held. Its bytes straddled the two owned batches.
+		assert_eq!(out, first);
+		out.clear();
+		let last = b"\x1b_G;!\x1b\\after";
+		parser.advance_tee(&mut recorder, Feed::Borrowed(last), None, Some(&mut out));
+		let mut expected = b"\x1b_Gm=1;B".to_vec();
+		expected.extend(std::iter::repeat_n(b'B', 8192));
+		expected.extend_from_slice(b"\x1b\\");
+		expected.extend_from_slice(last);
+		assert_eq!(out, expected);
 	}
 
 	/// A deterministic xorshift generator, so the fuzzing below is repeatable.

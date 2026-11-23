@@ -73,7 +73,7 @@ use crate::{
 	keys::KeyFlagStack,
 	mouse::{MouseEncoding, MouseTracking},
 	notify::{Notifications, NotifySupport},
-	parser::Parser,
+	parser::{Feed, Parser},
 	pointer::PointerStack,
 	prompt_bar::RowBar,
 	reflow::{self, Output as _},
@@ -810,19 +810,20 @@ impl Screen {
 	/// ([`Screen::take_relayed_images`]) replaced by references to them.
 	/// Output that may still be part of an APC string, or of an upload, is
 	/// held back until it ends.
-	pub(crate) fn feed_tee(
+	pub(crate) fn feed_tee<'a>(
 		&mut self,
-		bytes: &[u8],
+		bytes: impl Into<Feed<'a>>,
 		blobless: Option<&mut Vec<u8>>,
 		imageless: Option<&mut Vec<u8>>,
 	) {
 		self.touch();
+		let bytes = bytes.into();
 		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
 		let relaying = imageless.is_some();
 		self.image_relay.relaying(relaying);
 		let mut parser = std::mem::take(&mut self.parser);
 		if blobless.is_none() && !relaying {
-			parser.advance(self, bytes);
+			parser.advance(self, &bytes);
 		} else {
 			parser.advance_tee(self, bytes, blobless, imageless);
 		}
