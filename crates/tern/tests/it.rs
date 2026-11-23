@@ -4,6 +4,7 @@
 
 mod checkout;
 mod hermetic;
+#[cfg(unix)]
 mod json_script;
 
 mod autosave;
