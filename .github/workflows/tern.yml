@@ -546,7 +546,7 @@ jobs:
 
          - name: Build
            env:
-              TERN_IOS_BUILD_NUMBER: ${{ github.run_number }}
+              TERN_IOS_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
            run: tools/ios/testflight.sh "${{ needs.version.outputs.version }}" dist
 
          - name: Record the cache's source tree
