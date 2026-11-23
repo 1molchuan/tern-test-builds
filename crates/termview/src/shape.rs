@@ -87,9 +87,9 @@ const STRIPE_GAP: f32 = 0.18;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outline {
 	/// A filled polygon with these corners.
-	Fill(&'static [[f32; 2]]),
+	Fill(&'static [gfx::Vec2]),
 	/// A polyline through these points, one light box-drawing stroke thick.
-	Line(&'static [[f32; 2]]),
+	Line(&'static [gfx::Vec2]),
 	/// A half ellipse spanning the cell's height from its left (`right`) or
 	/// right edge to the opposite one: filled, or its arc as a light stroke.
 	Half {
@@ -101,17 +101,23 @@ pub enum Outline {
 }
 
 /// ▶: the cell's left edge to a point in the middle of its right edge.
-pub const RIGHT: &[[f32; 2]] = &[[0.0, 0.0], [1.0, 0.5], [0.0, 1.0]];
+pub const RIGHT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 0.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 0.5 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
 /// ◀: [`RIGHT`] mirrored.
-pub const LEFT: &[[f32; 2]] = &[[1.0, 0.0], [0.0, 0.5], [1.0, 1.0]];
+pub const LEFT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 0.0, y: 0.5 }, gfx::Vec2 { x: 1.0, y: 1.0 }];
 /// ◤: the upper left half.
-pub const UPPER_LEFT: &[[f32; 2]] = &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+pub const UPPER_LEFT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 0.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
 /// ◥: the upper right half.
-pub const UPPER_RIGHT: &[[f32; 2]] = &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+pub const UPPER_RIGHT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 0.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 1.0 }];
 /// ◢: the lower right half.
-pub const LOWER_RIGHT: &[[f32; 2]] = &[[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+pub const LOWER_RIGHT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 1.0 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
 /// ◣: the lower left half.
-pub const LOWER_LEFT: &[[f32; 2]] = &[[0.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+pub const LOWER_LEFT: &[gfx::Vec2] =
+	&[gfx::Vec2 { x: 0.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 1.0 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
 
 /// `rect` on device pixels, snapped as the grid snaps cell backgrounds, and
 /// its size in device pixels; `None` when it covers no pixel.
@@ -170,11 +176,11 @@ pub fn rasterize(outline: Outline, pix: &mut PixmapMut<'_>) {
 	let mut pb = PathBuilder::new();
 	let solid = match outline {
 		Outline::Fill(points) | Outline::Line(points) => {
-			for (i, &[x, y]) in points.iter().enumerate() {
+			for (i, p) in points.iter().enumerate() {
 				if i == 0 {
-					pb.move_to(x * w, y * h);
+					pb.move_to(p.x * w, p.y * h);
 				} else {
-					pb.line_to(x * w, y * h);
+					pb.line_to(p.x * w, p.y * h);
 				}
 			}
 			if matches!(outline, Outline::Fill(_)) {
@@ -324,11 +330,21 @@ impl Edge {
 
 	/// The polygon of its fill and the polyline of its line (not for
 	/// [`Self::Round`], which is curved).
-	const fn polygons(self, mirrored: bool) -> (&'static [[f32; 2]], &'static [[f32; 2]]) {
-		const SLASH: &[[f32; 2]] = &[[1.0, 0.0], [0.0, 1.0]];
-		const MID: &[[f32; 2]] = &[[0.5, 0.0], [0.5, 1.0]];
-		const HALF: &[[f32; 2]] = &[[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]];
-		const OTHER_HALF: &[[f32; 2]] = &[[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]];
+	const fn polygons(self, mirrored: bool) -> (&'static [gfx::Vec2], &'static [gfx::Vec2]) {
+		const SLASH: &[gfx::Vec2] = &[gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
+		const MID: &[gfx::Vec2] = &[gfx::Vec2 { x: 0.5, y: 0.0 }, gfx::Vec2 { x: 0.5, y: 1.0 }];
+		const HALF: &[gfx::Vec2] = &[
+			gfx::Vec2 { x: 0.0, y: 0.0 },
+			gfx::Vec2 { x: 0.5, y: 0.0 },
+			gfx::Vec2 { x: 0.5, y: 1.0 },
+			gfx::Vec2 { x: 0.0, y: 1.0 },
+		];
+		const OTHER_HALF: &[gfx::Vec2] = &[
+			gfx::Vec2 { x: 0.5, y: 0.0 },
+			gfx::Vec2 { x: 1.0, y: 0.0 },
+			gfx::Vec2 { x: 1.0, y: 1.0 },
+			gfx::Vec2 { x: 0.5, y: 1.0 },
+		];
 		match (self, mirrored) {
 			(Self::Arrow, false) => (RIGHT, RIGHT),
 			(Self::Arrow, true) => (LEFT, LEFT),
@@ -640,7 +656,12 @@ pub fn prims(
 				} else {
 					(radius(first), radius(last))
 				};
-				let radii = gfx::Radii { tl: [left; 2], bl: [left; 2], tr: [right; 2], br: [right; 2] };
+				let radii = gfx::Radii {
+					tl: gfx::Vec2::splat(left),
+					bl: gfx::Vec2::splat(left),
+					tr: gfx::Vec2::splat(right),
+					br: gfx::Vec2::splat(right),
+				};
 				let rect = gfx::Rect::new(x0, y0, width, y1 - y0);
 				out.push(Prim::Rect { rect, radii, color: color(bg) });
 			},
@@ -740,8 +761,8 @@ pub fn rasterize_edge(outline: Outline, side: Side, pix: &mut PixmapMut<'_>) {
 		Side::Right => (0.0, 1.0),
 	};
 	let mut pb = PathBuilder::new();
-	for (i, &[x, y]) in polygon.iter().enumerate() {
-		let (px, py) = (x.mul_add(cw, shift), y * h);
+	for (i, p) in polygon.iter().enumerate() {
+		let (px, py) = (p.x.mul_add(cw, shift), p.y * h);
 		if i == 0 {
 			pb.move_to(px, py);
 		} else {
@@ -752,8 +773,8 @@ pub fn rasterize_edge(outline: Outline, side: Side, pix: &mut PixmapMut<'_>) {
 	// The overlap: the polygon's whole side, carried on as a band.
 	let ys: Vec<f32> = polygon
 		.iter()
-		.filter(|p| (p[0] - edge).abs() < f32::EPSILON)
-		.map(|p| p[1] * h)
+		.filter(|p| (p.x - edge).abs() < f32::EPSILON)
+		.map(|p| p.y * h)
 		.collect();
 	if let (Some(&a), Some(&b)) =
 		(ys.iter().min_by(|a, b| a.total_cmp(b)), ys.iter().max_by(|a, b| a.total_cmp(b)))
@@ -803,22 +824,22 @@ fn rasterize_round(right: bool, pix: &mut PixmapMut<'_>) {
 /// stroke an eighth of the column wide (whole pixels, at least one), its
 /// sides within the column, its ends run past the top and bottom so the
 /// pixmap's edges cut them square.
-fn rasterize_line(points: &[[f32; 2]], pix: &mut PixmapMut<'_>) {
+fn rasterize_line(points: &[gfx::Vec2], pix: &mut PixmapMut<'_>) {
 	#[expect(clippy::cast_precision_loss, reason = "a cell's size in device pixels")]
 	let (w, h) = (pix.width() as f32, pix.height() as f32);
 	let t = (w / 8.0).round().max(1.0);
 	let (left, span) = (t * 0.5, w - t);
 	let reach = t * h / w.max(1.0);
 	let mut pb = PathBuilder::new();
-	for (i, &[x, y]) in points.iter().enumerate() {
-		let y = if y <= 0.0 {
+	for (i, p) in points.iter().enumerate() {
+		let y = if p.y <= 0.0 {
 			-reach
-		} else if y >= 1.0 {
+		} else if p.y >= 1.0 {
 			h + reach
 		} else {
-			y * h
+			p.y * h
 		};
-		let x = x.mul_add(span, left);
+		let x = p.x.mul_add(span, left);
 		if i == 0 {
 			pb.move_to(x, y);
 		} else {

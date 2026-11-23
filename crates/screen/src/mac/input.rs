@@ -55,8 +55,8 @@ pub struct Injector {
 	/// The last press, for click counting.
 	click:    Option<Click>,
 	/// Scroll amounts below one unit, carried to the next wheel event
-	/// (vertical, horizontal).
-	rest:     [f64; 2],
+	/// (horizontal, vertical).
+	rest:     stencil_math::DVec2,
 	/// Whether Accessibility allowed injection when last asked, and when.
 	trusted:  Option<(bool, Instant)>,
 }
@@ -92,7 +92,7 @@ impl Injector {
 			mods: 0,
 			keys: HashSet::new(),
 			click: None,
-			rest: [0.0; 2],
+			rest: stencil_math::DVec2::ZERO,
 			trusted: None,
 		}
 	}
@@ -313,12 +313,14 @@ impl Injector {
 	/// positive horizontal one: both flip. Fractions carry to the next call.
 	fn wheel_events(&mut self, dx: f32, dy: f32, lines: bool) -> Vec<CFRetained<CGEvent>> {
 		let per = if lines { 1.0 } else { self.scale };
-		let wanted = [self.rest[0] - f64::from(dy) / per, self.rest[1] - f64::from(dx) / per];
+		let wanted = self.rest - stencil_math::DVec2::new(f64::from(dx), f64::from(dy)) / per;
 		let whole = wanted.map(f64::trunc);
-		self.rest = [wanted[0] - whole[0], wanted[1] - whole[1]];
+		self.rest = wanted - whole;
 		#[expect(clippy::cast_possible_truncation, reason = "clamped to i32's range")]
-		let [vertical, horizontal] =
-			whole.map(|amount| amount.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32);
+		let (horizontal, vertical) = (
+			whole.x.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+			whole.y.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+		);
 		if vertical == 0 && horizontal == 0 {
 			return Vec::new();
 		}

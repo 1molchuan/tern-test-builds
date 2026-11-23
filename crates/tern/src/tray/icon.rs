@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use stencil_color::{Rgb8, Rgba8};
 use stencil_icons::IconSet as _;
+use stencil_math::Vec2;
 use stencil_platform::Image;
 use stencil_tern_icons::Icon;
 
@@ -19,7 +20,7 @@ const SCALE: f64 = 2.0;
 
 /// The dot's center, from the icon's top-left corner, in pixels: the corner
 /// the mark leaves free above its right wing.
-const DOT_CENTER: (f32, f32) = (31.0, 5.0);
+const DOT_CENTER: Vec2 = Vec2::new(31.0, 5.0);
 
 /// The dot's radius in pixels.
 const DOT_RADIUS: f32 = 4.0;
@@ -64,12 +65,11 @@ fn template(pixels: Vec<Rgba8>) -> Image {
 /// The mask `mark` with the dot over it: the mark cleared around the dot
 /// ([`DOT_GAP`]), then the dot, both with a pixel of falloff at their edge.
 fn dotted(mark: &[Rgba8]) -> Vec<Rgba8> {
-	let (cx, cy) = DOT_CENTER;
 	(0..SIZE * SIZE)
 		.zip(mark)
 		.map(|(at, pixel)| {
 			let (x, y) = ((at % SIZE) as f32 + 0.5, (at / SIZE) as f32 + 0.5);
-			let distance = (x - cx).hypot(y - cy);
+			let distance = Vec2::new(x, y).distance(DOT_CENTER);
 			let dot = (DOT_RADIUS + 0.5 - distance).clamp(0.0, 1.0);
 			let cleared = (DOT_RADIUS + DOT_GAP + 0.5 - distance).clamp(0.0, 1.0);
 			let alpha = (f32::from(pixel.a()) * (1.0 - cleared)).max(dot * 255.0);
@@ -97,7 +97,7 @@ mod tests {
 		// The ring around the dot is clear.
 		for y in 0..SIZE {
 			for x in 0..SIZE {
-				let distance = (x as f32 + 0.5 - DOT_CENTER.0).hypot(y as f32 + 0.5 - DOT_CENTER.1);
+				let distance = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(DOT_CENTER);
 				if (DOT_RADIUS + 0.6..=DOT_RADIUS + 1.0).contains(&distance) {
 					assert_eq!(alpha(&icons.waiting, x, y), 0, "at {x},{y}");
 				}

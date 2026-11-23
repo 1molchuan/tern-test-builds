@@ -17,6 +17,7 @@
 
 use std::rc::Rc;
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
@@ -195,9 +196,9 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some(mut p) = app.phone_ui.bar.swipes.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - p.x0, ev.y - p.y0);
+	let d = Vec2::new(ev.x, ev.y) - Vec2::new(p.x0, p.y0);
 	if !p.moving {
-		if dx.abs() < SLOP || dx.abs() <= dy.abs() {
+		if d.x.abs() < SLOP || d.x.abs() <= d.y.abs() {
 			return;
 		}
 		p.moving = true;
@@ -208,7 +209,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	ev.prevent();
 	let reach = reach(app, p.wrap);
 	let width = app.ui.rect(p.wrap).w.max(1.0);
-	let raw = (p.from + dx).min(0.0);
+	let raw = (p.from + d.x).min(0.0);
 	// Past its actions the row moves on more slowly (rubber band).
 	p.at = if raw < -reach {
 		-reach + (raw + reach) * RUBBER

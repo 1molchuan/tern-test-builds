@@ -27,7 +27,7 @@ use std::{
 
 use stencil_kit::{Menu as Popover, MenuData, MenuHandle};
 use stencil_platform::{
-	Check, Event, Image, Keymap, Point, PointerButton,
+	Check, Event, Image, Keymap, PointerButton, Vec2,
 	menu::{Command, Entry, Item},
 };
 use stencil_ui::{HasUi, ImageKey, NodeId, PaintCx, Painted, Tag, Ui, css::Property, gfx};
@@ -69,7 +69,7 @@ impl DrawnMenu {
 	/// Shows `rows` with the top-left corner at viewport `at`, kept on
 	/// screen ([`stencil_kit::place_at`]); it takes the focus. The caller
 	/// ends any shown menu first.
-	pub fn open<A: HasUi>(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: [f32; 2]) {
+	pub fn open<A: HasUi>(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: Vec2) {
 		let ending = Rc::new(Ending::default());
 		let mut icons = Vec::new();
 		let rows = items(ui, rows, &mut icons);
@@ -81,7 +81,7 @@ impl DrawnMenu {
 		let handle = Popover::default()
 			.items(items)
 			.on_close(move |_: &mut A| closed.closed.set(true))
-			.open_at(ui, at[0], at[1]);
+			.open_at(ui, at.x, at.y);
 		self.shown = Some(Shown { handle, ending, icons });
 	}
 
@@ -152,7 +152,7 @@ impl DrawnMenu {
 
 /// Whether viewport point `pos` is over popover `root` or one of its open
 /// submenus (which hang outside its box).
-fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Point) -> bool {
+fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Vec2) -> bool {
 	ui.hit_test(pos.x, pos.y)
 		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
 }
@@ -297,7 +297,7 @@ mod tests {
 		stencil_kit::install(&mut doc.ui, &[&stencil_theme_geist::GEIST]);
 		doc.ui.set_viewport(800.0, 600.0, 1.0);
 		let mut drawn = DrawnMenu::default();
-		drawn.open(&mut doc.ui, resolve(&menu(), Target::Linux, "App"), [40.0, 30.0]);
+		drawn.open(&mut doc.ui, resolve(&menu(), Target::Linux, "App"), Vec2::new(40.0, 30.0));
 		doc.ui.update(0.0);
 		(doc, drawn)
 	}
@@ -339,17 +339,17 @@ mod tests {
 	}
 
 	/// Center of the row labeled `label`.
-	fn row(doc: &mut Page, label: &str) -> Point {
+	fn row(doc: &mut Page, label: &str) -> Vec2 {
 		let rows = query(&mut doc.ui, ".mi").expect("selector");
 		let node = rows
 			.into_iter()
 			.find(|&n| doc.ui.text_content(n).starts_with(label))
 			.unwrap_or_else(|| panic!("no row {label}"));
 		let r = doc.ui.rect(node);
-		Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+		r.center()
 	}
 
-	fn click(doc: &mut Page, at: Point) {
+	fn click(doc: &mut Page, at: Vec2) {
 		let (x, y) = (at.x, at.y);
 		let button = PointerButton::Primary;
 		let pointer = stencil_ui::Pointer::MOUSE;
@@ -412,7 +412,7 @@ mod tests {
 		let mods = stencil_platform::Modifiers::default();
 		let button = PointerButton::Secondary;
 		let inside = row(&mut doc, "Cut");
-		let outside = Point { x: 700.0, y: 500.0 };
+		let outside = Vec2 { x: 700.0, y: 500.0 };
 		let moved = |pos| Event::PointerMove { pos, pressed: false, pointer, mods };
 		assert_eq!(drawn.route(&doc.ui, &moved(inside)), Route::Pass);
 		assert_eq!(drawn.route(&doc.ui, &moved(outside)), Route::Swallow);

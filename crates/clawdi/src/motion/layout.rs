@@ -6,7 +6,7 @@
 //! rects carry over unchanged; screen-space helpers ([`WindowGeometry`]) are
 //! converted from AppKit's bottom-left, y-up screen space and say so.
 
-use crate::geom::{Point, Rect, Size};
+use stencil_math::{DRect, DSize, DVec2};
 
 /// A hit shape normalized to the cat draw rect (0…1 across it, y down).
 #[derive(Clone, Copy, Debug)]
@@ -18,26 +18,28 @@ enum Shape {
 }
 
 impl Shape {
-	/// Whether normalized `(x, y)` lies inside.
-	fn contains(self, x: f64, y: f64) -> bool {
+	/// Whether normalized `point` lies inside.
+	fn contains(self, point: DVec2) -> bool {
 		match self {
-			Self::Ellipse { cx, cy, rx, ry } => ellipse(x, y, cx, cy, rx, ry),
-			Self::Box { x0, y0, x1, y1 } => (x0..=x1).contains(&x) && (y0..=y1).contains(&y),
+			Self::Ellipse { cx, cy, rx, ry } => ellipse(point.x, point.y, cx, cy, rx, ry),
+			Self::Box { x0, y0, x1, y1 } => {
+				(x0..=x1).contains(&point.x) && (y0..=y1).contains(&point.y)
+			},
 		}
 	}
 
 	/// Its bounding box in `bounds`.
-	fn bounding(self, bounds: Rect) -> Rect {
+	fn bounding(self, bounds: DRect) -> DRect {
 		let (x0, y0, x1, y1) = match self {
 			Self::Ellipse { cx, cy, rx, ry } => (cx - rx, cy - ry, cx + rx, cy + ry),
 			Self::Box { x0, y0, x1, y1 } => (x0, y0, x1, y1),
 		};
-		Rect {
-			x:      bounds.x + x0 * bounds.width,
-			y:      bounds.y + y0 * bounds.height,
-			width:  (x1 - x0) * bounds.width,
-			height: (y1 - y0) * bounds.height,
-		}
+		DRect::new(
+			bounds.x + x0 * bounds.w,
+			bounds.y + y0 * bounds.h,
+			(x1 - x0) * bounds.w,
+			(y1 - y0) * bounds.h,
+		)
 	}
 }
 
@@ -66,12 +68,12 @@ impl CatHitTester {
 	/// Both are view points, top-left origin, y down; the shapes are
 	/// normalized to `bounds` with `y` measured from its top (as in the
 	/// flipped Swift view). `stretched` swaps in the tall lifted silhouette.
-	pub fn is_cat_hit(point: Point, bounds: Rect, stretched: bool) -> bool {
-		if bounds.width <= 0.0 || bounds.height <= 0.0 {
+	pub fn is_cat_hit(point: DVec2, bounds: DRect, stretched: bool) -> bool {
+		if bounds.w <= 0.0 || bounds.h <= 0.0 {
 			return false;
 		}
-		let (x, y) = normalized(point, bounds);
-		shapes(stretched).iter().any(|shape| shape.contains(x, y))
+		let point = normalized(point, bounds);
+		shapes(stretched).iter().any(|shape| shape.contains(point))
 	}
 
 	/// The hit shapes of the cat drawn in `bounds` (view points) as their
@@ -79,7 +81,7 @@ impl CatHitTester {
 	/// (else the box itself): their union is what
 	/// [`is_cat_hit`](Self::is_cat_hit) hits. For elements standing in for
 	/// the shapes (the window's input region).
-	pub fn hit_shapes(bounds: Rect, stretched: bool) -> impl Iterator<Item = (Rect, bool)> {
+	pub fn hit_shapes(bounds: DRect, stretched: bool) -> impl Iterator<Item = (DRect, bool)> {
 		shapes(stretched)
 			.iter()
 			.map(move |&shape| (shape.bounding(bounds), matches!(shape, Shape::Ellipse { .. })))
@@ -87,23 +89,23 @@ impl CatHitTester {
 
 	/// Whether `point` is over the cat's head in `bounds` (view points,
 	/// top-left origin, y down).
-	pub fn is_head(point: Point, bounds: Rect) -> bool {
-		let (x, y) = normalized(point, bounds);
-		ellipse(x, y, 0.40, 0.33, 0.25, 0.23)
+	pub fn is_head(point: DVec2, bounds: DRect) -> bool {
+		let point = normalized(point, bounds);
+		ellipse(point.x, point.y, 0.40, 0.33, 0.25, 0.23)
 	}
 
 	/// Face offset (pose units, y down) that leans the purring face toward
 	/// the petting cursor at `point` inside `cat_rect` (view points, y down):
 	/// the cursor's normalized offset from the head center, clamped to ±1 and
 	/// scaled to 1.15 × 0.75. Zero for an empty rect.
-	pub fn purr_face_offset(point: Point, cat_rect: Rect) -> Point {
-		if cat_rect.width <= 0.0 || cat_rect.height <= 0.0 {
-			return Point::default();
+	pub fn purr_face_offset(point: DVec2, cat_rect: DRect) -> DVec2 {
+		if cat_rect.w <= 0.0 || cat_rect.h <= 0.0 {
+			return DVec2::default();
 		}
-		let (nx, ny) = normalized(point, cat_rect);
-		let dx = ((nx - 0.40) / 0.25).clamp(-1.0, 1.0);
-		let dy = ((ny - 0.33) / 0.23).clamp(-1.0, 1.0);
-		Point { x: dx * 1.15, y: dy * 0.75 }
+		let n = normalized(point, cat_rect);
+		let d = ((n - DVec2::new(0.40, 0.33)) / DVec2::new(0.25, 0.23))
+			.clamp(DVec2::splat(-1.0), DVec2::splat(1.0));
+		d * DVec2::new(1.15, 0.75)
 	}
 }
 
@@ -113,8 +115,8 @@ const fn shapes(stretched: bool) -> &'static [Shape] {
 }
 
 /// `point` relative to `bounds`, normalized to 0…1 across it.
-fn normalized(point: Point, bounds: Rect) -> (f64, f64) {
-	((point.x - bounds.x) / bounds.width, (point.y - bounds.y) / bounds.height)
+fn normalized(point: DVec2, bounds: DRect) -> DVec2 {
+	(point - bounds.origin()) / DVec2::from(bounds.size())
 }
 
 /// Whether normalized `(x, y)` lies inside the ellipse at `(cx, cy)` with
@@ -130,10 +132,10 @@ fn ellipse(x: f64, y: f64, cx: f64, cy: f64, rx: f64, ry: f64) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StretchBand {
 	/// Crop in frame pixels (top-down rows).
-	pub source: Rect,
+	pub source: DRect,
 	/// Destination in view points (top-left origin, y down); the caller adds
 	/// the band's horizontal chain offset.
-	pub dest:   Rect,
+	pub dest:   DRect,
 }
 
 /// Pose placement inside the pet view.
@@ -153,18 +155,13 @@ impl CatLayout {
 	/// preserving aspect ratio and centering (SVG `xMidYMid meet`). Square
 	/// poses fill the rect; tall and wide poses keep their shape. Symmetric,
 	/// so identical in either vertical orientation.
-	pub fn fitted_rect(image_width: u32, image_height: u32, cat_rect: Rect) -> Rect {
+	pub fn fitted_rect(image_width: u32, image_height: u32, cat_rect: DRect) -> DRect {
 		let iw = f64::from(image_width.max(1));
 		let ih = f64::from(image_height.max(1));
-		let scale = (cat_rect.width / iw).min(cat_rect.height / ih);
+		let scale = (cat_rect.w / iw).min(cat_rect.h / ih);
 		let w = iw * scale;
 		let h = ih * scale;
-		Rect {
-			x:      cat_rect.x + cat_rect.width / 2.0 - w / 2.0,
-			y:      cat_rect.y + cat_rect.height / 2.0 - h / 2.0,
-			width:  w,
-			height: h,
-		}
+		DRect::from_center_size(cat_rect.center(), DSize::new(w, h))
 	}
 
 	/// Crop and destination of band `index` of `count` of a stretch pose
@@ -180,7 +177,7 @@ impl CatLayout {
 		count: u32,
 		image_width: u32,
 		image_height: u32,
-		fitted: Rect,
+		fitted: DRect,
 	) -> StretchBand {
 		let bands = count.max(1);
 		let height = image_height.max(1);
@@ -191,20 +188,20 @@ impl CatLayout {
 		} else {
 			band_height
 		};
-		let scale = fitted.height / f64::from(height);
+		let scale = fitted.h / f64::from(height);
 		StretchBand {
-			source: Rect {
-				x:      0.0,
-				y:      f64::from(source_y),
-				width:  f64::from(image_width),
-				height: f64::from(source_height),
-			},
-			dest:   Rect {
-				x:      fitted.x,
-				y:      fitted.y + f64::from(source_y) * scale,
-				width:  fitted.width,
-				height: f64::from(source_height) * scale,
-			},
+			source: DRect::new(
+				0.0,
+				f64::from(source_y),
+				f64::from(image_width),
+				f64::from(source_height),
+			),
+			dest:   DRect::new(
+				fitted.x,
+				fitted.y + f64::from(source_y) * scale,
+				fitted.w,
+				f64::from(source_height) * scale,
+			),
 		}
 	}
 
@@ -219,16 +216,16 @@ impl CatLayout {
 	/// top of the resting square `cat_rect`, so the body elongates downward
 	/// into the dangle room below the square. View points, top-left origin, y
 	/// down (as in the flipped Swift view).
-	pub fn lifted_rect(image_width: u32, image_height: u32, cat_rect: Rect) -> Rect {
-		let scale = Self::lift_scale(cat_rect.height);
+	pub fn lifted_rect(image_width: u32, image_height: u32, cat_rect: DRect) -> DRect {
+		let scale = Self::lift_scale(cat_rect.h);
 		let w = f64::from(image_width.max(1)) * scale;
 		let h = f64::from(image_height.max(1)) * scale;
-		Rect {
-			x:      cat_rect.x + cat_rect.width / 2.0 - w / 2.0,
-			y:      cat_rect.y + Self::LIFT_HEAD_INSET * cat_rect.height,
-			width:  w,
-			height: h,
-		}
+		DRect::new(
+			cat_rect.x + cat_rect.w / 2.0 - w / 2.0,
+			cat_rect.y + Self::LIFT_HEAD_INSET * cat_rect.h,
+			w,
+			h,
+		)
 	}
 
 	/// Vertical span, measured down from the resting square's top, the
@@ -243,20 +240,20 @@ impl CatLayout {
 	/// and placed [`WindowGeometry::CAT_TOP_FRACTION`] down the slack above
 	/// it. View points, top-left origin, y down (as in the flipped Swift
 	/// view).
-	pub fn cat_draw_rect(bounds: Size, resting_height: f64, sky_room: f64) -> Rect {
-		let usable = (bounds.height - sky_room).max(0.0);
+	pub fn cat_draw_rect(bounds: DSize, resting_height: f64, sky_room: f64) -> DRect {
+		let usable = (bounds.h - sky_room).max(0.0);
 		let resting = if resting_height > 0.0 {
 			resting_height.min(usable)
 		} else {
 			usable
 		};
-		let side = bounds.width.min(resting);
-		Rect {
-			x:      (bounds.width - side) * 0.5,
-			y:      sky_room + (resting - side) * WindowGeometry::CAT_TOP_FRACTION,
-			width:  side,
-			height: side,
-		}
+		let side = bounds.w.min(resting);
+		DRect::new(
+			(bounds.w - side) * 0.5,
+			sky_room + (resting - side) * WindowGeometry::CAT_TOP_FRACTION,
+			side,
+			side,
+		)
 	}
 }
 
@@ -316,13 +313,13 @@ impl WindowGeometry {
 
 	/// Window size: the resting region plus dangle room below it and the sky
 	/// band above.
-	pub fn window_size(pet_size: u32) -> Size {
+	pub fn window_size(pet_size: u32) -> DSize {
 		let width = Self::window_width(pet_size);
 		let resting = Self::resting_height(pet_size);
 		let side = width.min(resting);
 		let cat_top = (resting - side) * Self::CAT_TOP_FRACTION;
 		let height = resting.max((cat_top + CatLayout::lift_room_below(side)).round());
-		Size { width, height: height + Self::sky_room(pet_size) }
+		DSize::new(width, height + Self::sky_room(pet_size))
 	}
 
 	/// Default window origin (top-left corner, screen points, y down) in the
@@ -330,69 +327,59 @@ impl WindowGeometry {
 	/// its right edge and 100 points down from its top. Converted from
 	/// AppKit's bottom-left origin, where the same spot was
 	/// `minY + height - windowHeight - 100`.
-	pub fn default_position(display_frame: Rect, window_size: Size) -> Point {
-		Point {
-			x: display_frame.x + display_frame.width - window_size.width - Self::DEFAULT_RIGHT_MARGIN,
-			y: display_frame.y + Self::DEFAULT_TOP_MARGIN,
-		}
+	pub fn default_position(display_frame: DRect, window_size: DSize) -> DVec2 {
+		DVec2::new(
+			display_frame.x + display_frame.w - window_size.w - Self::DEFAULT_RIGHT_MARGIN,
+			display_frame.y + Self::DEFAULT_TOP_MARGIN,
+		)
 	}
 
 	/// Whether a window at `origin` (top-left corner) of `size` overlaps any
 	/// of the screen work areas `screens`, each inset by 20 points, with a
 	/// non-empty intersection. Screen points, top-left origin, y down; the
 	/// test is symmetric, so identical to the AppKit original.
-	pub fn is_visible(origin: Point, size: Size, screens: &[Rect]) -> bool {
+	pub fn is_visible(origin: DVec2, size: DSize, screens: &[DRect]) -> bool {
 		let (left, top) = (origin.x, origin.y);
-		let (right, bottom) = (left + size.width, top + size.height);
+		let (right, bottom) = (left + size.w, top + size.h);
 		screens.iter().any(|screen| {
 			let b = inset(*screen, Self::VISIBLE_INSET);
-			b.width >= 0.0
-				&& b.height >= 0.0
+			b.w >= 0.0
+				&& b.h >= 0.0
 				&& right > b.x
-				&& left < b.x + b.width
+				&& left < b.x + b.w
 				&& bottom > b.y
-				&& top < b.y + b.height
+				&& top < b.y + b.h
 		})
 	}
 
 	/// Temporarily expanded square of the stretch sequence: 90 % of the work
 	/// area's height, centered in `work_area`. Screen points (symmetric, so
 	/// either orientation).
-	pub fn expanded_sequence_frame(work_area: Rect) -> Rect {
-		let side = work_area.height * Self::EXPANDED_FRACTION;
-		Rect {
-			x:      work_area.x + work_area.width / 2.0 - side / 2.0,
-			y:      work_area.y + work_area.height / 2.0 - side / 2.0,
-			width:  side,
-			height: side,
-		}
+	pub fn expanded_sequence_frame(work_area: DRect) -> DRect {
+		let side = work_area.h * Self::EXPANDED_FRACTION;
+		DRect::from_center_size(work_area.center(), DSize::splat(side))
 	}
 }
 
 /// `rect` shrunk by `by` on every side.
-fn inset(rect: Rect, by: f64) -> Rect {
-	Rect {
-		x:      rect.x + by,
-		y:      rect.y + by,
-		width:  rect.width - 2.0 * by,
-		height: rect.height - 2.0 * by,
-	}
+fn inset(rect: DRect, by: f64) -> DRect {
+	rect.outset(-by)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	fn max_y(r: Rect) -> f64 {
-		r.y + r.height
+	fn max_y(r: DRect) -> f64 {
+		r.bottom()
 	}
 
-	fn mid_x(r: Rect) -> f64 {
-		r.x + r.width / 2.0
+	fn mid_x(r: DRect) -> f64 {
+		r.center().x
 	}
 
-	fn mid_y(r: Rect) -> f64 {
-		r.y + r.height / 2.0
+	fn mid_y(r: DRect) -> f64 {
+		r.center().y
 	}
 
 	fn close(a: f64, b: f64, accuracy: f64) -> bool {
@@ -401,27 +388,27 @@ mod tests {
 
 	#[test]
 	fn hit_tester_finds_head_and_body_but_not_corners() {
-		let bounds = Rect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
-		assert!(CatHitTester::is_cat_hit(Point { x: 40.0, y: 30.0 }, bounds, false));
-		assert!(CatHitTester::is_head(Point { x: 40.0, y: 30.0 }, bounds));
-		assert!(!CatHitTester::is_cat_hit(Point { x: 5.0, y: 95.0 }, bounds, false));
-		assert!(!CatHitTester::is_cat_hit(Point { x: 40.0, y: 30.0 }, Rect::default(), false));
+		let bounds = DRect::new(0.0, 0.0, 100.0, 100.0);
+		assert!(CatHitTester::is_cat_hit(DVec2::new(40.0, 30.0), bounds, false));
+		assert!(CatHitTester::is_head(DVec2::new(40.0, 30.0), bounds));
+		assert!(!CatHitTester::is_cat_hit(DVec2::new(5.0, 95.0), bounds, false));
+		assert!(!CatHitTester::is_cat_hit(DVec2::new(40.0, 30.0), DRect::default(), false));
 	}
 
 	#[test]
 	fn hit_shape_boxes_cover_every_hit() {
-		let bounds = Rect { x: 10.0, y: 20.0, width: 100.0, height: 160.0 };
+		let bounds = DRect::new(10.0, 20.0, 100.0, 160.0);
 		for stretched in [false, true] {
-			let boxes: Vec<Rect> = CatHitTester::hit_shapes(bounds, stretched)
+			let boxes: Vec<DRect> = CatHitTester::hit_shapes(bounds, stretched)
 				.map(|(r, _)| r)
 				.collect();
-			let inside = |p: Point, r: &Rect| {
-				(r.x..=r.x + r.width).contains(&p.x) && (r.y..=r.y + r.height).contains(&p.y)
+			let inside = |p: DVec2, r: &DRect| {
+				(r.x..=r.x + r.w).contains(&p.x) && (r.y..=r.y + r.h).contains(&p.y)
 			};
 			let mut hits = 0;
 			for i in 0..=100 {
 				for j in 0..=100 {
-					let p = Point { x: 5.0 + f64::from(i) * 1.1, y: 15.0 + f64::from(j) * 1.7 };
+					let p = DVec2::new(5.0 + f64::from(i) * 1.1, 15.0 + f64::from(j) * 1.7);
 					if CatHitTester::is_cat_hit(p, bounds, stretched) {
 						hits += 1;
 						assert!(boxes.iter().any(|r| inside(p, r)), "{p:?} (stretched {stretched})");
@@ -429,25 +416,25 @@ mod tests {
 				}
 			}
 			assert!(hits > 1000, "the grid samples the cat");
-			let corner = Point { x: 11.0, y: 21.0 };
+			let corner = DVec2::new(11.0, 21.0);
 			assert!(!boxes.iter().any(|r| inside(corner, r)), "the draw rect's corner passes");
 		}
 	}
 
 	#[test]
 	fn stretched_hit_follows_the_tall_silhouette() {
-		let bounds = Rect { x: 10.0, y: 20.0, width: 100.0, height: 100.0 };
+		let bounds = DRect::new(10.0, 20.0, 100.0, 100.0);
 		// Head near the top of the stretched shape, body down the middle.
-		assert!(CatHitTester::is_cat_hit(Point { x: 60.0, y: 40.0 }, bounds, true));
-		assert!(CatHitTester::is_cat_hit(Point { x: 60.0, y: 100.0 }, bounds, true));
+		assert!(CatHitTester::is_cat_hit(DVec2::new(60.0, 40.0), bounds, true));
+		assert!(CatHitTester::is_cat_hit(DVec2::new(60.0, 100.0), bounds, true));
 		// The resting body's wide lower-right is empty when stretched.
-		assert!(!CatHitTester::is_cat_hit(Point { x: 90.0, y: 85.0 }, bounds, true));
-		assert!(CatHitTester::is_cat_hit(Point { x: 90.0, y: 85.0 }, bounds, false));
+		assert!(!CatHitTester::is_cat_hit(DVec2::new(90.0, 85.0), bounds, true));
+		assert!(CatHitTester::is_cat_hit(DVec2::new(90.0, 85.0), bounds, false));
 	}
 
 	#[test]
 	fn stretch_bands_tile_fitted_rect_and_reassemble_head_up() {
-		let fitted = Rect { x: 174.0, y: 0.0, width: 132.0, height: 480.0 };
+		let fitted = DRect::new(174.0, 0.0, 132.0, 480.0);
 		let count = 6;
 		let bands: Vec<_> = (0..count)
 			.map(|i| CatLayout::stretch_band(i, count, 40, 145, fitted))
@@ -474,30 +461,30 @@ mod tests {
 
 	#[test]
 	fn fitted_rect_preserves_pose_aspect_ratio() {
-		let square = Rect { x: 10.0, y: 0.0, width: 480.0, height: 480.0 };
+		let square = DRect::new(10.0, 0.0, 480.0, 480.0);
 		assert_eq!(CatLayout::fitted_rect(50, 50, square), square);
 
 		let stretch = CatLayout::fitted_rect(40, 145, square);
-		assert!(close(stretch.height, 480.0, 0.001));
-		assert!(close(stretch.width, 480.0 * 40.0 / 145.0, 0.001));
+		assert!(close(stretch.h, 480.0, 0.001));
+		assert!(close(stretch.w, 480.0 * 40.0 / 145.0, 0.001));
 		assert!(close(mid_x(stretch), mid_x(square), 0.001));
 		assert!(close(stretch.y, square.y, 0.001));
-		assert!(close(stretch.width / stretch.height, 40.0 / 145.0, 0.0001));
+		assert!(close(stretch.w / stretch.h, 40.0 / 145.0, 0.0001));
 
 		let wide = CatLayout::fitted_rect(72, 56, square);
-		assert!(close(wide.width, 480.0, 0.001));
-		assert!(close(wide.height, 480.0 * 56.0 / 72.0, 0.001));
+		assert!(close(wide.w, 480.0, 0.001));
+		assert!(close(wide.h, 480.0 * 56.0 / 72.0, 0.001));
 		assert!(close(mid_y(wide), mid_y(square), 0.001));
 	}
 
 	#[test]
 	fn lift_pins_head_and_dangles_below_resting_square() {
-		let cat_rect = Rect { x: 10.0, y: 0.0, width: 480.0, height: 480.0 };
+		let cat_rect = DRect::new(10.0, 0.0, 480.0, 480.0);
 		let lifted = CatLayout::lifted_rect(40, 145, cat_rect);
 		let fitted = CatLayout::fitted_rect(40, 145, cat_rect);
-		assert!(lifted.width > fitted.width, "lift renders larger than fit-to-square");
+		assert!(lifted.w > fitted.w, "lift renders larger than fit-to-square");
 		assert!(close(mid_x(lifted), mid_x(cat_rect), 0.5));
-		assert!(close(lifted.y, cat_rect.y + CatLayout::LIFT_HEAD_INSET * cat_rect.height, 0.5));
+		assert!(close(lifted.y, cat_rect.y + CatLayout::LIFT_HEAD_INSET * cat_rect.h, 0.5));
 		assert!(lifted.y < mid_y(cat_rect), "head stays in the top region");
 		assert!(max_y(lifted) > max_y(cat_rect), "body hangs below the resting square");
 	}
@@ -509,10 +496,10 @@ mod tests {
 			let size = WindowGeometry::window_size(pet_size);
 			let side = WindowGeometry::cat_side(pet_size);
 			assert!(close(side, WindowGeometry::window_width(pet_size).min(resting), 0.5));
-			assert!(size.width >= WindowGeometry::window_width(pet_size));
+			assert!(size.w >= WindowGeometry::window_width(pet_size));
 			let cat_top = (resting - side) * WindowGeometry::CAT_TOP_FRACTION;
 			let sky = WindowGeometry::sky_room(pet_size);
-			assert!(size.height >= sky + cat_top + side + 1.0, "sky above and hang room below");
+			assert!(size.h >= sky + cat_top + side + 1.0, "sky above and hang room below");
 			assert!(sky >= side * 0.6 - 1.0, "sky room covers an edit-pop apex");
 		}
 	}
@@ -528,7 +515,7 @@ mod tests {
 			);
 			assert!(cat_rect.y >= WindowGeometry::sky_room(pet_size));
 			assert!(
-				cat_rect.y + CatLayout::lift_room_below(cat_rect.height) <= size.height + 0.5,
+				cat_rect.y + CatLayout::lift_room_below(cat_rect.h) <= size.h + 0.5,
 				"reserved dangle room lies inside the window"
 			);
 		}
@@ -536,35 +523,35 @@ mod tests {
 
 	#[test]
 	fn cat_draw_rect_caps_to_resting_height_but_fills_expanded_window() {
-		let normal = CatLayout::cat_draw_rect(Size { width: 500.0, height: 1123.0 }, 480.0, 0.0);
-		assert!(close(normal.height, 480.0, 0.5));
+		let normal = CatLayout::cat_draw_rect(DSize::new(500.0, 1123.0), 480.0, 0.0);
+		assert!(close(normal.h, 480.0, 0.5));
 		assert!(close(normal.y, 0.0, 0.5));
-		let expanded = CatLayout::cat_draw_rect(Size { width: 1000.0, height: 1000.0 }, 1000.0, 0.0);
-		assert!(close(expanded.height, 1000.0, 0.5));
-		let unconfigured = CatLayout::cat_draw_rect(Size { width: 250.0, height: 250.0 }, 0.0, 0.0);
-		assert!(close(unconfigured.height, 250.0, 0.5));
+		let expanded = CatLayout::cat_draw_rect(DSize::new(1000.0, 1000.0), 1000.0, 0.0);
+		assert!(close(expanded.h, 1000.0, 0.5));
+		let unconfigured = CatLayout::cat_draw_rect(DSize::new(250.0, 250.0), 0.0, 0.0);
+		assert!(close(unconfigured.h, 250.0, 0.5));
 		// The sky band pushes the square down.
-		let sky = CatLayout::cat_draw_rect(Size { width: 500.0, height: 1411.0 }, 480.0, 288.0);
+		let sky = CatLayout::cat_draw_rect(DSize::new(500.0, 1411.0), 480.0, 288.0);
 		assert!(close(sky.y, 288.0, 0.5));
 	}
 
 	#[test]
 	fn default_position_sits_top_right_of_the_work_area() {
-		let display = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 875.0 };
-		let size = Size { width: 500.0, height: 1411.0 };
+		let display = DRect::new(0.0, 25.0, 1440.0, 875.0);
+		let size = DSize::new(500.0, 1411.0);
 		let origin = WindowGeometry::default_position(display, size);
-		assert_eq!(origin, Point { x: 860.0, y: 125.0 });
+		assert_eq!(origin, DVec2::new(860.0, 125.0));
 	}
 
 	#[test]
 	fn visibility_needs_overlap_with_an_inset_work_area() {
-		let screens = [Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }];
-		let size = Size { width: 500.0, height: 600.0 };
-		assert!(WindowGeometry::is_visible(Point { x: 100.0, y: 100.0 }, size, &screens));
+		let screens = [DRect::new(0.0, 0.0, 1440.0, 900.0)];
+		let size = DSize::new(500.0, 600.0);
+		assert!(WindowGeometry::is_visible(DVec2::new(100.0, 100.0), size, &screens));
 		// Overlapping only the 20-point edge band does not count.
-		assert!(!WindowGeometry::is_visible(Point { x: 1430.0, y: 100.0 }, size, &screens));
-		assert!(!WindowGeometry::is_visible(Point { x: 100.0, y: -590.0 }, size, &screens));
-		assert!(WindowGeometry::is_visible(Point { x: 100.0, y: -570.0 }, size, &screens));
-		assert!(!WindowGeometry::is_visible(Point { x: 100.0, y: 100.0 }, size, &[]));
+		assert!(!WindowGeometry::is_visible(DVec2::new(1430.0, 100.0), size, &screens));
+		assert!(!WindowGeometry::is_visible(DVec2::new(100.0, -590.0), size, &screens));
+		assert!(WindowGeometry::is_visible(DVec2::new(100.0, -570.0), size, &screens));
+		assert!(!WindowGeometry::is_visible(DVec2::new(100.0, 100.0), size, &[]));
 	}
 }

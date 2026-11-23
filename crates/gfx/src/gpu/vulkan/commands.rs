@@ -8,6 +8,7 @@ use std::{
 
 use ash::vk;
 use smallvec::SmallVec;
+use stencil_math::Rect;
 
 use super::{
 	Vulkan,
@@ -208,7 +209,7 @@ impl Commands {
 			.image_layout(plan.key.color.ops.during)
 			.load_op(plan.key.color.ops.load)
 			.store_op(plan.key.color.ops.store)
-			.clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: plan.clear } });
+			.clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: plan.clear.0 } });
 		if let Some(resolve) = desc.resolve {
 			color_attachment = color_attachment
 				.resolve_mode(vk::ResolveModeFlags::AVERAGE)
@@ -268,7 +269,7 @@ impl Commands {
 		// One clear value per attachment, in the render pass's order; the
 		// resolve's is not read.
 		let mut clears: SmallVec<[vk::ClearValue; 3]> = SmallVec::new();
-		clears.push(vk::ClearValue { color: vk::ClearColorValue { float32: plan.clear } });
+		clears.push(vk::ClearValue { color: vk::ClearColorValue { float32: plan.clear.0 } });
 		if desc.resolve.is_some() {
 			clears.push(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } });
 		}
@@ -491,16 +492,16 @@ impl backend::Commands<Vulkan> for Commands {
 		}
 	}
 
-	fn viewport(&mut self, rect: [f32; 4]) {
+	fn viewport(&mut self, rect: Rect) {
 		if self.open.as_ref().is_none_or(|open| open.skipped) || self.recorder.is_none() {
 			return;
 		}
 		// Clip space is y-up: the viewport flips y.
 		let viewport = [vk::Viewport {
-			x:         rect[0],
-			y:         rect[1] + rect[3],
-			width:     rect[2],
-			height:    -rect[3],
+			x:         rect.x,
+			y:         rect.y + rect.h,
+			width:     rect.w,
+			height:    -rect.h,
 			min_depth: 0.0,
 			max_depth: 1.0,
 		}];

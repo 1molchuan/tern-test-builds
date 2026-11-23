@@ -118,9 +118,10 @@ fn warp_active(_: &ComputedStyle, args: &[Value]) -> bool {
 fn warp_reach(
 	style: &ComputedStyle,
 	args: &[Value],
-	[w, h]: [f32; 2],
+	size: gfx::Size,
 	bounds: gfx::Rect,
 ) -> gfx::Rect {
+	let (w, h) = (size.w, size.h);
 	match warp(args) {
 		Some(warp) if warp.progress > 0.0 => bounds.union(&rect(style, &warp.target, w, h)),
 		_ => bounds,
@@ -139,7 +140,7 @@ fn warp_to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>
 	if cx.reduced_motion() {
 		out.push(gfx::Filter::Opacity(1.0 - progress));
 	} else {
-		let [w, h] = cx.size;
+		let (w, h) = (cx.size.w, cx.size.h);
 		out.push(gpu::snapshot_warp(progress, rect(cx.style, &warp.target, w, h), warp.curvature));
 	}
 }

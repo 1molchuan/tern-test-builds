@@ -46,6 +46,7 @@
 //! `keys`).
 
 use stencil_kit::drag::{self, Arm, Axis, Zone};
+use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
@@ -286,7 +287,7 @@ pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
 /// drag of `dragged`.
 pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 	if ev.button == PointerButton::Primary && !ev.mods.secondary {
-		app.pane_drag.press = Some((dragged, Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both)));
+		app.pane_drag.press = Some((dragged, Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both)));
 	}
 }
 
@@ -296,7 +297,7 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	let Some((dragged, arm)) = &mut app.pane_drag.press else {
 		return;
 	};
-	if !arm.advance([ev.x, ev.y]) {
+	if !arm.advance(Vec2::new(ev.x, ev.y)) {
 		return;
 	}
 	let dragged = *dragged;
@@ -487,7 +488,6 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	app.pane_drag.hover = hover;
 	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
 	let stage = app.ui.box_size(app.stage.root());
-	let stage = [stage.w, stage.h];
 	let moved = app.pane_drag.dragging.and_then(Dragged::pane);
 	let size = moved
 		.and_then(|p| app.session.pane(p))
@@ -496,7 +496,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	let glimpse = moved.is_some_and(|p| app.session.is_glimpse(p));
 	let area = hover.and_then(|h| {
 		let tab = app.session.tab()?;
-		let (panes, _) = tab.root.layout(Rect::FULL);
+		let (panes, _) = tab.root.layout(crate::layout::FULL);
 		let r = panes.iter().find(|(id, _)| *id == h.pane)?.1;
 		Some((zone(r, h.place, stage, size), h.place))
 	});
@@ -553,7 +553,6 @@ pub fn show_zone(app: &mut Tern, zone: Option<(Rect, &str)>) {
 /// itself, as a centered card) labeled as given, or hides it.
 pub fn show_on_pane(app: &mut Tern, target: Option<(u64, Place, &str)>) {
 	let stage = app.ui.box_size(app.stage.root());
-	let stage = [stage.w, stage.h];
 	let area = target.and_then(|(pane, place, label)| {
 		let r = pane_rect(app, pane)?;
 		Some((pane, zone(r, place, stage, crate::session::pip::TERMINAL_SIZE), place, label))
@@ -592,13 +591,13 @@ fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
 
 /// The part of pane rectangle `r` a drop at `place` fills (a float: a
 /// `PiP` of `size` px in that corner, on a stage of `stage` px).
-fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
+fn zone(r: Rect, place: Place, stage: Size, size: Size) -> Rect {
 	match place {
 		Place::Float(corner) => {
 			let inset = 12.0;
-			let (sw, sh) = (stage[0].max(1.0), stage[1].max(1.0));
-			let w = size.0.min(r.w * sw * 0.7) / sw;
-			let h = size.1.min(r.h * sh * 0.7) / sh;
+			let (sw, sh) = (stage.w.max(1.0), stage.h.max(1.0));
+			let w = size.w.min(r.w * sw * 0.7) / sw;
+			let h = size.h.min(r.h * sh * 0.7) / sh;
 			let x = if corner.right() {
 				r.x + r.w - w - inset / sw
 			} else {
@@ -613,9 +612,9 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 		},
 		Place::Swap => r,
 		Place::Edge(Dir::Left) => Rect { w: r.w / 2.0, ..r },
-		Place::Edge(Dir::Right) => Rect { x: r.x + r.w / 2.0, w: r.w / 2.0, ..r },
+		Place::Edge(Dir::Right) => Rect { x: r.center().x, w: r.w / 2.0, ..r },
 		Place::Edge(Dir::Up) => Rect { h: r.h / 2.0, ..r },
-		Place::Edge(Dir::Down) => Rect { y: r.y + r.h / 2.0, h: r.h / 2.0, ..r },
+		Place::Edge(Dir::Down) => Rect { y: r.center().y, h: r.h / 2.0, ..r },
 	}
 }
 
@@ -708,7 +707,7 @@ mod tests {
 		let r = app
 			.ui
 			.rect(app.stage.pane_root(block).expect("the block's view"));
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
@@ -757,7 +756,7 @@ mod tests {
 			.expect("the block's grip");
 		let r = app.ui.rect(grip);
 		assert!(r.w > 0.0, "the grip is laid out");
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let button = PointerButton::Auxiliary;

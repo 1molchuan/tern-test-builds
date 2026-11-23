@@ -1,5 +1,7 @@
 //! Uploading the plan's streams and encoding its passes.
 
+use stencil_color::PremulRgba;
+
 use super::*;
 
 impl Canvas {
@@ -267,7 +269,7 @@ impl Canvas {
 					let partial = self.partial(*target);
 					let whole = self.whole(*target, *extent);
 					let load = match (whole, clear) {
-						(true, Some(c)) => Load::Clear(c.map(|channel| channel as f32)),
+						(true, Some(c)) => Load::Clear(*c),
 						_ => Load::Load,
 					};
 					let msaa = self.targets.msaa_ops.get(i).copied().flatten();
@@ -296,7 +298,7 @@ impl Canvas {
 						..PassDesc::new("stencil pass", color, load)
 					});
 					passes += 1;
-					pass.viewport([0.0, 0.0, extent[0] as f32, extent[1] as f32]);
+					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 					if clear.is_some() && !whole && !rects.is_empty() {
 						pass.pipeline(&raster.filter);
 						pass.bind(0, &frame.filter, &[self.bufs.clear_params]);
@@ -424,7 +426,7 @@ impl Canvas {
 			.as_ref()
 			.filter(|_| !draws.is_empty())
 		{
-			pass.viewport([origin[0] as f32, origin[1] as f32, *w as f32, *h as f32]);
+			pass.viewport(Rect::new(origin[0] as f32, origin[1] as f32, *w as f32, *h as f32));
 			pass.bind(0, &frame.main, &[*globals]);
 			let mut bound = Bound { origin, ..Default::default() };
 			self.draw_list(
@@ -492,7 +494,7 @@ impl Canvas {
 	) {
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamp.take(),
-			..PassDesc::new("stencil unresolve", shadow, Load::Clear([0.0; 4]))
+			..PassDesc::new("stencil unresolve", shadow, Load::Clear(PremulRgba([0.0; 4])))
 		});
 		// A pass that draws over a target's pixels was uploaded.
 		let Some(frame) = &self.stream.frame_data else {
@@ -600,9 +602,13 @@ impl Canvas {
 	) -> gpu::Pass<'p> {
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamp.take(),
-			..PassDesc::new("stencil filter", self.texture_of(env, target), Load::Clear([0.0; 4]))
+			..PassDesc::new(
+				"stencil filter",
+				self.texture_of(env, target),
+				Load::Clear(PremulRgba([0.0; 4])),
+			)
 		});
-		pass.viewport([0.0, 0.0, extent[0] as f32, extent[1] as f32]);
+		pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 		pass
 	}
 }

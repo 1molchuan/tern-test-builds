@@ -18,6 +18,7 @@
 //! cheap, so it runs on every sync.
 
 use stencil_kit::Kbds;
+use stencil_math::Size;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
@@ -47,11 +48,11 @@ const RULE: f32 = 10.0;
 /// The closest rules may come (px) before the map drops them.
 const RULE_MIN: f32 = 4.0;
 /// The smallest pane box (px, across and down) that names its size.
-const LABEL_MIN: (f32, f32) = (52.0, 20.0);
+const LABEL_MIN: Size = Size::new(52.0, 20.0);
 
 /// The Grid size widget's card.
 pub fn card() -> Box<dyn Card> {
-	Box::new(Size::default())
+	Box::new(SizeCard::default())
 }
 
 /// What the card shows.
@@ -91,7 +92,7 @@ struct Grid {
 	/// The focused pane fills its tab.
 	zoomed: bool,
 	/// The map's box (px).
-	map:    (f32, f32),
+	map:    Size,
 	/// The panes on the map.
 	tiles:  Vec<Tile>,
 	/// The font as the settings name it (its first family), and whether
@@ -102,7 +103,7 @@ struct Grid {
 	/// The terminal's font size (px).
 	font:   u16,
 	/// The cell (px, to a tenth), once measured.
-	cell:   Option<(f32, f32)>,
+	cell:   Option<Size>,
 	/// The grid's box (px), once laid out.
 	px:     Option<(u32, u32)>,
 }
@@ -111,7 +112,7 @@ struct Grid {
 #[derive(Clone, Debug, PartialEq)]
 struct Tile {
 	/// Its box on the map (px): left, top, width, height.
-	rect:  (f32, f32, f32, f32),
+	rect:  Rect,
 	/// Its columns × rows (none while it has no terminal).
 	size:  Option<(u16, u16)>,
 	/// The focused pane.
@@ -120,7 +121,7 @@ struct Tile {
 
 /// The card: what it read, and what it drew.
 #[derive(Default)]
-struct Size {
+struct SizeCard {
 	/// What it read last.
 	model: Model,
 	/// What it drew.
@@ -197,7 +198,7 @@ struct GridParts {
 	zoom_i: NodeId,
 }
 
-impl Card for Size {
+impl Card for SizeCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let model = read(cx);
 		let changed = model != self.model;
@@ -261,12 +262,11 @@ fn read(cx: &Cx<'_>) -> Model {
 		.map(|b| (b.w.round() as u32, b.h.round() as u32));
 	let cell = grid
 		.and_then(stencil_termview::Grid::cell)
-		.map(stencil_termview::Cell::size)
-		.map(|(w, h)| (tenth(w), tenth(h)));
+		.map(|c| (c.size() * 10.0).round() / 10.0);
 	let tab = s.tab().filter(|t| t.root.contains(pane.id));
 	let (laid, zoomed) = tab.map_or_else(
-		|| (vec![(pane.id, Rect::FULL)], false),
-		|t| (t.root.layout(Rect::FULL).0, t.zoomed),
+		|| (vec![(pane.id, crate::layout::FULL)], false),
+		|t| (t.root.layout(crate::layout::FULL).0, t.zoomed),
 	);
 	let index = laid
 		.iter()
@@ -274,7 +274,7 @@ fn read(cx: &Cx<'_>) -> Model {
 		.map_or(1, |i| i + 1);
 	let count = laid.len();
 	let shown: Vec<(u64, Rect)> = if zoomed || count <= 1 {
-		vec![(pane.id, Rect::FULL)]
+		vec![(pane.id, crate::layout::FULL)]
 	} else {
 		laid
 	};
@@ -283,7 +283,7 @@ fn read(cx: &Cx<'_>) -> Model {
 	let focus_rect = shown
 		.iter()
 		.find(|(id, _)| *id == pane.id)
-		.map_or(Rect::FULL, |(_, r)| *r);
+		.map_or(crate::layout::FULL, |(_, r)| *r);
 	let aspect = px.map_or(0.6, |(w, h)| {
 		(h as f32 / focus_rect.h.max(0.01)) / (w as f32 / focus_rect.w.max(0.01))
 	});
@@ -339,7 +339,7 @@ fn tenth(v: f32) -> f32 {
 
 /// The map's box (px) for a tab `aspect` (height / width) tall: as wide as
 /// the card allows, narrower for a tall tab.
-fn map_box(aspect: f32) -> (f32, f32) {
+fn map_box(aspect: f32) -> Size {
 	let aspect = if aspect.is_finite() && aspect > 0.0 {
 		aspect
 	} else {
@@ -347,21 +347,21 @@ fn map_box(aspect: f32) -> (f32, f32) {
 	};
 	let h = MAP_W * aspect;
 	if h > MAP_MAX_H {
-		((MAP_MAX_H / aspect).round(), MAP_MAX_H)
+		Size::new((MAP_MAX_H / aspect).round(), MAP_MAX_H)
 	} else {
-		(MAP_W, h.max(MAP_MIN_H).round())
+		Size::new(MAP_W, h.max(MAP_MIN_H).round())
 	}
 }
 
 /// Pane share `r` of the tab as a box on a `map` (px), a [`GAP`] from its
 /// neighbours but flush with the map's edges.
-fn tile_box(r: Rect, map: (f32, f32)) -> (f32, f32, f32, f32) {
+fn tile_box(r: Rect, map: Size) -> Rect {
 	let edge = |at: f32| if at <= 0.001 || at >= 0.999 { 0.0 } else { GAP };
-	let (x0, y0) = (r.x * map.0, r.y * map.1);
-	let (x1, y1) = ((r.x + r.w) * map.0, (r.y + r.h) * map.1);
+	let (x0, y0) = (r.x * map.w, r.y * map.h);
+	let (x1, y1) = ((r.x + r.w) * map.w, (r.y + r.h) * map.h);
 	let (x0, y0) = (x0 + edge(r.x), y0 + edge(r.y));
 	let (x1, y1) = (x1 - edge(r.x + r.w), y1 - edge(r.y + r.h));
-	(tenth(x0), tenth(y0), tenth((x1 - x0).max(0.0)), tenth((y1 - y0).max(0.0)))
+	Rect::new(tenth(x0), tenth(y0), tenth((x1 - x0).max(0.0)), tenth((y1 - y0).max(0.0)))
 }
 
 /// `n` with its thousands grouped (`4,080`).
@@ -562,7 +562,7 @@ fn paint_grid(ui: &mut Ui<Tern>, p: &GridParts, g: &Grid) {
 	show(ui, p.reset, g.font != DEFAULT_FONT);
 	let cell = g
 		.cell
-		.map_or_else(|| String::from("—"), |(w, h)| format!("{} × {} px", trim(w), trim(h)));
+		.map_or_else(|| String::from("—"), |s| format!("{} × {} px", trim(s.w), trim(s.h)));
 	ui.set_text(p.cell, &cell);
 	let pane = g
 		.px
@@ -610,11 +610,11 @@ fn trim(v: f32) -> String {
 /// [`RULE`] cells with the classic size outlined in its corner.
 fn paint_map(ui: &mut Ui<Tern>, map: NodeId, g: &Grid) {
 	ui.style(map)
-		.set(Property::Width, Length::Px(g.map.0))
-		.set(Property::Height, Length::Px(g.map.1));
+		.set(Property::Width, Length::Px(g.map.w))
+		.set(Property::Height, Length::Px(g.map.h));
 	ui.clear_children(map);
 	for tile in &g.tiles {
-		let (x, y, w, h) = tile.rect;
+		let Rect { x, y, w, h } = tile.rect;
 		let t = ui!(ui, map => <div class="wgc-size-tile"/>).root;
 		ui.style(t)
 			.set(Property::Left, Length::Px(x))
@@ -638,8 +638,8 @@ fn paint_map(ui: &mut Ui<Tern>, map: NodeId, g: &Grid) {
 				.set(Property::Height, Length::Percent(rh * 100.0));
 		}
 		if let Some((cols, rows)) = tile.size
-			&& w >= LABEL_MIN.0
-			&& h >= LABEL_MIN.1
+			&& w >= LABEL_MIN.w
+			&& h >= LABEL_MIN.h
 		{
 			ui!(ui, t => <span class="wgc-size-tl">{format!("{cols}×{rows}")}</span>);
 		}

@@ -24,11 +24,12 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::DCorners;
 use wasm_bindgen::JsCast;
 use web_sys::{EventTarget, HtmlIFrameElement};
 
 use super::shared::{Handler, Listener, Shared};
-use crate::{Event, Rect64, WebNav, WebViewEvent, WebViewId, WebViewLook};
+use crate::{DRect, Event, WebNav, WebViewEvent, WebViewId, WebViewLook};
 
 /// One frame over the canvas.
 struct Frame {
@@ -46,7 +47,7 @@ struct Frame {
 	/// The address last asked for (what a cross-origin frame reports).
 	url:       String,
 	/// Its place over the canvas, in CSS px.
-	rect:      Rect64,
+	rect:      DRect,
 	/// How it shows.
 	look:      WebViewLook,
 }
@@ -77,7 +78,7 @@ fn remove(frame: Frame) {
 
 /// Adds a frame loading `url` (blank while empty) at `rect` over `shared`'s
 /// canvas.
-pub fn create(shared: &Shared, url: &str, rect: Rect64) -> WebViewId {
+pub fn create(shared: &Shared, url: &str, rect: DRect) -> WebViewId {
 	let id = WebViewId::next();
 	let element = shared
 		.document
@@ -146,7 +147,7 @@ fn place(shared: &Shared, frame: &Frame) {
 	let page = (f64::from(look.size.w), f64::from(look.size.h));
 	let (at, size) = match &look.transform {
 		None if (look.zoom - 1.0).abs() > 1e-6 => ((origin.x + r.x, origin.y + r.y), page),
-		None => ((origin.x + r.x, origin.y + r.y), (r.width, r.height)),
+		None => ((origin.x + r.x, origin.y + r.y), (r.w, r.h)),
 		Some(_) => ((origin.x, origin.y), page),
 	};
 	let page_zoom = page_zoom(look);
@@ -171,24 +172,24 @@ fn mask(frame: &Frame) {
 		return;
 	}
 	let r = frame.rect;
-	let local = |x: Rect64| Rect64 { x: x.x - r.x, y: x.y - r.y, ..x };
+	let local = |x: DRect| x - r.origin();
 	let shown = look
 		.clip
-		.map_or(Rect64 { x: 0.0, y: 0.0, ..r }, |clip| local(clip.into()));
+		.map_or(DRect { x: 0.0, y: 0.0, ..r }, |clip| local(clip.as_drect()));
 	// Holes paint black into a luminance mask inside the image, so
 	// overlapping holes stay cut; the image's alpha masks the frame.
 	let mut svg = format!(
 		"<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'><defs><mask id='m' \
 		 maskUnits='userSpaceOnUse'><rect x='{x}' y='{y}' width='{sw}' height='{sh}' fill='white'/>",
-		w = r.width.max(0.0),
-		h = r.height.max(0.0),
+		w = r.w.max(0.0),
+		h = r.h.max(0.0),
 		x = shown.x,
 		y = shown.y,
-		sw = shown.width.max(0.0),
-		sh = shown.height.max(0.0),
+		sw = shown.w.max(0.0),
+		sh = shown.h.max(0.0),
 	);
 	for hole in &look.holes {
-		let path = rounded(local(hole.rect.into()), hole.radius);
+		let path = rounded(local(hole.rect.as_drect()), hole.radius);
 		let _ = write!(svg, "<path fill='black' d='{path}'/>");
 	}
 	svg.push_str(
@@ -209,11 +210,13 @@ fn mask(frame: &Frame) {
 
 /// An SVG path of `rect` with corner radii `radius` (top-left, top-right,
 /// bottom-right, bottom-left), clamped to fit.
-fn rounded(rect: Rect64, radius: [f64; 4]) -> String {
+fn rounded(rect: DRect, radius: DCorners) -> String {
 	let (x0, y0) = (rect.x, rect.y);
-	let (x1, y1) = (rect.x + rect.width.max(0.0), rect.y + rect.height.max(0.0));
+	let (x1, y1) = (rect.x + rect.w.max(0.0), rect.y + rect.h.max(0.0));
 	let fit = (x1 - x0).min(y1 - y0) / 2.0;
-	let [tl, tr, br, bl] = radius.map(|r| r.clamp(0.0, fit));
+	let DCorners { top_left: tl, top_right: tr, bottom_right: br, bottom_left: bl } = radius;
+	let (tl, tr, br, bl) =
+		(tl.clamp(0.0, fit), tr.clamp(0.0, fit), br.clamp(0.0, fit), bl.clamp(0.0, fit));
 	format!(
 		"M{a} {y0}H{b}A{tr} {tr} 0 0 1 {x1} {c}V{d}A{br} {br} 0 0 1 {e} {y1}H{f}A{bl} {bl} 0 0 1 \
 		 {x0} {g}V{h}A{tl} {tl} 0 0 1 {a} {y0}Z",
@@ -234,7 +237,7 @@ fn rounded(rect: Rect64, radius: [f64; 4]) -> String {
 /// a cross-origin frame's document. `look.isolated` sandboxes the frame
 /// (`allow-scripts` only: an opaque origin) with no referrer; a change
 /// reloads the page, as a sandbox only applies to the next navigation.
-pub fn update(shared: &Shared, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+pub fn update(shared: &Shared, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 	let mut frames = shared.webviews.0.borrow_mut();
 	let Some(frame) = frames.iter_mut().find(|f| f.id == id) else {
 		return;
@@ -262,7 +265,7 @@ fn restyle(frame: &Frame) {
 		let _ = frame.element.remove_attribute("referrerpolicy");
 	}
 	let style = frame.element.style();
-	let [tl, tr, br, bl] = look.radius;
+	let [tl, tr, br, bl] = look.radius.to_array();
 	let _ = style.set_property("border-radius", &format!("{tl}px {tr}px {br}px {bl}px"));
 	let _ = style.set_property("opacity", &look.alpha.clamp(0.0, 1.0).to_string());
 	let _ = style.set_property("pointer-events", if look.interactive { "auto" } else { "none" });
@@ -278,7 +281,7 @@ fn restyle(frame: &Frame) {
 		},
 		Some(m) => {
 			let mut matrix = String::from("matrix3d(");
-			for (i, v) in m.iter().enumerate() {
+			for (i, v) in m.to_cols_array().iter().enumerate() {
 				let _ = write!(matrix, "{}{v}", if i == 0 { "" } else { "," });
 			}
 			let _ = write!(matrix, ") scale({page_zoom})");

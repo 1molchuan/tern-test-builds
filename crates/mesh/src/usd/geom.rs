@@ -7,9 +7,9 @@
 
 use std::{borrow::Cow, rc::Rc};
 
-use glam::{DMat3, DMat4, DQuat, DVec3};
 use stencil_color::Rgba8;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DMat3, DMat4, DQuat, DVec3, Vec2, Vec3};
 
 use super::{
 	compose::{Index, MAX_DEPTH, Stage, Target},
@@ -31,15 +31,15 @@ const MAX_VERTICES: usize = 1 << 25;
 /// The geometry drawn so far.
 pub(super) struct Geo {
 	/// Positions relative to `origin`.
-	positions: Vec<[f32; 3]>,
+	positions: Vec<Vec3>,
 	/// Normals (zero: flat).
-	normals:   Vec<[f32; 3]>,
+	normals:   Vec<Vec3>,
 	/// Vertex colors, once any primitive has them.
 	colors:    Option<Vec<Rgba8>>,
 	/// First texture coordinates, once any primitive has them.
-	uvs:       Option<Vec<[f32; 2]>>,
+	uvs:       Option<Vec<Vec2>>,
 	/// Second texture coordinates.
-	uvs1:      Option<Vec<[f32; 2]>>,
+	uvs1:      Option<Vec<Vec2>>,
 	/// Index runs by primitive and material.
 	groups:    Groups,
 	/// Where positions are relative to (chosen at the first vertex).
@@ -66,7 +66,7 @@ impl Geo {
 
 	/// `p` relative to the origin, which the first far-off position sets
 	/// (so georeferenced coordinates keep their precision).
-	fn place(&mut self, p: DVec3) -> [f32; 3] {
+	fn place(&mut self, p: DVec3) -> Vec3 {
 		let o = *self.origin.get_or_insert_with(|| {
 			if p.abs().max_element() > 65_536.0 && p.is_finite() {
 				p.round()
@@ -74,24 +74,24 @@ impl Geo {
 				DVec3::ZERO
 			}
 		});
-		(p - o).as_vec3().to_array()
+		(p - o).as_vec3()
 	}
 
 	/// Adds a vertex; returns its index.
 	fn vertex(
 		&mut self,
-		position: [f32; 3],
-		normal: [f32; 3],
+		position: Vec3,
+		normal: Vec3,
 		color: Option<Rgba8>,
-		uv: Option<[f32; 2]>,
-		uv1: Option<[f32; 2]>,
+		uv: Option<Vec2>,
+		uv1: Option<Vec2>,
 	) -> u32 {
 		let at = self.positions.len();
 		self.positions.push(position);
 		self.normals.push(normal);
 		push_attribute(&mut self.colors, at, color, Rgba8([255; 4]));
-		push_attribute(&mut self.uvs, at, uv, [0.0; 2]);
-		push_attribute(&mut self.uvs1, at, uv1, [0.0; 2]);
+		push_attribute(&mut self.uvs, at, uv, Vec2::ZERO);
+		push_attribute(&mut self.uvs1, at, uv1, Vec2::ZERO);
 		at as u32
 	}
 
@@ -136,9 +136,9 @@ impl Geo {
 			linear.inverse().transpose()
 		};
 		for (i, p) in piece.positions.iter().enumerate() {
-			let position = self.place(m.transform_point3(DVec3::from(p.map(f64::from))));
-			let n = (normal * DVec3::from(piece.normals[i].map(f64::from))).normalize_or_zero();
-			let n = n.as_vec3().to_array();
+			let position = self.place(m.transform_point3(p.as_dvec3()));
+			let n = (normal * piece.normals[i].as_dvec3()).normalize_or_zero();
+			let n = n.as_vec3();
 			let color = piece.colors.as_ref().map(|c| c[i]);
 			let uv = piece.uvs.as_ref().map(|c| c[i]);
 			let uv1 = piece.uvs1.as_ref().map(|c| c[i]);
@@ -180,15 +180,15 @@ fn push_attribute<T: Copy>(values: &mut Option<Vec<T>>, at: usize, value: Option
 /// Geometry drawn once (a `PointInstancer` prototype) to copy per instance.
 pub(super) struct Piece {
 	/// Positions in prototype space.
-	positions: Vec<[f32; 3]>,
+	positions: Vec<Vec3>,
 	/// Normals.
-	normals:   Vec<[f32; 3]>,
+	normals:   Vec<Vec3>,
 	/// Vertex colors.
 	colors:    Option<Vec<Rgba8>>,
 	/// First texture coordinates.
-	uvs:       Option<Vec<[f32; 2]>>,
+	uvs:       Option<Vec<Vec2>>,
 	/// Second texture coordinates.
-	uvs1:      Option<Vec<[f32; 2]>>,
+	uvs1:      Option<Vec<Vec2>>,
 	/// Indices of `parts`.
 	indices:   Vec<u32>,
 	/// Runs by primitive and material.
@@ -528,9 +528,9 @@ impl Scene<'_, '_, '_> {
 			let direction = m.transform_vector3(DVec3::NEG_Z).normalize_or(DVec3::NEG_Z);
 			let up = m.transform_vector3(DVec3::Y).normalize_or(DVec3::Y);
 			Viewpoint {
-				position: position.as_vec3().to_array(),
-				direction: direction.as_vec3().to_array(),
-				up: up.as_vec3().to_array(),
+				position: position.as_vec3(),
+				direction: direction.as_vec3(),
+				up: up.as_vec3(),
 				fov,
 				ortho: None,
 				..Viewpoint::default()
@@ -551,7 +551,7 @@ impl Scene<'_, '_, '_> {
 			parts,
 			materials: self.materials,
 			viewpoint,
-			origin: origin.to_array(),
+			origin,
 			requires: std::mem::take(&mut self.stage.requires),
 			stats,
 			..Mesh::default()
@@ -1356,7 +1356,7 @@ impl Scene<'_, '_, '_> {
 		// Triangulate in the mesh's own space.
 		let mut tris: Vec<[u32; 3]> = Vec::new();
 		let mut tri_face: Vec<u32> = Vec::new();
-		let mut corners: Vec<[f32; 3]> = Vec::new();
+		let mut corners: Vec<Vec3> = Vec::new();
 		let mut local: Vec<u32> = Vec::new();
 		let mut start = 0usize;
 		let mut faces = 0;
@@ -1378,7 +1378,9 @@ impl Scene<'_, '_, '_> {
 			let mut ok = count >= 3;
 			for &i in face {
 				match usize::try_from(i).ok().filter(|&i| i < n_points) {
-					Some(i) => corners.push([points[3 * i], points[3 * i + 1], points[3 * i + 2]]),
+					Some(i) => {
+						corners.push(Vec3::new(points[3 * i], points[3 * i + 1], points[3 * i + 2]));
+					},
 					None => ok = false,
 				}
 			}
@@ -1417,7 +1419,7 @@ impl Scene<'_, '_, '_> {
 				}
 			}
 			acc.into_iter()
-				.map(|n| n.normalize_or_zero().as_vec3().to_array())
+				.map(|n| n.normalize_or_zero().as_vec3())
 				.collect::<Vec<_>>()
 		});
 		let mut slots = vec![u32::MAX; vertex_count];
@@ -1436,15 +1438,15 @@ impl Scene<'_, '_, '_> {
 							if let Some(rot) = &rotations {
 								n = rot.get(point).map_or(n, |r: &DMat3| *r * n);
 							}
-							(normal_m * n).normalize_or_zero().as_vec3().to_array()
+							(normal_m * n).normalize_or_zero().as_vec3()
 						}),
 						(None, Some(smooth)) => {
 							// Accumulated from the authored winding: inward
 							// when that winding is mirrored.
 							let n = smooth[point];
-							if flip { n.map(|x| -x) } else { n }
+							if flip { -n } else { n }
 						},
-						(None, None) => [0.0; 3],
+						(None, None) => Vec3::ZERO,
 					};
 					let color = (colors.is_some() || opacity.is_some()).then(|| {
 						let c = colors
@@ -1461,7 +1463,7 @@ impl Scene<'_, '_, '_> {
 					let uv = |pv: &Option<Primvar>| {
 						pv.as_ref()
 							.and_then(|p| p.at(face, corner, point))
-							.map(|v| [v[0], v[1]])
+							.map(|v| Vec2::new(v[0], v[1]))
 					};
 					let position = self.geo.place(world_points[point]);
 					slots[slot] = self.geo.vertex(position, normal, color, uv(&uv0), uv(&uv1));
@@ -1508,9 +1510,9 @@ impl Scene<'_, '_, '_> {
 			let position = self.geo.place(world.transform_point3(p));
 			let normal = if smooth {
 				let n = normal_m * soup.normals.get(i).copied().unwrap_or(DVec3::ZERO);
-				n.normalize_or_zero().as_vec3().to_array()
+				n.normalize_or_zero().as_vec3()
 			} else {
-				[0.0; 3]
+				Vec3::ZERO
 			};
 			self.geo.vertex(position, normal, None, None, None);
 		}
@@ -1699,7 +1701,7 @@ impl Scene<'_, '_, '_> {
 				rgba(c, o.unwrap_or(1.0))
 			});
 			let position = self.geo.place(world.transform_point3(p));
-			let v = self.geo.vertex(position, [0.0; 3], color, None, None);
+			let v = self.geo.vertex(position, Vec3::ZERO, color, None, None);
 			self
 				.geo
 				.target(Primitive::Points, look.material, false)
@@ -1790,7 +1792,7 @@ impl Scene<'_, '_, '_> {
 					rgba(col, o.unwrap_or(1.0))
 				});
 				let position = self.geo.place(world.transform_point3(p));
-				let v = self.geo.vertex(position, [0.0; 3], color, None, None);
+				let v = self.geo.vertex(position, Vec3::ZERO, color, None, None);
 				if let Some(prev) = prev {
 					self
 						.geo

@@ -926,7 +926,7 @@ impl<A: HasUi> Menu<A> {
 		let bounds = stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh);
 		let at = stencil_ui::placement::place(
 			r,
-			[w, h],
+			[w, h].into(),
 			bounds,
 			4.0,
 			EDGE,
@@ -939,7 +939,7 @@ impl<A: HasUi> Menu<A> {
 		} else {
 			let at = stencil_ui::placement::place_fixed(
 				r,
-				[w, h],
+				[w, h].into(),
 				bounds,
 				4.0,
 				EDGE,
@@ -974,7 +974,7 @@ pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let at = stencil_ui::placement::place_fixed(
 		stencil_ui::gfx::Rect::new(x, y, 0.0, 0.0),
-		[w, h],
+		[w, h].into(),
 		stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh),
 		0.0,
 		EDGE,
@@ -1532,6 +1532,7 @@ fn close_all<A: HasUi>(app: &mut A, top: &Top<A>, exit: Exit) {
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
+	use stencil_math::Vec2;
 	use stencil_ui::{
 		Event, EventKind, HasUi, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
 	};
@@ -1598,7 +1599,7 @@ mod tests {
 			.find(|&n| ui.text_content(n) == label)
 			.expect("row");
 		let r = ui.rect(row);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (x, y) = r.center().into();
 		Ui::handle_input(app, InputEvent::PointerDown {
 			x,
 			y,
@@ -1618,10 +1619,10 @@ mod tests {
 
 	/// An app with a `viewport` and a button at (`x`, `y`) opening `menu`
 	/// below it.
-	fn open_under(menu: Menu<App>, viewport: [f32; 2], x: f32, y: f32) -> (App, NodeId, NodeId) {
+	fn open_under(menu: Menu<App>, viewport: Vec2, x: f32, y: f32) -> (App, NodeId, NodeId) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
 		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
-		app.ui.set_viewport(viewport[0], viewport[1], 1.0);
+		app.ui.set_viewport(viewport.x, viewport.y, 1.0);
 		let body = app.ui.body();
 		let anchor = app.ui.create(Tag::Button);
 		app.ui.append(body, anchor);
@@ -1641,7 +1642,8 @@ mod tests {
 
 	#[test]
 	fn a_menu_that_fits_opens_below_unchanged() {
-		let (mut app, anchor, root) = open_under(rows(3, "Copy"), [800.0, 600.0], 20.0, 20.0);
+		let (mut app, anchor, root) =
+			open_under(rows(3, "Copy"), Vec2::new(800.0, 600.0), 20.0, 20.0);
 		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
 		assert!((m.y - (a.y + a.h + 4.0)).abs() < 0.5, "4px below: {m:?}");
 		assert!(!app.ui.has_class(root, "scroll"));
@@ -1649,7 +1651,8 @@ mod tests {
 
 	#[test]
 	fn a_menu_taller_than_both_sides_scrolls_below_its_anchor() {
-		let (mut app, anchor, root) = open_under(rows(20, "Copy"), [800.0, 400.0], 20.0, 20.0);
+		let (mut app, anchor, root) =
+			open_under(rows(20, "Copy"), Vec2::new(800.0, 400.0), 20.0, 20.0);
 		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
 		assert!(app.ui.has_class(root, "scroll"));
 		assert!(m.y >= a.y + a.h, "clear of the anchor: {m:?}");
@@ -1659,9 +1662,9 @@ mod tests {
 	#[test]
 	fn a_menu_near_the_right_edge_keeps_its_width() {
 		let label = "Keep the tool after drawing a shape";
-		let (left, _, root) = open_under(rows(2, label), [800.0, 600.0], 20.0, 20.0);
+		let (left, _, root) = open_under(rows(2, label), Vec2::new(800.0, 600.0), 20.0, 20.0);
 		let wide = left.ui.box_size(root).w;
-		let (mut right, _, root) = open_under(rows(2, label), [800.0, 600.0], 740.0, 20.0);
+		let (mut right, _, root) = open_under(rows(2, label), Vec2::new(800.0, 600.0), 740.0, 20.0);
 		let m = right.ui.rect(root);
 		assert!((right.ui.box_size(root).w - wide).abs() < 0.5, "not squeezed");
 		assert!(m.x + m.w <= 792.5, "shifted left onto the screen: {m:?}");
@@ -1804,9 +1807,10 @@ mod tests {
 		// A pointer resting on a row highlights it, no more.
 		let row = app.ui.children(handle.root)[0];
 		let r = app.ui.rect(row);
+		let c = r.center();
 		Ui::handle_input(&mut app, InputEvent::PointerMove {
-			x:       r.x + r.w / 2.0,
-			y:       r.y + r.h / 2.0,
+			x:       c.x,
+			y:       c.y,
 			pointer: Pointer::MOUSE,
 			mods:    Modifiers::default(),
 		});
@@ -1922,7 +1926,7 @@ mod tests {
 
 	/// Opens a menu with a submenu at (100, 50) under `zoom`, then its
 	/// submenu: the menu's top-left and the submenu's offset from it.
-	fn zoomed(zoom: f32) -> ([f32; 2], [f32; 2]) {
+	fn zoomed(zoom: f32) -> (Vec2, Vec2) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
 		crate::install(&mut app.ui, &[&crate::testing::GEIST]);
 		app.ui
@@ -1946,16 +1950,16 @@ mod tests {
 			.and_then(|f| app.ui.parent(f))
 			.expect("submenu");
 		let s = app.ui.rect(sub);
-		([r.x, r.y], [s.x - r.x, s.y - r.y])
+		(r.origin(), s.origin() - r.origin())
 	}
 
 	#[test]
 	fn a_zoomed_menu_opens_at_the_point_and_scales_its_submenu_offset() {
 		let (at, plain) = zoomed(1.0);
-		assert_eq!(at, [100.0, 50.0]);
+		assert_eq!(at, Vec2::new(100.0, 50.0));
 		let (at, double) = zoomed(2.0);
-		assert_eq!(at, [100.0, 50.0], "window px, not multiplied by the zoom");
-		for (d, p) in double.into_iter().zip(plain) {
+		assert_eq!(at, Vec2::new(100.0, 50.0), "window px, not multiplied by the zoom");
+		for (d, p) in [double.x, double.y].into_iter().zip([plain.x, plain.y]) {
 			assert!(
 				(d - 2.0 * p).abs() < 0.5,
 				"the submenu sits as at zoom 1, scaled: {double:?} {plain:?}"

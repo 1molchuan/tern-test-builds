@@ -37,6 +37,7 @@ use std::{cell::Cell, rc::Rc};
 
 use serde_json::json;
 use stencil_color::Rgba;
+use stencil_math::{DRect, DSize, DVec2, Vec2};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
 use stencil_ui::{HasUi, Sheet, Ui, gfx::RenderOptions, sheet, text::FontSystem};
 use stencil_window::{
@@ -52,7 +53,6 @@ use self::{
 	windows::Windows,
 };
 use crate::{
-	geom::{Point, Rect, Size},
 	motion::{FrameRateTier, layout::CatLayout},
 	render::Compositor,
 	shared::Data,
@@ -80,7 +80,7 @@ const FRAME_SETTLE_MS: f64 = 250.0;
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: "Clawdi".to_owned(),
-		size: place::window_size(crate::features::settings::Settings::default().pet_size).into(),
+		size: place::window_size(crate::features::settings::Settings::default().pet_size).as_size(),
 		min_size: stencil_platform::Size::new(1.0, 1.0),
 		background: Rgba::TRANSPARENT,
 		chrome: WindowChrome::Bare,
@@ -126,7 +126,7 @@ pub struct Pet {
 	/// Seconds on the document clock at the last frame.
 	pub now:            f64,
 	/// The window frame (screen points, top-left; headless: the viewport).
-	pub frame:          Rect,
+	pub frame:          DRect,
 	/// Height of the resting cat region.
 	pub resting_height: f64,
 	/// Sky band above the resting cat square.
@@ -134,20 +134,20 @@ pub struct Pet {
 	/// Height of the window's display (jump offsets scale with it).
 	screen_height:      f64,
 	/// The window's display's work area.
-	work_area:          Rect,
+	work_area:          DRect,
 	/// Height of the primary display (AppKit coordinate conversion).
 	primary_height:     f64,
 	/// A frame the window moves to at the next sync.
-	pending_frame:      Option<Rect>,
+	pending_frame:      Option<DRect>,
 	/// Document ms until which every sync reads the window frame back (a
 	/// move settling).
 	frame_settle_until: f64,
 	/// Document ms of the next periodic window frame read.
 	frame_due:          f64,
 	/// The frame to restore after the stretch sequence.
-	restore_frame:      Option<Rect>,
+	restore_frame:      Option<DRect>,
 	/// The cursor (screen points).
-	pub mouse:          Point,
+	pub mouse:          DVec2,
 	/// Headless petting circles the cursor over the head until then.
 	pub stroke_until:   f64,
 	/// A press on the cat.
@@ -230,17 +230,17 @@ impl Pet {
 			motion: Motion::new(seed),
 			state,
 			now: 0.0,
-			frame: Rect { x: 0.0, y: 0.0, width: size.width, height: size.height },
+			frame: DRect::from_origin_size(DVec2::ZERO, size),
 			resting_height: 0.0,
 			sky_room: 0.0,
-			screen_height: place::FALLBACK_WORK_AREA.height,
+			screen_height: place::FALLBACK_WORK_AREA.h,
 			work_area: place::FALLBACK_WORK_AREA,
-			primary_height: place::FALLBACK_WORK_AREA.height,
+			primary_height: place::FALLBACK_WORK_AREA.h,
 			pending_frame: None,
 			frame_settle_until: f64::NEG_INFINITY,
 			frame_due: f64::NEG_INFINITY,
 			restore_frame: None,
-			mouse: Point { x: size.width / 2.0, y: size.height / 2.0 },
+			mouse: DVec2::from(size) / 2.0,
 			stroke_until: 0.0,
 			drag: None,
 			last_drag_ended_at: f64::NEG_INFINITY,
@@ -292,28 +292,28 @@ impl Pet {
 	}
 
 	/// The view's size (points).
-	pub fn view_size(&self) -> Size {
+	pub fn view_size(&self) -> DSize {
 		let viewport = self.ui.viewport;
 		if viewport.w > 0.0 && viewport.h > 0.0 {
-			viewport.into()
+			viewport.as_dsize()
 		} else {
-			Size { width: self.frame.width, height: self.frame.height }
+			self.frame.size()
 		}
 	}
 
 	/// A screen point in view points.
-	pub fn to_view(&self, point: Point) -> Point {
-		Point { x: point.x - self.frame.x, y: point.y - self.frame.y }
+	pub fn to_view(&self, point: DVec2) -> DVec2 {
+		point - self.frame.origin()
 	}
 
 	/// A view point in screen points.
-	pub fn to_screen(&self, point: Point) -> Point {
-		Point { x: point.x + self.frame.x, y: point.y + self.frame.y }
+	pub fn to_screen(&self, point: DVec2) -> DVec2 {
+		point + self.frame.origin()
 	}
 
 	/// Moves the window to `frame` at the next sync (windows only; a
 	/// headless viewport stays put).
-	const fn request_frame(&mut self, frame: Rect) {
+	const fn request_frame(&mut self, frame: DRect) {
 		if self.windowed {
 			self.pending_frame = Some(frame);
 		}
@@ -366,7 +366,7 @@ impl Pet {
 		self.apply_resting_layout();
 		let size = place::window_size(self.applied.pet_size);
 		let y = self.frame.y + old_sky - self.sky_room;
-		self.request_frame(Rect { x: self.frame.x, y, width: size.width, height: size.height });
+		self.request_frame(DRect::from_origin_size(DVec2::new(self.frame.x, y), size));
 	}
 
 	/// Moves the pet's clock to the document's: events, menus and wakes
@@ -393,30 +393,29 @@ impl Pet {
 		let s = &self.state;
 		let draw = if lifting {
 			let rect = CatLayout::lifted_rect(pose_w, pose_h, cat);
-			let frame = self.compositor.frame(s, size2(rect));
-			CatDraw { frame, rect: rect4(rect), tilt: 0.0, pivot: [0.0; 2] }
+			let frame = self.compositor.frame(s, rect.size().as_size());
+			CatDraw { frame, rect: rect.as_rect(), tilt: 0.0, pivot: Vec2::ZERO }
 		} else {
 			// Whole-body effects: shake and jump offset the resting square,
 			// pop inflates it about its center, tilt turns it about the feet.
-			let body =
-				Rect { x: cat.x + s.shake_x * cat.width, y: cat.y - s.jump_y * cat.height, ..cat };
+			let body = cat + DVec2::new(s.shake_x * cat.w, -s.jump_y * cat.h);
 			let pop = s.pop_scale;
-			let inflated = Rect {
-				x:      body.x - body.width * pop / 2.0,
-				y:      body.y - body.height * pop / 2.0,
-				width:  body.width * (1.0 + pop),
-				height: body.height * (1.0 + pop),
-			};
+			let inflated = DRect::new(
+				body.x - body.w * pop / 2.0,
+				body.y - body.h * pop / 2.0,
+				body.w * (1.0 + pop),
+				body.h * (1.0 + pop),
+			);
 			// Recorded at the resting size, so shake, jump, pop and tilt only
 			// move, scale and turn the GPU's raster of it.
 			let frame = self
 				.compositor
-				.frame(s, size2(CatLayout::fitted_rect(pose_w, pose_h, cat)));
+				.frame(s, CatLayout::fitted_rect(pose_w, pose_h, cat).size().as_size());
 			CatDraw {
 				frame,
-				rect: rect4(CatLayout::fitted_rect(pose_w, pose_h, inflated)),
+				rect: CatLayout::fitted_rect(pose_w, pose_h, inflated).as_rect(),
 				tilt: s.tilt_angle as f32,
-				pivot: [(body.x + body.width / 2.0) as f32, (body.y + body.height) as f32],
+				pivot: Vec2::new(body.center().x as f32, body.bottom() as f32),
 			}
 		};
 		let stretching = s.mochi_stretch_active
@@ -430,7 +429,7 @@ impl Pet {
 		let next_cat = CatPaint {
 			cat:     Some(draw),
 			effects: Effects {
-				cat: rect4(cat),
+				cat: cat.as_rect(),
 				time: if animating {
 					((s.time * CHROME_FPS).round() / CHROME_FPS) as f32
 				} else {
@@ -440,14 +439,14 @@ impl Pet {
 				hearts: s.purring,
 				zs: s.sleeping,
 				jump_phase: s.jump_phase as f32,
-				jump_lift: (s.jump_y * cat.height) as f32,
+				jump_lift: (s.jump_y * cat.h) as f32,
 			},
 		};
 		let next_badge =
 			BadgePaint((s.reaction_badge != crate::state::ReactionBadge::None).then_some(BadgeDraw {
 				kind:  s.reaction_badge,
 				phase: s.reaction_badge_phase as f32,
-				cat:   rect4(cat),
+				cat:   cat.as_rect(),
 			}));
 		let cat_changed = self
 			.ui
@@ -481,7 +480,7 @@ impl Pet {
 		}
 		if let Some(display) = place::display_of(self.frame, displays) {
 			self.screen_height = f64::from(display.frame.h);
-			self.work_area = display.work_area.into();
+			self.work_area = display.work_area.as_drect();
 		}
 	}
 
@@ -522,8 +521,8 @@ impl Pet {
 			"editPops": s.edit_pops.len(),
 			"mochiStretch": s.mochi_stretch_active,
 			"tier": format!("{:?}", self.motion.tier),
-			"frame": [self.frame.x, self.frame.y, self.frame.width, self.frame.height],
-			"catRect": [cat.x, cat.y, cat.width, cat.height],
+			"frame": [self.frame.x, self.frame.y, self.frame.w, self.frame.h],
+			"catRect": [cat.x, cat.y, cat.w, cat.h],
 			"mouse": [self.mouse.x, self.mouse.y],
 			"clickThrough": click_through,
 			"dragging": self.drag.is_some(),
@@ -533,16 +532,6 @@ impl Pet {
 			"frames": { "reused": stats.reused, "recorded": stats.recorded },
 		})
 	}
-}
-
-/// `rect` as `[x, y, w, h]` in `f32`.
-const fn rect4(rect: Rect) -> [f32; 4] {
-	[rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32]
-}
-
-/// `rect`'s size as `[w, h]` in `f32`.
-const fn size2(rect: Rect) -> [f32; 2] {
-	[rect.width as f32, rect.height as f32]
 }
 
 /// Closing the window (Hide Clawdi, or Tern turning the pet off or quitting)
@@ -583,13 +572,13 @@ impl Doc for Pet {
 		let displays = host.displays();
 		let frame = place::initial_frame(self.shared.borrow().settings(), &displays);
 		let window = host.window();
-		window.set_frame(frame.into());
+		window.set_frame(frame.as_rect());
 		window.show(false);
 		self.frame = frame;
 		self.frame_settle_until = self.ui.now + FRAME_SETTLE_MS;
 		self.update_displays(&displays);
 		if let Some(mouse) = host.cursor_position() {
-			self.mouse = mouse.into();
+			self.mouse = mouse.as_dvec2();
 		}
 		#[cfg(target_os = "macos")]
 		self.check_permissions();
@@ -599,7 +588,7 @@ impl Doc for Pet {
 		self.now = self.ui.now / 1000.0;
 		if !self.windowed {
 			let view = self.view_size();
-			self.frame = Rect { x: 0.0, y: 0.0, width: view.width, height: view.height };
+			self.frame = DRect::from_origin_size(DVec2::ZERO, view);
 		}
 		self.sync_shared();
 		self.tick_stretch();
@@ -647,15 +636,15 @@ impl Doc for Pet {
 		let before = self.frame;
 		let now = self.ui.now;
 		if now < self.frame_settle_until || now >= self.frame_due {
-			self.frame = window.frame().into();
+			self.frame = window.frame().as_drect();
 			self.frame_due = now + FRAME_REFRESH_MS;
 		}
 		if let Some(mouse) = host.cursor_position() {
-			self.mouse = mouse.into();
+			self.mouse = mouse.as_dvec2();
 		}
 		self.sync_drag();
 		if let Some(frame) = self.pending_frame.take() {
-			window.set_frame(frame.into());
+			window.set_frame(frame.as_rect());
 			self.frame = frame;
 			self.frame_settle_until = now + FRAME_SETTLE_MS;
 		}

@@ -24,13 +24,13 @@
 
 use std::f64::consts::PI;
 
-use glam::DVec2;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx as gfx;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Button, ColorPicker, ColorSpectrumClasses, ColorSpectrumHandle, Segmented, SegmentedHandle,
 };
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui,
 };
@@ -135,7 +135,7 @@ pub(super) struct Local {
 	/// Custom colors picked, newest first.
 	recent:           Vec<Rgba8>,
 	/// The spectrum point last picked: hue (degrees), lightness.
-	field:            Option<[f32; 2]>,
+	field:            Option<Vec2>,
 	/// A custom color being dragged out on the spectrum (shown, not yet set).
 	preview:          Option<Rgba8>,
 }
@@ -264,7 +264,7 @@ struct Shown {
 	/// What the eraser removes.
 	erase:  EraseMode,
 	/// The spectrum knob, when it marks the color.
-	knob:   Option<[f32; 2]>,
+	knob:   Option<Vec2>,
 	/// The flyout open, if any (0 colors, 1 options), the instrument it is
 	/// for and the slot of the button that opened it.
 	fly:    Option<(u8, Tool, usize)>,
@@ -331,7 +331,7 @@ fn place(at: DVec2, view: DVec2, zoom: f64) -> (Placement, DVec2, DVec2) {
 		let reach = |&(spin, turn): &(f64, f64)| {
 			let (lo, hi) = bounds(spin, turn);
 			let o = overflow(at + lo * zoom, at + hi * zoom, view);
-			o.x + o.y
+			o.element_sum()
 		};
 		let &(spin, turn) = TURNS
 			.iter()
@@ -419,7 +419,7 @@ impl Painted for Band {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let Self { center, lo, hi, width } = *self;
 		let s = f64::from(cx.content.w) / (width + 2.0 * SHADOW);
-		let corner = DVec2::new(f64::from(cx.content.x), f64::from(cx.content.y));
+		let corner = cx.content.origin().as_dvec2();
 		let c = corner + (center + SHADOW) * s;
 		let (a0, a1) = ((lo - 90.0).to_radians(), (hi - 90.0).to_radians());
 		let end = |a: f64| c + DVec2::new(a.cos(), a.sin()) * RADIUS * s;
@@ -434,7 +434,7 @@ impl Painted for Band {
 			return;
 		};
 		let fill = gfx::Paint::Solid(cx.style.color(P::Color));
-		let id = glam::Affine2::IDENTITY;
+		let id = stencil_math::Affine2::IDENTITY;
 		cx.scene.fill_path(&path, gfx::FillRule::NonZero, id, &fill);
 		if let Some(rim) = cx.style.var_color("--cv-pal-rim") {
 			let stroke = gfx::StrokeStyle { width: 1.0, ..gfx::StrokeStyle::default() };
@@ -467,7 +467,7 @@ struct Ring;
 impl Painted for Ring {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let r = cx.content;
-		let c = DVec2::new(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0));
+		let c = r.center().as_dvec2();
 		let width = f64::from(r.w) * 0.105;
 		let radius = f64::from(r.w) / 2.0 - width / 2.0;
 		let step = 2.0 * PI / f64::from(HUES);
@@ -487,7 +487,7 @@ impl Painted for Ring {
 			let hue = 60.0 - f32::from(i) * 360.0 / f32::from(HUES);
 			let paint = gfx::Paint::Solid(Rgba::from(hsl(hue, 0.67, 0.6)));
 			cx.scene
-				.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &paint);
+				.stroke_path(&path, &stroke, stencil_math::Affine2::IDENTITY, &paint);
 		}
 	}
 }
@@ -842,15 +842,15 @@ fn chrome_boxes<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> Vec<(DVec2, DVec2)
 		Some(chrome.style.root),
 	];
 	let origin = ui.rect(inner.surface);
-	let origin = DVec2::new(f64::from(origin.x), f64::from(origin.y));
+	let origin = origin.origin().as_dvec2();
 	bars
 		.into_iter()
 		.flatten()
 		.filter_map(|bar| {
 			let r = ui.rect(bar);
 			(r.w > 0.0 && r.h > 0.0).then(|| {
-				let corner = DVec2::new(f64::from(r.x), f64::from(r.y)) - origin;
-				(corner, DVec2::new(f64::from(r.w), f64::from(r.h)))
+				let corner = r.origin().as_dvec2() - origin;
+				(corner, DVec2::from(r.size().as_dsize()))
 			})
 		})
 		.collect()
@@ -877,8 +877,7 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 	let bars = chrome_boxes(ui, inner);
 	// Lays the new flyout out to read its size.
 	ui.rect(fly);
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(fly);
-	let size = DVec2::new(f64::from(w), f64::from(h));
+	let size = DVec2::from(ui.box_size(fly).as_dsize());
 	let u = dir(arc.angle(slot));
 	let anchor = arc.center + u * RADIUS * arc.scale;
 	// How far the box's center sits from its edge along `u`.
@@ -1174,7 +1173,7 @@ fn shown(inner: &Inner) -> Option<Shown> {
 	let knob = st
 		.palette
 		.field
-		.filter(|&[h, l]| st.palette.preview.is_some() || color == Color::Rgba(hsl(h, 1.0, l)));
+		.filter(|p| st.palette.preview.is_some() || color == Color::Rgba(hsl(p.x, 1.0, p.y)));
 	let fly = p.fly.as_ref().map(|(f, slot)| match f {
 		Fly::Colors(_) => (0, tool, *slot),
 		Fly::Options(o) => (1, o.tool, *slot),

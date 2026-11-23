@@ -11,7 +11,7 @@
 //! [`MAX_PAINT_BIN_DEPTH`] splits below a top cell. A list packs the data rows
 //! of its items four per row, in draw order.
 
-use glam::DVec2;
+use stencil_math::{DVec2, Vec2};
 
 use crate::{
 	limits::{MAX_MESH_TRIANGLES, MAX_PAINT_BIN_DEPTH},
@@ -23,7 +23,7 @@ use crate::{
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct BinDisc {
 	/// Center in the paint's local px (relative to its tile when tiled).
-	pub center: [f32; 2],
+	pub center: Vec2,
 	/// Radius in local px.
 	pub radius: f32,
 	/// Data row the shader reads the disc's item from.
@@ -40,12 +40,22 @@ const TOP_FILL: usize = 16;
 /// arithmetic.
 const MARGIN: f64 = 1.05;
 
+/// A local axis-aligned box, as its two corners. Keeping the corners rather
+/// than a size preserves an item's infinite sentinels exactly.
+#[derive(Copy, Clone)]
+struct Bounds {
+	/// Low corner.
+	lo: Vec2,
+	/// High corner.
+	hi: Vec2,
+}
+
 /// One binned item.
 struct Item {
 	/// Data row the shader reads the item from.
 	row:    u32,
-	/// Local `[x0, y0, x1, y1]` outside which the item affects no point.
-	bounds: [f32; 4],
+	/// Local box outside which the item affects no point.
+	bounds: Bounds,
 }
 
 /// Signed distance to a line, positive on the inside: `g · p + c`.
@@ -59,20 +69,20 @@ impl Line {
 	/// The line through `q` along `e`, positive to its left times `sign`.
 	fn new(q: DVec2, e: DVec2, sign: f64) -> Self {
 		let k = sign / e.length();
-		Self { g: DVec2::new(-e.y, e.x) * k, c: (e.y * q.x - e.x * q.y) * k }
+		Self { g: e.perp() * k, c: -e.perp_dot(q) * k }
 	}
 
-	/// Largest and smallest value over `rect` (`[x0, y0, x1, y1]`).
-	fn range(&self, rect: [f64; 4]) -> (f64, f64) {
+	/// Largest and smallest value over the box between `lo` and `hi`.
+	fn range(&self, lo: DVec2, hi: DVec2) -> (f64, f64) {
 		let (x_hi, x_lo) = if self.g.x > 0.0 {
-			(rect[2], rect[0])
+			(hi.x, lo.x)
 		} else {
-			(rect[0], rect[2])
+			(lo.x, hi.x)
 		};
 		let (y_hi, y_lo) = if self.g.y > 0.0 {
-			(rect[3], rect[1])
+			(hi.y, lo.y)
 		} else {
-			(rect[1], rect[3])
+			(lo.y, hi.y)
 		};
 		(self.g.x * x_hi + self.g.y * y_hi + self.c, self.g.x * x_lo + self.g.y * y_lo + self.c)
 	}
@@ -94,25 +104,24 @@ struct Tree<'a, R, C> {
 
 impl<R, C> Tree<'_, R, C>
 where
-	R: Fn(usize, [f64; 4]) -> Option<f64>,
-	C: Fn(usize, [f64; 4]) -> bool,
+	R: Fn(usize, DVec2, DVec2) -> Option<f64>,
+	C: Fn(usize, DVec2, DVec2) -> bool,
 {
 	/// The items of `candidates` affecting the cell at `lo` of side `size`,
 	/// with their nearness. The cell is judged slightly outset: the shader's
 	/// rounding may file a point just outside it here.
-	fn filter(&self, lo: [f32; 2], size: f32, candidates: &[usize]) -> Vec<(usize, f64)> {
-		let pad = (f64::from(size) + f64::from(lo[0].abs().max(lo[1].abs()))) * 1e-4;
-		let rect = [
-			f64::from(lo[0]) - pad,
-			f64::from(lo[1]) - pad,
-			f64::from(lo[0] + size) + pad,
-			f64::from(lo[1] + size) + pad,
-		];
+	fn filter(&self, lo: Vec2, size: f32, candidates: &[usize]) -> Vec<(usize, f64)> {
+		let pad = (f64::from(size) + f64::from(lo.x.abs().max(lo.y.abs()))) * 1e-4;
+		let cell_lo = lo.as_dvec2() - pad;
+		let cell_hi = (lo + size).as_dvec2() + pad;
 		let mut list: Vec<(usize, f64)> = candidates
 			.iter()
-			.filter_map(|&i| (self.reach)(i, rect).map(|near| (i, near)))
+			.filter_map(|&i| (self.reach)(i, cell_lo, cell_hi).map(|near| (i, near)))
 			.collect();
-		if let Some(k) = list.iter().position(|&(i, _)| (self.covers)(i, rect)) {
+		if let Some(k) = list
+			.iter()
+			.position(|&(i, _)| (self.covers)(i, cell_lo, cell_hi))
+		{
 			list.truncate(k + 1);
 		}
 		list
@@ -122,15 +131,15 @@ where
 	/// items. A cell over the cap splits while a quadrant would list fewer
 	/// items and neither the depth nor the minimum size stops it; otherwise
 	/// it keeps the `cap` nearest items.
-	fn node(&mut self, at: usize, lo: [f32; 2], size: f32, mut list: Vec<(usize, f64)>, depth: u32) {
+	fn node(&mut self, at: usize, lo: Vec2, size: f32, mut list: Vec<(usize, f64)>, depth: u32) {
 		let half = size * 0.5;
 		if list.len() > self.cap && depth < MAX_PAINT_BIN_DEPTH && half >= self.min_size {
 			let ids: Vec<usize> = list.iter().map(|&(i, _)| i).collect();
 			let quadrant = |q: usize| {
-				[
-					if q & 1 == 1 { lo[0] + half } else { lo[0] },
-					if q & 2 == 2 { lo[1] + half } else { lo[1] },
-				]
+				Vec2::new(
+					if q & 1 == 1 { lo.x + half } else { lo.x },
+					if q & 2 == 2 { lo.y + half } else { lo.y },
+				)
 			};
 			let children: [Vec<(usize, f64)>; 4] =
 				std::array::from_fn(|q| self.filter(quadrant(q), half, &ids));
@@ -161,12 +170,12 @@ where
 	}
 }
 
-/// Appends bins of `items` over `domain` (`[x0, y0, x1, y1]`) and returns
+/// Appends bins of `items` over `domain` and returns
 /// their row; `None` (nothing appended) for an empty or nonfinite domain.
 /// Leaves list at most `cap` items, halving cells down to `min_size`.
 fn push<R, C>(
 	data: &mut Vec<[f32; 4]>,
-	domain: [f32; 4],
+	domain: Bounds,
 	items: &[Item],
 	cap: u32,
 	min_size: f32,
@@ -174,10 +183,10 @@ fn push<R, C>(
 	covers: C,
 ) -> Option<u32>
 where
-	R: Fn(usize, [f64; 4]) -> Option<f64>,
-	C: Fn(usize, [f64; 4]) -> bool,
+	R: Fn(usize, DVec2, DVec2) -> Option<f64>,
+	C: Fn(usize, DVec2, DVec2) -> bool,
 {
-	let [x0, y0, x1, y1] = domain;
+	let (x0, y0, x1, y1) = (domain.lo.x, domain.lo.y, domain.hi.x, domain.hi.y);
 	let (w, h) = (x1 - x0, y1 - y0);
 	if items.is_empty() || !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
 		return None;
@@ -194,12 +203,12 @@ where
 	};
 	for (i, item) in items.iter().enumerate() {
 		let b = item.bounds;
-		if b[2] < x0 || b[3] < y0 || b[0] > x1 || b[1] > y1 {
+		if b.hi.x < x0 || b.hi.y < y0 || b.lo.x > x1 || b.lo.y > y1 {
 			continue;
 		}
 		// One more cell each way: the cells' reach tests are outset.
-		let (cx0, cx1) = (cell(b[0], x0, cols).saturating_sub(1), cell(b[2], x0, cols) + 1);
-		let (cy0, cy1) = (cell(b[1], y0, rows).saturating_sub(1), cell(b[3], y0, rows) + 1);
+		let (cx0, cx1) = (cell(b.lo.x, x0, cols).saturating_sub(1), cell(b.hi.x, x0, cols) + 1);
+		let (cy0, cy1) = (cell(b.lo.y, y0, rows).saturating_sub(1), cell(b.hi.y, y0, rows) + 1);
 		for y in cy0..=cy1.min(rows - 1) {
 			for x in cx0..=cx1.min(cols - 1) {
 				buckets[y * cols + x].push(i);
@@ -212,7 +221,7 @@ where
 	data.resize(at + 2 + cols * rows, [0.0; 4]);
 	let mut tree = Tree { data, items, cap: cap as usize, min_size, reach, covers };
 	for (index, candidates) in buckets.iter().enumerate() {
-		let lo = [x0 + (index % cols) as f32 * size, y0 + (index / cols) as f32 * size];
+		let lo = Vec2::new(x0 + (index % cols) as f32 * size, y0 + (index / cols) as f32 * size);
 		let list = tree.filter(lo, size, candidates);
 		tree.node(at + 2 + index, lo, size, list, 0);
 	}
@@ -220,9 +229,10 @@ where
 }
 
 /// `domain` limited to one tile's local plane `[0, size)` when tiled.
-fn tile_domain(domain: [f32; 4], tile: Option<Tile>) -> [f32; 4] {
-	tile.map_or(domain, |t| {
-		[domain[0].max(0.0), domain[1].max(0.0), domain[2].min(t.size[0]), domain[3].min(t.size[1])]
+fn tile_domain(domain: Bounds, tile: Option<Tile>) -> Bounds {
+	tile.map_or(domain, |t| Bounds {
+		lo: domain.lo.max(Vec2::ZERO),
+		hi: domain.hi.min(Vec2::from(t.size)),
 	})
 }
 
@@ -241,12 +251,12 @@ pub fn push_mesh(data: &mut Vec<[f32; 4]>, mesh: &Mesh, scale: f32) -> Option<(u
 	let reach = 0.5 / f64::from(scale) * MARGIN;
 	let mut items = Vec::new();
 	let mut lines: Vec<[Line; 3]> = Vec::new();
-	let mut domain = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+	let mut domain = Bounds { lo: Vec2::splat(f32::INFINITY), hi: Vec2::splat(f32::NEG_INFINITY) };
 	for triangle in mesh.triangles.iter() {
 		let [Some(a), Some(b), Some(c)] = triangle.map(|i| mesh.vertices.get(i as usize)) else {
 			continue;
 		};
-		let [pa, pb, pc] = [a, b, c].map(|v| glam::Vec2::from(v.position));
+		let [pa, pb, pc] = [a, b, c].map(|v| v.position);
 		// The shader skips the same triangles, from the same f32 values.
 		let drawable = pa.is_finite()
 			&& pb.is_finite()
@@ -268,21 +278,21 @@ pub fn push_mesh(data: &mut Vec<[f32; 4]>, mesh: &Mesh, scale: f32) -> Option<(u
 		let perimeter = sides[0] + sides[1] + sides[2];
 		let incenter = (da * sides[0] + db * sides[1] + dc * sides[2]) / perimeter;
 		let grow = 1.0 + reach * perimeter / (db - da).perp_dot(dc - da).abs();
-		let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+		let mut blo = Vec2::splat(f32::INFINITY);
+		let mut bhi = Vec2::splat(f32::NEG_INFINITY);
 		for p in [da, db, dc] {
 			let q = incenter + (p - incenter) * grow;
-			bounds = [
-				bounds[0].min(q.x as f32),
-				bounds[1].min(q.y as f32),
-				bounds[2].max(q.x as f32),
-				bounds[3].max(q.y as f32),
-			];
+			let q = q.as_vec2();
+			blo = blo.min(q);
+			bhi = bhi.max(q);
 		}
-		if !bounds.iter().all(|v| v.is_finite()) {
-			bounds = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
-		}
+		let bounds = if blo.is_finite() && bhi.is_finite() {
+			Bounds { lo: blo, hi: bhi }
+		} else {
+			Bounds { lo: Vec2::splat(f32::MIN), hi: Vec2::splat(f32::MAX) }
+		};
 		for p in [pa, pb, pc] {
-			domain = [domain[0].min(p.x), domain[1].min(p.y), domain[2].max(p.x), domain[3].max(p.y)];
+			domain = Bounds { lo: domain.lo.min(p), hi: domain.hi.max(p) };
 		}
 		items.push(Item { row: data.len() as u32, bounds });
 		for v in [a, b, c] {
@@ -291,22 +301,24 @@ pub fn push_mesh(data: &mut Vec<[f32; 4]>, mesh: &Mesh, scale: f32) -> Option<(u
 		}
 	}
 	let pad = reach as f32;
-	let domain =
-		tile_domain([domain[0] - pad, domain[1] - pad, domain[2] + pad, domain[3] + pad], mesh.tile);
+	let domain = tile_domain(
+		Bounds { lo: domain.lo - Vec2::splat(pad), hi: domain.hi + Vec2::splat(pad) },
+		mesh.tile,
+	);
 	let bins = push(
 		data,
 		domain,
 		&items,
 		MAX_MESH_TRIANGLES,
 		0.5 / scale,
-		|i, rect| {
+		|i, lo, hi| {
 			let near = lines[i]
 				.iter()
-				.map(|l| l.range(rect).0)
+				.map(|l| l.range(lo, hi).0)
 				.fold(f64::INFINITY, f64::min);
 			(near > -reach).then_some(near)
 		},
-		|i, rect| lines[i].iter().all(|l| l.range(rect).1 >= reach),
+		|i, lo, hi| lines[i].iter().all(|l| l.range(lo, hi).1 >= reach),
 	);
 	let Some(bins) = bins else {
 		data.truncate(start);
@@ -329,19 +341,15 @@ pub fn push_discs(
 ) -> Option<u32> {
 	let mut items = Vec::with_capacity(discs.len());
 	let mut reach: Vec<(DVec2, f64)> = Vec::with_capacity(discs.len());
-	let mut domain = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+	let mut domain = Bounds { lo: Vec2::splat(f32::INFINITY), hi: Vec2::splat(f32::NEG_INFINITY) };
 	for disc in discs {
-		let ([x, y], r) = (disc.center, disc.radius);
+		let Vec2 { x, y } = disc.center;
+		let r = disc.radius;
 		if !(x.is_finite() && y.is_finite() && r > 0.0 && r.is_finite()) {
 			continue;
 		}
-		let bounds = [x - r, y - r, x + r, y + r];
-		domain = [
-			domain[0].min(bounds[0]),
-			domain[1].min(bounds[1]),
-			domain[2].max(bounds[2]),
-			domain[3].max(bounds[3]),
-		];
+		let bounds = Bounds { lo: Vec2::new(x - r, y - r), hi: Vec2::new(x + r, y + r) };
+		domain = Bounds { lo: domain.lo.min(bounds.lo), hi: domain.hi.max(bounds.hi) };
 		reach.push((DVec2::new(f64::from(x), f64::from(y)), f64::from(r)));
 		items.push(Item { row: disc.row, bounds });
 	}
@@ -352,13 +360,13 @@ pub fn push_discs(
 		&items,
 		cap,
 		0.5 / scale,
-		|i, rect| {
+		|i, lo, hi| {
 			let (center, radius) = discs[i];
-			let nearest = center.clamp(DVec2::new(rect[0], rect[1]), DVec2::new(rect[2], rect[3]));
+			let nearest = center.clamp(lo, hi);
 			let near = 1.0 - center.distance(nearest) / radius;
 			(near > 1.0 - MARGIN).then_some(near)
 		},
-		|_, _| false,
+		|_, _, _| false,
 	)
 }
 
@@ -388,7 +396,7 @@ mod tests {
 	}
 
 	fn vertex(x: f32, y: f32) -> MeshVertex {
-		MeshVertex { position: [x, y], color: Rgba::new(x / 64.0, y / 48.0, 0.5, 1.0) }
+		MeshVertex { position: Vec2::new(x, y), color: Rgba::new(x / 64.0, y / 48.0, 0.5, 1.0) }
 	}
 
 	#[test]

@@ -28,6 +28,7 @@ use std::{
 };
 
 use stencil_kit::{caret::CursorStyle, cell::CellAdjust};
+use stencil_math::Vec2;
 use stencil_sys::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
 use stencil_termview::{Keyboard, Options, Pointer, Scrollbar};
@@ -375,7 +376,7 @@ fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<Strin
 
 /// Grid drawing and key options.
 pub const GRID: Options = Options {
-	padding:        (DEFAULT_PADDING as f32, DEFAULT_PADDING as f32),
+	padding:        Vec2::splat(DEFAULT_PADDING as f32),
 	line_height:    LineHeight::Normal,
 	cell_width:     CellAdjust::NONE,
 	cell_height:    CellAdjust::NONE,

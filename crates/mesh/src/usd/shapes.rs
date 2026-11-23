@@ -2,7 +2,7 @@
 //! Capsule, their `_1` variants, Plane), cubic curve bases (bezier,
 //! b-spline, Catmull-Rom, Hermite) and NURBS curves and patches.
 
-use glam::DVec3;
+use stencil_math::DVec3;
 
 /// Segments around a round gprim.
 const SLICES: usize = 32;

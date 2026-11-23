@@ -1,6 +1,6 @@
 //! The hold gesture: a pen kept still at the end of a stroke.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 /// Stillness that snaps the stroke, ms.
 pub const HOLD_MS: f64 = 500.0;

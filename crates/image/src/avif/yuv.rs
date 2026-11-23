@@ -9,7 +9,8 @@
 //! images are taken to linear light, into BT.709 primaries, and tone-mapped
 //! by [`texture::tonemap`].
 
-use stencil_color::Rgba8;
+use stencil_color::{PremulRgba, Rgba, Rgba8};
+use stencil_math::{DMat3, DVec3, Mat3, Vec3};
 
 use crate::{Error, PixelRect, malformed, texture};
 
@@ -180,7 +181,7 @@ pub fn convert(
 		.collect();
 	let chroma_rows = if color.monochrome { 0 } else { chroma_width };
 	let mut chroma = (vec![0.0; chroma_rows], vec![0.0; chroma_rows]);
-	let mut row = vec![[0.0, 0.0, 0.0, 1.0]; rect.width as usize];
+	let mut row = vec![Rgba([0.0, 0.0, 0.0, 1.0]); rect.width as usize];
 	let count = rect.width as usize * rect.height as usize;
 	let (mut out, mut linear) = if hdr.is_some() {
 		(Vec::new(), Vec::with_capacity(count))
@@ -193,14 +194,17 @@ pub fn convert(
 			let start = y * plane.width as usize + rect.x as usize;
 			if let Some(samples) = plane.luma.get(start..start + row.len()) {
 				for (px, &a) in row.iter_mut().zip(samples) {
-					px[3] = levels.luma(f32::from(a)).clamp(0.0, 1.0);
+					px.0[3] = levels.luma(f32::from(a)).clamp(0.0, 1.0);
 				}
 			}
 		}
 		match &hdr {
 			None => out.extend(row.iter().map(|&px| quantize(px, premultiplied))),
 			Some(hdr) if premultiplied => {
-				linear.extend(row.iter().map(|&px| hdr.linear(unpremultiply(px))));
+				linear.extend(
+					row.iter()
+						.map(|&px| hdr.linear(unpremultiply(PremulRgba(px.0)))),
+				);
 			},
 			Some(hdr) => linear.extend(row.iter().map(|&px| hdr.linear(px))),
 		}
@@ -214,8 +218,8 @@ pub fn convert(
 
 /// A pixel as RGBA8; `premultiplied` color divided by alpha after
 /// quantizing, as libavif does.
-fn quantize(px: [f32; 4], premultiplied: bool) -> Rgba8 {
-	let [r, g, b, a] = px.map(texture::unit8);
+fn quantize(px: Rgba, premultiplied: bool) -> Rgba8 {
+	let [r, g, b, a] = px.0.map(texture::unit8);
 	match a {
 		255 => Rgba8([r, g, b, a]),
 		_ if !premultiplied => Rgba8([r, g, b, a]),
@@ -229,11 +233,11 @@ fn quantize(px: [f32; 4], premultiplied: bool) -> Rgba8 {
 }
 
 /// Divides color by alpha (transparent pixels become transparent black).
-const fn unpremultiply([r, g, b, a]: [f32; 4]) -> [f32; 4] {
+const fn unpremultiply(PremulRgba([r, g, b, a]): PremulRgba) -> Rgba {
 	if a > 0.0 {
-		[(r / a).min(1.0), (g / a).min(1.0), (b / a).min(1.0), a]
+		Rgba([(r / a).min(1.0), (g / a).min(1.0), (b / a).min(1.0), a])
 	} else {
-		[0.0; 4]
+		Rgba([0.0; 4])
 	}
 }
 
@@ -372,8 +376,8 @@ impl Matrix {
 /// The luma coefficients `(Kr, Kb)` of colour primaries `code`: the
 /// luminance row of their RGB → XYZ matrix.
 fn luma_coefficients(code: u16) -> Option<(f32, f32)> {
-	let [_, [kr, _, kb], _] = rgb_to_xyz(code)?;
-	Some((kr as f32, kb as f32))
+	let luminance = rgb_to_xyz(code)?.row(1);
+	Some((luminance.x as f32, luminance.z as f32))
 }
 
 /// Where one output sample reads its chroma: two neighbors and the weight
@@ -448,7 +452,7 @@ impl<'a> Converter<'a> {
 		x: usize,
 		columns: &[Tap],
 		chroma: &mut (Vec<f32>, Vec<f32>),
-		out: &mut [[f32; 4]],
+		out: &mut [Rgba],
 	) {
 		let planes = self.planes;
 		let start = y * planes.width as usize + x;
@@ -460,7 +464,7 @@ impl<'a> Converter<'a> {
 		if planes.monochrome {
 			for (px, &sample) in out.iter_mut().zip(luma) {
 				let v = levels.luma(f32::from(sample)).clamp(0.0, 1.0);
-				*px = [v, v, v, 1.0];
+				*px = Rgba([v, v, v, 1.0]);
 			}
 			return;
 		}
@@ -474,7 +478,7 @@ impl<'a> Converter<'a> {
 				.matrix
 				.rgb(f32::from(sample), cb, cr, levels, planes.depth);
 			let [r, g, b] = rgb.map(|c| c.clamp(0.0, 1.0));
-			*px = [r, g, b, 1.0];
+			*px = Rgba([r, g, b, 1.0]);
 		}
 	}
 }
@@ -495,7 +499,7 @@ struct Hdr {
 	/// PQ or HLG.
 	transfer: u16,
 	/// The primaries → BT.709 matrix, when the primaries differ.
-	gamut:    Option<[[f32; 3]; 3]>,
+	gamut:    Option<Mat3>,
 }
 
 impl Hdr {
@@ -506,17 +510,17 @@ impl Hdr {
 	}
 
 	/// A nonlinear pixel in linear BT.709 light, 1.0 being diffuse white.
-	fn linear(&self, [r, g, b, a]: [f32; 4]) -> [f32; 4] {
+	fn linear(&self, Rgba([r, g, b, a]): Rgba) -> Rgba {
 		let rgb = if self.transfer == PQ {
 			[r, g, b].map(pq)
 		} else {
 			hlg([r, g, b])
 		};
 		let [r, g, b] = match &self.gamut {
-			Some(m) => m.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]),
+			Some(m) => (m * Vec3::from(rgb)).to_array(),
 			None => rgb,
 		};
-		[r, g, b, a]
+		Rgba([r, g, b, a])
 	}
 }
 
@@ -556,14 +560,16 @@ fn hlg(signal: [f32; 3]) -> [f32; 3] {
 
 /// The matrix taking linear RGB in colour primaries `code` to BT.709's;
 /// `None` when they are BT.709, unspecified or unknown.
-fn gamut(code: u16) -> Option<[[f32; 3]; 3]> {
+fn gamut(code: u16) -> Option<Mat3> {
 	if code == BT709 || code == UNSPECIFIED {
 		return None;
 	}
 	let to_xyz = rgb_to_xyz(code)?;
-	let from_xyz = invert(&rgb_to_xyz(BT709)?)?;
-	let m = multiply(&from_xyz, &to_xyz);
-	Some(m.map(|row| row.map(|v| v as f32)))
+	let bt709 = rgb_to_xyz(BT709)?;
+	if bt709.determinant().abs() < 1e-12 {
+		return None;
+	}
+	Some((bt709.inverse() * to_xyz).as_mat3())
 }
 
 /// The red, green, blue and white chromaticities `[xr, yr, xg, yg, xb, yb,
@@ -588,36 +594,20 @@ const fn chromaticities(code: u16) -> Option<[f64; 8]> {
 }
 
 /// The linear RGB → CIE XYZ matrix of colour primaries `code`.
-fn rgb_to_xyz(code: u16) -> Option<[[f64; 3]; 3]> {
+fn rgb_to_xyz(code: u16) -> Option<DMat3> {
 	let [xr, yr, xg, yg, xb, yb, xw, yw] = chromaticities(code)?;
 	let xyz = |x: f64, y: f64| [x / y, 1.0, (1.0 - x - y) / y];
 	let ([rx, ry, rz], [gx, gy, gz], [bx, by, bz]) = (xyz(xr, yr), xyz(xg, yg), xyz(xb, yb));
-	let primaries = [[rx, gx, bx], [ry, gy, by], [rz, gz, bz]];
-	let [wx, wy, wz] = xyz(xw, yw);
-	let inverse = invert(&primaries)?;
-	let [sr, sg, sb] = inverse.map(|row| row[0] * wx + row[1] * wy + row[2] * wz);
-	Some(primaries.map(|[r, g, b]| [r * sr, g * sg, b * sb]))
-}
-
-/// The inverse of a 3 × 3 matrix, when it has one.
-const fn invert(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-	let [[a, b, c], [d, e, f], [g, h, i]] = *m;
-	let (c11, c12, c13) = (e * i - f * h, f * g - d * i, d * h - e * g);
-	let det = a * c11 + b * c12 + c * c13;
-	if det.abs() < 1e-12 {
+	// The rows above are the primaries' XYZ; store them column-major.
+	let primaries =
+		DMat3::from_cols_array_2d(&[[rx, gx, bx], [ry, gy, by], [rz, gz, bz]]).transpose();
+	if primaries.determinant().abs() < 1e-12 {
 		return None;
 	}
-	let k = 1.0 / det;
-	Some([
-		[c11 * k, (c * h - b * i) * k, (b * f - c * e) * k],
-		[c12 * k, (a * i - c * g) * k, (c * d - a * f) * k],
-		[c13 * k, (b * g - a * h) * k, (a * e - b * d) * k],
-	])
-}
-
-/// The product `a × b` of 3 × 3 matrices.
-fn multiply(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
-	a.map(|row| [0, 1, 2].map(|j| row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]))
+	let inverse = primaries.inverse();
+	let [wx, wy, wz] = xyz(xw, yw);
+	let s = inverse * DVec3::new(wx, wy, wz);
+	Some(DMat3::from_cols(primaries.x_axis * s.x, primaries.y_axis * s.y, primaries.z_axis * s.z))
 }
 
 #[cfg(test)]
@@ -722,7 +712,7 @@ mod tests {
 		// BT.709 to itself is no conversion; BT.2020 red is beyond BT.709's.
 		assert!(gamut(1).is_none());
 		let m = gamut(9).unwrap();
-		assert!((m[0][0] - 1.6605).abs() < 1e-3, "{m:?}");
+		assert!((m.x_axis.x - 1.6605).abs() < 1e-3, "{m:?}");
 	}
 
 	#[test]

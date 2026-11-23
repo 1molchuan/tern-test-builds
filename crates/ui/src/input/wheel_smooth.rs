@@ -1,6 +1,8 @@
 //! Discrete wheel travel reserved along a scroll chain and applied each frame
 //! with the shared critically damped [`crate::WheelScroll`] accumulator.
 
+use stencil_math::{DVec2, Vec2};
+
 use super::{EventKind, dispatch::queue, scroll, smooth, snap};
 use crate::{Document, NodeId, WheelScroll};
 
@@ -9,7 +11,7 @@ use crate::{Document, NodeId, WheelScroll};
 #[derive(Debug)]
 pub(super) struct Animation {
 	pub(super) node: NodeId,
-	position:        [f64; 2],
+	position:        DVec2,
 	axes:            [WheelScroll; 2],
 }
 
@@ -21,34 +23,33 @@ impl Animation {
 
 /// Pending offsets, used by snap-wheel selection and scroll chaining rather
 /// than the as-yet-unmoved view.
-pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
+pub(super) fn target(doc: &Document, node: NodeId) -> Option<Vec2> {
 	let anim = doc.input.wheels.iter().find(|a| a.node == node)?;
 	let max = doc.max_scroll(node);
-	Some(std::array::from_fn(|axis| {
-		anim.axes[axis].target(anim.position[axis], f64::from(max[axis])) as f32
-	}))
+	Some(Vec2::new(
+		anim.axes[0].target(anim.position[0], f64::from(max[0])) as f32,
+		anim.axes[1].target(anim.position[1], f64::from(max[1])) as f32,
+	))
 }
 
 /// Moves `node`'s wheel glide by `delta` (where it is and where it heads),
 /// as its content moved.
-pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: Vec2) {
 	for anim in doc.input.wheels.iter_mut().filter(|a| a.node == node) {
-		for (axis, d) in delta.into_iter().enumerate() {
-			anim.position[axis] += f64::from(d);
-		}
+		anim.position += delta.as_dvec2();
 	}
 }
 
 /// A reversal discards opposite pending travel throughout the chain, including
 /// an ancestor that the new step may no longer reach.
-pub(super) fn reverse(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) {
+pub(super) fn reverse(doc: &mut Document, path: &[NodeId], delta: Vec2) {
 	for anim in &mut doc.input.wheels {
 		if !path.contains(&anim.node) {
 			continue;
 		}
-		for (axis, &d) in delta.iter().enumerate() {
+		for axis in 0..2 {
 			let gap = anim.axes[axis].target(anim.position[axis], f64::MAX) - anim.position[axis];
-			if gap * f64::from(d) < 0.0 {
+			if gap * f64::from(delta[axis]) < 0.0 {
 				anim.axes[axis].clear();
 			}
 		}
@@ -76,29 +77,25 @@ pub(super) fn cancel_path(doc: &mut Document, target: NodeId) {
 /// to ancestors. A box whose `overscroll-behavior` stops the travel
 /// ([`scroll::stops_chain`]) consumes the whole remainder, exactly as in
 /// immediate wheel scrolling; no hidden travel accumulates at an edge.
-pub(super) fn push(
-	doc: &mut Document,
-	path: &[NodeId],
-	delta: [f32; 2],
-) -> (Option<NodeId>, [f32; 2]) {
-	let mut remaining = delta.map(f64::from);
+pub(super) fn push(doc: &mut Document, path: &[NodeId], delta: Vec2) -> (Option<NodeId>, Vec2) {
+	let mut remaining = delta.as_dvec2();
 	let now = doc.input.time.unwrap_or(doc.now);
 	let mut first = None;
 	for &node in path {
-		if remaining == [0.0; 2] {
+		if remaining == DVec2::ZERO {
 			break;
 		}
-		let stops = scroll::stops_chain(doc, node, remaining.map(|d| d != 0.0));
+		let stops = scroll::stops_chain(doc, node, [remaining.x != 0.0, remaining.y != 0.0]);
 		if let Some(sc) = scroll::scroller(doc, node)
 			&& reserve(doc, node, sc, &mut remaining, now)
 		{
 			first.get_or_insert(node);
 		}
 		if stops {
-			remaining = [0.0; 2];
+			remaining = DVec2::ZERO;
 		}
 	}
-	(first, remaining.map(|v| v as f32))
+	(first, remaining.as_vec2())
 }
 
 /// Reserves what scroller `node` (`sc`) can take of `remaining` on its glide,
@@ -107,12 +104,12 @@ fn reserve(
 	doc: &mut Document,
 	node: NodeId,
 	sc: scroll::Scroller,
-	remaining: &mut [f64; 2],
+	remaining: &mut DVec2,
 	now: f64,
 ) -> bool {
 	let old = doc.node(node).scroll;
 	let index = doc.input.wheels.iter().position(|a| a.node == node);
-	let mut accepted = [0.0; 2];
+	let mut accepted = DVec2::ZERO;
 	for axis in 0..2 {
 		let d = remaining[axis];
 		if sc.user[axis] && d != 0.0 {
@@ -132,7 +129,7 @@ fn reserve(
 			remaining[axis] = if rest * d > 0.0 { rest } else { 0.0 };
 		}
 	}
-	if accepted == [0.0; 2] {
+	if accepted == DVec2::ZERO {
 		return false;
 	}
 	let index = index.unwrap_or_else(|| {
@@ -141,13 +138,14 @@ fn reserve(
 		smooth::cancel(doc, node);
 		doc.input.wheels.push(Animation {
 			node,
-			position: old.map(f64::from),
+			position: old.as_dvec2(),
 			axes: std::array::from_fn(|_| WheelScroll::default()),
 		});
 		doc.input.wheels.len() - 1
 	});
 	let anim = &mut doc.input.wheels[index];
-	for (axis, &d) in accepted.iter().enumerate() {
+	for axis in 0..2 {
+		let d = accepted[axis];
 		if d != 0.0 {
 			anim.axes[axis].push(d, now, anim.position[axis], f64::from(sc.max[axis]));
 		}
@@ -197,9 +195,9 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 				anim.axes[axis].clear();
 			}
 		}
-		let next = anim.position.map(|v| v as f32);
+		let next = anim.position.as_vec2();
 		if next != old {
-			doc.set_scroll_offset(anim.node, next[0], next[1]);
+			doc.set_scroll_offset(anim.node, next.x, next.y);
 			doc.node_mut(anim.node).input.last_scroll = now;
 			if !doc.input.scrolling.contains(&anim.node) {
 				doc.input.scrolling.push(anim.node);

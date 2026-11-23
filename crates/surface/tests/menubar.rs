@@ -64,7 +64,7 @@ impl Pane {
 
 	fn hover(&mut self, el: NodeId) {
 		let r = self.app.ui.rect(el);
-		self.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+		self.move_to(r.center());
 	}
 }
 

@@ -22,8 +22,7 @@ use crate::Tray;
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
 	Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
-	OpenDialog, Pick, PickSource, Point, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame,
-	TextInput,
+	OpenDialog, Pick, PickSource, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
 	menu::{self, Target},
 };
 #[cfg(feature = "notifications")]
@@ -79,7 +78,7 @@ impl Host {
 	/// Visible content size in points, inside the system bars and above
 	/// the software keyboard; the native surface can be larger.
 	pub fn size(&self) -> Size {
-		self.state.size.get().into()
+		self.state.size.get().as_size()
 	}
 
 	/// The full native swapchain extent in device pixels.
@@ -266,16 +265,16 @@ impl Host {
 			return;
 		}
 		let rect = menu.rect;
-		let [left, top] = self.state.window_px(rect.x, rect.y);
-		let [right, bottom] = self.state.window_px(rect.x + rect.w, rect.y + rect.h);
+		let lo = self.state.window_px(rect.x, rect.y);
+		let hi = self.state.window_px(rect.x + rect.w, rect.y + rect.h);
 		let menu = *menu;
 		self.state.edit_menu.set(true);
 		on_ui_thread(&self.state.activity, "show the edit menu", move |env, activity| {
 			env.call_method(activity, jni_str!("showEditMenu"), jni_sig!("(FFFFZZZZ)V"), &[
-				JValue::Float(left),
-				JValue::Float(top),
-				JValue::Float(right),
-				JValue::Float(bottom),
+				JValue::Float(lo.x),
+				JValue::Float(lo.y),
+				JValue::Float(hi.x),
+				JValue::Float(hi.y),
 				JValue::Bool(menu.cut),
 				JValue::Bool(menu.copy),
 				JValue::Bool(menu.paste),
@@ -288,16 +287,16 @@ impl Host {
 	/// Magnifies the text around `at` (view points) above it, as a dragged
 	/// selection handle does, or (`None`) stops: the system `Magnifier`,
 	/// best effort (a window it cannot copy from shows none).
-	pub fn show_loupe(&mut self, at: Option<crate::Point>) {
-		let (shown, [x, y]) = match at {
+	pub fn show_loupe(&mut self, at: Option<crate::Vec2>) {
+		let (shown, at) = match at {
 			Some(at) => (true, self.state.window_px(at.x, at.y)),
-			None => (false, [0.0, 0.0]),
+			None => (false, crate::Vec2::ZERO),
 		};
 		on_ui_thread(&self.state.activity, "show the loupe", move |env, activity| {
 			env.call_method(activity, jni_str!("showLoupe"), jni_sig!("(ZFF)V"), &[
 				JValue::Bool(shown),
-				JValue::Float(x),
-				JValue::Float(y),
+				JValue::Float(at.x),
+				JValue::Float(at.y),
 			])?;
 			Ok(())
 		});
@@ -460,7 +459,7 @@ impl Host {
 	/// Closes at once: Android has no native context menu (the app draws
 	/// its own, see [`end_drawn_menu`](Self::end_drawn_menu));
 	/// [`Event::MenuClosed`](crate::Event::MenuClosed) follows.
-	pub fn popup_menu(&mut self, _menu: &Menu, _at: Point) {
+	pub fn popup_menu(&mut self, _menu: &Menu, _at: Vec2) {
 		self.state.post(Event::MenuClosed);
 	}
 
@@ -848,14 +847,13 @@ impl Host {
 	/// and its scale.
 	pub fn displays(&self) -> Vec<Display> {
 		let size = self.state.size.get();
-		let frame =
-			Rect::from(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height });
+		let frame = Rect::from_origin_size(Vec2::ZERO, size.as_size());
 		vec![Display { frame, work_area: frame, scale: self.state.scale.get(), primary: true }]
 	}
 
 	/// Where the mouse is while over the window; `None` for touches.
-	pub fn cursor_position(&self) -> Option<Point> {
-		self.state.mouse.get().map(Point::from)
+	pub fn cursor_position(&self) -> Option<Vec2> {
+		self.state.mouse.get().map(Vec2::from)
 	}
 
 	/// Keeps the screen on while `Some` (`FLAG_KEEP_SCREEN_ON`); `None` lets

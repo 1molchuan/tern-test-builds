@@ -14,6 +14,7 @@ use std::{
 
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -26,14 +27,15 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 }
 
 /// The (text, rect) of the elements `selector` matches.
-fn links(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])> {
+fn links(session: &mut Session<Tern>, selector: &str) -> Vec<(String, DRect)> {
 	let tree = run(session, &format!("tree {selector}")).expect("tree");
 	tree["nodes"].as_array().map_or_default(|nodes| {
 		nodes
 			.iter()
 			.filter_map(|n| {
 				let r = n["rect"].as_array()?;
-				let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
+				let rect =
+					DRect::from([0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0)));
 				Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
 			})
 			.collect()
@@ -43,12 +45,13 @@ fn links(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])>
 /// Clicks the middle of the badge reading `text`.
 fn click(session: &mut Session<Tern>, selector: &str, text: &str) {
 	let shown = links(session, selector);
-	let [x, y, w, h] = shown
+	let at = shown
 		.iter()
 		.find(|(t, _)| t == text)
 		.unwrap_or_else(|| panic!("no {text:?} link in {shown:?}"))
 		.1;
-	run(session, &format!("click {} {}", x + w / 2.0, y + h / 2.0));
+	let c = at.center();
+	run(session, &format!("click {} {}", c.x, c.y));
 }
 
 /// Drives the session until the file block for `src/lib.rs` has loaded

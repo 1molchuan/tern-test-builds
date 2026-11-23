@@ -10,9 +10,9 @@
 //! ([`refresh`]): a busy board re-rasters over several frames instead of
 //! stalling one.
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 
-use crate::geom::Rect;
+use crate::geom::DRect;
 
 /// A tile's edge in device px.
 pub const TILE: f64 = 512.0;
@@ -50,7 +50,7 @@ pub struct Backdrop {
 pub fn refresh(
 	grid: Grid,
 	span: Span,
-	visible: Rect,
+	visible: DRect,
 	ready: impl Fn(i64, i64) -> bool,
 	backdrop: Option<Backdrop>,
 	draws: impl Fn(i64, i64) -> usize,
@@ -66,8 +66,8 @@ pub fn refresh(
 	let (mut chosen, mut waiting) = (Vec::with_capacity(span.len()), Vec::new());
 	for (x, y) in span.tiles() {
 		let tile = grid.rect(x, y);
-		let (lo, hi) = (tile.min().max(visible.min()), tile.max().min(visible.max()));
-		let shown = Rect { x: lo.x, y: lo.y, w: (hi.x - lo.x).max(0.0), h: (hi.y - lo.y).max(0.0) };
+		let (lo, hi) = (tile.origin().max(visible.origin()), tile.max().min(visible.max()));
+		let shown = DRect::from_origin_size(lo, DSize::from((hi - lo).max(DVec2::ZERO)));
 		if ready(x, y) || !cover.contains_rect(&shown) {
 			chosen.push((x, y));
 		} else {
@@ -174,7 +174,7 @@ impl Grid {
 	/// The tiles a page area meets (touching edges count, so nothing on a
 	/// tile boundary is lost).
 	#[must_use]
-	pub fn span(&self, area: Rect) -> Span {
+	pub fn span(&self, area: DRect) -> Span {
 		let page = self.page();
 		let lo = |v: f64| (v / page).floor() as i64;
 		Span { x0: lo(area.x), y0: lo(area.y), x1: lo(area.x + area.w), y1: lo(area.y + area.h) }
@@ -188,9 +188,9 @@ impl Grid {
 
 	/// Tile `(x, y)`'s page area.
 	#[must_use]
-	pub fn rect(&self, x: i64, y: i64) -> Rect {
+	pub fn rect(&self, x: i64, y: i64) -> DRect {
 		let page = self.page();
-		Rect::new(x as f64 * page, y as f64 * page, page, page)
+		DRect::from_origin_size(DVec2::new(x as f64, y as f64) * page, DSize::new(page, page))
 	}
 }
 
@@ -252,11 +252,11 @@ mod tests {
 		let grid = Grid { zoom: 2.0, scale: 2.0 };
 		// 512 device px = 256 CSS px = 128 page units.
 		assert!((grid.page() - 128.0).abs() < 1e-12);
-		let s = grid.span(Rect::new(0.0, 0.0, 128.0, 10.0));
+		let s = grid.span(DRect::new(0.0, 0.0, 128.0, 10.0));
 		assert_eq!(s, Span { x0: 0, y0: 0, x1: 1, y1: 0 }, "the right edge touches tile 1");
-		let s = grid.span(Rect::new(-1.0, -129.0, 2.0, 1.0));
+		let s = grid.span(DRect::new(-1.0, -129.0, 2.0, 1.0));
 		assert_eq!((s.x0, s.y0, s.x1, s.y1), (-1, -2, 0, -1));
-		assert_eq!(grid.rect(-1, -2), Rect::new(-128.0, -256.0, 128.0, 128.0));
+		assert_eq!(grid.rect(-1, -2), DRect::new(-128.0, -256.0, 128.0, 128.0));
 		assert_eq!(grid.origin(3, -1), DVec2::new(768.0, -256.0));
 	}
 
@@ -264,9 +264,9 @@ mod tests {
 	fn far_from_the_origin_tiles_stay_exact() {
 		let grid = Grid { zoom: 16.0, scale: 2.0 };
 		let far = 1.0e7;
-		let s = grid.span(Rect::new(far, far, 1.0, 1.0));
+		let s = grid.span(DRect::new(far, far, 1.0, 1.0));
 		let tile = grid.rect(s.x0, s.y0);
-		assert!(tile.contains(DVec2::new(far, far)));
+		assert!(tile.contains_inclusive(DVec2::new(far, far)));
 		// The tile-local position of a page point is small and exact.
 		let local = DVec2::splat(far) * grid.zoom - grid.origin(s.x0, s.y0);
 		assert!(local.x >= 0.0 && local.x < grid.local());
@@ -288,14 +288,14 @@ mod tests {
 	fn a_new_raster_zoom_replaces_the_backdrop_center_first_within_the_budget() {
 		// Tiles of 512 units over a 1024² view: 3×3 touch it.
 		let grid = Grid { zoom: 1.0, scale: 1.0 };
-		let visible = Rect::new(0.0, 0.0, 1024.0, 1024.0);
+		let visible = DRect::new(0.0, 0.0, 1024.0, 1024.0);
 		let span = grid.span(visible);
 		let none = |_: i64, _: i64| false;
 		let heavy = |_: i64, _: i64| REFRESH_DRAWS * 2 / 3;
 		assert_eq!(refresh(grid, span, visible, none, None, heavy).len(), 9, "no backdrop: all");
 		// The old raster zoom's one tile covers the view.
 		let old = Grid { zoom: 0.5, scale: 1.0 };
-		let back = Some(Backdrop { grid: old, span: old.span(Rect::new(0.0, 0.0, 1.0, 1.0)) });
+		let back = Some(Backdrop { grid: old, span: old.span(DRect::new(0.0, 0.0, 1.0, 1.0)) });
 		let first = refresh(grid, span, visible, none, back, heavy);
 		assert_eq!(first, [(0, 0)], "one heavy tile a frame, nearest the center first");
 		let ready = |x: i64, y: i64| first.contains(&(x, y));
@@ -304,7 +304,7 @@ mod tests {
 		let light = |_: i64, _: i64| 10;
 		assert_eq!(refresh(grid, span, visible, ready, back, light).len(), 9, "light tiles at once");
 		// Panned right past the backdrop: the bare column comes at once.
-		let panned = Rect::new(300.0, 0.0, 1024.0, 1024.0);
+		let panned = DRect::new(300.0, 0.0, 1024.0, 1024.0);
 		let tiles = refresh(grid, grid.span(panned), panned, none, back, heavy);
 		let bare = tiles.iter().filter(|(x, _)| *x == 2).count();
 		assert_eq!(bare, 3, "{tiles:?}");

@@ -69,7 +69,7 @@ use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
 #[cfg(native)]
 use stencil_plugins::vm::Awaitable;
-use stencil_ui::NodeId;
+use stencil_ui::{NodeId, gfx::Size};
 use stencil_webview::{
 	WebCalls, WebDocument as _, WebEvent, WebNav, WebProfile, WebReport,
 	call::{self as webcall, DialogKind, WebCall, WebPageEvent, WebWorld},
@@ -93,7 +93,7 @@ const BUSY_MS: f64 = 4_000.0;
 /// Events each driven block keeps.
 const RING: usize = 4096;
 /// The page layout size an `open` gives by default (CSS px).
-const DEFAULT_SIZE: (f64, f64) = (1280.0, 800.0);
+const DEFAULT_SIZE: Size = Size::new(1280.0, 800.0);
 /// The largest page layout size scripts may ask for (CSS px, each side).
 const MAX_SIZE: f64 = 16_384.0;
 /// The website data store an `open` uses by default.
@@ -206,7 +206,7 @@ struct Driven {
 	/// A native view shows the page (it reported [`WebReport::Opened`]).
 	opened:   bool,
 	/// The size (CSS px) its page last laid out at on screen, docked.
-	size:     Option<(f32, f32)>,
+	size:     Option<Size>,
 	/// Scripts took it over from the user (their first op on a block they
 	/// did not `open`).
 	adopted:  bool,
@@ -904,8 +904,8 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 				.ok_or_else(|| Fail::invalid("open: `corner` is tl, tr, bl or br"))?,
 		),
 	};
-	let width = size_field(op, "width")?.unwrap_or(DEFAULT_SIZE.0);
-	let height = size_field(op, "height")?.unwrap_or(DEFAULT_SIZE.1);
+	let width = size_field(op, "width")?.unwrap_or(f64::from(DEFAULT_SIZE.w));
+	let height = size_field(op, "height")?.unwrap_or(f64::from(DEFAULT_SIZE.h));
 	let profile = match op.get("profile") {
 		None => WebProfile::Named(String::from(PROFILE)),
 		Some(Json::Null) => WebProfile::Default,
@@ -937,7 +937,7 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	}
 	let page = Page { profile, ..Page::new(url.clone()) };
 	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
-	let natural = (width as f32, height as f32);
+	let natural = Size::new(width as f32, height as f32);
 	let block = match dock {
 		Some(dock) => app.session.open_browser_by(owner, page, dock),
 		None => {
@@ -1135,13 +1135,11 @@ pub fn keep_live(app: &mut Tern) {
 		if natural.is_none() {
 			let rect = ui.rect(node);
 			if rect.w > 0.0 && rect.h > 0.0 {
-				driven.size = Some((rect.w, rect.h));
+				driven.size = Some(rect.size());
 			}
 		}
-		#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
-		let fallback = (DEFAULT_SIZE.0 as f32, DEFAULT_SIZE.1 as f32);
-		let (w, h) = natural.or(driven.size).unwrap_or(fallback);
-		ui.set_web_offstage(node, Some([w, h]));
+		let size = natural.or(driven.size).unwrap_or(DEFAULT_SIZE);
+		ui.set_web_offstage(node, Some(size));
 	}
 }
 
@@ -1302,14 +1300,11 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			})
 			.flatten()
 	};
-	let (w, h) = super::pip::expanded_page(app, block)
+	let size = super::pip::expanded_page(app, block)
 		.or_else(|| app.session.pip(block).and_then(|p| p.natural))
 		.or_else(parked)
-		.unwrap_or_else(|| {
-			let rect = app.ui.rect(node);
-			(rect.w, rect.h)
-		});
-	let (width, height) = (f64::from(w), f64::from(h));
+		.unwrap_or_else(|| app.ui.rect(node).size());
+	let (width, height) = (f64::from(size.w), f64::from(size.h));
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let shown = shown(app, &visible, block);
 	let focused = app.ui.web_slot(node).is_some_and(|s| s.focused);
@@ -1362,7 +1357,7 @@ fn viewport(app: &mut Tern, block: u64, op: &Json) -> Answer {
 		return Err(Fail::invalid("viewport: `width` and `height` are the page's CSS px"));
 	};
 	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
-	let natural = (width as f32, height as f32);
+	let natural = Size::new(width as f32, height as f32);
 	if app.session.parked(block)
 		&& let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block)
 	{

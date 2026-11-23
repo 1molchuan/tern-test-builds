@@ -13,7 +13,7 @@ use stencil_platform::menu::Command;
 use stencil_platform::{Event, Host, WebViewEvent, WebViewId};
 use stencil_ui::{
 	Document, NodeId,
-	gfx::{ImageData, ImageFormat},
+	gfx::{ImageData, ImageFormat, Vec2},
 };
 use stencil_window::{Doc, Extension, Lent, Synced};
 #[cfg(native)]
@@ -134,10 +134,10 @@ impl<D: Doc> Extension<D> for WebViews {
 	}
 
 	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-	fn menu(&mut self) -> Option<(stencil_platform::Menu, [f32; 2])> {
+	fn menu(&mut self) -> Option<(stencil_platform::Menu, Vec2)> {
 		let page = self.asked.take()?;
 		let menu = page.menu();
-		let at = [page.what.at.x, page.what.at.y];
+		let at = page.what.at;
 		self.shown = Some(page);
 		Some((menu, at))
 	}

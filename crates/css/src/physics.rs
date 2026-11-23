@@ -1,6 +1,8 @@
 //! Shared analytic motion math for CSS timing, retained-node following and
 //! gesture release. Unit mass, seconds and a single spring convention.
 
+use stencil_math::DVec2;
+
 /// A damped spring's constants: stiffness `k` and damping `c` (unit mass).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpringParams {
@@ -121,24 +123,24 @@ impl Default for FollowParams {
 #[derive(Clone, Copy, Debug)]
 pub struct FollowState {
 	/// Position in CSS px.
-	pub position:     [f64; 2],
+	pub position:     DVec2,
 	/// Velocity in CSS px/s.
-	pub velocity:     [f64; 2],
+	pub velocity:     DVec2,
 	/// Acceleration in CSS px/s².
-	pub acceleration: [f64; 2],
+	pub acceleration: DVec2,
 	params:           FollowParams,
 	physical:         SpringParams,
 }
 
 impl FollowState {
 	/// Starts at rest.
-	pub fn new(params: FollowParams, position: [f64; 2]) -> Self {
+	pub fn new(params: FollowParams, position: DVec2) -> Self {
 		let params = FollowParams::new(params.frequency, params.damping, params.response);
-		assert!(position.iter().all(|x| x.is_finite()));
+		assert!(position.is_finite());
 		Self {
 			position,
-			velocity: [0.0; 2],
-			acceleration: [0.0; 2],
+			velocity: DVec2::ZERO,
+			acceleration: DVec2::ZERO,
 			params,
 			physical: SpringParams::from_response(1.0 / params.frequency, params.damping),
 		}
@@ -154,53 +156,52 @@ impl FollowState {
 	}
 
 	/// Adopts a target instantly, clearing all residual motion/deformation.
-	pub const fn snap(&mut self, target: [f64; 2]) {
+	pub const fn snap(&mut self, target: DVec2) {
 		self.position = target;
-		self.velocity = [0.0; 2];
-		self.acceleration = [0.0; 2];
+		self.velocity = DVec2::ZERO;
+		self.acceleration = DVec2::ZERO;
 	}
 
 	/// Advances a linearly moving input ending at target after `dt` seconds.
 	/// Invalid input or nonpositive dt leaves all retained state unchanged.
-	pub fn advance(&mut self, target: [f64; 2], velocity: [f64; 2], dt: f64) {
-		if !dt.is_finite()
-			|| dt <= 0.0
-			|| !target.iter().chain(velocity.iter()).all(|v| v.is_finite())
-		{
+	pub fn advance(&mut self, target: DVec2, velocity: DVec2, dt: f64) {
+		if !dt.is_finite() || dt <= 0.0 || !(target.is_finite() && velocity.is_finite()) {
 			return;
 		}
 		let w = std::f64::consts::TAU * self.params.frequency;
 		let lag = self.params.damping * (self.params.response - 2.0) / w;
-		for axis in 0..2 {
-			let u = velocity[axis];
-			let end = target[axis] + lag * u;
-			let start = end - u * dt;
-			let (x, v) = self
+		let end = target + velocity * lag;
+		let start = end - velocity * dt;
+		let (x0, v0) =
+			self
 				.physical
-				.eval(self.position[axis] - start, self.velocity[axis] - u, dt);
-			self.position[axis] = end + x;
-			self.velocity[axis] = u + v;
-			self.acceleration[axis] = self.physical.k * (target[axis] - self.position[axis])
-				+ self.params.response * self.params.damping * w * u
-				- self.physical.c * self.velocity[axis];
-		}
+				.eval(self.position.x - start.x, self.velocity.x - velocity.x, dt);
+		let (x1, v1) =
+			self
+				.physical
+				.eval(self.position.y - start.y, self.velocity.y - velocity.y, dt);
+		let position = end + DVec2::new(x0, x1);
+		let velocity = velocity + DVec2::new(v0, v1);
+		self.position = position;
+		self.velocity = velocity;
+		self.acceleration = (target - position) * self.physical.k
+			+ velocity * (self.params.response * self.params.damping * w)
+			- velocity * self.physical.c;
 	}
 
 	/// Whether mechanical energy bounds future displacement to .0015px and
 	/// speed to .02px/s once the target stops moving.
-	pub fn is_settled(&self, target: [f64; 2]) -> bool {
-		(0..2).all(|axis| {
-			let energy = self.velocity[axis].powi(2)
-				+ self.physical.k * (self.position[axis] - target[axis]).powi(2);
-			energy <= (self.physical.k * 0.0015_f64.powi(2)).min(0.02_f64.powi(2))
-		})
+	pub fn is_settled(&self, target: DVec2) -> bool {
+		let delta = self.position - target;
+		let energy = self.velocity * self.velocity + delta * delta * self.physical.k;
+		energy.max_element() <= (self.physical.k * 0.0015_f64.powi(2)).min(0.02_f64.powi(2))
 	}
 
 	/// Bounded acceleration squash; max fraction is clamped to [0,.15].
 	/// Gain is seconds²/px; zero deformation at rest.
-	pub fn scale(&self, gain: f64, max_fraction: f64) -> [f64; 2] {
+	pub fn scale(&self, gain: f64, max_fraction: f64) -> DVec2 {
 		let limit = max_fraction.clamp(0.0, 0.15);
-		let s = ((self.acceleration[1] - self.acceleration[0]) * gain).clamp(-limit, limit);
-		[1.0 + s, 1.0 - s]
+		let s = ((self.acceleration.y - self.acceleration.x) * gain).clamp(-limit, limit);
+		DVec2::new(1.0 + s, 1.0 - s)
 	}
 }

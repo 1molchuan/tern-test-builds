@@ -581,7 +581,7 @@ mod tests {
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
 		let r = app.ui.rect(pile);
 		assert!(r.w > 0.0, "the pile shows while a pane is dragged");
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h - 20.0);
+		let (x, y) = (r.center().x, r.bottom() - 20.0);
 		let mods = Modifiers::default();
 		let kinds = DragKinds { text: true, ..DragKinds::default() };
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
@@ -610,7 +610,7 @@ mod tests {
 		app.ui.update(2000.0);
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
 		let r = app.ui.rect(card);
-		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let button = PointerButton::Primary;
@@ -632,7 +632,7 @@ mod tests {
 		let pane = app
 			.ui
 			.rect(app.stage.pane_root(left).expect("the pane's view"));
-		let (x, y) = (pane.x + pane.w * 0.1, pane.y + pane.h / 2.0);
+		let (x, y) = (pane.x + pane.w * 0.1, pane.center().y);
 		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
 		assert_eq!(app.ui.input().drop_operation(), Some(DropOp::Move), "the pane takes it");
 		let data = DragData { text: Some(format!("{PAYLOAD}{right}")), ..DragData::default() };
@@ -672,7 +672,7 @@ mod tests {
 		// Into the card's top, past where it stands once lifted.
 		let (sin, cos) = angle.to_radians().sin_cos();
 		let (up, out) = (75.0, -25.0);
-		let (x, y) = (bottom[0] + up * sin + out * cos, bottom[1] - up * cos + out * sin);
+		let (x, y) = (bottom.x + up * sin + out * cos, bottom.y - up * cos + out * sin);
 		let pointer = Pointer::MOUSE;
 		let mods = Modifiers::default();
 		Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
@@ -705,7 +705,7 @@ mod tests {
 		let before = app.ui.rect(pile);
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
 		let r = app.ui.rect(card);
-		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
@@ -719,7 +719,7 @@ mod tests {
 		let after = app.ui.rect(pile);
 		assert!((before.x - 200.0 - after.x).abs() < 0.5, "it followed the pointer");
 		let stage = app.ui.rect(app.stage.root());
-		let share = (after.x + after.w / 2.0 - stage.x) / stage.w;
+		let share = (after.center().x - stage.x) / stage.w;
 		assert!((app.session.settings.park_pile - share).abs() < 1e-3, "and keeps that place");
 	}
 
@@ -740,7 +740,7 @@ mod tests {
 		let before = app.ui.rect(pile);
 		let card = app.ui.query_all(".pk-card").expect("parses")[0];
 		let r = app.ui.rect(card);
-		let (x, y) = (r.x + r.w / 2.0, r.y + 12.0);
+		let (x, y) = (r.center().x, r.y + 12.0);
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Secondary;
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
@@ -749,7 +749,7 @@ mod tests {
 		app.render();
 		let grown = app.ui.rect(pile);
 		assert!((grown.w - 2.0 * before.w).abs() < 0.5, "120 px up doubles it");
-		let middle = |r: gfx::Rect| r.x + r.w / 2.0;
+		let middle = |r: gfx::Rect| r.center().x;
 		assert!((middle(grown) - middle(before)).abs() < 0.5, "about its center");
 		assert!((grown.y + grown.h - before.y - before.h).abs() < 0.5, "on the edge");
 

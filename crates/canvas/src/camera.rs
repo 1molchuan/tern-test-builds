@@ -11,10 +11,10 @@
 
 use std::ops::{Mul, Sub};
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 use stencil_ui::WheelScroll;
 
-use crate::geom::Rect;
+use crate::geom::DRect;
 
 /// The smallest zoom.
 pub const MIN_ZOOM: f64 = 0.05;
@@ -57,8 +57,8 @@ impl Camera {
 
 	/// The page area a view of `size` (CSS px) shows.
 	#[must_use]
-	pub fn visible(&self, size: DVec2) -> Rect {
-		Rect::new(self.origin.x, self.origin.y, size.x / self.zoom, size.y / self.zoom)
+	pub fn visible(&self, size: DVec2) -> DRect {
+		DRect::from_origin_size(self.origin, (size / self.zoom).into())
 	}
 
 	/// This camera zoomed to `zoom` (clamped) keeping the page point under
@@ -154,7 +154,7 @@ impl Default for Scrolling {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Room {
 	/// The page box of everything on the page; `None` when it is empty.
-	pub content: Option<Rect>,
+	pub content: Option<DRect>,
 	/// The view's size, CSS px.
 	pub view:    DVec2,
 }
@@ -163,11 +163,11 @@ impl Room {
 	/// The page box the view's center stays in at `zoom`; `None` on an
 	/// empty page.
 	#[must_use]
-	pub fn limits(&self, zoom: f64) -> Option<Rect> {
+	pub fn limits(&self, zoom: f64) -> Option<DRect> {
 		let half = self.half(zoom);
 		let content = self.content?;
-		let margin = DVec2::new(content.w.max(half.x), content.h.max(half.y));
-		Some(Rect {
+		let margin = DVec2::from(content.size()).max(half);
+		Some(DRect {
 			x: content.x - margin.x,
 			y: content.y - margin.y,
 			w: content.w + 2.0 * margin.x,
@@ -189,7 +189,7 @@ impl Room {
 	fn pin(&self, center: DVec2, zoom: f64) -> DVec2 {
 		self
 			.limits(zoom)
-			.map_or(center, |l| center.max(l.min()).min(l.max()))
+			.map_or(center, |l| center.max(l.origin()).min(l.max()))
 	}
 
 	/// Whether `camera`'s center is past the limits.
@@ -555,7 +555,7 @@ impl Motion {
 					continue;
 				}
 				let (position, end) = limits.map_or((UNBOUNDED, 2.0 * UNBOUNDED), |l| {
-					let (lo, hi) = (l.min()[axis], l.max()[axis]);
+					let (lo, hi) = (l.origin()[axis], l.max()[axis]);
 					((center[axis] - lo) * camera.zoom, (hi - lo) * camera.zoom)
 				});
 				notches.push(delta[axis], time, position, end);
@@ -876,7 +876,7 @@ fn rubber(raw: f64) -> f64 {
 /// The camera showing `bounds` (page) centered in a `view` (CSS px) with
 /// `pad` px around it, zoomed no further in than `max_zoom`.
 #[must_use]
-pub fn fit(bounds: Rect, view: DVec2, pad: f64, max_zoom: f64) -> Camera {
+pub fn fit(bounds: DRect, view: DVec2, pad: f64, max_zoom: f64) -> Camera {
 	let room = view - DVec2::splat(2.0 * pad);
 	let mut zoom = max_zoom.min(MAX_ZOOM);
 	if bounds.w > 0.0 && room.x > 0.0 {
@@ -916,13 +916,13 @@ mod tests {
 
 	/// A room no motion here reaches the limits of.
 	fn open() -> Room {
-		Room { content: Some(Rect::new(-1e9, -1e9, 2e9, 2e9)), view: DVec2::new(800.0, 600.0) }
+		Room { content: Some(DRect::new(-1e9, -1e9, 2e9, 2e9)), view: DVec2::new(800.0, 600.0) }
 	}
 
 	/// A 100-unit square of content at the origin seen in an 800×600 view:
 	/// at zoom 1 the view's center stays in x −400..500, y −300..400.
 	fn small() -> Room {
-		Room { content: Some(Rect::new(0.0, 0.0, 100.0, 100.0)), view: DVec2::new(800.0, 600.0) }
+		Room { content: Some(DRect::new(0.0, 0.0, 100.0, 100.0)), view: DVec2::new(800.0, 600.0) }
 	}
 
 	/// The view's center, page.
@@ -956,8 +956,8 @@ mod tests {
 	fn the_room_reaches_a_content_size_or_half_a_view_past_the_content() {
 		let room = small();
 		let limits = |zoom| room.limits(zoom).expect("content");
-		assert_eq!(limits(1.0), Rect::new(-400.0, -300.0, 900.0, 700.0), "half a view wins");
-		assert_eq!(limits(8.0), Rect::new(-100.0, -100.0, 300.0, 300.0), "the content's size");
+		assert_eq!(limits(1.0), DRect::new(-400.0, -300.0, 900.0, 700.0), "half a view wins");
+		assert_eq!(limits(8.0), DRect::new(-100.0, -100.0, 300.0, 300.0), "the content's size");
 		let empty = Room { content: None, ..room };
 		let anywhere = Camera { origin: DVec2::splat(1e7), zoom: 2.0 };
 		assert!(!empty.outside(&anywhere) && empty.clamp(anywhere) == anywhere, "an empty page");
@@ -1406,16 +1406,16 @@ mod tests {
 	#[test]
 	fn fit_centers_the_bounds_inside_the_padding_and_caps_the_zoom() {
 		let view = DVec2::new(1000.0, 800.0);
-		let bounds = Rect::new(0.0, 0.0, 468.0, 100.0);
+		let bounds = DRect::new(0.0, 0.0, 468.0, 100.0);
 		let camera = fit(bounds, view, 32.0, MAX_ZOOM);
 		assert!((camera.zoom - 2.0).abs() < 1e-9, "width-limited: {}", camera.zoom);
 		assert!((camera.to_view(bounds.center()) - view * 0.5).length() < 1e-9);
-		let tiny = fit(Rect::new(10.0, 10.0, 10.0, 10.0), view, 32.0, 1.0);
+		let tiny = fit(DRect::new(10.0, 10.0, 10.0, 10.0), view, 32.0, 1.0);
 		assert_eq!(tiny.zoom, 1.0);
 		assert!((tiny.to_view(DVec2::new(15.0, 15.0)) - view * 0.5).length() < 1e-9);
-		let point = fit(Rect::new(5.0, 5.0, 0.0, 0.0), view, 32.0, 4.0);
+		let point = fit(DRect::new(5.0, 5.0, 0.0, 0.0), view, 32.0, 4.0);
 		assert_eq!(point.zoom, 4.0, "an empty box takes the max zoom");
-		let huge = fit(Rect::new(0.0, 0.0, 1e9, 1.0), view, 32.0, 1.0);
+		let huge = fit(DRect::new(0.0, 0.0, 1e9, 1.0), view, 32.0, 1.0);
 		assert_eq!(huge.zoom, MIN_ZOOM);
 	}
 

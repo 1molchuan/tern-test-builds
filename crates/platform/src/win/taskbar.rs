@@ -18,6 +18,7 @@ use std::{
 };
 
 use stencil_color::{Rgb8, Rgba8, mul8};
+use stencil_math::DVec2;
 use windows::Win32::{
 	Foundation::HWND as ComHwnd,
 	System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
@@ -425,9 +426,8 @@ fn badge_pixels(side: i32, text: &[u8]) -> Vec<Rgba8> {
 	let side = side as usize;
 	let mut out = Vec::with_capacity(side * side);
 	for (index, &ink) in text.iter().enumerate().take(side * side) {
-		let dx = (index % side) as f64 + 0.5 - radius;
-		let dy = (index / side) as f64 + 0.5 - radius;
-		let disc = (radius - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+		let at = DVec2::new((index % side) as f64, (index / side) as f64) + 0.5 - radius;
+		let disc = (radius - at.length() + 0.5).clamp(0.0, 1.0);
 		// The disc blended toward white by the ink's coverage.
 		let color = Rgb8(BADGE.0.map(|base| base + mul8(255 - base, ink)));
 		out.push(color.with_alpha((disc * 255.0).round() as u8));

@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CORE = [
 	"stencil-color",
 	"stencil-css",
-	"stencil-geom",
+	"stencil-math",
 	"stencil-text",
 	"stencil-image",
 	"stencil-gfx",
@@ -72,7 +72,7 @@ LEAF = [
 	"stencil-textbuf",
 	"stencil-diff",
 	"stencil-markdown",
-	"stencil-math",
+	"stencil-tex",
 	"stencil-mesh",
 	"stencil-diagram",
 	"stencil-io",

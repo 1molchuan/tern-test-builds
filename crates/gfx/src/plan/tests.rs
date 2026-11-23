@@ -15,17 +15,17 @@ fn fragment_tile_bounds_survive_pixel_updates_but_not_placement_changes() {
 	let src = Rect::new(32.0, 64.0, 256.0, 320.0);
 	let fallback = Rect::new(0.0, 0.0, 480.0, 480.0);
 	let first: Vec<_> = cache
-		.items(1, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &[1; 6])
+		.items(1, &Mat4::IDENTITY, src.origin(), src, fallback, (1.0, 1.0, 2), &[1; 6])
 		.collect();
 	let changed = [1, 1, 2, 1, 1, 1];
 	let second: Vec<_> = cache
-		.items(2, &Mat4::IDENTITY, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
+		.items(2, &Mat4::IDENTITY, src.origin(), src, fallback, (1.0, 1.0, 2), &changed)
 		.collect();
 	assert_eq!(cache.projected, 6, "changing hashes does not project any tile again");
 	assert_eq!(second[2], (first[2].0, first[2].1, 2));
 	let moved = Mat4::from_translation(Vec3::new(8.0, 0.0, 0.0));
 	let placed: Vec<_> = cache
-		.items(3, &moved, [src.x, src.y], src, fallback, (1.0, 1.0, 2), &changed)
+		.items(3, &moved, src.origin(), src, fallback, (1.0, 1.0, 2), &changed)
 		.collect();
 	assert_eq!(cache.projected, 12);
 	assert_eq!(placed[2], (first[2].0, first[2].1.translate(8.0, 0.0), 2));
@@ -35,7 +35,7 @@ fn fragment_tile_bounds_survive_pixel_updates_but_not_placement_changes() {
 fn held_layers_keep_their_density_under_magnification() {
 	let area = Rect::new(0.0, 0.0, 256.0, 256.0);
 	let mut layer = Layer::new(area);
-	layer.transform = Mat4::from_scale(glam::Vec3::new(1.5, 1.5, 1.0));
+	layer.transform = Mat4::from_scale(stencil_math::Vec3::new(1.5, 1.5, 1.0));
 	layer.raster_scale = Some(2.0);
 	assert_eq!(
 		layer_scale(&layer, &layer.transform, 2.0, 2.0, &area, 16384.0),
@@ -133,7 +133,7 @@ fn surfaces_emit_no_pass_that_neither_clears_nor_draws() {
 		Seg::Draws(Vec::new()),
 		Seg::Draws(draws(Tex::Dummy)),
 	];
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), segs);
 	assert_eq!(passes(&ops, target), [(true, 1), (false, 1)]);
 	assert_eq!(ops.len(), 3, "the copy between them stays");
 }
@@ -153,7 +153,7 @@ fn work_between_draws_runs_before_the_open_pass() {
 		Seg::Ops(vec![copy(Tex::Pool(2))]),
 		Seg::Draws(draws(Tex::Dummy)),
 	];
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), segs);
 	assert!(matches!(&ops[0], Op::Copy { dst: Tex::Pool(3), .. }));
 	assert_eq!(passes(&ops, target), [(true, 2), (false, 1)]);
 	assert!(
@@ -176,21 +176,23 @@ fn surfaces_keep_every_needed_clear() {
 	// Backdrop work reading the target first: the clear runs before it.
 	let mut ops = Vec::new();
 	let segs = vec![Seg::Ops(vec![filter(target)]), Seg::Draws(draws(Tex::Dummy))];
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), segs);
 	assert!(matches!(&ops[0], Op::Pass { clear: Some(_), draws, .. } if draws.is_empty()));
 	assert_eq!(passes(&ops, target), [(true, 0), (false, 1)]);
 	// Work not touching the target: the clear rides on the first draw.
 	let mut ops = Vec::new();
 	let segs = vec![Seg::Ops(vec![filter(Tex::Pool(1))]), Seg::Draws(draws(Tex::Dummy))];
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), segs);
 	assert!(matches!(&ops[0], Op::Filter { .. }));
 	assert_eq!(passes(&ops, target), [(true, 1)]);
 	// Nothing drawn: the (recycled, stale) target is still cleared.
 	let mut ops = Vec::new();
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Draws(Vec::new())]);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), vec![Seg::Draws(Vec::new())]);
 	assert_eq!(passes(&ops, target), [(true, 0)]);
 	let mut ops = Vec::new();
-	emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], vec![Seg::Ops(vec![filter(Tex::Pool(1))])]);
+	emit_segs(&mut ops, target, [4, 4], 0, PremulRgba([0.0; 4]), vec![Seg::Ops(vec![filter(
+		Tex::Pool(1),
+	)])]);
 	assert_eq!(passes(&ops, target), [(true, 0)]);
 	assert!(matches!(&ops[1], Op::Pass { .. }), "after the work that does not read it");
 }
@@ -216,8 +218,8 @@ fn crowded_stroke_tiles_split_and_keep_every_nearby_segment() {
 	let cap = MAX_TILE_SEGMENTS as usize;
 	// A zigzag of 500 steep segments, 0.2 px apart: about 58 of them
 	// reach a 6 px tile, the smallest a 48 px tile halves to.
-	let pts: Vec<[f32; 2]> = (0..501)
-		.map(|i| [10.0 + i as f32 * 0.2, if i % 2 == 0 { 10.0 } else { 90.0 }])
+	let pts: Vec<crate::Vec2> = (0..501)
+		.map(|i| crate::Vec2::new(10.0 + i as f32 * 0.2, if i % 2 == 0 { 10.0 } else { 90.0 }))
 		.collect();
 	let (area, pad) = (Rect::new(0.0, 0.0, 120.0, 100.0), 1.5);
 	let tiles = stroke_tiles(&pts, area, pad, STROKE_MIN_TILE);
@@ -225,7 +227,7 @@ fn crowded_stroke_tiles_split_and_keep_every_nearby_segment() {
 	assert!(tiles.iter().any(|(t, _)| t.w == 6.0), "split down to the minimum");
 	for y in 0..200 {
 		for x in 0..240 {
-			let p = [x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25];
+			let p = crate::Vec2::new(x as f32 * 0.5 + 0.25, y as f32 * 0.5 + 0.25);
 			let near: Vec<u32> = (0..pts.len() as u32 - 1)
 				.filter(|&s| seg_dist(p, pts[s as usize], pts[s as usize + 1]) <= pad)
 				.collect();
@@ -246,10 +248,10 @@ fn crowded_stroke_tiles_split_and_keep_every_nearby_segment() {
 fn stroke_tiles_past_the_minimum_keep_the_nearest_segments() {
 	let cap = MAX_TILE_SEGMENTS as usize;
 	// 500 segments scribbled inside a 2 px square around (50, 50).
-	let pts: Vec<[f32; 2]> = (0..501)
+	let pts: Vec<crate::Vec2> = (0..501)
 		.map(|i| {
 			let t = i as f32 * 2.399;
-			[50.0 + t.cos(), 50.0 + (t * 1.7).sin()]
+			crate::Vec2::new(50.0 + t.cos(), 50.0 + (t * 1.7).sin())
 		})
 		.collect();
 	let tiles = stroke_tiles(&pts, Rect::new(0.0, 0.0, 100.0, 100.0), 1.5, STROKE_MIN_TILE);
@@ -263,7 +265,7 @@ fn stroke_tiles_past_the_minimum_keep_the_nearest_segments() {
 		.find(|(t, _)| (t.x..t.right()).contains(&50.5) && (t.y..t.bottom()).contains(&50.5))
 		.unwrap();
 	assert_eq!(list.len(), cap);
-	let center = [tile.x + tile.w * 0.5, tile.y + tile.h * 0.5];
+	let center = tile.center();
 	let dist = |s: u32| seg_dist(center, pts[s as usize], pts[s as usize + 1]);
 	let farthest_kept = list.iter().map(|&s| dist(s)).fold(0.0, f32::max);
 	assert!(
@@ -342,7 +344,7 @@ fn a_fading_layer_over_draws_that_cannot_overlap_needs_no_raster() {
 	let (rasters, prims) = planned(&group(&[a, b]));
 	assert_eq!(rasters, 0);
 	assert_eq!(prims.len(), 2);
-	assert_eq!(prims[0].rect, [10.0, 6.0, 10.0, 10.0]);
+	assert_eq!(prims[0].rect, Rect::new(10.0, 6.0, 10.0, 10.0));
 	assert_eq!(prims[1].color, PremulRgba([0.5; 4]));
 	// Fills that overlap fade as one: the group keeps its raster.
 	let (rasters, prims) = planned(&group(&[a, a.translate(4.0, 4.0)]));
@@ -354,8 +356,7 @@ fn a_fading_layer_over_draws_that_cannot_overlap_needs_no_raster() {
 /// px of antialiasing reach.
 fn level(rect: Rect, radius: f32, data: u32) -> ClipEntry {
 	let radii = Radii::all(radius);
-	let (r0, r1) = radii4(&radii);
-	ClipEntry::rounded((rect, radii), [r0, r1], data, 0, 0.5, true)
+	ClipEntry::rounded((rect, radii), data, 0, 0.5, true)
 }
 
 #[test]
@@ -366,10 +367,10 @@ fn a_run_asks_its_clips_once_unless_it_crosses_the_edge_it_keeps() {
 		level(Rect::new(10.0, 10.0, 100.0, 50.0), 20.0, 8),
 		level(Rect::new(12.0, 12.0, 96.0, 46.0), 0.0, 12),
 	];
-	let inside = [[40.0, 32.0, 8.0, 6.0], [70.0, 31.0, 8.0, 6.0]];
+	let inside = [Rect::new(40.0, 32.0, 8.0, 6.0), Rect::new(70.0, 31.0, 8.0, 6.0)];
 	// Within the middle level's corner reach; past the top level's edge.
-	let (corner, outside) = ([20.0, 20.0, 8.0, 12.0], [104.0, 30.0, 8.0, 12.0]);
-	let alone = |quad: &[f32; 4]| clip_index(&clips, kept_clips(&clips, &Span::of(quad)).0);
+	let (corner, outside) = (Rect::new(20.0, 20.0, 8.0, 12.0), Rect::new(104.0, 30.0, 8.0, 12.0));
+	let alone = |quad: &Rect| clip_index(&clips, kept_clips(&clips, &Span::of(quad)).0);
 	assert_eq!(inside.map(|quad| alone(&quad)), [NONE, NONE]);
 	assert_eq!([alone(&corner), alone(&outside)], [8, 12]);
 	// A run inside every interior: no clip, for all of its quads at once.
@@ -394,7 +395,12 @@ fn a_run_asks_its_clips_once_unless_it_crosses_the_edge_it_keeps() {
 #[test]
 fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
 	let fragment = |scene: Scene| {
-		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: [100.0, 100.0], scene })
+		Arc::new(Fragment {
+			id: FragmentId::next(),
+			version: 1,
+			size: crate::Size::new(100.0, 100.0),
+			scene,
+		})
 	};
 	let whole = Rect::new(0.0, 0.0, 100.0, 100.0);
 	let leaf = fragment(Scene::new());
@@ -442,7 +448,7 @@ fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
 #[test]
 fn emit_segs_hoists_independent_ops_before_open_pass() {
 	let extent = [64, 64];
-	let clear = [0.0; 4];
+	let clear = PremulRgba([0.0; 4]);
 	let draw =
 		|tex, range| Draw { pipe: Pipe::Solid, tex, range, bounds: Rect::new(0.0, 0.0, 10.0, 10.0) };
 	let copy = |src, dst| Op::Copy { src, dst, extent };
@@ -473,7 +479,7 @@ fn emit_segs_hoists_independent_ops_before_open_pass() {
 #[test]
 fn emit_segs_flushes_open_pass_on_touch_and_overwrite() {
 	let extent = [64, 64];
-	let clear = [1.0, 0.0, 0.0, 1.0];
+	let clear = PremulRgba([1.0, 0.0, 0.0, 1.0]);
 	let draw =
 		|tex, range| Draw { pipe: Pipe::Solid, tex, range, bounds: Rect::new(0.0, 0.0, 10.0, 10.0) };
 	// Op touching `target` flushes the open pass and leaves the next pass
@@ -506,7 +512,7 @@ fn emit_segs_flushes_open_pass_on_touch_and_overwrite() {
 #[test]
 fn emit_segs_places_clear_pass_before_target_touch_or_at_end() {
 	let extent = [32, 32];
-	let clear = [0.5; 4];
+	let clear = PremulRgba([0.5; 4]);
 	// Op touching `target` before any draws triggers an empty clear pass
 	// first.
 	let mut out = Vec::new();

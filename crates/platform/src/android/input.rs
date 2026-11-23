@@ -17,7 +17,7 @@ use super::{
 	ime,
 };
 use crate::{
-	Code, Event, Key, Keymap, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
+	Code, Event, Key, Keymap, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, Vec2,
 	conventions::{self, Binding, MultiClick, Press, TextInput},
 	keycodes, menu,
 };
@@ -55,9 +55,8 @@ impl EdgeTouch {
 	/// gesture declines) rather than sideways.
 	fn vertical(&self, samples: &[Touch]) -> Option<bool> {
 		let sample = samples.iter().find(|sample| sample.key == self.down.key)?;
-		let dx = sample.pos.x - self.down.pos.x;
-		let dy = sample.pos.y - self.down.pos.y;
-		(dx.hypot(dy) > TOUCH_SLOP).then_some(dy.abs() > dx.abs())
+		let d = sample.pos - self.down.pos;
+		(d.length() > TOUCH_SLOP).then_some(d.y.abs() > d.x.abs())
 	}
 
 	/// Feeds the touches `edge` holds, if any, to `fingers`, each at its
@@ -204,7 +203,7 @@ fn touch(state: &State, contact: &Contact<'_>, time: f64, down: bool) -> Touch {
 		pos,
 		kind,
 		pressure: contact.pressure().clamp(0.0, 1.0),
-		tilt: [0.0, 0.0],
+		tilt: Vec2::ZERO,
 		clicks,
 		time,
 	}
@@ -223,7 +222,7 @@ fn mouse(
 		kind:       PointerType::Mouse,
 		id:         1,
 		pressure:   0.0,
-		tilt:       [0.0, 0.0],
+		tilt:       Vec2::ZERO,
 		primary:    true,
 		eraser:     false,
 		activating: false,
@@ -234,22 +233,22 @@ fn mouse(
 			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
 			let press = Press::next(state.last_press.get(), time, pos, button, MULTI_CLICK);
 			state.last_press.set(Some(press));
-			Event::PointerDown { pos: pos.into(), button, clicks: press.clicks, pointer, mods }
+			Event::PointerDown { pos: pos.as_vec2(), button, clicks: press.clicks, pointer, mods }
 		},
 		MotionAction::ButtonRelease | MotionAction::Up => {
 			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
-			Event::PointerUp { pos: pos.into(), button, pointer, mods }
+			Event::PointerUp { pos: pos.as_vec2(), button, pointer, mods }
 		},
 		MotionAction::Move | MotionAction::HoverMove | MotionAction::HoverEnter => {
 			state.mouse.set(Some(pos));
-			Event::PointerMove { pos: pos.into(), pressed, pointer, mods }
+			Event::PointerMove { pos: pos.as_vec2(), pressed, pointer, mods }
 		},
 		MotionAction::HoverExit => {
 			state.mouse.set(None);
 			Event::PointerLeave
 		},
 		MotionAction::Scroll => Event::Scroll {
-			pos: pos.into(),
+			pos: pos.as_vec2(),
 			dx: f64::from(actor.axis_value(Axis::Hscroll)) * LINE,
 			dy: -f64::from(actor.axis_value(Axis::Vscroll)) * LINE,
 			precise: false,

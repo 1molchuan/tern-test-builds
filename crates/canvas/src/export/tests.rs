@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
-use glam::DVec2;
 use serde_json::json;
 use stencil_color::Rgba8;
+use stencil_math::DVec2;
 use stencil_text::FontSystem;
 
 use super::*;
@@ -201,14 +201,14 @@ fn every_kind() -> (Builder, Id) {
 }
 
 /// The numbers of the `viewBox` attribute.
-fn view_box(svg: &str) -> [f64; 4] {
+fn view_box(svg: &str) -> DRect {
 	let start = svg.find("viewBox=\"").unwrap() + "viewBox=\"".len();
 	let end = start + svg[start..].find('"').unwrap();
 	let v: Vec<f64> = svg[start..end]
 		.split(' ')
 		.map(|n| n.parse().unwrap())
 		.collect();
-	[v[0], v[1], v[2], v[3]]
+	DRect::new(v[0], v[1], v[2], v[3])
 }
 
 fn hex(color: stencil_color::Rgba) -> String {
@@ -240,7 +240,7 @@ fn svg_draws_every_kind() {
 	// The group's opacity on its element, the page under everything.
 	assert!(svg.contains("opacity=\"0.5\">"));
 	let page = hex(Theme::new(false).chrome.page);
-	assert!(svg.contains(&format!("<rect x=\"{}\"", view_box(&svg)[0])));
+	assert!(svg.contains(&format!("<rect x=\"{}\"", view_box(&svg).x)));
 	assert!(svg.contains(&format!("fill=\"{page}\"")));
 	// Well-formed enough for usvg.
 	usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
@@ -308,9 +308,9 @@ fn view_box_is_bounds_plus_padding() {
 	let bounds = doc.bounds(a).union(&doc.bounds(c));
 	let options = Options { padding: 10.0, background: false, frame: None };
 	let svg = svg(&doc, Some(&[a, c]), false, &options, &mut fonts()).unwrap();
-	let expected = bounds.inflate(10.0);
+	let expected = bounds.outset(10.0);
 	let got = view_box(&svg);
-	for (g, e) in got
+	for (g, e) in [got.x, got.y, got.w, got.h]
 		.into_iter()
 		.zip([expected.x, expected.y, expected.w, expected.h])
 	{
@@ -325,12 +325,12 @@ fn a_frame_shows_what_meets_it_and_exports_even_when_empty() {
 	b.add(0.0, 0.0, rect(100.0, 60.0, "inside"));
 	b.add(5000.0, 5000.0, rect(10.0, 10.0, "far"));
 	let doc = b.doc(Look::Clean);
-	let frame = Rect::new(-20.0, -20.0, 300.0, 200.0);
+	let frame = DRect::new(-20.0, -20.0, 300.0, 200.0);
 	let options = Options { frame: Some(frame), ..Options::default() };
 	let svg = svg(&doc, None, false, &options, &mut fonts()).unwrap();
-	assert_eq!(view_box(&svg), [-20.0, -20.0, 300.0, 200.0]);
+	assert_eq!(view_box(&svg), DRect::new(-20.0, -20.0, 300.0, 200.0));
 	assert!(svg.contains("inside") && !svg.contains("far"), "{svg}");
-	let empty = Options { frame: Some(Rect::new(-900.0, -900.0, 50.0, 50.0)), ..options };
+	let empty = Options { frame: Some(DRect::new(-900.0, -900.0, 50.0, 50.0)), ..options };
 	let blank = png(&doc, None, false, &empty, &mut fonts(), 1.0).unwrap();
 	assert!(blank.starts_with(b"\x89PNG"), "an empty area still exports its page");
 }
@@ -343,8 +343,8 @@ fn selection_takes_descendants_and_nothing_else() {
 	assert_eq!(svg.matches("<path ").count(), 1, "the group's one rectangle");
 	assert!(!svg.contains("<text"));
 	let view = view_box(&svg);
-	let bounds = doc.bounds(group).inflate(PADDING);
-	assert!((view[0] - bounds.x).abs() < 1e-3 && (view[2] - bounds.w).abs() < 1e-3);
+	let bounds = doc.bounds(group).outset(PADDING);
+	assert!((view.x - bounds.x).abs() < 1e-3 && (view.w - bounds.w).abs() < 1e-3);
 }
 
 #[test]
@@ -522,7 +522,7 @@ fn deeply_nested_groups_export_on_a_small_stack() {
 	assert!(svg.contains("<path "), "the leaf is drawn");
 	assert!(svg.matches("<g").count() <= 66, "group elements nest boundedly");
 	// The groups' offsets still add up: the leaf sits DEPTH units right.
-	let [x, ..] = view_box(&svg);
+	let x = view_box(&svg).x;
 	let want = DEPTH as f64 - Options::default().padding;
 	// Less the outline's margin for strokes and sketching.
 	assert!((want - 16.0..=want).contains(&x), "{x} vs {want}");

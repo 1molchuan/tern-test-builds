@@ -10,7 +10,7 @@
 //! opacity. Color stored as UNORM or sRGB passes through as is: a model's
 //! material decides how it reads its texture.
 
-use stencil_color::{Rgba8, linear_to_srgb};
+use stencil_color::{Rgba, Rgba8, linear_to_srgb};
 
 use crate::{Error, malformed};
 
@@ -189,7 +189,7 @@ pub fn blocks(block: Block, width: u32, height: u32, data: &[u8]) -> Result<Vec<
 	let len = w.checked_mul(h).ok_or(Error::TooLarge)?;
 	let footprint = block.footprint();
 	if let Block::Bc6h { signed } = block {
-		let mut linear = vec![[0.0; 4]; len];
+		let mut linear = vec![Rgba::default(); len];
 		tile::<16, 16, _>(&mut linear, w, footprint, data, |b, t| crate::bcn::bc6h(b, signed, t));
 		return Ok(tonemap(&linear));
 	}
@@ -389,7 +389,7 @@ fn unorm_component(sample: Sample, bytes: &[u8]) -> u8 {
 }
 
 /// A float texel of `layout` as linear `[r, g, b, a]`.
-fn float_texel(layout: Plain, bytes: &[u8]) -> [f32; 4] {
+fn float_texel(layout: Plain, bytes: &[u8]) -> Rgba {
 	let word = bytes
 		.iter()
 		.take(4)
@@ -397,7 +397,7 @@ fn float_texel(layout: Plain, bytes: &[u8]) -> [f32; 4] {
 		.fold(0u32, |value, &byte| (value << 8) | u32::from(byte));
 	match layout {
 		Plain::Components { sample, order, channels } => {
-			let mut px = [0.0, 0.0, 0.0, 1.0];
+			let mut px = Rgba([0.0, 0.0, 0.0, 1.0]);
 			let size = sample.bytes();
 			for (c, &slot) in bytes.chunks_exact(size).zip(&order[..channels as usize]) {
 				let value = match *c {
@@ -405,29 +405,29 @@ fn float_texel(layout: Plain, bytes: &[u8]) -> [f32; 4] {
 					[a, b, c, d] => f32::from_le_bytes([a, b, c, d]),
 					_ => 0.0,
 				};
-				if let Some(channel) = px.get_mut(usize::from(slot)) {
+				if let Some(channel) = px.0.get_mut(usize::from(slot)) {
 					*channel = value;
 				}
 			}
 			px
 		},
-		Plain::Rg11b10Float => [
+		Plain::Rg11b10Float => Rgba([
 			small_float(word & 0x7ff, 6),
 			small_float((word >> 11) & 0x7ff, 6),
 			small_float(word >> 22, 5),
 			1.0,
-		],
+		]),
 		Plain::Rgb9e5 => {
 			let exponent = (word >> 27).cast_signed() - 15 - 9;
 			let scale = 2f32.powi(exponent);
-			[
+			Rgba([
 				f32_from(word & 0x1ff) * scale,
 				f32_from((word >> 9) & 0x1ff) * scale,
 				f32_from((word >> 18) & 0x1ff) * scale,
 				1.0,
-			]
+			])
 		},
-		Plain::Masks { .. } => [0.0, 0.0, 0.0, 1.0],
+		Plain::Masks { .. } => Rgba([0.0, 0.0, 0.0, 1.0]),
 	}
 }
 
@@ -524,7 +524,7 @@ const ENCODE: u32 = 1 << 14;
 /// their mid-tones while the brightest highlights roll off to white rather
 /// than every value above 1 clipping. Negative, infinite and NaN channels
 /// read 0.
-pub fn tonemap(texels: &[[f32; 4]]) -> Vec<Rgba8> {
+pub fn tonemap(texels: &[Rgba]) -> Vec<Rgba8> {
 	let white = white_point(texels);
 	let inverse = 1.0 / (white * white);
 	let top = f32_from(ENCODE - 1);
@@ -539,7 +539,8 @@ pub fn tonemap(texels: &[[f32; 4]]) -> Vec<Rgba8> {
 	let lookup = |c: f32| encode[(c.clamp(0.0, 1.0) * top).round() as usize];
 	texels
 		.iter()
-		.map(|&[r, g, b, a]| {
+		.map(|texel| {
+			let [r, g, b, a] = texel.0;
 			let [r, g, b] = [r, g, b].map(finite);
 			let l = luminance(r, g, b);
 			let k = if l > 0.0 {
@@ -576,10 +577,11 @@ const BINS: u32 = 512;
 /// The tone-mapping white: the 99.5th percentile of the lit texels'
 /// luminance by a log₂ histogram, at least 1 and at most the brightest
 /// texel.
-fn white_point(texels: &[[f32; 4]]) -> f32 {
+fn white_point(texels: &[Rgba]) -> f32 {
 	let mut histogram = [0usize; BINS as usize];
 	let (mut lit, mut brightest) = (0usize, 0f32);
-	for &[r, g, b, _] in texels {
+	for texel in texels {
+		let [r, g, b, _] = texel.0;
 		let l = luminance(finite(r), finite(g), finite(b));
 		if l <= 0.0 {
 			continue;
@@ -666,10 +668,10 @@ mod tests {
 
 	#[test]
 	fn tonemap_keeps_ldr_and_rolls_off_highlights() {
-		let ldr = tonemap(&[[1.0, 0.5, 0.0, 1.0], [f32::NAN, -1.0, f32::INFINITY, 0.5]]);
+		let ldr = tonemap(&[Rgba([1.0, 0.5, 0.0, 1.0]), Rgba([f32::NAN, -1.0, f32::INFINITY, 0.5])]);
 		assert_eq!(ldr, [Rgba8([255, 188, 0, 255]), Rgba8([0, 0, 0, 128])]);
-		let mut hdr = vec![[0.18, 0.18, 0.18, 1.0]; 999];
-		hdr.push([100.0, 100.0, 100.0, 1.0]);
+		let mut hdr = vec![Rgba([0.18, 0.18, 0.18, 1.0]); 999];
+		hdr.push(Rgba([100.0, 100.0, 100.0, 1.0]));
 		let mapped = tonemap(&hdr);
 		// Mid-gray stays close to its unmapped sRGB value (118), the
 		// highlight maps to white.

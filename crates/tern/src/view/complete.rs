@@ -64,6 +64,7 @@ use stencil_icons::Entry;
 use stencil_kit::{
 	Completion, CompletionPointer, KeyOutcome, ListboxReveal, ListboxRow, mark_hits,
 };
+use stencil_math::Size;
 use stencil_term::completion::{self, Found, Item, ItemKind, Request};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
@@ -351,8 +352,14 @@ fn position(app: &mut Tern) {
 			r
 		},
 	);
-	let p =
-		place(anchor, [w, h], bounds, if missing { 0.0 } else { z.window(GAP) }, EDGE, Side::Below);
+	let p = place(
+		anchor,
+		Size::new(w, h),
+		bounds,
+		if missing { 0.0 } else { z.window(GAP) },
+		EDGE,
+		Side::Below,
+	);
 	ui.toggle_class(root, "up", p.side == Side::Above);
 	let style = InlineStyle::new()
 		.with(P::Left, z.local(p.x))

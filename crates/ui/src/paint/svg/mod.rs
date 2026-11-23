@@ -75,9 +75,9 @@ mod attrs;
 
 use std::sync::{Arc, LazyLock};
 
-use glam::{Affine2, Mat4, Vec2, Vec4};
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
+use stencil_math::{Affine2, Mat4, Vec2, Vec4};
 
 use self::attrs::Name;
 use super::{convert, emit::Emitter, geometry};
@@ -130,15 +130,15 @@ struct Metrics {
 	/// The font size (`em`).
 	font_size: f32,
 	/// The viewport size in user units (percentages).
-	vp:        [f32; 2],
+	vp:        gfx::Size,
 	/// A `rect`'s computed `rx` and `ry`.
 	radii:     [Option<f32>; 2],
 }
 
 impl Metrics {
-	fn of(tag: Tag, style: &ComputedStyle, vp: [f32; 2]) -> Self {
+	fn of(tag: Tag, style: &ComputedStyle, vp: gfx::Size) -> Self {
 		let radii = if tag == Tag::Rect {
-			[style.px_opt(Property::Rx, vp[0]), style.px_opt(Property::Ry, vp[1])]
+			[style.px_opt(Property::Rx, vp.w), style.px_opt(Property::Ry, vp.h)]
 		} else {
 			[None; 2]
 		};
@@ -148,7 +148,7 @@ impl Metrics {
 
 /// An `svg` element's `viewBox` with how `preserveAspectRatio` fits it into
 /// the box; `None` without a valid `viewBox`.
-type View = Option<([f32; 4], attrs::Aspect)>;
+type View = Option<(gfx::Rect, attrs::Aspect)>;
 
 /// Parses `svg` element `n`'s [`View`].
 fn parse_view(n: &Node) -> View {
@@ -234,7 +234,7 @@ struct Cx<'c, 'a> {
 	/// The outer `svg` (scope of `url(#id)` references).
 	root:  NodeId,
 	/// Viewport size in user units (percentage basis).
-	vp:    [f32; 2],
+	vp:    gfx::Size,
 	/// Outline scratch.
 	path:  Path,
 	/// Path-length measurement scratch for normalized dashes.
@@ -256,26 +256,26 @@ struct Cx<'c, 'a> {
 /// edges fall, and a `viewBox` stretched over it would scale the drawing up
 /// and down as the box moves by fractions of a px (a formula shrinking and
 /// growing as its transcript scrolls).
-fn viewport(n: &Node, g: &geometry::BoxGeom, view: View) -> Option<(Affine2, [f32; 2])> {
+fn viewport(n: &Node, g: &geometry::BoxGeom, view: View) -> Option<(Affine2, gfx::Size)> {
 	let snapped = g.content_box();
 	let l = &n.layout;
-	let [bt, br, bb, bl] = l.border;
-	let [pt, pr, pb, pl] = l.padding;
+	let (bt, br, bb, bl) = (l.border.top, l.border.right, l.border.bottom, l.border.left);
+	let (pt, pr, pb, pl) = (l.padding.top, l.padding.right, l.padding.bottom, l.padding.left);
 	let content = gfx::Rect::new(
 		snapped.x,
 		snapped.y,
 		(l.width - bl - br - pl - pr).max(0.0),
 		(l.height - bt - bb - pt - pb).max(0.0),
 	);
-	let base = Affine2::from_translation(Vec2::new(content.x, content.y));
+	let base = Affine2::from_translation(content.origin());
 	match view {
-		Some((vb, aspect)) if vb[2] > 0.0 && vb[3] > 0.0 => {
-			Some((base * aspect.map(vb, content.w, content.h), [vb[2], vb[3]]))
+		Some((vb, aspect)) if vb.w > 0.0 && vb.h > 0.0 => {
+			Some((base * aspect.map(vb, content.w, content.h), vb.size()))
 		},
 		Some(_) => None,
 		None => {
 			let zoom = n.style.computed.zoom();
-			Some((base * Affine2::from_scale(Vec2::splat(zoom)), [content.w / zoom, content.h / zoom]))
+			Some((base * Affine2::from_scale(Vec2::splat(zoom)), content.size() / zoom))
 		},
 	}
 }
@@ -320,7 +320,7 @@ pub(super) fn ink(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 	if !has_content(doc, n) {
 		return None;
 	}
-	let g = geometry::BoxGeom::of(doc, node, [0.0, 0.0], [0.0, 0.0]);
+	let g = geometry::BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO);
 	let (m, vp) = viewport(n, &g, parse_view(n))?;
 	let mut sc = Scratch::default();
 	let mut out: Option<[Vec2; 2]> = None;
@@ -359,7 +359,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	if !rendered {
 		return gfx::Rect::default();
 	}
-	let g = geometry::BoxGeom::of(doc, root, [0.0, 0.0], [0.0, 0.0]);
+	let g = geometry::BoxGeom::of(doc, root, Vec2::ZERO, Vec2::ZERO);
 	let Some((mut m, vp)) = viewport(rn, &g, parse_view(rn)) else {
 		return gfx::Rect::default();
 	};
@@ -401,7 +401,7 @@ const fn renders(tag: Tag) -> bool {
 
 /// The element's own transform: CSS `transform` when set (about
 /// `transform-origin`, view-box reference), else the `transform` attribute.
-fn local_transform(doc: &Document, node: NodeId, style: &ComputedStyle, vp: [f32; 2]) -> Affine2 {
+fn local_transform(doc: &Document, node: NodeId, style: &ComputedStyle, vp: gfx::Size) -> Affine2 {
 	local_transform_with(doc, node, style, vp, || attrs::transform(doc.node(node)))
 }
 
@@ -411,7 +411,7 @@ fn local_transform_with(
 	doc: &Document,
 	node: NodeId,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	attribute: impl FnOnce() -> Affine2,
 ) -> Affine2 {
 	let affine = |m: Mat4| {
@@ -419,12 +419,12 @@ fn local_transform_with(
 			m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y, m.w_axis.x, m.w_axis.y,
 		])
 	};
-	let authored = geometry::transform(style, vp[0], vp[1]).map_or_else(attribute, affine);
+	let authored = geometry::transform(style, vp.w, vp.h).map_or_else(attribute, affine);
 	let set = super::look::Look::of_node(doc.node(node)).transforms;
 	if set == 0 {
 		return authored;
 	}
-	let origin = geometry::origin(style, Property::TransformOrigin, vp[0], vp[1]);
+	let origin = geometry::origin(style, Property::TransformOrigin, vp.w, vp.h);
 	crate::extension::transform(doc, node, origin, set).map_or(authored, |m| affine(m) * authored)
 }
 
@@ -457,7 +457,7 @@ fn mat4(m: &Affine2) -> Mat4 {
 
 /// `[min, max]` as a rect.
 fn to_rect([lo, hi]: [Vec2; 2]) -> gfx::Rect {
-	gfx::Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+	gfx::Rect::from_corners(lo, hi)
 }
 
 /// Union of optional bounds.
@@ -533,26 +533,26 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 			node,
 			style,
 			Property::Filter,
-			cx.vp[0],
-			cx.vp[1],
+			cx.vp.w,
+			cx.vp.h,
 			l.bounds,
 			&mut l.filters,
 		);
-		l.shape = super::filters::layer_shape(cx.e.doc, node, style, cx.vp[0], cx.vp[1]);
+		l.shape = super::filters::layer_shape(cx.e.doc, node, style, cx.vp.w, cx.vp.h);
 		if !convert::hidden(style) {
-			let border = gfx::Rect::new(0.0, 0.0, cx.vp[0], cx.vp[1]);
+			let border = gfx::Rect::from_origin_size(Vec2::ZERO, cx.vp);
 			super::filters::filters(
 				cx.e,
 				node,
 				style,
 				Property::BackdropFilter,
-				cx.vp[0],
-				cx.vp[1],
+				cx.vp.w,
+				cx.vp.h,
 				border,
 				&mut l.backdrop,
 			);
 			if !l.backdrop.is_empty() {
-				l.backdrop_shape = Some((border, convert::radii(style, cx.vp[0], cx.vp[1])));
+				l.backdrop_shape = Some((border, convert::radii(style, cx.vp.w, cx.vp.h)));
 			}
 		}
 		let k = scale_of(&inner);
@@ -573,8 +573,8 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 		.then(|| {
 			let bbox = content_extent(doc, node, Affine2::IDENTITY, cx.vp, false, &mut cx.sc)?;
 			let [lo, hi] = bbox;
-			let (r, _) = geometry::clip_path(style, lo.to_array(), hi.x - lo.x, hi.y - lo.y)?;
-			let b = map_bounds(&inner, [Vec2::new(r.x, r.y), Vec2::new(r.right(), r.bottom())]);
+			let (r, _) = geometry::clip_path(style, lo, hi.x - lo.x, hi.y - lo.y)?;
+			let b = map_bounds(&inner, [r.origin(), r.max()]);
 			Some(to_rect(b))
 		})
 		.flatten();
@@ -625,12 +625,12 @@ fn shape(
 	n: &Node,
 	tag: Tag,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	path: &mut Path,
 ) -> Option<Shape> {
 	let fs = style.font_size();
-	let [w, h] = vp;
-	let diag = (w.hypot(h)) / std::f32::consts::SQRT_2;
+	let gfx::Size { w, h } = vp;
+	let diag = Vec2::from(vp).length() / std::f32::consts::SQRT_2;
 	let len = |name: Name, basis: f32| attrs::length(n, name, basis, fs).unwrap_or(0.0);
 	path.clear();
 	match tag {
@@ -651,7 +651,7 @@ fn shape(
 				(None, Some(y)) => (y, y),
 				(None, None) => (0.0, 0.0),
 			};
-			let rr = Vec2::new(rx.min(s.x * 0.5), ry.min(s.y * 0.5));
+			let rr = Vec2::new(rx, ry).min(s * 0.5);
 			Some(Shape::Rect { p: Vec2::new(len(Name::X, w), len(Name::Y, h)), s, rr })
 		},
 		Tag::Line => {
@@ -695,7 +695,7 @@ fn kept_outline(
 	n: &Node,
 	tag: Tag,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 ) -> Option<(gfx::Path, Option<[Vec2; 2]>)> {
 	let names = geometry_attrs(tag);
 	let values: [Option<&AttrValue>; 4] =
@@ -749,8 +749,8 @@ fn outline(shape: Shape, path: &mut Path) {
 }
 
 /// `stroke-width` in user units (percentages of the normalized diagonal).
-fn stroke_width(style: &ComputedStyle, vp: [f32; 2]) -> f32 {
-	let diag = vp[0].hypot(vp[1]) / std::f32::consts::SQRT_2;
+fn stroke_width(style: &ComputedStyle, vp: gfx::Size) -> f32 {
+	let diag = Vec2::from(vp).length() / std::f32::consts::SQRT_2;
 	style
 		.px_opt(Property::StrokeWidth, diag)
 		.unwrap_or(1.0)
@@ -763,7 +763,7 @@ fn node_extent(
 	doc: &Document,
 	node: NodeId,
 	parent: Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	ink: bool,
 	sc: &mut Scratch,
 ) -> Option<[Vec2; 2]> {
@@ -781,7 +781,7 @@ fn content_extent(
 	doc: &Document,
 	node: NodeId,
 	m: Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	ink: bool,
 	sc: &mut Scratch,
 ) -> Option<[Vec2; 2]> {
@@ -791,11 +791,8 @@ fn content_extent(
 	}
 	let local = map_bounds(&m.inverse(), source);
 	let filtered =
-		super::filters::filter_bounds(&doc.node(node).style.computed, vp[0], vp[1], to_rect(local));
-	Some(map_bounds(&m, [
-		Vec2::new(filtered.x, filtered.y),
-		Vec2::new(filtered.right(), filtered.bottom()),
-	]))
+		super::filters::filter_bounds(&doc.node(node).style.computed, vp.w, vp.h, to_rect(local));
+	Some(map_bounds(&m, [filtered.origin(), filtered.max()]))
 }
 
 /// Content before this node's filters; descendant filter output is included.
@@ -803,7 +800,7 @@ fn source_extent(
 	doc: &Document,
 	node: NodeId,
 	m: Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	ink: bool,
 	sc: &mut Scratch,
 ) -> Option<[Vec2; 2]> {
@@ -822,7 +819,7 @@ fn source_extent(
 			// The box measured at the last paint (outside paint builds), else a
 			// generous estimate.
 			let [lo, hi] = if let Some(r) = doc.paint.caches.texts.get(&node) {
-				[Vec2::new(r.x, r.y), Vec2::new(r.right(), r.bottom())]
+				[r.origin(), r.max()]
 			} else {
 				let (origin, size, width) = text_estimate(doc, n, style, vp);
 				[
@@ -866,9 +863,8 @@ fn source_extent(
 			union(bounds, stroke)
 		},
 	}?;
-	if ink && let Some(shape) = super::filters::source_bounds(n, vp[0], vp[1]) {
-		let shape =
-			map_bounds(&m, [Vec2::new(shape.x, shape.y), Vec2::new(shape.right(), shape.bottom())]);
+	if ink && let Some(shape) = super::filters::source_bounds(n, vp.w, vp.h) {
+		let shape = map_bounds(&m, [shape.origin(), shape.max()]);
 		return Some([out[0].min(shape[0]), out[1].max(shape[1])]);
 	}
 	Some(out)
@@ -880,12 +876,12 @@ fn text_estimate(
 	doc: &Document,
 	n: &Node,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 ) -> (Vec2, f32, f32) {
 	let fs = style.font_size();
 	let origin = Vec2::new(
-		first_length(n, Name::X, vp[0], fs).unwrap_or(0.0),
-		first_length(n, Name::Y, vp[1], fs).unwrap_or(0.0),
+		first_length(n, Name::X, vp.w, fs).unwrap_or(0.0),
+		first_length(n, Name::Y, vp.h, fs).unwrap_or(0.0),
 	);
 	let chars = text_of(doc, n).chars().count();
 	#[expect(clippy::cast_precision_loss, reason = "text lengths are small")]
@@ -951,7 +947,7 @@ fn paint_of(
 	alpha: f32,
 	bbox: Option<[Vec2; 2]>,
 	m: &Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 ) -> Option<gfx::Paint> {
 	let a = alpha * style.number(op).unwrap_or(1.0).clamp(0.0, 1.0);
 	match style.get(p) {
@@ -975,7 +971,7 @@ fn gradient(
 	alpha: f32,
 	bbox: Option<[Vec2; 2]>,
 	m: &Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 ) -> Option<gfx::Paint> {
 	let g = doc.node(grad);
 	if g.tag() != Some(Tag::LinearGradient) {
@@ -1014,8 +1010,8 @@ fn gradient(
 		let l = |name: Name, basis: f32, default: f32| {
 			attrs::length(g, name, basis, fs).unwrap_or(default)
 		};
-		let p1 = Vec2::new(l(Name::X1, vp[0], 0.0), l(Name::Y1, vp[1], 0.0));
-		let p2 = Vec2::new(l(Name::X2, vp[0], vp[0]), l(Name::Y2, vp[1], 0.0));
+		let p1 = Vec2::new(l(Name::X1, vp.w, 0.0), l(Name::Y1, vp.h, 0.0));
+		let p2 = Vec2::new(l(Name::X2, vp.w, vp.w), l(Name::Y2, vp.h, 0.0));
 		(*m * gt, p1, p2)
 	} else {
 		let [lo, hi] = bbox?;
@@ -1044,8 +1040,8 @@ fn gradient(
 	let start = space.transform_point2(p1);
 	let end = start + normal / normal.length_squared();
 	Some(gfx::Paint::Linear(gfx::LinearGradient {
-		start: start.to_array(),
-		end: end.to_array(),
+		start: Vec2::from(start.to_array()),
+		end: Vec2::from(end.to_array()),
 		stops,
 		repeating: false,
 		tile: None,
@@ -1097,7 +1093,7 @@ fn resolve_mask(
 	root: NodeId,
 	target: NodeId,
 	m: Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	sc: &mut Scratch,
 ) -> Option<MaskRef> {
 	let text = attrs::text(doc.node(target), Name::Mask)?;
@@ -1120,8 +1116,8 @@ fn resolve_mask(
 		let l = |name: Name, basis: f32, default: f32| {
 			attrs::length(mk, name, basis, fs).unwrap_or(default)
 		};
-		let (x, y) = (l(Name::X, vp[0], -0.1 * vp[0]), l(Name::Y, vp[1], -0.1 * vp[1]));
-		let (w, h) = (l(Name::Width, vp[0], 1.2 * vp[0]), l(Name::Height, vp[1], 1.2 * vp[1]));
+		let (x, y) = (l(Name::X, vp.w, -0.1 * vp.w), l(Name::Y, vp.h, -0.1 * vp.h));
+		let (w, h) = (l(Name::Width, vp.w, 1.2 * vp.w), l(Name::Height, vp.h, 1.2 * vp.h));
 		m * Affine2::from_cols_array(&[w, 0.0, 0.0, h, x, y])
 	} else {
 		let f = |name: Name, default: f32| attrs::fraction(mk, name).unwrap_or(default);
@@ -1190,7 +1186,7 @@ fn retained_path(p: &Path) -> Option<gfx::Path> {
 fn stroke_style(
 	n: &Node,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	k: f32,
 	len: f32,
 ) -> gfx::StrokeStyle {
@@ -1217,14 +1213,14 @@ fn stroke_style(
 fn dashes(
 	n: &Node,
 	style: &ComputedStyle,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	len: f32,
 	k: f32,
 ) -> Option<(Arc<[f32]>, f32)> {
 	let Value::Dashes(list) = style.get(Property::StrokeDasharray) else {
 		return None;
 	};
-	let diag = vp[0].hypot(vp[1]) / std::f32::consts::SQRT_2;
+	let diag = Vec2::from(vp).length() / std::f32::consts::SQRT_2;
 	let cx = style.length_context(diag);
 	let unit = match attrs::number(n, Name::PathLength) {
 		Some(pl) if pl > 0.0 => len / pl,
@@ -1316,8 +1312,8 @@ fn paint_text(cx: &mut Cx<'_, '_>, node: NodeId, m: Affine2, alpha: f32) {
 		return;
 	};
 	let fs = style.font_size();
-	let x = first_length(n, Name::X, cx.vp[0], fs).unwrap_or(0.0);
-	let y = first_length(n, Name::Y, cx.vp[1], fs).unwrap_or(0.0);
+	let x = first_length(n, Name::X, cx.vp.w, fs).unwrap_or(0.0);
+	let y = first_length(n, Name::Y, cx.vp.h, fs).unwrap_or(0.0);
 	let anchor = doc
 		.inclusive_ancestors(node)
 		.take_while(|&a| a != cx.root)
@@ -1373,7 +1369,7 @@ fn hit_node(
 	doc: &Document,
 	node: NodeId,
 	parent: Affine2,
-	vp: [f32; 2],
+	vp: gfx::Size,
 	p: Vec2,
 	sc: &mut Scratch,
 ) -> Option<NodeId> {
@@ -1437,7 +1433,7 @@ mod tests {
 		scratch: &mut Path,
 		doc: &Document,
 		node: NodeId,
-		vp: [f32; 2],
+		vp: gfx::Size,
 	) -> Vec<path::Seg> {
 		let n = doc.node(node);
 		let tag = n.tag().expect("an element");
@@ -1447,7 +1443,7 @@ mod tests {
 	}
 
 	/// The outline of shape `node` built with nothing kept.
-	fn fresh(doc: &Document, node: NodeId, vp: [f32; 2]) -> Vec<path::Seg> {
+	fn fresh(doc: &Document, node: NodeId, vp: gfx::Size) -> Vec<path::Seg> {
 		outlined(&mut HashMap::default(), &mut Path::default(), doc, node, vp)
 	}
 
@@ -1473,7 +1469,7 @@ mod tests {
 			]),
 			(Tag::Path, &[("d", "M0 0h8v8z")], &[("d", "M0 0h9v9z")]),
 		];
-		let vp = [100.0, 100.0];
+		let vp = gfx::Size::new(100.0, 100.0);
 		for (tag, attrs, changes) in cases {
 			let (mut doc, _, node) = document(tag, attrs);
 			let mut kept = HashMap::default();
@@ -1499,15 +1495,15 @@ mod tests {
 		let (mut doc, _, node) = document(Tag::Rect, &[("width", "50%"), ("height", "10")]);
 		let mut kept = HashMap::default();
 		let mut scratch = Path::default();
-		let narrow = outlined(&mut kept, &mut scratch, &doc, node, [100.0, 100.0]);
-		let wide = outlined(&mut kept, &mut scratch, &doc, node, [200.0, 100.0]);
+		let narrow = outlined(&mut kept, &mut scratch, &doc, node, gfx::Size::new(100.0, 100.0));
+		let wide = outlined(&mut kept, &mut scratch, &doc, node, gfx::Size::new(200.0, 100.0));
 		assert_ne!(wide, narrow);
-		assert_eq!(wide, fresh(&doc, node, [200.0, 100.0]));
+		assert_eq!(wide, fresh(&doc, node, gfx::Size::new(200.0, 100.0)));
 		doc.set_style(node, "rx: 3px");
 		doc.update(1.0);
-		let round = outlined(&mut kept, &mut scratch, &doc, node, [200.0, 100.0]);
+		let round = outlined(&mut kept, &mut scratch, &doc, node, gfx::Size::new(200.0, 100.0));
 		assert_ne!(round, wide);
-		assert_eq!(round, fresh(&doc, node, [200.0, 100.0]));
+		assert_eq!(round, fresh(&doc, node, gfx::Size::new(200.0, 100.0)));
 	}
 
 	#[test]
@@ -1517,16 +1513,16 @@ mod tests {
 		let view = |kept: &mut HashMap<NodeId, CachedPath>, doc: &Document| {
 			kept_view(kept, svg, doc.node(svg))
 		};
-		let meet = attrs::Aspect { align: Some([0.5, 0.5]), slice: false };
+		let meet = attrs::Aspect { align: Some(Vec2::new(0.5, 0.5)), slice: false };
 		assert_eq!(view(&mut kept, &doc), None);
 		doc.set_attr(svg, "viewBox", "0 0 16 8");
-		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 16.0, 8.0], meet)));
-		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 16.0, 8.0], meet)));
+		assert_eq!(view(&mut kept, &doc), Some((gfx::Rect::new(0.0, 0.0, 16.0, 8.0), meet)));
+		assert_eq!(view(&mut kept, &doc), Some((gfx::Rect::new(0.0, 0.0, 16.0, 8.0), meet)));
 		doc.set_attr(svg, "viewBox", "0 0 32 8");
-		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 32.0, 8.0], meet)));
+		assert_eq!(view(&mut kept, &doc), Some((gfx::Rect::new(0.0, 0.0, 32.0, 8.0), meet)));
 		doc.set_attr(svg, "preserveAspectRatio", "none");
 		let stretch = attrs::Aspect { align: None, slice: false };
-		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 32.0, 8.0], stretch)));
+		assert_eq!(view(&mut kept, &doc), Some((gfx::Rect::new(0.0, 0.0, 32.0, 8.0), stretch)));
 		doc.remove_attr(svg, "viewBox");
 		assert_eq!(view(&mut kept, &doc), None);
 

@@ -9,6 +9,7 @@
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
+use stencil_math::{DRect, Vec2};
 #[cfg(native)]
 use stencil_ui::a11y::{self, accesskit};
 use stencil_ui::{
@@ -33,7 +34,7 @@ pub struct Element {
 	/// `aside:nth-of-type(1)>div:nth-of-type(2)`.
 	pub nth:              String,
 	/// `getBoundingClientRect` `[x, y, width, height]` in CSS px (2 decimals).
-	pub rect:             [f64; 4],
+	pub rect:             DRect,
 	/// Rendered: not `display: none` / `visibility: hidden`, non-empty box.
 	pub visible:          bool,
 	/// Computed `font-family`.
@@ -212,7 +213,7 @@ fn transform(style: &ComputedStyle, width: f32, height: f32) -> String {
 	if list.is_empty() {
 		return "none".to_owned();
 	}
-	let m = css::transform_matrix(list, &style.length_context(0.0), width, height);
+	let m = css::transform_matrix(list, &style.length_context(0.0), width, height).to_cols_array();
 	let flat =
 		[2, 3, 6, 7, 8, 9, 11, 14].iter().all(|&i| m[i] == 0.0) && m[10] == 1.0 && m[15] == 1.0;
 	let parts: Vec<String> = if flat {
@@ -305,7 +306,7 @@ fn element(doc: &Document, node: NodeId, path: String, nth: String) -> Element {
 	Element {
 		path,
 		nth,
-		rect: [r2(r.x), r2(r.y), r2(r.w), r2(r.h)],
+		rect: DRect::new(r2(r.x), r2(r.y), r2(r.w), r2(r.h)),
 		visible: shown && r.w > 0.0 && r.h > 0.0,
 		font_family: font_family(style),
 		font_size: format!("{}px", num(style.font_size())),
@@ -412,7 +413,7 @@ fn visible(doc: &mut Document, node: NodeId) -> bool {
 ///
 /// # Errors
 /// The selector does not parse or matches nothing.
-pub fn center_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String> {
+pub fn center_of(doc: &mut Document, selector: &str) -> Result<Vec2, String> {
 	let nodes = query(doc, selector)?;
 	let node = nodes
 		.iter()
@@ -421,13 +422,14 @@ pub fn center_of(doc: &mut Document, selector: &str) -> Result<[f32; 2], String>
 		.or_else(|| nodes.first().copied())
 		.ok_or_else(|| format!("no element matches `{selector}`"))?;
 	let r = doc.rect(node);
-	let hit = doc.hit_test(r.x + r.w / 2.0, r.y + r.h / 2.0);
+	let c = r.center();
+	let hit = doc.hit_test(c.x, c.y);
 	if hit.is_some_and(|h| h == node || doc.ancestors(h).any(|a| a == node)) {
-		return Ok([r.x + r.w / 2.0, r.y + r.h / 2.0]);
+		return Ok(c);
 	}
 	doc.scroll_into_view(node, ScrollBlock::Center);
 	let r = doc.rect(node);
-	Ok([r.x + r.w / 2.0, r.y + r.h / 2.0])
+	Ok(r.center())
 }
 
 /// The AccessKit request for the scenario's `a11y` `action` with `data` on
@@ -450,8 +452,8 @@ pub fn a11y_request(
 		.ok_or_else(|| format!("no element matches `{selector}`"))?;
 	let data = match data {
 		A11yData::None => None,
-		A11yData::Offset(x, y) => {
-			Some(accesskit::ActionData::SetScrollOffset(accesskit::Point::new(*x, *y)))
+		A11yData::Offset(at) => {
+			Some(accesskit::ActionData::SetScrollOffset(accesskit::Point::new(at.x, at.y)))
 		},
 		A11yData::Text(text) => Some(accesskit::ActionData::Value(text.as_str().into())),
 		A11yData::Selection(anchor, focus) => {

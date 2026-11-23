@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	AtlasGeometry, BlendMode, FillRule, Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource,
 	Gpu, Image, ImageData, ImageFormat, ImageId, ImageRegion, Layer, LineCap, Paint, PathBuilder,
 	Radii, Rect, RenderOptions, Renderer, Sampling, Scene, Shadow, StrokeStyle,
 };
+use stencil_math::{Mat4, Vec2, Vec3};
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
 /// baseline.
@@ -156,7 +156,7 @@ fn retained_path_preserves_fractional_clip_coverage() {
 	let path = PathBuilder::from_rect(Rect::new(0.0, 0.0, 32.0, 32.0)).unwrap();
 	let mut scene = Scene::new();
 	scene.push_clip(clip, Radii::ZERO);
-	scene.fill_path(&path, FillRule::NonZero, glam::Affine2::IDENTITY, &Paint::Solid(RED));
+	scene.fill_path(&path, FillRule::NonZero, stencil_math::Affine2::IDENTITY, &Paint::Solid(RED));
 	scene.pop_clip();
 	let actual = render(&scene, 32, 32, Rgba::WHITE);
 	let mut reference = Scene::new();
@@ -180,7 +180,7 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 	let circle = builder.finish().unwrap();
 	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
 	let mut scene = Scene::new();
-	scene.push_path_clip(&circle, FillRule::NonZero, glam::Affine2::IDENTITY);
+	scene.push_path_clip(&circle, FillRule::NonZero, stencil_math::Affine2::IDENTITY);
 	scene.push_clip(Rect::new(0.0, 0.0, 24.0, 32.0), Radii::ZERO);
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(RED));
 	scene.glyphs(
@@ -288,7 +288,7 @@ fn long_edges_keep_winding_when_zoomed_far_beyond_the_viewport() {
 	scene.fill_path(
 		&path,
 		FillRule::NonZero,
-		glam::Affine2::from_scale(glam::Vec2::splat(1_048_576.0)),
+		stencil_math::Affine2::from_scale(stencil_math::Vec2::splat(1_048_576.0)),
 		&Paint::Solid(RED),
 	);
 	let image = render(&scene, 64, 64, Rgba::WHITE);
@@ -306,7 +306,7 @@ fn retained_curves_keep_fill_rules_clips_and_overlap_seams_at_zoom() {
 	let path = builder.finish().unwrap();
 	let clip = PathBuilder::from_circle(32.0, 32.0, 25.0).unwrap();
 	for zoom in [1.0, 8.0] {
-		let transform = glam::Affine2::from_scale(glam::Vec2::splat(zoom));
+		let transform = stencil_math::Affine2::from_scale(stencil_math::Vec2::splat(zoom));
 		let size = (64.0 * zoom) as u32;
 		for rule in [FillRule::NonZero, FillRule::EvenOdd] {
 			let mut scene = Scene::new();
@@ -355,7 +355,7 @@ fn zoomed_layer_rasterizes_retained_curve_at_final_scale() {
 	// Old callers' density hints must not impose the old 4x quality ceiling.
 	layer.raster_scale = Some(2.0);
 	scene.push_layer(layer);
-	scene.fill_path(&path, FillRule::NonZero, glam::Affine2::IDENTITY, &Paint::Solid(RED));
+	scene.fill_path(&path, FillRule::NonZero, stencil_math::Affine2::IDENTITY, &Paint::Solid(RED));
 	scene.pop_layer();
 	let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
 	assert_eq!(image.pixel(64, 15), Rgba8([255, 255, 255, 255]));
@@ -371,14 +371,14 @@ fn reflected_nonuniform_path_transform_preserves_local_gradient_and_stroke() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
 	let path = PathBuilder::from_rect(Rect::new(10.0, 10.0, 20.0, 20.0)).unwrap();
-	let transform = glam::Affine2::from_scale_angle_translation(
-		glam::Vec2::new(-2.0, 1.0),
+	let transform = stencil_math::Affine2::from_scale_angle_translation(
+		stencil_math::Vec2::new(-2.0, 1.0),
 		0.0,
-		glam::Vec2::new(80.0, 0.0),
+		stencil_math::Vec2::new(80.0, 0.0),
 	);
 	let paint = Paint::Linear(stencil_gfx::LinearGradient {
-		start:     [10.0, 0.0],
-		end:       [30.0, 0.0],
+		start:     Vec2::new(10.0, 0.0),
+		end:       Vec2::new(30.0, 0.0),
 		stops:     vec![stencil_gfx::Stop { offset: 0.0, color: Rgba::BLACK }, stencil_gfx::Stop {
 			offset: 1.0,
 			color:  Rgba::WHITE,
@@ -431,8 +431,13 @@ fn opaque_rect_covers_exactly_its_pixels() {
 #[test]
 fn outer_shadow_darkens_outside_but_not_inside_the_box() {
 	let mut scene = Scene::new();
-	let shadow =
-		Shadow { offset: [0.0, 0.0], blur: 8.0, spread: 0.0, color: Rgba::BLACK, inset: false };
+	let shadow = Shadow {
+		offset: Vec2::new(0.0, 0.0),
+		blur:   8.0,
+		spread: 0.0,
+		color:  Rgba::BLACK,
+		inset:  false,
+	};
 	scene.shadow(Rect::new(20.0, 20.0, 20.0, 20.0), Radii::all(4.0), &shadow);
 	let img = render(&scene, 60, 60, Rgba::WHITE);
 	assert_eq!(img.pixel(30, 30), Rgba8([255, 255, 255, 255]), "box interior stays clear");
@@ -449,9 +454,14 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 	let (w, h, scale) = (224, 160, 2.0);
 	let draw = |s: &mut Scene| {
 		let rect = Rect::new(9.25, 10.5, 84.5, 54.75);
-		let radii = Radii { tl: [18.0, 8.0], tr: [5.0, 12.0], br: [16.0, 6.0], bl: [2.0, 15.0] };
+		let radii = Radii {
+			tl: Vec2::new(18.0, 8.0),
+			tr: Vec2::new(5.0, 12.0),
+			br: Vec2::new(16.0, 6.0),
+			bl: Vec2::new(2.0, 15.0),
+		};
 		let shadow = Shadow {
-			offset: [5.5, -3.25],
+			offset: Vec2::new(5.5, -3.25),
 			blur:   6.0,
 			spread: 1.5,
 			color:  Rgba::BLACK.with_alpha(0.65),
@@ -459,12 +469,13 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 		};
 		s.shadow(rect, radii, &shadow);
 		s.shadow(rect, radii, &Shadow { blur: 0.0, spread: 4.0, inset: true, ..shadow });
-		s.border(rect, radii, [1.5, 3.0, 0.75, 5.0], [RED.with_alpha(0.6); 4], [
-			LineStyle::Solid,
-			LineStyle::Dashed,
-			LineStyle::Solid,
-			LineStyle::Dotted,
-		]);
+		s.border(
+			rect,
+			radii,
+			stencil_math::Insets::new(1.5, 3.0, 0.75, 5.0),
+			[RED.with_alpha(0.6); 4],
+			[LineStyle::Solid, LineStyle::Dashed, LineStyle::Solid, LineStyle::Dotted],
+		);
 		s.ring(rect.outset(-7.0), Radii::all(9.0), 1.25, &Paint::Solid(RED.with_alpha(0.5)));
 	};
 	let scene = |tiled| {
@@ -505,7 +516,8 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 #[test]
 fn inset_hairline_shadow_draws_one_pixel_inside() {
 	let mut scene = Scene::new();
-	let shadow = Shadow { offset: [0.0, 0.0], blur: 0.0, spread: 1.0, color: RED, inset: true };
+	let shadow =
+		Shadow { offset: Vec2::new(0.0, 0.0), blur: 0.0, spread: 1.0, color: RED, inset: true };
 	scene.shadow(Rect::new(4.0, 4.0, 12.0, 12.0), Radii::ZERO, &shadow);
 	let img = render(&scene, 20, 20, Rgba::WHITE);
 	assert_eq!(img.pixel(4, 10), Rgba8([255, 0, 0, 255]));
@@ -1047,7 +1059,7 @@ fn raster_offset_aligns_texels_with_the_screen_pixel_grid() {
 	let mut scene = Scene::new();
 	let mut layer = Layer::new(Rect::new(-1.0, -1.0, 6.0, 6.0));
 	layer.transform = Mat4::from_translation(Vec3::new(10.3, 2.6, 0.0));
-	layer.raster_offset = Some([0.3, 0.6]);
+	layer.raster_offset = Some(Vec2::new(0.3, 0.6));
 	scene.push_layer(layer);
 	scene.fill(Rect::new(-0.3, 0.4, 4.0, 4.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
 	scene.pop_layer();
@@ -1155,7 +1167,7 @@ fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 		let pane = Rect::new(40.0, 40.0, width, 120.0);
 		let mut layer = Layer::new(pane);
 		layer.filters = vec![Filter::DropShadow {
-			offset: [if step % 2 == 0 { 12.0 } else { -12.0 }, 0.0],
+			offset: Vec2::new(if step % 2 == 0 { 12.0 } else { -12.0 }, 0.0),
 			sigma:  3.0,
 			color:  Rgba::BLACK,
 		}];
@@ -1163,7 +1175,7 @@ fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 		scene.push_layer(layer);
 		scene.fill(pane, Radii::all(12.0), &Paint::Solid(RED));
 		scene.shadow(pane, Radii::all(12.0), &Shadow {
-			offset: [0.0, 1.0],
+			offset: Vec2::new(0.0, 1.0),
 			blur:   0.0,
 			spread: 1.0,
 			color:  Rgba::WHITE,
@@ -1313,7 +1325,7 @@ fn scrolled_layers_drawn_into_their_parent_match_fresh_renders() {
 /// in place): more draws than a layer makes without a raster of its own,
 /// and other content at every scroll. `offset` is the layer's raster
 /// translation ([`Layer::raster_offset`]).
-fn list_scene(scroll: f32, offset: Option<[f32; 2]>) -> Scene {
+fn list_scene(scroll: f32, offset: Option<Vec2>) -> Scene {
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 	let mut list = Layer::new(Rect::new(10.0, 10.0 + scroll, 200.0, 140.0));
@@ -1372,7 +1384,7 @@ fn layers_off_their_parents_texels_keep_their_rasters() {
 	// px, the same raster translation puts its texels on the frame's.
 	let steps = [(0.0, 2), (7.0, 2), (19.0, 2), (30.5, 1)];
 	for (scroll, passes) in steps {
-		let scene = list_scene(scroll, Some([0.0, 0.5]));
+		let scene = list_scene(scroll, Some(Vec2::new(0.0, 0.5)));
 		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
 		let fresh = render(&scene, 220, 160, Rgba::WHITE);
 		let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
@@ -1387,7 +1399,7 @@ fn layers_off_their_parents_texels_keep_their_rasters() {
 /// glyphs painted with a gradient in the layer's space, and a clipped
 /// half-transparent nested layer filled with one relative to its rect.
 fn far_scene(far: f32) -> Scene {
-	let gradient = |start: [f32; 2], end: [f32; 2]| {
+	let gradient = |start: Vec2, end: Vec2| {
 		Paint::Linear(stencil_gfx::LinearGradient {
 			start,
 			end,
@@ -1399,28 +1411,32 @@ fn far_scene(far: f32) -> Scene {
 			tile: None,
 		})
 	};
-	let across = gradient([0.0, far], [64.0, far + 64.0]);
+	let across = gradient(Vec2::new(0.0, far), Vec2::new(64.0, far + 64.0));
 	let mut scene = Scene::new();
 	let mut layer = Layer::new(Rect::new(0.0, far, 64.0, 64.0));
 	layer.transform = Mat4::from_translation(Vec3::new(0.0, -far, 0.0));
 	layer.raster_scale = Some(3.0);
-	layer.raster_offset = Some([0.0; 2]);
+	layer.raster_offset = Some(Vec2::splat(0.0));
 	scene.push_layer(layer);
 	let mut icon = PathBuilder::new();
 	icon.push_rect(Rect::new(4.0, 4.0, 18.0, 22.0));
 	icon.push_rect(Rect::new(8.5, 8.5, 9.0, 13.0));
 	icon.push_circle(13.0, 15.0, 2.75);
 	let icon = icon.finish().unwrap();
-	let at = glam::Affine2::from_translation(glam::Vec2::new(0.0, far));
+	let at = stencil_math::Affine2::from_translation(stencil_math::Vec2::new(0.0, far));
 	scene.fill_path(&icon, FillRule::EvenOdd, at, &Paint::Solid(Rgba::BLACK));
 	scene.border(
 		Rect::new(28.5, far + 4.5, 30.0, 20.0),
 		Radii::all(7.0),
-		[1.5; 4],
+		stencil_math::Insets::splat(1.5),
 		[Rgba::BLACK; 4],
 		[stencil_gfx::LineStyle::Solid; 4],
 	);
-	let line = [[4.0, far + 34.0], [30.0, far + 40.5], [58.0, far + 31.0]];
+	let line = [
+		stencil_gfx::Vec2::new(4.0, far + 34.0),
+		stencil_gfx::Vec2::new(30.0, far + 40.5),
+		stencil_gfx::Vec2::new(58.0, far + 31.0),
+	];
 	scene.stroke(&line, 2.5, &across, None, true);
 	let glyphs: Vec<GlyphInstance> = (0..8)
 		.map(|i| GlyphInstance { key: GlyphKey(i), x: 4.0 + i as f32 * 7.0, y: far + 52.0 })
@@ -1431,7 +1447,7 @@ fn far_scene(far: f32) -> Scene {
 	scene.push_layer(badge);
 	scene.push_clip(Rect::new(40.0, far + 40.0, 20.0, 20.0), Radii::all(10.0));
 	let rect = Rect::new(36.0, far + 36.0, 28.0, 28.0);
-	scene.fill(rect, Radii::ZERO, &gradient([0.0, 0.0], [28.0, 28.0]));
+	scene.fill(rect, Radii::ZERO, &gradient(Vec2::ZERO, Vec2::new(28.0, 28.0)));
 	scene.pop_clip();
 	scene.pop_layer();
 	scene.pop_layer();
@@ -1635,9 +1651,13 @@ fn batched_backdrops_match_each_backdrop_rendered_alone() {
 				Rect::new(150.0, 70.0, 70.0, 45.0),
 				Rect::new(0.0, 90.0, 40.0, 30.0),
 			][i];
-			let shift = if through { [3.0, -2.0] } else { [0.0, 0.0] };
-			let r = spot.translate(shift[0], shift[1]).outset(1.0);
-			let r = Rect::new(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
+			let shift = if through {
+				Vec2::new(3.0, -2.0)
+			} else {
+				Vec2::ZERO
+			};
+			let r = spot.translate(shift.x, shift.y).outset(1.0);
+			let r = Rect::from_origin_size(r.origin() * scale, r.size() * scale)
 				.intersect(&Rect::new(0.0, 0.0, w as f32, h as f32));
 			let d = max_diff_in(&all, &alone, r);
 			assert!(d <= 1, "through {through}, pane {i}: batched differs by {d}");
@@ -1820,7 +1840,7 @@ fn aligned_quads_match_analytic_coverage_at_fractional_device_scale() {
 		// The surrounding path covers every pixel of both draws, but needs
 		// the general shader. The coincident square clip alone does not.
 		if path_clip {
-			scene.push_path_clip(&surround, FillRule::NonZero, glam::Affine2::IDENTITY);
+			scene.push_path_clip(&surround, FillRule::NonZero, stencil_math::Affine2::IDENTITY);
 		}
 		scene.push_clip(rect, Radii::ZERO);
 		scene.fill(rect, Radii::ZERO, &Paint::Solid(RED.with_alpha(0.4)));

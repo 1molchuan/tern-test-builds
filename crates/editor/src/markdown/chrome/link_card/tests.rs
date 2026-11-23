@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use stencil_code::OpenTarget;
+use stencil_math::Vec2;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer};
 
 use super::{AWAY_MS, Act, HOVER_MS, button};
@@ -12,10 +13,10 @@ use crate::markdown::tests::{App, app, frame};
 const DOC: &str = "Read [the docs](https://a.example/x) now.\n\nMore text below.\n";
 
 /// The viewport point over the link's text.
-fn over_link(app: &mut App) -> (f32, f32) {
+fn over_link(app: &mut App) -> Vec2 {
 	let (md, ui, _) = app.parts();
 	let r = md.editor.coords_at_pos(ui, 9, 1).expect("laid out");
-	(r.x + 1.0, r.y + r.h / 2.0)
+	Vec2::new(r.x + 1.0, r.y + r.h / 2.0)
 }
 
 /// Moves the pointer to (`x`, `y`).
@@ -31,7 +32,7 @@ fn card_open(app: &mut App) -> bool {
 /// Rests on the link until its card shows.
 fn show_card(app: &mut App) {
 	frame(app, 100.0);
-	let (x, y) = over_link(app);
+	let Vec2 { x, y } = over_link(app);
 	move_to(app, x, y);
 	frame(app, 100.0 + HOVER_MS + 1.0);
 	assert!(card_open(app));
@@ -41,7 +42,7 @@ fn show_card(app: &mut App) {
 fn hover_shows_the_card_after_the_delay_and_leaving_hides_it() {
 	let mut app = app(DOC);
 	frame(&mut app, 100.0);
-	let (x, y) = over_link(&mut app);
+	let Vec2 { x, y } = over_link(&mut app);
 	move_to(&mut app, x, y);
 	frame(&mut app, 100.0 + HOVER_MS - 50.0);
 	assert!(!card_open(&mut app), "not before the delay");

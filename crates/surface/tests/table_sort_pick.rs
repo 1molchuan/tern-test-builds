@@ -3,6 +3,7 @@
 //! props winning over local picks and sorts only when they change.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
@@ -282,11 +283,11 @@ fn a_selectable_multi_table_still_selects_and_activates() {
 	let mut pane = shown(services(&json!({"multi": true, "selectable": true})));
 	let at = cell(&pane, "c");
 	let r = pane.app.ui.rect(at);
-	let point = (r.x + 4.0, r.y + r.h / 2.0);
-	pane.press(point, 1);
-	pane.release(point);
-	pane.press(point, 2);
-	pane.release(point);
+	let point = (r.x + 4.0, r.center().y);
+	pane.press(Vec2::from(point), 1);
+	pane.release(Vec2::from(point));
+	pane.press(Vec2::from(point), 2);
+	pane.release(Vec2::from(point));
 	pane.sync();
 	let events = events(&mut pane);
 	let kinds: Vec<&str> = events.iter().filter_map(|e| e["ev"].as_str()).collect();

@@ -791,7 +791,7 @@ mod tests {
 		let mut p = Pair::default();
 		p.settle();
 		let r = p.front.ui.rect(p.front.shell.gear);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (x, y) = r.center().into();
 		p.press(x, y, Primary);
 		assert_eq!(p.menus().len(), 1);
 		p.press(x, y, Primary);

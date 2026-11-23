@@ -3,6 +3,7 @@
 //! which card is selected when, and when the cards show.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::{Output, tray};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
 
@@ -210,11 +211,11 @@ fn a_double_click_opens_the_card() {
 	let mut p = four();
 	let el = p.el("b").expect("card b");
 	let r = p.app.ui.rect(el);
-	let at = (r.x + 8.0, r.y + r.h / 2.0);
-	p.press(at, 1);
-	p.release(at);
-	p.press(at, 2);
-	p.release(at);
+	let at = (r.x + 8.0, r.center().y);
+	p.press(Vec2::from(at), 1);
+	p.release(Vec2::from(at));
+	p.press(Vec2::from(at), 2);
+	p.release(Vec2::from(at));
 	p.sync();
 	let sent = events(&mut p);
 	assert_eq!(sent.last(), Some(&act("tray.open", "b")), "{sent:?}");
@@ -310,7 +311,7 @@ fn the_selection_goes_back_to_the_first_card_once_the_keyboard_and_pointer_have_
 	click(&mut p, "c");
 	assert_eq!(selected(&p).as_deref(), Some("c"));
 	key(&mut p, Key::Escape);
-	p.move_to((790.0, 590.0));
+	p.move_to(Vec2::new(790.0, 590.0));
 	p.now += tray::REST_MS / 2.0;
 	p.sync();
 	p.view.tick(&mut p.app.ui, p.now);
@@ -577,12 +578,12 @@ fn the_cards_fold_once_the_pointer_has_left_them() {
 	room(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
 	let r = p.app.ui.rect(tray_el);
-	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	p.move_to(r.center());
 	main_is(&mut p, "working");
 	later(&mut p, tray::CARDS_OUT_MS);
 	later(&mut p, tray::HOLD_MS * 2.0);
 	assert_eq!(tier(&p), "tier-full", "never under the pointer");
-	p.move_to((r.x + r.w / 2.0, 2.0));
+	p.move_to(Vec2::new(r.center().x, 2.0));
 	later(&mut p, tray::HOLD_MS - 1.0);
 	assert_eq!(tier(&p), "tier-full");
 	later(&mut p, 1.0);
@@ -718,8 +719,8 @@ fn phone(hud: Option<Value>, cards: Option<&[(&str, &str)]>) -> Pane {
 fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
 	let r = p.app.ui.rect(el);
 	Ui::handle_input(&mut p.app, InputEvent::PointerDown {
-		x:       r.x + r.w / 2.0,
-		y:       r.y + r.h / 2.0,
+		x:       r.center().x,
+		y:       r.center().y,
 		button:  stencil_ui::PointerButton::Secondary,
 		clicks:  1,
 		pointer: stencil_ui::Pointer::default(),
@@ -964,11 +965,11 @@ fn an_opened_quiet_tray_folds_away_once_the_pointer_has_left_it() {
 	later(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
 	let r = p.app.ui.rect(tray_el);
-	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	p.move_to(r.center());
 	key(&mut p, Key::Escape);
 	later(&mut p, tray::HOLD_MS * 2.0);
 	assert!(!off(&p), "never under the pointer");
-	p.move_to((r.x + r.w / 2.0, 2.0));
+	p.move_to(Vec2::new(r.center().x, 2.0));
 	later(&mut p, tray::HOLD_MS - 1.0);
 	assert!(!off(&p));
 	later(&mut p, 1.0);
@@ -998,13 +999,13 @@ fn turning_quiet_folds_the_cards_once_settled_and_never_under_the_pointer() {
 	room(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
 	let r = p.app.ui.rect(tray_el);
-	p.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	p.move_to(r.center());
 	p.frame(json!([["set", "tray", {"quiet": true}]]));
 	p.sync();
 	later(&mut p, tray::CARDS_OUT_MS);
 	later(&mut p, tray::HOLD_MS * 2.0);
 	assert_eq!(tier(&p), "tier-full", "held under the pointer");
-	p.move_to((r.x + r.w / 2.0, 2.0));
+	p.move_to(Vec2::new(r.center().x, 2.0));
 	later(&mut p, tray::HOLD_MS);
 	assert!(off(&p));
 }
@@ -1262,12 +1263,11 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 			.as_deref(),
 		Some("true")
 	);
-	let boxes = |p: &mut Pane| -> Vec<[f32; 4]> {
+	let boxes = |p: &mut Pane| -> Vec<stencil_ui::gfx::Rect> {
 		["a", "b", "c", "d"]
 			.map(|id| {
 				let el = p.el(id).expect("card");
-				let r = p.app.ui.rect(el);
-				[r.x, r.y, r.w, r.h]
+				p.app.ui.rect(el)
 			})
 			.to_vec()
 	};

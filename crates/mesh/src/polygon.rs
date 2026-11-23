@@ -3,6 +3,8 @@
 //! plane of their Newell normal, so U and L shapes, letters and floor plans
 //! fill only their inside.
 
+use stencil_math::{DVec2, DVec3, Vec3};
+
 /// Most point-in-ear tests one polygon may cost before the rest of it fans
 /// (self-intersecting or adversarial input).
 const MAX_TESTS: usize = 1 << 26;
@@ -12,7 +14,7 @@ const MAX_TESTS: usize = 1 << 26;
 #[derive(Default)]
 pub struct Triangulator {
 	/// Corners projected onto the polygon's plane.
-	flat: Vec<[f64; 2]>,
+	flat: Vec<DVec2>,
 	/// Corners not clipped yet, in order.
 	ring: Vec<u32>,
 }
@@ -31,9 +33,9 @@ impl Triangulator {
 	/// let l = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 2.0, 0.0]];
 	/// assert_eq!(tri.run(&l, &mut out), 4);
 	/// ```
-	pub fn run(&mut self, corners: &[[f32; 3]], out: &mut Vec<u32>) -> usize {
+	pub fn run(&mut self, corners: &[Vec3], out: &mut Vec<u32>) -> usize {
 		let n = corners.len();
-		if n < 3 || corners.as_flattened().iter().any(|c| !c.is_finite()) {
+		if n < 3 || corners.iter().any(|c| !c.is_finite()) {
 			return 0;
 		}
 		let normal = newell(corners);
@@ -41,7 +43,9 @@ impl Triangulator {
 			.max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
 			.unwrap_or(2);
 		if normal[axis] == 0.0 {
-			return if (1..n - 1).any(|i| cross3(corners[0], corners[i], corners[i + 1]) != [0.0; 3]) {
+			return if (1..n - 1)
+				.any(|i| (corners[i] - corners[0]).cross(corners[i + 1] - corners[0]) != Vec3::ZERO)
+			{
 				fan(n, out)
 			} else {
 				0
@@ -64,7 +68,7 @@ impl Triangulator {
 		self.flat.extend(
 			corners
 				.iter()
-				.map(|c| [f64::from(c[u]), f64::from(c[v]) * sign]),
+				.map(|c| DVec2::new(f64::from(c[u]), f64::from(c[v]) * sign)),
 		);
 		let flat = &self.flat;
 		let convex = (0..n).all(|i| turn(flat[(i + n - 1) % n], flat[i], flat[(i + 1) % n]) >= 0.0);
@@ -145,65 +149,67 @@ fn fan(n: usize, out: &mut Vec<u32>) -> usize {
 
 /// The polygon's Newell normal (its area vector, twice the area long),
 /// relative to its first corner for precision.
-fn newell(corners: &[[f32; 3]]) -> [f64; 3] {
-	let o = corners[0].map(f64::from);
-	let rel = |c: [f32; 3]| [0, 1, 2].map(|k| f64::from(c[k]) - o[k]);
-	let mut n = [0.0; 3];
+fn newell(corners: &[Vec3]) -> DVec3 {
+	let o = corners[0].as_dvec3();
+	let rel = |c: Vec3| c.as_dvec3() - o;
+	let mut n = DVec3::ZERO;
 	for (i, &c) in corners.iter().enumerate() {
-		let a = rel(c);
-		let b = rel(corners[(i + 1) % corners.len()]);
-		n[0] += (a[1] - b[1]) * (a[2] + b[2]);
-		n[1] += (a[2] - b[2]) * (a[0] + b[0]);
-		n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+		let (a, b) = (rel(c), rel(corners[(i + 1) % corners.len()]));
+		let (d, s) = (a - b, a + b);
+		n += DVec3::new(d.y * s.z, d.z * s.x, d.x * s.y);
 	}
 	n
 }
 
-/// `(b − a) × (c − a)`.
-fn cross3(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
-	let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-	let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-	[u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-}
-
 /// Twice the signed area of `a b c`: positive when it turns left.
-fn turn(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-	(b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+fn turn(a: DVec2, b: DVec2, c: DVec2) -> f64 {
+	(b - a).perp_dot(c - a)
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::Vec2;
+
 	use super::*;
 
 	/// Triangles of `corners` (in the z = 0 plane): each triangle's signed
 	/// area (counterclockwise positive) and their summed absolute area.
-	fn triangulate(corners: &[[f32; 3]]) -> (Vec<f64>, f64) {
+	fn triangulate(corners: &[Vec3]) -> (Vec<f64>, f64) {
 		let mut out = Vec::new();
 		let count = Triangulator::default().run(corners, &mut out);
 		assert_eq!(out.len(), count * 3);
-		let flat = |k: u32| corners[k as usize].map(f64::from);
+		let flat = |k: u32| {
+			let c = corners[k as usize];
+			DVec2::new(f64::from(c[0]), f64::from(c[1]))
+		};
 		let areas: Vec<f64> = out
 			.as_chunks::<3>()
 			.0
 			.iter()
 			.map(|t| {
 				let [a, b, c] = t.map(flat);
-				turn([a[0], a[1]], [b[0], b[1]], [c[0], c[1]]) / 2.0
+				turn(a, b, c) / 2.0
 			})
 			.collect();
 		let total = areas.iter().map(|a| a.abs()).sum();
 		(areas, total)
 	}
 
-	fn xy(points: &[[f32; 2]]) -> Vec<[f32; 3]> {
-		points.iter().map(|&[x, y]| [x, y, 0.0]).collect()
+	fn xy(points: &[Vec2]) -> Vec<Vec3> {
+		points.iter().map(|&p| p.extend(0.0)).collect()
 	}
 
 	/// A U, area 7: the fan from its first corner spills over the notch.
-	const U: [[f32; 2]; 8] =
-		[[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [2.0, 3.0], [2.0, 1.0], [1.0, 1.0], [1.0, 3.0], [
-			0.0, 3.0,
-		]];
+	const U: [Vec2; 8] = [
+		Vec2::new(0.0, 0.0),
+		Vec2::new(3.0, 0.0),
+		Vec2::new(3.0, 3.0),
+		Vec2::new(2.0, 3.0),
+		Vec2::new(2.0, 1.0),
+		Vec2::new(1.0, 1.0),
+		Vec2::new(1.0, 3.0),
+		Vec2::new(0.0, 3.0),
+	];
 
 	#[test]
 	fn concave_polygons_fill_only_their_inside() {
@@ -224,10 +230,10 @@ mod tests {
 	#[test]
 	fn concave_polygons_in_any_plane() {
 		// The U standing in the y-z plane, facing −x.
-		let corners: Vec<[f32; 3]> = U.iter().map(|&[a, b]| [5.0, b, a]).collect();
+		let corners: Vec<Vec3> = U.iter().map(|&p| Vec3::new(5.0, p.y, p.x)).collect();
 		let mut out = Vec::new();
 		assert_eq!(Triangulator::default().run(&corners, &mut out), 6);
-		let flat: Vec<[f32; 3]> = U.iter().map(|&[a, b]| [a, b, 0.0]).collect();
+		let flat: Vec<Vec3> = U.iter().map(|&p| p.extend(0.0)).collect();
 		let mut same = Vec::new();
 		Triangulator::default().run(&flat, &mut same);
 		let area = |o: &[u32]| -> f64 {
@@ -235,7 +241,7 @@ mod tests {
 				.0
 				.iter()
 				.map(|t| {
-					let [a, b, c] = t.map(|k| U[k as usize].map(f64::from));
+					let [a, b, c] = t.map(|k| DVec2::from(U[k as usize]));
 					turn(a, b, c).abs() / 2.0
 				})
 				.sum()
@@ -246,16 +252,23 @@ mod tests {
 	#[test]
 	fn convex_polygons_fan() {
 		let mut out = Vec::new();
-		let square = xy(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+		let square =
+			xy(&[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, 1.0)]);
 		assert_eq!(Triangulator::default().run(&square, &mut out), 2);
 		assert_eq!(out, [0, 1, 2, 0, 2, 3]);
 		// A collinear corner keeps the fan.
 		out.clear();
-		let flat_edge = xy(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 1.0]]);
+		let flat_edge =
+			xy(&[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0)]);
 		assert_eq!(Triangulator::default().run(&flat_edge, &mut out), 2);
 		// Non-planar quads fan too.
 		out.clear();
-		let bent = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.5], [0.0, 1.0, 0.0]];
+		let bent = [
+			Vec3::new(0.0, 0.0, 0.0),
+			Vec3::new(1.0, 0.0, 0.0),
+			Vec3::new(1.0, 1.0, 0.5),
+			Vec3::new(0.0, 1.0, 0.0),
+		];
 		assert_eq!(Triangulator::default().run(&bent, &mut out), 2);
 	}
 
@@ -263,13 +276,41 @@ mod tests {
 	fn degenerate_polygons_give_nothing() {
 		let mut out = Vec::new();
 		let mut tri = Triangulator::default();
-		assert_eq!(tri.run(&xy(&[[0.0, 0.0], [1.0, 0.0]]), &mut out), 0);
-		assert_eq!(tri.run(&xy(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]]), &mut out), 0);
-		assert_eq!(tri.run(&[[0.0; 3]; 3], &mut out), 0);
-		assert_eq!(tri.run(&xy(&[[0.0, 0.0], [f32::NAN, 0.0], [0.0, 1.0]]), &mut out), 0);
+		assert_eq!(tri.run(&xy(&[Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)]), &mut out), 0);
+		assert_eq!(
+			tri.run(
+				&xy(&[
+					Vec2::new(0.0, 0.0),
+					Vec2::new(1.0, 0.0),
+					Vec2::new(2.0, 0.0),
+					Vec2::new(3.0, 0.0)
+				]),
+				&mut out
+			),
+			0
+		);
+		assert_eq!(tri.run(&[Vec3::ZERO; 3], &mut out), 0);
+		assert_eq!(
+			tri.run(
+				&xy(&[Vec2::new(0.0, 0.0), Vec2::new(f32::NAN, 0.0), Vec2::new(0.0, 1.0)]),
+				&mut out
+			),
+			0
+		);
 		assert!(out.is_empty());
 		// A bow tie's lobes cancel out, but it has area to draw.
-		assert_eq!(tri.run(&xy(&[[0.0, 0.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]), &mut out), 2);
+		assert_eq!(
+			tri.run(
+				&xy(&[
+					Vec2::new(0.0, 0.0),
+					Vec2::new(1.0, 1.0),
+					Vec2::new(1.0, 0.0),
+					Vec2::new(0.0, 1.0)
+				]),
+				&mut out
+			),
+			2
+		);
 	}
 
 	#[test]
@@ -278,9 +319,9 @@ mod tests {
 		let mut comb = Vec::new();
 		for t in 0..2_000 {
 			let x = t as f32 * 2.0;
-			comb.extend([[x, 1.0], [x + 1.0, 11.0]]);
+			comb.extend([Vec2::new(x, 1.0), Vec2::new(x + 1.0, 11.0)]);
 		}
-		comb.extend([[4_000.0, 1.0], [4_000.0, 0.0], [0.0, 0.0]]);
+		comb.extend([Vec2::new(4_000.0, 1.0), Vec2::new(4_000.0, 0.0), Vec2::new(0.0, 0.0)]);
 		let (areas, total) = triangulate(&xy(&comb));
 		assert_eq!(areas.len(), comb.len() - 2);
 		assert!((total - 24_000.0).abs() < 1e-6, "teeth 20,000 + base 4,000: {total}");

@@ -4,16 +4,17 @@
 //! Held on the composer around the field, it asks for that menu too.
 
 use serde_json::json;
+use stencil_math::Vec2;
 use stencil_surface::Output;
 
 use crate::support::Pane;
 
 impl Pane {
 	/// Where the caret of the focused field is drawn, as `(left, middle)`.
-	fn caret_at(&mut self) -> (f32, f32) {
+	fn caret_at(&mut self) -> Vec2 {
 		let caret = self.app.ui.query_all(".sf-caret").expect("selector")[0];
 		let r = self.app.ui.rect(caret);
-		(r.x, r.y + r.h / 2.0)
+		Vec2::new(r.x, r.center().y)
 	}
 }
 
@@ -40,12 +41,12 @@ fn a_long_press_in_the_focused_input_opens_its_field_menu_not_the_panes() {
 		{"id": "in", "k": "input", "p": {"text": "hello world", "cursor": 0}},
 	]}], ["focus", "in"]]));
 	pane.sync();
-	let (x, y) = pane.caret_at();
-	let start = (x + 2.0, y);
+	let caret = pane.caret_at();
+	let start = caret + Vec2::new(2.0, 0.0);
 	pane.frame(json!([["set", "in", {"cursor": 11}]]));
 	pane.sync();
-	let (x, y) = pane.caret_at();
-	let end = (x - 2.0, y);
+	let caret = pane.caret_at();
+	let end = caret - Vec2::new(2.0, 0.0);
 	pane.view.take();
 	let pane_menu = pane.pane_menu();
 
@@ -102,7 +103,7 @@ fn a_finger_held_on_the_composer_asks_for_its_menu_not_the_panes() {
 	let pane_menu = pane.pane_menu();
 	let asked_at = |out: &[Output]| {
 		out.iter().find_map(|o| match o {
-			Output::FieldMenu { x, y } => Some((*x, *y)),
+			Output::FieldMenu { x, y } => Some(stencil_math::Vec2::new(*x, *y)),
 			_ => None,
 		})
 	};
@@ -153,11 +154,11 @@ fn a_long_press_without_native_editing_only_asks_for_the_menu() {
 		{"id": "in", "k": "input", "p": {"text": "hello world", "cursor": 11}},
 	]}], ["focus", "in"]]));
 	pane.sync();
-	let (x, y) = pane.caret_at();
-	let at = (x - 30.0, y);
+	let caret = pane.caret_at();
+	let at = caret - Vec2::new(30.0, 0.0);
 	pane.view.take();
 	pane.hold_at(at);
-	pane.drag_to((x - 60.0, y));
+	pane.drag_to(caret - Vec2::new(60.0, 0.0));
 	pane.drag_to(at);
 	pane.lift(at);
 	let out = pane.view.take();

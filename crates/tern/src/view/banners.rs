@@ -42,8 +42,9 @@
 use stencil_kit::{
 	MenuItem,
 	banners::{self, Banner, BannerHost, BannerTimes, Stack},
-	motion::{Frame, OUT, center, frames, timing},
+	motion::{Frame, OUT, frames, timing},
 };
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, NodeId, PointerButton,
@@ -115,7 +116,7 @@ pub struct Note {
 	/// What it shows.
 	shown:  Option<Shown>,
 	/// A finger on it (the phone): where it went down.
-	press:  Option<(f32, f32)>,
+	press:  Option<Vec2>,
 	/// That finger swiped it up or down: its lift is no tap.
 	swiped: bool,
 }
@@ -353,7 +354,7 @@ fn phone_press(app: &mut Tern, slot: NodeId, ev: &mut Event) {
 		return;
 	}
 	if let Some(b) = app.banners.stack.get_mut(slot).filter(|b| b.is_up()) {
-		b.data.press = Some((ev.x, ev.y));
+		b.data.press = Some(Vec2::new(ev.x, ev.y));
 		b.data.swiped = false;
 	}
 }
@@ -364,18 +365,18 @@ fn phone_move(app: &mut Tern, slot: NodeId, ev: &Event) {
 	let Some(b) = app.banners.stack.get_mut(slot) else {
 		return;
 	};
-	let Some((x0, y0)) = b.data.press else {
+	let Some(press) = b.data.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - x0, ev.y - y0);
+	let d = Vec2::new(ev.x, ev.y) - press;
 	if !b.data.swiped {
-		if dy.abs() < banners::SLOP || dy.abs() < dx.abs() {
+		if d.y.abs() < banners::SLOP || d.y.abs() < d.x.abs() {
 			return;
 		}
 		b.data.swiped = true;
 	}
 	let card = b.card();
-	let y = if dy > 0.0 { dy * 0.2 } else { dy };
+	let y = if d.y > 0.0 { d.y * 0.2 } else { d.y };
 	app.ui.add_class(card, "held");
 	app.ui
 		.style(card)
@@ -388,7 +389,7 @@ fn phone_release(app: &mut Tern, slot: NodeId, ev: &Event) {
 	let Some(b) = app.banners.stack.get_mut(slot) else {
 		return;
 	};
-	let Some((_, y0)) = b.data.press.take() else {
+	let Some(Vec2 { y: y0, .. }) = b.data.press.take() else {
 		return;
 	};
 	if !b.data.swiped {
@@ -643,10 +644,13 @@ fn fly(app: &mut Tern, slot: NodeId) {
 			.after(TIMES.fade + TIMES.close, move |app: &mut Tern| land(app, slot));
 		return;
 	};
-	let ((fx, fy), (tx, ty)) = (center(app.ui.rect(card)), center(bell));
+	let (from, to) = (app.ui.rect(card).center(), bell.center());
 	// The card's px are at its zoom.
 	let zoom = app.ui.zoom_of(card);
-	let (dx, dy) = (zoom.local_f64(tx - fx), zoom.local_f64(ty - fy));
+	let (dx, dy) = (
+		zoom.local_f64(f64::from(to.x) - f64::from(from.x)),
+		zoom.local_f64(f64::from(to.y) - f64::from(from.y)),
+	);
 	let at =
 		|t: f64, scale: f64| format!("translate({:.2}px,{:.2}px) scale({scale})", dx * t, dy * t);
 	let keys = frames([

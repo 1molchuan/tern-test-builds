@@ -41,7 +41,7 @@ use super::{Conn, raw};
 #[cfg(feature = "global-input")]
 use crate::GlobalInput;
 use crate::{
-	Point64, ScrollPhase,
+	DVec2, ScrollPhase,
 	linux::{
 		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared, Touch},
@@ -387,16 +387,10 @@ pub fn keyboard(x: &Conn) -> Keyboard {
 }
 
 /// The window an event to `window` is for, and its position in points.
-fn target(
-	x: &Conn,
-	shared: &Shared,
-	window: Window,
-	ex: i32,
-	ey: i32,
-) -> Option<(Rc<Win>, Point64)> {
+fn target(x: &Conn, shared: &Shared, window: Window, ex: i32, ey: i32) -> Option<(Rc<Win>, DVec2)> {
 	let win = Conn::window_of(shared, window)?;
 	let scale = x.scale.get();
-	Some((win, Point64 { x: fixed16(ex) / scale, y: fixed16(ey) / scale }))
+	Some((win, DVec2::new(fixed16(ex), fixed16(ey)) / scale))
 }
 
 /// Handles an input event (or one the host does not use).
@@ -524,7 +518,7 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 		},
 		Event::XinputTouchUpdate(e) => {
 			let scale = x.scale.get();
-			let pos = Point64 { x: fixed16(e.event_x) / scale, y: fixed16(e.event_y) / scale };
+			let pos = DVec2::new(fixed16(e.event_x), fixed16(e.event_y)) / scale;
 			let id = e.detail as i32;
 			let touch = {
 				let mut touches = seat.touches.borrow_mut();

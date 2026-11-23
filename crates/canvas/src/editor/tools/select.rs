@@ -44,8 +44,8 @@
 
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use glam::{DAffine2, DVec2};
 use stencil_hash::HashMap;
+use stencil_math::{DAffine2, DVec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use super::{
@@ -60,7 +60,7 @@ use crate::{
 		snap::{self, Snap},
 		transform::{self, MIN_EXTENT},
 	},
-	geom::{self, Rect, Skeleton, flatten::Region},
+	geom::{self, DRect, Skeleton, flatten::Region},
 	model::{Bind, Change, Id, Kind, Op, Shape},
 	overlay::Pill,
 	render::{
@@ -178,8 +178,8 @@ struct Translate {
 	restore:   Vec<Shape>,
 	/// ⌥ copied the selection: the shapes it copied, which stay.
 	copied:    Option<Vec<Id>>,
-	frame:     Option<Rect>,
-	targets:   Vec<Rect>,
+	frame:     Option<DRect>,
+	targets:   Vec<DRect>,
 }
 
 /// Resizing the selection by a handle.
@@ -202,7 +202,7 @@ struct Resize {
 	/// Handle point minus the press point, page.
 	grab:      DVec2,
 	/// Boxes the moving edges snap to (none when the box is rotated).
-	targets:   Vec<Rect>,
+	targets:   Vec<DRect>,
 }
 
 /// Rotating the selection.
@@ -371,7 +371,10 @@ impl Select {
 				.transform(id)
 				.inverse()
 				.transform_point2(core.page(v));
-			if label.inflate(slop / core.camera.zoom).contains(local) {
+			if label
+				.outset(slop / core.camera.zoom)
+				.contains_inclusive(local)
+			{
 				return Some(Handle::Label);
 			}
 		}
@@ -631,7 +634,7 @@ impl Select {
 
 	/// The frames of the shapes nearest `frame` in view (selectable at the
 	/// current level), ink and the moving shapes excepted.
-	pub(super) fn targets(core: &Core, frame: Rect, moving: &[Id]) -> Vec<Rect> {
+	pub(super) fn targets(core: &Core, frame: DRect, moving: &[Id]) -> Vec<DRect> {
 		let area = core.camera.visible(core.view).union(&frame);
 		let mut found = Vec::new();
 		core.doc.query(area, &mut found);
@@ -644,7 +647,7 @@ impl Select {
 			.collect();
 		items.sort_unstable();
 		items.dedup();
-		let mut rects: Vec<Rect> = items
+		let mut rects: Vec<DRect> = items
 			.into_iter()
 			.filter_map(|id| core.page_frame(id))
 			.collect();
@@ -683,7 +686,7 @@ impl Select {
 				.iter()
 				.any(|(s, t)| matches!(s.kind, Kind::Text(_) | Kind::Image(_)) || !square(t));
 		let upright = u.x > 0.0 && v.y > 0.0 && u.y.abs() < 1e-9 && v.x.abs() < 1e-9;
-		let targets = match Rect::from_points(corners) {
+		let targets = match DRect::from_points(corners) {
 			Some(frame) if upright => Self::targets(core, frame, &ids),
 			_ => Vec::new(),
 		};
@@ -781,7 +784,7 @@ impl Select {
 				}
 				let snapped = match t.frame {
 					Some(f) if !mods.primary && !mods.secondary => {
-						let moved = Rect { x: f.x + delta.x, y: f.y + delta.y, ..f };
+						let moved = f + delta;
 						snap::snap(moved, &t.targets, snap::THRESHOLD / zoom, axes)
 					},
 					_ => Snap::default(),
@@ -872,7 +875,7 @@ impl Select {
 				});
 			},
 			State::Marquee { start, base, brush } => {
-				let rect = Rect::from_points([*start, page]).unwrap_or_default();
+				let rect = DRect::from_points([*start, page]).unwrap_or_default();
 				core.overlay.marquee = Some(rect);
 				if let Some(hits) = brush.brushed(core, rect.corners().to_vec(), Skeleton::touches) {
 					core.set_selection(union(base, hits));
@@ -1067,7 +1070,7 @@ impl Resize {
 			return Snap::default();
 		}
 		let (m, _) = self.transform(page, mods);
-		let Some(proposed) = Rect::from_points(self.corners.map(|c| m.transform_point2(c))) else {
+		let Some(proposed) = DRect::from_points(self.corners.map(|c| m.transform_point2(c))) else {
 			return Snap::default();
 		};
 		let uv = HANDLE_UV[self.handle];
@@ -1117,7 +1120,7 @@ impl Resize {
 		if self.lock || (mods.shift && self.fonts) {
 			if corner {
 				let m = s.x.abs().max(s.y.abs());
-				s = DVec2::new(m.copysign(s.x), m.copysign(s.y));
+				s = DVec2::splat(m).copysign(s);
 			} else if uv.x == 0.5 {
 				s.x = s.y.abs();
 				anchor.x = size.x * 0.5;
@@ -1855,7 +1858,7 @@ mod tests {
 		let mut marquee = Select::default();
 		feed(&mut marquee, &mut core, 'd', &mouse(50.0, 50.0, 0.0));
 		feed(&mut marquee, &mut core, 'm', &mouse(300.0, 300.0, 10.0));
-		let area = Rect::new(50.0, 50.0, 250.0, 250.0).corners();
+		let area = DRect::new(50.0, 50.0, 250.0, 250.0).corners();
 		assert_eq!(cover(&core, held, &area), Cover::Inside, "by bounds alone");
 		assert_eq!(cover(&core, crossed, &area), Cover::Partly);
 		assert_eq!(cover(&core, beside, &area), Cover::Outside);
@@ -2014,7 +2017,7 @@ mod tests {
 		core.commit(Change::from(Op::Put(turned)));
 		core.set_selection(vec![a, b]);
 		let before = core.union_frame(&[a, b]).expect("present");
-		let right = DVec2::new(before.x + before.w, before.y + before.h * 0.5);
+		let right = DVec2::new(before.right(), before.center().y);
 		drag(&mut select, &mut core, &[
 			mouse(right.x, right.y, 100.0),
 			mouse(right.x + 50.0, right.y, 110.0),
@@ -2340,7 +2343,7 @@ mod tests {
 		]);
 		let tail = arrow(&core);
 		let chip = geom::label_box(&tail).expect("labelled");
-		assert!(tail.label_at > 0.0 && chip.min().x > 8.0, "{chip:?}");
+		assert!(tail.label_at > 0.0 && chip.origin().x > 8.0, "{chip:?}");
 		// Each drag is one step; the route never moved.
 		assert!(core.undo());
 		assert_eq!(arrow(&core).label_at, tip.label_at);

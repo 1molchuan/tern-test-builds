@@ -9,9 +9,9 @@
 
 use std::f64::consts::PI;
 
-use glam::DVec2;
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
+use stencil_math::{DVec2, Vec2};
 
 use super::{entry::to_gfx, overlay::Chromes};
 use crate::{geom, overlay::Laser};
@@ -50,7 +50,7 @@ pub(super) fn draw(cx: &mut Chromes<'_>, laser: &Laser) {
 	} else {
 		(GLOW_LIGHT, HOT_LIGHT)
 	};
-	let mut spine: Vec<[f32; 2]> = Vec::new();
+	let mut spine: Vec<Vec2> = Vec::new();
 	let mut start = 0;
 	for &end in &laser.runs {
 		let run = &laser.points[start..end.min(laser.points.len())];
@@ -60,7 +60,7 @@ pub(super) fn draw(cx: &mut Chromes<'_>, laser: &Laser) {
 		};
 		let points: Vec<DVec2> = run.iter().map(|p| cx.at(p.at)).collect();
 		spine.clear();
-		geom::flatten::smooth(&points, STEP, |p, _, _| spine.push([p.x as f32, p.y as f32]));
+		geom::flatten::smooth(&points, STEP, |p, _, _| spine.push(p.as_vec2()));
 		if spine.len() < 2 {
 			continue;
 		}
@@ -79,19 +79,14 @@ pub(super) fn draw(cx: &mut Chromes<'_>, laser: &Laser) {
 }
 
 /// A stroke along `spine` in a layer blurred by `sigma`.
-fn blurred(cx: &mut Chromes<'_>, spine: &[[f32; 2]], width: f32, color: Rgba, sigma: f32) {
+fn blurred(cx: &mut Chromes<'_>, spine: &[Vec2], width: f32, color: Rgba, sigma: f32) {
 	let (lo, hi) = spine
 		.iter()
-		.fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), p| {
-			([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
+		.fold((Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)), |(lo, hi), &p| {
+			(lo.min(p), hi.max(p))
 		});
 	let reach = width * 0.5 + sigma * 3.0 + 1.0;
-	let bounds = gfx::Rect::new(
-		lo[0] - reach,
-		lo[1] - reach,
-		hi[0] - lo[0] + 2.0 * reach,
-		hi[1] - lo[1] + 2.0 * reach,
-	);
+	let bounds = gfx::Rect::from_origin_size(lo, (hi - lo).into()).outset(reach);
 	cx.scene.push_layer(gfx::Layer {
 		filters: vec![gfx::Filter::Blur(sigma)],
 		..gfx::Layer::new(bounds)
@@ -117,19 +112,16 @@ fn disc(cx: &mut Chromes<'_>, center: DVec2, r: f64, color: Rgba, rim: Rgba) {
 
 /// A mesh vertex at view point `at`.
 pub(super) const fn vertex(at: DVec2, color: Rgba) -> gfx::MeshVertex {
-	gfx::MeshVertex { position: [at.x as f32, at.y as f32], color }
+	gfx::MeshVertex { position: Vec2::new(at.x as f32, at.y as f32), color }
 }
 
 /// Paints a mesh over its bounds.
 pub(super) fn fill(cx: &mut Chromes<'_>, vertices: Vec<gfx::MeshVertex>, triangles: Vec<[u32; 3]>) {
-	let Some(bounds) = geom::Rect::from_points(
-		vertices
-			.iter()
-			.map(|v| DVec2::new(f64::from(v.position[0]), f64::from(v.position[1]))),
-	) else {
+	let Some(bounds) = geom::DRect::from_points(vertices.iter().map(|v| v.position.as_dvec2()))
+	else {
 		return;
 	};
-	let Some(path) = to_gfx(&geom::Path::polyline(&bounds.inflate(1.0).corners(), true)) else {
+	let Some(path) = to_gfx(&geom::Path::polyline(&bounds.outset(1.0).corners(), true)) else {
 		return;
 	};
 	let mesh =
@@ -137,7 +129,7 @@ pub(super) fn fill(cx: &mut Chromes<'_>, vertices: Vec<gfx::MeshVertex>, triangl
 	cx.scene.fill_path(
 		&path,
 		gfx::FillRule::NonZero,
-		glam::Affine2::IDENTITY,
+		stencil_math::Affine2::IDENTITY,
 		&gfx::Paint::Mesh(mesh),
 	);
 }

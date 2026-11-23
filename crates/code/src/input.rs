@@ -18,6 +18,7 @@ use stencil_kit::{
 	scroll::{self, AUTO_MS, Pan, Pull, SETTLE_MS},
 	scrollbar,
 };
+use stencil_math::{DVec2, Vec2};
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Keymap, Modifiers, NodeId, PointerButton,
@@ -266,7 +267,11 @@ impl CodeView {
 		let (_, row, col) = self.text.map.point(&doc.text, self.sels.primary().head);
 		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
 		let x = (f64::from(col) * f64::from(m.w) - self.scroll.x) as f32;
-		Some(stencil_ui::gfx::Rect::new(origin.x + gutter + x, origin.y + y, 2.0, m.h))
+		Some(stencil_ui::gfx::Rect::from_origin_size(
+			stencil_ui::gfx::Vec2::new(origin.x + gutter, origin.y + y)
+				+ stencil_ui::gfx::Vec2::new(x, 0.0),
+			stencil_ui::gfx::Size::new(2.0, m.h),
+		))
 	}
 
 	/// The document byte under viewport point (`x`, `y`) (a drop's
@@ -680,13 +685,7 @@ impl CodeView {
 	/// auto-scroll's direction and speed. Sideways it counts from the
 	/// gutter's edge, and only while the text scrolls that way (never with
 	/// soft wrap).
-	fn beyond<A: 'static>(
-		&self,
-		ui: &mut Ui<A>,
-		doc: &crate::Document,
-		x: f32,
-		y: f32,
-	) -> (f32, f32) {
+	fn beyond<A: 'static>(&self, ui: &mut Ui<A>, doc: &crate::Document, x: f32, y: f32) -> Vec2 {
 		let r = ui.rect(self.nodes.text);
 		let dy = if y < r.y {
 			y - r.y
@@ -703,7 +702,7 @@ impl CodeView {
 		} else {
 			0.0
 		};
-		(dx, dy)
+		Vec2::new(dx, dy)
 	}
 }
 
@@ -713,7 +712,7 @@ impl Drag {
 	const fn new(
 		mode: DragMode,
 		origin: Selection,
-		xy: (f32, f32),
+		xy: Vec2,
 		mods: Modifiers,
 		button: PointerButton,
 	) -> Self {
@@ -737,7 +736,7 @@ struct Press {
 	/// Held modifiers.
 	mods:   Modifiers,
 	/// The pointer (viewport px).
-	xy:     (f32, f32),
+	xy:     Vec2,
 }
 
 /// How far (px) the pointer moves before a press becomes a drag (a press
@@ -1505,7 +1504,13 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			// The middle button: a drag makes a column box; a click leaves
 			// the caret here and pastes the primary selection at release.
 			let mode = DragMode::Box(row, col);
-			let drag = Drag::new(mode, Selection::caret(at), (ev.x, ev.y), ev.mods, ev.button);
+			let drag = Drag::new(
+				mode,
+				Selection::caret(at),
+				stencil_math::Vec2::new(ev.x, ev.y),
+				ev.mods,
+				ev.button,
+			);
 			view.input.drag = Some(drag);
 			view.set_caret(ui, &doc, at);
 			Then::Moved
@@ -1569,7 +1574,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 				&& cell < sel.end();
 			if hold {
 				let mode = DragMode::Hold(ui.now);
-				let drag = Drag::new(mode, sel, (ev.x, ev.y), ev.mods, ev.button);
+				let drag = Drag::new(mode, sel, Vec2::new(ev.x, ev.y), ev.mods, ev.button);
 				view.input.drag = Some(drag);
 				Then::Nothing
 			} else {
@@ -1580,7 +1585,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 					clicks: ev.clicks,
 					gutter: in_gutter,
 					mods: ev.mods,
-					xy: (ev.x, ev.y),
+					xy: Vec2::new(ev.x, ev.y),
 				};
 				view.press(ui, &doc, press);
 				if touch && let Some(drag) = view.end_drag(ui, &doc) {
@@ -1716,7 +1721,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		}
 		return;
 	}
-	view.input.pointer = Some((ev.x, ev.y));
+	view.input.pointer = Some(Vec2::new(ev.x, ev.y));
 	if view.input.drag.is_none() {
 		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
 		view.hover_gutter(ui, gutter);
@@ -1735,8 +1740,8 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	let Some(drag) = view.input.drag.as_mut() else {
 		return;
 	};
-	drag.at = (ev.x, ev.y);
-	drag.far |= (ev.x - drag.from.0).hypot(ev.y - drag.from.1) > SLOP;
+	drag.at = Vec2::new(ev.x, ev.y);
+	drag.far |= drag.at.distance(drag.from) > SLOP;
 	if let DragMode::Hold(since) = drag.mode
 		&& drag.far
 	{
@@ -1749,7 +1754,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			// press, as a press outside the selection makes.
 			let (from, mods) = (drag.from, drag.mods);
 			view.input.drag = None;
-			let Some((at, row, col)) = view.hit_at(ui, &doc, from.0, from.1) else {
+			let Some((at, row, col)) = view.hit_at(ui, &doc, from.x, from.y) else {
 				return;
 			};
 			let press = Press { at, row, col, clicks: 1, gutter: false, mods, xy: from };
@@ -1757,7 +1762,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 			let Some(drag) = view.input.drag.as_mut() else {
 				return;
 			};
-			drag.at = (ev.x, ev.y);
+			drag.at = Vec2::new(ev.x, ev.y);
 			drag.far = true;
 		}
 	}
@@ -1774,7 +1779,7 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	view.drag_over(ui, &doc, ev.x, ev.y);
 	let beyond = view.beyond(ui, &doc, ev.x, ev.y);
 	let timer = view.input.drag.as_ref().and_then(|d| d.timer);
-	if beyond != (0.0, 0.0) && timer.is_none() {
+	if beyond != Vec2::ZERO && timer.is_none() {
 		let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
 		if let Some(drag) = &mut view.input.drag {
 			drag.timer = Some(t);
@@ -1788,22 +1793,22 @@ fn autoscroll<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	let Some((x, y)) = view.input.drag.as_ref().map(|d| d.at) else {
+	let Some(at) = view.input.drag.as_ref().map(|d| d.at) else {
 		return;
 	};
-	let (dx, dy) = view.beyond(ui, &doc, x, y);
+	let beyond = view.beyond(ui, &doc, at.x, at.y);
 	if let Some(drag) = &mut view.input.drag {
 		drag.timer = None;
 	}
-	if (dx, dy) == (0.0, 0.0) {
+	if beyond == Vec2::ZERO {
 		return;
 	}
 	let h = view.row_h();
 	let w = view.font.metrics.map_or_default(|m| m.w);
-	let rows = scrollbar::auto_lines(dy.abs(), h as f32) as f64 * f64::from(dy.signum());
-	let cells = scrollbar::auto_lines(dx.abs(), w) as f64 * f64::from(dx.signum());
+	let rows = scrollbar::auto_lines(beyond.y.abs(), h as f32) as f64 * f64::from(beyond.y.signum());
+	let cells = scrollbar::auto_lines(beyond.x.abs(), w) as f64 * f64::from(beyond.x.signum());
 	view.scroll_px(ui, &doc, cells * f64::from(w), rows * h);
-	view.drag_over(ui, &doc, x, y);
+	view.drag_over(ui, &doc, at.x, at.y);
 	let t = ui.after(AUTO_MS, move |app: &mut A| autoscroll(app, id, slot));
 	if let Some(drag) = &mut view.input.drag {
 		drag.timer = Some(t);
@@ -1849,8 +1854,8 @@ fn pointerup<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		};
 		match drag.mode {
 			DragMode::Hold(_) => {
-				let (x, y) = drag.from;
-				if let Some((at, row, col)) = view.hit_at(ui, &doc, x, y) {
+				let at = drag.from;
+				if let Some((at, row, col)) = view.hit_at(ui, &doc, at.x, at.y) {
 					let press =
 						Press { at, row, col, clicks: 1, gutter: false, mods: drag.mods, xy: drag.from };
 					view.press(ui, &doc, press);
@@ -1891,8 +1896,8 @@ fn modifiers<A: CodeHost>(app: &mut A, id: u64, slot: u32, mods: Modifiers) {
 		Some(DragMode::Move(_)) => ui.toggle_class(view.nodes.text, "copy", copies(mods)),
 		Some(_) => {},
 		None => {
-			if let Some((x, y)) = view.input.pointer {
-				view.point_at(ui, &doc, x, y, mods);
+			if let Some(at) = view.input.pointer {
+				view.point_at(ui, &doc, at.x, at.y, mods);
 			}
 		},
 	}
@@ -1982,16 +1987,16 @@ fn pan<A: CodeHost>(
 	ui: &mut Ui<A>,
 	view: &mut CodeView,
 	doc: &crate::Document,
-	[dx, dy]: [f64; 2],
+	travel: DVec2,
 	momentum: ScrollPhase,
 ) -> bool {
 	let dy = if view.layout == Layout::Inline {
 		0.0
 	} else {
-		dy
+		travel.y
 	};
 	let before = (view.scroll.x, view.offset());
-	let hit_end = view.scroll_px(ui, doc, dx, dy);
+	let hit_end = view.scroll_px(ui, doc, travel.x, dy);
 	if scroll::bounces(ui) {
 		let ids = (view.id, view.slot);
 		overscroll(ui, view, ids, ScrollPhase::None, momentum, dy as f32, hit_end);

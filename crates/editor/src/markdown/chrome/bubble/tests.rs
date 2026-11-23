@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 
 use stencil_markdown::edit::commands::core::set_node_selection;
+use stencil_math::Size;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton, gfx::Rect};
 
 use super::{MARGIN, place_over, run};
@@ -364,7 +365,7 @@ fn the_bar_stays_inside_the_pane() {
 	let r = bar(&mut app).expect("shown");
 	let sel = selection(&mut app);
 	assert!(r.bottom() <= sel.y, "above the selection: {r:?} {sel:?}");
-	assert!(((r.x + r.w / 2.0) - (sel.x + sel.w / 2.0)).abs() < 1.0, "centered");
+	assert!((r.center().x - sel.center().x).abs() < 1.0, "centered");
 	assert_inside(&mut app, r);
 	// Bottom: a selection on the pane's last line still gets the whole bar.
 	let p = pane(&mut app);
@@ -429,7 +430,7 @@ fn the_bar_shifts_inside_a_narrow_pane() {
 #[test]
 fn a_selection_filling_the_pane_puts_the_bar_over_it() {
 	let pane = Rect::new(0.0, 100.0, 600.0, 400.0);
-	let p = place_over(Rect::new(50.0, 100.0, 500.0, 400.0), [240.0, 36.0], pane);
+	let p = place_over(Rect::new(50.0, 100.0, 500.0, 400.0), Size::new(240.0, 36.0), pane);
 	assert!(p.y >= pane.y + MARGIN && p.y + 36.0 <= pane.bottom() - MARGIN, "{p:?}");
 	assert_eq!(p.x, 50.0 + 250.0 - 120.0, "centered");
 }

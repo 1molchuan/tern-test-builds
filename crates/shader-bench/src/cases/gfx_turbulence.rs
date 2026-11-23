@@ -2,6 +2,7 @@
 //! shader with the pipeline `turbulence_render.rs` builds (crate-private, so
 //! rebuilt here), filling a full-window target with Skia-style lattice tables.
 
+use stencil_color::PremulRgba;
 use stencil_gfx::{
 	Gpu,
 	gpu::{
@@ -9,6 +10,7 @@ use stencil_gfx::{
 		TextureDesc, Topology, Uses,
 	},
 };
+use stencil_math::{Mat4, Vec2, Vec4};
 
 use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture, uniform_buffer};
 
@@ -24,15 +26,15 @@ const SIZE: [u32; 2] = [2560, 1600];
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
-	offset:    [f32; 2],
+	offset:    Vec2,
 	scale:     f32,
 	octaves:   u32,
-	freq:      [f32; 2],
-	stitch:    [f32; 2],
+	freq:      Vec2,
+	stitch:    Vec2,
 	flags:     u32,
 	pad:       [u32; 3],
-	matrix:    [f32; 16],
-	bias:      [f32; 4],
+	matrix:    Mat4,
+	bias:      Vec4,
 	selector:  [u32; 64],
 	gradients: [u32; 1024],
 }
@@ -84,18 +86,24 @@ fn params(octaves: u32, flags: u32, freq: f32, stitch: bool) -> Params {
 	for g in &mut gradients {
 		*g = rng.next();
 	}
-	let matrix = [0.3, 0.6, 0.1, 0.0, 0.2, 0.5, 0.3, 0.0, 0.1, 0.2, 0.7, 0.0, 0.0, 0.0, 0.0, 1.0];
-	let stitch_size = if stitch { [37.0, 23.0] } else { [0.0, 0.0] };
+	let matrix = Mat4::from_cols_array(&[
+		0.3, 0.6, 0.1, 0.0, 0.2, 0.5, 0.3, 0.0, 0.1, 0.2, 0.7, 0.0, 0.0, 0.0, 0.0, 1.0,
+	]);
+	let stitch_size = if stitch {
+		Vec2::new(37.0, 23.0)
+	} else {
+		Vec2::ZERO
+	};
 	Params {
-		offset: [13.0, 7.0],
+		offset: Vec2::new(13.0, 7.0),
 		scale: 2.0,
 		octaves,
-		freq: [freq, freq * 1.3],
+		freq: Vec2::new(freq, freq * 1.3),
 		stitch: stitch_size,
 		flags: flags | if stitch { STITCH } else { 0 },
 		pad: [0; 3],
 		matrix,
-		bias: [0.05, 0.0, -0.02, 0.0],
+		bias: Vec4::new(0.05, 0.0, -0.02, 0.0),
 		selector,
 		gradients,
 	}
@@ -156,7 +164,7 @@ impl RawFrame for Noise {
 	fn encode(&mut self, _gpu: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamps.only(),
-			..PassDesc::new("turbulence", &self.target, Load::Clear([0.0; 4]))
+			..PassDesc::new("turbulence", &self.target, Load::Clear(PremulRgba([0.0; 4])))
 		});
 		pass.pipeline(&self.pipeline);
 		pass.bind(0, &self.bind, &[]);

@@ -5,6 +5,7 @@
 
 use std::{marker::PhantomData, rc::Rc};
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	Component, Document, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui,
 	css::Property as P,
@@ -156,7 +157,7 @@ pub struct ColorSpectrumClasses {
 }
 
 /// Callback receiving a spectrum point as hue in degrees and HSL lightness.
-type OnSpectrum<A> = Rc<dyn Fn(&mut A, &[f32; 2])>;
+type OnSpectrum<A> = Rc<dyn Fn(&mut A, &Vec2)>;
 
 /// Inline swatch and recent-color slots around a two-dimensional HSL spectrum.
 ///
@@ -247,14 +248,14 @@ impl<A: 'static> ColorSpectrum<A> {
 
 	/// Sets the callback for live pointer previews.
 	#[must_use]
-	pub fn on_preview(mut self, f: impl Fn(&mut A, &[f32; 2]) + 'static) -> Self {
+	pub fn on_preview(mut self, f: impl Fn(&mut A, &Vec2) + 'static) -> Self {
 		self.on_preview = Some(Rc::new(f));
 		self
 	}
 
 	/// Sets the callback for pointer release and keyboard commits.
 	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, &[f32; 2]) + 'static) -> Self {
+	pub fn on_commit(mut self, f: impl Fn(&mut A, &Vec2) + 'static) -> Self {
 		self.on_commit = Some(Rc::new(f));
 		self
 	}
@@ -294,14 +295,14 @@ impl Handle for ColorSpectrumHandle {
 
 impl ColorSpectrumHandle {
 	/// Restores the last keyboard point without changing the displayed knob.
-	pub fn seed_point<A: 'static>(self, ui: &mut Ui<A>, point: [f32; 2]) {
+	pub fn seed_point<A: 'static>(self, ui: &mut Ui<A>, point: Vec2) {
 		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
 			s.point = Some(point);
 		}
 	}
 
 	/// Shows a point, or hides the knob while retaining the last keyboard point.
-	pub fn set_point<A: 'static>(self, ui: &mut Ui<A>, point: Option<[f32; 2]>) {
+	pub fn set_point<A: 'static>(self, ui: &mut Ui<A>, point: Option<Vec2>) {
 		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
 			s.shown = point;
 			if point.is_some() {
@@ -354,10 +355,10 @@ impl ColorSpectrumHandle {
 }
 
 struct SpectrumState<A: 'static> {
-	point:        Option<[f32; 2]>,
-	shown:        Option<[f32; 2]>,
-	before:       Option<[f32; 2]>,
-	before_point: Option<[f32; 2]>,
+	point:        Option<Vec2>,
+	shown:        Option<Vec2>,
+	before:       Option<Vec2>,
+	before_point: Option<Vec2>,
 	dragging:     bool,
 	on_preview:   Option<OnSpectrum<A>>,
 	on_commit:    Option<OnSpectrum<A>>,
@@ -372,8 +373,8 @@ fn spectrum_class<A: 'static>(ui: &mut Ui<A>, node: NodeId, class: &str) {
 }
 
 /// Shows the field's current hue and lightness.
-fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point: Option<[f32; 2]>) {
-	if let Some([h, l]) = point {
+fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point: Option<Vec2>) {
+	if let Some(Vec2 { x: h, y: l }) = point {
 		let color = spectrum_hex(h, l);
 		let x = h / 360.0 * 100.0;
 		let y = (0.92 - l) / 0.84 * 100.0;
@@ -430,7 +431,7 @@ fn spectrum_pointer<A: HasUi>(app: &mut A, handle: ColorSpectrumHandle, ev: &mut
 	let r = ui.rect(handle.field);
 	let x = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
 	let y = ((ev.y - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
-	let point = [x * 360.0, 0.92 - 0.84 * y];
+	let point = Vec2::new(x * 360.0, 0.92 - 0.84 * y);
 	let s = ui.state_mut::<SpectrumState<A>>(handle.root).unwrap();
 	s.point = Some(point);
 	s.shown = Some(point);
@@ -532,10 +533,10 @@ impl<A: HasUi> Component<A> for ColorSpectrum<A> {
 		});
 		ui.on(field, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			let step = match ev.key {
-				Some(Key::Left) => [-6.0, 0.0],
-				Some(Key::Right) => [6.0, 0.0],
-				Some(Key::Up) => [0.0, 0.04],
-				Some(Key::Down) => [0.0, -0.04],
+				Some(Key::Left) => Vec2::new(-6.0, 0.0),
+				Some(Key::Right) => Vec2::new(6.0, 0.0),
+				Some(Key::Up) => Vec2::new(0.0, 0.04),
+				Some(Key::Down) => Vec2::new(0.0, -0.04),
 				_ => return,
 			};
 			ev.prevent();
@@ -544,8 +545,8 @@ impl<A: HasUi> Component<A> for ColorSpectrum<A> {
 			let Some(s) = ui.state_mut::<SpectrumState<A>>(root) else {
 				return;
 			};
-			let [h, l] = s.point.unwrap_or([210.0, 0.5]);
-			let point = [(h + step[0]).rem_euclid(360.0), (l + step[1]).clamp(0.08, 0.92)];
+			let Vec2 { x: h, y: l } = s.point.unwrap_or(Vec2::new(210.0, 0.5));
+			let point = Vec2::new((h + step.x).rem_euclid(360.0), (l + step.y).clamp(0.08, 0.92));
 			s.point = Some(point);
 			s.shown = Some(point);
 			let callback = s.on_commit.clone();

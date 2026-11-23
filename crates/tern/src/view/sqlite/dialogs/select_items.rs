@@ -121,11 +121,12 @@ fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
 	let z = ui.zoom_of(root);
 	let (c, a) = (ui.rect(card), ui.rect(anchor));
 	let stencil_ui::gfx::Size { w, h } = z.local_size(ui.box_size(root));
-	let (dx, dy, ch) = (z.local(a.x - c.x), z.local(a.y - c.y), z.local(c.h));
-	let left = dx.clamp(12.0, (z.local(c.w) - w - 12.0).max(12.0));
-	let below = dy + z.local(a.h) + 6.0;
+	let d = (a.origin() - c.origin()).map(|v| z.local(v));
+	let ch = z.local(c.h);
+	let left = d.x.clamp(12.0, (z.local(c.w) - w - 12.0).max(12.0));
+	let below = d.y + z.local(a.h) + 6.0;
 	let top = if below + h > ch - 8.0 {
-		(dy - h - 6.0).max(8.0)
+		(d.y - h - 6.0).max(8.0)
 	} else {
 		below
 	};

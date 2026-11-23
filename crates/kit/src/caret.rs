@@ -58,6 +58,7 @@ use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use stencil_math::{Vec2, Vec4};
 use stencil_ui::{
 	PaintCx, Painted,
 	color::Rgba,
@@ -106,7 +107,7 @@ impl CaretShape {
 	pub fn of(self, cell: Rect, thin: f32) -> Rect {
 		match self {
 			Self::Block | Self::Soft => cell,
-			Self::Bar => Rect::new(cell.x, cell.y, thin, cell.h),
+			Self::Bar => Rect::from_origin_size(cell.origin(), gfx::Size::new(thin, cell.h)),
 			Self::Underline => Rect::new(cell.x, cell.bottom() - thin, cell.w, thin),
 		}
 	}
@@ -118,7 +119,7 @@ impl CaretShape {
 		let radii = match self {
 			Self::Block => gfx::Radii::all(2.0),
 			Self::Soft => {
-				let r = [b.w * 0.4, b.h * 0.25];
+				let r = gfx::Vec2::new(b.w * 0.4, b.h * 0.25);
 				gfx::Radii { tl: r, tr: r, br: r, bl: r }
 			},
 			Self::Bar | Self::Underline => gfx::Radii::all(1.0),
@@ -280,9 +281,9 @@ pub enum Shape {
 	/// last) with each corner's opacity.
 	Quad {
 		/// Its corners.
-		corners: [[f32; 2]; 4],
+		corners: [Vec2; 4],
 		/// Each corner's opacity.
-		alpha:   [f32; 4],
+		alpha:   Vec4,
 		/// Its colors.
 		tint:    Tint,
 	},
@@ -441,13 +442,13 @@ impl Motion {
 /// as drawn has covered (all of it, without a glide).
 struct Jump {
 	/// The old box's center.
-	from:    [f32; 2],
+	from:    Vec2,
 	/// The new box's center.
-	to:      [f32; 2],
+	to:      Vec2,
 	/// The distance between them.
 	length:  f32,
 	/// The unit direction from `from` to `to`.
-	dir:     [f32; 2],
+	dir:     Vec2,
 	/// The share of the way the drawn caret has come.
 	reached: f32,
 }
@@ -455,15 +456,15 @@ struct Jump {
 impl Jump {
 	fn of(previous: Rect, current: Rect, drawn: Rect) -> Self {
 		let (from, to) = (center(previous), center(current));
-		let length = distance(from, to);
+		let length = from.distance(to);
 		let dir = if length > 0.0 {
-			[(to[0] - from[0]) / length, (to[1] - from[1]) / length]
+			(to - from) / length
 		} else {
-			[0.0; 2]
+			Vec2::ZERO
 		};
 		let at = center(drawn);
 		let reached = if length > 0.0 {
-			(((at[0] - from[0]) * dir[0] + (at[1] - from[1]) * dir[1]) / length).clamp(0.0, 1.0)
+			((at - from).dot(dir) / length).clamp(0.0, 1.0)
 		} else {
 			1.0
 		};
@@ -481,12 +482,12 @@ fn warp(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 	/// The trail's width across the box's width.
 	const THICKNESS_X: f32 = 0.9;
 	let (from, to) = (center(previous), center(current));
-	if distance(from, to) <= 1.5 * current.h || t >= DURATION - 0.001 {
+	if from.distance(to) <= 1.5 * current.h || t >= DURATION - 0.001 {
 		return None;
 	}
 	let lead = DURATION * (1.0 - TRAIL_SIZE);
 	let side = f32::midpoint(lead, DURATION);
-	let s = [sign(to[0] - from[0]), sign(to[1] - from[1])];
+	let s = (to - from).map(sign);
 	let duration = |dot: f32| {
 		if dot >= 0.5 {
 			lead
@@ -497,34 +498,39 @@ fn warp(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 		}
 	};
 	// Top-left, top-right, bottom-right, bottom-left, as directions (y down).
-	let dirs = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-	let dots = dirs.map(|d: [f32; 2]| d[0] * s[0] + d[1] * s[1]);
+	let dirs =
+		[Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
+	let dots = dirs.map(|d| d.dot(s));
 	let mut durations = dots.map(duration);
 	// The edge moving across keeps its two corners together.
-	if s[0] > 0.0 {
+	if s.x > 0.0 {
 		let rail = duration(f32::midpoint(dots[1], dots[2]));
 		durations[1] = rail;
 		durations[2] = rail;
-	} else if s[0] < 0.0 {
+	} else if s.x < 0.0 {
 		let rail = duration(f32::midpoint(dots[0], dots[3]));
 		durations[0] = rail;
 		durations[3] = rail;
 	}
 	let corners = |r: Rect| {
-		let (cx, half) = (r.x + r.w * 0.5, r.w * 0.5 * THICKNESS_X);
+		let (cx, half) = (r.center().x, r.w * 0.5 * THICKNESS_X);
 		let (left, right) = (cx - half, cx + half);
-		[[left, r.y], [right, r.y], [right, r.bottom()], [left, r.bottom()]]
+		[
+			Vec2::new(left, r.y),
+			Vec2::new(right, r.y),
+			Vec2::new(right, r.bottom()),
+			Vec2::new(left, r.bottom()),
+		]
 	};
 	let (old, new) = (corners(previous), corners(current));
-	let mut quad = [[0.0; 2]; 4];
+	let mut quad = [Vec2::ZERO; 4];
 	for (i, corner) in quad.iter_mut().enumerate() {
-		*corner = mix2(old[i], new[i], ease_out_circ((t / durations[i]).clamp(0.0, 1.0)));
+		*corner = old[i].lerp(new[i], ease_out_circ((t / durations[i]).clamp(0.0, 1.0)));
 	}
 	// Opaque where it reached, clear where it left.
-	let way = [to[0] - from[0], to[1] - from[1]];
-	let span = way[0] * way[0] + way[1] * way[1];
-	let alpha = quad
-		.map(|c| (((c[0] - from[0]) * way[0] + (c[1] - from[1]) * way[1]) / span).clamp(0.0, 1.0));
+	let way = to - from;
+	let span = way.length_squared();
+	let alpha = Vec4::from(quad.map(|c| ((c - from).dot(way) / span).clamp(0.0, 1.0)));
 	Some(Shape::Quad { corners: quad, alpha, tint: Tint::Caret })
 }
 
@@ -534,20 +540,20 @@ fn warp(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 fn comet(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 	const DURATION: f32 = 0.28;
 	let (from, to) = (center(previous), center(current));
-	let length = distance(from, to);
+	let length = from.distance(to);
 	let progress = t / DURATION;
 	if length <= 1.5 * current.h || progress >= 1.0 {
 		return None;
 	}
-	let dir = [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
-	let across = [-dir[1], dir[0]];
+	let dir = (to - from) / length;
+	let across = dir.perp();
 	// Half the caret's extent across the move.
-	let half = (across[0] * current.w).abs() * 0.5 + (across[1] * current.h).abs() * 0.5;
-	let base = |side: f32| [to[0] + across[0] * half * side, to[1] + across[1] * half * side];
-	let tip = mix2(from, to, ease_out_cubic(progress));
+	let half = (across.x * current.w).abs() * 0.5 + (across.y * current.h).abs() * 0.5;
+	let base = |side: f32| to + across * (half * side);
+	let tip = from.lerp(to, ease_out_cubic(progress));
 	Some(Shape::Quad {
 		corners: [base(-1.0), base(1.0), tip, tip],
-		alpha:   [1.0, 1.0, 0.0, 0.0],
+		alpha:   Vec4::new(1.0, 1.0, 0.0, 0.0),
 		tint:    Tint::Caret,
 	})
 }
@@ -558,16 +564,16 @@ fn comet(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 fn blaze(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 	const DURATION: f32 = 0.5;
 	let to = center(current);
-	let length = distance(center(previous), to);
+	let length = center(previous).distance(to);
 	let reach = (1.0 - blend(t / DURATION)).powi(10);
 	if t >= DURATION || length <= 1.5 * current.w.max(current.h) || length * reach < 0.5 {
 		return None;
 	}
 	let [v0, v1, v2, v3] = band(previous, current);
-	let near = |v: [f32; 2]| (1.0 - distance(v, to) / (length * reach)).clamp(0.0, 1.0);
+	let near = |v: Vec2| (1.0 - v.distance(to) / (length * reach)).clamp(0.0, 1.0);
 	Some(Shape::Quad {
-		corners: [v0, v1, mix2(v1, v2, reach), mix2(v0, v3, reach)],
-		alpha:   [near(v0), near(v1), 0.0, 0.0],
+		corners: [v0, v1, v1.lerp(v2, reach), v0.lerp(v3, reach)],
+		alpha:   Vec4::new(near(v0), near(v1), 0.0, 0.0),
 		tint:    Tint::Blaze,
 	})
 }
@@ -582,7 +588,7 @@ fn sparks(jump: &Jump, current: Rect, t: f32, row: f32, seed: u32, out: &mut Vec
 	if jump.length <= 1.5 * current.h || t >= SPAWN + LIFE {
 		return;
 	}
-	let across = [-jump.dir[1], jump.dir[0]];
+	let across = jump.dir.perp();
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
@@ -601,18 +607,16 @@ fn sparks(jump: &Jump, current: Rect, t: f32, row: f32, seed: u32, out: &mut Vec
 			continue;
 		}
 		let p = age / life;
-		let base = mix2(jump.from, jump.to, f);
+		let base = jump.from.lerp(jump.to, f);
 		let side = (r(2) - 0.5) * current.h * 0.9;
 		let angle = r(3) * TAU;
 		let travel = row * (0.8 + 1.6 * r(4)) * age * (1.0 - 0.5 * p);
-		let pos = [
-			base[0] + across[0] * side + angle.cos() * travel,
-			base[1] + across[1] * side + angle.sin() * travel - row * 0.6 * age,
-		];
+		let pos = base + across * side + Vec2::new(angle.cos(), angle.sin()) * travel
+			- Vec2::new(0.0, row * 0.6 * age);
 		let radius = row * (0.08 + 0.1 * r(5)) * (1.0 - 0.6 * p);
 		let twinkle = 0.6 + 0.4 * (age * 36.0 + r(6) * TAU).sin();
 		let alpha = ((1.0 - p) * (1.0 - p) * twinkle).clamp(0.0, 1.0);
-		out.push(Shape::Fill { rect: boxed(pos, [2.0 * radius; 2]), radius, alpha });
+		out.push(Shape::Fill { rect: boxed(pos, Vec2::splat(2.0 * radius)), radius, alpha });
 	}
 }
 
@@ -662,10 +666,10 @@ fn pulse(
 	let middle = center(drawn);
 	Some(match kind {
 		Pulse::Off => return None,
-		Pulse::Ripple => ring(boxed(middle, [0.0; 2]), grown * 1.25 * row, thickness, alpha, true),
+		Pulse::Ripple => ring(boxed(middle, Vec2::ZERO), grown * 1.25 * row, thickness, alpha, true),
 		Pulse::SonicBoom => {
 			let r = grown * 1.5 * row;
-			Shape::Fill { rect: boxed(middle, [2.0 * r; 2]), radius: r, alpha }
+			Shape::Fill { rect: boxed(middle, Vec2::splat(2.0 * r)), radius: r, alpha }
 		},
 		Pulse::BoxRipple => ring(drawn.outset(grown * 1.25 * row), 0.0, thickness, alpha, false),
 		Pulse::BoxBoom => Shape::Fill { rect: drawn.outset(grown * 1.25 * row), radius: 0.0, alpha },
@@ -685,40 +689,30 @@ fn ring(inner: Rect, by: f32, thickness: f32, alpha: f32, round: bool) -> Shape 
 /// The parallelogram a box sweeps from `previous` to `current` (corners
 /// 0–1 at `current`): along the diagonal facing the move, so it spans both
 /// boxes (the shaders' `getTopVertexFlag`).
-fn band(previous: Rect, current: Rect) -> [[f32; 2]; 4] {
+fn band(previous: Rect, current: Rect) -> [Vec2; 4] {
 	let down_right = current.x >= previous.x && current.y >= previous.y;
 	let up_left = previous.x >= current.x && current.y <= previous.y;
 	let f = if down_right || up_left { 0.0 } else { 1.0 };
 	let w = current.w;
 	[
-		[current.x + w * f, current.bottom()],
-		[current.x + w * (1.0 - f), current.y],
-		[previous.x + w * (1.0 - f), previous.y],
-		[previous.x + w * f, previous.bottom()],
+		Vec2::new(current.x + w * f, current.bottom()),
+		Vec2::new(current.x + w * (1.0 - f), current.y),
+		Vec2::new(previous.x + w * (1.0 - f), previous.y),
+		Vec2::new(previous.x + w * f, previous.bottom()),
 	]
 }
 
 /// The box of `size` centered on `middle`.
-const fn boxed(middle: [f32; 2], size: [f32; 2]) -> Rect {
-	Rect::new(middle[0] - size[0] * 0.5, middle[1] - size[1] * 0.5, size[0], size[1])
+const fn boxed(middle: Vec2, size: Vec2) -> Rect {
+	Rect::new(middle.x - size.x * 0.5, middle.y - size.y * 0.5, size.x, size.y)
 }
 
-fn center(r: Rect) -> [f32; 2] {
-	[r.x + r.w * 0.5, r.y + r.h * 0.5]
-}
-
-fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
-	(a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-fn mix2(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
-	[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+fn center(r: Rect) -> Vec2 {
+	r.center()
 }
 
 fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
-	let [x, y] = mix2([a.x, a.y], [b.x, b.y], t);
-	let [w, h] = mix2([a.w, a.h], [b.w, b.h], t);
-	Rect::new(x, y, w, h)
+	a.lerp(&b, t)
 }
 
 /// GLSL's `sign`: 0 for 0.
@@ -770,7 +764,7 @@ pub struct ShapesPainted(pub Rc<RefCell<Vec<Shape>>>);
 impl Painted for ShapesPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let ink = cx.style.color(P::Color);
-		draw(cx.scene, &self.0.borrow(), ink, [cx.content.x, cx.content.y]);
+		draw(cx.scene, &self.0.borrow(), ink, cx.content.origin());
 	}
 
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
@@ -780,15 +774,15 @@ impl Painted for ShapesPainted {
 
 /// Draws `shapes` (a [`Motion::effects`] frame) at `origin` in the caret's
 /// color `ink`.
-pub fn draw(scene: &mut gfx::Scene, shapes: &[Shape], ink: Rgba, origin: [f32; 2]) {
+pub fn draw(scene: &mut gfx::Scene, shapes: &[Shape], ink: Rgba, origin: Vec2) {
 	for &shape in shapes {
 		match shape {
 			Shape::Fill { rect, radius, alpha } => {
-				let rect = rect.translate(origin[0], origin[1]);
+				let rect = rect.translate(origin.x, origin.y);
 				scene.fill(rect, gfx::Radii::all(radius).clamped(&rect), &ink.fade(alpha).into());
 			},
 			Shape::Ring { rect, radius, width, alpha } => {
-				let rect = rect.translate(origin[0], origin[1]);
+				let rect = rect.translate(origin.x, origin.y);
 				let radii = gfx::Radii::all(radius).clamped(&rect);
 				scene.ring(rect, radii, width, &ink.fade(alpha).into());
 			},
@@ -800,17 +794,17 @@ pub fn draw(scene: &mut gfx::Scene, shapes: &[Shape], ink: Rgba, origin: [f32; 2
 /// Draws a [`Shape::Quad`] as two vertex-colored triangles.
 fn quad(
 	scene: &mut gfx::Scene,
-	corners: [[f32; 2]; 4],
-	alpha: [f32; 4],
+	corners: [Vec2; 4],
+	alpha: Vec4,
 	tint: Tint,
 	ink: Rgba,
-	origin: [f32; 2],
+	origin: Vec2,
 ) {
-	let corners = corners.map(|[x, y]| [x + origin[0], y + origin[1]]);
+	let corners = corners.map(|c| c + origin);
 	let (x0, y0, x1, y1) = corners
 		.iter()
-		.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(x0, y0, x1, y1), &[x, y]| {
-			(x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+		.fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(x0, y0, x1, y1), c| {
+			(x0.min(c.x), y0.min(c.y), x1.max(c.x), y1.max(c.y))
 		});
 	// A pixel of room for the edges' anti-aliasing.
 	let bounds = Rect::new(x0, y0, x1 - x0, y1 - y0).outset(1.0);
@@ -821,7 +815,7 @@ fn quad(
 	};
 	let vertices: Arc<[gfx::MeshVertex]> = (0..4)
 		.map(|i| gfx::MeshVertex {
-			position: [corners[i][0] - bounds.x, corners[i][1] - bounds.y],
+			position: corners[i] - bounds.origin(),
 			color:    color(i).fade(alpha[i]),
 		})
 		.collect();
@@ -860,7 +854,7 @@ mod tests {
 	}
 
 	/// The centers of `shapes`' boxes and corners.
-	fn points(shapes: &[Shape]) -> Vec<[f32; 2]> {
+	fn points(shapes: &[Shape]) -> Vec<Vec2> {
 		shapes
 			.iter()
 			.flat_map(|s| match *s {
@@ -898,9 +892,9 @@ mod tests {
 		};
 		// Top-right and bottom-right have nearly arrived, the left edge lags.
 		let target = block(40.0, 5.0);
-		assert!(target.right() - corners[1][0] < 4.0);
-		assert!((corners[1][0] - corners[2][0]).abs() < 1e-3, "the right rail moves as one");
-		assert!(corners[0][0] < target.x - 100.0);
+		assert!(target.right() - corners[1].x < 4.0);
+		assert!((corners[1].x - corners[2].x).abs() < 1e-3, "the right rail moves as one");
+		assert!(corners[0].x < target.x - 100.0);
 		assert!(alpha[0] < 0.7 && alpha[1] > 0.95, "clear behind, opaque ahead: {alpha:?}");
 	}
 
@@ -910,7 +904,7 @@ mod tests {
 		let tip = |ms: f64| match shapes(&down, ms, Trail::Comet, Pulse::Off)[..] {
 			[Shape::Quad { corners: c, alpha, .. }] => {
 				assert_eq!((c[2], alpha[2]), (c[3], 0.0), "one clear tip");
-				distance(c[2], center(block(20.0, 12.0)))
+				c[2].distance(center(block(20.0, 12.0)))
 			},
 			_ => panic!("one spike at {ms} ms"),
 		};
@@ -922,8 +916,8 @@ mod tests {
 		let up = moved(block(10.0, 20.0), block(30.0, 2.0));
 		let far = |ms: f64| match shapes(&up, ms, Trail::Blaze, Pulse::Off)[..] {
 			[Shape::Quad { corners: c, alpha, .. }] => {
-				assert_eq!(alpha[2..], [0.0, 0.0], "clear at the far end");
-				distance(c[2], center(block(30.0, 2.0)))
+				assert_eq!(alpha.to_array()[2..], [0.0, 0.0], "clear at the far end");
+				c[2].distance(center(block(30.0, 2.0)))
 			},
 			_ => panic!("one quad"),
 		};
@@ -937,12 +931,10 @@ mod tests {
 		let late = shapes(&jumped, 450.0, Trail::Sparks, Pulse::Off);
 		assert!(early.len() >= 10 && late.len() < early.len(), "{} → {}", early.len(), late.len());
 		let (a, b) = (center(block(0.0, 0.0)), center(block(40.0, 10.0)));
-		let near = |p: &[f32; 2]| {
-			let ab = [b[0] - a[0], b[1] - a[1]];
-			let k = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1])
-				/ (ab[0] * ab[0] + ab[1] * ab[1]))
-				.clamp(0.0, 1.0);
-			distance(*p, mix2(a, b, k)) < 2.0 * 16.0
+		let near = |p: &Vec2| {
+			let ab = b - a;
+			let k = ((*p - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0);
+			p.distance(a.lerp(b, k)) < 2.0 * 16.0
 		};
 		assert!(points(&early).iter().all(near), "within two rows of the way");
 		// The same jump draws the same sparks.

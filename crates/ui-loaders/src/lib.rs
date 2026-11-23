@@ -256,6 +256,8 @@ fn decode(bytes: &[u8], limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 mod tests {
 	use std::path::{Path, PathBuf};
 
+	use stencil_math::Size;
+
 	use super::*;
 
 	const LIMITS: ImageLimits = ImageLimits { side: 4096, pixels: 16_777_216 };
@@ -304,7 +306,7 @@ mod tests {
 		let UrlResource::Svg(drawing) = load(&path(&dir, "a.svg"), LIMITS, &fonts) else {
 			panic!("SVG geometry must stay vector");
 		};
-		assert_eq!(drawing.size(), [16.0, 8.0]);
+		assert_eq!(drawing.size(), Size::new(16.0, 8.0));
 		let file_url = format!("file://{}", path(&dir, "a.svg"));
 		assert!(
 			matches!(load(&file_url, LIMITS, &fonts), UrlResource::Svg(_)),

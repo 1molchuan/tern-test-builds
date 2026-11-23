@@ -59,8 +59,8 @@ pub fn run_file_observed<A: Harness>(
 		}
 		first += 1;
 	}
-	if let Some([w, h]) = sizing.size {
-		[viewport.width, viewport.height] = [w, h];
+	if let Some(size) = sizing.size {
+		[viewport.width, viewport.height] = [size.w, size.h];
 	}
 
 	outln!("{name}{suffix}  ({}x{}@{})", viewport.width, viewport.height, viewport.scale);

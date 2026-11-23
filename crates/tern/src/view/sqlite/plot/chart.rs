@@ -22,6 +22,7 @@ use stencil_kit::meter::{
 	Range, Scale, civil_from_days, days_from_civil, extent, log_ticks, nice_ticks, padded,
 	time_ticks,
 };
+use stencil_math::{Rect, Size, Vec2};
 use stencil_window::grammar::Grammar;
 
 /// Rows [`guess`] looks at (DB4S reads the first 10).
@@ -547,9 +548,9 @@ pub struct Layer {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
 	/// The whole size.
-	pub size:     [f32; 2],
-	/// The plotting rectangle `x, y, w, h`.
-	pub frame:    [f32; 4],
+	pub size:     Size,
+	/// The plotting rectangle.
+	pub frame:    Rect,
 	/// X.
 	pub x:        Scale,
 	/// Left Y.
@@ -627,7 +628,7 @@ pub fn ranges(data: &Data, opts: Options, zoom: Zoom) -> (Range, Range, Range) {
 }
 
 /// Lays `data` out in `size` px.
-pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
+pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: Size) -> Scene {
 	let _span =
 		tracing::trace_span!("plot_scene", rows = data.x.len(), series = data.series.len()).entered();
 	let (xr, y1r, y2r) = ranges(data, opts, zoom);
@@ -642,7 +643,7 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		}
 	};
 	// The left and right margins fit the longest tick label.
-	let rough_h = (size[1] - 60.0).max(40.0);
+	let rough_h = (size.h - 60.0).max(40.0);
 	let widest = |r: Range| {
 		tick_labels(&y_ticks(r, rough_h), opts.fixed, r)
 			.iter()
@@ -669,8 +670,9 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		38.0
 	};
 	let top = 12.0;
-	let frame = [left, top, (size[0] - left - right).max(10.0), (size[1] - top - bottom).max(10.0)];
-	let [fx, fy, fw, fh] = frame;
+	let frame =
+		Rect::new(left, top, (size.w - left - right).max(10.0), (size.h - top - bottom).max(10.0));
+	let Rect { x: fx, y: fy, w: fw, h: fh } = frame;
 	let x = Scale { range: xr, log: log_x, from: fx, to: fx + fw };
 	let y1 = Scale { range: y1r, log: opts.log_y, from: fy + fh, to: fy };
 	let y2 = has_y2.then_some(Scale { range: y2r, log: opts.log_y, from: fy + fh, to: fy });
@@ -843,7 +845,12 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 			LineStyle::Impulse => stencil_kit::meter::LineStyle::Impulse,
 		};
 		layer.line = clip_to_frame(
-			&stencil_kit::meter::series_path(rows.iter().map(|&i| (data.x[i], s.y[i])), x, ys, style),
+			&stencil_kit::meter::series_path(
+				rows.iter().map(|&i| stencil_math::dvec2(data.x[i], s.y[i])),
+				x,
+				ys,
+				style,
+			),
 			frame,
 		);
 		if s.shape != PointShape::None && s.shape != PointShape::Dot {
@@ -935,10 +942,10 @@ pub fn tick_labels(values: &[f64], fixed: bool, range: Range) -> Vec<String> {
 /// Path `d` (absolute `M`, `L`, `H` and `V` commands, as
 /// [`stencil_kit::meter::series_path`] writes them) cut to `frame`: each
 /// segment clipped to the rectangle, what lies outside it dropped.
-fn clip_to_frame(d: &str, frame: [f32; 4]) -> String {
+fn clip_to_frame(d: &str, frame: Rect) -> String {
 	let mut out = String::with_capacity(d.len());
-	let mut at = (0.0f32, 0.0f32);
-	let mut pen: Option<(f32, f32)> = None;
+	let mut at = Vec2::ZERO;
+	let mut pen: Option<Vec2> = None;
 	let mut rest = d.trim_start();
 	while let Some(cmd) = rest.chars().next() {
 		let body = &rest[cmd.len_utf8()..];
@@ -953,30 +960,30 @@ fn clip_to_frame(d: &str, frame: [f32; 4]) -> String {
 		let to = match cmd {
 			'M' => {
 				if let (Some(x), Some(y)) = (nums.next(), nums.next()) {
-					at = (x, y);
+					at = Vec2::new(x, y);
 				}
 				continue;
 			},
 			'L' => match (nums.next(), nums.next()) {
-				(Some(x), Some(y)) => (x, y),
+				(Some(x), Some(y)) => Vec2::new(x, y),
 				_ => continue,
 			},
 			'H' => match nums.next() {
-				Some(x) => (x, at.1),
+				Some(x) => Vec2::new(x, at.y),
 				None => continue,
 			},
 			'V' => match nums.next() {
-				Some(y) => (at.0, y),
+				Some(y) => Vec2::new(at.x, y),
 				None => continue,
 			},
 			_ => continue,
 		};
 		if let Some((a, b)) = clip_segment(at, to, frame) {
-			let joined = pen.is_some_and(|p| (p.0 - a.0).abs() < 0.05 && (p.1 - a.1).abs() < 0.05);
+			let joined = pen.is_some_and(|p| (p.x - a.x).abs() < 0.05 && (p.y - a.y).abs() < 0.05);
 			if !joined {
-				let _ = write!(out, "M{:.1} {:.1}", a.0, a.1);
+				let _ = write!(out, "M{:.1} {:.1}", a.x, a.y);
 			}
-			let _ = write!(out, "L{:.1} {:.1}", b.0, b.1);
+			let _ = write!(out, "L{:.1} {:.1}", b.x, b.y);
 			pen = Some(b);
 		} else {
 			pen = None;
@@ -988,11 +995,11 @@ fn clip_to_frame(d: &str, frame: [f32; 4]) -> String {
 
 /// Segment `a`–`b` clipped to rectangle `frame` (Liang–Barsky); `None`
 /// when none of it lies inside.
-fn clip_segment(a: (f32, f32), b: (f32, f32), frame: [f32; 4]) -> Option<((f32, f32), (f32, f32))> {
-	let [fx, fy, fw, fh] = frame;
-	let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+fn clip_segment(a: Vec2, b: Vec2, frame: Rect) -> Option<(Vec2, Vec2)> {
+	let Rect { x: fx, y: fy, w: fw, h: fh } = frame;
+	let d = b - a;
 	let (mut t0, mut t1) = (0.0f32, 1.0f32);
-	for (p, q) in [(-dx, a.0 - fx), (dx, fx + fw - a.0), (-dy, a.1 - fy), (dy, fy + fh - a.1)] {
+	for (p, q) in [(-d.x, a.x - fx), (d.x, fx + fw - a.x), (-d.y, a.y - fy), (d.y, fy + fh - a.y)] {
 		if p == 0.0 {
 			if q < 0.0 {
 				return None;
@@ -1012,7 +1019,7 @@ fn clip_segment(a: (f32, f32), b: (f32, f32), frame: [f32; 4]) -> Option<((f32, 
 			}
 		}
 	}
-	Some(((a.0 + t0 * dx, a.1 + t0 * dy), (a.0 + t1 * dx, a.1 + t1 * dy)))
+	Some((a + d * t0, a + d * t1))
 }
 
 /// `text` cut to `max` characters with an ellipsis.
@@ -1033,17 +1040,17 @@ fn points_path(
 	x: Scale,
 	y: Scale,
 	shape: PointShape,
-	frame: [f32; 4],
+	frame: Rect,
 ) -> String {
 	let mut d = String::new();
 	let mut seen = std::collections::HashSet::new();
 	for &i in rows {
 		let (px, py) = (x.px(xs[i]), y.px(ys[i]));
 		if !(px.is_finite() && py.is_finite())
-			|| px < frame[0] - 1.0
-			|| px > frame[0] + frame[2] + 1.0
-			|| py < frame[1] - 1.0
-			|| py > frame[1] + frame[3] + 1.0
+			|| px < frame.x - 1.0
+			|| px > frame.max().x + 1.0
+			|| py < frame.y - 1.0
+			|| py > frame.max().y + 1.0
 		{
 			continue;
 		}
@@ -1198,7 +1205,7 @@ pub fn nearest(data: &Data, scene: &Scene, px: f32, py: f32, reach: f32) -> Opti
 			if !(x.is_finite() && y.is_finite()) {
 				continue;
 			}
-			let dist = (x - px).hypot(y - py);
+			let dist = Vec2::new(x, y).distance(Vec2::new(px, py));
 			if dist <= reach && best.is_none_or(|(b, ..)| dist < b) {
 				best = Some((dist, si, row));
 			}
@@ -1254,8 +1261,8 @@ fn xml(text: &str) -> String {
 /// legend of `data`'s series when asked.
 pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String {
 	let _span = tracing::debug_span!("plot_svg", series = data.series.len()).entered();
-	let [w, h] = scene.size;
-	let [fx, fy, fw, fh] = scene.frame;
+	let Size { w, h } = scene.size;
+	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
 	let mut s = String::with_capacity(4096);
 	let _ = write!(
 		s,
@@ -1593,8 +1600,8 @@ mod tests {
 	#[test]
 	fn scenes_map_values_into_the_frame() {
 		let d = data(vec![0.0, 1.0, 2.0], vec![vec![0.0, 5.0, 10.0]], ColumnType::Numeric);
-		let s = scene(&d, Options::default(), Zoom::default(), [400.0, 300.0]);
-		let [fx, fy, fw, fh] = s.frame;
+		let s = scene(&d, Options::default(), Zoom::default(), Size::new(400.0, 300.0));
+		let Rect { x: fx, y: fy, w: fw, h: fh } = s.frame;
 		assert!(fx > 0.0 && fy > 0.0 && fx + fw < 400.0 && fy + fh < 300.0);
 		// Low values sit low, high values high.
 		assert!(s.y1.px(0.0) > s.y1.px(10.0));
@@ -1610,7 +1617,7 @@ mod tests {
 			vec![vec![1.0, 2.0, f64::NAN, 2.0, 3.0]],
 			ColumnType::Numeric,
 		);
-		let s = scene(&g, Options::default(), Zoom::default(), [400.0, 300.0]);
+		let s = scene(&g, Options::default(), Zoom::default(), Size::new(400.0, 300.0));
 		assert_eq!(s.layers[0].line.matches('M').count(), 2);
 	}
 
@@ -1642,8 +1649,8 @@ mod tests {
 			ColumnType::Numeric,
 		);
 		let zoom = Zoom { x: Some([40.0, 42.0]), y1: Some([2.0, 4.0]), y2: None };
-		let s = scene(&d, Options::default(), zoom, [400.0, 300.0]);
-		let [fx, fy, fw, fh] = s.frame;
+		let s = scene(&d, Options::default(), zoom, Size::new(400.0, 300.0));
+		let Rect { x: fx, y: fy, w: fw, h: fh } = s.frame;
 		let line = &s.layers[0].line;
 		assert!(!line.is_empty());
 		let nums: Vec<f32> = line
@@ -1657,7 +1664,7 @@ mod tests {
 		// A segment crossing the frame keeps its inside part; one wholly
 		// outside goes.
 		assert_eq!(
-			clip_to_frame("M0 50L100 50L100 200", [10.0, 0.0, 50.0, 100.0]),
+			clip_to_frame("M0 50L100 50L100 200", Rect::new(10.0, 0.0, 50.0, 100.0)),
 			"M10.0 50.0L60.0 50.0"
 		);
 	}
@@ -1665,7 +1672,7 @@ mod tests {
 	#[test]
 	fn bars_group_and_stack() {
 		let d = data(vec![1.0, 2.0], vec![vec![1.0, 2.0], vec![3.0, 4.0]], ColumnType::Label);
-		let grouped = scene(&d, Options::default(), Zoom::default(), [400.0, 300.0]);
+		let grouped = scene(&d, Options::default(), Zoom::default(), Size::new(400.0, 300.0));
 		assert!(grouped.rotate);
 		assert_eq!(grouped.x_ticks.len(), 2);
 		assert_eq!(
@@ -1686,7 +1693,7 @@ mod tests {
 	#[test]
 	fn nearest_and_spans_find_rows() {
 		let d = data(vec![0.0, 1.0, 2.0, 3.0], vec![vec![0.0, 1.0, 2.0, 3.0]], ColumnType::Numeric);
-		let s = scene(&d, Options::default(), Zoom::default(), [400.0, 300.0]);
+		let s = scene(&d, Options::default(), Zoom::default(), Size::new(400.0, 300.0));
 		let (px, py) = (s.x.px(2.0), s.y1.px(2.0));
 		assert_eq!(nearest(&d, &s, px + 2.0, py - 1.0, 8.0), Some((0, 2)));
 		assert_eq!(nearest(&d, &s, px + 30.0, py - 90.0, 8.0), None);
@@ -1697,7 +1704,7 @@ mod tests {
 	#[test]
 	fn svg_export_is_a_document() {
 		let d = data(vec![0.0, 1.0], vec![vec![1.0, 2.0]], ColumnType::Numeric);
-		let s = scene(&d, Options::default(), Zoom::default(), [300.0, 200.0]);
+		let s = scene(&d, Options::default(), Zoom::default(), Size::new(300.0, 200.0));
 		let colors = Palette {
 			background: String::from("#ffffff"),
 			text:       String::from("#111111"),

@@ -25,7 +25,7 @@ pub struct GlyphInfo {
 	/// Cluster index in visual paint order; equal for all its glyphs.
 	pub cluster:  usize,
 	/// Baseline origin in the capture anchor's local CSS pixels.
-	pub position: [f32; 2],
+	pub position: gfx::Vec2,
 }
 
 /// The shaped clusters a subtree's text paints ([`Document::capture_glyphs`]).
@@ -70,7 +70,7 @@ pub struct CapturedGlyph {
 	/// Its font size in CSS px.
 	pub size:         f32,
 	/// Baseline origin in the anchor's local CSS px.
-	pub at:           [f32; 2],
+	pub at:           gfx::Vec2,
 	/// Coverage mask its span painted with.
 	pub mask:         text::GlyphMask,
 	/// Pen snapping its span painted with.
@@ -79,7 +79,7 @@ pub struct CapturedGlyph {
 	pub paint:        Rc<gfx::Paint>,
 	/// Where its paint lies relative to the anchor, when the anchor moved
 	/// since the capture.
-	pub paint_offset: [f32; 2],
+	pub paint_offset: gfx::Vec2,
 	/// Its presentation effect; the identity when captured.
 	pub effect:       gfx::GlyphEffect,
 }
@@ -128,11 +128,16 @@ impl Document {
 		let snapshot = self.capture_glyphs(node);
 		let mut ink: Option<gfx::Rect> = None;
 		for glyph in snapshot.clusters.iter().flat_map(|c| &c.glyphs) {
-			let Some([x, y, w, h]) = self.fonts.ink(glyph.font, glyph.glyph.glyph) else {
+			let Some(glyph_ink) = self.fonts.ink(glyph.font, glyph.glyph.glyph) else {
 				continue;
 			};
 			let s = glyph.size;
-			let r = gfx::Rect::new(glyph.at[0] + x * s, glyph.at[1] + y * s, w * s, h * s);
+			let r = gfx::Rect::new(
+				glyph.at.x + glyph_ink.x * s,
+				glyph.at.y + glyph_ink.y * s,
+				glyph_ink.w * s,
+				glyph_ink.h * s,
+			);
 			ink = Some(ink.map_or(r, |i| i.union(&r)));
 		}
 		ink
@@ -141,18 +146,17 @@ impl Document {
 	/// `node`'s layout origin in document coordinates, excluding CSS
 	/// transforms (the scene applies those) and including its ancestors'
 	/// painted scroll offsets.
-	pub fn layout_origin(&self, node: NodeId) -> [f32; 2] {
-		let mut position = [0.0; 2];
+	pub fn layout_origin(&self, node: NodeId) -> gfx::Vec2 {
+		let mut position = gfx::Vec2::ZERO;
 		let mut at = Some(node);
 		while let Some(id) = at {
 			let n = self.node(id);
-			position[0] += n.layout.x;
-			position[1] += n.layout.y;
+			position.x += n.layout.x;
+			position.y += n.layout.y;
 			at = layout::layout_parent(self, id);
 			if let Some(parent) = at {
 				let scroll = self.node(parent).painted_scroll();
-				position[0] -= scroll[0];
-				position[1] -= scroll[1];
+				position -= scroll;
 			}
 		}
 		position
@@ -160,17 +164,17 @@ impl Document {
 
 	/// Where `node`'s scrolled content coordinates start in document
 	/// coordinates: its [`Self::layout_origin`] less its own painted scroll.
-	pub fn content_origin(&self, node: NodeId) -> [f32; 2] {
+	pub fn content_origin(&self, node: NodeId) -> gfx::Vec2 {
 		let at = self.layout_origin(node);
 		let scroll = self.node(node).painted_scroll();
-		[at[0] - scroll[0], at[1] - scroll[1]]
+		at - scroll
 	}
 
 	/// `holder`'s [`Self::content_origin`] in `anchor`'s: what turns
 	/// `holder`'s local px into `anchor`'s, as captures place glyphs.
-	pub fn relative_origin(&self, holder: NodeId, anchor: NodeId) -> [f32; 2] {
+	pub fn relative_origin(&self, holder: NodeId, anchor: NodeId) -> gfx::Vec2 {
 		let holder_at = self.content_origin(holder);
 		let anchor_at = self.content_origin(anchor);
-		[holder_at[0] - anchor_at[0], holder_at[1] - anchor_at[1]]
+		holder_at - anchor_at
 	}
 }

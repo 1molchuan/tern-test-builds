@@ -10,10 +10,11 @@
 
 use std::rc::Rc;
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	Event, EventKind, HasUi, Key, NodeId, Tag, Ui,
 	css::Property as P,
-	gfx::Rect,
+	gfx::{Rect, Size},
 	placement::{Side, place},
 };
 
@@ -21,7 +22,7 @@ use stencil_ui::{
 #[derive(Clone, Copy, Debug)]
 pub enum PopoverAnchor {
 	/// A viewport point.
-	Point(f32, f32),
+	Point(Vec2),
 	/// A node measured when placed.
 	Node(NodeId),
 	/// A viewport rectangle, such as a caret.
@@ -117,7 +118,7 @@ pub struct Popover<A: 'static> {
 impl<A: 'static> Default for Popover<A> {
 	fn default() -> Self {
 		Self {
-			anchor:   PopoverAnchor::Point(0.0, 0.0),
+			anchor:   PopoverAnchor::Point(Vec2::ZERO),
 			prefer:   Side::Below,
 			dismiss:  PopoverDismiss::None,
 			focus:    PopoverFocus::Keep,
@@ -217,15 +218,15 @@ impl PopoverHandle {
 			return;
 		}
 		let anchor = match anchor {
-			PopoverAnchor::Point(x, y) => Rect { x, y, w: 0.0, h: 0.0 },
+			PopoverAnchor::Point(p) => Rect::from_origin_size(p, Size::ZERO),
 			PopoverAnchor::Node(node) => ui.rect(node),
 			PopoverAnchor::Rect(rect) => rect,
 		};
 		ui.style(self.root).clear(P::MaxHeight);
 		ui.rect(self.root);
 		let size = ui.box_size(self.root);
-		let bounds = Rect { x: 0.0, y: 0.0, w: ui.viewport.w, h: ui.viewport.h };
-		let placed = place(anchor, [size.w, size.h], bounds, 4.0, 8.0, self.prefer);
+		let bounds = Rect::from_origin_size(Vec2::ZERO, ui.viewport);
+		let placed = place(anchor, [size.w, size.h].into(), bounds, 4.0, 8.0, self.prefer);
 		let zoom = ui.current_zoom(self.root);
 		ui.style(self.root)
 			.set(P::Left, placed.x / zoom)

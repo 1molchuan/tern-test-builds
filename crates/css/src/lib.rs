@@ -46,8 +46,8 @@ pub use crate::{
 		register_filter_fn, register_image_fn, register_paint_name,
 	},
 	interpolate::{
-		IDENTITY, Matrix, function_matrix, interpolate, interpolate_matrices, interpolate_property,
-		lerp_color, lerp_length, lerp_transforms, multiply, transform_matrix,
+		IDENTITY, function_matrix, interpolate, interpolate_matrices, interpolate_property,
+		lerp_color, lerp_length, lerp_transforms, transform_matrix,
 	},
 	keywords::Keyword,
 	native_value::{Absolutize, Native, NativeValue},

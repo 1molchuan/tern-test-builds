@@ -48,6 +48,8 @@
 
 use std::{fmt::Debug, future::Future, ops::Range, pin::Pin, sync::Arc};
 
+use stencil_math::Rect;
+
 use super::{
 	faults::Faults,
 	types::{
@@ -293,7 +295,7 @@ pub trait Commands<B: Backend>: Sendable + Debug + 'static {
 	fn end_pass(&mut self);
 
 	/// Maps clip space onto `rect` (`[x, y, width, height]`, device px).
-	fn viewport(&mut self, rect: [f32; 4]);
+	fn viewport(&mut self, rect: Rect);
 
 	/// Limits draws to `rect` (`[x, y, width, height]`): never empty, inside
 	/// the attachment and the pass's area.

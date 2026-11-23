@@ -48,13 +48,14 @@ impl<A: Harness> Session<A> {
 				}
 				self.profile.shot_costs = true;
 			},
-			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, self.held()),
+			Op::Move { x, y } => self.move_to(platform::Vec2::new(*x, *y), MOVE_STEPS, self.held()),
 			Op::Down(at) | Op::Up(at) => {
 				let mods = self.held();
 				if let Some(at) = at {
 					self.move_to(*at, 1, mods);
 				}
-				let [x, y] = self.docs[self.target].slot.pointer;
+				let p = self.docs[self.target].slot.pointer;
+				let (x, y) = (p.x, p.y);
 				let (button, pointer) = (PointerButton::Primary, Pointer::MOUSE);
 				self.input(if matches!(op, Op::Down(_)) {
 					InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }
@@ -70,7 +71,7 @@ impl<A: Harness> Session<A> {
 				};
 				let mods = synth::with_held(opts.mods, self.held());
 				self.move_to(at, 1, mods);
-				let [x, y] = at;
+				let (x, y) = (at.x, at.y);
 				let button = match opts.button {
 					ClickButton::Left => PointerButton::Primary,
 					ClickButton::Right => PointerButton::Secondary,
@@ -88,7 +89,8 @@ impl<A: Harness> Session<A> {
 				self.move_to(at, 1, self.held());
 			},
 			Op::Wheel { dx, dy, opts } => {
-				let [x, y] = self.docs[self.target].slot.pointer;
+				let p = self.docs[self.target].slot.pointer;
+				let (x, y) = (p.x, p.y);
 				let mods = synth::with_held(opts.mods, self.held());
 				self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 				self.input(InputEvent::Wheel {
@@ -306,7 +308,7 @@ impl<A: Harness> Session<A> {
 			ClickTarget::At(at) => *at,
 			ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 		};
-		let pos = platform::Point::new(at[0], at[1]);
+		let pos = at;
 		for event in synth::drag_in(pos, data, only) {
 			self.platform(event);
 		}
@@ -318,11 +320,11 @@ impl<A: Harness> Session<A> {
 		};
 		if hold {
 			self.frame();
-			return Ok(json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }));
+			return Ok(json!({ "at": at.to_array(), "op": scenario::drop_op_name(op), "held": true }));
 		}
 		self.platform(platform::Event::Drop { pos, data: data.clone(), op });
 		self.frame();
-		Ok(json!({ "at": at, "op": scenario::drop_op_name(op) }))
+		Ok(json!({ "at": at.to_array(), "op": scenario::drop_op_name(op) }))
 	}
 
 	/// Dismisses the target document's open context menu (then updates);
@@ -372,7 +374,7 @@ impl<A: Harness> Session<A> {
 			Control::Tree(selector) => {
 				dump::tree_json(self.target().doc(), selector.as_deref()).map(Some)
 			},
-			Control::Pick(x, y) => Ok(Some(dump::pick_json(self.target().doc(), x, y))),
+			Control::Pick(at) => Ok(Some(dump::pick_json(self.target().doc(), at.x, at.y))),
 			Control::State => Ok(Some(self.app.state())),
 			Control::Stats => Ok(Some(self.stats())),
 			Control::Layers => {
@@ -433,9 +435,9 @@ impl<A: Harness> Session<A> {
 				}
 				Ok(None)
 			},
-			Control::Resize(w, h) => {
+			Control::Resize(size) => {
 				let scale = self.docs[self.target].slot.viewport.scale;
-				self.set_viewport(self.target, Viewport { width: w, height: h, scale });
+				self.set_viewport(self.target, Viewport { width: size.w, height: size.h, scale });
 				self.frame();
 				Ok(None)
 			},
@@ -472,7 +474,7 @@ impl<A: Harness> Session<A> {
 			"nodes": doc.nodes.len(),
 			"images": doc.images.len(),
 			"viewport": [viewport.width, viewport.height, viewport.scale],
-			"pointer": pointer,
+			"pointer": pointer.to_array(),
 			"cursor": doc.input().cursor().to_string(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),

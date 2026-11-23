@@ -5,7 +5,8 @@
 //! snapping all read the same [`Outline`]s, frames and routes, so what is
 //! drawn is what is hit.
 
-use glam::{DAffine2, DVec2};
+pub use stencil_math::DRect;
+use stencil_math::DVec2;
 
 use crate::model::{Bind, Color, Dash, Form, Look, Shape};
 
@@ -64,103 +65,6 @@ pub const NOTE_LIFT: [Lift; 2] =
 /// How far a note's shadows reach past its box, page units (three sigmas
 /// of the widest, plus its offset).
 pub const NOTE_LIFT_REACH: f64 = 7.0 + 18.0 * 1.5 - 5.0;
-
-/// An axis-aligned rectangle in page or local units.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rect {
-	/// Left.
-	pub x: f64,
-	/// Top.
-	pub y: f64,
-	/// Width, never negative.
-	pub w: f64,
-	/// Height, never negative.
-	pub h: f64,
-}
-
-impl Rect {
-	/// A rectangle from its corner and size (a negative size flips the
-	/// corner, so the result is normalized).
-	#[must_use]
-	pub fn new(x: f64, y: f64, w: f64, h: f64) -> Self {
-		Self { x: x.min(x + w), y: y.min(y + h), w: w.abs(), h: h.abs() }
-	}
-
-	/// The smallest rectangle holding every point; `None` for none.
-	pub fn from_points(points: impl IntoIterator<Item = DVec2>) -> Option<Self> {
-		let mut points = points.into_iter();
-		let first = points.next()?;
-		let (min, max) = points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
-		Some(Self { x: min.x, y: min.y, w: max.x - min.x, h: max.y - min.y })
-	}
-
-	/// Top-left corner.
-	#[must_use]
-	pub const fn min(&self) -> DVec2 {
-		DVec2::new(self.x, self.y)
-	}
-
-	/// Bottom-right corner.
-	#[must_use]
-	pub fn max(&self) -> DVec2 {
-		DVec2::new(self.x + self.w, self.y + self.h)
-	}
-
-	/// Center.
-	#[must_use]
-	pub fn center(&self) -> DVec2 {
-		DVec2::new(self.x + self.w * 0.5, self.y + self.h * 0.5)
-	}
-
-	/// Corners clockwise from the top-left.
-	#[must_use]
-	pub fn corners(&self) -> [DVec2; 4] {
-		let (lo, hi) = (self.min(), self.max());
-		[lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)]
-	}
-
-	/// Both rectangles' bounds.
-	#[must_use]
-	pub fn union(&self, other: &Self) -> Self {
-		let (lo, hi) = (self.min().min(other.min()), self.max().max(other.max()));
-		Self { x: lo.x, y: lo.y, w: hi.x - lo.x, h: hi.y - lo.y }
-	}
-
-	/// Whether the rectangles overlap or touch.
-	#[must_use]
-	pub fn intersects(&self, other: &Self) -> bool {
-		self.x <= other.x + other.w
-			&& other.x <= self.x + self.w
-			&& self.y <= other.y + other.h
-			&& other.y <= self.y + self.h
-	}
-
-	/// Whether `p` is inside or on the edge.
-	#[must_use]
-	pub fn contains(&self, p: DVec2) -> bool {
-		p.x >= self.x && p.y >= self.y && p.x <= self.x + self.w && p.y <= self.y + self.h
-	}
-
-	/// Whether `other` lies entirely inside.
-	#[must_use]
-	pub fn contains_rect(&self, other: &Self) -> bool {
-		self.contains(other.min()) && self.contains(other.max())
-	}
-
-	/// Grown by `d` on every side (shrunk for a negative `d`, never below
-	/// zero size).
-	#[must_use]
-	pub fn inflate(&self, d: f64) -> Self {
-		let (w, h) = ((self.w + 2.0 * d).max(0.0), (self.h + 2.0 * d).max(0.0));
-		Self { x: self.center().x - w * 0.5, y: self.center().y - h * 0.5, w, h }
-	}
-
-	/// The bounds of this rectangle's corners under `m`.
-	#[must_use]
-	pub fn transform(&self, m: &DAffine2) -> Self {
-		Self::from_points(self.corners().map(|c| m.transform_point2(c))).unwrap_or_default()
-	}
-}
 
 /// One path element.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -239,8 +143,8 @@ impl Path {
 
 	/// Bounds of every point and control point; `None` when empty.
 	#[must_use]
-	pub fn bounds(&self) -> Option<Rect> {
-		Rect::from_points(self.els.iter().flat_map(|el| {
+	pub fn bounds(&self) -> Option<DRect> {
+		DRect::from_points(self.els.iter().flat_map(|el| {
 			let points: [Option<DVec2>; 3] = match *el {
 				El::Move(p) | El::Line(p) => [Some(p), None, None],
 				El::Quad(c, p) => [Some(c), Some(p), None],
@@ -337,7 +241,7 @@ pub enum Hit {
 /// chrome, snapping and alignment use. Empty for groups (their frame is
 /// their children's).
 #[must_use]
-pub fn frame(shape: &Shape) -> Rect {
+pub fn frame(shape: &Shape) -> DRect {
 	shape::frame(shape)
 }
 
@@ -345,7 +249,7 @@ pub fn frame(shape: &Shape) -> Rect {
 /// arrowheads, ink width and arrow labels. Used for culling and the spatial
 /// index, so it may be loose but never too small.
 #[must_use]
-pub fn bounds(shape: &Shape) -> Rect {
+pub fn bounds(shape: &Shape) -> DRect {
 	shape::bounds(shape)
 }
 
@@ -370,7 +274,7 @@ pub fn hatch(path: &Path) -> Path {
 /// The local box a shape's label or text lays out in (inside its padding);
 /// `None` for kinds without text.
 #[must_use]
-pub fn text_box(shape: &Shape) -> Option<Rect> {
+pub fn text_box(shape: &Shape) -> Option<DRect> {
 	shape::text_box(shape)
 }
 

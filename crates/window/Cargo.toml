@@ -24,6 +24,7 @@ webview = ["stencil-platform/webview"]
 parking_lot.workspace = true
 serde_json.workspace = true
 stencil-macros.workspace = true
+stencil-math.workspace = true
 stencil-platform.workspace = true
 stencil-sys.workspace = true
 stencil-thread.workspace = true

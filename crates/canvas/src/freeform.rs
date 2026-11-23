@@ -44,7 +44,6 @@ mod orthogonal;
 
 use std::{collections::HashMap, f64::consts::TAU, sync::Arc};
 
-use glam::{BVec2, DVec2};
 use libfreeform::{
 	FreeformBlobs, FreeformBoardItem, FreeformColor, FreeformColorComponents, FreeformCompatibility,
 	FreeformConnectorEndpoint, FreeformFlavor, FreeformFrame, FreeformGeometry, FreeformInkRange,
@@ -54,6 +53,7 @@ use libfreeform::{
 };
 use stencil_color::{ColorSpace as _, DisplayP3, Rgba8, Srgb};
 use stencil_image::Format;
+use stencil_math::{BVec2, DVec2};
 
 use crate::model::{
 	Align, Arrow, Asset, AssetId, Color, Crop, Easing, Form, Geo, Head, Heads, Id, Ids, Image, Ink,
@@ -255,7 +255,7 @@ fn flipped(p: DVec2, size: DVec2, flip: BVec2) -> DVec2 {
 
 /// The corners of the local box `size` large.
 const fn corners(size: DVec2) -> [DVec2; 4] {
-	[DVec2::ZERO, DVec2::new(size.x, 0.0), size, DVec2::new(0.0, size.y)]
+	[DVec2::ZERO, size.with_y(0.0), size, size.with_x(0.0)]
 }
 
 /// The bounding box of `points`; `None` when there are none.
@@ -1406,6 +1406,7 @@ mod tests {
 		FreeformAsset, FreeformDrawing, FreeformGeometry, FreeformInkPoint, FreeformInkPointRole,
 		FreeformNative, FreeformStyle, FreeformTransform,
 	};
+	use stencil_math::DSize;
 
 	use super::*;
 
@@ -1812,12 +1813,12 @@ mod tests {
 		assert_eq!(image.crop, Some(Crop { x: 20.0, y: 10.0, w: 100.0, h: 50.0 }));
 	}
 
-	fn polygon(points: &[(f64, f64)], natural: (f64, f64)) -> FreeformPath {
+	fn polygon(points: &[DVec2], natural: DSize) -> FreeformPath {
 		let mut commands: Vec<FreeformPathCommand> = points
 			.iter()
 			.enumerate()
-			.map(|(i, &(x, y))| {
-				let point = FreeformPoint { x, y };
+			.map(|(i, &p)| {
+				let point = FreeformPoint { x: p.x, y: p.y };
 				if i == 0 {
 					FreeformPathCommand::Move { point }
 				} else {
@@ -1828,7 +1829,7 @@ mod tests {
 		commands.push(FreeformPathCommand::Close);
 		FreeformPath {
 			commands,
-			natural_size: Some(libfreeform::FreeformSize { width: natural.0, height: natural.1 }),
+			natural_size: Some(libfreeform::FreeformSize { width: natural.w, height: natural.h }),
 			..FreeformPath::default()
 		}
 	}
@@ -1844,7 +1845,10 @@ mod tests {
 		let slant = flip(
 			item("S", frame(0.0, 0.0, 100.0, 50.0), FreeformItemKind::Shape {
 				preset: None,
-				path:   Some(polygon(&[(0.0, 0.0), (50.0, 0.0), (0.0, 25.0)], (100.0, 50.0))),
+				path:   Some(polygon(
+					&[DVec2::new(0.0, 0.0), DVec2::new(50.0, 0.0), DVec2::new(0.0, 25.0)],
+					DSize::new(100.0, 50.0),
+				)),
 				text:   None,
 			}),
 			true,
@@ -1865,7 +1869,10 @@ mod tests {
 				mask,
 			})
 		};
-		let star = polygon(&[(5.0, 0.0), (10.0, 10.0), (0.0, 10.0)], (10.0, 10.0));
+		let star = polygon(
+			&[DVec2::new(5.0, 0.0), DVec2::new(10.0, 10.0), DVec2::new(0.0, 10.0)],
+			DSize::new(10.0, 10.0),
+		);
 		let mut pasteboard = pasteboard(vec![
 			slant,
 			triangle,

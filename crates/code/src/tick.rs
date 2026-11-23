@@ -337,14 +337,14 @@ impl CodeView {
 		// from the wrapped rows. Reading it back after CSS/zoom rounding
 		// would leave the inline editor relaying out on every tick.
 		let gfx::Size { w, h } = ui.box_size(self.nodes.text);
-		let size = [
+		let size = gfx::Vec2::new(
 			w,
 			if self.layout == Layout::Inline {
 				self.text.size[1]
 			} else {
 				h
 			},
-		];
+		);
 		// A block view the last layout gave no box was hidden then (another
 		// mode, another tab): it keeps the size it had, and the layout that
 		// shows it is followed as it is made.
@@ -352,7 +352,7 @@ impl CodeView {
 		if size != self.text.size && !hidden {
 			let wrapping = self.text.map.wraps();
 			match self.text.pending {
-				_ if !wrapping || self.text.size == [0.0, 0.0] => {
+				_ if !wrapping || self.text.size == gfx::Vec2::ZERO => {
 					self.text.size = size;
 					self.text.pending = None;
 					changed = true;

@@ -7,10 +7,11 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-stencil-hash.workspace = true
-resvg.workspace = true
 stencil-color.workspace = true
+stencil-hash.workspace = true
+stencil-math.workspace = true
 stencil-ui.workspace = true
+resvg.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
 

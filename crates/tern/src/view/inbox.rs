@@ -280,7 +280,7 @@ pub fn open(app: &mut Tern) {
 	banners::stow(app);
 	let badge = current(app).map(|badge| badge.button);
 	let popover = Popover::new()
-		.anchor(PopoverAnchor::Point(0.0, 0.0))
+		.anchor(PopoverAnchor::Point(stencil_math::Vec2::ZERO))
 		.dismiss(PopoverDismiss::Light { invoker: badge })
 		.focus(PopoverFocus::Restore)
 		.role("dialog", "Needs attention")
@@ -813,7 +813,7 @@ fn place(app: &mut Tern) {
 	);
 	let placed = place_fixed(
 		anchor,
-		[size.w, size.h],
+		size,
 		Rect::new(0.0, 0.0, vw, vh),
 		GAP,
 		EDGE,

@@ -6,6 +6,7 @@ use bevy_mikktspace::{Geometry, StdOps, TangentSpace};
 use stencil_color::{Rgba, Rgba8, css};
 use stencil_gfx::{ImageData, ImageFormat};
 use stencil_hash::HashMap;
+use stencil_math::{Affine2, Vec2, Vec3, Vec4};
 use stencil_mesh::{
 	AlphaMode, Blend, Channel, Environment, Light, LightKind, Map, MapSource, Material, Mesh, Pbr,
 	Pixels, Primitive, Slot, Wrap,
@@ -282,7 +283,7 @@ pub fn build(mesh: &Mesh, textures: &Textures) -> Built {
 			normal:   mesh.normals.get(at).copied().unwrap_or_default(),
 			uv:       attribute(mesh.uvs.as_deref(), at),
 			uv1:      attribute(mesh.uvs1.as_deref(), at),
-			tangent:  attribute(mesh.tangents.as_deref(), at),
+			tangent:  attribute(mesh.tangents.as_deref(), at).to_array(),
 			color:    mesh
 				.colors
 				.as_ref()
@@ -644,7 +645,7 @@ struct Faces<'a> {
 	/// map reads.
 	spans:    Vec<(usize, u8)>,
 	/// Per face corner: the tangent generated (zero: none).
-	out:      Vec<[f32; 4]>,
+	out:      Vec<Vec4>,
 }
 
 impl Faces<'_> {
@@ -664,21 +665,19 @@ impl Geometry<StdOps> for Faces<'_> {
 	}
 
 	fn position(&self, face: usize, vert: usize) -> [f32; 3] {
-		self.vertex(face, vert).position
+		self.vertex(face, vert).position.to_array()
 	}
 
 	fn normal(&self, face: usize, vert: usize) -> [f32; 3] {
 		let n = self.vertex(face, vert).normal;
-		if n != [0.0; 3] {
-			return n;
+		if n != Vec3::ZERO {
+			return n.to_array();
 		}
 		// Flat shading: the face's own normal, as the shader takes it.
 		let [a, b, c] = [0, 1, 2].map(|k| self.vertex(face, k).position);
-		let (e, f) = ([0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| c[i] - a[i]));
-		let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
-		let length = n.iter().map(|v| v * v).sum::<f32>().sqrt();
-		if length > 0.0 && length.is_finite() {
-			n.map(|v| v / length)
+		let n = (b - a).cross(c - a);
+		if n.length() > 0.0 && n.is_finite() {
+			n.normalize().to_array()
 		} else {
 			[0.0; 3]
 		}
@@ -686,12 +685,16 @@ impl Geometry<StdOps> for Faces<'_> {
 
 	fn tex_coord(&self, face: usize, vert: usize) -> [f32; 2] {
 		let v = self.vertex(face, vert);
-		if self.spans[face].1 > 0 { v.uv1 } else { v.uv }
+		if self.spans[face].1 > 0 {
+			v.uv1.to_array()
+		} else {
+			v.uv.to_array()
+		}
 	}
 
 	fn set_tangent(&mut self, tangent: Option<TangentSpace>, face: usize, vert: usize) {
 		if let Some(slot) = self.out.get_mut(face * 3 + vert) {
-			*slot = tangent.map_or_default(|t| t.tangent_encoded());
+			*slot = tangent.map_or_default(|t| Vec4::from(t.tangent_encoded()));
 		}
 	}
 }
@@ -730,7 +733,7 @@ fn tangents(
 	let mut geometry = Faces {
 		vertices: &vertices[..],
 		indices:  &indices[..],
-		out:      vec![[0.0; 4]; faces.len() * 3],
+		out:      vec![Vec4::ZERO; faces.len() * 3],
 		spans:    faces,
 	};
 	if let Err(e) = bevy_mikktspace::generate_tangents::<_, StdOps>(&mut geometry) {
@@ -742,7 +745,7 @@ fn tangents(
 	let mut copies: HashMap<(u32, [u32; 4]), u32> = HashMap::default();
 	for (face, &(start, _)) in faces.iter().enumerate() {
 		for corner in 0..3 {
-			let tangent = out[face * 3 + corner];
+			let tangent = out[face * 3 + corner].to_array();
 			let at = indices[start + corner];
 			let v = at as usize;
 			if !assigned[v] {
@@ -873,11 +876,15 @@ const fn pbr(p: &Pbr) -> ModelPbr {
 /// bottom-left coordinates, flipped to the texture's top-left origin.
 fn model_map(map: &Map, texture: u32, channel: Option<ModelChannel>) -> ModelMap {
 	let (sin, cos) = map.rotation.sin_cos();
-	let [sx, sy] = map.scale;
-	let [ox, oy] = map.offset;
+	let Vec2 { x: sx, y: sy } = map.scale;
+	let Vec2 { x: ox, y: oy } = map.offset;
 	ModelMap {
 		texture,
-		transform: [[cos * sx, -sin * sy, ox], [-sin * sx, -cos * sy, 1.0 - oy]],
+		transform: Affine2::from_cols(
+			Vec2::new(cos * sx, -sin * sx),
+			Vec2::new(-sin * sy, -cos * sy),
+			Vec2::new(ox, 1.0 - oy),
+		),
 		uv_set: map.uv_set.min(1),
 		wrap: map.wrap.map(wrap),
 		channel,
@@ -1014,13 +1021,16 @@ mod tests {
 		let v = model
 			.vertices()
 			.iter()
-			.find(|v| v.position == [0.0, 1.0, 0.0])
+			.find(|v| v.position == Vec3::new(0.0, 1.0, 0.0))
 			.expect("vertex");
-		assert_eq!(v.uv, [0.0, 1.0]);
+		assert_eq!(v.uv, Vec2::new(0.0, 1.0));
 		let map = part_material(&model, 1)
 			.map(ModelSlot::Diffuse)
 			.expect("map");
-		assert_eq!(map.transform, [[1.0, 0.0, 0.0], [0.0, -1.0, 1.0]]);
+		assert_eq!(
+			map.transform,
+			Affine2::from_cols(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0))
+		);
 	}
 
 	/// Two triangles sharing an edge (vertices 1 and 2) in materials `a`
@@ -1028,9 +1038,19 @@ mod tests {
 	fn shared_edge(a: Map, b: Map) -> Mesh {
 		let map = |name: &str, map: Map| Material { diffuse_map: Some(map), ..plain(name) };
 		Mesh {
-			positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
-			normals: vec![[0.0, 0.0, 1.0]; 4],
-			uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]),
+			positions: vec![
+				Vec3::new(0.0, 0.0, 0.0),
+				Vec3::new(1.0, 0.0, 0.0),
+				Vec3::new(0.0, 1.0, 0.0),
+				Vec3::new(1.0, 1.0, 0.0),
+			],
+			normals: vec![Vec3::Z; 4],
+			uvs: Some(vec![
+				Vec2::new(0.0, 0.0),
+				Vec2::new(1.0, 0.0),
+				Vec2::new(0.0, 1.0),
+				Vec2::new(1.0, 1.0),
+			]),
 			indices: vec![0, 1, 2, 2, 1, 3],
 			parts: vec![part(0..3, Some(0), true), part(3..6, Some(1), true)],
 			materials: vec![map("a", a), map("b", b)],
@@ -1053,9 +1073,9 @@ mod tests {
 	fn map_transforms_rotate_scale_and_offset_per_map_without_splitting_vertices() {
 		let file = |path: &str| Map::file(path.to_owned());
 		let turned = Map {
-			scale: [2.0, 3.0],
+			scale: Vec2::new(2.0, 3.0),
 			rotation: std::f32::consts::FRAC_PI_2,
-			offset: [0.25, -0.5],
+			offset: Vec2::new(0.25, -0.5),
 			uv_set: 1,
 			..file("a.png")
 		};
@@ -1065,7 +1085,13 @@ mod tests {
 			.map(ModelSlot::Diffuse)
 			.expect("map");
 		// u' = −3v + 0.25, v' = 2u − 0.5, then v' flipped: 1 − v'.
-		let [[a, b, c], [d, e, f]] = map.transform;
+		let (a, c, d, f) = (
+			map.transform.matrix2.x_axis.x,
+			map.transform.translation.x,
+			map.transform.matrix2.x_axis.y,
+			map.transform.translation.y,
+		);
+		let (b, e) = (map.transform.matrix2.y_axis.x, map.transform.matrix2.y_axis.y);
 		let close = |x: f32, y: f32| (x - y).abs() < 1e-6;
 		assert!(close(a, 0.0) && close(b, -3.0) && close(c, 0.25), "{:?}", map.transform);
 		assert!(close(d, -2.0) && close(e, 0.0) && close(f, 1.5), "{:?}", map.transform);
@@ -1073,7 +1099,10 @@ mod tests {
 		let other = part_material(&model, 1)
 			.map(ModelSlot::Diffuse)
 			.expect("map");
-		assert_eq!(other.transform, [[1.0, 0.0, 0.0], [0.0, -1.0, 1.0]]);
+		assert_eq!(
+			other.transform,
+			Affine2::from_cols(Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0))
+		);
 		assert_eq!(other.uv_set, 0);
 		assert_eq!(model.vertices().len(), 4, "transforms apply on the GPU: nothing splits");
 		assert_eq!(model.textures().len(), 2);
@@ -1126,7 +1155,7 @@ mod tests {
 	fn alpha_modes_and_material_scalars_carry_over() {
 		let mut m = plain("cut");
 		m.alpha_mode = AlphaMode::Mask(0.4);
-		(m.normal_scale, m.bump_scale, m.occlusion_strength) = ([0.5, -2.0], 0.01, 0.75);
+		(m.normal_scale, m.bump_scale, m.occlusion_strength) = (Vec2::new(0.5, -2.0), 0.01, 0.75);
 		m.emissive = Some([2.0, 0.5, 0.0]);
 		let mut mesh = shared_edge(Map::file(String::new()), Map::file(String::new()));
 		mesh.materials = vec![m, plain("b")];
@@ -1134,7 +1163,7 @@ mod tests {
 		let gpu = part_material(&model, 0);
 		assert_eq!(gpu.alpha, ModelAlpha::Mask(0.4));
 		let scalars = (gpu.normal_scale, gpu.bump_scale, gpu.occlusion_strength);
-		assert_eq!(scalars, ([0.5, -2.0], 0.01, 0.75));
+		assert_eq!(scalars, (Vec2::new(0.5, -2.0), 0.01, 0.75));
 		assert_eq!(gpu.emissive, Rgba::new(2.0, 0.5, 0.0, 1.0), "HDR emission kept");
 		assert_eq!(gpu.pbr, None);
 	}
@@ -1167,10 +1196,10 @@ mod tests {
 		m.opacity = 0.5;
 		m.diffuse_map = Some(Map { blend: Blend::Vrml, ..Map::file("t.png".to_owned()) });
 		let mesh = Mesh {
-			positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-			normals: vec![[0.0, 0.0, 1.0]; 3],
+			positions: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
+			normals: vec![Vec3::Z; 3],
 			colors: Some(vec![Rgba8::new(255, 0, 0, 255); 3]),
-			uvs: Some(vec![[0.0; 2]; 3]),
+			uvs: Some(vec![Vec2::ZERO; 3]),
 			indices: vec![0, 1, 2],
 			parts: vec![part(0..3, Some(0), true)],
 			materials: vec![m],
@@ -1276,20 +1305,27 @@ mod tests {
 
 	/// A 2×1 strip of quads mirrored about its middle edge (u runs 0 → 1 →
 	/// 0 along x, v along y), normal-mapped.
-	fn mirrored_strip(tangents: Option<Vec<[f32; 4]>>) -> Mesh {
+	fn mirrored_strip(tangents: Option<Vec<Vec4>>) -> Mesh {
 		let mut m = plain("bumpy");
 		m.normal_map = Some(Map::file("n.png".to_owned()));
 		Mesh {
 			positions: vec![
-				[0.0, 0.0, 0.0],
-				[1.0, 0.0, 0.0],
-				[2.0, 0.0, 0.0],
-				[0.0, 1.0, 0.0],
-				[1.0, 1.0, 0.0],
-				[2.0, 1.0, 0.0],
+				Vec3::new(0.0, 0.0, 0.0),
+				Vec3::new(1.0, 0.0, 0.0),
+				Vec3::new(2.0, 0.0, 0.0),
+				Vec3::new(0.0, 1.0, 0.0),
+				Vec3::new(1.0, 1.0, 0.0),
+				Vec3::new(2.0, 1.0, 0.0),
 			],
-			normals: vec![[0.0, 0.0, 1.0]; 6],
-			uvs: Some(vec![[0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.0, 1.0]]),
+			normals: vec![Vec3::Z; 6],
+			uvs: Some(vec![
+				Vec2::new(0.0, 0.0),
+				Vec2::new(1.0, 0.0),
+				Vec2::new(0.0, 0.0),
+				Vec2::new(0.0, 1.0),
+				Vec2::new(1.0, 1.0),
+				Vec2::new(0.0, 1.0),
+			]),
 			tangents,
 			indices: vec![0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4],
 			parts: vec![part(0..12, Some(0), true)],
@@ -1305,17 +1341,16 @@ mod tests {
 		let model = build(&mirrored_strip(None), &textures);
 		assert_eq!(model.vertices().len(), 8, "the seam's two vertices split");
 		let range = model.parts()[0].range.clone();
-		let corners: Vec<[f32; 4]> = model.indices()[range.start as usize..range.end as usize]
+		let corners: Vec<Vec4> = model.indices()[range.start as usize..range.end as usize]
 			.iter()
-			.map(|&i| model.vertices()[i as usize].tangent)
+			.map(|&i| Vec4::from(model.vertices()[i as usize].tangent))
 			.collect();
-		let near =
-			|t: [f32; 4], want: [f32; 4]| t.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4);
+		let near = |t: Vec4, want: Vec4| t.abs_diff_eq(want, 1e-4);
 		for (k, &t) in corners.iter().enumerate() {
 			let want = if k < 6 {
-				[1.0, 0.0, 0.0, 1.0]
+				Vec4::new(1.0, 0.0, 0.0, 1.0)
 			} else {
-				[-1.0, 0.0, 0.0, -1.0]
+				Vec4::new(-1.0, 0.0, 0.0, -1.0)
 			};
 			assert!(near(t, want), "corner {k}: {t:?}, want {want:?}");
 		}
@@ -1323,7 +1358,7 @@ mod tests {
 		let model = build(&mirrored_strip(None), &Textures::default());
 		assert!(model.vertices().iter().all(|v| v.tangent == [0.0; 4]));
 		// Tangents the file has are kept.
-		let given = vec![[0.0, 1.0, 0.0, 1.0]; 6];
+		let given = vec![Vec4::new(0.0, 1.0, 0.0, 1.0); 6];
 		let model = build(&mirrored_strip(Some(given)), &textures);
 		assert_eq!(model.vertices().len(), 6);
 		assert!(
@@ -1497,13 +1532,13 @@ mod tests {
 		// A pose's patch replaces positions, keeping the rest of each vertex.
 		let patch = Patch {
 			first:     0,
-			positions: vec![[9.0, 9.0, 9.0]],
-			normals:   vec![[0.0, 1.0, 0.0]],
+			positions: vec![Vec3::new(9.0, 9.0, 9.0)],
+			normals:   vec![Vec3::new(0.0, 1.0, 0.0)],
 			colors:    None,
 			uvs:       None,
 		};
 		let (first, vertices) = built.patch(&patch).expect("in range");
-		assert_eq!((first, vertices[0].position), (0, [9.0, 9.0, 9.0]));
+		assert_eq!((first, vertices[0].position), (0, Vec3::new(9.0, 9.0, 9.0)));
 		assert_eq!(vertices[0].node, model.vertices()[0].node);
 		let far = Patch { first: u32::MAX, ..patch };
 		assert_eq!(built.patch(&far), None);

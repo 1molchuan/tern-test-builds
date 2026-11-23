@@ -10,7 +10,7 @@
 
 use stencil_hash::HashMap;
 
-use crate::{geom::Rect, model::Id};
+use crate::{geom::DRect, model::Id};
 
 /// Cell size in page units.
 const CELL: f64 = 512.0;
@@ -28,7 +28,7 @@ struct Span {
 
 impl Span {
 	/// The cells `rect` covers; `None` when it is not finite.
-	fn of(rect: &Rect) -> Option<Self> {
+	fn of(rect: &DRect) -> Option<Self> {
 		let finite = [rect.x, rect.y, rect.w, rect.h]
 			.iter()
 			.all(|v| v.is_finite());
@@ -59,7 +59,7 @@ impl Span {
 #[derive(Clone, Copy, Debug)]
 struct Entry {
 	id:   Id,
-	rect: Rect,
+	rect: DRect,
 	span: Span,
 }
 
@@ -74,13 +74,13 @@ enum Place {
 #[derive(Debug, Default)]
 pub(super) struct Grid {
 	cells: HashMap<(i32, i32), Vec<Entry>>,
-	big:   Vec<(Id, Rect)>,
+	big:   Vec<(Id, DRect)>,
 	at:    HashMap<Id, Place>,
 }
 
 impl Grid {
 	/// Files `id` under `rect`, replacing where it was.
-	pub(super) fn set(&mut self, id: Id, rect: Rect) {
+	pub(super) fn set(&mut self, id: Id, rect: DRect) {
 		let span = Span::of(&rect).filter(|s| s.count() <= MAX_CELLS);
 		match (self.at.get(&id).copied(), span) {
 			(Some(Place::Cells(old)), Some(span)) if old == span => {
@@ -150,14 +150,8 @@ impl Grid {
 	}
 
 	/// Appends the shapes whose rectangles meet `area` to `out`, each once.
-	pub(super) fn query(&self, area: Rect, out: &mut Vec<Id>) {
-		out.extend(
-			self
-				.big
-				.iter()
-				.filter(|e| e.1.intersects(&area))
-				.map(|e| e.0),
-		);
+	pub(super) fn query(&self, area: DRect, out: &mut Vec<Id>) {
+		out.extend(self.big.iter().filter(|e| e.1.touches(&area)).map(|e| e.0));
 		let Some(q) = Span::of(&area) else {
 			return;
 		};
@@ -165,7 +159,7 @@ impl Grid {
 		// cells inside the query only.
 		let mut visit = |cell: (i32, i32), entries: &[Entry]| {
 			for e in entries {
-				if cell == (e.span.x0.max(q.x0), e.span.y0.max(q.y0)) && e.rect.intersects(&area) {
+				if cell == (e.span.x0.max(q.x0), e.span.y0.max(q.y0)) && e.rect.touches(&area) {
 					out.push(e.id);
 				}
 			}
@@ -197,7 +191,7 @@ impl Grid {
 mod tests {
 	use super::*;
 
-	fn ids(grid: &Grid, area: Rect) -> Vec<u64> {
+	fn ids(grid: &Grid, area: DRect) -> Vec<u64> {
 		let mut out = Vec::new();
 		grid.query(area, &mut out);
 		let mut ids: Vec<u64> = out.into_iter().map(|i| i.0).collect();
@@ -208,24 +202,24 @@ mod tests {
 	#[test]
 	fn queries_follow_moves_and_removes() {
 		let mut grid = Grid::default();
-		grid.set(Id(1), Rect::new(0.0, 0.0, 100.0, 100.0));
-		grid.set(Id(2), Rect::new(1000.0, 1000.0, 2000.0, 50.0));
-		grid.set(Id(3), Rect::new(-1e6, -1e6, 2e6, 2e6));
-		grid.set(Id(4), Rect::new(f64::NAN, 0.0, 1.0, 1.0));
-		assert_eq!(ids(&grid, Rect::new(50.0, 50.0, 10.0, 10.0)), [1, 3]);
-		assert_eq!(ids(&grid, Rect::new(2500.0, 1020.0, 10.0, 10.0)), [2, 3]);
-		assert_eq!(ids(&grid, Rect::new(-1e7, -1e7, 2e7, 2e7)), [1, 2, 3]);
+		grid.set(Id(1), DRect::new(0.0, 0.0, 100.0, 100.0));
+		grid.set(Id(2), DRect::new(1000.0, 1000.0, 2000.0, 50.0));
+		grid.set(Id(3), DRect::new(-1e6, -1e6, 2e6, 2e6));
+		grid.set(Id(4), DRect::new(f64::NAN, 0.0, 1.0, 1.0));
+		assert_eq!(ids(&grid, DRect::new(50.0, 50.0, 10.0, 10.0)), [1, 3]);
+		assert_eq!(ids(&grid, DRect::new(2500.0, 1020.0, 10.0, 10.0)), [2, 3]);
+		assert_eq!(ids(&grid, DRect::new(-1e7, -1e7, 2e7, 2e7)), [1, 2, 3]);
 
-		grid.set(Id(1), Rect::new(5000.0, 5000.0, 10.0, 10.0));
-		assert_eq!(ids(&grid, Rect::new(50.0, 50.0, 10.0, 10.0)), [3]);
-		assert_eq!(ids(&grid, Rect::new(5005.0, 5005.0, 1.0, 1.0)), [1, 3]);
-		grid.set(Id(1), Rect::new(5001.0, 5001.0, 10.0, 10.0));
-		assert_eq!(ids(&grid, Rect::new(5010.5, 5010.5, 0.1, 0.1)), [1, 3]);
+		grid.set(Id(1), DRect::new(5000.0, 5000.0, 10.0, 10.0));
+		assert_eq!(ids(&grid, DRect::new(50.0, 50.0, 10.0, 10.0)), [3]);
+		assert_eq!(ids(&grid, DRect::new(5005.0, 5005.0, 1.0, 1.0)), [1, 3]);
+		grid.set(Id(1), DRect::new(5001.0, 5001.0, 10.0, 10.0));
+		assert_eq!(ids(&grid, DRect::new(5010.5, 5010.5, 0.1, 0.1)), [1, 3]);
 
 		grid.remove(Id(3));
 		grid.remove(Id(2));
 		grid.remove(Id(99));
-		assert_eq!(ids(&grid, Rect::new(-1e7, -1e7, 2e7, 2e7)), [1]);
+		assert_eq!(ids(&grid, DRect::new(-1e7, -1e7, 2e7, 2e7)), [1]);
 		assert_eq!(grid.len(), 2);
 		grid.remove(Id(1));
 		grid.remove(Id(4));
@@ -236,9 +230,9 @@ mod tests {
 	fn page_sized_shapes_go_to_the_big_list() {
 		// Both axes saturate to the full i32 range: 2^32 × 2^32 cells.
 		let mut grid = Grid::default();
-		grid.set(Id(1), Rect::new(-1e20, -1e20, 2e20, 2e20));
+		grid.set(Id(1), DRect::new(-1e20, -1e20, 2e20, 2e20));
 		assert!(grid.cells.is_empty());
-		assert_eq!(ids(&grid, Rect::new(0.0, 0.0, 1.0, 1.0)), [1]);
-		assert_eq!(ids(&grid, Rect::new(-1e20, -1e20, 2e20, 2e20)), [1]);
+		assert_eq!(ids(&grid, DRect::new(0.0, 0.0, 1.0, 1.0)), [1]);
+		assert_eq!(ids(&grid, DRect::new(-1e20, -1e20, 2e20, 2e20)), [1]);
 	}
 }

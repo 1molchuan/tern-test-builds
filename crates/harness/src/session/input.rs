@@ -99,12 +99,12 @@ impl<A: Harness> Session<A> {
 
 	/// Moves the pointer to `to` in `steps` interpolated moves (Playwright
 	/// `mouse.move`).
-	pub(super) fn move_to(&mut self, to: [f32; 2], steps: u32, mods: Modifiers) {
+	pub(super) fn move_to(&mut self, to: platform::Vec2, steps: u32, mods: Modifiers) {
 		let from = self.docs[self.target].slot.pointer;
 		for i in 1..=steps.max(1) {
 			let t = i as f32 / steps.max(1) as f32;
-			let x = from[0] + (to[0] - from[0]) * t;
-			let y = from[1] + (to[1] - from[1]) * t;
+			let x = from.x + (to.x - from.x) * t;
+			let y = from.y + (to.y - from.y) * t;
 			self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 		}
 		self.docs[self.target].slot.pointer = to;
@@ -113,9 +113,9 @@ impl<A: Harness> Session<A> {
 
 	/// Moves the pointer to `to` in one move (the cursor sits where a
 	/// trackpad gesture happens); returns it as a platform point.
-	pub(super) fn move_to_point(&mut self, to: [f32; 2]) -> platform::Point {
+	pub(super) fn move_to_point(&mut self, to: platform::Vec2) -> platform::Vec2 {
 		self.move_to(to, 1, Modifiers::default());
-		platform::Point::new(to[0], to[1])
+		to
 	}
 
 	/// Feeds a gesture's events to the target on the virtual clock: each

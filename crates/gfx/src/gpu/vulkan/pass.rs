@@ -4,6 +4,7 @@
 //! no dynamic rendering ([`create`]).
 
 use ash::vk;
+use stencil_color::PremulRgba;
 
 use crate::gpu::{Load, Store};
 
@@ -66,7 +67,7 @@ pub struct Plan {
 	/// stores: the render area.
 	pub area:  [u32; 4],
 	/// The color it clears to.
-	pub clear: [f32; 4],
+	pub clear: PremulRgba,
 }
 
 /// The pass of `color` (resolving into `resolve`, with `depth`) that
@@ -89,7 +90,7 @@ pub fn plan(
 	let area = area.unwrap_or(whole);
 	let (load_op, before, clear) = match load {
 		Load::Clear(clear) => (vk::AttachmentLoadOp::CLEAR, vk::ImageLayout::UNDEFINED, clear),
-		Load::Load => (vk::AttachmentLoadOp::LOAD, color.rest, [0.0; 4]),
+		Load::Load => (vk::AttachmentLoadOp::LOAD, color.rest, PremulRgba([0.0; 4])),
 	};
 	let store_op = match store {
 		Store::Store => vk::AttachmentStoreOp::STORE,
@@ -150,7 +151,7 @@ pub fn pipeline_key(format: vk::Format, samples: u32, depth: Option<vk::Format>)
 		rest: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 		..target(format)
 	});
-	plan(target(format), None, depth, Load::Clear([0.0; 4]), Store::Store, None).key
+	plan(target(format), None, depth, Load::Clear(PremulRgba([0.0; 4])), Store::Store, None).key
 }
 
 /// `area` grown to whole multiples of `granularity` (the device's render
@@ -263,6 +264,7 @@ mod tests {
 	use ash::vk::{
 		AttachmentLoadOp as L, AttachmentStoreOp as S, Extent2D, Format, ImageLayout as I,
 	};
+	use stencil_color::PremulRgba;
 
 	use super::{Target, align_area, pipeline_key, plan};
 	use crate::gpu::{Load, Store};
@@ -288,9 +290,16 @@ mod tests {
 	#[test]
 	fn a_clear_never_loads_and_covers_the_whole_attachment() {
 		let canvas = target(I::SHADER_READ_ONLY_OPTIMAL, 1);
-		let plan = plan(canvas, None, None, Load::Clear([0.0, 0.0, 0.0, 1.0]), Store::Store, None);
+		let plan = plan(
+			canvas,
+			None,
+			None,
+			Load::Clear(PremulRgba([0.0, 0.0, 0.0, 1.0])),
+			Store::Store,
+			None,
+		);
 		assert_eq!(plan.area, [0, 0, 100, 80]);
-		assert_eq!(plan.clear, [0.0, 0.0, 0.0, 1.0]);
+		assert_eq!(plan.clear, PremulRgba([0.0, 0.0, 0.0, 1.0]));
 		let ops = plan.key.color.ops;
 		assert_eq!((ops.load, ops.before), (L::CLEAR, I::UNDEFINED));
 	}
@@ -304,8 +313,14 @@ mod tests {
 			rest: I::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
 			..samples
 		};
-		let plan =
-			plan(samples, Some(resolved), Some(depth), Load::Clear([0.0; 4]), Store::Discard, None);
+		let plan = plan(
+			samples,
+			Some(resolved),
+			Some(depth),
+			Load::Clear(PremulRgba([0.0; 4])),
+			Store::Discard,
+			None,
+		);
 		let color = plan.key.color.ops;
 		assert_eq!((color.load, color.store), (L::CLEAR, S::DONT_CARE));
 		let resolve = plan.key.resolve.unwrap();

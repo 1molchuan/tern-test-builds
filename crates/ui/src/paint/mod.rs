@@ -77,6 +77,7 @@ use std::{
 
 use stencil_color::Rgba;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Vec2;
 
 pub use self::{
 	background::stops as gradient_stops,
@@ -114,7 +115,7 @@ pub struct WindowCorners {
 impl WindowCorners {
 	/// The rounded viewport of a `width` × `height` document.
 	pub fn shape(self, size: gfx::Size) -> (gfx::Rect, gfx::Radii) {
-		let rect = gfx::Rect::new(0.0, 0.0, size.w, size.h);
+		let rect = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, size);
 		(rect, gfx::Radii::all(self.radius).clamped(&rect))
 	}
 }
@@ -156,12 +157,12 @@ pub struct InlinePaintCx<'a> {
 	pub root:         NodeId,
 	/// Its border-box top-left in scene coordinates, its scroll applied:
 	/// where its paragraphs' holder coordinates start.
-	pub origin:       [f32; 2],
+	pub origin:       gfx::Vec2,
 	/// Texels per CSS px of the current layer's raster.
 	pub scale:        f32,
 	/// Raster translation of the current layer (texel fractions): local `x`
 	/// lands on texel `x·scale + offset`.
-	pub offset:       [f32; 2],
+	pub offset:       gfx::Vec2,
 	/// Document time in ms.
 	pub now:          f64,
 	/// The subtree a capture restricts inline paint to.
@@ -187,7 +188,7 @@ pub struct PaintCx<'a> {
 	/// The node being painted.
 	pub node:    NodeId,
 	/// Border-box top-left in scene coordinates.
-	pub origin:  [f32; 2],
+	pub origin:  gfx::Vec2,
 	/// The content box in scene coordinates.
 	pub content: gfx::Rect,
 	/// The node's computed style (for `color`, `stroke`, `stroke-width`, …).
@@ -214,7 +215,7 @@ pub struct PaintCx<'a> {
 	/// Inputs a painter read that affect whether its list can be kept.
 	list:        Option<&'a ListPaint>,
 	/// The snapping origin [`Self::content`] was snapped from.
-	snap:        [f32; 2],
+	snap:        stencil_math::Vec2,
 }
 
 #[derive(Default)]
@@ -325,10 +326,10 @@ impl PaintCx<'_> {
 	/// position would narrow by its ratio whenever its box snaps a px
 	/// shorter. The rect may overflow the box (`cover`, `none`): clip to
 	/// [`Self::content`].
-	pub fn object_rect(&self, natural: [f32; 2]) -> gfx::Rect {
+	pub fn object_rect(&self, natural: gfx::Size) -> gfx::Rect {
 		let l = &self.doc.node(self.node).layout;
 		let layout = geometry::BoxGeom {
-			border:  gfx::Rect::new(self.origin[0], self.origin[1], l.width, l.height),
+			border:  gfx::Rect::from_origin_size(self.origin, gfx::Size::new(l.width, l.height)),
 			radii:   gfx::Radii::ZERO,
 			widths:  l.border,
 			padding: l.padding,
@@ -380,12 +381,13 @@ impl PaintCx<'_> {
 		// texels land where they would inline.
 		let [x0, y0] = [bounds.x, bounds.y].map(|v| (v * scale).floor() / scale);
 		let [x1, y1] = [bounds.right(), bounds.bottom()].map(|v| (v * scale).ceil() / scale);
-		let size = [x1 - x0, y1 - y0];
-		if !(size[0] > 0.0 && size[1] > 0.0 && size[0].is_finite() && size[1].is_finite()) {
+		let size = gfx::Size::new(x1 - x0, y1 - y0);
+		if !(size.w > 0.0 && size.h > 0.0 && size.w.is_finite() && size.h.is_finite()) {
 			return;
 		}
-		let rect = gfx::Rect::new(x0, y0, size[0], size[1]);
-		let phase = [self.origin[0] - x0, self.origin[1] - y0];
+		let at = gfx::Vec2::new(x0, y0);
+		let rect = gfx::Rect::from_origin_size(at, size);
+		let phase = self.origin - at;
 		let entry = self.retained.entry(self.node, key, self.frame);
 		if let Some(last) = entry.current(version, scale, phase, size) {
 			self.scene.fragment(rect, last);
@@ -412,7 +414,7 @@ impl PaintCx<'_> {
 			wake: self.wake,
 			view: None,
 			list: self.list,
-			snap: [self.snap[0] - x0, self.snap[1] - y0],
+			snap: self.snap - at,
 		});
 		let fragment = self.retained.entry(self.node, key, self.frame).store(
 			recording,
@@ -457,9 +459,9 @@ fn fit_keyword(style: &ComputedStyle) -> crate::css::Keyword {
 /// Places an image of `natural` size in `bounds` by `object-fit` keyword
 /// `fit` (`fill`, `contain`, `cover`, `none`, `scale-down`), centered. An
 /// image without a natural size fills the box.
-pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: [f32; 2]) -> gfx::Rect {
+pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: gfx::Size) -> gfx::Rect {
 	use crate::css::Keyword as K;
-	let [nw, nh] = natural;
+	let (nw, nh) = (natural.w, natural.h);
 	if !(nw > 0.0 && nh > 0.0) || fit == K::Fill {
 		return bounds;
 	}
@@ -470,12 +472,12 @@ pub fn object_fit(fit: crate::css::Keyword, bounds: gfx::Rect, natural: [f32; 2]
 		K::ScaleDown => contain.min(1.0),
 		_ => contain,
 	};
-	let (w, h) = (nw * scale, nh * scale);
-	gfx::Rect::new(bounds.x + (bounds.w - w) * 0.5, bounds.y + (bounds.h - h) * 0.5, w, h)
+	let size = gfx::Size::new(nw, nh) * scale;
+	gfx::Rect::from_center_size(bounds.center(), size)
 }
 
 /// `(size, radii)` of a box's border-box radii at a border-box size.
-type SizedRadii = Cell<Option<([f32; 2], gfx::Radii)>>;
+type SizedRadii = Cell<Option<(gfx::Size, gfx::Radii)>>;
 
 /// A computed style newer than the cached one with its look.
 type Memo = Option<Box<(Rc<ComputedStyle>, look::Look)>>;
@@ -567,9 +569,9 @@ pub struct Raster {
 	/// Raster scale used.
 	scale:       f32,
 	/// Raster translation used (texel fractions).
-	offset:      [f32; 2],
+	offset:      gfx::Vec2,
 	/// Screen position of the layer's local origin (viewport CSS px).
-	translation: [f32; 2],
+	translation: gfx::Vec2,
 }
 
 /// Caches reused across builds.
@@ -860,9 +862,9 @@ fn outside_alike(a: &ComputedStyle, b: &ComputedStyle) -> bool {
 #[derive(Debug)]
 struct Placement {
 	/// Its translation in the space around it.
-	at:       [f32; 2],
+	at:       stencil_math::Vec2,
 	/// Its border-box size.
-	size:     [f32; 2],
+	size:     gfx::Size,
 	/// Whether the root records into a window instead of always using its
 	/// whole border box.
 	windowed: bool,
@@ -1780,7 +1782,7 @@ pub(crate) fn capture_in(
 		let mut local: Option<gfx::Rect> = None;
 		for inline in holder.layout.inline.iter().chain(&holder.layout.anonymous) {
 			let mut include = |rect| {
-				let rect = convert::rect4(rect).translate(-scroll[0], -scroll[1]);
+				let rect = rect - scroll;
 				local = Some(local.map_or(rect, |bounds| bounds.union(&rect)));
 			};
 			if inline.span_rects(node).next().is_some() {
@@ -1872,7 +1874,7 @@ pub(crate) fn capture_in(
 		let bounds = geometry::map_rect(&(inverse * to_viewport), &local_bounds);
 		(inverse, scale, align(bounds, scale))
 	} else {
-		(glam::Mat4::IDENTITY, doc.scale, viewport_bounds)
+		(stencil_math::Mat4::IDENTITY, doc.scale, viewport_bounds)
 	};
 	let pixel_size =
 		[(capture_bounds.w * scale).round() as u32, (capture_bounds.h * scale).round() as u32];
@@ -1889,11 +1891,13 @@ pub(crate) fn capture_in(
 	}
 	let mut scene = gfx::Scene::new();
 	let mut crop = gfx::Layer::new(viewport_bounds);
-	crop.transform =
-		glam::Mat4::from_translation(glam::Vec3::new(-capture_bounds.x, -capture_bounds.y, 0.0))
-			* to_capture;
+	crop.transform = stencil_math::Mat4::from_translation(stencil_math::Vec3::new(
+		-capture_bounds.x,
+		-capture_bounds.y,
+		0.0,
+	)) * to_capture;
 	crop.raster_scale = Some(doc.scale);
-	crop.raster_offset = Some([0.0; 2]);
+	crop.raster_offset = Some(Vec2::splat(0.0));
 	scene.push_layer(crop);
 	let corners = space
 		.is_none()
@@ -2206,17 +2210,35 @@ mod tests {
 		use crate::css::Keyword as K;
 		let bounds = gfx::Rect::new(10.0, 20.0, 300.0, 150.0);
 		let fit = |k, natural| super::object_fit(k, bounds, natural);
-		assert_eq!(fit(K::Fill, [10.0, 10.0]), bounds);
-		assert_eq!(fit(K::Contain, [100.0, 100.0]), gfx::Rect::new(85.0, 20.0, 150.0, 150.0));
-		assert_eq!(fit(K::Contain, [400.0, 100.0]), gfx::Rect::new(10.0, 57.5, 300.0, 75.0));
-		assert_eq!(fit(K::Cover, [100.0, 100.0]), gfx::Rect::new(10.0, -55.0, 300.0, 300.0));
-		assert_eq!(fit(K::None, [40.0, 20.0]), gfx::Rect::new(140.0, 85.0, 40.0, 20.0));
-		assert_eq!(fit(K::None, [600.0, 20.0]), gfx::Rect::new(-140.0, 85.0, 600.0, 20.0));
+		assert_eq!(fit(K::Fill, gfx::Size::new(10.0, 10.0)), bounds);
+		assert_eq!(
+			fit(K::Contain, gfx::Size::new(100.0, 100.0)),
+			gfx::Rect::new(85.0, 20.0, 150.0, 150.0)
+		);
+		assert_eq!(
+			fit(K::Contain, gfx::Size::new(400.0, 100.0)),
+			gfx::Rect::new(10.0, 57.5, 300.0, 75.0)
+		);
+		assert_eq!(
+			fit(K::Cover, gfx::Size::new(100.0, 100.0)),
+			gfx::Rect::new(10.0, -55.0, 300.0, 300.0)
+		);
+		assert_eq!(fit(K::None, gfx::Size::new(40.0, 20.0)), gfx::Rect::new(140.0, 85.0, 40.0, 20.0));
+		assert_eq!(
+			fit(K::None, gfx::Size::new(600.0, 20.0)),
+			gfx::Rect::new(-140.0, 85.0, 600.0, 20.0)
+		);
 		// `scale-down`: the smaller of `none` and `contain`.
-		assert_eq!(fit(K::ScaleDown, [40.0, 20.0]), fit(K::None, [40.0, 20.0]));
-		assert_eq!(fit(K::ScaleDown, [600.0, 600.0]), fit(K::Contain, [600.0, 600.0]));
+		assert_eq!(
+			fit(K::ScaleDown, gfx::Size::new(40.0, 20.0)),
+			fit(K::None, gfx::Size::new(40.0, 20.0))
+		);
+		assert_eq!(
+			fit(K::ScaleDown, gfx::Size::new(600.0, 600.0)),
+			fit(K::Contain, gfx::Size::new(600.0, 600.0))
+		);
 		// No natural size: the box.
-		assert_eq!(fit(K::Contain, [0.0, 10.0]), bounds);
+		assert_eq!(fit(K::Contain, gfx::Size::new(0.0, 10.0)), bounds);
 	}
 
 	/// A pane holding a row of text and a box beside it; returns the pane,
@@ -2275,7 +2297,7 @@ mod tests {
 		let first = doc
 			.fragment(pane)
 			.expect("the first paint records the pane");
-		assert_eq!(first.size, [200.0, 100.0]);
+		assert_eq!((first.size.w, first.size.h), (200.0, 100.0));
 		assert_eq!(references(&doc), 1);
 		assert_eq!(paint(&mut doc, 16.0), (0, 1), "nothing changed");
 		doc.style(side).text(Property::BackgroundColor, "#f00");
@@ -2597,7 +2619,7 @@ mod tests {
 		doc.style(host).set(Property::Top, -10.0);
 		assert_eq!(paint(&mut doc, 16.0), (1, 0), "the shown part left the first window");
 		let grown = doc.fragment(rows).expect("recorded");
-		assert!(grown.size[1] < 2000.0, "the window holds {:?} of the rows", grown.size);
+		assert!(grown.size.h < 2000.0, "the window holds {:?} of the rows", grown.size);
 		for (i, top) in [-30.0, -60.0, -40.0].into_iter().enumerate() {
 			doc.style(host).set(Property::Top, top);
 			let t = 32.0 + 16.0 * f64::from(u8::try_from(i).unwrap_or(0));
@@ -2772,7 +2794,7 @@ mod tests {
 		let [_, Ok(fragment), Err(SnapshotError::NoPaintBox)] = app.got.as_slice() else {
 			panic!("{:?}", app.got);
 		};
-		assert_eq!(fragment.size, [200.0, 100.0]);
+		assert_eq!((fragment.size.w, fragment.size.h), (200.0, 100.0));
 		let latest = app
 			.ui
 			.fragment(pane)
@@ -2844,7 +2866,7 @@ mod tests {
 	/// One change to the page.
 	#[derive(Clone, Copy, Debug)]
 	enum Edit {
-		Resize([f32; 2]),
+		Resize(gfx::Size),
 		Toggle(usize, &'static str, bool),
 		Text(usize, usize),
 		Scroll(usize, f32),
@@ -2863,7 +2885,10 @@ mod tests {
 				9 => Self::Reparent(rng.below(64), rng.below(64)),
 				10 => Self::ZIndex(rng.below(64), Z[rng.below(Z.len())]),
 				11 => Self::Position(rng.below(64), POSITIONS[rng.below(POSITIONS.len())]),
-				0 | 1 => Self::Resize([(500 + rng.below(700)) as f32, (300 + rng.below(500)) as f32]),
+				0 | 1 => Self::Resize(gfx::Size::new(
+					(500 + rng.below(700)) as f32,
+					(300 + rng.below(500)) as f32,
+				)),
 				2 | 3 => {
 					Self::Toggle(rng.below(64), CLASSES[rng.below(CLASSES.len())], rng.below(2) == 0)
 				},
@@ -2943,7 +2968,7 @@ mod tests {
 
 		fn apply(&mut self, doc: &mut Document, edit: Edit) {
 			match edit {
-				Edit::Resize([w, h]) => doc.set_viewport(w, h, 2.0),
+				Edit::Resize(size) => doc.set_viewport(size.w, size.h, 2.0),
 				Edit::Toggle(i, class, on) => {
 					if let Some(n) = self.pick(doc, i) {
 						doc.toggle_class(n, class, on);

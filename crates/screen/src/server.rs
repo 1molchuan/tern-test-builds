@@ -95,7 +95,7 @@ struct Notes {
 	/// The newest pointer shape.
 	cursor:   Option<Cursor>,
 	/// The pointer's newest position.
-	at:       Option<[f32; 2]>,
+	at:       Option<stencil_math::Vec2>,
 	/// Capture stopped for good.
 	failed:   Option<Failure>,
 	/// The host's displays changed.
@@ -245,7 +245,7 @@ impl Shared {
 
 	/// The pointer moved ([`Sink::cursor_at`]).
 	pub fn cursor_at(&self, x: f32, y: f32) {
-		self.notes.lock().at = Some([x, y]);
+		self.notes.lock().at = Some(stencil_math::Vec2::new(x, y));
 		self.nudge();
 	}
 
@@ -348,9 +348,9 @@ struct Live {
 	/// The pointer shape last sent.
 	cursor:        Option<Cursor>,
 	/// The newest pointer position, not sent yet.
-	at:            Option<[f32; 2]>,
+	at:            Option<stencil_math::Vec2>,
 	/// The pointer position last sent.
-	at_sent:       Option<[f32; 2]>,
+	at_sent:       Option<stencil_math::Vec2>,
 	/// When it went out.
 	at_sent_since: Option<Instant>,
 }
@@ -387,7 +387,7 @@ struct Held {
 	/// Buttons down.
 	buttons: Buttons,
 	/// Where the pointer was put last.
-	pointer: Option<[f32; 2]>,
+	pointer: Option<stencil_math::Vec2>,
 	/// The host refused the last input.
 	refused: bool,
 }
@@ -604,13 +604,13 @@ impl Session {
 		}
 		let now = Instant::now();
 		let due = |since: Option<Instant>| since.is_none_or(|t| now >= t + INTERVAL);
-		if let Some([x, y]) = live.at
+		if let Some(at) = live.at
 			&& due(live.at_sent_since)
 		{
 			live.at = None;
-			live.at_sent = Some([x, y]);
+			live.at_sent = Some(at);
 			live.at_sent_since = Some(now);
-			self.out.emit(Event::CursorAt { x, y });
+			self.out.emit(Event::CursorAt { x: at.x, y: at.y });
 		}
 		if now >= live.clipboard_at {
 			live.clipboard_at = now + CLIPBOARD_POLL;
@@ -787,10 +787,10 @@ impl Inject<'_> {
 	}
 
 	fn motion(&mut self, x: f32, y: f32) {
-		if self.held.pointer != Some([x, y]) {
+		if self.held.pointer != Some(stencil_math::Vec2::new(x, y)) {
 			let result = self.source.motion(x, y);
 			if self.report(result) {
-				self.held.pointer = Some([x, y]);
+				self.held.pointer = Some(stencil_math::Vec2::new(x, y));
 			}
 		}
 	}
@@ -845,9 +845,9 @@ mod tests {
 	/// A call a source received.
 	#[derive(Clone, Debug, PartialEq)]
 	enum Call {
-		Motion(f32, f32),
+		Motion(stencil_math::Vec2),
 		Button(Button, bool),
-		Wheel(f32, f32, bool),
+		Wheel(stencil_math::Vec2, bool),
 		Key(Code, bool),
 		Text(String),
 		Clipboard(String),
@@ -867,7 +867,10 @@ mod tests {
 			if x < 0.0 {
 				return Err(Failure::new(FailureKind::InputPermission, "refused"));
 			}
-			self.log.lock().push(Call::Motion(x, y));
+			self
+				.log
+				.lock()
+				.push(Call::Motion(stencil_math::Vec2::new(x, y)));
 			self.inner.motion(x, y)
 		}
 
@@ -877,7 +880,10 @@ mod tests {
 		}
 
 		fn wheel(&mut self, dx: f32, dy: f32, lines: bool) -> Result<(), Failure> {
-			self.log.lock().push(Call::Wheel(dx, dy, lines));
+			self
+				.log
+				.lock()
+				.push(Call::Wheel(stencil_math::Vec2::new(dx, dy), lines));
 			self.inner.wheel(dx, dy, lines)
 		}
 
@@ -1296,7 +1302,7 @@ mod tests {
 			Call::Key(Code::RIGHT_SHIFT, true),
 			Call::Key(Code::LEFT_SHIFT, false),
 			Call::Key(Code::LEFT_META, true),
-			Call::Motion(1.0, 2.0),
+			Call::Motion(stencil_math::Vec2::new(1.0, 2.0)),
 		]);
 		h.send(Request::Wheel {
 			x:     1.0,
@@ -1309,7 +1315,7 @@ mod tests {
 		assert_eq!(h.calls_after(11, 3), [
 			Call::Key(Code::RIGHT_SHIFT, false),
 			Call::Key(Code::LEFT_META, false),
-			Call::Wheel(0.0, 3.0, true),
+			Call::Wheel(stencil_math::Vec2::new(0.0, 3.0), true),
 		]);
 		assert_eq!(held(&h.calls(14)), (vec![], vec![]));
 	}
@@ -1387,10 +1393,10 @@ mod tests {
 		h.send(Request::Clipboard("copied".into()));
 		let until = Instant::now() + PATIENCE;
 		let (mut at, mut clipboard) = (vec![], None);
-		while clipboard.is_none() || at.last() != Some(&[49.0, 7.0]) {
+		while clipboard.is_none() || at.last() != Some(&stencil_math::Vec2::new(49.0, 7.0)) {
 			assert!(Instant::now() < until, "positions {at:?}, clipboard {clipboard:?}");
 			match h.within(PATIENCE) {
-				Some(Event::CursorAt { x, y }) => at.push([x, y]),
+				Some(Event::CursorAt { x, y }) => at.push(stencil_math::Vec2::new(x, y)),
 				Some(Event::Clipboard(text)) => clipboard = Some(text),
 				Some(Event::Frame { seq, .. }) => h.send(Request::Ack(seq)),
 				_ => {},

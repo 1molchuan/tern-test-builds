@@ -76,12 +76,12 @@ pub enum UrlImage {
 	/// Scale-independent drawing operations.
 	Vector(Arc<gfx::Svg>),
 	/// Uploaded pixels and intrinsic dimensions.
-	Raster { image: gfx::ImageLease, size: [f32; 2] },
+	Raster { image: gfx::ImageLease, size: gfx::Size },
 }
 
 impl UrlImage {
 	/// Intrinsic dimensions in CSS pixels.
-	pub fn size(&self) -> [f32; 2] {
+	pub fn size(&self) -> gfx::Size {
 		match self {
 			Self::Vector(svg) => svg.size(),
 			Self::Raster { size, .. } => *size,
@@ -154,7 +154,7 @@ impl UrlCache {
 		let state = match self.load(url, fonts) {
 			UrlResource::Svg(svg) => State::Loaded(Some(UrlImage::Vector(Arc::new(svg)))),
 			UrlResource::Bitmap(data) => {
-				let size = [data.width as f32, data.height as f32];
+				let size = gfx::Size::new(data.width as f32, data.height as f32);
 				let image = renderer.upload_image(gpu, &data);
 				State::Loaded(Some(UrlImage::Raster {
 					image: renderer.retire_image_on_drop(image),
@@ -395,7 +395,7 @@ mod tests {
 		let UrlResource::Svg(drawing) = cache.load(svg, &mut fonts) else {
 			panic!("a data: SVG stays vector");
 		};
-		assert_eq!(drawing.size(), [16.0, 8.0]);
+		assert_eq!(drawing.size(), gfx::Size::new(16.0, 8.0));
 		assert!(matches!(cache.load("data:image/svg+xml,<nope", &mut fonts), UrlResource::Failed));
 		assert!(!is_data_svg("data:image/png;base64,AAAA"), "rasters go to the loader");
 		assert!(!is_data_svg("/tmp/a.svg"));

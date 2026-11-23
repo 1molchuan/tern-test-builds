@@ -5,8 +5,8 @@
 //! hundreds of sub-pixel edges per bin is what makes dense ink slow when
 //! zoomed out; the thinned copy looks the same.
 
-use glam::DVec2;
 use stencil_gfx as gfx;
+use stencil_math::DVec2;
 
 use super::entry::to_gfx;
 use crate::{

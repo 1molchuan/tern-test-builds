@@ -2,11 +2,11 @@
 //! clone handles and keys go to (tldraw's `getNoteAdjacentPositions` and
 //! `getNoteShapeForAdjacentPosition`).
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DSize, DVec2};
 
 use super::Core;
 use crate::{
-	geom::{self, Rect},
+	geom::{self, DRect},
 	model::{Change, Form, Geo, Id, Kind, Label, Op, Shape, Stroke, TextStyle},
 };
 
@@ -98,14 +98,14 @@ fn occupant(core: &Core, shape: &Shape, except: Id) -> Option<Id> {
 	let mut near = Vec::new();
 	core
 		.doc
-		.query(Rect::new(center.x, center.y, 0.0, 0.0), &mut near);
+		.query(DRect::from_origin_size(center, DSize::ZERO), &mut near);
 	core.doc.paint_order().iter().rev().copied().find(|&id| {
 		id != except
 			&& near.contains(&id)
 			&& core.doc.shape(id).is_some_and(|s| {
 				is_note(s) && {
 					let local = core.doc.transform(id).inverse().transform_point2(center);
-					geom::frame(s).contains(local)
+					geom::frame(s).contains_inclusive(local)
 				}
 			})
 	})
@@ -162,7 +162,7 @@ mod tests {
 		(ed, id)
 	}
 
-	fn frame_of(ed: &Editor, id: Id) -> Rect {
+	fn frame_of(ed: &Editor, id: Id) -> DRect {
 		let s = ed.core.doc.shape(id).unwrap();
 		geom::frame(s).transform(&ed.core.doc.transform(id))
 	}

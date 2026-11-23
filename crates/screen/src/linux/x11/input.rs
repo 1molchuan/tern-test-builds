@@ -57,7 +57,7 @@ pub(super) struct Input {
 	/// X buttons held, bit `n` for button `n`.
 	buttons:  u16,
 	/// Wheel clicks owed (x, y), fractions of the last scrolls.
-	scroll:   [f32; 2],
+	scroll:   stencil_math::Vec2,
 	/// The keyboard mapping; `None` until needed or after it changed.
 	keymap:   Option<Keymap>,
 	/// Spare key codes remapped to a keysym for text, least recently used
@@ -89,7 +89,7 @@ impl Input {
 			xtest,
 			keys: [0; 4],
 			buttons: 0,
-			scroll: [0.0; 2],
+			scroll: stencil_math::Vec2::ZERO,
 			keymap: None,
 			borrowed: Vec::new(),
 		})
@@ -129,7 +129,11 @@ impl Input {
 			if !delta.is_finite() || delta == 0.0 {
 				continue;
 			}
-			let owed = &mut self.scroll[axis];
+			let owed = if axis == 0 {
+				&mut self.scroll.x
+			} else {
+				&mut self.scroll.y
+			};
 			if owed.signum() != delta.signum() {
 				*owed = 0.0;
 			}

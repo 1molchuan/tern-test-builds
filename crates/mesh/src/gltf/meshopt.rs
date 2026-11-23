@@ -5,6 +5,8 @@
 //! color filters. Every read is bounds-checked; output grows block by block
 //! so a lying `count` fails before it allocates more than the stream backs.
 
+use stencil_math::Vec3;
+
 /// Elements in an attribute group.
 const GROUP: usize = 16;
 
@@ -396,7 +398,8 @@ impl Filter {
 		match (self, stride) {
 			(Self::Octahedral, 4) => {
 				for e in data.as_chunks_mut::<4>().0 {
-					let v = octahedral([e[0], e[1], e[2]].map(|b| f32::from(b as i8)), 127.0);
+					let v =
+						octahedral(Vec3::from([e[0], e[1], e[2]].map(|b| f32::from(b as i8))), 127.0);
 					e[..3].copy_from_slice(&v.map(|c| c as i8 as u8));
 				}
 			},
@@ -404,7 +407,7 @@ impl Filter {
 				for e in data.as_chunks_mut::<8>().0 {
 					let input =
 						[0, 1, 2].map(|i| f32::from(i16::from_le_bytes([e[2 * i], e[2 * i + 1]])));
-					let v = octahedral(input, 32767.0);
+					let v = octahedral(Vec3::from(input), 32767.0);
 					for (i, c) in v.into_iter().enumerate() {
 						e[2 * i..2 * i + 2].copy_from_slice(&(c as i16).to_le_bytes());
 					}
@@ -456,9 +459,9 @@ fn round(x: f32) -> i32 {
 
 /// The unit vector an octahedral (x, y, one) triple encodes, scaled to
 /// `max` and rounded.
-fn octahedral([x, y, one]: [f32; 3], max: f32) -> [i32; 3] {
-	let (mut x, mut y) = (x, y);
-	let z = one - x.abs() - y.abs();
+fn octahedral(v: Vec3, max: f32) -> [i32; 3] {
+	let (mut x, mut y) = (v.x, v.y);
+	let z = v.z - x.abs() - y.abs();
 	let t = z.min(0.0);
 	x += if x >= 0.0 { t } else { -t };
 	y += if y >= 0.0 { t } else { -t };

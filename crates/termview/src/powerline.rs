@@ -30,8 +30,8 @@ pub struct Shape {
 /// The sprite of powerline separator `c` (U+E0B0–U+E0BF: the solid and thin
 /// arrows, half circles and slants), or `None` for any other character.
 pub const fn shape(c: char) -> Option<Shape> {
-	const BACKSLASH: &[[f32; 2]] = &[[0.0, 0.0], [1.0, 1.0]];
-	const SLASH: &[[f32; 2]] = &[[1.0, 0.0], [0.0, 1.0]];
+	const BACKSLASH: &[gfx::Vec2] = &[gfx::Vec2 { x: 0.0, y: 0.0 }, gfx::Vec2 { x: 1.0, y: 1.0 }];
+	const SLASH: &[gfx::Vec2] = &[gfx::Vec2 { x: 1.0, y: 0.0 }, gfx::Vec2 { x: 0.0, y: 1.0 }];
 	let outline = match c {
 		'\u{e0b0}' => Outline::Fill(RIGHT),
 		'\u{e0b1}' => Outline::Line(RIGHT),

@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use glam::{
-	Vec3,
-	camera::rh::{proj::directx::perspective, view::look_at_mat4},
-};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{ImageData, Radii, Rect, Scene};
+use stencil_math::{
+	Vec2, Vec3,
+	camera::rh::{proj::directx::perspective, view::look_at_mat4},
+};
 use stencil_model::{Model, ModelMaterial, ModelNode, ModelPart, ModelVertex, ModelView, Topology};
 
 use crate::harness::Case;
@@ -24,9 +24,9 @@ fn sphere(v: &mut Vec<ModelVertex>, ix: &mut Vec<u32>, c: Vec3, r: f32, rings: u
 			let ph = std::f32::consts::TAU * j as f32 / segs as f32;
 			let n = Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
 			v.push(ModelVertex {
-				position: (c + n * r).to_array(),
-				normal: n.to_array(),
-				uv: [j as f32 / segs as f32 * 4.0, i as f32 / rings as f32 * 2.0],
+				position: c + n * r,
+				normal: n,
+				uv: Vec2::new(j as f32 / segs as f32 * 4.0, i as f32 / rings as f32 * 2.0),
 				color: Rgba8::new(230, 200, 180, 255),
 				..Default::default()
 			});

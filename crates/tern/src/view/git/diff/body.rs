@@ -43,6 +43,7 @@ use stencil_git::{
 	repo::{Lines, Open, OpenMode, RowAction},
 };
 use stencil_highlight::{Grammar, Job, Spans, Token};
+use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, Items, NodeId, PointerButton, ScrollBehavior, Tag, Ui,
@@ -576,7 +577,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
 		wrap: (super::wraps(app) && matches!(show, Show::Diff(_))).then(|| {
 			let s = app.ui.client_size(n.scroll);
-			wrap_width([s.w, s.h])
+			wrap_width(s)
 		}),
 		reveal,
 		review,
@@ -644,7 +645,7 @@ fn notes_key(app: &Tern, id: u64, show: &Show, scroll: NodeId) -> Option<(u64, u
 	let mut h = stencil_hash::hasher();
 	comments.hash(&mut h);
 	let s = app.ui.client_size(scroll);
-	Some((h.finish(), wrap_width([s.w, s.h])))
+	Some((h.finish(), wrap_width(s)))
 }
 
 /// The file and side block `id` has open.
@@ -1040,8 +1041,8 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 
 /// The width (px) rows wrap to in a scroller of `size`.
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a clamped px width")]
-const fn wrap_width(size: [f32; 2]) -> u32 {
-	size[0].max(0.0).round() as u32
+const fn wrap_width(size: Size) -> u32 {
+	size.w.max(0.0).round() as u32
 }
 
 /// Applies the unchanged lines around the hunks (folded or revealed), word
@@ -1529,7 +1530,7 @@ pub fn refit(app: &mut Tern, id: u64) {
 		return;
 	};
 	let size = app.ui.client_size(diff.n.scroll);
-	let width = wrap_width([size.w, size.h]);
+	let width = wrap_width(size);
 	let rewrap = diff.body.key.as_ref().is_some_and(|k| {
 		k.wrap.is_some_and(|w| w != width) || k.notes.is_some_and(|(_, w)| w != width)
 	});
@@ -2404,7 +2405,7 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	if b.cols > 0 {
 		return;
 	}
-	let [dx, dy] = ev.delta;
+	let Vec2 { x: dx, y: dy } = ev.delta;
 	let sideways = dx != 0.0;
 	let dx = if ev.mods.shift && dx == 0.0 { dy } else { dx };
 	if dx == 0.0 || (dx.abs() < dy.abs() && !ev.mods.shift) {

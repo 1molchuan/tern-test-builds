@@ -6,6 +6,7 @@ use std::sync::Arc;
 use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{Radii, Rect, Scene};
+use stencil_math::Vec2;
 
 use crate::harness::Case;
 
@@ -27,15 +28,15 @@ fn field(n: u32, r: f32) -> Scene {
 			let (c, w) = (i % cols, i / cols);
 			let t = i as f32 / n as f32;
 			gpu::ColorAnchor {
-				position:  [
+				position:  Vec2::new(
 					(c as f32 + 0.5) * 1280.0 / cols as f32,
 					(w as f32 + 0.5) * 800.0 / rows as f32,
-				],
+				),
 				radius:    r,
 				color:     Rgba::new(t, 1.0 - t, 0.5 + 0.5 * t, 0.6 + 0.4 * t),
-				amplitude: [30.0, 20.0],
-				frequency: [1.0, 0.7],
-				phase:     [t * 6.0, t * 3.0],
+				amplitude: Vec2::new(30.0, 20.0),
+				frequency: Vec2::new(1.0, 0.7),
+				phase:     Vec2::new(t * 6.0, t * 3.0),
 			}
 		})
 		.collect();

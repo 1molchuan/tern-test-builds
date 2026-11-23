@@ -8,6 +8,7 @@
 //! Headless ([`hermetic::session`]).
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -30,11 +31,11 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 
 /// The box (x, y, width, height; px) of the first element `selector`
 /// matches.
-fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
+fn rect(session: &mut Session<Tern>, selector: &str) -> DRect {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	let r = &dump["elements"][0]["rect"];
 	match [0, 1, 2, 3].map(|i| r[i].as_f64()) {
-		[Some(x), Some(y), Some(w), Some(h)] => [x, y, w, h],
+		[Some(x), Some(y), Some(w), Some(h)] => DRect::new(x, y, w, h),
 		_ => panic!("no {selector} box: {dump}"),
 	}
 }
@@ -54,7 +55,7 @@ fn active_shown(session: &mut Session<Tern>, when: &str) {
 	let strip = rect(session, STRIP);
 	let on = rect(session, ACTIVE);
 	assert!(
-		painted(on[0]) >= painted(strip[0]) && painted(on[0] + on[2]) <= painted(strip[0] + strip[2]),
+		painted(on.x) >= painted(strip.x) && painted(on.x + on.w) <= painted(strip.x + strip.w),
 		"{when}, the active tab at {on:?} is scrolled out of the strip at {strip:?}"
 	);
 }
@@ -72,7 +73,7 @@ fn many_tabs_scroll_in_the_strip() {
 	for layout in layouts {
 		run(&mut session, &format!("layout {layout}"));
 		run(&mut session, "wait 300");
-		alone.push(rect(&mut session, ACTIVE)[2]);
+		alone.push(rect(&mut session, ACTIVE).w);
 	}
 	for _ in 0..29 {
 		run(&mut session, "tab new");
@@ -85,12 +86,12 @@ fn many_tabs_scroll_in_the_strip() {
 		let stage = rect(&mut session, "main#panel>div.tn-stage");
 		let add = rect(&mut session, "nav#tabbar>div.tb-in>button.tb-add");
 		assert!(
-			add[0] >= 0.0 && add[0] + add[2] <= WIDTH && add[2] > 0.0,
+			add.x >= 0.0 && add.x + add.w <= WIDTH && add.w > 0.0,
 			"{layout}: New tab at {add:?} runs past the {WIDTH}px window"
 		);
 		let strip = rect(&mut session, STRIP);
-		assert!(strip[0] + strip[2] <= add[0] + 0.5, "{layout}: the tabs at {strip:?} run under +");
-		let width = rect(&mut session, ACTIVE)[2];
+		assert!(strip.x + strip.w <= add.x + 0.5, "{layout}: the tabs at {strip:?} run under +");
+		let width = rect(&mut session, ACTIVE).w;
 		assert!(
 			width >= alone.min(FLOOR) - 0.5,
 			"{layout}: a crowded tab shrank to {width}px ({alone}px alone)"
@@ -101,15 +102,13 @@ fn many_tabs_scroll_in_the_strip() {
 		run(&mut session, "wait 300");
 		active_shown(&mut session, &format!("{layout}, back on the first tab"));
 		let first = rect(&mut session, ACTIVE);
-		run(
-			&mut session,
-			&format!("move {} {}", strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0),
-		);
+		let c = strip.center();
+		run(&mut session, &format!("move {} {}", c.x, c.y));
 		run(&mut session, "wheel 0 120 lines");
 		run(&mut session, "wait 500");
 		let moved = rect(&mut session, ACTIVE);
 		assert!(
-			moved[0] < first[0] - 40.0,
+			moved.x < first.x - 40.0,
 			"{layout}: a mouse wheel over the strip left its first tab at {moved:?} (was {first:?})"
 		);
 		assert_eq!(

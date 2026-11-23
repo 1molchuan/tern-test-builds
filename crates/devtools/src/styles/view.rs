@@ -1846,20 +1846,20 @@ fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
 			.map(|v| if v == "auto" { "-".to_owned() } else { v });
 		slot = ring(ui, slot, "position", position, &text);
 	}
-	slot = ring(ui, slot, "margin", "margin", &b.margin.map(side));
-	slot = ring(ui, slot, "border", "border", &b.border.map(side));
-	slot = ring(ui, slot, "padding", "padding", &b.padding.map(side));
+	slot = ring(ui, slot, "margin", "margin", &b.margin.to_array().map(side));
+	slot = ring(ui, slot, "border", "border", &b.border.to_array().map(side));
+	slot = ring(ui, slot, "padding", "padding", &b.padding.to_array().map(side));
 	let content = text_el(
 		ui,
 		slot,
 		Tag::Div,
 		"dt-cp-content",
-		&format!("{} × {}", trim(b.content[0], 2), trim(b.content[1], 2)),
+		&format!("{} × {}", trim(b.content.w, 2), trim(b.content.h, 2)),
 	);
 	ui.set_attr(
 		content,
 		"aria-label",
-		format!("content {} by {}", trim(b.content[0], 2), trim(b.content[1], 2)),
+		format!("content {} by {}", trim(b.content.w, 2), trim(b.content.h, 2)),
 	);
 }
 

@@ -170,11 +170,11 @@ pub struct Scene {
 	/// Buttons held.
 	buttons: Buttons,
 	/// Where the pointer is.
-	pointer: [f32; 2],
+	pointer: stencil_math::Vec2,
 	/// Characters typed.
 	typed:   u32,
 	/// Wheel px scrolled (right, down).
-	scroll:  [f32; 2],
+	scroll:  stencil_math::Vec2,
 }
 
 impl Scene {
@@ -184,9 +184,9 @@ impl Scene {
 			pixels:  vec![0; WIDTH as usize * HEIGHT as usize * 4],
 			keys:    vec![false; usize::from(u16::MAX) + 1],
 			buttons: Buttons::default(),
-			pointer: [0.0; 2],
+			pointer: stencil_math::Vec2::ZERO,
 			typed:   0,
-			scroll:  [0.0; 2],
+			scroll:  stencil_math::Vec2::ZERO,
 		};
 		scene.fill(Rect { x: 0, y: 0, width: WIDTH, height: HEIGHT }, desktop);
 		scene.fill(MENU, |_, _| [232, 232, 236]);
@@ -222,7 +222,7 @@ impl Scene {
 
 	/// The pointer moved (nothing to draw: the pointer is a cursor shape).
 	pub const fn motion(&mut self, x: f32, y: f32) {
-		self.pointer = [x, y];
+		self.pointer = stencil_math::Vec2::new(x, y);
 	}
 
 	/// A button went down or up: a marker where it went down, and its
@@ -236,7 +236,9 @@ impl Scene {
 		};
 		let mut dirty = vec![self.indicator(button)];
 		if down {
-			let [x, y] = self.pointer.map(|v| v.round().clamp(-1e6, 1e6) as i64);
+			let pointer = self.pointer;
+			let x = pointer.x.round().clamp(-1e6, 1e6) as i64;
+			let y = pointer.y.round().clamp(-1e6, 1e6) as i64;
 			let half = i64::from(MARKER / 2);
 			let x0 = (x - half).clamp(0, i64::from(WIDTH - MARKER)) as u32;
 			let y0 = (y - half).clamp(0, i64::from(HEIGHT - MARKER)) as u32;
@@ -297,8 +299,8 @@ impl Scene {
 	/// A scroll: the stripes move with it. Returns what changed.
 	pub fn wheel(&mut self, dx: f32, dy: f32, lines: bool) -> Rect {
 		let unit = if lines { LINE } else { 1.0 };
-		self.scroll[0] += dx * unit;
-		self.scroll[1] += dy * unit;
+		self.scroll.x += dx * unit;
+		self.scroll.y += dy * unit;
 		self.stripes();
 		STRIPES
 	}
@@ -307,6 +309,7 @@ impl Scene {
 	fn stripes(&mut self) {
 		let [sx, sy] = self
 			.scroll
+			.to_array()
 			.map(|v| (v.floor() as i64).rem_euclid(32) as u32);
 		self.fill(STRIPES, |x, y| {
 			let (x, y) = (x - STRIPES.x + sx, y - STRIPES.y + sy);

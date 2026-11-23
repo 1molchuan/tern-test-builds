@@ -4,9 +4,10 @@
 use std::{borrow::Cow, sync::LazyLock};
 
 use stencil_color::Rgba;
+use stencil_math::Vec2;
 use stencil_ui::gfx;
 
-use super::{flag, r4};
+use super::flag;
 
 /// Floats before the stops in the paint's data: rect, radii, phase.
 const HEAD: usize = 13;
@@ -45,7 +46,7 @@ pub(super) fn register() {
 pub fn perimeter(perimeter: &Perimeter) -> gfx::Paint {
 	let r = &perimeter.radii;
 	let mut data = Vec::with_capacity(HEAD + perimeter.stops.len() * STOP);
-	data.extend_from_slice(&r4(&perimeter.rect));
+	data.extend_from_slice(&perimeter.rect.to_array());
 	data
 		.extend_from_slice(&[r.tl[0], r.tl[1], r.tr[0], r.tr[1], r.br[0], r.br[1], r.bl[0], r.bl[1]]);
 	data.push(perimeter.phase);
@@ -53,7 +54,7 @@ pub fn perimeter(perimeter: &Perimeter) -> gfx::Paint {
 		data.push(stop.offset);
 		data.extend_from_slice(&stop.color.0);
 	}
-	gfx::Paint::Custom { kind: *KIND, data: data.into(), tile: None, offset: [0.0; 2] }
+	gfx::Paint::Custom { kind: *KIND, data: data.into(), tile: None, offset: Vec2::splat(0.0) }
 }
 
 /// The record: header `[4, stop count, phase, tiled]`, the rect (on the
@@ -73,21 +74,25 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 		_ => {},
 	}
 	let tiled = record.tile.is_some();
-	let o = if tiled { [0.0; 2] } else { record.origin };
+	let o = if tiled {
+		gfx::Vec2::ZERO
+	} else {
+		record.origin
+	};
 	let rect = gfx::Rect::new(head[0], head[1], head[2], head[3])
-		.translate(record.offset[0], record.offset[1])
-		.translate(o[0], o[1]);
+		.translate(record.offset.x, record.offset.y)
+		.translate(o.x, o.y);
 	let radii = gfx::Radii {
-		tl: [head[4], head[5]],
-		tr: [head[6], head[7]],
-		br: [head[8], head[9]],
-		bl: [head[10], head[11]],
+		tl: gfx::Vec2::new(head[4], head[5]),
+		tr: gfx::Vec2::new(head[6], head[7]),
+		br: gfx::Vec2::new(head[8], head[9]),
+		bl: gfx::Vec2::new(head[10], head[11]),
 	}
 	.clamped(&rect);
 	let [tile, meta] = record.tile_rows();
 	record.push(&[
 		[4.0, stops.len() as f32, head[12], flag(tiled)],
-		r4(&rect),
+		rect.to_array(),
 		[radii.tl[0], radii.tl[1], radii.tr[0], radii.tr[1]],
 		[radii.br[0], radii.br[1], radii.bl[0], radii.bl[1]],
 		tile,

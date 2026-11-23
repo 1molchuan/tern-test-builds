@@ -207,7 +207,7 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 		release(shared, event);
 	} else if lifted {
 		shared.dispatch(Event::PointerUp {
-			pos: input::position(event).into(),
+			pos: input::position(event).as_vec2(),
 			button: PointerButton::Primary,
 			pointer,
 			mods: input::held_of_mouse(event).modifiers(shared.keymap),
@@ -264,7 +264,7 @@ fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
 	};
 	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
 	shared.dispatch(Event::PointerDown {
-		pos: pos.into(),
+		pos: pos.as_vec2(),
 		button: PointerButton::Primary,
 		clicks,
 		pointer,
@@ -287,7 +287,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 		let hovering = pointer.kind == PointerType::Pen && event.buttons() == 0;
 		if down || hovering {
 			shared.dispatch(Event::PointerMove {
-				pos: input::position(event).into(),
+				pos: input::position(event).as_vec2(),
 				pressed: down,
 				pointer,
 				mods: input::held_of_mouse(event).modifiers(shared.keymap),
@@ -306,7 +306,7 @@ fn pointer_move(shared: &Shared, event: &web_sys::Event) {
 		return;
 	}
 	shared.dispatch(Event::PointerMove {
-		pos:     input::position(event).into(),
+		pos:     input::position(event).as_vec2(),
 		pressed: event.buttons() & 0b111 != 0,
 		pointer: Pointer::MOUSE,
 		mods:    input::held_of_mouse(event).modifiers(shared.keymap),
@@ -335,7 +335,7 @@ fn press(shared: &Shared, event: &MouseEvent) {
 	shared.last_press.set(Some(press));
 	let clicks = press.clicks;
 	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
-	let pos = pos.into();
+	let pos = pos.as_vec2();
 	shared.dispatch(Event::PointerDown { pos, button, clicks, pointer: Pointer::MOUSE, mods });
 }
 
@@ -345,7 +345,7 @@ fn release(shared: &Shared, event: &MouseEvent) {
 		return;
 	};
 	let mods = input::held_of_mouse(event).modifiers(shared.keymap);
-	let pos = input::position(event).into();
+	let pos = input::position(event).as_vec2();
 	shared.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
 }
 
@@ -355,11 +355,11 @@ fn release(shared: &Shared, event: &MouseEvent) {
 /// consume it.
 fn wheel(shared: &Shared, event: &web_sys::Event) {
 	let event: &WheelEvent = event.unchecked_ref();
-	let pos = input::position(event).into();
+	let pos = input::position(event).as_vec2();
 	let factor = match event.delta_mode() {
 		WheelEvent::DOM_DELTA_PIXEL => 1.0,
 		WheelEvent::DOM_DELTA_LINE => LINE_PIXELS,
-		_ => shared.size().height,
+		_ => shared.size().h,
 	};
 	let (dx, dy) = (event.delta_x() * factor, event.delta_y() * factor);
 	let held = input::held_of_mouse(event);
@@ -424,7 +424,7 @@ fn gesture(shared: &Shared, event: &web_sys::Event, phase: ScrollPhase) {
 	let rotation = Some(event.rotation())
 		.filter(|rotation| rotation.is_finite())
 		.unwrap_or(last.rotation);
-	let pos = input::gesture_position(event, &shared.canvas).into();
+	let pos = input::gesture_position(event, &shared.canvas).as_vec2();
 	let delta = scale / last.scale - 1.0;
 	let magnify = (phase != ScrollPhase::Changed || delta != 0.0).then_some(Event::Magnify {
 		pos,

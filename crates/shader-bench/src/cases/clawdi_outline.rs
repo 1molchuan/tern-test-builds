@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use stencil_color::Rgba;
 use stencil_gfx::{
-	Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, register_filter,
+	Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, Size, Vec2, register_filter,
 };
 
 use crate::harness::Case;
@@ -54,12 +54,14 @@ fn sprite(scene: &mut Scene, rect: Rect, cells: u32, seed: u32) {
 	for y in 0..cells {
 		for x in 0..cells {
 			let h = (x * 7 + y * 13 + seed * 31) % 11;
-			let dx = (x as f32 - cells as f32 / 2.0).abs();
-			let dy = (y as f32 - cells as f32 / 2.0).abs();
-			if dx * dx + dy * dy < (cells * cells) as f32 / 5.0 && h != 0 {
+			let d = Vec2::new(x as f32, y as f32) - cells as f32 / 2.0;
+			if d.length_squared() < (cells * cells) as f32 / 5.0 && h != 0 {
 				let shade = h as f32 / 11.0;
 				scene.fill(
-					Rect::new(rect.x + x as f32 * c, rect.y + y as f32 * c, c, c),
+					Rect::from_origin_size(
+						rect.origin() + Vec2::new(x as f32, y as f32) * c,
+						Size::new(c, c),
+					),
 					Radii::all(0.0),
 					&Paint::Solid(Rgba::new(shade, 0.6, 1.0 - shade, 1.0)),
 				);

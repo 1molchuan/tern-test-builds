@@ -7,32 +7,34 @@
 //! with the pointer (drag, fling, focus growth, decks) is view state; only
 //! the landing is a session change, so one gesture publishes once.
 
+use stencil_math::Size;
+
 use super::{Body, Pane, Session, Tab, Toast, hosts};
 use crate::layout::{self, Corner, Dir, MIN_SIZE, Node, Pip, Removed, Side};
 
 /// A browser `PiP`'s default outer size (a 16:9 page under the head strip).
-pub const BROWSER_SIZE: (f32, f32) = (420.0, 260.0);
+pub const BROWSER_SIZE: Size = Size::new(420.0, 260.0);
 /// A terminal `PiP`'s default outer size.
-pub const TERMINAL_SIZE: (f32, f32) = (480.0, 280.0);
+pub const TERMINAL_SIZE: Size = Size::new(480.0, 280.0);
 /// A file `PiP`'s default outer size.
-pub const FILE_SIZE: (f32, f32) = (420.0, 300.0);
+pub const FILE_SIZE: Size = Size::new(420.0, 300.0);
 /// A process `PiP`'s default outer size (the table's busiest rows).
-pub const PROCS_SIZE: (f32, f32) = (460.0, 300.0);
+pub const PROCS_SIZE: Size = Size::new(460.0, 300.0);
 /// A SQLite `PiP`'s default outer size (the header and a few rows).
-pub const SQLITE_SIZE: (f32, f32) = (480.0, 320.0);
+pub const SQLITE_SIZE: Size = Size::new(480.0, 320.0);
 /// A notebook `PiP`'s default outer size (the toolbar and a cell or two).
-pub const NOTEBOOK_SIZE: (f32, f32) = (480.0, 320.0);
+pub const NOTEBOOK_SIZE: Size = Size::new(480.0, 320.0);
 /// A board `PiP`'s default outer size (a lane or two of a few cards).
-pub const BOARD_SIZE: (f32, f32) = (480.0, 340.0);
+pub const BOARD_SIZE: Size = Size::new(480.0, 340.0);
 /// A canvas `PiP`'s default outer size (a 4:3 sketch).
-pub const CANVAS_SIZE: (f32, f32) = (440.0, 330.0);
+pub const CANVAS_SIZE: Size = Size::new(440.0, 330.0);
 /// A screen `PiP`'s default outer size (a 16:10 display under the toolbar).
-pub const SCREEN_SIZE: (f32, f32) = (480.0, 330.0);
+pub const SCREEN_SIZE: Size = Size::new(480.0, 330.0);
 /// A profile `PiP`'s default outer size (the bar and a flame graph's top
 /// levels).
-pub const PROFILE_SIZE: (f32, f32) = (520.0, 320.0);
+pub const PROFILE_SIZE: Size = Size::new(520.0, 320.0);
 /// A Carly `PiP`'s default outer size (a phone-like column of messages).
-pub const CARLY_SIZE: (f32, f32) = (340.0, 420.0);
+pub const CARLY_SIZE: Size = Size::new(340.0, 420.0);
 /// How many `PiPs` one owner takes before a gentle warning.
 const MANY: usize = 8;
 /// Why a `PiP` became its tab's block: the block it floated over closed.
@@ -113,7 +115,7 @@ impl Tab {
 }
 
 /// The outer size a `PiP` of `pane` starts at.
-pub const fn default_size(pane: &Pane) -> (f32, f32) {
+pub const fn default_size(pane: &Pane) -> Size {
 	match pane.body {
 		Body::Program => TERMINAL_SIZE,
 		Body::Browser(_) => BROWSER_SIZE,
@@ -271,8 +273,8 @@ impl Session {
 	/// Notes browser `PiP` `pip`'s page layout size (CSS px, the size it had
 	/// as a split block): it is scaled to its card, never reflowed, so it
 	/// is kept exactly (a floor would reflow a narrow split's page on pop).
-	pub fn set_pip_natural(&mut self, pip: u64, (w, h): (f32, f32)) {
-		let size = (w.round().max(1.0), h.round().max(1.0));
+	pub fn set_pip_natural(&mut self, pip: u64, size: Size) {
+		let size = size.round().max(Size::new(1.0, 1.0));
 		if let Some(p) = self.tabs.iter_mut().find_map(|t| t.pip_mut(pip))
 			&& p.natural != Some(size)
 		{
@@ -368,8 +370,8 @@ impl Session {
 
 	/// Sets `PiP` `pip`'s glance (or `focused`) size, no smaller than
 	/// [`MIN_SIZE`] (the frame's clamp is each window's).
-	pub fn resize_pip(&mut self, pip: u64, (w, h): (f32, f32), focused: bool) {
-		let size = (w.max(MIN_SIZE.0).round(), h.max(MIN_SIZE.1).round());
+	pub fn resize_pip(&mut self, pip: u64, size: Size, focused: bool) {
+		let size = size.max(MIN_SIZE).round();
 		let Some(p) = self.tabs.iter_mut().find_map(|t| t.pip_mut(pip)) else {
 			return;
 		};
@@ -552,7 +554,7 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		layout::{Axis, Floor, Rect},
+		layout::{Axis, Floor},
 		settings::Settings,
 	};
 
@@ -575,7 +577,7 @@ mod tests {
 		s.split(Axis::Column);
 		let c = s.focus_id().expect("a third pane");
 		let splits: Vec<u64> = {
-			let (_, d) = s.tab().expect("tab").root.layout(Rect::FULL);
+			let (_, d) = s.tab().expect("tab").root.layout(crate::layout::FULL);
 			d.iter().map(|d| d.split).collect()
 		};
 		s.set_ratio(splits[0], 0.3, Floor::NONE);

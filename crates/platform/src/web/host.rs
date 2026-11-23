@@ -18,8 +18,7 @@ use crate::Rect;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Backdrop, Cursor, DragData, DragOps, DropOp, Image, Menu, Point, Point64, Rect64, Size,
-	TextFieldFrame, TextInput,
+	Backdrop, Cursor, DragData, DragOps, DropOp, Image, Menu, Size, TextFieldFrame, TextInput, Vec2,
 };
 #[cfg(feature = "share")]
 use crate::{HostError, ShareData};
@@ -55,7 +54,7 @@ impl Host {
 
 	/// Current canvas size in points (CSS px).
 	pub fn size(&self) -> Size {
-		self.shared.size().into()
+		self.shared.size().as_size()
 	}
 
 	/// Device pixels per point (`devicePixelRatio`).
@@ -142,7 +141,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.shared
-			.set_text_input(input.map(|input| Rect64::from(input.caret)));
+			.set_text_input(input.map(|input| input.caret.as_drect()));
 	}
 
 	/// A finger or pen tapped (a press that clicked, reported after the text
@@ -237,8 +236,8 @@ impl Host {
 	/// delivers [`Event::Menu`](crate::Event::Menu) (roles are performed),
 	/// then [`Event::MenuClosed`](crate::Event::MenuClosed); keyboard focus
 	/// returns to the canvas (or the text-input element).
-	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		self.shared.request_popup(menu, at.into());
+	pub fn popup_menu(&mut self, menu: &Menu, at: Vec2) {
+		self.shared.request_popup(menu, at.as_dvec2());
 	}
 
 	/// Closes the open context menu (Electron `closePopup`);
@@ -333,8 +332,8 @@ impl Host {
 	/// drop delivers `data` unchanged. The image is placed out of view in the
 	/// page for the browser to render (Safari may show its default image
 	/// instead).
-	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
-		let image = image.map(|(image, at)| (image, Point64::from(at)));
+	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Vec2)>, allowed: DragOps) {
+		let image = image.map(|(image, at)| (image, at.as_dvec2()));
 		drag::start(&self.shared, data, image, allowed);
 	}
 
@@ -395,7 +394,7 @@ impl Host {
 		_proxy: Option<crate::WebProxy<'_>>,
 		_needs: crate::WebNeeds,
 	) -> WebViewId {
-		webview::create(&self.shared, url, Rect64::from(rect))
+		webview::create(&self.shared, url, rect.as_drect())
 	}
 
 	/// Nothing: browsers keep a frame's connections apart from its
@@ -462,7 +461,7 @@ impl Host {
 	/// the clip and holes (none on a transformed frame).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
-		webview::update(&self.shared, id, Rect64::from(rect), look);
+		webview::update(&self.shared, id, rect.as_drect(), look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`z-index`); views it

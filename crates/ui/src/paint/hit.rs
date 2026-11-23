@@ -8,15 +8,15 @@
 
 use std::cell::RefCell;
 
-use glam::Vec2;
 use smallvec::SmallVec;
 use stencil_hash::HashSet;
+use stencil_math::Vec2;
 
 use super::{
 	convert,
 	geometry::{self, BoxGeom},
 	look::Look,
-	order::{Extent, Item, NO_CLIP, Plan},
+	order::{Extent, Item, NO_CLIP, Plan, Span},
 	plan,
 };
 use crate::{
@@ -179,33 +179,39 @@ const DRIFT: f32 = 4.0 * f32::EPSILON;
 /// measured: it counts as unbounded.
 const LINES_MAX: usize = 256;
 
-/// Bounds (`[left, top, right, bottom]`) holding every point.
-const UNBOUNDED: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+/// Bounds holding every point.
+const UNBOUNDED: Span = Span {
+	lo: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+	hi: Vec2::new(f32::INFINITY, f32::INFINITY),
+};
 
 /// Bounds holding no point.
-const EMPTY: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+const EMPTY: Span = Span {
+	lo: Vec2::new(f32::INFINITY, f32::INFINITY),
+	hi: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+};
 
 /// The smallest bounds holding `a` and `b`.
-fn unite(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-	[a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+fn unite(a: Span, b: Span) -> Span {
+	Span { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) }
 }
 
 /// What the caret stops of `inline` cover, from its holder's border-box
 /// origin with the holder scrolled by `scroll`: where
 /// [`super::text::hit_span`] may find a span.
-fn stops(inline: &layout::InlineLayout, scroll: [f32; 2]) -> [f32; 4] {
+fn stops(inline: &layout::InlineLayout, scroll: Vec2) -> Span {
 	let para = &inline.paragraph;
 	if para.lines.len() > LINES_MAX {
 		return UNBOUNDED;
 	}
 	let mut rect = EMPTY;
 	for line in 0..para.lines.len() {
-		for (_, (x, y, w, h)) in para.stop_boxes(line) {
-			rect = unite(rect, [x, y, x + w, y + h]);
+		for (_, r) in para.stop_boxes(line) {
+			rect = unite(rect, Span { lo: r.origin(), hi: r.max() });
 		}
 	}
-	let (dx, dy) = (inline.origin[0] - scroll[0], inline.origin[1] - scroll[1]);
-	[rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy]
+	let d = inline.origin - scroll;
+	Span { lo: rect.lo + d, hi: rect.hi + d }
 }
 
 /// What a hit test may meet of box item `at` of `plan` and its run
@@ -228,7 +234,7 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 	let mut rect = if shapes || !(l.width.is_finite() && l.height.is_finite()) {
 		UNBOUNDED
 	} else {
-		[0.0, 0.0, l.width, l.height]
+		Span { lo: Vec2::ZERO, hi: Vec2::new(l.width, l.height) }
 	};
 	let scroll = n.painted_scroll();
 	for inline in l.inline.iter().chain(&l.anonymous) {
@@ -243,17 +249,15 @@ fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
 		};
 		let below = extent(doc, plan, child);
 		let from = plan.geos[inner as usize].origin;
-		let d = [from[0] - origin[0], from[1] - origin[1]];
+		let d = from - origin;
 		let follows = below.base.is_none_or(|base| base == geo);
-		rect = if follows && d[0].is_finite() && d[1].is_finite() {
-			let far = from[0]
-				.abs()
-				.max(from[1].abs())
-				.max(origin[0].abs())
-				.max(origin[1].abs());
+		rect = if follows && d.x.is_finite() && d.y.is_finite() {
+			let far = from.abs().max(origin.abs()).max_element();
 			let pad = DRIFT * far;
-			let [left, top, right, bottom] = below.rect;
-			let moved = [left + d[0] - pad, top + d[1] - pad, right + d[0] + pad, bottom + d[1] + pad];
+			let moved = Span {
+				lo: below.rect.lo + d - Vec2::splat(pad),
+				hi: below.rect.hi + d + Vec2::splat(pad),
+			};
 			unite(rect, moved)
 		} else {
 			UNBOUNDED
@@ -494,13 +498,13 @@ impl<'a> Probe<'a> {
 		if !self.clipped_in(g.clip) {
 			return false;
 		}
-		let [left, top, right, bottom] = extent(doc, plan, at).rect;
-		let [x, y] = g.origin;
+		let span = extent(doc, plan, at).rect;
+		let (x, y) = (g.origin.x, g.origin.y);
 		let slack = SLACK + DRIFT * x.abs().max(y.abs());
-		!(p.x < x + left - slack
-			|| p.x > x + right + slack
-			|| p.y < y + top - slack
-			|| p.y > y + bottom + slack)
+		!(p.x < x + span.lo.x - slack
+			|| p.x > x + span.hi.x + slack
+			|| p.y < y + span.lo.y - slack
+			|| p.y > y + span.hi.y + slack)
 	}
 
 	/// Looks at box `node` at geometry `geo`: what the point hits when the
@@ -548,7 +552,7 @@ impl<'a> Probe<'a> {
 		let scroll = n.painted_scroll();
 		let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
 		let hit_span = if n.layout.inline.is_some() || !n.layout.anonymous.is_empty() {
-			super::text::hit_span(doc, node, bx, by, [p.x, p.y])
+			super::text::hit_span(doc, node, bx, by, p)
 		} else {
 			None
 		};
@@ -595,9 +599,10 @@ impl<'a> Probe<'a> {
 pub(crate) fn shows_moves(
 	doc: &Document,
 	moved: &[crate::input::HoverMove],
-	[x, y]: [f32; 2],
+	p: Vec2,
 	seen: &mut HashSet<NodeId>,
 ) -> bool {
+	let Vec2 { x, y } = p;
 	seen.clear();
 	let root = doc.root();
 	moved
@@ -649,10 +654,11 @@ pub(crate) fn map_hover_bounds(
 ) -> Option<gfx::Rect> {
 	let m = geometry::to_viewport(doc, space);
 	let local = local.outset(SLACK);
-	if let Some([x, y]) = geometry::as_translation(&m)
-		&& x.is_finite()
-		&& y.is_finite()
+	if let Some(t) = geometry::as_translation(&m)
+		&& t.x.is_finite()
+		&& t.y.is_finite()
 	{
+		let (x, y) = (t.x, t.y);
 		return Some(local.translate(x, y).outset(SLACK));
 	}
 	let mut bounds: Option<gfx::Rect> = None;
@@ -663,7 +669,7 @@ pub(crate) fn map_hover_bounds(
 		(local.right(), local.bottom()),
 	] {
 		let point = geometry::project(&m, x, y).filter(|p| p.is_finite())?;
-		let point = gfx::Rect::new(point.x, point.y, 0.0, 0.0);
+		let point = gfx::Rect::from_origin_size(point, gfx::Size::ZERO);
 		bounds = Some(bounds.map_or(point, |r| r.union(&point)));
 	}
 	bounds.map(|r| r.outset(SLACK))
@@ -761,7 +767,7 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	for inline in hn.layout.inline.iter().chain(&hn.layout.anonymous) {
 		for r in inline.span_rects(node) {
 			let scroll = hn.painted_scroll();
-			let r = convert::rect4(r).translate(-scroll[0], -scroll[1]);
+			let r = r - scroll;
 			let r = geometry::map_rect(&m, &r);
 			out = Some(out.map_or(r, |o| o.union(&r)));
 		}
@@ -772,7 +778,7 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 /// Viewport point → `node`'s border-box local px (inverting ancestor
 /// transforms, perspective and scroll offsets). `None` when the mapping is
 /// degenerate ([`Document::to_local`]).
-pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<Vec2> {
 	if !doc.contains(node) {
 		return None;
 	}
@@ -782,7 +788,7 @@ pub fn to_local(doc: &Document, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]
 		holder(doc, node)?
 	};
 	let p = geometry::unproject(&geometry::to_viewport(doc, target), x, y)?;
-	Some([p.x, p.y])
+	Some(p)
 }
 
 impl Document {
@@ -795,7 +801,7 @@ impl Document {
 	/// Viewport point `(x, y)` in `node`'s border-box local px (inverting
 	/// ancestor transforms, perspective and scroll offsets), for widgets
 	/// mapping pointers into their own space; `None` when degenerate.
-	pub fn to_local(&self, node: NodeId, x: f32, y: f32) -> Option<[f32; 2]> {
+	pub fn to_local(&self, node: NodeId, x: f32, y: f32) -> Option<Vec2> {
 		to_local(self, node, x, y)
 	}
 
@@ -878,7 +884,7 @@ mod tests {
 		assert_eq!(hit(&doc, 150.0, 250.0), Some(img));
 
 		// A layout-only change moves the next box.
-		doc.set_intrinsic(img, Some([100.0, 100.0]));
+		doc.set_intrinsic(img, Some(stencil_math::Size::new(100.0, 100.0)));
 		hit(&doc, 50.0, 320.0);
 		doc.flush();
 		assert_eq!(hit(&doc, 50.0, 320.0), Some(below));
@@ -1016,7 +1022,8 @@ mod tests {
 			doc.set_scroll(s, 0.0, top - 40.0);
 			let r = client_rect(&doc, m);
 			assert!(r.y > 0.0 && r.bottom() < 100.0, "{m:?} scrolled into view: {r:?}");
-			assert_eq!(hit(&doc, r.x + r.w * 0.5, r.y + r.h * 0.5), Some(m));
+			let c = r.center();
+			assert_eq!(hit(&doc, c.x, c.y), Some(m));
 		}
 	}
 
@@ -1086,7 +1093,7 @@ mod tests {
 		// The text hits where it runs out of its holder and of the pane.
 		let r = client_rect(&doc, word);
 		assert!(r.right() > 300.0, "the text overflows the pane: {r:?}");
-		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
+		assert_eq!(hit(&doc, r.right() - 4.0, r.center().y), Some(word));
 
 		// A scroll moves the rows under their clip: they keep what the hit
 		// tests worked out of them, their scroll container does not.
@@ -1104,7 +1111,7 @@ mod tests {
 		assert!(doc.paint.order.plan.borrow().extent(pane).is_none(), "the pane itself moved");
 		sweep(&doc);
 		let r = client_rect(&doc, word);
-		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
+		assert_eq!(hit(&doc, r.right() - 4.0, r.center().y), Some(word));
 
 		// A box growing pushes the ones after it out of the pane's box.
 		doc.style(talls[0]).set(P::Height, 95.0);
@@ -1129,7 +1136,7 @@ mod tests {
 		let r = client_rect(&doc, late);
 		assert_eq!(hit(&doc, r.x + 30.0, r.y + 30.0), Some(late));
 		let r = client_rect(&doc, word);
-		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
+		assert_eq!(hit(&doc, r.right() - 4.0, r.center().y), Some(word));
 	}
 
 	#[test]

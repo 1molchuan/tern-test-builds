@@ -6,7 +6,8 @@
 
 use stencil_color::Rgba;
 use stencil_effects::gpu::{AnalyticLens, analytic_lens};
-use stencil_gfx::{Layer, Paint, Radii, Rect, Scene, Shape, ShapeSet};
+use stencil_gfx::{Layer, Paint, Radii, Rect, Scene, Shape, ShapeSet, Vec2};
+use stencil_math::Vec3;
 
 use crate::harness::Case;
 
@@ -30,7 +31,12 @@ fn band(y: f32, exponent: f32, count: u8) -> Vec<Shape> {
 			let r = 20.0 + f32::from(i % 4) * 12.0;
 			Shape {
 				rect: Rect::new(x, y + f32::from(i % 3) * 10.0, 180.0, 160.0),
-				radii: Radii { tl: [r, r], tr: [r * 1.5, r], br: [r, r * 0.8], bl: [r * 0.6, r * 0.6] },
+				radii: Radii {
+					tl: Vec2::new(r, r),
+					tr: Vec2::new(r * 1.5, r),
+					br: Vec2::new(r, r * 0.8),
+					bl: Vec2::new(r * 0.6, r * 0.6),
+				},
 				exponent,
 			}
 		})
@@ -93,7 +99,7 @@ fn lens() -> Scene {
 	analytic_lens(
 		AnalyticLens {
 			shape:    set.clone(),
-			strength: [6.0, 10.0, 14.0],
+			strength: Vec3::new(6.0, 10.0, 14.0),
 			band:     40.0,
 			pre_blur: 0.0,
 		},

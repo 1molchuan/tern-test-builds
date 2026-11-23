@@ -7,6 +7,7 @@
 //! Headless ([`hermetic::session`]).
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -26,7 +27,7 @@ fn count(session: &mut Session<Tern>, selector: &str) -> usize {
 
 /// The first shown element `selector` matches (other tabs' panes keep
 /// theirs, hidden): its left, top, width and height.
-fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
+fn rect(session: &mut Session<Tern>, selector: &str) -> DRect {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	dump["elements"]
 		.as_array()
@@ -35,9 +36,9 @@ fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
 		.filter_map(|e| {
 			let r = e["rect"].as_array()?;
 			let [x, y, w, h] = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64));
-			Some([x?, y?, w?, h?])
+			Some(DRect::new(x?, y?, w?, h?))
 		})
-		.find(|r| r[2] > 0.0 && r[3] > 0.0)
+		.find(|r| r.w > 0.0 && r.h > 0.0)
 		.unwrap_or_else(|| panic!("{selector}: nothing shown in {dump}"))
 }
 
@@ -89,7 +90,8 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 		"the new tab holds the browser, alone"
 	);
 
-	let [x, y, w, h] = rect(&mut session, ".tn-pane.on");
+	let pane = rect(&mut session, ".tn-pane.on");
+	let (x, y, w, h) = (pane.x, pane.y, pane.w, pane.h);
 	run(&mut session, "click .tb-add right");
 	run(&mut session, "wait 400");
 	run(&mut session, "hover .tb-add");
@@ -104,11 +106,14 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	run(&mut session, "wait 500");
 	assert_eq!(tabs(&mut session), start + 3, "a block dropped on a pane opens no tab");
 	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "and folds the strip");
-	let [term_x, _, term_w, _] = rect(&mut session, ".tn-pane.on");
-	let [address_x, ..] = rect(&mut session, "input[aria-label=Address]");
+	let term = rect(&mut session, ".tn-pane.on");
+	let address = rect(&mut session, "input[aria-label=Address]");
 	assert!(
-		term_x + term_w <= x + w / 2.0 + 1.0 && address_x >= x + w / 2.0,
-		"the terminal takes the browser's left half and focus: terminal {term_x}+{term_w}, address \
-		 at {address_x}, pane was {x}+{w}"
+		term.x + term.w <= x + w / 2.0 + 1.0 && address.x >= x + w / 2.0,
+		"the terminal takes the browser's left half and focus: terminal {}+{}, address at {}, pane \
+		 was {x}+{w}",
+		term.x,
+		term.w,
+		address.x
 	);
 }

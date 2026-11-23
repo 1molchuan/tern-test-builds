@@ -81,17 +81,16 @@ fn positions(doc: &Document, container: NodeId, axes: [bool; 2]) -> [SmallVec<[P
 	let n = doc.node(container);
 	let border = n.layout.border;
 	let client = doc.client_size(container);
-	let client = [client.w, client.h];
 	let style = &n.style.computed;
 	// Snapport `[start, end]` per axis in visible padding-box coordinates.
 	let port = [
 		[
-			style.px(Property::ScrollPaddingLeft, client[0]),
-			client[0] - style.px(Property::ScrollPaddingRight, client[0]),
+			style.px(Property::ScrollPaddingLeft, client.w),
+			client.w - style.px(Property::ScrollPaddingRight, client.w),
 		],
 		[
-			style.px(Property::ScrollPaddingTop, client[1]),
-			client[1] - style.px(Property::ScrollPaddingBottom, client[1]),
+			style.px(Property::ScrollPaddingTop, client.h),
+			client.h - style.px(Property::ScrollPaddingBottom, client.h),
 		],
 	];
 	let max = doc.max_scroll(container);
@@ -108,9 +107,9 @@ fn positions(doc: &Document, container: NodeId, axes: [bool; 2]) -> [SmallVec<[P
 				// Border box in the container's scrolled content (padding-box
 				// origin at offset 0).
 				let offset = doc.offset_in(node, container);
-				let start = [offset[0] - border[3], offset[1] - border[0]];
+				let start = gfx::Vec2::new(offset.x - border.left, offset.y - border.top);
 				let size = doc.box_size(node);
-				let size = [size.w, size.h];
+				let size = gfx::Vec2::from(size);
 				let always =
 					el.style.computed.keyword(Property::ScrollSnapStop) == Some(Keyword::Always);
 				for axis in 0..2 {
@@ -217,11 +216,11 @@ fn ranges(ty: SnapType, client: gfx::Size) -> [Option<f32>; 2] {
 pub(super) fn target(
 	doc: &Document,
 	node: NodeId,
-	start: [f32; 2],
-	landing: [f32; 2],
+	start: gfx::Vec2,
+	landing: gfx::Vec2,
 	axes: [bool; 2],
 	strategy: Strategy,
-) -> Option<[f32; 2]> {
+) -> Option<gfx::Vec2> {
 	let ty = snap_type(doc, node)?;
 	let axes = [axes[0] && ty.axes[0], axes[1] && ty.axes[1]];
 	if axes == [false; 2] {
@@ -252,10 +251,10 @@ pub(super) fn target(
 pub(super) fn wheel_tick(
 	doc: &Document,
 	node: NodeId,
-	base: [f32; 2],
-	delta: [f32; 2],
+	base: gfx::Vec2,
+	delta: gfx::Vec2,
 	user: [bool; 2],
-) -> Option<[f32; 2]> {
+) -> Option<gfx::Vec2> {
 	let ty = snap_type(doc, node)?;
 	let moves = [user[0] && delta[0] != 0.0, user[1] && delta[1] != 0.0];
 	if moves == [false; 2] || (0..2).any(|axis| moves[axis] && !ty.axes[axis]) {
@@ -283,7 +282,7 @@ pub(super) struct Pending {
 	/// The snap container.
 	pub(super) node: NodeId,
 	/// Offset when the scroll began.
-	start:           [f32; 2],
+	start:           gfx::Vec2,
 	/// How long the scroll must stay idle before it counts as ended (ms);
 	/// `None` while fingers are down or momentum runs.
 	wait:            Option<f64>,
@@ -296,7 +295,7 @@ pub(super) struct Pending {
 
 /// Records a user scroll of `node` from `old`: starts tracking the scroll
 /// when `node` is a snap container, or restarts its idle wait.
-pub(super) fn scrolled(doc: &mut Document, node: NodeId, old: [f32; 2]) {
+pub(super) fn scrolled(doc: &mut Document, node: NodeId, old: gfx::Vec2) {
 	if let Some(p) = doc.input.snaps.iter_mut().find(|p| p.node == node) {
 		p.since = None;
 	} else if snap_type(doc, node).is_some() {
@@ -323,9 +322,9 @@ pub(super) fn set_wait(doc: &mut Document, path: &[NodeId], wait: Option<f64>, f
 
 /// Moves the start of `node`'s tracked user scroll by `delta`, as its
 /// content moved.
-pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
 	for p in doc.input.snaps.iter_mut().filter(|p| p.node == node) {
-		p.start = [p.start[0] + delta[0], p.start[1] + delta[1]];
+		p.start += delta;
 	}
 }
 

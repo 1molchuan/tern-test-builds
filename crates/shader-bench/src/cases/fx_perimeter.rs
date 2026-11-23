@@ -3,7 +3,7 @@
 
 use stencil_color::Rgba;
 use stencil_effects::gpu;
-use stencil_gfx::{Paint, Radii, Rect, Scene, Stop};
+use stencil_gfx::{Paint, Radii, Rect, Scene, Stop, Vec2};
 
 use crate::harness::Case;
 
@@ -34,8 +34,11 @@ fn radii_for(i: u32, base: f32) -> Radii {
 	match i % 4 {
 		0 => Radii::all(base),
 		1 => Radii::ZERO,
-		2 => {
-			Radii { tl: [base, base * 0.5], tr: [base * 0.3, base], br: [0.0, 0.0], bl: [base, base] }
+		2 => Radii {
+			tl: Vec2::new(base, base * 0.5),
+			tr: Vec2::new(base * 0.3, base),
+			br: Vec2::ZERO,
+			bl: Vec2::new(base, base),
 		},
 		_ => Radii::all(base * 3.0),
 	}

@@ -40,11 +40,11 @@ pub(super) fn looks(app: &Tern) -> Looks {
 
 /// Owner rectangle `o`'s frame on a stage of `size` px (below its header
 /// when `head`), or the stage when that leaves no room for a `PiP`.
-pub(super) fn framing(o: Rect, size: [f32; 2], l: Looks, head: bool) -> Framing {
-	let [sw, sh] = size;
+pub(super) fn framing(o: Rect, size: stencil_math::Size, l: Looks, head: bool) -> Framing {
+	let (sw, sh) = (size.w, size.h);
 	let top = if head { l.head } else { 0.0 };
 	let px = gfx::Rect::new(o.x * sw, o.y * sh + top, o.w * sw, (o.h * sh - top).max(0.0));
-	if px.w < MIN_SIZE.0 + 2.0 * l.inset || px.h < MIN_SIZE.1 + 2.0 * l.inset {
+	if px.w < MIN_SIZE.w + 2.0 * l.inset || px.h < MIN_SIZE.h + 2.0 * l.inset {
 		return Framing {
 			px:    gfx::Rect::new(0.0, 0.0, sw, sh),
 			fx:    (0.0, 1.0),
@@ -68,7 +68,7 @@ pub(super) fn framing(o: Rect, size: [f32; 2], l: Looks, head: bool) -> Framing 
 
 /// Whether the frame leaves room for a `PiP` at all.
 pub(super) fn roomy(f: &Framing, l: Looks) -> bool {
-	f.px.w >= MIN_SIZE.0 + 2.0 * l.inset && f.px.h >= MIN_SIZE.1 + 2.0 * l.inset
+	f.px.w >= MIN_SIZE.w + 2.0 * l.inset && f.px.h >= MIN_SIZE.h + 2.0 * l.inset
 }
 
 /// `size` clamped to a `PiP`'s minimum and to its share of frame `f` in
@@ -78,36 +78,32 @@ pub(super) fn roomy(f: &Framing, l: Looks) -> bool {
 /// The aspect wins over the minimum, down to [`MIN_ASPECT`]: a tall page
 /// in a short frame makes a narrow card rather than one with dead space
 /// beside its page.
-pub(super) fn clamp_size(
-	(w, h): (f32, f32),
-	f: &Framing,
-	mode: Mode,
-	aspect: Option<Aspect>,
-) -> (f32, f32) {
+pub(super) fn clamp_size(want: Size, f: &Framing, mode: Mode, aspect: Option<Aspect>) -> Size {
 	let share = if mode == Mode::Glance {
 		GLANCE_SHARE
 	} else {
 		MAX_SHARE
 	};
-	let max = ((f.px.w * share).max(MIN_SIZE.0), (f.px.h * share).max(MIN_SIZE.1));
-	let w = w.clamp(MIN_SIZE.0, max.0);
-	let h = h.clamp(MIN_SIZE.1, max.1);
+	let max = (f.px.size() * share).max(MIN_SIZE);
+	let w = want.w.clamp(MIN_SIZE.w, max.w);
+	let h = want.h.clamp(MIN_SIZE.h, max.h);
 	let Some(a) = aspect.filter(|a| a.ratio > 0.0) else {
-		return (w.round(), h.round());
+		return Size::new(w, h).round();
 	};
-	let h = a.height(w).clamp(MIN_ASPECT.1, max.1);
-	let w = a.width(h).clamp(MIN_ASPECT.0, max.0).round();
-	(w, a.height(w).clamp(MIN_ASPECT.1, max.1).ceil())
+	let h = a.height(w).clamp(MIN_ASPECT.h, max.h);
+	let w = a.width(h).clamp(MIN_ASPECT.w, max.w).round();
+	Size::new(w, a.height(w).clamp(MIN_ASPECT.h, max.h).ceil())
 }
 
 /// The box of a `w`×`h` card `off` px along its column in `corner` of `f`.
 pub(super) fn corner_box(
 	f: &Framing,
 	corner: Corner,
-	(w, h): (f32, f32),
+	size: Size,
 	off: f32,
 	inset: f32,
 ) -> gfx::Rect {
+	let (w, h) = (size.w, size.h);
 	let x = if corner.right() {
 		f.px.x + f.px.w - inset - w
 	} else {
@@ -128,8 +124,8 @@ pub(super) fn tilt(b: gfx::Rect, f: &Framing) -> (f32, f32) {
 		let half = ((fw - w) / 2.0).max(1.0);
 		((c - (f0 + fw / 2.0)) / half).clamp(-1.0, 1.0)
 	};
-	let sx = side(b.x + b.w / 2.0, f.px.x, f.px.w, b.w);
-	let sy = side(b.y + b.h / 2.0, f.px.y, f.px.h, b.h);
+	let sx = side(b.center().x, f.px.x, f.px.w, b.w);
+	let sy = side(b.center().y, f.px.y, f.px.h, b.h);
 	// It faces the owner's center like a wraparound side monitor: the outer
 	// edges come toward the viewer and the inner ones recede. A right-side
 	// card turns its right edge forward (rotateY < 0 in the engine, y
@@ -177,10 +173,11 @@ pub(super) fn peek_of(deck: Deck, bottom: bool) -> Option<(f32, f32)> {
 /// (empty is `none`).
 pub(super) fn write_transform(
 	out: &mut Vec<TransformFn>,
-	(dx, dy): (f64, f64),
+	offset: DVec2,
 	(yaw, pitch): (f32, f32),
 	peek: Option<(f32, f32)>,
 ) {
+	let (dx, dy) = (offset.x, offset.y);
 	out.clear();
 	let flat = yaw.abs() < 0.01 && pitch.abs() < 0.01;
 	if dx.abs() < 0.005 && dy.abs() < 0.005 && flat && peek.is_none() {
@@ -211,7 +208,7 @@ pub(super) fn write_transform(
 }
 
 /// A transform's keyframe text (allocating: keyframes take CSS text).
-pub(super) fn transform_of(offset: (f64, f64), t: (f32, f32), peek: Option<(f32, f32)>) -> String {
+pub(super) fn transform_of(offset: DVec2, t: (f32, f32), peek: Option<(f32, f32)>) -> String {
 	let mut fns = Vec::new();
 	write_transform(&mut fns, offset, t, peek);
 	if fns.is_empty() {
@@ -243,12 +240,17 @@ pub(super) fn anchor(frac: f32, px: f32) -> Length {
 
 /// Box `b` anchored to its frame's `corner` edges on a stage of `size`, as
 /// `left/top/width/height`.
-pub(super) fn box_style(b: gfx::Rect, f: &Framing, corner: Corner, size: [f32; 2]) -> InlineStyle {
+pub(super) fn box_style(
+	b: gfx::Rect,
+	f: &Framing,
+	corner: Corner,
+	size: stencil_math::Size,
+) -> InlineStyle {
 	let fx = if corner.right() { f.fx.1 } else { f.fx.0 };
 	let fy = if corner.bottom() { f.fy.1 } else { f.fy.0 };
 	InlineStyle::new()
-		.with(Property::Left, anchor(fx, b.x - fx * size[0]))
-		.with(Property::Top, anchor(fy, b.y - fy * size[1]))
+		.with(Property::Left, anchor(fx, b.x - fx * size.w))
+		.with(Property::Top, anchor(fy, b.y - fy * size.h))
 		.with(Property::Width, b.w.round())
 		.with(Property::Height, b.h.round())
 }
@@ -265,9 +267,9 @@ pub(super) fn lerp_rect(a: gfx::Rect, b: gfx::Rect, x: f64) -> gfx::Rect {
 /// The tree panes shown in the active tab, as stage fractions.
 pub(in crate::view) fn laid_rects(tab: &crate::session::Tab) -> Vec<(u64, Rect)> {
 	if tab.zoomed {
-		vec![(tab.focused_leaf(), Rect::FULL)]
+		vec![(tab.focused_leaf(), crate::layout::FULL)]
 	} else {
-		tab.root.layout(Rect::FULL).0
+		tab.root.layout(crate::layout::FULL).0
 	}
 }
 
@@ -282,19 +284,22 @@ pub(super) const fn heads(app: &Tern, multi: bool) -> bool {
 /// toolbar) or a file's intrinsic size (under the strip).
 pub(super) fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 	let z = crate::view::zoom::factor(app);
-	if let Some((w, h)) = natural(app, pane) {
+	if let Some(natural) = natural(app, pane) {
 		let bar = if mode == Mode::Glance { 0.0 } else { KIT_BAR };
-		return Some(Aspect { ratio: w / h, pad: (2.0 * EDGE, (STRIP + bar).mul_add(z, EDGE)) });
+		return Some(Aspect {
+			ratio: natural.w / natural.h,
+			pad:   Size::new(2.0 * EDGE, (STRIP + bar).mul_add(z, EDGE)),
+		});
 	}
-	let (w, h) = app.stage.file(pane)?.intrinsic()?;
-	(h > 0.0).then(|| Aspect { ratio: w / h, pad: (0.0, STRIP * z) })
+	let size = app.stage.file(pane)?.intrinsic()?;
+	(size.h > 0.0).then(|| Aspect { ratio: size.w / size.h, pad: Size::new(0.0, STRIP * z) })
 }
 
 /// A browser `PiP`'s page layout size (CSS px) while it glances or is
 /// focused: kept from its split size (or [`NATURAL`] when born floating, or
 /// what scripts set); the page is scaled to the card. Expanded, the page
 /// fills its card instead ([`page_vars`]).
-pub(super) fn natural(app: &Tern, pane: u64) -> Option<(f32, f32)> {
+pub(super) fn natural(app: &Tern, pane: u64) -> Option<Size> {
 	app.stage.web(pane)?;
 	Some(
 		app.session

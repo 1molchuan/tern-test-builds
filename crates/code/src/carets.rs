@@ -50,7 +50,10 @@ impl CodeView {
 				self.carets.travel_row = c.row;
 			}
 			let y = (c.row as f64 - self.carets.travel_row as f64) * f64::from(m.h);
-			let cell = gfx::Rect::new(c.col as f32 * m.w, y as f32, m.w, m.h);
+			let cell = gfx::Rect::from_origin_size(
+				gfx::Vec2::new(c.col as f32 * m.w, y as f32),
+				gfx::Size::new(m.w, m.h),
+			);
 			let to = crate::cursor::shaped(self.carets.cursor.shape, cell);
 			// The box lands a layout after the selection moved: compare the
 			// head when it does. A new box under the same head (font, wrap,
@@ -111,7 +114,10 @@ impl CodeView {
 		let origin = ui.rect_now(self.nodes.text);
 		let y = (c.row as f64 - frame.first as f64).mul_add(f64::from(m.h), frame.top) as f32;
 		let x = frame.gutter as f32 * m.w + c.col as f32 * m.w - frame.scroll_x;
-		Some(gfx::Rect::new(origin.x + x, origin.y + y, 2.0, m.h))
+		Some(gfx::Rect::from_origin_size(
+			origin.origin() + gfx::Vec2::new(x, y),
+			gfx::Size::new(2.0, m.h),
+		))
 	}
 
 	/// Publishes the text window around the caret to assistive technology

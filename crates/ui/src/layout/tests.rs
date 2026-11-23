@@ -1,6 +1,10 @@
 //! Layout tests over styled documents.
 
-use crate::{Document, NodeId, Tag, css::Property as P, gfx::Size};
+use crate::{
+	Document, NodeId, Tag,
+	css::Property as P,
+	gfx::{self, Size, Vec2},
+};
 
 /// A document with `css` registered, `html,body` margin-free.
 fn doc(css: &str) -> Document {
@@ -24,11 +28,10 @@ fn el(doc: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	node
 }
 
-/// `[x, y, w, h]` of a node relative to the body.
-fn rect(doc: &Document, node: NodeId) -> [f32; 4] {
-	let [x, y] = doc.offset_in(node, doc.body());
-	let Size { w, h } = doc.box_size(node);
-	[x, y, w, h]
+/// The box of a node relative to the body.
+fn rect(doc: &Document, node: NodeId) -> gfx::Rect {
+	let at = doc.offset_in(node, doc.body());
+	gfx::Rect::from_origin_size(at, doc.box_size(node))
 }
 
 #[test]
@@ -38,9 +41,9 @@ fn block_margins_collapse() {
 	let a = el(&mut d, body, Tag::Div, "a");
 	let b = el(&mut d, body, Tag::Div, "b");
 	d.flush();
-	assert_eq!(rect(&d, a)[1], 0.0);
-	assert_eq!(rect(&d, b)[1], 40.0, "30px wins over 20px");
-	assert_eq!(rect(&d, a)[2], 800.0, "blocks stretch to the viewport");
+	assert_eq!(rect(&d, a).y, 0.0);
+	assert_eq!(rect(&d, b).y, 40.0, "30px wins over 20px");
+	assert_eq!(rect(&d, a).w, 800.0, "blocks stretch to the viewport");
 }
 
 #[test]
@@ -55,7 +58,7 @@ fn flex_row_gap_grow_and_ellipsis() {
 	let lbl = el(&mut d, row, Tag::Span, "lbl");
 	d.append_text(lbl, "a very long label that cannot possibly fit into the remaining space");
 	d.flush();
-	let [x, _, w, _] = rect(&d, lbl);
+	let gfx::Rect { x, w, .. } = rect(&d, lbl);
 	assert_eq!(x, 28.0);
 	assert_eq!(w, 172.0, "min-width:0 lets the item shrink below its content");
 	let ifc = d
@@ -82,13 +85,13 @@ fn flex_order_is_stable_across_flattened_children_and_anonymous_runs() {
 	let text = d.append_text(contents, "one line");
 	let after = el(&mut d, contents, Tag::Div, "item");
 	d.flush();
-	assert_eq!(rect(&d, before)[1], 0.0);
-	assert_eq!(rect(&d, after)[1], 30.0);
+	assert_eq!(rect(&d, before).y, 0.0);
+	assert_eq!(rect(&d, after).y, 30.0);
 
 	d.add_class(after, "first");
 	d.flush();
-	assert_eq!(rect(&d, after)[1], 0.0);
-	assert_eq!(rect(&d, before)[1], 10.0);
+	assert_eq!(rect(&d, after).y, 0.0);
+	assert_eq!(rect(&d, before).y, 10.0);
 	let run = &d.node(flow).layout.anonymous[0];
 	assert!(run.spans.contains(&text));
 	assert_eq!(run.origin[1], 20.0);
@@ -107,18 +110,18 @@ fn calc_lengths_follow_restyles_removals_and_new_boxes() {
 	let body = d.body();
 	let a = el(&mut d, body, Tag::Div, "a");
 	d.flush();
-	assert_eq!(rect(&d, a)[2..], [390.0, 82.0]);
+	assert_eq!(rect(&d, a).size(), gfx::Size::new(390.0, 82.0));
 	d.toggle_class(a, "b", true);
 	d.flush();
-	assert_eq!(rect(&d, a)[2..], [204.0, 20.0]);
-	assert_eq!(d.node(a).layout.padding[3], 9.0);
+	assert_eq!(rect(&d, a).size(), gfx::Size::new(204.0, 20.0));
+	assert_eq!(d.node(a).layout.padding.left, 9.0);
 	d.toggle_class(a, "b", false);
 	d.flush();
-	assert_eq!(rect(&d, a)[2..], [390.0, 82.0]);
+	assert_eq!(rect(&d, a).size(), gfx::Size::new(390.0, 82.0));
 	d.remove(a);
 	let c = el(&mut d, body, Tag::Div, "c");
 	d.flush();
-	assert_eq!(rect(&d, c)[2..], [83.0, 5.0]);
+	assert_eq!(rect(&d, c).size(), gfx::Size::new(83.0, 5.0));
 }
 
 #[test]
@@ -133,8 +136,8 @@ fn ch_is_half_the_elements_font_size() {
 	let a = el(&mut d, body, Tag::Div, "a");
 	let b = el(&mut d, a, Tag::Div, "b");
 	d.flush();
-	assert_eq!(rect(&d, a), [0.0, 0.0, 100.0, 10.0]);
-	assert_eq!(rect(&d, b), [21.0, 0.0, 60.0, 10.0], "40px font: 1ch is 20px");
+	assert_eq!(rect(&d, a), gfx::Rect::new(0.0, 0.0, 100.0, 10.0));
+	assert_eq!(rect(&d, b), gfx::Rect::new(21.0, 0.0, 60.0, 10.0), "40px font: 1ch is 20px");
 }
 
 #[test]
@@ -146,9 +149,9 @@ fn grid_auto_then_fr() {
 	let k = el(&mut d, g, Tag::Div, "k");
 	let v = el(&mut d, g, Tag::Div, "");
 	d.flush();
-	assert_eq!(rect(&d, k)[2], 50.0);
-	assert_eq!(rect(&d, v)[0], 50.0);
-	assert_eq!(rect(&d, v)[2], 250.0);
+	assert_eq!(rect(&d, k).w, 50.0);
+	assert_eq!(rect(&d, v).x, 50.0);
+	assert_eq!(rect(&d, v).w, 250.0);
 }
 
 #[test]
@@ -162,8 +165,8 @@ fn grid_column_pins_an_item_to_its_column() {
 	let k = el(&mut d, g, Tag::Div, "k");
 	let n = el(&mut d, g, Tag::Div, "n");
 	d.flush();
-	assert_eq!(rect(&d, k), [0.0, 0.0, 14.0, 10.0]);
-	assert_eq!(rect(&d, n), [22.0, 0.0, 178.0, 10.0], "the note sits in column 2");
+	assert_eq!(rect(&d, k), gfx::Rect::new(0.0, 0.0, 14.0, 10.0));
+	assert_eq!(rect(&d, n), gfx::Rect::new(22.0, 0.0, 178.0, 10.0), "the note sits in column 2");
 }
 
 #[test]
@@ -177,13 +180,13 @@ fn zero_fr_rows_collapse_accordion() {
 	let wrap = el(&mut d, acc, Tag::Div, "");
 	el(&mut d, wrap, Tag::Div, "inner");
 	d.flush();
-	assert_eq!(rect(&d, acc)[3], 0.0);
-	assert_eq!(rect(&d, wrap)[3], 0.0);
+	assert_eq!(rect(&d, acc).h, 0.0);
+	assert_eq!(rect(&d, wrap).h, 0.0);
 	assert_eq!(d.scroll_size(wrap).h, 100.0);
 	d.add_class(acc, "open");
 	d.add_sheet("open.css", ".acc.open{grid-template-rows:1fr}");
 	d.flush();
-	assert_eq!(rect(&d, acc)[3], 100.0);
+	assert_eq!(rect(&d, acc).h, 100.0);
 }
 
 #[test]
@@ -231,7 +234,7 @@ fn ifc_wraps_and_chip_spacer_widens_line() {
 	let ifc = d.node(p).layout.inline.as_ref().expect("p is an IFC root");
 	assert!(ifc.paragraph.lines.len() > 1);
 	assert!(ifc.paragraph.lines.iter().all(|l| l.width <= 100.01));
-	assert!(rect(&d, p)[3] >= ifc.paragraph.height);
+	assert!(rect(&d, p).h >= ifc.paragraph.height);
 	let w0 = d
 		.node(plain)
 		.layout
@@ -267,17 +270,17 @@ fn table_sizes_three_columns() {
 		rows.push(cells);
 	}
 	d.flush();
-	assert_eq!(rect(&d, table)[2], 300.0);
-	let xs: Vec<[f32; 4]> = rows[0].iter().map(|&c| rect(&d, c)).collect();
-	let total: f32 = xs.iter().map(|r| r[2]).sum();
+	assert_eq!(rect(&d, table).w, 300.0);
+	let xs: Vec<gfx::Rect> = rows[0].iter().map(|&c| rect(&d, c)).collect();
+	let total: f32 = xs.iter().map(|r| r.w).sum();
 	assert!((total - 300.0).abs() < 0.05, "{xs:?}");
-	assert!(xs[0][0] < xs[1][0] && xs[1][0] < xs[2][0]);
-	assert!(xs[1][2] > xs[0][2], "wider content gets a wider column");
+	assert!(xs[0].x < xs[1].x && xs[1].x < xs[2].x);
+	assert!(xs[1].w > xs[0].w, "wider content gets a wider column");
 	for (a, b) in rows[0].iter().zip(&rows[1]) {
-		assert_eq!(rect(&d, *a)[0], rect(&d, *b)[0]);
-		assert_eq!(rect(&d, *a)[2], rect(&d, *b)[2]);
+		assert_eq!(rect(&d, *a).x, rect(&d, *b).x);
+		assert_eq!(rect(&d, *a).w, rect(&d, *b).w);
 	}
-	assert!(rect(&d, rows[1][0])[1] > rect(&d, rows[0][0])[1]);
+	assert!(rect(&d, rows[1][0]).y > rect(&d, rows[0][0]).y);
 }
 
 /// A one-row table of `texts` in a `div.{class}`; its cells.
@@ -311,7 +314,7 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 	let auto = table_row(&mut d, "narrow", &texts);
 	let widest = table_row(&mut d, "narrow widest", &texts);
 	d.flush();
-	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c)[2]).collect::<Vec<_>>();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>();
 	let (natural, auto, widest) = (w(&natural), w(&auto), w(&widest));
 	assert!(auto[0] < natural[0], "Blink's default squeezes the date too: {auto:?}");
 	assert!((widest[0] - natural[0]).abs() < 0.05, "{widest:?} vs {natural:?}");
@@ -359,13 +362,13 @@ fn colspan_row_spans_every_column_and_keeps_the_others_in_place() {
 	d.flush();
 	let c = rect(&d, category);
 	let first = rows[0].map(|n| rect(&d, n));
-	assert_eq!(c[0], first[0][0], "the spanning cell starts at the first column");
-	assert!(near(c[2], 300.0), "it covers all three columns: {c:?}");
-	assert!(near(first.iter().map(|r| r[2]).sum(), 300.0), "{first:?}");
-	assert!(first[0][0] < first[1][0] && first[1][0] < first[2][0]);
+	assert_eq!(c.x, first[0].x, "the spanning cell starts at the first column");
+	assert!(near(c.w, 300.0), "it covers all three columns: {c:?}");
+	assert!(near(first.iter().map(|r| r.w).sum(), 300.0), "{first:?}");
+	assert!(first[0].x < first[1].x && first[1].x < first[2].x);
 	for (a, b) in rows[0].iter().zip(&rows[1]) {
-		assert_eq!(rect(&d, *a)[0], rect(&d, *b)[0]);
-		assert_eq!(rect(&d, *a)[2], rect(&d, *b)[2]);
+		assert_eq!(rect(&d, *a).x, rect(&d, *b).x);
+		assert_eq!(rect(&d, *a).w, rect(&d, *b).w);
 	}
 }
 
@@ -381,10 +384,10 @@ fn colspan_cell_covers_the_spacing_between_its_columns() {
 	d.flush();
 	let [a, b, c] = cells.map(|n| rect(&d, n));
 	let (wide, last) = (rect(&d, wide), rect(&d, last));
-	assert_eq!(wide[0], a[0]);
-	assert!(near(wide[2], a[2] + 2.0 + b[2]), "{wide:?} over {a:?} {b:?}");
-	assert_eq!(last[0], c[0], "the next cell lands in the third column");
-	assert_eq!(last[2], c[2]);
+	assert_eq!(wide.x, a.x);
+	assert!(near(wide.w, a.w + 2.0 + b.w), "{wide:?} over {a:?} {b:?}");
+	assert_eq!(last.x, c.x, "the next cell lands in the third column");
+	assert_eq!(last.w, c.w);
 }
 
 #[test]
@@ -410,19 +413,19 @@ fn spanning_cell_with_wide_content_widens_its_columns() {
 	let under = [td(&mut d, tr, "a", &[]), td(&mut d, tr, "b", &[])];
 	d.flush();
 
-	let natural = rect(&d, natural)[2];
+	let natural = rect(&d, natural).w;
 	let spanning = rect(&d, spanning);
 	let [b, c] = below.map(|n| rect(&d, n));
-	assert!(near(spanning[2], natural), "max-content width: {spanning:?} vs {natural}");
-	assert!(near(b[2] + c[2], natural), "{b:?} {c:?} vs {natural}");
-	assert!(near(b[2], c[2]), "shared by the columns' max-content widths: {b:?} {c:?}");
-	assert_eq!(spanning[0], b[0]);
+	assert!(near(spanning.w, natural), "max-content width: {spanning:?} vs {natural}");
+	assert!(near(b.w + c.w, natural), "{b:?} {c:?} vs {natural}");
+	assert!(near(b.w, c.w), "shared by the columns' max-content widths: {b:?} {c:?}");
+	assert_eq!(spanning.x, b.x);
 
-	let unbroken = rect(&d, unbroken)[2];
+	let unbroken = rect(&d, unbroken).w;
 	let squeezed = rect(&d, squeezed);
 	let [a, b] = under.map(|n| rect(&d, n));
-	assert!(near(squeezed[2], unbroken), "{squeezed:?} vs {unbroken}");
-	assert!(near(a[2] + b[2], unbroken), "{a:?} {b:?} vs {unbroken}");
+	assert!(near(squeezed.w, unbroken), "{squeezed:?} vs {unbroken}");
+	assert!(near(a.w + b.w, unbroken), "{a:?} {b:?} vs {unbroken}");
 }
 
 #[test]
@@ -443,14 +446,14 @@ fn rows_with_fewer_cells_and_odd_spans_keep_their_columns() {
 	d.flush();
 	let [a, b, c] = full.map(|n| rect(&d, n));
 	let lone = rect(&d, lone);
-	assert_eq!((lone[0], lone[2]), (a[0], a[2]), "a lone cell takes the first column");
+	assert_eq!((lone.x, lone.w), (a.x, a.w), "a lone cell takes the first column");
 	let (zero, junk) = (rect(&d, zero), rect(&d, junk));
-	assert_eq!((zero[0], zero[2]), (a[0], a[2]));
-	assert_eq!((junk[0], junk[2]), (b[0], b[2]));
+	assert_eq!((zero.x, zero.w), (a.x, a.w));
+	assert_eq!((junk.x, junk.w), (b.x, b.w));
 	let (first, pair) = (rect(&d, first), rect(&d, pair));
-	assert_eq!(first[2], a[2]);
-	assert_eq!(pair[0], b[0]);
-	assert!(near(pair[2], b[2] + c[2]), "{pair:?} over {b:?} {c:?}");
+	assert_eq!(first.w, a.w);
+	assert_eq!(pair.x, b.x);
+	assert!(near(pair.w, b.w + c.w), "{pair:?} over {b:?} {c:?}");
 }
 
 #[test]
@@ -481,7 +484,7 @@ fn textarea_is_two_lines_tall_and_shows_its_placeholder_wrapped() {
 	let l = &d.node(area).layout;
 	assert_eq!([l.width, l.height], [68.0, 48.0], "two 20px lines plus padding and border");
 	let ifc = l.inline.as_ref().expect("textarea paragraph");
-	assert_eq!(ifc.origin, [4.0, 4.0], "text starts at the content-box top");
+	assert_eq!(ifc.origin, Vec2::new(4.0, 4.0), "text starts at the content-box top");
 	assert!(ifc.paragraph.lines.len() > 1, "the placeholder wraps at 60px");
 
 	d.set_input_value(area, "x");
@@ -506,12 +509,16 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 	assert_eq!(tops, [0.0, 20.0, 40.0, 60.0]);
 	assert_eq!(para.caret(0, 13), (0.0, 60.0, 20.0), "the caret after the final break");
 	assert_eq!(d.scroll_size(area), Size::new(50.0, 80.0));
-	assert_eq!(d.max_scroll(area), [0.0, 30.0]);
+	assert_eq!(d.max_scroll(area), Vec2::new(0.0, 30.0));
 
 	d.set_scroll(area, 0.0, 30.0);
 	d.set_input_value(area, "short");
 	d.flush();
-	assert_eq!(d.node(area).scroll, [0.0, 0.0], "the offset is clamped when content shrinks");
+	assert_eq!(
+		d.node(area).scroll,
+		Vec2::new(0.0, 0.0),
+		"the offset is clamped when content shrinks"
+	);
 }
 
 #[test]
@@ -532,7 +539,7 @@ fn textarea_under_white_space_pre_keeps_lines_whole_and_scrolls_sideways() {
 		.expect("textarea paragraph")
 		.paragraph;
 	assert_eq!(para.lines.len(), 1, "the line runs past the 50px box");
-	let [x, y] = d.max_scroll(area);
+	let Vec2 { x, y } = d.max_scroll(area);
 	assert!(x > 0.0, "the overflow scrolls sideways");
 	assert_eq!(y, 0.0, "nothing wraps below the one line");
 
@@ -556,16 +563,16 @@ fn scrolled_offsets_ignore_transforms_and_count_each_parent_scroll_once() {
 	d.set_scroll(outer, 0.0, 40.0);
 	d.set_scroll(inner, 0.0, 90.0);
 	let offset = d.offset_in(content, outer);
-	assert_eq!(d.scrolled_offset_in(content, outer), [offset[0], offset[1] - 130.0]);
+	assert_eq!(d.scrolled_offset_in(content, outer), offset - gfx::Vec2::new(0.0, 130.0));
 	assert_eq!(
-		d.scrolled_offset_in(content, outer)[1] + d.node(outer).scroll[1],
-		offset[1] - 90.0,
+		d.scrolled_offset_in(content, outer).y + d.node(outer).scroll.y,
+		offset.y - 90.0,
 		"ancestor-content coordinates subtract only intermediate scrolling"
 	);
 	d.add_class(body, "scaled");
 	d.flush();
-	assert_eq!(d.scrolled_offset_in(content, outer), [offset[0], offset[1] - 130.0]);
-	assert_eq!(d.scrolled_offset_in(inner, inner), [0.0, 0.0]);
+	assert_eq!(d.scrolled_offset_in(content, outer), offset - gfx::Vec2::new(0.0, 130.0));
+	assert_eq!(d.scrolled_offset_in(inner, inner), gfx::Vec2::ZERO);
 }
 
 #[test]
@@ -582,10 +589,14 @@ fn scroll_offsets_clamp_when_the_overflow_goes() {
 	// The content narrows to fit: no horizontal overflow remains to scroll.
 	d.style(content).set(P::Width, 80.0);
 	d.flush();
-	assert_eq!(d.node(scroller).scroll, [0.0, 100.0], "only the vanished overflow resets");
+	assert_eq!(d.node(scroller).scroll, Vec2::new(0.0, 100.0), "only the vanished overflow resets");
 	d.style(content).set(P::Height, 70.0);
 	d.flush();
-	assert_eq!(d.node(scroller).scroll, [0.0, 20.0], "a shorter content clamps to its new end");
+	assert_eq!(
+		d.node(scroller).scroll,
+		Vec2::new(0.0, 20.0),
+		"a shorter content clamps to its new end"
+	);
 }
 
 #[test]
@@ -594,10 +605,10 @@ fn auto_margins_center_with_max_width() {
 	let body = d.body();
 	let doc_el = el(&mut d, body, Tag::Div, "doc");
 	d.flush();
-	assert_eq!(rect(&d, doc_el), [200.0, 0.0, 400.0, 10.0]);
+	assert_eq!(rect(&d, doc_el), gfx::Rect::new(200.0, 0.0, 400.0, 10.0));
 	d.set_viewport(300.0, 600.0, 1.0);
 	d.flush();
-	assert_eq!(rect(&d, doc_el), [0.0, 0.0, 300.0, 10.0]);
+	assert_eq!(rect(&d, doc_el), gfx::Rect::new(0.0, 0.0, 300.0, 10.0));
 }
 
 #[test]
@@ -626,9 +637,9 @@ fn replaced_height_follows_ratio_under_max_width() {
 	let body = d.body();
 	let fig = el(&mut d, body, Tag::Div, "fig");
 	let svg = el(&mut d, fig, Tag::Svg, "");
-	d.set_intrinsic(svg, Some([726.17, 241.45]));
+	d.set_intrinsic(svg, Some(gfx::Size::new(726.17, 241.45)));
 	let fixed = el(&mut d, fig, Tag::Svg, "w");
-	d.set_intrinsic(fixed, Some([200.0, 50.0]));
+	d.set_intrinsic(fixed, Some(gfx::Size::new(200.0, 50.0)));
 	d.flush();
 	let Size { w, h } = d.box_size(svg);
 	assert_eq!(w, 600.0);
@@ -652,7 +663,7 @@ fn disc_marker_is_a_blink_symbol() {
 	assert_eq!(symbol.shape, super::SymbolShape::Disc);
 	assert!(l.inline.is_none());
 	let bullet = (ascent * 2 / 3 + 1) / 2;
-	assert_eq!(symbol.rect[2], bullet as f32);
+	assert_eq!(symbol.rect.w, bullet as f32);
 	assert_eq!(l.x, -((ascent * 2 / 3 + 8) as f32), "offset + 7 + 1 left of the padding box");
 	let ifc = d.node(li).layout.inline.as_ref().unwrap();
 	let baseline = ifc.origin[1] + ifc.paragraph.lines[0].baseline;
@@ -681,7 +692,7 @@ fn marker_takes_a_line_in_an_item_without_line_boxes() {
 	let q = el(&mut d, body, Tag::Div, "q");
 	d.flush();
 	let span = |n| {
-		let [_, y, _, h] = rect(&d, n);
+		let gfx::Rect { y, h, .. } = rect(&d, n);
 		[y, h]
 	};
 	assert_eq!(span(bare), [0.0, 22.0], "an empty item");
@@ -713,7 +724,7 @@ fn an_oversized_marker_pushes_its_items_text_down() {
 	let ifc = d.node(li).layout.inline.as_ref().unwrap();
 	let text = ifc.origin[1] + ifc.paragraph.lines[0].baseline;
 	assert!((marker.y + own - text).abs() < 0.5, "on the text's baseline: {own} vs {text}");
-	assert!(rect(&d, li)[3] > 22.0, "the item holds the pushed line");
+	assert!(rect(&d, li).h > 22.0, "the item holds the pushed line");
 }
 
 #[test]
@@ -733,7 +744,7 @@ fn an_empty_scroll_container_lends_its_block_no_baseline() {
 	let b = el(&mut d, f, Tag::Div, "");
 	d.append_text(b, "y");
 	d.flush();
-	assert_eq!(rect(&d, b)[1], 30.0);
+	assert_eq!(rect(&d, b).y, 30.0);
 }
 
 #[test]
@@ -891,7 +902,7 @@ fn absolute_inside_a_static_wrapper_uses_the_nearest_positioned_ancestor() {
 	let l = &d.node(add).layout;
 	// The bar's padding box: 796px wide from its 2px border, not the wrapper.
 	assert_eq!([l.x, l.y, l.width, l.height], [762.0, 8.0, 28.0, 28.0]);
-	assert_eq!(rect(&d, add), [762.0, 8.0, 28.0, 28.0]);
+	assert_eq!(rect(&d, add), gfx::Rect::new(762.0, 8.0, 28.0, 28.0));
 }
 
 #[test]
@@ -908,10 +919,10 @@ fn centered_anonymous_grid_item_aligns_text_in_its_own_width() {
 	d.append_text(k, "A");
 	d.flush();
 	let text = d.node(k).children[0];
-	let [kx, _, kw, _] = rect(&d, k);
+	let k = rect(&d, k);
 	let r = d.rect(text);
-	let center = r.x + r.w / 2.0;
-	assert!((center - (kx + kw / 2.0)).abs() < 0.1, "text centered: {r:?} in {kx}+{kw}");
+	let center = r.center().x;
+	assert!((center - k.center().x).abs() < 0.1, "text centered: {r:?} in {k:?}");
 }
 
 /// `text-fit: shrink` with words kept whole (`overflow-wrap: normal`) sets
@@ -1022,10 +1033,10 @@ fn line_relative_vertical_align_uses_the_line_box_edges() {
 			.baseline
 	};
 	assert_eq!(d.box_size(bottom).h, 20.0, "a line-high bottom box leaves the line alone");
-	assert_eq!(rect(&d, b)[1], rect(&d, bottom)[1], "its bottom on the line bottom");
+	assert_eq!(rect(&d, b).y, rect(&d, bottom).y, "its bottom on the line bottom");
 	assert_eq!(baseline(&d, bottom), baseline(&d, plain));
 	assert_eq!(d.box_size(top).h, 30.0, "a taller top box grows the line below");
-	assert_eq!(rect(&d, t)[1], rect(&d, top)[1], "its top on the line top");
+	assert_eq!(rect(&d, t).y, rect(&d, top).y, "its top on the line top");
 	assert_eq!(baseline(&d, top), baseline(&d, plain), "the text keeps its baseline");
 }
 
@@ -1035,7 +1046,11 @@ fn sticky_insets_do_not_offset_layout() {
 	let body = d.body();
 	let s = el(&mut d, body, Tag::Div, "s");
 	d.flush();
-	assert_eq!(rect(&d, s)[..2], [0.0, 0.0], "sticky is not relatively positioned");
+	assert_eq!(
+		rect(&d, s).origin(),
+		gfx::Vec2::new(0.0, 0.0),
+		"sticky is not relatively positioned"
+	);
 }
 
 #[test]
@@ -1136,13 +1151,17 @@ fn a_growing_block_moves_a_clean_sibling_with_its_contents() {
 	let second = el(&mut d, body, Tag::Div, "b");
 	let inner = el(&mut d, second, Tag::Div, "in");
 	d.flush();
-	assert_eq!(rect(&d, inner), [10.0, 20.0, 190.0, 30.0]);
+	assert_eq!(rect(&d, inner), gfx::Rect::new(10.0, 20.0, 190.0, 30.0));
 	d.set_text(text, "a first block that now wraps onto more lines at this narrow width");
 	d.flush();
 	let grown = d.box_size(first).h;
 	assert!(grown >= 40.0, "the first block wraps: {grown}");
-	assert_eq!(rect(&d, second)[1], grown, "the sibling moves down");
-	assert_eq!(rect(&d, inner), [10.0, grown, 190.0, 30.0], "its contents move with it");
+	assert_eq!(rect(&d, second).y, grown, "the sibling moves down");
+	assert_eq!(
+		rect(&d, inner),
+		gfx::Rect::new(10.0, grown, 190.0, 30.0),
+		"its contents move with it"
+	);
 }
 
 #[test]
@@ -1159,7 +1178,7 @@ fn a_subtree_shown_again_gets_its_boxes_back() {
 	d.remove_class(p, "hide");
 	d.flush();
 	assert!(d.node(c).layout.has_box && d.node(g).layout.has_box, "boxes are back");
-	assert_eq!(rect(&d, g), [5.0, 5.0, 790.0, 10.0]);
+	assert_eq!(rect(&d, g), gfx::Rect::new(5.0, 5.0, 790.0, 10.0));
 }
 
 #[test]
@@ -1292,7 +1311,7 @@ fn a_change_in_a_hidden_subtree_is_laid_out_when_shown() {
 	d.remove_class(p, "hide");
 	d.flush();
 	assert!(d.box_size(w).h >= 60.0, "the new text is laid out: {:?}", d.box_size(w));
-	assert_eq!(rect(&d, after)[1], d.box_size(w).h, "the sibling moves below it");
+	assert_eq!(rect(&d, after).y, d.box_size(w).h, "the sibling moves below it");
 
 	// The same through `relayout`: hidden, changed, shown.
 	let (d, nodes, _) = relayout(css, build, |d, nodes| {
@@ -1449,13 +1468,13 @@ fn percentage_sized_boundaries_follow_their_container() {
 		d.add_class(nodes[0], "wide");
 		d.set_text(nodes[2], "a text that wraps inside the box at this width");
 	});
-	assert_eq!(rect(&d, nodes[1]), [50.0, 5.0, 250.0, 50.0]);
+	assert_eq!(rect(&d, nodes[1]), gfx::Rect::new(50.0, 5.0, 250.0, 50.0));
 	// Then the content alone.
 	let (d, nodes, laid_out) = relayout(css, build, |d, nodes| {
 		d.set_text(nodes[2], "a text that wraps inside the box at this width");
 	});
 	assert_eq!(laid_out, [nodes[1]]);
-	assert_eq!(rect(&d, nodes[1]), [30.0, 5.0, 150.0, 50.0]);
+	assert_eq!(rect(&d, nodes[1]), gfx::Rect::new(30.0, 5.0, 150.0, 50.0));
 }
 
 #[test]
@@ -1637,8 +1656,8 @@ fn flex_column_sizes_items_at_their_max_width() {
 	el(&mut d, item, Tag::Div, "box");
 	el(&mut d, item, Tag::Div, "box");
 	d.flush();
-	assert_eq!(rect(&d, item)[2..], [200.0, 40.0]);
-	assert_eq!(rect(&d, col)[3], 50.0);
+	assert_eq!(rect(&d, item).size(), gfx::Size::new(200.0, 40.0));
+	assert_eq!(rect(&d, col).h, 50.0);
 }
 
 #[test]
@@ -1659,9 +1678,9 @@ fn a_shrink_to_fit_flex_column_lays_its_items_out_within_its_max_width() {
 	el(&mut d, row, Tag::Div, "box");
 	el(&mut d, row, Tag::Div, "box");
 	d.flush();
-	assert_eq!(rect(&d, bubble), [100.0, 0.0, 200.0, 40.0]);
-	assert_eq!(rect(&d, row)[3], 40.0);
-	assert_eq!(rect(&d, grid)[3], 40.0);
+	assert_eq!(rect(&d, bubble), gfx::Rect::new(100.0, 0.0, 200.0, 40.0));
+	assert_eq!(rect(&d, row).h, 40.0);
+	assert_eq!(rect(&d, grid).h, 40.0);
 }
 
 #[test]
@@ -1684,8 +1703,8 @@ fn a_wrapping_row_as_wide_as_its_items_keeps_them_on_one_line() {
 		el(&mut d, row, Tag::Div, "a");
 		let last = el(&mut d, row, Tag::Div, "b");
 		d.flush();
-		assert_eq!(rect(&d, row)[3], 20.0, "first item {first}px");
-		assert_eq!(rect(&d, last)[1], rect(&d, row)[1], "first item {first}px");
+		assert_eq!(rect(&d, row).h, 20.0, "first item {first}px");
+		assert_eq!(rect(&d, last).y, rect(&d, row).y, "first item {first}px");
 	}
 }
 
@@ -1730,7 +1749,7 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 	let shown = items
 		.iter()
 		.position(|&i| {
-			let y = d.offset_in(i, s)[1];
+			let y = d.offset_in(i, s).y;
 			y + d.box_size(i).h > top
 		})
 		.expect("an item shows");
@@ -1806,7 +1825,7 @@ fn scroll_into_view_lays_out_a_skipped_ancestor() {
 	d.scroll_into_view(target, crate::ScrollBlock::Start);
 	d.flush();
 	assert!(d.node(children[80]).layout.has_box);
-	let top = d.offset_in(children[80], s)[1] - d.node(s).scroll[1];
+	let top = d.offset_in(children[80], s).y - d.node(s).scroll.y;
 	assert!(top.abs() < 1.0, "scrolled to the item: {top}");
 }
 
@@ -1986,12 +2005,12 @@ fn a_painted_leaf_takes_the_height_its_column_width_gives_it() {
 			_: NodeId,
 			_: [Option<f32>; 2],
 			avail: [crate::AvailableSpace; 2],
-		) -> Option<[f32; 2]> {
+		) -> Option<gfx::Size> {
 			let width = match avail[0] {
 				crate::AvailableSpace::Definite(w) => w.clamp(1.0, self.0),
 				_ => self.0,
 			};
-			Some([width, 20.0 * (self.0 / width).ceil()])
+			Some(gfx::Size::new(width, 20.0 * (self.0 / width).ceil()))
 		}
 	}
 	let mut d = doc(
@@ -2004,17 +2023,25 @@ fn a_painted_leaf_takes_the_height_its_column_width_gives_it() {
 	let after = el(&mut d, col, Tag::Div, "after");
 	d.set_painted(m, Lines(400.0));
 	d.flush();
-	assert_eq!(rect(&d, m), [0.0, 0.0, 200.0, 80.0], "180px wide: three lines and the padding");
-	assert_eq!(rect(&d, after)[1], 80.0);
+	assert_eq!(
+		rect(&d, m),
+		gfx::Rect::new(0.0, 0.0, 200.0, 80.0),
+		"180px wide: three lines and the padding"
+	);
+	assert_eq!(rect(&d, after).y, 80.0);
 	d.add_class(col, "narrow");
 	d.flush();
-	assert_eq!(rect(&d, m), [0.0, 0.0, 100.0, 120.0], "80px wide: five lines");
+	assert_eq!(rect(&d, m), gfx::Rect::new(0.0, 0.0, 100.0, 120.0), "80px wide: five lines");
 	d.update_painted::<Lines, _>(m, |lines| lines.0 = 800.0);
 	d.flush();
-	assert_eq!(rect(&d, m), [0.0, 0.0, 100.0, 220.0], "an update measures again: ten lines");
+	assert_eq!(
+		rect(&d, m),
+		gfx::Rect::new(0.0, 0.0, 100.0, 220.0),
+		"an update measures again: ten lines"
+	);
 	d.clear_painted(m);
 	d.flush();
-	assert_eq!(rect(&d, m)[3], 20.0, "the padding alone");
+	assert_eq!(rect(&d, m).h, 20.0, "the padding alone");
 }
 
 #[test]
@@ -2033,14 +2060,14 @@ fn a_negative_margin_narrows_a_content_sized_flex_row() {
 	el(&mut d, row, Tag::Div, "a");
 	el(&mut d, row, Tag::Div, "b");
 	d.flush();
-	assert_eq!(rect(&d, row)[2], 34.0);
+	assert_eq!(rect(&d, row).w, 34.0);
 }
 
 /// The lines of the inline formatting context holding text node `text`:
 /// `(x, y, width)` of each relative to the context's owner border box.
 fn lines_of(d: &Document, text: NodeId) -> Vec<(f32, f32, f32)> {
 	let (_, ifc) = super::inline_layout(d, text).expect("text is laid out");
-	let [ox, oy] = ifc.origin;
+	let (ox, oy) = (ifc.origin.x, ifc.origin.y);
 	ifc.paragraph
 		.lines
 		.iter()
@@ -2062,11 +2089,11 @@ fn left_and_right_floats_sit_side_by_side_out_of_the_flow() {
 	let l2 = el(&mut d, w, Tag::Div, "l2");
 	let after = el(&mut d, body, Tag::Div, "after");
 	d.flush();
-	assert_eq!(rect(&d, l), [0.0, 0.0, 100.0, 50.0]);
-	assert_eq!(rect(&d, r), [280.0, 0.0, 120.0, 30.0]);
-	assert_eq!(rect(&d, l2), [100.0, 0.0, 80.0, 20.0], "beside the first left float");
-	assert_eq!(rect(&d, w)[3], 0.0, "a block in the flow does not grow for its floats");
-	assert_eq!(rect(&d, after)[1], 0.0, "the next block ignores them");
+	assert_eq!(rect(&d, l), gfx::Rect::new(0.0, 0.0, 100.0, 50.0));
+	assert_eq!(rect(&d, r), gfx::Rect::new(280.0, 0.0, 120.0, 30.0));
+	assert_eq!(rect(&d, l2), gfx::Rect::new(100.0, 0.0, 80.0, 20.0), "beside the first left float");
+	assert_eq!(rect(&d, w).h, 0.0, "a block in the flow does not grow for its floats");
+	assert_eq!(rect(&d, after).y, 0.0, "the next block ignores them");
 }
 
 #[test]
@@ -2080,12 +2107,12 @@ fn a_floated_inline_box_is_blockified_and_shrinks_to_fit() {
 	let g = el(&mut d, w, Tag::Span, "g");
 	d.append_text(g, &"words that wrap ".repeat(20));
 	d.flush();
-	let [x, _, width, height] = rect(&d, f);
+	let gfx::Rect { x, w: width, h: height, .. } = rect(&d, f);
 	assert!(d.node(f).layout.has_box, "a floated span has a box of its own");
 	assert_eq!(x, 0.0);
 	assert!(width > 10.0 && width < 50.0, "as wide as its text: {width}");
 	assert!(height > 0.0);
-	let [_, y, width, _] = rect(&d, g);
+	let gfx::Rect { y, w: width, .. } = rect(&d, g);
 	assert_eq!(width, 300.0, "text wider than the container fills it");
 	assert_eq!(y, height, "clear: left puts it below the first float");
 }
@@ -2102,8 +2129,8 @@ fn text_wraps_around_a_left_and_a_right_float() {
 	let r = el(&mut d, w, Tag::Div, "r");
 	let text = d.append_text(w, &"word ".repeat(60));
 	d.flush();
-	assert_eq!(rect(&d, l), [0.0, 0.0, 60.0, 30.0]);
-	assert_eq!(rect(&d, r), [250.0, 0.0, 50.0, 50.0]);
+	assert_eq!(rect(&d, l), gfx::Rect::new(0.0, 0.0, 60.0, 30.0));
+	assert_eq!(rect(&d, r), gfx::Rect::new(250.0, 0.0, 50.0, 50.0));
 	let lines = lines_of(&d, text);
 	assert!(lines.len() > 4, "{lines:?}");
 	for &(x, y, width) in &lines {
@@ -2114,7 +2141,7 @@ fn text_wraps_around_a_left_and_a_right_float() {
 		assert!(x + width <= right + 0.01, "line at {y} ends before the right float");
 	}
 	assert_eq!(lines[..4].iter().map(|l| l.1).collect::<Vec<_>>(), [0.0, 20.0, 40.0, 60.0]);
-	let height = rect(&d, w)[3];
+	let height = rect(&d, w).h;
 	assert_eq!(height, lines.len() as f32 * 20.0, "the lines alone give the block its height");
 }
 
@@ -2128,11 +2155,15 @@ fn a_float_among_inline_text_goes_on_its_line() {
 	d.append_text(f, "x");
 	d.append_text(w, " more");
 	d.flush();
-	assert_eq!(rect(&d, f), [260.0, 0.0, 40.0, 16.0], "at the right of the first line");
+	assert_eq!(
+		rect(&d, f),
+		gfx::Rect::new(260.0, 0.0, 40.0, 16.0),
+		"at the right of the first line"
+	);
 	let lines = lines_of(&d, text);
 	assert_eq!(lines.len(), 1, "the text around it stays on one line: {lines:?}");
 	assert!(lines[0].0 == 0.0 && lines[0].2 <= 260.0);
-	assert_eq!(rect(&d, w)[3], 20.0);
+	assert_eq!(rect(&d, w).h, 20.0);
 }
 
 #[test]
@@ -2149,9 +2180,9 @@ fn clear_moves_a_block_below_the_floats_it_clears() {
 	let c = el(&mut d, w, Tag::Div, "c");
 	let b = el(&mut d, w, Tag::Div, "b");
 	d.flush();
-	assert_eq!(rect(&d, c)[1], 40.0, "clear: left goes below the left float alone");
-	assert_eq!(rect(&d, b)[1], 70.0, "clear: both below both");
-	assert_eq!(rect(&d, w)[3], 80.0, "cleared boxes are in the flow");
+	assert_eq!(rect(&d, c).y, 40.0, "clear: left goes below the left float alone");
+	assert_eq!(rect(&d, b).y, 70.0, "clear: both below both");
+	assert_eq!(rect(&d, w).h, 80.0, "cleared boxes are in the flow");
 }
 
 #[test]
@@ -2168,7 +2199,7 @@ fn a_formatting_context_root_contains_its_floats() {
 		heights.push((class, w));
 	}
 	d.flush();
-	let heights: Vec<(&str, f32)> = heights.iter().map(|&(c, w)| (c, rect(&d, w)[3])).collect();
+	let heights: Vec<(&str, f32)> = heights.iter().map(|&(c, w)| (c, rect(&d, w).h)).collect();
 	assert_eq!(heights, [("root", 60.0), ("hidden", 60.0), ("plain", 0.0)]);
 }
 
@@ -2184,8 +2215,12 @@ fn a_formatting_context_root_goes_beside_floats_or_below_them() {
 	let hidden = el(&mut d, w, Tag::Div, "hidden");
 	let wide = el(&mut d, w, Tag::Div, "wide");
 	d.flush();
-	assert_eq!(rect(&d, hidden), [100.0, 0.0, 200.0, 20.0], "narrowed beside the float");
-	assert_eq!(rect(&d, wide), [0.0, 50.0, 250.0, 10.0], "too wide beside it: below");
+	assert_eq!(
+		rect(&d, hidden),
+		gfx::Rect::new(100.0, 0.0, 200.0, 20.0),
+		"narrowed beside the float"
+	);
+	assert_eq!(rect(&d, wide), gfx::Rect::new(0.0, 50.0, 250.0, 10.0), "too wide beside it: below");
 }
 
 #[test]
@@ -2204,8 +2239,8 @@ fn a_float_in_a_table_cell_sits_at_the_cells_right() {
 	d.flush();
 	let cell = rect(&d, td);
 	let float = rect(&d, f);
-	assert_eq!(float[0] + float[2], cell[0] + cell[2], "{float:?} in {cell:?}");
-	assert_eq!(float[1], cell[1]);
+	assert_eq!(float.right(), cell.right(), "{float:?} in {cell:?}");
+	assert_eq!(float.y, cell.y);
 	assert_eq!(lines_of(&d, text).len(), 1, "the title stays beside it");
-	assert_eq!(cell[3], 20.0);
+	assert_eq!(cell.h, 20.0);
 }

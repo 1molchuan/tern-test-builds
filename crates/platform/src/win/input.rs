@@ -43,7 +43,7 @@ use windows_sys::Win32::{
 };
 
 use super::alt_code;
-use crate::{Code, EditCommand, Key, Pointer, PointerType, conventions, keycodes};
+use crate::{Code, EditCommand, Key, Pointer, PointerType, Vec2, conventions, keycodes};
 
 /// Chrome's pixels per wheel line on Windows (`kScrollbarPixelsPerLine`).
 const PIXELS_PER_LINE: f64 = 100.0 / 3.0;
@@ -390,7 +390,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 				return None;
 			}
 			let raw = (touch.touchMask & TOUCH_MASK_PRESSURE != 0).then_some(touch.pressure);
-			(touch.pointerInfo, PointerType::Touch, raw, [0.0, 0.0], false)
+			(touch.pointerInfo, PointerType::Touch, raw, Vec2::ZERO, false)
 		},
 		PT_PEN => {
 			let mut pen = POINTER_PEN_INFO::default();
@@ -435,7 +435,7 @@ pub fn pressure_of(raw: Option<u32>, in_contact: bool) -> f32 {
 
 /// Pen tilt `[x, y]` in degrees from the masked `tiltX`/`tiltY` (already
 /// `-90..=90`); an axis the pen doesn't report is 0.
-pub fn pen_tilt(mask: u32, x: i32, y: i32) -> [f32; 2] {
+pub fn pen_tilt(mask: u32, x: i32, y: i32) -> Vec2 {
 	let axis = |bit: u32, value: i32| {
 		if mask & bit == 0 {
 			0.0
@@ -443,7 +443,7 @@ pub fn pen_tilt(mask: u32, x: i32, y: i32) -> [f32; 2] {
 			value.clamp(-90, 90) as f32
 		}
 	};
-	[axis(PEN_MASK_TILT_X, x), axis(PEN_MASK_TILT_Y, y)]
+	Vec2::new(axis(PEN_MASK_TILT_X, x), axis(PEN_MASK_TILT_Y, y))
 }
 
 /// Turns off the system's pen and touch feedback for `hwnd`: contact
@@ -504,9 +504,9 @@ mod tests {
 
 	#[test]
 	fn pen_tilt_reads_only_masked_axes() {
-		assert_eq!(pen_tilt(PEN_MASK_TILT_X | PEN_MASK_TILT_Y, -30, 45), [-30.0, 45.0]);
-		assert_eq!(pen_tilt(PEN_MASK_TILT_Y, -30, 45), [0.0, 45.0]);
-		assert_eq!(pen_tilt(0, -30, 45), [0.0, 0.0]);
+		assert_eq!(pen_tilt(PEN_MASK_TILT_X | PEN_MASK_TILT_Y, -30, 45), Vec2::new(-30.0, 45.0));
+		assert_eq!(pen_tilt(PEN_MASK_TILT_Y, -30, 45), Vec2::new(0.0, 45.0));
+		assert_eq!(pen_tilt(0, -30, 45), Vec2::ZERO);
 	}
 
 	#[test]

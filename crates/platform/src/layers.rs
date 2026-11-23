@@ -13,8 +13,9 @@ use objc2_core_graphics::{
 use objc2_quartz_core::{
 	CACornerMask, CALayer, CAShapeLayer, CATransform3D, kCAFilterLinear, kCAFilterTrilinear,
 };
+use stencil_math::{DCorners, DMat4};
 
-use crate::{Rect64, WebViewHole, WebViewSnapshot};
+use crate::{DRect, WebViewHole, WebViewSnapshot};
 
 /// Masks `layer` with `path` through the shape layer kept in `slot`
 /// (created on first use), or removes the mask (`None`).
@@ -96,8 +97,8 @@ pub fn set_raster(layer: &CALayer, raster: Option<f64>) {
 /// The layer transform putting a page's box where `matrix` (column-major,
 /// box → view points) maps it, in a container at `shown`: Core Animation's
 /// row-vector matrices take the columns in order.
-pub fn layer_transform(matrix: &[f64; 16], shown: Rect64) -> CATransform3D {
-	let m = matrix;
+pub fn layer_transform(matrix: &DMat4, shown: DRect) -> CATransform3D {
+	let m = matrix.to_cols_array();
 	let t = CATransform3D {
 		m11: m[0],
 		m12: m[1],
@@ -123,16 +124,17 @@ pub fn layer_transform(matrix: &[f64; 16], shown: Rect64) -> CATransform3D {
 /// top-right, bottom-right, bottom-left) has the same radius: the layer's
 /// `cornerRadius` and `maskedCorners` (in the flipped layer, `MinY` is the
 /// top).
-pub fn even_corners(radius: [f64; 4]) -> Option<(f64, usize)> {
+pub fn even_corners(radius: DCorners) -> Option<(f64, usize)> {
 	let bits = [
 		CACornerMask::LayerMinXMinYCorner,
 		CACornerMask::LayerMaxXMinYCorner,
 		CACornerMask::LayerMaxXMaxYCorner,
 		CACornerMask::LayerMinXMaxYCorner,
 	];
-	let max = radius.iter().copied().fold(0.0, f64::max);
+	let corners_of = radius.to_array();
+	let max = corners_of.into_iter().fold(0.0, f64::max);
 	let mut corners = 0;
-	for (r, bit) in radius.into_iter().zip(bits) {
+	for (r, bit) in corners_of.into_iter().zip(bits) {
 		if r > 0.0 {
 			if (r - max).abs() > 0.25 {
 				return None;
@@ -145,7 +147,7 @@ pub fn even_corners(radius: [f64; 4]) -> Option<(f64, usize)> {
 
 /// A path of `rect` with corner radii `radius` (top-left, top-right,
 /// bottom-right, bottom-left), in the flipped layer's coordinates.
-pub fn rounded(rect: Rect64, radius: [f64; 4]) -> CFRetained<CGMutablePath> {
+pub fn rounded(rect: DRect, radius: DCorners) -> CFRetained<CGMutablePath> {
 	let path = CGMutablePath::new();
 	add_rounded(&path, rect, radius);
 	path
@@ -154,12 +156,12 @@ pub fn rounded(rect: Rect64, radius: [f64; 4]) -> CFRetained<CGMutablePath> {
 /// The part of a container at `shown` (view points) left once `holes`
 /// (view points; overlapping ones stay cut) are taken out, in the
 /// container's coordinates.
-pub fn holes_mask(shown: Rect64, holes: &[WebViewHole]) -> CFRetained<CGPath> {
-	let local = |r: Rect64| Rect64 { x: r.x - shown.x, y: r.y - shown.y, ..r };
-	let base = rounded(local(shown), [0.0; 4]);
+pub fn holes_mask(shown: DRect, holes: &[WebViewHole]) -> CFRetained<CGPath> {
+	let local = |r: DRect| r - shown.origin();
+	let base = rounded(local(shown), DCorners::ZERO);
 	let cut = CGMutablePath::new();
 	for hole in holes {
-		add_rounded(&cut, local(hole.rect.into()), hole.radius);
+		add_rounded(&cut, local(hole.rect.as_drect()), hole.radius);
 	}
 	CGPath::new_copy_by_subtracting_path(Some(&base), Some(&cut), false).unwrap_or_else(|| {
 		// SAFETY: a mutable path is a path (`CGMutablePathRef` is a
@@ -181,11 +183,13 @@ pub fn in_hole(slot: &RefCell<Option<Retained<CAShapeLayer>>>, point: CGPoint) -
 }
 
 /// Adds `rect` with corner radii `radius` (clamped to fit) to `path`.
-pub fn add_rounded(path: &CGMutablePath, rect: Rect64, radius: [f64; 4]) {
+pub fn add_rounded(path: &CGMutablePath, rect: DRect, radius: DCorners) {
 	let (x0, y0) = (rect.x, rect.y);
-	let (x1, y1) = (rect.x + rect.width.max(0.0), rect.y + rect.height.max(0.0));
+	let (x1, y1) = (rect.x + rect.w.max(0.0), rect.y + rect.h.max(0.0));
 	let fit = (x1 - x0).min(y1 - y0) / 2.0;
-	let [tl, tr, br, bl] = radius.map(|r| r.clamp(0.0, fit));
+	let DCorners { top_left: tl, top_right: tr, bottom_right: br, bottom_left: bl } = radius;
+	let (tl, tr, br, bl) =
+		(tl.clamp(0.0, fit), tr.clamp(0.0, fit), br.clamp(0.0, fit), bl.clamp(0.0, fit));
 	let path = Some(path);
 	let none = std::ptr::null();
 	// SAFETY: plain path construction with no transform.
@@ -200,12 +204,8 @@ pub fn add_rounded(path: &CGMutablePath, rect: Rect64, radius: [f64; 4]) {
 }
 
 /// The overlap of `a` and `b` (empty at `a`'s origin when they miss).
-pub fn intersect(a: Rect64, b: Rect64) -> Rect64 {
-	let x = a.x.max(b.x);
-	let y = a.y.max(b.y);
-	let right = (a.x + a.width).min(b.x + b.width);
-	let bottom = (a.y + a.height).min(b.y + b.height);
-	Rect64 { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
+pub fn intersect(a: DRect, b: DRect) -> DRect {
+	a.intersect(&b)
 }
 
 /// `image`'s pixels as sRGB RGBA with premultiplied alpha (a worker

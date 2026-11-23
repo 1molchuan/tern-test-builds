@@ -5,6 +5,14 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use stencil_color::Rgba;
+use stencil_math::{Mat4, Quat, Vec2, Vec3};
+
+/// Reads a four-component color, the `[r, g, b, a]` shape the glTF schema
+/// writes and [`Rgba`] stores, while `Rgba` itself has no serde support.
+fn rgba<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Rgba, D::Error> {
+	<[f32; 4]>::deserialize(deserializer).map(Rgba)
+}
 
 /// The top-level glTF object.
 #[derive(Debug, Default, Deserialize)]
@@ -337,18 +345,18 @@ pub struct TextureInfoExtensions {
 #[serde(default, rename_all = "camelCase")]
 pub struct TextureTransform {
 	/// Added last.
-	pub offset:    [f32; 2],
+	pub offset:    Vec2,
 	/// Radians, applied after `scale`.
 	pub rotation:  f32,
 	/// Applied first.
-	pub scale:     [f32; 2],
+	pub scale:     Vec2,
 	/// Overrides the texture info's `texCoord`.
 	pub tex_coord: Option<u32>,
 }
 
 impl Default for TextureTransform {
 	fn default() -> Self {
-		Self { offset: [0.0; 2], rotation: 0.0, scale: [1.0; 2], tex_coord: None }
+		Self { offset: Vec2::ZERO, rotation: 0.0, scale: Vec2::ONE, tex_coord: None }
 	}
 }
 
@@ -400,7 +408,8 @@ impl Default for Material {
 #[serde(default, rename_all = "camelCase")]
 pub struct PbrMetallicRoughness {
 	/// Linear RGBA.
-	pub base_color_factor:          [f32; 4],
+	#[serde(deserialize_with = "rgba")]
+	pub base_color_factor:          Rgba,
 	/// sRGB RGBA texture.
 	pub base_color_texture:         Option<TextureInfo>,
 	/// Metalness.
@@ -414,7 +423,7 @@ pub struct PbrMetallicRoughness {
 impl Default for PbrMetallicRoughness {
 	fn default() -> Self {
 		Self {
-			base_color_factor:          [1.0; 4],
+			base_color_factor:          Rgba([1.0; 4]),
 			base_color_texture:         None,
 			metallic_factor:            1.0,
 			roughness_factor:           1.0,
@@ -564,7 +573,8 @@ pub struct Sheen {
 #[serde(default, rename_all = "camelCase")]
 pub struct SpecularGlossiness {
 	/// Linear RGBA diffuse.
-	pub diffuse_factor:              [f32; 4],
+	#[serde(deserialize_with = "rgba")]
+	pub diffuse_factor:              Rgba,
 	/// sRGB RGBA diffuse texture.
 	pub diffuse_texture:             Option<TextureInfo>,
 	/// Linear specular color.
@@ -578,7 +588,7 @@ pub struct SpecularGlossiness {
 impl Default for SpecularGlossiness {
 	fn default() -> Self {
 		Self {
-			diffuse_factor:              [1.0; 4],
+			diffuse_factor:              Rgba([1.0; 4]),
 			diffuse_texture:             None,
 			specular_factor:             [1.0; 3],
 			glossiness_factor:           1.0,
@@ -660,13 +670,13 @@ pub struct Node {
 	/// The skin deforming its mesh.
 	pub skin:        Option<usize>,
 	/// Column-major local transform (instead of TRS).
-	pub matrix:      Option<[f32; 16]>,
+	pub matrix:      Option<Mat4>,
 	/// Translation.
-	pub translation: Option<[f32; 3]>,
+	pub translation: Option<Vec3>,
 	/// Unit quaternion x, y, z, w.
-	pub rotation:    Option<[f32; 4]>,
+	pub rotation:    Option<Quat>,
 	/// Scale.
-	pub scale:       Option<[f32; 3]>,
+	pub scale:       Option<Vec3>,
 	/// Morph weights overriding the mesh's.
 	pub weights:     Option<Vec<f32>>,
 	/// `EXT_mesh_gpu_instancing`.

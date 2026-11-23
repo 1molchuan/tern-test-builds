@@ -13,6 +13,7 @@
 //! the rail's press, thumb drag and paging.
 
 use stencil_kit::rail::{self as overview, Hit};
+use stencil_math::Vec2;
 use stencil_term::Terminal;
 use stencil_ui::{
 	Event, NodeId, TimerId, Ui,
@@ -50,7 +51,7 @@ pub struct Grip {
 #[derive(Clone, Copy, Debug)]
 pub struct Finger {
 	/// Where it touched down (viewport px).
-	start:  (f32, f32),
+	start:  Vec2,
 	/// Its last y (viewport px).
 	y:      f32,
 	/// It moved past the touch slop before the hold: a pan.
@@ -80,7 +81,7 @@ pub fn down<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 	}
 	let timer = ui.after(HOLD_MS, move |app: &mut A| hold(app, id));
 	grid.track.finger = Some(Finger {
-		start:  (ev.x, ev.y),
+		start:  Vec2::new(ev.x, ev.y),
 		y:      ev.y,
 		panned: false,
 		held:   false,
@@ -131,8 +132,10 @@ pub fn moved<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 			grid.show_bar(ui);
 			turned
 		} else {
-			let (x0, y0) = finger.start;
-			if !finger.panned && (ev.x - x0).hypot(ev.y - y0) > ui.host_config().tuning.touch_slop {
+			let start = finger.start;
+			if !finger.panned
+				&& Vec2::new(ev.x, ev.y).distance(start) > ui.host_config().tuning.touch_slop
+			{
 				finger.panned = true;
 				if let Some(timer) = finger.timer.take() {
 					ui.cancel_timer(timer);

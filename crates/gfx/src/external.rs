@@ -157,7 +157,9 @@ impl Externals {
 			return;
 		}
 		let serial = self.device.committed();
-		self.stamped.extend(self.unstamped.drain(..).map(|retired| (serial, retired)));
+		self
+			.stamped
+			.extend(self.unstamped.drain(..).map(|retired| (serial, retired)));
 	}
 
 	/// Hands back the stamped images whose command buffers all completed.

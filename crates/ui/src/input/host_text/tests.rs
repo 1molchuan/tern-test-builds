@@ -67,7 +67,8 @@ fn stops_sit_where_the_field_paints_its_caret() {
 	);
 	for at in [0, 3, 5, 7, 9, 10, 12] {
 		send(&mut app, select(at, at));
-		let [x, y, ..] = app.ui.input.caret.expect("caret published");
+		let caret = app.ui.input.caret.expect("caret published");
+		let (x, y) = (caret.x, caret.y);
 		let line = lines
 			.iter()
 			.rev()
@@ -83,7 +84,7 @@ fn stops_sit_where_the_field_paints_its_caret() {
 	app.ui.focus(input);
 	app.ui.update(0.0);
 	assert!(app.ui.node(input).input.scroll_x > 0.0, "the input scrolled to its caret");
-	let [x, ..] = app.ui.input.caret.expect("caret published");
+	let x = app.ui.input.caret.expect("caret published").x;
 	let lines = app.ui.field_lines(input);
 	let end = lines[0].stops[lines[0].stops.len() - 1];
 	assert!(end.0 == 12 && (end.1 - x).abs() < 0.01, "where the scrolled text shows");

@@ -38,6 +38,7 @@ use stencil_git::{
 	repo::Selection,
 };
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, ScrollBehavior, gfx, ui};
 
@@ -1169,7 +1170,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 					ev.stop();
 					let groups = stash_actions(app, id, index);
 					touch::haptic(app, Haptic::Medium);
-					menu(app, Anchor::Point(ev.x, ev.y), None, groups);
+					menu(app, Anchor::Point(Vec2::new(ev.x, ev.y)), None, groups);
 				}
 			});
 		},
@@ -1197,7 +1198,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 					ev.stop();
 					let groups = tag_actions(app, id, &n);
 					touch::haptic(app, Haptic::Medium);
-					menu(app, Anchor::Point(ev.x, ev.y), None, groups);
+					menu(app, Anchor::Point(Vec2::new(ev.x, ev.y)), None, groups);
 				}
 			});
 		},
@@ -1273,7 +1274,7 @@ fn wire_branch(app: &mut Tern, id: u64, row: NodeId, b: BranchRef) {
 				ev.stop();
 				let groups = branch_actions(app, id, &b);
 				touch::haptic(app, Haptic::Medium);
-				menu(app, Anchor::Point(ev.x, ev.y), None, groups);
+				menu(app, Anchor::Point(Vec2::new(ev.x, ev.y)), None, groups);
 			}
 		});
 }
@@ -1654,7 +1655,7 @@ pub enum Anchor {
 	/// edges aligned.
 	Above(gfx::Rect),
 	/// By a finger at this point.
-	Point(f32, f32),
+	Point(Vec2),
 }
 
 /// Closes an open menu or confirm sheet; returns whether one was open.
@@ -1773,12 +1774,12 @@ fn place_menu(app: &mut Tern, layer: NodeId, stack: NodeId, anchor: Anchor) {
 				style(app, P::Top, r.y + r.h + 8.0);
 			}
 		},
-		Anchor::Point(x, y) => {
-			style(app, P::Left, (x - width / 2.0).clamp(edge, (vw - width - edge).max(edge)));
-			if y > vh / 2.0 {
-				style(app, P::Bottom, vh - y + 12.0);
+		Anchor::Point(p) => {
+			style(app, P::Left, (p.x - width / 2.0).clamp(edge, (vw - width - edge).max(edge)));
+			if p.y > vh / 2.0 {
+				style(app, P::Bottom, vh - p.y + 12.0);
 			} else {
-				style(app, P::Top, y + 12.0);
+				style(app, P::Top, p.y + 12.0);
 			}
 		},
 	}

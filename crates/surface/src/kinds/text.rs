@@ -238,7 +238,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// The fitting `node` gets now: `None` without one or before the cell is
 /// measured.
 fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
-	Fitting::of(Props(node.props())).filter(|_| cx.env.cell.0 > 0.0)
+	Fitting::of(Props(node.props())).filter(|_| cx.env.cell.w > 0.0)
 }
 
 /// Shows the full spans again where [`fit`] cut them.
@@ -283,7 +283,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let Some(fitting) = fitting(cx, node) else {
 		return;
 	};
-	let cell = cx.env.cell.0;
+	let cell = cx.env.cell.w;
 	let el = m.el;
 	let s = m.state::<TextState>();
 	if std::mem::take(&mut s.stands) {

@@ -55,18 +55,18 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 		.map(|i| app.pip.leans.swap_remove(i));
 	let caught = catch(app, id);
 	if let Some(l) = lean {
-		app.pip.leans.push(Lean { to: (0.0, 0.0), ..l });
+		app.pip.leans.push(Lean { to: Vec2::ZERO, ..l });
 	}
-	let (grabbed, v) = caught.map_or_default(|(x, v)| ((x[0], x[1]), v));
+	let (grabbed, v) = caught.unwrap_or_default();
 	let mut tracker = VelocityTracker::default();
-	tracker.seed((v[0], v[1]));
+	tracker.seed(v);
 	tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
 	let o = app.ui.rect(app.stage.root());
 	app.pip.drag = Some(Drag {
 		pane: id,
 		root,
-		start: (ev.x, ev.y),
-		origin: (o.x, o.y),
+		start: Vec2::new(ev.x, ev.y),
+		origin: o.origin(),
 		base,
 		grabbed,
 		offset: grabbed,
@@ -114,7 +114,7 @@ pub(super) fn drag_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	d.tracker.add(ev.time, f64::from(ev.x), f64::from(ev.y));
 	if !d.lifted {
-		if (ev.x - d.start.0).hypot(ev.y - d.start.1) < THRESHOLD {
+		if (Vec2::new(ev.x, ev.y) - d.start).length() < THRESHOLD {
 			return;
 		}
 		d.lifted = true;
@@ -135,7 +135,7 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 		return;
 	};
 	let (pane, root, base, mode) = (d.pane, d.root, d.base, d.mode);
-	let raw = (d.grabbed.0 + f64::from(x - d.start.0), d.grabbed.1 + f64::from(y - d.start.1));
+	let raw = d.grabbed + (Vec2::new(x, y) - d.start).as_dvec2();
 	// Rubber band past the stage's edges.
 	let band = |pos: f64, len: f64, lo: f64, hi: f64| -> f64 {
 		if pos < lo {
@@ -148,12 +148,12 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 	};
 	let (bx, by) = (f64::from(base.x), f64::from(base.y));
 	let (bw, bh) = (f64::from(base.w), f64::from(base.h));
-	let nx = band(bx + raw.0, bw, 0.0, f64::from(size[0]));
-	let ny = band(by + raw.1, bh, 0.0, f64::from(size[1]));
-	let offset = (nx - bx, ny - by);
+	let nx = band(bx + raw.x, bw, 0.0, f64::from(size.w));
+	let ny = band(by + raw.y, bh, 0.0, f64::from(size.h));
+	let offset = DVec2::new(nx - bx, ny - by);
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 	let at = gfx::Rect::new(nx as f32, ny as f32, base.w, base.h);
-	let local = (x - d.origin.0, y - d.origin.1);
+	let local = Vec2::new(x, y) - d.origin;
 	let under = frame_under(app, pane, local);
 	let t = match (mode, under) {
 		(Mode::Glance, Some((_, f))) => tilt(at, &f),
@@ -184,9 +184,7 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 		d.under = under;
 	}
 	let inset = looks(app).inset;
-	let guide = under.map(|(_, f)| {
-		gfx::Rect::new(f.px.x + inset, f.px.y + inset, f.px.w - 2.0 * inset, f.px.h - 2.0 * inset)
-	});
+	let guide = under.map(|(_, f)| f.px.inset(&stencil_math::Insets::splat(inset)));
 	if changed_frame && let Some(r) = guide {
 		app.ui.set_style(
 			app.pip.guides,
@@ -227,17 +225,17 @@ pub(super) fn follow(app: &mut Tern, x: f32, y: f32, shift: bool) {
 
 /// The frame a card dragged by the pointer at `local` (stage px) would land
 /// in: the tree pane under it, else its owner's.
-pub(super) fn frame_under(app: &Tern, pane: u64, local: (f32, f32)) -> Option<(u64, Framing)> {
+pub(super) fn frame_under(app: &Tern, pane: u64, local: Vec2) -> Option<(u64, Framing)> {
 	let tab = app.session.tab()?;
 	let rects = laid_rects(tab);
 	let size = app.pip.stage;
 	let l = looks(app);
 	let head = heads(app, rects.len() > 1);
-	let (lx, ly) = (local.0 / size[0].max(1.0), local.1 / size[1].max(1.0));
+	let local = local / Vec2::from(size).max(Vec2::ONE);
 	let owner = tab.pip(pane)?.owner;
 	let hit = rects
 		.iter()
-		.find(|(_, r)| lx >= r.x && lx < r.x + r.w && ly >= r.y && ly < r.y + r.h)
+		.find(|(_, r)| r.contains(local))
 		.or_else(|| rects.iter().find(|(id, _)| *id == owner))?;
 	Some((hit.0, framing(hit.1, size, l, head)))
 }
@@ -246,15 +244,15 @@ pub(super) fn frame_under(app: &Tern, pane: u64, local: (f32, f32)) -> Option<(u
 /// the quadrant of `f` its center coasts into ([`fling::project`]). The
 /// corner boxes are symmetric about the frame's center, so this is also
 /// the nearest one, without depending on the card's size.
-pub(super) fn thrown_corner(f: &Framing, at: gfx::Rect, v: (f64, f64)) -> Corner {
-	let px = fling::project(f64::from(at.x + at.w / 2.0), v.0);
-	let py = fling::project(f64::from(at.y + at.h / 2.0), v.1);
-	Corner::of(px > f64::from(f.px.x + f.px.w / 2.0), py > f64::from(f.px.y + f.px.h / 2.0))
+pub(super) fn thrown_corner(f: &Framing, at: gfx::Rect, v: DVec2) -> Corner {
+	let px = fling::project(f64::from(at.center().x), v.x);
+	let py = fling::project(f64::from(at.center().y), v.y);
+	Corner::of(px > f64::from(f.px.center().x), py > f64::from(f.px.center().y))
 }
 
 /// Tracks the dock band under the pointer (`local`, stage px): resting in
 /// the owner's band (with ⇧: any pane's, at once) arms docking there.
-pub(super) fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift: bool, now: f64) {
+pub(super) fn dock_band(app: &mut Tern, local: Vec2, v: DVec2, shift: bool, now: f64) {
 	let Some(d) = app.pip.drag.as_ref() else {
 		return;
 	};
@@ -271,8 +269,8 @@ pub(super) fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift:
 		.iter()
 		.filter(|(id, _)| shift || *id == owner)
 		.find_map(|&(id, r)| {
-			let px = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
-			let (x, y) = local;
+			let px = gfx::Rect::new(r.x * size.w, r.y * size.h, r.w * size.w, r.h * size.h);
+			let (x, y) = (local.x, local.y);
 			let mid_y = y >= px.y + px.h * 0.2 && y <= px.y + px.h * 0.8;
 			let mid_x = x >= px.x + px.w * 0.2 && x <= px.x + px.w * 0.8;
 			let inside = x >= px.x && x <= px.x + px.w && y >= px.y && y <= px.y + px.h;
@@ -292,7 +290,7 @@ pub(super) fn dock_band(app: &mut Tern, local: (f32, f32), v: (f64, f64), shift:
 			};
 			Some((id, dir, px))
 		});
-	let speed = v.0.hypot(v.1);
+	let speed = v.length();
 	let (base_w, base_h) = (d.base.w, d.base.h);
 	let band = d.band;
 	let armed_now = if let Some((id, dir, px)) = hit {
@@ -391,12 +389,12 @@ pub(super) fn release(app: &mut Tern, id: u64, ev: &mut Event) {
 	let v = tracker.velocity(ev.time);
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 	let at = gfx::Rect::new(
-		d.base.x + d.offset.0 as f32,
-		d.base.y + d.offset.1 as f32,
+		d.base.x + d.offset.x as f32,
+		d.base.y + d.offset.y as f32,
 		d.base.w,
 		d.base.h,
 	);
-	let local = (ev.x - d.origin.0, ev.y - d.origin.1);
+	let local = Vec2::new(ev.x, ev.y) - d.origin;
 	let target = decide(app, &d, at, v, local);
 	commit(app, id, target, at, v);
 }
@@ -404,15 +402,9 @@ pub(super) fn release(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Where a card released at `at` moving at `v` goes: an armed dock (unless
 /// thrown), a side stash, the corner nearest its projection in the frame
 /// under the pointer.
-pub(super) fn decide(
-	app: &Tern,
-	d: &Drag,
-	at: gfx::Rect,
-	v: (f64, f64),
-	local: (f32, f32),
-) -> Target {
+pub(super) fn decide(app: &Tern, d: &Drag, at: gfx::Rect, v: DVec2, local: Vec2) -> Target {
 	if let Some((pane, dir, share)) = d.armed
-		&& v.0.hypot(v.1) <= THROW_SPEED
+		&& v.length() <= THROW_SPEED
 	{
 		return Target::Dock(pane, dir, share);
 	}
@@ -423,11 +415,11 @@ pub(super) fn decide(
 			.map_or((0, Corner::BottomRight), |p| (p.owner, p.corner));
 		return Target::Corner(fallback.0, fallback.1);
 	};
-	let cx = f64::from(at.x + at.w / 2.0);
-	let px = fling::project(cx, v.0);
+	let cx = f64::from(at.center().x);
+	let px = fling::project(cx, v.x);
 	// Mostly sideways (within ~27° of level): a diagonal throw means a corner.
-	let horizontal = v.0.abs() > 2.0 * v.1.abs();
-	let (left, right) = (f64::from(f.px.x), f64::from(f.px.x + f.px.w));
+	let horizontal = v.x.abs() > 2.0 * v.y.abs();
+	let (left, right) = (f64::from(f.px.x), f64::from(f.px.right()));
 	let out_left = (f.px.x - at.x).max(0.0) > at.w / 2.0;
 	let out_right = (at.x + at.w - (f.px.x + f.px.w)).max(0.0) > at.w / 2.0;
 	if (horizontal && px < left) || out_left {
@@ -441,7 +433,7 @@ pub(super) fn decide(
 
 /// Commits a release to the session once (one render, one publish) and
 /// leaves the flight from `at` to the next sync.
-pub(super) fn commit(app: &mut Tern, id: u64, target: Target, at: gfx::Rect, v: (f64, f64)) {
+pub(super) fn commit(app: &mut Tern, id: u64, target: Target, at: gfx::Rect, v: DVec2) {
 	app.pip.commits += 1;
 	app.pip.landing = Some(Landing { pane: id, from: at, v });
 	let docked = match target {
@@ -509,13 +501,13 @@ pub(super) fn cancel(app: &mut Tern, id: u64) {
 	{
 		#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 		let at = gfx::Rect::new(
-			d.base.x + d.offset.0 as f32,
-			d.base.y + d.offset.1 as f32,
+			d.base.x + d.offset.x as f32,
+			d.base.y + d.offset.y as f32,
 			d.base.w,
 			d.base.h,
 		);
 		write_style(app, d.root, &p);
-		fly(app, d.root, &p, at, [0.0, 0.0], landing());
+		fly(app, d.root, &p, at, DVec2::ZERO, landing());
 	}
 }
 
@@ -629,7 +621,7 @@ pub fn typed(app: &mut Tern, id: u64) {
 	let Some(c) = caret else {
 		return;
 	};
-	let c = gfx::Rect::new(c.x - 8.0, c.y - 8.0, c.w + 16.0, c.h + 16.0);
+	let c = c.outset(8.0);
 	let over = app
 		.pip
 		.laid

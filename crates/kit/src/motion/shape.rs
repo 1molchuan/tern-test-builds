@@ -1,5 +1,6 @@
 //! Matched-geometry motion with per-axis corner and content correction.
 
+use stencil_math::{DVec2, DVec4};
 use stencil_ui::{
 	HasUi, NodeId, Ui,
 	anim::Fill,
@@ -17,7 +18,7 @@ pub struct FlipRect {
 	/// Endpoint rectangle.
 	pub rect:  Rect,
 	/// Corner radii in screen-space CSS pixels, before FLIP scaling.
-	pub radii: [f64; 4],
+	pub radii: DVec4,
 }
 
 /// Per-sample FLIP geometry. Elliptical local radii become the intended
@@ -25,13 +26,13 @@ pub struct FlipRect {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlipGeometry {
 	/// Parent translation from the destination layout's top-left.
-	pub translation:   [f64; 2],
+	pub translation:   DVec2,
 	/// Parent scale, per axis.
-	pub scale:         [f64; 2],
+	pub scale:         DVec2,
 	/// Child scale, per axis (the exact reciprocal of parent scale).
-	pub counter_scale: [f64; 2],
+	pub counter_scale: DVec2,
 	/// Elliptical local corner radii `[rx, ry]`, clockwise from top-left.
-	pub radii:         [[f64; 2]; 4],
+	pub radii:         [DVec2; 4],
 }
 
 impl FlipRect {
@@ -45,8 +46,11 @@ impl FlipRect {
 				&& shape.rect.w.is_finite()
 				&& shape.rect.h.is_finite()
 				&& shape.rect.w > 0.0
-				&& shape.rect.h > 0.0
-				&& shape.radii.iter().all(|r| r.is_finite() && *r >= 0.0)
+				&& shape
+					.radii
+					.to_array()
+					.iter()
+					.all(|r| r.is_finite() && *r >= 0.0)
 		};
 		assert!(valid(self) && valid(to) && x.is_finite());
 		let mix = |a: f64, b: f64| a + (b - a) * x;
@@ -74,13 +78,13 @@ impl FlipRect {
 			*radius *= factor;
 		}
 		FlipGeometry {
-			translation:   [
+			translation:   DVec2::new(
 				f64::from(self.rect.x - to.rect.x) * (1.0 - x),
 				f64::from(self.rect.y - to.rect.y) * (1.0 - x),
-			],
-			scale:         [sx, sy],
-			counter_scale: [1.0 / sx, 1.0 / sy],
-			radii:         radii.map(|r| [r / sx, r / sy]),
+			),
+			scale:         DVec2::new(sx, sy),
+			counter_scale: DVec2::new(1.0 / sx, 1.0 / sy),
+			radii:         radii.map(|r| DVec2::new(r / sx, r / sy)),
 		}
 	}
 }
@@ -96,7 +100,7 @@ impl FlipGeometry {
 				self.translation[0], self.translation[1], self.scale[0], self.scale[1]
 			),
 		);
-		for (property, [rx, ry]) in [
+		for (property, DVec2 { x: rx, y: ry }) in [
 			Property::BorderTopLeftRadius,
 			Property::BorderTopRightRadius,
 			Property::BorderBottomRightRadius,
@@ -203,9 +207,11 @@ mod tests {
 
 	#[test]
 	fn nonuniform_scale_preserves_circular_radii_and_content() {
-		let from =
-			FlipRect { rect: Rect::new(10.0, 20.0, 100.0, 200.0), radii: [12.0, 18.0, 24.0, 6.0] };
-		let to = FlipRect { rect: Rect::new(60.0, 80.0, 400.0, 100.0), radii: [24.0; 4] };
+		let from = FlipRect {
+			rect:  Rect::new(10.0, 20.0, 100.0, 200.0),
+			radii: DVec4::from([12.0, 18.0, 24.0, 6.0]),
+		};
+		let to = FlipRect { rect: Rect::new(60.0, 80.0, 400.0, 100.0), radii: DVec4::splat(24.0) };
 		for x in [0.0, 0.25, 0.6, 1.0] {
 			let g = from.geometry(to, x);
 			for axis in 0..2 {
@@ -213,26 +219,33 @@ mod tests {
 			}
 			for i in 0..4 {
 				let expected = from.radii[i] + (to.radii[i] - from.radii[i]) * x;
-				assert!((g.radii[i][0] * g.scale[0] - expected).abs() < 1e-12);
-				assert!((g.radii[i][1] * g.scale[1] - expected).abs() < 1e-12);
+				assert!((g.radii[i].x * g.scale.x - expected).abs() < 1e-12);
+				assert!((g.radii[i].y * g.scale.y - expected).abs() < 1e-12);
 			}
 		}
-		assert_eq!(from.geometry(to, 0.0).scale, [0.25, 2.0]);
-		assert_eq!(from.geometry(to, 1.0).scale, [1.0; 2]);
-		assert_eq!(from.geometry(to, 1.0).translation, [0.0; 2]);
+		assert_eq!(from.geometry(to, 0.0).scale, DVec2::new(0.25, 2.0));
+		assert_eq!(from.geometry(to, 1.0).scale, DVec2::ONE);
+		assert_eq!(from.geometry(to, 1.0).translation, DVec2::ZERO);
 	}
 
 	#[test]
 	fn overshoot_cannot_invert_a_tiny_destination() {
-		let from = FlipRect { rect: Rect::new(0.0, 0.0, 1000.0, 1000.0), radii: [300.0; 4] };
-		let to = FlipRect { rect: Rect::new(0.0, 0.0, 1.0, 2.0), radii: [1.0; 4] };
+		let from =
+			FlipRect { rect: Rect::new(0.0, 0.0, 1000.0, 1000.0), radii: DVec4::splat(300.0) };
+		let to = FlipRect { rect: Rect::new(0.0, 0.0, 1.0, 2.0), radii: DVec4::splat(1.0) };
 		let g = from.geometry(to, 1.15);
 		assert!(
 			g.scale
+				.to_array()
 				.iter()
-				.chain(g.counter_scale.iter())
+				.chain(g.counter_scale.to_array().iter())
 				.all(|s| s.is_finite() && *s > 0.0)
 		);
-		assert!(g.radii.iter().flatten().all(|r| r.is_finite() && *r >= 0.0));
+		assert!(
+			g.radii
+				.iter()
+				.flat_map(|r| r.to_array())
+				.all(|r| r.is_finite() && r >= 0.0)
+		);
 	}
 }

@@ -70,6 +70,7 @@ use stencil_git::{
 	settings::GitSettings,
 };
 use stencil_kit::{Empty, Theme, ToastLevel};
+use stencil_math::Vec2;
 use stencil_ui::{Component, Event, NodeId, ScrollBehavior, Ui, css::Length, ui};
 use web_time::Instant;
 
@@ -385,7 +386,7 @@ pub struct KeptScroll {
 	/// The scroller.
 	node: NodeId,
 	/// Its offset before the rebuild; the top for a new subject.
-	at:   [f32; 2],
+	at:   Vec2,
 }
 
 impl KeptScroll {
@@ -393,7 +394,7 @@ impl KeptScroll {
 	/// `moved` (a new subject) starts it at the top instead.
 	pub fn new(ui: &Ui<Tern>, node: NodeId, moved: bool) -> Self {
 		let at = if moved {
-			[0.0; 2]
+			Vec2::ZERO
 		} else {
 			ui.node(node).scroll
 		};
@@ -403,7 +404,7 @@ impl KeptScroll {
 	/// Scrolls the rebuilt content back where it was (as far as it still
 	/// reaches).
 	pub fn restore(self, ui: &mut Ui<Tern>) {
-		let [left, top] = self.at;
+		let [left, top] = self.at.to_array();
 		ui.scroll_to(self.node, left, top, ScrollBehavior::Instant);
 	}
 }

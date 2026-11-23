@@ -44,6 +44,7 @@ use stencil_kit::{
 		text,
 	},
 };
+use stencil_math::Vec2;
 use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
 use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
@@ -1142,7 +1143,7 @@ fn hold_up(app: &mut Tern, ev: &mut Event) {
 	}
 	super::peek(app, false);
 	let r = app.ui.rect(ev.current);
-	let inside = ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h;
+	let inside = r.contains(Vec2::new(ev.x, ev.y));
 	if !inside {
 		preview_pointer(app, None);
 	}
@@ -1634,6 +1635,7 @@ fn end_peek(app: &mut Tern) {
 mod tests {
 	use std::path::PathBuf;
 
+	use stencil_math::Vec2;
 	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
 
 	use super::*;
@@ -1652,7 +1654,7 @@ mod tests {
 			.into_iter()
 			.filter(|&(tile, _)| {
 				let r = app.ui.rect(tile);
-				r.y >= g.y && r.y + r.h <= g.y + g.h
+				r.y >= g.y && r.max().y <= g.max().y
 			})
 			.collect()
 	}
@@ -1693,7 +1695,7 @@ mod tests {
 			.into_iter()
 			.filter(|&(row, _)| {
 				let r = app.ui.rect(row);
-				r.y >= 0.0 && r.y + r.h <= h
+				r.y >= 0.0 && r.max().y <= h
 			})
 			.collect()
 	}
@@ -1729,7 +1731,7 @@ mod tests {
 			.find(|&(_, i)| i != app.session.theme(dark))
 			.expect("another theme's row shows");
 		let r = app.ui.rect(row);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		let button = PointerButton::Primary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer: finger, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer: finger, mods });
@@ -1744,7 +1746,7 @@ mod tests {
 			.find(|&(_, i)| i != index)
 			.expect("a third theme's row shows");
 		let r = app.ui.rect(row);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		let button = PointerButton::Secondary;
 		let pointer = Pointer::MOUSE;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
@@ -1797,7 +1799,7 @@ mod tests {
 			.rfind(|&(_, i)| i != saved)
 			.expect("a tile shows");
 		let r = app.ui.rect(tile);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		assert_eq!(prefs::preview(&app), None, "the press previews nothing");
 		input(&mut app, InputEvent::PointerMove { x, y: y - 60.0, pointer, mods });
@@ -1814,7 +1816,7 @@ mod tests {
 			.find(|&(_, i)| i != saved)
 			.expect("another tile shows");
 		let r = app.ui.rect(tile);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		app.render();
@@ -1845,7 +1847,7 @@ mod tests {
 		for (tile, index) in sweep {
 			app.wakes.screens_stale = true;
 			let r = app.ui.rect(tile);
-			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+			let Vec2 { x, y } = r.center();
 			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 			assert_eq!(prefs::preview(&app), Some(index), "the hovered tile previews");
 			let variant = app.session.themes.get(index).map(|t| t.variant);
@@ -1873,7 +1875,7 @@ mod tests {
 			.find(|&(tile, i)| i != saved && !app.ui.has_class(tile, "other"))
 			.expect("another tile shows");
 		let r = app.ui.rect(tile);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let Vec2 { x, y } = r.center();
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let root = app.ui.root();

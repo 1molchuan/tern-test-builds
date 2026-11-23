@@ -26,13 +26,13 @@ pub(crate) mod route;
 pub(super) mod select;
 mod text;
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use self::route::{Route, Router};
 use super::{Button, Core, Pencil, Pointer, Request, Tool};
 use crate::{
-	geom::Rect,
+	geom::DRect,
 	overlay::{self, Instrument, Shadow},
 };
 
@@ -102,7 +102,7 @@ fn inked(core: &Core, page: DVec2) -> bool {
 	let mut near = Vec::new();
 	core
 		.doc
-		.query(Rect::new(page.x - reach, page.y - reach, reach * 2.0, reach * 2.0), &mut near);
+		.query(DRect::from_center_size(page, DSize::splat(reach * 2.0)), &mut near);
 	near.iter().any(|&id| {
 		!core.overlay.hidden.contains(&id)
 			&& core.skeleton(id).is_some_and(|skeleton| {

@@ -15,65 +15,63 @@ use parking_lot::Mutex;
 use stencil_color::Rgba;
 use stencil_hash::HashSet;
 
-use crate::{Rect, limits::MAX_SHAPES};
+use crate::{Insets, Rect, Size, Vec2, limits::MAX_SHAPES};
 
 /// Per-corner elliptical radii `[rx, ry]`, CSS `border-radius` order.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Radii {
 	/// Top-left corner.
-	pub tl: [f32; 2],
+	pub tl: Vec2,
 	/// Top-right corner.
-	pub tr: [f32; 2],
+	pub tr: Vec2,
 	/// Bottom-right corner.
-	pub br: [f32; 2],
+	pub br: Vec2,
 	/// Bottom-left corner.
-	pub bl: [f32; 2],
+	pub bl: Vec2,
 }
 
 impl Radii {
 	/// Square corners.
-	pub const ZERO: Self = Self { tl: [0.0; 2], tr: [0.0; 2], br: [0.0; 2], bl: [0.0; 2] };
+	pub const ZERO: Self = Self { tl: Vec2::ZERO, tr: Vec2::ZERO, br: Vec2::ZERO, bl: Vec2::ZERO };
 
 	/// The same circular radius on every corner.
 	pub const fn all(r: f32) -> Self {
-		Self { tl: [r, r], tr: [r, r], br: [r, r], bl: [r, r] }
+		Self { tl: Vec2::splat(r), tr: Vec2::splat(r), br: Vec2::splat(r), bl: Vec2::splat(r) }
 	}
 
 	/// True when every corner is square.
 	pub fn is_zero(&self) -> bool {
 		[self.tl, self.tr, self.br, self.bl]
 			.iter()
-			.all(|c| c[0] <= 0.0 || c[1] <= 0.0)
+			.all(|c| c.x <= 0.0 || c.y <= 0.0)
 	}
 
 	/// Radii scaled down per CSS Backgrounds 3 §5.5 so adjacent corners never
 	/// overlap on `rect`; negative components become zero.
 	pub fn clamped(&self, rect: &Rect) -> Self {
-		let c = |v: [f32; 2]| [v[0].max(0.0), v[1].max(0.0)];
+		let c = |v: Vec2| v.max(Vec2::ZERO);
 		let (tl, tr, br, bl) = (c(self.tl), c(self.tr), c(self.br), c(self.bl));
 		let w = rect.w.max(0.0);
 		let h = rect.h.max(0.0);
 		let mut f = 1.0_f32;
-		for (sum, len) in
-			[(tl[0] + tr[0], w), (bl[0] + br[0], w), (tl[1] + bl[1], h), (tr[1] + br[1], h)]
-		{
+		for (sum, len) in [(tl.x + tr.x, w), (bl.x + br.x, w), (tl.y + bl.y, h), (tr.y + br.y, h)] {
 			if sum > len && sum > 0.0 {
 				f = f.min(len / sum);
 			}
 		}
-		let s = |v: [f32; 2]| [v[0] * f, v[1] * f];
+		let s = |v: Vec2| v * f;
 		Self { tl: s(tl), tr: s(tr), br: s(br), bl: s(bl) }
 	}
 
 	/// Radii of the shape inset by per-side widths `[t, r, b, l]` (inner
 	/// border edge), clamped at zero.
-	pub fn inset(&self, widths: [f32; 4]) -> Self {
-		let [t, r, b, l] = widths;
+	pub fn inset(&self, widths: Insets) -> Self {
+		let Insets { top: t, right: r, bottom: b, left: l } = widths;
 		Self {
-			tl: [(self.tl[0] - l).max(0.0), (self.tl[1] - t).max(0.0)],
-			tr: [(self.tr[0] - r).max(0.0), (self.tr[1] - t).max(0.0)],
-			br: [(self.br[0] - r).max(0.0), (self.br[1] - b).max(0.0)],
-			bl: [(self.bl[0] - l).max(0.0), (self.bl[1] - b).max(0.0)],
+			tl: (self.tl - Vec2::new(l, t)).max(Vec2::ZERO),
+			tr: (self.tr - Vec2::new(r, t)).max(Vec2::ZERO),
+			br: (self.br - Vec2::new(r, b)).max(Vec2::ZERO),
+			bl: (self.bl - Vec2::new(l, b)).max(Vec2::ZERO),
 		}
 	}
 
@@ -92,7 +90,7 @@ impl Radii {
 				(r + s).max(0.0)
 			}
 		};
-		let c = |v: [f32; 2]| [adj(v[0]), adj(v[1])];
+		let c = |v: Vec2| v.map(adj);
 		Self { tl: c(self.tl), tr: c(self.tr), br: c(self.br), bl: c(self.bl) }
 	}
 }
@@ -111,22 +109,22 @@ pub struct Stop {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Tile {
 	/// Tile grid origin, relative to the primitive (see [`Paint`]).
-	pub origin:  [f32; 2],
+	pub origin:  Vec2,
 	/// Tile size in logical px.
-	pub size:    [f32; 2],
+	pub size:    Size,
 	/// Whether each axis repeats; false clips paint outside its one tile.
 	pub repeat:  [bool; 2],
 	/// Transparent gap after each repeated tile, in logical px.
-	pub spacing: [f32; 2],
+	pub spacing: Vec2,
 }
 
 /// `linear-gradient()` / `repeating-linear-gradient()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearGradient {
 	/// Gradient line start (offset 0).
-	pub start:     [f32; 2],
+	pub start:     Vec2,
 	/// Gradient line end (offset 1).
-	pub end:       [f32; 2],
+	pub end:       Vec2,
 	/// Color stops in ascending offset order.
 	pub stops:     Vec<Stop>,
 	/// Repeat the stop range along the line.
@@ -140,9 +138,9 @@ pub struct LinearGradient {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RadialGradient {
 	/// Ellipse center.
-	pub center:    [f32; 2],
+	pub center:    Vec2,
 	/// Ellipse radii `[rx, ry]` (offset 1 lies on this ellipse).
-	pub radius:    [f32; 2],
+	pub radius:    Vec2,
 	/// Color stops in ascending offset order.
 	pub stops:     Vec<Stop>,
 	/// Repeat the stop range outward as concentric rings.
@@ -156,7 +154,7 @@ pub struct RadialGradient {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConicGradient {
 	/// Sweep center.
-	pub center:    [f32; 2],
+	pub center:    Vec2,
 	/// Direction of offset 0, in radians clockwise from up.
 	pub angle:     f32,
 	/// Color stops in ascending offset order.
@@ -241,7 +239,7 @@ impl Shape {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MeshVertex {
 	/// Position relative to the primitive origin.
-	pub position: [f32; 2],
+	pub position: Vec2,
 	/// Straight-alpha vertex color.
 	pub color:    Rgba,
 }
@@ -296,7 +294,7 @@ pub enum Paint {
 		/// tile (kinds without an encoder draw untiled).
 		tile:   Option<Tile>,
 		/// Translation of the paint's geometry, logical px.
-		offset: [f32; 2],
+		offset: Vec2,
 	},
 }
 
@@ -309,24 +307,23 @@ impl From<Rgba> for Paint {
 impl Paint {
 	/// Moves the paint's geometry by `(dx, dy)`.
 	pub fn translate(&mut self, dx: f32, dy: f32) {
+		let d = Vec2::new(dx, dy);
 		match self {
 			Self::Solid(_) => {},
 			Self::Linear(g) => {
-				g.start = [g.start[0] + dx, g.start[1] + dy];
-				g.end = [g.end[0] + dx, g.end[1] + dy];
+				g.start += d;
+				g.end += d;
 			},
-			Self::Radial(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
-			Self::Conic(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
+			Self::Radial(g) => g.center += d,
+			Self::Conic(g) => g.center += d,
 			Self::SvgGradient(g) => Arc::make_mut(g).translate(dx, dy),
 			Self::Mesh(g) => {
 				for v in Arc::make_mut(&mut g.vertices) {
-					v.position[0] += dx;
-					v.position[1] += dy;
+					v.position += d;
 				}
 			},
 			Self::Custom { offset, .. } => {
-				offset[0] += dx;
-				offset[1] += dy;
+				*offset += d;
 			},
 		}
 	}
@@ -348,7 +345,7 @@ impl Paint {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Shadow {
 	/// Offset `[x, y]` in logical px.
-	pub offset: [f32; 2],
+	pub offset: Vec2,
 	/// CSS blur radius; the Gaussian sigma is `blur / 2`.
 	pub blur:   f32,
 	/// Spread distance (negative shrinks the shadow shape).
@@ -423,9 +420,9 @@ pub struct GlyphInstance {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct GlyphEffect {
 	/// Ink translation in local px.
-	pub offset:  [f32; 2],
+	pub offset:  Vec2,
 	/// Scale about the ink center; negative components mirror the bitmap.
-	pub scale:   [f32; 2],
+	pub scale:   Vec2,
 	/// Alpha multiplier, clamped to 0..=1.
 	pub opacity: f32,
 	/// Gaussian sigma in post-scale local px.
@@ -434,7 +431,7 @@ pub struct GlyphEffect {
 
 impl Default for GlyphEffect {
 	fn default() -> Self {
-		Self { offset: [0.0; 2], scale: [1.0; 2], opacity: 1.0, blur: 0.0 }
+		Self { offset: Vec2::ZERO, scale: Vec2::ONE, opacity: 1.0, blur: 0.0 }
 	}
 }
 
@@ -510,7 +507,7 @@ pub enum Filter {
 	/// CSS `drop-shadow()` of the layer's alpha.
 	DropShadow {
 		/// Offset in logical px.
-		offset: [f32; 2],
+		offset: Vec2,
 		/// Gaussian sigma in logical px.
 		sigma:  f32,
 		/// Shadow color.
@@ -597,9 +594,9 @@ pub enum Mask {
 	/// Linear alpha ramp.
 	Linear {
 		/// Offset-0 point.
-		start:     [f32; 2],
+		start:     Vec2,
 		/// Offset-1 point.
-		end:       [f32; 2],
+		end:       Vec2,
 		/// `(offset, alpha)` stops in ascending order.
 		stops:     Vec<(f32, f32)>,
 		/// Repeat the stop range along the line.
@@ -608,9 +605,9 @@ pub enum Mask {
 	/// Elliptical alpha ramp.
 	Radial {
 		/// Ellipse center.
-		center:    [f32; 2],
+		center:    Vec2,
 		/// Ellipse radii.
-		radius:    [f32; 2],
+		radius:    Vec2,
 		/// `(offset, alpha)` stops in ascending order.
 		stops:     Vec<(f32, f32)>,
 		/// Repeat the stop range outward as concentric rings.
@@ -619,7 +616,7 @@ pub enum Mask {
 	/// Alpha swept clockwise around a center.
 	Conic {
 		/// Sweep center.
-		center:    [f32; 2],
+		center:    Vec2,
 		/// Direction of offset 0, in radians clockwise from up.
 		angle:     f32,
 		/// `(offset, alpha)` stops in ascending order; offset 1 is a full turn.
@@ -635,7 +632,7 @@ pub struct Layer {
 	/// Content bounds in the layer's local px; content outside is dropped.
 	pub bounds:         Rect,
 	/// Local px to parent px, may include perspective.
-	pub transform:      glam::Mat4,
+	pub transform:      stencil_math::Mat4,
 	/// Group opacity.
 	pub opacity:        f32,
 	/// Rounded clip on the content (local px), applied before filters.
@@ -667,7 +664,7 @@ pub struct Layer {
 	/// px here and a 1:1 raster scale, texels land exactly on device pixels.
 	/// `None`: grid at local 0, and a 1:1 axis-aligned layer is nudged onto
 	/// the parent's pixel grid at composite time instead.
-	pub raster_offset:  Option<[f32; 2]>,
+	pub raster_offset:  Option<Vec2>,
 	/// Raster at exactly `raster_scale` even where the transform magnifies
 	/// past it, upsampling the raster to composite. For transient motion
 	/// that settles at an exact scale (a canvas held through a zoom-in
@@ -684,7 +681,7 @@ impl Layer {
 	pub const fn new(bounds: Rect) -> Self {
 		Self {
 			bounds,
-			transform: glam::Mat4::IDENTITY,
+			transform: stencil_math::Mat4::IDENTITY,
 			opacity: 1.0,
 			clip: None,
 			shape: None,
@@ -728,7 +725,7 @@ pub struct Fragment {
 	/// versions of one id promise identical content.
 	pub version: u64,
 	/// Logical size; the recording is clipped to `[0, 0, size[0], size[1]]`.
-	pub size:    [f32; 2],
+	pub size:    Size,
 	/// The recording, in fragment-local logical px (origin = top-left).
 	pub scene:   Scene,
 }
@@ -744,7 +741,7 @@ pub enum Cmd {
 	FillPath {
 		path:      crate::Path,
 		rule:      crate::FillRule,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		paint:     Paint,
 	},
 	/// A geometric stroke, expanded only at final device resolution.
@@ -752,14 +749,14 @@ pub enum Cmd {
 		path:       crate::Path,
 		stroke:     Arc<tiny_skia::Stroke>,
 		stroke_key: u64,
-		transform:  glam::Affine2,
+		transform:  stencil_math::Affine2,
 		paint:      Paint,
 	},
 	/// A curved clip, balanced by `PopClip`.
 	PushPathClip {
 		path:      crate::Path,
 		rule:      crate::FillRule,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	},
 	FillShape {
 		shape: ShapeSet,
@@ -778,7 +775,7 @@ pub enum Cmd {
 	Border {
 		rect:   Rect,
 		radii:  Radii,
-		widths: [f32; 4],
+		widths: Insets,
 		colors: [Rgba; 4],
 		styles: [LineStyle; 4],
 	},
@@ -800,7 +797,7 @@ pub enum Cmd {
 	/// Immutable embedded pixels or an isolated SVG effect, evaluated lazily.
 	SvgRaster {
 		source:    Arc<crate::svg::DeferredSvg>,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	},
 	Image {
 		rect:     Rect,
@@ -906,7 +903,7 @@ impl Clone for Stamp {
 pub struct Scene {
 	pub(crate) cmds:          Vec<Cmd>,
 	pub(crate) glyphs:        Vec<GlyphInstance>,
-	pub(crate) points:        Vec<[f32; 2]>,
+	pub(crate) points:        Vec<Vec2>,
 	pub(crate) glyph_effects: Vec<GlyphEffect>,
 	pub(crate) leases:        Vec<ImageLease>,
 	/// The [`Cmd::Fragment`] commands, in recording order.
@@ -1397,7 +1394,7 @@ impl Scene {
 		&mut self,
 		path: &crate::Path,
 		rule: crate::FillRule,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
 		self.push(Cmd::FillPath { path: path.clone(), rule, transform, paint: paint.clone() });
@@ -1409,7 +1406,7 @@ impl Scene {
 		&mut self,
 		path: &crate::Path,
 		stroke: &crate::StrokeStyle,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
 		if stroke.width <= 0.0 || !stroke.width.is_finite() {
@@ -1427,7 +1424,7 @@ impl Scene {
 		path: &crate::Path,
 		stroke: &Arc<tiny_skia::Stroke>,
 		stroke_key: u64,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
 		self.push(Cmd::StrokePath {
@@ -1444,7 +1441,7 @@ impl Scene {
 		&mut self,
 		path: &crate::Path,
 		rule: crate::FillRule,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	) {
 		self.push(Cmd::PushPathClip { path: path.clone(), rule, transform });
 	}
@@ -1490,7 +1487,7 @@ impl Scene {
 		&mut self,
 		rect: Rect,
 		radii: Radii,
-		widths: [f32; 4],
+		widths: Insets,
 		colors: [Rgba; 4],
 		styles: [LineStyle; 4],
 	) {
@@ -1545,7 +1542,7 @@ impl Scene {
 	pub(crate) fn svg_raster(
 		&mut self,
 		source: &Arc<crate::svg::DeferredSvg>,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	) {
 		self.push(Cmd::SvgRaster { source: source.clone(), transform });
 	}
@@ -1585,7 +1582,7 @@ impl Scene {
 	/// caps.
 	pub fn stroke(
 		&mut self,
-		points: &[[f32; 2]],
+		points: &[Vec2],
 		width: f32,
 		paint: &Paint,
 		dash: Option<Dash>,
@@ -1693,7 +1690,7 @@ mod index_tests {
 	}
 
 	fn fragment(scene: Scene) -> Arc<Fragment> {
-		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: [8.0; 2], scene })
+		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: Size::new(8.0, 8.0), scene })
 	}
 
 	const fn displaced(map: u64) -> Filter {
@@ -1710,7 +1707,7 @@ mod index_tests {
 		image(&mut scene, 4);
 		scene.retain_image(&lease);
 		scene.glyphs_effects(&[glyph], &[effect], &paint);
-		scene.stroke(&[[0.0; 2], [1.0; 2]], 1.0, &paint, None, false);
+		scene.stroke(&[Vec2::ZERO, Vec2::ONE], 1.0, &paint, None, false);
 		scene.push_clip(at(), Radii::ZERO);
 		// Both indexes were already observed before appending.
 		let stamp = scene.stamp();
@@ -1728,7 +1725,7 @@ mod index_tests {
 			scene.retain_image(&lease);
 			scene.glyphs(&[glyph], &paint);
 			scene.glyphs_effects(&[glyph], &[effect], &paint);
-			scene.stroke(&[[2.0; 2], [3.0; 2]], 1.0, &paint, None, false);
+			scene.stroke(&[Vec2::splat(2.0), Vec2::splat(3.0)], 1.0, &paint, None, false);
 			scene.fragment(at(), &inner);
 			image(scene, 5);
 			scene.pop_layer();
@@ -1857,7 +1854,7 @@ mod index_tests {
 		image(&mut scene, 2);
 		scene.fragment(at(), &leaf);
 		scene.pop_layer();
-		scene.push_path_clip(&path, crate::FillRule::NonZero, glam::Affine2::IDENTITY);
+		scene.push_path_clip(&path, crate::FillRule::NonZero, stencil_math::Affine2::IDENTITY);
 		assert_eq!(scene.structure_to_last_fragment(), [1, 2, 4]);
 		scene.fragment(at(), &leaf);
 		scene.pop_clip();

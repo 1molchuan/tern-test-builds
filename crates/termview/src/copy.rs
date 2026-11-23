@@ -42,8 +42,8 @@ impl Grid {
 		let host = ui.rect(self.flash.flashes);
 		let rects: Vec<gfx::Rect> = stencil_ui::input::selection_rects(ui)
 			.into_iter()
-			.map(|r| gfx::Rect::new(r.x - host.x, r.y - host.y, r.w, r.h))
-			.filter(|r| r.y + r.h > 0.0 && r.y < host.h && r.w > 0.0)
+			.map(|r| r.translate(-host.x, -host.y))
+			.filter(|r| r.bottom() > 0.0 && r.y < host.h && r.w > 0.0)
 			.collect();
 		let top_edge = rects.first().is_some_and(|r| r.y < CHIP_ROOM);
 		self.show_copied(ui, &rects, top_edge);
@@ -89,7 +89,7 @@ impl Grid {
 			);
 		}
 		let top = if below {
-			first.y + first.h + 4.0
+			first.bottom() + 4.0
 		} else {
 			first.y - CHIP_ROOM
 		};

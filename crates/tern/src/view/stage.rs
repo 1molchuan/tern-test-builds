@@ -57,6 +57,7 @@ use stencil_kit::{
 	browser::BrowserView,
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
+use stencil_math::{Size, Vec2};
 use stencil_term::{ProgressState, Terminal};
 use stencil_termview::{Cell, Grid, GridMenu, Options};
 use stencil_tern_icons::Icon;
@@ -1109,7 +1110,7 @@ pub fn mount(app: &mut Tern) {
 /// or gives up its column of pages ([`super::prefs::stage_resized`]).
 fn resized(app: &mut Tern, _: NodeId, size: stencil_ui::gfx::Size) {
 	if size.w > 0.0 && size.h > 0.0 {
-		app.session.stage_size = [size.w, size.h];
+		app.session.stage_size = size;
 	}
 	super::peek::stage_resized(app, size);
 	super::park::stage_resized(app, size);
@@ -1702,9 +1703,9 @@ fn shown(app: &Tern) -> Option<&Tab> {
 /// phone (`one`), which shows a split tab a pane at a time.
 fn arrangement(tab: &Tab, one: bool) -> (Vec<(u64, Rect)>, Vec<Divider>) {
 	if tab.zoomed || one {
-		(vec![(tab.focused_leaf(), Rect::FULL)], Vec::new())
+		(vec![(tab.focused_leaf(), crate::layout::FULL)], Vec::new())
 	} else {
-		tab.root.layout(Rect::FULL)
+		tab.root.layout(crate::layout::FULL)
 	}
 }
 
@@ -2046,7 +2047,7 @@ pub fn sync(app: &mut Tern) {
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
-		padding: settings.padding(),
+		padding: Vec2::from(settings.padding()),
 		cell_width: settings.adjust_cell_width,
 		cell_height: settings.adjust_cell_height,
 		smooth_scroll: settings.smooth_scroll,
@@ -2069,7 +2070,7 @@ pub fn sync(app: &mut Tern) {
 	// The rows' room off the stage's foot, for what clears the home
 	// indicator, and the unfocused panes' wash (stage.css).
 	ui.style(stage.root)
-		.var("--tn-pad-y", Length::Px(grid_options.padding.1))
+		.var("--tn-pad-y", Length::Px(grid_options.padding.y))
 		.var("--tn-dim", f32::from(dim) / 100.0);
 	let window_focused = session.window_focused;
 	for view in &mut stage.panes {
@@ -2084,9 +2085,9 @@ pub fn sync(app: &mut Tern) {
 		let rect = if glimpsed {
 			Some(super::glimpse::RECT)
 		} else if floating {
-			pip.shows(me).then_some(Rect::FULL)
+			pip.shows(me).then_some(crate::layout::FULL)
 		} else if peeked == Some(me) {
-			Some(Rect::FULL)
+			Some(crate::layout::FULL)
 		} else {
 			placed(&rects).or_else(|| placed(&held))
 		};
@@ -2234,7 +2235,7 @@ pub fn sync(app: &mut Tern) {
 				.as_ref()
 				.and_then(|t| t.screen().cursor())
 				.and_then(|(row, col)| view.body.grid()?.cell_rect(ui, row, col, 1))
-				.map(|c| (c.x + c.w / 2.0, c.y + c.h / 2.0));
+				.map(|c| c.center());
 			ripple(ui, view, Ripple::Bell, cursor);
 		}
 	}
@@ -2284,11 +2285,10 @@ fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]
 	let (Some(old), Some(new)) = (app.stage.pane_root(from), app.stage.pane_root(to)) else {
 		return;
 	};
-	let dx = (b.x + b.w / 2.0) - (a.x + a.w / 2.0);
-	let dy = (b.y + b.h / 2.0) - (a.y + a.h / 2.0);
-	let go = if dx.abs() <= dy.abs() {
+	let d = b.center() - a.center();
+	let go = if d.x.abs() <= d.y.abs() {
 		"go-c"
-	} else if dx > 0.0 {
+	} else if d.x > 0.0 {
 		"go-r"
 	} else {
 		"go-l"
@@ -2371,7 +2371,10 @@ fn plan(
 	if let Some((f, zooming_in)) = zoom {
 		let multi = if zooming_in { old } else { new };
 		for &(id, s) in multi.iter().filter(|&&(_, s)| !same(s, f)) {
-			let away = Rect { x: (s.x - f.x) / f.w, y: (s.y - f.y) / f.h, w: s.w / f.w, h: s.h / f.h };
+			let away = Rect::from_origin_size(
+				(s.origin() - f.origin()) / Vec2::from(f.size()),
+				s.size() / f.size(),
+			);
 			let facing = |before: bool| if before { Pin::End } else { Pin::Start };
 			let pin = (facing(s.x + s.w <= f.x + EDGE_EPS), facing(s.y + s.h <= f.y + EDGE_EPS));
 			let (from, to) = if zooming_in { (s, away) } else { (away, s) };
@@ -2445,7 +2448,8 @@ fn start_motion(
 		end_motion(app);
 		return;
 	}
-	let px = |r: Rect| gfx::Rect::new(r.x * w, r.y * h, r.w * w, r.h * h);
+	let px =
+		|r: Rect| Rect::from_origin_size(r.origin() * Vec2::new(w, h), r.size() * Size::new(w, h));
 	let t = timing(ms, OUT, Fill::Forwards);
 	let go = |ui: &mut stencil_ui::Ui<Tern>, root: NodeId, p: &Path| match p.how {
 		How::Live => travel(ui, root, p.from, p.to, t),
@@ -2519,9 +2523,10 @@ pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 		return;
 	}
 	// Where each pane stood, in fractions of the stage now.
-	let (sx, sy) = (was.w / now.w, was.h / now.h);
-	let (dx, dy) = ((was.x - now.x) / now.w, (was.y - now.y) / now.h);
-	let before = |r: Rect| Rect { x: dx + r.x * sx, y: dy + r.y * sy, w: r.w * sx, h: r.h * sy };
+	let scale = Vec2::from(was.size()) / Vec2::from(now.size());
+	let off = (was.origin() - now.origin()) / Vec2::from(now.size());
+	let before =
+		|r: Rect| Rect::from_origin_size(off + r.origin() * scale, r.size() * Size::from(scale));
 	let paths: Paths = laid
 		.panes
 		.iter()
@@ -2581,12 +2586,7 @@ impl Ripple {
 /// pane's edge, the whole of it in a pane with no grid. The center goes in
 /// as `--tn-rx`/`--tn-ry` on `.tn-body`; one timer takes class and center
 /// away.
-fn ripple(
-	ui: &mut stencil_ui::Ui<Tern>,
-	view: &mut PaneView,
-	kind: Ripple,
-	at: Option<(f32, f32)>,
-) {
+fn ripple(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, kind: Ripple, at: Option<Vec2>) {
 	if let Some(timer) = view.ripple.take() {
 		ui.cancel_timer(timer);
 		end_ripple(ui, view);
@@ -2598,10 +2598,10 @@ fn ripple(
 	}
 	if view.body.grid().is_some() {
 		let b = ui.rect(view.inner);
-		let (x, y) = at.unwrap_or((b.x + b.w / 2.0, b.y + b.h / 2.0));
+		let at = at.unwrap_or(b.center());
 		ui.style(view.inner)
-			.var("--tn-rx", Length::Px(x - b.x))
-			.var("--tn-ry", Length::Px(y - b.y));
+			.var("--tn-rx", Length::Px(at.x - b.x))
+			.var("--tn-ry", Length::Px(at.y - b.y));
 		ui.add_class(view.inner, kind.class());
 	}
 	let id = view.id;
@@ -2657,7 +2657,7 @@ fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Tern { ui, stage, .. } = app;
 	if let Some(view) = stage.pane_mut(id) {
-		ripple(ui, view, Ripple::Drop, Some((x, y)));
+		ripple(ui, view, Ripple::Drop, Some(Vec2::new(x, y)));
 	}
 }
 
@@ -2732,7 +2732,7 @@ fn sync_dividers(
 /// any grid's) plus the tallest header the active tab's panes show; none
 /// before a grid measured its cell or the stage was laid out.
 pub fn floor(app: &Tern) -> Floor {
-	let Some((cw, ch)) = cell(app) else {
+	let Some(cell) = cell(app) else {
 		return Floor::NONE;
 	};
 	let tab = app.session.tab();
@@ -2744,7 +2744,10 @@ pub fn floor(app: &Tern) -> Floor {
 		.map(|v| app.ui.box_size(v.bar).h)
 		.fold(0.0, f32::max);
 	let gfx::Size { w, h } = app.ui.box_size(app.stage.root);
-	Floor::new((MIN_COLS * cw, MIN_ROWS.mul_add(ch, head)), (w, h))
+	Floor::new(
+		gfx::Size::new(MIN_COLS * cell.w, MIN_ROWS.mul_add(cell.h, head)),
+		gfx::Size::new(w, h),
+	)
 }
 
 /// Makes room for panes at their floor before their grids follow layout.
@@ -2771,14 +2774,14 @@ pub fn measured(app: &Tern) -> Option<Cell> {
 }
 
 /// The terminal cell (width, height px) a grid measured ([`measured`]).
-pub fn cell(app: &Tern) -> Option<(f32, f32)> {
+pub fn cell(app: &Tern) -> Option<Size> {
 	measured(app).map(Cell::size)
 }
 
 /// Starts dragging split `split`'s divider.
 fn drag_start(app: &mut Tern, split: u64, ev: &mut Event) {
 	let divider = app.session.tab().and_then(|t| {
-		let (_, dividers) = t.root.layout(Rect::FULL);
+		let (_, dividers) = t.root.layout(crate::layout::FULL);
 		dividers.into_iter().find(|d| d.split == split)
 	});
 	let Some(d) = divider else {

@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 
-use glam::{Mat4, Vec3, Vec4};
 use stencil_color::{Rgb8, Rgba};
 use stencil_gfx::{
 	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer, LineStyle,
 	LinearGradient, Mask, Paint, RadialGradient, Radii, Rect, Renderer, Scene, Shadow, Stop, Tile,
 };
+use stencil_math::{Insets, Mat4, Size, Vec2, Vec4};
 
 /// The specimen draws no text.
 struct NoGlyphs;
@@ -27,12 +27,12 @@ const fn stop(offset: f32, color: Rgba) -> Stop {
 	Stop { offset, color }
 }
 
-const fn linear(start: [f32; 2], end: [f32; 2], stops: Vec<Stop>) -> Paint {
+const fn linear(start: Vec2, end: Vec2, stops: Vec<Stop>) -> Paint {
 	Paint::Linear(LinearGradient { start, end, stops, repeating: false, tile: None })
 }
 
 const fn shadow(x: f32, y: f32, blur: f32, spread: f32, color: Rgba, inset: bool) -> Shadow {
-	Shadow { offset: [x, y], blur, spread, color, inset }
+	Shadow { offset: Vec2::new(x, y), blur, spread, color, inset }
 }
 
 /// A white card with the page's `.sheet` shadow stack.
@@ -46,7 +46,11 @@ fn card(scene: &mut Scene, rect: Rect) {
 	scene.shadow(rect, radii, &shadow(0.0, 1.0, 0.0, 0.0, Rgba::WHITE, true));
 	// Title and body bars stand in for text.
 	let bar = |scene: &mut Scene, x: f32, y: f32, w: f32, c: Rgba| {
-		scene.fill(Rect::new(rect.x + x, rect.y + y, w, 8.0), Radii::all(4.0), &Paint::Solid(c));
+		scene.fill(
+			Rect::from_origin_size(rect.origin() + Vec2::new(x, y), Size::new(w, 8.0)),
+			Radii::all(4.0),
+			&Paint::Solid(c),
+		);
 	};
 	bar(scene, 16.0, 18.0, 110.0, rgba(24, 26, 44, 0.8));
 	for i in 0..4 {
@@ -73,12 +77,12 @@ fn disc_mask(size: u32) -> ImageData {
 }
 
 /// `perspective(d) rotateX(deg)` about `origin`, CSS style.
-fn tilt(origin: [f32; 2], d: f32, deg: f32) -> Mat4 {
+fn tilt(origin: Vec2, d: f32, deg: f32) -> Mat4 {
 	let perspective = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0.0, 0.0, 1.0, -1.0 / d), Vec4::W);
-	Mat4::from_translation(Vec3::new(origin[0], origin[1], 0.0))
+	Mat4::from_translation(origin.extend(0.0))
 		* perspective
 		* Mat4::from_rotation_x(deg.to_radians())
-		* Mat4::from_translation(Vec3::new(-origin[0], -origin[1], 0.0))
+		* Mat4::from_translation((-origin).extend(0.0))
 }
 
 fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
@@ -88,8 +92,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
 		&Paint::Radial(RadialGradient {
-			center:    [600.0, 0.0],
-			radius:    [1000.0, 800.0],
+			center:    Vec2::new(600.0, 0.0),
+			radius:    Vec2::new(1000.0, 800.0),
 			stops:     vec![stop(0.0, Rgba::from_u32(0xf3f5fc)), stop(1.0, Rgba::from_u32(0xe4e8f4))],
 			repeating: false,
 			tile:      None,
@@ -100,8 +104,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(0.0, 0.0, w, h),
 		Radii::ZERO,
 		&Paint::Radial(RadialGradient {
-			center:    [8.0, 8.0],
-			radius:    [far, far],
+			center:    Vec2::new(8.0, 8.0),
+			radius:    Vec2::new(far, far),
 			stops:     vec![
 				stop(0.0, rgba(24, 26, 44, 0.16)),
 				stop(1.0 / far, rgba(24, 26, 44, 0.16)),
@@ -109,10 +113,10 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 			],
 			repeating: false,
 			tile:      Some(Tile {
-				origin:  [0.0, 0.0],
-				size:    [16.0, 16.0],
+				origin:  Vec2::ZERO,
+				size:    Size::new(16.0, 16.0),
 				repeat:  [true; 2],
-				spacing: [0.0; 2],
+				spacing: Vec2::splat(0.0),
 			}),
 		}),
 	);
@@ -126,7 +130,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 		Rect::new(300.0, 60.0, 200.0, 168.0),
 		Radii::all(12.0),
 		1.5,
-		&linear([0.0, 0.0], [200.0, 168.0], vec![
+		&linear(Vec2::new(0.0, 0.0), Vec2::new(200.0, 168.0), vec![
 			stop(0.0, Rgba::from_u32(0x44cfff)),
 			stop(1.0, Rgba::from_u32(0x3b6cff)),
 		]),
@@ -134,7 +138,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.border(
 		Rect::new(470.0, 76.0, 9.0, 9.0),
 		Radii::all(4.5),
-		[2.0; 4],
+		Insets::splat(2.0),
 		[
 			Rgba::from_u32(0x3b6cff),
 			rgba(24, 26, 44, 0.12),
@@ -147,7 +151,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.mask(
 		Rect::new(316.0, 180.0, 32.0, 32.0),
 		icon,
-		&linear([0.0, 0.0], [32.0, 32.0], vec![
+		&linear(Vec2::new(0.0, 0.0), Vec2::new(32.0, 32.0), vec![
 			stop(0.0, Rgba::from_u32(0x44cfff)),
 			stop(1.0, Rgba::from_u32(0x3b6cff)),
 		]),
@@ -157,8 +161,8 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	let mut blurred = Layer::new(Rect::new(560.0, 60.0, 240.0, 168.0));
 	blurred.filters = vec![Filter::Blur(4.0)];
 	blurred.mask = Some(Mask::Linear {
-		start:     [0.0, 0.0],
-		end:       [0.0, 168.0],
+		start:     Vec2::new(0.0, 0.0),
+		end:       Vec2::new(0.0, 168.0),
 		stops:     vec![(0.6, 1.0), (1.0, 0.0)],
 		repeating: false,
 	});
@@ -187,7 +191,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.fill(
 		glass_rect,
 		glass_radii,
-		&linear([0.0, 0.0], [0.0, 170.0], vec![
+		&linear(Vec2::new(0.0, 0.0), Vec2::new(0.0, 170.0), vec![
 			stop(0.0, rgba(255, 255, 255, 0.55)),
 			stop(1.0, rgba(255, 255, 255, 0.3)),
 		]),
@@ -201,16 +205,16 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.pop_layer();
 
 	// Dashed gradient stroke (a thread) with round caps.
-	let pts: Vec<[f32; 2]> = (0..=120)
+	let pts: Vec<Vec2> = (0..=120)
 		.map(|i| {
 			let t = i as f32 / 120.0;
-			[60.0 + t * 520.0, 420.0 + (t * std::f32::consts::TAU * 1.5).sin() * 60.0]
+			Vec2::new(60.0 + t * 520.0, 420.0 + (t * std::f32::consts::TAU * 1.5).sin() * 60.0)
 		})
 		.collect();
 	scene.stroke(
 		&pts,
 		3.0,
-		&linear([60.0, 0.0], [580.0, 0.0], vec![
+		&linear(Vec2::new(60.0, 0.0), Vec2::new(580.0, 0.0), vec![
 			stop(0.0, Rgba::from_u32(0x44cfff)),
 			stop(1.0, Rgba::from_u32(0xff5f8a)),
 		]),
@@ -219,7 +223,12 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	);
 	// Solid rail with a sharp join.
 	scene.stroke(
-		&[[60.0, 560.0], [260.0, 560.0], [320.0, 500.0], [580.0, 500.0]],
+		&[
+			Vec2::new(60.0, 560.0),
+			Vec2::new(260.0, 560.0),
+			Vec2::new(320.0, 500.0),
+			Vec2::new(580.0, 500.0),
+		],
 		2.0,
 		&Paint::Solid(rgba(59, 108, 255, 0.55)),
 		None,
@@ -229,7 +238,7 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	// A 3D-tilted card: perspective(1150px) rotateX(20deg).
 	let tilted = Rect::new(700.0, 380.0, 300.0, 220.0);
 	let mut layer = Layer::new(tilted.outset(120.0));
-	layer.transform = tilt([tilted.x + tilted.w * 0.5, tilted.y + tilted.h * 0.5], 1150.0, 20.0);
+	layer.transform = tilt(tilted.center(), 1150.0, 20.0);
 	scene.push_layer(layer);
 	card(scene, tilted);
 	scene.pop_layer();
@@ -237,10 +246,15 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	// Repeating stripes.
 	scene.fill(
 		Rect::new(60.0, 640.0, 520.0, 100.0),
-		Radii { tl: [24.0, 24.0], tr: [60.0, 30.0], br: [12.0, 12.0], bl: [0.0, 0.0] },
+		Radii {
+			tl: Vec2::new(24.0, 24.0),
+			tr: Vec2::new(60.0, 30.0),
+			br: Vec2::new(12.0, 12.0),
+			bl: Vec2::new(0.0, 0.0),
+		},
 		&Paint::Linear(LinearGradient {
-			start:     [0.0, 0.0],
-			end:       [14.0, 14.0],
+			start:     Vec2::new(0.0, 0.0),
+			end:       Vec2::new(14.0, 14.0),
 			stops:     vec![
 				stop(0.0, rgba(59, 108, 255, 0.18)),
 				stop(0.5, rgba(59, 108, 255, 0.18)),

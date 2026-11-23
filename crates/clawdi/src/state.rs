@@ -3,7 +3,9 @@
 //! Scalars are `f64` (Swift's `CGFloat`); offsets are in pose (SVG) units,
 //! y down, so a negative `y` moves a part up.
 
-use crate::{geom::Point, pattern::PatternModel};
+use stencil_math::DVec2;
+
+use crate::pattern::PatternModel;
 
 /// The pose the pet is drawn in; the value is the pose's name in the pose
 /// library.
@@ -113,13 +115,13 @@ pub enum ReactionFlourish {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TrackingOffsets {
 	/// Pupils.
-	pub pupils: Point,
+	pub pupils: DVec2,
 	/// Eyes (sclera and pupils together).
-	pub eyes:   Point,
+	pub eyes:   DVec2,
 	/// The face (eyes, nose, mouth, whiskers).
-	pub face:   Point,
+	pub face:   DVec2,
 	/// The whole body.
-	pub body:   Point,
+	pub body:   DVec2,
 }
 
 /// One flying `project>file +a -r` stat launched off the pet's head when an
@@ -215,7 +217,7 @@ pub struct RenderState {
 	/// Per-segment horizontal offsets of the stretch chain.
 	pub stretch_segment_dx:      Vec<f64>,
 	/// Face bob while purring, pose units.
-	pub purr_face_offset:        Point,
+	pub purr_face_offset:        DVec2,
 	/// 0…1 intensity of the thinking-time kneading.
 	pub knead_phase:             f64,
 	/// 0…1 over the completion-jump sequence (sparkle bursts).
@@ -261,7 +263,7 @@ impl Default for RenderState {
 			mochi_stretch_active:    false,
 			stretch_t:               0.0,
 			stretch_segment_dx:      Vec::new(),
-			purr_face_offset:        Point::default(),
+			purr_face_offset:        DVec2::default(),
 			knead_phase:             0.0,
 			jump_phase:              0.0,
 			flourish:                ReactionFlourish::None,

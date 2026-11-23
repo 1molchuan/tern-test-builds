@@ -482,7 +482,7 @@ impl HexView {
 			into += top.height();
 		}
 		// The end: the last row stays above the pill.
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		let mut below = PAD_TOP - into;
 		let mut item = top.clone();
 		loop {
@@ -528,7 +528,7 @@ impl HexView {
 		};
 		t.dirty = true;
 		t.flick = None;
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		let clear = PAD_BOTTOM + if t.picked.is_some() { CARD_H } else { 0.0 };
 		// The row's y from the top of the list as it scrolls now.
 		let mut y = PAD_TOP - t.into;
@@ -689,7 +689,7 @@ impl HexView {
 	/// changed) and places the list.
 	pub(super) fn touch_layout<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let rows = rows_of(self.len());
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		let Some(t) = self.touch.as_mut() else {
 			return;
 		};

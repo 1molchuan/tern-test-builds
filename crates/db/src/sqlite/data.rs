@@ -13,6 +13,7 @@ pub mod xml;
 use std::fmt::{self, Write as _};
 
 use encoding_rs::{DecoderResult, Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use stencil_math::Size;
 
 use crate::sqlite::Value;
 
@@ -311,8 +312,8 @@ pub fn kind(bytes: &[u8]) -> Kind {
 	if let Some(image) = image(bytes) {
 		return Kind::Image(image);
 	}
-	if let Some([width, height]) = svg_size(bytes) {
-		return Kind::Svg { width, height };
+	if let Some(size) = svg_size(bytes) {
+		return Kind::Svg { width: size.w, height: size.h };
 	}
 	if !is_text_only(bytes, None, Check::Full) {
 		return Kind::Binary;
@@ -356,7 +357,7 @@ pub fn image(bytes: &[u8]) -> Option<Image> {
 }
 
 /// The intrinsic size of the SVG (or gzip-compressed SVGZ) `bytes` hold.
-pub fn svg_size(bytes: &[u8]) -> Option<[f32; 2]> {
+pub fn svg_size(bytes: &[u8]) -> Option<Size> {
 	let gzip = bytes.starts_with(&[0x1f, 0x8b]);
 	let head = &bytes[..bytes.len().min(4096)];
 	if !gzip && !head.array_windows().any(|w| w == b"<svg") {

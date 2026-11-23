@@ -90,7 +90,11 @@ pub use stencil_layout::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
-use crate::{ComputedStyle, Dirty, Document, NodeId, gfx::Size, text};
+use crate::{
+	ComputedStyle, Dirty, Document, NodeId,
+	gfx::{Insets, Rect, Size, Vec2},
+	text,
+};
 
 slotmap::new_key_type! {
 	/// Handle to an anonymous inline-formatting box.
@@ -109,10 +113,10 @@ pub struct NodeLayout {
 	pub width:         f32,
 	/// Border-box height.
 	pub height:        f32,
-	/// Border widths `[top, right, bottom, left]`.
-	pub border:        [f32; 4],
-	/// Padding `[top, right, bottom, left]`.
-	pub padding:       [f32; 4],
+	/// Border widths (top, right, bottom, left).
+	pub border:        Insets,
+	/// Padding (top, right, bottom, left).
+	pub padding:       Insets,
 	/// Scrollable overflow width (content plus padding) of the padding box.
 	pub scroll_width:  f32,
 	/// Scrollable overflow height of the padding box.
@@ -158,10 +162,10 @@ impl NodeLayout {
 		self.data.escapes
 	}
 
-	/// Resolved margins `[top, right, bottom, left]` as last laid out.
-	pub(crate) fn margins(&self) -> [f32; 4] {
+	/// Resolved margins (top, right, bottom, left) as last laid out.
+	pub(crate) fn margins(&self) -> Insets {
 		let m = self.data.unrounded.margin;
-		[m.top, m.right, m.bottom, m.left]
+		Insets::new(m.top, m.right, m.bottom, m.left)
 	}
 }
 
@@ -181,8 +185,8 @@ pub enum SymbolShape {
 pub struct MarkerSymbol {
 	/// What to draw.
 	pub shape: SymbolShape,
-	/// `[x, y, w, h]` relative to the marker's border box.
-	pub rect:  [f32; 4],
+	/// Border box relative to the marker's border box.
+	pub rect:  Rect,
 }
 /// Laid-out inline content of an IFC root.
 #[derive(Clone, Debug)]
@@ -195,7 +199,7 @@ pub struct InlineLayout {
 	/// ellipsis) use that element's style.
 	pub spans:     Vec<NodeId>,
 	/// Content origin of the formatting context inside the owner's border box.
-	pub origin:    [f32; 2],
+	pub origin:    Vec2,
 	/// Inline elements with their span ranges and box edges.
 	elements:      Vec<inline::InlineElement>,
 	/// The paragraph's stops united per span run and line.
@@ -212,7 +216,7 @@ impl InlineLayout {
 	fn new(
 		paragraph: text::Paragraph,
 		spans: Vec<NodeId>,
-		origin: [f32; 2],
+		origin: Vec2,
 		elements: Vec<inline::InlineElement>,
 	) -> Self {
 		let (segments, lines) = inline::segments(&paragraph);
@@ -230,8 +234,8 @@ impl InlineLayout {
 			&& same_line_geometry(&self.paragraph, &other.paragraph)
 	}
 
-	/// Fragments `(x, y, w, h)` of a node's inline content relative to the
-	/// owner's border box, one per line it touches, top to bottom: text nodes
+	/// Fragments of a node's inline content relative to the owner's border
+	/// box, one rect per line it touches, top to bottom: text nodes
 	/// and atomic boxes give their content area; inline elements the union
 	/// of their content expanded by their padding and border (for
 	/// backgrounds, borders and hit testing). Visits only the lines the node
@@ -279,9 +283,9 @@ pub struct LayoutState {
 	text_revision: u64,
 	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
 	cascade:       u64,
-	/// The viewport `[width, height]` the root was last laid out against: a
-	/// pass that finds no dirty node lays nothing out while it stands.
-	viewport:      [f32; 2],
+	/// The viewport size the root was last laid out against: a pass that
+	/// finds no dirty node lays nothing out while it stands.
+	viewport:      Size,
 	/// The `calc()` expressions behind converted styles' handles.
 	calcs:         convert::Calcs,
 }
@@ -485,8 +489,8 @@ impl Document {
 	pub fn client_size(&self, node: NodeId) -> Size {
 		let l = &self.nodes[node].layout;
 		Size::new(
-			(l.width - l.border[1] - l.border[3]).max(0.0),
-			(l.height - l.border[0] - l.border[2]).max(0.0),
+			(l.width - l.border.horizontal()).max(0.0),
+			(l.height - l.border.vertical()).max(0.0),
 		)
 	}
 
@@ -503,18 +507,15 @@ impl Document {
 	/// not `node`'s own scroll. For ancestor-content coordinates, add the
 	/// ancestor's scroll back. Like [`Self::offset_in`], walks to the root
 	/// when `ancestor` is not on the layout-parent chain.
-	pub fn scrolled_offset_in(&self, node: NodeId, ancestor: NodeId) -> [f32; 2] {
+	pub fn scrolled_offset_in(&self, node: NodeId, ancestor: NodeId) -> Vec2 {
 		let mut at = node;
-		let mut offset = [0.0, 0.0];
+		let mut offset = Vec2::ZERO;
 		while at != ancestor {
 			let l = &self.nodes[at].layout;
-			offset[0] += l.x;
-			offset[1] += l.y;
+			offset += Vec2::new(l.x, l.y);
 			match layout_parent(self, at) {
 				Some(parent) => {
-					let scroll = self.nodes[parent].scroll;
-					offset[0] -= scroll[0];
-					offset[1] -= scroll[1];
+					offset -= self.nodes[parent].scroll;
 					at = parent;
 				},
 				None => break,
@@ -526,13 +527,12 @@ impl Document {
 	/// Offset of `node`'s border box from `ancestor`'s border box, summing
 	/// layout offsets (pre-transform, pre-scroll; like chained `offsetTop`).
 	/// Sums up to the root when `ancestor` is not on the layout-parent chain.
-	pub fn offset_in(&self, node: NodeId, ancestor: NodeId) -> [f32; 2] {
+	pub fn offset_in(&self, node: NodeId, ancestor: NodeId) -> Vec2 {
 		let mut at = node;
-		let mut offset = [0.0, 0.0];
+		let mut offset = Vec2::ZERO;
 		while at != ancestor {
 			let l = &self.nodes[at].layout;
-			offset[0] += l.x;
-			offset[1] += l.y;
+			offset += Vec2::new(l.x, l.y);
 			match layout_parent(self, at) {
 				Some(parent) => at = parent,
 				None => break,

@@ -35,6 +35,7 @@ use stencil_kit::{
 	motion::{Frame, SpringAnimation, SpringCallbacks},
 	prefs::{row, stack},
 };
+use stencil_math::{Rect, Vec2};
 use stencil_prompt::{CoreFact, Engine, Family, Out, Segment};
 use stencil_term::{
 	Layout, PromptBar, PromptConfig, PromptStyle, ShellState, Values,
@@ -348,12 +349,12 @@ struct Press {
 	/// Its side and index when pressed.
 	from:   (Side, usize),
 	/// The pointer when pressed.
-	start:  (f32, f32),
+	start:  Vec2,
 	/// Every segment's top in each list when pressed, then the bottom of
 	/// the last (window px), to find where the pointer drops.
 	slots:  [Vec<f32>; 2],
-	/// Each list's box when pressed (left, top, right, bottom).
-	boxes:  [(f32, f32, f32, f32); 2],
+	/// Each list's box when pressed.
+	boxes:  [Rect; 2],
 	/// Lifted past [`DRAG_THRESHOLD`].
 	lifted: bool,
 	/// Where it would drop now.
@@ -1318,13 +1319,13 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	let lists = app.prefs.segments.lists;
 	let ui = &mut app.ui;
 	let mut slots = [Vec::new(), Vec::new()];
-	let mut boxes = [(0.0, 0.0, 0.0, 0.0); 2];
+	let mut boxes = [Rect::ZERO; 2];
 	for side in Side::BOTH {
 		let Some(list) = lists[side.index()] else {
 			continue;
 		};
 		let r = ui.rect(list);
-		boxes[side.index()] = (r.x, r.y, r.x + r.w, r.y + r.h);
+		boxes[side.index()] = r;
 		let mut tops: Vec<f32> = items(ui, list).into_iter().map(|i| ui.rect(i).y).collect();
 		let end = items(ui, list)
 			.last()
@@ -1338,8 +1339,16 @@ fn press(app: &mut Tern, ev: &mut Event) {
 		focus::rove_to(ui, list, item);
 	}
 	ui.focus(item);
-	app.prefs.segments.press =
-		Some(Press { name, from, start: (ev.x, ev.y), slots, boxes, lifted: false, to: from, own });
+	app.prefs.segments.press = Some(Press {
+		name,
+		from,
+		start: Vec2::new(ev.x, ev.y),
+		slots,
+		boxes,
+		lifted: false,
+		to: from,
+		own,
+	});
 }
 
 /// Where a segment held at window point (`x`, `y`) drops: the list under
@@ -1349,14 +1358,14 @@ fn drop_at(press: &Press, x: f32, y: f32) -> (Side, usize) {
 	let side = side
 		.or_else(|| {
 			Side::BOTH.into_iter().find(|s| {
-				let (l, _, r, _) = press.boxes[s.index()];
-				(l..=r).contains(&x)
+				let Rect { x: l, w, .. } = press.boxes[s.index()];
+				(l..=l + w).contains(&x)
 			})
 		})
 		.unwrap_or_else(|| {
 			let mid = |s: Side| {
-				let (l, _, r, _) = press.boxes[s.index()];
-				f32::midpoint(l, r)
+				let Rect { x: l, w, .. } = press.boxes[s.index()];
+				f32::midpoint(l, l + w)
 			};
 			if (x - mid(Side::Left)).abs() <= (x - mid(Side::Right)).abs() {
 				Side::Left
@@ -1386,12 +1395,12 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 	let Some(press) = &mut app.prefs.segments.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - press.start.0, ev.y - press.start.1);
+	let d = Vec2::new(ev.x, ev.y) - press.start;
 	let ui = &mut app.ui;
 	let picked = if press.lifted {
 		false
 	} else {
-		if dx.hypot(dy) < DRAG_THRESHOLD {
+		if d.length() < DRAG_THRESHOLD {
 			return;
 		}
 		press.lifted = true;
@@ -1424,7 +1433,7 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 			if Some(i) == held {
 				ui.add_class(item, "lifted");
 				ui.style(item)
-					.set(P::Transform, TransformFn::translate(scale.local(dx), scale.local(dy)));
+					.set(P::Transform, TransformFn::translate(scale.local(d.x), scale.local(d.y)));
 				continue;
 			}
 			// Where it sits among the others, and whether the held one goes
@@ -1509,9 +1518,14 @@ mod tests {
 		let press = Press {
 			name:   String::from("b"),
 			from:   (Side::Left, 1),
-			start:  (10.0, 30.0),
+			start:  Vec2::new(10.0, 30.0),
 			slots:  [vec![0.0, 20.0, 40.0, 60.0], vec![0.0, 20.0, 40.0]],
-			boxes:  [(0.0, 0.0, 100.0, 60.0), (110.0, 0.0, 210.0, 40.0)],
+			boxes:  [Rect { x: 0.0, y: 0.0, w: 100.0, h: 60.0 }, Rect {
+				x: 110.0,
+				y: 0.0,
+				w: 100.0,
+				h: 40.0,
+			}],
 			lifted: true,
 			to:     (Side::Left, 1),
 			own:    false,

@@ -108,8 +108,8 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		} else {
 			self.ui.viewport.w
 		};
-		if width > 0.0 && self.env.cell.0 > 0.0 {
-			((width / self.env.cell.0) as usize).max(ESTIMATE_COLS)
+		if width > 0.0 && self.env.cell.w > 0.0 {
+			((width / self.env.cell.w) as usize).max(ESTIMATE_COLS)
 		} else {
 			usize::MAX
 		}

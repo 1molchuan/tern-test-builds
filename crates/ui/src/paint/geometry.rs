@@ -3,7 +3,7 @@
 //! perspective, the box-to-parent matrix chain, projection and rounded-rect
 //! containment.
 
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use stencil_math::{Mat2, Mat4, Vec2, Vec3, Vec4};
 
 use crate::{
 	ComputedStyle, Document, NodeId,
@@ -18,12 +18,12 @@ pub fn translate(x: f32, y: f32) -> Mat4 {
 
 /// A `transform-origin` / `perspective-origin` style position in px of a
 /// `w`×`h` box (defaults to the center).
-pub fn origin(style: &ComputedStyle, p: Property, w: f32, h: f32) -> [f32; 2] {
+pub fn origin(style: &ComputedStyle, p: Property, w: f32, h: f32) -> Vec2 {
 	match style.get(p) {
 		Value::Position(pos) => {
-			[pos.x.resolve(&style.length_context(w)), pos.y.resolve(&style.length_context(h))]
+			Vec2::new(pos.x.resolve(&style.length_context(w)), pos.y.resolve(&style.length_context(h)))
 		},
-		_ => [w * 0.5, h * 0.5],
+		_ => Vec2::new(w * 0.5, h * 0.5),
 	}
 }
 
@@ -57,16 +57,14 @@ pub fn transform(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
 	let m = TRANSFORM_PROPERTIES
 		.iter()
 		.fold(Mat4::IDENTITY, |m, &p| match style.get(p) {
-			Value::Transforms(list) if !list.is_empty() => {
-				m * Mat4::from_cols_array(&css::transform_matrix(list, &cx, w, h))
-			},
+			Value::Transforms(list) if !list.is_empty() => m * css::transform_matrix(list, &cx, w, h),
 			_ => m,
 		});
 	if m == Mat4::IDENTITY {
 		return None;
 	}
-	let [ox, oy] = origin(style, Property::TransformOrigin, w, h);
-	Some(translate(ox, oy) * m * translate(-ox, -oy))
+	let o = origin(style, Property::TransformOrigin, w, h);
+	Some(translate(o.x, o.y) * m * translate(-o.x, -o.y))
 }
 
 /// The node's authored transform composed after the transforms of the
@@ -96,16 +94,16 @@ pub fn node_transform(doc: &Document, node: NodeId) -> Option<Mat4> {
 pub fn perspective(style: &ComputedStyle, w: f32, h: f32) -> Option<Mat4> {
 	let d = style.px_opt(Property::Perspective, 0.0)?;
 	let d = d.max(1.0);
-	let [px, py] = origin(style, Property::PerspectiveOrigin, w, h);
+	let o = origin(style, Property::PerspectiveOrigin, w, h);
 	let mut p = Mat4::IDENTITY;
 	p.z_axis.w = -1.0 / d;
-	Some(translate(px, py) * p * translate(-px, -py))
+	Some(translate(o.x, o.y) * p * translate(-o.x, -o.y))
 }
 
 /// The pure 2D translation of `m`, if it is one.
-pub fn as_translation(m: &Mat4) -> Option<[f32; 2]> {
+pub fn as_translation(m: &Mat4) -> Option<Vec2> {
 	(m.x_axis == Vec4::X && m.y_axis == Vec4::Y && m.z_axis == Vec4::Z && m.w_axis.w == 1.0)
-		.then_some([m.w_axis.x, m.w_axis.y])
+		.then_some(Vec2::new(m.w_axis.x, m.w_axis.y))
 }
 
 /// Whether `style` makes a scroll container (`overflow` other than `visible`
@@ -141,17 +139,17 @@ pub(super) fn sticky_scroller(doc: &Document, node: NodeId) -> Option<NodeId> {
 /// by `top` / `right` / `bottom` / `left`, but never out of its containing
 /// block's content box (less the box's own margins). Without a scroll
 /// container ancestor the box does not move.
-pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
+pub fn sticky_offset(doc: &Document, node: NodeId) -> Vec2 {
 	let n = doc.node(node);
 	let style = &n.style.computed;
 	if !style.is(Property::Position, css::Keyword::Sticky) {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	}
 	let Some(parent) = layout::layout_parent(doc, node) else {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	};
 	let Some(scroller) = sticky_scroller(doc, node) else {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	};
 	let sl = &doc.node(scroller).layout;
 	let client = doc.client_size(scroller);
@@ -161,31 +159,31 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 	let scroll = doc.node(scroller).scroll.map(snap);
 	// Rects in the scroll container's padding-box content space (scrolled
 	// content coordinates).
-	let border = [sl.border[3], sl.border[0]];
+	let border = Vec2::new(sl.border.left, sl.border.top);
 	let at = doc.offset_in(node, scroller);
-	let pos = [at[0] - border[0], at[1] - border[1]];
+	let pos = at - border;
 	let l = &n.layout;
 	let size = [l.width, l.height];
 	let pl = &doc.node(parent).layout;
 	let parent_at = doc.offset_in(parent, scroller);
-	let cb_width = pl.width - pl.border[1] - pl.border[3] - pl.padding[1] - pl.padding[3];
+	let cb_width = pl.width - pl.border.horizontal() - pl.padding.horizontal();
 	let margin = |p: Property| style.px(p, cb_width);
 	let cb_start = [
-		parent_at[0] - border[0] + pl.border[3] + pl.padding[3] + margin(Property::MarginLeft),
-		parent_at[1] - border[1] + pl.border[0] + pl.padding[0] + margin(Property::MarginTop),
+		parent_at[0] - border[0] + pl.border.left + pl.padding.left + margin(Property::MarginLeft),
+		parent_at[1] - border[1] + pl.border.top + pl.padding.top + margin(Property::MarginTop),
 	];
 	let cb_end = [
 		parent_at[0] - border[0] + pl.width
-			- pl.border[1]
-			- pl.padding[1]
+			- pl.border.right
+			- pl.padding.right
 			- margin(Property::MarginRight),
 		parent_at[1] - border[1] + pl.height
-			- pl.border[2]
-			- pl.padding[2]
+			- pl.border.bottom
+			- pl.padding.bottom
 			- margin(Property::MarginBottom),
 	];
 	let insets = [(Property::Left, Property::Right), (Property::Top, Property::Bottom)];
-	std::array::from_fn(|axis| {
+	std::array::from_fn::<f32, 2, _>(|axis| {
 		let (start_p, end_p) = insets[axis];
 		let mut offset = 0.0_f32;
 		if let Some(start) = style.px_opt(start_p, client[axis]) {
@@ -205,6 +203,7 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 		}
 		offset
 	})
+	.into()
 }
 
 /// Matrix from `node`'s border-box space to its layout parent's border-box
@@ -233,8 +232,8 @@ fn to_parent_in(doc: &Document, node: NodeId, content: bool) -> (Option<NodeId>,
 	let painted = parent.map_or_default(|p| doc.node(p).painted_scroll());
 	let scroll = match (content, fixed) {
 		(false, false) => painted,
-		(true, true) => [-painted[0], -painted[1]],
-		_ => [0.0; 2],
+		(true, true) => -painted,
+		_ => Vec2::splat(0.0),
 	};
 	let sticky = sticky_offset(doc, node);
 	let mut m = translate(l.x + sticky[0] - scroll[0], l.y + sticky[1] - scroll[1]);
@@ -264,26 +263,26 @@ pub fn to_viewport(doc: &Document, node: NodeId) -> Mat4 {
 /// Projects local point `(x, y, 0)` through `m`; `None` behind the viewer.
 pub fn project(m: &Mat4, x: f32, y: f32) -> Option<Vec2> {
 	let h = *m * Vec4::new(x, y, 0.0, 1.0);
-	(h.w > 1e-6).then(|| Vec2::new(h.x / h.w, h.y / h.w))
+	(h.w > 1e-6).then(|| h.project().truncate())
 }
 
 /// The local point on the z = 0 plane that `m` maps to `(x, y)`; `None` when
 /// the plane is edge-on or the point lies behind the viewer.
 pub fn unproject(m: &Mat4, x: f32, y: f32) -> Option<Vec2> {
-	if let Some([tx, ty]) = as_translation(m) {
-		return Some(Vec2::new(x - tx, y - ty));
+	if let Some(t) = as_translation(m) {
+		return Some(Vec2::new(x, y) - t);
 	}
 	let r0 = m.row(0);
 	let r1 = m.row(1);
 	let r3 = m.row(3);
 	let a = r0 - r3 * x;
 	let b = r1 - r3 * y;
-	let det = a.x * b.y - a.y * b.x;
+	let det = Mat2::from_cols(Vec2::new(a.x, a.y), Vec2::new(b.x, b.y)).determinant();
 	if det.abs() < 1e-12 {
 		return None;
 	}
-	let u = (-a.w * b.y + a.y * b.w) / det;
-	let v = (-a.x * b.w + a.w * b.x) / det;
+	let u = Mat2::from_cols(Vec2::new(a.y, b.y), Vec2::new(a.w, b.w)).determinant() / det;
+	let v = Mat2::from_cols(Vec2::new(a.w, b.w), Vec2::new(a.x, b.x)).determinant() / det;
 	let w = r3.dot(Vec4::new(u, v, 0.0, 1.0));
 	(w > 1e-6).then_some(Vec2::new(u, v))
 }
@@ -291,13 +290,13 @@ pub fn unproject(m: &Mat4, x: f32, y: f32) -> Option<Vec2> {
 /// Axis-aligned bounds of `r` mapped through `m` (corners behind the viewer
 /// are dropped).
 pub fn map_rect(m: &Mat4, r: &gfx::Rect) -> gfx::Rect {
-	if let Some([tx, ty]) = as_translation(m) {
-		return r.translate(tx, ty);
+	if let Some(t) = as_translation(m) {
+		return r.translate(t.x, t.y);
 	}
 	let mut out: Option<gfx::Rect> = None;
-	for (x, y) in [(r.x, r.y), (r.right(), r.y), (r.right(), r.bottom()), (r.x, r.bottom())] {
-		if let Some(p) = project(m, x, y) {
-			let pr = gfx::Rect::new(p.x, p.y, 0.0, 0.0);
+	for c in r.corners() {
+		if let Some(p) = project(m, c.x, c.y) {
+			let pr = gfx::Rect::from_origin_size(p, gfx::Size::ZERO);
 			out = Some(out.map_or(pr, |o| o.union(&pr)));
 		}
 	}
@@ -306,29 +305,26 @@ pub fn map_rect(m: &Mat4, r: &gfx::Rect) -> gfx::Rect {
 
 /// Whether `(x, y)` lies inside the rounded rect.
 pub fn contains_rounded(r: &gfx::Rect, radii: &gfx::Radii, x: f32, y: f32) -> bool {
-	if x < r.x || y < r.y || x >= r.right() || y >= r.bottom() {
+	let p = Vec2::new(x, y);
+	if !r.contains(p) {
 		return false;
 	}
-	let inside = |cx: f32, cy: f32, [rx, ry]: [f32; 2]| {
-		let dx = (x - cx) / rx;
-		let dy = (y - cy) / ry;
-		dx * dx + dy * dy <= 1.0
-	};
-	let [tlx, tly] = radii.tl;
-	let [trx, try_] = radii.tr;
-	let [brx, bry] = radii.br;
-	let [blx, bly] = radii.bl;
+	let inside = |c: Vec2, radius: gfx::Vec2| ((p - c) / radius).length_squared() <= 1.0;
+	let (tlx, tly) = (radii.tl.x, radii.tl.y);
+	let (trx, try_) = (radii.tr.x, radii.tr.y);
+	let (brx, bry) = (radii.br.x, radii.br.y);
+	let (blx, bly) = (radii.bl.x, radii.bl.y);
 	if tlx > 0.0 && tly > 0.0 && x < r.x + tlx && y < r.y + tly {
-		return inside(r.x + tlx, r.y + tly, radii.tl);
+		return inside(r.origin() + radii.tl, radii.tl);
 	}
 	if trx > 0.0 && try_ > 0.0 && x > r.right() - trx && y < r.y + try_ {
-		return inside(r.right() - trx, r.y + try_, radii.tr);
+		return inside(Vec2::new(r.right() - trx, r.y + try_), radii.tr);
 	}
 	if brx > 0.0 && bry > 0.0 && x > r.right() - brx && y > r.bottom() - bry {
-		return inside(r.right() - brx, r.bottom() - bry, radii.br);
+		return inside(r.max() - radii.br, radii.br);
 	}
 	if blx > 0.0 && bly > 0.0 && x < r.x + blx && y > r.bottom() - bly {
-		return inside(r.x + blx, r.bottom() - bly, radii.bl);
+		return inside(Vec2::new(r.x + blx, r.bottom() - bly), radii.bl);
 	}
 	true
 }
@@ -350,10 +346,10 @@ pub fn snap_from(v: f32, origin: f32) -> f32 {
 /// Pixel-snaps a box like Blink's `ToPixelSnappedRect`: each edge rounds to
 /// whole CSS px (half up) from the snapping origin `at` (see [`snap_from`]),
 /// before the device scale applies.
-pub fn snap_rect(r: gfx::Rect, at: [f32; 2]) -> gfx::Rect {
-	let (x, y) = (snap_from(r.x, at[0]), snap_from(r.y, at[1]));
-	let (r, b) = (snap_from(r.x + r.w, at[0]), snap_from(r.y + r.h, at[1]));
-	gfx::Rect::new(x, y, (r - x).max(0.0), (b - y).max(0.0))
+pub fn snap_rect(r: gfx::Rect, at: Vec2) -> gfx::Rect {
+	let (x, y) = (snap_from(r.x, at.x), snap_from(r.y, at.y));
+	let (rr, b) = (snap_from(r.x + r.w, at.x), snap_from(r.y + r.h, at.y));
+	gfx::Rect::new(x, y, (rr - x).max(0.0), (b - y).max(0.0))
 }
 
 /// Box edges of a laid-out element at `origin`.
@@ -363,26 +359,32 @@ pub struct BoxGeom {
 	pub border:  gfx::Rect,
 	/// Border-box radii.
 	pub radii:   gfx::Radii,
-	/// Border widths `[t, r, b, l]`.
-	pub widths:  [f32; 4],
-	/// Padding `[t, r, b, l]`.
-	pub padding: [f32; 4],
+	/// Border widths (top, right, bottom, left).
+	pub widths:  gfx::Insets,
+	/// Padding (top, right, bottom, left).
+	pub padding: gfx::Insets,
 }
 
 impl BoxGeom {
 	/// The geometry of `node` with its border box at `origin`, pixel-snapped
 	/// to whole CSS px from snapping origin `at` like Blink paints boxes.
-	pub fn of(doc: &Document, node: NodeId, origin: [f32; 2], at: [f32; 2]) -> Self {
+	pub fn of(doc: &Document, node: NodeId, origin: Vec2, at: Vec2) -> Self {
 		let n = doc.node(node);
 		let l = &n.layout;
-		let border = snap_rect(gfx::Rect::new(origin[0], origin[1], l.width, l.height), at);
+		let border =
+			snap_rect(gfx::Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)), at);
 		let radii = super::look::radii(n, border.w, border.h);
 		Self { border, radii, widths: l.border, padding: l.padding }
 	}
 
 	/// Rect inset by per-side amounts.
-	fn inset(r: gfx::Rect, [t, rr, b, l]: [f32; 4]) -> gfx::Rect {
-		gfx::Rect::new(r.x + l, r.y + t, (r.w - l - rr).max(0.0), (r.h - t - b).max(0.0))
+	fn inset(r: gfx::Rect, i: gfx::Insets) -> gfx::Rect {
+		gfx::Rect::new(
+			r.x + i.left,
+			r.y + i.top,
+			(r.w - i.left - i.right).max(0.0),
+			(r.h - i.top - i.bottom).max(0.0),
+		)
 	}
 
 	/// Padding box.
@@ -402,9 +404,11 @@ impl BoxGeom {
 
 	/// Content-box radii.
 	pub fn content_radii(&self) -> gfx::Radii {
-		let [t, r, b, l] = self.widths;
-		let [pt, pr, pb, pl] = self.padding;
-		self.radii.inset([t + pt, r + pr, b + pb, l + pl])
+		let t = self.widths.top + self.padding.top;
+		let r = self.widths.right + self.padding.right;
+		let b = self.widths.bottom + self.padding.bottom;
+		let l = self.widths.left + self.padding.left;
+		self.radii.inset(gfx::Insets::new(t, r, b, l))
 	}
 
 	/// The box and radii for a `*-clip` / `*-origin` keyword.
@@ -446,7 +450,7 @@ impl BoxGeom {
 /// constrained to the inset rect.
 pub fn clip_path(
 	style: &ComputedStyle,
-	origin: [f32; 2],
+	origin: Vec2,
 	w: f32,
 	h: f32,
 ) -> Option<(gfx::Rect, gfx::Radii)> {
@@ -460,10 +464,10 @@ pub fn clip_path(
 	let b = inset.bottom.resolve(&ch);
 	let l = inset.left.resolve(&cw);
 	let rect =
-		gfx::Rect::new(origin[0] + l, origin[1] + t, (w - l - r).max(0.0), (h - t - b).max(0.0));
+		gfx::Rect::new(origin.x + l, origin.y + t, (w - l - r).max(0.0), (h - t - b).max(0.0));
 	let corner = |i: usize| {
 		let (rx, ry) = &inset.radii[i];
-		[rx.resolve(&cw), ry.resolve(&ch)]
+		gfx::Vec2::new(rx.resolve(&cw), ry.resolve(&ch))
 	};
 	let radii = gfx::Radii { tl: corner(0), tr: corner(1), br: corner(2), bl: corner(3) };
 	let radii = if radii.is_zero() {
@@ -520,29 +524,29 @@ mod tests {
 		let mut style = ComputedStyle::initial();
 		let clip = |s: &str| css::parse_value(Property::ClipPath, s).unwrap();
 		style.set(Property::ClipPath, clip("inset(0px 12px round 29px)"));
-		let (rect, radii) = clip_path(&style, [10.0, 20.0], 300.0, 58.0).unwrap();
+		let (rect, radii) = clip_path(&style, Vec2::new(10.0, 20.0), 300.0, 58.0).unwrap();
 		assert_eq!(rect, gfx::Rect::new(22.0, 20.0, 276.0, 58.0));
 		assert_eq!(radii, gfx::Radii::all(29.0));
 
 		// Radius percentages use the reference box; overlapping radii scale down
 		// to fit the inset rect.
 		style.set(Property::ClipPath, clip("inset(0 0 50% 0 round 50%)"));
-		let (rect, radii) = clip_path(&style, [0.0, 0.0], 100.0, 40.0).unwrap();
+		let (rect, radii) = clip_path(&style, Vec2::ZERO, 100.0, 40.0).unwrap();
 		assert_eq!(rect, gfx::Rect::new(0.0, 0.0, 100.0, 20.0));
-		assert_eq!(radii.tl, [50.0 * 0.5, 20.0 * 0.5]);
+		assert_eq!(radii.tl, Vec2::new(50.0 * 0.5, 20.0 * 0.5));
 
 		style.set(Property::ClipPath, clip("inset(4px)"));
-		assert_eq!(clip_path(&style, [0.0, 0.0], 50.0, 50.0).unwrap().1, gfx::Radii::ZERO);
+		assert_eq!(clip_path(&style, Vec2::ZERO, 50.0, 50.0).unwrap().1, gfx::Radii::ZERO);
 	}
 
 	#[test]
 	fn boxes_snap_edges_to_whole_css_px_half_up() {
-		let r = snap_rect(gfx::Rect::new(1267.25, 604.5, 10.5, 20.0), [0.0, 0.0]);
+		let r = snap_rect(gfx::Rect::new(1267.25, 604.5, 10.5, 20.0), Vec2::ZERO);
 		assert_eq!(r, gfx::Rect::new(1267.0, 605.0, 11.0, 20.0));
 		// An f32 sum a hair under a LayoutUnit half still rounds up.
 		assert_eq!(snap(775.499_9), 776.0);
 		// Under a translate(0.3px, 0.6px) the edges keep the fractional origin.
-		let r = snap_rect(gfx::Rect::new(10.55, 20.6, 5.0, 5.0), [0.3, 0.6]);
+		let r = snap_rect(gfx::Rect::new(10.55, 20.6, 5.0, 5.0), Vec2::new(0.3, 0.6));
 		assert!((r.x - 10.3).abs() < 1e-4 && (r.y - 20.6).abs() < 1e-4, "{r:?}");
 	}
 
@@ -581,16 +585,16 @@ mod tests {
 		doc.append(sc, tail);
 		doc.update(0.0);
 		// Not scrolled: the normal position (4px) is above the 10px inset line.
-		assert_eq!(sticky_offset(&doc, head), [0.0, 6.0]);
+		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 6.0));
 		assert_eq!(doc.rect(head).y, 3.0 + 10.0);
 		doc.set_scroll(sc, 0.0, 50.0);
-		assert_eq!(sticky_offset(&doc, head), [0.0, 56.0]);
+		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 56.0));
 		assert_eq!(doc.rect(head).y, 3.0 + 10.0, "stays 10px below the scrollport top");
 		// The section's content box ends at 154; the head (20px) stops at 134.
 		doc.set_scroll(sc, 0.0, 140.0);
-		assert_eq!(sticky_offset(&doc, head), [0.0, 130.0]);
+		assert_eq!(sticky_offset(&doc, head), Vec2::new(0.0, 130.0));
 		assert_eq!(doc.rect(head).y, 3.0 + 134.0 - 140.0);
 		// Other boxes do not move.
-		assert_eq!(sticky_offset(&doc, sec), [0.0, 0.0]);
+		assert_eq!(sticky_offset(&doc, sec), Vec2::ZERO);
 	}
 }

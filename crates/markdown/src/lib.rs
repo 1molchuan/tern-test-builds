@@ -24,7 +24,7 @@
 //! DOMs, drops) stay within their stack.
 //!
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
-//! is typeset by `stencil-math`. [`math_span`] finds an inline span by the
+//! is typeset by `stencil-tex`. [`math_span`] finds an inline span by the
 //! same delimiter grammar, for a caller reading raw source (a stream typing
 //! out, which shows a formula whole). Fenced code keeps its text verbatim
 //! ([`Block::Code`]); views highlight it (`stencil_highlight`).

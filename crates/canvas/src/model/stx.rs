@@ -18,11 +18,11 @@
 
 use std::sync::{Arc, LazyLock};
 
-use glam::DVec2;
 use serde_json::{Map, Value};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::decode_forgiving;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::DVec2;
 
 use super::{
 	Align, Arrow, Asset, AssetId, Bind, Color, Crop, Curve, Dash, Easing, FORMAT, FillStyle, Form,

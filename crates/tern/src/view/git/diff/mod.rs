@@ -46,6 +46,7 @@ use stencil_git::{
 	model::Scope,
 	repo::{Open, OpenMode},
 };
+use stencil_math::Vec2;
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
 pub use self::{
@@ -352,7 +353,7 @@ fn set_font(app: &mut Tern, id: u64, anchor: Option<f32>, resize: impl FnOnce(&m
 	};
 	let (scroll, old_rh) = (diff.n.scroll, diff.body.row_height());
 	let rect = app.ui.rect(scroll);
-	let [x, top] = app.ui.node(scroll).scroll;
+	let Vec2 { x, y: top } = app.ui.node(scroll).scroll;
 	let ay = anchor.map_or_default(|y| (y - rect.y).clamp(0.0, rect.h));
 	sync(app, id);
 	let rh = surface(app, id).map_or_default(|d| d.body.row_height());

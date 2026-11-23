@@ -7,7 +7,7 @@
 //! fades over [`FADE_MS`], eaten from its oldest point. Escape clears it at
 //! once. The [`Trail`] lives on the core, so it finishes on whatever tool.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, PointerType};
 
 use super::{Gesture, Input};

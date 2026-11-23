@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 
 use super::Core;
 use crate::{

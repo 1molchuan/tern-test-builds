@@ -52,6 +52,7 @@ use stencil_markdown::{
 		view::input as view_input,
 	},
 };
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	Component, Event, EventKind, Handle as _, Key, KeyPress, NodeId, PointerButton, PointerType, Ui,
 	css::Property as P,
@@ -96,7 +97,7 @@ struct Press {
 	/// The handle's block (`from..to`).
 	unit:   (usize, usize),
 	/// Where the press was (viewport px).
-	at:     [f32; 2],
+	at:     Vec2,
 	/// The block menu was open at the press (which closed it): released in
 	/// place, it stays closed.
 	closes: bool,
@@ -121,7 +122,7 @@ struct Drag {
 	/// before the dragged blocks.
 	rank:    usize,
 	/// The last pointer point (viewport px).
-	last:    (f32, f32),
+	last:    Vec2,
 }
 
 /// Blocks easing into place after a drop or a cancel.
@@ -363,8 +364,8 @@ pub(super) fn leave<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 /// The pane scrolled: a drag measures again; the handle hides (on touch it
 /// follows the caret's block).
 pub(super) fn scrolled<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
-	if let Some((x, y)) = ed.chrome.handle.drag.as_ref().map(|d| d.last) {
-		update(ed, ui, x, y);
+	if let Some(last) = ed.chrome.handle.drag.as_ref().map(|d| d.last) {
+		update(ed, ui, last.x, last.y);
 	} else if ed.chrome.handle.touch {
 		show_at_caret(ed, ui);
 	} else {
@@ -414,18 +415,18 @@ pub(super) fn tick<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, now: 
 			cancel(ed, ui);
 			return true;
 		}
-		let (x, y) = d.last;
+		let last = d.last;
 		let view = ed.viewport(ui);
-		let depth = if y < view.y + EDGE {
-			-(view.y + EDGE - y).min(EDGE)
-		} else if y > view.bottom() - EDGE {
-			(y - (view.bottom() - EDGE)).min(EDGE)
+		let depth = if last.y < view.y + EDGE {
+			-(view.y + EDGE - last.y).min(EDGE)
+		} else if last.y > view.bottom() - EDGE {
+			(last.y - (view.bottom() - EDGE)).min(EDGE)
 		} else {
 			0.0
 		};
 		if depth != 0.0 {
 			view_input::scroll_by(ui, ed.root, depth / EDGE * SCROLL_STEP);
-			update(ed, ui, x, y);
+			update(ed, ui, last.x, last.y);
 		}
 		return true;
 	}
@@ -519,7 +520,7 @@ fn grip_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if let Some(els) = h.els {
 			ui.set_pointer_capture(els.grip);
 		}
-		h.press = Some(Press { unit, at: [x, y], closes });
+		h.press = Some(Press { unit, at: Vec2::new(x, y), closes });
 	});
 }
 
@@ -536,7 +537,7 @@ fn grip_move<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: 
 	let Some(press) = ed.chrome.handle.press else {
 		return;
 	};
-	if (x - press.at[0]).hypot(y - press.at[1]) < DRAG_SLOP {
+	if Vec2::new(x, y).distance(press.at) < DRAG_SLOP {
 		return;
 	}
 	if start(ed, ui, press) {
@@ -588,7 +589,7 @@ fn start<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, press: Press) -
 	{
 		return false;
 	}
-	let (_, py) = col_point(ed, ui, press.at[0], press.at[1]);
+	let py = col_point(ed, ui, press.at.x, press.at.y).y;
 	tracing::debug!(blocks = range.end_index - range.start_index, "md block drag");
 	// A settle still running ends now: its blocks stand where they land.
 	finish(ed, ui);
@@ -608,16 +609,16 @@ fn start<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, press: Press) -
 		press_y: py,
 		dy: 0.0,
 		rank: range.start_index,
-		last: (press.at[0], press.at[1]),
+		last: press.at,
 	});
 	true
 }
 
 /// Viewport (`x`, `y`) in the column's px.
-fn col_point<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) -> (f32, f32) {
+fn col_point<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) -> Vec2 {
 	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col).max(0.01);
-	((x - col.x) / z, (y - col.y) / z)
+	(Vec2::new(x, y) - col.origin()) / z
 }
 
 /// A sibling's top and height in the column (px, before any transform);
@@ -639,12 +640,12 @@ fn translate<A: 'static>(ui: &mut Ui<A>, el: NodeId, dy: f32) {
 /// move with it, the gap goes where they would land, the siblings shift.
 fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) {
 	ui.flush();
-	let (_, py) = col_point(ed, ui, x, y);
+	let py = col_point(ed, ui, x, y).y;
 	let col = ed.col;
 	let Some(drag) = ed.chrome.handle.drag.as_mut() else {
 		return;
 	};
-	drag.last = (x, y);
+	drag.last = Vec2::new(x, y);
 	let (s, e) = (drag.range.start_index, drag.range.end_index);
 	let geo: Vec<Option<(f32, f32)>> = drag.els.iter().map(|&el| geometry(ui, el, col)).collect();
 	let (Some(first), Some(last)) = (geo[s], geo[e - 1]) else {
@@ -1185,7 +1186,7 @@ fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, m
 	let z = ui.current_zoom(root).max(0.01);
 	let bounds = super::place::pane(ui, ed.root);
 	let (h, margin) = (size.h * z, 8.0);
-	let mut p = place(anchor, [size.w * z, h], bounds, 4.0, margin, Side::Below);
+	let mut p = place(anchor, Size::new(size.w * z, h), bounds, 4.0, margin, Side::Below);
 	if p.max_h < h && h <= bounds.h - 2.0 * margin {
 		// Too tall for either side of the grip but not for the pane: it
 		// slides over the grip's line to show whole, as a context menu does.

@@ -1,7 +1,7 @@
 //! `stencil-ui` events as editor input: pure conversions, so they are
 //! tested without a window.
 
-use glam::DVec2;
+use stencil_math::Vec2;
 use stencil_ui::{Event, PencilAction, PencilGesture, PointerButton, PointerType, ScrollPhase};
 
 use crate::editor::{Button, Pencil, Phase, Pointer, Predicted};
@@ -35,8 +35,8 @@ pub fn button(ev: &Event) -> Option<Button> {
 /// (the canvas surface's top-left in viewport px), predicted samples
 /// included.
 #[must_use]
-pub fn pointer(ev: &Event, origin: [f32; 2], button: Button) -> Pointer {
-	let local = |x: f32, y: f32| DVec2::new(f64::from(x - origin[0]), f64::from(y - origin[1]));
+pub fn pointer(ev: &Event, origin: Vec2, button: Button) -> Pointer {
+	let local = |x: f32, y: f32| (Vec2::new(x, y) - origin).as_dvec2();
 	Pointer {
 		id: ev.pointer.id,
 		device: ev.pointer.kind,
@@ -94,6 +94,7 @@ pub fn pencil(ev: &Event) -> Option<Pencil> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::DVec2;
 	use stencil_ui::{EventKind, NodeId, Pencil as UiPencil, PointerSample};
 
 	use super::*;
@@ -112,19 +113,22 @@ mod tests {
 		ev.pointer.kind = PointerType::Pen;
 		ev.pointer.id = 7;
 		ev.pointer.pressure = 0.8;
-		ev.pointer.tilt = [10.0, -5.0];
+		ev.pointer.tilt = Vec2::new(10.0, -5.0);
 		ev.pointer.primary = false;
 		ev.mods.shift = true;
 		ev.predicted = vec![PointerSample {
 			x:        140.0,
 			y:        95.0,
 			pressure: 0.6,
-			tilt:     [0.0, 0.0],
+			tilt:     Vec2::ZERO,
 			time:     1240.0,
 		}];
-		let p = pointer(&ev, [30.0, 40.0], Button::Primary);
+		let p = pointer(&ev, Vec2::new(30.0, 40.0), Button::Primary);
 		assert_eq!(p.pos, DVec2::new(100.5, 50.0));
-		assert_eq!((p.id, p.device, p.pressure, p.tilt), (7, PointerType::Pen, 0.8, [10.0, -5.0]));
+		assert_eq!(
+			(p.id, p.device, p.pressure, p.tilt),
+			(7, PointerType::Pen, 0.8, Vec2::new(10.0, -5.0))
+		);
 		assert_eq!((p.time, p.clicks, p.primary, p.mods.shift), (1234.5, 2, false, true));
 		assert_eq!(p.predicted, [Predicted { pos: DVec2::new(110.0, 55.0), pressure: 0.6 }]);
 	}

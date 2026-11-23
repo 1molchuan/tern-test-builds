@@ -13,6 +13,7 @@ use stencil_color::{
 	Hsl, Rgba, Rgba8, Srgb,
 	css::{self as color, AbsColor, HueMethod, Space},
 };
+use stencil_math::{Mat4, Vec2, Vec3};
 
 use crate::{
 	keywords::Keyword,
@@ -623,11 +624,11 @@ pub enum TransformFn {
 		angle: f32,
 	},
 	/// `skew*()` angles in degrees.
-	Skew(f32, f32),
+	Skew(Vec2),
 	/// `perspective()`; `None` is `perspective(none)`.
 	Perspective(Option<Length>),
 	/// `matrix()` / `matrix3d()` in column-major order.
-	Matrix([f32; 16]),
+	Matrix(Mat4),
 	/// A matrix interpolation that needs the reference box to resolve (relative
 	/// lengths).
 	Interpolated {
@@ -874,7 +875,7 @@ pub enum Value {
 	/// Two length-percentage components.
 	LengthPair([Length; 2]),
 	/// Two numeric components.
-	NumberPair([f32; 2]),
+	NumberPair(Vec2),
 	/// `text-fit`.
 	TextFit(TextFit),
 	/// `inherit` / `initial` / `unset`.
@@ -2378,24 +2379,24 @@ pub fn rotate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
 	if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 		return Ok(Vec::new());
 	}
-	let axis = |i: &mut Parser<'_>| -> PResult<[f32; 3]> {
+	let axis = |i: &mut Parser<'_>| -> PResult<Vec3> {
 		if let Ok(name) = i.try_parse(ident_lower) {
 			return match name.as_str() {
-				"x" => Ok([1.0, 0.0, 0.0]),
-				"y" => Ok([0.0, 1.0, 0.0]),
-				"z" => Ok([0.0, 0.0, 1.0]),
+				"x" => Ok(Vec3::X),
+				"y" => Ok(Vec3::Y),
+				"z" => Ok(Vec3::Z),
 				_ => invalid(format!("unexpected `{name}` in rotate")),
 			};
 		}
-		Ok([number(i)?, number(i)?, number(i)?])
+		Ok(Vec3::new(number(i)?, number(i)?, number(i)?))
 	};
-	let (angle, [x, y, z]) = if let Ok(a) = input.try_parse(angle) {
-		(a, input.try_parse(axis).unwrap_or([0.0, 0.0, 1.0]))
+	let (angle, axis) = if let Ok(a) = input.try_parse(angle) {
+		(a, input.try_parse(axis).unwrap_or(Vec3::Z))
 	} else {
 		let v = axis(input)?;
 		(angle(input)?, v)
 	};
-	Ok(vec![TransformFn::Rotate { x, y, z, angle }])
+	Ok(vec![TransformFn::Rotate { x: axis.x, y: axis.y, z: axis.z, angle }])
 }
 
 /// Parses the `scale` property (`none` | `<number | percentage>{1,3}`) as a
@@ -2482,15 +2483,17 @@ fn transform_fn(name: &str, input: &mut Parser<'_>) -> PResult<TransformFn> {
 		"skew" => {
 			let ax = angle(input)?;
 			let ay = if comma(input) { angle(input)? } else { 0.0 };
-			TransformFn::Skew(ax, ay)
+			TransformFn::Skew(Vec2::new(ax, ay))
 		},
-		"skewx" => TransformFn::Skew(angle(input)?, 0.0),
-		"skewy" => TransformFn::Skew(0.0, angle(input)?),
+		"skewx" => TransformFn::Skew(Vec2::new(angle(input)?, 0.0)),
+		"skewy" => TransformFn::Skew(Vec2::new(0.0, angle(input)?)),
 		"matrix" => {
 			let [a, b, c, d, e, f] = numbers::<6>(input)?;
-			TransformFn::Matrix([a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0])
+			TransformFn::Matrix(Mat4::from_cols_array(&[
+				a, b, 0.0, 0.0, c, d, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, e, f, 0.0, 1.0,
+			]))
 		},
-		"matrix3d" => TransformFn::Matrix(numbers::<16>(input)?),
+		"matrix3d" => TransformFn::Matrix(Mat4::from_cols_array(&numbers::<16>(input)?)),
 		"perspective" => {
 			if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
 				TransformFn::Perspective(None)

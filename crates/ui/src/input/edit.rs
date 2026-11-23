@@ -182,9 +182,9 @@ pub(super) fn publish_caret(doc: &mut Document, node: NodeId) {
 	let rect = state.caret.unwrap_or_else(|| {
 		let rect = doc.rect_now(node);
 		let height = doc.node(node).style.computed.font_size();
-		gfx::Rect::new(rect.x, rect.y, CARET_WIDTH, height)
+		gfx::Rect::from_origin_size(rect.origin(), gfx::Size::new(CARET_WIDTH, height))
 	});
-	doc.input.caret = Some([rect.x, rect.y, rect.w, rect.h]);
+	doc.input.caret = Some(rect);
 }
 
 /// Edit context `node` lost focus: its composition is over.

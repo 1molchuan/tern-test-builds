@@ -25,13 +25,13 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{
 	CONFIDENCE, FIT_SAMPLES, Kind, MIN_TILT, Recognized, cloud, distance_to, normalize_angle, spaced,
 };
 use crate::{
-	geom::{self, Rect, flatten::Polyline},
+	geom::{self, DRect, flatten::Polyline},
 	model::Form,
 };
 
@@ -275,7 +275,7 @@ fn loose_brace(samples: &[DVec2]) -> Option<Recognized> {
 	};
 	let open = DVec2::from_angle(rotation);
 	let local = |p: DVec2| DVec2::new(p.dot(open), p.dot(open.perp()));
-	let b = Rect::from_points(samples.iter().map(|&p| local(p)))?;
+	let b = DRect::from_points(samples.iter().map(|&p| local(p)))?;
 	let origin = open * b.x + open.perp() * b.y;
 	Some(Recognized {
 		kind: Kind::Geo { form, w: b.w, h: b.h },
@@ -357,25 +357,25 @@ fn principal_axis(points: &[DVec2], center: DVec2) -> Option<DVec2> {
 fn fit(samples: &[DVec2], center: DVec2, form: Form, rotation: f64) -> Option<Fit> {
 	let back = DVec2::from_angle(-rotation);
 	let local: Vec<DVec2> = samples.iter().map(|&p| back.rotate(p - center)).collect();
-	let b = Rect::from_points(local.iter().copied())?;
+	let b = DRect::from_points(local.iter().copied())?;
 	if b.h < 8.0 || !(MIN_DEPTH..=MAX_DEPTH).contains(&(b.w / b.h)) {
 		return None;
 	}
 	// Normalized: 0 at the back of the box, 1 where it opens; 0..1 along.
 	let unit: Vec<DVec2> = local
 		.iter()
-		.map(|&p| (p - b.min()) / DVec2::new(b.w, b.h))
+		.map(|&p| (p - b.origin()) / DVec2::from(b.size()))
 		.collect();
 	if !runs_tip_to_tip(&unit) || !profile(&unit, form, b.w / b.h) {
 		return None;
 	}
 	let outline = geom::form_contours(form, b.w, b.h);
-	let stroke = Polyline { points: local.iter().map(|&p| p - b.min()).collect(), closed: false };
+	let stroke = Polyline { points: local.iter().map(|&p| p - b.origin()).collect(), closed: false };
 	let error = mutual_distance(&stroke, &outline);
 	if error > MAX_ERROR * b.w.hypot(b.h) {
 		return None;
 	}
-	let origin = center + DVec2::from_angle(rotation).rotate(b.min());
+	let origin = center + DVec2::from_angle(rotation).rotate(b.origin());
 	Some(Fit { form, rotation, origin, w: b.w, h: b.h, error })
 }
 

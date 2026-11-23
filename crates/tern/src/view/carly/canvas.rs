@@ -300,7 +300,7 @@ fn picture(app: &mut Tern, args: &Value) -> Result<Answer, String> {
 		let area = match (args.get("area"), args.get("ids")) {
 			(Some(area), _) => script::rect(area)?,
 			(None, Some(ids)) => {
-				script::frame_of(&editor, &script::shape_ids(ids, &[])?)?.inflate(MARGIN)
+				script::frame_of(&editor, &script::shape_ids(ids, &[])?)?.outset(MARGIN)
 			},
 			(None, None) => script::view(&editor),
 		};

@@ -90,9 +90,9 @@ pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 		if let Some(page) = page {
 			let gfx::Size { w: pw, h: ph } = app.ui.box_size(page);
 			let size = if pw > 0.0 && ph > 0.0 {
-				(pw, ph)
+				Size::new(pw, ph)
 			} else {
-				(r.w * sw, r.h * sh)
+				Size::new(r.w * sw, r.h * sh)
 			};
 			app.session.set_pip_natural(id, size);
 			// A tall page lands as a portrait card of the usual footprint.
@@ -152,7 +152,7 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 		let caught = app.pip.landing.filter(|l| l.pane == p.pane);
 		if let Some(l) = caught {
 			app.pip.landing = None;
-			fly(app, root, p, l.from, [l.v.0, l.v.1], landing());
+			fly(app, root, p, l.from, l.v, landing());
 			continue;
 		}
 		match before {
@@ -162,9 +162,9 @@ pub fn sync(app: &mut Tern, motion: Option<f64>) {
 				match motion {
 					Some(ms) => ease(app, root, p, from, ms),
 					None if b.corner != p.corner || b.owner != p.owner => {
-						fly(app, root, p, from, [0.0, 0.0], landing());
+						fly(app, root, p, from, DVec2::new(0.0, 0.0), landing());
 					},
-					None => fly(app, root, p, from, [0.0, 0.0], STACK),
+					None => fly(app, root, p, from, DVec2::new(0.0, 0.0), STACK),
 				}
 			},
 			Some(_) => rest(app, root, p),
@@ -252,24 +252,24 @@ pub(super) fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 /// The room (CSS px) a browser `PiP` card at `bx` leaves its page in `mode`:
 /// inside the hairline (`EDGE` on its sides and bottom), under the strip and,
 /// unless glancing, the toolbar.
-pub(super) fn page_room(app: &Tern, bx: gfx::Rect, mode: Mode) -> (f32, f32) {
+pub(super) fn page_room(app: &Tern, bx: gfx::Rect, mode: Mode) -> Size {
 	let bar = if mode == Mode::Glance { 0.0 } else { KIT_BAR };
 	let top = (STRIP + bar) * crate::view::zoom::factor(app);
-	((bx.w - 2.0 * EDGE).max(1.0), (bx.h - top - EDGE).max(1.0))
+	Size::new((bx.w - 2.0 * EDGE).max(1.0), (bx.h - top - EDGE).max(1.0))
 }
 
 /// The size (CSS px) expanded browser `PiP` `pane`'s page lays out at: its
 /// card's room ([`page_vars`]). `None` while it is no expanded browser `PiP`;
 /// automation's `state` reports it as the page's size.
-pub(in crate::view) fn expanded_page(app: &Tern, pane: u64) -> Option<(f32, f32)> {
+pub(in crate::view) fn expanded_page(app: &Tern, pane: u64) -> Option<Size> {
 	app.stage.web(pane)?;
 	let p = app
 		.pip
 		.laid
 		.iter()
 		.find(|p| p.pane == pane && p.mode == Mode::Expanded)?;
-	let (w, h) = page_room(app, p.bx, p.mode);
-	Some((w.round(), h.round()))
+	let room = page_room(app, p.bx, p.mode);
+	Some(room.round())
 }
 
 /// A browser `PiP`'s page variables for its card at `bx`. Glancing or
@@ -287,12 +287,12 @@ pub(super) fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -
 	};
 	let room = page_room(app, bx, p.mode);
 	let ((nw, nh), scale) = if p.mode == Mode::Expanded {
-		(room, 1.0)
+		((room.w, room.h), 1.0)
 	} else {
-		let (nw, nh) = natural;
-		let fit = (room.0 / nw).min(room.1 / nh);
+		let (nw, nh) = (natural.w, natural.h);
+		let fit = (room.w / nw).min(room.h / nh);
 		let px = nw * app.ui.scale.max(1.0);
-		(natural, ((fit * px + 1e-3).floor() / px).max(0.05))
+		((natural.w, natural.h), ((fit * px + 1e-3).floor() / px).max(0.05))
 	};
 	let pr = (p.frame.r - EDGE).max(0.0) / scale;
 	s.with_var("--pip-nw", Length::Px(nw.round()))
@@ -392,42 +392,41 @@ pub fn unfloat(app: &mut Tern, root: NodeId, id: u64) {
 
 /// Where card `b` shows now: its box plus whatever flight moves it.
 pub(super) fn visual(app: &Tern, b: &Placed) -> gfx::Rect {
-	let (dx, dy) = offset_now(app, b.pane);
-	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-	gfx::Rect::new(b.bx.x + dx as f32, b.bx.y + dy as f32, b.bx.w, b.bx.h)
+	let d = offset_now(app, b.pane);
+	b.bx + d.as_vec2()
 }
 
 /// Pane `pane`'s flight offset (and velocity) at `now`.
-pub(super) fn flight_state(f: &Flight, now: f64) -> ([f64; 2], [f64; 2]) {
+pub(super) fn flight_state(f: &Flight, now: f64) -> (DVec2, DVec2) {
 	let t = ((now - f.t0) / 1000.0).max(0.0);
 	if let Some(p) = f.spring {
-		let (x, vx) = p.eval(f.x0[0] - f.end[0], f.v0[0], t);
-		let (y, vy) = p.eval(f.x0[1] - f.end[1], f.v0[1], t);
-		([x + f.end[0], y + f.end[1]], [vx, vy])
+		let (x, vx) = p.eval(f.x0.x - f.end.x, f.v0.x, t);
+		let (y, vy) = p.eval(f.x0.y - f.end.y, f.v0.y, t);
+		(DVec2::new(x, y) + f.end, DVec2::new(vx, vy))
 	} else {
 		// `--out` is close to a cubic ease-out.
 		let q = (t * 1000.0 / f.ms).clamp(0.0, 1.0);
 		let left = (1.0 - q).powi(3);
-		([f.x0[0] * left, f.x0[1] * left], [0.0, 0.0])
+		(f.x0 * left, DVec2::ZERO)
 	}
 }
 
 /// Pane `pane`'s current flight offset (0 at rest).
-pub(super) fn offset_now(app: &Tern, pane: u64) -> (f64, f64) {
+pub(super) fn offset_now(app: &Tern, pane: u64) -> DVec2 {
 	app.pip
 		.flights
 		.iter()
 		.rfind(|f| f.pane == pane)
 		.map_or_default(|f| {
-			let ([x, y], _) = flight_state(f, app.ui.now);
-			(x, y)
+			let (offset, _) = flight_state(f, app.ui.now);
+			offset
 		})
 }
 
 /// Cancels pane `pane`'s flights and drops its lean (the motion that
 /// follows owns its transform); returns where the latest flight had it
 /// (offset and velocity).
-pub(super) fn catch(app: &mut Tern, pane: u64) -> Option<([f64; 2], [f64; 2])> {
+pub(super) fn catch(app: &mut Tern, pane: u64) -> Option<(DVec2, DVec2)> {
 	app.pip.leans.retain(|l| l.pane != pane);
 	let now = app.ui.now;
 	let mut caught = None;
@@ -446,7 +445,7 @@ pub(super) fn catch(app: &mut Tern, pane: u64) -> Option<([f64; 2], [f64; 2])> {
 /// Shows card `p` at rest with tilt `tilt`.
 pub(super) fn rest_with(app: &mut Tern, root: NodeId, p: &Placed, tilt: (f32, f32)) {
 	let mut s = Vec::new();
-	write_transform(&mut s, (0.0, 0.0), tilt, peek_of(p.deck, p.corner.bottom()));
+	write_transform(&mut s, DVec2::ZERO, tilt, peek_of(p.deck, p.corner.bottom()));
 	set_transform(app, root, p.pane, &s);
 }
 

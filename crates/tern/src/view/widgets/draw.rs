@@ -19,6 +19,7 @@
 //!   `span.wg-v` with what the editor calls it.
 
 use stencil_kit::{DotState, StatusDot};
+use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, EventKind, NodeId, Ui,
@@ -32,7 +33,7 @@ use crate::{gitinfo::Summary, plugins::Segment, widgets::Style};
 /// Samples a graph spans: its newest on the right edge.
 pub const SPAN: usize = 40;
 /// A graph's box (px): what its viewBox spans.
-const GRAPH: (f64, f64) = (36.0, 12.0);
+const GRAPH: DSize = DSize::new(36.0, 12.0);
 
 /// An icon a widget draws: Tern's own, or one named by a plugin or a
 /// provider (`stencil_surface::icons::named`).
@@ -279,7 +280,7 @@ fn mount(ui: &mut Ui<super::Tern>, root: NodeId, face: &Face) -> Parts {
 					Gauge::Ring(r.arc)
 				},
 				Style::Graph => {
-					let viewbox = format!("0 0 {} {}", GRAPH.0, GRAPH.1);
+					let viewbox = format!("0 0 {} {}", GRAPH.w, GRAPH.h);
 					let r = ui!(ui, root =>
 						<svg class="wg-graph" viewBox={viewbox} aria-hidden="true">
 							<path ref=area class="wg-area" fill="currentColor" fill-opacity="0.16" stroke="none"/>
@@ -423,7 +424,7 @@ pub fn glyph_into(ui: &mut Ui<super::Tern>, host: NodeId, glyph: &Glyph) {
 /// A graph's line and area paths for `series` (0–1, oldest first), its
 /// newest sample on the right edge, [`SPAN`] samples across.
 fn graph(series: &[f32]) -> (String, String) {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let n = series.len().min(SPAN);
 	let points: Vec<_> = series[series.len() - n..]
 		.iter()
@@ -431,7 +432,7 @@ fn graph(series: &[f32]) -> (String, String) {
 		.map(|(i, &share)| {
 			let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
 			let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * (h - 2.0)) / h;
-			Some((x, y))
+			Some(DVec2::new(x, y))
 		})
 		.collect();
 	stencil_kit::meter::paths(&points, w, h, h)
@@ -479,13 +480,13 @@ mod tests {
 	#[test]
 	fn a_graph_keeps_its_newest_samples_at_the_right_edge() {
 		let (line, _) = graph(&[0.5]);
-		assert!(line.starts_with(&format!("M{:.1} ", GRAPH.0)), "{line}");
+		assert!(line.starts_with(&format!("M{:.1} ", GRAPH.w)), "{line}");
 		let many: Vec<f32> = (0..SPAN * 2)
 			.map(|i| if i < SPAN { 1.0 } else { 0.0 })
 			.collect();
 		let (line, _) = graph(&many);
 		// Only the last SPAN (all 0) show: the line stays on the floor.
-		let floor = format!("{:.1}", GRAPH.1 - 1.0);
+		let floor = format!("{:.1}", GRAPH.h - 1.0);
 		assert!(
 			line
 				.split(['M', 'L'])

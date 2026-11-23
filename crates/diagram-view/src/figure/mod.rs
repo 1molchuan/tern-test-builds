@@ -47,6 +47,7 @@ use std::{
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Size;
 #[cfg(native)]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Painted, Ui, VarColor, gfx, text::Family};
@@ -320,7 +321,7 @@ struct Figures {
 	/// Figure states by (markdown root, fence position).
 	states:  HashMap<(NodeId, usize), Rc<RefCell<State>>>,
 	/// Whether a finished source parses, by hash, with its intrinsic size.
-	checked: HashMap<u64, Option<[f32; 2]>>,
+	checked: HashMap<u64, Option<Size>>,
 }
 
 thread_local! {
@@ -407,7 +408,7 @@ pub enum Fence {
 		/// The figure's state, for [`attach`].
 		state: Rc<RefCell<State>>,
 		/// Its intrinsic size.
-		size:  Option<[f32; 2]>,
+		size:  Option<Size>,
 	},
 	/// Its source, as code: a finished source that does not parse.
 	Code,
@@ -489,7 +490,7 @@ fn fresh() -> State {
 }
 
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
-pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: [f32; 2]) {
+pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: Size) {
 	ui.set_intrinsic(svg, Some(size));
 	ui.set_painted(svg, FigurePaint(state));
 }

@@ -38,9 +38,9 @@ use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
 	Toggled, TreeId, TreeInfo, TreeUpdate,
 };
-use glam::{Mat4, Vec3, Vec4};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Mat4, Vec4};
 
 use super::{
 	Content, Listeners, Names, WINDOW, key, names,
@@ -310,10 +310,10 @@ struct Frame {
 	/// Scroll offset (inline content is placed by it); zero for a space
 	/// root, whose scroll moves none of its content in that space (see
 	/// [`Walk::frame`]).
-	scroll:  [f32; 2],
+	scroll:  gfx::Vec2,
 	/// Painted scroll offset (child boxes are placed by it); zero for a
 	/// space root.
-	painted: [f32; 2],
+	painted: gfx::Vec2,
 }
 
 /// What the walk made of a node.
@@ -392,8 +392,8 @@ struct Entry {
 #[derive(PartialEq)]
 struct TextBox {
 	size:    gfx::Size,
-	border:  [f32; 4],
-	padding: [f32; 4],
+	border:  gfx::Insets,
+	padding: gfx::Insets,
 	boxed:   bool,
 }
 
@@ -408,8 +408,8 @@ impl TextBox {
 		}
 	}
 
-	fn rect(&self) -> gfx::Rect {
-		gfx::Rect::new(0.0, 0.0, self.size.w, self.size.h)
+	const fn rect(&self) -> gfx::Rect {
+		gfx::Rect::from_origin_size(gfx::Vec2::ZERO, self.size)
 	}
 }
 
@@ -1142,7 +1142,7 @@ fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>) -> Node {
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		window.set_label(title);
 	}
-	window.set_bounds(ak_rect(gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h)));
+	window.set_bounds(ak_rect(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport)));
 	window.set_children(kids);
 	window
 }
@@ -2172,7 +2172,11 @@ impl<'a> Walk<'a> {
 	/// ([`Moved::of`]).
 	fn frame(&mut self, id: NodeId, n: &DomNode) -> Frame {
 		if self.cache.scratch.roots.contains_key(&id) {
-			return Frame { m: Mat4::IDENTITY, scroll: [0.0; 2], painted: [0.0; 2] };
+			return Frame {
+				m:       Mat4::IDENTITY,
+				scroll:  gfx::Vec2::ZERO,
+				painted: gfx::Vec2::ZERO,
+			};
 		}
 		Frame { m: self.matrix(id), scroll: n.scroll, painted: n.painted_scroll() }
 	}
@@ -2198,8 +2202,8 @@ impl<'a> Walk<'a> {
 			&& m.z_axis == Vec4::Z
 			&& m.w_axis.z == 0.0
 			&& m.w_axis.w == 1.0;
-		let [x, y] = n.painted_scroll();
-		planar.then(|| m * Mat4::from_translation(Vec3::new(-x, -y, 0.0)))
+		let scroll = n.painted_scroll();
+		planar.then(|| m * Mat4::from_translation(-scroll.extend(0.0)))
 	}
 
 	/// The space of node `id` (memoized): its nearest ancestor that is a
@@ -2293,8 +2297,8 @@ impl<'a> Walk<'a> {
 		}
 		let local = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
 		if self.cache.scratch.roots.contains_key(&id) {
-			let [x, y] = n.painted_scroll();
-			return Some(local.translate(x, y));
+			let scroll = n.painted_scroll();
+			return Some(local.translate(scroll.x, scroll.y));
 		}
 		let m = self.matrix(id);
 		Some(paint::map_rect(&m, &local))
@@ -2312,15 +2316,11 @@ impl<'a> Walk<'a> {
 		// A space root holds its content unscrolled in its content space,
 		// where its painted scroll offset leaves the overscroll.
 		let root = self.cache.scratch.roots.contains_key(&holder);
-		let shift = if root {
-			h.input.overscroll
-		} else {
-			[-h.scroll[0], -h.scroll[1]]
-		};
+		let shift = if root { h.input.overscroll } else { -h.scroll };
 		let mut union: Option<gfx::Rect> = None;
 		for inline in h.layout.inline.iter().chain(&h.layout.anonymous) {
-			for (x, y, w, height) in inline.span_rects(id) {
-				let r = gfx::Rect::new(x + shift[0], y + shift[1], w, height);
+			for r in inline.span_rects(id) {
+				let r = r + shift;
 				union = Some(union.map_or(r, |u| u.union(&r)));
 			}
 		}

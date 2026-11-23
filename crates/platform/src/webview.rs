@@ -340,7 +340,7 @@ pub enum WebViewEvent {
 pub struct WebContextMenu {
 	/// Where it opens, in view points: the pointer, or the page's middle
 	/// when the pointer is elsewhere (the Menu key).
-	pub at:        crate::Point,
+	pub at:        crate::Vec2,
 	/// The address of the link there.
 	pub link:      Option<String>,
 	/// The address of the image there.
@@ -457,9 +457,9 @@ impl std::fmt::Debug for WebViewSnapshot {
 /// in view points, like the view's own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebViewLook {
-	/// Corner radii: top-left, top-right, bottom-right, bottom-left (in the
-	/// page's own box, before `transform` and `zoom`).
-	pub radius:      [f64; 4],
+	/// Corner radii in CSS order (top-left, top-right, bottom-right,
+	/// bottom-left), in the page's own box, before `transform` and `zoom`.
+	pub radius:      stencil_math::DCorners,
 	/// The page's own box (CSS px): its layout viewport under `transform`
 	/// or a `zoom` other than 1, taken as is (never derived from the
 	/// rectangle, whose division by `zoom` misses a whole px by a float
@@ -471,7 +471,7 @@ pub struct WebViewLook {
 	/// the app gives is its bounding box there. `None`: it fills that
 	/// rectangle as is. Hosts that cannot transform a web view report so
 	/// ([`Host::webview_transforms`](crate::Host::webview_transforms)).
-	pub transform:   Option<[f64; 16]>,
+	pub transform:   Option<stencil_math::DMat4>,
 	/// The uniform scale (1: none) when it has no `transform`: the page
 	/// lays out at `size` and draws `zoom` times as large in the rectangle
 	/// the app gives (a scaled-down page keeps its layout, text sizes
@@ -516,7 +516,7 @@ impl Default for WebViewLook {
 	/// A plain rectangle: square corners, unclipped, opaque, taking input.
 	fn default() -> Self {
 		Self {
-			radius:      [0.0; 4],
+			radius:      stencil_math::DCorners::ZERO,
 			size:        crate::Size::default(),
 			transform:   None,
 			zoom:        1.0,
@@ -665,6 +665,7 @@ pub const SCRIPT_WORLD: &str = "stencil";
 pub struct WebViewHole {
 	/// The area, in view points.
 	pub rect:   Rect,
-	/// Its corner radii: top-left, top-right, bottom-right, bottom-left.
-	pub radius: [f64; 4],
+	/// Its corner radii in CSS order (top-left, top-right, bottom-right,
+	/// bottom-left).
+	pub radius: stencil_math::DCorners,
 }

@@ -18,7 +18,7 @@ mod material;
 #[cfg(test)]
 mod tests;
 
-use glam::{Mat4, Vec3, Vec4};
+use stencil_math::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::{Error, Files, Input, Mesh};
 
@@ -120,7 +120,7 @@ struct TriMesh {
 	/// Vertex positions, Z-up world space.
 	points:     Vec<Vec3>,
 	/// Texture coordinates, one per vertex (fewer: the rest are 0).
-	uvs:        Vec<[f32; 2]>,
+	uvs:        Vec<Vec2>,
 	/// Triangles.
 	faces:      Vec<Face>,
 	/// Smoothing group masks, one per face (0: flat).
@@ -236,7 +236,7 @@ fn read_mesh(body: &[u8]) -> TriMesh {
 			},
 			TEX_VERTS => {
 				let count = r.u16().map_or_default(usize::from);
-				mesh.uvs = r.records(count, 8, |r| Some([r.f32()?, r.f32()?]));
+				mesh.uvs = r.records(count, 8, |r| Some(Vec2::new(r.f32()?, r.f32()?)));
 			},
 			FACE_ARRAY => read_faces(&mut mesh, chunk.body),
 			MESH_MATRIX => {

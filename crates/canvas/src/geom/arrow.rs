@@ -1,10 +1,10 @@
 //! Arrow and line geometry: routes, default bends, heads and the label
 //! position.
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 
 use super::{
-	Cap, Paint, Part, Path, Rect,
+	Cap, DRect, Paint, Part, Path,
 	flatten::{Polyline, flatten},
 };
 use crate::model::{Arrow, Color, Dash, Head, Heads, Line, Route};
@@ -46,7 +46,7 @@ pub fn default_bend(start: DVec2, end: DVec2, route: Route) -> DVec2 {
 		return mid;
 	}
 	let offset = (length * 0.28).clamp(32.0, 96.0);
-	DVec2::new(mid.x - d.y / length * offset, mid.y + d.x / length * offset)
+	mid + d.perp() / length * offset
 }
 
 /// The arrow's control point: its bend, else the route's default.
@@ -440,10 +440,10 @@ fn label_size(arrow: &Arrow) -> Option<DVec2> {
 /// centered at [`arrow_label_at`]. Bounds and hit tests use it so they do not
 /// depend on text shaping.
 #[must_use]
-pub fn label_box(arrow: &Arrow) -> Option<Rect> {
+pub fn label_box(arrow: &Arrow) -> Option<DRect> {
 	let size = label_size(arrow)?;
 	let c = arrow_label_at(arrow);
-	Some(Rect::new(c.x - size.x * 0.5, c.y - size.y * 0.5, size.x, size.y))
+	Some(DRect::from_center_size(c, DSize::from(size)))
 }
 
 /// The geometry of one head at `tip`, approached from `from`.
@@ -464,7 +464,7 @@ pub(super) enum HeadShape {
 /// back → wing.
 pub(super) fn head(kind: Head, from: DVec2, tip: DVec2, size: f64) -> Option<HeadShape> {
 	let dir = (tip - from).try_normalize()?;
-	let normal = DVec2::new(dir.y, -dir.x);
+	let normal = -dir.perp();
 	let back = tip - dir * size;
 	let wings = (back + normal * size * 0.45, back - normal * size * 0.45);
 	Some(match kind {

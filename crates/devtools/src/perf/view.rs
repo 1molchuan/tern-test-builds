@@ -21,7 +21,7 @@ use stencil_kit::{meter, rows::Rows};
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
 	color::Rgba,
-	gfx::{Dash, Paint, Radii, Rect},
+	gfx::{Dash, Paint, Radii, Rect, Vec2},
 	ui,
 };
 
@@ -736,8 +736,13 @@ impl Painted for ChartPainted {
 		let y = (BUDGET as f32).mul_add(-px, r.bottom()).round() + 0.5;
 		let dash = Dash { pattern: vec![3.0, 3.0], offset: 0.0 };
 		let paint = Paint::Solid(chart.budget.get(fallback));
-		cx.scene
-			.stroke(&[[r.x, y], [r.right(), y]], 1.0, &paint, Some(dash), false);
+		cx.scene.stroke(
+			&[Vec2::new(r.x, y), Vec2::new(r.right(), y)],
+			1.0,
+			&paint,
+			Some(dash),
+			false,
+		);
 	}
 }
 
@@ -759,13 +764,13 @@ impl Painted for SparkPainted {
 		}
 		let step = meter::slot_width(r.w, MONITOR - 1);
 		let inner = r.h - 2.0;
-		let points: Vec<[f32; 2]> = spark
+		let points: Vec<Vec2> = spark
 			.values
 			.iter()
 			.enumerate()
 			.map(|(i, v)| {
 				let x = meter::right_aligned(r.right(), step, spark.values.len() - 1, i);
-				[x, r.bottom() - 1.0 - meter::fraction(*v, spark.top) * inner]
+				Vec2::new(x, r.bottom() - 1.0 - meter::fraction(*v, spark.top) * inner)
 			})
 			.collect();
 		let color = spark.color.get(Rgba::new(0.2, 0.5, 1.0, 1.0));

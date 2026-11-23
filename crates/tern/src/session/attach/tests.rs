@@ -521,15 +521,27 @@ fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 	// screen); neither may reach the structure the daemon keeps for every
 	// later launch.
 	let mut s = new();
-	assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
-	assert!(!s.set_window_place((1280.0, 100.0), None, None));
+	assert!(!s.set_window_place(
+		DSize::new(0.0, 0.0),
+		Some(DVec2::new(-32000.0, -32000.0)),
+		Some(false)
+	));
+	assert!(!s.set_window_place(DSize::new(1280.0, 100.0), None, None));
 	assert_eq!(kept(&s), (None, None));
-	assert!(s.set_window_place((1280.0, 800.0), Some((1920.4, -120.6)), Some(false)));
+	assert!(s.set_window_place(
+		DSize::new(1280.0, 800.0),
+		Some(DVec2::new(1920.4, -120.6)),
+		Some(false)
+	));
 	assert_eq!(kept(&s), (Some((1280, 800)), Some((1920, -121))));
 	// Minimized as it quits: where it was before stays.
-	assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
+	assert!(!s.set_window_place(
+		DSize::new(0.0, 0.0),
+		Some(DVec2::new(-32000.0, -32000.0)),
+		Some(false)
+	));
 	// A size change alone keeps the corner last read.
-	assert!(s.set_window_place((1100.0, 700.0), None, None));
+	assert!(s.set_window_place(DSize::new(1100.0, 700.0), None, None));
 	assert_eq!(kept(&s), (Some((1100, 700)), Some((1920, -121))));
 
 	// A structure an older build saved with such a size: the window opens
@@ -537,7 +549,7 @@ fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 	let mut s = new();
 	s.attached.geometry.open_size = Some((0, 0));
 	assert_eq!(s.take_open_place(), Place::default());
-	assert!(s.set_window_place((1100.0, 700.0), None, None));
+	assert!(s.set_window_place(DSize::new(1100.0, 700.0), None, None));
 	assert_eq!(kept(&s), (Some((1100, 700)), None));
 
 	// Until the view applies the saved place, the window's own (where it
@@ -545,9 +557,17 @@ fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 	let mut s = new();
 	s.attached.geometry.open_size = Some((900, 600));
 	s.attached.geometry.open_at = Some((2000, 40));
-	assert!(!s.set_window_place((1280.0, 800.0), Some((320.0, 120.0)), Some(false)));
+	assert!(!s.set_window_place(
+		DSize::new(1280.0, 800.0),
+		Some(DVec2::new(320.0, 120.0)),
+		Some(false)
+	));
 	assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
-	let saved = Place { size: Some((900.0, 600.0)), at: Some((2000.0, 40.0)), zoomed: false };
+	let saved = Place {
+		size:   Some(DSize::new(900.0, 600.0)),
+		at:     Some(DVec2::new(2000.0, 40.0)),
+		zoomed: false,
+	};
 	assert_eq!(s.take_open_place(), saved);
 	assert_eq!(s.take_open_place(), Place::default(), "once");
 	assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
@@ -562,7 +582,11 @@ fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 		(json, back)
 	};
 	let mut s = new();
-	assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
+	assert!(s.set_window_place(
+		DSize::new(1100.0, 700.0),
+		Some(DVec2::new(200.0, 80.0)),
+		Some(false)
+	));
 	// A structure that never kept the flag (an older build's) opens the
 	// window as it was: not maximized.
 	let (json, back) = saved(&s);
@@ -570,10 +594,18 @@ fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 	assert!(!back.window_zoomed);
 
 	// Quit maximized: the place it restores to and the flag.
-	assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
-	assert!(!s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
+	assert!(s.set_window_place(
+		DSize::new(1100.0, 700.0),
+		Some(DVec2::new(200.0, 80.0)),
+		Some(true)
+	));
+	assert!(!s.set_window_place(
+		DSize::new(1100.0, 700.0),
+		Some(DVec2::new(200.0, 80.0)),
+		Some(true)
+	));
 	// The size each turn reads leaves the flag alone.
-	assert!(!s.set_window_place((1100.0, 700.0), None, None));
+	assert!(!s.set_window_place(DSize::new(1100.0, 700.0), None, None));
 	let (_, back) = saved(&s);
 	assert_eq!(
 		(back.window, back.window_at, back.window_zoomed),
@@ -586,13 +618,21 @@ fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 	s.attached.geometry.open_at = back.window_at;
 	s.attached.geometry.open_zoomed = back.window_zoomed;
 	assert!(saved(&s).1.window_zoomed, "kept until the view applies it");
-	assert!(!s.set_window_place((1280.0, 800.0), Some((0.0, 0.0)), Some(false)));
-	let place = Place { size: Some((1100.0, 700.0)), at: Some((200.0, 80.0)), zoomed: true };
+	assert!(!s.set_window_place(DSize::new(1280.0, 800.0), Some(DVec2::new(0.0, 0.0)), Some(false)));
+	let place = Place {
+		size:   Some(DSize::new(1100.0, 700.0)),
+		at:     Some(DVec2::new(200.0, 80.0)),
+		zoomed: true,
+	};
 	assert_eq!(s.take_open_place(), place);
 	assert_eq!(s.take_open_place(), Place::default(), "once");
 	assert!(saved(&s).1.window_zoomed);
 	// Restored before it quits: the flag goes.
-	assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
+	assert!(s.set_window_place(
+		DSize::new(1100.0, 700.0),
+		Some(DVec2::new(200.0, 80.0)),
+		Some(false)
+	));
 	assert!(!saved(&s).1.window_zoomed);
 }
 

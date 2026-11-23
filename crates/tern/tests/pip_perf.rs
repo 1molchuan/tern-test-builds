@@ -7,6 +7,7 @@
 //! with timing on: one pointer event a frame, as a 120 Hz mouse sends.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DVec2;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -66,7 +67,7 @@ fn distinct(s: &Json) -> f64 {
 }
 
 /// The card's center in the viewport.
-fn center(session: &mut Session<Tern>) -> (f64, f64) {
+fn center(session: &mut Session<Tern>) -> DVec2 {
 	let dump = run(session, "dump .tn-pane.pip").expect("dump");
 	let r = &dump["elements"][0]["rect"];
 	let at = |i: usize| {
@@ -74,35 +75,32 @@ fn center(session: &mut Session<Tern>) -> (f64, f64) {
 			.as_f64()
 			.unwrap_or_else(|| panic!("no PiP box: {dump}"))
 	};
-	(at(0) + at(2) / 2.0, at(1) + at(3) / 2.0)
+	DVec2::new(at(0) + at(2) / 2.0, at(1) + at(3) / 2.0)
 }
 
-/// Drags the card from its center by (`dx`, `dy`) and back to (`bx`, `by`)
-/// from it, [`MOVES`] frames each way, and releases it there. Returns the
-/// press frame's, every move frame's and the release's `perf since`.
-fn drag(
-	session: &mut Session<Tern>,
-	(dx, dy): (f64, f64),
-	(bx, by): (f64, f64),
-) -> (Json, Vec<Json>, Json) {
-	let (x, y) = center(session);
+/// Drags the card from its center by `delta` and back to `back` from it,
+/// [`MOVES`] frames each way, and releases it there. Returns the press
+/// frame's, every move frame's and the release's `perf since`.
+fn drag(session: &mut Session<Tern>, delta: DVec2, back: DVec2) -> (Json, Vec<Json>, Json) {
+	let center = center(session);
+	let (x, y) = (center.x, center.y);
 	run(session, &format!("move {x} {y}"));
 	run(session, "wait 200");
 	let press = frames(session, &format!("down {x} {y}"), 8.0);
 	#[expect(clippy::cast_precision_loss, reason = "few frames")]
 	let moves = (1..=2 * MOVES)
 		.map(|k| {
-			let (px, py) = if k <= MOVES {
+			let offset = if k <= MOVES {
 				let f = k as f64 / MOVES as f64;
-				(dx * f, dy * f)
+				delta * f
 			} else {
 				let f = (k - MOVES) as f64 / MOVES as f64;
-				(dx + (bx - dx) * f, dy + (by - dy) * f)
+				delta + (back - delta) * f
 			};
-			frames(session, &format!("move {:.1} {:.1}", x + px, y + py), 8.0)
+			frames(session, &format!("move {:.1} {:.1}", x + offset.x, y + offset.y), 8.0)
 		})
 		.collect();
-	let release = frames(session, &format!("up {:.1} {:.1}", x + bx, y + by), 900.0);
+	let release = frames(session, &format!("up {:.1} {:.1}", x + back.x, y + back.y), 900.0);
 	(press, moves, release)
 }
 
@@ -130,13 +128,14 @@ fn dragging_a_pip_restyles_only_the_card_and_lays_nothing_out() {
 	assert_eq!(state["pips"][0]["corner"], "br", "a PiP in the bottom right: {}", state["pips"]);
 
 	// The first drag lays the guides out once; the measured one follows.
-	drop(drag(&mut session, (-120.0, 0.0), (-40.0, 0.0)));
+	drop(drag(&mut session, DVec2::new(-120.0, 0.0), DVec2::new(-40.0, 0.0)));
 	run(&mut session, "pip corner br");
 	run(&mut session, "wait 900");
 
 	// Slowly up and left across the frame's center (the target corner
 	// turns to the top left) and back, released in the bottom right.
-	let (press, mut moves, release) = drag(&mut session, (-560.0, -330.0), (-40.0, -20.0));
+	let (press, mut moves, release) =
+		drag(&mut session, DVec2::new(-560.0, -330.0), DVec2::new(-40.0, -20.0));
 	let corner = run(&mut session, "state").expect("state")["pips"][0]["corner"].clone();
 	assert_eq!(corner, "br", "the drag came back to the bottom right");
 	// The first move lifts the card: it belongs to the press.

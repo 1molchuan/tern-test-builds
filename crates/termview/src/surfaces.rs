@@ -11,9 +11,14 @@ impl Grid {
 	/// the grid is covered ([`Grid::set_covered`]) it shows only its copy of
 	/// the cover ([`Grid::mirror_cover`]).
 	pub fn mirror<A: 'static>(&mut self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-		let (x, y) = self.options.padding;
+		let padding = self.options.padding;
 		let node = ui!(ui, parent => <div class="tv-mirror" aria-hidden="true"/>).root;
-		ui.set_style(node, InlineStyle::new().with(P::Left, x).with(P::Top, y));
+		ui.set_style(
+			node,
+			InlineStyle::new()
+				.with(P::Left, padding.x)
+				.with(P::Top, padding.y),
+		);
 		let covered = ui.has_class(self.root, "covered");
 		ui.toggle_class(node, "covered", covered);
 		ui.set_painted(node, Mirror(self.drawn.rows_el));
@@ -113,15 +118,15 @@ impl Grid {
 			return Some(el);
 		}
 		// Inset like the cover: the mirror already starts past the padding.
-		let (x, y) = self.options.padding;
+		let padding = self.options.padding;
 		let el = ui!(ui, mirror => <div class="tv-cover"/>).root;
 		ui.set_style(
 			el,
 			InlineStyle::new()
 				.with(P::Left, 0.0)
 				.with(P::Top, 0.0)
-				.with(P::Right, x)
-				.with(P::Bottom, y),
+				.with(P::Right, padding.x)
+				.with(P::Bottom, padding.y),
 		);
 		Some(el)
 	}

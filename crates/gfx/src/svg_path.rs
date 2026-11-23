@@ -6,7 +6,7 @@
 //! rendering: ui's SVG painter builds retained [`crate::Path`]s from it and
 //! exporters (such as a PDF writer) write its segments out.
 
-use glam::{Affine2, Vec2};
+use stencil_math::{Affine2, Vec2};
 
 /// One absolute path segment.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,7 +34,7 @@ pub struct Path {
 #[derive(Clone, Debug, Default)]
 pub struct Polylines {
 	/// All points.
-	pub points: Vec<[f32; 2]>,
+	pub points: Vec<Vec2>,
 	/// Point ranges per subpath and whether it was closed with `Z`.
 	pub ranges: Vec<(usize, usize, bool)>,
 }
@@ -183,8 +183,9 @@ impl Path {
 			return;
 		}
 		let (sin, cos) = rot_deg.to_radians().sin_cos();
+		let rot = Vec2::new(cos, sin);
 		let d = (from - to) * 0.5;
-		let p = Vec2::new(cos * d.x + sin * d.y, -sin * d.x + cos * d.y);
+		let p = d.rotate(Vec2::new(cos, -sin));
 		let lambda = (p.x * p.x) / (rx * rx) + (p.y * p.y) / (ry * ry);
 		if lambda > 1.0 {
 			let k = lambda.sqrt();
@@ -199,13 +200,14 @@ impl Path {
 		}
 		let cp = Vec2::new(co * rx * p.y / ry, -co * ry * p.x / rx);
 		let mid = (from + to) * 0.5;
-		let center = Vec2::new(cos * cp.x - sin * cp.y, sin * cp.x + cos * cp.y) + mid;
+		let center = cp.rotate(rot) + mid;
 		let angle = |u: Vec2, v: Vec2| {
 			let a = u.angle_to(v);
 			if a.is_nan() { 0.0 } else { a }
 		};
-		let u = Vec2::new((p.x - cp.x) / rx, (p.y - cp.y) / ry);
-		let v = Vec2::new((-p.x - cp.x) / rx, (-p.y - cp.y) / ry);
+		let radii = Vec2::new(rx, ry);
+		let u = (p - cp) / radii;
+		let v = (-p - cp) / radii;
 		let theta = angle(Vec2::X, u);
 		let mut delta = angle(u, v);
 		if !sweep && delta > 0.0 {
@@ -219,12 +221,12 @@ impl Path {
 		let point = |t: f32| {
 			let (s, c) = t.sin_cos();
 			let e = Vec2::new(rx * c, ry * s);
-			center + Vec2::new(cos * e.x - sin * e.y, sin * e.x + cos * e.y)
+			center + e.rotate(rot)
 		};
 		let deriv = |t: f32| {
 			let (s, c) = t.sin_cos();
 			let e = Vec2::new(-rx * s, ry * c);
-			Vec2::new(cos * e.x - sin * e.y, sin * e.x + cos * e.y)
+			e.rotate(rot)
 		};
 		let mut t = theta;
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "n is 1..=4")]
@@ -422,20 +424,20 @@ impl Path {
 						finish(out, start, false);
 					}
 					start = out.points.len();
-					out.points.push(p.to_array());
+					out.points.push(p);
 					cur = p;
 					first = p;
 					open = true;
 				},
 				Seg::Line(p) => {
-					out.points.push(p.to_array());
+					out.points.push(p);
 					cur = p;
 				},
 				Seg::Quad(a, p) => {
 					let dd = (cur - 2.0 * a + p).length();
 					let n = segments((0.25 * dd / tol).sqrt());
 					for i in 1..=n {
-						out.points.push(quad_at(cur, a, p, step(i, n)).to_array());
+						out.points.push(quad_at(cur, a, p, step(i, n)));
 					}
 					cur = p;
 				},
@@ -443,21 +445,20 @@ impl Path {
 					let dd = (cur - 2.0 * a + b).length().max((a - 2.0 * b + p).length());
 					let n = segments((0.75 * dd / tol).sqrt());
 					for i in 1..=n {
-						out.points
-							.push(cubic_at(cur, a, b, p, step(i, n)).to_array());
+						out.points.push(cubic_at(cur, a, b, p, step(i, n)));
 					}
 					cur = p;
 				},
 				Seg::Close => {
 					if open {
 						if cur != first {
-							out.points.push(first.to_array());
+							out.points.push(first);
 						}
 						finish(out, start, true);
 					}
 					// A segment after Z starts a new subpath at the start point.
 					start = out.points.len();
-					out.points.push(first.to_array());
+					out.points.push(first);
 					cur = first;
 					open = true;
 				},
@@ -473,7 +474,7 @@ impl Path {
 
 impl Polylines {
 	/// The points of subpath `range`.
-	pub fn points(&self, range: (usize, usize, bool)) -> &[[f32; 2]] {
+	pub fn points(&self, range: (usize, usize, bool)) -> &[Vec2] {
 		&self.points[range.0..range.1]
 	}
 
@@ -486,7 +487,7 @@ impl Polylines {
 				self
 					.points(r)
 					.array_windows()
-					.map(|&[a, b]| Vec2::from(a).distance(Vec2::from(b)))
+					.map(|&[a, b]| a.distance(b))
 					.sum::<f32>()
 			})
 			.sum()
@@ -500,8 +501,8 @@ impl Polylines {
 			let pts = self.points(r);
 			let n = pts.len();
 			for i in 0..n {
-				let a = Vec2::from(pts[i]);
-				let b = Vec2::from(pts[(i + 1) % n]);
+				let a = pts[i];
+				let b = pts[(i + 1) % n];
 				if (a.y <= p.y) != (b.y <= p.y) {
 					let x = a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x);
 					if x > p.x {
@@ -523,10 +524,9 @@ impl Polylines {
 		for &r in &self.ranges {
 			let pts = self.points(r);
 			if let [only] = pts {
-				best = best.min(Vec2::from(*only).distance(p));
+				best = best.min(only.distance(p));
 			}
 			for &[a, b] in pts.array_windows() {
-				let (a, b) = (Vec2::from(a), Vec2::from(b));
 				let ab = b - a;
 				let len2 = ab.length_squared();
 				let t = if len2 > 0.0 {

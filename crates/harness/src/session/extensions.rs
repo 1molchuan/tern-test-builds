@@ -1,6 +1,8 @@
 //! Context menus, companion documents, the main document's extensions and the
 //! system media they see.
 
+use stencil_math::Vec2;
+
 use super::*;
 
 impl<A: Harness> Session<A> {
@@ -60,7 +62,7 @@ impl<A: Harness> Session<A> {
 			viewport,
 			frame_state: FrameState::default(),
 			transparent: false,
-			pointer: [viewport.width / 2.0, viewport.height / 2.0],
+			pointer: Vec2::new(viewport.width / 2.0, viewport.height / 2.0),
 			touches: synth::Touches::default(),
 			held: Modifiers::default(),
 			extensions: A::extensions(),

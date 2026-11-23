@@ -1980,7 +1980,10 @@ fn follow_caret(app: &mut Tern, id: u64) {
 		return;
 	};
 	let port = app.ui.rect(scroll);
-	let [left, top] = app.ui.node(scroll).scroll;
+	let (left, top) = {
+		let s = app.ui.node(scroll).scroll;
+		(s.x, s.y)
+	};
 	let delta = if caret.y < port.y + MARGIN {
 		caret.y - port.y - MARGIN
 	} else if caret.y + caret.h > port.y + port.h - MARGIN {

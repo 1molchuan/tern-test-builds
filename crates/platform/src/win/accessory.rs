@@ -9,7 +9,7 @@
 
 #[cfg(feature = "global-input")]
 use crate::GlobalInput;
-use crate::{Chrome, Display, Level, Rect64, WindowOptions};
+use crate::{Chrome, DRect, DVec2, Display, Level, WindowOptions};
 
 /// `WS_POPUP`: no caption or border.
 pub const WS_POPUP: u32 = 0x8000_0000;
@@ -146,32 +146,29 @@ pub const fn click_through(ex_style: u32, on: bool) -> Option<u32> {
 /// height]`), at the scale of the display holding its center (else the
 /// nearest display; scale 1 without displays): the inverse of how
 /// [`Display`] frames and the cursor position turn pixels into points.
-pub fn to_pixels(frame: Rect64, displays: &[Display]) -> [i32; 4] {
-	let center = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
-	let distance = |rect: &Rect64| {
-		let dx = (rect.x - center.0)
-			.max(center.0 - (rect.x + rect.width))
-			.max(0.0);
-		let dy = (rect.y - center.1)
-			.max(center.1 - (rect.y + rect.height))
-			.max(0.0);
-		dx.hypot(dy)
+pub fn to_pixels(frame: DRect, displays: &[Display]) -> [i32; 4] {
+	let center = frame.center();
+	let distance = |rect: &DRect| {
+		(rect.origin() - center)
+			.max(center - rect.max())
+			.max(DVec2::ZERO)
+			.length()
 	};
 	let scale = displays
 		.iter()
-		.min_by(|a, b| distance(&Rect64::from(a.frame)).total_cmp(&distance(&Rect64::from(b.frame))))
+		.min_by(|a, b| distance(&a.frame.as_drect()).total_cmp(&distance(&b.frame.as_drect())))
 		.map_or(1.0, |display| display.scale);
-	[frame.x, frame.y, frame.width, frame.height].map(|value| (value * scale).round() as i32)
+	[frame.x, frame.y, frame.w, frame.h].map(|value| (value * scale).round() as i32)
 }
 
 /// A virtual-screen pixel rect (`left, top, right, bottom`) in screen
 /// points at `scale`.
-pub fn to_points(left: i32, top: i32, right: i32, bottom: i32, scale: f64) -> Rect64 {
-	Rect64 {
-		x:      f64::from(left) / scale,
-		y:      f64::from(top) / scale,
-		width:  f64::from(right - left) / scale,
-		height: f64::from(bottom - top) / scale,
+pub fn to_points(left: i32, top: i32, right: i32, bottom: i32, scale: f64) -> DRect {
+	DRect {
+		x: f64::from(left) / scale,
+		y: f64::from(top) / scale,
+		w: f64::from(right - left) / scale,
+		h: f64::from(bottom - top) / scale,
 	}
 }
 
@@ -352,12 +349,12 @@ mod tests {
 		};
 		// 1920 px at 1.5 on the left, 1920 px at 1 to its right.
 		let displays = [display(0.0, 1280.0, 1.5, true), display(1920.0, 1920.0, 1.0, false)];
-		let pet = Rect64 { x: 100.0, y: 50.0, width: 200.0, height: 100.0 };
+		let pet = DRect { x: 100.0, y: 50.0, w: 200.0, h: 100.0 };
 		assert_eq!(to_pixels(pet, &displays), [150, 75, 300, 150]);
-		let right = Rect64 { x: 2000.0, ..pet };
+		let right = DRect { x: 2000.0, ..pet };
 		assert_eq!(to_pixels(right, &displays), [2000, 50, 200, 100]);
 		// In the gap point space leaves between them: the nearest.
-		let gap = Rect64 { x: 1300.0, ..pet };
+		let gap = DRect { x: 1300.0, ..pet };
 		assert_eq!(to_pixels(gap, &displays), [1950, 75, 300, 150]);
 		assert_eq!(to_pixels(pet, &[]), [100, 50, 200, 100]);
 		let back = to_points(150, 75, 450, 225, 1.5);

@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 
+use stencil_color::PremulRgba;
 use stencil_gfx::{
 	Gpu,
 	gpu::{
@@ -187,7 +188,11 @@ impl RawFrame for Slate {
 	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamps.only(),
-			..PassDesc::new("research slate", &self.target, Load::Clear([0.0, 0.0, 0.0, 1.0]))
+			..PassDesc::new(
+				"research slate",
+				&self.target,
+				Load::Clear(PremulRgba([0.0, 0.0, 0.0, 1.0])),
+			)
 		});
 		// `TextRenderer::render`, once per layer.
 		for layer in &self.layers {

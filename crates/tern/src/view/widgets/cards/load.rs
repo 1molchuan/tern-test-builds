@@ -25,6 +25,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::{Tasks, Vitals};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -44,7 +45,7 @@ use crate::{
 };
 
 /// The graph's box in px: the card's width less its padding, by its height.
-const GRAPH: (f64, f64) = (272.0, 44.0);
+const GRAPH: DSize = DSize::new(272.0, 44.0);
 
 /// The share of every core busy past which a gauge warns.
 const WARN: f64 = 0.7;
@@ -230,7 +231,7 @@ fn grouped(n: u32) -> String {
 /// paths, and the y (px) of the line where every core is busy. The scale
 /// tops out a little above the cores or the busiest sample.
 fn graph(history: &[f64], cores: usize) -> (String, String, f64) {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let n = history.len().min(SPAN);
 	let peak = history.iter().copied().fold(0.0, f64::max);
 	let top = (cores as f64).max(peak) * 1.12;
@@ -238,7 +239,7 @@ fn graph(history: &[f64], cores: usize) -> (String, String, f64) {
 	let points: Vec<_> = history[history.len() - n..]
 		.iter()
 		.enumerate()
-		.map(|(i, &load)| Some((stencil_kit::meter::at(SPAN - n + i, SPAN), y(load))))
+		.map(|(i, &load)| Some(DVec2::new(stencil_kit::meter::at(SPAN - n + i, SPAN), y(load))))
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
 	(line, area, (1.0 - y(cores as f64)) * h)
@@ -366,7 +367,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shape: Shape) -> Mounted {
 		let empty = ui!(ui, body => <div class="wgc-empty"/>).root;
 		return Mounted { shape, meta: h.meta, empty: Some(empty), parts: None, trend: None };
 	}
-	let (w, gh) = GRAPH;
+	let DSize { w, h: gh } = GRAPH;
 	let viewbox = format!("0 0 {w} {gh}");
 	let top = ui!(ui, body =>
 		<div class="wgc-load-top">

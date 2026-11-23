@@ -15,6 +15,7 @@ regex.workspace = true
 serde.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
+stencil-math.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true

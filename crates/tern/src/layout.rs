@@ -93,47 +93,30 @@ pub enum Place {
 }
 
 /// A rectangle in fractions (0–1) of the tab's area.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rect {
-	/// Left edge.
-	pub x: f32,
-	/// Top edge.
-	pub y: f32,
-	/// Width.
-	pub w: f32,
-	/// Height.
-	pub h: f32,
+pub use stencil_math::Rect;
+
+/// The whole tab area, in fractions.
+pub const FULL: Rect = Rect::new(0.0, 0.0, 1.0, 1.0);
+
+/// Splits `rect` along `axis` at `ratio`: the first and second part.
+fn cut(rect: Rect, axis: Axis, ratio: f32) -> (Rect, Rect) {
+	match axis {
+		Axis::Row => {
+			let w = rect.w * ratio;
+			(Rect { w, ..rect }, Rect { x: rect.x + w, w: rect.w - w, ..rect })
+		},
+		Axis::Column => {
+			let h = rect.h * ratio;
+			(Rect { h, ..rect }, Rect { y: rect.y + h, h: rect.h - h, ..rect })
+		},
+	}
 }
 
-impl Rect {
-	/// The whole area.
-	pub const FULL: Self = Self { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
-
-	/// Splits along `axis` at `ratio`: the first and second part.
-	fn cut(self, axis: Axis, ratio: f32) -> (Self, Self) {
-		match axis {
-			Axis::Row => {
-				let w = self.w * ratio;
-				(Self { w, ..self }, Self { x: self.x + w, w: self.w - w, ..self })
-			},
-			Axis::Column => {
-				let h = self.h * ratio;
-				(Self { h, ..self }, Self { y: self.y + h, h: self.h - h, ..self })
-			},
-		}
-	}
-
-	/// The center.
-	fn center(self) -> (f32, f32) {
-		(self.x + self.w / 2.0, self.y + self.h / 2.0)
-	}
-
-	/// The size along `axis` (width for `Row`, height for `Column`).
-	const fn extent(self, axis: Axis) -> f32 {
-		match axis {
-			Axis::Row => self.w,
-			Axis::Column => self.h,
-		}
+/// The size along `axis` (width for `Row`, height for `Column`).
+const fn extent(rect: Rect, axis: Axis) -> f32 {
+	match axis {
+		Axis::Row => rect.w,
+		Axis::Column => rect.h,
 	}
 }
 
@@ -159,11 +142,11 @@ impl Floor {
 
 	/// The floor for panes at least `min` (width, height) px in a tab
 	/// `tab` px; [`Self::NONE`] for an empty tab.
-	pub fn new(min: (f32, f32), tab: (f32, f32)) -> Self {
-		if tab.0 <= 0.0 || tab.1 <= 0.0 {
+	pub fn new(min: stencil_math::Size, tab: stencil_math::Size) -> Self {
+		if tab.w <= 0.0 || tab.h <= 0.0 {
 			return Self::NONE;
 		}
-		Self { w: min.0 / tab.0, h: min.1 / tab.1 }
+		Self { w: min.w / tab.w, h: min.h / tab.h }
 	}
 
 	/// The minimum along `axis`.
@@ -213,11 +196,11 @@ impl Split {
 	/// Clamps the ratio into [`Self::bounds`] over `area`, then its
 	/// children into theirs; true when any ratio changed.
 	fn fit(&mut self, area: Rect, floor: Floor) -> bool {
-		let (lo, hi) = self.bounds(area.extent(self.axis), floor);
+		let (lo, hi) = self.bounds(extent(area, self.axis), floor);
 		let ratio = self.ratio.clamp(lo, hi);
 		let changed = ratio != self.ratio;
 		self.ratio = ratio;
-		let (a, b) = area.cut(self.axis, ratio);
+		let (a, b) = cut(area, self.axis, ratio);
 		let a = self.a.fit_in(a, floor);
 		let b = self.b.fit_in(b, floor);
 		changed || a || b
@@ -297,9 +280,9 @@ impl Node {
 	/// Chooses the largest pane for automatic insertion, splitting its
 	/// longer dimension in tab pixels (`size`). Equal areas prefer
 	/// `preferred`, then reading order; square panes split right.
-	pub fn split_target(&self, size: [f32; 2], preferred: u64) -> (u64, Axis) {
-		let (pane, rect) = self.largest(Rect::FULL, preferred);
-		let axis = if rect.w * size[0] >= rect.h * size[1] {
+	pub fn split_target(&self, size: stencil_math::Size, preferred: u64) -> (u64, Axis) {
+		let (pane, rect) = self.largest(FULL, preferred);
+		let axis = if rect.w * size.w >= rect.h * size.h {
 			Axis::Row
 		} else {
 			Axis::Column
@@ -312,7 +295,7 @@ impl Node {
 		match self {
 			Self::Leaf(id) => (*id, area),
 			Self::Split(s) => {
-				let (a, b) = area.cut(s.axis, s.ratio);
+				let (a, b) = cut(area, s.axis, s.ratio);
 				let a = s.a.largest(a, preferred);
 				let b = s.b.largest(b, preferred);
 				let difference = b.1.w * b.1.h - a.1.w * a.1.h;
@@ -440,7 +423,7 @@ impl Node {
 		match self {
 			Self::Leaf(id) => panes.push((*id, area)),
 			Self::Split(s) => {
-				let (a, b) = area.cut(s.axis, s.ratio);
+				let (a, b) = cut(area, s.axis, s.ratio);
 				dividers.push(Divider { split: s.id, axis: s.axis, area });
 				s.a.place(a, panes, dividers);
 				s.b.place(b, panes, dividers);
@@ -461,7 +444,7 @@ impl Node {
 	/// keeps `floor` (the splits beneath give way, the nearest panes first
 	/// in proportion); false when there is no such split.
 	pub fn set_ratio(&mut self, split: u64, ratio: f32, floor: Floor) -> bool {
-		self.set_ratio_in(Rect::FULL, split, ratio, floor)
+		self.set_ratio_in(FULL, split, ratio, floor)
 	}
 
 	/// [`Self::set_ratio`] for this node laid out over `area`.
@@ -474,7 +457,7 @@ impl Node {
 			s.fit(area, floor);
 			return true;
 		}
-		let (a, b) = area.cut(s.axis, s.ratio);
+		let (a, b) = cut(area, s.axis, s.ratio);
 		s.a.set_ratio_in(a, split, ratio, floor) || s.b.set_ratio_in(b, split, ratio, floor)
 	}
 
@@ -482,7 +465,7 @@ impl Node {
 	/// direct child of, clamped as [`Self::set_ratio`] clamps; false when no
 	/// split holds it directly (it is missing or the only pane).
 	pub fn set_share(&mut self, pane: u64, share: f32, floor: Floor) -> bool {
-		self.set_share_in(Rect::FULL, pane, share, floor)
+		self.set_share_in(FULL, pane, share, floor)
 	}
 
 	/// [`Self::set_share`] for this node laid out over `area`.
@@ -495,7 +478,7 @@ impl Node {
 		} else if *s.b == Self::Leaf(pane) {
 			1.0 - share
 		} else {
-			let (a, b) = area.cut(s.axis, s.ratio);
+			let (a, b) = cut(area, s.axis, s.ratio);
 			return s.a.set_share_in(a, pane, share, floor) || s.b.set_share_in(b, pane, share, floor);
 		};
 		s.ratio = ratio;
@@ -507,7 +490,7 @@ impl Node {
 	/// tab shrank or the floor grew); true when any ratio changed.
 	pub fn fit(&mut self, floor: Floor) -> bool {
 		let _span = tracing::trace_span!("split_fit").entered();
-		self.fit_in(Rect::FULL, floor)
+		self.fit_in(FULL, floor)
 	}
 
 	/// [`Self::fit`] for this node laid out over `area`.
@@ -561,7 +544,7 @@ impl Node {
 	/// Gives every pane in a run of same-axis splits an equal share, as far
 	/// as `floor` lets it.
 	pub fn equalize(&mut self, floor: Floor) {
-		self.equalize_in(Rect::FULL, floor);
+		self.equalize_in(FULL, floor);
 	}
 
 	/// [`Self::equalize`] for this node laid out over `area`.
@@ -570,9 +553,9 @@ impl Node {
 			let (a, b) = (s.a.weight(s.axis), s.b.weight(s.axis));
 			#[expect(clippy::cast_precision_loss, reason = "pane counts are small")]
 			let ratio = a as f32 / (a + b) as f32;
-			let (lo, hi) = s.bounds(area.extent(s.axis), floor);
+			let (lo, hi) = s.bounds(extent(area, s.axis), floor);
 			s.ratio = ratio.clamp(lo, hi);
-			let (ra, rb) = area.cut(s.axis, s.ratio);
+			let (ra, rb) = cut(area, s.axis, s.ratio);
 			s.a.equalize_in(ra, floor);
 			s.b.equalize_in(rb, floor);
 		}
@@ -599,7 +582,7 @@ impl Node {
 	/// is more recent, 0 never focused). Going one way and back then returns
 	/// to the pane left, whatever the overlaps of a T-junction.
 	pub fn neighbor_by(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
-		let (panes, _) = self.layout(Rect::FULL);
+		let (panes, _) = self.layout(FULL);
 		let r = panes.iter().find(|(id, _)| *id == from)?.1;
 		let touches = |o: Rect| match dir {
 			Dir::Left => (o.x + o.w - r.x).abs() < EPS,
@@ -611,10 +594,10 @@ impl Node {
 			Axis::Row => (r.y + r.h).min(o.y + o.h) - r.y.max(o.y),
 			Axis::Column => (r.x + r.w).min(o.x + o.w) - r.x.max(o.x),
 		};
-		let (cx, cy) = r.center();
+		let c = r.center();
 		let distance = |o: Rect| {
-			let (ox, oy) = o.center();
-			(ox - cx).hypot(oy - cy)
+			let o = o.center();
+			o.distance(c)
 		};
 		// Reversed: `max_by` keeps the last of equal elements.
 		panes
@@ -634,7 +617,7 @@ impl Node {
 	/// (as [`Self::neighbor_by`] does), else the first along it (the top or
 	/// left one): where focus lands coming in from that side.
 	pub fn edge(&self, side: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
-		let (panes, _) = self.layout(Rect::FULL);
+		let (panes, _) = self.layout(FULL);
 		let on = |r: Rect| match side {
 			Dir::Left => r.x < EPS,
 			Dir::Right => (r.x + r.w - 1.0).abs() < EPS,
@@ -740,7 +723,7 @@ impl Node {
 	/// the other half, as split `split`. False, untouched, when it is the
 	/// only pane or already spans that edge.
 	pub fn dock(&mut self, pane: u64, dir: Dir, split: u64) -> bool {
-		let (panes, _) = self.layout(Rect::FULL);
+		let (panes, _) = self.layout(FULL);
 		let Some(&(_, r)) = panes.iter().find(|(id, _)| *id == pane) else {
 			return false;
 		};
@@ -800,7 +783,7 @@ mod tests {
 	fn splitting_places_the_new_pane_after_the_old_one() {
 		let root = tree();
 		assert_eq!(root.leaves(), [1, 2, 3]);
-		let (panes, dividers) = root.layout(Rect::FULL);
+		let (panes, dividers) = root.layout(FULL);
 		assert_eq!(panes[0], (1, Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }));
 		assert_eq!(panes[1], (2, Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 }));
 		assert_eq!(panes[2], (3, Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }));
@@ -812,20 +795,20 @@ mod tests {
 	#[test]
 	fn automatic_splits_choose_area_not_focus_or_tree_depth() {
 		let mut root = tree();
-		assert_eq!(root.split_target([1280.0, 800.0], 3), (1, Axis::Column));
+		assert_eq!(root.split_target(stencil_math::Size::new(1280.0, 800.0), 3), (1, Axis::Column));
 		root.set_ratio(10, 0.2, Floor::NONE);
 		root.set_ratio(11, 0.75, Floor::NONE);
-		assert_eq!(root.split_target([1280.0, 800.0], 3), (2, Axis::Row));
+		assert_eq!(root.split_target(stencil_math::Size::new(1280.0, 800.0), 3), (2, Axis::Row));
 		// The same fractional rectangle becomes tall in a portrait window.
-		assert_eq!(root.split_target([600.0, 1200.0], 3), (2, Axis::Column));
+		assert_eq!(root.split_target(stencil_math::Size::new(600.0, 1200.0), 3), (2, Axis::Column));
 	}
 
 	#[test]
 	fn automatic_split_ties_prefer_focus_then_reading_order() {
 		let mut root = Node::Leaf(1);
 		root.split(1, 2, 10, Axis::Row);
-		assert_eq!(root.split_target([1600.0, 800.0], 2), (2, Axis::Row));
-		assert_eq!(root.split_target([1600.0, 800.0], 99), (1, Axis::Row));
+		assert_eq!(root.split_target(stencil_math::Size::new(1600.0, 800.0), 2), (2, Axis::Row));
+		assert_eq!(root.split_target(stencil_math::Size::new(1600.0, 800.0), 99), (1, Axis::Row));
 	}
 
 	#[test]
@@ -833,11 +816,11 @@ mod tests {
 		let mut root = Node::Leaf(1);
 		let mut focus = 1;
 		for pane in 2..=4 {
-			let (target, axis) = root.split_target([1280.0, 800.0], focus);
+			let (target, axis) = root.split_target(stencil_math::Size::new(1280.0, 800.0), focus);
 			root.split(target, pane, pane + 10, axis);
 			focus = pane;
 		}
-		let (panes, _) = root.layout(Rect::FULL);
+		let (panes, _) = root.layout(FULL);
 		assert_eq!(panes, [
 			(1, Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }),
 			(4, Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 }),
@@ -948,7 +931,7 @@ mod tests {
 
 	/// Every pane's height in `root`, in reading order.
 	fn heights(root: &Node) -> Vec<f32> {
-		root.layout(Rect::FULL).0.iter().map(|(_, r)| r.h).collect()
+		root.layout(FULL).0.iter().map(|(_, r)| r.h).collect()
 	}
 
 	/// A floor of a tenth of the tab each way.
@@ -1017,7 +1000,7 @@ mod tests {
 		root.split(3, 4, 12, Axis::Row);
 		root.split(1, 5, 13, Axis::Row);
 		root.equalize(Floor { w: 0.2, h: 0.1 });
-		let widths: Vec<f32> = root.layout(Rect::FULL).0.iter().map(|(_, r)| r.w).collect();
+		let widths: Vec<f32> = root.layout(FULL).0.iter().map(|(_, r)| r.w).collect();
 		// Reading order: 1, 5, 2, 3, 4.
 		for (w, want) in widths.iter().zip([0.3, 0.3, 0.4, 0.2, 0.2]) {
 			assert!((w - want).abs() < EPS, "{widths:?}");
@@ -1032,7 +1015,7 @@ mod tests {
 		root.set_ratio(10, 0.9, Floor::NONE);
 		root.equalize(Floor::NONE);
 		// 1 | 5 | (2 / (3 | 4)): three columns at the top level.
-		let (panes, _) = root.layout(Rect::FULL);
+		let (panes, _) = root.layout(FULL);
 		let width = |id| {
 			panes
 				.iter()
@@ -1051,7 +1034,7 @@ mod tests {
 		assert!(root.move_pane(1, 3, Place::Edge(Dir::Down), 12));
 		// 2 / (3 / 1): pane 1 takes the bottom half of pane 3's old area.
 		assert_eq!(root.leaves(), [2, 3, 1]);
-		let (panes, _) = root.layout(Rect::FULL);
+		let (panes, _) = root.layout(FULL);
 		assert_eq!(panes[2], (1, Rect { x: 0.0, y: 0.75, w: 1.0, h: 0.25 }));
 		let mut root = tree();
 		assert!(root.move_pane(3, 1, Place::Edge(Dir::Left), 12));
@@ -1087,7 +1070,7 @@ mod tests {
 		assert!(root.move_pane(3, 1, Place::Edge(Dir::Right), 12));
 		assert_eq!(root.ratio(11), None);
 		assert_eq!(root.leaves(), [1, 3, 2]);
-		let (panes, _) = root.layout(Rect::FULL);
+		let (panes, _) = root.layout(FULL);
 		assert_eq!(panes[2], (2, Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 }));
 	}
 

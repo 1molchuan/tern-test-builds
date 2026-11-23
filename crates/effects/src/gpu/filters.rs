@@ -5,9 +5,8 @@
 use std::{borrow::Cow, sync::LazyLock};
 
 use smallvec::smallvec;
+use stencil_math::{Vec2, Vec3};
 use stencil_ui::gfx;
-
-use super::{r4, rect};
 
 /// Refraction through retained analytic geometry, without displacement-map
 /// rasterization.
@@ -16,7 +15,7 @@ pub struct AnalyticLens {
 	/// Shared local geometry that defines the refracting edge.
 	pub shape:    gfx::ShapeSet,
 	/// Per-channel displacement strength in local px.
-	pub strength: [f32; 3],
+	pub strength: Vec3,
 	/// Interior edge-band width in local px.
 	pub band:     f32,
 	/// Source Gaussian sigma in local px before refraction.
@@ -27,7 +26,7 @@ pub struct AnalyticLens {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ripple {
 	/// Wave origin in the layer's local logical pixels.
-	pub center:    [f32; 2],
+	pub center:    Vec2,
 	/// Elapsed time in seconds.
 	pub time:      f32,
 	/// Maximum displacement in logical pixels.
@@ -92,7 +91,7 @@ static BLUR: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
 		3.0 * row(p, 0)[0].max(0.0)
 	}
 	fn area(p: &[[f32; 4]]) -> Option<gfx::Rect> {
-		p.get(2).map(rect)
+		p.get(2).copied().map(gfx::Rect::from_array)
 	}
 	spatial("stencil variable blur", include_str!("blur.wgsl"), margin, 2, gfx::Spatial {
 		clamp: true,
@@ -107,7 +106,7 @@ static WARP: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
 		0.0
 	}
 	fn target(p: &[[f32; 4]]) -> Option<gfx::Rect> {
-		p.first().map(rect)
+		p.first().copied().map(gfx::Rect::from_array)
 	}
 	spatial("stencil snapshot warp", include_str!("warp.wgsl"), margin, 1, gfx::Spatial {
 		target: Some(target),
@@ -133,7 +132,7 @@ pub(super) fn register() {
 /// Pushes the analytic lens filter of `lens` (its pre-blur feeds the
 /// refraction pass) onto `out`.
 pub fn analytic_lens(lens: AnalyticLens, out: &mut Vec<gfx::Filter>) {
-	let [r, g, b] = lens.strength;
+	let (r, g, b) = (lens.strength.x, lens.strength.y, lens.strength.z);
 	out.push(gfx::Filter::Custom {
 		kind:   *LENS,
 		params: smallvec![[r, g, b, lens.band.max(0.0)], [lens.pre_blur, 0.0, 0.0, 0.0]],
@@ -169,7 +168,7 @@ pub fn ripple(ripple: Ripple) -> gfx::Filter {
 pub fn variable_blur(mask: gfx::ImageId, sigma: f32, area: Option<gfx::Rect>) -> gfx::Filter {
 	let mut params = smallvec![[sigma.max(0.0), 0.0, 0.0, 0.0], [0.0; 4]];
 	if let Some(area) = area {
-		params.push(r4(&area));
+		params.push(area.to_array());
 	}
 	gfx::Filter::Custom { kind: *BLUR, params, aux: Some(mask), shape: None }
 }
@@ -187,7 +186,7 @@ pub fn snapshot_warp(progress: f32, target: gfx::Rect, curvature: f32) -> gfx::F
 	};
 	gfx::Filter::Custom {
 		kind:   *WARP,
-		params: smallvec![r4(&target), [progress.clamp(0.0, 1.0), curvature, 0.0, 0.0]],
+		params: smallvec![target.to_array(), [progress.clamp(0.0, 1.0), curvature, 0.0, 0.0]],
 		aux:    None,
 		shape:  None,
 	}

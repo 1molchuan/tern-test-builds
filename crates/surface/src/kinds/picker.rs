@@ -60,6 +60,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Vec2;
 use stencil_term::{Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -343,13 +344,15 @@ fn line_need<A: 'static>(ui: &Ui<A>, row: NodeId, list_w: f32, kz: f32) -> Optio
 	let gap = kids
 		.array_windows()
 		.find_map(|&[a, b]| {
-			let ([ax, ay], [bx, by]) = (ui.offset_in(a, tags), ui.offset_in(b, tags));
+			let (Vec2 { x: ax, y: ay }, Vec2 { x: bx, y: by }) =
+				(ui.offset_in(a, tags), ui.offset_in(b, tags));
 			((ay - by).abs() < 0.5).then(|| bx - ax - ui.box_size(a).w)
 		})
 		.unwrap_or_else(|| ui.node(tags).style().computed.px(P::ColumnGap, 0.0) * kz);
 	// The first tag's lead (the strip's zero-width `::before` and the gap
 	// after it) when it still sits on the shown line.
-	let [lead, top] = ui.offset_in(first, tags);
+	let at = ui.offset_in(first, tags);
+	let (lead, top) = (at.x, at.y);
 	let lead = if top < 0.5 { lead } else { 0.0 };
 	#[expect(clippy::cast_precision_loss, reason = "a handful of tags")]
 	let strip =
@@ -849,7 +852,7 @@ fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
 	let Some(&last) = ui.children(bar).last() else {
 		return 0.0;
 	};
-	ui.offset_in(last, bar)[0] + ui.box_size(last).w + ui.node(bar).layout().padding[1]
+	ui.offset_in(last, bar)[0] + ui.box_size(last).w + ui.node(bar).layout().padding.right
 }
 
 impl PickerState {

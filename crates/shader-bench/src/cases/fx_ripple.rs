@@ -7,6 +7,7 @@
 use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{Layer, Paint, Radii, Rect, Scene};
+use stencil_math::Vec2;
 
 use crate::harness::Case;
 
@@ -66,7 +67,7 @@ fn chain(
 		.map(|i| {
 			let k = f32::from(i);
 			gpu::ripple(gpu::Ripple {
-				center: [640.0 + 37.0 * k - 130.0, 400.0 + 23.0 * k - 80.0],
+				center: Vec2::new(640.0 + 37.0 * k - 130.0, 400.0 + 23.0 * k - 80.0),
 				time: time + 0.01 * k,
 				amplitude,
 				frequency,
@@ -87,13 +88,17 @@ fn layer(time: f32, amplitude: f32, mode: Mode) -> Scene {
 	let ripples = chain(time, amplitude, 18.0, 0.8, 900.0);
 	let mut l = Layer::new(bounds);
 	if matches!(mode, Mode::Perspective | Mode::PerspectiveBackdrop) {
-		let mut persp = glam::Mat4::IDENTITY;
-		persp.z_axis.w = -1.0 / 2000.0;
-		l.transform = glam::Mat4::from_translation(glam::vec3(640.0, 400.0, 0.0))
+		let persp = stencil_math::Mat4::from_cols(
+			stencil_math::Vec4::X,
+			stencil_math::Vec4::Y,
+			stencil_math::Vec4::new(0.0, 0.0, 1.0, -1.0 / 2000.0),
+			stencil_math::Vec4::W,
+		);
+		l.transform = stencil_math::Mat4::from_translation(stencil_math::vec3(640.0, 400.0, 0.0))
 			* persp
-			* glam::Mat4::from_rotation_y(0.35)
-			* glam::Mat4::from_scale(glam::vec3(0.9, 0.9, 1.0))
-			* glam::Mat4::from_translation(glam::vec3(-640.0, -400.0, 0.0));
+			* stencil_math::Mat4::from_rotation_y(0.35)
+			* stencil_math::Mat4::from_scale(stencil_math::vec3(0.9, 0.9, 1.0))
+			* stencil_math::Mat4::from_translation(stencil_math::vec3(-640.0, -400.0, 0.0));
 	}
 	if matches!(mode, Mode::Backdrop | Mode::PerspectiveBackdrop) {
 		stripes(&mut scene, 1.0);

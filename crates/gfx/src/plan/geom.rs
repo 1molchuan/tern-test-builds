@@ -2,26 +2,18 @@
 
 use super::*;
 
-pub(super) fn rect_contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
-	(0..2).all(|a| outer[a] <= inner[a] && outer[a] + outer[a + 2] >= inner[a] + inner[a + 2])
-}
-
-pub(super) const fn r4(r: &Rect) -> [f32; 4] {
-	[r.x, r.y, r.w, r.h]
-}
-
 pub(super) const fn radii4(r: &Radii) -> ([f32; 4], [f32; 4]) {
-	([r.tl[0], r.tl[1], r.tr[0], r.tr[1]], [r.br[0], r.br[1], r.bl[0], r.bl[1]])
+	([r.tl.x, r.tl.y, r.tr.x, r.tr.y], [r.br.x, r.br.y, r.bl.x, r.bl.y])
 }
 
-pub(super) fn paint_tile(tile: Option<Tile>, origin: [f32; 2]) -> [f32; 4] {
-	tile.map_or([origin[0], origin[1], 0.0, 0.0], |t| {
-		[origin[0] + t.origin[0], origin[1] + t.origin[1], t.size[0].max(1e-3), t.size[1].max(1e-3)]
+pub(super) fn paint_tile(tile: Option<Tile>, origin: Vec2) -> Rect {
+	tile.map_or(Rect::from_origin_size(origin, Size::ZERO), |t| {
+		Rect::from_origin_size(origin + t.origin, t.size.max(Size::new(1e-3, 1e-3)))
 	})
 }
 
 pub(super) fn tile_covers_plane(tile: Option<Tile>) -> bool {
-	tile.is_none_or(|t| t.repeat == [true; 2] && t.spacing.iter().all(|s| *s <= 0.0))
+	tile.is_none_or(|t| t.repeat == [true; 2] && t.spacing.cmple(Vec2::ZERO).all())
 }
 
 pub(super) fn paint_tile_meta(tile: Option<Tile>) -> [f32; 4] {
@@ -32,10 +24,6 @@ pub(super) fn paint_tile_meta(tile: Option<Tile>) -> [f32; 4] {
 
 pub(super) const fn flag(b: bool) -> f32 {
 	if b { 1.0 } else { 0.0 }
-}
-
-pub(super) fn corners(r: &Rect) -> [(f32, f32); 4] {
-	[(r.x, r.y), (r.right(), r.y), (r.x, r.bottom()), (r.right(), r.bottom())]
 }
 
 /// The rounded rect covering `a ∩ b` (both clamped rounded rects in one
@@ -51,9 +39,8 @@ pub(super) fn intersect_rounded(a: (Rect, Radii), b: (Rect, Radii)) -> (Rect, Ra
 	// `+0.0` yields `+0.0` again.
 	let square = |r: &Radii| {
 		[r.tl, r.tr, r.br, r.bl]
-			.as_flattened()
 			.iter()
-			.all(|v| v.to_bits() == 0)
+			.all(|v| v.x.to_bits() == 0 && v.y.to_bits() == 0)
 	};
 	if rect.is_empty() || (square(&a.1) && square(&b.1)) {
 		return (rect, Radii::ZERO);
@@ -64,11 +51,11 @@ pub(super) fn intersect_rounded(a: (Rect, Radii), b: (Rect, Radii)) -> (Rect, Ra
 		let ey = (y - r.y).abs() < EPS || (y - r.bottom()).abs() < EPS;
 		ex && ey
 	};
-	let corner = |x: f32, y: f32, ca: [f32; 2], cb: [f32; 2]| {
-		let mut out = [0.0_f32; 2];
+	let corner = |x: f32, y: f32, ca: Vec2, cb: Vec2| {
+		let mut out = Vec2::ZERO;
 		for (r, c) in [(&ra, ca), (&rb, cb)] {
 			if owns(r, x, y) {
-				out = [out[0].max(c[0]), out[1].max(c[1])];
+				out = out.max(c);
 			}
 		}
 		out
@@ -93,17 +80,17 @@ pub(super) fn prim(k: u32) -> Prim {
 }
 
 /// Distance from `p` to segment `ab`.
-pub(super) fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-	let (abx, aby) = (b[0] - a[0], b[1] - a[1]);
-	let (apx, apy) = (p[0] - a[0], p[1] - a[1]);
-	let l2 = abx * abx + aby * aby;
+pub(super) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+	let ab = b - a;
+	let ap = p - a;
+	let l2 = ab.length_squared();
 	let t = if l2 > 0.0 {
-		((apx * abx + apy * aby) / l2).clamp(0.0, 1.0)
+		(ap.dot(ab) / l2).clamp(0.0, 1.0)
 	} else {
 		0.0
 	};
-	let (dx, dy) = (apx - t * abx, apy - t * aby);
-	(dx * dx + dy * dy).sqrt()
+	let d = ap - ab * t;
+	d.length()
 }
 
 /// Stroke tiles covering `area`, each with the polyline segments (indices of
@@ -113,7 +100,7 @@ pub(super) fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 /// remains. A tile that small still over the cap keeps the segments nearest
 /// its center.
 pub(super) fn stroke_tiles(
-	pts: &[[f32; 2]],
+	pts: &[Vec2],
 	area: Rect,
 	pad: f32,
 	min_tile: f32,
@@ -131,8 +118,7 @@ pub(super) fn stroke_tiles(
 	let mut lists: Vec<Vec<u32>> = vec![Vec::new(); nx * ny];
 	let reach = pad + tile * std::f32::consts::FRAC_1_SQRT_2;
 	for (s, &[a, b]) in pts.array_windows().enumerate() {
-		let sb = Rect::new(a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs())
-			.outset(pad);
+		let sb = Rect::from_corners(a, b).outset(pad);
 		let fx0 = ((sb.x - area.x) / tile).floor();
 		let fx1 = ((sb.right() - area.x) / tile).floor();
 		let fy0 = ((sb.y - area.y) / tile).floor();
@@ -144,42 +130,41 @@ pub(super) fn stroke_tiles(
 		let (ty0, ty1) = (fy0.max(0.0) as usize, (fy1 as usize).min(ny - 1));
 		for ty in ty0..=ty1 {
 			for tx in tx0..=tx1 {
-				let c = [area.x + (tx as f32 + 0.5) * tile, area.y + (ty as f32 + 0.5) * tile];
+				let c = area.origin() + Vec2::new(tx as f32 + 0.5, ty as f32 + 0.5) * tile;
 				if seg_dist(c, a, b) <= reach {
 					lists[ty * nx + tx].push(s as u32);
 				}
 			}
 		}
 	}
-	let dist = |c: [f32; 2], s: u32| seg_dist(c, pts[s as usize], pts[s as usize + 1]);
+	let dist = |c: Vec2, s: u32| seg_dist(c, pts[s as usize], pts[s as usize + 1]);
 	let mut tiles = Vec::new();
 	let mut pending = Vec::new();
 	for (i, list) in lists.into_iter().enumerate() {
 		if list.is_empty() {
 			continue;
 		}
-		let corner = [area.x + (i % nx) as f32 * tile, area.y + (i / nx) as f32 * tile];
+		let corner = area.origin() + Vec2::new((i % nx) as f32, (i / nx) as f32) * tile;
 		pending.push((corner, tile, list));
 		while let Some((corner, size, mut list)) = pending.pop() {
-			let rect = Rect::new(corner[0], corner[1], size, size).intersect(&area);
+			let rect = Rect::from_origin_size(corner, Size::new(size, size)).intersect(&area);
 			if rect.is_empty() {
 				continue;
 			}
 			let half = size * 0.5;
-			let center = [corner[0] + half, corner[1] + half];
+			let center = corner + Vec2::splat(half);
 			if list.len() > cap && half >= min_tile {
 				let reach = pad + half * std::f32::consts::FRAC_1_SQRT_2;
 				for q in 0..4 {
-					let x = corner[0] + (q % 2) as f32 * half;
-					let y = corner[1] + (q / 2) as f32 * half;
-					let c = [x + half * 0.5, y + half * 0.5];
+					let at = corner + Vec2::new((q % 2) as f32, (q / 2) as f32) * half;
+					let c = at + Vec2::splat(half * 0.5);
 					let part: Vec<u32> = list
 						.iter()
 						.copied()
 						.filter(|&s| dist(c, s) <= reach)
 						.collect();
 					if !part.is_empty() {
-						pending.push(([x, y], half, part));
+						pending.push((at, half, part));
 					}
 				}
 				continue;
@@ -216,12 +201,12 @@ pub(super) fn inverse_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 	}
 	let inv = h.inverse();
 	let mut out: Option<Rect> = None;
-	for (x, y) in corners(r) {
-		let p = inv * Vec3::new(x, y, 1.0);
+	for c in r.corners() {
+		let p = inv * c.extend(1.0);
 		if p.z <= 1e-6 {
 			return None;
 		}
-		let q = Rect::new(p.x / p.z, p.y / p.z, 0.0, 0.0);
+		let q = Rect::from_origin_size(p.truncate() / p.z, Size::ZERO);
 		out = Some(out.map_or(q, |o| o.union(&q)));
 	}
 	out
@@ -263,7 +248,7 @@ pub(super) fn layer_scale(
 /// `m` with its translation nudged (by under half a parent texel) so the
 /// layer's texel grid lands on the parent's, when the layer is axis-aligned
 /// and resampled 1:1 (Chrome's raster translation for composited layers).
-pub(super) fn snap_transform(m: &Mat4, origin: [f32; 2], scale: f32, parent: &Surf) -> Mat4 {
+pub(super) fn snap_transform(m: &Mat4, origin: Vec2, scale: f32, parent: &Surf) -> Mat4 {
 	let Some((sx, sy, tx, ty)) = axis_aligned(m) else {
 		return *m;
 	};
@@ -282,7 +267,7 @@ pub(super) fn snap_transform(m: &Mat4, origin: [f32; 2], scale: f32, parent: &Su
 /// there, within a step of [`PHASES`], as a cached raster is reused: its
 /// raster then composites texel for texel, so its content drawn straight
 /// into `parent` shows the same pixels.
-pub(super) fn on_texels(origin: [f32; 2], shift: [f32; 2], scale: f32, parent: &Surf) -> bool {
+pub(super) fn on_texels(origin: Vec2, shift: Vec2, scale: f32, parent: &Surf) -> bool {
 	(0..2).all(|axis| {
 		// Summed first: a far origin and the shift that brings it near
 		// cancel without rounding.
@@ -313,7 +298,7 @@ pub(super) fn minify_factor(density: f32) -> f32 {
 
 /// Texel rect `[x0, y0, w, h]` covering `area` on the grid with edges at
 /// local `(n - offset) / scale`, at most `max` texels wide and high.
-pub(super) fn texel_rect(area: &Rect, scale: f32, offset: [f32; 2], max: f32) -> [i64; 4] {
+pub(super) fn texel_rect(area: &Rect, scale: f32, offset: Vec2, max: f32) -> [i64; 4] {
 	let x0 = (area.x * scale + offset[0]).floor();
 	let y0 = (area.y * scale + offset[1]).floor();
 	let x1 = (area.right() * scale + offset[0]).ceil().min(x0 + max);
@@ -331,7 +316,7 @@ pub(super) const REBASE: f32 = 4096.0;
 /// layer's space it lies: f32 keeps 1/32 px there at 2¹⁹ px, too coarse for
 /// coverage, pixel centers and atlas lookups. Zero for rasters near their
 /// space's origin, which plan as recorded.
-pub(super) fn rebase(origin: [f32; 2]) -> [f32; 2] {
+pub(super) fn rebase(origin: Vec2) -> Vec2 {
 	origin.map(|v| {
 		let base = (v / REBASE).trunc() * REBASE;
 		if base.is_finite() { base } else { 0.0 }
@@ -390,7 +375,7 @@ pub(super) struct LayerGeom {
 	/// Texels per local px.
 	pub(super) scale:          f32,
 	/// Producer-chosen raster translation, wrapped into one texel.
-	pub(super) offset:         Option<[f32; 2]>,
+	pub(super) offset:         Option<Vec2>,
 	/// Texel rect of what the parent can see.
 	pub(super) need:           [i64; 4],
 	/// Texel rect of the layer's whole content.
@@ -399,14 +384,13 @@ pub(super) struct LayerGeom {
 
 impl LayerGeom {
 	/// Phase of the texel grid: texel edges sit at local `(n - f) / scale`.
-	pub(super) fn phase(&self) -> [f32; 2] {
-		self.offset.unwrap_or([0.0; 2])
+	pub(super) fn phase(&self) -> Vec2 {
+		self.offset.unwrap_or(Vec2::splat(0.0))
 	}
 
 	/// Local px of the top-left of texel rect `r`.
-	pub(super) fn origin_of(&self, r: [i64; 4]) -> [f32; 2] {
-		let [fx, fy] = self.phase();
-		[(r[0] as f32 - fx) / self.scale, (r[1] as f32 - fy) / self.scale]
+	pub(super) fn origin_of(&self, r: [i64; 4]) -> Vec2 {
+		(Vec2::new(r[0] as f32, r[1] as f32) - self.phase()) / self.scale
 	}
 }
 
@@ -479,9 +463,9 @@ pub(super) fn layer_geometry(
 	let scale = layer_scale(layer, transform, parent, device, &area, max);
 	let offset = layer
 		.raster_offset
-		.filter(|o| o[0].is_finite() && o[1].is_finite())
-		.map(|o| [o[0].rem_euclid(1.0), o[1].rem_euclid(1.0)]);
-	let phase = offset.unwrap_or([0.0; 2]);
+		.filter(|o| o.is_finite())
+		.map(|o| o.rem_euclid(Vec2::ONE));
+	let phase = offset.unwrap_or(Vec2::ZERO);
 	Some(LayerGeom {
 		opacity,
 		destination_in,

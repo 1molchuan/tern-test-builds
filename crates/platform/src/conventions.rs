@@ -7,9 +7,9 @@
 
 use stencil_input::{Held, Keymap};
 
-use crate::{EditCommand, Key};
 #[cfg(not(target_os = "ios"))]
-use crate::{Point64, PointerButton};
+use crate::{DVec2, PointerButton};
+use crate::{EditCommand, Key};
 
 /// PC clipboard shortcuts when the host has no native Edit-menu handling.
 #[cfg(any(target_os = "linux", target_os = "android", test))]
@@ -258,7 +258,7 @@ pub struct Press {
 	/// Host clock time of the press, in seconds.
 	pub time:   f64,
 	/// Where it happened.
-	pub pos:    Point64,
+	pub pos:    DVec2,
 	/// Button pressed.
 	pub button: PointerButton,
 	/// Click count it was reported with.
@@ -273,7 +273,7 @@ impl Press {
 	pub fn next(
 		last: Option<Self>,
 		time: f64,
-		pos: Point64,
+		pos: DVec2,
 		button: PointerButton,
 		limits: MultiClick,
 	) -> Self {
@@ -281,7 +281,7 @@ impl Press {
 			.filter(|last| {
 				last.button == button
 					&& time - last.time <= limits.interval
-					&& (pos.x - last.pos.x).hypot(pos.y - last.pos.y) <= limits.slop
+					&& (pos - last.pos).length() <= limits.slop
 			})
 			.map_or(1, |last| last.clicks + 1);
 		Self { time, pos, button, clicks }
@@ -418,7 +418,7 @@ mod tests {
 	#[test]
 	fn multi_clicks_need_same_button_close_in_time_and_space() {
 		let limits = MultiClick { interval: 0.5, slop: 4.0 };
-		let at = |x| Point64 { x, y: 0.0 };
+		let at = |x| DVec2 { x, y: 0.0 };
 		let first = Press::next(None, 0.0, at(0.0), PointerButton::Primary, limits);
 		let second = Press::next(Some(first), 0.4, at(3.0), PointerButton::Primary, limits);
 		let third = Press::next(Some(second), 0.8, at(3.0), PointerButton::Primary, limits);
@@ -435,7 +435,7 @@ mod tests {
 	fn taps_tolerate_a_fingertip_but_keep_the_interval_and_wider_slops() {
 		let clicks = MultiClick { interval: 0.5, slop: 2.0 };
 		let taps = clicks.for_taps();
-		let at = |x| Point64 { x, y: 0.0 };
+		let at = |x| DVec2 { x, y: 0.0 };
 		let primary = PointerButton::Primary;
 		let first = Press::next(None, 0.0, at(0.0), primary, taps);
 		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), primary, taps).clicks, 2);

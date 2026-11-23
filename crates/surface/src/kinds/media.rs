@@ -1,7 +1,7 @@
 //! Media kinds (`docs/src/elements/text.md`, `data.md`): `math` and
 //! `image`.
 //!
-//! - `math`: TeX in `text`, typeset by kit's markdown path (`stencil-math` SVG
+//! - `math`: TeX in `text`, typeset by kit's markdown path (`stencil-tex` SVG
 //!   in `currentColor`): `display:true` as a centered display block, else
 //!   inline. A formula that does not typeset shows its source, titled with the
 //!   error. DOM: `div.sf-math[.display] > div.md > …`.
@@ -43,6 +43,7 @@ use stencil_cache::Lru;
 use stencil_hash::{HashMap, HashSet};
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
+use stencil_math::Size;
 use stencil_term::{Kind, Node, Surfaces};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -504,14 +505,14 @@ fn decode(bytes: &[u8]) -> Option<Decoded> {
 
 /// The natural CSS size of an image: `w`/`h` when given (one of them
 /// completes through the decoded ratio), else the decoded size.
-pub fn natural_size(props: (Option<f32>, Option<f32>), pixels: (u32, u32)) -> [f32; 2] {
+pub fn natural_size(props: (Option<f32>, Option<f32>), pixels: (u32, u32)) -> Size {
 	#[expect(clippy::cast_precision_loss, reason = "sides are at most MAX_SIDE px")]
 	let (pw, ph) = (pixels.0.max(1) as f32, pixels.1.max(1) as f32);
 	match props {
-		(Some(w), Some(h)) => [w, h],
-		(Some(w), None) => [w, w * ph / pw],
-		(None, Some(h)) => [h * pw / ph, h],
-		(None, None) => [pw, ph],
+		(Some(w), Some(h)) => Size::new(w, h),
+		(Some(w), None) => Size::new(w, w * ph / pw),
+		(None, Some(h)) => Size::new(h * pw / ph, h),
+		(None, None) => Size::new(pw, ph),
 	}
 }
 
@@ -526,7 +527,7 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.and_then(Extent::parse)
 		.and_then(|e| match e {
 			Extent::Lines(n) => Some(px(n) * cx.st.text_line()),
-			Extent::Ch(n) => Some(px(n) * cx.env.cell.0),
+			Extent::Ch(n) => Some(px(n) * cx.env.cell.w),
 			Extent::Fraction(_) => None,
 		});
 	let shown = Shown {
@@ -660,8 +661,8 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 	if s.vector
 		&& let Some(&svg) = ui.children(el).first()
 	{
-		let [w, h] = natural_size(shown.size, s.pixels);
-		ui.set_intrinsic(svg, Some([w, h]));
+		let size = natural_size(shown.size, s.pixels);
+		ui.set_intrinsic(svg, Some(size));
 		let mut style = InlineStyle::new().with(P::MaxWidth, Length::Percent(100.0));
 		if let Some(mh) = shown.max_h {
 			style = style.with(P::MaxHeight, mh);
@@ -676,8 +677,8 @@ fn size_image<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState, shown: &Sh
 	} else if s.frames.is_some()
 		&& let Some(&frame) = ui.children(el).first()
 	{
-		let [w, h] = natural_size(shown.size, s.pixels);
-		ui.set_intrinsic(frame, Some([w, h]));
+		let size = natural_size(shown.size, s.pixels);
+		ui.set_intrinsic(frame, Some(size));
 		ui.set_style(
 			frame,
 			shown
@@ -830,7 +831,7 @@ struct Picture {
 	/// The upload's frames.
 	frames:  Rc<FrameSet>,
 	/// The decoded size, px.
-	natural: [f32; 2],
+	natural: Size,
 	/// Corner radius, CSS px.
 	radius:  f32,
 	/// When the animation started on the document clock (NaN before its
@@ -884,7 +885,7 @@ fn painted<A: 'static>(
 	pixels: (u32, u32),
 	radius: f32,
 ) -> NodeId {
-	let natural = [pixels.0 as f32, pixels.1 as f32];
+	let natural = Size::new(pixels.0 as f32, pixels.1 as f32);
 	// An `img` is replaced content: its intrinsic size keeps the ratio as
 	// the width shrinks.
 	let frame = ui.create(Tag::Img);
@@ -947,7 +948,7 @@ struct Svg {
 	/// The root `svg` element.
 	root: SvgEl,
 	/// The natural size in px.
-	size: (f32, f32),
+	size: Size,
 }
 
 /// Parses SVG `bytes` into the elements Tern draws ([`SVG_TAGS`]).
@@ -976,8 +977,8 @@ fn parse_svg(bytes: &[u8], prefix: &str) -> Option<Svg> {
 		.attribute("viewBox")
 		.map_or_default(|v| v.split([' ', ',']).filter_map(|n| n.parse().ok()).collect());
 	let size = match view[..] {
-		[_, _, w, h] => (w, h),
-		_ => (num("width")?, num("height")?),
+		[_, _, w, h] => Size::new(w, h),
+		_ => Size::new(num("width")?, num("height")?),
 	};
 	let mut el = svg_el(Tag::Svg, root, prefix);
 	el.attrs
@@ -1060,7 +1061,7 @@ fn mount_svg<A: 'static>(
 		clippy::cast_sign_loss,
 		reason = "SVG sizes are small positive px"
 	)]
-	Some((svg.size.0.max(1.0).round() as u32, svg.size.1.max(1.0).round() as u32))
+	Some((svg.size.w.max(1.0).round() as u32, svg.size.h.max(1.0).round() as u32))
 }
 
 /// Creates the DOM of a parsed element.
@@ -1390,7 +1391,7 @@ mod tests {
 		let attr = |name: &str, value: &str| (name.to_owned(), value.to_owned());
 		let src = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32" font-family="Geist, sans-serif" letter-spacing="1"><script>x()</script><linearGradient id="g"><stop offset="0"/></linearGradient><path d="M0 0h1" fill="url(#g)" mask="url( '#m')" stroke="url(other.svg#g)" tabindex="0"/><foreignObject/></svg>"#;
 		let svg = parse_svg(src, "n1").expect("parses");
-		assert_eq!(svg.size, (64.0, 32.0));
+		assert_eq!(svg.size, Size::new(64.0, 32.0));
 		// No fixed list to fall off: an attribute the drawing relies on (its
 		// font) reaches the cascade; only the root's size goes to CSS.
 		assert_eq!(svg.root.attrs, [
@@ -1416,7 +1417,7 @@ mod tests {
 	fn builtin_images_keep_their_animation_hooks() {
 		for (name, svg) in BUILTIN_IMAGES {
 			let svg = parse_svg(svg, "b").unwrap_or_else(|| panic!("{name} parses"));
-			assert!(svg.size.0 > 0.0 && svg.size.1 > 0.0, "{name}");
+			assert!(svg.size.w > 0.0 && svg.size.h > 0.0, "{name}");
 		}
 		let omp = parse_svg(BUILTIN_IMAGES[0].1, "b").expect("omp");
 		let mut classes = Vec::new();
@@ -1440,9 +1441,9 @@ mod tests {
 
 	#[test]
 	fn natural_size_completes_the_ratio_from_pixels() {
-		assert_eq!(natural_size((Some(200.0), Some(50.0)), (10, 10)), [200.0, 50.0]);
-		assert_eq!(natural_size((Some(200.0), None), (400, 100)), [200.0, 50.0]);
-		assert_eq!(natural_size((None, Some(50.0)), (400, 100)), [200.0, 50.0]);
-		assert_eq!(natural_size((None, None), (400, 100)), [400.0, 100.0]);
+		assert_eq!(natural_size((Some(200.0), Some(50.0)), (10, 10)), Size::new(200.0, 50.0));
+		assert_eq!(natural_size((Some(200.0), None), (400, 100)), Size::new(200.0, 50.0));
+		assert_eq!(natural_size((None, Some(50.0)), (400, 100)), Size::new(200.0, 50.0));
+		assert_eq!(natural_size((None, None), (400, 100)), Size::new(400.0, 100.0));
 	}
 }

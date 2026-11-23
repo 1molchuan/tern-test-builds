@@ -207,6 +207,7 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 			let tilted = shown.and_then(|l| l.transform).is_some_and(|m| {
 				// Anything but scale and translation: rotation, skew or
 				// perspective.
+				let m = m.to_cols_array();
 				m[1] != 0.0
 					|| m[2] != 0.0
 					|| m[3] != 0.0
@@ -223,22 +224,24 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 				"title": slot.as_ref().map(|s| &s.title),
 				"hidden": slot.as_ref().is_some_and(|s| s.hidden),
 				"focused": slot.as_ref().is_some_and(|s| s.focused),
-				"box": shown.and_then(|l| l.rect),
+				"box": shown.map(|l| l.rect.map(|r| r.to_array())),
 				"order": order,
-				"radius": shown.map(|l| l.radius),
-				"clip": shown.and_then(|l| l.clip),
+				"radius": shown.map(|l| l.radius.to_array()),
+				"clip": shown
+					.and_then(|l| l.clip)
+					.map(|r| [r.x, r.y, r.w, r.h]),
 				"alpha": shown.map(|l| l.alpha),
 				"interactive": shown.map(|l| l.interactive),
 				"wheel": shown.map(|l| l.wheel),
 				"scrollbars": shown.map(|l| l.scrollbars),
-				"transform": shown.and_then(|l| l.transform).map(|m| m.to_vec()),
+				"transform": shown.and_then(|l| l.transform).map(|m| m.to_cols_array().to_vec()),
 				"zoom": shown.map(|l| l.zoom),
 				"pageZoom": shown.map(|l| l.page_zoom),
 				"tilted": tilted,
 				"holes": shown.map_or_else(Vec::new, |l| {
 					holes[l.holes.clone()]
 						.iter()
-						.map(|h| json!({ "box": h.rect, "radius": h.radius }))
+						.map(|h| json!({ "box": h.rect.to_array(), "radius": h.radius.to_array() }))
 						.collect()
 				}),
 				"frozen": slot.as_ref().is_some_and(|s| s.frozen),

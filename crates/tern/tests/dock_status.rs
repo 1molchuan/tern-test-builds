@@ -11,6 +11,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
+use stencil_math::DVec2;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -22,18 +23,18 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// The left and bottom edges (px) of the first element `selector` matches.
-fn corner(session: &mut Session<Tern>, selector: &str) -> (f64, f64) {
+/// The bottom-left corner (px) of the first element `selector` matches.
+fn corner(session: &mut Session<Tern>, selector: &str) -> DVec2 {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	let rect = &dump["elements"][0]["rect"];
 	let (Some(x), Some(y), Some(h)) = (rect[0].as_f64(), rect[1].as_f64(), rect[3].as_f64()) else {
 		panic!("no {selector} box: {dump}");
 	};
-	(x, y + h)
+	DVec2::new(x, y + h)
 }
 
-/// Plays `file`'s first frame; the left and bottom edges of its working row.
-fn working(session: &mut Session<Tern>, file: &Path) -> (f64, f64) {
+/// Plays `file`'s first frame; the bottom-left corner of its working row.
+fn working(session: &mut Session<Tern>, file: &Path) -> DVec2 {
 	run(session, &format!("surface-play {:?} until 1", file.display().to_string()));
 	run(session, "wait 700");
 	corner(session, "[data-role='omp.working']")
@@ -84,7 +85,7 @@ fn a_bare_status_column_sits_where_the_activity_line_does() {
 		let on_line = working(&mut session, &wrapped);
 		let bare = working(&mut session, &unwrapped);
 		assert!(
-			(on_line.0 - bare.0).abs() < 0.5 && (on_line.1 - bare.1).abs() < 0.5,
+			(on_line.x - bare.x).abs() < 0.5 && (on_line.y - bare.y).abs() < 0.5,
 			"{style}: the bare status column's working row ends at {bare:?} (left, bottom), on the \
 			 activity line at {on_line:?}"
 		);

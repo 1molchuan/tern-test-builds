@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 serde_json.workspace = true
 stencil-encoding.workspace = true
+stencil-math.workspace = true
 stencil-platform = { workspace = true, features = ["webview", "webview-drive"] }
 stencil-ui.workspace = true
 stencil-window.workspace = true

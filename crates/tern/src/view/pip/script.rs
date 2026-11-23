@@ -155,19 +155,20 @@ impl Script {
 			Self::Fling(nth, vx, vy) => {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
 				grab(app, id)?;
-				let (vx, vy) = (f64::from(*vx), f64::from(*vy));
+				let v = DVec2::new(f64::from(*vx), f64::from(*vy));
 				let d = app.pip.drag.take().ok_or_else(missing)?;
 				let at = d.base;
-				let local = (at.x + at.w / 2.0, at.y + at.h / 2.0);
-				let target = decide(app, &d, at, (vx, vy), local);
+				let local = at.center();
+				let target = decide(app, &d, at, v, local);
 				app.ui.remove_class(d.root, "pip-dragging");
 				app.ui.toggle_class(app.pip.guides, "on", false);
-				commit(app, id, target, at, (vx, vy));
+				commit(app, id, target, at, v);
 			},
 			Self::Drag(nth, dx, dy, steps) => {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
 				grab(app, id)?;
-				let (sx, sy) = app.pip.drag.as_ref().map(|d| d.start).ok_or_else(missing)?;
+				let start = app.pip.drag.as_ref().map(|d| d.start).ok_or_else(missing)?;
+				let (sx, sy) = (start.x, start.y);
 				let step_ms = 1000.0 / HZ;
 				let steps = steps.map_or(8, NonZero::get);
 				for i in 1..=steps {
@@ -189,17 +190,11 @@ impl Script {
 				})?;
 				let id = d.pane;
 				let v = match *self {
-					Self::ReleaseAt(x, y) => (f64::from(x), f64::from(y)),
+					Self::ReleaseAt(x, y) => DVec2::new(f64::from(x), f64::from(y)),
 					_ => d.tracker.velocity(app.ui.now),
 				};
-				#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-				let at = gfx::Rect::new(
-					d.base.x + d.offset.0 as f32,
-					d.base.y + d.offset.1 as f32,
-					d.base.w,
-					d.base.h,
-				);
-				let local = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+				let at = d.base + d.offset.as_vec2();
+				let local = at.center();
 				let target = decide(app, &d, at, v, local);
 				app.ui.remove_class(d.root, "pip-dragging");
 				app.ui.remove_class(d.root, "pip-armed");
@@ -234,7 +229,8 @@ impl Script {
 				let id = Self::pick(app, *nth).ok_or_else(missing)?;
 				let focused = mode_of(app, id) != Mode::Glance;
 				#[expect(clippy::cast_precision_loss, reason = "px")]
-				app.session.resize_pip(id, (*w as f32, *h as f32), focused);
+				app.session
+					.resize_pip(id, Size::new(*w as f32, *h as f32), focused);
 				app.render();
 			},
 			Self::Fan(nth) => {
@@ -257,7 +253,7 @@ impl Script {
 					.pane_root(id)
 					.map(|n| app.ui.rect(n))
 					.ok_or_else(missing)?;
-				pip_menu(app, id, None, r.x + r.w / 2.0, r.y + 12.0);
+				pip_menu(app, id, None, r.center().x, r.y + 12.0);
 			},
 		}
 		Ok(Settle::After(SCRIPT_MS))
@@ -279,16 +275,16 @@ pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::Comma
 		.map(|p| p.bx)
 		.ok_or_else(fail)?;
 	let caught = catch(app, id);
-	let grabbed = caught.map_or_default(|(x, _)| (x[0], x[1]));
+	let grabbed = caught.map_or_default(|(x, _)| x);
 	let o = app.ui.rect(app.stage.root());
-	let start = (o.x + base.x + base.w / 2.0, o.y + base.y + base.h / 2.0);
+	let start = o.origin() + base.origin() + Vec2::from(base.size()) * 0.5;
 	let mut tracker = VelocityTracker::default();
-	tracker.add(app.ui.now, f64::from(start.0), f64::from(start.1));
+	tracker.add(app.ui.now, f64::from(start.x), f64::from(start.y));
 	app.pip.drag = Some(Drag {
 		pane: id,
 		root,
 		start,
-		origin: (o.x, o.y),
+		origin: o.origin(),
 		base,
 		grabbed,
 		offset: grabbed,

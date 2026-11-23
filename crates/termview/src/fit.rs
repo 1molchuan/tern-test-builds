@@ -203,7 +203,7 @@ impl Grid {
 
 /// The columns × rows of `m`-sized cells that fit a `w`×`h` element minus
 /// its `(x, y)` padding; `None` while it has no size.
-pub fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(u16, u16)> {
+pub fn grid_size(w: f32, h: f32, m: Metrics, pad: Vec2) -> Option<(u16, u16)> {
 	if w <= 0.0 || h <= 0.0 {
 		return None;
 	}
@@ -215,5 +215,5 @@ pub fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Opti
 	let fit = |space: f32, cell: f32, min: f32| {
 		(space / cell).floor().clamp(min, f32::from(u16::MAX)) as u16
 	};
-	Some((fit(w - 2.0 * pad_x, m.w, 2.0), fit(h - 2.0 * pad_y, m.h, 1.0)))
+	Some((fit(w - 2.0 * pad.x, m.w, 2.0), fit(h - 2.0 * pad.y, m.h, 1.0)))
 }

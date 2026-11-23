@@ -29,6 +29,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_math::Size;
 use stencil_term::{Config, Run, Screen, SelectionMode};
 use stencil_ui::{
 	Document, Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
@@ -132,14 +133,8 @@ impl Mini {
 	/// for a face advancing `advance` px (its glyphs centered in cells its
 	/// Cell width made narrower or wider, [`crate::Cell::advance`]). Rows
 	/// repaint at the new size.
-	pub fn set_cell<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		font: u16,
-		(w, h): (f32, f32),
-		advance: f32,
-	) {
-		let m = Metrics { font, w, h, advance };
+	pub fn set_cell<A: 'static>(&mut self, ui: &mut Ui<A>, font: u16, size: Size, advance: f32) {
+		let m = Metrics { font, w: size.w, h: size.h, advance };
 		let mut inner = self.inner.borrow_mut();
 		if inner.metrics == Some(m) {
 			return;
@@ -153,7 +148,7 @@ impl Mini {
 		drop(inner);
 		ui.style(self.root)
 			.var("--tv-fs", Length::Px(f32::from(font)))
-			.var("--tv-lh", Length::Px(h));
+			.var("--tv-lh", Length::Px(size.h));
 	}
 
 	/// The columns of cells that fit `width` px (at least 1), `None` before
@@ -540,7 +535,7 @@ mod tests {
 		let mut app = App { ui: Ui::new() };
 		let body = app.ui.document().body();
 		let mut mini = Mini::mount(&mut app.ui, body);
-		mini.set_cell(&mut app.ui, 12, (10.0, 20.0), 10.0);
+		mini.set_cell(&mut app.ui, 12, Size::new(10.0, 20.0), 10.0);
 		(app, mini)
 	}
 

@@ -3,6 +3,8 @@
 
 use std::{ops::Range, sync::Arc};
 
+use stencil_math::Rect;
+
 use super::{
 	Gl,
 	resources::{BufferInner, GlBindings, GlBuffer, GlPipeline, GlTexture, TextureInner},
@@ -62,7 +64,7 @@ pub enum Op {
 	/// Ends it.
 	End,
 	/// Maps clip space onto a rectangle.
-	Viewport([f32; 4]),
+	Viewport(Rect),
 	/// Limits draws to a rectangle.
 	Scissor([u32; 4]),
 	/// Draws with a pipeline.
@@ -151,7 +153,7 @@ impl Commands<Gl> for GlCommands {
 		self.ops.push(Op::End);
 	}
 
-	fn viewport(&mut self, rect: [f32; 4]) {
+	fn viewport(&mut self, rect: Rect) {
 		self.ops.push(Op::Viewport(rect));
 	}
 

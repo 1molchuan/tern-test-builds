@@ -19,6 +19,7 @@
 //! labels used to take whole.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -32,15 +33,20 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 
 /// The box (`[left, top, width, height]`, px) of every element `selector`
 /// matches.
-fn rects(session: &mut Session<Tern>, selector: &str) -> Vec<[f64; 4]> {
+fn rects(session: &mut Session<Tern>, selector: &str) -> Vec<DRect> {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
-	let rects: Vec<[f64; 4]> = dump["elements"]
+	let rects: Vec<DRect> = dump["elements"]
 		.as_array()
 		.into_iter()
 		.flatten()
 		.filter_map(|e| {
 			let rect = &e["rect"];
-			Some([rect[0].as_f64()?, rect[1].as_f64()?, rect[2].as_f64()?, rect[3].as_f64()?])
+			Some(DRect::new(
+				rect[0].as_f64()?,
+				rect[1].as_f64()?,
+				rect[2].as_f64()?,
+				rect[3].as_f64()?,
+			))
 		})
 		.collect();
 	assert!(!rects.is_empty(), "no {selector} box: {dump}");
@@ -51,7 +57,7 @@ fn rects(session: &mut Session<Tern>, selector: &str) -> Vec<[f64; 4]> {
 fn spans(session: &mut Session<Tern>, selector: &str) -> Vec<(f64, f64)> {
 	rects(session, selector)
 		.into_iter()
-		.map(|[_, top, _, h]| (top, top + h))
+		.map(|r| (r.y, r.y + r.h))
 		.collect()
 }
 
@@ -135,8 +141,8 @@ fn a_tall_ask_stays_inside_a_split_pane() {
 	);
 	const FOOT: &str = "> [data-role='omp.actions']";
 	let actions = spans(&mut session, &format!("{ASK} {FOOT}"))[0];
-	let [_, top, width, height] =
-		rects(&mut session, &format!("{ASK} {FOOT} > .sf-ask-bar .sf-ask-model"))[0];
+	let model = rects(&mut session, &format!("{ASK} {FOOT} > .sf-ask-bar .sf-ask-model"))[0];
+	let (top, width, height) = (model.y, model.w, model.h);
 	assert!(
 		width > 0.0 && height > 0.0 && top >= actions.0 && top + height <= actions.1 + 0.5,
 		"the model chip is {width}×{height} at {top}, outside the ask's actions at {actions:?}"
@@ -167,8 +173,10 @@ fn a_form_ask_keeps_what_the_user_is_on_in_sight() {
 	for line in [&play(FIXTURE, 9), "wait 500"] {
 		run(&mut session, line);
 	}
-	let [left, _, width, _] = rects(&mut session, TABS)[0];
-	let [tab, _, tab_width, _] = rects(&mut session, &format!("{TABS} > .sf-tab.on"))[0];
+	let strip = rects(&mut session, TABS)[0];
+	let (left, width) = (strip.x, strip.w);
+	let active = rects(&mut session, &format!("{TABS} > .sf-tab.on"))[0];
+	let (tab, tab_width) = (active.x, active.w);
 	assert!(
 		tab >= left && tab + tab_width <= left + width + 0.5,
 		"the active tab spans {tab}..{}, outside its strip at {left}..{}",
@@ -179,8 +187,9 @@ fn a_form_ask_keeps_what_the_user_is_on_in_sight() {
 	for line in [&play(FIXTURE, 10), "wait 500"] {
 		run(&mut session, line);
 	}
-	let [.., room, _] = rects(&mut session, ANSWERS)[0];
-	for [.., answer, _] in rects(&mut session, &format!("{ANSWERS} .sf-kv-v")) {
+	let room = rects(&mut session, ANSWERS)[0].w;
+	for r in rects(&mut session, &format!("{ANSWERS} .sf-kv-v")) {
+		let answer = r.w;
 		assert!(answer >= room / 2.0, "an answer is {answer} px wide in a review {room} px wide");
 	}
 }

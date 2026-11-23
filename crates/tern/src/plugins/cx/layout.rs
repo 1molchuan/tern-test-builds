@@ -10,7 +10,7 @@ use super::{
 	lua_id, workspace,
 };
 use crate::{
-	layout::{Dir, Place, Rect},
+	layout::{Dir, Place},
 	plugins::ops::layout::{begin, launch_dir},
 	session::{Launch, PluginBlock, Session, TabSpec, hosts},
 	view::Tern,
@@ -240,7 +240,7 @@ fn resize(app: &mut Tern, pane: u64, side: Dir, cells: f64) -> bool {
 	let Some(tab) = s.tabs.iter().find(|t| t.root.contains(pane)) else {
 		return false;
 	};
-	let (rects, _) = tab.root.layout(Rect::FULL);
+	let (rects, _) = tab.root.layout(crate::layout::FULL);
 	let Some(rect) = rects.iter().find(|(id, _)| *id == pane).map(|(_, r)| *r) else {
 		return false;
 	};

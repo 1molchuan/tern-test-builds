@@ -8,7 +8,7 @@
 //!
 //! ```ignore
 //! let mut batch = editor.batch(&mut measure);
-//! let rect = Rect::new(0.0, 0.0, 160.0, 100.0);
+//! let rect = DRect::new(0.0, 0.0, 160.0, 100.0);
 //! let login = batch.add(Make::Geo { form: Form::Rect, rect, label: "Login".into() }, &[])?;
 //! let home = batch.add(Make::Text { at: DVec2::new(300.0, 40.0), text: "Home".into(), width: None }, &[])?;
 //! let to = End::Shape(home);
@@ -18,15 +18,15 @@
 
 use std::sync::Arc;
 
-use glam::{DAffine2, DVec2};
 use stencil_hash::HashSet;
+use stencil_math::{DAffine2, DVec2};
 
 use super::{
 	Command, Core, Editor, Measure, StyleEdit, commands, edit, style,
 	transform::{self, MIN_EXTENT},
 };
 use crate::{
-	geom::{self, Rect},
+	geom::{self, DRect},
 	ink,
 	model::{
 		Align, Arrow, Asset, Bind, Change, Curve, Form, Geo, Heads, Id, Image, InkPoint, Kind, Label,
@@ -42,7 +42,7 @@ pub enum Make {
 		/// The outline.
 		form:  Form,
 		/// Its box.
-		rect:  Rect,
+		rect:  DRect,
 		/// The text inside it (empty for none).
 		label: String,
 	},
@@ -211,7 +211,7 @@ impl Batch<'_> {
 						grown: DVec2::ZERO,
 					}
 				};
-				(Kind::Geo(geo), rect.min())
+				(Kind::Geo(geo), rect.origin())
 			},
 			Make::Text { at, text, width } => {
 				if text.trim().is_empty() {
@@ -346,7 +346,7 @@ impl Batch<'_> {
 	///
 	/// # Errors
 	/// [`ScriptError::Missing`] or [`ScriptError::Locked`] for an id.
-	pub fn reframe(&mut self, ids: &[Id], to: Rect) -> Result<(), ScriptError> {
+	pub fn reframe(&mut self, ids: &[Id], to: DRect) -> Result<(), ScriptError> {
 		let roots = self.targets(ids)?;
 		let core = &mut self.editor.core;
 		let Some(from) = core.union_frame(&roots) else {
@@ -359,9 +359,9 @@ impl Batch<'_> {
 				1.0
 			}
 		};
-		let m = DAffine2::from_translation(to.min())
+		let m = DAffine2::from_translation(to.origin())
 			* DAffine2::from_scale(DVec2::new(factor(to.w, from.w), factor(to.h, from.h)))
-			* DAffine2::from_translation(-from.min());
+			* DAffine2::from_translation(-from.origin());
 		let fonts = roots.len() > 1
 			|| roots
 				.iter()
@@ -606,10 +606,10 @@ fn local(
 ) -> Result<(DVec2, Vec<DVec2>), ScriptError> {
 	let mut kept = points.to_vec();
 	kept.dedup();
-	let origin = Rect::from_points(kept.iter().copied())
+	let origin = DRect::from_points(kept.iter().copied())
 		.filter(|_| kept.len() >= min)
 		.ok_or(ScriptError::Malformed(why))?
-		.min();
+		.origin();
 	Ok((origin, kept.into_iter().map(|p| p - origin).collect()))
 }
 

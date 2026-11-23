@@ -31,6 +31,7 @@
 //! desktop's rules: a press focuses what it lands on, panes take focus back.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui};
 
 use super::Tern;
@@ -55,7 +56,7 @@ pub struct SoftKeys {
 	engaged:   bool,
 	/// The touch press under way: whether typing was engaged before it, and
 	/// where it touched down.
-	was:       Option<(bool, [f32; 2])>,
+	was:       Option<(bool, Vec2)>,
 	/// The touch press under way doesn't type, though typing was engaged:
 	/// the field lets go when it ends ([`released`], [`scrolled`]).
 	leaving:   bool,
@@ -231,7 +232,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	}
 	let typing = types(app, ev.target);
 	let keys = &mut app.phone_ui.softkeys;
-	keys.was = Some((keys.engaged, [ev.x, ev.y]));
+	keys.was = Some((keys.engaged, Vec2::new(ev.x, ev.y)));
 	keys.leaving = keys.engaged && !typing;
 	keys.engaged |= typing;
 	if app.phone_ui.softkeys.leaving && field_focused(app) {
@@ -243,11 +244,11 @@ fn press(app: &mut Tern, ev: &mut Event) {
 /// ([`scrolled`]), which a terminal's cells take as moves rather than a
 /// canceled press.
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let Some((_, [x, y])) = app.phone_ui.softkeys.was else {
+	let Some((_, at)) = app.phone_ui.softkeys.was else {
 		return;
 	};
 	let slop = app.ui.host_config().tuning.touch_slop;
-	if ev.pointer.kind != PointerType::Mouse && (ev.x - x).hypot(ev.y - y) > slop {
+	if ev.pointer.kind != PointerType::Mouse && Vec2::new(ev.x, ev.y).distance(at) > slop {
 		scrolled(app);
 	}
 }
@@ -349,6 +350,7 @@ pub fn state(app: &Tern) -> Value {
 mod tests {
 	use std::{cell::Cell, path::PathBuf, rc::Rc};
 
+	use stencil_math::Vec2;
 	use stencil_ui::{
 		EventKind, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui, ui,
 	};
@@ -395,17 +397,14 @@ mod tests {
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
-		let center = |app: &mut Tern, node: NodeId| {
-			let r = app.ui.rect(node);
-			(r.x + r.w / 2.0, r.y + r.h / 2.0)
-		};
+		let center = |app: &mut Tern, node: NodeId| app.ui.rect(node).center();
 
-		let (x, y) = center(&mut app, r.field);
+		let Vec2 { x, y } = center(&mut app, r.field);
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		assert_eq!(app.ui.focused(), Some(r.field), "a tap on the field types");
 
-		let (x, y) = center(&mut app, r.button);
+		let Vec2 { x, y } = center(&mut app, r.button);
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		assert_eq!(app.ui.focused(), Some(r.field), "the field keeps focus while the finger is down");
 		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -448,7 +447,7 @@ mod tests {
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 		let tap = |app: &mut Tern, node: NodeId| {
 			let r = app.ui.rect(node);
-			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+			let Vec2 { x, y } = r.center();
 			input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 			input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		};

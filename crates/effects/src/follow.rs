@@ -18,6 +18,7 @@ use std::{
 };
 
 use stencil_hash::HashMap;
+use stencil_math::{DVec2, Mat4, Size, Vec2, Vec3};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	css::{
@@ -25,7 +26,6 @@ use stencil_ui::{
 		Value, grammar as css_grammar, invalid,
 		physics::{FollowParams, FollowState},
 	},
-	gfx::glam::{Mat4, Vec3},
 	register_extension,
 };
 
@@ -188,12 +188,12 @@ pub(crate) fn register() {
 struct Entry {
 	state:           FollowState,
 	last:            f64,
-	target:          [f64; 2],
+	target:          DVec2,
 	initialized:     bool,
 	active:          bool,
-	scale:           [f64; 2],
+	scale:           DVec2,
 	segment:         FollowState,
-	segment_target:  [f64; 2],
+	segment_target:  DVec2,
 	animated_target: Option<u64>,
 }
 
@@ -206,12 +206,13 @@ fn params(style: &ComputedStyle) -> Option<FollowParams> {
 	))
 }
 
-fn target_value(value: &Value, style: &ComputedStyle, size: [f32; 2]) -> [f64; 2] {
+fn target_value(value: &Value, style: &ComputedStyle, size: Size) -> DVec2 {
 	match value {
-		Value::LengthPair(lengths) => std::array::from_fn(|axis| {
-			f64::from(lengths[axis].resolve(&style.length_context(size[axis])))
-		}),
-		_ => [0.0; 2],
+		Value::LengthPair(lengths) => DVec2::new(
+			f64::from(lengths[0].resolve(&style.length_context(size.w))),
+			f64::from(lengths[1].resolve(&style.length_context(size.h))),
+		),
+		_ => DVec2::ZERO,
 	}
 }
 
@@ -255,7 +256,7 @@ impl Extension {
 			};
 			entry.state.retune(params);
 			entry.segment.retune(params);
-			let size = [n.layout().width, n.layout().height];
+			let size = Size::new(n.layout().width, n.layout().height);
 			let animated_target = n.anim().running_source(target_p);
 			let sample_target = |samples: &[(Property, Value)]| {
 				let value = samples
@@ -308,19 +309,19 @@ impl Extension {
 							n.anim()
 								.sample_seek(&n.style().base, now, sample_ms, samples);
 							let target = sample_target(samples);
-							let velocity = std::array::from_fn(|axis| (target[axis] - previous[axis]) / h);
+							let velocity = (target - previous) / h;
 							entry.state.advance(target, velocity, h);
 							previous = target;
 						}
 					} else {
-						entry.state.advance(target, [0.0; 2], seconds);
+						entry.state.advance(target, DVec2::ZERO, seconds);
 					}
 				} else {
 					let velocity =
 						if (animated_target.is_some() || entry.animated_target.is_some()) && dt > 0.0 {
-							std::array::from_fn(|axis| (target[axis] - entry.target[axis]) / dt)
+							(target - entry.target) / dt
 						} else {
-							[0.0; 2]
+							DVec2::ZERO
 						};
 					entry.state.advance(target, velocity, dt);
 				}
@@ -374,16 +375,16 @@ impl ElementExtension for Extension {
 			entry.state.retune(params);
 			entry.segment.retune(params);
 		} else {
-			let state = FollowState::new(params, [0.0; 2]);
+			let state = FollowState::new(params, DVec2::ZERO);
 			self.entries.insert(node, Entry {
 				state,
 				last: doc.now,
-				target: [0.0; 2],
+				target: DVec2::ZERO,
 				initialized: false,
 				active: false,
-				scale: [1.0; 2],
+				scale: DVec2::ONE,
 				segment: state,
-				segment_target: [0.0; 2],
+				segment_target: DVec2::ZERO,
 				animated_target: None,
 			});
 		}
@@ -416,11 +417,9 @@ impl ElementExtension for Extension {
 	}
 
 	/// Additional transform around the authored transform origin.
-	fn transform(&self, _doc: &Document, node: NodeId, origin: [f32; 2]) -> Option<Mat4> {
+	fn transform(&self, _doc: &Document, node: NodeId, origin: Vec2) -> Option<Mat4> {
 		let entry = self.entries.get(&node)?;
-		#[expect(clippy::cast_possible_truncation, reason = "CSS pixels and scale use f32")]
-		let translation =
-			Vec3::new(entry.state.position[0] as f32, entry.state.position[1] as f32, 0.0);
+		let translation = entry.state.position.as_vec2().extend(0.0);
 		#[expect(clippy::cast_possible_truncation, reason = "bounded scale factors")]
 		let scale = Vec3::new(entry.scale[0] as f32, entry.scale[1] as f32, 1.0);
 		let origin = Vec3::new(origin[0], origin[1], 0.0);

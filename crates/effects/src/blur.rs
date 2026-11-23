@@ -15,6 +15,7 @@
 
 use std::{rc::Rc, sync::LazyLock};
 
+use stencil_math::Size;
 use stencil_ui::{
 	ComputedStyle, FilterCx, FilterFnDesc, FilterFnId, Texture,
 	css::{
@@ -69,7 +70,8 @@ fn active(_: &ComputedStyle, args: &[Value]) -> bool {
 }
 
 /// `bounds` grown by three sigmas.
-fn reach(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2], bounds: gfx::Rect) -> gfx::Rect {
+fn reach(style: &ComputedStyle, args: &[Value], size: gfx::Size, bounds: gfx::Rect) -> gfx::Rect {
+	let (w, h) = (size.w, size.h);
 	let Some((sigma, _)) = blur(args) else {
 		return bounds;
 	};
@@ -86,7 +88,7 @@ fn to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
 	let Some((sigma, mask)) = blur(args) else {
 		return;
 	};
-	let [w, h] = cx.size;
+	let (w, h) = (cx.size.w, cx.size.h);
 	let sigma = sigma.resolve(&cx.style.length_context(w.min(h))).max(0.0);
 	if sigma <= 0.0 {
 		return;
@@ -125,7 +127,7 @@ fn blur_area(
 	if linear_axis(image) != Some(1) {
 		return None;
 	}
-	let gfx::Paint::Linear(g) = cx.image_paint(image, [w, h])? else {
+	let gfx::Paint::Linear(g) = cx.image_paint(image, gfx::Size::new(w, h))? else {
 		return None;
 	};
 	let dy = g.end[1] - g.start[1];
@@ -134,7 +136,7 @@ fn blur_area(
 	}
 	let lit = |s: &gfx::Stop| s.color.0[3] > 0.0;
 	let Some(first) = g.stops.iter().position(lit) else {
-		return Some(gfx::Rect::new(bounds.x, bounds.y, bounds.w, 0.0));
+		return Some(gfx::Rect::from_origin_size(bounds.origin(), gfx::Size::new(bounds.w, 0.0)));
 	};
 	let last = g.stops.iter().rposition(lit).unwrap_or(first);
 	// Gradient offsets as y; unbounded past the stops that end the dark.
@@ -224,10 +226,10 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 	let key = MaskKey { image: image.clone(), context, bounds: held, scale, time, luminance };
 	if let Some(axis) = strip {
 		return cx.pixels(key, |cx| {
-			let gfx::Paint::Linear(gradient) = cx.image_paint(image, [w, h])? else {
+			let gfx::Paint::Linear(gradient) = cx.image_paint(image, gfx::Size::new(w, h))? else {
 				return None;
 			};
-			Some(ramp(&gradient, axis, [w, h], bounds, scale))
+			Some(ramp(&gradient, axis, Size::new(w, h), bounds, scale))
 		});
 	}
 	cx.texture(key, |cx| {
@@ -237,12 +239,13 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 		let axis = linear_axis(image);
 		let mut scene = gfx::Scene::new();
 		if luminance {
-			let mut layer = gfx::Layer::new(gfx::Rect::new(0.0, 0.0, bounds.w, bounds.h));
+			let mut layer =
+				gfx::Layer::new(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, bounds.size()));
 			layer.filters.push(gfx::Filter::LuminanceToAlpha);
 			scene.push_layer(layer);
 		}
 		if let Image::Url(url) = image {
-			let rect = gfx::Rect::new(-bounds.x, -bounds.y, w, h);
+			let rect = gfx::Rect::from_origin_size(-bounds.origin(), gfx::Size::new(w, h));
 			if !cx.draw_url(url, &mut scene, rect, gfx::Sampling::Linear) {
 				tracing::warn!(
 					url,
@@ -252,12 +255,12 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 				return None;
 			}
 		} else {
-			let paint = cx.image_paint(image, [w, h])?;
+			let paint = cx.image_paint(image, gfx::Size::new(w, h))?;
 			// The strip along the varying axis lies at the texture's edge.
 			let rect = match axis {
 				Some(0) => gfx::Rect::new(-bounds.x, 0.0, w, bounds.h),
 				Some(_) => gfx::Rect::new(0.0, -bounds.y, bounds.w, h),
-				None => gfx::Rect::new(-bounds.x, -bounds.y, w, h),
+				None => gfx::Rect::from_origin_size(-bounds.origin(), gfx::Size::new(w, h)),
 			};
 			scene.fill(rect, gfx::Radii::ZERO, &paint);
 		}
@@ -279,7 +282,7 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 fn ramp(
 	gradient: &gfx::LinearGradient,
 	axis: usize,
-	size: [f32; 2],
+	size: Size,
 	bounds: gfx::Rect,
 	scale: f32,
 ) -> gfx::ImageData {
@@ -295,7 +298,8 @@ fn ramp(
 		.map(|i| {
 			let lo = from + i as f32 / scale;
 			let hi = lo + 1.0 / scale;
-			let inside = ((hi.min(size[axis]) - lo.max(0.0)) * scale).clamp(0.0, 1.0);
+			let edge = if axis == 0 { size.w } else { size.h };
+			let inside = ((hi.min(edge) - lo.max(0.0)) * scale).clamp(0.0, 1.0);
 			let offset = if span == 0.0 {
 				0.0
 			} else {
@@ -326,6 +330,7 @@ fn alpha_at(stops: &[gfx::Stop], offset: f32) -> f32 {
 #[cfg(test)]
 mod tests {
 	use stencil_color::Rgba;
+	use stencil_math::Vec2;
 
 	use super::*;
 
@@ -334,8 +339,8 @@ mod tests {
 	fn fade() -> gfx::LinearGradient {
 		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
 		gfx::LinearGradient {
-			start:     [50.0, 0.0],
-			end:       [50.0, 100.0],
+			start:     Vec2::new(50.0, 0.0),
+			end:       Vec2::new(50.0, 100.0),
 			stops:     vec![stop(0.25, 0.0), stop(0.75, 1.0)],
 			repeating: false,
 			tile:      None,
@@ -348,7 +353,7 @@ mod tests {
 	#[test]
 	fn ramp_samples_the_gradient_over_the_box_alone() {
 		let bounds = gfx::Rect::new(-30.0, -10.0, 260.0, 120.0);
-		let strip = ramp(&fade(), 1, [200.0, 100.0], bounds, 1.0);
+		let strip = ramp(&fade(), 1, Size::new(200.0, 100.0), bounds, 1.0);
 		assert_eq!((strip.width, strip.height, strip.format), (1, 120, gfx::ImageFormat::A8));
 		// Rows 0..10 lie above the box, 110.. below it.
 		assert!(strip.bytes[..10].iter().all(|&coverage| coverage == 0));
@@ -367,7 +372,8 @@ mod tests {
 	fn ramp_follows_the_gradient_line_and_hard_stops() {
 		let mut up = fade();
 		(up.start, up.end) = (up.end, up.start);
-		let strip = ramp(&up, 1, [200.0, 100.0], gfx::Rect::new(0.0, 0.0, 200.0, 100.0), 1.0);
+		let strip =
+			ramp(&up, 1, Size::new(200.0, 100.0), gfx::Rect::new(0.0, 0.0, 200.0, 100.0), 1.0);
 		assert_eq!((strip.bytes[10], strip.bytes[90]), (255, 0));
 		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
 		let hard = [stop(0.0, 0.0), stop(0.5, 0.0), stop(0.5, 1.0), stop(1.0, 1.0)];

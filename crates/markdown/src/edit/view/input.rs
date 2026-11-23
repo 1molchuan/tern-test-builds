@@ -17,7 +17,10 @@
 use std::cell::RefCell;
 
 use stencil_textbuf::segment;
-use stencil_ui::{Document, NodeId, ScrollBehavior, ScrollBlock, gfx::Rect};
+use stencil_ui::{
+	Document, NodeId, ScrollBehavior, ScrollBlock,
+	gfx::{Rect, Vec2},
+};
 
 use super::DocView;
 use crate::edit::{
@@ -536,7 +539,10 @@ fn visible_rect(ui: &Document, s: NodeId) -> Rect {
 /// inside its visible part.
 pub fn scroll_rect_into_view(ui: &mut Document, s: NodeId, rect: Rect, margin: f32) {
 	let view = visible_rect(ui, s);
-	let [left, top] = ui.node(s).scroll;
+	let (left, top) = {
+		let s = ui.node(s).scroll;
+		(s.x, s.y)
+	};
 	let dy = if rect.y < view.y + margin {
 		rect.y - view.y - margin
 	} else if rect.bottom() > view.bottom() - margin {
@@ -551,7 +557,10 @@ pub fn scroll_rect_into_view(ui: &mut Document, s: NodeId, rect: Rect, margin: f
 
 /// Scrolls `s` by `dy` px at once; returns how far it moved.
 pub fn scroll_by(ui: &mut Document, s: NodeId, dy: f32) -> f32 {
-	let [left, top] = ui.node(s).scroll;
+	let (left, top) = {
+		let s = ui.node(s).scroll;
+		(s.x, s.y)
+	};
 	ui.scroll_to(s, left, top + dy, ScrollBehavior::Instant);
 	ui.node(s).scroll[1] - top
 }
@@ -559,7 +568,7 @@ pub fn scroll_by(ui: &mut Document, s: NodeId, dy: f32) -> f32 {
 /// While a drag selects past `s`'s visible part, scrolls it toward the
 /// pointer (by the distance beyond the edge) and returns the point
 /// clamped into the visible part, where the selection's head goes.
-pub fn autoscroll(ui: &mut Document, s: NodeId, x: f32, y: f32) -> (f32, f32) {
+pub fn autoscroll(ui: &mut Document, s: NodeId, x: f32, y: f32) -> Vec2 {
 	let view = visible_rect(ui, s);
 	let dy = if y < view.y {
 		y - view.y
@@ -571,7 +580,7 @@ pub fn autoscroll(ui: &mut Document, s: NodeId, x: f32, y: f32) -> (f32, f32) {
 	if dy != 0.0 {
 		scroll_by(ui, s, dy);
 	}
-	(x.clamp(view.x, view.right() - 1.0), y.clamp(view.y, view.bottom() - 1.0))
+	Vec2::new(x.clamp(view.x, view.right() - 1.0), y.clamp(view.y, view.bottom() - 1.0))
 }
 
 /// The caret position a page up (`dir` < 0) or down from caret `head`

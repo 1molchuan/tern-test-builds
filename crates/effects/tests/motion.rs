@@ -5,6 +5,7 @@ use stencil_effects::{
 	follow::{self, DocumentFollow},
 	particles::{self, ParticleKind, Particles},
 };
+use stencil_math::DVec2;
 use stencil_ui::{
 	Document, NodeId, Tag,
 	css::{
@@ -103,12 +104,12 @@ fn css_follow_moves_real_geometry_without_overwriting_transform() {
 	doc.add_class(node, "move");
 	doc.flush();
 	assert!(doc.follow_active(node));
-	assert_eq!(doc.follow_sample(node).unwrap().position, [0.0; 2]);
+	assert_eq!(doc.follow_sample(node).unwrap().position, DVec2::ZERO);
 	doc.update(100.0);
 	let state = doc.follow_sample(node).unwrap();
 	let moved = doc.rect_now(node);
-	assert!(state.position[0] > 0.0 && state.position[0] < 135.0);
-	assert!((f64::from(moved.x - initial.x) - state.position[0]).abs() < 0.001);
+	assert!(state.position.x > 0.0 && state.position.x < 135.0);
+	assert!((f64::from(moved.x - initial.x) - state.position.x).abs() < 0.001);
 	assert!((moved.w - initial.w).abs() < 0.0001, "authored scale remains intact");
 	doc.add_class(node, "cancel");
 	doc.flush();
@@ -125,8 +126,8 @@ fn reduced_motion_and_removal_clear_follow_work() {
 	doc.set_reduced_motion(true);
 	doc.update(50.0);
 	let state = doc.follow_sample(node).unwrap();
-	assert_eq!(state.position, [135.0, 20.0]);
-	assert_eq!(state.velocity, [0.0; 2]);
+	assert_eq!(state.position, DVec2::new(135.0, 20.0));
+	assert_eq!(state.velocity, DVec2::ZERO);
 	assert!(!doc.follow_active(node));
 	doc.remove(node);
 	assert!(doc.follow_sample(node).is_none());
@@ -145,12 +146,10 @@ fn repeated_seek_uses_retained_state_not_accumulated_time() {
 		doc.seek_animations(ms);
 		doc.flush();
 		let actual = doc.follow_sample(node).unwrap();
-		let mut expected = FollowState::new(tuning, [0.0; 2]);
-		expected.advance([135.0, 20.0], [0.0; 2], ms / 1000.0);
-		for axis in 0..2 {
-			assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
-			assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
-		}
+		let mut expected = FollowState::new(tuning, DVec2::ZERO);
+		expected.advance(DVec2::new(135.0, 20.0), DVec2::ZERO, ms / 1000.0);
+		assert!((actual.position - expected.position).abs().max_element() < 1e-9);
+		assert!((actual.velocity - expected.velocity).abs().max_element() < 1e-9);
 	}
 }
 
@@ -170,34 +169,28 @@ fn finished_input_hands_off_a_seekable_physical_tail() {
 		sought.seek_animations(250.0);
 		let handoff = sought.follow_sample(node).unwrap();
 		assert!(sought.follow_active(node), "{class}: the input finishes before its follower");
-		for axis in 0..2 {
-			assert!((handoff.position[axis] - expected.position[axis]).abs() < 0.001);
-			assert!((handoff.velocity[axis] - expected.velocity[axis]).abs() < 0.001);
-		}
+		assert!((handoff.position - expected.position).abs().max_element() < 0.001);
+		assert!((handoff.velocity - expected.velocity).abs().max_element() < 0.001);
 
 		for ms in [50.0, 0.0, 50.0] {
 			sought.seek_animations(ms);
 			sought.flush();
 			sought.flush();
 			let mut expected = handoff;
-			expected.advance([135.0, 20.0], [0.0; 2], ms / 1000.0);
+			expected.advance(DVec2::new(135.0, 20.0), DVec2::ZERO, ms / 1000.0);
 			let actual = sought.follow_sample(node).unwrap();
-			for axis in 0..2 {
-				assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
-				assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
-			}
+			assert!((actual.position - expected.position).abs().max_element() < 1e-9);
+			assert!((actual.velocity - expected.velocity).abs().max_element() < 1e-9);
 		}
 
 		// Resuming the document clock continues from the sought tail, not
 		// from the input's original position or its clamped endpoint.
 		sought.update(100.0);
 		let mut expected = handoff;
-		expected.advance([135.0, 20.0], [0.0; 2], 0.15);
+		expected.advance(DVec2::new(135.0, 20.0), DVec2::ZERO, 0.15);
 		let actual = sought.follow_sample(node).unwrap();
-		for axis in 0..2 {
-			assert!((actual.position[axis] - expected.position[axis]).abs() < 1e-9);
-			assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 1e-9);
-		}
+		assert!((actual.position - expected.position).abs().max_element() < 1e-9);
+		assert!((actual.velocity - expected.velocity).abs().max_element() < 1e-9);
 	}
 }
 
@@ -216,10 +209,8 @@ fn seek_replays_the_nonlinear_css_target_curve() {
 	// initial state, even without an intervening update.
 	sought.seek_animations(250.0);
 	let actual = sought.follow_sample(node).unwrap();
-	for axis in 0..2 {
-		assert!((actual.position[axis] - expected.position[axis]).abs() < 0.001);
-		assert!((actual.velocity[axis] - expected.velocity[axis]).abs() < 0.001);
-	}
+	assert!((actual.position - expected.position).abs().max_element() < 0.001);
+	assert!((actual.velocity - expected.velocity).abs().max_element() < 0.001);
 	sought.seek_animations(50.0);
 	sought.flush();
 	sought.flush();

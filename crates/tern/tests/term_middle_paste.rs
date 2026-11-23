@@ -66,7 +66,8 @@ fn a_middle_click_pastes_the_selected_command_at_the_prompt() {
 		let cell = grid
 			.cell_rect(&mut app.ui, row, col, 1)
 			.expect("a measured grid");
-		(cell.x + cell.w / 2.0, cell.y + cell.h / 2.0)
+		let c = cell.center();
+		(c.x, c.y)
 	};
 	let (from, to, prompt) = (center(0, 0), center(0, 19), center(1, 0));
 	run(&mut session, &format!("down {} {}", from.0, from.1));

@@ -204,6 +204,7 @@ use stencil_kit::{
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
+use stencil_math::{Size, Vec2};
 use stencil_term::{
 	CellSize, CellUrl, CursorShape, Key as TermKey, MarkerClick, Mods, MouseAction, MouseButton,
 	MouseEvent, SelectionMode, SurfaceId, Terminal,
@@ -558,9 +559,9 @@ pub fn link_at<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<String> {
 /// How a grid draws and reads keys; [`Grid::set_options`] applies them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
-	/// Inset of the cells from the element's left/right and top/bottom
-	/// edges (px).
-	pub padding:        (f32, f32),
+	/// Inset of the cells from the element's left/right (x) and top/bottom
+	/// (y) edges (px).
+	pub padding:        Vec2,
 	/// How tall rows are before [`Options::cell_height`], on whole device
 	/// pixels: [`text::LineHeight::Normal`] is the face's own line height
 	/// (ascent, descent and line gap), a number that many times the font
@@ -631,7 +632,7 @@ pub enum Pointer {
 impl Default for Options {
 	fn default() -> Self {
 		Self {
-			padding:        (14.0, 8.0),
+			padding:        Vec2::new(14.0, 8.0),
 			line_height:    text::LineHeight::Number(1.42),
 			cell_width:     CellAdjust::NONE,
 			cell_height:    CellAdjust::NONE,
@@ -684,8 +685,8 @@ impl Cell {
 	/// as [`Options::cell_width`] adjusts it, and its rows, unlike the
 	/// whole-pixel [`stencil_term::CellSize`] the pty is told.
 	#[must_use]
-	pub const fn size(self) -> (f32, f32) {
-		(self.0.w, self.0.h)
+	pub const fn size(self) -> Size {
+		Size::new(self.0.w, self.0.h)
 	}
 
 	/// The face's own advance (px) that [`Options::cell_width`] adjusted
@@ -792,7 +793,7 @@ struct Effects(Vec<caret::Shape>);
 impl Painted for Effects {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let ink = cx.style.color(P::Color);
-		caret::draw(cx.scene, &self.0, ink, [cx.content.x, cx.content.y]);
+		caret::draw(cx.scene, &self.0, ink, [cx.content.x, cx.content.y].into());
 	}
 
 	/// Trails run wherever the caret went: never culled.
@@ -907,7 +908,7 @@ struct Editor {
 	/// The focused surface editor's caret in the cells' own px (from
 	/// `.tv-rows`' origin, before transforms, whole): the IME field follows
 	/// it instead of the terminal cursor.
-	caret_at:      Option<[f32; 2]>,
+	caret_at:      Option<Vec2>,
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
@@ -1152,7 +1153,7 @@ struct Mouse {
 	/// What the drag extends by (double-click: words, triple: lines).
 	mode:          SelectionMode,
 	/// The pointer during a selection drag (viewport px), for auto-scroll.
-	pointer:       Option<(f32, f32)>,
+	pointer:       Option<Vec2>,
 	/// An auto-scroll tick is scheduled.
 	auto:          bool,
 	/// The button reported to the program as held (mouse tracking).
@@ -1298,7 +1299,7 @@ struct Block {
 #[derive(Clone, Copy, Debug)]
 struct Touch {
 	/// Where it touched down (viewport px).
-	start:  (f32, f32),
+	start:  Vec2,
 	/// Its last y (viewport px).
 	y:      f32,
 	/// It moved past the document's touch slop
@@ -1315,7 +1316,13 @@ struct Touch {
 impl Touch {
 	/// A finger touching down at `ev`.
 	const fn new(ev: &Event) -> Self {
-		Self { start: (ev.x, ev.y), y: ev.y, panned: false, last: ev.time, speed: 0.0 }
+		Self {
+			start:  Vec2::new(ev.x, ev.y),
+			y:      ev.y,
+			panned: false,
+			last:   ev.time,
+			speed:  0.0,
+		}
 	}
 }
 
@@ -1570,10 +1577,10 @@ impl Grid {
 		if self.options == options && self.sizing.metrics.is_some() {
 			return;
 		}
-		let (x, y) = options.padding;
+		let padding = options.padding;
 		ui.style(self.root)
-			.var("--tv-px", Length::Px(x))
-			.var("--tv-py", Length::Px(y));
+			.var("--tv-px", Length::Px(padding.x))
+			.var("--tv-py", Length::Px(padding.y));
 		if options.bold_is_bright != self.options.bold_is_bright {
 			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
 				cells.frame.bold_bright = options.bold_is_bright;

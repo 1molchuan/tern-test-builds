@@ -8,10 +8,10 @@
 //! hatching and shading are not. Coverage counts what the scribble actually
 //! went over (the cells of its footprint), not the box or hull around it.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::cloud;
-use crate::geom::Rect;
+use crate::geom::DRect;
 
 const MIN_POINTS: usize = 8;
 const MIN_SIZE: f64 = 8.0;
@@ -51,7 +51,7 @@ pub fn is_scribble(points: &[DVec2]) -> bool {
 	if points.len() < MIN_POINTS {
 		return false;
 	}
-	let Some(bounds) = Rect::from_points(points.iter().copied()) else {
+	let Some(bounds) = DRect::from_points(points.iter().copied()) else {
 		return false;
 	};
 	if bounds.w < MIN_SIZE || bounds.h < MIN_SIZE {
@@ -84,7 +84,7 @@ pub fn is_scratch_out(points: &[DVec2], ms: f64, zoom: f64) -> bool {
 	if ms > 0.0 && cloud::length(points) * zoom / ms < MIN_SCRATCH_SPEED {
 		return false;
 	}
-	let Some(bounds) = Rect::from_points(points.iter().copied()) else {
+	let Some(bounds) = DRect::from_points(points.iter().copied()) else {
 		return false;
 	};
 	if bounds.w < MIN_SIZE || bounds.h < MIN_SIZE {
@@ -135,11 +135,11 @@ impl Footprint {
 	/// The footprint of `points` on a grid of [`RASTER_SIZE`] cells across
 	/// its diagonal, each at least `min_cell`; `None` for no points.
 	fn of(points: &[DVec2], min_cell: f64) -> Option<Self> {
-		let bounds = Rect::from_points(points.iter().copied())?;
+		let bounds = DRect::from_points(points.iter().copied())?;
 		let cell = (bounds.w.hypot(bounds.h) / RASTER_SIZE as f64)
 			.max(min_cell)
 			.max(1e-3);
-		let origin = bounds.min() - DVec2::splat(cell);
+		let origin = bounds.origin() - DVec2::splat(cell);
 		let cols = (bounds.w / cell).ceil() as usize + 3;
 		let rows = (bounds.h / cell).ceil() as usize + 3;
 		let mut print = Self { origin, cell, cols, rows, cells: vec![false; cols * rows] };
@@ -245,7 +245,7 @@ fn resample(points: &[DVec2], step: f64) -> Vec<DVec2> {
 	out
 }
 
-fn is_closed_loop(points: &[DVec2], bounds: Rect, diag: f64) -> bool {
+fn is_closed_loop(points: &[DVec2], bounds: DRect, diag: f64) -> bool {
 	let (first, last) = (points[0], points[points.len() - 1]);
 	if first.distance(last) > CLOSED_LOOP_MAX_ENDPOINT_RATIO * diag {
 		return false;
@@ -278,15 +278,15 @@ fn axis_reversals(points: &[DVec2], tolerance: f64) -> usize {
 }
 
 /// The share of a 24×24 grid over the bounds the polyline passes through.
-fn raster_density(points: &[DVec2], bounds: Rect) -> f64 {
+fn raster_density(points: &[DVec2], bounds: DRect) -> f64 {
 	let n = RASTER_SIZE;
 	let mut cells = vec![false; n * n];
-	let scale = DVec2::new((n - 1) as f64 / bounds.w, (n - 1) as f64 / bounds.h);
+	let scale = DVec2::splat((n - 1) as f64) / DVec2::from(bounds.size());
 	for &[a, b] in points.array_windows() {
 		let d = b - a;
 		let steps = (d.abs() * scale).max_element().ceil().max(1.0) as usize;
 		for step in 0..=steps {
-			let cell = ((a + d * (step as f64 / steps as f64) - bounds.min()) * scale).round();
+			let cell = ((a + d * (step as f64 / steps as f64) - bounds.origin()) * scale).round();
 			let (x, y) = (cell.x.max(0.0) as usize, cell.y.max(0.0) as usize);
 			cells[y.min(n - 1) * n + x.min(n - 1)] = true;
 		}

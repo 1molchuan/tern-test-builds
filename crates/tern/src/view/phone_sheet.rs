@@ -954,12 +954,12 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some(p) = o.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - p.x, ev.y - p.y);
-	if dy.abs() < SLOP || dy.abs() < dx.abs() {
+	let d = stencil_math::Vec2::new(ev.x, ev.y) - stencil_math::Vec2::new(p.x, p.y);
+	if d.y.abs() < SLOP || d.y.abs() < d.x.abs() {
 		return;
 	}
 	o.press = None;
-	if p.body && dy < 0.0 && o.detent != Detent::Medium {
+	if p.body && d.y < 0.0 && o.detent != Detent::Medium {
 		return;
 	}
 	app.ui.set_pointer_capture(ev.current);
@@ -1014,7 +1014,7 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	app.ui.remove_class(o.root, "ps-drag");
-	let v = drag.tracker.velocity(ev.time).1 as f32;
+	let v = drag.tracker.velocity(ev.time).y as f32;
 	match o.geom.land(drag.at, v) {
 		Some(to) => settle(app, Some(to), v),
 		None => leave(app, v),

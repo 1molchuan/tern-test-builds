@@ -4,6 +4,8 @@
 
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+#[cfg(native)]
+use stencil_math::Rect;
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::Sort;
@@ -244,7 +246,7 @@ fn hover(app: &mut Tern, id: u64, node: u32) {
 		flame.reveal(node);
 		flame.rect(node)
 	};
-	let Some([left, top, width, height]) = rect else {
+	let Some(Rect { x: left, y: top, w: width, h: height }) = rect else {
 		return;
 	};
 	let r = app.ui.rect(canvas);

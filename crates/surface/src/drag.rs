@@ -32,6 +32,7 @@
 use serde_json::json;
 use stencil_hash::HashMap;
 use stencil_kit::motion::{Frame, OUT, frames, timing, translate};
+use stencil_math::Vec2;
 use stencil_term::Node;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, NodeKind, PointerButton, PointerType, Tag, Ui,
@@ -87,9 +88,9 @@ struct Held {
 	/// The child's index among the container's children.
 	from:    usize,
 	/// Where the press was (window px).
-	press:   (f32, f32),
+	press:   Vec2,
 	/// Where the pointer is (window px).
-	pointer: (f32, f32),
+	pointer: Vec2,
 	/// A finger's (lifted by its long press).
 	touch:   bool,
 	/// The child left the flow and follows the pointer.
@@ -97,9 +98,9 @@ struct Held {
 	/// The children run across (rows) rather than down.
 	across:  bool,
 	/// Where in the child it was grabbed (window px).
-	grab:    (f32, f32),
+	grab:    Vec2,
 	/// The translation applied to the child (window px).
-	shift:   (f32, f32),
+	shift:   Vec2,
 	/// The slot open where it would land.
 	slot:    Option<NodeId>,
 	/// Where it would land.
@@ -278,13 +279,13 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event)
 		parent,
 		home,
 		from,
-		press: (ev.x, ev.y),
-		pointer: (ev.x, ev.y),
+		press: Vec2::new(ev.x, ev.y),
+		pointer: Vec2::new(ev.x, ev.y),
 		touch,
 		lifted: false,
 		across: false,
-		grab: (0.0, 0.0),
-		shift: (0.0, 0.0),
+		grab: Vec2::ZERO,
+		shift: Vec2::ZERO,
 		slot: None,
 		target: None,
 	});
@@ -306,10 +307,9 @@ fn follow<A: 'static>(st: &mut State, ui: &mut Ui<A>, list: &str, ev: &mut Event
 	let Some(h) = st.chrome.drag.held.as_mut().filter(|h| h.list == list) else {
 		return;
 	};
-	h.pointer = (ev.x, ev.y);
+	h.pointer = Vec2::new(ev.x, ev.y);
 	if !h.lifted {
-		let (dx, dy) = (ev.x - h.press.0, ev.y - h.press.1);
-		if dx.hypot(dy) < THRESHOLD {
+		if (h.pointer - h.press).length() < THRESHOLD {
 			return;
 		}
 		lift(st, ui);
@@ -365,7 +365,7 @@ fn lift<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 	h.across = runs_across(boxes.iter().map(|s| s.1));
 	let r = ui.rect(h.el);
 	let z = ui.zoom_of(h.el);
-	h.grab = (h.press.0 - r.x, h.press.1 - r.y);
+	h.grab = h.press - r.origin();
 	h.lifted = true;
 	ui.deny_click();
 	let slot = ui.create(Tag::Div);
@@ -397,10 +397,10 @@ fn follow_pointer<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 	let z = ui.zoom_of(h.el);
 	// Where it lies untranslated, then the shift putting the grabbed point
 	// under the pointer.
-	let base = (r.x - h.shift.0, r.y - h.shift.1);
-	h.shift = (h.pointer.0 - h.grab.0 - base.0, h.pointer.1 - h.grab.1 - base.1);
+	let base = r.origin() - h.shift;
+	h.shift = h.pointer - h.grab - base;
 	ui.style(h.el)
-		.set(Property::Transform, TransformFn::translate(z.local(h.shift.0), z.local(h.shift.1)));
+		.set(Property::Transform, TransformFn::translate(z.local(h.shift.x), z.local(h.shift.y)));
 }
 
 /// Moves the slot (or the drop mark) to where the lifted child would land.
@@ -411,7 +411,7 @@ fn retarget<A: 'static>(st: &mut State, ui: &mut Ui<A>) {
 	let Some(list_el) = st.nodes.get(&h.list).map(|m| m.el) else {
 		return;
 	};
-	let (x, y) = h.pointer;
+	let (x, y) = (h.pointer.x, h.pointer.y);
 	let inside = holds(ui.rect(list_el), x, y);
 	let drop = if inside {
 		None
@@ -607,8 +607,8 @@ fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
 		return;
 	}
 	let to = ui.rect(el);
-	let (dx, dy) = (from.x - to.x, from.y - to.y);
-	if dx.abs() < 0.5 && dy.abs() < 0.5 {
+	let d = from.origin() - to.origin();
+	if d.x.abs() < 0.5 && d.y.abs() < 0.5 {
 		return;
 	}
 	let z = ui.zoom_of(el);
@@ -616,7 +616,7 @@ fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
 		el,
 		frames([
 			Frame::new()
-				.set(Property::Transform, translate(f64::from(z.local(dx)), f64::from(z.local(dy)))),
+				.set(Property::Transform, translate(f64::from(z.local(d.x)), f64::from(z.local(d.y)))),
 			Frame::new().set(Property::Transform, translate(0.0, 0.0)),
 		]),
 		timing(GLIDE_MS, OUT, Fill::None),
@@ -668,9 +668,9 @@ fn runs_across(rects: impl IntoIterator<Item = Rect>) -> bool {
 	let mut last: Option<Rect> = None;
 	for r in rects {
 		if let Some(a) = last
-			&& r.x >= a.x + a.w - 1.0
-			&& r.y < a.y + a.h
-			&& a.y < r.y + r.h
+			&& r.x >= a.right() - 1.0
+			&& r.y < a.bottom()
+			&& a.y < r.bottom()
 		{
 			return true;
 		}
@@ -697,9 +697,9 @@ fn index_at(shown: &[(usize, Rect)], len: usize, across: bool, x: f32, y: f32) -
 	for (_, r) in shown {
 		match rows.last_mut() {
 			Some((top, bottom)) if r.y < *top + (*bottom - *top) / 2.0 => {
-				*bottom = (*bottom).max(r.y + r.h);
+				*bottom = (*bottom).max(r.bottom());
 			},
-			_ => rows.push((r.y, r.y + r.h)),
+			_ => rows.push((r.y, r.bottom())),
 		}
 		row_of.push(rows.len() - 1);
 	}
@@ -759,7 +759,7 @@ fn drop_at<A: 'static>(st: &State, ui: &mut Ui<A>, h: &Held, x: f32, y: f32) -> 
 
 /// Whether box `r` holds point `(x, y)`.
 fn holds(r: Rect, x: f32, y: f32) -> bool {
-	x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+	x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
 }
 
 #[cfg(test)]

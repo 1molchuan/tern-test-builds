@@ -15,6 +15,7 @@ use std::{
 
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
 	PaintCx,
@@ -56,9 +57,9 @@ pub struct ParticleConfig {
 	/// dropped in emission order; this is also the retained storage budget.
 	pub capacity:          usize,
 	/// Origin relative to the content box, in normalized coordinates.
-	pub origin:            [f32; 2],
+	pub origin:            Vec2,
 	/// Random source spread, in logical pixels on each axis.
-	pub spread:            [f32; 2],
+	pub spread:            Vec2,
 	/// Particles per second during `emission_duration`.
 	pub rate:              f32,
 	/// Finite emission duration in seconds (zero means bursts only).
@@ -72,7 +73,7 @@ pub struct ParticleConfig {
 	/// Minimum and maximum launch angle, radians; positive y points down.
 	pub angle:             [f32; 2],
 	/// Constant acceleration, pixels per second squared.
-	pub gravity:           [f32; 2],
+	pub gravity:           Vec2,
 	/// Diameter at birth and death; interpolated over normalized lifetime.
 	pub size:              [f32; 2],
 	/// Color at birth and death, interpolated over normalized lifetime.
@@ -90,15 +91,15 @@ impl Default for ParticleConfig {
 		Self {
 			seed:              1,
 			capacity:          256,
-			origin:            [0.5, 0.5],
-			spread:            [0.0; 2],
+			origin:            Vec2::splat(0.5),
+			spread:            Vec2::ZERO,
 			rate:              0.0,
 			emission_duration: 0.0,
 			bursts:            vec![ParticleBurst { time: 0.0, count: 32 }],
 			lifetime:          [0.35, 0.7],
 			speed:             [25.0, 90.0],
 			angle:             [0.0, std::f32::consts::TAU],
-			gravity:           [0.0, 80.0],
+			gravity:           Vec2::new(0.0, 80.0),
 			size:              [4.0, 0.0],
 			color:             [Rgba::new(0.5, 0.7, 1.0, 0.85), Rgba::new(0.5, 0.7, 1.0, 0.0)],
 			palette:           Vec::new(),
@@ -113,8 +114,8 @@ impl ParticleConfig {
 	pub fn poof(seed: u64) -> Self {
 		Self {
 			seed,
-			spread: [12.0, 8.0],
-			gravity: [0.0, -12.0],
+			spread: Vec2::new(12.0, 8.0),
+			gravity: Vec2::new(0.0, -12.0),
 			speed: [8.0, 35.0],
 			size: [5.0, 14.0],
 			color: [Rgba::new(0.6, 0.65, 0.7, 0.2), Rgba::new(0.6, 0.65, 0.7, 0.0)],
@@ -128,7 +129,7 @@ impl ParticleConfig {
 			seed,
 			angle: [-2.8, -0.35],
 			speed: [45.0, 150.0],
-			gravity: [0.0, 160.0],
+			gravity: Vec2::new(0.0, 160.0),
 			size: [3.0, 0.0],
 			color: [Rgba::new(1.0, 0.75, 0.25, 1.0), Rgba::new(1.0, 0.2, 0.02, 0.0)],
 			additive: true,
@@ -144,7 +145,7 @@ impl ParticleConfig {
 			lifetime: [0.8, 1.5],
 			angle: [-2.8, -0.35],
 			speed: [55.0, 160.0],
-			gravity: [0.0, 180.0],
+			gravity: Vec2::new(0.0, 180.0),
 			size: [6.0, 3.0],
 			color: [Rgba::new(0.4, 0.6, 1.0, 1.0), Rgba::new(0.4, 0.6, 1.0, 0.0)],
 			palette: vec![
@@ -162,8 +163,8 @@ impl ParticleConfig {
 struct Particle {
 	birth:    f64,
 	life:     f32,
-	position: [f32; 2],
-	velocity: [f32; 2],
+	position: Vec2,
+	velocity: Vec2,
 	color:    Rgba,
 	phase:    f32,
 }
@@ -302,11 +303,11 @@ impl ParticleSystem {
 			self.particles.push(Particle {
 				birth,
 				life,
-				position: [
+				position: Vec2::new(
 					(random(seed, 3) * 2.0 - 1.0) * finite(self.config.spread[0]),
 					(random(seed, 4) * 2.0 - 1.0) * finite(self.config.spread[1]),
-				],
-				velocity: [angle.cos() * speed, angle.sin() * speed],
+				),
+				velocity: Vec2::new(angle.cos() * speed, angle.sin() * speed),
 				color,
 				phase: random(seed, 6) * std::f32::consts::TAU,
 			});
@@ -330,15 +331,15 @@ impl ParticleSystem {
 		if !self.active(now, reduced) {
 			return None;
 		}
-		let center = [
-			content.x + content.w * finite(self.config.origin[0]),
-			content.y + content.h * finite(self.config.origin[1]),
-		];
+		let center = Vec2::new(
+			content.x + content.w * finite(self.config.origin.x),
+			content.y + content.h * finite(self.config.origin.y),
+		);
 		if reduced {
 			let radius = nonnegative(self.config.size[0]).max(3.0) * 0.5 + 1.0;
 			return Some(gfx::Rect::new(
-				center[0] - radius,
-				center[1] - radius,
+				center.x - radius,
+				center.y - radius,
 				radius * 2.0,
 				radius * 2.0,
 			));
@@ -351,18 +352,17 @@ impl ParticleSystem {
 			.max(finite(self.config.speed[1]).abs());
 		let radius =
 			nonnegative(self.config.size[0]).max(nonnegative(self.config.size[1])) * 0.5 + 1.0;
-		let extent: [f32; 2] = std::array::from_fn(|i| {
-			finite(self.config.spread[i]).abs()
+		let extent = Size::new(
+			finite(self.config.spread.x).abs()
 				+ speed * life
-				+ finite(self.config.gravity[i]).abs() * life * life * 0.5
-				+ radius
-		});
-		Some(gfx::Rect::new(
-			center[0] - extent[0],
-			center[1] - extent[1],
-			extent[0] * 2.0,
-			extent[1] * 2.0,
-		))
+				+ finite(self.config.gravity.x).abs() * life * life * 0.5
+				+ radius,
+			finite(self.config.spread.y).abs()
+				+ speed * life
+				+ finite(self.config.gravity.y).abs() * life * life * 0.5
+				+ radius,
+		);
+		Some(gfx::Rect::from_origin_size(center - Vec2::from(extent), extent * 2.0))
 	}
 
 	/// Emits ordinary instanced scene primitives at `now` milliseconds. Returns
@@ -382,10 +382,10 @@ impl ParticleSystem {
 		if !self.active(now, reduced) {
 			return false;
 		}
-		let center = [
-			content.x + content.w * finite(self.config.origin[0]),
-			content.y + content.h * finite(self.config.origin[1]),
-		];
+		let center = Vec2::new(
+			content.x + content.w * finite(self.config.origin.x),
+			content.y + content.h * finite(self.config.origin.y),
+		);
 		if reduced {
 			// A single stationary acknowledgement replaces large travel and
 			// bursts.
@@ -393,7 +393,7 @@ impl ParticleSystem {
 			let mut color = self.config.color[0];
 			color.0[3] *= (1.0 - elapsed as f32 / 0.15).clamp(0.0, 1.0);
 			scene.fill(
-				gfx::Rect::new(center[0] - size * 0.5, center[1] - size * 0.5, size, size),
+				gfx::Rect::from_origin_size(center - size * 0.5, Size::new(size, size)),
 				gfx::Radii::all(size * 0.5),
 				&gfx::Paint::Solid(color),
 			);
@@ -413,7 +413,7 @@ impl ParticleSystem {
 		true
 	}
 
-	fn draw_particles(&self, scene: &mut gfx::Scene, elapsed: f64, center: [f32; 2]) {
+	fn draw_particles(&self, scene: &mut gfx::Scene, elapsed: f64, center: Vec2) {
 		for particle in &self.particles {
 			if let Some((rect, radii, color)) = self.sample_particle(particle, elapsed, center) {
 				scene.fill(rect, radii, &gfx::Paint::Solid(color));
@@ -425,7 +425,7 @@ impl ParticleSystem {
 		&self,
 		p: &Particle,
 		elapsed: f64,
-		center: [f32; 2],
+		center: Vec2,
 	) -> Option<(gfx::Rect, gfx::Radii, Rgba)> {
 		let age = (elapsed - p.birth) as f32;
 		if age < 0.0 || age >= p.life {
@@ -433,14 +433,14 @@ impl ParticleSystem {
 		}
 		let progress = age / p.life;
 		let size = sample(self.config.size, progress).max(0.0);
-		let x = center[0]
-			+ p.position[0]
-			+ p.velocity[0] * age
-			+ 0.5 * finite(self.config.gravity[0]) * age * age;
-		let y = center[1]
-			+ p.position[1]
-			+ p.velocity[1] * age
-			+ 0.5 * finite(self.config.gravity[1]) * age * age;
+		let x = center.x
+			+ p.position.x
+			+ p.velocity.x * age
+			+ 0.5 * finite(self.config.gravity.x) * age * age;
+		let y = center.y
+			+ p.position.y
+			+ p.velocity.y * age
+			+ 0.5 * finite(self.config.gravity.y) * age * age;
 		let color = Rgba(std::array::from_fn(|i| {
 			p.color.0[i] + (self.config.color[1].0[i] - p.color.0[i]) * progress
 		}));
@@ -637,7 +637,11 @@ struct CssRun {
 	parameters: Particles,
 	tint:       Rgba,
 	zoom:       f32,
-	geometry:   [[f32; 2]; 3],
+	/// The preset's implicit geometry before zooming: spread (a vector), the
+	/// speed interval and the size interval.
+	spread:     Vec2,
+	speed:      [f32; 2],
+	size:       [f32; 2],
 	system:     ParticleSystem,
 }
 
@@ -649,12 +653,14 @@ impl CssRun {
 			ParticleKind::Confetti => ParticleConfig::confetti(u64::from(parameters.seed)),
 		};
 		config.capacity = parameters.count as usize;
-		let geometry = [config.spread, config.speed, config.size];
+		let (spread, speed, size) = (config.spread, config.speed, config.size);
 		let mut run = Self {
 			parameters: parameters.clone(),
 			tint,
 			zoom,
-			geometry,
+			spread,
+			speed,
+			size,
 			system: ParticleSystem::new(config),
 		};
 		run.update(parameters, tint, zoom);
@@ -667,12 +673,12 @@ impl CssRun {
 		config.capacity = parameters.count as usize;
 		config.bursts[0].count = config.capacity;
 		config.lifetime = [parameters.lifetime; 2];
-		config.gravity = [0.0, parameters.gravity];
+		config.gravity = Vec2::new(0.0, parameters.gravity);
 		// Authored gravity has already been normalized by the cascade. Only
 		// the preset's implicit logical-pixel geometry still needs zoom.
-		config.spread = self.geometry[0].map(|value| value * zoom);
-		config.speed = self.geometry[1].map(|value| value * zoom);
-		config.size = self.geometry[2].map(|value| value * zoom);
+		config.spread = self.spread * zoom;
+		config.speed = self.speed.map(|value| value * zoom);
+		config.size = self.size.map(|value| value * zoom);
 		// CSS `color` is the explicit tint, including on confetti. The Rust
 		// preset palette is not an independent hidden override of that property.
 		config.palette.clear();
@@ -852,14 +858,14 @@ mod tests {
 		assert_eq!(run.system.live_count(1000.0, false), 0);
 		let before = run
 			.system
-			.sample_particle(&run.system.particles[0], 0.5, [0.0; 2])
+			.sample_particle(&run.system.particles[0], 0.5, Vec2::splat(0.0))
 			.unwrap();
 		assert_eq!(before.2, Rgba::new(0.2, 0.4, 0.8, 0.3));
 		parameters.gravity = 80.0;
 		run.update(&parameters, tint, 1.0);
 		let after = run
 			.system
-			.sample_particle(&run.system.particles[0], 0.5, [0.0; 2])
+			.sample_particle(&run.system.particles[0], 0.5, Vec2::splat(0.0))
 			.unwrap();
 		assert!((after.0.y - before.0.y - 10.0).abs() < 0.0001);
 		let velocity = run.system.particles[0].velocity;
@@ -874,7 +880,7 @@ mod tests {
 		parameters.gravity = 160.0; // already zoom-normalized by the cascade
 		run.update(&parameters, tint, 2.0);
 		assert_eq!(run.system.config.size, size.map(|v| v * 2.0));
-		assert_eq!(run.system.config.gravity, [0.0, 160.0]);
+		assert_eq!(run.system.config.gravity, Vec2::new(0.0, 160.0));
 		run.update(&parameters, tint, 1.0);
 		assert_eq!(run.system.config.size, size);
 	}
@@ -891,15 +897,15 @@ mod tests {
 		run.trigger(1000.0);
 		assert_eq!(run.particles.len(), 6);
 		assert_eq!(run.particles[0].birth, 0.1);
-		let sample = run.sample_particle(&run.particles[0], 0.35, [0.0; 2]);
+		let sample = run.sample_particle(&run.particles[0], 0.35, Vec2::splat(0.0));
 		for t in [0.12, 0.2, 0.28] {
-			let _ = run.sample_particle(&run.particles[0], t, [0.0; 2]);
+			let _ = run.sample_particle(&run.particles[0], t, Vec2::splat(0.0));
 		}
-		assert_eq!(sample, run.sample_particle(&run.particles[0], 0.35, [0.0; 2]));
+		assert_eq!(sample, run.sample_particle(&run.particles[0], 0.35, Vec2::splat(0.0)));
 		assert!(run.active(1899.0, false));
 		assert!(!run.active(1901.0, false));
 		assert!(!run.active(1150.0, true));
 		run.trigger(1000.0);
-		assert_eq!(sample, run.sample_particle(&run.particles[0], 0.35, [0.0; 2]));
+		assert_eq!(sample, run.sample_particle(&run.particles[0], 0.35, Vec2::splat(0.0)));
 	}
 }

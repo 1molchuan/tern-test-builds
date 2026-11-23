@@ -412,8 +412,8 @@ impl Wayland {
 impl Source for Wayland {
 	fn motion(&mut self, x: f32, y: f32) -> Result<(), Failure> {
 		self.inject(DEVICE_POINTER, |live| {
-			let (x, y) = to_stream(x, y, self.status.frame(), live.logical);
-			let body = (&live.session, options(), live.node, x, y);
+			let at = to_stream(x, y, self.status.frame(), live.logical);
+			let body = (&live.session, options(), live.node, at.x, at.y);
 			self.portal.notify("NotifyPointerMotionAbsolute", &body)
 		})
 	}
@@ -550,7 +550,12 @@ fn keysym(ch: char) -> Option<i32> {
 /// Display px (`x`, `y`) in the stream's coordinates: scaled from the
 /// frame's size to the stream's logical size when both are known, kept on
 /// the stream.
-fn to_stream(x: f32, y: f32, frame: Option<(u32, u32)>, logical: Option<(u32, u32)>) -> (f64, f64) {
+fn to_stream(
+	x: f32,
+	y: f32,
+	frame: Option<(u32, u32)>,
+	logical: Option<(u32, u32)>,
+) -> stencil_math::DVec2 {
 	let (x, y) = (f64::from(x), f64::from(y));
 	let (sx, sy, bounds) = match (frame, logical) {
 		(Some((fw, fh)), Some((lw, lh))) if fw != 0 && fh != 0 && lw != 0 && lh != 0 => {
@@ -561,9 +566,9 @@ fn to_stream(x: f32, y: f32, frame: Option<(u32, u32)>, logical: Option<(u32, u3
 	let (x, y) = (x * sx, y * sy);
 	match bounds {
 		Some((w, h)) if w != 0 && h != 0 => {
-			(x.clamp(0.0, f64::from(w - 1)), y.clamp(0.0, f64::from(h - 1)))
+			stencil_math::DVec2::new(x.clamp(0.0, f64::from(w - 1)), y.clamp(0.0, f64::from(h - 1)))
 		},
-		_ => (x.max(0.0), y.max(0.0)),
+		_ => stencil_math::DVec2::new(x.max(0.0), y.max(0.0)),
 	}
 }
 
@@ -651,16 +656,31 @@ mod tests {
 	fn pointer_maps_display_px_to_the_stream() {
 		// A 2× monitor: 2560×1600 frames, a 1280×800 logical stream.
 		let hidpi = (Some((2560, 1600)), Some((1280, 800)));
-		assert_eq!(to_stream(1000.0, 500.0, hidpi.0, hidpi.1), (500.0, 250.0));
+		assert_eq!(
+			to_stream(1000.0, 500.0, hidpi.0, hidpi.1),
+			stencil_math::DVec2::new(500.0, 250.0)
+		);
 		// Kept on the stream.
-		assert_eq!(to_stream(-5.0, 5000.0, hidpi.0, hidpi.1), (0.0, 799.0));
+		assert_eq!(to_stream(-5.0, 5000.0, hidpi.0, hidpi.1), stencil_math::DVec2::new(0.0, 799.0));
 		// Same size, or no logical size known: as is.
-		assert_eq!(to_stream(10.5, 20.0, Some((1920, 1080)), Some((1920, 1080))), (10.5, 20.0));
-		assert_eq!(to_stream(10.5, 20.0, Some((1920, 1080)), None), (10.5, 20.0));
-		assert_eq!(to_stream(4000.0, 20.0, Some((1920, 1080)), None), (1919.0, 20.0));
+		assert_eq!(
+			to_stream(10.5, 20.0, Some((1920, 1080)), Some((1920, 1080))),
+			stencil_math::DVec2::new(10.5, 20.0)
+		);
+		assert_eq!(
+			to_stream(10.5, 20.0, Some((1920, 1080)), None),
+			stencil_math::DVec2::new(10.5, 20.0)
+		);
+		assert_eq!(
+			to_stream(4000.0, 20.0, Some((1920, 1080)), None),
+			stencil_math::DVec2::new(1919.0, 20.0)
+		);
 		// Before the first frame: nothing to scale by.
-		assert_eq!(to_stream(10.0, 20.0, None, Some((1280, 800))), (10.0, 20.0));
-		assert_eq!(to_stream(10.0, 20.0, None, None), (10.0, 20.0));
+		assert_eq!(
+			to_stream(10.0, 20.0, None, Some((1280, 800))),
+			stencil_math::DVec2::new(10.0, 20.0)
+		);
+		assert_eq!(to_stream(10.0, 20.0, None, None), stencil_math::DVec2::new(10.0, 20.0));
 	}
 
 	#[test]

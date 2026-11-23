@@ -103,9 +103,9 @@ impl App {
 
 	/// Clicks `node`'s center.
 	fn click(&mut self, node: NodeId) {
-		let r = self.ui.rect(node);
-		self.down(r.x + r.w / 2.0, r.y + r.h / 2.0, PointerButton::Primary, MOUSE);
-		self.up(r.x + r.w / 2.0, r.y + r.h / 2.0, MOUSE);
+		let r = self.ui.rect(node).center();
+		self.down(r.x, r.y, PointerButton::Primary, MOUSE);
+		self.up(r.x, r.y, MOUSE);
 	}
 
 	fn down(&mut self, x: f32, y: f32, button: PointerButton, pointer: UiPointer) {
@@ -183,10 +183,10 @@ fn a_scaled_ancestor_leaves_the_visible_page_area_unscaled() {
 	app.frame();
 	assert!(CanvasView::sync_view(&mut app, 1));
 	let surface = app.view().surface();
-	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(surface);
-	assert!(w > 500.0, "surface laid out unscaled");
+	let size = app.ui.box_size(surface);
+	assert!(size.w > 500.0, "surface laid out unscaled");
 	let view = app.view().editor().view();
-	assert_eq!(view, DVec2::new(f64::from(w), f64::from(h)), "the view the painter draws");
+	assert_eq!(view, DVec2::from(size.as_dsize()), "the view the painter draws");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn the_pen_eraser_erases_from_the_draw_tool_through_its_release_hand_a9() {
 	let mut app = App::new(boxed(), Options::default());
 	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
 	let camera = app.view().editor().camera();
-	let edge = camera.to_view(glam::DVec2::new(100.0, 150.0));
+	let edge = camera.to_view(stencil_math::DVec2::new(100.0, 150.0));
 	let (x, y) = (edge.x as f32, edge.y as f32);
 	let pen = UiPointer { kind: PointerType::Pen, id: 4, pressure: 0.6, eraser: true, ..MOUSE };
 	app.down(x - 30.0, y, PointerButton::Primary, pen);
@@ -296,7 +296,7 @@ fn a_secondary_press_asks_for_the_object_menu_at_the_pointer() {
 		.view()
 		.editor()
 		.camera()
-		.to_view(glam::DVec2::new(200.0, 150.0));
+		.to_view(stencil_math::DVec2::new(200.0, 150.0));
 	app.down(at.x as f32, at.y as f32, PointerButton::Secondary, MOUSE);
 	app.up(at.x as f32, at.y as f32, MOUSE);
 	let menu = app.log.iter().find_map(|e| match e {
@@ -556,13 +556,12 @@ fn the_zoom_readout_opens_the_zoom_menu_and_a_double_click_resets() {
 	app.click(zoom);
 	app.click(zoom);
 	assert!(menu_rows(&app).is_empty(), "the readout toggles its menu");
-	let r = app.ui.rect(zoom);
-	let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+	let p = app.ui.rect(zoom).center();
 	for clicks in [1, 2] {
 		let mods = Modifiers::default();
 		let button = PointerButton::Primary;
-		app.input(InputEvent::PointerDown { x, y, button, clicks, pointer: MOUSE, mods });
-		app.up(x, y, MOUSE);
+		app.input(InputEvent::PointerDown { x: p.x, y: p.y, button, clicks, pointer: MOUSE, mods });
+		app.up(p.x, p.y, MOUSE);
 	}
 	app.settle();
 	assert!((app.view().editor().camera().zoom - 1.0).abs() < 1e-6, "a double click is 100%");
@@ -598,20 +597,18 @@ fn the_minimap_toggles_and_a_drag_in_it_pans_the_view() {
 	// The whole page is in view, so the view's rectangle fills the fit: a
 	// press grabs it and a drag moves the view by the travel in page units.
 	let before = app.view().editor().camera();
-	let r = app.ui.rect(panel);
-	let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-	app.down(x, y, PointerButton::Primary, MOUSE);
+	let c = app.ui.rect(panel).center();
+	app.down(c.x, c.y, PointerButton::Primary, MOUSE);
 	assert_eq!(app.view().editor().camera(), before, "a press in the view's rectangle stays");
 	// The fit the press froze, with the view as the press measured it.
 	let map = {
 		let editor = app.view().editor();
-		let stencil_ui::gfx::Size { w, h } = app.ui.box_size(panel);
-		let size = DVec2::new(f64::from(w), f64::from(h));
+		let size = DVec2::from(app.ui.box_size(panel).as_dsize());
 		minimap::Map::fit(editor.doc().content(), before.visible(editor.view()), size).expect("fits")
 	};
-	app.moved(x + 10.0, y, MOUSE);
-	app.moved(x + 20.0, y, MOUSE);
-	app.up(x + 20.0, y, MOUSE);
+	app.moved(c.x + 10.0, c.y, MOUSE);
+	app.moved(c.x + 20.0, c.y, MOUSE);
+	app.up(c.x + 20.0, c.y, MOUSE);
 	let after = app.view().editor().camera();
 	let moved = map.to_page(DVec2::new(20.0, 0.0)) - map.to_page(DVec2::ZERO);
 	assert!((after.origin - before.origin - moved).length() < 1e-6, "{after:?}");
@@ -725,7 +722,7 @@ impl App {
 		let pencil = stencil_ui::Pencil {
 			gesture:   stencil_ui::PencilGesture::Squeeze,
 			preferred: stencil_ui::PencilAction::ShowContextualPalette,
-			hover:     Some([x, y]),
+			hover:     Some(Vec2::new(x, y)),
 		};
 		self.input(InputEvent::Pencil { pencil, phase: stencil_ui::ScrollPhase::Ended });
 		self.settle();
@@ -760,7 +757,7 @@ impl App {
 	/// A node's center, viewport px.
 	fn center(&mut self, node: NodeId) -> DVec2 {
 		let r = self.ui.rect(node);
-		DVec2::new(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
+		r.center().as_dvec2()
 	}
 }
 

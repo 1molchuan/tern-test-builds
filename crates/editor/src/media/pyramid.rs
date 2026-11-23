@@ -64,6 +64,7 @@ use stencil_image::{
 	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
 	info, thumbnail, tile,
 };
+use stencil_math::{Rect, Size, Vec2};
 use stencil_thread::Wake;
 use stencil_ui::{
 	HasUi, ImageKey, NodeId, Ui,
@@ -92,9 +93,9 @@ pub const EXACT_IDLE_MS: f64 = 10_000.0;
 
 /// The reduction (a power of two, 0 to 3) a preview of a `size` image
 /// shown fitted in `target` device px decodes at, never past the cover.
-pub fn preview_shift(size: [u32; 2], target: [f32; 2]) -> u32 {
+pub fn preview_shift(size: [u32; 2], target: Size) -> u32 {
 	let cover = cover_level(&level_sizes(size[0], size[1])) as u32;
-	let scale = (target[0] / size[0] as f32).min(target[1] / size[1] as f32);
+	let scale = (target.w / size[0] as f32).min(target.h / size[1] as f32);
 	if !(scale.is_finite() && scale > 0.0) {
 		return cover.min(3);
 	}
@@ -261,7 +262,7 @@ pub struct Decode {
 	/// The upright size.
 	size:    [u32; 2],
 	/// Device px the fitted image may cover (the view when loading).
-	target:  [f32; 2],
+	target:  Size,
 	/// Where it is.
 	stage:   Stage,
 	/// The decoded pixels.
@@ -277,7 +278,7 @@ pub struct Decode {
 
 impl Decode {
 	/// A task decoding `bytes`, shown fitted in `target` device px.
-	pub fn new(bytes: Arc<[u8]>, target: [f32; 2]) -> Self {
+	pub fn new(bytes: Arc<[u8]>, target: Size) -> Self {
 		Self {
 			bytes,
 			format: Format::Png,
@@ -650,7 +651,7 @@ struct Rest {
 	/// Device px per image px (picks the level).
 	scale:  f32,
 	/// The image-px rectangle in view (picks the tiles).
-	vis:    [f32; 4],
+	vis:    Rect,
 	/// The view's share of the GPU budget (other views come and go).
 	budget: usize,
 }
@@ -852,9 +853,9 @@ impl Pyramid {
 	}
 
 	/// Image px per level-`n` px on each axis.
-	fn factor(&self, n: usize) -> [f32; 2] {
+	fn factor(&self, n: usize) -> Vec2 {
 		let (s, full) = (self.sizes[n], self.sizes[0]);
-		[full[0] as f32 / s[0] as f32, full[1] as f32 / s[1] as f32]
+		Vec2::new(full[0] as f32 / s[0] as f32, full[1] as f32 / s[1] as f32)
 	}
 
 	/// Whether level `n`'s tiles can be had: built, or cut on demand from
@@ -868,25 +869,28 @@ impl Pyramid {
 	}
 
 	/// The image-px rectangle of tile `(n, col, row)`.
-	fn rect(&self, (n, col, row): Cell3) -> [f32; 4] {
+	fn rect(&self, (n, col, row): Cell3) -> Rect {
 		let s = self.sizes[n];
 		let f = self.factor(n);
 		let x = col * IMAGE_TILE;
 		let y = row * IMAGE_TILE;
 		let w = IMAGE_TILE.min(s[0] - x);
 		let h = IMAGE_TILE.min(s[1] - y);
-		[x as f32 * f[0], y as f32 * f[1], w as f32 * f[0], h as f32 * f[1]]
+		Rect::from_origin_size(
+			Vec2::new(x as f32, y as f32) * f,
+			Size::new(w as f32, h as f32) * Size::from(f),
+		)
 	}
 
 	/// The tiles of level `n` over image-px rectangle `vis`, with half a
 	/// tile of margin.
-	fn over(&self, n: usize, vis: [f32; 4]) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
+	fn over(&self, n: usize, vis: Rect) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
 		let f = self.factor(n);
 		let m = IMAGE_TILE as f32 / 2.0;
-		let rect = [vis[0] / f[0] - m, vis[1] / f[1] - m, vis[2] / f[0] + m, vis[3] / f[1] + m];
-		if vis[2] <= vis[0] || vis[3] <= vis[1] {
+		if vis.w <= 0.0 || vis.h <= 0.0 {
 			return (0..0, 0..0);
 		}
+		let rect = Rect::from_corners(vis.origin() / f - m, vis.max() / f + m);
 		camera::tiles_over(self.sizes[n], IMAGE_TILE, rect)
 	}
 
@@ -990,8 +994,9 @@ impl Pyramid {
 					self.needed.push((level, col, row));
 				}
 			}
-			let dist =
-				|&(_, c, r): &Cell3| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
+			let dist = |&(_, c, r): &Cell3| {
+				Vec2::new(c as f32 + 0.5, r as f32 + 0.5).distance(Vec2::from(center))
+			};
 			self.needed[start..].sort_by(|a, b| dist(a).total_cmp(&dist(b)));
 		}
 		// Request what is missing.
@@ -1039,7 +1044,7 @@ impl Pyramid {
 				self.asked.extend(missing_full.iter().copied());
 				let mut want: Vec<(u32, u32)> = self.asked.iter().copied().collect();
 				let dist = |&(c, r): &(u32, u32)| {
-					(c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1])
+					Vec2::new(c as f32 + 0.5, r as f32 + 0.5).distance(Vec2::from(center))
 				};
 				want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
 				self.crop = Some(stencil_code::work::spawn(Crop { full, want }, wake.clone()));
@@ -1102,7 +1107,7 @@ impl Pyramid {
 		draws.clear();
 		if let Some(key) = self.thumb_key {
 			let [w, h] = self.sizes[0];
-			draws.push(Draw { rect: [0.0, 0.0, w as f32, h as f32], key });
+			draws.push(Draw { rect: Rect::new(0.0, 0.0, w as f32, h as f32), key });
 		}
 		for n in (level..=cover).rev() {
 			let (cols, rows) = if n == cover {
@@ -1252,14 +1257,14 @@ mod tests {
 	#[test]
 	fn previews_decode_at_the_fitted_level_within_the_slack() {
 		// 6000 px fitted in 1560 device px: ¼ (1500 px) is within 15%.
-		assert_eq!(preview_shift([6000, 4000], [1560.0, 1100.0]), 2);
-		assert_eq!(preview_shift([6000, 4000], [1800.0, 1300.0]), 1);
-		assert_eq!(preview_shift([6000, 4000], [3200.0, 2200.0]), 1);
+		assert_eq!(preview_shift([6000, 4000], Size::new(1560.0, 1100.0)), 2);
+		assert_eq!(preview_shift([6000, 4000], Size::new(1800.0, 1300.0)), 1);
+		assert_eq!(preview_shift([6000, 4000], Size::new(3200.0, 2200.0)), 1);
 		// Never past ⅛ nor the cover; never above the image.
-		assert_eq!(preview_shift([6000, 4000], [100.0, 100.0]), 3);
-		assert_eq!(preview_shift([1500, 1000], [100.0, 100.0]), 1);
-		assert_eq!(preview_shift([6000, 4000], [8000.0, 8000.0]), 0);
-		assert_eq!(preview_shift([6000, 4000], [0.0, 0.0]), 3);
+		assert_eq!(preview_shift([6000, 4000], Size::new(100.0, 100.0)), 3);
+		assert_eq!(preview_shift([1500, 1000], Size::new(100.0, 100.0)), 1);
+		assert_eq!(preview_shift([6000, 4000], Size::new(8000.0, 8000.0)), 0);
+		assert_eq!(preview_shift([6000, 4000], Size::ZERO), 3);
 	}
 
 	#[test]

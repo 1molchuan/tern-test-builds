@@ -8,6 +8,7 @@ use std::{
 };
 
 use stencil_hash::HashMap;
+use stencil_math::Vec2;
 use stencil_ui::{EventKind, HasUi, Items, NodeId, PointerButton, Tag, Ui};
 
 use super::{decorative_glyph, rows};
@@ -264,13 +265,13 @@ impl<A: HasUi> Table<A> {
 	}
 
 	/// Invokes a callback for a secondary press on a virtual row.
-	pub fn on_menu(&self, ui: &mut Ui<A>, callback: impl Fn(&mut A, usize, (f32, f32)) + 'static) {
+	pub fn on_menu(&self, ui: &mut Ui<A>, callback: impl Fn(&mut A, usize, Vec2) + 'static) {
 		let body = self.body;
 		ui.on(self.scroller, EventKind::PointerDown, move |app: &mut A, ev| {
 			if ev.button == PointerButton::Secondary
 				&& let Some(row) = app.ui().item_index(body, ev.target)
 			{
-				callback(app, row, (ev.x, ev.y));
+				callback(app, row, Vec2::new(ev.x, ev.y));
 			}
 		});
 	}

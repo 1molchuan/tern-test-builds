@@ -14,6 +14,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
+use stencil_math::Vec2;
 use stencil_ui::{
 	ComputedStyle, ImageFnId,
 	css::{
@@ -144,7 +145,8 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 }
 
 /// The mesh over a `w` × `h` tile.
-fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx::Paint> {
+fn to_gfx(style: &ComputedStyle, args: &[Value], size: gfx::Size) -> Option<gfx::Paint> {
+	let (w, h) = (size.w, size.h);
 	let mesh = args.first()?.native::<MeshGradient>()?;
 	let cx = style.length_context(w);
 	let cy = style.length_context(h);
@@ -153,7 +155,7 @@ fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx
 			.vertices
 			.iter()
 			.map(|v| gfx::MeshVertex {
-				position: [v.position[0].resolve(&cx), v.position[1].resolve(&cy)],
+				position: Vec2::new(v.position[0].resolve(&cx), v.position[1].resolve(&cy)),
 				color:    v.color,
 			})
 			.collect::<Vec<_>>()

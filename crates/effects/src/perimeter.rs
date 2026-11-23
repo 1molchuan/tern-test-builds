@@ -110,7 +110,8 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 }
 
 /// The gradient around a `w` × `h` tile.
-fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx::Paint> {
+fn to_gfx(style: &ComputedStyle, args: &[Value], size: gfx::Size) -> Option<gfx::Paint> {
+	let (w, h) = (size.w, size.h);
 	let perimeter = args.first()?.native::<PerimeterGradient>()?;
 	let rect = gfx::Rect::new(0.0, 0.0, w, h);
 	let r = perimeter

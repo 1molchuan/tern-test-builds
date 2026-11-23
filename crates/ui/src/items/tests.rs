@@ -123,7 +123,7 @@ fn a_virtual_container_reports_its_own_padding() {
 	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
-	assert_eq!(d.node(c).layout.padding[0], 10.0, "the stand-in for the items above is layout's");
+	assert_eq!(d.node(c).layout.padding.top, 10.0, "the stand-in for the items above is layout's");
 	assert_eq!(d.item_top(c, 500), 10.0 + 500.0 * 40.0);
 }
 
@@ -491,7 +491,7 @@ fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 		assert!(wanted.start >= last, "{step}: {wanted:?} after {last}");
 		last = wanted.start;
 		let pads = d.node(c).layout.padding;
-		assert!(pads[0] + pads[2] <= MAX_EXTENT);
+		assert!(pads.vertical() <= MAX_EXTENT);
 		// What shows is the window, wherever it maps.
 		let shown = d.mounted_items(c).find(|&i| {
 			let el = d.item_element(c, i).expect("mounted");
@@ -635,7 +635,7 @@ fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
 	d.flush();
 
 	assert_eq!(
-		d.node(c).layout.padding[0],
+		d.node(c).layout.padding.top,
 		20.0,
 		"scroller {:?}, container {:?}, canonical origin {}",
 		d.box_size(s),

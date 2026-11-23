@@ -14,6 +14,7 @@ use stencil_effects::{
 	shape::ShapeUnion,
 	warp::{Dissolve, SnapshotWarp},
 };
+use stencil_math::Vec2;
 use stencil_ui::css::{
 	DeclValue, FilterFn, Image, Length, LengthContext, Native, Property as P, Property, Scheme,
 	Value, interpolate, parse_inline, parse_stylesheet, parse_value, resolve_unresolved,
@@ -319,7 +320,7 @@ fn fill_topology_interpolates_or_switches_discretely() {
 	};
 	let field: &ColorField = image_arg(&images[0]);
 	assert_eq!(field.anchors[0].radius, Length::Px(20.0));
-	assert_eq!(field.anchors[0].frequency, [1.0, 2.0]);
+	assert_eq!(field.anchors[0].frequency, Vec2::new(1.0, 2.0));
 	assert_eq!(field.anchors[0].amplitude, [Length::Px(2.0), Length::Px(4.0)]);
 	assert_ne!(Value::Color(field.anchors[0].color), value(P::Color, "red"));
 	let extra =

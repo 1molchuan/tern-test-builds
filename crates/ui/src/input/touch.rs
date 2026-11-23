@@ -77,6 +77,7 @@ use super::{
 use crate::{
 	Document, HasUi, NodeId, SelectionHandles,
 	css::{Keyword, Property, Value},
+	gfx::Vec2,
 };
 
 /// A finger on the screen.
@@ -85,7 +86,7 @@ struct Contact {
 	/// Pointer id.
 	id:     u32,
 	/// Last position, viewport CSS px.
-	pos:    [f32; 2],
+	pos:    Vec2,
 	/// The element it touched down on (the root when it hit nothing).
 	target: NodeId,
 	/// Its events go straight to `target`, outside the press machinery.
@@ -154,9 +155,9 @@ struct Pan {
 	/// The scroll container it pans.
 	node:    NodeId,
 	/// The finger's last position.
-	last:    [f32; 2],
+	last:    Vec2,
 	/// Finger travel past the edges ([`momentum::drag`]).
-	stretch: [f32; 2],
+	stretch: Vec2,
 	/// Recent finger positions with their document times (moves within one
 	/// frame share a sample).
 	samples: momentum::Tracker,
@@ -165,7 +166,7 @@ struct Pan {
 impl Pan {
 	/// Scroll velocity when the finger lifts (CSS px per ms, scroll-delta
 	/// convention: the opposite of the finger's).
-	fn velocity(&self) -> [f32; 2] {
+	fn velocity(&self) -> Vec2 {
 		self.samples.velocity().map(|v| -v)
 	}
 }
@@ -181,7 +182,7 @@ enum Mode {
 		/// The finger.
 		id:    u32,
 		/// Where it touched down.
-		start: [f32; 2],
+		start: Vec2,
 	},
 	/// The first finger's press moves on as pointer moves (the document
 	/// kept it, or it long-pressed); its lift clicks nothing.
@@ -256,13 +257,12 @@ impl TouchState {
 }
 
 /// The two tracked fingers' centroid, distance and angle (degrees).
-fn span(contacts: &[Contact]) -> Option<([f32; 2], f32, f32)> {
+fn span(contacts: &[Contact]) -> Option<(Vec2, f32, f32)> {
 	let [a, b] = contacts else {
 		return None;
 	};
-	let (dx, dy) = (b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]);
-	let centroid = [f32::midpoint(a.pos[0], b.pos[0]), f32::midpoint(a.pos[1], b.pos[1])];
-	Some((centroid, dx.hypot(dy), dy.atan2(dx).to_degrees()))
+	let delta = b.pos - a.pos;
+	Some((a.pos.midpoint(b.pos), delta.length(), delta.y.atan2(delta.x).to_degrees()))
 }
 
 /// `degrees` wrapped into `(-180, 180]`.
@@ -276,7 +276,7 @@ fn wrap(degrees: f32) -> f32 {
 fn pinch_step<A: HasUi>(
 	app: &mut A,
 	target: NodeId,
-	pos: [f32; 2],
+	pos: Vec2,
 	scale: f32,
 	degrees: f32,
 	phase: ScrollPhase,
@@ -303,7 +303,7 @@ fn pinch_step<A: HasUi>(
 /// axis is not `auto` ([`scroll::stops_chain`], whether or not it has
 /// anything to scroll), and at an element whose `touch-action` forbids
 /// panning that axis (only containers below it may pan).
-fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
+fn pan_target(doc: &Document, from: NodeId, delta: Vec2) -> Option<NodeId> {
 	let axis = usize::from(delta[1].abs() >= delta[0].abs());
 	let d = delta[axis];
 	let moving = [axis == 0, axis == 1];
@@ -437,7 +437,7 @@ pub(super) fn down<A: HasUi>(
 			let first = doc.input.touch.contacts[0].id;
 			let mut ran = match mode {
 				Mode::Pan(pan) => {
-					momentum::release(doc, pan.node, [0.0; 2], true);
+					momentum::release(doc, pan.node, Vec2::ZERO, true);
 					false
 				},
 				_ => pointer::cancel(app, first),
@@ -475,8 +475,8 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 	match &mut doc.input.touch.mode {
 		Mode::Press { id: pressing, start } if *pressing == id => {
 			let start = *start;
-			let moved = [start[0] - p.pos[0], start[1] - p.pos[1]];
-			if moved[0].hypot(moved[1]) <= slop {
+			let moved = start - p.pos;
+			if moved.length() <= slop {
 				return pointer::moved(app, hit, p);
 			}
 			doc.input.touch.long_due = None;
@@ -556,8 +556,8 @@ fn go_raw(doc: &mut Document, id: u32) {
 }
 
 /// Pans by the finger's move to `pos`.
-fn pan_to(doc: &mut Document, pan: &mut Pan, pos: [f32; 2], phase: ScrollPhase) {
-	let delta = [pan.last[0] - pos[0], pan.last[1] - pos[1]];
+fn pan_to(doc: &mut Document, pan: &mut Pan, pos: Vec2, phase: ScrollPhase) {
+	let delta = pan.last - pos;
 	pan.last = pos;
 	pan.samples.sample(doc.now, pos);
 	momentum::drag(doc, pan.node, delta, &mut pan.stretch, phase);
@@ -592,7 +592,7 @@ fn touch_selects(doc: &Document) -> bool {
 
 /// The focused input whose host text's frame holds viewport point `pos`
 /// (its taps and long presses select there, not in what lies under it).
-pub(super) fn host_frame(doc: &Document, pos: [f32; 2]) -> Option<NodeId> {
+pub(super) fn host_frame(doc: &Document, pos: Vec2) -> Option<NodeId> {
 	let node = doc.input.focused?;
 	doc.host_text(node)
 		.is_some_and(|text| handles::inside(text.frame, pos))
@@ -602,7 +602,7 @@ pub(super) fn host_frame(doc: &Document, pos: [f32; 2]) -> Option<NodeId> {
 /// Whether a finger pressing `target` at viewport point `pos` presses where
 /// the host's text interaction handles touches: on the focused input it
 /// edits ([`Document::host_interacts`]), or inside its host text's frame.
-pub(super) fn host_owned(doc: &Document, target: NodeId, pos: [f32; 2]) -> bool {
+pub(super) fn host_owned(doc: &Document, target: NodeId, pos: Vec2) -> bool {
 	doc.input
 		.focused
 		.filter(|&node| doc.host_interacts(node))
@@ -718,7 +718,7 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 			pointer::cancel(app, id)
 		},
 		Mode::Pan(pan) if pan.id == id => {
-			momentum::release(doc, pan.node, [0.0; 2], true);
+			momentum::release(doc, pan.node, Vec2::ZERO, true);
 			lift(doc, id);
 			true
 		},

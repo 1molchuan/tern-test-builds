@@ -553,7 +553,7 @@ pub enum Control {
 	/// element's web view, `web`).
 	Tree(Option<String>),
 	/// `pick x y`: the element at a viewport point.
-	Pick(f32, f32),
+	Pick(stencil_platform::Vec2),
 	/// `state`: the app's own state
 	/// ([`App::state`](stencil_window::App::state)).
 	State,
@@ -596,7 +596,7 @@ pub enum Control {
 	/// spans and events ([`trace_json`]).
 	Trace(TraceCmd),
 	/// `resize W H`: the viewport or window content, without a settle.
-	Resize(f32, f32),
+	Resize(stencil_platform::Size),
 	/// `quit`: stop the server, or end the live app (every window closes,
 	/// the endpoint goes and the process exits) once the reply went out.
 	Quit,
@@ -623,11 +623,13 @@ impl Control {
 			"dump" => Ok(Self::Dump(selector())),
 			"tree" => Ok(Self::Tree(selector())),
 			"pick" => match numbers().as_deref() {
-				Some(&[x, y]) => Ok(Self::Pick(x, y)),
+				Some(&[x, y]) => Ok(Self::Pick(stencil_platform::Vec2::new(x, y))),
 				_ => Err("pick: expected x y".to_owned()),
 			},
 			"resize" => match numbers().as_deref() {
-				Some(&[w, h]) if w >= 1.0 && h >= 1.0 => Ok(Self::Resize(w, h)),
+				Some(&[w, h]) if w >= 1.0 && h >= 1.0 => {
+					Ok(Self::Resize(stencil_platform::Size::new(w, h)))
+				},
 				_ => Err("resize: expected W H (positive)".to_owned()),
 			},
 			"state" => bare(Self::State),
@@ -1125,7 +1127,10 @@ mod tests {
 			Control::parse("dump #pal .ck-item"),
 			Some(Ok(Control::Dump(Some("#pal .ck-item".to_owned()))))
 		);
-		assert_eq!(Control::parse("pick 3 4.5"), Some(Ok(Control::Pick(3.0, 4.5))));
+		assert_eq!(
+			Control::parse("pick 3 4.5"),
+			Some(Ok(Control::Pick(stencil_platform::Vec2::new(3.0, 4.5))))
+		);
 		assert_eq!(
 			Control::parse("resize 0 10"),
 			Some(Err("resize: expected W H (positive)".to_owned()))

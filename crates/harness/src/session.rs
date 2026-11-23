@@ -114,6 +114,7 @@ mod run;
 
 use driver::SessionDriver;
 pub use run::{run_file, run_file_observed};
+use stencil_math::Vec2;
 
 /// The wall clock headless sessions pin ([`stencil_time::clock`]): the
 /// reference harness's fixed `Date`, 2026-09-27T12:00:00Z.
@@ -189,7 +190,7 @@ struct Slot<A: 'static> {
 	/// bare windows, [`platform::WindowOptions::translucent`]).
 	transparent: bool,
 	/// Pointer position in viewport CSS px.
-	pointer:     [f32; 2],
+	pointer:     platform::Vec2,
 	/// Fingers the scenario holds on its touch screen.
 	touches:     synth::Touches,
 	/// The modifier keys the scenario holds down (`keydown Meta` until
@@ -425,7 +426,7 @@ pub enum RunError {
 pub struct SizeOverride {
 	/// Forces the initial viewport size in CSS px, replacing leading `size`
 	/// commands.
-	pub size:  Option<[f32; 2]>,
+	pub size:  Option<platform::Size>,
 	/// Default device scale (a `size W H S` command still overrides it).
 	pub scale: Option<f32>,
 }
@@ -500,7 +501,7 @@ impl<A: Harness> Session<A> {
 			renderer: Renderer::new(&gpu),
 			viewport,
 			frame_state: FrameState::default(),
-			pointer: [viewport.width / 2.0, viewport.height / 2.0],
+			pointer: Vec2::new(viewport.width / 2.0, viewport.height / 2.0),
 			touches: synth::Touches::default(),
 			held: Modifiers::default(),
 			extensions: A::extensions(),
@@ -587,7 +588,7 @@ impl<A: Harness> Session<A> {
 				renderer: Renderer::new(&self.gpu),
 				viewport,
 				frame_state: FrameState::default(),
-				pointer: [viewport.width / 2.0, viewport.height / 2.0],
+				pointer: Vec2::new(viewport.width / 2.0, viewport.height / 2.0),
 				touches: synth::Touches::default(),
 				held: Modifiers::default(),
 				extensions: A::extensions(),
@@ -763,7 +764,7 @@ impl<A: Harness> Session<A> {
 		for i in 0..self.docs.len() {
 			let v = self.docs[i].slot.viewport;
 			self.set_viewport(i, Viewport { scale, ..v });
-			self.docs[i].slot.pointer = [v.width / 2.0, v.height / 2.0];
+			self.docs[i].slot.pointer = platform::Vec2::new(v.width / 2.0, v.height / 2.0);
 			self.docs[i].slot.touches = synth::Touches::default();
 			if i > 0 {
 				let system = self.media.system.preferences();

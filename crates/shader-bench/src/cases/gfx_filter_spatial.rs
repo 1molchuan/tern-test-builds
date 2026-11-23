@@ -8,9 +8,9 @@ use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{
 	Filter, Fragment, FragmentId, Gpu, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene, Shape,
-	ShapeSet,
-	glam::{Mat4, Vec3},
+	ShapeSet, Size,
 };
+use stencil_math::{Mat4, Vec2, Vec3};
 
 use crate::harness::Case;
 
@@ -80,7 +80,7 @@ fn ramp(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
 
 fn ripple() -> Filter {
 	gpu::ripple(gpu::Ripple {
-		center:    [640.0, 400.0],
+		center:    Vec2::new(640.0, 400.0),
 		time:      2.0,
 		amplitude: 6.0,
 		frequency: 9.0,
@@ -100,16 +100,27 @@ fn rotated() -> Mat4 {
 }
 
 fn perspective() -> Mat4 {
-	let mut m = Mat4::from_translation(Vec3::new(640.0, 400.0, 0.0)) * Mat4::from_rotation_y(0.25);
-	m.x_axis.w = 0.00012;
-	m * Mat4::from_translation(Vec3::new(-640.0, -400.0, 0.0))
+	let project = Mat4::from_cols(
+		stencil_math::Vec4::new(1.0, 0.0, 0.0, 0.00012),
+		stencil_math::Vec4::Y,
+		stencil_math::Vec4::Z,
+		stencil_math::Vec4::W,
+	);
+	Mat4::from_translation(Vec3::new(640.0, 400.0, 0.0))
+		* Mat4::from_rotation_y(0.25)
+		* project
+		* Mat4::from_translation(Vec3::new(-640.0, -400.0, 0.0))
 }
 
 /// The inverse horizon crosses the backdrop's rectangular raster outside its
 /// projected shape, exercising the nonpositive homogeneous-divisor path.
 fn horizon() -> Mat4 {
-	let mut project = Mat4::IDENTITY;
-	project.y_axis.w = 0.0018;
+	let project = Mat4::from_cols(
+		stencil_math::Vec4::X,
+		stencil_math::Vec4::new(0.0, 1.0, 0.0, 0.0018),
+		stencil_math::Vec4::Z,
+		stencil_math::Vec4::W,
+	);
 	Mat4::from_translation(Vec3::new(640.0, 400.0, 0.0))
 		* Mat4::from_rotation_z(0.6)
 		* project
@@ -168,7 +179,7 @@ fn crop_blur(mask: ImageId) -> Scene {
 	let fragment = Arc::new(Fragment {
 		id:      FragmentId::next(),
 		version: 1,
-		size:    [1280.0, 800.0],
+		size:    Size::new(1280.0, 800.0),
 		scene:   fragment_scene,
 	});
 	let mut scene = Scene::new();
@@ -194,7 +205,7 @@ fn backdrop_lens(transform: Mat4) -> Scene {
 		gpu::analytic_lens(
 			gpu::AnalyticLens {
 				shape:    set.clone(),
-				strength: [10.0, 12.0, 14.0],
+				strength: Vec3::new(10.0, 12.0, 14.0),
 				band:     150.0,
 				pre_blur: 0.0,
 			},

@@ -13,6 +13,7 @@
 
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
+use stencil_math::Rect;
 use stencil_tern::view::Tern;
 
 use crate::hermetic;
@@ -28,9 +29,10 @@ fn link(session: &mut Session<Tern>) -> Value {
 	run(session, "state").expect("state")["term_link"].clone()
 }
 
-/// The underline's visible segments: left, width and bottom in the
-/// viewport.
-fn segments(session: &mut Session<Tern>) -> Vec<[f32; 3]> {
+/// The underline's visible segments in the viewport: a zero-height rect
+/// whose `x` and `w` are the segment's left and width and whose `y` is its
+/// bottom.
+fn segments(session: &mut Session<Tern>) -> Vec<Rect> {
 	let dump = run(session, "dump .tn-link.on>span").expect("dump");
 	dump["elements"]
 		.as_array()
@@ -39,14 +41,14 @@ fn segments(session: &mut Session<Tern>) -> Vec<[f32; 3]> {
 		.filter(|e| e["visible"] != false)
 		.map(|e| {
 			let r = |i: usize| e["rect"][i].as_f64().expect("rect") as f32;
-			[r(0), r(2), r(1) + r(3)]
+			Rect::new(r(0), r(1) + r(3), r(2), 0.0)
 		})
-		.filter(|&[_, w, _]| w > 0.0)
+		.filter(|s| s.w > 0.0)
 		.collect()
 }
 
 /// The viewport rects of the cells link `link` covers, a row each.
-fn cells(session: &mut Session<Tern>, link: &Value) -> Vec<[f32; 4]> {
+fn cells(session: &mut Session<Tern>, link: &Value) -> Vec<Rect> {
 	let n = |key: &str| u16::try_from(link[key].as_u64().expect(key)).expect(key);
 	let (pane, row, from, len, rows) =
 		(link["pane"].as_u64().expect("pane"), n("row"), n("from"), n("cols"), n("rows"));
@@ -60,14 +62,14 @@ fn cells(session: &mut Session<Tern>, link: &Value) -> Vec<[f32; 4]> {
 		.cols();
 	let grid = app.stage.grid(pane).expect("the pane's grid");
 	let (mut at, end) = (u32::from(from), u32::from(from) + u32::from(len));
-	let mut out = Vec::new();
+	let mut out: Vec<Rect> = Vec::new();
 	for r in 0..rows {
 		let stop = end.min(u32::from(width) * u32::from(r + 1));
 		let (col, cols) = (at - u32::from(width) * u32::from(r), stop - at);
 		let rect = grid
 			.cell_rect(&mut app.ui, row + r, col as u16, cols as u16)
 			.expect("a measured grid");
-		out.push([rect.x, rect.y, rect.w, rect.h]);
+		out.push(rect);
 		at = stop;
 	}
 	out
@@ -84,9 +86,20 @@ fn underline_on_link(session: &mut Session<Tern>, when: &str) {
 	}
 	let cells = cells(session, &link);
 	assert_eq!(segs.len(), cells.len(), "{when}: a segment per row of {link}: {segs:?}");
-	for ([x, w, bottom], [cx, cy, cw, ch]) in segs.into_iter().zip(cells) {
-		assert!((x - cx).abs() < 0.5 && (w - cw).abs() < 0.5, "{when}: {x}+{w} under {cx}+{cw}");
-		assert!(cy < bottom && bottom <= cy + ch + 0.5, "{when}: {bottom} in {cy}+{ch}");
+	for (seg, cell) in segs.into_iter().zip(cells) {
+		let (x, w, bottom) = (seg.x, seg.w, seg.y);
+		assert!(
+			(x - cell.x).abs() < 0.5 && (w - cell.w).abs() < 0.5,
+			"{when}: {x}+{w} under {}+{}",
+			cell.x,
+			cell.w
+		);
+		assert!(
+			cell.y < bottom && bottom <= cell.y + cell.h + 0.5,
+			"{when}: {bottom} in {}+{}",
+			cell.y,
+			cell.h
+		);
 	}
 }
 
@@ -110,7 +123,8 @@ fn a_selected_url_offers_its_link_items() {
 		let cell = grid
 			.cell_rect(&mut app.ui, 0, col, 1)
 			.expect("a measured grid");
-		(cell.x + cell.w / 2.0, cell.y + cell.h / 2.0)
+		let c = cell.center();
+		(c.x, c.y)
 	};
 	// The space before the URL to the sentence's dot after it.
 	let (from, to, word) = (center(3), center(25), center(1));
@@ -165,7 +179,8 @@ fn the_underline_follows_the_link_when_the_pane_reflows() {
 	let cell = grid
 		.cell_rect(&mut app.ui, 1, 2, 1)
 		.expect("a measured grid");
-	let (x, y) = (cell.x + cell.w / 2.0, cell.y + cell.h / 2.0);
+	let c = cell.center();
+	let (x, y) = (c.x, c.y);
 	run(&mut session, &format!("move {x} {y}"));
 	run(&mut session, "keydown Meta");
 	run(&mut session, "link-read");

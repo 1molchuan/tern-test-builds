@@ -13,6 +13,7 @@ reduce-transparency = ["stencil-ui/reduce-transparency"]
 stencil-hash.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
+stencil-math.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 

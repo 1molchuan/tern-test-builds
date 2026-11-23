@@ -471,12 +471,12 @@ pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
 	}
 	let cached = p.radii.get_or_init(Box::default);
 	if let Some((size, radii)) = cached.get()
-		&& size == [w, h]
+		&& size == gfx::Size::new(w, h)
 	{
 		return radii;
 	}
 	let radii = convert::radii(&n.style.computed, w, h);
-	cached.set(Some(([w, h], radii)));
+	cached.set(Some((gfx::Size::new(w, h), radii)));
 	radii
 }
 

@@ -283,7 +283,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	cx.ui.toggle_class(el, "inline", inline);
 	let zoom = cx.st.zoom;
 	let line = cx.st.text_line();
-	let cw = cx.env.cell.0.max(1.0);
+	let cw = cx.env.cell.w.max(1.0);
 	let sans = cx.st.sans;
 	let measured_width = cx.ui.box_size(el).w;
 	let width = if measured_width > 0.0 {
@@ -1882,7 +1882,10 @@ pub(crate) fn reveal_hit<A: HasUi>(
 		cx.st.text_line()
 	};
 	let r = cx.ui.rect(container);
-	Some(Err(gfx::Rect::new(r.x, r.y + top, r.w, h.max(1.0))))
+	Some(Err(gfx::Rect::from_origin_size(
+		r.origin() + gfx::Vec2::new(0.0, top),
+		gfx::Size::new(r.w, h.max(1.0)),
+	)))
 }
 
 /// Width in cells from the wire ([`text::cells`]: a wide character takes
@@ -1999,7 +2002,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		_ => return,
 	}
 	let el = m.el;
-	let cell = cx.env.cell.0;
+	let cell = cx.env.cell.w;
 	let zoom = cx.st.zoom;
 	let pad = CELL_PAD * zoom;
 	let available = cx.ui.box_size(el).w + pad;

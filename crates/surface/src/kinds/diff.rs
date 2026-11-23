@@ -991,7 +991,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			.max()
 			.unwrap_or(0);
 	}
-	s.cell = cx.st.css(cx.env.cell.0);
+	s.cell = cx.st.css(cx.env.cell.w);
 	s.line = cx.st.css(cx.st.line);
 	// The path only picks the grammar: the enclosing card's head names it.
 	s.path = p
@@ -1045,7 +1045,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.grammar = grammar;
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
-	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.0;
+	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.w;
 	ui.style(dom.body)
 		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let mode = match p.str("mode") {
@@ -1094,7 +1094,7 @@ fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Eve
 	if s.wrap != Some(false) {
 		return;
 	}
-	let [dx, dy] = ev.delta;
+	let (dx, dy) = (ev.delta.x, ev.delta.y);
 	let sideways = dx != 0.0;
 	let dx = if ev.mods.shift && dx == 0.0 { dy } else { dx };
 	if dx == 0.0 || (dx.abs() < dy.abs() && !ev.mods.shift) {
@@ -1133,7 +1133,7 @@ fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Eve
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let root = m.el;
 	let width = cx.ui.box_size(root).w;
-	let cell = cx.env.cell.0.max(1.0);
+	let cell = cx.env.cell.w.max(1.0);
 	let s = m.state::<DiffState>();
 	let Some(dom) = s.dom.filter(|_| s.auto) else {
 		return;

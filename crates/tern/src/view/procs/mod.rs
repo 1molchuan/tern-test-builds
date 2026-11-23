@@ -57,6 +57,7 @@ use std::{
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, rows as vrows};
+use stencil_math::DVec2;
 use stencil_procs::{Proc, Snapshot};
 use stencil_sys::process::Signal;
 use stencil_tern_icons::Icon;
@@ -446,7 +447,7 @@ impl Trace {
 			.map(|(i, share)| {
 				let x = stencil_kit::meter::at((HISTORY + i).saturating_sub(n), HISTORY);
 				let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * (h - 2.0)) / h;
-				Some((x, y))
+				Some(DVec2::new(x, y))
 			})
 			.collect();
 		let (line, area) = stencil_kit::meter::paths(&points, w, h, h);

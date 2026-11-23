@@ -29,7 +29,7 @@
 use smallvec::SmallVec;
 
 use super::{ScrollPhase, scroll};
-use crate::{Document, NodeId, css::Keyword};
+use crate::{Document, NodeId, css::Keyword, gfx::Vec2};
 
 /// Overscroll (px) and spring velocity (px per ms) under which the spring
 /// is at rest.
@@ -43,13 +43,13 @@ const VELOCITY_WINDOW_MS: f64 = 100.0;
 /// first: its velocity when the fingers lift.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Tracker {
-	samples: SmallVec<[(f64, [f32; 2]); 8]>,
+	samples: SmallVec<[(f64, Vec2); 8]>,
 }
 
 impl Tracker {
 	/// Records position `pos` at time `now` (ms), forgetting samples older
 	/// than the velocity window (moves at one time share a sample).
-	pub(super) fn sample(&mut self, now: f64, pos: [f32; 2]) {
+	pub(super) fn sample(&mut self, now: f64, pos: Vec2) {
 		match self.samples.last_mut() {
 			Some((t, p)) if *t == now => *p = pos,
 			_ => self.samples.push((now, pos)),
@@ -58,16 +58,16 @@ impl Tracker {
 	}
 
 	/// Velocity over the window, px per ms (zero under 1 ms of samples).
-	pub(super) fn velocity(&self) -> [f32; 2] {
+	pub(super) fn velocity(&self) -> Vec2 {
 		let (Some(&(t0, p0)), Some(&(t1, p1))) = (self.samples.first(), self.samples.last()) else {
-			return [0.0; 2];
+			return Vec2::ZERO;
 		};
 		#[expect(clippy::cast_possible_truncation, reason = "a window of ms")]
 		let dt = (t1 - t0) as f32;
 		if dt < 1.0 {
-			return [0.0; 2];
+			return Vec2::ZERO;
 		}
-		[(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt]
+		(p1 - p0) / dt
 	}
 }
 
@@ -78,11 +78,11 @@ pub(super) struct Motion {
 	node:   NodeId,
 	/// Momentum velocity per axis, CSS px per ms (scroll-delta convention);
 	/// zero once stopped.
-	fling:  [f32; 2],
+	fling:  Vec2,
 	/// Whether the momentum phase was reported begun.
 	began:  bool,
 	/// Overscroll spring velocity per axis, CSS px per ms.
-	spring: [f32; 2],
+	spring: Vec2,
 	/// Document time of the last step.
 	last:   f64,
 }
@@ -120,7 +120,7 @@ fn bounces(doc: &Document, node: NodeId, axis: usize) -> bool {
 }
 
 /// Sets `node`'s overscroll, repainting it when it changed.
-fn set_overscroll(doc: &mut Document, node: NodeId, over: [f32; 2]) {
+fn set_overscroll(doc: &mut Document, node: NodeId, over: Vec2) {
 	if doc.node(node).input.overscroll != over {
 		doc.node_mut(node).input.overscroll = over;
 		doc.mark_scrolled(node);
@@ -130,12 +130,12 @@ fn set_overscroll(doc: &mut Document, node: NodeId, over: [f32; 2]) {
 /// Stops the momentum of `motion` (its spring goes on), reporting the
 /// momentum's end when it had begun.
 fn stop_fling(doc: &mut Document, motion: &mut Motion) {
-	if motion.fling == [0.0; 2] {
+	if motion.fling == Vec2::ZERO {
 		return;
 	}
-	motion.fling = [0.0; 2];
+	motion.fling = Vec2::ZERO;
 	if motion.began && doc.contains(motion.node) {
-		scroll::pan(doc, motion.node, [0.0; 2], ScrollPhase::None, ScrollPhase::Canceled);
+		scroll::pan(doc, motion.node, Vec2::ZERO, ScrollPhase::None, ScrollPhase::Canceled);
 	}
 }
 
@@ -146,7 +146,7 @@ pub(super) fn catch(doc: &mut Document, from: NodeId) -> bool {
 	let mut caught = false;
 	for motion in &mut motions {
 		let on_path = motion.node == from || doc.ancestors(from).any(|n| n == motion.node);
-		if on_path && motion.fling != [0.0; 2] {
+		if on_path && motion.fling != Vec2::ZERO {
 			stop_fling(doc, motion);
 			caught = true;
 		}
@@ -157,9 +157,9 @@ pub(super) fn catch(doc: &mut Document, from: NodeId) -> bool {
 
 /// A pan of `node` starts: its motion stops, and its overscroll becomes the
 /// finger stretch the pan continues from.
-pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
+pub(super) fn grab(doc: &mut Document, node: NodeId) -> Vec2 {
 	if !doc.contains(node) {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	}
 	let mut motions = std::mem::take(&mut doc.input.motions);
 	motions.retain_mut(|motion| {
@@ -172,7 +172,7 @@ pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
 	let over = doc.node(node).input.overscroll;
 	let dim = doc.client_size(node);
 	let k = doc.host.tuning.rubber_band_resistance;
-	[stretch_of(k, over[0], dim.w), stretch_of(k, over[1], dim.h)]
+	Vec2::new(stretch_of(k, over.x, dim.w), stretch_of(k, over.y, dim.h))
 }
 
 /// A pan step: scrolls `node` by `delta` (scroll-delta convention; a
@@ -181,8 +181,8 @@ pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
 pub(super) fn drag(
 	doc: &mut Document,
 	node: NodeId,
-	delta: [f32; 2],
-	stretch: &mut [f32; 2],
+	delta: Vec2,
+	stretch: &mut Vec2,
 	phase: ScrollPhase,
 ) {
 	if !doc.contains(node) {
@@ -212,13 +212,13 @@ pub(super) fn drag(
 	}
 	let dim = doc.client_size(node);
 	let k = doc.host.tuning.rubber_band_resistance;
-	set_overscroll(doc, node, [resist(k, stretch[0], dim.w), resist(k, stretch[1], dim.h)]);
+	set_overscroll(doc, node, Vec2::new(resist(k, stretch.x, dim.w), resist(k, stretch.y, dim.h)));
 }
 
 /// The pan of `node` ended (`canceled`: taken away): momentum at
 /// `velocity` (CSS px per ms, scroll-delta convention) on the axes that are
 /// not stretched and fast enough, and the spring back of the others.
-pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], canceled: bool) {
+pub(super) fn release(doc: &mut Document, node: NodeId, velocity: Vec2, canceled: bool) {
 	if !doc.contains(node) {
 		return;
 	}
@@ -227,21 +227,26 @@ pub(super) fn release(doc: &mut Document, node: NodeId, velocity: [f32; 2], canc
 	} else {
 		ScrollPhase::Ended
 	};
-	scroll::pan(doc, node, [0.0; 2], phase, ScrollPhase::None);
+	scroll::pan(doc, node, Vec2::ZERO, phase, ScrollPhase::None);
 	let over = doc.node(node).input.overscroll;
-	let fast = !canceled && velocity[0].hypot(velocity[1]) >= doc.host.tuning.fling_min;
-	let fling = [0, 1].map(|axis| {
-		if fast && over[axis] == 0.0 {
-			velocity[axis]
+	let fast = !canceled && velocity.length() >= doc.host.tuning.fling_min;
+	let fling = Vec2::new(
+		if fast && over.x == 0.0 {
+			velocity.x
 		} else {
 			0.0
-		}
-	});
-	if fling != [0.0; 2] || over != [0.0; 2] {
+		},
+		if fast && over.y == 0.0 {
+			velocity.y
+		} else {
+			0.0
+		},
+	);
+	if fling != Vec2::ZERO || over != Vec2::ZERO {
 		let now = doc.now;
 		doc.input
 			.motions
-			.push(Motion { node, fling, began: false, spring: [0.0; 2], last: now });
+			.push(Motion { node, fling, began: false, spring: Vec2::ZERO, last: now });
 	}
 }
 
@@ -271,7 +276,7 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 		return true;
 	}
 	let tuning = doc.host.tuning;
-	if motion.fling != [0.0; 2] {
+	if motion.fling != Vec2::ZERO {
 		let decay = tuning.fling_decay.powf(dt);
 		// Distance covered by the exponentially decaying velocity over `dt`.
 		let travel = motion
@@ -294,9 +299,9 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 				motion.fling[axis] = 0.0;
 			}
 		}
-		if motion.fling[0].hypot(motion.fling[1]) < tuning.fling_stop {
-			motion.fling = [0.0; 2];
-			scroll::pan(doc, node, [0.0; 2], ScrollPhase::None, ScrollPhase::Ended);
+		if motion.fling.length() < tuning.fling_stop {
+			motion.fling = Vec2::ZERO;
+			scroll::pan(doc, node, Vec2::ZERO, ScrollPhase::None, ScrollPhase::Ended);
 		}
 	}
 	let mut over = doc.node(node).input.overscroll;
@@ -315,5 +320,5 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 		motion.spring[axis] = if rest { 0.0 } else { v };
 	}
 	set_overscroll(doc, node, over);
-	motion.fling != [0.0; 2] || motion.spring != [0.0; 2] || over != [0.0; 2]
+	motion.fling != Vec2::ZERO || motion.spring != Vec2::ZERO || over != Vec2::ZERO
 }

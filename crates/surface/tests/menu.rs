@@ -56,7 +56,7 @@ impl Pane {
 		let r = self.app.ui.rect(el);
 		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x:       r.x + 4.0,
-			y:       r.y + r.h / 2.0,
+			y:       r.center().y,
 			button:  PointerButton::Secondary,
 			clicks:  1,
 			pointer: Pointer::default(),

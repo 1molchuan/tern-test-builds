@@ -187,13 +187,13 @@ fn show(app: &mut Tern, id: u64) {
 			.menu
 			.map_or_default(|m| app.ui.rect(m.root));
 		close(app);
-		let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+		let c = at.center();
 		let selection_url = app
 			.session
 			.pane(id)
 			.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
 			.and_then(|term| term.screen().selection_url());
-		let menu = GridMenu { x, y, selected: true, selection_url, ..GridMenu::default() };
+		let menu = GridMenu { x: c.x, y: c.y, selected: true, selection_url, ..GridMenu::default() };
 		super::menus::pane_menu(app, pane, menu);
 	});
 	app.ui.set_attr(two, "hidden", true);

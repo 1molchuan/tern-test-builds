@@ -4,7 +4,7 @@
 //! input, the holes painting above it, and whether anything else painting
 //! above it covers what shows of it ([`NativeLayer::occluded`]).
 
-use glam::{Mat4, Vec3};
+use stencil_math::{Corners, Mat4, Vec3};
 
 use super::{
 	convert, geometry,
@@ -97,8 +97,8 @@ fn fill(
 			&& let Some((full, _)) = shown(doc, plan, at)
 			&& let Some(rect) = visible(full, clip(plan, at))
 		{
-			let radius = radius(doc, node).map(|r| r * scale(plan, at));
-			boxes.push((at, NativeHole { rect: xywh(rect), radius }));
+			let radius = radius(doc, node) * scale(plan, at);
+			boxes.push((at, NativeHole { rect, radius }));
 		}
 	}
 	for slot in &doc.native_views.slots {
@@ -140,12 +140,12 @@ fn fill(
 		let (transform, zoom) = transform(plan, at);
 		layers.push(NativeLayer {
 			node,
-			rect: Some(xywh(rect)),
-			size: [n.layout.width, n.layout.height],
+			rect: Some(rect),
+			size: gfx::Size::new(n.layout.width, n.layout.height),
 			transform,
 			zoom,
 			radius: radius(doc, node),
-			clip: cut.map(xywh),
+			clip: cut,
 			alpha: alpha(doc, node),
 			interactive,
 			wheel: interactive || convert::wheel_only(style),
@@ -189,18 +189,21 @@ fn occluders(
 			continue;
 		};
 		let inside = |o: &NativeHole| {
-			let [x, y, w, h] = o.rect;
-			rect.x >= x && rect.y >= y && rect.x + rect.w <= x + w && rect.y + rect.h <= y + h
+			rect.x >= o.rect.x
+				&& rect.y >= o.rect.y
+				&& rect.x + rect.w <= o.rect.x + o.rect.w
+				&& rect.y + rect.h <= o.rect.y + o.rect.h
 		};
 		if out[start..].iter().any(inside)
 			|| doc.inclusive_ancestors(node).any(|a| {
 				a == slot || views.holes.contains(&a) || views.slots.iter().any(|s| s.node == a)
-			}) || alpha(doc, node) <= 0.0
+			})
+			|| alpha(doc, node) <= 0.0
 		{
 			continue;
 		}
-		let radius = radius(doc, node).map(|r| r * scale(plan, item_at));
-		out.push(NativeHole { rect: xywh(rect), radius });
+		let radius = radius(doc, node) * scale(plan, item_at);
+		out.push(NativeHole { rect, radius });
 	}
 }
 
@@ -225,10 +228,10 @@ const fn hidden(node: NodeId) -> NativeLayer {
 	NativeLayer {
 		node,
 		rect: None,
-		size: [0.0; 2],
+		size: gfx::Size::ZERO,
 		transform: None,
 		zoom: 1.0,
-		radius: [0.0; 4],
+		radius: Corners::ZERO,
 		clip: None,
 		alpha: 1.0,
 		interactive: true,
@@ -258,7 +261,7 @@ fn shown(doc: &Document, plan: &Plan, at: usize) -> Option<(gfx::Rect, NodeId)> 
 /// Item `at`'s box-to-viewport mapping: its matrix (column-major) when it
 /// is more than a translation and a uniform scale, else the scale (1 for
 /// a plain translation).
-fn transform(plan: &Plan, at: usize) -> (Option<[f32; 16]>, f32) {
+fn transform(plan: &Plan, at: usize) -> (Option<Mat4>, f32) {
 	let Item::Box { geo, .. } = plan.items[at] else {
 		return (None, 1.0);
 	};
@@ -267,7 +270,7 @@ fn transform(plan: &Plan, at: usize) -> (Option<[f32; 16]>, f32) {
 		* Mat4::from_translation(Vec3::new(geo.origin[0], geo.origin[1], 0.0));
 	match uniform_scale(&m) {
 		Some(zoom) => (None, zoom),
-		None => (Some(m.to_cols_array()), 1.0),
+		None => (Some(m), 1.0),
 	}
 }
 
@@ -331,20 +334,21 @@ fn visible(rect: gfx::Rect, clip: Option<gfx::Rect>) -> Option<gfx::Rect> {
 	(seen.w > 0.0 && seen.h > 0.0).then_some(seen)
 }
 
-/// Whether `a` and `[x, y, w, h]` overlap.
-fn overlaps(a: &gfx::Rect, [x, y, w, h]: &[f32; 4]) -> bool {
-	a.intersects(&gfx::Rect::new(*x, *y, *w, *h))
+/// Whether `a` and `b` overlap.
+fn overlaps(a: &gfx::Rect, b: &gfx::Rect) -> bool {
+	a.intersects(b)
 }
 
 /// `node`'s corner radii (top-left, top-right, bottom-right, bottom-left)
-/// in its own box: the smaller of each corner's two radii.
-fn radius(doc: &Document, node: NodeId) -> [f32; 4] {
+/// in its own box, CSS order (top, right, bottom, left): the smaller of
+/// each corner's two radii.
+fn radius(doc: &Document, node: NodeId) -> Corners {
 	let n = doc.node(node);
 	let radii = convert::radii(&n.style.computed, n.layout.width, n.layout.height);
 	if radii.is_zero() {
-		return [0.0; 4];
+		return Corners::ZERO;
 	}
-	[radii.tl, radii.tr, radii.br, radii.bl].map(|[rx, ry]| rx.min(ry))
+	Corners::from_array([radii.tl, radii.tr, radii.br, radii.bl].map(|v| v.x.min(v.y)))
 }
 
 /// The opacity `node` composites with: its own and every ancestor's
@@ -358,9 +362,4 @@ fn alpha(doc: &Document, node: NodeId) -> f32 {
 		at = n.parent;
 	}
 	alpha
-}
-
-/// `rect` as `[x, y, w, h]`.
-const fn xywh(rect: gfx::Rect) -> [f32; 4] {
-	[rect.x, rect.y, rect.w, rect.h]
 }

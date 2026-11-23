@@ -14,6 +14,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::DVec2;
 use stencil_ui::anim::KeyframeSpec;
 
 use super::Frame;
@@ -82,7 +83,7 @@ pub struct VelocityTracker {
 	next: usize,
 	/// A velocity carried in (a flight grabbed mid-air), used until enough
 	/// samples say otherwise.
-	seed: (f64, f64),
+	seed: DVec2,
 }
 
 impl VelocityTracker {
@@ -92,7 +93,7 @@ impl VelocityTracker {
 	}
 
 	/// Starts from velocity `v` (px/s): what a grabbed flight was doing.
-	pub const fn seed(&mut self, v: (f64, f64)) {
+	pub const fn seed(&mut self, v: DVec2) {
 		self.seed = v;
 	}
 
@@ -117,12 +118,12 @@ impl VelocityTracker {
 	}
 
 	/// The velocity (px/s) at release time `now` (ms).
-	pub fn velocity(&self, now: f64) -> (f64, f64) {
+	pub fn velocity(&self, now: f64) -> DVec2 {
 		let Some(last) = self.newest() else {
 			return self.seed;
 		};
 		if now - last.t > PAUSE_MS {
-			return (0.0, 0.0);
+			return DVec2::ZERO;
 		}
 		// Oldest first, within the horizon of the newest.
 		let mut pts = [Sample::default(); SAMPLES];
@@ -137,13 +138,12 @@ impl VelocityTracker {
 		if n < 2 {
 			return self.seed;
 		}
-		let (vx, vy) = slope(&pts[..n]);
-		let (vx, vy) = (vx * 1000.0, vy * 1000.0);
-		let speed = vx.hypot(vy);
+		let v = slope(&pts[..n]) * 1000.0;
+		let speed = v.length();
 		if speed > MAX_SPEED {
-			(vx * MAX_SPEED / speed, vy * MAX_SPEED / speed)
+			v * (MAX_SPEED / speed)
 		} else {
-			(vx, vy)
+			v
 		}
 	}
 }
@@ -153,7 +153,7 @@ impl VelocityTracker {
 /// falling linearly to [`OLDEST_WEIGHT`] at the horizon. Centered on the
 /// weighted mean time, so it stays well conditioned; monotonic motion
 /// always gives a slope of its own sign.
-fn slope(pts: &[Sample]) -> (f64, f64) {
+fn slope(pts: &[Sample]) -> DVec2 {
 	let weight = |t: f64| 1.0 + (1.0 - OLDEST_WEIGHT) * t / HORIZON_MS;
 	let (mut sw, mut st, mut sx, mut sy) = (0.0, 0.0, 0.0, 0.0);
 	for p in pts {
@@ -172,9 +172,9 @@ fn slope(pts: &[Sample]) -> (f64, f64) {
 		sty += w * dt * (p.y - my);
 	}
 	if stt <= f64::EPSILON {
-		(0.0, 0.0)
+		DVec2::ZERO
 	} else {
-		(stx / stt, sty / stt)
+		DVec2::new(stx / stt, sty / stt)
 	}
 }
 
@@ -189,14 +189,14 @@ pub use stencil_ui::css::physics::SpringParams;
 /// the frames and the duration in ms. Reduced motion should skip it.
 pub fn spring_frames_from(
 	params: SpringParams,
-	x0: [f64; 2],
-	v0: [f64; 2],
+	x0: DVec2,
+	v0: DVec2,
 	hz: f64,
-	mut frame_at: impl FnMut([f64; 2]) -> Frame,
+	mut frame_at: impl FnMut(DVec2) -> Frame,
 ) -> (Vec<KeyframeSpec>, f64) {
 	let t_end = params
-		.settle_time(x0[0], v0[0], hz)
-		.max(params.settle_time(x0[1], v0[1], hz));
+		.settle_time(x0.x, v0.x, hz)
+		.max(params.settle_time(x0.y, v0.y, hz));
 	let dt = 1.0 / hz;
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "≤ 2 s of frames")]
 	let n = (t_end / dt).ceil().max(1.0) as usize;
@@ -204,11 +204,11 @@ pub fn spring_frames_from(
 	for i in 0..n {
 		#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 		let t = i as f64 * dt;
-		let (x, _) = params.eval(x0[0], v0[0], t);
-		let (y, _) = params.eval(x0[1], v0[1], t);
-		out.push(frame_at([x, y]).into());
+		let (x, _) = params.eval(x0.x, v0.x, t);
+		let (y, _) = params.eval(x0.y, v0.y, t);
+		out.push(frame_at(DVec2::new(x, y)).into());
 	}
-	out.push(frame_at([0.0, 0.0]).into());
+	out.push(frame_at(DVec2::ZERO).into());
 	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
 	let ms = (n as f64 * dt * 1000.0).max(1000.0 / hz);
 	(out, ms)
@@ -268,14 +268,15 @@ mod tests {
 	#[test]
 	fn sampled_frames_end_exactly_at_rest() {
 		let p = SpringParams::from_response(0.42, 0.82);
-		let mut last = [f64::NAN; 2];
+		let mut last = DVec2::NAN;
 		// A throw whose projection lands on the target (v ≈ −x0/0.499), the
 		// case the corner snapping produces.
-		let (frames, ms) = spring_frames_from(p, [220.0, -140.0], [-441.0, 281.0], 120.0, |at| {
-			last = at;
-			Frame::new()
-		});
-		assert_eq!(last, [0.0, 0.0]);
+		let (frames, ms) =
+			spring_frames_from(p, DVec2::new(220.0, -140.0), DVec2::new(-441.0, 281.0), 120.0, |at| {
+				last = at;
+				Frame::new()
+			});
+		assert_eq!(last, DVec2::ZERO);
 		assert!(frames.len() > 10);
 		let (x, v) = p.eval(220.0, -441.0, ms / 1000.0);
 		assert!(x.abs() < 0.5 && v.abs() < 10.0);
@@ -297,9 +298,9 @@ mod tests {
 			let ms = f64::from(i) * 8.0;
 			t.add(ms, 100.0 + ms * 1.5, 40.0 - ms * 0.5);
 		}
-		let (vx, vy) = t.velocity(56.0);
-		assert!((vx - 1500.0).abs() < 1.0 && (vy + 500.0).abs() < 1.0, "{vx} {vy}");
-		assert_eq!(t.velocity(56.0 + 41.0), (0.0, 0.0));
+		let v = t.velocity(56.0);
+		assert!((v.x - 1500.0).abs() < 1.0 && (v.y + 500.0).abs() < 1.0, "{} {}", v.x, v.y);
+		assert_eq!(t.velocity(56.0 + 41.0), DVec2::ZERO);
 	}
 
 	/// How a pointer's moves reach the tracker: true times (ms) of the
@@ -358,7 +359,7 @@ mod tests {
 					let (x, y) = at(end + 1.0);
 					t.add(stamp + 1.0, x, y);
 					let got = t.velocity(stamp + 1.0);
-					let err = (got.0 - v.0).hypot(got.1 - v.1);
+					let err = (got.x - v.0).hypot(got.y - v.1);
 					assert!(err <= 0.1 * speed + 40.0, "{name} {deg}° {speed}: {got:?} for {v:?}");
 					// Where it coasts to, from the card's center in a
 					// 600×400 frame: the same quadrant as the true throw
@@ -367,7 +368,7 @@ mod tests {
 					let (cx, cy) = (300.0, 200.0);
 					let reach = project(0.0, 0.1 * speed + 40.0);
 					let (tx, ty) = (project(cx, v.0), project(cy, v.1));
-					let (gx, gy) = (project(cx, got.0), project(cy, got.1));
+					let (gx, gy) = (project(cx, got.x), project(cy, got.y));
 					if (tx - cx).abs() > reach {
 						assert_eq!(gx > cx, tx > cx, "{name} {deg}° {speed}: x {gx} vs {tx}");
 					}
@@ -382,12 +383,12 @@ mod tests {
 	#[test]
 	fn the_tracker_clamps_and_uses_its_seed_until_it_has_samples() {
 		let mut t = VelocityTracker::default();
-		t.seed((300.0, -200.0));
-		assert_eq!(t.velocity(0.0), (300.0, -200.0));
+		t.seed(DVec2::new(300.0, -200.0));
+		assert_eq!(t.velocity(0.0), DVec2::new(300.0, -200.0));
 		t.add(0.0, 0.0, 0.0);
-		assert_eq!(t.velocity(0.0), (300.0, -200.0));
+		assert_eq!(t.velocity(0.0), DVec2::new(300.0, -200.0));
 		t.add(8.0, 800.0, 0.0);
-		let (vx, _) = t.velocity(8.0);
-		assert!((vx - MAX_SPEED).abs() < 1e-6);
+		let v = t.velocity(8.0);
+		assert!((v.x - MAX_SPEED).abs() < 1e-6);
 	}
 }

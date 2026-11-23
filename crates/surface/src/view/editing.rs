@@ -276,7 +276,7 @@ impl View {
 	/// its replacement guesses: a context menu offers them, a pick goes
 	/// through [`View::replace`]. `None` off a `typo` decoration, without a
 	/// spell checker, or when the program does not apply `edit` events.
-	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<Misspelling> {
+	pub fn misspelling_at<A: 'static>(&self, ui: &Ui<A>, at: Vec2) -> Option<Misspelling> {
 		let st = self.st.borrow();
 		if !st.host.features.edit {
 			return None;

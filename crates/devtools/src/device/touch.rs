@@ -22,7 +22,9 @@ use std::{borrow::Cow, sync::LazyLock};
 
 use stencil_ui::{
 	Cursor, CursorId, CursorImage, Document, HostCaps, HostConfig, InputEvent, Modifiers, Pointer,
-	PointerButton, PointerType, SelectionHandles, gfx::Size, register_cursor,
+	PointerButton, PointerType, SelectionHandles,
+	gfx::{Rect, Size, Vec2},
+	register_cursor,
 };
 use stencil_window::Driver;
 
@@ -53,7 +55,7 @@ static FINGERTIP: LazyLock<[CursorId; 2]> = LazyLock::new(|| {
 	.map(|svg| {
 		register_cursor(CursorImage {
 			svg,
-			hotspot: (14.0, 14.0),
+			hotspot: stencil_ui::gfx::Vec2::new(14.0, 14.0),
 			size: 28,
 			shadow: false,
 			fallback: Cursor::Default,
@@ -70,33 +72,33 @@ fn fingertip(down: bool) -> Cursor {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Second {
 	/// Mirrored about this point (⌥: pinch and rotate).
-	Mirror([f32; 2]),
+	Mirror(Vec2),
 	/// This far off (⌥⇧: the two move together).
-	Offset([f32; 2]),
+	Offset(Vec2),
 }
 
 impl Second {
 	/// The second finger of a press at `at` with `mods` held in `viewport`:
 	/// mirrored about its center with ⌥, at that mirror's distance with ⌥⇧;
 	/// none without ⌥.
-	fn of(at: [f32; 2], mods: Modifiers, viewport: Size) -> Option<Self> {
+	fn of(at: Vec2, mods: Modifiers, viewport: Size) -> Option<Self> {
 		if !mods.alt {
 			return None;
 		}
-		let mirror = Self::Mirror([viewport.w / 2.0, viewport.h / 2.0]);
+		let mirror = Self::Mirror(Vec2::from(viewport) * 0.5);
 		Some(if mods.shift {
-			let [x, y] = mirror.at(at);
-			Self::Offset([x - at[0], y - at[1]])
+			let p = mirror.at(at);
+			Self::Offset(p - at)
 		} else {
 			mirror
 		})
 	}
 
-	/// Its position with the first finger at `[x, y]`.
-	fn at(self, [x, y]: [f32; 2]) -> [f32; 2] {
+	/// Its position with the first finger at `at`.
+	fn at(self, at: Vec2) -> Vec2 {
 		match self {
-			Self::Mirror([cx, cy]) => [2.0 * cx - x, 2.0 * cy - y],
-			Self::Offset([dx, dy]) => [x + dx, y + dy],
+			Self::Mirror(c) => 2.0 * c - at,
+			Self::Offset(d) => at + d,
 		}
 	}
 }
@@ -105,7 +107,7 @@ impl Second {
 #[derive(Clone, Copy, Debug)]
 struct Press {
 	/// The first finger's position (the pointer's).
-	at:     [f32; 2],
+	at:     Vec2,
 	/// The second finger, when ⌥ was held.
 	second: Option<Second>,
 	/// The modifiers the fingers carry: the press's, less the ⌥ and ⇧ that
@@ -115,7 +117,7 @@ struct Press {
 
 impl Press {
 	/// Each finger's pointer id and position, the first first.
-	fn fingers(self) -> impl DoubleEndedIterator<Item = (u32, [f32; 2])> {
+	fn fingers(self) -> impl DoubleEndedIterator<Item = (u32, Vec2)> {
 		let second = self.second.map(|s| (IDS[1], s.at(self.at)));
 		std::iter::once((IDS[0], self.at)).chain(second)
 	}
@@ -130,7 +132,7 @@ pub(super) struct Emulation {
 	/// The fingers down while the mouse is pressed.
 	press: Option<Press>,
 	/// The pointer and its modifiers while it is over the document.
-	hover: Option<([f32; 2], Modifiers)>,
+	hover: Option<(Vec2, Modifiers)>,
 	/// The second finger's circle changed since [`Emulation::marks`] last
 	/// gave it.
 	dirty: bool,
@@ -175,13 +177,18 @@ impl Emulation {
 	pub(super) fn input(&mut self, target: &mut dyn Driver, event: &InputEvent) -> bool {
 		match *event {
 			InputEvent::PointerMove { x, y, pointer, mods } if pointer.kind == PointerType::Mouse => {
-				self.hover = Some(([x, y], mods));
+				self.hover = Some((Vec2::new(x, y), mods));
 				if let Some(press) = &mut self.press {
-					press.at = [x, y];
+					press.at = Vec2::new(x, y);
 					let press = *press;
-					for (id, [x, y]) in press.fingers() {
+					for (id, at) in press.fingers() {
 						let pointer = finger(id);
-						target.input(InputEvent::PointerMove { x, y, pointer, mods: press.mods });
+						target.input(InputEvent::PointerMove {
+							x: at.x,
+							y: at.y,
+							pointer,
+							mods: press.mods,
+						});
 					}
 				}
 			},
@@ -189,35 +196,48 @@ impl Emulation {
 				if pointer.kind == PointerType::Mouse =>
 			{
 				if button == PointerButton::Primary && self.press.is_none() {
-					let second = Second::of([x, y], mods, target.document().viewport);
+					let second = Second::of(Vec2::new(x, y), mods, target.document().viewport);
 					let mods = if second.is_some() {
 						Modifiers { alt: false, shift: false, ..mods }
 					} else {
 						mods
 					};
-					let press = Press { at: [x, y], second, mods };
+					let press = Press { at: Vec2::new(x, y), second, mods };
 					self.press = Some(press);
 					target.document().override_cursor(Some(fingertip(true)));
-					for (id, [x, y]) in press.fingers() {
+					for (id, at) in press.fingers() {
 						// The mouse's click count makes a double click a double tap.
 						let clicks = if id == IDS[0] { clicks } else { 1 };
 						let pointer = finger(id);
-						target.input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+						target.input(InputEvent::PointerDown {
+							x: at.x,
+							y: at.y,
+							button,
+							clicks,
+							pointer,
+							mods,
+						});
 					}
 				}
 			},
 			InputEvent::PointerUp { x, y, button, pointer, mods }
 				if pointer.kind == PointerType::Mouse =>
 			{
-				self.hover = Some(([x, y], mods));
+				self.hover = Some((Vec2::new(x, y), mods));
 				if button == PointerButton::Primary
 					&& let Some(mut press) = self.press.take()
 				{
-					press.at = [x, y];
+					press.at = Vec2::new(x, y);
 					target.document().override_cursor(Some(fingertip(false)));
-					for (id, [x, y]) in press.fingers().rev() {
+					for (id, at) in press.fingers().rev() {
 						let pointer = finger(id);
-						target.input(InputEvent::PointerUp { x, y, button, pointer, mods: press.mods });
+						target.input(InputEvent::PointerUp {
+							x: at.x,
+							y: at.y,
+							button,
+							pointer,
+							mods: press.mods,
+						});
 					}
 				}
 			},
@@ -271,9 +291,9 @@ fn set_handles(doc: &mut Document, handles: SelectionHandles) {
 	}
 }
 
-/// A fingertip centered at `[x, y]` as the cursor draws it, filled darker
+/// A fingertip centered at `at` as the cursor draws it, filled darker
 /// while it touches.
-fn circle([x, y]: [f32; 2], down: bool) -> Mark {
+fn circle(at: Vec2, down: bool) -> Mark {
 	let r = DIAMETER / 2.0;
 	let fill = if down {
 		"rgba(128,128,128,.6)"
@@ -281,7 +301,7 @@ fn circle([x, y]: [f32; 2], down: bool) -> Mark {
 		"rgba(128,128,128,.3)"
 	};
 	Mark {
-		rect:    [x - r, y - r, DIAMETER, DIAMETER],
+		rect:    Rect::from_origin_size(at - r, Size::new(DIAMETER, DIAMETER)),
 		fill:    Some(Cow::Borrowed(fill)),
 		outline: Some(Cow::Borrowed("rgba(64,64,64,.7)")),
 		dashed:  false,

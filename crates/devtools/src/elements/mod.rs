@@ -16,6 +16,7 @@ pub mod view;
 use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_hash::HashSet;
+use stencil_math::Insets;
 use stencil_ui::{
 	AttrValue, Document, ElementState, EventKind, InlineStyle, NodeId, NodeKind, ScrollBlock,
 	css::{self, Keyword, Property},
@@ -1368,7 +1369,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 		let color = LAYOUT_COLORS[i % LAYOUT_COLORS.len()];
 		let r = doc.rect_now(node);
 		marks.push(Mark {
-			rect:    [r.x, r.y, r.w, r.h],
+			rect:    r,
 			fill:    None,
 			outline: Some(Cow::Borrowed(color)),
 			dashed:  false,
@@ -1382,7 +1383,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 			}
 			let r = doc.rect_now(kid);
 			marks.push(Mark {
-				rect:    [r.x, r.y, r.w, r.h],
+				rect:    r,
 				fill:    Some(Cow::Owned(format!("rgb(from {color} r g b/8%)"))),
 				outline: Some(Cow::Borrowed(color)),
 				dashed:  true,
@@ -1507,8 +1508,8 @@ fn num(v: f32) -> String {
 }
 
 /// `top right bottom left`.
-fn sides(s: [f32; 4]) -> String {
-	format!("{} {} {} {}", num(s[0]), num(s[1]), num(s[2]), num(s[3]))
+fn sides(s: Insets) -> String {
+	format!("{} {} {} {}", num(s.top), num(s.right), num(s.bottom), num(s.left))
 }
 
 /// The Properties pane for `node`.
@@ -1607,7 +1608,7 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 			pair(w, h)
 		}),
 	];
-	if let Some([w, h]) = n.intrinsic {
+	if let Some(stencil_math::Size { w, h }) = n.intrinsic {
 		lay.push(row("intrinsic", pair(w, h)));
 	}
 	lay.push(row("painter", if n.has_painted() { "custom" } else { "none" }.to_owned()));

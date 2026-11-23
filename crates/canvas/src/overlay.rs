@@ -6,10 +6,10 @@
 
 use std::sync::Arc;
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2, Vec2};
 
 use crate::{
-	geom::{Path, Rect},
+	geom::{DRect, Path},
 	model::{Color, Id, Pen, Shape},
 	render::HANDLE,
 };
@@ -26,7 +26,7 @@ pub struct Overlay {
 	/// The shapes arrow ends would attach to, highlighted.
 	pub targets:   Vec<Id>,
 	/// A marquee being dragged.
-	pub marquee:   Option<Rect>,
+	pub marquee:   Option<DRect>,
 	/// A lasso being drawn (closed for display).
 	pub lasso:     Vec<DVec2>,
 	/// Snap guides.
@@ -306,8 +306,13 @@ const MAX_TILT: f32 = 89.5;
 /// `tan tiltX = cos azimuth / tan altitude`,
 /// `tan tiltY = sin azimuth / tan altitude`.
 #[must_use]
-pub fn lean(tilt: [f32; 2]) -> DVec2 {
-	let [x, y] = tilt.map(|t| f64::from(t.clamp(-MAX_TILT, MAX_TILT)).to_radians().tan());
+pub fn lean(tilt: Vec2) -> DVec2 {
+	let x = f64::from(tilt.x.clamp(-MAX_TILT, MAX_TILT))
+		.to_radians()
+		.tan();
+	let y = f64::from(tilt.y.clamp(-MAX_TILT, MAX_TILT))
+		.to_radians()
+		.tan();
 	// (tan tiltX, tan tiltY) = cot altitude · (cos, sin) azimuth: its
 	// length is the tangent of the tilt from upright, so its sine is
 	// length / √(1 + length²).
@@ -333,7 +338,7 @@ mod tests {
 	#[test]
 	fn handles_make_way_on_small_boxes() {
 		let sel = |w: f64, h: f64, wrap: bool| {
-			let corners = Rect::new(0.0, 0.0, w, h).corners();
+			let corners = DRect::new(0.0, 0.0, w, h).corners();
 			let s = Selection {
 				corners,
 				resize: true,
@@ -372,7 +377,7 @@ mod tests {
 		assert_eq!(dot.resize, [false, false, true, false, false, false, false, false]);
 		assert!(!dot.rotate);
 		// Locked: no resize handles at all.
-		let corners = Rect::new(0.0, 0.0, 200.0, 100.0).corners();
+		let corners = DRect::new(0.0, 0.0, 200.0, 100.0).corners();
 		let locked = Selection {
 			corners,
 			resize: false,
@@ -388,7 +393,7 @@ mod tests {
 		// A note: corners resize, its edges' middles clone; tiny, nothing
 		// clones.
 		let note = |w: f64| {
-			let corners = Rect::new(0.0, 0.0, w, w).corners();
+			let corners = DRect::new(0.0, 0.0, w, w).corners();
 			Selection { clones: true, resize: true, rotate: true, ..locked.clone() }.handles(&corners)
 		};
 		let roomy = note(200.0);
@@ -399,20 +404,22 @@ mod tests {
 
 	#[test]
 	fn lean_points_where_the_pen_tops_and_grows_with_the_tilt() {
-		assert_eq!(lean([0.0, 0.0]), DVec2::ZERO, "upright casts no lean");
-		assert_eq!(lean([f32::NAN, 0.0]), DVec2::ZERO);
-		let right_down = lean([40.0, 30.0]);
+		assert_eq!(lean(Vec2::ZERO), DVec2::ZERO, "upright casts no lean");
+		assert_eq!(lean(Vec2::new(f32::NAN, 0.0)), DVec2::ZERO);
+		let right_down = lean(Vec2::new(40.0, 30.0));
 		assert!(right_down.x > 0.0 && right_down.y > 0.0, "{right_down}");
-		let left = lean([-55.0, 10.0]);
+		let left = lean(Vec2::new(-55.0, 10.0));
 		assert!(left.x < 0.0 && left.y > 0.0 && left.x.abs() > left.y.abs(), "{left}");
 		// One axis alone: the lean's length is the tilt's sine.
-		assert!((lean([0.0, 60.0]) - DVec2::new(0.0, 60f64.to_radians().sin())).length() < 1e-6);
+		assert!(
+			(lean(Vec2::new(0.0, 60.0)) - DVec2::new(0.0, 60f64.to_radians().sin())).length() < 1e-6
+		);
 		let mut last = 0.0;
 		for t in (5..=90).step_by(5) {
-			let len = lean([t as f32, t as f32 * 0.5]).length();
+			let len = lean(Vec2::new(t as f32, t as f32 * 0.5)).length();
 			assert!(len > last && len <= 1.0, "{t}°: {len}");
 			last = len;
 		}
-		assert!(lean([90.0, 0.0]).x > 0.999, "flat is a full lean");
+		assert!(lean(Vec2::new(90.0, 0.0)).x > 0.999, "flat is a full lean");
 	}
 }

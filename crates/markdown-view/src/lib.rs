@@ -72,7 +72,7 @@
 //!   `div.md-html`, inline tags and comments `span.md-ihtml`.
 //! - Prose text is a text node unless [`MarkdownView::on_prose`] draws it.
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
-//!   around an `svg` typeset by [`stencil_math::render`], painted in
+//!   around an `svg` typeset by [`stencil_tex::render`], painted in
 //!   `currentColor` unless the TeX colors it; a formula that does not typeset
 //!   shows its source as `code.math-err`, titled with the error. The wrapper
 //!   holds the TeX in `data-tex`; the svg copies as `$tex$` / `$$tex$$` in a
@@ -124,7 +124,7 @@ use stencil_markdown::{
 	markup::{self, Element},
 	mermaid_kind,
 };
-use stencil_math::{Paint, Style};
+use stencil_tex::{Paint, Style};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, ImageKey, InlineStyle, Key, NodeId, NodeKind, PaintCx,
 	Painted, Plugin, SelectionSerializer, Sheet, Tag, TextPos, Ui,
@@ -286,7 +286,7 @@ pub enum Picture {
 		/// The upload.
 		key:  ImageKey,
 		/// Natural size in CSS px.
-		size: [f32; 2],
+		size: gfx::Size,
 	},
 	/// Retained SVG commands, shown at [`gfx::Svg::size`] in CSS px and
 	/// fitted to the column without rasterizing at the device scale.
@@ -298,7 +298,7 @@ pub enum Picture {
 	/// when it arrives), else a chip shows.
 	Loading {
 		/// Natural size in CSS px, when the header is read.
-		size: Option<[f32; 2]>,
+		size: Option<gfx::Size>,
 	},
 	/// Not available (missing file, undecodable, remote): the chip shows.
 	Missing,
@@ -786,7 +786,7 @@ struct FramePaint {
 	art: Art,
 	/// The picture's natural size when it is fitted inside the frame
 	/// (`object-fit: contain`) instead of filling it.
-	fit: Option<[f32; 2]>,
+	fit: Option<gfx::Size>,
 }
 
 /// What an image slot frame draws.
@@ -2543,7 +2543,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// svg copies as it in a text selection, delimited (its copy text).
 	fn formula(&mut self, host: NodeId, tex: &str, style: Style) -> Option<(NodeId, f32)> {
 		self.ui.set_attr(host, "data-tex", tex.to_owned());
-		let math = match stencil_math::render(tex, style) {
+		let math = match stencil_tex::render(tex, style) {
 			Ok(math) => math,
 			Err(err) => {
 				let code = self.el(host, Tag::Code, &["math-err"]);

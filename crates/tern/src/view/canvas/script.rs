@@ -12,17 +12,17 @@
 //! Not `cx.canvas`: that is a panel of UI nodes (`tern.canvas` blocks), and
 //! [`block`] says so when one is named.
 
-use glam::DVec2;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use stencil_canvas::{
 	doc::Doc,
 	editor::{Batch, Command, Editor, End, Inspect, Make, Style, StyleEdit},
-	geom::Rect,
+	geom::DRect,
 	model::{Color, Dash, Form, Head, Id, Kind, Look, Paper, Pen, Route, Shape, Swatch},
 	view::CanvasView,
 };
 use stencil_hash::HashSet;
+use stencil_math::DVec2;
 use stencil_plugins::catalog::CANVAS;
 
 use super::Phase;
@@ -250,7 +250,7 @@ pub fn read(app: &mut Tern, id: u64, query: &Map<String, Value>) -> Result<Value
 			editor
 				.frame(*id)
 				.unwrap_or_else(|| doc.bounds(*id))
-				.intersects(&a)
+				.touches(&a)
 		})
 	};
 	let total = picked.iter().filter(|id| met(id)).count();
@@ -320,7 +320,7 @@ pub fn edit(app: &mut Tern, id: u64, edits: &[Value]) -> Result<Value, String> {
 
 /// The page area the user sees, where the camera lands when it flies (as
 /// after `show`).
-pub fn view(editor: &Editor) -> Rect {
+pub fn view(editor: &Editor) -> DRect {
 	editor.landing().visible(editor.view())
 }
 
@@ -514,7 +514,7 @@ struct Script {
 	/// Style fields no shape took.
 	notes:   Vec<String>,
 	/// Where the user's view goes once the edits are in.
-	show:    Option<Rect>,
+	show:    Option<DRect>,
 }
 
 impl Script {
@@ -592,7 +592,7 @@ impl Script {
 				let x = number(edit, "x")?.unwrap_or(at.x);
 				let y = number(edit, "y")?.unwrap_or(at.y);
 				batch
-					.reframe(&ids, Rect::new(x, y, w, h))
+					.reframe(&ids, DRect::new(x, y, w, h))
 					.map_err(|e| e.to_string())?;
 				self.touched.extend(ids);
 			},
@@ -679,7 +679,7 @@ impl Script {
 			},
 			_ => {
 				self.show = Some(if edit.contains_key("ids") || edit.contains_key("id") {
-					frame_of(batch.editor(), &ids()?)?.inflate(MARGIN)
+					frame_of(batch.editor(), &ids()?)?.outset(MARGIN)
 				} else {
 					area(edit)?
 				});
@@ -759,7 +759,7 @@ impl Script {
 			},
 		};
 		for ((ids, frame), to) in items.iter().zip(&frames).zip(places) {
-			let by = to - frame.min();
+			let by = to - frame.origin();
 			if by != DVec2::ZERO {
 				batch.translate(ids, by).map_err(|e| e.to_string())?;
 			}
@@ -785,7 +785,7 @@ impl Script {
 			.iter()
 			.map(|&id| Ok((id, frame_of(batch.editor(), &[id])?)))
 			.collect::<Result<Vec<_>, String>>()?;
-		let start = |r: &Rect| if horizontal { r.x } else { r.y };
+		let start = |r: &DRect| if horizontal { r.x } else { r.y };
 		boxes.sort_by(|a, b| start(&a.1).total_cmp(&start(&b.1)));
 		let mut at = start(&boxes[0].1);
 		for (id, r) in boxes {
@@ -833,7 +833,8 @@ impl Script {
 			| "cylinder" | "pill" | "bracket" | "brace" | "note" => {
 				let form: Form = serde_json::from_value(json!(kind)).map_err(|e| e.to_string())?;
 				let corner = at()?;
-				let rect = Rect::new(corner.x, corner.y, need(edit, "w")?, need(edit, "h")?);
+				let size = DVec2::new(need(edit, "w")?, need(edit, "h")?);
+				let rect = DRect::from_corners(corner, corner + size);
 				Make::Geo { form, rect, label: text }
 			},
 			"text" => Make::Text { at: at()?, text, width: number(edit, "w")? },
@@ -1041,7 +1042,7 @@ fn gap(edit: &Map<String, Value>) -> Result<f64, String> {
 /// `start`, `gap` apart, lined up across it at `edge` (a row: top, middle
 /// or bottom; a column: left, center or right; default the middle).
 fn line(
-	frames: &[Rect],
+	frames: &[DRect],
 	horizontal: bool,
 	gap: f64,
 	start: DVec2,
@@ -1063,7 +1064,7 @@ fn line(
 	} else {
 		(DVec2::Y, DVec2::X)
 	};
-	let size = |r: &Rect| DVec2::new(r.w, r.h);
+	let size = |r: &DRect| DVec2::from(r.size());
 	let span = frames
 		.iter()
 		.map(|r| size(r).dot(across))
@@ -1083,16 +1084,16 @@ fn line(
 /// Top-lefts that put boxes `frames` row by row in a grid of `cols` columns
 /// from `start`, each centered in a cell as big as the biggest box, cells
 /// `gap` apart.
-fn grid(frames: &[Rect], cols: usize, gap: f64, start: DVec2) -> Vec<DVec2> {
+fn grid(frames: &[DRect], cols: usize, gap: f64, start: DVec2) -> Vec<DVec2> {
 	let cell = frames
 		.iter()
-		.fold(DVec2::ZERO, |c, r| c.max(DVec2::new(r.w, r.h)));
+		.fold(DVec2::ZERO, |c, r| c.max(DVec2::from(r.size())));
 	frames
 		.iter()
 		.enumerate()
 		.map(|(i, r)| {
 			let at = DVec2::new((i % cols) as f64, (i / cols) as f64);
-			start + at * (cell + gap) + (cell - DVec2::new(r.w, r.h)) * 0.5
+			start + at * (cell + gap) + (cell - DVec2::from(r.size())) * 0.5
 		})
 		.collect()
 }
@@ -1111,7 +1112,7 @@ fn cramped(editor: &Editor, touched: &HashSet<Id>) -> Vec<String> {
 			if ![id, from, to].iter().any(|id| touched.contains(id)) {
 				return None;
 			}
-			editor.frame(from)?.intersects(&editor.frame(to)?).then(|| {
+			editor.frame(from)?.touches(&editor.frame(to)?).then(|| {
 				format!(
 					"arrow {id}: shapes {from} and {to} touch or overlap, so it draws short or not at \
 					 all; leave a gap between them"
@@ -1208,14 +1209,15 @@ fn point(value: &Value) -> Option<DVec2> {
 }
 
 /// `{"x", "y", "w", "h"}` as a page rectangle.
-pub fn rect(value: &Value) -> Result<Rect, String> {
+pub fn rect(value: &Value) -> Result<DRect, String> {
 	area(value.as_object().ok_or("an area is {x, y, w, h}")?)
 }
 
 /// The `x`, `y`, `w` and `h` of `fields` as a page rectangle.
-fn area(fields: &Map<String, Value>) -> Result<Rect, String> {
+fn area(fields: &Map<String, Value>) -> Result<DRect, String> {
 	let side = |key| need(fields, key);
-	Ok(Rect::new(side("x")?, side("y")?, side("w")?, side("h")?))
+	let (x, y, w, h) = (side("x")?, side("y")?, side("w")?, side("h")?);
+	Ok(DRect::from_corners(DVec2::new(x, y), DVec2::new(x + w, y + h)))
 }
 
 /// Shape ids (or `refs` names): a list, or one string.
@@ -1250,7 +1252,7 @@ pub fn shape_ids(value: &Value, refs: &[(String, Id)]) -> Result<Vec<Id>, String
 }
 
 /// The page box of the frames of `ids`.
-pub fn frame_of(editor: &Editor, ids: &[Id]) -> Result<Rect, String> {
+pub fn frame_of(editor: &Editor, ids: &[Id]) -> Result<DRect, String> {
 	ids.iter()
 		.map(|&id| editor.frame(id).ok_or_else(|| format!("no shape {id}")))
 		.reduce(|a, b| Ok(a?.union(&b?)))

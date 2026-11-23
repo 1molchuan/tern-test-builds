@@ -1137,7 +1137,7 @@ fn more(app: &mut Tern, id: u64, anchor: NodeId) {
 	};
 	pick(app, id, pid);
 	let r = app.ui.rect(anchor);
-	super::row_menu(app, id, r.x + r.w, r.y + r.h);
+	super::row_menu(app, id, r.max().x, r.max().y);
 }
 
 /// Copies the page's command line.

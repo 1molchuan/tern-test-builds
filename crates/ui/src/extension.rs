@@ -55,8 +55,8 @@ use std::{
 	},
 };
 
-use glam::Mat4;
 use parking_lot::Mutex;
+use stencil_math::{Mat4, Vec2};
 
 use crate::{ComputedStyle, Document, InlinePaintCx, NodeId, PaintCx, css::Property, gfx, text};
 
@@ -160,7 +160,7 @@ pub trait ElementExtension: Any {
 	/// The transform `node` takes before its authored CSS transform, about
 	/// its transform origin `origin` (border-box px), for styles
 	/// [`ExtensionDesc::transforms`] accepts; `None` is the identity.
-	fn transform(&self, _doc: &Document, _node: NodeId, _origin: [f32; 2]) -> Option<Mat4> {
+	fn transform(&self, _doc: &Document, _node: NodeId, _origin: Vec2) -> Option<Mat4> {
 		None
 	}
 
@@ -217,7 +217,7 @@ pub trait ElementExtension: Any {
 		_span: NodeId,
 		_memo: &mut SpanMemo,
 		_run: &text::GlyphRun,
-		_inline: [f32; 2],
+		_inline: Vec2,
 		_baseline: f32,
 		_out: &mut Vec<gfx::GlyphEffect>,
 	) -> bool {
@@ -639,7 +639,7 @@ pub(crate) fn ink(
 
 /// The transforms of the extensions in `set` for `node`, composed in id
 /// order (the lowest applies last); `None` when all are the identity.
-pub(crate) fn transform(doc: &Document, node: NodeId, origin: [f32; 2], set: u64) -> Option<Mat4> {
+pub(crate) fn transform(doc: &Document, node: NodeId, origin: Vec2, set: u64) -> Option<Mat4> {
 	bits(set)
 		.filter_map(|i| doc.extensions.slots.get(i)?.transform(doc, node, origin))
 		.reduce(|outer, inner| outer * inner)
@@ -685,7 +685,7 @@ pub(crate) fn run_effects(
 	span: NodeId,
 	memo: &mut SpanMemo,
 	run: &text::GlyphRun,
-	inline: [f32; 2],
+	inline: Vec2,
 	baseline: f32,
 	out: &mut Vec<gfx::GlyphEffect>,
 ) -> bool {

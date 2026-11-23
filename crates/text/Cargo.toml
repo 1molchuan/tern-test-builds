@@ -30,6 +30,7 @@ stencil-color.workspace = true
 stencil-gfx = { workspace = true, optional = true }
 # OpenType SVG glyphs of the portable and DirectWrite backends.
 stencil-image = { workspace = true, optional = true }
+stencil-math.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }

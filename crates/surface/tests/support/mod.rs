@@ -5,6 +5,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use serde_json::{Value, json};
+use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, Env, Hosts, Output, Place, Pull, SpineWidth, Tags, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
@@ -40,7 +41,7 @@ pub struct Pane {
 	/// The chat style synced with.
 	pub chat:            Chat,
 	/// The grid cell synced with (px).
-	pub cell:            (f32, f32),
+	pub cell:            Size,
 	/// Animation clock in milliseconds.
 	pub now:             f64,
 	/// The surface's reduced-motion preference.
@@ -130,7 +131,7 @@ impl Pane {
 			view,
 			seq: 0,
 			chat: Chat::Reader,
-			cell: (7.2, 17.0),
+			cell: Size::new(7.2, 17.0),
 			now: 0.0,
 			still: false,
 			thoughts: false,
@@ -250,7 +251,7 @@ impl Pane {
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,
 			cell:              self.cell,
-			advance:           self.cell.0,
+			advance:           self.cell.w,
 			now:               self.now,
 			visible:           !self.unseen,
 			sized_headings:    false,
@@ -326,9 +327,8 @@ impl Pane {
 	}
 
 	/// The middle of `el`.
-	pub fn middle(&mut self, el: NodeId) -> (f32, f32) {
-		let r = self.app.ui.rect(el);
-		(r.x + r.w / 2.0, r.y + r.h / 2.0)
+	pub fn middle(&mut self, el: NodeId) -> Vec2 {
+		self.app.ui.rect(el).center()
 	}
 
 	/// The text of `el`'s child with class `class`.
@@ -420,10 +420,10 @@ impl Pane {
 
 	/// Presses the primary button at `(x, y)` as press number `clicks` of a
 	/// multi-click.
-	pub fn press(&mut self, (x, y): (f32, f32), clicks: u32) {
+	pub fn press(&mut self, at: Vec2, clicks: u32) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button: PointerButton::Primary,
 			clicks,
 			pointer: Pointer::default(),
@@ -432,23 +432,23 @@ impl Pane {
 	}
 
 	/// Moves the pointer to `(x, y)`.
-	pub fn move_to(&mut self, (x, y): (f32, f32)) {
+	pub fn move_to(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
-			x,
-			y,
+			x:       at.x,
+			y:       at.y,
 			pointer: Pointer::default(),
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 	}
 
 	/// Releases the primary button at `(x, y)`.
-	pub fn release(&mut self, (x, y): (f32, f32)) {
+	pub fn release(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
-			x,
-			y,
-			button: PointerButton::Primary,
+			x:       at.x,
+			y:       at.y,
+			button:  PointerButton::Primary,
 			pointer: Pointer::default(),
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 	}
 
@@ -466,7 +466,7 @@ impl Pane {
 	/// Clicks near `el`'s left edge holding `mods`.
 	pub fn click_with(&mut self, el: NodeId, mods: Modifiers) {
 		let r = self.app.ui.rect(el);
-		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
+		let (x, y) = (r.x + 4.0, r.center().y);
 		let pointer = Pointer::default();
 		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x,
@@ -487,14 +487,14 @@ impl Pane {
 
 	/// Puts the finger down at `(x, y)` and keeps it there until its long
 	/// press fires.
-	pub fn hold_at(&mut self, (x, y): (f32, f32)) {
+	pub fn hold_at(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
-			x,
-			y,
-			button: PointerButton::Primary,
-			clicks: 1,
+			x:       at.x,
+			y:       at.y,
+			button:  PointerButton::Primary,
+			clicks:  1,
 			pointer: FINGER,
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 		let due = self.app.ui.now + self.app.ui.host_config().tuning.long_press_ms;
 		// Later syncs go on from here.
@@ -504,23 +504,23 @@ impl Pane {
 	}
 
 	/// Moves the finger to `(x, y)`.
-	pub fn drag_to(&mut self, (x, y): (f32, f32)) {
+	pub fn drag_to(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerMove {
-			x,
-			y,
+			x:       at.x,
+			y:       at.y,
 			pointer: FINGER,
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 	}
 
 	/// Lifts the finger at `(x, y)`.
-	pub fn lift(&mut self, (x, y): (f32, f32)) {
+	pub fn lift(&mut self, at: Vec2) {
 		Ui::handle_input(&mut self.app, InputEvent::PointerUp {
-			x,
-			y,
-			button: PointerButton::Primary,
+			x:       at.x,
+			y:       at.y,
+			button:  PointerButton::Primary,
 			pointer: FINGER,
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 	}
 

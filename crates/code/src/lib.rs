@@ -134,6 +134,7 @@ use stencil_kit::{
 	cell::CellAdjust,
 	rail,
 };
+use stencil_math::Vec2;
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
 	encoding::{Eol, Indent},
@@ -275,11 +276,11 @@ struct Drag {
 	/// the one a ⇧-click extends), a caret for characters.
 	origin: Selection,
 	/// The pointer (viewport px).
-	at:     (f32, f32),
+	at:     Vec2,
 	/// The auto-scroll timer while held past an edge.
 	timer:  Option<TimerId>,
 	/// Where the press was (viewport px).
-	from:   (f32, f32),
+	from:   Vec2,
 	/// The pointer went farther than the slop from `from` (a drag, not a
 	/// click).
 	far:    bool,
@@ -506,10 +507,10 @@ struct TextLayout {
 	/// The display map.
 	map:          DisplayMap,
 	/// The box size lines are laid out for.
-	size:         [f32; 2],
+	size:         gfx::Vec2,
 	/// A new box size and when it was first seen (wrap waits for it to
 	/// hold).
-	pending:      Option<([f32; 2], f64)>,
+	pending:      Option<(gfx::Vec2, f64)>,
 	/// Where soft wrap breaks lines ([`WrapMode::Never`]: off).
 	wrap:         WrapMode,
 	/// Line numbers are on.
@@ -590,7 +591,7 @@ struct Input {
 	link:           Option<Range<usize>>,
 	/// The pointer over the view (viewport px), for modifier changes while
 	/// it rests.
-	pointer:        Option<(f32, f32)>,
+	pointer:        Option<Vec2>,
 	/// The pointer is over the gutter (foldable lines show chevrons).
 	gutter_hover:   bool,
 	/// IME composition at the primary caret: text and selected range.
@@ -811,7 +812,7 @@ impl CodeView {
 			},
 			text: TextLayout {
 				map:          DisplayMap::new(0..1, 4),
-				size:         [0.0, 0.0],
+				size:         gfx::Vec2::ZERO,
 				pending:      None,
 				wrap:         WrapMode::Never,
 				numbers:      layout == Layout::Block,

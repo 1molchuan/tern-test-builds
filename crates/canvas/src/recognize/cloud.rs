@@ -3,9 +3,9 @@
 
 use std::sync::LazyLock;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
-use crate::geom::Rect;
+use crate::geom::DRect;
 
 /// Points a stroke is resampled to.
 const RESAMPLE_COUNT: usize = 32;
@@ -144,12 +144,15 @@ pub(super) fn resample(points: &[DVec2], count: usize) -> Vec<DVec2> {
 
 /// Scaled by the bounds' larger side and centered on the centroid.
 fn normalize(points: &[DVec2]) -> Vec<DVec2> {
-	let bounds = Rect::from_points(points.iter().copied()).unwrap_or_default();
+	let bounds = DRect::from_points(points.iter().copied()).unwrap_or_default();
 	let scale = bounds.w.max(bounds.h);
 	if scale == 0.0 {
 		return vec![DVec2::ZERO; points.len()];
 	}
-	let scaled: Vec<DVec2> = points.iter().map(|&p| (p - bounds.min()) / scale).collect();
+	let scaled: Vec<DVec2> = points
+		.iter()
+		.map(|&p| (p - bounds.origin()) / scale)
+		.collect();
 	let centroid = scaled.iter().copied().sum::<DVec2>() / scaled.len() as f64;
 	scaled.into_iter().map(|p| p - centroid).collect()
 }

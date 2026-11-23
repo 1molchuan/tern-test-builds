@@ -6,11 +6,11 @@
 
 use std::f64::consts::PI;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{Core, commands};
 use crate::{
-	geom::Rect,
+	geom::DRect,
 	model::{Id, Kind},
 };
 
@@ -23,7 +23,7 @@ const SHALLOW: f64 = PI / 9.0;
 
 /// The shapes at the selection's level (the entered group's children, or
 /// the selection's siblings) with their page boxes.
-fn level(core: &Core) -> Vec<(Id, Rect)> {
+fn level(core: &Core) -> Vec<(Id, DRect)> {
 	let parent = core
 		.selection
 		.first()
@@ -32,7 +32,7 @@ fn level(core: &Core) -> Vec<(Id, Rect)> {
 }
 
 /// `ids` with their page boxes, those without one left out.
-fn boxed(core: &Core, ids: &[Id]) -> Vec<(Id, Rect)> {
+fn boxed(core: &Core, ids: &[Id]) -> Vec<(Id, DRect)> {
 	ids.iter()
 		.filter_map(|&id| Some((id, core.page_frame(id)?)))
 		.collect()
@@ -40,7 +40,7 @@ fn boxed(core: &Core, ids: &[Id]) -> Vec<(Id, Rect)> {
 
 /// `shapes` in reading order: rows top to bottom by their centers, each
 /// left to right.
-fn reading(shapes: &[(Id, Rect)]) -> Vec<Id> {
+fn reading(shapes: &[(Id, DRect)]) -> Vec<Id> {
 	let mut items: Vec<(Id, DVec2)> = shapes.iter().map(|&(id, r)| (id, r.center())).collect();
 	items.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.0.cmp(&b.0)));
 	let mut rows: Vec<Vec<(Id, DVec2)>> = Vec::new();
@@ -75,7 +75,7 @@ fn reveal(core: &mut Core, id: Id) {
 		return;
 	};
 	let (lo, hi) = (core.page(DVec2::ZERO), core.page(core.view));
-	let view = Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y);
+	let view = DRect::from_corners(lo, hi);
 	if !view.contains_rect(&bounds) {
 		commands::frame(core, bounds, core.camera.zoom);
 	}

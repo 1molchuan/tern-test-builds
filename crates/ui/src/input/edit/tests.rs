@@ -256,22 +256,30 @@ fn the_reported_caret_is_the_ime_rect_while_focused() {
 		.caret
 		.expect("text input is on before any report");
 	let top = app.ui.rect_now(node).y;
-	assert_eq!([first[0], first[1]], [0.0, top], "at the element");
+	assert_eq!(first.origin(), gfx::Vec2::new(0.0, top), "at the element");
 
 	let caret = gfx::Rect::new(40.0, 60.0, 2.0, 18.0);
 	app.ui.set_edit_caret(node, caret);
-	assert_eq!(app.ui.input.caret, Some([40.0, 60.0, 2.0, 18.0]));
+	assert_eq!(app.ui.input.caret, Some(caret));
 	app.ui.update(32.0);
-	assert_eq!(app.ui.input.caret, Some([40.0, 60.0, 2.0, 18.0]), "frames keep it");
+	assert_eq!(app.ui.input.caret, Some(caret), "frames keep it");
 
 	app.ui.focus(field);
 	app.ui.update(48.0);
-	assert_ne!(app.ui.input.caret, Some([40.0, 60.0, 2.0, 18.0]), "the field's caret now");
+	assert_ne!(app.ui.input.caret, Some(caret), "the field's caret now");
 	app.ui
 		.set_edit_caret(node, gfx::Rect::new(1.0, 2.0, 2.0, 18.0));
-	assert_ne!(app.ui.input.caret, Some([1.0, 2.0, 2.0, 18.0]), "unfocused reports wait");
+	assert_ne!(
+		app.ui.input.caret,
+		Some(gfx::Rect::new(1.0, 2.0, 2.0, 18.0)),
+		"unfocused reports wait"
+	);
 	app.ui.focus(node);
-	assert_eq!(app.ui.input.caret, Some([1.0, 2.0, 2.0, 18.0]), "focus publishes the last one");
+	assert_eq!(
+		app.ui.input.caret,
+		Some(gfx::Rect::new(1.0, 2.0, 2.0, 18.0)),
+		"focus publishes the last one"
+	);
 	app.ui.blur();
 	app.ui.update(64.0);
 	assert_eq!(app.ui.input.caret, None, "no text input without focus");
@@ -393,18 +401,18 @@ fn text_positions_round_trip_through_caret_rects() {
 		let caret = app.ui.caret_rect(at).expect("laid out");
 		assert_eq!(caret.w, 0.0);
 		assert_eq!(caret.h, 20.0, "the line box");
-		let middle = [caret.x, caret.y + caret.h * 0.5];
+		let middle = gfx::Vec2::new(caret.x, caret.y + caret.h * 0.5);
 		assert_eq!(app.ui.text_position_at(middle), Some(at), "{at:?}");
 	}
 	let start = app.ui.caret_rect(TextPos::new(first, 0)).unwrap();
-	assert_eq!([start.x, start.y], [20.0, 0.0], "the paragraph's content box");
+	assert_eq!(start.origin(), gfx::Vec2::new(20.0, 0.0), "the paragraph's content box");
 	assert_eq!(
-		app.ui.text_position_at([500.0, 5.0]),
+		app.ui.text_position_at(gfx::Vec2::new(500.0, 5.0)),
 		Some(TextPos::new(first, 11)),
 		"past a line's end: its end"
 	);
 	assert_eq!(
-		app.ui.text_position_at([0.0, 45.0]),
+		app.ui.text_position_at(gfx::Vec2::new(0.0, 45.0)),
 		Some(TextPos::new(second, 0)),
 		"left of a line: its start"
 	);
@@ -428,5 +436,5 @@ fn text_rects_cover_a_range_one_rect_per_line() {
 		.ui
 		.text_rects(TextPos::new(first, 0), TextPos::new(first, 5));
 	assert_eq!(word.len(), 1);
-	assert_eq!([word[0].y, word[0].h], [0.0, 20.0]);
+	assert_eq!((word[0].y, word[0].h), (0.0, 20.0));
 }

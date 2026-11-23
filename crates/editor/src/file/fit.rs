@@ -245,7 +245,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
 	let steps: Vec<f32> = p.steps.iter().map(|&s| w(s)).collect();
 	let gap = w(p.gap);
 	let l = ui.node(p.bar).layout();
-	let whole = x(p.more) + w(p.more) + (l.padding[1] + l.border[1]) / z;
+	let whole = x(p.more) + w(p.more) + (l.padding.right + l.border.right) / z;
 	Some(Widths {
 		rest: whole - nav - facts - modes - compact - steps.iter().sum::<f32>() - gap,
 		steps,

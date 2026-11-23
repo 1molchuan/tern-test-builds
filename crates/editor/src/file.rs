@@ -58,6 +58,7 @@ use stencil_kit::{
 	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
 	caret::CursorStyle, cell::CellAdjust,
 };
+use stencil_math::Size;
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -1207,7 +1208,7 @@ impl FileView {
 
 	/// The image's size at 100% in CSS px (images and SVG drawings), so a
 	/// picture-in-picture keeps its aspect; `None` for other kinds.
-	pub fn intrinsic(&self) -> Option<(f32, f32)> {
+	pub fn intrinsic(&self) -> Option<Size> {
 		if self.mode == Mode::Image || self.kind == Kind::Image {
 			self.views.media.image().and_then(ImageView::intrinsic)
 		} else {

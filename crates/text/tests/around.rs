@@ -42,10 +42,7 @@ fn text(text: &str, span: u32) -> InlineItem {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rect {
 	left: bool,
-	x0:   f32,
-	y0:   f32,
-	x1:   f32,
-	y1:   f32,
+	rect: stencil_math::Rect,
 }
 
 /// Floats in a paragraph `width` wide: those placed before it, and the
@@ -66,7 +63,7 @@ impl Floats {
 		self
 			.rects
 			.iter()
-			.filter(move |r| r.y1 > y && r.y0 < y + height.max(1.0 / 64.0))
+			.filter(move |r| r.rect.bottom() > y && r.rect.y < y + height.max(1.0 / 64.0))
 	}
 }
 
@@ -75,16 +72,19 @@ impl Exclusions for Floats {
 		let (mut left, mut right) = (0.0f32, self.width);
 		for r in self.beside(y, height) {
 			if r.left {
-				left = left.max(r.x1);
+				left = left.max(r.rect.right());
 			} else {
-				right = right.min(r.x0);
+				right = right.min(r.rect.x);
 			}
 		}
 		(left, (right - left).max(0.0))
 	}
 
 	fn below(&mut self, y: f32, height: f32) -> Option<f32> {
-		self.beside(y, height).map(|r| r.y1).reduce(f32::min)
+		self
+			.beside(y, height)
+			.map(|r| r.rect.bottom())
+			.reduce(f32::min)
 	}
 
 	fn place(&mut self, span: u32, y: f32, room: Option<f32>) -> bool {
@@ -100,7 +100,7 @@ impl Exclusions for Floats {
 		};
 		self
 			.rects
-			.push(Rect { left, x0, y0: y, x1: x0 + width, y1: y + height });
+			.push(Rect { left, rect: stencil_math::Rect::new(x0, y, width, height) });
 		self.placed.push((span, x0, y));
 		true
 	}
@@ -123,10 +123,10 @@ fn lines_beside_floats_are_shortened_on_the_side_of_each() {
 	let mut floats = Floats::new(300.0);
 	floats
 		.rects
-		.push(Rect { left: true, x0: 0.0, y0: 0.0, x1: 60.0, y1: 30.0 });
+		.push(Rect { left: true, rect: stencil_math::Rect::new(0.0, 0.0, 60.0, 30.0) });
 	floats
 		.rects
-		.push(Rect { left: false, x0: 250.0, y0: 0.0, x1: 300.0, y1: 50.0 });
+		.push(Rect { left: false, rect: stencil_math::Rect::new(250.0, 0.0, 50.0, 50.0) });
 	let words = "word ".repeat(80);
 	let paragraph = lay(&[text(&words, 0)], &mut floats);
 	let line = paragraph.lines[0].height;
@@ -179,7 +179,7 @@ fn a_line_no_word_fits_beside_the_floats_moves_below_them() {
 	let mut floats = Floats::new(300.0);
 	floats
 		.rects
-		.push(Rect { left: true, x0: 0.0, y0: 0.0, x1: 295.0, y1: 25.0 });
+		.push(Rect { left: true, rect: stencil_math::Rect::new(0.0, 0.0, 295.0, 25.0) });
 	let paragraph = lay(&[text("unbreakable", 0)], &mut floats);
 	assert_eq!(paragraph.lines.len(), 1);
 	assert_eq!(paragraph.lines[0].y, 25.0);

@@ -1,6 +1,6 @@
 //! Curious head tilt at a cursor lingering near the cat.
 
-use crate::geom::Point;
+use stencil_math::DVec2;
 
 /// Curious head tilt toward a cursor that lingers near the cat.
 ///
@@ -39,8 +39,8 @@ impl CuriosityModel {
 	/// Whether `mouse` lies in the nearby band around the window `center`:
 	/// farther than 0.9 and closer than 3 window widths (`window_width` is
 	/// clamped to at least one point). Orientation-free.
-	pub fn is_nearby(mouse: Point, center: Point, window_width: f64) -> bool {
-		let dist = (mouse.x - center.x).hypot(mouse.y - center.y);
+	pub fn is_nearby(mouse: DVec2, center: DVec2, window_width: f64) -> bool {
+		let dist = (mouse - center).length();
 		let width = window_width.max(1.0);
 		dist > width * 0.9 && dist < width * 3.0
 	}

@@ -3,7 +3,7 @@
 //! scale so compositing resamples roughly 1:1, quantized while the scale is in
 //! motion so zooms and parallax do not re-raster every frame.
 
-use glam::{Mat4, Vec4};
+use stencil_math::{Mat4, Vec2, Vec4};
 
 use crate::Rect;
 
@@ -27,24 +27,23 @@ const MAX_FACTOR: f32 = 2.0;
 /// 1 for a translation, `k` for `scale(k)`.
 pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
 	let affine = m.x_axis.w == 0.0 && m.y_axis.w == 0.0;
-	let points: &[[f32; 2]] = if affine {
-		&[[rect.x, rect.y]]
+	let corners;
+	let points: &[Vec2] = if affine {
+		&[rect.origin()]
 	} else {
-		&[[rect.x, rect.y], [rect.right(), rect.y], [rect.x, rect.bottom()], [
-			rect.right(),
-			rect.bottom(),
-		]]
+		corners = rect.corners();
+		&corners
 	};
 	let mut best = 0.0_f32;
 	for p in points {
-		let h = *m * Vec4::new(p[0], p[1], 0.0, 1.0);
+		let h = *m * p.extend(0.0).extend(1.0);
 		if h.w <= 1e-6 {
 			continue;
 		}
+		let hxy = h.truncate().truncate();
 		let col = |c: Vec4| {
-			let dx = (c.x * h.w - h.x * c.w) / (h.w * h.w);
-			let dy = (c.y * h.w - h.y * c.w) / (h.w * h.w);
-			glam::Vec2::new(dx, dy)
+			let cxy = c.truncate().truncate();
+			(cxy * h.w - hxy * c.w) / (h.w * h.w)
 		};
 		let x = col(m.x_axis);
 		let y = col(m.y_axis);
@@ -105,7 +104,7 @@ pub fn axis_aligned(m: &Mat4) -> Option<(f32, f32, f32, f32)> {
 
 #[cfg(test)]
 mod tests {
-	use glam::Vec3;
+	use stencil_math::Vec3;
 
 	use super::*;
 

@@ -17,6 +17,7 @@ use std::sync::Arc;
 use stencil_code::work;
 use stencil_hash::{HashMap, HashSet};
 use stencil_markdown_view::Picture;
+use stencil_math::Size;
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, Ui, gfx, text::SvgFonts};
 
@@ -31,7 +32,7 @@ enum Asset {
 	/// Being decoded.
 	Decoding(work::Handle<Result<Decoded, String>>),
 	/// Uploaded raster.
-	Ready(ImageKey, [f32; 2]),
+	Ready(ImageKey, Size),
 	/// Retained SVG commands.
 	Vector(Arc<gfx::Svg>),
 	/// Missing or undecodable.
@@ -41,7 +42,7 @@ enum Asset {
 /// A worker's decoded image, ready for upload or retained painting.
 enum Decoded {
 	/// Premultiplied pixels with their natural size in CSS px.
-	Raster(stencil_image::PremulBitmap, [f32; 2]),
+	Raster(stencil_image::PremulBitmap, Size),
 	/// Parsed SVG commands, independent of the device scale.
 	Vector(Arc<gfx::Svg>),
 }
@@ -220,7 +221,7 @@ fn decode(bytes: &[u8], name: &str, fonts: Option<&SvgFonts>) -> Result<Decoded,
 				.and_then(|i| i.density)
 				.unwrap_or(1.0)
 		};
-		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
+		let size = Size::new(bitmap.width as f32 / density, bitmap.height as f32 / density);
 		let mut bitmap = bitmap.premultiply();
 		while bitmap.width > IMAGE_MAX_PX {
 			bitmap = stencil_image::halve(&bitmap);

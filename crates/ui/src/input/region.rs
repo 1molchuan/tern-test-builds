@@ -55,12 +55,12 @@ impl Document {
 			if !n.layout.has_box {
 				return false;
 			}
-			let Some([lx, ly]) = paint::to_local(self, node, x, y) else {
+			let Some(local) = paint::to_local(self, node, x, y) else {
 				return false;
 			};
 			let (w, h) = (n.layout.width, n.layout.height);
 			let border = gfx::Rect::new(0.0, 0.0, w, h);
-			paint::contains_rounded(&border, &paint::radii(&n.style.computed, w, h), lx, ly)
+			paint::contains_rounded(&border, &paint::radii(&n.style.computed, w, h), local.x, local.y)
 		})
 	}
 }

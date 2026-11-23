@@ -11,6 +11,7 @@ use std::{
 	sync::LazyLock,
 };
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	ComputedStyle, FilterCx, FilterFnDesc, FilterFnId,
 	css::{Absolutize, Length, Native, NativeValue, PResult, Parser, Value, lerp_length},
@@ -106,7 +107,8 @@ fn active(style: &ComputedStyle, args: &[Value]) -> bool {
 }
 
 /// `bounds` grown by the amplitude while the wave runs.
-fn reach(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2], bounds: gfx::Rect) -> gfx::Rect {
+fn reach(style: &ComputedStyle, args: &[Value], size: gfx::Size, bounds: gfx::Rect) -> gfx::Rect {
+	let (w, h) = (size.w, size.h);
 	let Some(r) = ripple(args) else {
 		return bounds;
 	};
@@ -127,15 +129,15 @@ fn to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
 		return;
 	};
 	let style = cx.style;
-	let [w, h] = cx.size;
+	let (w, h) = (cx.size.w, cx.size.h);
 	let time = props::seconds(style);
 	let amplitude = r.amplitude.resolve(&style.length_context(w.min(h)));
 	if time > 0.0 && amplitude != 0.0 && r.speed > 0.0 && r.frequency > 0.0 && !cx.reduced_motion() {
 		out.push(gpu::ripple(gpu::Ripple {
-			center: [
+			center: Vec2::new(
 				r.center[0].resolve(&style.length_context(w)),
 				r.center[1].resolve(&style.length_context(h)),
-			],
+			),
 			time,
 			amplitude,
 			frequency: r.frequency,

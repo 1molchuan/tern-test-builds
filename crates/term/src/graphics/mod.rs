@@ -2942,7 +2942,7 @@ impl PlacementView {
 	/// the aspect ratio); otherwise it is drawn one image pixel per cell
 	/// pixel.
 	#[must_use]
-	pub fn dest_rect(&self, cell: CellSize) -> [f32; 4] {
+	pub fn dest_rect(&self, cell: CellSize) -> stencil_math::Rect {
 		let (cw, ch) = (cell.width as f32, cell.height as f32);
 		let left = self.col as f32 * cw + self.cell_x_offset as f32;
 		let top = self.row as f32 * ch + self.cell_y_offset as f32;
@@ -2967,7 +2967,10 @@ impl PlacementView {
 			};
 			(right, top + (right - left) / aspect)
 		};
-		[left, top, right, bottom]
+		stencil_math::Rect::from_corners(
+			stencil_math::Vec2::new(left, top),
+			stencil_math::Vec2::new(right, bottom),
+		)
 	}
 
 	/// The source rectangle as fractions of the image, top-left origin, the
@@ -3479,13 +3482,13 @@ mod tests {
 				.dest_rect(cell)
 		};
 		// No size: one image pixel per cell pixel.
-		assert_eq!(rect(1), [23.0, 24.0, 63.0, 44.0]);
+		assert_eq!(rect(1), stencil_math::Rect::new(23.0, 24.0, 40.0, 20.0));
 		// Columns alone: up to the last column, the height kept in ratio.
-		assert_eq!(rect(2), [23.0, 24.0, 80.0, 52.5]);
+		assert_eq!(rect(2), stencil_math::Rect::new(23.0, 24.0, 57.0, 28.5));
 		// Rows alone: down to the last row, the width kept in ratio.
-		assert_eq!(rect(3), [23.0, 24.0, 95.0, 60.0]);
+		assert_eq!(rect(3), stencil_math::Rect::new(23.0, 24.0, 72.0, 36.0));
 		// Both: stretched to the cells whatever the ratio.
-		assert_eq!(rect(4), [23.0, 24.0, 50.0, 40.0]);
+		assert_eq!(rect(4), stencil_math::Rect::new(23.0, 24.0, 27.0, 16.0));
 	}
 
 	#[test]

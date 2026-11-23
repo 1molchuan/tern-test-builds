@@ -49,6 +49,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_term::{Screen, SurfaceMode, SurfaceState};
 use stencil_termview::{Grid, TermHost};
 use stencil_ui::{
@@ -302,6 +303,16 @@ struct Placed {
 	cols:    u16,
 }
 
+/// One row's stretch of a link's underline: where it sits in the pane body
+/// (px) and how wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seg {
+	/// Its left and top in the body (px).
+	at:    Vec2,
+	/// Its width (px).
+	width: f32,
+}
+
 /// The underline on screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
@@ -309,8 +320,8 @@ struct Shown {
 	body: NodeId,
 	/// The underline.
 	line: NodeId,
-	/// Left, top and width in the body (px) of each row's segment.
-	segs: [[f32; 3]; MAX_ROWS as usize],
+	/// The underline's stretch on each row of the path (body's px).
+	segs: [Seg; MAX_ROWS as usize],
 	/// Segments in use.
 	n:    u8,
 }
@@ -530,7 +541,7 @@ fn update(app: &mut Tern) {
 				let mut shown = Shown {
 					body: over.body,
 					line: over.line,
-					segs: [[0.0; 3]; MAX_ROWS as usize],
+					segs: [Seg { at: Vec2::ZERO, width: 0.0 }; MAX_ROWS as usize],
 					n:    0,
 				};
 				// One segment per row the path covers.
@@ -544,8 +555,10 @@ fn update(app: &mut Tern) {
 						u16::try_from(col).ok()?,
 						u16::try_from(stop - at).ok()?,
 					)?;
-					shown.segs[usize::from(shown.n)] =
-						[r.x - b.x, r.y - b.y + r.h * (1.0 - UNDERLINE_LIFT), r.w];
+					shown.segs[usize::from(shown.n)] = Seg {
+						at:    (r.origin() - b.origin()) + Vec2::Y * (r.h * (1.0 - UNDERLINE_LIFT)),
+						width: r.w,
+					};
 					shown.n += 1;
 					at = stop;
 				}
@@ -592,13 +605,13 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 		for k in 0..ui.children(s.line).len() {
 			let seg = ui.children(s.line)[k];
 			if k < usize::from(s.n) {
-				let [x, y, w] = s.segs[k];
+				let Seg { at, width } = s.segs[k];
 				ui.set_style(
 					seg,
 					InlineStyle::new()
-						.with(P::Left, x)
-						.with(P::Top, y)
-						.with(P::Width, w),
+						.with(P::Left, at.x)
+						.with(P::Top, at.y)
+						.with(P::Width, width),
 				);
 			} else {
 				ui.set_style(seg, "display:none");
@@ -902,10 +915,7 @@ impl PaneMarks {
 			.iter()
 			.filter(|(m, _)| *m == k)
 			.map(|&(_, r)| r)
-			.reduce(|a, b| {
-				let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-				Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y)
-			})
+			.reduce(|a, b| a.union(&b))
 	}
 
 	/// Marks mark `k` (or none) as the one a finger is on: its underline
@@ -1386,14 +1396,14 @@ pub(super) fn kind(app: &Tern, file: &FileRef) -> Option<Kind> {
 /// The middle of the first underline of the first link the phone marks in
 /// pane `id` whose path (as written) or URL holds `text` (scenarios hold
 /// it).
-pub fn mark_point(app: &Tern, id: u64, text: &str) -> Option<(f32, f32)> {
+pub fn mark_point(app: &Tern, id: u64, text: &str) -> Option<Vec2> {
 	let m = app.links.marks.iter().find(|m| m.pane == id)?;
 	m.segs.iter().find_map(|&(k, r)| {
 		let found = match &m.marks[k].link {
 			Link::Path { written, .. } => written.contains(text),
 			Link::Url { url, .. } => url.contains(text),
 		};
-		found.then_some((r.x + r.w / 2.0, r.y + r.h / 2.0))
+		found.then_some(r.center())
 	})
 }
 

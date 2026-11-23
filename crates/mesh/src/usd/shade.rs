@@ -9,6 +9,8 @@
 
 use std::rc::Rc;
 
+use stencil_math::{Vec2, Vec4};
+
 use super::{
 	compose::{Index, Stage, search_path},
 	layer::{Name, Value},
@@ -138,14 +140,14 @@ struct Uv {
 	/// The primvar (None: the default `st`).
 	var:      Option<Box<str>>,
 	/// Scale, rotation (radians), offset.
-	scale:    [f32; 2],
+	scale:    Vec2,
 	rotation: f32,
-	offset:   [f32; 2],
+	offset:   Vec2,
 }
 
 impl Default for Uv {
 	fn default() -> Self {
-		Self { var: None, scale: [1.0; 2], rotation: 0.0, offset: [0.0; 2] }
+		Self { var: None, scale: Vec2::ONE, rotation: 0.0, offset: Vec2::ZERO }
 	}
 }
 
@@ -154,9 +156,9 @@ struct Tex {
 	/// The map (source, wrap, transform, channel, uv set).
 	map:   Map,
 	/// `inputs:scale` (`UsdUVTexture`), RGBA.
-	scale: [f32; 4],
+	scale: Vec4,
 	/// `inputs:bias`.
-	bias:  [f32; 4],
+	bias:  Vec4,
 }
 
 /// Reads materials off a stage.
@@ -339,10 +341,10 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 		} else {
 			let mut uv = self.uv(&node.index, "inputs:texcoord", 0);
 			if k == Kind::Image(true) {
-				let tiling = self.pair(&node.index, "inputs:uvtiling", [1.0; 2]);
-				let offset = self.pair(&node.index, "inputs:uvoffset", [0.0; 2]);
-				uv.scale = [uv.scale[0] * tiling[0], uv.scale[1] * tiling[1]];
-				uv.offset = [uv.offset[0] + offset[0], uv.offset[1] + offset[1]];
+				let tiling = self.pair(&node.index, "inputs:uvtiling", Vec2::ONE);
+				let offset = self.pair(&node.index, "inputs:uvoffset", Vec2::ZERO);
+				uv.scale *= tiling;
+				uv.offset += offset;
 			}
 			uv
 		};
@@ -350,12 +352,12 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 		map.rotation = uv.rotation;
 		map.offset = uv.offset;
 		map.uv_set = self.uv_set(uv.var.as_deref());
-		let four = |v: Option<Value>, fallback: f32| -> [f32; 4] {
+		let four = |v: Option<Value>, fallback: f32| -> Vec4 {
 			match v.and_then(|v| v.floats().map(|f| f.into_owned())) {
-				Some(f) if f.len() >= 4 => [f[0], f[1], f[2], f[3]],
-				Some(f) if f.len() == 3 => [f[0], f[1], f[2], fallback],
-				Some(f) if f.len() == 1 => [f[0]; 4],
-				_ => [fallback; 4],
+				Some(f) if f.len() >= 4 => Vec4::new(f[0], f[1], f[2], f[3]),
+				Some(f) if f.len() == 3 => Vec4::new(f[0], f[1], f[2], fallback),
+				Some(f) if f.len() == 1 => Vec4::splat(f[0]),
+				_ => Vec4::splat(fallback),
 			}
 		};
 		let scale = four(self.value(&node.index, "inputs:scale"), 1.0);
@@ -364,13 +366,13 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 	}
 
 	/// A float2 input.
-	fn pair(&mut self, index: &Rc<Index>, name: &str, fallback: [f32; 2]) -> [f32; 2] {
+	fn pair(&mut self, index: &Rc<Index>, name: &str, fallback: Vec2) -> Vec2 {
 		match self
 			.value(index, name)
 			.and_then(|v| v.floats().map(|f| f.into_owned()))
 		{
-			Some(f) if f.len() >= 2 => [f[0], f[1]],
-			Some(f) if f.len() == 1 => [f[0]; 2],
+			Some(f) if f.len() >= 2 => Vec2::new(f[0], f[1]),
+			Some(f) if f.len() == 1 => Vec2::splat(f[0]),
 			_ => fallback,
 		}
 	}
@@ -431,20 +433,20 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 			},
 			Kind::Transform2d => {
 				let inner = self.uv(&node.index, "inputs:in", depth + 1);
-				let scale = self.pair(&node.index, "inputs:scale", [1.0; 2]);
+				let scale = self.pair(&node.index, "inputs:scale", Vec2::ONE);
 				let rotation = self.real(&node.index, "inputs:rotation", 0.0).to_radians() as f32;
-				let offset = self.pair(&node.index, "inputs:translation", [0.0; 2]);
+				let offset = self.pair(&node.index, "inputs:translation", Vec2::ZERO);
 				compose_uv(&inner, scale, rotation, offset)
 			},
 			Kind::Place2d => {
 				let inner = self.uv(&node.index, "inputs:texcoord", depth + 1);
-				let scale = self.pair(&node.index, "inputs:scale", [1.0; 2]);
+				let scale = self.pair(&node.index, "inputs:scale", Vec2::ONE);
 				let rotation = self.real(&node.index, "inputs:rotate", 0.0).to_radians() as f32;
-				let offset = self.pair(&node.index, "inputs:offset", [0.0; 2]);
+				let offset = self.pair(&node.index, "inputs:offset", Vec2::ZERO);
 				// place2d: (uv - offset) / scale, rotated (MaterialX applies
 				// the inverse placement).
-				let inv = [1.0 / nonzero(scale[0]), 1.0 / nonzero(scale[1])];
-				let off = [-offset[0] * inv[0], -offset[1] * inv[1]];
+				let inv = Vec2::new(1.0 / nonzero(scale.x), 1.0 / nonzero(scale.y));
+				let off = -(offset * inv);
 				compose_uv(&inner, inv, -rotation, off)
 			},
 			_ => Uv::default(),
@@ -539,7 +541,10 @@ impl<'s, 'r, 'a> Shader<'s, 'r, 'a> {
 			1.0
 		};
 		if let Some(tex) = self.texture_node(&node) {
-			material.normal_scale = [0, 1].map(|k| strength * normal_axis(tex.scale[k], tex.bias[k]));
+			material.normal_scale = Vec2::new(
+				strength * normal_axis(tex.scale.x, tex.bias.x),
+				strength * normal_axis(tex.scale.y, tex.bias.y),
+			);
 			material.normal_map = Some(tex.map);
 		}
 	}
@@ -706,17 +711,17 @@ fn nonzero(x: f32) -> f32 {
 
 /// The transform `uv' = R(rotation)·(uv∘scale) + offset` applied after
 /// `inner`'s.
-fn compose_uv(inner: &Uv, scale: [f32; 2], rotation: f32, offset: [f32; 2]) -> Uv {
+fn compose_uv(inner: &Uv, scale: Vec2, rotation: f32, offset: Vec2) -> Uv {
 	// outer(inner(uv)): inner = R_i·(S_i·uv) + o_i; outer = R·(S·x) + o.
 	// Exact when the scales are uniform or no rotation is involved.
 	let (sin, cos) = rotation.sin_cos();
-	let x = [inner.offset[0] * scale[0], inner.offset[1] * scale[1]];
-	let rotated = [cos * x[0] - sin * x[1], sin * x[0] + cos * x[1]];
+	let x = inner.offset * scale;
+	let rotated = x.rotate(Vec2::new(cos, sin));
 	Uv {
 		var:      inner.var.clone(),
-		scale:    [inner.scale[0] * scale[0], inner.scale[1] * scale[1]],
+		scale:    inner.scale * scale,
 		rotation: inner.rotation + rotation,
-		offset:   [rotated[0] + offset[0], rotated[1] + offset[1]],
+		offset:   rotated + offset,
 	}
 }
 

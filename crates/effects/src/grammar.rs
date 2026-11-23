@@ -1,6 +1,7 @@
 //! Grammar pieces the effects' CSS values share: finite lengths, times,
 //! seeds and the separators registered functions read back.
 
+use stencil_math::Vec2;
 use stencil_ui::css::{Calc, Length, PResult, Parser, grammar, invalid};
 
 /// Parses finite seconds, nonnegative, and positive when `positive`.
@@ -82,8 +83,8 @@ pub fn pair(input: &mut Parser<'_>) -> PResult<[Length; 2]> {
 }
 
 /// Parses two numbers.
-pub fn numbers(input: &mut Parser<'_>) -> PResult<[f32; 2]> {
-	Ok([grammar::number(input)?, grammar::number(input)?])
+pub fn numbers(input: &mut Parser<'_>) -> PResult<Vec2> {
+	Ok(Vec2::new(grammar::number(input)?, grammar::number(input)?))
 }
 
 /// Parses `x y width height`, the size nonnegative.

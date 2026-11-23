@@ -7,6 +7,7 @@
 //! (`phone-agents-main.jsonl`).
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -19,14 +20,14 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 }
 
 /// The box (x, y, width, height) of the first element `selector` matches.
-fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
+fn rect(session: &mut Session<Tern>, selector: &str) -> DRect {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	let rect = &dump["elements"][0]["rect"];
-	std::array::from_fn(|i| {
+	DRect::from(std::array::from_fn(|i| {
 		rect[i]
 			.as_f64()
 			.unwrap_or_else(|| panic!("no {selector} box: {dump}"))
-	})
+	}))
 }
 
 /// The path of the element a finger at (`x`, `y`) lands on.
@@ -60,13 +61,15 @@ fn a_finger_reaches_the_agents_chip_and_passes_the_room_beside_it() {
 	] {
 		run(&mut session, line);
 	}
-	let [x, y, w, h] = rect(&mut session, ".ag-chip");
+	let chip = rect(&mut session, ".ag-chip");
+	let (x, y, w, h) = (chip.x, chip.y, chip.w, chip.h);
 	let hit = under(&mut session, x + w / 2.0, y + h / 2.0);
 	assert!(hit.contains(".ag-chip"), "a finger on the agents chip lands on {hit}");
 
 	// The HUD row spans the dock with its chips at the end: the room before
 	// them is the transcript's.
-	let [left, top, _, height] = rect(&mut session, "[data-role='omp.hud']");
+	let hud = rect(&mut session, "[data-role='omp.hud']");
+	let (left, top, height) = (hud.x, hud.y, hud.h);
 	assert!(left + 24.0 < x, "the HUD row at {left} leaves room before the chip at {x}");
 	let hit = under(&mut session, left + 12.0, top + height / 2.0);
 	assert!(

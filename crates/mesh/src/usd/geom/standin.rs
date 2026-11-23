@@ -6,7 +6,7 @@
 //! bounds; `fromTexture` needs the images' projection and draws as `box`),
 //! in `model:drawModeColor` where no texture applies.
 
-use glam::{DMat4, DVec3};
+use stencil_math::{DMat4, DVec3, Vec2, Vec3};
 
 use super::{Ctx, DrawMode, Geo, Level, MatKey, Scene};
 use crate::{
@@ -98,8 +98,8 @@ impl Scene<'_, '_, '_> {
 		for &(a, b) in segments {
 			let a = self.geo.place(world.transform_point3(a));
 			let b = self.geo.place(world.transform_point3(b));
-			let a = self.geo.vertex(a, [0.0; 3], None, None, None);
-			let b = self.geo.vertex(b, [0.0; 3], None, None, None);
+			let a = self.geo.vertex(a, Vec3::ZERO, None, None, None);
+			let b = self.geo.vertex(b, Vec3::ZERO, None, None, None);
 			self
 				.geo
 				.target(Primitive::Lines, material, false)
@@ -137,7 +137,7 @@ impl Scene<'_, '_, '_> {
 		self.materials.truncate(materials);
 		self.keys.retain(|_, &mut at| at < materials);
 		self.skipped = skipped;
-		let mut points = geo.positions.iter().map(|p| DVec3::from(p.map(f64::from)));
+		let mut points = geo.positions.iter().map(|p| p.as_dvec3());
 		let first = points.next()?;
 		Some(points.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
 	}
@@ -186,8 +186,8 @@ impl Scene<'_, '_, '_> {
 						m.one_sided = true;
 						let mut map = Map::new(MapSource::Files(files));
 						if mirrored {
-							map.scale = [-1.0, 1.0];
-							map.offset = [1.0, 0.0];
+							map.scale = Vec2::new(-1.0, 1.0);
+							map.offset = Vec2::new(1.0, 0.0);
 						}
 						m.diffuse_map = Some(map);
 						m
@@ -253,17 +253,20 @@ impl Scene<'_, '_, '_> {
 			p[axis] = along;
 			p
 		};
-		let linear = glam::DMat3::from_mat4(world);
+		let linear = stencil_math::DMat3::from_mat4(world);
 		let n = if linear.determinant() == 0.0 {
 			DVec3::ZERO
 		} else {
 			(linear.inverse().transpose() * normal).normalize_or_zero()
 		};
-		let n = n.as_vec3().to_array();
+		let n = n.as_vec3();
 		let first = self.geo.positions.len() as u32;
-		for (r, u, uv) in
-			[(r0, u0, [0.0, 0.0]), (r1, u0, [1.0, 0.0]), (r1, u1, [1.0, 1.0]), (r0, u1, [0.0, 1.0])]
-		{
+		for (r, u, uv) in [
+			(r0, u0, Vec2::new(0.0, 0.0)),
+			(r1, u0, Vec2::new(1.0, 0.0)),
+			(r1, u1, Vec2::new(1.0, 1.0)),
+			(r0, u1, Vec2::new(0.0, 1.0)),
+		] {
 			let p = self.geo.place(world.transform_point3(place(r, u)));
 			self.geo.vertex(p, n, None, Some(uv), None);
 		}

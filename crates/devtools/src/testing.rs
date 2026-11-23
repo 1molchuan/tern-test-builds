@@ -3,6 +3,7 @@
 //! through the real agent and front-end.
 
 use serde_json::{Value as Json, json};
+use stencil_math::Vec2;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Size,
@@ -230,16 +231,10 @@ impl Pair {
 	}
 
 	/// The menus open in the devtools window, by their top-left corner.
-	pub fn menus(&mut self) -> Vec<[f32; 2]> {
+	pub fn menus(&mut self) -> Vec<Vec2> {
 		let ui = &mut self.front.ui;
 		let menus = ui.query_all("body > .pop").unwrap_or_default();
-		menus
-			.into_iter()
-			.map(|m| {
-				let r = ui.rect(m);
-				[r.x, r.y]
-			})
-			.collect()
+		menus.into_iter().map(|m| ui.rect(m).origin()).collect()
 	}
 
 	/// One round trip: the inspected document updates a frame later, the

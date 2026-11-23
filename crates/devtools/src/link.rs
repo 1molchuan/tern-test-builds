@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_thread::Wake;
-use stencil_ui::NodeId;
+use stencil_ui::{NodeId, gfx::Rect};
 
 #[cfg(feature = "sources")]
 use crate::sources;
@@ -103,8 +103,8 @@ pub enum Highlight {
 	Node(NodeId),
 	/// A rect in viewport CSS px (a compositing layer), with a label.
 	Rect {
-		/// `[x, y, width, height]`.
-		rect:  [f32; 4],
+		/// The rect in viewport CSS px.
+		rect:  Rect,
 		/// Shown beside it.
 		label: String,
 	},

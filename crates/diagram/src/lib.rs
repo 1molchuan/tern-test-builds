@@ -37,6 +37,7 @@ use skrifa::{
 };
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::HashMap;
+use stencil_math::{DRect, DVec2, Rect};
 use stencil_text::{FaceData, FaceId, Family, FontSystem, TextStyle};
 use usvg::{
 	fontdb,
@@ -125,37 +126,31 @@ pub struct Diagram {
 }
 
 impl Diagram {
-	/// Box `[x, y, w, h]` in viewBox px of the first node (`g.node`) whose `id`
-	/// satisfies `matches`: the union of its `rect`/`circle`/`ellipse`/
+	/// Box (top-left and size) in viewBox px of the first node (`g.node`) whose
+	/// `id` satisfies `matches`: the union of its `rect`/`circle`/`ellipse`/
 	/// `polygon`/`polyline` shapes under the `translate()`s of the node and its
 	/// ancestors (other transforms and `path` shapes are not evaluated). The
 	/// page's `getBoundingClientRect` of a rendered node, which review mode's
 	/// `placeAnn` reads to pin a note under the `limiter` node. `None` when no
 	/// node matches or it has no measurable shape.
-	pub fn node_box(&self, matches: impl Fn(&str) -> bool) -> Option<[f32; 4]> {
+	pub fn node_box(&self, matches: impl Fn(&str) -> bool) -> Option<Rect> {
 		let doc = roxmltree::Document::parse(&self.svg).ok()?;
 		let node = doc.descendants().find(|n| {
 			n.has_tag_name("g") && has_class(*n, "node") && n.attribute("id").is_some_and(&matches)
 		})?;
-		let (mut ox, mut oy) = (0.0, 0.0);
+		let mut origin = DVec2::ZERO;
 		for a in node.ancestors().skip(1) {
-			let (x, y) = translation(a);
-			ox += x;
-			oy += y;
+			origin += translation(a);
 		}
-		let mut bounds: Option<[f64; 4]> = None;
-		let mut add = |x0: f64, y0: f64, x1: f64, y1: f64| {
-			bounds = Some(match bounds {
-				Some([a, b, c, d]) => [a.min(x0), b.min(y0), c.max(x1), d.max(y1)],
-				None => [x0, y0, x1, y1],
-			});
+		let mut bounds: Option<DRect> = None;
+		let mut add = |lo: DVec2, hi: DVec2| {
+			let rect = DRect::from_corners(lo, hi);
+			bounds = Some(bounds.map_or(rect, |cur| cur.union(&rect)));
 		};
 		for shape in node.descendants().filter(Node::is_element) {
-			let (mut sx, mut sy) = (ox, oy);
+			let mut at = origin;
 			for a in shape.ancestors() {
-				let (x, y) = translation(a);
-				sx += x;
-				sy += y;
+				at += translation(a);
 				if a == node {
 					break;
 				}
@@ -168,16 +163,16 @@ impl Diagram {
 			};
 			match shape.tag_name().name() {
 				"rect" => {
-					let (x, y) = (sx + num("x"), sy + num("y"));
-					add(x, y, x + num("width"), y + num("height"));
+					let (x, y) = (at.x + num("x"), at.y + num("y"));
+					add(DVec2::new(x, y), DVec2::new(x + num("width"), y + num("height")));
 				},
 				"circle" => {
-					let (cx, cy, r) = (sx + num("cx"), sy + num("cy"), num("r"));
-					add(cx - r, cy - r, cx + r, cy + r);
+					let (cx, cy, r) = (at.x + num("cx"), at.y + num("cy"), num("r"));
+					add(DVec2::new(cx - r, cy - r), DVec2::new(cx + r, cy + r));
 				},
 				"ellipse" => {
-					let (cx, cy, rx, ry) = (sx + num("cx"), sy + num("cy"), num("rx"), num("ry"));
-					add(cx - rx, cy - ry, cx + rx, cy + ry);
+					let (cx, cy, rx, ry) = (at.x + num("cx"), at.y + num("cy"), num("rx"), num("ry"));
+					add(DVec2::new(cx - rx, cy - ry), DVec2::new(cx + rx, cy + ry));
 				},
 				"polygon" | "polyline" => {
 					let nums: Vec<f64> = shape
@@ -187,37 +182,36 @@ impl Diagram {
 						.filter_map(|v| v.parse().ok())
 						.collect();
 					for &[x, y] in nums.as_chunks::<2>().0 {
-						add(sx + x, sy + y, sx + x, sy + y);
+						let p = at + DVec2::new(x, y);
+						add(p, p);
 					}
 				},
 				_ => {},
 			}
 		}
-		let [x0, y0, x1, y1] = bounds?;
-		#[expect(clippy::cast_possible_truncation, reason = "viewBox coordinates fit f32")]
-		Some([x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32])
+		Some(bounds?.as_rect())
 	}
 }
 
-/// The `translate(x[, y])` of `node`'s `transform` attribute; `(0, 0)` when
-/// it has none (other transform functions are ignored).
-fn translation(node: Node) -> (f64, f64) {
+/// The `translate(x[, y])` of `node`'s `transform` attribute; [`DVec2::ZERO`]
+/// when it has none (other transform functions are ignored).
+fn translation(node: Node) -> DVec2 {
 	let Some(t) = node.attribute("transform") else {
-		return (0.0, 0.0);
+		return DVec2::ZERO;
 	};
 	let Some(args) = t
 		.split_once("translate(")
 		.and_then(|(_, rest)| rest.split_once(')'))
 		.map(|(args, _)| args)
 	else {
-		return (0.0, 0.0);
+		return DVec2::ZERO;
 	};
 	let mut it = args
 		.split(|c: char| c == ',' || c.is_ascii_whitespace())
 		.filter(|v| !v.is_empty())
 		.map(|v| v.parse::<f64>().unwrap_or(0.0));
 	let x = it.next().unwrap_or(0.0);
-	(x, it.next().unwrap_or(0.0))
+	DVec2::new(x, it.next().unwrap_or(0.0))
 }
 
 /// Fonts for laying out and rasterizing diagrams and other SVG text drawn as
@@ -598,12 +592,12 @@ struct Edit {
 ///   ([`labels::snap_fallback_baseline`]).
 fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 	let mut edits = Vec::new();
-	let (width, height) = {
+	let size = {
 		let doc = roxmltree::Document::parse(&svg)?;
 		let root = doc.root_element();
-		let (width, height) = view_box_size(root)?;
-		set_attribute(&svg, root, "width", &width.to_string(), &mut edits);
-		set_attribute(&svg, root, "height", &height.to_string(), &mut edits);
+		let size = view_box_size(root)?;
+		set_attribute(&svg, root, "width", &size.w.to_string(), &mut edits);
+		set_attribute(&svg, root, "height", &size.h.to_string(), &mut edits);
 		if let Some(first) = root.first_child() {
 			let at = first.range().start;
 			edits.push(Edit { at: at..at, text: format!("<style>{}</style>", config::page_css()) });
@@ -626,10 +620,10 @@ fn restyle(mut svg: String, theme: Theme) -> Result<Diagram, Error> {
 				_ => {},
 			}
 		}
-		(width, height)
+		size
 	};
 	apply_edits(&mut svg, edits);
-	Ok(Diagram { svg, width, height })
+	Ok(Diagram { svg, width: size.w, height: size.h })
 }
 
 /// Applies non-overlapping `edits` to `text`, back to front so earlier byte
@@ -642,8 +636,8 @@ fn apply_edits(text: &mut String, mut edits: Vec<Edit>) {
 	}
 }
 
-/// Width and height of the root `viewBox`.
-fn view_box_size(root: Node) -> Result<(f32, f32), Error> {
+/// The width and height of the root `viewBox`, in CSS px.
+fn view_box_size(root: Node) -> Result<stencil_math::Size, Error> {
 	let view_box = root.attribute("viewBox").ok_or(Error::ViewBox)?;
 	let mut numbers = view_box
 		.split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -655,7 +649,7 @@ fn view_box_size(root: Node) -> Result<(f32, f32), Error> {
 		return Err(Error::ViewBox);
 	};
 	if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
-		Ok((width, height))
+		Ok(stencil_math::Size::new(width, height))
 	} else {
 		Err(Error::ViewBox)
 	}

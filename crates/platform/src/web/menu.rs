@@ -23,7 +23,7 @@ use super::shared::{Listener, Shared, focus};
 #[cfg(feature = "share")]
 use crate::ShareData;
 use crate::{
-	Check, EditCommand, Event, Image, Keymap, Menu, Point64, Role,
+	Check, DVec2, EditCommand, Event, Image, Keymap, Menu, Role,
 	menu::{self, Command, Entry, Target},
 };
 
@@ -118,7 +118,7 @@ pub struct PendingPopup {
 	/// Its resolved rows.
 	entries: Vec<Entry>,
 	/// Top-left corner in view points.
-	at:      Point64,
+	at:      DVec2,
 }
 
 /// An open context menu.
@@ -206,7 +206,7 @@ impl Shared {
 	/// [`Host::popup_menu`](crate::Host::popup_menu): closes the open menu
 	/// (its [`Event::MenuClosed`] queued first) and shows `menu` once the
 	/// running callback returns.
-	pub fn request_popup(&self, menu: &Menu, at: Point64) {
+	pub fn request_popup(&self, menu: &Menu, at: DVec2) {
 		let pending = PendingPopup { entries: self.resolve(menu), at };
 		if self.pending_popup.replace(Some(pending)).is_some() {
 			// The replaced request never showed.
@@ -270,11 +270,11 @@ impl Shared {
 		let (x, y) = (canvas.left() + at.x, canvas.top() + at.y);
 		let size = root.element.get_bounding_client_rect();
 		let (width, height) = (size.width(), size.height());
-		let (viewport_width, viewport_height) = viewport(&self.document);
+		let viewport = viewport(&self.document);
 		set_position(
 			&root.element,
-			fit(x, x - width, width, viewport_width),
-			fit(y, y - height, height, viewport_height),
+			fit(x, x - width, width, viewport.w),
+			fit(y, y - height, height, viewport.h),
 		);
 		let shared = self.weak();
 		let on_hover = Closure::new(move || {
@@ -542,16 +542,11 @@ impl Popup {
 			let row_rect = row.get_bounding_client_rect();
 			let size = panel.element.get_bounding_client_rect();
 			let (width, height) = (size.width(), size.height());
-			let (viewport_width, viewport_height) = viewport(&self.document);
+			let viewport = viewport(&self.document);
 			set_position(
 				&panel.element,
-				fit(parent.right() - 3.0, parent.left() - width + 3.0, width, viewport_width),
-				fit(
-					row_rect.top() - PADDING,
-					row_rect.bottom() + PADDING - height,
-					height,
-					viewport_height,
-				),
+				fit(parent.right() - 3.0, parent.left() - width + 3.0, width, viewport.w),
+				fit(row_rect.top() - PADDING, row_rect.bottom() + PADDING - height, height, viewport.h),
 			);
 			let _ = row.set_attribute("aria-expanded", "true");
 			self.panels.push(panel);
@@ -933,10 +928,10 @@ pub fn ensure_style(document: &Document, id: &str, css: &str) {
 }
 
 /// The viewport's size in CSS px, without scrollbars.
-fn viewport(document: &Document) -> (f64, f64) {
-	document
-		.document_element()
-		.map_or_default(|root| (f64::from(root.client_width()), f64::from(root.client_height())))
+fn viewport(document: &Document) -> crate::DSize {
+	document.document_element().map_or_default(|root| {
+		crate::DSize::new(f64::from(root.client_width()), f64::from(root.client_height()))
+	})
 }
 
 /// Start of a panel of `size` along an axis of `extent`: at `preferred`

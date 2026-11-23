@@ -59,7 +59,7 @@ use super::{
 	scroll::{self, Wheel},
 	snap,
 };
-use crate::{Document, HasUi, NodeId, SwipeTuning, css::Keyword};
+use crate::{Document, HasUi, NodeId, SwipeTuning, css::Keyword, gfx::Vec2};
 
 /// What the current trackpad scroll gesture is to swipes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -71,7 +71,7 @@ pub(super) enum Track {
 	/// container took some of its horizontal delta.
 	Watching {
 		/// Summed deltas.
-		travel: [f32; 2],
+		travel: Vec2,
 		/// Horizontal delta was taken or contained.
 		taken:  bool,
 	},
@@ -102,7 +102,7 @@ pub(super) enum Fingers {
 	/// positive right / down).
 	Watching {
 		/// Summed travel.
-		travel: [f32; 2],
+		travel: Vec2,
 	},
 	/// Touches two fingers scrolled during (a palm or a resting finger
 	/// beside them): no swipe until they lift.
@@ -129,13 +129,14 @@ pub(super) enum Fingers {
 const fn event(
 	kind: SwipeKind,
 	target: NodeId,
-	pos: [f32; 2],
+	pos: Vec2,
 	direction: SwipeDirection,
 	phase: ScrollPhase,
 	progress: f32,
 ) -> Event {
 	let mut event = Event::new(EventKind::Swipe, target);
-	[event.x, event.y] = pos;
+	event.x = pos.x;
+	event.y = pos.y;
 	event.swipe = Some(direction);
 	event.swipe_kind = kind;
 	event.phase = phase;
@@ -177,12 +178,12 @@ fn progress(s: SwipeTuning, direction: SwipeDirection, travel: f32) -> f32 {
 
 /// Finger travel `delta` (finger convention: positive right / down) along
 /// `direction`.
-const fn along(direction: SwipeDirection, delta: [f32; 2]) -> f32 {
+const fn along(direction: SwipeDirection, delta: Vec2) -> f32 {
 	match direction {
-		SwipeDirection::Right => delta[0],
-		SwipeDirection::Left => -delta[0],
-		SwipeDirection::Down => delta[1],
-		SwipeDirection::Up => -delta[1],
+		SwipeDirection::Right => delta.x,
+		SwipeDirection::Left => -delta.x,
+		SwipeDirection::Down => delta.y,
+		SwipeDirection::Up => -delta.y,
 	}
 }
 
@@ -223,7 +224,7 @@ fn coast(doc: &mut Document) {
 /// Ends two-finger swipe state `state` with `Canceled` at `pos` when it is a
 /// claimed swipe (the gesture will not end it: a new one began, a mouse
 /// wheel turned, the window lost focus); whether a handler ran.
-fn cancel_scroll<A: HasUi>(app: &mut A, state: Track, pos: [f32; 2]) -> bool {
+fn cancel_scroll<A: HasUi>(app: &mut A, state: Track, pos: Vec2) -> bool {
 	let Track::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
@@ -236,7 +237,7 @@ fn cancel_scroll<A: HasUi>(app: &mut A, state: Track, pos: [f32; 2]) -> bool {
 /// they did before (`was`): a phased precise gesture that moved (fingers
 /// merely touching down are no scroll) and has not ended.
 const fn scrolling(was: bool, wheel: &Wheel) -> bool {
-	let moved = wheel.delta[0] != 0.0 || wheel.delta[1] != 0.0;
+	let moved = wheel.delta.x != 0.0 || wheel.delta.y != 0.0;
 	wheel.precise
 		&& match wheel.phase {
 			ScrollPhase::Began => moved,
@@ -283,7 +284,7 @@ pub(super) fn track<A: HasUi>(app: &mut A, wheel: &Wheel) -> bool {
 	}
 	if wheel.phase == ScrollPhase::Began {
 		let state = std::mem::replace(&mut doc.input.swipe, Track::Watching {
-			travel: [0.0; 2],
+			travel: Vec2::ZERO,
 			taken:  false,
 		});
 		cancel_scroll(app, state, wheel.pos);
@@ -345,7 +346,7 @@ pub(super) fn track<A: HasUi>(app: &mut A, wheel: &Wheel) -> bool {
 
 /// Ends three-finger swipe state `state` with `Canceled` at `pos` when it is
 /// a claimed swipe; whether a handler ran.
-fn cancel_fingers<A: HasUi>(app: &mut A, state: Fingers, pos: [f32; 2]) -> bool {
+fn cancel_fingers<A: HasUi>(app: &mut A, state: Fingers, pos: Vec2) -> bool {
 	let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
 		return false;
 	};
@@ -385,7 +386,7 @@ pub(super) const fn refuse(doc: &mut Document) {
 /// untaken: once the gesture traveled [`SwipeTuning::decide`], offers a mostly
 /// horizontal one whose horizontal delta nothing took as a `Swipe` `Began`
 /// at `target`, claimed when prevented. Returns whether a handler ran.
-pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: [f32; 2]) -> bool {
+pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: Vec2) -> bool {
 	let doc: &mut Document = app.ui();
 	let Track::Watching { travel, taken } = doc.input.swipe else {
 		return false;
@@ -393,9 +394,9 @@ pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: 
 	if !matches!(wheel.phase, ScrollPhase::Began | ScrollPhase::Changed) {
 		return false;
 	}
-	let travel = [travel[0] + wheel.delta[0], travel[1] + wheel.delta[1]];
-	let taken = taken || rest[0] != wheel.delta[0];
-	if travel[0].hypot(travel[1]) < doc.host.tuning.swipe.decide {
+	let travel = travel + wheel.delta;
+	let taken = taken || rest.x != wheel.delta.x;
+	if travel.length() < doc.host.tuning.swipe.decide {
 		doc.input.swipe = Track::Watching { travel, taken };
 		return false;
 	}
@@ -431,7 +432,7 @@ pub(super) fn offer<A: HasUi>(app: &mut A, target: NodeId, wheel: &Wheel, rest: 
 pub(super) fn discrete<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
+	pos: Vec2,
 	direction: SwipeDirection,
 ) -> bool {
 	let doc: &mut Document = app.ui();
@@ -453,7 +454,7 @@ pub(super) fn discrete<A: HasUi>(
 /// The way three fingers that traveled `[x, y]` (finger convention) swipe:
 /// along the axis they traveled [`SwipeTuning::fingers_lean`] times as far
 /// as across it; `None` when they lean neither way clearly.
-const fn lean(s: SwipeTuning, [x, y]: [f32; 2]) -> Option<SwipeDirection> {
+const fn lean(s: SwipeTuning, Vec2 { x, y }: Vec2) -> Option<SwipeDirection> {
 	let sideways = x.abs() >= s.fingers_lean * y.abs();
 	let upright = y.abs() >= s.fingers_lean * x.abs();
 	match (sideways, upright) {
@@ -472,8 +473,8 @@ const fn lean(s: SwipeTuning, [x, y]: [f32; 2]) -> Option<SwipeDirection> {
 pub(super) fn fingers<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
-	delta: [f32; 2],
+	pos: Vec2,
+	delta: Vec2,
 	phase: ScrollPhase,
 ) -> bool {
 	let doc: &mut Document = app.ui();
@@ -488,7 +489,7 @@ pub(super) fn fingers<A: HasUi>(
 			doc.input.fingers = if doc.input.two_fingers {
 				Fingers::Scrolled
 			} else {
-				Fingers::Watching { travel: [0.0; 2] }
+				Fingers::Watching { travel: Vec2::ZERO }
 			};
 			// Fingers landing again cancel a swipe that never saw its end.
 			cancel_fingers(app, state, pos)
@@ -498,8 +499,8 @@ pub(super) fn fingers<A: HasUi>(
 				doc.input.fingers = Fingers::Idle;
 				return false;
 			}
-			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
-			if travel[0].hypot(travel[1]) < s.fingers_decide {
+			let travel = travel + delta;
+			if travel.length() < s.fingers_decide {
 				doc.input.fingers = Fingers::Watching { travel };
 				return false;
 			}

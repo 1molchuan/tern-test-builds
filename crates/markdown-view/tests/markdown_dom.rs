@@ -429,7 +429,7 @@ fn math_typesets_to_an_em_sized_svg_or_shows_its_source() {
 	let [("svg", svg)] = elements(ui, inline)[..] else {
 		panic!("an svg in span.math")
 	};
-	let math = stencil_math::render(tex, stencil_math::Style::Inline).expect("typesets");
+	let math = stencil_tex::render(tex, stencil_tex::Style::Inline).expect("typesets");
 	let view_box: Vec<f32> = attr(ui, svg, "viewBox")
 		.expect("viewBox")
 		.split(' ')

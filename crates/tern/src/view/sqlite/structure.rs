@@ -47,6 +47,7 @@ use stencil_kit::{
 	MenuItem, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
 	TreeSelectMode,
 };
+use stencil_math::Vec2;
 use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -330,7 +331,7 @@ struct Row {
 /// A press on a row that may become a drag.
 struct Press {
 	/// Where it started.
-	at:       (f32, f32),
+	at:       Vec2,
 	/// It pressed the Schema (SQL) column: the drag carries statements.
 	sql:      bool,
 	/// The row pressed inside a larger selection: selected alone when the
@@ -1325,7 +1326,7 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 			listing.select(key);
 		}
 		listing.press = Some(Press {
-			at: (ev.x, ev.y),
+			at: Vec2::new(ev.x, ev.y),
 			sql,
 			collapse: within.then(|| key.to_owned()),
 			carried: Carried::Unasked,
@@ -1606,7 +1607,7 @@ pub fn chord(app: &mut Tern, id: u64, chord: Chord) {
 			if let Some(node) = at {
 				let r = app.ui.rect(node);
 				let z = crate::view::zoom::factor(app);
-				open_menu(app, id, sheet, r.x + 24.0 * z, r.y + r.h);
+				open_menu(app, id, sheet, r.x + 24.0 * z, r.max().y);
 			}
 		},
 		Chord::RowCounts => toggle_counts(app, id),
@@ -1997,7 +1998,7 @@ fn drag_move(app: &mut Tern, id: u64, sheet: bool, ev: &Event) {
 	let Some(press) = &listing.press else {
 		return;
 	};
-	if (ev.x - press.at.0).hypot(ev.y - press.at.1) < DRAG_THRESHOLD {
+	if Vec2::new(ev.x, ev.y).distance(press.at) < DRAG_THRESHOLD {
 		return;
 	}
 	let sql = press.sql;
@@ -2267,7 +2268,7 @@ impl Script {
 					.ok_or_else(|| CommandError::Failed(String::from("nothing is selected")))?;
 				let r = app.ui.rect(node);
 				let z = crate::view::zoom::factor(app);
-				open_menu(app, id, *sheet, r.x + 120.0 * z, r.y + r.h);
+				open_menu(app, id, *sheet, r.x + 120.0 * z, r.max().y);
 			},
 			Self::Chord { sheet, chord } => {
 				if *sheet && let Some(list) = listing(app, id, true).map(|l| l.list) {

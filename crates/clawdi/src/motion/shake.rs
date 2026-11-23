@@ -1,17 +1,17 @@
 //! Mouse-shake detection (the hunting trigger).
 
-use crate::geom::Point;
+use stencil_math::DVec2;
 
 /// Accumulates "shake energy" from fast, reversing, accelerating cursor
 /// motion; fires once the energy crosses [`ShakeDetector::TRIGGER_ENERGY`].
 #[derive(Clone, Debug, Default)]
 pub struct ShakeDetector {
 	/// Previous sample position.
-	last:          Option<Point>,
+	last:          Option<DVec2>,
 	/// Previous sample time.
 	last_time:     Option<f64>,
 	/// Previous velocity, points per 16 ms.
-	prev_velocity: Option<Point>,
+	prev_velocity: Option<DVec2>,
 	/// Accumulated energy, decaying every sample.
 	energy:        f64,
 }
@@ -26,7 +26,7 @@ impl ShakeDetector {
 
 	/// Feeds one cursor sample (any consistent coordinate space; the math is
 	/// orientation-free) and reports whether a shake fired.
-	pub fn step(&mut self, mouse: Point, now: f64) -> bool {
+	pub fn step(&mut self, mouse: DVec2, now: f64) -> bool {
 		let previous = self.last.zip(self.last_time);
 		self.last = Some(mouse);
 		self.last_time = Some(now);
@@ -35,16 +35,16 @@ impl ShakeDetector {
 		};
 		// dt-normalized velocity per 16 ms, frame-rate independent.
 		let dt = ((now - last_time) * 1000.0).max(1.0);
-		let v = Point { x: (mouse.x - last.x) / dt * 16.0, y: (mouse.y - last.y) / dt * 16.0 };
-		let speed = v.x.hypot(v.y);
+		let v = (mouse - last) / dt * 16.0;
+		let speed = v.length();
 		self.energy *= Self::DECAY;
 		if speed > Self::SPEED_THRESHOLD {
 			self.energy += ((speed - Self::SPEED_THRESHOLD) / 42.0).min(0.22);
 		}
 		if let Some(prev) = self.prev_velocity {
-			let prev_speed = prev.x.hypot(prev.y);
+			let prev_speed = prev.length();
 			if speed > 0.0 && prev_speed > 0.0 {
-				let dot = v.x * prev.x + v.y * prev.y;
+				let dot = v.dot(prev);
 				if dot / (speed * prev_speed) < -0.28 && speed > Self::SPEED_THRESHOLD * 1.28 {
 					self.energy += ((speed - Self::SPEED_THRESHOLD) / 34.0 + 0.12).min(0.42);
 				}
@@ -75,7 +75,7 @@ mod tests {
 		let mut shake = ShakeDetector::default();
 		let mut triggered = false;
 		for i in 0..12 {
-			let mouse = Point { x: f64::from(i) * 40.0, y: if i % 2 == 0 { 0.0 } else { 80.0 } };
+			let mouse = DVec2::new(f64::from(i) * 40.0, if i % 2 == 0 { 0.0 } else { 80.0 });
 			triggered |= shake.step(mouse, f64::from(i) * 0.016);
 		}
 		assert!(triggered);
@@ -85,7 +85,7 @@ mod tests {
 	fn slow_glide_never_triggers() {
 		let mut shake = ShakeDetector::default();
 		for i in 0..120 {
-			assert!(!shake.step(Point { x: f64::from(i) * 2.0, y: 0.0 }, f64::from(i) * 0.016));
+			assert!(!shake.step(DVec2::new(f64::from(i) * 2.0, 0.0), f64::from(i) * 0.016));
 		}
 	}
 }

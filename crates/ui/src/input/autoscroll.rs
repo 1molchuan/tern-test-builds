@@ -8,7 +8,7 @@
 
 use super::{Drag, scroll, select};
 use crate::{
-	Document, NodeId,
+	Document, NodeId, gfx,
 	paint::{hit_test, to_local},
 };
 
@@ -63,19 +63,20 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			continue;
 		};
 		let l = &doc.node(node).layout;
-		let size = [l.width, l.height];
-		let mut delta = [0.0; 2];
+		let size = gfx::Size::new(l.width, l.height);
+		let mut delta = gfx::Vec2::ZERO;
 		for axis in 0..2 {
 			if taken[axis] || !sc.user[axis] || sc.max[axis] <= 0.0 {
 				continue;
 			}
 			// Border, then up to EDGE of padding, on each side.
 			let (b0, b1) = if axis == 0 {
-				(l.border[3] + l.padding[3].min(EDGE), l.border[1] + l.padding[1].min(EDGE))
+				(l.border.left + l.padding.left.min(EDGE), l.border.right + l.padding.right.min(EDGE))
 			} else {
-				(l.border[0] + l.padding[0].min(EDGE), l.border[2] + l.padding[2].min(EDGE))
+				(l.border.top + l.padding.top.min(EDGE), l.border.bottom + l.padding.bottom.min(EDGE))
 			};
-			let (lo, hi) = (b0, size[axis] - b1);
+			let extent = if axis == 0 { size.w } else { size.h };
+			let (lo, hi) = (b0, extent - b1);
 			let past = if local[axis] < lo {
 				local[axis] - lo
 			} else if local[axis] > hi {
@@ -92,7 +93,7 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			let v = (past * SPEED).clamp(-MAX_SPEED, MAX_SPEED);
 			delta[axis] = v * dt;
 		}
-		if delta != [0.0; 2] {
+		if delta != gfx::Vec2::ZERO {
 			moved |= scroll::scroll_alone(doc, node, delta);
 		}
 		if taken == [true; 2] {

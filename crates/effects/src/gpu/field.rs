@@ -7,6 +7,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
+use stencil_math::Vec2;
 use stencil_ui::gfx;
 
 use super::flag;
@@ -27,17 +28,17 @@ const ANCHOR: usize = 13;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorAnchor {
 	/// Resting center relative to the primitive origin.
-	pub position:  [f32; 2],
+	pub position:  Vec2,
 	/// Smooth falloff reach in local px.
 	pub radius:    f32,
 	/// Straight-alpha anchor color.
 	pub color:     Rgba,
 	/// Per-axis orbit amplitude in local px.
-	pub amplitude: [f32; 2],
+	pub amplitude: Vec2,
 	/// Per-axis angular frequency in radians per second.
-	pub frequency: [f32; 2],
+	pub frequency: Vec2,
 	/// Per-axis phase in radians; x uses sine, y cosine.
-	pub phase:     [f32; 2],
+	pub phase:     Vec2,
 }
 
 /// Smooth normalized blend of moving radial anchors. Coverage is multiplied
@@ -89,7 +90,7 @@ pub fn color_field(field: &ColorField) -> gfx::Paint {
 			a.phase[1],
 		]);
 	}
-	gfx::Paint::Custom { kind: *KIND, data: data.into(), tile: None, offset: [0.0; 2] }
+	gfx::Paint::Custom { kind: *KIND, data: data.into(), tile: None, offset: Vec2::splat(0.0) }
 }
 
 /// The record: header `[2, anchor count, bins row, tiled]`, the tile rows,
@@ -115,7 +116,7 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 		}
 		let row =
 			record.push(&[[x, y, r, 0.0], Rgba([a[3], a[4], a[5], a[6]]).clamp().premultiply().0]);
-		discs.push(gfx::BinDisc { center: [x, y], radius: r, row });
+		discs.push(gfx::BinDisc { center: Vec2::new(x, y), radius: r, row });
 	}
 	let Some(bins) = record.push_disc_bins(&discs, MAX_FIELD_ANCHORS) else {
 		return gfx::PaintFill::Nothing;

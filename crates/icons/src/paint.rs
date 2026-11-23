@@ -51,7 +51,8 @@ impl IconHandle {
 	pub fn show<A: 'static>(self, ui: &mut Ui<A>, icon: impl IconSet) {
 		let icon = icon.any();
 		let root = self.root;
-		let [w, h] = icon.size();
+		let size = icon.size();
+		let (w, h) = (size.w, size.h);
 		if icon.style() == IconStyle::Stroke || [w, h] == [16.0, 16.0] {
 			ui.add_class(root, "ico");
 			ui.style(root)
@@ -117,7 +118,7 @@ impl IconPainted {
 		};
 		// A box off the icon's aspect fits it centered, as SVG's default
 		// `xMidYMid meet` does (a wide logo in a square mark).
-		let [w, h] = parsed.drawing.size();
+		let gfx::Size { w, h } = parsed.drawing.size();
 		let scale = (rect.w / w).min(rect.h / h);
 		let fit = gfx::Rect::new(
 			rect.x + (rect.w - w * scale) / 2.0,
@@ -276,7 +277,10 @@ pub fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
 		IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
 	};
 	if let Some(tree) = tree(icon, stroke_width, false, None) {
-		let [vw, vh] = icon.size();
+		let (vw, vh) = {
+			let size = icon.size();
+			(size.w, size.h)
+		};
 		#[expect(clippy::cast_precision_loss, reason = "pixel sizes are far below 2^24")]
 		let transform = tiny_skia::Transform::from_scale(size[0] as f32 / vw, size[1] as f32 / vh);
 		resvg::render(&tree.tree, transform, &mut pixmap.as_mut());
@@ -343,7 +347,7 @@ mod tests {
 	static MIXED: IconData = IconData {
 		name:   "mixed",
 		source: r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M0 0h8v8H0z"/><path fill="#c70007" d="M8 8h8v8H8z"/></svg>"##,
-		size:   [16.0, 16.0],
+		size:   stencil_math::Size::new(16.0, 16.0),
 		style:  IconStyle::Mixed,
 	};
 
@@ -371,7 +375,7 @@ mod tests {
 	static NESTED: IconData = IconData {
 		name:   "nested",
 		source: r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g transform="matrix(0.5 0 0 0.5 0 0)"><path fill="currentColor" fill-opacity="0.45" d="M2 2h12v12H2z"/><g transform="translate(4 4)"><path fill="none" stroke="#c70007" stroke-width="2" d="M4 4h20v20"/></g></g></svg>"##,
-		size:   [16.0, 16.0],
+		size:   stencil_math::Size::new(16.0, 16.0),
 		style:  IconStyle::Mixed,
 	};
 

@@ -29,7 +29,7 @@ pub struct SlotValue {
 	/// Group opacity.
 	pub opacity:   Option<f32>,
 	/// Local px to parent px.
-	pub transform: Option<glam::Mat4>,
+	pub transform: Option<stencil_math::Mat4>,
 }
 
 /// The renderer's slot values ([`crate::Renderer::set_slot`]).
@@ -58,7 +58,7 @@ impl Slots {
 	}
 
 	/// Effective opacity and transform without cloning the layer or its filters.
-	pub(crate) fn values<'a>(&'a self, layer: &'a Layer) -> (f32, &'a glam::Mat4) {
+	pub(crate) fn values<'a>(&'a self, layer: &'a Layer) -> (f32, &'a stencil_math::Mat4) {
 		let v = layer.slot.and_then(|id| self.values.get(&id));
 		(
 			v.and_then(|v| v.opacity).unwrap_or(layer.opacity),

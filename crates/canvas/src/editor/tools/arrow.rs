@@ -14,7 +14,7 @@
 
 use std::f64::consts::PI;
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 use stencil_ui::{Cursor, Key, Modifiers};
 
 use super::{
@@ -144,8 +144,8 @@ impl Aim {
 /// Local point `p` on `shape` as an anchor: normalized to its frame.
 fn normalized(shape: &Shape, p: DVec2) -> DVec2 {
 	let f = geom::frame(shape);
-	let size = DVec2::new(f.w, f.h).max(DVec2::splat(f64::MIN_POSITIVE));
-	((p - f.min()) / size).clamp(DVec2::ZERO, DVec2::ONE)
+	let size = DVec2::from(f.size()).max(DVec2::splat(f64::MIN_POSITIVE));
+	((p - f.origin()) / size).clamp(DVec2::ZERO, DVec2::ONE)
 }
 
 /// The attachment of an end of `arrow` bound by `bind` once the arrow

@@ -104,7 +104,7 @@ impl Painted for Gutter {
 
 	fn ink(&self, border_box: gfx::Rect) -> Option<gfx::Rect> {
 		let h = ROWS as f32 * ROW_H;
-		Some(gfx::Rect::new(border_box.x, border_box.y, border_box.w, h.max(border_box.h)))
+		Some(gfx::Rect { h: h.max(border_box.h), ..border_box })
 	}
 }
 

@@ -915,7 +915,7 @@ fn sync_look(app: &mut Tern) {
 /// Whether the stage has room for the window with its pages as a labeled
 /// column, at font zoom `zoom`.
 fn roomy(app: &Tern, zoom: f32) -> bool {
-	let stage = app.session.stage_size[0];
+	let stage = app.session.stage_size.w;
 	// Before the first layout (the session's unit square): the window's
 	// width.
 	let stage = if stage > 1.0 {

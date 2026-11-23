@@ -49,6 +49,7 @@ mod waapi;
 use std::{rc::Rc, time::Duration};
 
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::DVec2;
 
 use self::effect::{Effect, Kind};
 pub(crate) use self::events::Motion;
@@ -293,7 +294,7 @@ pub struct NodeAnim {
 	fresh:        bool,
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
-	still:        [f64; 2],
+	still:        DVec2,
 }
 
 impl NodeAnim {
@@ -485,7 +486,7 @@ impl Document {
 		// frame under the new pacing.
 		for &node in &self.anim.running {
 			if let Some(n) = self.nodes.get_mut(node) {
-				n.anim.still = [0.0; 2];
+				n.anim.still = DVec2::ZERO;
 			}
 		}
 	}
@@ -610,7 +611,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 		if let Some(n) = doc.nodes.get_mut(node) {
 			// Nothing changes before its next change: its overlay, finishes and
 			// pending starts stand (a pending start changes on every tick).
-			let [from, until] = n.anim.still;
+			let DVec2 { x: from, y: until } = n.anim.still;
 			if from <= now && now + DUE_SLACK_MS < until {
 				doc.anim.changes_at(until);
 				return true;
@@ -1204,7 +1205,7 @@ fn refresh(
 	if let Some(at) = next {
 		state.changes_at(at);
 	}
-	anim.still = [now, next.unwrap_or(now)];
+	anim.still = DVec2::new(now, next.unwrap_or(now));
 	let mut scratch = std::mem::take(&mut state.scratch);
 	scratch.clear();
 	effect::sample(&anim.effects, base, now, policy, &mut scratch);

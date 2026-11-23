@@ -3,7 +3,7 @@
 //! mesh's bind space; the displacements are blended linearly or as dual
 //! quaternions (`SkinningType`), or mixed per point (`Blend`).
 
-use glam::{DMat3, DMat4, DQuat, DVec3, DVec4};
+use stencil_math::{DMat3, DMat4, DQuat, DVec3, DVec4};
 
 /// The blended displacement of one control point.
 #[derive(Clone, Copy)]
@@ -66,8 +66,7 @@ impl Blend {
 		let d = DQuat::from_vec4(self.dual / length);
 		let t = d * real.conjugate() * 2.0;
 		let scale = self.scale * self.weight.recip();
-		let quaternion =
-			DMat4::from_scale_rotation_translation(scale, real, DVec3::new(t.x, t.y, t.z));
+		let quaternion = DMat4::from_scale_rotation_translation(scale, real, t.xyz());
 		Some(if dual >= 1.0 {
 			quaternion
 		} else {

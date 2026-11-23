@@ -24,6 +24,7 @@ pub mod source;
 pub mod view;
 
 use stencil_hash::HashMap;
+use stencil_math::{Insets, Size};
 use stencil_ui::{
 	Cascade, DeclStatus, Document, NodeId, TracedDeclaration, TracedRule,
 	css::{self, DeclValue, Keyword, MediaQuery, Property, PseudoElement, Value},
@@ -211,13 +212,13 @@ pub struct BoxModel {
 	/// not `static`.
 	pub position: Option<(String, [String; 4])>,
 	/// Margin widths.
-	pub margin:   [f32; 4],
+	pub margin:   Insets,
 	/// Border widths.
-	pub border:   [f32; 4],
+	pub border:   Insets,
 	/// Padding widths.
-	pub padding:  [f32; 4],
+	pub padding:  Insets,
 	/// Content width and height.
-	pub content:  [f32; 2],
+	pub content:  Size,
 }
 
 /// What the Styles and Computed panes show.
@@ -1185,15 +1186,16 @@ fn box_model(doc: &Document, node: NodeId) -> Option<BoxModel> {
 	let base = doc
 		.parent(node)
 		.map_or(doc.viewport.w, |p| doc.node(p).layout().width);
-	let margin =
+	let [top, right, bottom, left] =
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
 			.map(|p| style.px(p, base));
+	let margin = Insets::new(top, right, bottom, left);
 	let r = doc.rect_now(node);
 	let (border, padding) = (n.layout().border, n.layout().padding);
-	let content = [
-		(r.w - border[1] - border[3] - padding[1] - padding[3]).max(0.0),
-		(r.h - border[0] - border[2] - padding[0] - padding[2]).max(0.0),
-	];
+	let content = Size::new(
+		(r.w - border.horizontal() - padding.horizontal()).max(0.0),
+		(r.h - border.vertical() - padding.vertical()).max(0.0),
+	);
 	let position = match style.keyword(Property::Position) {
 		Some(Keyword::Static) | None => None,
 		Some(k) => Some((

@@ -86,6 +86,7 @@ use stencil_markdown::{
 	},
 };
 use stencil_markdown_view::Hooks;
+use stencil_math::{Size, Vec2};
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, ui};
@@ -140,7 +141,7 @@ pub struct MarkdownEditor {
 	/// The marked text of an IME composition (`span.mde-preedit`).
 	preedit_el:  Option<NodeId>,
 	/// The scroller's size, as last laid out while shown ([`resized`]).
-	size:        [f32; 2],
+	size:        Size,
 	/// The overlay needs recomputing at the next [`Self::fit`].
 	dirty:       bool,
 	/// New git hunks landed: the change marks are laid out anew at the
@@ -150,7 +151,7 @@ pub struct MarkdownEditor {
 	fade:        Option<f64>,
 	/// The last pointer point of a drag (sent again every frame while the
 	/// drag lasts, so autoscroll goes on).
-	drag_at:     Option<(f32, f32)>,
+	drag_at:     Option<Vec2>,
 	/// The git changes against the host's bases (margin marks).
 	git:         stencil_code::git::Changes,
 	/// The status summary ([`Self::summary`]).
@@ -163,7 +164,7 @@ pub struct MarkdownEditor {
 	a11y:        a11y::Window,
 	/// What the window was scheduled for: (selection, version, scroll,
 	/// size).
-	a11y_of:     Option<(TreeSelection, u64, [f32; 2], [f32; 2])>,
+	a11y_of:     Option<(TreeSelection, u64, Vec2, Size)>,
 	/// When the window is due (0: not due).
 	a11y_due:    f64,
 	/// The find bar.
@@ -220,7 +221,6 @@ fn resized<A: EditorHost>(app: &mut A, id: u64, size: stencil_ui::gfx::Size) {
 	let Some(md) = view.markdown_mut() else {
 		return;
 	};
-	let size = [size.w, size.h];
 	if size != md.size {
 		md.size = size;
 		md.dirty = true;
@@ -268,7 +268,7 @@ impl MarkdownEditor {
 			travel: caret::Motion::default(),
 			travel_head: None,
 			preedit_el: None,
-			size: [0.0, 0.0],
+			size: Size::new(0.0, 0.0),
 			dirty: true,
 			marks_due: false,
 			fade: None,
@@ -517,7 +517,7 @@ impl MarkdownEditor {
 				EditorEvent::Open(href, beside) => out.push(Did::Open(input::target_of(&href), beside)),
 				EditorEvent::ContextMenu { x, y, pos } => {
 					self.chrome.clipboard.menu = chrome::clipboard::menu_at(self, ui, x, y, pos);
-					out.push(Did::Menu(x, y));
+					out.push(Did::Menu(Vec2::new(x, y)));
 				},
 				// The task toggle's change came first; the slash menu and
 				// the link card are the chrome's (not consumed until they
@@ -790,7 +790,10 @@ impl MarkdownEditor {
 			if dy.abs() < 0.25 {
 				return;
 			}
-			let [sx, sy] = ui.node(self.root).scroll;
+			let (sx, sy) = {
+				let s = ui.node(self.root).scroll;
+				(s.x, s.y)
+			};
 			ui.set_scroll(self.root, sx, (sy + dy).max(0.0));
 		}
 	}
@@ -964,11 +967,11 @@ impl MarkdownEditor {
 			});
 		}
 		if self.editor.dragging()
-			&& let Some((x, y)) = self.drag_at
+			&& let Some(at) = self.drag_at
 		{
 			self
 				.editor
-				.pointer_move(ui, x, y, &mut self.kit.views(&hooks));
+				.pointer_move(ui, at.x, at.y, &mut self.kit.views(&hooks));
 			more = true;
 		}
 		let mut dids = Vec::new();

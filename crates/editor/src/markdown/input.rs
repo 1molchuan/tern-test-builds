@@ -11,6 +11,7 @@
 //! `menu`).
 
 use stencil_code::{Document, MenuContext, OpenTarget};
+use stencil_math::Vec2;
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
 };
@@ -30,8 +31,8 @@ pub enum Did {
 	Refused,
 	/// Open a link (`true`: beside).
 	Open(OpenTarget, bool),
-	/// Show the context menu at viewport (`x`, `y`).
-	Menu(f32, f32),
+	/// Show the context menu at viewport point.
+	Menu(Vec2),
 	/// Ask the host for a clipboard image.
 	PasteImage,
 	/// Ask the host's picker for an image to insert at the selection (the
@@ -402,7 +403,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 			if touch {
 				ed.editor.pointer_up();
 			} else {
-				ed.drag_at = Some((x, y));
+				ed.drag_at = Some(Vec2::new(x, y));
 				ui.set_pointer_capture(ed.root);
 			}
 		}
@@ -411,7 +412,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		took
 	});
 	for did in &mut out {
-		if let Did::Menu(mx, my) = *did {
+		if let Did::Menu(pos) = *did {
 			let at = with(app, id, |ed, ui, _| MenuContext::Text {
 				selection: !ed.editor.state().selection.empty(),
 				target:    link_target(ui, target),
@@ -420,7 +421,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 				diagram:   ed.chrome.clipboard.menu.diagram.is_some(),
 			});
 			if let Some(at) = at {
-				app.menu(id, mx, my, at);
+				app.menu(id, pos.x, pos.y, at);
 			}
 			*did = Did::Nothing;
 		}
@@ -439,7 +440,7 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 			chrome::hover(ed, ui, x, y, target);
 			return;
 		}
-		ed.drag_at = Some((x, y));
+		ed.drag_at = Some(Vec2::new(x, y));
 		ed.editor
 			.pointer_move(ui, x, y, &mut ed.kit.views(&hooks::<A>(id)));
 		ed.drain(ui, doc, &mut out);

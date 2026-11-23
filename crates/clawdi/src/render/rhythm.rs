@@ -3,6 +3,8 @@
 
 use std::f64::consts::PI;
 
+use stencil_math::DVec2;
+
 use crate::state::ReactionFlourish;
 
 /// Period of the left ear's ambient double flick, seconds.
@@ -98,13 +100,14 @@ pub fn idle_tail_angle(
 	base + (p * 4.0 * PI).sin() * 9.0 * (p * PI).sin()
 }
 
-/// Final ear rotations in degrees, `(left, right)`. A reaction flourish owns
-/// the ears while active; otherwise the ambient double flicks play.
-pub fn ear_angles(time: f64, flourish: ReactionFlourish, phase: f64) -> (f64, f64) {
+/// Final ear rotations in degrees, `DVec2` (`x` = left, `y` = right). A
+/// reaction flourish owns the ears while active; otherwise the ambient double
+/// flicks play.
+pub fn ear_angles(time: f64, flourish: ReactionFlourish, phase: f64) -> DVec2 {
 	match flourish {
 		ReactionFlourish::AskEars => {
 			let flicked = (0.08..0.22).contains(&phase) || (0.36..0.52).contains(&phase);
-			(0.0, if flicked { 16.0 } else { 0.0 })
+			DVec2::new(0.0, if flicked { 16.0 } else { 0.0 })
 		},
 		ReactionFlourish::ErrorEars => {
 			let fall = if phase > 0.85 {
@@ -115,13 +118,17 @@ pub fn ear_angles(time: f64, flourish: ReactionFlourish, phase: f64) -> (f64, f6
 			let ramp = (phase / 0.12).min(1.0) * fall;
 			// Quantized so the ear frames stay cacheable.
 			let step = (ramp * 4.0).round() / 4.0;
-			(-20.0 * step, 20.0 * step)
+			DVec2::new(-20.0 * step, 20.0 * step)
 		},
 		ReactionFlourish::AttentionEars => {
 			let perked = (0.05..0.30).contains(&phase);
-			if perked { (-12.0, 12.0) } else { (0.0, 0.0) }
+			if perked {
+				DVec2::new(-12.0, 12.0)
+			} else {
+				DVec2::ZERO
+			}
 		},
-		ReactionFlourish::None | ReactionFlourish::PlanTail => (
+		ReactionFlourish::None | ReactionFlourish::PlanTail => DVec2::new(
 			if ear_flick_step(time, EAR_FLICK_LEFT_PERIOD, 0.0) == 1 {
 				-10.0
 			} else {
@@ -169,17 +176,17 @@ mod tests {
 	#[test]
 	fn ear_angles_flourishes_override_ambient_flicks() {
 		use ReactionFlourish::*;
-		assert_eq!(ear_angles(0.0, AskEars, 0.1), (0.0, 16.0));
-		assert_eq!(ear_angles(0.0, AskEars, 0.3).1, 0.0);
-		assert_eq!(ear_angles(0.0, AskEars, 0.45).1, 16.0);
-		assert_eq!(ear_angles(0.0, ErrorEars, 0.5), (-20.0, 20.0));
+		assert_eq!(ear_angles(0.0, AskEars, 0.1), DVec2::new(0.0, 16.0));
+		assert_eq!(ear_angles(0.0, AskEars, 0.3).y, 0.0);
+		assert_eq!(ear_angles(0.0, AskEars, 0.45).y, 16.0);
+		assert_eq!(ear_angles(0.0, ErrorEars, 0.5), DVec2::new(-20.0, 20.0));
 		let released = ear_angles(0.0, ErrorEars, 0.999);
-		assert_eq!((released.0.abs(), released.1.abs()), (0.0, 0.0));
-		assert_eq!(ear_angles(0.0, AttentionEars, 0.1).0, -12.0);
-		assert_eq!(ear_angles(0.0, AttentionEars, 0.6).0, 0.0);
+		assert_eq!((released.x.abs(), released.y.abs()), (0.0, 0.0));
+		assert_eq!(ear_angles(0.0, AttentionEars, 0.1).x, -12.0);
+		assert_eq!(ear_angles(0.0, AttentionEars, 0.6).x, 0.0);
 		let window = EAR_FLICK_LEFT_PERIOD - 0.42 + 0.05;
-		assert_eq!(ear_angles(window, None, 0.0).0, -10.0);
-		assert_eq!(ear_angles(0.0, None, 0.0).0, 0.0);
+		assert_eq!(ear_angles(window, None, 0.0).x, -10.0);
+		assert_eq!(ear_angles(0.0, None, 0.0).x, 0.0);
 	}
 
 	#[test]

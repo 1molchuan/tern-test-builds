@@ -148,7 +148,7 @@ impl Cursors {
 		surface.attach(Some(&*buffer), 0, 0);
 		surface.damage_buffer(0, 0, side, side);
 		surface.commit();
-		let (x, y) = look.hotspot;
+		let (x, y) = (look.hotspot.x, look.hotspot.y);
 		pointer.set_cursor(serial, Some(&*surface), x.round() as i32, y.round() as i32);
 		true
 	}

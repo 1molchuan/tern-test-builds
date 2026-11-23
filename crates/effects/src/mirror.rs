@@ -115,11 +115,13 @@ fn draw_tiles(
 			let sy = if y.rem_euclid(2) == 0 { 1.0 } else { -1.0 };
 			let tx = source.x + x as f32 * source.w + if sx < 0.0 { source.w } else { 0.0 };
 			let ty = source.y + y as f32 * source.h + if sy < 0.0 { source.h } else { 0.0 };
-			let mut tile = gfx::Layer::new(gfx::Rect::new(0.0, 0.0, source.w, source.h));
-			tile.transform = gfx::glam::Mat4::from_translation(gfx::glam::Vec3::new(tx, ty, 0.0))
-				* gfx::glam::Mat4::from_scale(gfx::glam::Vec3::new(sx, sy, 1.0));
+			let mut tile =
+				gfx::Layer::new(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, source.size()));
+			tile.transform =
+				stencil_math::Mat4::from_translation(stencil_math::Vec3::new(tx, ty, 0.0))
+					* stencil_math::Mat4::from_scale(stencil_math::Vec3::new(sx, sy, 1.0));
 			scene.push_layer(tile);
-			snapshot.draw(scene, gfx::Rect::new(0.0, 0.0, source.w, source.h), opacity);
+			snapshot.draw(scene, gfx::Rect::from_origin_size(gfx::Vec2::ZERO, source.size()), opacity);
 			scene.pop_layer();
 		}
 	}
@@ -131,7 +133,7 @@ fn draw_tiles(
 struct Key {
 	source:     NodeId,
 	generation: u64,
-	transform:  gfx::glam::Mat4,
+	transform:  stencil_math::Mat4,
 	scale:      f32,
 }
 

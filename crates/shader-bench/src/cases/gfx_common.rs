@@ -6,8 +6,9 @@
 use stencil_color::Rgba;
 use stencil_gfx::{
 	ConicGradient, FillRule, GlyphInstance, GlyphKey, Layer, LineStyle, LinearGradient, Mask, Paint,
-	PathBuilder, RadialGradient, Radii, Rect, Scene, Shadow, Shape, ShapeSet, Stop, glam,
+	PathBuilder, RadialGradient, Radii, Rect, Scene, Shadow, Shape, ShapeSet, Size, Stop, Vec2,
 };
+use stencil_math::Insets;
 
 use crate::harness::Case;
 
@@ -33,8 +34,8 @@ fn color(i: u32) -> Rgba {
 	Rgba::new(t, 0.4 + 0.3 * (1.0 - t), 1.0 - t, 0.85)
 }
 
-fn elliptic(a: f32, b: f32) -> Radii {
-	Radii { tl: [a, b], tr: [b, a], br: [a, a], bl: [b, b] }
+const fn elliptic(a: f32, b: f32) -> Radii {
+	Radii { tl: Vec2::new(a, b), tr: Vec2::new(b, a), br: Vec2::new(a, a), bl: Vec2::new(b, b) }
 }
 
 /// Overlapping rounded fills with elliptical and circular corners under a
@@ -73,7 +74,7 @@ fn shadows() -> Scene {
 			let rect = Rect::new(col as f32 * 80.0 + 12.0, row as f32 * 80.0 + 12.0, 56.0, 56.0);
 			let inset = (row + col) % 3 == 0;
 			let shadow = Shadow {
-				offset: [2.0, 6.0],
+				offset: Vec2::new(2.0, 6.0),
 				blur: 18.0 + (col % 4) as f32 * 6.0,
 				spread: 2.0,
 				color: Rgba::new(0.0, 0.0, 0.2, 0.5),
@@ -106,20 +107,20 @@ fn gradients() -> Scene {
 			for col in 0..6u32 {
 				let rect =
 					Rect::new(col as f32 * 212.0 + 4.0 + o, row as f32 * 198.0 + 4.0 + o, 204.0, 190.0);
-				let c = [rect.x + 100.0, rect.y + 90.0];
+				let c = rect.origin() + Vec2::new(100.0, 90.0);
 				let n = 3 + (row * 6 + col + pass * 5) % 14;
 				let repeating = col % 2 == 1;
 				let paint = match (row + col + pass) % 3 {
 					0 => Paint::Linear(LinearGradient {
-						start: [rect.x, rect.y],
-						end: [rect.x + 150.0, rect.y + 190.0],
+						start: rect.origin(),
+						end: rect.origin() + Vec2::new(150.0, 190.0),
 						stops: stops(n),
 						repeating,
 						tile: None,
 					}),
 					1 => Paint::Radial(RadialGradient {
 						center: c,
-						radius: [90.0, 60.0],
+						radius: Vec2::new(90.0, 60.0),
 						stops: stops(n),
 						repeating,
 						tile: None,
@@ -155,7 +156,13 @@ fn borders() -> Scene {
 					LineStyle::Dotted
 				};
 				let c = color(row * 16 + col + pass * 7);
-				scene.border(rect, elliptic(16.0, 28.0), [6.0, 9.0, 6.0, 9.0], [c; 4], [style; 4]);
+				scene.border(
+					rect,
+					elliptic(16.0, 28.0),
+					Insets::new(6.0, 9.0, 6.0, 9.0),
+					[c; 4],
+					[style; 4],
+				);
 			}
 		}
 	}
@@ -226,8 +233,11 @@ fn layers() -> Scene {
 				if (row + col) % 2 == 0 {
 					layer.clip = Some((bounds, elliptic(30.0, 50.0)));
 				} else {
-					let a = Rect::new(bounds.x, bounds.y, 140.0, 140.0);
-					let b = Rect::new(bounds.x + 64.0, bounds.y + 50.0, 140.0, 140.0);
+					let a = Rect::from_origin_size(bounds.origin(), Size::new(140.0, 140.0));
+					let b = Rect::from_origin_size(
+						bounds.origin() + Vec2::new(64.0, 50.0),
+						Size::new(140.0, 140.0),
+					);
 					layer.shape = Some(ShapeSet::new(
 						vec![Shape { rect: a, radii: Radii::all(40.0), exponent: 2.0 }, Shape {
 							rect:     b,
@@ -239,8 +249,8 @@ fn layers() -> Scene {
 				}
 				if (row + pass) % 2 == 1 {
 					layer.mask = Some(Mask::Linear {
-						start:     [bounds.x, bounds.y],
-						end:       [bounds.x + bounds.w, bounds.y + bounds.h],
+						start:     bounds.origin(),
+						end:       bounds.max(),
 						stops:     vec![(0.0, 1.0), (0.3, 0.6), (0.5, 0.9), (0.8, 0.2), (1.0, 1.0)],
 						repeating: false,
 					});
@@ -248,7 +258,10 @@ fn layers() -> Scene {
 				scene.push_layer(layer);
 				scene.fill(bounds, Radii::ZERO, &Paint::Solid(color(row * 6 + col)));
 				scene.fill(
-					Rect::new(bounds.x + 20.0, bounds.y + 20.0, 160.0, 150.0),
+					Rect::from_origin_size(
+						bounds.origin() + Vec2::new(20.0, 20.0),
+						Size::new(160.0, 150.0),
+					),
 					Radii::all(20.0),
 					&Paint::Solid(color(row * 6 + col + 40)),
 				);
@@ -296,7 +309,7 @@ fn paths() -> Scene {
 			scene.fill_path(
 				&path,
 				rule,
-				glam::Affine2::IDENTITY,
+				stencil_math::Affine2::IDENTITY,
 				&Paint::Solid(color(row * 10 + col)),
 			);
 		}
@@ -315,7 +328,7 @@ fn path_clips() -> Scene {
 				150.0,
 				7 + (row + col) % 4,
 			);
-			scene.push_path_clip(&clip, FillRule::NonZero, glam::Affine2::IDENTITY);
+			scene.push_path_clip(&clip, FillRule::NonZero, stencil_math::Affine2::IDENTITY);
 			for k in 0..6u32 {
 				let o = k as f32 * 8.0;
 				let rect = Rect::new(col as f32 * 256.0 + o, row as f32 * 266.0 + o, 220.0, 220.0);

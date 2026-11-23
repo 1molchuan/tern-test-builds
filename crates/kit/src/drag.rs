@@ -3,6 +3,7 @@
 //! Native system drags leave the window and are driven by the operating
 //! system after the initial arm; only their in-window target handling is here.
 
+use stencil_math::Vec2;
 use stencil_ui::{NodeId, ScrollBehavior, TimerId, Ui};
 
 /// The axes on which a press must travel before lifting.
@@ -19,7 +20,7 @@ pub enum Axis {
 /// A press waiting to cross a movement threshold.
 #[derive(Clone, Copy, Debug)]
 pub struct Arm {
-	start:     [f32; 2],
+	start:     Vec2,
 	threshold: f32,
 	axis:      Axis,
 	active:    bool,
@@ -27,7 +28,7 @@ pub struct Arm {
 
 impl Arm {
 	/// Arms a press at viewport coordinates with the given threshold and axes.
-	pub const fn new(start: [f32; 2], threshold: f32, axis: Axis) -> Self {
+	pub const fn new(start: Vec2, threshold: f32, axis: Axis) -> Self {
 		Self { start, threshold, axis, active: false }
 	}
 
@@ -37,15 +38,15 @@ impl Arm {
 	}
 
 	/// Updates a press, returning true once the drag is active.
-	pub fn advance(&mut self, point: [f32; 2]) -> bool {
+	pub fn advance(&mut self, point: Vec2) -> bool {
 		if self.active {
 			return true;
 		}
-		let [x, y] = [point[0] - self.start[0], point[1] - self.start[1]];
+		let delta = point - self.start;
 		let distance = match self.axis {
-			Axis::Both => x.hypot(y),
-			Axis::Vertical => y.abs(),
-			Axis::Horizontal => x.abs(),
+			Axis::Both => delta.length(),
+			Axis::Vertical => delta.y.abs(),
+			Axis::Horizontal => delta.x.abs(),
 		};
 		self.active = distance >= self.threshold;
 		self.active
@@ -127,10 +128,10 @@ pub fn row_zone(position: f32, start: f32, size: f32, inside: f32) -> Zone {
 /// target.
 pub fn target<A: 'static, T>(
 	ui: &mut Ui<A>,
-	point: [f32; 2],
+	point: Vec2,
 	resolve: impl FnOnce(&mut Ui<A>, NodeId) -> Option<T>,
 ) -> Option<T> {
-	let node = ui.hit_test(point[0], point[1])?;
+	let node = ui.hit_test(point.x, point.y)?;
 	resolve(ui, node)
 }
 
@@ -185,13 +186,16 @@ impl AutoScroll {
 
 /// Scrolls one drag tick along the chosen axis, returning whether it moved.
 pub fn scroll_axis<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, speed: f32, axis: Axis) -> bool {
-	let [left, top] = ui.node(scroller).scroll;
+	let (left, top) = {
+		let s = ui.node(scroller).scroll;
+		(s.x, s.y)
+	};
 	let (x, y) = match axis {
 		Axis::Horizontal => (left + speed, top),
 		Axis::Vertical | Axis::Both => (left, top + speed),
 	};
 	ui.scroll_to(scroller, x, y, ScrollBehavior::Auto);
-	ui.node(scroller).scroll != [left, top]
+	ui.node(scroller).scroll != Vec2::new(left, top)
 }
 
 /// Scrolls one vertical drag tick and returns whether the scroller moved.

@@ -4,8 +4,8 @@
 //! (`primvars:skel:jointIndices`/`jointWeights`, `geomBindTransform`,
 //! `skel:joints` order) after the animation's blend shape weights.
 
-use glam::{DMat3, DMat4, DQuat, DVec3};
 use stencil_hash::HashMap;
+use stencil_math::{DMat3, DMat4, DQuat, DVec3};
 
 use super::{
 	compose::Index,

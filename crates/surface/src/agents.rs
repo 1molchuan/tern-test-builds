@@ -22,6 +22,7 @@
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Vec2;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -67,7 +68,7 @@ pub(crate) struct Agents {
 	carded:   Vec<Agent>,
 	/// Where the last agent menu opened (viewport px): its confirm opens
 	/// there too.
-	at:       (f32, f32),
+	at:       Vec2,
 	/// Hub pickers switched to their tree, by node id.
 	treed:    HashSet<String>,
 	/// The open hub's rows: each agent's status dot.
@@ -448,7 +449,7 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}stop"), "Stop running agents")
 		});
 	}
-	st.chrome.agents.at = (r.x, r.y);
+	st.chrome.agents.at = r.origin();
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out
 		.push(Output::Menu { node: hub, item: None, x: r.x, y: r.y, items });
@@ -526,7 +527,7 @@ pub(crate) fn row_menu<A: 'static>(
 			..MenuItem::new(format!("{LOCAL}hub"), "All agents…")
 		});
 	}
-	st.chrome.agents.at = (r.x + 16.0, r.y + r.h);
+	st.chrome.agents.at = Vec2::new(r.x + 16.0, r.y + r.h);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out.push(Output::Menu {
 		node: node.to_owned(),
@@ -706,7 +707,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 	ev.stop();
 	let r = ui.rect(row);
 	st.event(json!({ "ev": "select", "id": picker, "item": item }));
-	st.chrome.agents.at = (r.x + 16.0, r.y + r.h);
+	st.chrome.agents.at = Vec2::new(r.x + 16.0, r.y + r.h);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out.push(Output::Menu {
 		node: picker.to_owned(),
@@ -727,7 +728,7 @@ fn hub_local<A: HasUi>(cx: &mut Cx<'_, A>, picker: &str, verb: &str, arg: &str) 
 		},
 		"kill" => {
 			// Kill can't be taken back: it says what stops and what stays first.
-			let (x, y) = cx.st.chrome.agents.at;
+			let (x, y) = (cx.st.chrome.agents.at.x, cx.st.chrome.agents.at.y);
 			let items = vec![
 				MenuItem { row: MenuRow::Header, label: format!("Kill {arg}?"), ..MenuItem::default() },
 				MenuItem {

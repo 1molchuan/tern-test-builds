@@ -1,6 +1,6 @@
 //! Click anchors of a smooth curve; close on the first, double click or Enter.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers};
 
 use super::{Gesture, Input, geo::stroke, polygon::Clicks};

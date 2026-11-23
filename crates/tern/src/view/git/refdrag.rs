@@ -19,6 +19,7 @@
 //! too.
 
 use stencil_kit::drag::{self, Arm, AutoScroll, Axis};
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, ui};
 
@@ -44,7 +45,7 @@ pub struct RefDrag {
 	/// The highlighted drop target.
 	over:     Option<NodeId>,
 	/// Pointer and scroller for edge scrolling.
-	pointer:  [f32; 2],
+	pointer:  Vec2,
 	/// Scroll target.
 	scroller: Option<NodeId>,
 	/// Edge-scroll state.
@@ -98,10 +99,10 @@ pub fn attach(app: &mut Tern, origin: &Origin, node: NodeId, target: &RefTarget)
 			app.git.drag = Some(RefDrag {
 				origin:   origin.clone(),
 				source:   source.clone(),
-				arm:      Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+				arm:      Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
 				ghost:    None,
 				over:     None,
-				pointer:  [ev.x, ev.y],
+				pointer:  Vec2::new(ev.x, ev.y),
 				scroller: None,
 				scroll:   AutoScroll::default(),
 			});
@@ -126,7 +127,7 @@ pub fn cancel(app: &mut Tern) -> bool {
 		return false;
 	};
 	let moving = drag.ghost.is_some();
-	finish(app, drag::Finish::Cancel(drag), [0.0, 0.0]);
+	finish(app, drag::Finish::Cancel(drag), Vec2::ZERO);
 	moving
 }
 
@@ -144,7 +145,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 	let Some(drag) = &mut app.git.drag else {
 		return;
 	};
-	if drag.ghost.is_none() && !drag.arm.advance([ev.x, ev.y]) {
+	if drag.ghost.is_none() && !drag.arm.advance(Vec2::new(ev.x, ev.y)) {
 		return;
 	}
 	let _span = tracing::trace_span!("git_ref_drag", id = drag.origin.block).entered();
@@ -187,13 +188,13 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 			d.over = over;
 		}
 	}
-	edge_scroll(app, [ev.x, ev.y]);
+	edge_scroll(app, Vec2::new(ev.x, ev.y));
 	ev.prevent();
 }
 
 /// Tracks the scrollable list under the pointer and schedules an edge tick.
-fn edge_scroll(app: &mut Tern, point: [f32; 2]) {
-	let scroller = app.ui.hit_test(point[0], point[1]).and_then(|hit| {
+fn edge_scroll(app: &mut Tern, point: Vec2) {
+	let scroller = app.ui.hit_test(point.x, point.y).and_then(|hit| {
 		[".ks-sub", ".ks-list", ".kg-scroll"]
 			.into_iter()
 			.filter_map(|selector| app.ui.closest(hit, selector))
@@ -202,7 +203,7 @@ fn edge_scroll(app: &mut Tern, point: [f32; 2]) {
 	let scroll = scroller.and_then(|node| {
 		let rect = app.ui.rect(node);
 		let speed =
-			drag::edge_speed(point[1], rect.y, rect.h, app.ui.zoom_of(node).factor(), 24.0, 14.0);
+			drag::edge_speed(point.y, rect.y, rect.h, app.ui.zoom_of(node).factor(), 24.0, 14.0);
 		(speed != 0.0).then_some((node, speed))
 	});
 	let Some(d) = app.git.drag.as_mut() else {
@@ -231,8 +232,8 @@ fn scroll_tick(app: &mut Tern) {
 	}
 	drag::scroll(&mut app.ui, node, speed);
 	let mut ev = Event::new(EventKind::PointerMove, node);
-	ev.x = point[0];
-	ev.y = point[1];
+	ev.x = point.x;
+	ev.y = point.y;
 	drag_move(app, &mut ev);
 }
 
@@ -245,11 +246,11 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 	let Some(drag) = app.git.drag.take() else {
 		return;
 	};
-	finish(app, drag::Finish::Commit(drag), [ev.x, ev.y]);
+	finish(app, drag::Finish::Commit(drag), Vec2::new(ev.x, ev.y));
 }
 
 /// Dispatches ref drop and cancellation through the shared lifecycle.
-fn finish(app: &mut Tern, outcome: drag::Finish<RefDrag>, point: [f32; 2]) {
+fn finish(app: &mut Tern, outcome: drag::Finish<RefDrag>, point: Vec2) {
 	drag::finish(app, outcome, move |app, drag| commit(app, drag, point), cancel_press, None);
 }
 
@@ -267,7 +268,7 @@ fn cancel_press(app: &mut Tern, drag: RefDrag) {
 }
 
 /// Opens the ref drop menu for a valid target.
-fn commit(app: &mut Tern, drag: RefDrag, [x, y]: [f32; 2]) {
+fn commit(app: &mut Tern, drag: RefDrag, point: Vec2) {
 	let mut scroll = drag.scroll;
 	scroll.stop(&mut app.ui);
 	let RefDrag { origin, source, ghost: Some(ghost), over, .. } = drag else {
@@ -276,10 +277,10 @@ fn commit(app: &mut Tern, drag: RefDrag, [x, y]: [f32; 2]) {
 	let _span = tracing::trace_span!("git_ref_drop", id = origin.block).entered();
 	app.git.dragged = true;
 	unhighlight(app, over);
-	match target_at(app, &origin, x, y).filter(|(_, t)| *t != source) {
+	match target_at(app, &origin, point.x, point.y).filter(|(_, t)| *t != source) {
 		Some((_, target)) => {
 			app.ui.remove(ghost);
-			super::menus::drop_ref(app, &origin, &source, &target, x, y);
+			super::menus::drop_ref(app, &origin, &source, &target, point.x, point.y);
 		},
 		None => fade_out(app, ghost),
 	}
@@ -313,7 +314,7 @@ fn fade_out(app: &mut Tern, ghost: NodeId) {
 /// `y`) and its ref.
 fn target_at(app: &mut Tern, origin: &Origin, x: f32, y: f32) -> Option<(NodeId, RefTarget)> {
 	app.ui.flush();
-	drag::target(&mut app.ui, [x, y], |ui, hit| {
+	drag::target(&mut app.ui, Vec2::new(x, y), |ui, hit| {
 		let node = ui
 			.inclusive_ancestors(hit)
 			.find(|&n| ui.attr(n, "data-ref").is_some())?;

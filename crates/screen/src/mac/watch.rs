@@ -164,7 +164,7 @@ fn run(
 			let now = pointer(display, geometry.scale);
 			if at != Some(now) {
 				at = Some(now);
-				sink.cursor_at(now.0, now.1);
+				sink.cursor_at(now.x, now.y);
 			}
 			if shapes {
 				let now = cursor_shape(geometry.scale);
@@ -189,11 +189,13 @@ fn run(
 /// Where the pointer is, in `display`'s px (outside its size when the
 /// pointer is on another display).
 #[expect(clippy::cast_possible_truncation, reason = "display px fit f32")]
-fn pointer(display: CGDirectDisplayID, scale: f64) -> (f32, f32) {
+fn pointer(display: CGDirectDisplayID, scale: f64) -> stencil_math::Vec2 {
 	let event = CGEvent::new(None);
 	let at = CGEvent::location(event.as_deref());
 	let origin = CGDisplayBounds(display).origin;
-	(((at.x - origin.x) * scale) as f32, ((at.y - origin.y) * scale) as f32)
+	let at = stencil_math::DVec2::new(at.x, at.y);
+	let origin = stencil_math::DVec2::new(origin.x, origin.y);
+	((at - origin) * scale).as_vec2()
 }
 
 /// The system pointer's shape at `scale` px per point; `None` when macOS
@@ -248,7 +250,7 @@ fn cursor_shape(scale: f64) -> Option<Cursor> {
 /// The active displays, where they are and their modes' sizes: a change
 /// is a layout change.
 #[derive(Debug, PartialEq)]
-struct Layout(Vec<(CGDirectDisplayID, [f64; 4], [usize; 2])>);
+struct Layout(Vec<(CGDirectDisplayID, stencil_math::DRect, [usize; 2])>);
 
 impl Layout {
 	/// The layout now.
@@ -259,10 +261,19 @@ impl Layout {
 				.map(|id| {
 					let bounds = CGDisplayBounds(id);
 					let mode = CGDisplayCopyDisplayMode(id);
-					(id, [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height], [
-						CGDisplayMode::pixel_width(mode.as_deref()),
-						CGDisplayMode::pixel_height(mode.as_deref()),
-					])
+					(
+						id,
+						stencil_math::DRect::new(
+							bounds.origin.x,
+							bounds.origin.y,
+							bounds.size.width,
+							bounds.size.height,
+						),
+						[
+							CGDisplayMode::pixel_width(mode.as_deref()),
+							CGDisplayMode::pixel_height(mode.as_deref()),
+						],
+					)
 				})
 				.collect(),
 		)

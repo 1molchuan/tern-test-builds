@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 
 use super::*;
 use crate::model::{
@@ -95,15 +95,15 @@ fn image() -> Image {
 fn frames_per_kind() {
 	assert_eq!(
 		frame(&shape(Kind::Geo(geo(Form::Rect, 160.0, 100.0)))),
-		Rect::new(0.0, 0.0, 160.0, 100.0)
+		DRect::new(0.0, 0.0, 160.0, 100.0)
 	);
 	// flipped boxes normalize
 	assert_eq!(
 		frame(&shape(Kind::Geo(geo(Form::Ellipse, -40.0, -20.0)))),
-		Rect::new(-40.0, -20.0, 40.0, 20.0)
+		DRect::new(-40.0, -20.0, 40.0, 20.0)
 	);
-	assert_eq!(frame(&shape(Kind::Text(text()))), Rect::new(0.0, 0.0, 100.0, 40.0));
-	assert_eq!(frame(&shape(Kind::Image(image()))), Rect::new(0.0, 0.0, 80.0, 60.0));
+	assert_eq!(frame(&shape(Kind::Text(text()))), DRect::new(0.0, 0.0, 100.0, 40.0));
+	assert_eq!(frame(&shape(Kind::Image(image()))), DRect::new(0.0, 0.0, 80.0, 60.0));
 	let line = Line {
 		start:     DVec2::new(10.0, 50.0),
 		end:       DVec2::new(-10.0, 0.0),
@@ -112,7 +112,7 @@ fn frames_per_kind() {
 		waypoints: Vec::new(),
 		spline:    false,
 	};
-	assert_eq!(frame(&shape(Kind::Line(line))), Rect::new(-10.0, 0.0, 20.0, 50.0));
+	assert_eq!(frame(&shape(Kind::Line(line))), DRect::new(-10.0, 0.0, 20.0, 50.0));
 	let poly = Polygon {
 		points:     vec![DVec2::ZERO, DVec2::new(30.0, -10.0), DVec2::new(20.0, 40.0)],
 		stroke:     Stroke::default(),
@@ -121,15 +121,15 @@ fn frames_per_kind() {
 		fill_style: Default::default(),
 		grown:      DVec2::ZERO,
 	};
-	assert_eq!(frame(&shape(Kind::Polygon(poly))), Rect::new(0.0, -10.0, 30.0, 50.0));
-	assert_eq!(frame(&shape(Kind::Group)), Rect::default());
+	assert_eq!(frame(&shape(Kind::Polygon(poly))), DRect::new(0.0, -10.0, 30.0, 50.0));
+	assert_eq!(frame(&shape(Kind::Group)), DRect::default());
 	// a curved arrow's frame is the curve's real extent, not its control
 	let curved = frame(&shape(Kind::Arrow(arrow(Route::Curve, DVec2::new(200.0, 0.0)))));
 	assert!((curved.h - 28.0).abs() < 0.2, "quadratic peaks halfway to its control: {curved:?}");
 	// waypoints extend straight routes
 	let mut a = arrow(Route::Straight, DVec2::new(100.0, 0.0));
 	a.waypoints = vec![DVec2::new(50.0, -30.0)];
-	assert_eq!(frame(&shape(Kind::Arrow(a))), Rect::new(0.0, -30.0, 100.0, 30.0));
+	assert_eq!(frame(&shape(Kind::Arrow(a))), DRect::new(0.0, -30.0, 100.0, 30.0));
 	// an open curve through three anchors
 	let c = Curve {
 		points:     vec![DVec2::ZERO, DVec2::new(50.0, 100.0), DVec2::new(100.0, 0.0)],
@@ -147,7 +147,7 @@ fn bounds_cover_strokes_heads_and_labels() {
 		stroke: Stroke { width: 4.0, ..Stroke::default() },
 		..geo(Form::Rect, 100.0, 50.0)
 	}));
-	assert!(bounds(&rect).contains_rect(&frame(&rect).inflate(2.0)));
+	assert!(bounds(&rect).contains_rect(&frame(&rect).outset(2.0)));
 	let mut a = arrow(Route::Straight, DVec2::new(100.0, 0.0));
 	a.stroke.width = 10.0;
 	let b = bounds(&shape(Kind::Arrow(a.clone())));
@@ -157,7 +157,7 @@ fn bounds_cover_strokes_heads_and_labels() {
 	let with_label = bounds(&shape(Kind::Arrow(a.clone())));
 	assert!(with_label.contains_rect(&label_box(&a).unwrap()));
 	assert_eq!(bounds(&shape(Kind::Text(text()))), frame(&shape(Kind::Text(text()))));
-	assert_eq!(bounds(&shape(Kind::Group)), Rect::default());
+	assert_eq!(bounds(&shape(Kind::Group)), DRect::default());
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn open_forms_are_strokes_only() {
 		}
 		assert_eq!(hit(&s, DVec2::new(30.0, 100.0), 2.0), None, "{form:?}: no inside");
 		assert_eq!(hit(&s, DVec2::new(40.0, 0.0), 2.0), Some(Hit::Edge), "{form:?}: its tip");
-		assert!(!touches(&s, &Rect::new(25.0, 90.0, 10.0, 20.0).corners()));
+		assert!(!touches(&s, &DRect::new(25.0, 90.0, 10.0, 20.0).corners()));
 		assert!(crossed(&s, DVec2::new(-10.0, 100.0), DVec2::new(50.0, 100.0), 1.0));
 		assert_eq!((text_box(&s), can_bind(&s), s.kind.text()), (None, false, None));
 	}
@@ -221,11 +221,12 @@ fn diagram_forms_fill_label_and_bind() {
 	// The rim: the cap's front, 2 × 18 below the top in the middle.
 	let hollow = shape(Kind::Geo(geo(Form::Cylinder, 120.0, 160.0)));
 	assert_eq!(hit(&hollow, DVec2::new(60.0, 36.0), 1.0), Some(Hit::Edge));
-	let near =
-		|a: Rect, b: Rect| a.min().distance(b.min()) < 1e-9 && a.max().distance(b.max()) < 1e-9;
+	let near = |a: DRect, b: DRect| {
+		a.origin().distance(b.origin()) < 1e-9 && a.max().distance(b.max()) < 1e-9
+	};
 	// Below the cap and above the bottom's front, padded 8.48 (106 × 0.08).
 	let label = text_box(&cylinder).unwrap();
-	assert!(near(label, Rect::new(8.48, 44.48, 103.04, 89.04)), "{label:?}");
+	assert!(near(label, DRect::new(8.48, 44.48, 103.04, 89.04)), "{label:?}");
 
 	let star = filled(Form::Star, 200.0, 190.0);
 	assert_eq!(hit(&star, DVec2::new(100.0, 105.0), 1.0), Some(Hit::Inside));
@@ -241,7 +242,7 @@ fn diagram_forms_fill_label_and_bind() {
 	// them (half their 29 reach, then the 8 padding).
 	assert!(close(at(Form::Hexagon, 200.0), DVec2::new(200.0, 50.0)));
 	let label = text_box(&shape(Kind::Geo(geo(Form::Hexagon, 200.0, 100.0)))).unwrap();
-	assert!(near(label, Rect::new(22.5, 8.0, 155.0, 84.0)), "{label:?}");
+	assert!(near(label, DRect::new(22.5, 8.0, 155.0, 84.0)), "{label:?}");
 	// A parallelogram leaning right, then mirrored to lean left.
 	assert!(close(at(Form::Parallelogram, 200.0), DVec2::new(182.5, 50.0)));
 	assert!(close(at(Form::Parallelogram, -200.0), DVec2::new(-17.5, 50.0)));
@@ -431,15 +432,15 @@ fn touches_concave_lasso_and_containment() {
 	assert!(touches(&small, &local(&small, &lasso)));
 	// a marquee inside a hollow rect touches nothing; inside a filled one it
 	// does
-	let marquee = Rect::new(40.0, 40.0, 10.0, 10.0).corners();
+	let marquee = DRect::new(40.0, 40.0, 10.0, 10.0).corners();
 	let hollow = shape(Kind::Geo(geo(Form::Rect, 100.0, 100.0)));
 	assert!(!touches(&hollow, &marquee));
 	let filled =
 		shape(Kind::Geo(Geo { fill: Some(Color::default()), ..geo(Form::Rect, 100.0, 100.0) }));
 	assert!(touches(&filled, &marquee));
 	// a marquee holding the whole shape touches it, one beside it does not
-	assert!(touches(&hollow, &Rect::new(-10.0, -10.0, 120.0, 120.0).corners()));
-	assert!(!touches(&hollow, &Rect::new(110.0, -10.0, 50.0, 120.0).corners()));
+	assert!(touches(&hollow, &DRect::new(-10.0, -10.0, 120.0, 120.0).corners()));
+	assert!(!touches(&hollow, &DRect::new(110.0, -10.0, 50.0, 120.0).corners()));
 }
 
 #[test]
@@ -503,16 +504,16 @@ fn eraser_crossing() {
 #[test]
 fn text_boxes() {
 	let r = text_box(&shape(Kind::Geo(geo(Form::Rect, 200.0, 100.0)))).unwrap();
-	assert_eq!(r, Rect::new(8.0, 8.0, 184.0, 84.0));
+	assert_eq!(r, DRect::new(8.0, 8.0, 184.0, 84.0));
 	assert_eq!(
 		text_box(&shape(Kind::Geo(geo(Form::Rect, 20.0, 20.0)))).unwrap(),
-		Rect::new(4.0, 4.0, 12.0, 12.0)
+		DRect::new(4.0, 4.0, 12.0, 12.0)
 	);
 	assert_eq!(
 		text_box(&shape(Kind::Geo(geo(Form::Triangle, 400.0, 400.0)))).unwrap(),
-		Rect::new(12.0, 12.0, 376.0, 376.0)
+		DRect::new(12.0, 12.0, 376.0, 376.0)
 	);
-	assert_eq!(text_box(&shape(Kind::Text(text()))).unwrap(), Rect::new(0.0, 0.0, 100.0, 40.0));
+	assert_eq!(text_box(&shape(Kind::Text(text()))).unwrap(), DRect::new(0.0, 0.0, 100.0, 40.0));
 	assert_eq!(text_box(&shape(Kind::Image(image()))), None);
 }
 
@@ -853,7 +854,7 @@ fn a_polygon_label_keeps_inside_its_slanted_sides() {
 		DVec2::new(100.0, 100.0),
 		DVec2::new(0.0, 100.0),
 	]);
-	assert_eq!(text_box(&square), Some(Rect::new(8.0, 8.0, 84.0, 84.0)), "a square: its frame");
+	assert_eq!(text_box(&square), Some(DRect::new(8.0, 8.0, 84.0, 84.0)), "a square: its frame");
 	// Narrowing toward the bottom: 200 wide at the top, 100 at the bottom.
 	let funnel = poly(vec![
 		DVec2::ZERO,
@@ -910,7 +911,7 @@ fn a_line_through_points_hits_frames_and_heads_its_later_segments() {
 	let s = shape(Kind::Line(l.clone()));
 	assert_eq!(hit(&s, DVec2::new(102.0, 60.0), 2.0), Some(Hit::Edge));
 	assert_eq!(hit(&s, DVec2::new(50.0, 50.0), 2.0), None, "the chord is no part of it");
-	assert_eq!(frame(&s), Rect::new(0.0, 0.0, 100.0, 100.0));
+	assert_eq!(frame(&s), DRect::new(0.0, 0.0, 100.0, 100.0));
 	// The end head points down the last segment, not along the chord.
 	l.heads.end = Head::Filled;
 	let headed = shape(Kind::Line(l));

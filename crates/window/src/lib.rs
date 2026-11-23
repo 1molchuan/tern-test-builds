@@ -257,8 +257,8 @@ pub use stencil_platform::Tray;
 pub use stencil_platform::{
 	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
 	Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display, Event, FileRole, FileType,
-	Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Point, Rect,
-	Role, RoleItem, Size, Submenu, SubmenuKind, UrlScheme, WindowOptions,
+	Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem, PlistValue, Rect, Role,
+	RoleItem, Size, Submenu, SubmenuKind, UrlScheme, Vec2, WindowOptions,
 };
 #[cfg(feature = "share")]
 pub use stencil_platform::{ShareData, ShareMenu};
@@ -292,7 +292,7 @@ pub mod prelude {
 	pub use stencil_ui::{Event as UiEvent, EventKind, HasUi, NodeId, Preferences, Ui, ui};
 
 	pub use crate::{
-		App, Clipboard, Doc, Event, Host, Menus, Mode, Point, Shared, Size, Wake, WindowOptions,
+		App, Clipboard, Doc, Event, Host, Menus, Mode, Shared, Size, Vec2, Wake, WindowOptions,
 	};
 }
 
@@ -1112,7 +1112,7 @@ impl HostSync {
 				HostRequest::Loupe(at) => {
 					// iOS and Android magnify a dragged selection handle.
 					#[cfg(not(hosts))]
-					host.show_loupe(at.map(|[x, y]| platform::Point::new(x, y)));
+					host.show_loupe(at);
 					#[cfg(hosts)]
 					let _ = at;
 				},

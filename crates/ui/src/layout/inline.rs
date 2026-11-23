@@ -18,7 +18,7 @@ use super::{
 use crate::{
 	ComputedStyle, NodeId, NodeKind, Nodes, Tag,
 	css::{Keyword as K, Property as P},
-	style, text,
+	gfx, style, text,
 };
 
 /// Most paragraph layouts cached per anonymous box (one per width constraint).
@@ -35,8 +35,8 @@ pub(super) struct InlineElement {
 	pub start_spacer: bool,
 	/// Whether an end edge spacer was emitted.
 	pub end_spacer:   bool,
-	/// Left and right margins.
-	pub margin:       [f32; 2],
+	/// Left and right margins (`x`, `y`).
+	pub margin:       gfx::Vec2,
 	/// Border + padding above the content area.
 	pub top:          f32,
 	/// Border + padding below the content area.
@@ -51,9 +51,9 @@ struct Atomic {
 	/// The box.
 	node:   NodeId,
 	/// Border-box size.
-	size:   [f32; 2],
-	/// Margins `[top, right, bottom, left]`.
-	margin: [f32; 4],
+	size:   gfx::Size,
+	/// Margins (top, right, bottom, left).
+	margin: gfx::Insets,
 }
 
 /// A float among the content of an IFC, placed by its block formatting
@@ -71,9 +71,9 @@ struct FloatBox {
 	/// `clear`.
 	clear:  Clear,
 	/// Border-box size.
-	size:   [f32; 2],
-	/// Margins `[top, right, bottom, left]`.
-	margin: [f32; 4],
+	size:   gfx::Size,
+	/// Margins (top, right, bottom, left).
+	margin: gfx::Insets,
 }
 
 /// A box among an IFC's content (an atomic inline or a float) and where its
@@ -81,9 +81,9 @@ struct FloatBox {
 struct Placed {
 	node:   NodeId,
 	/// Border-box size.
-	size:   [f32; 2],
-	/// Margins `[top, right, bottom, left]`.
-	margin: [f32; 4],
+	size:   gfx::Size,
+	/// Margins (top, right, bottom, left).
+	margin: gfx::Insets,
 	/// Where it goes.
 	at:     Point<f32>,
 }
@@ -91,10 +91,10 @@ struct Placed {
 impl FloatBox {
 	/// Margin-box size.
 	fn outer(&self) -> Size<f32> {
-		let [top, right, bottom, left] = self.margin;
+		let m = &self.margin;
 		Size {
-			width:  (self.size[0] + left + right).max(0.0),
-			height: (self.size[1] + top + bottom).max(0.0),
+			width:  (self.size.w + m.left + m.right).max(0.0),
+			height: (self.size.h + m.top + m.bottom).max(0.0),
 		}
 	}
 }
@@ -250,7 +250,7 @@ impl AnonBox {
 				let b = edges(cs, BORDER, 0.0);
 				let p = edges(cs, PADDING, 0.0);
 				let first = self.spans.len() as u32;
-				let start = m[3] + b[3] + p[3];
+				let start = m.left + b.left + p.left;
 				let start_spacer = start != 0.0;
 				if start_spacer {
 					self.push_spacer(start, true, c);
@@ -258,7 +258,7 @@ impl AnonBox {
 				for &child in &node.children {
 					self.walk(nodes, child);
 				}
-				let end = m[1] + b[1] + p[1];
+				let end = m.right + b.right + p.right;
 				let end_spacer = end != 0.0;
 				if end_spacer {
 					self.push_spacer(end, false, c);
@@ -268,9 +268,9 @@ impl AnonBox {
 					spans: first..self.spans.len() as u32,
 					start_spacer,
 					end_spacer,
-					margin: [m[3], m[1]],
-					top: b[0] + p[0],
-					bottom: b[2] + p[2],
+					margin: gfx::Vec2::new(m.left, m.right),
+					top: b.top + p.top,
+					bottom: b.bottom + p.bottom,
 				});
 			},
 			Kind::Hidden | Kind::Marker => {},
@@ -282,8 +282,8 @@ impl AnonBox {
 					span,
 					side: data.style.float,
 					clear: data.style.clear,
-					size: [0.0; 2],
-					margin: [0.0; 4],
+					size: gfx::Size::ZERO,
+					margin: gfx::Insets::ZERO,
 				});
 				self
 					.items
@@ -294,8 +294,8 @@ impl AnonBox {
 				self.atomics.push(Atomic {
 					item:   self.items.len(),
 					node:   c,
-					size:   [0.0; 2],
-					margin: [0.0; 4],
+					size:   gfx::Size::ZERO,
+					margin: gfx::Insets::ZERO,
 				});
 				let align = match node.style.computed.keyword(P::VerticalAlign) {
 					Some(K::Top) => text::BoxAlign::Top,
@@ -442,16 +442,15 @@ fn clips(cs: &ComputedStyle) -> bool {
 }
 
 impl Tree<'_> {
-	/// Sizes atomic inline box `node` for line width `limit`: margin-box
-	/// `[width, height]`, baseline from the margin-box top (shifted by a
-	/// `vertical-align` length; the margin-box bottom for line-relative `top`/
-	/// `bottom`, which the text layout places by edges), border-box size and
-	/// margins.
+	/// Sizes atomic inline box `node` for line width `limit`: margin-box size,
+	/// baseline from the margin-box top (shifted by a `vertical-align` length;
+	/// the margin-box bottom for line-relative `top`/`bottom`, which the text
+	/// layout places by edges), border-box size and margins.
 	fn atomic_box(
 		&mut self,
 		node: NodeId,
 		limit: Option<f32>,
-	) -> ([f32; 2], f32, [f32; 2], [f32; 4]) {
+	) -> (gfx::Size, f32, gfx::Size, gfx::Insets) {
 		let cs = computed(self.doc, node);
 		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
 		let parent = Size { width: limit, height: None };
@@ -468,7 +467,7 @@ impl Tree<'_> {
 			height * 0.5 + metrics.x_height * 0.5
 		} else if matches!(align, Some(K::Top | K::Bottom)) {
 			// Line-relative: the text layout places the box by its edges.
-			height + m[2]
+			height + m.bottom
 		} else {
 			// Size-only passes carry no baselines (flex layout returns early), so
 			// lay the box out at its final size; placement reuses this from the
@@ -488,7 +487,7 @@ impl Tree<'_> {
 			);
 			self
 				.atomic_baseline(node, &cs, full.baselines.first, height, limit.unwrap_or(0.0))
-				.unwrap_or(height + m[2])
+				.unwrap_or(height + m.bottom)
 		};
 		// `vertical-align: <length>` raises the box that far above the parent
 		// baseline (CSS 2.1 §10.8.1), so the parent baseline meets the box that
@@ -497,9 +496,9 @@ impl Tree<'_> {
 			.length(P::VerticalAlign)
 			.map_or_default(|l| l.resolve(&cs.length_context(self.line_height(node))));
 		(
-			[width + m[1] + m[3], height + m[0] + m[2]],
-			m[0] + inner_baseline + raise,
-			[width, height],
+			gfx::Size::new(width + m.horizontal(), height + m.vertical()),
+			m.top + inner_baseline + raise,
+			gfx::Size::new(width, height),
 			m,
 		)
 	}
@@ -507,10 +506,10 @@ impl Tree<'_> {
 
 impl Tree<'_> {
 	/// The border-box width of atomic inline or floated box `node` with
-	/// margins `m` (`[top, right, bottom, left]`) in a line `limit` wide:
+	/// margins `m` (top, right, bottom, left) in a line `limit` wide:
 	/// shrink-to-fit (CSS 2.1 §10.3.9, §10.3.5), its max-content width when
 	/// the line is unbounded.
-	fn fit_width(&mut self, node: NodeId, limit: Option<f32>, m: [f32; 4]) -> f32 {
+	fn fit_width(&mut self, node: NodeId, limit: Option<f32>, m: gfx::Insets) -> f32 {
 		let parent = Size { width: limit, height: None };
 		let max = self
 			.size_of(node, None, AvailableSpace::MaxContent, parent)
@@ -522,21 +521,21 @@ impl Tree<'_> {
 					.size_of(node, None, AvailableSpace::MinContent, parent)
 					.size
 					.width;
-				max.min(min.max((limit - m[1] - m[3]).max(0.0)))
+				max.min(min.max((limit - m.horizontal()).max(0.0)))
 			},
 			None => max,
 		}
 	}
 
 	/// Sizes float `node` among the inline content of a line `limit` wide:
-	/// its border-box size and margins `[top, right, bottom, left]`.
-	fn float_box(&mut self, node: NodeId, limit: Option<f32>) -> ([f32; 2], [f32; 4]) {
+	/// its border-box size and margins (top, right, bottom, left).
+	fn float_box(&mut self, node: NodeId, limit: Option<f32>) -> (gfx::Size, gfx::Insets) {
 		let cs = computed(self.doc, node);
 		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
 		let width = self.fit_width(node, limit, m);
 		let parent = Size { width: limit, height: None };
 		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
-		([width, out.size.height], m)
+		(gfx::Size::new(width, out.size.height), m)
 	}
 
 	/// Lays out box `node` of an IFC (an atomic inline box or a float) at
@@ -545,12 +544,12 @@ impl Tree<'_> {
 	fn place_in_ifc(
 		&mut self,
 		node: NodeId,
-		size: [f32; 2],
-		m: [f32; 4],
+		size: gfx::Size,
+		m: gfx::Insets,
 		at: Point<f32>,
 		limit: Option<f32>,
 	) {
-		let [w, h] = size;
+		let (w, h) = (size.w, size.h);
 		let out = self.layout_child(
 			tid(node),
 			request(
@@ -567,12 +566,27 @@ impl Tree<'_> {
 		let data = &mut self.doc.nodes[node].layout.data;
 		data.placed = true;
 		data.unrounded = Layout {
-			location:            Point { x: at.x + m[3], y: at.y + m[0] },
+			location:            Point { x: at.x + m.left, y: at.y + m.top },
 			size:                Size { width: w, height: h },
 			scrollable_overflow: out.scrollable_overflow,
-			border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
-			padding:             Rect { top: pd[0], right: pd[1], bottom: pd[2], left: pd[3] },
-			margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
+			border:              Rect {
+				top:    b.top,
+				right:  b.right,
+				bottom: b.bottom,
+				left:   b.left,
+			},
+			padding:             Rect {
+				top:    pd.top,
+				right:  pd.right,
+				bottom: pd.bottom,
+				left:   pd.left,
+			},
+			margin:              Rect {
+				top:    m.top,
+				right:  m.right,
+				bottom: m.bottom,
+				left:   m.left,
+			},
 		};
 		self.wrote(tid(node));
 	}
@@ -606,8 +620,8 @@ impl Tree<'_> {
 				let field = data.input.as_ref()?;
 				let b = edges(cs, BORDER, basis);
 				let p = edges(cs, PADDING, basis);
-				let content = height - b[0] - b[2] - p[0] - p[2];
-				let top = b[0] + p[0] + ((content - field.line) * 0.5).max(0.0);
+				let content = height - b.vertical() - p.vertical();
+				let top = b.top + p.top + ((content - field.line) * 0.5).max(0.0);
 				field.paragraph.lines.first().map(|l| top + l.baseline)
 			},
 			_ => None,
@@ -717,10 +731,10 @@ pub(super) fn measure(
 		let (outer, baseline, size, margin) = tree.atomic_box(atomic.node, limit);
 		let a = &mut tree.doc.layout.anon[k];
 		if let text::InlineItem::Box { width, height, baseline: b, .. } = &mut a.items[atomic.item]
-			&& (*width != outer[0] || *height != outer[1] || *b != baseline)
+			&& (*width != outer.w || *height != outer.h || *b != baseline)
 		{
-			*width = outer[0];
-			*height = outer[1];
+			*width = outer.w;
+			*height = outer.h;
 			*b = baseline;
 			changed = true;
 		}
@@ -799,8 +813,8 @@ pub(super) fn measure(
 	let floats_bottom = if let Some((_, placed, bottom)) = &around {
 		for &(i, at) in placed {
 			let f = &a.floats[i];
-			overflow.right = overflow.right.max(at.x + f.margin[3] + f.size[0]);
-			overflow.bottom = overflow.bottom.max(at.y + f.margin[0] + f.size[1]);
+			overflow.right = overflow.right.max(at.x + f.margin.left + f.size.w);
+			overflow.bottom = overflow.bottom.max(at.y + f.margin.top + f.size.h);
 		}
 		bottom.unwrap_or(0.0)
 	} else {
@@ -892,8 +906,8 @@ pub(super) struct Placement {
 pub(super) struct Segment {
 	/// The span.
 	span: u32,
-	/// `[x0, y0, x1, y1]` relative to the content origin.
-	rect: [f32; 4],
+	/// Its box (two corners) relative to the content origin.
+	rect: gfx::Rect,
 }
 
 /// The [`Segment`]s of `paragraph`, in line and visual order, and where each
@@ -914,10 +928,9 @@ pub(super) fn segments(paragraph: &text::Paragraph) -> (Vec<Segment>, Vec<u32>) 
 fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item = Segment> + '_ {
 	let mut boxes = paragraph.stop_boxes(line).peekable();
 	std::iter::from_fn(move || {
-		let (span, (x, y, w, h)) = boxes.next()?;
-		let mut rect = [x, y, x + w, y + h];
-		while let Some((_, (x, y, w, h))) = boxes.next_if(|&(next, _)| next == span) {
-			rect = unite_rects(rect, [x, y, x + w, y + h]);
+		let (span, mut rect) = boxes.next()?;
+		while let Some((_, other)) = boxes.next_if(|&(next, _)| next == span) {
+			rect = rect.union(&other);
 		}
 		Some(Segment { span, rect })
 	})
@@ -926,11 +939,6 @@ fn line_segments(paragraph: &text::Paragraph, line: usize) -> impl Iterator<Item
 /// A segment index as stored.
 fn index(i: usize) -> u32 {
 	u32::try_from(i).expect("segment count fits u32")
-}
-
-/// The union of two `[x0, y0, x1, y1]` rectangles.
-const fn unite_rects(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-	[a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 /// Indexes the fragments of the nodes of an IFC over `spans` and inline
@@ -1007,7 +1015,7 @@ pub struct Fragments<'a> {
 }
 
 impl Iterator for Fragments<'_> {
-	type Item = (f32, f32, f32, f32);
+	type Item = gfx::Rect;
 
 	fn next(&mut self) -> Option<Self::Item> {
 		let place = self.place?;
@@ -1016,7 +1024,7 @@ impl Iterator for Fragments<'_> {
 		while self.line < place.lines.end {
 			let line = self.line;
 			self.line += 1;
-			let mut bounds: Option<[f32; 4]> = None;
+			let mut bounds: Option<gfx::Rect> = None;
 			let range = ifc.lines[line as usize] as usize..ifc.lines[line as usize + 1] as usize;
 			for s in &ifc.segments[range] {
 				// A node that is no element covers the spans it produced; an
@@ -1026,24 +1034,26 @@ impl Iterator for Fragments<'_> {
 				{
 					continue;
 				}
-				bounds = Some(bounds.map_or(s.rect, |b| unite_rects(b, s.rect)));
+				bounds = Some(bounds.map_or(s.rect, |b| b.union(&s.rect)));
 			}
-			let Some([mut x0, y0, mut x1, y1]) = bounds else {
+			let Some(mut r) = bounds else {
 				continue;
 			};
-			let [ox, oy] = ifc.origin;
 			let Some(e) = element else {
-				return Some((ox + x0, oy + y0, x1 - x0, y1 - y0));
+				return Some(r + ifc.origin);
 			};
 			// The first and last lines hold the edges (`lines` spans exactly
 			// the lines with stops).
 			if line == place.lines.start && e.start_spacer {
-				x0 += e.margin[0];
+				r.x += e.margin.x;
+				r.w -= e.margin.x;
 			}
 			if line + 1 == place.lines.end && e.end_spacer {
-				x1 -= e.margin[1];
+				r.w -= e.margin.y;
 			}
-			return Some((ox + x0, oy + y0 - e.top, (x1 - x0).max(0.0), y1 - y0 + e.top + e.bottom));
+			let origin = ifc.origin + gfx::Vec2::new(r.x, r.y - e.top);
+			let size = gfx::Size::new(r.w.max(0.0), r.h + e.top + e.bottom);
+			return Some(gfx::Rect::from_origin_size(origin, size));
 		}
 		None
 	}

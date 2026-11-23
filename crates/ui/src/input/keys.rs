@@ -196,7 +196,7 @@ pub(super) fn command<A: HasUi>(app: &mut A, command: EditCommand) -> bool {
 		Some(node) if command == EditCommand::SelectAll && menu_field == Some(node) => {
 			let ran = field::command(doc, node, command);
 			let r = doc.rect_now(node);
-			assist::field_menu(doc, node, [r.x, r.y, r.w, r.h]);
+			assist::field_menu(doc, node, r);
 			ran
 		},
 		// A field that keeps the keys while text outside it is selected (a

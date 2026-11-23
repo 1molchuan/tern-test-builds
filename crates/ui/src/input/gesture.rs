@@ -11,7 +11,7 @@
 //! latch independently, since a trackpad reports both at once.
 
 use super::{Event, EventKind, Pencil, PointerButton, ScrollPhase, dispatch::dispatch};
-use crate::{Document, HasUi, NodeId};
+use crate::{Document, HasUi, NodeId, gfx::Vec2};
 
 /// The elements holding the phased gestures in progress.
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,14 +23,10 @@ pub(super) struct Latches {
 }
 
 /// A gesture event of `kind` at `target` anchored at `pos`.
-pub(super) const fn event(
-	kind: EventKind,
-	target: NodeId,
-	pos: [f32; 2],
-	phase: ScrollPhase,
-) -> Event {
+pub(super) const fn event(kind: EventKind, target: NodeId, pos: Vec2, phase: ScrollPhase) -> Event {
 	let mut event = Event::new(kind, target);
-	[event.x, event.y] = pos;
+	event.x = pos.x;
+	event.y = pos.y;
 	event.phase = phase;
 	event
 }
@@ -60,7 +56,7 @@ fn latched(
 pub(super) fn magnify<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
+	pos: Vec2,
 	scale: f32,
 	phase: ScrollPhase,
 ) -> bool {
@@ -77,7 +73,7 @@ pub(super) fn magnify<A: HasUi>(
 pub(super) fn rotate<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
+	pos: Vec2,
 	degrees: f32,
 	phase: ScrollPhase,
 ) -> bool {
@@ -91,7 +87,7 @@ pub(super) fn rotate<A: HasUi>(
 }
 
 /// A two-finger double tap at `pos` over `hit`.
-pub(super) fn smart_magnify<A: HasUi>(app: &mut A, hit: Option<NodeId>, pos: [f32; 2]) -> bool {
+pub(super) fn smart_magnify<A: HasUi>(app: &mut A, hit: Option<NodeId>, pos: Vec2) -> bool {
 	let target = hit.unwrap_or_else(|| app.ui().root());
 	dispatch(app, &mut event(EventKind::SmartMagnify, target, pos, ScrollPhase::None))
 }
@@ -110,7 +106,7 @@ pub(super) fn pencil<A: HasUi>(app: &mut A, pencil: Pencil, phase: ScrollPhase) 
 /// while the primary button is down, `ForceClick` at the press target
 /// (its [`Event::pointer`] carries `pressure`); preventing it takes the
 /// release's `Click` away. Other stages and presses report nothing.
-pub(super) fn pressure<A: HasUi>(app: &mut A, pos: [f32; 2], stage: u8, pressure: f32) -> bool {
+pub(super) fn pressure<A: HasUi>(app: &mut A, pos: Vec2, stage: u8, pressure: f32) -> bool {
 	let doc: &mut Document = app.ui();
 	let Some(press) = &mut doc.input.press else {
 		return false;

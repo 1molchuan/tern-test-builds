@@ -12,6 +12,8 @@
 //! half). Past that the column shows the cards around the picked one and
 //! counts the rest ([`Column::hidden`]).
 
+use stencil_math::{Size, Vec2};
+
 use crate::view::standing::Group;
 
 /// Parked-pane standings from left to right; independent of the Agents widget.
@@ -111,8 +113,8 @@ pub(super) fn columns(wide: f32, counts: [usize; 5]) -> ([bool; 5], f32) {
 /// on a `stage` px stage above the key hints; `picked` names the
 /// card each column opens whatever its room (none, or one not there: its
 /// first).
-pub(super) fn deal(stage: [f32; 2], entries: &[Entry], picked: [Option<u64>; 5]) -> Table {
-	let [w, h] = stage;
+pub(super) fn deal(stage: Size, entries: &[Entry], picked: [Option<u64>; 5]) -> Table {
+	let (w, h) = (stage.w, stage.h);
 	let counts = COLUMNS.map(|g| entries.iter().filter(|e| e.group == g).count());
 	let (shown, width) = columns(w, counts);
 	let n = shown.iter().filter(|&&s| s).count();
@@ -136,7 +138,7 @@ pub(super) fn deal(stage: [f32; 2], entries: &[Entry], picked: [Option<u64>; 5])
 				.iter()
 				.position(|&i| Some(entries[i].pane) == picked[g])
 				.unwrap_or(0);
-			column.hidden = stack(&mut table.slots, &cards, at, entries, [left, top, floor]);
+			column.hidden = stack(&mut table.slots, &cards, at, entries, Vec2::new(left, top), floor);
 		}
 		left += width + GAP;
 	}
@@ -179,8 +181,10 @@ fn stack(
 	cards: &[usize],
 	at: usize,
 	entries: &[Entry],
-	[left, top, floor]: [f32; 3],
+	origin: Vec2,
+	floor: f32,
 ) -> usize {
+	let Vec2 { x: left, y: top } = origin;
 	let own = |i: usize| entries[cards[i]].height;
 	// How far card `i` of those ending with `to` pushes the next one down,
 	// or how tall it stands as the last: an open card keeps its height, a
@@ -267,7 +271,7 @@ mod tests {
 	#[test]
 	fn every_standing_keeps_a_column_on_a_wide_stage() {
 		let entries = [entry(1, Group::Waiting), entry(2, Group::Idle)];
-		let table = deal([1280.0, 800.0], &entries, [None; 5]);
+		let table = deal(Size::new(1280.0, 800.0), &entries, [None; 5]);
 		assert!(table.columns.iter().all(|c| c.shown));
 		let (first, last) = (table.columns[0], table.columns[4]);
 		assert!((first.left - (1280.0 - last.left - table.width)).abs() < 0.01, "centered");
@@ -280,7 +284,7 @@ mod tests {
 	#[test]
 	fn a_narrow_stage_shows_only_the_columns_with_cards() {
 		let entries = [entry(1, Group::Failed), entry(2, Group::Idle)];
-		let table = deal([520.0, 700.0], &entries, [None; 5]);
+		let table = deal(Size::new(520.0, 700.0), &entries, [None; 5]);
 		let shown: Vec<bool> = table.columns.iter().map(|c| c.shown).collect();
 		assert_eq!(shown, [false, false, true, false, true]);
 		assert!((table.width - (520.0 - 2.0 * PAD - GAP) / 2.0).abs() < 0.01);
@@ -291,7 +295,7 @@ mod tests {
 	fn a_column_with_room_stands_its_cards_open() {
 		let entries = [1, 2, 3].map(|pane| entry(pane, Group::Working));
 		let top = TOP + HEAD;
-		let table = deal([1280.0, 800.0], &entries, [None; 5]);
+		let table = deal(Size::new(1280.0, 800.0), &entries, [None; 5]);
 		let tops: Vec<f32> = table.slots.iter().map(|s| s.top).collect();
 		assert_eq!(tops, [top, top + 190.0 + LEAD, top + 2.0 * (190.0 + LEAD)]);
 		assert_eq!(opens(&table), [true; 3]);
@@ -304,7 +308,7 @@ mod tests {
 		let top = TOP + HEAD;
 		// Room for two open cards and a shut one.
 		let room = 2.0 * (190.0 + LEAD) + SHUT;
-		let stage = [1280.0, top + room + KEYS];
+		let stage = Size::new(1280.0, top + room + KEYS);
 		// From the top: the first two open, the last shut under them.
 		let table = deal(stage, &entries, [None; 5]);
 		assert_eq!(opens(&table), [true, true, false]);
@@ -328,7 +332,7 @@ mod tests {
 		let many = |n: u64| -> Vec<Entry> { (0..n).map(|p| entry(p, Group::Working)).collect() };
 		// Six cards in 190 + 150 px: the first open, no room for the shut
 		// ones' lines, nor for the last two.
-		let stage = [1280.0, top + 190.0 + 150.0 + KEYS];
+		let stage = Size::new(1280.0, top + 190.0 + 150.0 + KEYS);
 		let table = deal(stage, &many(6), [None; 5]);
 		assert_eq!(opens(&table), [true, false, false, false, false, false]);
 		let shown: Vec<bool> = table.slots.iter().map(|s| s.shown).collect();
@@ -344,6 +348,6 @@ mod tests {
 		assert_eq!(shown, 6);
 		assert_eq!(table.columns[3].hidden, 20 - shown);
 		assert!(table.slots[19].shown && table.slots[19].open && !table.slots[0].shown);
-		assert!(bottom(&table) <= stage[1] - KEYS);
+		assert!(bottom(&table) <= stage.h - KEYS);
 	}
 }

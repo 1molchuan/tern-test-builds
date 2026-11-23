@@ -143,7 +143,10 @@ pub(super) fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 			None => return,
 		}
 	};
-	let [left, top] = cx.ui.node(scroller).scroll;
+	let (left, top) = {
+		let s = cx.ui.node(scroller).scroll;
+		(s.x, s.y)
+	};
 	let line = cx.st.line_css().max(1.0);
 	let page = (cx.ui.client_size(scroller).h - line).max(line);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of key presses")]
@@ -211,7 +214,7 @@ pub(super) fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
 	(
 		main.style().computed.px(Property::RowGap, 0.0),
-		main.layout().border[0] + main.layout().padding[0],
+		main.layout().border.top + main.layout().padding.top,
 	)
 }
 
@@ -261,8 +264,7 @@ pub(super) fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let boxed = !same_placement
 			&& when.box_size
 			&& m.as_mut().is_some_and(|m| {
-				let gfx::Size { w, h } = ui.box_size(m.el);
-				let size = [w, h];
+				let size = ui.box_size(m.el);
 				std::mem::replace(&mut m.size, size) != size
 			});
 		let scrolled = !same_placement

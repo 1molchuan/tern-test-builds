@@ -6,7 +6,7 @@
 //! stroke smoothed. Hooks where the pen landed or lifted (a flick sharply
 //! off the stroke's way, short) are left out first, here and for lines.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{ARC_POINTS, Kind, Recognized, cloud};
 use crate::geom::flatten::Polyline;

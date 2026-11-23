@@ -7,6 +7,7 @@
 use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{Filter, Layer, Paint, Radii, Rect, Scene, Shape, ShapeSet};
+use stencil_math::Vec3;
 
 use crate::harness::Case;
 
@@ -26,8 +27,8 @@ enum Glass {
 
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
-	let disp = [6.0, 10.0, 14.0];
-	let even = [10.0; 3];
+	let disp = Vec3::new(6.0, 10.0, 14.0);
+	let even = Vec3::splat(10.0);
 	let mut out = Vec::new();
 	for (name, glass, strength, band, blur) in [
 		("panels_b16", Glass::Panels, disp, 16.0, 0.0),
@@ -50,7 +51,7 @@ pub fn cases() -> Vec<Case> {
 	out
 }
 
-fn scene(glass: Glass, strength: [f32; 3], band: f32, pre_blur: f32) -> Scene {
+fn scene(glass: Glass, strength: Vec3, band: f32, pre_blur: f32) -> Scene {
 	let mut scene = Scene::new();
 	scene.fill(
 		Rect::new(0.0, 0.0, 1280.0, 800.0),

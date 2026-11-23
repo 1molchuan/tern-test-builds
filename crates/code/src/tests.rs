@@ -13,6 +13,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_math::Vec2;
 use stencil_textbuf::{ChangeSet, Rope, Selection, Selections, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -596,34 +597,34 @@ mod pointer {
 
 	/// The viewport point a fifth into display cell `(row, col)` of the
 	/// text: it hits the boundary before that cell.
-	fn cell(app: &mut App, (row, col): (u32, u32)) -> (f32, f32) {
+	fn cell(app: &mut App, (row, col): (u32, u32)) -> Vec2 {
 		let view = app.view.as_ref().expect("mounted");
 		let m = view.font.metrics.expect("measured");
 		let rect = app.ui.rect(view.nodes.text);
 		let left = rect.x + view.gutter_cols(&app.doc) as f32 * m.w;
-		(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
+		Vec2::new(left + (col as f32 + 0.2) * m.w, rect.y + (row as f32 + 0.5) * m.h)
 	}
 
 	/// Presses `button` over cell `at`.
 	fn down(app: &mut App, at: (u32, u32), button: PointerButton, clicks: u32, mods: Modifiers) {
-		let (x, y) = cell(app, at);
+		let at = cell(app, at);
 		let pointer = Pointer::MOUSE;
-		let event = InputEvent::PointerDown { x, y, button, clicks, pointer, mods };
+		let event = InputEvent::PointerDown { x: at.x, y: at.y, button, clicks, pointer, mods };
 		Ui::handle_input(app, event);
 	}
 
 	/// Moves the pointer over cell `at`.
 	fn drag(app: &mut App, at: (u32, u32)) {
-		let (x, y) = cell(app, at);
+		let at = cell(app, at);
 		let mods = Modifiers::default();
-		let event = InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods };
+		let event = InputEvent::PointerMove { x: at.x, y: at.y, pointer: Pointer::MOUSE, mods };
 		Ui::handle_input(app, event);
 	}
 
 	/// Releases `button` over cell `at`.
 	fn up(app: &mut App, at: (u32, u32), button: PointerButton, mods: Modifiers) {
-		let (x, y) = cell(app, at);
-		let event = InputEvent::PointerUp { x, y, button, pointer: Pointer::MOUSE, mods };
+		let at = cell(app, at);
+		let event = InputEvent::PointerUp { x: at.x, y: at.y, button, pointer: Pointer::MOUSE, mods };
 		Ui::handle_input(app, event);
 	}
 
@@ -655,25 +656,25 @@ mod pointer {
 		let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let send = |app: &mut App, event: InputEvent| Ui::handle_input(app, event);
-		let down = |(x, y): (f32, f32)| InputEvent::PointerDown {
-			x,
-			y,
+		let down = |at: Vec2| InputEvent::PointerDown {
+			x: at.x,
+			y: at.y,
 			button,
 			clicks: 1,
 			pointer: finger,
 			mods,
 		};
-		let to = |(x, y): (f32, f32)| InputEvent::PointerMove { x, y, pointer: finger, mods };
-		let up = |(x, y): (f32, f32)| InputEvent::PointerUp { x, y, button, pointer: finger, mods };
+		let to = |at: Vec2| InputEvent::PointerMove { x: at.x, y: at.y, pointer: finger, mods };
+		let up = |at: Vec2| InputEvent::PointerUp { x: at.x, y: at.y, button, pointer: finger, mods };
 
 		// A drag scrolls the file; the caret stays where it was.
 		let mut long = mounted(&"alpha beta gamma\n".repeat(400));
-		let (x, y) = cell(&mut long, (10, 6));
-		send(&mut long, down((x, y)));
+		let at = cell(&mut long, (10, 6));
+		send(&mut long, down(at));
 		for k in 1..=15u8 {
-			send(&mut long, to((x, f32::from(k).mul_add(-10.0, y))));
+			send(&mut long, to(Vec2::new(at.x, f32::from(k).mul_add(-10.0, at.y))));
 		}
-		send(&mut long, up((x, y - 150.0)));
+		send(&mut long, up(Vec2::new(at.x, at.y - 150.0)));
 		frame(&mut long, 32.0);
 		let scrolled = long.view.as_ref().expect("mounted").offset();
 		assert!(scrolled >= 100.0, "the drag scrolled the file by {scrolled}");

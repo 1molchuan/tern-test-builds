@@ -4,6 +4,7 @@
 //! the tab it lands on.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::{Tern, phone};
 use stencil_window::Json;
 
@@ -16,19 +17,20 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 }
 
 /// The box (x, y, width, height) of the `nth` element `selector` matches.
-fn rect(session: &mut Session<Tern>, selector: &str, nth: usize) -> [f64; 4] {
+fn rect(session: &mut Session<Tern>, selector: &str, nth: usize) -> DRect {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	let rect = &dump["elements"][nth]["rect"];
-	std::array::from_fn(|i| {
+	DRect::from(std::array::from_fn(|i| {
 		rect[i]
 			.as_f64()
 			.unwrap_or_else(|| panic!("no {selector} box {nth}: {dump}"))
-	})
+	}))
 }
 
 /// A finger's tap on the middle of a box.
-fn tap(session: &mut Session<Tern>, [x, y, w, h]: [f64; 4]) {
-	let (x, y) = (x + w / 2.0, y + h / 2.0);
+fn tap(session: &mut Session<Tern>, at: DRect) {
+	let c = at.center();
+	let (x, y) = (c.x, c.y);
 	run(session, &format!("touch down 1 {x} {y}"));
 	run(session, &format!("touch up 1 {x} {y}"));
 }
@@ -73,7 +75,8 @@ fn a_pane_row_swiped_aside_closes_its_pane_and_the_next_tap_counts() {
 
 	// The row of the pane without focus follows the finger left and rests
 	// on its actions.
-	let [x, y, w, h] = rect(&mut session, ".dw-pane:not(.on)", 0);
+	let pane = rect(&mut session, ".dw-pane:not(.on)", 0);
+	let (x, y, w, h) = (pane.x, pane.y, pane.w, pane.h);
 	let (from, to, mid) = (x + w * 0.8, x + w * 0.8 - 120.0, y + h / 2.0);
 	run(&mut session, &format!("touch down 1 {from} {mid}"));
 	run(&mut session, &format!("touch move 1 {to} {mid} steps 8"));

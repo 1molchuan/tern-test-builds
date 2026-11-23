@@ -31,7 +31,7 @@
 //! way), Tab, Escape, Enter and Space are [`super::Editor::key_down`]'s,
 //! not commands.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Key, KeyPress, Modifiers, Shortcut};
 
 use super::{
@@ -42,7 +42,7 @@ use super::{
 };
 use crate::{
 	camera::{self, Camera},
-	geom::Rect,
+	geom::DRect,
 	model::{Change, FillStyle, Form, Kind, Look, Meta, Op, Paper},
 };
 
@@ -576,7 +576,7 @@ const fn fly(core: &mut Core, target: Camera) {
 
 /// Flies the camera to fit page area `bounds` with [`FIT_PAD`] around it,
 /// zooming in no further than `max_zoom`.
-pub fn frame(core: &mut Core, bounds: Rect, max_zoom: f64) {
+pub fn frame(core: &mut Core, bounds: DRect, max_zoom: f64) {
 	let target = camera::fit(bounds, core.view, FIT_PAD, max_zoom);
 	fly(core, target);
 }
@@ -794,13 +794,13 @@ pub fn smart_target(core: &Core, at: DVec2) -> Camera {
 mod tests {
 	use std::f64::consts::PI;
 
-	use glam::DVec2;
+	use stencil_math::DVec2;
 	use stencil_ui::{Key, Modifiers};
 
 	use super::Command;
 	use crate::{
 		editor::{Editor, Tool},
-		geom::Rect,
+		geom::DRect,
 		model::{
 			Arrow, Bind, FORMAT, Form, Geo, Heads, Id, Kind, Label, Route, Shape, Snapshot, Stroke,
 			Terminal, ZIndex,
@@ -859,7 +859,7 @@ mod tests {
 		shapes
 	}
 
-	fn frame(ed: &Editor, id: u64) -> Rect {
+	fn frame(ed: &Editor, id: u64) -> DRect {
 		ed.frame(Id(id)).expect("shape exists")
 	}
 
@@ -958,10 +958,10 @@ mod tests {
 		let center = DVec2::splat(300.0);
 		select(&mut ed, &[1, 2, 3, 4]);
 		assert!(ed.run(Command::Pack));
-		let boxes: Vec<Rect> = (1..=4).map(|id| frame(&ed, id)).collect();
+		let boxes: Vec<DRect> = (1..=4).map(|id| frame(&ed, id)).collect();
 		for (i, a) in boxes.iter().enumerate() {
 			for b in &boxes[i + 1..] {
-				assert!(!a.inflate(-0.5).intersects(&b.inflate(-0.5)), "{a:?} overlaps {b:?}");
+				assert!(!a.outset(-0.5).touches(&b.outset(-0.5)), "{a:?} overlaps {b:?}");
 			}
 		}
 		let all = boxes
@@ -1085,7 +1085,7 @@ mod tests {
 		ed.tick(10_000.0);
 		let r = frame(&ed, 2);
 		let (lo, hi) = (ed.core.page(DVec2::ZERO), ed.core.page(ed.core.view));
-		assert!(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y).contains_rect(&r));
+		assert!(DRect::from_corners(lo, hi).contains_rect(&r));
 	}
 
 	#[test]

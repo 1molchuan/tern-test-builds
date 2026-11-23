@@ -10,6 +10,7 @@
 
 use std::ops::Range;
 
+use stencil_color::{PremulRgba, Rgba};
 use stencil_gfx::{
 	Gpu,
 	gpu::{
@@ -18,6 +19,7 @@ use stencil_gfx::{
 		VertexFormat, VertexLayout,
 	},
 };
+use stencil_math::{Mat4, Vec2};
 
 use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture, uniform_buffer};
 
@@ -56,7 +58,7 @@ const DARK: Theme = Theme { bg: [0x09, 0x0a, 0x0c], ink: [0x30, 0x36, 0x40] };
 
 /// A camera panned off the cell grid, so lines and dots fall between
 /// device px.
-const PAN: [f32; 2] = [-381.25, 217.6];
+const PAN: Vec2 = Vec2::new(-381.25, 217.6);
 
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
@@ -86,7 +88,7 @@ struct Paper {
 	bindings: gpu::Bindings,
 	grid:     gpu::Pipeline,
 	scene:    Option<Board>,
-	clear:    [f32; 4],
+	clear:    Rgba,
 }
 
 /// The scene draws after the grid: one mesh, drawn by range with the
@@ -135,7 +137,7 @@ impl Paper {
 		});
 		let block = uniforms(pattern, zoom, theme);
 		let size = std::mem::size_of_val(&block) as u64;
-		let buffer = uniform_buffer(gpu, "research canvas uniforms", bytemuck::cast_slice(&block));
+		let buffer = uniform_buffer(gpu, "research canvas uniforms", bytemuck::bytes_of(&block));
 		let layout = device.layout(&LayoutDesc {
 			label:  "research canvas",
 			groups: &[&[Entry {
@@ -193,7 +195,7 @@ impl Paper {
 		});
 		// A non-sRGB surface clears to the theme's encoded background.
 		let [r, g, b] = theme.bg.map(|c| f32::from(c) / 255.0);
-		Box::new(Self { msaa, target, bindings, grid, scene, clear: [r, g, b, 1.0] })
+		Box::new(Self { msaa, target, bindings, grid, scene, clear: Rgba::new(r, g, b, 1.0) })
 	}
 }
 
@@ -203,7 +205,7 @@ impl RawFrame for Paper {
 			resolve: Some(&self.target),
 			store: Store::Discard,
 			stamp: stamps.only(),
-			..PassDesc::new("research canvas", &self.msaa, Load::Clear(self.clear))
+			..PassDesc::new("research canvas", &self.msaa, Load::Clear(PremulRgba(self.clear.0)))
 		});
 		pass.bind(0, &self.bindings, &[]);
 		pass.pipeline(&self.grid);
@@ -228,7 +230,7 @@ impl RawFrame for Paper {
 
 /// `render`'s viewport `Uniforms` (cam, viewport, grid_color, pattern) for
 /// the grid pass.
-fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> [f32; 16] {
+fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> Mat4 {
 	let step = f64::from(GRID_SIZE) * f64::from(zoom);
 	let fade = ((step - FADE_HIDDEN) / (FADE_FULL - FADE_HIDDEN)).clamp(0.0, 1.0) as f32;
 	assert!(fade > 0.001, "the renderer skips the grid pass at zoom {zoom}");
@@ -241,9 +243,9 @@ fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> [f32; 16] {
 		0.5
 	};
 	let [r, g, b] = theme.ink.map(|c| f32::from(c) / 255.0);
-	[
-		PAN[0],
-		PAN[1],
+	Mat4::from_cols_array(&[
+		PAN.x,
+		PAN.y,
 		zoom,
 		DPR,
 		SIZE[0] as f32,
@@ -258,7 +260,7 @@ fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> [f32; 16] {
 		dot_extent,
 		0.0,
 		0.0,
-	]
+	])
 }
 
 // ------------------------------------------------------------------- board
@@ -290,19 +292,17 @@ struct Mesh {
 }
 
 impl Mesh {
-	fn vertex(&mut self, p: [f32; 2], color: [u8; 4]) {
+	fn vertex(&mut self, p: Vec2, color: [u8; 4]) {
 		self
 			.vertices
-			.push([p[0].to_bits(), p[1].to_bits(), u32::from_le_bytes(color)]);
+			.push([p.x.to_bits(), p.y.to_bits(), u32::from_le_bytes(color)]);
 	}
 
 	/// A convex fill: a fan around the centroid.
-	fn fill(&mut self, points: &[[f32; 2]], color: [u8; 4]) {
+	fn fill(&mut self, points: &[Vec2], color: [u8; 4]) {
 		let base = self.vertices.len() as u32;
 		let n = points.len() as f32;
-		let center = points
-			.iter()
-			.fold([0.0, 0.0], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n]);
+		let center = points.iter().fold(Vec2::ZERO, |c, p| c + *p / n);
 		self.vertex(center, color);
 		for &p in points {
 			self.vertex(p, color);
@@ -317,7 +317,7 @@ impl Mesh {
 
 	/// A stroke of `width` along `points`: a quad strip offset along the
 	/// averaged normals.
-	fn stroke(&mut self, points: &[[f32; 2]], width: f32, color: [u8; 4], closed: bool) {
+	fn stroke(&mut self, points: &[Vec2], width: f32, color: [u8; 4], closed: bool) {
 		let base = self.vertices.len() as u32;
 		let n = points.len();
 		for i in 0..n {
@@ -335,12 +335,12 @@ impl Mesh {
 			} else {
 				points[i]
 			};
-			let (dx, dy) = (next[0] - prev[0], next[1] - prev[1]);
-			let len = dx.hypot(dy).max(1e-3);
-			let (nx, ny) = (-dy / len * width * 0.5, dx / len * width * 0.5);
+			let d = next - prev;
+			let len = d.length().max(1e-3);
+			let n = d.perp() / len * width * 0.5;
 			let p = points[i];
-			self.vertex([p[0] + nx, p[1] + ny], color);
-			self.vertex([p[0] - nx, p[1] - ny], color);
+			self.vertex(p + n, color);
+			self.vertex(p - n, color);
 		}
 		let segments = (if closed { n } else { n - 1 }) as u32;
 		for i in 0..segments {
@@ -352,24 +352,29 @@ impl Mesh {
 }
 
 /// A rounded rect's outline, `segments` per corner.
-fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32, segments: u32) -> Vec<[f32; 2]> {
-	let corners = [[x + w - r, y + r], [x + w - r, y + h - r], [x + r, y + h - r], [x + r, y + r]];
+fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32, segments: u32) -> Vec<Vec2> {
+	let corners = [
+		Vec2::new(x + w - r, y + r),
+		Vec2::new(x + w - r, y + h - r),
+		Vec2::new(x + r, y + h - r),
+		Vec2::new(x + r, y + r),
+	];
 	let mut out = Vec::new();
 	for (k, c) in corners.iter().enumerate() {
 		for s in 0..=segments {
 			let a = (k as f32 - 1.0 + s as f32 / segments as f32) * std::f32::consts::FRAC_PI_2;
-			out.push([c[0] + r * a.cos(), c[1] + r * a.sin()]);
+			out.push(*c + Vec2::new(a.cos(), a.sin()) * r);
 		}
 	}
 	out
 }
 
 /// An ellipse's outline.
-fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, segments: u32) -> Vec<[f32; 2]> {
+fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, segments: u32) -> Vec<Vec2> {
 	(0..segments)
 		.map(|i| {
 			let a = i as f32 / segments as f32 * std::f32::consts::TAU;
-			[cx + rx * a.cos(), cy + ry * a.sin()]
+			Vec2::new(cx + rx * a.cos(), cy + ry * a.sin())
 		})
 		.collect()
 }
@@ -389,7 +394,7 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 	const INK: [u8; 4] = [0x1e, 0x1e, 0x1e, 0xff];
 	let mut rng = Rng(0xca17a5);
 	let mut mesh = Mesh::default();
-	let (x0, y0) = (PAN[0], PAN[1]);
+	let (x0, y0) = (PAN.x, PAN.y);
 	for i in 0..24 {
 		let (x, y) = (x0 + rng.range(20.0, 1100.0), y0 + rng.range(20.0, 640.0));
 		let (w, h) = (rng.range(80.0, 260.0), rng.range(60.0, 180.0));
@@ -402,12 +407,12 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 		mesh.stroke(&outline, 2.0, INK, true);
 	}
 	for i in 0..40 {
-		let mut p = [x0 + rng.range(0.0, 1280.0), y0 + rng.range(0.0, 800.0)];
+		let mut p = Vec2::new(x0 + rng.range(0.0, 1280.0), y0 + rng.range(0.0, 800.0));
 		let mut heading = rng.range(0.0, std::f32::consts::TAU);
-		let points: Vec<[f32; 2]> = (0..120)
+		let points: Vec<Vec2> = (0..120)
 			.map(|_| {
 				heading += rng.range(-0.35, 0.35);
-				p = [p[0] + 5.0 * heading.cos(), p[1] + 5.0 * heading.sin()];
+				p += Vec2::new(heading.cos(), heading.sin()) * 5.0;
 				p
 			})
 			.collect();
@@ -419,23 +424,21 @@ fn board() -> (Mesh, [Range<u32>; 3]) {
 		mesh.stroke(&points, rng.range(2.0, 4.0), color, false);
 	}
 	for _ in 0..10 {
-		let a = [x0 + rng.range(40.0, 1240.0), y0 + rng.range(40.0, 760.0)];
-		let b = [a[0] + rng.range(-300.0, 300.0), a[1] + rng.range(-200.0, 200.0)];
+		let a = Vec2::new(x0 + rng.range(40.0, 1240.0), y0 + rng.range(40.0, 760.0));
+		let b = a + Vec2::new(rng.range(-300.0, 300.0), rng.range(-200.0, 200.0));
 		mesh.stroke(&[a, b], 2.0, INK, false);
-		let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-		let len = dx.hypot(dy).max(1.0);
-		let (ux, uy) = (dx / len * 14.0, dy / len * 14.0);
-		let head = [b, [b[0] - ux - uy * 0.5, b[1] - uy + ux * 0.5], [
-			b[0] - ux + uy * 0.5,
-			b[1] - uy - ux * 0.5,
-		]];
+		let d = b - a;
+		let len = d.length().max(1.0);
+		let u = d / len * 14.0;
+		let wing = u.perp() * 0.5;
+		let head = [b, b - u + wing, b - u - wing];
 		mesh.fill(&head, INK);
 	}
 	let normal = 0..mesh.indices.len() as u32;
 	for _ in 0..8 {
 		let (x, y) = (x0 + rng.range(40.0, 900.0), y0 + rng.range(40.0, 760.0));
-		let points: Vec<[f32; 2]> = (0..60)
-			.map(|i| [x + i as f32 * 5.0, y + (i as f32 * 0.2).sin() * 3.0])
+		let points: Vec<Vec2> = (0..60)
+			.map(|i| Vec2::new(x + i as f32 * 5.0, y + (i as f32 * 0.2).sin() * 3.0))
 			.collect();
 		mesh.stroke(&points, 20.0, [0xff, 0xe0, 0x66, 0x80], false);
 	}

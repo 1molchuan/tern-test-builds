@@ -14,7 +14,11 @@
 
 use std::borrow::Cow;
 
-use stencil_ui::{Document, NodeId, Tag, css::Property, gfx::Size};
+use stencil_ui::{
+	Document, NodeId, Tag,
+	css::Property,
+	gfx::{Insets, Rect, Size},
+};
 
 use crate::{ATTR, link::Highlight, node};
 
@@ -35,8 +39,8 @@ mod color {
 /// A rect a panel draws in a named overlay layer ([`Overlay::marks`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mark {
-	/// `[x, y, width, height]` in viewport CSS px.
-	pub rect:    [f32; 4],
+	/// The rect in viewport CSS px.
+	pub rect:    Rect,
 	/// Fill color (CSS).
 	pub fill:    Option<Cow<'static, str>>,
 	/// 1px outline color (CSS).
@@ -227,16 +231,16 @@ impl Overlay {
 
 /// What the highlight shows, in viewport CSS px.
 struct Geometry {
-	/// Margin box `[x, y, w, h]` (none for a bare rect).
-	margin:  Option<[f32; 4]>,
-	/// Margin widths `[top, right, bottom, left]`.
-	margins: [f32; 4],
+	/// Margin box (none for a bare rect).
+	margin:  Option<Rect>,
+	/// Margin widths.
+	margins: Insets,
 	/// Border box.
-	border:  [f32; 4],
+	border:  Rect,
 	/// Border widths.
-	borders: [f32; 4],
+	borders: Insets,
 	/// Padding widths.
-	padding: [f32; 4],
+	padding: Insets,
 	/// The fill when there is no box model.
 	plain:   bool,
 	/// The label's name.
@@ -250,19 +254,19 @@ impl Geometry {
 	/// label text, in the overlay's CSS px (viewport px over `zoom`).
 	fn styles(&self, viewport: Size, zoom: f32) -> [String; 5] {
 		let z = |v: f32| v / zoom.max(0.01);
-		let ring = |rect: [f32; 4], widths: [f32; 4], color: &str, fill: &str| {
+		let ring = |rect: Rect, widths: Insets, color: &str, fill: &str| {
 			format!(
 				"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;\
 				 border-style:solid;border-color:{color};border-width:{}px {}px {}px \
 				 {}px;background:{fill}",
-				z(rect[0]),
-				z(rect[1]),
-				z(rect[2].max(0.0)),
-				z(rect[3].max(0.0)),
-				z(widths[0]),
-				z(widths[1]),
-				z(widths[2]),
-				z(widths[3]),
+				z(rect.x),
+				z(rect.y),
+				z(rect.w.max(0.0)),
+				z(rect.h.max(0.0)),
+				z(widths.top),
+				z(widths.right),
+				z(widths.bottom),
+				z(widths.left),
 			)
 		};
 		let hidden = String::from("display:none");
@@ -275,15 +279,9 @@ impl Geometry {
 		} else {
 			ring(self.border, self.borders, color::BORDER, "transparent")
 		};
-		let b = self.borders;
-		let inner = [
-			self.border[0] + b[3],
-			self.border[1] + b[0],
-			self.border[2] - b[1] - b[3],
-			self.border[3] - b[0] - b[2],
-		];
+		let inner = self.border.inset(&self.borders);
 		let padding = if self.plain {
-			ring(self.border, [0.0; 4], "transparent", color::RECT)
+			ring(self.border, Insets::ZERO, "transparent", color::RECT)
 		} else {
 			ring(inner, self.padding, color::PADDING, color::CONTENT)
 		};
@@ -291,14 +289,14 @@ impl Geometry {
 		// inside its top.
 		let outer = self.margin.unwrap_or(self.border);
 		let (h, gap) = (22.0, 6.0);
-		let y = if outer[1] + outer[3] + gap + h <= viewport.h {
-			outer[1] + outer[3] + gap
-		} else if outer[1] - gap - h >= 0.0 {
-			outer[1] - gap - h
+		let y = if outer.y + outer.h + gap + h <= viewport.h {
+			outer.y + outer.h + gap
+		} else if outer.y - gap - h >= 0.0 {
+			outer.y - gap - h
 		} else {
-			outer[1].max(0.0) + gap
+			outer.y.max(0.0) + gap
 		};
-		let x = outer[0].clamp(0.0, (viewport.w - 120.0).max(0.0));
+		let x = outer.x.clamp(0.0, (viewport.w - 120.0).max(0.0));
 		let label = format!(
 			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;gap:\
 			 8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px \
@@ -323,20 +321,17 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 		.parent(node)
 		.map_or(doc.viewport.w, |p| doc.node(p).layout().width);
 	let style = &n.style().computed;
-	let margins =
-		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
-			.map(|p| style.px(p, base).max(0.0));
-	let border = [r.x, r.y, r.w, r.h];
-	let margin = [
-		r.x - margins[3],
-		r.y - margins[0],
-		r.w + margins[1] + margins[3],
-		r.h + margins[0] + margins[2],
-	];
+	let margins = Insets {
+		top:    style.px(Property::MarginTop, base).max(0.0),
+		right:  style.px(Property::MarginRight, base).max(0.0),
+		bottom: style.px(Property::MarginBottom, base).max(0.0),
+		left:   style.px(Property::MarginLeft, base).max(0.0),
+	};
+	let margin = r.outset_by(&margins);
 	Some(Geometry {
 		margin: Some(margin),
 		margins,
-		border,
+		border: r,
 		borders: n.layout().border,
 		padding: n.layout().padding,
 		plain: false,
@@ -346,16 +341,16 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 }
 
 /// A bare highlighted rect.
-fn rect_geometry(rect: [f32; 4], label: &str) -> Geometry {
+fn rect_geometry(rect: Rect, label: &str) -> Geometry {
 	Geometry {
 		margin:  None,
-		margins: [0.0; 4],
+		margins: Insets::ZERO,
 		border:  rect,
-		borders: [0.0; 4],
-		padding: [0.0; 4],
+		borders: Insets::ZERO,
+		padding: Insets::ZERO,
 		plain:   true,
 		name:    label.to_owned(),
-		size:    format!("  {} × {}", round(rect[2]), round(rect[3])),
+		size:    format!("  {} × {}", round(rect.w), round(rect.h)),
 	}
 }
 
@@ -379,7 +374,7 @@ fn make_boxes(doc: &mut Document, root: NodeId) -> Boxes {
 /// The inline style of a layer mark.
 fn mark_style(mark: &Mark, zoom: f32) -> String {
 	let z = |v: f32| v / zoom.max(0.01);
-	let [x, y, w, h] = mark.rect;
+	let Rect { x, y, w, h } = mark.rect;
 	let mut style = format!(
 		"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;font:500 \
 		 10px/14px var(--mono,monospace);color:#fff;padding:0 \

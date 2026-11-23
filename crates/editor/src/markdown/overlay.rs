@@ -162,7 +162,7 @@ impl Painted for OverlayPainted {
 		for (r, current) in &o.found {
 			let ink = if *current { o.colors[7] } else { o.colors[6] };
 			cx.scene.fill(
-				gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h),
+				*r + gfx::Vec2::new(x0, y0),
 				gfx::Radii::all(SEL_RADIUS),
 				&gfx::Paint::Solid(ink.fade(fade)),
 			);
@@ -173,15 +173,14 @@ impl Painted for OverlayPainted {
 		let sel = if o.hollow { o.colors[2] } else { o.colors[1] };
 		for r in &o.sel {
 			cx.scene.fill(
-				gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h),
+				*r + gfx::Vec2::new(x0, y0),
 				gfx::Radii::all(SEL_RADIUS),
 				&gfx::Paint::Solid(sel),
 			);
 		}
 		if let Some(r) = o.ring {
 			let (w, out) = RING;
-			let rect =
-				gfx::Rect::new(x0 + r.x - out, y0 + r.y - out, r.w + 2.0 * out, r.h + 2.0 * out);
+			let rect = r.outset(out) + gfx::Vec2::new(x0, y0);
 			let ink = if o.hollow { o.colors[2] } else { o.colors[0] };
 			outline(cx.scene, rect, w, &gfx::Paint::Solid(ink));
 		}
@@ -194,7 +193,7 @@ impl Painted for OverlayPainted {
 				.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(ink));
 		}
 		if !o.fx.is_empty() {
-			caret::draw(cx.scene, &o.fx, o.colors[0], [x0, y0]);
+			caret::draw(cx.scene, &o.fx, o.colors[0], [x0, y0].into());
 		}
 		if let Some(c) = o.caret
 			&& o.blink < 1.0
@@ -230,7 +229,7 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	// it.
 	ui.flush();
 	let col = ui.rect_now(ed.col);
-	let to_col = |r: gfx::Rect| gfx::Rect::new(r.x - col.x, r.y - col.y, r.w, r.h);
+	let to_col = |r: gfx::Rect| r - col.origin();
 	let editable = ed.editor.editable();
 	let mut sel = std::mem::take(&mut ed.overlay.borrow_mut().sel);
 	sel.clear();

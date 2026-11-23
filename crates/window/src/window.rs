@@ -7,7 +7,6 @@ use std::rc::Rc;
 #[cfg(target_os = "linux")]
 use stencil_platform::ClipboardData;
 #[cfg(any(target_os = "macos", windows))]
-use stencil_platform::Point;
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", windows))]
 use stencil_platform::menu;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -1266,8 +1265,8 @@ impl<D: Doc> DocWindow<D> {
 	/// comes back as [`Event::Menu`] ([`Self::extension_menu_ended`]).
 	#[cfg(any(target_os = "macos", windows))]
 	fn show_extension_menu(&mut self, host: &mut Host) {
-		if let Some((owner, asked, [x, y])) = self.extensions.menu() {
-			host.popup_menu(&asked, Point::new(x, y));
+		if let Some((owner, asked, at)) = self.extensions.menu() {
+			host.popup_menu(&asked, at);
 			self.extension_menu = Some(owner);
 		}
 	}

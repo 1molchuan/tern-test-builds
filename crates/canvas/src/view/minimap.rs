@@ -21,13 +21,13 @@
 
 use std::rc::Rc;
 
-use glam::{Affine2, DVec2, Mat4, Vec2, Vec3};
 use stencil_gfx as gfx;
 use stencil_hash::HashSet;
+use stencil_math::{Affine2, DVec2, Mat4, Vec2};
 use stencil_ui::{Event, EventKind, NodeId, PaintCx, Painted, Ui, VarColor};
 
 use super::{CanvasEvent, CanvasHost, Inner, chrome, inner_of, input, settle};
-use crate::{doc::Doc, editor::Button, geom::Rect, model::Id};
+use crate::{doc::Doc, editor::Button, geom::DRect, model::Id};
 
 /// Room between the panel's edge and what it shows, CSS px.
 const INSET: f64 = 6.0;
@@ -56,13 +56,13 @@ impl Map {
 	/// The fit of `content` and the `view`'s page area together into a panel
 	/// of `size` CSS px, centered, [`INSET`] inside its edge; `None` while the
 	/// panel or the area has no size.
-	pub(super) fn fit(content: Option<Rect>, view: Rect, size: DVec2) -> Option<Self> {
+	pub(super) fn fit(content: Option<DRect>, view: DRect, size: DVec2) -> Option<Self> {
 		let area = content.map_or(view, |c| c.union(&view));
 		let room = size - 2.0 * INSET;
 		if room.x <= 0.0 || room.y <= 0.0 || area.w <= 0.0 || area.h <= 0.0 {
 			return None;
 		}
-		let scale = (room.x / area.w).min(room.y / area.h);
+		let scale = (room / DVec2::from(area.size())).min_element();
 		Some(Self { origin: area.center() - size * 0.5 / scale, scale })
 	}
 
@@ -89,10 +89,10 @@ pub(super) enum Grab {
 
 /// `center` moved the least that keeps the view (`view`, page units) within
 /// half a view of the content; anywhere on an empty page.
-fn clamp(center: DVec2, content: Option<Rect>, view: DVec2) -> DVec2 {
+fn clamp(center: DVec2, content: Option<DRect>, view: DVec2) -> DVec2 {
 	content.map_or(center, |c| {
-		let lo = c.min() - view * 0.5;
-		center.clamp(lo, lo + DVec2::new(c.w, c.h) + view)
+		let lo = c.origin() - view * 0.5;
+		center.clamp(lo, lo + DVec2::from(c.size()) + view)
 	})
 }
 
@@ -101,21 +101,21 @@ fn clamp(center: DVec2, content: Option<Rect>, view: DVec2) -> DVec2 {
 /// (`None`: it stays).
 pub(super) fn press(
 	map: Map,
-	content: Option<Rect>,
-	view: Rect,
+	content: Option<DRect>,
+	view: DRect,
 	at: DVec2,
 ) -> (Grab, Option<DVec2>) {
 	let page = map.to_page(at);
-	if view.contains(page) {
+	if view.contains_inclusive(page) {
 		return (Grab::View(view.center() - page), None);
 	}
-	let size = DVec2::new(view.w, view.h);
+	let size = DVec2::from(view.size());
 	(Grab::Point, Some(clamp(page, content, size)))
 }
 
 /// Where the view's center goes as the pointer drags to panel point `at`;
 /// `view` is the view's size in page units.
-pub(super) fn drag(map: Map, content: Option<Rect>, view: DVec2, grab: Grab, at: DVec2) -> DVec2 {
+pub(super) fn drag(map: Map, content: Option<DRect>, view: DVec2, grab: Grab, at: DVec2) -> DVec2 {
 	let page = map.to_page(at);
 	let center = match grab {
 		Grab::View(offset) => page + offset,
@@ -157,22 +157,18 @@ impl Boxes {
 		let Some(content) = doc.content() else {
 			return true;
 		};
-		self.anchor = content.min();
+		self.anchor = content.origin();
 		let least = content.w.max(content.h) * LEAST;
 		let chosen: HashSet<Id> = selection.iter().copied().collect();
 		let mut rest = gfx::PathBuilder::new();
 		let mut picked = gfx::PathBuilder::new();
 		for &id in doc.paint_order() {
 			let b = doc.bounds(id);
-			let grow = DVec2::new((least - b.w).max(0.0), (least - b.h).max(0.0)) * 0.5;
-			let at = b.min() - grow - self.anchor;
+			let grow = (DVec2::splat(least) - DVec2::from(b.size())).max(DVec2::ZERO) * 0.5;
+			let at = b.origin() - grow - self.anchor;
 			// `push_rect` skips an inverted or non-finite rectangle.
-			let rect = gfx::Rect::new(
-				at.x as f32,
-				at.y as f32,
-				(b.w + 2.0 * grow.x) as f32,
-				(b.h + 2.0 * grow.y) as f32,
-			);
+			let size = DVec2::from(b.size()) + grow * 2.0;
+			let rect = gfx::Rect::from_origin_size(at.as_vec2(), gfx::Size::from(size.as_vec2()));
 			let selected = !chosen.is_empty()
 				&& std::iter::successors(Some(id), |&s| doc.parent(s)).any(|s| chosen.contains(&s));
 			let path = if selected { &mut picked } else { &mut rest };
@@ -241,7 +237,7 @@ impl Painted for Minimap {
 		let [shape, pick, fill, edge] = local.colors.each_ref().map(|c| c.get(fallback));
 		local.boxes.sync(editor.doc(), editor.selection());
 		let view = editor.camera().visible(editor.view());
-		let size = DVec2::new(f64::from(content.w), f64::from(content.h));
+		let size = DVec2::from(content.size().as_dsize());
 		let map = match local.drag {
 			Some(drag) => Some(drag.map),
 			None => Map::fit(editor.doc().content(), view, size),
@@ -254,9 +250,9 @@ impl Painted for Minimap {
 		};
 		cx.scene.push_clip(content, gfx::Radii::all(RADIUS));
 		// The boxes, in a layer whose raster outlives pans while the fit holds.
-		let bounds = gfx::Rect::new(0.0, 0.0, content.w, content.h);
+		let bounds = gfx::Rect::from_origin_size(Vec2::ZERO, content.size());
 		cx.scene.push_layer(gfx::Layer {
-			transform: Mat4::from_translation(Vec3::new(content.x, content.y, 0.0)),
+			transform: Mat4::from_translation(content.origin().extend(0.0)),
 			..gfx::Layer::new(bounds)
 		});
 		let boxes = &local.boxes;
@@ -269,9 +265,9 @@ impl Painted for Minimap {
 			}
 		}
 		cx.scene.pop_layer();
-		let lo = map.to_panel(view.min()).as_vec2();
+		let lo = map.to_panel(view.origin()).as_vec2();
 		let hi = map.to_panel(view.max()).as_vec2();
-		let frame = gfx::Rect::new(content.x + lo.x, content.y + lo.y, hi.x - lo.x, hi.y - lo.y);
+		let frame = gfx::Rect::from_origin_size(content.origin() + lo, gfx::Size::from(hi - lo));
 		let radii = gfx::Radii::all(3.0_f32.min(frame.w * 0.25).min(frame.h * 0.25));
 		cx.scene.fill(frame, radii, &gfx::Paint::Solid(fill));
 		cx.scene.ring(frame, radii, 1.0, &gfx::Paint::Solid(edge));
@@ -319,7 +315,7 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		chrome::pointer(ui, &inner, ev.pointer.kind);
 	}
 	let r = ui.rect(node);
-	let at = DVec2::new(f64::from(ev.x - r.x), f64::from(ev.y - r.y));
+	let at = (Vec2::new(ev.x, ev.y) - r.origin()).as_dvec2();
 	let mut full = true;
 	match ev.kind {
 		EventKind::PointerDown => {
@@ -330,13 +326,12 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			ev.prevent();
 			ev.keep_focus();
 			inner.sync_size(ui);
-			let stencil_ui::gfx::Size { w, h } = ui.box_size(node);
+			let size = DVec2::from(ui.box_size(node).as_dsize());
 			let reduced = ui.reduced_motion;
 			let mut st = inner.state.borrow_mut();
 			let st = &mut *st;
 			let view = st.editor.camera().visible(st.editor.view());
 			let content = st.editor.doc().content();
-			let size = DVec2::new(f64::from(w), f64::from(h));
 			let Some(map) = Map::fit(content, view, size) else {
 				return;
 			};
@@ -360,7 +355,7 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			let drag = *drag;
 			let view = st.editor.camera().visible(st.editor.view());
 			let content = st.editor.doc().content();
-			let center = self::drag(drag.map, content, DVec2::new(view.w, view.h), drag.grab, at);
+			let center = self::drag(drag.map, content, DVec2::from(view.size()), drag.grab, at);
 			st.editor.center_on(center, true, ev.time);
 			full = false;
 		},
@@ -440,12 +435,12 @@ mod tests {
 
 	#[test]
 	fn the_fit_centers_content_and_view_inside_the_inset() {
-		let content = Rect::new(0.0, 0.0, 1000.0, 500.0);
-		let view = Rect::new(100.0, 100.0, 400.0, 200.0);
+		let content = DRect::new(0.0, 0.0, 1000.0, 500.0);
+		let view = DRect::new(100.0, 100.0, 400.0, 200.0);
 		let map = Map::fit(Some(content), view, PANEL).expect("fits");
 		// Width binds: 204 px across 1000 units.
 		assert!((map.scale - 0.204).abs() < 1e-12);
-		let (lo, hi) = (map.to_panel(content.min()), map.to_panel(content.max()));
+		let (lo, hi) = (map.to_panel(content.origin()), map.to_panel(content.max()));
 		assert!((lo.x - INSET).abs() < 1e-9 && (hi.x - (PANEL.x - INSET)).abs() < 1e-9);
 		// Centered across the slack the other way.
 		assert!((lo.y - (PANEL.y - hi.y)).abs() < 1e-9 && lo.y > INSET);
@@ -455,11 +450,11 @@ mod tests {
 
 	#[test]
 	fn a_view_bigger_than_the_content_sets_the_fit() {
-		let content = Rect::new(0.0, 0.0, 100.0, 100.0);
-		let view = Rect::new(-1000.0, -500.0, 3000.0, 1500.0);
+		let content = DRect::new(0.0, 0.0, 100.0, 100.0);
+		let view = DRect::new(-1000.0, -500.0, 3000.0, 1500.0);
 		let map = Map::fit(Some(content), view, PANEL).expect("fits");
 		assert_eq!(map, Map::fit(None, view, PANEL).expect("fits"));
-		let (lo, hi) = (map.to_panel(view.min()), map.to_panel(view.max()));
+		let (lo, hi) = (map.to_panel(view.origin()), map.to_panel(view.max()));
 		assert!(lo.x >= INSET - 1e-9 && hi.x <= PANEL.x - INSET + 1e-9);
 		assert!(lo.y >= INSET - 1e-9 && hi.y <= PANEL.y - INSET + 1e-9);
 		// The view fills the inset one way.
@@ -470,8 +465,8 @@ mod tests {
 
 	#[test]
 	fn a_press_outside_the_view_glides_there_inside_it_grabs() {
-		let content = Rect::new(0.0, 0.0, 2000.0, 1000.0);
-		let view = Rect::new(0.0, 0.0, 400.0, 200.0);
+		let content = DRect::new(0.0, 0.0, 2000.0, 1000.0);
+		let view = DRect::new(0.0, 0.0, 400.0, 200.0);
 		let map = Map::fit(Some(content), view, PANEL).expect("fits");
 		let target = DVec2::new(1500.0, 700.0);
 		let (grab, glide) = press(map, Some(content), view, map.to_panel(target));
@@ -497,12 +492,12 @@ mod tests {
 
 	#[test]
 	fn a_drag_pans_by_the_pointer_travel_in_page_units() {
-		let content = Rect::new(0.0, 0.0, 2000.0, 1000.0);
-		let view = Rect::new(400.0, 300.0, 400.0, 200.0);
+		let content = DRect::new(0.0, 0.0, 2000.0, 1000.0);
+		let view = DRect::new(400.0, 300.0, 400.0, 200.0);
 		let map = Map::fit(Some(content), view, PANEL).expect("fits");
 		let from = map.to_panel(DVec2::new(500.0, 350.0));
 		let (grab, _) = press(map, Some(content), view, from);
-		let size = DVec2::new(view.w, view.h);
+		let size = DVec2::from(view.size());
 		let travel = DVec2::new(12.0, -5.0);
 		let center = drag(map, Some(content), size, grab, from + travel);
 		assert!(close(center - view.center(), travel / map.scale));

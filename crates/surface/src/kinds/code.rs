@@ -1517,7 +1517,10 @@ fn center_item<A: 'static>(ui: &mut Ui<A>, lines: NodeId, at: usize) {
 	};
 	let mid = ui.rect_now(lines).y + ui.item_top(lines, at) + ui.item_extent(lines, at).px / 2.0;
 	let view = ui.rect_now(scroller).y + ui.client_size(scroller).h / 2.0;
-	let [left, top] = ui.node(scroller).scroll;
+	let (left, top) = {
+		let s = ui.node(scroller).scroll;
+		(s.x, s.y)
+	};
 	ui.scroll_to(scroller, left, top + mid - view, ScrollBehavior::Instant);
 }
 
@@ -1731,7 +1734,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.wrap = wrap;
 	ui.toggle_class(el, "numbers", s.numbers);
 	ui.toggle_class(el, "wrap", wrap);
-	let gutter = s.gutter_px(cx.env.cell.0);
+	let gutter = s.gutter_px(cx.env.cell.w);
 	ui.style(dom.body)
 		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let width = ui.client_size(dom.lines).w;
@@ -1740,7 +1743,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui,
 		dom.lines,
 		width - gutter,
-		cx.env.cell.0,
+		cx.env.cell.w,
 		cx.st.line,
 		changed || restructured || rewrapped,
 	);
@@ -1895,8 +1898,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	};
 	let width = cx.ui.client_size(dom.lines).w;
 	if width > 0.0 {
-		let gutter = s.gutter_px(cx.env.cell.0);
-		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, false);
+		let gutter = s.gutter_px(cx.env.cell.w);
+		s.reflow(cx.ui, dom.lines, width - gutter, cx.env.cell.w, cx.st.line, false);
 	}
 	let window = s.window_wanted(cx.ui, dom.lines);
 	let reach = s.reach_of(&window);

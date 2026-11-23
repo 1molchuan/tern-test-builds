@@ -27,8 +27,9 @@ use super::{
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Keymap, Menu,
-	Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase, Size64, WindowOptions,
+	App, Backdrop, Cursor, DRect, DSize, DVec2, Decorations, EditCommand, Event, FrameTime,
+	KeepAwake, Key, Keymap, Menu, Pointer, PointerButton, PointerType, Role, ScrollPhase, Vec2,
+	WindowOptions,
 	conventions::{self, Binding, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -122,9 +123,9 @@ pub enum Edge {
 impl Edge {
 	/// The edge at `pos` within [`RESIZE_BAND`] of the edges of a window of
 	/// `size`, if any.
-	pub fn within(pos: Point64, size: Size64) -> Option<Self> {
-		let (left, right) = (pos.x < RESIZE_BAND, pos.x > size.width - RESIZE_BAND);
-		let (top, bottom) = (pos.y < RESIZE_BAND, pos.y > size.height - RESIZE_BAND);
+	pub fn within(pos: DVec2, size: DSize) -> Option<Self> {
+		let (left, right) = (pos.x < RESIZE_BAND, pos.x > size.w - RESIZE_BAND);
+		let (top, bottom) = (pos.y < RESIZE_BAND, pos.y > size.h - RESIZE_BAND);
 		Some(match (left, right, top, bottom) {
 			(true, _, true, _) => Self::TopLeft,
 			(_, true, true, _) => Self::TopRight,
@@ -186,17 +187,17 @@ pub struct Win {
 	/// Work that arrived during a callback.
 	queued:          RefCell<Vec<Queued>>,
 	/// Content size in points.
-	pub size:        Cell<Size64>,
+	pub size:        Cell<DSize>,
 	/// The size asked for until the server dictates one.
-	wanted:          Cell<Size64>,
+	wanted:          Cell<DSize>,
 	/// Minimum content size.
-	pub min_size:    Size64,
+	pub min_size:    DSize,
 	/// The first configure arrived: frames may be presented.
 	configured:      Cell<bool>,
 	/// States in effect.
 	pub states:      Cell<States>,
 	/// Size and scale last delivered to [`App::resized`].
-	delivered:       Cell<Option<(Size64, f64)>>,
+	delivered:       Cell<Option<(DSize, f64)>>,
 	/// The app asked for a frame.
 	frame_wanted:    Cell<bool>,
 	/// The user's frame ceiling in Hz.
@@ -209,7 +210,7 @@ pub struct Win {
 	/// the app's next frame draws everything ([`Win::take_exposed`]).
 	exposed:         Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	pub caret:       Cell<Option<Rect64>>,
+	pub caret:       Cell<Option<DRect>>,
 	/// The input method takes text input while it is on
 	/// ([`Win::set_ime`]).
 	pub ime:         Cell<bool>,
@@ -269,9 +270,9 @@ pub fn open(
 		client: RefCell::new(None),
 		attached: Cell::new(false),
 		queued: RefCell::new(Vec::new()),
-		size: Cell::new(options.size.into()),
-		wanted: Cell::new(options.size.into()),
-		min_size: options.min_size.into(),
+		size: Cell::new(options.size.as_dsize()),
+		wanted: Cell::new(options.size.as_dsize()),
+		min_size: options.min_size.as_dsize(),
 		configured: Cell::new(false),
 		states: Cell::new(States::default()),
 		delivered: Cell::new(None),
@@ -469,15 +470,12 @@ impl Win {
 	/// states constrain it, or the server sized the window itself) is taken
 	/// whole, else kept to the minimum size. Delivers resizes and
 	/// full-screen changes; the first configure starts frames.
-	pub fn configure(&self, size: Option<Size64>, states: States) {
+	pub fn configure(&self, size: Option<DSize>, states: States) {
 		let was = self.states.replace(states);
 		let dictated = native!(&self.native, part => part.sizes_window());
 		let size = match size {
 			Some(size) if dictated || states.constrained() => size,
-			Some(size) => Size64 {
-				width:  size.width.max(self.min_size.width),
-				height: size.height.max(self.min_size.height),
-			},
+			Some(size) => size.max(self.min_size),
 			None => self.wanted.get(),
 		};
 		if !states.constrained() {
@@ -550,7 +548,7 @@ impl Win {
 		}
 		native!(&self.native, part => part.resized(self, size, scale));
 		if self
-			.with_client(|app, host| app.resized(host, size.into(), scale))
+			.with_client(|app, host| app.resized(host, size.as_size(), scale))
 			.is_none()
 		{
 			self.queued.borrow_mut().push(Queued::Resize);
@@ -668,7 +666,7 @@ impl Win {
 
 	/// Asks for a content size (points); applied right away unless the
 	/// server dictates the size (maximized, full screen, tiled).
-	pub fn set_content_size(&self, size: Size64) {
+	pub fn set_content_size(&self, size: DSize) {
 		self.request_geometry(None, size);
 	}
 
@@ -676,11 +674,8 @@ impl Win {
 	/// top-left corner on the screen, in one request to the server: the
 	/// size applies right away unless the server dictates it (maximized,
 	/// full screen, tiled).
-	fn request_geometry(&self, at: Option<Point64>, size: Size64) {
-		let size = Size64 {
-			width:  size.width.max(self.min_size.width),
-			height: size.height.max(self.min_size.height),
-		};
+	fn request_geometry(&self, at: Option<DVec2>, size: DSize) {
+		let size = size.max(self.min_size);
 		self.wanted.set(size);
 		let free = !self.states.get().constrained();
 		native!(&self.native, part => part.request_geometry(self, at, free.then_some(size)));
@@ -720,11 +715,11 @@ impl Win {
 	/// While the window is maximized (not in full screen), where it restores
 	/// to: the content size it asks for unconstrained and its content's
 	/// top-left corner, as no server tells where it would put it.
-	pub fn restored_place(&self) -> Option<(Size64, Point64)> {
+	pub fn restored_place(&self) -> Option<(DSize, DVec2)> {
 		let states = self.states.get();
 		(states.maximized && !states.fullscreen).then(|| {
 			let frame = self.frame();
-			(self.wanted.get(), Point64 { x: frame.x, y: frame.y })
+			(self.wanted.get(), frame.origin())
 		})
 	}
 
@@ -745,7 +740,7 @@ impl Win {
 	}
 
 	/// Opens the server's window menu at `at` for the press being handled.
-	pub fn show_window_menu(&self, at: Point64) {
+	pub fn show_window_menu(&self, at: DVec2) {
 		if self.pressing.get() {
 			native!(&self.native, part => part.show_window_menu(self, at));
 		}
@@ -785,9 +780,9 @@ impl Win {
 	/// Moves and resizes the window to `frame` (screen points): the server
 	/// places it where it can be placed (X11, Wayland layer surfaces), and
 	/// the size applies as [`set_content_size`](Self::set_content_size)'s.
-	pub fn set_frame(&self, frame: Rect64) {
-		let at = Point64 { x: frame.x, y: frame.y };
-		self.request_geometry(Some(at), Size64 { width: frame.width, height: frame.height });
+	pub fn set_frame(&self, frame: DRect) {
+		let at = frame.origin();
+		self.request_geometry(Some(at), DSize { w: frame.w, h: frame.h });
 	}
 
 	/// Gives the window the keyboard.
@@ -809,13 +804,13 @@ impl Win {
 	/// Where the window takes pointer and touch input (view points): the
 	/// whole window (`None`) or the union of `rects`; a repeat of the
 	/// current region costs nothing.
-	pub fn set_input_region(&self, rects: Option<&[Rect64]>) {
+	pub fn set_input_region(&self, rects: Option<&[DRect]>) {
 		native!(&self.native, part => part.set_input_region(rects));
 	}
 
 	/// The content area in screen points (at the origin where the server
 	/// hides it).
-	pub fn frame(&self) -> Rect64 {
+	pub fn frame(&self) -> DRect {
 		native!(&self.native, part => part.frame(self))
 	}
 
@@ -1111,7 +1106,7 @@ impl Win {
 
 	/// Focuses (`Some`) or blurs text input: enables the input method with
 	/// the caret rect, or disables it.
-	pub fn set_text_input(&self, caret: Option<Rect64>) {
+	pub fn set_text_input(&self, caret: Option<DRect>) {
 		self.caret.set(caret);
 		if caret.is_none() {
 			self.end_composition();
@@ -1188,7 +1183,7 @@ impl Win {
 
 	/// The pointer entered the content, or the host's frame around it
 	/// (`on_frame`), at `pos` (relative to the content).
-	pub fn pointer_enter(&self, pos: Point64, on_frame: bool) {
+	pub fn pointer_enter(&self, pos: DVec2, on_frame: bool) {
 		self.on_frame.set(on_frame);
 		self.apply_cursor(self.shown_cursor());
 		self.pointer_motion(pos);
@@ -1241,7 +1236,7 @@ impl Win {
 	/// resizes from its own edges (the server draws no decorations, the
 	/// window is resizable, neither maximized nor full screen, and no
 	/// button is held): where the server's part says.
-	fn edge_at(&self, pos: Point64) -> Option<Edge> {
+	fn edge_at(&self, pos: DVec2) -> Option<Edge> {
 		let states = self.states.get();
 		if self.decorated()
 			|| !self.resizable
@@ -1256,7 +1251,7 @@ impl Win {
 
 	/// Pointer motion to `pos` (relative to the content, outside it over
 	/// the host's frame, which the app does not hear about).
-	pub fn pointer_motion(&self, pos: Point64) {
+	pub fn pointer_motion(&self, pos: DVec2) {
 		let seat = &self.shared.seat;
 		let moved = seat.pointer_pos.replace(pos) != pos;
 		let shown = moved && self.typing_hidden.replace(false);
@@ -1269,7 +1264,7 @@ impl Win {
 		}
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerMove {
-			pos: pos.into(),
+			pos: pos.as_vec2(),
 			pressed: seat.buttons.get() != 0,
 			pointer: Pointer::MOUSE,
 			mods,
@@ -1304,7 +1299,7 @@ impl Win {
 			self.last_press.set(Some(press));
 			self.pressing.set(true);
 			self.dispatch(Event::PointerDown {
-				pos: pos.into(),
+				pos: pos.as_vec2(),
 				button,
 				clicks: press.clicks,
 				pointer: Pointer::MOUSE,
@@ -1316,7 +1311,12 @@ impl Win {
 				return;
 			}
 			seat.buttons.update(|held| held & !bit);
-			self.dispatch(Event::PointerUp { pos: pos.into(), button, pointer: Pointer::MOUSE, mods });
+			self.dispatch(Event::PointerUp {
+				pos: pos.as_vec2(),
+				button,
+				pointer: Pointer::MOUSE,
+				mods,
+			});
 		}
 	}
 
@@ -1359,7 +1359,7 @@ impl Win {
 				(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH);
 			if held.ctrl && !held.alt && dx == 0.0 && dy != 0.0 {
 				self.dispatch(Event::Magnify {
-					pos:   pos.into(),
+					pos:   pos.as_vec2(),
 					delta: conventions::wheel_magnification(dy),
 					phase: ScrollPhase::None,
 				});
@@ -1369,7 +1369,7 @@ impl Win {
 				(dx, dy) = (dy, 0.0);
 			}
 			self.dispatch(Event::Scroll {
-				pos: pos.into(),
+				pos: pos.as_vec2(),
 				dx,
 				dy,
 				precise: false,
@@ -1390,7 +1390,7 @@ impl Win {
 			ScrollPhase::Began
 		};
 		self.dispatch(Event::Scroll {
-			pos: pos.into(),
+			pos: pos.as_vec2(),
 			dx: axes.dx,
 			dy: axes.dy,
 			precise: true,
@@ -1417,7 +1417,7 @@ impl Win {
 		};
 		seat.pinch_scale.set(scale);
 		seat.pinch_rotation.set(rotation);
-		let pos = pos.into();
+		let pos = pos.as_vec2();
 		self.dispatch(Event::Magnify { pos, delta: scale / last_scale - 1.0, phase });
 		self.dispatch(Event::Rotate { pos, degrees: rotation - last_rotation, phase });
 	}
@@ -1425,13 +1425,13 @@ impl Win {
 	/// A three-finger touchpad swipe began, moved by `(dx, dy)` or ended.
 	pub fn swipe(&self, phase: ScrollPhase, dx: f64, dy: f64) {
 		let pos = self.shared.seat.pointer_pos.get();
-		self.dispatch(Event::FingerSwipe { pos: pos.into(), dx, dy, phase });
+		self.dispatch(Event::FingerSwipe { pos: pos.as_vec2(), dx, dy, phase });
 	}
 
 	// ------------------------------------------------------------ touch
 
 	/// A finger touched down.
-	pub fn touch_down(&self, id: i32, pos: Point64) {
+	pub fn touch_down(&self, id: i32, pos: DVec2) {
 		let seat = &self.shared.seat;
 		let primary = seat.touches.borrow().is_empty();
 		seat
@@ -1453,7 +1453,7 @@ impl Win {
 		};
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerDown {
-			pos: pos.into(),
+			pos: pos.as_vec2(),
 			button: PointerButton::Primary,
 			clicks,
 			pointer: touch_pointer(id, primary, 0.5),
@@ -1465,7 +1465,7 @@ impl Win {
 	pub fn touch_motion(&self, touch: Touch) {
 		let mods = self.shared.seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerMove {
-			pos: touch.pos.into(),
+			pos: touch.pos.as_vec2(),
 			pressed: true,
 			pointer: touch_pointer(touch.id, touch.primary, 0.5),
 			mods,
@@ -1476,7 +1476,7 @@ impl Win {
 	pub fn touch_up(&self, touch: Touch) {
 		let mods = self.shared.seat.held.get().modifiers(Keymap::Pc);
 		self.dispatch(Event::PointerUp {
-			pos: touch.pos.into(),
+			pos: touch.pos.as_vec2(),
 			button: PointerButton::Primary,
 			pointer: touch_pointer(touch.id, touch.primary, 0.0),
 			mods,
@@ -1496,7 +1496,7 @@ impl Win {
 	pub fn drag_ended(&self, buttons: u8, op: Option<crate::DropOp>) {
 		let seat = &self.shared.seat;
 		seat.buttons.set(0);
-		let pos = seat.pointer_pos.get().into();
+		let pos = seat.pointer_pos.get().as_vec2();
 		let mods = seat.held.get().modifiers(Keymap::Pc);
 		for &(_, button, bit) in &BUTTONS {
 			if buttons & bit != 0 {
@@ -1509,15 +1509,18 @@ impl Win {
 
 /// The whole device units `rect` (points) covers at `scale`, rounded
 /// outward, as `[x, y, width, height]`; `None` when it covers none.
-pub fn outward(rect: &Rect64, scale: f64) -> Option<[i32; 4]> {
-	if rect.width <= 0.0 || rect.height <= 0.0 {
+pub fn outward(rect: &DRect, scale: f64) -> Option<[i32; 4]> {
+	if rect.w <= 0.0 || rect.h <= 0.0 {
 		return None;
 	}
-	let x0 = (rect.x * scale).floor();
-	let y0 = (rect.y * scale).floor();
-	let x1 = ((rect.x + rect.width) * scale).ceil();
-	let y1 = ((rect.y + rect.height) * scale).ceil();
-	(x1 > x0 && y1 > y0).then_some([x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32])
+	let lo = (rect.origin() * scale).floor();
+	let hi = (rect.max() * scale).ceil();
+	(hi.x > lo.x && hi.y > lo.y).then_some([
+		lo.x as i32,
+		lo.y as i32,
+		(hi.x - lo.x) as i32,
+		(hi.y - lo.y) as i32,
+	])
 }
 
 /// Wheel notches of a scroll axis: its high-resolution steps (120 per
@@ -1536,7 +1539,7 @@ const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 		kind: PointerType::Touch,
 		id: TOUCH_IDS + id.unsigned_abs(),
 		pressure,
-		tilt: [0.0, 0.0],
+		tilt: Vec2::ZERO,
 		primary,
 		eraser: false,
 		activating: false,
@@ -1561,19 +1564,19 @@ mod tests {
 
 	#[test]
 	fn the_resize_band_puts_corners_before_edges() {
-		let size = Size64 { width: 100.0, height: 50.0 };
-		assert_eq!(Edge::within(Point64 { x: 1.0, y: 1.0 }, size), Some(Edge::TopLeft));
-		assert_eq!(Edge::within(Point64 { x: 99.0, y: 49.0 }, size), Some(Edge::BottomRight));
-		assert_eq!(Edge::within(Point64 { x: 50.0, y: 49.0 }, size), Some(Edge::Bottom));
-		assert_eq!(Edge::within(Point64 { x: 50.0, y: 25.0 }, size), None);
+		let size = DSize { w: 100.0, h: 50.0 };
+		assert_eq!(Edge::within(DVec2 { x: 1.0, y: 1.0 }, size), Some(Edge::TopLeft));
+		assert_eq!(Edge::within(DVec2 { x: 99.0, y: 49.0 }, size), Some(Edge::BottomRight));
+		assert_eq!(Edge::within(DVec2 { x: 50.0, y: 49.0 }, size), Some(Edge::Bottom));
+		assert_eq!(Edge::within(DVec2 { x: 50.0, y: 25.0 }, size), None);
 	}
 
 	#[test]
 	fn input_rects_round_outward_to_whole_units() {
-		let rect = Rect64 { x: 10.4, y: 5.5, width: 20.2, height: 0.1 };
+		let rect = DRect { x: 10.4, y: 5.5, w: 20.2, h: 0.1 };
 		assert_eq!(outward(&rect, 1.0), Some([10, 5, 21, 1]));
 		assert_eq!(outward(&rect, 2.0), Some([20, 11, 42, 1]));
-		let empty = Rect64 { x: 3.0, y: 3.0, width: 0.0, height: 8.0 };
+		let empty = DRect { x: 3.0, y: 3.0, w: 0.0, h: 8.0 };
 		assert_eq!(outward(&empty, 1.5), None, "an empty rect covers nothing");
 	}
 }

@@ -17,10 +17,10 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
-	Point, Point64, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame, TextInput,
-	WindowOptions, menu,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DRect, Decorations, DialogId,
+	Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox,
+	OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
+	menu,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
@@ -60,7 +60,7 @@ impl Host {
 
 	/// Current content size in points.
 	pub fn size(&self) -> Size {
-		self.win.size.get().into()
+		self.win.size.get().as_size()
 	}
 
 	/// Device pixels per point: on Wayland the compositor's fractional
@@ -112,7 +112,7 @@ impl Host {
 	/// [`App::resized`](crate::App::resized) after the current callback)
 	/// unless the server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&mut self, size: Size) {
-		self.win.set_content_size(size.into());
+		self.win.set_content_size(size.as_dsize());
 	}
 
 	/// Whether the user is resizing the window interactively (the
@@ -256,11 +256,11 @@ impl Host {
 	/// to: its content size in points and, as no server tells where it puts
 	/// a restored window, its content's top-left corner now in screen points
 	/// (the space of [`Window::frame`]); `None` otherwise.
-	pub fn restored_place(&self) -> Option<(Size, Point)> {
+	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
 		self
 			.win
 			.restored_place()
-			.map(|(size, at)| (size.into(), at.into()))
+			.map(|(size, at)| (size.as_size(), at.as_vec2()))
 	}
 
 	/// Enters or leaves full screen.
@@ -273,8 +273,8 @@ impl Host {
 	/// through `_GTK_SHOW_WINDOW_MENU`, which GNOME's, KDE's and Xfce's
 	/// window managers answer). Only effective while handling a pointer
 	/// press.
-	pub fn show_window_menu(&mut self, at: Point) {
-		self.win.show_window_menu(at.into());
+	pub fn show_window_menu(&mut self, at: Vec2) {
+		self.win.show_window_menu(at.as_dvec2());
 	}
 
 	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
@@ -290,7 +290,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.win
-			.set_text_input(input.map(|input| input.caret.into()));
+			.set_text_input(input.map(|input| input.caret.as_rect()));
 	}
 
 	/// Always `false`: the input method reads no field
@@ -589,7 +589,7 @@ impl Host {
 	/// in the document (`stencil-window` does, from the rows
 	/// [`menu::resolve`] gives for [`menu::Target::Linux`]) and end them with
 	/// [`end_drawn_menu`](Self::end_drawn_menu).
-	pub fn popup_menu(&mut self, _menu: &Menu, _at: Point) {
+	pub fn popup_menu(&mut self, _menu: &Menu, _at: Vec2) {
 		self.win.post(Event::MenuClosed);
 	}
 
@@ -655,7 +655,8 @@ impl Host {
 	/// through, so apps there poll the cursor and switch
 	/// [`set_click_through`](Self::set_click_through).
 	pub fn set_input_region(&mut self, rects: Option<&[Rect]>) {
-		let rects: Option<Vec<Rect64>> = rects.map(|rects| rects.iter().map(|&r| r.into()).collect());
+		let rects: Option<Vec<DRect>> =
+			rects.map(|rects| rects.iter().map(|&r| r.as_drect()).collect());
 		self.win.set_input_region(rects.as_deref());
 	}
 
@@ -705,9 +706,9 @@ impl Host {
 	/// [`Event::PointerUp`](crate::Event::PointerUp) right before
 	/// `DragEnded`. Files and URLs travel as `text/uri-list`, the text (else
 	/// the URLs) as text.
-	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Vec2)>, allowed: DragOps) {
 		let shared = &self.win.shared;
-		let image = image.map(|(image, at)| (image, Point64::from(at)));
+		let image = image.map(|(image, at)| (image, at.as_dvec2()));
 		shared.server.request_drag(&self.win, data, image, allowed);
 	}
 
@@ -799,9 +800,9 @@ impl Host {
 	/// (or a press holds it on) a layer-shell window (a
 	/// [`Level::Status`](crate::Level::Status) one where the compositor
 	/// has the layer shell), else `None`.
-	pub fn cursor_position(&self) -> Option<Point> {
+	pub fn cursor_position(&self) -> Option<Vec2> {
 		let shared = &self.win.shared;
-		shared.server.cursor_position(shared).map(Point::from)
+		shared.server.cursor_position(shared).map(Vec2::from)
 	}
 
 	/// Turns the global input monitor on or off for this window: while on,
@@ -903,7 +904,7 @@ impl Host {
 		self
 			.win
 			.webviews
-			.create(&self.win, url, rect.into(), store, proxy)
+			.create(&self.win, url, rect.as_drect(), store, proxy)
 	}
 
 	/// Readies `store` for a page about to load `url` (nothing for a
@@ -1010,7 +1011,10 @@ impl Host {
 	/// ([`webviews_in_step`](Self::webviews_in_step)).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self.win.webviews.place(&self.win, id, rect.into(), look);
+		self
+			.win
+			.webviews
+			.place(&self.win, id, rect.as_drect(), look);
 	}
 
 	/// Stacks web views in `order`, back to front, above the ones it leaves
@@ -1165,7 +1169,7 @@ impl Window {
 	/// window is placed, at the origin for others (Wayland hides where
 	/// toplevels are).
 	pub fn frame(&self) -> Rect {
-		self.win.frame().into()
+		self.win.frame().as_rect()
 	}
 
 	/// Moves and resizes the window's content area (screen points, top-left
@@ -1178,7 +1182,7 @@ impl Window {
 	/// toplevels).
 	pub fn set_frame(&self, frame: Rect) {
 		if self.is_open() {
-			self.win.set_frame(frame.into());
+			self.win.set_frame(frame.as_drect());
 		}
 	}
 

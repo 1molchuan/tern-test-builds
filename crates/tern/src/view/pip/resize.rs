@@ -19,14 +19,14 @@ pub(super) fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 			let Some(p) = app.pip.laid.iter().find(|p| p.pane == id) else {
 				return;
 			};
-			let from = (p.bx.w, p.bx.h);
-			let now = (from.0 * ev.scale, from.1 * ev.scale);
+			let from = p.bx.size();
+			let now = from * ev.scale;
 			app.pip.sizing =
-				Some(Sizing { pane: id, from, start: (ev.x, ev.y), axes: (true, true), now });
+				Some(Sizing { pane: id, from, start: Vec2::new(ev.x, ev.y), axes: (true, true), now });
 		},
 		ScrollPhase::Changed => {
 			if let Some(s) = app.pip.sizing.as_mut().filter(|s| s.pane == id) {
-				s.now = (s.now.0 * ev.scale, s.now.1 * ev.scale);
+				s.now = s.now * ev.scale;
 			}
 		},
 		ScrollPhase::Ended | ScrollPhase::Canceled => {
@@ -49,8 +49,8 @@ pub(super) fn grip_press(app: &mut Tern, id: u64, axes: (bool, bool), ev: &mut E
 	let Some(p) = app.pip.laid.iter().find(|p| p.pane == id) else {
 		return;
 	};
-	let from = (p.bx.w, p.bx.h);
-	app.pip.sizing = Some(Sizing { pane: id, from, start: (ev.x, ev.y), axes, now: from });
+	let from = p.bx.size();
+	app.pip.sizing = Some(Sizing { pane: id, from, start: Vec2::new(ev.x, ev.y), axes, now: from });
 	app.ui.set_pointer_capture(ev.current);
 }
 
@@ -63,19 +63,19 @@ pub(super) fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	let (dx, dy) = (ev.x - s.start.0, ev.y - s.start.1);
-	let grow_x = if corner.right() { -dx } else { dx };
-	let grow_y = if corner.bottom() { -dy } else { dy };
-	s.now = (
+	let d = Vec2::new(ev.x, ev.y) - s.start;
+	let grow_x = if corner.right() { -d.x } else { d.x };
+	let grow_y = if corner.bottom() { -d.y } else { d.y };
+	s.now = Size::new(
 		if s.axes.0 {
-			s.from.0 + grow_x
+			s.from.w + grow_x
 		} else {
-			s.from.0
+			s.from.w
 		},
 		if s.axes.1 {
-			s.from.1 + grow_y
+			s.from.h + grow_y
 		} else {
-			s.from.1
+			s.from.h
 		},
 	);
 	relayout(app);
@@ -99,7 +99,7 @@ pub(super) fn finish_sizing(app: &mut Tern, id: u64) {
 		.laid
 		.iter()
 		.find(|p| p.pane == id)
-		.map_or(s.now, |p| (p.bx.w, p.bx.h));
+		.map_or(s.now, |p| p.bx.size());
 	app.session.resize_pip(id, size, focused);
 	app.render();
 }

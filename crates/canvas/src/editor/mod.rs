@@ -39,7 +39,7 @@ mod tests;
 pub mod tools;
 mod transform;
 
-use glam::DVec2;
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 pub use self::{
@@ -52,7 +52,7 @@ use crate::{
 	camera::{Camera, Scrolling},
 	doc::{Doc, History},
 	freeform::Import,
-	geom::Rect,
+	geom::DRect,
 	ink::Brush,
 	model::{
 		Align, Change, Color, Dash, FillStyle, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route,
@@ -141,8 +141,8 @@ pub struct Pointer {
 	pub pos:       DVec2,
 	/// Pressure, `0..=1` (mouse: 0.5 while pressed).
 	pub pressure:  f32,
-	/// Pen tilt, degrees `[x, y]`.
-	pub tilt:      [f32; 2],
+	/// Pen tilt, degrees.
+	pub tilt:      Vec2,
 	/// Modifiers held.
 	pub mods:      Modifiers,
 	/// The host's input timestamp, ms.
@@ -534,7 +534,7 @@ pub struct Clip {
 	/// The copied text boxes' and labels' text, for other apps.
 	pub text:   Option<String>,
 	/// The copied shapes' page bounds (for an image flavor the host renders).
-	pub bounds: Rect,
+	pub bounds: DRect,
 	/// The copied shapes.
 	pub ids:    Vec<Id>,
 }
@@ -635,7 +635,7 @@ impl Editor {
 	}
 
 	/// Flies the camera to show page area `area` whole, at 100% at most.
-	pub fn show(&mut self, area: Rect) {
+	pub fn show(&mut self, area: DRect) {
 		commands::frame(&mut self.core, area, 1.0);
 	}
 
@@ -648,7 +648,7 @@ impl Editor {
 	/// The page box of shape `id`'s frame (a group's: its leaves'); `None`
 	/// when it is absent or an empty group.
 	#[must_use]
-	pub fn frame(&self, id: Id) -> Option<Rect> {
+	pub fn frame(&self, id: Id) -> Option<DRect> {
 		self.core.page_frame(id)
 	}
 

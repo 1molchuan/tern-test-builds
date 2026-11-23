@@ -4,7 +4,7 @@
 //! per component for scalars, positions and coordinates (§6.13, §6.37,
 //! §6.39).
 
-use glam::{DQuat, DVec3};
+use stencil_math::{DQuat, DVec3};
 
 /// Which interpolator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

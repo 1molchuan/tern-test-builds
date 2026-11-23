@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 bytemuck.workspace = true
 cssparser.workspace = true
+stencil-math.workspace = true
 
 [lints]
 workspace = true

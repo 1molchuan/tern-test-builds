@@ -2,11 +2,12 @@
 //! shadows) and a raw case (one clear pass). Compared against an unchanged
 //! checkout they show the timing noise floor.
 
-use stencil_color::Rgba;
+use stencil_color::{PremulRgba, Rgba};
 use stencil_gfx::{
 	Gpu, Paint, Radii, Rect, Scene, Shadow,
 	gpu::{self, Format, Load, PassDesc, TextureDesc, Uses},
 };
+use stencil_math::Vec2;
 
 use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
 
@@ -22,7 +23,7 @@ pub fn cases() -> Vec<Case> {
 fn cards() -> Scene {
 	let mut scene = Scene::new();
 	let shadow = Shadow {
-		offset: [0.0, 4.0],
+		offset: Vec2::new(0.0, 4.0),
 		blur:   12.0,
 		spread: 0.0,
 		color:  Rgba::new(0.0, 0.0, 0.0, 0.4),
@@ -60,7 +61,11 @@ impl RawFrame for Clear {
 	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
 		drop(commands.pass(&PassDesc {
 			stamp: stamps.only(),
-			..PassDesc::new("smoke clear", &self.target, Load::Clear([0.25, 0.5, 0.75, 1.0]))
+			..PassDesc::new(
+				"smoke clear",
+				&self.target,
+				Load::Clear(PremulRgba([0.25, 0.5, 0.75, 1.0])),
+			)
 		}));
 	}
 

@@ -818,7 +818,8 @@ impl FindBar {
 			self.inset = bar.y - host;
 		}
 		// Dropped, the bar keeps its left and right edges.
-		let home = gfx::Rect::new(bar.x, host + self.inset, bar.w, bar.h).outset(8.0);
+		let home = gfx::Rect::from_origin_size(gfx::Vec2::new(bar.x, host + self.inset), bar.size())
+			.outset(8.0);
 		ui.toggle_class(self.root, "low", home.intersects(&at));
 	}
 
@@ -1343,12 +1344,18 @@ impl CodeView {
 		let text = ui.rect(self.nodes.text);
 		let y = text.y + y as f32;
 		if end_row != row {
-			return Some(gfx::Rect::new(text.x, y, text.w, (end_row - row + 1) as f32 * m.h));
+			return Some(gfx::Rect::from_origin_size(
+				gfx::Vec2::new(text.x, y),
+				gfx::Size::new(text.w, (end_row - row + 1) as f32 * m.h),
+			));
 		}
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
 		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
 		let w = end.saturating_sub(start).max(1) as f32 * m.w;
-		Some(gfx::Rect::new(text.x + gutter + x, y, w, m.h))
+		Some(gfx::Rect::from_origin_size(
+			gfx::Vec2::new(text.x + gutter, y) + gfx::Vec2::new(x, 0.0),
+			gfx::Size::new(w, m.h),
+		))
 	}
 }
 

@@ -133,7 +133,7 @@ impl DiagramHandle {
 		prefetch(&source, Theme::current(ui.document()));
 		let svg = ui.create(Tag::Svg);
 		if self.fit == DiagramFit::Natural {
-			ui.set_intrinsic(svg, Some([diagram.width, diagram.height]));
+			ui.set_intrinsic(svg, Some(gfx::Size::new(diagram.width, diagram.height)));
 		}
 		ui.set_painted(svg, DiagramPaint::new(source, self.fit));
 		ui.append(self.root, svg);
@@ -153,10 +153,10 @@ impl DiagramHandle {
 		matches: impl Fn(&str) -> bool,
 	) -> Option<gfx::Rect> {
 		let diagram = diagram(source, Theme::current(ui.document()))?;
-		let [x, y, w, h] = diagram.node_box(matches)?;
+		let node = diagram.node_box(matches)?;
 		let (dest, _) = place(self.fit, ui.rect(self.svg), diagram.width, diagram.height)?;
 		let s = dest.w / diagram.width;
-		Some(gfx::Rect::new(dest.x + x * s, dest.y + y * s, w * s, h * s))
+		Some(gfx::Rect::from_origin_size(dest.origin() + node.origin() * s, node.size() * s))
 	}
 }
 

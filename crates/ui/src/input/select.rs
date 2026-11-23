@@ -101,11 +101,11 @@ fn paragraph_point(
 	doc: &Document,
 	holder: NodeId,
 	inline: &InlineLayout,
-	pos: [f32; 2],
-) -> Option<[f32; 2]> {
-	let [x, y] = paint::to_local(doc, holder, pos[0], pos[1])?;
+	pos: gfx::Vec2,
+) -> Option<gfx::Vec2> {
+	let at = paint::to_local(doc, holder, pos.x, pos.y)?;
 	let scroll = doc.node(holder).painted_scroll();
-	Some([x + scroll[0] - inline.origin[0], y + scroll[1] - inline.origin[1]])
+	Some(at + scroll - inline.origin)
 }
 
 /// How far viewport point `pos` is above or below `inline` (held by
@@ -114,14 +114,14 @@ fn ifc_distance(
 	doc: &Document,
 	holder: NodeId,
 	inline: &InlineLayout,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<f32> {
-	let [_, y] = paragraph_point(doc, holder, inline, pos)?;
-	Some((-y).max(y - inline.paragraph.height).max(0.0))
+	let p = paragraph_point(doc, holder, inline, pos)?;
+	Some((-p.y).max(p.y - inline.paragraph.height).max(0.0))
 }
 
 /// The IFC of `holder` vertically nearest to paragraph-space point `pos`.
-fn pick_ifc(doc: &Document, holder: NodeId, pos: [f32; 2]) -> Option<&InlineLayout> {
+fn pick_ifc(doc: &Document, holder: NodeId, pos: gfx::Vec2) -> Option<&InlineLayout> {
 	let mut best: Option<(f32, &InlineLayout)> = None;
 	for inline in ifcs(doc, holder) {
 		if !has_text(doc, inline) {
@@ -140,7 +140,7 @@ fn pick_ifc(doc: &Document, holder: NodeId, pos: [f32; 2]) -> Option<&InlineLayo
 /// The IFC containing `element`'s inline content: its own when it holds
 /// one, else the one an inline `element` participates in (through its
 /// first text: an IFC lists the text runs, not the `<span>`s around them).
-fn ifc_of(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId, &InlineLayout)> {
+fn ifc_of(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<(NodeId, &InlineLayout)> {
 	if let Some(inline) = pick_ifc(doc, element, pos) {
 		return Some((element, inline));
 	}
@@ -169,10 +169,10 @@ fn position_in(
 	doc: &Document,
 	holder: NodeId,
 	inline: &InlineLayout,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<TextPos> {
-	let [x, y] = paragraph_point(doc, holder, inline, pos)?;
-	let (span, offset) = inline.paragraph.hit(x, y);
+	let p = paragraph_point(doc, holder, inline, pos)?;
+	let (span, offset) = inline.paragraph.hit(p.x, p.y);
 	let span = (span as usize).min(inline.spans.len());
 	if let Some(&node) = inline.spans.get(span)
 		&& let Some(text) = text_of(doc, node)
@@ -199,7 +199,7 @@ fn position_in(
 /// lines of a block whose own text is only part of it, like a list item's
 /// first line above its nested list): vertically, then horizontally from
 /// its holder's box, the first in tree order at a tie.
-fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId, &InlineLayout)> {
+fn nearest_ifc(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<(NodeId, &InlineLayout)> {
 	let mut best: Option<((f32, f32), NodeId, &InlineLayout)> = None;
 	let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
 	stack.push(element);
@@ -209,7 +209,7 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId
 			.peekable();
 		if held.peek().is_some() {
 			let rect = doc.rect_now(node);
-			let across = (rect.x - pos[0]).max(pos[0] - (rect.x + rect.w)).max(0.0);
+			let across = (rect.x - pos.x).max(pos.x - (rect.x + rect.w)).max(0.0);
 			for inline in held {
 				let Some(down) = ifc_distance(doc, node, inline, pos) else {
 					continue;
@@ -228,7 +228,7 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId
 /// `element`, selectable or not: in the IFC `element` lays out or takes
 /// part in when the point is level with its lines, else in the nearest
 /// one inside `element`.
-fn position_near(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<TextPos> {
+fn position_near(doc: &Document, element: NodeId, pos: gfx::Vec2) -> Option<TextPos> {
 	let own = ifc_of(doc, element, pos);
 	let level = own.filter(|&(holder, inline)| ifc_distance(doc, holder, inline, pos) == Some(0.0));
 	let (holder, inline) = level.or_else(|| nearest_ifc(doc, element, pos)).or(own)?;
@@ -240,7 +240,7 @@ fn position_near(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<TextP
 pub(super) fn position_from_point(
 	doc: &Document,
 	element: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<TextPos> {
 	let at = position_near(doc, element, pos)?;
 	doc.parent(at.node)
@@ -249,8 +249,8 @@ pub(super) fn position_from_point(
 }
 
 /// The element under viewport point `pos` (the root when nothing is).
-fn element_at(doc: &Document, pos: [f32; 2]) -> NodeId {
-	paint::hit_test(doc, pos[0], pos[1])
+fn element_at(doc: &Document, pos: gfx::Vec2) -> NodeId {
+	paint::hit_test(doc, pos.x, pos.y)
 		.and_then(|node| super::dispatch::element_of(doc, node))
 		.unwrap_or_else(|| doc.root())
 }
@@ -268,7 +268,7 @@ pub(super) fn moving_position(
 	doc: &Document,
 	element: NodeId,
 	kept: TextPos,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<TextPos> {
 	match contain_root(doc, kept.node) {
 		Some(root) if !within(doc, root, element) => position_from_point(doc, root, pos),
@@ -278,7 +278,7 @@ pub(super) fn moving_position(
 
 /// [`moving_position`] for a viewport point over no known element (a
 /// dragged selection handle's), hit testing the element there.
-pub(super) fn position_at_kept(doc: &Document, kept: TextPos, pos: [f32; 2]) -> Option<TextPos> {
+pub(super) fn position_at_kept(doc: &Document, kept: TextPos, pos: gfx::Vec2) -> Option<TextPos> {
 	moving_position(doc, element_at(doc, pos), kept, pos)
 }
 
@@ -297,12 +297,12 @@ fn paragraph_to_viewport(
 	doc: &Document,
 	holder: NodeId,
 	inline: &InlineLayout,
-) -> impl Fn((f32, f32, f32, f32)) -> gfx::Rect {
+) -> impl Fn(gfx::Rect) -> gfx::Rect {
 	let scroll = doc.node(holder).painted_scroll();
-	let [ox, oy] = inline.origin;
+	let (ox, oy) = (inline.origin.x, inline.origin.y);
 	let m = paint::to_viewport(doc, holder);
-	move |(x, y, w, h)| {
-		paint::map_rect(&m, &gfx::Rect::new(x + ox - scroll[0], y + oy - scroll[1], w, h))
+	move |r| {
+		paint::map_rect(&m, &gfx::Rect::new(r.x + ox - scroll[0], r.y + oy - scroll[1], r.w, r.h))
 	}
 }
 
@@ -315,7 +315,7 @@ fn caret_rect(doc: &Document, at: TextPos) -> Option<gfx::Rect> {
 	let (holder, inline, span) = span_of(doc, at.node)?;
 	let offset = segment::floor_char(text, at.offset.min(text.len()));
 	let (x, y, h) = inline.paragraph.caret(span, offset);
-	Some(paragraph_to_viewport(doc, holder, inline)((x, y, 0.0, h)))
+	Some(paragraph_to_viewport(doc, holder, inline)(gfx::Rect::new(x, y, 0.0, h)))
 }
 
 /// One inline formatting context's share of a text range: its holder, the
@@ -398,7 +398,7 @@ fn char_rects(doc: &Document, a: TextPos, b: TextPos) -> Vec<(NodeId, Range<usiz
 				if (span, range.end) <= from || (span, range.start) >= to {
 					continue;
 				}
-				found.push((span, range, map((x0, line.y, x1 - x0, line.height))));
+				found.push((span, range, map(gfx::Rect::new(x0, line.y, x1 - x0, line.height))));
 			}
 		}
 		// Bidi lines keep their stops in visual order.
@@ -413,22 +413,22 @@ fn char_rects(doc: &Document, a: TextPos, b: TextPos) -> Vec<(NodeId, Range<usiz
 
 /// Whether viewport point `pos` over `element` is over selectable text
 /// glyphs (the I-beam cursor for `cursor: auto`).
-pub(super) fn over_text(doc: &Document, element: NodeId, pos: [f32; 2]) -> bool {
+pub(super) fn over_text(doc: &Document, element: NodeId, pos: gfx::Vec2) -> bool {
 	if !can_start(doc, element) {
 		return false;
 	}
 	let Some((holder, inline)) = ifc_of(doc, element, pos) else {
 		return false;
 	};
-	let Some([x, y]) = paragraph_point(doc, holder, inline, pos) else {
+	let Some(p) = paragraph_point(doc, holder, inline, pos) else {
 		return false;
 	};
 	inline.paragraph.lines.iter().any(|line| {
-		y >= line.y
-			&& y < line.y + line.height
+		p.y >= line.y
+			&& p.y < line.y + line.height
 			&& line.runs.iter().any(|run| {
-				x >= run.x
-					&& x < run.x + run.width
+				p.x >= run.x
+					&& p.x < run.x + run.width
 					&& inline
 						.spans
 						.get(run.span as usize)
@@ -474,7 +474,7 @@ fn paragraph_range(doc: &Document, at: TextPos) -> (TextPos, TextPos) {
 pub(super) fn pointer_down(
 	doc: &mut Document,
 	target: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	clicks: u32,
 	extend: bool,
 ) -> Option<Drag> {
@@ -514,7 +514,7 @@ pub(super) fn drag(
 	element: NodeId,
 	unit: Unit,
 	origin: (TextPos, TextPos),
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) {
 	let Some(at) = moving_position(doc, element, origin.0, pos) else {
 		return;
@@ -1335,18 +1335,18 @@ impl Document {
 		self.input.painted = Some(painted);
 	}
 
-	/// The text position under viewport point `[x, y]` (CSS px), or the
+	/// The text position under viewport point `pos` (CSS px), or the
 	/// nearest one in the element there when the point is over its padding,
 	/// a gap between paragraphs or past a line's end (DOM
 	/// `caretPositionFromPoint`). Ignores `user-select`: editors that draw
 	/// their own selection over rendered text (Markdown) map pointers with
 	/// it. `None` when no laid-out text is near. Layout must be current.
-	pub fn text_position_at(&self, [x, y]: [f32; 2]) -> Option<TextPos> {
-		let hit = paint::hit_test(self, x, y);
+	pub fn text_position_at(&self, pos: gfx::Vec2) -> Option<TextPos> {
+		let hit = paint::hit_test(self, pos.x, pos.y);
 		let element = hit
 			.and_then(|node| super::dispatch::element_of(self, node))
 			.unwrap_or_else(|| self.root());
-		position_near(self, element, [x, y])
+		position_near(self, element, pos)
 	}
 
 	/// The caret at `at` as a zero-width viewport rect (CSS px, through

@@ -26,6 +26,7 @@
 //! [`Session::tmux_select`]: crate::session::Session::tmux_select
 //! [`Session::tmux_window`]: crate::session::Session::tmux_window
 
+use stencil_math::{Rect, Size, Vec2};
 use stencil_termview::{Grid, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -71,7 +72,7 @@ struct Overlay {
 	shown:    bool,
 	/// Where it was last placed in the host's body (left, top, width,
 	/// height; px).
-	at:       Option<[f32; 4]>,
+	at:       Option<Rect>,
 }
 
 /// The native status line.
@@ -85,7 +86,7 @@ struct Status {
 	/// What it shows: the session's name and windows.
 	shown: Option<(String, Vec<TmuxWindow>)>,
 	/// Where it was last placed in the host's body.
-	at:    Option<[f32; 4]>,
+	at:    Option<Rect>,
 	/// It shows.
 	on:    bool,
 }
@@ -216,19 +217,18 @@ fn fill_windows(ui: &mut Ui<Tern>, list: NodeId, host: u64, windows: &[TmuxWindo
 
 /// Places `node` at `at` (left, top, width, height in the host's body)
 /// unless it is there already (`was`).
-fn place(ui: &mut Ui<Tern>, node: NodeId, at: [f32; 4], was: &mut Option<[f32; 4]>) {
+fn place(ui: &mut Ui<Tern>, node: NodeId, at: Rect, was: &mut Option<Rect>) {
 	if *was == Some(at) {
 		return;
 	}
 	*was = Some(at);
-	let [x, y, w, h] = at;
 	ui.set_style(
 		node,
 		InlineStyle::new()
-			.with(Property::Left, Length::Px(x))
-			.with(Property::Top, Length::Px(y))
-			.with(Property::Width, Length::Px(w))
-			.with(Property::Height, Length::Px(h)),
+			.with(Property::Left, Length::Px(at.x))
+			.with(Property::Top, Length::Px(at.y))
+			.with(Property::Width, Length::Px(at.w))
+			.with(Property::Height, Length::Px(at.h)),
 	);
 }
 
@@ -268,7 +268,7 @@ pub(super) fn sync(
 			layer.overlays.push(mount_overlay(ui, body, host, id));
 		}
 	}
-	let options = Options { padding: (0.0, 0.0), ..options };
+	let options = Options { padding: Vec2::ZERO, ..options };
 	for overlay in &mut layer.overlays {
 		overlay.grid.set_options(ui, options);
 		overlay.grid.set_font(ui, font);
@@ -346,7 +346,7 @@ pub(super) fn fit(
 		let s = t.screen();
 		(s.cols(), s.rows()) == (view.cols, view.rows) && s.display_offset() == 0
 	}) && !ui.has_class(host.root(), "scrolled");
-	let cell_h = host.cell().map(|c| c.size().1).filter(|_| lined);
+	let cell_h = host.cell().map(|c| c.size().h).filter(|_| lined);
 	let origin = ui.rect(body);
 	// The status line first: overlays never sit on its rows.
 	if let Some(status) = layer.status.as_mut() {
@@ -361,7 +361,10 @@ pub(super) fn fit(
 			.and_then(|h| Some((h, host.cell_rect(ui, row, 0, view.cols)?)));
 		match rect {
 			Some((h, r)) => {
-				let at = [r.x - origin.x, r.y - origin.y, r.w + BLEED, f32::from(rows) * h];
+				let at = Rect::from_origin_size(
+					r.origin() - origin.origin(),
+					Size::new(r.w + BLEED, f32::from(rows) * h),
+				);
 				place(ui, status.root, at, &mut status.at);
 				if !status.on {
 					status.on = true;
@@ -404,7 +407,10 @@ pub(super) fn fit(
 		let Some(r) = host.cell_rect(ui, spot.row, spot.col, spot.cols) else {
 			continue;
 		};
-		let at = [r.x - origin.x, r.y - origin.y, r.w + SLACK, f32::from(spot.rows) * h + SLACK];
+		let at = Rect::from_origin_size(
+			r.origin() - origin.origin(),
+			Size::new(r.w + SLACK, f32::from(spot.rows) * h + SLACK),
+		);
 		place(ui, overlay.root, at, &mut overlay.at);
 		if !overlay.shown {
 			overlay.shown = true;

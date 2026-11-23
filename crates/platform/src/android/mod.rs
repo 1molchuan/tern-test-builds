@@ -97,7 +97,7 @@ use android_activity::{
 pub use host::{Host, Proxy};
 
 use crate::{
-	App, AppPhase, DialogResult, Event, Point64, Size64, WindowOptions, conventions::Press,
+	App, AppPhase, DSize, DVec2, DialogResult, Event, Vec2, WindowOptions, conventions::Press,
 	menu::Entry,
 };
 
@@ -182,7 +182,7 @@ pub(crate) struct State {
 	/// Its window, while it has one.
 	window:        RefCell<Option<NativeWindow>>,
 	/// The view's size in points.
-	size:          Cell<Size64>,
+	size:          Cell<DSize>,
 	/// The full native surface's last measured size, in device pixels.
 	surface_size:  Cell<[u32; 2]>,
 	/// Visible content inside that surface, in device pixels.
@@ -241,7 +241,7 @@ pub(crate) struct State {
 	/// The last mouse, touch or pen press (multi-click counting).
 	last_press:    Cell<Option<Press>>,
 	/// Where the mouse is, while over the view.
-	mouse:         Cell<Option<Point64>>,
+	mouse:         Cell<Option<DVec2>>,
 	/// Set while a [`Proxy::wake`] waits for the loop.
 	wake_queued:   Arc<AtomicBool>,
 }
@@ -258,7 +258,7 @@ impl State {
 			tokens: push::Tokens::new(&activity).expect("take Android's push tokens"),
 			activity,
 			window: RefCell::new(None),
-			size: Cell::new(Size64::default()),
+			size: Cell::new(DSize::default()),
 			surface_size: Cell::new([0, 0]),
 			content: Cell::new([0, 0, 0, 0]),
 			content_valid: Cell::new(false),
@@ -315,12 +315,12 @@ impl State {
 
 	/// View point `(x, y)` in the window's device pixels, where the native
 	/// surface and the activity's views both start.
-	fn window_px(&self, x: f32, y: f32) -> [f32; 2] {
+	fn window_px(&self, x: f32, y: f32) -> Vec2 {
 		let [left, top, ..] = self.content.get();
 		let scale = self.scale.get();
 		let x = f64::from(left) + f64::from(x) * scale;
 		let y = f64::from(top) + f64::from(y) * scale;
-		[x as f32, y as f32]
+		Vec2::new(x as f32, y as f32)
 	}
 
 	/// The density's scale (160 dpi is 1) and the night theme, from the
@@ -335,7 +335,7 @@ impl State {
 	/// Publishes content and surface geometry before app callbacks. A raw
 	/// resize can arrive before the matching content rectangle: wait for
 	/// that callback rather than showing the old viewport at the new size.
-	fn measure(&self, content_changed: bool) -> Option<(Size64, f64)> {
+	fn measure(&self, content_changed: bool) -> Option<(DSize, f64)> {
 		let window = self.window.borrow();
 		let Some(window) = window.as_ref() else {
 			if content_changed {
@@ -370,17 +370,16 @@ impl State {
 		};
 		self.content.set(content);
 		let scale = self.scale.get();
-		let size =
-			Size64 { width: f64::from(content[2]) / scale, height: f64::from(content[3]) / scale };
+		let size = DSize { w: f64::from(content[2]) / scale, h: f64::from(content[3]) / scale };
 		self.size.set(size);
 		Some((size, scale))
 	}
 
 	/// Window-local native input as content-local logical coordinates.
-	fn point(&self, x: f32, y: f32) -> Point64 {
+	fn point(&self, x: f32, y: f32) -> DVec2 {
 		let [left, top, ..] = self.content.get();
 		let scale = self.scale.get();
-		Point64 {
+		DVec2 {
 			x: (f64::from(x) - f64::from(left)) / scale,
 			y: (f64::from(y) - f64::from(top)) / scale,
 		}
@@ -657,7 +656,7 @@ impl Looper {
 			return;
 		}
 		self.reported = Some(geometry);
-		self.app.resized(&mut self.host, size.into(), scale);
+		self.app.resized(&mut self.host, size.as_size(), scale);
 		self.frame();
 	}
 

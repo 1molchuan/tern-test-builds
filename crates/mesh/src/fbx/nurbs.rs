@@ -6,7 +6,7 @@
 //! points wrap them. Surfaces get texture coordinates over their parameter
 //! domain (as Maya maps NURBS) and smooth normals.
 
-use glam::DVec3;
+use stencil_math::{DVec3, DVec4, Vec2, Vec3};
 
 use super::{
 	geometry::{Piece, slot_of},
@@ -34,7 +34,7 @@ struct Sample {
 
 /// Control points as `[x, y, z, w]` from a `Points` array of `count`
 /// points, four numbers each (three: unweighted).
-fn control_points(values: &[f64], count: usize) -> Option<Vec<[f64; 4]>> {
+fn control_points(values: &[f64], count: usize) -> Option<Vec<DVec4>> {
 	if count == 0 {
 		return None;
 	}
@@ -45,7 +45,7 @@ fn control_points(values: &[f64], count: usize) -> Option<Vec<[f64; 4]>> {
 			.take(count)
 			.map(|c| {
 				let w = if stride == 4 && c[3] > 0.0 { c[3] } else { 1.0 };
-				[c[0], c[1], c[2], w]
+				DVec4::new(c[0], c[1], c[2], w)
 			})
 			.collect()
 	})
@@ -247,7 +247,7 @@ pub fn curve(node: Node, piece: &mut Piece) {
 		piece.mesh.stats.skipped += 1;
 		return;
 	};
-	let positions: Vec<[f32; 3]> = samples
+	let positions: Vec<Vec3> = samples
 		.iter()
 		.map(|s| blend(&cps, s.terms.iter().copied()))
 		.collect();
@@ -257,7 +257,7 @@ pub fn curve(node: Node, piece: &mut Piece) {
 }
 
 /// Appends `positions` as one line strip, its segments to `lines`.
-fn strip(piece: &mut Piece, positions: Vec<[f32; 3]>, lines: &mut Vec<u32>) {
+fn strip(piece: &mut Piece, positions: Vec<Vec3>, lines: &mut Vec<u32>) {
 	let first = piece.mesh.positions.len() as u32;
 	let n = positions.len() as u32;
 	if n < 2 {
@@ -265,7 +265,7 @@ fn strip(piece: &mut Piece, positions: Vec<[f32; 3]>, lines: &mut Vec<u32>) {
 	}
 	let m = &mut piece.mesh;
 	m.normals
-		.extend(std::iter::repeat_n([0.0; 3], positions.len()));
+		.extend(std::iter::repeat_n(Vec3::ZERO, positions.len()));
 	m.positions.extend(positions);
 	m.stats.lines += (n - 1) as usize;
 	m.stats.faces += 1;
@@ -285,19 +285,19 @@ fn finish_lines(piece: &mut Piece, lines: Vec<u32>) {
 }
 
 /// The point the weighted control points `terms` blend to (rational).
-fn blend(cps: &[[f64; 4]], terms: impl Iterator<Item = (usize, f64)>) -> [f32; 3] {
+fn blend(cps: &[DVec4], terms: impl Iterator<Item = (usize, f64)>) -> Vec3 {
 	let mut sum = DVec3::ZERO;
 	let mut weight = 0.0;
 	for (i, b) in terms {
 		if let Some(c) = cps.get(i) {
-			sum += DVec3::new(c[0], c[1], c[2]) * (b * c[3]);
-			weight += b * c[3];
+			sum += c.truncate() * (b * c.w);
+			weight += b * c.w;
 		}
 	}
 	if weight == 0.0 {
-		[0.0; 3]
+		Vec3::ZERO
 	} else {
-		(sum / weight).as_vec3().to_array()
+		(sum / weight).as_vec3()
 	}
 }
 
@@ -310,9 +310,9 @@ pub fn line(node: Node, piece: &mut Piece) {
 	} else {
 		3
 	};
-	let points: Vec<[f32; 3]> = values
+	let points: Vec<Vec3> = values
 		.chunks_exact(stride)
-		.map(|c| DVec3::new(c[0], c[1], c[2]).as_vec3().to_array())
+		.map(|c| DVec3::new(c[0], c[1], c[2]).as_vec3())
 		.collect();
 	let index = node
 		.child(b"PointsIndex")
@@ -332,7 +332,7 @@ pub fn line(node: Node, piece: &mut Piece) {
 		if end < start || end >= index.len() {
 			continue;
 		}
-		let run: Vec<[f32; 3]> = index[start..=end]
+		let run: Vec<Vec3> = index[start..=end]
 			.iter()
 			.filter_map(|&i| usize::try_from(i).ok().and_then(|i| points.get(i)).copied())
 			.collect();
@@ -344,7 +344,7 @@ pub fn line(node: Node, piece: &mut Piece) {
 
 /// A surface: its control points, points per row and the samples along
 /// both directions.
-type Surface = (Vec<[f64; 4]>, usize, Vec<Sample>, Vec<Sample>);
+type Surface = (Vec<DVec4>, usize, Vec<Sample>, Vec<Sample>);
 
 /// Reads the NURBS surface of `node`.
 fn read_surface(node: Node) -> Option<Surface> {
@@ -415,7 +415,7 @@ pub fn patch(node: Node, piece: &mut Piece) {
 /// Evaluates the surface over the samples (`u` along rows of `nu` control
 /// points) and triangulates the grid, normals along `∂u × ∂v` (reversed
 /// when `flip`).
-fn grid(piece: &mut Piece, cps: &[[f64; 4]], nu: usize, u: &[Sample], v: &[Sample], flip: bool) {
+fn grid(piece: &mut Piece, cps: &[DVec4], nu: usize, u: &[Sample], v: &[Sample], flip: bool) {
 	let (a, b) = (u.len(), v.len());
 	if a < 2 || b < 2 {
 		piece.mesh.stats.skipped += 1;
@@ -430,7 +430,7 @@ fn grid(piece: &mut Piece, cps: &[[f64; 4]], nu: usize, u: &[Sample], v: &[Sampl
 				.iter()
 				.flat_map(|&(j, wv)| su.terms.iter().map(move |&(i, wu)| (j * nu + i, wu * wv)));
 			positions.push(blend(cps, terms));
-			uvs.push([su.param as f32, sv.param as f32]);
+			uvs.push(Vec2::new(su.param as f32, sv.param as f32));
 		}
 	}
 	let mut indices = Vec::with_capacity((a - 1) * (b - 1) * 6);
@@ -445,7 +445,7 @@ fn grid(piece: &mut Piece, cps: &[[f64; 4]], nu: usize, u: &[Sample], v: &[Sampl
 			}
 		}
 	}
-	let mut acc = vec![[0.0f32; 3]; positions.len()];
+	let mut acc = vec![Vec3::ZERO; positions.len()];
 	accumulate_normals(&positions, std::iter::once(indices.as_slice()), &mut acc, Some);
 	let m = &mut piece.mesh;
 	m.stats.faces += (a - 1) * (b - 1);

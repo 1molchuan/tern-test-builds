@@ -81,9 +81,9 @@ impl Canvas {
 	pub(super) fn plan_leaf(&mut self, cx: &Cx<'_>, sh: &Shared, surf: &mut Surf, at: usize) {
 		let scene = cx.scene;
 		let scale = surf.scale;
-		let [ox, oy] = surf.offset;
-		let moved = |r: &Rect| r.translate(ox, oy);
-		let placed = |t: &Affine2| Affine2 { translation: t.translation + Vec2::new(ox, oy), ..*t };
+		let offset = surf.offset;
+		let moved = |r: &Rect| *r + offset;
+		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
 		match &scene.cmds[at] {
 			Cmd::FillPath { path, rule, transform, paint } => {
 				self.path_prim(surf, path, *rule, None, placed(transform), paint);
@@ -111,14 +111,14 @@ impl Canvas {
 				);
 			},
 			Cmd::Fill { rect, radii, paint } => {
-				self.rrect(scale, surf, moved(rect), *radii, paint, [0.0; 4]);
+				self.rrect(scale, surf, moved(rect), *radii, paint, Insets::ZERO);
 			},
 			Cmd::Border { rect, radii, widths, colors, styles } => {
 				self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
 			},
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
-					self.rrect(scale, surf, moved(rect), *radii, paint, [*width; 4]);
+					self.rrect(scale, surf, moved(rect), *radii, paint, Insets::splat(*width));
 				}
 			},
 			Cmd::Shadow { rect, radii, shadow } => {
@@ -135,10 +135,10 @@ impl Canvas {
 			},
 			Cmd::Stroke { points, width, paint, dash, round_caps } => {
 				let pts = &scene.points[points.clone()];
-				let pts: Cow<'_, [[f32; 2]]> = if surf.offset == [0.0; 2] {
+				let pts: Cow<'_, [Vec2]> = if surf.offset == Vec2::splat(0.0) {
 					Cow::Borrowed(pts)
 				} else {
-					pts.iter().map(|p| [p[0] + ox, p[1] + oy]).collect()
+					pts.iter().map(|p| *p + offset).collect()
 				};
 				self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
 			},
@@ -221,7 +221,7 @@ impl Canvas {
 	pub(super) fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
 		if pipe == Pipe::Comp(BlendMode::Normal)
 			&& (comp.params[2] < 0.0 || self.pathless_clip(comp.params[2] as u32))
-			&& comp.shape[2] >= 0.0
+			&& comp.shape.w >= 0.0
 		{
 			if self.blit_comp(surf, comp) {
 				Pipe::CompBlit
@@ -242,19 +242,19 @@ impl Canvas {
 		{
 			return false;
 		}
-		let translation = Mat4::from_translation(glam::Vec3::new(c.m[12], c.m[13], 0.0));
-		if c.m != translation.to_cols_array() {
+		let shift = c.m.w_axis.truncate().truncate();
+		if c.m != Mat4::from_translation(shift.extend(0.0)) {
 			return false;
 		}
-		if !rect_contains(c.quad, c.src) {
+		if !c.quad.contains_rect(&c.src) {
 			return false;
 		}
-		if c.shape[2] > 0.0
-			&& (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !rect_contains(c.shape, c.src))
+		if c.shape.w > 0.0
+			&& (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !c.shape.contains_rect(&c.src))
 		{
 			return false;
 		}
-		let bounds = [c.src[0] + c.m[12], c.src[1] + c.m[13], c.src[2], c.src[3]];
+		let bounds = c.src + shift;
 		let clip = if c.params[2] < 0.0 {
 			NONE
 		} else {
@@ -265,14 +265,14 @@ impl Canvas {
 
 	/// At pixel-aligned edges every covered pixel center lies at least half a
 	/// pixel inside a containing square clip, beyond its coverage ramp.
-	pub(super) fn square_clips_contain(&self, mut clip: u32, bounds: [f32; 4]) -> bool {
+	pub(super) fn square_clips_contain(&self, mut clip: u32, bounds: Rect) -> bool {
 		while clip != NONE {
 			let at = clip as usize;
 			let record = self.bufs.data[at + 3];
 			if record[0] > 0.5
 				|| self.bufs.data[at + 1] != [0.0; 4]
 				|| self.bufs.data[at + 2] != [0.0; 4]
-				|| !rect_contains(self.bufs.data[at], bounds)
+				|| !Rect::from(self.bufs.data[at]).contains_rect(&bounds)
 			{
 				return false;
 			}
@@ -340,7 +340,7 @@ impl Canvas {
 				pipe => pipe,
 			}
 		};
-		let quad = Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]);
+		let quad = p.quad;
 		surf.touch(quad);
 		let start = self.bufs.prims.len() as u32;
 		if quads.is_empty() {
@@ -349,7 +349,7 @@ impl Canvas {
 			self
 				.bufs
 				.prims
-				.extend(quads.iter().map(|r| Prim { quad: r4(r), ..p }));
+				.extend(quads.iter().map(|r| Prim { quad: *r, ..p }));
 		}
 		surf.add_draw(pipe, tex, start..self.bufs.prims.len() as u32, quad);
 	}
@@ -363,9 +363,7 @@ impl Canvas {
 			// Omit it rather than sampling clamped edge texels outside the source.
 			comp.quad = comp.src;
 		}
-		let m = Mat4::from_cols_array(&comp.m);
-		let quad = Rect::new(comp.quad[0], comp.quad[1], comp.quad[2], comp.quad[3]);
-		let bounds = project_bounds(&m, &quad).unwrap_or(surf.bounds);
+		let bounds = project_bounds(&comp.m, &comp.quad).unwrap_or(surf.bounds);
 		surf.touch(bounds);
 		let idx = self.bufs.comps.len() as u32;
 		self.bufs.comps.push(comp);
@@ -381,13 +379,13 @@ impl Canvas {
 			None => (rect, radii.clamped(&rect)),
 		};
 		let (a, b) = radii4(&radii);
-		let data = self.push_data(&[r4(&rect), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
+		let data = self.push_data(&[rect.to_array(), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
 		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
 		let pathless = clips_pathless(&surf.clips, surf.clips.len());
 		let pad = self.clip_pad(surf);
 		surf
 			.clips
-			.push(ClipEntry::rounded((rect, radii), [a, b], data, hash, pad, pathless));
+			.push(ClipEntry::rounded((rect, radii), data, hash, pad, pathless));
 	}
 
 	/// Appends the header of a stored path, or the inline grid and its edges
@@ -399,7 +397,7 @@ impl Canvas {
 		path: &crate::Path,
 		rule: crate::FillRule,
 		stroke: Option<&tiny_skia::Stroke>,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	) -> Option<(Rect, u32)> {
 		let visible = surf.visible();
 		if visible.is_empty() {
@@ -429,11 +427,11 @@ impl Canvas {
 		path: &crate::Path,
 		rule: crate::FillRule,
 		stroke: Option<&tiny_skia::Stroke>,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
 		// Path paints are evaluated in the path's own space.
-		let (paint, color) = self.push_paint(paint, [0.0; 2], [0.0; 2], surf.scale);
+		let (paint, color) = self.push_paint(paint, Vec2::ZERO, Vec2::ZERO, surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -442,7 +440,7 @@ impl Canvas {
 		};
 		let inverse = transform.inverse();
 		let mut p = prim(kind::PATH);
-		p.quad = r4(&bounds);
+		p.quad = bounds;
 		p.paint = paint;
 		p.color = color;
 		p.extra = base;
@@ -456,13 +454,13 @@ impl Canvas {
 		surf: &mut Surf,
 		path: &crate::Path,
 		rule: crate::FillRule,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 		hash: u64,
 	) {
 		let (rect, path_data) = self
 			.push_path(surf, path, rule, None, transform)
 			.unwrap_or_else(|| (Rect::default(), NONE));
-		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			2.0,
 			surf.clip_f(),
 			if path_data == NONE {
@@ -478,7 +476,7 @@ impl Canvas {
 
 	/// Pushes the shapes of `shape` moved by `shift` into the current
 	/// surface's px.
-	pub(super) fn push_shape(&mut self, shape: &ShapeSet, shift: [f32; 2]) -> u32 {
+	pub(super) fn push_shape(&mut self, shape: &ShapeSet, shift: Vec2) -> u32 {
 		let smoothness = if shape.smoothness.is_finite() {
 			shape.smoothness.max(0.0)
 		} else {
@@ -493,8 +491,8 @@ impl Canvas {
 			} else {
 				2.0
 			};
-			let rect = s.rect.translate(shift[0], shift[1]);
-			self.push_data(&[r4(&rect), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
+			let rect = s.rect + shift;
+			self.push_data(&[rect.to_array(), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
 			count += 1;
 		}
 		self.bufs.data[base as usize][0] = count as f32;
@@ -502,10 +500,9 @@ impl Canvas {
 	}
 
 	pub(super) fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
-		let [ox, oy] = surf.offset;
 		let shape_index = self.push_shape(shape, surf.offset);
-		let rect = shape.bounds().translate(ox, oy).intersect(&surf.visible());
-		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
+		let rect = (shape.bounds() + surf.offset).intersect(&surf.visible());
+		let data = self.push_data(&[rect.to_array(), [0.0; 4], [0.0; 4], [
 			1.0,
 			surf.clip_f(),
 			shape_index as f32,
@@ -526,18 +523,18 @@ impl Canvas {
 		if rect.is_empty() {
 			return;
 		}
-		let rect = rect.translate(surf.offset[0], surf.offset[1]);
+		let rect = rect + surf.offset;
 		let quad = rect.outset(1.0 / scale);
 		if !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
+		let (paint, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let mut p = prim(kind::SHAPE);
-		p.rect = r4(&rect);
-		p.quad = r4(&quad);
+		p.rect = rect;
+		p.quad = quad;
 		p.extra = self.push_shape(shape, surf.offset);
 		p.paint = paint;
 		p.color = color;
@@ -551,29 +548,32 @@ impl Canvas {
 	pub(super) fn push_paint(
 		&mut self,
 		paint: &Paint,
-		origin: [f32; 2],
-		shift: [f32; 2],
+		origin: Vec2,
+		shift: Vec2,
 		scale: f32,
 	) -> (u32, PremulRgba) {
 		match paint {
 			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
 			Paint::Linear(g) => {
-				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
-				let geo = [g.start[0] + o[0], g.start[1] + o[1], g.end[0] + o[0], g.end[1] + o[1]];
+				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
+				let (start, end) = (g.start + o, g.end + o);
+				let geo = [start.x, start.y, end.x, end.y];
 				self.push_gradient(0.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
 			Paint::Radial(g) => {
-				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
-				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
+				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
+				let center = g.center + o;
+				let geo = [center.x, center.y, g.radius.x, g.radius.y];
 				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
 			Paint::Conic(g) => {
-				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
-				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.angle, 0.0];
+				let o = if g.tile.is_some() { Vec2::ZERO } else { origin };
+				let center = g.center + o;
+				let geo = [center.x, center.y, g.angle, 0.0];
 				self.push_gradient(2.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
 			Paint::SvgGradient(g) => {
-				let inv = (Affine2::from_translation(Vec2::from(shift)) * g.transform).inverse();
+				let inv = (Affine2::from_translation(shift) * g.transform).inverse();
 				if !inv.is_finite() {
 					return (NONE, PremulRgba::default());
 				}
@@ -597,7 +597,7 @@ impl Canvas {
 			Paint::Mesh(mesh) => {
 				let base = self.push_data(&[
 					[3.0, 0.0, 0.0, flag(mesh.tile.is_some())],
-					paint_tile(mesh.tile, origin),
+					paint_tile(mesh.tile, origin).to_array(),
 					paint_tile_meta(mesh.tile),
 				]);
 				let Some((count, bins)) = bins::push_mesh(&mut self.bufs.data, mesh, scale) else {
@@ -646,7 +646,7 @@ impl Canvas {
 		stops: &[Stop],
 		repeating: bool,
 		tile: Option<Tile>,
-		origin: [f32; 2],
+		origin: Vec2,
 	) -> (u32, PremulRgba) {
 		match stops {
 			[] => return (NONE, PremulRgba::default()),
@@ -657,7 +657,7 @@ impl Canvas {
 			return (NONE, PremulRgba::default());
 		}
 		let base = self.bufs.data.len() as u32;
-		let tile_row = paint_tile(tile, origin);
+		let tile_row = paint_tile(tile, origin).to_array();
 		self
 			.bufs
 			.data
@@ -727,7 +727,7 @@ impl Canvas {
 		let (l, t) = (l.max(quad.x), t.max(quad.y));
 		let (r, b) = (r.min(quad.right()), b.min(quad.bottom()));
 		let strips = [
-			Rect::new(quad.x, quad.y, quad.w, t - quad.y),
+			Rect::from_origin_size(quad.origin(), Size::new(quad.w, t - quad.y)),
 			Rect::new(quad.x, t, l - quad.x, b - t),
 			Rect::new(r, t, quad.right() - r, b - t),
 			Rect::new(quad.x, b, quad.w, quad.bottom() - b),
@@ -784,8 +784,11 @@ impl Canvas {
 	) {
 		let [t, r, b, l] = p.p0;
 		// Match shade_rrect's inner rect, including subtraction order.
-		let inner = Rect::new(rect.x + l, rect.y + t, rect.w - r - l, rect.h - t - b);
-		self.push_outline(surf, p, quad, inner, radii.inset(p.p0));
+		let inner = Rect::from_origin_size(
+			rect.origin() + Vec2::new(l, t),
+			Size::new(rect.w - r - l, rect.h - t - b),
+		);
+		self.push_outline(surf, p, quad, inner, radii.inset(Insets::from(p.p0)));
 	}
 
 	/// Fill (`widths` zero) or uniform ring.
@@ -796,28 +799,28 @@ impl Canvas {
 		rect: Rect,
 		radii: Radii,
 		paint: &Paint,
-		widths: [f32; 4],
+		widths: Insets,
 	) {
 		let quad = rect.outset(1.0 / scale);
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let radii = radii.clamped(&rect);
 		let (r0, r1) = radii4(&radii);
 		let mut p = prim(kind::RRECT);
-		p.quad = r4(&quad);
-		p.rect = r4(&rect);
+		p.quad = quad;
+		p.rect = rect;
 		p.r0 = r0;
 		p.r1 = r1;
-		p.p0 = widths;
+		p.p0 = widths.to_array();
 		p.color = color;
 		p.paint = paint_idx;
 		// Registered paint WGSL receives the entire Prim, including quad.
-		if widths == [0.0; 4] || self.custom_paint(paint_idx).is_some() {
+		if widths.to_array() == [0.0; 4] || self.custom_paint(paint_idx).is_some() {
 			self.push_prim(surf, p, Tex::Dummy);
 		} else {
 			self.push_border(surf, p, quad, rect, radii);
@@ -830,24 +833,33 @@ impl Canvas {
 		surf: &mut Surf,
 		rect: Rect,
 		radii: Radii,
-		widths: [f32; 4],
+		widths: Insets,
 		colors: [Rgba; 4],
 		styles: [LineStyle; 4],
 	) {
-		let widths = widths.map(|w| if w.is_finite() { w.max(0.0) } else { 0.0 });
+		let clean = |w: f32| if w.is_finite() { w.max(0.0) } else { 0.0 };
+		let widths = Insets::new(
+			clean(widths.top),
+			clean(widths.right),
+			clean(widths.bottom),
+			clean(widths.left),
+		);
 		let quad = rect.outset(1.0 / scale);
-		if rect.is_empty() || widths.iter().all(|w| *w <= 0.0) || !quad.intersects(&surf.visible()) {
+		if rect.is_empty()
+			|| (widths.top <= 0.0 && widths.right <= 0.0 && widths.bottom <= 0.0 && widths.left <= 0.0)
+			|| !quad.intersects(&surf.visible())
+		{
 			return;
 		}
 		let extra = self.push_data(&colors.map(|c| faded(c.clamp().premultiply(), surf.alpha).0));
 		let radii = radii.clamped(&rect);
 		let (r0, r1) = radii4(&radii);
 		let mut p = prim(kind::RRECT);
-		p.quad = r4(&quad);
-		p.rect = r4(&rect);
+		p.quad = quad;
+		p.rect = rect;
 		p.r0 = r0;
 		p.r1 = r1;
-		p.p0 = widths;
+		p.p0 = widths.into();
 		p.p1 = styles.map(|s| s as u8 as f32);
 		p.color = colors[0].clamp().premultiply();
 		p.extra = extra;
@@ -867,7 +879,7 @@ impl Canvas {
 		}
 		let sigma = s.blur.max(0.0) * 0.5;
 		let box_radii = radii.clamped(&rect);
-		let moved = rect.translate(s.offset[0], s.offset[1]);
+		let moved = rect + s.offset;
 		let (shape, shape_radii, quad) = if s.inset {
 			(moved.outset(-s.spread), box_radii.spread(-s.spread), rect.outset(1.0 / scale))
 		} else {
@@ -886,12 +898,12 @@ impl Canvas {
 		let (b0, b1) = radii4(&box_radii);
 		let extra = self.push_data(&[b0, b1]);
 		let mut p = prim(kind::SHADOW);
-		p.quad = r4(&quad);
-		p.rect = r4(&shape);
+		p.quad = quad;
+		p.rect = shape;
 		p.r0 = s0;
 		p.r1 = s1;
 		p.p0 = [sigma, flag(s.inset), 0.0, 0.0];
-		p.p1 = r4(&rect);
+		p.p1 = rect.to_array();
 		p.color = s.color.clamp().premultiply();
 		p.extra = extra;
 		if !s.inset {

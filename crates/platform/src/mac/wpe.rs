@@ -114,7 +114,7 @@ use super::{
 #[cfg(feature = "webview-drive")]
 use crate::webengine::drive;
 use crate::{
-	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
+	ClipboardData, Cursor, DRect, DVec2, EditCommand, PointerButton, WebInspector, WebNav,
 	WebPixels, WebProxy, WebRelease, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	WebViewSnapshot, keycodes,
 	webengine::{
@@ -355,7 +355,10 @@ impl Presenter {
 	/// frames on again.
 	pub fn grab(&mut self, aspect: Option<f64>) {
 		self.grab = aspect;
-		self.screen.grabbed.store(aspect.is_some(), Ordering::Release);
+		self
+			.screen
+			.grabbed
+			.store(aspect.is_some(), Ordering::Release);
 	}
 
 	/// Takes a new frame of the page, of web view `web`: what to ask of the
@@ -512,7 +515,10 @@ fn image(still: &WebViewSnapshot) -> Option<CFRetained<CGImage>> {
 /// after the turn the app let go of it in (it may hold the page's
 /// presenter meanwhile).
 fn give_back(web: &Weak<Web>, key: usize, n: u64) -> WebRelease {
-	let web = MainThreadBound::new(web.clone(), MainThreadMarker::new().expect("frames reach the main thread"));
+	let web = MainThreadBound::new(
+		web.clone(),
+		MainThreadMarker::new().expect("frames reach the main thread"),
+	);
 	WebRelease::new(move || {
 		DispatchQueue::main().exec_async(move || {
 			let Some(mtm) = MainThreadMarker::new() else {
@@ -774,12 +780,12 @@ define_class!(
 			let Some(web) = self.web() else {
 				return;
 			};
-			let (x, y) = self.at(&web, event);
+			let at = self.at(&web, event);
 			let (dx, dy, _) = input::scroll_delta(event);
-			let (sx, sy) = web.density();
+			let d = web.density();
 			let held = held(event.modifierFlags());
 			web.with_page(|page| {
-				page.input(&Input::Scroll { x, y, dx: dx * sx, dy: dy * sy, held });
+				page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held });
 			});
 		}
 
@@ -1203,7 +1209,7 @@ impl PageView {
 	}
 
 	/// Where `event` is in device px of `web`'s frames.
-	fn at(&self, web: &Web, event: &NSEvent) -> (f64, f64) {
+	fn at(&self, web: &Web, event: &NSEvent) -> crate::DVec2 {
 		// The page's rectangle is in the app's view, which is flipped too.
 		let within = self.ivars().target.view();
 		let within: Option<&NSView> = within.as_deref().map(|view| &**view);
@@ -1211,7 +1217,7 @@ impl PageView {
 			|| self.convertPoint_fromView(event.locationInWindow(), None),
 			|view| view.convertPoint_fromView(event.locationInWindow(), None),
 		);
-		web.to_page(crate::Point64 { x: p.x, y: p.y })
+		web.to_page(crate::DVec2 { x: p.x, y: p.y })
 	}
 
 	/// The page gained or lost the keyboard with the view.
@@ -1230,10 +1236,12 @@ impl PageView {
 		if self.shows_cursor(event.locationInWindow()) {
 			ns_cursor(self.ivars().cursor.get()).set();
 		}
-		let (x, y) = self.at(&web, event);
+		let at = self.at(&web, event);
 		let buttons = self.ivars().buttons.get();
 		let held = held(event.modifierFlags());
-		web.with_page(|page| page.input(&Input::Motion { x, y, buttons, held }));
+		web.with_page(|page| {
+			page.input(&Input::Motion { x: at.x, y: at.y, buttons, held });
+		});
 	}
 
 	/// `button` went down or up: a press focuses the page.
@@ -1266,10 +1274,10 @@ impl PageView {
 		} else {
 			iv.buttons.update(|held| held & !bit);
 		}
-		let (x, y) = self.at(&web, event);
+		let at = self.at(&web, event);
 		let input = Input::Button {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button,
 			pressed,
 			buttons: iv.buttons.get(),
@@ -1394,8 +1402,8 @@ impl PageView {
 		};
 		let page = web.present.borrow().page();
 		let (width, height, _) = web.layout.get();
-		let sx = page.width / f64::from(width.max(1));
-		let sy = page.height / f64::from(height.max(1));
+		let sx = page.w / f64::from(width.max(1));
+		let sy = page.h / f64::from(height.max(1));
 		let rect = NSRect::new(
 			NSPoint::new(page.x + caret.x * sx, page.y + caret.y * sy),
 			NSSize::new(0.0, caret.height * sy),
@@ -1589,13 +1597,13 @@ impl PageView {
 	/// Where the context menu the page asked for opens (the app's view
 	/// points): at the pointer over the page, else in the page's middle
 	/// (the Menu key).
-	fn menu_at(&self, page: Rect64) -> Point64 {
+	fn menu_at(&self, page: DRect) -> DVec2 {
 		self
 			.window()
 			.zip(self.ivars().target.view())
 			.map(|(window, app)| {
 				let at = app.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-				Point64 { x: at.x, y: at.y }
+				DVec2 { x: at.x, y: at.y }
 			})
 			.filter(|&at| page.contains(at))
 			.unwrap_or_else(|| page.center())
@@ -1682,12 +1690,7 @@ impl Inspector {
 		window.setMinSize(NSSize::new(480.0, 320.0));
 		let view = PageView::open(Target::detached(id), true, mtm);
 		window.setContentView(Some(&view));
-		let rect = Rect64 {
-			x:      0.0,
-			y:      0.0,
-			width:  content.size.width,
-			height: content.size.height,
-		};
+		let rect = DRect { x: 0.0, y: 0.0, w: content.size.width, h: content.size.height };
 		let web = web(id, view.clone(), rect, None, None);
 		let cursor = {
 			let view = view.clone();
@@ -1714,7 +1717,7 @@ impl Inspector {
 	fn relayout(&self) {
 		let bounds = self.web.present.borrow().view.bounds();
 		self.web.present.borrow_mut().page =
-			Rect64 { x: 0.0, y: 0.0, width: bounds.size.width, height: bounds.size.height };
+			DRect { x: 0.0, y: 0.0, w: bounds.size.width, h: bounds.size.height };
 		self
 			.web
 			.relayout(&WebViewLook::default(), self.window.backingScaleFactor());
@@ -1815,7 +1818,7 @@ impl InspectorDelegate {
 fn web(
 	id: WebViewId,
 	view: Retained<PageView>,
-	rect: Rect64,
+	rect: DRect,
 	store: Option<String>,
 	family: Option<String>,
 ) -> Rc<Web> {
@@ -1931,7 +1934,7 @@ pub struct Moved {
 	/// The address it loads.
 	pub url:     String,
 	/// Its rectangle (view points).
-	pub rect:    Rect64,
+	pub rect:    DRect,
 	/// How it showed.
 	pub look:    WebViewLook,
 	/// Shown by the app.
@@ -2103,7 +2106,7 @@ impl Views {
 		id: WebViewId,
 		view: &StencilView,
 		url: &str,
-		rect: Rect64,
+		rect: DRect,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
 	) {
@@ -2174,7 +2177,7 @@ impl Views {
 
 	/// Moves web view `id` to `rect` and, with `look`, restyles it, in one
 	/// arrangement.
-	pub fn update(&self, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+	pub fn update(&self, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 		let Some(entry) = self.entry(id) else {
 			return;
 		};
@@ -2565,7 +2568,7 @@ fn report(web: &Rc<Web>, target: &Target, address: &Rc<RefCell<String>>) -> Repo
 			WebViewEvent::ContextMenu(menu) => {
 				if let Some(web) = web.upgrade() {
 					let present = web.present.borrow();
-					menu.at = present.view.menu_at(present.page()).into();
+					menu.at = present.view.menu_at(present.page()).as_vec2();
 				}
 			},
 			_ => {},

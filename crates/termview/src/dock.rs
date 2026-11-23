@@ -102,7 +102,7 @@ impl Grid {
 			.seat
 			.filter(|s| s.block == block.el)
 			.map_or(0.0, |s| s.lift);
-		let py = self.options.padding.1;
+		let py = self.options.padding.y;
 		let pane = ui.box_size(self.root).h;
 		// Both as they would lie without the lift, in the pane's px.
 		let mid = ui.offset_in(slot, self.root)[1] + ui.box_size(slot).h / 2.0 - lifted;

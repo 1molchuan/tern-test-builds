@@ -318,7 +318,7 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 	let bottom = vh - app.home_indicator as f32 - FOOT;
 	// The header over the link, the whole on screen; from the top when it
 	// cannot all fit.
-	let top = (from.y + from.h / 2.0 - HEAD / 2.0)
+	let top = (from.center().y - HEAD / 2.0)
 		.min(bottom - card_h - GAP - menu_h)
 		.max(TOP);
 	let card = Rect::new(MARGIN, top, vw - 2.0 * MARGIN, card_h);

@@ -5,10 +5,8 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_effects::gpu;
-use stencil_ui::gfx::{
-	glam::{Mat4, Vec3},
-	*,
-};
+use stencil_math::{Mat4, Vec2, Vec3};
+use stencil_ui::gfx::*;
 
 struct Blocks;
 impl GlyphSource for Blocks {
@@ -69,7 +67,7 @@ fn transformed_shared_shape_clips_content_and_backdrop() {
 		* Mat4::from_scale(Vec3::new(2.0, 1.0, 1.0));
 	layer.shape = Some(set.clone());
 	layer.backdrop = vec![
-		lens(gpu::AnalyticLens { shape: set, strength: [0.0; 3], band: 5.0, pre_blur: 0.0 }),
+		lens(gpu::AnalyticLens { shape: set, strength: Vec3::ZERO, band: 5.0, pre_blur: 0.0 }),
 		Filter::Brightness(0.25),
 	];
 	scene.push_layer(layer);
@@ -93,12 +91,12 @@ fn procedural_paints_animate_field_and_perimeter() {
 			&gpu::color_field(&gpu::ColorField {
 				time,
 				anchors: Arc::from([gpu::ColorAnchor {
-					position:  [24.0, 24.0],
+					position:  Vec2::new(24.0, 24.0),
 					radius:    12.0,
 					color:     Rgba::WHITE,
-					amplitude: [18.0, 0.0],
-					frequency: [1.0, 0.0],
-					phase:     [0.0; 2],
+					amplitude: Vec2::new(18.0, 0.0),
+					frequency: Vec2::new(1.0, 0.0),
+					phase:     Vec2::ZERO,
 				}]),
 			}),
 		);
@@ -137,19 +135,23 @@ fn procedural_paints_animate_field_and_perimeter() {
 fn procedural_tiles_repeat_in_rectangles_and_glyph_ink() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let tile =
-		Tile { origin: [4.0, 0.0], size: [16.0, 16.0], repeat: [true; 2], spacing: [0.0; 2] };
+	let tile = Tile {
+		origin:  Vec2::new(4.0, 0.0),
+		size:    Size::new(16.0, 16.0),
+		repeat:  [true; 2],
+		spacing: Vec2::splat(0.0),
+	};
 	let paints = [
 		tiled(
 			gpu::color_field(&gpu::ColorField {
 				time:    0.0,
 				anchors: Arc::from([gpu::ColorAnchor {
-					position:  [4.0, 4.0],
+					position:  Vec2::new(4.0, 4.0),
 					radius:    5.0,
 					color:     Rgba::WHITE,
-					amplitude: [0.0; 2],
-					frequency: [0.0; 2],
-					phase:     [0.0; 2],
+					amplitude: Vec2::ZERO,
+					frequency: Vec2::ZERO,
+					phase:     Vec2::ZERO,
 				}]),
 			}),
 			tile,
@@ -194,10 +196,10 @@ fn single_stop_perimeter_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tile = Tile {
-		origin:  [4.0, 4.0],
-		size:    [8.0, 8.0],
+		origin:  Vec2::new(4.0, 4.0),
+		size:    Size::new(8.0, 8.0),
 		repeat:  [true, false],
-		spacing: [4.0, 0.0],
+		spacing: Vec2::new(4.0, 0.0),
 	};
 	let paint = tiled(
 		gpu::perimeter(&gpu::Perimeter {
@@ -283,12 +285,12 @@ fn analytic_lens_zero_strength_and_ripple_prefront_preserve_partial_alpha() {
 	let color = Rgba::new(0.8, 0.2, 0.1, 0.5);
 	let zero = lens(gpu::AnalyticLens {
 		shape:    ShapeSet::new(vec![shape(Rect::new(8.0, 8.0, 48.0, 40.0))], 0.0),
-		strength: [0.0; 3],
+		strength: Vec3::ZERO,
 		band:     8.0,
 		pre_blur: 0.0,
 	});
 	let ripple = gpu::ripple(gpu::Ripple {
-		center:    [32.0, 32.0],
+		center:    Vec2::new(32.0, 32.0),
 		time:      0.0,
 		amplitude: 8.0,
 		frequency: 16.0,
@@ -329,12 +331,12 @@ fn nonzero_lens_and_ripple_move_pixels_and_damage_cached_layers() {
 	for filter in [
 		lens(gpu::AnalyticLens {
 			shape:    ShapeSet::new(vec![shape(bounds)], 0.0),
-			strength: [4.0, 7.0, 10.0],
+			strength: Vec3::new(4.0, 7.0, 10.0),
 			band:     16.0,
 			pre_blur: 0.0,
 		}),
 		gpu::ripple(gpu::Ripple {
-			center:    [40.0, 32.0],
+			center:    Vec2::new(40.0, 32.0),
 			time:      0.4,
 			amplitude: 6.0,
 			frequency: 18.0,

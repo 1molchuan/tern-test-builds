@@ -185,7 +185,7 @@ impl Access<'_> {
 #[derive(Debug)]
 pub struct Published {
 	/// Logical size of the recording.
-	pub(crate) size:       [f32; 2],
+	pub(crate) size:       crate::Size,
 	/// Texels per local px of the target.
 	pub(crate) scale:      f32,
 	/// Texel of the recording's full raster (at `scale`) at the target's

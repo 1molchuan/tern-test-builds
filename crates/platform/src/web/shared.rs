@@ -28,7 +28,7 @@ use super::{
 	webview::WebViews,
 };
 use crate::{
-	App, Cursor, Event, FrameTime, Keymap, Point64, Rect64, Size64, conventions::Press, menu::Entry,
+	App, Cursor, DRect, DSize, DVec2, Event, FrameTime, Keymap, conventions::Press, menu::Entry,
 };
 
 /// Media query for the dark color scheme.
@@ -149,11 +149,11 @@ pub struct Shared {
 	/// DOM listeners.
 	listeners:               RefCell<Vec<Listener>>,
 	/// Canvas CSS size in points.
-	size:                    Cell<Size64>,
+	size:                    Cell<DSize>,
 	/// Device px per CSS px.
 	scale:                   Cell<f64>,
 	/// Size and scale last delivered to [`App::resized`].
-	delivered:               Cell<Option<(Size64, f64)>>,
+	delivered:               Cell<Option<(DSize, f64)>>,
 	/// Requested cursor.
 	cursor:                  Cell<Cursor>,
 	/// Typing hid the pointer ([`Shared::hide_pointer`]) until the mouse moves.
@@ -162,7 +162,7 @@ pub struct Shared {
 	/// motion from the moves browsers repeat in place.
 	mouse_at:                Cell<Option<(i32, i32)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	pub caret:               Cell<Option<Rect64>>,
+	pub caret:               Cell<Option<DRect>>,
 	/// The app reported a finger tap ([`Host::tapped`](crate::Host::tapped))
 	/// since the finger touched down: its lift may raise the software
 	/// keyboard.
@@ -286,7 +286,7 @@ impl Shared {
 			resize_observer: RefCell::new(None),
 			scale_query: RefCell::new(None),
 			listeners: RefCell::new(Vec::new()),
-			size: Cell::new(Size64::default()),
+			size: Cell::new(DSize::default()),
 			scale: Cell::new(1.0),
 			delivered: Cell::new(None),
 			cursor: Cell::new(Cursor::Default),
@@ -346,7 +346,7 @@ impl Shared {
 					.content_rect()
 			});
 			if let Some(content) = content {
-				shared.resize(Size64 { width: content.width(), height: content.height() });
+				shared.resize(DSize { w: content.width(), h: content.height() });
 			}
 		});
 		match ResizeObserver::new(on_resize.as_ref().unchecked_ref()) {
@@ -358,9 +358,7 @@ impl Shared {
 		}
 		self.watch_scale();
 		let rect = self.canvas.get_bounding_client_rect();
-		self
-			.size
-			.set(Size64 { width: rect.width(), height: rect.height() });
+		self.size.set(DSize { w: rect.width(), h: rect.height() });
 		self.scale.set(self.window.device_pixel_ratio());
 		self.mounted.set(true);
 		let host = Host::new(Rc::clone(self));
@@ -444,7 +442,7 @@ impl Shared {
 	}
 
 	/// Canvas CSS size.
-	pub const fn size(&self) -> Size64 {
+	pub const fn size(&self) -> DSize {
 		self.size.get()
 	}
 
@@ -561,7 +559,7 @@ impl Shared {
 	/// The canvas's CSS size is `size`: sizes its backing store to device px
 	/// and, when size or scale changed, runs `resized` then a synchronous
 	/// `frame`.
-	pub fn resize(&self, size: Size64) {
+	pub fn resize(&self, size: DSize) {
 		if !self.mounted.get() {
 			return;
 		}
@@ -572,14 +570,14 @@ impl Shared {
 		if previous == Some((size, scale)) {
 			return;
 		}
-		self.canvas.set_width((size.width * scale).round() as u32);
-		self.canvas.set_height((size.height * scale).round() as u32);
+		self.canvas.set_width((size.w * scale).round() as u32);
+		self.canvas.set_height((size.h * scale).round() as u32);
 		self.place_text_input();
 		self.a11y.place(self.canvas_origin(), size);
 		let requested = self.frame_requested.replace(false);
 		let now = self.now();
 		let ran = self.with_client(|app, host| {
-			app.resized(host, size.into(), scale);
+			app.resized(host, size.as_size(), scale);
 			self.frame_gate.ran(now);
 			app.frame(host, FrameTime { now, target: now });
 		});
@@ -590,12 +588,7 @@ impl Shared {
 		}
 		self.delivered.set(Some((size, scale)));
 		match previous {
-			None => tracing::info!(
-				width = size.width,
-				height = size.height,
-				scale = scale,
-				"window created"
-			),
+			None => tracing::info!(width = size.w, height = size.h, scale = scale, "window created"),
 			Some((_, old)) if old.to_bits() != scale.to_bits() => {
 				tracing::debug!(old, scale, "scale changed");
 			},
@@ -740,7 +733,7 @@ impl Shared {
 	/// the focused field, through its `aria-activedescendant`) and focuses it
 	/// when the canvas (or the accessibility mirror) has focus; disabling
 	/// hides it again, drops any composition and returns focus to the canvas.
-	pub fn set_text_input(&self, caret: Option<Rect64>) {
+	pub fn set_text_input(&self, caret: Option<DRect>) {
 		let previous = self.caret.replace(caret);
 		if caret.is_some() {
 			self.place_text_input();
@@ -826,8 +819,8 @@ impl Shared {
 
 	/// Top-left corner of the canvas's content box in its offset parent (CSS
 	/// px): the origin of the elements placed over it.
-	pub fn canvas_origin(&self) -> Point64 {
-		Point64 {
+	pub fn canvas_origin(&self) -> DVec2 {
+		DVec2 {
 			x: f64::from(self.canvas.offset_left() + self.canvas.client_left()),
 			y: f64::from(self.canvas.offset_top() + self.canvas.client_top()),
 		}
@@ -855,7 +848,7 @@ impl Shared {
 		let origin = self.canvas_origin();
 		let left = origin.x + caret.x;
 		let top = origin.y + caret.y;
-		let height = caret.height.max(1.0);
+		let height = caret.h.max(1.0);
 		let font = height.max(INPUT_FONT_MIN);
 		let style = self.textarea.style();
 		let _ = style.set_property("left", &format!("{left}px"));
@@ -922,7 +915,7 @@ fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
 	let svg = crate::custom_cursor::svg(&look, angle)
 		.replace('%', "%25")
 		.replace('#', "%23");
-	let (x, y) = look.hotspot;
+	let (x, y) = (look.hotspot.x, look.hotspot.y);
 	Cow::Owned(format!("url(\"data:image/svg+xml,{svg}\") {x} {y}, {}", cursor.name()))
 }
 

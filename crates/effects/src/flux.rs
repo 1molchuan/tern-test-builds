@@ -16,6 +16,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
+use stencil_math::Size;
 use stencil_ui::{
 	ComputedStyle, ImageFnId,
 	css::{
@@ -80,10 +81,11 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 }
 
 /// The flux over a `w` × `h` tile at `style`'s `-stencil-time`.
-fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx::Paint> {
+fn to_gfx(style: &ComputedStyle, args: &[Value], size: gfx::Size) -> Option<gfx::Paint> {
+	let (w, h) = (size.w, size.h);
 	let flux = args.first()?.native::<Flux>()?;
 	Some(gpu::flux(&gpu::FluxPaint {
-		size: [w, h],
+		size: Size::new(w, h),
 		heat: flux.heat,
 		from: flux.from,
 		to:   flux.to,

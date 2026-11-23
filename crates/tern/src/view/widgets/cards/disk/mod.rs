@@ -32,6 +32,7 @@ mod sampler;
 use std::{collections::VecDeque, path::PathBuf};
 
 use parking_lot::Mutex;
+use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	AttrValue, Event, EventKind, NodeId, Ui,
@@ -45,7 +46,7 @@ use crate::view::procs::units;
 /// Rate samples the activity graph spans, one a second.
 const SPAN: usize = 60;
 /// The activity graph's box (px): the card's inner width, and its height.
-const SPARK: (f64, f64) = (288.0, 32.0);
+const SPARK: DSize = DSize::new(288.0, 32.0);
 /// The activity graph's least scale (bytes/s): an idle disk draws flat
 /// along the floor rather than its noise blown up.
 const FLOOR: u64 = 1 << 20;
@@ -377,7 +378,7 @@ impl Parts {
 	/// Mounts the card's skeleton into `body`.
 	fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
 		let open_label = stencil_platform::in_file_manager!("Show");
-		let viewbox = format!("0 0 {} {}", SPARK.0, SPARK.1);
+		let viewbox = format!("0 0 {} {}", SPARK.w, SPARK.h);
 		let head = ui!(ui, body =>
 			<div class="wgc-head">
 				<span class="wgc-ico" aria-hidden="true"><i:cylinder/></span>
@@ -681,17 +682,17 @@ fn spark(history: &VecDeque<[u64; 2]>) -> ([String; 3], u64) {
 	if history.len() < 2 {
 		return (Default::default(), peak);
 	}
-	let (w, h) = SPARK;
+	let DSize { w, h } = SPARK;
 	let n = history.len().min(SPAN);
 	let scale = peak.max(FLOOR);
-	let points = |k: usize| -> Vec<Option<(f64, f64)>> {
+	let points = |k: usize| -> Vec<Option<DVec2>> {
 		history
 			.iter()
 			.skip(history.len() - n)
 			.enumerate()
 			.map(|(i, r)| {
 				let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
-				Some((x, (1.0 + share(r[k], scale) * (h - 3.0)) / h))
+				Some(DVec2::new(x, (1.0 + share(r[k], scale) * (h - 3.0)) / h))
 			})
 			.collect()
 	};

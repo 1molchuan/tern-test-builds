@@ -75,6 +75,7 @@ use stencil_color::Rgba;
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
 use stencil_kit::{IconButton, Segmented, SegmentedHandle};
+use stencil_math::Size;
 use stencil_mesh::{
 	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
 	vrml::{Action, World},
@@ -578,7 +579,7 @@ pub struct ModelView {
 	/// to `file.wrl#name` opened this file).
 	viewpoint:    Option<String>,
 	/// The view's size last tick.
-	view:         [f32; 2],
+	view:         Size,
 	/// In a picture-in-picture glance: home, no input.
 	glance:       bool,
 	/// The phone's parts ([`ModelView::set_touch`]), mounted the first time
@@ -709,7 +710,7 @@ impl ModelView {
 			wake: Wake::Noop,
 			opened: None,
 			viewpoint: None,
-			view: [0.0, 0.0],
+			view: Size::ZERO,
 			glance: false,
 			touch_parts: None,
 			homing: false,
@@ -1424,9 +1425,8 @@ impl ModelView {
 			self.mark_bound(ui);
 		}
 		self.flush(ui);
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.stage_el);
-		let size = [w, h];
-		if w > 0.0 && h > 0.0 && size != self.view {
+		let size = ui.box_size(self.stage_el);
+		if size.w > 0.0 && size.h > 0.0 && size != self.view {
 			self.view = size;
 			let glance = within(ui, self.root, "pip-glance");
 			if glance && !self.glance {

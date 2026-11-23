@@ -147,15 +147,22 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 		.query_all("[data-surface='plugin.tern.canvas'] .sf-badge")
 		.unwrap()[0];
 	let r = app.ui.rect(badge);
-	let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+	let c = r.center();
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-	Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
 	stencil_window::Doc::tick(&mut app, 1000.0);
 	app.ui.update(1000.0);
 	stencil_window::Doc::fit(&mut app, 1000.0);
 	app.ui.update(1000.0);
-	Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerDown {
+		x: c.x,
+		y: c.y,
+		button,
+		clicks: 1,
+		pointer,
+		mods,
+	});
+	Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
 	deliver(&mut app);
 	// Only the input-frame update follows: no later tick or terminal wake.
 	stencil_window::update(&mut app, 1000.0);
@@ -234,16 +241,16 @@ fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
 	deliver(&mut app);
 	let add = app.ui.query_all(".tb-add").expect("parses")[0];
 	let r = app.ui.rect(add);
-	let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+	let c = r.center();
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 
 	// The press focuses ＋; pane output re-renders before the release (a
 	// wake: no frame delivers its events), handing the keys back to the
 	// first tab's grid; the click then opens a tab whose grid takes them.
-	let press = InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods };
+	let press = InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods };
 	Ui::handle_input(&mut app, press);
 	app.render();
-	Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+	Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
 	assert_eq!(app.session.nav.active, 1, "the new tab shows");
 	let pane = app.session.focus_id().expect("the new tab's pane");
 	let Tern { ui, stage, .. } = &mut app;

@@ -52,7 +52,6 @@ stencil-encoding = { path = "crates/encoding" }
 stencil-engine = { path = "crates/engine" }
 stencil-files = { path = "crates/files" }
 stencil-fonts-symbols = { path = "crates/fonts-symbols" }
-stencil-geom = { path = "crates/geom" }
 stencil-gfx = { path = "crates/gfx" }
 stencil-git = { path = "crates/git" }
 stencil-harness = { path = "crates/harness" }
@@ -92,6 +91,7 @@ stencil-term = { path = "crates/term" }
 stencil-termview = { path = "crates/termview" }
 stencil-tern = { path = "crates/tern" }
 stencil-tern-icons = { path = "crates/tern-icons" }
+stencil-tex = { path = "crates/tex" }
 stencil-text = { path = "crates/text" }
 stencil-textbuf = { path = "crates/textbuf" }
 stencil-theme-geist = { path = "crates/theme-geist" }
@@ -232,7 +232,8 @@ gix = { version = "0.90", default-features = false, features = [
 # `std` and `sys_rng`, one build: runtime (rand) enables them; tempfile under
 # prost-build leaves them off.
 getrandom = { version = "0.4.3", features = ["std", "sys_rng"] }
-# `serde`: stencil-canvas stores points and vectors in its documents.
+# stencil-math's tests check every operation against glam, the library it
+# replaced.
 glam = { version = "0.34.1", features = ["serde"] }
 # stencil-gfx's OpenGL backend (Linux, Android): GL's entry points, loaded
 # through EGL.

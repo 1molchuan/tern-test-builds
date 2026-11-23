@@ -504,7 +504,7 @@ fn write_launcher(
 	if let Some(icon) = app.icon {
 		write_if_changed(&layout.resources.join(format!("{executable}.icns")), icon.icns)?;
 	}
-	// Point the executable at the binary (again, after it moved).
+	// Vec2 the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
 		stencil_sys::fs::symlink(&binary, &layout.executable, stencil_sys::fs::LinkTo::File)?;

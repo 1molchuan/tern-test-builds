@@ -10,8 +10,8 @@
 
 use std::f64::consts::TAU;
 
-use glam::DVec2;
 use stencil_color::Rgba;
+use stencil_math::DVec2;
 
 use super::{
 	laser::{fill, vertex},

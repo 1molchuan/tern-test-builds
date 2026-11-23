@@ -44,6 +44,7 @@
 mod tests;
 
 use smallvec::SmallVec;
+use stencil_math::Vec2;
 
 use crate::{
 	Document, NodeId, ScrollBlock,
@@ -280,7 +281,7 @@ pub fn select(doc: &mut Document) {
 		let border = if held {
 			0.0
 		} else {
-			doc.nodes[c].layout.border[0]
+			doc.nodes[c].layout.border.top
 		};
 		// The bottom of what shows: a box above it is in sight.
 		let shows = if held {
@@ -366,7 +367,7 @@ fn pick(
 		.get(&at)
 		.filter(|v| v.axis() == 1 && !v.mapped());
 	if let Some(v) = v {
-		let origin = offset + doc.nodes[at].layout.border[0] + v.items_origin();
+		let origin = offset + doc.nodes[at].layout.border.top + v.items_origin();
 		if let Some(index) = v.anchor_at(line - origin)
 			&& let Some(slot) = Slot::new(doc, c, at, index)
 		{
@@ -455,13 +456,13 @@ fn pick(
 /// pulls its lines up to show the last ones.
 fn overflows(doc: &Document, el: NodeId) -> bool {
 	let l = &doc.nodes[el].layout;
-	l.scroll_height > l.height - l.border[0] - l.border[2] + 0.5
+	l.scroll_height > l.height - l.border.vertical() + 0.5
 		|| doc.children(el).iter().any(|&child| {
 			let n = &doc.nodes[child].layout;
 			n.has_box
 				&& !n.out_of_flow()
 				&& layout::layout_parent(doc, child) == Some(el)
-				&& n.y < l.border[0] - 0.5
+				&& n.y < l.border.top - 0.5
 		})
 }
 
@@ -473,7 +474,7 @@ fn edge(doc: &Document, c: NodeId, container: NodeId, index: usize) -> f32 {
 		.virtuals
 		.get(&container)
 		.map_or_default(|v| v.items_origin() + v.slot_top(index));
-	doc.offset_in(container, c)[1] + doc.nodes[container].layout.border[0] + at
+	doc.offset_in(container, c).y + doc.nodes[container].layout.border.top + at
 }
 
 /// Where item `key` of `container` starts now ([`edge`]); `None` once it or
@@ -601,7 +602,10 @@ pub fn adjust(doc: &mut Document) {
 			// unpublished). Only the settled, committed layout may clamp
 			// away the reading position.
 			let settled = doc.layout_batch == 0 && !doc.needs_flush() && !doc.visibility.pending();
-			let [x, y] = doc.nodes[c].scroll;
+			let (x, y) = {
+				let s = doc.nodes[c].scroll;
+				(s.x, s.y)
+			};
 			let to = if settled {
 				line.clamp(0.0, doc.max_scroll(c)[1])
 			} else {
@@ -609,7 +613,7 @@ pub fn adjust(doc: &mut Document) {
 			};
 			if to != y {
 				doc.set_scroll_offset(c, x, to);
-				crate::input::anchored(doc, c, [0.0, to - y]);
+				crate::input::anchored(doc, c, Vec2::new(0.0, to - y));
 			}
 			if settled {
 				doc.clamp_scroll_offset(c);

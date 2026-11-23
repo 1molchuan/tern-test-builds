@@ -11,9 +11,9 @@
 
 use std::{borrow::Cow, rc::Rc};
 
-use glam::{Mat3, Mat4, Quat, Vec3};
 use stencil_color::Rgba8;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 use super::{
 	Version,
@@ -282,17 +282,12 @@ pub struct Viewer {
 impl Viewer {
 	/// The viewer at `viewpoint`, square.
 	pub fn at(viewpoint: &Viewpoint) -> Self {
-		let back = -Vec3::from(viewpoint.direction).normalize_or(Vec3::NEG_Z);
-		let right = Vec3::from(viewpoint.up).cross(back).try_normalize();
+		let back = -viewpoint.direction.normalize_or(Vec3::NEG_Z);
+		let right = viewpoint.up.cross(back).try_normalize();
 		let orientation = right.map_or(Quat::IDENTITY, |right| {
 			Quat::from_mat3(&Mat3::from_cols(right, back.cross(right), back)).normalize()
 		});
-		Self {
-			position: Vec3::from(viewpoint.position),
-			orientation,
-			clip: Mat4::IDENTITY,
-			aspect: 1.0,
-		}
+		Self { position: viewpoint.position, orientation, clip: Mat4::IDENTITY, aspect: 1.0 }
 	}
 }
 
@@ -304,13 +299,13 @@ pub struct Patch {
 	/// The first vertex replaced.
 	pub first:     u32,
 	/// New positions, in the vertices' rig frames.
-	pub positions: Vec<[f32; 3]>,
+	pub positions: Vec<Vec3>,
 	/// New normals.
-	pub normals:   Vec<[f32; 3]>,
+	pub normals:   Vec<Vec3>,
 	/// New colors, when the mesh has colors.
 	pub colors:    Option<Vec<Rgba8>>,
 	/// New texture coordinates, when the mesh has them.
-	pub uvs:       Option<Vec<[f32; 2]>>,
+	pub uvs:       Option<Vec<Vec2>>,
 }
 
 /// What the scene looks like now: everything about it that changes without
@@ -389,7 +384,7 @@ pub struct Hit {
 	pub normal:      Vec3,
 	/// The texture coordinate the shape's texture is drawn with there (its
 	/// `TextureTransform` applied); 0 0 when the shape is untextured.
-	pub texcoord:    [f32; 2],
+	pub texcoord:    Vec2,
 	/// How far along the ray.
 	pub distance:    f32,
 	/// A pointing-device sensor or `Anchor` takes the pointer here

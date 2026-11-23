@@ -420,8 +420,8 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 		d.actions.join(", ")
 	};
 	prop(ui, "Actions", &actions, d.actions.is_empty());
-	if let Some([x, y, w, h]) = d.bounds {
-		prop(ui, "Bounds", &format!("{x:.0}, {y:.0}  {w:.0} × {h:.0}"), false);
+	if let Some(b) = d.bounds {
+		prop(ui, "Bounds", &format!("{:.0}, {:.0}  {:.0} × {:.0}", b.x, b.y, b.w, b.h), false);
 	}
 }
 

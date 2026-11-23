@@ -527,8 +527,6 @@ mod tests {
 
 	#[test]
 	fn a_ratio_opens_the_block_at_its_share_from_the_first_layout() {
-		use crate::layout::Rect;
-
 		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		let mut app = crate::view::Tern::new(s);
 		let terminal = app.session.focus_id().unwrap();
@@ -567,7 +565,7 @@ mod tests {
 		let (sidebar, below) = (app_id(sidebar), app_id(below));
 		assert_eq!(app.session.focus_id(), Some(terminal), "focus stays put");
 		let at = app.session.tab_of(sidebar).unwrap();
-		let (rects, _) = app.session.tabs[at].root.layout(Rect::FULL);
+		let (rects, _) = app.session.tabs[at].root.layout(crate::layout::FULL);
 		let rect = |id: u64| rects.iter().find(|(p, _)| *p == id).unwrap().1;
 		let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
 		// The sidebar takes the left quarter, the terminal and the block

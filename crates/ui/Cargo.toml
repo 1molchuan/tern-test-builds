@@ -26,7 +26,6 @@ strip-css = []
 [dependencies]
 stencil-hash.workspace = true
 accesskit.workspace = true
-glam.workspace = true
 parking_lot.workspace = true
 slotmap.workspace = true
 smallvec.workspace = true
@@ -37,6 +36,7 @@ stencil-gfx.workspace = true
 stencil-input.workspace = true
 stencil-layout.workspace = true
 stencil-macros.workspace = true
+stencil-math.workspace = true
 stencil-text = { workspace = true, features = ["gfx", "svg"] }
 stencil-textbuf.workspace = true
 tiny-skia.workspace = true

@@ -48,7 +48,7 @@ use x11rb::{
 
 use super::{Effects, region, slot_failed, still};
 use crate::{
-	Point64, Rect64, WebViewId, WebViewLook, WebViewSnapshot,
+	DRect, DVec2, WebViewId, WebViewLook, WebViewSnapshot,
 	linux::{
 		now,
 		web::{
@@ -221,7 +221,7 @@ pub struct Presenter {
 	/// The server has SHAPE.
 	shape:   bool,
 	/// The page's rectangle (window points).
-	page:    Rect64,
+	page:    DRect,
 	/// The look in effect.
 	look:    WebViewLook,
 	/// The app shows it.
@@ -303,7 +303,7 @@ impl Presenter {
 			gc,
 			target,
 			shape,
-			page: Rect64::default(),
+			page: DRect::default(),
 			look: WebViewLook::default(),
 			visible: true,
 			rects: Vec::new(),
@@ -324,7 +324,7 @@ impl Presenter {
 	}
 
 	/// The page's rectangle (window points).
-	pub const fn page(&self) -> Rect64 {
+	pub const fn page(&self) -> DRect {
 		self.page
 	}
 
@@ -335,16 +335,16 @@ impl Presenter {
 
 	/// Where the child window starts (window points), while it shows
 	/// (`strip` 0: there is one).
-	pub fn strip_origin(&self, strip: usize) -> Option<(f64, f64)> {
+	pub fn strip_origin(&self, strip: usize) -> Option<DVec2> {
 		let scale = self.x.scale.get();
 		self
 			.bounds
 			.filter(|_| strip == 0)
-			.map(|b| (f64::from(b[0]) / scale, f64::from(b[1]) / scale))
+			.map(|b| DVec2::new(f64::from(b[0]) / scale, f64::from(b[1]) / scale))
 	}
 
 	/// Whether the page shows at `pos` (window points).
-	pub fn shows_at(&self, pos: Point64) -> bool {
+	pub fn shows_at(&self, pos: DVec2) -> bool {
 		let scale = self.x.scale.get();
 		let (px, py) = (pos.x * scale, pos.y * scale);
 		self.bounds.is_some()
@@ -358,7 +358,7 @@ impl Presenter {
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it), at once.
-	pub fn place(&mut self, page: Rect64, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: DRect, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
 			self.look.clone_from(look);
@@ -390,8 +390,8 @@ impl Presenter {
 		let scale = self.x.scale.get();
 		let x0 = (self.page.x * scale).round() as i32;
 		let y0 = (self.page.y * scale).round() as i32;
-		let x1 = ((self.page.x + self.page.width.max(0.0)) * scale).round() as i32;
-		let y1 = ((self.page.y + self.page.height.max(0.0)) * scale).round() as i32;
+		let x1 = ((self.page.x + self.page.w.max(0.0)) * scale).round() as i32;
+		let y1 = ((self.page.y + self.page.h.max(0.0)) * scale).round() as i32;
 		[x0, y0, x1 - x0, y1 - y0]
 	}
 

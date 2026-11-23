@@ -25,7 +25,8 @@ const MIN_SCALE: f64 = 1e-3;
 /// as a beam), else the focused text field when it takes handwriting
 /// ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
-	let [x, y, w, h] = doc.input().caret()?;
+	let published = doc.input().caret()?;
+	let (x, y, w, h) = (published.x, published.y, published.w, published.h);
 	let focused = doc.focused();
 	let read = focused.filter(|_| fields);
 	let host = read.and_then(|node| doc.host_text(node).map(|host| (node, host)));
@@ -51,9 +52,8 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 /// ([`stencil_ui::HostRequest::EditMenu`]).
 #[cfg(not(hosts))]
 pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
-	let [x, y, w, h] = menu.rect;
 	platform::EditMenu {
-		rect:       gfx::Rect::new(x, y, w, h),
+		rect:       menu.rect,
 		copy:       menu.copy,
 		cut:        menu.cut,
 		paste:      menu.paste,
@@ -115,8 +115,8 @@ pub fn text_field_node(doc: &Document, id: u64) -> Option<NodeId> {
 /// Document → platform drag image and the point holding it (view points =
 /// CSS px from its top-left; pixels shared).
 #[cfg(hosts)]
-pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) {
-	let [x, y] = image.grab;
+pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Vec2) {
+	let (x, y) = (image.grab.x, image.grab.y);
 	let bitmap = platform::Image {
 		width:    image.width,
 		height:   image.height,
@@ -124,7 +124,7 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 		pixels:   image.pixels.clone(),
 		template: false,
 	};
-	(bitmap, platform::Point::new(x, y))
+	(bitmap, platform::Vec2::new(x, y))
 }
 
 /// Translates a platform event into a document input event; `None` for
@@ -174,7 +174,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			InputEvent::Pressure { x: pos.x, y: pos.y, stage, pressure }
 		},
 		Event::Pencil { gesture, phase, preferred, pos } => {
-			let pencil = Pencil { gesture, preferred, hover: pos.map(|p| [p.x, p.y]) };
+			let pencil = Pencil { gesture, preferred, hover: pos };
 			InputEvent::Pencil { pencil, phase }
 		},
 		Event::Key { key, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
@@ -231,6 +231,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::Vec2;
 	use stencil_ui::{
 		Pointer, PointerButton, PointerType, SwipeDirection,
 		input::{PencilAction, PencilGesture, ScrollPhase},
@@ -238,7 +239,7 @@ mod tests {
 
 	use super::*;
 
-	const AT: platform::Point = platform::Point { x: 12.5, y: 40.0 };
+	const AT: platform::Vec2 = platform::Vec2 { x: 12.5, y: 40.0 };
 
 	#[test]
 	fn pointer_events_carry_the_pointer() {
@@ -246,7 +247,7 @@ mod tests {
 			kind:       PointerType::Pen,
 			id:         7,
 			pressure:   0.25,
-			tilt:       [10.0, -20.0],
+			tilt:       platform::Vec2::new(10.0, -20.0),
 			primary:    false,
 			eraser:     false,
 			activating: false,
@@ -262,7 +263,7 @@ mod tests {
 			kind:       PointerType::Pen,
 			id:         7,
 			pressure:   0.25,
-			tilt:       [10.0, -20.0],
+			tilt:       platform::Vec2::new(10.0, -20.0),
 			primary:    false,
 			eraser:     false,
 			activating: false,
@@ -384,7 +385,7 @@ mod tests {
 				pencil: Pencil {
 					gesture:   PencilGesture::DoubleTap,
 					preferred: PencilAction::SwitchEraser,
-					hover:     Some([12.5, 40.0]),
+					hover:     Some(Vec2::new(12.5, 40.0)),
 				},
 				phase:  ScrollPhase::None,
 			})

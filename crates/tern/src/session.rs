@@ -146,7 +146,7 @@ pub struct Session {
 	pub panes:             Vec<Pane>,
 	/// Last measured tab area in logical pixels, for automatic placement;
 	/// square until the view first lays out.
-	pub(crate) stage_size: [f32; 2],
+	pub(crate) stage_size: stencil_math::Size,
 	/// Preferences.
 	pub settings:          Settings,
 	/// omp's themes and its choice among them ([`Self::theme`]).
@@ -568,7 +568,7 @@ impl Session {
 				choosing:     None,
 			},
 			panes: Vec::new(),
-			stage_size: [1.0, 1.0],
+			stage_size: stencil_math::Size::new(1.0, 1.0),
 			settings,
 			themes,
 			out: Outbox {

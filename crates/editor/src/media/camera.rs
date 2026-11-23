@@ -28,6 +28,7 @@ use stencil_kit::{
 	motion::fling::{DECELERATION, MAX_SPEED, SpringParams, rubber_band},
 	scroll::{OVER_MAX, RESIST},
 };
+use stencil_math::{Rect, Size, Vec2};
 
 /// The zoom steps of ⌘+/⌘− and the zoom menu (1 = 100%).
 pub const STEPS: [f32; 12] =
@@ -72,7 +73,7 @@ pub struct Pose {
 	/// CSS px per image px.
 	pub k:      f32,
 	/// The image's top-left corner in viewport CSS px.
-	pub origin: [f32; 2],
+	pub origin: Vec2,
 }
 
 /// A spring flight between two poses (see the module docs).
@@ -96,20 +97,20 @@ struct Flight {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// The pose's origin when it started, clamped.
-	origin: [f32; 2],
+	origin: Vec2,
 	/// The pointer when it started.
-	start:  [f32; 2],
+	start:  Vec2,
 }
 
 /// The camera (see the module docs).
 #[derive(Clone, Debug)]
 pub struct Camera {
 	/// Image size (image px).
-	size:    [f32; 2],
+	size:    Size,
 	/// `k` at 100%.
 	unit:    f32,
 	/// Viewport size (CSS px).
-	view:    [f32; 2],
+	view:    Size,
 	/// The shown pose (possibly past its bounds).
 	pose:    Pose,
 	/// Fit mode: the pose follows the viewport's size.
@@ -119,7 +120,7 @@ pub struct Camera {
 	/// A pointer drag in progress.
 	drag:    Option<Drag>,
 	/// A fling in progress: velocity (CSS px/s) and its last tick (ms).
-	fling:   Option<([f32; 2], Option<f64>)>,
+	fling:   Option<(Vec2, Option<f64>)>,
 	/// When the last wheel pan or pinch step happened (ms): the camera
 	/// settles [`SETTLE_MS`] later.
 	wheel:   Option<f64>,
@@ -136,12 +137,12 @@ pub struct Camera {
 impl Camera {
 	/// A camera on a `size` image whose 100% is `unit` CSS px per image px,
 	/// fitting a viewport not measured yet.
-	pub const fn new(size: [f32; 2], unit: f32) -> Self {
+	pub const fn new(size: Size, unit: f32) -> Self {
 		Self {
 			size,
 			unit,
-			view: [0.0, 0.0],
-			pose: Pose { k: unit, origin: [0.0, 0.0] },
+			view: Size::ZERO,
+			pose: Pose { k: unit, origin: Vec2::ZERO },
 			fit: true,
 			flight: None,
 			drag: None,
@@ -173,7 +174,7 @@ impl Camera {
 
 	/// The image changed size (a live SVG edit) or density: keeps Fit, or
 	/// the zoom and the visible center.
-	pub fn set_image(&mut self, size: [f32; 2], unit: f32) {
+	pub fn set_image(&mut self, size: Size, unit: f32) {
 		if self.size == size && self.unit == unit {
 			return;
 		}
@@ -191,24 +192,24 @@ impl Camera {
 
 	/// The viewport's size changed: Fit refits; otherwise the image point at
 	/// the viewport's center stays there.
-	pub fn set_view(&mut self, view: [f32; 2]) {
+	pub fn set_view(&mut self, view: Size) {
 		if self.view == view {
 			return;
 		}
 		let old = self.view;
 		self.view = view;
-		if self.fit || old[0] <= 0.0 || old[1] <= 0.0 {
+		if self.fit || old.w <= 0.0 || old.h <= 0.0 {
 			self.stop();
 			self.fit = true;
 			self.pose = self.fit_pose();
 			return;
 		}
-		let shift = [(view[0] - old[0]) / 2.0, (view[1] - old[1]) / 2.0];
-		let origin = [self.pose.origin[0] + shift[0], self.pose.origin[1] + shift[1]];
+		let shift = Vec2::from((view - old) / 2.0);
+		let origin = self.pose.origin + shift;
 		self.pose.origin = self.clamp_origin(self.pose.k, origin);
 		if let Some(flight) = &mut self.flight {
-			flight.to.origin = [flight.to.origin[0] + shift[0], flight.to.origin[1] + shift[1]];
-			flight.from.origin = [flight.from.origin[0] + shift[0], flight.from.origin[1] + shift[1]];
+			flight.to.origin += shift;
+			flight.from.origin += shift;
 		}
 	}
 
@@ -218,12 +219,12 @@ impl Camera {
 	}
 
 	/// The image size (image px).
-	pub const fn size(&self) -> [f32; 2] {
+	pub const fn size(&self) -> Size {
 		self.size
 	}
 
 	/// The viewport size (CSS px).
-	pub const fn view(&self) -> [f32; 2] {
+	pub const fn view(&self) -> Size {
 		self.view
 	}
 
@@ -252,7 +253,7 @@ impl Camera {
 	/// panned).
 	pub fn pannable(&self) -> bool {
 		let k = self.pose.k;
-		self.size[0] * k > self.view[0] + 0.5 || self.size[1] * k > self.view[1] + 0.5
+		self.size.w * k > self.view.w + 0.5 || self.size.h * k > self.view.h + 0.5
 	}
 
 	/// Whether anything is moving (frames are needed).
@@ -262,17 +263,17 @@ impl Camera {
 
 	/// The margin around a fitted image.
 	fn pad(&self) -> f32 {
-		(self.view[0].min(self.view[1]) * 0.03).clamp(0.0, FIT_PAD)
+		(self.view.w.min(self.view.h) * 0.03).clamp(0.0, FIT_PAD)
 	}
 
 	/// `k` of Fit: contain within the padded viewport, never past 100%.
 	pub fn fit_k(&self) -> f32 {
 		let pad = self.pad() * 2.0;
-		let (w, h) = ((self.view[0] - pad).max(1.0), (self.view[1] - pad).max(1.0));
-		if self.size[0] <= 0.0 || self.size[1] <= 0.0 || self.view[0] <= 0.0 || self.view[1] <= 0.0 {
+		let (w, h) = ((self.view.w - pad).max(1.0), (self.view.h - pad).max(1.0));
+		if self.size.w <= 0.0 || self.size.h <= 0.0 || self.view.w <= 0.0 || self.view.h <= 0.0 {
 			return self.unit;
 		}
-		(w / self.size[0]).min(h / self.size[1]).min(self.unit)
+		(w / self.size.w).min(h / self.size.h).min(self.unit)
 	}
 
 	/// The smallest `k` a zoom may rest at: 25%, or Fit when that is
@@ -290,7 +291,9 @@ impl Camera {
 	/// the image is narrower than the view, else the range where it covers
 	/// the view.
 	fn bounds(&self, axis: usize, k: f32) -> (f32, f32) {
-		let (w, v) = (self.size[axis] * k, self.view[axis]);
+		let size = Vec2::from(self.size);
+		let view = Vec2::from(self.view);
+		let (w, v) = (size[axis] * k, view[axis]);
 		if w <= v {
 			let c = (v - w) / 2.0;
 			(c, c)
@@ -300,25 +303,25 @@ impl Camera {
 	}
 
 	/// `origin` moved into bounds at scale `k`.
-	fn clamp_origin(&self, k: f32, origin: [f32; 2]) -> [f32; 2] {
-		[0, 1].map(|axis| {
+	fn clamp_origin(&self, k: f32, origin: Vec2) -> Vec2 {
+		Vec2::from([0, 1].map(|axis| {
 			let (lo, hi) = self.bounds(axis, k);
 			origin[axis].clamp(lo, hi)
-		})
+		}))
 	}
 
 	/// Fit's pose: centered at [`Self::fit_k`].
 	pub fn fit_pose(&self) -> Pose {
 		let k = self.fit_k();
-		Pose { k, origin: self.clamp_origin(k, [0.0, 0.0]) }
+		Pose { k, origin: self.clamp_origin(k, Vec2::ZERO) }
 	}
 
 	/// The pose at scale `k` keeping the image point under viewport point
 	/// `anchor` where it is, then clamped (`k` too).
-	pub fn pose_at(&self, k: f32, anchor: [f32; 2]) -> Pose {
+	pub fn pose_at(&self, k: f32, anchor: Vec2) -> Pose {
 		let k = k.clamp(self.min_k(), self.max_k());
 		let r = k / self.pose.k;
-		let origin = [0, 1].map(|i| anchor[i] - (anchor[i] - self.pose.origin[i]) * r);
+		let origin = Vec2::from([0, 1].map(|i| anchor[i] - (anchor[i] - self.pose.origin[i]) * r));
 		Pose { k, origin: self.clamp_origin(k, origin) }
 	}
 
@@ -340,7 +343,7 @@ impl Camera {
 
 	/// Flies to `pose` (or jumps, when `instant`).
 	pub fn fly(&mut self, pose: Pose, fit: bool, instant: bool) {
-		if instant || self.view[0] <= 0.0 {
+		if instant || self.view.w <= 0.0 {
 			self.jump(pose, fit);
 			return;
 		}
@@ -354,7 +357,7 @@ impl Camera {
 
 	/// Zooms to `zoom` (1 = 100%) keeping the image point under `anchor`
 	/// (clamped).
-	pub fn zoom_to(&mut self, zoom: f32, anchor: [f32; 2], instant: bool) {
+	pub fn zoom_to(&mut self, zoom: f32, anchor: Vec2, instant: bool) {
 		let pose = self.pose_at(zoom * self.unit, anchor);
 		let fit = (pose.k - self.fit_k()).abs() <= EPS * pose.k && !self.pannable_at(pose.k);
 		self.fly(pose, fit, instant);
@@ -362,7 +365,7 @@ impl Camera {
 
 	/// Whether the image overflows the view at scale `k`.
 	fn pannable_at(&self, k: f32) -> bool {
-		self.size[0] * k > self.view[0] + 0.5 || self.size[1] * k > self.view[1] + 0.5
+		self.size.w * k > self.view.w + 0.5 || self.size.h * k > self.view.h + 0.5
 	}
 
 	/// Fits the image (⌘0, `0`).
@@ -398,7 +401,7 @@ impl Camera {
 	/// positive turns toward the user and zooms out) zooms about `anchor`,
 	/// compounding from the zoom in flight so a quick spin adds up. Fit is a
 	/// detent: travel that would carry the zoom across it stops there.
-	pub fn wheel_zoom(&mut self, dy: f32, anchor: [f32; 2], instant: bool) {
+	pub fn wheel_zoom(&mut self, dy: f32, anchor: Vec2, instant: bool) {
 		let from = self.target_zoom();
 		let fit = self.fit_k() / self.unit;
 		let mut to = from * (-dy * NOTCH_ZOOM).exp();
@@ -417,7 +420,7 @@ impl Camera {
 	/// The toggle of smart magnify, double-click and `f`: from Fit (or any
 	/// zoom below 100%) to 100% at `anchor`; from 100% or above back to Fit.
 	/// An image already at 100% when fitted toggles with 200%.
-	pub fn toggle(&mut self, anchor: [f32; 2], instant: bool) {
+	pub fn toggle(&mut self, anchor: Vec2, instant: bool) {
 		let close = if self.fit_k() >= self.unit * (1.0 - EPS) {
 			2.0
 		} else {
@@ -434,7 +437,7 @@ impl Camera {
 	/// fingers exactly within the zoom range and with resistance past it,
 	/// without clamping the origin (the fingers may drag the image off
 	/// center; it settles when the pinch ends).
-	pub fn pinch(&mut self, factor: f32, anchor: [f32; 2]) {
+	pub fn pinch(&mut self, factor: f32, anchor: Vec2) {
 		if !factor.is_finite() || factor <= 0.0 {
 			return;
 		}
@@ -455,7 +458,8 @@ impl Camera {
 			raw
 		};
 		let r = k / self.pose.k;
-		self.pose.origin = [0, 1].map(|i| anchor[i] - (anchor[i] - self.pose.origin[i]) * r);
+		self.pose.origin =
+			Vec2::from([0, 1].map(|i| anchor[i] - (anchor[i] - self.pose.origin[i]) * r));
 		self.pose.k = k;
 	}
 
@@ -469,14 +473,14 @@ impl Camera {
 	}
 
 	/// The pinch ended: settles into bounds about `anchor`.
-	pub fn pinch_end(&mut self, anchor: [f32; 2], instant: bool) {
+	pub fn pinch_end(&mut self, anchor: Vec2, instant: bool) {
 		self.pinch = None;
 		self.settle_about(anchor, instant);
 	}
 
 	/// Flies to the pose within bounds nearest the shown one (zoom clamped
 	/// about `anchor`).
-	fn settle_about(&mut self, anchor: [f32; 2], instant: bool) {
+	fn settle_about(&mut self, anchor: Vec2, instant: bool) {
 		let pose = self.pose_at(self.pose.k, anchor);
 		let fit = (pose.k - self.fit_k()).abs() <= EPS * pose.k && !self.pannable_at(pose.k);
 		if pose == self.pose {
@@ -490,7 +494,7 @@ impl Camera {
 	/// positive scrolls toward the end, so the image moves up/left) at time
 	/// `now` (ms). Past an edge the image follows [`RESIST`] of the fingers,
 	/// at most [`OVER_MAX`] px; it settles [`SETTLE_MS`] after the last one.
-	pub fn wheel(&mut self, delta: [f32; 2], now: f64) {
+	pub fn wheel(&mut self, delta: Vec2, now: f64) {
 		self.flight = None;
 		self.fling = None;
 		for axis in 0..2 {
@@ -526,7 +530,7 @@ impl Camera {
 	}
 
 	/// A pointer drag starts at viewport point `at`.
-	pub fn drag_start(&mut self, at: [f32; 2]) {
+	pub fn drag_start(&mut self, at: Vec2) {
 		self.flight = None;
 		self.fling = None;
 		self.wheel = None;
@@ -541,16 +545,17 @@ impl Camera {
 
 	/// The dragging pointer is at `at`: the image follows it, rubber-banding
 	/// past the edges (`UIScrollView`'s curve).
-	pub fn drag_to(&mut self, at: [f32; 2]) {
+	pub fn drag_to(&mut self, at: Vec2) {
 		let Some(drag) = self.drag else {
 			return;
 		};
+		let view = Vec2::from(self.view);
 		for axis in 0..2 {
 			let raw = drag.origin[axis] + at[axis] - drag.start[axis];
 			let (lo, hi) = self.bounds(axis, self.pose.k);
 			let inside = raw.clamp(lo, hi);
 			let band = if self.elastic {
-				rubber_band(f64::from(raw - inside), f64::from(self.view[axis])) as f32
+				rubber_band(f64::from(raw - inside), f64::from(view[axis])) as f32
 			} else {
 				0.0
 			};
@@ -563,30 +568,29 @@ impl Camera {
 
 	/// The drag ended with the pointer moving at `velocity` (CSS px/s):
 	/// flings on, or settles when past an edge.
-	pub fn drag_end(&mut self, velocity: [f32; 2], instant: bool) {
+	pub fn drag_end(&mut self, velocity: Vec2, instant: bool) {
 		if self.drag.take().is_none() {
 			return;
 		}
 		let inside = self.clamp_origin(self.pose.k, self.pose.origin);
 		let max = MAX_SPEED as f32;
-		let v = velocity.map(|v| v.clamp(-max, max));
-		if inside != self.pose.origin || instant || v[0].hypot(v[1]) < FLING_STOP * 4.0 {
+		let v = velocity.clamp(Vec2::splat(-max), Vec2::splat(max));
+		if inside != self.pose.origin || instant || v.length() < FLING_STOP * 4.0 {
 			self.settle_about(self.center(), instant);
 			return;
 		}
 		// Axes where the image cannot move do not fling.
-		let v = [0, 1].map(|axis| {
+		let v = Vec2::from([0, 1].map(|axis| {
 			let (lo, hi) = self.bounds(axis, self.pose.k);
 			if lo == hi { 0.0 } else { v[axis] }
-		});
+		}));
 		self.fling = Some((v, None));
 	}
 
 	/// Pans by `delta` CSS px at once, within bounds (arrow keys).
-	pub fn nudge(&mut self, delta: [f32; 2], instant: bool) {
+	pub fn nudge(&mut self, delta: Vec2, instant: bool) {
 		let base = self.flight.map_or(self.pose, |f| f.to);
-		let origin =
-			self.clamp_origin(base.k, [base.origin[0] + delta[0], base.origin[1] + delta[1]]);
+		let origin = self.clamp_origin(base.k, base.origin + delta);
 		if origin == base.origin {
 			return;
 		}
@@ -594,8 +598,8 @@ impl Camera {
 	}
 
 	/// The viewport's center.
-	pub fn center(&self) -> [f32; 2] {
-		[self.view[0] / 2.0, self.view[1] / 2.0]
+	pub fn center(&self) -> Vec2 {
+		Vec2::from(self.view / 2.0)
 	}
 
 	/// Advances flights, flings and the wheel settle to `now` (ms); true
@@ -666,39 +670,41 @@ impl Camera {
 	}
 
 	/// The image point (image px, fractional) under viewport point `at`.
-	pub fn to_image(&self, at: [f32; 2]) -> [f32; 2] {
-		[0, 1].map(|i| (at[i] - self.pose.origin[i]) / self.pose.k)
+	pub fn to_image(&self, at: Vec2) -> Vec2 {
+		Vec2::from([0, 1].map(|i| (at[i] - self.pose.origin[i]) / self.pose.k))
 	}
 
 	/// The image pixel under viewport point `at`, when it is over the image.
-	pub fn pixel_at(&self, at: [f32; 2]) -> Option<(u32, u32)> {
-		let [x, y] = self.to_image(at);
-		(x >= 0.0 && y >= 0.0 && x < self.size[0] && y < self.size[1]).then_some((x as u32, y as u32))
+	pub fn pixel_at(&self, at: Vec2) -> Option<(u32, u32)> {
+		let image = self.to_image(at);
+		(image.x >= 0.0 && image.y >= 0.0 && image.x < self.size.w && image.y < self.size.h)
+			.then_some((image.x as u32, image.y as u32))
 	}
 
-	/// The image's rectangle in the viewport `[x, y, w, h]`.
-	pub fn rect(&self) -> [f32; 4] {
+	/// The image's rectangle in the viewport.
+	pub fn rect(&self) -> Rect {
 		let Pose { k, origin } = self.pose;
-		[origin[0], origin[1], self.size[0] * k, self.size[1] * k]
+		Rect::from_origin_size(origin, self.size * k)
 	}
 
-	/// The part of the image the viewport shows, in image px `[x0, y0, x1,
-	/// y1]` (empty when none).
-	pub fn visible(&self) -> [f32; 4] {
-		let [x0, y0] = self.to_image([0.0, 0.0]);
-		let [x1, y1] = self.to_image(self.view);
-		[x0.max(0.0), y0.max(0.0), x1.min(self.size[0]), y1.min(self.size[1])]
+	/// The part of the image the viewport shows, in image px (empty when
+	/// none).
+	pub fn visible(&self) -> Rect {
+		let lo = self.to_image(Vec2::ZERO);
+		let hi = self.to_image(self.view.into());
+		Rect::from_corners(lo.max(Vec2::ZERO), hi.min(Vec2::from(self.size)))
 	}
 }
 
 /// The pose `t` of the way from `a` to `b`: the visible center (image
 /// space) linearly, the scale logarithmically.
-fn interpolate(a: Pose, b: Pose, view: [f32; 2], t: f32) -> Pose {
+fn interpolate(a: Pose, b: Pose, view: Size, t: f32) -> Pose {
+	let view = Vec2::from(view);
 	let center = |p: Pose| [0, 1].map(|i| (view[i] / 2.0 - p.origin[i]) / p.k);
 	let (ca, cb) = (center(a), center(b));
 	let k = (a.k.ln() + (b.k.ln() - a.k.ln()) * t).exp();
 	let c = [0, 1].map(|i| ca[i] + (cb[i] - ca[i]) * t);
-	Pose { k, origin: [0, 1].map(|i| view[i] / 2.0 - c[i] * k) }
+	Pose { k, origin: Vec2::from([0, 1].map(|i| view[i] / 2.0 - c[i] * k)) }
 }
 
 /// The mip level to draw at device px per image px `scale`: the smallest
@@ -717,11 +723,11 @@ pub fn level(scale: f32, levels: usize) -> usize {
 pub fn tiles_over(
 	size: [u32; 2],
 	cell: u32,
-	rect: [f32; 4],
+	rect: Rect,
 ) -> (std::ops::Range<u32>, std::ops::Range<u32>) {
 	let cols = size[0].div_ceil(cell);
 	let rows = size[1].div_ceil(cell);
-	if rect[2] <= rect[0] || rect[3] <= rect[1] {
+	if rect.w <= 0.0 || rect.h <= 0.0 {
 		return (0..0, 0..0);
 	}
 	let span = |lo: f32, hi: f32, n: u32| {
@@ -729,14 +735,14 @@ pub fn tiles_over(
 		let b = ((hi / cell as f32).ceil().max(0.0) as u32).min(n);
 		a.min(b)..b
 	};
-	(span(rect[0], rect[2], cols), span(rect[1], rect[3], rows))
+	(span(rect.x, rect.right(), cols), span(rect.y, rect.bottom(), rows))
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	fn cam(size: [f32; 2], unit: f32, view: [f32; 2]) -> Camera {
+	fn cam(size: Size, unit: f32, view: Size) -> Camera {
 		let mut c = Camera::new(size, unit);
 		c.set_view(view);
 		c
@@ -748,31 +754,31 @@ mod tests {
 
 	#[test]
 	fn fit_contains_and_never_upscales() {
-		let c = cam([4000.0, 2000.0], 1.0, [1000.0, 800.0]);
-		let [x, y, w, h] = c.rect();
-		assert!(w <= 1000.0 && h <= 800.0 && close(w / h, 2.0));
-		assert!(close(x + w / 2.0, 500.0) && close(y + h / 2.0, 400.0));
+		let c = cam(Size::new(4000.0, 2000.0), 1.0, Size::new(1000.0, 800.0));
+		let r = c.rect();
+		assert!(r.w <= 1000.0 && r.h <= 800.0 && close(r.w / r.h, 2.0));
+		assert!(close(r.x + r.w / 2.0, 500.0) && close(r.y + r.h / 2.0, 400.0));
 		// A small image stays at 100%, centered.
-		let c = cam([100.0, 50.0], 1.0, [1000.0, 800.0]);
+		let c = cam(Size::new(100.0, 50.0), 1.0, Size::new(1000.0, 800.0));
 		assert_eq!(c.zoom(), 1.0);
-		assert_eq!(c.rect(), [450.0, 375.0, 100.0, 50.0]);
+		assert_eq!(c.rect(), Rect::new(450.0, 375.0, 100.0, 50.0));
 		// A dense one at its own 100%: half its pixels in CSS px.
-		let c = cam([400.0, 200.0], 0.5, [1000.0, 800.0]);
-		assert_eq!(c.rect()[2], 200.0);
+		let c = cam(Size::new(400.0, 200.0), 0.5, Size::new(1000.0, 800.0));
+		assert_eq!(c.rect().w, 200.0);
 		assert_eq!(c.zoom(), 1.0);
 	}
 
 	#[test]
 	fn anchor_stays_under_the_pointer_across_zooms() {
-		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
-		c.zoom_to(1.0, [400.0, 300.0], true);
-		let anchor = [210.0, 170.0];
+		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
+		c.zoom_to(1.0, Vec2::new(400.0, 300.0), true);
+		let anchor = Vec2::new(210.0, 170.0);
 		let before = c.to_image(anchor);
 		for &z in &STEPS[4..] {
 			c.zoom_to(z, anchor, true);
 			let after = c.to_image(anchor);
 			assert!(
-				close(before[0], after[0]) && close(before[1], after[1]),
+				close(before.x, after.x) && close(before.y, after.y),
 				"{z}: {before:?} → {after:?}"
 			);
 		}
@@ -783,12 +789,12 @@ mod tests {
 			c.pinch(1.07, anchor);
 		}
 		let after = c.to_image(anchor);
-		assert!(close(before[0], after[0]) && close(before[1], after[1]));
+		assert!(close(before.x, after.x) && close(before.y, after.y));
 	}
 
 	#[test]
 	fn steps_walk_the_table_and_include_fit() {
-		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
+		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
 		let fit = c.fit_k();
 		assert!(fit < 0.25);
 		// From Fit, down is the end of the range; up is 25%.
@@ -808,17 +814,17 @@ mod tests {
 	#[test]
 	fn wheel_zoom_keeps_the_pointer_and_stops_at_fit() {
 		// Fit is about 47%, room above and below it.
-		let mut c = cam([1600.0, 1200.0], 1.0, [800.0, 600.0]);
+		let mut c = cam(Size::new(1600.0, 1200.0), 1.0, Size::new(800.0, 600.0));
 		let fit = c.fit_k();
 		assert!(fit > MIN_ZOOM * 1.5);
-		let anchor = [210.0, 170.0];
+		let anchor = Vec2::new(210.0, 170.0);
 		let before = c.to_image(anchor);
 		// Two notches toward the screen: 22% each, about the pointer.
 		c.wheel_zoom(-40.0, anchor, true);
 		c.wheel_zoom(-40.0, anchor, true);
 		assert!(close(c.pose().k, fit * 0.4f32.exp()));
 		let after = c.to_image(anchor);
-		assert!(close(before[0], after[0]) && close(before[1], after[1]));
+		assert!(close(before.x, after.x) && close(before.y, after.y));
 		// Back past Fit stops on it; the next notch goes on below it.
 		c.wheel_zoom(200.0, anchor, true);
 		assert!(c.is_fit() && close(c.pose().k, fit));
@@ -837,14 +843,14 @@ mod tests {
 
 	#[test]
 	fn zoom_is_clamped_and_pinch_rubber_bands_back() {
-		let mut c = cam([1000.0, 1000.0], 1.0, [500.0, 500.0]);
-		c.zoom_to(100.0, [0.0, 0.0], true);
+		let mut c = cam(Size::new(1000.0, 1000.0), 1.0, Size::new(500.0, 500.0));
+		c.zoom_to(100.0, Vec2::ZERO, true);
 		assert_eq!(c.zoom(), MAX_ZOOM);
 		for _ in 0..40 {
-			c.pinch(1.2, [250.0, 250.0]);
+			c.pinch(1.2, Vec2::new(250.0, 250.0));
 		}
 		assert!(c.zoom() > MAX_ZOOM && c.zoom() <= MAX_ZOOM * PINCH_STRETCH + EPS);
-		c.pinch_end([250.0, 250.0], false);
+		c.pinch_end(Vec2::new(250.0, 250.0), false);
 		let mut now = 0.0;
 		while c.tick(now, false) {
 			now += 8.0;
@@ -853,77 +859,77 @@ mod tests {
 		assert!(close(c.zoom(), MAX_ZOOM));
 		// Below Fit, too.
 		for _ in 0..80 {
-			c.pinch(0.8, [100.0, 100.0]);
+			c.pinch(0.8, Vec2::new(100.0, 100.0));
 		}
 		assert!(c.pose().k < c.min_k());
-		c.pinch_end([100.0, 100.0], true);
+		c.pinch_end(Vec2::new(100.0, 100.0), true);
 		assert!(close(c.pose().k, c.min_k()));
-		assert_eq!(c.rect()[0], c.bounds(0, c.pose().k).0);
+		assert_eq!(c.rect().x, c.bounds(0, c.pose().k).0);
 	}
 
 	#[test]
 	fn wheel_rubber_band_settles_to_the_edge() {
-		let mut c = cam([2000.0, 2000.0], 1.0, [500.0, 500.0]);
-		c.zoom_to(1.0, [0.0, 0.0], true);
-		assert_eq!(c.pose().origin, [0.0, 0.0]);
+		let mut c = cam(Size::new(2000.0, 2000.0), 1.0, Size::new(500.0, 500.0));
+		c.zoom_to(1.0, Vec2::ZERO, true);
+		assert_eq!(c.pose().origin, Vec2::ZERO);
 		// Scrolling up past the top edge stretches, with resistance, capped.
-		c.wheel([0.0, -100.0], 0.0);
-		let over = c.pose().origin[1];
+		c.wheel(Vec2::new(0.0, -100.0), 0.0);
+		let over = c.pose().origin.y;
 		assert!(over > 0.0 && over < 100.0 * RESIST + 0.01);
 		for i in 1..50 {
-			c.wheel([0.0, -100.0], f64::from(i));
+			c.wheel(Vec2::new(0.0, -100.0), f64::from(i));
 		}
-		assert!(c.pose().origin[1] <= OVER_MAX + 1e-3);
+		assert!(c.pose().origin.y <= OVER_MAX + 1e-3);
 		// Nothing settles while events keep coming, then it springs back.
 		assert!(c.tick(60.0, false));
-		assert!(c.pose().origin[1] > 0.0);
+		assert!(c.pose().origin.y > 0.0);
 		let mut now = 60.0;
 		while c.tick(now, false) {
 			now += 8.0;
 		}
 		assert!(now >= 49.0 + SETTLE_MS);
-		assert!(c.pose().origin[1].abs() < 1e-3);
+		assert!(c.pose().origin.y.abs() < 1e-3);
 	}
 
 	#[test]
 	fn drag_past_the_edge_springs_back_and_flings_stay_in_bounds() {
-		let mut c = cam([2000.0, 1000.0], 1.0, [500.0, 500.0]);
-		c.zoom_to(1.0, [0.0, 0.0], true);
-		c.drag_start([100.0, 100.0]);
-		c.drag_to([400.0, 100.0]);
-		let x = c.pose().origin[0];
+		let mut c = cam(Size::new(2000.0, 1000.0), 1.0, Size::new(500.0, 500.0));
+		c.zoom_to(1.0, Vec2::ZERO, true);
+		c.drag_start(Vec2::new(100.0, 100.0));
+		c.drag_to(Vec2::new(400.0, 100.0));
+		let x = c.pose().origin.x;
 		assert!(x > 0.0 && x < 300.0, "past the left edge the image lags: {x}");
-		c.drag_end([0.0, 0.0], false);
+		c.drag_end(Vec2::ZERO, false);
 		let mut now = 0.0;
 		while c.tick(now, false) {
 			now += 8.0;
 		}
-		assert!(c.pose().origin[0].abs() < 1e-3);
+		assert!(c.pose().origin.x.abs() < 1e-3);
 		// A fast throw coasts, stops at the far edge and lands inside.
-		c.drag_start([100.0, 100.0]);
-		c.drag_to([90.0, 100.0]);
-		c.drag_end([-6000.0, 0.0], false);
+		c.drag_start(Vec2::new(100.0, 100.0));
+		c.drag_to(Vec2::new(90.0, 100.0));
+		c.drag_end(Vec2::new(-6000.0, 0.0), false);
 		let mut now = 0.0;
 		while c.tick(now, false) {
 			now += 8.0;
 			assert!(now < 10_000.0);
 		}
-		assert!(close(c.pose().origin[0], 500.0 - 2000.0));
+		assert!(close(c.pose().origin.x, 500.0 - 2000.0));
 	}
 
 	#[test]
 	fn toggle_goes_between_fit_and_100_percent_at_the_point() {
-		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
-		let at = [400.0, 300.0];
+		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
+		let at = Vec2::new(400.0, 300.0);
 		let target = c.to_image(at);
 		c.toggle(at, true);
 		assert_eq!(c.zoom(), 1.0);
 		let after = c.to_image(at);
-		assert!(close(target[0], after[0]) && close(target[1], after[1]));
+		assert!(close(target.x, after.x) && close(target.y, after.y));
 		c.toggle(at, true);
 		assert!(c.is_fit() && c.zoom() < 1.0);
 		// Already at 100% when fitted: toggles with 200%.
-		let mut c = cam([100.0, 100.0], 1.0, [800.0, 600.0]);
+		let mut c = cam(Size::new(100.0, 100.0), 1.0, Size::new(800.0, 600.0));
 		c.toggle(c.center(), true);
 		assert_eq!(c.zoom(), 2.0);
 		c.toggle(c.center(), true);
@@ -933,7 +939,7 @@ mod tests {
 
 	#[test]
 	fn a_pinch_crosses_fit_and_100_percent_once_each() {
-		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
+		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
 		let fit = c.fit_k();
 		let mut ticks = 0;
 		// Fit → past 100% in small steps, then back below Fit.
@@ -952,7 +958,7 @@ mod tests {
 	#[test]
 	fn a_smooth_flight_takes_longer_and_lands_the_same() {
 		let landing = |smooth: bool| {
-			let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
+			let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
 			c.set_smooth(smooth);
 			c.zoom_to(1.0, c.center(), false);
 			let mut t = 0.0;
@@ -969,8 +975,8 @@ mod tests {
 
 	#[test]
 	fn flights_land_exactly_and_resize_refits() {
-		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
-		c.zoom_to(4.0, [100.0, 100.0], false);
+		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
+		c.zoom_to(4.0, Vec2::new(100.0, 100.0), false);
 		let target = c.flight.unwrap().to;
 		let mut now = 0.0;
 		while c.tick(now, false) {
@@ -979,22 +985,22 @@ mod tests {
 		}
 		assert_eq!(c.pose(), target);
 		c.fit(true);
-		c.set_view([400.0, 300.0]);
+		c.set_view(Size::new(400.0, 300.0));
 		// 3% of the shorter side as margin: 282 px of height to fill.
-		assert!(c.is_fit() && close(c.rect()[3], 300.0 - 2.0 * 9.0));
+		assert!(c.is_fit() && close(c.rect().h, 300.0 - 2.0 * 9.0));
 	}
 
 	#[test]
 	fn pixel_readout_maps_the_pointer_to_image_pixels() {
-		let mut c = cam([64.0, 32.0], 1.0, [640.0, 320.0]);
-		c.zoom_to(8.0, [0.0, 0.0], true);
-		c.jump(Pose { k: 8.0, origin: [10.0, 20.0] }, false);
-		assert_eq!(c.pixel_at([10.0, 20.0]), Some((0, 0)));
-		assert_eq!(c.pixel_at([17.9, 27.9]), Some((0, 0)));
-		assert_eq!(c.pixel_at([18.0, 28.0]), Some((1, 1)));
-		assert_eq!(c.pixel_at([10.0 + 63.0 * 8.0 + 7.9, 20.0]), Some((63, 0)));
-		assert_eq!(c.pixel_at([10.0 + 64.0 * 8.0, 20.0]), None);
-		assert_eq!(c.pixel_at([9.9, 20.0]), None);
+		let mut c = cam(Size::new(64.0, 32.0), 1.0, Size::new(640.0, 320.0));
+		c.zoom_to(8.0, Vec2::ZERO, true);
+		c.jump(Pose { k: 8.0, origin: Vec2::new(10.0, 20.0) }, false);
+		assert_eq!(c.pixel_at(Vec2::new(10.0, 20.0)), Some((0, 0)));
+		assert_eq!(c.pixel_at(Vec2::new(17.9, 27.9)), Some((0, 0)));
+		assert_eq!(c.pixel_at(Vec2::new(18.0, 28.0)), Some((1, 1)));
+		assert_eq!(c.pixel_at(Vec2::new(10.0 + 63.0 * 8.0 + 7.9, 20.0)), Some((63, 0)));
+		assert_eq!(c.pixel_at(Vec2::new(10.0 + 64.0 * 8.0, 20.0)), None);
+		assert_eq!(c.pixel_at(Vec2::new(9.9, 20.0)), None);
 	}
 
 	#[test]
@@ -1011,10 +1017,27 @@ mod tests {
 
 	#[test]
 	fn tiles_cover_exactly_the_visible_rect() {
-		assert_eq!(tiles_over([3000, 2000], 1024, [0.0, 0.0, 3000.0, 2000.0]), (0..3, 0..2));
-		assert_eq!(tiles_over([3000, 2000], 1024, [1023.0, 10.0, 1025.0, 20.0]), (0..2, 0..1));
-		assert_eq!(tiles_over([3000, 2000], 1024, [1024.0, 1024.0, 2048.0, 2000.0]), (1..2, 1..2));
-		assert_eq!(tiles_over([3000, 2000], 1024, [2900.0, 1990.0, 5000.0, 5000.0]), (2..3, 1..2));
-		assert_eq!(tiles_over([3000, 2000], 1024, [10.0, 10.0, 10.0, 20.0]), (0..0, 0..0));
+		assert_eq!(tiles_over([3000, 2000], 1024, Rect::new(0.0, 0.0, 3000.0, 2000.0)), (0..3, 0..2));
+		assert_eq!(
+			tiles_over(
+				[3000, 2000],
+				1024,
+				Rect::from_corners(Vec2::new(1023.0, 10.0), Vec2::new(1025.0, 20.0))
+			),
+			(0..2, 0..1)
+		);
+		assert_eq!(
+			tiles_over([3000, 2000], 1024, Rect::new(1024.0, 1024.0, 1024.0, 976.0)),
+			(1..2, 1..2)
+		);
+		assert_eq!(
+			tiles_over(
+				[3000, 2000],
+				1024,
+				Rect::from_corners(Vec2::new(2900.0, 1990.0), Vec2::new(5000.0, 5000.0))
+			),
+			(2..3, 1..2)
+		);
+		assert_eq!(tiles_over([3000, 2000], 1024, Rect::new(10.0, 10.0, 0.0, 10.0)), (0..0, 0..0));
 	}
 }

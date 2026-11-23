@@ -18,6 +18,7 @@ use std::{
 	hash::{BuildHasher, Hash},
 };
 
+use stencil_math::DVec2;
 use stencil_ui::gfx::Rect;
 
 use super::{OUT, SAMPLE_HZ};
@@ -68,9 +69,12 @@ impl Travel {
 
 	/// Its scale at eased progress `e`: the size it shows over its layout
 	/// size, per axis. The layout box must have a size.
-	pub fn scale(self, e: f64) -> [f64; 2] {
+	pub fn scale(self, e: f64) -> DVec2 {
 		let shown = self.at(e);
-		[f64::from(shown.w) / f64::from(self.to.w), f64::from(shown.h) / f64::from(self.to.h)]
+		DVec2::new(
+			f64::from(shown.w) / f64::from(self.to.w),
+			f64::from(shown.h) / f64::from(self.to.h),
+		)
 	}
 
 	/// Whether its size changes (by half a px or more).
@@ -99,40 +103,26 @@ pub enum Carrier {
 
 /// The transform (top-left origin) showing `own` at eased progress `e`
 /// under `carrier`: its translation (px) and scale.
-pub fn place(own: Travel, carrier: Carrier, e: f64) -> ([f64; 2], [f64; 2]) {
+pub fn place(own: Travel, carrier: Carrier, e: f64) -> (DVec2, DVec2) {
 	let shown = own.at(e);
 	let scale = own.scale(e);
 	let (base, parent) = match carrier {
-		Carrier::Still => ([f64::from(own.to.x), f64::from(own.to.y)], [1.0; 2]),
+		Carrier::Still => (own.to.origin().as_dvec2(), DVec2::ONE),
 		Carrier::Child(p) => {
 			let (at, s) = (p.at(e), p.scale(e));
-			(
-				[
-					f64::from(at.x) + s[0] * f64::from(own.to.x - p.to.x),
-					f64::from(at.y) + s[1] * f64::from(own.to.y - p.to.y),
-				],
-				s,
-			)
+			(at.origin().as_dvec2() + s * (own.to.origin() - p.to.origin()).as_dvec2(), s)
 		},
 		Carrier::Below(p, wrapper) => {
 			let (at, s) = (p.at(e), p.scale(e));
 			(
-				[
-					f64::from(at.x)
-						+ s[0] * f64::from(wrapper.x - p.to.x)
-						+ f64::from(own.to.x - wrapper.x),
-					f64::from(at.y)
-						+ s[1] * f64::from(wrapper.y - p.to.y)
-						+ f64::from(own.to.y - wrapper.y),
-				],
-				[1.0; 2],
+				at.origin().as_dvec2()
+					+ s * (wrapper.origin() - p.to.origin()).as_dvec2()
+					+ (own.to.origin() - wrapper.origin()).as_dvec2(),
+				DVec2::ONE,
 			)
 		},
 	};
-	([(f64::from(shown.x) - base[0]) / parent[0], (f64::from(shown.y) - base[1]) / parent[1]], [
-		scale[0] / parent[0],
-		scale[1] / parent[1],
-	])
+	((shown.origin().as_dvec2() - base) / parent, scale / parent)
 }
 
 /// Keyed boxes before and after a change, matched by key ([`plan`]).
@@ -235,19 +225,27 @@ impl<K: Eq + Hash> LayoutRun<K> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::{DRect, DSize};
+
 	use super::*;
 
-	fn rect(r: Rect) -> [f64; 4] {
-		[f64::from(r.x), f64::from(r.y), f64::from(r.w), f64::from(r.h)]
+	fn rect(r: Rect) -> DRect {
+		DRect::from(r)
 	}
 
 	/// Asserts `a` and `b` agree to 1/1000 px.
-	fn near(a: [f64; 4], b: [f64; 4]) {
-		assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} vs {b:?}");
+	fn near(a: DRect, b: DRect) {
+		assert!(
+			(a.x - b.x).abs() < 1e-3
+				&& (a.y - b.y).abs() < 1e-3
+				&& (a.w - b.w).abs() < 1e-3
+				&& (a.h - b.h).abs() < 1e-3,
+			"{a:?} vs {b:?}"
+		);
 	}
 
-	fn travel([x, y, w, h]: [f32; 4], [x2, y2, w2, h2]: [f32; 4]) -> Travel {
-		Travel { from: Rect::new(x, y, w, h), to: Rect::new(x2, y2, w2, h2) }
+	fn travel(from: Rect, to: Rect) -> Travel {
+		Travel { from, to }
 	}
 
 	#[test]
@@ -281,10 +279,10 @@ mod tests {
 		assert!(plan.duplicates.is_empty());
 		// At the start it shows exactly where it was, at the end where it is.
 		let (shift, scale) = place(c7, Carrier::Still, 0.0);
-		let start = [0.0, -24.0, 1.0, 60.0 / 72.0];
-		near([shift[0], shift[1], scale[0], scale[1]], start);
+		let start = DRect::new(0.0, -24.0, 1.0, 60.0 / 72.0);
+		near(DRect::from_origin_size(shift, DSize::from(scale)), start);
 		let (shift, scale) = place(c7, Carrier::Still, 1.0);
-		near([shift[0], shift[1], scale[0], scale[1]], [0.0, 0.0, 1.0, 1.0]);
+		near(DRect::from_origin_size(shift, DSize::from(scale)), DRect::new(0.0, 0.0, 1.0, 1.0));
 	}
 
 	#[test]
@@ -307,7 +305,7 @@ mod tests {
 
 	#[test]
 	fn an_update_mid_run_starts_from_the_box_shown_then() {
-		let travel = travel([0.0, 0.0, 100.0, 40.0], [0.0, 200.0, 140.0, 60.0]);
+		let travel = travel(Rect::new(0.0, 0.0, 100.0, 40.0), Rect::new(0.0, 200.0, 140.0, 60.0));
 		let run = LayoutRun::new(1000.0, 200.0, HashMap::from([("c7", travel)]));
 		assert!(run.active(1080.0));
 		let shown = run.current(&"c7", 1080.0).unwrap();
@@ -320,12 +318,10 @@ mod tests {
 		let next = plan(&HashMap::from([("c7", shown)]), &[("c7", back)]);
 		assert_eq!(next.moves[0].1.from, shown);
 		let (shift, scale) = place(next.moves[0].1, Carrier::Still, 0.0);
-		near([shift[0], shift[1], scale[0] * 100.0, scale[1] * 40.0], [
-			0.0,
-			f64::from(shown.y),
-			f64::from(shown.w),
-			f64::from(shown.h),
-		]);
+		near(
+			DRect::new(shift.x, shift.y, scale.x * 100.0, scale.y * 40.0),
+			DRect::new(0.0, f64::from(shown.y), f64::from(shown.w), f64::from(shown.h)),
+		);
 		assert!(!run.active(1200.0));
 		assert_eq!(run.current(&"c7", 1300.0), Some(travel.to));
 	}
@@ -335,33 +331,33 @@ mod tests {
 		// A section grows and moves down; a head inside it (a direct child)
 		// and a card in its counter-scaled body each land where their own
 		// travel says, whatever the section's scale does to them.
-		let section = travel([0.0, 0.0, 300.0, 100.0], [0.0, 50.0, 320.0, 200.0]);
-		let head = travel([10.0, 4.0, 200.0, 20.0], [12.0, 54.0, 220.0, 20.0]);
+		let section = travel(Rect::new(0.0, 0.0, 300.0, 100.0), Rect::new(0.0, 50.0, 320.0, 200.0));
+		let head = travel(Rect::new(10.0, 4.0, 200.0, 20.0), Rect::new(12.0, 54.0, 220.0, 20.0));
 		let body = Rect::new(0.0, 80.0, 320.0, 170.0);
-		let card = travel([300.0, 300.0, 280.0, 60.0], [20.0, 90.0, 280.0, 60.0]);
+		let card = travel(Rect::new(300.0, 300.0, 280.0, 60.0), Rect::new(20.0, 90.0, 280.0, 60.0));
 		for e in [0.0, 0.3, 0.75, 1.0] {
 			let (p_at, p_s) = (section.at(e), section.scale(e));
 			let (shift, scale) = place(head, Carrier::Child(section), e);
-			let shown = [
-				f64::from(p_at.x) + p_s[0] * (f64::from(head.to.x - section.to.x) + shift[0]),
-				f64::from(p_at.y) + p_s[1] * (f64::from(head.to.y - section.to.y) + shift[1]),
-				p_s[0] * scale[0] * f64::from(head.to.w),
-				p_s[1] * scale[1] * f64::from(head.to.h),
-			];
+			let shown = DRect::new(
+				f64::from(p_at.x) + p_s.x * (f64::from(head.to.x - section.to.x) + shift.x),
+				f64::from(p_at.y) + p_s.y * (f64::from(head.to.y - section.to.y) + shift.y),
+				p_s.x * scale.x * f64::from(head.to.w),
+				p_s.y * scale.y * f64::from(head.to.h),
+			);
 			near(shown, rect(head.at(e)));
 			let (shift, scale) = place(card, Carrier::Below(section, body), e);
-			let shown = [
+			let shown = DRect::new(
 				f64::from(p_at.x)
-					+ p_s[0] * f64::from(body.x - section.to.x)
+					+ p_s.x * f64::from(body.x - section.to.x)
 					+ f64::from(card.to.x - body.x)
-					+ shift[0],
+					+ shift.x,
 				f64::from(p_at.y)
-					+ p_s[1] * f64::from(body.y - section.to.y)
+					+ p_s.y * f64::from(body.y - section.to.y)
 					+ f64::from(card.to.y - body.y)
-					+ shift[1],
-				scale[0] * f64::from(card.to.w),
-				scale[1] * f64::from(card.to.h),
-			];
+					+ shift.y,
+				scale.x * f64::from(card.to.w),
+				scale.y * f64::from(card.to.h),
+			);
 			near(shown, rect(card.at(e)));
 		}
 	}

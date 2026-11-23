@@ -281,11 +281,11 @@ fn ranges_into_a_space_dropped_at_a_soft_wrap_reach_the_line_end() {
 	assert_eq!(end.1, wrapped.lines[0].y, "the caret stays on the first line");
 	assert!((end.0 - line).abs() < 0.5, "at its end: {} vs {line}", end.0);
 	let rects = wrapped.selection_rects((3, 0), (3, " and ".len()));
-	let [(x, y, w, _)] = rects[..] else {
+	let [r] = rects[..] else {
 		panic!("one rect on the first line: {rects:?}")
 	};
-	assert_eq!(y, wrapped.lines[0].y);
-	assert!((x + w - line).abs() < 0.5, "to the line end: {rects:?}");
+	assert_eq!(r.y, wrapped.lines[0].y);
+	assert!((r.x + r.w - line).abs() < 0.5, "to the line end: {rects:?}");
 	// A span of only the dropped space: the range through it covers the
 	// text before it.
 	let word = layout(&mut fonts, &[run("from", 1)], None, &para).width;
@@ -293,10 +293,10 @@ fn ranges_into_a_space_dropped_at_a_soft_wrap_reach_the_line_end() {
 	let wrapped = layout(&mut fonts, &items, Some(word + 1.0), &para);
 	assert_eq!(wrapped.lines.len(), 2);
 	let rects = wrapped.selection_rects((1, 0), (2, 1));
-	let [(x, _, w, _)] = rects[..] else {
+	let [r] = rects[..] else {
 		panic!("one rect over `from`: {rects:?}")
 	};
-	assert!(x.abs() < 0.5 && (w - word).abs() < 0.5, "{rects:?} vs {word}");
+	assert!(r.x.abs() < 0.5 && (r.w - word).abs() < 0.5, "{rects:?} vs {word}");
 }
 
 #[test]
@@ -525,8 +525,8 @@ fn lines_of(paragraph: &Paragraph, span: u32) -> Vec<usize> {
 	let mut lines: Vec<usize> = paragraph
 		.span_rects(span)
 		.iter()
-		.map(|&(_, y, _, h)| {
-			let mid = y + h * 0.5;
+		.map(|r| {
+			let mid = r.y + r.h * 0.5;
 			paragraph
 				.lines
 				.iter()
@@ -1146,8 +1146,8 @@ fn mixed_text_reorders_only_the_right_to_left_run() {
 	assert_eq!(paragraph.selection_rects((7, 0), (7, 6)).len(), 2);
 	let hebrew = paragraph.selection_rects((7, 10), (7, 4));
 	assert_eq!(hebrew.len(), 1, "{hebrew:?}");
-	assert!((hebrew[0].0 + hebrew[0].2 - x(4)).abs() < 1e-3);
-	assert!((hebrew[0].0 - x(3)).abs() > 1.0, "starts after the space");
+	assert!((hebrew[0].x + hebrew[0].w - x(4)).abs() < 1e-3);
+	assert!((hebrew[0].x - x(3)).abs() > 1.0, "starts after the space");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! surfaces.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::Output;
 use stencil_ui::{Modifiers, NodeId};
 
@@ -67,11 +68,11 @@ fn events(pane: &mut Pane) -> Vec<Value> {
 
 fn dblclick(pane: &mut Pane, el: NodeId) {
 	let r = pane.app.ui.rect(el);
-	let at = (r.x + 4.0, r.y + r.h / 2.0);
-	pane.press(at, 1);
-	pane.release(at);
-	pane.press(at, 2);
-	pane.release(at);
+	let at = (r.x + 4.0, r.center().y);
+	pane.press(Vec2::from(at), 1);
+	pane.release(Vec2::from(at));
+	pane.press(Vec2::from(at), 2);
+	pane.release(Vec2::from(at));
 }
 
 #[test]

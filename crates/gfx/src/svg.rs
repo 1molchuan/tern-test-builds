@@ -15,8 +15,8 @@ use std::{
 	},
 };
 
-use glam::{Affine2, Vec2};
 use stencil_color::Rgba;
+use stencil_math::{Affine2, Size, Vec2};
 
 use crate::{
 	BlendMode, FillRule, Filter, Layer, LineCap, LineJoin, Paint, Path, PathBuilder, Rect, Scene,
@@ -45,7 +45,7 @@ pub struct SvgGradient {
 /// threads. Raster export remains the responsibility of the image crate.
 #[derive(Debug)]
 pub struct Svg {
-	size:   [f32; 2],
+	size:   Size,
 	root:   Group,
 	/// Its shapes ([`Self::shapes`]).
 	shapes: u32,
@@ -56,12 +56,12 @@ pub struct Svg {
 impl Svg {
 	/// Converts an already parsed tree, including flattened text and uses.
 	pub fn new(tree: Arc<usvg::Tree>) -> Self {
-		let size = [tree.size().width(), tree.size().height()];
+		let size = Size::new(tree.size().width(), tree.size().height());
 		let mut shapes = 0;
 		let root = if let Some(noise) = Turbulence::detect(&tree) {
 			Group {
 				transform: Affine2::IDENTITY,
-				bounds:    Rect::new(0.0, 0.0, size[0], size[1]),
+				bounds:    Rect::from_origin_size(Vec2::ZERO, size),
 				opacity:   1.0,
 				isolate:   false,
 				children:  vec![Op::Raster(
@@ -81,7 +81,7 @@ impl Svg {
 	}
 
 	/// The intrinsic SVG canvas size in user units.
-	pub const fn size(&self) -> [f32; 2] {
+	pub const fn size(&self) -> Size {
 		self.size
 	}
 
@@ -108,8 +108,8 @@ impl Svg {
 		if rect.is_empty() {
 			return;
 		}
-		let transform = Affine2::from_translation(Vec2::new(rect.x, rect.y))
-			* Affine2::from_scale(Vec2::new(rect.w / self.size[0], rect.h / self.size[1]));
+		let transform = Affine2::from_translation(rect.origin())
+			* Affine2::from_scale(Vec2::from(rect.size() / self.size));
 		scene.push_clip(rect, crate::Radii::ZERO);
 		match &self.flat {
 			// Past its last shape a reveal draws every one of them whole.
@@ -586,7 +586,7 @@ impl Brush {
 					root:      Group::new(p.root(), false, &mut 0),
 					transform: affine(p.transform()),
 					rect:      r,
-					tile_clip: rect_path(Rect::new(0.0, 0.0, r.w, r.h)),
+					tile_clip: rect_path(Rect::from_origin_size(Vec2::ZERO, r.size())),
 				}
 			},
 		};
@@ -647,10 +647,9 @@ impl Brush {
 					for x in x0..x1 {
 						let tile = transform
 							* *pattern
-							* Affine2::from_translation(Vec2::new(
-								rect.x + x as f32 * rect.w,
-								rect.y + y as f32 * rect.h,
-							));
+							* Affine2::from_translation(
+								rect.origin() + Vec2::from(rect.size()) * Vec2::new(x as f32, y as f32),
+							);
 						scene.push_path_clip(tile_clip, FillRule::NonZero, tile);
 						root.draw(scene, tile, None, target, SvgReveal::ALL);
 						scene.pop_clip();
@@ -806,9 +805,9 @@ impl Flat {
 	/// `root` of a drawing whose canvas is `size` as a list; `None` when a
 	/// group it draws clips or masks, a brush it draws is a pattern or its
 	/// paints outgrow 32-bit indices.
-	fn new(root: &Group, size: [f32; 2]) -> Option<Self> {
+	fn new(root: &Group, size: Size) -> Option<Self> {
 		let mut flat = Self { ops: Vec::new(), paints: Vec::new() };
-		flat.group(root, Affine2::IDENTITY, Rect::new(0.0, 0.0, size[0], size[1]))?;
+		flat.group(root, Affine2::IDENTITY, Rect::from_origin_size(Vec2::ZERO, size))?;
 		flat.ops.shrink_to_fit();
 		flat.paints.shrink_to_fit();
 		Some(flat)
@@ -1045,12 +1044,7 @@ fn rect(r: tiny_skia::Rect) -> Rect {
 }
 
 fn transformed(r: Rect, t: Affine2) -> Rect {
-	let corners = [
-		Vec2::new(r.x, r.y),
-		Vec2::new(r.right(), r.y),
-		Vec2::new(r.right(), r.bottom()),
-		Vec2::new(r.x, r.bottom()),
-	];
+	let corners = r.corners();
 	let mut min = Vec2::splat(f32::INFINITY);
 	let mut max = Vec2::splat(f32::NEG_INFINITY);
 	for p in corners {
@@ -1058,7 +1052,7 @@ fn transformed(r: Rect, t: Affine2) -> Rect {
 		min = min.min(p);
 		max = max.max(p);
 	}
-	Rect::new(min.x, min.y, max.x - min.x, max.y - min.y)
+	Rect::from_corners(min, max)
 }
 
 /// usvg's stroke as gfx's style, matching `usvg::Stroke::to_tiny_skia`.
@@ -1146,7 +1140,7 @@ static NEXT_RASTER: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug)]
 pub struct Grid {
 	/// Device px from the SVG origin to its top-left texel corner.
-	pub(crate) origin:    [f32; 2],
+	pub(crate) origin:    Vec2,
 	/// Texels.
 	pub(crate) size:      [u32; 2],
 	/// The same area in user units.
@@ -1240,7 +1234,7 @@ impl DeferredSvg {
 			return None;
 		}
 		Some(Grid {
-			origin:    [x, y],
+			origin:    Vec2::new(x, y),
 			size:      [w as u32, h as u32],
 			placement: Rect::new(x / scale, y / scale, w / scale, h / scale),
 		})
@@ -1263,7 +1257,7 @@ impl DeferredSvg {
 		// render_node subtracts the absolute box even though it renders a
 		// node's relative transform. Cancel that shift before local placement.
 		let transform = Affine2::from_scale(Vec2::splat(scale))
-			* Affine2::from_translation(Vec2::new(absolute.x() - bounds.x, absolute.y() - bounds.y));
+			* Affine2::from_translation(Vec2::new(absolute.x(), absolute.y()) - bounds.origin());
 		resvg::render_node(&self.node, skia(transform), &mut pixmap.as_mut())?;
 		Some(pixmap)
 	}
@@ -1279,10 +1273,7 @@ impl DeferredSvg {
 				.get_or_init(|| self.render(1.0, self.bounds))
 				.as_ref()?;
 			let transform = Affine2::from_scale(Vec2::splat(scale))
-				* Affine2::from_translation(Vec2::new(
-					self.bounds.x - placement.x,
-					self.bounds.y - placement.y,
-				));
+				* Affine2::from_translation(self.bounds.origin() - placement.origin());
 			let quality = match &self.node {
 				usvg::Node::Image(image)
 					if matches!(

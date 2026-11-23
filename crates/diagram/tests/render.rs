@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use stencil_diagram::{Fonts, Parsed, Theme, render};
+use stencil_math::Size;
 
 fn fixtures() -> Vec<(String, String)> {
 	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -104,7 +105,7 @@ fn standalone_svgs_draw_their_labels_without_fonts() {
 	let svg = parsed.to_svg(Theme::Dark.background());
 	assert!(!svg.contains("<text"), "labels are outlines");
 	let drawn = stencil_image::svg::Svg::parse(svg.as_bytes()).expect("standalone SVG parses");
-	assert_eq!(drawn.size(), [diagram.width, diagram.height]);
+	assert_eq!(drawn.size(), Size::new(diagram.width, diagram.height));
 	let limits = stencil_image::Limits { side: 4096, pixels: 16_000_000 };
 	let raster = drawn.rasterize(1.0, None, limits).expect("rasterizes");
 	let bg = Theme::Dark.background().premultiply();
@@ -195,7 +196,8 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	let width = |label: &str| {
 		diagram(label)
 			.node_box(|id| id.contains("-A-"))
-			.expect("node A")[2]
+			.expect("node A")
+			.w
 	};
 	// Six ideographs about an em wide where Ioskeley Mono's glyphs take 0.6em,
 	// at the 12.5px label size.
@@ -320,7 +322,7 @@ fn node_boxes_match_chrome() {
 		let found = diagram
 			.node_box(|node| node.contains(id))
 			.expect("node exists");
-		for (ours, theirs) in found.iter().zip(chrome) {
+		for (ours, theirs) in [found.x, found.y, found.w, found.h].into_iter().zip(chrome) {
 			assert!((ours - theirs).abs() < 0.05, "{id}: {found:?} vs Chrome {chrome:?}");
 		}
 	}

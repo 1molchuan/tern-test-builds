@@ -11,7 +11,7 @@
 //! [`StretchSequence`], [`Hunting`]) are `start(now)` / `sample(now)` state
 //! machines whose frames say what to write into the render state.
 
-use crate::geom::Point;
+use stencil_math::DVec2;
 
 pub mod ease;
 pub mod layout;
@@ -52,13 +52,13 @@ pub use tracking::CursorTracking;
 
 /// Whether the cursor moved between two frames' samples (more than 0.01
 /// points on either axis); the first sample never counts as movement.
-pub fn mouse_moved(last: Option<Point>, mouse: Point) -> bool {
+pub fn mouse_moved(last: Option<DVec2>, mouse: DVec2) -> bool {
 	last.is_some_and(|last| (mouse.x - last.x).abs() > 0.01 || (mouse.y - last.y).abs() > 0.01)
 }
 
 /// Whether `mouse` is within tracking range ([`CursorTracking::MAX_RAW_DIST`])
 /// of the window `center`; only such movement holds the interactive frame
 /// rate. Screen points (orientation-free).
-pub fn is_near_window(mouse: Point, center: Point) -> bool {
-	(mouse.x - center.x).hypot(mouse.y - center.y) < CursorTracking::MAX_RAW_DIST
+pub fn is_near_window(mouse: DVec2, center: DVec2) -> bool {
+	(mouse - center).length() < CursorTracking::MAX_RAW_DIST
 }

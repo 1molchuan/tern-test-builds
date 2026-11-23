@@ -15,6 +15,7 @@ pub mod view;
 
 use std::collections::{HashMap, HashSet};
 
+use stencil_math::Rect;
 use stencil_ui::{
 	Document, NodeId,
 	a11y::{
@@ -84,8 +85,8 @@ pub struct Detail {
 	pub states:      Vec<String>,
 	/// Supported actions (`Click`, `Focus`).
 	pub actions:     Vec<String>,
-	/// The element's border box in viewport CSS px: `[x, y, width, height]`.
-	pub bounds:      Option<[f32; 4]>,
+	/// The element's border box in viewport CSS px.
+	pub bounds:      Option<Rect>,
 	/// Exposed ancestors from the window down to the node (or its nearest
 	/// exposed ancestor).
 	pub path:        Vec<Crumb>,
@@ -276,7 +277,7 @@ fn build(
 			})
 			.collect();
 		let rect = doc.rect_now(sel);
-		let bounds = Some([rect.x, rect.y, rect.w, rect.h]);
+		let bounds = Some(rect);
 		match nodes.get(&a11y::node_id(sel)) {
 			Some(n) => Detail {
 				node: Some(sel),

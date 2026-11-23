@@ -58,7 +58,8 @@ use stencil_kit::{
 	drag::{self, Arm, AutoScroll, Axis},
 };
 use stencil_ui::{
-	DragData, DragOps, DropOp, Event, EventKind, Modifiers, NodeId, PointerButton, TimerId, Ui, ui,
+	DragData, DragOps, DropOp, Event, EventKind, Modifiers, NodeId, PointerButton, TimerId, Ui,
+	gfx::Vec2, ui,
 };
 
 use super::{
@@ -121,7 +122,7 @@ pub struct DragState {
 	/// A drag is over the tree.
 	over:        bool,
 	/// The pointer, at the last `DragOver`.
-	pointer:     (f32, f32),
+	pointer:     Vec2,
 	/// The modifiers at the last `DragOver` (a `Drop` carries none).
 	mods:        Modifiers,
 }
@@ -186,7 +187,7 @@ pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
 	let restore = (selected && sel.len() > 1)
 		.then(|| (sel.clone(), root.key.clone(), root.filter.as_ref().is_some_and(|f| f.answered)));
 	app.tree.drag.press = Some(Press {
-		arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+		arm: Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
 		host: root.key.host,
 		paths,
 		restore,
@@ -198,7 +199,7 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	let Some(press) = &mut app.tree.drag.press else {
 		return;
 	};
-	if !press.arm.advance([ev.x, ev.y]) {
+	if !press.arm.advance(Vec2::new(ev.x, ev.y)) {
 		return;
 	}
 	let Some(Press { host, paths, restore, .. }) = app.tree.drag.press.take() else {
@@ -310,7 +311,7 @@ fn tree_over(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 	let d = &mut app.tree.drag;
 	d.over = true;
-	d.pointer = (ev.x, ev.y);
+	d.pointer = Vec2::new(ev.x, ev.y);
 	d.mods = ev.mods;
 	edge_scroll(app, ev.y);
 	let target = target_at(app, ev.target);
@@ -458,7 +459,7 @@ fn tick(app: &mut Tern) {
 	let body = app.tree.body;
 	if drag::scroll(&mut app.ui, body, speed) {
 		super::rows::scrolled(app);
-		let (x, y) = app.tree.drag.pointer;
+		let (x, y) = (app.tree.drag.pointer.x, app.tree.drag.pointer.y);
 		let lit = app
 			.ui
 			.hit_test(x, y)

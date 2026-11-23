@@ -5,6 +5,7 @@
 use std::fmt::Write;
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::Output;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Tag, Ui};
 
@@ -57,14 +58,14 @@ fn part(pane: &Pane, class: &str) -> NodeId {
 }
 
 /// A point on the first line of the text, near its start.
-fn text_start(pane: &mut Pane) -> (f32, f32) {
+fn text_start(pane: &mut Pane) -> Vec2 {
 	let text = part(pane, "sf-doc-text");
 	let r = pane.app.ui.rect(text);
-	(r.x + 2.0, r.y + 6.0)
+	r.origin() + Vec2::new(2.0, 6.0)
 }
 
 /// Double-clicks at `at`.
-fn dblclick(pane: &mut Pane, at: (f32, f32)) {
+fn dblclick(pane: &mut Pane, at: Vec2) {
 	pane.press(at, 1);
 	pane.release(at);
 	pane.press(at, 2);

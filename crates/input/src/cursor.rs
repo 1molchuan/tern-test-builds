@@ -4,6 +4,7 @@
 use std::fmt;
 
 use parking_lot::RwLock;
+use stencil_math::Vec2;
 
 /// Declares [`Cursor`] from its CSS keywords.
 macro_rules! cursors {
@@ -154,7 +155,7 @@ pub struct CursorImage {
 	pub svg:      &'static str,
 	/// The hotspot from the square's top-left, points; the cursor turns
 	/// about it.
-	pub hotspot:  (f32, f32),
+	pub hotspot:  Vec2,
 	/// The square's side, points (a unit of [`svg`](Self::svg) per point).
 	pub size:     u32,
 	/// Whether hosts draw a soft drop shadow one point below and right of

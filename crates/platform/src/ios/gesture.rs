@@ -18,7 +18,7 @@
 //! instead (not primary) until every finger lifted.
 
 use crate::{
-	Event, Modifiers, PencilAction, Point64, Pointer, PointerButton, PointerType, ScrollPhase,
+	DVec2, Event, Modifiers, PencilAction, Pointer, PointerButton, PointerType, ScrollPhase, Vec2,
 };
 
 /// How far (points) two fingers move before they commit: their centroid
@@ -40,13 +40,13 @@ pub struct Touch {
 	/// The `UITouch`'s address: stable while the contact lasts.
 	pub key:      usize,
 	/// Position in view points.
-	pub pos:      Point64,
+	pub pos:      DVec2,
 	/// Finger or pencil.
 	pub kind:     PointerType,
 	/// Normalized force (0 when the screen reports none).
 	pub pressure: f32,
-	/// Pencil tilt from vertical in degrees (`[x, y]`, see [`tilt`]).
-	pub tilt:     [f32; 2],
+	/// Pencil tilt from vertical in degrees (see [`tilt`]).
+	pub tilt:     Vec2,
 	/// `tapCount`: 1 for a single tap, 2 for a double tap, …
 	pub clicks:   u32,
 	/// `timestamp`: when, in seconds on the `CACurrentMediaTime` clock.
@@ -61,7 +61,7 @@ struct Contact {
 	/// Its pointer id.
 	id:  u32,
 	/// Last position.
-	pos: Point64,
+	pos: DVec2,
 }
 
 /// What the finger contacts are doing.
@@ -76,11 +76,11 @@ enum Mode {
 	Raw { primary: u32 },
 	/// Two fingers that have not committed yet: their distance and
 	/// centroid when the second landed.
-	Undecided { span: f64, centroid: Point64 },
+	Undecided { span: f64, centroid: DVec2 },
 	/// A pinch: the fingers' last distance.
 	Pinch { span: f64 },
 	/// A two-finger swipe: the fingers' last centroid.
-	Swipe { centroid: Point64 },
+	Swipe { centroid: DVec2 },
 	/// A gesture ended or was canceled; waiting for every finger to lift.
 	Done,
 }
@@ -171,7 +171,7 @@ impl Fingers {
 			(Mode::Raw { .. }, _) => vec![press(id, &touch, false)],
 			(Mode::Pointer(first), 2) => {
 				let [a, b] = [self.contacts[0].pos, self.contacts[1].pos];
-				self.mode = Mode::Undecided { span: distance(a, b), centroid: midpoint(a, b) };
+				self.mode = Mode::Undecided { span: a.distance(b), centroid: midpoint(a, b) };
 				vec![Event::PointerCancel { id: first }]
 			},
 			(Mode::Pinch { .. }, _) => {
@@ -181,7 +181,7 @@ impl Fingers {
 			(Mode::Swipe { centroid }, _) => {
 				self.mode = Mode::Done;
 				vec![Event::FingerSwipe {
-					pos:   centroid.into(),
+					pos:   centroid.as_vec2(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Canceled,
@@ -243,7 +243,7 @@ impl Fingers {
 			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Ended)],
 			Mode::Swipe { centroid } => {
 				vec![Event::FingerSwipe {
-					pos:   centroid.into(),
+					pos:   centroid.as_vec2(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Ended,
@@ -268,7 +268,7 @@ impl Fingers {
 			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Canceled)],
 			Mode::Swipe { centroid } => {
 				vec![Event::FingerSwipe {
-					pos:   centroid.into(),
+					pos:   centroid.as_vec2(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Canceled,
@@ -295,7 +295,7 @@ impl Fingers {
 					return Vec::new();
 				};
 				let spread = (now_span - span).abs();
-				let travel = distance(now_centroid, centroid);
+				let travel = now_centroid.distance(centroid);
 				let leans = spread >= PINCH_LEAN * travel;
 				let scaled = span > 0.0
 					&& now_span > 0.0
@@ -310,13 +310,13 @@ impl Fingers {
 					self.mode = Mode::Swipe { centroid: now_centroid };
 					vec![
 						Event::FingerSwipe {
-							pos:   centroid.into(),
+							pos:   centroid.as_vec2(),
 							dx:    0.0,
 							dy:    0.0,
 							phase: ScrollPhase::Began,
 						},
 						Event::FingerSwipe {
-							pos:   now_centroid.into(),
+							pos:   now_centroid.as_vec2(),
 							dx:    now_centroid.x - centroid.x,
 							dy:    now_centroid.y - centroid.y,
 							phase: ScrollPhase::Changed,
@@ -343,7 +343,7 @@ impl Fingers {
 				}
 				self.mode = Mode::Swipe { centroid: now };
 				vec![Event::FingerSwipe {
-					pos:   now.into(),
+					pos:   now.as_vec2(),
 					dx:    now.x - centroid.x,
 					dy:    now.y - centroid.y,
 					phase: ScrollPhase::Changed,
@@ -372,9 +372,9 @@ impl Fingers {
 	}
 
 	/// The first two finger contacts' distance and centroid.
-	fn pair(&self) -> Option<(f64, Point64)> {
+	fn pair(&self) -> Option<(f64, DVec2)> {
 		let [a, b] = [self.contacts.first()?.pos, self.contacts.get(1)?.pos];
-		Some((distance(a, b), midpoint(a, b)))
+		Some((a.distance(b), midpoint(a, b)))
 	}
 
 	/// A pinch step of `delta` at the first two finger contacts' centroid.
@@ -383,7 +383,7 @@ impl Fingers {
 			Some((_, centroid)) => centroid,
 			None => self.contacts.first().map_or_default(|c| c.pos),
 		};
-		Event::Magnify { pos: pos.into(), delta, phase }
+		Event::Magnify { pos: pos.as_vec2(), delta, phase }
 	}
 }
 
@@ -404,7 +404,7 @@ const fn pointer(id: u32, touch: &Touch, primary: bool) -> Pointer {
 /// Touch `touch` landing as pointer `id`.
 fn press(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerDown {
-		pos:     touch.pos.into(),
+		pos:     touch.pos.as_vec2(),
 		button:  PointerButton::Primary,
 		clicks:  touch.clicks.max(1),
 		pointer: pointer(id, touch, primary),
@@ -415,7 +415,7 @@ fn press(id: u32, touch: &Touch, primary: bool) -> Event {
 /// Touch `touch` moving as pointer `id`.
 fn drag(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerMove {
-		pos:     touch.pos.into(),
+		pos:     touch.pos.as_vec2(),
 		pressed: true,
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
@@ -425,21 +425,16 @@ fn drag(id: u32, touch: &Touch, primary: bool) -> Event {
 /// Touch `touch` lifting as pointer `id`.
 fn release(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerUp {
-		pos:     touch.pos.into(),
+		pos:     touch.pos.as_vec2(),
 		button:  PointerButton::Primary,
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
 	}
 }
 
-/// The distance between `a` and `b`.
-fn distance(a: Point64, b: Point64) -> f64 {
-	(a.x - b.x).hypot(a.y - b.y)
-}
-
 /// The point halfway between `a` and `b`.
-const fn midpoint(a: Point64, b: Point64) -> Point64 {
-	Point64 { x: f64::midpoint(a.x, b.x), y: f64::midpoint(a.y, b.y) }
+const fn midpoint(a: DVec2, b: DVec2) -> DVec2 {
+	DVec2 { x: f64::midpoint(a.x, b.x), y: f64::midpoint(a.y, b.y) }
 }
 
 /// Apple Pencil's tilt as W3C Pointer Events `[tiltX, tiltY]` in degrees,
@@ -448,17 +443,18 @@ const fn midpoint(a: Point64, b: Point64) -> Point64 {
 /// `atan(cos(azimuth) / tan(altitude))` and
 /// `atan(sin(azimuth) / tan(altitude))`. Upright it is 0; flat on the
 /// screen ±90 on the axis the azimuth is closest to.
-pub fn tilt(altitude: f64, azimuth: f64) -> [f32; 2] {
+pub fn tilt(altitude: f64, azimuth: f64) -> Vec2 {
 	let (sin, cos) = azimuth.sin_cos();
 	if altitude <= 0.0 {
 		return if cos.abs() >= sin.abs() {
-			[90.0_f64.copysign(cos) as f32, 0.0]
+			Vec2::new(90.0_f64.copysign(cos) as f32, 0.0)
 		} else {
-			[0.0, 90.0_f64.copysign(sin) as f32]
+			Vec2::new(0.0, 90.0_f64.copysign(sin) as f32)
 		};
 	}
 	let tan = altitude.tan();
-	[cos, sin].map(|along| (along / tan).atan().to_degrees().clamp(-90.0, 90.0) as f32)
+	let [x, y] = [cos, sin].map(|along| (along / tan).atan().to_degrees().clamp(-90.0, 90.0) as f32);
+	Vec2::new(x, y)
 }
 
 /// A `UIPencilPreferredAction` raw value as the action it names
@@ -496,10 +492,10 @@ mod tests {
 	fn touch(key: usize, x: f64, y: f64) -> Touch {
 		Touch {
 			key,
-			pos: Point64 { x, y },
+			pos: DVec2 { x, y },
 			kind: PointerType::Touch,
 			pressure: 0.0,
-			tilt: [0.0, 0.0],
+			tilt: Vec2::ZERO,
 			clicks: 1,
 			time: 0.0,
 		}
@@ -577,7 +573,7 @@ mod tests {
 			unreachable!()
 		};
 		assert!(delta.abs() < 1e-9);
-		assert_eq!(pos, crate::Point::new(150.0, 100.0));
+		assert_eq!(pos, crate::Vec2::new(150.0, 100.0));
 		let step = moved(&mut f, &[touch(2, 280.0, 100.0)]);
 		let Event::Magnify { delta, phase, .. } = step[0] else {
 			unreachable!()
@@ -751,23 +747,27 @@ mod tests {
 		assert!(matches!(
 			events[..],
 			[(Event::Magnify { pos, phase: ScrollPhase::Began, .. }, time)]
-				if pos == crate::Point::new(78.0, 0.0) && time == 6.0
+				if pos == crate::Vec2::new(78.0, 0.0) && time == 6.0
 		));
 	}
 
 	#[test]
 	fn pencil_tilt_follows_the_pointer_events_conversion() {
-		let close =
-			|a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
-		assert!(close(tilt(FRAC_PI_2, 1.0), [0.0, 0.0]));
-		assert!(close(tilt(FRAC_PI_4, 0.0), [45.0, 0.0]));
-		assert!(close(tilt(FRAC_PI_4, FRAC_PI_2), [0.0, 45.0]));
-		assert!(close(tilt(FRAC_PI_4, PI), [-45.0, 0.0]));
-		assert!(close(tilt(FRAC_PI_4, FRAC_PI_4), [35.264, 35.264]));
-		assert_eq!(tilt(0.0, 0.0), [90.0, 0.0]);
-		assert_eq!(tilt(0.0, PI), [-90.0, 0.0]);
-		assert_eq!(tilt(0.0, -FRAC_PI_2), [0.0, -90.0]);
-		assert!(tilt(1e-12, 0.3).iter().all(|t| (-90.0..=90.0).contains(t)));
+		let close = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3;
+		assert!(close(tilt(FRAC_PI_2, 1.0), Vec2::ZERO));
+		assert!(close(tilt(FRAC_PI_4, 0.0), Vec2::new(45.0, 0.0)));
+		assert!(close(tilt(FRAC_PI_4, FRAC_PI_2), Vec2::new(0.0, 45.0)));
+		assert!(close(tilt(FRAC_PI_4, PI), Vec2::new(-45.0, 0.0)));
+		assert!(close(tilt(FRAC_PI_4, FRAC_PI_4), Vec2::new(35.264, 35.264)));
+		assert_eq!(tilt(0.0, 0.0), Vec2::new(90.0, 0.0));
+		assert_eq!(tilt(0.0, PI), Vec2::new(-90.0, 0.0));
+		assert_eq!(tilt(0.0, -FRAC_PI_2), Vec2::new(0.0, -90.0));
+		assert!(
+			tilt(1e-12, 0.3)
+				.to_array()
+				.iter()
+				.all(|t| (-90.0..=90.0).contains(t))
+		);
 	}
 
 	#[test]

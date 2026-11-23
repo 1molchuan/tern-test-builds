@@ -5,17 +5,17 @@
 
 use std::fmt::Write as _;
 
-use glam::{DAffine2, DVec2};
 use stencil_color::Rgba;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DAffine2, DSize, DVec2};
 use stencil_text::{FaceId, FontSystem};
 use usvg::fontdb;
 
 use super::{ExportError, Options};
 use crate::{
 	doc::Doc,
-	geom::{self, Blend, Cap, El, Paint, Rect},
+	geom::{self, Blend, Cap, DRect, El, Paint},
 	model::{Color, Dash, Form, Geo, Id, Image, Kind, Look, Polygon, Shape, TextStyle, VAlign},
 	render::{ARROW_LABEL_PAD, ARROW_LABEL_RADIUS, ARROW_LABEL_SIZE},
 	text::{self, TextLayout},
@@ -33,7 +33,7 @@ pub(super) struct Written {
 	/// The document.
 	pub svg:  String,
 	/// The view box, page units.
-	pub view: Rect,
+	pub view: DRect,
 }
 
 /// Writes the shapes `ids` and their descendants (everything when `None`,
@@ -76,7 +76,7 @@ pub(super) fn write(
 	}
 	let view = match (options.frame, w.bounds) {
 		(Some(frame), _) => frame,
-		(None, Some(bounds)) => bounds.inflate(options.padding.max(0.0)),
+		(None, Some(bounds)) => bounds.outset(options.padding.max(0.0)),
 		(None, None) => return Err(ExportError::Empty),
 	};
 	let mut svg = String::with_capacity(512);
@@ -179,11 +179,11 @@ struct Block<'t> {
 	/// The style it was laid out in.
 	style:  TextStyle,
 	/// The layout box: its top-left and width (alignment), its height.
-	rect:   Rect,
+	rect:   DRect,
 	/// Clip to this box (a label overflowing its shape).
-	clip:   Option<Rect>,
+	clip:   Option<DRect>,
 	/// An arrow label's paper pill.
-	pill:   Option<Rect>,
+	pill:   Option<DRect>,
 }
 
 struct Writer<'a> {
@@ -193,7 +193,7 @@ struct Writer<'a> {
 	fonts:   &'a mut FontSystem,
 	body:    String,
 	/// Page bounds of everything written so far.
-	bounds:  Option<Rect>,
+	bounds:  Option<DRect>,
 	/// Clip paths written so far (their ids).
 	clips:   usize,
 	/// The colors of the hatching patterns written so far (their ids).
@@ -383,14 +383,14 @@ impl Writer<'_> {
 	/// Writes a sticky note's shadows ([`geom::NOTE_LIFT`]) under its local
 	/// box `rect`: each a black box blurred by a filter covering all it
 	/// reaches, as the renderer draws them.
-	fn lift(&mut self, rect: &Rect) {
+	fn lift(&mut self, rect: &DRect) {
 		let dark = usize::from(self.theme.dark);
 		for lift in geom::NOTE_LIFT {
 			let id = self.lifts;
 			self.lifts += 1;
-			let r = rect.inflate(lift.spread);
-			let r = Rect { y: r.y + lift.dy, ..r };
-			let area = r.inflate(lift.blur * 1.5);
+			let r = rect.outset(lift.spread);
+			let r = DRect { y: r.y + lift.dy, ..r };
+			let area = r.outset(lift.blur * 1.5);
 			let _ = write!(
 				self.body,
 				"<filter id=\"lift{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" \
@@ -434,7 +434,7 @@ impl Writer<'_> {
 				Block { layout, text: &label.text, style, rect, clip, pill: None }
 			},
 			Kind::Text(t) if !t.text.is_empty() => {
-				let area = geom::text_box(shape).unwrap_or_else(|| Rect::new(0.0, 0.0, t.w, t.h));
+				let area = geom::text_box(shape).unwrap_or_else(|| DRect::new(0.0, 0.0, t.w, t.h));
 				let width = (!t.autosize).then_some(area.w);
 				let layout = text::layout(self.fonts, &t.text, &t.style, look, width);
 				let mut rect = placed(&layout, area, t.style.valign);
@@ -454,8 +454,8 @@ impl Writer<'_> {
 				let layout = text::layout(self.fonts, label, &style, look, None);
 				let center = geom::arrow_label_at(a);
 				let (w, h) = (layout.width, layout.height);
-				let rect = Rect::new(center.x - w * 0.5, center.y - h * 0.5, w, h);
-				let pill = Rect::new(
+				let rect = DRect::from_center_size(center, DSize::new(w, h));
+				let pill = DRect::new(
 					rect.x - ARROW_LABEL_PAD.x,
 					rect.y - ARROW_LABEL_PAD.y,
 					rect.w + 2.0 * ARROW_LABEL_PAD.x,
@@ -724,18 +724,18 @@ impl Writer<'_> {
 
 /// The layout's box inside `area`, by vertical alignment (never above the
 /// area's top); the renderer's placement.
-fn placed(layout: &TextLayout, area: Rect, valign: VAlign) -> Rect {
+fn placed(layout: &TextLayout, area: DRect, valign: VAlign) -> DRect {
 	let slack = (area.h - layout.height).max(0.0);
 	let dy = match valign {
 		VAlign::Top => 0.0,
 		VAlign::Middle => slack * 0.5,
 		VAlign::Bottom => slack,
 	};
-	Rect::new(area.x, area.y + dy, area.w, layout.height)
+	DRect { y: area.y + dy, h: layout.height, ..area }
 }
 
 /// Whether the layout spills out of `area` (a label at the smallest size).
-fn overflows(layout: &TextLayout, area: Rect) -> bool {
+fn overflows(layout: &TextLayout, area: DRect) -> bool {
 	layout.height > area.h + 0.5 || layout.width > area.w + 0.5
 }
 

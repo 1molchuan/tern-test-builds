@@ -424,8 +424,12 @@ impl PatternEditor {
 		{
 			return;
 		}
-		let [w, h] = look.size();
-		self.ui.style(grid).set(P::Width, w).set(P::Height, h);
+		let size = look.size();
+		self
+			.ui
+			.style(grid)
+			.set(P::Width, size.w)
+			.set(P::Height, size.h);
 		self.ui.set_painted(grid, look);
 	}
 

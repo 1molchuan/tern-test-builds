@@ -425,7 +425,7 @@ mod tests {
 		p.target.app.ui.on(list, EventKind::Click, |_, _| {});
 		// The highlight draws the overlay, which no count may include.
 		p.send(Top::Highlight(Some(Highlight::Rect {
-			rect:  [0.0, 0.0, 10.0, 10.0],
+			rect:  stencil_math::Rect::new(0.0, 0.0, 10.0, 10.0),
 			label: "x".into(),
 		})));
 		p.settle();

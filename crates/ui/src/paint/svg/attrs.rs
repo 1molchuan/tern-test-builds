@@ -1,7 +1,7 @@
 //! SVG attribute micro-syntaxes: numbers and lengths, `viewBox`,
 //! `preserveAspectRatio`, `transform` lists and `url(#id)` references.
 
-use glam::{Affine2, Vec2};
+use stencil_math::{Affine2, Rect, Vec2};
 
 use crate::{Atom, AttrValue, Node, gfx::svg_path::Scanner};
 
@@ -118,13 +118,13 @@ pub fn text(n: &Node, name: Name) -> Option<std::borrow::Cow<'_, str>> {
 	value(n, name)?.text()
 }
 
-/// `viewBox` as `[min-x, min-y, width, height]`; `None` when absent or
-/// invalid (negative size).
-pub fn view_box(n: &Node) -> Option<[f32; 4]> {
+/// `viewBox` as a rect (`min-x`, `min-y`, width, height); `None` when absent
+/// or invalid (negative size).
+pub fn view_box(n: &Node) -> Option<Rect> {
 	let text = text(n, Name::ViewBox)?;
 	let mut sc = Scanner { b: text.as_bytes(), i: 0 };
 	let v = [sc.number()?, sc.number()?, sc.number()?, sc.number()?];
-	(v[2] >= 0.0 && v[3] >= 0.0).then_some(v)
+	(v[2] >= 0.0 && v[3] >= 0.0).then_some(Rect::new(v[0], v[1], v[2], v[3]))
 }
 
 /// `preserveAspectRatio`: alignment fractions (`None` for `none`) and
@@ -132,7 +132,7 @@ pub fn view_box(n: &Node) -> Option<[f32; 4]> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aspect {
 	/// `x`/`y` alignment as `0`, `0.5` or `1`; `None` stretches.
-	pub align: Option<[f32; 2]>,
+	pub align: Option<Vec2>,
 	/// `slice` (cover) instead of `meet` (contain).
 	pub slice: bool,
 }
@@ -140,7 +140,7 @@ pub struct Aspect {
 impl Aspect {
 	/// Parses the attribute (default `xMidYMid meet`).
 	pub fn of(n: &Node) -> Self {
-		let mut out = Self { align: Some([0.5, 0.5]), slice: false };
+		let mut out = Self { align: Some(Vec2::new(0.5, 0.5)), slice: false };
 		let Some(text) = text(n, Name::PreserveAspectRatio) else {
 			return out;
 		};
@@ -155,7 +155,7 @@ impl Aspect {
 					_ => None,
 				};
 				if let (Some(x), Some(y)) = (axis(&a[1..4]), axis(&a[5..8])) {
-					out.align = Some([x, y]);
+					out.align = Some(Vec2::new(x, y));
 				}
 			},
 			_ => {},
@@ -165,10 +165,10 @@ impl Aspect {
 	}
 
 	/// Maps `view_box` into a `w`×`h` viewport at the origin.
-	pub fn map(self, view_box: [f32; 4], w: f32, h: f32) -> Affine2 {
-		let [vx, vy, vw, vh] = view_box;
+	pub fn map(self, view_box: Rect, w: f32, h: f32) -> Affine2 {
+		let Rect { x: vx, y: vy, w: vw, h: vh } = view_box;
 		let (sx, sy) = (w / vw, h / vh);
-		let Some([ax, ay]) = self.align else {
+		let Some(Vec2 { x: ax, y: ay }) = self.align else {
 			return Affine2::from_scale(Vec2::new(sx, sy))
 				* Affine2::from_translation(Vec2::new(-vx, -vy));
 		};
@@ -276,12 +276,12 @@ mod tests {
 
 	#[test]
 	fn aspect_ratio_meet_and_slice() {
-		let meet = Aspect { align: Some([0.5, 0.5]), slice: false };
-		let m = meet.map([0.0, 0.0, 100.0, 50.0], 200.0, 200.0);
+		let meet = Aspect { align: Some(Vec2::new(0.5, 0.5)), slice: false };
+		let m = meet.map(Rect::new(0.0, 0.0, 100.0, 50.0), 200.0, 200.0);
 		assert_eq!(m.transform_point2(Vec2::new(0.0, 0.0)), Vec2::new(0.0, 50.0));
 		assert_eq!(m.transform_point2(Vec2::new(100.0, 50.0)), Vec2::new(200.0, 150.0));
-		let slice = Aspect { align: Some([0.0, 0.0]), slice: true };
-		let m = slice.map([10.0, 0.0, 100.0, 50.0], 200.0, 200.0);
+		let slice = Aspect { align: Some(Vec2::new(0.0, 0.0)), slice: true };
+		let m = slice.map(Rect::new(10.0, 0.0, 100.0, 50.0), 200.0, 200.0);
 		assert_eq!(m.transform_point2(Vec2::new(10.0, 0.0)), Vec2::ZERO);
 		assert_eq!(m.transform_point2(Vec2::new(20.0, 0.0)), Vec2::new(40.0, 0.0));
 	}

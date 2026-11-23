@@ -585,20 +585,20 @@ fn client_rects_are_transformed_object_bounding_boxes() {
 	let kids = doc.children(root).to_vec();
 	let (dot, g, hidden, defs) = (kids[0], kids[1], kids[2], kids[3]);
 	let path = doc.children(g)[0];
-	let close = |r: gfx::Rect, e: [f32; 4]| {
+	let close = |r: gfx::Rect, e: gfx::Rect| {
 		assert!(
-			(r.x - e[0]).abs() < 0.01
-				&& (r.y - e[1]).abs() < 0.01
-				&& (r.w - e[2]).abs() < 0.01
-				&& (r.h - e[3]).abs() < 0.01,
+			(r.x - e.x).abs() < 0.01
+				&& (r.y - e.y).abs() < 0.01
+				&& (r.w - e.w).abs() < 0.01
+				&& (r.h - e.h).abs() < 0.01,
 			"{r:?} vs {e:?}"
 		);
 	};
 	// user → CSS: ×0.5 (viewBox) ×2 (transform) = ×1, offset (10, 20).
-	close(doc.rect(dot), [40.0, 40.0, 20.0, 20.0]);
+	close(doc.rect(dot), gfx::Rect::new(40.0, 40.0, 20.0, 20.0));
 	// Cubic extrema: y reaches 50 - 0.75·50 = 12.5.
-	close(doc.rect(path), [110.0, 32.5, 100.0, 37.5]);
-	close(doc.rect(g), [110.0, 32.5, 100.0, 77.5]);
+	close(doc.rect(path), gfx::Rect::new(110.0, 32.5, 100.0, 37.5));
+	close(doc.rect(g), gfx::Rect::new(110.0, 32.5, 100.0, 77.5));
 	assert_eq!(doc.rect(doc.children(hidden)[0]), gfx::Rect::default());
 	let stop = doc.children(doc.children(defs)[0])[0];
 	assert_eq!(doc.rect(stop), gfx::Rect::default());

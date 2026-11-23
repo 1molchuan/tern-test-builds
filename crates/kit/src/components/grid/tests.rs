@@ -4,6 +4,7 @@
 
 use std::{borrow::Cow, ops::Range};
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	HasUi, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Ui,
 	settle_items,
@@ -113,11 +114,11 @@ impl App {
 	}
 
 	/// Viewport center of the element showing `p`.
-	fn center(&mut self, p: Pos) -> [f32; 2] {
+	fn center(&mut self, p: Pos) -> Vec2 {
 		self.frame();
 		let node = self.grid().cell_node(p).expect("cell mounted");
 		let r = self.ui.rect(node);
-		[r.x + r.w / 2.0, r.y + r.h / 2.0]
+		r.center()
 	}
 
 	fn input(&mut self, event: InputEvent) {
@@ -126,13 +127,14 @@ impl App {
 		self.frame();
 	}
 
-	fn press(&mut self, [x, y]: [f32; 2], button: PointerButton, mods: Modifiers, clicks: u32) {
+	fn press(&mut self, point: Vec2, button: PointerButton, mods: Modifiers, clicks: u32) {
+		let (x, y) = (point.x, point.y);
 		let pointer = Pointer::MOUSE;
 		self.input(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
 		self.input(InputEvent::PointerUp { x, y, button, pointer, mods });
 	}
 
-	fn click(&mut self, at: [f32; 2], mods: Modifiers) {
+	fn click(&mut self, at: Vec2, mods: Modifiers) {
 		self.press(at, PointerButton::Primary, mods, 1);
 	}
 
@@ -219,7 +221,7 @@ fn a_million_rows_mount_only_the_view_and_ask_for_their_pages() {
 	let r = app.ui.rect(node);
 	assert!((r.y + r.h - 300.0).abs() < 1.0, "last row at {}..{}", r.y, r.y + r.h);
 	let root = app.grid().root();
-	app.click([r.x + r.w / 2.0, r.y + r.h / 2.0], NONE);
+	app.click(r.center(), NONE);
 	assert_eq!(app.grid().current(), Some(Pos::new(999_999, 199)));
 	assert_eq!(app.focused(), Some(root));
 }
@@ -258,10 +260,10 @@ fn clicks_extend_toggle_and_keys_move_the_current_cell() {
 fn row_numbers_select_rows_and_secondary_clicks_open_menus() {
 	let mut app = mount(50, 6, 0..50);
 	let cell = app.center(Pos::new(2, 0));
-	let number = [10.0, cell[1]];
+	let number = Vec2::new(10.0, cell.y);
 	app.click(number, NONE);
 	assert_eq!(app.grid().selection().full_rows(6), [2..3]);
-	let below = [10.0, app.center(Pos::new(4, 0))[1]];
+	let below = Vec2::new(10.0, app.center(Pos::new(4, 0)).y);
 	app.click(below, SHIFT);
 	assert_eq!(app.grid().selection().full_rows(6), [2..5]);
 
@@ -342,7 +344,7 @@ fn header_clicks_go_to_the_app_and_edges_resize_selected_columns() {
 	let mut app = mount(10, 5, 0..10);
 	let head = |app: &mut App, col: usize| {
 		let p = app.center(Pos::new(0, col));
-		[p[0], 15.0]
+		Vec2::new(p.x, 15.0)
 	};
 	let at = head(&mut app, 1);
 	app.click(at, NONE);
@@ -398,9 +400,9 @@ fn under_a_zoom_hits_resizes_and_reveals_work_in_the_grids_own_px() {
 		.expect("mounted")
 		.scroll_to(ui, model, Pos::new(40, 6), false);
 	ui.update(0.0);
-	let [x, y] = app.center(Pos::new(40, 6));
+	let Vec2 { x, y } = app.center(Pos::new(40, 6));
 	assert!((0.0..600.0).contains(&x) && (0.0..300.0).contains(&y), "shown at {x},{y}");
-	app.click([x, y], NONE);
+	app.click(Vec2::new(x, y), NONE);
 	assert_eq!(app.grid().current(), Some(Pos::new(40, 6)));
 }
 
@@ -419,7 +421,7 @@ fn frozen_columns_stay_under_the_pointer_while_the_rest_scrolls() {
 	assert_eq!(app.grid().current(), Some(Pos::new(2, 0)));
 	assert_eq!(app.center(Pos::new(2, 0)), frozen, "the frozen cell did not move");
 	// Past it, content x maps to the scrolled column under the pointer.
-	let next = [frozen[0] + 100.0, frozen[1]];
+	let next = Vec2::new(frozen.x + 100.0, frozen.y);
 	app.click(next, NONE);
 	let col = app.grid().current().expect("current").col;
 	assert!(col > 5, "column {col} under the pointer");

@@ -18,6 +18,7 @@ use stencil_encoding::{
 	hex,
 };
 use stencil_kit::Theme;
+use stencil_math::Size;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, SpineWidth, Tags, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx};
@@ -29,7 +30,7 @@ const SCALE: f32 = 2.0;
 /// Terminal font size and cell (Ioskeley Mono Term advances 0.6 em).
 const FONT: f32 = 12.5;
 /// The terminal cell (w, h) in px.
-const CELL: (f32, f32) = (7.5, 18.0);
+const CELL: Size = Size::new(7.5, 18.0);
 
 /// The gallery app.
 struct App {
@@ -113,7 +114,7 @@ fn main() {
 				font: FONT,
 				ui_font: FONT,
 				cell: CELL,
-				advance: CELL.0,
+				advance: CELL.w,
 				now,
 				visible: true,
 				sized_headings: false,

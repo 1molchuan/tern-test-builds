@@ -6,6 +6,7 @@ use stencil_gfx::{
 	Filter, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu, GpuChoice, GpuOptions, Image,
 	Layer, LinearGradient, Paint, Radii, Rect, Renderer, Scene, Shadow, Stop,
 };
+use stencil_math::Vec2;
 
 /// Every key rasterizes to an opaque 3x3 block whose top sits 3 px above the
 /// baseline.
@@ -32,8 +33,8 @@ fn scene() -> Scene {
 		Rect::new(0.0, 0.0, 160.0, 120.0),
 		Radii::ZERO,
 		&Paint::Linear(LinearGradient {
-			start:     [0.0, 0.0],
-			end:       [160.0, 120.0],
+			start:     Vec2::new(0.0, 0.0),
+			end:       Vec2::new(160.0, 120.0),
 			stops:     vec![Stop { offset: 0.0, color: Rgba::new(0.1, 0.2, 0.8, 1.0) }, Stop {
 				offset: 1.0,
 				color:  Rgba::new(0.9, 0.5, 0.1, 1.0),
@@ -44,7 +45,7 @@ fn scene() -> Scene {
 	);
 	let card = Rect::new(20.0, 20.0, 80.0, 50.0);
 	scene.shadow(card, Radii::all(10.0), &Shadow {
-		offset: [0.0, 4.0],
+		offset: Vec2::new(0.0, 4.0),
 		blur:   12.0,
 		spread: 0.0,
 		color:  Rgba::new(0.0, 0.0, 0.0, 0.5),
@@ -66,7 +67,7 @@ fn scene() -> Scene {
 	scene.fill_path(
 		&path.finish().expect("path"),
 		stencil_gfx::FillRule::NonZero,
-		glam::Affine2::IDENTITY,
+		stencil_math::Affine2::IDENTITY,
 		&Paint::Solid(Rgba::new(0.0, 0.6, 0.3, 0.8)),
 	);
 	let glyphs: Vec<GlyphInstance> = (0..8)

@@ -1420,7 +1420,7 @@ fn patch_row<A: HasUi>(
 	let row = drawn.el;
 	let fresh = drawn.marker.is_none();
 	let steps = local.borrow().steps;
-	let cell = cx.st.css(cx.env.cell.0);
+	let cell = cx.st.css(cx.env.cell.w);
 	let note_resize =
 		!original && drawn.cell != cell && !row_values(value, "annotations").is_empty();
 	let equal = &drawn.value == value;

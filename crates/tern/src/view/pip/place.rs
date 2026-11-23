@@ -9,7 +9,6 @@ use super::*;
 pub fn plan(app: &mut Tern) {
 	let _span = tracing::trace_span!("pip_layout").entered();
 	let size = app.ui.box_size(app.stage.root());
-	let size = [size.w, size.h];
 	app.pip.stage = size;
 	let (placed, tabs) = compute(app, size);
 	app.pip.next = placed;
@@ -17,12 +16,12 @@ pub fn plan(app: &mut Tern) {
 }
 
 /// [`plan`]'s layout on a stage of `size` px.
-pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stashed>) {
+pub(super) fn compute(app: &mut Tern, size: stencil_math::Size) -> (Vec<Placed>, Vec<Stashed>) {
 	let Some(tab) = app.session.tab() else {
 		return (Vec::new(), Vec::new());
 	};
 	// Not laid out yet (the first frame): nothing to place against.
-	if size[0] <= 0.0 || size[1] <= 0.0 {
+	if size.w <= 0.0 || size.h <= 0.0 {
 		return (Vec::new(), Vec::new());
 	}
 	let rects = laid_rects(tab);
@@ -53,9 +52,9 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 	for &(owner, o) in &rects {
 		let f = framing(o, size, l, head);
 		let room = roomy(&f, l);
-		let size_of = |app: &Tern, pip: &crate::layout::Pip, mode: Mode| -> (f32, f32) {
+		let size_of = |app: &Tern, pip: &crate::layout::Pip, mode: Mode| -> Size {
 			if mode == Mode::Expanded {
-				return (f.px.w, f.px.h);
+				return f.px.size();
 			}
 			let live = app.pip.sizing.filter(|s| s.pane == pip.pane).map(|s| s.now);
 			let want = live.unwrap_or_else(|| {
@@ -83,7 +82,7 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 			let top = Corner::of(side_right, false);
 			let bottom = Corner::of(side_right, true);
 			// Each column: its cards (newest first) with their sizes.
-			let column = |c: Corner| -> Vec<(u64, Mode, (f32, f32))> {
+			let column = |c: Corner| -> Vec<(u64, Mode, Size)> {
 				crate::layout::stack(&pips, owner, c)
 					.into_iter()
 					.map(|pane| {
@@ -102,16 +101,16 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 				continue;
 			}
 			let avail = f.px.h - 2.0 * l.inset;
-			let height = |c: &[(u64, Mode, (f32, f32))], decked: bool| -> f32 {
+			let height = |c: &[(u64, Mode, Size)], decked: bool| -> f32 {
 				if c.is_empty() {
 					return 0.0;
 				}
 				#[expect(clippy::cast_precision_loss, reason = "a handful of cards")]
 				let (peeks, gaps) = ((c.len() - 1).min(3) as f32, (c.len() - 1) as f32);
 				if decked {
-					return c[0].2.1 + PEEK * peeks;
+					return c[0].2.h + PEEK * peeks;
 				}
-				c.iter().map(|x| x.2.1).sum::<f32>() + GAP * gaps
+				c.iter().map(|x| x.2.h).sum::<f32>() + GAP * gaps
 			};
 			let mut decked = [false, false];
 			let total = |d: [bool; 2]| {
@@ -141,10 +140,10 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 				let step = if fanned && col.len() > 1 {
 					#[expect(clippy::cast_precision_loss, reason = "few cards")]
 					let fit =
-						(room_here - col.last().map_or_default(|x| x.2.1)) / (col.len() - 1) as f32;
+						(room_here - col.last().map_or_default(|x| x.2.h)) / (col.len() - 1) as f32;
 					let natural = col
 						.iter()
-						.map(|x| x.2.1 + GAP)
+						.map(|x| x.2.h + GAP)
 						.fold(f32::INFINITY, f32::min);
 					Some(fit.min(natural).max(PEEK * 2.0))
 				} else {
@@ -168,7 +167,7 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 					} else {
 						corner_box(&f, *corner, sz, at, l.inset)
 					};
-					off += sz.1 + GAP;
+					off += sz.h + GAP;
 					let z = if Some(pane) == dragged {
 						27
 					} else if mode != Mode::Glance || pane == focus {
@@ -203,15 +202,13 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 		// Focused and dragged cards may cover others for a while.
 		let resting =
 			|p: &Placed| p.mode == Mode::Glance && p.deck != Deck::Hidden && Some(p.pane) != dragged;
-		let mut bounds: [Option<(f32, f32, f32, f32)>; 4] = [None; 4];
+		let mut bounds: [Option<(Vec2, Vec2)>; 4] = [None; 4];
 		for p in placed[first..].iter().filter(|p| resting(p)) {
 			let i = corner_idx(p.corner);
 			let b = &mut bounds[i];
 			*b = Some(match *b {
-				Some((x0, y0, x1, y1)) => {
-					(x0.min(p.bx.x), y0.min(p.bx.y), x1.max(p.bx.x + p.bx.w), y1.max(p.bx.y + p.bx.h))
-				},
-				None => (p.bx.x, p.bx.y, p.bx.x + p.bx.w, p.bx.y + p.bx.h),
+				Some((lo, hi)) => (lo.min(p.bx.origin()), hi.max(p.bx.max())),
+				None => (p.bx.origin(), p.bx.max()),
 			});
 		}
 		let mut eliminated = [false; 4];
@@ -221,10 +218,10 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 				if eliminated[li] || eliminated[ri] {
 					continue;
 				}
-				let (Some(lb), Some(rb)) = (bounds[li], bounds[ri]) else {
+				let (Some((llo, lhi)), Some((rlo, rhi))) = (bounds[li], bounds[ri]) else {
 					continue;
 				};
-				if lb.2 + GAP <= rb.0 || lb.3 <= rb.1 || rb.3 <= lb.1 {
+				if lhi.x + GAP <= rlo.x || lhi.y <= rlo.y || rhi.y <= llo.y {
 					continue;
 				}
 				let ((ls, le), (rs, re)) = (corner_ranges[li], corner_ranges[ri]);
@@ -268,23 +265,23 @@ pub(super) fn compute(app: &mut Tern, size: [f32; 2]) -> (Vec<Placed>, Vec<Stash
 			let sz = clamp_size(p.size, &f, Mode::Glance, None);
 			let slot = corner_box(&f, p.corner, sz, 0.0, l.inset);
 			let x = if side == Side::Right {
-				f.px.x + f.px.w - TAB.0
+				f.px.x + f.px.w - TAB.w
 			} else {
 				f.px.x
 			};
 			let lo = f.px.y + 4.0;
-			let hi = (f.px.y + f.px.h - TAB.1 - 4.0).max(lo);
-			let mut y = (slot.y + slot.h / 2.0 - TAB.1 / 2.0).clamp(lo, hi);
+			let hi = (f.px.y + f.px.h - TAB.h - 4.0).max(lo);
+			let mut y = (slot.center().y - TAB.h / 2.0).clamp(lo, hi);
 			while tabs
 				.iter()
-				.any(|t| t.side == side && t.frame.px == f.px && (t.bx.y - y).abs() < TAB.1 + TAB_GAP)
+				.any(|t| t.side == side && t.frame.px == f.px && (t.bx.y - y).abs() < TAB.h + TAB_GAP)
 			{
-				y += TAB.1 + TAB_GAP;
+				y += TAB.h + TAB_GAP;
 			}
 			tabs.push(Stashed {
 				pane: p.pane,
 				side,
-				bx: gfx::Rect::new(x, y.min(hi + TAB.1), TAB.0, TAB.1),
+				bx: gfx::Rect::new(x, y.min(hi + TAB.h), TAB.w, TAB.h),
 				frame: f,
 			});
 		}

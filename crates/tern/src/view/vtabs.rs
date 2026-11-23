@@ -61,7 +61,7 @@ use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, ScrollPhase,
 	anim::Fill,
 	css::{Keyword, Property},
-	gfx::Rect,
+	gfx::{Rect, Vec2},
 	ui,
 };
 
@@ -257,8 +257,8 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 /// a trackpad gesture moves one tab once it travels [`WHEEL_STEP`], and its
 /// coast none, so a swipe never skips tabs. Sideways travel scrolls as ever.
 fn wheel(app: &mut Tern, ev: &mut Event) {
-	let [dx, dy] = ev.delta;
-	if !app.session.settings.wheel_tabs || dy.abs() <= dx.abs() {
+	let d = ev.delta;
+	if !app.session.settings.wheel_tabs || d.y.abs() <= d.x.abs() {
 		return;
 	}
 	ev.prevent();
@@ -271,7 +271,7 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 			vt.wheel = 0.0;
 			vt.wheeled = false;
 		}
-		vt.wheel += dy;
+		vt.wheel += d.y;
 		if vt.wheeled || vt.wheel.abs() < WHEEL_STEP {
 			return;
 		}
@@ -282,7 +282,7 @@ fn wheel(app: &mut Tern, ev: &mut Event) {
 		vt.wheeled = ev.phase != ScrollPhase::None;
 		step
 	} else {
-		dy.signum()
+		d.y.signum()
 	};
 	let Some(shown) = &vt.shown else {
 		return;
@@ -1035,12 +1035,11 @@ pub fn toggle(app: &mut Tern) {
 		}
 		// The travel is in the tab's px, at the frame's zoom.
 		let zoom = app.ui.zoom_of(node);
-		let (dx, dy, fade) = from
+		let (d, fade) = from
 			.iter()
 			.find(|(t, _)| *t == tab)
-			.map_or((-16.0, 0.0, "0"), |(_, r)| {
-				(f64::from(zoom.local(r.x - to.x)), f64::from(zoom.local(r.y - to.y)), ".55")
-			});
+			.map_or((Vec2::new(-16.0, 0.0), "0"), |(_, r)| (r.origin() - to.origin(), ".55"));
+		let (dx, dy) = (f64::from(zoom.local(d.x)), f64::from(zoom.local(d.y)));
 		let keys = frames([
 			Frame::new()
 				.set(Property::Transform, format!("translate({dx:.1}px,{dy:.1}px)"))
@@ -1209,7 +1208,7 @@ mod tests {
 			})
 			.expect("another session's row shows");
 		let r = app.ui.rect(row);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let c = r.center();
 		let pointer = Pointer {
 			kind: PointerType::Touch,
 			id: 1,
@@ -1220,11 +1219,11 @@ mod tests {
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
 
-		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-		input(&mut app, InputEvent::PointerMove { x, y: y - 60.0, pointer, mods });
-		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
+		input(&mut app, InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x: c.x, y: c.y - 60.0, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x: c.x, y: c.y - 120.0, pointer, mods });
 		assert!(app.ui.node(list).scroll[1] > rest, "the finger panned the list");
-		input(&mut app, InputEvent::PointerUp { x, y: y - 120.0, button, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y - 120.0, button, pointer, mods });
 		app.render();
 		assert_eq!(
 			(app.session.space, app.session.nav.active),
@@ -1234,9 +1233,9 @@ mod tests {
 
 		app.ui.update(4000.0);
 		let r = app.ui.rect(row);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		let c = r.center();
+		input(&mut app, InputEvent::PointerDown { x: c.x, y: c.y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
 		app.render();
 		let index = app.session.tab_index(tab).expect("the tab");
 		assert_eq!(app.session.nav.active, index, "the tap selected the row's tab");
@@ -1255,11 +1254,11 @@ mod tests {
 		app.ui.update(3000.0);
 		let list = app.vtabs.list;
 		let b = app.ui.rect(list);
-		let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+		let c = b.center();
 		let wheel = |app: &mut Tern, dy: f32, precise: bool, phase: ScrollPhase| {
 			let momentum = ScrollPhase::None;
 			let mods = Modifiers::default();
-			let ev = InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods };
+			let ev = InputEvent::Wheel { x: c.x, y: c.y, dx: 0.0, dy, precise, phase, momentum, mods };
 			Ui::handle_input(app, ev);
 			app.render();
 		};

@@ -11,12 +11,10 @@
 
 pub mod view;
 
+use stencil_math::{Mat4, Vec3};
 use stencil_ui::{
 	Document,
-	gfx::{
-		self,
-		glam::{Mat4, Vec3, Vec4},
-	},
+	gfx::{self, Rect, Vec2},
 };
 
 use crate::{agent::Cx, link::Tab};
@@ -31,17 +29,16 @@ pub struct Layer {
 	pub depth:        usize,
 	/// The enclosing layer's index.
 	pub parent:       Option<usize>,
-	/// Content bounds in the layer's own px `[x, y, w, h]`.
-	pub bounds:       [f32; 4],
+	/// Content bounds in the layer's own px.
+	pub bounds:       Rect,
 	/// Its bounds in viewport CSS px through every transform above it.
-	pub rect:         [f32; 4],
+	pub rect:         Rect,
 	/// Group opacity.
 	pub opacity:      f32,
 	/// Its transform to the parent's px as CSS (`None`: identity).
 	pub transform:    Option<String>,
-	/// Rounded clip `[x, y, w, h]` in the layer's px, with its largest
-	/// radius.
-	pub clip:         Option<([f32; 4], f32)>,
+	/// Rounded clip in the layer's px, with its largest radius.
+	pub clip:         Option<(Rect, f32)>,
 	/// It clips to an analytic shape.
 	pub shape:        bool,
 	/// The gradient mask's kind (`Linear`, `Radial`).
@@ -183,16 +180,16 @@ pub fn layers(doc: &Document) -> Vec<Layer> {
 		out.push(Layer {
 			depth,
 			parent,
-			bounds: [b.x, b.y, b.w, b.h],
+			bounds: b,
 			rect: map_rect(&world, &b),
 			opacity: l.opacity,
 			transform: css_transform(&l.transform),
 			clip: l.clip.as_ref().map(|(r, radii)| {
 				let largest = [radii.tl, radii.tr, radii.br, radii.bl]
 					.into_iter()
-					.flatten()
+					.flat_map(|v| [v.x, v.y])
 					.fold(0.0, f32::max);
-				([r.x, r.y, r.w, r.h], largest)
+				(*r, largest)
 			}),
 			shape: l.shape.is_some(),
 			mask: l.mask.as_ref().map(|m| variant(&format!("{m:?}"))),
@@ -212,28 +209,28 @@ pub fn layers(doc: &Document) -> Vec<Layer> {
 
 /// Every layer's viewport rect in `doc` (the Rendering drawer's layer
 /// borders).
-pub fn viewport_rects(doc: &Document) -> Vec<[f32; 4]> {
+pub fn viewport_rects(doc: &Document) -> Vec<Rect> {
 	layers(doc).into_iter().map(|l| l.rect).collect()
 }
 
 /// The axis-aligned viewport bounds of `r` through `m` (corners behind the
 /// viewer dropped).
-fn map_rect(m: &Mat4, r: &gfx::Rect) -> [f32; 4] {
-	let mut lo = [f32::INFINITY; 2];
-	let mut hi = [f32::NEG_INFINITY; 2];
-	for (x, y) in [(r.x, r.y), (r.right(), r.y), (r.right(), r.bottom()), (r.x, r.bottom())] {
-		let p = *m * Vec4::new(x, y, 0.0, 1.0);
+fn map_rect(m: &Mat4, r: &gfx::Rect) -> Rect {
+	let mut lo = Vec2::splat(f32::INFINITY);
+	let mut hi = Vec2::splat(f32::NEG_INFINITY);
+	for c in r.corners() {
+		let p = *m * c.extend(0.0).extend(1.0);
 		if p.w <= 1e-6 {
 			continue;
 		}
-		let (px, py) = (p.x / p.w, p.y / p.w);
-		lo = [lo[0].min(px), lo[1].min(py)];
-		hi = [hi[0].max(px), hi[1].max(py)];
+		let q = Vec2::new(p.x, p.y) / p.w;
+		lo = lo.min(q);
+		hi = hi.max(q);
 	}
-	if lo[0].is_finite() && hi[0].is_finite() {
-		[lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]
+	if lo.x.is_finite() && hi.x.is_finite() {
+		Rect::from_corners(lo, hi)
 	} else {
-		[0.0; 4]
+		Rect::ZERO
 	}
 }
 
@@ -296,10 +293,8 @@ fn short(debug: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::gfx::{
-		Rect,
-		glam::{Mat4, Vec3},
-	};
+	use stencil_math::{Mat4, Vec3};
+	use stencil_ui::gfx::Rect;
 
 	use super::{css_transform, map_rect, variant};
 
@@ -307,7 +302,7 @@ mod tests {
 	fn rects_follow_the_transforms_above_them() {
 		let m = Mat4::from_translation(Vec3::new(10.0, 20.0, 0.0))
 			* Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
-		assert_eq!(map_rect(&m, &Rect::new(1.0, 1.0, 5.0, 5.0)), [12.0, 22.0, 10.0, 10.0]);
+		assert_eq!(map_rect(&m, &Rect::new(1.0, 1.0, 5.0, 5.0)), Rect::new(12.0, 22.0, 10.0, 10.0));
 		assert_eq!(css_transform(&Mat4::IDENTITY), None);
 		assert_eq!(
 			css_transform(&Mat4::from_translation(Vec3::new(4.5, -2.0, 0.0))).as_deref(),

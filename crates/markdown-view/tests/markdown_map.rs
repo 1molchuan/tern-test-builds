@@ -10,6 +10,7 @@ use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
 use serde_json::Value;
 use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
 use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
+use stencil_math::Size;
 use stencil_ui::{
 	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
 	gfx::{self, ImageData, ImageFormat, usvg},
@@ -134,7 +135,8 @@ fn upload(ui: &mut Ui<App>) -> ImageKey {
 #[test]
 fn images_hold_their_size_while_loading_and_fill_in_place() {
 	let (mut app, root) = app();
-	let answer = Rc::new(RefCell::new(Picture::Loading { size: Some([240.0, 120.0]) }));
+	let answer =
+		Rc::new(RefCell::new(Picture::Loading { size: Some(gfx::Size::new(240.0, 120.0)) }));
 	let asked = Rc::clone(&answer);
 	let hooks = Hooks::<App> {
 		on_image: Some(Rc::new(move |_: &mut Ui<App>, src: &str| {
@@ -154,14 +156,18 @@ fn images_hold_their_size_while_loading_and_fill_in_place() {
 	assert_eq!(ui.attr(img, "aria-label").and_then(|v| v.text()).as_deref(), Some("A chart"));
 	assert!(ui.has_class(img, "loading") && ui.has_class(img, "framed"));
 	let frame = ui.children(img)[0];
-	assert_eq!(ui.node(frame).intrinsic, Some([240.0, 120.0]), "the placeholder holds the size");
+	assert_eq!(
+		ui.node(frame).intrinsic,
+		Some(Size::new(240.0, 120.0)),
+		"the placeholder holds the size"
+	);
 	assert_eq!(images.len(), 1);
 
 	images.refresh(ui, &hooks);
 	assert_eq!(images.len(), 1, "still loading");
 
 	let key = upload(ui);
-	*answer.borrow_mut() = Picture::Ready { key, size: [240.0, 120.0] };
+	*answer.borrow_mut() = Picture::Ready { key, size: gfx::Size::new(240.0, 120.0) };
 	images.refresh(ui, &hooks);
 	assert!(images.is_empty(), "shown images stop waiting");
 	assert!(!ui.has_class(img, "loading"));
@@ -183,7 +189,8 @@ fn vector_images_fill_in_place_and_compare_by_shared_identity() {
 	assert_ne!(picture, Picture::Vector { svg: Arc::new(gfx::Svg::new(tree)) });
 
 	let (mut app, root) = app();
-	let answer = Rc::new(RefCell::new(Picture::Loading { size: Some([240.0, 120.0]) }));
+	let answer =
+		Rc::new(RefCell::new(Picture::Loading { size: Some(gfx::Size::new(240.0, 120.0)) }));
 	let asked = Rc::clone(&answer);
 	let hooks = Hooks::<App> {
 		on_image: Some(Rc::new(move |_, _| asked.borrow().clone())),
@@ -201,7 +208,7 @@ fn vector_images_fill_in_place_and_compare_by_shared_identity() {
 	images.refresh(&mut app.ui, &hooks);
 	assert!(images.is_empty());
 	assert_eq!(app.ui.children(img), [frame]);
-	assert_eq!(app.ui.node(frame).intrinsic, Some([240.0, 120.0]));
+	assert_eq!(app.ui.node(frame).intrinsic, Some(Size::new(240.0, 120.0)));
 	assert!(app.ui.node(frame).has_painted());
 	assert!(!app.ui.has_class(img, "loading"));
 }
@@ -245,7 +252,7 @@ fn images_without_a_host_or_pixels_show_their_alt_text() {
 fn img_tags_size_their_frames_as_css_lengths() {
 	let (mut app, root) = app();
 	let hooks = Hooks::<App> {
-		on_image: Some(Rc::new(|_, _| Picture::Loading { size: Some([400.0, 200.0]) })),
+		on_image: Some(Rc::new(|_, _| Picture::Loading { size: Some(gfx::Size::new(400.0, 200.0)) })),
 		..Hooks::default()
 	};
 	let src = "<img src=\"a.png\" width=\"50%\">\n\n<img src=b.png height=40px> <img src=c.png \
@@ -258,32 +265,28 @@ fn img_tags_size_their_frames_as_css_lengths() {
 	let ui = &mut app.ui;
 	let imgs = q(ui, ".md-img");
 	assert_eq!(imgs.len(), 6);
-	let frames: Vec<[f32; 2]> = imgs
+	let frames: Vec<gfx::Size> = imgs
 		.iter()
 		.map(|&img| {
 			let frame = ui.children(img)[0];
-			let r = ui.rect(frame);
-			[r.w, r.h]
+			ui.rect(frame).size()
 		})
 		.collect();
 	let frame = |i: usize| frames[i];
-	let close = |got: [f32; 2], want: [f32; 2]| {
-		assert!(
-			(got[0] - want[0]).abs() < 0.5 && (got[1] - want[1]).abs() < 0.5,
-			"{got:?} vs {want:?}"
-		);
+	let close = |got: gfx::Size, want: gfx::Size| {
+		assert!((got.w - want.w).abs() < 0.5 && (got.h - want.h).abs() < 0.5, "{got:?} vs {want:?}");
 	};
 	let paragraph = ui.children(root)[0];
 	let column = ui.rect(paragraph).w;
-	close(frame(0), [column / 2.0, column / 4.0]);
-	close(frame(1), [80.0, 40.0]);
-	close(frame(2), [100.0, 100.0]);
+	close(frame(0), gfx::Size::new(column / 2.0, column / 4.0));
+	close(frame(1), gfx::Size::new(80.0, 40.0));
+	close(frame(2), gfx::Size::new(100.0, 100.0));
 	// 10% of the 600px window's height.
-	close(frame(3), [120.0, 60.0]);
-	close(frame(4), [80.0, 40.0]);
+	close(frame(3), gfx::Size::new(120.0, 60.0));
+	close(frame(4), gfx::Size::new(80.0, 40.0));
 	// Invalid sizes leave the natural size, never wider than the column.
 	let natural = column.min(400.0);
-	close(frame(5), [natural, natural / 2.0]);
+	close(frame(5), gfx::Size::new(natural, natural / 2.0));
 }
 
 /// Presses `key` on the focused node.

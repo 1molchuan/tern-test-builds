@@ -14,6 +14,7 @@
 
 use std::ops::{Deref, DerefMut};
 
+use stencil_math::Vec2;
 use stencil_ui::{Component, HasUi, NodeId, Ui};
 
 use super::{Align, Grid, GridHost, GridModel, Pos};
@@ -181,7 +182,7 @@ pub trait TableSource {
 	/// Columns in model order.
 	fn columns(&self) -> Vec<ColumnDef>;
 	/// Opens the application's header menu at window coordinates, if supported.
-	fn header_menu(&mut self, col: usize, at: (f32, f32)) {
+	fn header_menu(&mut self, col: usize, at: Vec2) {
 		let _ = (col, at);
 	}
 	/// Formats the selection, if this source supports the requested format.

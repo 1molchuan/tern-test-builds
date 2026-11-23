@@ -63,6 +63,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_markdown::edit::{Editor, EditorEvent, NodeType, view::PlainViews};
+use stencil_math::{Rect, Vec2};
 use stencil_term::Node;
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior,
@@ -150,7 +151,7 @@ struct Card {
 #[derive(Default)]
 struct Boxes {
 	/// The elements, each with the rect (content px) and `.active` drawn.
-	els: Vec<(NodeId, [f32; 4], bool)>,
+	els: Vec<(NodeId, Rect, bool)>,
 }
 
 impl Boxes {
@@ -161,13 +162,15 @@ impl Boxes {
 		ui: &mut Ui<A>,
 		parent: NodeId,
 		class: &str,
-		rects: &[([f32; 4], bool)],
+		rects: &[(Rect, bool)],
 	) {
 		while self.els.len() < rects.len() {
 			let el = ui.create(Tag::Div);
 			ui.add_class(el, class);
 			ui.append(parent, el);
-			self.els.push((el, [f32::NAN; 4], false));
+			self
+				.els
+				.push((el, Rect::new(f32::NAN, f32::NAN, f32::NAN, f32::NAN), false));
 		}
 		for (el, ..) in self.els.drain(rects.len()..) {
 			ui.remove(el);
@@ -175,10 +178,10 @@ impl Boxes {
 		for ((el, drawn, on), (r, active)) in self.els.iter_mut().zip(rects) {
 			if drawn != r {
 				ui.style(*el)
-					.set(P::Left, r[0])
-					.set(P::Top, r[1])
-					.set(P::Width, r[2])
-					.set(P::Height, r[3]);
+					.set(P::Left, r.x)
+					.set(P::Top, r.y)
+					.set(P::Width, r.w)
+					.set(P::Height, r.h);
 				*drawn = *r;
 			}
 			if on != active {
@@ -239,7 +242,7 @@ struct Live {
 	/// The tints.
 	tints:    Boxes,
 	/// Each tint's comment key and rect (content px), for clicks.
-	hits:     Vec<(String, [f32; 4])>,
+	hits:     Vec<(String, Rect)>,
 	/// The selection rects.
 	sels:     Boxes,
 	/// The source range the bubble offers to comment on.
@@ -671,11 +674,11 @@ fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32
 	live.editing = true;
 	live.editor.set_editable(ui, true);
 	ui.toggle_class(el, "editing", true);
-	let (x, y) = clamp(ui, root, x, y);
+	let at = clamp(ui, root, x, y);
 	live.editor.pointer_down(
 		ui,
-		x,
-		y,
+		at.x,
+		at.y,
 		PointerButton::Primary,
 		1,
 		stencil_ui::Modifiers::default(),
@@ -726,11 +729,11 @@ fn leave<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool)
 
 /// Point (`x`, `y`) moved inside the editor's column, as a press beside
 /// the text lands on the line there.
-fn clamp<A: 'static>(ui: &Ui<A>, root: NodeId, x: f32, y: f32) -> (f32, f32) {
+fn clamp<A: 'static>(ui: &Ui<A>, root: NodeId, x: f32, y: f32) -> Vec2 {
 	let r = ui.rect_now(root);
-	let x = x.clamp(r.x + 1.0, (r.x + r.w - 1.0).max(r.x + 1.0));
-	let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
-	(x, y)
+	let lo = r.origin() + Vec2::ONE;
+	let hi = (r.max() - Vec2::ONE).max(lo);
+	Vec2::new(x, y).clamp(lo, hi)
 }
 
 /// What [`drain`] found.
@@ -919,10 +922,16 @@ fn press<A: HasUi>(
 		if !matches!(ev.button, PointerButton::Primary | PointerButton::Secondary) {
 			return Vec::new();
 		}
-		let (x, y) = clamp(ui, live.editor.root(), ev.x, ev.y);
-		live
-			.editor
-			.pointer_down(ui, x, y, ev.button, ev.clicks.max(1), ev.mods, &mut PlainViews);
+		let at = clamp(ui, live.editor.root(), ev.x, ev.y);
+		live.editor.pointer_down(
+			ui,
+			at.x,
+			at.y,
+			ev.button,
+			ev.clicks.max(1),
+			ev.mods,
+			&mut PlainViews,
+		);
 		let d = drain(ui, live);
 		if live.editor.dragging() {
 			live.drag = true;
@@ -1047,11 +1056,12 @@ fn click<A: HasUi>(
 				}
 			},
 			Hit::Text => {
-				let (x, y) = to_content(ui, live, ev.x, ev.y);
+				let at = to_content(ui, live, ev.x, ev.y);
+				let (x, y) = (at.x, at.y);
 				let tint = live
 					.hits
 					.iter()
-					.find(|(_, r)| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])
+					.find(|(_, r)| x >= r.x && x <= r.right() && y >= r.y && y <= r.bottom())
 					.map(|(key, _)| key.clone());
 				if tint.is_none() && live.active.is_none() {
 					return out;
@@ -1439,10 +1449,10 @@ fn px_scale<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> f32 {
 
 /// Viewport point (`x`, `y`) in content px (the scroller's content box,
 /// scrolled with it).
-fn to_content<A: 'static>(ui: &mut Ui<A>, live: &Live, x: f32, y: f32) -> (f32, f32) {
+fn to_content<A: 'static>(ui: &mut Ui<A>, live: &Live, x: f32, y: f32) -> Vec2 {
 	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
-	((x - o.x) / z, (y - o.y) / z)
+	(Vec2::new(x, y) - o.origin()) / z
 }
 
 /// The rects (viewport px) covering source range `range`.
@@ -1469,7 +1479,7 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	}
 	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
-	let local = |r: gfx::Rect| [(r.x - o.x) / z, (r.y - o.y) / z, r.w / z, r.h / z];
+	let local = |r: gfx::Rect| Rect::from_origin_size((r.origin() - o.origin()) / z, r.size() / z);
 	// Tints, and where each card goes: beside its quote's first line, or
 	// under its last one in a narrow doc (`.narrow` shows only the active
 	// card and orphans; hidden ones measure 0 and push nothing down).
@@ -1488,10 +1498,10 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 		let anchor = if narrow {
 			rects.last().map_or(0.0, |r| {
 				let r = local(*r);
-				r[1] + r[3] + GAP
+				r.y + r.h + GAP
 			})
 		} else {
-			rects.first().map_or(0.0, |r| local(*r)[1])
+			rects.first().map_or(0.0, |r| local(*r).y)
 		};
 		anchors.push(anchor);
 		for r in &rects {
@@ -1540,11 +1550,7 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 }
 
 /// The caret, the selection and the composition while editing.
-fn draw_editing<A: 'static>(
-	ui: &mut Ui<A>,
-	live: &mut Live,
-	local: &impl Fn(gfx::Rect) -> [f32; 4],
-) {
+fn draw_editing<A: 'static>(ui: &mut Ui<A>, live: &mut Live, local: &impl Fn(gfx::Rect) -> Rect) {
 	if !live.editing {
 		return;
 	}
@@ -1556,12 +1562,12 @@ fn draw_editing<A: 'static>(
 	match caret {
 		Some(c) => {
 			let root = live.editor.root();
-			ui.set_edit_caret(root, gfx::Rect::new(c.x, c.y, 1.0, c.h));
+			ui.set_edit_caret(root, gfx::Rect::from_origin_size(c.origin(), gfx::Size::new(1.0, c.h)));
 			let r = local(c);
 			ui.style(live.caret)
-				.set(P::Left, r[0])
-				.set(P::Top, r[1])
-				.set(P::Height, r[3]);
+				.set(P::Left, r.x)
+				.set(P::Top, r.y)
+				.set(P::Height, r.h);
 			ui.toggle_class(live.caret, "on", true);
 		},
 		None => ui.toggle_class(live.caret, "on", false),
@@ -1573,7 +1579,7 @@ fn draw_editing<A: 'static>(
 fn preedit<A: 'static>(
 	ui: &mut Ui<A>,
 	live: &mut Live,
-	local: &impl Fn(gfx::Rect) -> [f32; 4],
+	local: &impl Fn(gfx::Rect) -> Rect,
 ) -> Option<gfx::Rect> {
 	let Some((text, pos)) = live.editor.preedit().map(|p| (p.text.clone(), p.pos)) else {
 		if let Some(el) = live.preedit.take()
@@ -1596,13 +1602,13 @@ fn preedit<A: 'static>(
 	ui.set_text(el, &text);
 	let r = local(at);
 	ui.style(el)
-		.set(P::Left, r[0])
-		.set(P::Top, r[1])
-		.set(P::Height, r[3])
-		.set(P::LineHeight, Length::Px(r[3]));
+		.set(P::Left, r.x)
+		.set(P::Top, r.y)
+		.set(P::Height, r.h)
+		.set(P::LineHeight, Length::Px(r.h));
 	ui.flush();
 	let b = ui.rect_now(el);
-	Some(gfx::Rect::new(b.x + b.w, at.y, 0.0, at.h))
+	Some(gfx::Rect::from_origin_size(b.max().with_y(at.y), gfx::Size::new(0.0, at.h)))
 }
 
 /// Shows the bubble over the first line of the offered range, or hides it
@@ -1629,7 +1635,7 @@ fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &Live, el: NodeId) {
 	let b = ui.rect_now(live.bubble);
 	let host = ui.rect_now(el);
 	let max_x = (host.w - b.w).max(0.0);
-	let x = (line.x + line.w / 2.0 - b.w / 2.0 - host.x).clamp(0.0, max_x);
+	let x = (line.center().x - b.w / 2.0 - host.x).clamp(0.0, max_x);
 	let above = line.y - b.h - BUBBLE_GAP;
 	let y = if above >= view.y {
 		above

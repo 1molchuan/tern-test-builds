@@ -21,6 +21,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_math::{Size, Vec2};
 use stencil_ui::{HasUi, Ui};
 
 use super::{
@@ -54,19 +55,19 @@ struct View {
 	/// Fit: every view fits its own image.
 	fit:    bool,
 	/// The visible center as a fraction of the image (`0..1` inside it).
-	center: [f32; 2],
+	center: Vec2,
 	/// CSS px per image side ([`side`]).
 	scale:  f32,
 	/// The publisher's pose, image size and viewport: a camera with the same
 	/// size and viewport takes the pose as is (no rounding through the
 	/// relative terms).
-	exact:  (Pose, [f32; 2], [f32; 2]),
+	exact:  (Pose, Size, Size),
 }
 
 /// The image's side length for scale sharing: the geometric mean of its
 /// width and height (so equal-size and equal-aspect images agree exactly).
-fn side(size: [f32; 2]) -> f32 {
-	(size[0].max(1.0) * size[1].max(1.0)).sqrt()
+fn side(size: Size) -> f32 {
+	(size.w.max(1.0) * size.h.max(1.0)).sqrt()
 }
 
 impl View {
@@ -74,7 +75,8 @@ impl View {
 	fn of(cam: &Camera) -> Self {
 		let Pose { k, origin } = cam.pose();
 		let (size, view) = (cam.size(), cam.view());
-		let center = [0, 1].map(|i| (view[i] / 2.0 - origin[i]) / k / size[i].max(1.0));
+		let (sv, vv) = (Vec2::from(size), Vec2::from(view));
+		let center = Vec2::from([0, 1].map(|i| (vv[i] / 2.0 - origin[i]) / k / sv[i].max(1.0)));
 		Self { fit: cam.is_fit(), center, scale: k * side(size), exact: (cam.pose(), size, view) }
 	}
 
@@ -87,8 +89,10 @@ impl View {
 		if (self.exact.1, self.exact.2) == (size, view) {
 			return self.exact.0;
 		}
+		let sv = Vec2::from(size);
+		let vv = Vec2::from(view);
 		let k = self.scale / side(size);
-		let origin = [0, 1].map(|i| view[i] / 2.0 - self.center[i] * size[i] * k);
+		let origin = Vec2::from([0, 1].map(|i| vv[i] / 2.0 - self.center[i] * sv[i] * k));
 		Pose { k, origin }
 	}
 }
@@ -179,9 +183,9 @@ mod tests {
 	use super::*;
 
 	/// A camera on a `size` image in a 400 × 300 view.
-	fn camera(size: [f32; 2]) -> Camera {
+	fn camera(size: Size) -> Camera {
 		let mut cam = Camera::new(size, 1.0);
-		cam.set_view([400.0, 300.0]);
+		cam.set_view(Size::new(400.0, 300.0));
 		cam
 	}
 
@@ -189,12 +193,12 @@ mod tests {
 	fn the_moved_camera_leads_and_the_other_follows_exactly() {
 		let link = Link::new();
 		let (mut a, mut b) = (Member::new(link.clone()), Member::new(link));
-		let (mut ca, mut cb) = (camera([800.0, 600.0]), camera([800.0, 600.0]));
+		let (mut ca, mut cb) = (camera(Size::new(800.0, 600.0)), camera(Size::new(800.0, 600.0)));
 		a.sync(&mut ca);
 		b.sync(&mut cb);
 		assert!(ca.is_fit() && cb.is_fit());
 
-		ca.zoom_to(2.0, [100.0, 50.0], true);
+		ca.zoom_to(2.0, Vec2::new(100.0, 50.0), true);
 		a.sync(&mut ca);
 		assert!(b.behind());
 		b.sync(&mut cb);
@@ -220,16 +224,17 @@ mod tests {
 		let link = Link::new();
 		let (mut a, mut b) = (Member::new(link.clone()), Member::new(link));
 		// The same picture at half and full resolution.
-		let (mut ca, mut cb) = (camera([400.0, 300.0]), camera([800.0, 600.0]));
+		let (mut ca, mut cb) = (camera(Size::new(400.0, 300.0)), camera(Size::new(800.0, 600.0)));
 		a.sync(&mut ca);
 		b.sync(&mut cb);
-		ca.zoom_to(3.0, [300.0, 100.0], true);
+		ca.zoom_to(3.0, Vec2::new(300.0, 100.0), true);
 		a.sync(&mut ca);
 		b.sync(&mut cb);
 		let (ra, rb) = (ca.rect(), cb.rect());
-		for i in 0..4 {
-			assert!((ra[i] - rb[i]).abs() < 1e-3, "{ra:?} vs {rb:?}");
-		}
+		assert!((ra.x - rb.x).abs() < 1e-3, "{ra:?} vs {rb:?}");
+		assert!((ra.y - rb.y).abs() < 1e-3, "{ra:?} vs {rb:?}");
+		assert!((ra.w - rb.w).abs() < 1e-3, "{ra:?} vs {rb:?}");
+		assert!((ra.h - rb.h).abs() < 1e-3, "{ra:?} vs {rb:?}");
 		assert!((cb.zoom() * 2.0 - ca.zoom()).abs() < 1e-4);
 	}
 
@@ -237,12 +242,12 @@ mod tests {
 	fn a_late_view_takes_the_links_view() {
 		let link = Link::new();
 		let mut a = Member::new(link.clone());
-		let mut ca = camera([800.0, 600.0]);
+		let mut ca = camera(Size::new(800.0, 600.0));
 		a.sync(&mut ca);
-		ca.zoom_to(4.0, [200.0, 150.0], true);
+		ca.zoom_to(4.0, Vec2::new(200.0, 150.0), true);
 		a.sync(&mut ca);
 		// The other side's image arrives later: it adopts, not overrides.
-		let (mut b, mut cb) = (Member::new(link), camera([800.0, 600.0]));
+		let (mut b, mut cb) = (Member::new(link), camera(Size::new(800.0, 600.0)));
 		b.sync(&mut cb);
 		a.sync(&mut ca);
 		assert_eq!(cb.pose(), ca.pose());

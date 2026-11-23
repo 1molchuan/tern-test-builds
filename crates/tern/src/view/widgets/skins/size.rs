@@ -16,6 +16,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::Size;
 use stencil_ui::Tag;
 
 use super::{
@@ -38,7 +39,7 @@ pub const STYLES: &[StyleDef] = &[
 /// The size programs have long assumed: columns, rows.
 const CLASSIC: (u16, u16) = (80, 24);
 /// The map pictogram's box (user units, drawn at 1 px each).
-const MAP: (f32, f32) = (16.0, 12.0);
+const MAP: Size = Size::new(16.0, 12.0);
 /// The gap between panes on the map (user units).
 const GAP: f32 = 1.5;
 
@@ -103,10 +104,10 @@ fn pair(a: String, b: String, short: (bool, bool)) -> Vec<El> {
 /// The tab's pictogram: every pane laid out as the split lays it, the
 /// focused one in outline (`split`: in the accent, among others).
 fn map(grid: &Grid) -> El {
-	let svg = El::svg("wg-size-map", f64::from(MAP.0), f64::from(MAP.1))
+	let svg = El::svg("wg-size-map", f64::from(MAP.w), f64::from(MAP.h))
 		.class_if("split", grid.tiles.len() > 1);
 	svg.kids(grid.tiles.iter().map(|(r, focus)| {
-		let (x, y, w, h) = tile(*r);
+		let Rect { x, y, w, h } = tile(*r);
 		// The outline's stroke sits inside the box.
 		let (x, y, w, h) = if *focus {
 			(x + 0.5, y + 0.5, (w - 1.0).max(0.0), (h - 1.0).max(0.0))
@@ -131,7 +132,7 @@ fn map(grid: &Grid) -> El {
 
 /// Pane share `r` of the tab as a box on the map (user units), [`GAP`]
 /// from its neighbours, flush with the map's edges.
-fn tile(r: Rect) -> (f32, f32, f32, f32) {
+fn tile(r: Rect) -> Rect {
 	let inner = |at: f32| {
 		if at <= 0.001 || at >= 0.999 {
 			0.0
@@ -139,9 +140,9 @@ fn tile(r: Rect) -> (f32, f32, f32, f32) {
 			GAP / 2.0
 		}
 	};
-	let (x0, y0) = (r.x * MAP.0 + inner(r.x), r.y * MAP.1 + inner(r.y));
-	let (x1, y1) = ((r.x + r.w) * MAP.0 - inner(r.x + r.w), (r.y + r.h) * MAP.1 - inner(r.y + r.h));
-	(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+	let (x0, y0) = (r.x * MAP.w + inner(r.x), r.y * MAP.h + inner(r.y));
+	let (x1, y1) = ((r.x + r.w) * MAP.w - inner(r.x + r.w), (r.y + r.h) * MAP.h - inner(r.y + r.h));
+	Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
 /// `v` to a tenth, without a trailing `.0`.
@@ -190,8 +191,8 @@ fn read(cx: &Cx<'_>) -> Option<Grid> {
 		.filter(|b| b.w > 0.0 && b.h > 0.0)
 		.map(|b| (b.w.round() as u32, b.h.round() as u32));
 	let (laid, zoomed) = s.tab().filter(|t| t.root.contains(pane.id)).map_or_else(
-		|| (vec![(pane.id, Rect::FULL)], false),
-		|t| (t.root.layout(Rect::FULL).0, t.zoomed),
+		|| (vec![(pane.id, crate::layout::FULL)], false),
+		|t| (t.root.layout(crate::layout::FULL).0, t.zoomed),
 	);
 	let index = laid
 		.iter()
@@ -200,7 +201,7 @@ fn read(cx: &Cx<'_>) -> Option<Grid> {
 	let count = laid.len();
 	let zoomed = zoomed && count > 1;
 	let tiles = if zoomed {
-		vec![(Rect::FULL, true)]
+		vec![(crate::layout::FULL, true)]
 	} else {
 		laid.iter().map(|(id, r)| (*r, *id == pane.id)).collect()
 	};

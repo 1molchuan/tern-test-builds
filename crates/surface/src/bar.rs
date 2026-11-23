@@ -248,7 +248,7 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 				ui.flush();
 			}
 			let l = ui.node(el).layout();
-			let end = l.width - l.border[1] - ui.node(usage).layout().x;
+			let end = l.width - l.border.right - ui.node(usage).layout().x;
 			let end = cx.st.css(end.max(0.0));
 			ui.style(caption).var("--sf-caption-end", Length::Px(end));
 		},
@@ -270,9 +270,9 @@ fn fits_whole<A: 'static>(ui: &Ui<A>, bar: NodeId) -> bool {
 /// and the text layout may already show only an ellipsis.
 fn shows_whole<A: 'static>(ui: &Ui<A>, el: NodeId, drop: Atom) -> bool {
 	let l = ui.node(el).layout();
-	let left = l.border[3] + l.padding[3];
-	let right = l.width - l.border[1] - l.padding[1];
-	l.scroll_width <= l.width - l.border[3] - l.border[1] + SLACK
+	let left = l.border.left + l.padding.left;
+	let right = l.width - l.border.right - l.padding.right;
+	l.scroll_width <= l.width - l.border.left - l.border.right + SLACK
 		&& l
 			.inline
 			.iter()
@@ -320,7 +320,7 @@ const SLACK: f32 = 0.5;
 /// is left to spread).
 fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
 	let l = ui.node(el).layout();
-	let right = l.width - l.border[1] - l.padding[1];
+	let right = l.width - l.border.right - l.padding.right;
 	ui.children(el)
 		.iter()
 		.map(|&c| ui.node(c))

@@ -37,6 +37,7 @@ use std::sync::{
 };
 
 use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
+use stencil_math::Vec2;
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
@@ -54,7 +55,6 @@ use super::{
 	surface::NodeHit,
 	touch::{self, Haptic},
 };
-use crate::layout::Rect;
 
 /// One match.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub struct Find {
 	/// How far the bar is moved down, out of the current match's way (px).
 	nudge:      f32,
 	/// The bar's place in the stage (right, top), as percentages.
-	place:      (f32, f32),
+	place:      Vec2,
 	/// Monotonic counter invalidating stale debounced or background searches.
 	generation: u64,
 	/// Identity of `hits` so stepping on an unchanged screen skips re-scan.
@@ -293,10 +293,10 @@ pub fn sync(app: &mut Tern) {
 	let rect = floating.or_else(|| {
 		app.session.tab().and_then(|t| {
 			if t.zoomed {
-				return (t.focus == id).then_some(Rect::FULL);
+				return (t.focus == id).then_some(crate::layout::FULL);
 			}
 			t.root
-				.layout(Rect::FULL)
+				.layout(crate::layout::FULL)
 				.0
 				.into_iter()
 				.find(|(p, _)| *p == id)
@@ -311,7 +311,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.set_attr(root, "hidden", true);
 		return;
 	};
-	app.find.place = ((1.0 - r.x - r.w) * 100.0, r.y * 100.0);
+	app.find.place = Vec2::new((1.0 - r.x - r.w) * 100.0, r.y * 100.0);
 	place(app);
 	let multi = app.session.tab().is_some_and(|t| t.laid().len() > 1);
 	let headed = app.session.settings.pane_headers.shows(multi);
@@ -324,7 +324,7 @@ pub fn sync(app: &mut Tern) {
 /// nudge (window px, written over the bar's zoom: `super::zoom`). The
 /// phone's docked bar has its place in `term-find.css`.
 fn place(app: &mut Tern) {
-	let Find { root, nudge, place: (right, top), .. } = app.find;
+	let Find { root, nudge, place: Vec2 { x: right, y: top }, .. } = app.find;
 	if phone::on(app) {
 		app.ui.set_style(root, "");
 		return;

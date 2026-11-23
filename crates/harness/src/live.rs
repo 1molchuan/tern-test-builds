@@ -68,7 +68,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, EditCommand, Event, Host, Point, Pointer, PointerButton, Proxy, Size,
+	self as platform, EditCommand, Event, Host, Pointer, PointerButton, Proxy, Size, Vec2,
 };
 use stencil_thread::{Builder, Later, Qos, Wake};
 use stencil_window::{
@@ -416,7 +416,7 @@ struct Live {
 	/// The request waiting on time or a condition.
 	busy:         Option<Busy>,
 	/// Injected pointer position (view points).
-	pointer:      [f32; 2],
+	pointer:      Vec2,
 	/// The injected primary button is down.
 	pressed:      bool,
 	/// Injected fingers on the touch screen.
@@ -445,7 +445,7 @@ impl Default for Live {
 			world:        None,
 			commands:     Commands::runtime(),
 			busy:         None,
-			pointer:      [0.0; 2],
+			pointer:      Vec2::splat(0.0),
 			pressed:      false,
 			touches:      synth::Touches::default(),
 			held:         platform::Modifiers::default(),
@@ -528,11 +528,6 @@ fn run_for_extension(
 		reply(window, host, unread, result.clone(), Some(wait));
 	}
 	result.map(Option::unwrap_or_default)
-}
-
-/// A view point from CSS px.
-const fn point([x, y]: [f32; 2]) -> Point {
-	Point::new(x, y)
 }
 
 /// A command's outcome: its result and what the reply waits for.
@@ -836,7 +831,7 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 		Control::Tree(selector) => {
 			now(dump::tree_json(window.pane().doc(), selector.as_deref()).map(Some))
 		},
-		Control::Pick(x, y) => now(Ok(Some(dump::pick_json(window.pane().doc(), x, y)))),
+		Control::Pick(at) => now(Ok(Some(dump::pick_json(window.pane().doc(), at.x, at.y)))),
 		Control::State => now(Ok(Some(window.state()))),
 		Control::Stats => now(Ok(Some(stats(window)))),
 		Control::Layers => now(Ok(Some(control::layers_json(window.pane().doc())))),
@@ -871,8 +866,8 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			let gpu = renderer.set_gpu_timing(gpu, on);
 			now(Ok(Some(json!({ "gpuTiming": gpu }))))
 		},
-		Control::Resize(w, h) => {
-			host.set_content_size(Size::new(w, h));
+		Control::Resize(size) => {
+			host.set_content_size(size);
 			now(Ok(None))
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
@@ -887,7 +882,7 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 
 /// The center of the first element matching `target`'s selector, or its
 /// point.
-fn aim(window: &mut dyn ChannelWindow, target: &ClickTarget) -> Result<[f32; 2], String> {
+fn aim(window: &mut dyn ChannelWindow, target: &ClickTarget) -> Result<Vec2, String> {
 	match target {
 		ClickTarget::At(at) => Ok(*at),
 		ClickTarget::Selector(selector) => dump::center_of(window.pane().doc(), selector),
@@ -906,7 +901,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		Op::EstimateFrameCosts => done(Err("estimate-frame-costs: headless only".to_owned())),
 		Op::Move { x, y } => {
 			let held = live(window).held;
-			move_to(window, host, [*x, *y], MOVE_STEPS, held);
+			move_to(window, host, Vec2::new(*x, *y), MOVE_STEPS, held);
 			done(Ok(None))
 		},
 		Op::Down(at) | Op::Up(at) => {
@@ -935,19 +930,19 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				button(window, host, false, n, which, mods);
 			}
 			let focused = dump::focused_json(window.pane().doc());
-			done(Ok(Some(json!({ "at": at, "focused": focused }))))
+			done(Ok(Some(json!({ "at": at.to_array(), "focused": focused }))))
 		},
 		Op::Hover(selector) => match dump::center_of(window.pane().doc(), selector) {
 			Ok(at) => {
 				let held = live(window).held;
 				move_to(window, host, at, 1, held);
-				done(Ok(Some(json!({ "at": at }))))
+				done(Ok(Some(json!({ "at": at.to_array() }))))
 			},
 			Err(message) => done(Err(message)),
 		},
 		Op::Wheel { dx, dy, opts } => {
 			let live = live(window);
-			let pos = point(live.pointer);
+			let pos = live.pointer;
 			let mods = synth::with_held(opts.mods, live.held);
 			let (pressed, pointer) = (live.pressed, Pointer::MOUSE);
 			window.inject(host, Event::PointerMove { pos, pressed, pointer, mods });
@@ -998,7 +993,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				Err(message) => return done(Err(message)),
 			};
 			let pos = move_to_point(window, host, at);
-			(Ok(Some(json!({ "at": at }))), play(window, host, synth::force_click(pos)))
+			(Ok(Some(json!({ "at": at.to_array() }))), play(window, host, synth::force_click(pos)))
 		},
 		Op::Touch { id, action } => match live(window).touches.run(*id, *action) {
 			Ok(script) => (Ok(None), play(window, host, script)),
@@ -1137,7 +1132,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				Ok(at) => at,
 				Err(message) => return done(Err(message)),
 			};
-			let pos = point(at);
+			let pos = at;
 			for event in synth::drag_in(pos, data, *op) {
 				window.inject(host, event);
 			}
@@ -1148,11 +1143,11 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			};
 			if *hold {
 				return done(Ok(Some(
-					json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }),
+					json!({ "at": at.to_array(), "op": scenario::drop_op_name(op), "held": true }),
 				)));
 			}
 			window.inject(host, Event::Drop { pos, data: data.clone(), op });
-			done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
+			done(Ok(Some(json!({ "at": at.to_array(), "op": scenario::drop_op_name(op) }))))
 		},
 		Op::DragEnd(op) => {
 			if window.pane().doc().input().drag_out().is_none() {
@@ -1183,7 +1178,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 fn move_to(
 	window: &mut dyn ChannelWindow,
 	host: &mut Host,
-	to: [f32; 2],
+	to: Vec2,
 	steps: u32,
 	mods: platform::Modifiers,
 ) {
@@ -1191,18 +1186,18 @@ fn move_to(
 	let steps = steps.max(1);
 	for i in 1..=steps {
 		let t = i as f32 / steps as f32;
-		let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+		let at = from + (to - from) * t;
 		let (pressed, pointer) = (live(window).pressed, Pointer::MOUSE);
-		window.inject(host, Event::PointerMove { pos: point(at), pressed, pointer, mods });
+		window.inject(host, Event::PointerMove { pos: at, pressed, pointer, mods });
 	}
 	live(window).pointer = to;
 }
 
 /// Moves the injected pointer to `to` in one move (the cursor sits where
 /// a trackpad gesture happens); returns it as a view point.
-fn move_to_point(window: &mut dyn ChannelWindow, host: &mut Host, to: [f32; 2]) -> Point {
+fn move_to_point(window: &mut dyn ChannelWindow, host: &mut Host, to: Vec2) -> Vec2 {
 	move_to(window, host, to, 1, platform::Modifiers::default());
-	point(to)
+	to
 }
 
 /// Injects a gesture's leading events now and schedules the rest one
@@ -1228,7 +1223,7 @@ fn button(
 	mods: platform::Modifiers,
 ) {
 	let live = live(window);
-	let (pos, pointer) = (point(live.pointer), Pointer::MOUSE);
+	let (pos, pointer) = (live.pointer, Pointer::MOUSE);
 	if button == PointerButton::Primary {
 		live.pressed = down;
 	}
@@ -1339,7 +1334,7 @@ fn stats(window: &mut dyn ChannelWindow) -> Value {
 		"nodes": doc.nodes.len(),
 		"images": doc.images.len(),
 		"viewport": [doc.viewport.w, doc.viewport.h, doc.scale],
-		"pointer": pointer,
+		"pointer": pointer.to_array(),
 		"cursor": doc.input().cursor().to_string(),
 		"animating": control::animating_json(doc, next, doc_now),
 		"drag": control::drag_json(doc),

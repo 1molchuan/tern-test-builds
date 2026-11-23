@@ -17,7 +17,7 @@ pub mod controls;
 mod drawn_menu;
 
 use stencil_kit::TooltipLayer;
-use stencil_platform::{Event, menu::Entry};
+use stencil_platform::{Event, Vec2, menu::Entry};
 use stencil_ui::{Document, HasUi, Ui};
 use stencil_window::{Extension, PopupEnded, Route};
 
@@ -39,7 +39,7 @@ impl<A: HasUi> Extension<A> for Chrome {
 		self.tooltip.sync(doc)
 	}
 
-	fn popup(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: [f32; 2]) -> Result<(), Vec<Entry>> {
+	fn popup(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: Vec2) -> Result<(), Vec<Entry>> {
 		self.menu.open(ui, rows, at);
 		Ok(())
 	}

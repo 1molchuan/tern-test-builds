@@ -62,6 +62,7 @@ use stencil_kit::{
 		frames, reveal_geometry, timing,
 	},
 };
+use stencil_math::{DVec2, Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, PointerButton, ScrollPhase, Ui,
@@ -116,7 +117,7 @@ const PEEK: f32 = 8.0;
 /// Deck peeks' scales, nearest first.
 const PEEK_SCALES: [f32; 3] = [0.96, 0.92, 0.88];
 /// A stash tab's size (px).
-const TAB: (f32, f32) = (14.0, 56.0);
+const TAB: Size = Size::new(14.0, 56.0);
 /// Space between stash tabs on one edge (px).
 const TAB_GAP: f32 = 6.0;
 /// A fanned deck folds back this long after the pointer leaves it (ms).
@@ -136,7 +137,7 @@ const MAX_SHARE: f32 = 0.7;
 const GLANCE_SHARE: f32 = MAX_SHARE / FOCUS_GROWTH;
 /// Smallest card that keeps its content's aspect (px): half the minimum,
 /// still wide enough for the strip's icon, a few letters and a button.
-const MIN_ASPECT: (f32, f32) = (MIN_SIZE.0 / 2.0, MIN_SIZE.1 / 2.0);
+const MIN_ASPECT: Size = Size::new(MIN_SIZE.w / 2.0, MIN_SIZE.h / 2.0);
 /// A corner guide's side (px, `.tn-pip-g` in pip.css).
 const BRACKET: f32 = 14.0;
 /// Keyboard resize step (px).
@@ -165,7 +166,7 @@ const STRIP: f32 = 24.0;
 /// The tab strip's spring (critically damped): neighbors making room.
 const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
 /// A browser `PiP`'s page size when it was born floating (CSS px).
-const NATURAL: (f32, f32) = (1280.0, 800.0);
+const NATURAL: Size = Size::new(1280.0, 800.0);
 /// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`; the
 /// sheet's px, zoomed as [`STRIP`]), shown above the page while a `PiP` is
 /// focused.
@@ -287,15 +288,15 @@ struct Flight {
 	/// When it started (document ms).
 	t0:     f64,
 	/// Start offset from the box (px).
-	x0:     [f64; 2],
+	x0:     DVec2,
 	/// Start velocity (px/s).
-	v0:     [f64; 2],
+	v0:     DVec2,
 	/// The spring (`None`: an eased stage motion of `ms`).
 	spring: Option<SpringParams>,
 	/// Its length (ms).
 	ms:     f64,
 	/// Where it ends relative to the box (px; nonzero only for exits).
-	end:    [f64; 2],
+	end:    DVec2,
 }
 
 /// A card lifted by the pointer.
@@ -306,15 +307,15 @@ struct Drag {
 	/// Its `.tn-pane`.
 	root:      NodeId,
 	/// Where the press started (viewport px).
-	start:     (f32, f32),
+	start:     Vec2,
 	/// The stage's viewport origin.
-	origin:    (f32, f32),
+	origin:    Vec2,
 	/// The card's box at rest (stage px).
 	base:      gfx::Rect,
 	/// The offset it was grabbed at (a flight caught mid-air).
-	grabbed:   (f64, f64),
+	grabbed:   DVec2,
 	/// Its offset now (after the rubber band).
-	offset:    (f64, f64),
+	offset:    DVec2,
 	/// Past the threshold.
 	lifted:    bool,
 	/// Pointer samples.
@@ -340,7 +341,7 @@ struct Lean {
 	/// The `PiP`.
 	pane: u64,
 	/// Where it leans to (0, 0 once the pointer left or pressed).
-	to:   (f32, f32),
+	to:   Vec2,
 	/// Where it leans now, across.
 	x:    Spring,
 	/// Where it leans now, down.
@@ -379,13 +380,13 @@ struct Sizing {
 	/// The `PiP`.
 	pane:  u64,
 	/// Size at the start.
-	from:  (f32, f32),
+	from:  Size,
 	/// Where the grip press started (viewport px).
-	start: (f32, f32),
+	start: Vec2,
 	/// Which axes the grip moves (x, y).
 	axes:  (bool, bool),
 	/// The size now.
-	now:   (f32, f32),
+	now:   Size,
 }
 
 /// A release's decision.
@@ -407,7 +408,7 @@ struct Landing {
 	/// Where it showed at release (stage px).
 	from: gfx::Rect,
 	/// Release velocity (px/s).
-	v:    (f64, f64),
+	v:    DVec2,
 }
 
 /// The `PiP` view state of this window (never published).
@@ -434,9 +435,9 @@ pub struct Pips {
 	/// The stash tabs shown last.
 	tabs_laid:     Vec<Stashed>,
 	/// The stage size being laid out against.
-	stage:         [f32; 2],
+	stage:         stencil_math::Size,
 	/// The stage size the last applied layout was written against.
-	stage_seen:    [f32; 2],
+	stage_seen:    stencil_math::Size,
 	/// What each `PiP`'s style says (the key it was written from) and the
 	/// resting transform it shows (`None`: unknown, the next one is written).
 	styles:        Vec<(u64, InlineStyle, Option<Vec<TransformFn>>)>,
@@ -555,31 +556,31 @@ struct Looks {
 #[derive(Clone, Copy, Debug)]
 struct Aspect {
 	ratio: f32,
-	pad:   (f32, f32),
+	pad:   Size,
 }
 
 impl Aspect {
 	/// The card height that fits the content to card width `w`.
 	fn height(self, w: f32) -> f32 {
-		(w - self.pad.0) / self.ratio + self.pad.1
+		(w - self.pad.w) / self.ratio + self.pad.h
 	}
 
 	/// The card width that fits the content to card height `h`.
 	fn width(self, h: f32) -> f32 {
-		(h - self.pad.1) * self.ratio + self.pad.0
+		(h - self.pad.h) * self.ratio + self.pad.w
 	}
 
 	/// A card for content taller than card `want` holds at its width: the
 	/// same content area at this aspect. Sized by width alone, a tall page
 	/// would take a card far bigger than `want`; fit inside it, a sliver
 	/// too small to read. `None` when `want`'s width already fits it.
-	fn by_area(self, (w, h): (f32, f32)) -> Option<(f32, f32)> {
-		let (cw, ch) = (w - self.pad.0, h - self.pad.1);
+	fn by_area(self, want: Size) -> Option<Size> {
+		let (cw, ch) = (want.w - self.pad.w, want.h - self.pad.h);
 		if cw <= 0.0 || ch <= 0.0 || self.ratio >= cw / ch {
 			return None;
 		}
 		let cw = (cw * ch * self.ratio).sqrt();
-		Some(((cw + self.pad.0).round(), (cw / self.ratio + self.pad.1).ceil()))
+		Some(Size::new((cw + self.pad.w).round(), (cw / self.ratio + self.pad.h).ceil()))
 	}
 }
 
@@ -590,16 +591,20 @@ mod tests {
 
 	#[test]
 	fn a_plugin_size_is_a_share_of_the_frame_or_terminal_cells() {
-		let (frame, cell) = (Some((1000.0, 600.0)), Some((8.0, 16.0)));
-		assert_eq!(sized((0.5, 0.25), frame, cell, 24.0), Ok((500.0, 150.0)));
+		let (frame, cell) = (Some(Size::new(1000.0, 600.0)), Some(Size::new(8.0, 16.0)));
+		assert_eq!(sized(Size::new(0.5, 0.25), frame, cell, 24.0), Ok(Size::new(500.0, 150.0)));
 		// Cells are columns wide and rows tall under the strip; axes mix.
-		assert_eq!(sized((80.0, 0.5), frame, cell, 24.0), Ok((640.0, 300.0)));
-		assert_eq!(sized((0.5, 10.0), frame, cell, 24.0), Ok((500.0, 184.0)));
+		assert_eq!(sized(Size::new(80.0, 0.5), frame, cell, 24.0), Ok(Size::new(640.0, 300.0)));
+		assert_eq!(sized(Size::new(0.5, 10.0), frame, cell, 24.0), Ok(Size::new(500.0, 184.0)));
 		// 1 is the whole frame, not one cell.
-		assert_eq!(sized((1.0, 1.0), frame, cell, 24.0), Ok((1000.0, 600.0)));
-		assert_eq!(sized((0.5, 0.5), frame, None, 24.0), Ok((500.0, 300.0)), "shares need no cell");
-		assert!(sized((0.5, 0.5), None, cell, 24.0).is_err(), "no layout yet");
-		assert!(sized((80.0, 24.0), frame, None, 24.0).is_err(), "no measured cell");
+		assert_eq!(sized(Size::new(1.0, 1.0), frame, cell, 24.0), Ok(Size::new(1000.0, 600.0)));
+		assert_eq!(
+			sized(Size::new(0.5, 0.5), frame, None, 24.0),
+			Ok(Size::new(500.0, 300.0)),
+			"shares need no cell"
+		);
+		assert!(sized(Size::new(0.5, 0.5), None, cell, 24.0).is_err(), "no layout yet");
+		assert!(sized(Size::new(80.0, 24.0), frame, None, 24.0).is_err(), "no measured cell");
 	}
 
 	/// A dragged float let go tells the plugins where it snapped; a keyboard

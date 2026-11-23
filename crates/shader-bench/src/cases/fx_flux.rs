@@ -4,6 +4,7 @@
 use stencil_color::Rgba;
 use stencil_effects::gpu::{FluxPaint, flux, register};
 use stencil_gfx::{Radii, Rect, Scene};
+use stencil_math::Size;
 
 use crate::harness::Case;
 
@@ -17,7 +18,7 @@ pub fn cases() -> Vec<Case> {
 	]
 }
 
-fn paint(size: [f32; 2], heat: f32) -> stencil_gfx::Paint {
+fn paint(size: Size, heat: f32) -> stencil_gfx::Paint {
 	register();
 	flux(&FluxPaint {
 		size,
@@ -36,7 +37,7 @@ fn bars() -> Scene {
 			let heat = f32::from((row + col) % 6) / 5.0;
 			let rect =
 				Rect::new(f32::from(col) * 320.0 + 10.0, f32::from(row) * 26.0 + 6.0, 300.0, 20.0);
-			scene.fill(rect, Radii::all(6.0), &paint([300.0, 20.0], heat));
+			scene.fill(rect, Radii::all(6.0), &paint(Size::new(300.0, 20.0), heat));
 		}
 	}
 	scene
@@ -45,6 +46,10 @@ fn bars() -> Scene {
 /// One window-sized fill.
 fn full(heat: f32) -> Scene {
 	let mut scene = Scene::new();
-	scene.fill(Rect::new(0.0, 0.0, 1280.0, 800.0), Radii::all(0.0), &paint([1280.0, 800.0], heat));
+	scene.fill(
+		Rect::new(0.0, 0.0, 1280.0, 800.0),
+		Radii::all(0.0),
+		&paint(Size::new(1280.0, 800.0), heat),
+	);
 	scene
 }

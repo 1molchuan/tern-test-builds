@@ -479,7 +479,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let available = ui.box_size(row).w;
 	let widths: Vec<f32> = segs.iter().map(|&(_, el)| ui.box_size(el).w).collect();
-	let cell = cx.env.cell.0;
+	let cell = cx.env.cell.w;
 	let surface = cx.surface;
 	let doc = surface.doc();
 	let (mut priorities, mut mins) =

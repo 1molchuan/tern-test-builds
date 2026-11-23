@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_text::FontSystem;
 use stencil_ui::{EventKind, Key, NodeId, Ui};
 
@@ -196,7 +196,7 @@ fn style(
 ) -> String {
 	let [c0, c1, _, c3] = editing.corners;
 	let across = c1 - c0;
-	let angle = across.y.atan2(across.x);
+	let angle = across.to_angle();
 	let (box_w, box_h) = (across.length(), (c3 - c0).length());
 	let s = &editing.style;
 	// A wrapped box is its width; an autosized one hugs its text (a pixel
@@ -303,7 +303,7 @@ mod tests {
 	}
 
 	fn rect(x: f64, y: f64, w: f64, h: f64) -> [DVec2; 4] {
-		[DVec2::new(x, y), DVec2::new(x + w, y), DVec2::new(x + w, y + h), DVec2::new(x, y + h)]
+		stencil_math::DRect::new(x, y, w, h).corners()
 	}
 
 	#[test]

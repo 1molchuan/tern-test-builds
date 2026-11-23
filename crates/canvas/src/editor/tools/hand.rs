@@ -70,7 +70,7 @@ impl Gesture for Hand {
 
 #[cfg(test)]
 mod tests {
-	use glam::DVec2;
+	use stencil_math::DVec2;
 
 	use super::*;
 	use crate::editor::tools::geo::tests::{core, feed, mouse};

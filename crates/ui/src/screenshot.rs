@@ -36,7 +36,7 @@ impl Capture {
 		let bounds = gfx::Rect::new(0.0, 0.0, w, h);
 		let mut scene = gfx::Scene::new();
 		scene.image(bounds, gfx::Radii::ZERO, self.page, 1.0, gfx::Sampling::Linear);
-		Composed { scene, size: [w, h], clear: Rgba::TRANSPARENT }
+		Composed { scene, size: gfx::Size::new(w, h), clear: Rgba::TRANSPARENT }
 	}
 }
 
@@ -46,7 +46,7 @@ pub struct Composed {
 	/// The image's display list (CSS px from its top-left).
 	pub scene: gfx::Scene,
 	/// The image's size, CSS px (rendered at the capture's scale).
-	pub size:  [f32; 2],
+	pub size:  gfx::Size,
 	/// Color under the scene.
 	pub clear: Rgba,
 }
@@ -102,8 +102,8 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 		scale,
 		canvas,
 	);
-	let Composed { scene, size: [fw, fh], clear } =
-		compose(Capture { page, viewport, scale, canvas });
+	let Composed { scene, size, clear } = compose(Capture { page, viewport, scale, canvas });
+	let gfx::Size { w: fw, h: fh } = size;
 	let image = renderer.render_to_image(gpu, &scene, &mut doc.fonts, px(fw), px(fh), scale, clear);
 	renderer.remove_image(page);
 	doc.screenshot.taken = Some(image);

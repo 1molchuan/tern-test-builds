@@ -18,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 /// How a connector end attaches, as `CRLConnectionLineMagnet` types it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -19,6 +19,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
@@ -41,11 +42,11 @@ pub const STYLES: &[StyleDef] = &[
 ];
 
 /// The mirrored graph's box (user units = px).
-const GRAPH: (f64, f64) = (40.0, 16.0);
+const GRAPH: DSize = DSize::new(40.0, 16.0);
 /// How many samples the Bars style shows.
 const BARS: usize = 12;
 /// The Bars style's box: [`BARS`] 2-unit columns, one every 3 units.
-const COLUMNS: (f64, f64) = (35.0, 16.0);
+const COLUMNS: DSize = DSize::new(35.0, 16.0);
 /// The least a scale reads (bytes/s), so an idle line stays low.
 const FLOOR: u64 = 64 << 10;
 /// From this speed (bytes/s) a direction counts as carrying traffic.
@@ -70,23 +71,27 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 
 /// Mirror: the mirrored graph of the window, then the total speed.
 fn mirror(history: &std::collections::VecDeque<Vitals>, now: &Vitals) -> Vec<El> {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let mid = h / 2.0;
 	let top = scale(history);
 	let n = history.len().min(SPAN);
 	let recent = || history.iter().skip(history.len() - n);
 	let half = |of: fn(&Vitals) -> u64, sign: f64| {
-		let pts: Vec<Option<(f64, f64)>> = recent()
+		let pts: Vec<Option<DVec2>> = recent()
 			.enumerate()
 			.map(|(i, s)| {
 				let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
 				let y = sign.mul_add(share(of(s), top).mul_add(mid - 1.5, 0.5), mid);
-				Some((x, 1.0 - y / h))
+				Some(DVec2::new(x, 1.0 - y / h))
 			})
 			.collect();
 		let (line, area) = stencil_kit::meter::paths(&pts, w, h, mid);
-		let tip = pts.last().copied().flatten().unwrap_or((1.0, 0.5));
-		(line, area, (tip.0 * w, (1.0 - tip.1) * h))
+		let tip = pts
+			.last()
+			.copied()
+			.flatten()
+			.unwrap_or(DVec2::new(1.0, 0.5));
+		(line, area, (tip.x * w, (1.0 - tip.y) * h))
 	};
 	let (rx_line, rx_area, tip) = half(|s| s.net_rx, -1.0);
 	let (tx_line, tx_area, _) = half(|s| s.net_tx, 1.0);
@@ -163,7 +168,7 @@ fn activity(now: &Vitals) -> Vec<El> {
 /// Bars: the last [`BARS`] samples as columns, received up from the axis
 /// and sent down, on one scale.
 fn bars(history: &std::collections::VecDeque<Vitals>) -> Vec<El> {
-	let (_, h) = COLUMNS;
+	let h = COLUMNS.h;
 	let mid = h / 2.0;
 	let top = scale(history);
 	let pad = BARS.saturating_sub(history.len());
@@ -202,7 +207,7 @@ fn bars(history: &std::collections::VecDeque<Vitals>) -> Vec<El> {
 			.map(|(i, s)| column("wg-network-col", x(i), s.map(|s| s.net_tx), false)),
 	);
 	vec![
-		El::svg("wg-network-bars", COLUMNS.0, COLUMNS.1)
+		El::svg("wg-network-bars", COLUMNS.w, COLUMNS.h)
 			.kid(rx)
 			.kid(tx),
 	]

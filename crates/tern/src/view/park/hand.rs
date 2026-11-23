@@ -51,6 +51,7 @@ use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
 use stencil_kit::{Kbd, motion::OUT};
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	Event, Key, NodeId, PointerButton, Tag, TimerId, Ui,
 	css::{Length, Property as P, TransformFn},
@@ -100,7 +101,7 @@ const CHAR: f32 = 6.7;
 const NARROW: f32 = 150.0;
 /// The largest stage the table is drawn at its own size on (px at the
 /// interface's zoom).
-const BASE: [f32; 2] = [1440.0, 860.0];
+const BASE: Size = Size::new(1440.0, 860.0);
 /// The most a large stage scales the table up.
 const GROW: f32 = 1.2;
 /// How long the pointer rests on a card before its preview shows (ms).
@@ -120,7 +121,7 @@ const ROOM: f32 = 160.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Geometry {
 	/// The panel's top left in the viewport (px).
-	origin: [f32; 2],
+	origin: Vec2,
 	/// The stage, in the panel's px.
 	stage:  gfx::Rect,
 	/// The table's zoom: the interface's ([`zoom::factor`]) times what a
@@ -130,16 +131,16 @@ struct Geometry {
 
 impl Geometry {
 	/// The table's size, in its own px.
-	fn table(self) -> [f32; 2] {
-		[self.stage.w / self.zoom, self.stage.h / self.zoom]
+	fn table(self) -> Size {
+		self.stage.size() / self.zoom
 	}
 }
 
 /// How much a `stage` px stage scales the table up: by its lesser proportion
 /// past [`BASE`], up to [`GROW`], in twentieths so a live resize lays it out
 /// again only now and then (as the pile's does).
-fn grow(stage: [f32; 2]) -> f32 {
-	let by = (stage[0] / BASE[0]).min(stage[1] / BASE[1]);
+fn grow(stage: Size) -> f32 {
+	let by = (stage.w / BASE.w).min(stage.h / BASE.h);
 	(by.clamp(1.0, GROW) * 20.0).round() / 20.0
 }
 
@@ -149,7 +150,7 @@ fn grow(stage: [f32; 2]) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Flight {
 	/// From its place to the pile card's (the table's px).
-	by:    [f32; 2],
+	by:    Vec2,
 	/// The pile card's turn (degrees).
 	turn:  f32,
 	/// The pile card's width over its own.
@@ -158,13 +159,13 @@ struct Flight {
 
 impl Flight {
 	/// A card rising from under its place: one the pile leaves out.
-	const RISING: Self = Self { by: [0.0, RISE], turn: 0.0, scale: 0.6 };
+	const RISING: Self = Self { by: Vec2::new(0.0, RISE), turn: 0.0, scale: 0.6 };
 
 	/// The transform `p` of the way from the pile (0) to its place (1).
 	fn at(self, p: f32) -> Vec<TransformFn> {
 		let k = 1.0 - p;
 		vec![
-			TransformFn::translate(self.by[0] * k, self.by[1] * k),
+			TransformFn::translate(self.by.x * k, self.by.y * k),
 			TransformFn::rotate(self.turn * k),
 			TransformFn::scale(self.scale * k + p),
 		]
@@ -796,16 +797,16 @@ fn sync_geometry(app: &mut Tern) {
 	let s = app.ui.rect(app.stage.root());
 	let ui_zoom = zoom::factor(app).max(0.01);
 	let geometry = Geometry {
-		origin: [panel.x, panel.y],
-		stage:  gfx::Rect::new(s.x - panel.x, s.y - panel.y, s.w, s.h),
-		zoom:   ui_zoom * grow([s.w / ui_zoom, s.h / ui_zoom]),
+		origin: panel.origin(),
+		stage:  gfx::Rect::from_origin_size(s.origin() - panel.origin(), s.size()),
+		zoom:   ui_zoom * grow(s.size() / ui_zoom),
 	};
 	let hand = &mut app.park.hand;
 	if hand.geometry == geometry {
 		return;
 	}
 	hand.geometry = geometry;
-	let [w, h] = geometry.table();
+	let size = geometry.table();
 	let (table, layer) = (hand.table, hand.layer);
 	let stage = geometry.stage;
 	app.ui
@@ -817,8 +818,8 @@ fn sync_geometry(app: &mut Tern) {
 	app.ui
 		.style(layer)
 		.set(P::Zoom, geometry.zoom)
-		.set(P::Width, w)
-		.set(P::Height, h);
+		.set(P::Width, size.w)
+		.set(P::Height, size.h);
 }
 
 /// How many lines a card `wide` px gives `line`, what its block is about:
@@ -867,7 +868,7 @@ fn lay(app: &mut Tern) {
 		let shown = hand.cards.iter().filter_map(|card| card.shown.as_ref());
 		shown.filter(|shown| shown.digest.group == group).count()
 	});
-	let (_, wide) = table::columns(stage[0], counts);
+	let (_, wide) = table::columns(stage.w, counts);
 	for card in &mut hand.cards {
 		card.lines = card.shown.as_ref().map_or(1, |shown| {
 			lines(&shown.digest.line, [&shown.look.label, &shown.look.title], wide)
@@ -903,12 +904,12 @@ fn place_cards(app: &mut Tern, laid: &Table) {
 		let pane = app.park.hand.cards[at].pane;
 		// Its bottom center in its place (viewport px), which it turns and
 		// scales about.
-		let base = [
-			g.origin[0] + g.stage.x + (slot.left + laid.width / 2.0) * g.zoom,
-			g.origin[1] + g.stage.y + (slot.top + slot.height) * g.zoom,
-		];
+		let base = Vec2::new(
+			g.origin.x + g.stage.x + (slot.left + laid.width / 2.0) * g.zoom,
+			g.origin.y + g.stage.y + (slot.top + slot.height) * g.zoom,
+		);
 		let from = pile::spot(app, pane).map_or(Flight::RISING, |(spot, turn, width)| Flight {
-			by: [(spot[0] - base[0]) / g.zoom, (spot[1] - base[1]) / g.zoom],
+			by: (spot - base) / g.zoom,
 			turn,
 			scale: width / (laid.width * g.zoom).max(1.0),
 		});
@@ -1394,23 +1395,17 @@ struct Ghost {
 /// smaller only to fit the run's width, centered there on the keys' line,
 /// cut to its latest rows. With no run [`ROOM`] tall, a ghost over the half
 /// of the table the card is not in (the foot, unless the card sits low).
-fn ghost(
-	table: [f32; 2],
-	zoom: f32,
-	content: [f32; 2],
-	clears: &[table::Clear],
-	card: gfx::Rect,
-) -> Ghost {
-	let [w, h] = table;
+fn ghost(table: Size, zoom: f32, content: Size, clears: &[table::Clear], card: gfx::Rect) -> Ghost {
+	let (w, h) = (table.w, table.h);
 	let full = 1.0 / zoom;
 	let floor = h - table::KEYS - ASIDE;
-	let card_x = card.x + card.w / 2.0;
+	let card_x = card.center().x;
 	// The pane at the most room `left..right` gives it, centered there and
 	// on the keys' line, its rows below `top` cut.
 	let fit = |left: f32, right: f32, top: f32| {
-		let scale = full.min((right - left) / content[0].max(1.0));
-		let width = content[0] * scale;
-		let height = (content[1] * scale).min((floor - top - CAPTION).max(0.0));
+		let scale = full.min((right - left) / content.w.max(1.0));
+		let width = content.w * scale;
+		let height = (content.h * scale).min((floor - top - CAPTION).max(0.0));
 		Ghost {
 			left: (left + right - width) / 2.0,
 			top: floor - CAPTION - height,
@@ -1446,17 +1441,17 @@ fn ghost(
 		return at;
 	}
 	// No room under the cards: a ghost over the half the card is not in.
-	let scale = full.min((w - 2.0 * table::PAD) / content[0].max(1.0));
-	let width = content[0] * scale;
+	let scale = full.min((w - 2.0 * table::PAD) / content.w.max(1.0));
+	let width = content.w * scale;
 	let left = (card_x - width / 2.0).clamp(table::PAD, (w - table::PAD - width).max(table::PAD));
 	let middle = h / 2.0;
-	let low = card.y + card.h / 2.0 > middle;
+	let low = card.center().y > middle;
 	let (from, to) = if low {
 		(ASIDE, middle - ASIDE)
 	} else {
 		(middle, floor)
 	};
-	let height = (content[1] * scale).min((to - from - CAPTION).max(0.0));
+	let height = (content.h * scale).min((to - from - CAPTION).max(0.0));
 	// High, it sits on the keys' line; low, it hangs from the table's top.
 	let top = if low { from } else { to - CAPTION - height };
 	Ghost { left, top, width, height, scale }
@@ -1500,7 +1495,7 @@ mod tests {
 
 	#[test]
 	fn a_flight_ends_in_the_cards_place_at_its_own_size() {
-		let flight = Flight { by: [120.0, 300.0], turn: -13.0, scale: 0.3 };
+		let flight = Flight { by: Vec2::new(120.0, 300.0), turn: -13.0, scale: 0.3 };
 		assert_eq!(flight.at(0.0), [
 			TransformFn::translate(120.0, 300.0),
 			TransformFn::rotate(-13.0),
@@ -1526,17 +1521,17 @@ mod tests {
 
 	#[test]
 	fn a_larger_stage_grows_the_table_up_to_its_cap() {
-		assert_eq!(grow([900.0, 600.0]), 1.0, "small windows keep its own size");
+		assert_eq!(grow(Size::new(900.0, 600.0)), 1.0, "small windows keep its own size");
 		assert_eq!(grow(BASE), 1.0);
 		// The lesser proportion rules.
-		assert_eq!(grow([2880.0, 946.0]), 1.1);
-		assert_eq!(grow([1656.0, 1720.0]), 1.15);
-		assert_eq!(grow([4000.0, 3000.0]), GROW);
+		assert_eq!(grow(Size::new(2880.0, 946.0)), 1.1);
+		assert_eq!(grow(Size::new(1656.0, 1720.0)), 1.15);
+		assert_eq!(grow(Size::new(4000.0, 3000.0)), GROW);
 	}
 
 	#[test]
 	fn the_preview_takes_the_roomiest_free_run_under_the_cards_at_the_panes_own_size() {
-		let table = [1440.0, 900.0];
+		let table = Size::new(1440.0, 900.0);
 		let floor = 900.0 - table::KEYS - ASIDE;
 		// Five 272 px columns from 16 px, the fourth's cards reaching low.
 		let clears = |feet: [f32; 5]| -> Vec<table::Clear> {
@@ -1549,7 +1544,7 @@ mod tests {
 		let low_fourth = clears([350.0, 350.0, 350.0, 800.0, 350.0]);
 		let card = gfx::Rect::new(868.0, 46.0, 272.0, 460.0);
 		// The empty room under the first three, at full size, on the keys' line.
-		let at = ghost(table, 1.0, [700.0, 1600.0], &low_fourth, card);
+		let at = ghost(table, 1.0, Size::new(700.0, 1600.0), &low_fourth, card);
 		assert_eq!(at.scale, 1.0);
 		assert_eq!((at.left, at.width), ((16.0 + 856.0 - 700.0) / 2.0, 700.0));
 		assert_eq!(
@@ -1558,20 +1553,25 @@ mod tests {
 			"under their cards"
 		);
 		// A zoomed table draws the pane at its own size on screen.
-		assert_eq!(ghost(table, 1.25, [700.0, 1600.0], &low_fourth, card).scale, 0.8);
+		assert_eq!(ghost(table, 1.25, Size::new(700.0, 1600.0), &low_fourth, card).scale, 0.8);
 		// Even feet: the whole width, so a wide pane keeps its size; a
 		// narrow one goes nearest its card.
 		let even = clears([350.0; 5]);
-		let wide = ghost(table, 1.0, [1300.0, 400.0], &even, card);
+		let wide = ghost(table, 1.0, Size::new(1300.0, 400.0), &even, card);
 		assert_eq!((wide.scale, wide.height), (1.0, 400.0), "a short pane keeps its own height");
-		let narrow = ghost(table, 1.0, [200.0, 400.0], &even, card);
+		let narrow = ghost(table, 1.0, Size::new(200.0, 400.0), &even, card);
 		assert_eq!(narrow.left, 868.0 + 36.0, "under its own column");
 		// No room under any card: a ghost over the half the card is not in.
 		let full = clears([820.0; 5]);
-		let over = ghost(table, 1.0, [700.0, 1600.0], &full, card);
+		let over = ghost(table, 1.0, Size::new(700.0, 1600.0), &full, card);
 		assert_eq!((over.top, over.top + CAPTION + over.height), (450.0, floor));
-		let low =
-			ghost(table, 1.0, [700.0, 1600.0], &full, gfx::Rect::new(16.0, 600.0, 272.0, 200.0));
+		let low = ghost(
+			table,
+			1.0,
+			Size::new(700.0, 1600.0),
+			&full,
+			gfx::Rect::new(16.0, 600.0, 272.0, 200.0),
+		);
 		assert_eq!((low.top, low.left), (ASIDE, table::PAD));
 	}
 

@@ -4,6 +4,7 @@
 
 use std::f32::consts::TAU;
 
+use stencil_color::PremulRgba;
 use stencil_gfx::{
 	Gpu,
 	gpu::{
@@ -132,7 +133,7 @@ impl RawFrame for Eclipse {
 	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamps.only(),
-			..PassDesc::new("ui eclipse", &self.target, Load::Clear([0.0, 0.0, 0.0, 1.0]))
+			..PassDesc::new("ui eclipse", &self.target, Load::Clear(PremulRgba([0.0, 0.0, 0.0, 1.0])))
 		});
 		pass.bind(0, &self.bindings, &[]);
 		if self.draws.field {

@@ -1,6 +1,6 @@
 [package]
 name = "stencil-markdown-view"
-description = "Stencil markdown view: parsed markdown (`stencil-markdown`) as DOM with highlighted code, mermaid and SVG figures, typeset math (`stencil-math`) and registered fence embeds."
+description = "Stencil markdown view: parsed markdown (`stencil-markdown`) as DOM with highlighted code, mermaid and SVG figures, typeset math (`stencil-tex`) and registered fence embeds."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,12 +14,13 @@ stencil-highlight.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-markdown.workspace = true
-stencil-math.workspace = true
+stencil-tex.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 xutf.workspace = true
 
 [dev-dependencies]
+stencil-math.workspace = true
 serde_json.workspace = true
 stencil-theme-geist.workspace = true
 

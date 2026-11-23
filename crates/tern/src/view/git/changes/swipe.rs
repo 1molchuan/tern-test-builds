@@ -14,6 +14,7 @@
 //! move stays the row's.
 
 use stencil_git::ops::Op;
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
 
@@ -48,7 +49,7 @@ pub struct Swipe {
 	/// The file.
 	path:     String,
 	/// Where the finger went down.
-	start:    [f32; 2],
+	start:    Vec2,
 	/// The row's offset (px; right positive).
 	dx:       f32,
 	/// The offset it had when the finger went down (open rows start there).
@@ -116,7 +117,7 @@ fn down(
 		staged,
 		conflict,
 		path: path.to_owned(),
-		start: [ev.x, ev.y],
+		start: Vec2::new(ev.x, ev.y),
 		dx: from,
 		from,
 		width,
@@ -137,7 +138,7 @@ fn moved(app: &mut Tern, row: NodeId, ev: &Event) {
 	else {
 		return;
 	};
-	let (mx, my) = (ev.x - s.start[0], ev.y - s.start[1]);
+	let (mx, my) = (ev.x - s.start.x, ev.y - s.start.y);
 	if !s.live {
 		if mx.abs() < SLOP || mx.abs() < my.abs() {
 			app.git.changes.swipe = Some(s);

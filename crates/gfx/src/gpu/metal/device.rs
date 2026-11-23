@@ -166,7 +166,10 @@ impl Flight {
 	#[cfg(target_os = "macos")]
 	pub(super) fn completed(&self) -> u64 {
 		let books = self.books.lock();
-		books.pending.front().map_or(books.committed, |first| first - 1)
+		books
+			.pending
+			.front()
+			.map_or(books.committed, |first| first - 1)
 	}
 
 	/// Blocks until every command buffer committed so far completed (and

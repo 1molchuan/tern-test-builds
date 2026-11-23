@@ -2,17 +2,11 @@
 //! in the box's own coordinates (x right, y down, baseline at `y = 0`).
 
 use stencil_color::Rgba8;
+/// An axis-aligned rectangle; `y` is the top edge.
+pub(super) use stencil_math::Rect;
+use stencil_math::Vec2;
 
 use crate::font::font;
-
-/// An axis-aligned rectangle; `y` is the top edge.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Rect {
-	pub x:      f32,
-	pub y:      f32,
-	pub width:  f32,
-	pub height: f32,
-}
 
 /// Something painted.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,8 +19,8 @@ pub(super) enum Item {
 	Background { rect: Rect, color: Rgba8 },
 	/// A stroked box frame; `rect` is the stroke's center line.
 	Frame { rect: Rect, stroke: f32, color: Option<Rgba8> },
-	/// A stroked straight line from `from` to `to` (`(x, y)` pairs).
-	Line { from: (f32, f32), to: (f32, f32), stroke: f32, color: Option<Rgba8> },
+	/// A stroked straight line from `from` to `to`.
+	Line { from: Vec2, to: Vec2, stroke: f32, color: Option<Rgba8> },
 }
 
 impl Item {
@@ -41,10 +35,10 @@ impl Item {
 				rect.y += dy;
 			},
 			Self::Line { from, to, .. } => {
-				for point in [from, to] {
-					point.0 += dx;
-					point.1 += dy;
-				}
+				from.x += dx;
+				from.y += dy;
+				to.x += dx;
+				to.y += dy;
 			},
 		}
 	}
@@ -88,7 +82,7 @@ impl MathBox {
 			height,
 			depth,
 			items: vec![Item::Rule {
-				rect: Rect { x: 0.0, y: -height, width, height: height + depth },
+				rect: Rect { x: 0.0, y: -height, w: width, h: height + depth },
 				color,
 			}],
 		}
@@ -143,14 +137,12 @@ impl MathBox {
 					let bounds = font.bounds(glyph);
 					(x + bounds.x_min * scale, x + bounds.x_max * scale)
 				},
-				Item::Rule { rect, .. } | Item::Background { rect, .. } => {
-					(rect.x, rect.x + rect.width)
-				},
+				Item::Rule { rect, .. } | Item::Background { rect, .. } => (rect.x, rect.x + rect.w),
 				Item::Frame { rect, stroke, .. } => {
-					(rect.x - stroke / 2.0, rect.x + rect.width + stroke / 2.0)
+					(rect.x - stroke / 2.0, rect.x + rect.w + stroke / 2.0)
 				},
 				Item::Line { from, to, stroke, .. } => {
-					(from.0.min(to.0) - stroke / 2.0, from.0.max(to.0) + stroke / 2.0)
+					(from.x.min(to.x) - stroke / 2.0, from.x.max(to.x) + stroke / 2.0)
 				},
 			})
 			.reduce(|(l0, r0), (l1, r1)| (l0.min(l1), r0.max(r1)))

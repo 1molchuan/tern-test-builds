@@ -565,7 +565,7 @@ fn run<A: HasUi>(st: &mut State, ui: &mut Ui<A>, rc: &Rc<RefCell<Inner>>, p: Par
 			let zoom = st.zoom.max(0.01);
 			let r = ui.rect_now(*field);
 			ui.show_edit_menu(EditMenu {
-				rect: [r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom],
+				rect: stencil_ui::gfx::Rect::from_origin_size(r.origin() / zoom, r.size() / zoom),
 				paste: true,
 				..EditMenu::default()
 			});

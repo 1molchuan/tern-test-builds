@@ -14,6 +14,8 @@
 ))]
 use std::{ffi::c_void, ptr::NonNull};
 
+use stencil_color::PremulRgba;
+
 /// The resource types a descriptor refers to.
 pub trait Handles {
 	/// A texture, also its own view: all of it, as an array when it is one.
@@ -505,7 +507,7 @@ impl<'a, H: Handles> Bind<'a, H> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Load {
 	/// Every texel becomes this premultiplied color.
-	Clear([f32; 4]),
+	Clear(PremulRgba),
 	/// It keeps its texels.
 	Load,
 }

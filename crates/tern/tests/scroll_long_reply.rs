@@ -10,6 +10,7 @@
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -31,14 +32,15 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 }
 
 /// The (text, rect) of the elements `selector` matches.
-fn boxes(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])> {
+fn boxes(session: &mut Session<Tern>, selector: &str) -> Vec<(String, DRect)> {
 	let tree = run(session, &format!("tree {selector}")).expect("tree");
 	tree["nodes"].as_array().map_or_default(|nodes| {
 		nodes
 			.iter()
 			.filter_map(|n| {
 				let r = n["rect"].as_array()?;
-				let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
+				let rect =
+					DRect::from([0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0)));
 				Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
 			})
 			.collect()
@@ -53,12 +55,12 @@ fn reading(session: &mut Session<Tern>) -> (String, f64) {
 	shown
 		.iter()
 		.filter(|(text, r)| {
-			(0.0..f64::from(HEIGHT) - 50.0).contains(&r[1]) && text.starts_with("Turn ")
+			(0.0..f64::from(HEIGHT) - 50.0).contains(&r.y) && text.starts_with("Turn ")
 		})
-		.min_by(|a, b| (a.1[1] - middle).abs().total_cmp(&(b.1[1] - middle).abs()))
+		.min_by(|a, b| (a.1.y - middle).abs().total_cmp(&(b.1.y - middle).abs()))
 		.map_or_else(
 			|| panic!("no paragraph shows: {shown:?}"),
-			|(text, r)| (text.split('.').next().unwrap_or_default().to_owned(), r[1]),
+			|(text, r)| (text.split('.').next().unwrap_or_default().to_owned(), r.y),
 		)
 }
 
@@ -67,7 +69,7 @@ fn top_of(session: &mut Session<Tern>, key: &str) -> Option<f64> {
 	boxes(session, ".sf-main p, .sf-main li")
 		.into_iter()
 		.find(|(text, _)| text.split('.').next() == Some(key))
-		.map(|(_, r)| r[1])
+		.map(|(_, r)| r.y)
 }
 
 /// Reply `k`: prose paragraphs one source line each (wrapping to many
@@ -144,7 +146,8 @@ fn a_transcript_of_long_replies_opens_at_its_end_and_follows_the_wheel() {
 		run(&mut session, line);
 	}
 	let recap = boxes(&mut session, ".sf-main > [data-id=\"recap\"]");
-	let [_, y, _, h] = recap.first().expect("the recap is mounted").1;
+	let boxed = recap.first().expect("the recap is mounted").1;
+	let (y, h) = (boxed.y, boxed.h);
 	assert!(
 		y >= 0.0 && y + h <= f64::from(HEIGHT),
 		"the transcript opens at its end: recap at {y}+{h}"

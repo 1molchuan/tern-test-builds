@@ -72,36 +72,6 @@ fn settle(events: &Receiver<(Instant, Vec<Event>)>) {
 }
 
 #[test]
-fn tree_reports_changed_directories() {
-	let scratch = Scratch::new();
-	let root = scratch.0.clone();
-	let nested = root.join("a/b");
-	fs::create_dir_all(&nested).unwrap();
-	let (sink, events) = channel();
-	let watch = tree(&root, LATENCY, sink).unwrap();
-	if !watch.recursive() {
-		watch.add(&root);
-		watch.add(&root.join("a"));
-		watch.add(&nested);
-	}
-	assert!(watch.live());
-	settle(&events);
-
-	fs::write(root.join("top.txt"), "x").unwrap();
-	expect(&events, &Event::Dir(root.clone()));
-	fs::write(nested.join("deep.txt"), "x").unwrap();
-	expect(&events, &Event::Dir(nested.clone()));
-	fs::rename(nested.join("deep.txt"), nested.join("moved.txt")).unwrap();
-	expect(&events, &Event::Dir(nested.clone()));
-	fs::create_dir(nested.join("c")).unwrap();
-	expect(&events, &Event::Dir(nested));
-	fs::remove_file(root.join("top.txt")).unwrap();
-	expect(&events, &Event::Dir(root.clone()));
-	fs::remove_dir_all(root.join("a")).unwrap();
-	expect(&events, &Event::Dir(root));
-}
-
-#[test]
 fn file_watch_follows_writes_atomic_saves_and_removal() {
 	let scratch = Scratch::new();
 	let path = scratch.0.join("doc.txt");

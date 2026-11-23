@@ -5,6 +5,8 @@
 use std::{ops::Range, sync::Arc};
 
 use parking_lot::Mutex;
+use stencil_color::PremulRgba;
+use stencil_math::Rect;
 
 use super::{
 	Direct3D11,
@@ -24,7 +26,7 @@ pub(super) struct Begin {
 	pub resolve: Option<Texture>,
 	pub depth:   Option<Texture>,
 	/// The color every texel becomes first.
-	pub clear:   Option<[f32; 4]>,
+	pub clear:   Option<PremulRgba>,
 	/// The color's own texels are dropped at the end.
 	pub discard: bool,
 	/// The viewport's size: the whole attachment.
@@ -61,7 +63,7 @@ pub(super) struct TexelCopy {
 pub(super) enum Command {
 	Begin(usize),
 	End,
-	Viewport([f32; 4]),
+	Viewport(Rect),
 	Scissor([u32; 4]),
 	Pipeline(Pipeline),
 	Bind {
@@ -175,7 +177,7 @@ impl backend::Commands<Direct3D11> for Commands {
 		self.recorded.list.push(Command::End);
 	}
 
-	fn viewport(&mut self, rect: [f32; 4]) {
+	fn viewport(&mut self, rect: Rect) {
 		self.recorded.list.push(Command::Viewport(rect));
 	}
 

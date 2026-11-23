@@ -57,8 +57,8 @@ use super::{
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime,
-	Image, Key, Menu, Point, Point64, Pointer, PointerButton, Rect64, Size64, drawables::MetalLayer,
+	App, Chrome, Cursor, DRect, DSize, DVec2, Decorations, DragData, DragOps, DropOp, EditCommand,
+	Event, FrameTime, Image, Key, Menu, Pointer, PointerButton, Vec2, drawables::MetalLayer,
 	input::utf16_to_byte,
 };
 
@@ -292,7 +292,7 @@ pub struct ViewIvars {
 	/// Requested cursor.
 	cursor: Cell<Cursor>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret: Cell<Option<Rect64>>,
+	caret: Cell<Option<DRect>>,
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
 	/// Current IME marked text.
@@ -1618,7 +1618,7 @@ impl StencilView {
 	pub(crate) fn start_drag(
 		&self,
 		data: &DragData,
-		image: Option<(&Image, Point64)>,
+		image: Option<(&Image, DVec2)>,
 		allowed: DragOps,
 	) {
 		if let Some(event) = self.current_event()
@@ -1651,9 +1651,9 @@ impl StencilView {
 	}
 
 	/// The drag's location in view points.
-	fn drag_pos(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> Point {
+	fn drag_pos(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> Vec2 {
 		let p = self.convertPoint_fromView(info.draggingLocation(), None);
-		Point64 { x: p.x, y: p.y }.into()
+		DVec2 { x: p.x, y: p.y }.as_vec2()
 	}
 
 	/// Begins the app's drag session; `draggingSession:endedAtPoint:…`
@@ -1683,7 +1683,7 @@ impl StencilView {
 		{
 			let p = self.convertPoint_fromView(window.convertPointFromScreen(point), None);
 			self.dispatch(Event::PointerUp {
-				pos: Point64 { x: p.x, y: p.y }.into(),
+				pos: DVec2 { x: p.x, y: p.y }.as_vec2(),
 				button,
 				pointer: Pointer { pressure: 0.0, ..source.pointer },
 				mods: modifiers(NSEvent::modifierFlags_class()),
@@ -1694,7 +1694,7 @@ impl StencilView {
 
 	/// Enables (`Some`, with the caret rect in view coordinates) or disables
 	/// text input.
-	pub(crate) fn set_text_input(&self, caret: Option<Rect64>) {
+	pub(crate) fn set_text_input(&self, caret: Option<DRect>) {
 		let iv = self.ivars();
 		let previous = iv.caret.replace(caret);
 		let context = self.inputContext();
@@ -1797,7 +1797,7 @@ impl StencilView {
 
 	/// Queues `menu` as a context menu at `at` (view points), canceling the
 	/// one being tracked; it shows once the current callback returns.
-	pub(crate) fn popup_menu(&self, menu: &Menu, at: Point64) {
+	pub(crate) fn popup_menu(&self, menu: &Menu, at: DVec2) {
 		let iv = self.ivars();
 		let built = Built::new(self.mtm(), menu, Some(self), Mode::Popup).menu;
 		iv.popup_next
@@ -2211,7 +2211,7 @@ impl StencilView {
 		self.layout_traffic_lights();
 		let scale = window.backingScaleFactor();
 		let bounds = self.bounds().size;
-		let size: crate::Size = Size64 { width: bounds.width, height: bounds.height }.into();
+		let size: crate::Size = DSize { w: bounds.width, h: bounds.height }.as_size();
 		let refresh = iv.refresh.get();
 		if coalesce && !iv.live_resizing.get() && iv.resized_in.get() == Some(refresh) {
 			if self
@@ -2396,9 +2396,9 @@ impl StencilView {
 	}
 
 	/// Event location in view points (top-left origin).
-	fn event_pos(&self, event: &NSEvent) -> Point {
+	fn event_pos(&self, event: &NSEvent) -> Vec2 {
 		let p = self.convertPoint_fromView(event.locationInWindow(), None);
-		Point64 { x: p.x, y: p.y }.into()
+		DVec2 { x: p.x, y: p.y }.as_vec2()
 	}
 
 	/// Follows three fingers on the trackpad (resting thumbs ignored) as
@@ -2547,8 +2547,7 @@ impl StencilView {
 	/// window placement).
 	fn caret_screen_rect(&self) -> NSRect {
 		let caret = self.ivars().caret.get().unwrap_or_default();
-		let local =
-			NSRect::new(NSPoint::new(caret.x, caret.y), NSSize::new(caret.width, caret.height));
+		let local = NSRect::new(NSPoint::new(caret.x, caret.y), NSSize::new(caret.w, caret.h));
 		let in_window = self.convertRect_toView(local, None);
 		self
 			.window()

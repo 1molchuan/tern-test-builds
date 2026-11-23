@@ -46,9 +46,9 @@ impl Text {
 		let rows = &frame.rows[..self.rows.min(frame.rows.len())];
 		let caret = self.caret;
 		let layout = doc.node(el).layout();
-		let left = layout.border[3] + layout.padding[3];
-		let top = layout.border[0] + layout.padding[0];
-		let width = (layout.width - left - layout.border[1] - layout.padding[1]).max(0.0);
+		let left = layout.border.left + layout.padding.left;
+		let top = layout.border.top + layout.padding.top;
+		let width = (layout.width - left - layout.border.right - layout.padding.right).max(0.0);
 		let h = frame.metrics.map_or(0.0, |m| m.h);
 		let mut text = String::new();
 		let mut chars = 0;

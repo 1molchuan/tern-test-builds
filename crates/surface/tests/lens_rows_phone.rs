@@ -33,7 +33,7 @@ impl Pane {
 	/// Taps `el` with a finger, as tap `clicks` of a multi-tap.
 	fn tap(&mut self, el: NodeId, clicks: u32) {
 		let r = self.app.ui.rect(el);
-		let (x, y) = (r.x + 4.0, r.y + r.h / 2.0);
+		let (x, y) = (r.x + 4.0, r.center().y);
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		Ui::handle_input(&mut self.app, InputEvent::PointerDown {
 			x,

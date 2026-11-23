@@ -6,6 +6,7 @@
 //! home when none does, or when a frame redraws the container mid-drag).
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::{Haptic, Output};
 
 use crate::support::Pane;
@@ -18,15 +19,14 @@ impl Pane {
 	}
 
 	/// The middle of element `id`.
-	fn middle_id(&mut self, id: &str) -> (f32, f32) {
-		let r = self.bounds(id);
-		(r.x + r.w / 2.0, r.y + r.h / 2.0)
+	fn middle_id(&mut self, id: &str) -> Vec2 {
+		self.bounds(id).center()
 	}
 
 	/// A point in element `id` at `share` of its height.
-	fn at(&mut self, id: &str, share: f32) -> (f32, f32) {
+	fn at(&mut self, id: &str, share: f32) -> Vec2 {
 		let r = self.bounds(id);
-		(r.x + r.w / 2.0, r.y + r.h * share)
+		r.origin() + Vec2::new(r.w / 2.0, r.h * share)
 	}
 
 	/// The ids of container `id`'s child elements, in order (the slot
@@ -97,7 +97,7 @@ fn a_mouse_drag_moves_a_child_to_a_new_index_with_one_event_on_the_release() {
 	assert_eq!(pane.events(), Vec::<Value>::new(), "nothing per move");
 	// Held where it was grabbed.
 	let floating = pane.bounds("a");
-	assert!((floating.y - (to.1 - (from.1 - top))).abs() < 1.0, "under the pointer: {floating:?}");
+	assert!((floating.y - (to.y - (from.y - top))).abs() < 1.0, "under the pointer: {floating:?}");
 
 	pane.release(to);
 	assert_eq!(pane.events(), [json!({
@@ -142,9 +142,9 @@ fn a_release_where_it_started_or_a_click_sends_no_move() {
 	// Lifted and put back in its own place: nothing.
 	let from = pane.middle_id("a");
 	pane.press(from, 1);
-	pane.move_to((from.0, from.1 + 5.0));
+	pane.move_to(from + Vec2::new(0.0, 5.0));
 	assert!(pane.has("a", "sf-lifted"));
-	pane.release((from.0, from.1 + 5.0));
+	pane.release(from + Vec2::new(0.0, 5.0));
 	assert_eq!(pane.events(), Vec::<Value>::new());
 	assert_eq!(pane.order("layers"), ["a", "b", "c"]);
 	// A click on a child stays its click.

@@ -33,7 +33,7 @@ pub struct Entry {
 	scale:    f32,
 	/// Where the node's border box lay in the recording (its offset from the
 	/// whole device pixel the recording starts on).
-	phase:    [f32; 2],
+	phase:    gfx::Vec2,
 	/// The last recording.
 	last:     Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while it records build after build (the
@@ -55,7 +55,7 @@ impl Entry {
 			recorded: 0,
 			version:  0,
 			scale:    0.0,
-			phase:    [0.0; 2],
+			phase:    gfx::Vec2::ZERO,
 			last:     None,
 			spare:    None,
 			images:   Vec::new(),
@@ -70,15 +70,16 @@ impl Entry {
 		&self,
 		version: u64,
 		scale: f32,
-		phase: [f32; 2],
-		size: [f32; 2],
+		phase: gfx::Vec2,
+		size: gfx::Size,
 	) -> Option<&Arc<gfx::Fragment>> {
 		self.last.as_ref().filter(|last| {
 			!self.stale
 				&& self.version == version
 				&& self.scale.to_bits() == scale.to_bits()
-				&& self.phase.map(f32::to_bits) == phase.map(f32::to_bits)
-				&& last.size.map(f32::to_bits) == size.map(f32::to_bits)
+				&& self.phase.to_array().map(f32::to_bits) == phase.to_array().map(f32::to_bits)
+				&& last.size.w.to_bits() == size.w.to_bits()
+				&& last.size.h.to_bits() == size.h.to_bits()
 		})
 	}
 
@@ -108,7 +109,7 @@ impl Entry {
 		&mut self,
 		scene: gfx::Scene,
 		spare: Option<Arc<gfx::Fragment>>,
-		(version, scale, phase, size): (u64, f32, [f32; 2], [f32; 2]),
+		(version, scale, phase, size): (u64, f32, gfx::Vec2, gfx::Size),
 		renderer: &gfx::Renderer,
 	) -> &Arc<gfx::Fragment> {
 		self.images.clear();

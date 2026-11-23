@@ -1,6 +1,7 @@
 //! Allocation-free second-order state; a retained-node adapter drives it on
 //! document time and reuses the existing pointer velocity estimator.
 
+use stencil_math::DVec2;
 pub use stencil_ui::css::physics::FollowParams;
 use stencil_ui::{
 	NodeId, Ui,
@@ -24,9 +25,9 @@ impl SquashStretch {
 	}
 
 	/// Scale factors from acceleration in px/s².
-	pub fn scale(self, acceleration: [f64; 2]) -> [f64; 2] {
-		let s = ((acceleration[1] - acceleration[0]) * self.gain).clamp(-0.15, 0.15);
-		[1.0 + s, 1.0 - s]
+	pub fn scale(self, acceleration: DVec2) -> DVec2 {
+		let s = ((acceleration.y - acceleration.x) * self.gain).clamp(-0.15, 0.15);
+		DVec2::new(1.0 + s, 1.0 - s)
 	}
 }
 
@@ -35,13 +36,13 @@ impl SquashStretch {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FollowSample {
 	/// Position in CSS px.
-	pub position:     [f64; 2],
+	pub position:     DVec2,
 	/// Velocity in CSS px/s.
-	pub velocity:     [f64; 2],
+	pub velocity:     DVec2,
 	/// Acceleration in CSS px/s².
-	pub acceleration: [f64; 2],
+	pub acceleration: DVec2,
 	/// Bounded squash/stretch factors (identity without squash).
-	pub scale:        [f64; 2],
+	pub scale:        DVec2,
 }
 
 /// Two-axis follow retaining position and velocity through every retarget.
@@ -59,7 +60,7 @@ pub struct Follow {
 
 impl Follow {
 	/// Starts at rest at a position. Updating the target never resets it.
-	pub fn new(params: FollowParams, position: [f64; 2]) -> Self {
+	pub fn new(params: FollowParams, position: DVec2) -> Self {
 		Self {
 			state:   FollowState::new(params, position),
 			last:    None,
@@ -83,7 +84,7 @@ impl Follow {
 	/// in all damping regimes; splitting an interval gives the same result.
 	/// Zero/negative/nonfinite dt leaves state untouched. Invalid input is
 	/// ignored, preventing a corrupt pointer sample from poisoning the state.
-	pub fn advance(&mut self, target: [f64; 2], velocity: [f64; 2], dt: f64) {
+	pub fn advance(&mut self, target: DVec2, velocity: DVec2, dt: f64) {
 		self.state.advance(target, velocity, dt);
 	}
 
@@ -96,10 +97,10 @@ impl Follow {
 		&mut self,
 		ui: &mut Ui<A>,
 		node: NodeId,
-		target: [f64; 2],
+		target: DVec2,
 		squash: SquashStretch,
 	) -> FollowSample {
-		if !ui.contains(node) || !target.iter().all(|v| v.is_finite()) {
+		if !ui.contains(node) || !target.is_finite() {
 			return self.sample(squash);
 		}
 		let now = ui.now;
@@ -111,9 +112,9 @@ impl Follow {
 			self.state.snap(target);
 			self.tracker.reset();
 		} else {
-			self.tracker.add(now, target[0], target[1]);
-			let (vx, vy) = self.tracker.velocity(now);
-			self.advance(target, [vx, vy], dt);
+			self.tracker.add(now, target.x, target.y);
+			let velocity = self.tracker.velocity(now);
+			self.advance(target, velocity, dt);
 		}
 		let moving = !self.state.is_settled(target);
 		if moving {
@@ -127,8 +128,8 @@ impl Follow {
 		}
 		self.applied = Some((node, sample));
 		ui.style(node).set(Property::Transform, vec![
-			TransformFn::translate(sample.position[0] as f32, sample.position[1] as f32),
-			TransformFn::Scale(sample.scale[0] as f32, sample.scale[1] as f32, 1.0),
+			TransformFn::translate(sample.position.x as f32, sample.position.y as f32),
+			TransformFn::Scale(sample.scale.x as f32, sample.scale.y as f32, 1.0),
 		]);
 		sample
 	}
@@ -142,51 +143,63 @@ mod tests {
 	fn linear_input_is_independent_of_integration_dt() {
 		for damping in [0.4, 1.0, 1.5] {
 			let params = FollowParams::new(3.0, damping, -0.2);
-			let mut whole = Follow::new(params, [0.0; 2]);
-			whole.advance([120.0, -60.0], [120.0, -60.0], 1.0);
-			let mut split = Follow::new(params, [0.0; 2]);
+			let mut whole = Follow::new(params, DVec2::ZERO);
+			whole.advance(DVec2::new(120.0, -60.0), DVec2::new(120.0, -60.0), 1.0);
+			let mut split = Follow::new(params, DVec2::ZERO);
 			for i in 1..=120 {
-				split.advance([f64::from(i), -f64::from(i) / 2.0], [120.0, -60.0], 1.0 / 120.0);
+				split.advance(
+					DVec2::new(f64::from(i), -f64::from(i) / 2.0),
+					DVec2::new(120.0, -60.0),
+					1.0 / 120.0,
+				);
 			}
-			for axis in 0..2 {
-				assert!((whole.state.position[axis] - split.state.position[axis]).abs() < 1e-9);
-				assert!((whole.state.velocity[axis] - split.state.velocity[axis]).abs() < 1e-9);
-			}
+			assert!(
+				(whole.state.position - split.state.position)
+					.abs()
+					.max_element()
+					< 1e-9
+			);
+			assert!(
+				(whole.state.velocity - split.state.velocity)
+					.abs()
+					.max_element()
+					< 1e-9
+			);
 		}
 	}
 
 	#[test]
 	fn retarget_keeps_velocity_and_long_frames_stay_finite() {
-		let mut follow = Follow::new(FollowParams::default(), [0.0; 2]);
-		follow.advance([100.0, 0.0], [0.0; 2], 0.03);
+		let mut follow = Follow::new(FollowParams::default(), DVec2::ZERO);
+		follow.advance(DVec2::new(100.0, 0.0), DVec2::ZERO, 0.03);
 		let before = follow.sample(SquashStretch::default());
-		follow.advance([-100.0, 0.0], [0.0; 2], 0.0);
+		follow.advance(DVec2::new(-100.0, 0.0), DVec2::ZERO, 0.0);
 		assert_eq!(before, follow.sample(SquashStretch::default()));
-		follow.advance([-100.0, 0.0], [0.0; 2], 1e-9);
-		assert!((follow.state.velocity[0] - before.velocity[0]).abs() < 0.001);
-		follow.advance([-100.0, 0.0], [0.0; 2], 100.0);
-		assert_eq!(follow.state.position[0], -100.0);
-		assert_eq!(follow.state.velocity[0], 0.0);
+		follow.advance(DVec2::new(-100.0, 0.0), DVec2::ZERO, 1e-9);
+		assert!((follow.state.velocity.x - before.velocity.x).abs() < 0.001);
+		follow.advance(DVec2::new(-100.0, 0.0), DVec2::ZERO, 100.0);
+		assert_eq!(follow.state.position.x, -100.0);
+		assert_eq!(follow.state.velocity.x, 0.0);
 	}
 
 	#[test]
 	fn squash_is_bounded_signed_and_restores_identity() {
 		let squash = SquashStretch::new(0.001);
-		assert_eq!(squash.scale([0.0; 2]), [1.0; 2]);
-		assert_eq!(squash.scale([0.0, 10000.0]), [1.15, 0.85]);
-		assert_eq!(squash.scale([10000.0, 0.0]), [0.85, 1.15]);
+		assert_eq!(squash.scale(DVec2::ZERO), DVec2::ONE);
+		assert_eq!(squash.scale(DVec2::new(0.0, 10000.0)), DVec2::new(1.15, 0.85));
+		assert_eq!(squash.scale(DVec2::new(10000.0, 0.0)), DVec2::new(0.85, 1.15));
 	}
 
 	#[test]
 	fn reduced_motion_reaches_target_without_residual_squash() {
 		let mut ui = Ui::<()>::new();
 		let node = ui.create(stencil_ui::Tag::Div);
-		let mut follow = Follow::new(FollowParams::default(), [0.0; 2]);
-		follow.advance([100.0, 0.0], [0.0; 2], 0.03);
+		let mut follow = Follow::new(FollowParams::default(), DVec2::ZERO);
+		follow.advance(DVec2::new(100.0, 0.0), DVec2::ZERO, 0.03);
 		ui.reduced_motion = true;
-		let s = follow.apply(&mut ui, node, [75.0, 15.0], SquashStretch::new(0.001));
-		assert_eq!(s.position, [75.0, 15.0]);
-		assert_eq!(s.velocity, [0.0; 2]);
-		assert_eq!(s.scale, [1.0; 2]);
+		let s = follow.apply(&mut ui, node, DVec2::new(75.0, 15.0), SquashStretch::new(0.001));
+		assert_eq!(s.position, DVec2::new(75.0, 15.0));
+		assert_eq!(s.velocity, DVec2::ZERO);
+		assert_eq!(s.scale, DVec2::ONE);
 	}
 }

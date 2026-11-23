@@ -400,10 +400,10 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	// A drag released beyond the window's edge leaves the pointer there:
 	// what moves meanwhile waits for it to come back.
 	send(&mut app, move_to(), Some(a));
-	app.ui.input.pointer = Some([app.ui.viewport.w + 10.0, 1.0]);
+	app.ui.input.pointer = Some(gfx::Vec2::new(app.ui.viewport.w + 10.0, 1.0));
 	app.ui.input.moved(b);
 	assert!(!update_hover(&mut app, &at_b), "not beyond the window's edge");
-	app.ui.input.pointer = Some([1.0, 1.0]);
+	app.ui.input.pointer = Some(gfx::Vec2::new(1.0, 1.0));
 	assert!(update_hover(&mut app, &at_b), "back inside");
 	assert!(state(&app, b, ElementState::HOVER));
 }
@@ -586,7 +586,11 @@ fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
 	assert_eq!(frame(&mut app, 32.0), 0, "the far port scrolling");
 	app.ui.set_style(b, "height:20px");
 	assert_eq!(frame(&mut app, 48.0), 0, "overflow disappearing away from the pointer");
-	assert_eq!(app.ui.node(far).scroll, [0.0, 0.0], "shrinking clamps the scroll offset");
+	assert_eq!(
+		app.ui.node(far).scroll,
+		gfx::Vec2::new(0.0, 0.0),
+		"shrinking clamps the scroll offset"
+	);
 	assert_eq!(crate::paint::hit_test(&app.ui, 201.0, 50.0), Some(far));
 
 	send_real(&mut app, move_at(201.0, 50.0));
@@ -2168,7 +2172,8 @@ fn textarea_scrolls_to_keep_the_caret_visible() {
 	let bottom = scroll_top(&app, area);
 	assert!(bottom > 0.0, "typing past the bottom scrolls");
 	assert_eq!(bottom, app.ui.max_scroll(area)[1], "the caret's last line is in view");
-	let [_, y, _, h] = app.ui.input.caret.expect("caret published");
+	let caret = app.ui.input.caret.expect("caret published");
+	let (y, h) = (caret.y, caret.h);
 	assert!(y >= 0.0 && y + h <= height + 0.01, "the IME caret rect follows the line: {y} {h}");
 
 	command(&mut app, EditCommand::MoveDocStart { extend: false });
@@ -2216,12 +2221,18 @@ fn nested_doc(css: &str) -> (Document, [NodeId; 3], Vec<NodeId>) {
 #[test]
 fn wheel_scroll_clamps_and_chains_unless_contained() {
 	let (mut doc, [outer, inner, _], path) = nested_doc("");
-	assert_eq!((doc.max_scroll(outer), doc.max_scroll(inner)), ([200.0, 100.0], [0.0, 50.0]));
+	assert_eq!(
+		(doc.max_scroll(outer), doc.max_scroll(inner)),
+		(gfx::Vec2::new(200.0, 100.0), gfx::Vec2::new(0.0, 50.0))
+	);
 	doc.set_scroll(inner, 0.0, 40.0);
 	doc.input.pending.clear();
-	assert_eq!(apply(&mut doc, &path, [0.0, 30.0]), (Some(inner), [0.0, 0.0]));
-	assert_eq!(doc.node(inner).scroll, [0.0, 50.0]);
-	assert_eq!(doc.node(outer).scroll, [0.0, 20.0], "the rest chains outward");
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 30.0)),
+		(Some(inner), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(doc.node(inner).scroll, gfx::Vec2::new(0.0, 50.0));
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(0.0, 20.0), "the rest chains outward");
 	let scrolled: Vec<_> = doc
 		.input
 		.pending
@@ -2230,22 +2241,31 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 		.collect();
 	assert_eq!(scrolled, [(EventKind::Scroll, inner), (EventKind::Scroll, outer)]);
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, 500.0]),
-		(Some(outer), [0.0, 420.0]),
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 500.0)),
+		(Some(outer), gfx::Vec2::new(0.0, 420.0)),
 		"what no box took is left"
 	);
-	assert_eq!(doc.node(outer).scroll, [0.0, 100.0], "clamped to the extent");
-	apply(&mut doc, &path, [0.0, -1000.0]);
-	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 0.0], [0.0, 0.0]));
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(0.0, 100.0), "clamped to the extent");
+	apply(&mut doc, &path, gfx::Vec2::new(0.0, -1000.0));
+	assert_eq!(
+		(doc.node(inner).scroll, doc.node(outer).scroll),
+		(gfx::Vec2::new(0.0, 0.0), gfx::Vec2::new(0.0, 0.0))
+	);
 
 	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior:contain}");
 	assert_eq!(
-		apply(&mut doc, &path, [0.0, -10.0]),
-		(None, [0.0, 0.0]),
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, -10.0)),
+		(None, gfx::Vec2::ZERO),
 		"contain stops chaining at the edge"
 	);
-	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
-	assert_eq!((doc.node(inner).scroll, doc.node(outer).scroll), ([0.0, 50.0], [0.0, 0.0]));
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 80.0)),
+		(Some(inner), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(
+		(doc.node(inner).scroll, doc.node(outer).scroll),
+		(gfx::Vec2::new(0.0, 50.0), gfx::Vec2::new(0.0, 0.0))
+	);
 }
 
 /// `overscroll-behavior` per axis, and the boxes it applies to, as Chrome 157
@@ -2255,26 +2275,50 @@ fn wheel_scroll_clamps_and_chains_unless_contained() {
 fn overscroll_behavior_stops_chaining_per_axis_at_every_scroll_container() {
 	// `x-contain-x-wheel`: x stops, y chains on.
 	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior-x:contain}");
-	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [0.0, 30.0], "vertical travel passes x containment");
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 80.0)),
+		(Some(inner), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(
+		doc.node(outer).scroll,
+		gfx::Vec2::new(0.0, 30.0),
+		"vertical travel passes x containment"
+	);
 	// `x-contain-no-x-overflow`: the inner box has nothing to scroll on x and
 	// still stops x travel.
-	assert_eq!(apply(&mut doc, &path, [40.0, 0.0]), (None, [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [0.0, 30.0]);
+	assert_eq!(apply(&mut doc, &path, gfx::Vec2::new(40.0, 0.0)), (None, gfx::Vec2::new(0.0, 0.0)));
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(0.0, 30.0));
 	// `y-contain-x-wheel`: the other way round.
 	let (mut doc, [outer, inner, _], path) = nested_doc(".inner{overscroll-behavior-y:none}");
-	assert_eq!(apply(&mut doc, &path, [40.0, 0.0]), (Some(outer), [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [40.0, 0.0], "sideways travel passes y containment");
-	assert_eq!(apply(&mut doc, &path, [0.0, 80.0]), (Some(inner), [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [40.0, 0.0]);
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(40.0, 0.0)),
+		(Some(outer), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(
+		doc.node(outer).scroll,
+		gfx::Vec2::new(40.0, 0.0),
+		"sideways travel passes y containment"
+	);
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 80.0)),
+		(Some(inner), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(40.0, 0.0));
 	// `diagonal-at-edge`: travel along both axes at a box that stops one of
 	// them stops whole; `diagonal-at-edge-auto` passes on.
-	assert_eq!(apply(&mut doc, &path, [30.0, 30.0]), (None, [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [40.0, 0.0], "the diagonal stops at the inner box");
+	assert_eq!(apply(&mut doc, &path, gfx::Vec2::new(30.0, 30.0)), (None, gfx::Vec2::new(0.0, 0.0)));
+	assert_eq!(
+		doc.node(outer).scroll,
+		gfx::Vec2::new(40.0, 0.0),
+		"the diagonal stops at the inner box"
+	);
 	let (mut doc, [outer, inner, _], path) = nested_doc("");
 	doc.set_scroll(inner, 0.0, 50.0);
-	assert_eq!(apply(&mut doc, &path, [30.0, 30.0]), (Some(outer), [0.0, 0.0]));
-	assert_eq!(doc.node(outer).scroll, [30.0, 30.0]);
+	assert_eq!(
+		apply(&mut doc, &path, gfx::Vec2::new(30.0, 30.0)),
+		(Some(outer), gfx::Vec2::new(0.0, 0.0))
+	);
+	assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(30.0, 30.0));
 
 	// `contain-nothing-to-scroll` and `hidden-contain` stop travel; boxes
 	// that are no scroll container (`clip-contain`, `visible-contain`) do not.
@@ -2285,9 +2329,9 @@ fn overscroll_behavior_stops_chaining_per_axis_at_every_scroll_container() {
 		(".inner{overflow:visible;overscroll-behavior:contain}", false),
 	] {
 		let (mut doc, [outer, ..], path) = nested_doc(css);
-		apply(&mut doc, &path, [0.0, 30.0]);
+		apply(&mut doc, &path, gfx::Vec2::new(0.0, 30.0));
 		let expected = if stops { 0.0 } else { 30.0 };
-		assert_eq!(doc.node(outer).scroll, [0.0, expected], "{css}");
+		assert_eq!(doc.node(outer).scroll, gfx::Vec2::new(0.0, expected), "{css}");
 	}
 }
 
@@ -2345,7 +2389,7 @@ fn prevented_wheel_does_not_scroll() {
 		mods:     Modifiers::default(),
 	};
 	assert!(send(&mut app, wheel, Some(canvas)));
-	assert_eq!(app.log, ["[0.0, 12.0]"]);
+	assert_eq!(app.log, ["Vec2(0.0, 12.0)"]);
 	assert!(app.ui.input.pending.is_empty());
 }
 
@@ -2481,8 +2525,8 @@ fn smooth_wheel_chains_against_pending_targets_without_edge_debt() {
 	}
 	assert_eq!(scroll_top(&app, inner), 40.0);
 	assert_eq!(scroll_top(&app, outer), 0.0);
-	assert_eq!(wheel_smooth::target(&app.ui, inner), Some([0.0, 50.0]));
-	assert_eq!(wheel_smooth::target(&app.ui, outer), Some([0.0, 50.0]));
+	assert_eq!(wheel_smooth::target(&app.ui, inner), Some(gfx::Vec2::new(0.0, 50.0)));
+	assert_eq!(wheel_smooth::target(&app.ui, outer), Some(gfx::Vec2::new(0.0, 50.0)));
 	app.ui.update(16.0);
 	assert!(scroll_top(&app, inner) > 40.0 && scroll_top(&app, inner) < 50.0);
 	assert!(scroll_top(&app, outer) > 0.0 && scroll_top(&app, outer) < 50.0);
@@ -2527,8 +2571,12 @@ fn smooth_wheel_preserves_per_axis_chaining_and_overscroll_containment() {
 	};
 	send(&mut app, event, Some(deep));
 	run_frames(&mut app, 0.0);
-	assert_eq!(app.ui.node(inner).scroll, [100.0, 50.0]);
-	assert_eq!(app.ui.node(outer).scroll, [0.0, 30.0], "only the y remainder reaches the page");
+	assert_eq!(app.ui.node(inner).scroll, gfx::Vec2::new(100.0, 50.0));
+	assert_eq!(
+		app.ui.node(outer).scroll,
+		gfx::Vec2::new(0.0, 30.0),
+		"only the y remainder reaches the page"
+	);
 
 	let (mut app, outer, inner, deep) = nested_wheel_app(".inner{overscroll-behavior:contain}");
 	app.ui.set_scroll(inner, 0.0, 40.0);
@@ -2605,7 +2653,7 @@ fn touch_and_scrollbar_grabs_cancel_pending_wheel_travel() {
 
 	send(&mut app, wheel(120.0, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
 	let bar = crate::paint::scrollbar::bars_local(&app.ui, s)[1].expect("vertical scrollbar");
-	let local = [bar.thumb.x + bar.thumb.w * 0.5, bar.thumb.y + bar.thumb.h * 0.5];
+	let local = bar.thumb.center();
 	scrollbar::press(&mut app.ui, s, 1, bar, local);
 	let grabbed = scroll_top(&app, s);
 	assert!(app.ui.input.wheels.is_empty(), "a stationary thumb grab also cancels");
@@ -2884,11 +2932,11 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	let scrolls = |app: &App| (app.ui.node(table).scroll, scroll_top(app, s));
 
 	send(&mut app, wheel(40.0, ScrollPhase::None, ScrollPhase::None), Some(wide));
-	assert_eq!(scrolls(&app), ([0.0, 0.0], 40.0), "a mouse wheel");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(0.0, 0.0), 40.0), "a mouse wheel");
 	send(&mut app, pad(0.0, 20.0, ScrollPhase::Began, ScrollPhase::None), Some(wide));
-	assert_eq!(scrolls(&app), ([0.0, 0.0], 60.0), "a trackpad");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(0.0, 0.0), 60.0), "a trackpad");
 	send(&mut app, pad(50.0, 0.0, ScrollPhase::Began, ScrollPhase::None), Some(wide));
-	assert_eq!(scrolls(&app), ([50.0, 0.0], 60.0), "sideways travel scrolls the box");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(50.0, 0.0), 60.0), "sideways travel scrolls the box");
 }
 
 /// A passive card whose body keeps only the wheel (`pointer-events:
@@ -2983,7 +3031,7 @@ fn a_wheel_handler_redirects_vertical_travel_sideways() {
 	app.ui.add_class(wide, "wide");
 	app.ui
 		.on(strip, EventKind::Wheel, |_: &mut App, e: &mut Event| {
-			e.delta = [e.delta[0] + e.delta[1], 0.0];
+			e.delta = gfx::Vec2::new(e.delta[0] + e.delta[1], 0.0);
 		});
 	let body = app.ui.body();
 	app.ui
@@ -2996,13 +3044,13 @@ fn a_wheel_handler_redirects_vertical_travel_sideways() {
 
 	let mouse = wheel(40.0, ScrollPhase::None, ScrollPhase::None);
 	send(&mut app, mouse.clone(), Some(wide));
-	assert_eq!(scrolls(&app), ([40.0, 0.0], 0.0), "a mouse wheel");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(40.0, 0.0), 0.0), "a mouse wheel");
 	send(&mut app, mouse, Some(wide));
-	assert_eq!(scrolls(&app), ([60.0, 0.0], 0.0), "up to the strip's end");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(60.0, 0.0), 0.0), "up to the strip's end");
 	for phase in [Began, Changed, Changed] {
 		send(&mut app, pad(0.0, 30.0, phase, ScrollPhase::None), Some(wide));
 	}
-	assert_eq!(scrolls(&app), ([60.0, 0.0], 0.0), "a trackpad at the end");
+	assert_eq!(scrolls(&app), (gfx::Vec2::new(60.0, 0.0), 0.0), "a trackpad at the end");
 	assert!(app.log.is_empty(), "{:?}", app.log);
 }
 
@@ -3683,7 +3731,7 @@ fn a_set_cursor_beats_css_under_a_still_pointer_until_cleared() {
 fn a_custom_cursor_names_its_fallback_and_prints_its_id_and_angle() {
 	let id = crate::register_cursor(crate::CursorImage {
 		svg:      "<rect width='4' height='4'/>",
-		hotspot:  (2.0, 2.0),
+		hotspot:  stencil_math::Vec2::new(2.0, 2.0),
 		size:     4,
 		shadow:   false,
 		fallback: Cursor::Crosshair,
@@ -3775,7 +3823,7 @@ fn pointer_events_carry_their_pointer_and_mouse_pressure() {
 		kind:       PointerType::Pen,
 		id:         7,
 		pressure:   0.3,
-		tilt:       [10.0, -5.0],
+		tilt:       gfx::Vec2::new(10.0, -5.0),
 		primary:    true,
 		eraser:     false,
 		activating: false,
@@ -3830,7 +3878,7 @@ fn pointer_cancel_ends_the_press_without_release_or_click() {
 	};
 	send(&mut app, press, Some(label));
 	assert!(state(&app, button, ElementState::ACTIVE));
-	assert_eq!(app.ui.input.pressed_pointer(), Some((pen, [4.0, 6.0])));
+	assert_eq!(app.ui.input.pressed_pointer(), Some((pen, gfx::Vec2::new(4.0, 6.0))));
 	assert!(!send(&mut app, InputEvent::PointerCancel { id: 9 }, Some(label)), "another pointer");
 	assert!(app.ui.input.pressed().is_some());
 
@@ -4010,14 +4058,14 @@ fn swipe_app_with(css: &str, claim: bool) -> (App, NodeId, NodeId) {
 fn a_claimed_swipe_reports_progress_and_commits_or_springs_back() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let (mut app, s, item) = swipe_app(true);
-	for (dx, dy, phase) in [
-		(-6.0, 0.0, Began),
-		(-30.0, 2.0, Changed),
-		(-100.0, 5.0, Changed),
-		(-40.0, 0.0, Changed),
-		(0.0, 0.0, Ended),
+	for (step, phase) in [
+		(gfx::Vec2::new(-6.0, 0.0), Began),
+		(gfx::Vec2::new(-30.0, 2.0), Changed),
+		(gfx::Vec2::new(-100.0, 5.0), Changed),
+		(gfx::Vec2::new(-40.0, 0.0), Changed),
+		(gfx::Vec2::new(0.0, 0.0), Ended),
 	] {
-		send(&mut app, pad(dx, dy, phase, ScrollPhase::None), Some(item));
+		send(&mut app, pad(step.x, step.y, phase, ScrollPhase::None), Some(item));
 	}
 	assert_eq!(app.log, [
 		"wheel",
@@ -4245,30 +4293,45 @@ fn touches_two_fingers_scrolled_during_are_no_swipe_until_they_lift() {
 fn three_fingers_are_judged_after_clear_travel_and_need_progress_to_flick() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
-	let swipe = |steps: &[(f32, f32, ScrollPhase)]| {
+	let swipe = |steps: &[(gfx::Vec2, ScrollPhase)]| {
 		let (mut app, _, item) = swipe_app(true);
-		for &(dx, dy, phase) in steps {
-			send(&mut app, fingers(dx, dy, phase), Some(item));
+		for &(step, phase) in steps {
+			send(&mut app, fingers(step.x, step.y, phase), Some(item));
 		}
 		app.log
 	};
 	// A brisk start that barely moved springs back.
-	assert_eq!(swipe(&[(0.0, 0.0, Began), (0.0, 24.0, Changed), (0.0, 0.0, Ended)]), [
-		"Fingers Down Began 0.00",
-		"Fingers Down Changed 0.09",
-		"Fingers Down Canceled 0.09",
-	]);
+	assert_eq!(
+		swipe(&[
+			(gfx::Vec2::new(0.0, 0.0), Began),
+			(gfx::Vec2::new(0.0, 24.0), Changed),
+			(gfx::Vec2::new(0.0, 0.0), Ended),
+		]),
+		["Fingers Down Began 0.00", "Fingers Down Changed 0.09", "Fingers Down Canceled 0.09"]
+	);
 	// Judged only after clear travel; a flick on past a tenth commits.
 	assert_eq!(
-		swipe(&[(0.0, 0.0, Began), (0.0, 10.0, Changed), (0.0, 20.0, Changed), (0.0, 0.0, Ended)]),
+		swipe(&[
+			(gfx::Vec2::new(0.0, 0.0), Began),
+			(gfx::Vec2::new(0.0, 10.0), Changed),
+			(gfx::Vec2::new(0.0, 20.0), Changed),
+			(gfx::Vec2::new(0.0, 0.0), Ended),
+		]),
 		["Fingers Down Began 0.00", "Fingers Down Changed 0.12", "Fingers Down Ended 0.12"]
 	);
 	// Diagonal: no swipe, however far the fingers go on.
-	assert!(swipe(&[(0.0, 0.0, Began), (20.0, 25.0, Changed), (0.0, 100.0, Changed)]).is_empty());
+	assert!(
+		swipe(&[
+			(gfx::Vec2::new(0.0, 0.0), Began),
+			(gfx::Vec2::new(20.0, 25.0), Changed),
+			(gfx::Vec2::new(0.0, 100.0), Changed),
+		])
+		.is_empty()
+	);
 	// Drifting a little across is still a swipe.
-	assert_eq!(swipe(&[(0.0, 0.0, Began), (5.0, 30.0, Changed)]), [
+	assert_eq!(swipe(&[(gfx::Vec2::new(0.0, 0.0), Began), (gfx::Vec2::new(5.0, 30.0), Changed)]), [
 		"Fingers Down Began 0.00",
-		"Fingers Down Changed 0.12",
+		"Fingers Down Changed 0.12"
 	]);
 }
 
@@ -4394,17 +4457,17 @@ fn a_claimed_swipe_whose_end_never_comes_still_ends_at_its_claimant() {
 #[test]
 fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	use ScrollPhase::{Began, Changed, Ended};
-	let gesture = |app: &mut App, item: NodeId, steps: &[(f32, f32, ScrollPhase)]| {
-		for &(dx, dy, phase) in steps {
-			send(app, pad(dx, dy, phase, ScrollPhase::None), Some(item));
+	let gesture = |app: &mut App, item: NodeId, steps: &[(gfx::Vec2, ScrollPhase)]| {
+		for &(step, phase) in steps {
+			send(app, pad(step.x, step.y, phase, ScrollPhase::None), Some(item));
 		}
 	};
 	let (mut app, _, item) = swipe_app(false);
 	gesture(&mut app, item, &[
-		(-6.0, 0.0, Began),
-		(-30.0, 0.0, Changed),
-		(-100.0, 0.0, Changed),
-		(0.0, 0.0, Ended),
+		(gfx::Vec2::new(-6.0, 0.0), Began),
+		(gfx::Vec2::new(-30.0, 0.0), Changed),
+		(gfx::Vec2::new(-100.0, 0.0), Changed),
+		(gfx::Vec2::new(0.0, 0.0), Ended),
 	]);
 	assert_eq!(
 		app.log,
@@ -4416,11 +4479,19 @@ fn unclaimed_prevented_or_vertical_scrolls_stay_scrolls() {
 	let (mut app, _, item) = swipe_app(true);
 	app.ui
 		.on(item, EventKind::Wheel, |_: &mut App, event: &mut Event| event.prevent());
-	gesture(&mut app, item, &[(-6.0, 0.0, Began), (-30.0, 0.0, Changed), (-100.0, 0.0, Changed)]);
+	gesture(&mut app, item, &[
+		(gfx::Vec2::new(-6.0, 0.0), Began),
+		(gfx::Vec2::new(-30.0, 0.0), Changed),
+		(gfx::Vec2::new(-100.0, 0.0), Changed),
+	]);
 	assert_eq!(app.log, ["wheel", "wheel", "wheel"]);
 
 	let (mut app, s, item) = swipe_app(true);
-	gesture(&mut app, item, &[(0.0, 6.0, Began), (3.0, 30.0, Changed), (-100.0, 0.0, Changed)]);
+	gesture(&mut app, item, &[
+		(gfx::Vec2::new(0.0, 6.0), Began),
+		(gfx::Vec2::new(3.0, 30.0), Changed),
+		(gfx::Vec2::new(-100.0, 0.0), Changed),
+	]);
 	assert_eq!(app.log, ["wheel", "wheel", "wheel"], "judged a scroll by its start");
 	assert_eq!(scroll_top(&app, s), 36.0);
 
@@ -4642,7 +4713,7 @@ fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	assert!(steps[0] > 5.0, "moves at the lift velocity at once: {steps:?}");
 	assert!(steps.array_windows().all(|&[a, b]| b <= a + 1e-3), "decays: {steps:?}");
 	assert!(app.log.len() > 10, "Scroll events arrive while it moves: {}", app.log.len());
-	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
+	assert_eq!(app.ui.node(s).input.overscroll, gfx::Vec2::ZERO);
 }
 
 #[test]
@@ -4738,7 +4809,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 	assert!(over < -20.0 && over > -60.0, "resisted: {over}");
 	assert_eq!(scroll_top(&app, s), 0.0, "the offset stays in range");
 	let painted = crate::paint::geometry::snap(over);
-	assert_eq!(app.ui.node(s).painted_scroll(), [0.0, painted], "whole px");
+	assert_eq!(app.ui.node(s).painted_scroll(), gfx::Vec2::new(0.0, painted), "whole px");
 	assert!((app.ui.rect(items[0]).y + painted).abs() < 1e-3, "painted pulled down");
 
 	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
@@ -4781,7 +4852,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 		app.ui.update(t);
 		send(&mut app, touch_move(1, 50.0, y), Some(items[0]));
 	}
-	assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2]);
+	assert_eq!(app.ui.node(s).input.overscroll, gfx::Vec2::ZERO);
 	send(&mut app, touch_up(1, 50.0, 136.0), Some(items[0]));
 	let mut peak = 0.0_f32;
 	while app.ui.update(t + 16.0) {
@@ -4790,7 +4861,7 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 		assert!(t < 20_000.0, "never settles");
 	}
 	assert!(peak > 5.0, "overshot the end: {peak}");
-	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (900.0, [0.0; 2]));
+	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (900.0, gfx::Vec2::ZERO));
 }
 
 #[test]
@@ -4799,7 +4870,7 @@ fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
 	app.ui.host.prefs.rubber_band = false;
 	send(&mut app, touch_down(1, 50.0, 20.0), Some(items[0]));
 	send(&mut app, touch_move(1, 50.0, 80.0), Some(items[0]));
-	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (0.0, [0.0; 2]));
+	assert_eq!((scroll_top(&app, s), app.ui.node(s).input.overscroll), (0.0, gfx::Vec2::ZERO));
 	send(&mut app, touch_move(1, 50.0, 0.0), Some(items[0]));
 	assert_eq!(scroll_top(&app, s), 80.0, "travel back scrolls at once");
 	send(&mut app, touch_up(1, 50.0, 0.0), Some(items[0]));
@@ -4816,7 +4887,7 @@ fn rubber_band_off_stops_pans_and_flings_at_the_ends() {
 	send(&mut app, touch_up(1, 50.0, 136.0), Some(items[0]));
 	while app.ui.update(t + 16.0) {
 		t += 16.0;
-		assert_eq!(app.ui.node(s).input.overscroll, [0.0; 2], "no overshoot");
+		assert_eq!(app.ui.node(s).input.overscroll, gfx::Vec2::ZERO, "no overshoot");
 		assert!(t < 20_000.0, "never settles");
 	}
 	assert_eq!(scroll_top(&app, s), 900.0);
@@ -4883,7 +4954,10 @@ fn sideways_app(css: &str) -> (App, NodeId, NodeId, NodeId) {
 		app.ui.add_class(node, class);
 	}
 	app.ui.update(0.0);
-	assert_eq!((app.ui.max_scroll(o), app.ui.max_scroll(x)), ([200.0, 250.0], [100.0, 0.0]));
+	assert_eq!(
+		(app.ui.max_scroll(o), app.ui.max_scroll(x)),
+		(gfx::Vec2::new(200.0, 250.0), gfx::Vec2::new(100.0, 0.0))
+	);
 	(app, o, x, xi)
 }
 
@@ -4892,19 +4966,30 @@ fn a_sideways_scroller_containing_x_still_passes_vertical_wheel_travel() {
 	let none = ScrollPhase::None;
 	let (mut app, o, x, xi) = sideways_app(".x{overscroll-behavior-x:contain}");
 	send(&mut app, pad(150.0, 0.0, none, none), Some(xi));
-	assert_eq!(app.ui.node(x).scroll, [100.0, 0.0]);
-	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "sideways travel stops at the sideways scroller");
+	assert_eq!(app.ui.node(x).scroll, gfx::Vec2::new(100.0, 0.0));
+	assert_eq!(
+		app.ui.node(o).scroll,
+		gfx::Vec2::new(0.0, 0.0),
+		"sideways travel stops at the sideways scroller"
+	);
 	send(&mut app, pad(40.0, 0.0, none, none), Some(xi));
-	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "also once it is at its end");
+	assert_eq!(app.ui.node(o).scroll, gfx::Vec2::new(0.0, 0.0), "also once it is at its end");
 	send(&mut app, pad(0.0, 60.0, none, none), Some(xi));
-	assert_eq!(app.ui.node(o).scroll, [0.0, 60.0], "vertical travel reaches the outer scroller");
+	assert_eq!(
+		app.ui.node(o).scroll,
+		gfx::Vec2::new(0.0, 60.0),
+		"vertical travel reaches the outer scroller"
+	);
 
 	// Without it the sideways rest chains out. (Chrome drops the rest of a
 	// wheel event at the box it latched to even then, and chains only the
 	// next event: fixture pair `auto`; the engine chains within the step.)
 	let (mut app, o, x, xi) = sideways_app("");
 	send(&mut app, pad(150.0, 0.0, none, none), Some(xi));
-	assert_eq!((app.ui.node(x).scroll, app.ui.node(o).scroll), ([100.0, 0.0], [50.0, 0.0]));
+	assert_eq!(
+		(app.ui.node(x).scroll, app.ui.node(o).scroll),
+		(gfx::Vec2::new(100.0, 0.0), gfx::Vec2::new(50.0, 0.0))
+	);
 }
 
 #[test]
@@ -4913,21 +4998,33 @@ fn a_touch_pan_stops_at_a_scroller_containing_its_axis_and_stretches_there() {
 	app.ui.set_scroll(x, 100.0, 0.0);
 	send(&mut app, touch_down(1, 80.0, 20.0), Some(xi));
 	send(&mut app, touch_move(1, 40.0, 20.0), Some(xi));
-	assert_eq!(app.ui.node(o).scroll, [0.0, 0.0], "the pan stays with the sideways scroller");
+	assert_eq!(
+		app.ui.node(o).scroll,
+		gfx::Vec2::new(0.0, 0.0),
+		"the pan stays with the sideways scroller"
+	);
 	assert!(app.ui.node(x).input.overscroll[0] != 0.0, "which stretches");
 	send(&mut app, touch_up(1, 40.0, 20.0), Some(xi));
 	run_frames(&mut app, 0.0);
-	assert_eq!(app.ui.node(x).input.overscroll, [0.0; 2]);
+	assert_eq!(app.ui.node(x).input.overscroll, gfx::Vec2::ZERO);
 	send(&mut app, touch_down(1, 50.0, 80.0), Some(xi));
 	send(&mut app, touch_move(1, 50.0, 40.0), Some(xi));
-	assert_eq!(app.ui.node(o).scroll, [0.0, 40.0], "a vertical pan reaches the outer scroller");
+	assert_eq!(
+		app.ui.node(o).scroll,
+		gfx::Vec2::new(0.0, 40.0),
+		"a vertical pan reaches the outer scroller"
+	);
 	send(&mut app, touch_up(1, 50.0, 40.0), Some(xi));
 
 	let (mut app, o, x, xi) = sideways_app("");
 	app.ui.set_scroll(x, 100.0, 0.0);
 	send(&mut app, touch_down(1, 80.0, 20.0), Some(xi));
 	send(&mut app, touch_move(1, 40.0, 20.0), Some(xi));
-	assert_eq!(app.ui.node(o).scroll, [40.0, 0.0], "without it the outer scroller pans");
+	assert_eq!(
+		app.ui.node(o).scroll,
+		gfx::Vec2::new(40.0, 0.0),
+		"without it the outer scroller pans"
+	);
 	send(&mut app, touch_up(1, 40.0, 20.0), Some(xi));
 }
 
@@ -4988,7 +5085,7 @@ fn a_long_press_on_text_selects_its_word_and_offers_copy() {
 	send(&mut app, touch_up(1, 500.0, 5.0), Some(p));
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.copy && !menu.cut && !menu.paste, "{menu:?}");
-	assert!(menu.rect[2] > 0.0 && menu.rect[3] > 0.0, "beside the selection: {menu:?}");
+	assert!(menu.rect.w > 0.0 && menu.rect.h > 0.0, "beside the selection: {menu:?}");
 	assert_eq!(app.log, ["down", "move", "up"], "no click");
 
 	// Without an edit menu the lift opens the context menu.
@@ -5031,7 +5128,7 @@ fn a_handle_drag_extends_a_touch_selection() {
 	// The end's teardrop hangs below the caret after "hello".
 	let end = app.ui.input.selection().expect("a selection").focus;
 	let caret = app.ui.caret_rect(end).expect("laid out");
-	let grip = [caret.x + 11.0, caret.bottom() + 11.0];
+	let grip = gfx::Vec2::new(caret.x + 11.0, caret.bottom() + 11.0);
 	send(&mut app, touch_down(2, grip[0], grip[1]), Some(p));
 	assert!(
 		matches!(std::mem::take(&mut app.ui.input.loupe), super::Loupe::Show(_)),
@@ -5158,7 +5255,7 @@ fn a_host_text_handle_drag_delivers_select() {
 	assert_eq!(app.ui.input.loupe, super::Loupe::Hide);
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.copy && menu.cut && menu.paste && menu.select_all, "{menu:?}");
-	assert_eq!(menu.rect, [0.0, 0.0, 80.0, 20.0], "over the selection");
+	assert_eq!(menu.rect, gfx::Rect::new(0.0, 0.0, 80.0, 20.0), "over the selection");
 }
 
 /// A long press on a composer the app edits itself (a `role=textbox` it
@@ -5435,7 +5532,7 @@ fn pencil_gestures_reach_the_focused_element_and_bubble() {
 	let squeeze = Pencil {
 		gesture:   PencilGesture::Squeeze,
 		preferred: PencilAction::ShowContextualPalette,
-		hover:     Some([12.0, 34.0]),
+		hover:     Some(gfx::Vec2::new(12.0, 34.0)),
 	};
 	send(&mut app, InputEvent::Pencil { pencil: squeeze, phase: ScrollPhase::Ended }, None);
 	assert_eq!(app.log, [
@@ -5457,7 +5554,7 @@ fn predicted_samples_ride_on_the_next_moves_pointer_moves_only() {
 			.join(" ")
 	});
 	let sample =
-		|x: f32, time: f64| PointerSample { x, y: 1.0, pressure: 0.5, tilt: [0.0; 2], time };
+		|x: f32, time: f64| PointerSample { x, y: 1.0, pressure: 0.5, tilt: gfx::Vec2::ZERO, time };
 	app.ui.set_input_time(100.0);
 	app.ui
 		.set_predicted(vec![sample(4.0, 108.0), sample(6.0, 116.0)]);
@@ -5570,10 +5667,10 @@ fn typed_views_match_their_kinds_and_wheel_writes_back() {
 	assert!(click.as_key().is_none(), "no key view for a Click");
 
 	let mut wheel = Event::new(EventKind::Wheel, node);
-	wheel.delta = [0.0, 40.0];
+	wheel.delta = gfx::Vec2::new(0.0, 40.0);
 	let view = wheel.as_wheel_mut().expect("a Wheel has a wheel view");
-	*view.delta = [view.delta[1], 0.0];
-	assert_eq!(wheel.delta, [40.0, 0.0], "the view writes the event's deltas");
+	*view.delta = gfx::Vec2::new(view.delta[1], 0.0);
+	assert_eq!(wheel.delta, gfx::Vec2::new(40.0, 0.0), "the view writes the event's deltas");
 	assert!(wheel.as_pointer().is_none());
 
 	let drop = Event::new(EventKind::Drop, node);

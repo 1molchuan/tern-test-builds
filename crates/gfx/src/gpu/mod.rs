@@ -104,6 +104,7 @@ use backend::{
 };
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
+use stencil_math::Rect;
 
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 pub use self::either::{Draws, Either, Pairable};
@@ -1216,10 +1217,10 @@ pub struct Pass<'a, B: Backend = Native> {
 
 impl<B: Backend> Pass<'_, B> {
 	/// Maps clip space onto `rect` (`[x, y, width, height]`, device px).
-	pub fn viewport(&mut self, rect: [f32; 4]) {
+	pub fn viewport(&mut self, rect: Rect) {
 		let sound = admit(
 			self.faults,
-			rect.iter().all(|v| v.is_finite()) && rect[2] >= 0.0 && rect[3] >= 0.0,
+			rect.to_array().iter().all(|v| v.is_finite()) && rect.w >= 0.0 && rect.h >= 0.0,
 			format_args!("viewport: not a rectangle"),
 		);
 		if sound && let Some(raw) = &mut self.raw {

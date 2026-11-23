@@ -51,6 +51,7 @@ pub mod world;
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
+use stencil_math::Vec2;
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Cursor, Event, Open, Request, SessionEnv},
@@ -738,7 +739,7 @@ fn receive(
 				ui.mark_paint(view.canvas);
 			},
 			Event::CursorAt { x, y } => {
-				view.scene.borrow_mut().at = Some([x, y]);
+				view.scene.borrow_mut().at = Some(Vec2::new(x, y));
 				ui.mark_paint(view.canvas);
 			},
 			Event::Clipboard(text) => {

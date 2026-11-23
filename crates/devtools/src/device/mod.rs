@@ -438,7 +438,7 @@ mod tests {
 		let doc = p.target.document();
 		let circles = doc.query_all("[data-devtools=overlay] > div").unwrap();
 		let r = doc.rect_now(circles[0]);
-		assert_eq!((circles.len(), r.x + r.w / 2.0, r.y + r.h / 2.0), (1, 824.0, 568.0));
+		assert_eq!((circles.len(), r.center().x, r.center().y), (1, 824.0, 568.0));
 		for (what, x, y) in [("down", 200.0, 200.0), ("move", 100.0, 100.0), ("up", 100.0, 100.0)] {
 			assert!(
 				p.inspector

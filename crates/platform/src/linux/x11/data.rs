@@ -47,7 +47,7 @@ use x11rb::{
 
 use super::Conn;
 use crate::{
-	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Keymap, Point64,
+	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event as AppEvent, Image, Keymap,
 	linux::{
 		fail,
 		payload::{self, Payload, TEXT},
@@ -148,7 +148,7 @@ struct Incoming {
 	/// [`AppEvent::DragEnter`] went out yet).
 	data:     Option<DragData>,
 	/// Pointer position in the window.
-	pos:      Point64,
+	pos:      DVec2,
 	/// The window's last answer.
 	answer:   Option<DropOp>,
 	/// Operations the source allows.
@@ -164,7 +164,7 @@ struct Pending {
 	/// What it carries.
 	payload: Payload,
 	/// Its image and the point held.
-	image:   Option<(Image, Point64)>,
+	image:   Option<(Image, DVec2)>,
 	/// What targets may do.
 	allowed: DragOps,
 }
@@ -836,7 +836,7 @@ impl Data {
 			version: (data[1] >> 24).min(XDND_VERSION),
 			types,
 			data: None,
-			pos: Point64::default(),
+			pos: DVec2::default(),
 			answer: None,
 			allowed: DragOps::ALL,
 			answered: false,
@@ -864,7 +864,7 @@ impl Data {
 				.ok()
 				.and_then(|cookie| cookie.reply().ok())
 			{
-				drag.pos = Point64 { x: f64::from(at.dst_x) / scale, y: f64::from(at.dst_y) / scale };
+				drag.pos = DVec2 { x: f64::from(at.dst_x) / scale, y: f64::from(at.dst_y) / scale };
 			}
 			drag.allowed = if helper != NONE && drag.source == helper {
 				self
@@ -897,9 +897,9 @@ impl Data {
 			if let Some(drag) = self.incoming.borrow_mut().as_mut() {
 				drag.data = Some(data);
 			}
-			win.dispatch(AppEvent::DragEnter { pos: pos.into(), kinds, allowed, mods });
+			win.dispatch(AppEvent::DragEnter { pos: pos.as_vec2(), kinds, allowed, mods });
 		} else {
-			win.dispatch(AppEvent::DragOver { pos: pos.into(), allowed, mods });
+			win.dispatch(AppEvent::DragOver { pos: pos.as_vec2(), allowed, mods });
 		}
 		// An app busy in a callback answers later: the source still hears
 		// at once (with the last answer).
@@ -947,7 +947,7 @@ impl Data {
 		match (shared.window(drag.window), drag.data, op) {
 			(Some(win), Some(data), Some(op)) => {
 				tracing::debug!(?op, files = data.files.len(), "dropped");
-				win.dispatch(AppEvent::Drop { pos: drag.pos.into(), data, op });
+				win.dispatch(AppEvent::Drop { pos: drag.pos.as_vec2(), data, op });
 			},
 			(Some(win), Some(_), None) => {
 				win.dispatch(AppEvent::DragLeave);
@@ -1002,7 +1002,7 @@ impl Data {
 		_x: &Conn,
 		win: &Win,
 		data: &DragData,
-		image: Option<(&Image, Point64)>,
+		image: Option<(&Image, DVec2)>,
 		allowed: DragOps,
 	) {
 		let pressed = win.pressing.get() || win.shared.seat.buttons.get() != 0;
@@ -1125,7 +1125,7 @@ impl Data {
 				self.drag_motion(x, shared, [whole(e.root_x), whole(e.root_y)], e.time);
 			},
 			Event::XinputButtonRelease(e) if DROP_BUTTONS.contains(&e.detail) => {
-				let pos = Point64 { x: fixed(e.event_x) / scale, y: fixed(e.event_y) / scale };
+				let pos = DVec2 { x: fixed(e.event_x) / scale, y: fixed(e.event_y) / scale };
 				self.release(x, shared, pos, e.time);
 			},
 			Event::XinputKeyPress(e) if e.detail == ESCAPE => self.cancel(x, shared),
@@ -1237,7 +1237,7 @@ impl Data {
 
 	/// The button holding the drag was released at `pos` (in its window):
 	/// drops on an accepting target and waits for it to finish, else leaves.
-	fn release(&self, x: &Conn, shared: &Rc<Shared>, pos: Point64, time: Timestamp) {
+	fn release(&self, x: &Conn, shared: &Rc<Shared>, pos: DVec2, time: Timestamp) {
 		shared.seat.pointer_pos.set(pos);
 		self.land(x);
 		let settled = self.pump(x, shared, |data| {
@@ -1478,7 +1478,7 @@ fn cardinal(x: &Conn, window: Window, property: Atom, kind: AtomEnum) -> Option<
 /// A window showing `image` at the pointer, which holds it at `grab`
 /// (points): the window and its offset from the pointer in pixels. `None`
 /// without a 32-bit visual.
-fn icon(x: &Conn, image: &Image, grab: Point64) -> Option<(Window, [i32; 2])> {
+fn icon(x: &Conn, image: &Image, grab: DVec2) -> Option<(Window, [i32; 2])> {
 	let visual = x.argb?;
 	let (width, height) = (u16::try_from(image.width).ok()?, u16::try_from(image.height).ok()?);
 	let count = usize::from(width) * usize::from(height);

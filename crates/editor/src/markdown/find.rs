@@ -221,11 +221,7 @@ pub(super) fn marks<A: 'static>(
 		rects.clear();
 		ed.editor.view().selection_rects(ui, a, b, &mut rects);
 		let is_current = current.as_ref() == Some(m);
-		out.extend(
-			rects
-				.iter()
-				.map(|r| (gfx::Rect::new(r.x - col.x, r.y - col.y, r.w, r.h), is_current)),
-		);
+		out.extend(rects.iter().map(|r| (*r - col.origin(), is_current)));
 	}
 }
 

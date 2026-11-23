@@ -1,7 +1,7 @@
 //! Cutting a stroke's points with an eraser's swept capsule: what the
 //! partial eraser leaves of a stroke.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use crate::{geom::flatten::segment_distance, model::InkPoint};
 

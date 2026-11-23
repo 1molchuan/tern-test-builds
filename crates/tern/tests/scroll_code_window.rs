@@ -12,6 +12,7 @@
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -30,16 +31,17 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// Block `id`'s top and height in the viewport (px), while it is mounted.
-fn span_of(session: &mut Session<Tern>, id: &str) -> Option<(f64, f64)> {
+/// Block `id`'s box in the viewport (px), while it is mounted.
+fn span_of(session: &mut Session<Tern>, id: &str) -> Option<DRect> {
 	let dump = run(session, &format!("dump .sf-main > [data-id=\"{id}\"]")).expect("dump");
 	let rect = dump["elements"].get(0)?["rect"].as_array()?.clone();
-	Some((rect[1].as_f64()?, rect[3].as_f64()?))
+	let [x, y, w, h] = [0, 1, 2, 3].map(|i| rect.get(i).and_then(Json::as_f64));
+	Some(DRect::new(x?, y?, w?, h?))
 }
 
 /// Block `id`'s top in the viewport (px), while it is mounted.
 fn top_of(session: &mut Session<Tern>, id: &str) -> Option<f64> {
-	span_of(session, id).map(|(top, _)| top)
+	span_of(session, id).map(|r| r.y)
 }
 
 #[test]
@@ -93,8 +95,8 @@ fn scrolling_up_into_code_blocks_follows_the_wheel() {
 			.iter()
 			.find_map(|id| {
 				span_of(&mut session, id)
-					.filter(|&(top, height)| top < 500.0 && top + height > 0.0)
-					.map(|(top, _)| (id.clone(), top))
+					.filter(|r| r.y < 500.0 && r.y + r.h > 0.0)
+					.map(|r| (id.clone(), r.y))
 			})
 			.unwrap_or_else(|| {
 				let tops: Vec<_> = ids

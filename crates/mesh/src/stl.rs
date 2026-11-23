@@ -36,6 +36,7 @@ use std::collections::hash_map::Entry;
 
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{DVec3, Vec3};
 
 use crate::{
 	Error, Input,
@@ -112,7 +113,7 @@ fn ascii(bytes: &[u8], input: Input) -> Mesh {
 		if word.eq_ignore_ascii_case(b"vertex") {
 			let corner = [words.number(), words.number(), words.number()];
 			match corner {
-				[Some(x), Some(y), Some(z)] => facet.corners.push(up([x, y, z])),
+				[Some(x), Some(y), Some(z)] => facet.corners.push(up(Vec3::new(x, y, z))),
 				_ => facet.broken = true,
 			}
 			facet.open = true;
@@ -189,7 +190,7 @@ impl<'a> Words<'a> {
 #[derive(Default)]
 struct Facet {
 	/// Its vertices so far, Y-up.
-	corners: Vec<[f32; 3]>,
+	corners: Vec<Vec3>,
 	/// A `facet` or `vertex` opened it.
 	open:    bool,
 	/// A vertex was not three numbers.
@@ -209,7 +210,7 @@ enum Solid {
 /// Welds vertices and collects triangles.
 struct Builder {
 	/// Welded positions.
-	positions:    Vec<[f32; 3]>,
+	positions:    Vec<Vec3>,
 	/// One per position when `colored`.
 	colors:       Vec<Rgba8>,
 	/// Vertices carry colors.
@@ -255,8 +256,8 @@ impl Builder {
 
 	/// The vertex at `p` with `color`, welded with an identical one; None
 	/// past `u32` indices.
-	fn vertex(&mut self, p: [f32; 3], color: Rgba8) -> Option<u32> {
-		match self.welds.entry((p.map(f32::to_bits), color.0)) {
+	fn vertex(&mut self, p: Vec3, color: Rgba8) -> Option<u32> {
+		match self.welds.entry((p.to_array().map(f32::to_bits), color.0)) {
 			Entry::Occupied(e) => Some(*e.get()),
 			Entry::Vacant(e) => {
 				let at = u32::try_from(self.positions.len()).ok()?;
@@ -272,7 +273,7 @@ impl Builder {
 
 	/// Adds a triangle facet; skips and counts it when it is degenerate or
 	/// not finite.
-	fn triangle(&mut self, corners: [[f32; 3]; 3], color: Rgba8, material: Option<usize>) {
+	fn triangle(&mut self, corners: [Vec3; 3], color: Rgba8, material: Option<usize>) {
 		if degenerate(corners) {
 			self.stats.skipped += 1;
 			return;
@@ -324,7 +325,7 @@ impl Builder {
 
 	/// Adds a facet of any number of corners; skips and counts it when it
 	/// has no area or fewer than three corners.
-	fn polygon(&mut self, corners: &[[f32; 3]], material: Option<usize>) {
+	fn polygon(&mut self, corners: &[Vec3], material: Option<usize>) {
 		self.triangles.clear();
 		let count = self.triangulator.run(corners, &mut self.triangles);
 		if count == 0 {
@@ -354,7 +355,7 @@ impl Builder {
 		let vertices = self.positions.len();
 		Mesh {
 			positions: self.positions,
-			normals: vec![[0.0; 3]; vertices],
+			normals: vec![Vec3::ZERO; vertices],
 			colors: self.colored.then_some(self.colors),
 			indices,
 			parts,
@@ -366,21 +367,18 @@ impl Builder {
 }
 
 /// Whether the triangle has a non-finite corner or no area.
-fn degenerate(corners: [[f32; 3]; 3]) -> bool {
-	if corners.as_flattened().iter().any(|c| !c.is_finite()) {
+fn degenerate(corners: [Vec3; 3]) -> bool {
+	if corners.iter().any(|c| !c.is_finite()) {
 		return true;
 	}
-	let [a, b, c] = corners.map(|p| p.map(f64::from));
-	let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-	let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-	let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-	n == [0.0; 3]
+	let [a, b, c] = corners.map(DVec3::from);
+	(b - a).cross(c - a) == DVec3::ZERO
 }
 
 /// A Z-up file point in Y-up model space (+Z → +Y, +Y → −Z: a rotation, so
 /// windings keep), negative zeros made positive so equal points weld.
-fn up([x, y, z]: [f32; 3]) -> [f32; 3] {
-	[x + 0.0, z + 0.0, -y + 0.0]
+fn up(p: Vec3) -> Vec3 {
+	Vec3::new(p.x + 0.0, p.z + 0.0, -p.y + 0.0)
 }
 
 /// Reads binary STL.
@@ -417,10 +415,10 @@ fn binary(bytes: &[u8], input: Input) -> Result<Mesh, Error> {
 }
 
 /// The three little-endian floats of `record` at byte `at`.
-fn point(record: &[u8; RECORD], at: usize) -> [f32; 3] {
+fn point(record: &[u8; RECORD], at: usize) -> Vec3 {
 	let float =
 		|o: usize| f32::from_le_bytes([record[o], record[o + 1], record[o + 2], record[o + 3]]);
-	[float(at), float(at + 4), float(at + 8)]
+	Vec3::new(float(at), float(at + 4), float(at + 8))
 }
 
 /// A record's attribute.

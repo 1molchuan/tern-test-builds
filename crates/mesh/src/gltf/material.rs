@@ -23,6 +23,7 @@
 use std::{cell::OnceCell, sync::Arc};
 
 use stencil_color::linear_to_srgb;
+use stencil_math::Vec2;
 
 use super::{
 	data::{Data, Uri},
@@ -107,7 +108,7 @@ impl<'r> Materials<'r> {
 					let distance = v.attenuation_distance.unwrap_or(f32::INFINITY);
 					if v.thickness_factor > 0.0 && distance > 0.0 && distance.is_finite() {
 						let depth = v.thickness_factor / distance;
-						for (b, c) in base.iter_mut().zip(v.attenuation_color) {
+						for (b, c) in base.0.iter_mut().zip(v.attenuation_color) {
 							*b *= c.clamp(0.0, 1.0).powf(depth);
 						}
 					}
@@ -119,11 +120,12 @@ impl<'r> Materials<'r> {
 			}
 			out.pbr = Some(pbr);
 		}
-		out.diffuse = Some([base[0], base[1], base[2]].map(|c| linear_to_srgb(c.clamp(0.0, 1.0))));
-		out.opacity = base[3].clamp(0.0, 1.0);
+		out.diffuse =
+			Some([base.0[0], base.0[1], base.0[2]].map(|c| linear_to_srgb(c.clamp(0.0, 1.0))));
+		out.opacity = base.0[3].clamp(0.0, 1.0);
 		if let Some(info) = &m.normal_texture {
 			out.normal_map = self.map(info, data);
-			out.normal_scale = [info.scale; 2];
+			out.normal_scale = Vec2::splat(info.scale);
 		}
 		if let Some(info) = &m.occlusion_texture {
 			out.occlusion_map = self
@@ -191,7 +193,7 @@ impl<'r> Materials<'r> {
 			let (sin, cos) = t.rotation.sin_cos();
 			map.scale = t.scale;
 			map.rotation = t.rotation;
-			map.offset = [t.offset[0] + sin * t.scale[1], 1.0 - cos * t.scale[1] - t.offset[1]];
+			map.offset = Vec2::new(t.offset.x + sin * t.scale.y, 1.0 - cos * t.scale.y - t.offset.y);
 		}
 		map.uv_set = u8::from(tex_coord == 1);
 		Some(map)

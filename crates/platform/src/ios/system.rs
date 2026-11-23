@@ -5,7 +5,7 @@ use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use objc2_core_foundation::{CGFloat, CGRect};
 
 use super::{app::StencilViewController, uikit, view::StencilView};
-use crate::{Display, Rect64};
+use crate::{DRect, Display};
 
 /// Shows `text` as the icon badge: its number, 1 for other text, none for
 /// `None` or empty text.
@@ -49,13 +49,12 @@ pub fn displays(controller: &StencilViewController) -> Vec<Display> {
 			safeAreaInsets
 		])
 	};
-	let frame =
-		Rect64 { x: 0.0, y: 0.0, width: bounds.size.width, height: bounds.size.height };
-	let work_area = Rect64 {
-		x:      insets.left,
-		y:      insets.top,
-		width:  (frame.width - insets.left - insets.right).max(0.0),
-		height: (frame.height - insets.top - insets.bottom).max(0.0),
+	let frame = DRect { x: 0.0, y: 0.0, w: bounds.size.width, h: bounds.size.height };
+	let work_area = DRect {
+		x: insets.left,
+		y: insets.top,
+		w: (frame.w - insets.left - insets.right).max(0.0),
+		h: (frame.h - insets.top - insets.bottom).max(0.0),
 	};
-	vec![Display { frame: frame.into(), work_area: work_area.into(), scale, primary: true }]
+	vec![Display { frame: frame.as_rect(), work_area: work_area.as_rect(), scale, primary: true }]
 }

@@ -41,9 +41,9 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
-	Progress, Rect, Rect64, SaveDialog, Size, Size64, TextFieldFrame, TextInput, WindowOptions,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DSize, Decorations, DialogId,
+	Display, DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
+	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId, WebViewLook};
@@ -172,7 +172,7 @@ impl Host {
 	/// Current view size in points.
 	pub fn size(&self) -> Size {
 		let size = self.view.bounds().size;
-		Size64 { width: size.width, height: size.height }.into()
+		DSize { w: size.width, h: size.height }.as_size()
 	}
 
 	/// Backing scale factor (device pixels per point).
@@ -230,10 +230,8 @@ impl Host {
 	/// view reports it through [`App::resized`](crate::App::resized) after the
 	/// current callback returns.
 	pub fn set_content_size(&mut self, size: Size) {
-		let size = Size64::from(size);
-		self
-			.window
-			.setContentSize(NSSize::new(size.width, size.height));
+		let size = size.as_dsize();
+		self.window.setContentSize(NSSize::new(size.w, size.h));
 	}
 
 	/// Clips the window's vibrancy [`material`](WindowOptions::material) to
@@ -259,14 +257,14 @@ impl Host {
 		CATransaction::begin();
 		CATransaction::setDisableActions(true);
 		if let Some((rect, radius)) = clip {
-			let rect = Rect64::from(rect);
+			let rect = rect.as_drect();
 			let mask = self.clip.get_or_insert_with(CAShapeLayer::new);
 			mask.setFrame(layer.bounds());
 			// Top-left view points → the vibrancy view's space (bottom-left,
 			// same frame) → its layer's.
 			let rect = NSRect::new(
 				NSPoint::new(rect.x, rect.y),
-				NSSize::new(rect.width.max(0.0), rect.height.max(0.0)),
+				NSSize::new(rect.w.max(0.0), rect.h.max(0.0)),
 			);
 			let rect = effect.convertRectToLayer(effect.convertRect_fromView(rect, Some(&self.view)));
 			let radius = radius.clamp(0.0, rect.size.width.min(rect.size.height) / 2.0);
@@ -432,17 +430,14 @@ impl Host {
 	/// screen points (the space of [`Window::frame`]); `None` otherwise. A
 	/// window zoomed other than by `zoom:` (tiled to fill the screen) gives
 	/// its own.
-	pub fn restored_place(&self) -> Option<(Size, Point)> {
+	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
 		if self.view.is_fullscreen() || !self.window.isZoomed() {
 			return None;
 		}
 		let frame = self.view.unzoomed().unwrap_or_else(|| self.window.frame());
 		let content = self.window.contentRectForFrameRect(frame).size;
-		let at: Rect = window::rect_from_screen(self.window.mtm(), frame).into();
-		Some((Size64 { width: content.width, height: content.height }.into(), Point {
-			x: at.x,
-			y: at.y,
-		}))
+		let at: Rect = window::rect_from_screen(self.window.mtm(), frame).as_rect();
+		Some((DSize { w: content.width, h: content.height }.as_size(), at.origin()))
 	}
 
 	/// Enters or leaves full screen (the green traffic light clicked) after
@@ -496,7 +491,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.view
-			.set_text_input(input.map(|input| input.caret.into()));
+			.set_text_input(input.map(|input| input.caret.as_drect()));
 	}
 
 	/// Always `false`: the input system reads no field
@@ -692,7 +687,7 @@ impl Host {
 	/// valid URL or file).
 	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
-		share::share(&self.view, data, anchor.into())
+		share::share(&self.view, data, anchor.as_drect())
 	}
 
 	/// Plays the system alert sound (Electron `shell.beep`).
@@ -842,8 +837,8 @@ impl Host {
 	/// performed) then [`Event::MenuClosed`](crate::Event::MenuClosed).
 	///
 	/// A request replaced or closed before it showed delivers nothing.
-	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		self.view.popup_menu(menu, at.into());
+	pub fn popup_menu(&mut self, menu: &Menu, at: Vec2) {
+		self.view.popup_menu(menu, at.as_dvec2());
 	}
 
 	/// Closes the open context menu (Electron `closePopup`);
@@ -905,10 +900,10 @@ impl Host {
 	/// the drop point (view points, possibly outside the view) right before
 	/// `DragEnded`. Dropping back onto this app's windows delivers their
 	/// drag events as for any other source.
-	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Vec2)>, allowed: DragOps) {
 		self
 			.view
-			.start_drag(data, image.map(|(image, at)| (image, at.into())), allowed);
+			.start_drag(data, image.map(|(image, at)| (image, at.as_dvec2())), allowed);
 	}
 
 	/// Terminates the application after the current callback returns.
@@ -1060,8 +1055,8 @@ impl Host {
 
 	/// The mouse position in screen points, top-left origin of the primary
 	/// display (the space of [`Window::frame`]); always `Some` on macOS.
-	pub fn cursor_position(&self) -> Option<Point> {
-		Some(system::cursor_position(self.view.mtm()).into())
+	pub fn cursor_position(&self) -> Option<Vec2> {
+		Some(system::cursor_position(self.view.mtm()).as_vec2())
 	}
 
 	/// Keeps the system (and with [`KeepAwake::Display`], the display) from
@@ -1153,11 +1148,11 @@ impl Host {
 		if wpe::enabled() {
 			self
 				.wpe
-				.create(id, &self.view, url, rect.into(), store, proxy);
+				.create(id, &self.view, url, rect.as_drect(), store, proxy);
 		} else {
 			self
 				.webviews
-				.create(id, &self.view, url, rect.into(), store, proxy);
+				.create(id, &self.view, url, rect.as_drect(), store, proxy);
 		}
 		id
 	}
@@ -1298,9 +1293,9 @@ impl Host {
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
 		if self.wpe.has(id) {
-			self.wpe.update(id, rect.into(), look);
+			self.wpe.update(id, rect.as_drect(), look);
 		} else {
-			self.webviews.update(id, rect.into(), look);
+			self.webviews.update(id, rect.as_drect(), look);
 		}
 	}
 
@@ -1525,12 +1520,12 @@ impl Window {
 	/// The window frame in screen points, top-left origin (the space of
 	/// [`WindowOptions::position`]).
 	pub fn frame(&self) -> Rect {
-		window::rect_from_screen(self.window.mtm(), self.window.frame()).into()
+		window::rect_from_screen(self.window.mtm(), self.window.frame()).as_rect()
 	}
 
 	/// Moves and resizes the window frame (screen points, top-left origin).
 	pub fn set_frame(&self, frame: Rect) {
-		let frame = window::rect_to_screen(self.window.mtm(), frame.into());
+		let frame = window::rect_to_screen(self.window.mtm(), frame.as_drect());
 		self.window.setFrame_display(frame, true);
 	}
 
@@ -1543,7 +1538,7 @@ impl Window {
 			.window
 			.screen()
 			.or_else(|| NSScreen::mainScreen(mtm))
-			.map_or_default(|screen| window::rect_from_screen(mtm, screen.visibleFrame()).into())
+			.map_or_default(|screen| window::rect_from_screen(mtm, screen.visibleFrame()).as_rect())
 	}
 
 	/// Schedules a [`frame`](crate::App::frame) of this window's app on the

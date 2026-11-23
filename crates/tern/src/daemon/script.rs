@@ -41,6 +41,7 @@ use std::{
 };
 
 use serde::Serialize;
+use stencil_math::Size;
 use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
 
 use super::{
@@ -2693,7 +2694,7 @@ impl Structure {
 	}
 
 	/// The glance size a new `PiP` of pane `pane` starts at, by its kind.
-	fn pip_size(&self, pane: u64) -> (f32, f32) {
+	fn pip_size(&self, pane: u64) -> Size {
 		match self.panes.iter().find(|p| p.id == pane) {
 			Some(p) if p.browser.is_some() => BROWSER_SIZE,
 			Some(p) if p.file.is_some() => FILE_SIZE,

@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use stencil_math::DVec2;
 use tiny_skia::Transform;
 
 use crate::{
@@ -148,12 +149,16 @@ pub(crate) fn dynamic_transform(
 	}
 	let ears = MotionClasses::EAR_TWITCH_LEFT.union(MotionClasses::EAR_TWITCH_RIGHT);
 	if node.motion.intersects(ears) {
-		let (left, right) = ear_angles(time, state.flourish, state.flourish_phase);
+		let angles = ear_angles(time, state.flourish, state.flourish_phase);
 		let is_left = node.motion.contains(MotionClasses::EAR_TWITCH_LEFT);
-		let angle = if is_left { left } else { right };
+		let angle = if is_left { angles.x } else { angles.y };
 		if angle != 0.0 {
-			let (px, py) = if is_left { (8.0, 8.0) } else { (19.0, 9.0) };
-			t = t.post_concat(rotate_about(angle, px, py));
+			let pivot = if is_left {
+				DVec2::new(8.0, 8.0)
+			} else {
+				DVec2::new(19.0, 9.0)
+			};
+			t = t.post_concat(rotate_about(angle, pivot.x, pivot.y));
 		}
 	}
 	let blinks = MotionClasses::BLINK_LEFT.union(MotionClasses::BLINK_RIGHT);
@@ -215,26 +220,30 @@ fn stretch_reminder_transform(id: &str, time: f64, progress: f64) -> Option<Tran
 			if progress <= 0.95 {
 				return None;
 			}
-			const OFFSETS: [(f64, f64); 12] = [
-				(-0.4, 0.2),
-				(0.3, -0.3),
-				(-0.3, 0.3),
-				(0.4, -0.2),
-				(-0.2, 0.4),
-				(0.3, 0.2),
-				(-0.4, -0.1),
-				(0.2, 0.3),
-				(-0.3, -0.3),
-				(0.4, 0.1),
-				(-0.2, -0.4),
-				(0.3, 0.3),
+			const OFFSETS: [DVec2; 12] = [
+				DVec2::new(-0.4, 0.2),
+				DVec2::new(0.3, -0.3),
+				DVec2::new(-0.3, 0.3),
+				DVec2::new(0.4, -0.2),
+				DVec2::new(-0.2, 0.4),
+				DVec2::new(0.3, 0.2),
+				DVec2::new(-0.4, -0.1),
+				DVec2::new(0.2, 0.3),
+				DVec2::new(-0.3, -0.3),
+				DVec2::new(0.4, 0.1),
+				DVec2::new(-0.2, -0.4),
+				DVec2::new(0.3, 0.3),
 			];
 			let index = ((time / 0.09).floor() as i64).rem_euclid(OFFSETS.len() as i64) as usize;
-			let (x, y) = OFFSETS[index];
-			Some(translate(x, y))
+			let offset = OFFSETS[index];
+			Some(translate(offset.x, offset.y))
 		},
-		"leg-fl" => Some(stretch_front_leg_transform((4.0, 8.7), (11.5, 22.0), progress)),
-		"leg-fr" => Some(stretch_front_leg_transform((2.0, 9.7), (20.5, 22.0), progress)),
+		"leg-fl" => {
+			Some(stretch_front_leg_transform(DVec2::new(4.0, 8.7), DVec2::new(11.5, 22.0), progress))
+		},
+		"leg-fr" => {
+			Some(stretch_front_leg_transform(DVec2::new(2.0, 9.7), DVec2::new(20.5, 22.0), progress))
+		},
 		"leg-rl" | "leg-rr" => Some(translate(7.0 * progress, -2.0 * progress)),
 		"body" => Some(translate(5.0 * progress, progress)),
 		"head-group" => Some(translate(5.0 * progress, 4.0 * progress)),
@@ -246,30 +255,26 @@ fn stretch_reminder_transform(id: &str, time: f64, progress: f64) -> Option<Tran
 	}
 }
 
-fn stretch_front_leg_transform(
-	translation: (f64, f64),
-	origin: (f64, f64),
-	progress: f64,
-) -> Transform {
+fn stretch_front_leg_transform(translation: DVec2, origin: DVec2, progress: f64) -> Transform {
 	let scale_y = 1.0 + (0.69 - 1.0) * progress;
-	translate(translation.0 * progress, translation.1 * progress)
-		.post_concat(rotate_about(51.0 * progress, origin.0, origin.1))
-		.post_concat(about(origin.0, origin.1, 1.0, scale_y, 0.0))
+	translate(translation.x * progress, translation.y * progress)
+		.post_concat(rotate_about(51.0 * progress, origin.x, origin.y))
+		.post_concat(about(origin.x, origin.y, 1.0, scale_y, 0.0))
 }
 
 fn jump_leg_transform(id: &str, time: f64) -> Option<Transform> {
-	let (values, center, period): (&[f64], (f64, f64), f64) = match id {
-		"leg-fl" => (&[98.0, 112.0, 98.0, 88.0, 98.0], (15.0, 26.0), 0.32),
-		"leg-fr" => (&[-98.0, -112.0, -98.0, -88.0, -98.0], (25.0, 26.0), 0.32),
-		"leg-rl" => (&[0.0, -7.0, 0.0, 6.0, 0.0], (14.0, 43.0), 0.42),
-		"leg-rr" => (&[0.0, 7.0, 0.0, -6.0, 0.0], (26.0, 43.0), 0.42),
+	let (values, center, period): (&[f64], DVec2, f64) = match id {
+		"leg-fl" => (&[98.0, 112.0, 98.0, 88.0, 98.0], DVec2::new(15.0, 26.0), 0.32),
+		"leg-fr" => (&[-98.0, -112.0, -98.0, -88.0, -98.0], DVec2::new(25.0, 26.0), 0.32),
+		"leg-rl" => (&[0.0, -7.0, 0.0, 6.0, 0.0], DVec2::new(14.0, 43.0), 0.42),
+		"leg-rr" => (&[0.0, 7.0, 0.0, -6.0, 0.0], DVec2::new(26.0, 43.0), 0.42),
 		_ => return None,
 	};
 	let p = phase(time, period) * (values.len() - 1) as f64;
 	let i = (p.floor().max(0.0) as usize).min(values.len() - 2);
 	let local = p - i as f64;
 	let angle = values[i] + (values[i + 1] - values[i]) * local;
-	Some(rotate_about(angle, center.0, center.1))
+	Some(rotate_about(angle, center.x, center.y))
 }
 
 /// Whole-body kneading while an agent thinks: paws alternately tuck up and

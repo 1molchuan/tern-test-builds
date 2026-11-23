@@ -18,9 +18,9 @@ use std::{
 	sync::{Arc, Weak},
 };
 
-use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
 use stencil_color::{PremulRgba, Rgba};
 use stencil_hash::HashMap;
+use stencil_math::{Affine2, Insets, Mat2, Mat3, Mat4, Size, Vec2, Vec3, Vec4};
 
 use crate::{
 	Rect,

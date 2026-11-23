@@ -85,6 +85,7 @@ use stencil_db::sqlite::{
 	schema::Schema,
 };
 use stencil_kit::{Chip, Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, Toolbar};
+use stencil_math::Vec2;
 use stencil_system::{
 	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 };
@@ -431,7 +432,7 @@ pub struct SqliteView {
 	/// The width the header last fitted (px).
 	width:            f32,
 	/// The sheet grip's drag: pointer x and width at the press.
-	grip:             Option<(f32, f32)>,
+	grip:             Option<Vec2>,
 }
 
 /// What the chrome shows, to skip unchanged syncs.
@@ -2193,7 +2194,7 @@ fn grip_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		.map_or_default(|b| b.sheet_width);
 	app.ui.add_class(ev.current, "dragging");
 	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.grip = Some((ev.x, f32::from(width)));
+		view.grip = Some(Vec2::new(ev.x, f32::from(width)));
 	}
 }
 
@@ -2206,11 +2207,11 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return;
 	};
-	let Some((x0, w0)) = view.grip else {
+	let Some(grip) = view.grip else {
 		return;
 	};
 	let room = (app.ui.box_size(view.root).w / zoom - 240.0).max(f32::from(MIN_SHEET_WIDTH));
-	let raw = (w0 + (x0 - ev.x) / zoom)
+	let raw = (grip.y + (grip.x - ev.x) / zoom)
 		.clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(
 		clippy::cast_possible_truncation,
@@ -3022,7 +3023,7 @@ pub fn open_recent(app: &mut Tern) {
 	let items = recent_items(app);
 	let stage = app.ui.rect(app.stage.root());
 	let z = super::zoom::factor(app);
-	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0 * z, stage.y + 60.0 * z, items);
+	menus::open_at(app, stage.center().x - 140.0 * z, stage.y + 60.0 * z, items);
 }
 
 /// Whether `path` (a local file) is a database, data file or project a

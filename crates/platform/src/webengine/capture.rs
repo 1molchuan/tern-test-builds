@@ -18,11 +18,11 @@
 
 use std::rc::Rc;
 
-use stencil_color::Rgba8;
+use stencil_color::{PremulRgba, Rgba8};
 
 use super::drive::{Inner, SETTLE};
 use crate::{
-	ImageEncoding, Rect64, WebAnswer, WebViewSnapshot, WebWorld,
+	DRect, DSize, ImageEncoding, WebAnswer, WebViewSnapshot, WebWorld,
 	webdrive::{EXTENT, MAX_PIXELS},
 };
 
@@ -51,7 +51,7 @@ struct Still {
 /// answer at once.
 pub fn capture(
 	inner: &Rc<Inner>,
-	rect: Option<Rect64>,
+	rect: Option<DRect>,
 	full: bool,
 	scale: f64,
 	format: ImageEncoding,
@@ -77,15 +77,15 @@ pub fn capture(
 		};
 		let area = match rect.filter(|_| !full) {
 			Some(rect) => rect,
-			None => Rect64 {
-				x:      0.0,
-				y:      0.0,
-				width:  f64::from(still.image.width) / still.scale,
-				height: f64::from(still.image.height) / still.scale,
+			None => DRect {
+				x: 0.0,
+				y: 0.0,
+				w: f64::from(still.image.width) / still.scale,
+				h: f64::from(still.image.height) / still.scale,
 			},
 		};
-		let width = (area.width * scale).round();
-		let height = (area.height * scale).round();
+		let width = (area.w * scale).round();
+		let height = (area.h * scale).round();
 		if width < 1.0 || height < 1.0 || width * height > MAX_PIXELS {
 			tracing::debug!(width, height, "capture refused: the image is out of range");
 			inner.answer(call, Err(format!("capture: a {width}×{height} px image is out of range")));
@@ -203,7 +203,13 @@ fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>)
 				then(Err(String::from("capture: the page's size is unknown")));
 				return;
 			};
-			still_of(&this, full, (iw.max(1.0), ih.max(1.0)), (dw.max(iw), dh.max(ih)), then);
+			still_of(
+				&this,
+				full,
+				DSize::new(iw.max(1.0), ih.max(1.0)),
+				DSize::new(dw.max(iw), dh.max(ih)),
+				then,
+			);
 		});
 	});
 }
@@ -214,15 +220,16 @@ fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>)
 fn still_of(
 	inner: &std::rc::Weak<Inner>,
 	full: bool,
-	view: (f64, f64),
-	doc: (f64, f64),
+	view: DSize,
+	doc: DSize,
 	then: impl FnOnce(Result<Still, String>) + 'static,
 ) {
 	let Some(web) = inner.upgrade().and_then(|inner| inner.web.upgrade()) else {
 		then(Err(String::from("capture: the page is gone")));
 		return;
 	};
-	let (width, height) = if full { doc } else { view };
+	let size = if full { doc } else { view };
+	let (width, height) = (size.w, size.h);
 	let wpe = web
 		.page
 		.borrow()
@@ -244,7 +251,7 @@ fn still_of(
 		});
 		match last {
 			Some(image) => then(Ok(Still { scale: f64::from(image.width) / width, image })),
-			None => grab(inner, (width, height), None, then),
+			None => grab(inner, size, None, then),
 		}
 		return;
 	}
@@ -256,7 +263,7 @@ fn still_of(
 		)));
 		return;
 	}
-	grab(inner, (width, height), Some((width.round() as u32, height.round() as u32)), then);
+	grab(inner, size, Some((width.round() as u32, height.round() as u32)), then);
 }
 
 /// Waits for (and reads) the next frame showing `area` CSS px (by its
@@ -264,7 +271,7 @@ fn still_of(
 /// lays it out as before.
 fn grab(
 	inner: &std::rc::Weak<Inner>,
-	area: (f64, f64),
+	area: DSize,
 	layout: Option<(u32, u32)>,
 	then: impl FnOnce(Result<Still, String>) + 'static,
 ) {
@@ -308,11 +315,11 @@ fn grab(
 		glib.after(0, move || {
 			restore();
 			if let Some(then) = then.take() {
-				then(Ok(Still { scale: f64::from(image.width) / area.0, image }));
+				then(Ok(Still { scale: f64::from(image.width) / area.w, image }));
 			}
 		});
 	})));
-	web.present.borrow_mut().grab(Some(area.0 / area.1));
+	web.present.borrow_mut().grab(Some(area.w / area.h));
 	if let Some((w, h)) = layout {
 		web.with_page(|page| page.resize(w, h, scale));
 	}
@@ -320,13 +327,13 @@ fn grab(
 
 /// The CSS px `area` of `still` at `width` × `height` px: box-filtered
 /// down, bilinear up, transparent past the still; premultiplied RGBA.
-fn resample(still: &Still, area: Rect64, width: u32, height: u32) -> Vec<[f32; 4]> {
+fn resample(still: &Still, area: DRect, width: u32, height: u32) -> Vec<PremulRgba> {
 	let image = &still.image;
 	let (sw, sh) = (image.width as usize, image.height as usize);
 	let (ow, oh) = (width as usize, height as usize);
 	// Source px per output px, and where output px 0 starts in the source.
-	let fx = area.width * still.scale / width as f64;
-	let fy = area.height * still.scale / height as f64;
+	let fx = area.w * still.scale / width as f64;
+	let fy = area.h * still.scale / height as f64;
 	let (x0, y0) = (area.x * still.scale, area.y * still.scale);
 	let weights = |out: usize, from: f64, step: f64, size: usize| -> Vec<Vec<(usize, f32)>> {
 		(0..out)
@@ -359,35 +366,35 @@ fn resample(still: &Still, area: Rect64, width: u32, height: u32) -> Vec<[f32; 4
 	};
 	let wx = weights(ow, x0, fx, sw);
 	let wy = weights(oh, y0, fy, sh);
-	let px = |x: usize, y: usize| -> [f32; 4] {
+	let px = |x: usize, y: usize| -> PremulRgba {
 		let at = (y * sw + x) * 4;
 		let p = &image.rgba[at..at + 4];
-		[f32::from(p[0]), f32::from(p[1]), f32::from(p[2]), f32::from(p[3])]
+		PremulRgba([f32::from(p[0]), f32::from(p[1]), f32::from(p[2]), f32::from(p[3])])
 	};
-	let mut rows = vec![[0.0f32; 4]; ow * sh];
+	let mut rows = vec![PremulRgba([0.0; 4]); ow * sh];
 	for y in 0..sh {
 		for (x, taps) in wx.iter().enumerate() {
 			let mut sum = [0.0f32; 4];
 			for &(s, w) in taps {
-				let p = px(s, y);
+				let p = px(s, y).0;
 				for c in 0..4 {
 					sum[c] += p[c] * w;
 				}
 			}
-			rows[y * ow + x] = sum;
+			rows[y * ow + x] = PremulRgba(sum);
 		}
 	}
-	let mut out = vec![[0.0f32; 4]; ow * oh];
+	let mut out = vec![PremulRgba([0.0; 4]); ow * oh];
 	for (y, taps) in wy.iter().enumerate() {
 		for x in 0..ow {
 			let mut sum = [0.0f32; 4];
 			for &(s, w) in taps {
-				let p = rows[s * ow + x];
+				let p = rows[s * ow + x].0;
 				for c in 0..4 {
 					sum[c] += p[c] * w;
 				}
 			}
-			out[y * ow + x] = sum;
+			out[y * ow + x] = PremulRgba(sum);
 		}
 	}
 	out
@@ -395,7 +402,7 @@ fn resample(still: &Still, area: Rect64, width: u32, height: u32) -> Vec<[f32; 4
 
 /// Premultiplied `pixels` encoded as `format`.
 fn encode(
-	pixels: &[[f32; 4]],
+	pixels: &[PremulRgba],
 	width: u32,
 	height: u32,
 	format: ImageEncoding,
@@ -406,7 +413,8 @@ fn encode(
 		ImageEncoding::Png => {
 			let straight: Vec<Rgba8> = pixels
 				.iter()
-				.map(|&[r, g, b, a]| {
+				.map(|p| {
+					let [r, g, b, a] = p.0;
 					if a <= 0.0 {
 						Rgba8::TRANSPARENT
 					} else {
@@ -421,7 +429,8 @@ fn encode(
 			// JPEG has no alpha: transparency shows white, as in a browser.
 			let opaque: Vec<Rgba8> = pixels
 				.iter()
-				.map(|&[r, g, b, a]| {
+				.map(|p| {
+					let [r, g, b, a] = p.0;
 					let white = 255.0 - a;
 					Rgba8::new(channel(r + white), channel(g + white), channel(b + white), 255)
 				})
@@ -534,11 +543,11 @@ mod tests {
 	#[test]
 	fn resampling_keeps_flat_color_and_halves_by_area() {
 		let flat = still(8, 6, 2.0, [200, 100, 50, 255]);
-		let area = Rect64 { x: 0.0, y: 0.0, width: 4.0, height: 3.0 };
+		let area = DRect { x: 0.0, y: 0.0, w: 4.0, h: 3.0 };
 		for (w, h) in [(2, 1), (4, 3), (13, 9)] {
 			let out = resample(&flat, area, w, h);
 			assert!(out.iter().all(|p| {
-				p.iter()
+				p.0.iter()
 					.zip([200.0, 100.0, 50.0, 255.0])
 					.all(|(a, b)| (a - b).abs() < 0.5)
 			}));
@@ -546,15 +555,15 @@ mod tests {
 		// Left half white, right half black: halved, the boundary pixel mixes.
 		let mut split = still(4, 1, 1.0, [0, 0, 0, 255]);
 		split.image.rgba[..8].copy_from_slice(&[255, 255, 255, 255, 255, 255, 255, 255]);
-		let out = resample(&split, Rect64 { x: 0.0, y: 0.0, width: 4.0, height: 1.0 }, 2, 1);
-		assert!((out[0][0] - 255.0).abs() < 0.5 && out[1][0].abs() < 0.5);
+		let out = resample(&split, DRect { x: 0.0, y: 0.0, w: 4.0, h: 1.0 }, 2, 1);
+		assert!((out[0].0[0] - 255.0).abs() < 0.5 && out[1].0[0].abs() < 0.5);
 	}
 
 	#[test]
 	fn areas_past_the_still_are_transparent() {
 		let flat = still(4, 4, 1.0, [10, 20, 30, 255]);
-		let out = resample(&flat, Rect64 { x: 8.0, y: 0.0, width: 2.0, height: 2.0 }, 2, 2);
-		assert!(out.iter().all(|p| p[3] == 0.0));
+		let out = resample(&flat, DRect { x: 8.0, y: 0.0, w: 2.0, h: 2.0 }, 2, 2);
+		assert!(out.iter().all(|p| p.0[3] == 0.0));
 	}
 
 	#[test]

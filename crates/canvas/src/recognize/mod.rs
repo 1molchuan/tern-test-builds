@@ -29,7 +29,7 @@ mod star;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use self::{cloud::Template, open::ARC_POINTS};
 pub use self::{
@@ -37,7 +37,7 @@ pub use self::{
 	scribble::{covers, is_scratch_out, is_scribble},
 };
 use crate::{
-	geom::{self, Rect, flatten::Polyline},
+	geom::{self, DRect, flatten::Polyline},
 	model::Form,
 };
 
@@ -204,7 +204,7 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 	if points.len() < MIN_POINTS {
 		return None;
 	}
-	let bounds = Rect::from_points(points.iter().copied())?;
+	let bounds = DRect::from_points(points.iter().copied())?;
 	let diag = bounds.w.hypot(bounds.h);
 	if diag < 8.0 || cloud::length(points) < 8.0 {
 		return None;
@@ -383,7 +383,7 @@ fn fits_better(a: &Frame, b: &Frame, ratio: f64) -> bool {
 
 /// The old engines' closed-figure classifier, in the points' own axes.
 fn propose(points: &[DVec2]) -> Option<(Form, f64)> {
-	let bounds = Rect::from_points(points.iter().copied())?;
+	let bounds = DRect::from_points(points.iter().copied())?;
 	let cloud = cloud::prepare(points);
 	let cloud_confidence = cloud::best(&cloud, &Template::CLOSED);
 	if let Some(form) = polygon_form(&corners(points, bounds), bounds) {
@@ -497,12 +497,12 @@ fn fit(points: &[DVec2], samples: &[DVec2], center: DVec2, form: Form, rotation:
 			let rotation = normalize_angle(rotation + turn);
 			let back = DVec2::from_angle(-rotation);
 			let b =
-				Rect::from_points(points.iter().map(|&p| back.rotate(p - center))).unwrap_or_default();
+				DRect::from_points(points.iter().map(|&p| back.rotate(p - center))).unwrap_or_default();
 			// The form's local origin, in the turned frame.
 			let corner = if mirrored {
 				DVec2::new(b.x + b.w, b.y)
 			} else {
-				b.min()
+				b.origin()
 			};
 			let w = if mirrored { -b.w } else { b.w };
 			let local: Vec<DVec2> = samples
@@ -592,7 +592,7 @@ fn hull_tilt(points: &[DVec2]) -> f64 {
 		}
 		let angle = edge.y.atan2(edge.x);
 		let back = DVec2::from_angle(-angle);
-		let b = Rect::from_points(hull.iter().map(|&p| back.rotate(p))).unwrap_or_default();
+		let b = DRect::from_points(hull.iter().map(|&p| back.rotate(p))).unwrap_or_default();
 		if b.w * b.h < best.0 {
 			best = (b.w * b.h, angle);
 		}
@@ -676,7 +676,7 @@ fn rdp(points: &[DVec2], epsilon: f64) -> Vec<DVec2> {
 /// it has any) round to the same point: simplifying from wherever the pen
 /// started would hang every chord on that seam, and a corner near it would
 /// be lost.
-fn corners(points: &[DVec2], bounds: Rect) -> Vec<DVec2> {
+fn corners(points: &[DVec2], bounds: DRect) -> Vec<DVec2> {
 	let diag = bounds.w.hypot(bounds.h);
 	let center = bounds.center();
 	let far = (0..points.len())
@@ -721,7 +721,7 @@ fn merge_collinear(corners: &mut Vec<DVec2>, tolerance: f64) {
 
 /// Three corners make a triangle; four vote for a rectangle (near the
 /// box's corners) or a diamond (near its edges' midpoints).
-fn polygon_form(corners: &[DVec2], bounds: Rect) -> Option<Form> {
+fn polygon_form(corners: &[DVec2], bounds: DRect) -> Option<Form> {
 	match corners.len() {
 		3 => return Some(Form::Triangle),
 		4 => {},
@@ -730,7 +730,7 @@ fn polygon_form(corners: &[DVec2], bounds: Rect) -> Option<Form> {
 	let threshold = (0.24 * bounds.w.min(bounds.h)).max(4.0);
 	let box_corners = bounds.corners();
 	let c = bounds.center();
-	let (lo, hi) = (bounds.min(), bounds.max());
+	let (lo, hi) = (bounds.origin(), bounds.max());
 	let midpoints =
 		[DVec2::new(c.x, lo.y), DVec2::new(hi.x, c.y), DVec2::new(c.x, hi.y), DVec2::new(lo.x, c.y)];
 	let near = |p: DVec2, targets: &[DVec2]| {
@@ -753,8 +753,8 @@ fn polygon_form(corners: &[DVec2], bounds: Rect) -> Option<Form> {
 }
 
 /// How evenly the points sit on the ellipse inscribed in the bounds.
-fn ellipse_confidence(points: &[DVec2], bounds: Rect) -> f64 {
-	let half = DVec2::new(bounds.w, bounds.h) / 2.0;
+fn ellipse_confidence(points: &[DVec2], bounds: DRect) -> f64 {
+	let half = DVec2::from(bounds.size()) / 2.0;
 	if half.x == 0.0 || half.y == 0.0 {
 		return 0.0;
 	}

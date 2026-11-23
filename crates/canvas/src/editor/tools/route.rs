@@ -10,8 +10,8 @@
 //! rejected touches wider than 25 px; the platform does not report contact
 //! sizes, so that blob test is not done here.
 
-use glam::DVec2;
 use smallvec::SmallVec;
+use stencil_math::DVec2;
 use stencil_ui::PointerType;
 
 use crate::editor::{Button, Pointer};
@@ -380,7 +380,7 @@ pub fn pointer(device: PointerType, id: u32, x: f64, y: f64, time: f64) -> Point
 		button: Button::Primary,
 		pos: DVec2::new(x, y),
 		pressure: 0.5,
-		tilt: [0.0; 2],
+		tilt: stencil_math::Vec2::ZERO,
 		mods: stencil_ui::Modifiers::default(),
 		time,
 		clicks: 1,

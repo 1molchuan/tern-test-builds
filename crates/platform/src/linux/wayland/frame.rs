@@ -35,7 +35,7 @@ use wayland_client::{
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use super::{Conn, dispatch::State};
-use crate::{Point64, Size64, linux::window::Edge};
+use crate::{DSize, DVec2, linux::window::Edge};
 
 /// Corner radius of a floating window in points: libadwaita's
 /// `--window-radius`.
@@ -280,10 +280,10 @@ impl Frame {
 
 	/// Where strip `index` sits relative to the window's content (points),
 	/// for the pointer over it.
-	pub fn origin(&self, index: usize) -> Option<Point64> {
+	pub fn origin(&self, index: usize) -> Option<DVec2> {
 		let look = self.drawn.get()?;
 		let [x, y, ..] = strips(look.size.0, look.size.1).get(index).copied()?;
-		Some(Point64 { x: f64::from(x), y: f64::from(y) })
+		Some(DVec2 { x: f64::from(x), y: f64::from(y) })
 	}
 
 	/// Destroys the strips (before the window's surface).
@@ -382,7 +382,7 @@ fn shade(content: (i32, i32), paint: Paint, rect: [i32; 4], (pw, ph): (u32, u32)
 		let py = f64::from(y) + (f64::from(row) + 0.5) * sy;
 		for col in 0..pw {
 			let px = f64::from(x) + (f64::from(col) + 0.5) * sx;
-			let d = rounded_distance(Point64 { x: px, y: py }, width, height, radius);
+			let d = rounded_distance(DVec2 { x: px, y: py }, width, height, radius);
 			let alpha = shadow(layers, d, pixel);
 			pixels.push(Rgba8([0, 0, 0, (alpha * 255.0).round() as u8]));
 		}
@@ -408,7 +408,7 @@ fn tile(line: &[Rgba8], (lw, lh): (u32, u32), (width, height): (u32, u32)) -> Ve
 
 /// Signed distance from `p` to the `width` × `height` rect at the origin
 /// with corners rounded by `radius` (negative inside).
-fn rounded_distance(p: Point64, width: f64, height: f64, radius: f64) -> f64 {
+fn rounded_distance(p: DVec2, width: f64, height: f64, radius: f64) -> f64 {
 	let (hw, hh) = (width / 2.0, height / 2.0);
 	let qx = (p.x - hw).abs() - (hw - radius);
 	let qy = (p.y - hh).abs() - (hh - radius);
@@ -453,8 +453,8 @@ fn erfc(x: f64) -> f64 {
 /// window of `size`: in the band outside its edges, where the ends near
 /// the corners resize diagonally, and in the corners the rounding cuts off
 /// the content.
-pub fn edge(pos: Point64, size: Size64) -> Option<Edge> {
-	let (x, y, w, h) = (pos.x, pos.y, size.width, size.height);
+pub fn edge(pos: DVec2, size: DSize) -> Option<Edge> {
+	let (x, y, w, h) = (pos.x, pos.y, size.w, size.h);
 	if x < -HANDLE || y < -HANDLE || x > w + HANDLE || y > h + HANDLE {
 		return None;
 	}
@@ -630,8 +630,8 @@ mod tests {
 
 	#[test]
 	fn handles_resize_outside_the_edges_and_in_cut_corners() {
-		let size = Size64 { width: 800.0, height: 600.0 };
-		let at = |x, y| edge(Point64 { x, y }, size);
+		let size = DSize { w: 800.0, h: 600.0 };
+		let at = |x, y| edge(DVec2 { x, y }, size);
 		assert_eq!(at(-5.0, 300.0), Some(Edge::Left));
 		assert_eq!(at(-5.0, 10.0), Some(Edge::TopLeft));
 		assert_eq!(at(20.0, -5.0), Some(Edge::TopLeft), "corners reach along the edges");

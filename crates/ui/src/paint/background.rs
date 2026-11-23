@@ -6,6 +6,7 @@
 use std::{cell::Cell, ptr};
 
 use smallvec::SmallVec;
+use stencil_math::Vec2;
 
 use super::{PaintCx, emit::Emitter, geometry::BoxGeom};
 use crate::{
@@ -20,17 +21,20 @@ use crate::{
 /// Gradient geometry for a `w`×`h` box, relative to its top-left.
 enum Geometry {
 	/// Gradient line with its length (percent base for stop lengths).
-	Linear { start: [f32; 2], end: [f32; 2], len: f32, repeating: bool },
+	Linear { start: gfx::Vec2, end: gfx::Vec2, len: f32, repeating: bool },
 	/// Ellipse center and radii (`rx` is the stop-length base).
-	Radial { center: [f32; 2], radius: [f32; 2], repeating: bool },
+	Radial { center: gfx::Vec2, radius: gfx::Size, repeating: bool },
 	/// Sweep center and offset 0's direction (radians clockwise from up); stops
 	/// are in turns.
-	Conic { center: [f32; 2], angle: f32, repeating: bool },
+	Conic { center: gfx::Vec2, angle: f32, repeating: bool },
 }
 
 /// A gradient's `at <position>` in a `w`×`h` box.
-fn center(position: &Position, w: f32, h: f32, style: &ComputedStyle) -> [f32; 2] {
-	[position.x.resolve(&style.length_context(w)), position.y.resolve(&style.length_context(h))]
+fn center(position: &Position, w: f32, h: f32, style: &ComputedStyle) -> stencil_math::Vec2 {
+	stencil_math::Vec2::new(
+		position.x.resolve(&style.length_context(w)),
+		position.y.resolve(&style.length_context(h)),
+	)
 }
 
 /// Geometry and stops of a gradient image.
@@ -42,26 +46,25 @@ fn geometry<'a>(
 ) -> Option<(Geometry, &'a [ColorStop])> {
 	match image {
 		Image::Linear(g) => {
-			let (dx, dy) = match g.direction {
+			let dir = match g.direction {
 				css::LinearDirection::Angle(deg) => {
 					let a = deg.to_radians();
-					(a.sin(), -a.cos())
+					Vec2::new(a.sin(), -a.cos())
 				},
 				css::LinearDirection::Corner { right, bottom } => {
 					let sx = if right { 1.0 } else { -1.0 };
 					let sy = if bottom { 1.0 } else { -1.0 };
-					let (vx, vy) = (sx * h, sy * w);
-					let n = vx.hypot(vy).max(1e-6);
-					(vx / n, vy / n)
+					let v = Vec2::new(sx * h, sy * w);
+					v / v.length().max(1e-6)
 				},
 			};
-			let len = (w * dx).abs() + (h * dy).abs();
-			let (cx, cy) = (w * 0.5, h * 0.5);
+			let len = (w * dir.x).abs() + (h * dir.y).abs();
+			let center = Vec2::new(w * 0.5, h * 0.5);
 			let half = len * 0.5;
 			Some((
 				Geometry::Linear {
-					start: [cx - dx * half, cy - dy * half],
-					end: [cx + dx * half, cy + dy * half],
+					start: center - dir * half,
+					end: center + dir * half,
 					len,
 					repeating: g.repeating,
 				},
@@ -69,54 +72,58 @@ fn geometry<'a>(
 			))
 		},
 		Image::Radial(g) => {
-			let [cx, cy] = center(&g.position, w, h, style);
+			let c = center(&g.position, w, h, style);
+			let (cx, cy) = (c.x, c.y);
 			let (l, r, t, b) = (cx.abs(), (w - cx).abs(), cy.abs(), (h - cy).abs());
 			let circle = g.shape == css::RadialShape::Circle;
 			let radius = match &g.size {
 				css::RadialSize::ClosestSide => {
+					let v = Vec2::new(l, t).min(Vec2::new(r, b));
 					if circle {
-						let m = l.min(r).min(t).min(b);
-						[m, m]
+						let m = v.min_element();
+						gfx::Size::new(m, m)
 					} else {
-						[l.min(r), t.min(b)]
+						gfx::Size::from(v)
 					}
 				},
 				css::RadialSize::FarthestSide => {
+					let v = Vec2::new(l, t).max(Vec2::new(r, b));
 					if circle {
-						let m = l.max(r).max(t).max(b);
-						[m, m]
+						let m = v.max_element();
+						gfx::Size::new(m, m)
 					} else {
-						[l.max(r), t.max(b)]
+						gfx::Size::from(v)
 					}
 				},
 				css::RadialSize::ClosestCorner => {
-					let (x, y) = (l.min(r), t.min(b));
+					let v = Vec2::new(l, t).min(Vec2::new(r, b));
 					if circle {
-						let m = x.hypot(y);
-						[m, m]
+						let m = v.length();
+						gfx::Size::new(m, m)
 					} else {
-						[x * std::f32::consts::SQRT_2, y * std::f32::consts::SQRT_2]
+						gfx::Size::from(v * std::f32::consts::SQRT_2)
 					}
 				},
 				css::RadialSize::FarthestCorner => {
-					let (x, y) = (l.max(r), t.max(b));
+					let v = Vec2::new(l, t).max(Vec2::new(r, b));
 					if circle {
-						let m = x.hypot(y);
-						[m, m]
+						let m = v.length();
+						gfx::Size::new(m, m)
 					} else {
-						[x * std::f32::consts::SQRT_2, y * std::f32::consts::SQRT_2]
+						gfx::Size::from(v * std::f32::consts::SQRT_2)
 					}
 				},
 				css::RadialSize::Circle(len) => {
 					let m = len.resolve(&style.length_context(w));
-					[m, m]
+					gfx::Size::new(m, m)
 				},
-				css::RadialSize::Ellipse(a, b) => {
-					[a.resolve(&style.length_context(w)), b.resolve(&style.length_context(h))]
-				},
+				css::RadialSize::Ellipse(a, b) => gfx::Size::new(
+					a.resolve(&style.length_context(w)),
+					b.resolve(&style.length_context(h)),
+				),
 			};
-			(radius[0] > 0.0 && radius[1] > 0.0).then_some((
-				Geometry::Radial { center: [cx, cy], radius, repeating: g.repeating },
+			(radius.w > 0.0 && radius.h > 0.0).then_some((
+				Geometry::Radial { center: c, radius, repeating: g.repeating },
 				&g.stops[..],
 			))
 		},
@@ -191,20 +198,26 @@ pub fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<
 /// over a `w`×`h` box (geometry relative to its top-left).
 pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option<gfx::Paint> {
 	if let Image::Registered { id, args } = image {
-		return super::functions::image(style, *id, args, [w, h]);
+		return super::functions::image(style, *id, args, gfx::Size::new(w, h));
 	}
 	let (geo, list) = geometry(image, w, h, style)?;
 	let mut out = Vec::with_capacity(list.len());
 	Some(match geo {
 		Geometry::Linear { start, end, len, repeating } => {
 			stops(list, len, style, &mut out);
-			gfx::Paint::Linear(gfx::LinearGradient { start, end, stops: out, repeating, tile: None })
+			gfx::Paint::Linear(gfx::LinearGradient {
+				start: Vec2::from(start.to_array()),
+				end: Vec2::from(end.to_array()),
+				stops: out,
+				repeating,
+				tile: None,
+			})
 		},
 		Geometry::Radial { center, radius, repeating } => {
-			stops(list, radius[0], style, &mut out);
+			stops(list, radius.w, style, &mut out);
 			gfx::Paint::Radial(gfx::RadialGradient {
-				center,
-				radius,
+				center: Vec2::from(center.to_array()),
+				radius: radius.into(),
 				stops: out,
 				repeating,
 				tile: None,
@@ -212,7 +225,13 @@ pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> O
 		},
 		Geometry::Conic { center, angle, repeating } => {
 			stops(list, 1.0, style, &mut out);
-			gfx::Paint::Conic(gfx::ConicGradient { center, angle, stops: out, repeating, tile: None })
+			gfx::Paint::Conic(gfx::ConicGradient {
+				center: Vec2::from(center.to_array()),
+				angle,
+				stops: out,
+				repeating,
+				tile: None,
+			})
 		},
 	})
 }
@@ -223,7 +242,7 @@ pub(super) struct Gradient {
 	/// The layer's index in `background-image`.
 	layer: usize,
 	/// The tile size it was built for.
-	size:  [f32; 2],
+	size:  gfx::Size,
 	/// [`gradient_paint`] for that size (`None`: the layer paints nothing).
 	paint: Option<gfx::Paint>,
 }
@@ -246,7 +265,7 @@ fn layer_paint(
 	style: &ComputedStyle,
 	i: usize,
 	image: &Image,
-	size: [f32; 2],
+	size: gfx::Size,
 ) -> Option<gfx::Paint> {
 	let paint = &doc.node(node).paint;
 	let retained = matches!(image, Image::Linear(_) | Image::Radial(_) | Image::Conic(_))
@@ -255,13 +274,13 @@ fn layer_paint(
 			.as_deref()
 			.is_some_and(|held| ptr::eq(held, style));
 	if !retained {
-		return gradient_paint(image, size[0], size[1], style);
+		return gradient_paint(image, size.w, size.h, style);
 	}
 	let mut gradients = paint.gradients.get_or_init(Box::default).borrow_mut();
 	if let Some(built) = gradients.iter().find(|g| g.layer == i && g.size == size) {
 		return built.paint.clone();
 	}
-	let built = gradient_paint(image, size[0], size[1], style);
+	let built = gradient_paint(image, size.w, size.h, style);
 	gradients.retain(|g| g.layer != i);
 	gradients.push(Gradient { layer: i, size, paint: built.clone() });
 	built
@@ -275,15 +294,30 @@ fn gradient_mask(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option
 	Some(match geo {
 		Geometry::Linear { start, end, len, repeating } => {
 			stops(list, len, style, &mut out);
-			gfx::Mask::Linear { start, end, stops: alpha(&out), repeating }
+			gfx::Mask::Linear {
+				start: Vec2::from(start.to_array()),
+				end: Vec2::from(end.to_array()),
+				stops: alpha(&out),
+				repeating,
+			}
 		},
 		Geometry::Radial { center, radius, repeating } => {
-			stops(list, radius[0], style, &mut out);
-			gfx::Mask::Radial { center, radius, stops: alpha(&out), repeating }
+			stops(list, radius.w, style, &mut out);
+			gfx::Mask::Radial {
+				center: Vec2::from(center.to_array()),
+				radius: radius.into(),
+				stops: alpha(&out),
+				repeating,
+			}
 		},
 		Geometry::Conic { center, angle, repeating } => {
 			stops(list, 1.0, style, &mut out);
-			gfx::Mask::Conic { center, angle, stops: alpha(&out), repeating }
+			gfx::Mask::Conic {
+				center: Vec2::from(center.to_array()),
+				angle,
+				stops: alpha(&out),
+				repeating,
+			}
 		},
 	})
 }
@@ -334,11 +368,11 @@ fn repeat_at(style: &ComputedStyle, i: usize) -> BgRepeat {
 fn tile_size(
 	size: &BgSize,
 	area: &gfx::Rect,
-	intrinsic: Option<[f32; 2]>,
+	intrinsic: Option<gfx::Size>,
 	style: &ComputedStyle,
-) -> [f32; 2] {
-	let [w, h] = raw_tile_size(size, area, intrinsic, style);
-	[layout_unit(w), layout_unit(h)]
+) -> gfx::Size {
+	let raw = raw_tile_size(size, area, intrinsic, style);
+	gfx::Size::new(layout_unit(raw.w), layout_unit(raw.h))
 }
 
 /// Truncates to Blink's `LayoutUnit` (1/64 px, toward zero), which background
@@ -352,29 +386,29 @@ fn layout_unit(v: f32) -> f32 {
 fn raw_tile_size(
 	size: &BgSize,
 	area: &gfx::Rect,
-	intrinsic: Option<[f32; 2]>,
+	intrinsic: Option<gfx::Size>,
 	style: &ComputedStyle,
-) -> [f32; 2] {
+) -> gfx::Size {
 	match (size, intrinsic) {
-		(BgSize::Cover | BgSize::Contain, Some([iw, ih])) if iw > 0.0 && ih > 0.0 => {
-			let (sx, sy) = (area.w / iw, area.h / ih);
+		(BgSize::Cover | BgSize::Contain, Some(i)) if i.w > 0.0 && i.h > 0.0 => {
+			let (sx, sy) = (area.w / i.w, area.h / i.h);
 			let s = if matches!(size, BgSize::Cover) {
 				sx.max(sy)
 			} else {
 				sx.min(sy)
 			};
-			[iw * s, ih * s]
+			i * s
 		},
-		(BgSize::Cover | BgSize::Contain, _) => [area.w, area.h],
+		(BgSize::Cover | BgSize::Contain, _) => area.size(),
 		(BgSize::Explicit(w, h), _) => {
 			let w = w.as_ref().map(|l| l.resolve(&style.length_context(area.w)));
 			let h = h.as_ref().map(|l| l.resolve(&style.length_context(area.h)));
 			match (w, h, intrinsic) {
-				(Some(w), Some(h), _) => [w, h],
-				(Some(w), None, Some([iw, ih])) if iw > 0.0 => [w, w * ih / iw],
-				(None, Some(h), Some([iw, ih])) if ih > 0.0 => [h * iw / ih, h],
+				(Some(w), Some(h), _) => gfx::Size::new(w, h),
+				(Some(w), None, Some(i)) if i.w > 0.0 => gfx::Size::new(w, w * i.h / i.w),
+				(None, Some(h), Some(i)) if i.h > 0.0 => gfx::Size::new(h * i.w / i.h, h),
 				(None, None, Some(i)) => i,
-				(w, h, _) => [w.unwrap_or(area.w), h.unwrap_or(area.h)],
+				(w, h, _) => gfx::Size::new(w.unwrap_or(area.w), h.unwrap_or(area.h)),
 			}
 		},
 	}
@@ -384,13 +418,13 @@ fn raw_tile_size(
 fn tile_origin(
 	pos: &Position,
 	area: &gfx::Rect,
-	[tw, th]: [f32; 2],
+	size: gfx::Size,
 	style: &ComputedStyle,
-) -> [f32; 2] {
-	[
-		area.x + layout_unit(pos.x.resolve(&style.length_context(area.w - tw))),
-		area.y + layout_unit(pos.y.resolve(&style.length_context(area.h - th))),
-	]
+) -> gfx::Vec2 {
+	gfx::Vec2::new(
+		area.x + layout_unit(pos.x.resolve(&style.length_context(area.w - size.w))),
+		area.y + layout_unit(pos.y.resolve(&style.length_context(area.h - size.h))),
+	)
 }
 
 /// Resolves image size, position and per-axis repeat (including round/space)
@@ -399,35 +433,42 @@ fn tile_layout(
 	style: &ComputedStyle,
 	i: usize,
 	area: &gfx::Rect,
-	intrinsic: Option<[f32; 2]>,
+	intrinsic: Option<gfx::Size>,
 ) -> Option<gfx::Tile> {
 	let mut size = tile_size(&size_at(style, i), area, intrinsic, style);
-	if size.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+	if !size.w.is_finite() || !size.h.is_finite() || size.w <= 0.0 || size.h <= 0.0 {
 		return None;
 	}
 	let modes = repeat_at(style, i);
-	let modes = [modes.x, modes.y];
-	let extent = [area.w, area.h];
-	for axis in 0..2 {
-		if modes[axis] == RepeatStyle::Round && extent[axis] > 0.0 {
-			size[axis] = extent[axis] / (extent[axis] / size[axis]).round().max(1.0);
-		}
+	let (mx, my) = (modes.x, modes.y);
+	if mx == RepeatStyle::Round && area.w > 0.0 {
+		size.w = area.w / (area.w / size.w).round().max(1.0);
+	}
+	if my == RepeatStyle::Round && area.h > 0.0 {
+		size.h = area.h / (area.h / size.h).round().max(1.0);
 	}
 	let mut origin = tile_origin(&position_at(style, i), area, size, style);
-	let mut repeat = modes.map(|mode| mode != RepeatStyle::NoRepeat);
+	let mut repeat = [mx != RepeatStyle::NoRepeat, my != RepeatStyle::NoRepeat];
 	let mut spacing = [0.0; 2];
-	for axis in 0..2 {
-		if modes[axis] == RepeatStyle::Space {
-			let count = (extent[axis] / size[axis]).floor();
-			if count >= 2.0 {
-				spacing[axis] = (extent[axis] - count * size[axis]) / (count - 1.0);
-				origin[axis] = [area.x, area.y][axis];
-			} else {
-				repeat[axis] = false;
-			}
+	if mx == RepeatStyle::Space {
+		let count = (area.w / size.w).floor();
+		if count >= 2.0 {
+			spacing[0] = (area.w - count * size.w) / (count - 1.0);
+			origin.x = area.x;
+		} else {
+			repeat[0] = false;
 		}
 	}
-	Some(gfx::Tile { origin, size, repeat, spacing })
+	if my == RepeatStyle::Space {
+		let count = (area.h / size.h).floor();
+		if count >= 2.0 {
+			spacing[1] = (area.h - count * size.h) / (count - 1.0);
+			origin.y = area.y;
+		} else {
+			repeat[1] = false;
+		}
+	}
+	Some(gfx::Tile { origin, size, repeat, spacing: Vec2::from(spacing) })
 }
 
 /// Paints `background-color` and every image layer not clipped to text of
@@ -479,7 +520,7 @@ fn paint_layer(
 		let Some(tile) = tile_layout(style, i, &area, Some(image.size())) else {
 			return;
 		};
-		if tile.size[0] < 0.5 || tile.size[1] < 0.5 {
+		if tile.size.w < 0.5 || tile.size.h < 0.5 {
 			return;
 		}
 		paint_image_tiles(e, &image, &clip, &clip_radii, tile, super::image_sampling(style));
@@ -489,7 +530,7 @@ fn paint_layer(
 		return;
 	};
 	let at = tile.origin;
-	let tile_rect = gfx::Rect::new(at[0], at[1], tile.size[0], tile.size[1]);
+	let tile_rect = gfx::Rect::from_origin_size(at, tile.size);
 	if let Image::Paint { source, args } = image {
 		if let Some(paint) = super::functions::paint_source(*source) {
 			e.scene.push_clip(clip, clip_radii);
@@ -515,7 +556,7 @@ fn paint_layer(
 		&& tile_rect.right() >= clip.right() - 0.01
 		&& tile_rect.bottom() >= clip.bottom() - 0.01;
 	if covers {
-		paint.translate(at[0] - clip.x, at[1] - clip.y);
+		paint.translate(at.x - clip.x, at.y - clip.y);
 		e.scene.fill(clip, clip_radii, &paint);
 		return;
 	}
@@ -532,7 +573,7 @@ fn paint_layer(
 	if rect.is_empty() {
 		return;
 	}
-	tile.origin = [at[0] - rect.x, at[1] - rect.y];
+	tile.origin = at - rect.origin();
 	paint.set_tile(tile);
 	if rect == clip {
 		e.scene.fill(rect, clip_radii, &paint);
@@ -563,7 +604,7 @@ fn paint_source(
 	let mut cx = PaintCx {
 		scene: &mut *e.scene,
 		node,
-		origin: [g.border.x, g.border.y],
+		origin: g.border.origin(),
 		content: tile,
 		style,
 		scale: e.scale,
@@ -605,7 +646,8 @@ fn paint_image_tiles(
 	sampling: gfx::Sampling,
 ) {
 	const MAX_TILES: usize = 4096;
-	let gfx::Tile { origin: at, size: [tw, th], repeat: rep, spacing } = tile;
+	let gfx::Tile { origin: at, size, repeat: rep, spacing } = tile;
+	let (tw, th) = (size.w, size.h);
 	let step = [tw + spacing[0], th + spacing[1]];
 	let first = |start: f32, lo: f32, step: f32, repeat: bool| {
 		if repeat {
@@ -614,8 +656,8 @@ fn paint_image_tiles(
 			start
 		}
 	};
-	let x0 = first(at[0], clip.x, step[0], rep[0]);
-	let y0 = first(at[1], clip.y, step[1], rep[1]);
+	let x0 = first(at.x, clip.x, step[0], rep[0]);
+	let y0 = first(at.y, clip.y, step[1], rep[1]);
 	let x_end = if rep[0] { clip.right() } else { x0 + tw };
 	let y_end = if rep[1] { clip.bottom() } else { y0 + th };
 	e.scene.push_clip(*clip, *radii);
@@ -661,7 +703,7 @@ pub fn is_ring_mask(style: &ComputedStyle) -> bool {
 /// Paints the ring of the gradient-rim idiom: the first background layer (or
 /// color) in the border-box rim as wide as border + padding.
 pub fn paint_ring(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
-	let width = g.widths[0] + g.padding[0];
+	let width = g.widths.top + g.padding.top;
 	if width <= 0.0 {
 		return;
 	}
@@ -710,7 +752,7 @@ pub fn text_paint(style: &ComputedStyle, g: &BoxGeom) -> Option<gfx::Paint> {
 		let Some(tile) = tile_layout(style, i, &area, None) else {
 			continue;
 		};
-		let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
+		let Some(mut paint) = gradient_paint(image, tile.size.w, tile.size.h, style) else {
 			continue;
 		};
 		paint.set_tile(tile);
@@ -742,7 +784,7 @@ mod tests {
 			panic!("expected radial");
 		};
 		let r = 8.0f32.hypot(8.0);
-		assert_eq!(g.center, [8.0, 8.0]);
+		assert_eq!(g.center, Vec2::new(8.0, 8.0));
 		assert!((g.radius[0] - r).abs() < 1e-4);
 		let offsets: Vec<f32> = g.stops.iter().map(|s| s.offset).collect();
 		assert!(
@@ -757,9 +799,9 @@ mod tests {
 		let area = gfx::Rect::new(0.0, 0.0, 1400.0, 900.0);
 		let size = BgSize::Explicit(Some(Length::Px(11.42)), Some(Length::Px(11.42)));
 		let tile = tile_size(&size, &area, None, &style);
-		assert_eq!(tile, [11.406_25, 11.406_25]);
+		assert_eq!(tile, gfx::Size::new(11.406_25, 11.406_25));
 		let pos = Position { x: Length::Px(-418.1), y: Length::Px(7.99) };
-		assert_eq!(tile_origin(&pos, &area, tile, &style), [-418.093_75, 7.984_375]);
+		assert_eq!(tile_origin(&pos, &area, tile, &style), gfx::Vec2::new(-418.093_75, 7.984_375));
 	}
 
 	#[test]

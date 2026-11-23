@@ -3,7 +3,7 @@
 
 use std::{f64::consts::FRAC_PI_2, sync::Arc};
 
-use glam::DVec2;
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Key, Modifiers, PointerType};
 
 use super::*;
@@ -149,7 +149,7 @@ impl Mouse {
 			button,
 			pos: DVec2::new(x, y),
 			pressure: 0.5,
-			tilt: [0.0; 2],
+			tilt: Vec2::ZERO,
 			mods,
 			time: self.t,
 			clicks,
@@ -188,13 +188,14 @@ impl Mouse {
 	}
 
 	/// A press at `from`, a few moves, a release at `to`.
-	fn drag(&mut self, from: (f64, f64), to: (f64, f64), mods: Modifiers) {
-		self.down(from.0, from.1, mods);
+	fn drag(&mut self, from: DVec2, to: DVec2, mods: Modifiers) {
+		self.down(from.x, from.y, mods);
 		for i in 1..=4 {
 			let k = f64::from(i) / 4.0;
-			self.to(from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k, mods);
+			let p = from + (to - from) * k;
+			self.to(p.x, p.y, mods);
 		}
-		self.up(to.0, to.1, mods);
+		self.up(to.x, to.y, mods);
 	}
 
 	fn shape(&self, id: u64) -> &Shape {
@@ -205,7 +206,7 @@ impl Mouse {
 		self.ed.doc().shape(Id(id)).is_some()
 	}
 
-	fn frame(&self, id: u64) -> Rect {
+	fn frame(&self, id: u64) -> DRect {
 		self.ed.core.page_frame(Id(id)).expect("shape exists")
 	}
 
@@ -226,7 +227,7 @@ fn near(a: DVec2, b: DVec2) -> bool {
 	a.distance(b) < 1e-6
 }
 
-fn rect_close(a: Rect, b: Rect) -> bool {
+fn rect_close(a: DRect, b: DRect) -> bool {
 	close(a.x, b.x) && close(a.y, b.y) && close(a.w, b.w) && close(a.h, b.h)
 }
 
@@ -263,9 +264,9 @@ fn hollow_shapes_hit_on_their_outline_and_select_on_a_click_inside() {
 	// A marquee inside a hollow shape touches nothing; inside a filled one
 	// it does.
 	m.click(900.0, 700.0, NONE);
-	m.drag((150.0, 150.0), (250.0, 250.0), NONE);
+	m.drag(DVec2::new(150.0, 150.0), DVec2::new(250.0, 250.0), NONE);
 	assert!(m.selected().is_empty());
-	m.drag((450.0, 150.0), (550.0, 250.0), NONE);
+	m.drag(DVec2::new(450.0, 150.0), DVec2::new(550.0, 250.0), NONE);
 	assert_eq!(m.selected(), [2]);
 	assert!(m.ed.overlay().marquee.is_none(), "the marquee goes on release");
 }
@@ -277,9 +278,9 @@ fn marquee_and_lasso_select_by_geometry() {
 		geo(2, 300, 100, 50, 50, true),
 		geo(3, 100, 400, 50, 50, true),
 	]);
-	m.drag((80.0, 80.0), (400.0, 200.0), NONE);
+	m.drag(DVec2::new(80.0, 80.0), DVec2::new(400.0, 200.0), NONE);
 	assert_eq!(m.selected(), [1, 2]);
-	m.drag((80.0, 380.0), (200.0, 500.0), SHIFT);
+	m.drag(DVec2::new(80.0, 380.0), DVec2::new(200.0, 500.0), SHIFT);
 	assert_eq!(m.selected(), [1, 2, 3], "shift adds to the selection");
 	// ⌥ from empty canvas draws a lasso around the first shape only.
 	m.click(900.0, 700.0, NONE);
@@ -340,7 +341,7 @@ fn translating_snaps_to_neighbours_and_hides_handles() {
 	assert!(m.ed.overlay().guides.is_empty());
 	assert!(m.ed.overlay().selection.as_ref().expect("selected").resize);
 	// Shift locks the axis; ⌘ holds snapping off.
-	m.drag((250.0, 350.0), (300.0, 380.0), SHIFT_CMD);
+	m.drag(DVec2::new(250.0, 350.0), DVec2::new(300.0, 380.0), SHIFT_CMD);
 	assert!(close(m.shape(2).x, 250.0) && close(m.shape(2).y, 300.0));
 	// One drag, one undo step.
 	assert!(m.ed.run(Command::Undo));
@@ -351,7 +352,7 @@ fn translating_snaps_to_neighbours_and_hides_handles() {
 fn alt_drag_moves_a_copy() {
 	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true)]);
 	m.click(150.0, 150.0, NONE);
-	m.drag((150.0, 150.0), (450.0, 450.0), ALT_CMD);
+	m.drag(DVec2::new(150.0, 150.0), DVec2::new(450.0, 450.0), ALT_CMD);
 	assert_eq!(m.ed.doc().records().shapes().len(), 2);
 	assert!(close(m.shape(1).x, 100.0), "the original stays");
 	let copy = m.ed.selection()[0];
@@ -365,7 +366,7 @@ fn alt_drag_moves_a_copy() {
 fn a_duplicate_after_an_alt_drag_repeats_the_drag() {
 	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true)]);
 	m.click(150.0, 150.0, NONE);
-	m.drag((150.0, 150.0), (350.0, 150.0), ALT_CMD);
+	m.drag(DVec2::new(150.0, 150.0), DVec2::new(350.0, 150.0), ALT_CMD);
 	assert!(m.ed.run(Command::Duplicate));
 	let next = m.ed.selection()[0];
 	assert!(close(m.ed.doc().shape(next).unwrap().x, 500.0), "another 200 to the right");
@@ -373,35 +374,35 @@ fn a_duplicate_after_an_alt_drag_repeats_the_drag() {
 }
 
 /// Drags resize handle `handle` of the selection to view point `to`.
-fn resize(m: &mut Mouse, handle: usize, to: (f64, f64), mods: Modifiers) {
+fn resize(m: &mut Mouse, handle: usize, to: DVec2, mods: Modifiers) {
 	let corners = m.ed.overlay().selection.as_ref().expect("selected").corners;
 	let at = render::resize_handles(&corners)[handle];
-	m.drag((at.x, at.y), to, mods);
+	m.drag(at, to, mods);
 }
 
 #[test]
 fn resizing_from_corners_and_edges() {
 	let mut m = Mouse::new(vec![geo(1, 100, 100, 200, 100, true)]);
 	m.ed.select(&[Id(1)]);
-	resize(&mut m, 2, (400.0, 250.0), CMD);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 300.0, 150.0)), "{:?}", m.frame(1));
+	resize(&mut m, 2, DVec2::new(400.0, 250.0), CMD);
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 300.0, 150.0)), "{:?}", m.frame(1));
 	assert!(m.ed.overlay().pill.is_none(), "the size pill goes on release");
 	m.ed.run(Command::Undo);
 	// An edge handle moves one side only.
-	resize(&mut m, 5, (350.0, 170.0), CMD);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 250.0, 100.0)));
+	resize(&mut m, 5, DVec2::new(350.0, 170.0), CMD);
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 250.0, 100.0)));
 	m.ed.run(Command::Undo);
 	// Shift keeps the aspect.
-	resize(&mut m, 2, (400.0, 220.0), SHIFT_CMD);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 300.0, 150.0)));
+	resize(&mut m, 2, DVec2::new(400.0, 220.0), SHIFT_CMD);
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 300.0, 150.0)));
 	m.ed.run(Command::Undo);
 	// D12: ⌥ resizes about the center.
-	resize(&mut m, 2, (350.0, 220.0), ALT_CMD);
-	assert!(rect_close(m.frame(1), Rect::new(50.0, 80.0, 300.0, 140.0)), "{:?}", m.frame(1));
+	resize(&mut m, 2, DVec2::new(350.0, 220.0), ALT_CMD);
+	assert!(rect_close(m.frame(1), DRect::new(50.0, 80.0, 300.0, 140.0)), "{:?}", m.frame(1));
 	m.ed.run(Command::Undo);
 	// Past the opposite side the shape flips.
-	resize(&mut m, 2, (50.0, 200.0), CMD);
-	assert!(rect_close(m.frame(1), Rect::new(50.0, 100.0, 50.0, 100.0)), "{:?}", m.frame(1));
+	resize(&mut m, 2, DVec2::new(50.0, 200.0), CMD);
+	assert!(rect_close(m.frame(1), DRect::new(50.0, 100.0, 50.0, 100.0)), "{:?}", m.frame(1));
 	let Kind::Geo(g) = &m.shape(1).kind else {
 		unreachable!()
 	};
@@ -426,7 +427,7 @@ fn a_rotated_shape_resizes_in_its_own_frame() {
 	m.ed.select(&[Id(1)]);
 	let corners = m.ed.overlay().selection.as_ref().unwrap().corners;
 	assert!(near(corners[2], DVec2::new(150.0, 200.0)));
-	resize(&mut m, 2, (130.0, 240.0), CMD);
+	resize(&mut m, 2, DVec2::new(130.0, 240.0), CMD);
 	let t = m.ed.doc().transform(Id(1));
 	assert!(
 		near(t.transform_point2(DVec2::ZERO), DVec2::new(200.0, 100.0)),
@@ -459,9 +460,9 @@ fn several_shapes_scale_together_with_their_text() {
 	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true), text]);
 	m.ed.select(&[Id(1), Id(2)]);
 	// The box spans 100..400 × 100..200; double both sides from its corner.
-	resize(&mut m, 2, (700.0, 300.0), CMD);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 200.0, 200.0)));
-	assert!(rect_close(m.frame(2), Rect::new(500.0, 100.0, 200.0, 200.0)));
+	resize(&mut m, 2, DVec2::new(700.0, 300.0), CMD);
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 200.0, 200.0)));
+	assert!(rect_close(m.frame(2), DRect::new(500.0, 100.0, 200.0, 200.0)));
 	let Kind::Text(t) = &m.shape(2).kind else {
 		unreachable!()
 	};
@@ -499,7 +500,7 @@ fn a_resized_text_box_refits_to_its_text_in_the_same_undo_step() {
 	m.ed.refit(&mut Mono);
 	m.up(180.0, 112.0, NONE);
 	assert_eq!(fitted(&m), (80.0, 48.0, 20.0, false));
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 80.0, 48.0)), "{:?}", m.frame(1));
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 80.0, 48.0)), "{:?}", m.frame(1));
 	assert!(m.ed.run(Command::Undo));
 	assert_eq!(fitted(&m), (132.0, 24.0, 20.0, true), "resize and refit undo as one");
 	// Its corner twice as far: twice the font, still sized by its text.
@@ -538,7 +539,7 @@ fn bound_arrows_follow_their_target_and_detach_when_it_goes() {
 		geo(1, 300, 100, 100, 100, true),
 		arrow(2, free(0.0, 150.0), bound(1, DVec2::splat(0.5), false)),
 	]);
-	m.drag((350.0, 150.0), (350.0, 350.0), CMD);
+	m.drag(DVec2::new(350.0, 150.0), DVec2::new(350.0, 350.0), CMD);
 	let Kind::Arrow(a) = &m.shape(2).kind else {
 		unreachable!()
 	};
@@ -582,7 +583,7 @@ fn bound_arrows_follow_their_target_and_detach_when_it_goes() {
 #[test]
 fn undo_and_redo_carry_arrows_bound_since_along() {
 	let mut m = Mouse::new(vec![geo(1, 300, 100, 100, 100, true)]);
-	m.drag((350.0, 150.0), (350.0, 350.0), CMD);
+	m.drag(DVec2::new(350.0, 150.0), DVec2::new(350.0, 350.0), CMD);
 	assert!(close(m.shape(1).y, 300.0));
 	m.ed.take_changes();
 	// Another window binds an arrow to the rectangle where it is now.
@@ -625,7 +626,7 @@ fn an_end_dropped_on_the_other_ends_shape_pins_instead_of_collapsing() {
 		.unwrap()
 		.ends
 		.expect("arrow ends");
-	m.drag((ends[1].x, ends[1].y), (352.0, 152.0), NONE);
+	m.drag(DVec2::new(ends[1].x, ends[1].y), DVec2::new(352.0, 152.0), NONE);
 	let Kind::Arrow(a) = &m.shape(2).kind else {
 		unreachable!()
 	};
@@ -666,7 +667,7 @@ fn escape_and_commands_end_gestures_cleanly() {
 	m.up(300.0, 300.0, CMD);
 	assert!(!m.has(1));
 	m.ed.run(Command::Undo);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 160.0, 160.0)));
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 160.0, 160.0)));
 }
 
 #[test]
@@ -1025,7 +1026,7 @@ fn the_highlighter_keeps_its_own_color() {
 	assert_eq!(m.ed.inspect().color, Some(Color::Swatch(Swatch::YELLOW)), "yellow by default");
 	m.ed
 		.set_style(StyleEdit::Color(Color::Swatch(Swatch::PINK)), &mut Mono);
-	m.drag((100.0, 100.0), (300.0, 120.0), NONE);
+	m.drag(DVec2::new(100.0, 100.0), DVec2::new(300.0, 120.0), NONE);
 	let ink = m.ed.doc().records().shapes().find_map(|s| match &s.kind {
 		Kind::Ink(i) => Some(i.clone()),
 		_ => None,
@@ -1144,7 +1145,7 @@ fn space_pans_and_lets_go_after_a_drag() {
 	m.up(300.0, 300.0, NONE);
 	m.ed.tick(m.t + 1000.0);
 	let after = m.ed.camera().origin;
-	m.drag((300.0, 300.0), (200.0, 200.0), NONE);
+	m.drag(DVec2::new(300.0, 300.0), DVec2::new(200.0, 200.0), NONE);
 	assert_eq!(m.ed.camera().origin, after, "the next drag selects instead of panning");
 	assert_eq!(m.ed.tool(), Tool::Select);
 }
@@ -1164,17 +1165,17 @@ fn a_right_click_selects_and_asks_for_the_menu() {
 fn creation_tools_hand_back_to_select_unless_locked() {
 	let mut m = Mouse::new(vec![]);
 	m.ed.run(Command::Tool(Tool::Geo(Form::Rect)));
-	m.drag((100.0, 100.0), (200.0, 200.0), NONE);
+	m.drag(DVec2::new(100.0, 100.0), DVec2::new(200.0, 200.0), NONE);
 	assert_eq!(m.ed.tool(), Tool::Select);
 	assert_eq!(m.ed.doc().records().shapes().len(), 1);
 	// D10: arrows too.
 	m.ed.run(Command::Tool(Tool::Arrow));
-	m.drag((400.0, 400.0), (600.0, 400.0), NONE);
+	m.drag(DVec2::new(400.0, 400.0), DVec2::new(600.0, 400.0), NONE);
 	assert_eq!(m.ed.tool(), Tool::Select);
 	// Locked, the tool stays.
 	m.ed.run(Command::ToggleToolLock);
 	m.ed.run(Command::Tool(Tool::Arrow));
-	m.drag((400.0, 500.0), (600.0, 500.0), NONE);
+	m.drag(DVec2::new(400.0, 500.0), DVec2::new(600.0, 500.0), NONE);
 	assert_eq!(m.ed.tool(), Tool::Arrow);
 	assert!(m.ed.tool_locked());
 }
@@ -1188,7 +1189,7 @@ fn locked_shapes_ignore_the_pointer_until_unlocked() {
 	assert!(m.ed.menu().unlockable);
 	m.click(150.0, 150.0, NONE);
 	assert!(m.selected().is_empty(), "a click passes through a locked shape");
-	m.drag((150.0, 150.0), (250.0, 250.0), CMD);
+	m.drag(DVec2::new(150.0, 150.0), DVec2::new(250.0, 250.0), CMD);
 	assert!(close(m.shape(1).x, 100.0));
 	m.ed.select(&[Id(1)]);
 	assert!(m.ed.run(Command::ToggleLock));
@@ -1200,8 +1201,8 @@ fn flips_mirror_about_the_selection_center() {
 	let mut m = Mouse::new(vec![geo(1, 0, 0, 100, 50, true), geo(2, 200, 0, 100, 50, true)]);
 	m.ed.select(&[Id(1), Id(2)]);
 	assert!(m.ed.run(Command::FlipH));
-	assert!(rect_close(m.frame(1), Rect::new(200.0, 0.0, 100.0, 50.0)));
-	assert!(rect_close(m.frame(2), Rect::new(0.0, 0.0, 100.0, 50.0)));
+	assert!(rect_close(m.frame(1), DRect::new(200.0, 0.0, 100.0, 50.0)));
+	assert!(rect_close(m.frame(2), DRect::new(0.0, 0.0, 100.0, 50.0)));
 }
 
 #[test]
@@ -1384,7 +1385,7 @@ fn a_cancelled_pointer_ends_transient_tools() {
 	m.ed.pointer_cancel(1);
 	m.ed.tick(m.t + 2000.0);
 	let origin = m.ed.camera().origin;
-	m.drag((300.0, 300.0), (200.0, 200.0), NONE);
+	m.drag(DVec2::new(300.0, 300.0), DVec2::new(200.0, 200.0), NONE);
 	assert_eq!(m.ed.camera().origin, origin, "no stuck hand");
 	assert!(m.ed.overlay().marquee.is_none());
 }
@@ -1397,7 +1398,7 @@ fn contact(device: PointerType, id: u32, x: f64, y: f64, time: f64) -> Pointer {
 		button: Button::Primary,
 		pos: DVec2::new(x, y),
 		pressure: 0.5,
-		tilt: [0.0; 2],
+		tilt: Vec2::ZERO,
 		mods: NONE,
 		time,
 		clicks: 1,
@@ -1534,7 +1535,7 @@ fn a_cancelled_pinch_stops_the_camera() {
 		button: Button::Primary,
 		pos: DVec2::new(x, 300.0),
 		pressure: 0.5,
-		tilt: [0.0; 2],
+		tilt: Vec2::ZERO,
 		mods: NONE,
 		time: t,
 		clicks: 1,
@@ -1620,7 +1621,7 @@ fn resizing_snaps_the_moving_edges_to_neighbours() {
 	// snaps to the neighbour's left edge 400, with a guide; y stays.
 	m.down(300.0, 150.0, NONE);
 	m.to(404.0, 153.0, NONE);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 300.0, 100.0)), "{:?}", m.frame(1));
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 300.0, 100.0)), "{:?}", m.frame(1));
 	assert_eq!(m.ed.overlay().guides.len(), 1);
 	m.up(404.0, 153.0, NONE);
 	assert!(m.ed.overlay().guides.is_empty());
@@ -1628,17 +1629,17 @@ fn resizing_snaps_the_moving_edges_to_neighbours() {
 	// The bottom-right corner snaps both axes: bottom 297 → the top 300.
 	m.down(300.0, 200.0, NONE);
 	m.to(446.0, 297.0, NONE);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 350.0, 200.0)), "{:?}", m.frame(1));
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 350.0, 200.0)), "{:?}", m.frame(1));
 	m.up(446.0, 297.0, NONE);
 	m.ed.run(Command::Undo);
 	// ⌘ holds snapping off.
-	resize(&mut m, 5, (404.0, 150.0), CMD);
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 304.0, 100.0)), "{:?}", m.frame(1));
+	resize(&mut m, 5, DVec2::new(404.0, 150.0), CMD);
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 304.0, 100.0)), "{:?}", m.frame(1));
 }
 
 /// A box `form` filling `x, y, w, h`, unlabelled.
 fn make_box(form: Form, x: f64, y: f64, w: f64, h: f64) -> Make {
-	Make::Geo { form, rect: Rect::new(x, y, w, h), label: String::new() }
+	Make::Geo { form, rect: DRect::new(x, y, w, h), label: String::new() }
 }
 
 #[test]
@@ -1709,7 +1710,7 @@ fn batches_move_resize_and_arrange_by_id_and_leave_the_selection_alone() {
 	let group = {
 		let mut batch = ed.batch(&mut mono);
 		batch
-			.reframe(&[Id(1)], Rect::new(10.0, 20.0, 200.0, 150.0))
+			.reframe(&[Id(1)], DRect::new(10.0, 20.0, 200.0, 150.0))
 			.unwrap();
 		batch.translate(&[Id(2)], DVec2::new(0.0, 300.0)).unwrap();
 		let made = batch.run(&[Id(1), Id(2)], Command::Group).unwrap();
@@ -1717,8 +1718,8 @@ fn batches_move_resize_and_arrange_by_id_and_leave_the_selection_alone() {
 		made
 	};
 	let frame = |id| ed.frame(id).unwrap();
-	assert!(rect_close(frame(Id(1)), Rect::new(10.0, 20.0, 200.0, 150.0)), "{:?}", frame(Id(1)));
-	assert!(rect_close(frame(Id(2)), Rect::new(200.0, 300.0, 100.0, 50.0)), "{:?}", frame(Id(2)));
+	assert!(rect_close(frame(Id(1)), DRect::new(10.0, 20.0, 200.0, 150.0)), "{:?}", frame(Id(1)));
+	assert!(rect_close(frame(Id(2)), DRect::new(200.0, 300.0, 100.0, 50.0)), "{:?}", frame(Id(2)));
 	let &[group] = group.as_slice() else {
 		panic!("one group: {group:?}")
 	};
@@ -1834,7 +1835,7 @@ fn the_pen_eraser_end_shows_its_ring_only_while_it_erases() {
 fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
 	let mut m = Mouse::new(vec![]);
 	m.ed.run(Command::Tool(Tool::Draw));
-	let pen = |m: &mut Mouse, button: Button, pressure: f32, tilt: [f32; 2]| Pointer {
+	let pen = |m: &mut Mouse, button: Button, pressure: f32, tilt: Vec2| Pointer {
 		device: PointerType::Pen,
 		pressure,
 		tilt,
@@ -1843,17 +1844,17 @@ fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
 	let cast = |m: &Mouse| m.ed.overlay().shadow.map(|s| s.tool);
 	m.to(300.0, 300.0, NONE);
 	assert_eq!(cast(&m), None, "a mouse casts none");
-	let hover = pen(&mut m, Button::Primary, 0.0, [40.0, 30.0]);
+	let hover = pen(&mut m, Button::Primary, 0.0, Vec2::new(40.0, 30.0));
 	m.ed.pointer_move(&hover);
 	let shadow = m.ed.overlay().shadow.expect("a hovering pen casts one");
 	assert_eq!(shadow.tool, Instrument::Pen);
 	assert!(shadow.lean.x > 0.0 && shadow.lean.y > 0.0, "it leans right and down");
-	let press = pen(&mut m, Button::Primary, 0.5, [40.0, 30.0]);
+	let press = pen(&mut m, Button::Primary, 0.5, Vec2::new(40.0, 30.0));
 	m.ed.pointer_down(&press);
 	assert_eq!(cast(&m), None, "none while it touches the paper");
-	let lift = pen(&mut m, Button::Primary, 0.0, [40.0, 30.0]);
+	let lift = pen(&mut m, Button::Primary, 0.0, Vec2::new(40.0, 30.0));
 	m.ed.pointer_up(&lift);
-	let flipped = pen(&mut m, Button::Eraser, 0.0, [0.0; 2]);
+	let flipped = pen(&mut m, Button::Eraser, 0.0, Vec2::splat(0.0));
 	m.ed.pointer_move(&flipped);
 	assert_eq!(cast(&m), Some(Instrument::Eraser), "the eraser end's own");
 	for (tool, instrument) in [
@@ -1863,12 +1864,12 @@ fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
 	] {
 		m.ed.run(Command::Tool(tool));
 		assert_eq!(cast(&m), None, "it goes with the tool switch");
-		let hover = pen(&mut m, Button::Primary, 0.0, [0.0; 2]);
+		let hover = pen(&mut m, Button::Primary, 0.0, Vec2::splat(0.0));
 		m.ed.pointer_move(&hover);
 		assert_eq!(cast(&m), instrument, "{tool:?}");
 	}
 	m.ed.run(Command::Tool(Tool::Draw));
-	let hover = pen(&mut m, Button::Primary, 0.0, [0.0; 2]);
+	let hover = pen(&mut m, Button::Primary, 0.0, Vec2::splat(0.0));
 	m.ed.pointer_move(&hover);
 	assert_eq!(m.ed.overlay().shadow.map(|s| s.lean), Some(DVec2::ZERO), "upright: no lean");
 	m.ed.pointer_leave();
@@ -1943,11 +1944,11 @@ const PIXELS: [DVec2; 3] =
 fn a_corner_drag_crops_the_box_while_the_picture_stays_put() {
 	let mut m = cropping(0.0);
 	let before = PIXELS.map(|p| pixel_on_page(&m, p));
-	m.drag((300.0, 200.0), (250.0, 170.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
 	let i = image_of(&m);
 	assert!(close(i.w, 150.0) && close(i.h, 70.0), "{i:?}");
 	assert_eq!(i.crop, Some(Crop { x: 0.0, y: 0.0, w: 300.0, h: 140.0 }));
-	m.drag((100.0, 100.0), (130.0, 120.0), NONE);
+	m.drag(DVec2::new(100.0, 100.0), DVec2::new(130.0, 120.0), NONE);
 	let i = image_of(&m);
 	assert!(near(DVec2::new(m.shape(1).x, m.shape(1).y), DVec2::new(130.0, 120.0)));
 	assert!(close(i.w, 120.0) && close(i.h, 50.0), "{i:?}");
@@ -1960,10 +1961,10 @@ fn a_corner_drag_crops_the_box_while_the_picture_stays_put() {
 #[test]
 fn a_crop_stops_at_the_picture_and_at_its_least_size() {
 	let mut m = cropping(0.0);
-	m.drag((300.0, 200.0), (900.0, 900.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(900.0, 900.0), NONE);
 	let i = image_of(&m);
 	assert!(close(i.w, 200.0) && close(i.h, 100.0) && i.crop.is_none(), "{i:?}");
-	m.drag((300.0, 200.0), (-500.0, -500.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(-500.0, -500.0), NONE);
 	let i = image_of(&m);
 	assert!(close(i.w, crop::MIN_CROP) && close(i.h, crop::MIN_CROP), "{i:?}");
 }
@@ -1971,17 +1972,17 @@ fn a_crop_stops_at_the_picture_and_at_its_least_size() {
 #[test]
 fn a_pan_moves_the_picture_under_the_box_and_stops_at_its_edges() {
 	let mut m = cropping(0.0);
-	m.drag((300.0, 200.0), (200.0, 150.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(200.0, 150.0), NONE);
 	let frame = m.frame(1);
 	// Toward the bottom right: the picture's top-left corner stops at the box's.
-	m.drag((150.0, 120.0), (650.0, 620.0), NONE);
+	m.drag(DVec2::new(150.0, 120.0), DVec2::new(650.0, 620.0), NONE);
 	assert_eq!(image_of(&m).crop, Some(Crop { x: 0.0, y: 0.0, w: 200.0, h: 100.0 }));
 	// Toward the top left: its bottom-right corner stops at the box's.
-	m.drag((150.0, 120.0), (-350.0, -380.0), NONE);
+	m.drag(DVec2::new(150.0, 120.0), DVec2::new(-350.0, -380.0), NONE);
 	assert_eq!(image_of(&m).crop, Some(Crop { x: 200.0, y: 100.0, w: 200.0, h: 100.0 }));
 	assert!(rect_close(m.frame(1), frame), "the box stays");
 	// Back by a quarter: the picture follows the pointer.
-	m.drag((150.0, 120.0), (175.0, 130.0), NONE);
+	m.drag(DVec2::new(150.0, 120.0), DVec2::new(175.0, 130.0), NONE);
 	let c = image_of(&m).crop.expect("cropped");
 	assert!(close(c.x, 150.0) && close(c.y, 80.0), "{c:?}");
 }
@@ -1989,13 +1990,13 @@ fn a_pan_moves_the_picture_under_the_box_and_stops_at_its_edges() {
 #[test]
 fn shift_keeps_the_crop_proportions() {
 	let mut m = cropping(0.0);
-	m.drag((300.0, 200.0), (250.0, 180.0), SHIFT);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 180.0), SHIFT);
 	let i = image_of(&m);
 	assert!(close(i.w / i.h, 2.0), "{i:?}");
 	let c = i.crop.expect("cropped");
 	assert!(close(c.w / c.h, 2.0) && close(i.h, 80.0), "{c:?}");
 	// From a side, too: the box grows about its middle.
-	m.drag((260.0, 140.0), (230.0, 140.0), SHIFT);
+	m.drag(DVec2::new(260.0, 140.0), DVec2::new(230.0, 140.0), SHIFT);
 	let i = image_of(&m);
 	assert!(close(i.w / i.h, 2.0) && close(i.w, 130.0), "{i:?}");
 }
@@ -2003,7 +2004,7 @@ fn shift_keeps_the_crop_proportions() {
 #[test]
 fn reset_crop_shows_the_whole_picture_about_the_same_center() {
 	let mut m = cropping(0.0);
-	m.drag((300.0, 200.0), (250.0, 170.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
 	let center = m.frame(1).center();
 	assert!(m.key(Key::Escape, NONE));
 	assert!(m.ed.menu().cropped && m.ed.can(Command::ResetCrop));
@@ -2017,10 +2018,10 @@ fn reset_crop_shows_the_whole_picture_about_the_same_center() {
 #[test]
 fn a_cropped_image_resizes_whole_in_proportion() {
 	let mut m = cropping(0.0);
-	m.drag((300.0, 200.0), (250.0, 170.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
 	assert!(m.key(Key::Escape, NONE));
 	let crop = image_of(&m).crop;
-	m.drag((250.0, 170.0), (400.0, 190.0), CMD);
+	m.drag(DVec2::new(250.0, 170.0), DVec2::new(400.0, 190.0), CMD);
 	let i = image_of(&m);
 	assert_eq!(i.crop, crop, "the crop is the image's, not the box's");
 	assert!(close(i.w / i.h, 150.0 / 70.0) && i.w > 150.0, "{i:?}");
@@ -2030,9 +2031,9 @@ fn a_cropped_image_resizes_whole_in_proportion() {
 fn a_crop_session_undoes_as_one_step() {
 	let mut m = cropping(0.0);
 	let original = m.shape(1).clone();
-	m.drag((300.0, 200.0), (250.0, 170.0), NONE);
-	m.drag((150.0, 120.0), (160.0, 130.0), NONE);
-	m.drag((100.0, 100.0), (120.0, 110.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
+	m.drag(DVec2::new(150.0, 120.0), DVec2::new(160.0, 130.0), NONE);
+	m.drag(DVec2::new(100.0, 100.0), DVec2::new(120.0, 110.0), NONE);
 	assert!(m.key(Key::Enter, NONE));
 	assert_eq!(m.ed.cropping(), None, "Enter leaves crop mode");
 	assert!(m.ed.run(Command::Undo));
@@ -2045,7 +2046,7 @@ fn escape_cancels_the_crop_drag_then_leaves_crop_mode() {
 	let mut m = picture(0.0);
 	m.double(200.0, 150.0);
 	assert_eq!(m.ed.cropping(), Some(Id(1)), "a double click crops");
-	m.drag((300.0, 200.0), (250.0, 170.0), NONE);
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
 	let cropped = m.shape(1).clone();
 	m.down(250.0, 170.0, NONE);
 	m.to(220.0, 150.0, NONE);
@@ -2073,7 +2074,7 @@ fn a_turned_image_crops_in_its_own_axes() {
 	// right corner sits at (0, 300).
 	let mut m = cropping(FRAC_PI_2);
 	let before = PIXELS.map(|p| pixel_on_page(&m, p));
-	m.drag((0.0, 300.0), (30.0, 250.0), NONE);
+	m.drag(DVec2::new(0.0, 300.0), DVec2::new(30.0, 250.0), NONE);
 	let i = image_of(&m);
 	assert!(close(i.w, 150.0) && close(i.h, 70.0), "{i:?}");
 	let c = i.crop.expect("cropped");
@@ -2083,7 +2084,7 @@ fn a_turned_image_crops_in_its_own_axes() {
 	}
 	// A pan along the page's x moves the picture along the image's y: to
 	// the right is up the picture, showing more of its bottom.
-	m.drag((50.0, 200.0), (60.0, 200.0), NONE);
+	m.drag(DVec2::new(50.0, 200.0), DVec2::new(60.0, 200.0), NONE);
 	let c = image_of(&m).crop.expect("cropped");
 	assert!(close(c.x, 0.0) && close(c.y, 20.0), "{c:?}");
 }
@@ -2113,7 +2114,7 @@ fn a_label_grows_its_box_as_typed_and_shrinks_back_exactly_as_it_is_deleted() {
 	m.ed.edit_text(LONG, &mut Mono);
 	m.ed.edit_text("", &mut Mono);
 	assert_eq!(grown(&m, 1), (160.0, 100.0, DVec2::ZERO), "emptied too");
-	assert!(rect_close(m.frame(1), Rect::new(100.0, 100.0, 160.0, 100.0)));
+	assert!(rect_close(m.frame(1), DRect::new(100.0, 100.0, 160.0, 100.0)));
 }
 
 #[test]
@@ -2125,7 +2126,7 @@ fn a_resize_keeps_its_size_and_later_edits_grow_from_there() {
 	m.ed.commit_edit(LONG, &mut Mono);
 	let (_, grown_h, _) = grown(&m, 1);
 	// Pulled taller than its label needs: that is its size now.
-	resize(&mut m, 6, (180.0, 100.0 + grown_h + 60.0), CMD);
+	resize(&mut m, 6, DVec2::new(180.0, 100.0 + grown_h + 60.0), CMD);
 	let (w, h, by) = grown(&m, 1);
 	assert!(close(w, 160.0) && close(h, grown_h + 60.0) && by == DVec2::ZERO, "{w} × {h} {by}");
 	assert!(m.ed.run(Command::EditText));
@@ -2134,7 +2135,7 @@ fn a_resize_keeps_its_size_and_later_edits_grow_from_there() {
 	// Narrowed past what its label fits: it grows from the new size, and
 	// shrinks back to it.
 	m.ed.commit_edit("short", &mut Mono);
-	resize(&mut m, 6, (180.0, 160.0), CMD);
+	resize(&mut m, 6, DVec2::new(180.0, 160.0), CMD);
 	assert!(close(grown(&m, 1).1, 60.0));
 	assert!(m.ed.run(Command::EditText));
 	m.ed.edit_text(LONG, &mut Mono);
@@ -2154,12 +2155,12 @@ fn tab_and_cmd_enter_on_a_note_go_to_its_neighbours() {
 	m.click(300.0, 300.0, NONE);
 	let first = m.ed.editing().expect("editing the new note").id;
 	let at = |m: &Mouse, id: Id| m.ed.core.page_frame(id).expect("shape exists");
-	assert!(rect_close(at(&m, first), Rect::new(200.0, 200.0, 200.0, 200.0)));
+	assert!(rect_close(at(&m, first), DRect::new(200.0, 200.0, 200.0, 200.0)));
 	// Tab: a new note to the right, typed on at once.
 	assert!(m.ed.edit_beside("one", Side::Right, &mut Mono));
 	let right = m.ed.editing().expect("editing").id;
 	assert_ne!(right, first);
-	assert!(rect_close(at(&m, right), Rect::new(420.0, 200.0, 200.0, 200.0)));
+	assert!(rect_close(at(&m, right), DRect::new(420.0, 200.0, 200.0, 200.0)));
 	// ⇧Tab back: the first note again, not a new one on top of it.
 	assert!(m.ed.edit_beside("two", Side::Left, &mut Mono));
 	assert_eq!(m.ed.editing().map(|e| e.id), Some(first));
@@ -2167,7 +2168,7 @@ fn tab_and_cmd_enter_on_a_note_go_to_its_neighbours() {
 	// ⌘⏎: below.
 	assert!(m.ed.edit_beside("one", Side::Bottom, &mut Mono));
 	let below = m.ed.editing().expect("editing").id;
-	assert!(rect_close(at(&m, below), Rect::new(200.0, 420.0, 200.0, 200.0)));
+	assert!(rect_close(at(&m, below), DRect::new(200.0, 420.0, 200.0, 200.0)));
 	let label = |m: &Mouse, id: Id| match &m.ed.doc().shape(id).expect("present").kind {
 		Kind::Geo(g) => g.label.text.clone(),
 		_ => unreachable!(),

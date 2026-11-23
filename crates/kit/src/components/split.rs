@@ -19,6 +19,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, Tag, Ui,
 	css::{Length, Property as P},
@@ -46,7 +47,7 @@ pub struct Split<A: 'static> {
 	/// Where a double-click or ⏎ puts it.
 	default:   Option<f32>,
 	/// Minimum sizes of the first and second pane (px).
-	min:       [f32; 2],
+	min:       Vec2,
 	/// The grip's accessible name.
 	label:     String,
 	/// Called with the new fraction after a drag, reset or key.
@@ -59,7 +60,7 @@ impl<A: 'static> Default for Split<A> {
 			axis:      Axis::Row,
 			fraction:  0.5,
 			default:   None,
-			min:       [80.0, 80.0],
+			min:       Vec2::new(80.0, 80.0),
 			label:     "Resize".into(),
 			on_resize: None,
 		}
@@ -107,7 +108,7 @@ impl<A: 'static> Split<A> {
 	/// Sets the panes' minimum sizes in px.
 	#[must_use]
 	pub const fn min(mut self, first: f32, second: f32) -> Self {
-		self.min = [first, second];
+		self.min = Vec2::new(first, second);
 		self
 	}
 
@@ -423,12 +424,12 @@ pub fn resize_panes(sizes: &[f32], mins: &[f32], at: usize, want: f32) -> Vec<f3
 /// The fraction the grip may take in a split `size` px long with pane
 /// minimums `min`: `f` clamped so both panes keep their minimum (the middle
 /// when they cannot).
-pub fn clamp_fraction(f: f32, size: f32, min: [f32; 2]) -> f32 {
+pub fn clamp_fraction(f: f32, size: f32, min: Vec2) -> f32 {
 	if size <= 0.0 {
 		return f.clamp(0.0, 1.0);
 	}
-	let lo = (min[0] / size).clamp(0.0, 1.0);
-	let hi = (1.0 - min[1] / size).clamp(0.0, 1.0);
+	let lo = (min.x / size).clamp(0.0, 1.0);
+	let hi = (1.0 - min.y / size).clamp(0.0, 1.0);
 	if lo > hi {
 		0.5_f32.clamp(hi, lo)
 	} else {
@@ -554,15 +555,15 @@ impl<A: HasUi> Component<A> for Split<A> {
 
 #[cfg(test)]
 mod tests {
-	use super::clamp_fraction;
+	use super::{Vec2, clamp_fraction};
 
 	#[test]
 	fn fraction_keeps_both_minimums() {
-		assert!((clamp_fraction(0.05, 1000.0, [120.0, 80.0]) - 0.12).abs() < 1e-6);
-		assert!((clamp_fraction(0.99, 1000.0, [120.0, 80.0]) - 0.92).abs() < 1e-6);
-		assert!((clamp_fraction(0.4, 1000.0, [120.0, 80.0]) - 0.4).abs() < 1e-6);
+		assert!((clamp_fraction(0.05, 1000.0, Vec2::new(120.0, 80.0)) - 0.12).abs() < 1e-6);
+		assert!((clamp_fraction(0.99, 1000.0, Vec2::new(120.0, 80.0)) - 0.92).abs() < 1e-6);
+		assert!((clamp_fraction(0.4, 1000.0, Vec2::new(120.0, 80.0)) - 0.4).abs() < 1e-6);
 		// Too small for both: the middle of what is left.
-		let f = clamp_fraction(0.9, 150.0, [100.0, 100.0]);
+		let f = clamp_fraction(0.9, 150.0, Vec2::new(100.0, 100.0));
 		assert!((f - 0.5).abs() < 1e-6, "{f}");
 	}
 }

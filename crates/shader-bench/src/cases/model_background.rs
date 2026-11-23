@@ -4,9 +4,9 @@
 
 use std::sync::Arc;
 
-use glam::{Mat3, Mat4};
 use stencil_color::Rgba;
 use stencil_gfx::{ImageData, ImageFormat, Radii, Rect, Scene};
+use stencil_math::{Mat3, Mat4};
 use stencil_model::{Model, ModelBackground, ModelNode, ModelState, ModelView};
 
 use crate::harness::Case;
@@ -93,7 +93,8 @@ fn backdrop(background: ModelBackground, textures: Vec<Arc<ImageData>>) -> Scene
 	let model = Arc::new(Model::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), textures));
 	let view = Mat4::from_rotation_x(0.25) * Mat4::from_rotation_y(0.6);
 	let aspect = SIZE[0] as f32 / SIZE[1] as f32;
-	let clip = glam::camera::rh::proj::directx::perspective(75f32.to_radians(), aspect, 0.1, 100.0);
+	let clip =
+		stencil_math::camera::rh::proj::directx::perspective(75f32.to_radians(), aspect, 0.1, 100.0);
 	let view = ModelView { clip: clip * view, view, base: Rgba::WHITE, point_size: 1.0 };
 	let state = Arc::new(ModelState { background: Some(background), ..ModelState::default() });
 	let mut scene = Scene::new();

@@ -6,6 +6,7 @@ use stencil_color::Rgba;
 use stencil_gfx::{
 	Filter, FilterDesc, FilterKind, Gpu, Layer, Paint, Radii, Rect, Renderer, Scene,
 };
+use stencil_math::{Size, Vec2};
 
 use crate::harness::Case;
 
@@ -33,7 +34,8 @@ fn scene(filter: Filter) -> Scene {
 			let t = f32::from(row * 16 + col) / 160.0;
 			let a = if (row + col) % 3 == 0 { 0.6 } else { 1.0 };
 			scene.fill(rect, Radii::all(14.0), &Paint::Solid(Rgba::new(t, 0.8 - 0.6 * t, 1.0 - t, a)));
-			let inner = Rect::new(rect.x + 16.0, rect.y + 16.0, 36.0, 36.0);
+			let inner =
+				Rect::from_origin_size(rect.origin() + Vec2::splat(16.0), Size::new(36.0, 36.0));
 			scene.fill(inner, Radii::all(18.0), &Paint::Solid(Rgba::new(0.05, 0.05, 0.1, 1.0)));
 		}
 	}

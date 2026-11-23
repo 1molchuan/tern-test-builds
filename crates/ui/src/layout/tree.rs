@@ -644,7 +644,7 @@ impl Tree<'_> {
 			// Model coordinates and reveal/anchor APIs share the padding that
 			// was actually laid out. Style conversion cannot resolve percentage
 			// padding yet, because it has no containing-block width.
-			let css = [padding.top, padding.right, padding.bottom, padding.left];
+			let css = [padding.top, padding.right, padding.bottom, padding.left].into();
 			self
 				.doc
 				.virtuals
@@ -780,24 +780,24 @@ impl Tree<'_> {
 						};
 						let width = self.doc.nodes[n]
 							.intrinsic
-							.map_or(DEFAULT_INPUT_WIDTH, |s| s[0]);
-						[width * zoom, height]
+							.map_or(DEFAULT_INPUT_WIDTH, |s| s.w);
+						gfx::Size::new(width * zoom, height)
 					},
 					Kind::Leaf => {
 						let node = &self.doc.nodes[n];
 						let fallback = if node.tag() == Some(Tag::Img) {
-							[300.0, 150.0]
+							gfx::Size::new(300.0, 150.0)
 						} else {
-							[0.0, 0.0]
+							gfx::Size::ZERO
 						};
-						node.intrinsic.unwrap_or(fallback).map(|v| v * zoom)
+						node.intrinsic.map_or(fallback, |v| v * zoom)
 					},
 					Kind::Skipped => intrinsic_size(self.doc, n),
-					_ => [0.0, 0.0],
+					_ => gfx::Size::ZERO,
 				};
 				Size {
-					width:  known.width.unwrap_or(natural[0]),
-					height: known.height.unwrap_or(natural[1]),
+					width:  known.width.unwrap_or(natural.w),
+					height: known.height.unwrap_or(natural.h),
 				}
 			},
 		);
@@ -821,8 +821,8 @@ impl Tree<'_> {
 				let size = painted
 					.measure(doc, n, [known.width, known.height], [available.width, available.height]);
 				answered.set(Some(size.is_some()));
-				let [width, height] = size.unwrap_or_default();
-				Size { width, height }
+				let size = size.unwrap_or_default();
+				Size { width: size.w, height: size.h }
 			},
 		);
 		let answered = answered.get()?;
@@ -838,17 +838,17 @@ impl Tree<'_> {
 		let cs = &*node.style.computed;
 		let natural = node
 			.intrinsic
-			.or_else(|| (node.tag() == Some(Tag::Img)).then_some([300.0, 150.0]))?
-			.map(|v| v * cs.zoom());
-		if natural[0] <= 0.0 || natural[1] <= 0.0 {
+			.or_else(|| (node.tag() == Some(Tag::Img)).then_some(gfx::Size::new(300.0, 150.0)))?;
+		let natural = natural * cs.zoom();
+		if natural.w <= 0.0 || natural.h <= 0.0 {
 			return None;
 		}
-		let ratio = natural[0] / natural[1];
+		let ratio = natural.w / natural.h;
 		let parent = inputs.parent_size;
 		let basis = parent.width.unwrap_or(0.0);
 		let b = edges(cs, BORDER, basis);
 		let p = edges(cs, PADDING, basis);
-		let pb = [b[1] + b[3] + p[1] + p[3], b[0] + b[2] + p[0] + p[2]];
+		let pb = gfx::Vec2::new(b.horizontal() + p.horizontal(), b.vertical() + p.vertical());
 		let border_box = cs.is(P::BoxSizing, K::BorderBox);
 		let inherent = inputs.sizing_mode == SizingMode::InherentSize;
 		// A content-box length of `prop`, `None` for keywords and unresolvable
@@ -887,18 +887,18 @@ impl Tree<'_> {
 		let style_h = resolve(P::Height, parent.height, 1).map(|h| h.clamp(min_h, max_h));
 		let width = known_w.or(style_w);
 		let height = known_h.or(style_h);
-		let [w, h] = match (width, height) {
-			(Some(w), Some(h)) => [w, h],
-			(Some(w), None) => [w, (w / ratio).clamp(min_h, max_h)],
-			(None, Some(h)) => [(h * ratio).clamp(min_w, max_w), h],
+		let natural = match (width, height) {
+			(Some(w), Some(h)) => gfx::Size::new(w, h),
+			(Some(w), None) => gfx::Size::new(w, (w / ratio).clamp(min_h, max_h)),
+			(None, Some(h)) => gfx::Size::new((h * ratio).clamp(min_w, max_w), h),
 			(None, None) => constrain(natural, [min_w, max_w], [min_h, max_h]),
 		};
-		let size = Size { width: w + pb[0], height: h + pb[1] };
+		let size = Size { width: natural.w + pb.x, height: natural.h + pb.y };
 		Some(LayoutOutput::from_sizes(size, Rect {
 			left:   0.0,
-			right:  size.width - b[1] - b[3],
+			right:  size.width - b.right - b.left,
 			top:    0.0,
-			bottom: size.height - b[0] - b[2],
+			bottom: size.height - b.top - b.bottom,
 		}))
 	}
 
@@ -988,23 +988,23 @@ impl Tree<'_> {
 	/// Lays out an absolutely positioned box against a containing block of
 	/// padding-box size `cb` (viewport for `position: fixed`); sets its
 	/// unrounded layout relative to the containing block's padding-box origin.
-	fn place_absolute(&mut self, c: NodeId, cb: [f32; 2]) {
+	fn place_absolute(&mut self, c: NodeId, cb: gfx::Size) {
 		let cs = computed(self.doc, c);
-		let m = edges(&cs, MARGIN, cb[0]);
-		let b = edges(&cs, BORDER, cb[0]);
-		let p = edges(&cs, PADDING, cb[0]);
-		let pb = [b[1] + b[3] + p[1] + p[3], b[0] + b[2] + p[0] + p[2]];
+		let m = edges(&cs, MARGIN, cb.w);
+		let b = edges(&cs, BORDER, cb.w);
+		let p = edges(&cs, PADDING, cb.w);
+		let pb = gfx::Vec2::new(b.horizontal() + p.horizontal(), b.vertical() + p.vertical());
 		let border_box = cs.is(P::BoxSizing, K::BorderBox);
 		let adjust =
 			|v: Option<f32>, axis: usize| v.map(|v| if border_box { v } else { v + pb[axis] });
-		let left = cs.px_opt(P::Left, cb[0]);
-		let right = cs.px_opt(P::Right, cb[0]);
-		let top = cs.px_opt(P::Top, cb[1]);
-		let bottom = cs.px_opt(P::Bottom, cb[1]);
-		let parent = Size { width: Some(cb[0]), height: Some(cb[1]) };
+		let left = cs.px_opt(P::Left, cb.w);
+		let right = cs.px_opt(P::Right, cb.w);
+		let top = cs.px_opt(P::Top, cb.h);
+		let bottom = cs.px_opt(P::Bottom, cb.h);
+		let parent = Size { width: Some(cb.w), height: Some(cb.h) };
 
-		let min_w = adjust(cs.px_opt(P::MinWidth, cb[0]), 0).unwrap_or(0.0);
-		let max_w = adjust(cs.px_opt(P::MaxWidth, cb[0]), 0).unwrap_or(f32::INFINITY);
+		let min_w = adjust(cs.px_opt(P::MinWidth, cb.w), 0).unwrap_or(0.0);
+		let max_w = adjust(cs.px_opt(P::MaxWidth, cb.w), 0).unwrap_or(f32::INFINITY);
 		// `width: max-content`/`min-content` size the box to its content
 		// whatever its insets leave: a `left: 50%` box centered by a transform
 		// would otherwise shrink to fit half the containing block.
@@ -1017,10 +1017,10 @@ impl Tree<'_> {
 		};
 		let width = intrinsic
 			.map(|space| self.size_of(c, None, space, parent).size.width)
-			.or_else(|| adjust(cs.px_opt(P::Width, cb[0]), 0))
-			.or_else(|| Some(cb[0] - left? - right? - m[1] - m[3]))
+			.or_else(|| adjust(cs.px_opt(P::Width, cb.w), 0))
+			.or_else(|| Some(cb.w - left? - right? - m.right - m.left))
 			.unwrap_or_else(|| {
-				let available = cb[0] - left.unwrap_or(0.0) - right.unwrap_or(0.0) - m[1] - m[3];
+				let available = cb.w - left.unwrap_or(0.0) - right.unwrap_or(0.0) - m.right - m.left;
 				let max = self
 					.size_of(c, None, AvailableSpace::MaxContent, parent)
 					.size
@@ -1034,10 +1034,10 @@ impl Tree<'_> {
 			.min(max_w)
 			.max(min_w)
 			.max(pb[0]);
-		let min_h = adjust(cs.px_opt(P::MinHeight, cb[1]), 1).unwrap_or(0.0);
-		let max_h = adjust(cs.px_opt(P::MaxHeight, cb[1]), 1).unwrap_or(f32::INFINITY);
-		let height = adjust(cs.px_opt(P::Height, cb[1]), 1)
-			.or_else(|| Some(cb[1] - top? - bottom? - m[0] - m[2]))
+		let min_h = adjust(cs.px_opt(P::MinHeight, cb.h), 1).unwrap_or(0.0);
+		let max_h = adjust(cs.px_opt(P::MaxHeight, cb.h), 1).unwrap_or(f32::INFINITY);
+		let height = adjust(cs.px_opt(P::Height, cb.h), 1)
+			.or_else(|| Some(cb.h - top? - bottom? - m.top - m.bottom))
 			.unwrap_or_else(|| {
 				self
 					.size_of(c, Some(width), AvailableSpace::Definite(width), parent)
@@ -1053,28 +1053,40 @@ impl Tree<'_> {
 				RunMode::PerformLayout,
 				Size { width: Some(width), height: Some(height) },
 				parent,
-				Size {
-					width:  AvailableSpace::Definite(cb[0]),
-					height: AvailableSpace::Definite(cb[1]),
-				},
+				Size { width: AvailableSpace::Definite(cb.w), height: AvailableSpace::Definite(cb.h) },
 			),
 			Bfc::Own,
 		);
 		let x = left
-			.map(|l| l + m[3])
-			.or_else(|| right.map(|r| cb[0] - r - m[1] - width))
-			.unwrap_or(m[3]);
+			.map(|l| l + m.left)
+			.or_else(|| right.map(|r| cb.w - r - m.right - width))
+			.unwrap_or(m.left);
 		let y = top
-			.map(|t| t + m[0])
-			.or_else(|| bottom.map(|bt| cb[1] - bt - m[2] - height))
-			.unwrap_or(m[0]);
+			.map(|t| t + m.top)
+			.or_else(|| bottom.map(|bt| cb.h - bt - m.bottom - height))
+			.unwrap_or(m.top);
 		self.doc.nodes[c].layout.data.unrounded = Layout {
 			location:            Point { x, y },
 			size:                Size { width, height },
 			scrollable_overflow: out.scrollable_overflow,
-			border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
-			padding:             Rect { top: p[0], right: p[1], bottom: p[2], left: p[3] },
-			margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
+			border:              Rect {
+				top:    b.top,
+				right:  b.right,
+				bottom: b.bottom,
+				left:   b.left,
+			},
+			padding:             Rect {
+				top:    p.top,
+				right:  p.right,
+				bottom: p.bottom,
+				left:   p.left,
+			},
+			margin:              Rect {
+				top:    m.top,
+				right:  m.right,
+				bottom: m.bottom,
+				left:   m.left,
+			},
 		};
 		self.wrote(tid(c));
 	}
@@ -1083,20 +1095,20 @@ impl Tree<'_> {
 	/// when its output from an earlier pass stands: `n` had a box, nothing
 	/// inside it was invalidated or laid out this pass ([`BoxData::inner`]) and
 	/// it holds no out-of-flow boxes ([`BoxData::escapes`]).
-	fn emit_box(&mut self, n: NodeId, parent: Option<NodeId>, offset: [f32; 2]) {
+	fn emit_box(&mut self, n: NodeId, parent: Option<NodeId>, offset: gfx::Vec2) {
 		let data = &self.doc.nodes[n].layout.data;
 		let l = data.unrounded;
 		let kind = data.kind;
-		let x = quantize(l.location.x + offset[0]);
-		let y = quantize(l.location.y + offset[1]);
+		let x = quantize(l.location.x + offset.x);
+		let y = quantize(l.location.y + offset.y);
 		let width = quantize(l.size.width);
 		let height = quantize(l.size.height);
-		let border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
+		let border = gfx::Insets::new(l.border.top, l.border.right, l.border.bottom, l.border.left);
 		let padding = self.doc.virtuals.get(&n).map_or(
-			[l.padding.top, l.padding.right, l.padding.bottom, l.padding.left],
-			crate::items::Virtual::css_padding,
+			gfx::Insets::new(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left),
+			|v| v.css_padding(),
 		);
-		let client = [width - border[1] - border[3], height - border[0] - border[2]];
+		let client = [width - border.horizontal(), height - border.vertical()];
 		let overflow = l.scrollable_overflow;
 		let (scroll_width, mut scroll_height) =
 			(overflow.right.max(client[0]), overflow.bottom.max(client[1]));
@@ -1105,7 +1117,7 @@ impl Tree<'_> {
 			&& (clips.x.is_scroll_container() || clips.y.is_scroll_container())
 			&& self.doc.virtuals.get(&n).is_none_or(|v| v.axis() != 1)
 		{
-			scroll_height = scroll_height.max(self.flow_end(n) - border[0] + padding[2]);
+			scroll_height = scroll_height.max(self.flow_end(n) - border.top + padding.bottom);
 		}
 		let scroll_width = quantize(scroll_width);
 		let scroll_height = quantize(scroll_height);
@@ -1151,8 +1163,8 @@ impl Tree<'_> {
 		}
 		let node = &mut self.doc.nodes[n];
 		if kind != Kind::Skipped && remembers(&node.style.computed) {
-			node.visibility.remembered =
-				Some([client[0] - padding[1] - padding[3], client[1] - padding[0] - padding[2]]);
+			let remembered = gfx::Vec2::from(client) - gfx::Vec2::from(padding.size());
+			node.visibility.remembered = Some(gfx::Size::from(remembered));
 		}
 
 		if kind == Kind::Input {
@@ -1176,7 +1188,7 @@ impl Tree<'_> {
 		// clamp ([`crate::anchor::adjust`]): clamping first would move it
 		// twice for one change, and stop its glide. An unscrolled box has
 		// nothing to clamp.
-		if self.doc.nodes[n].scroll != [0.0, 0.0]
+		if self.doc.nodes[n].scroll != gfx::Vec2::ZERO
 			&& !self
 				.doc
 				.anchors
@@ -1232,7 +1244,7 @@ impl Tree<'_> {
 					} else {
 						shift
 					};
-					self.emit_box(c, Some(n), [0.0, dy]);
+					self.emit_box(c, Some(n), gfx::Vec2::new(0.0, dy));
 				},
 				Ref::Anon(k) => {
 					self.emit_anon(n, k, &mut ifcs, ifc_index, shift);
@@ -1302,8 +1314,8 @@ impl Tree<'_> {
 	/// box's border box. The viewport (at `root`) for `position: fixed` and
 	/// for absolute boxes without a positioned ancestor, else the nearest
 	/// positioned or transformed ancestor, however deep.
-	fn containing_block(&self, c: NodeId, root: NodeId) -> (NodeId, [f32; 2], [f32; 2]) {
-		let viewport = (root, [self.doc.viewport.w, self.doc.viewport.h], [0.0, 0.0]);
+	fn containing_block(&self, c: NodeId, root: NodeId) -> (NodeId, gfx::Size, gfx::Vec2) {
+		let viewport = (root, self.doc.viewport, gfx::Vec2::ZERO);
 		if self.doc.nodes[c].layout.data.fixed {
 			return viewport;
 		}
@@ -1315,11 +1327,11 @@ impl Tree<'_> {
 			return viewport;
 		};
 		let l = &self.doc.nodes[a].layout.data.unrounded;
-		let size = [
+		let size = gfx::Size::new(
 			l.size.width - l.border.left - l.border.right,
 			l.size.height - l.border.top - l.border.bottom,
-		];
-		(a, size, [l.border.left, l.border.top])
+		);
+		(a, size, gfx::Vec2::new(l.border.left, l.border.top))
 	}
 
 	/// Block-end of block container `n`'s in-flow content from its border-box
@@ -1390,7 +1402,8 @@ impl Tree<'_> {
 		shift: f32,
 	) {
 		let a = &mut self.doc.layout.anon[k];
-		let origin = [quantize(a.layout.location.x), quantize(a.layout.location.y + shift)];
+		let origin =
+			gfx::Vec2::new(quantize(a.layout.location.x), quantize(a.layout.location.y + shift));
 		let fresh = std::mem::take(&mut a.fresh);
 		let old = ifcs.get(index);
 		let text_changed =
@@ -1427,7 +1440,7 @@ impl Tree<'_> {
 		&mut self,
 		c: NodeId,
 		owner: NodeId,
-		origin: [f32; 2],
+		origin: gfx::Vec2,
 		changed: bool,
 		text_revision: Option<u64>,
 	) {
@@ -1477,7 +1490,7 @@ impl Tree<'_> {
 				text::WhiteSpace::Normal | text::WhiteSpace::PreWrap
 			);
 			let nl = &node.layout;
-			let width = nl.width - nl.border[1] - nl.border[3] - nl.padding[1] - nl.padding[3];
+			let width = nl.width - nl.border.horizontal() - nl.padding.horizontal();
 			self.input_paragraph(n, wraps.then_some(width.max(0.0)));
 		}
 		let nl = &self.doc.nodes[n].layout;
@@ -1485,13 +1498,16 @@ impl Tree<'_> {
 			return;
 		};
 		let paragraph = &field.paragraph;
-		let content_height = nl.height - nl.border[0] - nl.border[2] - nl.padding[0] - nl.padding[2];
+		let content_height = nl.height - nl.border.vertical() - nl.padding.vertical();
 		let centering = if textarea {
 			0.0
 		} else {
 			((content_height - field.line) * 0.5).max(0.0)
 		};
-		let origin = [nl.border[3] + nl.padding[3], nl.border[0] + nl.padding[0] + centering];
+		let origin = gfx::Vec2::new(
+			nl.border.left + nl.padding.left,
+			nl.border.top + nl.padding.top + centering,
+		);
 		let same = nl
 			.inline
 			.as_ref()
@@ -1516,10 +1532,9 @@ impl Tree<'_> {
 			return;
 		};
 		let text = [field.paragraph.width, field.paragraph.height];
-		let client =
-			[nl.width - nl.border[1] - nl.border[3], nl.height - nl.border[0] - nl.border[2]];
-		nl.scroll_width = quantize((nl.padding[3] + text[0] + nl.padding[1]).max(client[0]));
-		nl.scroll_height = quantize((nl.padding[0] + text[1] + nl.padding[2]).max(client[1]));
+		let client = [nl.width - nl.border.horizontal(), nl.height - nl.border.vertical()];
+		nl.scroll_width = quantize((nl.padding.left + text[0] + nl.padding.right).max(client[0]));
+		nl.scroll_height = quantize((nl.padding.top + text[1] + nl.padding.bottom).max(client[1]));
 	}
 
 	/// Marks DOM children of `n` (through `display: contents`) that generate no
@@ -1606,7 +1621,7 @@ impl Tree<'_> {
 		let il = &self.doc.nodes[item].layout;
 		il.data
 			.baseline
-			.unwrap_or(il.border[0] + il.padding[0] + own)
+			.unwrap_or(il.border.top + il.padding.top + own)
 	}
 
 	/// Positions an outside `::marker` to the left of the list item's content
@@ -1626,7 +1641,7 @@ impl Tree<'_> {
 			return;
 		}
 		let il = &self.doc.nodes[item].layout;
-		let content_left = il.border[3] + il.padding[3];
+		let content_left = il.border.left + il.padding.left;
 		let baseline = self.marker_baseline(item, own_baseline);
 		let (width, height) = (paragraph.width, paragraph.height);
 		let rect = [
@@ -1645,12 +1660,12 @@ impl Tree<'_> {
 				.as_ref()
 				.is_some_and(|old| old.paragraph == paragraph);
 		[ml.x, ml.y, ml.width, ml.height] = rect;
-		ml.border = [0.0; 4];
-		ml.padding = [0.0; 4];
+		ml.border = gfx::Insets::ZERO;
+		ml.padding = gfx::Insets::ZERO;
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
-		ml.inline = Some(InlineLayout::new(paragraph, vec![span], [0.0, 0.0], Vec::new()));
+		ml.inline = Some(InlineLayout::new(paragraph, vec![span], gfx::Vec2::ZERO, Vec::new()));
 		ml.symbol = None;
 		if changed {
 			self.doc.changed_layout(marker);
@@ -1680,7 +1695,7 @@ impl Tree<'_> {
 		let il = &self.doc.nodes[item].layout;
 		// Measured against Chrome: the marker hangs off the padding box, not the
 		// content box.
-		let padding_left = il.border[3];
+		let padding_left = il.border.left;
 		let baseline = self.marker_baseline(item, own);
 		let rect = [
 			quantize(padding_left - (offset + MARKER_PADDING + 1) as f32),
@@ -1690,7 +1705,12 @@ impl Tree<'_> {
 		];
 		let symbol = MarkerSymbol {
 			shape,
-			rect: [1.0, (3 * (ascent - offset) / 2) as f32, bullet as f32, bullet as f32],
+			rect: gfx::Rect::new(
+				1.0,
+				(3 * (ascent - offset) / 2) as f32,
+				bullet as f32,
+				bullet as f32,
+			),
 		};
 		let ml = &mut self.doc.nodes[marker].layout;
 		let changed = !ml.has_box
@@ -1698,8 +1718,8 @@ impl Tree<'_> {
 			|| [ml.x, ml.y, ml.width, ml.height] != rect
 			|| ml.symbol != Some(symbol);
 		[ml.x, ml.y, ml.width, ml.height] = rect;
-		ml.border = [0.0; 4];
-		ml.padding = [0.0; 4];
+		ml.border = gfx::Insets::ZERO;
+		ml.padding = gfx::Insets::ZERO;
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
@@ -1730,10 +1750,10 @@ impl Tree<'_> {
 }
 
 /// CSS 2.1 §10.4's constraint table for a replaced element whose width and
-/// height are both auto: natural size `[w, h]` under `[min, max]` limits per
-/// axis, keeping the ratio where the table does.
-fn constrain(natural: [f32; 2], wl: [f32; 2], hl: [f32; 2]) -> [f32; 2] {
-	let [w, h] = natural;
+/// height are both auto: natural size under `[min, max]` limits per axis,
+/// keeping the ratio where the table does.
+fn constrain(natural: gfx::Size, wl: [f32; 2], hl: [f32; 2]) -> gfx::Size {
+	let (w, h) = (natural.w, natural.h);
 	let ([min_w, max_w], [min_h, max_h]) = (wl, hl);
 	let over_w = w > max_w;
 	let under_w = w < min_w;
@@ -1742,25 +1762,25 @@ fn constrain(natural: [f32; 2], wl: [f32; 2], hl: [f32; 2]) -> [f32; 2] {
 	match (over_w, under_w, over_h, under_h) {
 		(true, _, true, _) => {
 			if max_w / w <= max_h / h {
-				[max_w, (max_w * h / w).max(min_h)]
+				gfx::Size::new(max_w, (max_w * h / w).max(min_h))
 			} else {
-				[(max_h * w / h).max(min_w), max_h]
+				gfx::Size::new((max_h * w / h).max(min_w), max_h)
 			}
 		},
 		(_, true, _, true) => {
 			if min_w / w <= min_h / h {
-				[(min_h * w / h).min(max_w), min_h]
+				gfx::Size::new((min_h * w / h).min(max_w), min_h)
 			} else {
-				[min_w, (min_w * h / w).min(max_h)]
+				gfx::Size::new(min_w, (min_w * h / w).min(max_h))
 			}
 		},
-		(_, true, true, _) => [min_w, max_h],
-		(true, _, _, true) => [max_w, min_h],
-		(true, ..) => [max_w, (max_w * h / w).max(min_h)],
-		(_, true, ..) => [min_w, (min_w * h / w).min(max_h)],
-		(_, _, true, _) => [(max_h * w / h).max(min_w), max_h],
-		(_, _, _, true) => [(min_h * w / h).min(max_w), min_h],
-		_ => [w, h],
+		(_, true, true, _) => gfx::Size::new(min_w, max_h),
+		(true, _, _, true) => gfx::Size::new(max_w, min_h),
+		(true, ..) => gfx::Size::new(max_w, (max_w * h / w).max(min_h)),
+		(_, true, ..) => gfx::Size::new(min_w, (min_w * h / w).min(max_h)),
+		(_, _, true, _) => gfx::Size::new((max_h * w / h).max(min_w), max_h),
+		(_, _, _, true) => gfx::Size::new((min_h * w / h).min(max_w), min_h),
+		_ => natural,
 	}
 }
 
@@ -2219,7 +2239,7 @@ fn shed(doc: &mut Document, n: NodeId) {
 
 /// Content-box size of a skipped box: `contain-intrinsic-width`/`-height`
 /// per axis (0 for `none`), `auto` taking the size last laid out.
-fn intrinsic_size(doc: &Document, n: NodeId) -> [f32; 2] {
+fn intrinsic_size(doc: &Document, n: NodeId) -> gfx::Size {
 	let node = &doc.nodes[n];
 	let cs = &node.style.computed;
 	let resolve = |l: &Length| l.resolve(&cs.length_context(0.0)).max(0.0);
@@ -2228,12 +2248,12 @@ fn intrinsic_size(doc: &Document, n: NodeId) -> [f32; 2] {
 		Value::Remembered(l) => node
 			.visibility
 			.remembered
-			.map(|r| r[i])
+			.map(|r| if i == 0 { r.w } else { r.h })
 			.or_else(|| l.as_ref().map(resolve))
 			.unwrap_or(0.0),
 		_ => 0.0,
 	};
-	[axis(P::ContainIntrinsicWidth, 0), axis(P::ContainIntrinsicHeight, 1)]
+	gfx::Size::new(axis(P::ContainIntrinsicWidth, 0), axis(P::ContainIntrinsicHeight, 1))
 }
 
 /// Whether `cs` remembers its laid-out size for when it is skipped
@@ -2584,17 +2604,19 @@ fn invalidate_above(doc: &mut Document, b: NodeId) -> Option<(NodeId, Boundary)>
 	None
 }
 
-/// The extent `[left, top, right, bottom]` (relative to its border box) that
-/// a box of `size` with scrollable overflow `rect` adds to its parent's
-/// scrollable overflow: the engine's scrollable overflow contribution,
-/// conservatively ignoring containment.
-fn reach(style: &Style, size: Size<f32>, rect: Rect<f32>) -> [f32; 4] {
+/// The extent (as corners, relative to its border box) that a box of `size`
+/// with scrollable overflow `rect` adds to its parent's scrollable overflow:
+/// the engine's scrollable overflow contribution, conservatively ignoring
+/// containment.
+fn reach(style: &Style, size: Size<f32>, rect: Rect<f32>) -> gfx::Rect {
 	let scroll = style.overflow.x.is_scroll_container() || style.overflow.y.is_scroll_container();
 	let x = !scroll && style.overflow.x == Overflow::Visible;
 	let y = !scroll && style.overflow.y == Overflow::Visible;
-	[
+	let lo = gfx::Vec2::new(
 		if x { rect.left.min(0.0) } else { 0.0 },
 		if y { rect.top.min(0.0) } else { 0.0 },
+	);
+	let hi = gfx::Vec2::new(
 		if x {
 			rect.right.max(size.width)
 		} else {
@@ -2605,7 +2627,8 @@ fn reach(style: &Style, size: Size<f32>, rect: Rect<f32>) -> [f32; 4] {
 		} else {
 			size.height
 		},
-	]
+	);
+	gfx::Rect::from_corners(lo, hi)
 }
 
 impl Tree<'_> {
@@ -2700,8 +2723,8 @@ impl Tree<'_> {
 	fn inside_parent(
 		&self,
 		b: NodeId,
-		old: (Point<f32>, [f32; 4]),
-		new: (Point<f32>, [f32; 4]),
+		old: (Point<f32>, gfx::Rect),
+		new: (Point<f32>, gfx::Rect),
 	) -> bool {
 		let Some(parent) = self.doc.nodes[b].parent else {
 			return false;
@@ -2709,23 +2732,24 @@ impl Tree<'_> {
 		let p = &self.doc.nodes[parent].layout;
 		let u = &p.data.unrounded;
 		// The parent's published box and its unrounded one, whichever is smaller.
-		let client = [
-			p.width.min(u.size.width) - p.border[1] - p.border[3],
-			p.height.min(u.size.height) - p.border[0] - p.border[2],
-		];
-		let fits = |(at, r): (Point<f32>, [f32; 4])| {
-			let origin = [at.x - p.border[3], at.y - p.border[0]];
-			origin[0] + r[0] >= 0.0
-				&& origin[1] + r[1] >= 0.0
-				&& origin[0] + r[2] <= client[0]
-				&& origin[1] + r[3] <= client[1]
+		let client = gfx::Vec2::new(
+			p.width.min(u.size.width) - p.border.horizontal(),
+			p.height.min(u.size.height) - p.border.vertical(),
+		);
+		let fits = |(at, r): (Point<f32>, gfx::Rect)| {
+			let origin = gfx::Vec2::new(at.x - p.border.left, at.y - p.border.top);
+			let max = r.max();
+			origin.x + r.x >= 0.0
+				&& origin.y + r.y >= 0.0
+				&& origin.x + max.x <= client.x
+				&& origin.y + max.y <= client.y
 		};
 		fits(old) && fits(new)
 	}
 }
 
 /// Whether box geometry needs processing, independently of queued text.
-fn geometry_pending(doc: &Document, viewport: [f32; 2]) -> bool {
+fn geometry_pending(doc: &Document, viewport: gfx::Size) -> bool {
 	let root = &doc.nodes[doc.root()];
 	doc.layout.viewport != viewport
 		|| root.layout.data.styled == 0
@@ -2786,7 +2810,7 @@ fn prepare_text(doc: &mut Document, geometry_pending: bool) {
 /// A relayout pass: text-only swaps, dirty chains from the root, then the
 /// boundaries they stopped at and output.
 pub(super) fn run(doc: &mut Document) {
-	let viewport = [doc.viewport.w, doc.viewport.h];
+	let viewport = doc.viewport;
 	if !doc.layout.text_dirty.is_empty() {
 		prepare_text(doc, geometry_pending(doc, viewport));
 	}
@@ -2807,7 +2831,7 @@ pub(super) fn run(doc: &mut Document) {
 	if tree.relayout_boundaries(pending) {
 		tree.layout_root();
 	}
-	tree.emit_box(root, None, [0.0, 0.0]);
+	tree.emit_box(root, None, gfx::Vec2::ZERO);
 }
 
 #[cfg(test)]
@@ -3104,7 +3128,7 @@ mod tests {
 		// The log's last layout answers for it only while its style stands.
 		d.add_class(c.log, "pad");
 		assert_current(&mut d, "the log's padding grew");
-		assert_eq!(d.node(c.log).layout.padding, [10.0, 20.0, 10.0, 20.0]);
+		assert_eq!(d.node(c.log).layout.padding, crate::gfx::Insets::new(10.0, 20.0, 10.0, 20.0));
 		d.set_text(c.text, LONG);
 		assert_current(&mut d, "a text grew in the padded log");
 		// A message's cached sizes go with its style.
@@ -3214,9 +3238,9 @@ mod tests {
 				.expect("the item's lines");
 			ifc.span_rects(text).next().expect("the text's fragment")
 		};
-		assert_eq!(fragment(left, left_text).0, 0.0);
-		let (x, _, w, _) = fragment(centered, centered_text);
-		assert!((x + w * 0.5 - 75.0).abs() < 1.0, "centered in its item: {x} {w}");
+		assert_eq!(fragment(left, left_text).x, 0.0);
+		let r = fragment(centered, centered_text);
+		assert!((r.center().x - 75.0).abs() < 1.0, "centered in its item: {r:?}");
 	}
 
 	#[test]

@@ -44,6 +44,7 @@ use stencil_git::{
 };
 use stencil_hash::HashSet;
 use stencil_kit::{Empty, MenuItem, Theme};
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, Painted, PointerButton,
@@ -1128,7 +1129,10 @@ fn reveal(app: &mut Tern, id: u64) {
 	let (scroller, rows) = (g.scroller, g.rows);
 	let z = app.ui.zoom_of(scroller);
 	let height = z.local(app.ui.rect(scroller).h);
-	let [left, top] = app.ui.node(scroller).scroll;
+	let (left, top) = {
+		let s = app.ui.node(scroller).scroll;
+		(s.x, s.y)
+	};
 	let y = z.local(app.ui.item_top(rows, wips + row));
 	if let Some((to, smooth)) = reveal_target(y, z.local(top), height) {
 		let behavior = if smooth {
@@ -1148,7 +1152,10 @@ fn on_scroll(app: &mut Tern, id: u64) {
 	};
 	let (scroller, track, root, rows) = (g.scroller, g.track, g.root, g.rows);
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.len());
-	let [left, top] = app.ui.node(scroller).scroll;
+	let (left, top) = {
+		let s = app.ui.node(scroller).scroll;
+		(s.x, s.y)
+	};
 	let x = app.ui.zoom_of(scroller).local(-left);
 	app.ui
 		.style(track)
@@ -2030,44 +2037,44 @@ fn band_y(y: Y, top: f32, h: f32) -> f32 {
 /// another lane's vertical: a straight line when they share a lane or a
 /// height, else an elbow: horizontal from `node`, then a quarter circle of
 /// radius up to `r` into `lane`'s vertical.
-fn elbow(node: [f32; 2], lane: [f32; 2], r: f32) -> Vec<[f32; 2]> {
-	let (dx, dy) = (lane[0] - node[0], lane[1] - node[1]);
-	if dx.abs() < 0.01 || dy.abs() < 0.01 {
+fn elbow(node: Vec2, lane: Vec2, r: f32) -> Vec<Vec2> {
+	let d = lane - node;
+	if d.x.abs() < 0.01 || d.y.abs() < 0.01 {
 		return vec![node, lane];
 	}
-	let r = r.min(dx.abs()).min(dy.abs());
-	let (sx, sy) = (dx.signum(), dy.signum());
+	let r = r.min(d.x.abs()).min(d.y.abs());
+	let (sx, sy) = (d.x.signum(), d.y.signum());
 	// The corner's center: `r` short of the lane, `r` past the node's height.
-	let c = [lane[0] - sx * r, node[1] + sy * r];
+	let c = Vec2::new(lane.x - sx * r, node.y + sy * r);
 	let steps: u8 = 12;
 	let mut points = Vec::with_capacity(usize::from(steps) + 3);
 	points.push(node);
 	points.extend((0..=steps).map(|i| {
 		let a = std::f32::consts::FRAC_PI_2 * f32::from(i) / f32::from(steps);
-		[c[0] + sx * r * a.sin(), c[1] - sy * r * a.cos()]
+		Vec2::new(c.x + sx * r * a.sin(), c.y - sy * r * a.cos())
 	}));
 	points.push(lane);
 	// A corner as wide as the gap starts at `node` (or ends at `lane`).
-	points.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3);
+	points.dedup_by(|a, b| (*a - *b).abs().max_element() < 1e-3);
 	points
 }
 
 /// Shortens `points` at either end where they lie inside the disc of
 /// radius `r` around `c` (lines stop at a hollow node's rim).
-fn trim(points: &mut Vec<[f32; 2]>, c: [f32; 2], r: f32) {
+fn trim(points: &mut Vec<Vec2>, c: Vec2, r: f32) {
 	if r <= 0.0 {
 		return;
 	}
-	let dist = |p: [f32; 2]| (p[0] - c[0]).hypot(p[1] - c[1]);
-	let inside = |p: [f32; 2]| dist(p) < r;
-	let cut = |outer: [f32; 2], inner: [f32; 2]| {
+	let dist = |p: Vec2| p.distance(c);
+	let inside = |p: Vec2| dist(p) < r;
+	let cut = |outer: Vec2, inner: Vec2| {
 		let (d0, d1) = (dist(outer), dist(inner));
 		let t = if (d0 - d1).abs() < f32::EPSILON {
 			0.0
 		} else {
 			(d0 - r) / (d0 - d1)
 		};
-		[outer[0] + (inner[0] - outer[0]) * t, outer[1] + (inner[1] - outer[1]) * t]
+		outer + (inner - outer) * t
 	};
 	if points.last().is_some_and(|&p| inside(p)) {
 		while points.len() >= 2 && inside(points[points.len() - 2]) {
@@ -2093,9 +2100,9 @@ fn trim(points: &mut Vec<[f32; 2]>, c: [f32; 2], r: f32) {
 }
 
 /// A filled disc.
-fn disc(scene: &mut gfx::Scene, c: [f32; 2], r: f32, color: Rgba) {
+fn disc(scene: &mut gfx::Scene, c: Vec2, r: f32, color: Rgba) {
 	scene.fill(
-		gfx::Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
+		gfx::Rect::from_center_size(c, gfx::Size::new(2.0 * r, 2.0 * r)),
 		gfx::Radii::all(r),
 		&gfx::Paint::Solid(color),
 	);
@@ -2105,17 +2112,17 @@ fn disc(scene: &mut gfx::Scene, c: [f32; 2], r: f32, color: Rgba) {
 /// it).
 fn circle(
 	scene: &mut gfx::Scene,
-	c: [f32; 2],
+	c: Vec2,
 	r: f32,
 	width: f32,
 	color: Rgba,
 	dash: Option<gfx::Dash>,
 ) {
 	let n: u8 = 48;
-	let points: Vec<[f32; 2]> = (0..=n)
+	let points: Vec<gfx::Vec2> = (0..=n)
 		.map(|i| {
 			let a = std::f32::consts::TAU * f32::from(i) / f32::from(n) - std::f32::consts::FRAC_PI_2;
-			[c[0] + r * a.cos(), c[1] + r * a.sin()]
+			c + gfx::Vec2::new(r * a.cos(), r * a.sin())
 		})
 		.collect();
 	scene.stroke(&points, width, &gfx::Paint::Solid(color), dash, true);
@@ -2162,14 +2169,20 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 		&& n.head
 	{
 		let r = (n.kind.rim() + 2.5) * z;
-		disc(scene, c, r, accent.fade(if dark { 0.26 } else { 0.16 }));
+		disc(scene, gfx::Vec2::from(c), r, accent.fade(if dark { 0.26 } else { 0.16 }));
 	}
 	// Faint connector from the chips to the node.
 	if let (true, false, Some(n), Some(c)) = (paint.refs, phone, node, center) {
 		let end = c[0] - (n.kind.rim() + 2.0) * z;
 		if end > x0 + 2.0 * z {
 			let color = lane_color(n.color, dark).fade(if dark { 0.34 } else { 0.28 });
-			scene.stroke(&[[x0, c[1]], [end, c[1]]], z, &gfx::Paint::Solid(color), None, false);
+			scene.stroke(
+				&[gfx::Vec2::new(x0, c[1]), gfx::Vec2::new(end, c[1])],
+				z,
+				&gfx::Paint::Solid(color),
+				None,
+				false,
+			);
 		}
 	}
 	// Lanes: those running down one lane first, so lines turning between
@@ -2179,12 +2192,12 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 	for seg in straight.chain(turning) {
 		let (a, b) = (at(seg.from, seg.from_y), at(seg.to, seg.to_y));
 		let mut points = if seg.to_y == Y::Mid {
-			elbow(b, a, ELBOW_R * z)
+			elbow(gfx::Vec2::from(b), gfx::Vec2::from(a), ELBOW_R * z)
 		} else {
-			elbow(a, b, ELBOW_R * z)
+			elbow(gfx::Vec2::from(a), gfx::Vec2::from(b), ELBOW_R * z)
 		};
 		if let Some(c) = center {
-			trim(&mut points, c, clearance);
+			trim(&mut points, gfx::Vec2::from(c), clearance);
 		}
 		if points.len() >= 2 {
 			let paint = gfx::Paint::Solid(lane_color(seg.color, dark));
@@ -2208,7 +2221,13 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 			if y1 - y0 > 0.01 {
 				let dash =
 					gfx::Dash { pattern: pattern.to_vec(), offset: (y0 - top).rem_euclid(period) };
-				scene.stroke(&[[a[0], y0], [a[0], y1]], 1.5 * z, &color, Some(dash), false);
+				scene.stroke(
+					&[gfx::Vec2::new(a[0], y0), gfx::Vec2::new(a[0], y1)],
+					1.5 * z,
+					&color,
+					Some(dash),
+					false,
+				);
 			}
 		}
 	}
@@ -2216,11 +2235,11 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 	if let (Some(n), Some(c)) = (node, center) {
 		let color = lane_color(n.color, dark);
 		match n.kind {
-			NodeKind::Dot => disc(scene, c, DOT_R * z, color),
+			NodeKind::Dot => disc(scene, gfx::Vec2::from(c), DOT_R * z, color),
 			NodeKind::Merge => {
 				let r = DOT_R * z;
 				scene.ring(
-					gfx::Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r),
+					gfx::Rect::from_center_size(gfx::Vec2::from(c), gfx::Size::new(2.0 * r, 2.0 * r)),
 					gfx::Radii::all(r),
 					RING_W * z,
 					&gfx::Paint::Solid(color),
@@ -2229,15 +2248,22 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 			NodeKind::Avatar => {},
 			NodeKind::Wip => {
 				let dash = gfx::Dash { pattern: vec![2.4 * z, 1.9 * z], offset: 0.0 };
-				circle(scene, c, (WIP_R - 0.75) * z, 1.5 * z, color, Some(dash));
+				circle(scene, gfx::Vec2::from(c), (WIP_R - 0.75) * z, 1.5 * z, color, Some(dash));
 			},
 		}
 		if n.head && n.kind != NodeKind::Avatar {
-			circle(scene, c, (n.kind.rim() + 2.5) * z, z, accent.fade(0.55), None);
+			circle(scene, gfx::Vec2::from(c), (n.kind.rim() + 2.5) * z, z, accent.fade(0.55), None);
 		}
 		if n.local {
 			let dash = gfx::Dash { pattern: vec![2.0 * z, 2.0 * z], offset: 0.0 };
-			circle(scene, c, (n.kind.rim() + 2.0) * z, 1.2 * z, color.fade(0.85), Some(dash));
+			circle(
+				scene,
+				gfx::Vec2::from(c),
+				(n.kind.rim() + 2.0) * z,
+				1.2 * z,
+				color.fade(0.85),
+				Some(dash),
+			);
 		}
 	}
 	scene.pop_clip();
@@ -2329,57 +2355,60 @@ mod tests {
 	#[test]
 	fn elbows_run_level_from_the_node_and_turn_into_the_lane() {
 		// Down and right: level out of the node, a 6 px corner, down the lane.
-		let points = elbow([0.0, 0.0], [40.0, 12.0], 6.0);
-		assert_eq!(points.first(), Some(&[0.0, 0.0]));
-		assert_eq!(points.last(), Some(&[40.0, 12.0]));
-		assert!((points[1][0] - 34.0).abs() < 1e-3 && points[1][1].abs() < 1e-3, "{points:?}");
+		let points = elbow(Vec2::new(0.0, 0.0), Vec2::new(40.0, 12.0), 6.0);
+		assert_eq!(points.first(), Some(&Vec2::new(0.0, 0.0)));
+		assert_eq!(points.last(), Some(&Vec2::new(40.0, 12.0)));
+		assert!((points[1].x - 34.0).abs() < 1e-3 && points[1].y.abs() < 1e-3, "{points:?}");
 		let turn = points[points.len() - 2];
-		assert!((turn[0] - 40.0).abs() < 1e-3 && (turn[1] - 6.0).abs() < 1e-3, "{points:?}");
+		assert!((turn.x - 40.0).abs() < 1e-3 && (turn.y - 6.0).abs() < 1e-3, "{points:?}");
 		// The corner is a quarter circle around (34, 6), and the line never
 		// doubles back.
 		for p in &points[1..points.len() - 1] {
-			assert!(((p[0] - 34.0).hypot(p[1] - 6.0) - 6.0).abs() < 1e-3, "{p:?}");
+			assert!(((p.x - 34.0).hypot(p.y - 6.0) - 6.0).abs() < 1e-3, "{p:?}");
 		}
 		assert!(
 			points
 				.array_windows()
-				.all(|[a, b]| b[0] >= a[0] && b[1] >= a[1])
+				.all(|[a, b]| b.x >= a.x && b.y >= a.y)
 		);
 		// Right and up (a lane from the right ending in the node).
-		let points = elbow([0.0, 0.0], [18.0, -12.0], 6.0);
-		assert!((points[1][0] - 12.0).abs() < 1e-3, "{points:?}");
+		let points = elbow(Vec2::new(0.0, 0.0), Vec2::new(18.0, -12.0), 6.0);
+		assert!((points[1].x - 12.0).abs() < 1e-3, "{points:?}");
 		assert!(
 			points
 				.array_windows()
-				.all(|[a, b]| b[0] >= a[0] && b[1] <= a[1])
+				.all(|[a, b]| b.x >= a.x && b.y <= a.y)
 		);
 		// The corner shrinks to the room there is, with no repeated points.
-		let tight = elbow([0.0, 0.0], [4.0, 12.0], 6.0);
-		assert_eq!(tight.first(), Some(&[0.0, 0.0]));
+		let tight = elbow(Vec2::new(0.0, 0.0), Vec2::new(4.0, 12.0), 6.0);
+		assert_eq!(tight.first(), Some(&Vec2::new(0.0, 0.0)));
 		assert!(tight.array_windows().all(|[a, b]| a != b), "{tight:?}");
 		// One lane: a straight line.
-		assert_eq!(elbow([10.0, 0.0], [10.0, 14.0], 6.0), vec![[10.0, 0.0], [10.0, 14.0]]);
+		assert_eq!(elbow(Vec2::new(10.0, 0.0), Vec2::new(10.0, 14.0), 6.0), vec![
+			Vec2::new(10.0, 0.0),
+			Vec2::new(10.0, 14.0)
+		]);
 	}
 
 	#[test]
 	fn trim_stops_lines_at_the_rim() {
-		let mut line = vec![[0.0, -14.0], [0.0, 0.0]];
-		trim(&mut line, [0.0, 0.0], 4.0);
+		let mut line = vec![Vec2::new(0.0, -14.0), Vec2::new(0.0, 0.0)];
+		trim(&mut line, Vec2::new(0.0, 0.0), 4.0);
 		assert_eq!(line.len(), 2);
-		assert!((line[1][1] + 4.0).abs() < 0.01, "{line:?}");
-		let mut out = vec![[0.0, 0.0], [0.0, 14.0]];
-		trim(&mut out, [0.0, 0.0], 4.0);
-		assert!((out[0][1] - 4.0).abs() < 0.01, "{out:?}");
-		let mut turned = elbow([0.0, 0.0], [40.0, -14.0], 6.0);
-		trim(&mut turned, [0.0, 0.0], 10.0);
+		assert!((line[1].y + 4.0).abs() < 0.01, "{line:?}");
+		let mut out = vec![Vec2::new(0.0, 0.0), Vec2::new(0.0, 14.0)];
+		trim(&mut out, Vec2::new(0.0, 0.0), 4.0);
+		assert!((out[0].y - 4.0).abs() < 0.01, "{out:?}");
+		let mut turned = elbow(Vec2::new(0.0, 0.0), Vec2::new(40.0, -14.0), 6.0);
+		trim(&mut turned, Vec2::new(0.0, 0.0), 10.0);
 		let start = turned[0];
-		assert!((start[0] - 10.0).abs() < 0.01 && start[1].abs() < 0.01, "{start:?}");
+		assert!((start.x - 10.0).abs() < 0.01 && start.y.abs() < 0.01, "{start:?}");
 		// Lines away from the node are untouched; a line inside vanishes.
-		let mut away = vec![[20.0, -14.0], [20.0, 14.0]];
-		trim(&mut away, [0.0, 0.0], 4.0);
-		assert_eq!(away, vec![[20.0, -14.0], [20.0, 14.0]]);
-		let mut inside = vec![[0.0, -1.0], [0.0, 1.0]];
-		trim(&mut inside, [0.0, 0.0], 4.0);
+		let mut away = vec![Vec2::new(20.0, -14.0), Vec2::new(20.0, 14.0)];
+		trim(&mut away, Vec2::new(0.0, 0.0), 4.0);
+		assert_eq!(away, vec![Vec2::new(20.0, -14.0), Vec2::new(20.0, 14.0)]);
+		let mut inside = vec![Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)];
+		trim(&mut inside, Vec2::new(0.0, 0.0), 4.0);
 		assert!(inside.is_empty());
 	}
 

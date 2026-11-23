@@ -19,7 +19,7 @@ pub mod view;
 use std::{borrow::Cow, collections::VecDeque};
 
 use stencil_hash::HashSet;
-use stencil_ui::{Document, NodeId};
+use stencil_ui::{Document, NodeId, gfx::Rect};
 use stencil_window::Emulation;
 
 use crate::{
@@ -151,7 +151,7 @@ pub enum Request {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Flash {
 	/// Where, in viewport CSS px.
-	rect: [f32; 4],
+	rect: Rect,
 	/// When it started (ms).
 	at:   f64,
 }
@@ -245,7 +245,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model) {
 		let doc = cx.target.document();
 		let x = (doc.viewport.w - 172.0).max(0.0);
 		let mark = Mark {
-			rect:    [x, 8.0, 164.0, 18.0],
+			rect:    Rect::new(x, 8.0, 164.0, 18.0),
 			fill:    Some(Cow::Borrowed("rgba(16,16,20,.82)")),
 			outline: Some(Cow::Borrowed("rgba(255,255,255,.16)")),
 			dashed:  false,
@@ -275,7 +275,7 @@ fn borders(state: &mut State, cx: &mut Cx<'_>) {
 	let doc = cx.target.document();
 	let marks: Vec<Mark> = crate::layers::viewport_rects(doc)
 		.into_iter()
-		.filter(|r| r[2] > 0.0 && r[3] > 0.0)
+		.filter(|r| r.w > 0.0 && r.h > 0.0)
 		.map(|rect| Mark {
 			rect,
 			fill: None,
@@ -346,10 +346,14 @@ fn flash(state: &mut State, cx: &mut Cx<'_>) {
 /// viewport (restarting one already over the same rect).
 fn add(flashes: &mut Vec<Flash>, doc: &Document, overlay: &Overlay, nodes: &[NodeId], now: f64) {
 	for node in deepest(doc, overlay, nodes) {
-		let r = doc.rect_now(node);
-		let rect = [r.x, r.y, r.w, r.h];
+		let rect = doc.rect_now(node);
 		let stencil_ui::gfx::Size { w: vw, h: vh } = doc.viewport;
-		if r.w <= 0.0 || r.h <= 0.0 || r.x >= vw || r.y >= vh || r.right() <= 0.0 || r.bottom() <= 0.0
+		if rect.w <= 0.0
+			|| rect.h <= 0.0
+			|| rect.x >= vw
+			|| rect.y >= vh
+			|| rect.right() <= 0.0
+			|| rect.bottom() <= 0.0
 		{
 			continue;
 		}
@@ -404,13 +408,9 @@ fn marks(flashes: &[Flash], now: f64, rgb: [u8; 3]) -> Vec<Mark> {
 		.collect()
 }
 
-/// Whether rect `outer` contains rect `inner`.
-fn contains(outer: [f32; 4], inner: [f32; 4]) -> bool {
-	let [x, y, w, h] = outer;
-	let [ix, iy, iw, ih] = inner;
-	let (right, bottom) = (x + w, y + h);
-	let (inner_right, inner_bottom) = (ix + iw, iy + ih);
-	x <= ix && y <= iy && right >= inner_right && bottom >= inner_bottom
+/// Whether rect `outer` contains rect `inner` (edges included).
+fn contains(outer: Rect, inner: Rect) -> bool {
+	outer.contains_rect(&inner)
 }
 
 /// `flash` as a mark in `rgb`, fading with its age; filled or outlined.

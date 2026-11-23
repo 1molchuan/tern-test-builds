@@ -9,8 +9,8 @@
 use stencil_color::Rgba;
 use stencil_gfx::{
 	BlendMode, Filter, Layer, Mask, Paint, Radii, Rect, RenderOptions, Scene, Shape, ShapeSet,
-	glam::{Mat4, Vec3},
 };
+use stencil_math::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::harness::Case;
 
@@ -39,8 +39,8 @@ pub fn cases() -> Vec<Case> {
 		case("gfx_composite.rotate", LAYERS, false, rotate),
 		case("gfx_composite.perspective", LAYERS, false, |i, l| {
 			l.opacity = 0.5;
-			let mut p = Mat4::IDENTITY;
-			p.z_axis.w = -1.0 / 2000.0;
+			let p =
+				Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0.0, 0.0, 1.0, -1.0 / 2000.0), Vec4::W);
 			l.transform = about_center(p * Mat4::from_rotation_y(0.02 * (i as f32 + 1.0)));
 		}),
 		case("gfx_composite.parent_clip", LAYERS, true, |i, l| {
@@ -51,19 +51,19 @@ pub fn cases() -> Vec<Case> {
 		case("gfx_composite.mask", LAYERS, false, |i, l| {
 			l.mask = Some(match i % 3 {
 				0 => Mask::Linear {
-					start:     [0.0, 0.0],
-					end:       [W, H],
+					start:     Vec2::new(0.0, 0.0),
+					end:       Vec2::new(W, H),
 					stops:     vec![(0.0, 1.0), (0.5, 0.2), (1.0, 0.8)],
 					repeating: false,
 				},
 				1 => Mask::Radial {
-					center:    [W / 2.0, H / 2.0],
-					radius:    [W / 2.0, H / 2.0],
+					center:    Vec2::new(W / 2.0, H / 2.0),
+					radius:    Vec2::new(W / 2.0, H / 2.0),
 					stops:     vec![(0.0, 0.9), (1.0, 0.1)],
 					repeating: true,
 				},
 				_ => Mask::Conic {
-					center:    [W / 2.0, H / 2.0],
+					center:    Vec2::new(W / 2.0, H / 2.0),
 					angle:     0.3,
 					stops:     vec![(0.0, 0.2), (0.5, 0.9), (1.0, 0.2)],
 					repeating: false,
@@ -75,11 +75,16 @@ pub fn cases() -> Vec<Case> {
 				.map(|s| (s as f32 / 11.0, if s % 2 == 0 { 0.9 } else { 0.3 }))
 				.collect();
 			l.mask = Some(if i % 2 == 0 {
-				Mask::Linear { start: [0.0, 0.0], end: [W, 0.0], stops, repeating: false }
+				Mask::Linear {
+					start: Vec2::new(0.0, 0.0),
+					end: Vec2::new(W, 0.0),
+					stops,
+					repeating: false,
+				}
 			} else {
 				Mask::Radial {
-					center: [W / 2.0, H / 2.0],
-					radius: [W / 2.0, H / 2.0],
+					center: Vec2::new(W / 2.0, H / 2.0),
+					radius: Vec2::new(W / 2.0, H / 2.0),
 					stops,
 					repeating: false,
 				}

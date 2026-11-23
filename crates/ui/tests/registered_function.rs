@@ -174,11 +174,15 @@ fn clip(style: &ComputedStyle) -> f32 {
 }
 
 /// `rect` of a `w` × `h` box (fractions of it) as a layer shape.
-fn shape_set(rect: [f32; 4], [w, h]: [f32; 2]) -> gfx::ShapeSet {
-	let [x, y, rw, rh] = rect;
+fn shape_set(rect: gfx::Rect, size: gfx::Size) -> gfx::ShapeSet {
 	gfx::ShapeSet::new(
 		vec![gfx::Shape {
-			rect:     gfx::Rect::new(x * w, y * h, rw * w, rh * h),
+			rect:     gfx::Rect::new(
+				rect.x * size.w,
+				rect.y * size.h,
+				rect.w * size.w,
+				rect.h * size.h,
+			),
 			radii:    gfx::Radii::ZERO,
 			exponent: 2.0,
 		}],
@@ -199,16 +203,16 @@ fn layer_shapes_registered_after_a_document_exists_clip_in_registration_order() 
 	// The left half, for `-test-clip: 1`.
 	register_layer_shape(LayerShape {
 		has:    |style| clip(style) == 1.0,
-		shape:  |_, size| Some(shape_set([0.0, 0.0, 0.5, 1.0], size)),
-		bounds: |_, [w, h]| Some(gfx::Rect::new(0.0, 0.0, w * 0.5, h)),
+		shape:  |_, size| Some(shape_set(gfx::Rect::new(0.0, 0.0, 0.5, 1.0), size)),
+		bounds: |_, size| Some(gfx::Rect::new(0.0, 0.0, size.w * 0.5, size.h)),
 		same:   |a, b| clip(a) == clip(b),
 	});
 	// The top half, for any positive `-test-clip`: second, so `1` keeps the
 	// left half.
 	register_layer_shape(LayerShape {
 		has:    |style| clip(style) > 0.0,
-		shape:  |_, size| Some(shape_set([0.0, 0.0, 1.0, 0.5], size)),
-		bounds: |_, [w, h]| Some(gfx::Rect::new(0.0, 0.0, w, h * 0.5)),
+		shape:  |_, size| Some(shape_set(gfx::Rect::new(0.0, 0.0, 1.0, 0.5), size)),
+		bounds: |_, size| Some(gfx::Rect::new(0.0, 0.0, size.w, size.h * 0.5)),
 		same:   |a, b| clip(a) == clip(b),
 	});
 

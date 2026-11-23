@@ -285,7 +285,7 @@ pub fn event(event: &Json) -> Option<Event> {
 		"contextMenu" if event.get("items").is_some() => Event::Menu(entries(event.get("items")?)?),
 		// Placed by the view that shows the page.
 		"contextMenu" => Event::View(WebViewEvent::ContextMenu(WebContextMenu {
-			at:        crate::Point::ZERO,
+			at:        crate::Vec2::ZERO,
 			link:      address(event, "link"),
 			image:     address(event, "image"),
 			editable:  flag(event, "editable"),

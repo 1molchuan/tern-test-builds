@@ -23,6 +23,7 @@
 
 use std::collections::HashMap;
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::{MemoryParts, Pressure, Proc, Vitals};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -49,7 +50,7 @@ const TOP: usize = 5;
 /// Seconds between the bar's samples (`feeds::EVERY`), for the graph's span.
 const EVERY_S: usize = 2;
 /// The graph's drawing box (px): the card's width less its padding.
-const SPARK: (f64, f64) = (296.0, 32.0);
+const SPARK: DSize = DSize::new(296.0, 32.0);
 /// The least share of installed memory the graph spans, top to bottom.
 const SPARK_RANGE: f32 = 0.2;
 /// Bytes in a GB, as the bar counts them.
@@ -465,7 +466,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 			</div>
 			<div class="wgc-sec">
 				<div class="wgc-sh"><span ref=span/><span ref=peak class="wgc-memory-peak"/></div>
-				<svg ref=spark class="wgc-spark wgc-memory-spark" viewBox={format!("0 0 {} {}", SPARK.0, SPARK.1)} preserveAspectRatio="none" aria-hidden="true">
+				<svg ref=spark class="wgc-spark wgc-memory-spark" viewBox={format!("0 0 {} {}", SPARK.w, SPARK.h)} preserveAspectRatio="none" aria-hidden="true">
 					<path ref=area fill="currentColor" fill-opacity="0.1" stroke="none"/>
 					<path ref=line fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
 				</svg>
@@ -552,7 +553,7 @@ fn task_manager(app: &mut Tern) {
 /// fits the samples with some air, at least [`SPARK_RANGE`] tall, so a
 /// slow climb shows.
 fn spark(series: &[f32]) -> (String, String) {
-	let (w, h) = SPARK;
+	let DSize { w, h } = SPARK;
 	let n = series.len().min(SPAN);
 	let shown = &series[series.len() - n..];
 	let (lo, hi) = scale(shown);
@@ -563,7 +564,7 @@ fn spark(series: &[f32]) -> (String, String) {
 			let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
 			let v = ((share - lo) / (hi - lo)).clamp(0.0, 1.0);
 			let y = (1.0 + f64::from(v) * (h - 2.0)) / h;
-			Some((x, y))
+			Some(DVec2::new(x, y))
 		})
 		.collect();
 	stencil_kit::meter::paths(&points, w, h, h)

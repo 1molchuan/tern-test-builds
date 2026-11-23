@@ -25,7 +25,7 @@ use parking_lot::RwLock;
 use stencil_color::Rgba;
 
 use crate::{
-	Rect,
+	Rect, Vec2,
 	bins::{self, BinDisc},
 	scene::Tile,
 };
@@ -213,11 +213,11 @@ pub struct PaintRecord<'a> {
 	pub data:   &'a [f32],
 	/// Top-left of the primitive the paint fills, which untiled geometry is
 	/// relative to (the space the primitive is evaluated in).
-	pub origin: [f32; 2],
+	pub origin: Vec2,
 	/// The paint's tiling: geometry is then relative to each tile.
 	pub tile:   Option<Tile>,
 	/// The paint's translation ([`Paint::translate`](crate::Paint::translate)).
-	pub offset: [f32; 2],
+	pub offset: Vec2,
 	/// Device px per logical px the primitive is drawn at.
 	pub scale:  f32,
 }
@@ -227,9 +227,9 @@ impl<'a> PaintRecord<'a> {
 	pub(crate) const fn new(
 		rows: &'a mut Vec<[f32; 4]>,
 		data: &'a [f32],
-		origin: [f32; 2],
+		origin: Vec2,
 		tile: Option<Tile>,
-		offset: [f32; 2],
+		offset: Vec2,
 		scale: f32,
 	) -> Self {
 		Self { rows, data, origin, tile, offset, scale }
@@ -264,12 +264,7 @@ impl<'a> PaintRecord<'a> {
 		let tile = self.tile;
 		[
 			tile.map_or([origin[0], origin[1], 0.0, 0.0], |t| {
-				[
-					origin[0] + t.origin[0],
-					origin[1] + t.origin[1],
-					t.size[0].max(1e-3),
-					t.size[1].max(1e-3),
-				]
+				[origin[0] + t.origin.x, origin[1] + t.origin.y, t.size.w.max(1e-3), t.size.h.max(1e-3)]
 			}),
 			tile.map_or([1.0, 1.0, 0.0, 0.0], |t| {
 				[
@@ -287,7 +282,7 @@ impl<'a> PaintRecord<'a> {
 	pub fn covers_plane(&self) -> bool {
 		self
 			.tile
-			.is_none_or(|t| t.repeat == [true; 2] && t.spacing.iter().all(|s| *s <= 0.0))
+			.is_none_or(|t| t.repeat == [true; 2] && t.spacing.cmple(Vec2::ZERO).all())
 	}
 
 	/// Appends quadtree bins of `discs` over the paint's local plane (one

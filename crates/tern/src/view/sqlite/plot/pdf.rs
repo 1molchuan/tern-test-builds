@@ -13,6 +13,7 @@
 
 use std::fmt::{self, Write as _};
 
+use stencil_math::{Rect, Size, Vec2};
 use stencil_ui::gfx::svg_path::{Path, Seg};
 
 use super::chart::{Data, Palette, Scene};
@@ -177,38 +178,38 @@ impl Content {
 
 	/// Appends the path in the scratch as path construction operators.
 	fn emit(&mut self) {
-		let mut cur = [0.0f32; 2];
+		let mut cur = Vec2::ZERO;
 		let mut start = cur;
 		for seg in &self.path.segs {
 			match *seg {
 				Seg::Move(p) => {
-					cur = [p.x, p.y];
+					cur = p;
 					start = cur;
 					let _ = writeln!(self.s, "{} {} m", N(p.x), N(p.y));
 				},
 				Seg::Line(p) => {
-					cur = [p.x, p.y];
+					cur = p;
 					let _ = writeln!(self.s, "{} {} l", N(p.x), N(p.y));
 				},
 				Seg::Quad(a, p) => {
 					// The cubic through the same curve.
 					let k = 2.0 / 3.0;
-					let c1 = [cur[0] + (a.x - cur[0]) * k, cur[1] + (a.y - cur[1]) * k];
-					let c2 = [p.x + (a.x - p.x) * k, p.y + (a.y - p.y) * k];
-					cur = [p.x, p.y];
+					let c1 = cur + (a - cur) * k;
+					let c2 = p + (a - p) * k;
+					cur = p;
 					let _ = writeln!(
 						self.s,
 						"{} {} {} {} {} {} c",
-						N(c1[0]),
-						N(c1[1]),
-						N(c2[0]),
-						N(c2[1]),
+						N(c1.x),
+						N(c1.y),
+						N(c2.x),
+						N(c2.y),
 						N(p.x),
 						N(p.y)
 					);
 				},
 				Seg::Cubic(a, b, p) => {
-					cur = [p.x, p.y];
+					cur = p;
 					let _ = writeln!(
 						self.s,
 						"{} {} {} {} {} {} c",
@@ -237,9 +238,9 @@ impl Content {
 	}
 
 	/// Appends a rectangle, its corners rounded by `r`.
-	fn rect(&mut self, [x, y, w, h]: [f32; 4], r: f32) {
+	fn rect(&mut self, frame: Rect, r: f32) {
 		self.path.clear();
-		self.path.rect(x, y, w, h, r, r);
+		self.path.rect(frame.x, frame.y, frame.w, frame.h, r, r);
 		self.emit();
 	}
 
@@ -377,10 +378,10 @@ impl fmt::Write for Bytes<'_> {
 /// `scene` as a one-page PDF in `colors` (Save as PDF), with a legend of
 /// `data`'s series when asked.
 pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u8> {
-	let [w, h] = scene.size;
+	let Size { w, h } = scene.size;
 	let _span =
 		tracing::debug_span!("plot_pdf", width = w, height = h, series = data.series.len()).entered();
-	let [fx, fy, fw, fh] = scene.frame;
+	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
 	let mut c = Content { s: String::with_capacity(16 * 1024), path: Path::default() };
 	// PDF space is bottom-up: draw in the scene's px from the top left.
 	let _ = writeln!(c.s, "1 0 0 -1 0 {} cm", N(h));
@@ -464,12 +465,12 @@ pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u
 		c.s.push_str("q\n/Legend gs\n1 w\n");
 		c.fill(&colors.background);
 		c.stroke(&colors.grid);
-		c.rect([lx, ly, lw, lh * data.series.len() as f32 + 8.0], 6.0);
+		c.rect(Rect::new(lx, ly, lw, lh * data.series.len() as f32 + 8.0), 6.0);
 		c.s.push_str("B\nQ\n");
 		for (i, series) in data.series.iter().enumerate() {
 			let y = ly + 4.0 + lh * i as f32 + lh / 2.0;
 			c.fill(&series.color);
-			c.rect([lx + 6.0, y - 1.5, 10.0, 3.0], 1.5);
+			c.rect(Rect::new(lx + 6.0, y - 1.5, 10.0, 3.0), 1.5);
 			c.s.push_str("f\n");
 			c.text(lx + 20.0, y + 4.0, 0.0, Anchor::Start, &series.name, &colors.text);
 		}
@@ -591,7 +592,7 @@ mod tests {
 			}],
 		};
 		let opts = Options { legend: true, ..Options::default() };
-		let scene = chart::scene(&data, opts, Zoom::default(), [320.0, 200.0]);
+		let scene = chart::scene(&data, opts, Zoom::default(), Size::new(320.0, 200.0));
 		let colors = Palette {
 			background: String::from("#ffffff"),
 			text:       String::from("#1d1d1f"),

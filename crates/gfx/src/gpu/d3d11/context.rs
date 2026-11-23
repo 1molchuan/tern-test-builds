@@ -10,6 +10,7 @@ use std::{
 	time::Duration,
 };
 
+use stencil_math::Rect;
 use windows::{
 	Win32::{
 		Foundation::{E_FAIL, HANDLE, RECT},
@@ -426,7 +427,7 @@ impl Immediate {
 				.context
 				.OMSetRenderTargets(Some(std::slice::from_ref(&color.rtv)), depth);
 			if let (Some(clear), Some(rtv)) = (&begin.clear, &color.rtv) {
-				self.context.ClearRenderTargetView(Some(rtv), clear);
+				self.context.ClearRenderTargetView(Some(rtv), &clear.0);
 			}
 			if let Some(dsv) = depth {
 				self
@@ -434,7 +435,7 @@ impl Immediate {
 					.ClearDepthStencilView(Some(dsv), D3D11_CLEAR_DEPTH.0, 1.0, 0);
 			}
 		}
-		self.viewport([0.0, 0.0, begin.size[0] as f32, begin.size[1] as f32]);
+		self.viewport(Rect { x: 0.0, y: 0.0, w: begin.size[0] as f32, h: begin.size[1] as f32 });
 		self.scissor(begin.area);
 	}
 
@@ -506,12 +507,12 @@ impl Immediate {
 	}
 
 	/// Maps clip space onto `rect`, depth 0 to 1.
-	fn viewport(&self, rect: [f32; 4]) {
+	fn viewport(&self, rect: Rect) {
 		let viewport = D3D11_VIEWPORT {
-			TopLeftX: rect[0],
-			TopLeftY: rect[1],
-			Width:    rect[2],
-			Height:   rect[3],
+			TopLeftX: rect.x,
+			TopLeftY: rect.y,
+			Width:    rect.w,
+			Height:   rect.h,
 			MinDepth: 0.0,
 			MaxDepth: 1.0,
 		};

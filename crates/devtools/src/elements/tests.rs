@@ -254,7 +254,7 @@ fn row_menus_open_one_at_a_time_and_close_on_a_press_outside() {
 	p.press(300.0, 60.0, Secondary);
 	p.press(10.0, 80.0, Secondary);
 	let menus = p.menus();
-	assert!(menus.len() == 1 && menus[0][0] < 100.0, "the second replaces the first: {menus:?}");
+	assert!(menus.len() == 1 && menus[0].x < 100.0, "the second replaces the first: {menus:?}");
 	p.press(300.0, 500.0, Secondary);
 	assert!(p.menus().is_empty(), "a secondary press on no row closes it");
 }

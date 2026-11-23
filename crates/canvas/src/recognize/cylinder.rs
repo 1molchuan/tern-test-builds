@@ -2,11 +2,11 @@
 //! ends of its long axis (the body), drawn as two strokes in either order
 //! or in one (the cap's loop, then on round the body).
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{FIT_SAMPLES, Kind, Recognized, cloud, figure, open::mutual_distance};
 use crate::{
-	geom::{Rect, flatten::Polyline},
+	geom::{DRect, flatten::Polyline},
 	model::Form,
 };
 
@@ -43,7 +43,7 @@ pub(super) fn one_stroke(points: &[DVec2]) -> Option<Recognized> {
 /// Where the stroke first comes back to its start after a loop, with a
 /// good part of it still to come.
 fn loop_end(points: &[DVec2]) -> Option<usize> {
-	let bounds = Rect::from_points(points.iter().copied())?;
+	let bounds = DRect::from_points(points.iter().copied())?;
 	let near = 0.12 * bounds.w.hypot(bounds.h);
 	let total = cloud::length(points);
 	let start = points[0];

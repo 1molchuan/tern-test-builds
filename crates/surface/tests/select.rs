@@ -3,6 +3,7 @@
 //! quiet surfaces stay put.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_ui::NodeId;
 
 use crate::support::{Pane, apc};
@@ -154,8 +155,8 @@ fn a_press_outside_closes_the_menu() {
 	pane.main(&[select(json!({"value": "sonnet"}))]);
 	pane.click_trigger();
 	pane.events();
-	pane.press((790.0, 590.0), 1);
-	pane.release((790.0, 590.0));
+	pane.press(Vec2::new(790.0, 590.0), 1);
+	pane.release(Vec2::new(790.0, 590.0));
 	pane.sync();
 	assert!(!pane.open());
 	assert_eq!(pane.events(), [toggle(false)]);

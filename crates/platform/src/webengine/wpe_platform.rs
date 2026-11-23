@@ -1058,7 +1058,7 @@ pub struct Surface {
 	/// Device px per CSS px.
 	scale:   Cell<f64>,
 	/// The pointer's last position in CSS px, while over the page.
-	pointer: Cell<Option<(f64, f64)>>,
+	pointer: Cell<Option<crate::DVec2>>,
 	/// Buttons held (as [`Buttons`]).
 	buttons: Cell<Buttons>,
 }
@@ -1131,27 +1131,27 @@ impl Surface {
 			match *input {
 				Input::Motion { x, y, buttons, held } => {
 					self.buttons.set(buttons);
-					let (x, y) = (x / scale, y / scale);
-					let (dx, dy) = self
+					let at = crate::DVec2::new(x / scale, y / scale);
+					let delta = self
 						.pointer
-						.replace(Some((x, y)))
-						.map_or_default(|(px, py)| (x - px, y - py));
+						.replace(Some(at))
+						.map_or_default(|prev| at - prev);
 					(api.wpe_event_pointer_move_new)(
 						event::POINTER_MOVE,
 						view,
 						SOURCE_MOUSE,
 						time,
 						modifiers(held, buttons),
-						x,
-						y,
-						dx,
-						dy,
+						at.x,
+						at.y,
+						delta.x,
+						delta.y,
 					)
 				},
 				Input::Button { x, y, button, pressed, buttons, clicks, held } => {
 					self.buttons.set(buttons);
-					let (x, y) = (x / scale, y / scale);
-					self.pointer.set(Some((x, y)));
+					let at = crate::DVec2::new(x / scale, y / scale);
+					self.pointer.set(Some(at));
 					let button = match button {
 						PointerButton::Primary => 1,
 						PointerButton::Auxiliary => 2,

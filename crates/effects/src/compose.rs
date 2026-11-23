@@ -12,6 +12,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_color::Rgba;
+use stencil_math::{Size, Vec2, Vec3};
 use stencil_ui::{Document, NodeId, PaintCx, Painted, gfx};
 
 use crate::gpu;
@@ -48,13 +49,13 @@ pub struct EffectConfig {
 	/// Smooth-union joining distance, logical pixels.
 	pub smoothness:    f32,
 	/// Per-channel analytic lens strength, logical pixels.
-	pub lens_strength: [f32; 3],
+	pub lens_strength: Vec3,
 	/// Glass tint (including opacity).
 	pub tint:          Rgba,
 	/// Living field and traveling rim colors.
 	pub colors:        [Rgba; 3],
 	/// Ripple origin, normalized to the content box.
-	pub center:        [f32; 2],
+	pub center:        Vec2,
 }
 
 impl Default for EffectConfig {
@@ -65,14 +66,14 @@ impl Default for EffectConfig {
 			target:        gfx::Rect::new(0.12, 0.48, 0.76, 0.44),
 			radius:        16.0,
 			smoothness:    20.0,
-			lens_strength: [6.0, 7.0, 8.0],
+			lens_strength: Vec3::new(6.0, 7.0, 8.0),
 			tint:          Rgba::new(0.75, 0.82, 0.9, 0.16),
 			colors:        [
 				Rgba::new(0.2, 0.65, 1.0, 0.3),
 				Rgba::new(0.75, 0.3, 0.85, 0.3),
 				Rgba::new(1.0, 0.6, 0.25, 0.3),
 			],
-			center:        [0.5, 0.5],
+			center:        Vec2::splat(0.5),
 		}
 	}
 }
@@ -91,7 +92,7 @@ struct State {
 	// Anchors are only rebuilt on size changes; each frame's field paint
 	// carries them at that frame's time.
 	anchors:     Arc<[gpu::ColorAnchor]>,
-	anchor_size: [f32; 2],
+	anchor_size: Size,
 	shapes:      [Option<gfx::ShapeSet>; 2],
 	perimeter:   gpu::Perimeter,
 }
@@ -112,7 +113,7 @@ impl EffectController {
 			config,
 			run: None,
 			anchors: Arc::from([]),
-			anchor_size: [-1.0; 2],
+			anchor_size: Size::new(-1.0, -1.0),
 			shapes: [None, None],
 			perimeter,
 		}));
@@ -327,16 +328,16 @@ impl State {
 		shape
 	}
 
-	fn field(&mut self, size: [f32; 2], time: f32) -> gfx::Paint {
+	fn field(&mut self, size: Size, time: f32) -> gfx::Paint {
 		if self.anchor_size != size {
 			self.anchor_size = size;
 			self.anchors = Arc::from(std::array::from_fn::<_, 3, _>(|i| gpu::ColorAnchor {
-				position:  [size[0] * (0.2 + i as f32 * 0.3), size[1] * 0.5],
-				radius:    size[0].max(size[1]) * 0.65,
+				position:  Vec2::from(size) * Vec2::new(0.2 + i as f32 * 0.3, 0.5),
+				radius:    size.w.max(size.h) * 0.65,
 				color:     self.config.colors[i],
-				amplitude: [size[0] * 0.18, size[1] * 0.3],
-				frequency: [1.7 + i as f32 * 0.4, 2.1 + i as f32 * 0.3],
-				phase:     [i as f32 * 2.1, i as f32 * 1.7],
+				amplitude: Vec2::from(size) * Vec2::new(0.18, 0.3),
+				frequency: Vec2::new(1.7 + i as f32 * 0.4, 2.1 + i as f32 * 0.3),
+				phase:     Vec2::new(i as f32 * 2.1, i as f32 * 1.7),
 			}));
 		}
 		gpu::color_field(&gpu::ColorField { anchors: self.anchors.clone(), time })
@@ -383,7 +384,7 @@ impl State {
 		}
 		cx.scene.fill_shape(shape, &gfx::Paint::Solid(tint));
 		if living {
-			let paint = self.field([bounds.w, bounds.h], time);
+			let paint = self.field(bounds.size(), time);
 			cx.scene.fill_shape(shape, &paint);
 		}
 		if cx.doc.increased_contrast {
@@ -407,7 +408,7 @@ impl State {
 		phase: f32,
 		glow: bool,
 	) {
-		self.perimeter.rect = gfx::Rect::new(0.0, 0.0, rect.w, rect.h);
+		self.perimeter.rect = gfx::Rect::from_origin_size(Vec2::ZERO, rect.size());
 		self.perimeter.radii = radii;
 		self.perimeter.phase = phase;
 		let paint = &gpu::perimeter(&self.perimeter);
@@ -445,10 +446,10 @@ impl State {
 		layer.opacity = 1.0 - progress;
 		if !reduced {
 			let ripple = gpu::ripple(gpu::Ripple {
-				center: [
+				center: Vec2::new(
 					cx.content.x + cx.content.w * finite(self.config.center[0]),
 					cx.content.y + cx.content.h * finite(self.config.center[1]),
-				],
+				),
 				time,
 				amplitude: 7.0 * (1.0 - progress),
 				frequency: 32.0,
@@ -466,7 +467,7 @@ impl State {
 			tint.0[3] = 1.0;
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(tint));
 		}
-		let field = self.field([rect.w, rect.h], 0.0);
+		let field = self.field(rect.size(), 0.0);
 		cx.scene.fill(rect, radii, &field);
 		self.rim(cx, rect, radii, 0.0, false);
 		cx.scene.pop_layer();
@@ -543,7 +544,7 @@ mod tests {
 			config,
 			run: None,
 			anchors: Arc::from([]),
-			anchor_size: [-1.0; 2],
+			anchor_size: Size::new(-1.0, -1.0),
 			shapes: [None, None],
 			perimeter,
 		};

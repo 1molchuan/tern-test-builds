@@ -10,9 +10,10 @@
 //! pane lifts out of the tree and back into exactly the split it left
 //! ([`Node::lift`], [`Node::restore`]).
 
+use stencil_math::Size;
 use stencil_window::grammar::Grammar;
 
-use super::{Axis, Dir, Floor, Node, Rect, Split};
+use super::{Axis, Dir, Floor, Node, Split};
 
 /// A corner of a `PiP`'s frame, spelled by its short name in world commands
 /// (`pip corner br`).
@@ -148,10 +149,10 @@ pub struct Pip {
 	/// The owner-frame corner it snaps to.
 	pub corner:     Corner,
 	/// Outer size in CSS px while glancing (clamped to the frame at layout).
-	pub size:       (f32, f32),
+	pub size:       Size,
 	/// Outer size in CSS px while focused (`None`: [`FOCUS_GROWTH`] × `size`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub focus_size: Option<(f32, f32)>,
+	pub focus_size: Option<Size>,
 	/// Slid off this edge of its frame, leaving an edge tab.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub stashed:    Option<Side>,
@@ -165,11 +166,11 @@ pub struct Pip {
 	/// split block, kept while it floats (the page is scaled, never
 	/// reflowed) and restored when it docks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub natural:    Option<(f32, f32)>,
+	pub natural:    Option<Size>,
 }
 
 /// Smallest `PiP` (outer CSS px).
-pub const MIN_SIZE: (f32, f32) = (240.0, 150.0);
+pub const MIN_SIZE: Size = Size::new(240.0, 150.0);
 /// How much a focused `PiP` grows over its glance size by default.
 pub const FOCUS_GROWTH: f32 = 1.5;
 
@@ -203,10 +204,8 @@ impl Pip {
 	}
 
 	/// Its size while focused.
-	pub fn focused_size(&self) -> (f32, f32) {
-		self
-			.focus_size
-			.unwrap_or((self.size.0 * FOCUS_GROWTH, self.size.1 * FOCUS_GROWTH))
+	pub fn focused_size(&self) -> Size {
+		self.focus_size.unwrap_or(self.size * FOCUS_GROWTH)
 	}
 }
 
@@ -345,11 +344,11 @@ impl Node {
 			None => heir?,
 		};
 		let center = |root: &Self, id: u64| {
-			let (panes, _) = root.layout(Rect::FULL);
-			panes
-				.into_iter()
-				.find(|(p, _)| *p == id)
-				.map(|(_, r)| (r.x + r.w / 2.0, r.y + r.h / 2.0))
+			let (panes, _) = root.layout(crate::layout::FULL);
+			panes.into_iter().find(|(p, _)| *p == id).map(|(_, r)| {
+				let c = r.center();
+				(c.x, c.y)
+			})
 		};
 		let from = center(self, pane);
 		let home = self.lift(pane)?;
@@ -466,7 +465,6 @@ impl Node {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::layout::Rect;
 
 	/// 1 | (2 / 3): pane 1 left, 2 over 3 on the right.
 	fn tree() -> Node {
@@ -481,7 +479,7 @@ mod tests {
 			pane,
 			owner,
 			corner,
-			size: (420.0, 260.0),
+			size: Size::new(420.0, 260.0),
 			focus_size: None,
 			stashed: None,
 			raised,
@@ -563,7 +561,7 @@ mod tests {
 		let before = root.clone();
 		assert!(!root.restore(3, &home));
 		assert_eq!(root, before);
-		let (panes, _) = root.layout(Rect::FULL);
+		let (panes, _) = root.layout(crate::layout::FULL);
 		assert_eq!(panes.len(), 1);
 		// A saved home naming no siblings (a hand-edited structure) fits
 		// nowhere either, in a split tree too.
@@ -577,7 +575,7 @@ mod tests {
 	#[test]
 	fn an_undirected_dock_returns_home_only_while_the_pip_sits_where_it_popped_out() {
 		let left = |root: &Node, pane: u64| {
-			let (panes, _) = root.layout(Rect::FULL);
+			let (panes, _) = root.layout(crate::layout::FULL);
 			panes
 				.into_iter()
 				.find(|(p, _)| *p == pane)

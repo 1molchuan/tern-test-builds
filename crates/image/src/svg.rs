@@ -19,6 +19,7 @@
 use std::sync::Arc;
 
 use stencil_color::PremulRgba8;
+use stencil_math::Size;
 pub use usvg;
 
 use crate::{Bitmap, Error, Limits, PixelRect, PremulBitmap, malformed};
@@ -84,9 +85,9 @@ impl Svg {
 	}
 
 	/// The intrinsic size in CSS px.
-	pub fn size(&self) -> [f32; 2] {
+	pub fn size(&self) -> Size {
 		let size = self.tree.size();
-		[size.width(), size.height()]
+		Size::new(size.width(), size.height())
 	}
 
 	/// The whole raster's size at `scale` device px per CSS px:
@@ -105,7 +106,7 @@ impl Svg {
 			let px = f64::from(css) * f64::from(scale);
 			(px.is_finite() && px <= f64::from(u32::MAX)).then(|| (px.ceil() as u32).max(1))
 		};
-		let [w, h] = self.size();
+		let Size { w, h } = self.size();
 		Some([side(w)?, side(h)?])
 	}
 
@@ -150,7 +151,7 @@ impl Svg {
 		}
 		let mut pixmap =
 			resvg::tiny_skia::Pixmap::new(region.width, region.height).ok_or(Error::TooLarge)?;
-		let [w, h] = self.size();
+		let Size { w, h } = self.size();
 		let transform = resvg::tiny_skia::Transform::from_row(
 			pw as f32 / w,
 			0.0,
@@ -242,7 +243,7 @@ mod tests {
 	#[test]
 	fn renders_whole_at_two_scales_without_reparsing() {
 		let svg = Svg::parse(HALVES).unwrap();
-		assert_eq!(svg.size(), [10.0, 8.0]);
+		assert_eq!(svg.size(), Size::new(10.0, 8.0));
 		let one = svg.rasterize(1.0, None, Limits::NONE).unwrap();
 		assert_eq!((one.width, one.height), (10, 8));
 		assert_eq!((one.pixel(4, 3), one.pixel(5, 3)), (RED, BLUE));

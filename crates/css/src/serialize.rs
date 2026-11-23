@@ -475,19 +475,20 @@ impl Display for TransformFn {
 				[0.0, 1.0, 0.0] => write!(f, "rotateY({})", Deg(angle)),
 				_ => write!(f, "rotate3d({x}, {y}, {z}, {})", Deg(angle)),
 			},
-			&Self::Skew(ax, 0.0) => write!(f, "skewX({})", Deg(ax)),
-			&Self::Skew(0.0, ay) => write!(f, "skewY({})", Deg(ay)),
-			&Self::Skew(ax, ay) => write!(f, "skew({}, {})", Deg(ax), Deg(ay)),
+			&Self::Skew(skew) if skew.y == 0.0 => write!(f, "skewX({})", Deg(skew.x)),
+			&Self::Skew(skew) if skew.x == 0.0 => write!(f, "skewY({})", Deg(skew.y)),
+			&Self::Skew(skew) => write!(f, "skew({}, {})", Deg(skew.x), Deg(skew.y)),
 			Self::Perspective(None) => f.write_str("perspective(none)"),
 			Self::Perspective(Some(d)) => write!(f, "perspective({d})"),
 			Self::Matrix(m) => {
-				let planar = [m[2], m[3], m[6], m[7], m[8], m[9], m[11], m[14]] == [0.0; 8]
-					&& m[10] == 1.0
-					&& m[15] == 1.0;
+				let c = m.to_cols_array();
+				let planar = [c[2], c[3], c[6], c[7], c[8], c[9], c[11], c[14]] == [0.0; 8]
+					&& c[10] == 1.0
+					&& c[15] == 1.0;
 				if planar {
-					write!(f, "matrix({}, {}, {}, {}, {}, {})", m[0], m[1], m[4], m[5], m[12], m[13])
+					write!(f, "matrix({}, {}, {}, {}, {}, {})", c[0], c[1], c[4], c[5], c[12], c[13])
 				} else {
-					write!(f, "matrix3d({})", Sep(m, ", "))
+					write!(f, "matrix3d({})", Sep(&c, ", "))
 				}
 			},
 			Self::Interpolated { from, to, progress } => {
@@ -824,7 +825,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		},
 		Value::Time(t) => write!(f, "{}", Secs(*t)),
 		Value::LengthPair([a, b]) => write!(f, "{a} {b}"),
-		Value::NumberPair([a, b]) => write!(f, "{a} {b}"),
+		Value::NumberPair(pair) => write!(f, "{} {}", pair.x, pair.y),
 		Value::TextFit(fit) => write!(f, "{fit}"),
 		Value::Native(v) => write!(f, "{v}"),
 		Value::Wide(w) => write!(f, "{w}"),

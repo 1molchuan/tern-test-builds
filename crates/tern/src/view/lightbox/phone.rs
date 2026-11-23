@@ -102,7 +102,7 @@ type Sharing = (Handle<Result<PathBuf, String>>, String, Rect);
 /// A finger pulling a fitted picture down to close it.
 struct Swipe {
 	/// Where it touched down.
-	start:    [f32; 2],
+	start:    stencil_math::Vec2,
 	/// How far down it pulled (px).
 	dy:       f32,
 	/// It moved down far enough to be a swipe, not a pan.
@@ -607,7 +607,8 @@ fn swipe_down(app: &mut Tern, ev: &mut Event) {
 	}
 	let mut velocity = VelocityTracker::default();
 	velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	ch.swipe = Some(Swipe { start: [ev.x, ev.y], dy: 0.0, active: false, velocity });
+	ch.swipe =
+		Some(Swipe { start: stencil_math::Vec2::new(ev.x, ev.y), dy: 0.0, active: false, velocity });
 }
 
 /// The finger moves: once it goes down more than sideways it pulls the
@@ -625,7 +626,7 @@ fn swipe_move(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	sw.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let (dx, dy) = (ev.x - sw.start[0], ev.y - sw.start[1]);
+	let (dx, dy) = (ev.x - sw.start.x, ev.y - sw.start.y);
 	if !sw.active {
 		if dy > SLOP && dy > dx.abs() {
 			sw.active = true;
@@ -663,7 +664,7 @@ fn swipe_up(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	sw.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
-	let (_, vy) = sw.velocity.velocity(ev.time);
+	let vy = sw.velocity.velocity(ev.time).y;
 	if sw.dy > DISMISS_PX || vy > DISMISS_SPEED {
 		// After the release finishes its dispatch through the closing view.
 		app.ui.after(0.0, |app: &mut Tern| {

@@ -8,7 +8,7 @@
 //! lines and points, nothing below a `Collision` whose `collide` is FALSE,
 //! and a `Collision`'s `proxy` in place of its children.
 
-use glam::{Mat3, Mat4, Vec3};
+use stencil_math::{Mat3, Mat4, Vec2, Vec3};
 
 use super::{
 	eval::{Instance, rig_frame},
@@ -27,7 +27,7 @@ pub(super) struct Probe {
 	/// The surface normal there, model space, unit length.
 	pub(super) normal:   Vec3,
 	/// The texture coordinate there (0 0 for untextured shapes).
-	pub(super) texcoord: [f32; 2],
+	pub(super) texcoord: Vec2,
 	/// How far along the ray (its direction's lengths).
 	pub(super) distance: f32,
 }
@@ -161,7 +161,7 @@ impl World {
 	}
 
 	/// Shape instance `i`'s positions and triangle corners.
-	fn triangles(&self, i: &Instance) -> (&[[f32; 3]], &[u32]) {
+	fn triangles(&self, i: &Instance) -> (&[Vec3], &[u32]) {
 		let (positions, indices) = if i.proxy {
 			(&self.eval.proxy.positions, &self.eval.proxy.indices)
 		} else {
@@ -205,7 +205,7 @@ impl World {
 			}
 			let (positions, indices) = self.triangles(instance);
 			for (c, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
-				let [a, b, cc] = tri.map(|j| Vec3::from(positions[j as usize]));
+				let [a, b, cc] = tri.map(|j| positions[j as usize]);
 				if let Some((t, u, v)) = ray_triangle(o, d, a, b, cc)
 					&& t < limit
 				{
@@ -219,13 +219,11 @@ impl World {
 		let (positions, indices) = self.triangles(instance);
 		let tri = &indices[c * 3..c * 3 + 3];
 		let w = 1.0 - u - v;
-		let weigh = |x: [f32; 3], y: [f32; 3], z: [f32; 3]| {
-			Vec3::from(x) * w + Vec3::from(y) * u + Vec3::from(z) * v
-		};
+		let weigh = |x: Vec3, y: Vec3, z: Vec3| x * w + y * u + z * v;
 		let corner = |j: usize| tri[j] as usize;
 		let to_model = normal_matrix(Mat3::from_mat4(m));
 		let face = {
-			let [a, b, cc] = [0, 1, 2].map(|j| Vec3::from(positions[corner(j)]));
+			let [a, b, cc] = [0, 1, 2].map(|j| positions[corner(j)]);
 			(b - a).cross(cc - a)
 		};
 		let smooth = if instance.proxy {
@@ -243,9 +241,9 @@ impl World {
 		let texcoord = match (&self.eval.mesh.uvs, instance.proxy) {
 			(Some(uvs), false) => {
 				let [a, b, cc] = [0, 1, 2].map(|j| uvs[corner(j)]);
-				[0, 1].map(|i| a[i] * w + b[i] * u + cc[i] * v)
+				a * w + b * u + cc * v
 			},
-			_ => [0.0; 2],
+			_ => Vec2::ZERO,
 		};
 		Some(Probe {
 			instance: k,
@@ -282,7 +280,7 @@ impl World {
 			}
 			let (positions, indices) = self.triangles(instance);
 			for tri in indices.as_chunks::<3>().0 {
-				let [a, b, c] = tri.map(|j| m.transform_point3(Vec3::from(positions[j as usize])));
+				let [a, b, c] = tri.map(|j| m.transform_point3(positions[j as usize]));
 				if let Some(t) = sweep_triangle(from, motion, radius, a, b, c)
 					&& best.is_none_or(|(b, _)| t < b)
 				{
@@ -306,7 +304,7 @@ impl World {
 			};
 			let (positions, indices) = self.triangles(instance);
 			for tri in indices.as_chunks::<3>().0 {
-				let [a, b, c] = tri.map(|j| m.transform_point3(Vec3::from(positions[j as usize])));
+				let [a, b, c] = tri.map(|j| m.transform_point3(positions[j as usize]));
 				let d = closest_on_triangle(center, a, b, c).distance(center);
 				if d < radius && best.is_none_or(|(b, _)| d < b) {
 					best = Some((d, k as u32));

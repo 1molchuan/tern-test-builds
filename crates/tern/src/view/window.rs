@@ -11,12 +11,13 @@
 //! pane of a restored session would otherwise delay the first frame). The
 //! first frame never waits for a shell's output or its scrollback.
 
+use stencil_math::DSize;
 use stencil_platform::{
 	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Key, Material, Menu,
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use stencil_platform::{Display, Point, Rect};
+use stencil_platform::{Display, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
@@ -145,13 +146,13 @@ fn draggable(frame: Rect, displays: &[Display]) -> bool {
 #[cfg(native)]
 fn reopen(app: &mut Tern, host: &mut Host) {
 	let place = app.session.take_open_place();
-	if let Some((width, height)) = place.size {
-		host.set_content_size(Size::new(width as f32, height as f32));
+	if let Some(size) = place.size {
+		host.set_content_size(size.as_size());
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if let Some((x, y)) = place.at {
+	if let Some(at) = place.at {
 		let window = host.window();
-		let frame = Rect { x: x as f32, y: y as f32, ..window.frame() };
+		let frame = Rect::from_origin_size(at.as_vec2(), window.frame().size());
 		if draggable(frame, &host.displays()) {
 			window.set_frame(frame);
 			if place.zoomed {
@@ -170,13 +171,12 @@ fn keep_place(app: &mut Tern, host: &Host) {
 	let restored = host.restored_place();
 	let (size, at) = restored.unwrap_or_else(|| {
 		let frame = host.window().frame();
-		(host.size(), Point { x: frame.x, y: frame.y })
+		(host.size(), frame.origin())
 	});
-	if app.session.set_window_place(
-		(f64::from(size.w), f64::from(size.h)),
-		Some((f64::from(at.x), f64::from(at.y))),
-		Some(restored.is_some()),
-	) {
+	if app
+		.session
+		.set_window_place(DSize::from(size), Some(at.as_dvec2()), Some(restored.is_some()))
+	{
 		app.session.publish();
 	}
 }
@@ -762,9 +762,15 @@ fn ask_paste(app: &mut Tern) {
 		files: std::mem::take(&mut app.tree.ops.paste_pending),
 	});
 	let view = app.ui.viewport;
-	let [x, y] = app.input.pressed_at.unwrap_or([view.w / 2.0, view.h / 2.0]);
-	app.ui
-		.show_edit_menu(EditMenu { rect: [x, y, 0.0, 0.0], paste: true, ..EditMenu::default() });
+	let at = app
+		.input
+		.pressed_at
+		.unwrap_or(stencil_ui::gfx::Vec2::from(view) / 2.0);
+	app.ui.show_edit_menu(EditMenu {
+		rect: stencil_ui::gfx::Rect::from_origin_size(at, stencil_ui::gfx::Size::ZERO),
+		paste: true,
+		..EditMenu::default()
+	});
 }
 
 /// The host's own Paste was chosen: carries out the pastes that waited for
@@ -941,7 +947,7 @@ impl Doc for Tern {
 			self.input.paste_held = None;
 		}
 		if let Event::PointerDown { pos, .. } = event {
-			self.input.pressed_at = Some([pos.x, pos.y]);
+			self.input.pressed_at = Some(*pos);
 		}
 		// Typing on puts away a menu that left the keys in the field (the
 		// composer's +); Escape does only that.
@@ -1373,10 +1379,7 @@ impl Tern {
 			if !self.is_quick() {
 				reopen(self, host);
 				let size = host.size();
-				if self
-					.session
-					.set_window_place((f64::from(size.w), f64::from(size.h)), None, None)
-				{
+				if self.session.set_window_place(DSize::from(size), None, None) {
 					self.session.publish();
 				}
 			}
@@ -1745,14 +1748,17 @@ mod tests {
 	#[test]
 	fn a_paste_waits_for_the_hosts_own_where_the_clipboard_is_guarded() {
 		let mut app = showing_pastes();
-		app.input.pressed_at = Some([77.0, 390.0]);
+		app.input.pressed_at = Some(stencil_ui::gfx::Vec2::new(77.0, 390.0));
 		app.input.paste = Some(super::super::Paste::Pane);
 		ask_paste(&mut app);
 		assert_eq!(app.input.paste, None, "nothing is read yet");
 		let mut asked = Vec::new();
 		app.ui.drain_host_requests(&mut asked);
-		let paste_alone =
-			EditMenu { rect: [77.0, 390.0, 0.0, 0.0], paste: true, ..EditMenu::default() };
+		let paste_alone = EditMenu {
+			rect: stencil_ui::gfx::Rect::new(77.0, 390.0, 0.0, 0.0),
+			paste: true,
+			..EditMenu::default()
+		};
 		assert!(
 			asked
 				.iter()

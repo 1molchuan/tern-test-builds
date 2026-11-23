@@ -25,6 +25,8 @@
 
 use std::{any::Any, ops::Range, rc::Rc};
 
+use stencil_math::{Corners, Mat4, Rect, Size};
+
 use crate::{Document, Event, EventKind, HasUi, NodeId, Ui, input::dispatch};
 
 /// What a native view slot holds for the extension owning its kind of view
@@ -74,28 +76,28 @@ pub struct NativeSlot {
 pub struct NativeLayer {
 	/// The element.
 	pub node:        NodeId,
-	/// The element's box through transforms (`[x, y, w, h]`), where the view
-	/// lays out; `None` while it does not show (the element is detached,
-	/// undisplayed, invisible, empty or clipped away).
-	pub rect:        Option<[f32; 4]>,
-	/// The element's own box size (`[w, h]`, before transforms); `[0, 0]`
-	/// while it does not show.
-	pub size:        [f32; 2],
+	/// The element's box through transforms, where the view lays out; `None`
+	/// while it does not show (the element is detached, undisplayed,
+	/// invisible, empty or clipped away).
+	pub rect:        Option<Rect>,
+	/// The element's own box size (before transforms); `Size::ZERO` while it
+	/// does not show.
+	pub size:        Size,
 	/// The element's box-to-viewport matrix (column-major, mapping `(0, 0)
 	/// … size` onto the viewport) when it is more than a translation and a
 	/// uniform scale (rotated, tilted in perspective, scaled unevenly);
 	/// `None` when the view shows at `rect` (scaled by `zoom`).
-	pub transform:   Option<[f32; 16]>,
+	pub transform:   Option<Mat4>,
 	/// The uniform scale the element shows at (1 unscaled) when it has no
 	/// `transform`: the view keeps its layout at `size` and is drawn `zoom`
 	/// times as large at `rect`.
 	pub zoom:        f32,
 	/// `border-radius` per corner (top-left, top-right, bottom-right,
 	/// bottom-left), in the element's own box (before `transform`).
-	pub radius:      [f32; 4],
+	pub radius:      Corners,
 	/// The part of `rect` the ancestors' `overflow` clips leave showing;
 	/// `None` when they leave all of it.
-	pub clip:        Option<[f32; 4]>,
+	pub clip:        Option<Rect>,
 	/// The product of the element's and its ancestors' `opacity`
 	/// (animations included).
 	pub alpha:       f32,
@@ -135,11 +137,11 @@ impl NativeLayer {
 /// ([`NativeLayer::occluders`]), in viewport CSS px.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NativeHole {
-	/// What shows of its box through transforms (`[x, y, w, h]`).
-	pub rect:   [f32; 4],
+	/// What shows of its box through transforms.
+	pub rect:   Rect,
 	/// Its `border-radius` per corner (top-left, top-right, bottom-right,
 	/// bottom-left).
-	pub radius: [f32; 4],
+	pub radius: Corners,
 }
 
 /// A document's native view slots and holes.
@@ -274,6 +276,8 @@ impl<A: HasUi> Ui<A> {
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::{Corners, Rect, Size};
+
 	use super::*;
 	use crate::{HasUi, Tag};
 
@@ -349,9 +353,9 @@ mod tests {
 		doc.set_style(stage, "position:relative;width:400px;height:300px;overflow:hidden;opacity:.5");
 		let (layers, _) = derive(&mut doc);
 		let layer = &layers[0];
-		assert_eq!(layer.rect, Some([300.0, 200.0, 200.0, 150.0]));
-		assert_eq!(layer.radius, [0.0, 0.0, 12.0, 12.0], "per corner");
-		assert_eq!(layer.clip, Some([300.0, 200.0, 100.0, 100.0]), "the stage clips it");
+		assert_eq!(layer.rect, Some(Rect::new(300.0, 200.0, 200.0, 150.0)));
+		assert_eq!(layer.radius, Corners::new(0.0, 0.0, 12.0, 12.0), "per corner");
+		assert_eq!(layer.clip, Some(Rect::new(300.0, 200.0, 100.0, 100.0)), "the stage clips it");
 		assert!((layer.alpha - 0.25).abs() < 1e-6, "own and ancestors' opacity multiply");
 		assert!(!layer.interactive && !layer.wheel);
 		doc.set_style(
@@ -411,8 +415,8 @@ mod tests {
 		let (layers, holes) = derive(&mut doc);
 		let cut = &holes[layers[0].holes.clone()];
 		assert_eq!(cut.len(), 1, "the one beside it and the one under it do not cut");
-		assert_eq!(cut[0].rect, [150.0, 150.0, 100.0, 100.0]);
-		assert_eq!(cut[0].radius, [8.0; 4]);
+		assert_eq!(cut[0].rect, Rect::new(150.0, 150.0, 100.0, 100.0));
+		assert_eq!(cut[0].radius, Corners::splat(8.0));
 		// Over the same paint order, the mark alone decides.
 		doc.set_native_hole(over, false);
 		assert!(derive(&mut doc).0[0].holes.is_empty(), "unmarked, it cuts nothing");
@@ -459,12 +463,15 @@ mod tests {
 		assert!(!derive(&mut doc).0[0].occluded(), "a hole cuts through instead");
 		doc.remove(beside);
 		let card = doc.create(Tag::Div);
-		doc.set_style(card, "position:absolute;left:20px;top:20px;width:50px;height:50px;border:1px solid red");
+		doc.set_style(
+			card,
+			"position:absolute;left:20px;top:20px;width:50px;height:50px;border:1px solid red",
+		);
 		doc.append(shell, card);
 		let (layers, boxes) = derive(&mut doc);
 		let cover = &boxes[layers[0].occluders.clone()];
 		assert_eq!(cover.len(), 1, "a bordered card inside a bare shell");
-		assert_eq!(cover[0].rect, [20.0, 20.0, 52.0, 52.0], "its border box");
+		assert_eq!(cover[0].rect, Rect::new(20.0, 20.0, 52.0, 52.0), "its border box");
 		doc.set_style(page, "position:absolute;left:0;top:0;width:200px;height:200px;z-index:1");
 		assert!(!derive(&mut doc).0[0].occluded(), "painting above it all, nothing covers it");
 	}
@@ -495,8 +502,8 @@ mod tests {
 		let layer = derive(&mut doc).0.remove(0);
 		assert_eq!(layer.transform, None);
 		assert!((layer.zoom - 0.25).abs() < 1e-6);
-		assert_eq!(layer.size, [1280.0, 800.0], "the view keeps its layout size");
-		assert_eq!(layer.rect, Some([10.0, 20.0, 320.0, 200.0]));
+		assert_eq!(layer.size, Size::new(1280.0, 800.0), "the view keeps its layout size");
+		assert_eq!(layer.rect, Some(Rect::new(10.0, 20.0, 320.0, 200.0)));
 		doc.set_style(
 			page,
 			"position:absolute;width:400px;height:200px;transform:perspective(1400px) rotateY(-4deg)",

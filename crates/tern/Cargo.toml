@@ -23,7 +23,6 @@ bytes.workspace = true
 prost.workspace = true
 dunce.workspace = true
 # Canvas blocks: the canvas editor's view and page points.
-glam.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
@@ -58,6 +57,7 @@ stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
 stencil-kit = { workspace = true, features = ["serde"] }
 stencil-markdown-view.workspace = true
+stencil-math = { workspace = true, features = ["serde"] }
 stencil-platform = { workspace = true, features = ["associations", "camera", "locale", "tray"] }
 stencil-lens.workspace = true
 stencil-markdown.workspace = true

@@ -1,6 +1,7 @@
 //! Focus-neutral arrangement operations shared by plugins and Carly.
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
+use stencil_math::Size;
 
 use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_spec};
 /// Restores the session's visible focus and private focus-event bookkeeping.
@@ -385,7 +386,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 
 /// `float`'s `size = {w, h}` option: each a share of the owner's frame (up
 /// to 1) or terminal cells (above 1).
-fn float_size(opts: Option<&Table>) -> mlua::Result<Option<(f32, f32)>> {
+fn float_size(opts: Option<&Table>) -> mlua::Result<Option<Size>> {
 	let Some(size) = opts
 		.map(|t| t.get::<Option<Table>>("size"))
 		.transpose()?
@@ -403,7 +404,7 @@ fn float_size(opts: Option<&Table>) -> mlua::Result<Option<(f32, f32)>> {
 				)
 			})
 	};
-	Ok(Some((axis(1)?, axis(2)?)))
+	Ok(Some(Size::new(axis(1)?, axis(2)?)))
 }
 
 fn parse_corner(name: &str) -> mlua::Result<Corner> {
@@ -773,14 +774,14 @@ mod tests {
 		let sw = app.ui.box_size(app.stage.root()).w;
 		let pip = app.session.pip(right).expect("it floats").clone();
 		assert_eq!((pip.owner, pip.corner), (left, Corner::TopLeft));
-		assert_eq!(pip.size.0, (0.4 * sw).round());
+		assert_eq!(pip.size.w, (0.4 * sw).round());
 
 		// Moving it again: the size alone changes, its corner stays. (Sizes
 		// in terminal cells: `pip::tests`, since this window measures no grid.)
 		float(&mut app, "nil", "{0.3, 0.3}").expect("a new share");
 		let pip = app.session.pip(right).expect("still floats");
 		assert_eq!(pip.corner, Corner::TopLeft);
-		assert_eq!(pip.size.0, (0.3 * sw).round());
+		assert_eq!(pip.size.w, (0.3 * sw).round());
 
 		for bad in ["{0, 1}", "{0.5}", "{-2, 10}"] {
 			float(&mut app, "nil", bad).expect_err(bad);

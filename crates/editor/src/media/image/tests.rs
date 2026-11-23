@@ -9,6 +9,7 @@ use std::{
 use stencil_code::{CodeHost, CodeMut, Kind, Mode};
 use stencil_color::Rgba8;
 use stencil_image::encode_png;
+use stencil_math::{Size, Vec2};
 use stencil_textbuf::Transaction;
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui};
@@ -160,10 +161,10 @@ impl App {
 	}
 
 	/// The stage's top-left in the viewport.
-	fn stage_at(&mut self) -> [f32; 2] {
+	fn stage_at(&mut self) -> Vec2 {
 		let stage = self.image().stage;
 		let r = self.ui.rect(stage);
-		[r.x, r.y]
+		r.origin()
 	}
 
 	/// Focuses the image.
@@ -243,7 +244,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert_eq!((facts.width, facts.height, facts.format), (300, 200, "PNG"));
 	assert_eq!(facts.kind(), "PNG · 8-bit RGBA");
 	// @2x: 100% is 150 × 100 points, and a small image fits at 100%.
-	assert_eq!(app.image().intrinsic(), Some((150.0, 100.0)));
+	assert_eq!(app.image().intrinsic(), Some(Size::new(150.0, 100.0)));
 	assert!((facts.zoom - 100.0).abs() < 0.01);
 	let stage = app.image().stage;
 	assert_eq!(
@@ -256,11 +257,13 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	// The pointer over image pixel (37, 21) reads its exact straight color.
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
-	let at =
-		[origin[0] + pose.origin[0] + 37.25 * pose.k, origin[1] + pose.origin[1] + 21.75 * pose.k];
+	let at = Vec2::new(
+		origin.x + pose.origin.x + 37.25 * pose.k,
+		origin.y + pose.origin.y + 21.75 * pose.k,
+	);
 	app.send(InputEvent::PointerMove {
-		x:       at[0],
-		y:       at[1],
+		x:       at.x,
+		y:       at.y,
 		pointer: Pointer::default(),
 		mods:    NONE,
 	});
@@ -355,8 +358,8 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
 	app.send(InputEvent::PointerMove {
-		x:       origin[0] + pose.origin[0] + 400.5 * pose.k,
-		y:       origin[1] + pose.origin[1] + 300.5 * pose.k,
+		x:       origin.x + pose.origin.x + 400.5 * pose.k,
+		y:       origin.y + pose.origin.y + 300.5 * pose.k,
 		pointer: Pointer::default(),
 		mods:    NONE,
 	});
@@ -374,10 +377,10 @@ fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place
 	app.load(png(1600, 1200), "big.png");
 	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
 	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
-	let [x, y] = app.stage_at();
+	let stage = app.stage_at();
 	let dblclick = |app: &mut App| {
 		for clicks in 1..=2 {
-			let (x, y, pointer, mods) = (x + 100.0, y + 100.0, Pointer::default(), NONE);
+			let (x, y, pointer, mods) = (stage.x + 100.0, stage.y + 100.0, Pointer::default(), NONE);
 			let button = PointerButton::Primary;
 			app.send(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
 			app.send(InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -402,12 +405,12 @@ fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still
 	let mut app = app(Kind::Image, false);
 	app.load(png(1600, 1200), "big.png");
 	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
-	let [x, y] = app.stage_at();
-	let local = [300.0, 220.0];
+	let stage = app.stage_at();
+	let local = Vec2::new(300.0, 220.0);
 	let wheel = |app: &mut App, dy: f32, precise: bool| {
 		app.send(InputEvent::Wheel {
-			x: x + local[0],
-			y: y + local[1],
+			x: stage.x + local.x,
+			y: stage.y + local.y,
 			dx: 0.0,
 			dy,
 			precise,
@@ -508,7 +511,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	});
 	let facts = app.image().facts();
 	assert_eq!((facts.width, facts.height, facts.format), (100, 50, "SVG"));
-	assert_eq!(app.image().intrinsic(), Some((100.0, 50.0)));
+	assert_eq!(app.image().intrinsic(), Some(Size::new(100.0, 50.0)));
 	assert!(app.image().settled());
 	let drawing = {
 		let scene = app.image().scene.borrow();
@@ -519,8 +522,8 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 	let origin = app.stage_at();
 	let pose = app.image().camera.as_ref().expect("camera").pose();
 	app.send(InputEvent::PointerMove {
-		x:       origin[0] + pose.origin[0] + 37.25 * pose.k,
-		y:       origin[1] + pose.origin[1] + 21.75 * pose.k,
+		x:       origin.x + pose.origin.x + 37.25 * pose.k,
+		y:       origin.y + pose.origin.y + 21.75 * pose.k,
 		pointer: Pointer::default(),
 		mods:    NONE,
 	});

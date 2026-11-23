@@ -9,7 +9,7 @@ use objc2::{
 use objc2_foundation::{NSArray, NSString, NSURL};
 
 use super::{app::StencilViewController, menu, text::ns, view::StencilView};
-use crate::{Event, HostError, Rect64, ShareData};
+use crate::{DRect, Event, HostError, ShareData};
 
 /// Shows the share sheet for `data` from `controller`, pointing at `anchor`
 /// in `view` (iPad popovers); [`Event::ShareFinished`] follows.
@@ -17,7 +17,7 @@ pub fn share(
 	view: &StencilView,
 	controller: &StencilViewController,
 	data: &ShareData,
-	anchor: Rect64,
+	anchor: DRect,
 ) -> Result<(), HostError> {
 	if data.is_empty() {
 		return Err(HostError::Failed(String::from("nothing to share")));

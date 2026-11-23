@@ -1,4 +1,4 @@
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::*;
 use crate::model::{
@@ -130,7 +130,7 @@ fn assert_matches_rebuild(doc: &Doc, rng: &mut Rng) {
 	assert_eq!(targets, fresh_targets);
 
 	for _ in 0..8 {
-		let area = Rect::new(
+		let area = DRect::new(
 			rng.range(-600.0, 600.0),
 			rng.range(-600.0, 600.0),
 			rng.range(0.0, 700.0),
@@ -142,7 +142,7 @@ fn assert_matches_rebuild(doc: &Doc, rng: &mut Rng) {
 		let mut want: Vec<Id> = shapes
 			.iter()
 			.copied()
-			.filter(|&id| !is_group(doc.shape(id).unwrap()) && doc.bounds(id).intersects(&area))
+			.filter(|&id| !is_group(doc.shape(id).unwrap()) && doc.bounds(id).touches(&area))
 			.collect();
 		want.sort_unstable();
 		assert_eq!(got, want, "query {area:?}");
@@ -432,7 +432,7 @@ fn queries_follow_moves_and_removes() {
 	]);
 	let found = |doc: &Doc, x: f64, y: f64| {
 		let mut out = Vec::new();
-		doc.query(Rect::new(x, y, 1.0, 1.0), &mut out);
+		doc.query(DRect::new(x, y, 1.0, 1.0), &mut out);
 		out.sort_unstable();
 		out
 	};
@@ -478,14 +478,14 @@ fn spatial_index_cost() {
 	let t = Instant::now();
 	for _ in 0..1_000 {
 		out.clear();
-		let area = Rect::new(rng.range(0.0, 48_000.0), rng.range(0.0, 49_000.0), 1920.0, 1080.0);
+		let area = DRect::new(rng.range(0.0, 48_000.0), rng.range(0.0, 49_000.0), 1920.0, 1080.0);
 		doc.query(area, &mut out);
 		hits += out.len();
 	}
 	let queried = t.elapsed();
 	let mut out = Vec::new();
 	let t = Instant::now();
-	doc.query(Rect::new(-1e6, -1e6, 2e6, 2e6), &mut out);
+	doc.query(DRect::new(-1e6, -1e6, 2e6, 2e6), &mut out);
 	let everything = t.elapsed();
 	println!(
 		"10k shapes: build {built:?}; 1k moves {moved:?} ({:?} each); 1k 1920x1080 queries \

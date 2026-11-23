@@ -35,7 +35,7 @@ use stencil_text::FontSystem;
 pub use self::file::{EXTENSION, FORMAT, file, open};
 use crate::{
 	doc::Doc,
-	geom::Rect,
+	geom::DRect,
 	model::{CodecError, Id, stx::StxError},
 };
 
@@ -57,7 +57,7 @@ pub struct Options {
 	/// The page area to show instead of the shapes' bounds: what reaches
 	/// outside it is cut off, and an area with no shapes still exports (its
 	/// page color). Without `ids`, only the shapes meeting it are written.
-	pub frame:      Option<Rect>,
+	pub frame:      Option<DRect>,
 }
 
 impl Default for Options {

@@ -19,6 +19,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 use stencil_kit::Theme;
+use stencil_math::Size;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, SpineWidth, Tags, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, NodeId, NodeKind, Plugin, Tag, Ui, gfx};
@@ -86,7 +87,7 @@ const SCALE: f32 = 2.0;
 /// Tern's default grid font size (px).
 const FONT: f32 = 13.0;
 /// The terminal cell (w, h) at [`FONT`] (Ioskeley Mono Term advances 0.6 em).
-const CELL: (f32, f32) = (7.8, 17.0);
+const CELL: Size = Size::new(7.8, 17.0);
 /// Default page width (CSS px).
 const WIDTH: u32 = 560;
 /// The surface an HTML figure opens.
@@ -265,7 +266,7 @@ fn render(input: &Path, opts: &Options, gfx: &mut Gfx) -> Result<bool, String> {
 		clippy::cast_precision_loss,
 		reason = "a page is a few hundred cells wide"
 	)]
-	let cols = (width as f32 / CELL.0) as u16;
+	let cols = (width as f32 / CELL.w) as u16;
 	let mut screen = Screen::with_config(cols, 50, Config { surfaces: true, ..Config::default() });
 	screen.set_surface_clock(1_000);
 	for message in &figure.messages {
@@ -397,7 +398,7 @@ fn draw(
 		font: FONT,
 		ui_font: FONT,
 		cell: CELL,
-		advance: CELL.0,
+		advance: CELL.w,
 		now,
 		visible: true,
 		sized_headings: false,

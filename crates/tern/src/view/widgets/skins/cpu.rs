@@ -19,6 +19,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::{DSize, DVec2};
 use stencil_ui::Tag;
 
 use super::{
@@ -49,7 +50,7 @@ const STEP_SECS: usize = 2;
 const LEVELS: (f32, f32) = (0.8, 0.95);
 /// The sparkline's width and height in user units (its CSS px), not
 /// counting [`DOT_ROOM`].
-const GRAPH: (f64, f64) = (40.0, 12.0);
+const GRAPH: DSize = DSize::new(40.0, 12.0);
 /// Room right of the sparkline for that dot.
 const DOT_ROOM: f64 = 2.0;
 
@@ -144,7 +145,7 @@ fn bars(m: &Meter) -> Vec<El> {
 /// The sparkline: icon, line over its area with a dot on the newest
 /// sample, the use now.
 fn graph(m: &Meter) -> Vec<El> {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let n = m.series.len().min(SPAN);
 	let recent = &m.series[m.series.len() - n..];
 	// 2 units of room above and below, for the dot.
@@ -152,7 +153,7 @@ fn graph(m: &Meter) -> Vec<El> {
 	let points: Vec<_> = recent
 		.iter()
 		.enumerate()
-		.map(|(i, &share)| Some((stencil_kit::meter::at(SPAN - n + i, SPAN), y(share))))
+		.map(|(i, &share)| Some(DVec2::new(stencil_kit::meter::at(SPAN - n + i, SPAN), y(share))))
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
 	let dot_y = recent.last().map_or(h - 2.0, |&v| (1.0 - y(v)) * h);

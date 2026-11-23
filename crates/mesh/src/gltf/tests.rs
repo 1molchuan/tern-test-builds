@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use stencil_color::{Rgba8, linear_to_srgb};
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_math::{DVec3, Vec2, Vec3};
 
 use super::*;
 use crate::{
@@ -134,8 +135,8 @@ fn near(a: &[f32], b: &[f32]) {
 	);
 }
 
-fn flat(points: &[[f32; 3]]) -> Vec<f32> {
-	points.iter().flatten().copied().collect()
+fn flat(points: &[Vec3]) -> Vec<f32> {
+	points.iter().flat_map(|p| p.to_array()).collect()
 }
 
 #[test]
@@ -217,7 +218,7 @@ fn interleaved_view_with_stride() {
 		"attributes": { "POSITION": position, "NORMAL": normal }
 	}]))));
 	near(&flat(&mesh.positions), &TRIANGLE);
-	assert_eq!(mesh.normals, [[0.0, 0.0, 1.0]; 3]);
+	assert_eq!(mesh.normals, [Vec3::new(0.0, 0.0, 1.0); 3]);
 }
 
 #[test]
@@ -274,7 +275,7 @@ fn every_mode_draws_as_lists() {
 	// The strip keeps the winding: both of its triangles face +z.
 	let strip = &mesh.indices[mesh.parts[2].range.start as usize + 3..][..6];
 	for tri in strip.as_chunks::<3>().0 {
-		let [a, b, c] = tri.map(|i| glam::Vec3::from(mesh.positions[i as usize]));
+		let [a, b, c] = tri.map(|i| mesh.positions[i as usize]);
 		assert!((b - a).cross(c - a).z > 0.0, "{tri:?}");
 	}
 }
@@ -311,8 +312,10 @@ fn skins_apply_at_the_stored_pose() {
 	let joints = doc
 		.accessor(json!({ "bufferView": joints, "componentType": 5121, "count": 3, "type": "VEC4" }));
 	let weights = doc.floats("VEC4", &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0]);
-	let mut inverse = glam::Mat4::IDENTITY.to_cols_array().to_vec();
-	inverse.extend(glam::Mat4::from_translation(glam::Vec3::new(0.0, -2.0, 0.0)).to_cols_array());
+	let mut inverse = stencil_math::Mat4::IDENTITY.to_cols_array().to_vec();
+	inverse.extend(
+		stencil_math::Mat4::from_translation(stencil_math::Vec3::new(0.0, -2.0, 0.0)).to_cols_array(),
+	);
 	let inverse = doc.floats("MAT4", &inverse);
 	let mesh = load(&doc.glb(json!({
 		"scenes": [{ "nodes": [0, 1] }],
@@ -357,7 +360,7 @@ fn hierarchy_instancing_and_mirroring() {
 		0.0, 0.0, 5.0, 1.0, 0.0, 5.0, 0.0, 1.0, 5.0, 0.0, 0.0, -5.0, 1.0, 0.0, -5.0, 0.0, 1.0, -5.0,
 	]);
 	assert_eq!(mesh.indices, [0, 1, 2, 3, 5, 4, 6, 7, 8, 9, 10, 11], "the mirror rewinds");
-	assert!(mesh.normals.iter().all(|n| *n == [0.0, 0.0, 1.0]));
+	assert!(mesh.normals.iter().all(|n| *n == Vec3::new(0.0, 0.0, 1.0)));
 }
 
 #[test]
@@ -367,7 +370,7 @@ fn far_scenes_rebase_onto_the_origin() {
 	let mut root = scene(json!([{ "attributes": { "POSITION": position } }]));
 	root["nodes"][0]["translation"] = json!([4_000_000.0, 0.0, 0.0]);
 	let mesh = load(&doc.glb(root));
-	assert_eq!(mesh.origin, [4_000_000.0, 0.0, 0.0]);
+	assert_eq!(mesh.origin, DVec3::new(4_000_000.0, 0.0, 0.0));
 	near(&flat(&mesh.positions), &TRIANGLE);
 }
 
@@ -392,7 +395,7 @@ fn first_camera_is_the_viewpoint() {
 	)));
 	let v = mesh.viewpoint.unwrap();
 	assert_eq!(
-		(v.position, v.direction, v.up),
+		(v.position.to_array(), v.direction.to_array(), v.up.to_array()),
 		([0.0, 0.0, 10.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0])
 	);
 	assert_eq!(v.fov, 0.8);
@@ -408,7 +411,7 @@ fn first_camera_is_the_viewpoint() {
 	}))));
 	let v = mesh.viewpoint.unwrap();
 	assert_eq!(v.fov, ORTHO_FOV);
-	near(&v.position, &[0.0, 0.0, 1.0 / (ORTHO_FOV * 0.5).tan()]);
+	near(&v.position.to_array(), &[0.0, 0.0, 1.0 / (ORTHO_FOV * 0.5).tan()]);
 }
 
 /// The stand-in field of view for orthographic cameras.
@@ -483,7 +486,7 @@ fn materials_map_onto_the_contract() {
 	assert_eq!(painted.metallic_map.as_ref().unwrap().channel, Some(Channel::B));
 	assert_eq!(painted.roughness_map.as_ref().unwrap().channel, Some(Channel::G));
 	assert_eq!(painted.occlusion_map.as_ref().unwrap().channel, Some(Channel::R));
-	assert_eq!((painted.normal_scale, painted.occlusion_strength), ([0.5; 2], 0.3));
+	assert_eq!((painted.normal_scale, painted.occlusion_strength), (Vec2::splat(0.5), 0.3));
 	near(&painted.emissive.unwrap(), &[linear_to_srgb(4.0), linear_to_srgb(2.0), 0.0]);
 	assert_eq!(painted.alpha_mode, AlphaMode::Mask(0.3));
 	assert!(!painted.one_sided && !painted.unlit);
@@ -666,14 +669,18 @@ fn draco_primitives_decode() {
 	let mesh = load(&glb(&serde_json::to_vec(&root).unwrap(), Some(&DRACO_BOX)));
 	assert_eq!((mesh.positions.len(), mesh.stats.triangles, mesh.stats.skipped), (24, 12, 0));
 	let bounds = mesh.bounds().unwrap();
-	near(&bounds.min, &[-0.5; 3]);
-	near(&bounds.max, &[0.5; 3]);
+	near(&bounds.min.to_array(), &[-0.5; 3]);
+	near(&bounds.max.to_array(), &[0.5; 3]);
 	for n in &mesh.normals {
-		assert_eq!(n.iter().filter(|c| c.abs() > 0.999).count(), 1, "axis-aligned unit normal {n:?}");
+		assert_eq!(
+			n.to_array().iter().filter(|c| c.abs() > 0.999).count(),
+			1,
+			"axis-aligned unit normal {n:?}"
+		);
 	}
 	// Every face points out of the cube.
 	for tri in mesh.indices.as_chunks::<3>().0 {
-		let [a, b, c] = tri.map(|i| glam::Vec3::from(mesh.positions[i as usize]));
+		let [a, b, c] = tri.map(|i| mesh.positions[i as usize]);
 		assert!((b - a).cross(c - a).dot(a + b + c) > 0.0);
 	}
 	// A broken stream drops the primitive.
@@ -755,11 +762,15 @@ fn meshopt_views_decode() {
 	]);
 	root["extensionsRequired"] = json!(["EXT_meshopt_compression", "KHR_meshopt_compression"]);
 	let mesh = load(&doc.glb(root));
-	let quad: [[f32; 3]; 4] =
-		[[0.0, 0.0, 0.0], [300.0, 0.0, 0.0], [0.0, 300.0, 0.0], [300.0, 300.0, 0.0]];
+	let quad: [Vec3; 4] = [
+		Vec3::ZERO,
+		Vec3::new(300.0, 0.0, 0.0),
+		Vec3::new(0.0, 300.0, 0.0),
+		Vec3::new(300.0, 300.0, 0.0),
+	];
 	assert_eq!(mesh.positions, [quad, quad].concat());
 	assert_eq!(mesh.indices, [0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
-	assert_eq!(mesh.uvs.as_ref().unwrap()[1], [500.0, 1.0]);
+	assert_eq!(mesh.uvs.as_ref().unwrap()[1], Vec2::new(500.0, 1.0));
 	assert_eq!(mesh.stats.skipped, 0);
 }
 
@@ -781,8 +792,8 @@ fn vertex_colors_flat_normals_and_flipped_uvs() {
 		Rgba8([0, half, 0, 255]),
 		Rgba8([0, 0, 255, 255])
 	]);
-	assert_eq!(mesh.normals, [[0.0; 3]; 3], "no normals: flat");
-	assert_eq!(mesh.uvs.unwrap(), [[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]);
+	assert_eq!(mesh.normals, [Vec3::ZERO; 3], "no normals: flat");
+	assert_eq!(mesh.uvs.unwrap(), [Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::ZERO]);
 	assert!(mesh.parts[0].mapped);
 }
 

@@ -14,9 +14,9 @@ use std::{
 	},
 };
 
-use glam::{Affine2, DVec2, Mat2, Vec2};
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
+use stencil_math::{Affine2, DRect, DVec2, Mat2, Size, Vec2};
 use tiny_skia::{PathSegment, Stroke};
 
 use crate::{
@@ -219,7 +219,7 @@ struct Inner {
 struct Prepared {
 	scale:  f32,
 	stroke: Option<Stroke>,
-	edges:  Arc<[[f32; 4]]>,
+	edges:  Arc<[[Vec2; 2]]>,
 }
 
 impl Path {
@@ -292,7 +292,7 @@ impl Path {
 		(style, key)
 	}
 
-	pub(crate) fn edges(&self, scale: f32, stroke: Option<&Stroke>) -> Arc<[[f32; 4]]> {
+	pub(crate) fn edges(&self, scale: f32, stroke: Option<&Stroke>) -> Arc<[[Vec2; 2]]> {
 		// Round upward to quarter octaves: zoom reuse never sacrifices the
 		// requested tolerance. Bound caches on long-lived, animated paths.
 		let scale = 2.0_f32.powf((scale.max(1e-6).log2() * 4.0).ceil() / 4.0);
@@ -327,7 +327,7 @@ impl Path {
 		} else {
 			&self.0.path
 		};
-		let edges: Arc<[[f32; 4]]> = flatten(path, 0.125 / scale).into();
+		let edges: Arc<[[Vec2; 2]]> = flatten(path, 0.125 / scale).into();
 		let mut cache = self.0.prepared.lock();
 		// Another thread may have prepared the same key meanwhile.
 		if let Some(edges) = find(&mut cache) {
@@ -484,13 +484,13 @@ pub fn stretch(transform: Affine2) -> f32 {
 	((a + b + ((a - b).powi(2) + 4.0 * c * c).sqrt()) * 0.5).sqrt()
 }
 
-fn edge(out: &mut Vec<[f32; 4]>, a: Vec2, b: Vec2) {
+fn edge(out: &mut Vec<[Vec2; 2]>, a: Vec2, b: Vec2) {
 	if a != b {
-		out.push([a.x, a.y, b.x, b.y]);
+		out.push([a, b]);
 	}
 }
 
-fn cubic(out: &mut Vec<[f32; 4]>, p: [Vec2; 4], tolerance: f32, depth: u32) {
+fn cubic(out: &mut Vec<[Vec2; 2]>, p: [Vec2; 4], tolerance: f32, depth: u32) {
 	// Control polygon deviation from the chord parameterization also catches
 	// collinear curves that turn back, unlike distance-to-infinite-line tests.
 	let e1 = p[1] - p[0].lerp(p[3], 1.0 / 3.0);
@@ -509,7 +509,7 @@ fn cubic(out: &mut Vec<[f32; 4]>, p: [Vec2; 4], tolerance: f32, depth: u32) {
 	cubic(out, [f, e, c, p[3]], tolerance, depth + 1);
 }
 
-fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[f32; 4]> {
+fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[Vec2; 2]> {
 	let mut edges = Vec::new();
 	let mut first = Vec2::ZERO;
 	let mut at = Vec2::ZERO;
@@ -568,7 +568,7 @@ pub struct Tiles {
 	pub bounds:     Rect,
 	/// Target corner of the grid.
 	#[cfg(test)]
-	pub corner:     [f32; 2],
+	pub corner:     Vec2,
 	pub size:       f32,
 	pub width:      usize,
 	pub height:     usize,
@@ -576,8 +576,8 @@ pub struct Tiles {
 	/// of each split bin, row by row.
 	pub count:      usize,
 	/// Edges under the transform's linear part: relative to its translation.
-	pub edges:      Vec<[f64; 4]>,
-	pub tile_edges: Vec<[f32; 4]>,
+	pub edges:      Vec<[DVec2; 2]>,
+	pub tile_edges: Vec<[Vec2; 2]>,
 	/// Indices into `tile_edges` by bin; lists past `count` are scratch kept
 	/// for their allocations.
 	pub bins:       Vec<Vec<u32>>,
@@ -625,7 +625,7 @@ struct Crowded {
 	/// Index of its record.
 	bin:    usize,
 	/// Top-left corner.
-	origin: [f64; 2],
+	origin: DVec2,
 	/// Side length.
 	size:   f32,
 	/// Splits above it, 0 for a grid bin.
@@ -635,9 +635,9 @@ struct Crowded {
 }
 
 /// Distance from `p` to the segment `e`.
-fn seg_dist(p: DVec2, e: [f64; 4]) -> f64 {
-	let a = DVec2::new(e[0], e[1]);
-	let ab = DVec2::new(e[2], e[3]) - a;
+fn seg_dist(p: DVec2, e: [DVec2; 2]) -> f64 {
+	let a = e[0];
+	let ab = e[1] - a;
 	let t = ((p - a).dot(ab) / ab.length_squared().max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
 	(p - (a + t * ab)).length()
 }
@@ -645,13 +645,13 @@ fn seg_dist(p: DVec2, e: [f64; 4]) -> f64 {
 /// Winding change from `from` to `to` across `list` (indices into `edges`),
 /// by the half-open rules of the shader's `edge_crossing`: chained segments
 /// count every crossing once.
-fn trace(edges: &[[f64; 4]], list: &[u32], from: DVec2, to: DVec2) -> i32 {
+fn trace(edges: &[[DVec2; 2]], list: &[u32], from: DVec2, to: DVec2) -> i32 {
 	let ray = to - from;
 	let mut winding = 0;
 	for &i in list {
 		let e = edges[i as usize];
-		let a = DVec2::new(e[0], e[1]) - from;
-		let b = DVec2::new(e[2], e[3]) - from;
+		let a = e[0] - from;
+		let b = e[1] - from;
 		let na = ray.perp_dot(a);
 		let nb = ray.perp_dot(b);
 		if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
@@ -666,20 +666,21 @@ fn trace(edges: &[[f64; 4]], list: &[u32], from: DVec2, to: DVec2) -> i32 {
 
 /// Clip before narrowing to f32: subtracting huge unbounded endpoints in a
 /// fragment loses the small cross products that determine local winding.
-fn tile_edge(e: [f64; 4], origin: [f64; 2], size: f64, pad: f64) -> Option<[f32; 4]> {
-	let delta = [e[2] - e[0], e[3] - e[1]];
+fn tile_edge(e: [DVec2; 2], origin: DVec2, size: f64, pad: f64) -> Option<[Vec2; 2]> {
+	let (ea, eb) = (e[0], e[1]);
+	let delta = eb - ea;
 	let mut lo = 0.0_f64;
 	let mut hi = 1.0_f64;
 	for axis in 0..2 {
 		let min = origin[axis] - pad;
 		let max = origin[axis] + size + pad;
 		if delta[axis] == 0.0 {
-			if e[axis] < min || e[axis] > max {
+			if ea[axis] < min || ea[axis] > max {
 				return None;
 			}
 		} else {
-			let a = (min - e[axis]) / delta[axis];
-			let b = (max - e[axis]) / delta[axis];
+			let a = (min - ea[axis]) / delta[axis];
+			let b = (max - ea[axis]) / delta[axis];
 			lo = lo.max(a.min(b));
 			hi = hi.min(a.max(b));
 			if lo > hi {
@@ -688,10 +689,14 @@ fn tile_edge(e: [f64; 4], origin: [f64; 2], size: f64, pad: f64) -> Option<[f32;
 		}
 	}
 	Some([
-		(delta[0].mul_add(lo, e[0]) - origin[0]) as f32,
-		(delta[1].mul_add(lo, e[1]) - origin[1]) as f32,
-		(delta[0].mul_add(hi, e[0]) - origin[0]) as f32,
-		(delta[1].mul_add(hi, e[1]) - origin[1]) as f32,
+		Vec2::new(
+			(delta[0].mul_add(lo, ea[0]) - origin.x) as f32,
+			(delta[1].mul_add(lo, ea[1]) - origin.y) as f32,
+		),
+		Vec2::new(
+			(delta[0].mul_add(hi, ea[0]) - origin.x) as f32,
+			(delta[1].mul_add(hi, ea[1]) - origin.y) as f32,
+		),
 	])
 }
 
@@ -702,12 +707,10 @@ const TILE_PX: f32 = 32.0;
 /// target, clipped to `visible` (empty: nothing visible). Intersects in f64
 /// before narrowing: a far-offscreen edge must not erase a viewport-sized
 /// span through cancellation.
-fn place(extent: [f64; 4], t: DVec2, visible: Rect) -> Rect {
-	let left = (t.x + extent[0]).max(f64::from(visible.x));
-	let top = (t.y + extent[1]).max(f64::from(visible.y));
-	let right = (t.x + extent[2]).min(f64::from(visible.right()));
-	let bottom = (t.y + extent[3]).min(f64::from(visible.bottom()));
-	Rect::new(left as f32, top as f32, (right - left) as f32, (bottom - top) as f32)
+fn place(extent: DRect, t: DVec2, visible: Rect) -> Rect {
+	let lo = (t + extent.origin()).max(visible.origin().as_dvec2());
+	let hi = (t + extent.max()).min(visible.max().as_dvec2());
+	Rect::from_origin_size(lo.as_vec2(), Size::from((hi - lo).as_vec2()))
 }
 
 /// The tiles of an outline's own grid that `bounds` (its target bounds
@@ -719,7 +722,7 @@ fn place(extent: [f64; 4], t: DVec2, visible: Rect) -> Rect {
 /// ([`grid_corner`]) is that corner as an `f32`: what it draws lies within half
 /// an `f32` step of the bins, far inside the device px each bin's edges
 /// reach past it.
-fn lattice(extent: [f64; 4], bounds: Rect, t: DVec2, scale: f32) -> ([f64; 2], usize, usize) {
+fn lattice(extent: DRect, bounds: Rect, t: DVec2, scale: f32) -> (DVec2, usize, usize) {
 	let size = f64::from(TILE_PX / scale);
 	// The first tile and the tile count between two offsets from the grid's
 	// corner.
@@ -728,22 +731,23 @@ fn lattice(extent: [f64; 4], bounds: Rect, t: DVec2, scale: f32) -> ([f64; 2], u
 		let end = (to / size).ceil().max(first + 1.0);
 		(first, (end - first) as usize)
 	};
-	let left = t.x + extent[0];
-	let top = t.y + extent[1];
+	let origin = extent.origin();
+	let left = t.x + origin.x;
+	let top = t.y + origin.y;
 	let (x, width) = span(f64::from(bounds.x) - left, f64::from(bounds.right()) - left);
 	let (y, height) = span(f64::from(bounds.y) - top, f64::from(bounds.bottom()) - top);
-	([extent[0] + x * size, extent[1] + y * size], width, height)
+	(origin + DVec2::new(x, y) * size, width, height)
 }
 
 /// The target corner the shader reads for a grid whose corner relative to
 /// translation `t` is `origin`.
-fn grid_corner(origin: [f64; 2], t: DVec2) -> [f32; 2] {
-	[(t.x + origin[0]) as f32, (t.y + origin[1]) as f32]
+fn grid_corner(origin: DVec2, t: DVec2) -> Vec2 {
+	(t + origin).as_vec2()
 }
 
 impl Tiles {
 	#[cfg(test)]
-	pub fn new(edges: &[[f32; 4]], transform: Affine2, visible: Rect, scale: f32) -> Option<Self> {
+	pub fn new(edges: &[[Vec2; 2]], transform: Affine2, visible: Rect, scale: f32) -> Option<Self> {
 		let mut tiles = Self::default();
 		let extent = tiles.local(edges, transform.matrix2, scale)?;
 		let t = transform.translation.as_dvec2();
@@ -765,7 +769,7 @@ impl Tiles {
 	/// paths and successive frames. The bins are a function of the edges,
 	/// `origin`, `width`, `height` and `scale`, never of the translation
 	/// itself.
-	fn bin(&mut self, origin: [f64; 2], width: usize, height: usize, scale: f32) {
+	fn bin(&mut self, origin: DVec2, width: usize, height: usize, scale: f32) {
 		self.tile_edges.clear();
 		self.sources.clear();
 		self.references.clear();
@@ -789,10 +793,11 @@ impl Tiles {
 			row.clear();
 		}
 		let size64 = f64::from(size);
-		let [bx, by] = origin;
+		let (bx, by) = (origin.x, origin.y);
 		for (i, e) in transformed.iter().enumerate() {
-			let lo = e[1].min(e[3]);
-			let hi = e[1].max(e[3]);
+			let (ya, yb) = (e[0].y, e[1].y);
+			let lo = ya.min(yb);
+			let hi = ya.max(yb);
 			let y0 = (((lo - pad - by) / size64).floor() as isize).max(0) as usize;
 			let y1 = (((hi + pad - by) / size64).floor() as isize).min(height as isize - 1);
 			if y1 < y0 as isize {
@@ -803,18 +808,19 @@ impl Tiles {
 				let origin_y = by + y as f64 * size64;
 				let top = origin_y - pad;
 				let bottom = top + size64 + 2.0 * pad;
-				let (a, b) = if e[1] == e[3] {
-					(e[0], e[2])
+				let (a, b) = if ya == yb {
+					(e[0].x, e[1].x)
 				} else {
-					let t0 = ((top - e[1]) / (e[3] - e[1])).clamp(0.0, 1.0);
-					let t1 = ((bottom - e[1]) / (e[3] - e[1])).clamp(0.0, 1.0);
-					((e[2] - e[0]).mul_add(t0, e[0]), (e[2] - e[0]).mul_add(t1, e[0]))
+					let t0 = ((top - ya) / (yb - ya)).clamp(0.0, 1.0);
+					let t1 = ((bottom - ya) / (yb - ya)).clamp(0.0, 1.0);
+					((e[1].x - e[0].x).mul_add(t0, e[0].x), (e[1].x - e[0].x).mul_add(t1, e[0].x))
 				};
 				let x0 = (((a.min(b) - pad - bx) / size64).floor() as isize).max(0) as usize;
 				let x1 = (((a.max(b) + pad - bx) / size64).floor() as isize).min(width as isize - 1);
 				if x1 >= x0 as isize {
 					for x in x0..=x1 as usize {
-						if let Some(edge) = tile_edge(*e, [bx + x as f64 * size64, origin_y], size64, pad)
+						if let Some(edge) =
+							tile_edge(*e, DVec2::new(bx + x as f64 * size64, origin_y), size64, pad)
 						{
 							bins[y * width + x].push(tile_edges.len() as u32);
 							tile_edges.push(edge);
@@ -833,7 +839,7 @@ impl Tiles {
 			// References use the same tile-local f32 position as the shader.
 			while row
 				.iter()
-				.any(|&i| transformed[i][1] == ry || transformed[i][3] == ry)
+				.any(|&i| transformed[i][0].y == ry || transformed[i][1].y == ry)
 			{
 				local_y = local_y.next_up();
 				ry = origin_y + f64::from(local_y);
@@ -841,9 +847,10 @@ impl Tiles {
 			crossings.clear();
 			for &i in row {
 				let e = transformed[i];
-				if (e[1] <= ry && ry < e[3]) || (e[3] <= ry && ry < e[1]) {
-					let x = (e[2] - e[0]).mul_add((ry - e[1]) / (e[3] - e[1]), e[0]);
-					crossings.push((x, if e[3] > e[1] { 1 } else { -1 }));
+				let (ya, yb) = (e[0].y, e[1].y);
+				if (ya <= ry && ry < yb) || (yb <= ry && ry < ya) {
+					let x = (e[1].x - e[0].x).mul_add((ry - ya) / (yb - ya), e[0].x);
+					crossings.push((x, if yb > ya { 1 } else { -1 }));
 				}
 			}
 			crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
@@ -883,7 +890,7 @@ impl Tiles {
 				self.bins[i].clear();
 				self.crowded.push(Crowded {
 					bin:    i,
-					origin: [bx + (i % width) as f64 * size64, by + (i / width) as f64 * size64],
+					origin: origin + DVec2::new((i % width) as f64, (i / width) as f64) * size64,
 					size:   self.size,
 					depth:  0,
 					edges:  start..self.crowded_edges.len(),
@@ -896,9 +903,9 @@ impl Tiles {
 	}
 
 	/// Fills `edges` with `source` under `linear` and returns their bounds
-	/// padded by a device px, `[left, top, right, bottom]`; `None` when there
-	/// are none or some are not finite.
-	fn local(&mut self, source: &[[f32; 4]], linear: Mat2, scale: f32) -> Option<[f64; 4]> {
+	/// padded by a device px; `None` when there are none or some are not
+	/// finite.
+	fn local(&mut self, source: &[[Vec2; 2]], linear: Mat2, scale: f32) -> Option<DRect> {
 		self.edges.clear();
 		let mut min = DVec2::splat(f64::INFINITY);
 		let mut max = DVec2::splat(f64::NEG_INFINITY);
@@ -910,20 +917,20 @@ impl Tiles {
 			)
 		};
 		for e in source {
-			let a = point(e[0], e[1]);
-			let b = point(e[2], e[3]);
+			let a = point(e[0].x, e[0].y);
+			let b = point(e[1].x, e[1].y);
 			if !a.is_finite() || !b.is_finite() {
 				return None;
 			}
 			min = min.min(a).min(b);
 			max = max.max(a).max(b);
-			self.edges.push([a.x, a.y, b.x, b.y]);
+			self.edges.push([a, b]);
 		}
 		if self.edges.is_empty() {
 			return None;
 		}
 		let pad = 1.0 / f64::from(scale);
-		Some([min.x - pad, min.y - pad, max.x + pad, max.y + pad])
+		Some(DRect::from_corners(min - DVec2::splat(pad), max + DVec2::splat(pad)))
 	}
 
 	/// Appends the bins in use to `out` as the data rows `path_cov` reads,
@@ -951,7 +958,7 @@ impl Tiles {
 		let records = out.len();
 		out.resize(records + self.count * 2, [0.0; 4]);
 		let edge_base = (out.len() + offset) as u32;
-		out.extend_from_slice(&self.tile_edges);
+		out.extend_from_slice(bytemuck::cast_slice::<[Vec2; 2], [f32; 4]>(&self.tile_edges));
 		let lists = out.len() - base;
 		let bins = self.bins[..self.count].iter().zip(&self.references);
 		for (i, (bin, reference)) in bins.enumerate() {
@@ -1013,13 +1020,13 @@ impl Tiles {
 			}
 			for &i in &self.parent {
 				let e = self.edges[i as usize];
-				let x0 = cell(e[0].min(e[2]) - pad - origin[0]);
-				let x1 = cell(e[0].max(e[2]) + pad - origin[0]);
-				let y0 = cell(e[1].min(e[3]) - pad - origin[1]);
-				let y1 = cell(e[1].max(e[3]) + pad - origin[1]);
+				let lo = e[0].min(e[1]) - DVec2::splat(pad) - origin;
+				let hi = e[0].max(e[1]) + DVec2::splat(pad) - origin;
+				let (x0, x1) = (cell(lo.x), cell(hi.x));
+				let (y0, y1) = (cell(lo.y), cell(hi.y));
 				for y in y0..=y1 {
 					for x in x0..=x1 {
-						let corner = [origin[0] + x as f64 * sub, origin[1] + y as f64 * sub];
+						let corner = origin + DVec2::new(x as f64, y as f64) * sub;
 						if tile_edge(e, corner, sub, pad).is_some() {
 							parts[y * factor + x].push(i);
 						}
@@ -1039,10 +1046,10 @@ impl Tiles {
 		self.splits.resize(self.count, [0, 0]);
 		self.splits[bin] = [factor as u32, first as u32];
 		let [rx, ry, winding] = self.references[bin];
-		let from = DVec2::new(origin[0] + f64::from(rx), origin[1] + f64::from(ry));
+		let from = origin + DVec2::new(f64::from(rx), f64::from(ry));
 		let sub = f64::from(size);
 		let corner_of =
-			|j: usize| [origin[0] + (j % factor) as f64 * sub, origin[1] + (j / factor) as f64 * sub];
+			|j: usize| origin + DVec2::new((j % factor) as f64, (j / factor) as f64) * sub;
 		if self.listed.len() < self.edges.len() {
 			self.listed.resize(self.edges.len(), false);
 		}
@@ -1050,9 +1057,7 @@ impl Tiles {
 		self.anchors.clear();
 		for j in 0..factor * factor {
 			let corner = corner_of(j);
-			let at = |local: Vec2| {
-				DVec2::new(corner[0] + f64::from(local.x), corner[1] + f64::from(local.y))
-			};
+			let at = |local: Vec2| corner + local.as_dvec2();
 			// Keep the reference off every edge, where the shader's f32 test
 			// could put it on the other side. Only the sub-bin's candidates
 			// come that near: every other edge stays `pad` away from it.
@@ -1141,7 +1146,7 @@ impl Tiles {
 	/// `path_cov` finds them.
 	#[cfg(test)]
 	fn leaf(&self, p: Vec2) -> (usize, Vec2) {
-		let rel = p - Vec2::from(self.corner);
+		let rel = p - self.corner;
 		let cell = (rel / self.size).floor();
 		let mut bin = cell.y as usize * self.width + cell.x as usize;
 		let mut local = rel - cell * self.size;
@@ -1208,10 +1213,10 @@ fn relocate(rows: &mut [[f32; 4]], bins: usize, lists: usize, from: usize, to: u
 
 /// Completes the header rows of a block [`Tiles::encode`] wrote: the grid's
 /// target `corner` and how its winding fills.
-fn head(rows: &mut [[f32; 4]], corner: [f32; 2], rule: FillRule, antialias: bool) {
+fn head(rows: &mut [[f32; 4]], corner: Vec2, rule: FillRule, antialias: bool) {
 	let flag = |on: bool| f32::from(u8::from(on));
-	rows[0][0] = corner[0];
-	rows[0][1] = corner[1];
+	rows[0][0] = corner.x;
+	rows[0][1] = corner.y;
 	rows[1][1] = flag(rule == FillRule::EvenOdd);
 	rows[1][2] = flag(antialias);
 }
@@ -1285,11 +1290,11 @@ struct Outline {
 	/// The path whose curves these are (the last one drawn, of equal ones).
 	path:   Path,
 	/// Its flattened edges ([`Path::edges`]).
-	edges:  Arc<[[f32; 4]]>,
+	edges:  Arc<[[Vec2; 2]]>,
 	/// Bounds of the edges under the linear part padded by a device px,
-	/// relative to the translation, `[left, top, right, bottom]`; `None`
-	/// when there are none or some are not finite.
-	padded: Option<[f64; 4]>,
+	/// relative to the translation; `None` when there are none or some are
+	/// not finite.
+	padded: Option<DRect>,
 	/// Plan that last drew it.
 	used:   u64,
 }
@@ -1502,7 +1507,8 @@ impl TileCache {
 			return None;
 		}
 		let (origin, width, height) = lattice(extent, bounds, t, scale);
-		let placed = Placed { outline: outline.id, origin: origin.map(f64::to_bits), width, height };
+		let placed =
+			Placed { outline: outline.id, origin: origin.to_array().map(f64::to_bits), width, height };
 		let base = data.len();
 		let full = self.cached.len() >= CACHED_GRIDS || self.bytes >= CACHED_BYTES;
 		match self.cached.entry(placed) {
@@ -1709,12 +1715,12 @@ impl PathStore {
 				return None;
 			}
 			let size = f64::from(step);
-			let width = ((extent[2] - extent[0]) / size).ceil().max(1.0) as usize;
-			let height = ((extent[3] - extent[1]) / size).ceil().max(1.0) as usize;
+			let width = (extent.size().w / size).ceil().max(1.0) as usize;
+			let height = (extent.size().h / size).ceil().max(1.0) as usize;
 			if width.saturating_mul(height) > STORE_GRID_BINS {
 				return None;
 			}
-			tiles.bin([extent[0], extent[1]], width, height, scale);
+			tiles.bin(extent.origin(), width, height, scale);
 			if tiles.count * 2 + tiles.tile_edges.len() + 2 > STORE_BLOCK_ROWS {
 				return None;
 			}
@@ -1747,7 +1753,7 @@ impl PathStore {
 
 #[derive(Clone, Copy, Debug)]
 struct Stored {
-	extent: [f64; 4],
+	extent: DRect,
 	step:   f32,
 	width:  usize,
 	height: usize,
@@ -1776,8 +1782,7 @@ impl Stored {
 		// Rebased cropped grids can round their reference points differently.
 		// Keep the original inline path unless the old encoder uses this
 		// exact grid, including the origin it sends the shader.
-		if origin != [self.extent[0], self.extent[1]] || width != self.width || height != self.height
-		{
+		if origin != self.extent.origin() || width != self.width || height != self.height {
 			return None;
 		}
 		let base = data.len();
@@ -2082,9 +2087,9 @@ mod tests {
 		let coarse = p.edges(1.0, None);
 		let fine = p.edges(64.0, None);
 		assert!(fine.len() > coarse.len());
-		assert!(fine.contains(&[10.0, 0.0, 0.0, 0.0]));
-		assert!(fine.contains(&[30.0, 0.0, 20.0, 0.0]));
-		assert!(!fine.contains(&[10.0, 0.0, 20.0, 0.0]));
+		assert!(fine.contains(&[Vec2::new(10.0, 0.0), Vec2::new(0.0, 0.0)]));
+		assert!(fine.contains(&[Vec2::new(30.0, 0.0), Vec2::new(20.0, 0.0)]));
+		assert!(!fine.contains(&[Vec2::new(10.0, 0.0), Vec2::new(20.0, 0.0)]));
 	}
 
 	/// Winding at `p` from a horizontal ray to the right across every edge.
@@ -2092,10 +2097,11 @@ mod tests {
 		let mut winding = 0;
 		let py = f64::from(p.y);
 		for e in &tiles.edges {
-			if (e[1] <= py && py < e[3]) || (e[3] <= py && py < e[1]) {
-				let at = e[0] + (py - e[1]) / (e[3] - e[1]) * (e[2] - e[0]);
+			let (ya, yb) = (e[0].y, e[1].y);
+			if (ya <= py && py < yb) || (yb <= py && py < ya) {
+				let at = e[0].x + (py - ya) / (yb - ya) * (e[1].x - e[0].x);
 				if at > f64::from(p.x) {
-					winding += if e[3] > e[1] { 1 } else { -1 };
+					winding += if yb > ya { 1 } else { -1 };
 				}
 			}
 		}
@@ -2105,7 +2111,7 @@ mod tests {
 	/// Winding at `p` as `path_cov` finds it: its bin's reference winding
 	/// plus the crossings of the bin's edges from the reference to `p`.
 	fn bin_winding(tiles: &Tiles, p: Vec2) -> i32 {
-		let cross = |a: Vec2, b: Vec2| a.x * b.y - a.y * b.x;
+		let cross = |a: Vec2, b: Vec2| a.perp_dot(b);
 		let (cell, local) = tiles.leaf(p);
 		let reference = tiles.references[cell];
 		let r = Vec2::new(reference[0], reference[1]);
@@ -2113,8 +2119,8 @@ mod tests {
 		let mut winding = reference[2] as i32;
 		for &index in &tiles.bins[cell] {
 			let e = tiles.tile_edges[index as usize];
-			let a = Vec2::new(e[0], e[1]) - r;
-			let b = Vec2::new(e[2], e[3]) - r;
+			let a = e[0] - r;
+			let b = e[1] - r;
 			let na = cross(ray, a);
 			let nb = cross(ray, b);
 			if (na <= 0.0 && nb > 0.0) || (nb <= 0.0 && na > 0.0) {
@@ -2224,7 +2230,7 @@ mod tests {
 	/// The bounds and rows a fresh binning of `edges` under `transform`
 	/// appends to data holding `base` rows.
 	fn fresh(
-		edges: &[[f32; 4]],
+		edges: &[[Vec2; 2]],
 		transform: Affine2,
 		scale: f32,
 		base: usize,
@@ -2462,7 +2468,7 @@ mod tests {
 			..StrokeStyle::default()
 		};
 		let edges = p.edges(1.0, Some(&stroke.to_skia()));
-		assert!(edges.iter().any(|e| e[0] < 0.0 || e[2] < 0.0));
+		assert!(edges.iter().any(|e| e[0].x < 0.0 || e[1].x < 0.0));
 		assert!(edges.len() >= 12);
 		let mut scene = crate::Scene::new();
 		scene.stroke_path(

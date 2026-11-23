@@ -60,6 +60,7 @@ use std::{
 
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, InlinePaintCx, Interest,
 	NodeId, SpanMemo,
@@ -241,8 +242,8 @@ impl Default for GlyphReveal {
 			duration_ms: 300.0,
 			stagger_ms:  18.0,
 			from:        gfx::GlyphEffect {
-				offset:  [0.0, 0.0],
-				scale:   [0.96; 2],
+				offset:  Vec2::ZERO,
+				scale:   Vec2::splat(0.96),
 				opacity: 0.0,
 				blur:    4.0,
 			},
@@ -259,14 +260,19 @@ pub struct GlyphTransition {
 	pub stagger_ms:  f64,
 	/// Arrival travel in CSS pixels; exits travel in the opposite direction.
 	/// Numeric rolls use its vertical magnitude (or one font em when zero).
-	pub offset:      [f32; 2],
+	pub offset:      Vec2,
 	/// Maximum arrival/exit Gaussian sigma in local CSS pixels.
 	pub blur:        f32,
 }
 
 impl Default for GlyphTransition {
 	fn default() -> Self {
-		Self { duration_ms: 350.0, stagger_ms: 12.0, offset: [0.0, 8.0], blur: 3.0 }
+		Self {
+			duration_ms: 350.0,
+			stagger_ms:  12.0,
+			offset:      Vec2::new(0.0, 8.0),
+			blur:        3.0,
+		}
 	}
 }
 
@@ -789,8 +795,8 @@ impl ElementExtension for Glyphs {
 						.max(finite(effect.scale[1]).abs());
 					let reach =
 						64.0_f32.max(glyph.size * 2.0) * scale + 3.0 * finite(effect.blur).max(0.0);
-					let x = relative[0] + glyph.at[0] + finite(effect.offset[0]);
-					let y = relative[1] + glyph.at[1] + finite(effect.offset[1]);
+					let x = relative.x + glyph.at.x + finite(effect.offset[0]);
+					let y = relative.y + glyph.at.y + finite(effect.offset[1]);
 					bounds =
 						bounds.union(&gfx::Rect::new(x - reach, y - reach, 2.0 * reach, 2.0 * reach));
 				}
@@ -818,7 +824,7 @@ impl ElementExtension for Glyphs {
 		span: NodeId,
 		memo: &mut SpanMemo,
 		run: &text::GlyphRun,
-		inline: [f32; 2],
+		inline: Vec2,
 		baseline: f32,
 		out: &mut Vec<gfx::GlyphEffect>,
 	) -> bool {
@@ -849,7 +855,8 @@ impl ElementExtension for Glyphs {
 					.position(|saved| saved.font == run.font && saved.glyph.glyph == glyph.glyph)
 					.unwrap_or(0);
 			}
-			let at = [relative[0] + inline[0] + glyph.x, relative[1] + inline[1] + baseline + glyph.y];
+			let at =
+				Vec2::new(relative.x + inline.x + glyph.x, relative.y + inline.y + baseline + glyph.y);
 			out.push(entry.sample(ci, first + within, doc.now, at));
 			within += 1;
 		}
@@ -894,7 +901,7 @@ impl ElementExtension for Glyphs {
 					continue;
 				}
 				for captured in &cluster.glyphs {
-					let next_at = [at[0] + captured.paint_offset[0], at[1] + captured.paint_offset[1]];
+					let next_at = at + captured.paint_offset;
 					if let Some(previous) = paint
 						&& (!Rc::ptr_eq(previous, &captured.paint) || paint_at != next_at)
 					{
@@ -926,11 +933,11 @@ impl ElementExtension for Glyphs {
 						},
 					};
 					let (key, x) =
-						keys.key(&captured.glyph, (at[0] + captured.at[0]) * cx.scale + cx.offset[0]);
+						keys.key(&captured.glyph, (at.x + captured.at.x) * cx.scale + cx.offset[0]);
 					glyphs.push(gfx::GlyphInstance {
 						key: gfx::GlyphKey(key.0),
 						x:   (x - cx.offset[0]) / cx.scale,
-						y:   cx.snap_y(at[1] + captured.at[1]),
+						y:   cx.snap_y(at.y + captured.at.y),
 					});
 					effects.push(exit_effect(captured.effect, *offset, *scale, *blur, t));
 				}
@@ -1096,7 +1103,7 @@ struct CssMotion {
 	/// [`text_layout`] of the entry's target when its snapshot was captured.
 	fingerprint: u64,
 	/// The owner's box resolves percentage offsets and blur.
-	size:        [f32; 2],
+	size:        Size,
 	/// Numeric roll direction: 1 rolls up, -1 down.
 	direction:   f32,
 }
@@ -1119,7 +1126,7 @@ enum MorphDrive {
 /// Old presentation retained until the replacement text is shaped.
 struct PendingMorph {
 	old:     GlyphSnapshot,
-	origin:  [f32; 2],
+	origin:  Vec2,
 	live:    usize,
 	start:   f64,
 	numeric: Option<f32>,
@@ -1134,7 +1141,7 @@ impl PendingMorph {
 				millis(options.duration_ms),
 				millis(options.stagger_ms),
 				options.offset,
-				[1.0; 2],
+				Vec2::ONE,
 				options.blur,
 			),
 			MorphDrive::Css(pending) => {
@@ -1163,17 +1170,15 @@ impl PendingMorph {
 		let origin = doc.content_origin(snapshot.anchor);
 		// Keep the old presentation in the new anchor's space (e.g. a
 		// right-aligned label moves its own box when its width changes).
-		let delta = [self.origin[0] - origin[0], self.origin[1] - origin[1]];
+		let delta = self.origin - origin;
 		for glyph in self
 			.old
 			.clusters
 			.iter_mut()
 			.flat_map(|cluster| &mut cluster.glyphs)
 		{
-			glyph.at[0] += delta[0];
-			glyph.at[1] += delta[1];
-			glyph.paint_offset[0] += delta[0];
-			glyph.paint_offset[1] += delta[1];
+			glyph.at += delta;
+			glyph.paint_offset += delta;
 		}
 		if let Some(config) = &mut css {
 			config.stamp = TextStamp::of(doc, target, doc.layout_revision(doc.root()));
@@ -1247,9 +1252,9 @@ enum MotionKind {
 		/// Matched old clusters are drawn only through the new run.
 		used:    Vec<bool>,
 		/// Arrival travel; exits travel the opposite way.
-		offset:  [f32; 2],
+		offset:  Vec2,
 		/// Arrival and exit scale.
-		scale:   [f32; 2],
+		scale:   Vec2,
 		/// Arrival and exit blur.
 		blur:    f32,
 	},
@@ -1271,7 +1276,7 @@ struct ShiftedPaint {
 	/// The captured paint.
 	source: Rc<gfx::Paint>,
 	/// Where `paint` lies.
-	at:     [f32; 2],
+	at:     Vec2,
 	/// `source` moved to `at`.
 	paint:  gfx::Paint,
 }
@@ -1282,7 +1287,7 @@ fn emit_ghosts(
 	glyphs: &[gfx::GlyphInstance],
 	effects: &[gfx::GlyphEffect],
 	source: &Rc<gfx::Paint>,
-	at: [f32; 2],
+	at: Vec2,
 	paints: &mut Vec<ShiftedPaint>,
 ) {
 	if matches!(source.as_ref(), gfx::Paint::Solid(_)) {
@@ -1295,15 +1300,15 @@ fn emit_ghosts(
 		.unwrap_or_else(|| {
 			paints.push(ShiftedPaint {
 				source: Rc::clone(source),
-				at:     [0.0; 2],
+				at:     Vec2::ZERO,
 				paint:  source.as_ref().clone(),
 			});
 			paints.len() - 1
 		});
 	let cached = &mut paints[index];
-	let delta = [at[0] - cached.at[0], at[1] - cached.at[1]];
-	if delta != [0.0; 2] {
-		cached.paint.translate(delta[0], delta[1]);
+	let delta = at - cached.at;
+	if delta != Vec2::ZERO {
+		cached.paint.translate(delta.x, delta.y);
 		cached.at = at;
 	}
 	scene.glyphs_effects(glyphs, effects, &cached.paint);
@@ -1333,8 +1338,8 @@ fn unit(now: f64, start: f64, duration: f64, delay: f64) -> f32 {
 fn lerp(from: gfx::GlyphEffect, to: gfx::GlyphEffect, t: f32) -> gfx::GlyphEffect {
 	let mix = |a: f32, b: f32| a + (b - a) * t;
 	gfx::GlyphEffect {
-		offset:  [mix(from.offset[0], to.offset[0]), mix(from.offset[1], to.offset[1])],
-		scale:   [mix(from.scale[0], to.scale[0]), mix(from.scale[1], to.scale[1])],
+		offset:  from.offset.lerp(to.offset, t),
+		scale:   from.scale.lerp(to.scale, t),
 		opacity: mix(from.opacity, to.opacity),
 		blur:    mix(from.blur, to.blur),
 	}
@@ -1343,15 +1348,13 @@ fn lerp(from: gfx::GlyphEffect, to: gfx::GlyphEffect, t: f32) -> gfx::GlyphEffec
 /// An exiting glyph's `effect` at exit progress `t`.
 fn exit_effect(
 	mut effect: gfx::GlyphEffect,
-	offset: [f32; 2],
-	scale: [f32; 2],
+	offset: Vec2,
+	scale: Vec2,
 	blur: f32,
 	t: f32,
 ) -> gfx::GlyphEffect {
-	effect.offset[0] -= offset[0] * t;
-	effect.offset[1] -= offset[1] * t;
-	effect.scale[0] += (scale[0] - effect.scale[0]) * t;
-	effect.scale[1] += (scale[1] - effect.scale[1]) * t;
+	effect.offset -= offset * t;
+	effect.scale += (scale - effect.scale) * t;
 	effect.opacity *= 1.0 - t;
 	effect.blur += blur * t;
 	effect
@@ -1421,7 +1424,7 @@ impl Entry {
 
 	/// The effect of glyph `glyph` of cluster `cluster`, painted at `at`, at
 	/// `now`.
-	fn sample(&self, cluster: usize, glyph: usize, now: f64, at: [f32; 2]) -> gfx::GlyphEffect {
+	fn sample(&self, cluster: usize, glyph: usize, now: f64, at: Vec2) -> gfx::GlyphEffect {
 		let Some(motion) = &self.motion else {
 			return self.values.get(cluster).copied().unwrap_or_default();
 		};
@@ -1436,8 +1439,7 @@ impl Entry {
 					.and_then(|i| old.clusters[i].glyphs.get(glyph))
 				{
 					let mut from = previous.effect;
-					from.offset[0] += previous.at[0] - at[0];
-					from.offset[1] += previous.at[1] - at[1];
+					from.offset += previous.at - at;
 					lerp(from, gfx::GlyphEffect::default(), t)
 				} else {
 					lerp(
@@ -1654,8 +1656,7 @@ fn change_glyph_text(
 						.get(&(cluster.node, cluster.source.start as u32))
 				{
 					let delta = doc.relative_origin(anchor, entry.snapshot.anchor);
-					glyph.effect = entry
-						.sample(ci, index, doc.now, [glyph.at[0] + delta[0], glyph.at[1] + delta[1]]);
+					glyph.effect = entry.sample(ci, index, doc.now, glyph.at + delta);
 				}
 			}
 		}
@@ -1734,9 +1735,9 @@ fn css_owner(doc: &Document, node: NodeId) -> Option<NodeId> {
 }
 
 /// The box that resolves percentages in an effect's CSS settings.
-fn owner_size(doc: &Document, owner: NodeId) -> [f32; 2] {
+fn owner_size(doc: &Document, owner: NodeId) -> Size {
 	let layout = doc.node(owner).layout();
-	[layout.width, layout.height]
+	Size::new(layout.width, layout.height)
 }
 
 /// The current authored progress, before deciding who drives the motion.
@@ -1766,21 +1767,22 @@ fn css_duration(style: &ComputedStyle) -> f64 {
 fn css_config(doc: &Document, owner: NodeId, was_controlled: bool, direction: f32) -> CssMotion {
 	let p = properties();
 	let style = &doc.node(owner).style().computed;
-	let [width, height] = owner_size(doc, owner);
+	let size = owner_size(doc, owner);
+	let (width, height) = (size.w, size.h);
 	let mode = text_effect(style);
 	let progress = css_progress(doc, owner);
 	let controlled =
 		was_controlled || mode == TextEffect::Reveal || css_controlled(doc, owner, progress);
 	let offset = match style.get(p.offset) {
-		Value::LengthPair(lengths) => [
+		Value::LengthPair(lengths) => Vec2::new(
 			lengths[0].resolve(&style.length_context(width)),
 			lengths[1].resolve(&style.length_context(height)),
-		],
-		_ => [0.0; 2],
+		),
+		_ => Vec2::ZERO,
 	};
 	let scale = match style.get(p.scale) {
 		Value::NumberPair(values) => *values,
-		_ => [1.0; 2],
+		_ => Vec2::ONE,
 	};
 	let duration = css_duration(style);
 	CssMotion {
@@ -1797,7 +1799,7 @@ fn css_config(doc: &Document, owner: NodeId, was_controlled: bool, direction: f3
 		duration,
 		stamp: TextStamp::default(),
 		fingerprint: 0,
-		size: [width, height],
+		size,
 		direction,
 	}
 }
@@ -1859,11 +1861,11 @@ fn hash_holder(
 	let l = doc.node(holder).layout();
 	holder.hash(h);
 	let relative = doc.relative_origin(holder, anchor);
-	for value in relative
+	for value in [relative.x, relative.y]
 		.into_iter()
 		.chain([l.width, l.height])
-		.chain(l.border)
-		.chain(l.padding)
+		.chain(l.border.to_array())
+		.chain(l.padding.to_array())
 	{
 		h.write_u32(value.to_bits());
 	}
@@ -2140,8 +2142,8 @@ mod tests {
 		let values: Vec<_> = (0..slots.len())
 			.map(|i| gfx::GlyphEffect {
 				opacity: i as f32 / slots.len() as f32,
-				offset:  [2.0, 3.0],
-				scale:   [1.1, 0.9],
+				offset:  Vec2::new(2.0, 3.0),
+				scale:   Vec2::new(1.1, 0.9),
 				blur:    2.0,
 			})
 			.collect();
@@ -2208,7 +2210,7 @@ mod tests {
 			stagger_ms: 0.0,
 			..Default::default()
 		});
-		let sample = |doc: &Document| glyphs(doc).entries[&node].sample(0, 0, doc.now, [0.0; 2]);
+		let sample = |doc: &Document| glyphs(doc).entries[&node].sample(0, 0, doc.now, Vec2::ZERO);
 		assert_eq!(sample(&doc).opacity, 0.0);
 		doc.seek_animations(50.0);
 		assert!((sample(&doc).opacity - 0.5).abs() < 0.001);
@@ -2509,7 +2511,7 @@ mod tests {
 		};
 		assert!(matched.iter().all(Option::is_some));
 		assert_eq!(used.iter().filter(|&&used| !used).count(), 1);
-		assert_eq!(*scale, [0.75, 1.25]);
+		assert_eq!(*scale, Vec2::new(0.75, 1.25));
 		doc.update(50.0);
 		let entry = &glyphs(&doc).entries[&node];
 		let glyph = &entry.snapshot.clusters[0].glyphs[0];
@@ -2529,7 +2531,7 @@ mod tests {
 			panic!("CSS numeric expected");
 		};
 		assert_eq!(matched, &[Some(0), None, Some(2)]);
-		assert_eq!(*offset, [0.0, 20.0]);
+		assert_eq!(*offset, Vec2::new(0.0, 20.0));
 		doc.set_reduced_motion(true);
 		doc.flush();
 		assert!(!doc.glyph_effects_active(node));
@@ -2733,7 +2735,7 @@ mod tests {
 		doc.append_text(moved, "ab");
 		doc.append_text(still, "cd");
 		// Only `moved`'s two clusters travel.
-		let far = gfx::GlyphEffect { offset: [0.0, 40.0], ..Default::default() };
+		let far = gfx::GlyphEffect { offset: Vec2::new(0.0, 40.0), ..Default::default() };
 		doc.set_glyph_effects(parent, &[far, far]);
 		let base = gfx::Rect::new(0.0, 0.0, 10.0, 10.0);
 		let grows = |doc: &Document, node| glyphs(doc).ink_reach(doc, node, base) != base;

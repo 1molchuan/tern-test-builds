@@ -102,9 +102,6 @@ pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
-/// Public dependency: [`Layer::transform`] and the path, mesh and paint
-/// transforms are `glam` types; callers name them through this re-export.
-pub use glam;
 #[cfg(target_os = "macos")]
 pub use external::ExternalImage;
 pub use gpu::Error;
@@ -128,7 +125,7 @@ pub use shader_patch::patch_wgsl;
 #[cfg(feature = "shader-patch")]
 pub use shader_patch::{ShaderPatch, set_shader_patch};
 pub use slots::{SlotId, SlotValue};
-pub use stencil_geom::{Point, Rect, Size};
+pub use stencil_math::{Insets, Rect, Size, Vec2};
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient, SvgReveal};
 pub use timing::FrameTimings;

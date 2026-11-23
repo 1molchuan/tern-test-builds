@@ -46,6 +46,7 @@ use stencil_color::Rgba8;
 use stencil_icons::Icon;
 use stencil_image::{Bitmap, Format, Info};
 use stencil_kit::{IconButton, MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_math::{Rect, Size, Vec2};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType,
@@ -274,7 +275,7 @@ pub struct ImageView {
 	/// Load timings.
 	timings:     Timings,
 	/// The pointer over the stage (stage px).
-	pointer:     Option<[f32; 2]>,
+	pointer:     Option<Vec2>,
 	/// The pixel under it.
 	readout:     Option<(u32, u32, Rgba8)>,
 	/// A copy waiting for the still's exact pixels to be decoded again: a
@@ -297,7 +298,7 @@ pub struct ImageView {
 	/// A tap raised the strip until then (ms).
 	strip_until: Option<f64>,
 	/// The view's size last tick.
-	view:        [f32; 2],
+	view:        Size,
 	/// A mouse wheel zooms about the pointer instead of panning.
 	wheel_zoom:  bool,
 	/// In a picture-in-picture glance: fitted, no input.
@@ -465,7 +466,7 @@ impl ImageView {
 			shown_frame: None,
 			hover: false,
 			strip_until: None,
-			view: [0.0, 0.0],
+			view: Size::new(0.0, 0.0),
 			wheel_zoom: false,
 			glance: false,
 			parked: false,
@@ -596,7 +597,7 @@ impl ImageView {
 				s if s.w > 0.0 && s.h > 0.0 => s,
 				_ => ui.viewport,
 			};
-			let target = [w * ui.scale, h * ui.scale];
+			let target = Size::new(w * ui.scale, h * ui.scale);
 			self.decode = Some(work::spawn(Decode::new(bytes, target), waker.clone()));
 		} else {
 			self.decode = None;
@@ -618,15 +619,15 @@ impl ImageView {
 	}
 
 	/// The image's size at 100% (CSS px), for picture-in-picture's aspect.
-	pub fn intrinsic(&self) -> Option<(f32, f32)> {
+	pub fn intrinsic(&self) -> Option<Size> {
 		let cam = self.camera.as_ref()?;
-		let [w, h] = cam.size();
-		Some((w * cam.unit(), h * cam.unit()))
+		let size = cam.size();
+		Some(size * cam.unit())
 	}
 
-	/// Where the image is in the view: `[x, y, w, h]` in stage CSS px (for
-	/// overlays and compare checks); `None` before its size is known.
-	pub fn image_rect(&self) -> Option<[f32; 4]> {
+	/// Where the image is in the view, in stage CSS px (for overlays and
+	/// compare checks); `None` before its size is known.
+	pub fn image_rect(&self) -> Option<Rect> {
 		self.camera.as_ref().map(Camera::rect)
 	}
 
@@ -636,11 +637,11 @@ impl ImageView {
 		if target != self.stage {
 			return false;
 		}
-		let (Some(cam), Some([px, py])) = (self.camera.as_ref(), self.local(ui, x, y)) else {
+		let (Some(cam), Some(p)) = (self.camera.as_ref(), self.local(ui, x, y)) else {
 			return true;
 		};
-		let [rx, ry, w, h] = cam.rect();
-		px < rx || py < ry || px > rx + w || py > ry + h
+		let r = cam.rect();
+		p.x < r.x || p.y < r.y || p.x > r.right() || p.y > r.bottom()
 	}
 
 	/// Why the image cannot be shown (for the file view's error card).
@@ -726,7 +727,7 @@ impl ImageView {
 		let zoom = self.camera.as_ref().map_or(100.0, |c| c.zoom() * 100.0);
 		match (&self.content, &self.info) {
 			(Content::Vector(v), _) => {
-				let [w, h] = v.size();
+				let Size { w, h } = v.size();
 				ImageFacts {
 					width: w.round() as u32,
 					height: h.round() as u32,
@@ -756,7 +757,7 @@ impl ImageView {
 	}
 
 	/// Zooms to `zoom` about `anchor` (stage px; the center when `None`).
-	pub fn zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: Zoom, anchor: Option<[f32; 2]>) {
+	pub fn zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: Zoom, anchor: Option<Vec2>) {
 		let instant = ui.reduced_motion;
 		let dpr = ui.scale;
 		let Some(cam) = &mut self.camera else {
@@ -794,7 +795,7 @@ impl ImageView {
 
 	/// The pixel under stage point `at`, with its color when known now: a
 	/// still's from its exact pixels, decoded again when released.
-	fn read(&mut self, at: Option<[f32; 2]>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
+	fn read(&mut self, at: Option<Vec2>, dpr: f32) -> Option<(u32, u32, Rgba8)> {
 		let at = at?;
 		let cam = self.camera.as_ref()?;
 		let (x, y) = cam.pixel_at(at)?;
@@ -832,8 +833,7 @@ impl ImageView {
 			return more;
 		};
 		let size = ui.box_size(self.stage);
-		let size = [size.w, size.h];
-		if size[0] <= 0.0 || size[1] <= 0.0 {
+		if size.is_empty() {
 			// Hidden (another tab, another mode): only the cover stays.
 			if !self.parked {
 				self.parked = true;
@@ -1006,14 +1006,14 @@ impl ImageView {
 		if ui.has_class(self.ph, "on") {
 			return;
 		}
-		let [x, y, w, h] = cam.rect();
+		let r = cam.rect();
 		ui.set_style(
 			self.ph,
 			InlineStyle::new()
-				.with(P::Left, x)
-				.with(P::Top, y)
-				.with(P::Width, w)
-				.with(P::Height, h),
+				.with(P::Left, r.x)
+				.with(P::Top, r.y)
+				.with(P::Width, r.w)
+				.with(P::Height, r.h),
 		);
 		ui.add_class(self.ph, "on");
 	}
@@ -1098,7 +1098,7 @@ impl ImageView {
 			match out {
 				Decoded::Info(info) => {
 					self.density = density(&self.name, &info);
-					let size = [info.width as f32, info.height as f32];
+					let size = Size::new(info.width as f32, info.height as f32);
 					let unit = 1.0 / self.density;
 					// A reload of the same picture keeps the zoom.
 					if let Some(cam) = self.camera.as_mut().filter(|c| c.size() == size) {
@@ -1193,7 +1193,7 @@ impl ImageView {
 				ui.set_attr(
 					self.stage,
 					"aria-label",
-					format!("{}, {} by {}", self.name, size[0].round(), size[1].round()),
+					format!("{}, {} by {}", self.name, size.w.round(), size.h.round()),
 				);
 				ui.set_text(self.err, "");
 				ui.remove_class(self.err, "on");
@@ -1296,7 +1296,7 @@ impl ImageView {
 	}
 
 	/// Stage px of viewport point (`x`, `y`).
-	fn local<A: 'static>(&self, ui: &Ui<A>, x: f32, y: f32) -> Option<[f32; 2]> {
+	fn local<A: 'static>(&self, ui: &Ui<A>, x: f32, y: f32) -> Option<Vec2> {
 		ui.to_local(self.stage, x, y)
 	}
 
@@ -1343,7 +1343,7 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 		Content::Anim(p) => p.bitmap().cloned(),
 		Content::Vector(vec) => {
 			// Rendered once, capped at 16 Mpx, for an explicit copy.
-			let [w, h] = vec.size();
+			let Size { w, h } = vec.size();
 			let scale = ui.scale.max(1.0).min((16e6 / (w * h).max(1.0)).sqrt());
 			let limits = stencil_image::Limits { side: 16_384, pixels: 16_000_000 };
 			vec.svg.rasterize(scale, None, limits).ok().map(|b| {
@@ -1439,7 +1439,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 				{
 					p.step(forward);
 				} else {
-					nudge(ui, v, [if forward { -NUDGE } else { NUDGE }, 0.0]);
+					nudge(ui, v, Vec2::new(if forward { -NUDGE } else { NUDGE }, 0.0));
 				}
 				ui.mark_paint(v.stage);
 			})
@@ -1447,7 +1447,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Home | Key::End if plain => {
 			with(app, id, |ui, v| {
-				let h = v.camera.as_ref().map_or_default(|c| c.view()[1]);
+				let h = v.camera.as_ref().map_or_default(|c| c.view().h);
 				let dy = match key {
 					Key::Up => NUDGE,
 					Key::Down => -NUDGE,
@@ -1456,7 +1456,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 					Key::Home => f32::MAX / 4.0,
 					_ => -f32::MAX / 4.0,
 				};
-				nudge(ui, v, [0.0, dy]);
+				nudge(ui, v, Vec2::new(0.0, dy));
 			})
 			.is_some()
 		},
@@ -1469,7 +1469,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// Pans the image by `delta` within bounds.
-fn nudge<A: 'static>(ui: &mut Ui<A>, v: &mut ImageView, delta: [f32; 2]) {
+fn nudge<A: 'static>(ui: &mut Ui<A>, v: &mut ImageView, delta: Vec2) {
 	let instant = ui.reduced_motion;
 	if let Some(cam) = &mut v.camera {
 		cam.nudge(delta, instant);
@@ -1527,7 +1527,7 @@ fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if let Some(cam) = &mut v.camera {
 			cam.drag_start(at);
 			v.velocity.reset();
-			v.velocity.add(time, f64::from(at[0]), f64::from(at[1]));
+			v.velocity.add(time, f64::from(at.x), f64::from(at.y));
 			ui.set_pointer_capture(target);
 			ui.add_class(v.stage, "dragging");
 		}
@@ -1541,7 +1541,7 @@ fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		let at = v.local(ui, x, y)?;
 		if let Some(cam) = v.camera.as_mut().filter(|c| c.dragging()) {
 			cam.drag_to(at);
-			v.velocity.add(time, f64::from(at[0]), f64::from(at[1]));
+			v.velocity.add(time, f64::from(at.x), f64::from(at.y));
 			v.space_moved |= v.space;
 			ui.mark_paint(v.stage);
 			return None;
@@ -1566,12 +1566,12 @@ fn up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	with(app, id, |ui, v| {
 		let instant = ui.reduced_motion;
 		ui.remove_class(v.stage, "dragging");
-		let (vx, vy) = v.velocity.velocity(time);
+		let velocity = v.velocity.velocity(time);
 		if let Some(cam) = &mut v.camera
 			&& cam.dragging()
 		{
-			cam.drag_end([vx as f32, vy as f32], instant);
-			if touch && vx.hypot(vy) < 50.0 && matches!(v.content, Content::Anim(_)) {
+			cam.drag_end(velocity.as_vec2(), instant);
+			if touch && velocity.length() < 50.0 && matches!(v.content, Content::Anim(_)) {
 				v.strip_until = Some(time + STRIP_MS);
 			}
 		}
@@ -1585,7 +1585,7 @@ fn lost<A: EditorHost>(app: &mut A, id: u64) {
 		let instant = ui.reduced_motion;
 		ui.remove_class(v.stage, "dragging");
 		if let Some(cam) = &mut v.camera {
-			cam.drag_end([0.0, 0.0], instant);
+			cam.drag_end(Vec2::ZERO, instant);
 		}
 	});
 }
@@ -1641,9 +1641,9 @@ fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (mut delta, time, x, y) = (ev.delta, ev.time, ev.x, ev.y);
 	if ev.mods.shift && !ev.precise {
-		delta = [delta[1], delta[0]];
+		delta = Vec2::new(delta.y, delta.x);
 	}
-	let notch = !ev.precise && delta[1] != 0.0;
+	let notch = !ev.precise && delta.y != 0.0;
 	let claimed = with(app, id, |ui, v| {
 		if v.glance {
 			return None;
@@ -1651,7 +1651,7 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if notch && v.wheel_zoom {
 			let instant = ui.reduced_motion;
 			let at = v.local(ui, x, y)?;
-			v.camera.as_mut()?.wheel_zoom(delta[1], at, instant);
+			v.camera.as_mut()?.wheel_zoom(delta.y, at, instant);
 		} else {
 			let cam = v.camera.as_mut()?;
 			if !cam.pannable() {

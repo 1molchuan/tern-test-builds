@@ -22,6 +22,7 @@ use std::{
 };
 
 use serde::Serialize;
+use stencil_platform::Rect;
 use stencil_ui::{
 	Document,
 	a11y::touch::{self, Kind},
@@ -40,8 +41,8 @@ pub struct Line {
 	pub kind:    &'static str,
 	/// The element's class path from `<body>`.
 	pub path:    String,
-	/// Its border box: x, y, width, height (window px).
-	pub rect:    [f32; 4],
+	/// Its border box (window px).
+	pub rect:    Rect,
 	/// The other element's class path ([`touch::Finding::other`]).
 	pub other:   Option<String>,
 	/// [`touch::Finding::measure`].
@@ -74,7 +75,7 @@ pub fn audit(doc: &mut Document) -> (touch::Report, Vec<Line>) {
 		.map(|f| Line {
 			kind:    f.kind.name(),
 			path:    dump::paths(doc, f.node).0,
-			rect:    [f.rect.x, f.rect.y, f.rect.w, f.rect.h],
+			rect:    f.rect,
 			other:   f.other.map(|o| dump::paths(doc, o).0),
 			measure: f.measure,
 		})
@@ -134,7 +135,13 @@ pub fn overlay(png: &Path, out: &Path, width: f32, lines: &[Line]) -> Result<(),
 			continue;
 		};
 		let [r, g, b] = color(kind);
-		let [x, y, rw, rh] = line.rect.map(|v| (v * scale).round() as i64);
+		let rect = line.rect;
+		let (x, y, rw, rh) = (
+			(rect.x * scale).round() as i64,
+			(rect.y * scale).round() as i64,
+			(rect.w * scale).round() as i64,
+			(rect.h * scale).round() as i64,
+		);
 		let edge = scale.round().max(2.0) as i64;
 		let mut paint = |px: i64, py: i64| {
 			if (0..w).contains(&px) && (0..h).contains(&py) {

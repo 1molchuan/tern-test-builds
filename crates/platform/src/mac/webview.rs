@@ -95,8 +95,7 @@ use objc2_web_kit::{
 use super::webcall::Driver;
 use super::{view::StencilView, webinput, webstore};
 use crate::{
-	Event, Rect64, Size64, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId,
-	WebViewLook,
+	DRect, Event, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	keycodes::vk,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
@@ -638,7 +637,7 @@ impl WebView {
 		view: &StencilView,
 		id: WebViewId,
 		url: &str,
-		rect: Rect64,
+		rect: DRect,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
 	) -> (Retained<Self>, Retained<Watcher>) {
@@ -790,8 +789,8 @@ pub(super) fn isolated_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> 
 }
 
 /// `rect` as an `NSRect` in the (flipped) view's coordinates.
-pub(super) const fn frame(rect: Rect64) -> NSRect {
-	NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.width.max(0.0), rect.height.max(0.0)))
+pub(super) const fn frame(rect: DRect) -> NSRect {
+	NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.w.max(0.0), rect.h.max(0.0)))
 }
 
 /// Instance variables of [`WebFrame`].
@@ -919,7 +918,7 @@ struct Entry {
 	dock:    Retained<NSView>,
 	/// Where the page shows (view points; the bounding box of a
 	/// transformed page).
-	rect:    Cell<Rect64>,
+	rect:    Cell<DRect>,
 	/// How it shows.
 	look:    RefCell<WebViewLook>,
 	/// `tilt`'s layer mask while its corners are uneven.
@@ -1003,7 +1002,7 @@ pub(super) struct Placement<'a> {
 	/// The view drawing the page, filling `tilt`.
 	pub content: &'a NSView,
 	/// Where the page shows (view points).
-	pub rect:    Rect64,
+	pub rect:    DRect,
 	/// How it shows.
 	pub look:    &'a RefCell<WebViewLook>,
 	/// `tilt`'s layer mask while its corners are uneven.
@@ -1032,15 +1031,15 @@ impl Placement<'_> {
 		self.frame.setFrame(frame(shown));
 		let look = self.look.borrow();
 		let zoomed = (look.zoom - 1.0).abs() > 1e-6;
-		let size = Size64::from(look.size);
-		let size = Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height };
+		let size = look.size.as_dsize();
+		let size = DRect { x: 0.0, y: 0.0, w: size.w, h: size.h };
 		let (inner, bounds, transform) = match &look.transform {
 			None => {
-				let inner = Rect64 { x: rect.x - shown.x, y: rect.y - shown.y, ..rect };
+				let inner = rect - shown.origin();
 				let bounds = if zoomed {
 					size
 				} else {
-					Rect64 { x: 0.0, y: 0.0, ..rect }
+					DRect { x: 0.0, y: 0.0, ..rect }
 				};
 				(inner, bounds, None)
 			},
@@ -1052,7 +1051,7 @@ impl Placement<'_> {
 		// interactive page is not re-rasterized on every repaint.
 		let shrunk = transform
 			.is_some()
-			.then(|| (rect.width / size.width.max(1.0)).max(rect.height / size.height.max(1.0)));
+			.then(|| (rect.w / size.w.max(1.0)).max(rect.h / size.h.max(1.0)));
 		drop(look);
 		// A scaled page's scale is AppKit's own, on `tilt`'s layer (its
 		// bounds over its frame): a layer transform left from a tilt goes
@@ -1092,13 +1091,13 @@ impl Placement<'_> {
 	}
 
 	/// The part of the page's rectangle its clip leaves.
-	pub fn shown(&self) -> Rect64 {
+	pub fn shown(&self) -> DRect {
 		let rect = self.rect;
 		self
 			.look
 			.borrow()
 			.clip
-			.map_or(rect, |clip| intersect(rect, clip.into()))
+			.map_or(rect, |clip| intersect(rect, clip.as_drect()))
 	}
 
 	/// Applies the look: opacity, pointer input, corners and holes.
@@ -1127,9 +1126,8 @@ impl Placement<'_> {
 		let size = self.content.frame().size;
 		drop(look);
 		if let Some(layer) = self.tilt.layer() {
-			let path = uneven.map(|radius| {
-				rounded(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height }, radius)
-			});
+			let path = uneven
+				.map(|radius| rounded(DRect { x: 0.0, y: 0.0, w: size.width, h: size.height }, radius));
 			set_mask(&layer, self.corners, path.as_deref().map(|p| &**p));
 		}
 		self.cut_holes();
@@ -1258,7 +1256,7 @@ impl WebViews {
 		id: WebViewId,
 		view: &StencilView,
 		url: &str,
-		rect: Rect64,
+		rect: DRect,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
 	) {
@@ -1311,7 +1309,7 @@ impl WebViews {
 	/// Moves web view `id` to `rect` and, with `look`, restyles it. Both go
 	/// into one arrangement: the page never lays out at the new rectangle
 	/// under the look it is leaving (a pop's card rect at zoom 1).
-	pub fn update(&self, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+	pub fn update(&self, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 		let Some(entry) = self.entry(id) else {
 			return;
 		};

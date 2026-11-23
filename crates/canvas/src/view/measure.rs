@@ -2,7 +2,7 @@
 //! the layout the renderer draws ([`crate::text::layout`]), so autosized
 //! boxes fit their text exactly.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_text::FontSystem;
 
 use crate::{

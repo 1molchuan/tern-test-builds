@@ -341,7 +341,7 @@ fn line_rects<A: 'static>(
 				.map_or_else(|| caret.map_or(block.y + block.h, |r| r.y + r.h), |r| r.y);
 			gfx::Rect::new(block.x, top, block.w, (bottom - top).max(0.0))
 		};
-		rects.push(gfx::Rect::new(rect.x - column.x, rect.y - column.y, rect.w, rect.h));
+		rects.push(rect - column.origin());
 	}
 	rects
 }

@@ -583,8 +583,8 @@ fn show_row(
 ) -> bool {
 	let stage = app.ui.rect(app.stage.root());
 	let zoom = super::zoom::factor(app);
-	let left = side.x + side.w + ROW_GAP;
-	let w = (ROW_WIDTH * zoom).min(stage.x + stage.w - EDGE - left);
+	let left = side.max().x + ROW_GAP;
+	let w = (ROW_WIDTH * zoom).min(stage.max().x - EDGE - left);
 	let h = (ROW_HEIGHT * zoom).min(stage.h - 2.0 * EDGE);
 	if w < ROW_MIN_WIDTH * zoom || h < ROW_MIN_WIDTH * zoom * 0.5 {
 		return false;
@@ -646,7 +646,7 @@ fn show_row(
 	// card with the same fixed-box placement used by the anchored card.
 	let top = stencil_ui::placement::place_fixed(
 		Rect::new(row.y, row.x, 0.0, 0.0),
-		[h, w],
+		[h, w].into(),
 		Rect::new(stage.y, stage.x, stage.h, stage.w),
 		0.0,
 		EDGE,
@@ -654,7 +654,7 @@ fn show_row(
 		stencil_ui::placement::Overflow::Prefer,
 	)
 	.x;
-	let notch = (row.y + row.h * 0.5 - top).clamp(NOTCH_INSET * zoom, h - NOTCH_INSET * zoom);
+	let notch = (row.center().y - top).clamp(NOTCH_INSET * zoom, h - NOTCH_INSET * zoom);
 	app.ui.toggle_class(frame.root, "up", top < row.y);
 	app.ui.set_style(
 		frame.root,
@@ -871,7 +871,7 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 	let h = ((if page { HEIGHT + 60.0 } else { HEIGHT }) * zoom).min(vh - 2.0 * EDGE);
 	let placed = stencil_ui::placement::place_fixed(
 		at,
-		[w, h],
+		[w, h].into(),
 		Rect::new(0.0, 0.0, vw, vh),
 		GAP,
 		EDGE,

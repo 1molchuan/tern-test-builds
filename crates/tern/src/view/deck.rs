@@ -398,14 +398,14 @@ struct Due {
 	/// The span holding its glyph, which the fit sizes and moves.
 	glyph:  NodeId,
 	/// The face's box (window px).
-	size:   [f32; 2],
+	size:   stencil_ui::gfx::Size,
 	/// The face's zoom
 	/// ([`Document::zoom_of`](stencil_ui::Document::zoom_of)).
 	zoom:   stencil_ui::Zoom,
 	/// The glyph's size (em of the face's).
 	scale:  f32,
 	/// The glyph's offset from where it lays out (the face's px).
-	offset: [f32; 2],
+	offset: stencil_ui::gfx::Vec2,
 }
 
 /// Sizes and centers the session icon of each text face ([`face`]) its size
@@ -438,12 +438,11 @@ pub fn fit_faces(app: &mut Tern) {
 			Some(&AttrValue::Num(at)) if at == f64::from(zoom.factor())
 		);
 		let size = ui.box_size(node);
-		let size = [size.w, size.h];
 		// Laid out at no size (a hidden strip): fitted once it shows.
-		if fitted || size[0] <= 0.0 || size[1] <= 0.0 {
+		if fitted || size.w <= 0.0 || size.h <= 0.0 {
 			continue;
 		}
-		due.push(Due { node, glyph, size, zoom, scale: 1.0, offset: [0.0; 2] });
+		due.push(Due { node, glyph, size, zoom, scale: 1.0, offset: stencil_ui::gfx::Vec2::ZERO });
 	}
 	if due.is_empty() {
 		return;
@@ -466,7 +465,7 @@ pub fn fit_faces(app: &mut Tern) {
 		else {
 			return false;
 		};
-		d.scale = FACE_INK * d.size[0].min(d.size[1]) / ink.w.max(ink.h);
+		d.scale = FACE_INK * d.size.w.min(d.size.h) / ink.w.max(ink.h);
 		true
 	});
 	for d in &due {
@@ -479,15 +478,18 @@ pub fn fit_faces(app: &mut Tern) {
 		let Some(ink) = ui.glyph_ink(d.node) else {
 			return false;
 		};
-		let [w, h] = d.size;
-		d.offset = [d.zoom.local((w - ink.w) / 2.0 - ink.x), d.zoom.local((h - ink.h) / 2.0 - ink.y)];
+		let (w, h) = (d.size.w, d.size.h);
+		d.offset = stencil_ui::gfx::Vec2::new(
+			d.zoom.local((w - ink.w) / 2.0 - ink.x),
+			d.zoom.local((h - ink.h) / 2.0 - ink.y),
+		);
 		true
 	});
 	for d in &due {
 		ui.style(d.glyph)
 			.set(Property::Position, Keyword::Relative)
-			.set(Property::Left, d.offset[0])
-			.set(Property::Top, d.offset[1]);
+			.set(Property::Left, d.offset.x)
+			.set(Property::Top, d.offset.y);
 	}
 }
 

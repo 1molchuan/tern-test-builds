@@ -476,7 +476,7 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 	let app = session.app();
 	assert_eq!(app.session.focus_id(), Some(shell), "the focus stays on the owner");
 	let pip = app.session.pip(block).expect("it floats");
-	assert_eq!((pip.owner, pip.natural), (shell, Some((1024.0, 700.0))));
+	assert_eq!((pip.owner, pip.natural), (shell, Some(stencil_ui::gfx::Size::new(1024.0, 700.0))));
 	assert_eq!(
 		app.session
 			.pane(block)
@@ -527,7 +527,10 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 		&json!({ "op": "viewport", "block": block, "width": 800, "height": 600 }),
 	);
 	assert!(ok, "{viewport}");
-	assert_eq!(session.app().session.pip(block).and_then(|p| p.natural), Some((800.0, 600.0)));
+	assert_eq!(
+		session.app().session.pip(block).and_then(|p| p.natural),
+		Some(stencil_ui::gfx::Size::new(800.0, 600.0))
+	);
 	let (bad, ok) = run(&mut session, &d.socket, &json!({ "op": "goto", "block": block }));
 	assert!(!ok);
 	assert_eq!(bad["error"]["kind"], "invalid", "{bad}");
@@ -705,7 +708,11 @@ fn an_agents_page_shows_in_other_tabs_while_it_works_and_the_users_own_stays_put
 	// What a window does before it syncs its web views (headless has none).
 	automation::keep_live(app);
 	let slot = app.ui.web_slot(page).expect("its web view");
-	assert_eq!(slot.offstage, Some([1280.0, 800.0]), "out of sight, it stays live at its size");
+	assert_eq!(
+		slot.offstage,
+		Some(stencil_ui::gfx::Size::new(1280.0, 800.0)),
+		"out of sight, it stays live at its size"
+	);
 	pip::stash_all(app);
 	assert_eq!(shown(&mut session, block), true, "brought back");
 

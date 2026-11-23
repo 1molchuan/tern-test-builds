@@ -497,11 +497,11 @@ impl Worker {
 			match op {
 				Op::Begin(begin) => self.begin_pass(replay, begin),
 				Op::End => self.end_pass(replay),
-				Op::Viewport([x, y, width, height]) => self.gl.viewport(
-					x.round() as i32,
-					y.round() as i32,
-					width.round() as i32,
-					height.round() as i32,
+				Op::Viewport(rect) => self.gl.viewport(
+					rect.x.round() as i32,
+					rect.y.round() as i32,
+					rect.w.round() as i32,
+					rect.h.round() as i32,
 				),
 				Op::Scissor([x, y, width, height]) => {
 					if !replay.scissoring {
@@ -628,7 +628,7 @@ impl Worker {
 				replay.scissoring = true;
 			}
 			if let Load::Clear(color) = begin.load {
-				gl.clear_buffer_f32_slice(glow::COLOR, 0, &color);
+				gl.clear_buffer_f32_slice(glow::COLOR, 0, &color.0);
 			}
 		}
 		replay.pass = Some(Pass { skip: false, fbo: Some(fbo), begin, area });

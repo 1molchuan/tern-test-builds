@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	BeforeInput, DragData, DragOps, DropOp, EditCommand, HostRequest, InputEvent, Modifiers,
 	Pointer, PointerButton,
@@ -15,11 +16,11 @@ use crate::markdown::{
 };
 
 /// The viewport point of source offset `at` (the middle of its caret).
-fn point(app: &mut App, at: usize) -> (f32, f32) {
+fn point(app: &mut App, at: usize) -> Vec2 {
 	let (md, ui, _) = app.parts();
 	let pos = md.editor.pos_of(at);
 	let r = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
-	(r.x, r.y + r.h / 2.0)
+	Vec2::new(r.x, r.y + r.h / 2.0)
 }
 
 /// Selects source offsets `anchor..head`.
@@ -148,12 +149,12 @@ fn right_click(app: &mut App, x: f32, y: f32) {
 fn the_menus_copy_without_a_selection_copies_the_block_under_it() {
 	let text = "Intro\n\n## Second heading\n\n- [ ] a task\n- other\n";
 	let mut app = app(text);
-	let (x, y) = point(&mut app, text.find("heading").expect("heading"));
+	let Vec2 { x, y } = point(&mut app, text.find("heading").expect("heading"));
 	right_click(&mut app, x, y);
 	assert!(app.md().editor.state().selection.empty());
 	menu_command(&mut app, 1, EditCommand::Copy);
 	assert_eq!(copied(&mut app).0.as_deref(), Some("## Second heading"));
-	let (x, y) = point(&mut app, text.find("task").expect("task"));
+	let Vec2 { x, y } = point(&mut app, text.find("task").expect("task"));
 	right_click(&mut app, x, y);
 	menu_command(&mut app, 1, EditCommand::Copy);
 	assert_eq!(copied(&mut app).0.as_deref(), Some("- [ ] a task"), "an item, in its list");
@@ -237,7 +238,7 @@ fn a_paste_without_text_asks_the_host_for_an_image_it_then_inserts() {
 fn dropped_files_and_urls_land_after_the_block_each_its_own() {
 	let text = "First paragraph.\n\nSecond paragraph.\n\nThird.\n";
 	let mut app = app(text);
-	let (x, y) = point(&mut app, text.find("graph.\n\nThird").expect("second") + 4);
+	let Vec2 { x, y } = point(&mut app, text.find("graph.\n\nThird").expect("second") + 4);
 	let data = DragData {
 		files: vec![PathBuf::from("/docs/img/cat photo.png"), PathBuf::from("/docs/notes.pdf")],
 		urls: vec![String::from("https://example.com/a")],
@@ -245,7 +246,7 @@ fn dropped_files_and_urls_land_after_the_block_each_its_own() {
 	};
 	drag(&mut app, x, y, &data);
 	let line = drop_line(&mut app).expect("the drop line shows");
-	let (_, below) = point(&mut app, text.find("Third").expect("third"));
+	let Vec2 { y: below, .. } = point(&mut app, text.find("Third").expect("third"));
 	assert!(line.y > y && line.y < below, "between the second and third blocks: {line:?}");
 	drop_at(&mut app, x, y, data);
 	assert_eq!(
@@ -263,7 +264,7 @@ fn dropped_files_and_urls_land_after_the_block_each_its_own() {
 fn a_drop_on_the_first_half_of_a_block_lands_before_it() {
 	let text = "Alpha block.\n\nBeta block.\n";
 	let mut app = app(text);
-	let (x, y) = point(&mut app, text.find("Beta").expect("beta") + 1);
+	let Vec2 { x, y } = point(&mut app, text.find("Beta").expect("beta") + 1);
 	let data = DragData { files: vec![PathBuf::from("/elsewhere/a.gif")], ..DragData::default() };
 	drop_at(&mut app, x, y, data);
 	assert_eq!(app.text(), "Alpha block.\n\n![a](/elsewhere/a.gif)\n\nBeta block.\n");
@@ -274,7 +275,7 @@ fn a_drop_on_the_first_half_of_a_block_lands_before_it() {
 fn dropped_text_is_markdown_and_fills_an_empty_block() {
 	let text = "Top\n\n\n\nBottom\n";
 	let mut app = app(text);
-	let (x, y) = point(&mut app, "Top\n\n".len());
+	let Vec2 { x, y } = point(&mut app, "Top\n\n".len());
 	let data = DragData { text: Some(String::from("A **strong** idea")), ..DragData::default() };
 	drop_at(&mut app, x, y, data);
 	assert_eq!(app.text(), "Top\n\nA **strong** idea\n\nBottom\n");
@@ -286,7 +287,7 @@ fn text_dropped_inside_code_goes_in_as_typed() {
 	let text = "```js\nlet a;\n```\n";
 	let mut app = app(text);
 	let at = text.find(';').expect("semicolon");
-	let (x, y) = point(&mut app, at);
+	let Vec2 { x, y } = point(&mut app, at);
 	let data = DragData { text: Some(String::from(" = *b*")), ..DragData::default() };
 	drag(&mut app, x, y, &data);
 	let line = drop_line(&mut app).expect("a caret shows where");
@@ -304,7 +305,7 @@ fn a_read_only_document_refuses_drops() {
 		let (md, ui, _) = app.parts();
 		md.set_editable(ui, false);
 	}
-	let (x, y) = point(&mut app, 4);
+	let Vec2 { x, y } = point(&mut app, 4);
 	let data = DragData { urls: vec![String::from("https://example.com")], ..DragData::default() };
 	drag(&mut app, x, y, &data);
 	assert!(drop_line(&mut app).is_none());

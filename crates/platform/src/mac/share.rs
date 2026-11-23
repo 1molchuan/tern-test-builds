@@ -25,7 +25,7 @@ use objc2_foundation::{
 };
 
 use super::view::StencilView;
-use crate::{Event, HostError, Rect64, ShareData, ShareMenu};
+use crate::{DRect, Event, HostError, ShareData, ShareMenu};
 
 thread_local! {
 	/// Delegates of shares in progress (a picker shown, or a service
@@ -46,7 +46,7 @@ static ROW_DELEGATE: u8 = 0;
 /// [`HostError::Unsupported`] when `data` has nothing a service could share
 /// (no text, and no valid URL or file path). Any other data has services:
 /// the picker always offers at least Copy and `AirDrop`.
-pub fn share(view: &StencilView, data: &ShareData, anchor: Rect64) -> Result<(), HostError> {
+pub fn share(view: &StencilView, data: &ShareData, anchor: DRect) -> Result<(), HostError> {
 	let items = items(data).ok_or(HostError::Unsupported)?;
 	let subject = data.title.as_deref().map(NSString::from_str);
 	let bound = MainThreadBound::new((Weak::from(view), items, subject), view.mtm());
@@ -66,7 +66,7 @@ pub fn share(view: &StencilView, data: &ShareData, anchor: Rect64) -> Result<(),
 		delegate.keep_alive();
 		let rect = NSRect::new(
 			NSPoint::new(anchor.x, anchor.y),
-			NSSize::new(anchor.width.max(1.0), anchor.height.max(1.0)),
+			NSSize::new(anchor.w.max(1.0), anchor.h.max(1.0)),
 		);
 		tracing::debug!("share picker shown");
 		// The view is flipped: the maximum-y edge is the bottom one.

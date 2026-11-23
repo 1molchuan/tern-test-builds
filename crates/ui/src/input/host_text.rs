@@ -157,7 +157,8 @@ impl Document {
 				if shown.is_empty() {
 					return None;
 				}
-				let hit = paint::hit_test(self, shown.x + shown.w * 0.5, shown.y + shown.h * 0.5)?;
+				let c = shown.center();
+				let hit = paint::hit_test(self, c.x, c.y)?;
 				self
 					.inclusive_ancestors(hit)
 					.any(|el| el == node)
@@ -183,10 +184,10 @@ impl Document {
 		let scroll = if n.tag() == Some(Tag::Textarea) {
 			n.scroll
 		} else {
-			[n.input.scroll_x, 0.0]
+			gfx::Vec2::new(n.input.scroll_x, 0.0)
 		};
 		let border = self.rect_now(node);
-		let (dx, dy) = (border.x + origin[0] - scroll[0], border.y + origin[1] - scroll[1]);
+		let d = border.origin() + origin - scroll;
 		let mut geom = LineGeom::default();
 		glyphs::lines(para, value)
 			.enumerate()
@@ -200,17 +201,17 @@ impl Document {
 				let mut stops = Vec::new();
 				let mut at = range.start;
 				while at < end {
-					stops.push((at, dx + geom.x(value, at)));
+					stops.push((at, d.x + geom.x(value, at)));
 					at = segment::next_grapheme(value, at).min(end);
 				}
-				stops.push((end, dx + geom.x(value, end)));
+				stops.push((end, d.x + geom.x(value, end)));
 				let (left, right) = stops
 					.iter()
 					.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| {
 						(lo.min(x), hi.max(x))
 					});
 				let l = &para.lines[line];
-				FieldLine { rect: gfx::Rect::new(left, dy + l.y, right - left, l.height), stops }
+				FieldLine { rect: gfx::Rect::new(left, d.y + l.y, right - left, l.height), stops }
 			})
 			.collect()
 	}
@@ -240,17 +241,17 @@ pub(super) fn select<A: HasUi>(app: &mut A, anchor: usize, focus_at: usize) -> b
 /// The character boundary in the text `lines` lay out nearest viewport
 /// point `pos`: on the line nearest it vertically (the first at a tie), the
 /// stop nearest it horizontally. `None` without lines.
-pub(super) fn offset_at(lines: &[FieldLine], pos: [f32; 2]) -> Option<usize> {
+pub(super) fn offset_at(lines: &[FieldLine], pos: gfx::Vec2) -> Option<usize> {
 	let gap = |line: &FieldLine| {
-		(line.rect.y - pos[1])
-			.max(pos[1] - line.rect.bottom())
+		(line.rect.y - pos.y)
+			.max(pos.y - line.rect.bottom())
 			.max(0.0)
 	};
 	let line = lines.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)))?;
 	line
 		.stops
 		.iter()
-		.min_by(|a, b| (a.1 - pos[0]).abs().total_cmp(&(b.1 - pos[0]).abs()))
+		.min_by(|a, b| (a.1 - pos.x).abs().total_cmp(&(b.1 - pos.x).abs()))
 		.map(|stop| stop.0)
 }
 
@@ -261,7 +262,7 @@ pub(super) fn offset_at(lines: &[FieldLine], pos: [f32; 2]) -> Option<usize> {
 pub(super) fn select_word<A: HasUi>(
 	app: &mut A,
 	node: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<(usize, usize)> {
 	let text = app.ui().host_text(node)?;
 	let at = offset_at(&text.lines, pos)?;
@@ -278,7 +279,7 @@ pub(super) fn drag_words<A: HasUi>(
 	app: &mut A,
 	node: NodeId,
 	origin: (usize, usize),
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) {
 	let doc: &mut Document = app.ui();
 	if doc.input.focused != Some(node) {
@@ -305,7 +306,7 @@ pub(super) fn drag_words<A: HasUi>(
 /// takes focus (as a press would give it) with its caret nearest viewport
 /// point `pos`, unless it had focus already. Returns whether it took
 /// handwriting.
-pub(super) fn focus_field(doc: &mut Document, node: NodeId, pos: [f32; 2]) -> bool {
+pub(super) fn focus_field(doc: &mut Document, node: NodeId, pos: gfx::Vec2) -> bool {
 	if !doc.contains(node) || !doc.takes_handwriting(node) {
 		return false;
 	}

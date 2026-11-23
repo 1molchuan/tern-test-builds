@@ -145,17 +145,17 @@ struct Raster {
 	/// Premultiplied RGBA bytes.
 	bytes:  Vec<u8>,
 	/// Natural size in CSS px.
-	size:   [f32; 2],
+	size:   gfx::Size,
 }
 
 /// Where an entry stands.
 enum Slot {
 	/// Out at a worker; its size when the header told.
-	Loading(Option<[f32; 2]>),
+	Loading(Option<gfx::Size>),
 	/// Landed raster, not uploaded yet.
 	Landed(Raster),
 	/// Uploaded raster.
-	Ready(ImageKey, [f32; 2]),
+	Ready(ImageKey, gfx::Size),
 	/// Retained SVG commands.
 	Vector(Arc<gfx::Svg>),
 	/// Unreadable.
@@ -321,7 +321,7 @@ impl Images {
 		&self,
 		ui: &mut Ui<Tern>,
 		src: Src<'_>,
-		hint: Option<[f32; 2]>,
+		hint: Option<gfx::Size>,
 	) -> (Option<Key>, Picture, Option<Hold>) {
 		let Some(key) = Self::key(src) else {
 			return (None, Picture::Missing, None);
@@ -360,7 +360,7 @@ impl Images {
 		ui: &mut Ui<Tern>,
 		key: &Key,
 		src: Src<'_>,
-		hint: Option<[f32; 2]>,
+		hint: Option<gfx::Size>,
 		pinned: bool,
 	) {
 		let mut state = self.0.borrow_mut();
@@ -657,7 +657,7 @@ fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<(Decoded, Arc<[u8]>)
 	};
 	if let Some(format) = Format::sniff(&bytes) {
 		let bitmap = stencil_image::decode(format, &bytes, LIMITS).map_err(|e| e.to_string())?;
-		let size = [bitmap.width as f32, bitmap.height as f32];
+		let size = gfx::Size::new(bitmap.width as f32, bitmap.height as f32);
 		return Ok((Decoded::Raster(raster(bitmap.premultiply(), size)), bytes));
 	}
 	let db = fonts.and_then(|fonts| fonts.database_for(&bytes));
@@ -666,7 +666,7 @@ fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<(Decoded, Arc<[u8]>)
 }
 
 /// A raster from `bitmap`, halved until it fits [`MAX_SIDE`].
-fn raster(mut bitmap: PremulBitmap, size: [f32; 2]) -> Raster {
+fn raster(mut bitmap: PremulBitmap, size: gfx::Size) -> Raster {
 	while bitmap.width.max(bitmap.height) > MAX_SIDE {
 		bitmap = stencil_image::halve(&bitmap);
 	}
@@ -860,14 +860,14 @@ pub fn local_path(dir: &Path, src: &str, here: bool) -> Option<PathBuf> {
 
 /// The size a PNG or GIF header (inside the first bytes of `src`)
 /// promises, in px: the placeholder holds it until the image lands.
-pub fn header_size(src: Src<'_>) -> Option<[f32; 2]> {
+pub fn header_size(src: Src<'_>) -> Option<gfx::Size> {
 	let head: Vec<u8> = match src {
 		Src::Base64(data) => decode_head(data.as_bytes(), 24)?,
 		Src::Bytes(bytes) => bytes.get(..32)?.to_vec(),
 		Src::Path(_) | Src::Host(..) | Src::Url(_) => return None,
 	};
 	let [w, h] = dimensions(&head)?;
-	Some([w as f32, h as f32])
+	Some(gfx::Size::new(w as f32, h as f32))
 }
 
 /// Width and height from a PNG (`IHDR`) or GIF (logical screen) header.
@@ -886,6 +886,7 @@ fn dimensions(head: &[u8]) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
 	use stencil_encoding::base64::{Engine as _, STANDARD};
+	use stencil_math::Size;
 
 	use super::*;
 
@@ -897,7 +898,7 @@ mod tests {
 		let (Decoded::Vector(svg), _) = run(&source, None).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
-		assert_eq!(svg.size(), [40000.0, 100.0]);
+		assert_eq!(svg.size(), Size::new(40000.0, 100.0));
 	}
 
 	#[test]
@@ -931,7 +932,7 @@ mod tests {
 		let (Decoded::Raster(raster), _) = run(&Source::Bytes(bytes.into()), None).unwrap() else {
 			panic!("PNG jobs must upload raster pixels");
 		};
-		assert_eq!(raster.size, [2.0, 1.0]);
+		assert_eq!(raster.size, gfx::Size::new(2.0, 1.0));
 		assert_eq!([raster.width, raster.height], [2, 1]);
 		assert_eq!(raster.bytes, [128, 0, 0, 128, 128, 0, 0, 128]);
 	}
@@ -943,7 +944,7 @@ mod tests {
 		png.extend_from_slice(&480u32.to_be_bytes());
 		assert_eq!(dimensions(&png), Some([640, 480]));
 		let b64 = STANDARD.encode(&png);
-		assert_eq!(header_size(Src::Base64(&b64)), Some([640.0, 480.0]));
+		assert_eq!(header_size(Src::Base64(&b64)), Some(gfx::Size::new(640.0, 480.0)));
 		assert_eq!(dimensions(b"GIF89a\x10\x00\x20\x00"), Some([16, 32]));
 		assert_eq!(dimensions(b"<svg"), None);
 	}

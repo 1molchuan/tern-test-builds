@@ -19,7 +19,7 @@ use super::{
 	HitTest, Modifiers, ScrollPhase, momentum,
 	scroll::{self, Wheel},
 };
-use crate::{Document, HasUi, InputTuning};
+use crate::{Document, HasUi, InputTuning, gfx::Vec2};
 
 /// Kinetic scrolling state of the document.
 #[derive(Clone, Debug, Default)]
@@ -34,15 +34,15 @@ pub(super) struct Kinetic {
 #[derive(Clone, Debug, Default)]
 struct Gesture {
 	/// Scroll delta summed since it began (CSS px).
-	travel:  [f32; 2],
+	travel:  Vec2,
 	/// Recent `travel` with its times.
 	samples: momentum::Tracker,
 }
 
 impl Gesture {
 	/// Adds a step of `delta` at time `now`.
-	fn step(&mut self, now: f64, delta: [f32; 2]) {
-		self.travel = [self.travel[0] + delta[0], self.travel[1] + delta[1]];
+	fn step(&mut self, now: f64, delta: Vec2) {
+		self.travel += delta;
 		self.samples.sample(now, self.travel);
 	}
 }
@@ -53,14 +53,14 @@ struct Fling {
 	/// Velocity per axis, CSS px per ms (scroll-delta convention); zero once
 	/// it is slower than [`InputTuning::fling_stop`] and only its `Ended` is
 	/// left.
-	velocity: [f32; 2],
+	velocity: Vec2,
 	/// Time of the last step (ms).
 	last:     f64,
 	/// Whether its momentum `Began` went out.
 	began:    bool,
 	/// Where the fingers lifted (viewport CSS px), for when the pointer has
 	/// left since.
-	pos:      [f32; 2],
+	pos:      Vec2,
 	/// Modifier keys at the lift.
 	mods:     Modifiers,
 }
@@ -70,12 +70,12 @@ impl Fling {
 	/// than `tuning`'s [`InputTuning::fling_min`].
 	fn new(
 		tuning: &InputTuning,
-		velocity: [f32; 2],
+		velocity: Vec2,
 		now: f64,
-		pos: [f32; 2],
+		pos: Vec2,
 		mods: Modifiers,
 	) -> Option<Self> {
-		(velocity[0].hypot(velocity[1]) >= tuning.fling_min).then_some(Self {
+		(velocity.length() >= tuning.fling_min).then_some(Self {
 			velocity,
 			last: now,
 			began: false,
@@ -87,9 +87,9 @@ impl Fling {
 	/// Advances to time `now`, decaying as `tuning` says: the travel since
 	/// the last step and its momentum phase, or `None` when no time passed.
 	/// After `Ended` the coast is over.
-	fn step(&mut self, tuning: &InputTuning, now: f64) -> Option<([f32; 2], ScrollPhase)> {
-		if self.velocity == [0.0; 2] {
-			return Some(([0.0; 2], ScrollPhase::Ended));
+	fn step(&mut self, tuning: &InputTuning, now: f64) -> Option<(Vec2, ScrollPhase)> {
+		if self.velocity == Vec2::ZERO {
+			return Some((Vec2::ZERO, ScrollPhase::Ended));
 		}
 		#[expect(clippy::cast_possible_truncation, reason = "frame intervals")]
 		let dt = (now - self.last).max(0.0) as f32;
@@ -103,8 +103,8 @@ impl Fling {
 			.velocity
 			.map(|v| v * (decay - 1.0) / tuning.fling_decay.ln());
 		self.velocity = self.velocity.map(|v| v * decay);
-		if self.velocity[0].hypot(self.velocity[1]) < tuning.fling_stop {
-			self.velocity = [0.0; 2];
+		if self.velocity.length() < tuning.fling_stop {
+			self.velocity = Vec2::ZERO;
 		}
 		let phase = if self.began {
 			ScrollPhase::Changed
@@ -158,7 +158,7 @@ pub(super) const fn running(doc: &Document) -> bool {
 /// momentum `Canceled` when it began. Returns whether a handler ran.
 pub(super) fn stop<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	match app.ui().input.kinetic.fling.take() {
-		Some(fling) if fling.began => emit(app, hit_test, &fling, [0.0; 2], ScrollPhase::Canceled),
+		Some(fling) if fling.began => emit(app, hit_test, &fling, Vec2::ZERO, ScrollPhase::Canceled),
 		_ => false,
 	}
 }
@@ -187,7 +187,7 @@ fn emit<A: HasUi>(
 	app: &mut A,
 	hit_test: HitTest<'_>,
 	fling: &Fling,
-	delta: [f32; 2],
+	delta: Vec2,
 	momentum: ScrollPhase,
 ) -> bool {
 	let doc: &mut Document = app.ui();
@@ -205,7 +205,7 @@ mod tests {
 
 	/// The steps of `fling` over 16 ms frames until it ends, and the time
 	/// its `Ended` came after the first step (ms).
-	fn coast(mut fling: Fling) -> (Vec<([f32; 2], ScrollPhase)>, f64) {
+	fn coast(mut fling: Fling) -> (Vec<(Vec2, ScrollPhase)>, f64) {
 		let mut steps = Vec::new();
 		let start = fling.last + 16.0;
 		let mut t = start;
@@ -221,10 +221,10 @@ mod tests {
 	}
 
 	/// A gesture sampled every 8 ms with `deltas`, released at the last.
-	fn released(deltas: &[f32]) -> [f32; 2] {
+	fn released(deltas: &[f32]) -> Vec2 {
 		let mut gesture = Gesture::default();
 		for (t, &dy) in (0..).map(|i| f64::from(i) * 8.0).zip(deltas) {
-			gesture.step(t, [0.0, dy]);
+			gesture.step(t, Vec2::new(0.0, dy));
 		}
 		gesture.samples.velocity()
 	}
@@ -234,29 +234,32 @@ mod tests {
 		let v = released(&[4.0, 4.0, 4.0, 4.0, 4.0, 0.0]);
 		assert!((v[1] - 0.4).abs() < 1e-4, "{v:?}");
 		assert_eq!(v[0], 0.0);
-		assert_eq!(released(&[6.0]), [0.0; 2], "one sample has no rate");
+		assert_eq!(released(&[6.0]), Vec2::ZERO, "one sample has no rate");
 		// Fingers that rested before lifting have no velocity left.
 		let mut gesture = Gesture::default();
 		for i in 0..5 {
-			gesture.step(f64::from(i) * 8.0, [0.0, 6.0]);
+			gesture.step(f64::from(i) * 8.0, Vec2::new(0.0, 6.0));
 		}
-		gesture.step(200.0, [0.0; 2]);
-		assert_eq!(gesture.samples.velocity(), [0.0; 2]);
+		gesture.step(200.0, Vec2::ZERO);
+		assert_eq!(gesture.samples.velocity(), Vec2::ZERO);
 	}
 
 	#[test]
 	fn a_slow_lift_does_not_coast() {
 		let t = InputTuning::default();
 		let min = t.fling_min;
-		assert!(Fling::new(&t, [0.0, min * 0.9], 0.0, [0.0; 2], Modifiers::default()).is_none());
-		assert!(Fling::new(&t, [min, 0.0], 0.0, [0.0; 2], Modifiers::default()).is_some());
+		assert!(
+			Fling::new(&t, Vec2::new(0.0, min * 0.9), 0.0, Vec2::ZERO, Modifiers::default()).is_none()
+		);
+		assert!(Fling::new(&t, Vec2::new(min, 0.0), 0.0, Vec2::ZERO, Modifiers::default()).is_some());
 	}
 
 	#[test]
 	fn a_coast_decays_through_momentum_phases_to_the_closed_form_distance() {
 		let v = 2.0;
 		let t = InputTuning::default();
-		let fling = Fling::new(&t, [0.0, v], 100.0, [0.0; 2], Modifiers::default()).unwrap();
+		let fling =
+			Fling::new(&t, Vec2::new(0.0, v), 100.0, Vec2::ZERO, Modifiers::default()).unwrap();
 		let (steps, ms) = coast(fling);
 		let phases: Vec<_> = steps.iter().map(|s| s.1).collect();
 		assert_eq!(phases[0], ScrollPhase::Began);
@@ -265,7 +268,7 @@ mod tests {
 				.iter()
 				.all(|&p| p == ScrollPhase::Changed)
 		);
-		assert_eq!(steps.last().unwrap(), &([0.0; 2], ScrollPhase::Ended));
+		assert_eq!(steps.last().unwrap(), &(Vec2::ZERO, ScrollPhase::Ended));
 		let dys: Vec<f32> = steps.iter().map(|s| s.0[1]).collect();
 		assert!((dys[0] - 31.5).abs() < 0.1, "moves at the lift velocity at once: {}", dys[0]);
 		assert!(dys.is_sorted_by(|a, b| a > b), "decays: {dys:?}");
@@ -280,7 +283,8 @@ mod tests {
 	#[test]
 	fn a_coast_waits_for_time_to_pass() {
 		let t = InputTuning::default();
-		let mut fling = Fling::new(&t, [0.0, 1.0], 50.0, [0.0; 2], Modifiers::default()).unwrap();
+		let mut fling =
+			Fling::new(&t, Vec2::new(0.0, 1.0), 50.0, Vec2::ZERO, Modifiers::default()).unwrap();
 		assert_eq!(fling.step(&t, 50.0), None);
 		assert_eq!(fling.step(&t, 40.0), None, "an earlier frame does not run it back");
 		assert_eq!(fling.step(&t, 66.0).map(|s| s.1), Some(ScrollPhase::Began));

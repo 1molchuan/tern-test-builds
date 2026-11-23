@@ -1,5 +1,6 @@
 //! Component interpolation for vendor longhand payloads, pairs and image
 //! layers; topology changes are discrete.
+
 use crate::{
 	ColorStop, Image, Value,
 	interpolate::{lerp_color, lerp_length, lerp_position},
@@ -25,7 +26,7 @@ pub fn value(a: &Value, b: &Value, t: f32) -> Option<Value> {
 		},
 		(V::Time(a), V::Time(b)) => V::Time(lerp(*a, *b, t)),
 		(V::LengthPair(a), V::LengthPair(b)) => V::LengthPair(lengths(a, b, t)),
-		(V::NumberPair(a), V::NumberPair(b)) => V::NumberPair(numbers(a, b, t)),
+		(V::NumberPair(a), V::NumberPair(b)) => V::NumberPair(a + (b - a) * t),
 		(V::Images(a), V::Images(b)) if a.len() == b.len() => V::Images(
 			a.iter()
 				.zip(b.iter())

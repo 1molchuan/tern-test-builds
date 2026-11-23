@@ -11,6 +11,7 @@
 
 use serde_json::{Value, json};
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -27,7 +28,7 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 
 /// The rects `[x, y, w, h]` of the visible elements under surface role `role`
 /// matching `selector`, in tree order.
-fn rects(session: &mut Session<Tern>, role: &str, selector: &str) -> Vec<[f64; 4]> {
+fn rects(session: &mut Session<Tern>, role: &str, selector: &str) -> Vec<DRect> {
 	let line = format!("tree [data-surface='{role}'] {selector}");
 	let tree = run(session, &line).expect("tree");
 	let Some(nodes) = tree["nodes"].as_array() else {
@@ -37,19 +38,20 @@ fn rects(session: &mut Session<Tern>, role: &str, selector: &str) -> Vec<[f64; 4
 		.iter()
 		.filter_map(|node| {
 			let rect: &Vec<Value> = node["rect"].as_array()?;
-			Some([
+			Some(DRect::new(
 				rect.first()?.as_f64()?,
 				rect.get(1)?.as_f64()?,
 				rect.get(2)?.as_f64()?,
 				rect.get(3)?.as_f64()?,
-			])
+			))
 		})
 		.collect()
 }
 
-/// Clicks the middle of `rect` and lets the click's work land.
-fn click(session: &mut Session<Tern>, [x, y, w, h]: [f64; 4]) {
-	run(session, &format!("click {} {}", x + w / 2.0, y + h / 2.0));
+/// Clicks the middle of `at` and lets the click's work land.
+fn click(session: &mut Session<Tern>, at: DRect) {
+	let c = at.center();
+	run(session, &format!("click {} {}", c.x, c.y));
 	run(session, "wait 100");
 }
 
@@ -109,7 +111,7 @@ fn a_chats_markdown_images_render() {
 	let frames = rects(&mut session, name, ".md-img-frame");
 	assert_eq!(frames.len(), 2, "both PNGs show as pictures: {frames:?}");
 	for frame in &frames {
-		let [_, _, w, h] = *frame;
+		let (w, h) = (frame.w, frame.h);
 		assert!(w > 0.0 && h > 0.0, "a picture measured a box: {frames:?}");
 		// The 1200×400 source, fitted to the column: landscape, not stretched.
 		assert!(h < w, "the source's ratio keeps: {frames:?}");

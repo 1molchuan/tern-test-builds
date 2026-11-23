@@ -8,8 +8,8 @@
 //! events of a scenario `drop`.
 
 use stencil_platform::{
-	Code, DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, Point, Pointer,
-	PointerButton, PointerType, ScrollPhase, SwipeDirection,
+	Code, DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, Pointer,
+	PointerButton, PointerType, ScrollPhase, SwipeDirection, Vec2,
 };
 
 use crate::scenario::{SWIPE_TRAVEL, TouchAction};
@@ -45,14 +45,14 @@ fn phased(steps: u32, zero: f64, step: f64, event: impl Fn(f64, ScrollPhase) -> 
 
 /// A trackpad pinch at `pos` zooming by `scale` in total over `steps`
 /// `Changed` magnifications (the scenario's `pinch`).
-pub fn pinch(pos: Point, scale: f64, steps: u32) -> Script {
+pub fn pinch(pos: Vec2, scale: f64, steps: u32) -> Script {
 	let step = scale.powf(1.0 / f64::from(steps.max(1))) - 1.0;
 	phased(steps, 0.0, step, |delta, phase| Event::Magnify { pos, delta, phase })
 }
 
 /// A trackpad rotation about `pos` by `degrees` (positive clockwise) in
 /// total over `steps` `Changed` events (the scenario's `rotate`).
-pub fn rotate(pos: Point, degrees: f64, steps: u32) -> Script {
+pub fn rotate(pos: Vec2, degrees: f64, steps: u32) -> Script {
 	let step = degrees / f64::from(steps.max(1));
 	phased(steps, 0.0, step, |degrees, phase| Event::Rotate { pos, degrees, phase })
 }
@@ -63,7 +63,7 @@ pub fn rotate(pos: Point, degrees: f64, steps: u32) -> Script {
 /// [`SWIPE_TRAVEL`] of `width` (the viewport width) horizontally in
 /// `direction`, then lift. With natural scrolling, fingers moving right
 /// scroll toward the start: a negative `dx`.
-pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
+pub fn swipe(pos: Vec2, direction: SwipeDirection, width: f64) -> Script {
 	let sign = match direction {
 		SwipeDirection::Left => 1.0,
 		SwipeDirection::Right => -1.0,
@@ -92,7 +92,7 @@ pub fn swipe(pos: Point, direction: SwipeDirection, width: f64) -> Script {
 /// [`SwipeTuning::distance`](stencil_ui::SwipeTuning::distance)) in
 /// `direction`, then `Ended` unless `hold`.
 pub fn finger_swipe(
-	pos: Point,
+	pos: Vec2,
 	direction: SwipeDirection,
 	to: f32,
 	distance: f32,
@@ -116,7 +116,7 @@ pub fn finger_swipe(
 
 /// A Force Touch click at `pos`: press, pressure stage 1, stage 2, back to
 /// stage 1, release (the scenario's `force-click`).
-pub fn force_click(pos: Point) -> Script {
+pub fn force_click(pos: Vec2) -> Script {
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 	let pressure = |stage| Event::Pressure { pos, stage, pressure: 0.5 };
 	vec![
@@ -132,7 +132,7 @@ pub fn force_click(pos: Point) -> Script {
 #[derive(Clone, Debug, Default)]
 pub struct Touches {
 	/// Each finger down and where it is, in touch-down order.
-	down:    Vec<(u32, Point)>,
+	down:    Vec<(u32, Vec2)>,
 	/// The primary finger: the first one down while none were.
 	primary: Option<u32>,
 }
@@ -144,7 +144,6 @@ impl Touches {
 	/// `down` for a finger already down; any other action for one that is
 	/// not.
 	pub fn run(&mut self, id: u32, action: TouchAction) -> Result<Script, String> {
-		let at = |[x, y]: [f32; 2]| Point::new(x, y);
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let held = self.down.iter().position(|(i, _)| *i == id);
 		let index = || held.ok_or_else(|| format!("touch: {id} is not down"));
@@ -156,14 +155,14 @@ impl Touches {
 				if self.down.is_empty() {
 					self.primary = Some(id);
 				}
-				let pos = at(to);
+				let pos = to;
 				self.down.push((id, pos));
 				let pointer = self.pointer(id, TOUCH_PRESSURE);
 				vec![(0, Event::PointerDown { pos, button, clicks: 1, pointer, mods })]
 			},
 			TouchAction::Move { to, steps } => {
 				let index = index()?;
-				let (from, to, steps) = (self.down[index].1, at(to), steps.max(1));
+				let (from, to, steps) = (self.down[index].1, to, steps.max(1));
 				let pointer = self.pointer(id, TOUCH_PRESSURE);
 				self.down[index].1 = to;
 				(1..=steps)
@@ -173,7 +172,7 @@ impl Touches {
 							let a = f64::from(a);
 							(a + (f64::from(b) - a) * t) as f32
 						};
-						let pos = Point::new(lerp(from.x, to.x), lerp(from.y, to.y));
+						let pos = Vec2::new(lerp(from.x, to.x), lerp(from.y, to.y));
 						(1, Event::PointerMove { pos, pressed: true, pointer, mods })
 					})
 					.collect()
@@ -182,7 +181,7 @@ impl Touches {
 				let index = index()?;
 				let pointer = self.pointer(id, 0.0);
 				self.lift(index);
-				vec![(0, Event::PointerUp { pos: at(to), button, pointer, mods })]
+				vec![(0, Event::PointerUp { pos: to, button, pointer, mods })]
 			},
 			TouchAction::Cancel => {
 				self.lift(index()?);
@@ -192,7 +191,7 @@ impl Touches {
 				if held.is_some() {
 					return Err(format!("touch: {id} is already down"));
 				}
-				let pos = at(to);
+				let pos = to;
 				let mut script = Vec::new();
 				for clicks in 1..=taps.max(1) {
 					if self.down.is_empty() {
@@ -217,7 +216,7 @@ impl Touches {
 			kind: PointerType::Touch,
 			id,
 			pressure,
-			tilt: [0.0, 0.0],
+			tilt: Vec2::ZERO,
 			primary: self.primary == Some(id),
 			eraser: false,
 			activating: false,
@@ -237,7 +236,7 @@ impl Touches {
 /// The events a system drag carrying `data` sends as it enters the window
 /// at `pos` and moves over it (the scenario's `drop`, before the drop);
 /// the source allows `only` that operation, or any.
-pub fn drag_in(pos: Point, data: &DragData, only: Option<DropOp>) -> [Event; 2] {
+pub fn drag_in(pos: Vec2, data: &DragData, only: Option<DropOp>) -> [Event; 2] {
 	let kinds = DragKinds {
 		files: data.files.len() + data.blobs.len(),
 		text:  data.text.is_some(),
@@ -249,7 +248,7 @@ pub fn drag_in(pos: Point, data: &DragData, only: Option<DropOp>) -> [Event; 2] 
 }
 
 /// The scenario `drop`'s error when the document rejected the drag at `pos`.
-pub fn drop_rejected(pos: Point) -> String {
+pub fn drop_rejected(pos: Vec2) -> String {
 	format!("drop: rejected at {} {} (no DragOver handler accepted the drag)", pos.x, pos.y)
 }
 
@@ -547,23 +546,47 @@ mod tests {
 	#[test]
 	fn the_first_finger_down_stays_primary_until_all_lift() {
 		let mut touches = Touches::default();
-		let first = touches.run(4, TouchAction::Down([1.0, 1.0])).unwrap();
+		let first = touches
+			.run(4, TouchAction::Down(Vec2::new(1.0, 1.0)))
+			.unwrap();
 		assert!(touch_pointer(&first).primary);
 		assert_eq!(touch_pointer(&first).kind, PointerType::Touch);
-		let second = touches.run(9, TouchAction::Down([5.0, 5.0])).unwrap();
+		let second = touches
+			.run(9, TouchAction::Down(Vec2::new(5.0, 5.0)))
+			.unwrap();
 		assert!(!touch_pointer(&second).primary);
 		// The primary lifting does not promote the other finger.
-		assert!(touch_pointer(&touches.run(4, TouchAction::Up([1.0, 1.0])).unwrap()).primary);
-		let third = touches.run(2, TouchAction::Down([3.0, 3.0])).unwrap();
+		assert!(
+			touch_pointer(
+				&touches
+					.run(4, TouchAction::Up(Vec2::new(1.0, 1.0)))
+					.unwrap()
+			)
+			.primary
+		);
+		let third = touches
+			.run(2, TouchAction::Down(Vec2::new(3.0, 3.0)))
+			.unwrap();
 		assert!(!touch_pointer(&third).primary);
 		assert_eq!(touches.run(9, TouchAction::Cancel).unwrap(), vec![(0, Event::PointerCancel {
 			id: 9,
 		})]);
-		touches.run(2, TouchAction::Up([3.0, 3.0])).unwrap();
+		touches
+			.run(2, TouchAction::Up(Vec2::new(3.0, 3.0)))
+			.unwrap();
 		// All lifted: the next finger down is primary again.
-		assert!(touch_pointer(&touches.run(9, TouchAction::Down([0.0, 0.0])).unwrap()).primary);
+		assert!(
+			touch_pointer(
+				&touches
+					.run(9, TouchAction::Down(Vec2::new(0.0, 0.0)))
+					.unwrap()
+			)
+			.primary
+		);
 		assert_eq!(
-			touches.run(9, TouchAction::Down([0.0, 0.0])).unwrap_err(),
+			touches
+				.run(9, TouchAction::Down(Vec2::new(0.0, 0.0)))
+				.unwrap_err(),
 			"touch: 9 is already down"
 		);
 		assert_eq!(touches.run(3, TouchAction::Cancel).unwrap_err(), "touch: 3 is not down");
@@ -572,7 +595,7 @@ mod tests {
 	#[test]
 	fn a_double_tap_counts_its_taps_as_a_finger_does() {
 		let mut touches = Touches::default();
-		let tap = TouchAction::Tap { at: [4.0, 6.0], taps: 2 };
+		let tap = TouchAction::Tap { at: Vec2::new(4.0, 6.0), taps: 2 };
 		let script = touches.run(1, tap).unwrap();
 		let seen: Vec<_> = script
 			.iter()
@@ -595,16 +618,20 @@ mod tests {
 			(TAP_DOWN_FRAMES, "up", 0)
 		]);
 		// The finger is up again: it may go down, and a held one can't tap.
-		touches.run(1, TouchAction::Down([0.0, 0.0])).unwrap();
+		touches
+			.run(1, TouchAction::Down(Vec2::new(0.0, 0.0)))
+			.unwrap();
 		assert_eq!(touches.run(1, tap).unwrap_err(), "touch: 1 is already down");
 	}
 
 	#[test]
 	fn touch_moves_interpolate_from_the_finger_one_frame_apart() {
 		let mut touches = Touches::default();
-		touches.run(1, TouchAction::Down([0.0, 10.0])).unwrap();
+		touches
+			.run(1, TouchAction::Down(Vec2::new(0.0, 10.0)))
+			.unwrap();
 		let moves = touches
-			.run(1, TouchAction::Move { to: [30.0, 40.0], steps: 3 })
+			.run(1, TouchAction::Move { to: Vec2::new(30.0, 40.0), steps: 3 })
 			.unwrap();
 		let points: Vec<_> = moves
 			.iter()
@@ -618,17 +645,14 @@ mod tests {
 		assert_eq!(points, [(1, 10.0, 20.0), (1, 20.0, 30.0), (1, 30.0, 40.0)]);
 		// The next move starts where this one ended.
 		let next = touches
-			.run(1, TouchAction::Move { to: [30.0, 50.0], steps: 1 })
+			.run(1, TouchAction::Move { to: Vec2::new(30.0, 50.0), steps: 1 })
 			.unwrap();
-		assert!(matches!(next[..], [(1, Event::PointerMove {
-			pos: Point { x: 30.0, y: 50.0 },
-			..
-		})]));
+		assert!(matches!(next[..], [(1, Event::PointerMove { pos: Vec2 { x: 30.0, y: 50.0 }, .. })]));
 	}
 
 	#[test]
 	fn pinch_steps_multiply_to_the_scale_between_began_and_ended() {
-		let script = pinch(Point::default(), 2.0, 4);
+		let script = pinch(Vec2::default(), 2.0, 4);
 		let phases: Vec<_> = script
 			.iter()
 			.map(|(_, e)| match e {
@@ -656,7 +680,7 @@ mod tests {
 
 	#[test]
 	fn a_rightward_swipe_scrolls_back_by_most_of_the_width() {
-		let script = swipe(Point::default(), SwipeDirection::Right, 1000.0);
+		let script = swipe(Vec2::default(), SwipeDirection::Right, 1000.0);
 		let dx: f64 = script
 			.iter()
 			.map(|(_, e)| match e {

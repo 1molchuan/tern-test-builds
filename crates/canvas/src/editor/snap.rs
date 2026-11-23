@@ -2,9 +2,9 @@
 //! equal gaps (repeating a neighbouring pair's gap, or centering between
 //! two shapes). The port of the old engines' `computeSnap`.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
-use crate::{geom::Rect, overlay::Guide};
+use crate::{geom::DRect, overlay::Guide};
 
 /// The snap threshold, view px.
 pub const THRESHOLD: f64 = 8.0;
@@ -30,7 +30,7 @@ struct Span {
 }
 
 impl Span {
-	const fn of(b: &Rect, x: bool) -> Self {
+	const fn of(b: &DRect, x: bool) -> Self {
 		if x {
 			Self { start: b.x, end: b.x + b.w, cross_start: b.y, cross_end: b.y + b.h }
 		} else {
@@ -82,12 +82,12 @@ fn better(candidate: Option<AxisSnap>, current: Option<AxisSnap>) -> Option<Axis
 	if less { candidate } else { current }
 }
 
-const fn positions(b: &Rect, x: bool) -> [f64; 3] {
+const fn positions(b: &DRect, x: bool) -> [f64; 3] {
 	let s = Span::of(b, x);
 	[s.start, f64::midpoint(s.start, s.end), s.end]
 }
 
-fn align(moving: &Rect, targets: &[Rect], x: bool, threshold: f64) -> Option<AxisSnap> {
+fn align(moving: &DRect, targets: &[DRect], x: bool, threshold: f64) -> Option<AxisSnap> {
 	let mut best: Option<AxisSnap> = None;
 	for (ti, t) in targets.iter().enumerate() {
 		for to in positions(t, x) {
@@ -127,7 +127,7 @@ const fn mid_cross(a: &Span, b: &Span) -> f64 {
 	f64::midpoint(a.cross_start.max(b.cross_start), a.cross_end.min(b.cross_end))
 }
 
-fn gaps(moving: &Rect, targets: &[Rect], x: bool, threshold: f64) -> Option<AxisSnap> {
+fn gaps(moving: &DRect, targets: &[DRect], x: bool, threshold: f64) -> Option<AxisSnap> {
 	if targets.len() < 2 {
 		return None;
 	}
@@ -214,7 +214,7 @@ fn gaps(moving: &Rect, targets: &[Rect], x: bool, threshold: f64) -> Option<Axis
 	best
 }
 
-fn guides(out: &mut Vec<Guide>, snap: &AxisSnap, x: bool, snapped: &Rect, targets: &[Rect]) {
+fn guides(out: &mut Vec<Guide>, snap: &AxisSnap, x: bool, snapped: &DRect, targets: &[DRect]) {
 	let point = |along: f64, across: f64| {
 		if x {
 			DVec2::new(along, across)
@@ -241,7 +241,7 @@ fn guides(out: &mut Vec<Guide>, snap: &AxisSnap, x: bool, snapped: &Rect, target
 /// Snaps `moving` to `targets` within `threshold` page units on the axes
 /// asked for.
 #[must_use]
-pub fn snap(moving: Rect, targets: &[Rect], threshold: f64, axes: [bool; 2]) -> Snap {
+pub fn snap(moving: DRect, targets: &[DRect], threshold: f64, axes: [bool; 2]) -> Snap {
 	if targets.is_empty() || threshold.is_nan() || threshold < 0.0 {
 		return Snap::default();
 	}
@@ -251,7 +251,7 @@ pub fn snap(moving: Rect, targets: &[Rect], threshold: f64, axes: [bool; 2]) -> 
 	let sy = axes[1].then(|| axis(false)).flatten();
 	let delta =
 		DVec2::new(sx.as_ref().map_or_default(|s| s.delta), sy.as_ref().map_or_default(|s| s.delta));
-	let snapped = Rect { x: moving.x + delta.x, y: moving.y + delta.y, ..moving };
+	let snapped = moving + delta;
 	let mut out = Vec::new();
 	if let Some(s) = &sx {
 		guides(&mut out, s, true, &snapped, targets);
@@ -272,7 +272,7 @@ pub type Follow = Option<(f64, f64)>;
 /// centers within `threshold` page units: the correction is for the
 /// handle (page), the guides at the snapped edges.
 #[must_use]
-pub fn snap_edges(moving: Rect, targets: &[Rect], threshold: f64, follow: [Follow; 2]) -> Snap {
+pub fn snap_edges(moving: DRect, targets: &[DRect], threshold: f64, follow: [Follow; 2]) -> Snap {
 	if targets.is_empty() || threshold.is_nan() || threshold < 0.0 {
 		return Snap::default();
 	}
@@ -320,8 +320,8 @@ pub fn snap_edges(moving: Rect, targets: &[Rect], threshold: f64, follow: [Follo
 		DVec2::new(follow[0].map_or_default(|w| w.0), follow[1].map_or_default(|w| w.0)),
 		DVec2::new(follow[0].map_or_default(|w| w.1), follow[1].map_or_default(|w| w.1)),
 	);
-	let (min, max) = (moving.min() + ws * handle, moving.max() + we * handle);
-	let snapped = Rect::new(min.x, min.y, max.x - min.x, max.y - min.y);
+	let (min, max) = (moving.origin() + ws * handle, moving.max() + we * handle);
+	let snapped = DRect::from_corners(min, max);
 	let mut out = Vec::new();
 	if let Some((_, s)) = &sx {
 		guides(&mut out, s, true, &snapped, targets);
@@ -338,20 +338,20 @@ mod tests {
 
 	#[test]
 	fn edges_snap_within_the_threshold_only() {
-		let target = Rect::new(0.0, 0.0, 100.0, 100.0);
-		let near = snap(Rect::new(103.0, 0.0, 50.0, 50.0), &[target], 8.0, [true, true]);
+		let target = DRect::new(0.0, 0.0, 100.0, 100.0);
+		let near = snap(DRect::new(103.0, 0.0, 50.0, 50.0), &[target], 8.0, [true, true]);
 		assert_eq!(near.delta, DVec2::new(-3.0, 0.0));
 		assert!(near.guides.iter().all(|g| matches!(g, Guide::Line(..))));
-		let far = snap(Rect::new(130.0, 130.0, 50.0, 50.0), &[target], 8.0, [true, true]);
+		let far = snap(DRect::new(130.0, 130.0, 50.0, 50.0), &[target], 8.0, [true, true]);
 		assert_eq!(far.delta, DVec2::ZERO);
 		assert!(far.guides.is_empty());
 	}
 
 	#[test]
 	fn a_row_repeats_its_gap_and_centers_between_neighbours() {
-		let row = [Rect::new(0.0, 0.0, 50.0, 50.0), Rect::new(80.0, 0.0, 50.0, 50.0)];
+		let row = [DRect::new(0.0, 0.0, 50.0, 50.0), DRect::new(80.0, 0.0, 50.0, 50.0)];
 		// Gap 30 repeated after the pair: start at 160.
-		let after = snap(Rect::new(163.0, 10.0, 40.0, 40.0), &row, 8.0, [true, false]);
+		let after = snap(DRect::new(163.0, 10.0, 40.0, 40.0), &row, 8.0, [true, false]);
 		assert_eq!(after.delta.x, -3.0);
 		assert_eq!(
 			after
@@ -362,30 +362,30 @@ mod tests {
 			2
 		);
 		// Between two shapes 100 apart a 40 wide box centers at 30 from each.
-		let pair = [Rect::new(0.0, 0.0, 50.0, 50.0), Rect::new(150.0, 0.0, 50.0, 50.0)];
-		let middle = snap(Rect::new(78.0, 5.0, 40.0, 40.0), &pair, 8.0, [true, false]);
+		let pair = [DRect::new(0.0, 0.0, 50.0, 50.0), DRect::new(150.0, 0.0, 50.0, 50.0)];
+		let middle = snap(DRect::new(78.0, 5.0, 40.0, 40.0), &pair, 8.0, [true, false]);
 		assert_eq!(middle.delta.x, 2.0);
 	}
 
 	#[test]
 	fn resizing_snaps_only_the_moving_edges() {
-		let target = Rect::new(0.0, 0.0, 100.0, 100.0);
+		let target = DRect::new(0.0, 0.0, 100.0, 100.0);
 		// Dragging the right edge: 203 → the target's right edge 200 is out
 		// of reach, but the box's right edge at 103 snaps to 100.
 		let right =
-			snap_edges(Rect::new(40.0, 2.0, 63.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
+			snap_edges(DRect::new(40.0, 2.0, 63.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
 		assert_eq!(right.delta, DVec2::new(-3.0, 0.0), "y is not moving, so not snapped");
 		assert_eq!(right.guides.len(), 1);
 		assert!(matches!(right.guides[0], Guide::Line(a, b) if a.x == 100.0 && b.x == 100.0));
 		// The fixed left edge at 52 is near the center 50 but never snaps.
 		let fixed =
-			snap_edges(Rect::new(52.0, 0.0, 120.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
+			snap_edges(DRect::new(52.0, 0.0, 120.0, 30.0), &[target], 8.0, [Some((0.0, 1.0)), None]);
 		assert_eq!(fixed.delta, DVec2::ZERO);
 		assert!(fixed.guides.is_empty());
 		// About the center: the start edge at -4 snaps to 0, the handle on
 		// the end edge moves the other way.
 		let centered =
-			snap_edges(Rect::new(-4.0, 0.0, 150.0, 30.0), &[target], 8.0, [Some((-1.0, 1.0)), None]);
+			snap_edges(DRect::new(-4.0, 0.0, 150.0, 30.0), &[target], 8.0, [Some((-1.0, 1.0)), None]);
 		assert_eq!(centered.delta.x, -4.0);
 	}
 }

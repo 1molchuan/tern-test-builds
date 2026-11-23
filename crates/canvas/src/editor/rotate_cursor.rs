@@ -32,7 +32,7 @@ const SVG: &str = "<path d='M22.4789 9.45728L25.9935 12.9942L22.4789 16.5283V14.
 static ROTATE: LazyLock<CursorId> = LazyLock::new(|| {
 	register_cursor(CursorImage {
 		svg:      SVG,
-		hotspot:  (16.0, 16.0),
+		hotspot:  stencil_ui::gfx::Vec2::new(16.0, 16.0),
 		size:     32,
 		shadow:   true,
 		fallback: Cursor::Grab,

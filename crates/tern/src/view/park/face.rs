@@ -44,6 +44,7 @@
 
 use std::sync::Arc;
 
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	InlineStyle, NodeId, PaintCx, Painted, css::Property as P, gfx, snapshot::SnapshotError,
 };
@@ -59,7 +60,7 @@ pub(super) struct Face {
 	/// The pane.
 	pub pane:     u64,
 	/// Its box when captured (px).
-	size:         [f32; 2],
+	size:         Size,
 	/// How far into the box its content started (px, [`content_left`]):
 	/// the face shows it from there.
 	left:         f32,
@@ -93,9 +94,9 @@ impl Face {
 	/// proportions shows the pane whole under [`Self::painter`], less the
 	/// empty room beside a measure centered in a wide pane (as much on its
 	/// right as [`content_left`] found on its left).
-	pub fn content(&self) -> [f32; 2] {
-		let [w, h] = self.size;
-		[(w - 2.0 * self.left).max(w * CONTENT), h]
+	pub fn content(&self) -> Size {
+		let (w, h) = (self.size.w, self.size.h);
+		Size::new((w - 2.0 * self.left).max(w * CONTENT), h)
 	}
 }
 
@@ -148,8 +149,8 @@ const CONTENT: f32 = 0.4;
 
 /// The scale a face of `rect` draws a `size` px pane at: covering it, and
 /// no smaller than [`MIN_SCALE`].
-fn covering(size: [f32; 2], rect: [f32; 2]) -> f32 {
-	(rect[0] / size[0]).max(rect[1] / size[1]).max(MIN_SCALE)
+fn covering(size: Size, rect: Size) -> f32 {
+	(rect.w / size.w).max(rect.h / size.h).max(MIN_SCALE)
 }
 
 /// Where the rows a face shows end (px of the pane): its latest rows (and a
@@ -160,15 +161,15 @@ fn rows_end(latest: Option<f32>, otherwise: f32) -> f32 {
 
 /// The top of the part of a `size` px pane a face `shown` px of the pane
 /// tall shows, ending at `end` ([`rows_end`]) as far as the pane allows.
-fn top_shown(size: [f32; 2], end: f32, shown: f32) -> f32 {
-	(end - shown).clamp(0.0, (size[1] - shown).max(0.0))
+fn top_shown(size: Size, end: f32, shown: f32) -> f32 {
+	(end - shown).clamp(0.0, (size.h - shown).max(0.0))
 }
 
 /// The left of the part of a `size` px pane a face `shown` px of the pane
 /// wide shows: from `left` ([`content_left`]), as far as its right edge
 /// allows.
-fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
-	left.clamp(0.0, (size[0] - shown).max(0.0))
+fn left_shown(size: Size, left: f32, shown: f32) -> f32 {
+	left.clamp(0.0, (size.w - shown).max(0.0))
 }
 
 /// Draws `face`'s recording of a pane over `rect` from where its content
@@ -177,19 +178,19 @@ fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
 /// rows, else to its foot ([`top_shown`]).
 fn cover(face: &Cover, scene: &mut gfx::Scene, rect: gfx::Rect) {
 	let size = face.fragment.size;
-	if size[0] <= 0.0 || size[1] <= 0.0 {
+	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
 	}
 	let (k, end) = if let Some(k) = face.scale {
-		(k, rows_end(face.latest, size[1]))
+		(k, rows_end(face.latest, size.h))
 	} else {
-		let k = covering(size, [rect.w, rect.h]);
+		let k = covering(size, rect.size());
 		(k, rows_end(face.latest, rect.h / k))
 	};
 	let x = rect.x - left_shown(size, face.left, rect.w / k) * k;
 	let y = rect.y - top_shown(size, end, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
-	scene.fragment(gfx::Rect::new(x, y, size[0] * k, size[1] * k), &face.fragment);
+	scene.fragment(gfx::Rect::from_origin_size(Vec2::new(x, y), size * k), &face.fragment);
 	scene.pop_clip();
 }
 
@@ -226,7 +227,7 @@ fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
 	let Some(views) = stage.surfaces(pane) else {
 		return 0.0;
 	};
-	let room = session.settings.padding().0;
+	let room = session.settings.padding().w;
 	let r = ui.rect(root);
 	surface::left(ui, views, [r.y, r.y + r.h]).map_or_default(|x| (x - r.x - room).max(0.0))
 }
@@ -240,7 +241,7 @@ pub(super) struct Taking {
 	/// Its `.tn-pane`.
 	root:     NodeId,
 	/// Its box (px).
-	size:     [f32; 2],
+	size:     Size,
 	/// Where its content starts ([`Face::left`]).
 	left:     f32,
 	/// Where its latest rows end ([`latest_end`]).
@@ -281,7 +282,7 @@ fn arrived(app: &Tern, pane: u64) -> bool {
 /// terminal's columns and rows at its grid's cell, which a grid that never
 /// laid out adopts from one that measured its own ([`stage::measured`]),
 /// none until one did; a pane that draws no terminal, the stage's box.
-fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
+fn first_size(app: &mut Tern, pane: u64) -> Option<Size> {
 	let measured = stage::measured(app);
 	let Tern { ui, session, stage, .. } = app;
 	let screen = session
@@ -292,12 +293,12 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
 		if let Some(cell) = measured {
 			grid.adopt_cell(ui, cell);
 		}
-		let (w, h) = grid.cell()?.size();
-		let (px, py) = session.settings.padding();
-		return Some([f32::from(cols) * w + 2.0 * px, f32::from(rows) * h + 2.0 * py]);
+		let cell = grid.cell()?.size();
+		let pad = session.settings.padding();
+		return Some(Size::new(f32::from(cols), f32::from(rows)) * cell + pad * 2.0);
 	}
 	let room = ui.box_size(stage.root());
-	Some([room.w, room.h])
+	Some(room)
 }
 
 /// Where a face of pane `pane` can be taken now: its `.tn-pane` and, while
@@ -306,7 +307,7 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
 /// show itself: no view of it is mounted, its screen has not come
 /// ([`arrived`]), or nothing gives it a box yet (no grid measured a cell,
 /// the stage is not laid out).
-fn sitting(app: &mut Tern, pane: u64) -> Option<(NodeId, Option<[f32; 2]>)> {
+fn sitting(app: &mut Tern, pane: u64) -> Option<(NodeId, Option<Size>)> {
 	let root = app.stage.pane_root(pane)?;
 	if !arrived(app, pane) {
 		return None;
@@ -322,12 +323,12 @@ fn sitting(app: &mut Tern, pane: u64) -> Option<(NodeId, Option<[f32; 2]>)> {
 		.park
 		.face(pane)
 		.map(|f| f.size)
-		.filter(|s| s[0] > 0.0 && s[1] > 0.0);
+		.filter(|s| s.w > 0.0 && s.h > 0.0);
 	let size = match known {
 		Some(size) => size,
 		None => first_size(app, pane)?,
 	};
-	(size[0] > 0.0 && size[1] > 0.0).then_some((root, Some(size)))
+	(size.w > 0.0 && size.h > 0.0).then_some((root, Some(size)))
 }
 
 /// What asking for a capture of a pane came to ([`shoot`]).
@@ -376,8 +377,8 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 			InlineStyle::new()
 				.with(P::Left, 0.0)
 				.with(P::Top, 0.0)
-				.with(P::Width, size[0])
-				.with(P::Height, size[1]),
+				.with(P::Width, size.w)
+				.with(P::Height, size.h),
 		);
 		app.ui.add_class(root, "sf-paused");
 		(inline, paused)
@@ -386,11 +387,10 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 	stage::retime_still(&mut app.ui, root);
 	let settled = hidden.is_none() || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
-	let size = [size.w, size.h];
 	let version = version(app, pane);
 	let left = content_left(app, pane, root);
 	let latest = latest_end(app, pane, root);
-	if size[0] <= 0.0 || size[1] <= 0.0 {
+	if size.w <= 0.0 || size.h <= 0.0 {
 		restore(app, root, hidden);
 		missed(app, Face { pane, size, left, latest, fragment: None, version });
 		return Shot::Skipped;
@@ -646,7 +646,7 @@ mod tests {
 
 	#[test]
 	fn a_face_frames_the_rows_down_to_the_caret() {
-		let size = [800.0, 600.0];
+		let size = Size::new(800.0, 600.0);
 		// A full terminal: its caret near the bottom shows the bottom.
 		assert_eq!(top_shown(size, rows_end(Some(590.0), 200.0), 200.0), 400.0);
 		// A fresh one: the caret near the top keeps the top.
@@ -654,14 +654,14 @@ mod tests {
 		// Nothing known (a full-screen program): a card's face
 		// shows the top, the preview the foot, where the latest output is.
 		assert_eq!(top_shown(size, rows_end(None, 200.0), 200.0), 0.0);
-		assert_eq!(top_shown(size, rows_end(None, size[1]), 200.0), 400.0);
+		assert_eq!(top_shown(size, rows_end(None, size.h), 200.0), 400.0);
 		// A face taller than the pane shows it whole.
 		assert_eq!(top_shown(size, rows_end(Some(590.0), 900.0), 900.0), 0.0);
 	}
 
 	#[test]
 	fn a_face_starts_where_the_content_does() {
-		let size = [1800.0, 600.0];
+		let size = Size::new(1800.0, 600.0);
 		// A terminal's rows start at its left edge.
 		assert_eq!(left_shown(size, 0.0, 350.0), 0.0);
 		// A chat's measure centered in a wide pane: from where it starts.

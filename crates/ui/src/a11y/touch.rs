@@ -37,7 +37,7 @@ use super::audit::interactive;
 use crate::{
 	ComputedStyle, Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
-	gfx::Rect,
+	gfx::{Rect, Vec2},
 	paint,
 };
 
@@ -169,7 +169,7 @@ pub fn audit(doc: &mut Document) -> Report {
 	doc.resolve_styles(body);
 	doc.flush();
 	let doc = &*doc;
-	let screen = Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h);
+	let screen = Rect::from_origin_size(Vec2::ZERO, doc.viewport);
 	let elements = elements(doc);
 	let paint = Paint::new(doc, screen);
 	let mut report = Report::default();
@@ -344,11 +344,11 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 	// How far the box sticks past the screen's edges, per axis
 	// `[before, after]` (left/right, top/bottom); an axis is settled once
 	// nothing sticks out or a scrolling ancestor can bring it in.
-	let past = [[(screen.x - rect.x).max(0.0), (rect.right() - screen.right()).max(0.0)], [
-		(screen.y - rect.y).max(0.0),
-		(rect.bottom() - screen.bottom()).max(0.0),
-	]];
-	let mut settled = past.map(|[before, after]| before <= 0.0 && after <= 0.0);
+	let past = [
+		((screen.x - rect.x).max(0.0), (rect.right() - screen.right()).max(0.0)),
+		((screen.y - rect.y).max(0.0), (rect.bottom() - screen.bottom()).max(0.0)),
+	];
+	let mut settled = past.map(|(before, after)| before <= 0.0 && after <= 0.0);
 	let scroll = |k| matches!(k, Keyword::Auto | Keyword::Scroll);
 	for a in doc.ancestors(node) {
 		let s = style(doc, a);
@@ -361,7 +361,7 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 		// it sticks past the screen: scrolled there, it shows.
 		let (offset, max) = (doc.node(a).scroll, doc.max_scroll(a));
 		for (axis, overflow) in [x, y].into_iter().enumerate() {
-			let [before, after] = past[axis];
+			let (before, after) = past[axis];
 			if scroll(overflow) && offset[axis] >= before && max[axis] - offset[axis] >= after {
 				settled[axis] = true;
 			}
@@ -574,7 +574,8 @@ fn check_texts(
 		let Some(place) = paint.place(doc, node) else {
 			continue;
 		};
-		let (cx, cy) = (shown.part.x + shown.part.w / 2.0, shown.part.y + shown.part.h / 2.0);
+		let center = shown.part.center();
+		let (cx, cy) = (center.x, center.y);
 		if paint.veiled(doc, place, node, cx, cy) {
 			continue;
 		}
@@ -630,7 +631,8 @@ fn overlaps(doc: &Document, paint: &Paint, texts: &[Text], report: &mut Report) 
 				continue;
 			}
 			let (upper, lower) = if a.place > b.place { (a, b) } else { (b, a) };
-			let (cx, cy) = (meet.x + meet.w / 2.0, meet.y + meet.h / 2.0);
+			let center = meet.center();
+			let (cx, cy) = (center.x, center.y);
 			// An opaque box between them (the upper one's own fill
 			// included) hides the lower text.
 			let hidden = paint.opaque.iter().any(|&(i, _, r)| {
@@ -687,7 +689,8 @@ fn pointer_leftovers(doc: &Document, elements: &[NodeId], screen: Rect, report: 
 			.is_none_or(|p| style(doc, p).keyword(Property::Cursor) != cursor);
 		if resize && declared {
 			let part = shown(doc, node, rect, screen).part;
-			let (cx, cy) = (part.x + part.w / 2.0, part.y + part.h / 2.0);
+			let center = part.center();
+			let (cx, cy) = (center.x, center.y);
 			if !part.is_empty() && doc.hit_test(cx, cy).is_some_and(|h| within(doc, h, node)) {
 				report.findings.push(Finding {
 					kind: Kind::Grip,

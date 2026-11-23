@@ -32,7 +32,7 @@ use super::{
 	DragData, DragKinds, DragOps, DropOp, Event, EventKind, InputEvent, InputState, Key, Modifiers,
 	dispatch::dispatch,
 };
-use crate::{Document, HasUi, NodeId, Ui};
+use crate::{Document, HasUi, NodeId, Ui, gfx};
 
 /// The picture that follows the pointer during a drag out of the window.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +47,7 @@ pub struct DragImage {
 	/// of them; shared, so clones are cheap).
 	pub pixels: Arc<[Rgba8]>,
 	/// Where the pointer holds the image, CSS px from its top-left.
-	pub grab:   [f32; 2],
+	pub grab:   gfx::Vec2,
 }
 
 /// A drag out of the window requested with [`Document::start_drag`], from
@@ -221,11 +221,12 @@ const fn event(
 	kind: EventKind,
 	target: NodeId,
 	d: &Dropping,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	mods: Modifiers,
 ) -> Event {
 	let mut event = Event::new(kind, target);
-	[event.x, event.y] = pos;
+	event.x = pos.x;
+	event.y = pos.y;
 	event.mods = mods;
 	event.kinds = d.kinds;
 	event.allowed = d.allowed;
@@ -236,7 +237,7 @@ const fn event(
 pub(super) fn enter<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	kinds: DragKinds,
 	allowed: DragOps,
 	mods: Modifiers,
@@ -251,7 +252,7 @@ pub(super) fn enter<A: HasUi>(
 pub(super) fn over<A: HasUi>(
 	app: &mut A,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	allowed: DragOps,
 	mods: Modifiers,
 ) -> bool {
@@ -302,7 +303,7 @@ pub(super) fn leave<A: HasUi>(app: &mut A) -> bool {
 
 /// The drag was dropped with `op`: `Drop` at the target when it accepted
 /// the drag, then its `DragLeave`.
-pub(super) fn drop<A: HasUi>(app: &mut A, pos: [f32; 2], data: DragData, op: DropOp) -> bool {
+pub(super) fn drop<A: HasUi>(app: &mut A, pos: gfx::Vec2, data: DragData, op: DropOp) -> bool {
 	let Some(d) = app.ui().input.dropping.take() else {
 		return false;
 	};
@@ -328,7 +329,9 @@ pub(super) fn end<A: HasUi>(app: &mut A, op: Option<DropOp>) -> bool {
 		return false;
 	};
 	let mut end = Event::new(EventKind::DragEnd, out.source);
-	[end.x, end.y] = doc.input.pointer.unwrap_or_default();
+	let p = doc.input.pointer.unwrap_or_default();
+	end.x = p.x;
+	end.y = p.y;
 	end.kinds = out.data.kinds();
 	end.allowed = out.allowed;
 	end.drop_op = op;

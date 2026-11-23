@@ -104,6 +104,7 @@ use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::motion::{Frame, frames, timing};
 use stencil_markdown_view::OnImage;
+use stencil_math::{Size, Vec2};
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont, SurfaceMode,
 	Surfaces, surface::part,
@@ -298,9 +299,9 @@ pub struct Env<'a, A: 'static> {
 	/// ([`Env::zoom`]), as the host's own sheets do.
 	pub ui_font:           f32,
 	/// The terminal's cell (w, h) in px.
-	pub cell:              (f32, f32),
+	pub cell:              Size,
 	/// The terminal face's own advance (px) at `font`, which the host's Cell
-	/// width adjusted into `cell.0` (`cell.0` when unadjusted): machine text
+	/// width adjusted into `cell.w` (`cell.w` when unadjusted): machine text
 	/// spaces its letters by the difference (`--sf-ls`) to keep to the cells.
 	pub advance:           f32,
 	/// Document time (ms, `ui.now`).
@@ -1077,7 +1078,7 @@ pub struct Mounted {
 	pub caret:        Option<NodeId>,
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
-	size:             [f32; 2],
+	size:             Size,
 	/// The visible interval a scroll-dependent fitter last fitted to, else
 	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
 	sight:            Option<[f32; 2]>,
@@ -1127,10 +1128,7 @@ impl Mounted {
 		ui.layout_revision(self.el) == self.layout
 			&& (!when.regions
 				|| [ui.layout_revision(regions[1]), ui.layout_revision(regions[2])] == self.region_rev)
-			&& (!when.box_size || {
-				let gfx::Size { w, h } = ui.box_size(self.el);
-				self.size == [w, h]
-			})
+			&& (!when.box_size || self.size == ui.box_size(self.el))
 			&& (!when.scroll || self.sight == fit_sight(ui, self.el))
 			&& when
 				.items

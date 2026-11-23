@@ -55,8 +55,8 @@ use super::{
 	frame::{self, Frame, Look},
 };
 use crate::{
-	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Level, Point64, Rect64, Size64, WindowOptions,
-	app_identity,
+	Backdrop, Chrome, Cursor, DRect, DSize, DVec2, Decorations, KeepAwake, Level, Vec2,
+	WindowOptions, app_identity,
 	linux::{
 		GpuSurface,
 		window::{Edge, States, Win, outward},
@@ -237,9 +237,9 @@ struct Layer {
 	role:     ZwlrLayerSurfaceV1,
 	/// The top-left corner of its output in the compositor's space
 	/// (points), which the margins count from.
-	origin:   Point64,
+	origin:   DVec2,
 	/// Where its top-left corner is asked to be (compositor space, points).
-	position: Cell<Point64>,
+	position: Cell<DVec2>,
 	/// Its size in points.
 	size:     Cell<(u32, u32)>,
 	/// It takes the keyboard ([`Toplevel::make_key`]).
@@ -256,18 +256,17 @@ impl Layer {
 		id: u64,
 		options: &WindowOptions,
 	) -> Self {
-		let screens: Vec<Rect64> = wl.screens();
-		let wanted = Size64::from(options.size);
-		let position = options.position.map(Point64::from);
+		let screens: Vec<DRect> = wl.screens();
+		let wanted = options.size.as_dsize();
+		let position = options.position.map(Vec2::as_dvec2);
 		let at = output_at(&screens, position);
 		let output = at.and_then(|i| wl.outputs.borrow().get(i).map(|o| o.proxy.clone()));
 		let screen = at.map_or_default(|i| screens[i]);
-		let origin = Point64 { x: screen.x, y: screen.y };
+		let origin = screen.origin();
 		let points = |v: f64| v.round().max(1.0) as u32;
-		let size = (points(wanted.width), points(wanted.height));
-		let position = position.unwrap_or_else(|| Point64 {
-			x: screen.x + ((screen.width - wanted.width) / 2.0).max(0.0),
-			y: screen.y + ((screen.height - wanted.height) / 2.0).max(0.0),
+		let size = (points(wanted.w), points(wanted.h));
+		let position = position.unwrap_or_else(|| {
+			screen.origin() + DVec2::from((screen.size() - wanted) / 2.0).max(DVec2::ZERO)
 		});
 		let role = shell.get_layer_surface(
 			surface,
@@ -324,19 +323,15 @@ impl Layer {
 
 /// The top and left margins that put a surface anchored at `origin` (the
 /// top-left corner of its output) at `position`.
-fn margins(origin: Point64, position: Point64) -> (i32, i32) {
+fn margins(origin: DVec2, position: DVec2) -> (i32, i32) {
 	((position.y - origin.y).round() as i32, (position.x - origin.x).round() as i32)
 }
 
 /// The index of the screen among `screens` holding `at`, else of the first
 /// one (`None` without screens).
-fn output_at(screens: &[Rect64], at: Option<Point64>) -> Option<usize> {
-	at.and_then(|at| {
-		screens.iter().position(|s| {
-			(s.x..s.x + s.width).contains(&at.x) && (s.y..s.y + s.height).contains(&at.y)
-		})
-	})
-	.or_else(|| (!screens.is_empty()).then_some(0))
+fn output_at(screens: &[DRect], at: Option<DVec2>) -> Option<usize> {
+	at.and_then(|at| screens.iter().position(|s| s.contains(at)))
+		.or_else(|| (!screens.is_empty()).then_some(0))
 }
 
 /// A window's toplevel and the compositor's state for it.
@@ -576,8 +571,8 @@ impl Toplevel {
 				Role::Layer(layer) => layer.role.ack_configure(serial),
 			}
 			let (width, height, states) = self.pending.get();
-			let size = (width > 0 && height > 0)
-				.then(|| Size64 { width: f64::from(width), height: f64::from(height) });
+			let size =
+				(width > 0 && height > 0).then(|| DSize { w: f64::from(width), h: f64::from(height) });
 			win.configure(size, states);
 		}
 	}
@@ -612,7 +607,7 @@ impl Toplevel {
 	/// the surface's next commit.
 	pub fn sync(&self, win: &Win) -> bool {
 		let size = win.size.get();
-		let (width, height) = (size.width.round() as i32, size.height.round() as i32);
+		let (width, height) = (size.w.round() as i32, size.h.round() as i32);
 		if width <= 0 || height <= 0 {
 			return false;
 		}
@@ -650,8 +645,8 @@ impl Toplevel {
 		let size = win.size.get();
 		let slices = (self.backdrop.get() != Backdrop::Blur(0)).then(|| {
 			frame::rounded_slices(
-				size.width.round() as i32,
-				size.height.round() as i32,
+				size.w.round() as i32,
+				size.h.round() as i32,
 				self.radius(win).round() as i32,
 			)
 		});
@@ -781,10 +776,10 @@ impl Toplevel {
 
 	/// The app is told `size` at `scale`: the buffer it presents next maps
 	/// onto the surface at that size.
-	pub fn resized(&self, _win: &Win, size: Size64, scale: f64) {
+	pub fn resized(&self, _win: &Win, size: DSize, scale: f64) {
 		match &self.viewport {
 			Some(viewport) => {
-				viewport.set_destination(size.width.round() as i32, size.height.round() as i32);
+				viewport.set_destination(size.w.round() as i32, size.h.round() as i32);
 			},
 			None => self.surface.set_buffer_scale(scale as i32),
 		}
@@ -796,7 +791,7 @@ impl Toplevel {
 	/// it moves through its margins, within the output it opened on); a
 	/// toplevel cannot be placed and takes the size of the buffers it
 	/// presents, and one the user cannot resize moves its size limits along.
-	pub fn request_geometry(&self, win: &Win, at: Option<Point64>, size: Option<Size64>) {
+	pub fn request_geometry(&self, win: &Win, at: Option<DVec2>, size: Option<DSize>) {
 		match &self.role {
 			Role::Layer(layer) => {
 				let moved = at.is_some_and(|at| layer.position.replace(at) != at);
@@ -804,7 +799,7 @@ impl Toplevel {
 					layer.place();
 				}
 				let points = |v: f64| v.round().max(1.0) as u32;
-				let size = size.map(|size| (points(size.width), points(size.height)));
+				let size = size.map(|size| (points(size.w), points(size.h)));
 				let resized = size.is_some_and(|size| layer.size.replace(size) != size);
 				if let Some((width, height)) = size.filter(|_| resized) {
 					layer.role.set_size(width, height);
@@ -815,7 +810,7 @@ impl Toplevel {
 			},
 			Role::Xdg(xdg) if !win.resizable => {
 				if let Some(size) = size {
-					let (width, height) = (size.width.round() as i32, size.height.round() as i32);
+					let (width, height) = (size.w.round() as i32, size.h.round() as i32);
 					xdg.fixed.set(Some((width, height)));
 					if let Some(toplevel) = xdg.toplevel() {
 						toplevel.set_min_size(width, height);
@@ -971,15 +966,15 @@ impl Toplevel {
 	/// The content area in the compositor's space: where a layer surface is
 	/// placed, at the origin for a toplevel (Wayland hides where windows
 	/// are).
-	pub fn frame(&self, win: &Win) -> Rect64 {
+	pub fn frame(&self, win: &Win) -> DRect {
 		let size = win.size.get();
 		let at = self.screen_origin().unwrap_or_default();
-		Rect64 { x: at.x, y: at.y, width: size.width, height: size.height }
+		DRect::from_origin_size(at, size)
 	}
 
 	/// Where the content's top-left corner is in the compositor's space
 	/// (points): known for a layer surface only.
-	pub const fn screen_origin(&self) -> Option<Point64> {
+	pub const fn screen_origin(&self) -> Option<DVec2> {
 		match &self.role {
 			Role::Layer(layer) => Some(layer.position.get()),
 			Role::Xdg(_) => None,
@@ -1018,8 +1013,8 @@ impl Toplevel {
 	/// pass through everywhere) as the surface's input region, or the whole
 	/// surface again (`None`). A repeat of the current region sends
 	/// nothing; a change goes out with a commit once the window is shown.
-	pub fn set_input_region(&self, rects: Option<&[Rect64]>) {
-		let points = |rect: &Rect64| outward(rect, 1.0);
+	pub fn set_input_region(&self, rects: Option<&[DRect]>) {
+		let points = |rect: &DRect| outward(rect, 1.0);
 		let mut input = self.input.borrow_mut();
 		let same = match (input.as_deref(), rects) {
 			(None, None) => true,
@@ -1068,7 +1063,7 @@ impl Toplevel {
 
 	/// Opens the compositor's window menu at `at` for the press being
 	/// handled (`xdg_toplevel.show_window_menu`; layer surfaces have none).
-	pub fn show_window_menu(&self, _win: &Win, at: Point64) {
+	pub fn show_window_menu(&self, _win: &Win, at: DVec2) {
 		if let (Some(wl_seat), Some(toplevel)) = (&self.wl.globals.seat, self.xdg()) {
 			toplevel.show_window_menu(
 				wl_seat,
@@ -1101,7 +1096,7 @@ impl Toplevel {
 	/// The resize edge at `pos` (relative to the content; `on_frame`: over
 	/// the frame's strips): the handles outside a framed window's edges and
 	/// in its cut-off corners, else a band inside the edges.
-	pub fn edge_at(&self, win: &Win, pos: Point64, on_frame: bool) -> Option<Edge> {
+	pub fn edge_at(&self, win: &Win, pos: DVec2, on_frame: bool) -> Option<Edge> {
 		if self.framed(win) {
 			return frame::edge(pos, win.size.get());
 		}
@@ -1117,13 +1112,13 @@ impl Toplevel {
 	}
 
 	/// `pos` on the surface the pointer is over, relative to the content.
-	pub fn content_pos(&self, pos: Point64) -> Point64 {
+	pub fn content_pos(&self, pos: DVec2) -> DVec2 {
 		match self
 			.strip
 			.get()
 			.and_then(|strip| self.frame.as_ref()?.origin(strip))
 		{
-			Some(origin) => Point64 { x: pos.x + origin.x, y: pos.y + origin.y },
+			Some(origin) => pos + origin,
 			None => pos,
 		}
 	}
@@ -1176,8 +1171,8 @@ impl Toplevel {
 				text.set_cursor_rectangle(
 					caret.x.round() as i32,
 					caret.y.round() as i32,
-					caret.width.round().max(1.0) as i32,
-					caret.height.round().max(1.0) as i32,
+					caret.w.round().max(1.0) as i32,
+					caret.h.round().max(1.0) as i32,
 				);
 			},
 			None => text.disable(),
@@ -1214,23 +1209,23 @@ mod tests {
 
 	#[test]
 	fn layer_surfaces_open_on_the_output_holding_their_position() {
-		let screens = [Rect64 { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 }, Rect64 {
-			x:      1440.0,
-			y:      -200.0,
-			width:  1920.0,
-			height: 1080.0,
+		let screens = [DRect { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 }, DRect {
+			x: 1440.0,
+			y: -200.0,
+			w: 1920.0,
+			h: 1080.0,
 		}];
-		assert_eq!(output_at(&screens, Some(Point64 { x: 1500.0, y: -100.0 })), Some(1));
-		assert_eq!(output_at(&screens, Some(Point64 { x: 10.0, y: 899.0 })), Some(0));
-		assert_eq!(output_at(&screens, Some(Point64 { x: -50.0, y: 0.0 })), Some(0), "off screen");
+		assert_eq!(output_at(&screens, Some(DVec2 { x: 1500.0, y: -100.0 })), Some(1));
+		assert_eq!(output_at(&screens, Some(DVec2 { x: 10.0, y: 899.0 })), Some(0));
+		assert_eq!(output_at(&screens, Some(DVec2 { x: -50.0, y: 0.0 })), Some(0), "off screen");
 		assert_eq!(output_at(&screens, None), Some(0));
-		assert_eq!(output_at(&[], Some(Point64::default())), None);
+		assert_eq!(output_at(&[], Some(DVec2::default())), None);
 	}
 
 	#[test]
 	fn layer_margins_count_from_the_output_origin() {
-		let origin = Point64 { x: 1440.0, y: -200.0 };
-		assert_eq!(margins(origin, Point64 { x: 1500.4, y: -100.0 }), (100, 60));
-		assert_eq!(margins(origin, Point64 { x: 1400.0, y: -250.0 }), (-50, -40), "partly off");
+		let origin = DVec2 { x: 1440.0, y: -200.0 };
+		assert_eq!(margins(origin, DVec2 { x: 1500.4, y: -100.0 }), (100, 60));
+		assert_eq!(margins(origin, DVec2 { x: 1400.0, y: -250.0 }), (-50, -40), "partly off");
 	}
 }

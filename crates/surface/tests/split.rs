@@ -2,6 +2,7 @@
 //! double click's reset and the program's `sizes` winning over local drags.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
@@ -53,10 +54,10 @@ fn handles(pane: &Pane, id: &str) -> (NodeId, Vec<NodeId>) {
 fn drag(pane: &mut Pane, frame: NodeId, handle: NodeId, to: f32) {
 	let b = pane.app.ui.rect(frame);
 	let r = pane.app.ui.rect(handle);
-	let y = r.y + r.h / 2.0;
-	pane.press((r.x + r.w / 2.0, y), 1);
-	pane.move_to((b.x + to, y));
-	pane.release((b.x + to, y));
+	let y = r.center().y;
+	pane.press(Vec2::new(r.center().x, y), 1);
+	pane.move_to(Vec2::new(b.x + to, y));
+	pane.release(Vec2::new(b.x + to, y));
 }
 
 /// The share handle `handle` shows for the pane before it, in percent.
@@ -103,9 +104,9 @@ fn a_drag_resizes_at_once_and_reports_the_fractions_on_release() {
 	assert_value(&ev[0], &[0.3, 0.7]);
 	// A press that does not move sends nothing.
 	let r = pane.app.ui.rect(hs[0]);
-	let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-	pane.press(at, 1);
-	pane.release(at);
+	let at = r.center().to_array();
+	pane.press(Vec2::from(at), 1);
+	pane.release(Vec2::from(at));
 	assert_eq!(events(&mut pane), [] as [Value; 0]);
 }
 
@@ -161,20 +162,20 @@ fn a_double_click_resets_to_sizes() {
 	assert_value(&events(&mut pane)[0], &[0.7, 0.3]);
 	pane.sync();
 	let r = pane.app.ui.rect(hs[0]);
-	let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-	pane.press(at, 1);
-	pane.release(at);
-	pane.press(at, 2);
-	pane.release(at);
+	let at = r.center().to_array();
+	pane.press(Vec2::from(at), 1);
+	pane.release(Vec2::from(at));
+	pane.press(Vec2::from(at), 2);
+	pane.release(Vec2::from(at));
 	assert_eq!(shown(&pane, hs[0]), "40");
 	let ev = events(&mut pane);
 	assert_eq!(ev.len(), 1, "{ev:?}");
 	assert_value(&ev[0], &[0.4, 0.6]);
 	// Already there: nothing to tell.
-	pane.press(at, 1);
-	pane.release(at);
-	pane.press(at, 2);
-	pane.release(at);
+	pane.press(Vec2::from(at), 1);
+	pane.release(Vec2::from(at));
+	pane.press(Vec2::from(at), 2);
+	pane.release(Vec2::from(at));
 	assert_eq!(events(&mut pane), [] as [Value; 0]);
 }
 
@@ -227,8 +228,8 @@ fn a_surface_that_does_not_listen_keeps_its_panes() {
 	drag(&mut pane, frame, hs[0], 0.3 * room);
 	assert_eq!(shown(&pane, hs[0]), "50");
 	let r = pane.app.ui.rect(hs[0]);
-	let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-	pane.press(at, 2);
-	pane.release(at);
+	let at = r.center().to_array();
+	pane.press(Vec2::from(at), 2);
+	pane.release(Vec2::from(at));
 	assert_eq!(events(&mut pane), [] as [Value; 0]);
 }

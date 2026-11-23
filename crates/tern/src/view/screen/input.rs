@@ -15,6 +15,7 @@
 //! control back on and goes to the host ([`key_down`]). On this machine
 //! that press comes back to the block as a fresh one, which releases again.
 
+use stencil_math::Vec2;
 use stencil_screen::{Button, Buttons, Mods, Os, keys::Code, proto::Request};
 use stencil_ui::{Event, KeyPress, Modifiers, PointerButton, Ui};
 use web_time::Instant;
@@ -38,7 +39,7 @@ pub struct Held {
 	/// Keys, in the order they went down.
 	pub keys:    Vec<Code>,
 	/// Where the pointer was last sent (display px).
-	pub at:      Option<[f32; 2]>,
+	pub at:      Option<Vec2>,
 	/// The modifiers last sent.
 	pub mods:    Mods,
 	/// When input last went to the host (scripts wait for what it draws).
@@ -109,9 +110,9 @@ pub(super) fn send(view: &mut ScreenView, request: Request) {
 struct Spot {
 	/// Display px, brought to the frame's nearest edge when outside it (a
 	/// drag that left it).
-	at:     [f32; 2],
+	at:     Vec2,
 	/// Canvas px.
-	local:  [f32; 2],
+	local:  Vec2,
 	/// Over the frame (not the letterbox or past the canvas).
 	inside: bool,
 	/// Display px per canvas px.
@@ -123,17 +124,17 @@ struct Spot {
 fn locate(ui: &mut Ui<Tern>, view: &ScreenView, x: f32, y: f32) -> Option<Spot> {
 	let r = ui.rect(view.canvas);
 	let scene = view.scene.borrow();
-	let place = paint::placement([r.w, r.h], scene.frame, scene.actual, ui.scale);
+	let place = paint::placement(r.size(), scene.frame, scene.actual, ui.scale);
 	if place.is_empty() || scene.display[0] == 0 {
 		return None;
 	}
-	let local = [x - r.x, y - r.y];
-	let (u, v) = ((local[0] - place.x) / place.w, (local[1] - place.y) / place.h);
+	let local = Vec2::new(x, y) - r.origin();
+	let (u, v) = ((local.x - place.x) / place.w, (local.y - place.y) / place.h);
 	let inside = (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v);
 	#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
 	let (w, h) = (scene.display[0] as f32, scene.display[1] as f32);
 	// The last pixel, not one past it.
-	let at = [(u.clamp(0.0, 1.0) * w).min(w - 1.0), (v.clamp(0.0, 1.0) * h).min(h - 1.0)];
+	let at = Vec2::new((u.clamp(0.0, 1.0) * w).min(w - 1.0), (v.clamp(0.0, 1.0) * h).min(h - 1.0));
 	Some(Spot { at, local, inside, per: w / place.w })
 }
 
@@ -147,7 +148,7 @@ fn composing(ui: &mut Ui<Tern>, view: &ScreenView) -> bool {
 
 /// Shows the host's pointer under the local one at canvas point `local`
 /// (`None`: where the host says), hiding the local pointer over the frame.
-fn follow(ui: &mut Ui<Tern>, view: &ScreenView, local: Option<[f32; 2]>) {
+fn follow(ui: &mut Ui<Tern>, view: &ScreenView, local: Option<Vec2>) {
 	let mut scene = view.scene.borrow_mut();
 	if scene.local == local {
 		return;
@@ -181,8 +182,8 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	view.held.at = Some(at);
 	view.held.mods = mods(ev.mods);
 	let pointer = Request::Pointer {
-		x:       at[0],
-		y:       at[1],
+		x:       at.x,
+		y:       at.y,
 		buttons: view.held.buttons,
 		mods:    view.held.mods,
 	};
@@ -216,12 +217,8 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	view.held.at = Some(at);
 	view.held.mods = held;
-	let pointer = Request::Pointer {
-		x:       at[0],
-		y:       at[1],
-		buttons: view.held.buttons,
-		mods:    held,
-	};
+	let pointer =
+		Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: held };
 	send(view, pointer);
 	if dragging {
 		ev.prevent();
@@ -247,8 +244,8 @@ pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 	view.held.at = Some(at);
 	view.held.mods = mods(ev.mods);
 	let pointer = Request::Pointer {
-		x:       at[0],
-		y:       at[1],
+		x:       at.x,
+		y:       at.y,
 		buttons: view.held.buttons,
 		mods:    view.held.mods,
 	};
@@ -281,8 +278,8 @@ pub fn lost(app: &mut Tern, id: u64) {
 	view.held.buttons = Buttons(0);
 	let at = view.held.at.unwrap_or_default();
 	let pointer = Request::Pointer {
-		x:       at[0],
-		y:       at[1],
+		x:       at.x,
+		y:       at.y,
 		buttons: Buttons(0),
 		mods:    view.held.mods,
 	};
@@ -314,13 +311,13 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(Spot { at, inside: true, per, .. }) = locate(ui, view, ev.x, ev.y) else {
 		return;
 	};
-	let [dx, dy] = ev.delta;
-	let (dx, dy, lines) = if ev.precise {
-		(dx * per, dy * per, false)
+	let d = if ev.precise {
+		ev.delta * per
 	} else {
-		(dx / LINE, dy / LINE, true)
+		ev.delta / LINE
 	};
-	send(view, Request::Wheel { x: at[0], y: at[1], dx, dy, lines, mods: mods(ev.mods) });
+	let lines = !ev.precise;
+	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines, mods: mods(ev.mods) });
 	ev.prevent();
 	ev.stop();
 }

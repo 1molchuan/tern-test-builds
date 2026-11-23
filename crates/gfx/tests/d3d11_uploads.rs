@@ -2,6 +2,7 @@
 
 #![cfg(windows)]
 
+use stencil_color::PremulRgba;
 use stencil_gfx::gpu::{
 	Adapter, Bind, BufferDesc, BufferUses, Cull, Device, Entry, EntryKind, Format, InstanceDesc,
 	LayoutDesc, Load, PassDesc, PipelineDesc, Stages, TextureCopy, TextureDesc, TextureWrite,
@@ -100,8 +101,11 @@ fn uploads_do_not_change_draws_already_submitted() {
 	let draw = |copy_old| {
 		let mut commands = device.commands();
 		{
-			let mut pass =
-				commands.pass(&PassDesc::new("upload colors", &target, Load::Clear([0.0; 4])));
+			let mut pass = commands.pass(&PassDesc::new(
+				"upload colors",
+				&target,
+				Load::Clear(PremulRgba([0.0; 4])),
+			));
 			pass.pipeline(&pipe);
 			pass.bind(0, &bindings, &[]);
 			pass.draw(0..3, 0..1);
@@ -199,7 +203,8 @@ fn submissions_past_the_backlog_wait_and_keep_what_each_one_read() {
 		}));
 		let mut commands = device.commands();
 		{
-			let mut pass = commands.pass(&PassDesc::new("frame", &target, Load::Clear([0.0; 4])));
+			let mut pass =
+				commands.pass(&PassDesc::new("frame", &target, Load::Clear(PremulRgba([0.0; 4]))));
 			pass.pipeline(&pipe);
 			pass.bind(0, &bindings, &[]);
 			pass.draw(0..3, 0..1);

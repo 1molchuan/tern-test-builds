@@ -22,6 +22,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
@@ -36,7 +37,7 @@ use super::{
 use crate::view::{procs::units, widgets::face::Cx};
 
 /// The graph's box (px): the card's inner width, and its height.
-const GRAPH: (f64, f64) = (272.0, 60.0);
+const GRAPH: DSize = DSize::new(272.0, 60.0);
 /// The least the graph's scale reads (bytes/s), so an idle line stays low.
 const FLOOR: u64 = 64 << 10;
 /// How often the link is looked up again while the card shows.
@@ -364,13 +365,13 @@ impl Network {
 		}
 		let top = scale(t.peak.rx.max(t.peak.tx));
 		ui.set_text(p.scale, if none { "" } else { &top.1 });
-		let (w, h) = GRAPH;
+		let DSize { w, h } = GRAPH;
 		let mid = h / 2.0;
 		for (half, sign, of) in
 			[(p.g_rx, -1.0_f64, (|p: &Pair| p.rx) as fn(&Pair) -> u64), (p.g_tx, 1.0, |p: &Pair| p.tx)]
 		{
 			let n = t.series.len().min(SPAN);
-			let pts: Vec<Option<(f64, f64)>> = t.series[t.series.len() - n..]
+			let pts: Vec<Option<DVec2>> = t.series[t.series.len() - n..]
 				.iter()
 				.enumerate()
 				.map(|(i, s)| {
@@ -378,16 +379,16 @@ impl Network {
 					#[expect(clippy::cast_precision_loss, reason = "a graph's share")]
 					let share = (of(s) as f64 / top.0 as f64).min(1.0);
 					let y = sign.mul_add(share * (mid - 3.0), mid);
-					Some((x, 1.0 - y / h))
+					Some(DVec2::new(x, 1.0 - y / h))
 				})
 				.collect();
 			let (line, area) = stencil_kit::meter::paths(&pts, w, h, mid);
 			ui.set_attr(half.0, "d", area);
 			ui.set_attr(half.1, "d", line);
 			match pts.last().copied().flatten() {
-				Some((x, v)) => {
-					ui.set_attr(half.2, "cx", format!("{:.1}", x * w));
-					ui.set_attr(half.2, "cy", format!("{:.1}", (1.0 - v) * h));
+				Some(p) => {
+					ui.set_attr(half.2, "cx", format!("{:.1}", p.x * w));
+					ui.set_attr(half.2, "cy", format!("{:.1}", (1.0 - p.y) * h));
 					ui.remove_attr(half.2, "hidden");
 				},
 				None => ui.set_attr(half.2, "hidden", ""),
@@ -518,7 +519,7 @@ impl Network {
 
 /// Mounts the card's skeleton into `body`.
 fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let mid = format!("{:.1}", h / 2.0);
 	let viewbox = format!("0 0 {w} {h}");
 	let head = ui!(ui, body =>

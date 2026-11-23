@@ -10,10 +10,10 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{Kind, MIN_TILT, Recognized, cloud, normalize_angle};
-use crate::{geom::Rect, model::Form};
+use crate::{geom::DRect, model::Form};
 
 /// Evenly spaced samples a stroke is read at.
 const SAMPLES: usize = 120;
@@ -59,7 +59,7 @@ pub(super) fn loose(points: &[DVec2]) -> Option<Recognized> {
 	if n < 4 * SPAN {
 		return None;
 	}
-	let bounds = Rect::from_points(s.iter().copied())?;
+	let bounds = DRect::from_points(s.iter().copied())?;
 	let diag = bounds.w.hypot(bounds.h);
 	let (first, last) = (s[0], s[n - 1]);
 	if first.distance(last) > SAME_POINT * diag {
@@ -168,10 +168,10 @@ pub(super) fn loose(points: &[DVec2]) -> Option<Recognized> {
 		if turn.abs() < MIN_TILT { 0.0 } else { turn }
 	};
 	let back = DVec2::from_angle(-rotation);
-	let b = Rect::from_points(tips.iter().map(|&t| back.rotate(t - center)))?;
+	let b = DRect::from_points(tips.iter().map(|&t| back.rotate(t - center)))?;
 	Some(Recognized {
 		kind: Kind::Geo { form: Form::Star, w: b.w, h: b.h },
-		origin: center + DVec2::from_angle(rotation).rotate(b.min()),
+		origin: center + DVec2::from_angle(rotation).rotate(b.origin()),
 		rotation,
 		score: SCORE,
 		strokes: 1,

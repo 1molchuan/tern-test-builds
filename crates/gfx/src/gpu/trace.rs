@@ -6,6 +6,7 @@
 use std::{ops::Range, sync::Arc};
 
 use parking_lot::Mutex;
+use stencil_math::Rect;
 
 #[cfg(test)]
 use super::{Adapter as FrontAdapter, Device as FrontDevice};
@@ -239,7 +240,7 @@ impl Commands<Trace> for TraceCommands {
 		self.0.lock().push(Call::EndPass);
 	}
 
-	fn viewport(&mut self, _: [f32; 4]) {}
+	fn viewport(&mut self, _: Rect) {}
 
 	fn scissor(&mut self, rect: [u32; 4]) {
 		self.0.lock().push(Call::Scissor(rect));

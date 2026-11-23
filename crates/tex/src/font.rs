@@ -22,6 +22,7 @@ use skrifa::{
 	},
 };
 use stencil_hash::HashMap;
+use stencil_math::Vec2;
 
 use self::math_table::MathTable;
 pub use self::math_table::{Assembly, Constants, Construction, Part};
@@ -258,20 +259,24 @@ fn script_alternates(font: &FontRef<'static>) -> Vec<AlternateSubstFormat1<'stat
 /// counterclockwise contours in a y-up space.
 fn signed_area(path: &[PathElement]) -> f32 {
 	let mut area = 0.0;
-	let (mut start, mut last) = ((0.0, 0.0), (0.0, 0.0));
-	let mut edge = |from: (f32, f32), to: (f32, f32)| area += from.0 * to.1 - to.0 * from.1;
+	let (mut start, mut last) = (Vec2::ZERO, Vec2::ZERO);
+	let mut edge = |from: Vec2, to: Vec2| area += from.x * to.y - to.x * from.y;
 	for element in path {
-		let points: &[(f32, f32)] = &match *element {
+		let points: &[Vec2] = &match *element {
 			PathElement::MoveTo { x, y } => {
 				edge(last, start);
-				start = (x, y);
+				start = Vec2::new(x, y);
 				last = start;
 				continue;
 			},
-			PathElement::LineTo { x, y } => [(x, y), (x, y), (x, y)],
-			PathElement::QuadTo { cx0, cy0, x, y } => [(cx0, cy0), (x, y), (x, y)],
-			PathElement::CurveTo { cx0, cy0, cx1, cy1, x, y } => [(cx0, cy0), (cx1, cy1), (x, y)],
-			PathElement::Close => [start, start, start],
+			PathElement::LineTo { x, y } => [Vec2::new(x, y); 3],
+			PathElement::QuadTo { cx0, cy0, x, y } => {
+				[Vec2::new(cx0, cy0), Vec2::new(x, y), Vec2::new(x, y)]
+			},
+			PathElement::CurveTo { cx0, cy0, cx1, cy1, x, y } => {
+				[Vec2::new(cx0, cy0), Vec2::new(cx1, cy1), Vec2::new(x, y)]
+			},
+			PathElement::Close => [start; 3],
 		};
 		for &point in points {
 			edge(last, point);

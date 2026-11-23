@@ -6,7 +6,7 @@
 //! 800px viewport, and every box Chrome measured is compared within half a
 //! pixel.
 
-use stencil_ui::{Document, NodeId, Tag};
+use stencil_ui::{Document, NodeId, Tag, gfx};
 
 /// Chrome's measurements.
 const CASES: &str = include_str!("fixtures/chrome/grid-auto.cases.txt");
@@ -21,7 +21,7 @@ struct Expected {
 	/// The enclosing `.case`.
 	case:   NodeId,
 	/// Chrome's box.
-	chrome: [f32; 4],
+	chrome: gfx::Rect,
 }
 
 /// One fixture's document and the boxes to check in it.
@@ -91,11 +91,14 @@ fn fixtures() -> Vec<Fixture> {
 				.split(' ')
 				.map(|v| v.parse().expect("a box coordinate"))
 				.collect();
+			let [cx, cy, cw, ch] = expected[..] else {
+				panic!("{file}: expected four box coordinates in {measured:?}");
+			};
 			fixture.boxes.push(Expected {
 				name: format!("{file} [{case_id}] #{id}"),
 				node,
 				case: case_node,
-				chrome: expected.try_into().expect("four box coordinates"),
+				chrome: gfx::Rect::new(cx, cy, cw, ch),
 			});
 		}
 	}
@@ -109,15 +112,12 @@ fn grid_auto_tracks_and_flow_lay_out_as_in_chrome() {
 	for mut fixture in fixtures() {
 		fixture.doc.update(0.0);
 		for b in &fixture.boxes {
-			let [x, y] = fixture.doc.offset_in(b.node, b.case);
+			let at = fixture.doc.offset_in(b.node, b.case);
 			let size = fixture.doc.box_size(b.node);
-			let actual = [x, y, size.w, size.h];
+			let actual = [at.x, at.y, size.w, size.h];
+			let chrome = [b.chrome.x, b.chrome.y, b.chrome.w, b.chrome.h];
 			checked += 1;
-			if actual
-				.iter()
-				.zip(b.chrome)
-				.any(|(a, e)| (a - e).abs() > 0.5)
-			{
+			if actual.iter().zip(chrome).any(|(a, e)| (a - e).abs() > 0.5) {
 				mismatches.push(format!("{}: Chrome {:?}, engine {actual:?}", b.name, b.chrome));
 			}
 		}

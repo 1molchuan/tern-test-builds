@@ -16,6 +16,7 @@ rav1d.workspace = true
 resvg.workspace = true
 ruzstd.workspace = true
 stencil-color.workspace = true
+stencil-math.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

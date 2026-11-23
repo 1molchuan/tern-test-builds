@@ -6,6 +6,8 @@
 use std::{ops::Range, rc::Rc};
 
 use js_sys::Array;
+use stencil_color::PremulRgba;
+use stencil_math::Rect;
 use wasm_bindgen::JsValue;
 
 use super::{
@@ -107,7 +109,7 @@ impl backend::Commands<WebGpu> for Commands {
 			forms.color.set_resolve_target(&JsValue::UNDEFINED);
 		}
 		match desc.load {
-			Load::Clear([r, g, b, a]) => {
+			Load::Clear(PremulRgba([r, g, b, a])) => {
 				forms.clear.set_r(f64::from(r));
 				forms.clear.set_g(f64::from(g));
 				forms.clear.set_b(f64::from(b));
@@ -169,9 +171,9 @@ impl backend::Commands<WebGpu> for Commands {
 		}
 	}
 
-	fn viewport(&mut self, [x, y, width, height]: [f32; 4]) {
+	fn viewport(&mut self, rect: Rect) {
 		if let Some(pass) = &self.pass {
-			pass.set_viewport(x, y, width, height, 0.0, 1.0);
+			pass.set_viewport(rect.x, rect.y, rect.w, rect.h, 0.0, 1.0);
 		}
 	}
 

@@ -617,7 +617,7 @@ impl scenario::World for World {
 					.focus_id()
 					.ok_or_else(|| CommandError::Failed(String::from("link-hold: no pane has focus")))?;
 				let held = super::termlinks::mark_point(app, id, text)
-					.is_some_and(|(x, y)| super::path_preview::hold(app, id, x, y));
+					.is_some_and(|p| super::path_preview::hold(app, id, p.x, p.y));
 				if !held {
 					return Err(CommandError::Failed(format!(
 						"link-hold: no marked link holds {text:?}"

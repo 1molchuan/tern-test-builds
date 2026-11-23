@@ -10,12 +10,10 @@
 use std::{f32::consts::PI, sync::Arc};
 
 use stencil_color::Rgba;
+use stencil_math::{Affine2, Mat4, Vec2};
 use stencil_ui::{
 	PaintCx, Painted,
-	gfx::{
-		self, FillRule, LineCap, LineJoin, Paint, PathBuilder, Radii, StrokeStyle,
-		glam::{Affine2, Mat4, Vec3},
-	},
+	gfx::{self, FillRule, LineCap, LineJoin, Paint, PathBuilder, Radii, StrokeStyle},
 };
 
 use crate::{render::Frame, state::ReactionBadge};
@@ -43,19 +41,19 @@ pub struct BadgePaint(pub Option<BadgeDraw>);
 pub struct CatDraw {
 	/// The recorded frame.
 	pub frame: Arc<Frame>,
-	/// Where it is drawn, `[x, y, w, h]`.
-	pub rect:  [f32; 4],
+	/// Where it is drawn.
+	pub rect:  gfx::Rect,
 	/// Head tilt in radians (positive clockwise on screen), about `pivot`.
 	pub tilt:  f32,
 	/// The feet: the bottom center of the shaken and jumped body.
-	pub pivot: [f32; 2],
+	pub pivot: Vec2,
 }
 
 /// Particle chrome around the resting cat square.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Effects {
-	/// The resting cat square, `[x, y, w, h]`.
-	pub cat:        [f32; 4],
+	/// The resting cat square.
+	pub cat:        gfx::Rect,
 	/// Chrome time, seconds, stepped at [`CHROME_FPS`] (0 while nothing
 	/// animates).
 	pub time:       f32,
@@ -78,13 +76,13 @@ pub struct BadgeDraw {
 	pub kind:  ReactionBadge,
 	/// 0…1 over its life.
 	pub phase: f32,
-	/// The resting cat square, `[x, y, w, h]`.
-	pub cat:   [f32; 4],
+	/// The resting cat square.
+	pub cat:   gfx::Rect,
 }
 
 impl Painted for CatPaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let origin = [cx.content.x, cx.content.y];
+		let origin = cx.content.origin();
 		if let Some(cat) = &self.cat {
 			draw_cat(cx.scene, cat, origin);
 		}
@@ -113,7 +111,7 @@ impl Painted for CatPaint {
 impl Painted for BadgePaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		if let Some(badge) = self.0 {
-			draw_badge(cx.scene, badge, [cx.content.x, cx.content.y]);
+			draw_badge(cx.scene, badge, cx.content.origin());
 		}
 	}
 
@@ -125,13 +123,12 @@ impl Painted for BadgePaint {
 
 /// The frame at its rect with its sticker outline, rotated about the feet
 /// while the head tilts.
-fn draw_cat(scene: &mut gfx::Scene, cat: &CatDraw, origin: [f32; 2]) {
-	let [x, y, w, h] = cat.rect;
-	let rect = gfx::Rect::new(origin[0] + x, origin[1] + y, w, h);
+fn draw_cat(scene: &mut gfx::Scene, cat: &CatDraw, origin: Vec2) {
+	let rect = cat.rect + origin;
 	let tilt = if cat.tilt == 0.0 {
 		Mat4::IDENTITY
 	} else {
-		let pivot = Vec3::new(origin[0] + cat.pivot[0], origin[1] + cat.pivot[1], 0.0);
+		let pivot = (origin + cat.pivot).extend(0.0);
 		Mat4::from_translation(pivot)
 			* Mat4::from_rotation_z(cat.tilt)
 			* Mat4::from_translation(-pivot)
@@ -150,10 +147,11 @@ fn round_stroke(width: f32) -> StrokeStyle {
 }
 
 /// Five staggered red steam wisps over a hot cat.
-fn draw_steam(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
+fn draw_steam(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 	const LEFTS: [f32; 5] = [32.0, 47.0, 62.0, 39.0, 55.0];
 	const DELAYS: [f32; 5] = [0.0, 0.4, 0.8, 1.2, 1.6];
-	let [cx, cy, cw, _] = fx.cat;
+	let cat = fx.cat;
+	let (cx, cy, cw) = (cat.x, cat.y, cat.w);
 	let t = fx.time;
 	let scale = cw / 50.0;
 	let stroke = round_stroke((scale * 0.9).max(1.5));
@@ -170,8 +168,8 @@ fn draw_steam(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 		if alpha <= 0.01 {
 			continue;
 		}
-		let x = origin[0] + cx + LEFTS[i] / 100.0 * cw + (t * 3.0 + i as f32).sin() * scale;
-		let base = origin[1] + cy + 14.0 * scale;
+		let x = origin.x + cx + LEFTS[i] / 100.0 * cw + (t * 3.0 + i as f32).sin() * scale;
+		let base = origin.y + cy + 14.0 * scale;
 		let rise = p * 18.0 * scale;
 		let mut b = PathBuilder::new();
 		b.move_to(x, base - rise);
@@ -188,11 +186,12 @@ fn draw_steam(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 }
 
 /// Four pink hearts floating up while the cat purrs.
-fn draw_hearts(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
+fn draw_hearts(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 	const DELAYS: [f32; 4] = [0.0, 0.6, 1.0, 1.35];
 	const LEFTS: [f32; 4] = [-0.28, -0.06, 0.16, 0.34];
 	const SIZES: [f32; 4] = [7.0, 9.0, 6.5, 8.0];
-	let [cx, cy, cw, _] = fx.cat;
+	let cat = fx.cat;
+	let (cx, cy, cw) = (cat.x, cat.y, cat.w);
 	let t = fx.time;
 	let scale = cw / 50.0;
 	let pink = Rgba::new(1.0, 45.0 / 255.0, 85.0 / 255.0, 1.0);
@@ -210,12 +209,13 @@ fn draw_hearts(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 		}
 		let size = SIZES[i] * scale * (0.8 + 0.35 * p);
 		let x =
-			origin[0] + cx + cw / 2.0 + LEFTS[i] * cw + (t * 2.1 + i as f32 * 1.7).sin() * 2.4 * scale;
-		let y = origin[1] + cy + 14.0 * scale - p * 11.0 * scale;
-		let pt = |px: f32, py: f32| (x + px * size, y + py * size);
+			origin.x + cx + cw / 2.0 + LEFTS[i] * cw + (t * 2.1 + i as f32 * 1.7).sin() * 2.4 * scale;
+		let y = origin.y + cy + 14.0 * scale - p * 11.0 * scale;
+		let base = Vec2::new(x, y);
+		let pt = |px: f32, py: f32| base + Vec2::new(px, py) * size;
 		let mut b = PathBuilder::new();
-		let (mx, my) = pt(0.0, 0.38);
-		b.move_to(mx, my);
+		let m = pt(0.0, 0.38);
+		b.move_to(m.x, m.y);
 		curve(&mut b, pt(-0.3, 0.18), pt(-0.5, 0.08), pt(-0.5, -0.1));
 		curve(&mut b, pt(-0.5, -0.42), pt(-0.06, -0.42), pt(0.0, -0.12));
 		curve(&mut b, pt(0.06, -0.42), pt(0.5, -0.42), pt(0.5, -0.1));
@@ -226,9 +226,10 @@ fn draw_hearts(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 }
 
 /// Three stroked z's drifting up from the head while the cat sleeps.
-fn draw_zs(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
+fn draw_zs(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 	const DELAYS: [f32; 3] = [0.0, 1.0, 2.0];
-	let [cx, cy, cw, _] = fx.cat;
+	let cat = fx.cat;
+	let (cx, cy, cw) = (cat.x, cat.y, cat.w);
 	let t = fx.time;
 	let scale = cw / 50.0;
 	let ink = Rgba::new(0.30, 0.34, 0.46, 1.0);
@@ -245,13 +246,13 @@ fn draw_zs(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 			continue;
 		}
 		let size = (3.2 + 3.4 * p) * scale;
-		let x = origin[0]
+		let x = origin.x
 			+ cx
 			+ cw / 2.0
 			+ cw * 0.27
 			+ (t * 1.3 + i as f32 * 2.1).sin() * 1.8 * scale
 			+ p * 4.0 * scale;
-		let y = origin[1] + cy + 13.0 * scale - p * 11.0 * scale;
+		let y = origin.y + cy + 13.0 * scale - p * 11.0 * scale;
 		let half = size / 2.0;
 		let mut b = PathBuilder::new();
 		b.move_to(x - half, y - half);
@@ -263,9 +264,10 @@ fn draw_zs(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 }
 
 /// Gold plus-shaped sparkle bursts at the apex of each completion hop.
-fn draw_sparkles(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
+fn draw_sparkles(scene: &mut gfx::Scene, fx: &Effects, origin: Vec2) {
 	const BURSTS: [f32; 2] = [0.225, 0.648];
-	let [cx, cy, cw, _] = fx.cat;
+	let cat = fx.cat;
+	let (cx, cy, cw) = (cat.x, cat.y, cat.w);
 	let scale = cw / 50.0;
 	let width = (0.9 * scale).max(1.2);
 	for (burst, start) in BURSTS.into_iter().enumerate() {
@@ -278,11 +280,23 @@ fn draw_sparkles(scene: &mut gfx::Scene, fx: &Effects, origin: [f32; 2]) {
 		for i in 0..6 {
 			let angle = i as f32 / 6.0 * 2.0 * PI + if burst == 1 { 0.45 } else { 0.0 };
 			let dist = (13.0 + local * 15.0) * scale;
-			let x = origin[0] + cx + cw / 2.0 + angle.cos() * dist;
-			let y = origin[1] + cy + 14.0 * scale + angle.sin() * dist * 0.7 - fx.jump_lift;
+			let x = origin.x + cx + cw / 2.0 + angle.cos() * dist;
+			let y = origin.y + cy + 14.0 * scale + angle.sin() * dist * 0.7 - fx.jump_lift;
 			let r = (2.6 - local * 1.2) * scale;
-			scene.stroke(&[[x - r, y], [x + r, y]], width, &paint, None, true);
-			scene.stroke(&[[x, y - r], [x, y + r]], width, &paint, None, true);
+			scene.stroke(
+				&[gfx::Vec2::new(x - r, y), gfx::Vec2::new(x + r, y)],
+				width,
+				&paint,
+				None,
+				true,
+			);
+			scene.stroke(
+				&[gfx::Vec2::new(x, y - r), gfx::Vec2::new(x, y + r)],
+				width,
+				&paint,
+				None,
+				true,
+			);
 		}
 	}
 }
@@ -295,12 +309,13 @@ pub fn ease_out_back(t: f32) -> f32 {
 
 /// The white pill with the ask, plan or error glyph, popping in on the
 /// head's upper right, bobbing and fading out.
-fn draw_badge(scene: &mut gfx::Scene, badge: BadgeDraw, origin: [f32; 2]) {
+fn draw_badge(scene: &mut gfx::Scene, badge: BadgeDraw, origin: Vec2) {
 	let p = badge.phase.clamp(0.0, 1.0);
 	if p <= 0.0 || p >= 1.0 || badge.kind == ReactionBadge::None {
 		return;
 	}
-	let [cx, cy, cw, ch] = badge.cat;
+	let cat = badge.cat;
+	let (cx, cy, cw, ch) = (cat.x, cat.y, cat.w, cat.h);
 	let scale = 0.6 + 0.4 * ease_out_back((p / 0.16).min(1.0));
 	let alpha = if p > 0.75 {
 		(1.0 - (p - 0.75) / 0.25).max(0.0)
@@ -318,62 +333,68 @@ fn draw_badge(scene: &mut gfx::Scene, badge: BadgeDraw, origin: [f32; 2]) {
 	let pad = 8.0;
 	let w = gw + pad * 2.0;
 	let h = gh + pad;
-	let x = origin[0] + cx + cw / 2.0 + cw * 0.34 - w / 2.0;
-	let y = origin[1] + cy + ch * 0.38 + bob;
+	let x = origin.x + cx + cw / 2.0 + cw * 0.34 - w / 2.0;
+	let y = origin.y + cy + ch * 0.38 + bob;
 	scene.fill(
 		gfx::Rect::new(x, y, w, h),
 		Radii::all(h / 2.0),
 		&Paint::Solid(Rgba::WHITE.with_alpha(0.92 * alpha)),
 	);
-	draw_glyph(scene, badge.kind, [x + w / 2.0, y + h / 2.0], gh, alpha);
+	draw_glyph(scene, badge.kind, gfx::Rect::new(x, y, w, h).center(), gh, alpha);
 }
 
 /// Stroke-drawn badge glyphs: an amber question hook, a red exclamation, a
 /// slate clipboard.
-fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: [f32; 2], h: f32, alpha: f32) {
-	let pt = |x: f32, y: f32| (center[0] + x * h, center[1] + y * h);
+fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: Vec2, h: f32, alpha: f32) {
+	let pt = |x: f32, y: f32| center + Vec2::new(x, y) * h;
 	let line = round_stroke((h * 0.13).max(1.6));
 	match kind {
 		ReactionBadge::Ask => {
 			let orange = Rgba::new(1.0, 149.0 / 255.0, 0.0, alpha);
 			let mut b = PathBuilder::new();
-			let (x, y) = pt(-0.17, -0.16);
-			b.move_to(x, y);
+			let p = pt(-0.17, -0.16);
+			b.move_to(p.x, p.y);
 			curve(&mut b, pt(-0.17, -0.44), pt(0.17, -0.44), pt(0.17, -0.16));
 			curve(&mut b, pt(0.17, 0.0), pt(0.0, -0.04), pt(0.0, 0.06));
-			let (x, y) = pt(0.0, 0.14);
-			b.line_to(x, y);
+			let p = pt(0.0, 0.14);
+			b.line_to(p.x, p.y);
 			stroke_path(scene, b, &line, orange);
 			dot(scene, pt(0.0, 0.36), h * 0.075, orange);
 		},
 		ReactionBadge::Error => {
 			let red = Rgba::new(1.0, 59.0 / 255.0, 48.0 / 255.0, alpha);
 			let mut b = PathBuilder::new();
-			let (x, y) = pt(0.0, -0.38);
-			b.move_to(x, y);
-			let (x, y) = pt(0.0, 0.1);
-			b.line_to(x, y);
+			let p = pt(0.0, -0.38);
+			b.move_to(p.x, p.y);
+			let p = pt(0.0, 0.1);
+			b.line_to(p.x, p.y);
 			stroke_path(scene, b, &round_stroke((h * 0.16).max(2.0)), red);
 			dot(scene, pt(0.0, 0.36), h * 0.085, red);
 		},
 		ReactionBadge::Plan => {
 			let slate = Rgba::new(0.36, 0.44, 0.66, alpha);
-			let board = (center[0] - 0.26 * h, center[1] - 0.3 * h, 0.52 * h, 0.7 * h);
+			let board = gfx::Rect::from_origin_size(
+				center - Vec2::new(0.26 * h, 0.3 * h),
+				gfx::Size::new(0.52 * h, 0.7 * h),
+			);
 			let mut b = PathBuilder::new();
-			push_round_rect(&mut b, gfx::Rect::new(board.0, board.1, board.2, board.3), 0.07 * h);
+			push_round_rect(&mut b, board, 0.07 * h);
 			stroke_path(scene, b, &line, slate);
 			scene.fill(
-				gfx::Rect::new(center[0] - 0.11 * h, center[1] - 0.38 * h, 0.22 * h, 0.13 * h),
+				gfx::Rect::from_origin_size(
+					center - Vec2::new(0.11 * h, 0.38 * h),
+					gfx::Size::new(0.22 * h, 0.13 * h),
+				),
 				Radii::all(0.04 * h),
 				&Paint::Solid(slate),
 			);
 			let rule = round_stroke((h * 0.09).max(1.4));
 			for y in [-0.05, 0.16] {
 				let mut b = PathBuilder::new();
-				let (x0, y0) = pt(-0.13, y);
-				let (x1, y1) = pt(0.13, y);
-				b.move_to(x0, y0);
-				b.line_to(x1, y1);
+				let p0 = pt(-0.13, y);
+				let p1 = pt(0.13, y);
+				b.move_to(p0.x, p0.y);
+				b.line_to(p1.x, p1.y);
 				stroke_path(scene, b, &rule, slate);
 			}
 		},
@@ -382,8 +403,8 @@ fn draw_glyph(scene: &mut gfx::Scene, kind: ReactionBadge, center: [f32; 2], h: 
 }
 
 /// A cubic segment to `to` through `c1`, `c2`.
-fn curve(b: &mut PathBuilder, c1: (f32, f32), c2: (f32, f32), to: (f32, f32)) {
-	b.cubic_to(c1.0, c1.1, c2.0, c2.1, to.0, to.1);
+fn curve(b: &mut PathBuilder, c1: Vec2, c2: Vec2, to: Vec2) {
+	b.cubic_to(c1.x, c1.y, c2.x, c2.y, to.x, to.y);
 }
 
 /// A rounded rectangle contour.
@@ -404,9 +425,9 @@ fn push_round_rect(b: &mut PathBuilder, r: gfx::Rect, radius: f32) {
 }
 
 /// A filled circle.
-fn dot(scene: &mut gfx::Scene, (x, y): (f32, f32), radius: f32, color: Rgba) {
+fn dot(scene: &mut gfx::Scene, at: Vec2, radius: f32, color: Rgba) {
 	let mut b = PathBuilder::new();
-	b.push_circle(x, y, radius);
+	b.push_circle(at.x, at.y, radius);
 	fill_path(scene, b, color);
 }
 

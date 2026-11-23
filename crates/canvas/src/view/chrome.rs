@@ -24,6 +24,7 @@
 
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem, Segmented, SegmentedHandle};
+use stencil_math::DSize;
 use stencil_ui::{Component, EventKind, NodeId, PointerType, Ui, ui};
 
 use super::{
@@ -32,7 +33,7 @@ use super::{
 };
 use crate::{
 	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
-	geom::Rect,
+	geom::DRect,
 	ink::Brush,
 	model::{
 		Align, Color, Dash, FillStyle, Form, Head, Id, Kind, Look, Paper, Route, Swatch, TextStyle,
@@ -1421,13 +1422,13 @@ fn lost(editor: &Editor, hits: &mut Vec<Id>) -> bool {
 		return false;
 	}
 	let view = editor.camera().visible(size);
-	if !content.intersects(&view) {
+	if !content.touches(&view) {
 		return true;
 	}
 	// Only the part of the view the content reaches can hold a shape.
-	let (lo, hi) = (content.min().max(view.min()), content.max().min(view.max()));
+	let (lo, hi) = (content.origin().max(view.origin()), content.max().min(view.max()));
 	hits.clear();
-	doc.query(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y), hits);
+	doc.query(DRect::from_origin_size(lo, DSize::from(hi - lo)), hits);
 	hits.is_empty()
 }
 

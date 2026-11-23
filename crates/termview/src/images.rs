@@ -132,7 +132,8 @@ fn picture(
 ) -> Picture {
 	#[expect(clippy::cast_precision_loss, reason = "cell sizes are small pixel counts")]
 	let (sx, sy) = (m.w / cell.width.max(1) as f32, m.h / cell.height.max(1) as f32);
-	let [left, top, right, bottom] = view.dest_rect(cell);
+	let rect = view.dest_rect(cell);
+	let (left, top, right, bottom) = (rect.x, rect.y, rect.right(), rect.bottom());
 	// The first row's top as laid out; rows above the viewport extend the
 	// first shown row's spacing upward.
 	#[expect(clippy::cast_precision_loss, reason = "a row index near the viewport")]

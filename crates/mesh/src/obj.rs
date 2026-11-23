@@ -11,6 +11,7 @@
 
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{Vec2, Vec3};
 
 use crate::{
 	Input,
@@ -300,26 +301,26 @@ fn name(rest: &[u8]) -> std::borrow::Cow<'_, str> {
 struct Parser {
 	/// `v` positions; a malformed `v` keeps its slot as NaN so later indices
 	/// stay right, and primitives naming it are skipped.
-	positions:    Vec<[f32; 3]>,
+	positions:    Vec<Vec3>,
 	/// Colors by position index (`v x y z r g b` or `#MRGB`), empty until the
 	/// first; positions past its end are white.
 	colors:       Vec<Rgba8>,
 	/// The position the next `#MRGB` color belongs to.
 	painted:      usize,
 	/// `vt` coordinates.
-	texcoords:    Vec<[f32; 2]>,
+	texcoords:    Vec<Vec2>,
 	/// `vn` normals, unit length (or zero).
-	normals:      Vec<[f32; 3]>,
+	normals:      Vec<Vec3>,
 	/// Output vertex per corner key [v, vt, vn, smoothing group].
 	corners:      HashMap<[u32; 4], u32>,
 	/// Output positions.
-	out_pos:      Vec<[f32; 3]>,
+	out_pos:      Vec<Vec3>,
 	/// Output normals.
-	out_normal:   Vec<[f32; 3]>,
+	out_normal:   Vec<Vec3>,
 	/// Output colors (white where the position has none).
 	out_color:    Vec<Rgba8>,
 	/// Output uvs (zero where the corner has none).
-	out_uv:       Vec<[f32; 2]>,
+	out_uv:       Vec<Vec2>,
 	/// Per output vertex: its slot in the smoothing accumulator, or [`NONE`].
 	out_smooth:   Vec<u32>,
 	/// Whether any output vertex has a `vt`.
@@ -345,7 +346,7 @@ struct Parser {
 	/// Output vertices of `scratch`.
 	ids:          Vec<u32>,
 	/// Positions of the face being triangulated.
-	polygon:      Vec<[f32; 3]>,
+	polygon:      Vec<Vec3>,
 	/// Its triangles, as corner positions.
 	triangles_of: Vec<u32>,
 	/// Face triangulation scratch.
@@ -405,12 +406,12 @@ impl Parser {
 			let (word, after) = split_token(tail);
 			tail = after;
 			let Some(value) = float(word) else {
-				self.positions.push([f32::NAN; 3]);
+				self.positions.push(Vec3::splat(f32::NAN));
 				return false;
 			};
 			*c = value;
 		}
-		self.positions.push(xyz);
+		self.positions.push(Vec3::from(xyz));
 		let Some(([r, g, b, _], n)) = floats::<4>(tail) else {
 			return false;
 		};
@@ -448,14 +449,18 @@ impl Parser {
 	/// `vt u [v [w]]`.
 	fn texcoord(&mut self, rest: &[u8]) -> bool {
 		let parsed = floats::<2>(rest).filter(|&(_, n)| n >= 1);
-		self.texcoords.push(parsed.map_or_default(|(uv, _)| uv));
+		self
+			.texcoords
+			.push(parsed.map_or_default(|(uv, _)| Vec2::from(uv)));
 		parsed.is_some()
 	}
 
 	/// `vn x y z`.
 	fn normal(&mut self, rest: &[u8]) -> bool {
 		let parsed = floats::<3>(rest).filter(|&(_, n)| n == 3);
-		self.normals.push(parsed.map_or_default(|(n, _)| unit(n)));
+		self
+			.normals
+			.push(parsed.map_or_default(|(n, _)| unit(Vec3::from(n))));
 		parsed.is_some()
 	}
 
@@ -523,7 +528,7 @@ impl Parser {
 		}
 		self.out_pos.push(self.positions[v as usize]);
 		self.out_normal.push(if vn == NONE {
-			[0.0; 3]
+			Vec3::ZERO
 		} else {
 			self.normals[vn as usize]
 		});
@@ -531,7 +536,7 @@ impl Parser {
 			.out_color
 			.push(self.colors.get(v as usize).copied().unwrap_or(WHITE));
 		if vt == NONE {
-			self.out_uv.push([0.0; 2]);
+			self.out_uv.push(Vec2::ZERO);
 		} else {
 			self.any_uv = true;
 			self.out_uv.push(self.texcoords[vt as usize]);
@@ -716,7 +721,7 @@ impl Parser {
 	/// applied.
 	fn finish(mut self) -> Mesh {
 		if !self.smooth_ids.is_empty() {
-			let mut acc = vec![[0.0; 3]; self.smooth_ids.len()];
+			let mut acc = vec![Vec3::ZERO; self.smooth_ids.len()];
 			let slots = &self.out_smooth;
 			accumulate_normals(&self.out_pos, self.groups.triangles(), &mut acc, |i| {
 				let slot = slots[i as usize];
@@ -901,8 +906,8 @@ fn xyz_to_srgb([x, y, z]: [f32; 3]) -> [f32; 3] {
 /// kept). None without a path.
 fn texture(rest: &[u8]) -> Option<Map> {
 	let mut s = rest.trim_ascii();
-	let mut scale = [1.0; 2];
-	let mut offset = [0.0; 2];
+	let mut scale = Vec2::ONE;
+	let mut offset = Vec2::ZERO;
 	let mut wrap = Wrap::Repeat;
 	loop {
 		let (option, after) = split_token(s);
@@ -929,12 +934,12 @@ fn texture(rest: &[u8]) -> Option<Map> {
 		match option {
 			b"-s" => {
 				if let Some(u) = u {
-					scale = [u, v.unwrap_or(1.0)];
+					scale = Vec2::new(u, v.unwrap_or(1.0));
 				}
 			},
 			b"-o" => {
 				if let Some(u) = u {
-					offset = [u, v.unwrap_or(0.0)];
+					offset = Vec2::new(u, v.unwrap_or(0.0));
 				}
 			},
 			b"-clamp" => {
@@ -1008,10 +1013,10 @@ mod tests {
 		));
 		assert_eq!(mesh.positions.len(), 5);
 		assert_eq!(mesh.indices, [0, 1, 2, 1, 3, 4]);
-		assert_eq!(mesh.positions[4], [0.0, 1.0, 0.0]);
+		assert_eq!(mesh.positions[4], Vec3::new(0.0, 1.0, 0.0));
 		let uvs = mesh.uvs.as_ref().unwrap();
-		assert_eq!(uvs[4], [0.5, 0.5]);
-		assert_eq!(mesh.normals[0], [0.0, 0.0, 1.0], "vn normalized");
+		assert_eq!(uvs[4], Vec2::splat(0.5));
+		assert_eq!(mesh.normals[0], Vec3::new(0.0, 0.0, 1.0), "vn normalized");
 	}
 
 	#[test]
@@ -1021,7 +1026,7 @@ mod tests {
 		let faces = "f 1 2 3\nf 2 1 4\n";
 		for s in ["", "s off\n", "s 0\n"] {
 			let mesh = obj(&format!("{roof}{s}{faces}"));
-			assert!(mesh.normals.iter().all(|n| *n == [0.0; 3]), "flat with {s:?}");
+			assert!(mesh.normals.iter().all(|n| *n == Vec3::ZERO), "flat with {s:?}");
 			assert_eq!(mesh.positions.len(), 4);
 		}
 		let mesh = obj(&format!("{roof}s 1\n{faces}"));
@@ -1041,8 +1046,8 @@ mod tests {
 	fn negative_indices_are_relative() {
 		let mesh = obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\nv 5 5 5\nf -4 -3 -1\n");
 		assert_eq!(mesh.stats.triangles, 2);
-		assert_eq!(mesh.positions[mesh.indices[5] as usize], [5.0, 5.0, 5.0]);
-		assert_eq!(mesh.positions[mesh.indices[3] as usize], [0.0, 0.0, 0.0]);
+		assert_eq!(mesh.positions[mesh.indices[5] as usize], Vec3::splat(5.0));
+		assert_eq!(mesh.positions[mesh.indices[3] as usize], Vec3::ZERO);
 	}
 
 	#[test]
@@ -1075,7 +1080,7 @@ mod tests {
 			"# header\r\nv 0 0 0 # origin\r\nv 1 0 \\\r\n 0\r\nv 0 1 0\r\nf 1 \\\n2 3\r\nfrobnicate \
 			 1\n",
 		);
-		assert_eq!(mesh.positions[1], [1.0, 0.0, 0.0]);
+		assert_eq!(mesh.positions[1], Vec3::X);
 		assert_eq!(mesh.stats.triangles, 1);
 		assert_eq!(mesh.stats.skipped, 1, "unknown statement counted");
 	}
@@ -1188,7 +1193,7 @@ mod tests {
 		assert_eq!(wood.diffuse, Some([0.5, 0.25, 0.0]), "first library wins");
 		assert_eq!(map_path(wood), Some("textures/oak grain.png"));
 		let map = wood.diffuse_map.as_ref().unwrap();
-		assert_eq!((map.scale, map.offset), ([1.0; 2], [0.5, 0.0]));
+		assert_eq!((map.scale, map.offset), (Vec2::ONE, Vec2::new(0.5, 0.0)));
 		assert_eq!(map.wrap, [Wrap::Once; 2]);
 		assert_eq!(map_path(metal), Some("metal.jpg"));
 		assert_eq!(metal.specular, Some([1.0; 3]));
@@ -1212,10 +1217,10 @@ mod tests {
 		);
 		assert_eq!(path(r#""unterminated name.png"#).as_deref(), Some("unterminated name.png"));
 		let map = texture(b"-s 2 -o -0.25 0.5 1 -clamp off tex.png").unwrap();
-		assert_eq!((map.scale, map.offset), ([2.0, 1.0], [-0.25, 0.5]));
+		assert_eq!((map.scale, map.offset), (Vec2::new(2.0, 1.0), Vec2::new(-0.25, 0.5)));
 		assert_eq!(map.wrap, [Wrap::Repeat; 2]);
 		let map = texture(b"-clamp on -s 3 4 tex.png").unwrap();
-		assert_eq!((map.scale, map.wrap), ([3.0, 4.0], [Wrap::Once; 2]));
+		assert_eq!((map.scale, map.wrap), (Vec2::new(3.0, 4.0), [Wrap::Once; 2]));
 	}
 
 	fn map_path_of(map: &Map) -> &str {
@@ -1228,7 +1233,8 @@ mod tests {
 	/// Twice the area of triangle `t` of `mesh`, signed by its z winding.
 	fn area2(mesh: &Mesh, t: &[u32]) -> f32 {
 		let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
-		(b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+		let (u, v) = (b.truncate() - a.truncate(), c.truncate() - a.truncate());
+		u.perp_dot(v)
 	}
 
 	#[test]
@@ -1248,9 +1254,7 @@ mod tests {
 			// No triangle contains the notch's center (1.5, 2).
 			for t in mesh.indices.chunks(3) {
 				let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
-				let side = |p: [f32; 3], q: [f32; 3]| {
-					(q[0] - p[0]) * (2.0 - p[1]) - (q[1] - p[1]) * (1.5 - p[0])
-				};
+				let side = |p: Vec3, q: Vec3| (q.x - p.x) * (2.0 - p.y) - (q.y - p.y) * (1.5 - p.x);
 				let s = [side(a, b), side(b, c), side(c, a)];
 				assert!(!(s.iter().all(|&v| v > 0.0) || s.iter().all(|&v| v < 0.0)), "{t:?}");
 			}
@@ -1308,7 +1312,7 @@ mod tests {
 		assert_eq!(mesh.stats.skipped, 1, "empty quoted name");
 		let defs = read_library(b"newmtl a\nmap_Kd -s 2 \"oak #2 grain.png\" # note\n");
 		assert_eq!(map_path(&defs[0]), Some("oak #2 grain.png"));
-		assert_eq!(defs[0].diffuse_map.as_ref().unwrap().scale, [2.0, 1.0]);
+		assert_eq!(defs[0].diffuse_map.as_ref().unwrap().scale, Vec2::new(2.0, 1.0));
 		// Complete: an unterminated quote takes the rest.
 		let mesh = parse(b"mtllib \"open name.mtl", Input::Complete);
 		assert_eq!(mesh.libraries, ["open name.mtl"]);
@@ -1365,14 +1369,9 @@ mod tests {
 		assert_eq!(mesh.stats.skipped, 4 + 5);
 		assert_eq!(mesh.stats.triangles, 2);
 		assert_eq!(mesh.positions.len(), 4);
-		assert!(
-			mesh
-				.positions
-				.iter()
-				.all(|p| p.iter().all(|c| c.is_finite()))
-		);
-		assert_eq!(mesh.positions[mesh.indices[3] as usize], [1.0, 1.0, 0.0]);
-		assert_eq!(mesh.positions[mesh.indices[5] as usize], [0.0; 3]);
+		assert!(mesh.positions.iter().all(|p| p.is_finite()));
+		assert_eq!(mesh.positions[mesh.indices[3] as usize], Vec3::new(1.0, 1.0, 0.0));
+		assert_eq!(mesh.positions[mesh.indices[5] as usize], Vec3::ZERO);
 	}
 
 	#[test]

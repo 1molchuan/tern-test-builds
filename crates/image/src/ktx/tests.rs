@@ -1,6 +1,6 @@
 //! KTX 1.1 and KTX 2.0 decoding tests.
 
-use stencil_color::Rgba8;
+use stencil_color::{Rgba, Rgba8};
 
 use super::{KTX1_MAGIC, KTX2_MAGIC, decode_ktx, decode_ktx2, info_ktx, info_ktx2, parse_ktx2};
 use crate::{ColorType, Error, Limits, texture};
@@ -337,7 +337,7 @@ fn ktx2_half_float_tone_maps() {
 	}
 	.build();
 	let bitmap = decode_ktx2(&file, Limits::NONE).unwrap();
-	assert_eq!(bitmap.pixels, texture::tonemap(&[[0.5, 0.25, 0.0, 1.0]]));
+	assert_eq!(bitmap.pixels, texture::tonemap(&[Rgba([0.5, 0.25, 0.0, 1.0])]));
 	assert_eq!(info_ktx2(&file).unwrap().depth, 16);
 }
 

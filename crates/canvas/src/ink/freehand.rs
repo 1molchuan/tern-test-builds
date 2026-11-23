@@ -29,7 +29,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use crate::{
 	geom::Path,
@@ -198,7 +198,7 @@ fn per(v: DVec2) -> DVec2 {
 /// `v` turned by `angle` (radians, toward +y).
 fn turn(v: DVec2, angle: f64) -> DVec2 {
 	let (s, c) = angle.sin_cos();
-	DVec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
+	v.rotate(DVec2::new(c, s))
 }
 
 fn rot_around(p: DVec2, center: DVec2, angle: f64) -> DVec2 {

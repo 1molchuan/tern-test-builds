@@ -35,6 +35,8 @@ use stencil_kit::{
 	SearchField, TextField, form,
 	grid::{Pos, SelectMode, Sort},
 };
+#[cfg(native)]
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
@@ -1551,7 +1553,7 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let fail = |e: String| CommandError::Failed(e);
 		let at = |app: &Tern, c: &Col| c.resolve(app, id).map_err(fail);
-		let point = |app: &mut Tern, col: usize| -> (f32, f32) {
+		let point = |app: &mut Tern, col: usize| -> Vec2 {
 			let tab = app.stage.sqlite(id).and_then(super::tab);
 			let root = tab.map(|t| t.grid.root());
 			let x = tab
@@ -1566,7 +1568,7 @@ impl Script {
 			let z = crate::view::zoom::factor(app);
 			root
 				.map(|root| app.ui.rect(root))
-				.map_or_default(|r| (r.x + (x + 40.0) * z, r.y + 24.0 * z))
+				.map_or_default(|r| r.origin() + Vec2::new((x + 40.0) * z, 24.0 * z))
 		};
 		match self {
 			Self::Filter(c, text) => {
@@ -1653,16 +1655,16 @@ impl Script {
 			Self::SaveView(name) => create_view(app, id, name),
 			Self::HeaderMenu(c) => {
 				let col = at(app, c)?;
-				let (x, y) = point(app, col);
+				let Vec2 { x, y } = point(app, col);
 				header_menu(app, id, Some(col), x, y);
 			},
 			Self::FilterMenu(c) => {
 				let col = at(app, c)?;
-				let (x, y) = point(app, col);
+				let Vec2 { x, y } = point(app, col);
 				filters::menu(app, id, Some(col), x, y + 32.0);
 			},
 			Self::FilterHelp => {
-				let (x, y) = point(app, 1);
+				let Vec2 { x, y } = point(app, 1);
 				filters::help(app, id, x, y + 32.0);
 			},
 		}

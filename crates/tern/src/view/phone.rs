@@ -148,7 +148,7 @@ pub struct Phone {
 	/// A drag moving the drawer.
 	drag:              Option<Drag>,
 	/// A press on the open drawer or the scrim that may become a drag.
-	press:             Option<[f32; 2]>,
+	press:             Option<stencil_math::Vec2>,
 	/// `#tn-ph-win`: the window as one card over the drawer (the top bar,
 	/// `#panel` while the shell shows, the scrim).
 	win:               NodeId,
@@ -1491,8 +1491,7 @@ impl stencil_ui::Painted for Cover {
 	fn paint(&mut self, cx: &mut stencil_ui::PaintCx<'_>) {
 		let card = cx.content;
 		cx.scene.push_clip(card, stencil_ui::gfx::Radii::ZERO);
-		cx.content =
-			stencil_ui::gfx::Rect::new(card.x, card.y, card.w * COVER_ZOOM, card.h * COVER_ZOOM);
+		cx.content = stencil_ui::gfx::Rect::from_origin_size(card.origin(), card.size() * COVER_ZOOM);
 		self.0.paint(cx);
 		cx.content = card;
 		cx.scene.pop_clip();
@@ -1751,7 +1750,7 @@ fn edge_cancel(app: &mut Tern, ev: &mut Event) {
 /// toward the edge ([`press_move`]).
 fn press(app: &mut Tern, ev: &mut Event) {
 	if app.phone_ui.bar.open && ev.button == PointerButton::Primary {
-		app.phone_ui.bar.press = Some([ev.x, ev.y]);
+		app.phone_ui.bar.press = Some(stencil_math::Vec2::new(ev.x, ev.y));
 	}
 }
 
@@ -1762,16 +1761,16 @@ fn press_move(app: &mut Tern, ev: &mut Event) {
 		follow_drag(app, ev.x, ev.time);
 		return;
 	}
-	let Some([x, y]) = app.phone_ui.bar.press else {
+	let Some(at) = app.phone_ui.bar.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - x, ev.y - y);
-	if dx < -SLOP && dx.abs() > dy.abs() {
+	let d = stencil_math::Vec2::new(ev.x, ev.y) - at;
+	if d.x < -SLOP && d.x.abs() > d.y.abs() {
 		app.phone_ui.bar.press = None;
 		app.ui.set_pointer_capture(ev.current);
 		begin(app, 1.0, ev);
 		if let Some(drag) = &mut app.phone_ui.bar.drag {
-			drag.x0 = x;
+			drag.x0 = at.x;
 		}
 		follow_drag(app, ev.x, ev.time);
 	}

@@ -10,8 +10,8 @@
 //! the default values of animation channels (the model's own `Channel:
 //! "Transform"` or the current take's).
 
-use glam::{DMat3, DMat4};
 use stencil_hash::HashMap;
+use stencil_math::{DMat3, DMat4, DVec3};
 
 use super::tree::{Node, Tree, Value, float, int};
 
@@ -127,11 +127,11 @@ impl<'t, 'a> Prop<'t, 'a> {
 	}
 
 	/// Its first three values as a vector (two are padded with 0).
-	pub fn vec3(self) -> Option<[f64; 3]> {
+	pub fn vec3(self) -> Option<DVec3> {
 		let mut numbers = self.values().iter().filter_map(float);
 		let x = numbers.next()?;
 		let y = numbers.next()?;
-		Some([x, y, numbers.next().unwrap_or(0.0)])
+		Some(DVec3::new(x, y, numbers.next().unwrap_or(0.0)))
 	}
 }
 
@@ -455,7 +455,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 	}
 
 	/// Property `name` of object `i` as a vector, else `default`.
-	pub fn vec3(&self, i: u32, name: &[u8], default: [f64; 3]) -> [f64; 3] {
+	pub fn vec3(&self, i: u32, name: &[u8], default: DVec3) -> DVec3 {
 		if self.legacy {
 			return self.channel(i, name).unwrap_or(default);
 		}
@@ -464,7 +464,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 
 	/// A legacy model's `Lcl Translation`/`Rotation`/`Scaling`: the
 	/// defaults of its `T`/`R`/`S` channel's `X`, `Y` and `Z`.
-	fn channel(&self, i: u32, name: &[u8]) -> Option<[f64; 3]> {
+	fn channel(&self, i: u32, name: &[u8]) -> Option<DVec3> {
 		let letter: &[u8] = match name {
 			b"Lcl Translation" => b"T",
 			b"Lcl Rotation" => b"R",
@@ -479,7 +479,7 @@ impl<'t, 'a> Scene<'t, 'a> {
 				.and_then(|d| d.values().first())
 				.and_then(float)
 		};
-		Some([axis(b"X")?, axis(b"Y")?, axis(b"Z")?])
+		Some(DVec3::new(axis(b"X")?, axis(b"Y")?, axis(b"Z")?))
 	}
 
 	/// The object's own properties (not its template's).
@@ -524,12 +524,12 @@ impl<'t, 'a> Scene<'t, 'a> {
 			tracing::debug!(up, front, coord, "fbx axis system repeats an axis");
 			return match up {
 				// Z-up as 3ds Max writes it: right +X, front −Y.
-				2 => rows([0, 2, 1], [1.0, 1.0, -1.0]),
-				0 => rows([1, 0, 2], [-1.0, 1.0, 1.0]),
+				2 => rows([0, 2, 1], DVec3::new(1.0, 1.0, -1.0)),
+				0 => rows([1, 0, 2], DVec3::new(-1.0, 1.0, 1.0)),
 				_ => DMat3::IDENTITY,
 			};
 		}
-		rows([coord, up, front], [coord_s, up_s, front_s])
+		rows([coord, up, front], DVec3::new(coord_s, up_s, front_s))
 	}
 }
 
@@ -541,13 +541,15 @@ fn named_channel<'t, 'a>(node: Node<'t, 'a>, name: &[u8]) -> Option<Node<'t, 'a>
 }
 
 /// The matrix whose row `r` picks file axis `axes[r]` times `signs[r]`.
-fn rows(axes: [usize; 3], signs: [f64; 3]) -> DMat3 {
-	let mut m = [[0.0; 3]; 3];
-	for (row, (&axis, &sign)) in m.iter_mut().zip(axes.iter().zip(&signs)) {
-		row[axis] = sign;
-	}
-	// glam is column-major: transpose the rows.
-	DMat3::from_cols_array_2d(&m).transpose()
+fn rows(axes: [usize; 3], signs: DVec3) -> DMat3 {
+	let col = |j: usize| {
+		DVec3::new(
+			if axes[0] == j { signs.x } else { 0.0 },
+			if axes[1] == j { signs.y } else { 0.0 },
+			if axes[2] == j { signs.z } else { 0.0 },
+		)
+	};
+	DMat3::from_cols(col(0), col(1), col(2))
 }
 
 /// The `P`/`Property` child of `props` named `name`.

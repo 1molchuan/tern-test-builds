@@ -721,7 +721,7 @@ pub struct Input {
 	/// Where the last pointer press landed (viewport px): where the host's
 	/// Paste shows for a paste one of Tern's controls asked for, the finger
 	/// that tapped the control having lifted by then.
-	pub pressed_at: Option<[f32; 2]>,
+	pub pressed_at: Option<stencil_ui::gfx::Vec2>,
 	/// The pane whose grid's input field shows its composer to the host's
 	/// text system ([`composer::publish`]).
 	pub host_text:  Option<u64>,

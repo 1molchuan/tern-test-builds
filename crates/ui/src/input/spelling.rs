@@ -458,7 +458,7 @@ impl Document {
 		if !field::is_field(self, field) {
 			return None;
 		}
-		let at = field::offset_at(self, field, [x, y])?;
+		let at = field::offset_at(self, field, crate::gfx::Vec2::new(x, y))?;
 		self
 			.misspellings(field)
 			.into_iter()

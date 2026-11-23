@@ -40,6 +40,7 @@ stencil-cache.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
+stencil-math.workspace = true
 # The user's home and cache directories; programs on `PATH` and the paths of
 # dropped names' raw bytes (`path`).
 stencil-os.workspace = true

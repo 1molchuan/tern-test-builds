@@ -24,6 +24,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_math::Size;
+
 /// stencil-icons' glyph directory, whose names [`extend`] sets include.
 pub const FRAMEWORK_SVG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../icons/svg");
 
@@ -40,7 +42,7 @@ struct Entry {
 /// What an own file says about painting it.
 struct Read {
 	/// The `viewBox` width and height.
-	size:  [f32; 2],
+	size:  Size,
 	/// The `IconStyle` variant.
 	style: &'static str,
 }
@@ -166,7 +168,7 @@ fn header(enum_name: &str, own: &[Entry], base: &[Entry], default: Option<&str>)
 	for (doc, name, ty) in [
 		("The kebab-case name (the file stem; `<i:name/>` in markup).", "name", "&'static str"),
 		("The standalone SVG document.", "source", "&'static str"),
-		("The `viewBox` width and height.", "size", "[f32; 2]"),
+		("The `viewBox` width and height.", "size", "::stencil_icons::Size"),
 		("How it paints (`stencil_icons::IconStyle`).", "style", "::stencil_icons::IconStyle"),
 		(
 			"The icon as a `stencil_icons::AnyIcon`, for widgets taking any set.",
@@ -196,11 +198,11 @@ fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 		own.len()
 	);
 	for e in own {
-		let Read { size: [w, h], style } = read(&e.path);
+		let Read { size: Size { w, h }, style } = read(&e.path);
 		let _ = writeln!(
 			s,
 			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: \
-			 include_str!({:?}),\n\t\tsize:   [{w:?}, {h:?}],\n\t\tstyle:  \
+			 include_str!({:?}),\n\t\tsize:   ::stencil_icons::Size::new({w:?}, {h:?}),\n\t\tstyle:  \
 			 ::stencil_icons::IconStyle::{style},\n\t}},",
 			e.name,
 			e.path.display().to_string()
@@ -313,7 +315,7 @@ fn read(path: &Path) -> Read {
 	} else {
 		"Fill"
 	};
-	Read { size: [w, h], style }
+	Read { size: Size { w, h }, style }
 }
 
 /// Whether `source` paints a color of its own: a `fill`, `stroke`,

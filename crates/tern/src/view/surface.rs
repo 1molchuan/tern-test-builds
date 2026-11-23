@@ -79,6 +79,7 @@ use std::{
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, Env, Hosts, Output, Ran, RunId, Shell, SpineWidth, View,
 	find::{Hit, Query},
@@ -572,11 +573,11 @@ fn activated_file(doc: &stencil_term::Document, event: &Value) -> Option<String>
 /// ([`stencil_surface::Env::advance`]), else the pty's whole-pixel cell of
 /// `screen` as wide as the advance: `--sf-cw` widths must hold as many
 /// glyphs as they count.
-fn cell(grid: &Grid, screen: &stencil_term::Screen) -> ((f32, f32), f32) {
+fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 	grid.cell().map_or_else(
 		|| {
 			let c = screen.cell_size();
-			((px(c.width), px(c.height)), px(c.width))
+			(Size::new(px(c.width), px(c.height)), px(c.width))
 		},
 		|cell| (cell.size(), cell.advance()),
 	)
@@ -587,7 +588,7 @@ fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
 	cx: &Cx,
 	pane: &PaneCx<'a>,
-	(cell, advance): ((f32, f32), f32),
+	(cell, advance): (Size, f32),
 	now: f64,
 ) -> Env<'a, Tern> {
 	Env {
@@ -1417,7 +1418,7 @@ impl Views {
 
 	/// The rendered markdown block under viewport point `at` in any of the
 	/// pane's surfaces ([`View::markdown_at`]).
-	pub fn markdown_at(&self, ui: &Ui<Tern>, at: [f32; 2]) -> Option<stencil_surface::MarkdownAt> {
+	pub fn markdown_at(&self, ui: &Ui<Tern>, at: Vec2) -> Option<stencil_surface::MarkdownAt> {
 		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
 	}
 

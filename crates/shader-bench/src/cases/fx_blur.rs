@@ -4,8 +4,9 @@
 use stencil_color::Rgba;
 use stencil_effects::gpu;
 use stencil_gfx::{
-	Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene, glam::Mat4,
+	Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene,
 };
+use stencil_math::Mat4;
 
 use crate::harness::Case;
 
@@ -84,8 +85,12 @@ fn backdrop(mask: ImageId, sigma: f32) -> Scene {
 
 /// A mild rotation about y with perspective, around the window center.
 fn perspective() -> Mat4 {
-	let c = stencil_gfx::glam::Vec3::new(W / 2.0, H / 2.0, 0.0);
-	let mut p = Mat4::IDENTITY;
-	p.z_axis.w = -1.0 / 2000.0;
-	Mat4::from_translation(c) * p * Mat4::from_rotation_y(0.3) * Mat4::from_translation(-c)
+	let c = stencil_math::Vec3::new(W / 2.0, H / 2.0, 0.0);
+	let project = Mat4::from_cols(
+		stencil_math::Vec4::X,
+		stencil_math::Vec4::Y,
+		stencil_math::Vec4::new(0.0, 0.0, 1.0, -1.0 / 2000.0),
+		stencil_math::Vec4::W,
+	);
+	Mat4::from_translation(c) * project * Mat4::from_rotation_y(0.3) * Mat4::from_translation(-c)
 }

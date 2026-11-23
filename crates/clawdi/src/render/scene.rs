@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use prost::Message as _;
 use stencil_color::Rgb8;
+use stencil_math::DVec2;
 use stencil_ui::gfx::{self, LineCap, LineJoin};
 use tiny_skia::{Path, PathBuilder, Rect, Transform};
 
@@ -606,7 +607,7 @@ impl SceneNode {
 			&& self.attr("y").is_none()
 			&& let Some(origin) = self.attr("transform").and_then(translate_point)
 		{
-			origin
+			(origin.x, origin.y)
 		} else {
 			(self.number("x"), self.number("y"))
 		};
@@ -644,12 +645,12 @@ impl SceneNode {
 }
 
 /// The first `translate`-style pair inside the parentheses of a transform.
-fn translate_point(raw: &str) -> Option<(f64, f64)> {
+fn translate_point(raw: &str) -> Option<DVec2> {
 	let open = raw.find('(')?;
 	let close = open + 1 + raw[open + 1..].find(')')?;
 	let nums = numbers(&raw[open + 1..close]);
 	let x = *nums.first()?;
-	Some((f64::from(x), nums.get(1).copied().map_or_default(f64::from)))
+	Some(DVec2::new(f64::from(x), nums.get(1).copied().map_or_default(f64::from)))
 }
 
 #[cfg(test)]

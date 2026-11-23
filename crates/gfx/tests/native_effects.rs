@@ -111,8 +111,8 @@ fn hundreds_of_stops_with_hard_edges_keep_every_band() {
 		Rect::new(0.0, 0.0, 96.0, 32.0),
 		Radii::ZERO,
 		&Paint::Linear(LinearGradient {
-			start: [8.0, 0.0],
-			end: [88.0, 0.0],
+			start: Vec2::new(8.0, 0.0),
+			end: Vec2::new(88.0, 0.0),
 			stops,
 			repeating: false,
 			tile: None,
@@ -120,8 +120,8 @@ fn hundreds_of_stops_with_hard_edges_keep_every_band() {
 	);
 	let mut layer = Layer::new(bounds);
 	layer.mask = Some(Mask::Linear {
-		start:     [8.0, 0.0],
-		end:       [88.0, 0.0],
+		start:     Vec2::new(8.0, 0.0),
+		end:       Vec2::new(88.0, 0.0),
 		stops:     alphas,
 		repeating: false,
 	});
@@ -151,7 +151,7 @@ fn dense_mesh_interpolates_every_small_triangle() {
 	let vertices: Arc<[MeshVertex]> = (0..=rows)
 		.flat_map(|y| {
 			(0..=cols).map(move |x| MeshVertex {
-				position: [x as f32, y as f32],
+				position: Vec2::new(x as f32, y as f32),
 				color:    color(x as f32, y as f32),
 			})
 		})
@@ -273,9 +273,9 @@ fn mesh_paints_interpolate_vertex_colors() {
 		Radii::ZERO,
 		&Paint::Mesh(Mesh {
 			vertices:  Arc::from([
-				MeshVertex { position: [0.0, 0.0], color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
-				MeshVertex { position: [40.0, 0.0], color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
-				MeshVertex { position: [0.0, 40.0], color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+				MeshVertex { position: Vec2::new(0.0, 0.0), color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+				MeshVertex { position: Vec2::new(40.0, 0.0), color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
+				MeshVertex { position: Vec2::new(0.0, 40.0), color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
 			]),
 			triangles: Arc::from([[0, 1, 2]]),
 			tile:      None,
@@ -292,17 +292,17 @@ fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tile = Some(Tile {
-		origin:  [4.0, 0.0],
-		size:    [16.0, 16.0],
+		origin:  Vec2::new(4.0, 0.0),
+		size:    Size::new(16.0, 16.0),
 		repeat:  [true; 2],
-		spacing: [0.0; 2],
+		spacing: Vec2::splat(0.0),
 	});
 	let paints = [Paint::Mesh(Mesh {
 		tile,
 		vertices: Arc::from([
-			MeshVertex { position: [0.0, 0.0], color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
-			MeshVertex { position: [16.0, 0.0], color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
-			MeshVertex { position: [0.0, 16.0], color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+			MeshVertex { position: Vec2::new(0.0, 0.0), color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+			MeshVertex { position: Vec2::new(16.0, 0.0), color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
+			MeshVertex { position: Vec2::new(0.0, 16.0), color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
 		]),
 		triangles: Arc::from([[0, 1, 2]]),
 	})];
@@ -332,15 +332,15 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
 	let tile = Some(Tile {
-		origin:  [4.0, 4.0],
-		size:    [8.0, 8.0],
+		origin:  Vec2::new(4.0, 4.0),
+		size:    Size::new(8.0, 8.0),
 		repeat:  [true, false],
-		spacing: [4.0, 0.0],
+		spacing: Vec2::new(4.0, 0.0),
 	});
 	{
 		let paint = Paint::Linear(LinearGradient {
-			start: [0.0; 2],
-			end: [8.0, 0.0],
+			start: Vec2::splat(0.0),
+			end: Vec2::new(8.0, 0.0),
 			stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
 			repeating: false,
 			tile,
@@ -368,7 +368,12 @@ fn glyph_effects_move_ink_and_blur_without_affecting_missing_entries() {
 				x:   40.0,
 				y:   16.0,
 			}],
-			&[GlyphEffect { offset: [8.0, 0.0], scale: [2.0, 1.0], opacity: 0.5, blur }],
+			&[GlyphEffect {
+				offset: Vec2::new(8.0, 0.0),
+				scale: Vec2::new(2.0, 1.0),
+				opacity: 0.5,
+				blur,
+			}],
 			&Paint::Solid(Rgba::WHITE),
 		);
 		scene

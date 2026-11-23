@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
-use glam::{DMat3, DVec3};
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_math::{DMat3, DVec3, Vec2, Vec3};
 
 use super::*;
 use crate::{AlphaMode, Format, MapSource, Slot, Wrap, parse as parse_any};
@@ -66,8 +66,8 @@ fn prop(name: &str, ty: &str, values: Vec<P>) -> N {
 	n("P", props, vec![])
 }
 
-fn vec3(name: &str, v: [f64; 3]) -> N {
-	prop(name, "Vector3D", v.iter().map(|&x| P::F(x)).collect())
+fn vec3(name: &str, v: impl Into<DVec3>) -> N {
+	prop(name, "Vector3D", v.into().to_array().iter().map(|&x| P::F(x)).collect())
 }
 
 fn num(name: &str, v: f64) -> N {
@@ -344,17 +344,26 @@ fn load(nodes: &[N]) -> Mesh {
 }
 
 #[track_caller]
-fn assert_near(a: [f32; 3], b: [f32; 3]) {
-	assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-4), "{a:?} vs {b:?}");
+fn assert_near(a: impl Into<Vec3>, b: impl Into<Vec3>) {
+	let (a, b) = (a.into(), b.into());
+	assert!(
+		a.to_array()
+			.iter()
+			.zip(b.to_array())
+			.all(|(x, y)| (x - y).abs() < 1e-4),
+		"{a:?} vs {b:?}"
+	);
 }
 
 /// The vertices at `p`.
-fn at(mesh: &Mesh, p: [f32; 3]) -> Vec<usize> {
+fn at(mesh: &Mesh, p: impl Into<Vec3>) -> Vec<usize> {
+	let p = p.into();
 	(0..mesh.positions.len())
 		.filter(|&i| {
 			mesh.positions[i]
+				.to_array()
 				.iter()
-				.zip(&p)
+				.zip(p.to_array())
 				.all(|(a, b)| (a - b).abs() < 1e-4)
 		})
 		.collect()
@@ -362,7 +371,8 @@ fn at(mesh: &Mesh, p: [f32; 3]) -> Vec<usize> {
 
 /// The one vertex at `p`.
 #[track_caller]
-fn one(mesh: &Mesh, p: [f32; 3]) -> usize {
+fn one(mesh: &Mesh, p: impl Into<Vec3>) -> usize {
+	let p = p.into();
 	let found = at(mesh, p);
 	assert_eq!(found.len(), 1, "vertices at {p:?}: {found:?} in {:?}", mesh.positions);
 	found[0]
@@ -370,8 +380,7 @@ fn one(mesh: &Mesh, p: [f32; 3]) -> usize {
 
 /// The winding normal of triangle `t`.
 fn winding(mesh: &Mesh, t: usize) -> DVec3 {
-	let [a, b, c] = [0, 1, 2]
-		.map(|k| DVec3::from(mesh.positions[mesh.indices[t * 3 + k] as usize].map(f64::from)));
+	let [a, b, c] = [0, 1, 2].map(|k| DVec3::from(mesh.positions[mesh.indices[t * 3 + k] as usize]));
 	(b - a).cross(c - a)
 }
 
@@ -428,7 +437,8 @@ fn mapped(element: N) -> Mesh {
 }
 
 /// Control point positions of [`TRIANGLE`].
-const CP: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+const CP: [Vec3; 3] =
+	[Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
 
 #[test]
 fn uv_mappings_and_references() {
@@ -444,25 +454,36 @@ fn uv_mappings_and_references() {
 	};
 	// Corners 0, 1, 2 sit on control points 1, 2, 0.
 	let corner = [0.1, 0.0, 0.2, 0.0, 0.3, 0.0];
-	assert_eq!(uv("ByPolygonVertex", "Direct", &corner, &[]), [[0.3, 0.0], [0.1, 0.0], [0.2, 0.0]]);
+	assert_eq!(uv("ByPolygonVertex", "Direct", &corner, &[]), [
+		Vec2::new(0.3, 0.0),
+		Vec2::new(0.1, 0.0),
+		Vec2::new(0.2, 0.0)
+	]);
 	assert_eq!(uv("ByPolygonVertex", "IndexToDirect", &[0.5, 0.5, 0.7, 0.7], &[1, 0, 1]), [
-		[0.7, 0.7],
-		[0.7, 0.7],
-		[0.5, 0.5]
+		Vec2::new(0.7, 0.7),
+		Vec2::new(0.7, 0.7),
+		Vec2::new(0.5, 0.5)
 	]);
-	assert_eq!(uv("ByVertice", "Direct", &corner, &[]), [[0.1, 0.0], [0.2, 0.0], [0.3, 0.0]]);
+	assert_eq!(uv("ByVertice", "Direct", &corner, &[]), [
+		Vec2::new(0.1, 0.0),
+		Vec2::new(0.2, 0.0),
+		Vec2::new(0.3, 0.0)
+	]);
 	assert_eq!(uv("ByVertex", "IndexToDirect", &[0.9, 0.9, 0.4, 0.4], &[1, 0, 0]), [
-		[0.4, 0.4],
-		[0.9, 0.9],
-		[0.9, 0.9]
+		Vec2::new(0.4, 0.4),
+		Vec2::new(0.9, 0.9),
+		Vec2::new(0.9, 0.9)
 	]);
-	assert_eq!(uv("ByPolygon", "Direct", &[0.6, 0.6], &[]), [[0.6, 0.6]; 3]);
-	assert_eq!(uv("AllSame", "IndexToDirect", &[0.0, 0.0, 0.8, 0.8], &[1]), [[0.8, 0.8]; 3]);
+	assert_eq!(uv("ByPolygon", "Direct", &[0.6, 0.6], &[]), [Vec2::new(0.6, 0.6); 3]);
+	assert_eq!(
+		uv("AllSame", "IndexToDirect", &[0.0, 0.0, 0.8, 0.8], &[1]),
+		[Vec2::new(0.8, 0.8); 3]
+	);
 	// An index that names no value leaves the corner at the origin.
 	assert_eq!(uv("ByPolygonVertex", "IndexToDirect", &[0.5, 0.5], &[0, -1, 7]), [
-		[0.0, 0.0],
-		[0.5, 0.5],
-		[0.0, 0.0]
+		Vec2::new(0.0, 0.0),
+		Vec2::new(0.5, 0.5),
+		Vec2::new(0.0, 0.0)
 	]);
 }
 
@@ -478,8 +499,8 @@ fn uv_by_edge_follows_the_edges_array() {
 	let mesh = load(&single(geo));
 	let uvs = mesh.uvs.clone().unwrap();
 	// Corner 0 (control point 1) starts edge 2, corner 2 (point 0) edge 0.
-	assert_eq!(uvs[one(&mesh, CP[1])], [0.3, 0.3]);
-	assert_eq!(uvs[one(&mesh, CP[0])], [0.1, 0.1]);
+	assert_eq!(uvs[one(&mesh, CP[1])], Vec2::new(0.3, 0.3));
+	assert_eq!(uvs[one(&mesh, CP[0])], Vec2::new(0.1, 0.1));
 }
 
 #[test]
@@ -492,9 +513,9 @@ fn normal_mappings_and_references() {
 		let mesh = mapped(layer("LayerElementNormal", mapping, reference, arrays));
 		CP.map(|p| mesh.normals[one(&mesh, p)])
 	};
-	let x = [1.0, 0.0, 0.0];
-	let y = [0.0, 1.0, 0.0];
-	let z = [0.0, 0.0, 1.0];
+	let x = Vec3::new(1.0, 0.0, 0.0);
+	let y = Vec3::new(0.0, 1.0, 0.0);
+	let z = Vec3::new(0.0, 0.0, 1.0);
 	assert_eq!(
 		normals("ByPolygonVertex", "Direct", &[1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.0], &[]),
 		[z, x, y]
@@ -503,8 +524,8 @@ fn normal_mappings_and_references() {
 		normals("ByVertice", "IndexToDirect", &[0.0, 0.0, 1.0, 1.0, 0.0, 0.0], &[1, 0, 0]),
 		[x, z, z]
 	);
-	assert_eq!(normals("ByPolygon", "Direct", &[0.0, 1.0, 0.0], &[]), [y; 3]);
-	assert_eq!(normals("AllSame", "Direct", &[0.0, 0.0, 3.0], &[]), [z; 3]);
+	assert_eq!(normals("ByPolygon", "Direct", &[0.0, 1.0, 0.0], &[]), [Vec3::Y; 3]);
+	assert_eq!(normals("AllSame", "Direct", &[0.0, 0.0, 3.0], &[]), [Vec3::Z; 3]);
 }
 
 #[test]
@@ -578,7 +599,7 @@ fn smoothing_groups_and_hard_edges_split_normals() {
 	assert_eq!(hard.positions.len(), 8);
 	for i in at(&hard, [1.0, 0.0, 0.0]) {
 		let n = hard.normals[i];
-		assert!(n == [0.0, 0.0, 1.0] || n == [1.0, 0.0, 0.0], "{n:?}");
+		assert!(n == Vec3::Z || n == Vec3::X, "{n:?}");
 	}
 }
 
@@ -608,8 +629,9 @@ fn every_property_type_reads() {
 
 /// One model with the transform properties `list` holding a triangle;
 /// where its corner at local `p` lands.
-fn placed(list: Vec<N>, p: [f64; 3]) -> [f32; 3] {
-	let vertices = vec![p[0], p[1], p[2], p[0] + 0.25, p[1], p[2], p[0], p[1] + 0.25, p[2]];
+fn placed(list: Vec<N>, p: impl Into<DVec3>) -> Vec3 {
+	let p = p.into();
+	let vertices = vec![p.x, p.y, p.z, p.x + 0.25, p.y, p.z, p.x, p.y + 0.25, p.z];
 	let nodes =
 		file(vec![], vec![model(1, "m", list), geometry(2, vertices, vec![0, 1, -3], vec![])], vec![
 			oo(1, 0),
@@ -624,10 +646,11 @@ fn placed(list: Vec<N>, p: [f64; 3]) -> [f32; 3] {
 fn rotation_orders_match_their_matrices() {
 	let x = DVec3::X;
 	assert!(
-		(transform::euler([90.0, 90.0, 0.0], 0) * x - DVec3::new(0.0, 0.0, -1.0)).length() < 1e-9
+		(transform::euler(DVec3::new(90.0, 90.0, 0.0), 0) * x - DVec3::new(0.0, 0.0, -1.0)).length()
+			< 1e-9
 	);
-	assert!((transform::euler([90.0, 90.0, 0.0], 5) * x - DVec3::Y).length() < 1e-9);
-	let r = [30.0, 45.0, 60.0];
+	assert!((transform::euler(DVec3::new(90.0, 90.0, 0.0), 5) * x - DVec3::Y).length() < 1e-9);
+	let r = DVec3::new(30.0, 45.0, 60.0);
 	let (rx, ry, rz) = (
 		DMat3::from_rotation_x(30f64.to_radians()),
 		DMat3::from_rotation_y(45f64.to_radians()),
@@ -688,8 +711,8 @@ fn pivots_offsets_and_pre_post_rotation() {
 #[test]
 fn inherit_types_compose_parent_scale() {
 	// Parent scaled (2, 1, 1); the child rotated 90° about Z.
-	let child = |inherit: i32, p: [f64; 3]| {
-		let vertices = vec![p[0], p[1], p[2], p[0] + 0.25, p[1], p[2], p[0], p[1] + 0.25, p[2]];
+	let child = |inherit: i32, p: DVec3| {
+		let vertices = vec![p.x, p.y, p.z, p.x + 0.25, p.y, p.z, p.x, p.y + 0.25, p.z];
 		let nodes = file(
 			vec![],
 			vec![
@@ -708,13 +731,13 @@ fn inherit_types_compose_parent_scale() {
 		mesh.positions[mesh.indices[0] as usize]
 	};
 	// RrSs: the parent's scale applies after the child's rotation.
-	assert_near(child(0, [1.0, 0.0, 0.0]), [0.0, 2.0, 0.0]);
+	assert_near(child(0, DVec3::new(1.0, 0.0, 0.0)), [0.0, 2.0, 0.0]);
 	// RSrs: plain matrix composition.
-	assert_near(child(1, [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
-	assert_near(child(1, [0.0, 1.0, 0.0]), [-2.0, 0.0, 0.0]);
+	assert_near(child(1, DVec3::new(1.0, 0.0, 0.0)), [0.0, 1.0, 0.0]);
+	assert_near(child(1, DVec3::new(0.0, 1.0, 0.0)), [-2.0, 0.0, 0.0]);
 	// Rrs: the parent's scale is not inherited.
-	assert_near(child(2, [1.0, 0.0, 0.0]), [0.0, 1.0, 0.0]);
-	assert_near(child(2, [0.0, 1.0, 0.0]), [-1.0, 0.0, 0.0]);
+	assert_near(child(2, DVec3::new(1.0, 0.0, 0.0)), [0.0, 1.0, 0.0]);
+	assert_near(child(2, DVec3::new(0.0, 1.0, 0.0)), [-1.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -796,7 +819,7 @@ fn per_polygon_materials_become_parts() {
 	);
 	let mesh = load(&nodes);
 	assert_eq!(mesh.parts.len(), 2);
-	let name_at = |p: [f32; 3]| {
+	let name_at = |p: Vec3| {
 		let v = one(&mesh, p) as u32;
 		let part = mesh
 			.parts
@@ -805,12 +828,12 @@ fn per_polygon_materials_become_parts() {
 			.unwrap();
 		mesh.materials[part.material.unwrap()].name.clone()
 	};
-	assert_eq!(name_at([0.0, 0.0, 0.0]), "B");
-	assert_eq!(name_at([5.0, 0.0, 0.0]), "A");
+	assert_eq!(name_at(Vec3::new(0.0, 0.0, 0.0)), "B");
+	assert_eq!(name_at(Vec3::new(5.0, 0.0, 0.0)), "A");
 }
 
-fn color(name: &str, c: [f64; 3]) -> N {
-	prop(name, "Color", c.iter().map(|&x| P::F(x)).collect())
+fn color(name: &str, c: impl Into<DVec3>) -> N {
+	prop(name, "Color", c.into().to_array().iter().map(|&x| P::F(x)).collect())
 }
 
 fn texture(id: i64, name: &str, kids: Vec<N>) -> N {
@@ -888,8 +911,8 @@ fn materials_textures_and_embedded_video() {
 			"wood.png".into()
 		])
 	);
-	assert_eq!(map.scale, [2.0, 2.0]);
-	assert_eq!(map.offset, [0.5, 0.0]);
+	assert_eq!(map.scale, Vec2::new(2.0, 2.0));
+	assert_eq!(map.offset, Vec2::new(0.5, 0.0));
 	assert_eq!(map.wrap, [Wrap::Clamp, Wrap::Repeat]);
 	assert_eq!(map.uv_set, 0);
 	let MapSource::Encoded { name, bytes } = &m.emissive_map.as_ref().unwrap().source else {
@@ -1050,7 +1073,7 @@ fn nurbs_surfaces_tessellate() {
 	assert_eq!(mesh.stats.triangles, 8);
 	one(&mesh, [0.5, 0.5, 0.0]);
 	assert!((0..8).all(|t| winding(&mesh, t).z > 0.0));
-	assert_eq!(mesh.uvs.as_ref().unwrap()[one(&mesh, [1.0, 1.0, 0.0])], [1.0, 1.0]);
+	assert_eq!(mesh.uvs.as_ref().unwrap()[one(&mesh, [1.0, 1.0, 0.0])], Vec2::ONE);
 
 	// A rational quadratic quarter circle swept along z: every vertex on
 	// the unit cylinder.
@@ -1127,9 +1150,9 @@ fn camera_becomes_the_viewpoint() {
 		vec![oo(50, 0), oo(51, 50), oo(1, 0), oo(2, 1)],
 	);
 	let view = load(&nodes).viewpoint.unwrap();
-	assert_near(view.position, [0.0, 0.0, 10.0]);
-	assert_near(view.direction, [0.0, 0.0, -1.0]);
-	assert_near(view.up, [0.0, 1.0, 0.0]);
+	assert_near(view.position.to_array(), [0.0, 0.0, 10.0]);
+	assert_near(view.direction.to_array(), [0.0, 0.0, -1.0]);
+	assert_near(view.up.to_array(), [0.0, 1.0, 0.0]);
 	let half = 1.417 * 25.4 / 2.0 / 35.0;
 	let vertical = 2.0 * (half / (1920.0 / 1080.0f64)).atan();
 	assert!((f64::from(view.fov) - vertical).abs() < 1e-5, "{}", view.fov);
@@ -1328,19 +1351,25 @@ fn unknown_property_types_are_skipped() {
 }
 
 /// Column-major 4×4 matrix values of a translation.
-fn translation(t: [f64; 3]) -> Vec<f64> {
+fn translation(t: impl Into<DVec3>) -> Vec<f64> {
 	let mut m = vec![0.0; 16];
 	for k in 0..4 {
 		m[k * 5] = 1.0;
 	}
-	m[12..15].copy_from_slice(&t);
+	m[12..15].copy_from_slice(&t.into().to_array());
 	m
 }
 
 /// A mesh model (1, at `at`) whose geometry (2: control points (0,0,0),
 /// (1,0,0), (0,2,0)) a skin (10) binds to bones posed by `bones` (Lcl
 /// Rotation about Z, weight of control point 1), bound at identity.
-fn skinned(at: [f64; 3], bones: &[(f64, f64)], skin: Vec<N>, header: Vec<N>, pose: bool) -> Mesh {
+fn skinned(
+	at: impl Into<DVec3>,
+	bones: &[(f64, f64)],
+	skin: Vec<N>,
+	header: Vec<N>,
+	pose: bool,
+) -> Mesh {
 	let mut objects = vec![
 		model(1, "m", vec![vec3("Lcl Translation", at)]),
 		geometry(2, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0], vec![0, 1, -3], vec![]),
@@ -1447,7 +1476,13 @@ fn polygons_without_end_marker_or_finite_points() {
 	let vertices = [&TRIANGLE[..], &[f64::INFINITY, 0.0, 0.0]].concat();
 	let mesh = load(&single(geometry(2, vertices, vec![0, 1, -3, 0, 1, -4], vec![])));
 	assert_eq!((mesh.stats.triangles, mesh.stats.skipped), (1, 1));
-	assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+	assert!(
+		mesh
+			.positions
+			.iter()
+			.flat_map(|p| p.to_array())
+			.all(|v| v.is_finite())
+	);
 }
 
 #[test]
@@ -1482,7 +1517,7 @@ fn max_pbr_spec_gloss_material() {
 	assert_eq!(pbr.specular_color, [1.0, 1.0, 0.0]);
 	assert_eq!(m.emissive, Some([1.0, 0.0, 1.0]));
 	assert!(m.normal_map.is_some());
-	assert_eq!(m.normal_scale, [0.5, -0.5]);
+	assert_eq!(m.normal_scale, Vec2::new(0.5, -0.5));
 }
 
 #[test]
@@ -1590,8 +1625,8 @@ fn fbx5_legacy_models_children_and_channels() {
 	let blue = mesh.materials.iter().find(|m| m.name == "Blue").unwrap();
 	assert_eq!(blue.diffuse, Some([0.0, 0.0, 1.0]));
 	let uvs = mesh.uvs.as_ref().unwrap();
-	assert_eq!(uvs[one(&mesh, [11.0, 6.0, 0.0])], [1.0, 1.0]);
-	assert!(mesh.normals.iter().all(|&n| n == [0.0, 0.0, 1.0]));
+	assert_eq!(uvs[one(&mesh, [11.0, 6.0, 0.0])], Vec2::ONE);
+	assert!(mesh.normals.iter().all(|&n| n == Vec3::Z));
 }
 
 #[test]

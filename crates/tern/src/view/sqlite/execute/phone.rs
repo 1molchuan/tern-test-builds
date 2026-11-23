@@ -546,7 +546,7 @@ fn grab_up(app: &mut Tern, id: u64, ev: &Event) {
 		}
 		return;
 	}
-	let v = d.tracker.velocity(ev.time).1;
+	let v = d.tracker.velocity(ev.time).y;
 	let to = project(f64::from(d.now), v) as f32;
 	let (peek, _) = offsets(d.h);
 	let detent = if to > peek + CLOSE {

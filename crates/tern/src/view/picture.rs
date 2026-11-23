@@ -107,7 +107,7 @@ impl Painted for Avatar {
 		let Some(image) = cx.image(key) else {
 			return;
 		};
-		let rect = gfx::Rect { x: cx.content.x, y: cx.content.y, w: size, h: size };
+		let rect = gfx::Rect::from_origin_size(cx.content.origin(), gfx::Size::new(size, size));
 		cx.scene
 			.image(rect, gfx::Radii::all(size / 2.0), image, 1.0, gfx::Sampling::Linear);
 	}

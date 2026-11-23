@@ -14,10 +14,11 @@
 
 use std::fmt;
 
+use stencil_math::DVec2;
 use usvg::filter::{ColorInterpolation, ColorMatrixKind, Input, Kind, TurbulenceKind};
 
 use crate::{
-	Rect,
+	Rect, Vec2,
 	gpu_types::{TurbulenceParams, turbulence::*},
 };
 
@@ -127,11 +128,11 @@ impl Turbulence {
 		Some(Self {
 			crop,
 			params: TurbulenceParams {
-				offset: [0.0; 2],
+				offset: Vec2::ZERO,
 				scale: 1.0,
 				octaves: t.num_octaves().min(MAX_OCTAVES),
-				freq,
-				stitch,
+				freq: Vec2::from(freq),
+				stitch: Vec2::from(stitch),
 				flags,
 				pad: [0; 3],
 				matrix,
@@ -144,19 +145,19 @@ impl Turbulence {
 
 	/// The shader's parameters for a target whose top-left texel corner sits
 	/// `offset` device px from the SVG origin, `scale` device px per unit.
-	pub(crate) const fn params(&self, offset: [f32; 2], scale: f32) -> TurbulenceParams {
+	pub(crate) const fn params(&self, offset: Vec2, scale: f32) -> TurbulenceParams {
 		TurbulenceParams { offset, scale, ..self.params }
 	}
 
 	/// The texels (x, y, width, height) of a `size` target placed like
 	/// [`Self::params`] that the crop covers, rounded out to whole device
 	/// px; `None` when it covers none.
-	pub(crate) fn scissor(&self, offset: [f32; 2], scale: f32, size: [u32; 2]) -> Option<[u32; 4]> {
+	pub(crate) fn scissor(&self, offset: Vec2, scale: f32, size: [u32; 2]) -> Option<[u32; 4]> {
 		let c = self.crop;
-		let x0 = ((c.x * scale).floor() - offset[0]).max(0.0);
-		let y0 = ((c.y * scale).floor() - offset[1]).max(0.0);
-		let x1 = ((c.right() * scale).ceil() - offset[0]).min(size[0] as f32);
-		let y1 = ((c.bottom() * scale).ceil() - offset[1]).min(size[1] as f32);
+		let x0 = ((c.x * scale).floor() - offset.x).max(0.0);
+		let y0 = ((c.y * scale).floor() - offset.y).max(0.0);
+		let x1 = ((c.right() * scale).ceil() - offset.x).min(size[0] as f32);
+		let y1 = ((c.bottom() * scale).ceil() - offset.y).min(size[1] as f32);
 		(x0 < x1 && y0 < y1).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 	}
 }
@@ -242,18 +243,15 @@ fn lattice(mut seed: i32) -> ([u8; BLOCK], [[[u16; 2]; BLOCK]; 4]) {
 	let mut gradients = [[[0u16; 2]; BLOCK]; 4];
 	for (out, noise) in gradients.iter_mut().zip(&noise) {
 		for (g, &s) in out.iter_mut().zip(&selector) {
-			let [x, y] = noise[usize::from(s)].map(|v| (f32::from(v) - BLOCK as f32) / BLOCK as f32);
+			let dir = DVec2::from_array(
+				noise[usize::from(s)].map(|v| f64::from((f32::from(v) - BLOCK as f32) / BLOCK as f32)),
+			);
 			// SkPoint::normalize scales in double precision; a zero vector
 			// stays zero.
-			let len = f64::from(x).hypot(f64::from(y));
-			let unit = |v: f32| {
-				if len == 0.0 {
-					0.0
-				} else {
-					(f64::from(v) / len) as f32
-				}
-			};
-			*g = [x, y].map(|v| ((unit(v) + 1.0) * 32767.5 + 0.5).floor() as u16);
+			let len = dir.length();
+			let unit = if len == 0.0 { DVec2::ZERO } else { dir / len };
+			let scaled = (unit + DVec2::ONE) * 32767.5 + DVec2::splat(0.5);
+			*g = scaled.to_array().map(|v| v.floor() as u16);
 		}
 	}
 	(selector, gradients)
@@ -277,10 +275,10 @@ mod tests {
 		)
 		.unwrap();
 		assert!((t.crop.x + 18.0).abs() < 1e-3 && (t.crop.w - 216.0).abs() < 1e-3, "{:?}", t.crop);
-		let p = t.params([0.0; 2], 1.0);
+		let p = t.params(Vec2::ZERO, 1.0);
 		assert_eq!(p.flags, FRACTAL | STITCH | LINEAR | MATRIX | MATRIX_LINEAR);
-		assert_eq!(p.freq, [184.0 / 216.0; 2]);
-		assert_eq!(p.stitch, [184.0; 2]);
+		assert_eq!(p.freq, Vec2::splat(184.0 / 216.0));
+		assert_eq!(p.stitch, Vec2::splat(184.0));
 		assert_eq!(p.bias, [0.1, 0.1, 0.14, 0.0]);
 		assert_eq!(p.matrix[0], [0.0, 0.0, 0.0, 0.16], "red feeds alpha");
 	}
@@ -305,8 +303,8 @@ mod tests {
 		)
 		.unwrap();
 		// Crop 10.6..30.6 device px at scale 2: texels 10..31, from offset 4.
-		assert_eq!(t.scissor([4.0, 0.0], 2.0, [64, 64]), Some([6, 0, 21, 64]));
-		assert_eq!(t.scissor([20.0, 0.0], 2.0, [8, 8]), Some([0, 0, 8, 8]), "clipped");
-		assert_eq!(t.scissor([31.0, 0.0], 2.0, [8, 8]), None, "past the crop");
+		assert_eq!(t.scissor(Vec2::new(4.0, 0.0), 2.0, [64, 64]), Some([6, 0, 21, 64]));
+		assert_eq!(t.scissor(Vec2::new(20.0, 0.0), 2.0, [8, 8]), Some([0, 0, 8, 8]), "clipped");
+		assert_eq!(t.scissor(Vec2::new(31.0, 0.0), 2.0, [8, 8]), None, "past the crop");
 	}
 }

@@ -237,13 +237,14 @@ impl Cell {
 		let snap = |v: f32| (v * scale).round() / scale;
 		// At least one device pixel, so a stroke stays visible on a small cell.
 		let dev = |v: f32| (v * scale).round().max(1.0) / scale;
+		let center = rect.center();
 		Self {
 			x0: rect.x,
 			y0: rect.y,
 			w: rect.w,
 			h: rect.h,
-			mid_x: snap(rect.x + rect.w * 0.5),
-			mid_y: snap(rect.y + rect.h * 0.5),
+			mid_x: snap(center.x),
+			mid_y: snap(center.y),
 			light: dev(rect.w / 8.0),
 			heavy: dev(rect.w / 4.0),
 			scale,
@@ -537,9 +538,9 @@ fn diagonal(cx: &mut PaintCx<'_>, diag: Diag, cell: &Cell, paint: &gfx::Paint) {
 	let (x0, y0, x1, y1) = (cell.x0, cell.y0, cell.x0 + cell.w, cell.y0 + cell.h);
 	// Along the diagonal, one stroke width past each corner.
 	let len = cell.w.hypot(cell.h);
-	let (ex, ey) = (cell.w / len * cell.light, cell.h / len * cell.light);
-	let slash = [[x1 + ex, y0 - ey], [x0 - ex, y1 + ey]];
-	let backslash = [[x0 - ex, y0 - ey], [x1 + ex, y1 + ey]];
+	let off = gfx::Vec2::new(cell.w, cell.h) / len * cell.light;
+	let slash = [gfx::Vec2::new(x1 + off.x, y0 - off.y), gfx::Vec2::new(x0 - off.x, y1 + off.y)];
+	let backslash = [gfx::Vec2::new(x0 - off.x, y0 - off.y), gfx::Vec2::new(x1 + off.x, y1 + off.y)];
 	cx.scene
 		.push_clip(gfx::Rect::new(x0, y0, cell.w, cell.h), gfx::Radii::ZERO);
 	match diag {
@@ -566,7 +567,7 @@ fn rounded(cx: &mut PaintCx<'_>, shape: Shape, cell: &Cell, paint: &gfx::Paint) 
 /// joining them. The arc has radius `r` and is centred `r` into the
 /// quadrant the arms open toward; each arm runs from its cell edge to where
 /// the arc leaves off, so nothing pokes past the bend.
-fn elbow(shape: Shape, cell: &Cell) -> (gfx::Rect, gfx::Rect, Vec<[f32; 2]>) {
+fn elbow(shape: Shape, cell: &Cell) -> (gfx::Rect, gfx::Rect, Vec<gfx::Vec2>) {
 	// +1 toward the right / bottom arm, -1 toward the left / top one.
 	let sx = if shape.r == Weight::Nil { -1.0 } else { 1.0 };
 	let sy = if shape.d == Weight::Nil { -1.0 } else { 1.0 };
@@ -577,9 +578,9 @@ fn elbow(shape: Shape, cell: &Cell) -> (gfx::Rect, gfx::Rect, Vec<[f32; 2]>) {
 	// The centre lines the snapped bands (and a neighbouring ─ or │) are
 	// really drawn on, so the arc meets them without a half-pixel step.
 	let probe = cell.vband(cell.y0, y_edge, cell.mid_x, cell.light);
-	let mx = probe.x + probe.w * 0.5;
+	let mx = probe.center().x;
 	let probe = cell.hband(cell.x0, x_edge, cell.mid_y, cell.light);
-	let my = probe.y + probe.h * 0.5;
+	let my = probe.center().y;
 	let r = (x_edge - mx).abs().min((y_edge - my).abs());
 	let vertical = cell.vband(my + sy * r, y_edge, mx, cell.light);
 	let horizontal = cell.hband(mx + sx * r, x_edge, my, cell.light);
@@ -590,7 +591,7 @@ fn elbow(shape: Shape, cell: &Cell) -> (gfx::Rect, gfx::Rect, Vec<[f32; 2]>) {
 		.map(|i| {
 			#[expect(clippy::cast_precision_loss, reason = "arc subdivision")]
 			let t = FRAC_PI_2 * i as f32 / STEPS as f32;
-			[ax - sx * r * t.cos(), ay - sy * r * t.sin()]
+			gfx::Vec2::new(ax - sx * r * t.cos(), ay - sy * r * t.sin())
 		})
 		.collect();
 	(vertical, horizontal, arc)
@@ -746,7 +747,7 @@ mod tests {
 			let s = shape(ch).unwrap();
 			let (v, h, arc) = elbow(s, &c);
 			// The centre lines the arms are drawn on.
-			let (mx, my) = (v.x + v.w * 0.5, h.y + h.h * 0.5);
+			let (mx, my) = (v.center().x, h.center().y);
 			let (down, right) = (s.d != Weight::Nil, s.r != Weight::Nil);
 			if down {
 				assert!(v.y >= my && v.bottom() == c.y0 + c.h, "{ch} vertical {v:?}");

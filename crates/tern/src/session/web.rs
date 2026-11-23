@@ -13,6 +13,7 @@
 //! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
+use stencil_math::Size;
 #[cfg(native)]
 use stencil_webview::WebProxy;
 use stencil_webview::{WebEvent, WebProfile};
@@ -198,7 +199,7 @@ impl Session {
 		over: u64,
 		page: Page,
 		corner: Corner,
-		natural: (f32, f32),
+		natural: Size,
 	) -> Option<u64> {
 		let owner = self.pip(over).map_or(over, |p| p.owner);
 		let cwd = self
@@ -352,7 +353,7 @@ mod tests {
 		let pip = s.new_browser_pip("").expect("a tab is active");
 		let page = Page::new(String::from("about:blank"));
 		let driven = s
-			.open_browser_pip(shell, page, Corner::TopLeft, (800.0, 600.0))
+			.open_browser_pip(shell, page, Corner::TopLeft, Size::new(800.0, 600.0))
 			.expect("the shell is in a tab");
 		assert_eq!(created(&s)[before..], [beside, pip, driven]);
 	}
@@ -365,7 +366,7 @@ mod tests {
 		// What `open` with `show: false` does before the block first mounts.
 		let page = Page::new(String::from("https://example.com"));
 		let hidden = s
-			.open_browser_pip(shell, page, Corner::BottomRight, (1280.0, 800.0))
+			.open_browser_pip(shell, page, Corner::BottomRight, Size::new(1280.0, 800.0))
 			.expect("the shell is in a tab");
 		assert!(s.park_pane(hidden));
 		let tab = s.tab().expect("a tab is active");

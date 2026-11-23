@@ -14,7 +14,10 @@ pub mod view;
 use std::path::PathBuf;
 
 use record::{Change, Recording};
-use stencil_ui::{EventKind, InputEvent, NodeId, gfx::Size};
+use stencil_ui::{
+	EventKind, InputEvent, NodeId,
+	gfx::{Size, Vec2},
+};
 use stencil_window::Driver;
 
 use crate::{agent::Cx, elements::selector, overlay::Overlay};
@@ -31,7 +34,7 @@ const INTERACTIVE: &str = "a,button,input,textarea,select,label,summary,[role=bu
 
 /// A click target this large is a surface (a canvas, a list): pressing it
 /// away from its center is recorded at the press's point.
-const SURFACE: [f32; 2] = [320.0, 200.0];
+const SURFACE: Size = Size::new(320.0, 200.0);
 /// How far (px) from a surface's center a press may land and still be
 /// recorded by selector.
 const NEAR_CENTER: f32 = 16.0;
@@ -357,7 +360,7 @@ pub(crate) fn observe(state: &mut State, cx: &mut Cx<'_>, event: &InputEvent) {
 	let overlay = &cx.core.overlay;
 	state
 		.rec
-		.feed(now, event, &mut |x, y| press_target(target, overlay, x, y));
+		.feed(now, event, &mut |p| press_target(target, overlay, p.x, p.y));
 }
 
 /// Runs the replay's next step when it is due.
@@ -479,12 +482,12 @@ fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> S
 		.unwrap_or(leaf);
 	let doc = target.document();
 	let r = doc.rect(node);
-	let center = [r.x + r.w / 2.0, r.y + r.h / 2.0];
+	let center = r.center();
 	let lands = doc
-		.hit_test(center[0], center[1])
+		.hit_test(center.x, center.y)
 		.is_some_and(|h| h == node || doc.ancestors(h).any(|a| a == node));
-	let surface = r.w > SURFACE[0] || r.h > SURFACE[1];
-	let far = (x - center[0]).hypot(y - center[1]) > NEAR_CENTER;
+	let surface = r.w > SURFACE.w || r.h > SURFACE.h;
+	let far = Vec2::new(x, y).distance(center) > NEAR_CENTER;
 	if !lands || (surface && far) {
 		return point();
 	}

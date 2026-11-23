@@ -88,7 +88,10 @@ fn parse_size(spec: &str) -> Result<SizeOverride, Usage> {
 		None
 	} else {
 		let (w, h) = size.split_once('x').ok_or_else(bad)?;
-		Some([w.parse().map_err(|_| bad())?, h.parse().map_err(|_| bad())?])
+		Some(stencil_platform::Size::new(
+			w.parse().map_err(|_| bad())?,
+			h.parse().map_err(|_| bad())?,
+		))
 	};
 	Ok(SizeOverride { size, scale })
 }

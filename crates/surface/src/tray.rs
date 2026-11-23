@@ -1799,12 +1799,12 @@ fn first_shown<A: 'static>(ui: &Ui<A>, t: &Tray) -> usize {
 /// A wheel over the cards: a vertical one moves the row sideways, a card a
 /// [`WHEEL_STEP`]; a sideways one scrolls it natively.
 fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
-	let [dx, dy] = ev.delta;
+	let d = ev.delta;
 	if t.tier == Tier::Row {
-		roll(ui, t, ev, if dx.abs() > dy.abs() { dx } else { dy });
+		roll(ui, t, ev, if d.x.abs() > d.y.abs() { d.x } else { d.y });
 		return;
 	}
-	if !t.over || dx.abs() > dy.abs() || t.cw <= 0.0 {
+	if !t.over || d.x.abs() > d.y.abs() || t.cw <= 0.0 {
 		return;
 	}
 	ev.prevent();
@@ -1814,7 +1814,7 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, ev: &mut Event) {
 		t.wheel = (0.0, None, now);
 	}
 	t.wheel.2 = now;
-	t.wheel.0 += if ev.precise { dy } else { dy * 33.0 };
+	t.wheel.0 += if ev.precise { d.y } else { d.y * 33.0 };
 	#[expect(clippy::cast_possible_truncation, reason = "whole steps")]
 	let steps = (t.wheel.0 / WHEEL_STEP).trunc() as i64;
 	if steps == 0 {
@@ -1921,7 +1921,7 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 	};
 	let s = ui.rect_now(seg);
 	let w = ui.box_size(d.tip).w;
-	let left = (s.x + s.w / 2.0 - box_.x - w / 2.0).clamp(6.0, (box_.w - w - 6.0).max(6.0));
+	let left = (s.center().x - box_.x - w / 2.0).clamp(6.0, (box_.w - w - 6.0).max(6.0));
 	let zoom = ui.zoom_of(d.tip);
 	ui.style(d.tip)
 		.var("--sf-tray-tip-x", Length::Px(zoom.local(left)));
@@ -2080,8 +2080,8 @@ fn seat<A: 'static>(ui: &mut Ui<A>, t: &Tray, sel: Option<usize>) {
 			// dot's top, centred on it as far as the tray's width lets it.
 			let (root, at) = (ui.rect(d.root), ui.rect(dot));
 			let w = ui.box_size(d.float).w;
-			let left = (at.x + at.w / 2.0 - root.x - w / 2.0).clamp(0.0, (root.w - w).max(0.0));
-			let bottom = root.y + root.h - at.y + 8.0;
+			let left = (at.center().x - root.x - w / 2.0).clamp(0.0, (root.w - w).max(0.0));
+			let bottom = root.bottom() - at.y + 8.0;
 			let zoom = ui.zoom_of(d.float);
 			ui.style(d.float)
 				.var("--sf-tray-float-x", Length::Px(zoom.local(left)))

@@ -23,6 +23,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_kit::MenuItem;
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton,
@@ -101,7 +102,7 @@ struct Swipe {
 	/// The face.
 	face:    NodeId,
 	/// Where it landed.
-	start:   (f32, f32),
+	start:   Vec2,
 	/// How far the face sat when it landed (0 or −[`ACTIONS_W`]).
 	from:    f32,
 	/// The face's offset now.
@@ -443,7 +444,7 @@ fn down(app: &mut Tern, ev: &mut Event, line: &str) {
 	s.swept = false;
 	s.swipe = Some(Swipe {
 		face,
-		start: (ev.x, ev.y),
+		start: Vec2::new(ev.x, ev.y),
 		from,
 		at: from,
 		swiping: false,
@@ -461,9 +462,9 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some(mut w) = s.swipe else {
 		return;
 	};
-	let (dx, dy) = (ev.x - w.start.0, ev.y - w.start.1);
+	let d = Vec2::new(ev.x, ev.y) - w.start;
 	if !w.swiping {
-		if dx.abs() < SLOP || dx.abs() < dy.abs() {
+		if d.x.abs() < SLOP || d.x.abs() < d.y.abs() {
 			return;
 		}
 		w.swiping = true;
@@ -476,7 +477,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
-	let raw = (w.from + dx).min(0.0);
+	let raw = (w.from + d.x).min(0.0);
 	w.at = if raw > 0.0 { raw.sqrt() } else { raw };
 	let commit = -w.at > w.width * COMMIT;
 	let crossed = commit != w.commit;

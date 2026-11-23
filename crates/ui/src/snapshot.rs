@@ -58,7 +58,7 @@ pub struct SnapshotInfo {
 	/// Pixel-aligned bounds of the captured image in viewport coordinates.
 	pub viewport_bounds: gfx::Rect,
 	/// `local_bounds` coordinate space to viewport transform at capture time.
-	pub to_viewport:     glam::Mat4,
+	pub to_viewport:     stencil_math::Mat4,
 	/// Device pixels per viewport CSS pixel at capture time.
 	pub scale:           f32,
 	/// Actual GPU image dimensions.
@@ -513,7 +513,7 @@ mod tests {
 		let mut scene = gfx::Scene::new();
 		inline_snapshot.draw(
 			&mut scene,
-			gfx::Rect::new(0.0, 0.0, info.viewport_bounds.w, info.viewport_bounds.h),
+			gfx::Rect::from_origin_size(gfx::Vec2::ZERO, info.viewport_bounds.size()),
 			1.0,
 		);
 		let image = renderer.render_to_image(

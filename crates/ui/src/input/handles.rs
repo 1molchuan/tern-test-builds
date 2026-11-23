@@ -69,8 +69,8 @@ impl End {
 	}
 
 	/// The middle of its line at the caret: where a dragged handle aims.
-	fn aim(self) -> [f32; 2] {
-		[self.x, self.top + self.h * 0.5]
+	fn aim(self) -> gfx::Vec2 {
+		gfx::Vec2::new(self.x, self.top + self.h * 0.5)
 	}
 }
 
@@ -94,7 +94,7 @@ struct Grab {
 	fixed:   Fixed,
 	/// From the finger to the point it aims at (the line's middle at the
 	/// caret when it grabbed the handle).
-	offset:  [f32; 2],
+	offset:  gfx::Vec2,
 }
 
 /// Whether handles show and the one being dragged.
@@ -108,13 +108,8 @@ pub(super) struct HandleState {
 }
 
 /// Whether viewport point `p` lies in `r` (edges included).
-pub(super) fn inside(r: gfx::Rect, p: [f32; 2]) -> bool {
-	p[0] >= r.x && p[0] <= r.right() && p[1] >= r.y && p[1] <= r.bottom()
-}
-
-/// `r` as `[x, y, w, h]`.
-const fn rect4(r: gfx::Rect) -> [f32; 4] {
-	[r.x, r.y, r.w, r.h]
+pub(super) fn inside(r: gfx::Rect, p: gfx::Vec2) -> bool {
+	r.contains_inclusive(p)
 }
 
 /// The non-empty selection handles would stand at, whether or not they
@@ -156,7 +151,7 @@ fn ends(doc: &Document, owner: Owner) -> [Option<End>; 2] {
 			let Some((a, b)) = doc.input.ordered else {
 				return [None; 2];
 			};
-			let view = gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h);
+			let view = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport);
 			[a, b].map(|at| {
 				doc.caret_rect(at)
 					.map(End::from_rect)
@@ -278,11 +273,11 @@ fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 			// A drop hanging below the caret's foot, away from the
 			// selection; its square corner points at the caret.
 			let left = if start { end.x - DROP * 2.0 } else { end.x };
-			let round = [DROP; 2];
+			let round = gfx::Vec2::splat(DROP);
 			let (tl, tr) = if start {
-				(round, [0.0; 2])
+				(round, gfx::Vec2::ZERO)
 			} else {
-				([0.0; 2], round)
+				(gfx::Vec2::ZERO, round)
 			};
 			let (cx, cy) = (left + DROP, bottom + DROP);
 			Some(Shape {
@@ -298,7 +293,7 @@ fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 /// The shown handle whose touch target holds viewport point `pos` (the
 /// nearest one where they overlap): its selection, which end (0 the
 /// start) and the caret there.
-fn at(doc: &Document, pos: [f32; 2]) -> Option<(Owner, usize, End)> {
+fn at(doc: &Document, pos: gfx::Vec2) -> Option<(Owner, usize, End)> {
 	let owner = shown(doc)?;
 	let look = doc.host.caps.selection_handles;
 	ends(doc, owner)
@@ -308,8 +303,8 @@ fn at(doc: &Document, pos: [f32; 2]) -> Option<(Owner, usize, End)> {
 			let end = end?;
 			let shape = shape(look, end, i == 0)?;
 			let body = shape.body;
-			let (dx, dy) = (body.x + body.w * 0.5 - pos[0], body.y + body.h * 0.5 - pos[1]);
-			inside(shape.target, pos).then_some((i, end, dx.hypot(dy)))
+			let center = body.center();
+			inside(shape.target, pos).then_some((i, end, (center - pos).length()))
 		})
 		.min_by(|a, b| a.2.total_cmp(&b.2))
 		.map(|(i, end, _)| (owner, i, end))
@@ -331,7 +326,7 @@ pub(super) fn pressed(doc: &mut Document, touch: bool) {
 /// handle it grabs it and the host's loupe comes up. Returns whether the
 /// press is the handles' (it grabbed one, or another is being dragged):
 /// then it reaches no element.
-pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
+pub(super) fn grab(doc: &mut Document, pointer: u32, pos: gfx::Vec2) -> bool {
 	if doc.input.handles.grab.is_some() {
 		return true;
 	}
@@ -359,8 +354,7 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
 		},
 	};
 	let aim = end.aim();
-	doc.input.handles.grab =
-		Some(Grab { pointer, owner, fixed, offset: [aim[0] - pos[0], aim[1] - pos[1]] });
+	doc.input.handles.grab = Some(Grab { pointer, owner, fixed, offset: aim - pos });
 	doc.input.loupe = super::Loupe::Show(aim);
 	true
 }
@@ -368,14 +362,14 @@ pub(super) fn grab(doc: &mut Document, pointer: u32, pos: [f32; 2]) -> bool {
 /// Pointer `pointer` moved to `pos`: when it drags a handle, that end of
 /// the selection moves to the text it aims at and the loupe follows.
 /// `None` when it drags none.
-pub(super) fn moved<A: HasUi>(app: &mut A, pointer: u32, pos: [f32; 2]) -> Option<bool> {
+pub(super) fn moved<A: HasUi>(app: &mut A, pointer: u32, pos: gfx::Vec2) -> Option<bool> {
 	let grab = app
 		.ui()
 		.input
 		.handles
 		.grab
 		.filter(|grab| grab.pointer == pointer)?;
-	let aim = [pos[0] + grab.offset[0], pos[1] + grab.offset[1]];
+	let aim = pos + grab.offset;
 	let end = drag_end(app, grab, aim);
 	app.ui().input.loupe = super::Loupe::Show(end.map_or(aim, End::aim));
 	Some(true)
@@ -384,7 +378,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, pointer: u32, pos: [f32; 2]) -> Optio
 /// Moves the dragged end of `grab`'s selection to the text nearest
 /// viewport point `aim`, keeping the other (never onto it). Returns the
 /// caret at the dragged end.
-fn drag_end<A: HasUi>(app: &mut A, grab: Grab, aim: [f32; 2]) -> Option<End> {
+fn drag_end<A: HasUi>(app: &mut A, grab: Grab, aim: gfx::Vec2) -> Option<End> {
 	let doc: &mut Document = app.ui();
 	match (grab.owner, grab.fixed) {
 		(Owner::Text, Fixed::Text(fixed)) => {
@@ -470,15 +464,14 @@ pub(super) fn show_menu(doc: &mut Document, owner: Owner) -> bool {
 			let Some(bounds) = select::rects(doc).into_iter().reduce(|a, b| a.union(&b)) else {
 				return false;
 			};
-			doc.show_edit_menu(EditMenu { rect: rect4(bounds), copy: true, ..EditMenu::default() });
+			doc.show_edit_menu(EditMenu { rect: bounds, copy: true, ..EditMenu::default() });
 		},
 		Owner::Field(node) => {
 			let input = doc.node(node).input.field();
 			let (a, b) = (input.anchor.min(input.caret), input.anchor.max(input.caret));
 			let rect = range_rect(&doc.field_lines(node), a, b)
-				.map(rect4)
 				.or(doc.input.caret)
-				.unwrap_or_else(|| rect4(doc.rect_now(node)));
+				.unwrap_or_else(|| doc.rect_now(node));
 			assist::field_menu(doc, node, rect);
 		},
 		Owner::Host(node) => {
@@ -489,7 +482,7 @@ pub(super) fn show_menu(doc: &mut Document, owner: Owner) -> bool {
 				(text.selection.0.min(text.selection.1), text.selection.0.max(text.selection.1));
 			let copy = a != b;
 			let menu = EditMenu {
-				rect: rect4(range_rect(&text.lines, a, b).unwrap_or(text.frame)),
+				rect: range_rect(&text.lines, a, b).unwrap_or(text.frame),
 				copy,
 				cut: copy,
 				paste: true,

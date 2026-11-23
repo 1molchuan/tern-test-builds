@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
-use glam::DVec2;
 use serde::{
 	Deserialize, Deserializer, Serialize, Serializer, de::Error as _, ser::SerializeSeq as _,
 };
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_math::DVec2;
 
 use super::{
 	AssetId, Id, ZIndex,

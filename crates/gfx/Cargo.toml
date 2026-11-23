@@ -7,17 +7,16 @@ publish.workspace = true
 authors.workspace = true
 autotests = false
 
-# `glam` and `usvg` are public dependencies, re-exported from `lib.rs`;
-# tiny-skia and resvg stay private.
+# `usvg` is a public dependency, re-exported from `lib.rs`; tiny-skia and
+# resvg stay private.
 [dependencies]
 stencil-hash.workspace = true
 bytemuck.workspace = true
-glam.workspace = true
 parking_lot.workspace = true
 resvg.workspace = true
 smallvec.workspace = true
 stencil-color.workspace = true
-stencil-geom.workspace = true
+stencil-math.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

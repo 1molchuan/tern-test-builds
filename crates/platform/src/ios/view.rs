@@ -72,9 +72,9 @@ use super::{
 	},
 };
 use crate::{
-	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Keymap, Modifiers, PencilAction,
-	PencilGesture, Point64, Pointer, PointerSample, PointerType, Rect64, ScrollPhase, Size64,
-	TextFieldFrame, TextInput,
+	App, Code, DRect, DSize, DVec2, EditCommand, EditMenu, Event, FrameTime, Key, Keymap, Modifiers,
+	PencilAction, PencilGesture, Pointer, PointerSample, PointerType, ScrollPhase, TextFieldFrame,
+	TextInput, Vec2,
 	conventions::{self, Binding},
 	drawables::MetalLayer,
 	menu::{self, Entry},
@@ -153,7 +153,7 @@ pub struct ViewIvars {
 	/// `CACurrentMediaTime` at which `timer` fires.
 	timer_deadline: Cell<f64>,
 	/// The size and scale last reported through `resized`.
-	reported: Cell<Option<(Size64, f64)>>,
+	reported: Cell<Option<(DSize, f64)>>,
 	/// The frame of a size change is running ([`StencilView::notify_resize`]).
 	resizing: Cell<bool>,
 	/// What the input system reads and edits: the focused field and the
@@ -220,7 +220,7 @@ pub struct ViewIvars {
 	/// view performs are the ones it offers.
 	edit_items: Cell<Option<EditMenu>>,
 	/// What the last edit menu points at, view points.
-	edit_rect: Cell<Rect64>,
+	edit_rect: Cell<DRect>,
 	/// The `UITextInteraction` over the focused field and the field's id,
 	/// while a field is focused ([`StencilView::sync_text_interaction`]).
 	text_interaction: RefCell<Option<(Retained<AnyObject>, u64)>>,
@@ -812,7 +812,7 @@ define_class!(
 			cg(fields
 				.iter()
 				.find(|field| Some(field.id) == id)
-				.map_or_default(|field| field.frame.into()))
+				.map_or_default(|field| field.frame.as_drect()))
 		}
 
 		#[unsafe(method(indirectScribbleInteraction:focusElementIfNeeded:referencePoint:completion:))]
@@ -824,7 +824,7 @@ define_class!(
 			completion: &DynBlock<dyn Fn(*mut AnyObject)>,
 		) {
 			if let Some(id) = element_id(element) {
-				self.dispatch(Event::FocusTextField { id, at: to_point(point).into() });
+				self.dispatch(Event::FocusTextField { id, at: to_point(point).as_vec2() });
 			}
 			let focused = self.ivars().document.borrow().field().is_some();
 			let this: &AnyObject = self;
@@ -839,13 +839,13 @@ define_class!(
 );
 
 /// `rect` as a `CGRect`.
-const fn cg(rect: Rect64) -> CGRect {
-	uikit::rect(rect.x, rect.y, rect.width, rect.height)
+const fn cg(rect: DRect) -> CGRect {
+	uikit::rect(rect.x, rect.y, rect.w, rect.h)
 }
 
 /// `point` in view points.
-const fn to_point(point: CGPoint) -> Point64 {
-	Point64 { x: point.x, y: point.y }
+const fn to_point(point: CGPoint) -> DVec2 {
+	DVec2 { x: point.x, y: point.y }
 }
 
 /// The text field id of a Scribble element identifier (the `NSNumber`s
@@ -1242,13 +1242,9 @@ impl StencilView {
 	/// answers [`Event::FindTextFields`] (none while it is busy).
 	fn find_text_fields(&self, rect: CGRect) -> Vec<TextFieldFrame> {
 		self.ivars().text_fields.replace(Vec::new());
-		let rect = Rect64 {
-			x:      rect.origin.x,
-			y:      rect.origin.y,
-			width:  rect.size.width,
-			height: rect.size.height,
-		};
-		self.dispatch(Event::FindTextFields { rect: rect.into() });
+		let rect =
+			DRect { x: rect.origin.x, y: rect.origin.y, w: rect.size.width, h: rect.size.height };
+		self.dispatch(Event::FindTextFields { rect: rect.as_rect() });
 		self.ivars().text_fields.borrow().clone()
 	}
 
@@ -1324,7 +1320,7 @@ impl StencilView {
 			menu: RefCell::new(Vec::new()),
 			edit_menu: OnceCell::new(),
 			edit_items: Cell::new(None),
-			edit_rect: Cell::new(Rect64::default()),
+			edit_rect: Cell::new(DRect::default()),
 			text_interaction: RefCell::new(None),
 			loupe: RefCell::new(None),
 		});
@@ -1509,7 +1505,7 @@ impl StencilView {
 			(pos, moved, flags)
 		};
 		let scroll = Event::Scroll {
-			pos: to_point(pos).into(),
+			pos: to_point(pos).as_vec2(),
 			dx: -moved.x,
 			dy: -moved.y,
 			precise: true,
@@ -1623,9 +1619,9 @@ impl StencilView {
 	}
 
 	/// The view's size in points.
-	pub(crate) fn size(&self) -> Size64 {
+	pub(crate) fn size(&self) -> DSize {
 		let size = uikit::bounds(self).size;
-		Size64 { width: size.width, height: size.height }
+		DSize { w: size.width, h: size.height }
 	}
 
 	/// Device pixels per point.
@@ -1854,9 +1850,9 @@ impl StencilView {
 			}
 		});
 		iv.edit_items.set(Some(*menu));
-		let r = Rect64::from(menu.rect);
+		let r = menu.rect.as_drect();
 		iv.edit_rect.set(r);
-		let at = CGPoint::new(r.x + r.width / 2.0, r.y);
+		let at = CGPoint::new(r.x + r.w / 2.0, r.y);
 		let no_identifier: Option<&AnyObject> = None;
 		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
 		// and return a BOOL; `configurationWithIdentifier:sourcePoint:` takes
@@ -1880,7 +1876,7 @@ impl StencilView {
 	/// Shows the loupe magnifying the view around `at` (view points) as the
 	/// app drags a selection handle of its own, moving it while it shows;
 	/// `None` hides it. A `UITextLoupeSession`: nothing before iOS 17.
-	pub(crate) fn show_loupe(&self, at: Option<Point64>) {
+	pub(crate) fn show_loupe(&self, at: Option<DVec2>) {
 		let iv = self.ivars();
 		let Some(at) = at else {
 			if let Some(loupe) = iv.loupe.take() {
@@ -2381,12 +2377,12 @@ impl StencilView {
 			};
 			gesture::tilt(altitude, azimuth)
 		} else {
-			[0.0, 0.0]
+			Vec2::ZERO
 		};
 		let id = iv.fingers.borrow_mut().hover_id();
 		iv.pencil_hover.set(true);
 		let moved = Event::PointerMove {
-			pos:     to_point(pos).into(),
+			pos:     to_point(pos).as_vec2(),
 			pressed: false,
 			pointer: Pointer {
 				kind: PointerType::Pen,
@@ -2463,7 +2459,7 @@ impl StencilView {
 				.map_or_default(|touch| self.samples(touch, event, true))
 				.into_iter()
 				.map(|sample| PointerSample {
-					pos:      sample.pos.into(),
+					pos:      sample.pos.as_vec2(),
 					pressure: sample.pressure,
 					tilt:     sample.tilt,
 					time:     sample.time,
@@ -2592,11 +2588,11 @@ impl StencilView {
 			};
 			gesture::tilt(altitude, azimuth)
 		} else {
-			[0.0, 0.0]
+			Vec2::ZERO
 		};
 		Touch {
 			key: touch_key(touch),
-			pos: Point64 { x: pos.x, y: pos.y },
+			pos: DVec2 { x: pos.x, y: pos.y },
 			kind: if pencil {
 				PointerType::Pen
 			} else {
@@ -2767,14 +2763,14 @@ impl StencilView {
 		}
 		let (size, scale) = (self.size(), self.scale());
 		let previous = iv.reported.get();
-		if previous == Some((size, scale)) || size.width <= 0.0 || size.height <= 0.0 {
+		if previous == Some((size, scale)) || size.w <= 0.0 || size.h <= 0.0 {
 			return;
 		}
 		let requested = iv.frame_requested.replace(false);
 		let now = CACurrentMediaTime();
 		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
-			app.resized(host, size.into(), scale);
+			app.resized(host, size.as_size(), scale);
 			iv.frame_gate.ran(now);
 			app.frame(host, FrameTime { now, target: now });
 		});
@@ -2786,12 +2782,7 @@ impl StencilView {
 		}
 		iv.reported.set(Some((size, scale)));
 		match previous {
-			None => tracing::info!(
-				width = size.width,
-				height = size.height,
-				scale = scale,
-				"window created"
-			),
+			None => tracing::info!(width = size.w, height = size.h, scale = scale, "window created"),
 			Some((_, old)) if old.to_bits() != scale.to_bits() => {
 				tracing::debug!(old, scale, "scale changed");
 			},
@@ -2871,7 +2862,7 @@ fn touch_key(touch: &UITouch) -> usize {
 /// When a `UIPencilInteractionTap` or `UIPencilInteractionSqueeze` happened
 /// (`timestamp`, on the `CACurrentMediaTime` clock) and where its
 /// `hoverPose` had Apple Pencil over the view (`None` out of hover range).
-fn pencil_pose(action: &AnyObject) -> (f64, Option<crate::Point>) {
+fn pencil_pose(action: &AnyObject) -> (f64, Option<crate::Vec2>) {
 	// SAFETY: `timestamp` returns an `NSTimeInterval`.
 	let time: f64 = unsafe { msg_send![action, timestamp] };
 	if !action.class().responds_to(sel!(hoverPose)) {
@@ -2883,7 +2874,7 @@ fn pencil_pose(action: &AnyObject) -> (f64, Option<crate::Point>) {
 	let pos = pose.map(|pose| {
 		// SAFETY: `location` returns a `CGPoint` in the interaction's view.
 		let at: CGPoint = unsafe { msg_send![&*pose, location] };
-		Point64 { x: at.x, y: at.y }.into()
+		DVec2 { x: at.x, y: at.y }.as_vec2()
 	});
 	(time, pos)
 }

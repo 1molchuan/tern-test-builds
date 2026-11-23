@@ -16,18 +16,18 @@
 
 use std::sync::Arc;
 
-use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use stencil_color::Rgba8;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::{HashMap, HashSet};
 use stencil_image::{Bitmap, Format, Limits, svg::Svg};
+use stencil_math::DVec2;
 use stencil_text::SvgFonts;
 
 use super::{Clip, Core, Measure, Paste};
 use crate::{
 	doc::Doc,
-	geom::Rect,
+	geom::DRect,
 	model::{
 		Align, Asset, AssetId, Change, Id, Image, Kind, Op, Shape, Snapshot, Text, TextStyle, ZIndex,
 		sanitize,
@@ -68,14 +68,13 @@ pub struct ClipData {
 	/// The assets they show.
 	#[serde(default)]
 	pub assets: Vec<Asset>,
-	/// Their page bounds `[x, y, w, h]` when copied.
-	pub bounds: [f64; 4],
+	/// Their page bounds when copied.
+	pub bounds: DRect,
 }
 
 impl ClipData {
-	fn bounds(&self) -> Rect {
-		let [x, y, w, h] = self.bounds;
-		Rect::new(x, y, w, h)
+	const fn bounds(&self) -> DRect {
+		self.bounds
 	}
 
 	/// The top-level shapes' ids.
@@ -177,7 +176,8 @@ impl Picture {
 		let svg = Svg::parse_with_fonts(t.as_bytes(), fonts.database_for(t.as_bytes()))
 			.inspect_err(|error| tracing::debug!(%error, "pasted SVG did not parse"))
 			.ok()?;
-		let [w, h] = svg.size();
+		let size = svg.size();
+		let (w, h) = (size.w, size.h);
 		let side = f64::from(w.max(h));
 		if !(side.is_finite() && side > 0.0) {
 			return None;
@@ -338,7 +338,7 @@ pub fn gather(core: &Core, ids: &[Id]) -> Option<ClipData> {
 		.map(|&id| core.doc.bounds(id))
 		.reduce(|a, b| a.union(&b))
 		.unwrap_or_default();
-	Some(ClipData { shapes, assets, bounds: [b.x, b.y, b.w, b.h] })
+	Some(ClipData { shapes, assets, bounds: b })
 }
 
 /// The text a clip's shapes show, one block per line group.
@@ -470,7 +470,7 @@ fn same(a: &[Id], b: &[Id]) -> bool {
 }
 
 /// The page bounds of `ids` together; `None` when any is gone.
-fn bounds_of(core: &Core, ids: &[Id]) -> Option<Rect> {
+fn bounds_of(core: &Core, ids: &[Id]) -> Option<DRect> {
 	ids.iter()
 		.map(|&id| core.doc.shape(id).map(|_| core.doc.bounds(id)))
 		.reduce(|a, b| Some(a?.union(&b?)))
@@ -517,7 +517,7 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 		return false;
 	};
 	sanitize::shapes(&mut data.shapes);
-	data.bounds = data.bounds.map(sanitize::coord);
+	data.bounds = data.bounds.to_array().map(sanitize::coord).into();
 	if data.shapes.is_empty() {
 		return false;
 	}
@@ -526,7 +526,7 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 	let offset = match spot {
 		Spot::At(p) => p - bounds.center(),
 		Spot::InPlace => DVec2::ZERO,
-		Spot::Auto if !bounds.intersects(&visible) => visible.center() - bounds.center(),
+		Spot::Auto if !bounds.touches(&visible) => visible.center() - bounds.center(),
 		Spot::Auto => {
 			let originals = data.roots();
 			let last = core
@@ -612,7 +612,7 @@ fn paste_text(core: &mut Core, text: &str, at: DVec2, measure: &mut dyn Measure)
 		(natural.x.max(1.0), natural.y.max(1.0), true)
 	};
 	let top = visible.y + TEXT_TOP / core.camera.zoom;
-	let center = DVec2::new(at.x, at.y.max(top + h * 0.5));
+	let center = at.with_y(at.y.max(top + h * 0.5));
 	let kind = Kind::Text(Text { text, w, h, style, autosize });
 	let shape = core.new_shape(kind, DVec2::ZERO);
 	let placed = Shape { x: -w * 0.5, y: -h * 0.5, parent: None, rotation: 0.0, ..shape };
@@ -676,8 +676,8 @@ fn paste_pictures(core: &mut Core, pictures: Vec<Picture>, at: DVec2) -> bool {
 				bytes: Arc::from(picture.bytes),
 			});
 		}
-		let (w, h) = (picture.size.x * fit, picture.size.y * fit);
-		let kind = Kind::Image(Image { asset: id, w, h, crop: None });
+		let size = picture.size * fit;
+		let kind = Kind::Image(Image { asset: id, w: size.x, h: size.y, crop: None });
 		let shape = core.new_shape(kind, DVec2::ZERO);
 		let p = origin + corner * fit;
 		shapes.push(Shape { x: p.x, y: p.y, parent: None, rotation: 0.0, index, ..shape });
@@ -742,8 +742,8 @@ mod tests {
 		ed.doc().shape(ed.selection()[0]).expect("selected shape")
 	}
 
-	fn at(shape: &Shape) -> (f64, f64) {
-		(shape.x.round(), shape.y.round())
+	fn at(shape: &Shape) -> DVec2 {
+		DVec2::new(shape.x.round(), shape.y.round())
 	}
 
 	/// Moves `id` to (`x`, `y`) as another edit would.
@@ -779,9 +779,9 @@ mod tests {
 		assert!(ed.doc().shape(Id(1)).is_some(), "one undo brings it back");
 		assert!(ed.run(Command::Redo));
 		assert!(ed.paste(Paste::Clip(clip.data.clone()), None, &mut Mono));
-		assert_eq!(at(only(&ed)), (100.0, 100.0), "where it was cut from");
+		assert_eq!(at(only(&ed)), DVec2::new(100.0, 100.0), "where it was cut from");
 		assert!(ed.paste(Paste::Clip(clip.data), None, &mut Mono));
-		assert_eq!(at(only(&ed)), (116.0, 116.0), "the next one steps aside");
+		assert_eq!(at(only(&ed)), DVec2::new(116.0, 116.0), "the next one steps aside");
 	}
 
 	#[test]
@@ -793,11 +793,11 @@ mod tests {
 			assert!(ed.paste(Paste::Clip(clip.data.clone()), None, &mut Mono));
 			(ed.selection()[0], at(only(ed)))
 		};
-		assert_eq!(paste(&mut ed).1, (116.0, 116.0));
+		assert_eq!(paste(&mut ed).1, DVec2::new(116.0, 116.0));
 		let (second, place) = paste(&mut ed);
-		assert_eq!(place, (132.0, 132.0));
+		assert_eq!(place, DVec2::new(132.0, 132.0));
 		move_to(&mut ed, second, 500.0, 300.0);
-		assert_eq!(paste(&mut ed).1, (516.0, 316.0));
+		assert_eq!(paste(&mut ed).1, DVec2::new(516.0, 316.0));
 	}
 
 	#[test]
@@ -807,9 +807,9 @@ mod tests {
 		let clip = ed.copy().expect("copy");
 		ed.core.camera.origin = DVec2::new(5000.0, 5000.0);
 		assert!(ed.paste(Paste::Clip(clip.data.clone()), None, &mut Mono));
-		assert_eq!(at(only(&ed)), (5590.0, 5350.0), "centered in the view");
+		assert_eq!(at(only(&ed)), DVec2::new(5590.0, 5350.0), "centered in the view");
 		assert!(ed.paste_in_place(Paste::Clip(clip.data), &mut Mono));
-		assert_eq!(at(only(&ed)), (100.0, 100.0), "exactly where it was copied");
+		assert_eq!(at(only(&ed)), DVec2::new(100.0, 100.0), "exactly where it was copied");
 	}
 
 	#[test]
@@ -818,15 +818,15 @@ mod tests {
 		ed.select(&[Id(1)]);
 		assert!(ed.run(Command::Duplicate));
 		let copy = ed.selection()[0];
-		assert_eq!(at(only(&ed)), (116.0, 116.0));
+		assert_eq!(at(only(&ed)), DVec2::new(116.0, 116.0));
 		move_to(&mut ed, copy, 300.0, 100.0);
 		assert!(ed.run(Command::Duplicate));
-		assert_eq!(at(only(&ed)), (500.0, 100.0), "the pattern continues");
+		assert_eq!(at(only(&ed)), DVec2::new(500.0, 100.0), "the pattern continues");
 		assert!(ed.run(Command::Duplicate));
-		assert_eq!(at(only(&ed)), (700.0, 100.0));
+		assert_eq!(at(only(&ed)), DVec2::new(700.0, 100.0));
 		ed.select(&[Id(1)]);
 		assert!(ed.run(Command::Duplicate));
-		assert_eq!(at(only(&ed)), (116.0, 116.0), "another selection starts over");
+		assert_eq!(at(only(&ed)), DVec2::new(116.0, 116.0), "another selection starts over");
 	}
 
 	#[test]
@@ -879,13 +879,13 @@ mod tests {
 		assert!(ed.paste(Paste::Pictures(pictures), Some(point), &mut Mono));
 		let landed = ed.selection().to_vec();
 		assert_eq!(landed.len(), 3);
-		let frames: Vec<Rect> = landed
+		let frames: Vec<DRect> = landed
 			.iter()
 			.filter_map(|&id| ed.core.page_frame(id))
 			.collect();
 		for (i, a) in frames.iter().enumerate() {
 			for b in &frames[i + 1..] {
-				assert!(!a.inflate(-1.0).intersects(&b.inflate(-1.0)), "{a:?} overlaps {b:?}");
+				assert!(!a.outset(-1.0).touches(&b.outset(-1.0)), "{a:?} overlaps {b:?}");
 			}
 		}
 		let all = frames.iter().fold(frames[0], |u, f| u.union(f));

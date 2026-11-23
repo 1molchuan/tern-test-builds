@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use stencil_textbuf::EditKind;
 use stencil_ui::{
-	BeforeInput, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag, Ui, gfx::Rect,
+	BeforeInput, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag, Ui,
+	gfx::{Rect, Vec2},
 };
 
 use super::{Editor, EditorEvent, Output, Trigger, TriggerStart, find_trigger};
@@ -181,10 +182,10 @@ impl T {
 	}
 
 	/// The center of element `id` (viewport px).
-	fn center(&mut self, id: NodeId) -> (f32, f32) {
+	fn center(&mut self, id: NodeId) -> Vec2 {
 		self.ui.update(0.0);
 		let r: Rect = self.ui.rect_now(id);
-		(r.x + r.w / 2.0, r.y + r.h / 2.0)
+		r.center()
 	}
 }
 
@@ -464,8 +465,8 @@ fn typing_at_a_gap_cursor_makes_a_paragraph() {
 fn a_click_on_a_task_box_toggles_one_byte() {
 	let mut t = mount("- [ ] task\n");
 	let cb = t.find_class("cb").expect("a task box");
-	let (x, y) = t.center(cb);
-	assert!(t.click(x, y, 1, Modifiers::default()));
+	let at = t.center(cb);
+	assert!(t.click(at.x, at.y, 1, Modifiers::default()));
 	let events = t.ed.take_events();
 	let outs: Vec<&Output> = events
 		.iter()
@@ -481,8 +482,8 @@ fn a_click_on_a_task_box_toggles_one_byte() {
 	assert!(events.contains(&EditorEvent::ToggleTask(1)), "{events:?}");
 	assert_eq!(t.ed.text(), "- [x] task\n");
 	let cb = t.find_class("cb").expect("a task box");
-	let (x, y) = t.center(cb);
-	assert!(t.click(x, y, 1, Modifiers::default()));
+	let at = t.center(cb);
+	assert!(t.click(at.x, at.y, 1, Modifiers::default()));
 	assert_eq!(t.ed.text(), "- [ ] task\n");
 }
 
@@ -639,22 +640,22 @@ fn paste_reads_markdown() {
 fn mod_click_on_a_link_opens_it() {
 	let mut t = mount("see [the site](https://example.com) now\n");
 	let a = t.find_tag(Tag::A).expect("a link");
-	let (x, y) = t.center(a);
-	assert!(t.click(x, y, 1, mod_key()));
+	let at = t.center(a);
+	assert!(t.click(at.x, at.y, 1, mod_key()));
 	let events = t.ed.take_events();
 	assert!(
 		events.contains(&EditorEvent::Open("https://example.com".to_owned(), false)),
 		"{events:?}"
 	);
 	let beside = Modifiers { alt: true, ..mod_key() };
-	assert!(t.click(x, y, 1, beside));
+	assert!(t.click(at.x, at.y, 1, beside));
 	let events = t.ed.take_events();
 	assert!(
 		events.contains(&EditorEvent::Open("https://example.com".to_owned(), true)),
 		"{events:?}"
 	);
 	// A plain click places the caret.
-	assert!(t.click(x, y, 1, Modifiers::default()));
+	assert!(t.click(at.x, at.y, 1, Modifiers::default()));
 	assert!(t.sel().cursor().is_some());
 	assert!(t.ed.mark_attributes(MarkType::Link).is_some());
 }

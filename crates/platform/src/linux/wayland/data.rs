@@ -40,7 +40,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
 
 use super::{Conn, dispatch::State};
 use crate::{
-	ClipboardData, DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap, Point64,
+	ClipboardData, DVec2, DragData, DragKinds, DragOps, DropOp, Event, Image, Keymap,
 	linux::{
 		payload::{self, Payload, TEXT, URI_LIST},
 		shared::Shared,
@@ -81,7 +81,7 @@ struct Incoming {
 	/// The window it is over.
 	window:  u64,
 	/// Pointer position.
-	pos:     Point64,
+	pos:     DVec2,
 	/// What it carries (read at `enter`).
 	data:    DragData,
 	/// The window's last answer.
@@ -97,7 +97,7 @@ struct Pending {
 	/// What it carries.
 	payload: Payload,
 	/// Its image and the point held.
-	image:   Option<(Image, Point64)>,
+	image:   Option<(Image, DVec2)>,
 	/// What targets may do.
 	allowed: DragOps,
 }
@@ -288,7 +288,7 @@ impl Data {
 	}
 
 	/// A drag entered `win`.
-	fn enter(&self, wl: &Conn, win: &Win, serial: u32, pos: Point64, offer: Option<WlDataOffer>) {
+	fn enter(&self, wl: &Conn, win: &Win, serial: u32, pos: DVec2, offer: Option<WlDataOffer>) {
 		self.leave(&win.shared);
 		let data = offer
 			.as_ref()
@@ -306,11 +306,11 @@ impl Data {
 		*self.incoming.borrow_mut() =
 			Some(Incoming { offer, serial, window: win.id, pos, data, answer: None, allowed });
 		let mods = win.shared.seat.held.get().modifiers(Keymap::Pc);
-		win.dispatch(Event::DragEnter { pos: pos.into(), kinds, allowed, mods });
+		win.dispatch(Event::DragEnter { pos: pos.as_vec2(), kinds, allowed, mods });
 	}
 
 	/// The drag moved over its window.
-	fn motion(&self, shared: &Shared, pos: Point64) {
+	fn motion(&self, shared: &Shared, pos: DVec2) {
 		let (window, allowed) = {
 			let mut incoming = self.incoming.borrow_mut();
 			let Some(drag) = incoming.as_mut() else {
@@ -321,7 +321,7 @@ impl Data {
 		};
 		if let Some(win) = shared.window(window) {
 			let mods = shared.seat.held.get().modifiers(Keymap::Pc);
-			win.dispatch(Event::DragOver { pos: pos.into(), allowed, mods });
+			win.dispatch(Event::DragOver { pos: pos.as_vec2(), allowed, mods });
 		}
 	}
 
@@ -345,7 +345,7 @@ impl Data {
 		};
 		let win = shared.window(drag.window);
 		if let (Some(win), Some(op)) = (&win, drag.answer) {
-			win.dispatch(Event::Drop { pos: drag.pos.into(), data: drag.data, op });
+			win.dispatch(Event::Drop { pos: drag.pos.as_vec2(), data: drag.data, op });
 		} else if let Some(win) = &win {
 			win.dispatch(Event::DragLeave);
 		}
@@ -381,7 +381,7 @@ impl Data {
 		wl: &Conn,
 		win: &Win,
 		data: &DragData,
-		image: Option<(&Image, Point64)>,
+		image: Option<(&Image, DVec2)>,
 		allowed: DragOps,
 	) {
 		let pressed = win.pressing.get() || win.shared.seat.buttons.get() != 0;
@@ -686,7 +686,7 @@ fn drop_op(action: DndAction) -> Option<DropOp> {
 
 /// A drag icon: `image` in a shared-memory buffer on its own surface,
 /// offset so the pointer holds it at `grab`.
-fn icon(wl: &Conn, image: &Image, grab: Point64) -> Option<(WlSurface, WlBuffer)> {
+fn icon(wl: &Conn, image: &Image, grab: DVec2) -> Option<(WlSurface, WlBuffer)> {
 	let (width, height) = (image.width as i32, image.height as i32);
 	let buffer = wl.shm_buffer(image.width, image.height, &image.pixels)?;
 	let surface = wl.globals.compositor.create_surface(&wl.qh, 0);
@@ -726,7 +726,7 @@ impl Dispatch<WlDataDevice, ()> for State {
 			wl_data_device::Event::Enter { serial, surface, x, y, id } => {
 				let win = surface.data::<u64>().and_then(|&id| shared.window(id));
 				match win {
-					Some(win) => data.enter(wl, &win, serial, Point64 { x, y }, id),
+					Some(win) => data.enter(wl, &win, serial, DVec2 { x, y }, id),
 					None => {
 						if let Some(offer) = id {
 							offer.destroy();
@@ -734,7 +734,7 @@ impl Dispatch<WlDataDevice, ()> for State {
 					},
 				}
 			},
-			wl_data_device::Event::Motion { x, y, .. } => data.motion(shared, Point64 { x, y }),
+			wl_data_device::Event::Motion { x, y, .. } => data.motion(shared, DVec2 { x, y }),
 			wl_data_device::Event::Leave => data.leave(shared),
 			wl_data_device::Event::Drop => data.dropped(shared),
 			wl_data_device::Event::Selection { id } => data.set_selection(id),

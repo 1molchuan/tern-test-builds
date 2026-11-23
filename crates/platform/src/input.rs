@@ -9,7 +9,7 @@ use stencil_input::{
 	PencilGesture, Pointer, PointerButton, ScrollPhase, SwipeDirection,
 };
 
-use crate::{Accelerator, AppPhase, DialogId, DialogResult, Point, PowerEvent, Rect};
+use crate::{Accelerator, AppPhase, DialogId, DialogResult, PowerEvent, Rect, Vec2};
 #[cfg(feature = "webview")]
 use crate::{WebViewEvent, WebViewId};
 
@@ -37,11 +37,11 @@ pub fn keyboard_layout() -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerSample {
 	/// Position in view points.
-	pub pos:      Point,
+	pub pos:      Vec2,
 	/// Normalized pressure `0..=1`, as [`Pointer::pressure`].
 	pub pressure: f32,
 	/// Pen tilt from vertical in degrees, as [`Pointer::tilt`].
-	pub tilt:     [f32; 2],
+	pub tilt:     Vec2,
 	/// When, in seconds on [`Host::now`](crate::Host::now)'s clock (like
 	/// [`Host::event_time`](crate::Host::event_time)).
 	pub time:     f64,
@@ -57,7 +57,7 @@ pub enum Event {
 	/// (reported as [`PointerButton::Primary`]).
 	PointerDown {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// Button pressed.
 		button:  PointerButton,
 		/// Click count (1 single, 2 double, …): AppKit's, or counted by the
@@ -71,7 +71,7 @@ pub enum Event {
 	/// A mouse button was released, or a pen or finger lifted.
 	PointerUp {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// Button released.
 		button:  PointerButton,
 		/// Which pointer, and its contact details.
@@ -82,7 +82,7 @@ pub enum Event {
 	/// The pointer moved (hover or drag; a touch only moves while down).
 	PointerMove {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// Any mouse button is currently held (a pen or finger in contact).
 		pressed: bool,
 		/// Which pointer, and its contact details.
@@ -103,7 +103,7 @@ pub enum Event {
 	/// wheel line deltas are multiplied by 40 like Chrome.
 	Scroll {
 		/// Pointer position.
-		pos:      Point,
+		pos:      Vec2,
 		/// Horizontal delta.
 		dx:       f64,
 		/// Vertical delta.
@@ -122,7 +122,7 @@ pub enum Event {
 	/// precision touchpads report pinches as, without phases).
 	Magnify {
 		/// Pointer position.
-		pos:   Point,
+		pos:   Vec2,
 		/// Scale increment (0.1 = +10%).
 		delta: f64,
 		/// Gesture phase (`None`: a phaseless Ctrl+wheel step).
@@ -131,7 +131,7 @@ pub enum Event {
 	/// Trackpad two-finger rotation (`rotateWithEvent:`).
 	Rotate {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// Rotation increment in degrees, positive clockwise on screen.
 		degrees: f64,
 		/// Gesture phase.
@@ -141,7 +141,7 @@ pub enum Event {
 	/// or out of the content under the pointer.
 	SmartMagnify {
 		/// Pointer position.
-		pos: Point,
+		pos: Vec2,
 	},
 	/// Discrete trackpad swipe (`swipeWithEvent:`: three-finger swipes when
 	/// the user set "swipe between pages" to them). Interactive two-finger
@@ -149,7 +149,7 @@ pub enum Event {
 	/// document turns into swipes itself.
 	Swipe {
 		/// Pointer position.
-		pos:       Point,
+		pos:       Vec2,
 		/// The way the fingers moved.
 		direction: SwipeDirection,
 	},
@@ -161,7 +161,7 @@ pub enum Event {
 	/// fingers then move the pointer, and no swipe starts while one is down).
 	FingerSwipe {
 		/// Pointer position.
-		pos:   Point,
+		pos:   Vec2,
 		/// This step's travel across the trackpad in points (positive: the
 		/// fingers moved right).
 		dx:    f64,
@@ -175,7 +175,7 @@ pub enum Event {
 	/// primary button is down: `stage` 1 is a click, 2 a force click.
 	Pressure {
 		/// Pointer position.
-		pos:      Point,
+		pos:      Vec2,
 		/// Pressure stage: 0 released, 1 click, 2 force click.
 		stage:    u8,
 		/// Pressure within the stage, `0..=1`.
@@ -194,7 +194,7 @@ pub enum Event {
 		preferred: PencilAction,
 		/// Where the Pencil hovered over the view when it happened (Apple
 		/// Pencil hover), when the system knows.
-		pos:       Option<Point>,
+		pos:       Option<Vec2>,
 	},
 	/// A completed system Back gesture or navigation-button press (Android).
 	/// Unlike Escape, this is app navigation, not a key for a focused program.
@@ -259,7 +259,7 @@ pub enum Event {
 		/// The field's [`TextFieldFrame::id`](crate::TextFieldFrame::id).
 		id: u64,
 		/// Where the writing started, view points.
-		at: Point,
+		at: Vec2,
 	},
 	/// The window became (`true`) or stopped being (`false`) key; on the web,
 	/// the canvas gained or lost keyboard focus.
@@ -318,7 +318,7 @@ pub enum Event {
 	/// while handling it; no answer rejects the drag here.
 	DragEnter {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// What the drag carries.
 		kinds:   DragKinds,
 		/// Operations the source allows.
@@ -330,7 +330,7 @@ pub enum Event {
 	/// [`Event::DragEnter`].
 	DragOver {
 		/// Pointer position.
-		pos:     Point,
+		pos:     Vec2,
 		/// Operations the source allows.
 		allowed: DragOps,
 		/// Modifier state.
@@ -341,7 +341,7 @@ pub enum Event {
 	/// The drag was dropped on the view with the operation last accepted.
 	Drop {
 		/// Pointer position.
-		pos:  Point,
+		pos:  Vec2,
 		/// What was dropped.
 		data: DragData,
 		/// The accepted operation.

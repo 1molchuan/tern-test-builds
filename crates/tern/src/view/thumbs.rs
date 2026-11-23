@@ -38,6 +38,7 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_math::{Size, Vec2};
 use stencil_term::SurfaceId;
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
@@ -96,7 +97,7 @@ impl Image {
 	}
 
 	/// The stage's size it shows (px).
-	fn size(&self) -> [f32; 2] {
+	fn size(&self) -> Size {
 		match self {
 			Self::Scene(capture) => capture.size,
 			Self::Still(still) => still.size,
@@ -107,26 +108,24 @@ impl Image {
 	fn place(&self, pane: u64) -> Option<Rect> {
 		match self {
 			Self::Scene(capture) => capture.panes.iter().find(|p| p.0 == pane).map(|p| p.1),
-			Self::Still(still) => {
-				let [w, h] = still.size;
-				still
-					.panes
-					.iter()
-					.find(|p| p.0 == pane)
-					.map(|&(_, r, _)| Rect { x: r.x / w, y: r.y / h, w: r.w / w, h: r.h / h })
-			},
+			Self::Still(still) => still.panes.iter().find(|p| p.0 == pane).map(|&(_, r, _)| {
+				Rect::from_origin_size(r.origin() / Vec2::from(still.size), r.size() / still.size)
+			}),
 		}
 	}
 
 	/// Draws its `place` (fractions of the stage) into `rect`, scaled to
 	/// `rect`'s width and clipped to it.
 	fn draw_place(&self, scene: &mut gfx::Scene, place: Rect, rect: gfx::Rect) {
-		let [w, h] = self.size();
+		let Size { w, h } = self.size();
 		if place.w <= 0.0 || w <= 0.0 {
 			return;
 		}
 		let k = rect.w / (place.w * w);
-		let whole = gfx::Rect::new(rect.x - place.x * w * k, rect.y - place.y * h * k, w * k, h * k);
+		let whole = Rect::from_origin_size(
+			rect.origin() - place.origin() * Vec2::new(w, h) * k,
+			Size::new(w, h) * k,
+		);
 		scene.push_clip(rect, gfx::Radii::ZERO);
 		self.draw(scene, whole);
 		scene.pop_clip();
@@ -138,7 +137,7 @@ struct Capture {
 	/// The darkroom scene's fragment: the whole stage.
 	fragment: Arc<gfx::Fragment>,
 	/// The stage's size it was drawn at (px).
-	size:     [f32; 2],
+	size:     Size,
 	/// Each pane's place in it (fractions of the stage).
 	panes:    Vec<(u64, Rect)>,
 }
@@ -146,7 +145,7 @@ struct Capture {
 /// A tab's panes recorded from the stage.
 struct Still {
 	/// The stage's size (px).
-	size:  [f32; 2],
+	size:  Size,
 	/// Each pane, its box on the stage (px) and its recording ([`keep`]).
 	panes: Vec<(u64, gfx::Rect, Arc<gfx::Fragment>)>,
 }
@@ -155,12 +154,13 @@ impl Still {
 	/// Draws each pane at its place on the stage scaled into `rect`,
 	/// clipped to its box.
 	fn draw(&self, scene: &mut gfx::Scene, rect: gfx::Rect) {
-		let [kx, ky] = [rect.w / self.size[0], rect.h / self.size[1]];
+		let k = Vec2::new(rect.w / self.size.w, rect.h / self.size.h);
 		for (_, place, fragment) in &self.panes {
-			let (x, y) = (rect.x + place.x * kx, rect.y + place.y * ky);
-			let [w, h] = fragment.size;
-			scene.push_clip(gfx::Rect::new(x, y, place.w * kx, place.h * ky), gfx::Radii::ZERO);
-			scene.fragment(gfx::Rect::new(x, y, w * kx, h * ky), fragment);
+			let at = rect.origin() + place.origin() * k;
+			let Size { w, h } = fragment.size;
+			scene
+				.push_clip(Rect::from_origin_size(at, place.size() * Size::from(k)), gfx::Radii::ZERO);
+			scene.fragment(Rect::from_origin_size(at, Size::new(w, h) * Size::from(k)), fragment);
 			scene.pop_clip();
 		}
 	}
@@ -176,7 +176,7 @@ struct Take {
 	/// The frame's stamp once developed ([`still_stamp`]).
 	stamp: u64,
 	/// The stage's size (px).
-	size:  [f32; 2],
+	size:  Size,
 	/// Each pane's `.tn-pane`, id, box on the stage (px) and recording,
 	/// once it came.
 	panes: Vec<(NodeId, u64, gfx::Rect, Option<Recorded>)>,
@@ -291,7 +291,7 @@ struct Job {
 	native_stale: bool,
 	sequences:    Vec<(u64, Vec<(SurfaceId, u64)>)>,
 	/// The stage's size the scene is drawn at (px).
-	size:         [f32; 2],
+	size:         Size,
 	/// Each pane's place in the scene (fractions of the stage).
 	panes:        Vec<(u64, Rect)>,
 }
@@ -366,7 +366,7 @@ struct NativeThumb(Arc<gfx::Fragment>);
 
 impl Painted for NativeThumb {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let [w, h] = self.0.size;
+		let Size { w, h } = self.0.size;
 		cx.scene
 			.fragment(gfx::Rect::new(cx.origin[0], cx.origin[1], w, h), &self.0);
 	}
@@ -409,7 +409,7 @@ fn native_stamp(app: &Tern, node: NodeId, hash: &mut stencil_hash::ContentHasher
 	if let Some(inline) = &n.inline {
 		let _ = write!(Sink(hash), "{inline:?}");
 	}
-	for v in n.scroll {
+	for v in n.scroll.to_array() {
 		v.to_bits().hash(hash);
 	}
 	n.children.len().hash(hash);
@@ -445,9 +445,9 @@ pub fn sync(app: &mut Tern) {
 	let mut cancel_job = false;
 	for tab in &app.session.tabs {
 		let mut panes = if tab.zoomed {
-			vec![(tab.focused_leaf(), Rect::FULL)]
+			vec![(tab.focused_leaf(), crate::layout::FULL)]
 		} else {
-			tab.root.layout(Rect::FULL).0
+			tab.root.layout(crate::layout::FULL).0
 		};
 		panes.extend(super::pip::thumbs(tab, size));
 		let pips: Vec<_> = tab.pips.iter().map(|p| p.pane).collect();
@@ -523,10 +523,10 @@ fn fresh(app: &Tern, f: &Frame) -> bool {
 
 /// What a still of a `size` px stage taken with look `look` showing layout
 /// `shape` is stamped with.
-fn still_stamp(look: u64, size: [f32; 2], shape: u64) -> u64 {
+fn still_stamp(look: u64, size: Size, shape: u64) -> u64 {
 	let mut hash = stencil_hash::hasher();
 	look.hash(&mut hash);
-	size.map(f32::to_bits).hash(&mut hash);
+	[size.w, size.h].map(f32::to_bits).hash(&mut hash);
 	shape.hash(&mut hash);
 	hash.finish()
 }
@@ -563,7 +563,7 @@ fn stamp_native(app: &Tern, f: &Frame, native: (u64, u64)) -> u64 {
 					bottom.to_bits().hash(&mut hash);
 				}
 				for &main in app.ui.children(grid.cover()) {
-					for v in app.ui.node(main).scroll {
+					for v in app.ui.node(main).scroll.to_array() {
 						v.to_bits().hash(&mut hash);
 					}
 				}
@@ -669,7 +669,7 @@ fn start(app: &mut Tern, tab: u64) {
 	let (panes, pips, focus, native) =
 		(f.panes.clone(), f.pips.clone(), f.focus, (f.native, f.native_revision));
 	let size = peek::stage_size(app);
-	if size[0] <= 0.0 || size[1] <= 0.0 {
+	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
 	}
 	app.thumbs.last_start = Some(app.ui.now);
@@ -681,8 +681,8 @@ fn start(app: &mut Tern, tab: u64) {
 	ui.set_style(
 		scene,
 		InlineStyle::new()
-			.with(P::Width, size[0])
-			.with(P::Height, size[1]),
+			.with(P::Width, size.w)
+			.with(P::Height, size.h),
 	);
 	let mut job = Job {
 		tab,
@@ -797,8 +797,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 		return;
 	};
 	let size = app.ui.box_size(app.stage.root());
-	let size = [size.w, size.h];
-	if size[0] <= 0.0 || size[1] <= 0.0 {
+	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
 	}
 	// A newer take replaces one in flight: its recordings find no take.
@@ -821,7 +820,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 			.record_fragment_then(root, move |app: &mut Tern, recorded| {
 				arrived(app, tab, token, at, recorded);
 			});
-		let place = gfx::Rect::new(r.x * size[0], r.y * size[1], r.w * size[0], r.h * size[1]);
+		let place = Rect::from_origin_size(r.origin() * Vec2::from(size), r.size() * size);
 		recordings.push((root, id, place, None));
 	}
 	let stamp = still_stamp(app.thumbs.look, size, shape);

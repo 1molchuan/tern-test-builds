@@ -4,13 +4,13 @@
 //! previewed live and committed on release. Either way one undo step, and
 //! Escape puts everything back.
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 use stencil_ui::{Cursor, Key, Modifiers};
 
 use super::{Gesture, Input};
 use crate::{
 	editor::{Core, EraseMode},
-	geom::Rect,
+	geom::DRect,
 	ink,
 	model::{Change, Id, InkPoint, Kind, Op, Shape, ZIndex},
 	overlay::{InPlace, Tip, TipKind},
@@ -95,9 +95,9 @@ impl Eraser {
 		for i in 0..pieces {
 			let p = a.lerp(b, i as f64 / pieces as f64);
 			let q = a.lerp(b, (i + 1) as f64 / pieces as f64);
-			let area = Rect::from_points([p, q])
+			let area = DRect::from_points([p, q])
 				.unwrap_or_default()
-				.inflate(radius);
+				.outset(radius);
 			near.clear();
 			core.doc.query(area, &mut near);
 			for &id in &near {

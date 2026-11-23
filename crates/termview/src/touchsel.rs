@@ -15,6 +15,7 @@
 //! finger. A one-finger drag elsewhere still scrolls; a tap off the
 //! selection clears it, a tap on it asks the host for its menu again.
 
+use stencil_math::{Size, Vec2};
 use stencil_term::{Prompt, Screen, SelectionMode, Terminal};
 use stencil_ui::{Document, Event, InlineStyle, NodeId, PointerButton, Ui, css::Property as P, ui};
 
@@ -25,7 +26,7 @@ const TARGET: f32 = 44.0;
 /// Room a handle's knob takes past its row (px).
 const KNOB: f32 = 28.0;
 /// The loupe's size (px), as `termview.css` draws it.
-const LOUPE: (f32, f32) = (124.0, 48.0);
+const LOUPE: Size = Size::new(124.0, 48.0);
 /// How far above the finger the loupe's bottom floats (px).
 const LOUPE_LIFT: f32 = 40.0;
 /// The loupe's magnification (`termview.css`' `.tv-loupe .tv-mirror`).
@@ -63,7 +64,7 @@ struct Drag {
 	/// It moves the selection's first cell (else its last).
 	start: bool,
 	/// The finger's offset from the middle of the cell it moves (px).
-	off:   (f32, f32),
+	off:   Vec2,
 	/// The visible row that cell is on.
 	row:   u16,
 }
@@ -224,20 +225,20 @@ pub fn place<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen) {
 	let (top0, top1, y0, y1) = (top(r0), top(r1), top(first), top(last) + m.h);
 	let view_h = super::px(grid.view.view_h);
 	let tall = (m.h + KNOB).max(TARGET);
-	let handle = |ui: &mut Ui<A>, node: NodeId, at: Option<(f32, f32)>| {
+	let handle = |ui: &mut Ui<A>, node: NodeId, at: Option<Vec2>| {
 		ui.toggle_class(node, "gone", at.is_none());
-		if let Some((x, y)) = at {
+		if let Some(at) = at {
 			ui.set_style(
 				node,
 				InlineStyle::new()
-					.with(P::Left, x - TARGET / 2.0)
-					.with(P::Top, y)
+					.with(P::Left, at.x - TARGET / 2.0)
+					.with(P::Top, at.y)
 					.with(P::Height, tall),
 			);
 		}
 	};
-	let start = shown(r0).then(|| (f32::from(c0) * m.w, top0 + m.h - tall));
-	let end = shown(r1).then(|| (f32::from(c1 + 1) * m.w, top1));
+	let start = shown(r0).then(|| Vec2::new(f32::from(c0) * m.w, top0 + m.h - tall));
+	let end = shown(r1).then(|| Vec2::new(f32::from(c1 + 1) * m.w, top1));
 	let ([a, b], anchor) = (ts.handles, ts.anchor);
 	handle(ui, a, start);
 	handle(ui, b, end);
@@ -285,17 +286,17 @@ pub fn press<A: 'static>(
 	let cy = origin.y + grid.row_top(ui, row) + m.h / 2.0;
 	let lens = grid.mirror(ui, loupe_el);
 	if let Some(ts) = grid.fingers.tsel.as_mut() {
-		ts.drag = Some(Drag { start, off: (ev.x - cx, ev.y - cy), row });
+		ts.drag = Some(Drag { start, off: Vec2::new(ev.x - cx, ev.y - cy), row });
 		ts.lens = Some(lens);
 		ui.toggle_class(ts.layer, "dragging", true);
 	}
-	loupe(ui, grid, (ev.x, ev.y), (row, col));
+	loupe(ui, grid, stencil_math::Vec2::new(ev.x, ev.y), (row, col));
 	Some(Pressed::Grabbed)
 }
 
 /// Puts the loupe above the finger at viewport `finger`, magnifying the
 /// cells around visible cell `at`.
-fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: (f32, f32), at: (u16, u16)) {
+fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: Vec2, at: (u16, u16)) {
 	let Some(ts) = grid.fingers.tsel.as_ref() else {
 		return;
 	};
@@ -303,9 +304,9 @@ fn loupe<A: 'static>(ui: &mut Ui<A>, grid: &Grid, finger: (f32, f32), at: (u16, 
 		return;
 	};
 	let layer = ui.rect(ts.layer);
-	let (w, h) = LOUPE;
-	let x = (finger.0 - layer.x - w / 2.0).clamp(4.0, (layer.w - w - 4.0).max(4.0));
-	let y = (finger.1 - layer.y - LOUPE_LIFT - h).max(0.0);
+	let Size { w, h } = LOUPE;
+	let x = (finger.x - layer.x - w / 2.0).clamp(4.0, (layer.w - w - 4.0).max(4.0));
+	let y = (finger.y - layer.y - LOUPE_LIFT - h).max(0.0);
 	ui.set_style(ts.loupe, InlineStyle::new().with(P::Left, x).with(P::Top, y));
 	let px = (f32::from(at.1) + 0.5) * m.w;
 	let py = grid.row_top(ui, at.0) + m.h / 2.0;
@@ -389,7 +390,7 @@ pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		let Some(term) = term else {
 			return true;
 		};
-		let (x, y) = (ev.x - drag.off.0, ev.y - drag.off.1);
+		let (x, y) = (ev.x - drag.off.x, ev.y - drag.off.y);
 		let Some((at, _)) = grid.cell_at(ui, term, x, y) else {
 			return true;
 		};
@@ -399,7 +400,7 @@ pub fn moving<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		}
 		grid.mouse.mode = SelectionMode::Char;
 		grid.draw(ui, term);
-		loupe(ui, grid, (ev.x, ev.y), at);
+		loupe(ui, grid, stencil_math::Vec2::new(ev.x, ev.y), at);
 		at.0 != drag.row
 	};
 	if crossed {

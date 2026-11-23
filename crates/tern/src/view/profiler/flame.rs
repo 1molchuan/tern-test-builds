@@ -18,6 +18,9 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+#[cfg(native)]
+use stencil_math::Rect;
+use stencil_math::Size;
 use stencil_ui::{
 	PaintCx, Painted, VarColor,
 	color::Rgba,
@@ -145,7 +148,7 @@ pub struct Flame {
 	/// Motion is reduced: zooms jump.
 	pub reduced:  bool,
 	/// The canvas's content size (window px), as laid out or last painted.
-	pub size:     [f32; 2],
+	pub size:     Size,
 	/// Each frame's color.
 	tones:        Vec<Tone>,
 	/// Each thread's color shade.
@@ -169,7 +172,7 @@ impl Default for Flame {
 			lit:      None,
 			zoom:     1.0,
 			reduced:  false,
-			size:     [0.0; 2],
+			size:     Size::ZERO,
 			tones:    Vec::new(),
 			threads:  Vec::new(),
 			cache:    Cache::default(),
@@ -244,7 +247,7 @@ impl Flame {
 		};
 		#[expect(clippy::cast_precision_loss, reason = "tree depths stay small")]
 		let rows = tree.depth as f32;
-		(PAD * self.zoom + rows * self.row() + self.row() - self.size[1]).max(0.0)
+		(PAD * self.zoom + rows * self.row() + self.row() - self.size.h).max(0.0)
 	}
 
 	/// Scrolls by `dy` window px (clamped).
@@ -305,17 +308,14 @@ impl Flame {
 		let y = PAD * self.zoom + depth * self.row();
 		if y < self.top {
 			self.top = (y - self.row()).max(0.0);
-		} else if self.size[1] > 0.0 && y + self.row() > self.top + self.size[1] {
-			self.top = (y + 2.0 * self.row() - self.size[1]).clamp(0.0, self.max_top());
+		} else if self.size.h > 0.0 && y + self.row() > self.top + self.size.h {
+			self.top = (y + 2.0 * self.row() - self.size.h).clamp(0.0, self.max_top());
 		}
 		self.focus = node;
 		self.advance(now);
 		self.span = to;
-		self.glide = (!self.reduced && self.size[0] > 0.0).then_some(Glide {
-			from: self.shown,
-			to,
-			start: now,
-		});
+		self.glide =
+			(!self.reduced && self.size.w > 0.0).then_some(Glide { from: self.shown, to, start: now });
 		if self.glide.is_none() {
 			self.shown = to;
 		}
@@ -324,11 +324,11 @@ impl Flame {
 	/// Zooms the span by `factor` (below 1: in) around the share at canvas
 	/// x `at` (window px from its left edge), at once.
 	pub fn zoom_at(&mut self, at: f32, factor: f64) {
-		if self.size[0] <= 0.0 {
+		if self.size.w <= 0.0 {
 			return;
 		}
 		let [x0, x1] = self.shown;
-		let anchor = x0 + f64::from(at / self.size[0]) * (x1 - x0);
+		let anchor = x0 + f64::from(at / self.size.w) * (x1 - x0);
 		let width = ((x1 - x0) * factor).clamp(MIN_SPAN, 1.0);
 		let left = anchor - (anchor - x0) * width / (x1 - x0);
 		self.set_span(left, width);
@@ -336,12 +336,12 @@ impl Flame {
 
 	/// Pans the span by `dx` window px, at once.
 	pub fn pan(&mut self, dx: f32) -> bool {
-		if self.size[0] <= 0.0 || !self.zoomed() {
+		if self.size.w <= 0.0 || !self.zoomed() {
 			return false;
 		}
 		let [x0, x1] = self.shown;
 		let width = x1 - x0;
-		let left = x0 + f64::from(dx / self.size[0]) * width;
+		let left = x0 + f64::from(dx / self.size.w) * width;
 		let was = self.shown;
 		self.set_span(left, width);
 		was != self.shown
@@ -367,8 +367,8 @@ impl Flame {
 		let y = PAD * self.zoom + depth.saturating_sub(1) as f32 * self.row();
 		if y < self.top {
 			self.top = y;
-		} else if self.size[1] > 0.0 && y + self.row() > self.top + self.size[1] {
-			self.top = (y + self.row() - self.size[1]).clamp(0.0, self.max_top());
+		} else if self.size.h > 0.0 && y + self.row() > self.top + self.size.h {
+			self.top = (y + self.row() - self.size.h).clamp(0.0, self.max_top());
 		}
 	}
 
@@ -384,7 +384,7 @@ impl Flame {
 	/// left).
 	pub fn hit(&self, x: f32, y: f32) -> Option<u32> {
 		let tree = self.tree.as_ref()?;
-		if self.size[0] <= 0.0 || x < 0.0 || x > self.size[0] {
+		if self.size.w <= 0.0 || x < 0.0 || x > self.size.w {
 			return None;
 		}
 		let row = (y + self.top - PAD * self.zoom) / self.row();
@@ -398,7 +398,7 @@ impl Flame {
 		}
 		let total = float(tree.nodes[0].total);
 		let [x0, x1] = self.shown;
-		let share = x0 + f64::from(x / self.size[0]) * (x1 - x0);
+		let share = x0 + f64::from(x / self.size.w) * (x1 - x0);
 		let sample = share * total;
 		let mut at = 0u32;
 		for _ in 0..depth {
@@ -412,24 +412,24 @@ impl Flame {
 				})?;
 		}
 		let n = &tree.nodes[at as usize];
-		let width = float(n.total) / total / (x1 - x0) * f64::from(self.size[0]);
+		let width = float(n.total) / total / (x1 - x0) * f64::from(self.size.w);
 		(width >= f64::from(MIN_W)).then_some(at)
 	}
 
 	/// Node `node`'s box in canvas coordinates (window px from its top
 	/// left): left, top, width, height.
 	#[cfg(native)]
-	pub fn rect(&self, node: u32) -> Option<[f32; 4]> {
+	pub fn rect(&self, node: u32) -> Option<Rect> {
 		let tree = self.tree.as_ref()?;
 		let n = tree.nodes.get(node as usize)?;
 		let total = float(tree.nodes[0].total).max(1.0);
 		let [x0, x1] = self.shown;
-		let k = f64::from(self.size[0]) / (x1 - x0);
+		let k = f64::from(self.size.w) / (x1 - x0);
 		let left = px((float(n.start) / total - x0) * k);
 		let width = px(float(n.total) / total * k);
 		#[expect(clippy::cast_precision_loss, reason = "tree depths stay small")]
 		let top = PAD * self.zoom + n.depth.saturating_sub(1) as f32 * self.row() - self.top;
-		Some([left, top, width, self.row()])
+		Some(Rect::new(left, top, width, self.row()))
 	}
 }
 
@@ -541,7 +541,7 @@ fn label_text(profile: &Profile, label: Label) -> String {
 #[expect(clippy::too_many_lines, reason = "one pass over the visible tree")]
 fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 	let content = cx.content;
-	f.size = [content.w, content.h];
+	f.size = content.size();
 	let (Some(profile), Some(tree)) = (f.profile.clone(), f.tree.clone()) else {
 		return;
 	};
@@ -722,7 +722,7 @@ fn paint(f: &mut Flame, cx: &mut PaintCx<'_>) {
 	for &(id, rect) in &marks {
 		// A sliver's ring still shows: it grows around the box's middle.
 		let rect = if rect.w < MARK_W {
-			gfx::Rect::new(rect.x + rect.w * 0.5 - MARK_W * 0.5, rect.y, MARK_W, rect.h)
+			gfx::Rect::new(rect.center().x - MARK_W * 0.5, rect.y, MARK_W, rect.h)
 		} else {
 			rect
 		};

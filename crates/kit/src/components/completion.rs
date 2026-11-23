@@ -127,7 +127,8 @@ impl<A: 'static> Completion<A> {
 		let completion = Self::mount_in(ui, body, class, label, rows, max_rows, pick, hover, pointer);
 		let z = ui.zoom_of(completion.root);
 		let bounds = Rect { x: 0.0, y: 0.0, w: ui.viewport.w, h: ui.viewport.h };
-		let p = place(caret, [z.window(WIDTH), z.window(HEIGHT)], bounds, GAP, 8.0, Side::Below);
+		let p =
+			place(caret, [z.window(WIDTH), z.window(HEIGHT)].into(), bounds, GAP, 8.0, Side::Below);
 		ui.set_style(
 			completion.root,
 			InlineStyle::new()

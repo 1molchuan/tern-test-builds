@@ -35,7 +35,7 @@ pub struct FilterCache {
 }
 
 /// A built shape with the style, size and registered shape it was built for.
-type BuiltShape = (Rc<ComputedStyle>, [f32; 2], Option<LayerShapeId>, gfx::ShapeSet);
+type BuiltShape = (Rc<ComputedStyle>, gfx::Size, Option<LayerShapeId>, gfx::ShapeSet);
 
 /// A texture a registered filter keeps for the node.
 #[derive(Clone)]
@@ -192,7 +192,7 @@ pub(super) fn cached_shape(
 	let registered = id.map(functions::layer_shape);
 	let mut cache = n.paint.native.get_or_init(Box::default).borrow_mut();
 	if let Some((old, size, kind, shape)) = &cache.shape
-		&& *size == [w, h]
+		&& *size == gfx::Size::new(w, h)
 		&& (Rc::ptr_eq(old, &n.style.computed)
 			|| (*kind == id
 				&& old.length_context(w) == style.length_context(w)
@@ -204,7 +204,7 @@ pub(super) fn cached_shape(
 		return shape.clone();
 	}
 	let shape = registered
-		.and_then(|r| (r.shape)(style, [w, h]))
+		.and_then(|r| (r.shape)(style, gfx::Size::new(w, h)))
 		.unwrap_or_else(|| {
 			gfx::ShapeSet::new(
 				vec![gfx::Shape {
@@ -215,7 +215,7 @@ pub(super) fn cached_shape(
 				0.0,
 			)
 		});
-	cache.shape = Some((Rc::clone(&n.style.computed), [w, h], id, shape.clone()));
+	cache.shape = Some((Rc::clone(&n.style.computed), gfx::Size::new(w, h), id, shape.clone()));
 	shape
 }
 
@@ -223,7 +223,7 @@ pub(super) fn cached_shape(
 /// building geometry.
 pub fn source_bounds(n: &Node, w: f32, h: f32) -> Option<gfx::Rect> {
 	let shape = functions::layer_shape(Look::of_node(n).shape?);
-	(shape.bounds)(&n.style.computed, [w, h])
+	(shape.bounds)(&n.style.computed, gfx::Size::new(w, h))
 }
 
 /// Foreground output extent: `bounds` grown by what `filter`'s functions
@@ -243,7 +243,7 @@ pub fn filter_bounds(style: &ComputedStyle, w: f32, h: f32, mut bounds: gfx::Rec
 			},
 			css::FilterFn::Registered { id, args } => {
 				if let Some(reach) = functions::filter(*id).and_then(|p| p.reach) {
-					bounds = reach(style, args, [w, h], bounds);
+					bounds = reach(style, args, gfx::Size::new(w, h), bounds);
 				}
 				0.0
 			},
@@ -287,7 +287,7 @@ pub fn filters(
 			style,
 			property,
 			index,
-			size: [w, h],
+			size: gfx::Size::new(w, h),
 			bounds,
 			scale: e.scale,
 			function: *id,

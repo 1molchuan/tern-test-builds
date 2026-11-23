@@ -22,7 +22,7 @@ pub(super) fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let b = p.bx;
 	let along =
 		|at: f32, lo: f32, len: f32| ((at - lo - len / 2.0) / (len / 2.0).max(1.0)).clamp(-1.0, 1.0);
-	let to = (along(x - o.x, b.x, b.w), along(y - o.y, b.y, b.h));
+	let to = Vec2::new(along(x - o.x, b.x, b.w), along(y - o.y, b.y, b.h));
 	let (deg, now) = (p.frame.lean, app.ui.now);
 	match app.pip.leans.iter_mut().find(|l| l.pane == id) {
 		Some(l) => {
@@ -43,7 +43,7 @@ pub(super) fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
 /// The pointer left (or pressed) `PiP` `id`: its lean eases back.
 pub(super) fn unaim(app: &mut Tern, id: u64) {
 	if let Some(l) = app.pip.leans.iter_mut().find(|l| l.pane == id) {
-		l.to = (0.0, 0.0);
+		l.to = Vec2::ZERO;
 	}
 }
 
@@ -69,7 +69,7 @@ pub(super) fn step_leans(app: &mut Tern) -> bool {
 	while let Some(l) = app.pip.leans.get_mut(i) {
 		let dt = ((now - l.last) / 1000.0).clamp(0.0, 0.05);
 		l.last = now;
-		let (tx, ty) = (f64::from(l.to.0), f64::from(l.to.1));
+		let (tx, ty) = (f64::from(l.to.x), f64::from(l.to.y));
 		l.x.step(tx, spring.k, spring.c, dt);
 		l.y.step(ty, spring.k, spring.c, dt);
 		let near = |s: Spring, t: f64| (s.x - t).abs() < 1e-3 && s.v.abs() < 1e-2;
@@ -77,7 +77,7 @@ pub(super) fn step_leans(app: &mut Tern) -> bool {
 		if settled {
 			(l.x, l.y) = (Spring::at(tx), Spring::at(ty));
 		}
-		let (pane, home) = (l.pane, l.to == (0.0, 0.0));
+		let (pane, home) = (l.pane, l.to == Vec2::ZERO);
 		#[expect(clippy::cast_possible_truncation, reason = "a lean in -1..1")]
 		let (lx, ly) = if settled && home {
 			(0.0_f32, 0.0_f32)
@@ -125,14 +125,14 @@ pub(super) fn fly(
 	root: NodeId,
 	p: &Placed,
 	from: gfx::Rect,
-	v: [f64; 2],
+	v: DVec2,
 	spring: SpringParams,
 ) {
 	catch(app, p.pane);
 	rest(app, root, p);
-	let x0 = [f64::from(from.x - p.bx.x), f64::from(from.y - p.bx.y)];
+	let x0 = (from.origin() - p.bx.origin()).as_dvec2();
 	// Nothing to travel, or no motion wanted: it rests now (and settles).
-	if x0[0].abs() < 0.5 && x0[1].abs() < 0.5 && v[0].abs() < 1.0 && v[1].abs() < 1.0 {
+	if x0.x.abs() < 0.5 && x0.y.abs() < 0.5 && v.x.abs() < 1.0 && v.y.abs() < 1.0 {
 		lift(app, root, p.pane, 0.0);
 		return;
 	}
@@ -142,15 +142,14 @@ pub(super) fn fly(
 		return;
 	}
 	let (bx, frame, mode, peek) = (p.bx, p.frame, p.mode, peek_of(p.deck, p.corner.bottom()));
-	let (keys, ms) = fling::spring_frames_from(spring, x0, v, HZ, |[x, y]| {
-		#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-		let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
+	let (keys, ms) = fling::spring_frames_from(spring, x0, v, HZ, |offset| {
+		let at = bx + offset.as_vec2();
 		let t = if mode == Mode::Glance {
 			tilt(at, &frame)
 		} else {
 			(0.0, 0.0)
 		};
-		Frame::new().set(Property::Transform, transform_of((x, y), t, peek))
+		Frame::new().set(Property::Transform, transform_of(offset, t, peek))
 	});
 	let anim = app
 		.ui
@@ -164,7 +163,7 @@ pub(super) fn fly(
 		v0: v,
 		spring: Some(spring),
 		ms,
-		end: [0.0, 0.0],
+		end: DVec2::ZERO,
 	});
 }
 
@@ -173,8 +172,8 @@ pub(super) fn fly(
 pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms: f64) {
 	catch(app, p.pane);
 	rest(app, root, p);
-	let x0 = [f64::from(from.x - p.bx.x), f64::from(from.y - p.bx.y)];
-	if app.ui.reduced_motion || (x0[0].abs() < 0.5 && x0[1].abs() < 0.5) {
+	let x0 = (from.origin() - p.bx.origin()).as_dvec2();
+	if app.ui.reduced_motion || (x0.x.abs() < 0.5 && x0.y.abs() < 0.5) {
 		return;
 	}
 	let t0 = if p.mode == Mode::Glance {
@@ -184,8 +183,8 @@ pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms
 	};
 	let peek = peek_of(p.deck, p.corner.bottom());
 	let keys = frames([
-		Frame::new().set(Property::Transform, transform_of((x0[0], x0[1]), t0, peek)),
-		Frame::new().set(Property::Transform, transform_of((0.0, 0.0), rest_tilt(p), peek)),
+		Frame::new().set(Property::Transform, transform_of(x0, t0, peek)),
+		Frame::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), peek)),
 	]);
 	let anim = app
 		.ui
@@ -196,10 +195,10 @@ pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms
 		anim,
 		t0: app.ui.now,
 		x0,
-		v0: [0.0, 0.0],
+		v0: DVec2::ZERO,
 		spring: None,
 		ms,
-		end: [0.0, 0.0],
+		end: DVec2::ZERO,
 	});
 }
 
@@ -257,7 +256,7 @@ pub(super) fn cross_fade(app: &mut Tern, root: NodeId) {
 pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 	if app.pip.unstash == Some(p.pane) {
 		let off = off_edge(p, p.corner.side());
-		fly(app, root, p, off, [0.0, 0.0], landing());
+		fly(app, root, p, off, DVec2::ZERO, landing());
 		return;
 	}
 	if let Some(&(_, r)) = app.pip.popped.iter().find(|(id, _)| *id == p.pane) {
@@ -309,7 +308,7 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		.pip
 		.landing
 		.filter(|l| l.pane == b.pane)
-		.map_or_default(|l| [l.v.0, l.v.1]);
+		.map_or_default(|l| l.v);
 	app.pip.landing = None;
 	catch(app, b.pane);
 	if app.ui.reduced_motion {
@@ -317,16 +316,15 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 	}
 	let (anim, ms) = if let Some(side) = stashed {
 		let to = off_edge(b, side);
-		let end = [f64::from(to.x - b.bx.x), f64::from(to.y - b.bx.y)];
-		let x0 = [f64::from(from.x - b.bx.x), f64::from(from.y - b.bx.y)];
+		let end = (to.origin() - b.bx.origin()).as_dvec2();
+		let x0 = (from.origin() - b.bx.origin()).as_dvec2();
 		let spring = landing();
-		let rel = [x0[0] - end[0], x0[1] - end[1]];
+		let rel = x0 - end;
 		let (bx, frame) = (b.bx, b.frame);
-		let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |[x, y]| {
-			let (x, y) = (x + end[0], y + end[1]);
-			#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-			let at = gfx::Rect::new(bx.x + x as f32, bx.y + y as f32, bx.w, bx.h);
-			Frame::new().set(Property::Transform, transform_of((x, y), tilt(at, &frame), None))
+		let (keys, ms) = fling::spring_frames_from(spring, rel, v, HZ, |offset| {
+			let offset = offset + end;
+			let at = bx + offset.as_vec2();
+			Frame::new().set(Property::Transform, transform_of(offset, tilt(at, &frame), None))
 		});
 		(
 			app.ui
@@ -390,12 +388,13 @@ pub(super) fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 	let spring = STACK;
 	let (keys, ms) = stencil_kit::motion::spring_frames(spring.k, spring.c, |x, _, _| {
 		let v = lerp_rect(from, to, x);
-		let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(layout, v, pin);
+		let (offset, stencil_math::DInsets { top, right, bottom, left }) =
+			reveal_geometry(layout, v, pin);
 		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
 		let t =
 			(t_from.0 + (t_to.0 - t_from.0) * x as f32, t_from.1 + (t_to.1 - t_from.1) * x as f32);
 		Frame::new()
-			.set(Property::Transform, transform_of((dx, dy), t, None))
+			.set(Property::Transform, transform_of(offset, t, None))
 			.set(
 				Property::ClipPath,
 				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px round {radius}px)"),
@@ -440,7 +439,7 @@ pub(super) fn write_held(app: &mut Tern, root: NodeId, p: &Placed, hold: gfx::Re
 /// Pop out: the pane keeps its split box and scales down into its corner,
 /// cropped to the `PiP`'s aspect, then lays out once at `PiP` size.
 pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
-	let [sw, sh] = app.pip.stage;
+	let (sw, sh) = (app.pip.stage.w, app.pip.stage.h);
 	let from = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
 	if app.ui.reduced_motion || from.w <= 0.0 || from.h <= 0.0 {
 		rest(app, root, p);
@@ -459,14 +458,19 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	let (keys, ms) = stencil_kit::motion::spring_frames(spring.k, spring.c, |x, _, _| {
 		let q = x as f32;
 		let scale = 1.0 + (s - 1.0) * q;
-		let (dx, dy) = ((to.x - from.x) * q, (to.y - from.y) * q);
-		let (right, bottom) = ((from.w - cw) * q, (from.h - ch) * q);
+		let d = (to.origin() - from.origin()) * q;
+		let crop = (from.size() - Size::new(cw, ch)) * q;
 		Frame::new()
-			.set(Property::Transform, format!("translate({dx:.2}px,{dy:.2}px) scale({scale:.4})"))
+			.set(
+				Property::Transform,
+				format!("translate({:.2}px,{:.2}px) scale({scale:.4})", d.x, d.y),
+			)
 			.set(
 				Property::ClipPath,
 				format!(
-					"inset(0 {right:.2}px {bottom:.2}px 0 round {:.2}px)",
+					"inset(0 {:.2}px {:.2}px 0 round {:.2}px)",
+					crop.w,
+					crop.h,
 					radius * q / scale.max(0.01)
 				),
 			)
@@ -506,7 +510,7 @@ pub(super) fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 	}
 	let keys = frames([
 		Frame::new().set(Property::Transform, "none"),
-		Frame::new().set(Property::Transform, transform_of((0.0, 0.0), rest_tilt(p), None)),
+		Frame::new().set(Property::Transform, transform_of(DVec2::ZERO, rest_tilt(p), None)),
 	]);
 	// It comes with the relayout at the card's new size.
 	let anim = app
@@ -528,7 +532,7 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let Some(tab) = app.session.tab() else {
 		return;
 	};
-	let [sw, sh] = app.pip.stage;
+	let (sw, sh) = (app.pip.stage.w, app.pip.stage.h);
 	let Some(&(_, r)) = laid_rects(tab).iter().find(|(id, _)| *id == b.pane) else {
 		return;
 	};
@@ -551,11 +555,12 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let t0 = rest_tilt(b);
 	let (keys, ms) = stencil_kit::motion::spring_frames(STACK.k, STACK.c, |x, _, _| {
 		let v = lerp_rect(from, to, x);
-		let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(to, v, pin);
+		let (offset, stencil_math::DInsets { top, right, bottom, left }) =
+			reveal_geometry(to, v, pin);
 		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
 		let k = (1.0 - x) as f32;
 		Frame::new()
-			.set(Property::Transform, transform_of((dx, dy), (t0.0 * k, t0.1 * k), None))
+			.set(Property::Transform, transform_of(offset, (t0.0 * k, t0.1 * k), None))
 			.set(
 				Property::ClipPath,
 				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px)"),

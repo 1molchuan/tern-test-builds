@@ -6,6 +6,8 @@
 //! Pixel values are shown as stored: the header's `EXPOSURE` records what
 //! was already applied to them.
 
+use stencil_color::Rgba;
+
 use crate::{
 	Bitmap, ColorType, Error, Format, Info, Limits, decode::admit, info::still, malformed, texture,
 };
@@ -139,7 +141,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let mut data = bytes.get(header.data..).unwrap_or_default();
 	let length = header.length;
 	let mut scanline = vec![[0u8; 4]; length];
-	let mut linear = vec![[0f32; 4]; w * h];
+	let mut linear = vec![Rgba::default(); w * h];
 	let layout = header.layout;
 	for s in 0..header.scanlines {
 		data = read_scanline(data, &mut scanline)?;
@@ -169,23 +171,23 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 
 /// One RGBE pixel as linear `[r, g, b, 1]` (Radiance's `colr_color`:
 /// mantissas centered in their step).
-fn rgbe_to_float([r, g, b, e]: [u8; 4]) -> [f32; 4] {
+fn rgbe_to_float([r, g, b, e]: [u8; 4]) -> Rgba {
 	if e == 0 {
-		return [0.0, 0.0, 0.0, 1.0];
+		return Rgba([0.0, 0.0, 0.0, 1.0]);
 	}
 	let scale = 2f32.powi(i32::from(e) - (128 + 8));
 	let channel = |c: u8| (f32::from(c) + 0.5) * scale;
-	[channel(r), channel(g), channel(b), 1.0]
+	Rgba([channel(r), channel(g), channel(b), 1.0])
 }
 
 /// CIE XYZ (D65) → linear sRGB.
-fn xyz_to_srgb([x, y, z, a]: [f32; 4]) -> [f32; 4] {
-	[
+fn xyz_to_srgb(Rgba([x, y, z, a]): Rgba) -> Rgba {
+	Rgba([
 		3.240_454_2f32.mul_add(x, (-1.537_138_5f32).mul_add(y, -0.498_531_4 * z)),
 		(-0.969_266f32).mul_add(x, 1.876_010_8f32.mul_add(y, 0.041_556 * z)),
 		0.055_643_4f32.mul_add(x, (-0.204_025_9f32).mul_add(y, 1.057_225_2 * z)),
 		a,
-	]
+	])
 }
 
 /// Reads one scanline of `out.len()` pixels from the start of `data`,

@@ -38,8 +38,7 @@ use crate::support::{BENCH, LOOPBACK, WAIT, measure, ms};
 /// A node on loopback linked to `relay` (no proxy), dialing by `book`.
 fn node(relay: &LoopbackRelay, book: impl PeerBook) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
-	let mut config =
-		support::config(key, vec![BENCH], Arc::new(book), Arc::new(AllowAll), LOOPBACK);
+	let mut config = support::config(key, vec![BENCH], Arc::new(book), Arc::new(AllowAll), LOOPBACK);
 	config.infra = Infra { relay: Some(RelayTarget::new(relay.url())), proxy: ProxyMode::Off };
 	Net::bind(config).expect("the node binds")
 }

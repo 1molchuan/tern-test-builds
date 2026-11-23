@@ -43,7 +43,7 @@ impl Canvas {
 		self.bufs.fparams.clear();
 		self.bufs.ops.clear();
 		let root = Tex::Frame;
-		let c = clear.clamp().premultiply().0.map(f64::from);
+		let c = clear.clamp().premultiply();
 		self.frame.frame_dims = view.frame_dims(sh.max_dim);
 		if drawable.is_none() {
 			self.ensure_frame(sh, device, view);
@@ -65,7 +65,7 @@ impl Canvas {
 		self.bufs.clear_params = self.push_fparams(fill);
 		// A fragment canvas's frame holds its window: the root surface starts
 		// there, and everything outside it is culled.
-		let origin = window.map_or_default(|v| v.at.map(|t| t as f32 / scale));
+		let origin = Vec2::from(window.map_or_default(|v| v.at.map(|t| t as f32 / scale)));
 		let mut surf = self.new_surf(sh, root, origin, [w, h], scale, c, 0);
 		// Glyph keys and bearings are baked at the frame's device density
 		// (a fragment's canvas may raster below it, like a scaled layer).
@@ -90,7 +90,7 @@ impl Canvas {
 			scale,
 			to_parent: Mat4::IDENTITY,
 			see_through: false,
-			anchor: [0.0; 2],
+			anchor: Vec2::splat(0.0),
 		});
 		if let Some(r) = clip {
 			self.push_clip(&mut surf, r, Radii::ZERO);
@@ -111,7 +111,7 @@ impl Canvas {
 						&& !prefix.iter().any(|op| op_touches(op, root)) =>
 				{
 					self.bufs.globals[*globals as usize / SLOT as usize].viewport =
-						origin.map(|v| v as f32);
+						Vec2::new(origin[0] as f32, origin[1] as f32);
 					Some(origin)
 				},
 				_ => None,
@@ -266,7 +266,7 @@ impl Canvas {
 		// The damage of the patched items, unless it reaches leaves the last
 		// (partial) plan left out: they have no draws to redraw it with.
 		let View { px, scale, window, .. } = view;
-		let origin = window.map_or_default(|v| v.at.map(|t| t as f32 / scale));
+		let origin = Vec2::from(window.map_or_default(|v| v.at.map(|t| t as f32 / scale)));
 		let redraw = self.damage_rects(px, origin, scale, self.damage.full_redraw);
 		let kept = &self.leaves.kept_bounds;
 		let clash = !kept.is_empty()
@@ -334,7 +334,7 @@ impl Canvas {
 		sh: &Shared,
 		surf: &mut Surf,
 		px: [u32; 2],
-		origin: [f32; 2],
+		origin: Vec2,
 		scale: f32,
 	) -> bool {
 		if self.leaves.deferred.is_empty() {
@@ -409,7 +409,7 @@ impl Canvas {
 	/// reads (it must see this frame's pixels there), or all of the frame
 	/// when that is most of it ([`crate::damage::whole_if_most`]). `origin`
 	/// is the logical px at the frame's top-left.
-	pub(super) fn damage(&mut self, px: [u32; 2], origin: [f32; 2], scale: f32) {
+	pub(super) fn damage(&mut self, px: [u32; 2], origin: Vec2, scale: f32) {
 		let full = std::mem::take(&mut self.damage.full_redraw);
 		self.damage.redraw = self.damage_rects(px, origin, scale, full);
 		self.timings.full_redraw = self.damage.redraw.is_none();
@@ -422,7 +422,7 @@ impl Canvas {
 	pub(super) fn damage_rects(
 		&mut self,
 		[w, h]: [u32; 2],
-		origin: [f32; 2],
+		origin: Vec2,
 		scale: f32,
 		full: bool,
 	) -> Option<Vec<[u32; 4]>> {
@@ -452,7 +452,7 @@ impl Canvas {
 				&mut self.damage.damage_scratch,
 			);
 			for r in &self.damage.root_reads {
-				let r = r.translate(-origin[0], -origin[1]);
+				let r = *r - origin;
 				let x0 = (r.x * scale - 1.0).floor().clamp(0.0, w as f32) as u32;
 				let y0 = (r.y * scale - 1.0).floor().clamp(0.0, h as f32) as u32;
 				let x1 = (r.right() * scale + 1.0).ceil().clamp(0.0, w as f32) as u32;
@@ -481,7 +481,7 @@ impl Canvas {
 		}
 		let (root, maps) = self.chain_maps();
 		let mut draws = Vec::new();
-		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, [0.0, 0.0]);
+		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, Vec2::ZERO);
 		for (i, &m) in (root..n).zip(&maps) {
 			let s = self.surfaces.chain[i];
 			// Surfaces between the backdrop root and the parent are read
@@ -490,22 +490,22 @@ impl Canvas {
 				*flag = true;
 			}
 			let src = Rect::new(
-				s.origin[0],
-				s.origin[1],
+				s.origin.x,
+				s.origin.y,
 				s.extent[0] as f32 / s.scale,
 				s.extent[1] as f32 / s.scale,
 			);
 			let dims = self.dims_of(s.target);
 			let comp = Comp {
-				m:      m.to_cols_array(),
-				quad:   r4(&src),
-				src:    r4(&src),
-				shape:  [0.0; 4],
-				sr0:    [0.0; 4],
-				sr1:    [0.0; 4],
-				mask:   mask_geo,
+				m,
+				quad: src,
+				src,
+				shape: Rect::ZERO,
+				sr0: [0.0; 4],
+				sr1: [0.0; 4],
+				mask: mask_geo,
 				params: [1.0, 0.0, -1.0, mask_kind],
-				extra:  [
+				extra: [
 					s.extent[0] as f32 / dims[0] as f32,
 					s.extent[1] as f32 / dims[1] as f32,
 					mask_base,
@@ -532,15 +532,21 @@ impl Canvas {
 		&mut self,
 		sh: &Shared,
 		target: Tex,
-		origin: [f32; 2],
+		origin: Vec2,
 		extent: [u32; 2],
 		scale: f32,
-		clear: [f64; 4],
+		clear: PremulRgba,
 		depth: usize,
 	) -> Surf {
 		let size = [extent[0] as f32, extent[1] as f32];
 		let edge = sh.edge;
-		let globals = self.push_globals(Globals { origin, size, scale, edge, viewport: [0.0; 2] });
+		let globals = self.push_globals(Globals {
+			origin,
+			size: Size::new(extent[0] as f32, extent[1] as f32),
+			scale,
+			edge,
+			viewport: Vec2::ZERO,
+		});
 		Surf {
 			target,
 			origin,
@@ -548,15 +554,15 @@ impl Canvas {
 			scale,
 			single_sample: sh.pipes.passes().samples == 1,
 			glyph_scale: scale,
-			bounds: Rect::new(origin[0], origin[1], size[0] / scale, size[1] / scale),
+			bounds: Rect::from_origin_size(origin, Size::new(size[0] / scale, size[1] / scale)),
 			globals,
 			clear,
 			clips: Vec::new(),
 			segs: Vec::new(),
 			depth,
 			pending: None,
-			anchor: [0.0; 2],
-			offset: [0.0; 2],
+			anchor: Vec2::splat(0.0),
+			offset: Vec2::splat(0.0),
 			through: false,
 			batch: None,
 			missing: false,
@@ -600,9 +606,9 @@ impl Canvas {
 		let scene = cx.scene;
 		// Commands are in the scene's local px; the surface's are moved by its
 		// offset (see `rebase`).
-		let [ox, oy] = surf.offset;
-		let moved = |r: &Rect| r.translate(ox, oy);
-		let placed = |t: &Affine2| Affine2 { translation: t.translation + Vec2::new(ox, oy), ..*t };
+		let offset = surf.offset;
+		let moved = |r: &Rect| *r + offset;
+		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
 		while *cursor < scene.cmds.len() {
 			let at = *cursor;
 			let cmd = &scene.cmds[at];

@@ -511,7 +511,7 @@ fn input_line(t: u64, tap: &Tap) -> Value {
 /// Platform event `event` as JSON: its kind and every field, for the kinds
 /// a session's input is made of; any other kind with its `debug` text.
 fn event_json(event: &Event) -> Value {
-	let pos = |p: &stencil_platform::Point| json!([p.x, p.y]);
+	let pos = |p: &stencil_platform::Vec2| json!([p.x, p.y]);
 	let mods = |m: &stencil_platform::Modifiers| {
 		json!({
 			"shift": m.shift, "secondary": m.secondary, "alt": m.alt,

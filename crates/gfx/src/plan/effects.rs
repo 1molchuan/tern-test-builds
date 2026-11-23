@@ -20,12 +20,12 @@ impl Canvas {
 		}
 		let m = *m;
 		let mut bb: Option<Rect> = None;
-		for (x, y) in corners(&shape) {
-			let h = m * Vec4::new(x, y, 0.0, 1.0);
+		for c in shape.corners() {
+			let h = m * c.extend(0.0).extend(1.0);
 			if h.w <= 1e-6 {
 				return;
 			}
-			let p = Rect::new(h.x / h.w, h.y / h.w, 0.0, 0.0);
+			let p = Rect::from_origin_size(h.project().truncate(), Size::ZERO);
 			bb = Some(bb.map_or(p, |b| b.union(&p)));
 		}
 		let Some(bb) = bb else {
@@ -73,7 +73,7 @@ impl Canvas {
 		(m, layer.clip).feed(&mut h);
 		(parent.origin, parent.scale).feed(&mut h);
 		[rx0, ry0, rx1, ry1].feed(&mut h);
-		parent.clear.map(f64::to_bits).feed(&mut h);
+		parent.clear.0.feed(&mut h);
 		let mut root_read = None;
 		for (i, map) in (root..self.surfaces.chain.len()).zip(&maps) {
 			let s = self.surfaces.chain[i];
@@ -90,7 +90,7 @@ impl Canvas {
 		}
 		let key = h.finish();
 		let frame = sh.frame;
-		let space = DispSpace::from_transform(&m, shape, parent.origin, tex_origin);
+		let space = DispSpace::from_transform(&m, shape, parent.origin, Vec2::from(tex_origin));
 		let reused = self
 			.caches
 			.backdrops
@@ -168,7 +168,7 @@ impl Canvas {
 				region: [rx0 as u32, ry0 as u32, rw, rh],
 				margin,
 				ext: [tw, th],
-				tex_origin,
+				tex_origin: Vec2::from(tex_origin),
 				// The punch and composite pushed below.
 				comps: [self.bufs.comps.len(), self.bufs.comps.len() + 1],
 				draws,
@@ -188,34 +188,34 @@ impl Canvas {
 			None => (shape, radii.clamped(&shape)),
 		};
 		let (mut sr0, sr1) = radii4(&radii);
-		let mut coverage = r4(&shape);
+		let mut coverage = shape;
 		if let Some(set) = &layer.shape {
-			let index = self.push_shape(set, [0.0; 2]);
+			let index = self.push_shape(set, Vec2::splat(0.0));
 			let local_clip = if let Some((r, radii)) = layer.clip {
 				let (a, b) = radii4(&radii.clamped(&r));
-				self.push_data(&[r4(&r), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
+				self.push_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
 			} else {
 				-1.0
 			};
-			coverage[2] = -1.0;
+			coverage.w = -1.0;
 			sr0 = [index as f32, local_clip, 0.0, 0.0];
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
-			self.push_mask(layer.mask.as_ref(), [layer.bounds.x, layer.bounds.y]);
+			self.push_mask(layer.mask.as_ref(), layer.bounds.origin());
 		// A result computed this frame gets its slot once its batch is packed.
-		let (src, ext) = job
-			.1
-			.map_or_default(|origin| self.backdrop_src(job.0, origin, tex_origin));
+		let (src, ext) = job.1.map_or((Rect::ZERO, Vec2::ZERO), |origin| {
+			self.backdrop_src(job.0, origin, Vec2::from(tex_origin))
+		});
 		let comp = Comp {
-			m: m.to_cols_array(),
-			quad: r4(&shape.outset(1.5 / scale)),
+			m,
+			quad: shape.outset(1.5 / scale),
 			src,
 			shape: coverage,
 			sr0,
 			sr1,
 			mask: mask_geo,
 			params: [opacity, 1.0, parent.clip_f(), mask_kind],
-			extra: [ext[0], ext[1], mask_base, mask_n],
+			extra: [ext.x, ext.y, mask_base, mask_n],
 		};
 		parent.pending = None;
 		// The filtered backdrop replaces the parent's pixels under the shape
@@ -243,8 +243,8 @@ impl Canvas {
 		&self,
 		atlas: u64,
 		origin: [u32; 2],
-		tex_origin: [f32; 2],
-	) -> ([f32; 4], [f32; 2]) {
+		tex_origin: Vec2,
+	) -> (Rect, Vec2) {
 		let ext = self
 			.caches
 			.backdrop_atlases
@@ -252,10 +252,10 @@ impl Canvas {
 			.map_or([1, 1], |a| a.ext);
 		let dims = self.dims_of(Tex::Backdrop(atlas));
 		let (w, h) = (ext[0] as f32, ext[1] as f32);
-		([tex_origin[0] - origin[0] as f32, tex_origin[1] - origin[1] as f32, w, h], [
-			w / dims[0] as f32,
-			h / dims[1] as f32,
-		])
+		(
+			Rect::new(tex_origin[0] - origin[0] as f32, tex_origin[1] - origin[1] as f32, w, h),
+			Vec2::new(w / dims[0] as f32, h / dims[1] as f32),
+		)
 	}
 
 	/// Whether a backdrop reading `read` (the parent's logical px) must not
@@ -320,8 +320,13 @@ impl Canvas {
 					let size = [ext[0] as f32, ext[1] as f32];
 					// Compose passes are single-sample (see `Canvas::encode`).
 					let edge = sh.pixel_edge;
-					let globals =
-						self.push_globals(Globals { origin, size, scale, edge, viewport: [0.0; 2] });
+					let globals = self.push_globals(Globals {
+						origin: Vec2::from(origin),
+						size: Size::from(size),
+						scale,
+						edge,
+						viewport: Vec2::ZERO,
+					});
 					compose.push(Slot {
 						globals,
 						rect: [at[0], at[1], j.region[2], j.region[3]],
@@ -355,8 +360,7 @@ impl Canvas {
 			});
 			// Only a group of one can hold a displacement (placed per layer).
 			let space = &mut jobs[0].space;
-			space.tex_origin =
-				[space.tex_origin[0] - slots[0][0] as f32, space.tex_origin[1] - slots[0][1] as f32];
+			space.tex_origin -= Vec2::new(slots[0][0] as f32, slots[0][1] as f32);
 			let out = self.apply_filters(
 				device,
 				sh,
@@ -389,8 +393,8 @@ impl Canvas {
 				for at in j.comps {
 					if let Some(c) = self.bufs.comps.get_mut(at) {
 						c.src = src;
-						c.extra[0] = texel[0];
-						c.extra[1] = texel[1];
+						c.extra[0] = texel.x;
+						c.extra[1] = texel.y;
 					}
 				}
 			}
@@ -452,10 +456,10 @@ impl Canvas {
 					let src = self.blur(sh, device, cur, ext, pre_blur * scale, clamp, ops, release);
 					let out = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
 					let mut p = FParams::new(fmode::DISPLACE);
-					p.v[0] = space.inv;
-					p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
-					p.v[2] = space.fwd;
-					p.v[3] = r4(&space.map);
+					p.v[0] = space.inv.to_cols_array();
+					p.v[1] = [space.t.x, space.t.y, 0.0, 0.0];
+					p.v[2] = space.fwd.to_cols_array();
+					p.v[3] = space.map.to_array();
 					p.v[4] = [s[0], s[1], s[2], 0.0];
 					p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
 					p.v[6] = [space.origin[0], space.origin[1], 0.0, 0.0];
@@ -490,7 +494,7 @@ impl Canvas {
 					};
 					let row = shape
 						.as_ref()
-						.map_or(NONE, |s| self.push_shape(s, [0.0; 2]));
+						.map_or(NONE, |s| self.push_shape(s, Vec2::splat(0.0)));
 					let pass = CustomPass {
 						kind,
 						params,
@@ -581,12 +585,12 @@ impl Canvas {
 		let mut p = FParams::new(fmode::CUSTOM);
 		p.flags = custom.flags;
 		p.row = custom.row;
-		let mut src_at = [0.0; 2];
+		let mut src_at = Vec2::ZERO;
 		if let Some((space, in_place)) = custom.space {
-			p.v[0] = space.inv;
-			p.v[1] = [space.t[0], space.t[1], 0.0, 0.0];
-			p.v[2] = space.fwd;
-			p.v[3] = r4(&space.map);
+			p.v[0] = space.inv.to_cols_array();
+			p.v[1] = [space.t.x, space.t.y, 0.0, 0.0];
+			p.v[2] = space.fwd.to_cols_array();
+			p.v[3] = space.map.to_array();
 			p.v[5] = [space.tex_origin[0], space.tex_origin[1], scale, 0.0];
 			p.v[6] = [space.origin[0], space.origin[1], ext[0] as f32, ext[1] as f32];
 			for (row, column) in p.v[8..11]
@@ -621,7 +625,7 @@ impl Canvas {
 			p.n = i32::from(pass);
 			// Only the first pass reads the input, in place from `src_at` on.
 			if custom.space.is_some() {
-				let at = if pass == 0 { src_at } else { [0.0; 2] };
+				let at = if pass == 0 { src_at } else { Vec2::ZERO };
 				p.v[1][2] = at[0];
 				p.v[1][3] = at[1];
 			}
@@ -754,17 +758,17 @@ impl Canvas {
 			*w = (-(x * x) / (2.0 * s * s)).exp();
 			sum += if i == 0 { *w } else { 2.0 * *w };
 		}
-		let pass = |dir: [f32; 2]| {
+		let pass = |dir: Vec2| {
 			let mut p = FParams::new(fmode::BLUR);
 			p.n = r as i32;
 			p.flags = flags;
-			p.v[0] = [dir[0], dir[1], cw[0] as f32, cw[1] as f32];
+			p.v[0] = [dir.x, dir.y, cw[0] as f32, cw[1] as f32];
 			for (i, w) in weights.iter().enumerate().take(r + 1) {
 				p.v[1 + i / 4][i % 4] = w / sum;
 			}
 			p
 		};
-		let (ph, pv) = (pass([1.0, 0.0]), pass([0.0, 1.0]));
+		let (ph, pv) = (pass(Vec2::X), pass(Vec2::Y));
 		let t1 = self.filter_op(sh, device, cw, ph, cur, Tex::Dummy, ops);
 		if release && cur != src {
 			self.release(cur);
@@ -851,7 +855,7 @@ impl Canvas {
 		device: &gpu::Device,
 		src: Tex,
 		ext: [u32; 2],
-		offset: [f32; 2],
+		offset: Vec2,
 		sigma: f32,
 		color: Rgba,
 		scale: f32,

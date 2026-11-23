@@ -67,9 +67,11 @@
 
 use std::{ops::Range, rc::Rc};
 
+use stencil_math::{Corners, Mat4};
 pub use stencil_platform::WebNeeds;
 use stencil_ui::{
 	Document, Event, HasUi, ImageKey, NativeHole, NativeLayer, NativeView, NodeId, Ui,
+	gfx::{Rect, Size},
 };
 
 /// A history or loading command for a web view ([`WebDocument::web_nav`]).
@@ -179,14 +181,14 @@ pub enum WebInspector {
 pub struct WebLayer {
 	/// The element.
 	pub node:        NodeId,
-	/// The element's box through transforms (`[x, y, w, h]`), where the
-	/// page lays out; `None` while it does not show (the app hides it; the
-	/// element is detached, undisplayed, invisible, empty or clipped away).
-	pub rect:        Option<[f32; 4]>,
-	/// The element's own box size (`[w, h]`, before transforms): the size the
-	/// page lays out at; while it does not show, the size it stays live at
-	/// when [`Self::offstage`].
-	pub size:        [f32; 2],
+	/// The element's box through transforms, where the page lays out;
+	/// `None` while it does not show (the app hides it; the element is
+	/// detached, undisplayed, invisible, empty or clipped away).
+	pub rect:        Option<Rect>,
+	/// The element's own box size (before transforms): the size the page
+	/// lays out at; while it does not show, the size it stays live at when
+	/// [`Self::offstage`].
+	pub size:        Size,
 	/// It does not show, yet the app keeps its page live out of sight at
 	/// `size` ([`WebDocument::set_web_offstage`]): drivers that can show a
 	/// page translucent keep the native view laid out at `size`, invisible
@@ -196,7 +198,7 @@ pub struct WebLayer {
 	/// … size` onto the viewport) when it is more than a translation and a
 	/// uniform scale (rotated, tilted in perspective, scaled unevenly);
 	/// `None` when the page shows at `rect` (scaled by `zoom`).
-	pub transform:   Option<[f32; 16]>,
+	pub transform:   Option<Mat4>,
 	/// The uniform scale the element shows at (1 unscaled) when it has no
 	/// `transform`: the page keeps its layout viewport at `size` and is
 	/// drawn `zoom` times as large at `rect` (never reflowed, still
@@ -209,10 +211,10 @@ pub struct WebLayer {
 	pub page_zoom:   f32,
 	/// `border-radius` per corner (top-left, top-right, bottom-right,
 	/// bottom-left), in the element's own box (before `transform`).
-	pub radius:      [f32; 4],
+	pub radius:      Corners,
 	/// The part of `rect` the ancestors' `overflow` clips leave showing;
 	/// `None` when they leave all of it.
-	pub clip:        Option<[f32; 4]>,
+	pub clip:        Option<Rect>,
 	/// The product of the element's and its ancestors' `opacity`
 	/// (animations included).
 	pub alpha:       f32,
@@ -306,89 +308,89 @@ impl std::fmt::Debug for WebProxy {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebSlot {
 	/// The element whose box the page fills.
-	pub node:      NodeId,
+	pub node:          NodeId,
 	/// The address the page shows or is to load (empty: nothing yet, no web
 	/// view).
-	pub url:       String,
+	pub url:           String,
 	/// The title the page reported last.
-	pub title:     String,
+	pub title:         String,
 	/// The app hides the page ([`WebDocument::set_web_hidden`]).
-	pub hidden:    bool,
+	pub hidden:        bool,
 	/// The document draws a still of the page in its place
 	/// ([`WebDocument::set_web_frozen`]): the native view does not show.
-	pub frozen:    bool,
+	pub frozen:        bool,
 	/// The driver shows a still of the page in its place because the host
 	/// cannot show the native view as the element shows (transformed, where
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
-	pub stand_in:  bool,
+	pub stand_in:      bool,
 	/// The driver covers the page with its still, blurred, because something
 	/// the document paints above it overlaps it ([`WebLayer::occluders`]),
 	/// which the native view would hide: the view stays live out of sight
 	/// meanwhile. Without a still the element's own content shows.
-	pub covered:   bool,
+	pub covered:       bool,
 	/// The page shows in the document itself: its engine draws it offscreen
 	/// and the element's screen draws its latest frame ([`Self::frame`]),
 	/// so it stacks, clips, fades and transforms like any content and is
 	/// never covered; its native view only takes input where nothing paints
 	/// over it. Set by the window's driver, on hosts whose engine allows it.
-	pub in_scene:  bool,
+	pub in_scene:      bool,
 	/// The latest frame of a page that shows in the document
 	/// ([`Self::in_scene`]): its image and device pixel size. The slot owns
 	/// it.
-	pub frame:     Option<(ImageKey, [u32; 2])>,
+	pub frame:         Option<(ImageKey, [u32; 2])>,
 	/// Its native view takes stills of the page: [`WebDocument::web_snapshot`]
 	/// answers, unless the capture fails (set by the window's driver as it
 	/// makes the view, on hosts that take them; never headless or on the
 	/// web).
-	pub stills:    bool,
+	pub stills:        bool,
 	/// The latest still of the page ([`WebEvent::Snapshot`]): its image and
 	/// device pixel size. The slot owns it: the next still, removing the
 	/// slot or [`WebDocument::release_web_still`] removes the image.
-	pub still:     Option<(ImageKey, [u32; 2])>,
+	pub still:         Option<(ImageKey, [u32; 2])>,
 	/// The page has keyboard focus: as last asked
 	/// ([`WebDocument::web_focus`]) or reported ([`WebEvent::Focus`]).
-	pub focused:   bool,
+	pub focused:       bool,
 	/// Where the page keeps its cookies and storage
 	/// ([`WebDocument::set_web_profile`]).
-	pub profile:   WebProfile,
+	pub profile:       WebProfile,
 	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
 	/// `None`: directly).
-	pub proxy:     Option<WebProxy>,
+	pub proxy:         Option<WebProxy>,
 	/// What the page needs of the engine that draws it
 	/// ([`WebDocument::set_web_needs`]).
-	pub needs:     WebNeeds,
+	pub needs:         WebNeeds,
 	/// The page zoom asked for ([`WebDocument::set_web_page_zoom`]; 1:
 	/// none).
-	pub page_zoom: f32,
+	pub page_zoom:     f32,
 	/// The page is isolated ([`WebDocument::set_web_isolated`]).
-	pub isolated:  bool,
+	pub isolated:      bool,
 	/// A plain Escape is the app's before the page's
 	/// ([`WebDocument::set_web_escapes`]).
-	pub escapes:   bool,
+	pub escapes:       bool,
 	/// While the element does not show, the size (CSS px) its page stays
 	/// live at out of sight ([`WebDocument::set_web_offstage`]); `None`: it
 	/// hides.
-	pub offstage:  Option<[f32; 2]>,
+	pub offstage:      Option<Size>,
 	/// Set while `url` changed since the driver last took the slot's
 	/// requests (a load owed): the address the page showed before it. A
 	/// report of that address meanwhile is the replaced page's, late
 	/// ([`take_in`]).
-	load:          Option<String>,
+	load:              Option<String>,
 	/// History and loading commands for the driver.
-	navs:          Vec<WebNav>,
+	navs:              Vec<WebNav>,
 	/// A keyboard focus change for the driver.
-	focus:         Option<bool>,
+	focus:             Option<bool>,
 	/// A still was asked for and not taken by the driver yet.
-	snapshot:      bool,
+	snapshot:          bool,
 	/// The Web Inspector was asked for and not opened by the driver yet.
-	inspect:       bool,
+	inspect:           bool,
 	/// The next still's pixels are kept for the app as this address's
 	/// ([`WebDocument::web_capture`]).
-	capture:       Option<String>,
+	capture:           Option<String>,
 	/// The pixels kept, until the app takes them
 	/// ([`WebDocument::take_web_capture`]).
-	captured:      Option<WebCapture>,
+	captured:          Option<WebCapture>,
 	/// The element's screen ([`crate::screen`]), once the driver made it,
 	/// and whether it is styled blurred.
 	pub(crate) screen: Option<(NodeId, bool)>,
@@ -580,7 +582,7 @@ pub trait WebDocument {
 	/// the user's sight (a browser automation drives it). `None` (the
 	/// default): the page hides while the element does not show, as a
 	/// background tab does. Ignored without a web view.
-	fn set_web_offstage(&mut self, node: NodeId, size: Option<[f32; 2]>);
+	fn set_web_offstage(&mut self, node: NodeId, size: Option<Size>);
 
 	/// Removes element `node`'s web view (removing the element does too).
 	fn unembed_web(&mut self, node: NodeId);
@@ -752,7 +754,7 @@ impl WebDocument for Document {
 		}
 	}
 
-	fn set_web_offstage(&mut self, node: NodeId, size: Option<[f32; 2]>) {
+	fn set_web_offstage(&mut self, node: NodeId, size: Option<Size>) {
 		if let Some(slot) = slot_mut(self, node)
 			&& slot.offstage != size
 		{
@@ -938,7 +940,7 @@ impl WebDocument for Document {
 const fn hidden(slot: &WebSlot) -> WebLayer {
 	let (size, offstage) = match slot.offstage {
 		Some(size) => (size, true),
-		None => ([0.0; 2], false),
+		None => (Size::ZERO, false),
 	};
 	WebLayer {
 		node: slot.node,
@@ -947,7 +949,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		transform: None,
 		zoom: 1.0,
 		page_zoom: slot.page_zoom,
-		radius: [0.0; 4],
+		radius: Corners::ZERO,
 		clip: None,
 		alpha: if offstage { 0.0 } else { 1.0 },
 		interactive: !offstage,
@@ -1226,13 +1228,17 @@ mod tests {
 	#[test]
 	fn an_offstage_page_stays_live_out_of_sight_only_while_its_element_does_not_show() {
 		let (mut doc, _, page) = scene("position:absolute;width:300px;height:200px");
-		doc.set_web_offstage(page, Some([1280.0, 800.0]));
+		doc.set_web_offstage(page, Some(Size::new(1280.0, 800.0)));
 		let shown = derive(&mut doc).0.remove(0);
-		assert_eq!(shown.rect, Some([0.0, 0.0, 300.0, 200.0]), "shown, it is where it shows");
+		assert_eq!(
+			shown.rect,
+			Some(Rect::new(0.0, 0.0, 300.0, 200.0)),
+			"shown, it is where it shows"
+		);
 		assert_eq!((shown.offstage, shown.interactive, shown.alpha), (false, true, 1.0));
 		doc.set_style(page, "display:none");
 		let off = derive(&mut doc).0.remove(0);
-		assert_eq!((off.rect, off.offstage, off.size), (None, true, [1280.0, 800.0]));
+		assert_eq!((off.rect, off.offstage, off.size), (None, true, Size::new(1280.0, 800.0)));
 		assert_eq!((off.alpha, off.interactive, off.wheel), (0.0, false, false), "invisible, inert");
 		doc.set_web_offstage(page, None);
 		let hidden = derive(&mut doc).0.remove(0);

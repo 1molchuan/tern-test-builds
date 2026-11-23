@@ -1107,7 +1107,7 @@ fn pick_menu(app: &mut Tern, id: u64, rows: Vec<MenuItem<Tern>>) {
 	};
 	let r = app.ui.rect(root);
 	let z = crate::view::zoom::factor(app);
-	menus::open_at(app, r.x + r.w / 2.0 - 120.0 * z, r.y + 48.0 * z, rows);
+	menus::open_at(app, r.center().x - 120.0 * z, r.y + 48.0 * z, rows);
 }
 
 /// The open dialog's `state`.

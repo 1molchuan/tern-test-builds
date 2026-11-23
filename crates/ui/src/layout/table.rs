@@ -17,6 +17,7 @@ use super::{
 use crate::{
 	Atom, AttrValue, NodeId, Tag,
 	css::{Keyword as K, Property as P},
+	gfx,
 };
 
 /// Chrome's default `border-spacing` for separated borders.
@@ -208,8 +209,8 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	} else {
 		SEPARATED_SPACING
 	};
-	let inset_w = b[1] + b[3] + p[1] + p[3];
-	let inset_h = b[0] + b[2] + p[0] + p[2];
+	let inset_w = b.horizontal() + p.horizontal();
+	let inset_h = b.vertical() + p.vertical();
 	let rows = rows(tree, table);
 	let (slots, columns) = grid(tree, &rows);
 
@@ -335,15 +336,15 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		heights[slot.row] = heights[slot.row].max(h);
 	}
 
-	let x0 = b[3] + p[3] + spacing;
-	let mut y = b[0] + p[0] + spacing;
+	let x0 = b.left + p.left + spacing;
+	let mut y = b.top + p.top + spacing;
 	let mut group: Option<(NodeId, f32)> = None;
 	let mut first_baseline = None;
 	let mut slots = slots.iter().peekable();
 	for (index, &(row_group, row)) in rows.iter().enumerate() {
 		if group.map(|(g, _)| Some(g)) != Some(row_group) {
 			if let Some((g, top)) = group.take() {
-				set_box(tree, g, [x0, top], [row_w, y - spacing - top]);
+				set_box(tree, g, gfx::Vec2::new(x0, top), gfx::Size::new(row_w, y - spacing - top));
 			}
 			group = row_group.map(|g| (g, y));
 		}
@@ -375,16 +376,16 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 				size:                Size { width: w, height },
 				scrollable_overflow: out.scrollable_overflow,
 				border:              Rect {
-					top:    cb[0],
-					right:  cb[1],
-					bottom: cb[2],
-					left:   cb[3],
+					top:    cb.top,
+					right:  cb.right,
+					bottom: cb.bottom,
+					left:   cb.left,
 				},
 				padding:             Rect {
-					top:    cp[0],
-					right:  cp[1],
-					bottom: cp[2],
-					left:   cp[3],
+					top:    cp.top,
+					right:  cp.right,
+					bottom: cp.bottom,
+					left:   cp.left,
 				},
 				margin:              Rect::ZERO,
 			};
@@ -393,18 +394,18 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		if perform {
 			let top = group.map_or_default(|(_, t)| t);
 			let origin = if row_group.is_some() {
-				[0.0, y - top]
+				gfx::Vec2::new(0.0, y - top)
 			} else {
-				[x0, y]
+				gfx::Vec2::new(x0, y)
 			};
-			set_box(tree, row, origin, [row_w, height]);
+			set_box(tree, row, origin, gfx::Size::new(row_w, height));
 		}
 		y += height + spacing;
 	}
 	if let Some((g, top)) = group {
-		set_box(tree, g, [x0, top], [row_w, y - spacing - top]);
+		set_box(tree, g, gfx::Vec2::new(x0, top), gfx::Size::new(row_w, y - spacing - top));
 	}
-	let mut height = y + b[2] + p[2];
+	let mut height = y + b.bottom + p.bottom;
 	if let Some(h) = cs.px_opt(P::Height, inputs.parent_size.height.unwrap_or(0.0)) {
 		height = height.max(if cs.is(P::BoxSizing, K::BorderBox) {
 			h
@@ -417,18 +418,18 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		baselines: Baselines::from_first(first_baseline),
 		..LayoutOutput::from_sizes(Size { width: table_w, height }, Rect {
 			left:   0.0,
-			right:  table_w - b[1] - b[3],
+			right:  table_w - b.horizontal(),
 			top:    0.0,
-			bottom: height - b[0] - b[2],
+			bottom: height - b.vertical(),
 		})
 	}
 }
 
 /// Sets a row or row group's unrounded box (no borders or padding of its own).
-fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: [f32; 2], size: [f32; 2]) {
+fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: gfx::Vec2, size: gfx::Size) {
 	tree.doc.nodes[node].layout.data.unrounded = Layout {
-		location: Point { x: origin[0], y: origin[1] },
-		size: Size { width: size[0], height: size[1] },
+		location: Point { x: origin.x, y: origin.y },
+		size: Size { width: size.w, height: size.h },
 		..Layout::ZERO
 	};
 	tree.wrote(tid(node));

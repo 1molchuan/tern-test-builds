@@ -81,7 +81,7 @@ pub struct Visibility {
 	pub activated:  bool,
 	/// Content-box size when last laid out unskipped
 	/// (`contain-intrinsic-size: auto`).
-	pub remembered: Option<[f32; 2]>,
+	pub remembered: Option<gfx::Size>,
 	/// Has `content-visibility: auto`.
 	pub auto:       bool,
 	/// First real measurement belongs to the current host layout batch.
@@ -266,21 +266,21 @@ fn clip_axes(node: &Node) -> [bool; 2] {
 }
 
 /// `node`'s padding box in viewport px, its border box at `origin`.
-fn padding_box(node: &Node, origin: [f32; 2]) -> gfx::Rect {
+fn padding_box(node: &Node, origin: gfx::Vec2) -> gfx::Rect {
 	let l = &node.layout;
 	gfx::Rect::new(
-		origin[0] + l.border[3],
-		origin[1] + l.border[0],
-		(l.width - l.border[1] - l.border[3]).max(0.0),
-		(l.height - l.border[0] - l.border[2]).max(0.0),
+		origin.x + l.border.left,
+		origin.y + l.border.top,
+		(l.width - l.border.left - l.border.right).max(0.0),
+		(l.height - l.border.top - l.border.bottom).max(0.0),
 	)
 }
 
 /// `rect` grown `k` times its extent (at least [`REACH_MIN`]) each way on
 /// each axis.
 fn reach(rect: gfx::Rect, k: f32) -> gfx::Rect {
-	let (dx, dy) = (k * rect.w.max(REACH_MIN), k * rect.h.max(REACH_MIN));
-	gfx::Rect::new(rect.x - dx, rect.y - dy, rect.w + 2.0 * dx, rect.h + 2.0 * dy)
+	let d = gfx::Vec2::new(rect.w.max(REACH_MIN), rect.h.max(REACH_MIN)) * k;
+	gfx::Rect::from_origin_size(rect.origin() - d, rect.size() + gfx::Size::from(d) * 2.0)
 }
 
 /// Where a box sits in the viewport: its border-box origin and the clips
@@ -288,14 +288,14 @@ fn reach(rect: gfx::Rect, k: f32) -> gfx::Rect {
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
 	/// Border-box origin.
-	pub origin:  [f32; 2],
+	pub origin:  gfx::Vec2,
 	/// What the box shows through (its clip viewport and reaches).
 	pub clip:    Clips,
 	/// What its children show through: `clip`, cut to its padding box along
 	/// the axes its `overflow` clips.
 	pub inner:   Clips,
 	/// Its children's coordinate origin: `origin` less its scroll offset.
-	pub content: [f32; 2],
+	pub content: gfx::Vec2,
 	/// Inside a mounted virtual item: auto content needs a real first
 	/// measurement before it may stand in at that remembered size.
 	pub item:    bool,
@@ -338,10 +338,10 @@ impl Geometry {
 			let node = &doc.nodes[n];
 			let l = &node.layout;
 			let (origin, clip) = match above {
-				Some(parent) => ([parent.content[0] + l.x, parent.content[1] + l.y], parent.inner),
+				Some(parent) => (parent.content + gfx::Vec2::new(l.x, l.y), parent.inner),
 				None => (
-					[l.x, l.y],
-					Clips::viewport(gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h)),
+					gfx::Vec2::new(l.x, l.y),
+					Clips::viewport(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport)),
 				),
 			};
 			let axes = clip_axes(node);
@@ -350,7 +350,7 @@ impl Geometry {
 			} else {
 				clip.cut(padding_box(node, origin), axes)
 			};
-			let content = [origin[0] - node.scroll[0], origin[1] - node.scroll[1]];
+			let content = origin - node.scroll;
 			let item = above.is_some_and(|parent| parent.item)
 				|| node
 					.parent
@@ -364,14 +364,13 @@ impl Geometry {
 	}
 }
 
-/// Whether border box `rect` (`[x, y, w, h]`) touches `clip`; never for an
-/// empty clip.
-fn touches(rect: [f32; 4], clip: gfx::Rect) -> bool {
+/// Whether border box `rect` touches `clip`; never for an empty clip.
+fn touches(rect: gfx::Rect, clip: gfx::Rect) -> bool {
 	!clip.is_empty()
-		&& rect[0] <= clip.right()
-		&& rect[0] + rect[2] >= clip.x
-		&& rect[1] <= clip.bottom()
-		&& rect[1] + rect[3] >= clip.y
+		&& rect.x <= clip.right()
+		&& rect.right() >= clip.x
+		&& rect.y <= clip.bottom()
+		&& rect.bottom() >= clip.y
 }
 
 /// Brings `content-visibility: auto` relevance and the windows of virtual
@@ -696,8 +695,7 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 	let Some(place) = geometry.place(doc, id) else {
 		return false;
 	};
-	let crate::gfx::Size { w, h } = doc.box_size(id);
-	let rect = [place.origin[0], place.origin[1], w, h];
+	let rect = gfx::Rect::from_origin_size(place.origin, doc.box_size(id));
 	let v = doc.nodes[id].visibility;
 	let near = touches(rect, place.clip.near);
 	if v.activated && near {
@@ -791,13 +789,13 @@ pub fn activate(doc: &mut Document, node: NodeId) {
 /// The coordinate origin and clip inherited by `node`'s children.
 /// Use one inline chunk per stack frame, so even a deeply nested path
 /// never spills the ancestor chain onto the heap.
-fn exact_inner(doc: &Document, mut node: NodeId) -> ([f32; 2], gfx::Rect) {
+fn exact_inner(doc: &Document, mut node: NodeId) -> (gfx::Vec2, gfx::Rect) {
 	const CHUNK: usize = 32;
 	let mut chain = SmallVec::<[NodeId; CHUNK]>::new();
 	let (mut content, mut clip) = loop {
 		chain.push(node);
 		let Some(parent) = layout::layout_parent(doc, node) else {
-			break ([0.0; 2], gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h));
+			break (gfx::Vec2::ZERO, gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport));
 		};
 		if chain.len() == CHUNK {
 			break exact_inner(doc, parent);
@@ -806,12 +804,12 @@ fn exact_inner(doc: &Document, mut node: NodeId) -> ([f32; 2], gfx::Rect) {
 	};
 	for &id in chain.iter().rev() {
 		let n = &doc.nodes[id];
-		let origin = [content[0] + n.layout.x, content[1] + n.layout.y];
+		let origin = content + gfx::Vec2::new(n.layout.x, n.layout.y);
 		let axes = clip_axes(n);
 		if axes != [false; 2] {
 			clip = cut(clip, padding_box(n, origin), axes);
 		}
-		content = [origin[0] - n.scroll[0], origin[1] - n.scroll[1]];
+		content = origin - n.scroll;
 	}
 	(content, clip)
 }
@@ -828,10 +826,10 @@ impl Document {
 			return None;
 		}
 		let (content, clip) = layout::layout_parent(self, node).map_or_else(
-			|| ([0.0; 2], gfx::Rect::new(0.0, 0.0, self.viewport.w, self.viewport.h)),
+			|| (gfx::Vec2::ZERO, gfx::Rect::from_origin_size(gfx::Vec2::ZERO, self.viewport)),
 			|parent| exact_inner(self, parent),
 		);
-		let (x, y) = (content[0] + l.x, content[1] + l.y);
+		let (x, y) = (content.x + l.x, content.y + l.y);
 		let top = (clip.y - y).clamp(0.0, l.height);
 		let across = clip.w > 0.0 && x <= clip.right() && x + l.width >= clip.x;
 		if !across {
@@ -903,7 +901,7 @@ mod tests {
 			for node in [leaf, fixed] {
 				let place = Geometry::default().place(&doc, node).expect("laid-out box");
 				let clip = place.clip.exact;
-				let [x, y] = place.origin;
+				let gfx::Vec2 { x, y } = place.origin;
 				let gfx::Size { w, h } = doc.box_size(node);
 				let top = (clip.y - y).clamp(0.0, h);
 				let across = clip.w > 0.0 && x <= clip.right() && x + w >= clip.x;

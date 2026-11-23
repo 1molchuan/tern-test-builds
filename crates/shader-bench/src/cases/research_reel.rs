@@ -8,6 +8,7 @@
 
 use std::ops::Range;
 
+use stencil_color::{PremulRgba, Rgba};
 use stencil_gfx::{
 	Gpu,
 	gpu::{
@@ -16,6 +17,7 @@ use stencil_gfx::{
 		TextureDesc, TextureWrite, Topology, Uses, VertexFormat, VertexLayout,
 	},
 };
+use stencil_math::{Rect, Size, Vec2};
 
 use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture, uniform_buffer};
 
@@ -39,9 +41,36 @@ pub fn cases() -> Vec<Case> {
 
 /// `RectInst`: pos, size, color, params (radius, softness, border width,
 /// rotation), border color.
-type RectInst = [f32; 16];
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct RectInst {
+	/// Top-left, device px.
+	pos:    Vec2,
+	/// Size, device px.
+	size:   Size,
+	/// Fill color.
+	color:  Rgba,
+	/// `(radius, softness, border width, rotation)`.
+	params: [f32; 4],
+	/// Border color.
+	border: Rgba,
+}
+
 /// `GlyphInst`: pos, size, uv (atlas texels), color, slant.
-type GlyphInst = [f32; 11];
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GlyphInst {
+	/// Top-left, device px.
+	pos:   Vec2,
+	/// Size, device px.
+	size:  Vec2,
+	/// Atlas texel origin.
+	uv:    Vec2,
+	/// Glyph color.
+	color: Rgba,
+	/// Slant.
+	slant: f32,
+}
 
 /// `RectIn`'s attributes, as `rect_attrs`.
 const RECT_ATTRS: [Attribute; 5] = [
@@ -114,7 +143,8 @@ impl Reel {
 			mips:       Filter::Nearest,
 			anisotropy: 1,
 		});
-		let globals: [f32; 4] = [SIZE[0] as f32, SIZE[1] as f32, ATLAS as f32, ATLAS as f32];
+		let globals: [Size; 2] =
+			[Size::new(SIZE[0] as f32, SIZE[1] as f32), Size::new(ATLAS as f32, ATLAS as f32)];
 		let buffer = uniform_buffer(gpu, "research reel globals", bytemuck::cast_slice(&globals));
 		let globals_entry = [Entry {
 			binding: 0,
@@ -183,10 +213,10 @@ impl Reel {
 
 impl RawFrame for Reel {
 	fn encode(&mut self, _: &Gpu, commands: &mut gpu::Commands, stamps: &Stamps) {
-		let [r, g, b, _] = BG_BASE;
+		let Rgba([r, g, b, _]) = BG_BASE;
 		let mut pass = commands.pass(&PassDesc {
 			stamp: stamps.only(),
-			..PassDesc::new("research reel", &self.target, Load::Clear([r, g, b, 1.0]))
+			..PassDesc::new("research reel", &self.target, Load::Clear(PremulRgba([r, g, b, 1.0])))
 		});
 		pass.bind(0, &self.globals, &[]);
 		for batch in &self.batches {
@@ -226,11 +256,11 @@ struct Batch {
 /// `RectStyle`.
 #[derive(Clone, Copy, Default)]
 struct Style {
-	color:        [f32; 4],
+	color:        Rgba,
 	radius:       f32,
 	softness:     f32,
 	border:       f32,
-	border_color: [f32; 4],
+	border_color: Rgba,
 	rotation:     f32,
 }
 
@@ -240,19 +270,19 @@ struct List {
 	rects:       Vec<RectInst>,
 	glyphs:      Vec<GlyphInst>,
 	batches:     Vec<Batch>,
-	clip:        Option<[f32; 4]>,
+	clip:        Option<Rect>,
 	rect_start:  u32,
 	glyph_start: u32,
 }
 
 /// A rect in logical px, as device px.
-fn lr(x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
-	[x * S, y * S, w * S, h * S]
+fn lr(x: f32, y: f32, w: f32, h: f32) -> Rect {
+	Rect::new(x * S, y * S, w * S, h * S)
 }
 
 impl List {
 	/// Switches the scissor rect; splits the batch when it changes.
-	fn set_clip(&mut self, clip: Option<[f32; 4]>) {
+	fn set_clip(&mut self, clip: Option<Rect>) {
 		if self.clip != clip {
 			self.close();
 			self.clip = clip;
@@ -265,11 +295,11 @@ impl List {
 		let glyphs = self.glyph_start..self.glyphs.len() as u32;
 		if !rects.is_empty() || !glyphs.is_empty() {
 			let [w, h] = SIZE;
-			let [cx, cy, cw, ch] = self.clip.unwrap_or([0.0, 0.0, w as f32, h as f32]);
-			let x = (cx.max(0.0) as u32).min(w);
-			let y = (cy.max(0.0) as u32).min(h);
-			let right = ((cx + cw).max(0.0) as u32).min(w);
-			let bottom = ((cy + ch).max(0.0) as u32).min(h);
+			let clip = self.clip.unwrap_or(Rect::new(0.0, 0.0, w as f32, h as f32));
+			let x = (clip.x.max(0.0) as u32).min(w);
+			let y = (clip.y.max(0.0) as u32).min(h);
+			let right = ((clip.x + clip.w).max(0.0) as u32).min(w);
+			let bottom = ((clip.y + clip.h).max(0.0) as u32).min(h);
 			self.batches.push(Batch {
 				clip: [x, y, right.saturating_sub(x), bottom.saturating_sub(y)],
 				rects,
@@ -281,33 +311,34 @@ impl List {
 	}
 
 	/// `rect_ex`.
-	fn rect(&mut self, r: [f32; 4], s: Style) {
-		if (r[2] <= 0.0 || r[3] <= 0.0) && s.softness <= 0.0 {
+	fn rect(&mut self, r: Rect, s: Style) {
+		if (r.w <= 0.0 || r.h <= 0.0) && s.softness <= 0.0 {
 			return;
 		}
-		let [cr, cg, cb, ca] = s.color;
-		let [br, bg, bb, ba] = s.border_color;
-		self.rects.push([
-			r[0], r[1], r[2], r[3], cr, cg, cb, ca, s.radius, s.softness, s.border, s.rotation, br,
-			bg, bb, ba,
-		]);
+		self.rects.push(RectInst {
+			pos:    r.origin(),
+			size:   r.size(),
+			color:  s.color,
+			params: [s.radius, s.softness, s.border, s.rotation],
+			border: s.border_color,
+		});
 	}
 
-	fn fill(&mut self, r: [f32; 4], color: [f32; 4]) {
+	fn fill(&mut self, r: Rect, color: Rgba) {
 		self.rect(r, Style { color, ..Style::default() });
 	}
 
-	fn rrect(&mut self, r: [f32; 4], color: [f32; 4], radius: f32) {
+	fn rrect(&mut self, r: Rect, color: Rgba, radius: f32) {
 		self.rect(r, Style { color, radius, ..Style::default() });
 	}
 
-	fn border(&mut self, r: [f32; 4], radius: f32, width: f32, color: [f32; 4]) {
+	fn border(&mut self, r: Rect, radius: f32, width: f32, color: Rgba) {
 		self.rect(r, Style { radius, border: width, border_color: color, ..Style::default() });
 	}
 
 	/// Soft drop shadow behind a panel of radius `radius`.
-	fn shadow(&mut self, r: [f32; 4], radius: f32, softness: f32, color: [f32; 4], dy: f32) {
-		self.rect([r[0], r[1] + dy, r[2], r[3]], Style {
+	fn shadow(&mut self, r: Rect, radius: f32, softness: f32, color: Rgba, dy: f32) {
+		self.rect(r.translate(0.0, dy), Style {
 			color,
 			radius: radius + softness * 0.5,
 			softness,
@@ -316,27 +347,32 @@ impl List {
 	}
 
 	/// A stroke from `a` to `b`: a rotated rounded rect.
-	fn line(&mut self, a: [f32; 2], b: [f32; 2], width: f32, color: [f32; 4]) {
-		let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-		let len = dx.hypot(dy);
+	fn line(&mut self, a: Vec2, b: Vec2, width: f32, color: Rgba) {
+		let d = b - a;
+		let len = d.length();
 		if len < 0.01 {
 			return;
 		}
-		let (cx, cy) = ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5);
-		self.rect([cx - len * 0.5, cy - width * 0.5, len, width], Style {
+		let mid = (a + b) * 0.5;
+		self.rect(Rect::from_center_size(mid, Size::new(len, width)), Style {
 			color,
 			radius: width * 0.5,
-			rotation: dy.atan2(dx),
+			rotation: d.to_angle(),
 			..Style::default()
 		});
 	}
 
-	fn circle(&mut self, cx: f32, cy: f32, d: f32, color: [f32; 4]) {
-		self.rrect([cx - d * 0.5, cy - d * 0.5, d, d], color, d * 0.5);
+	fn circle(&mut self, cx: f32, cy: f32, d: f32, color: Rgba) {
+		self.rrect(Rect::from_center_size(Vec2::new(cx, cy), Size::new(d, d)), color, d * 0.5);
 	}
 
-	fn ring(&mut self, cx: f32, cy: f32, d: f32, width: f32, color: [f32; 4]) {
-		self.border([cx - d * 0.5, cy - d * 0.5, d, d], d * 0.5, width, color);
+	fn ring(&mut self, cx: f32, cy: f32, d: f32, width: f32, color: Rgba) {
+		self.border(
+			Rect::from_center_size(Vec2::new(cx, cy), Size::new(d, d)),
+			d * 0.5,
+			width,
+			color,
+		);
 	}
 
 	/// Seals the last batch.
@@ -348,43 +384,43 @@ impl List {
 
 // ------------------------------------------------------------------ colors
 
-const fn hex(rgb: u32, a: f32) -> [f32; 4] {
-	[
+const fn hex(rgb: u32, a: f32) -> Rgba {
+	Rgba::new(
 		((rgb >> 16) & 0xff) as f32 / 255.0,
 		((rgb >> 8) & 0xff) as f32 / 255.0,
 		(rgb & 0xff) as f32 / 255.0,
 		a,
-	]
+	)
 }
 
-const BG_BASE: [f32; 4] = hex(0x0a0c12, 1.0);
-const BG_EDITOR: [f32; 4] = hex(0x0d1017, 1.0);
-const BG_PANEL: [f32; 4] = hex(0x0b0e15, 1.0);
-const BG_FLOAT: [f32; 4] = hex(0x141926, 1.0);
-const BG_HOVER: [f32; 4] = hex(0xffffff, 0.045);
-const BG_ACTIVE: [f32; 4] = hex(0x7aa2f7, 0.12);
-const BORDER: [f32; 4] = hex(0xffffff, 0.07);
-const BORDER_FOCUS: [f32; 4] = hex(0x7aa2f7, 0.55);
-const SHADOW: [f32; 4] = hex(0x000000, 0.44);
-const FG: [f32; 4] = hex(0xc9d1e3, 1.0);
-const FG_MUTED: [f32; 4] = hex(0x8a93a8, 1.0);
-const FG_FAINT: [f32; 4] = hex(0x596079, 1.0);
-const ACCENT: [f32; 4] = hex(0x7aa2f7, 1.0);
-const CYAN: [f32; 4] = hex(0x7dcfff, 1.0);
-const GREEN: [f32; 4] = hex(0x9ece6a, 1.0);
-const YELLOW: [f32; 4] = hex(0xe0af68, 1.0);
-const ORANGE: [f32; 4] = hex(0xff9e64, 1.0);
-const RED: [f32; 4] = hex(0xf7768e, 1.0);
-const PURPLE: [f32; 4] = hex(0xbb9af7, 1.0);
-const TEAL: [f32; 4] = hex(0x73daca, 1.0);
-const SELECTION: [f32; 4] = hex(0x7aa2f7, 0.24);
-const LINE_HIGHLIGHT: [f32; 4] = hex(0xffffff, 0.032);
-const CARET: [f32; 4] = hex(0x82aaff, 1.0);
-const INDENT_GUIDE: [f32; 4] = hex(0xffffff, 0.05);
-const SCROLLBAR: [f32; 4] = hex(0xaab6d8, 0.28);
-const COMMENT: [f32; 4] = hex(0x565f89, 1.0);
-const PUNCT: [f32; 4] = hex(0x7480a8, 1.0);
-const PALETTE: [[f32; 4]; 8] = [ACCENT, CYAN, GREEN, YELLOW, ORANGE, RED, PURPLE, TEAL];
+const BG_BASE: Rgba = hex(0x0a0c12, 1.0);
+const BG_EDITOR: Rgba = hex(0x0d1017, 1.0);
+const BG_PANEL: Rgba = hex(0x0b0e15, 1.0);
+const BG_FLOAT: Rgba = hex(0x141926, 1.0);
+const BG_HOVER: Rgba = hex(0xffffff, 0.045);
+const BG_ACTIVE: Rgba = hex(0x7aa2f7, 0.12);
+const BORDER: Rgba = hex(0xffffff, 0.07);
+const BORDER_FOCUS: Rgba = hex(0x7aa2f7, 0.55);
+const SHADOW: Rgba = hex(0x000000, 0.44);
+const FG: Rgba = hex(0xc9d1e3, 1.0);
+const FG_MUTED: Rgba = hex(0x8a93a8, 1.0);
+const FG_FAINT: Rgba = hex(0x596079, 1.0);
+const ACCENT: Rgba = hex(0x7aa2f7, 1.0);
+const CYAN: Rgba = hex(0x7dcfff, 1.0);
+const GREEN: Rgba = hex(0x9ece6a, 1.0);
+const YELLOW: Rgba = hex(0xe0af68, 1.0);
+const ORANGE: Rgba = hex(0xff9e64, 1.0);
+const RED: Rgba = hex(0xf7768e, 1.0);
+const PURPLE: Rgba = hex(0xbb9af7, 1.0);
+const TEAL: Rgba = hex(0x73daca, 1.0);
+const SELECTION: Rgba = hex(0x7aa2f7, 0.24);
+const LINE_HIGHLIGHT: Rgba = hex(0xffffff, 0.032);
+const CARET: Rgba = hex(0x82aaff, 1.0);
+const INDENT_GUIDE: Rgba = hex(0xffffff, 0.05);
+const SCROLLBAR: Rgba = hex(0xaab6d8, 0.28);
+const COMMENT: Rgba = hex(0x565f89, 1.0);
+const PUNCT: Rgba = hex(0x7480a8, 1.0);
+const PALETTE: [Rgba; 8] = [ACCENT, CYAN, GREEN, YELLOW, ORANGE, RED, PURPLE, TEAL];
 
 /// The oblique shear of comments (`editor_view`).
 const OBLIQUE: f32 = 0.21;
@@ -411,8 +447,8 @@ impl Rng {
 /// A rasterized glyph: its atlas texel, size and placement.
 #[derive(Clone, Copy, Default)]
 struct Cached {
-	uv:   [f32; 2],
-	size: [f32; 2],
+	uv:   Vec2,
+	size: Size,
 	left: f32,
 	top:  f32,
 }
@@ -453,8 +489,8 @@ impl Atlas {
 						.copy_from_slice(&data[(gy * w) as usize..((gy + 1) * w) as usize]);
 				}
 				*slot = Cached {
-					uv:   [x as f32, y as f32],
-					size: [w as f32, h as f32],
+					uv:   Vec2::new(x as f32, y as f32),
+					size: Size::new(w as f32, h as f32),
 					left: (px * 0.06).round(),
 					top:  top as f32,
 				};
@@ -479,7 +515,7 @@ impl Atlas {
 		y: f32,
 		line_h: f32,
 		text: &str,
-		color: [f32; 4],
+		color: Rgba,
 		slant: f32,
 	) -> f32 {
 		let face = &self.faces[face];
@@ -497,24 +533,17 @@ impl Atlas {
 				};
 				continue;
 			};
-			let [r, gr, b, a] = color;
-			list.glyphs.push([
-				pen.floor() + g.left,
-				(baseline - g.top).round(),
-				g.size[0],
-				g.size[1],
-				g.uv[0],
-				g.uv[1],
-				r,
-				gr,
-				b,
-				a,
+			list.glyphs.push(GlyphInst {
+				pos: Vec2::new(pen.floor() + g.left, (baseline - g.top).round()),
+				size: Vec2::from(g.size),
+				uv: g.uv,
+				color,
 				slant,
-			]);
+			});
 			pen += if face.mono {
 				face.px * 0.6
 			} else {
-				g.size[0] + g.left * 2.0
+				g.size.w + g.left * 2.0
 			};
 		}
 		pen
@@ -608,7 +637,7 @@ const WORDS: [&str; 10] =
 
 /// One pseudo-Rust line of up to `cols` columns: indentation and colored
 /// tokens; every few lines a comment in the oblique face.
-fn code_line(rng: &mut Rng, cols: u32) -> (u32, Vec<(String, [f32; 4], f32)>) {
+fn code_line(rng: &mut Rng, cols: u32) -> (u32, Vec<(String, Rgba, f32)>) {
 	let indent = rng.below(4) * 4;
 	let len = 12 + rng.below(cols.saturating_sub(indent + 12).max(1));
 	let mut tokens = Vec::new();
@@ -648,7 +677,7 @@ fn frame() -> (List, Vec<u8>) {
 	l.fill(lr(0.0, 0.0, 1280.0, 800.0), BG_BASE);
 	// Title bar and tabs.
 	l.fill(lr(0.0, 0.0, 1280.0, 34.0), BG_PANEL);
-	l.fill([0.0, 34.0 * S - 1.0, 1280.0 * S, 1.0], BORDER);
+	l.fill(Rect::new(0.0, 34.0 * S - 1.0, 1280.0 * S, 1.0), BORDER);
 	for (i, color) in [RED, YELLOW, GREEN].into_iter().enumerate() {
 		l.circle((20.0 + i as f32 * 20.0) * S, 17.0 * S, 12.0 * S, color);
 	}
@@ -665,12 +694,12 @@ fn frame() -> (List, Vec<u8>) {
 		let color = if i == 1 { FG } else { FG_MUTED };
 		atlas.text(&mut l, UI, (x + 14.0) * S, 4.0 * S, 30.0 * S, &name, color, 0.0);
 		let (cx, cy, r) = ((x + 134.0) * S, 19.0 * S, 4.0 * S);
-		l.line([cx - r, cy - r], [cx + r, cy + r], 1.5 * S, FG_FAINT);
-		l.line([cx - r, cy + r], [cx + r, cy - r], 1.5 * S, FG_FAINT);
+		l.line(Vec2::new(cx - r, cy - r), Vec2::new(cx + r, cy + r), 1.5 * S, FG_FAINT);
+		l.line(Vec2::new(cx - r, cy + r), Vec2::new(cx + r, cy - r), 1.5 * S, FG_FAINT);
 	}
 	// File tree.
 	l.fill(lr(0.0, 34.0, 240.0, 742.0), BG_PANEL);
-	l.fill([240.0 * S - 1.0, 34.0 * S, 1.0, 742.0 * S], BORDER);
+	l.fill(Rect::new(240.0 * S - 1.0, 34.0 * S, 1.0, 742.0 * S), BORDER);
 	l.set_clip(Some(lr(0.0, 34.0, 240.0, 742.0)));
 	for row in 0..31 {
 		let y = 40.0 + row as f32 * 24.0;
@@ -682,8 +711,8 @@ fn frame() -> (List, Vec<u8>) {
 		let x = 12.0 + depth * 12.0;
 		if rng.below(3) == 0 {
 			let (cx, cy, r) = ((x + 6.0) * S, (y + 12.0) * S, 3.0 * S);
-			l.line([cx - r, cy - r * 0.5], [cx, cy + r * 0.5], 1.5 * S, FG_MUTED);
-			l.line([cx, cy + r * 0.5], [cx + r, cy - r * 0.5], 1.5 * S, FG_MUTED);
+			l.line(Vec2::new(cx - r, cy - r * 0.5), Vec2::new(cx, cy + r * 0.5), 1.5 * S, FG_MUTED);
+			l.line(Vec2::new(cx, cy + r * 0.5), Vec2::new(cx + r, cy - r * 0.5), 1.5 * S, FG_MUTED);
 		} else {
 			l.circle((x + 6.0) * S, (y + 12.0) * S, 8.0 * S, PALETTE[rng.below(8) as usize]);
 		}
@@ -700,12 +729,12 @@ fn frame() -> (List, Vec<u8>) {
 		let y = (42.0 + row as f32 * 20.0) * S;
 		let line_h = 20.0 * S;
 		if row == 12 {
-			l.fill([240.0 * S, y, 1040.0 * S, line_h], LINE_HIGHLIGHT);
+			l.fill(Rect::new(240.0 * S, y, 1040.0 * S, line_h), LINE_HIGHLIGHT);
 		}
 		if (15..19).contains(&row) {
 			let from = if row == 15 { 380.0 * S } else { 300.0 * S };
 			let to = if row == 18 { 620.0 * S } else { 1100.0 * S };
-			l.rrect([from, y, to - from, line_h], SELECTION, 3.0 * S);
+			l.rrect(Rect::new(from, y, to - from, line_h), SELECTION, 3.0 * S);
 		}
 		let number = format!("{:>4}", row + 101);
 		let color = if row == 12 { FG_MUTED } else { FG_FAINT };
@@ -713,21 +742,21 @@ fn frame() -> (List, Vec<u8>) {
 		let (indent, tokens) = code_line(&mut rng, 64);
 		let x0 = 310.0 * S;
 		for level in 0..indent / 4 {
-			l.fill([x0 + (level * 4) as f32 * advance, y, 1.0, line_h], INDENT_GUIDE);
+			l.fill(Rect::new(x0 + (level * 4) as f32 * advance, y, 1.0, line_h), INDENT_GUIDE);
 		}
 		let mut pen = x0 + indent as f32 * advance;
 		for (token, color, slant) in &tokens {
 			pen = atlas.text(&mut l, MONO, pen, y, line_h, token, *color, *slant);
 		}
 		if row == 12 {
-			l.fill([pen + 2.0, y + 2.0 * S, 2.0 * S, line_h - 4.0 * S], CARET);
+			l.fill(Rect::new(pen + 2.0, y + 2.0 * S, 2.0 * S, line_h - 4.0 * S), CARET);
 		}
 	}
 	l.rrect(lr(1268.0, 60.0, 8.0, 160.0), SCROLLBAR, 4.0 * S);
 	// Status bar.
 	l.set_clip(None);
 	l.fill(lr(0.0, 776.0, 1280.0, 24.0), BG_PANEL);
-	l.fill([0.0, 776.0 * S, 1280.0 * S, 1.0], BORDER);
+	l.fill(Rect::new(0.0, 776.0 * S, 1280.0 * S, 1.0), BORDER);
 	let mut pen = 12.0 * S;
 	for item in ["main", "Ln 113, Col 24", "UTF-8", "Rust", "Spaces: 4"] {
 		pen = atlas.text(&mut l, UI, pen, 776.0 * S, 24.0 * S, item, FG_MUTED, 0.0) + 18.0 * S;
@@ -743,7 +772,7 @@ fn frame() -> (List, Vec<u8>) {
 	l.rrect(input, BG_EDITOR, 6.0 * S);
 	l.border(input, 6.0 * S, 1.0, BORDER_FOCUS);
 	let end = atlas.text(&mut l, UI, 364.0 * S, 92.0 * S, 32.0 * S, "> render batch", FG, 0.0);
-	l.fill([end + 2.0, 99.0 * S, 1.5 * S, 18.0 * S], CARET);
+	l.fill(Rect::new(end + 2.0, 99.0 * S, 1.5 * S, 18.0 * S), CARET);
 	for i in 0..10 {
 		let y = 132.0 + i as f32 * 32.0;
 		if i == 2 {
@@ -774,25 +803,28 @@ fn frame() -> (List, Vec<u8>) {
 fn rects() -> (List, Vec<u8>) {
 	let mut l = List::default();
 	let mut rng = Rng(0xec7);
-	l.fill([0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32], BG_EDITOR);
+	l.fill(Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32), BG_EDITOR);
 	for row in 0..20 {
 		for col in 0..32 {
 			let i = row * 32 + col;
 			let side = 96.0 - (i % 3) as f32 * 16.0;
-			let [r, g, b, _] = PALETTE[(i % 8) as usize];
-			l.rect([col as f32 * 80.0 - 8.0, row as f32 * 80.0 - 8.0, side, side * 0.8], Style {
-				color:        [r, g, b, 0.8],
-				radius:       [0.0, 6.0, 16.0, 30.0, 200.0][(i % 5) as usize],
-				softness:     if i % 11 == 0 { 2.0 } else { 0.0 },
-				border:       [0.0, 0.0, 2.0, 6.0][(i / 5 % 4) as usize],
-				border_color: FG,
-				rotation:     if i % 7 == 0 { i as f32 * 0.37 } else { 0.0 },
-			});
+			let Rgba([r, g, b, _]) = PALETTE[(i % 8) as usize];
+			l.rect(
+				Rect::new(col as f32 * 80.0 - 8.0, row as f32 * 80.0 - 8.0, side, side * 0.8),
+				Style {
+					color:        Rgba::new(r, g, b, 0.8),
+					radius:       [0.0, 6.0, 16.0, 30.0, 200.0][(i % 5) as usize],
+					softness:     if i % 11 == 0 { 2.0 } else { 0.0 },
+					border:       [0.0, 0.0, 2.0, 6.0][(i / 5 % 4) as usize],
+					border_color: FG,
+					rotation:     if i % 7 == 0 { i as f32 * 0.37 } else { 0.0 },
+				},
+			);
 		}
 	}
 	for _ in 0..120 {
-		let a = [rng.below(SIZE[0]) as f32, rng.below(SIZE[1]) as f32];
-		let b = [a[0] + rng.below(800) as f32 - 400.0, a[1] + rng.below(800) as f32 - 400.0];
+		let a = Vec2::new(rng.below(SIZE[0]) as f32, rng.below(SIZE[1]) as f32);
+		let b = a + Vec2::new(rng.below(800) as f32 - 400.0, rng.below(800) as f32 - 400.0);
 		l.line(a, b, 3.0 + rng.below(6) as f32, PALETTE[rng.below(8) as usize]);
 	}
 	for i in 0..200 {
@@ -811,17 +843,17 @@ fn rects() -> (List, Vec<u8>) {
 /// softnesses) behind bordered cards, and a modal's wide shadow on top.
 fn shadows() -> (List, Vec<u8>) {
 	let mut l = List::default();
-	l.fill([0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32], BG_BASE);
+	l.fill(Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32), BG_BASE);
 	for row in 0..4 {
 		for col in 0..6 {
-			let card = [60.0 + col as f32 * 420.0, 60.0 + row as f32 * 380.0, 340.0, 300.0];
+			let card = Rect::new(60.0 + col as f32 * 420.0, 60.0 + row as f32 * 380.0, 340.0, 300.0);
 			let softness = [24.0, 36.0, 48.0, 64.0][(row + col) % 4];
 			l.shadow(card, 16.0, softness, SHADOW, 12.0);
 			l.rrect(card, BG_FLOAT, 16.0);
 			l.border(card, 16.0, 1.0, BORDER);
 		}
 	}
-	let modal = [580.0, 300.0, 1400.0, 900.0];
+	let modal = Rect::new(580.0, 300.0, 1400.0, 900.0);
 	l.shadow(modal, 20.0, 80.0, SHADOW, 24.0);
 	l.rrect(modal, BG_FLOAT, 20.0);
 	l.border(modal, 20.0, 2.0, BORDER_FOCUS);
@@ -833,7 +865,7 @@ fn text() -> (List, Vec<u8>) {
 	let atlas = Atlas::new();
 	let mut l = List::default();
 	let mut rng = Rng(0x7e47);
-	l.fill([0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32], BG_EDITOR);
+	l.fill(Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32), BG_EDITOR);
 	let advance = atlas.faces[MONO].px * 0.6;
 	let line_h = 20.0 * S;
 	for row in 0..40 {

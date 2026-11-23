@@ -5,7 +5,7 @@
 use stencil_color::Rgba;
 use stencil_ui::{
 	PaintCx, Painted,
-	gfx::{Paint, Radii, Rect},
+	gfx::{Paint, Radii, Rect, Size, Vec2},
 };
 
 use super::model::CellLook;
@@ -35,8 +35,8 @@ pub struct GridLook {
 
 impl GridLook {
 	/// The grid node's size in CSS px.
-	pub fn size(&self) -> [f32; 2] {
-		[extent(self.columns), extent(self.rows)]
+	pub fn size(&self) -> Size {
+		Size::new(extent(self.columns), extent(self.rows))
 	}
 }
 
@@ -46,7 +46,10 @@ impl Painted for GridLook {
 		for (index, cell) in self.cells.iter().enumerate() {
 			let index = i32::try_from(index).unwrap_or(i32::MAX);
 			let (x, y) = (index % self.columns.max(1), index / self.columns.max(1));
-			let rect = Rect { x: origin.x + offset(x), y: origin.y + offset(y), w: CELL, h: CELL };
+			let rect = Rect::from_origin_size(
+				origin.origin() + Vec2::new(offset(x), offset(y)),
+				Size::new(CELL, CELL),
+			);
 			let opacity = if cell.paintable { 1.0 } else { DIMMED };
 			let fill = Rgba::from(cell.color).with_alpha(cell.alpha * opacity);
 			cx.scene.fill(rect, Radii::ZERO, &Paint::Solid(fill));
@@ -93,6 +96,6 @@ mod tests {
 	#[test]
 	fn the_node_fits_its_cells() {
 		let look = GridLook { columns: 22, rows: 18, cells: Vec::new() };
-		assert_eq!(look.size(), [4.0 + 22.0 * 22.0 + 21.0, 4.0 + 18.0 * 22.0 + 17.0]);
+		assert_eq!(look.size(), Size::new(4.0 + 22.0 * 22.0 + 21.0, 4.0 + 18.0 * 22.0 + 17.0));
 	}
 }

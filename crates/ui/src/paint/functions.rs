@@ -38,11 +38,11 @@ pub type FilterActive = fn(&ComputedStyle, &[Value]) -> bool;
 /// The bounds (border-box px) a registered filter function's output reaches
 /// for an element styled so, of the size given, whose input reaches the
 /// bounds given.
-pub type FilterReach = fn(&ComputedStyle, &[Value], [f32; 2], gfx::Rect) -> gfx::Rect;
+pub type FilterReach = fn(&ComputedStyle, &[Value], gfx::Size, gfx::Rect) -> gfx::Rect;
 
 /// What a registered image function paints over a tile of a size (CSS px),
 /// its geometry relative to the tile's top-left; `None` paints nothing.
-pub type ImageToGfx = fn(&ComputedStyle, &[Value], [f32; 2]) -> Option<gfx::Paint>;
+pub type ImageToGfx = fn(&ComputedStyle, &[Value], gfx::Size) -> Option<gfx::Paint>;
 
 /// A paint source: draws a `paint()` image into [`PaintCx::content`] (the
 /// image's tile in the layer's positioning area, clipped to its painting
@@ -104,10 +104,10 @@ pub struct LayerShape {
 	pub has:    fn(&ComputedStyle) -> bool,
 	/// The shape over a border box of the size given, in border-box px
 	/// (asked only for styles [`Self::has`] accepts).
-	pub shape:  fn(&ComputedStyle, [f32; 2]) -> Option<gfx::ShapeSet>,
+	pub shape:  fn(&ComputedStyle, gfx::Size) -> Option<gfx::ShapeSet>,
 	/// Its extent over a border box of the size given, without building
 	/// geometry.
-	pub bounds: fn(&ComputedStyle, [f32; 2]) -> Option<gfx::Rect>,
+	pub bounds: fn(&ComputedStyle, gfx::Size) -> Option<gfx::Rect>,
 	/// Whether two styles declare the same shape (relative lengths aside),
 	/// so a cached one built for the first still holds for the second.
 	pub same:   fn(&ComputedStyle, &ComputedStyle) -> bool,
@@ -127,7 +127,7 @@ pub struct FilterCx<'a> {
 	/// The function's index in that list.
 	pub index:           usize,
 	/// The element's border-box size (CSS px).
-	pub size:            [f32; 2],
+	pub size:            gfx::Size,
 	/// The bounds of what the filter takes, in border-box px.
 	pub bounds:          gfx::Rect,
 	/// Texels per CSS px of the layer's raster.
@@ -161,13 +161,13 @@ impl FilterCx<'_> {
 	/// its rounded border box as one; built once and kept while its style
 	/// and size hold.
 	pub fn shape(&self) -> gfx::ShapeSet {
-		super::filters::cached_shape(self.doc, self.node, self.style, self.size[0], self.size[1])
+		super::filters::cached_shape(self.doc, self.node, self.style, self.size.w, self.size.h)
 	}
 
 	/// The paint an `<image>` (a gradient or registered image function)
 	/// makes over a box of `size`, its geometry relative to the box.
-	pub fn image_paint(&self, image: &css::Image, size: [f32; 2]) -> Option<gfx::Paint> {
-		super::background::gradient_paint(image, size[0], size[1], self.style)
+	pub fn image_paint(&self, image: &css::Image, size: gfx::Size) -> Option<gfx::Paint> {
+		super::background::gradient_paint(image, size.w, size.h, self.style)
 	}
 
 	/// Draws URL image `url` (text-free `data:` SVG, or what the document's
@@ -378,7 +378,7 @@ pub fn image(
 	style: &ComputedStyle,
 	id: ImageFnId,
 	args: &[Value],
-	size: [f32; 2],
+	size: gfx::Size,
 ) -> Option<gfx::Paint> {
 	IMAGES[id.index()].get()?(style, args, size)
 }

@@ -994,9 +994,9 @@ impl Pointer {
 				sink.cursor(self.current());
 			}
 		}
-		if moved && let Some((x, y)) = self.position() {
+		if moved && let Some(at) = self.position() {
 			for sink in sinks {
-				sink.cursor_at(x, y);
+				sink.cursor_at(at.x, at.y);
 			}
 		}
 	}
@@ -1005,8 +1005,8 @@ impl Pointer {
 	fn replay(&self, viewers: &[(Sink, bool)]) {
 		for (sink, _) in viewers.iter().filter(|(_, fresh)| *fresh) {
 			sink.cursor(self.current());
-			if let Some((x, y)) = self.position() {
-				sink.cursor_at(x, y);
+			if let Some(at) = self.position() {
+				sink.cursor_at(at.x, at.y);
 			}
 		}
 	}
@@ -1022,10 +1022,10 @@ impl Pointer {
 
 	/// Where the pointer points (its shape's corner plus hotspot), while
 	/// shown.
-	fn position(&self) -> Option<(f32, f32)> {
+	fn position(&self) -> Option<stencil_math::Vec2> {
 		let at = self.at.filter(|_| self.visible)?;
 		let [hx, hy] = self.shape.as_ref().map_or_default(|s| s.hotspot);
-		Some(((at.x + hx as i32) as f32, (at.y + hy as i32) as f32))
+		Some(stencil_math::Vec2::new((at.x + hx as i32) as f32, (at.y + hy as i32) as f32))
 	}
 }
 

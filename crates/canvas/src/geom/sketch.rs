@@ -4,7 +4,7 @@
 //! same constants and RNG call order: the same seed always wobbles the same
 //! way, so pan and zoom never shimmer.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use crate::model::Id;
 
@@ -87,7 +87,7 @@ fn line_stroke(rng: &mut Rng, a: DVec2, b: DVec2, roughness: f64) -> Stroke {
 	let d = b - a;
 	let length = if d.length() == 0.0 { 1.0 } else { d.length() };
 	let u = d / length;
-	let n = DVec2::new(-u.y, u.x);
+	let n = u.perp();
 	let span = length;
 	// Endpoint scatter, damped on short edges so tiny shapes stay legible.
 	let amp = (BASE_ROUGHNESS * roughness).min(span * 0.1);
@@ -98,19 +98,18 @@ fn line_stroke(rng: &mut Rng, a: DVec2, b: DVec2, roughness: f64) -> Stroke {
 		.min(span * 0.1);
 
 	// RNG order as in sketch.ts: start, end, bows, control jitter.
-	let start = DVec2::new(a.x + rng.range(-amp, amp), a.y + rng.range(-amp, amp));
-	let end = DVec2::new(b.x + rng.range(-amp, amp), b.y + rng.range(-amp, amp));
+	let start = a + DVec2::new(rng.range(-amp, amp), rng.range(-amp, amp));
+	let end = b + DVec2::new(rng.range(-amp, amp), rng.range(-amp, amp));
 	let bow1 = rng.range(-bow, bow);
 	let bow2 = rng.range(-bow, bow);
 	let third = (b - a) / 3.0;
-	let c1x = a.x + third.x + n.x * bow1 + rng.range(-amp, amp) * 0.5;
-	let c1y = a.y + third.y + n.y * bow1 + rng.range(-amp, amp) * 0.5;
-	let c2x = a.x + third.x * 2.0 + n.x * bow2 + rng.range(-amp, amp) * 0.5;
-	let c2y = a.y + third.y * 2.0 + n.y * bow2 + rng.range(-amp, amp) * 0.5;
+	let c1 = a + third + n * bow1 + DVec2::new(rng.range(-amp, amp), rng.range(-amp, amp)) * 0.5;
+	let c2 =
+		a + third * 2.0 + n * bow2 + DVec2::new(rng.range(-amp, amp), rng.range(-amp, amp)) * 0.5;
 
 	let mut stroke = Vec::with_capacity(25);
 	stroke.push(start);
-	flatten_cubic(&mut stroke, start, DVec2::new(c1x, c1y), DVec2::new(c2x, c2y), end);
+	flatten_cubic(&mut stroke, start, c1, c2, end);
 	stroke
 }
 
@@ -341,7 +340,8 @@ pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 /// little off it, so the closing overlap shows.
 pub fn ellipse(rng: &mut Rng, w: f64, h: f64, roughness: f64) -> Vec<Stroke> {
 	use std::f64::consts::TAU;
-	let (c, r) = (DVec2::new(w * 0.5, h * 0.5), DVec2::new(w * 0.5, h * 0.5));
+	let half = DVec2::new(w, h) * 0.5;
+	let (c, r) = (half, half);
 	let size = r.x.abs().max(r.y.abs()).max(f64::EPSILON);
 	// The drift, relative to the radius: up to the base roughness, and at
 	// most a twentieth of a small ellipse so it stays round.
@@ -358,7 +358,7 @@ pub fn ellipse(rng: &mut Rng, w: f64, h: f64, roughness: f64) -> Vec<Stroke> {
 			let t = i as f64 / steps as f64;
 			let angle = start + t * sweep;
 			let k = 1.0 + a1 * (angle + p1).sin() + a2 * (2.0 * angle + p2).sin() + drift * t;
-			c + DVec2::new(angle.cos() * r.x, angle.sin() * r.y) * k
+			c + DVec2::from_angle(angle) * r * k
 		})
 		.collect();
 	vec![stroke]
@@ -374,7 +374,7 @@ pub fn hachure(rng: &mut Rng, vertices: &[DVec2], gap: f64, angle: f64) -> Vec<(
 	let (sin, cos) = angle.sin_cos();
 	let rotated: Vec<DVec2> = vertices
 		.iter()
-		.map(|p| DVec2::new(p.x * cos + p.y * sin, -p.x * sin + p.y * cos))
+		.map(|p| p.rotate(DVec2::new(cos, -sin)))
 		.collect();
 	let min_y = rotated.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
 	let max_y = rotated
@@ -384,7 +384,7 @@ pub fn hachure(rng: &mut Rng, vertices: &[DVec2], gap: f64, angle: f64) -> Vec<(
 	if !min_y.is_finite() || !max_y.is_finite() {
 		return Vec::new();
 	}
-	let back = |x: f64, y: f64| DVec2::new(x * cos - y * sin, x * sin + y * cos);
+	let back = |x: f64, y: f64| DVec2::new(x, y).rotate(DVec2::new(cos, sin));
 	let mut out = Vec::new();
 	let mut crossings: Vec<f64> = Vec::new();
 	let gap = gap.max((max_y - min_y) / MAX_HACHURE_ROWS as f64);

@@ -11,7 +11,7 @@ use super::{
 	dispatch::{dispatch, flush_pending},
 	edit, field, focus, set_chain,
 };
-use crate::{Document, HasUi, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y};
+use crate::{Document, HasUi, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, gfx};
 
 /// Distance of an item scroll (`ScrollUnit::Item`), CSS px: an arrow key's
 /// line.
@@ -93,7 +93,7 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 		},
 		Action::ShowContextMenu => {
 			let rect = doc.rect_now(target);
-			let center = [rect.x + rect.w * 0.5, rect.y + rect.h * 0.5];
+			let center = rect.center();
 			context_menu(app, target, center, Pointer::MOUSE)
 		},
 		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
@@ -177,8 +177,9 @@ fn edit_select<A: HasUi>(
 fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: PointerButton) -> Event {
 	let rect = doc.rect_now(target);
 	let mut event = Event::new(kind, target);
-	event.x = rect.x + rect.w * 0.5;
-	event.y = rect.y + rect.h * 0.5;
+	let c = rect.center();
+	event.x = c.x;
+	event.y = c.y;
 	event.button = button;
 	event.clicks = 1;
 	event
@@ -224,12 +225,13 @@ fn click<A: HasUi>(app: &mut A, target: NodeId) {
 pub(super) fn context_menu<A: HasUi>(
 	app: &mut A,
 	target: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	pointer: Pointer,
 ) -> bool {
 	let press = |kind| {
 		let mut event = Event::new(kind, target);
-		[event.x, event.y] = pos;
+		event.x = pos.x;
+		event.y = pos.y;
 		event.button = PointerButton::Secondary;
 		event.clicks = 1;
 		event.pointer = pointer;
@@ -248,7 +250,10 @@ pub(super) fn context_menu<A: HasUi>(
 		return ran;
 	}
 	if let Some(node) = focused {
-		let rect = doc.input.caret.unwrap_or([pos[0], pos[1], 0.0, 0.0]);
+		let rect = doc
+			.input
+			.caret
+			.unwrap_or(gfx::Rect::from_origin_size(pos, gfx::Size::ZERO));
 		field_menu(doc, node, rect);
 	} else if let Some(node) = super::touch::host_frame(doc, pos) {
 		super::handles::show_menu(doc, super::handles::Owner::Host(node));
@@ -261,7 +266,7 @@ pub(super) fn context_menu<A: HasUi>(
 /// password's), Paste where it takes edits, Select All while not all of
 /// the value is selected. A Select All chosen from it shows it again
 /// ([`super::InputState::menu_field`]), as `UIKit`'s fields do.
-pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: [f32; 4]) {
+pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: gfx::Rect) {
 	let input = doc.node(node).input.field();
 	if input.preedit.is_some() {
 		return;

@@ -89,7 +89,10 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 		let track = gfx::Rect::new(pb.right() - cross, pb.y + start, width, len);
 		out[1] = Some(Bar {
 			track,
-			thumb: gfx::Rect::new(track.x, track.y + t * (len - thumb), width, thumb),
+			thumb: gfx::Rect::from_origin_size(
+				track.origin() + gfx::Vec2::Y * (t * (len - thumb)),
+				gfx::Size::new(width, thumb),
+			),
 			grab: gfx::Rect::new(pb.right() - grab, track.y, grab, len),
 			max,
 		});
@@ -105,7 +108,10 @@ pub(super) fn bars(doc: &Document, node: NodeId, g: &BoxGeom) -> [Option<Bar>; 2
 		let track = gfx::Rect::new(pb.x + start, pb.bottom() - cross, len, width);
 		out[0] = Some(Bar {
 			track,
-			thumb: gfx::Rect::new(track.x + t * (len - thumb), track.y, thumb, width),
+			thumb: gfx::Rect::from_origin_size(
+				track.origin() + gfx::Vec2::X * (t * (len - thumb)),
+				gfx::Size::new(thumb, width),
+			),
 			grab: gfx::Rect::new(track.x, pb.bottom() - grab, len, grab),
 			max,
 		});
@@ -120,5 +126,5 @@ pub fn bars_local(doc: &Document, node: NodeId) -> [Option<Bar>; 2] {
 	if !n.layout.has_box || n.is_text() || !Look::of_node(n).scrolls() {
 		return [None; 2];
 	}
-	bars(doc, node, &BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]))
+	bars(doc, node, &BoxGeom::of(doc, node, gfx::Vec2::ZERO, gfx::Vec2::ZERO))
 }

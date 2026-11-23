@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use glam::Vec3;
+use stencil_math::{Vec2, Vec3};
 
 use crate::{
 	Blend, Channel, Error, Files, Format, Input, Map, MapSource, Material, Mesh, Primitive, Wrap,
@@ -92,8 +92,8 @@ fn rgb24(id: u16, c: [u8; 3]) -> Vec<u8> {
 	chunk(id, &[&c])
 }
 
-fn rgbf(id: u16, c: [f32; 3]) -> Vec<u8> {
-	chunk(id, &[&f32s(&c)])
+fn rgbf(id: u16, c: impl Into<Vec3>) -> Vec<u8> {
+	chunk(id, &[&f32s(&c.into().to_array())])
 }
 
 fn int_pct(p: i16) -> Vec<u8> {
@@ -139,10 +139,12 @@ fn load(bytes: &[u8]) -> Mesh {
 }
 
 #[track_caller]
-fn assert_near(actual: [f32; 3], expected: [f32; 3]) {
+fn assert_near(actual: impl Into<Vec3>, expected: impl Into<Vec3>) {
+	let (actual, expected) = (actual.into(), expected.into());
 	let close = actual
+		.to_array()
 		.iter()
-		.zip(expected)
+		.zip(expected.to_array())
 		.all(|(a, e)| (a - e).abs() < 1e-4);
 	assert!(close, "{actual:?} != {expected:?}");
 }
@@ -203,14 +205,14 @@ fn cube_smoothing_groups_choose_flat_or_smooth_normals() {
 	let flat = load(&file(&[&cube(&[])], &[]));
 	assert_eq!(flat.stats.triangles, 12);
 	assert_eq!(flat.positions.len(), 8);
-	assert!(flat.normals.iter().all(|n| *n == [0.0; 3]), "no smoothing group: faceted");
+	assert!(flat.normals.iter().all(|n| *n == Vec3::ZERO), "no smoothing group: faceted");
 
 	let smooth = load(&file(&[&cube(&[&smoothing(&[1; 12])])], &[]));
 	assert_eq!(smooth.positions.len(), 8);
 	// Z-up (0.5, 0.5, 0.5) is Y-up (0.5, 0.5, -0.5).
 	let center = Vec3::new(0.5, 0.5, -0.5);
 	for (p, n) in smooth.positions.iter().zip(&smooth.normals) {
-		assert_near(*n, (Vec3::from(*p) - center).normalize().to_array());
+		assert_near(*n, ((*p) - center).normalize().to_array());
 	}
 
 	let sides = [1, 1, 2, 2, 4, 4, 8, 8, 16, 16, 32, 32];
@@ -364,8 +366,8 @@ fn map_parameters_become_the_map_transform_and_wrap() {
 			.to_vec()
 		)
 	);
-	assert_eq!(diffuse.scale, [2.0, 3.0]);
-	assert_eq!(diffuse.offset, [0.25, 0.5]);
+	assert_eq!(diffuse.scale, Vec2::new(2.0, 3.0));
+	assert_eq!(diffuse.offset, Vec2::new(0.25, 0.5));
 	assert!((diffuse.rotation - FRAC_PI_2).abs() < 1e-6);
 	assert_eq!(diffuse.wrap, [Wrap::Mirror; 2]);
 	assert_eq!(diffuse.blend, Blend::Vrml, "a full-strength map replaces the color");
@@ -477,7 +479,7 @@ fn mirroring_node_scale_rewinds_triangles() {
 	let mesh = load(&file(&[&tri], &[&flip]));
 	assert_near(mesh.positions[1], [-1.0, 0.0, 0.0]);
 	assert_eq!(mesh.indices, [0, 2, 1]);
-	let [a, b, c] = [0, 2, 1].map(|i| Vec3::from(mesh.positions[i]));
+	let [a, b, c] = [0, 2, 1].map(|i| mesh.positions[i]);
 	let front = (b - a).cross(c - a).normalize();
 	assert_near(front.to_array(), [0.0, 1.0, 0.0]);
 	assert_near(mesh.normals[0], [0.0, 1.0, 0.0]);
@@ -490,15 +492,15 @@ fn first_camera_becomes_the_viewpoint() {
 	let cam = camera("cam", [0.0, -10.0, 0.0], [0.0; 3], 0.0, 43.456);
 	let other = camera("other", [5.0, 5.0, 5.0], [0.0; 3], 0.0, 20.0);
 	let v = load(&file(&[&tri, &cam, &other], &[])).viewpoint.unwrap();
-	assert_near(v.position, [0.0, 0.0, 10.0]);
-	assert_near(v.direction, [0.0, 0.0, -1.0]);
-	assert_near(v.up, [0.0, 1.0, 0.0]);
+	assert_near(v.position.to_array(), [0.0, 0.0, 10.0]);
+	assert_near(v.direction.to_array(), [0.0, 0.0, -1.0]);
+	assert_near(v.up.to_array(), [0.0, 1.0, 0.0]);
 	let vertical = 2.0 * ((22.5f32.to_radians()).tan() * 0.75).atan();
 	assert!((v.fov - vertical).abs() < 1e-3, "{} vs {vertical}", v.fov);
 
 	let rolled = camera("cam", [0.0, -10.0, 0.0], [0.0; 3], 90.0, 43.456);
 	let v = load(&file(&[&tri, &rolled], &[])).viewpoint.unwrap();
-	assert_near(v.up, [1.0, 0.0, 0.0]);
+	assert_near(v.up.to_array(), [1.0, 0.0, 0.0]);
 
 	let flying = node(0xb003, 0, "cam", 0xffff, 0, &[
 		&track(0xb020, &[(0, 0, &[0.0, -20.0, 0.0])]),
@@ -508,9 +510,9 @@ fn first_camera_becomes_the_viewpoint() {
 	let v = load(&file(&[&tri, &cam], &[&flying, &aim]))
 		.viewpoint
 		.unwrap();
-	assert_near(v.position, [0.0, 0.0, 20.0]);
+	assert_near(v.position.to_array(), [0.0, 0.0, 20.0]);
 	let toward = Vec3::new(0.0, 20.0, -20.0).normalize().to_array();
-	assert_near(v.direction, toward);
+	assert_near(v.direction.to_array(), toward);
 	let vertical = 2.0 * ((30f32.to_radians()).tan() * 0.75).atan();
 	assert!((v.fov - vertical).abs() < 1e-5);
 
@@ -608,10 +610,10 @@ fn seam_flags_shift_wrapped_texture_coordinates() {
 	let mesh = load(&file(&[&tri], &[]));
 	let uvs = mesh.uvs.as_ref().unwrap();
 	let at = |i: usize| uvs[mesh.indices[i] as usize];
-	assert_eq!(at(0), [0.9, 0.0]);
+	assert_eq!(at(0), Vec2::new(0.9, 0.0));
 	assert!((at(1)[0] - 1.1).abs() < 1e-6, "{:?}", at(1));
 	assert!((at(3)[0] - 1.1).abs() < 1e-6 && (at(4)[0] - 1.1).abs() < 1e-6);
-	assert_eq!(at(5), [0.9, 1.0]);
+	assert_eq!(at(5), Vec2::new(0.9, 1.0));
 	assert!(mesh.parts.iter().all(|p| p.mapped));
 }
 
@@ -644,7 +646,7 @@ fn wire_flat_and_hidden() {
 		.find(|p| p.primitive == Primitive::Triangles)
 		.unwrap();
 	for &i in &mesh.indices[solid.range.start as usize..solid.range.end as usize] {
-		assert_eq!(mesh.normals[i as usize], [0.0; 3], "flat shading ignores smoothing");
+		assert_eq!(mesh.normals[i as usize], Vec3::ZERO, "flat shading ignores smoothing");
 	}
 }
 

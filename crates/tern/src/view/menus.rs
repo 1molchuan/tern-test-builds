@@ -13,6 +13,7 @@
 use std::num::{NonZeroU16, NonZeroU32};
 
 use stencil_kit::{InlineEdit, Kbds, Menu, MenuHandle, MenuItem, Slider, place_at};
+use stencil_math::Vec2;
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_tern_icons::Icon;
@@ -214,8 +215,8 @@ pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu<Tern>) -> Option<
 	app.ui.rect(menu.root);
 	let size = app.ui.box_size(menu.root);
 	let view = app.ui.viewport;
-	let bounds = Rect::new(0.0, 0.0, view.w, view.h);
-	let at = place_fixed(r, [size.w, size.h], bounds, GAP, GAP, Side::Above, Overflow::Flip);
+	let bounds = Rect::from_origin_size(Vec2::ZERO, view);
+	let at = place_fixed(r, size, bounds, GAP, GAP, Side::Above, Overflow::Flip);
 	let zoom = app.ui.current_zoom(menu.root);
 	app.ui
 		.style(menu.root)
@@ -450,7 +451,7 @@ pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	if app.ui.host_config().caps.edit_menus {
 		let applies = |command| super::composer::applies(app, command);
 		let menu = EditMenu {
-			rect:       [x, y, 0.0, 0.0],
+			rect:       stencil_ui::gfx::Rect::new(x, y, 0.0, 0.0),
 			copy:       applies(E::Copy),
 			cut:        applies(E::Cut),
 			paste:      true,
@@ -573,7 +574,7 @@ fn open_pane_menu(
 	let block = press.as_ref().and_then(|p| {
 		app.stage
 			.surfaces(id)
-			.and_then(|views| views.markdown_at(&app.ui, [p.x, p.y]))
+			.and_then(|views| views.markdown_at(&app.ui, Vec2::new(p.x, p.y)))
 	});
 	let GridMenu { selected, link, hyperlink, selection_url, .. } = press.unwrap_or_default();
 	// The link under the press, else the one the selection is.
@@ -704,7 +705,7 @@ fn spelling_items(app: &Tern, id: u64, x: f32, y: f32, field: bool) -> Vec<MenuI
 		.pane(id)
 		.and_then(|p| p.term.as_ref())
 		.and_then(|term| app.stage.surfaces(id)?.live(term))
-		.and_then(|view| view.misspelling_at(&app.ui, [x, y]));
+		.and_then(|view| view.misspelling_at(&app.ui, Vec2::new(x, y)));
 	let Some(typo) = typo.filter(|t| !t.guesses.is_empty()) else {
 		return Vec::new();
 	};
@@ -1436,20 +1437,17 @@ mod tests {
 			..Pointer::MOUSE
 		};
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let center = |app: &mut Tern, node: NodeId| {
-			let r = app.ui.rect(node);
-			(r.x + r.w / 2.0, r.y + r.h / 2.0)
-		};
-		let (x, y) = center(&mut app, rows[0]);
+		let center = |app: &mut Tern, node: NodeId| app.ui.rect(node).center();
+		let c = center(&mut app, rows[0]);
 		Ui::handle_input(&mut app, InputEvent::PointerDown {
-			x,
-			y,
+			x: c.x,
+			y: c.y,
 			button,
 			clicks: 1,
 			pointer,
 			mods,
 		});
-		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
 		assert_eq!(app.input.paste, Some(Paste::Pane), "Paste pastes into the pane");
 		assert!(!super::is_open(&app), "the menu closed");
 		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");

@@ -7,7 +7,7 @@ use stencil_input::Held;
 use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, KeyboardEvent, MouseEvent, PointerEvent};
 
-use crate::{Code, Key, Keymap, Point64, Pointer, PointerType, conventions, keycodes};
+use crate::{Code, DVec2, Key, Keymap, Pointer, PointerType, Vec2, conventions, keycodes};
 
 #[wasm_bindgen]
 extern "C" {
@@ -50,15 +50,15 @@ extern "C" {
 
 /// Position of a mouse, pointer or wheel event targeting the canvas, in view
 /// points (CSS px).
-pub fn position(event: &MouseEvent) -> Point64 {
+pub fn position(event: &MouseEvent) -> DVec2 {
 	let event: &PreciseMouseEvent = wasm_bindgen::JsCast::unchecked_ref(event);
-	Point64 { x: event.offset_x(), y: event.offset_y() }
+	DVec2 { x: event.offset_x(), y: event.offset_y() }
 }
 
 /// Center of a Safari gesture event over `canvas`, in view points (CSS px).
-pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point64 {
+pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> DVec2 {
 	let rect = canvas.get_bounding_client_rect();
-	Point64 { x: event.client_x() - rect.left(), y: event.client_y() - rect.top() }
+	DVec2 { x: event.client_x() - rect.left(), y: event.client_y() - rect.top() }
 }
 
 /// The pointer of a pointer event: [`Pointer::MOUSE`] for a mouse (whatever
@@ -73,9 +73,9 @@ pub fn pointer(event: &PointerEvent) -> Pointer {
 	};
 	let pen = kind == PointerType::Pen;
 	let tilt = if pen {
-		[event.tilt_x() as f32, event.tilt_y() as f32]
+		Vec2::new(event.tilt_x() as f32, event.tilt_y() as f32)
 	} else {
-		[0.0, 0.0]
+		Vec2::ZERO
 	};
 	Pointer {
 		kind,

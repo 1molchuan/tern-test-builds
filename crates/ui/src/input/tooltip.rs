@@ -35,7 +35,7 @@ pub struct Tooltip {
 	/// The anchor's border box in viewport CSS px when it showed.
 	pub rect:    gfx::Rect,
 	/// The pointer in viewport CSS px when it showed.
-	pub pointer: [f32; 2],
+	pub pointer: gfx::Vec2,
 }
 
 /// Timing policy for a hover reveal, in document milliseconds.
@@ -329,10 +329,7 @@ pub(super) fn tick(doc: &mut Document) {
 	}
 	let text = text.into_owned();
 	let rect = doc.rect(anchor);
-	let pointer = doc
-		.input
-		.pointer
-		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
+	let pointer = doc.input.pointer.unwrap_or(rect.center());
 	doc.input.tooltip = Some(Tooltip { text, anchor, rect, pointer });
 }
 

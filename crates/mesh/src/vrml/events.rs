@@ -21,8 +21,8 @@
 
 use std::collections::VecDeque;
 
-use glam::{Mat3, Mat4, Vec3};
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Mat3, Mat4, Vec3};
 
 use super::{
 	eval::BINDABLE,
@@ -560,9 +560,9 @@ impl World {
 		let direction = (linear * Vec3::NEG_Z).try_normalize();
 		let up = (linear * Vec3::Y).try_normalize();
 		if let (true, Some(direction), Some(up)) = (position.is_finite(), direction, up) {
-			view.position = position.to_array();
-			view.direction = direction.to_array();
-			view.up = up.to_array();
+			view.position = position;
+			view.direction = direction;
+			view.up = up;
 		}
 		view
 	}

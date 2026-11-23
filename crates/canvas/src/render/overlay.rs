@@ -6,15 +6,15 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use glam::{DAffine2, DVec2};
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
+use stencil_math::{DAffine2, DSize, DVec2, Vec2};
 use stencil_text::{FontSmoothing, FontSystem, GlyphMask};
 
 use super::entry::to_gfx;
 use crate::{
 	doc::Doc,
-	geom::{self, Rect},
+	geom::{self, DRect},
 	model::{Id, Look, TextStyle},
 	overlay::{CropBox, Guide, Overlay, Pill, Selection, Shadow, Tip, TipKind, wrap_bar},
 	text::{self, TextLayout},
@@ -121,7 +121,7 @@ pub fn rotate_handle(corners: &[DVec2; 4]) -> DVec2 {
 	let top = (a + b) * 0.5;
 	let center = (a + b + c + d) * 0.25;
 	let edge = b - a;
-	let mut out = DVec2::new(edge.y, -edge.x).normalize_or_zero();
+	let mut out = (-edge).perp().normalize_or_zero();
 	if out.dot(top - center) < 0.0 {
 		out = -out;
 	}
@@ -186,12 +186,12 @@ impl Chromes<'_> {
 			gfx::StrokeStyle { width, join: gfx::LineJoin::Miter, ..gfx::StrokeStyle::default() };
 		self
 			.scene
-			.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &Self::solid(color));
+			.stroke_path(&path, &stroke, stencil_math::Affine2::IDENTITY, &Self::solid(color));
 	}
 
 	/// A polyline (view points), dashed when asked, closed when asked.
 	fn line(&mut self, points: &[DVec2], width: f32, color: Rgba, dash: bool, closed: bool) {
-		let mut pts: Vec<[f32; 2]> = points.iter().map(|p| [p.x as f32, p.y as f32]).collect();
+		let mut pts: Vec<Vec2> = points.iter().map(|p| p.as_vec2()).collect();
 		if closed && let Some(&first) = pts.first() {
 			pts.push(first);
 		}
@@ -206,8 +206,10 @@ impl Chromes<'_> {
 
 	/// A filled disc.
 	fn disc(&mut self, c: DVec2, r: f64, color: Rgba) {
-		let rect =
-			gfx::Rect::new((c.x - r) as f32, (c.y - r) as f32, (2.0 * r) as f32, (2.0 * r) as f32);
+		let rect = gfx::Rect::from_origin_size(
+			(c - DVec2::splat(r)).as_vec2(),
+			gfx::Size::new((2.0 * r) as f32, (2.0 * r) as f32),
+		);
 		self
 			.scene
 			.fill(rect, gfx::Radii::all(r as f32), &Self::solid(color));
@@ -216,8 +218,10 @@ impl Chromes<'_> {
 	/// A circle outline of radius `r` (to the stroke's middle).
 	fn ring(&mut self, c: DVec2, r: f64, width: f32, color: Rgba) {
 		let o = r + f64::from(width) * 0.5;
-		let rect =
-			gfx::Rect::new((c.x - o) as f32, (c.y - o) as f32, (2.0 * o) as f32, (2.0 * o) as f32);
+		let rect = gfx::Rect::from_origin_size(
+			(c - DVec2::splat(o)).as_vec2(),
+			gfx::Size::new((2.0 * o) as f32, (2.0 * o) as f32),
+		);
 		self
 			.scene
 			.ring(rect, gfx::Radii::all(o as f32), width, &Self::solid(color));
@@ -296,7 +300,7 @@ pub(super) fn draw(
 			cx.scene.fill_path(
 				&path,
 				gfx::FillRule::NonZero,
-				glam::Affine2::IDENTITY,
+				stencil_math::Affine2::IDENTITY,
 				&gfx::Paint::Solid(c.accent.fade(0.08)),
 			);
 		}
@@ -354,7 +358,7 @@ pub(super) fn draw(
 			let points: Vec<DVec2> = (0..=steps)
 				.map(|i| {
 					let a = -FRAC_PI_2 + sweep * i as f64 / steps as f64;
-					at + DVec2::new(a.cos(), a.sin()) * ARC_RADIUS
+					at + DVec2::from_angle(a) * ARC_RADIUS
 				})
 				.collect();
 			cx.line(&points, ARC_WIDTH, c.accent, false, false);
@@ -377,7 +381,7 @@ fn lasso_draw(cx: &mut Chromes<'_>, lasso: &[DVec2]) {
 		cx.scene.fill_path(
 			&path,
 			gfx::FillRule::EvenOdd,
-			glam::Affine2::IDENTITY,
+			stencil_math::Affine2::IDENTITY,
 			&gfx::Paint::Solid(c.accent.fade(LASSO_TINT)),
 		);
 	}
@@ -483,7 +487,7 @@ fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64, shadow: Option<&Shadow>,
 				cx.scene.fill_path(
 					&path,
 					gfx::FillRule::NonZero,
-					glam::Affine2::IDENTITY,
+					stencil_math::Affine2::IDENTITY,
 					&gfx::Paint::Solid(ink.fade(geom::HIGHLIGHTER_ALPHA)),
 				);
 			}
@@ -517,7 +521,7 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 				&& let Some(len) = wrap_bar(corners[0].distance(corners[3]))
 			{
 				let (a, b) = (p - side * (len * 0.5), p + side * (len * 0.5));
-				let pts = [[a.x as f32, a.y as f32], [b.x as f32, b.y as f32]];
+				let pts = [a.as_vec2(), b.as_vec2()];
 				let halo = WRAP_BAR_WIDTH + 2.0 * BOX_WIDTH;
 				cx.scene
 					.stroke(&pts, halo, &gfx::Paint::Solid(c.handle), None, true);
@@ -531,7 +535,10 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 				(HANDLE, 1.5)
 			};
 			let h = edge * 0.5;
-			let rect = gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, edge as f32, edge as f32);
+			let rect = gfx::Rect::from_origin_size(
+				(p - DVec2::splat(h)).as_vec2(),
+				gfx::Size::splat(edge as f32),
+			);
 			cx.scene
 				.fill(rect, gfx::Radii::all(radius), &gfx::Paint::Solid(c.handle));
 			cx.scene
@@ -552,7 +559,7 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 			cx.ring(at, CLONE_RADIUS - 0.75, BOX_WIDTH, c.accent);
 			for d in [along, across] {
 				let (a, b) = (at - d * CLONE_PLUS, at + d * CLONE_PLUS);
-				let pts = [[a.x as f32, a.y as f32], [b.x as f32, b.y as f32]];
+				let pts = [a.as_vec2(), b.as_vec2()];
 				cx.scene
 					.stroke(&pts, BOX_WIDTH, &gfx::Paint::Solid(c.accent), None, true);
 			}
@@ -631,11 +638,7 @@ fn crop_draw(cx: &mut Chromes<'_>, crop: &CropBox) {
 		let mid = (a + b) * 0.5 + out * half;
 		marks.push(vec![mid - d * (bar * 0.5), mid + d * (bar * 0.5)]);
 	}
-	let pts = |m: &[DVec2]| {
-		m.iter()
-			.map(|p| [p.x as f32, p.y as f32])
-			.collect::<Vec<_>>()
-	};
+	let pts = |m: &[DVec2]| m.iter().map(|p| p.as_vec2()).collect::<Vec<_>>();
 	for m in &marks {
 		cx.scene
 			.stroke(&pts(m), width + 2.0, &gfx::Paint::Solid(c.handle), None, false);
@@ -662,8 +665,8 @@ fn pill_draw(cx: &mut Chromes<'_>, pill: &Pill, cache: &mut PillCache) {
 	let c = cx.theme.chrome;
 	let w = laid.width + PILL_PAD * 2.0;
 	let at = pill.at + cx.offset;
-	let rect = Rect::new(at.x - w * 0.5, at.y - PILL_H * 0.5, w, PILL_H);
-	let r = gfx::Rect::new(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+	let rect = DRect::from_center_size(at, DSize::new(w, PILL_H));
+	let r = rect.as_rect();
 	cx.scene
 		.fill(r, gfx::Radii::all((PILL_H * 0.5) as f32), &gfx::Paint::Solid(c.pill));
 	let origin = DVec2::new(rect.x + PILL_PAD, at.y - laid.height * 0.5);
@@ -679,7 +682,7 @@ mod tests {
 
 	#[test]
 	fn handles_sit_on_corners_and_midpoints() {
-		let corners = Rect::new(0.0, 0.0, 100.0, 50.0).corners();
+		let corners = DRect::new(0.0, 0.0, 100.0, 50.0).corners();
 		let h = resize_handles(&corners);
 		assert_eq!(h[0], DVec2::ZERO);
 		assert_eq!(h[2], DVec2::new(100.0, 50.0));
@@ -689,7 +692,7 @@ mod tests {
 
 	#[test]
 	fn the_rotate_handle_points_away_from_the_box() {
-		let upright = Rect::new(0.0, 0.0, 100.0, 50.0).corners();
+		let upright = DRect::new(0.0, 0.0, 100.0, 50.0).corners();
 		assert_eq!(rotate_handle(&upright), DVec2::new(50.0, -ROTATE_OFFSET));
 		// Rotated a quarter turn clockwise: the top edge faces right.
 		let turned = [

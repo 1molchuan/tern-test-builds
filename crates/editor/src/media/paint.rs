@@ -8,6 +8,7 @@
 use std::{cell::RefCell, hash::Hasher, rc::Rc, sync::Arc};
 
 use stencil_color::{PremulRgba8, Rgba};
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	ImageKey, PaintCx, Painted, VarColor,
 	gfx::{self, Radii, Rect, Sampling},
@@ -29,7 +30,7 @@ const GRID: (f32, f32) = (4.0, 8.0);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
 	/// Its rectangle in image px.
-	pub rect: [f32; 4],
+	pub rect: Rect,
 	/// The uploaded texture.
 	pub key:  ImageKey,
 }
@@ -44,7 +45,7 @@ pub struct Scene {
 	/// Where the image is.
 	pub pose:    Option<Pose>,
 	/// The image's size (image px).
-	pub size:    [f32; 2],
+	pub size:    Size,
 	/// Nearest sampling (zoom ≥ 100%).
 	pub nearest: bool,
 	/// The zoom (1 = 100%), for the pixel grid.
@@ -108,8 +109,8 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	};
 	let content = cx.content;
 	let scale = cx.scale.max(0.1);
-	let (x, y) = (content.x + pose.origin[0], content.y + pose.origin[1]);
-	let (w, h) = (scene.size[0] * pose.k, scene.size[1] * pose.k);
+	let (x, y) = (content.x + pose.origin.x, content.y + pose.origin.y);
+	let (w, h) = (scene.size.w * pose.k, scene.size.h * pose.k);
 	let image = if scene.svg.is_some() {
 		Rect { x, y, w, h }
 	} else {
@@ -138,12 +139,12 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 			let Some(id) = cx.image(draw.key) else {
 				continue;
 			};
-			let [dx, dy, dw, dh] = draw.rect;
+			let dr = draw.rect;
 			// Both edges snapped the same way: abutting tiles share their seam.
-			let l = snap(x + dx * pose.k, scale);
-			let t = snap(y + dy * pose.k, scale);
-			let r = snap(x + (dx + dw) * pose.k, scale);
-			let b = snap(y + (dy + dh) * pose.k, scale);
+			let l = snap(x + dr.x * pose.k, scale);
+			let t = snap(y + dr.y * pose.k, scale);
+			let r = snap(x + (dr.x + dr.w) * pose.k, scale);
+			let b = snap(y + (dr.y + dr.h) * pose.k, scale);
 			let rect = Rect { x: l, y: t, w: r - l, h: b - t };
 			if rect.intersects(&shown) {
 				cx.scene.image(rect, Radii::ZERO, id, 1.0, sampling);
@@ -152,7 +153,7 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	}
 	let alpha = grid_alpha(scene.zoom);
 	if alpha > 0.0 && scene.cell > 0.0 {
-		grid(cx, scene, pose, [x, y], shown, alpha, lines.l2);
+		grid(cx, scene, pose, Vec2::new(x, y), shown, alpha, lines.l2);
 	}
 	cx.scene.pop_clip();
 	cx.scene.pop_clip();
@@ -213,7 +214,7 @@ fn grid(
 	cx: &mut PaintCx<'_>,
 	scene: &Scene,
 	pose: Pose,
-	at: [f32; 2],
+	at: Vec2,
 	shown: Rect,
 	alpha: f32,
 	color: Rgba,
@@ -223,20 +224,20 @@ fn grid(
 	let line = 1.0 / scale;
 	let step = scene.cell * pose.k;
 	let first = |from: f32, lo: f32| ((lo - from) / step).ceil().max(1.0);
-	let mut i = first(at[0], shown.x);
+	let mut i = first(at.x, shown.x);
 	loop {
-		let gx = snap(at[0] + i * step, scale);
-		if gx >= shown.right() || i * scene.cell >= scene.size[0] {
+		let gx = snap(at.x + i * step, scale);
+		if gx >= shown.right() || i * scene.cell >= scene.size.w {
 			break;
 		}
 		cx.scene
 			.fill(Rect { x: gx, y: shown.y, w: line, h: shown.h }, Radii::ZERO, &paint);
 		i += 1.0;
 	}
-	let mut j = first(at[1], shown.y);
+	let mut j = first(at.y, shown.y);
 	loop {
-		let gy = snap(at[1] + j * step, scale);
-		if gy >= shown.bottom() || j * scene.cell >= scene.size[1] {
+		let gy = snap(at.y + j * step, scale);
+		if gy >= shown.bottom() || j * scene.cell >= scene.size.h {
 			break;
 		}
 		cx.scene

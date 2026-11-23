@@ -189,7 +189,8 @@ impl App for Relay {
 
 /// Presses and releases the primary button at `[x, y]` as one input
 /// turn each.
-fn press_at(session: &mut Session<Relay>, [x, y]: [f32; 2]) {
+fn press_at(session: &mut Session<Relay>, at: platform::Vec2) {
+	let (x, y) = (at.x, at.y);
 	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 	session.input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 	session.input(InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -202,7 +203,7 @@ fn focus_queued_by_a_wake_or_after_an_update_arrives_before_the_next_input() {
 	session
 		.open("relay", PathBuf::new(), viewport, false, "")
 		.expect("boots");
-	let below = [200.0, 250.0];
+	let below = platform::Vec2::new(200.0, 250.0);
 	let log = |session: &mut Session<Relay>| std::mem::take(&mut session.app().log);
 
 	// A wake moves focus; the next input comes before any frame.

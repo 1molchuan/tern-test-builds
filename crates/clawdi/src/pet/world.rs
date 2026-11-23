@@ -5,12 +5,12 @@
 //! (`move`, `click`, `global-input key|scroll`, …).
 
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCmd};
+use stencil_math::{DSize, DVec2};
 use stencil_window::grammar::Grammar;
 
 use super::Pet;
 use crate::{
 	agents::{AgentNews, Ask, FileEdit, reaction::Animation},
-	geom::Point,
 	motion::SleepModel,
 	pet::menu::skin_key,
 	render::PetSkin,
@@ -158,14 +158,14 @@ impl WorldCmd for World {
 			},
 			Self::CursorHead => {
 				let cat = pet.cat_rect();
-				let head = Point { x: cat.x + cat.width * 0.40, y: cat.y + cat.height * 0.33 };
+				let head = cat.origin() + DVec2::from(cat.size() * DSize::new(0.40, 0.33));
 				pet.mouse = pet.to_screen(head);
 			},
 			Self::CursorNear => {
 				let center = super::tick::center(pet.frame);
-				pet.mouse = Point { x: center.x - pet.frame.width * 1.5, y: center.y };
+				pet.mouse = DVec2::new(center.x - pet.frame.w * 1.5, center.y);
 			},
-			Self::Cursor { x, y } => pet.mouse = pet.to_screen(Point { x: *x, y: *y }),
+			Self::Cursor { x, y } => pet.mouse = pet.to_screen(DVec2::new(*x, *y)),
 			Self::Stroke(seconds) => pet.stroke_until = pet.now + seconds.max(0.0),
 			Self::Shake => pet.mouse_shake_detected(),
 			Self::Sleep => pet.motion.last_input_at = pet.now - SleepModel::IDLE_TIMEOUT - 1.0,

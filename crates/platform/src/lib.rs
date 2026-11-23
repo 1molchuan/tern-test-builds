@@ -338,7 +338,6 @@ mod mac;
 pub mod menu;
 mod permission;
 mod plist;
-mod points;
 mod power;
 #[cfg(feature = "secrets")]
 pub mod secrets;
@@ -439,18 +438,18 @@ pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist, daemon_plist, helper_bundle, helper_plist};
-pub(crate) use points::{Point64, Rect64, Size64};
 pub use power::saving_power;
 #[cfg(feature = "share")]
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]
 pub use sound::Sound;
-pub use stencil_geom::{Point, Rect, Size};
 pub use stencil_input::{
 	Blob, Clipboard, ClipboardData, Code, Cursor, CursorId, CursorImage, DragData, DragKinds,
 	DragOps, DropOp, EditCommand, Image, Key, Keymap, Modifiers, PencilAction, PencilGesture,
 	Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection, register_cursor,
 };
+pub(crate) use stencil_math::{DRect, DSize, DVec2};
+pub use stencil_math::{Rect, Size, Vec2};
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
 	PowerEvent, Progress, REVEAL, user_idle,
@@ -626,7 +625,7 @@ pub struct WindowOptions {
 	/// frame's top-left in the host's screen points (each monitor's pixels
 	/// over its scale; `None` centers the window on its monitor's work
 	/// area).
-	pub position:         Option<Point>,
+	pub position:         Option<Vec2>,
 	/// Whether macOS shows its caret accessories in the window's own text input.
 	#[cfg(target_os = "macos")]
 	pub text_accessories: bool,

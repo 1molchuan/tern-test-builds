@@ -13,6 +13,7 @@ use std::sync::Arc;
 use stencil_color::{linear_to_srgb, srgb_to_linear};
 use stencil_encoding::base64::decode_lenient;
 use stencil_hash::HashMap;
+use stencil_math::{DMat2, DVec2, DVec3, Mat2, Vec2, Vec3};
 
 use super::{
 	scene::{Prop, Scene},
@@ -78,8 +79,12 @@ const SWITCHES: [(&[u8], Slot); 6] = [
 
 /// `c` (sRGB) times `factor` in linear light, encoded back without
 /// clamping (emission brighter than white stays so).
-fn scale_srgb(c: [f64; 3], factor: f64) -> [f32; 3] {
-	c.map(|c| linear_to_srgb(srgb_to_linear(c) * factor) as f32)
+fn scale_srgb(c: DVec3, factor: f64) -> Vec3 {
+	Vec3::new(
+		linear_to_srgb(srgb_to_linear(c.x) * factor) as f32,
+		linear_to_srgb(srgb_to_linear(c.y) * factor) as f32,
+		linear_to_srgb(srgb_to_linear(c.z) * factor) as f32,
+	)
 }
 
 /// Builds material object `i`; `uv_names` are the UV sets of the mesh it
@@ -159,13 +164,13 @@ pub fn material(
 	// Maya and 3ds Max draw it), the factor still scales it.
 	let diffuse_factor = number(b"DiffuseFactor").unwrap_or(1.0);
 	let diffuse = if m.diffuse_map.is_some() {
-		Some([diffuse_factor; 3])
+		Some(DVec3::splat(diffuse_factor))
 	} else {
 		color(b"DiffuseColor")
-			.map(|c| c.map(|c| c * diffuse_factor))
+			.map(|c| c * diffuse_factor)
 			.or_else(|| color(b"Diffuse"))
 	};
-	m.diffuse = diffuse.map(|c| c.map(|c| c as f32));
+	m.diffuse = diffuse.map(|c| c.as_vec3().to_array());
 	let specular_factor = number(b"SpecularFactor").unwrap_or(1.0);
 	m.specular = if shading == b"lambert" {
 		Some([0.0; 3])
@@ -173,9 +178,8 @@ pub fn material(
 		Some([specular_factor as f32; 3])
 	} else {
 		color(b"SpecularColor")
-			.map(|c| c.map(|c| c * specular_factor))
-			.or_else(|| color(b"Specular"))
-			.map(|c| c.map(|c| c as f32))
+			.map(|c| (c * specular_factor).as_vec3().to_array())
+			.or_else(|| color(b"Specular").map(|c| c.as_vec3().to_array()))
 	};
 	m.shininess = number(b"ShininessExponent")
 		.or_else(|| number(b"Shininess"))
@@ -183,13 +187,14 @@ pub fn material(
 	let emissive_factor = number(b"EmissiveFactor").unwrap_or(1.0);
 	let emissive = color(b"EmissiveColor")
 		.or_else(|| color(b"Emissive"))
-		.unwrap_or([0.0; 3]);
-	let emissive = if m.emissive_map.is_some() && emissive == [0.0; 3] {
-		[1.0; 3]
+		.unwrap_or(DVec3::ZERO);
+	let emissive = if m.emissive_map.is_some() && emissive == DVec3::ZERO {
+		DVec3::ONE
 	} else {
 		emissive
 	};
-	m.emissive = Some(scale_srgb(emissive, emissive_factor)).filter(|e| e.iter().any(|&c| c > 0.0));
+	m.emissive =
+		Some(scale_srgb(emissive, emissive_factor).to_array()).filter(|e| e.iter().any(|&c| c > 0.0));
 	// FBX SDK: the legacy `Opacity` the exporters write, else
 	// 1 − TransparencyFactor × mean(TransparentColor) (Maya writes the
 	// factor 1 and the color, Blender the factor as 1 − alpha).
@@ -197,7 +202,7 @@ pub fn material(
 		.own_prop(i, b"Opacity")
 		.and_then(Prop::number)
 		.unwrap_or_else(|| {
-			let t = color(b"TransparentColor").unwrap_or([0.0; 3]);
+			let t = color(b"TransparentColor").unwrap_or(DVec3::ZERO);
 			1.0 - number(b"TransparencyFactor").unwrap_or(0.0) * (t[0] + t[1] + t[2]) / 3.0
 		});
 	m.opacity = opacity.clamp(0.0, 1.0) as f32;
@@ -212,7 +217,7 @@ pub fn material(
 		if m.diffuse_map.is_some() {
 			m.diffuse = Some([weight as f32; 3]);
 		} else if let Some(base) = col(b"basecolor") {
-			m.diffuse = Some(base.map(|c| (c * weight) as f32));
+			m.diffuse = Some((base * weight).as_vec3().to_array());
 		}
 		let mut roughness = num(b"specularroughness")
 			.or_else(|| num(b"roughness"))
@@ -249,16 +254,17 @@ pub fn material(
 			specular_color: col(b"specularcolor")
 				.or(specular_color)
 				.or_else(|| col(b"reflcolor"))
-				.unwrap_or([1.0; 3])
-				.map(|c| c as f32),
+				.unwrap_or(DVec3::ONE)
+				.as_vec3()
+				.to_array(),
 			clearcoat: num(b"coat").or_else(|| num(b"coating")).unwrap_or(0.0) as f32,
 			clearcoat_roughness: num(b"coatroughness").unwrap_or(0.0) as f32,
 			transmission: num(b"transmission")
 				.or_else(|| num(b"transparency"))
 				.unwrap_or(0.0) as f32,
-			sheen_color: col(b"sheencolor")
-				.unwrap_or([1.0; 3])
-				.map(|c| (c * sheen) as f32),
+			sheen_color: (col(b"sheencolor").unwrap_or(DVec3::ONE) * sheen)
+				.as_vec3()
+				.to_array(),
 			sheen_roughness: num(b"sheenroughness").unwrap_or(0.3) as f32,
 			..Pbr::default()
 		});
@@ -275,18 +281,18 @@ pub fn material(
 			(col(b"emissioncolor"), num(b"emission").unwrap_or(0.0))
 		};
 		let color = if m.emissive_map.is_some() {
-			Some([1.0; 3])
+			Some(DVec3::ONE)
 		} else {
 			color
 		};
 		if let Some(c) = color {
-			m.emissive = Some(scale_srgb(c, weight)).filter(|e| e.iter().any(|&c| c > 0.0));
+			m.emissive = Some(scale_srgb(c, weight).to_array()).filter(|e| e.iter().any(|&c| c > 0.0));
 		}
 		if let Some(o) = col(b"opacity") {
 			m.opacity = (((o[0] + o[1] + o[2]) / 3.0).clamp(0.0, 1.0)) as f32;
 		}
 		if let Some(amount) = num(b"bumpmapamt") {
-			m.normal_scale = [amount as f32; 2];
+			m.normal_scale = Vec2::splat(amount as f32);
 			m.bump_scale = amount as f32 / 256.0;
 		}
 		// 3ds Max PBR: normal maps authored with red or green flipped.
@@ -301,8 +307,8 @@ pub fn material(
 		let offset = col(b"uvoffset").or_else(|| find(b"uvoffset").and_then(Prop::vec3));
 		let scale = find(b"uvscale").and_then(Prop::vec3);
 		if offset.is_some() || scale.is_some() {
-			let s = scale.map_or([1.0; 2], |s| [s[0] as f32, s[1] as f32]);
-			let o = offset.map_or_default(|o| [o[0] as f32, o[1] as f32]);
+			let s = scale.map_or(Vec2::ONE, |s| s.truncate().as_vec2());
+			let o = offset.map_or(Vec2::ZERO, |o| o.truncate().as_vec2());
 			for slot in Slot::ALL {
 				if let Some(map) = m.map_mut(slot) {
 					prepend_transform(map, s, o);
@@ -319,11 +325,10 @@ pub fn material(
 }
 
 /// Makes `map` apply `uv ∘ scale + offset` before its own transform.
-fn prepend_transform(map: &mut Map, scale: [f32; 2], offset: [f32; 2]) {
-	let (sin, cos) = map.rotation.sin_cos();
-	let o = [offset[0] * map.scale[0], offset[1] * map.scale[1]];
-	map.offset = [map.offset[0] + cos * o[0] - sin * o[1], map.offset[1] + sin * o[0] + cos * o[1]];
-	map.scale = [map.scale[0] * scale[0], map.scale[1] * scale[1]];
+fn prepend_transform(map: &mut Map, scale: Vec2, offset: Vec2) {
+	let o = offset * map.scale;
+	map.offset += Mat2::from_angle(map.rotation) * o;
+	map.scale *= scale;
 }
 
 /// Whether a texture connected to `Bump` is a tangent-space normal map by
@@ -422,28 +427,22 @@ pub fn texture_map(scene: &Scene, t: u32, uv_names: &[&[u8]], videos: &mut Video
 			.node
 			.child_floats(name)
 			.and_then(|v| v.first_chunk().copied())
+			.map(DVec2::from)
 	};
-	let model_scale = pair(b"ModelUVScaling").unwrap_or([1.0; 2]);
-	let model_offset = pair(b"ModelUVTranslation").unwrap_or([0.0; 2]);
-	let s3 = scene.vec3(t, b"Scaling", [1.0; 3]);
-	let t3 = scene.vec3(t, b"Translation", [0.0; 3]);
-	let rotation = scene.vec3(t, b"Rotation", [0.0; 3])[2].to_radians();
-	let pivot = scene.vec3(t, b"TextureRotationPivot", [0.0; 3]);
-	let scale_pivot = scene.vec3(t, b"TextureScalingPivot", [0.0; 3]);
-	let s = [s3[0] * model_scale[0], s3[1] * model_scale[1]];
-	let (sin, cos) = rotation.sin_cos();
+	let model_scale = pair(b"ModelUVScaling").unwrap_or(DVec2::ONE);
+	let model_offset = pair(b"ModelUVTranslation").unwrap_or(DVec2::ZERO);
+	let s3 = scene.vec3(t, b"Scaling", DVec3::ONE);
+	let t3 = scene.vec3(t, b"Translation", DVec3::ZERO);
+	let rotation = scene.vec3(t, b"Rotation", DVec3::ZERO).z.to_radians();
+	let pivot = scene.vec3(t, b"TextureRotationPivot", DVec3::ZERO);
+	let scale_pivot = scene.vec3(t, b"TextureScalingPivot", DVec3::ZERO);
+	let s = s3.truncate() * model_scale;
 	// uv' = R(uv∘s + sp − sp∘s − p) + p + t.
-	let d = [
-		scale_pivot[0] - scale_pivot[0] * s[0] - pivot[0],
-		scale_pivot[1] - scale_pivot[1] * s[1] - pivot[1],
-	];
-	let shift = [t3[0] + model_offset[0], t3[1] + model_offset[1]];
-	map.scale = s.map(|v| v as f32);
+	let d = scale_pivot.truncate() - scale_pivot.truncate() * s - pivot.truncate();
+	let shift = t3.truncate() + model_offset;
+	map.scale = s.as_vec2();
 	map.rotation = rotation as f32;
-	map.offset = [
-		(cos * d[0] - sin * d[1] + pivot[0] + shift[0]) as f32,
-		(sin * d[0] + cos * d[1] + pivot[1] + shift[1]) as f32,
-	];
+	map.offset = (DMat2::from_angle(rotation) * d + pivot.truncate() + shift).as_vec2();
 	let wrap = |name: &[u8]| match scene.prop(t, name).and_then(Prop::int) {
 		Some(1) => Wrap::Clamp,
 		_ => Wrap::Repeat,

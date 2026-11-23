@@ -49,7 +49,7 @@ pub(super) const MARGIN: f32 = 8.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
 	/// TeX, typeset in this style (errors shown inline).
-	Math(stencil_math::Style),
+	Math(stencil_tex::Style),
 	/// An image, as `![alt](src "title")`.
 	Image,
 	/// A mermaid, SVG or model fence: its code block's text.
@@ -88,10 +88,10 @@ fn source_of(ed: &MarkdownEditor, pos: usize, unit: bool) -> Option<(NodeType, K
 	let kind = node.kind();
 	Some(match (kind, node.attrs()) {
 		(NodeType::MathBlock, Attrs::Tex(t)) => {
-			(kind, Kind::Math(stencil_math::Style::Display), t.to_string())
+			(kind, Kind::Math(stencil_tex::Style::Display), t.to_string())
 		},
 		(NodeType::InlineMath, Attrs::Tex(t)) => {
-			(kind, Kind::Math(stencil_math::Style::Inline), t.to_string())
+			(kind, Kind::Math(stencil_tex::Style::Inline), t.to_string())
 		},
 		(NodeType::Image, Attrs::Image(img)) => (kind, Kind::Image, image_source(img)),
 		(NodeType::CodeBlock, attrs)
@@ -357,7 +357,7 @@ fn check<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &str) {
 		return;
 	};
 	let error = match s.kind {
-		Kind::Math(style) => stencil_math::render(text, style)
+		Kind::Math(style) => stencil_tex::render(text, style)
 			.err()
 			.map(|e| e.to_string()),
 		Kind::Image if parse_image(text).is_none() => {
@@ -462,10 +462,10 @@ pub(super) fn put<A: 'static>(
 		ui.flush();
 		size = ui.rect_now(pop);
 	}
-	let p = place(anchor, [size.w, size.h], bounds, GAP, MARGIN, prefer);
+	let p = place(anchor, [size.w, size.h].into(), bounds, GAP, MARGIN, prefer);
 	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col);
-	let [x, y] = p.local(col, z);
+	let stencil_ui::gfx::Vec2 { x, y } = p.local(col, z);
 	let z = if z > 0.0 { z } else { 1.0 };
 	ui.style(pop)
 		.set(P::Left, x)

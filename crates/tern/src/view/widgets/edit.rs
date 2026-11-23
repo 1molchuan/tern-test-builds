@@ -27,6 +27,7 @@ use stencil_kit::{
 	drag::{self, Arm, Axis},
 	motion::{self, FlipMotion, FlipSpace, Frame, frames, timing, translate},
 };
+use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, Ui,
@@ -115,15 +116,15 @@ struct Press {
 	/// What it holds.
 	held:  Held,
 	/// The pointer now (window px).
-	at:    [f32; 2],
+	at:    Vec2,
 	/// The armed press.
 	arm:   Arm,
 	/// The lifted copy following the pointer (`.wg-ghost`) and its `.wg`.
 	ghost: Option<(NodeId, NodeId)>,
 	/// Where the pointer holds the copy, from its top left (window px).
-	grab:  [f32; 2],
+	grab:  Vec2,
 	/// The copy's size (window px).
-	size:  [f32; 2],
+	size:  Size,
 	/// Where it would drop among the other widgets; `None`: out of the bar.
 	to:    Option<usize>,
 	/// A tile's drag: the gap that opens where it would drop.
@@ -670,11 +671,11 @@ fn press(app: &mut Tern, held: Held, ev: &Event) {
 	if let Some(ed) = app.widgets.editor.as_mut() {
 		ed.press = Some(Press {
 			held,
-			at: [ev.x, ev.y],
-			arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+			at: Vec2::new(ev.x, ev.y),
+			arm: Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
 			ghost: None,
-			grab: [0.0, 0.0],
-			size: [0.0, 0.0],
+			grab: Vec2::ZERO,
+			size: Size::ZERO,
 			to: None,
 			gap: None,
 		});
@@ -687,7 +688,7 @@ fn follow(app: &mut Tern, ev: &Event) {
 	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) else {
 		return;
 	};
-	p.at = [ev.x, ev.y];
+	p.at = Vec2::new(ev.x, ev.y);
 	if p.ghost.is_none() {
 		if !p.arm.advance(p.at) {
 			return;
@@ -784,8 +785,8 @@ fn lift(app: &mut Tern) {
 	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) else {
 		return;
 	};
-	p.grab = [p.at[0] - rect.x, p.at[1] - rect.y];
-	p.size = [size.w, size.h];
+	p.grab = p.at - rect.origin();
+	p.size = size.size();
 	p.ghost = Some((g.root, g.view));
 	p.to = to;
 	p.gap = gap;
@@ -810,9 +811,10 @@ fn place(app: &mut Tern) {
 	let Some((ghost, _)) = p.ghost else {
 		return;
 	};
-	let (held, gap, prev, [w, h]) = (p.held, p.gap, p.to, p.size);
-	let over = p.at[1] >= r.y - REACH * zoom;
-	let free = [p.at[0] - p.grab[0], p.at[1] - p.grab[1]];
+	let (held, gap, prev) = (p.held, p.gap, p.to);
+	let Size { w, h } = p.size;
+	let over = p.at.y >= r.y - REACH * zoom;
+	let free = p.at - p.grab;
 	// Each other widget's start and width along the row as laid out (window
 	// px), and the room the copy leaves or opens.
 	let ui = &app.ui;
@@ -823,7 +825,7 @@ fn place(app: &mut Tern) {
 		Held::Tile(_) => gap,
 	}
 	.map(span);
-	let [x, y] = if over {
+	let Vec2 { x, y } = if over {
 		let (lo, hi) = spans
 			.iter()
 			.chain(&room)
@@ -834,8 +836,8 @@ fn place(app: &mut Tern) {
 			})
 			.unwrap_or((r.x, r.x + r.w));
 		let reach = OVERDRAG * zoom;
-		let center = (free[0] + w / 2.0).clamp(lo - reach, hi + reach);
-		[center - w / 2.0, r.y + (r.h - h) / 2.0]
+		let center = (free.x + w / 2.0).clamp(lo - reach, hi + reach);
+		Vec2::new(center - w / 2.0, r.y + (r.h - h) / 2.0)
 	} else {
 		free
 	};
@@ -951,7 +953,7 @@ fn release(app: &mut Tern) {
 fn land(ui: &mut Ui<Tern>, root: NodeId, from: Rect) {
 	let zoom = ui.current_zoom(root).max(0.01);
 	let to = ui.rect(root);
-	let local = |r: Rect| Rect::new(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom);
+	let local = |r: Rect| Rect::from_origin_size(r.origin() / zoom, r.size() / zoom);
 	motion::flip_spring(
 		ui,
 		root,
@@ -1075,17 +1077,17 @@ mod tests {
 		let tile = app.ui.rect(ed.tiles[cwd].root);
 		let bar = app.ui.rect(app.widgets.bar);
 		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
-		let (x, y) = (tile.x + tile.w / 2.0, tile.y + tile.h / 2.0);
+		let c = tile.center();
 		Ui::handle_input(&mut app, InputEvent::PointerDown {
-			x,
-			y,
+			x: c.x,
+			y: c.y,
 			button,
 			clicks: 1,
 			pointer,
 			mods,
 		});
-		let end = (bar.x + bar.w - 60.0, bar.y + bar.h / 2.0);
-		for (x, y) in [(x + 10.0, y + 10.0), end] {
+		let end = (bar.x + bar.w - 60.0, bar.center().y);
+		for (x, y) in [(c.x + 10.0, c.y + 10.0), end] {
 			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 		}
 		let row = app.ui.children(app.widgets.row).to_vec();

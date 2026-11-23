@@ -6,8 +6,8 @@
 //! boxes from the app, run ids offset by the window's first buffer line.
 
 use accesskit::{Node, NodeId as AkId, Role, TextPosition, TextSelection};
-use glam::Mat4;
 use slotmap::Key;
+use stencil_math::Mat4;
 use stencil_textbuf::segment;
 
 use super::build::ak_rect;
@@ -250,7 +250,8 @@ pub(super) fn push_edit_runs(
 	let value = text.text.as_str();
 	let base = edit_base(text);
 	let layout = &doc.node(node).layout;
-	let element = gfx::Rect::new(0.0, 0.0, layout.width, layout.height);
+	let element =
+		gfx::Rect::from_origin_size(gfx::Vec2::ZERO, gfx::Size::new(layout.width, layout.height));
 	let words = segment::word_starts(value);
 	for (index, run) in runs.iter().enumerate() {
 		let mut ak = Node::new(Role::TextRun);
@@ -305,15 +306,15 @@ pub(super) fn push_runs(
 	let scroll = if n.tag() == Some(Tag::Textarea) {
 		n.scroll
 	} else {
-		[n.input.scroll_x, 0.0]
+		gfx::Vec2::new(n.input.scroll_x, 0.0)
 	};
 	let l = &n.layout;
-	let content = gfx::Rect::new(
-		l.border[3] + l.padding[3],
-		l.border[0] + l.padding[0],
-		(l.width - l.border[1] - l.border[3] - l.padding[1] - l.padding[3]).max(0.0),
-		(l.height - l.border[0] - l.border[2] - l.padding[0] - l.padding[2]).max(0.0),
+	let insets = l.border + l.padding;
+	let size = gfx::Size::new(
+		(l.width - insets.horizontal()).max(0.0),
+		(l.height - insets.vertical()).max(0.0),
 	);
+	let content = gfx::Rect::from_origin_size(gfx::Vec2::new(insets.left, insets.top), size);
 	let words = segment::word_starts(value);
 	let mut geom = LineGeom::default();
 	for (index, run) in runs.iter().enumerate() {
@@ -375,11 +376,9 @@ pub(super) fn push_runs(
 				node.set_character_positions(std::mem::take(&mut xs));
 				node.set_character_widths(widths);
 				let l = &para.lines[line];
-				gfx::Rect::new(
-					origin[0] + x0 - scroll[0],
-					origin[1] + l.y - scroll[1],
-					x1 - x0,
-					l.height,
+				gfx::Rect::from_origin_size(
+					origin + gfx::Vec2::new(x0, l.y) - scroll,
+					gfx::Size::new(x1 - x0, l.height),
 				)
 			},
 			_ => content,

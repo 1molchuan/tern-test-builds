@@ -35,7 +35,7 @@
 use std::{any::Any, rc::Rc};
 
 use stencil_platform::{
-	ClipboardData, Event, Host,
+	ClipboardData, Event, Host, Vec2,
 	menu::{Command, Entry},
 };
 use stencil_ui::{Document, HasUi, NodeId, Ui};
@@ -201,7 +201,7 @@ pub trait Extension<A: 'static>: 'static {
 	///
 	/// # Errors
 	/// The extension draws no context menus: `rows` come back.
-	fn popup(&mut self, _ui: &mut Ui<A>, rows: Vec<Entry>, _at: [f32; 2]) -> Result<(), Vec<Entry>> {
+	fn popup(&mut self, _ui: &mut Ui<A>, rows: Vec<Entry>, _at: Vec2) -> Result<(), Vec<Entry>> {
 		Err(rows)
 	}
 
@@ -273,7 +273,7 @@ pub trait Extension<A: 'static>: 'static {
 	/// corner at viewport `[x, y]`; taken once. Linux draws it, macOS and
 	/// Windows show it as the host's own.
 	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-	fn menu(&mut self) -> Option<(stencil_platform::Menu, [f32; 2])> {
+	fn menu(&mut self) -> Option<(stencil_platform::Menu, Vec2)> {
 		None
 	}
 
@@ -517,7 +517,7 @@ impl<A: 'static> Extensions<A> {
 	/// The first context menu an extension asks to show
 	/// ([`Extension::menu`]): the extension's index, the menu and where.
 	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-	pub(crate) fn menu(&mut self) -> Option<(usize, stencil_platform::Menu, [f32; 2])> {
+	pub(crate) fn menu(&mut self) -> Option<(usize, stencil_platform::Menu, Vec2)> {
 		self
 			.list
 			.iter_mut()
@@ -557,7 +557,7 @@ impl<A: 'static> Extensions<A> {
 	/// Offers `rows` to each extension in turn ([`Extension::popup`]):
 	/// whether one shows them.
 	#[cfg(any(target_os = "linux", target_os = "android"))]
-	pub(crate) fn popup(&mut self, ui: &mut Ui<A>, mut rows: Vec<Entry>, at: [f32; 2]) -> bool {
+	pub(crate) fn popup(&mut self, ui: &mut Ui<A>, mut rows: Vec<Entry>, at: Vec2) -> bool {
 		for extension in &mut self.list {
 			match extension.popup(ui, rows, at) {
 				Ok(()) => return true,

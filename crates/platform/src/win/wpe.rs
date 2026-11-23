@@ -95,8 +95,8 @@ use super::{
 #[cfg(feature = "webview-drive")]
 use crate::webengine::drive;
 use crate::{
-	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
-	WebNeeds, WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	ClipboardData, Cursor, DRect, DVec2, EditCommand, PointerButton, WebInspector, WebNav, WebNeeds,
+	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web,
 		agent::{self, Verdict},
@@ -401,7 +401,7 @@ pub struct Presenter {
 	/// What the window paints.
 	state:  Rc<PageState>,
 	/// The page's rectangle (view points).
-	page:   Rect64,
+	page:   DRect,
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
 	grab:   Option<f64>,
@@ -413,7 +413,7 @@ pub struct Presenter {
 
 impl Presenter {
 	/// The page's rectangle (view points).
-	pub const fn page(&self) -> Rect64 {
+	pub const fn page(&self) -> DRect {
 		self.page
 	}
 
@@ -730,7 +730,7 @@ impl PageState {
 	}
 
 	/// Pixel `(x, y)` of page window `hwnd` in device px of `web`'s frames.
-	fn at(hwnd: HWND, web: &Web, (x, y): (i32, i32)) -> (f64, f64) {
+	fn at(hwnd: HWND, web: &Web, (x, y): (i32, i32)) -> crate::DVec2 {
 		// SAFETY: plain data, filled by the query of this thread's window.
 		let client = unsafe {
 			let mut client: RECT = std::mem::zeroed();
@@ -738,7 +738,7 @@ impl PageState {
 			client
 		};
 		let (width, height, scale) = web.layout.get();
-		(
+		crate::DVec2::new(
 			f64::from(x) * f64::from(width) * scale / f64::from(client.right.max(1)),
 			f64::from(y) * f64::from(height) * scale / f64::from(client.bottom.max(1)),
 		)
@@ -760,9 +760,11 @@ impl PageState {
 		let Some(web) = self.web() else {
 			return;
 		};
-		let (x, y) = Self::at(hwnd, &web, input::lparam_point(lparam));
+		let at = Self::at(hwnd, &web, input::lparam_point(lparam));
 		let (buttons, held) = (self.buttons.get(), input::held());
-		web.with_page(|page| page.input(&Input::Motion { x, y, buttons, held }));
+		web.with_page(|page| {
+			page.input(&Input::Motion { x: at.x, y: at.y, buttons, held });
+		});
 	}
 
 	/// Which click of a row a press of the button `bit` at `(x, y)` is.
@@ -804,10 +806,10 @@ impl PageState {
 			}
 			1
 		};
-		let (x, y) = Self::at(hwnd, &web, point);
+		let at = Self::at(hwnd, &web, point);
 		let input = Input::Button {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button,
 			pressed,
 			buttons: self.buttons.get(),
@@ -827,20 +829,22 @@ impl PageState {
 		let mut client = POINT { x, y };
 		// SAFETY: converts a screen point for this thread's window.
 		unsafe { ScreenToClient(hwnd, &mut client) };
-		let (x, y) = Self::at(hwnd, &web, (client.x, client.y));
+		let at = Self::at(hwnd, &web, (client.x, client.y));
 		let page = web.present.borrow().page();
 		let notches = input::wheel_notches(wparam);
 		let (mut dx, mut dy) = if horizontal {
-			(notches * input::wheel_step(true, page.width), 0.0)
+			(notches * input::wheel_step(true, page.w), 0.0)
 		} else {
-			(0.0, -notches * input::wheel_step(false, page.height))
+			(0.0, -notches * input::wheel_step(false, page.h))
 		};
 		let held = input::held();
 		if held.shift && dx == 0.0 {
 			(dx, dy) = (dy, 0.0);
 		}
-		let (sx, sy) = web.density();
-		web.with_page(|page| page.input(&Input::Scroll { x, y, dx: dx * sx, dy: dy * sy, held }));
+		let d = web.density();
+		web.with_page(|page| {
+			page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held });
+		});
 	}
 
 	/// A key went down or up: the app's shortcuts first for chords,
@@ -1023,7 +1027,7 @@ pub struct Moved {
 	/// The address it loads.
 	pub url:     String,
 	/// Its rectangle (points).
-	pub rect:    Rect64,
+	pub rect:    DRect,
 	/// How it showed.
 	pub look:    WebViewLook,
 	/// Shown by the app.
@@ -1151,7 +1155,7 @@ impl Views {
 		id: WebViewId,
 		shared: &Rc<Shared>,
 		url: &str,
-		rect: Rect64,
+		rect: DRect,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
 	) {
@@ -1288,7 +1292,7 @@ impl Views {
 	/// container's region (corners, clip, holes) and input, placing it once
 	/// for both; a transformed or translucent page hides. A page the new
 	/// look hides or stops taking input gives the window the focus it held.
-	pub fn update(&self, shared: &Shared, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+	pub fn update(&self, shared: &Shared, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 		let scale = shared.scale.get();
 		let (web, kept, running, released) = {
 			let mut views = self.0.borrow_mut();
@@ -1755,7 +1759,7 @@ fn reporter(window: &Weak<Shared>, id: WebViewId, address: &Rc<RefCell<String>>)
 			WebViewEvent::Url(url) if !url.is_empty() => url.clone_into(&mut address.borrow_mut()),
 			WebViewEvent::ContextMenu(menu) => {
 				if let Some(shared) = window.upgrade() {
-					menu.at = menu_at(&shared, id).into();
+					menu.at = menu_at(&shared, id).as_vec2();
 				}
 			},
 			_ => {},
@@ -1767,7 +1771,7 @@ fn reporter(window: &Weak<Shared>, id: WebViewId, address: &Rc<RefCell<String>>)
 /// Where the context menu page `id` asked for opens (the window's
 /// points): at the pointer over the page, else in its middle (the Menu
 /// key).
-fn menu_at(shared: &Shared, id: WebViewId) -> Point64 {
+fn menu_at(shared: &Shared, id: WebViewId) -> DVec2 {
 	let page = shared
 		.wpe
 		.web(id)
@@ -1779,7 +1783,7 @@ fn menu_at(shared: &Shared, id: WebViewId) -> Point64 {
 		ScreenToClient(shared.hwnd(), &mut at);
 	}
 	let scale = shared.scale.get();
-	let at = Point64 { x: f64::from(at.x) / scale, y: f64::from(at.y) / scale };
+	let at = DVec2 { x: f64::from(at.x) / scale, y: f64::from(at.y) / scale };
 	if page.contains(at) { at } else { page.center() }
 }
 

@@ -42,9 +42,9 @@
 
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
-use glam::Mat4;
 use stencil_color::Rgba;
 use stencil_hash::HashMap;
+use stencil_math::{Mat4, Size, Vec2};
 
 use super::{
 	Caches, PaintCx, background, convert,
@@ -178,7 +178,7 @@ pub struct Emitter<'a> {
 	pub scale:          f32,
 	/// Raster translation of the current layer (texel fractions): local `x`
 	/// lands on texel `x·scale + offset`; see [`gfx::Layer::raster_offset`].
-	pub offset:         [f32; 2],
+	pub offset:         Vec2,
 	/// Device scale.
 	device:             f32,
 	/// Document time.
@@ -196,7 +196,7 @@ pub struct Emitter<'a> {
 	/// the last build's, each replaced by its painter's request when it runs.
 	pub wakes:          Vec<(NodeId, f64)>,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
-	pub snap:           [f32; 2],
+	pub snap:           Vec2,
 	/// The element whose background paints the canvas
 	/// ([`super::canvas_source`]).
 	canvas:             NodeId,
@@ -284,7 +284,7 @@ struct Enclosing {
 	start:  usize,
 	/// Its raster scale and translation.
 	scale:  f32,
-	offset: [f32; 2],
+	offset: Vec2,
 	/// The clip chain its pushed clips are synced to and their bounds
 	/// ([`Emitter::synced`], [`Emitter::view`]): they stay pushed, under the
 	/// layer inside, until it goes on.
@@ -324,7 +324,7 @@ impl<'a> Emitter<'a> {
 			glyphs,
 			raster,
 			scale: doc.scale,
-			offset: [0.0; 2],
+			offset: Vec2::ZERO,
 			device: doc.scale,
 			now: doc.now,
 			frame,
@@ -332,7 +332,7 @@ impl<'a> Emitter<'a> {
 			animating: false,
 			settling: false,
 			wakes: Vec::new(),
-			snap: [0.0, 0.0],
+			snap: Vec2::ZERO,
 			canvas: super::canvas_source(doc),
 			clips,
 			start: 0,
@@ -514,7 +514,7 @@ impl<'a> Emitter<'a> {
 					}
 					let transform = space.map(|s| plan.spaces[s as usize].transform);
 					self.snap = if transform.is_some() {
-						[0.0, 0.0]
+						Vec2::ZERO
 					} else {
 						geo.snap
 					};
@@ -634,11 +634,11 @@ impl<'a> Emitter<'a> {
 		}
 		let matrix = |m: Mat4| m.to_cols_array().map(f32::to_bits);
 		let key = ListKey {
-			origin: geo.origin.map(f32::to_bits),
-			snap:   geo.snap.map(f32::to_bits),
+			origin: geo.origin.to_array().map(f32::to_bits),
+			snap:   geo.snap.to_array().map(f32::to_bits),
 			scale:  self.scale.to_bits(),
 			device: self.device.to_bits(),
-			offset: self.offset.map(f32::to_bits),
+			offset: self.offset.to_array().map(f32::to_bits),
 			clips:  [self.base, geo.clip],
 			len:    range.len(),
 			depth:  self.listing.depth,
@@ -756,7 +756,7 @@ impl<'a> Emitter<'a> {
 		let to_screen = to_screen.map(|m| self.local.map_or(m, |local| local * m));
 		let (scale, offset) = self.raster(node, &layer, to_screen);
 		layer.raster_scale = Some(scale);
-		layer.raster_offset = Some(offset);
+		layer.raster_offset = Some(Vec2::from(offset.to_array()));
 		self.scene.push_layer(layer);
 		self.suspend();
 		self.start = self.clips.active.len();
@@ -889,7 +889,7 @@ impl<'a> Emitter<'a> {
 		};
 		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
 		self.outer_ink(node, origin, view, false);
-		let seen = view.map(|v| v.translate(-origin[0], -origin[1]));
+		let seen = view.map(|v| v - origin);
 		let windowed_barrier = {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
@@ -913,10 +913,9 @@ impl<'a> Emitter<'a> {
 				placement.window = state.window;
 			}
 		}
-		let [w, h] = fragment.size;
 		self
 			.scene
-			.fragment(gfx::Rect::new(origin[0] + at[0], origin[1] + at[1], w, h), &fragment);
+			.fragment(gfx::Rect::from_origin_size(origin + at, fragment.size), &fragment);
 		self.outer_ink(node, origin, view, true);
 		if translation.is_none() {
 			self.close(plan);
@@ -934,7 +933,7 @@ impl<'a> Emitter<'a> {
 			unreachable!("a fragment root's context starts with its layer");
 		};
 		let transform = space.map(|s| plan.spaces[s as usize].transform);
-		self.snap = [0.0, 0.0];
+		self.snap = Vec2::ZERO;
 		let holds = if self.doc.paint.windowed(node) {
 			Holds::Subtree
 		} else {
@@ -966,7 +965,7 @@ impl<'a> Emitter<'a> {
 		let n = self.doc.node(node);
 		Some(super::Placement {
 			at,
-			size: [n.layout.width, n.layout.height],
+			size: gfx::Size::new(n.layout.width, n.layout.height),
 			windowed: false,
 			window: None,
 			style: Rc::clone(&n.style.computed),
@@ -1122,7 +1121,7 @@ impl<'a> Emitter<'a> {
 		self.synced = None;
 		self.view = None;
 		self.scale = self.device;
-		self.offset = [0.0; 2];
+		self.offset = Vec2::ZERO;
 	}
 
 	/// The recording of fragment root context `plan.items[push..=end]` (see
@@ -1143,7 +1142,7 @@ impl<'a> Emitter<'a> {
 		push: usize,
 		end: usize,
 		seen: Option<gfx::Rect>,
-	) -> (Arc<gfx::Fragment>, [f32; 2]) {
+	) -> (Arc<gfx::Fragment>, Vec2) {
 		let (Item::Push { node, geo, .. }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
 		else {
@@ -1189,12 +1188,12 @@ impl<'a> Emitter<'a> {
 			match state.last.take() {
 				Some(last)
 					if current
-						&& (held_window.is_some() || (whole_box && last.size == [whole.w, whole.h])) =>
+						&& (held_window.is_some() || (whole_box && last.size == whole.size())) =>
 				{
 					state.last = Some(Arc::clone(&last));
 					// Kept only while recording build after build.
 					state.spare = None;
-					let at = held_window.map_or([0.0; 2], |window| [window.x, window.y]);
+					let at = held_window.map_or(gfx::Vec2::ZERO, |window| window.origin());
 					Ok((last, at))
 				},
 				last => {
@@ -1219,9 +1218,9 @@ impl<'a> Emitter<'a> {
 					gfx::Rect::default()
 				} else if current {
 					// Only the shown part moved: room to move on.
-					let m = [w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN)];
+					let m = Vec2::new(w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN));
 					let grown =
-						gfx::Rect::new(w.x - m[0], w.y - m[1], w.w + 2.0 * m[0], w.h + 2.0 * m[1]);
+						gfx::Rect::from_origin_size(w.origin() - m, w.size() + Size::from(m) * 2.0);
 					on_grid(grown.intersect(&ink), self.device)
 				} else {
 					on_grid(w, self.device)
@@ -1229,7 +1228,7 @@ impl<'a> Emitter<'a> {
 			})
 		});
 		let window = recorded_window.unwrap_or(whole);
-		let size = [window.w, window.h];
+		let size = window.size();
 		// The last recording's buffers, unless something still holds it (the
 		// renderer, until it draws the next); then the spare's, the one before
 		// it, which the renderer let go, and the last becomes the spare.
@@ -1265,7 +1264,7 @@ impl<'a> Emitter<'a> {
 		self.base = outer.clip;
 		self.synced = Some(outer.clip);
 		self.scale = self.device;
-		self.offset = [0.0; 2];
+		self.offset = Vec2::ZERO;
 		let bound = window.outset(self.slack());
 		self.bound = Some((bound, inner.space, self.clips.layers.len()));
 		self.view = self.cull.then_some((bound, inner.space));
@@ -1276,7 +1275,7 @@ impl<'a> Emitter<'a> {
 			let mut layer = gfx::Layer::new(window);
 			layer.transform = geometry::translate(-window.x, -window.y);
 			layer.raster_scale = Some(self.device);
-			layer.raster_offset = Some([0.0; 2]);
+			layer.raster_offset = Some(Vec2::splat(0.0));
 			self.scene.push_layer(layer);
 		}
 		self.sync(plan, inner.clip);
@@ -1316,15 +1315,13 @@ impl<'a> Emitter<'a> {
 			// A kept recording can draw the new version through its older
 			// reference, but only if its canvas still lands in the same box.
 			if state.barrier.as_ref().is_some_and(|p| {
-				p.windowed == state.windowed
-					&& p.window == recorded_window
-					&& p.size == [whole.w, whole.h]
+				p.windowed == state.windowed && p.window == recorded_window && p.size == whole.size()
 			}) {
 				self.renderer.publish_fragment(&fragment);
 			}
 		}
 		self.counts.recorded += 1;
-		(fragment, [window.x, window.y])
+		(fragment, window.origin())
 	}
 
 	/// The recording of fragment root `node` for
@@ -1369,7 +1366,7 @@ impl<'a> Emitter<'a> {
 	/// Paints what of fragment root `node` (box at `origin`) lies outside its
 	/// border box, in the parent: its outer shadows (under the fragment) or,
 	/// `after` it, its outline. Culled like the box ([`Self::paint_box`]).
-	fn outer_ink(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>, after: bool) {
+	fn outer_ink(&mut self, node: NodeId, origin: Vec2, view: Option<gfx::Rect>, after: bool) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
@@ -1383,7 +1380,8 @@ impl<'a> Emitter<'a> {
 		}
 		let cull = self.cull && cullable(doc, node, n);
 		if let Some(v) = view.filter(|_| cull) {
-			let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
+			let border =
+				gfx::Rect::from_origin_size(origin, gfx::Size::new(n.layout.width, n.layout.height));
 			if outside(&border.outset(look.spill as f32), &v) {
 				self.mark_culled();
 				return;
@@ -1468,7 +1466,7 @@ impl<'a> Emitter<'a> {
 	fn layer(
 		&mut self,
 		node: NodeId,
-		origin: [f32; 2],
+		origin: Vec2,
 		transform: Option<Mat4>,
 		holds: Holds,
 	) -> gfx::Layer {
@@ -1477,7 +1475,7 @@ impl<'a> Emitter<'a> {
 		let style = &*n.style.computed;
 		let (w, h) = (n.layout.width, n.layout.height);
 		let local = if transform.is_some() {
-			[0.0, 0.0]
+			Vec2::ZERO
 		} else {
 			origin
 		};
@@ -1499,7 +1497,8 @@ impl<'a> Emitter<'a> {
 			}
 			return layer;
 		}
-		let border = geometry::snap_rect(gfx::Rect::new(local[0], local[1], w, h), self.snap);
+		let border =
+			geometry::snap_rect(gfx::Rect::from_origin_size(local, gfx::Size::new(w, h)), self.snap);
 		let mask = background::layer_mask(style, w, h);
 		let bounds = if mask.is_some() {
 			border
@@ -1577,12 +1576,7 @@ impl<'a> Emitter<'a> {
 	/// once it rests, texels are aligned with device pixels again.
 	/// `to_screen` is the layer's local → viewport transform (`None` for
 	/// effect-only layers, which share the current layer's texel grid).
-	fn raster(
-		&mut self,
-		node: NodeId,
-		layer: &gfx::Layer,
-		to_screen: Option<Mat4>,
-	) -> (f32, [f32; 2]) {
+	fn raster(&mut self, node: NodeId, layer: &gfx::Layer, to_screen: Option<Mat4>) -> (f32, Vec2) {
 		let Some(to_screen) = to_screen else {
 			self.raster.remove(&node);
 			return (self.scale, self.offset);
@@ -1591,7 +1585,7 @@ impl<'a> Emitter<'a> {
 		let k = gfx::transform_scale(&layer.transform, &layer.bounds);
 		let ideal = self.scale * k;
 		let t = to_screen.w_axis;
-		let translation = [t.x / t.w, t.y / t.w];
+		let translation = t.project().truncate();
 		// In motion when the ideal scale or the screen position changed since
 		// the last build (beyond float noise from the transform math).
 		let moving = prev.is_some_and(|r| {
@@ -1662,7 +1656,7 @@ impl<'a> Emitter<'a> {
 	/// inset shadows, borders, painted and inline content, of which
 	/// `part`. What of it lies wholly outside `view` (clip bounds in its
 	/// space) is culled when the box [`cullable`].
-	fn paint_box(&mut self, node: NodeId, origin: [f32; 2], view: Option<gfx::Rect>, part: Part) {
+	fn paint_box(&mut self, node: NodeId, origin: Vec2, view: Option<gfx::Rect>, part: Part) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let look = Look::of_node(n);
@@ -1713,7 +1707,8 @@ impl<'a> Emitter<'a> {
 			return;
 		}
 		let mut cull = self.cull && extended == 0 && !affected && cullable(doc, node, n);
-		let border = gfx::Rect::new(origin[0], origin[1], n.layout.width, n.layout.height);
+		let border =
+			gfx::Rect::from_origin_size(origin, gfx::Size::new(n.layout.width, n.layout.height));
 		// Painted content's ink, asked only while culling applies: `None`
 		// draws anywhere and keeps the box from being culled.
 		let ink = match painted {
@@ -1744,10 +1739,10 @@ impl<'a> Emitter<'a> {
 		let g = BoxGeom::of(doc, node, origin, self.snap);
 		if paints_canvas {
 			let canvas = BoxGeom {
-				border:  gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h),
+				border:  gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport),
 				radii:   gfx::Radii::ZERO,
-				widths:  [0.0; 4],
-				padding: [0.0; 4],
+				widths:  gfx::Insets::ZERO,
+				padding: gfx::Insets::ZERO,
 			};
 			background::paint_background(self, source, &doc.node(source).style.computed, &canvas);
 		}
@@ -1852,7 +1847,7 @@ impl<'a> Emitter<'a> {
 	/// Paints box `node` whose opacity folds into its paint
 	/// ([`super::order::folds`]): its background color faded by that opacity,
 	/// the one primitive its layer would composite.
-	fn paint_folded(&mut self, node: NodeId, origin: [f32; 2]) {
+	fn paint_folded(&mut self, node: NodeId, origin: Vec2) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		// Outside a subtree capture only inline content paints, which a
@@ -1884,10 +1879,10 @@ impl<'a> Emitter<'a> {
 		g: &BoxGeom,
 		symbol: crate::layout::MarkerSymbol,
 	) {
-		let [x, y, w, h] = symbol.rect;
-		let rect = gfx::Rect::new(g.border.x + x, g.border.y + y, w, h);
+		let rect =
+			gfx::Rect::from_origin_size(g.border.origin() + symbol.rect.origin(), symbol.rect.size());
 		let color = style.color(Property::Color);
-		let round = gfx::Radii::all(w.min(h) * 0.5);
+		let round = gfx::Radii::all(symbol.rect.w.min(symbol.rect.h) * 0.5);
 		match symbol.shape {
 			crate::layout::SymbolShape::Disc => {
 				self.scene.fill(rect, round, &gfx::Paint::Solid(color));
@@ -1898,9 +1893,13 @@ impl<'a> Emitter<'a> {
 					.fill(rect, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 			},
 			crate::layout::SymbolShape::Circle => {
-				self
-					.scene
-					.border(rect, round, [1.0; 4], [color; 4], [gfx::LineStyle::Solid; 4]);
+				self.scene.border(
+					rect,
+					round,
+					gfx::Insets::splat(1.0),
+					[color; 4],
+					[gfx::LineStyle::Solid; 4],
+				);
 			},
 		}
 	}
@@ -1908,7 +1907,7 @@ impl<'a> Emitter<'a> {
 	/// Paints the overlay scrollbar thumbs of a scroll container: fully while
 	/// the pointer holds its scrollbar ([`crate::input::InputState::bar`]),
 	/// else for a while after its last scroll, fading out.
-	fn scrollbar(&mut self, node: NodeId, origin: [f32; 2]) {
+	fn scrollbar(&mut self, node: NodeId, origin: Vec2) {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let policy = doc.host.scrollbars;
@@ -2013,7 +2012,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 		[-spill, l.height + spill]
 	};
 	if let Some(symbol) = l.symbol {
-		out = unite(out, [symbol.rect[1], symbol.rect[1] + symbol.rect[3]]);
+		out = unite(out, [symbol.rect.y, symbol.rect.bottom()]);
 	}
 	if let Some(ink) = ink {
 		out = unite(out, [ink.y, ink.bottom()]);
@@ -2038,7 +2037,7 @@ fn measure_flow(doc: &Document, node: NodeId, n: &Node) -> Option<[f32; 2]> {
 	}
 	let field = n.tag().is_some_and(crate::Tag::is_text_field);
 	if look.clip()[1] || field {
-		let g = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]);
+		let g = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO);
 		let clip = if look.clip()[1] {
 			g.overflow_clip(look.clip()).0
 		} else {
@@ -2226,9 +2225,20 @@ fn paint_border(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		colors[i] = style.color(*cp);
 		styles[i] = line_style(style.keyword(*sp));
 		if !visible {
-			widths[i] = 0.0;
+			match i {
+				0 => widths.top = 0.0,
+				1 => widths.right = 0.0,
+				2 => widths.bottom = 0.0,
+				_ => widths.left = 0.0,
+			}
 		}
-		any |= widths[i] > 0.0 && colors[i].a() > 0.0;
+		let w = match i {
+			0 => widths.top,
+			1 => widths.right,
+			2 => widths.bottom,
+			_ => widths.left,
+		};
+		any |= w > 0.0 && colors[i].a() > 0.0;
 	}
 	if any {
 		e.scene.border(g.border, g.radii, widths, colors, styles);
@@ -2271,11 +2281,11 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	if rect.w <= 0.0 || rect.h <= 0.0 {
 		return;
 	}
-	let grow = |r: [f32; 2]| {
-		if r[0] > 0.0 && r[1] > 0.0 {
-			[(r[0] + outset).max(0.0), (r[1] + outset).max(0.0)]
+	let grow = |r: gfx::Vec2| {
+		if r.x > 0.0 && r.y > 0.0 {
+			(r + outset).max(gfx::Vec2::ZERO)
 		} else {
-			[0.0; 2]
+			gfx::Vec2::ZERO
 		}
 	};
 	let radii = gfx::Radii {
@@ -2287,7 +2297,7 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	.clamped(&rect);
 	let line = line_style(style.keyword(Property::OutlineStyle));
 	e.scene
-		.border(rect, radii, [width; 4], [color; 4], [line; 4]);
+		.border(rect, radii, gfx::Insets::splat(width), [color; 4], [line; 4]);
 }
 
 /// Paint extent of `node`'s subtree after its filters, in border-box space.
@@ -2363,7 +2373,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 	let l = &n.layout;
 	let extended = Look::of_node(n).extensions;
 	if extended != 0 {
-		let content = BoxGeom::of(doc, node, [0.0; 2], [0.0; 2]).content_box();
+		let content = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO).content_box();
 		if let Some(ink) = crate::extension::ink(doc, node, style, content, extended) {
 			r = r.union(&ink);
 		}
@@ -2378,7 +2388,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 			.iter()
 			.map(|line| line.width)
 			.fold(p.width, f32::max);
-		let text = gfx::Rect::new(inline.origin[0], inline.origin[1], w, p.height);
+		let text = gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height));
 		r = r.union(&text);
 	}
 	let axes = convert::overflow_clip(style);
@@ -2418,16 +2428,15 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 /// transform. Ticks of the slot then stay inside what the parent measured.
 fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &Mat4) -> gfx::Rect {
 	let n = doc.node(c);
-	let [ox, oy] =
-		geometry::origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
-	let centre = to_parent.transform_point3(gfx::glam::Vec3::new(ox, oy, 0.0));
+	let o = geometry::origin(style, Property::TransformOrigin, n.layout.width, n.layout.height);
+	let centre = to_parent.transform_point3(o.extend(0.0)).truncate();
 	let extent = ink(doc, c);
-	let far = |x: f32, y: f32| (x - ox).hypot(y - oy);
-	let radius = far(extent.x, extent.y)
-		.max(far(extent.right(), extent.y))
-		.max(far(extent.x, extent.bottom()))
-		.max(far(extent.right(), extent.bottom()));
-	gfx::Rect::new(centre.x - radius, centre.y - radius, 2.0 * radius, 2.0 * radius)
+	let radius = extent
+		.corners()
+		.into_iter()
+		.map(|c| c.distance(o))
+		.fold(0.0, f32::max);
+	gfx::Rect::from_center_size(centre, gfx::Size::new(2.0 * radius, 2.0 * radius))
 }
 
 /// What `node`'s transform slot may draw within without a full emit: the
@@ -2479,15 +2488,15 @@ pub fn snap(v: f32, scale: f32) -> f32 {
 /// viewport CSS px) at raster `scale`: the fractional device px of its
 /// screen translation when the layer is axis-aligned and resampled 1:1, so
 /// its texels land on device pixels; zero otherwise.
-fn grid_offset(to_screen: &Mat4, scale: f32, device: f32) -> [f32; 2] {
+fn grid_offset(to_screen: &Mat4, scale: f32, device: f32) -> Vec2 {
 	let Some((sx, sy, tx, ty)) = gfx::axis_aligned(to_screen) else {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	};
 	let one = |k: f32| (k * device / scale - 1.0).abs() < 1e-3;
 	if !one(sx) || !one(sy) {
-		return [0.0; 2];
+		return Vec2::ZERO;
 	}
-	[(tx * device).rem_euclid(1.0), (ty * device).rem_euclid(1.0)]
+	(Vec2::new(tx, ty) * device).rem_euclid(Vec2::splat(1.0))
 }
 
 #[cfg(test)]
@@ -2921,7 +2930,7 @@ mod tests {
 	#[test]
 	fn object_rect_keeps_the_ratio_at_fractional_positions() {
 		/// The image rects its paints placed.
-		struct Placed(Vec<gfx::Rect>, [f32; 2]);
+		struct Placed(Vec<gfx::Rect>, gfx::Size);
 		impl crate::Painted for Placed {
 			fn paint(&mut self, cx: &mut super::super::PaintCx<'_>) {
 				self.0.push(cx.object_rect(self.1));
@@ -2946,7 +2955,7 @@ mod tests {
 		doc.append(body, block);
 		let img = doc.create(Tag::Img);
 		doc.append(block, img);
-		let natural = [1568.0, 90.0];
+		let natural = gfx::Size::new(1568.0, 90.0);
 		doc.set_intrinsic(img, Some(natural));
 		doc.set_painted(img, Placed(Vec::new(), natural));
 		for step in 0..16_u8 {
@@ -2958,7 +2967,7 @@ mod tests {
 		let placed = doc.painted::<Placed>(img).expect("painted");
 		let rects = &placed.0;
 		assert_eq!(rects.len(), 16, "every move repaints");
-		let height = 800.0 * natural[1] / natural[0];
+		let height = 800.0 * natural.h / natural.w;
 		for r in rects {
 			assert_eq!((r.x, r.w), (0.0, 800.0), "{r:?}");
 			assert!((r.h - height).abs() < 1.0, "{r:?}");
@@ -3067,16 +3076,21 @@ mod tests {
 		let ours = render(&mut app.ui, &gpu, &mut renderer);
 		same(&fresh(&app.ui, scrollers, &gpu), &ours, "wheel tick");
 
-		let offsets: [[f32; 2]; 5] =
-			[[0.0, 0.5], [30.0, 95.25], [7.5, 400.0], [0.0, 1000.0], [0.0; 2]];
-		for [left, top] in offsets {
+		let offsets: [stencil_math::Vec2; 5] = [
+			stencil_math::Vec2::new(0.0, 0.5),
+			stencil_math::Vec2::new(30.0, 95.25),
+			stencil_math::Vec2::new(7.5, 400.0),
+			stencil_math::Vec2::new(0.0, 1000.0),
+			stencil_math::Vec2::ZERO,
+		];
+		for p in offsets {
 			for s in scrollers {
 				let max = app.ui.max_scroll(s);
-				app.ui.set_scroll(s, left.min(max[0]), top.min(max[1]));
+				app.ui.set_scroll(s, p.x.min(max[0]), p.y.min(max[1]));
 			}
 			t += 16.0;
 			app.ui.update(t);
-			let what = format!("set_scroll({left}, {top})");
+			let what = format!("set_scroll({}, {})", p.x, p.y);
 			let ours = paint(&mut app.ui, &gpu, &mut renderer, &what);
 			same(&fresh(&app.ui, scrollers, &gpu), &ours, &what);
 		}
@@ -3085,7 +3099,7 @@ mod tests {
 			kind:       PointerType::Touch,
 			id:         1,
 			pressure:   0.5,
-			tilt:       [0.0; 2],
+			tilt:       gfx::Vec2::ZERO,
 			primary:    true,
 			eraser:     false,
 			activating: false,
@@ -3107,7 +3121,7 @@ mod tests {
 		let up = InputEvent::PointerUp { x, y: 170.0, button, pointer: finger, mods };
 		Ui::handle_input(&mut app, up);
 		settle(&mut app, &mut t, &gpu, &mut renderer, "spring back");
-		assert_eq!(app.ui.node(pane).input.overscroll, [0.0; 2], "sprung back");
+		assert_eq!(app.ui.node(pane).input.overscroll, stencil_math::Vec2::splat(0.0), "sprung back");
 	}
 
 	/// A selection over the pane's rows paints the same culled as unculled.

@@ -26,6 +26,7 @@ use std::{
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::Vec2;
 
 use super::{
 	background, convert,
@@ -91,8 +92,8 @@ struct Decoration {
 	rects:   Range<usize>,
 	spill:   f32,
 	/// The element's border widths and padding ([`inline_insets`]).
-	widths:  [f32; 4],
-	padding: [f32; 4],
+	widths:  gfx::Insets,
+	padding: gfx::Insets,
 }
 
 /// What painted a paragraph at the last build, reused while
@@ -178,10 +179,9 @@ struct Replay {
 	dy:    f32,
 	/// The runs in paint order.
 	emits: Vec<Emit>,
-	/// The bounds `[left, top, right, bottom]` of the runs' line boxes from
-	/// the paragraph's origin: while they lie inside the clips' bounds no
-	/// run is culled.
-	ink:   [f32; 4],
+	/// The bounds of the runs' line boxes from the paragraph's origin: while
+	/// they lie inside the clips' bounds no run is culled.
+	ink:   gfx::Rect,
 }
 
 /// A glyph run's baked instances in [`ParagraphPaint::glyphs`] and what
@@ -242,11 +242,13 @@ impl ParagraphPaint {
 		&mut self,
 		e: &mut Emitter<'_>,
 		inline: &layout::InlineLayout,
-		[dx, dy]: [f32; 2],
+		delta: gfx::Vec2,
 		view: Option<gfx::Rect>,
 	) -> bool {
+		let (dx, dy) = (delta.x, delta.y);
 		let Self { spans, positional, line_runs, runs, glyphs, replay, .. } = self;
-		let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
+		let (scale, off, snap) = (e.scale, e.offset, e.snap);
+		let (ox, oy) = (off.x, off.y);
 		let at = ReplayAt {
 			dx:     dx.to_bits(),
 			scale:  scale.to_bits(),
@@ -257,9 +259,12 @@ impl ParagraphPaint {
 		if replay.at != Some(at) || !positional.is_empty() {
 			return false;
 		}
-		let [left, top, right, bottom] = replay.ink;
+		let ink = replay.ink;
 		let shows_whole = view.is_none_or(|v| {
-			v.x <= dx + left && dx + right <= v.right() && v.y <= dy + top && dy + bottom <= v.bottom()
+			v.x <= dx + ink.x
+				&& dx + ink.right() <= v.right()
+				&& v.y <= dy + ink.y
+				&& dy + ink.bottom() <= v.bottom()
 		});
 		if !shows_whole {
 			return false;
@@ -332,11 +337,11 @@ impl ParagraphInfo {
 			}
 			// Fragments reach past the content area by the padding and border.
 			let (widths, padding) = inline_insets(style, percent_base);
-			let edges = padding[0] + widths[0] + padding[2] + widths[2];
+			let edges = padding.vertical() + widths.vertical();
 			let spill = Look::of_node(en).spill as f32;
 			grow = grow.max(edges + spill + reach(style.font_size()));
 			let start = self.rects.len();
-			self.rects.extend(inline.span_rects(el).map(convert::rect4));
+			self.rects.extend(inline.span_rects(el));
 			self.decorations.push(Decoration {
 				node: el,
 				rects: start..self.rects.len(),
@@ -479,7 +484,7 @@ struct SpanInfo {
 pub fn paint_inline(
 	e: &mut Emitter<'_>,
 	root: NodeId,
-	origin: [f32; 2],
+	origin: stencil_math::Vec2,
 	g: &BoxGeom,
 	view: Option<gfx::Rect>,
 ) {
@@ -514,7 +519,7 @@ pub fn paint_inline(
 			fonts: &mut *e.fonts,
 			doc,
 			root,
-			origin: [bx, by],
+			origin: gfx::Vec2::new(bx, by),
 			scale: e.scale,
 			offset: e.offset,
 			now: e.now,
@@ -534,7 +539,12 @@ pub fn paint_inline(
 /// border box is at `origin`, may paint inside `view`: some paragraph
 /// [`ParagraphInfo::shows`] in it. The bounds hold every line box, so they
 /// cover the selection highlights inside them.
-pub fn may_paint(e: &Emitter<'_>, root: NodeId, origin: [f32; 2], view: gfx::Rect) -> bool {
+pub fn may_paint(
+	e: &Emitter<'_>,
+	root: NodeId,
+	origin: stencil_math::Vec2,
+	view: gfx::Rect,
+) -> bool {
 	if extension::affects_subtree(e.doc, root) {
 		return true;
 	}
@@ -587,12 +597,12 @@ pub fn extent(doc: &Document, root: NodeId) -> [f32; 2] {
 /// ([`layout::InlineLayout::span_rects`]) holds point `p`: the last in span
 /// order, of the last paragraph holding one. Skips paragraphs whose retained
 /// bounds miss `p` and looks only at the lines near it.
-pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> Option<NodeId> {
+pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: gfx::Vec2) -> Option<NodeId> {
 	let n = doc.node(root);
 	let cache = prepared(doc, root, false);
-	let probe = gfx::Rect::new(p[0], p[1], 0.01, 0.01);
+	let probe = gfx::Rect::new(p.x, p.y, 0.01, 0.01);
 	// Each text span's fragment on the current line.
-	let mut boxes: SmallVec<[(u32, [f32; 4]); 32]> = SmallVec::new();
+	let mut boxes: SmallVec<[(u32, gfx::Rect); 32]> = SmallVec::new();
 	let mut hit = None;
 	for (inline, info) in n
 		.layout
@@ -606,11 +616,11 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> 
 		if para.lines.is_empty() || !info.shows(dy, probe) {
 			continue;
 		}
-		let [ox, oy] = inline.origin;
+		let (ox, oy) = (inline.origin.x, inline.origin.y);
 		let mut best: Option<u32> = None;
 		for line in info.lines(para, dy, Some(probe)) {
 			boxes.clear();
-			for (span, (x, y, w, h)) in para.stop_boxes(line) {
+			for (span, r) in para.stop_boxes(line) {
 				let text = inline
 					.spans
 					.get(span as usize)
@@ -619,17 +629,12 @@ pub fn hit_span(doc: &Document, root: NodeId, bx: f32, by: f32, p: [f32; 2]) -> 
 					continue;
 				}
 				match boxes.iter_mut().rfind(|(s, _)| *s == span) {
-					Some((_, [x0, y0, x1, y1])) => {
-						*x0 = (*x0).min(x);
-						*y0 = (*y0).min(y);
-						*x1 = (*x1).max(x + w);
-						*y1 = (*y1).max(y + h);
-					},
-					None => boxes.push((span, [x, y, x + w, y + h])),
+					Some((_, cur)) => *cur = cur.union(&r),
+					None => boxes.push((span, r)),
 				}
 			}
-			for &(span, [x0, y0, x1, y1]) in &boxes {
-				let r = gfx::Rect::new(ox + x0, oy + y0, x1 - x0, y1 - y0).translate(bx, by);
+			for &(span, r) in &boxes {
+				let r = r.translate(ox, oy).translate(bx, by);
 				if r.intersects(&probe) && best.is_none_or(|b| span > b) {
 					best = Some(span);
 				}
@@ -696,10 +701,11 @@ fn paragraph(
 	// to cull, and no capture, field highlight or reaching extension (whose
 	// run effects come with `affects_subtree`) picks or reshapes runs.
 	let plain = all_lines && !affected && atoms.is_none() && e.capture_root.is_none();
-	if plain && baked.emit_whole(e, inline, [dx, dy], view) {
+	if plain && baked.emit_whole(e, inline, gfx::Vec2::new(dx, dy), view) {
 		return;
 	}
-	let (scale, [ox, oy], snap) = (e.scale, e.offset, e.snap);
+	let (scale, off, snap) = (e.scale, e.offset, e.snap);
+	let (ox, oy) = (off.x, off.y);
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let ParagraphPaint {
 		spans, memos, positional, line_runs, runs, glyphs, effects, replay, ..
@@ -709,7 +715,7 @@ fn paragraph(
 	// Whether the walk emits the paragraph whole, for the next paint to
 	// emit again ([`Replay`]), and the bounds of what it emits.
 	let mut whole = plain;
-	let mut ink = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+	let mut ink: Option<gfx::Rect> = None;
 	for li in lines {
 		let line = &para.lines[li];
 		let exact = dy + line.baseline;
@@ -738,7 +744,7 @@ fn paragraph(
 				}
 			}
 			if !spans[si].ready {
-				spans[si] = resolve(doc, e.fonts, root, inline, si, [bx, by], g, snap);
+				spans[si] = resolve(doc, e.fonts, root, inline, si, gfx::Vec2::new(bx, by), g, snap);
 				if spans[si].positional {
 					positional.push(si as u32);
 				}
@@ -821,12 +827,8 @@ fn paragraph(
 						run_x: run.x,
 						width: run.width,
 					});
-					ink = [
-						ink[0].min(run.x),
-						ink[1].min(line.y),
-						ink[2].max(run.x + run.width),
-						ink[3].max(line.y + line.height),
-					];
+					let box_ = gfx::Rect::new(run.x, line.y, run.width, line.height);
+					ink = Some(ink.map_or(box_, |i| i.union(&box_)));
 				}
 				if joined {
 					e.scene.extend_glyphs(out, paint);
@@ -849,7 +851,7 @@ fn paragraph(
 			snap_y: snap[1].to_bits(),
 		});
 		replay.dy = dy;
-		replay.ink = ink;
+		replay.ink = ink.unwrap_or_default();
 	}
 }
 
@@ -959,11 +961,8 @@ impl<'a> FieldAtoms<'a> {
 			}
 			let (from, to) = (display(atom.range.start), display(atom.range.end));
 			for r in para.selection_rects((0, from), (0, to)) {
-				e.scene.fill(
-					convert::rect4(r).translate(dx, dy),
-					gfx::Radii::ZERO,
-					&gfx::Paint::Solid(back),
-				);
+				e.scene
+					.fill(r.translate(dx, dy), gfx::Radii::ZERO, &gfx::Paint::Solid(back));
 			}
 		}
 	}
@@ -1002,7 +1001,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 	let mut fonts = std::mem::take(&mut doc.fonts);
 	for holder in holders {
 		let relative = doc.relative_origin(holder, anchor);
-		let geom = BoxGeom::of(doc, holder, relative, [0.0; 2]);
+		let geom = BoxGeom::of(doc, holder, relative, stencil_math::Vec2::ZERO);
 		let n = doc.node(holder);
 		for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
 			for line in &inline.paragraph.lines {
@@ -1021,7 +1020,7 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 						run.span as usize,
 						relative,
 						&geom,
-						[0.0; 2],
+						stencil_math::Vec2::ZERO,
 					);
 					if info.hidden {
 						continue;
@@ -1075,14 +1074,14 @@ pub fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapshot {
 							glyph:        *glyph,
 							font:         run.font,
 							size:         run.size,
-							at:           [
-								relative[0] + inline.origin[0] + glyph.x,
-								relative[1] + inline.origin[1] + line.baseline + glyph.y,
-							],
+							at:           stencil_math::Vec2::new(
+								relative.x + inline.origin[0] + glyph.x,
+								relative.y + inline.origin[1] + line.baseline + glyph.y,
+							),
 							mask:         info.mask,
 							text_snap:    info.text_snap,
 							paint:        Rc::clone(&paint),
-							paint_offset: [0.0; 2],
+							paint_offset: stencil_math::Vec2::ZERO,
 							effect:       gfx::GlyphEffect::default(),
 						});
 						snapshot.len += 1;
@@ -1113,9 +1112,9 @@ fn resolve(
 	root: NodeId,
 	inline: &layout::InlineLayout,
 	si: usize,
-	holder: [f32; 2],
+	holder: gfx::Vec2,
 	g: &BoxGeom,
-	snap: [f32; 2],
+	snap: stencil_math::Vec2,
 ) -> SpanInfo {
 	let span = inline.spans[si];
 	let sn = doc.node(span);
@@ -1167,7 +1166,7 @@ fn resolve(
 				background::text_paint(es, g)
 			} else if !doc.node(el).layout.has_box {
 				inline.span_rects(el).next().and_then(|r| {
-					let border = convert::rect4(r).translate(holder[0], holder[1]);
+					let border = r + holder;
 					let (widths, padding) = inline_insets(es, percent_base);
 					background::text_paint(es, &inline_geom(es, border, widths, padding, snap))
 				})
@@ -1224,20 +1223,20 @@ fn border_width(style: &ComputedStyle, width: Property, side: Property) -> f32 {
 
 /// Border widths and padding `[t, r, b, l]` of inline element `style`, its
 /// percentages against `percent_base`.
-fn inline_insets(style: &ComputedStyle, percent_base: f32) -> ([f32; 4], [f32; 4]) {
+fn inline_insets(style: &ComputedStyle, percent_base: f32) -> (gfx::Insets, gfx::Insets) {
 	(
-		[
+		gfx::Insets::new(
 			border_width(style, Property::BorderTopWidth, Property::BorderTopStyle),
 			border_width(style, Property::BorderRightWidth, Property::BorderRightStyle),
 			border_width(style, Property::BorderBottomWidth, Property::BorderBottomStyle),
 			border_width(style, Property::BorderLeftWidth, Property::BorderLeftStyle),
-		],
-		[
+		),
+		gfx::Insets::new(
 			style.px(Property::PaddingTop, percent_base),
 			style.px(Property::PaddingRight, percent_base),
 			style.px(Property::PaddingBottom, percent_base),
 			style.px(Property::PaddingLeft, percent_base),
-		],
+		),
 	)
 }
 
@@ -1246,9 +1245,9 @@ fn inline_insets(style: &ComputedStyle, percent_base: f32) -> ([f32; 4], [f32; 4
 fn inline_geom(
 	style: &ComputedStyle,
 	border: gfx::Rect,
-	widths: [f32; 4],
-	padding: [f32; 4],
-	at: [f32; 2],
+	widths: gfx::Insets,
+	padding: gfx::Insets,
+	at: stencil_math::Vec2,
 ) -> BoxGeom {
 	let border = geometry::snap_rect(border, at);
 	BoxGeom { border, radii: convert::radii(style, border.w, border.h), widths, padding }
@@ -1373,11 +1372,8 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 		}
 		let color = selection_color(e, root);
 		for r in para.selection_rects((0, field.anchor), (0, field.caret)) {
-			e.scene.fill(
-				convert::rect4(r).translate(dx, dy),
-				gfx::Radii::ZERO,
-				&gfx::Paint::Solid(color),
-			);
+			e.scene
+				.fill(r.translate(dx, dy), gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 		}
 		return;
 	}
@@ -1405,11 +1401,8 @@ fn selections(e: &mut Emitter<'_>, root: NodeId, inline: &layout::InlineLayout, 
 		}
 		let color = selection_color(e, sn.parent.unwrap_or(root));
 		for r in para.selection_rects((i as u32, a), (i as u32, b)) {
-			e.scene.fill(
-				convert::rect4(r).translate(dx, dy),
-				gfx::Radii::ZERO,
-				&gfx::Paint::Solid(color),
-			);
+			e.scene
+				.fill(r.translate(dx, dy), gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 		}
 	}
 }
@@ -1446,8 +1439,8 @@ fn spelling_marks(
 	let (caret, shift) = (field.caret, field.preedit.as_ref().map_or_default(|p| p.text.len()));
 	let display = |at: usize| if at > caret { at + shift } else { at };
 	for range in ranges {
-		for (x, y, w, h) in para.selection_rects((0, display(range.start)), (0, display(range.end))) {
-			let mid = y + h * 0.5;
+		for r in para.selection_rects((0, display(range.start)), (0, display(range.end))) {
+			let mid = r.center().y;
 			let Some(line) = para
 				.lines
 				.iter()
@@ -1458,11 +1451,11 @@ fn spelling_marks(
 			let top = (line.baseline + metrics.underline_offset)
 				.min(line.y + line.height - SPELLING_DOT)
 				.max(line.baseline);
-			let count = ((w + SPELLING_PITCH - SPELLING_DOT) / SPELLING_PITCH)
+			let count = ((r.w + SPELLING_PITCH - SPELLING_DOT) / SPELLING_PITCH)
 				.floor()
 				.max(1.0);
 			let span = (count - 1.0).mul_add(SPELLING_PITCH, SPELLING_DOT);
-			let start = dx + x + (w - span) * 0.5;
+			let start = dx + r.x + (r.w - span) * 0.5;
 			for i in 0..count as u32 {
 				let dot = gfx::Rect::new(
 					(i as f32).mul_add(SPELLING_PITCH, start),
@@ -1502,7 +1495,7 @@ fn field_overlays(
 	if let Some(p) = &field.preedit {
 		let end = field.caret + p.text.len();
 		for r in para.selection_rects((0, field.caret), (0, end)) {
-			let r = convert::rect4(r).translate(dx, dy);
+			let r = r.translate(dx, dy);
 			let line = gfx::Rect::new(r.x, e.snap_y(r.bottom() - 2.0), r.w, 1.0);
 			e.scene
 				.fill(line, gfx::Radii::ZERO, &gfx::Paint::Solid(text_color));
@@ -1530,7 +1523,7 @@ fn field_overlays(
 	layer.opacity = opacity;
 	layer.slot = Some(slot);
 	layer.raster_scale = Some(e.scale);
-	layer.raster_offset = Some(e.offset);
+	layer.raster_offset = Some(Vec2::from(e.offset.to_array()));
 	e.scene.push_layer(layer);
 	e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 	e.scene.pop_layer();
@@ -1608,7 +1601,7 @@ mod tests {
 		doc.scene(&gpu, &mut renderer);
 		doc.style(span).text(Property::Color, "#f00");
 		doc.flush();
-		let _ = hit_span(&doc, para, 0.0, 0.0, [4.0, 10.0]);
+		let _ = hit_span(&doc, para, 0.0, 0.0, stencil_math::Vec2::new(4.0, 10.0));
 		doc.update(16.0);
 		doc.scene(&gpu, &mut renderer);
 		let red = gfx::Paint::Solid(doc.node(span).style.computed.color(Property::Color));

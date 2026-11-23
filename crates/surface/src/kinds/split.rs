@@ -241,7 +241,7 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: usize, ev: &m
 	if !st.host.listens {
 		return;
 	}
-	let cell = st.grid().1.0;
+	let cell = st.grid().1.w;
 	let line = st.text_line();
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;

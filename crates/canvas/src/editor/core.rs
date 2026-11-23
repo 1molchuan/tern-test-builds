@@ -2,14 +2,14 @@
 
 use std::{cell::RefCell, cmp::Reverse, rc::Rc};
 
-use glam::{DAffine2, DVec2};
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DAffine2, DSize, DVec2};
 
 use super::{Editing, Request, Style, tools::laser::Trail};
 use crate::{
 	camera::{Camera, Motion, Room},
 	doc::{Doc, History},
-	geom::{self, Rect, Skeleton},
+	geom::{self, DRect, Skeleton},
 	model::{
 		Align, Arrow, Bind, Change, Form, Head, Id, Ids, Kind, Op, Route, Shape, Snapshot, Terminal,
 		Text, TextStyle, VAlign, ZIndex,
@@ -203,7 +203,7 @@ impl Core {
 	pub(crate) fn anchor_page(&self, bind: &Bind) -> Option<DVec2> {
 		let target = self.doc.shape(bind.target)?;
 		let f = geom::frame(target);
-		let local = f.min() + bind.anchor * DVec2::new(f.w, f.h);
+		let local = f.origin() + bind.anchor * DVec2::from(f.size());
 		Some(self.doc.transform(bind.target).transform_point2(local))
 	}
 
@@ -500,7 +500,7 @@ impl Core {
 	/// The page box of `id`'s frame (groups: their leaves'); `None` when
 	/// absent or an empty group.
 	#[must_use]
-	pub fn page_frame(&self, id: Id) -> Option<Rect> {
+	pub fn page_frame(&self, id: Id) -> Option<DRect> {
 		let shape = self.doc.shape(id)?;
 		if matches!(shape.kind, Kind::Group) {
 			return self
@@ -509,12 +509,12 @@ impl Core {
 				.filter_map(|l| self.page_frame(l))
 				.reduce(|a, b| a.union(&b));
 		}
-		Rect::from_points(self.corners(id)?)
+		DRect::from_points(self.corners(id)?)
 	}
 
 	/// The page box of several shapes' frames.
 	#[must_use]
-	pub fn union_frame(&self, ids: &[Id]) -> Option<Rect> {
+	pub fn union_frame(&self, ids: &[Id]) -> Option<DRect> {
 		ids.iter()
 			.filter_map(|&id| self.page_frame(id))
 			.reduce(|a, b| a.union(&b))
@@ -549,7 +549,7 @@ impl Core {
 		let mut out = Vec::new();
 		self
 			.doc
-			.query(Rect::new(p.x - reach, p.y - reach, reach * 2.0, reach * 2.0), &mut out);
+			.query(DRect::from_center_size(p, DSize::new(reach * 2.0, reach * 2.0)), &mut out);
 		out.sort_unstable_by_key(|&id| (Reverse(self.doc.depth(id)), Reverse(id)));
 		out.dedup();
 		out
@@ -871,7 +871,7 @@ impl Core {
 				.filter_map(|&id| self.corners(id))
 				.flatten()
 				.map(|p| to_box.transform_point2(p));
-			let r = Rect::from_points(points)?;
+			let r = DRect::from_points(points)?;
 			let back = DAffine2::from_angle(first);
 			return Some(r.corners().map(|c| back.transform_point2(c)));
 		}

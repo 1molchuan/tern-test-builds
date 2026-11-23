@@ -122,7 +122,7 @@ fn draw_custom(id: CursorId, angle: u16) -> Option<Retained<NSCursor>> {
 			image.addRepresentation(&rep);
 		}
 	}
-	let (x, y) = look.hotspot;
+	let (x, y) = (look.hotspot.x, look.hotspot.y);
 	let hotspot = NSPoint::new(f64::from(x), f64::from(y));
 	Some(NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, hotspot))
 }

@@ -33,6 +33,7 @@ use stencil_kit::{
 	drag::{self, Arm, AutoScroll, Axis},
 	motion::{Frame, spring_animate, translate},
 };
+use stencil_math::Vec2;
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton, Ui, Zoom,
 	anim::{AnimId, Fill},
@@ -72,7 +73,7 @@ pub struct TabDrag {
 	press:   Option<Press>,
 	/// While a drop re-renders: where each of its tabs' elements showed
 	/// relative to its place ([`shift`]).
-	landing: Vec<(NodeId, [f32; 2])>,
+	landing: Vec<(NodeId, Vec2)>,
 	/// The spring carrying a tab dropped back into its own place.
 	settle:  Option<(NodeId, AnimId)>,
 }
@@ -89,7 +90,7 @@ struct Press {
 	/// The tab's session, or the session itself.
 	space:        u64,
 	/// The pointer at the press (viewport px).
-	start:        [f32; 2],
+	start:        Vec2,
 	/// The armed press and its movement threshold.
 	arm:          Arm,
 	/// The host's scroll offset when armed.
@@ -97,7 +98,7 @@ struct Press {
 	/// Edge-scroll state.
 	scroll:       AutoScroll,
 	/// The pointer now.
-	at:           [f32; 2],
+	at:           Vec2,
 	/// The list runs down rather than across.
 	vertical:     bool,
 	/// The list's zoom (the frame's, `layouts.css`): slots and shifts are
@@ -187,11 +188,11 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		what,
 		id,
 		space,
-		start: [ev.x, ev.y],
-		arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+		start: Vec2::new(ev.x, ev.y),
+		arm: Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
 		scroll_start: app.ui.node(host).scroll[usize::from(vertical)],
 		scroll: AutoScroll::default(),
-		at: [ev.x, ev.y],
+		at: Vec2::new(ev.x, ev.y),
 		vertical,
 		zoom,
 		lifted: false,
@@ -206,7 +207,7 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 ///
 /// `[x, y]` px at the bar's zoom; zero for any other element. The bar's
 /// motion carries its tabs on from there.
-pub fn shift(app: &Tern, node: NodeId) -> [f32; 2] {
+pub fn shift(app: &Tern, node: NodeId) -> Vec2 {
 	app.tab_drag
 		.landing
 		.iter()
@@ -266,9 +267,9 @@ fn follow(app: &mut Tern, list: List, ev: &Event) {
 	let Some(p) = app.tab_drag.press.as_mut().filter(|p| p.list == list) else {
 		return;
 	};
-	p.at = [ev.x, ev.y];
+	p.at = Vec2::new(ev.x, ev.y);
 	if !p.lifted {
-		if !p.arm.advance([ev.x, ev.y]) {
+		if !p.arm.advance(Vec2::new(ev.x, ev.y)) {
 			return;
 		}
 		p.lifted = true;
@@ -499,9 +500,13 @@ fn rest(ui: &mut Ui<Tern>, slots: &[Slot]) {
 	}
 }
 
-/// `[x, y]` of a shift along the list's axis.
-const fn axis_vector(vertical: bool, shift: f32) -> [f32; 2] {
-	if vertical { [0.0, shift] } else { [shift, 0.0] }
+/// The `[x, y]` shift along the list's axis.
+const fn axis_vector(vertical: bool, shift: f32) -> Vec2 {
+	if vertical {
+		Vec2::new(0.0, shift)
+	} else {
+		Vec2::new(shift, 0.0)
+	}
 }
 
 /// Puts `p`'s tabs back in their places; with `spring`, the held tab
@@ -518,7 +523,9 @@ fn release(app: &mut Tern, p: &Press, spring: bool) {
 	if !spring || app.ui.reduced_motion || !app.ui.contains(held.node) || held.shift.abs() < 0.5 {
 		return;
 	}
-	let [dx, dy] = axis_vector(p.vertical, held.shift).map(f64::from);
+	let [dx, dy] = axis_vector(p.vertical, held.shift)
+		.to_array()
+		.map(f64::from);
 	let (k, c) = tabbar::TAB_SPRING;
 	let anim = spring_animate(&mut app.ui, held.node, k, c, Fill::None, |x, _, _| {
 		Frame::new().set(Property::Transform, translate(dx * (1.0 - x), dy * (1.0 - x)))

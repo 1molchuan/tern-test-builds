@@ -211,7 +211,7 @@ pub fn menu_place_inline<A: 'static>(
 	let natural = size.h - ui.client_size(pop).h + ui.scroll_size(pop).h;
 	let at = stencil_ui::placement::place(
 		target,
-		[size.w, natural],
+		[size.w, natural].into(),
 		bounds,
 		4.0 * zoom,
 		8.0,
@@ -222,7 +222,7 @@ pub fn menu_place_inline<A: 'static>(
 	let at = if has_submenus && natural > at.max_h {
 		stencil_ui::placement::place_fixed(
 			target,
-			[size.w, natural],
+			[size.w, natural].into(),
 			bounds,
 			4.0 * zoom,
 			8.0,
@@ -232,7 +232,7 @@ pub fn menu_place_inline<A: 'static>(
 	} else {
 		at
 	};
-	let [left, top] = at.local(anchor_rect, zoom);
+	let stencil_ui::gfx::Vec2 { x: left, y: top } = at.local(anchor_rect, zoom);
 	ui.add_class(pop, "menu-placed");
 	ui.toggle_class(pop, "menu-placed-scroll", scroll);
 	let mut style = InlineStyle::new()

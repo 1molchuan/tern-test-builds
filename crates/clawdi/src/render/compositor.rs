@@ -18,10 +18,8 @@ use std::{
 };
 
 use stencil_color::Rgb8;
-use stencil_ui::gfx::{
-	self, FillRule, LineCap, LineJoin, PathBuilder, StrokeStyle,
-	glam::{Affine2, Mat4},
-};
+use stencil_math::{Affine2, DVec2, DVec3, Mat4, Size};
+use stencil_ui::gfx::{self, FillRule, LineCap, LineJoin, PathBuilder, StrokeStyle};
 use tiny_skia::Transform;
 
 use crate::{
@@ -60,7 +58,7 @@ pub struct Frame {
 
 impl Frame {
 	/// The recorded size, logical px.
-	pub fn size(&self) -> [f32; 2] {
+	pub fn size(&self) -> Size {
 		self.fragment.size
 	}
 
@@ -130,7 +128,7 @@ pub struct Compositor {
 	/// The canvas [`Self::frame`] records into.
 	canvas:            gfx::FragmentId,
 	/// The last frame and the key and size it was recorded for.
-	last:              Option<(FrameKey, [f32; 2], Arc<Frame>)>,
+	last:              Option<(FrameKey, Size, Arc<Frame>)>,
 	stats:             CacheStats,
 }
 
@@ -219,7 +217,7 @@ impl Compositor {
 
 	/// `state` drawn `size` logical px: the last frame while its key and size
 	/// hold, else a new version of the compositor's canvas.
-	pub fn frame(&mut self, state: &RenderState, size: [f32; 2]) -> Arc<Frame> {
+	pub fn frame(&mut self, state: &RenderState, size: Size) -> Arc<Frame> {
 		let key = self.frame_key(state);
 		if let Some((last_key, last_size, frame)) = &self.last
 			&& *last_key == key
@@ -244,7 +242,7 @@ impl Compositor {
 	pub(crate) fn record(
 		&self,
 		state: &RenderState,
-		size: [f32; 2],
+		size: Size,
 		canvas: gfx::FragmentId,
 		version: u64,
 	) -> Frame {
@@ -254,7 +252,7 @@ impl Compositor {
 	fn record_with_paths(
 		&self,
 		state: &RenderState,
-		size: [f32; 2],
+		size: Size,
 		canvas: gfx::FragmentId,
 		version: u64,
 		paths: &mut GeometryCache,
@@ -291,7 +289,7 @@ fn quantized(value: f64, scale: f64) -> i64 {
 /// A point quantized at some resolution.
 type QPoint = (i64, i64);
 
-fn point_signature(point: crate::geom::Point, scale: f64) -> QPoint {
+fn point_signature(point: DVec2, scale: f64) -> QPoint {
 	(quantized(point.x, scale), quantized(point.y, scale))
 }
 
@@ -427,7 +425,7 @@ fn idle_animation_signature(state: &RenderState) -> AnimationSignature {
 	} else {
 		u8::from(phase(time, 8.0) > 0.90)
 	};
-	let (left, right) = ear_angles(time, state.flourish, state.flourish_phase);
+	let angles = ear_angles(time, state.flourish, state.flourish_phase);
 	let blink = if state.eyes_closed() {
 		2
 	} else {
@@ -441,7 +439,7 @@ fn idle_animation_signature(state: &RenderState) -> AnimationSignature {
 		tail: quantized(tail, TAIL_STEPS),
 		breathe,
 		whiskers,
-		ears: (quantized(left, 1.0), quantized(right, 1.0)),
+		ears: (quantized(angles.x, 1.0), quantized(angles.y, 1.0)),
 		bob,
 		knead,
 		blink,
@@ -463,7 +461,7 @@ struct Colors {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Tint {
-	target:  [f64; 3],
+	target:  DVec3,
 	opacity: f64,
 }
 
@@ -472,8 +470,10 @@ impl Tint {
 	/// (`pattern_region`) take both; others (eyes) only during the mochi
 	/// stretch.
 	fn for_state(state: &RenderState, pattern_region: bool) -> Option<Self> {
-		let hot =
-			Self { target: [220.0, 40.0, 40.0], opacity: (state.heat.max(0.0) * 0.7).min(0.7) };
+		let hot = Self {
+			target:  DVec3::new(220.0, 40.0, 40.0),
+			opacity: (state.heat.max(0.0) * 0.7).min(0.7),
+		};
 		if state.mochi_stretch_active && hot.opacity > 0.005 {
 			return Some(hot);
 		}
@@ -481,7 +481,7 @@ impl Tint {
 			return None;
 		}
 		let cool = Self {
-			target:  [60.0, 180.0, 90.0],
+			target:  DVec3::new(60.0, 180.0, 90.0),
 			opacity: (state.stretching_heat.max(0.0) * 0.42).min(0.42),
 		};
 		if cool.opacity > 0.005 {
@@ -501,7 +501,7 @@ impl Tint {
 			(mixed * 255.0).round().clamp(0.0, 255.0) as u8
 		};
 		let [r, g, b] = color.0;
-		Rgb8([mix(r, tint.target[0]), mix(g, tint.target[1]), mix(b, tint.target[2])])
+		Rgb8([mix(r, tint.target.x), mix(g, tint.target.y), mix(b, tint.target.z)])
 	}
 }
 
@@ -689,10 +689,10 @@ struct Recorder<'a> {
 
 impl Recorder<'_> {
 	/// Draws the pose's view box onto `[0, 0, size]`.
-	fn draw_pose(&mut self, size: [f32; 2]) {
+	fn draw_pose(&mut self, size: Size) {
 		let view_box = self.pose.view_box_rect();
-		let sx = size[0] / view_box.width.max(f64::EPSILON) as f32;
-		let sy = size[1] / view_box.height.max(f64::EPSILON) as f32;
+		let sx = size.w / view_box.width.max(f64::EPSILON) as f32;
+		let sy = size.h / view_box.height.max(f64::EPSILON) as f32;
 		let mut ctm =
 			Transform::from_scale(sx, sy).pre_translate(-view_box.x as f32, -view_box.y as f32);
 		if matches!(self.state.pose, PetPose::JumpStart | PetPose::JumpIng) {
@@ -970,8 +970,8 @@ impl Recorder<'_> {
 				.filter(|b| !b.is_empty())
 			{
 				Some(blocks) => {
-					for (x, y) in blocks {
-						self.add_stretch_block(*x as i32, *y as i32, builder);
+					for p in blocks {
+						self.add_stretch_block(p.x as i32, p.y as i32, builder);
 					}
 				},
 				None => self.add_stretch_block(cell_x, cell_y, builder),
@@ -997,8 +997,8 @@ impl Recorder<'_> {
 			.filter(|points| !points.is_empty())
 		{
 			Some(points) => {
-				for (x, y) in points {
-					push(builder, RectGeometry { x: *x, y: *y, width: 1.0, height: 1.0 });
+				for p in points {
+					push(builder, RectGeometry { x: p.x, y: p.y, width: 1.0, height: 1.0 });
 				}
 			},
 			None if target.stamp_missing => stamp(builder),
@@ -1062,7 +1062,6 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		geom::Point,
 		motion::ScrollReaction,
 		pattern::{PresetStore, Spot},
 		render::scene::{PoseComponents, SceneNode},
@@ -1104,7 +1103,8 @@ mod tests {
 
 		/// `frame`'s fill at its recorded size.
 		fn fill(&mut self, frame: &Frame) -> gfx::Image {
-			let [w, h] = frame.size();
+			let size = frame.size();
+			let (w, h) = (size.w, size.h);
 			let mut scene = gfx::Scene::new();
 			scene.fragment(gfx::Rect::new(0.0, 0.0, w, h), &frame.fragment);
 			self.render(&scene, [w.ceil() as u32, h.ceil() as u32])
@@ -1126,7 +1126,8 @@ mod tests {
 	/// `state` drawn `scale` logical px per pose unit.
 	fn frame_at(compositor: &mut Compositor, state: &RenderState, scale: f32) -> Arc<Frame> {
 		let view_box = compositor.view_box(state.pose);
-		compositor.frame(state, [view_box.width as f32 * scale, view_box.height as f32 * scale])
+		compositor
+			.frame(state, Size::new(view_box.width as f32 * scale, view_box.height as f32 * scale))
 	}
 
 	fn count(image: &gfx::Image, predicate: impl Fn([u8; 4]) -> bool) -> usize {
@@ -1160,13 +1161,13 @@ mod tests {
 	fn frame_reuses_stable_recordings() {
 		let mut compositor = cat();
 		let mut state = at(0.2);
-		let first = compositor.frame(&state, [400.0, 400.0]);
-		assert!(Arc::ptr_eq(&first, &compositor.frame(&state, [400.0, 400.0])));
+		let first = compositor.frame(&state, Size::new(400.0, 400.0));
+		assert!(Arc::ptr_eq(&first, &compositor.frame(&state, Size::new(400.0, 400.0))));
 		assert_eq!(compositor.cache_stats().reused, 1);
-		let resized = compositor.frame(&state, [200.0, 200.0]);
+		let resized = compositor.frame(&state, Size::new(200.0, 200.0));
 		assert_ne!(first, resized, "a new size records anew");
 		state.pattern.eye_color = "#333333".into();
-		let restyled = compositor.frame(&state, [200.0, 200.0]);
+		let restyled = compositor.frame(&state, Size::new(200.0, 200.0));
 		assert_ne!(resized, restyled, "a new look records anew");
 		assert_eq!(compositor.cache_stats().recorded, 3);
 		// Each recording is a newer version of one canvas, which the renderer
@@ -1180,7 +1181,7 @@ mod tests {
 		let mut compositor = flower();
 		let mut state = at(0.2);
 		let still = frame_at(&mut compositor, &state, 8.0);
-		state.tracking.face = Point { x: 2.0, y: 0.0 };
+		state.tracking.face = DVec2::new(2.0, 0.0);
 		let moved = frame_at(&mut compositor, &state, 8.0);
 		assert_eq!(compositor.cache_stats().recorded, 2);
 		let Some(mut gpu) = Offscreen::new() else {
@@ -1194,8 +1195,8 @@ mod tests {
 		let mut compositor = flower();
 		let mut state = at(0.2);
 		frame_at(&mut compositor, &state, 8.0);
-		state.tracking.face = Point { x: 0.1, y: 0.0 };
-		state.tracking.body = Point { x: 0.05, y: 0.1 };
+		state.tracking.face = DVec2::new(0.1, 0.0);
+		state.tracking.body = DVec2::new(0.05, 0.1);
 		frame_at(&mut compositor, &state, 8.0);
 		assert_eq!(compositor.cache_stats().reused, 1);
 	}
@@ -1259,9 +1260,9 @@ mod tests {
 			..RenderState::default()
 		};
 		frame_at(&mut compositor, &state, 8.0);
-		state.tracking.face = Point { x: 2.0, y: 1.0 };
-		state.tracking.eyes = Point { x: 1.0, y: 0.5 };
-		state.tracking.pupils = Point { x: 1.5, y: 1.0 };
+		state.tracking.face = DVec2::new(2.0, 1.0);
+		state.tracking.eyes = DVec2::new(1.0, 0.5);
+		state.tracking.pupils = DVec2::new(1.5, 1.0);
 		frame_at(&mut compositor, &state, 8.0);
 		assert_eq!(compositor.cache_stats().reused, 1);
 	}
@@ -1300,13 +1301,13 @@ mod tests {
 		const { assert!(!std::mem::needs_drop::<VisualSignature>()) };
 		let mut compositor = cat();
 		let mut state = at(0.25);
-		state.tracking.eyes = Point { x: 1.0, y: 0.5 };
+		state.tracking.eyes = DVec2::new(1.0, 0.5);
 		state.knead_phase = 0.3;
 		let first = frame_at(&mut compositor, &state, 8.0);
 		assert!(Arc::ptr_eq(&first, &frame_at(&mut compositor, &state, 8.0)));
 		assert_eq!(compositor.cache_stats().reused, 1);
 		assert_eq!(compositor.frame_key(&state), compositor.frame_key(&state));
-		state.tracking.eyes = Point { x: -1.0, y: 0.5 };
+		state.tracking.eyes = DVec2::new(-1.0, 0.5);
 		assert_ne!(compositor.frame_key(&state), compositor.frame_key(&at(0.25)));
 	}
 
@@ -1324,7 +1325,7 @@ mod tests {
 		let mut state = RenderState::default();
 		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
 		let frame = frame_at(&mut cat(), &state, 1.0);
-		assert_eq!(frame.size(), [50.0, 50.0]);
+		assert_eq!(frame.size(), Size::new(50.0, 50.0));
 		let Some(mut gpu) = Offscreen::new() else {
 			return;
 		};
@@ -1393,10 +1394,15 @@ mod tests {
 		state.pattern.outline_color = "#00FF00".into();
 		let mut compositor = inline_compositor(root);
 		// 4 px per pose unit: the fill covers 8..24 of the 32 px frame.
-		let frame = compositor.frame(&state, [32.0, 32.0]);
+		let frame = compositor.frame(&state, Size::new(32.0, 32.0));
 		assert_eq!(frame.outline_color(), Rgb8([0, 255, 0]));
 		state.pattern.outline_color = "nope".into();
-		assert_eq!(compositor.frame(&state, [32.0, 32.0]).outline_color(), Rgb8([255, 255, 255]));
+		assert_eq!(
+			compositor
+				.frame(&state, Size::new(32.0, 32.0))
+				.outline_color(),
+			Rgb8([255, 255, 255])
+		);
 		let Some(mut gpu) = Offscreen::new() else {
 			return;
 		};
@@ -1450,7 +1456,7 @@ mod tests {
 		state.pattern.base_color = "#C8A66E".into();
 		state.pattern.eye_bg_color = "#FF0000".into();
 		state.pattern.eye_color = "#000000".into();
-		state.tracking.pupils = Point { x: 1.625, y: 1.625 };
+		state.tracking.pupils = DVec2::new(1.625, 1.625);
 		let image = gpu.fill(&frame_at(&mut cat(), &state, 1.0));
 		let (mut min_x, mut max_x, mut min_y, mut max_y) = (u32::MAX, 0, u32::MAX, 0);
 		for y in 0..image.height {

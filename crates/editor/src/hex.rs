@@ -55,6 +55,7 @@ use stencil_code::{
 use stencil_encoding::hex;
 use stencil_hash::HashMap;
 use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
+use stencil_math::Size;
 use stencil_thread::Wake;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, ScrollGlide, Ui,
@@ -681,7 +682,7 @@ pub struct HexView {
 	/// Font size (px).
 	font:      u16,
 	/// Box size.
-	size:      [f32; 2],
+	size:      Size,
 	/// Drag in progress.
 	dragging:  bool,
 	/// Wheel travel not yet scrolled (px, for notches).
@@ -762,7 +763,7 @@ impl HexView {
 			metrics: None,
 			face: None,
 			font: 12,
-			size: [0.0, 0.0],
+			size: Size::ZERO,
 			dragging: false,
 			wheel: 0.0,
 			wheel_x: WheelScroll::default(),
@@ -914,7 +915,7 @@ impl HexView {
 
 	/// Bytes in a page: the viewport's rows less one of overlap.
 	fn page(&self) -> i64 {
-		((f64::from(self.size[1]) / self.row_h()).floor().max(2.0) as i64 - 1) * ROW as i64
+		((f64::from(self.size.h) / self.row_h()).floor().max(2.0) as i64 - 1) * ROW as i64
 	}
 
 	/// Total content height (px).
@@ -924,13 +925,13 @@ impl HexView {
 
 	/// The largest scroll offset.
 	fn max_offset(&self) -> f64 {
-		(self.total() - f64::from(self.size[1])).max(0.0)
+		(self.total() - f64::from(self.size.h)).max(0.0)
 	}
 
 	/// The largest horizontal offset (px).
 	fn max_x(&self) -> f64 {
 		self.metrics.map_or_default(|m| {
-			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size[0])).max(0.0)
+			(f64::from(self.cols.width() + 1) * f64::from(m.w) - f64::from(self.size.w)).max(0.0)
 		})
 	}
 
@@ -946,7 +947,7 @@ impl HexView {
 	/// The offset that centers byte `at`'s row (px, clamped).
 	fn centered(&self, at: usize) -> f64 {
 		let h = self.row_h();
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		((at / ROW) as f64)
 			.mul_add(h, -(view - h) * 0.5)
 			.clamp(0.0, self.max_offset())
@@ -1035,8 +1036,7 @@ impl HexView {
 				relayout = true;
 			}
 		}
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.root);
-		let size = [w, h];
+		let size = ui.box_size(self.root);
 		if size != self.size {
 			self.size = size;
 			relayout = true;
@@ -1139,7 +1139,7 @@ impl HexView {
 		self.offset = self.offset.clamp(0.0, self.max_offset());
 		self.scroll_x = self.scroll_x.clamp(0.0, self.max_x());
 		let top = (self.offset / h).floor() as u64;
-		let view_rows = (f64::from(self.size[1]) / h).ceil() as u64 + 1;
+		let view_rows = (f64::from(self.size.h) / h).ceil() as u64 + 1;
 		let last = (top + view_rows).min(self.rows());
 		let len = self.len();
 		// Find marks in view.
@@ -1257,7 +1257,7 @@ impl HexView {
 		}
 		drop(frame);
 		let total = self.total();
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		ui.toggle_class(self.bar_el, "has", total > view);
 		rail::set_view(ui, self.bar_el, view, total, self.offset);
 		// The matches (px), sampled evenly; written in place, so a scroll
@@ -1281,7 +1281,7 @@ impl HexView {
 		self.clear_wheel();
 		let h = self.row_h();
 		let y = (at / ROW) as f64 * h;
-		let view = f64::from(self.size[1]);
+		let view = f64::from(self.size.h);
 		if center {
 			self.offset = self.centered(at);
 		} else if y < self.offset {
@@ -1739,7 +1739,7 @@ fn bar_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	match rail::press(ui, view.bar_el, ev) {
 		Some(Hit::Mark(i)) => jump(ui, view, i),
 		Some(Hit::Track(at)) => {
-			let page = f64::from(view.size[1]) - view.row_h();
+			let page = f64::from(view.size.h) - view.row_h();
 			view.offset += if at < view.offset { -page } else { page };
 			view.layout(ui);
 		},

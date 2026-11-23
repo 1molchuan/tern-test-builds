@@ -11,14 +11,13 @@ mod common;
 
 use std::{path::PathBuf, sync::Arc};
 
-use glam::{DAffine2, DVec2};
 use stencil_canvas::{
 	doc::Doc,
-	geom::Rect,
 	ink,
 	model::{Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch},
 	overlay::{Guide, Overlay, Pill, Preview, Selection, Tip, TipKind, Wet},
 };
+use stencil_math::{DAffine2, DRect, DVec2};
 
 use crate::common::{Harness, Rng, arrow, geo, ink as ink_kind, picture, place, scribble, text};
 
@@ -129,7 +128,7 @@ fn board(look: Look) -> (Doc, Overlay) {
 	let meta = Meta { look, paper: Paper::Dots };
 	let snapshot = Snapshot { meta, shapes, assets: vec![asset], ..Snapshot::default() };
 	let doc = Doc::new(snapshot);
-	let frame = Rect::new(first.x, first.y, 180.0, 100.0);
+	let frame = DRect::new(first.x, first.y, 180.0, 100.0);
 	let Kind::Ink(wet_ink) =
 		ink_kind(scribble(&mut rng, 120, 120.0), Color::Swatch(Swatch::GREEN), 5.0, Pen::Ink)
 	else {
@@ -153,7 +152,7 @@ fn board(look: Look) -> (Doc, Overlay) {
 		}),
 		selected: vec![first.id],
 		hover: Some(doc.paint_order()[1]),
-		marquee: Some(Rect::new(560.0, 380.0, 120.0, 70.0)),
+		marquee: Some(DRect::new(560.0, 380.0, 120.0, 70.0)),
 		guides: vec![
 			Guide::Line(DVec2::new(0.0, 100.0), DVec2::new(600.0, 100.0)),
 			Guide::Gap(DVec2::new(180.0, 50.0), DVec2::new(220.0, 50.0)),

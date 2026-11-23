@@ -5,9 +5,9 @@
 
 use std::{ops::Range, sync::Arc};
 
-use glam::{Mat3, Mat4};
 use stencil_color::Rgba8;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 
 use crate::obj;
 
@@ -17,12 +17,12 @@ use crate::obj;
 pub struct Mesh {
 	/// Vertex positions. OBJ corners are de-indexed per distinct (v, vt, vn,
 	/// smoothing) combination.
-	pub positions:     Vec<[f32; 3]>,
+	pub positions:     Vec<Vec3>,
 	/// One per vertex. Unit length, or `[0.0; 3]`: shade flat (face normal) —
 	/// OBJ faces without `vn` outside a smoothing group (`s off`/`s 0`/none) —
 	/// and for points/lines. OBJ faces without `vn` inside a smoothing group
 	/// and PLY meshes without `nx/ny/nz` get smooth area-weighted normals.
-	pub normals:       Vec<[f32; 3]>,
+	pub normals:       Vec<Vec3>,
 	/// One per vertex when the file has any (PLY red/green/blue[/alpha] as
 	/// uchar or float, OBJ `v x y z r g b`); straight sRGB; vertices without
 	/// one are opaque white.
@@ -30,15 +30,15 @@ pub struct Mesh {
 	/// One per vertex when the file has any (OBJ `vt`, PLY s/t, u/v,
 	/// `texture_u`/`texture_v`, glTF `TEXCOORD_0`, USD `st`); origin
 	/// bottom-left (formats whose origin is top-left, like glTF, flip v).
-	pub uvs:           Option<Vec<[f32; 2]>>,
+	pub uvs:           Option<Vec<Vec2>>,
 	/// A second texture coordinate set (glTF `TEXCOORD_1`, FBX and USD
 	/// second UV sets), origin bottom-left: maps with [`Map::uv_set`] 1 read
 	/// it.
-	pub uvs1:          Option<Vec<[f32; 2]>>,
+	pub uvs1:          Option<Vec<Vec2>>,
 	/// One per vertex when the file has them (glTF `TANGENT`): unit xyz along
 	/// +u, w ±1 the bitangent's handedness. None: the build derives them
 	/// where a normal or bump map needs them.
-	pub tangents:      Option<Vec<[f32; 4]>>,
+	pub tangents:      Option<Vec<Vec4>>,
 	/// Indices into the vertex arrays, grouped into `parts`.
 	pub indices:       Vec<u32>,
 	/// Runs of `indices`, merged per (primitive, material) — few draw calls
@@ -92,7 +92,7 @@ pub struct Mesh {
 	/// Where model space's origin sits in the file's coordinates: positions
 	/// are relative to it, so far-off coordinates (georeferenced scans in
 	/// doubles) keep their precision as f32. Zero unless a parser rebased.
-	pub origin:        [f64; 3],
+	pub origin:        DVec3,
 	/// Scene files VRML `Inline` nodes pull in, for the viewer to load and
 	/// attach to the scene's `World`; empty for other formats.
 	pub inlines:       Vec<Inline>,
@@ -337,11 +337,11 @@ pub struct Inline {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Viewpoint {
 	/// Where the eye is.
-	pub position:    [f32; 3],
+	pub position:    Vec3,
 	/// Unit vector the eye looks along (the orientation applied to −Z).
-	pub direction:   [f32; 3],
+	pub direction:   Vec3,
 	/// Unit up vector (the orientation applied to +Y).
-	pub up:          [f32; 3],
+	pub up:          Vec3,
 	/// Field of view in radians across the viewport's smaller dimension
 	/// (perspective cameras).
 	pub fov:         f32,
@@ -363,9 +363,9 @@ impl Default for Viewpoint {
 	/// +Y up, a quarter turn wide.
 	fn default() -> Self {
 		Self {
-			position:    [0.0, 0.0, 10.0],
-			direction:   [0.0, 0.0, -1.0],
-			up:          [0.0, 1.0, 0.0],
+			position:    Vec3::new(0.0, 0.0, 10.0),
+			direction:   Vec3::new(0.0, 0.0, -1.0),
+			up:          Vec3::Y,
 			fov:         std::f32::consts::FRAC_PI_4,
 			ortho:       None,
 			name:        None,
@@ -386,7 +386,7 @@ pub struct Navigation {
 	pub speed:            f32,
 	/// The avatar: collision distance, height above the terrain, highest
 	/// step it climbs.
-	pub avatar:           [f32; 3],
+	pub avatar:           Vec3,
 	/// Geometry farther than this need not draw (the far clip); 0: no
 	/// limit.
 	pub visibility_limit: f32,
@@ -401,7 +401,7 @@ impl Default for Navigation {
 		Self {
 			types:            vec!["WALK".to_owned(), "ANY".to_owned()],
 			speed:            1.0,
-			avatar:           [0.25, 1.6, 0.75],
+			avatar:           Vec3::new(0.25, 1.6, 0.75),
 			visibility_limit: 0.0,
 			headlight:        true,
 		}
@@ -521,12 +521,12 @@ pub enum LightKind {
 	/// Parallel rays reaching everything.
 	Directional {
 		/// Unit vector the rays travel along.
-		direction: [f32; 3],
+		direction: Vec3,
 	},
 	/// Rays from a point every way.
 	Point {
 		/// Where it sits.
-		position:    [f32; 3],
+		position:    Vec3,
 		/// Farthest surface it lights.
 		radius:      f32,
 		/// Falloff with distance.
@@ -535,13 +535,13 @@ pub enum LightKind {
 	/// Rays from a point within a cone.
 	Spot {
 		/// Where it sits.
-		position:    [f32; 3],
+		position:    Vec3,
 		/// Farthest surface it lights.
 		radius:      f32,
 		/// Falloff with distance.
 		attenuation: [f32; 3],
 		/// Unit vector of the cone's axis, the way it shines.
-		direction:   [f32; 3],
+		direction:   Vec3,
 		/// Angle from the axis lit at full strength, radians.
 		beam:        f32,
 		/// Angle from the axis where the light fades to none, radians.
@@ -669,7 +669,7 @@ pub struct Material {
 	/// Scales the normal map's tangent-space x and y after decoding (glTF
 	/// `normalTexture.scale` on both); a negative axis flips it (USD
 	/// `UsdUVTexture` scale/bias authoring a DirectX-style −y map).
-	pub normal_scale: [f32; 2],
+	pub normal_scale: Vec2,
 	/// Height map perturbing the normal (MTL `bump`, FBX `Bump`, 3DS bump
 	/// map); [`Map::channel`] or luminance.
 	pub bump_map: Option<Map>,
@@ -710,7 +710,7 @@ pub struct Material {
 	/// `clearcoatNormalTexture`); the base normal when None.
 	pub clearcoat_normal_map: Option<Map>,
 	/// Scales the clear coat normal map's x and y, like `normal_scale`.
-	pub clearcoat_normal_scale: [f32; 2],
+	pub clearcoat_normal_scale: Vec2,
 	/// Sheen color times `pbr.sheen_color` (glTF `sheenColorTexture`: RGB).
 	pub sheen_color_map: Option<Map>,
 	/// Sheen roughness times `pbr.sheen_roughness` (glTF
@@ -928,11 +928,11 @@ pub struct Map {
 	pub source:   MapSource,
 	/// Multiplies the texture coordinates first (MTL `-s`, glTF
 	/// `KHR_texture_transform` scale, 3DS tiling).
-	pub scale:    [f32; 2],
+	pub scale:    Vec2,
 	/// Radians counterclockwise, applied after `scale`, about the origin.
 	pub rotation: f32,
 	/// Added last (MTL `-o`, `KHR_texture_transform` offset).
-	pub offset:   [f32; 2],
+	pub offset:   Vec2,
 	/// Addressing outside 0..=1 along u and v.
 	pub wrap:     [Wrap; 2],
 	/// How the texels combine with the diffuse and vertex colors.
@@ -1006,9 +1006,9 @@ impl Map {
 	pub const fn new(source: MapSource) -> Self {
 		Self {
 			source,
-			scale: [1.0; 2],
+			scale: Vec2::ONE,
 			rotation: 0.0,
-			offset: [0.0; 2],
+			offset: Vec2::ZERO,
 			wrap: [Wrap::Repeat; 2],
 			blend: Blend::Modulate,
 			uv_set: 0,
@@ -1109,7 +1109,7 @@ impl Material {
 			alpha_mode: AlphaMode::Auto,
 			pbr: None,
 			normal_map: None,
-			normal_scale: [1.0; 2],
+			normal_scale: Vec2::ONE,
 			bump_map: None,
 			bump_scale: 1.0,
 			emissive_map: None,
@@ -1123,7 +1123,7 @@ impl Material {
 			clearcoat_map: None,
 			clearcoat_roughness_map: None,
 			clearcoat_normal_map: None,
-			clearcoat_normal_scale: [1.0; 2],
+			clearcoat_normal_scale: Vec2::ONE,
 			sheen_color_map: None,
 			sheen_roughness_map: None,
 			transmission_map: None,
@@ -1323,21 +1323,20 @@ pub struct Stats {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
 	/// Smallest coordinates.
-	pub min: [f32; 3],
+	pub min: Vec3,
 	/// Largest coordinates.
-	pub max: [f32; 3],
+	pub max: Vec3,
 }
 
 impl Bounds {
 	/// The middle of the box: where the camera looks.
-	pub fn center(&self) -> [f32; 3] {
-		std::array::from_fn(|i| f32::midpoint(self.min[i], self.max[i]))
+	pub fn center(&self) -> Vec3 {
+		self.min.midpoint(self.max)
 	}
 
 	/// Half the diagonal: the radius of the sphere the camera fits.
 	pub fn radius(&self) -> f32 {
-		let d: [f32; 3] = std::array::from_fn(|i| self.max[i] - self.min[i]);
-		(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * 0.5
+		(self.max - self.min).length() * 0.5
 	}
 }
 
@@ -1352,10 +1351,8 @@ impl Mesh {
 			};
 			match &mut bounds {
 				Some(b) => {
-					for k in 0..3 {
-						b.min[k] = b.min[k].min(p[k]);
-						b.max[k] = b.max[k].max(p[k]);
-					}
+					b.min = b.min.min(p);
+					b.max = b.max.max(p);
 				},
 				None => bounds = Some(Bounds { min: p, max: p }),
 			}
@@ -1531,9 +1528,9 @@ impl Groups {
 /// Adds each triangle's area-weighted normal (the unnormalized cross product)
 /// into `acc[slot(corner)]` for every corner that has a slot.
 pub fn accumulate_normals<'a>(
-	positions: &[[f32; 3]],
+	positions: &[Vec3],
 	triangles: impl Iterator<Item = &'a [u32]>,
-	acc: &mut [[f32; 3]],
+	acc: &mut [Vec3],
 	slot: impl Fn(u32) -> Option<u32>,
 ) {
 	for list in triangles {
@@ -1543,27 +1540,17 @@ pub fn accumulate_normals<'a>(
 				continue;
 			}
 			let [a, b, c] = tri.map(|i| positions[i as usize]);
-			let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-			let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-			let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+			let n = (b - a).cross(c - a);
 			for s in slots.into_iter().flatten() {
-				let t = &mut acc[s as usize];
-				t[0] += n[0];
-				t[1] += n[1];
-				t[2] += n[2];
+				acc[s as usize] += n;
 			}
 		}
 	}
 }
 
 /// `n` scaled to unit length, or zero (flat shading) when it has none.
-pub fn unit(n: [f32; 3]) -> [f32; 3] {
-	let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-	if len > 0.0 && len.is_finite() {
-		[n[0] / len, n[1] / len, n[2] / len]
-	} else {
-		[0.0; 3]
-	}
+pub fn unit(n: Vec3) -> Vec3 {
+	n.normalize_or_zero()
 }
 
 #[cfg(test)]
@@ -1617,13 +1604,13 @@ mod tests {
 	#[test]
 	fn bounds_cover_only_indexed_vertices() {
 		let mesh = Mesh {
-			positions: vec![[0.0, 0.0, 0.0], [2.0, 2.0, 2.0], [100.0, 0.0, 0.0]],
+			positions: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::splat(2.0), Vec3::new(100.0, 0.0, 0.0)],
 			indices: vec![0, 1],
 			..Mesh::default()
 		};
 		let b = mesh.bounds().expect("indexed vertices");
-		assert_eq!(b, Bounds { min: [0.0; 3], max: [2.0; 3] });
-		assert_eq!(b.center(), [1.0; 3]);
+		assert_eq!(b, Bounds { min: Vec3::ZERO, max: Vec3::splat(2.0) });
+		assert_eq!(b.center(), Vec3::ONE);
 		assert!((b.radius() - 3f32.sqrt()).abs() < 1e-6);
 		assert_eq!(Mesh::default().bounds(), None);
 	}

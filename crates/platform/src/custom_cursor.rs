@@ -13,7 +13,7 @@ use stencil_input::CursorImage;
 /// escaped.
 pub fn svg(image: &CursorImage, angle: u16) -> String {
 	let size = image.size;
-	let (hx, hy) = image.hotspot;
+	let (hx, hy) = (image.hotspot.x, image.hotspot.y);
 	let mut svg = String::with_capacity(image.svg.len() + 512);
 	let _ = write!(
 		svg,
@@ -77,11 +77,13 @@ pub fn image(image: &CursorImage, angle: u16, scale: f64) -> Option<crate::Image
 #[cfg(any(windows, target_os = "linux"))]
 pub fn hotspot_px(image: &CursorImage, pixel_scale: f64) -> (u32, u32) {
 	let px = |v: f32| (f64::from(v) * pixel_scale).round().max(0.0) as u32;
-	(px(image.hotspot.0), px(image.hotspot.1))
+	(px(image.hotspot.x), px(image.hotspot.y))
 }
 
 #[cfg(all(test, native))]
 mod tests {
+	use stencil_math::Vec2;
+
 	use super::*;
 
 	#[test]
@@ -89,7 +91,7 @@ mod tests {
 		// A black square at the top-right corner of a 32-point cursor.
 		let look = CursorImage {
 			svg:      "<rect x='22' y='2' width='8' height='8' fill='black'/>",
-			hotspot:  (16.0, 16.0),
+			hotspot:  Vec2::new(16.0, 16.0),
 			size:     32,
 			shadow:   true,
 			fallback: crate::Cursor::Grab,

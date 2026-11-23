@@ -124,6 +124,7 @@ use std::{borrow::Cow, ops::Range, rc::Rc};
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans, Token};
+use stencil_math::Vec2;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
@@ -416,7 +417,7 @@ struct Ed {
 	goal:       Option<f32>,
 	/// Where the caret is drawn: its offset from the text flow's padding
 	/// box (layout px, [`place_caret`]).
-	at:         [f32; 2],
+	at:         Vec2,
 	/// The IME composition drawn at the caret ([`compose`]).
 	preedit:    Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
@@ -450,7 +451,7 @@ struct Ed {
 #[derive(Clone, Copy)]
 struct Hold {
 	/// Where the long press fired (viewport px).
-	at:      [f32; 2],
+	at:      Vec2,
 	/// The finger moved past the touch slop since: it drags the caret, and
 	/// its lift asks for no menu.
 	dragged: bool,
@@ -678,7 +679,7 @@ impl Ed {
 
 	/// The text byte drawn under viewport point `at`; `None` off the text
 	/// (on its prompt, ghost or placeholder) or before it is drawn.
-	fn byte_under<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<usize> {
+	fn byte_under<A: 'static>(&self, ui: &Ui<A>, at: Vec2) -> Option<usize> {
 		let d = self.drawn.as_ref()?;
 		let runs = runs(ui, self.text?, d.text.len())?;
 		byte_at(&runs, ui.text_position_at(at)?)
@@ -1535,7 +1536,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 		// Drawn with no width is drawn as nothing.
 		match at.filter(|g| g.w > 0.0) {
 			Some(g) => {
-				let mid = g.y + g.h / 2.0;
+				let mid = g.center().y;
 				if open
 					.as_ref()
 					.is_some_and(|o| (mid - (o.y + o.h / 2.0)).abs() >= o.h * 0.5)
@@ -1576,10 +1577,10 @@ pub fn misspelling_at<A: 'static>(
 	ui: &Ui<A>,
 	m: &Mounted,
 	id: &str,
-	at: [f32; 2],
+	at: Vec2,
 ) -> Option<Misspelling> {
 	let checker = ui.spell_checker()?;
-	let hit = ui.hit_test(at[0], at[1])?;
+	let hit = ui.hit_test(at.x, at.y)?;
 	let typo = ui.closest(hit, ".sf-t-typo")?;
 	if !ui.ancestors(typo).any(|a| a == m.el) {
 		return None;
@@ -1664,7 +1665,7 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	if ev.clicks != 2 || ui.direct(ev.pointer) || !native || ed.modal {
 		return;
 	}
-	let Some(at) = ed.byte_under(ui, [ev.x, ev.y]) else {
+	let Some(at) = ed.byte_under(ui, Vec2::new(ev.x, ev.y)) else {
 		return;
 	};
 	let Some(d) = &ed.drawn else {
@@ -1709,10 +1710,10 @@ fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
 	ui.set_pointer_capture(m.el);
 	let ed = m.state::<Ed>();
 	ed.word = None;
-	ed.hold = Some(Hold { at: [ev.x, ev.y], dragged: false });
+	ed.hold = Some(Hold { at: Vec2::new(ev.x, ev.y), dragged: false });
 	let selected = ed.sel.is_some_and(|s| !s.is_empty());
 	if st.host.native_edit && !selected {
-		caret_under(st, ui, id, [ev.x, ev.y]);
+		caret_under(st, ui, id, Vec2::new(ev.x, ev.y));
 	}
 }
 
@@ -1729,12 +1730,12 @@ fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &st
 	else {
 		return false;
 	};
-	let [x, y] = hold.at;
-	hold.dragged |= (ev.x - x).hypot(ev.y - y) > slop;
+	let hold_at = hold.at;
+	hold.dragged |= (Vec2::new(ev.x, ev.y) - hold_at).length() > slop;
 	let dragged = hold.dragged;
 	ev.stop();
 	if dragged && st.host.native_edit {
-		caret_under(st, ui, id, [ev.x, ev.y]);
+		caret_under(st, ui, id, Vec2::new(ev.x, ev.y));
 	}
 	true
 }
@@ -1743,7 +1744,7 @@ fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &st
 /// ([`place`]), drawn there at once, and sends the program its `edit`
 /// event when it moved. Nothing off the text, before it is drawn, or while
 /// the program edits modally.
-fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: [f32; 2]) {
+fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: Vec2) {
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -1804,7 +1805,7 @@ fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 		return;
 	};
 	let ed = m.state::<Ed>();
-	if let Some(at) = ed.byte_under(ui, [ev.x, ev.y]) {
+	if let Some(at) = ed.byte_under(ui, Vec2::new(ev.x, ev.y)) {
 		ed.select_words(word, at);
 		ed.reselect(ui, el);
 	}
@@ -1895,7 +1896,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		ed.sel = Some(Sel { anchor: byte_to_utf16(&text, a), head: byte_to_utf16(&text, b) });
 		ui.clear_selection();
 	} else if let Some(b) = ui
-		.text_position_at([ev.x, ev.y])
+		.text_position_at(Vec2::new(ev.x, ev.y))
 		.and_then(|p| byte_at(&runs, p))
 	{
 		event = place(ed, id, text, b, now);
@@ -2003,11 +2004,11 @@ fn line_edge<A: 'static>(
 	let (left, right) = ui
 		.text_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
 		.into_iter()
-		.filter(|l| (l.y + l.h / 2.0 - (r.y + r.h / 2.0)).abs() < r.h * 0.5)
+		.filter(|l| (l.center().y - r.center().y).abs() < r.h * 0.5)
 		.map(|l| (l.x, l.x + l.w))
 		.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
 	let x = if end { right - 0.5 } else { left + 0.5 };
-	let mut b = byte_at(runs, ui.text_position_at([x, r.y + r.h / 2.0])?)?;
+	let mut b = byte_at(runs, ui.text_position_at(Vec2::new(x, r.center().y))?)?;
 	if end && line_of(ui, runs, text, b).is_some_and(|l| (l.y - r.y).abs() >= r.h * 0.5) {
 		b = segment::prev_grapheme(text, b);
 	}
@@ -2036,7 +2037,7 @@ fn vertical<A: 'static>(
 	} else {
 		r.y - r.h * 0.5
 	};
-	let p = ui.text_position_at([x, y])?;
+	let p = ui.text_position_at(Vec2::new(x, y))?;
 	let b = byte_at(runs, p)?;
 	// A hit on the same line: there is no line past it.
 	let line = line_of(ui, runs, text, b)?;
@@ -2053,7 +2054,7 @@ fn line_of<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str, b: usize) -> Option
 		return ui.caret_rect(at);
 	}
 	let glyph = *ui.text_rects(at, pos_of(runs, next)?).first()?;
-	Some(gfx::Rect::new(glyph.x, glyph.y, 0.0, glyph.h))
+	Some(gfx::Rect::from_origin_size(glyph.origin(), gfx::Size::new(0.0, glyph.h)))
 }
 
 /// What a field draws around its text (see the module docs): `variant`,
@@ -2725,7 +2726,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.set_scroll(scroll, 0.0, at[1]);
 	} else {
 		let c = ui.rect_now(caret);
-		let air = cx.env.cell.0;
+		let air = cx.env.cell.w;
 		let left = c.x - s.x + at[0];
 		let x = reveal(left - air, left + c.w + air, at[0], view.w, content.w);
 		ui.set_scroll(scroll, x, at[1]);
@@ -2800,16 +2801,18 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 		return;
 	}
 	let layout = ui.node(flow).layout();
-	let (border, padding) =
-		([layout.border[3], layout.border[0]], [layout.padding[3], layout.padding[0]]);
-	let [x, y] = caret_place(ui, flow, caret)
+	let (border, padding) = (
+		Vec2::new(layout.border.left, layout.border.top),
+		Vec2::new(layout.padding.left, layout.padding.top),
+	);
+	let p = caret_place(ui, flow, caret)
 		.and_then(|r| ui.to_local(flow, r.x, r.y))
-		.unwrap_or([border[0] + padding[0], border[1] + padding[1]]);
-	let at = [x - border[0], y - border[1]];
+		.unwrap_or(border + padding);
+	let at = p - border;
 	if at != ed.at {
 		ed.at = at;
 		ui.style(caret)
-			.set(P::Transform, TransformFn::translate(at[0] / zoom, at[1] / zoom));
+			.set(P::Transform, TransformFn::translate(at.x / zoom, at.y / zoom));
 	}
 }
 

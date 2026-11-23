@@ -11,8 +11,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSString, NSUInteger};
 
 use crate::{
-	Code, EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase,
-	SwipeDirection, input::LINE_PIXELS, keycodes, keycodes::vk,
+	Code, DVec2, EditCommand, Event, Key, Modifiers, Pointer, PointerButton, PointerType,
+	ScrollPhase, SwipeDirection, Vec2, input::LINE_PIXELS, keycodes, keycodes::vk,
 };
 
 /// `NX_DEVICERALTKEYMASK`: the device-dependent bit of the right Option key
@@ -112,9 +112,10 @@ pub fn pointer(event: &NSEvent) -> Pointer {
 	// `tilt` is only valid for tablet points.
 	let tilt = if point {
 		let tilt = event.tilt();
-		[(tilt.x.clamp(-1.0, 1.0) * 90.0) as f32, (tilt.y.clamp(-1.0, 1.0) * 90.0) as f32]
+		let tilt = DVec2::new(tilt.x, tilt.y).clamp(DVec2::splat(-1.0), DVec2::splat(1.0));
+		(tilt * 90.0).as_vec2()
 	} else {
-		[0.0, 0.0]
+		Vec2::ZERO
 	};
 	let device = event.deviceID();
 	Pointer {

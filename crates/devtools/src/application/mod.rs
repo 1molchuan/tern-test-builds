@@ -10,6 +10,7 @@
 pub mod view;
 
 use serde_json::Value as Json;
+use stencil_math::Rect;
 use stencil_ui::{Document, NodeId};
 #[cfg(feature = "webview")]
 use stencil_webview::WebDocument as _;
@@ -30,8 +31,8 @@ pub struct WebView {
 	pub url:     String,
 	/// The title the page reported last.
 	pub title:   String,
-	/// The element's border box in viewport CSS px: `[x, y, width, height]`.
-	pub rect:    [f32; 4],
+	/// The element's border box in viewport CSS px.
+	pub rect:    Rect,
 	/// The app hides the page.
 	pub hidden:  bool,
 	/// The page has keyboard focus.
@@ -151,7 +152,7 @@ fn web_views(doc: &mut Document) -> Vec<WebView> {
 				label:   crate::node::describe(doc, s.node),
 				url:     s.url.clone(),
 				title:   s.title.clone(),
-				rect:    [r.x, r.y, r.w, r.h],
+				rect:    r,
 				hidden:  s.hidden,
 				focused: s.focused,
 			}

@@ -42,7 +42,7 @@ use crate::Tray;
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DropOp,
 	HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
-	OpenDialog, Point, Progress, SaveDialog, Size, TextFieldFrame, TextInput,
+	OpenDialog, Progress, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
 };
 #[cfg(feature = "notifications")]
 use crate::{LiveActivity, LiveActivityEnd, LiveActivityError};
@@ -111,7 +111,7 @@ impl Host {
 	/// Current view size in points: the window without the safe-area
 	/// insets (status bar, notch, home indicator) and the software keyboard.
 	pub fn size(&self) -> Size {
-		self.view.size().into()
+		self.view.size().as_size()
 	}
 
 	/// Device pixels per point (the display's scale).
@@ -240,8 +240,8 @@ impl Host {
 	/// while the app drags a selection handle it draws, following each
 	/// later `Some`; `None` hides it. Nothing before iOS 17
 	/// (`UITextLoupeSession`).
-	pub fn show_loupe(&mut self, at: Option<Point>) {
-		self.view.show_loupe(at.map(crate::Point64::from));
+	pub fn show_loupe(&mut self, at: Option<Vec2>) {
+		self.view.show_loupe(at.map(Vec2::as_dvec2));
 	}
 
 	/// Always `true`: `UIKit`'s text system reads the focused field, which
@@ -396,8 +396,8 @@ impl Host {
 	/// [`Event::Menu`](crate::Event::Menu) for a chosen action (Edit roles
 	/// as [`Event::Command`](crate::Event::Command)), then
 	/// [`Event::MenuClosed`](crate::Event::MenuClosed).
-	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		menu::popup(&self.view, &self.controller, menu, at.into());
+	pub fn popup_menu(&mut self, menu: &Menu, at: Vec2) {
+		menu::popup(&self.view, &self.controller, menu, at.as_dvec2());
 	}
 
 	/// Dismisses the open menu sheet;
@@ -503,7 +503,7 @@ impl Host {
 	/// [`HostError::Failed`] for empty `data`.
 	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
-		share::share(&self.view, &self.controller, data, anchor.into())
+		share::share(&self.view, &self.controller, data, anchor.as_drect())
 	}
 
 	/// A [`HapticFeedback::Warning`]: phones have no system beep.
@@ -716,7 +716,7 @@ impl Host {
 	}
 
 	/// Always `None`: touch screens have no pointer between touches.
-	pub const fn cursor_position(&self) -> Option<Point> {
+	pub const fn cursor_position(&self) -> Option<Vec2> {
 		None
 	}
 
@@ -749,7 +749,7 @@ impl Host {
 		_proxy: Option<crate::WebProxy<'_>>,
 		_needs: crate::WebNeeds,
 	) -> WebViewId {
-		self.webviews.create(&self.view, url, rect.into())
+		self.webviews.create(&self.view, url, rect.as_drect())
 	}
 
 	/// Nothing: `WKWebView` offers apps no connecting to a server ahead of
@@ -813,7 +813,7 @@ impl Host {
 	/// wheel apart from touches: `look.wheel` follows them.
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self.webviews.update(id, rect.into(), look);
+		self.webviews.update(id, rect.as_drect(), look);
 	}
 
 	/// Stacks the web views in `order`, back to front

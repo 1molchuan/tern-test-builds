@@ -5,6 +5,7 @@
 
 use std::{f64::consts::TAU, fmt::Write as _};
 
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Component, Handle, IntoChild, NodeId, Tag, Ui, css::Property};
 
 /// A meter's visual size.
@@ -132,9 +133,9 @@ pub fn gap_mask(gaps: &[f64], from: f64, span: f64, gap_width: &str) -> Option<S
 
 /// Endpoints of a radial mark at a normalized position, clockwise from the
 /// top, around `(cx, cy)` between radii `inner` and `outer`.
-pub fn ring_mark(at: f64, cx: f64, cy: f64, inner: f64, outer: f64) -> ((f64, f64), (f64, f64)) {
+pub fn ring_mark(at: f64, cx: f64, cy: f64, inner: f64, outer: f64) -> (DVec2, DVec2) {
 	let (s, c) = (at * 360.0 - 90.0).to_radians().sin_cos();
-	((cx + inner * c, cy + inner * s), (cx + outer * c, cy + outer * s))
+	(DVec2::new(cx + inner * c, cy + inner * s), DVec2::new(cx + outer * c, cy + outer * s))
 }
 
 /// Donut dash lengths and starts, and whether round caps fit visible segments.
@@ -214,7 +215,7 @@ pub enum LineStyle {
 /// SVG path for an iterator of data points, with nonfinite values splitting
 /// runs.
 pub fn series_path(
-	points: impl IntoIterator<Item = (f64, f64)>,
+	points: impl IntoIterator<Item = DVec2>,
 	x: Scale,
 	y: Scale,
 	style: LineStyle,
@@ -224,9 +225,9 @@ pub fn series_path(
 	if style == LineStyle::None {
 		return d;
 	}
-	let mut prev: Option<(f32, f32)> = None;
-	for (xv, yv) in iter {
-		let (px, py) = (x.px(xv), y.px(yv));
+	let mut prev: Option<Vec2> = None;
+	for p in iter {
+		let (px, py) = (x.px(p.x), y.px(p.y));
 		if !(px.is_finite() && py.is_finite()) {
 			prev = None;
 			continue;
@@ -245,15 +246,15 @@ pub fn series_path(
 			(LineStyle::StepRight, Some(_)) => {
 				let _ = write!(d, "V{py:.1}H{px:.1}");
 			},
-			(LineStyle::StepCenter, Some((ox, _))) => {
-				let mid = f32::midpoint(ox, px);
+			(LineStyle::StepCenter, Some(p)) => {
+				let mid = f32::midpoint(p.x, px);
 				let _ = write!(d, "H{mid:.1}V{py:.1}H{px:.1}");
 			},
 			(_, Some(_)) => {
 				let _ = write!(d, "L{px:.1} {py:.1}");
 			},
 		}
-		prev = Some((px, py));
+		prev = Some(Vec2::new(px, py));
 	}
 	d
 }
@@ -570,9 +571,9 @@ pub fn ticks(labels: &[&str], cap: usize) -> Vec<usize> {
 
 /// SVG line and area paths for normalized points in a `w` by `h` box.
 /// Missing points split runs; `base` is the area baseline in box units.
-pub fn paths(pts: &[Option<(f64, f64)>], w: f64, h: f64, base: f64) -> (String, String) {
+pub fn paths(pts: &[Option<DVec2>], w: f64, h: f64, base: f64) -> (String, String) {
 	let (mut line, mut area) = (String::new(), String::new());
-	let xy = |&(x, v): &(f64, f64)| (x * w, (1.0 - v) * h);
+	let xy = |p: &DVec2| (p.x * w, (1.0 - p.y) * h);
 	for run in pts.split(Option::is_none) {
 		let mut points = run.iter().flatten().map(xy);
 		let Some((x0, y0)) = points.next() else {

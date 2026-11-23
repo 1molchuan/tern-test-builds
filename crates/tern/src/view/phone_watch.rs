@@ -20,6 +20,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use stencil_math::{Rect, Size, Vec2};
 use stencil_ui::{
 	Event, InlineStyle, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
@@ -35,7 +36,7 @@ use super::{
 };
 
 /// The card's size (px; `phone.css`).
-const SIZE: (f32, f32) = (164.0, 104.0);
+const SIZE: Size = Size { w: 164.0, h: 104.0 };
 /// Its head's height (px; `.pwt-head` in `phone.css`): the picture fills
 /// the rest.
 const HEAD: f32 = 30.0;
@@ -115,7 +116,7 @@ pub struct Watch {
 	/// What the hidden pane showed when last drawn ([`stamp`]).
 	drawn:  Option<u64>,
 	/// The picture's place last set: size (px), scale and offset (px).
-	framed: Option<[f32; 4]>,
+	framed: Option<Rect>,
 	/// The pane it watches.
 	pane:   Option<u64>,
 	/// The corner it rests in.
@@ -137,13 +138,13 @@ struct Press {
 	x0:     f32,
 	y0:     f32,
 	/// The card's place then (px).
-	at:     (f32, f32),
+	at:     Vec2,
 	/// Moving: a drag.
 	moving: bool,
 	/// The last move, for the release's speed.
 	last:   (f32, f32, f64),
 	/// The release's speed (px/ms).
-	v:      (f32, f32),
+	v:      Vec2,
 }
 
 /// Mounts the hidden card into the window's card, over the panes.
@@ -420,8 +421,8 @@ fn frame(app: &mut Tern, pane: u64) {
 	if stage.w <= 0.0 || stage.h <= 0.0 {
 		return;
 	}
-	let scale = SIZE.0 * super::phone::COVER_ZOOM / stage.w;
-	let seen = (SIZE.1 - HEAD) / scale;
+	let scale = SIZE.w * super::phone::COVER_ZOOM / stage.w;
+	let seen = (SIZE.h - HEAD) / scale;
 	// The last row with text, or the cursor's when lower.
 	let last = app
 		.session
@@ -437,7 +438,7 @@ fn frame(app: &mut Tern, pane: u64) {
 			});
 			text.max(screen.cursor().map(|(row, _)| row))
 		});
-	let pad = app.session.settings.padding().1;
+	let pad = app.session.settings.padding().h;
 	let Tern { ui, stage: s, .. } = app;
 	let foot = s
 		.grid(pane)
@@ -452,7 +453,7 @@ fn frame(app: &mut Tern, pane: u64) {
 		})
 		.unwrap_or(stage.h);
 	let off = (foot - seen).clamp(0.0, (stage.h - seen).max(0.0));
-	let want = [stage.w, stage.h, scale, off];
+	let want = Rect { x: stage.w, y: stage.h, w: scale, h: off };
 	if app.phone_ui.bar.watch.framed == Some(want) {
 		return;
 	}
@@ -485,27 +486,27 @@ fn refresh(app: &mut Tern) {
 
 /// Where the card rests (px, its top left): its corner, or its side's edge
 /// when tucked.
-fn rest(app: &Tern) -> (f32, f32) {
+fn rest(app: &Tern) -> Vec2 {
 	let w = &app.phone_ui.bar.watch;
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let x = match (w.corner.left(), w.tucked) {
 		(true, false) => MARGIN,
-		(false, false) => vw - SIZE.0 - MARGIN,
-		(true, true) => TAB - SIZE.0,
+		(false, false) => vw - SIZE.w - MARGIN,
+		(true, true) => TAB - SIZE.w,
 		(false, true) => vw - TAB,
 	};
 	let top = TOP + MARGIN;
 	let y = if w.corner.top() {
 		top
 	} else {
-		(vh - SIZE.1 - FOOT).max(top)
+		(vh - SIZE.h - FOOT).max(top)
 	};
-	(x, y)
+	Vec2::new(x, y)
 }
 
 /// Puts the card where it rests (on its spring, `phone.css`).
 fn place(app: &mut Tern) {
-	let (x, y) = rest(app);
+	let Vec2 { x, y } = rest(app);
 	let w = &app.phone_ui.bar.watch;
 	let (root, tucked) = (w.root, w.tucked);
 	let ui = &mut app.ui;
@@ -534,7 +535,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 		at:     rest(app),
 		moving: false,
 		last:   (ev.x, ev.y, ev.time),
-		v:      (0.0, 0.0),
+		v:      Vec2::ZERO,
 	});
 }
 
@@ -543,9 +544,9 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some(mut p) = app.phone_ui.bar.watch.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - p.x0, ev.y - p.y0);
+	let d = Vec2::new(ev.x, ev.y) - Vec2::new(p.x0, p.y0);
 	if !p.moving {
-		if dx.hypot(dy) < SLOP {
+		if d.length() < SLOP {
 			return;
 		}
 		p.moving = true;
@@ -554,13 +555,13 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 	}
 	ev.prevent();
 	let dt = (ev.time - p.last.2).max(1.0) as f32;
-	p.v = ((ev.x - p.last.0) / dt, (ev.y - p.last.1) / dt);
+	p.v = (Vec2::new(ev.x, ev.y) - Vec2::new(p.last.0, p.last.1)) / dt;
 	p.last = (ev.x, ev.y, ev.time);
 	let root = app.phone_ui.bar.watch.root;
-	app.ui.style(root).set(P::Transform, vec![
-		TransformFn::translate_x(p.at.0 + dx),
-		TransformFn::translate_y(p.at.1 + dy),
-	]);
+	let at = p.at + d;
+	app.ui
+		.style(root)
+		.set(P::Transform, vec![TransformFn::translate_x(at.x), TransformFn::translate_y(at.y)]);
 	app.phone_ui.bar.watch.press = Some(p);
 }
 
@@ -583,9 +584,9 @@ fn up(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let x = p.at.0 + (ev.x - p.x0) + p.v.0 * PROJECT;
-	let y = p.at.1 + (ev.y - p.y0) + p.v.1 * PROJECT;
-	let (cx, cy) = (x + SIZE.0 / 2.0, y + SIZE.1 / 2.0);
+	let x = p.at.x + (ev.x - p.x0) + p.v.x * PROJECT;
+	let y = p.at.y + (ev.y - p.y0) + p.v.y * PROJECT;
+	let (cx, cy) = (x + SIZE.w / 2.0, y + SIZE.h / 2.0);
 	let left = cx < vw / 2.0;
 	let tuck = cx < 0.0 || cx > vw;
 	let w = &mut app.phone_ui.bar.watch;

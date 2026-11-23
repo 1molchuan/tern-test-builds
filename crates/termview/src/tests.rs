@@ -1,3 +1,4 @@
+use stencil_math::Vec2;
 use stencil_ui::Tag;
 
 use super::{
@@ -673,13 +674,13 @@ fn dock_wheel_goes_to_a_scrollable_popover_only() {
 #[test]
 fn grid_size_fits_whole_cells_inside_the_padding() {
 	let m = Metrics { font: 12, w: 7.5, h: 17.0, advance: 7.5 };
-	let pad = (14.0, 8.0);
-	let (w, h) = (2.0f32.mul_add(pad.0, 7.5 * 80.0 + 3.0), 2.0f32.mul_add(pad.1, 17.0 * 24.0));
+	let pad = Vec2::new(14.0, 8.0);
+	let (w, h) = (2.0f32.mul_add(pad.x, 7.5 * 80.0 + 3.0), 2.0f32.mul_add(pad.y, 17.0 * 24.0));
 	assert_eq!(grid_size(w, h, m, pad), Some((80, 24)));
 	assert_eq!(grid_size(0.0, h, m, pad), None);
 	assert_eq!(grid_size(10.0, 10.0, m, pad), Some((2, 1)));
 	// Less padding fits more.
-	assert_eq!(grid_size(w, h, m, (10.0, 4.0)), Some((81, 24)));
+	assert_eq!(grid_size(w, h, m, Vec2::new(10.0, 4.0)), Some((81, 24)));
 }
 
 #[test]

@@ -115,8 +115,8 @@ pub(crate) fn register() {
 	LazyLock::force(&PROPERTY);
 	stencil_ui::register_layer_shape(LayerShape {
 		has:    |style| union(style).is_some(),
-		shape:  |style, [w, h]| shape(style, w, h),
-		bounds: |style, [w, h]| bounds(style, w, h),
+		shape:  |style, size| shape(style, size.w, size.h),
+		bounds: |style, size| bounds(style, size.w, size.h),
 		same:   |a, b| a.get(property()) == b.get(property()),
 	});
 }

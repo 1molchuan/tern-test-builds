@@ -251,7 +251,7 @@ mod tests {
 		let clip = Clip {
 			data:   b"{\"shapes\":[]}".to_vec(),
 			text:   Some("a < b & c\nnext".into()),
-			bounds: crate::geom::Rect::new(0.0, 0.0, 1.0, 1.0),
+			bounds: crate::geom::DRect::new(0.0, 0.0, 1.0, 1.0),
 			ids:    Vec::new(),
 		};
 		// Browsers wrap what they put on the pasteboard.
@@ -298,7 +298,7 @@ mod tests {
 		// The web hands a decoded bitmap at its own density.
 		let board = ClipboardData { image: Some(bitmap(4, 2, 2.0)), ..ClipboardData::default() };
 		let got = pictures(read(&board));
-		assert_eq!(got[0].size, glam::DVec2::new(2.0, 1.0));
+		assert_eq!(got[0].size, stencil_math::DVec2::new(2.0, 1.0));
 	}
 
 	#[test]
@@ -309,7 +309,10 @@ mod tests {
 		);
 		let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10"/></svg>"#;
 		let got = pictures(read(&text(svg)));
-		assert_eq!((got[0].size, got[0].mime.as_str()), (glam::DVec2::new(30.0, 10.0), "image/png"));
+		assert_eq!(
+			(got[0].size, got[0].mime.as_str()),
+			(stencil_math::DVec2::new(30.0, 10.0), "image/png")
+		);
 		let html = ClipboardData {
 			html: Some("<p>One</p><p>Two &amp; <b>three</b></p><script>x()</script>".into()),
 			..ClipboardData::default()

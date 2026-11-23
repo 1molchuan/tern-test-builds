@@ -25,7 +25,7 @@ use stencil_ui::{
 	Event, NodeId, PointerButton,
 	anim::Fill,
 	css::{Property as P, TransformFn},
-	gfx::Rect,
+	gfx::{Rect, Vec2},
 };
 
 use super::{Focus, NotebookView};
@@ -64,7 +64,7 @@ pub struct Drag {
 	/// ⇧ was held at the press.
 	shift:   bool,
 	/// The last pointer position and edge-scroll timer state.
-	pointer: [f32; 2],
+	pointer: Vec2,
 	/// Edge-scroll state.
 	scroll:  AutoScroll,
 	/// The phone's slide-aside reorder (`None`: the desktop's line).
@@ -111,12 +111,12 @@ pub fn down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 	view.drag = Some(Drag {
 		key,
 		y0: ev.y,
-		arm: Arm::new([ev.x, ev.y], SLOP, Axis::Vertical),
+		arm: Arm::new(Vec2::new(ev.x, ev.y), SLOP, Axis::Vertical),
 		moving: false,
 		target: 0,
 		line: None,
 		shift: ev.mods.shift,
-		pointer: [ev.x, ev.y],
+		pointer: Vec2::new(ev.x, ev.y),
 		scroll: AutoScroll::default(),
 		slide: slide.then(|| Slide {
 			y0:      ev.y - list_y,
@@ -146,7 +146,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 			return;
 		};
 		let dy = ev.y - drag.y0;
-		if !drag.moving && !drag.arm.advance([ev.x, ev.y]) {
+		if !drag.moving && !drag.arm.advance(Vec2::new(ev.x, ev.y)) {
 			return;
 		}
 		let Some(me) = views.get(drag.key).map(|v| v.root) else {
@@ -243,7 +243,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 		}
 		let r = ui.rect(*scroll);
 		let zoom = ui.zoom_of(*scroll);
-		drag.pointer = [ev.x, ev.y];
+		drag.pointer = Vec2::new(ev.x, ev.y);
 		let speed = drag::edge_speed(ev.y, r.y, r.h, zoom.factor(), 24.0, 14.0);
 		drag
 			.scroll
@@ -282,8 +282,8 @@ fn tick(app: &mut Tern, id: u64) {
 		app.ui.flush();
 	}
 	let mut ev = Event::new(stencil_ui::EventKind::PointerMove, scroll);
-	ev.x = pointer[0];
-	ev.y = pointer[1];
+	ev.x = pointer.x;
+	ev.y = pointer.y;
 	moved(app, id, &ev);
 }
 
@@ -429,7 +429,7 @@ fn settle(app: &mut Tern, id: u64, drag: Drag) {
 		let to = app.ui.rect(me);
 		let from = Rect { y: held - to.h / 2.0, ..to };
 		let zoom = app.ui.current_zoom(me).max(0.01);
-		let local = |r: Rect| Rect { x: r.x / zoom, y: r.y / zoom, w: r.w / zoom, h: r.h / zoom };
+		let local = |r: Rect| Rect::from_origin_size(r.origin() / zoom, r.size() / zoom);
 		flip_spring(&mut app.ui, me, local(from), local(to), SMOOTH, Fill::Backwards);
 	}
 	touch::haptic(app, Haptic::Light);

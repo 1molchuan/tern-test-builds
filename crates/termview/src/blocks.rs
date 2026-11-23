@@ -236,9 +236,9 @@ mod tests {
 		let cells: Vec<_> = (0..3)
 			.flat_map(|row| {
 				(0..3).map(move |col| {
-					let x = CELL.x + col as f32 * CELL.w;
-					let y = CELL.y + row as f32 * CELL.h;
-					(full, gfx::Rect::new(x, y, CELL.w, CELL.h))
+					let at = CELL.origin()
+						+ gfx::Vec2::new(col as f32, row as f32) * gfx::Vec2::from(CELL.size());
+					(full, gfx::Rect::from_origin_size(at, CELL.size()))
 				})
 			})
 			.collect();

@@ -15,6 +15,7 @@
 use std::{borrow::Cow, fmt::Write as _, ops::Range};
 
 use stencil_color::Rgba8;
+use stencil_math::Size;
 
 /// The SVG namespace, injected on a root that lacks it.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -70,7 +71,7 @@ pub(super) fn image_hrefs() -> usvg::ImageHrefResolver<'static> {
 ///
 /// Checks it is well-formed XML with an SVG root and a usable size, without
 /// laying out its content: whether a finished fence draws as a figure.
-pub fn size(svg: &str) -> Option<[f32; 2]> {
+pub fn size(svg: &str) -> Option<Size> {
 	use usvg::roxmltree::{Document, ParsingOptions};
 	let svg = normalize(svg);
 	let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
@@ -90,10 +91,10 @@ pub fn size(svg: &str) -> Option<[f32; 2]> {
 /// complete, before any content (a streamed figure holds its box from the
 /// start). `None` before then, for a root that is not `<svg>`, or a size
 /// usvg rejects.
-pub fn root_size(svg: &str) -> Option<[f32; 2]> {
+pub fn root_size(svg: &str) -> Option<Size> {
 	let doc = root_only(svg)?;
 	let tree = usvg::Tree::from_str(&normalize(&doc), &bare_options()).ok()?;
-	Some([tree.size().width(), tree.size().height()])
+	Some(Size::new(tree.size().width(), tree.size().height()))
 }
 
 /// What figure `svg` says it shows: its root's `aria-label`, entities
@@ -527,10 +528,13 @@ mod tests {
 
 	#[test]
 	fn the_root_tag_sizes_the_figure() {
-		assert_eq!(root_size(r#"<svg width="300" height="150"><rect"#), Some([300.0, 150.0]));
-		assert_eq!(root_size(r#"<svg viewBox="0 0 640 200">"#), Some([640.0, 200.0]));
+		assert_eq!(
+			root_size(r#"<svg width="300" height="150"><rect"#),
+			Some(Size::new(300.0, 150.0))
+		);
+		assert_eq!(root_size(r#"<svg viewBox="0 0 640 200">"#), Some(Size::new(640.0, 200.0)));
 		assert_eq!(root_size(r#"<svg width="300" height="150""#), None);
-		assert_eq!(size(r#"<svg viewBox="0 0 10 5"><rect/></svg>"#), Some([10.0, 5.0]));
+		assert_eq!(size(r#"<svg viewBox="0 0 10 5"><rect/></svg>"#), Some(Size::new(10.0, 5.0)));
 		assert_eq!(size("<svg><rect></svg>"), None, "malformed");
 		assert_eq!(size(r#"<svg width="0" height="5"/>"#), None, "empty");
 		assert_eq!(size(r#"<html xmlns="http://www.w3.org/2000/svg"/>"#), None, "not svg");

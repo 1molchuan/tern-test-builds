@@ -16,6 +16,7 @@
 //! moves are scroll travel, and a quick lift leaves a [`Flick`] the view
 //! steps every frame, decaying as the document's momentum does.
 
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Document, ScrollPhase};
 
 /// Interval of the selection auto-scroll while a drag is held past an edge
@@ -110,38 +111,45 @@ impl Band {
 #[derive(Clone, Copy, Debug)]
 pub struct Pan {
 	/// Where it touched down (viewport px).
-	start:  [f32; 2],
+	start:  Vec2,
 	/// Where it last was (viewport px).
-	at:     [f32; 2],
+	at:     Vec2,
 	/// It moved past the slop: a pan, not a tap.
 	panned: bool,
 	/// When it last moved (document ms).
 	last:   f64,
 	/// Its velocity (px per ms, scroll-delta convention), smoothed over its
 	/// moves.
-	speed:  [f64; 2],
+	speed:  DVec2,
 }
 
 impl Pan {
 	/// A finger touching down at viewport (`x`, `y`) at `time` (ms).
 	#[must_use]
 	pub const fn new(x: f32, y: f32, time: f64) -> Self {
-		Self { start: [x, y], at: [x, y], panned: false, last: time, speed: [0.0; 2] }
+		Self {
+			start:  Vec2::new(x, y),
+			at:     Vec2::new(x, y),
+			panned: false,
+			last:   time,
+			speed:  DVec2::ZERO,
+		}
 	}
 
 	/// The finger moved to (`x`, `y`) at `time`: the scroll travel since its
 	/// last move (px per axis, positive toward the end) once it panned past
 	/// `doc`'s touch slop, `None` while it may still tap.
-	pub fn to(&mut self, doc: &Document, x: f32, y: f32, time: f64) -> Option<[f64; 2]> {
-		let delta = [f64::from(self.at[0] - x), f64::from(self.at[1] - y)];
-		self.at = [x, y];
+	pub fn to(&mut self, doc: &Document, x: f32, y: f32, time: f64) -> Option<DVec2> {
+		let at = Vec2::new(x, y);
+		let delta = DVec2::from(self.at - at);
+		self.at = at;
 		let dt = time - self.last;
 		if dt > 0.0 {
-			self.speed = [0, 1].map(|i| self.speed[i].mul_add(0.4, delta[i] / dt * 0.6));
+			self.speed = self.speed.mul_add(DVec2::splat(0.4), delta / dt * 0.6);
 			self.last = time;
 		}
 		let slop = doc.host_config().tuning.touch_slop;
-		self.panned |= (x - self.start[0]).hypot(y - self.start[1]) > slop;
+		self.panned |= at.distance(self.start) > slop;
 		self.panned.then_some(delta)
 	}
 
@@ -152,7 +160,7 @@ impl Pan {
 	#[must_use]
 	pub fn lift(&self, doc: &Document, time: f64) -> Option<Flick> {
 		let tuning = &doc.host_config().tuning;
-		let fast = self.speed[0].hypot(self.speed[1]) >= f64::from(tuning.fling_min);
+		let fast = self.speed.length() >= f64::from(tuning.fling_min);
 		(self.panned && fast && time - self.last <= FLICK_REST_MS && !doc.reduced_motion).then_some(
 			Flick {
 				speed: self.speed,
@@ -174,7 +182,7 @@ impl Pan {
 #[derive(Clone, Copy, Debug)]
 pub struct Flick {
 	/// Velocity (px per ms, scroll-delta convention).
-	speed: [f64; 2],
+	speed: DVec2,
 	/// When it last stepped (document ms).
 	last:  f64,
 	/// Velocity factor per ms.
@@ -186,15 +194,15 @@ pub struct Flick {
 impl Flick {
 	/// Steps to `now`: the travel its decaying velocity covers since the last
 	/// step (px per axis, positive toward the end), and whether it goes on.
-	pub fn step(&mut self, now: f64) -> ([f64; 2], bool) {
+	pub fn step(&mut self, now: f64) -> (DVec2, bool) {
 		let dt = (now - self.last).max(0.0);
 		self.last = now;
 		let rate = self.decay;
 		// Exponential decay: the distance is the velocity's integral over `dt`.
 		let decay = rate.powf(dt);
-		let travel = self.speed.map(|v| v * (1.0 - decay) / -rate.ln());
-		self.speed = self.speed.map(|v| v * decay);
-		(travel, self.speed[0].hypot(self.speed[1]) >= self.stop)
+		let travel = self.speed * ((1.0 - decay) / -rate.ln());
+		self.speed *= decay;
+		(travel, self.speed.length() >= self.stop)
 	}
 }
 

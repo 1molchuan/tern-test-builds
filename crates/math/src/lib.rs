@@ -1,116 +1,106 @@
-//! TeX math typeset natively.
+//! Stencil's geometry vocabulary, defined once: vectors ([`Vec2`], [`Vec3`],
+//! [`Vec4`]), matrices ([`Mat2`], [`Mat3`], [`Mat4`]), quaternions
+//! ([`Quat`]), 2D affine transforms ([`Affine2`]), and the [`Size`], [`Rect`],
+//! per-side [`Insets`] and per-corner [`Corners`] the host, renderer and
+//! document share; a position is a [`Vec2`].
+//! Each comes in `f32` and, `D`-prefixed, in `f64` ([`DVec2`], [`DMat4`],
+//! [`DRect`], …).
 //!
-//! [`render`] parses a TeX math string ([`parse`], a hand-written state
-//! machine over the source) into a math list ([`ast::Node`]), lays it out
-//! with TeX's rules driven by the OpenType `MATH` table of the bundled Latin
-//! Modern Math font (the private `font` and `layout` modules), and returns
-//! the result as [`Math`]: filled glyph-outline and rule paths in em units,
-//! ready to become an SVG `<path>` per color.
+//! # SIMD
 //!
-//! Supported: the LaTeX math symbol set (Greek, operators, relations,
-//! arrows, delimiters, dots, negations), math alphabets (`\mathbf`,
-//! `\mathbb`, `\mathcal`, `\mathfrak`, `\mathscr`, `\mathsf`, `\mathtt`,
-//! `\boldsymbol`, …), text (`\text`, `\textbf`, `\operatorname`), fractions
-//! (`\frac`, `\dfrac`, `\tfrac`, `\cfrac`, `\binom`), radicals, scripts and
-//! primes, big operators with limits, `\left … \middle … \right` and
-//! `\big`-family delimiters, accents and wide accents, over/under lines,
-//! braces and arrows, `\overset` / `\underset` / `\stackrel`, matrices, arrays,
-//! `cases` and the `align` / `gather` / `equation` family, spacing commands,
-//! `\phantom`, `\smash`, laps (`\llap`, `\mathclap`, …), `\cancel` /
-//! `\bcancel` / `\xcancel`, `\boxed`, the braket package (`\bra`, `\ket`,
-//! `\Braket`, `\Set`, …), text accents and symbols (`\"o`, `\v{c}`, `\ss`,
-//! `\textdegree`), `KaTeX`'s aliases (`\lt`, `\rarr`, `\R`, …), and colors
-//! (`\color`, `\textcolor`, `\colorbox`, `\fcolorbox`; xcolor names, models
-//! and mixes, CSS colors).
+//! Values are plain `#[repr(C)]` structs with named fields (`v.x`, struct
+//! literals, patterns), laid out like the arrays they replace: `Vec3` is 12
+//! bytes, `DVec2` 16. Every operation loads its operands into
+//! [`std::simd`] lanes, computes there and stores back, so chained math stays
+//! in vector registers (NEON on Arm, SSE2 on x86, simd128 on wasm) while
+//! values keep the layout GPU buffers and file formats expect.
+//!
+//! Every float type is [`bytemuck::Pod`] and converts to and from its array
+//! form (`[f32; 2]` for `Vec2`, `[f32; 16]` and `[[f32; 4]; 4]` for `Mat4`,
+//! `[x, y, w, h]` for `Rect`) by value, by reference and as a zero-copy view
+//! (`AsRef`/`AsMut`, `<&Vec2>::from(&[f32; 2])`), so GPU structs, vertex
+//! buffers and wire formats hold these types directly.
+//!
+//! The API follows glam's names and semantics, which this crate replaced;
+//! results match it bit for bit where its formula is scalar, and its NEON
+//! results where it vectorizes.
 //!
 //! # Example
-//! ```ignore
-//! let math = stencil_math::render(r"\frac{a}{b}", stencil_math::Style::Display)?;
-//! // An SVG sized in em: viewBox 0 -height width height+depth.
-//! for shape in &math.shapes { /* <path d=shape.d fill=shape.color|currentColor> */ }
+//! ```
+//! use stencil_math::{Affine2, Rect, Vec2};
+//!
+//! let t = Affine2::from_scale_angle_translation(Vec2::splat(2.0), 0.0, Vec2::new(10.0, 0.0));
+//! let r = Rect::new(0.0, 0.0, 4.0, 3.0).transform(&t);
+//! assert_eq!(r, Rect::new(10.0, 0.0, 8.0, 6.0));
 //! ```
 
-use stencil_color::Rgba8;
+#![feature(portable_simd)]
 
-pub mod ast;
-mod font;
-mod layout;
-pub mod parse;
-mod symbols;
+mod affine2;
+mod bvec;
+pub mod camera;
+mod conv;
+mod corners;
+mod float;
+mod insets;
+mod mat;
+mod mat2;
+mod mat3;
+mod mat4;
+mod quat;
+mod rect;
+#[cfg(feature = "serde")]
+mod serde;
+mod vec;
+mod vec2;
+mod vec3;
+mod vec4;
 
-/// Math style of the whole formula.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Style {
-	/// Inline (text style): `$…$`, `\(…\)`.
-	Inline,
-	/// Display style: `$$…$$`, `\[…\]`, environments.
-	Display,
+pub use affine2::{Affine2, DAffine2};
+pub use bvec::{BVec2, BVec3, BVec4};
+pub use corners::{Corners, DCorners};
+pub use insets::{DInsets, Insets};
+pub use mat2::{DMat2, Mat2};
+pub use mat3::{DMat3, Mat3};
+pub use mat4::{DMat4, Mat4};
+pub use quat::{DQuat, Quat};
+pub use rect::{DRect, DSize, Rect, Size};
+pub use vec2::{DVec2, Vec2};
+pub use vec3::{DVec3, Vec3};
+pub use vec4::{DVec4, Vec4};
+
+/// Shorthand for [`Vec2::new`].
+#[inline(always)]
+pub const fn vec2(x: f32, y: f32) -> Vec2 {
+	Vec2::new(x, y)
 }
 
-/// A typeset formula. Lengths are in em (the surrounding font size); the
-/// origin is the left end of the baseline, y grows downward (SVG user space
-/// with the baseline at `y = 0`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Math {
-	/// Advance width.
-	pub width:  f32,
-	/// Extent above the baseline (positive).
-	pub height: f32,
-	/// Extent below the baseline (positive).
-	pub depth:  f32,
-	/// Shapes in paint order.
-	pub shapes: Vec<Shape>,
+/// Shorthand for [`Vec3::new`].
+#[inline(always)]
+pub const fn vec3(x: f32, y: f32, z: f32) -> Vec3 {
+	Vec3::new(x, y, z)
 }
 
-/// One painted shape of a [`Math`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct Shape {
-	/// SVG path data in the [`Math`] coordinate space.
-	pub d:     String,
-	/// Color; `None` paints with the surrounding text color (`currentColor`).
-	pub color: Option<Rgba8>,
-	/// How the path paints.
-	pub paint: Paint,
+/// Shorthand for [`Vec4::new`].
+#[inline(always)]
+pub const fn vec4(x: f32, y: f32, z: f32, w: f32) -> Vec4 {
+	Vec4::new(x, y, z, w)
 }
 
-/// How a [`Shape`] paints.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Paint {
-	/// Filled with the nonzero rule (glyphs, rules, box backgrounds).
-	Fill,
-	/// Stroked with this width in em (`\fcolorbox` / `\boxed` frames).
-	Stroke(f32),
+/// Shorthand for [`DVec2::new`].
+#[inline(always)]
+pub const fn dvec2(x: f64, y: f64) -> DVec2 {
+	DVec2::new(x, y)
 }
 
-/// Why a formula could not be typeset.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Error {
-	/// Human-readable reason (`unbalanced braces`, `\end{pmatrix} without
-	/// \begin`, …).
-	pub message: String,
-	/// Byte offset into the TeX source where the problem was found.
-	pub offset:  usize,
+/// Shorthand for [`DVec3::new`].
+#[inline(always)]
+pub const fn dvec3(x: f64, y: f64, z: f64) -> DVec3 {
+	DVec3::new(x, y, z)
 }
 
-impl std::fmt::Display for Error {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{} at byte {}", self.message, self.offset)
-	}
-}
-
-impl std::error::Error for Error {}
-
-/// Typesets `tex` in `style`.
-///
-/// Unknown control sequences do not fail: they typeset as their own name in
-/// red (as `KaTeX`'s non-throwing mode does).
-///
-/// # Errors
-/// Structural errors the formula cannot be laid out through: unbalanced
-/// braces or `\left` / `\right`, a mismatched or unterminated environment,
-/// a command missing a required argument, an invalid color specification.
-pub fn render(tex: &str, style: Style) -> Result<Math, Error> {
-	let _typeset = tracing::trace_span!("typeset", bytes = tex.len()).entered();
-	let nodes = parse::parse(tex)?;
-	Ok(layout::layout(&nodes, style))
+/// Shorthand for [`DVec4::new`].
+#[inline(always)]
+pub const fn dvec4(x: f64, y: f64, z: f64, w: f64) -> DVec4 {
+	DVec4::new(x, y, z, w)
 }

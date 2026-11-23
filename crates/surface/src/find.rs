@@ -120,7 +120,7 @@ pub struct Found {
 struct Drawn {
 	el:      NodeId,
 	subtree: u64,
-	rect:    [f32; 4],
+	rect:    gfx::Rect,
 	glyphs:  Option<MatchGlyphs>,
 }
 
@@ -188,7 +188,7 @@ pub(crate) fn offset(st: &State) -> Option<(f32, f32)> {
 pub(crate) fn rect<A: 'static>(ui: &mut Ui<A>, st: &State) -> Option<gfx::Rect> {
 	let r = bounds(&st.scrolling.hit.as_ref()?.boxes)?;
 	let main = ui.rect(st.regions[0]);
-	Some(gfx::Rect::new(main.x + r.x, main.y + r.y, r.w, r.h))
+	Some(r + main.origin())
 }
 
 /// Opens what hides the current match, else marks and measures it (see the
@@ -281,8 +281,8 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		cx.st.nodes.insert(found.hit.id.clone(), mounted);
 		target
 	});
-	let origin = cx.ui.rect(main);
-	let local = |b: gfx::Rect| gfx::Rect::new(b.x - origin.x, b.y - origin.y, b.w, b.h);
+	let origin = cx.ui.rect(main).origin();
+	let local = |b: gfx::Rect| b - origin;
 	let prepared = match prepared {
 		Some(Ok(target)) => Some(target),
 		// A row not mounted yet: where it will be, for the host to scroll
@@ -299,7 +299,7 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 	let drawn = Drawn {
 		el,
 		subtree,
-		rect: [r.x - origin.x, r.y - origin.y, r.w, r.h],
+		rect: r - origin,
 		glyphs: found.hit.occurrence.as_ref().map(|(_, nth)| {
 			let (target, nth) = prepared.unwrap_or((el, *nth));
 			MatchGlyphs {
@@ -446,8 +446,6 @@ fn drawn_text<A: 'static>(ui: &Ui<A>, el: NodeId) -> (String, Vec<(usize, NodeId
 fn bounds(boxes: &[gfx::Rect]) -> Option<gfx::Rect> {
 	let (first, rest) = boxes.split_first()?;
 	Some(rest.iter().fold(*first, |a, b| {
-		let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-		let (r, bottom) = ((a.x + a.w).max(b.x + b.w), (a.y + a.h).max(b.y + b.h));
-		gfx::Rect::new(x, y, r - x, bottom - y)
+		gfx::Rect::from_corners(a.origin().min(b.origin()), a.max().max(b.max()))
 	}))
 }

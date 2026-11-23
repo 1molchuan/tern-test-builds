@@ -19,6 +19,7 @@ use skrifa::{
 	raw::{TableProvider, types::BoundingBox},
 };
 use stencil_image::svg::{Svg, usvg};
+use stencil_math::Vec2;
 use tiny_skia::{
 	BlendMode, FillRule, FilterQuality, GradientStop, IntSize, LinearGradient, Mask, Paint, Path,
 	PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader, SpreadMode,
@@ -66,7 +67,7 @@ pub struct SvgDoc {
 	svg:   Svg,
 	/// Canvas units (what usvg maps the root `viewBox` onto) to font units
 	/// per axis.
-	scale: [f32; 2],
+	scale: Vec2,
 }
 
 impl SvgDoc {
@@ -99,13 +100,13 @@ impl SvgDoc {
 		// usvg maps a viewBox onto `width`/`height`, or onto its own size
 		// when they are missing or percentages.
 		let scale = if has_view_box(root.attribute("viewBox")) {
-			let [w, h] = svg.size();
-			[
+			let stencil_math::Size { w, h } = svg.size();
+			Vec2::new(
 				viewport_scale(root.attribute("width"), w, upem),
 				viewport_scale(root.attribute("height"), h, upem),
-			]
+			)
 		} else {
-			[1.0, 1.0]
+			Vec2::ONE
 		};
 		Some(Self { svg, scale })
 	}
@@ -213,7 +214,7 @@ fn svg(
 	// shears x by the glyph-space (y up) height.
 	let scale = px / upem;
 	let to_device = Transform::from_row(scale, 0.0, -skew * scale, scale, shift, 0.0)
-		.pre_scale(doc.scale[0], doc.scale[1]);
+		.pre_scale(doc.scale.x, doc.scale.y);
 	let (left, top, width, height) = canvas(bounds.transform(to_device)?)?;
 	let mut pixmap = Pixmap::new(width, height)?;
 	element.render(to_device.post_translate(-left, -top), &mut pixmap.as_mut());

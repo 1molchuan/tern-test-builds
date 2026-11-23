@@ -12,7 +12,7 @@
 
 use std::{f64::consts::PI, sync::Arc};
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DVec2};
 
 use super::{
 	freehand::{self, END_NOISE_THRESHOLD, Opts, Rails, Streamline, StrokePoint},
@@ -218,7 +218,7 @@ impl Drawing {
 		self.straight = Some(index);
 		let anchor = self.points[index];
 		let end = snap_straight(pos(anchor), pos(point), free_angle);
-		let end = InkPoint { x: end.x as f32, y: end.y as f32, pressure };
+		let end = ink_point(end, pressure);
 		self.truncate(index + 1);
 		if end != anchor {
 			self.points.push(end);
@@ -766,7 +766,7 @@ mod tests {
 		assert!(ink.points.len() > 10, "the samples are kept");
 		let b = super::super::outline(&ink).bounds().unwrap();
 		let b = b.transform(&DAffine2::from_translation(corner));
-		assert!(wet.min().distance(b.min()) < 1e-4 && wet.max().distance(b.max()) < 1e-4);
+		assert!(wet.origin().distance(b.origin()) < 1e-4 && wet.max().distance(b.max()) < 1e-4);
 		assert!(b.center().distance(DVec2::new(50.0, 50.0)) < 0.5, "on the loop: {b:?}");
 		let tip = params(Input::Pen, Pen::Ink, Brush::Pen, 4.0).tip_radius();
 		assert!((b.w / 2.0 - (2.5 + tip)).abs() < 0.1, "covering the loop: {}", b.w / 2.0);

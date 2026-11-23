@@ -1020,7 +1020,7 @@ pub struct Page {
 	/// The damage handler's state (freed last).
 	state:  Box<State>,
 	/// The view's size in GTK's px ([`Self::factor`] device px each).
-	size:   Cell<(f64, f64)>,
+	size:   Cell<crate::DSize>,
 	/// Device px per GTK px of the offscreen window: GDK's scale of the
 	/// first monitor (2 on a monitor scaled 1.5 or 2), which WebKit renders
 	/// at on top of the view's zoom.
@@ -1190,7 +1190,7 @@ impl Page {
 		let factor = f64::from(factor.max(1));
 		self.factor.set(factor);
 		let (w, h, zoom) = view_layout(width, height, scale, factor);
-		self.size.set((w, h));
+		self.size.set(crate::DSize::new(w, h));
 		// SAFETY: the live view; the offscreen window takes its size.
 		#[allow(clippy::cast_possible_truncation, reason = "whole GTK px of a view")]
 		unsafe {
@@ -1300,7 +1300,8 @@ impl Page {
 				let Some(event) = self.event(kind::SCROLL, self.view.raw(), true) else {
 					return;
 				};
-				let (width, height) = self.size.get();
+				let size = self.size.get();
+				let (width, height) = (size.w, size.h);
 				let (x, y, dx, dy) = (x / factor, y / factor, dx / factor, dy / factor);
 				// SAFETY: a scroll event; its device, when set, is the
 				// seat's live pointer.

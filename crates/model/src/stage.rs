@@ -35,10 +35,10 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
-use glam::{Mat4, Quat, Vec3};
 use stencil_color::Rgba;
 use stencil_gfx::Radii;
 use stencil_kit::motion::fling::VelocityTracker;
+use stencil_math::{Mat4, Quat, Vec2, Vec3};
 use stencil_mesh::{
 	Bounds, Navigation, Orbit, Viewpoint,
 	orbit::{Depth, Matrices},
@@ -200,7 +200,7 @@ enum Grip {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// The pointer at the last move, viewport CSS px.
-	last: [f32; 2],
+	last: Vec2,
 	/// What it moves.
 	grip: Grip,
 }
@@ -370,7 +370,7 @@ impl State {
 		match self.mode.gait() {
 			Some(_) => {
 				let bounds = self.framed.as_ref().map(|(b, _)| *b);
-				let center = bounds.map_or(Vec3::ZERO, |b| Vec3::from(b.center()));
+				let center = bounds.map_or(Vec3::ZERO, |b| b.center());
 				let radius = bounds.map_or(1.0, |b| b.radius());
 				self.rover.matrices(aspect, self.depth(), center, radius)
 			},
@@ -783,7 +783,10 @@ impl ModelStage {
 fn bounds(model: &Model) -> Bounds {
 	model
 		.bounds()
-		.map_or(Bounds { min: [-1.0; 3], max: [1.0; 3] }, |[min, max]| Bounds { min, max })
+		.map_or(Bounds { min: Vec3::splat(-1.0), max: Vec3::splat(1.0) }, |[min, max]| Bounds {
+			min,
+			max,
+		})
 }
 
 /// `world`'s described viewpoints: (index, description).
@@ -1022,7 +1025,7 @@ fn step(st: &mut State, now: f64, aspect: f32) -> (bool, Matrices) {
 			#[expect(clippy::cast_possible_truncation, reason = "seconds within a frame")]
 			let dt =
 				last.map_or(0.0, |last| (((now - last) / 1000.0) as f32).clamp(0.0, SPIN_MAX_STEP));
-			st.orbit.rotate([SPIN_PX_PER_S * dt, 0.0]);
+			st.orbit.rotate(Vec2::new(SPIN_PX_PER_S * dt, 0.0));
 		}
 		st.spin = Some(Some(now));
 	}
@@ -1038,14 +1041,14 @@ fn step(st: &mut State, now: f64, aspect: f32) -> (bool, Matrices) {
 
 /// The model-space ray under the pointer at viewport `at`: from the near
 /// plane, unit direction.
-fn ray<A: 'static>(ui: &mut Ui<A>, st: &State, at: [f32; 2]) -> Option<(Vec3, Vec3)> {
+fn ray<A: 'static>(ui: &mut Ui<A>, st: &State, at: Vec2) -> Option<(Vec3, Vec3)> {
 	let node = st.node.filter(|&n| ui.contains(n))?;
 	let r = ui.rect(node);
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return None;
 	}
-	let x = (at[0] - r.x) / r.w * 2.0 - 1.0;
-	let y = 1.0 - (at[1] - r.y) / r.h * 2.0;
+	let x = (at.x - r.x) / r.w * 2.0 - 1.0;
+	let y = 1.0 - (at.y - r.y) / r.h * 2.0;
 	let unclip = st.clip.inverse();
 	let near = unclip.project_point3(Vec3::new(x, y, 0.0));
 	let far = unclip.project_point3(Vec3::new(x, y, 1.0));
@@ -1064,7 +1067,7 @@ fn point<A: 'static>(
 	over: bool,
 ) -> Option<bool> {
 	st.scene.as_ref()?;
-	let (origin, direction) = ray(ui, st, [ev.x, ev.y])?;
+	let (origin, direction) = ray(ui, st, Vec2::new(ev.x, ev.y))?;
 	let time = st.time(ev.time);
 	let pointer = Pointer { origin, direction, down, over_stage: over };
 	let took = st.scene.as_mut()?.world.pointer(time, &pointer);
@@ -1080,7 +1083,7 @@ fn hover<A: 'static>(ui: &mut Ui<A>, st: &mut State, ev: &Event) {
 		return;
 	};
 	let title = if over {
-		let ray = ray(ui, st, [ev.x, ev.y]);
+		let ray = ray(ui, st, Vec2::new(ev.x, ev.y));
 		let scene = st.scene.as_ref();
 		ray.and_then(|(o, d)| scene?.world.pick(o, d))
 			.and_then(|hit| hit.description)
@@ -1138,7 +1141,7 @@ fn down<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	ev.prevent();
 	st.orbit.stop();
 	st.rover.stop();
-	st.drag = Some(Drag { last: [ev.x, ev.y], grip });
+	st.drag = Some(Drag { last: Vec2::new(ev.x, ev.y), grip });
 	st.velocity.reset();
 	st.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
 	ui.focus(ev.current);
@@ -1155,17 +1158,18 @@ fn moved<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 		hover(ui, &mut st, ev);
 		return;
 	};
-	let delta = [ev.x - drag.last[0], ev.y - drag.last[1]];
-	st.drag = Some(Drag { last: [ev.x, ev.y], ..drag });
+	let at = Vec2::new(ev.x, ev.y);
+	let delta = at - drag.last;
+	st.drag = Some(Drag { last: at, ..drag });
 	st.velocity.add(ev.time, f64::from(ev.x), f64::from(ev.y));
 	match drag.grip {
 		Grip::Sensor => {
 			point(ui, &mut st, ev, true, true);
 		},
 		Grip::Pan => {
-			let view = st.node.map_or([1.0; 2], |n| {
+			let view = st.node.map_or(Vec2::ONE, |n| {
 				let s = ui.box_size(n);
-				[s.w, s.h]
+				Vec2::from(s)
 			});
 			st.orbit.pan(delta, view);
 		},
@@ -1175,8 +1179,7 @@ fn moved<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			st.rover.look(delta, up);
 		},
 		Grip::Travel => {
-			let [dx, dy] = delta;
-			travel(&mut st, ev.time, Vec3::new(dx, 0.0, -dy) * DRAG_SECONDS);
+			travel(&mut st, ev.time, Vec3::new(delta.x, 0.0, -delta.y) * DRAG_SECONDS);
 		},
 	}
 	repaint(ui, &st);
@@ -1214,9 +1217,8 @@ fn up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	point(ui, &mut st, ev, false, true);
 	match drag.grip {
 		Grip::Orbit if !ui.reduced_motion => {
-			let (vx, vy) = st.velocity.velocity(ev.time);
-			#[expect(clippy::cast_possible_truncation, reason = "px/s, clamped by the tracker")]
-			st.orbit.fling([vx as f32, vy as f32], ev.time);
+			let velocity = st.velocity.velocity(ev.time);
+			st.orbit.fling(velocity.as_vec2(), ev.time);
 		},
 		Grip::Orbit => st.orbit.release(),
 		_ => {},
@@ -1295,22 +1297,24 @@ fn wheel<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	st.claim = Some(claim);
 	ev.prevent();
 	ev.stop();
-	let [dx, dy] = ev.delta;
+	let delta = ev.delta;
 	match (claim, st.mode.gait()) {
 		(Claim::Zoom, _) if coasting => return,
-		(Claim::Zoom, Some(_)) => travel(&mut st, ev.time, Vec3::new(0.0, 0.0, -dy * WHEEL_SECONDS)),
+		(Claim::Zoom, Some(_)) => {
+			travel(&mut st, ev.time, Vec3::new(0.0, 0.0, -delta.y * WHEEL_SECONDS));
+		},
 		(Claim::Zoom, None) => {
 			let rate = if ev.precise { PRECISE_ZOOM } else { WHEEL_ZOOM };
-			st.orbit.zoom((-dy * rate).exp());
+			st.orbit.zoom((-delta.y * rate).exp());
 		},
 		// Natural scrolling: the view turns the way the fingers move.
 		(Claim::Orbit, Some(_)) => {
 			let up = st.scene.as_ref().map_or(Vec3::Y, |s| -s.world.down());
-			st.rover.look([-dx, -dy], up);
+			st.rover.look(-delta, up);
 		},
 		(Claim::Orbit, None) => {
 			st.orbit.stop();
-			st.orbit.rotate([-dx, -dy]);
+			st.orbit.rotate(-delta);
 		},
 	}
 	repaint(ui, &st);
@@ -1381,22 +1385,21 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 /// EXAMINE's keys: arrows orbit (pan with ⇧), `+`/`−` zoom.
 fn examine_key<A: 'static>(ui: &Ui<A>, st: &mut State, key: Key, latin: Key, shift: bool) -> bool {
 	let arrow = match key {
-		Key::Left => Some([-1.0, 0.0]),
-		Key::Right => Some([1.0, 0.0]),
-		Key::Up => Some([0.0, -1.0]),
-		Key::Down => Some([0.0, 1.0]),
+		Key::Left => Some(Vec2::new(-1.0, 0.0)),
+		Key::Right => Some(Vec2::new(1.0, 0.0)),
+		Key::Up => Some(Vec2::new(0.0, -1.0)),
+		Key::Down => Some(Vec2::new(0.0, 1.0)),
 		_ => None,
 	};
 	match (arrow, latin) {
-		(Some([x, y]), _) if shift => {
-			let view = st.node.map_or([1.0; 2], |n| {
+		(Some(arrow), _) if shift => {
+			let view = st.node.map_or(Vec2::ONE, |n| {
 				let s = ui.box_size(n);
-				[s.w, s.h]
+				Vec2::from(s)
 			});
-			st.orbit
-				.pan([x * view[0] * ARROW_PAN, y * view[1] * ARROW_PAN], view);
+			st.orbit.pan(arrow * view * ARROW_PAN, view);
 		},
-		(Some([x, y]), _) => st.orbit.rotate([x * ARROW_PX, y * ARROW_PX]),
+		(Some(arrow), _) => st.orbit.rotate(arrow * ARROW_PX),
 		(None, Key::Char('=' | '+')) => st.orbit.zoom(KEY_ZOOM),
 		(None, Key::Char('-')) => st.orbit.zoom(1.0 / KEY_ZOOM),
 		_ => return false,
@@ -1462,13 +1465,14 @@ fn cycle(st: &mut State, now: f64, next: bool) {
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::Size;
 	use stencil_mesh::{Files, Input};
 	use stencil_ui::{InputEvent, Modifiers, Pointer as Device, Tag};
 
 	use super::*;
 
 	/// The stage's size, CSS px.
-	const SIZE: [f32; 2] = [400.0, 300.0];
+	const SIZE: Size = Size::new(400.0, 300.0);
 
 	/// Minimal app hosting a stage.
 	struct App {
@@ -1493,8 +1497,8 @@ mod tests {
 		app.ui.append(root, node);
 		app.ui
 			.style(node)
-			.set(Property::Width, SIZE[0])
-			.set(Property::Height, SIZE[1]);
+			.set(Property::Width, SIZE.w)
+			.set(Property::Height, SIZE.h);
 		let stage = ModelStage::new(Wheel::Capture);
 		stage.mount(&mut app.ui, node);
 		let source = format!("#VRML V2.0 utf8\n{body}\n");
@@ -1508,7 +1512,7 @@ mod tests {
 
 	/// Draws a frame at document time `now` ms (without a GPU).
 	fn frame(stage: &ModelStage, now: f64) {
-		step(&mut stage.state.borrow_mut(), now, SIZE[0] / SIZE[1]);
+		step(&mut stage.state.borrow_mut(), now, SIZE.w / SIZE.h);
 	}
 
 	/// The camera's eye.
@@ -1517,10 +1521,10 @@ mod tests {
 	}
 
 	/// Where model point `p` shows, viewport px.
-	fn px(app: &mut App, stage: &ModelStage, node: NodeId, p: Vec3) -> [f32; 2] {
+	fn px(app: &mut App, stage: &ModelStage, node: NodeId, p: Vec3) -> Vec2 {
 		let r = app.ui.rect(node);
 		let n = stage.state.borrow().clip.project_point3(p);
-		[r.x + f32::midpoint(n.x, 1.0) * r.w, r.y + f32::midpoint(1.0, -n.y) * r.h]
+		Vec2::new(r.x + f32::midpoint(n.x, 1.0) * r.w, r.y + f32::midpoint(1.0, -n.y) * r.h)
 	}
 
 	fn input(app: &mut App, event: InputEvent) {
@@ -1528,18 +1532,18 @@ mod tests {
 	}
 
 	/// A primary-button drag from `from` to `to`, viewport px.
-	fn drag(app: &mut App, from: [f32; 2], to: [f32; 2], during: impl Fn(&mut App)) {
+	fn drag(app: &mut App, from: Vec2, to: Vec2, during: impl Fn(&mut App)) {
 		let (pointer, mods) = (Device::MOUSE, Modifiers::default());
-		let [x, y] = from;
+		let (x, y) = (from.x, from.y);
 		let button = PointerButton::Primary;
 		input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		for k in 1..=4u8 {
 			let s = f32::from(k) / 4.0;
-			let (x, y) = (from[0] + (to[0] - from[0]) * s, from[1] + (to[1] - from[1]) * s);
+			let (x, y) = (from.x + (to.x - from.x) * s, from.y + (to.y - from.y) * s);
 			input(app, InputEvent::PointerMove { x, y, pointer, mods });
 		}
 		during(app);
-		let [x, y] = to;
+		let (x, y) = (to.x, to.y);
 		input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
 	}
 
@@ -1600,7 +1604,7 @@ mod tests {
 		assert_eq!((stage.mode(), stage.modes()), (Navigate::None, vec![Navigate::None]));
 		let start = eye(&stage);
 		let r = app.ui.rect(node);
-		let (from, to) = ([r.x + 20.0, r.y + 20.0], [r.x + 200.0, r.y + 120.0]);
+		let (from, to) = (r.origin() + 20.0, r.origin() + Vec2::new(200.0, 120.0));
 		drag(&mut app, from, to, |_| {});
 		frame(&stage, 16.0);
 		assert_eq!(eye(&stage), start);
@@ -1610,7 +1614,7 @@ mod tests {
 			open("NavigationInfo { type \"EXAMINE\" } Shape { geometry Box {} }");
 		let start = eye(&stage);
 		let r = app.ui.rect(node);
-		drag(&mut app, [r.x + 20.0, r.y + 20.0], [r.x + 200.0, r.y + 120.0], |_| {});
+		drag(&mut app, r.origin() + 20.0, r.origin() + Vec2::new(200.0, 120.0), |_| {});
 		frame(&stage, 16.0);
 		assert_ne!(eye(&stage), start);
 		assert!(stage.touched());
@@ -1715,7 +1719,7 @@ mod tests {
 		let anchor = px(&mut app, &stage, node, Vec3::new(2.0, 0.0, 0.5));
 		// Hovering: a hand over the sensor, the anchor's description as title.
 		let (pointer, mods) = (Device::MOUSE, Modifiers::default());
-		let [x, y] = anchor;
+		let Vec2 { x, y } = anchor;
 		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 		let title = app
 			.ui
@@ -1723,7 +1727,7 @@ mod tests {
 			.and_then(|v| v.text())
 			.map(|t| t.into_owned());
 		assert_eq!(title.as_deref(), Some("Next room"));
-		let [x, y] = sensor;
+		let Vec2 { x, y } = sensor;
 		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 		assert!(
 			stage
@@ -1736,7 +1740,7 @@ mod tests {
 		assert!(app.ui.attr(node, "title").is_none());
 		// A drag from the sensor moves the sensor, not the camera.
 		let start = eye(&stage);
-		drag(&mut app, sensor, [sensor[0] + 150.0, sensor[1] + 60.0], |app| {
+		drag(&mut app, sensor, sensor + Vec2::new(150.0, 60.0), |app| {
 			let _ = app;
 			assert_eq!(stage.state.borrow().drag.map(|d| d.grip), Some(Grip::Sensor));
 		});
@@ -1754,7 +1758,7 @@ mod tests {
 		assert!(stage.actions().is_empty(), "collected once");
 		// Off the sensor geometry, the drag orbits.
 		let r = app.ui.rect(node);
-		drag(&mut app, [r.x + 10.0, r.y + 10.0], [r.x + 150.0, r.y + 60.0], |_| {});
+		drag(&mut app, r.origin() + 10.0, r.origin() + Vec2::new(150.0, 60.0), |_| {});
 		frame(&stage, 32.0);
 		assert_ne!(eye(&stage), start);
 	}

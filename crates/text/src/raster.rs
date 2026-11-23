@@ -2,6 +2,7 @@
 //! backend.
 
 use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
+use stencil_math::Rect;
 
 use crate::{backend, fonts::FontSystem};
 
@@ -177,16 +178,16 @@ impl FontSystem {
 	/// `[x, y, width, height]`, y down. Measured on the drawn glyph, color
 	/// bitmaps included, so an emoji's transparent margin is no ink; `None`
 	/// for a glyph without ink. Cached per glyph.
-	pub fn ink(&mut self, font: u32, glyph: u16) -> Option<[f32; 4]> {
+	pub fn ink(&mut self, font: u32, glyph: u16) -> Option<Rect> {
 		if let Some(&ink) = self.inks.get(&(font, glyph)) {
 			return ink;
 		}
 		let sized = self.sized_font(font, INK_PX);
 		let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
 		let ink = self.rasterize(key).and_then(|bitmap| {
-			let [x, y, w, h] = ink_box(&bitmap)?;
+			let Rect { x, y, w, h } = ink_box(&bitmap)?;
 			let (left, top) = (bitmap.left as f32, bitmap.top as f32);
-			Some([(left + x) / INK_PX, (y - top) / INK_PX, w / INK_PX, h / INK_PX])
+			Some(Rect::new((left + x) / INK_PX, (y - top) / INK_PX, w / INK_PX, h / INK_PX))
 		});
 		self.inks.insert((font, glyph), ink);
 		ink
@@ -195,7 +196,7 @@ impl FontSystem {
 
 /// The box around `bitmap`'s inked pixels (coverage from [`INK_ALPHA`] on),
 /// in px from its top left, or `None` without any.
-fn ink_box(bitmap: &GlyphBitmap) -> Option<[f32; 4]> {
+fn ink_box(bitmap: &GlyphBitmap) -> Option<Rect> {
 	let (w, h) = (bitmap.width as usize, bitmap.height as usize);
 	let stride = if bitmap.color { 4 } else { 1 };
 	let alpha = |x: usize, y: usize| {
@@ -213,7 +214,7 @@ fn ink_box(bitmap: &GlyphBitmap) -> Option<[f32; 4]> {
 			}
 		}
 	}
-	(x1 > x0 && y1 > y0).then(|| [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32])
+	(x1 > x0 && y1 > y0).then(|| Rect::new(x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32))
 }
 
 /// The transfer curve Skia's mask gamma assumes for the device

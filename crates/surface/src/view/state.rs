@@ -49,11 +49,11 @@ impl State {
 
 	/// The terminal's font size, cell and face advance (px) the DOM was
 	/// drawn with ([`Env::advance`]).
-	pub(crate) fn grid(&self) -> (f32, (f32, f32), f32) {
+	pub(crate) fn grid(&self) -> (f32, Size, f32) {
 		let (font, _, w, h, advance) = self.look.metrics;
 		#[expect(clippy::cast_precision_loss, reason = "px in 1/100, far below 2^24")]
 		let px = |v: u32| v as f32 / 100.0;
-		(px(font), (px(w), px(h)), px(advance))
+		(px(font), Size::new(px(w), px(h)), px(advance))
 	}
 
 	/// The index in `main`'s children of the top-level block holding node
@@ -85,7 +85,7 @@ impl State {
 			return None;
 		}
 		let e = ui.item_extent(main, index);
-		let top = ui.node(main).layout().border[0] + ui.item_top(main, index);
+		let top = ui.node(main).layout().border.top + ui.item_top(main, index);
 		Some((top, (e.px - e.after).max(0.0)))
 	}
 

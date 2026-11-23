@@ -1222,7 +1222,7 @@ fn more_menu(app: &mut Tern, ev: &mut Event) {
 			}),
 	);
 	let r = app.ui.rect(more);
-	menus::open_at(app, r.x + r.w, r.y + r.h + 4.0, items);
+	menus::open_at(app, r.right(), r.bottom() + 4.0, items);
 }
 
 /// Pushes Carly's page: her answer in the sheet, her pill under it.

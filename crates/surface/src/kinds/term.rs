@@ -30,6 +30,7 @@
 
 use std::borrow::Cow;
 
+use stencil_math::{Size, Vec3};
 use stencil_term::{Kind, Node};
 use stencil_termview::mini::Mini;
 use stencil_tern_icons::Icon;
@@ -83,7 +84,7 @@ pub(crate) struct Panel {
 	/// The note drawn and whether it sat over earlier lines.
 	more_at:      Option<(Note, bool)>,
 	/// Clip height, full height and tail offset last written by the fit.
-	geometry:     Option<[f32; 3]>,
+	geometry:     Option<Vec3>,
 }
 
 impl Panel {
@@ -123,7 +124,7 @@ impl Panel {
 	pub fn look<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
-		(font, cell, advance): (f32, (f32, f32), f32),
+		(font, cell, advance): (f32, Size, f32),
 		zoom: f32,
 	) {
 		self.mini.set_cell(ui, font_px(font), cell, advance);
@@ -169,7 +170,7 @@ impl Panel {
 		ui.toggle_class(clip, "fade-bottom", clamped && !self.follow);
 		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
 		let (total_h, shown_h, offset_h) = (lines as f32 * h, shown as f32 * h, offset as f32 * h);
-		let geometry = [shown_h / zoom, total_h, 0.0 - offset_h];
+		let geometry = Vec3::new(shown_h / zoom, total_h, 0.0 - offset_h);
 		// Scrolling still repicks the painted window, but does not rewrite
 		// the same geometry (or parse three inline declarations) on every fit.
 		let moved = self.geometry != Some(geometry);

@@ -4,8 +4,8 @@
 //! page that shows in the document ([`WebSlot::in_scene`], [`WebSlot::frame`],
 //! stretched over the element's box), else, while the page is covered
 //! ([`WebSlot::covered`]), its still, blurred by its veil (`div.web-veil`, its
-//! one child: a backdrop blur over what it draws). Being last in the element, it
-//! draws over the element's own content (a placeholder card, the still the
+//! one child: a backdrop blur over what it draws). Being last in the element,
+//! it draws over the element's own content (a placeholder card, the still the
 //! app draws for a frozen page), and under whatever the document paints
 //! above the element, as the page would show there.
 //!
@@ -146,7 +146,10 @@ impl Painted for Screen {
 		};
 		let r = cx.content;
 		if slot.in_scene {
-			let Some(image) = slot.frame.filter(|_| !slot.hidden).and_then(|(key, _)| cx.image(key))
+			let Some(image) = slot
+				.frame
+				.filter(|_| !slot.hidden)
+				.and_then(|(key, _)| cx.image(key))
 			else {
 				return;
 			};
@@ -165,7 +168,7 @@ impl Painted for Screen {
 			return;
 		}
 		let cover = (r.w / w).max(r.h / h);
-		let rect = gfx::Rect { x: r.x, y: r.y, w: w * cover, h: h * cover };
+		let rect = gfx::Rect { w: w * cover, h: h * cover, ..r };
 		cx.scene
 			.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 	}

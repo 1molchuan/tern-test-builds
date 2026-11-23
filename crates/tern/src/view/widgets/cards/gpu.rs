@@ -22,6 +22,7 @@
 
 use std::{collections::HashMap, fmt::Write as _};
 
+use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
@@ -41,7 +42,7 @@ const EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// The most apps the card lists.
 const TOP: usize = 5;
 /// The chart's box (the card's width less its padding, by its height).
-const CHART: (f64, f64) = (272.0, 44.0);
+const CHART: DSize = DSize::new(272.0, 44.0);
 /// Apps `widgets fixture` shows using the GPU: name and percent, `None`
 /// naming Tern itself.
 const FIXTURE: [(Option<&str>, f32); 4] =
@@ -128,7 +129,7 @@ struct Busy {
 	/// Its area path.
 	area:  String,
 	/// The newest point (x, y in the chart's box).
-	last:  (f64, f64),
+	last:  DVec2,
 	/// How many seconds the samples span.
 	span:  u64,
 }
@@ -331,7 +332,7 @@ fn busy(
 	#[expect(clippy::cast_precision_loss, reason = "at most SPAN samples")]
 	let avg = series.iter().sum::<f32>() / series.len().max(1) as f32;
 	let peak = series.iter().copied().fold(0.0, f32::max);
-	let (w, h) = CHART;
+	let DSize { w, h } = CHART;
 	let n = series.len().min(SPAN);
 	let points: Vec<_> = series[series.len() - n..]
 		.iter()
@@ -340,7 +341,7 @@ fn busy(
 			let x = stencil_kit::meter::at(SPAN - n + i, SPAN);
 			// A pixel off the floor and the ceiling, so the stroke shows whole.
 			let y = (1.5 + f64::from(v / 100.0) * (h - 3.0)) / h;
-			Some((x, y))
+			Some(DVec2::new(x, y))
 		})
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
@@ -348,7 +349,7 @@ fn busy(
 		.last()
 		.copied()
 		.flatten()
-		.map_or((w, h), |(x, y)| (x * w, (1.0 - y) * h));
+		.map_or(DVec2::new(w, h), |p| DVec2::new(p.x * w, (1.0 - p.y) * h));
 	let level = match super::super::face::builtin(cx, Builtin::Gpu, Style::Graph) {
 		super::super::draw::Face::Meter(m, _) => m.level,
 		_ => None,
@@ -369,8 +370,8 @@ fn busy(
 
 /// Mounts the card's skeleton into `body`.
 fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let viewbox = format!("0 0 {} {}", CHART.0, CHART.1);
-	let (w, h) = CHART;
+	let viewbox = format!("0 0 {} {}", CHART.w, CHART.h);
+	let DSize { w, h } = CHART;
 	let grid = |f: f64| format!("{:.1}", (h - 1.5) - f * (h - 3.0));
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
@@ -531,8 +532,8 @@ fn paint_load(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Load>, load: &Load) {
 	ui.set_text(p.peak, &format!("{}%", b.peak));
 	ui.set_attr(p.line, "d", b.line.clone());
 	ui.set_attr(p.area, "d", b.area.clone());
-	ui.set_attr(p.dot, "cx", format!("{:.1}", b.last.0.min(CHART.0 - 3.0)));
-	ui.set_attr(p.dot, "cy", format!("{:.1}", b.last.1));
+	ui.set_attr(p.dot, "cx", format!("{:.1}", b.last.x.min(CHART.w - 3.0)));
+	ui.set_attr(p.dot, "cy", format!("{:.1}", b.last.y));
 	ui.set_text(p.since, &format!("{} s ago", b.span.max(EVERY.as_secs())));
 }
 

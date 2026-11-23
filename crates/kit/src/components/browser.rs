@@ -1312,7 +1312,7 @@ impl Painted for Still {
 		}
 		let r = cx.content;
 		let cover = (r.w / w).max(r.h / h);
-		let rect = gfx::Rect { x: r.x, y: r.y, w: w * cover, h: h * cover };
+		let rect = gfx::Rect::from_origin_size(r.origin(), gfx::Size::new(w * cover, h * cover));
 		cx.scene
 			.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 	}
@@ -2025,7 +2025,7 @@ mod tests {
 	fn press(app: &mut App, node: NodeId, button: PointerButton) {
 		use stencil_ui::{InputEvent, Modifiers, Pointer};
 		let r = app.ui.rect(node);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (x, y) = r.center().into();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -2227,7 +2227,7 @@ mod tests {
 				}
 			});
 		let r = app.ui.rect(page);
-		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (x, y) = r.center().into();
 		// What mouse utilities send for the side buttons: lone swipes, back
 		// the way `WebKit` goes back.
 		for direction in [SwipeDirection::Left, SwipeDirection::Right, SwipeDirection::Up] {

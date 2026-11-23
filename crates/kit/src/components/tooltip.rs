@@ -23,6 +23,7 @@
 //! tooltip cuts through any page it lands on (a native-view hole,
 //! `Document::set_native_hole`).
 
+use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId, Tag, Ui, css::Property as P, gfx, input::Tooltip};
 
 /// Mounts a live tooltip whose placement and lifetime are owned by the caller.
@@ -166,11 +167,11 @@ fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
 /// when that side overflows and the other fits; centered on a small anchor or
 /// else on the pointer; clamped inside the window. Returns the top-left
 /// corner and whether it sits above.
-fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
+fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2) -> (Vec2, bool) {
 	let gfx::Rect { x, y, w, h } = tip.rect;
-	let [px, py] = tip.pointer;
-	let [tw, _] = size;
-	let [vw, vh] = viewport;
+	let (px, py) = (tip.pointer.x, tip.pointer.y);
+	let tw = size.x;
+	let (vw, vh) = (viewport.x, viewport.y);
 	let (top, bottom) = if h > TALL { (py, py) } else { (y, y + h) };
 	let (top, bottom) = (top.min(py), bottom.max(py + CURSOR));
 	let cx = if w > WIDE { px } else { x + w / 2.0 };
@@ -181,14 +182,14 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 	};
 	let at = stencil_ui::placement::place_fixed(
 		anchor,
-		size,
+		gfx::Size::from(size),
 		gfx::Rect::new(0.0, 0.0, vw, vh),
 		GAP,
 		EDGE,
 		prefer,
 		stencil_ui::placement::Overflow::Prefer,
 	);
-	([at.x, at.y], at.side == stencil_ui::placement::Side::Above)
+	(Vec2::new(at.x, at.y), at.side == stencil_ui::placement::Side::Above)
 }
 
 /// The overlay drawing a document's tooltip; one per document, owned by the
@@ -267,7 +268,7 @@ impl TooltipLayer {
 		fill(doc, node, &tip.text);
 		doc.flush();
 		let layout = doc.node(node).layout();
-		let size = [layout.width, layout.height];
+		let size = Vec2::new(layout.width, layout.height);
 		let side = Side::of(doc, tip.anchor);
 		let bar = doc
 			.inclusive_ancestors(tip.anchor)
@@ -276,7 +277,7 @@ impl TooltipLayer {
 		if let Some(bar) = bar {
 			at.rect = band(tip.rect, doc.rect(bar));
 		}
-		let ([x, y], above) = place(&at, side, size, [doc.viewport.w, doc.viewport.h]);
+		let (Vec2 { x, y }, above) = place(&at, side, size, Vec2::from(doc.viewport));
 		// Placed in window px; an app's sheet may zoom the overlay, which
 		// multiplies the px written into its style.
 		let zoom = doc.current_zoom(node);
@@ -369,21 +370,23 @@ mod tests {
 		assert_eq!(parts("Remotes · none"), [Text("Remotes · none")]);
 	}
 
-	fn tip(rect: gfx::Rect, pointer: [f32; 2]) -> Tooltip {
+	fn tip(rect: gfx::Rect, pointer: Vec2) -> Tooltip {
 		Tooltip { text: String::new(), anchor: NodeId::default(), rect, pointer }
 	}
 
 	#[test]
 	fn placement_flips_at_the_bottom_and_clamps_to_the_window() {
-		let viewport = [800.0, 600.0];
+		let viewport = Vec2::new(800.0, 600.0);
 		let button = gfx::Rect { x: 100.0, y: 14.0, w: 28.0, h: 28.0 };
-		let ([x, y], above) = place(&tip(button, [114.0, 28.0]), Side::Below, [80.0, 24.0], viewport);
+		let (Vec2 { x, y }, above) =
+			place(&tip(button, Vec2::new(114.0, 28.0)), Side::Below, Vec2::new(80.0, 24.0), viewport);
 		assert!(!above);
 		assert_eq!(x, 74.0, "centered on the anchor");
 		assert!(y >= 28.0 + CURSOR, "clear of the cursor");
 
 		let low = gfx::Rect { x: 760.0, y: 570.0, w: 28.0, h: 24.0 };
-		let ([x, y], above) = place(&tip(low, [774.0, 582.0]), Side::Below, [120.0, 24.0], viewport);
+		let (Vec2 { x, y }, above) =
+			place(&tip(low, Vec2::new(774.0, 582.0)), Side::Below, Vec2::new(120.0, 24.0), viewport);
 		assert!(above, "no room below");
 		assert_eq!(y, 570.0 - GAP - 24.0);
 		assert_eq!(x, 800.0 - EDGE - 120.0, "clamped to the right edge");
@@ -392,8 +395,12 @@ mod tests {
 	#[test]
 	fn tall_wide_anchors_place_by_the_pointer() {
 		let row = gfx::Rect { x: 0.0, y: 100.0, w: 600.0, h: 300.0 };
-		let ([x, y], above) =
-			place(&tip(row, [300.0, 200.0]), Side::Below, [100.0, 24.0], [800.0, 600.0]);
+		let (Vec2 { x, y }, above) = place(
+			&tip(row, Vec2::new(300.0, 200.0)),
+			Side::Below,
+			Vec2::new(100.0, 24.0),
+			Vec2::new(800.0, 600.0),
+		);
 		assert!(!above);
 		assert_eq!(x, 250.0);
 		assert_eq!(y, 200.0 + CURSOR + GAP);
@@ -401,25 +408,31 @@ mod tests {
 
 	#[test]
 	fn a_preferred_side_holds_until_it_overflows() {
-		let viewport = [800.0, 600.0];
+		let viewport = Vec2::new(800.0, 600.0);
 		let strip = gfx::Rect { x: 400.0, y: 300.0, w: 28.0, h: 28.0 };
-		let ([_, y], above) = place(&tip(strip, [414.0, 314.0]), Side::Above, [80.0, 24.0], viewport);
+		let (Vec2 { y, .. }, above) =
+			place(&tip(strip, Vec2::new(414.0, 314.0)), Side::Above, Vec2::new(80.0, 24.0), viewport);
 		assert!(above, "room on both sides: the preferred one");
 		assert_eq!(y, 300.0 - GAP - 24.0);
 
 		let top = gfx::Rect { x: 400.0, y: 10.0, w: 28.0, h: 28.0 };
-		let ([_, y], above) = place(&tip(top, [414.0, 24.0]), Side::Above, [80.0, 24.0], viewport);
+		let (Vec2 { y, .. }, above) =
+			place(&tip(top, Vec2::new(414.0, 24.0)), Side::Above, Vec2::new(80.0, 24.0), viewport);
 		assert!(!above, "no room above: flips below");
 		assert!(y >= 24.0 + CURSOR);
 	}
 
 	#[test]
 	fn a_tooltip_over_a_bar_clears_the_whole_bar() {
-		let viewport = [800.0, 600.0];
+		let viewport = Vec2::new(800.0, 600.0);
 		let button = gfx::Rect { x: 400.0, y: 543.0, w: 34.0, h: 34.0 };
 		let bar = gfx::Rect { x: 300.0, y: 536.0, w: 300.0, h: 48.0 };
-		let ([x, y], above) =
-			place(&tip(band(button, bar), [417.0, 560.0]), Side::Below, [80.0, 24.0], viewport);
+		let (Vec2 { x, y }, above) = place(
+			&tip(band(button, bar), Vec2::new(417.0, 560.0)),
+			Side::Below,
+			Vec2::new(80.0, 24.0),
+			viewport,
+		);
 		assert!(above, "no room under the bar");
 		assert_eq!(y, 536.0 - GAP - 24.0, "beyond the bar's rim");
 		assert_eq!(x, 417.0 - 40.0, "still centered on the button");
@@ -458,7 +471,7 @@ mod tests {
 			text:    String::from("Open in default browser"),
 			anchor:  page,
 			rect:    button,
-			pointer: [374.0, 22.0],
+			pointer: Vec2::new(374.0, 22.0),
 		};
 		let mut layer = TooltipLayer::default();
 		assert!(layer.show(&mut doc, Some(tip)));

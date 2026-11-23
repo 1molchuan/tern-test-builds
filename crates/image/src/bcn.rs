@@ -9,7 +9,7 @@
 //! the reserved BC6H modes give black and the reserved BC7 mode transparent
 //! black, as D3D specifies.
 
-use stencil_color::Rgba8;
+use stencil_color::{Rgba, Rgba8};
 
 use crate::texture::{half, snorm8};
 
@@ -666,14 +666,14 @@ fn finish(value: i32, signed: bool) -> f32 {
 
 /// Decodes a BC6H block into linear `[r, g, b, 1]` texels (reserved modes
 /// give black).
-pub fn bc6h(block: &[u8; 16], signed: bool, out: &mut [[f32; 4]; 16]) {
+pub fn bc6h(block: &[u8; 16], signed: bool, out: &mut [Rgba; 16]) {
 	let mut bits = Bits(u128::from_le_bytes(*block));
 	let mut code = bits.take(2);
 	if code > 1 {
 		code |= bits.take(3) << 2;
 	}
 	let Some(mode) = BC6H_MODES.iter().position(|&c| c == code) else {
-		*out = [[0.0, 0.0, 0.0, 1.0]; 16];
+		*out = [Rgba([0.0, 0.0, 0.0, 1.0]); 16];
 		return;
 	};
 	let mut fields = [0; 13];
@@ -726,7 +726,7 @@ pub fn bc6h(block: &[u8; 16], signed: bool, out: &mut [[f32; 4]; 16]) {
 		for (value, e) in rgb.iter_mut().zip(&endpoints) {
 			*value = finish(lerp(e[subset * 2], e[subset * 2 + 1], weight), signed);
 		}
-		*texel = [rgb[0], rgb[1], rgb[2], 1.0];
+		*texel = Rgba([rgb[0], rgb[1], rgb[2], 1.0]);
 	}
 }
 
@@ -872,7 +872,7 @@ pub fn bc7(block: &[u8; 16], out: &mut [Rgba8; 16]) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_color::Rgba8;
+	use stencil_color::{Rgba, Rgba8};
 
 	use super::*;
 
@@ -1009,11 +1009,11 @@ mod tests {
 
 	/// Decodes a BC6H block and checks every texel's RGB bits.
 	fn check_bc6h(block: [u8; 16], signed: bool, expected: [u32; 48]) {
-		let mut out = [[0.0; 4]; 16];
+		let mut out = [Rgba::default(); 16];
 		bc6h(&block, signed, &mut out);
 		for (i, texel) in out.iter().enumerate() {
-			assert_eq!(texel[3], 1.0);
-			for (c, value) in texel[..3].iter().enumerate() {
+			assert_eq!(texel.0[3], 1.0);
+			for (c, value) in texel.0[..3].iter().enumerate() {
 				assert_eq!(value.to_bits(), expected[i * 3 + c], "texel {i} channel {c}");
 			}
 		}
@@ -1086,9 +1086,9 @@ mod tests {
 
 	#[test]
 	fn bc6h_reserved_mode_is_black() {
-		let mut out = [[9.0; 4]; 16];
+		let mut out = [Rgba([9.0; 4]); 16];
 		bc6h(&[0b10011; 16], false, &mut out);
-		assert!(out.iter().all(|t| *t == [0.0, 0.0, 0.0, 1.0]));
+		assert!(out.iter().all(|t| *t == Rgba::BLACK));
 	}
 
 	/// BC7 blocks of each mode 0–7 with texels from the bcdec reference
@@ -1221,7 +1221,7 @@ mod tests {
 	fn arbitrary_blocks_never_panic() {
 		let mut state = 0x9e37_79b9_7f4a_7c15u64;
 		let mut texels = [Rgba8::default(); 16];
-		let mut linear = [[0.0; 4]; 16];
+		let mut linear = [Rgba::default(); 16];
 		for _ in 0..4096 {
 			let mut block = [0; 16];
 			for byte in &mut block {

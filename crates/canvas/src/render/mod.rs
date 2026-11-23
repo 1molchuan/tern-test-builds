@@ -49,9 +49,9 @@ use std::{
 	sync::Arc,
 };
 
-use glam::{DAffine2, DVec2, Mat4, Vec3};
 use stencil_gfx as gfx;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DAffine2, DVec2, Mat4, Vec3};
 use stencil_text::FontSmoothing;
 use stencil_ui::PaintCx;
 
@@ -239,7 +239,7 @@ impl Renderer {
 		if let Some(at) = settle {
 			cx.request_frame_at(at);
 		}
-		let offset = DVec2::new(f64::from(content.x), f64::from(content.y));
+		let offset = content.origin().as_dvec2();
 		let view = DAffine2::from_translation(offset) * camera.transform();
 		cx.scene.push_clip(content, gfx::Radii::ZERO);
 		cx.scene
@@ -288,7 +288,7 @@ impl Renderer {
 	/// of a new raster zoom wait for their turn.
 	fn world(&mut self, cx: &mut PaintCx<'_>, frame: &Frame<'_>, rz: f64, offset: DVec2) -> bool {
 		let grid = Grid { zoom: rz, scale: f64::from(cx.scale) };
-		let size = DVec2::new(f64::from(cx.content.w), f64::from(cx.content.h));
+		let size = DVec2::from(cx.content.size().as_dsize());
 		let visible = frame.camera.visible(size);
 		let span = grid.span(visible);
 		// A new raster zoom: the old one's tiles, when they covered the
@@ -352,7 +352,7 @@ impl Renderer {
 			.rect(span.x0, span.y0)
 			.union(&grid.rect(span.x1, span.y1));
 		layout.ids.clear();
-		doc.query(tiles.inflate(QUERY_MARGIN / rz), &mut layout.ids);
+		doc.query(tiles.outset(QUERY_MARGIN / rz), &mut layout.ids);
 		let hidden: HashSet<Id> = frame.overlay.hidden.iter().copied().collect();
 		let faded: HashSet<Id> = frame.overlay.faded.iter().copied().collect();
 		layout.items.clear();
@@ -445,8 +445,8 @@ impl Renderer {
 			stats.tiles += 1;
 			stats.shapes += bucket.len();
 			let corner = grid.origin(x, y);
-			let at = (grid.rect(x, y).min() - camera.origin) * camera.zoom + offset;
-			let transform = Mat4::from_translation(Vec3::new(at.x as f32, at.y as f32, 0.0))
+			let at = (grid.rect(x, y).origin() - camera.origin) * camera.zoom + offset;
+			let transform = Mat4::from_translation(at.as_vec2().extend(0.0))
 				* Mat4::from_scale(Vec3::new(k, k, 1.0));
 			cx.scene.push_layer(gfx::Layer {
 				transform,

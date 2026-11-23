@@ -89,8 +89,8 @@ use std::{
 	rc::Rc,
 };
 
-use glam::DVec2;
 use stencil_kit::Menu;
+use stencil_math::{DVec2, Vec2};
 use stencil_text::FontSystem;
 use stencil_ui::{
 	Clipboard, Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painted,
@@ -347,16 +347,15 @@ impl State {
 impl Inner {
 	/// Brings the editor's view size up to date with the surface as painted
 	/// (untransformed); the surface's origin on screen.
-	fn sync_size<A: 'static>(&self, ui: &mut Ui<A>) -> [f32; 2] {
+	fn sync_size<A: 'static>(&self, ui: &mut Ui<A>) -> Vec2 {
 		let r = ui.rect(self.surface);
-		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.surface);
-		let size = DVec2::new(f64::from(w), f64::from(h));
+		let size = DVec2::from(ui.box_size(self.surface).as_dsize());
 		let mut st = self.state.borrow_mut();
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
 			st.size = size;
 			st.editor.set_view(size);
 		}
-		[r.x, r.y]
+		r.origin()
 	}
 
 	/// Cancels every press (focus left, the capture was lost).
@@ -376,7 +375,7 @@ impl Painted for Surface {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let mut guard = self.0.state.borrow_mut();
 		let st = &mut *guard;
-		let size = DVec2::new(f64::from(cx.content.w), f64::from(cx.content.h));
+		let size = DVec2::from(cx.content.size().as_dsize());
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {
 			st.size = size;
 			st.editor.set_view(size);
@@ -896,7 +895,8 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 					st.menu_at = Some(at);
 					st.editor.menu()
 				};
-				events.push(CanvasEvent::Menu { x: r.x + at.x as f32, y: r.y + at.y as f32, facts });
+				let p = r.origin() + at.as_vec2();
+				events.push(CanvasEvent::Menu { x: p.x, y: p.y, facts });
 			},
 			Request::Palette { at } => palette::open::<A>(ui, inner, at),
 			Request::PickImage { at } => events.push(CanvasEvent::PickImage { at }),
@@ -1008,7 +1008,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	};
 	let ui = app.ui();
 	let origin = inner.sync_size(ui);
-	let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
+	let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
 	// Scrolling as the user likes it elsewhere in the window.
 	let scrolling = Scrolling {
 		smooth:  ui.host_config().prefs.smooth_scroll && !ui.reduced_motion,
@@ -1077,7 +1077,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		EventKind::Wheel => {
 			ev.prevent();
 			ev.stop();
-			let delta = DVec2::new(f64::from(ev.delta[0]), f64::from(ev.delta[1]));
+			let delta = ev.delta.as_dvec2();
 			inner
 				.state
 				.borrow_mut()
@@ -1196,7 +1196,7 @@ fn pencil_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		.pencil
 		.and_then(|p| p.hover)
 		.filter(|_| gesture == crate::editor::Pencil::Squeeze)
-		.map(|[x, y]| DVec2::new(f64::from(x - origin[0]), f64::from(y - origin[1])));
+		.map(|p| (Vec2::new(p.x, p.y) - origin).as_dvec2());
 	{
 		let mut st = inner.state.borrow_mut();
 		st.palette.hover = hover;
@@ -1261,7 +1261,7 @@ fn drag_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 				return;
 			};
 			let origin = inner.sync_size(ui);
-			let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
+			let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
 			let fonts = ui.fonts.svg_fonts();
 			if let Some(paste) = pasteboard::dropped(data, &fonts) {
 				inner

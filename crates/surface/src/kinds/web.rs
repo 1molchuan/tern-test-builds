@@ -59,6 +59,7 @@ use serde_json::Value;
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::browser::Page;
 use stencil_markdown::{Length, LengthUnit};
+use stencil_math::Size;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -84,7 +85,7 @@ pub const STILL_WAIT_MS: f64 = 1_000.0;
 
 /// The sizer's natural size: 16:10, wider than any column, so its width is
 /// the frame's and its height follows.
-const RATIO: [f32; 2] = [1600.0, 1000.0];
+const RATIO: Size = Size::new(1600.0, 1000.0);
 
 /// Where a `web` node's page is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -331,7 +332,7 @@ impl Painted for Still {
 		}
 		let r = cx.content;
 		let cover = (r.w / w).max(r.h / h);
-		let rect = gfx::Rect { x: r.x, y: r.y, w: w * cover, h: h * cover };
+		let rect = gfx::Rect::from_origin_size(r.origin(), Size::new(w, h) * cover);
 		cx.scene
 			.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 	}

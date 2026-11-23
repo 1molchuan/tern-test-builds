@@ -8,6 +8,7 @@ use stencil_gfx::{
 	Filter, FilterDesc, FilterKind, GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Layer, Paint,
 	PaintDesc, Radii, Rect, Renderer, Scene, filter_margin, register_filter, register_paint,
 };
+use stencil_math::Vec2;
 
 struct NoGlyphs;
 
@@ -161,7 +162,7 @@ fn kinds_registered_after_a_renderer_drew_draw_at_its_next_frame() {
 		kind,
 		data,
 		tile: None,
-		offset: [0.0; 2],
+		offset: Vec2::splat(0.0),
 	});
 	let img = render(&mut renderer, &gpu, &scene);
 	for (x, want) in [(5, Rgba8([255, 0, 0, 255])), (23, Rgba8([0, 0, 255, 128]))] {
@@ -182,7 +183,7 @@ fn a_registered_paint_kind_draws_its_shader_with_its_data() {
 	// Premultiplied: red, and half-transparent blue (read back straight).
 	let data: Arc<[f32]> =
 		Arc::from([10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5].as_slice());
-	let split = Paint::Custom { kind, data, tile: None, offset: [0.0; 2] };
+	let split = Paint::Custom { kind, data, tile: None, offset: Vec2::splat(0.0) };
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(4.0, 4.0, 20.0, 8.0), Radii::ZERO, &split);
 	scene.fill(Rect::new(4.0, 16.0, 20.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));

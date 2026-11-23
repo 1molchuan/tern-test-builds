@@ -8,6 +8,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use prost::Message as _;
+use stencil_math::DVec2;
 
 use crate::assets::pb;
 
@@ -47,7 +48,7 @@ pub struct CellPixelMapping {
 	/// Row-major cell → start of its pixels in `points`; one extra end entry.
 	starts:  Vec<u32>,
 	/// Every cell's pixels, in cell order.
-	points:  Vec<(f64, f64)>,
+	points:  Vec<DVec2>,
 }
 
 impl CellPixelMapping {
@@ -60,14 +61,14 @@ impl CellPixelMapping {
 		let mut starts = Vec::with_capacity(mapping.counts.len() + 1);
 		let mut points = Vec::with_capacity(mapping.offsets.len() / 2);
 		let mut offsets = mapping.offsets.as_chunks::<2>().0.iter();
-		let origin = (f64::from(mapping.origin_x), f64::from(mapping.origin_y));
+		let origin = DVec2::new(f64::from(mapping.origin_x), f64::from(mapping.origin_y));
 		for (index, &count) in mapping.counts.iter().enumerate() {
 			starts.push(u32::try_from(points.len()).ok()?);
 			let index = i32::try_from(index).ok()?;
 			let (column, row) = (index % cells_x, index / cells_x);
 			for _ in 0..count {
 				let &[dx, dy] = offsets.next()?;
-				points.push((origin.0 + f64::from(dx + column), origin.1 + f64::from(dy + row)));
+				points.push(origin + DVec2::new(f64::from(dx + column), f64::from(dy + row)));
 			}
 		}
 		if offsets.next().is_some() || !mapping.offsets.len().is_multiple_of(2) {
@@ -79,7 +80,7 @@ impl CellPixelMapping {
 
 	/// Top-left corners of the 1×1 pixels cell `(x, y)` paints; `None` for a
 	/// cell outside the grid.
-	pub fn points(&self, x: i32, y: i32) -> Option<&[(f64, f64)]> {
+	pub fn points(&self, x: i32, y: i32) -> Option<&[DVec2]> {
 		if !(0..self.cells_x).contains(&x) || !(0..self.cells_y).contains(&y) {
 			return None;
 		}
@@ -153,7 +154,7 @@ impl CellMappings {
 
 	/// The pixels cell `(x, y)` paints: `None` without a mapping, empty for a
 	/// cell outside the grid or one that paints nothing.
-	pub fn pixels(&self, pose: &str, element: &str, x: i32, y: i32) -> Option<Vec<(f64, f64)>> {
+	pub fn pixels(&self, pose: &str, element: &str, x: i32, y: i32) -> Option<Vec<DVec2>> {
 		let mapping = self.mapping(pose, element)?;
 		Some(mapping.points(x, y).map_or_default(<[_]>::to_vec))
 	}
@@ -172,7 +173,10 @@ mod tests {
 	fn representative_lookup_and_missing_behavior() {
 		let mappings = assets::cell_mappings();
 		assert_eq!(mappings.dimensions("cat-idle-follow-v2", "head"), Some((22, 18)));
-		assert_eq!(mappings.pixels("cat-idle-follow-v2", "head", 0, 0), Some(vec![(3.0, 5.0)]));
+		assert_eq!(
+			mappings.pixels("cat-idle-follow-v2", "head", 0, 0),
+			Some(vec![stencil_math::DVec2::new(3.0, 5.0)])
+		);
 		assert_eq!(mappings.pixels("cat-idle-follow-v2", "head", 999, 999), Some(vec![]));
 		assert_eq!(mappings.pixels("missing-pose", "head", 0, 0), None);
 		assert_eq!(mappings.dimensions("cat-idle-follow-v2", "missing-element"), None);
@@ -185,7 +189,11 @@ mod tests {
 		// cell.
 		assert_eq!(
 			mappings.pixels("jump-ing", "body", 0, 0),
-			Some(vec![(10.0, 25.0), (13.0, 21.0), (13.0, 22.0)])
+			Some(vec![
+				stencil_math::DVec2::new(10.0, 25.0),
+				stencil_math::DVec2::new(13.0, 21.0),
+				stencil_math::DVec2::new(13.0, 22.0)
+			])
 		);
 		// `sleep-curl` aliases the idle pose's head.
 		for (x, y) in [(0, 0), (5, 7), (21, 17)] {

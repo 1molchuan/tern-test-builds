@@ -15,6 +15,7 @@
 
 use std::collections::VecDeque;
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
@@ -45,7 +46,7 @@ const BAD: f64 = 1.0;
 const CELLS: usize = 16;
 
 /// The `graph` style's box in user units (the sheet sizes it alike).
-const GRAPH: (f64, f64) = (36.0, 12.0);
+const GRAPH: DSize = DSize::new(36.0, 12.0);
 
 /// What it shows in style `style` (a word of [`STYLES`]).
 pub fn face(cx: &Cx<'_>, style: &str) -> Face {
@@ -201,7 +202,7 @@ const fn cell(index: usize, cells: usize, work: f64) -> f64 {
 /// dashed line where every core is busy once that is in view, then the
 /// figure.
 fn graph_els(history: &VecDeque<Vitals>, one: f64, cores: usize) -> Vec<El> {
-	let (w, h) = GRAPH;
+	let DSize { w, h } = GRAPH;
 	let loads: Vec<f64> = history
 		.iter()
 		.skip(history.len().saturating_sub(SPAN))
@@ -215,7 +216,7 @@ fn graph_els(history: &VecDeque<Vitals>, one: f64, cores: usize) -> Vec<El> {
 	let points: Vec<_> = loads
 		.iter()
 		.enumerate()
-		.map(|(i, &load)| Some((stencil_kit::meter::at(SPAN - n + i, SPAN), y(load))))
+		.map(|(i, &load)| Some(DVec2::new(stencil_kit::meter::at(SPAN - n + i, SPAN), y(load))))
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
 	let full = cores as f64;

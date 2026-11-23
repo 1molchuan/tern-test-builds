@@ -27,6 +27,7 @@
 
 use std::cell::OnceCell;
 
+use stencil_math::Vec2;
 use stencil_term::{Attrs, PLACEHOLDER_CHAR, Palette, Run, Underline};
 use stencil_ui::{
 	ComputedStyle, PaintCx, Painted,
@@ -648,7 +649,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		composed,
 		..
 	} = frame;
-	draw_pictures(cx, pictures.iter().filter(|p| p.below), (ox, oy));
+	draw_pictures(cx, pictures.iter().filter(|p| p.below), Vec2::new(ox, oy));
 	let hit = *hit;
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	if let Some(min) = inks.contrast {
@@ -875,7 +876,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			underline(cx, look.underline, left, y, width, t, color);
 		}
 	}
-	draw_pictures(cx, pictures.iter().filter(|p| !p.below), (ox, oy));
+	draw_pictures(cx, pictures.iter().filter(|p| !p.below), Vec2::new(ox, oy));
 	if frame.clip_h.is_some() {
 		cx.scene.pop_clip();
 	}
@@ -994,10 +995,9 @@ fn fit(fonts: &mut text::FontSystem, line: &text::Line, room: &Room<'_>, sizes: 
 				pen = g.x;
 			}
 			// The glyph's ink, px from the cell's pen (`ink` measures in em).
-			if let (Some([x, _, w, _]), Some((_, ink, _))) =
-				(fonts.ink(grun.font, g.glyph), open.as_mut())
+			if let (Some(ink_box), Some((_, ink, _))) = (fonts.ink(grun.font, g.glyph), open.as_mut())
 			{
-				*ink = ink.max(g.x - pen + (x + w) * grun.size);
+				*ink = ink.max(g.x - pen + (ink_box.x + ink_box.w) * grun.size);
 			}
 			sizes.push(1.0);
 		}
@@ -1052,7 +1052,7 @@ fn bold(regular: f32) -> f32 {
 fn draw_pictures<'a>(
 	cx: &mut PaintCx<'_>,
 	pictures: impl Iterator<Item = &'a Picture>,
-	(ox, oy): (f32, f32),
+	origin: Vec2,
 ) {
 	for picture in pictures {
 		let Some(image) = cx.image(picture.key) else {
@@ -1061,9 +1061,9 @@ fn draw_pictures<'a>(
 		let clip = picture.clip;
 		let rect = picture.rect;
 		cx.scene
-			.push_clip(gfx::Rect::new(ox + clip.x, oy + clip.y, clip.w, clip.h), gfx::Radii::ZERO);
+			.push_clip(clip.translate(origin.x, origin.y), gfx::Radii::ZERO);
 		cx.scene.image(
-			gfx::Rect::new(ox + rect.x, oy + rect.y, rect.w, rect.h),
+			rect.translate(origin.x, origin.y),
 			gfx::Radii::ZERO,
 			image,
 			1.0,
@@ -1148,7 +1148,7 @@ fn underline(
 	color: Rgba,
 ) {
 	let paint = gfx::Paint::Solid(color);
-	let line = [[x, y + t * 0.5], [x + width, y + t * 0.5]];
+	let line = [gfx::Vec2::new(x, y + t * 0.5), gfx::Vec2::new(x + width, y + t * 0.5)];
 	match style {
 		Underline::None => {},
 		Underline::Straight => {
@@ -1171,7 +1171,7 @@ fn underline(
 			)]
 			let n = (width / step).ceil().max(1.0) as usize;
 			#[expect(clippy::cast_precision_loss, reason = "a row's width in steps")]
-			let points: Vec<[f32; 2]> = (0..=n)
+			let points: Vec<gfx::Vec2> = (0..=n)
 				.map(|i| {
 					let px = (x + i as f32 * step).min(x + width);
 					let py = if i.is_multiple_of(2) {
@@ -1179,7 +1179,7 @@ fn underline(
 					} else {
 						y + 2.0 * amp
 					};
-					[px, py]
+					gfx::Vec2::new(px, py)
 				})
 				.collect();
 			cx.scene.stroke(&points, t, &paint, None, false);
@@ -1314,10 +1314,10 @@ mod tests {
 		assert!(icon < 1.0, "the icon shrinks: {fitted:?}");
 		assert_eq!(digit, 1.0, "the digit keeps its size");
 		let glyph = line.runs[0].glyphs[0];
-		let [x, _, w, _] = fonts
+		let ink = fonts
 			.ink(line.runs[0].font, glyph.glyph)
 			.expect("the icon has ink");
-		assert!((x + w) * SIZE * icon <= CELL + 0.5, "the shrunk ink fits its cell");
+		assert!((ink.x + ink.w) * SIZE * icon <= CELL + 0.5, "the shrunk ink fits its cell");
 		assert!(icon > 0.6, "a shrink, not a collapse: {icon}");
 		// And the glyph rasterizes that much narrower, which is what the
 		// painter draws.

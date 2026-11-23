@@ -274,7 +274,7 @@ fn set_mark<A: 'static>(ui: &mut Ui<A>, row: NodeId, on: bool) {
 /// upward instead of under the card's edge.
 pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	let viewport = ui.viewport;
-	let mut bounds = gfx::Rect::new(0.0, 0.0, viewport.w, viewport.h);
+	let mut bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, viewport);
 	let mut up = ui.parent(root);
 	while let Some(node) = up {
 		if ui.has_class(node, "sf-ov-card") {

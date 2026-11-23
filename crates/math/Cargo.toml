@@ -1,18 +1,25 @@
 [package]
 name = "stencil-math"
-description = "TeX math typeset natively: a TeX parser, TeX/OpenType MATH layout on the bundled Latin Modern Math font, and vector glyph outlines for SVG."
+description = "Stencil's geometry vocabulary: f32 and f64 vectors, matrices, quaternions, 2D affine transforms, points, sizes and rectangles, every operation computed on std::simd lanes."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+# Serializes every vector, matrix and quaternion as a tuple of its components
+# (columns for matrices), the shape glam wrote, so stored documents still load.
+serde = ["dep:serde"]
+
 [dependencies]
-stencil-hash.workspace = true
-parking_lot.workspace = true
-skrifa.workspace = true
-stencil-color.workspace = true
-tracing.workspace = true
-xutf.workspace = true
+# Every type is `Pod`; `must_cast` checks the array conversions at compile time.
+bytemuck = { workspace = true, features = ["must_cast"] }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The oracle the tests check every operation against.
+glam.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

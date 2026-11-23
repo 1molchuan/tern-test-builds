@@ -135,10 +135,9 @@ fn star() -> Image {
 	let center = f64::from(SIZE) / 2.0;
 	for y in 0..SIZE {
 		for x in 0..SIZE {
-			let dx = f64::from(x) + 0.5 - center;
-			let dy = f64::from(y) + 0.5 - center;
-			let angle = dy.atan2(dx);
-			let radius = (dx * dx + dy * dy).sqrt();
+			let d = stencil_math::DVec2::new(f64::from(x) + 0.5 - center, f64::from(y) + 0.5 - center);
+			let angle = d.to_angle();
+			let radius = d.length();
 			// Five points: the radius swings between 6 and 15 px.
 			let edge = 10.5 + 4.5 * (angle * 5.0 - std::f64::consts::FRAC_PI_2).cos();
 			if radius <= edge {

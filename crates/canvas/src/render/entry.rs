@@ -4,14 +4,14 @@
 
 use std::sync::Arc;
 
-use glam::{DAffine2, DVec2};
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
+use stencil_math::{DAffine2, DInsets, DSize, DVec2};
 use stencil_text::{FontSystem, GlyphMask};
 
 use super::lod::{self, Levels, Thin};
 use crate::{
-	geom::{self, Blend, Cap, Rect},
+	geom::{self, Blend, Cap, DRect},
 	model::{AssetId, Color, Crop, Dash, Form, Geo, Kind, Look, Polygon, Shape, TextStyle, VAlign},
 	text::{self, TextLayout},
 	theme::Theme,
@@ -92,15 +92,15 @@ pub(super) struct TextBlock {
 	pub layout: TextLayout,
 	/// Where the layout's box sits, local: its top-left, with the box's
 	/// width (alignment) and height.
-	pub rect:   Rect,
+	pub rect:   DRect,
 	/// Text color.
 	pub color:  Rgba,
 	/// Glyph coverage mask for that color.
 	pub mask:   GlyphMask,
 	/// Clip the text to this local box (it overflows its shape).
-	pub clip:   Option<Rect>,
+	pub clip:   Option<DRect>,
 	/// An arrow label's pill (local rect, color) drawn under the text.
-	pub pill:   Option<(Rect, Rgba)>,
+	pub pill:   Option<(DRect, Rgba)>,
 	/// Glyphs placed for the last density they were drawn at.
 	pub placed: Placed,
 }
@@ -165,9 +165,9 @@ pub(super) struct Entry {
 	pub picture: Option<Picture>,
 	/// A sticky note's box, local, and whether the theme is dark: its
 	/// shadows ([`geom::NOTE_LIFT`]) draw under its parts.
-	pub lift:    Option<(Rect, bool)>,
+	pub lift:    Option<(DRect, bool)>,
 	/// Everything painted, local.
-	pub bounds:  Rect,
+	pub bounds:  DRect,
 }
 
 impl Entry {
@@ -294,7 +294,7 @@ fn text_block(
 	smoothing: stencil_text::FontSmoothing,
 	fonts: &mut FontSystem,
 ) -> Option<TextBlock> {
-	let block = |layout: TextLayout, rect: Rect, color: Color, clip, pill| {
+	let block = |layout: TextLayout, rect: DRect, color: Color, clip, pill| {
 		let color = theme.ink(color);
 		let mask = GlyphMask::new(smoothing, color.to_rgba8().rgb());
 		TextBlock { layout, rect, color, mask, clip, pill, placed: Placed::default() }
@@ -314,12 +314,13 @@ fn text_block(
 			Some(block(layout, rect, color, clip, None))
 		},
 		Kind::Text(t) if !t.text.is_empty() => {
-			let area = geom::text_box(shape).unwrap_or_else(|| Rect::new(0.0, 0.0, t.w, t.h));
+			let area = geom::text_box(shape)
+				.unwrap_or_else(|| DRect::from_origin_size(DVec2::ZERO, DSize::new(t.w, t.h)));
 			let width = (!t.autosize).then_some(area.w);
 			let layout = text::layout(fonts, &t.text, &t.style, look, width);
 			let rect = placed(&layout, area, t.style.valign);
 			let rect = if t.autosize {
-				Rect { w: layout.width.max(area.w), ..rect }
+				DRect { w: layout.width.max(area.w), ..rect }
 			} else {
 				rect
 			};
@@ -335,13 +336,8 @@ fn text_block(
 			let layout = text::layout(fonts, a.label.trim(), &style, look, None);
 			let center = geom::arrow_label_at(a);
 			let size = DVec2::new(layout.width, layout.height);
-			let rect = Rect::new(center.x - size.x * 0.5, center.y - size.y * 0.5, size.x, size.y);
-			let pill = Rect::new(
-				rect.x - ARROW_LABEL_PAD.x,
-				rect.y - ARROW_LABEL_PAD.y,
-				rect.w + 2.0 * ARROW_LABEL_PAD.x,
-				rect.h + 2.0 * ARROW_LABEL_PAD.y,
-			);
+			let rect = DRect::from_center_size(center, DSize::from(size));
+			let pill = rect.outset_by(&DInsets::symmetric(ARROW_LABEL_PAD.y, ARROW_LABEL_PAD.x));
 			Some(block(layout, rect, style.color, None, Some((pill, theme.chrome.page))))
 		},
 		_ => None,
@@ -350,18 +346,18 @@ fn text_block(
 
 /// The layout's box inside `area`, by vertical alignment (never above the
 /// area's top).
-fn placed(layout: &TextLayout, area: Rect, valign: VAlign) -> Rect {
+fn placed(layout: &TextLayout, area: DRect, valign: VAlign) -> DRect {
 	let slack = (area.h - layout.height).max(0.0);
 	let dy = match valign {
 		VAlign::Top => 0.0,
 		VAlign::Middle => slack * 0.5,
 		VAlign::Bottom => slack,
 	};
-	Rect::new(area.x, area.y + dy, area.w, layout.height)
+	DRect::new(area.x, area.y + dy, area.w, layout.height)
 }
 
 /// Whether the layout spills out of `area` (a label at the smallest size).
-fn overflows(layout: &TextLayout, area: Rect) -> bool {
+fn overflows(layout: &TextLayout, area: DRect) -> bool {
 	layout.height > area.h + 0.5 || layout.width > area.w + 0.5
 }
 
@@ -415,11 +411,11 @@ pub(super) fn stroke_style(width: f32, dash: Dash, cap: Cap) -> gfx::StrokeStyle
 }
 
 /// `m` in `f32` for `gfx`.
-pub(super) fn affine(m: &DAffine2) -> glam::Affine2 {
-	glam::Affine2::from_cols_array(&m.to_cols_array().map(|v| v as f32))
+pub(super) fn affine(m: &DAffine2) -> stencil_math::Affine2 {
+	stencil_math::Affine2::from_cols_array(&m.to_cols_array().map(|v| v as f32))
 }
 
 /// `r` as a `gfx` rect.
-pub(super) const fn gfx_rect(r: &Rect) -> gfx::Rect {
+pub(super) const fn gfx_rect(r: &DRect) -> gfx::Rect {
 	gfx::Rect::new(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
 }

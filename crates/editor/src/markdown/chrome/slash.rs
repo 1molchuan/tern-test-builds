@@ -34,6 +34,7 @@ use stencil_markdown::{
 		state::Selection,
 	},
 };
+use stencil_math::Vec2;
 use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
 	Event, EventKind, Key, KeyPress, NodeId, PointerButton, Tag, Ui,
@@ -200,7 +201,7 @@ struct Open {
 	/// The highlighted row.
 	index:   usize,
 	/// Where the pointer last moved over the palette (viewport px).
-	pointer: Option<[f32; 2]>,
+	pointer: Option<Vec2>,
 	/// The caret and pane rects it was last placed for.
 	placed:  Option<(Rect, Rect)>,
 }
@@ -555,10 +556,10 @@ fn put<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, force: bool) {
 	let stencil_ui::gfx::Size { w, h: natural_h } = ui.box_size(pop);
 	let chrome_h = natural_h - ui.box_size(list).h;
 	let h = natural_h.min(MAX_H * z);
-	let p = place(anchor, [w, h], pane, GAP * z, MARGIN * z, Side::Below);
+	let p = place(anchor, [w, h].into(), pane, GAP * z, MARGIN * z, Side::Below);
 	let max_h = p.max_h.min(MAX_H * z);
 	let col = ui.rect(ed.col);
-	let [x, y] = p.local(col, z);
+	let stencil_ui::gfx::Vec2 { x, y } = p.local(col, z);
 	ui.style(pop).set(P::Left, x).set(P::Top, y);
 	ui.style(list)
 		.set(P::MaxHeight, ((max_h - chrome_h) / z).floor().max(0.0));
@@ -750,7 +751,7 @@ fn pointer_down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// only when the pointer itself moved (not when rows slid under it).
 fn pointer_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
-	let (at, target) = ([ev.x, ev.y], ev.target);
+	let (at, target) = (Vec2::new(ev.x, ev.y), ev.target);
 	let _ = with(app, id, |ed, ui, _| {
 		let Some(open) = ed.chrome.slash.open.as_mut() else {
 			return;

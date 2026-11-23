@@ -11,7 +11,7 @@
 //! composite's alpha and the color, which Photoshop mattes against white,
 //! is un-matted. CMYK converts naïvely (no ICC profile is applied).
 
-use stencil_color::{Rgba8, linear_to_srgb, mul8};
+use stencil_color::{Rgba, Rgba8, linear_to_srgb, mul8};
 
 use crate::{
 	Bitmap, ColorType, Error, Format, Info, Limits, decode::admit, info::still, malformed, texture,
@@ -284,7 +284,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 					.map_or_default(|&b| f32::from_be_bytes(b))
 			};
 			let color = &planes[..document.mode.colors(document.channels)];
-			let linear: Vec<[f32; 4]> = (0..len)
+			let linear: Vec<Rgba> = (0..len)
 				.map(|i| {
 					let a = alpha.map_or(1.0, |a| float(&planes[a], i).clamp(0.0, 1.0));
 					let mut rgb = match color {
@@ -295,7 +295,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 					if alpha.is_some() {
 						rgb = rgb.map(|c| if a > 0.0 { (c - (1.0 - a)) / a } else { 0.0 });
 					}
-					[rgb[0], rgb[1], rgb[2], a]
+					Rgba([rgb[0], rgb[1], rgb[2], a])
 				})
 				.collect();
 			texture::tonemap(&linear)

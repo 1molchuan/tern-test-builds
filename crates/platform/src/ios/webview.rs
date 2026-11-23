@@ -37,7 +37,7 @@ use super::{
 	view::StencilView,
 };
 use crate::{
-	Event, Rect64, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	DRect, Event, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -382,7 +382,7 @@ impl WebView {
 		view: &StencilView,
 		id: WebViewId,
 		url: &str,
-		rect: Rect64,
+		rect: DRect,
 	) -> (Retained<Self>, Retained<Watcher>) {
 		let mtm = view.mtm();
 		let class = AnyClass::get(c"WKWebViewConfiguration").expect("WebKit defines configurations");
@@ -509,8 +509,8 @@ pub(super) fn holds_first_responder(view: &UIView) -> bool {
 }
 
 /// `rect` in the view's coordinates.
-fn frame(rect: Rect64) -> CGRect {
-	uikit::rect(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0))
+fn frame(rect: DRect) -> CGRect {
+	uikit::rect(rect.x, rect.y, rect.w.max(0.0), rect.h.max(0.0))
 }
 
 /// A plain `UIView` at `rect`.
@@ -540,7 +540,7 @@ struct Entry {
 	watcher: Retained<Watcher>,
 	/// Where the page shows (view points; the bounding box of a
 	/// transformed page).
-	rect:    Cell<Rect64>,
+	rect:    Cell<DRect>,
 	/// How it shows.
 	look:    RefCell<WebViewLook>,
 	/// `tilt`'s layer mask while its corners are uneven.
@@ -573,7 +573,7 @@ impl Entry {
 				if zoomed {
 					(page, at, Some(CATransform3D::new_scale(look.zoom, look.zoom, 1.0)))
 				} else {
-					((rect.width, rect.height), at, None)
+					((rect.w, rect.h), at, None)
 				}
 			},
 			Some(m) => (page, CGPoint::new(0.0, 0.0), Some(layer_transform(m, shown))),
@@ -585,7 +585,7 @@ impl Entry {
 		let shrunk = look
 			.transform
 			.is_some()
-			.then(|| (rect.width / page.0.max(1.0)).max(rect.height / page.1.max(1.0)));
+			.then(|| (rect.w / page.0.max(1.0)).max(rect.h / page.1.max(1.0)));
 		drop(look);
 		let web = layer_of(&self.web);
 		let raster = shrunk.map(|scale| raster_scale(scale, web.contentsScale()));
@@ -606,13 +606,13 @@ impl Entry {
 	}
 
 	/// The part of the page's rectangle its clip leaves.
-	fn shown(&self) -> Rect64 {
+	fn shown(&self) -> DRect {
 		let rect = self.rect.get();
 		self
 			.look
 			.borrow()
 			.clip
-			.map_or(rect, |clip| intersect(rect, clip.into()))
+			.map_or(rect, |clip| intersect(rect, clip.as_drect()))
 	}
 
 	/// Applies the look: opacity, touch input, corners and holes.
@@ -652,9 +652,8 @@ impl Entry {
 		drop(look);
 		let tilt = layer_of(&self.tilt);
 		let size = tilt.bounds().size;
-		let path = uneven.map(|radius| {
-			rounded(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height }, radius)
-		});
+		let path = uneven
+			.map(|radius| rounded(DRect { x: 0.0, y: 0.0, w: size.width, h: size.height }, radius));
 		set_mask(&tilt, &self.corners, path.as_deref().map(|p| &**p));
 		self.cut_holes();
 	}
@@ -705,7 +704,7 @@ impl WebViews {
 
 	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
 	/// others.
-	pub fn create(&mut self, view: &StencilView, url: &str, rect: Rect64) -> WebViewId {
+	pub fn create(&mut self, view: &StencilView, url: &str, rect: DRect) -> WebViewId {
 		let id = WebViewId::next();
 		let mtm = view.mtm();
 		let container = WebFrame::open(mtm, frame(rect));
@@ -737,7 +736,7 @@ impl WebViews {
 	/// Moves web view `id` to `rect` and, with `look`, restyles it. Both go
 	/// into one arrangement: the page never lays out at the new rectangle
 	/// under the look it is leaving (a pop's card rect at zoom 1).
-	pub fn update(&self, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+	pub fn update(&self, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 		let Some(entry) = self.entry(id) else {
 			return;
 		};

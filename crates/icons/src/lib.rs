@@ -43,6 +43,9 @@ use std::{
 pub use files::Entry;
 pub use paint::IconHandle;
 use stencil_color::Rgba8;
+/// Re-exported for generated sets: the `viewBox` size type
+/// ([`stencil_math::Size`]).
+pub use stencil_math::Size;
 #[doc(hidden)]
 pub use stencil_ui as __ui;
 
@@ -71,7 +74,7 @@ pub struct IconData {
 	/// The standalone SVG document.
 	pub source: &'static str,
 	/// The `viewBox` width and height.
-	pub size:   [f32; 2],
+	pub size:   Size,
 	/// How it paints: a root `stroke` attribute makes a stroke icon,
 	/// `currentColor` a fill icon, `currentColor` beside colors of its own a
 	/// mixed icon, its own colors a color icon.
@@ -95,7 +98,7 @@ pub trait IconSet: Copy + 'static {
 	}
 
 	/// The `viewBox` width and height.
-	fn size(self) -> [f32; 2] {
+	fn size(self) -> Size {
 		self.data().size
 	}
 

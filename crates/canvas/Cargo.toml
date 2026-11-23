@@ -8,7 +8,6 @@ authors.workspace = true
 
 [dependencies]
 stencil-hash.workspace = true
-glam.workspace = true
 # Apple Freeform pasteboard flavors (ink, shapes, text, images) for paste.
 libfreeform.workspace = true
 # CPU rasterization of PNG exports.
@@ -24,6 +23,7 @@ stencil-icons.workspace = true
 stencil-image.workspace = true
 # Popover menus and HasUi-based components of the view's chrome.
 stencil-kit.workspace = true
+stencil-math = { workspace = true, features = ["serde"] }
 stencil-text = { workspace = true, features = ["svg"] }
 stencil-ui.workspace = true
 thiserror.workspace = true

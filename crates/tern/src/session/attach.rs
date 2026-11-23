@@ -44,6 +44,7 @@ use flume::Receiver;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
+use stencil_math::{DSize, DVec2};
 #[cfg(native)]
 use stencil_thread::Wake;
 use stencil_webview::WebProfile;
@@ -241,8 +242,8 @@ impl WindowGeometry {
 			self.zoomed = true;
 		}
 		Place {
-			size: size.map(|(w, h)| (f64::from(w), f64::from(h))),
-			at: at.map(|(x, y)| (f64::from(x), f64::from(y))),
+			size: size.map(|(w, h)| DSize::new(f64::from(w), f64::from(h))),
+			at: at.map(|(x, y)| DVec2::new(f64::from(x), f64::from(y))),
 			zoomed,
 		}
 	}
@@ -2863,8 +2864,8 @@ impl Session {
 	/// ([`Session::take_open_place`]).
 	pub fn set_window_place(
 		&mut self,
-		(width, height): (f64, f64),
-		at: Option<(f64, f64)>,
+		size: DSize,
+		at: Option<DVec2>,
 		zoomed: Option<bool>,
 	) -> bool {
 		#[expect(
@@ -2872,12 +2873,12 @@ impl Session {
 			clippy::cast_sign_loss,
 			reason = "whole points; the window never exceeds `u32`"
 		)]
-		let size = (width.max(0.0).round() as u32, height.max(0.0).round() as u32);
+		let size = (size.w.max(0.0).round() as u32, size.h.max(0.0).round() as u32);
 		#[expect(
 			clippy::cast_possible_truncation,
 			reason = "whole points; screens never reach `i32`'s limits"
 		)]
-		let at = at.map(|(x, y)| (x.round() as i32, y.round() as i32));
+		let at = at.map(|p| (p.x.round() as i32, p.y.round() as i32));
 		self.attached.geometry.remember(size, at, zoomed)
 	}
 
@@ -2906,9 +2907,9 @@ impl Session {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
 	/// Its content size in points.
-	pub size:   Option<(f64, f64)>,
+	pub size:   Option<DSize>,
 	/// Its frame's top-left corner in screen points.
-	pub at:     Option<(f64, f64)>,
+	pub at:     Option<DVec2>,
 	/// It was maximized (zoomed): `size` and `at` are where it restores to.
 	pub zoomed: bool,
 }

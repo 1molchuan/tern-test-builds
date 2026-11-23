@@ -98,9 +98,8 @@ pub fn deliver(shared: &Shared, wparam: WPARAM, lparam: LPARAM) {
 		return;
 	};
 	let size = shared.size.get();
-	let input = hooked.input(|horizontal| {
-		input::wheel_step(horizontal, if horizontal { size.width } else { size.height })
-	});
+	let input = hooked
+		.input(|horizontal| input::wheel_step(horizontal, if horizontal { size.w } else { size.h }));
 	shared.dispatch(Event::GlobalInput(input));
 }
 

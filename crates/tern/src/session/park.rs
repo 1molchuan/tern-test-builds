@@ -683,13 +683,13 @@ mod tests {
 		s.record(a, Alert::Waiting, String::from("Allow edit?"));
 		s.split(Axis::Column);
 		let c = s.focus_id().expect("a pane below");
-		s.stage_size = [1280.0, 800.0];
+		s.stage_size = stencil_math::Size::new(1280.0, 800.0);
 		s.resize_pane(c, Dir::Down, 0.25, Floor::NONE);
 		s.tab_mut().expect("a tab").zoomed = true;
 		assert!(s.deal(a));
 		let tab = s.tab().expect("the tab stays");
 		assert!(!tab.zoomed, "dealing exposes the full layout");
-		assert_eq!(tab.root.layout(Rect::FULL).0, [
+		assert_eq!(tab.root.layout(crate::layout::FULL).0, [
 			(b, Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.75 }),
 			(a, Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.75 }),
 			(c, Rect { x: 0.0, y: 0.75, w: 1.0, h: 0.25 }),

@@ -13,6 +13,7 @@ resvg.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true
 stencil-kit.workspace = true
+stencil-math.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true

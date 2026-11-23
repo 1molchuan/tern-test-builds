@@ -27,6 +27,7 @@ pub use shell::{
 };
 use stencil_kit::cell::CellAdjust;
 use stencil_macros::Sides;
+use stencil_math::Size;
 use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
@@ -1156,8 +1157,8 @@ impl Settings {
 
 	/// The grid's padding across and down (px): [`Settings::padding_x`] and
 	/// [`Settings::padding_y`].
-	pub fn padding(&self) -> (f32, f32) {
-		(f32::from(self.padding_x), f32::from(self.padding_y))
+	pub fn padding(&self) -> Size {
+		Size::new(f32::from(self.padding_x), f32::from(self.padding_y))
 	}
 
 	/// The interface's font size (px): [`Settings::ui_font_size`], else the

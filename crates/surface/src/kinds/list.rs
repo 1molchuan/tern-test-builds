@@ -882,7 +882,10 @@ fn scroll_to_item<A: 'static>(
 			.map(|el| (ui.offset_in(el, dom.scroller)[1], ui.box_size(el).h))
 	};
 	let Some((top, h)) = span else { return false };
-	let [left, current] = ui.node(dom.scroller).scroll;
+	let (left, current) = {
+		let s = ui.node(dom.scroller).scroll;
+		(s.x, s.y)
+	};
 	let view_h = ui.client_size(dom.scroller).h;
 	let y = reveal_offset(top, h, current, view_h, at);
 	ui.scroll_to(dom.scroller, left, y, ScrollBehavior::Instant);
@@ -1017,11 +1020,14 @@ fn reveal_tab<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	}
 	let view = ui.client_size(strip).w;
 	let node = ui.node(strip);
-	let [current, top] = node.scroll;
+	let (current, top) = {
+		let s = node.scroll;
+		(s.x, s.y)
+	};
 	let style = &node.style().computed;
 	let [before, after] = [P::ScrollPaddingLeft, P::ScrollPaddingRight].map(|p| style.px(p, view));
 	// The tab's box in the strip's scroll coordinates, grown by the padding.
-	let start = ui.offset_in(tab, strip)[0] - node.layout().border[3] - before;
+	let start = ui.offset_in(tab, strip)[0] - node.layout().border.left - before;
 	let width = ui.box_size(tab).w + before + after;
 	let at = reveal_offset(start, width, current, view, RevealAt::Nearest).clamp(0.0, max);
 	if (at - current).abs() > 0.5 {

@@ -10,7 +10,7 @@ use stencil_board::CardId;
 use stencil_ui::{
 	Event, Key, NodeId, Tag,
 	css::{Property, TransformFn},
-	gfx::Rect,
+	gfx::{Rect, Vec2},
 };
 
 use super::{io, ops, phone, render};
@@ -33,13 +33,13 @@ pub(super) struct Drag {
 	/// Its `.bd-card`.
 	node:    NodeId,
 	/// Where the press was (window px).
-	press:   (f32, f32),
+	press:   Vec2,
 	/// Where the pointer is (window px).
-	pointer: (f32, f32),
+	pointer: Vec2,
 	/// The card left its lane and follows the pointer.
 	lifted:  bool,
 	/// Where in the card it was grabbed (window px).
-	grab:    (f32, f32),
+	grab:    Vec2,
 	/// The slot open where it would land.
 	slot:    Option<NodeId>,
 	/// Where it would land: lane and slot among its shown cards.
@@ -68,13 +68,13 @@ pub(super) fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	if app.ui.closest(ev.target, "input,textarea,button").is_none() {
-		grab(app, id, card, (ev.x, ev.y));
+		grab(app, id, card, Vec2::new(ev.x, ev.y));
 	}
 }
 
 /// Holds `card` of block `id` at window point `at` (a press, or a world
 /// command's): it lifts once the pointer moves past the threshold.
-pub(super) fn grab(app: &mut Tern, id: u64, card: stencil_board::CardId, at: (f32, f32)) {
+pub(super) fn grab(app: &mut Tern, id: u64, card: stencil_board::CardId, at: Vec2) {
 	let Some(view) = app.stage.board_mut(id) else {
 		return;
 	};
@@ -87,7 +87,7 @@ pub(super) fn grab(app: &mut Tern, id: u64, card: stencil_board::CardId, at: (f3
 		press: at,
 		pointer: at,
 		lifted: false,
-		grab: (0.0, 0.0),
+		grab: Vec2::ZERO,
 		slot: None,
 		target: None,
 	});
@@ -100,21 +100,21 @@ pub(super) fn follow(app: &mut Tern, id: u64, ev: &mut Event) {
 	if phone::follow(app, id, ev) {
 		return;
 	}
-	if hover(app, id, (ev.x, ev.y)) {
+	if hover(app, id, Vec2::new(ev.x, ev.y)) {
 		ev.prevent();
 	}
 }
 
 /// Moves the held card's pointer to window point `at`; whether the card is
 /// lifted (a drag, not a click).
-pub(super) fn hover(app: &mut Tern, id: u64, at: (f32, f32)) -> bool {
+pub(super) fn hover(app: &mut Tern, id: u64, at: Vec2) -> bool {
 	let Some(drag) = app.stage.board_mut(id).and_then(|v| v.drag.as_mut()) else {
 		return false;
 	};
 	drag.pointer = at;
 	if !drag.lifted {
-		let (dx, dy) = (at.0 - drag.press.0, at.1 - drag.press.1);
-		if dx.hypot(dy) < THRESHOLD {
+		let d = at - drag.press;
+		if d.length() < THRESHOLD {
 			return false;
 		}
 		// On the phone a long press opened the card's menu: dragging on
@@ -140,7 +140,7 @@ fn lift(app: &mut Tern, id: u64) {
 	let _span = tracing::debug_span!("board_drag", id).entered();
 	let r = ui.rect(drag.node);
 	let z = ui.zoom_of(view.root);
-	drag.grab = (drag.press.0 - r.x, drag.press.1 - r.y);
+	drag.grab = drag.press - r.origin();
 	drag.lifted = true;
 	ui.deny_click();
 	let slot = ui.create(Tag::Div);
@@ -168,8 +168,9 @@ fn place(app: &mut Tern, id: u64) {
 	};
 	let frame = ui.rect(view.root);
 	let z = ui.zoom_of(view.root);
-	let x = z.local(drag.pointer.0 - drag.grab.0 - frame.x);
-	let y = z.local(drag.pointer.1 - drag.grab.1 - frame.y);
+	let d = drag.pointer - drag.grab - frame.origin();
+	let x = z.local(d.x);
+	let y = z.local(d.y);
 	ui.style(drag.node)
 		.set(Property::Transform, TransformFn::translate(x, y));
 	if target == drag.target {
@@ -204,7 +205,7 @@ fn target(app: &mut Tern, id: u64) -> Option<(usize, usize)> {
 	let Tern { ui, stage, .. } = app;
 	let view = stage.board(id)?;
 	let drag = view.drag.as_ref()?;
-	let (x, y) = drag.pointer;
+	let (x, y) = (drag.pointer.x, drag.pointer.y);
 	let away = |r: Rect| {
 		let dx = (r.x - x).max(x - (r.x + r.w)).max(0.0);
 		let dy = (r.y - y).max(y - (r.y + r.h)).max(0.0);
@@ -229,7 +230,7 @@ fn target(app: &mut Tern, id: u64) -> Option<(usize, usize)> {
 		.iter()
 		.position(|&n| {
 			let r = ui.rect(n);
-			y < r.y + r.h / 2.0
+			y < r.center().y
 		})
 		.unwrap_or(shown.len());
 	Some((lane, slot))
@@ -256,27 +257,26 @@ fn edge_scroll(app: &mut Tern, id: u64) {
 			0.0
 		}
 	};
-	let (x, y) = drag.pointer;
+	let (x, y) = (drag.pointer.x, drag.pointer.y);
 	let mut scrolls = Vec::new();
 	let area = ui.rect(view.lanes_el);
-	scrolls.push((
-		view.lanes_el,
-		speed(x, area.x, area.x + area.w),
-		speed(y, area.y, area.y + area.h),
-	));
+	scrolls.push((view.lanes_el, speed(x, area.x, area.right()), speed(y, area.y, area.bottom())));
 	let under = view.lanes.iter().map(|l| l.cards).find(|&c| {
 		let r = ui.rect(c);
-		x >= r.x && x <= r.x + r.w
+		x >= r.x && x <= r.right()
 	});
 	if let Some(cards) = under {
 		let r = ui.rect(cards);
-		scrolls.push((cards, 0.0, speed(y, r.y, r.y + r.h)));
+		scrolls.push((cards, 0.0, speed(y, r.y, r.bottom())));
 	}
 	for (node, sx, sy) in scrolls {
 		if sx == 0.0 && sy == 0.0 {
 			continue;
 		}
-		let [left, top] = ui.node(node).scroll;
+		let (left, top) = {
+			let s = ui.node(node).scroll;
+			(s.x, s.y)
+		};
 		ui.scroll_to(node, left + sx, top + sy, stencil_ui::ScrollBehavior::Auto);
 	}
 }

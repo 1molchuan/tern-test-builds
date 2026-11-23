@@ -705,8 +705,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	let snapping = text_snap(cx.style);
 	let content = cx.content;
 	let text_x = frame.gutter as f32 * m.w;
-	let clip =
-		gfx::Rect::new(content.x + text_x, content.y, (content.w - text_x).max(0.0), content.h);
+	let clip = gfx::Rect::from_origin_size(
+		content.origin() + gfx::Vec2::new(text_x, 0.0),
+		gfx::Size::new((content.w - text_x).max(0.0), content.h),
+	);
 	// The row origin in device px: its integer part moves glyphs, its
 	// fraction selects their sub-pixel bins (part of the placement key).
 	let origin_dev = (content.x + text_x - frame.scroll_x) * scale;
@@ -854,20 +856,35 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	}
 	for &(row, col, cols) in brackets.iter() {
 		if let Some(y) = row_top(row) {
-			let rect = gfx::Rect::new(snap(x_of(col)), y, snap(cols as f32 * m.w), m.h);
+			let rect = gfx::Rect::from_origin_size(
+				gfx::Vec2::new(snap(x_of(col)), y),
+				gfx::Size::new(snap(cols as f32 * m.w), m.h),
+			);
 			let t = 1.0 / scale.max(1.0);
 			let paint = solid(fill::BRACKET);
-			cx.scene
-				.fill(gfx::Rect::new(rect.x, rect.y, rect.w, t), gfx::Radii::ZERO, &paint);
 			cx.scene.fill(
-				gfx::Rect::new(rect.x, rect.y + rect.h - t, rect.w, t),
+				gfx::Rect::from_origin_size(rect.origin(), gfx::Size::new(rect.w, t)),
 				gfx::Radii::ZERO,
 				&paint,
 			);
-			cx.scene
-				.fill(gfx::Rect::new(rect.x, rect.y, t, rect.h), gfx::Radii::ZERO, &paint);
 			cx.scene.fill(
-				gfx::Rect::new(rect.x + rect.w - t, rect.y, t, rect.h),
+				gfx::Rect::from_origin_size(
+					gfx::Vec2::new(rect.x, rect.bottom() - t),
+					gfx::Size::new(rect.w, t),
+				),
+				gfx::Radii::ZERO,
+				&paint,
+			);
+			cx.scene.fill(
+				gfx::Rect::from_origin_size(rect.origin(), gfx::Size::new(t, rect.h)),
+				gfx::Radii::ZERO,
+				&paint,
+			);
+			cx.scene.fill(
+				gfx::Rect::from_origin_size(
+					gfx::Vec2::new(rect.right() - t, rect.y),
+					gfx::Size::new(t, rect.h),
+				),
 				gfx::Radii::ZERO,
 				&paint,
 			);
@@ -885,7 +902,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		cx.scene
 			.fill(chip, gfx::Radii::all((chip.h * 0.35).min(4.0)), &solid(fill::FOLD_BG));
 		let r = (m.h * 0.07).clamp(1.0, 1.6);
-		let mid = chip.y + chip.h * 0.5;
+		let mid = chip.center().y;
 		for k in 1..=3 {
 			let dx = chip.x + chip.w * k as f32 / 4.0;
 			cx.scene.fill(
@@ -1033,14 +1050,14 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		for &(a, b, severity) in &row.diags {
 			let paint = solid(fill::DIAG + usize::from(severity.min(2)));
 			let (x0, x1) = (x_of(a), x_of(b));
-			let mut points: SmallVec<[[f32; 2]; 64]> = SmallVec::new();
+			let mut points: SmallVec<[gfx::Vec2; 64]> = SmallVec::new();
 			let steps = ((x1 - x0) / 2.0).ceil().max(0.0) as usize;
 			for k in 0..steps {
 				let x = x0 + 2.0 * k as f32;
-				points.push([x, if k % 2 == 1 { base - 1.5 } else { base + 0.5 }]);
+				points.push(gfx::Vec2::new(x, if k % 2 == 1 { base - 1.5 } else { base + 0.5 }));
 			}
 			let up = steps % 2 == 1;
-			points.push([x1, if up { base - 1.5 } else { base + 0.5 }]);
+			points.push(gfx::Vec2::new(x1, if up { base - 1.5 } else { base + 0.5 }));
 			cx.scene.stroke(&points, 1.0, &paint, None, true);
 		}
 	}
@@ -1049,20 +1066,23 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 	// Where the glide's and effects' px start.
 	let fx_y = content.y + (*fx_row as f64 - first as f64).mul_add(f64::from(m.h), top) as f32;
 	if !fx.is_empty() {
-		caret::draw(cx.scene, fx, caret, [origin_x, fx_y]);
+		caret::draw(cx.scene, fx, caret, [origin_x, fx_y].into());
 	}
 	let fill_a = (1.0 - *blink) * crate::cursor::fill_alpha(*shape);
 	for (k, c) in carets.iter().enumerate() {
 		let gliding = glide.filter(|(to, _)| k == 0 && to == c);
 		let b = if let Some((_, at)) = gliding {
-			let at = at.translate(origin_x, fx_y);
-			gfx::Rect::new(snap(at.x), snap(at.y), at.w, at.h)
+			let at = at + gfx::Vec2::new(origin_x, fx_y);
+			gfx::Rect::from_origin_size(at.origin().map(snap), at.size())
 		} else {
 			let Some(y) = row_top(c.row) else {
 				continue;
 			};
-			let b = crate::cursor::shaped(*shape, gfx::Rect::new(x_of(c.col), y, m.w, m.h));
-			gfx::Rect::new(snap(b.x), snap(b.y), b.w, b.h)
+			let b = crate::cursor::shaped(
+				*shape,
+				gfx::Rect::from_origin_size(gfx::Vec2::new(x_of(c.col), y), gfx::Size::new(m.w, m.h)),
+			);
+			gfx::Rect::from_origin_size(b.origin().map(snap), b.size())
 		};
 		if *focused {
 			if fill_a > 0.0 {
@@ -1125,8 +1145,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					// A wedge pointing into the text, on the row's top edge.
 					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
 					let (w, h) = (GIT_LANE + 2.0, 6.0);
-					let r = [h * 0.5; 2];
-					let radii = gfx::Radii { tl: [0.0; 2], tr: r, br: r, bl: [0.0; 2] };
+					let r = gfx::Vec2::splat(h * 0.5);
+					let radii = gfx::Radii { tl: gfx::Vec2::ZERO, tr: r, br: r, bl: gfx::Vec2::ZERO };
 					cx.scene
 						.fill(gfx::Rect::new(x, y - h * 0.5, w, h), radii, &c);
 				},
@@ -1155,11 +1175,19 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let Some(y) = row_top(first + i as u64) else {
 				continue;
 			};
-			let mid_y = y + m.h * 0.5;
+			let mid = gfx::Vec2::new(mid_x, y + m.h * 0.5);
 			let points = if row.fold == FOLD_SHUT {
-				[[mid_x - s * 0.5, mid_y - s], [mid_x + s * 0.5, mid_y], [mid_x - s * 0.5, mid_y + s]]
+				[
+					mid + gfx::Vec2::new(-s * 0.5, -s),
+					mid + gfx::Vec2::new(s * 0.5, 0.0),
+					mid + gfx::Vec2::new(-s * 0.5, s),
+				]
 			} else {
-				[[mid_x - s, mid_y - s * 0.5], [mid_x, mid_y + s * 0.5], [mid_x + s, mid_y - s * 0.5]]
+				[
+					mid + gfx::Vec2::new(-s, -s * 0.5),
+					mid + gfx::Vec2::new(0.0, s * 0.5),
+					mid + gfx::Vec2::new(s, -s * 0.5),
+				]
 			};
 			cx.scene.stroke(&points, 1.3, &ink, None, true);
 		}

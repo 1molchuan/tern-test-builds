@@ -18,6 +18,7 @@
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -41,14 +42,13 @@ fn text(session: &mut Session<Tern>, selector: &str) -> String {
 		.to_owned()
 }
 
-/// The card's layout box (`[x, y, w, h]`, viewport px; its place, before
-/// transforms).
-fn card(session: &mut Session<Tern>) -> [f64; 4] {
+/// The card's layout box (viewport px; its place, before transforms).
+fn card(session: &mut Session<Tern>) -> DRect {
 	let tree = run(session, "tree .tn-bn-card").expect("tree");
 	let r = tree["nodes"][0]["rect"]
 		.as_array()
 		.unwrap_or_else(|| panic!("no card: {tree}"));
-	[0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0))
+	DRect::from([0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0)))
 }
 
 /// How far right of its place the card is drawn (its computed transform's
@@ -130,7 +130,8 @@ fn a_banner_about_a_long_label_fits_and_names_the_pane() {
 	] {
 		run(&mut session, &line);
 	}
-	let [x, _, w, _] = card(&mut session);
+	let card = card(&mut session);
+	let (x, w) = (card.x, card.w);
 	let width = f64::from(VIEWPORT.width);
 	assert!(x >= 0.0 && x + w <= width, "the card fits the window: x {x}, w {w}");
 	let card = text(&mut session, ".tn-bn-card");
@@ -167,7 +168,8 @@ fn a_banner_comes_to_rest_whatever_happens_to_the_hand_on_it() {
 	assert!(off(&mut session).abs() < 0.5, "at rest: {}", off(&mut session));
 	assert!(!held(&mut session));
 
-	let [x, y, w, h] = card(&mut session);
+	let card = card(&mut session);
+	let (x, y, w, h) = (card.x, card.y, card.w, card.h);
 	let (cx, cy) = (x + w / 2.0, y + h / 2.0);
 
 	// Two fingers take it partway right; momentum arrives without their end.

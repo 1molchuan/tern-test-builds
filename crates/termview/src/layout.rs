@@ -148,7 +148,7 @@ impl Grid {
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
 		let floor = if dock > 0.0 {
-			f64::from(ui.box_size(self.root).h - 2.0 * self.options.padding.1)
+			f64::from(ui.box_size(self.root).h - 2.0 * self.options.padding.y)
 		} else {
 			segments::rows(rows) * row_h
 		};

@@ -24,7 +24,7 @@ use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
 use super::{webcall::js_error, webview::Target};
 use crate::{
-	ImageEncoding, Rect64, WebAnswer, WebViewEvent,
+	DRect, ImageEncoding, WebAnswer, WebViewEvent,
 	webdrive::{EXTENT, MAX_PIXELS},
 };
 
@@ -33,7 +33,7 @@ use crate::{
 /// arguments answer at once.
 pub fn capture(
 	web: &WKWebView,
-	rect: Option<Rect64>,
+	rect: Option<DRect>,
 	full: bool,
 	scale: f64,
 	format: ImageEncoding,
@@ -47,8 +47,8 @@ pub fn capture(
 	}
 	if !full {
 		let bounds = web.bounds();
-		let area = rect
-			.map_or(bounds, |r| CGRect::new(CGPoint::new(r.x, r.y), CGSize::new(r.width, r.height)));
+		let area =
+			rect.map_or(bounds, |r| CGRect::new(CGPoint::new(r.x, r.y), CGSize::new(r.w, r.h)));
 		return snapshot(web, area, false, scale, format, target, call);
 	}
 	let mtm = web.mtm();

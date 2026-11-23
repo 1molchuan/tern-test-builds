@@ -31,8 +31,7 @@ mod mac {
 		GlyphImage, GlyphKey, GlyphSource, Gpu, Paint, Radii, Renderer, Scene, Surface,
 	};
 	use stencil_platform::{
-		App, Chrome, Event, FrameTime, Host, Level, Material, Point, Rect, Size, Window,
-		WindowOptions,
+		App, Chrome, Event, FrameTime, Host, Level, Material, Rect, Size, Vec2, Window, WindowOptions,
 	};
 
 	/// Card size in points.
@@ -83,7 +82,7 @@ mod mac {
 		let t = (1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)) as f32;
 		let w = DROPLET_START + (size.w - DROPLET_START) * t;
 		let h = DROPLET_START + (size.h - DROPLET_START) * t;
-		let rect = Rect::new((size.w - w) / 2.0, (size.h - h) / 2.0, w, h);
+		let rect = Rect::from_center_size(Vec2::from(size) * 0.5, Size::new(w, h));
 		(rect, f64::from(DROPLET_START / 2.0 + (DROPLET_RADIUS - DROPLET_START / 2.0) * t))
 	}
 
@@ -154,7 +153,7 @@ mod mac {
 		}
 		let bottom = (area.bottom() - POPUP.h).max(area.y);
 		let y = card.y.clamp(area.y, bottom);
-		Rect::new(x, y, POPUP.w, POPUP.h)
+		Rect::from_origin_size(Vec2::new(x, y), POPUP)
 	}
 
 	/// Places `popup` beside the card window.
@@ -280,7 +279,7 @@ mod mac {
 		});
 		let mut args = std::env::args().skip(1).map(|arg| arg.parse::<f32>());
 		let position = match (args.next(), args.next()) {
-			(Some(Ok(x)), Some(Ok(y))) => Some(Point::new(x, y)),
+			(Some(Ok(x)), Some(Ok(y))) => Some(Vec2::new(x, y)),
 			_ => None,
 		};
 		let gpu = Rc::new(Gpu::new().expect("gpu"));

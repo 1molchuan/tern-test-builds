@@ -2,6 +2,7 @@
 //! typesets it.
 
 use stencil_color::Rgba8;
+use stencil_math::Vec2;
 use xutf::ToUnicodeNormalized;
 
 use super::{
@@ -196,8 +197,7 @@ fn boxed(
 		depth:  inner.depth + pad,
 		items:  Vec::new(),
 	};
-	let outer =
-		Rect { x: 0.0, y: -out.height, width: out.width, height: out.height + out.depth };
+	let outer = Rect { x: 0.0, y: -out.height, w: out.width, h: out.height + out.depth };
 	if let Some(color) = background {
 		out.items.push(Item::Background { rect: outer, color });
 	}
@@ -206,10 +206,10 @@ fn boxed(
 		let half = rule / 2.0;
 		out.items.push(Item::Frame {
 			rect:   Rect {
-				x:      outer.x + half,
-				y:      outer.y + half,
-				width:  outer.width - rule,
-				height: outer.height - rule,
+				x: outer.x + half,
+				y: outer.y + half,
+				w: outer.w - rule,
+				h: outer.h - rule,
 			},
 			stroke: rule,
 			color:  frame.color,
@@ -236,16 +236,16 @@ fn cancel(body: &[Node<'_>], rising: bool, falling: bool, st: St, ctx: Ctx) -> M
 	let (top, bottom) = (-out.height, out.depth);
 	if rising {
 		out.items.push(Item::Line {
-			from: (0.0, bottom),
-			to: (out.width, top),
+			from: Vec2::new(0.0, bottom),
+			to: Vec2::new(out.width, top),
 			stroke,
 			color: ctx.color,
 		});
 	}
 	if falling {
 		out.items.push(Item::Line {
-			from: (0.0, top),
-			to: (out.width, bottom),
+			from: Vec2::new(0.0, top),
+			to: Vec2::new(out.width, bottom),
 			stroke,
 			color: ctx.color,
 		});

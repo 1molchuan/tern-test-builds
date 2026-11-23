@@ -20,6 +20,7 @@
 
 use std::{collections::HashMap, hash::Hash};
 
+use stencil_math::{DInsets, DRect, DVec2};
 use stencil_ui::{
 	HasUi, NodeId, Ui,
 	anim::{AnimId, Fill, KeyframeSpec, Timing},
@@ -174,25 +175,22 @@ pub fn spring_animate<A>(
 	ui.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
 }
 
-/// A rounded rectangle in CSS px: the droplet's shape (`left`, `top`,
-/// `width`, `height` and corner radius).
+/// A rounded rectangle in CSS px: the droplet's shape (its box and corner
+/// radius).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DropRect {
-	/// `left`.
-	pub left:   f64,
-	/// `top`.
-	pub top:    f64,
-	/// `width`.
-	pub width:  f64,
-	/// `height`.
-	pub height: f64,
+	/// The box.
+	pub rect: DRect,
 	/// Corner radius.
-	pub r:      f64,
+	pub r:    f64,
 }
 
-/// `a → b` at `x`.
-pub fn lerp(a: f32, b: f32, x: f64) -> f64 {
-	f64::from(a) + (f64::from(b) - f64::from(a)) * x
+impl DropRect {
+	/// A rounded rectangle at `(left, top)` of `width`×`height` with corner
+	/// radius `r`.
+	pub const fn new(left: f64, top: f64, width: f64, height: f64, r: f64) -> Self {
+		Self { rect: DRect::new(left, top, width, height), r }
+	}
 }
 
 /// CSS px with two decimals.
@@ -203,11 +201,6 @@ pub fn px(v: f64) -> String {
 /// `translate(x, y)` in px.
 pub fn translate(x: f64, y: f64) -> String {
 	format!("translate({},{})", px(x), px(y))
-}
-
-/// A rect's center.
-pub fn center(r: Rect) -> (f64, f64) {
-	(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
 }
 
 // ---------------------------------------------------------- layout motion
@@ -233,13 +226,13 @@ pub fn flip<A: 'static>(
 	if ui.reduced_motion {
 		return None;
 	}
-	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
-	if dx.abs() < 0.5 && dy.abs() < 0.5 && fade >= 1.0 {
+	let d = (from.origin() - to.origin()).as_dvec2();
+	if d.x.abs() < 0.5 && d.y.abs() < 0.5 && fade >= 1.0 {
 		return None;
 	}
 	let keys = frames([
 		Frame::new()
-			.set(Property::Transform, translate(dx, dy))
+			.set(Property::Transform, translate(d.x, d.y))
 			.set(Property::Opacity, format!("{fade}")),
 		Frame::new()
 			.set(Property::Transform, translate(0.0, 0.0))
@@ -388,7 +381,7 @@ where
 		None => None,
 	};
 	let local = |r: Rect| match zoom {
-		Some(z) => Rect { x: r.x / z, y: r.y / z, w: r.w / z, h: r.h / z },
+		Some(z) => Rect::from_origin_size(r.origin() / z, r.size() / z),
 		None => r,
 	};
 	for (key, node) in nodes(app) {
@@ -421,12 +414,12 @@ pub fn flip_spring<A: 'static>(
 	if ui.reduced_motion {
 		return None;
 	}
-	let (dx, dy) = (f64::from(from.x - to.x), f64::from(from.y - to.y));
-	if dx.abs() < 0.5 && dy.abs() < 0.5 {
+	let d = (from.origin() - to.origin()).as_dvec2();
+	if d.x.abs() < 0.5 && d.y.abs() < 0.5 {
 		return None;
 	}
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
-		Frame::new().set(Property::Transform, translate(dx * (1.0 - x), dy * (1.0 - x)))
+		Frame::new().set(Property::Transform, translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
 	Some((ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill)), ms))
 }
@@ -505,14 +498,7 @@ pub fn reveal_spring<A: 'static>(
 	fill: Fill,
 ) -> (AnimId, f64) {
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
-	let at = |x: f64| {
-		Rect::new(
-			lerp(from.x, to.x, x) as f32,
-			lerp(from.y, to.y, x) as f32,
-			lerp(from.w, to.w, x) as f32,
-			lerp(from.h, to.h, x) as f32,
-		)
-	};
+	let at = |x: f64| from.lerp(&to, x as f32);
 	let (keys, ms) = if ui.reduced_motion {
 		(vec![reveal_frame(layout, to, pin, radius).into()], 0.0)
 	} else {
@@ -523,10 +509,10 @@ pub fn reveal_spring<A: 'static>(
 
 /// How [`reveal`] shows rectangle `v` of a box laid out at `l`.
 ///
-/// The content's offset (`dx`, `dy`) and the crop `[top, right, bottom, left]`
-/// in the box's own px, the content keeping to the `pin` edges. For
-/// callers composing the reveal with more of their own transform.
-pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> ((f64, f64), [f64; 4]) {
+/// The content's offset and the crop (top, right, bottom, left) in the box's
+/// own px, the content keeping to the `pin` edges. For callers composing the
+/// reveal with more of their own transform.
+pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> (DVec2, DInsets) {
 	// Per axis: where the content box starts, and the crop before and
 	// after the visible span (in the box's own coordinates).
 	let axis = |l0: f32, lw: f32, v0: f32, vw: f32, pin: Pin| {
@@ -538,22 +524,22 @@ pub fn reveal_geometry(l: Rect, v: Rect, (pin_x, pin_y): (Pin, Pin)) -> ((f64, f
 	};
 	let (dx, left, right) = axis(l.x, l.w, v.x, v.w, pin_x);
 	let (dy, top, bottom) = axis(l.y, l.h, v.y, v.h, pin_y);
-	((dx, dy), [top, right, bottom, left])
+	(DVec2::new(dx, dy), DInsets::new(top, right, bottom, left))
 }
 
 /// [`reveal`]'s keyframe showing rectangle `v` of a box laid out at `l`.
 fn reveal_frame(l: Rect, v: Rect, pin: (Pin, Pin), radius: f32) -> Frame {
-	let ((dx, dy), [top, right, bottom, left]) = reveal_geometry(l, v, pin);
+	let (offset, inset) = reveal_geometry(l, v, pin);
 	Frame::new()
-		.set(Property::Transform, translate(dx, dy))
+		.set(Property::Transform, translate(offset.x, offset.y))
 		.set(
 			Property::ClipPath,
 			format!(
 				"inset({} {} {} {} round {})",
-				px(top),
-				px(right),
-				px(bottom),
-				px(left),
+				px(inset.top),
+				px(inset.right),
+				px(inset.bottom),
+				px(inset.left),
 				px(f64::from(radius))
 			),
 		)

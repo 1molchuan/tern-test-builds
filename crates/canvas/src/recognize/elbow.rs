@@ -6,7 +6,7 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{Kind, MIN_TILT, Recognized, distance_to, normalize_angle, rdp};
 use crate::geom::flatten::Polyline;

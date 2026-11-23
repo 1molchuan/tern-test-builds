@@ -13,12 +13,12 @@
 
 mod common;
 
-use glam::DVec2;
 use stencil_canvas::{
 	camera::Camera,
 	doc::Doc,
 	model::{Change, Color, Op, Pen, Swatch},
 };
+use stencil_math::DVec2;
 
 use crate::common::{Harness, Rng, Timing, board, ink, place, scribble};
 
@@ -136,8 +136,10 @@ fn pick(h: &Harness, camera: Camera) -> Option<stencil_canvas::model::Id> {
 	let mut ids = Vec::new();
 	let c = camera.to_page(DVec2::new(720.0, 450.0));
 	let r = 600.0 / camera.zoom;
-	s.doc
-		.query(stencil_canvas::geom::Rect::new(c.x - r, c.y - r, 2.0 * r, 2.0 * r), &mut ids);
+	s.doc.query(
+		stencil_canvas::geom::DRect::from_center_size(c, stencil_math::DSize::new(2.0 * r, 2.0 * r)),
+		&mut ids,
+	);
 	ids.into_iter()
 		.filter_map(|id| {
 			let shape = s.doc.shape(id)?;

@@ -2,6 +2,8 @@
 //! settings and capabilities ([`HostConfig`]), the one-shot requests it
 //! makes of the host ([`HostRequest`]), and the stage state drivers read.
 
+use stencil_math::Vec2;
+
 use crate::{
 	Atom, Dirty, Document, FlushTimes, Node, PaintCounts, anim,
 	input::{self, DragOut, EditMenu, InputState, PointerType},
@@ -294,7 +296,7 @@ pub enum HostRequest {
 	/// Magnify the document around a viewport point with the system loupe
 	/// (a selection handle being dragged), or (`None`) put it away; hosts
 	/// without one drop it.
-	Loupe(Option<[f32; 2]>),
+	Loupe(Option<Vec2>),
 	/// Put `text` on the clipboard, with `html` as its HTML flavor when set.
 	Clipboard {
 		/// The plain-text flavor.

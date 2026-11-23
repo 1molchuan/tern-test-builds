@@ -61,8 +61,8 @@ bytemuck.workspace = true
 serde.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
-stencil-geom.workspace = true
 stencil-input.workspace = true
+stencil-math.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

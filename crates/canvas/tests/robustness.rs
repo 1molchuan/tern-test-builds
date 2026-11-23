@@ -8,7 +8,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	doc::Doc,
@@ -21,6 +20,7 @@ use stencil_canvas::{
 	},
 	text,
 };
+use stencil_math::DVec2;
 use stencil_text::FontSystem;
 use stencil_thread::{Builder, Qos};
 

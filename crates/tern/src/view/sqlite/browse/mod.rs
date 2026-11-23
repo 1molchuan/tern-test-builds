@@ -176,8 +176,8 @@ impl TableSource for BrowseSource<'_> {
 		requery(self.app, self.id);
 	}
 
-	fn header_menu(&mut self, col: usize, at: (f32, f32)) {
-		columns::header_menu(self.app, self.id, Some(col), at.0, at.1);
+	fn header_menu(&mut self, col: usize, at: stencil_math::Vec2) {
+		columns::header_menu(self.app, self.id, Some(col), at.x, at.y);
 	}
 
 	fn copy(&self, selection: &GridSelection, mode: CopyMode) -> Option<clipboard::Clip> {
@@ -949,7 +949,7 @@ pub fn grid_event(app: &mut Tern, id: u64, slot: u32, event: GridEvent) {
 			MenuTarget::Cell(p) => cell_menu(app, id, p, x, y),
 			MenuTarget::RowHeader(row) => record_menu(app, id, row, x, y),
 			MenuTarget::Header(col) => {
-				BrowseSource { app, id }.header_menu(col, (x, y));
+				BrowseSource { app, id }.header_menu(col, stencil_math::Vec2::new(x, y));
 			},
 			MenuTarget::Corner => columns::header_menu(app, id, None, x, y),
 		},

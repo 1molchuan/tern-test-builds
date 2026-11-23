@@ -217,8 +217,8 @@ pub enum Arrow {
 /// line: for ← → among the cards level with it, for ↑ ↓ with the distance
 /// across counting double. With none, ← → step to the previous or next
 /// card in order (a row continues into the next) and ↑ ↓ stay put.
-pub fn nearest(rects: &[[f32; 4]], at: usize, arrow: Arrow) -> usize {
-	let Some(&[x, y, w, h]) = rects.get(at) else {
+pub fn nearest(rects: &[Rect], at: usize, arrow: Arrow) -> usize {
+	let Some(&Rect { x, y, w, h }) = rects.get(at) else {
 		return at.min(rects.len().saturating_sub(1));
 	};
 	// How far apart spans `a0..a1` and `b0..b1` are (0: they overlap).
@@ -227,7 +227,7 @@ pub fn nearest(rects: &[[f32; 4]], at: usize, arrow: Arrow) -> usize {
 		.iter()
 		.enumerate()
 		.filter(|&(i, _)| i != at)
-		.filter_map(|(i, &[cx, cy, cw, ch])| {
+		.filter_map(|(i, &Rect { x: cx, y: cy, w: cw, h: ch })| {
 			let across_x = apart(x, x + w, cx, cx + cw);
 			let across_y = apart(y, y + h, cy, cy + ch);
 			let off_x = (cx + cw / 2.0 - x - w / 2.0).abs();
@@ -272,7 +272,7 @@ pub fn explode(
 	aspect: f32,
 	head: f32,
 	gap: f32,
-) -> (f32, Vec<(u64, [f32; 4])>) {
+) -> (f32, Vec<(u64, Rect)>) {
 	const EPS: f32 = 1e-4;
 	let edges = |of: fn(&Rect) -> f32| {
 		let mut v: Vec<f32> = tiles.iter().map(|(_, r)| of(r)).collect();
@@ -290,11 +290,11 @@ pub fn explode(
 	let sh = sw * aspect;
 	let x = |f: f32| f * sw + ahead(&xs, f) * gap;
 	let y = |f: f32| f * sh + ahead(&ys, f) * (head + gap);
-	let mut out: Vec<(u64, [f32; 4])> = tiles
+	let mut out: Vec<(u64, Rect)> = tiles
 		.iter()
 		.map(|&(id, r)| {
 			let (x0, y0) = (x(r.x), y(r.y));
-			(id, [x0, y0, x(r.x + r.w) - gap - x0, y(r.y + r.h) - gap - y0])
+			(id, Rect { x: x0, y: y0, w: x(r.x + r.w) - gap - x0, h: y(r.y + r.h) - gap - y0 })
 		})
 		.collect();
 	for &(id, owner, r) in pips {
@@ -302,7 +302,12 @@ pub fn explode(
 			continue;
 		};
 		let (ox, oy) = (x(o.x), y(o.y) + head);
-		out.push((id, [ox + (r.x - o.x) * sw, oy + (r.y - o.y) * sh, r.w * sw, r.h * sh]));
+		out.push((id, Rect {
+			x: ox + (r.x - o.x) * sw,
+			y: oy + (r.y - o.y) * sh,
+			w: r.w * sw,
+			h: r.h * sh,
+		}));
 	}
 	((y(1.0) - gap).max(0.0), out)
 }
@@ -333,7 +338,7 @@ enum Motion {
 	/// w, h) to its own, the overlay fading.
 	Zoom {
 		/// The card's thumbnail.
-		from:  [f32; 4],
+		from:  Rect,
 		/// Document time it started (ms).
 		start: f64,
 	},
@@ -386,7 +391,7 @@ struct BlockKey {
 	/// Its tab's title (for its accessible name).
 	tab:   String,
 	/// Its box in its tab ([`explode`]: x, y, w, h px).
-	rect:  [f32; 4],
+	rect:  Rect,
 	/// An unseen alert (the block's attention ring).
 	alert: bool,
 	/// The active tab's focused block.
@@ -442,7 +447,7 @@ struct ClusterKey {
 	/// How many blocks it shows.
 	blocks: usize,
 	/// Its blocks' box (px).
-	size:   [f32; 2],
+	size:   stencil_math::Size,
 	/// The active tab.
 	active: bool,
 }
@@ -471,7 +476,7 @@ struct Cluster {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Geometry {
 	/// The stage's size (px).
-	stage: [f32; 2],
+	stage: stencil_math::Size,
 	/// Strip thumbnail width (px).
 	strip: f32,
 	/// Strip height: how far the peek pushes the terminal (px).
@@ -731,7 +736,7 @@ pub fn show(app: &mut Tern, level: Level) {
 fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
 	let card = app.ui.rect(thumb);
 	app.session.select_tab(index);
-	zoom_in(app, [card.x, card.y, card.w], Rect::FULL);
+	zoom_in(app, card, crate::layout::FULL);
 }
 
 /// Opens Mission Control's block `at`: its session and tab, with it
@@ -748,17 +753,17 @@ fn open_block(app: &mut Tern, at: usize) {
 		.session
 		.tab()
 		.and_then(|tab| place_of(tab, pane, stage))
-		.unwrap_or(Rect::FULL);
-	zoom_in(app, [card.x, card.y, card.w], place);
+		.unwrap_or(crate::layout::FULL);
+	zoom_in(app, card, place);
 }
 
 /// Where pane `pane` shows on a `stage` px stage while tab `tab` is shown
 /// (fractions).
-fn place_of(tab: &Tab, pane: u64, stage: [f32; 2]) -> Option<Rect> {
+fn place_of(tab: &Tab, pane: u64, stage: stencil_math::Size) -> Option<Rect> {
 	if tab.zoomed && tab.focused_leaf() == pane {
-		return Some(Rect::FULL);
+		return Some(crate::layout::FULL);
 	}
-	let mut panes = tab.root.layout(Rect::FULL).0;
+	let mut panes = tab.root.layout(crate::layout::FULL).0;
 	panes.extend(super::pip::thumbs(tab, stage));
 	panes.into_iter().find(|p| p.0 == pane).map(|p| p.1)
 }
@@ -766,7 +771,7 @@ fn place_of(tab: &Tab, pane: u64, stage: [f32; 2]) -> Option<Rect> {
 /// Closes onto the stage as it zooms in from an image at `card` (x, y,
 /// width in window px) that shows the stage's `place` (fractions) at
 /// its width; the overlay fades.
-fn zoom_in(app: &mut Tern, card: [f32; 3], place: Rect) {
+fn zoom_in(app: &mut Tern, card: Rect, place: Rect) {
 	let panel = app.ui.rect(app.regions.panel);
 	app.peek.level = Level::Closed;
 	app.render();
@@ -777,9 +782,13 @@ fn zoom_in(app: &mut Tern, card: [f32; 3], place: Rect) {
 		closed(app);
 		return;
 	}
-	let [x, y, w] = card;
-	let k = w / (place.w * panel.w);
-	let from = [x - panel.x - place.x * panel.w * k, y - panel.y - place.y * panel.h * k, k, k];
+	let k = card.w / (place.w * panel.w);
+	let from = Rect {
+		x: card.x - panel.x - place.x * panel.w * k,
+		y: card.y - panel.y - place.y * panel.h * k,
+		w: k,
+		h: k,
+	};
 	app.peek.motion = Motion::Zoom { from, start: app.ui.now };
 	apply(app);
 }
@@ -896,11 +905,8 @@ const fn arrow_of(key: &Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
 /// ([`nearest`]).
 pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 	let Tern { ui, peek, .. } = app;
-	let mut rect = |node: NodeId| {
-		let r = ui.rect(node);
-		[r.x, r.y, r.w, r.h]
-	};
-	let rects: Vec<[f32; 4]> = if peek.level == Level::Mission {
+	let mut rect = |node: NodeId| ui.rect(node);
+	let rects: Vec<Rect> = if peek.level == Level::Mission {
 		peek.blocks.iter().map(|b| rect(b.node)).collect()
 	} else {
 		peek.cards.iter().map(|c| rect(c.node)).collect()
@@ -964,7 +970,7 @@ pub fn resting(app: &Tern) -> bool {
 /// The stage resized ([`super::stage`]'s size observer): an open overview
 /// lays its strip and grid out again for the new size.
 pub fn stage_resized(app: &mut Tern, stage: stencil_ui::gfx::Size) {
-	if is_open(app) && [stage.w, stage.h] != app.peek.geometry.stage {
+	if is_open(app) && stage != app.peek.geometry.stage {
 		sync_geometry(app);
 		sync_views(app);
 	}
@@ -1012,7 +1018,7 @@ pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
 
 /// The stage's size as the levels last measured it: the size the
 /// darkroom draws a tab at.
-pub const fn stage_size(app: &Tern) -> [f32; 2] {
+pub const fn stage_size(app: &Tern) -> stencil_math::Size {
 	app.peek.geometry.stage
 }
 
@@ -1116,7 +1122,7 @@ fn sync_geometry(app: &mut Tern) {
 	let colsf = cols as f32;
 	let grid = ((w - 2.0 * PAD - GAP * (colsf - 1.0)) / colsf).min(GRID_W.1);
 	let head = BLOCK_HEAD * super::zoom::factor(app);
-	let geometry = Geometry { stage: [w, h], strip, push, cols, grid, head };
+	let geometry = Geometry { stage: stencil_math::Size { w, h }, strip, push, cols, grid, head };
 	if app.peek.geometry == geometry {
 		return;
 	}
@@ -1169,7 +1175,7 @@ fn sync_strip(app: &mut Tern) {
 
 /// One Mission Control tab as [`lay_out`] places it: its index into
 /// [`Session::tabs`], its blocks' height and each block's box.
-type Laid = (usize, f32, Vec<(u64, [f32; 4])>);
+type Laid = (usize, f32, Vec<(u64, Rect)>);
 
 /// Rebuilds Mission Control's groups, tabs and blocks when the sessions,
 /// their tabs or the tabs' blocks changed; syncs every tab and block.
@@ -1274,7 +1280,7 @@ fn sync_grid(app: &mut Tern) {
 		.zip(wanted.iter().flat_map(|(_, tabs)| tabs))
 	{
 		cluster.index = *index;
-		sync_cluster(app, cluster, [g.grid, *height]);
+		sync_cluster(app, cluster, stencil_math::Size::new(g.grid, *height));
 		for (block, &(_, rect)) in next.by_ref().take(boxes.len()).zip(boxes) {
 			sync_block(app, block, rect);
 		}
@@ -1303,8 +1309,8 @@ fn sync_machines(app: &mut Tern) {
 /// Tab `tab`'s blocks in its Mission Control card ([`explode`]): its
 /// whole split layout, zoomed or not, and the pictures in picture it
 /// shows, in reading order ([`Tab::blocks`]); and the blocks' height.
-fn lay_out(tab: &Tab, g: Geometry) -> (f32, Vec<(u64, [f32; 4])>) {
-	let tiles = tab.root.layout(Rect::FULL).0;
+fn lay_out(tab: &Tab, g: Geometry) -> (f32, Vec<(u64, Rect)>) {
+	let tiles = tab.root.layout(crate::layout::FULL).0;
 	// A zoomed tab's pictures in picture float where they would unzoomed.
 	let floats = if tab.zoomed {
 		let mut whole = tab.clone();
@@ -1317,7 +1323,7 @@ fn lay_out(tab: &Tab, g: Geometry) -> (f32, Vec<(u64, [f32; 4])>) {
 		.into_iter()
 		.filter_map(|(id, r)| tab.pip(id).map(|p| (id, p.owner, r)))
 		.collect();
-	let [sw, sh] = g.stage;
+	let (sw, sh) = (g.stage.w, g.stage.h);
 	let aspect = if sw > 0.0 { sh / sw } else { 0.625 };
 	let (height, boxes) = explode(&tiles, &pips, g.grid, aspect, g.head, BLOCK_GAP);
 	let order = tab
@@ -1499,7 +1505,7 @@ fn sync_deck(
 
 /// Syncs a Mission Control tab's caption, color and its blocks' box
 /// (`size`, px).
-fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: [f32; 2]) {
+fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: stencil_math::Size) {
 	let s = &app.session;
 	let Some(tab) = s.tabs.get(cluster.index) else {
 		return;
@@ -1529,15 +1535,15 @@ fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: [f32; 2]) {
 	ui.set_style(
 		cluster.view,
 		InlineStyle::new()
-			.with(P::Width, size[0])
-			.with(P::Height, size[1]),
+			.with(P::Width, size.w)
+			.with(P::Height, size.h),
 	);
 	cluster.key = Some(key);
 }
 
 /// Syncs a block's place in its tab (`rect`, px), title, tile, state and
 /// image.
-fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
+fn sync_block(app: &mut Tern, block: &mut Block, rect: Rect) {
 	let s = &app.session;
 	let (Some(pane), Some(tab)) = (s.pane(block.pane), s.tab_by_id(block.tab)) else {
 		return;
@@ -1562,7 +1568,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	ui.set_attr(block.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));
 	ui.toggle_class(block.node, "cur", key.cur);
 	ui.toggle_class(block.node, "alert", key.alert);
-	let [x, y, w, h] = key.rect;
+	let Rect { x, y, w, h } = key.rect;
 	ui.set_style(
 		block.node,
 		InlineStyle::new()
@@ -1586,9 +1592,9 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 		return;
 	};
 	let mut panes = if tab.zoomed {
-		vec![(tab.focused_leaf(), Rect::FULL)]
+		vec![(tab.focused_leaf(), crate::layout::FULL)]
 	} else {
-		tab.root.layout(Rect::FULL).0
+		tab.root.layout(crate::layout::FULL).0
 	};
 	// Pictures in picture float over their owners' corners, on top.
 	let pips = super::pip::thumbs(tab, app.peek.geometry.stage);
@@ -1607,7 +1613,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 		return;
 	}
 	let before = card.key.take();
-	let [sw, sh] = app.peek.geometry.stage;
+	let (sw, sh) = (app.peek.geometry.stage.w, app.peek.geometry.stage.h);
 	let ui = &mut app.ui;
 	super::place::path(ui, card.title, &key.title);
 	let state = deck::spoken(&key.deck.cards);
@@ -1741,7 +1747,7 @@ fn apply(app: &mut Tern) {
 	let stage = app.stage.root();
 	let Peek { root, strip, mc, level, .. } = app.peek;
 	let ui = &mut app.ui;
-	if let Motion::Zoom { from: [x, y, sx, sy], start } = app.peek.motion {
+	if let Motion::Zoom { from: Rect { x, y, w: sx, h: sy }, start } = app.peek.motion {
 		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let t = OUT.evaluate(((ui.now - start) / ARRIVE_MS).clamp(0.0, 1.0) as f32);
 		let (tx, ty) = (x * (1.0 - t), y * (1.0 - t));
@@ -1768,7 +1774,7 @@ fn apply(app: &mut Tern) {
 	}
 	let peek = p.min(1.0);
 	let deep = (p - 1.0).clamp(0.0, 1.0);
-	let h = g.stage[1];
+	let h = g.stage.h;
 	let y = peek * g.push + deep * (h - g.push + PAD);
 	ui.style(stage)
 		.set(P::Transform, TransformFn::translate_y(y))
@@ -1947,11 +1953,11 @@ mod tests {
 		// Row one: a tab split left (0) | stacked right (1 over 2), then a
 		// lone block (3). Row two: a lone block (4) under the split tab.
 		let rects = [
-			[0.0, 0.0, 100.0, 146.0],
-			[106.0, 0.0, 100.0, 70.0],
-			[106.0, 76.0, 100.0, 70.0],
-			[230.0, 0.0, 200.0, 120.0],
-			[0.0, 200.0, 200.0, 120.0],
+			Rect { x: 0.0, y: 0.0, w: 100.0, h: 146.0 },
+			Rect { x: 106.0, y: 0.0, w: 100.0, h: 70.0 },
+			Rect { x: 106.0, y: 76.0, w: 100.0, h: 70.0 },
+			Rect { x: 230.0, y: 0.0, w: 200.0, h: 120.0 },
+			Rect { x: 0.0, y: 200.0, w: 200.0, h: 120.0 },
 		];
 		assert_eq!(nearest(&rects, 0, Arrow::Right), 1, "level, then the upper one");
 		assert_eq!(nearest(&rects, 2, Arrow::Left), 0);
@@ -1982,19 +1988,25 @@ mod tests {
 		assert_eq!(height, 146.0);
 		assert_eq!(boxes, vec![
 			// Taller than its content by the right column's extra title row.
-			(1, [0.0, 0.0, 100.0, 146.0]),
+			(1, r(0.0, 0.0, 100.0, 146.0)),
 			// Content 100 × 50: a title row more than the tile.
-			(2, [106.0, 0.0, 100.0, 70.0]),
-			(3, [106.0, 76.0, 100.0, 70.0]),
+			(2, r(106.0, 0.0, 100.0, 70.0)),
+			(3, r(106.0, 76.0, 100.0, 70.0)),
 			// Over its owner's content (106, 96), at the same offset.
-			(9, [156.0, 108.5, 25.0, 25.0]),
+			(9, r(156.0, 108.5, 25.0, 25.0)),
 		]);
 		// One block: the whole width, a title row over the stage's height.
-		let (height, boxes) = explode(&[(1, Rect::FULL)], &[], 160.0, 0.625, 22.0, 6.0);
-		assert_eq!((height, boxes), (122.0, vec![(1, [0.0, 0.0, 160.0, 122.0])]));
+		let (height, boxes) = explode(&[(1, crate::layout::FULL)], &[], 160.0, 0.625, 22.0, 6.0);
+		assert_eq!((height, boxes), (122.0, vec![(1, r(0.0, 0.0, 160.0, 122.0))]));
 		// A picture in picture over no tile has no place.
-		let (_, boxes) =
-			explode(&[(1, Rect::FULL)], &[(9, 7, r(0.1, 0.1, 0.2, 0.2))], 160.0, 0.625, 22.0, 6.0);
+		let (_, boxes) = explode(
+			&[(1, crate::layout::FULL)],
+			&[(9, 7, r(0.1, 0.1, 0.2, 0.2))],
+			160.0,
+			0.625,
+			22.0,
+			6.0,
+		);
 		assert_eq!(boxes.len(), 1);
 	}
 }

@@ -6,7 +6,7 @@ use engine::TouchPhase;
 use stencil_input::Held;
 
 use super::{shared::Shared, window::Win};
-use crate::Point64;
+use crate::DVec2;
 
 /// Stands in for the crate's `WebViewId`: no web view exists without the
 /// `webview` feature.
@@ -110,7 +110,7 @@ impl WebViews {
 
 	/// The pointer moves over no page.
 	#[inline]
-	pub const fn pointer_motion(&self, _win: &Win, _local: Point64) {}
+	pub const fn pointer_motion(&self, _win: &Win, _local: DVec2) {}
 
 	/// No page takes the button.
 	#[inline]
@@ -125,7 +125,7 @@ impl WebViews {
 		_strip: usize,
 		_id: i32,
 		_phase: TouchPhase,
-		_local: Point64,
+		_local: DVec2,
 	) {
 		match view {}
 	}
@@ -133,7 +133,7 @@ impl WebViews {
 	/// The pointer came into `win` (`entered`) or moved within it to `pos`
 	/// (X11): the app's, with no page there.
 	#[inline]
-	pub fn pointer_at(&self, win: &Win, pos: Point64, entered: bool) {
+	pub fn pointer_at(&self, win: &Win, pos: DVec2, entered: bool) {
 		if entered {
 			win.pointer_enter(pos, false);
 		} else {
@@ -144,13 +144,13 @@ impl WebViews {
 	/// A mouse button (evdev `code`) went down or up (X11): the app's, with
 	/// no page there.
 	#[inline]
-	pub fn button_at(&self, win: &Win, _pos: Point64, code: u32, pressed: bool) {
+	pub fn button_at(&self, win: &Win, _pos: DVec2, code: u32, pressed: bool) {
 		win.pointer_button(code, pressed);
 	}
 
 	/// A finger touched down (X11): the app's, with no page there.
 	#[inline]
-	pub const fn touch_down_at(&self, _win: &Win, _id: i32, _pos: Point64) -> bool {
+	pub const fn touch_down_at(&self, _win: &Win, _id: i32, _pos: DVec2) -> bool {
 		false
 	}
 
@@ -162,7 +162,7 @@ impl WebViews {
 		view: WebViewId,
 		_id: i32,
 		_phase: TouchPhase,
-		_pos: Point64,
+		_pos: DVec2,
 	) {
 		match view {}
 	}

@@ -2,6 +2,7 @@
 //! radii, shadows, filters, blend modes and overflow/visibility predicates.
 
 use stencil_color::{Rgb8, Rgba};
+use stencil_math::Vec2;
 
 use crate::{
 	ComputedStyle,
@@ -48,9 +49,9 @@ pub fn radii(style: &ComputedStyle, w: f32, h: f32) -> gfx::Radii {
 	let cw = style.length_context(w);
 	let ch = style.length_context(h);
 	let corner = |p: Property| match style.get(p) {
-		Value::Radius(rx, ry) => [rx.resolve(&cw), ry.resolve(&ch)],
-		Value::Length(l) => [l.resolve(&cw), l.resolve(&ch)],
-		_ => [0.0, 0.0],
+		Value::Radius(rx, ry) => gfx::Vec2::new(rx.resolve(&cw), ry.resolve(&ch)),
+		Value::Length(l) => gfx::Vec2::new(l.resolve(&cw), l.resolve(&ch)),
+		_ => gfx::Vec2::ZERO,
 	};
 	let radii = gfx::Radii {
 		tl: corner(Property::BorderTopLeftRadius),
@@ -68,7 +69,7 @@ pub fn radii(style: &ComputedStyle, w: f32, h: f32) -> gfx::Radii {
 pub fn shadow(style: &ComputedStyle, s: &css::Shadow) -> gfx::Shadow {
 	let cx = style.length_context(0.0);
 	gfx::Shadow {
-		offset: [s.x.resolve(&cx), s.y.resolve(&cx)],
+		offset: Vec2::new(s.x.resolve(&cx), s.y.resolve(&cx)),
 		blur:   s.blur.resolve(&cx).max(0.0),
 		spread: s.spread.resolve(&cx),
 		color:  s.color.unwrap_or_else(|| style.color(Property::Color)),
@@ -331,11 +332,6 @@ pub fn accent(style: &ComputedStyle, alpha: f32) -> Rgba {
 	color.with_alpha(alpha)
 }
 
-/// Rectangle helper from a layout `(x, y, w, h)` tuple.
-pub const fn rect4(r: (f32, f32, f32, f32)) -> gfx::Rect {
-	gfx::Rect::new(r.0, r.1, r.2, r.3)
-}
-
 #[cfg(test)]
 mod filter_tests {
 	use super::*;
@@ -351,7 +347,7 @@ mod filter_tests {
 
 	// Evaluate the actual converted matrices on straight sRGB samples. The
 	// renderer additionally premultiplies their results for compositing.
-	fn apply(value: &Value, mut rgba: [f32; 4]) -> [f32; 4] {
+	fn apply(value: &Value, mut rgba: Rgba) -> Rgba {
 		let Value::Filters(list) = value else {
 			panic!("expected filters")
 		};
@@ -359,45 +355,59 @@ mod filter_tests {
 			let gfx::Filter::ColorMatrix(rows) = filter else {
 				panic!("expected color matrix")
 			};
-			rgba = rows.map(|row| {
-				(row[4] + row[..4].iter().zip(rgba).map(|(a, b)| a * b).sum::<f32>()).clamp(0.0, 1.0)
+			let sample = rgba.0;
+			let out = rows.map(|row| {
+				(row[4] + row[..4].iter().zip(sample).map(|(a, b)| a * b).sum::<f32>()).clamp(0.0, 1.0)
 			});
+			rgba = Rgba(out);
 		}
 		rgba
 	}
 
-	fn near(actual: [f32; 4], expected: [f32; 4]) {
-		for (a, b) in actual.into_iter().zip(expected) {
+	fn near(actual: Rgba, expected: Rgba) {
+		for (a, b) in actual.0.into_iter().zip(expected.0) {
 			assert!((a - b).abs() < 0.0001, "{actual:?} != {expected:?}");
 		}
 	}
 
 	#[test]
 	fn css_color_filters_change_straight_rgb_without_losing_alpha() {
-		let sample = [0.2, 0.4, 0.8, 0.25];
-		near(apply(&parsed("contrast(2)"), sample), [0.0, 0.3, 1.0, 0.25]);
-		near(apply(&parsed("invert(75%)"), sample), [0.65, 0.55, 0.35, 0.25]);
-		near(apply(&parsed("sepia(1)"), sample), [0.5374, 0.4786, 0.3728, 0.25]);
-		near(apply(&parsed("hue-rotate(90deg)"), [1.0, 0.0, 0.0, 0.5]), [0.0, 0.356, 0.0, 0.5]);
-		near(apply(&parsed("grayscale(200%) opacity(40%)"), sample), [0.3862, 0.3862, 0.3862, 0.1]);
+		let sample = Rgba::new(0.2, 0.4, 0.8, 0.25);
+		near(apply(&parsed("contrast(2)"), sample), Rgba::new(0.0, 0.3, 1.0, 0.25));
+		near(apply(&parsed("invert(75%)"), sample), Rgba::new(0.65, 0.55, 0.35, 0.25));
+		near(apply(&parsed("sepia(1)"), sample), Rgba::new(0.5374, 0.4786, 0.3728, 0.25));
+		near(
+			apply(&parsed("hue-rotate(90deg)"), Rgba::new(1.0, 0.0, 0.0, 0.5)),
+			Rgba::new(0.0, 0.356, 0.0, 0.5),
+		);
+		near(
+			apply(&parsed("grayscale(200%) opacity(40%)"), sample),
+			Rgba::new(0.3862, 0.3862, 0.3862, 0.1),
+		);
 	}
 
 	#[test]
 	fn ordered_filters_keep_intermediate_clipping_and_srgb_values() {
-		let sample = [0.2, 0.4, 0.8, 0.25];
-		near(apply(&parsed("brightness(2) contrast(0.5)"), sample), [0.45, 0.65, 0.75, 0.25]);
-		near(apply(&parsed("contrast(0.5) brightness(2)"), sample), [0.7, 0.9, 1.0, 0.25]);
-		near(apply(&parsed("invert(2) sepia(0) opacity(200%)"), sample), [0.8, 0.6, 0.2, 0.25]);
+		let sample = Rgba::new(0.2, 0.4, 0.8, 0.25);
+		near(
+			apply(&parsed("brightness(2) contrast(0.5)"), sample),
+			Rgba::new(0.45, 0.65, 0.75, 0.25),
+		);
+		near(apply(&parsed("contrast(0.5) brightness(2)"), sample), Rgba::new(0.7, 0.9, 1.0, 0.25));
+		near(
+			apply(&parsed("invert(2) sepia(0) opacity(200%)"), sample),
+			Rgba::new(0.8, 0.6, 0.2, 0.25),
+		);
 	}
 
 	#[test]
 	fn interpolated_filter_lists_convert_to_intermediate_colors() {
 		let value = css::interpolate(&parsed("none"), &parsed("contrast(0) invert(1)"), 0.5)
 			.expect("identity-padded interpolation");
-		near(apply(&value, [0.1, 0.7, 0.2, 0.4]), [0.5, 0.5, 0.5, 0.4]);
+		near(apply(&value, Rgba::new(0.1, 0.7, 0.2, 0.4)), Rgba::new(0.5, 0.5, 0.5, 0.4));
 		let value = css::interpolate(&parsed("hue-rotate(0deg)"), &parsed("hue-rotate(360deg)"), 0.5)
 			.expect("angles interpolate without shortest-path wrapping");
-		near(apply(&value, [1.0, 0.0, 0.0, 0.4]), [0.0, 0.426, 0.426, 0.4]);
+		near(apply(&value, Rgba::new(1.0, 0.0, 0.0, 0.4)), Rgba::new(0.0, 0.426, 0.426, 0.4));
 		assert!(css::interpolate(&parsed("invert(1)"), &parsed("sepia(1)"), 0.5).is_none());
 	}
 }

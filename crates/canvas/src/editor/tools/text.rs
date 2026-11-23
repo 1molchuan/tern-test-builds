@@ -1,7 +1,7 @@
 //! Click to start a text box and type; drag across to start a box that
 //! wraps at the dragged width.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, PointerType};
 
 use super::{Gesture, Input};

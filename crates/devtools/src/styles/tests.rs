@@ -1,5 +1,6 @@
 //! Styles agent behavior through the real agent and front-end.
 
+use stencil_math::Insets;
 use stencil_ui::{
 	Document, InputEvent, Key, Modifiers, NodeId, Physical, Tag, Ui,
 	css::{self, Property, Value},
@@ -277,9 +278,9 @@ fn computed_lists_values_with_their_declarations_and_the_box_model() {
 		.expect("z-index");
 	assert!(!unset.declared);
 	let boxes = styles.boxes.as_ref().expect("a box");
-	assert_eq!(boxes.margin, [1.0, 4.0, 1.0, 4.0]);
-	assert_eq!(boxes.padding, [2.0; 4]);
-	assert!((boxes.content[0] - 20.0).abs() < 0.01, "{:?}", boxes.content);
+	assert_eq!(boxes.margin, Insets::new(1.0, 4.0, 1.0, 4.0));
+	assert_eq!(boxes.padding, Insets::splat(2.0));
+	assert!((boxes.content.w - 20.0).abs() < 0.01, "{:?}", boxes.content);
 	drop(model);
 	assert_eq!(computed(&mut p, card, Property::Color), color("red"));
 }

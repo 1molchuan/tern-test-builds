@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use stencil_math::{Vec2, Vec3};
+
 use super::{layer::Names, text, usdc};
 use crate::{
 	AlphaMode, Channel, Error, Files, Format, Input, Map, MapSource, Mesh, Primitive, Wrap, parse,
@@ -27,7 +29,7 @@ fn usda_with(text: &str, files: &Files) -> Mesh {
 }
 
 /// The positions the triangles use, in index order.
-fn corners(mesh: &Mesh) -> Vec<[f32; 3]> {
+fn corners(mesh: &Mesh) -> Vec<Vec3> {
 	mesh
 		.indices
 		.iter()
@@ -36,12 +38,12 @@ fn corners(mesh: &Mesh) -> Vec<[f32; 3]> {
 }
 
 /// Whether two points are within 1e-4.
-fn near(a: [f32; 3], b: [f32; 3]) -> bool {
-	a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4)
+fn near(a: Vec3, b: Vec3) -> bool {
+	(a - b).abs().max_element() < 1e-4
 }
 
 /// Whether `mesh` has a vertex at `p`.
-fn has_point(mesh: &Mesh, p: [f32; 3]) -> bool {
+fn has_point(mesh: &Mesh, p: Vec3) -> bool {
 	mesh.positions.iter().any(|&q| near(q, p))
 }
 
@@ -83,8 +85,8 @@ def Mesh "Cube" (
 	assert_eq!(mesh.stats.triangles, 12);
 	assert_eq!(mesh.positions.len(), 24, "one vertex per face corner");
 	let uvs = mesh.uvs.as_ref().expect("st read");
-	assert_eq!(uvs[mesh.indices[0] as usize], [0.0, 0.0]);
-	assert!(mesh.normals.iter().all(|n| *n == [0.0; 3]), "scheme none without normals: flat");
+	assert_eq!(uvs[mesh.indices[0] as usize], Vec2::ZERO);
+	assert!(mesh.normals.iter().all(|n| *n == Vec3::ZERO), "scheme none without normals: flat");
 	assert_eq!(mesh.parts.len(), 1);
 	let material = &mesh.materials[mesh.parts[0].material.expect("display color material")];
 	assert_eq!(material.diffuse, Some([1.0, 0.0, 0.0]));
@@ -103,8 +105,8 @@ def Mesh "Cube" (
 }
 
 /// `a - b`.
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-	[a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+	a - b
 }
 
 #[test]
@@ -123,7 +125,7 @@ def Mesh "M" {
 	let colors = mesh.colors.as_ref().expect("vertex colors");
 	assert_eq!(colors[0].0, [255, 0, 0, 128]);
 	assert_eq!(colors[2].0, [0, 0, 255, 128]);
-	assert_eq!(mesh.normals[0], [0.0, 0.0, 1.0], "catmullClark default: smooth normals");
+	assert_eq!(mesh.normals[0], Vec3::new(0.0, 0.0, 1.0), "catmullClark default: smooth normals");
 }
 
 #[test]
@@ -168,19 +170,19 @@ def Xform "P" {{
 "#
 	));
 	// Pivot rotation: (2,0,0) → (1,1,0), then the parent's +10.
-	assert!(has_point(&mesh, [11.0, 1.0, 0.0]));
-	assert!(has_point(&mesh, [11.0, 2.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(11.0, 1.0, 0.0)));
+	assert!(has_point(&mesh, Vec3::new(11.0, 2.0, 0.0)));
 	// Reset: the parent's translation is ignored.
-	assert!(has_point(&mesh, [0.0, 5.0, 0.0]));
-	assert!(has_point(&mesh, [1.0, 5.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(0.0, 5.0, 0.0)));
+	assert!(has_point(&mesh, Vec3::new(1.0, 5.0, 0.0)));
 	// rotateXYZ applies X first, then Z; scale before rotation:
 	// (100,0,0) → (200,0,0) → Rx (200,0,0) → Rz (0,200,0), +10 x.
-	assert!(has_point(&mesh, [10.0, 200.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(10.0, 200.0, 0.0)));
 	// (100,1,0) → (200,2,0) → Rx (200,0,2) → Rz (0,200,2).
-	assert!(has_point(&mesh, [10.0, 200.0, 2.0]));
+	assert!(has_point(&mesh, Vec3::new(10.0, 200.0, 2.0)));
 	// The transform op moves z by 7 first, then orient turns 90° about Y:
 	// (1,0,0) → (1,0,7) → (7,0,-1).
-	assert!(has_point(&mesh, [17.0, 0.0, -1.0]));
+	assert!(has_point(&mesh, Vec3::new(17.0, 0.0, -1.0)));
 }
 
 #[test]
@@ -197,8 +199,8 @@ def Mesh "M" {
 }
 "#,
 	);
-	assert!(has_point(&mesh, [0.0, 1.0, 0.0]), "+Z becomes +Y");
-	assert!(has_point(&mesh, [0.0, 1.0, -1.0]), "+Y becomes -Z");
+	assert!(has_point(&mesh, Vec3::new(0.0, 1.0, 0.0)), "+Z becomes +Y");
+	assert!(has_point(&mesh, Vec3::new(0.0, 1.0, -1.0)), "+Y becomes -Z");
 }
 
 #[test]
@@ -208,14 +210,18 @@ fn left_handed_meshes_rewind() {
 		 token subdivisionScheme = \"catmullClark\" }}"
 	));
 	let c = corners(&mesh);
-	assert_eq!(c, [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
-	assert_eq!(mesh.normals[0], [0.0, 0.0, -1.0], "smooth normals follow the front face");
+	assert_eq!(c, [Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0)]);
+	assert_eq!(mesh.normals[0], Vec3::new(0.0, 0.0, -1.0), "smooth normals follow the front face");
 	// A mirroring transform rewinds a left-handed mesh back.
 	let mirrored = usda(&format!(
 		"#usda 1.0\ndef Mesh \"M\" {{ {TRI} uniform token orientation = \"leftHanded\" float3 \
 		 xformOp:scale = (-1, 1, 1) uniform token[] xformOpOrder = [\"xformOp:scale\"] }}"
 	));
-	assert_eq!(corners(&mirrored), [[0.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+	assert_eq!(corners(&mirrored), [
+		Vec3::ZERO,
+		Vec3::new(-1.0, 0.0, 0.0),
+		Vec3::new(0.0, 1.0, 0.0)
+	]);
 }
 
 #[test]
@@ -261,12 +267,15 @@ over "World" {
 	let first = usda(root);
 	assert_eq!(first.requires, ["sub.usda", "parts/asset.usda"]);
 	assert_eq!(first.stats.triangles, 1, "only the internal reference is drawn yet");
-	assert!(has_point(&first, [0.0, 0.0, 50.0]));
+	assert!(has_point(&first, Vec3::new(0.0, 0.0, 50.0)));
 	let all = usda_with(root, &files(&[("sub.usda", sub), ("parts/asset.usda", asset.as_str())]));
 	assert!(all.requires.is_empty());
 	assert_eq!(all.stats.triangles, 4);
-	assert!(has_point(&all, [10.0, 0.0, 0.0]), "the payload sits under its prim's transform");
-	assert!(has_point(&all, [0.0, 0.0, -5.0]), "the sublayer's prim");
+	assert!(
+		has_point(&all, Vec3::new(10.0, 0.0, 0.0)),
+		"the payload sits under its prim's transform"
+	);
+	assert!(has_point(&all, Vec3::new(0.0, 0.0, -5.0)), "the sublayer's prim");
 	let mut absent = Files::default();
 	absent.mark_absent("sub.usda");
 	absent.mark_absent("parts/asset.usda");
@@ -358,8 +367,8 @@ def "Hidden" (
 "#
 	));
 	assert_eq!(mesh.stats.triangles, 2, "the class, inactive and invisible prims are not drawn");
-	assert!(!has_point(&mesh, [9.0, 9.0, 9.0]));
-	assert!(has_point(&mesh, [5.0, 0.0, 0.0]));
+	assert!(!has_point(&mesh, Vec3::new(9.0, 9.0, 9.0)));
+	assert!(has_point(&mesh, Vec3::new(5.0, 0.0, 0.0)));
 }
 
 #[test]
@@ -380,10 +389,10 @@ def PointInstancer "PI" {{
 "#
 	));
 	assert_eq!(mesh.stats.triangles, 2, "one instance hidden, prototypes not drawn directly");
-	assert!(has_point(&mesh, [1.0, 0.0, 0.0]));
-	assert!(!has_point(&mesh, [11.0, 0.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(1.0, 0.0, 0.0)));
+	assert!(!has_point(&mesh, Vec3::new(11.0, 0.0, 0.0)));
 	// Scaled by 2 and turned 90° about Z: (1,0,0) → (0,2,0), then +20 x.
-	assert!(has_point(&mesh, [20.0, 2.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(20.0, 2.0, 0.0)));
 }
 
 #[test]
@@ -455,9 +464,9 @@ def Scope "Looks" {
 	};
 	assert_eq!(paths[0], "textures/wood.png");
 	assert_eq!(diffuse.wrap, [Wrap::Mirror, Wrap::Clamp]);
-	assert_eq!(diffuse.scale, [2.0, 3.0]);
+	assert_eq!(diffuse.scale, Vec2::new(2.0, 3.0));
 	assert!((diffuse.rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-	assert_eq!(diffuse.offset, [0.5, 0.25]);
+	assert_eq!(diffuse.offset, Vec2::new(0.5, 0.25));
 	assert_eq!(diffuse.uv_set, 0);
 	assert_eq!(m.diffuse, Some([1.0; 3]));
 	let opacity = m.opacity_map.as_ref().expect("opacity from the alpha");
@@ -466,13 +475,13 @@ def Scope "Looks" {
 	let pbr = m.pbr.expect("physically based");
 	assert_eq!(pbr.roughness, 0.25);
 	assert_eq!(pbr.metallic, 1.0);
-	assert_eq!(m.normal_scale, [1.0; 2]);
+	assert_eq!(m.normal_scale, Vec2::splat(1.0));
 	assert!(
 		matches!(&m.normal_map, Some(Map { source: MapSource::Files(p), .. }) if p[0] == "n.png")
 	);
 	let e = m.emissive.expect("emissive");
 	assert!((e[0] - 0.7354).abs() < 1e-3, "linear 0.5 in sRGB");
-	assert_eq!(mesh.uvs.as_ref().map(|u| u[1]), Some([1.0, 0.0]), "the reader's primvar");
+	assert_eq!(mesh.uvs.as_ref().map(|u| u[1]), Some(Vec2::new(1.0, 0.0)), "the reader's primvar");
 	assert!(mesh.parts[0].mapped);
 }
 
@@ -504,10 +513,10 @@ def Material "Mat" {{
 		));
 		mesh.materials[0].normal_scale
 	};
-	assert_eq!(material("(-2, 2, 2, 1)", "(1, -1, -1, 0)"), [-1.0, 1.0], "reversed x");
-	assert_eq!(material("(2, -2, 2, 1)", "(-1, 1, -1, 0)"), [1.0, -1.0], "reversed y");
-	assert_eq!(material("(1, 1, 1, 1)", "(0, 0, 0, 0)"), [1.0, 1.0], "undecoded: standard");
-	assert_eq!(material("(1, 1, 1, 1)", "(-0.5, -0.5, -0.5, 0)"), [0.5, 0.5], "flattened");
+	assert_eq!(material("(-2, 2, 2, 1)", "(1, -1, -1, 0)"), Vec2::new(-1.0, 1.0), "reversed x");
+	assert_eq!(material("(2, -2, 2, 1)", "(-1, 1, -1, 0)"), Vec2::new(1.0, -1.0), "reversed y");
+	assert_eq!(material("(1, 1, 1, 1)", "(0, 0, 0, 0)"), Vec2::new(1.0, 1.0), "undecoded: standard");
+	assert_eq!(material("(1, 1, 1, 1)", "(-0.5, -0.5, -0.5, 0)"), Vec2::new(0.5, 0.5), "flattened");
 }
 
 #[test]
@@ -609,7 +618,7 @@ def Xform "NotApplied" {{
 		.filter_map(|m| m.diffuse_map.as_ref())
 		.collect();
 	assert_eq!(cards.len(), 2, "+X and the mirrored -X");
-	assert!(cards.iter().any(|map| map.scale == [-1.0, 1.0]));
+	assert!(cards.iter().any(|map| map.scale == Vec2::new(-1.0, 1.0)));
 }
 
 #[test]
@@ -651,7 +660,7 @@ def Material "Blue" {
 	let diffuse = |part: usize| mesh.materials[mesh.parts[part].material.expect("bound")].diffuse;
 	assert_eq!(diffuse(0), Some([0.0, 0.0, 1.0]));
 	assert_eq!(diffuse(1), Some([1.0, 0.0, 0.0]));
-	let red: Vec<[f32; 3]> = mesh.indices
+	let red: Vec<Vec3> = mesh.indices
 		[mesh.parts[1].range.start as usize..mesh.parts[1].range.end as usize]
 		.iter()
 		.map(|&i| mesh.positions[i as usize])
@@ -750,8 +759,8 @@ def Points "Pts" {
 	assert!(mesh.stats.triangles > 12);
 	assert_eq!(mesh.stats.lines, 2 + super::shapes::CURVE_STEPS);
 	assert_eq!(mesh.stats.points, 2);
-	assert!(has_point(&mesh, [1.0, 1.0, 1.0]), "the cube's corner");
-	assert!(has_point(&mesh, [0.0, -0.5, 1.0]), "the cone's base ring around Y");
+	assert!(has_point(&mesh, Vec3::new(1.0, 1.0, 1.0)), "the cube's corner");
+	assert!(has_point(&mesh, Vec3::new(0.0, -0.5, 1.0)), "the cone's base ring around Y");
 	assert!(mesh.parts.iter().any(|p| p.primitive == Primitive::Lines));
 }
 
@@ -770,9 +779,9 @@ def Mesh "M" {{ {TRI} }}
 "#
 	));
 	let view = mesh.viewpoint.expect("camera");
-	assert_eq!(view.position, [0.0, 0.0, 10.0]);
-	assert_eq!(view.direction, [0.0, 0.0, -1.0]);
-	assert_eq!(view.up, [0.0, 1.0, 0.0]);
+	assert_eq!(view.position.to_array(), [0.0, 0.0, 10.0]);
+	assert_eq!(view.direction.to_array(), [0.0, 0.0, -1.0]);
+	assert_eq!(view.up.to_array(), [0.0, 1.0, 0.0]);
 	assert!((view.fov - 2.0 * (12.0f32 / 24.0).atan()).abs() < 1e-5);
 }
 
@@ -795,9 +804,9 @@ def Mesh "M" {{
 "#
 		))
 	};
-	assert!(has_point(&samples("startTimeCode = 15"), [5.0, 0.0, 0.0]));
-	assert!(has_point(&samples(""), [0.0, 0.0, 0.0]));
-	assert!(!has_point(&samples(""), [10.0, 0.0, 0.0]));
+	assert!(has_point(&samples("startTimeCode = 15"), Vec3::new(5.0, 0.0, 0.0)));
+	assert!(has_point(&samples(""), Vec3::new(0.0, 0.0, 0.0)));
+	assert!(!has_point(&samples(""), Vec3::new(10.0, 0.0, 0.0)));
 }
 
 #[test]
@@ -830,8 +839,8 @@ def SkelRoot "Root" (
 }
 "#,
 	);
-	assert!(has_point(&mesh, [0.0, 3.0, 0.0]), "the joint moved the mesh up by 3");
-	assert!(has_point(&mesh, [1.0, 3.0, 0.0]));
+	assert!(has_point(&mesh, Vec3::new(0.0, 3.0, 0.0)), "the joint moved the mesh up by 3");
+	assert!(has_point(&mesh, Vec3::new(1.0, 3.0, 0.0)));
 }
 
 #[test]
@@ -1324,7 +1333,7 @@ def Mesh "Grid" {{
 	assert_eq!(from_crate.normals, from_text.normals);
 	assert_eq!(from_crate.uvs, from_text.uvs);
 	assert_eq!(from_crate.stats.triangles, 8);
-	assert!(has_point(&from_crate, [3.0, 4.0, 3.0]), "translated by (1, 2, 3)");
+	assert!(has_point(&from_crate, Vec3::new(3.0, 4.0, 3.0)), "translated by (1, 2, 3)");
 	let triangle =
 		parse(Format::Usd, &crate_triangle(), Input::Complete, &Files::default()).expect("triangle");
 	assert_eq!(triangle.stats.triangles, 1);
@@ -1346,7 +1355,7 @@ def "Ref" (
 	files.insert("tri.usdc", Arc::from(crate_triangle()));
 	let mesh = parse(Format::Usd, root, Input::Complete, &files).expect("parses");
 	assert_eq!(mesh.stats.triangles, 1);
-	assert!(has_point(&mesh, [1.0, 0.0, 4.0]));
+	assert!(has_point(&mesh, Vec3::new(1.0, 0.0, 4.0)));
 }
 
 #[test]

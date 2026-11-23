@@ -25,7 +25,7 @@ use std::hash::{Hash, Hasher};
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
 
-use crate::{Document, Extents, NodeId};
+use crate::{Document, Extents, NodeId, gfx};
 
 type ItemMemos = HashMap<u64, Memo>;
 
@@ -42,7 +42,7 @@ pub struct Memos {
 }
 
 /// A structural fingerprint and the content-box size it measured.
-type RememberedSize = (u64, [f32; 2]);
+type RememberedSize = (u64, gfx::Size);
 
 /// What one item's elements left behind, by path within that item.
 #[derive(Default)]
@@ -500,12 +500,12 @@ mod tests {
 		let item = element(&mut doc, outer);
 		let before = element(&mut doc, item);
 		doc.nodes[before].visibility.auto = true;
-		doc.nodes[before].visibility.remembered = Some([80.0, 20.0]);
+		doc.nodes[before].visibility.remembered = Some(stencil_math::Size::new(80.0, 20.0));
 		let list = element(&mut doc, item);
 		doc.sync_items(list, (0..len).map(|key| (key, 0)), |_, _| 10.0);
 		let row = element(&mut doc, list);
 		doc.nodes[row].visibility.auto = true;
-		doc.nodes[row].visibility.remembered = Some([80.0, 80.0]);
+		doc.nodes[row].visibility.remembered = Some(stencil_math::Size::new(80.0, 80.0));
 		doc.set_mounted_items(list, 0, &[row]);
 		doc.set_mounted_items(outer, 0, &[item]);
 		let mut owner = Extents::default();
@@ -586,7 +586,10 @@ mod tests {
 		assert_eq!(model(&doc, list).serial(0), serial);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert!(!model(&doc, list).exact(0), "changed nested stamp keeps only an inexact size");
-		assert_eq!(doc.nodes[before].visibility.remembered, Some([80.0, 20.0]));
+		assert_eq!(
+			doc.nodes[before].visibility.remembered,
+			Some(stencil_math::Size::new(80.0, 20.0))
+		);
 		assert_eq!(
 			doc.nodes[row].visibility.remembered, None,
 			"outer freshness cannot refresh an inner stamp"
@@ -600,7 +603,7 @@ mod tests {
 		doc.remove(item);
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
-		assert_eq!(doc.nodes[row].visibility.remembered, Some([80.0, 80.0]));
+		assert_eq!(doc.nodes[row].visibility.remembered, Some(stencil_math::Size::new(80.0, 80.0)));
 		doc.clear_children(outer);
 		let (_, list, _) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
@@ -679,6 +682,6 @@ mod tests {
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert!(model(&doc, list).exact(0));
-		assert_eq!(doc.nodes[row].visibility.remembered, Some([80.0, 80.0]));
+		assert_eq!(doc.nodes[row].visibility.remembered, Some(stencil_math::Size::new(80.0, 80.0)));
 	}
 }

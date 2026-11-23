@@ -1325,8 +1325,7 @@ fn sync_view(
 			// Zooms and reveals before the first paint scroll against the
 			// laid-out size.
 			let size = ui.client_size(view.canvas);
-			let size = [size.w, size.h];
-			if size[0] > 0.0 && size[1] > 0.0 {
+			if size.w > 0.0 && size.h > 0.0 {
 				view.flame.borrow_mut().size = size;
 			}
 			let shape = Shape {

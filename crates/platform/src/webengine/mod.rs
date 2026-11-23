@@ -86,15 +86,13 @@ use std::cell::{Cell, RefCell};
 
 use engine::Page;
 
-#[cfg(not(windows))]
-use crate::Point64;
 #[cfg(target_os = "linux")]
 pub use crate::linux::web::present::Presenter;
 #[cfg(target_os = "macos")]
 pub use crate::mac::wpe::Presenter;
 #[cfg(windows)]
 pub use crate::win::wpe::Presenter;
-use crate::{ClipboardData, WebViewId, WebViewLook, WebViewSnapshot};
+use crate::{ClipboardData, DSize, DVec2, WebViewId, WebViewLook, WebViewSnapshot};
 #[cfg(any(target_os = "macos", windows))]
 use crate::{WebProxy, WebStore};
 
@@ -391,36 +389,35 @@ impl Web {
 		} else {
 			1.0
 		};
-		let (css_w, css_h) = if look.size.w > 0.0 && look.size.h > 0.0 {
-			(f64::from(look.size.w), f64::from(look.size.h))
+		let css = if look.size.w > 0.0 && look.size.h > 0.0 {
+			DSize::new(f64::from(look.size.w), f64::from(look.size.h))
 		} else {
-			(rect.width / zoom, rect.height / zoom)
-		};
-		let (css_w, css_h) = (css_w / page_zoom, css_h / page_zoom);
+			rect.size() / zoom
+		} / page_zoom;
 		let layout =
-			(css_w.round().max(1.0) as u32, css_h.round().max(1.0) as u32, scale * zoom * page_zoom);
+			(css.w.round().max(1.0) as u32, css.h.round().max(1.0) as u32, scale * zoom * page_zoom);
 		if self.layout.replace(layout) != layout {
 			self.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 		}
 	}
 
 	/// Device px of the page's frames per window point.
-	pub fn density(&self) -> (f64, f64) {
+	pub fn density(&self) -> DVec2 {
 		let page = self.present.borrow().page();
 		let (width, height, scale) = self.layout.get();
-		(
-			f64::from(width) * scale / page.width.max(1.0),
-			f64::from(height) * scale / page.height.max(1.0),
+		DVec2::new(
+			f64::from(width) * scale / page.w.max(1.0),
+			f64::from(height) * scale / page.h.max(1.0),
 		)
 	}
 
 	/// `pos` (window points) in device px of the page's frames. (The
 	/// Windows host maps its page windows' own pixels instead.)
 	#[cfg(not(windows))]
-	pub fn to_page(&self, pos: Point64) -> (f64, f64) {
+	pub fn to_page(&self, pos: DVec2) -> DVec2 {
 		let page = self.present.borrow().page();
-		let (sx, sy) = self.density();
-		((pos.x - page.x) * sx, (pos.y - page.y) * sy)
+		let d = self.density();
+		(pos - page.origin()) * d
 	}
 
 	/// Stops driving the page, then destroys it, handing back the GPU

@@ -487,7 +487,7 @@ impl Gallery {
 			Value::Radius(x, _) | Value::Length(x) => f64::from(x.resolve(&cx)),
 			_ => 0.0,
 		});
-		FlipRect { rect, radii }
+		FlipRect { rect, radii: radii.into() }
 	}
 
 	fn physics(&mut self) {
@@ -698,7 +698,7 @@ impl Gallery {
 			 "glyphs_active":[self.ui.glyph_effects_active(self.glyph),self.ui.glyph_effects_active(self.number)],"glyph_text":self.ui.text_content(self.glyph),"number":self.ui.text_content(self.number),
 			 "particle_configuration":{"seed":42,"counts":[32,64,32],"clock":"CSS -stencil-time"},
 			 "live_particles":self.particles.map(|n|self.ui.css_particle_count(n)),
-			 "follow":self.ui.follow_sample(self.follow).map(|s|json!({"position":s.position,"velocity":s.velocity,"acceleration":s.acceleration})),
+			 "follow":self.ui.follow_sample(self.follow).map(|s|json!({"position":s.position.to_array(),"velocity":s.velocity.to_array(),"acceleration":s.acceleration.to_array()})),
 			 "source_present":self.source.is_some_and(|n|self.ui.contains(n)),"capture_error":self.capture_error,
 			 "snapshot_playback":self.playback.as_ref().map(|p|format!("{:?}",p.status())),
 			 "resources":{"pending_capture":self.pending_snapshot.as_ref().map(|s|format!("{:?}",s.status())),"playing_snapshot":self.playback.as_ref().is_some_and(SnapshotPlayback::active),"mirror_enabled":self.mirror,"mirror_images":self.ui.background_extension_images(),"mirror_captures":self.ui.background_extension_captures()},

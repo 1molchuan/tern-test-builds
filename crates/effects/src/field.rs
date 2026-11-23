@@ -12,6 +12,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
+use stencil_math::Vec2;
 use stencil_ui::{
 	ComputedStyle, ImageFnId,
 	css::{
@@ -35,9 +36,9 @@ pub struct Anchor {
 	/// Horizontal and vertical oscillation amplitude.
 	pub amplitude: [Length; 2],
 	/// Horizontal and vertical frequency in radians/second.
-	pub frequency: [f32; 2],
+	pub frequency: Vec2,
 	/// Horizontal and vertical phase in radians.
-	pub phase:     [f32; 2],
+	pub phase:     Vec2,
 }
 
 /// `color-field()`'s arguments: its anchors in author order.
@@ -54,12 +55,12 @@ impl Display for Anchor {
 		let [x, y] = &self.position;
 		write!(f, "anchor({}, {x} {y}, {}", CssColor(self.color), self.radius)?;
 		let still = self.amplitude == [Length::ZERO, Length::ZERO]
-			&& self.frequency == [0.0; 2]
-			&& self.phase == [0.0; 2];
+			&& self.frequency == Vec2::ZERO
+			&& self.phase == Vec2::ZERO;
 		if !still {
 			let [ax, ay] = &self.amplitude;
-			let [fx, fy] = self.frequency;
-			let [px, py] = self.phase;
+			let (fx, fy) = (self.frequency.x, self.frequency.y);
+			let (px, py) = (self.phase.x, self.phase.y);
 			write!(f, ", {ax} {ay}, {fx} {fy}, {px} {py}")?;
 		}
 		f.write_str(")")
@@ -91,8 +92,8 @@ impl Native for ColorField {
 					position:  crate::lengths(&a.position, &b.position, t),
 					radius:    lerp_length(&a.radius, &b.radius, t),
 					amplitude: crate::lengths(&a.amplitude, &b.amplitude, t),
-					frequency: crate::numbers(&a.frequency, &b.frequency, t),
-					phase:     crate::numbers(&a.phase, &b.phase, t),
+					frequency: a.frequency.lerp(b.frequency, t),
+					phase:     a.phase.lerp(b.phase, t),
 				})
 				.collect(),
 		})
@@ -138,7 +139,7 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 				i.expect_comma()?;
 				(amplitude, frequency, grammar::numbers(i)?)
 			} else {
-				([Length::ZERO, Length::ZERO], [0.0; 2], [0.0; 2])
+				([Length::ZERO, Length::ZERO], Vec2::ZERO, Vec2::ZERO)
 			};
 			Ok(Anchor { color, position, radius, amplitude, frequency, phase })
 		})
@@ -150,7 +151,8 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 }
 
 /// The field over a `w` × `h` tile at `style`'s `-stencil-time`.
-fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx::Paint> {
+fn to_gfx(style: &ComputedStyle, args: &[Value], size: gfx::Size) -> Option<gfx::Paint> {
+	let (w, h) = (size.w, size.h);
 	let field = args.first()?.native::<ColorField>()?;
 	let cx = style.length_context(w);
 	let cy = style.length_context(h);
@@ -160,10 +162,10 @@ fn to_gfx(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2]) -> Option<gfx
 			.anchors
 			.iter()
 			.map(|a| gpu::ColorAnchor {
-				position:  [a.position[0].resolve(&cx), a.position[1].resolve(&cy)],
+				position:  Vec2::new(a.position[0].resolve(&cx), a.position[1].resolve(&cy)),
 				radius:    a.radius.resolve(&radius),
 				color:     a.color,
-				amplitude: [a.amplitude[0].resolve(&cx), a.amplitude[1].resolve(&cy)],
+				amplitude: Vec2::new(a.amplitude[0].resolve(&cx), a.amplitude[1].resolve(&cy)),
 				frequency: a.frequency,
 				phase:     a.phase,
 			})

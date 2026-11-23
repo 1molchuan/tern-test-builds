@@ -152,7 +152,7 @@ fn still<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
 
 /// `r` in the px of a container whose border box is at `origin`.
 fn local(r: Rect, origin: Rect) -> Rect {
-	Rect::new(r.x - origin.x, r.y - origin.y, r.w, r.h)
+	r - origin.origin()
 }
 
 /// Element `el`'s laid-out box (window px), when it has a size.
@@ -330,7 +330,8 @@ fn fade_out<A: 'static>(
 	ms: f64,
 ) {
 	// Absolute boxes are placed from the padding box.
-	let [top, _, _, left] = ui.node(container).layout().border;
+	let border = ui.node(container).layout().border;
+	let (top, left) = (border.top, border.left);
 	ui.remove_attr(el, "data-id");
 	ui.set_attr(el, "inert", "");
 	ui.set_attr(el, "aria-hidden", "true");
@@ -462,14 +463,23 @@ fn animate<A: 'static>(ui: &mut Ui<A>, movers: &[Mover], ms: f64, unzoom: f64) -
 			.iter()
 			.map(|&e| layout::place(m.travel, m.carrier, e))
 			.collect();
-		let idle = places.iter().all(|([x, y], [sx, sy])| {
-			x.abs() < 0.25 && y.abs() < 0.25 && (sx - 1.0).abs() < 1e-4 && (sy - 1.0).abs() < 1e-4
+		let idle = places.iter().all(|(offset, scale)| {
+			offset.x.abs() < 0.25
+				&& offset.y.abs() < 0.25
+				&& (scale.x - 1.0).abs() < 1e-4
+				&& (scale.y - 1.0).abs() < 1e-4
 		});
 		if !idle || m.enters {
-			let keys = places.iter().zip(&samples).map(|(([x, y], [sx, sy]), &e)| {
+			let keys = places.iter().zip(&samples).map(|((offset, scale), &e)| {
 				let frame = Frame::new().set(Property::TransformOrigin, "0px 0px").set(
 					Property::Transform,
-					format!("translate({:.3}px,{:.3}px) scale({sx:.6},{sy:.6})", x * unzoom, y * unzoom),
+					format!(
+						"translate({:.3}px,{:.3}px) scale({:.6},{:.6})",
+						offset.x * unzoom,
+						offset.y * unzoom,
+						scale.x,
+						scale.y
+					),
 				);
 				if m.enters {
 					frame.set(Property::Opacity, format!("{e:.4}"))
@@ -485,10 +495,11 @@ fn animate<A: 'static>(ui: &mut Ui<A>, movers: &[Mover], ms: f64, unzoom: f64) -
 		let counter: Vec<_> = samples
 			.iter()
 			.map(|&e| {
-				let [sx, sy] = m.travel.scale(e);
-				Frame::new()
-					.set(Property::TransformOrigin, "0px 0px")
-					.set(Property::Transform, format!("scale({:.6},{:.6})", 1.0 / sx, 1.0 / sy))
+				let scale = m.travel.scale(e);
+				Frame::new().set(Property::TransformOrigin, "0px 0px").set(
+					Property::Transform,
+					format!("scale({:.6},{:.6})", 1.0 / scale.x, 1.0 / scale.y),
+				)
 			})
 			.collect();
 		let kids: Vec<NodeId> = ui

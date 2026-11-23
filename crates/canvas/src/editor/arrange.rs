@@ -5,12 +5,12 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use glam::{DAffine2, DVec2};
 use stencil_hash::HashSet;
+use stencil_math::{DAffine2, DVec2};
 
 use super::{Core, transform};
 use crate::{
-	geom::Rect,
+	geom::DRect,
 	model::{Change, Id, Kind, Op, Shape, ZIndex},
 };
 
@@ -56,7 +56,7 @@ fn movable(core: &Core) -> Vec<Id> {
 /// The movable selection with each shape's page box, for laying out:
 /// shapes without a box (empty groups) and arrows bound at an end (they
 /// follow their shapes) left out.
-fn boxes(core: &Core) -> Vec<(Id, Rect)> {
+fn boxes(core: &Core) -> Vec<(Id, DRect)> {
 	movable(core)
 		.into_iter()
 		.filter(|&id| match core.doc.shape(id).map(|s| &s.kind) {
@@ -73,17 +73,17 @@ struct Axis(bool);
 
 impl Axis {
 	/// Where `r` starts along the axis.
-	const fn start(self, r: Rect) -> f64 {
+	const fn start(self, r: DRect) -> f64 {
 		if self.0 { r.x } else { r.y }
 	}
 
 	/// How long `r` is along the axis.
-	const fn len(self, r: Rect) -> f64 {
+	const fn len(self, r: DRect) -> f64 {
 		if self.0 { r.w } else { r.h }
 	}
 
 	/// Where `r` ends along the axis.
-	fn end(self, r: Rect) -> f64 {
+	fn end(self, r: DRect) -> f64 {
 		self.start(r) + self.len(r)
 	}
 
@@ -238,7 +238,7 @@ pub fn distribute(core: &mut Core, horizontal: bool) -> bool {
 		if items.len() < 3 {
 			return false;
 		}
-		let least = |key: &dyn Fn(Rect) -> f64| {
+		let least = |key: &dyn Fn(DRect) -> f64| {
 			(0..items.len())
 				.min_by(|&i, &j| key(items[i].1).total_cmp(&key(items[j].1)))
 				.unwrap_or(0)
@@ -251,7 +251,7 @@ pub fn distribute(core: &mut Core, horizontal: bool) -> bool {
 		items.swap_remove(first);
 	};
 	let (first_box, last_box) = (items[first].1, items[last].1);
-	let mut middle: Vec<(Id, Rect)> = items
+	let mut middle: Vec<(Id, DRect)> = items
 		.iter()
 		.enumerate()
 		.filter(|&(i, _)| i != first && i != last)
@@ -324,10 +324,9 @@ pub fn pack(core: &mut Core) -> bool {
 	});
 	let widest = items.iter().map(|(_, r)| r.w).fold(0.0, f64::max);
 	let width = (area / 0.95).sqrt().ceil().max(widest);
-	// Struct literals: a space may shrink below zero width, which
-	// `Rect::new` would flip into a usable one.
-	let mut spaces = vec![Rect { x: all.x, y: all.y, w: width, h: f64::INFINITY }];
-	let mut placed: Vec<(Id, Rect, DVec2)> = Vec::with_capacity(items.len());
+	// A space may shrink below zero width as items are placed; keep the raw box.
+	let mut spaces = vec![DRect { w: width, h: f64::INFINITY, ..all }];
+	let mut placed: Vec<(Id, DRect, DVec2)> = Vec::with_capacity(items.len());
 	for &(id, r) in &items {
 		let Some(i) = (0..spaces.len())
 			.rev()
@@ -336,7 +335,7 @@ pub fn pack(core: &mut Core) -> bool {
 			continue;
 		};
 		let s = spaces[i];
-		placed.push((id, r, s.min()));
+		placed.push((id, r, s.origin()));
 		let fits = |a: f64, b: f64| (a - b).abs() < 1e-9;
 		if fits(r.w, s.w) && fits(r.h, s.h) {
 			spaces.swap_remove(i);
@@ -347,14 +346,14 @@ pub fn pack(core: &mut Core) -> bool {
 			spaces[i].y += r.h + GAP;
 			spaces[i].h -= r.h + GAP;
 		} else {
-			spaces.push(Rect { x: s.x + r.w + GAP, y: s.y, w: s.w - (r.w + GAP), h: r.h });
+			spaces.push(DRect { x: s.x + r.w + GAP, w: s.w - (r.w + GAP), ..s });
 			spaces[i].y += r.h + GAP;
 			spaces[i].h -= r.h + GAP;
 		}
 	}
 	let Some(after) = placed
 		.iter()
-		.map(|&(_, r, at)| Rect { x: at.x, y: at.y, ..r })
+		.map(|&(_, r, at)| DRect::from_origin_size(at, r.size()))
 		.reduce(|a, b| a.union(&b))
 	else {
 		return false;
@@ -362,7 +361,7 @@ pub fn pack(core: &mut Core) -> bool {
 	let recenter = all.center() - after.center();
 	let ops = placed
 		.iter()
-		.filter_map(|&(id, r, at)| moved(core, id, at - r.min() + recenter))
+		.filter_map(|&(id, r, at)| moved(core, id, at - r.origin() + recenter))
 		.collect();
 	step(core, ops)
 }

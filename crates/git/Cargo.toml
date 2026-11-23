@@ -19,6 +19,7 @@ stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
+stencil-math.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-time.workspace = true

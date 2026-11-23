@@ -35,7 +35,7 @@ use wayland_protocols::wp::{
 
 use super::{Effects, region, slot_failed, still};
 use crate::{
-	Rect64, WebViewId, WebViewLook, WebViewSnapshot,
+	DRect, DVec2, WebViewId, WebViewLook, WebViewSnapshot,
 	linux::{
 		now,
 		wayland::Conn,
@@ -187,7 +187,7 @@ pub struct Presenter {
 	/// The rectangles they show (window points), as last laid out.
 	rects:      Vec<[i32; 4]>,
 	/// The page's rectangle (window points).
-	page:       Rect64,
+	page:       DRect,
 	/// The look in effect.
 	look:       WebViewLook,
 	/// The app shows it.
@@ -233,7 +233,7 @@ impl Presenter {
 			view,
 			strips: Vec::new(),
 			rects: Vec::new(),
-			page: Rect64::default(),
+			page: DRect::default(),
 			look: WebViewLook::default(),
 			visible: true,
 			mapped: false,
@@ -281,7 +281,7 @@ impl Presenter {
 	}
 
 	/// The page's rectangle (window points).
-	pub const fn page(&self) -> Rect64 {
+	pub const fn page(&self) -> DRect {
 		self.page
 	}
 
@@ -291,15 +291,15 @@ impl Presenter {
 	}
 
 	/// Where strip `strip` starts (window points).
-	pub fn strip_origin(&self, strip: usize) -> Option<(f64, f64)> {
+	pub fn strip_origin(&self, strip: usize) -> Option<DVec2> {
 		self
 			.rects
 			.get(strip)
-			.map(|r| (f64::from(r[0]), f64::from(r[1])))
+			.map(|r| DVec2::new(f64::from(r[0]), f64::from(r[1])))
 	}
 
 	/// Whether the page shows at `pos` (window points).
-	pub fn shows_at(&self, pos: crate::Point64) -> bool {
+	pub fn shows_at(&self, pos: crate::DVec2) -> bool {
 		self.showing()
 			&& self.rects.iter().any(|r| {
 				pos.x >= f64::from(r[0])
@@ -323,7 +323,7 @@ impl Presenter {
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it); goes out with the window's next commit.
-	pub fn place(&mut self, page: Rect64, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: DRect, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
 			self.look.clone_from(look);
@@ -390,8 +390,8 @@ impl Presenter {
 		let buffer = self.buffer();
 		let (bw, bh) = self.frame_size().unwrap_or((1, 1));
 		let page = self.page;
-		let sx = f64::from(bw) / page.width.max(1.0);
-		let sy = f64::from(bh) / page.height.max(1.0);
+		let sx = f64::from(bw) / page.w.max(1.0);
+		let sy = f64::from(bh) / page.h.max(1.0);
 		let origin = self.rects.first().copied().unwrap_or_default();
 		let input = self.look.interactive || self.look.wheel;
 		let alpha = (self.look.alpha.clamp(0.0, 1.0) * f64::from(u32::MAX)).round() as u32;

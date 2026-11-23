@@ -56,6 +56,7 @@ use stencil_kit::{
 	Chip, ColorPicker, ColorPickerHandle, Empty, MenuItem, Select, SelectHandle, SelectOption,
 	ToastLevel,
 };
+use stencil_math::{Rect, Size, Vec2};
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
@@ -144,9 +145,9 @@ pub struct Column {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// Where it started (chart px).
-	start: [f32; 2],
+	start: Vec2,
 	/// Where it is.
-	last:  [f32; 2],
+	last:  Vec2,
 	/// ⇧ held: select the span instead of panning.
 	span:  bool,
 	/// It moved past a click.
@@ -248,7 +249,7 @@ pub struct PlotView {
 	/// Zoom and pan.
 	zoom:      Zoom,
 	/// The chart's size (px).
-	size:      [f32; 2],
+	size:      Size,
 	/// The rows the grid has selected (their points are highlighted).
 	selected:  Span<usize>,
 	/// The hovered series and data row.
@@ -421,7 +422,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		listed: None,
 		scene: None,
 		zoom: Zoom::default(),
-		size: [0.0, 0.0],
+		size: Size::ZERO,
 		selected: 0..0,
 		hover: None,
 		drag: None,
@@ -671,7 +672,7 @@ pub fn tick(app: &mut Tern, id: u64) -> bool {
 		return false;
 	}
 	let size = chart_size(ui, view.plot.chart);
-	if (size[0] - view.plot.size[0]).abs() >= 1.0 || (size[1] - view.plot.size[1]).abs() >= 1.0 {
+	if (size.w - view.plot.size.w).abs() >= 1.0 || (size.h - view.plot.size.h).abs() >= 1.0 {
 		draw(ui, &mut view.plot);
 		return true;
 	}
@@ -828,10 +829,9 @@ const fn type_code(ty: ColumnType) -> &'static str {
 /// (`--tn-zoom`), so window px over the chart's zoom. The chart lays out in
 /// these px and the `<svg>`'s `viewBox` maps them onto the box, so its
 /// ticks, titles and marks scale with the sheet.
-fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> [f32; 2] {
+fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> Size {
 	let size = ui.box_size(chart);
-	let stencil_ui::gfx::Size { w, h } = ui.zoom_of(chart).local_size(size);
-	[w, h]
+	ui.zoom_of(chart).local_size(size)
 }
 
 /// Lays the chart out and puts it in the `<svg>` when anything it shows
@@ -843,7 +843,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	let options = options(&plot.settings);
 	let key = Drawn {
 		built: plot.built_seq,
-		size: [size[0] as i32, size[1] as i32],
+		size: [size.w as i32, size.h as i32],
 		zoom: plot.zoom,
 		options,
 		selected: plot.selected.clone(),
@@ -867,7 +867,7 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	let Some(data) = plot
 		.data
 		.as_ref()
-		.filter(|_| size[0] > 40.0 && size[1] > 40.0)
+		.filter(|_| size.w > 40.0 && size.h > 40.0)
 	else {
 		plot.scene = None;
 		for node in [plot.grid, plot.marks, plot.cursor] {
@@ -878,9 +878,9 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 		return;
 	};
 	let scene = chart::scene(data, options, plot.zoom, size);
-	ui.set_attr(plot.svg, "viewBox", format!("0 0 {:.0} {:.0}", size[0], size[1]));
+	ui.set_attr(plot.svg, "viewBox", format!("0 0 {:.0} {:.0}", size.w, size.h));
 	ui.set_attr(plot.grid, "d", scene.grid.clone());
-	let [fx, fy, fw, fh] = scene.frame;
+	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
 	for (k, v) in [("x", fx), ("y", fy), ("width", fw), ("height", fh)] {
 		ui.set_attr(plot.frame, k, format!("{v:.1}"));
 	}
@@ -949,13 +949,13 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	for t in &scene.y2_ticks {
 		text(ui, plot.ticks, fx + fw + 6.0, t.at + 3.5, "start", None, &t.text, "tk");
 	}
-	text(ui, plot.ticks, fx + fw / 2.0, size[1] - 6.0, "middle", None, &scene.x_label, "ttl");
+	text(ui, plot.ticks, fx + fw / 2.0, size.h - 6.0, "middle", None, &scene.x_label, "ttl");
 	text(ui, plot.ticks, 12.0, fy + fh / 2.0, "middle", Some(-90.0), &scene.y1_label, "ttl");
 	if scene.y2.is_some() {
 		text(
 			ui,
 			plot.ticks,
-			size[0] - 8.0,
+			size.w - 8.0,
 			fy + fh / 2.0,
 			"middle",
 			Some(90.0),
@@ -1030,10 +1030,10 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			ui.toggle_class(plot.readout, "on", true);
 			let r = ui.local_rect(plot.readout);
 			let (rw, rh) = (r.w, r.h);
-			let left = (px + 12.0).min(size[0] - rw - 4.0).max(4.0);
+			let left = (px + 12.0).min(size.w - rw - 4.0).max(4.0);
 			let above = py - rh - 10.0;
 			let top = if above >= fy { above } else { py + 12.0 };
-			let top = top.min(size[1] - rh - 4.0).max(4.0);
+			let top = top.min(size.h - rh - 4.0).max(4.0);
 			let style = InlineStyle::new()
 				.with(P::Left, left.round())
 				.with(P::Top, top.round());
@@ -1406,11 +1406,11 @@ pub fn follow_selection(app: &mut Tern, id: u64, rows: Span<usize>) {
 }
 
 /// The pointer in chart px ([`chart_size`]'s: window px over its zoom).
-fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<[f32; 2]> {
+fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<Vec2> {
 	let chart = app.stage.sqlite(id)?.plot.chart;
 	let r = app.ui.rect(chart);
 	let z = app.ui.zoom_of(chart);
-	Some([z.local(ev.x - r.x), z.local(ev.y - r.y)])
+	Some((Vec2::new(ev.x, ev.y) - r.origin()).map(|v| z.local(v)))
 }
 
 /// Press on the chart: a drag starts (⇧: a span to select).
@@ -1459,13 +1459,13 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	};
 	if let Some(drag) = plot.drag.as_mut() {
 		drag.last = at;
-		drag.moved |= (at[0] - drag.start[0]).abs() + (at[1] - drag.start[1]).abs() > 3.0;
+		drag.moved |= (at - drag.start).abs().element_sum() > 3.0;
 		if !drag.moved {
 			return;
 		}
 		if drag.span {
-			let [fx, fy, fw, fh] = scene.frame;
-			let (a, b) = (drag.start[0].min(at[0]).max(fx), drag.start[0].max(at[0]).min(fx + fw));
+			let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
+			let (a, b) = (drag.start.x.min(at.x).max(fx), drag.start.x.max(at.x).min(fx + fw));
 			ui.set_style(
 				plot.band,
 				InlineStyle::new()
@@ -1476,20 +1476,20 @@ fn moved(app: &mut Tern, id: u64, ev: &Event) {
 			);
 			ui.toggle_class(plot.band, "on", true);
 		} else {
-			let (dx, dy) = (at[0] - drag.start[0], at[1] - drag.start[1]);
+			let d = at - drag.start;
 			// Pan from the ranges at the press, through that layout's scales.
 			let start = chart::scene(data, options(&plot.settings), drag.zoom, plot.size);
 			plot.zoom = Zoom {
-				x:  Some(start.x.panned(dx)),
-				y1: Some(start.y1.panned(dy)),
-				y2: start.y2.map(|s| s.panned(dy)),
+				x:  Some(start.x.panned(d.x)),
+				y1: Some(start.y1.panned(d.y)),
+				y2: start.y2.map(|s| s.panned(d.y)),
 			};
 			plot.hover = None;
 			draw(ui, plot);
 		}
 		return;
 	}
-	let hover = chart::nearest(data, scene, at[0], at[1], 14.0);
+	let hover = chart::nearest(data, scene, at.x, at.y, 14.0);
 	if hover != plot.hover {
 		plot.hover = hover;
 		draw(ui, plot);
@@ -1517,9 +1517,9 @@ fn up(app: &mut Tern, id: u64, ev: &Event) {
 		return;
 	};
 	let picked = if !drag.moved {
-		chart::nearest(data, scene, at[0], at[1], 14.0).map(|(_, row)| row..row + 1)
+		chart::nearest(data, scene, at.x, at.y, 14.0).map(|(_, row)| row..row + 1)
 	} else if drag.span {
-		Some(chart::rows_between(data, scene, drag.start[0], at[0]))
+		Some(chart::rows_between(data, scene, drag.start.x, at.x))
 	} else {
 		None
 	};
@@ -1634,7 +1634,7 @@ pub fn zoom_by(app: &mut Tern, id: u64, factor: f64) {
 	let Some(scene) = plot.scene.as_ref() else {
 		return;
 	};
-	let [fx, fy, fw, fh] = scene.frame;
+	let Rect { x: fx, y: fy, w: fw, h: fh } = scene.frame;
 	plot.zoom = Zoom {
 		x:  Some(scene.x.zoomed(fx + fw / 2.0, factor)),
 		y1: Some(scene.y1.zoomed(fy + fh / 2.0, factor)),

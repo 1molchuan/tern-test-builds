@@ -54,7 +54,7 @@ use super::{
 	menu::rgb,
 	window::{Shared, user_dword},
 };
-use crate::{Display, Event, KeepAwake, Point64, PowerEvent, Rect64};
+use crate::{DRect, DVec2, Display, Event, KeepAwake, PowerEvent};
 
 /// Points per inch at scale 1.
 const BASE_DPI: f64 = 96.0;
@@ -197,7 +197,7 @@ pub fn displays() -> Vec<Display> {
 }
 
 /// The pointer's position in screen points.
-pub fn cursor_position() -> Option<Point64> {
+pub fn cursor_position() -> Option<DVec2> {
 	let mut cursor = POINT { x: 0, y: 0 };
 	// SAFETY: `cursor` is writable.
 	if unsafe { GetCursorPos(&mut cursor) } == 0 {
@@ -205,7 +205,7 @@ pub fn cursor_position() -> Option<Point64> {
 	}
 	// SAFETY: plain query; the nearest monitor always exists.
 	let scale = monitor_scale(unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) });
-	Some(Point64 { x: f64::from(cursor.x) / scale, y: f64::from(cursor.y) / scale })
+	Some(DVec2 { x: f64::from(cursor.x) / scale, y: f64::from(cursor.y) / scale })
 }
 
 /// Keeps the system (and the display) awake while `keep` is set, for as long
@@ -231,8 +231,8 @@ fn display(monitor: HMONITOR) -> Option<Display> {
 	}
 	let scale = monitor_scale(monitor);
 	Some(Display {
-		frame: points(info.rcMonitor, scale).into(),
-		work_area: points(info.rcWork, scale).into(),
+		frame: points(info.rcMonitor, scale).as_rect(),
+		work_area: points(info.rcWork, scale).as_rect(),
 		scale,
 		primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
 	})
@@ -251,13 +251,13 @@ fn monitor_scale(monitor: HMONITOR) -> f64 {
 }
 
 /// A virtual-screen pixel rect in points at `scale`.
-fn points(rect: RECT, scale: f64) -> Rect64 {
+fn points(rect: RECT, scale: f64) -> DRect {
 	accessory::to_points(rect.left, rect.top, rect.right, rect.bottom, scale)
 }
 
 /// The frame of window `hwnd` in screen points: its pixels divided by its
 /// scale, which is the scale of the monitor showing most of it.
-pub fn window_frame(hwnd: HWND) -> Rect64 {
+pub fn window_frame(hwnd: HWND) -> DRect {
 	let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 	// SAFETY: `rect` is writable; plain queries of the window.
 	let dpi = unsafe {
@@ -271,7 +271,7 @@ pub fn window_frame(hwnd: HWND) -> Rect64 {
 /// the scale of the display under it ([`accessory::to_pixels`]). Arriving
 /// on a monitor of another scale, the window took the system's suggested
 /// rect (`WM_DPICHANGED`, sized for the old scale), so it is placed again.
-pub fn set_window_frame(hwnd: HWND, frame: Rect64) {
+pub fn set_window_frame(hwnd: HWND, frame: DRect) {
 	let [x, y, width, height] = accessory::to_pixels(frame, &displays());
 	let place = || {
 		// SAFETY: positioning a window of this thread.

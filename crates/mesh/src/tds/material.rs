@@ -1,6 +1,8 @@
 //! `MAT_ENTRY` material blocks: colors, percentages, shading and texture
 //! maps, as 3ds Max's standard material draws them.
 
+use stencil_math::Vec2;
+
 use super::{Chunks, Reader, text};
 use crate::mesh::{Blend, Channel, Map, MapSource, Material, Wrap, resolve};
 
@@ -103,9 +105,9 @@ struct Texture {
 	/// `MAT_MAP_TILING` flags.
 	tiling: u16,
 	/// u and v scale.
-	scale:  [f32; 2],
+	scale:  Vec2,
 	/// u and v offset.
-	offset: [f32; 2],
+	offset: Vec2,
 	/// Rotation, degrees.
 	angle:  f32,
 }
@@ -280,8 +282,8 @@ fn texture(body: &[u8]) -> Option<Texture> {
 		name:   String::new(),
 		amount: 1.0,
 		tiling: 0,
-		scale:  [1.0; 2],
-		offset: [0.0; 2],
+		scale:  Vec2::ONE,
+		offset: Vec2::ZERO,
 		angle:  0.0,
 	};
 	for chunk in Chunks::new(body) {

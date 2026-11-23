@@ -2,6 +2,7 @@
 //! through [`GridHost::with_grid`] ([`run`]) and turn pointer, key, focus
 //! and drag input into selection changes, edits and [`GridEvent`]s.
 
+use stencil_math::Vec2;
 use stencil_ui::{DropOp, Event, EventKind, Key, NodeId, PointerButton, Ui};
 
 use super::{
@@ -123,15 +124,16 @@ enum Zone {
 impl Grid {
 	/// Grid-local coordinates of viewport point (`x`, `y`), in the grid's
 	/// px (window px over its zoom).
-	fn local<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> [f32; 2] {
+	fn local<A: 'static>(&self, ui: &mut Ui<A>, x: f32, y: f32) -> Vec2 {
 		let r = ui.rect(self.scroller);
 		let z = self.zoom(ui);
-		[(x - r.x) / z, (y - r.y) / z]
+		Vec2::new((x - r.x) / z, (y - r.y) / z)
 	}
 
 	/// What grid-local point `[lx, ly]` hits.
-	fn zone<A: 'static>(&self, ui: &Ui<A>, [lx, ly]: [f32; 2]) -> Zone {
-		let ([left, offset], [cw, ch]) = self.viewport(ui);
+	fn zone<A: 'static>(&self, ui: &Ui<A>, p: Vec2) -> Zone {
+		let (lx, ly) = (p.x, p.y);
+		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, y: ch }) = self.viewport(ui);
 		if lx < 0.0 || ly < 0.0 || lx >= cw || ly >= ch {
 			return Zone::None;
 		}
@@ -194,7 +196,7 @@ impl Grid {
 		// ⌃-click is the secondary click on a Mac.
 		let menu = !primary || ev.mods.secondary && !ev.mods.shift && !ev.mods.primary;
 		let local = self.local(ui, ev.x, ev.y);
-		self.pointer = [ev.x, ev.y];
+		self.pointer = Vec2::new(ev.x, ev.y);
 		let mode = SelectMode::of(ev.mods);
 		let (x, y) = (ev.x, ev.y);
 		match self.zone(ui, local) {
@@ -274,7 +276,7 @@ impl Grid {
 		let Some(drag) = &self.drag else {
 			return;
 		};
-		self.pointer = [ev.x, ev.y];
+		self.pointer = Vec2::new(ev.x, ev.y);
 		if let super::Drag::Resize { cols, x0, w0, .. } = drag {
 			let w = (w0 + (ev.x - x0) / self.zoom(ui)).max(MIN_WIDTH);
 			for c in cols.clone() {
@@ -291,17 +293,17 @@ impl Grid {
 	/// position, clamped into the body.
 	fn drag_to<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let rows_drag = matches!(self.drag, Some(super::Drag::Rows));
-		let ([_, _], [cw, ch]) = self.viewport(ui);
-		let [lx, ly] = self.local(ui, self.pointer[0], self.pointer[1]);
+		let (_, Vec2 { x: cw, y: ch }) = self.viewport(ui);
+		let Vec2 { x: lx, y: ly } = self.local(ui, self.pointer.x, self.pointer.y);
 		let head = self.head_height();
 		let lx = lx.clamp(self.columns.head, (cw - 1.0).max(self.columns.head));
 		let ly = ly.clamp(head, (ch - 1.0).max(head));
-		let p = match self.zone(ui, [lx, ly]) {
+		let p = match self.zone(ui, Vec2::new(lx, ly)) {
 			Zone::Cell(p) => p,
 			Zone::Number(row) => Pos::new(row, self.columns.shown.first().copied().unwrap_or(0)),
 			_ => {
 				// Past the last column: the last shown one.
-				let ([_, offset], _) = self.viewport(ui);
+				let (Vec2 { y: offset, .. }, _) = self.viewport(ui);
 				let (Some(row), Some(&col)) =
 					(self.row_geom(ui).at(ly, offset), self.columns.shown.last())
 				else {
@@ -329,9 +331,9 @@ impl Grid {
 
 	/// How far past the body's edges the drag pointer is, `[dx, dy]` (0
 	/// inside).
-	fn overshoot<A: 'static>(&self, ui: &mut Ui<A>) -> [f32; 2] {
-		let ([_, _], [cw, ch]) = self.viewport(ui);
-		let [lx, ly] = self.local(ui, self.pointer[0], self.pointer[1]);
+	fn overshoot<A: 'static>(&self, ui: &mut Ui<A>) -> Vec2 {
+		let (_, Vec2 { x: cw, y: ch }) = self.viewport(ui);
+		let Vec2 { x: lx, y: ly } = self.local(ui, self.pointer.x, self.pointer.y);
 		let head = self.head_height();
 		let past = |v: f32, lo: f32, hi: f32| {
 			if v < lo {
@@ -347,12 +349,12 @@ impl Grid {
 		} else {
 			past(lx, self.columns.sticky(), cw)
 		};
-		[dx, past(ly, head, ch)]
+		Vec2::new(dx, past(ly, head, ch))
 	}
 
 	/// Starts auto-scrolling while the drag pointer is past an edge.
 	fn auto_scroll<A: GridHost>(&mut self, ui: &mut Ui<A>) {
-		if self.ticking || self.overshoot(ui) == [0.0, 0.0] {
+		if self.ticking || self.overshoot(ui) == Vec2::ZERO {
 			return;
 		}
 		self.ticking = true;
@@ -366,11 +368,11 @@ impl Grid {
 		if !matches!(self.drag, Some(super::Drag::Cells | super::Drag::Rows)) {
 			return;
 		}
-		let [dx, dy] = self.overshoot(ui);
-		if [dx, dy] == [0.0, 0.0] {
+		let Vec2 { x: dx, y: dy } = self.overshoot(ui);
+		if dx == 0.0 && dy == 0.0 {
 			return;
 		}
-		let ([left, top], _) = self.viewport(ui);
+		let (Vec2 { x: left, y: top }, _) = self.viewport(ui);
 		let step = |d: f32| (d * 0.5).clamp(-TICK_MAX, TICK_MAX);
 		let z = self.zoom(ui);
 		ui.scroll_to(

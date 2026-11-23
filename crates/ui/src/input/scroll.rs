@@ -16,7 +16,7 @@ use super::{
 use crate::{
 	Document, Event, HasUi, NodeId,
 	css::{Keyword, Property},
-	layout,
+	gfx, layout,
 	paint::Hits,
 };
 
@@ -92,14 +92,17 @@ pub(super) fn snap_size(size: f32, location: f32) -> f32 {
 /// (`ScrollableArea::MaximumScrollOffset` = contents size − visible size),
 /// both extents are pixel-snapped (`scrollWidth`/`scrollHeight` and
 /// `clientWidth`/`clientHeight` are whole CSS px), so the limit is whole too.
-fn max_scroll(doc: &Document, node: NodeId) -> [f32; 2] {
-	let (size, client) = (doc.scroll_size(node), doc.client_size(node));
-	let (size, client) = ([size.w, size.h], [client.w, client.h]);
+fn max_scroll(doc: &Document, node: NodeId) -> gfx::Vec2 {
+	let size = doc.scroll_size(node);
+	let client = doc.client_size(node);
+	let size = gfx::Vec2::from(size);
+	let client = gfx::Vec2::from(client);
 	let l = &doc.node(node).layout;
-	let origin = [l.x + l.border[3], l.y + l.border[0]];
-	std::array::from_fn(|axis| {
-		(snap_size(size[axis], origin[axis]) - snap_size(client[axis], origin[axis])).max(0.0)
-	})
+	let origin = gfx::Vec2::new(l.x + l.border.left, l.y + l.border.top);
+	gfx::Vec2::new(
+		(snap_size(size.x, origin.x) - snap_size(client.x, origin.x)).max(0.0),
+		(snap_size(size.y, origin.y) - snap_size(client.y, origin.y)).max(0.0),
+	)
 }
 
 impl Document {
@@ -107,7 +110,7 @@ impl Document {
 	/// pixel-snapped `scrollWidth − clientWidth` / `scrollHeight −
 	/// clientHeight`, as browsers clamp `scrollTop` writes. Reads current
 	/// layout (call after [`Document::flush`]).
-	pub fn max_scroll(&self, node: NodeId) -> [f32; 2] {
+	pub fn max_scroll(&self, node: NodeId) -> gfx::Vec2 {
 		max_scroll(self, node)
 	}
 
@@ -135,7 +138,7 @@ impl Document {
 		}
 		let max = max_scroll(self, node);
 		let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-		let mut to = [finite(left).clamp(0.0, max[0]), finite(top).clamp(0.0, max[1])];
+		let mut to = gfx::Vec2::new(finite(left), finite(top)).clamp(gfx::Vec2::ZERO, max);
 		let current = self.node(node).scroll;
 		if let Some(snapped) = snap::target(self, node, current, to, [true; 2], Strategy::EndPosition)
 		{
@@ -149,7 +152,7 @@ impl Document {
 /// Moves `node`'s scroll offset to `to` for a script: animated when `smooth`,
 /// else immediately with a queued Scroll event. Replaces a running smooth
 /// scroll and ends snap tracking of a user scroll of `node`.
-fn scroll_programmatically(doc: &mut Document, node: NodeId, to: [f32; 2], smooth: bool) {
+fn scroll_programmatically(doc: &mut Document, node: NodeId, to: gfx::Vec2, smooth: bool) {
 	let current = doc.node(node).scroll;
 	doc.input.cancel_wheel(node);
 	snap::forget(doc, node);
@@ -162,7 +165,7 @@ fn scroll_programmatically(doc: &mut Document, node: NodeId, to: [f32; 2], smoot
 	}
 	smooth::cancel(doc, node);
 	if to != current {
-		doc.set_scroll(node, to[0], to[1]);
+		doc.set_scroll(node, to.x, to.y);
 		queue(doc, EventKind::Scroll, node);
 	}
 }
@@ -244,7 +247,7 @@ impl Document {
 		let size = self.box_size(node);
 		// Offsets already chosen for inner containers (animated ones have not
 		// moved yet).
-		let mut chosen: SmallVec<[(NodeId, [f32; 2]); 4]> = SmallVec::new();
+		let mut chosen: SmallVec<[(NodeId, gfx::Vec2); 4]> = SmallVec::new();
 		let mut at = node;
 		while Some(at) != root
 			&& let Some(scroller) = layout::layout_parent(self, at)
@@ -263,8 +266,7 @@ impl Document {
 					.iter()
 					.find(|c| c.0 == inner)
 					.map_or_else(|| self.node(inner).scroll, |c| c.1);
-				offset[0] -= scroll[0];
-				offset[1] -= scroll[1];
+				offset -= scroll;
 				between = layout::layout_parent(self, inner);
 			}
 			let n = self.node(scroller);
@@ -272,20 +274,26 @@ impl Document {
 			let current = n.scroll;
 			let client = self.client_size(scroller);
 			let style = &n.style.computed;
-			let pad = [
+			let pad = gfx::Insets::new(
 				style.px(Property::ScrollPaddingTop, client.h),
 				style.px(Property::ScrollPaddingRight, client.w),
 				style.px(Property::ScrollPaddingBottom, client.h),
 				style.px(Property::ScrollPaddingLeft, client.w),
-			];
+			);
 			// Relative to the visible padding box.
-			let x = offset[0] - border[3] - current[0];
-			let y = offset[1] - border[0] - current[1];
+			let x = offset.x - border.left - current.x;
+			let y = offset.y - border.top - current.y;
 			let max = max_scroll(self, scroller);
-			let left =
-				align_axis(x, x + size.w, pad[3], client.w - pad[1], current[0], ScrollBlock::Nearest);
-			let top = align_axis(y, y + size.h, pad[0], client.h - pad[2], current[1], block);
-			let clamped = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
+			let left = align_axis(
+				x,
+				x + size.w,
+				pad.left,
+				client.w - pad.right,
+				current.x,
+				ScrollBlock::Nearest,
+			);
+			let top = align_axis(y, y + size.h, pad.top, client.h - pad.bottom, current.y, block);
+			let clamped = gfx::Vec2::new(left, top).clamp(gfx::Vec2::ZERO, max);
 			let snapped =
 				snap::target(self, scroller, current, clamped, [true; 2], Strategy::EndPosition);
 			let next = snapped.unwrap_or(clamped);
@@ -301,7 +309,7 @@ impl Document {
 	/// browser does after content shrinks, and on `scrollTop` writes). Brings
 	/// layout up to date first. Queues a Scroll event when the offset changed.
 	pub fn clamp_scroll(&mut self, node: NodeId) {
-		if self.node(node).scroll == [0.0, 0.0] {
+		if self.node(node).scroll == gfx::Vec2::ZERO {
 			return;
 		}
 		self.flush();
@@ -313,13 +321,13 @@ impl Document {
 	/// overflow it scrolled (a box that narrows keeps no stale offset).
 	pub(crate) fn clamp_scroll_offset(&mut self, node: NodeId) {
 		let current = self.node(node).scroll;
-		if current == [0.0, 0.0] {
+		if current == gfx::Vec2::ZERO {
 			return;
 		}
 		let max = max_scroll(self, node);
-		let next = [current[0].clamp(0.0, max[0]), current[1].clamp(0.0, max[1])];
+		let next = current.clamp(gfx::Vec2::ZERO, max);
 		if next != current {
-			self.set_scroll(node, next[0], next[1]);
+			self.set_scroll(node, next.x, next.y);
 			queue(self, EventKind::Scroll, node);
 		}
 	}
@@ -329,7 +337,7 @@ impl Document {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Scroller {
 	/// Maximum scroll offset per axis (scrollable overflow minus client size).
-	pub(super) max:  [f32; 2],
+	pub(super) max:  gfx::Vec2,
 	/// Whether the user may scroll each axis (`overflow: auto | scroll`).
 	pub(super) user: [bool; 2],
 }
@@ -338,9 +346,9 @@ pub(super) struct Scroller {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Wheel {
 	/// Pointer position, viewport CSS px.
-	pub(super) pos:      [f32; 2],
+	pub(super) pos:      gfx::Vec2,
 	/// Deltas in CSS px (web convention).
-	pub(super) delta:    [f32; 2],
+	pub(super) delta:    gfx::Vec2,
 	/// Pixel-precise (trackpad).
 	pub(super) precise:  bool,
 	/// Gesture phase.
@@ -413,20 +421,20 @@ pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
 pub(super) fn apply(
 	doc: &mut Document,
 	path: &[NodeId],
-	mut delta: [f32; 2],
-) -> (Option<NodeId>, [f32; 2]) {
+	mut delta: gfx::Vec2,
+) -> (Option<NodeId>, gfx::Vec2) {
 	let mut first = None;
 	for &node in path {
-		if delta == [0.0, 0.0] {
+		if delta == gfx::Vec2::ZERO {
 			break;
 		}
-		let stops = stops_chain(doc, node, delta.map(|d| d != 0.0));
+		let stops = stops_chain(doc, node, [delta.x != 0.0, delta.y != 0.0]);
 		let moved = scroller(doc, node).is_some_and(|s| take(doc, node, s, &mut delta));
 		if moved && first.is_none() {
 			first = Some(node);
 		}
 		if stops {
-			delta = [0.0; 2];
+			delta = gfx::Vec2::ZERO;
 		}
 	}
 	(first, delta)
@@ -434,7 +442,7 @@ pub(super) fn apply(
 
 /// Scrolls `node` (`scroller`) by what it can take of `delta`, leaving the
 /// rest in `delta`; returns whether it moved.
-fn take(doc: &mut Document, node: NodeId, scroller: Scroller, delta: &mut [f32; 2]) -> bool {
+fn take(doc: &mut Document, node: NodeId, scroller: Scroller, delta: &mut gfx::Vec2) -> bool {
 	let old = doc.node(node).scroll;
 	let mut new = old;
 	for axis in 0..2 {
@@ -450,7 +458,7 @@ fn take(doc: &mut Document, node: NodeId, scroller: Scroller, delta: &mut [f32; 
 	}
 	smooth::cancel(doc, node);
 	snap::scrolled(doc, node, old);
-	doc.set_scroll(node, new[0], new[1]);
+	doc.set_scroll(node, new.x, new.y);
 	doc.node_mut(node).input.last_scroll = doc.now;
 	if !doc.input.scrolling.contains(&node) {
 		doc.input.scrolling.push(node);
@@ -481,7 +489,7 @@ const fn snap_wait(phase: ScrollPhase, momentum: ScrollPhase) -> Option<f64> {
 /// animates straight to the next snap position (see [`snap_wheel_tick`]).
 /// Returns whether a box moved or accepted pending wheel travel, and the
 /// delta no box took (see [`apply`]).
-fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [f32; 2]) {
+fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, gfx::Vec2) {
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || wheel.phase == ScrollPhase::Began {
 		doc.input.latch = None;
@@ -500,7 +508,7 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 		wheel_smooth::reverse(doc, &path, wheel.delta);
 	}
 	if mouse && !wheel.precise && snap_wheel_tick(doc, &path, wheel.delta) {
-		return (true, [0.0; 2]);
+		return (true, gfx::Vec2::ZERO);
 	}
 	if wheel.phase == ScrollPhase::Began {
 		if let Some(&first) = path.iter().find(|&&n| scroller(doc, n).is_some()) {
@@ -535,10 +543,10 @@ fn scroll_default(doc: &mut Document, target: NodeId, wheel: &Wheel) -> (bool, [
 pub(super) fn pan(
 	doc: &mut Document,
 	node: NodeId,
-	delta: [f32; 2],
+	delta: gfx::Vec2,
 	phase: ScrollPhase,
 	momentum: ScrollPhase,
-) -> [f32; 2] {
+) -> gfx::Vec2 {
 	if phase == ScrollPhase::Began {
 		smooth::cancel(doc, node);
 		snap::forget(doc, node);
@@ -548,15 +556,16 @@ pub(super) fn pan(
 	let new = doc.node(node).scroll;
 	snap::set_wait(doc, &[node], snap_wait(phase, momentum), momentum != ScrollPhase::None);
 	// Rounding leaves crumbs when the whole delta was taken.
-	[0, 1].map(|axis| {
+	let rest = |axis: usize| {
 		let rest = delta[axis] - (new[axis] - old[axis]);
 		if rest.abs() < 1e-3 { 0.0 } else { rest }
-	})
+	};
+	gfx::Vec2::new(rest(0), rest(1))
 }
 
 /// Scrolls `node` alone by `delta`, clamped to its range, without chaining.
 /// Returns whether it moved.
-pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: [f32; 2]) -> bool {
+pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: gfx::Vec2) -> bool {
 	apply(doc, &[node], delta).0.is_some()
 }
 
@@ -566,7 +575,7 @@ pub(super) fn scroll_alone(doc: &mut Document, node: NodeId, delta: [f32; 2]) ->
 /// snap position ahead, animates it there ([`snap::wheel_tick`]; the next
 /// tick continues from that target) and returns true. Otherwise the tick is
 /// left to plain scrolling.
-fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool {
+fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: gfx::Vec2) -> bool {
 	for &node in path {
 		if let Some(sc) = scroller(doc, node) {
 			let base = smooth::target(doc, node)
@@ -586,7 +595,7 @@ fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool
 				return true;
 			}
 		}
-		if stops_chain(doc, node, delta.map(|d| d != 0.0)) {
+		if stops_chain(doc, node, [delta.x != 0.0, delta.y != 0.0]) {
 			return false;
 		}
 	}
@@ -600,7 +609,7 @@ pub(super) struct Ticks {
 	/// The element the ticks go to.
 	target: NodeId,
 	/// Where the pointer rests, viewport CSS px.
-	pos:    [f32; 2],
+	pos:    gfx::Vec2,
 	/// The modifier keys the ticks hold.
 	mods:   Modifiers,
 	/// Document time (ms) of the last tick.
@@ -609,7 +618,7 @@ pub(super) struct Ticks {
 
 /// Ends the mouse-wheel transaction on a press (`moved_to` is `None`) or a
 /// pointer move away from where it scrolls.
-pub(super) fn end_ticks(doc: &mut Document, moved_to: Option<[f32; 2]>) {
+pub(super) fn end_ticks(doc: &mut Document, moved_to: Option<gfx::Vec2>) {
 	if doc
 		.input
 		.wheel_ticks
@@ -708,8 +717,8 @@ pub(super) fn wheel<A: HasUi>(app: &mut A, hit: impl Fn(&Document) -> Hits, whee
 		return true;
 	}
 	let mut event = Event::new(EventKind::Wheel, target);
-	event.x = wheel.pos[0];
-	event.y = wheel.pos[1];
+	event.x = wheel.pos.x;
+	event.y = wheel.pos.y;
 	event.delta = wheel.delta;
 	event.precise = wheel.precise;
 	event.phase = wheel.phase;

@@ -14,6 +14,7 @@ parking_lot.workspace = true
 prost.workspace = true
 stencil-color.workspace = true
 stencil-image.workspace = true
+stencil-math.workspace = true
 # Viewers name keys by W3C `KeyboardEvent.code` (`keys::Code::from_key`).
 stencil-input.workspace = true
 tracing.workspace = true

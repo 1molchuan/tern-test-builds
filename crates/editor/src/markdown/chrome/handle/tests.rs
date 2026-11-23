@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_math::Vec2;
 use stencil_ui::{
 	EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Rect,
 };
@@ -69,7 +70,7 @@ fn glide(app: &mut App, clock: &mut Clock, x: f32, from: f32, to: f32) -> f32 {
 }
 
 /// Hovers the block at `pos` and returns the grip's center.
-fn grip_of(app: &mut App, clock: &mut Clock, pos: usize) -> (f32, f32) {
+fn grip_of(app: &mut App, clock: &mut Clock, pos: usize) -> Vec2 {
 	let el = dom_at(app, pos);
 	let r = rect(app, el);
 	pointer(app, "move", r.x + 8.0, r.y + 4.0);
@@ -78,7 +79,7 @@ fn grip_of(app: &mut App, clock: &mut Clock, pos: usize) -> (f32, f32) {
 	assert_eq!(h.block.map(|b| b.0), Some(pos), "the handle is beside the hovered block");
 	let grip = h.els.expect("mounted").grip;
 	let g = rect(app, grip);
-	(g.x + g.w / 2.0, g.y + g.h / 2.0)
+	g.center()
 }
 
 /// The texts of `els` in the order they show, top to bottom.
@@ -139,7 +140,7 @@ fn the_order_shown_while_dragging_is_the_order_dropped() {
 	let before: Vec<Rect> = els.iter().map(|(el, _)| rect(&mut app, *el)).collect();
 	let p1 = pos_of(&mut app, 1);
 	let rebuilt = app.md().rebuilt();
-	let (gx, gy) = grip_of(&mut app, &mut clock, p1);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p1);
 	pointer(&mut app, "down", gx, gy);
 	// Down in steps until the lifted block's middle passes P3's (P3 slid
 	// up into P2's place) but not P4's.
@@ -185,7 +186,7 @@ fn escape_cancels_and_everything_slides_back() {
 	let els = blocks(&mut app);
 	let before: Vec<Rect> = els.iter().map(|(el, _)| rect(&mut app, *el)).collect();
 	let p4 = pos_of(&mut app, 4);
-	let (gx, gy) = grip_of(&mut app, &mut clock, p4);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p4);
 	pointer(&mut app, "down", gx, gy);
 	let y = glide(&mut app, &mut clock, gx, gy, before[1].y - 6.0);
 	clock.run(&mut app, 300.0);
@@ -208,7 +209,7 @@ fn leaving_the_pane_cancels() {
 	let mut app = app(SIX);
 	let mut clock = Clock(16.0);
 	let p2 = pos_of(&mut app, 2);
-	let (gx, gy) = grip_of(&mut app, &mut clock, p2);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p2);
 	pointer(&mut app, "down", gx, gy);
 	pointer(&mut app, "move", gx, gy + 40.0);
 	clock.run(&mut app, 16.0);
@@ -231,7 +232,7 @@ fn a_nested_item_stays_in_its_list() {
 	let list = doc.child(0);
 	let b = list.child(1);
 	let b1 = 1 + list.child(0).node_size() + 1 + b.child(0).node_size() + 1;
-	let (gx, gy) = grip_of(&mut app, &mut clock, b1);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, b1);
 	pointer(&mut app, "down", gx, gy);
 	// Far below the list, past "After".
 	let y = glide(&mut app, &mut clock, gx, gy, gy + 360.0);
@@ -262,7 +263,7 @@ fn a_selection_holding_the_block_drags_all_its_blocks() {
 	assert!(app.ui.has_class(els[1].0, "mde-picked") && app.ui.has_class(els[2].0, "mde-picked"));
 	assert!(!app.ui.has_class(els[3].0, "mde-picked"));
 	let before: Vec<Rect> = els.iter().map(|(el, _)| rect(&mut app, *el)).collect();
-	let (gx, gy) = grip_of(&mut app, &mut clock, p1);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p1);
 	pointer(&mut app, "down", gx, gy);
 	let target = before[5].y + before[5].h * 0.75;
 	let y = glide(&mut app, &mut clock, gx, gy, target);
@@ -285,7 +286,7 @@ fn reduced_motion_lands_at_once() {
 	let els = blocks(&mut app);
 	let before: Vec<Rect> = els.iter().map(|(el, _)| rect(&mut app, *el)).collect();
 	let p0 = pos_of(&mut app, 0);
-	let (gx, gy) = grip_of(&mut app, &mut clock, p0);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p0);
 	pointer(&mut app, "down", gx, gy);
 	let mid = |r: Rect| r.y + r.h / 2.0;
 	let target = gy + f32::midpoint(mid(before[1]), mid(before[2])) - mid(before[0]);
@@ -304,7 +305,7 @@ fn the_grip_opens_the_block_menu_inside_the_pane() {
 	let mut app = app(SIX);
 	let mut clock = Clock(16.0);
 	let p5 = pos_of(&mut app, 5);
-	let (gx, gy) = grip_of(&mut app, &mut clock, p5);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p5);
 	pointer(&mut app, "down", gx, gy);
 	pointer(&mut app, "up", gx, gy);
 	clock.run(&mut app, 16.0);
@@ -392,7 +393,7 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	}
 	for (k, pos) in near.into_iter().enumerate() {
 		let pos = pos.expect("a block near the edge");
-		let (gx, gy) = grip_of(&mut app, &mut clock, pos);
+		let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, pos);
 		pointer(&mut app, "down", gx, gy);
 		pointer(&mut app, "up", gx, gy);
 		clock.run(&mut app, 300.0);
@@ -427,10 +428,13 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	let r = ui.rect_now(el);
 	let pane = super::super::place::pane(ui, md.root);
 	let dy = r.y - (pane.y + pane.h / 2.0);
-	let [sx, sy] = ui.node(md.root).scroll;
+	let (sx, sy) = {
+		let s = ui.node(md.root).scroll;
+		(s.x, s.y)
+	};
 	ui.set_scroll(md.root, sx, sy + dy);
 	clock.run(&mut app, 16.0);
-	let (gx, gy) = grip_of(&mut app, &mut clock, pos);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, pos);
 	pointer(&mut app, "down", gx, gy);
 	pointer(&mut app, "up", gx, gy);
 	clock.run(&mut app, 300.0);
@@ -535,7 +539,7 @@ fn copy_link_to_heading_and_plus() {
 	// The heading's menu copies its link.
 	let p0 = pos_of(&mut app, 0);
 	app.key(Key::Escape);
-	let (gx, gy) = grip_of(&mut app, &mut clock, p0);
+	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p0);
 	pointer(&mut app, "down", gx, gy);
 	pointer(&mut app, "up", gx, gy);
 	clock.run(&mut app, 16.0);

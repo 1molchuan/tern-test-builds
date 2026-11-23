@@ -14,8 +14,8 @@
 
 use std::{f32::consts::TAU, ops::Range};
 
-use glam::{Mat3, Quat, Vec2, Vec3};
 use stencil_color::Rgba8;
+use stencil_math::{Mat3, Quat, Vec2, Vec3};
 
 use super::{syntax::Fields, text};
 use crate::{Files, polygon::Triangulator};
@@ -41,7 +41,7 @@ pub struct Polys {
 	/// Color per corner, when the node has colors.
 	pub colors:  Option<Vec<Rgba8>>,
 	/// Texture coordinates per corner, when the shape is textured.
-	pub uvs:     Option<Vec<[f32; 2]>>,
+	pub uvs:     Option<Vec<Vec2>>,
 	/// Given normals per corner (local); None: computed per `crease`.
 	pub normals: Option<Vec<Vec3>>,
 	/// `creaseAngle`: 0 flat, π or more fully smooth.
@@ -190,14 +190,14 @@ impl Polys {
 	/// extrusion cap with a concave cross-section fills only its inside.
 	pub fn triangulate(
 		&self,
-		corners: &[[f32; 3]],
+		corners: &[Vec3],
 		triangulator: &mut Triangulator,
 		out: &mut Vec<u32>,
 	) -> usize {
 		if !self.convex || corners.len() != 4 {
 			return triangulator.run(corners, out);
 		}
-		let p = |k: usize| Vec3::from(corners[k]);
+		let p = |k: usize| corners[k];
 		let normal = |a: usize, b: usize, c: usize| (p(b) - p(a)).cross(p(c) - p(a));
 		let unfolded = |[a, b, c, d]: [usize; 4]| normal(a, b, c).dot(normal(a, c, d)) > 0.0;
 		let along_13 = [1, 2, 3, 0];
@@ -507,9 +507,9 @@ struct Mapping {
 
 impl Mapping {
 	/// The texture coordinate of `p`.
-	fn at(&self, p: Vec3) -> [f32; 2] {
+	fn at(&self, p: Vec3) -> Vec2 {
 		let (min, s, t) = (self.min, self.s, self.t);
-		[(p[s] - min[s]) * self.scale, (p[t] - min[t]) * self.scale]
+		Vec2::new((p[s] - min[s]) * self.scale, (p[t] - min[t]) * self.scale)
 	}
 }
 
@@ -578,7 +578,7 @@ fn indexed_faces<'a>(node: impl Fields<'a>, textured: bool, partial: bool) -> (P
 				let uv = match &tex {
 					Some(tex) => pick(true, tex_index, pos, face, point)
 						.and_then(|i| tex.get(i))
-						.map_or_default(|v| v.to_array()),
+						.map_or_default(|v| *v),
 					None => mapping.as_ref().map_or_default(|m| m.at(points[point])),
 				};
 				out.push(uv);
@@ -638,7 +638,7 @@ struct Solid {
 	/// Normal per point.
 	normals: Vec<Vec3>,
 	/// Texture coordinate per point.
-	uvs:     Vec<[f32; 2]>,
+	uvs:     Vec<Vec2>,
 }
 
 impl Solid {
@@ -656,7 +656,7 @@ impl Solid {
 	}
 
 	/// Adds a point.
-	fn point(&mut self, p: Vec3, normal: Vec3, uv: [f32; 2]) -> u32 {
+	fn point(&mut self, p: Vec3, normal: Vec3, uv: Vec2) -> u32 {
 		self.polys.points.push(p);
 		self.normals.push(normal);
 		self.uvs.push(uv);
@@ -686,7 +686,11 @@ impl Solid {
 			for i in 0..=SEGMENTS {
 				let (sin, cos) = (TAU * i as f32 / SEGMENTS as f32).sin_cos();
 				let normal = Vec3::new(-n.x * sin, n.y, -n.x * cos).normalize_or_zero();
-				self.point(Vec3::new(-r * sin, y, -r * cos), normal, [i as f32 / SEGMENTS as f32, t]);
+				self.point(
+					Vec3::new(-r * sin, y, -r * cos),
+					normal,
+					Vec2::new(i as f32 / SEGMENTS as f32, t),
+				);
 			}
 		}
 		let width = SEGMENTS as u32 + 1;
@@ -726,7 +730,7 @@ impl Solid {
 				} else {
 					0.5 + z / (2.0 * r)
 				};
-				self.point(Vec3::new(x, y, z), normal, [0.5 + x / (2.0 * r), t])
+				self.point(Vec3::new(x, y, z), normal, Vec2::new(0.5 + x / (2.0 * r), t))
 			})
 			.collect();
 		if !up {
@@ -761,10 +765,11 @@ fn cuboid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing> {
 	];
 	for (n, u, v) in sides {
 		let ids = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(su, sv)| {
-			solid.point((n + u * su + v * sv) * half, n, [
-				f32::midpoint(su, 1.0),
-				f32::midpoint(sv, 1.0),
-			])
+			solid.point(
+				(n + u * su + v * sv) * half,
+				n,
+				Vec2::new(f32::midpoint(su, 1.0), f32::midpoint(sv, 1.0)),
+			)
 		});
 		solid.face(&ids);
 	}
@@ -881,8 +886,8 @@ fn elevation_grid<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, No
 				if let Some(out) = &mut polys.uvs {
 					let (px, pz) = (point % xd, point / xd);
 					let uv = match &tex {
-						Some(tex) => tex.get(point).map_or_default(|v| v.to_array()),
-						None => [px as f32 / (xd - 1) as f32, pz as f32 / (zd - 1) as f32],
+						Some(tex) => tex.get(point).map_or_default(|v| *v),
+						None => Vec2::new(px as f32 / (xd - 1) as f32, pz as f32 / (zd - 1) as f32),
 					};
 					out.push(uv);
 				}
@@ -1114,7 +1119,7 @@ fn extrusion<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing
 	}
 	let u = arc_fractions(&cross, |a, b| a.distance(b));
 	let v = arc_fractions(&spine, |a, b| a.distance(b));
-	let face = |polys: &mut Polys, corners: &[(usize, [f32; 2])]| {
+	let face = |polys: &mut Polys, corners: &[(usize, Vec2)]| {
 		for &(p, uv) in corners {
 			polys.corners.push(p as u32);
 			if let Some(uvs) = &mut polys.uvs {
@@ -1125,7 +1130,7 @@ fn extrusion<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing
 	};
 	for i in 0..ns - 1 {
 		for j in 0..nc - 1 {
-			let id = |i: usize, j: usize| (i * nc + j, [u[j], v[i]]);
+			let id = |i: usize, j: usize| (i * nc + j, Vec2::new(u[j], v[i]));
 			face(&mut polys, &[id(i, j), id(i, j + 1), id(i + 1, j + 1), id(i + 1, j)]);
 		}
 	}
@@ -1139,9 +1144,9 @@ fn extrusion<'a>(node: impl Fields<'a>, textured: bool) -> Result<Polys, Nothing
 		let size = (max - min).max_element();
 		let cap_uv = |c: Vec2| {
 			if size > 0.0 {
-				((c - min) / size).to_array()
+				(c - min) / size
 			} else {
-				[0.0; 2]
+				Vec2::ZERO
 			}
 		};
 		if node.flag(b"beginCap", true) {
@@ -1185,7 +1190,7 @@ mod tests {
 			"IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 1 1 0, 10 0 0] } coordIndex [0 \
 			 1 2] }",
 		);
-		assert_eq!(p.uvs.unwrap(), [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1]]);
+		assert_eq!(p.uvs.unwrap(), [Vec2::ZERO, Vec2::new(0.1, 0.0), Vec2::new(0.1, 0.1)]);
 	}
 
 	#[test]
@@ -1261,9 +1266,9 @@ mod tests {
 		let mut start = 6 * 4;
 		for &size in &p.sizes[6..] {
 			let run = start..start + size as usize;
-			let corners: Vec<[f32; 3]> = p.corners[run.clone()]
+			let corners: Vec<Vec3> = p.corners[run.clone()]
 				.iter()
-				.map(|&k| p.points[k as usize].to_array())
+				.map(|&k| p.points[k as usize])
 				.collect();
 			out.clear();
 			assert_eq!(p.triangulate(&corners, &mut tri, &mut out), 4);
@@ -1272,7 +1277,7 @@ mod tests {
 				.0
 				.iter()
 				.map(|t| {
-					let [a, b, c] = t.map(|k| Vec3::from(corners[k as usize]));
+					let [a, b, c] = t.map(|k| corners[k as usize]);
 					(b - a).cross(c - a).length() * 0.5
 				})
 				.sum();
@@ -1340,16 +1345,31 @@ mod tests {
 	fn convex_quads_split_along_their_shorter_diagonal() {
 		let convex = Polys { convex: true, ..Polys::default() };
 		let (mut out, mut tri) = (Vec::new(), Triangulator::default());
-		let kite = [[0.0, 0.0, 0.0], [2.0, -0.5, 0.0], [4.0, 0.0, 0.0], [2.0, 0.5, 0.0]];
+		let kite = [
+			Vec3::ZERO,
+			Vec3::new(2.0, -0.5, 0.0),
+			Vec3::new(4.0, 0.0, 0.0),
+			Vec3::new(2.0, 0.5, 0.0),
+		];
 		assert_eq!(convex.triangulate(&kite, &mut tri, &mut out), 2);
 		assert_eq!(out, [0, 1, 3, 1, 2, 3]);
 		out.clear();
-		let wide = [[0.0, 0.0, 0.0], [1.0, -2.0, 0.0], [2.0, 0.0, 0.0], [1.0, 2.0, 0.0]];
+		let wide = [
+			Vec3::ZERO,
+			Vec3::new(1.0, -2.0, 0.0),
+			Vec3::new(2.0, 0.0, 0.0),
+			Vec3::new(1.0, 2.0, 0.0),
+		];
 		convex.triangulate(&wide, &mut tri, &mut out);
 		assert_eq!(out, [0, 1, 2, 0, 2, 3]);
 		// A dart whose shorter diagonal runs outside it: the other one.
 		out.clear();
-		let dart = [[0.0, 0.0, 0.0], [10.0, 1.0, 0.0], [0.0, 2.0, 0.0], [1.0, 1.0, 0.0]];
+		let dart = [
+			Vec3::ZERO,
+			Vec3::new(10.0, 1.0, 0.0),
+			Vec3::new(0.0, 2.0, 0.0),
+			Vec3::new(1.0, 1.0, 0.0),
+		];
 		convex.triangulate(&dart, &mut tri, &mut out);
 		assert_eq!(out, [0, 1, 3, 1, 2, 3]);
 	}

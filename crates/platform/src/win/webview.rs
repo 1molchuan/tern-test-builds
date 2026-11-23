@@ -113,7 +113,7 @@ use super::{
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
 use crate::{
-	Event, Rect64, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	DRect, Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 };
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
@@ -154,7 +154,7 @@ struct Entry {
 	/// in [`Entry::pending`] until then and the first page gets it too.
 	scripted:   bool,
 	/// Its place in points.
-	rect:       Rect64,
+	rect:       DRect,
 	/// Shown.
 	visible:    bool,
 	/// Focus was asked for and has not landed: the controller does not exist
@@ -217,7 +217,7 @@ impl WebViews {
 	}
 
 	/// Adds web view `id` loading `url` at `rect` to `shared`'s window.
-	pub fn create(&self, id: WebViewId, shared: &Rc<Shared>, url: &str, rect: Rect64) {
+	pub fn create(&self, id: WebViewId, shared: &Rc<Shared>, url: &str, rect: DRect) {
 		let frame = frame_window(shared.hwnd());
 		self.views.borrow_mut().push(Entry {
 			id,
@@ -292,7 +292,7 @@ impl WebViews {
 	/// `WebView2` registration id arrives asynchronously, and Windows 11's
 	/// `WebView2` already draws overlay scrollbars. A page the new look hides
 	/// or stops taking input gives the window the focus it held.
-	pub fn update(&self, shared: &Shared, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+	pub fn update(&self, shared: &Shared, id: WebViewId, rect: DRect, look: Option<&WebViewLook>) {
 		let released = {
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
@@ -775,19 +775,14 @@ fn place(entry: &mut Entry, scale: f64) {
 /// region). Returns the page's box inside the container, in pixels.
 pub(super) fn arrange(
 	frame: windows_sys::Win32::Foundation::HWND,
-	rect: Rect64,
+	rect: DRect,
 	look: &WebViewLook,
 	shaped: &mut bool,
 	scale: f64,
 ) -> RECT {
 	let px = |v: f64| (v * scale).round() as i32;
 	let r = rect;
-	let shown = look.clip.map(Rect64::from).map_or(r, |c| {
-		let (x, y) = (r.x.max(c.x), r.y.max(c.y));
-		let right = (r.x + r.width).min(c.x + c.width);
-		let bottom = (r.y + r.height).min(c.y + c.height);
-		Rect64 { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
-	});
+	let shown = look.clip.map(Rect::as_drect).map_or(r, |c| r.intersect(&c));
 	let (left, top) = (px(shown.x), px(shown.y));
 	// SAFETY: this thread's own child window.
 	unsafe {
@@ -796,18 +791,18 @@ pub(super) fn arrange(
 			std::ptr::null_mut(),
 			left,
 			top,
-			px(shown.x + shown.width) - left,
-			px(shown.y + shown.height) - top,
+			px(shown.x + shown.w) - left,
+			px(shown.y + shown.h) - top,
 			SWP_NOZORDER | SWP_NOACTIVATE,
 		);
 	}
 	let page = RECT {
 		left:   px(r.x) - left,
 		top:    px(r.y) - top,
-		right:  px(r.x + r.width.max(0.0)) - left,
-		bottom: px(r.y + r.height.max(0.0)) - top,
+		right:  px(r.x + r.w.max(0.0)) - left,
+		bottom: px(r.y + r.h.max(0.0)) - top,
 	};
-	let shape = look.radius.iter().any(|r| *r > 0.0) || !look.holes.is_empty();
+	let shape = look.radius.to_array().iter().any(|r| *r > 0.0) || !look.holes.is_empty();
 	// SAFETY: regions created here are handed to the window (which owns
 	// them from `SetWindowRgn`) or deleted.
 	unsafe {
@@ -819,18 +814,22 @@ pub(super) fn arrange(
 			return page;
 		}
 		*shaped = true;
-		let radius = look.radius.map(|v| px(v * look.zoom));
+		let scaled = look.radius * look.zoom;
+		let radius = scaled.to_array().map(px);
 		let region = rounded_region(page, radius);
 		for hole in &look.holes {
-			let h = Rect64::from(hole.rect);
+			let h = hole.rect.as_drect();
 			let cut = rounded_region(
 				RECT {
 					left:   px(h.x) - left,
 					top:    px(h.y) - top,
-					right:  px(h.x + h.width) - left,
-					bottom: px(h.y + h.height) - top,
+					right:  px(h.x + h.w) - left,
+					bottom: px(h.y + h.h) - top,
 				},
-				hole.radius.map(px),
+				{
+					let radius = hole.radius;
+					radius.to_array().map(px)
+				},
 			);
 			CombineRgn(region, region, cut, RGN_DIFF);
 			DeleteObject(cut);

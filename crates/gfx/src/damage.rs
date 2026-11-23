@@ -10,9 +10,9 @@
 
 use std::hash::Hasher;
 
-use glam::{Mat4, Vec3, Vec4};
 use stencil_color::Rgba;
 use stencil_hash::{ContentHasher, HashMap, hasher};
+use stencil_math::{Insets, Mat4, Size, Vec2, Vec3, Vec4};
 
 use crate::{
 	Rect,
@@ -103,6 +103,29 @@ impl<A: Feed, B: Feed> Feed for (A, B) {
 impl Feed for Rect {
 	fn feed(&self, h: &mut ContentHasher) {
 		[self.x, self.y, self.w, self.h].feed(h);
+	}
+}
+
+impl Feed for Vec2 {
+	fn feed(&self, h: &mut ContentHasher) {
+		self.x.feed(h);
+		self.y.feed(h);
+	}
+}
+
+impl Feed for Size {
+	fn feed(&self, h: &mut ContentHasher) {
+		self.w.feed(h);
+		self.h.feed(h);
+	}
+}
+
+impl Feed for Insets {
+	fn feed(&self, h: &mut ContentHasher) {
+		self.top.feed(h);
+		self.right.feed(h);
+		self.bottom.feed(h);
+		self.left.feed(h);
 	}
 }
 
@@ -359,8 +382,8 @@ pub fn filters_hash(filters: &[Filter], images: &HashMap<u64, ImageEntry>) -> u6
 /// Where a layer's content is hashed from: the origin of its bounds (local
 /// px). Hashes of what a layer draws are relative to it, so a subtree moved
 /// as a whole keeps its hash and its cached raster.
-pub const fn anchor(layer: &Layer) -> [f32; 2] {
-	[layer.bounds.x, layer.bounds.y]
+pub const fn anchor(layer: &Layer) -> Vec2 {
+	layer.bounds.origin()
 }
 
 /// The step geometry inside a layer is hashed in, from the layer's
@@ -402,14 +425,14 @@ fn phase(v: f32) -> f32 {
 /// something sits on its canvas decides what is damaged).
 #[derive(Copy, Clone, Debug)]
 struct Origin {
-	at:   [f32; 2],
+	at:   Vec2,
 	/// [`SNAP`], or 0 to keep every distance as it is.
 	snap: f32,
 }
 
 impl Origin {
 	/// The canvas's own origin: distances from it are positions, kept exact.
-	const CANVAS: Self = Self { at: [0.0; 2], snap: 0.0 };
+	const CANVAS: Self = Self { at: Vec2::splat(0.0), snap: 0.0 };
 
 	/// `layer`'s anchor.
 	const fn of(layer: &Layer) -> Self {
@@ -427,27 +450,27 @@ impl Origin {
 
 	/// Horizontal position `x` from the origin.
 	const fn x(self, x: f32) -> f32 {
-		debug_assert!(self.snap != 0.0 || self.at[0] == 0.0 && self.at[1] == 0.0);
+		debug_assert!(self.snap != 0.0 || self.at.x == 0.0 && self.at.y == 0.0);
 		if self.snap == 0.0 {
 			x + 0.0
 		} else {
-			self.snapped(x - self.at[0])
+			self.snapped(x - self.at.x)
 		}
 	}
 
 	/// Vertical position `y` from the origin.
 	const fn y(self, y: f32) -> f32 {
-		debug_assert!(self.snap != 0.0 || self.at[0] == 0.0 && self.at[1] == 0.0);
+		debug_assert!(self.snap != 0.0 || self.at.x == 0.0 && self.at.y == 0.0);
 		if self.snap == 0.0 {
 			y + 0.0
 		} else {
-			self.snapped(y - self.at[1])
+			self.snapped(y - self.at.y)
 		}
 	}
 
-	/// The point `[x, y]` from the origin.
-	const fn point(self, [x, y]: [f32; 2]) -> [f32; 2] {
-		[self.x(x), self.y(y)]
+	/// The point `p` from the origin.
+	const fn point(self, p: Vec2) -> Vec2 {
+		Vec2::new(self.x(p.x), self.y(p.y))
 	}
 }
 
@@ -861,7 +884,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation.to_array()).feed(&mut h);
+			o.point(transform.translation).feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::StrokePath { path, stroke_key, transform, paint, .. } => {
@@ -869,7 +892,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 			h.write_u64(path.hash());
 			h.write_u64(*stroke_key);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation.to_array()).feed(&mut h);
+			o.point(transform.translation).feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::PushPathClip { path, rule, transform } => {
@@ -877,7 +900,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation.to_array()).feed(&mut h);
+			o.point(transform.translation).feed(&mut h);
 		},
 		Cmd::FillShape { shape, paint } => {
 			h.write_u8(11);
@@ -928,7 +951,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 			h.write_u8(16);
 			h.write_u64(source.id());
 			transform.matrix2.to_cols_array().feed(&mut h);
-			o.point(transform.translation.to_array()).feed(&mut h);
+			o.point(transform.translation).feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint, dash, round_caps } => {
 			h.write_u8(10);
@@ -958,7 +981,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 /// order, every item whose bounds touch it.
 pub fn tile_hashes(
 	items: &[(Rect, u64)],
-	origin: [f32; 2],
+	origin: Vec2,
 	scale: f32,
 	[w, h]: [u32; 2],
 	seed: u64,
@@ -1412,7 +1435,9 @@ mod tests {
 		assert_ne!(a_item, b_item, "but the parent's item sees it");
 		slots.set(id, SlotValue {
 			opacity:   None,
-			transform: Some(glam::Mat4::from_translation(glam::Vec3::new(5.0, 0.0, 0.0))),
+			transform: Some(stencil_math::Mat4::from_translation(stencil_math::Vec3::new(
+				5.0, 0.0, 0.0,
+			))),
 		});
 		let (c, c_item) = hashes(&slots);
 		assert_eq!(a, c);
@@ -1529,7 +1554,7 @@ mod tests {
 	/// has. Every coordinate is a sum and every size a difference of edges,
 	/// as a painter leaves them. The left edge tagged `which` (the fill's
 	/// right edge for 6) lies `by` px further right.
-	fn layered(at: [f32; 2], which: Option<usize>, by: f32) -> Scene {
+	fn layered(at: Vec2, which: Option<usize>, by: f32) -> Scene {
 		use crate::scene::{GlyphKey, Sampling};
 		let x = |thirds: u16, tag: usize| {
 			let moved = if Some(tag) == which { by } else { 0.0 };
@@ -1550,7 +1575,13 @@ mod tests {
 			y:   y(31),
 		}];
 		scene.glyphs(&run, &paint);
-		scene.stroke(&[[x(7, 4), y(8)], [x(50, FIXED), y(44)]], 1.0, &paint, None, false);
+		scene.stroke(
+			&[Vec2::new(x(7, 4), y(8)), Vec2::new(x(50, FIXED), y(44))],
+			1.0,
+			&paint,
+			None,
+			false,
+		);
 		let image = rect(x(61, FIXED), y(7), x(91, FIXED), y(37));
 		scene.image(image, Radii::ZERO, ImageId(1), 1.0, Sampling::Linear);
 		scene.pop_clip();
@@ -1563,9 +1594,9 @@ mod tests {
 
 	#[test]
 	fn a_layer_moved_off_the_binary_grid_keeps_its_content_hashes() {
-		let home = hashes_of(&layered([0.0; 2], None, 0.0));
+		let home = hashes_of(&layered(Vec2::splat(0.0), None, 0.0));
 		for at in [[1234.3, 987.1], [57.7, 2000.9], [-311.3, 0.1]] {
-			let moved = hashes_of(&layered(at, None, 0.0));
+			let moved = hashes_of(&layered(Vec2::from(at), None, 0.0));
 			assert_eq!(moved.layer[0], home.layer[0], "{at:?}: the layer's content");
 			assert_eq!(moved.layer[7], home.layer[7], "{at:?}: the nested layer's content");
 			assert_eq!(moved.cmd[1..10], home.cmd[1..10], "{at:?}: every command inside");
@@ -1576,7 +1607,7 @@ mod tests {
 	#[test]
 	fn a_change_past_the_step_changes_the_hash_and_one_within_it_does_not() {
 		let content = |which: Option<usize>, by: f32| {
-			let hashes = hashes_of(&layered([1234.3, 987.1], which, by));
+			let hashes = hashes_of(&layered(Vec2::new(1234.3, 987.1), which, by));
 			(hashes.layer[0], hashes.cmd[1..10].to_vec())
 		};
 		let base = content(None, 0.0);
@@ -1618,7 +1649,7 @@ mod tests {
 		use crate::scene::Fragment;
 		let fragment = || {
 			let (id, scene) = (FragmentId::next(), Scene::new());
-			Arc::new(Fragment { id, version: 1, size: [8.0; 2], scene })
+			Arc::new(Fragment { id, version: 1, size: Size::new(8.0, 8.0), scene })
 		};
 		let (inside, nested, outside) = (fragment(), fragment(), fragment());
 		let at = Rect::new(0.0, 0.0, 8.0, 8.0);

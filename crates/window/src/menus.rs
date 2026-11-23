@@ -8,7 +8,7 @@ use std::any::Any;
 use serde_json::{Value, json};
 #[cfg(feature = "tray")]
 use stencil_platform::Tray;
-use stencil_platform::{Action, Host, Menu, Point};
+use stencil_platform::{Action, Host, Menu, Vec2};
 #[cfg(native)]
 use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
 use stencil_ui::{Document, InputEvent, Modifiers};
@@ -72,7 +72,7 @@ pub struct Popup {
 	/// Its rows.
 	pub menu: Menu,
 	/// Top-left in viewport CSS px (= view points).
-	pub at:   [f32; 2],
+	pub at:   Vec2,
 }
 
 /// A context-menu request for the window to carry out
@@ -120,7 +120,7 @@ impl Menus {
 	/// replaces an open one.
 	pub fn popup(&mut self, menu: Menu, x: f32, y: f32) {
 		tracing::debug!(x, y, items = menu.items.len(), "context menu requested");
-		self.pending = Some(Popup { menu, at: [x, y] });
+		self.pending = Some(Popup { menu, at: Vec2::new(x, y) });
 		self.close = false;
 		self.chosen = std::mem::take(&mut self.staged);
 	}
@@ -184,8 +184,7 @@ impl Menus {
 		}
 		match self.take_request() {
 			Some(Request::Open(popup)) => {
-				let [x, y] = popup.at;
-				host.popup_menu(&popup.menu, Point::new(x, y));
+				host.popup_menu(&popup.menu, popup.at);
 			},
 			Some(Request::Close) => host.close_popup_menu(),
 			None => {},
@@ -273,7 +272,7 @@ impl Menus {
 			"bar": self.bar.as_ref().map(menu_json),
 			"dock": dock,
 			"tray": tray,
-			"popup": self.open.as_ref().map(|p| json!({ "at": p.at, "items": menu_json(&p.menu) })),
+			"popup": self.open.as_ref().map(|p| json!({ "at": p.at.to_array(), "items": menu_json(&p.menu) })),
 		})
 	}
 }
@@ -289,7 +288,7 @@ pub fn no_menus_json() -> Value {
 /// pointer that pressed it at its last position.
 pub fn swallowed_release(doc: &Document) -> Option<InputEvent> {
 	let button = doc.input().pressed()?;
-	let (pointer, [x, y]) = doc.input().pressed_pointer()?;
+	let (pointer, Vec2 { x, y }) = doc.input().pressed_pointer()?;
 	Some(InputEvent::PointerUp { x, y, button, pointer, mods: Modifiers::default() })
 }
 

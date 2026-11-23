@@ -28,10 +28,11 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_color::Rgba;
+use stencil_color::{PremulRgba, Rgba};
 #[cfg(native)]
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::HashMap;
+use stencil_math::{Rect, Vec2};
 
 use crate::{
 	Gpu, Presented, RenderOptions, Surface,
@@ -180,7 +181,7 @@ pub enum Op {
 		target:  Tex,
 		extent:  [u32; 2],
 		globals: u32,
-		clear:   Option<[f64; 4]>,
+		clear:   Option<PremulRgba>,
 		draws:   Vec<Draw>,
 	},
 	/// Full-target filter pass: the built-in filter shader, or a registered
@@ -248,7 +249,7 @@ pub struct CacheEntry {
 	/// relative to the texel the layer's anchor falls in.
 	pub rect:     [i64; 4],
 	pub scale:    f32,
-	pub offset:   [f32; 2],
+	pub offset:   Vec2,
 	/// Minification factor applied after filters.
 	pub factor:   f32,
 	/// Used extent of `target`.
@@ -555,7 +556,7 @@ impl Placement {
 struct Screen {
 	version:    u64,
 	placement:  Placement,
-	background: [f32; 4],
+	background: PremulRgba,
 }
 
 /// A window frame recorded up to its final pass into the drawable.
@@ -568,7 +569,7 @@ struct Drawn {
 	placement:      Placement,
 	/// What the final pass clears the drawable to (premultiplied): the root
 	/// canvas's clear, or around a copied root canvas what surrounds it.
-	background:     [f32; 4],
+	background:     PremulRgba,
 	/// No earlier pass took the frame's GPU start timestamp.
 	unstamped:      bool,
 	root:           Root,
@@ -664,7 +665,7 @@ pub struct Renderer {
 	/// trust its root redraw rects as exact presentation damage relative to the
 	/// last presented frame. Reset whenever `screen` is invalidated or a frame
 	/// is skipped/not presented.
-	present_damage_base:      Option<(Placement, [f32; 4])>,
+	present_damage_base:      Option<(Placement, PremulRgba)>,
 	/// Side renders since the last window frame.
 	side_renders:             u32,
 	/// Render targets those side renders created.
@@ -2564,7 +2565,7 @@ impl Renderer {
 		});
 		let version =
 			self.frame_version + u64::from(!self.root.encodes_nothing() || composed != self.composed);
-		let color = |c: Rgba| c.premultiply().0;
+		let color = |c: Rgba| c.premultiply();
 		// Only under pieces: a pass that draws nothing takes no timestamp on
 		// Apple GPUs.
 		let blank = pieces.as_ref().is_some_and(|p| !p.is_empty()) && self.root.blank();
@@ -2574,7 +2575,7 @@ impl Renderer {
 		} else if origin.is_some() {
 			color(clear)
 		} else {
-			[0.0, 0.0, 0.0, 1.0]
+			PremulRgba([0.0, 0.0, 0.0, 1.0])
 		};
 		// A frame the screen shows already presents nothing: its root canvas
 		// records nothing either (the version stood), so it needs no upload.
@@ -2779,7 +2780,7 @@ impl Renderer {
 			},
 			Root::Blit(params) => {
 				if let Some([left, top]) = origin {
-					pass.viewport([left as f32, top as f32, w as f32, h as f32]);
+					pass.viewport(Rect::new(left as f32, top as f32, w as f32, h as f32));
 					pass.scissor([left, top, w, h]);
 				}
 				// A root canvas that drew was uploaded and has a blit pipeline.
@@ -3170,16 +3171,16 @@ mod tests {
 		let clear = Rgba::new(0.0, 0.0, 1.0, 0.5);
 		let fill =
 			|scene: &mut Scene, rect, color| scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
-		let recording = |size: [f32; 2], draw: &dyn Fn(&mut Scene)| {
+		let recording = |size: crate::Size, draw: &dyn Fn(&mut Scene)| {
 			let mut scene = Scene::new();
 			draw(&mut scene);
 			Arc::new(Fragment { id: FragmentId::next(), version: 1, size, scene })
 		};
-		let fragment = recording([24.0, 32.0], &|s| {
+		let fragment = recording(crate::Size::new(24.0, 32.0), &|s| {
 			fill(s, Rect::new(0.0, 0.0, 24.0, 32.0), Rgba::new(0.0, 1.0, 0.0, 0.5));
 		});
 		// Only places `fragment`, the second time past its edge.
-		let placer = recording([60.0, 40.0], &|s| {
+		let placer = recording(crate::Size::new(60.0, 40.0), &|s| {
 			s.push_clip(Rect::new(0.0, 0.0, 60.0, 40.0), Radii::ZERO);
 			s.fragment(Rect::new(4.0, 2.0, 24.0, 32.0), &fragment);
 			s.fragment(Rect::new(44.0, 20.0, 24.0, 32.0), &fragment);
@@ -3358,7 +3359,7 @@ mod tests {
 		let frag = Arc::new(Fragment {
 			id:      FragmentId::next(),
 			version: 1,
-			size:    [32.0, 32.0],
+			size:    crate::Size::new(32.0, 32.0),
 			scene:   frag_scene,
 		});
 		let mut with_piece = scene.clone();

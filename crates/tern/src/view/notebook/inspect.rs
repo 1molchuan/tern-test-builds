@@ -13,7 +13,10 @@
 
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_ui::{
-	Event, InlineStyle, Key, KeyPress, NodeId, Ui, Zoom, css::Property as P, gfx::Rect, ui,
+	Event, InlineStyle, Key, KeyPress, NodeId, Ui, Zoom,
+	css::Property as P,
+	gfx::{Rect, Vec2},
+	ui,
 };
 
 use super::{complete::caret, kernel, output::text};
@@ -196,8 +199,7 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	let tall = asked.detail > 0;
 	ui.toggle_class(r.root, "more", tall);
 	let z = ui.zoom_of(r.root);
-	let style =
-		place([ui.viewport.w, ui.viewport.h], caret_box, if tall { TALL } else { HEIGHT }, z);
+	let style = place(Vec2::from(ui.viewport), caret_box, if tall { TALL } else { HEIGHT }, z);
 	ui.set_style(r.root, style);
 	if let Some(view) = app.stage.notebook_mut(id) {
 		view.tip.open = Some(Open { root: r.root, at: asked.at, detail: asked.detail });
@@ -207,8 +209,8 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 /// The card's position by the viewport box `caret`, in its own px at zoom
 /// `z` (it follows the font size): under the caret, or over it when a card
 /// `height` px tall fits only there.
-fn place(viewport: [f32; 2], caret: Rect, height: f32, z: Zoom) -> InlineStyle {
-	let [vw, vh] = viewport;
+fn place(viewport: Vec2, caret: Rect, height: f32, z: Zoom) -> InlineStyle {
+	let (vw, vh) = (viewport.x, viewport.y);
 	let height = z.window(height);
 	let left = z.local(caret.x.min(vw - z.window(WIDTH) - 8.0).max(8.0));
 	let below = caret.y + caret.h + GAP;
@@ -307,7 +309,9 @@ mod tests {
 
 	#[test]
 	fn the_card_goes_over_the_caret_only_when_it_fits_better_there() {
-		let at = |caret: Rect, z: f32| place([1200.0, 800.0], caret, HEIGHT, Zoom::new(z));
+		let at = |caret: Rect, z: f32| {
+			place(stencil_math::Vec2::new(1200.0, 800.0), caret, HEIGHT, Zoom::new(z))
+		};
 		let near_top = at(Rect::new(100.0, 100.0, 2.0, 18.0), 1.0);
 		assert_eq!(px(&near_top, P::Top), Some(122.0), "{near_top:?}");
 		let near_bottom = at(Rect::new(100.0, 700.0, 2.0, 18.0), 1.0);

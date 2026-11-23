@@ -24,6 +24,7 @@ use stencil_color::PremulRgba8;
 use stencil_image::{
 	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
 };
+use stencil_math::Rect;
 use stencil_thread::Wake;
 use stencil_ui::{
 	Ui,
@@ -504,12 +505,12 @@ impl Player {
 		let fy = self.size[1] as f32 / prepared.size[1] as f32;
 		let mut keys = Vec::with_capacity(prepared.tiles.len());
 		for t in prepared.tiles {
-			let rect = [
+			let rect = Rect::new(
 				t.x as f32 * fx,
 				t.y as f32 * fy,
 				t.bitmap.width as f32 * fx,
 				t.bitmap.height as f32 * fy,
-			];
+			);
 			let key = ui.add_image(ImageData {
 				width:  t.bitmap.width,
 				height: t.bitmap.height,

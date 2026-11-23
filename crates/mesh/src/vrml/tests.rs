@@ -4,9 +4,9 @@ use std::{
 	sync::Arc,
 };
 
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 use super::{eval::MAX_SHAPES, geometry::WHITE, syntax::Fields, *};
 use crate::{
@@ -23,7 +23,7 @@ fn partial(text: &str) -> Mesh {
 }
 
 #[track_caller]
-fn assert_bounds(mesh: &Mesh, min: [f32; 3], max: [f32; 3], tolerance: f32) {
+fn assert_bounds(mesh: &Mesh, min: Vec3, max: Vec3, tolerance: f32) {
 	let Bounds { min: lo, max: hi } = mesh.bounds().expect("bounds");
 	for k in 0..3 {
 		assert!(
@@ -34,8 +34,8 @@ fn assert_bounds(mesh: &Mesh, min: [f32; 3], max: [f32; 3], tolerance: f32) {
 }
 
 #[track_caller]
-fn assert_near(a: [f32; 3], b: [f32; 3]) {
-	assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-4), "{a:?} vs {b:?}");
+fn assert_near(a: Vec3, b: Vec3) {
+	assert!((a - b).abs().max_element() < 1e-4, "{a:?} vs {b:?}");
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn box_under_nested_transforms() {
 		"#VRML V2.0 utf8\nTransform { translation 10 0 0 children Transform { scale 2 2 2 children \
 		 Shape { geometry Box { size 1 2 3 } } } }",
 	);
-	assert_bounds(&mesh, [9.0, -2.0, -3.0], [11.0, 2.0, 3.0], 1e-5);
+	assert_bounds(&mesh, Vec3::new(9.0, -2.0, -3.0), Vec3::new(11.0, 2.0, 3.0), 1e-5);
 	assert_eq!(mesh.stats.faces, 6);
 	assert_eq!(mesh.stats.triangles, 12);
 	assert_eq!(mesh.stats.skipped, 0);
@@ -53,7 +53,7 @@ fn box_under_nested_transforms() {
 		mesh
 			.normals
 			.iter()
-			.all(|n| n.iter().filter(|c| c.abs() == 1.0).count() == 1)
+			.all(|n| n.to_array().iter().filter(|c| c.abs() == 1.0).count() == 1)
 	);
 }
 
@@ -61,15 +61,15 @@ fn box_under_nested_transforms() {
 fn curved_primitives_land_in_place() {
 	let sphere =
 		wrl("Transform { translation 0 5 0 children Shape { geometry Sphere { radius 1 } } }");
-	assert_bounds(&sphere, [-1.0, 4.0, -1.0], [1.0, 6.0, 1.0], 1e-5);
+	assert_bounds(&sphere, Vec3::new(-1.0, 4.0, -1.0), Vec3::new(1.0, 6.0, 1.0), 1e-5);
 	let n = sphere.normals[sphere.indices[40] as usize];
-	assert!((Vec3::from(n).length() - 1.0).abs() < 1e-5, "smooth sphere normals");
+	assert!((n.length() - 1.0).abs() < 1e-5, "smooth sphere normals");
 
 	let cylinder = wrl(
 		"Transform { rotation 0 0 1 1.5707963 children Shape { geometry Cylinder { radius 0.5 \
 		 height 4 } } }",
 	);
-	assert_bounds(&cylinder, [-2.0, -0.5, -0.5], [2.0, 0.5, 0.5], 1e-4);
+	assert_bounds(&cylinder, Vec3::new(-2.0, -0.5, -0.5), Vec3::new(2.0, 0.5, 0.5), 1e-4);
 	// Side (32 quads) + two caps.
 	assert_eq!(cylinder.stats.faces, 34);
 
@@ -77,14 +77,14 @@ fn curved_primitives_land_in_place() {
 	let cone = wrl(
 		"Transform { center 0 1 0 rotation 0 0 1 3.14159265 children Shape { geometry Cone {} } }",
 	);
-	assert_bounds(&cone, [-1.0, 1.0, -1.0], [1.0, 3.0, 1.0], 1e-4);
+	assert_bounds(&cone, Vec3::new(-1.0, 1.0, -1.0), Vec3::new(1.0, 3.0, 1.0), 1e-4);
 
 	// Scaling along the scale orientation's X (world Y).
 	let scaled = wrl(
 		"Transform { scale 2 1 1 scaleOrientation 0 0 1 1.5707963 children Shape { geometry Box {} \
 		 } }",
 	);
-	assert_bounds(&scaled, [-1.0, -2.0, -1.0], [1.0, 2.0, 1.0], 1e-4);
+	assert_bounds(&scaled, Vec3::new(-1.0, -2.0, -1.0), Vec3::new(1.0, 2.0, 1.0), 1e-4);
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn def_use_geometry_and_material() {
 	);
 	assert_eq!(mesh.stats.triangles, 2);
 	assert_eq!(mesh.positions.len(), 6);
-	assert_bounds(&mesh, [0.0; 3], [6.0, 1.0, 0.0], 0.0);
+	assert_bounds(&mesh, Vec3::splat(0.0), Vec3::new(6.0, 1.0, 0.0), 0.0);
 	assert_eq!(mesh.parts, [Part {
 		primitive: Primitive::Triangles,
 		range:     0..6,
@@ -167,7 +167,7 @@ fn textures_list_local_urls_and_keep_the_material() {
 	let uvs = mesh.uvs.as_ref().expect("textured shapes have uvs");
 	assert!(
 		uvs.iter()
-			.all(|uv| uv.iter().all(|c| (0.0..=1.0).contains(c)))
+			.all(|uv| uv.to_array().iter().all(|c| (0.0..=1.0).contains(c)))
 	);
 	assert!(wrl("Shape { geometry Box {} }").uvs.is_none());
 
@@ -226,10 +226,10 @@ fn per_vertex_colors_with_index() {
 		 color Color { color [1 0 0, 0 1 0, 0 0 1] } colorIndex [2 1 0 -1] } }",
 	);
 	let colors = mesh.colors.as_ref().unwrap();
-	let at = |point: [f32; 3]| colors[mesh.positions.iter().position(|p| *p == point).unwrap()];
-	assert_eq!(at([0.0; 3]), Rgba8::new(0, 0, 255, 255));
-	assert_eq!(at([1.0, 0.0, 0.0]), Rgba8::new(0, 255, 0, 255));
-	assert_eq!(at([0.0, 1.0, 0.0]), Rgba8::new(255, 0, 0, 255));
+	let at = |point: Vec3| colors[mesh.positions.iter().position(|p| *p == point).unwrap()];
+	assert_eq!(at(Vec3::ZERO), Rgba8::new(0, 0, 255, 255));
+	assert_eq!(at(Vec3::new(1.0, 0.0, 0.0)), Rgba8::new(0, 255, 0, 255));
+	assert_eq!(at(Vec3::new(0.0, 1.0, 0.0)), Rgba8::new(255, 0, 0, 255));
 	assert_eq!(mesh.materials[0].diffuse, Some([1.0; 3]), "colors replace the diffuse");
 	assert!(!mesh.materials[0].unlit);
 }
@@ -243,7 +243,7 @@ fn crease_angle() {
 		))
 	};
 	let flat = roof("");
-	assert!(flat.normals.iter().all(|n| *n == [0.0; 3]));
+	assert!(flat.normals.iter().all(|n| *n == Vec3::ZERO));
 	assert_eq!(flat.positions.len(), 4);
 
 	let smooth = roof("creaseAngle 3.1416");
@@ -251,9 +251,9 @@ fn crease_angle() {
 	let ridge = smooth.normals[smooth
 		.positions
 		.iter()
-		.position(|p| *p == [0.0; 3])
+		.position(|p| *p == Vec3::ZERO)
 		.unwrap()];
-	assert_near(ridge, [0.0, 1.0, 0.0]);
+	assert_near(ridge, Vec3::new(0.0, 1.0, 0.0));
 
 	// 90° between the faces: below the crease angle they stay sharp.
 	let sharp = roof("creaseAngle 0.5");
@@ -289,7 +289,7 @@ fn given_normals_transform_by_inverse_transpose() {
 		 point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0 1 2] normal Normal { vector [1 1 0] } \
 		 normalPerVertex FALSE } } }",
 	);
-	let n = Vec3::from(mesh.normals[0]);
+	let n = mesh.normals[0];
 	assert!((n - Vec3::new(4.0, 1.0, 0.0).normalize()).length() < 1e-5, "{n}");
 }
 
@@ -306,7 +306,7 @@ fn emissive_line_color() {
 	let m = &mesh.materials[0];
 	assert!(m.unlit);
 	assert_eq!(m.diffuse, Some([1.0, 0.0, 0.0]));
-	assert!(mesh.normals.iter().all(|n| *n == [0.0; 3]));
+	assert!(mesh.normals.iter().all(|n| *n == Vec3::ZERO));
 }
 
 #[test]
@@ -359,28 +359,28 @@ fn switch_and_lod_select() {
 		 Switch { choice Shape { geometry Box { size 20 20 20 } } }
 		 Group { children Shape { geometry Box { size 1 1 1 } } }",
 	);
-	assert_bounds(&mesh, [-3.0; 3], [3.0; 3], 1e-4);
+	assert_bounds(&mesh, Vec3::splat(-3.0), Vec3::splat(3.0), 1e-4);
 	assert_eq!(mesh.stats.faces, 6 + 32 * 16 + 6);
 }
 
 #[test]
 fn extrusion_of_a_square_is_a_box() {
 	let mesh = wrl("Shape { geometry Extrusion { spine [0 0 0, 0 3 0] } }");
-	assert_bounds(&mesh, [-1.0, 0.0, -1.0], [1.0, 3.0, 1.0], 1e-6);
+	assert_bounds(&mesh, Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 3.0, 1.0), 1e-6);
 	assert_eq!(mesh.stats.faces, 6);
 	assert_eq!(mesh.stats.triangles, 12);
 	// Along X (collinear spine): the cross-section plane turns to face X.
 	let mesh =
 		wrl("Shape { geometry Extrusion { spine [0 0 0, 2 0 0] scale [0.5 0.5] beginCap FALSE } }");
-	assert_bounds(&mesh, [0.0, -0.5, -0.5], [2.0, 0.5, 0.5], 1e-6);
+	assert_bounds(&mesh, Vec3::new(0.0, -0.5, -0.5), Vec3::new(2.0, 0.5, 0.5), 1e-6);
 	assert_eq!(mesh.stats.faces, 5);
 	// A bent spine and a closed one stay finite.
 	let bent = wrl(
 		"Shape { geometry Extrusion { crossSection [1 0, 0 1, -1 0, 0 -1, 1 0] spine [0 0 0, 0 2 0, \
 		 2 2 0, 2 2 2] orientation [0 1 0 0.3] creaseAngle 1 } }",
 	);
-	assert!(bent.positions.iter().flatten().all(|c| c.is_finite()));
-	assert_bounds(&bent, [-1.0, -0.0, -1.0], [3.0, 3.0, 2.0], 1.01);
+	assert!(bent.positions.iter().all(|p| p.is_finite()));
+	assert_bounds(&bent, Vec3::new(-1.0, -0.0, -1.0), Vec3::new(3.0, 3.0, 2.0), 1.01);
 	// A closed spine still has the caps its flags ask for (VRML97 §6.18.5).
 	// (Its radius keeps the inner side faces clear of the axis: faces without
 	// area are skipped.)
@@ -403,7 +403,7 @@ fn elevation_grid() {
 		"Shape { geometry ElevationGrid { xDimension 3 zDimension 2 xSpacing 2 zSpacing 1 height [0 \
 		 1 0, 0 2 0] creaseAngle 4 colorPerVertex FALSE color Color { color [1 0 0, 0 1 0] } } }",
 	);
-	assert_bounds(&mesh, [0.0; 3], [4.0, 2.0, 1.0], 0.0);
+	assert_bounds(&mesh, Vec3::splat(0.0), Vec3::new(4.0, 2.0, 1.0), 0.0);
 	assert_eq!(mesh.stats.triangles, 4);
 	assert!(mesh.normals.iter().all(|n| n[1] > 0.0), "faces up");
 	let short = wrl(
@@ -441,14 +441,14 @@ fn partial_primitives_wait_for_their_brace() {
 	let mesh = partial(
 		"Transform { translation 5 0 0 children [ Shape { geometry Box { } } Shape { geometry Cone {",
 	);
-	assert_bounds(&mesh, [4.0, -1.0, -1.0], [6.0, 1.0, 1.0], 0.0);
+	assert_bounds(&mesh, Vec3::new(4.0, -1.0, -1.0), Vec3::new(6.0, 1.0, 1.0), 0.0);
 }
 
 #[test]
 fn partial_drops_a_cut_number() {
 	let mesh = partial("Shape { geometry PointSet { coord Coordinate { point [0 0 0, 1 1 1, 2 2 2");
 	assert_eq!(mesh.stats.points, 2);
-	assert_bounds(&mesh, [0.0; 3], [1.0; 3], 0.0);
+	assert_bounds(&mesh, Vec3::splat(0.0), Vec3::splat(1.0), 0.0);
 }
 
 #[test]
@@ -546,7 +546,7 @@ fn lights_keep_their_own_frames() {
 		panic!("{sun:?}")
 	};
 	// −Z turned a quarter about Y, in model space.
-	assert_near(direction, [-1.0, 0.0, 0.0]);
+	assert_near(direction, Vec3::new(-1.0, 0.0, 0.0));
 	assert_eq!(sun.frame, Mat4::IDENTITY);
 	assert!(sun.scoped && !bulb.scoped && !spot.scoped);
 	// Point and spot lights keep their own values: the stretch is in the
@@ -554,19 +554,19 @@ fn lights_keep_their_own_frames() {
 	let LightKind::Point { position, radius, attenuation } = bulb.kind else {
 		panic!("{bulb:?}")
 	};
-	assert_eq!((position, radius, attenuation), ([1.0, 0.0, 0.0], 10.0, [1.0; 3]));
+	assert_eq!((position, radius, attenuation), (Vec3::X, 10.0, [1.0; 3]));
 	let frame = Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0))
 		* Mat4::from_rotation_y(FRAC_PI_2)
 		* Mat4::from_scale(Vec3::new(1.0, 4.0, 1.0));
 	assert!(bulb.frame.abs_diff_eq(frame, 1e-5), "{:?}", bulb.frame);
 	// The light's reach along local Y is 4 times its reach along X.
 	let far_up = bulb.frame.transform_point3(Vec3::new(1.0, 10.0, 0.0));
-	let at = bulb.frame.transform_point3(Vec3::from(position));
+	let at = bulb.frame.transform_point3(position);
 	assert!((far_up.distance(at) - 40.0).abs() < 1e-3);
 	let LightKind::Spot { position, direction, beam, cutoff, .. } = spot.kind else {
 		panic!("{spot:?}")
 	};
-	assert_eq!((position, direction), ([0.0; 3], [0.0, 0.0, -1.0]));
+	assert_eq!((position, direction), (Vec3::ZERO, Vec3::NEG_Z));
 	assert_eq!((beam, cutoff), (FRAC_PI_2, FRAC_PI_2), "angles past a right angle clamp");
 }
 
@@ -631,7 +631,7 @@ fn proto_instances_take_their_fields() {
 	));
 	assert_eq!(mesh.stats.skipped, 0);
 	assert_eq!(mesh.stats.faces, 2 * 32 * 16, "only the first body node draws");
-	assert_bounds(&mesh, [-0.5, -5.5, -2.0], [12.0, 2.0, 2.0], 1e-4);
+	assert_bounds(&mesh, Vec3::new(-0.5, -5.5, -2.0), Vec3::new(12.0, 2.0, 2.0), 1e-4);
 	let [red, blue] = &mesh.materials[..] else {
 		panic!("{:?}", mesh.materials)
 	};
@@ -645,7 +645,7 @@ fn proto_instances_take_their_fields() {
 #[test]
 fn proto_defaults_apply() {
 	let mesh = wrl(&format!("{BALL}Ball {{ }}"));
-	assert_bounds(&mesh, [-1.0; 3], [1.0; 3], 1e-4);
+	assert_bounds(&mesh, Vec3::splat(-1.0), Vec3::splat(1.0), 1e-4);
 	assert_eq!(mesh.materials[0].diffuse, Some([0.4, 0.35, 0.29]));
 }
 
@@ -662,7 +662,7 @@ fn proto_node_fields() {
 		Pack { kids [ Solo { } Solo { shape Sphere { radius 3 } } ] }",
 	);
 	// A box (±1) and a sphere (±3), both moved to x = 5.
-	assert_bounds(&mesh, [2.0, -3.0, -3.0], [8.0, 3.0, 3.0], 1e-4);
+	assert_bounds(&mesh, Vec3::new(2.0, -3.0, -3.0), Vec3::new(8.0, 3.0, 3.0), 1e-4);
 	assert_eq!(mesh.stats.faces, 6 + 32 * 16);
 	let [green] = &mesh.materials[..] else {
 		panic!("{:?}", mesh.materials)
@@ -678,7 +678,7 @@ fn proto_using_a_proto() {
 		}}
 		Pair {{ gap 0 6 0 }}"
 	));
-	assert_bounds(&mesh, [-1.0; 3], [1.0, 7.0, 1.0], 1e-4);
+	assert_bounds(&mesh, Vec3::splat(-1.0), Vec3::new(1.0, 7.0, 1.0), 1e-4);
 	let [green] = &mesh.materials[..] else {
 		panic!("{:?}", mesh.materials)
 	};
@@ -703,7 +703,7 @@ fn proto_defs_are_local_per_instance() {
 	);
 	// Each Twin: two red/blue boxes; the outer M is still the sphere.
 	assert_eq!(mesh.stats.faces, 4 * 6 + 2 * 32 * 16);
-	assert_bounds(&mesh, [-1.0, -11.0, -1.0], [11.0, 4.0, 1.0], 1e-4);
+	assert_bounds(&mesh, Vec3::new(-1.0, -11.0, -1.0), Vec3::new(11.0, 4.0, 1.0), 1e-4);
 	let diffuse: Vec<_> = mesh.materials.iter().map(|m| m.diffuse).collect();
 	assert_eq!(diffuse, [Some([1.0; 3]), Some([1.0, 0.0, 0.0]), Some([0.0, 0.0, 1.0])]);
 	assert_eq!(mesh.stats.skipped, 0);
@@ -738,7 +738,7 @@ fn externprotos_load_through_files_and_ask_for_the_rest() {
 	let loaded = World::parse(text.as_bytes(), Input::Complete, &files).unwrap();
 	let mesh = loaded.mesh();
 	assert!(mesh.requires.is_empty());
-	assert_bounds(mesh, [-1.0, -2.0, -2.0], [7.0, 2.0, 2.0], 1e-4);
+	assert_bounds(mesh, Vec3::new(-1.0, -2.0, -2.0), Vec3::new(7.0, 2.0, 2.0), 1e-4);
 	assert_eq!(mesh.stats.skipped, 0);
 }
 
@@ -759,7 +759,7 @@ fn streamed_instances_wait_for_their_brace() {
 	let cut = text.rfind('}').unwrap();
 	let mesh = partial(&text[..cut]);
 	assert_eq!(mesh.stats.faces, 32 * 16, "only the closed instance");
-	assert_bounds(&mesh, [9.0, -1.0, -1.0], [11.0, 1.0, 1.0], 1e-4);
+	assert_bounds(&mesh, Vec3::new(9.0, -1.0, -1.0), Vec3::new(11.0, 1.0, 1.0), 1e-4);
 	assert_eq!(partial(&text[..=cut]).stats.faces, 2 * 32 * 16);
 	// A declaration still open declares nothing.
 	let open = &BALL[..BALL.rfind('}').unwrap()];
@@ -778,23 +778,23 @@ fn viewpoint_under_a_transform() {
 	);
 	let v = mesh.viewpoint.expect("viewpoint");
 	// Turned 90° around Y: +Z goes to +X.
-	assert_near(v.position, [11.0, 2.0, 3.0]);
+	assert_near(v.position, Vec3::new(11.0, 2.0, 3.0));
 	let pitch = Vec3::new(0.0, -0.5f32.sin(), -0.5f32.cos());
-	assert_near(v.direction, [pitch.z, pitch.y, -pitch.x]);
-	assert_near(v.up, [-(0.5f32.sin()), 0.5f32.cos(), 0.0]);
+	assert_near(v.direction, Vec3::new(pitch.z, pitch.y, -pitch.x));
+	assert_near(v.up, Vec3::new(-(0.5f32.sin()), 0.5f32.cos(), 0.0));
 	assert_eq!(v.fov, 0.6);
 
 	let defaults = wrl("Viewpoint { } Shape { geometry Box { } }")
 		.viewpoint
 		.unwrap();
-	assert_eq!(defaults.position, [0.0, 0.0, 10.0]);
-	assert_eq!(defaults.direction, [0.0, 0.0, -1.0]);
-	assert_eq!(defaults.up, [0.0, 1.0, 0.0]);
+	assert_eq!(defaults.position, Vec3::new(0.0, 0.0, 10.0));
+	assert_eq!(defaults.direction, Vec3::new(0.0, 0.0, -1.0));
+	assert_eq!(defaults.up, Vec3::Y);
 	assert_eq!(defaults.fov, FRAC_PI_4);
 	assert_eq!(
 		partial("Viewpoint { position 1 2 3 } Shape { geometry Box { } }")
 			.viewpoint
-			.map(|v| v.position),
+			.map(|v| v.position.to_array()),
 		Some([1.0, 2.0, 3.0])
 	);
 	assert_eq!(
@@ -808,11 +808,14 @@ fn viewpoint_under_a_transform() {
 fn spec_defaults_without_bindables() {
 	let mesh = wrl("Shape { geometry Box { } }");
 	assert_eq!(mesh.viewpoint, Some(Viewpoint::default()));
-	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position), Some([0.0, 0.0, 10.0]));
+	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position), Some(Vec3::new(0.0, 0.0, 10.0)));
 	assert!(mesh.viewpoints.is_empty());
 	let nav = mesh.navigation.expect("the default navigation");
 	assert_eq!(nav.types, ["WALK", "ANY"]);
-	assert_eq!((nav.speed, nav.avatar, nav.visibility_limit), (1.0, [0.25, 1.6, 0.75], 0.0));
+	assert_eq!(
+		(nav.speed, nav.avatar, nav.visibility_limit),
+		(1.0, Vec3::new(0.25, 1.6, 0.75), 0.0)
+	);
 	assert!(nav.headlight);
 	assert_eq!(mesh.environment.fog, None);
 	assert_eq!(mesh.environment.background, None, "no Background: the renderer's black sky");
@@ -852,7 +855,7 @@ fn triangles(mesh: &Mesh) -> Vec<[Vec3; 3]> {
 		.as_chunks::<3>()
 		.0
 		.iter()
-		.map(|t| t.map(|i| Vec3::from(mesh.positions[i as usize])))
+		.map(|t| t.map(|i| mesh.positions[i as usize]))
 		.collect()
 }
 
@@ -866,12 +869,20 @@ fn in_u(x: f32, y: f32) -> bool {
 	(0.0..=3.0).contains(&x) && (0.0..=3.0).contains(&y) && !(x > 1.0 && x < 2.0 && y > 1.0)
 }
 
-const U: [[f32; 2]; 8] =
-	[[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [2.0, 3.0], [2.0, 1.0], [1.0, 1.0], [1.0, 3.0], [0.0, 3.0]];
+const U: [Vec2; 8] = [
+	Vec2::new(0.0, 0.0),
+	Vec2::new(3.0, 0.0),
+	Vec2::new(3.0, 3.0),
+	Vec2::new(2.0, 3.0),
+	Vec2::new(2.0, 1.0),
+	Vec2::new(1.0, 1.0),
+	Vec2::new(1.0, 3.0),
+	Vec2::new(0.0, 3.0),
+];
 
 #[test]
 fn concave_faces_fill_only_their_inside() {
-	let points = U.iter().fold(String::new(), |mut s, [x, y]| {
+	let points = U.iter().fold(String::new(), |mut s, Vec2 { x, y }| {
 		write!(s, "{x} {y} 0, ").unwrap();
 		s
 	});
@@ -905,7 +916,7 @@ fn concave_faces_fill_only_their_inside() {
 			let uvs = mesh.uvs.as_ref().unwrap();
 			for (p, uv) in mesh.positions.iter().zip(uvs) {
 				let expected = Vec2::new(p[0], p[1]) / 3.0;
-				assert!(Vec2::from(*uv).distance(expected) < 1e-6, "{uv:?} at {p:?}");
+				assert!((*uv).distance(expected) < 1e-6, "{uv:?} at {p:?}");
 			}
 		}
 	}
@@ -922,7 +933,7 @@ fn concave_extrusion_caps() {
 	let cross: String = U
 		.iter()
 		.chain(&U[..1])
-		.fold(String::new(), |mut s, [x, y]| {
+		.fold(String::new(), |mut s, Vec2 { x, y }| {
 			write!(s, "{x} {y}, ").unwrap();
 			s
 		});
@@ -989,11 +1000,7 @@ fn smoothing_follows_edges() {
 	));
 	assert_eq!(fan.stats.triangles, n);
 	assert_eq!(fan.positions.len(), n + 2);
-	assert!(
-		fan.normals
-			.iter()
-			.all(|v| Vec3::from(*v).distance(Vec3::Z) < 1e-5)
-	);
+	assert!(fan.normals.iter().all(|v| v.distance(Vec3::Z) < 1e-5));
 
 	// Two triangles touching at one point only do not smooth together.
 	let touching = wrl(
@@ -1004,7 +1011,7 @@ fn smoothing_follows_edges() {
 	for t in touching.indices.as_chunks::<3>().0 {
 		let n = touching.normals[t[0] as usize];
 		assert!(t.iter().all(|&i| touching.normals[i as usize] == n));
-		assert!(n == [0.0, 0.0, 1.0] || n == [1.0, 0.0, 0.0], "{n:?}");
+		assert!(n == Vec3::new(0.0, 0.0, 1.0) || n == Vec3::new(1.0, 0.0, 0.0), "{n:?}");
 	}
 }
 
@@ -1031,13 +1038,16 @@ fn closed_extrusions_are_seamless() {
 	let uvs = mesh.uvs.as_ref().unwrap();
 	let mut by_position: HashMap<[u32; 3], Vec<usize>> = HashMap::default();
 	for (i, p) in mesh.positions.iter().enumerate() {
-		by_position.entry(p.map(f32::to_bits)).or_default().push(i);
+		by_position
+			.entry(p.to_array().map(f32::to_bits))
+			.or_default()
+			.push(i);
 	}
 	let mut seams = 0;
 	for ids in by_position.values() {
-		let n = Vec3::from(mesh.normals[ids[0]]);
+		let n = mesh.normals[ids[0]];
 		for &i in ids {
-			assert!(Vec3::from(mesh.normals[i]).distance(n) < 1e-4, "a lighting seam");
+			assert!(mesh.normals[i].distance(n) < 1e-4, "a lighting seam");
 		}
 		seams += usize::from(ids.iter().any(|&i| uvs[i] != uvs[ids[0]]));
 	}
@@ -1050,12 +1060,12 @@ fn texture_transform_moves_coordinates() {
 	// and T (0.25, 0): (1, 0) → (−1.5, 1.25), (0, 0) → (−1.5, 0.25).
 	let transform =
 		"TextureTransform { center 0.5 0.5 rotation 1.5707963 scale 2 1 translation 0.25 0 }";
-	let has = |mesh: &Mesh, part: usize, uv: [f32; 2]| {
+	let has = |mesh: &Mesh, part: usize, uv: Vec2| {
 		let range = mesh.parts[part].range.clone();
 		let uvs = mesh.uvs.as_ref().unwrap();
 		mesh.indices[range.start as usize..range.end as usize]
 			.iter()
-			.any(|&i| Vec2::from(uvs[i as usize]).distance(Vec2::from(uv)) < 1e-5)
+			.any(|&i| uvs[i as usize].distance(uv) < 1e-5)
 	};
 	let mesh = wrl(&format!(
 		"PROTO T [ field SFVec2f s 2 1 ] {{ TextureTransform {{ center 0.5 0.5 rotation 1.5707963 \
@@ -1073,13 +1083,13 @@ fn texture_transform_moves_coordinates() {
 	let at = mesh
 		.positions
 		.iter()
-		.position(|p| *p == [1.0, 0.0, 0.0])
+		.position(|p| *p == Vec3::new(1.0, 0.0, 0.0))
 		.unwrap();
-	assert!(Vec2::from(uvs[at]).distance(Vec2::new(-1.5, 1.25)) < 1e-5, "{:?}", uvs[at]);
+	assert!(uvs[at].distance(Vec2::new(-1.5, 1.25)) < 1e-5, "{:?}", uvs[at]);
 	assert_eq!(mesh.parts.len(), 3);
-	assert!(has(&mesh, 1, [-1.5, 0.25]), "through USE on a primitive");
-	assert!(has(&mesh, 2, [-1.5, 0.25]), "through PROTO/IS");
-	assert!(!has(&mesh, 2, [0.0, 0.0]));
+	assert!(has(&mesh, 1, Vec2::new(-1.5, 0.25)), "through USE on a primitive");
+	assert!(has(&mesh, 2, Vec2::new(-1.5, 0.25)), "through PROTO/IS");
+	assert!(!has(&mesh, 2, Vec2::ZERO));
 	assert_eq!(mesh.stats.skipped, 0);
 }
 
@@ -1209,7 +1219,7 @@ fn numbers_beyond_f32_are_rejected_where_they_land() {
 	assert_eq!(mesh.stats.triangles, 1);
 	assert_eq!((mesh.stats.lines, mesh.stats.points), (0, 1));
 	assert_eq!(mesh.stats.skipped, 3);
-	assert!(mesh.positions.iter().flatten().all(|c| c.is_finite()));
+	assert!(mesh.positions.iter().all(|p| p.is_finite()));
 	assert!(matches!(
 		parse_any(
 			Format::Vrml,
@@ -1315,7 +1325,11 @@ fn bindables_bind_in_read_order() {
 		 WorldInfo { title \"second\" }",
 	);
 	let bound = mesh.viewpoint.as_ref().unwrap();
-	assert_eq!(bound.position, [1.0, 1.0, 1.0], "the unchosen choice's viewpoint came first");
+	assert_eq!(
+		bound.position.to_array(),
+		[1.0, 1.0, 1.0],
+		"the unchosen choice's viewpoint came first"
+	);
 	assert_eq!(bound.name.as_deref(), Some("Early"));
 	let listed: Vec<(Option<&str>, &str, bool)> = mesh
 		.viewpoints
@@ -1336,7 +1350,7 @@ fn bindables_bind_in_read_order() {
 		(info.title.as_str(), info.info.as_slice()),
 		("Read order", &["by me".to_owned()][..])
 	);
-	assert_bounds(&mesh, [-1.0; 3], [1.0; 3], 0.0);
+	assert_bounds(&mesh, Vec3::splat(-1.0), Vec3::splat(1.0), 0.0);
 }
 
 #[test]
@@ -1346,11 +1360,11 @@ fn navigation_scales_with_the_bound_viewpoint() {
 		 Transform { scale 3 3 3 translation 9 0 0 children Viewpoint { } }
 		 Shape { geometry Box { } }",
 	);
-	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position), Some([9.0, 0.0, 30.0]));
+	assert_eq!(mesh.viewpoint.as_ref().map(|v| v.position.to_array()), Some([9.0, 0.0, 30.0]));
 	let nav = mesh.navigation.unwrap();
 	assert_eq!(nav.types, ["EXAMINE"]);
 	assert!((nav.speed - 6.0).abs() < 1e-5);
-	assert_near(nav.avatar, [1.5, 3.0, 0.75]);
+	assert_near(nav.avatar, Vec3::new(1.5, 3.0, 0.75));
 	assert!((nav.visibility_limit - 300.0).abs() < 1e-3);
 }
 
@@ -1379,7 +1393,7 @@ fn fog_and_background_follow_their_frames() {
 	assert!(background.faces[1..].iter().all(Option::is_none));
 	// Rotation only: no scale.
 	let turned = background.rotation * Vec3::NEG_Z;
-	assert_near(turned.to_array(), [-1.0, 0.0, 0.0]);
+	assert_near(turned, Vec3::new(-1.0, 0.0, 0.0));
 	assert!((background.rotation.determinant() - 1.0).abs() < 1e-5);
 	// No visibility range: no fog.
 	assert_eq!(wrl("Fog { } Shape { geometry Box { } }").environment.fog, None);
@@ -1538,7 +1552,7 @@ fn set_geometry_patches_or_rebuilds() {
 		panic!("{:?}", pose.patches)
 	};
 	assert_eq!(patch.positions.len(), 3);
-	assert!(patch.positions.contains(&[2.0, 0.0, 0.0]));
+	assert!(patch.positions.contains(&Vec3::new(2.0, 0.0, 0.0)));
 	let first = patch.first as usize;
 	assert_eq!(world.mesh().positions[first..first + 3], patch.positions[..], "the mesh follows");
 	// A fourth point and a second face: the counts change, the mesh is
@@ -1590,7 +1604,7 @@ fn lod_levels_follow_the_viewer_distance() {
 	let mesh =
 		wrl("LOD { level [ Shape { geometry Box { } } Shape { geometry Sphere { radius 9 } } ] }");
 	assert!(mesh.rig.is_empty());
-	assert_bounds(&mesh, [-1.0; 3], [1.0; 3], 0.0);
+	assert_bounds(&mesh, Vec3::splat(-1.0), Vec3::splat(1.0), 0.0);
 }
 
 #[test]
@@ -1605,15 +1619,15 @@ fn billboards_face_the_viewer() {
 	// From +X of the billboard (at x = 5): its Z turns to +X about Y.
 	let pose = world.tick(0.0, &viewer(Vec3::new(15.0, 7.0, 0.0)));
 	let turned = pose.nodes[1].unwrap();
-	assert_near(turned.transform_vector3(Vec3::Z).to_array(), [1.0, 0.0, 0.0]);
-	assert_near(turned.transform_point3(Vec3::ZERO).to_array(), [5.0, 0.0, 0.0]);
+	assert_near(turned.transform_vector3(Vec3::Z), Vec3::new(1.0, 0.0, 0.0));
+	assert_near(turned.transform_point3(Vec3::ZERO), Vec3::new(5.0, 0.0, 0.0));
 	// Screen-aligned: Z at the viewer, Y along the viewer's up.
 	let rolled =
 		Viewer { orientation: Quat::from_rotation_z(FRAC_PI_2), ..viewer(Vec3::new(5.0, 0.0, 10.0)) };
 	let pose = world.tick(1.0, &rolled);
 	let aligned = pose.nodes[2].unwrap();
-	assert_near(aligned.transform_vector3(Vec3::Z).to_array(), [0.0, 0.0, 1.0]);
-	assert_near(aligned.transform_vector3(Vec3::Y).to_array(), [-1.0, 0.0, 0.0]);
+	assert_near(aligned.transform_vector3(Vec3::Z), Vec3::new(0.0, 0.0, 1.0));
+	assert_near(aligned.transform_vector3(Vec3::Y), Vec3::new(-1.0, 0.0, 0.0));
 }
 
 #[test]
@@ -1638,7 +1652,7 @@ fn inlines_attach_in_their_own_scope() {
 	assert!(mesh.navigation.as_ref().unwrap().headlight);
 	let urls: Vec<&[String]> = mesh.inlines.iter().map(|i| i.urls.as_slice()).collect();
 	assert_eq!(urls, [&["parts/wheel.wrl".to_owned()][..], &["bolt.wrl".to_owned()][..]]);
-	assert_bounds(mesh, [-1.0, -1.0, -1.0], [1.0, 11.0, 1.0], 1e-4);
+	assert_bounds(mesh, Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 11.0, 1.0), 1e-4);
 	let map = mesh
 		.materials
 		.iter()

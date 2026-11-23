@@ -12,6 +12,8 @@ use std::{
 	process::Command,
 };
 
+use stencil_math::{Vec2, Vec3};
+
 /// Unix time a build's clock starts at (2026-01-05 09:00 UTC).
 const EPOCH: i64 = 1_767_603_600;
 
@@ -130,30 +132,31 @@ pub fn media(dir: &Path) -> Result<PathBuf, String> {
 fn build_media(dir: &Path) -> Result<PathBuf, String> {
 	let mut b = Build::init(dir.join("brand-kit"))?;
 	b.write("README.md", "# Brand kit\n\nBadges and marks.\n")?;
-	b.write("assets/badge.png", &badge([[59, 108, 255], [68, 207, 255]], [340.0, 150.0]))?;
+	b.write("assets/badge.png", &badge([[59, 108, 255], [68, 207, 255]], Vec2::new(340.0, 150.0)))?;
 	b.write("icons/mark.svg", MARK_OLD)?;
 	b.write("models/stand.stl", &stl(&STAND_OLD))?;
 	b.commit(TERN, "Add the badge, the mark and the stand")?;
-	b.write("assets/badge.png", &badge([[124, 58, 237], [255, 138, 76]], [150.0, 170.0]))?;
+	b.write("assets/badge.png", &badge([[124, 58, 237], [255, 138, 76]], Vec2::new(150.0, 170.0)))?;
 	b.write("icons/mark.svg", MARK_NEW)?;
 	b.write("models/stand.stl", &stl(&STAND_NEW))?;
 	Ok(b.root)
 }
 
-/// [`media`]'s committed stand: one slab (`[x0, y0, z0, x1, y1, z1]`, mm).
-const STAND_OLD: [[f32; 6]; 1] = [[0.0, 0.0, 0.0, 60.0, 40.0, 6.0]];
+/// [`media`]'s committed stand: one slab (`lo`, `hi` corners in mm).
+const STAND_OLD: [[Vec3; 2]; 1] = [[Vec3::new(0.0, 0.0, 0.0), Vec3::new(60.0, 40.0, 6.0)]];
 
 /// [`media`]'s changed stand: the slab, an upright at its back and a lip
 /// at its front.
-const STAND_NEW: [[f32; 6]; 3] =
-	[[0.0, 0.0, 0.0, 60.0, 40.0, 6.0], [0.0, 30.0, 6.0, 60.0, 40.0, 50.0], [
-		0.0, 0.0, 6.0, 60.0, 4.0, 12.0,
-	]];
+const STAND_NEW: [[Vec3; 2]; 3] = [
+	[Vec3::new(0.0, 0.0, 0.0), Vec3::new(60.0, 40.0, 6.0)],
+	[Vec3::new(0.0, 30.0, 6.0), Vec3::new(60.0, 40.0, 50.0)],
+	[Vec3::new(0.0, 0.0, 6.0), Vec3::new(60.0, 4.0, 12.0)],
+];
 
-/// A binary STL of axis-aligned `boxes` (`[x0, y0, z0, x1, y1, z1]`): an
-/// 80-byte header (not starting `solid`, which would read as ASCII), the
-/// triangle count, then 12 outward-facing triangles per box.
-fn stl(boxes: &[[f32; 6]]) -> Vec<u8> {
+/// A binary STL of axis-aligned `boxes` (`lo`, `hi` corners): an 80-byte
+/// header (not starting `solid`, which would read as ASCII), the triangle
+/// count, then 12 outward-facing triangles per box.
+fn stl(boxes: &[[Vec3; 2]]) -> Vec<u8> {
 	let mut out = Vec::with_capacity(84 + boxes.len() * 12 * 50);
 	let mut header = [b' '; 80];
 	let name = b"brand-kit stand";
@@ -161,26 +164,32 @@ fn stl(boxes: &[[f32; 6]]) -> Vec<u8> {
 	out.extend_from_slice(&header);
 	let count = u32::try_from(boxes.len() * 12).expect("a few boxes");
 	out.extend_from_slice(&count.to_le_bytes());
-	for &[x0, y0, z0, x1, y1, z1] in boxes {
+	for &[lo, hi] in boxes {
+		let (x0, y0, z0) = (lo.x, lo.y, lo.z);
+		let (x1, y1, z1) = (hi.x, hi.y, hi.z);
 		let corner = |i: usize| {
-			[
+			Vec3::new(
 				if i & 1 == 0 { x0 } else { x1 },
 				if i & 2 == 0 { y0 } else { y1 },
 				if i & 4 == 0 { z0 } else { z1 },
-			]
+			)
 		};
 		// Each face: its normal and its corners counter-clockwise from outside.
-		let faces: [([f32; 3], [usize; 4]); 6] = [
-			([-1.0, 0.0, 0.0], [0, 4, 6, 2]),
-			([1.0, 0.0, 0.0], [1, 3, 7, 5]),
-			([0.0, -1.0, 0.0], [0, 1, 5, 4]),
-			([0.0, 1.0, 0.0], [2, 6, 7, 3]),
-			([0.0, 0.0, -1.0], [0, 2, 3, 1]),
-			([0.0, 0.0, 1.0], [4, 5, 7, 6]),
+		let faces: [(Vec3, [usize; 4]); 6] = [
+			(Vec3::new(-1.0, 0.0, 0.0), [0, 4, 6, 2]),
+			(Vec3::new(1.0, 0.0, 0.0), [1, 3, 7, 5]),
+			(Vec3::new(0.0, -1.0, 0.0), [0, 1, 5, 4]),
+			(Vec3::new(0.0, 1.0, 0.0), [2, 6, 7, 3]),
+			(Vec3::new(0.0, 0.0, -1.0), [0, 2, 3, 1]),
+			(Vec3::new(0.0, 0.0, 1.0), [4, 5, 7, 6]),
 		];
 		for (normal, [a, b, c, d]) in faces {
 			for tri in [[a, b, c], [a, c, d]] {
-				for v in normal.into_iter().chain(tri.into_iter().flat_map(corner)) {
+				for v in normal
+					.to_array()
+					.into_iter()
+					.chain(tri.into_iter().map(corner).flat_map(|c| c.to_array()))
+				{
 					out.extend_from_slice(&v.to_le_bytes());
 				}
 				out.extend_from_slice(&0_u16.to_le_bytes());
@@ -193,7 +202,7 @@ fn stl(boxes: &[[f32; 6]]) -> Vec<u8> {
 /// [`media`]'s PNG badge: a 480 × 320 card with 56 px rounded (transparent,
 /// antialiased) corners, a diagonal gradient from `from` to `to` and a
 /// white disc of radius 72 centered at `disc`.
-fn badge(colors: [[u8; 3]; 2], disc: [f32; 2]) -> Vec<u8> {
+fn badge(colors: [[u8; 3]; 2], disc: Vec2) -> Vec<u8> {
 	const W: u16 = 480;
 	const H: u16 = 320;
 	const R: f32 = 56.0;
@@ -211,7 +220,7 @@ fn badge(colors: [[u8; 3]; 2], disc: [f32; 2]) -> Vec<u8> {
 			let mut rgb = [0, 1, 2].map(|i| {
 				f32::from(colors[0][i]) + (f32::from(colors[1][i]) - f32::from(colors[0][i])) * t
 			});
-			let d = (px - disc[0]).hypot(py - disc[1]) - 72.0;
+			let d = (px - disc.x).hypot(py - disc.y) - 72.0;
 			let white = (0.5 - d).clamp(0.0, 1.0) * 0.92;
 			for c in &mut rgb {
 				*c += (255.0 - *c) * white;

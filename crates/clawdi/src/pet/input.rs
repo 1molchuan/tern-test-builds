@@ -4,11 +4,11 @@
 //! [`stencil_system::SystemEvent::GlobalInput`] (see [`Pet::key_down`],
 //! [`Pet::scroll`]).
 
+use stencil_math::{DRect, DVec2, Vec2};
 use stencil_ui::{Event, EventKind, PointerButton, Ui};
 
 use super::{Pet, place};
 use crate::{
-	geom::{Point, Rect},
 	motion::{StretchChain, layout::CatHitTester},
 	state::PetPose,
 };
@@ -23,9 +23,9 @@ const STRETCH_SLOPE: f64 = 1.25;
 #[derive(Clone, Copy, Debug)]
 pub struct Drag {
 	/// The cursor at the press (screen points).
-	start_mouse: Point,
+	start_mouse: DVec2,
 	/// The window frame at the press.
-	start_frame: Rect,
+	start_frame: DRect,
 	/// The cursor moved past the drag threshold: the window follows it.
 	dragged:     bool,
 	/// The drag pulls the cat up: the mochi lift follows it.
@@ -45,7 +45,7 @@ impl Pet {
 	/// A press: the context menu (secondary), or a drag of the cat.
 	fn pointer_down(&mut self, ev: &mut Event) {
 		self.stamp_now();
-		let at = Point { x: f64::from(ev.x), y: f64::from(ev.y) };
+		let at = Vec2::new(ev.x, ev.y).as_dvec2();
 		match ev.button {
 			PointerButton::Secondary => {
 				ev.prevent();
@@ -77,7 +77,7 @@ impl Pet {
 		if self.windowed {
 			return;
 		}
-		let at = self.to_screen(Point { x: f64::from(ev.x), y: f64::from(ev.y) });
+		let at = self.to_screen(Vec2::new(ev.x, ev.y).as_dvec2());
 		self.mouse = at;
 		self.drag_to(at);
 	}
@@ -113,29 +113,24 @@ impl Pet {
 	/// The cursor is at `mouse` (screen points) during a press: past the
 	/// threshold the window follows it in every direction, and pulling
 	/// upward more than sideways also drives the stretch chain.
-	fn drag_to(&mut self, mouse: Point) {
+	fn drag_to(&mut self, mouse: DVec2) {
 		let Some(mut drag) = self.drag else {
 			return;
 		};
-		let dx = mouse.x - drag.start_mouse.x;
-		let dy = mouse.y - drag.start_mouse.y;
-		let up = -dy;
+		let d = mouse - drag.start_mouse;
+		let up = -d.y;
 		let threshold = StretchChain::DRAG_START_THRESHOLD;
-		if !drag.dragged && dx.abs() <= threshold && dy.abs() <= threshold {
+		if !drag.dragged && d.x.abs() <= threshold && d.y.abs() <= threshold {
 			return;
 		}
 		drag.dragged = true;
-		self.request_frame(Rect {
-			x: drag.start_frame.x + dx,
-			y: drag.start_frame.y + dy,
-			..drag.start_frame
-		});
-		if !drag.stretching && up > threshold && up > dx.abs() * STRETCH_SLOPE {
+		self.request_frame(drag.start_frame + d);
+		if !drag.stretching && up > threshold && up > d.x.abs() * STRETCH_SLOPE {
 			drag.stretching = true;
 		}
 		self.drag = Some(drag);
 		if drag.stretching {
-			self.stretch_drag(up, dx, false);
+			self.stretch_drag(up, d.x, false);
 		}
 	}
 

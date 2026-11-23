@@ -1,6 +1,6 @@
 //! Click vertices; close on the first, double click or Enter.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers};
 
 use super::{
@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
 	editor::Core,
-	geom::Rect,
+	geom::DRect,
 	model::{Kind, Label, Polygon},
 };
 
@@ -108,7 +108,7 @@ impl Clicks {
 		points: &[DVec2],
 		make: impl FnOnce(&Core, Vec<DVec2>) -> Kind,
 	) -> Option<&Draft> {
-		let origin = Rect::from_points(points.iter().copied())?.min();
+		let origin = DRect::from_points(points.iter().copied())?.origin();
 		let kind = make(core, points.iter().map(|&p| p - origin).collect());
 		let draft = match &mut self.draft {
 			Some(draft) => {

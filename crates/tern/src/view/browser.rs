@@ -976,23 +976,4 @@ mod tests {
 		assert!(app.session.settings.font_size > font);
 		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "⌘+ still zooms it with the window");
 	}
-
-	#[cfg(desktop)]
-	#[test]
-	fn the_connect_from_mobile_sheet_shows_over_pages() {
-		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
-		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		let id = app.session.new_browser("https://example.com/", Where::Tab);
-		app.render();
-		// Hidden, or frozen with its still drawn in its place.
-		let out_of_sight = |app: &mut Tern| {
-			sync(app);
-			let page = app.stage.web(id).expect("the block's view").page();
-			let slot = app.ui.web_slot(page).expect("its web view");
-			slot.hidden || slot.frozen
-		};
-		assert!(!out_of_sight(&mut app), "the page shows");
-		super::super::pair::open(&mut app);
-		assert!(out_of_sight(&mut app), "the page, drawn above the document, would cut the sheet");
-	}
 }

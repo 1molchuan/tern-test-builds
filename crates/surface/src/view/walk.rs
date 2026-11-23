@@ -82,7 +82,7 @@ impl Mounted {
 			kids: Vec::new(),
 			fit: None,
 			caret: None,
-			size: [0.0; 2],
+			size: Size::from([0.0; 2]),
 			sight: None,
 			items: None,
 			layout: 0,

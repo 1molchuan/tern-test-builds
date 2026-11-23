@@ -4,6 +4,7 @@
 //! Styled by `styles/clawdi.css`; the painted layers live in
 //! [`super::paint`].
 
+use stencil_math::{DRect, DSize};
 use stencil_ui::{
 	NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},
@@ -12,7 +13,6 @@ use stencil_ui::{
 use super::{Pet, paint::ease_out_back};
 use crate::{
 	assets::{ANTHROPIC_LOGO, OPENAI_LOGO},
-	geom::{Rect, Size},
 	motion::layout::CatHitTester,
 	state::{EditPop, PetPose, RenderState, SpeechKind},
 };
@@ -112,22 +112,22 @@ impl Chrome {
 
 	/// Places and fills every element for `s` with the resting cat square
 	/// `cat` in a `view`-sized window.
-	pub fn update(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: Rect, view: Size) {
+	pub fn update(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
 		self.place_hits(ui, s, cat);
-		let mid_x = cat.x + cat.width / 2.0;
+		let mid_x = cat.center().x;
 
 		let speech = s.speech.as_deref().filter(|text| !text.is_empty());
 		ui.toggle_class(self.bubble, "stowed", speech.is_none());
 		if let Some(text) = speech {
 			set_text(ui, self.bubble, &mut self.shown, text);
 			ui.toggle_class(self.bubble, "alert", s.speech_kind == SpeechKind::Alert);
-			place(ui, self.bubble, mid_x, cat.y + 14.0 - s.bubble_jump_y * cat.height);
+			place(ui, self.bubble, mid_x, cat.y + 14.0 - s.bubble_jump_y * cat.h);
 		}
 
 		let thinking = speech.is_none() && s.thinking && thinking_shows(s);
 		ui.toggle_class(self.thinking, "stowed", !thinking);
 		if thinking {
-			place(ui, self.thinking, mid_x - cat.width * 0.39 - 19.0, cat.y);
+			place(ui, self.thinking, mid_x - cat.w * 0.39 - 19.0, cat.y);
 			for (dot, phase) in self.dots.iter().zip(DOT_PHASES) {
 				let p = (s.time - phase).rem_euclid(DOT_PERIOD) / DOT_PERIOD;
 				// Opacity 0.25 → 1 → 0.45, up 2 points at the peak.
@@ -148,7 +148,7 @@ impl Chrome {
 	}
 
 	/// Fits the hit elements to the cat's hit shapes in `cat`.
-	fn place_hits(&self, ui: &mut Ui<Pet>, s: &RenderState, cat: Rect) {
+	fn place_hits(&self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect) {
 		let mut shapes = CatHitTester::hit_shapes(cat, s.pose == PetPose::StretchEnd);
 		for &el in &self.hits {
 			let shape = shapes.next();
@@ -160,15 +160,15 @@ impl Chrome {
 			ui.style(el)
 				.set(P::Left, r.x as f32)
 				.set(P::Top, r.y as f32)
-				.set(P::Width, r.width as f32)
-				.set(P::Height, r.height as f32);
+				.set(P::Width, r.w as f32)
+				.set(P::Height, r.h as f32);
 		}
 	}
 
 	/// The edit-pop pills on their ballistic arcs: launched off the chin at
 	/// their angle, peaking `rise` cat squares above it at mid-flight and
 	/// landing back at launch height, then fading in place.
-	fn update_pops(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: Rect, view: Size) {
+	fn update_pops(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
 		let same = self.pops.len() == s.edit_pops.len()
 			&& self
 				.pops
@@ -187,8 +187,8 @@ impl Chrome {
 				})
 				.collect();
 		}
-		let scale = cat.width / 50.0;
-		let mid_x = cat.x + cat.width / 2.0;
+		let scale = cat.w / 50.0;
+		let mid_x = cat.center().x;
 		for (node, pop) in self.pops.iter().zip(&s.edit_pops) {
 			let q = s.time - pop.spawned_at;
 			let landed = (q - pop.flight_time).max(0.0);
@@ -204,18 +204,17 @@ impl Chrome {
 			// Airborne progress freezes at 1 on landing.
 			let f = (q / pop.flight_time).min(1.0);
 			let pop_in = 0.7 + 0.3 * f64::from(ease_out_back((q / 0.1).min(1.0) as f32));
-			let stencil_ui::gfx::Size { w, h } = ui.box_size(node.el);
-			let (w, h) = (f64::from(w), f64::from(h));
-			let apex = pop.rise * cat.height;
+			let size = ui.box_size(node.el).as_dsize();
+			let apex = pop.rise * cat.h;
 			let full = 4.0 * apex * pop.angle.cos() / pop.angle.sin();
 			let range = if full >= 0.0 {
-				full.min(view.width - w / 2.0 - 2.0 - mid_x)
+				full.min(view.w - size.w / 2.0 - 2.0 - mid_x)
 			} else {
-				full.max(w / 2.0 + 2.0 - mid_x)
+				full.max(size.w / 2.0 + 2.0 - mid_x)
 			};
 			let x = mid_x + range * f;
 			let spawn_y = cat.y + 20.0 * scale;
-			let ceiling = h / 2.0 + 2.0;
+			let ceiling = size.h / 2.0 + 2.0;
 			let y = ceiling.max(spawn_y - 4.0 * f * (1.0 - f) * apex);
 			ui.style(node.el)
 				.set(P::Left, x as f32)

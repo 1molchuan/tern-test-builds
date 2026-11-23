@@ -40,7 +40,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement, Text};
 
 use super::shared::Shared;
-use crate::{Event, Point64, Size64};
+use crate::{DSize, DVec2, Event};
 
 /// Mirrors created on the page so far, for element ids unique across mounts.
 static MIRRORS: AtomicU32 = AtomicU32::new(0);
@@ -97,10 +97,10 @@ struct Tree {
 	focus:  Option<NodeId>,
 	/// Canvas size in points: the container's box and the frame of a root
 	/// without bounds.
-	size:   Size64,
+	size:   DSize,
 	/// Container placement last applied (canvas origin in its offset parent,
 	/// canvas size).
-	placed: Option<(Point64, Size64)>,
+	placed: Option<(DVec2, DSize)>,
 }
 
 /// A node and its element.
@@ -122,7 +122,7 @@ struct Entry {
 	rect:       Rect,
 	/// `left`, `top` (relative to the parent's box), `width` and `height`
 	/// last written to the element's style.
-	placed:     Option<[f64; 4]>,
+	placed:     Option<crate::DRect>,
 }
 
 impl Mirror {
@@ -194,7 +194,7 @@ impl Mirror {
 
 	/// Places the container over the canvas: `origin` is the canvas's content
 	/// box in its offset parent, `size` its CSS size.
-	pub fn place(&self, origin: Point64, size: Size64) {
+	pub fn place(&self, origin: DVec2, size: DSize) {
 		let mut tree = self.tree.borrow_mut();
 		if tree.placed == Some((origin, size)) {
 			return;
@@ -202,7 +202,7 @@ impl Mirror {
 		tree.placed = Some((origin, size));
 		let style = self.root.style();
 		for (property, value) in
-			[("left", origin.x), ("top", origin.y), ("width", size.width), ("height", size.height)]
+			[("left", origin.x), ("top", origin.y), ("width", size.w), ("height", size.h)]
 		{
 			let _ = style.set_property(property, &format!("{value}px"));
 		}
@@ -403,7 +403,7 @@ impl Mirror {
 		let Some(entry) = tree.nodes.get(&id) else {
 			return Vec::new();
 		};
-		let view = Rect::new(0.0, 0.0, tree.size.width, tree.size.height);
+		let view = Rect::new(0.0, 0.0, tree.size.w, tree.size.h);
 		let outside = view.intersect(entry.rect) != entry.rect;
 		[(Action::ScrollIntoView, outside), (Action::Focus, true)]
 			.into_iter()
@@ -539,7 +539,7 @@ impl Tree {
 				Some(parent) => (parent.space, parent.rect),
 				None => return,
 			},
-			None => (Affine::IDENTITY, Rect::new(0.0, 0.0, self.size.width, self.size.height)),
+			None => (Affine::IDENTITY, Rect::new(0.0, 0.0, self.size.w, self.size.h)),
 		};
 		let Some(entry) = self.nodes.get_mut(&id) else {
 			return;
@@ -552,10 +552,14 @@ impl Tree {
 			.node
 			.bounds()
 			.map_or(frame, |bounds| space.transform_rect_bbox(bounds));
-		let placed = [rect.x0 - frame.x0, rect.y0 - frame.y0, rect.width(), rect.height()];
+		let placed =
+			crate::DRect::new(rect.x0 - frame.x0, rect.y0 - frame.y0, rect.width(), rect.height());
 		if entry.placed != Some(placed) {
 			let style = entry.element.style();
-			for (property, value) in ["left", "top", "width", "height"].into_iter().zip(placed) {
+			for (property, value) in ["left", "top", "width", "height"]
+				.into_iter()
+				.zip(placed.to_array())
+			{
 				let _ = style.set_property(property, &format!("{value}px"));
 			}
 			entry.placed = Some(placed);

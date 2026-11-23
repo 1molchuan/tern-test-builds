@@ -51,6 +51,7 @@
 use std::rc::Rc;
 
 use serde_json::Value;
+use stencil_math::Size;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -556,9 +557,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some(target) = target else { return };
 	// Placed in the layer's CSS px (window px over its zoom), where the card's
 	// `left`/`top` and the constants are.
-	let css = |v: f32| cx.st.css(v);
+	let zoom = cx.st.zoom;
+	let css = |v: f32| v / zoom;
 	let (lr, ar) = (ui.rect_now(layer), ui.rect_now(target));
-	let mut ar = gfx::Rect { x: css(ar.x - lr.x), y: css(ar.y - lr.y), w: css(ar.w), h: css(ar.h) };
+	let mut ar = gfx::Rect::from_origin_size((ar.origin() - lr.origin()) / zoom, ar.size() / zoom);
 	if matches!(o.anchor, Some(Anchor::Caret(_))) {
 		ar.x -= CARET_INSET;
 	}
@@ -569,8 +571,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let layer = ui.box_size(layer);
 	let at = place(
 		ar,
-		[css(w), natural],
-		gfx::Rect::new(0.0, 0.0, css(layer.w), css(layer.h)),
+		Size::new(css(w), natural),
+		gfx::Rect::from_origin_size(gfx::Vec2::ZERO, layer / zoom),
 		GAP,
 		MARGIN,
 		side,

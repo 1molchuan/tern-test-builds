@@ -7,9 +7,9 @@
 
 use std::rc::Rc;
 
-use glam::{DMat3, DMat4, DQuat, DVec3, DVec4};
 use stencil_color::{Rgba8, linear_to_srgb};
 use stencil_hash::HashMap;
+use stencil_math::{DMat3, DMat4, DQuat, DVec3, Quat, Vec2, Vec3, Vec4};
 
 use super::{
 	data::{Data, Values},
@@ -149,15 +149,15 @@ impl<'a, 'd> Builder<'a, 'd> {
 		let mut mesh = std::mem::take(&mut self.mesh);
 		let total = mesh.positions.len();
 		pad(&mut mesh.colors, total, Rgba8([255; 4]));
-		pad(&mut mesh.uvs, total, [0.0; 2]);
-		pad(&mut mesh.uvs1, total, [0.0; 2]);
-		pad(&mut mesh.tangents, total, [1.0, 0.0, 0.0, 1.0]);
+		pad(&mut mesh.uvs, total, Vec2::ZERO);
+		pad(&mut mesh.uvs1, total, Vec2::ZERO);
+		pad(&mut mesh.tangents, total, Vec4::new(1.0, 0.0, 0.0, 1.0));
 		if self.derive_tangents {
 			mesh.tangents = None;
 		}
 		mesh.indices = indices;
 		mesh.parts = parts;
-		mesh.origin = self.origin.to_array();
+		mesh.origin = self.origin;
 		mesh.stats.vertices = total;
 		mesh.stats.faces = mesh.stats.triangles;
 		mesh.viewpoint = camera.and_then(|node| self.viewpoint(node, mesh.bounds()));
@@ -271,11 +271,15 @@ impl<'a, 'd> Builder<'a, 'd> {
 		};
 		(0..count)
 			.map(|i| {
-				let translation = t.as_ref().map_or_default(|v| v.get(i, [0.0; 3]));
+				let translation = t
+					.as_ref()
+					.map_or(Vec3::ZERO, |v| Vec3::from(v.get(i, [0.0; 3])));
 				let rotation = r
 					.as_ref()
-					.map_or([0.0, 0.0, 0.0, 1.0], |v| v.get(i, [0.0, 0.0, 0.0, 1.0]));
-				let scale = s.as_ref().map_or([1.0; 3], |v| v.get(i, [1.0; 3]));
+					.map_or(Quat::IDENTITY, |v| Quat::from_array(v.get(i, [0.0, 0.0, 0.0, 1.0])));
+				let scale = s
+					.as_ref()
+					.map_or(Vec3::ONE, |v| Vec3::from(v.get(i, [1.0; 3])));
 				trs(translation, rotation, scale)
 			})
 			.collect()
@@ -471,11 +475,13 @@ impl<'a, 'd> Builder<'a, 'd> {
 				.matrix
 				.transform_point3(DVec3::from(p.map(f64::from)))
 				- origin;
-			mesh.positions.push(world.as_vec3().to_array());
-			mesh.normals.push(n.map_or_default(|n| linear.normal(n)));
+			mesh.positions.push(world.as_vec3());
+			mesh
+				.normals
+				.push(n.map_or_default(|n| linear.normal(Vec3::from(n))));
 			if let Some(t) = t {
-				let tangents = slot(&mut mesh.tangents, start + i, [1.0, 0.0, 0.0, 1.0]);
-				tangents.push(linear.tangent(t));
+				let tangents = slot(&mut mesh.tangents, start + i, Vec4::new(1.0, 0.0, 0.0, 1.0));
+				tangents.push(linear.tangent(Vec4::from(t)));
 			}
 			for set in 0..2 {
 				if let Some(uv) = &g.uvs[set] {
@@ -488,7 +494,7 @@ impl<'a, 'd> Builder<'a, 'd> {
 					} else {
 						&mut mesh.uvs1
 					};
-					slot(uvs, start + i, [0.0; 2]).push([uv[0], 1.0 - uv[1]]);
+					slot(uvs, start + i, Vec2::ZERO).push(Vec2::new(uv[0], 1.0 - uv[1]));
 				}
 			}
 			if let Some(c) = &g.colors {
@@ -546,9 +552,9 @@ impl<'a, 'd> Builder<'a, 'd> {
 		let direction = world.transform_vector3(DVec3::NEG_Z).normalize_or_zero();
 		let up = world.transform_vector3(DVec3::Y).normalize_or_zero();
 		let viewpoint = |position: DVec3, fov: f32| Viewpoint {
-			position: position.as_vec3().to_array(),
-			direction: direction.as_vec3().to_array(),
-			up: up.as_vec3().to_array(),
+			position: position.as_vec3(),
+			direction: direction.as_vec3(),
+			up: up.as_vec3(),
 			fov,
 			ortho: None,
 			..Viewpoint::default()
@@ -561,11 +567,8 @@ impl<'a, 'd> Builder<'a, 'd> {
 			// No orthographic lens: a narrow perspective whose view, at the
 			// depth of the bounds' center, spans the camera's extent.
 			let half = f64::from(o.xmag.abs().min(o.ymag.abs()));
-			let depth = bounds.map_or_default(|b| {
-				(DVec3::from(b.center().map(f64::from)) - position)
-					.dot(direction)
-					.max(0.0)
-			});
+			let depth =
+				bounds.map_or_default(|b| (b.center().as_dvec3() - position).dot(direction).max(0.0));
 			let back = half / f64::from(ORTHOGRAPHIC_FOV * 0.5).tan();
 			let eye = position + direction * (depth - back);
 			return Some(viewpoint(eye, ORTHOGRAPHIC_FOV));
@@ -608,20 +611,16 @@ impl Linear {
 	}
 
 	/// Normal `n` placed, unit length (zero stays zero: flat).
-	fn normal(&self, n: [f32; 3]) -> [f32; 3] {
-		(self.normal * DVec3::from(n.map(f64::from)))
-			.normalize_or_zero()
-			.as_vec3()
-			.to_array()
+	fn normal(&self, n: Vec3) -> Vec3 {
+		(self.normal * n.as_dvec3()).normalize_or_zero().as_vec3()
 	}
 
 	/// Tangent `t` placed: direction unit, handedness flipped by mirrors.
-	fn tangent(&self, t: [f32; 4]) -> [f32; 4] {
-		let along =
-			(self.basis * DVec3::new(t[0].into(), t[1].into(), t[2].into())).normalize_or_zero();
-		let w = if t[3] < 0.0 { -1.0 } else { 1.0 };
+	fn tangent(&self, t: Vec4) -> Vec4 {
+		let along = (self.basis * t.truncate().as_dvec3()).normalize_or_zero();
+		let w = if t.w < 0.0 { -1.0 } else { 1.0 };
 		let w = if self.mirrored { -w } else { w };
-		[along.x as f32, along.y as f32, along.z as f32, w]
+		along.as_vec3().extend(w)
 	}
 }
 
@@ -798,29 +797,24 @@ fn world_matrices(nodes: &[json::Node]) -> Vec<DMat4> {
 /// scale; identity when not finite.
 fn local(node: &json::Node) -> DMat4 {
 	let m = match node.matrix {
-		Some(m) => DMat4::from_cols_array(&m.map(f64::from)),
+		Some(m) => m.as_dmat4(),
 		None => trs(
-			node.translation.unwrap_or([0.0; 3]),
-			node.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]),
-			node.scale.unwrap_or([1.0; 3]),
+			node.translation.unwrap_or(Vec3::ZERO),
+			node.rotation.unwrap_or(Quat::IDENTITY),
+			node.scale.unwrap_or(Vec3::ONE),
 		),
 	};
 	if m.is_finite() { m } else { DMat4::IDENTITY }
 }
 
 /// Translation × rotation (quaternion x, y, z, w; normalized) × scale.
-fn trs(t: [f32; 3], r: [f32; 4], s: [f32; 3]) -> DMat4 {
-	let q = DVec4::from(r.map(f64::from));
-	let q = if q.length_squared() > 0.0 {
-		DQuat::from_vec4(q).normalize()
+fn trs(t: Vec3, r: Quat, s: Vec3) -> DMat4 {
+	let q = if r.length_squared() > 0.0 {
+		r.as_dquat().normalize()
 	} else {
 		DQuat::IDENTITY
 	};
-	DMat4::from_scale_rotation_translation(
-		DVec3::from(s.map(f64::from)),
-		q,
-		DVec3::from(t.map(f64::from)),
-	)
+	DMat4::from_scale_rotation_translation(s.as_dvec3(), q, t.as_dvec3())
 }
 
 #[cfg(test)]
@@ -855,7 +849,7 @@ mod tests {
 	fn world_matrices_compose_and_survive_cycles() {
 		let node = |children: Vec<usize>, x: f32| json::Node {
 			children,
-			translation: Some([x, 0.0, 0.0]),
+			translation: Some(Vec3::new(x, 0.0, 0.0)),
 			..json::Node::default()
 		};
 		let nodes = vec![node(vec![1], 1.0), node(vec![2], 2.0), node(vec![1], 4.0)];

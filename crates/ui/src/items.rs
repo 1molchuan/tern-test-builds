@@ -210,7 +210,7 @@ pub struct Virtual {
 	/// The items the clip viewport reaches.
 	wanted:   Range<usize>,
 	/// The container's resolved CSS padding, shared with emitted geometry.
-	css:      [f32; 4],
+	css:      gfx::Insets,
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
 	axis:     usize,
@@ -255,7 +255,7 @@ impl Virtual {
 			keys: Vec::new(),
 			recorded: HashMap::default(),
 			wanted: 0..0,
-			css: [0.0; 4],
+			css: gfx::Insets::ZERO,
 			axis: 1,
 			scale: 1.0,
 			view: (0.0, 0.0),
@@ -275,13 +275,13 @@ impl Virtual {
 	}
 
 	/// Configures the layout axis and its CSS padding before natural layout.
-	pub(crate) fn configure_axis(&mut self, inline: bool, css: [f32; 4]) {
+	pub(crate) fn configure_axis(&mut self, inline: bool, css: gfx::Insets) {
 		self.axis = usize::from(!inline);
 		self.css = css;
 	}
 
 	/// The padding used by the performed canonical layout, for box emission.
-	pub(crate) const fn css_padding(&self) -> [f32; 4] {
+	pub(crate) const fn css_padding(&self) -> gfx::Insets {
 		self.css
 	}
 
@@ -406,9 +406,9 @@ impl Virtual {
 	/// axis (its own CSS padding).
 	pub(crate) const fn items_origin(&self) -> f32 {
 		if self.axis == 1 {
-			self.css[0]
+			self.css.top
 		} else {
-			self.css[3]
+			self.css.left
 		}
 	}
 
@@ -729,9 +729,9 @@ fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]
 		let l = &doc.nodes[el].layout;
 		let m = l.margins();
 		let (at, size, ms, me) = if axis == 1 {
-			(l.y, l.height, m[0], m[2])
+			(l.y, l.height, m.top, m.bottom)
 		} else {
-			(l.x, l.width, m[3], m[1])
+			(l.x, l.width, m.left, m.right)
 		};
 		(at - ms, at + size + me, me)
 	};
@@ -874,7 +874,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		let Some(v) = doc.virtuals.get_mut(&c) else {
 			continue;
 		};
-		let start = if a == 1 { border[0] } else { border[3] };
+		let start = if a == 1 { border.top } else { border.left };
 		if let Some((gap, taken)) = measured {
 			let before = v.keyed_extents().map(Extents::revision);
 			if let Model::Keyed(e) = &mut v.model {
@@ -1424,7 +1424,7 @@ impl Document {
 		};
 		let n = &self.nodes[scroller];
 		let border = n.layout.border;
-		let pad = if axis == 1 { border[0] } else { border[3] };
+		let pad = if axis == 1 { border.top } else { border.left };
 		let current = n.scroll;
 		// The items' origin in the scroller's scrolled content, padding-box
 		// relative.
@@ -1434,7 +1434,7 @@ impl Document {
 			} else {
 				let border = self.nodes[container].layout.border;
 				self.offset_in(container, scroller)[axis] - pad
-					+ if axis == 1 { border[0] } else { border[3] }
+					+ if axis == 1 { border.top } else { border.left }
 			};
 		let client = self.client_size(scroller);
 		let client = if axis == 1 { client.h } else { client.w };

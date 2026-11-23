@@ -2,8 +2,8 @@
 //! its first camera in Y-up model space, smoothing normals by smoothing
 //! group.
 
-use glam::{Mat3, Mat4, Vec3};
 use stencil_hash::HashMap;
+use stencil_math::{Mat3, Mat4, Vec2, Vec3};
 
 use super::{
 	EDGE_AB, EDGE_BC, EDGE_CA, Face, NO_GROUP, Scene, TriMesh, WRAP_U, WRAP_V, Z_UP_TO_Y_UP,
@@ -71,11 +71,11 @@ struct Builder<'s> {
 	/// Materials in first-use order.
 	materials: Vec<Material>,
 	/// Output positions.
-	positions: Vec<[f32; 3]>,
+	positions: Vec<Vec3>,
 	/// Output normals.
-	normals:   Vec<[f32; 3]>,
+	normals:   Vec<Vec3>,
 	/// Output texture coordinates (zero for unmapped meshes).
-	uvs:       Vec<[f32; 2]>,
+	uvs:       Vec<Vec2>,
 	/// Some emitted mesh has texture coordinates.
 	mapped:    bool,
 	/// Index runs per (primitive, material).
@@ -271,15 +271,15 @@ impl<'s> Builder<'s> {
 		let at = self.positions.len() as u32;
 		let i = usize::from(v);
 		let normal = if mask == 0 {
-			[0.0; 3]
+			Vec3::ZERO
 		} else {
 			self.smooth(mesh, v, mask)
 		};
-		self.positions.push(self.placed[i].to_array());
+		self.positions.push(self.placed[i]);
 		self.normals.push(normal);
 		let mut uv = mesh.uvs.get(i).copied().unwrap_or_default();
-		uv[0] += f32::from(shift & 1);
-		uv[1] += f32::from(shift >> 1);
+		uv.x += f32::from(shift & 1);
+		uv.y += f32::from(shift >> 1);
 		self.uvs.push(uv);
 		self.vertices.insert((v, mask, shift), at);
 		at
@@ -287,7 +287,7 @@ impl<'s> Builder<'s> {
 
 	/// The normal at `v` of faces with smoothing `mask`: the corner-angle
 	/// weighted normals of the faces around it sharing a group with it.
-	fn smooth(&self, mesh: &TriMesh, v: u16, mask: u32) -> [f32; 3] {
+	fn smooth(&self, mesh: &TriMesh, v: u16, mask: u32) -> Vec3 {
 		let i = usize::from(v);
 		let run = self.start[i] as usize..self.start[i + 1] as usize;
 		let mut sum = Vec3::ZERO;
@@ -306,7 +306,7 @@ impl<'s> Builder<'s> {
 				sum += self.facing[f] * angle;
 			}
 		}
-		unit(sum.to_array())
+		unit(sum)
 	}
 
 	/// The output index of scene material `i`, added on first use.
@@ -402,9 +402,9 @@ fn viewpoint(scene: &Scene, worlds: &[Mat4], base: Mat4) -> Option<Viewpoint> {
 	let axes = keyframer::look_at(target - position, roll)?;
 	let to_model = Mat3::from_mat4(base);
 	Some(Viewpoint {
-		position: base.transform_point3(position).to_array(),
-		direction: (to_model * -axes.z_axis).normalize_or_zero().to_array(),
-		up: (to_model * axes.y_axis).normalize_or_zero().to_array(),
+		position: base.transform_point3(position),
+		direction: (to_model * -axes.z_axis).normalize_or_zero(),
+		up: (to_model * axes.y_axis).normalize_or_zero(),
 		// The field spans the width; a 4:3 frame's height is the smaller
 		// side.
 		fov: 2.0 * ((fov * 0.5).tan() * 0.75).atan(),

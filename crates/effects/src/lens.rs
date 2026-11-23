@@ -10,6 +10,7 @@ use std::{
 	sync::LazyLock,
 };
 
+use stencil_math::Vec3;
 use stencil_ui::{
 	ComputedStyle, FilterCx, FilterFnDesc, FilterFnId,
 	css::{Absolutize, Length, Native, NativeValue, PResult, Parser, Value, lerp_length},
@@ -100,7 +101,8 @@ fn active(_: &ComputedStyle, args: &[Value]) -> bool {
 }
 
 /// `bounds` grown by the farthest displacement and the pre-blur's reach.
-fn reach(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2], bounds: gfx::Rect) -> gfx::Rect {
+fn reach(style: &ComputedStyle, args: &[Value], size: gfx::Size, bounds: gfx::Rect) -> gfx::Rect {
+	let (w, h) = (size.w, size.h);
 	let Some(lens) = lens(args) else {
 		return bounds;
 	};
@@ -123,7 +125,7 @@ fn to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
 	let Some(lens) = lens(args) else {
 		return;
 	};
-	let [w, h] = cx.size;
+	let (w, h) = (cx.size.w, cx.size.h);
 	let lengths = cx.style.length_context(w.min(h));
 	let strength = lens.strength.each_ref().map(|v| v.resolve(&lengths));
 	let pre_blur = lens.pre_blur.resolve(&lengths).max(0.0);
@@ -132,7 +134,12 @@ fn to_gfx(cx: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
 	}
 	let shape = cx.shape();
 	gpu::analytic_lens(
-		gpu::AnalyticLens { shape, strength, band: lens.band.resolve(&lengths), pre_blur },
+		gpu::AnalyticLens {
+			shape,
+			strength: Vec3::from(strength),
+			band: lens.band.resolve(&lengths),
+			pre_blur,
+		},
 		out,
 	);
 }

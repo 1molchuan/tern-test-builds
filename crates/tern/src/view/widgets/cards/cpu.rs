@@ -31,6 +31,7 @@ use std::sync::LazyLock;
 #[cfg(desktop)]
 use std::time::Duration;
 
+use stencil_math::{DSize, DVec2};
 use stencil_procs::{Proc, Snapshot};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -61,7 +62,7 @@ const TOP: usize = 5;
 const STEP_SECS: usize = 2;
 /// The graph's box (px): the card's width inside its padding, and its
 /// height.
-const CHART: (f64, f64) = (272.0, 44.0);
+const CHART: DSize = DSize::new(272.0, 44.0);
 /// A core's share (0–100) past which its column warns, and past which it
 /// alarms (the meter's levels).
 const LEVELS: (u8, u8) = (80, 95);
@@ -511,7 +512,7 @@ fn sysctl_string(name: &str) -> Option<String> {
 
 /// Mounts the card's skeleton into `body`.
 fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
-	let viewbox = format!("0 0 {} {}", CHART.0, CHART.1);
+	let viewbox = format!("0 0 {} {}", CHART.w, CHART.h);
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
@@ -738,14 +739,14 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 /// [`SPAN`] samples across): its line, its area, the dashed line at its
 /// average, and that average and the peak (0–1; none without samples).
 fn chart(series: &[f32]) -> (String, String, String, Option<(f32, f32)>) {
-	let (w, h) = CHART;
+	let DSize { w, h } = CHART;
 	let n = series.len().min(SPAN);
 	let recent = &series[series.len() - n..];
 	let y = |share: f32| (1.0 + f64::from(share.clamp(0.0, 1.0)) * (h - 2.0)) / h;
 	let points: Vec<_> = recent
 		.iter()
 		.enumerate()
-		.map(|(i, &share)| Some((stencil_kit::meter::at(SPAN - n + i, SPAN), y(share))))
+		.map(|(i, &share)| Some(DVec2::new(stencil_kit::meter::at(SPAN - n + i, SPAN), y(share))))
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
 	if recent.is_empty() {

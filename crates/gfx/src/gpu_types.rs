@@ -2,6 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use stencil_color::PremulRgba;
+use stencil_math::{Mat4, Rect, Size, Vec2};
 
 /// Sentinel for "no index" in `u32` fields (no gradient, no clip, no extra
 /// data).
@@ -66,16 +67,16 @@ pub mod fmode {
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct Globals {
 	/// Logical px at the target's top-left texel.
-	pub origin:   [f32; 2],
+	pub origin:   Vec2,
 	/// Target extent in device px.
-	pub size:     [f32; 2],
+	pub size:     Size,
 	/// Device px per logical px.
 	pub scale:    f32,
 	/// Edge coverage ramp slope per device px (`edge_cov` in
 	/// `common.wgsl`; [`crate::Renderer::set_options`]).
 	pub edge:     f32,
 	/// Device-pixel offset of the content viewport within the drawable.
-	pub viewport: [f32; 2],
+	pub viewport: Vec2,
 }
 
 /// One instance of the primitive uber-shader (128 bytes).
@@ -83,9 +84,9 @@ pub struct Globals {
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct Prim {
 	/// Quad to rasterize (x, y, w, h), surface logical px.
-	pub quad:  [f32; 4],
+	pub quad:  Rect,
 	/// Shape rect.
-	pub rect:  [f32; 4],
+	pub rect:  Rect,
 	/// Radii tl.xy, tr.xy.
 	pub r0:    [f32; 4],
 	/// Radii br.xy, bl.xy.
@@ -111,16 +112,16 @@ pub struct Prim {
 #[derive(Copy, Clone, Debug, Default, Pod, Zeroable)]
 pub struct Comp {
 	/// Local px to parent logical px (column-major 4x4).
-	pub m:      [f32; 16],
+	pub m:      Mat4,
 	/// Local quad to rasterize.
-	pub quad:   [f32; 4],
+	pub quad:   Rect,
 	/// Modes 0 and 2: local rect the texture's used extent covers (2 masks
 	/// the destination). Modes 1 and 3: parent device rect of a backdrop
 	/// texture (3 clears what the backdrop composite replaces).
-	pub src:    [f32; 4],
+	pub src:    Rect,
 	/// Coverage shape (local); `w <= 0` means none.
-	pub shape:  [f32; 4],
-	/// Shape radii tl.xy, tr.xy.
+	pub shape:  Rect,
+	/// Shape radii tl.xy, tr.xy (or a shape-set sample index and clip).
 	pub sr0:    [f32; 4],
 	/// Shape radii br.xy, bl.xy.
 	pub sr1:    [f32; 4],
@@ -178,15 +179,15 @@ pub mod turbulence {
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct TurbulenceParams {
 	/// Device px from the SVG origin to the target's top-left texel corner.
-	pub offset:    [f32; 2],
+	pub offset:    Vec2,
 	/// Device px per user unit.
 	pub scale:     f32,
 	/// Octaves to sum.
 	pub octaves:   u32,
 	/// Base frequency (stitch-adjusted when stitching).
-	pub freq:      [f32; 2],
+	pub freq:      Vec2,
 	/// Skia's stitch data: the stitch tile's lattice width and height.
-	pub stitch:    [f32; 2],
+	pub stitch:    Vec2,
 	/// [`turbulence`] flags.
 	pub flags:     u32,
 	/// Padding.

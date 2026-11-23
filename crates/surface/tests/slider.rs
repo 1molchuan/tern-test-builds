@@ -3,6 +3,7 @@
 //! once it changes.
 
 use serde_json::{Value, json};
+use stencil_math::Vec2;
 use stencil_surface::Output;
 use stencil_ui::NodeId;
 
@@ -24,11 +25,11 @@ fn slider(pane: &Pane) -> NodeId {
 }
 
 /// The point `t` (0–1, past the ends allowed) along the slider's rail.
-fn at(pane: &mut Pane, t: f32) -> (f32, f32) {
+fn at(pane: &mut Pane, t: f32) -> Vec2 {
 	let track = pane.child(slider(pane), "sf-slider-track");
 	let rail = pane.child(track, "sf-slider-rail");
 	let r = pane.app.ui.rect(rail);
-	(r.x + t * r.w, r.y + r.h / 2.0)
+	Vec2::new(r.x + t * r.w, r.center().y)
 }
 
 /// The value text the slider shows.

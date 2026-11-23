@@ -381,8 +381,8 @@ impl View {
 	/// The rendered markdown block (a top-level block of an `md` node) drawn
 	/// under viewport point `at`, with the diagram, table or formula under
 	/// it, for a context menu to copy; `None` over anything else.
-	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: [f32; 2]) -> Option<MarkdownAt> {
-		let hit = ui.hit_test(at[0], at[1])?;
+	pub fn markdown_at<A: 'static>(&self, ui: &Ui<A>, at: Vec2) -> Option<MarkdownAt> {
+		let hit = ui.hit_test(at.x, at.y)?;
 		let st = self.st.borrow();
 		st.nodes
 			.values()
@@ -472,7 +472,7 @@ impl View {
 		// `main`'s padding box in its block.
 		let base = ui
 			.parent(main)
-			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout().border[0]);
+			.map_or_default(|block| ui.offset_in(main, block)[1] + ui.node(main).layout().border.top);
 		let mut origin = None;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or_default(Node::children);

@@ -1,6 +1,8 @@
 //! Cursor following: the rig's layered offsets toward the pointer.
 
-use crate::{geom::Point, state::TrackingOffsets};
+use stencil_math::DVec2;
+
+use crate::state::TrackingOffsets;
 
 /// Eases the pupils, eyes, face and body toward the cursor, each layer by its
 /// own amount, normalized to the 120 Hz reference tick so the rig settles in
@@ -29,17 +31,16 @@ impl CursorTracking {
 	/// `mouse` and `window_center` are screen points in Stencil's top-left,
 	/// y-down space; the offsets are in y-down pose units (negative `y` looks
 	/// up). Swift negated the AppKit (y-up) delta to get the same values.
-	pub fn step(&mut self, mouse: Point, window_center: Point, elapsed: f64) -> TrackingOffsets {
+	pub fn step(&mut self, mouse: DVec2, window_center: DVec2, elapsed: f64) -> TrackingOffsets {
 		let ticks = elapsed.min(0.1) / Self::REFERENCE_TICK;
-		let dx = mouse.x - window_center.x;
-		let dy = mouse.y - window_center.y;
+		let delta = mouse - window_center;
 		// Unit direction toward the cursor scaled by min(dist, 400) / 400: the
 		// deflection grows from 0 at the cat to the layer's maximum 400 points
 		// away.
-		let dist = dx.hypot(dy);
+		let dist = delta.length();
 		let (nx, ny) = if dist > 0.0 {
 			let clamped = dist.min(Self::MAX_RAW_DIST) / Self::MAX_RAW_DIST;
-			(dx / dist * clamped, dy / dist * clamped)
+			(delta.x / dist * clamped, delta.y / dist * clamped)
 		} else {
 			(0.0, 0.0)
 		};
@@ -61,28 +62,28 @@ impl CursorTracking {
 
 /// Moves `current` `amount` of the way to the target per reference tick,
 /// compounded over `ticks`.
-fn ease(current: Point, x: f64, y: f64, amount: f64, ticks: f64) -> Point {
+fn ease(current: DVec2, x: f64, y: f64, amount: f64, ticks: f64) -> DVec2 {
 	let step = 1.0 - (1.0 - amount).powf(ticks);
-	Point { x: current.x + (x - current.x) * step, y: current.y + (y - current.y) * step }
+	current + (DVec2::new(x, y) - current) * step
 }
 
 /// Both coordinates of `point` through [`CursorTracking::quantize`].
-fn quantize_point(point: Point) -> Point {
-	Point { x: CursorTracking::quantize(point.x), y: CursorTracking::quantize(point.y) }
+fn quantize_point(point: DVec2) -> DVec2 {
+	point.map(CursorTracking::quantize)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 
-	const CENTER: Point = Point { x: 100.0, y: 100.0 };
+	const CENTER: DVec2 = DVec2::new(100.0, 100.0);
 
 	#[test]
 	fn quantizes_output_to_eighths() {
 		assert_eq!(CursorTracking::quantize(0.19), 0.25);
 		assert_eq!(CursorTracking::quantize(-0.19), -0.25);
 		let mut tracking = CursorTracking::default();
-		let o = tracking.step(Point { x: 333.0, y: 137.0 }, CENTER, CursorTracking::REFERENCE_TICK);
+		let o = tracking.step(DVec2::new(333.0, 137.0), CENTER, CursorTracking::REFERENCE_TICK);
 		for value in
 			[o.pupils.x, o.pupils.y, o.eyes.x, o.eyes.y, o.face.x, o.face.y, o.body.x, o.body.y]
 		{
@@ -96,7 +97,7 @@ mod tests {
 		let mut far = CursorTracking::default();
 		let mut out = TrackingOffsets::default();
 		for _ in 0..200 {
-			out = far.step(Point { x: 1100.0, y: 100.0 }, CENTER, CursorTracking::REFERENCE_TICK);
+			out = far.step(DVec2::new(1100.0, 100.0), CENTER, CursorTracking::REFERENCE_TICK);
 		}
 		assert!((out.pupils.x - 1.625).abs() < 1e-4);
 		assert!(out.pupils.y.abs() < 1e-4);
@@ -104,10 +105,10 @@ mod tests {
 		// Near (40 points): 1.6 × 40/400 = 0.16, quantized 0.125.
 		let mut near = CursorTracking::default();
 		for _ in 0..200 {
-			out = near.step(Point { x: 140.0, y: 100.0 }, CENTER, CursorTracking::REFERENCE_TICK);
+			out = near.step(DVec2::new(140.0, 100.0), CENTER, CursorTracking::REFERENCE_TICK);
 		}
 		assert!((out.pupils.x - 0.125).abs() < 1e-4);
-		assert!(out.pupils.x.hypot(out.pupils.y) < 0.3);
+		assert!(out.pupils.length() < 0.3);
 	}
 
 	#[test]
@@ -115,14 +116,14 @@ mod tests {
 		let mut tracking = CursorTracking::default();
 		let mut out = TrackingOffsets::default();
 		for _ in 0..200 {
-			out = tracking.step(Point { x: 100.0, y: -400.0 }, CENTER, CursorTracking::REFERENCE_TICK);
+			out = tracking.step(DVec2::new(100.0, -400.0), CENTER, CursorTracking::REFERENCE_TICK);
 		}
 		assert!((out.pupils.y + 1.625).abs() < 1e-4);
 	}
 
 	#[test]
 	fn settles_at_the_same_wall_clock_speed_across_frame_rates() {
-		let mouse = Point { x: 1100.0, y: 100.0 };
+		let mouse = DVec2::new(1100.0, 100.0);
 		let mut fast = CursorTracking::default();
 		let mut fast_out = TrackingOffsets::default();
 		for _ in 0..12 {

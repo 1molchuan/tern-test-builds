@@ -39,6 +39,7 @@
 
 use serde_json::Value;
 use stencil_kit::components::meter::{arcs, at, domain, paths, place, span, ticks};
+use stencil_math::{DVec2, Size};
 use stencil_term::Node;
 use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
@@ -136,12 +137,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	// Window px; the drawing's user units are the svg's own CSS px.
 	let zoom = ui.current_zoom(d.svg).max(f32::EPSILON);
 	let s = ui.box_size(d.svg);
-	let size = [s.w / zoom, s.h / zoom];
+	let size = s / zoom;
 	if size == d.size {
 		return;
 	}
 	d.size = size;
-	let [w, h] = size;
+	let (w, h) = (size.w, size.h);
 	ui.set_attr(d.svg, "viewBox", format!("0 0 {w:.2} {h:.2}"));
 	let (w, h) = (f64::from(w), f64::from(h));
 	let base = (1.0 - d.base) * h;
@@ -216,11 +217,11 @@ struct Plot {
 	lv:    Option<NodeId>,
 	parts: Vec<Part>,
 	/// Each series' points: x and value, 0–1 (`None`: a gap).
-	pts:   Vec<Vec<Option<(f64, f64)>>>,
+	pts:   Vec<Vec<Option<DVec2>>>,
 	/// Where zero sits, 0–1: what areas fill down to.
 	base:  f64,
 	/// The svg's size its paths were drawn for (CSS px); zero until [`fit`].
-	size:  [f32; 2],
+	size:  Size,
 }
 
 /// One series' elements.
@@ -486,7 +487,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 			.chain(marks.iter().filter_map(value_of)),
 	);
 	d.base = place(0.0, dom);
-	d.size = [0.0, 0.0];
+	d.size = Size::ZERO;
 	d.pts.clear();
 	for (s, part) in series.iter().zip(&d.parts) {
 		for at_el in [Some(part.group), part.grad, Some(part.end)]
@@ -499,15 +500,15 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 		if let Some([_, t]) = part.chip {
 			ui.set_text(t, s.label);
 		}
-		let pts: Vec<Option<(f64, f64)>> = s
+		let pts: Vec<Option<DVec2>> = s
 			.points
 			.iter()
 			.enumerate()
-			.map(|(i, (v, _))| v.map(|v| (at(i, n), place(v, dom))))
+			.map(|(i, (v, _))| v.map(|v| DVec2::new(at(i, n), place(v, dom))))
 			.collect();
 		match pts.iter().rev().find_map(|p| *p) {
-			Some((x, v)) => {
-				ui.style(part.end).var("--x", x).var("--v", v);
+			Some(p) => {
+				ui.style(part.end).var("--x", p.x).var("--v", p.y);
 				ui.remove_class(part.end, "off");
 			},
 			None => ui.add_class(part.end, "off"),
@@ -520,7 +521,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 			.pts
 			.first()
 			.and_then(|pts| pts.iter().rev().find_map(|p| *p));
-		ui.style(lv).var("--v", v.map_or(0.0, |(_, v)| v));
+		ui.style(lv).var("--v", v.map_or(0.0, |p| p.y));
 	}
 	// Hover bands, then the marks over them (their own tooltips).
 	ui.clear_children(d.ov);
@@ -561,7 +562,7 @@ fn plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, kind: &'static 
 				continue;
 			};
 			let pd = child(ui, col, Tag::I, "pd");
-			let at_v = pts[j].map_or(0.0, |(_, v)| v);
+			let at_v = pts[j].map_or(0.0, |p| p.y);
 			ui.style(pd).var("--sc", &s.color).var("--v", at_v);
 			if !multi && series[0].points[j].1.is_some() {
 				continue;
@@ -664,7 +665,7 @@ fn build_plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, shape: Shape) -> Plot {
 		parts,
 		pts: Vec::with_capacity(shape.series),
 		base: 0.0,
-		size: [0.0, 0.0],
+		size: Size::ZERO,
 	}
 }
 
@@ -967,7 +968,8 @@ mod tests {
 
 	#[test]
 	fn lines_break_at_gaps_and_areas_close_on_the_baseline() {
-		let pts = [Some((0.0, 0.0)), Some((0.5, 1.0)), None, Some((1.0, 0.5))];
+		let d = stencil_math::dvec2;
+		let pts = [Some(d(0.0, 0.0)), Some(d(0.5, 1.0)), None, Some(d(1.0, 0.5))];
 		let (line, area) = paths(&pts, 100.0, 50.0, 50.0);
 		assert_eq!(line, "M0.0 50.0L50.0 0.0M100.0 25.0h0.01");
 		// The lone point after the gap is a dot: no area under it.

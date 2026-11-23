@@ -5,6 +5,7 @@
 
 use std::fmt::NumBuffer;
 
+use stencil_math::{Rect, Vec2};
 use stencil_ui::{
 	ImageKey, InlineStyle, Items, MAX_EXTENT, NodeId, PaintCx, ScrollBehavior, Tag, Ui,
 	css::{FontFamily, Property, Value},
@@ -126,8 +127,8 @@ pub(super) struct Editor {
 	pub field: Option<NodeId>,
 	/// Lines of its value (multi-line height).
 	pub lines: usize,
-	/// Written geometry `[left, top, width, height]`.
-	rect:      [f32; 4],
+	/// Written geometry.
+	rect:      Rect,
 }
 
 /// Creates a `tag` element with `class` under `parent`.
@@ -228,7 +229,8 @@ impl stencil_ui::Painted for Thumb {
 		let b = cx.content;
 		let s = (b.w / iw).min(b.h / ih);
 		let (w, h) = (iw * s, ih * s);
-		let rect = gfx::Rect { x: b.x + (b.w - w) / 2.0, y: b.y + (b.h - h) / 2.0, w, h };
+		let size = gfx::Size::new(w, h);
+		let rect = gfx::Rect::from_origin_size(b.origin() + Vec2::from(b.size() - size) * 0.5, size);
 		cx.scene
 			.image(rect, gfx::Radii::all(2.0 * cx.scale), image, 1.0, gfx::Sampling::Linear);
 	}
@@ -548,7 +550,7 @@ impl Grid {
 				pos: None,
 				field: None,
 				lines: 1,
-				rect: [f32::NAN; 4],
+				rect: Rect::from([f32::NAN; 4]),
 			},
 			stride: ROW_HEIGHT,
 			wrap: false,
@@ -571,7 +573,7 @@ impl Grid {
 			needed: 0..0,
 			sel: super::GridSelection::new(),
 			drag: None,
-			pointer: [0.0; 2],
+			pointer: Vec2::ZERO,
 			ticking: false,
 			resized: false,
 			drop: None,
@@ -596,7 +598,7 @@ impl Grid {
 	/// Vertical geometry for the current counts and scrollport, as the
 	/// engine maps the rows (see [`Rows`]).
 	pub(super) fn row_geom<A: 'static>(&self, ui: &Ui<A>) -> Rows {
-		let (_, [_, ch]) = self.viewport(ui);
+		let (_, Vec2 { y: ch, .. }) = self.viewport(ui);
 		let cap = MAX_EXTENT / self.zoom(ui);
 		Rows::new(self.rows, self.stride, self.head_height(), ch, cap)
 	}
@@ -611,7 +613,7 @@ impl Grid {
 	/// The scroller's `[left, top]` offset and client `[width, height]`
 	/// as laid out (the window's size before the first layout), in the
 	/// grid's px (window px over its zoom).
-	pub(super) fn viewport<A: 'static>(&self, ui: &Ui<A>) -> ([f32; 2], [f32; 2]) {
+	pub(super) fn viewport<A: 'static>(&self, ui: &Ui<A>) -> (Vec2, Vec2) {
 		let gfx::Size { w, h } = ui.client_size(self.scroller);
 		let client = if w > 0.0 && h > 0.0 {
 			[w, h]
@@ -619,8 +621,11 @@ impl Grid {
 			[ui.viewport.w, ui.viewport.h]
 		};
 		let z = self.zoom(ui);
-		let [left, top] = ui.node(self.scroller).scroll;
-		([left / z, top / z], [client[0] / z, client[1] / z])
+		let (left, top) = {
+			let s = ui.node(self.scroller).scroll;
+			(s.x, s.y)
+		};
+		(Vec2::new(left / z, top / z), Vec2::new(client[0] / z, client[1] / z))
 	}
 
 	/// Re-reads the model (counts, every mounted cell and header) and
@@ -788,7 +793,7 @@ impl Grid {
 		}
 		let stride = self.stride * self.zoom(ui);
 		ui.set_uniform_items(self.items, self.rows, stride);
-		let ([left, offset], [cw, _]) = self.viewport(ui);
+		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, .. }) = self.viewport(ui);
 		self.visible = self.row_geom(ui).visible(offset);
 
 		// Column ring: grows to the widest window seen (remapping cells).
@@ -949,16 +954,16 @@ impl Grid {
 
 	/// The content-space box `[left, top, width, height]` of cell `p` as
 	/// laid out now (frozen cells at the scroll's left).
-	pub(super) fn cell_box<A: 'static>(&self, ui: &Ui<A>, p: Pos) -> Option<[f32; 4]> {
+	pub(super) fn cell_box<A: 'static>(&self, ui: &Ui<A>, p: Pos) -> Option<Rect> {
 		let at = self.columns.pos_exact(p.col)?;
-		let ([left, offset], _) = self.viewport(ui);
+		let (Vec2 { x: left, y: offset }, _) = self.viewport(ui);
 		let y = self.row_geom(ui).y(p.row, offset) + offset;
 		let x = if at < self.columns.frozen {
 			self.columns.x[at] + left
 		} else {
 			self.columns.x[at]
 		};
-		Some([x, y, self.columns.w(at), self.stride])
+		Some(Rect::new(x, y, self.columns.w(at), self.stride))
 	}
 
 	/// Places the inline editor and its slot over the edited cell.
@@ -966,7 +971,7 @@ impl Grid {
 		let (Some(p), Some(field)) = (self.editor.pos, self.editor.field) else {
 			return;
 		};
-		let Some([x, y, w, h]) = self.cell_box(ui, p) else {
+		let Some(Rect { x, y, w, h }) = self.cell_box(ui, p) else {
 			return;
 		};
 		let multi = field == self.editor.area;
@@ -978,7 +983,7 @@ impl Grid {
 		} else {
 			(w, h)
 		};
-		let rect = [x, y, w, h];
+		let rect = Rect::new(x, y, w, h);
 		if rect != self.editor.rect {
 			self.editor.rect = rect;
 			ui.set_style(
@@ -1014,7 +1019,7 @@ impl Grid {
 		let stride = self.stride * self.zoom(ui);
 		ui.set_uniform_items(self.items, self.rows, stride);
 		ui.flush();
-		let ([left, offset], [cw, _]) = self.viewport(ui);
+		let (Vec2 { x: left, y: offset }, Vec2 { x: cw, .. }) = self.viewport(ui);
 		let top = if p.row < self.rows {
 			self.row_geom(ui).reveal(p.row, offset, center)
 		} else {
@@ -1108,7 +1113,7 @@ impl Grid {
 		self.editor.lines = text.lines().count().max(full.lines().count()).max(1);
 		self.editor.pos = Some(p);
 		self.editor.field = Some(field);
-		self.editor.rect = [f32::NAN; 4];
+		self.editor.rect = Rect::new(f32::NAN, f32::NAN, f32::NAN, f32::NAN);
 		ui.set_input_value(field, text);
 		let end = text.len();
 		if initial.is_some() {

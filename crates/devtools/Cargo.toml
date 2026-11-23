@@ -22,6 +22,7 @@ webview = ["dep:stencil-webview"]
 # all it needs.
 [dependencies]
 stencil-hash.workspace = true
+stencil-math.workspace = true
 stencil-ui.workspace = true
 
 [build-dependencies]

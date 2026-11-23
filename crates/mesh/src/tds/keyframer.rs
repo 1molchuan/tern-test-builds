@@ -3,8 +3,8 @@
 //! that cameras and spotlights face their targets (with their roll) as in
 //! 3ds Max, which objects linked to them inherit.
 
-use glam::{Mat3, Mat4, Quat, Vec3};
 use stencil_hash::HashMap;
+use stencil_math::{Mat3, Mat4, Quat, Vec3};
 
 use super::{Chunks, Reader, text};
 

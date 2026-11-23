@@ -140,15 +140,15 @@ impl ImageSlot {
 	/// missing.
 	fn show(&self, ui: &mut Ui<Tern>, picture: Picture) {
 		let natural = match &picture {
-			Picture::Ready { size, .. } => Some(*size).filter(|s| s[0] > 0.0 && s[1] > 0.0),
+			Picture::Ready { size, .. } => Some(*size).filter(|s| s.w > 0.0 && s.h > 0.0),
 			Picture::Vector { svg } => Some(svg.size()),
 			Picture::Loading { size } => *size,
 			Picture::Missing => None,
 		};
 		let size = match (self.want, natural) {
-			([Some(w), Some(h)], _) => Some([w, h]),
-			([Some(w), None], Some([nw, nh])) => Some([w, w * nh / nw]),
-			([None, Some(h)], Some([nw, nh])) => Some([h * nw / nh, h]),
+			([Some(w), Some(h)], _) => Some(gfx::Size::new(w, h)),
+			([Some(w), None], Some(n)) => Some(gfx::Size::new(w, w * n.h / n.w)),
+			([None, Some(h)], Some(n)) => Some(gfx::Size::new(h * n.w / n.h, h)),
 			(_, natural) => natural,
 		};
 		ui.toggle_class(self.el, "loading", matches!(picture, Picture::Loading { .. }));

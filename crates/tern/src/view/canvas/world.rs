@@ -9,13 +9,13 @@
 
 use std::{fmt, str::FromStr};
 
-use glam::DVec2;
 use stencil_canvas::{
 	editor::{Button, Command, Pointer},
 	model::Look,
 	view::CanvasView,
 };
 use stencil_harness::{CommandError, Settle};
+use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Key, Modifiers, PointerType};
 use stencil_window::grammar::{Arg, Grammar};
 
@@ -349,7 +349,7 @@ fn pointer(pos: DVec2, time: f64) -> Pointer {
 		button: Button::Primary,
 		pos,
 		pressure: 0.5,
-		tilt: [0.0, 0.0],
+		tilt: Vec2::ZERO,
 		mods: Modifiers::default(),
 		time,
 		clicks: 1,

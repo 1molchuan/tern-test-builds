@@ -29,6 +29,7 @@
 
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{DVec3, Vec2, Vec3};
 
 use crate::{
 	Error, Input,
@@ -697,9 +698,9 @@ struct Corner {
 	/// The face or edge color.
 	color:  Option<Rgba8>,
 	/// The face normal.
-	normal: Option<[f32; 3]>,
+	normal: Option<Vec3>,
 	/// The corner's texture coordinates.
-	uv:     Option<[f32; 2]>,
+	uv:     Option<Vec2>,
 }
 
 /// What makes [`Corner`]s share an output vertex.
@@ -721,8 +722,8 @@ impl Corner {
 		(
 			self.vertex,
 			self.color.map(|c| c.0),
-			self.normal.map(|n| n.map(f32::to_bits)),
-			self.uv.map(|u| u.map(f32::to_bits)),
+			self.normal.map(|n| n.to_array().map(f32::to_bits)),
+			self.uv.map(|u| u.to_array().map(f32::to_bits)),
 		)
 	}
 }
@@ -731,15 +732,15 @@ impl Corner {
 #[derive(Default)]
 struct Body {
 	/// Positions read, one per vertex record (invalid ones zero).
-	positions:    Vec<[f32; 3]>,
+	positions:    Vec<Vec3>,
 	/// Whether each vertex record was read whole with finite coordinates.
 	valid:        Vec<bool>,
 	/// Normals read (when the vertex element has any normal property).
-	normals:      Vec<[f32; 3]>,
+	normals:      Vec<Vec3>,
 	/// Colors read (when it has any color property or is a splat).
 	colors:       Vec<Rgba8>,
 	/// Uvs read (when it has any uv property).
-	uvs:          Vec<[f32; 2]>,
+	uvs:          Vec<Vec2>,
 	/// Vertex material indices (when it has `material_index`).
 	materials:    Vec<u32>,
 	/// Whether the vertex element has normals.
@@ -755,7 +756,7 @@ struct Body {
 	/// Whether its positions are doubles (rebased onto `origin`).
 	double:       bool,
 	/// The first finite double position.
-	origin:       Option<[f64; 3]>,
+	origin:       Option<DVec3>,
 	/// The declared vertex count (indices are checked against it).
 	declared:     usize,
 	/// `comment TextureFile` paths.
@@ -788,7 +789,7 @@ struct Body {
 	/// A face's vertex numbers.
 	verts:        Vec<u32>,
 	/// A face's corner positions.
-	flat:         Vec<[f32; 3]>,
+	flat:         Vec<Vec3>,
 	/// A face's triangles as corner positions.
 	local:        Vec<u32>,
 	/// Faces read (strip and grid triangles count one each).
@@ -949,7 +950,9 @@ impl Body {
 		self.skipped = self.skipped.saturating_add(1);
 		match what {
 			// Keep the numbering faces rely on.
-			What::Vertex => self.push_vertex([0.0; 3], false, [0.0; 3], [255; 4], [0.0; 2], NONE),
+			What::Vertex => {
+				self.push_vertex(Vec3::ZERO, false, Vec3::ZERO, [255; 4], Vec2::ZERO, NONE);
+			},
 			What::Grid => self.grid.push(NONE),
 			_ => {},
 		}
@@ -1013,11 +1016,11 @@ impl Body {
 	/// Appends one vertex slot.
 	fn push_vertex(
 		&mut self,
-		position: [f32; 3],
+		position: Vec3,
 		valid: bool,
-		normal: [f32; 3],
+		normal: Vec3,
 		color: [u8; 4],
-		uv: [f32; 2],
+		uv: Vec2,
 		material: u32,
 	) {
 		self.positions.push(position);
@@ -1040,11 +1043,11 @@ impl Body {
 
 	/// Uses one vertex record.
 	fn vertex(&mut self, element: &Element, roles: &[Role], scalars: &[f64]) {
-		let mut position = [0.0f64; 3];
-		let mut normal = [0.0f32; 3];
+		let mut position = DVec3::ZERO;
+		let mut normal = Vec3::ZERO;
 		let mut color = [255u8; 4];
-		let mut uv = [0.0f32; 2];
-		let mut dc = [0.0f64; 3];
+		let mut uv = Vec2::ZERO;
+		let mut dc = DVec3::ZERO;
 		let mut opacity = 0.0f64;
 		let mut material = NONE;
 		for ((role, &value), prop) in roles.iter().zip(scalars).zip(&element.props) {
@@ -1063,24 +1066,24 @@ impl Body {
 			}
 		}
 		if self.splat {
-			for (c, d) in color.iter_mut().zip(dc) {
+			for (c, d) in color.iter_mut().zip(dc.to_array()) {
 				*c = byte(0.5 + SH_C0 * d, Ty::F64);
 			}
 			color[3] = byte(1.0 / (1.0 + (-opacity).exp()), Ty::F64);
 		}
-		let finite = position.iter().all(|c| c.is_finite());
-		let local: [f32; 3] = match (self.double, finite) {
+		let finite = position.is_finite();
+		let local = match (self.double, finite) {
 			(true, true) => {
 				let o = *self.origin.get_or_insert(position);
-				std::array::from_fn(|i| (position[i] - o[i]) as f32)
+				(position - o).as_vec3()
 			},
-			_ => position.map(|c| c as f32),
+			_ => position.as_vec3(),
 		};
-		let valid = finite && local.iter().all(|c| c.is_finite());
+		let valid = finite && local.is_finite();
 		if !valid {
 			self.skipped = self.skipped.saturating_add(1);
 		}
-		let local = if valid { local } else { [0.0; 3] };
+		let local = if valid { local } else { Vec3::ZERO };
 		self.push_vertex(local, valid, normal, color, uv, material);
 	}
 
@@ -1101,7 +1104,7 @@ impl Body {
 		}
 		let mut rgba = [255u8; 4];
 		let mut colored = false;
-		let mut normal = [0.0f32; 3];
+		let mut normal = Vec3::ZERO;
 		let mut normaled = false;
 		let mut texnumber = None;
 		let mut table = NONE;
@@ -1172,7 +1175,8 @@ impl Body {
 			self.corner_uv |= uvs.is_some();
 			for (k, &vertex) in self.verts.iter().enumerate() {
 				let uv = uvs.map(|uvs| {
-					[uvs[2 * k], uvs[2 * k + 1]].map(|c| if c.is_finite() { c as f32 } else { 0.0 })
+					Vec2::new(uvs[2 * k] as f32, uvs[2 * k + 1] as f32)
+						.map(|c| if c.is_finite() { c } else { 0.0 })
 				});
 				self.corners.push(Corner { vertex, color, normal, uv });
 			}
@@ -1360,14 +1364,14 @@ impl Body {
 
 		// Corners with attributes of their own become vertices of their own.
 		let mut sources: Vec<u32> = Vec::new();
-		let mut face_normals: Vec<Option<[f32; 3]>> = Vec::new();
+		let mut face_normals: Vec<Option<Vec3>> = Vec::new();
 		if deindex {
 			if self.corner_color && !self.has_color {
 				self.colors = vec![Rgba8([255; 4]); count];
 				self.has_color = true;
 			}
 			if self.corner_uv && !self.has_uv {
-				self.uvs = vec![[0.0; 2]; count];
+				self.uvs = vec![Vec2::ZERO; count];
 				self.has_uv = true;
 			}
 			let mut shared: HashMap<CornerKey, u32> = HashMap::default();
@@ -1425,7 +1429,7 @@ impl Body {
 		let normals = if self.has_normal {
 			self.normals
 		} else {
-			let mut acc = vec![[0.0; 3]; count];
+			let mut acc = vec![Vec3::ZERO; count];
 			if triangles > 0 {
 				let lists = parts
 					.iter()
@@ -1439,7 +1443,7 @@ impl Body {
 				};
 				accumulate_normals(&self.positions, lists, &mut acc, source);
 			}
-			let mut normals: Vec<[f32; 3]> = acc.into_iter().map(unit).collect();
+			let mut normals: Vec<Vec3> = acc.into_iter().map(unit).collect();
 			for (&source, normal) in sources.iter().zip(face_normals) {
 				normals.push(normal.unwrap_or(normals[source as usize]));
 			}
@@ -1502,7 +1506,7 @@ impl Body {
 			indices,
 			parts,
 			materials,
-			origin: self.origin.unwrap_or_default(),
+			origin: self.origin.unwrap_or(DVec3::ZERO),
 			stats,
 			..Mesh::default()
 		}
@@ -1640,7 +1644,7 @@ mod tests {
 		// Smooth normals of a flat quad in z = 0 face +z.
 		assert!(mesh.normals.iter().all(|n| (n[2] - 1.0).abs() < 1e-6));
 		assert!(mesh.uvs.is_none());
-		assert_eq!(mesh.origin, [0.0; 3]);
+		assert_eq!(mesh.origin, DVec3::ZERO);
 	}
 
 	#[test]
@@ -1652,7 +1656,7 @@ mod tests {
 		let mesh =
 			parse_any(Format::Ply, text.as_bytes(), Input::Complete, &Files::default()).unwrap();
 		assert_eq!(mesh.colors.as_ref().unwrap()[0], Rgba8::new(255, 128, 0, 255));
-		assert_eq!(mesh.uvs.as_ref().unwrap()[0], [0.25, 0.75]);
+		assert_eq!(mesh.uvs.as_ref().unwrap()[0], Vec2::new(0.25, 0.75));
 		assert_eq!(mesh.stats.points, 2, "no faces: a point cloud");
 	}
 
@@ -1698,7 +1702,11 @@ mod tests {
 		for big in [false, true] {
 			let bytes = binary(big);
 			let mesh = parse_any(Format::Ply, &bytes, Input::Complete, &Files::default()).unwrap();
-			assert_eq!(mesh.positions, [[0.0; 3], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], "big {big}");
+			assert_eq!(
+				mesh.positions,
+				[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 0.0)],
+				"big {big}"
+			);
 			assert_eq!(mesh.indices, [0, 1, 2]);
 			assert_eq!(mesh.stats.skipped, 0);
 			assert_eq!(mesh.colors.as_ref().unwrap()[1], Rgba8::new(255, 255, 255, 128));
@@ -1766,7 +1774,7 @@ mod tests {
 		let text = "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float \
 		            y\nproperty float z\nelement face 1\nproperty list uchar int \
 		            vertex_indices\nend_header\n10 0 0 0 20\r\n0\t0 0 30\n3\n0 1\n  2\n";
-		let full = [[10.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, 30.0]];
+		let full = [Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 20.0, 0.0), Vec3::new(0.0, 0.0, 30.0)];
 		let mesh = parse(text.as_bytes(), Input::Complete).unwrap();
 		assert_eq!(mesh.positions, full);
 		assert_eq!(mesh.indices, [0, 1, 2]);
@@ -1791,8 +1799,8 @@ mod tests {
 		            vertex_indices\nelement edge 2\nproperty int vertex1\nproperty int \
 		            vertex2\nend_header\n0 0 0\n1 oops 0\n1 1 0\n0 1 0\n3 0 2 3\n3 0 1 2\n0 3\n0 1\n";
 		let mesh = parse(text.as_bytes(), Input::Complete).unwrap();
-		assert_eq!(mesh.positions[2], [1.0, 1.0, 0.0]);
-		assert_eq!(mesh.positions[3], [0.0, 1.0, 0.0]);
+		assert_eq!(mesh.positions[2], Vec3::new(1.0, 1.0, 0.0));
+		assert_eq!(mesh.positions[3], Vec3::new(0.0, 1.0, 0.0));
 		assert_eq!(mesh.indices, [0, 2, 3, 0, 3]);
 		assert_eq!(mesh.stats.triangles, 1);
 		assert_eq!(mesh.stats.lines, 1);
@@ -1822,7 +1830,7 @@ mod tests {
 			}
 			out.u8(7);
 			let mesh = parse(&out.bytes, Input::Complete).unwrap();
-			assert_eq!(mesh.positions, [[1.0, 2.0, 3.0]]);
+			assert_eq!(mesh.positions, [Vec3::new(1.0, 2.0, 3.0)]);
 			assert_eq!(mesh.stats.points, 1);
 			assert_eq!(mesh.stats.skipped, max);
 			let mesh = parse(&out.bytes, Input::Partial).unwrap();
@@ -1856,9 +1864,16 @@ mod tests {
 		              z\nelement face 2\nproperty list uchar int vertex_indices\nproperty uchar \
 		              red\nproperty uchar green\nproperty uchar blue\nproperty float nx\nproperty \
 		              float ny\nproperty float nz\n";
-		let positions = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
-		let faces: [([i32; 3], [u8; 3], [f32; 3]); 2] =
-			[([0, 1, 2], [255, 0, 0], [0.0, 0.0, 2.0]), ([0, 2, 3], [0, 255, 0], [0.0, 1.0, 0.0])];
+		let positions = [
+			Vec3::new(0.0, 0.0, 0.0),
+			Vec3::new(1.0, 0.0, 0.0),
+			Vec3::new(1.0, 1.0, 0.0),
+			Vec3::new(0.0, 1.0, 0.0),
+		];
+		let faces: [([i32; 3], [u8; 3], Vec3); 2] = [
+			([0, 1, 2], [255, 0, 0], Vec3::new(0.0, 0.0, 2.0)),
+			([0, 2, 3], [0, 255, 0], Vec3::new(0.0, 1.0, 0.0)),
+		];
 		let mut files = vec![{
 			let mut text = format!("ply\nformat ascii 1.0\n{header}end_header\n");
 			for p in positions {
@@ -1876,7 +1891,7 @@ mod tests {
 		}];
 		for big in [false, true] {
 			let mut out = Out::new(big, header);
-			for c in positions.into_iter().flatten() {
+			for c in positions.iter().flat_map(|p| p.to_array()) {
 				out.f32(c);
 			}
 			for (v, c, n) in faces {
@@ -1887,7 +1902,7 @@ mod tests {
 				for c in c {
 					out.u8(c);
 				}
-				for c in n {
+				for c in n.to_array() {
 					out.f32(c);
 				}
 			}
@@ -1898,14 +1913,14 @@ mod tests {
 		for bytes in files {
 			let mesh = parse(&bytes, Input::Complete).unwrap();
 			assert_eq!(triangle_colors(&mesh), [[red; 3], [green; 3]]);
-			let normals: Vec<[f32; 3]> = mesh
+			let normals: Vec<Vec3> = mesh
 				.indices
 				.iter()
 				.map(|&i| mesh.normals[i as usize])
 				.collect();
-			assert_eq!(normals[..3], [[0.0, 0.0, 1.0]; 3]);
-			assert_eq!(normals[3..], [[0.0, 1.0, 0.0]; 3]);
-			let corners: Vec<[f32; 3]> = mesh
+			assert_eq!(normals[..3], [Vec3::new(0.0, 0.0, 1.0); 3]);
+			assert_eq!(normals[3..], [Vec3::new(0.0, 1.0, 0.0); 3]);
+			let corners: Vec<Vec3> = mesh
 				.indices
 				.iter()
 				.map(|&i| mesh.positions[i as usize])
@@ -1940,10 +1955,15 @@ mod tests {
 			.collect();
 		assert_eq!(parts, [(0..3, Some(0), true), (3..6, Some(1), true), (6..9, Some(0), false)]);
 		let uvs = mesh.uvs.as_ref().unwrap();
-		let corner_uvs: Vec<[f32; 2]> = mesh.indices[..6].iter().map(|&i| uvs[i as usize]).collect();
-		assert_eq!(corner_uvs, [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 0.5], [0.5, 0.5], [
-			0.0, 1.0
-		]]);
+		let corner_uvs: Vec<Vec2> = mesh.indices[..6].iter().map(|&i| uvs[i as usize]).collect();
+		assert_eq!(corner_uvs, [
+			Vec2::new(0.0, 0.0),
+			Vec2::new(1.0, 0.0),
+			Vec2::new(1.0, 1.0),
+			Vec2::new(0.5, 0.5),
+			Vec2::new(0.5, 0.5),
+			Vec2::new(0.0, 1.0)
+		]);
 		// Vertex 0 and 2 sit on a seam: two output vertices each.
 		assert_ne!(mesh.indices[0], mesh.indices[3]);
 		assert_ne!(mesh.indices[2], mesh.indices[4]);
@@ -2069,7 +2089,11 @@ mod tests {
 		let header = "element vertex 3\nproperty double x\nproperty double y\nproperty double z\n";
 		// A millimeter-ish step (2⁻¹⁰) that doubles hold exactly at 10⁸.
 		let d = 0.000_976_562_5;
-		let points = [[1e8 + d, 0.0, 5.0], [1e8 + 2.0 * d, 0.0, 5.0], [1e8 + d, d, 5.0]];
+		let points = [
+			DVec3::new(1e8 + d, 0.0, 5.0),
+			DVec3::new(1e8 + 2.0 * d, 0.0, 5.0),
+			DVec3::new(1e8 + d, d, 5.0),
+		];
 		let text = format!(
 			"ply\nformat ascii 1.0\n{header}end_header\n100000000.0009765625 0 \
 			 5\n100000000.001953125 0 5\n100000000.0009765625 0.0009765625 5\n"
@@ -2077,7 +2101,7 @@ mod tests {
 		let mut files = vec![text.into_bytes()];
 		for big in [false, true] {
 			let mut out = Out::new(big, header);
-			for c in points.into_iter().flatten() {
+			for c in points.iter().flat_map(|p| p.to_array()) {
 				out.f64(c);
 			}
 			files.push(out.bytes);
@@ -2086,9 +2110,9 @@ mod tests {
 			let mesh = parse(&bytes, Input::Complete).unwrap();
 			assert_eq!(mesh.origin, points[0]);
 			let p = &mesh.positions;
-			assert_eq!(p[0], [0.0; 3]);
-			assert_eq!(p[1], [d as f32, 0.0, 0.0]);
-			assert_eq!(p[2], [0.0, d as f32, 0.0]);
+			assert_eq!(p[0], Vec3::ZERO);
+			assert_eq!(p[1], Vec3::new(d as f32, 0.0, 0.0));
+			assert_eq!(p[2], Vec3::new(0.0, d as f32, 0.0));
 			// A prefix rebases onto the same vertex.
 			let prefix = parse(&bytes[..bytes.len() - 4], Input::Partial).unwrap();
 			assert_eq!(prefix.origin, points[0]);
@@ -2163,7 +2187,7 @@ mod tests {
 			scope:     0,
 		}]);
 		assert_eq!(mesh.indices, [0, 1, 2]);
-		assert_eq!(mesh.normals[0], [0.0, 0.0, 1.0]);
+		assert_eq!(mesh.normals[0], Vec3::new(0.0, 0.0, 1.0));
 		assert_eq!(mesh.stats.points, 3);
 	}
 

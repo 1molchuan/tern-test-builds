@@ -39,9 +39,9 @@ use std::{
 	sync::Arc,
 };
 
-use glam::{Affine2, Mat3, Mat4, Quat, Vec2, Vec3};
 use stencil_color::Rgba8;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{Affine2, Mat3, Mat4, Quat, Vec2, Vec3};
 
 use super::{
 	geometry::{self, Dots, Geometry, Polys, Strokes, WHITE, rotation},
@@ -284,7 +284,7 @@ pub(super) struct Instance {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Proxy {
 	/// Positions.
-	pub(super) positions: Vec<[f32; 3]>,
+	pub(super) positions: Vec<Vec3>,
 	/// Triangle corners.
 	pub(super) indices:   Vec<u32>,
 }
@@ -1346,15 +1346,15 @@ struct Scene {
 	/// The input is a growing prefix.
 	partial:       bool,
 	/// Positions.
-	positions:     Vec<[f32; 3]>,
+	positions:     Vec<Vec3>,
 	/// Normals (zero: flat).
-	normals:       Vec<[f32; 3]>,
+	normals:       Vec<Vec3>,
 	/// Colors (white where none).
 	colors:        Vec<Rgba8>,
 	/// Whether any vertex has a color.
 	any_color:     bool,
 	/// Texture coordinates (zero where none).
-	uvs:           Vec<[f32; 2]>,
+	uvs:           Vec<Vec2>,
 	/// Whether any vertex has a texture coordinate.
 	any_uv:        bool,
 	/// Rig node per vertex.
@@ -1430,7 +1430,7 @@ impl Scene {
 		if let (Some(t), Geometry::Polys(Polys { uvs: Some(uvs), .. })) = (moved, &mut built) {
 			let t = texture_transform(t);
 			for uv in uvs {
-				*uv = t.transform_point2(Vec2::from(*uv)).to_array();
+				*uv = t.transform_point2(*uv);
 			}
 		}
 		let primitive = match built {
@@ -1564,10 +1564,10 @@ impl Scene {
 	}
 
 	/// Adds a vertex.
-	fn vertex(&mut self, p: Vec3, n: Vec3, color: Option<Rgba8>, uv: Option<[f32; 2]>) -> u32 {
+	fn vertex(&mut self, p: Vec3, n: Vec3, color: Option<Rgba8>, uv: Option<Vec2>) -> u32 {
 		let id = self.positions.len() as u32;
-		self.positions.push(p.to_array());
-		self.normals.push(n.to_array());
+		self.positions.push(p);
+		self.normals.push(n);
 		self.colors.push(color.unwrap_or(WHITE));
 		self.any_color |= color.is_some();
 		self.uvs.push(uv.unwrap_or_default());
@@ -1629,7 +1629,7 @@ impl Scene {
 		};
 		let mut seen: HashMap<[u32; 7], u32> = HashMap::default();
 		let mut ids = Vec::new();
-		let mut flat: Vec<[f32; 3]> = Vec::new();
+		let mut flat: Vec<Vec3> = Vec::new();
 		let mut tris: Vec<u32> = Vec::new();
 		let (mut faces, mut triangles) = (0, 0);
 		let mut start = 0;
@@ -1639,10 +1639,7 @@ impl Scene {
 			let finite = run.clone().all(|k| {
 				placed[p.corners[k] as usize].is_finite()
 					&& normals[k].is_finite()
-					&& p
-						.uvs
-						.as_ref()
-						.is_none_or(|uvs| uvs[k].iter().all(|c| c.is_finite()))
+					&& p.uvs.as_ref().is_none_or(|uvs| uvs[k].is_finite())
 			});
 			if !finite {
 				self.skipped += 1;
@@ -1650,10 +1647,7 @@ impl Scene {
 			}
 			tris.clear();
 			flat.clear();
-			flat.extend(
-				run.clone()
-					.map(|k| placed[p.corners[k] as usize].to_array()),
-			);
+			flat.extend(run.clone().map(|k| placed[p.corners[k] as usize]));
 			let count = p.triangulate(&flat, &mut self.triangulate, &mut tris);
 			if count == 0 {
 				self.skipped += 1;
@@ -1665,7 +1659,7 @@ impl Scene {
 				let color = p.colors.as_ref().map(|c| c[k]);
 				let uv = p.uvs.as_ref().map(|c| c[k]);
 				let n = normals[k];
-				let [u, v] = uv.unwrap_or_default().map(f32::to_bits);
+				let [u, v] = uv.unwrap_or_default().to_array().map(f32::to_bits);
 				let key = [
 					point,
 					color.map_or_default(|c| u32::from_ne_bytes(c.0)),
@@ -1776,12 +1770,10 @@ pub(super) fn rig_frame(nodes: &[Option<Mat4>], rig: u32) -> Option<Mat4> {
 }
 
 /// The bounds of `positions` (empty: inverted, containing nothing).
-fn span(positions: &[[f32; 3]]) -> (Vec3, Vec3) {
+fn span(positions: &[Vec3]) -> (Vec3, Vec3) {
 	positions
 		.iter()
-		.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-			(lo.min(Vec3::from(p)), hi.max(Vec3::from(p)))
-		})
+		.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| (lo.min(p), hi.max(p)))
 }
 
 /// A shape's `TextureTransform`, if its appearance has one.
@@ -1857,8 +1849,8 @@ fn look_hash(m: &Material) -> u64 {
 			MapSource::Pixels(image) => (image.width, image.height, image.components).hash(&mut h),
 			MapSource::Encoded { name, .. } => name.hash(&mut h),
 		}
-		map.scale.map(bits).hash(&mut h);
-		map.offset.map(bits).hash(&mut h);
+		map.scale.to_array().map(bits).hash(&mut h);
+		map.offset.to_array().map(bits).hash(&mut h);
 		map.wrap.hash(&mut h);
 		map.blend.hash(&mut h);
 	}
@@ -1870,22 +1862,22 @@ fn look_hash(m: &Material) -> u64 {
 /// place with no intensity.
 fn light(node: NodeRef<'_>, frame: Option<Mat4>, scoped: bool) -> Light {
 	let unit = |v: f32| v.clamp(0.0, 1.0);
-	let position = node.floats(b"location", [0.0; 3]);
+	let position = Vec3::from(node.floats(b"location", [0.0; 3]));
 	let radius = node.float(b"radius", 100.0).max(0.0);
 	let attenuation = node
 		.floats(b"attenuation", [1.0, 0.0, 0.0])
 		.map(|a| a.max(0.0));
-	let direction = node.floats(b"direction", [0.0, 0.0, -1.0]);
+	let direction = Vec3::from(node.floats(b"direction", [0.0, 0.0, -1.0]));
 	let mut on = node.flag(b"on", true);
 	let frame = frame.filter(|m| m.is_finite() && m.determinant().abs() > f32::MIN_POSITIVE);
 	on &= frame.is_some();
 	let frame = frame.unwrap_or(Mat4::IDENTITY);
 	let (kind, frame) = match node.kind() {
 		b"DirectionalLight" => {
-			let along = Mat3::from_mat4(frame) * Vec3::from(direction);
+			let along = Mat3::from_mat4(frame) * direction;
 			let along = along.try_normalize();
 			on &= along.is_some();
-			let direction = along.unwrap_or(Vec3::NEG_Z).to_array();
+			let direction = along.unwrap_or(Vec3::NEG_Z);
 			(LightKind::Directional { direction }, Mat4::IDENTITY)
 		},
 		b"PointLight" => (LightKind::Point { position, radius, attenuation }, frame),
@@ -1901,11 +1893,10 @@ fn light(node: NodeRef<'_>, frame: Option<Mat4>, scoped: bool) -> Light {
 			frame,
 		),
 	};
-	let finite = position
-		.iter()
-		.chain(&attenuation)
-		.chain(&direction)
-		.all(|v| v.is_finite());
+	let finite = [position.to_array(), attenuation, direction.to_array()]
+		.into_iter()
+		.flatten()
+		.all(f32::is_finite);
 	let on = on && finite;
 	Light {
 		color: unit3(node.floats(b"color", [1.0; 3])),
@@ -1941,9 +1932,9 @@ fn viewpoint(node: NodeRef<'_>, m: Mat4) -> Option<Viewpoint> {
 		FRAC_PI_4
 	};
 	position.is_finite().then(|| Viewpoint {
-		position: position.to_array(),
-		direction: direction.to_array(),
-		up: up.to_array(),
+		position,
+		direction,
+		up,
 		fov,
 		ortho: None,
 		name: node.def().map(|d| String::from_utf8_lossy(d).into_owned()),
@@ -1967,10 +1958,8 @@ fn navigation(node: NodeRef<'_>) -> Navigation {
 	let avatar = node.nums(b"avatarSize").0;
 	let mut size = defaults.avatar;
 	if node.has(b"avatarSize") {
-		for (k, slot) in size.iter_mut().enumerate() {
-			if let Some(&v) = avatar.get(k) {
-				*slot = (v as f32).max(0.0);
-			}
+		for (k, &v) in avatar.iter().take(3).enumerate() {
+			size[k] = (v as f32).max(0.0);
 		}
 	}
 	Navigation {

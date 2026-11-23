@@ -20,6 +20,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_math::Vec2;
 #[cfg(desktop)]
 use stencil_notebook::kernel::Kernel;
 use stencil_notebook::{
@@ -178,7 +179,7 @@ pub struct Runner {
 	stale:           u32,
 	/// Where the interpreter picker opens once the list arrives, and the
 	/// chip when a click on it asked (the chip toggles the picker).
-	picking:         Option<((f32, f32), Option<NodeId>)>,
+	picking:         Option<(Vec2, Option<NodeId>)>,
 	/// This machine's interpreter listing on a worker.
 	#[cfg(desktop)]
 	listing:         Option<flume::Receiver<Vec<Interpreter>>>,
@@ -1158,7 +1159,7 @@ pub fn chip_menu(app: &mut Tern, id: u64, ev: &Event) {
 	}
 	app.session.focus(id);
 	let r = app.ui.rect(ev.current);
-	list_interpreters(app, id, (r.x, r.y + r.h + 4.0), Some(ev.current));
+	list_interpreters(app, id, Vec2::new(r.x, r.y + r.h + 4.0), Some(ev.current));
 }
 
 /// The interpreter picker under block `id`'s chip (the palette's Change
@@ -1173,13 +1174,13 @@ pub fn open_picker(app: &mut Tern, id: u64) {
 		return;
 	};
 	let r = app.ui.rect(chip);
-	list_interpreters(app, id, (r.x, r.y + r.h + 4.0), None);
+	list_interpreters(app, id, Vec2::new(r.x, r.y + r.h + 4.0), None);
 }
 
 /// Lists the interpreters for block `id`'s folder on its host (on a worker
 /// here, by its daemon elsewhere); the picker opens at `at` when they land
 /// ([`interpreters_found`]), toggled by `chip` when a click on it asked.
-fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32), chip: Option<NodeId>) {
+fn list_interpreters(app: &mut Tern, id: u64, at: Vec2, chip: Option<NodeId>) {
 	let host = host_of(id);
 	let dir = folder(app, id);
 	let Some(view) = app.stage.notebook_mut(id) else {
@@ -1226,7 +1227,7 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 /// Opens block `id`'s interpreter picker where it was asked for with the
 /// interpreters its host found (or why none).
 pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter>, String>) {
-	let Some(((x, y), chip)) = app
+	let Some((at, chip)) = app
 		.stage
 		.notebook_mut(id)
 		.and_then(|v| v.kernel.picking.take())
@@ -1236,10 +1237,10 @@ pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter
 	let items = picker_items(app, id, found);
 	match chip.filter(|&c| app.ui.contains(c)) {
 		Some(chip) => {
-			menus::toggle_at(app, chip, x, y, items);
+			menus::toggle_at(app, chip, at.x, at.y, items);
 		},
 		None => {
-			menus::open_at(app, x, y, items);
+			menus::open_at(app, at.x, at.y, items);
 		},
 	}
 	app.render();

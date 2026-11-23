@@ -56,10 +56,11 @@ use std::collections::HashMap;
 use stencil_kit::{
 	Kbd, Kbds,
 	motion::{
-		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, lerp, px, spring_frames,
-		timing, translate,
+		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, px, spring_frames, timing,
+		translate,
 	},
 };
+use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, Retention,
@@ -216,7 +217,7 @@ pub struct Tabbar {
 	typing:         bool,
 	/// Where the pointer last moved to (viewport px): a move to the same
 	/// place is no move ([`moved`]).
-	pointer:        Option<[f32; 2]>,
+	pointer:        Option<Vec2>,
 	/// The strip's motion under way.
 	motion:         Option<Motion>,
 	/// Tabs hide before the strip's start and past its end
@@ -799,9 +800,9 @@ pub fn escape_chrome(app: &mut Tern) -> bool {
 /// with its vertical travel too (a mouse wheel, a Magic Mouse, a trackpad
 /// swiping up or down), as browsers' tab strips do.
 fn sideways(app: &mut Tern, ev: &mut Event) {
-	let [dx, dy] = ev.delta;
-	if dy != 0.0 && app.ui.user_scrollable(ev.current)[0] {
-		ev.delta = [dx + dy, 0.0];
+	let d = ev.delta;
+	if d.y != 0.0 && app.ui.user_scrollable(ev.current)[0] {
+		ev.delta = stencil_ui::gfx::Vec2::new(d.x + d.y, 0.0);
 	}
 }
 
@@ -959,7 +960,7 @@ pub fn follow(app: &mut Tern) {
 /// hides for typing, or the window changes under it), which would bring the
 /// pill back after every keystroke and fade it again with the next.
 fn moved(app: &mut Tern, ev: &mut Event) {
-	let at = [ev.x, ev.y];
+	let at = Vec2::new(ev.x, ev.y);
 	if app.tabbar.pointer.replace(at) != Some(at) {
 		set_typing(app, false);
 	}
@@ -1260,10 +1261,10 @@ fn fill(
 fn placed(app: &mut Tern, root: NodeId) -> Rect {
 	let host = app.tabbar.tabs;
 	let zoom = app.ui.zoom_of(host);
-	let [x, y] = app.ui.offset_in(root, host);
-	let stencil_ui::gfx::Size { w, h } = zoom.local_size(app.ui.box_size(root));
-	let [dx, dy] = tabdrag::shift(app, root);
-	Rect::new(zoom.local(x) + dx, zoom.local(y) + dy, w, h)
+	let at = app.ui.offset_in(root, host);
+	let size = zoom.local_size(app.ui.box_size(root));
+	let shift = tabdrag::shift(app, root);
+	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
 }
 
 /// Like [`placed`], reading the last layout and the window's zoom without
@@ -1271,10 +1272,10 @@ fn placed(app: &mut Tern, root: NodeId) -> Rect {
 fn placed_last(app: &Tern, root: NodeId) -> Rect {
 	let host = app.tabbar.tabs;
 	let zoom = stencil_ui::Zoom::new(app.ui.node(host).style().computed.zoom().max(f32::EPSILON));
-	let [x, y] = app.ui.offset_in(root, host);
-	let stencil_ui::gfx::Size { w, h } = zoom.local_size(app.ui.box_size(root));
-	let [dx, dy] = tabdrag::shift(app, root);
-	Rect::new(zoom.local(x) + dx, zoom.local(y) + dy, w, h)
+	let at = app.ui.offset_in(root, host);
+	let size = zoom.local_size(app.ui.box_size(root));
+	let shift = tabdrag::shift(app, root);
+	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
 }
 
 /// The shape of the active tab's floating fill (the pill that glides).
@@ -1418,9 +1419,7 @@ fn glide(
 	to: Spot,
 ) -> f64 {
 	let (a, b) = (from.rect, to.rect);
-	let x = a.x.min(b.x);
-	let y = a.y.min(b.y);
-	let over = Rect::new(x, y, (a.x + a.w).max(b.x + b.w) - x, (a.y + a.h).max(b.y + b.h) - y);
+	let over = a.union(&b);
 	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
 	ui.set_style(
 		pill,
@@ -1500,38 +1499,33 @@ fn liquid_frames(over: Rect, (from, to): (Rect, Rect), radius: f64) -> (Vec<Keyf
 /// one, so the fill is exactly the tab at rest, one stretched body on a
 /// short way and a body that necks and just parts on a long one.
 fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radius: f64) -> Frame {
-	let at = |x: f64| {
-		[
-			lerp(from.x, to.x, x) - f64::from(over.x),
-			lerp(from.y, to.y, x) - f64::from(over.y),
-			lerp(from.w, to.w, x),
-			lerp(from.h, to.h, x),
-		]
-	};
-	let [lx, ly, lw, lh] = at(lead);
-	let [tx, ty, tw, th] = at(trail);
-	let (dx, dy) = (lx + lw / 2.0 - tx - tw / 2.0, ly + lh / 2.0 - ty - th / 2.0);
-	let apart = dx.hypot(dy);
+	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
+	let origin = over.as_drect().origin();
+	let at = |x: f64| DRect::from((a + (b - a) * x).to_array()) - origin;
+	let lead_box = at(lead);
+	let trail_box = at(trail);
+	let d = lead_box.center() - trail_box.center();
+	let apart = d.length();
 	let stretch = (apart / f64::from(from.w.min(to.w))).min(1.0);
 	let smooth = (2.0 * stretch).min(1.0) * f64::from(to.h) / 2.0;
-	let (nw, nh) = (tw * (1.0 - TAIL.0 * stretch), th * (1.0 - TAIL.1 * stretch));
-	let reach = f64::midpoint(lw, nw) + REACH * smooth;
+	let (nw, nh) = (trail_box.w * (1.0 - TAIL.0 * stretch), trail_box.h * (1.0 - TAIL.1 * stretch));
+	let reach = f64::midpoint(lead_box.w, nw) + REACH * smooth;
 	let pull = if apart > reach {
 		1.0 - reach / apart
 	} else {
 		0.0
 	};
-	let (cx, cy) = (tx + tw / 2.0 + dx * pull, ty + th / 2.0 + dy * pull);
-	let round = |[x, y, w, h]: [f64; 4]| {
-		format!("round-rect({} {} {} {} / {})", px(x), px(y), px(w), px(h), px(radius))
+	let c = trail_box.center() + d * pull;
+	let round = |r: DRect| {
+		format!("round-rect({} {} {} {} / {})", px(r.x), px(r.y), px(r.w), px(r.h), px(radius))
 	};
 	Frame::new().set(
 		stencil_effects::shape::property(),
 		format!(
 			"shape-union({}, {}, {})",
 			px(smooth),
-			round([lx, ly, lw, lh]),
-			round([cx - nw / 2.0, cy - nh / 2.0, nw, nh]),
+			round(lead_box),
+			round(DRect::new(c.x - nw / 2.0, c.y - nh / 2.0, nw, nh)),
 		),
 	)
 }

@@ -14,13 +14,14 @@ use super::{
 use crate::{
 	Document, HasUi, NodeId, SelectionHandles, Tag,
 	css::{Keyword, Property},
+	gfx::Vec2,
 };
 
 /// Details of one pointer event.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PointerInput {
 	/// Viewport CSS px.
-	pub(super) pos:     [f32; 2],
+	pub(super) pos:     Vec2,
 	/// Button pressed or released (primary for moves).
 	pub(super) button:  PointerButton,
 	/// Platform click count (presses only).
@@ -33,7 +34,7 @@ pub(super) struct PointerInput {
 
 impl PointerInput {
 	/// A mouse move at `pos`.
-	pub(super) const fn at(pos: [f32; 2], mods: Modifiers) -> Self {
+	pub(super) const fn at(pos: Vec2, mods: Modifiers) -> Self {
 		Self { pos, button: PointerButton::Primary, clicks: 0, pointer: Pointer::MOUSE, mods }
 	}
 
@@ -46,8 +47,8 @@ impl PointerInput {
 /// A pointer event of `kind` at `target` with `p`'s details.
 const fn event(kind: EventKind, target: NodeId, p: &PointerInput) -> Event {
 	let mut event = Event::new(kind, target);
-	event.x = p.pos[0];
-	event.y = p.pos[1];
+	event.x = p.pos.x;
+	event.y = p.pos.y;
 	event.button = p.button;
 	event.clicks = p.clicks;
 	event.pointer = p.pointer;
@@ -421,7 +422,7 @@ pub(super) fn raw<A: HasUi>(app: &mut A, kind: EventKind, target: NodeId, p: Poi
 /// Pointer left the window: the hovered chain empties. An explicit capture
 /// keeps its cursor (the drag goes on outside the window).
 pub(super) fn leave<A: HasUi>(app: &mut A) -> bool {
-	let pos = app.ui().input.pointer.unwrap_or([0.0, 0.0]);
+	let pos = app.ui().input.pointer.unwrap_or(Vec2::ZERO);
 	let ran = hover(app, None, &PointerInput::at(pos, Modifiers::default()));
 	let doc: &mut Document = app.ui();
 	if !matches!(doc.input.drag, Some(Drag::Thumb { .. })) {
@@ -447,7 +448,7 @@ fn explicit_capture(doc: &Document) -> Option<NodeId> {
 /// box `pseudo` under the pointer, else the one set on `node`
 /// ([`Document::set_cursor`]), else its computed `cursor` (`auto`: I-beam
 /// over text fields, edit contexts and selectable text, else the arrow).
-fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: [f32; 2]) -> Cursor {
+fn cursor_for(doc: &Document, node: NodeId, pseudo: Option<NodeId>, pos: Vec2) -> Cursor {
 	let n = doc.node(node);
 	if pseudo.is_none()
 		&& let Some(cursor) = n.input.cursor
@@ -518,7 +519,7 @@ const fn cursor_of(keyword: Keyword) -> Option<Cursor> {
 
 /// Recomputes [`super::InputState::cursor`] for the pointer at `pos` (the
 /// explicit capture target decides while it holds the pointer).
-pub(super) fn update_cursor(doc: &mut Document, pos: [f32; 2]) {
+pub(super) fn update_cursor(doc: &mut Document, pos: Vec2) {
 	if doc.input.bar.is_some() {
 		doc.input.cursor = Cursor::Default;
 		return;

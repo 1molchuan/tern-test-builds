@@ -18,6 +18,7 @@ use std::sync::{
 
 use cssparser::Parser;
 use parking_lot::Mutex;
+use stencil_math::Vec2;
 
 use crate::{
 	keywords::Keyword,
@@ -76,7 +77,7 @@ impl Syntax {
 				.map_or(Value::Keyword(Keyword::CurrentColor), Value::Color),
 			Self::Ident(names) => Value::Ident(ident(input, names)?),
 			Self::Pair(Self::Number) => {
-				Value::NumberPair([values::number(input)?, values::number(input)?])
+				Value::NumberPair(Vec2::new(values::number(input)?, values::number(input)?))
 			},
 			Self::Pair(Self::Length) => Value::LengthPair([length(input)?, length(input)?]),
 			Self::Pair(Self::LengthPercentage) => {

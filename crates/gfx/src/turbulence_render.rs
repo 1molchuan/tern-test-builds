@@ -6,6 +6,8 @@
 //! the canvas's planned ops, so every canvas samples finished renders in the
 //! same submission.
 
+use stencil_color::PremulRgba;
+
 use crate::{
 	Gpu,
 	canvas::Canvas,
@@ -127,7 +129,7 @@ impl Canvas {
 			};
 			let mut rpass = commands.pass(&PassDesc {
 				stamp: stamp.take(),
-				..PassDesc::new("stencil turbulence", &image.texture, Load::Clear([0.0; 4]))
+				..PassDesc::new("stencil turbulence", &image.texture, Load::Clear(PremulRgba([0.0; 4])))
 			});
 			passes += 1;
 			if let Some(scissor) = pass.scissor {

@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 #[cfg(portable)]
 use stencil_hash::HashSet;
+use stencil_math::Rect;
 
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
@@ -677,7 +678,7 @@ pub struct FontSystem {
 	/// (instance, size bits) → metrics.
 	metrics:                  HashMap<(u32, u32), FontMetrics>,
 	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
-	pub(crate) inks:          HashMap<(u32, u16), Option<[f32; 4]>>,
+	pub(crate) inks:          HashMap<(u32, u16), Option<Rect>>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
 	/// The registration calls that succeeded, in order

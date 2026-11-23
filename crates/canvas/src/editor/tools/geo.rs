@@ -1,13 +1,13 @@
 //! Drag (or click) out a box shape, and the draft every creation tool
 //! draws from the overlay until it commits.
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 use stencil_ui::{Cursor, Modifiers, PointerType};
 
 use super::{Gesture, Input, select::Select};
 use crate::{
 	editor::{Core, snap},
-	geom::{self, Rect},
+	geom::{self, DRect},
 	model::{Change, Form, Geo, Id, Kind, Label, Op, Shape, Stroke},
 	overlay::{Pill, Preview},
 };
@@ -125,7 +125,7 @@ struct Drag {
 	/// The width over height Shift holds it to.
 	aspect:  f64,
 	/// The frames its dragged edges snap to (page).
-	targets: Vec<Rect>,
+	targets: Vec<DRect>,
 }
 
 impl Drag {
@@ -159,7 +159,7 @@ impl Drag {
 			core.overlay.guides = s.guides;
 		}
 		let draft = &mut self.draft;
-		draft.origin = b.min();
+		draft.origin = b.origin();
 		if let Kind::Geo(geo) = draft.kind_mut() {
 			geo.w = b.w.max(1.0);
 			geo.h = b.h.max(1.0);
@@ -197,7 +197,7 @@ impl GeoTool {
 /// The box a drag from `start` to `p` spans: shift holds it to `aspect`
 /// (width over height) reaching the pointer's farther axis, ⌥ centers it on
 /// `start`.
-fn drag_box(start: DVec2, p: DVec2, mods: Modifiers, aspect: f64) -> Rect {
+fn drag_box(start: DVec2, p: DVec2, mods: Modifiers, aspect: f64) -> DRect {
 	let mut d = p - start;
 	if mods.shift {
 		let w = d.x.abs().max(d.y.abs() * aspect);
@@ -205,9 +205,9 @@ fn drag_box(start: DVec2, p: DVec2, mods: Modifiers, aspect: f64) -> Rect {
 	}
 	if mods.alt {
 		let half = d.abs();
-		Rect::new(start.x - half.x, start.y - half.y, half.x * 2.0, half.y * 2.0)
+		DRect::from_center_size(start, DSize::from(half * 2.0))
 	} else {
-		Rect::new(start.x, start.y, d.x, d.y)
+		DRect::from_corners(start, start + d)
 	}
 }
 
@@ -224,7 +224,7 @@ impl Gesture for GeoTool {
 			grown:      DVec2::ZERO,
 		};
 		let draft = Draft::new(core, Kind::Geo(geo), input.page);
-		let at = Rect::new(input.page.x, input.page.y, 0.0, 0.0);
+		let at = DRect::from_origin_size(input.page, DSize::ZERO);
 		let targets = Select::targets(core, at, &[]);
 		let mut drag = Drag { draft, start: input.page, aspect: aspect(self.form), targets };
 		drag.update(core, input.page, input.pointer.mods);
@@ -339,11 +339,17 @@ pub(super) mod tests {
 		shapes.into_iter().next().expect("a shape")
 	}
 
-	fn geo(shape: &Shape) -> (Rect, &Geo) {
+	fn geo(shape: &Shape) -> (DRect, &Geo) {
 		let Kind::Geo(g) = &shape.kind else {
 			panic!("a geo, got {:?}", shape.kind)
 		};
-		(Rect::new(shape.x, shape.y, g.w, g.h), g)
+		(
+			DRect::from_corners(
+				DVec2::new(shape.x, shape.y),
+				DVec2::new(shape.x + g.w, shape.y + g.h),
+			),
+			g,
+		)
 	}
 
 	fn with(mods: Modifiers, p: Pointer) -> Pointer {
@@ -363,7 +369,7 @@ pub(super) mod tests {
 		feed(&mut tool, &mut core, 'u', &mouse(300.0, 50.0, 30.0));
 		let shape = only(&core);
 		let (b, g) = geo(&shape);
-		assert_eq!(b, Rect::new(100.0, 50.0, 200.0, 50.0), "dragging up-right flips the corner");
+		assert_eq!(b, DRect::new(100.0, 50.0, 200.0, 50.0), "dragging up-right flips the corner");
 		assert_eq!(g.form, Form::Ellipse);
 		assert_eq!(g.stroke, stroke(&core));
 		assert_eq!(core.selection, vec![shape.id]);
@@ -412,7 +418,7 @@ pub(super) mod tests {
 
 		let mut core = self::core();
 		drag(&mut tool, &mut core, &[mouse(100.0, 100.0, 0.0), mouse(105.0, 104.0, 10.0)]);
-		assert_eq!(geo(&only(&core)).0, Rect::new(100.0, 100.0, 5.0, 4.0));
+		assert_eq!(geo(&only(&core)).0, DRect::new(100.0, 100.0, 5.0, 4.0));
 	}
 
 	#[test]
@@ -450,7 +456,7 @@ pub(super) mod tests {
 			feed(&mut tool, &mut core, 'm', &with(mods, mouse(295.0, 230.0, 10.0)));
 			assert_eq!(core.overlay.guides.is_empty(), mods.primary, "{mods:?}");
 			feed(&mut tool, &mut core, 'u', &with(mods, mouse(295.0, 230.0, 20.0)));
-			assert_eq!(created(&core), Rect::new(100.0, 160.0, w, 70.0), "{mods:?}");
+			assert_eq!(created(&core), DRect::new(100.0, 160.0, w, 70.0), "{mods:?}");
 			assert!(core.overlay.guides.is_empty(), "guides go with the drag");
 		}
 	}
@@ -461,9 +467,9 @@ pub(super) mod tests {
 		let alt = Modifiers { alt: true, ..Modifiers::default() };
 		let both = Modifiers { shift: true, alt: true, ..Modifiers::default() };
 		for (mods, expected) in [
-			(shift, Rect::new(100.0, 40.0, 60.0, 60.0)),
-			(alt, Rect::new(40.0, 80.0, 120.0, 40.0)),
-			(both, Rect::new(40.0, 40.0, 120.0, 120.0)),
+			(shift, DRect::new(100.0, 40.0, 60.0, 60.0)),
+			(alt, DRect::new(40.0, 80.0, 120.0, 40.0)),
+			(both, DRect::new(40.0, 40.0, 120.0, 120.0)),
 		] {
 			let mut core = core();
 			let mut tool = GeoTool::new(Form::Rect);

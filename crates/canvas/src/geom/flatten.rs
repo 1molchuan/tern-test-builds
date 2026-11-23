@@ -2,9 +2,9 @@
 //! and binding uses: distances to segments, segment crossings, polygon
 //! containment and ray exits.
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 
-use super::{El, Path, Rect};
+use super::{DRect, El, Path};
 
 /// One flattened contour of a [`Path`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -331,9 +331,9 @@ impl Region {
 
 	/// The box around its vertices; `None` when it holds nothing.
 	#[must_use]
-	pub fn bounds(&self) -> Option<Rect> {
+	pub fn bounds(&self) -> Option<DRect> {
 		let size = self.hi - self.lo;
-		(!self.is_empty()).then(|| Rect::new(self.lo.x, self.lo.y, size.x, size.y))
+		(!self.is_empty()).then(|| DRect::from_origin_size(self.lo, DSize::from(size)))
 	}
 
 	/// The band height `y` falls in (clamped to the first and last).
@@ -425,8 +425,8 @@ impl Region {
 	/// How `rect` lies against the region: when the outline misses it, the
 	/// whole rectangle is on one side, which one point decides.
 	#[must_use]
-	pub fn cover(&self, rect: Rect) -> Cover {
-		let (lo, hi) = (rect.min() - COVER_SLACK, rect.max() + COVER_SLACK);
+	pub fn cover(&self, rect: DRect) -> Cover {
+		let (lo, hi) = (rect.origin() - COVER_SLACK, rect.max() + COVER_SLACK);
 		if self.is_empty()
 			|| hi.x < self.lo.x
 			|| lo.x > self.hi.x
@@ -833,13 +833,13 @@ mod tests {
 			DVec2::new(100.0, 100.0),
 			DVec2::new(0.0, 100.0),
 		]);
-		assert_eq!(u.cover(Rect::new(40.0, 10.0, 20.0, 20.0)), Cover::Outside, "in the notch");
-		assert_eq!(u.cover(Rect::new(5.0, 75.0, 90.0, 20.0)), Cover::Inside, "in the base");
-		assert_eq!(u.cover(Rect::new(20.0, 10.0, 20.0, 20.0)), Cover::Partly, "across an arm");
-		assert_eq!(u.cover(Rect::new(200.0, 10.0, 5.0, 5.0)), Cover::Outside, "beyond it");
-		assert_eq!(u.cover(Rect::new(-10.0, -10.0, 200.0, 200.0)), Cover::Partly, "around it");
-		assert_eq!(u.cover(Rect::new(30.0, 30.0, 10.0, 10.0)), Cover::Partly, "on an edge");
-		assert_eq!(u.bounds(), Some(Rect::new(0.0, 0.0, 100.0, 100.0)));
+		assert_eq!(u.cover(DRect::new(40.0, 10.0, 20.0, 20.0)), Cover::Outside, "in the notch");
+		assert_eq!(u.cover(DRect::new(5.0, 75.0, 90.0, 20.0)), Cover::Inside, "in the base");
+		assert_eq!(u.cover(DRect::new(20.0, 10.0, 20.0, 20.0)), Cover::Partly, "across an arm");
+		assert_eq!(u.cover(DRect::new(200.0, 10.0, 5.0, 5.0)), Cover::Outside, "beyond it");
+		assert_eq!(u.cover(DRect::new(-10.0, -10.0, 200.0, 200.0)), Cover::Partly, "around it");
+		assert_eq!(u.cover(DRect::new(30.0, 30.0, 10.0, 10.0)), Cover::Partly, "on an edge");
+		assert_eq!(u.bounds(), Some(DRect::new(0.0, 0.0, 100.0, 100.0)));
 	}
 
 	#[test]

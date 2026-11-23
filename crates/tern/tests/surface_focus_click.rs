@@ -9,6 +9,7 @@
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -21,14 +22,15 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 }
 
 /// The (text, rect) of the visible elements `selector` matches.
-fn shown(session: &mut Session<Tern>, selector: &str) -> Vec<(String, [f64; 4])> {
+fn shown(session: &mut Session<Tern>, selector: &str) -> Vec<(String, DRect)> {
 	let tree = run(session, &format!("tree {selector}")).expect("tree");
 	tree["nodes"].as_array().map_or_default(|nodes| {
 		nodes
 			.iter()
 			.filter_map(|n| {
 				let r = n["rect"].as_array()?;
-				let rect = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0));
+				let rect =
+					DRect::from([0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64).unwrap_or(0.0)));
 				Some((n["text"].as_str().unwrap_or_default().to_owned(), rect))
 			})
 			.collect()
@@ -58,18 +60,19 @@ fn a_press_that_focuses_an_omp_pane_clicks_its_copy() {
 	assert!(!shown(&mut session, ".sf-folded").is_empty(), "omp's composer folds");
 	let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
 	let copies = shown(&mut session, ".code-copy");
-	let [x, y, w, h] = copies
+	let at = copies
 		.iter()
 		.rev()
 		.map(|(_, r)| *r)
 		// In omp's (left) pane, clear of the folded composer at its foot.
-		.find(|&[x, y, _, h]| x < width / 2.0 && y > 0.0 && y + h < height - 200.0)
+		.find(|r| r.x < width / 2.0 && r.y > 0.0 && r.y + r.h < height - 200.0)
 		.unwrap_or_else(|| panic!("no Copy in omp's pane: {copies:?}"));
-	let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+	let c = at.center();
+	let (cx, cy) = (c.x, c.y);
 	// Whether a Copy's center is the pressed one's: a held `.btn` shrinks
 	// about its center (`:active`'s scale), so its box does not stay equal.
 	let at_press =
-		|r: &[f64; 4]| (r[0] + r[2] / 2.0 - cx).abs() < 0.5 && (r[1] + r[3] / 2.0 - cy).abs() < 0.5;
+		|r: &DRect| (r.x + r.w / 2.0 - cx).abs() < 0.5 && (r.y + r.h / 2.0 - cy).abs() < 0.5;
 	run(&mut session, &format!("move {cx} {cy}"));
 	run(&mut session, &format!("down {cx} {cy}"));
 	// Long enough for an unfolding composer to finish moving the transcript.

@@ -3,6 +3,7 @@
 //! search, the thread picker and the bar's switches.
 
 use stencil_kit::MenuItem;
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, PointerButton, ScrollBlock};
 
@@ -58,12 +59,12 @@ pub fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// The graph point under `ev` (window px from the canvas's top left), the
 /// graph's span brought up to now.
-fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<(f32, f32)> {
+fn local(app: &mut Tern, id: u64, ev: &Event) -> Option<Vec2> {
 	let view = app.stage.profiler(id)?;
 	view.flame.borrow_mut().advance(app.ui.now);
 	let canvas = view.canvas;
 	let r = app.ui.rect(canvas);
-	Some((ev.x - r.x, ev.y - r.y))
+	Some(Vec2::new(ev.x, ev.y) - r.origin())
 }
 
 /// Selects `node` in block `id` (none: clears the selection).
@@ -105,14 +106,14 @@ pub fn zoom_selected(app: &mut Tern, id: u64) {
 /// A press on the graph: selects the box under it (or clears); the
 /// secondary button opens the box's menu.
 pub fn graph_press(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((x, y)) = local(app, id, ev) else {
+	let Some(at) = local(app, id, ev) else {
 		return;
 	};
 	let Some(view) = ready(app, id) else {
 		return;
 	};
 	let canvas = view.canvas;
-	let hit = view.flame.borrow().hit(x, y);
+	let hit = view.flame.borrow().hit(at.x, at.y);
 	app.ui.focus(canvas);
 	if secondary(ev) {
 		// Off the boxes the press goes on to the pane menu.
@@ -135,13 +136,13 @@ pub fn graph_press(app: &mut Tern, id: u64, ev: &mut Event) {
 /// A double click on the graph zooms into the box under it (off the
 /// boxes: out to everything).
 pub fn graph_double(app: &mut Tern, id: u64, ev: &Event) {
-	let Some((x, y)) = local(app, id, ev) else {
+	let Some(at) = local(app, id, ev) else {
 		return;
 	};
 	let Some(view) = ready(app, id) else {
 		return;
 	};
-	let hit = view.flame.borrow().hit(x, y);
+	let hit = view.flame.borrow().hit(at.x, at.y);
 	zoom(app, id, hit.unwrap_or(0));
 }
 
@@ -229,15 +230,14 @@ fn tip(app: &mut Tern, id: u64, node: Option<u32>, vx: f32, vy: f32) {
 	ui.toggle_class(card, "on", true);
 	let area = ui.rect(graph);
 	let size = ui.box_size(card);
-	let size = [size.w, size.h];
 	let (x, y) = (vx - area.x, vy - area.y);
-	let left = if x + TIP_GAP + size[0] > area.w {
-		(x - TIP_GAP - size[0]).max(4.0)
+	let left = if x + TIP_GAP + size.w > area.w {
+		(x - TIP_GAP - size.w).max(4.0)
 	} else {
 		x + TIP_GAP
 	};
-	let top = if y + TIP_GAP + size[1] > area.h {
-		(y - TIP_GAP - size[1]).max(4.0)
+	let top = if y + TIP_GAP + size.h > area.h {
+		(y - TIP_GAP - size.h).max(4.0)
 	} else {
 		y + TIP_GAP
 	};
@@ -247,7 +247,7 @@ fn tip(app: &mut Tern, id: u64, node: Option<u32>, vx: f32, vy: f32) {
 /// Wheel and trackpad on the graph: travel scrolls the rows and, zoomed
 /// in, pans sideways; with ⌘ (or ⌃) it zooms around the pointer.
 pub fn graph_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((x, _)) = local(app, id, ev) else {
+	let Some(at) = local(app, id, ev) else {
 		return;
 	};
 	let Some(view) = ready(app, id) else {
@@ -260,7 +260,7 @@ pub fn graph_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		let mut flame = view.flame.borrow_mut();
 		let (mut dx, mut dy) = (ev.delta[0], ev.delta[1]);
 		if ev.mods.primary || ev.mods.secondary {
-			flame.zoom_at(x, (f64::from(dy) * WHEEL_ZOOM).exp());
+			flame.zoom_at(at.x, (f64::from(dy) * WHEEL_ZOOM).exp());
 		} else {
 			if ev.mods.shift && dx == 0.0 {
 				(dx, dy) = (dy, 0.0);
@@ -276,7 +276,7 @@ pub fn graph_wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// A pinch on the graph zooms around the fingers.
 pub fn graph_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	let Some((x, _)) = local(app, id, ev) else {
+	let Some(at) = local(app, id, ev) else {
 		return;
 	};
 	let Some(view) = ready(app, id) else {
@@ -290,7 +290,7 @@ pub fn graph_pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	view
 		.flame
 		.borrow_mut()
-		.zoom_at(x, 1.0 / f64::from(ev.scale));
+		.zoom_at(at.x, 1.0 / f64::from(ev.scale));
 	let canvas = view.canvas;
 	app.ui.mark_paint(canvas);
 }

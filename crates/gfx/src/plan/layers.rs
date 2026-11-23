@@ -15,7 +15,7 @@ impl Canvas {
 		top: bool,
 	) {
 		// The layer's px into the parent surface's (moved by its offset).
-		let [ox, oy] = parent.offset;
+		let Vec2 { x: ox, y: oy } = parent.offset;
 		let to_parent = Mat4::from_translation(Vec3::new(ox, oy, 0.0)) * layer.transform;
 		if self.plan_fragment_layer(cx, sh, cursor, parent, layer, &to_parent) {
 			self.replay.forget();
@@ -41,7 +41,7 @@ impl Canvas {
 			.unwrap_or(parent.glyph_scale);
 		// Texel edges sit at local `(n - f) / scale`; `need` is the texel rect
 		// the parent can see.
-		let [fx, fy] = geom.phase();
+		let Vec2 { x: fx, y: fy } = geom.phase();
 		let origin_of = |r: [i64; 4]| geom.origin_of(r);
 		// A producer-chosen raster translation already puts the texels on the
 		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
@@ -54,12 +54,12 @@ impl Canvas {
 		let unfiltered = layer.filters.iter().all(|f| identity_filter(f, scale));
 		let origin = origin_of(need);
 		let need_src =
-			Rect::new(origin[0], origin[1], need[2] as f32 / scale, need[3] as f32 / scale);
+			Rect::from_origin_size(origin, Size::new(need[2] as f32, need[3] as f32) / scale);
 		// As with no filter, a folded group's colors blend into the parent
 		// without rounding through an intermediate RGBA8 raster.
 		let foldable_filters = layer.filters.is_empty()
 			|| (unfiltered
-				&& parent.can_inline_filtered(need_src.translate(m.w_axis.x, m.w_axis.y), scale));
+				&& parent.can_inline_filtered(need_src + m.w_axis.truncate().truncate(), scale));
 		if foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, FOLD_UNITS)
 		{
@@ -97,12 +97,11 @@ impl Canvas {
 		// rounding alone, at coordinates that are not whole fractions.
 		let step = |v: f32| (v * PHASES).round();
 		let anchor = crate::damage::anchor(layer);
-		let at_texel = [anchor[0] * scale + fx, anchor[1] * scale + fy].map(|v| step(v) / PHASES);
-		let grid = [at_texel[0].floor(), at_texel[1].floor()];
-		let phase = [at_texel[0] - grid[0], at_texel[1] - grid[1]];
-		let grid = [grid[0] as i64, grid[1] as i64];
+		let at_texel = (anchor * scale + Vec2::new(fx, fy)).map(|v| step(v) / PHASES);
+		let phase = at_texel.fract_gl();
+		let grid = [at_texel.x.floor() as i64, at_texel.y.floor() as i64];
 		// That texel's origin in local px, which cached items are relative to.
-		let lift = [grid[0] as f32 / scale, grid[1] as f32 / scale];
+		let lift = Vec2::new(grid[0] as f32 / scale, grid[1] as f32 / scale);
 		// What the fragments referenced inside show is part of the content:
 		// a recording kept around a fragment that recorded anew still holds
 		// the old one, while its references draw the newest.
@@ -115,7 +114,7 @@ impl Canvas {
 			&& self.caches.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
-					&& e.offset.map(step) == [fx, fy].map(step)
+					&& e.offset.map(step) == Vec2::from([fx, fy].map(step))
 					&& e.factor == factor
 					&& e.complete
 					&& contains(shift(e.rect, grid), need)
@@ -137,7 +136,7 @@ impl Canvas {
 		if restless
 			&& foldable_filters
 			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)
-			&& on_texels([need_src.x, need_src.y], shift, scale, parent)
+			&& on_texels(need_src.origin(), shift, scale, parent)
 		{
 			self.plan_folded(cx, sh, cursor, parent, layer, &need_src, shift, opacity, glyph_scale);
 			return;
@@ -167,7 +166,7 @@ impl Canvas {
 			let rel = shift(rect, [-grid[0], -grid[1]]);
 			let direct = cacheable && unfiltered && factor == 1.0;
 			let target = if direct {
-				self.insert_cache(sh, cx.device, key, rel, scale, [fx, fy], factor, [w, h]);
+				self.insert_cache(sh, cx.device, key, rel, scale, Vec2::new(fx, fy), factor, [w, h]);
 				Tex::Cache(key)
 			} else {
 				Tex::Pool(self.acquire(sh, cx.device, w, h))
@@ -181,16 +180,15 @@ impl Canvas {
 			});
 			// The surface plans relative to `base`, near its raster.
 			let base = rebase(origin);
-			let rebased = |p: [f32; 2]| [p[0] - base[0], p[1] - base[1]];
-			let from_base = Mat4::from_translation(Vec3::new(base[0], base[1], 0.0));
+			let from_base = Mat4::from_translation(base.extend(0.0));
 			self.surfaces.chain.push(ChainSurf {
 				target,
-				origin: rebased(origin),
+				origin: origin - base,
 				extent: [w, h],
 				scale,
 				to_parent: to_parent * from_base,
 				see_through: through,
-				anchor: rebased(anchor),
+				anchor: anchor - base,
 			});
 			let depth = self.surfaces.chain.len() - 1;
 			if self.surfaces.items.len() <= depth {
@@ -204,13 +202,14 @@ impl Canvas {
 			self.surfaces.read_mid.truncate(depth);
 			self.surfaces.read_mid.resize(depth + 1, false);
 			let missing = self.bufs.missing;
-			let mut surf = self.new_surf(sh, target, rebased(origin), [w, h], scale, [0.0; 4], depth);
+			let mut surf =
+				self.new_surf(sh, target, origin - base, [w, h], scale, PremulRgba::default(), depth);
 			surf.glyph_scale = glyph_scale;
 			surf.through = through;
-			surf.anchor = rebased(anchor);
-			surf.offset = [-base[0], -base[1]];
+			surf.anchor = anchor - base;
+			surf.offset = -base;
 			if let Some((r, radii)) = &layer.clip {
-				self.push_clip(&mut surf, r.translate(-base[0], -base[1]), *radii);
+				self.push_clip(&mut surf, *r - base, *radii);
 			}
 			if let Some(shape) = &layer.shape {
 				self.push_shape_clip(&mut surf, shape);
@@ -270,7 +269,7 @@ impl Canvas {
 				self.minify(sh, cx.device, filtered, [w, h], factor, &mut ops, !through);
 			let out = if cacheable && small != Tex::Cache(key) {
 				// The last pass writes the cache entry directly when it can.
-				self.insert_cache(sh, cx.device, key, rel, scale, [fx, fy], factor, ext);
+				self.insert_cache(sh, cx.device, key, rel, scale, Vec2::new(fx, fy), factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
 				}
@@ -293,13 +292,10 @@ impl Canvas {
 				.filter(|e| e.created == frame && cacheable)
 			{
 				// Planned relative to `base`, cached relative to `lift`.
-				let [dx, dy] = [base[0] - lift[0], base[1] - lift[1]];
+				let d = base - lift;
 				e.items.clear();
-				e.items.extend(
-					self.surfaces.items[depth]
-						.iter()
-						.map(|(b, h)| (b.translate(dx, dy), *h)),
-				);
+				e.items
+					.extend(self.surfaces.items[depth].iter().map(|(b, h)| (*b + d, *h)));
 				e.nested.clone_from(&self.surfaces.nested[depth]);
 				// A raster missing glyphs is drawn again next frame, not reused.
 				e.complete = self.bufs.missing == missing;
@@ -312,27 +308,27 @@ impl Canvas {
 			nested.push(key);
 		}
 		let origin = origin_of(rect);
-		let src = Rect::new(origin[0], origin[1], rect[2] as f32 / scale, rect[3] as f32 / scale);
+		let src = Rect::from_origin_size(origin, Size::new(rect[2] as f32, rect[3] as f32) / scale);
 		// The composite reads the raster relative to `base` too, so the GPU
 		// never sees the layer's far coordinates.
 		let base = rebase(origin);
-		let near = Rect::new(origin[0] - base[0], origin[1] - base[1], src.w, src.h);
+		let near = Rect::from_origin_size(origin - base, src.size());
 		let near_used = Rect { w: uw as f32 * factor / scale, h: uh as f32 * factor / scale, ..near };
 		if let Some((shape, radii)) = backdrop {
 			self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
-			self.push_mask(layer.mask.as_ref(), [layer.bounds.x - base[0], layer.bounds.y - base[1]]);
+			self.push_mask(layer.mask.as_ref(), layer.bounds.origin() - base);
 		let dims = self.dims_of(out);
 		let comp_at = self.bufs.comps.len();
 		let comp = Comp {
-			m:      (m * Mat4::from_translation(Vec3::new(base[0], base[1], 0.0))).to_cols_array(),
-			quad:   r4(&near.outset(1.5 / scale)),
-			src:    r4(&near_used),
+			m:      m * Mat4::from_translation(base.extend(0.0)),
+			quad:   near.outset(1.5 / scale),
+			src:    near_used,
 			// Mask the entire texel footprint, not the geometric bounds:
 			// fractional source edges already carry coverage in the parent.
 			// Applying that edge coverage again leaves an unmasked fringe.
-			shape:  if destination_in { r4(&near) } else { [0.0; 4] },
+			shape:  if destination_in { near } else { Rect::ZERO },
 			sr0:    [0.0; 4],
 			sr1:    [0.0; 4],
 			mask:   mask_geo,
@@ -380,7 +376,7 @@ impl Canvas {
 		}
 		// Planned items are relative to `base`; cached ones relative to the
 		// texel its anchor fell in.
-		let (items, child_items, [dx, dy]) = match items_at {
+		let (items, child_items, delta) = match items_at {
 			// The layer's chain depth is past its parent's.
 			Some(depth) if depth > parent.depth => {
 				let Ok([items, child]) = self.surfaces.items.get_disjoint_mut([parent.depth, depth])
@@ -396,7 +392,7 @@ impl Canvas {
 			},
 		};
 		for (b, h) in child_items {
-			let local = b.translate(dx, dy).outset(spread);
+			let local = (*b + delta).outset(spread);
 			let local = filter_target
 				.map_or(local, |target| local.union(&target))
 				.intersect(&src);
@@ -435,7 +431,7 @@ impl Canvas {
 		key: u64,
 		rect: [i64; 4],
 		scale: f32,
-		offset: [f32; 2],
+		offset: Vec2,
 		factor: f32,
 		ext: [u32; 2],
 	) {
@@ -505,7 +501,7 @@ impl Canvas {
 			self.replay.forget();
 			return;
 		};
-		let [w, h] = f.size;
+		let Size { w, h } = f.size;
 		let (sx, sy) = (rect.w / w, rect.h / h);
 		if f.scale <= 0.0 || !(sx.is_finite() && sy.is_finite() && sx != 0.0 && sy != 0.0) {
 			self.replay.forget();
@@ -514,11 +510,11 @@ impl Canvas {
 		// The canvas holds a window of the fragment, `px` texels from `at`
 		// (whole tiles: its texel grid is the fragment's).
 		let (rs, px) = (f.scale, f.px);
-		let origin = f.at.map(|t| t as f32 / rs);
-		let src = Rect::new(origin[0], origin[1], px[0] as f32 / rs, px[1] as f32 / rs);
-		let placed = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0))
+		let origin = Vec2::from(f.at.map(|t| t as f32 / rs));
+		let src = Rect::from_origin_size(origin, Size::new(px[0] as f32, px[1] as f32) / rs);
+		let placed = Mat4::from_translation(rect.origin().extend(0.0))
 			* Mat4::from_scale(Vec3::new(sx, sy, 1.0));
-		let m = snap_transform(&placed, [0.0; 2], rs, surf);
+		let m = snap_transform(&placed, Vec2::splat(0.0), rs, surf);
 		let factor = minify_factor(rs / (surf.scale * transform_scale(&m, &src)));
 		let canvas = Tex::Fragment(fragment.id);
 		let frame = sh.frame;
@@ -543,7 +539,7 @@ impl Canvas {
 			let out = if self.caches.cache.get(&key).is_none_or(|e| e.used < frame) {
 				let [x, y] = f.at.map(i64::from);
 				let texels = [x, y, i64::from(px[0]), i64::from(px[1])];
-				self.insert_cache(sh, device, key, texels, rs, [0.0; 2], factor, ext);
+				self.insert_cache(sh, device, key, texels, rs, Vec2::splat(0.0), factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
 				}
@@ -566,17 +562,20 @@ impl Canvas {
 		} else {
 			self.dims_of(out)
 		};
-		let used = Rect::new(origin[0], origin[1], uw as f32 * factor / rs, uh as f32 * factor / rs);
+		let used = Rect::from_origin_size(
+			origin,
+			Size::new(uw as f32 * factor / rs, uh as f32 * factor / rs),
+		);
 		let comp = Comp {
-			m:      m.to_cols_array(),
-			quad:   r4(&src.outset(1.5 / rs)),
-			src:    r4(&used),
-			shape:  [0.0; 4],
-			sr0:    [0.0; 4],
-			sr1:    [0.0; 4],
-			mask:   [0.0; 4],
+			m,
+			quad: src.outset(1.5 / rs),
+			src: used,
+			shape: Rect::ZERO,
+			sr0: [0.0; 4],
+			sr1: [0.0; 4],
+			mask: [0.0; 4],
 			params: [1.0, 0.0, surf.clip_f(), 0.0],
-			extra:  [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, 0.0, 0.0],
+			extra: [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, 0.0, 0.0],
 		};
 		self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), out);
 		surf.pending = None;
@@ -591,7 +590,7 @@ impl Canvas {
 		let tiles = self.replay.tiles.len();
 		// Where it lands relative to the surface's anchor, how it is sampled
 		// and clipped: a change of any redraws the whole reference.
-		let anchored = Mat4::from_translation(Vec3::new(-surf.anchor[0], -surf.anchor[1], 0.0)) * m;
+		let anchored = Mat4::from_translation((-surf.anchor).extend(0.0)) * m;
 		let how = mix(hash_of(&(anchored, ((rs, factor), f.size))), surf.clip_hash());
 		let tile = crate::damage::TILE;
 		let nx = px[0].div_ceil(tile).max(1);
@@ -680,15 +679,15 @@ impl Canvas {
 			return false;
 		};
 		let (rs, px) = (f.scale, f.px);
-		if rs <= 0.0 || (rect.w - f.size[0]).abs() > 1e-3 || (rect.h - f.size[1]).abs() > 1e-3 {
+		if rs <= 0.0 || (rect.w - f.size.w).abs() > 1e-3 || (rect.h - f.size.h).abs() > 1e-3 {
 			return false;
 		}
 		// Canvas-local px: the layer's local px less the reference's origin;
 		// the canvas holds its window from `origin`.
-		let origin = f.at.map(|t| t as f32 / rs);
-		let src = Rect::new(origin[0], origin[1], px[0] as f32 / rs, px[1] as f32 / rs);
-		let placed = *to_parent * Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
-		let m = snap_transform(&placed, [0.0; 2], rs, parent);
+		let origin = Vec2::from(f.at.map(|t| t as f32 / rs));
+		let src = Rect::from_origin_size(origin, Size::new(px[0] as f32, px[1] as f32) / rs);
+		let placed = *to_parent * Mat4::from_translation(rect.origin().extend(0.0));
+		let m = snap_transform(&placed, Vec2::splat(0.0), rs, parent);
 		if minify_factor(rs / (parent.scale * transform_scale(&m, &src))) > 1.0 {
 			return false;
 		}
@@ -698,7 +697,7 @@ impl Canvas {
 		if opacity <= 0.0 || !shown {
 			return true;
 		}
-		let to_canvas = |r: &Rect| r.translate(-rect.x, -rect.y);
+		let to_canvas = |r: &Rect| *r - rect.origin();
 		// The blurred band, from its first row to the canvas's bottom and on
 		// whole texels, so the canvas above it and the band's raster meet on
 		// the texel grid.
@@ -717,27 +716,30 @@ impl Canvas {
 				Rect::new(src.x, top, src.w, src.bottom() - top)
 			});
 		let (mask_kind, mask_geo, mask_base, mask_n) =
-			self.push_mask(layer.mask.as_ref(), [layer.bounds.x - rect.x, layer.bounds.y - rect.y]);
-		let comp = |quad: Rect, src: Rect, extra: [f32; 2], clip: f32| Comp {
-			m:      m.to_cols_array(),
-			quad:   r4(&quad),
-			src:    r4(&src),
-			shape:  [0.0; 4],
-			sr0:    [0.0; 4],
-			sr1:    [0.0; 4],
-			mask:   mask_geo,
+			self.push_mask(layer.mask.as_ref(), layer.bounds.origin() - rect.origin());
+		let comp = |quad: Rect, src: Rect, extra: Vec2, clip: f32| Comp {
+			m,
+			quad,
+			src,
+			shape: Rect::ZERO,
+			sr0: [0.0; 4],
+			sr1: [0.0; 4],
+			mask: mask_geo,
 			params: [opacity, 0.0, clip, mask_kind],
-			extra:  [extra[0], extra[1], mask_base, mask_n],
+			extra: [extra.x, extra.y, mask_base, mask_n],
 		};
 		// Quads reach past the canvas's edges for their anti-aliasing, but
 		// the canvas and the band meet exactly at the band's top.
 		let pad = 1.5 / rs;
 		let split = band.map_or_else(|| src.bottom() + pad, |b| b.y);
-		let top = Rect::new(src.x - pad, src.y - pad, src.w + 2.0 * pad, split - src.y + pad);
+		let top = Rect::from_origin_size(
+			src.origin() - Vec2::splat(pad),
+			Size::new(src.w + 2.0 * pad, split - src.y + pad),
+		);
 		let canvas = Tex::Fragment(fragment.id);
 		if top.h > 0.0 {
 			// The canvas's frame target is a bucket holding `px`.
-			let ratio = [px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32];
+			let ratio = Vec2::new(px[0] as f32 / f.dims[0] as f32, px[1] as f32 / f.dims[1] as f32);
 			let c = comp(top, src, ratio, parent.clip_f());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), canvas);
 		}
@@ -746,7 +748,7 @@ impl Canvas {
 			let dims = self.dims_of(b.tex);
 			let ext = [b.read.w * rs, b.read.h * rs];
 			let quad = Rect::new(band.x - pad, band.y, band.w + 2.0 * pad, band.h + pad);
-			let extra = [ext[0] / dims[0] as f32, ext[1] / dims[1] as f32];
+			let extra = Vec2::new(ext[0] / dims[0] as f32, ext[1] / dims[1] as f32);
 			let c = comp(quad, b.read, extra, parent.clip_f());
 			self.push_comp(parent, c, Pipe::Comp(BlendMode::Normal), b.tex);
 			if b.tex == Tex::Cache(b.key)
@@ -762,19 +764,20 @@ impl Canvas {
 		};
 		// As `plan_fragment`: one item per canvas tile above the band, and the
 		// band as one, each under where and how the whole composites.
-		let anchored =
-			Mat4::from_translation(Vec3::new(-parent.anchor[0], -parent.anchor[1], 0.0)) * m;
+		let anchored = Mat4::from_translation((-parent.anchor).extend(0.0)) * m;
 		let how = mix(
 			hash_of(&(anchored, (rs, f.size))),
 			mix(composite_params(layer, &sh.images), parent.clip_hash()),
 		);
-		let above = Rect::new(src.x, src.y, src.w, split.min(src.bottom()) - src.y);
+		let above =
+			Rect::from_origin_size(src.origin(), Size::new(src.w, split.min(src.bottom()) - src.y));
 		let tile = crate::damage::TILE;
 		let nx = px[0].div_ceil(tile).max(1);
 		let t = tile as f32 / rs;
 		for (i, hash) in f.tiles.iter().enumerate() {
 			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
-			let local = Rect::new(origin[0] + tx * t, origin[1] + ty * t, t, t).intersect(&above);
+			let local = Rect::from_origin_size(origin + Vec2::new(tx, ty) * t, Size::new(t, t))
+				.intersect(&above);
 			if !local.is_empty() {
 				items.push((project_bounds(&m, &local).unwrap_or(parent.bounds), mix(*hash, how)));
 			}
@@ -816,8 +819,8 @@ impl Canvas {
 		let x1 = texel(read.right(), true).min(ax + i64::from(px[0]));
 		let y1 = texel(read.bottom(), true).min(ay + i64::from(px[1]));
 		let ext = [(x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32];
-		let origin = [x0 as f32 / rs, y0 as f32 / rs];
-		let read = Rect::new(origin[0], origin[1], ext[0] as f32 / rs, ext[1] as f32 / rs);
+		let origin = Vec2::new(x0 as f32 / rs, y0 as f32 / rs);
+		let read = Rect::from_origin_size(origin, Size::new(ext[0] as f32, ext[1] as f32) / rs);
 		// The band's identity: the canvas, the texels it covers and the
 		// filters; and what it shows: the canvas tiles it reads.
 		let mut h = stencil_hash::hasher();
@@ -852,12 +855,12 @@ impl Canvas {
 			entry.is_some_and(|e| e.used < frame && e.target.w >= ext[0] && e.target.h >= ext[1]);
 		let device = cx.device;
 		let mut ops = Vec::new();
-		let map = layer.bounds.translate(-rect.x, -rect.y);
+		let map = layer.bounds - rect.origin();
 		let mut space = DispSpace::identity(map, origin);
 		// The first filter pass reads the band's texels straight from the
 		// canvas (every filter here has an area and reads crops in place,
 		// see `plan_fragment_layer`), so no copy of them is made first.
-		space.src_at = [(x0 - ax) as f32, (y0 - ay) as f32];
+		space.src_at = Vec2::new((x0 - ax) as f32, (y0 - ay) as f32);
 		let canvas = Tex::Fragment(id);
 		let mut filtered = self.apply_filters(
 			device,
@@ -875,13 +878,20 @@ impl Canvas {
 			// No filter ran (masks not uploaded): the band is the canvas's
 			// texels, copied out.
 			let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
-			let mut surf =
-				self.new_surf(sh, target, origin, ext, rs, [0.0; 4], self.surfaces.chain.len());
+			let mut surf = self.new_surf(
+				sh,
+				target,
+				origin,
+				ext,
+				rs,
+				PremulRgba::default(),
+				self.surfaces.chain.len(),
+			);
 			let copy = Comp {
-				m:      Mat4::IDENTITY.to_cols_array(),
-				quad:   r4(&read),
-				src:    [ax as f32 / rs, ay as f32 / rs, px[0] as f32 / rs, px[1] as f32 / rs],
-				shape:  [0.0; 4],
+				m:      Mat4::IDENTITY,
+				quad:   read,
+				src:    Rect::new(ax as f32 / rs, ay as f32 / rs, px[0] as f32 / rs, px[1] as f32 / rs),
+				shape:  Rect::ZERO,
 				sr0:    [0.0; 4],
 				sr1:    [0.0; 4],
 				mask:   [0.0; 4],
@@ -897,7 +907,7 @@ impl Canvas {
 		let cached = if refill {
 			true
 		} else if self.caches.cache.get(&key).is_none_or(|e| e.used < frame) {
-			self.insert_cache(sh, device, key, texels, rs, [0.0; 2], 1.0, ext);
+			self.insert_cache(sh, device, key, texels, rs, Vec2::splat(0.0), 1.0, ext);
 			true
 		} else {
 			false

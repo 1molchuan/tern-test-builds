@@ -3,17 +3,20 @@ use std::fmt::Write;
 use super::*;
 
 /// A Z-up corner in the file.
-type Corner = [f32; 3];
+type Corner = Vec3;
 
 /// The unit cube's 12 triangles in file (Z-up) space, wound outward.
 fn cube() -> Vec<[Corner; 3]> {
+	const fn p(x: f32, y: f32, z: f32) -> Corner {
+		Vec3::new(x, y, z)
+	}
 	let quads: [[Corner; 4]; 6] = [
-		[[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
-		[[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]],
-		[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-		[[0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 0.0]],
-		[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 1.0], [0.0, 1.0, 0.0]],
-		[[1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0]],
+		[p(0.0, 0.0, 0.0), p(0.0, 1.0, 0.0), p(1.0, 1.0, 0.0), p(1.0, 0.0, 0.0)],
+		[p(0.0, 0.0, 1.0), p(1.0, 0.0, 1.0), p(1.0, 1.0, 1.0), p(0.0, 1.0, 1.0)],
+		[p(0.0, 0.0, 0.0), p(1.0, 0.0, 0.0), p(1.0, 0.0, 1.0), p(0.0, 0.0, 1.0)],
+		[p(0.0, 1.0, 0.0), p(0.0, 1.0, 1.0), p(1.0, 1.0, 1.0), p(1.0, 1.0, 0.0)],
+		[p(0.0, 0.0, 0.0), p(0.0, 0.0, 1.0), p(0.0, 1.0, 1.0), p(0.0, 1.0, 0.0)],
+		[p(1.0, 0.0, 0.0), p(1.0, 1.0, 0.0), p(1.0, 1.0, 1.0), p(1.0, 0.0, 1.0)],
 	];
 	quads
 		.iter()
@@ -26,8 +29,8 @@ fn ascii_text(name: &str, triangles: &[[Corner; 3]]) -> String {
 	let mut out = format!("solid {name}\n");
 	for t in triangles {
 		out.push_str("  facet normal 0 0 0\n    outer loop\n");
-		for [x, y, z] in t {
-			writeln!(out, "      vertex {x:e} {y:e} {z:e}").expect("writes");
+		for p in t {
+			writeln!(out, "      vertex {:e} {:e} {:e}", p.x, p.y, p.z).expect("writes");
 		}
 		out.push_str("    endloop\n  endfacet\n");
 	}
@@ -43,7 +46,7 @@ fn binary_bytes(header: &[u8], declared: Option<u32>, facets: &[([Corner; 3], u1
 	out.extend(declared.unwrap_or(facets.len() as u32).to_le_bytes());
 	for (corners, attribute) in facets {
 		out.extend([0; 12]);
-		for v in corners.iter().flatten() {
+		for v in corners.iter().flat_map(|p| p.to_array()) {
 			out.extend(v.to_le_bytes());
 		}
 		out.extend(attribute.to_le_bytes());
@@ -90,14 +93,12 @@ fn assert_cube(mesh: &Mesh) {
 	assert_eq!(mesh.stats.skipped, 0);
 	assert_eq!(mesh.positions.len(), 8);
 	assert_eq!(mesh.stats.vertices, 8);
-	assert!(mesh.normals.iter().all(|n| *n == [0.0; 3]));
-	let center = [0.5, 0.5, -0.5];
+	assert!(mesh.normals.iter().all(|n| *n == Vec3::ZERO));
+	let center = Vec3::new(0.5, 0.5, -0.5);
 	for [a, b, c] in triangles(mesh) {
-		let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-		let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-		let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+		let n = (b - a).cross(c - a);
 		let out: f32 = (0..3)
-			.map(|i| n[i] * ((a[i] + b[i] + c[i]) / 3.0 - center[i]))
+			.map(|i| n[i] * (((a[i] + b[i] + c[i]) / 3.0) - center[i]))
 			.sum();
 		assert!(out > 0.0, "inward triangle {a:?} {b:?} {c:?}");
 	}
@@ -110,7 +111,7 @@ fn ascii_cube_welds_flat_and_stands_y_up() {
 	assert_eq!(mesh.materials.len(), 1);
 	assert_eq!(mesh.materials[0].name, "cube");
 	let bounds = mesh.bounds().expect("bounds");
-	assert_eq!((bounds.min, bounds.max), ([0.0, 0.0, -1.0], [1.0, 1.0, 0.0]));
+	assert_eq!((bounds.min.to_array(), bounds.max.to_array()), ([0.0, 0.0, -1.0], [1.0, 1.0, 0.0]));
 }
 
 #[test]
@@ -118,12 +119,16 @@ fn z_up_becomes_y_up() {
 	let text = "solid\nfacet normal 0 0 1\nouter loop\nvertex 0 0 5\nvertex 1 0 5\nvertex 0 2 \
 	            5\nendloop\nendfacet\nendsolid\n";
 	let mesh = complete(text.as_bytes());
-	assert_eq!(triangles(&mesh), [[[0.0, 5.0, 0.0], [1.0, 5.0, 0.0], [0.0, 5.0, -2.0]]]);
+	assert_eq!(triangles(&mesh), [[
+		Vec3::new(0.0, 5.0, 0.0),
+		Vec3::new(1.0, 5.0, 0.0),
+		Vec3::new(0.0, 5.0, -2.0)
+	]]);
 	assert!(
 		mesh
 			.positions
 			.iter()
-			.flatten()
+			.flat_map(|p| p.to_array())
 			.all(|c| c.to_bits() != (-0.0f32).to_bits())
 	);
 }
@@ -154,8 +159,8 @@ fn ascii_without_solid_line_reads_without_material() {
 
 #[test]
 fn every_solid_is_its_own_named_material() {
-	let tri = [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]];
-	let far = [[[5.0, 0.0, 0.0], [6.0, 0.0, 0.0], [5.0, 1.0, 0.0]]];
+	let tri = [[Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)]];
+	let far = [[Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0), Vec3::new(5.0, 1.0, 0.0)]];
 	let text = format!(
 		"{}solid empty\nendsolid empty\n{}{}",
 		ascii_text("Red Part", &tri),
@@ -205,7 +210,7 @@ fn ascii_broken_degenerate_and_short_facets_are_skipped() {
 fn partial_input_never_yields_a_cut_facet() {
 	let mut tris = cube();
 	tris.truncate(3);
-	tris[1][2] = [1.25e-3, 1.0, 0.5];
+	tris[1][2] = Vec3::new(1.25e-3, 1.0, 0.5);
 	let text = ascii_text("part", &tris).replace('\n', "\r\n");
 	let full = triangles(&complete(text.as_bytes()));
 	assert_eq!(full.len(), 3);
@@ -274,13 +279,13 @@ fn truncated_binary_keeps_whole_triangles() {
 
 #[test]
 fn binary_degenerate_and_non_finite_facets_are_skipped() {
-	let good = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+	let good = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
 	let facets = [
 		(good, 0),
-		([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [3.0, 3.0, 3.0]], 0),
-		([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], 0),
-		([[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], 0),
-		([[0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], [0.0, 1.0, 0.0]], 0),
+		([Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 3.0, 3.0)], 0),
+		([Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0)], 0),
+		([Vec3::new(f32::NAN, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)], 0),
+		([Vec3::ZERO, Vec3::new(f32::INFINITY, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)], 0),
 	];
 	let mesh = complete(&binary_bytes(b"", None, &facets));
 	assert_eq!(mesh.stats.triangles, 1);
@@ -348,8 +353,8 @@ fn large_binary_parses_every_facet_and_shares_positions() {
 	for i in 0..N {
 		for j in 0..N {
 			let (x, y) = (i as f32, j as f32);
-			let (a, b) = ([x, y, 0.0], [x + 1.0, y, 0.0]);
-			let (c, d) = ([x + 1.0, y + 1.0, 0.0], [x, y + 1.0, 0.0]);
+			let (a, b) = (Vec3::new(x, y, 0.0), Vec3::new(x + 1.0, y, 0.0));
+			let (c, d) = (Vec3::new(x + 1.0, y + 1.0, 0.0), Vec3::new(x, y + 1.0, 0.0));
 			facets.push(([a, b, c], 0));
 			facets.push(([a, c, d], 0));
 		}

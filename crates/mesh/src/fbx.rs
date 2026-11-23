@@ -44,9 +44,9 @@ mod tests;
 
 use std::rc::Rc;
 
-use glam::{DMat3, DMat4, DQuat, DVec3};
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{DMat3, DMat4, DQuat, DVec3, Vec2, Vec3, Vec4};
 
 use self::{
 	geometry::{Piece, Shape},
@@ -520,41 +520,35 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 		let out = &mut self.mesh;
 		let old = out.positions.len();
 		let first = old as u32;
-		out.positions
-			.extend(p.positions.iter().enumerate().map(|(k, &v)| {
-				matrix(k)
-					.transform_point3(DVec3::from(v.map(f64::from)))
-					.as_vec3()
-					.to_array()
-			}));
+		out.positions.extend(
+			p.positions
+				.iter()
+				.enumerate()
+				.map(|(k, &v)| matrix(k).transform_point3(v.as_dvec3()).as_vec3()),
+		);
 		out.normals
 			.extend(p.normals.iter().enumerate().map(|(k, &n)| {
-				if n == [0.0; 3] {
+				if n == Vec3::splat(0.0) {
 					n
 				} else {
-					unit(
-						(frame(k).normal * DVec3::from(n.map(f64::from)))
-							.as_vec3()
-							.to_array(),
-					)
+					unit((frame(k).normal * n.as_dvec3()).as_vec3())
 				}
 			}));
 		let added = p.positions.len();
-		attribute(&mut out.uvs, p.uvs.as_deref(), old, added, [0.0; 2]);
-		attribute(&mut out.uvs1, p.uvs1.as_deref(), old, added, [0.0; 2]);
+		attribute(&mut out.uvs, p.uvs.as_deref(), old, added, Vec2::splat(0.0));
+		attribute(&mut out.uvs1, p.uvs1.as_deref(), old, added, Vec2::splat(0.0));
 		attribute(&mut out.colors, p.colors.as_deref(), old, added, Rgba8([255; 4]));
 		let tangents = p.tangents.as_ref().map(|t| {
 			t.iter()
 				.enumerate()
 				.map(|(k, t)| {
 					let f = frame(k);
-					let along = f.linear * DVec3::new(t[0].into(), t[1].into(), t[2].into());
-					let v = unit(along.as_vec3().to_array());
-					[v[0], v[1], v[2], if f.mirrored { -t[3] } else { t[3] }]
+					let along = f.linear * t.truncate().as_dvec3();
+					unit(along.as_vec3()).extend(if f.mirrored { -t.w } else { t.w })
 				})
 				.collect::<Vec<_>>()
 		});
-		attribute(&mut out.tangents, tangents.as_deref(), old, added, [1.0, 0.0, 0.0, 1.0]);
+		attribute(&mut out.tangents, tangents.as_deref(), old, added, Vec4::new(1.0, 0.0, 0.0, 1.0));
 		let s = p.stats;
 		out.stats.faces += s.faces;
 		out.stats.triangles += s.triangles;
@@ -631,9 +625,9 @@ impl<'s, 't, 'a> Builder<'s, 't, 'a> {
 			up = DQuat::from_axis_angle(direction, roll.to_radians()) * up;
 		}
 		Some(Viewpoint {
-			position: position.as_vec3().to_array(),
-			direction: direction.as_vec3().to_array(),
-			up: up.as_vec3().to_array(),
+			position: position.as_vec3(),
+			direction: direction.as_vec3(),
+			up: up.as_vec3(),
 			fov: self.field_of_view(attribute) as f32,
 			ortho: None,
 			..Viewpoint::default()

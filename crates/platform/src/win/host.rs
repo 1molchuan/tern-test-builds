@@ -37,9 +37,8 @@ use crate::ShareData;
 use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
-	Point64, Progress, Rect, Rect64, SaveDialog, Size, Size64, TextFieldFrame, TextInput,
-	WindowOptions,
+	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Progress,
+	Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
@@ -68,7 +67,7 @@ impl Host {
 
 	/// Current client-area size in points.
 	pub fn size(&self) -> Size {
-		self.shared.size.get().into()
+		self.shared.size.get().as_size()
 	}
 
 	/// Device pixels per point (the window's DPI / 96).
@@ -117,7 +116,7 @@ impl Host {
 	/// through [`App::resized`](crate::App::resized) after the current
 	/// callback returns.
 	pub fn set_content_size(&mut self, size: Size) {
-		self.shared.set_content_size(Size64::from(size));
+		self.shared.set_content_size(size.as_dsize());
 	}
 
 	/// Whether the user is moving or resizing the window (the system's
@@ -203,11 +202,11 @@ impl Host {
 	/// While the window is maximized (not in full screen), where it restores
 	/// to: its content size in points and its frame's top-left corner in
 	/// screen points (the space of [`Window::frame`]); `None` otherwise.
-	pub fn restored_place(&self) -> Option<(Size, Point)> {
+	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
 		self
 			.shared
 			.restored_place()
-			.map(|(size, at)| (size.into(), at.into()))
+			.map(|(size, at)| (size.as_size(), at.as_vec2()))
 	}
 
 	/// Enters or leaves full screen (F11) after the current callback
@@ -231,7 +230,7 @@ impl Host {
 	/// like the rest of the app. Update it whenever the control moves. No
 	/// effect without the custom frame ([`Self::decorations`]).
 	pub fn set_maximize_rect(&mut self, rect: Option<Rect>) {
-		self.shared.set_maximize_rect(rect.map(Rect64::from));
+		self.shared.set_maximize_rect(rect.map(Rect::as_drect));
 	}
 
 	/// Shows the window's [`material`](crate::WindowOptions::material) as a
@@ -284,7 +283,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.shared
-			.set_text_input(input.map(|input| Rect64::from(input.caret)));
+			.set_text_input(input.map(|input| input.caret.as_drect()));
 	}
 
 	/// Always `false`: the IME reads no field ([`TextInput::field`] stays
@@ -371,8 +370,8 @@ impl Host {
 	/// Delivers [`Event::Menu`](crate::Event::Menu) for a chosen action
 	/// (roles are performed) then
 	/// [`Event::MenuClosed`](crate::Event::MenuClosed).
-	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		self.shared.popup_menu(menu, Point64::from(at));
+	pub fn popup_menu(&mut self, menu: &Menu, at: Vec2) {
+		self.shared.popup_menu(menu, at.as_dvec2());
 	}
 
 	/// Closes the open context menu (Electron `closePopup`);
@@ -473,10 +472,10 @@ impl Host {
 	/// (at the pointer) right before `DragEnded`. Drags over this window
 	/// meanwhile arrive as drag events like any other. Only mouse presses
 	/// start drags: the call is ignored during a pen or touch press.
-	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Vec2)>, allowed: DragOps) {
 		self
 			.shared
-			.start_drag(data, image.map(|(image, at)| (image, Point64::from(at))), allowed);
+			.start_drag(data, image.map(|(image, at)| (image, at.as_dvec2())), allowed);
 	}
 
 	/// Shows an open-file (or folder) dialog: the shell's `IFileOpenDialog`,
@@ -819,8 +818,8 @@ impl Host {
 
 	/// The pointer's position in screen points (the space of
 	/// [`displays`](Self::displays)).
-	pub fn cursor_position(&self) -> Option<Point> {
-		system::cursor_position().map(Point::from)
+	pub fn cursor_position(&self) -> Option<Vec2> {
+		system::cursor_position().map(|p| p.as_vec2())
 	}
 
 	/// Keeps the system (with [`KeepAwake::Display`], also the display) from
@@ -901,12 +900,12 @@ impl Host {
 			self
 				.shared
 				.wpe
-				.create(id, &self.shared, url, rect.into(), store, proxy);
+				.create(id, &self.shared, url, rect.as_drect(), store, proxy);
 		} else {
 			self
 				.shared
 				.webviews
-				.create(id, &self.shared, url, rect.into());
+				.create(id, &self.shared, url, rect.as_drect());
 		}
 		id
 	}
@@ -1046,12 +1045,15 @@ impl Host {
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
 		if self.shared.wpe.has(id) {
-			return self.shared.wpe.update(&self.shared, id, rect.into(), look);
+			return self
+				.shared
+				.wpe
+				.update(&self.shared, id, rect.as_drect(), look);
 		}
 		self
 			.shared
 			.webviews
-			.update(&self.shared, id, rect.into(), look);
+			.update(&self.shared, id, rect.as_drect(), look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`SetWindowPos`);
@@ -1255,7 +1257,7 @@ impl Window {
 	/// [`Host::displays`] and [`Host::cursor_position`]); empty once closed.
 	pub fn frame(&self) -> Rect {
 		if self.is_open() {
-			system::window_frame(self.shared.hwnd()).into()
+			system::window_frame(self.shared.hwnd()).as_rect()
 		} else {
 			Rect::default()
 		}
@@ -1265,7 +1267,7 @@ impl Window {
 	/// scale of the display under it).
 	pub fn set_frame(&self, frame: Rect) {
 		if self.is_open() {
-			system::set_window_frame(self.shared.hwnd(), frame.into());
+			system::set_window_frame(self.shared.hwnd(), frame.as_drect());
 		}
 	}
 

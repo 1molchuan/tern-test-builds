@@ -14,7 +14,7 @@ use stencil_kit::{
 use stencil_ui::{
 	Event, EventKind, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
 	color::Rgba,
-	gfx::{Paint, Radii, Rect, Size},
+	gfx::{Paint, Radii, Rect, Size, Vec2},
 	ui,
 };
 
@@ -31,7 +31,7 @@ struct Map {
 	/// The viewport in CSS px.
 	viewport: Size,
 	/// Every layer's viewport rect.
-	rects:    Vec<[f32; 4]>,
+	rects:    Vec<Rect>,
 	/// The selected layer.
 	selected: Option<usize>,
 	/// The hovered layer.
@@ -180,7 +180,7 @@ impl Panel {
 			ui.set_style(row.row, format!("--d:{}", layer.depth).as_str());
 			ui.set_text(row.cells[0], &format!("Layer {}", i + 1));
 			ui.set_text(row.cells[1], &layer.reasons());
-			let [_, _, w, h] = layer.rect;
+			let (w, h) = (layer.rect.w, layer.rect.h);
 			ui.set_text(row.cells[2], &format!("{} × {}", w.round(), h.round()));
 			ui.set_attr(
 				row.row,
@@ -222,7 +222,7 @@ impl Panel {
 			return;
 		};
 		ui.set_text(self.title, &layer.label(i));
-		let rect = |r: [f32; 4]| format!("{} × {} at {}, {}", n(r[2]), n(r[3]), n(r[0]), n(r[1]));
+		let rect = |r: Rect| format!("{} × {} at {}, {}", n(r.w), n(r.h), n(r.x), n(r.y));
 		let children = layers.iter().filter(|l| l.parent == Some(i)).count();
 		let none = || "none".to_owned();
 		let rows = [
@@ -378,19 +378,15 @@ impl Painted for MapPainted {
 			return;
 		}
 		let s = (r.w / vw).min(r.h / vh);
-		let (ox, oy) = (r.x + (r.w - vw * s) / 2.0, r.y + (r.h - vh * s) / 2.0);
+		let size = Size::new(vw * s, vh * s);
+		let o = r.origin() + Vec2::from(r.size() - size) * 0.5;
 		let gray = Rgba::new(0.5, 0.5, 0.5, 1.0);
 		let [vp, line, sel] = [0, 1, 2].map(|i| map.colors[i].get(gray));
-		let frame = Rect::new(ox, oy, vw * s, vh * s);
+		let frame = Rect::from_origin_size(o, size);
 		cx.scene.fill(frame, Radii::all(2.0), &Paint::Solid(vp));
 		cx.scene.push_clip(frame, Radii::all(2.0));
-		let scaled = |q: &[f32; 4]| {
-			Rect::new(
-				q[0].mul_add(s, ox),
-				q[1].mul_add(s, oy),
-				(q[2] * s).max(1.0),
-				(q[3] * s).max(1.0),
-			)
+		let scaled = |q: &Rect| {
+			Rect::new(q.x.mul_add(s, o.x), q.y.mul_add(s, o.y), (q.w * s).max(1.0), (q.h * s).max(1.0))
 		};
 		let line = Paint::Solid(line);
 		for q in &map.rects {

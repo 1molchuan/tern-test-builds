@@ -6,6 +6,7 @@ use stencil_color::Rgba;
 use stencil_gfx::{
 	Filter, Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene,
 };
+use stencil_math::Vec2;
 
 use crate::harness::Case;
 
@@ -46,7 +47,7 @@ pub fn cases() -> Vec<Case> {
 	v.push(
 		Case::scene("gfx_filter.drop_shadow", SIZE, |_, _| {
 			layer(vec![Filter::DropShadow {
-				offset: [0.0, 8.0],
+				offset: Vec2::new(0.0, 8.0),
 				sigma:  12.0,
 				color:  Rgba::new(0.0, 0.0, 0.0, 0.5),
 			}])

@@ -3,6 +3,7 @@
 
 use std::sync::LazyLock;
 
+use stencil_math::Vec2;
 use tiny_skia::Path;
 
 use crate::{
@@ -25,16 +26,16 @@ pub struct PartSilhouette {
 }
 
 /// Sample points inside a cell (fractions of the cell).
-const SAMPLE_OFFSETS: [(f32, f32); 9] = [
-	(0.5, 0.5),
-	(0.12, 0.12),
-	(0.88, 0.12),
-	(0.12, 0.88),
-	(0.88, 0.88),
-	(0.5, 0.12),
-	(0.88, 0.5),
-	(0.5, 0.88),
-	(0.12, 0.5),
+const SAMPLE_OFFSETS: [Vec2; 9] = [
+	Vec2::new(0.5, 0.5),
+	Vec2::new(0.12, 0.12),
+	Vec2::new(0.88, 0.12),
+	Vec2::new(0.12, 0.88),
+	Vec2::new(0.88, 0.88),
+	Vec2::new(0.5, 0.12),
+	Vec2::new(0.88, 0.5),
+	Vec2::new(0.5, 0.88),
+	Vec2::new(0.12, 0.5),
 ];
 
 static TABLE: LazyLock<[PartSilhouette; 9]> = LazyLock::new(|| {
@@ -94,8 +95,9 @@ pub fn dimensions(part: PatternPart) -> (i32, i32) {
 pub fn contains(part: PatternPart, x: i32, y: i32) -> bool {
 	let s = silhouette(part);
 	let (fx, fy) = (x as f32, y as f32);
-	SAMPLE_OFFSETS.iter().any(|(ox, oy)| {
-		let (px, py) = (fx + ox, fy + oy);
+	SAMPLE_OFFSETS.iter().any(|o| {
+		let px = fx + o.x;
+		let py = fy + o.y;
 		winding_contains(&s.path, px, py) || winding_contains(&s.path, px - s.tx, py - s.ty)
 	})
 }

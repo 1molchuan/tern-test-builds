@@ -53,6 +53,7 @@
 //! even with nothing parked; a drag over it opens it wide and dropping
 //! parks the pane. A card dragged out of the pile is refused there.
 
+use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	DropOp, Event, EventKind, NodeId, PointerButton, Ui,
 	css::{Property as P, TransformFn},
@@ -103,7 +104,7 @@ const ARRIVE_MS: f64 = 420.0;
 /// A card hopping over to stack 2 (ms, `pkHop`).
 const HOP_MS: f64 = 600.0;
 /// The largest stage (px) the pile is drawn at its own size on.
-const BASE: [f32; 2] = [1280.0, 800.0];
+const BASE: Size = Size::new(1280.0, 800.0);
 /// The most a large stage scales the pile up.
 const MAX_ZOOM: f32 = 2.0;
 /// How far (px) a card pressed with the secondary button is dragged up to
@@ -235,7 +236,7 @@ struct Press {
 	/// The card's pane.
 	pane:    u64,
 	/// Where the press started (viewport px).
-	at:      [f32; 2],
+	at:      Vec2,
 	/// What moving it does.
 	gesture: Gesture,
 }
@@ -269,7 +270,7 @@ pub struct Pile {
 	placed:   Option<[f32; 3]>,
 	/// The stage's size as last laid out ([`staged`]); `None` before the
 	/// first layout.
-	stage:    Option<[f32; 2]>,
+	stage:    Option<Size>,
 	/// A card pressed.
 	press:    Option<Press>,
 	/// The caret is under the cards: the pile is see-through.
@@ -596,15 +597,15 @@ pub(super) fn parts(app: &Tern, pane: u64) -> Option<Parts> {
 /// Where pane `pane`'s card shows in the pile: its face's bottom center
 /// (viewport px), its turn (degrees) and its width (px). The hand's cards
 /// rise from there and go back to it.
-pub(super) fn spot(app: &mut Tern, pane: u64) -> Option<([f32; 2], f32, f32)> {
+pub(super) fn spot(app: &mut Tern, pane: u64) -> Option<(Vec2, f32, f32)> {
 	let card = app.park.pile.cards.iter().find(|c| c.pane == pane)?;
 	let (angle, lift) = (card.angle, if card.calling { LIFT } else { 0.0 });
 	let z = app.park.pile.worn();
 	let fan = app.ui.rect(app.park.pile.fan);
 	let (sin, cos) = angle.to_radians().sin_cos();
 	let reach = (STEM + lift) * z;
-	let pivot = [fan.x, fan.y + PIVOT * z];
-	Some(([pivot[0] + reach * sin, pivot[1] - reach * cos], angle, CARD_W * z))
+	let pivot = Vec2::new(fan.x, fan.y + PIVOT * z);
+	Some((pivot + Vec2::new(reach * sin, -reach * cos), angle, CARD_W * z))
 }
 
 /// The hand is open (`on`): the pile hides, its cards risen into the hand.
@@ -616,15 +617,15 @@ pub(super) fn away(app: &mut Tern, on: bool) {
 /// How much a `stage` px stage scales the pile: by the stage's lesser
 /// proportion past [`BASE`], up to [`MAX_ZOOM`], in twentieths so a live
 /// resize lays it out again only now and then.
-fn zoom(stage: [f32; 2]) -> f32 {
-	let z = (stage[0] / BASE[0]).min(stage[1] / BASE[1]);
+fn zoom(stage: Size) -> f32 {
+	let z = (stage.w / BASE.w).min(stage.h / BASE.h);
 	(z.clamp(1.0, MAX_ZOOM) * 20.0).round() / 20.0
 }
 
 /// The stage resized ([`super::stage_resized`], from the stage's size
 /// observer): the pile zooms and moves for it ([`wear`]).
 pub(super) fn staged(app: &mut Tern, stage: gfx::Size) {
-	app.park.pile.stage = Some([stage.w, stage.h]);
+	app.park.pile.stage = Some(stage);
 	wear(app);
 }
 
@@ -680,9 +681,10 @@ fn center(stage: f32, z: f32, share: f32) -> f32 {
 /// Puts the pile where the settings rest it on the stage's bottom edge;
 /// nothing before the stage laid out.
 fn place(app: &mut Tern) {
-	let Some([stage, _]) = app.park.pile.stage else {
+	let Some(size) = app.park.pile.stage else {
 		return;
 	};
+	let stage = size.w;
 	let z = app.park.pile.worn();
 	let share = app.session.settings.park_pile;
 	if app.park.pile.placed == Some([stage, z, share]) {
@@ -715,7 +717,7 @@ fn press(app: &mut Tern, pane: u64, ev: &Event) {
 		let root = app.park.pile.root;
 		app.ui.add_class(root, "sizing");
 	}
-	app.park.pile.press = Some(Press { pane, at: [ev.x, ev.y], gesture });
+	app.park.pile.press = Some(Press { pane, at: Vec2::new(ev.x, ev.y), gesture });
 }
 
 /// The pointer moves with a card pressed. Pressed with the secondary
@@ -726,20 +728,20 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 	let Some(press) = app.park.pile.press else {
 		return;
 	};
-	let (dx, dy) = (ev.x - press.at[0], ev.y - press.at[1]);
+	let d = Vec2::new(ev.x, ev.y) - press.at;
 	let stage = app.ui.box_size(app.stage.root()).w;
 	let from = match press.gesture {
 		Gesture::Size(from) => {
 			ev.stop();
-			size(app, from * (-dy / DOUBLE).exp2());
+			size(app, from * (-d.y / DOUBLE).exp2());
 			return;
 		},
 		Gesture::Slide(from) => from,
 		Gesture::Pending => {
-			if dx.hypot(dy) < panedrag::THRESHOLD {
+			if d.length() < panedrag::THRESHOLD {
 				return;
 			}
-			if dy.abs() >= dx.abs() || stage <= 0.0 {
+			if d.y.abs() >= d.x.abs() || stage <= 0.0 {
 				app.park.pile.press = None;
 				panedrag::start(app, panedrag::Dragged::Pane(press.pane));
 				return;
@@ -754,7 +756,7 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 		},
 	};
 	ev.stop();
-	put(app, (from + dx) / stage);
+	put(app, (from + d.x) / stage);
 }
 
 /// The press ends; a slide keeps the pile where it was let go, sizing at
@@ -841,7 +843,7 @@ fn check_dodge(app: &mut Tern) {
 		&& !app.park.is_open()
 		&& caret(app).is_some_and(|c| {
 			let p = CARET_PAD;
-			let typed = gfx::Rect::new(0.0, c.y - p, c.x + c.w + p, c.h + 2.0 * p);
+			let typed = gfx::Rect::new(0.0, c.y - p, c.right() + p, c.h + 2.0 * p);
 			let Tern { ui, park, .. } = app;
 			let more = (park.pile.left_out > 0).then_some(park.pile.more);
 			park
@@ -938,12 +940,12 @@ mod tests {
 
 	#[test]
 	fn a_larger_stage_grows_the_pile_up_to_its_cap() {
-		assert_eq!(zoom([800.0, 500.0]), 1.0, "small windows keep its own size");
+		assert_eq!(zoom(Size::new(800.0, 500.0)), 1.0, "small windows keep its own size");
 		assert_eq!(zoom(BASE), 1.0);
 		// The lesser proportion rules: a wide, short stage barely grows it.
-		assert_eq!(zoom([2560.0, 880.0]), 1.1);
-		assert_eq!(zoom([1920.0, 1200.0]), 1.5);
-		assert_eq!(zoom([6000.0, 4000.0]), MAX_ZOOM);
+		assert_eq!(zoom(Size::new(2560.0, 880.0)), 1.1);
+		assert_eq!(zoom(Size::new(1920.0, 1200.0)), 1.5);
+		assert_eq!(zoom(Size::new(6000.0, 4000.0)), MAX_ZOOM);
 	}
 
 	#[test]

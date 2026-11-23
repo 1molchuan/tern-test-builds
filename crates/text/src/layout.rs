@@ -12,6 +12,7 @@
 
 use std::ops::Range;
 
+use stencil_math::{Rect, Vec2};
 use unicode_bidi::{BidiInfo, Level};
 
 use crate::{
@@ -2337,37 +2338,35 @@ impl Paragraph {
 
 	/// Per-line rectangles `(x, y, width, height)` covering span `span`'s
 	/// inline content area (for backgrounds, chips and underlines).
-	pub fn span_rects(&self, span: u32) -> Vec<(f32, f32, f32, f32)> {
+	pub fn span_rects(&self, span: u32) -> Vec<Rect> {
 		let mut rects = Vec::new();
 		for stops in &self.line_stops {
-			let mut bounds: Option<(f32, f32, f32, f32)> = None;
+			let mut bounds: Option<(Vec2, Vec2)> = None;
 			for stop in &self.stops[stops.start as usize..stops.end as usize] {
 				if stop.span != span || stop.newline {
 					continue;
 				}
-				bounds = Some(bounds.map_or(
-					(stop.x0, stop.top, stop.x1, stop.bottom),
-					|(x0, y0, x1, y1)| {
-						(x0.min(stop.x0), y0.min(stop.top), x1.max(stop.x1), y1.max(stop.bottom))
-					},
-				));
+				let (lo, hi) = (Vec2::new(stop.x0, stop.top), Vec2::new(stop.x1, stop.bottom));
+				bounds = Some(bounds.map_or((lo, hi), |(lo0, hi0)| (lo0.min(lo), hi0.max(hi))));
 			}
-			if let Some((x0, y0, x1, y1)) = bounds {
-				rects.push((x0, y0, x1 - x0, y1 - y0));
+			if let Some((lo, hi)) = bounds {
+				rects.push(Rect::from_origin_size(lo, (hi - lo).into()));
 			}
 		}
 		rects
 	}
 
-	/// Content-area boxes `(span, (x, y, width, height))` of line `line`'s
-	/// caret stops, forced breaks left out, in visual order: what
-	/// [`Self::span_rects`] unites per span and line.
-	pub fn stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, (f32, f32, f32, f32))> + '_ {
+	/// Content-area boxes `(span, rect)` of line `line`'s caret stops,
+	/// forced breaks left out, in visual order: what [`Self::span_rects`]
+	/// unites per span and line.
+	pub fn stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, Rect)> + '_ {
 		self
 			.stops_of(line)
 			.iter()
 			.filter(|stop| !stop.newline)
-			.map(|stop| (stop.span, (stop.x0, stop.top, stop.x1 - stop.x0, stop.bottom - stop.top)))
+			.map(|stop| {
+				(stop.span, Rect::new(stop.x0, stop.top, stop.x1 - stop.x0, stop.bottom - stop.top))
+			})
 	}
 
 	/// Line `line`'s caret stops in visual order as `(span, source byte
@@ -2677,11 +2676,7 @@ impl Paragraph {
 
 	/// Rectangles `(x, y, width, height)` highlighting the selection between
 	/// two caret positions (in either order).
-	pub fn selection_rects(
-		&self,
-		from: (u32, usize),
-		to: (u32, usize),
-	) -> Vec<(f32, f32, f32, f32)> {
+	pub fn selection_rects(&self, from: (u32, usize), to: (u32, usize)) -> Vec<Rect> {
 		if self.bidi {
 			return self.selection_rects_bidi(from, to);
 		}
@@ -2703,7 +2698,7 @@ impl Paragraph {
 			let x0 = if line_index == start.0 { start.1 } else { left };
 			let x1 = if line_index == end.0 { end.1 } else { right };
 			if x1 > x0 {
-				rects.push((x0, line.y, x1 - x0, line.height));
+				rects.push(Rect::new(x0, line.y, x1 - x0, line.height));
 			}
 		}
 		rects
@@ -2712,14 +2707,10 @@ impl Paragraph {
 	/// [`Self::selection_rects`] of a bidi paragraph: the selected text may be
 	/// visually discontinuous, so each line gets one rectangle per visually
 	/// contiguous piece of the stops inside the range.
-	fn selection_rects_bidi(
-		&self,
-		from: (u32, usize),
-		to: (u32, usize),
-	) -> Vec<(f32, f32, f32, f32)> {
+	fn selection_rects_bidi(&self, from: (u32, usize), to: (u32, usize)) -> Vec<Rect> {
 		let (from, to) = ((from.0, from.1 as u32), (to.0, to.1 as u32));
 		let (low, high) = if from <= to { (from, to) } else { (to, from) };
-		let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+		let mut rects: Vec<Rect> = Vec::new();
 		if low == high {
 			return rects;
 		}
@@ -2735,12 +2726,12 @@ impl Paragraph {
 				}
 				if rects.len() > first
 					&& let Some(last) = rects.last_mut()
-					&& (last.0 + last.2 - stop.x0).abs() < EPSILON
+					&& (last.x + last.w - stop.x0).abs() < EPSILON
 				{
-					last.2 = stop.x1 - last.0;
+					last.w = stop.x1 - last.x;
 					continue;
 				}
-				rects.push((stop.x0, line.y, stop.x1 - stop.x0, line.height));
+				rects.push(Rect::new(stop.x0, line.y, stop.x1 - stop.x0, line.height));
 			}
 		}
 		rects

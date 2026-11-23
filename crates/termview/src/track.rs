@@ -10,7 +10,7 @@ impl Grid {
 	fn bar_bottom(&self, docked: Option<Docked>) -> f32 {
 		match docked {
 			Some(Docked { h, docking: Docking::Flush, .. }) if h > 0.0 => {
-				h + self.options.padding.1 + BAR_INSET
+				h + self.options.padding.y + BAR_INSET
 			},
 			_ => BAR_INSET,
 		}

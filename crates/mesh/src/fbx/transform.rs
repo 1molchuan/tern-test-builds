@@ -9,7 +9,7 @@
 //! `RotationActive` is off or `RotationSpaceForLimitOnly` on (the SDK
 //! rotates in XYZ order without them then).
 
-use glam::{DMat3, DMat4, DVec3};
+use stencil_math::{DMat3, DMat4, DVec3};
 
 use super::scene::Scene;
 
@@ -40,8 +40,8 @@ pub struct Placement {
 /// The rotation for Euler angles in degrees applied in FBX `order`
 /// (`eEulerXYZ` 0 … `eEulerZYX` 5; `eSphericXYZ` 6 as XYZ): XYZ rotates
 /// about X first, so its matrix is `Rz · Ry · Rx`.
-pub fn euler(degrees: [f64; 3], order: i64) -> DMat3 {
-	let [x, y, z] = degrees.map(f64::to_radians);
+pub fn euler(degrees: DVec3, order: i64) -> DMat3 {
+	let (x, y, z) = (degrees.x.to_radians(), degrees.y.to_radians(), degrees.z.to_radians());
 	let (rx, ry, rz) =
 		(DMat3::from_rotation_x(x), DMat3::from_rotation_y(y), DMat3::from_rotation_z(z));
 	match order {
@@ -56,7 +56,7 @@ pub fn euler(degrees: [f64; 3], order: i64) -> DMat3 {
 
 /// Model `i`'s local transform.
 fn local(scene: &Scene, i: u32) -> Local {
-	let v = |name: &[u8], default: [f64; 3]| DVec3::from(scene.vec3(i, name, default));
+	let v = |name: &[u8], default: DVec3| scene.vec3(i, name, default);
 	// The rotation space (pre/post rotation, rotation order) counts unless
 	// `RotationActive` is off or `RotationSpaceForLimitOnly` on.
 	let active = scene.number(i, b"RotationActive", 1.0) != 0.0
@@ -66,22 +66,21 @@ fn local(scene: &Scene, i: u32) -> Local {
 			.prop(i, b"RotationOrder")
 			.and_then(|p| p.int())
 			.unwrap_or(0);
-		(v(b"PreRotation", [0.0; 3]), v(b"PostRotation", [0.0; 3]), order)
+		(v(b"PreRotation", DVec3::ZERO), v(b"PostRotation", DVec3::ZERO), order)
 	} else {
 		(DVec3::ZERO, DVec3::ZERO, 0)
 	};
-	let rotation = euler(pre.to_array(), 0)
-		* euler(v(b"Lcl Rotation", [0.0; 3]).to_array(), order)
-		* euler(post.to_array(), 0).transpose();
-	let scaling = v(b"Lcl Scaling", [1.0; 3]);
-	let rotation_pivot = v(b"RotationPivot", [0.0; 3]);
-	let scaling_pivot = v(b"ScalingPivot", [0.0; 3]);
-	let matrix = DMat4::from_translation(v(b"Lcl Translation", [0.0; 3]))
-		* DMat4::from_translation(v(b"RotationOffset", [0.0; 3]))
+	let rotation =
+		euler(pre, 0) * euler(v(b"Lcl Rotation", DVec3::ZERO), order) * euler(post, 0).transpose();
+	let scaling = v(b"Lcl Scaling", DVec3::ONE);
+	let rotation_pivot = v(b"RotationPivot", DVec3::ZERO);
+	let scaling_pivot = v(b"ScalingPivot", DVec3::ZERO);
+	let matrix = DMat4::from_translation(v(b"Lcl Translation", DVec3::ZERO))
+		* DMat4::from_translation(v(b"RotationOffset", DVec3::ZERO))
 		* DMat4::from_translation(rotation_pivot)
 		* DMat4::from_mat3(rotation)
 		* DMat4::from_translation(-rotation_pivot)
-		* DMat4::from_translation(v(b"ScalingOffset", [0.0; 3]))
+		* DMat4::from_translation(v(b"ScalingOffset", DVec3::ZERO))
 		* DMat4::from_translation(scaling_pivot)
 		* DMat4::from_scale(scaling)
 		* DMat4::from_translation(-scaling_pivot);
@@ -95,10 +94,10 @@ fn local(scene: &Scene, i: u32) -> Local {
 /// Model `i`'s geometric transform: `T · R(XYZ) · S` of its
 /// `GeometricTranslation/Rotation/Scaling`, applied to its geometry only.
 pub fn geometric(scene: &Scene, i: u32) -> DMat4 {
-	let t = scene.vec3(i, b"GeometricTranslation", [0.0; 3]);
-	let r = scene.vec3(i, b"GeometricRotation", [0.0; 3]);
-	let s = scene.vec3(i, b"GeometricScaling", [1.0; 3]);
-	DMat4::from_translation(t.into()) * DMat4::from_mat3(euler(r, 0)) * DMat4::from_scale(s.into())
+	let t = scene.vec3(i, b"GeometricTranslation", DVec3::ZERO);
+	let r = scene.vec3(i, b"GeometricRotation", DVec3::ZERO);
+	let s = scene.vec3(i, b"GeometricScaling", DVec3::ONE);
+	DMat4::from_translation(t) * DMat4::from_mat3(euler(r, 0)) * DMat4::from_scale(s)
 }
 
 /// `local` under a parent whose global transform is `parent` and local
@@ -111,10 +110,8 @@ fn compose(parent: DMat4, parent_scaling: DVec3, local: &Local) -> DMat4 {
 	let rs = match local.inherit {
 		0 => grm * local.rotation * gsm * s,
 		2 => {
-			let inv = parent_scaling
-				.to_array()
-				.map(|c| if c == 0.0 { 0.0 } else { c.recip() });
-			grm * local.rotation * gsm * DMat3::from_diagonal(inv.into()) * s
+			let inv = parent_scaling.map(|c| if c == 0.0 { 0.0 } else { c.recip() });
+			grm * local.rotation * gsm * DMat3::from_diagonal(inv) * s
 		},
 		_ => m * local.rotation * s,
 	};

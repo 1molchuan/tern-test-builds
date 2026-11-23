@@ -6,7 +6,6 @@
 
 use std::{cell::RefMut, f64::consts::TAU, path::Path, sync::Arc};
 
-use glam::DVec2;
 use stencil_canvas::{
 	camera::Camera,
 	doc::Doc,
@@ -19,6 +18,7 @@ use stencil_canvas::{
 	render::{Frame, Renderer},
 };
 use stencil_color::{Rgba, Rgba8};
+use stencil_math::DVec2;
 use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, gfx};
 
 /// What the canvas node draws.
@@ -75,7 +75,7 @@ pub struct Harness {
 	pub renderer: gfx::Renderer,
 	pub ui:       Document,
 	pub node:     NodeId,
-	pub size:     [f32; 2],
+	pub size:     gfx::Size,
 	pub scale:    f32,
 	pub now:      f64,
 }
@@ -116,7 +116,7 @@ impl Harness {
 			dark: false,
 			moving: false,
 		});
-		Some(Self { gpu, renderer, ui, node, size: [width, height], scale, now: 0.0 })
+		Some(Self { gpu, renderer, ui, node, size: gfx::Size::new(width, height), scale, now: 0.0 })
 	}
 
 	/// What the canvas node draws, to read or change between frames (each
@@ -130,7 +130,7 @@ impl Harness {
 
 	/// Device px of the frame.
 	fn px(&self) -> [u32; 2] {
-		self.size.map(|v| (v * self.scale) as u32)
+		[(self.size.w * self.scale) as u32, (self.size.h * self.scale) as u32]
 	}
 
 	/// The page color behind the canvas.

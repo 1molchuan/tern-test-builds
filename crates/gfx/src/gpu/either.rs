@@ -8,6 +8,8 @@
 
 use std::{ops::Range, sync::Arc};
 
+use stencil_math::Rect;
+
 use super::{
 	backend::{Adapter, Backend, Commands, Device, Drawable, Stopwatch, Stream, Surface, Wait},
 	faults::Faults,
@@ -565,7 +567,7 @@ impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for EitherCommands<A::Comm
 		each!(&mut self.raw, commands => commands.end_pass(), commands.end_pass());
 	}
 
-	fn viewport(&mut self, rect: [f32; 4]) {
+	fn viewport(&mut self, rect: Rect) {
 		if self.skipped {
 			return;
 		}

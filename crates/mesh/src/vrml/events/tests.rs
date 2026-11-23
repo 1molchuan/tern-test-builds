@@ -1,6 +1,6 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use glam::{DQuat, DVec3, Mat4, Quat, Vec3, Vec4};
+use stencil_math::{DQuat, DVec3, Mat4, Quat, Vec3, Vec4};
 
 use super::super::{
 	interpolate::{Kind, evaluate},
@@ -576,7 +576,7 @@ fn bindables_in_hidden_rig_choices_keep_their_ancestors() {
 		 ROUTE Other.whichChoice_changed TO S.set_whichChoice",
 	);
 	let pose = w.tick(0.0, &viewer(Vec3::ZERO));
-	assert_eq!(pose.viewpoint.as_ref().unwrap().viewpoint.position, [0.0, 0.0, -40.0]);
+	assert_eq!(pose.viewpoint.as_ref().unwrap().viewpoint.position, Vec3::new(0.0, 0.0, -40.0));
 }
 
 #[test]
@@ -640,7 +640,7 @@ fn binding_stacks_push_pop_and_jump() {
 	let pose = w.tick(2.0, &viewer(Vec3::new(5.0, 1.0, 0.0)));
 	let bound = pose.viewpoint.clone().unwrap();
 	assert_eq!(bound.jump.as_ref(), Some(&bound.viewpoint));
-	assert_eq!(bound.viewpoint.position, [5.0, 0.0, 0.0]);
+	assert_eq!(bound.viewpoint.position, Vec3::new(5.0, 0.0, 0.0));
 	// Already on top: nothing. Not in the stack: ignored.
 	send(&mut w, 3.0, "V3", "set_bind", Value::Bool(true));
 	send(&mut w, 3.0, "V2", "set_bind", Value::Bool(false));
@@ -670,9 +670,9 @@ fn binding_stacks_push_pop_and_jump() {
 	assert_eq!(of(&log, "V3.isBound"), [&Value::Bool(true)]);
 	let pose = w.tick(4.0, &viewer(Vec3::new(0.0, 0.0, 30.0)));
 	let bound = pose.viewpoint.clone().unwrap();
-	assert_eq!(bound.viewpoint.position, [5.0, 0.0, 0.0]);
+	assert_eq!(bound.viewpoint.position, Vec3::new(5.0, 0.0, 0.0));
 	let p = bound.jump.unwrap().position;
-	assert!((Vec3::from(p) - Vec3::new(5.0, 1.0, 0.0)).length() < 1e-5, "{p:?}");
+	assert!((p - Vec3::new(5.0, 1.0, 0.0)).length() < 1e-5, "{p:?}");
 	// Other bindables: the headlight follows the bound NavigationInfo.
 	send(&mut w, 5.0, "N2", "set_bind", Value::Bool(true));
 	assert_eq!(of(&sent(&mut w), "N1.isBound"), [&Value::Bool(false)]);
@@ -696,7 +696,7 @@ fn binding_stacks_push_pop_and_jump() {
 	// The bound viewpoint moving carries the view along, without a jump.
 	send(&mut w, 7.0, "V3", "set_position", Value::Nums(vec![6.0, 0.0, 0.0], true));
 	let bound = w.tick(7.0, &viewer(Vec3::ZERO)).viewpoint.clone().unwrap();
-	assert!(bound.jump.is_none() && bound.viewpoint.position == [6.0, 0.0, 0.0]);
+	assert!(bound.jump.is_none() && bound.viewpoint.position == Vec3::new(6.0, 0.0, 0.0));
 }
 
 #[test]
@@ -731,7 +731,7 @@ fn anchors_bind_viewpoints_and_open_files() {
 	assert!(w.pointer(1.1, &at(0.0, 0.0, false)));
 	assert_eq!(of(&sent(&mut w), "Far.isBound"), [&Value::Bool(true)]);
 	let bound = w.tick(1.1, &v).viewpoint.clone().unwrap();
-	assert!(bound.jump.is_some() && bound.viewpoint.position == [0.0, 0.0, 50.0]);
+	assert!(bound.jump.is_some() && bound.viewpoint.position == Vec3::new(0.0, 0.0, 50.0));
 	assert!(w.actions().is_empty());
 	w.pointer(2.0, &at(5.0, 0.0, true));
 	w.pointer(2.1, &at(5.0, 0.0, false));
@@ -831,7 +831,8 @@ fn a_coordinate_interpolator_patches_vertices() {
 		panic!("{:?}", pose.patches)
 	};
 	assert!(
-		patch.positions.contains(&[1.5, 0.0, 0.0]) && patch.positions.contains(&[0.0, 1.5, 0.0])
+		patch.positions.contains(&Vec3::new(1.5, 0.0, 0.0))
+			&& patch.positions.contains(&Vec3::new(0.0, 1.5, 0.0))
 	);
 	assert!(w.animating());
 }

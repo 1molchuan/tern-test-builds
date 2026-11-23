@@ -27,7 +27,6 @@
 //! after justification, one unit is `size`, s to the right and t up. Text is
 //! two-sided (`solid` FALSE); it never collides, which the caller enforces.
 
-use glam::{Vec2, Vec3};
 use skrifa::{
 	FontRef, GlyphId, MetadataProvider, OutlineGlyphCollection, Tag,
 	charmap::Charmap,
@@ -37,6 +36,7 @@ use skrifa::{
 	raw::{TableProvider, tables::vmtx::Vmtx},
 };
 use stencil_hash::HashMap;
+use stencil_math::{DVec2, Vec2, Vec3};
 
 use super::{
 	geometry::{Built, Geometry, Polys},
@@ -225,7 +225,7 @@ pub fn build<'a>(node: impl Fields<'a>, textured: bool, fonts: Option<&dyn FontS
 				polys.corners.push(base + corner);
 				if let Some(uvs) = &mut polys.uvs {
 					let p = polys.points[(base + corner) as usize].truncate();
-					uvs.push(((p - texture_origin) / style.size).to_array());
+					uvs.push((p - texture_origin) / style.size);
 				}
 			}
 			polys
@@ -646,9 +646,9 @@ impl OutlinePen for Flatten {
 /// A glyph outline edge, lower end first.
 struct Edge {
 	/// Lower end.
-	a:    [f64; 2],
+	a:    DVec2,
 	/// Upper end.
-	b:    [f64; 2],
+	b:    DVec2,
 	/// +1 where the outline runs up along it, −1 down.
 	wind: i32,
 }
@@ -657,19 +657,19 @@ impl Edge {
 	/// Its x at height `y` (exact at its ends, so edges meeting at a point
 	/// agree there).
 	fn x(&self, y: f64) -> f64 {
-		if y == self.a[1] {
-			self.a[0]
-		} else if y == self.b[1] {
-			self.b[0]
+		if y == self.a.y {
+			self.a.x
+		} else if y == self.b.y {
+			self.b.x
 		} else {
-			self.a[0] + (y - self.a[1]) * (self.b[0] - self.a[0]) / (self.b[1] - self.a[1])
+			self.a.x + (y - self.a.y) * (self.b.x - self.a.x) / (self.b.y - self.a.y)
 		}
 	}
 
 	/// The height where it crosses `other` strictly between the heights
 	/// both span, if it does.
 	fn crossing(&self, other: &Self) -> Option<f64> {
-		let (lo, hi) = (self.a[1].max(other.a[1]), self.b[1].min(other.b[1]));
+		let (lo, hi) = (self.a.y.max(other.a.y), self.b.y.min(other.b.y));
 		if lo >= hi {
 			return None;
 		}
@@ -706,18 +706,18 @@ fn fill(contours: &[Vec<Vec2>]) -> Option<Fill> {
 	let mut edges: Vec<Edge> = Vec::new();
 	for contour in contours {
 		for (p, q) in contour.iter().zip(contour.iter().cycle().skip(1)) {
-			let (p, q) = ([f64::from(p.x), f64::from(p.y)], [f64::from(q.x), f64::from(q.y)]);
-			match p[1].total_cmp(&q[1]) {
+			let (p, q) = (p.as_dvec2(), q.as_dvec2());
+			match p.y.total_cmp(&q.y) {
 				std::cmp::Ordering::Less => edges.push(Edge { a: p, b: q, wind: 1 }),
 				std::cmp::Ordering::Greater => edges.push(Edge { a: q, b: p, wind: -1 }),
 				std::cmp::Ordering::Equal => {},
 			}
 		}
 	}
-	edges.sort_by(|e, f| e.a[1].total_cmp(&f.a[1]));
-	let mut ys: Vec<f64> = edges.iter().flat_map(|e| [e.a[1], e.b[1]]).collect();
+	edges.sort_by(|e, f| e.a.y.total_cmp(&f.a.y));
+	let mut ys: Vec<f64> = edges.iter().flat_map(|e| [e.a.y, e.b.y]).collect();
 	for (i, e) in edges.iter().enumerate() {
-		for f in edges[i + 1..].iter().take_while(|f| f.a[1] < e.b[1]) {
+		for f in edges[i + 1..].iter().take_while(|f| f.a.y < e.b.y) {
 			ys.extend(e.crossing(f));
 		}
 	}
@@ -734,8 +734,8 @@ fn fill(contours: &[Vec<Vec2>]) -> Option<Fill> {
 			edges
 				.iter()
 				.enumerate()
-				.take_while(|(_, e)| e.a[1] <= y0)
-				.filter(|(_, e)| e.b[1] >= y1)
+				.take_while(|(_, e)| e.a.y <= y0)
+				.filter(|(_, e)| e.b.y >= y1)
 				.map(|(k, e)| (e.x(middle), k)),
 		);
 		active.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -998,10 +998,10 @@ mod tests {
 		Style::of(Some(&node)).unwrap()
 	}
 
-	fn starts(style: &Style, natural: &[f32]) -> Vec<[f32; 2]> {
+	fn starts(style: &Style, natural: &[f32]) -> Vec<Vec2> {
 		layout(style, natural, &[], 0.0)
 			.iter()
-			.map(|l| l.start.to_array())
+			.map(|l| l.start)
 			.collect()
 	}
 
@@ -1019,27 +1019,27 @@ mod tests {
 			)
 		};
 		// Major, left to right: left edge, centre, right edge at x = 0.
-		assert_eq!(at("BEGIN", "FIRST", true, true), [[0.0, 0.0], [0.0, -1.0]]);
-		assert_eq!(at("FIRST", "FIRST", true, true), [[0.0, 0.0], [0.0, -1.0]]);
-		assert_eq!(at("MIDDLE", "FIRST", true, true), [[-1.0, 0.0], [-2.0, -1.0]]);
-		assert_eq!(at("END", "FIRST", true, true), [[-2.0, 0.0], [-4.0, -1.0]]);
+		assert_eq!(at("BEGIN", "FIRST", true, true), [Vec2::new(0.0, 0.0), Vec2::new(0.0, -1.0)]);
+		assert_eq!(at("FIRST", "FIRST", true, true), [Vec2::new(0.0, 0.0), Vec2::new(0.0, -1.0)]);
+		assert_eq!(at("MIDDLE", "FIRST", true, true), [Vec2::new(-1.0, 0.0), Vec2::new(-2.0, -1.0)]);
+		assert_eq!(at("END", "FIRST", true, true), [Vec2::new(-2.0, 0.0), Vec2::new(-4.0, -1.0)]);
 		// Right to left the start is the right end: END puts the left edge
 		// at x = 0.
-		assert_eq!(at("MIDDLE", "FIRST", false, true), [[1.0, 0.0], [2.0, -1.0]]);
-		assert_eq!(at("END", "FIRST", false, true), [[2.0, 0.0], [4.0, -1.0]]);
+		assert_eq!(at("MIDDLE", "FIRST", false, true), [Vec2::new(1.0, 0.0), Vec2::new(2.0, -1.0)]);
+		assert_eq!(at("END", "FIRST", false, true), [Vec2::new(2.0, 0.0), Vec2::new(4.0, -1.0)]);
 		// Minor, top to bottom (lines span baseline..baseline + size): top of
 		// the first line, block centre, bottom of the last line at y = 0.
-		assert_eq!(at("BEGIN", "BEGIN", true, true), [[0.0, -1.0], [0.0, -2.0]]);
-		assert_eq!(at("BEGIN", "MIDDLE", true, true), [[0.0, 0.0], [0.0, -1.0]]);
-		assert_eq!(at("BEGIN", "END", true, true), [[0.0, 1.0], [0.0, 0.0]]);
+		assert_eq!(at("BEGIN", "BEGIN", true, true), [Vec2::new(0.0, -1.0), Vec2::new(0.0, -2.0)]);
+		assert_eq!(at("BEGIN", "MIDDLE", true, true), [Vec2::new(0.0, 0.0), Vec2::new(0.0, -1.0)]);
+		assert_eq!(at("BEGIN", "END", true, true), [Vec2::new(0.0, 1.0), Vec2::new(0.0, 0.0)]);
 		// Bottom to top: lines go up; BEGIN is the first baseline, END the
 		// top of the last line.
-		assert_eq!(at("BEGIN", "FIRST", true, false), [[0.0, 0.0], [0.0, 1.0]]);
-		assert_eq!(at("BEGIN", "BEGIN", true, false), [[0.0, 0.0], [0.0, 1.0]]);
-		assert_eq!(at("BEGIN", "MIDDLE", true, false), [[0.0, -1.0], [0.0, 0.0]]);
-		assert_eq!(at("BEGIN", "END", true, false), [[0.0, -2.0], [0.0, -1.0]]);
+		assert_eq!(at("BEGIN", "FIRST", true, false), [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)]);
+		assert_eq!(at("BEGIN", "BEGIN", true, false), [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0)]);
+		assert_eq!(at("BEGIN", "MIDDLE", true, false), [Vec2::new(0.0, -1.0), Vec2::new(0.0, 0.0)]);
+		assert_eq!(at("BEGIN", "END", true, false), [Vec2::new(0.0, -2.0), Vec2::new(0.0, -1.0)]);
 		// An empty justify is the default.
-		assert_eq!(at("", "", true, true), [[0.0, 0.0], [0.0, -1.0]]);
+		assert_eq!(at("", "", true, true), [Vec2::new(0.0, 0.0), Vec2::new(0.0, -1.0)]);
 	}
 
 	#[test]
@@ -1058,19 +1058,23 @@ mod tests {
 		};
 		// Columns one size wide advance in +x; FIRST is BEGIN: the first
 		// column's left edge at x = 0, its top at y = 0.
-		assert_eq!(at("BEGIN", "FIRST", true, true), [[0.5, 0.0], [1.5, 0.0]]);
-		assert_eq!(at("BEGIN", "BEGIN", true, true), [[0.5, 0.0], [1.5, 0.0]]);
-		assert_eq!(at("MIDDLE", "MIDDLE", true, true), [[-0.5, 1.0], [0.5, 2.0]]);
-		assert_eq!(at("END", "END", true, true), [[-1.5, 2.0], [-0.5, 4.0]]);
+		assert_eq!(at("BEGIN", "FIRST", true, true), [Vec2::new(0.5, 0.0), Vec2::new(1.5, 0.0)]);
+		assert_eq!(at("BEGIN", "BEGIN", true, true), [Vec2::new(0.5, 0.0), Vec2::new(1.5, 0.0)]);
+		assert_eq!(at("MIDDLE", "MIDDLE", true, true), [Vec2::new(-0.5, 1.0), Vec2::new(0.5, 2.0)]);
+		assert_eq!(at("END", "END", true, true), [Vec2::new(-1.5, 2.0), Vec2::new(-0.5, 4.0)]);
 		// Bottom to top, right to left.
-		assert_eq!(at("BEGIN", "BEGIN", false, false), [[-0.5, 0.0], [-1.5, 0.0]]);
-		assert_eq!(at("END", "END", false, false), [[1.5, -2.0], [0.5, -4.0]]);
+		assert_eq!(at("BEGIN", "BEGIN", false, false), [Vec2::new(-0.5, 0.0), Vec2::new(-1.5, 0.0)]);
+		assert_eq!(at("END", "END", false, false), [Vec2::new(1.5, -2.0), Vec2::new(0.5, -4.0)]);
 	}
 
 	#[test]
 	fn spacing_and_size_space_the_baselines() {
 		let style = style(&[(b"size", nums(&[0.5])), (b"spacing", nums(&[2.0]))]);
-		assert_eq!(starts(&style, &[1.0, 1.0, 1.0]), [[0.0, 0.0], [0.0, -1.0], [0.0, -2.0]]);
+		assert_eq!(starts(&style, &[1.0, 1.0, 1.0]), [
+			Vec2::ZERO,
+			Vec2::new(0.0, -1.0),
+			Vec2::new(0.0, -2.0)
+		]);
 		// Glyphs follow: the second line's ink sits one unit lower.
 		let one = draw(&text(vec![(b"string", strs(&["H"]))], vec![(b"size", nums(&[0.5]))]));
 		let two = draw(&text(vec![(b"string", strs(&["", "H"]))], vec![
@@ -1277,7 +1281,7 @@ mod tests {
 		for (k, &c) in p.corners.iter().enumerate() {
 			let at = p.points[c as usize];
 			let expected = (at.truncate() - start) / 2.0;
-			assert!(Vec2::from(uvs[k]).distance(expected) < 1e-5);
+			assert!(uvs[k].distance(expected) < 1e-5);
 			assert_eq!(at.z, 0.0);
 		}
 		assert!(!p.solid, "two-sided");

@@ -39,8 +39,8 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
-use glam::Mat4;
 use slotmap::SecondaryMap;
+use stencil_math::{Mat4, Vec2};
 
 use super::{
 	geometry::{self, BoxGeom},
@@ -95,7 +95,7 @@ impl Space {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Geo {
 	/// Border-box top-left in `space` coordinates.
-	pub origin: [f32; 2],
+	pub origin: Vec2,
 	/// Innermost clip.
 	pub clip:   u32,
 	/// Coordinate space.
@@ -103,7 +103,7 @@ pub struct Geo {
 	/// Snapping origin in `space` (the nearest transform node's local origin,
 	/// possibly at a fractional translation): box edges and baselines round
 	/// to whole CSS px from here.
-	pub snap:   [f32; 2],
+	pub snap:   Vec2,
 }
 
 /// One paint step. Geometry is an index into [`Plan::geos`].
@@ -164,12 +164,22 @@ pub enum Item {
 /// drops only the scroll container's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Extent {
-	/// `[left, top, right, bottom]` from the origin of the box's geometry
-	/// ([`Geo::origin`]); infinite where nothing bounds it.
-	pub rect: [f32; 4],
+	/// The bounds from the origin of the box's geometry ([`Geo::origin`]);
+	/// infinite where nothing bounds it.
+	pub rect: Span,
 	/// The geometry the box's origin is placed from ([`Plan::base`]): its
 	/// run parent's bounds hold it only while that is the run parent's own.
 	pub base: Option<u32>,
+}
+
+/// A bounding box of two opposite corners (`lo`, `hi`) from a box's origin;
+/// infinite where nothing bounds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Span {
+	/// The top-left corner.
+	pub lo: Vec2,
+	/// The bottom-right corner.
+	pub hi: Vec2,
 }
 
 /// What a stacking context's transform made of it when the order was built.
@@ -876,7 +886,7 @@ pub struct Plan {
 	rebuilt:             bool,
 	/// Scratch of [`Plan::repack`]: where every box was placed (origin and
 	/// snapping origin).
-	placed:              Vec<(NodeId, [f32; 2], [f32; 2])>,
+	placed:              Vec<(NodeId, Vec2, Vec2)>,
 	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
 	/// walk found no longer fitting (a walk that found any is void).
 	misfits:             Vec<NodeId>,
@@ -995,8 +1005,8 @@ const fn scrollable(n: &Node, look: &Look) -> bool {
 fn wants_scrollbar(n: &Node, look: &Look) -> bool {
 	let [sx, sy] = look.scroll();
 	let l = &n.layout;
-	let cw = l.width - l.border[1] - l.border[3];
-	let ch = l.height - l.border[0] - l.border[2];
+	let cw = l.width - l.border.horizontal();
+	let ch = l.height - l.border.vertical();
 	(sy && l.scroll_height > ch + 0.5) || (sx && l.scroll_width > cw + 0.5)
 }
 
@@ -1071,7 +1081,7 @@ impl Plan {
 		// The viewport's origin (the root's base) and space.
 		self
 			.geos
-			.push(Geo { origin: [0.0; 2], clip: NO_CLIP, space: 0, snap: [0.0; 2] });
+			.push(Geo { origin: Vec2::ZERO, clip: NO_CLIP, space: 0, snap: Vec2::ZERO });
 		self.spaces.push(Space::VIEWPORT);
 	}
 
@@ -1576,12 +1586,11 @@ impl Plan {
 				let sticky = if sticky {
 					geometry::sticky_offset(doc, node)
 				} else {
-					[0.0; 2]
+					Vec2::ZERO
 				};
 				let snap = self.geos[parent as usize].snap;
 				let g = &mut self.geos[geo as usize];
-				let origin =
-					[base[0] + l.x + sticky[0] - scroll[0], base[1] + l.y + sticky[1] - scroll[1]];
+				let origin = base + Vec2::new(l.x, l.y) + sticky - scroll;
 				if g.origin != origin || g.snap != snap {
 					g.origin = origin;
 					g.snap = snap;
@@ -1628,15 +1637,15 @@ impl Plan {
 	/// The origin of geometry `geo` in space `space`, mapped through the
 	/// viewport when `geo` lies in another; as it is where `space` cannot
 	/// show it (edge-on or behind the viewer).
-	fn origin_in(&self, geo: u32, space: u32) -> [f32; 2] {
+	fn origin_in(&self, geo: u32, space: u32) -> Vec2 {
 		let g = self.geos[geo as usize];
 		if g.space == space {
 			return g.origin;
 		}
 		let to_viewport = |s: u32| self.spaces[s as usize].to_viewport;
-		geometry::project(&to_viewport(g.space), g.origin[0], g.origin[1])
+		geometry::project(&to_viewport(g.space), g.origin.x, g.origin.y)
 			.and_then(|v| geometry::unproject(&to_viewport(space), v.x, v.y))
-			.map_or(g.origin, |p| p.to_array())
+			.unwrap_or(g.origin)
 	}
 
 	/// Records infallible `step` and runs it.
@@ -1737,7 +1746,7 @@ impl Plan {
 		// Placed where it was, if anywhere: a walk reports a box as shifted
 		// only when it moved ([`Plan::take_shifted`]).
 		let [origin, snap] = if slots.place == NONE {
-			[[0.0; 2]; 2]
+			[Vec2::ZERO; 2]
 		} else {
 			let g = self.geos[slots.place as usize];
 			[g.origin, g.snap]
@@ -1753,8 +1762,8 @@ impl Plan {
 	fn matrix(&self, t: &Transform) -> Mat4 {
 		// The parent's perspective, in this box's outer space.
 		let persp = t.persp.map_or(Mat4::IDENTITY, |(_, parent, p)| {
-			let [x, y] = self.geos[parent as usize].origin;
-			let to = geometry::translate(x, y);
+			let o = self.geos[parent as usize].origin;
+			let to = geometry::translate(o.x, o.y);
 			to * p * to.inverse()
 		});
 		// Blink rounds a transformed element's paint offset to whole CSS px
@@ -1763,8 +1772,8 @@ impl Plan {
 		// unrounded, and descendants snap from the element's local origin.
 		let outer = self.geos[t.outer as usize];
 		let snapped = [
-			geometry::snap_from(outer.origin[0], outer.snap[0]),
-			geometry::snap_from(outer.origin[1], outer.snap[1]),
+			geometry::snap_from(outer.origin.x, outer.snap.x),
+			geometry::snap_from(outer.origin.y, outer.snap.y),
 		];
 		persp * geometry::translate(snapped[0], snapped[1]) * t.local
 	}
@@ -2092,7 +2101,7 @@ impl Plan {
 		}
 		if let Some(space) = space {
 			let clip = self.geos[geo as usize].clip;
-			let at_origin = Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] };
+			let at_origin = Geo { origin: Vec2::ZERO, clip, space, snap: Vec2::ZERO };
 			geo = self.geo_in(&mut rec.slots.local, at_origin);
 		}
 		let g = self.geos[geo as usize];
@@ -2762,7 +2771,7 @@ mod tests {
 		}
 		// Overscroll changes painted placement but not sticky's in-range
 		// scroll input.
-		doc.node_mut(port).input.overscroll = [0.0, 4.75];
+		doc.node_mut(port).input.overscroll = Vec2::new(0.0, 4.75);
 		doc.mark_scrolled(port);
 		same_geometry_and_hits(&doc);
 

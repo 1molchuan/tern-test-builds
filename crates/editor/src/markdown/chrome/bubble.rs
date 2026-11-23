@@ -37,6 +37,7 @@ use stencil_markdown::{
 		commands::{blocks, core, core::Active, list},
 	},
 };
+use stencil_math::Size;
 use stencil_platform::{AccelMods, Accelerator, Keymap};
 use stencil_ui::{
 	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui,
@@ -297,7 +298,7 @@ struct Seen {
 	/// The document (compared by identity).
 	doc:     Node,
 	/// The scroller's size.
-	size:    [f32; 2],
+	size:    Size,
 	/// Whether the editor's state allowed the bar ([`allowed`]).
 	allowed: bool,
 	/// Whether the selection is one the bar is for ([`shows_for`]).
@@ -446,13 +447,22 @@ fn update<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, moved: bool) {
 	let (sel_changed, changed) = match &b.seen {
 		Some(s) => {
 			let sel = s.sel != state.selection;
-			(sel, sel || !s.doc.ptr_eq(&state.doc) || s.size != size || s.allowed != allowed)
+			(
+				sel,
+				sel || !s.doc.ptr_eq(&state.doc) || s.size != Size::from(size) || s.allowed != allowed,
+			)
 		},
 		None => (true, true),
 	};
 	if changed {
 		let fits = shows_for(&state.doc, state.selection);
-		b.seen = Some(Seen { sel: state.selection, doc: state.doc.clone(), size, allowed, fits });
+		b.seen = Some(Seen {
+			sel: state.selection,
+			doc: state.doc.clone(),
+			size: Size::from(size),
+			allowed,
+			fits,
+		});
 	}
 	if sel_changed {
 		b.dismissed = false;
@@ -640,11 +650,11 @@ fn place_bar<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
 	let was = ed.chrome.bubble.shown;
 	ui.remove_attr(root, "hidden");
 	ui.flush();
-	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
-	let p = place_over(sel, [w, h], pane);
+	let size = ui.box_size(root);
+	let p = place_over(sel, size, pane);
 	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(root);
-	let [x, y] = p.local(col, z);
+	let stencil_ui::gfx::Vec2 { x, y } = p.local(col, z);
 	ui.style(root).set(P::Left, x).set(P::Top, y);
 	ui.toggle_class(root, "below", p.side == Side::Below);
 	ui.flush();
@@ -659,8 +669,8 @@ fn place_bar<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
 /// `pane`: [`GAP`] px above it, centered (below when only that side has
 /// room), shifted inside, and over the selection when neither side has
 /// room.
-fn place_over(sel: Rect, size: [f32; 2], pane: Rect) -> Placement {
-	let [w, h] = size;
+fn place_over(sel: Rect, size: Size, pane: Rect) -> Placement {
+	let (w, h) = (size.w, size.h);
 	let center = sel.x + sel.w / 2.0;
 	let anchor = Rect::new(center - w / 2.0, sel.y, w, sel.h);
 	let p = place(anchor, size, pane, GAP, MARGIN, Side::Above);
@@ -795,7 +805,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: b
 	let anchor = ui.rect(button);
 	let pane = pane(ed, ui);
 	let size = ui.box_size(handle.root);
-	let p = place(anchor, [size.w, size.h], pane, MENU_GAP, MARGIN, Side::Below);
+	let p = place(anchor, [size.w, size.h].into(), pane, MENU_GAP, MARGIN, Side::Below);
 	let z = ui.current_zoom(handle.root);
 	let z = if z > 0.0 { z } else { 1.0 };
 	ui.style(handle.root)

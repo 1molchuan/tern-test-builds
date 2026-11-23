@@ -118,7 +118,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let chrome = ui.box_size(dom.sheet).h - ui.client_size(dom.scroll).h;
 		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
 			+ ui.box_size(dom.rows).h
-			+ ui.node(dom.scroll).layout().padding[2];
+			+ ui.node(dom.scroll).layout().padding.bottom;
 		// A rail shows every scope: the list is at least as tall as the rail
 		// reaches below the list's top.
 		let rows = if ui.has_class(root, "sc-rail") && !ui.has_class(dom.scopes, "sf-hidden") {
@@ -145,7 +145,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
 			let kz = ps.kz(zoom);
 			let h = ps.entry_h(i) * kz;
-			let [left, current] = ui.node(dom.scroll).scroll;
+			let (left, current) = {
+				let s = ui.node(dom.scroll).scroll;
+				(s.x, s.y)
+			};
 			let view_h = ui.client_size(dom.scroll).h;
 			// Keep the sticky header's height clear above the row.
 			let group = ps.density().group_h() * kz;
@@ -230,13 +233,10 @@ impl Rise {
 	fn of<A: 'static>(ui: &Ui<A>, st: &State, composer: NodeId, want: f32) -> Self {
 		let layer = st.regions[2];
 		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
-		let size = gfx::Size { w: st.css(lr.w), h: st.css(lr.h) };
-		let composer = gfx::Rect {
-			x: st.css(cr.x - lr.x),
-			y: st.css(cr.y - lr.y),
-			w: st.css(cr.w),
-			h: st.css(cr.h),
-		};
+		let zoom = st.zoom;
+		let size = lr.size() / zoom;
+		let composer =
+			gfx::Rect::from_origin_size((cr.origin() - lr.origin()) / zoom, cr.size() / zoom);
 		Self::beside(size, composer, want)
 	}
 
@@ -246,7 +246,7 @@ impl Rise {
 	/// offers less than [`RISE_MIN_H`] (or `want`, if less) and that gives
 	/// more.
 	pub(super) fn beside(layer: gfx::Size, composer: gfx::Rect, want: f32) -> Self {
-		let (top, bottom) = (composer.y, composer.y + composer.h);
+		let (top, bottom) = (composer.y, composer.bottom());
 		let room = |span: f32| (span - 2.0 * RISE_GAP).max(0.0);
 		let (above, below, over) = (room(top), room(layer.h - bottom), room(bottom));
 		let (at, side) = if above < want && below > above {
@@ -316,7 +316,8 @@ fn reveal_preview_focus<A: 'static>(
 fn reveal_in<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, el: NodeId) {
 	let l = ui.node(scroller).layout();
 	let (border, pad) = (l.border, l.padding);
-	let [x, y] = ui.offset_in(el, scroller);
+	let at = ui.offset_in(el, scroller);
+	let (x, y) = (at.x, at.y);
 	let size = ui.box_size(el);
 	let view = ui.client_size(scroller);
 	let current = ui.node(scroller).scroll;
@@ -326,10 +327,14 @@ fn reveal_in<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, el: NodeId) {
 		list::reveal_offset(start, len, current[axis], view, RevealAt::Nearest).clamp(0.0, max[axis])
 	};
 	let next = [
-		at(x - border[3] - pad[3], size.w + pad[3] + pad[1], 0, view.w),
-		at(y - border[0] - pad[0], size.h + pad[0] + pad[2], 1, view.h),
+		at(x - border.left - pad.left, size.w + pad.left + pad.right, 0, view.w),
+		at(y - border.top - pad.top, size.h + pad.top + pad.bottom, 1, view.h),
 	];
-	if next.iter().zip(current).any(|(n, c)| (n - c).abs() > 0.5) {
+	if next
+		.iter()
+		.zip(current.to_array())
+		.any(|(n, c)| (n - c).abs() > 0.5)
+	{
 		ui.scroll_to(scroller, next[0], next[1], ScrollBehavior::Instant);
 	}
 }

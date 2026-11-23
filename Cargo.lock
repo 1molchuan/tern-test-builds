@@ -7168,11 +7168,11 @@ name = "shader-bench"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "glam",
  "serde_json",
  "stencil-color",
  "stencil-effects",
  "stencil-gfx",
+ "stencil-math",
  "stencil-model",
  "stencil-ui",
  "tracing-subscriber",
@@ -7504,6 +7504,7 @@ dependencies = [
  "stencil-icons-build",
  "stencil-kit",
  "stencil-markdown-view",
+ "stencil-math",
  "stencil-model",
  "stencil-shell",
  "stencil-spelling",
@@ -7534,7 +7535,6 @@ dependencies = [
 name = "stencil-canvas"
 version = "0.1.0"
 dependencies = [
- "glam",
  "libfreeform",
  "resvg",
  "serde",
@@ -7553,6 +7553,7 @@ dependencies = [
  "stencil-icons",
  "stencil-image",
  "stencil-kit",
+ "stencil-math",
  "stencil-spelling",
  "stencil-system",
  "stencil-text",
@@ -7631,6 +7632,7 @@ dependencies = [
  "stencil-devtools",
  "stencil-harness",
  "stencil-kit",
+ "stencil-math",
  "stencil-platform",
  "stencil-spelling",
  "stencil-system",
@@ -7656,6 +7658,7 @@ dependencies = [
  "stencil-highlight",
  "stencil-icons",
  "stencil-kit",
+ "stencil-math",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",
@@ -7671,6 +7674,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "cssparser 0.38.0",
+ "stencil-math",
 ]
 
 [[package]]
@@ -7680,6 +7684,7 @@ dependencies = [
  "cssparser 0.38.0",
  "parking_lot",
  "stencil-color",
+ "stencil-math",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -7711,6 +7716,7 @@ dependencies = [
  "stencil-encoding",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-thread",
  "tempfile",
  "thiserror 2.0.21",
@@ -7737,6 +7743,7 @@ dependencies = [
  "stencil-highlight",
  "stencil-icons",
  "stencil-kit",
+ "stencil-math",
  "stencil-platform",
  "stencil-textbuf",
  "stencil-theme-geist",
@@ -7762,6 +7769,7 @@ dependencies = [
  "stencil-color",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-text",
  "thiserror 2.0.21",
  "tiny-skia",
@@ -7781,6 +7789,7 @@ dependencies = [
  "stencil-diagram",
  "stencil-hash",
  "stencil-kit",
+ "stencil-math",
  "stencil-theme-geist",
  "stencil-thread",
  "stencil-ui",
@@ -7839,6 +7848,7 @@ dependencies = [
  "stencil-model",
  "stencil-os",
  "stencil-platform",
+ "stencil-tex",
  "stencil-text",
  "stencil-textbuf",
  "stencil-theme-geist",
@@ -7858,6 +7868,7 @@ dependencies = [
  "smallvec",
  "stencil-color",
  "stencil-hash",
+ "stencil-math",
  "stencil-theme-geist",
  "stencil-ui",
  "tracing",
@@ -7909,10 +7920,6 @@ name = "stencil-fonts-symbols"
 version = "0.1.0"
 
 [[package]]
-name = "stencil-geom"
-version = "0.1.0"
-
-[[package]]
 name = "stencil-gfx"
 version = "0.1.0"
 dependencies = [
@@ -7920,7 +7927,6 @@ dependencies = [
  "block2 0.6.2",
  "bytemuck",
  "flume",
- "glam",
  "glow",
  "js-sys",
  "khronos-egl",
@@ -7939,9 +7945,9 @@ dependencies = [
  "smallvec",
  "stencil-cfg",
  "stencil-color",
- "stencil-geom",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-thread",
  "thiserror 2.0.21",
  "tiny-skia",
@@ -7973,6 +7979,7 @@ dependencies = [
  "stencil-hash",
  "stencil-image",
  "stencil-io",
+ "stencil-math",
  "stencil-sys",
  "stencil-textbuf",
  "stencil-thread",
@@ -7997,6 +8004,7 @@ dependencies = [
  "serde_json",
  "stencil-cfg",
  "stencil-image",
+ "stencil-math",
  "stencil-platform",
  "stencil-sys",
  "stencil-thread",
@@ -8054,6 +8062,7 @@ dependencies = [
  "stencil-color",
  "stencil-hash",
  "stencil-icons-build",
+ "stencil-math",
  "stencil-ui",
  "tiny-skia",
  "usvg",
@@ -8062,6 +8071,9 @@ dependencies = [
 [[package]]
 name = "stencil-icons-build"
 version = "0.1.0"
+dependencies = [
+ "stencil-math",
+]
 
 [[package]]
 name = "stencil-image"
@@ -8081,6 +8093,7 @@ dependencies = [
  "stencil-cfg",
  "stencil-color",
  "stencil-encoding",
+ "stencil-math",
  "stencil-thread",
  "thiserror 2.0.21",
  "tracing",
@@ -8094,6 +8107,7 @@ version = "0.1.0"
 dependencies = [
  "parking_lot",
  "stencil-color",
+ "stencil-math",
 ]
 
 [[package]]
@@ -8121,6 +8135,7 @@ dependencies = [
  "stencil-icons",
  "stencil-image",
  "stencil-markdown-view",
+ "stencil-math",
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-ui",
@@ -8202,6 +8217,7 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown",
  "stencil-math",
+ "stencil-tex",
  "stencil-theme-geist",
  "stencil-ui",
  "tracing",
@@ -8212,12 +8228,10 @@ dependencies = [
 name = "stencil-math"
 version = "0.1.0"
 dependencies = [
- "parking_lot",
- "skrifa",
- "stencil-color",
- "stencil-hash",
- "tracing",
- "xutf",
+ "bytemuck",
+ "glam",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -8225,7 +8239,6 @@ name = "stencil-mesh"
 version = "0.1.0"
 dependencies = [
  "draco-core",
- "glam",
  "lz4_flex",
  "miniz_oxide 0.9.1",
  "quick-xml 0.42.0",
@@ -8235,6 +8248,7 @@ dependencies = [
  "stencil-color",
  "stencil-encoding",
  "stencil-hash",
+ "stencil-math",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -8246,7 +8260,6 @@ dependencies = [
  "bevy_mikktspace",
  "bytemuck",
  "flume",
- "glam",
  "jiff",
  "naga",
  "parking_lot",
@@ -8262,6 +8275,7 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown",
  "stencil-markdown-view",
+ "stencil-math",
  "stencil-mesh",
  "stencil-theme-geist",
  "stencil-thread",
@@ -8404,12 +8418,12 @@ dependencies = [
  "stencil-cfg",
  "stencil-color",
  "stencil-encoding",
- "stencil-geom",
  "stencil-gfx",
  "stencil-hash",
  "stencil-image",
  "stencil-input",
  "stencil-io",
+ "stencil-math",
  "stencil-sys",
  "stencil-thread",
  "stencil-trace",
@@ -8574,6 +8588,7 @@ dependencies = [
  "stencil-image",
  "stencil-input",
  "stencil-io",
+ "stencil-math",
  "stencil-os",
  "stencil-platform",
  "stencil-sys",
@@ -8663,6 +8678,7 @@ dependencies = [
  "stencil-kit",
  "stencil-markdown",
  "stencil-markdown-view",
+ "stencil-math",
  "stencil-model",
  "stencil-shell",
  "stencil-term",
@@ -8746,6 +8762,7 @@ dependencies = [
  "stencil-encoding",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-os",
  "stencil-sys",
  "stencil-thread",
@@ -8770,6 +8787,7 @@ dependencies = [
  "stencil-hash",
  "stencil-icons",
  "stencil-kit",
+ "stencil-math",
  "stencil-term",
  "stencil-ui",
  "tiny-skia",
@@ -8790,7 +8808,6 @@ dependencies = [
  "flate2",
  "flume",
  "getrandom 0.4.3",
- "glam",
  "jiff",
  "js-sys",
  "libc",
@@ -8846,6 +8863,7 @@ dependencies = [
  "stencil-macros",
  "stencil-markdown",
  "stencil-markdown-view",
+ "stencil-math",
  "stencil-mesh",
  "stencil-model",
  "stencil-net",
@@ -8932,6 +8950,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tex"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "skrifa",
+ "stencil-color",
+ "stencil-hash",
+ "stencil-math",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
 name = "stencil-text"
 version = "0.1.0"
 dependencies = [
@@ -8948,6 +8979,7 @@ dependencies = [
  "stencil-gfx",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-thread",
  "thiserror 2.0.21",
  "tiny-skia",
@@ -9029,7 +9061,6 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
- "glam",
  "parking_lot",
  "resvg",
  "slotmap",
@@ -9044,6 +9075,7 @@ dependencies = [
  "stencil-input",
  "stencil-layout",
  "stencil-macros",
+ "stencil-math",
  "stencil-text",
  "stencil-textbuf",
  "stencil-thread",
@@ -9064,6 +9096,7 @@ dependencies = [
  "stencil-color",
  "stencil-hash",
  "stencil-image",
+ "stencil-math",
  "stencil-thread",
  "stencil-ui",
  "tracing",
@@ -9099,6 +9132,7 @@ dependencies = [
  "stencil-cfg",
  "stencil-encoding",
  "stencil-harness",
+ "stencil-math",
  "stencil-platform",
  "stencil-ui",
  "stencil-window",
@@ -9122,6 +9156,7 @@ dependencies = [
  "stencil-image",
  "stencil-kit",
  "stencil-macros",
+ "stencil-math",
  "stencil-platform",
  "stencil-spelling",
  "stencil-sys",

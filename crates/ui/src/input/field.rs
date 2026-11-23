@@ -28,7 +28,7 @@ use std::{any::Any, borrow::Cow, fmt, ops::Range};
 use stencil_textbuf::segment;
 
 use super::{Drag, EditCommand, EventKind, FieldState, Preedit, Unit, dispatch::queue, spelling};
-use crate::{Document, NodeId, Tag, css::HighlightName, paint, text::Paragraph};
+use crate::{Document, NodeId, Tag, css::HighlightName, gfx, paint, text::Paragraph};
 
 /// A range of a text field's value painted in a custom highlight
 /// ([`FieldBehavior::highlights`]).
@@ -773,7 +773,7 @@ pub(super) fn command(doc: &mut Document, node: NodeId, command: EditCommand) ->
 
 /// The value offset under viewport point `pos` (`None` while composing or
 /// before layout).
-pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<usize> {
+pub(super) fn offset_at(doc: &Document, node: NodeId, pos: gfx::Vec2) -> Option<usize> {
 	let n = doc.node(node);
 	let input = n.input.field();
 	if input.preedit.is_some() {
@@ -784,17 +784,17 @@ pub(super) fn offset_at(doc: &Document, node: NodeId, pos: [f32; 2]) -> Option<u
 	}
 	let inline = n.layout.inline.as_ref()?;
 	let para = &inline.paragraph;
-	let [x, y] = paint::to_local(doc, node, pos[0], pos[1])?;
+	let at = paint::to_local(doc, node, pos.x, pos.y)?;
 	let textarea = n.tag() == Some(Tag::Textarea);
 	let scroll = if textarea {
 		n.scroll
 	} else {
-		[n.input.scroll_x, 0.0]
+		gfx::Vec2::new(n.input.scroll_x, 0.0)
 	};
-	let (x, y) = (x - inline.origin[0] + scroll[0], y - inline.origin[1] + scroll[1]);
-	let offset = segment::snap(&input.value, para.hit(x, y).1);
+	let local = at - inline.origin + scroll;
+	let offset = segment::snap(&input.value, para.hit(local.x, local.y).1);
 	if textarea && !para.lines.is_empty() {
-		return Some(keep_on_line(para, &input.value, line_at(para, y), offset));
+		return Some(keep_on_line(para, &input.value, line_at(para, local.y), offset));
 	}
 	Some(offset)
 }
@@ -818,7 +818,7 @@ fn unit_at(doc: &Document, node: NodeId, unit: Unit, offset: usize) -> (usize, u
 pub(super) fn pointer_down(
 	doc: &mut Document,
 	node: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 	clicks: u32,
 	extend: bool,
 ) -> Option<Drag> {
@@ -849,7 +849,7 @@ pub(super) fn pointer_down(
 pub(super) fn select_word(
 	doc: &mut Document,
 	node: NodeId,
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) -> Option<(usize, usize)> {
 	let offset = offset_at(doc, node, pos)?;
 	let (a, b) = unit_at(doc, node, Unit::Word, offset);
@@ -863,7 +863,7 @@ pub(super) fn drag(
 	node: NodeId,
 	unit: Unit,
 	origin: (usize, usize),
-	pos: [f32; 2],
+	pos: gfx::Vec2,
 ) {
 	if !is_field(doc, node) {
 		return;
@@ -928,7 +928,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	};
 	let input = n.input.field();
 	let l = &n.layout;
-	let width = (l.width - l.border[1] - l.border[3] - l.padding[1] - l.padding[3]).max(0.0);
+	let width = (l.width - l.border.horizontal() - l.padding.horizontal()).max(0.0);
 	let placeholder = input.value.is_empty() && input.preedit.is_none();
 	let (x, y, h) = inline
 		.paragraph
@@ -949,8 +949,8 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	let origin = inline.origin;
 	let old = n.input.scroll_x;
 	let rect = doc.rect_now(node);
-	doc.input.caret =
-		Some([rect.x + origin[0] + x - scroll, rect.y + origin[1] + y, CARET_WIDTH, h]);
+	let at = rect.origin() + origin + gfx::Vec2::new(x - scroll, y);
+	doc.input.caret = Some(gfx::Rect::from_origin_size(at, gfx::Size::new(CARET_WIDTH, h)));
 	if scroll != old {
 		doc.node_mut(node).input.scroll_x = scroll;
 		doc.mark_paint(node);
@@ -991,22 +991,18 @@ fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
 	let mut scroll = old;
 	if follow {
 		// The caret in padding-box coordinates, padded like the content.
-		let left = origin[0] - l.border[3] + x;
-		let top = origin[1] - l.border[0] + y;
+		let left = origin.x - l.border.left + x;
+		let top = origin.y - l.border.top + y;
 		let (pad, client, max) = (l.padding, doc.client_size(node), doc.max_scroll(node));
-		scroll = [
-			follow_axis(left - pad[3], left + CARET_WIDTH + pad[1], client.w, old[0]),
-			follow_axis(top - pad[0], top + h + pad[2], client.h, old[1]),
-		];
-		scroll = [scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1])];
+		scroll = gfx::Vec2::new(
+			follow_axis(left - pad.left, left + CARET_WIDTH + pad.right, client.w, old[0]),
+			follow_axis(top - pad.top, top + h + pad.bottom, client.h, old[1]),
+		);
+		scroll = gfx::Vec2::new(scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1]));
 	}
 	let rect = doc.rect_now(node);
-	doc.input.caret = Some([
-		rect.x + origin[0] + x - scroll[0],
-		rect.y + origin[1] + y - scroll[1],
-		CARET_WIDTH,
-		h,
-	]);
+	let at = rect.origin() + origin + gfx::Vec2::new(x, y) - scroll;
+	doc.input.caret = Some(gfx::Rect::from_origin_size(at, gfx::Size::new(CARET_WIDTH, h)));
 	if scroll != old {
 		doc.set_scroll(node, scroll[0], scroll[1]);
 		queue(doc, EventKind::Scroll, node);

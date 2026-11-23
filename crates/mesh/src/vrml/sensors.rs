@@ -14,8 +14,8 @@
 
 use std::collections::HashSet;
 
-use glam::{DQuat, DVec3, Mat3, Mat4, Quat, Vec3, Vec4};
 use stencil_hash::HashMap;
+use stencil_math::{DQuat, DVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use super::{
 	eval::{orthonormal, rig_frame},
@@ -435,7 +435,7 @@ impl World {
 		let normal = (Mat3::from_mat4(frame).transpose() * hit.normal).normalize_or_zero();
 		self.out(id, b"hitPoint_changed", vec3(point));
 		self.out(id, b"hitNormal_changed", vec3(normal));
-		let [s, t] = hit.texcoord.map(f64::from);
+		let [s, t] = hit.texcoord.to_array().map(f64::from);
 		self.out(id, b"hitTexCoord_changed", Value::Nums(vec![s, t], true));
 	}
 
@@ -576,10 +576,10 @@ impl World {
 					};
 					track
 				} else {
-					cylinder_hit(o, d, p0.x.hypot(p0.z))
+					cylinder_hit(o, d, Vec2::new(p0.x, p0.z).length())
 				};
-				let from = Vec3::new(p0.x, 0.0, p0.z);
-				let to = Vec3::new(track.x, 0.0, track.z);
+				let from = p0.with_y(0.0);
+				let to = track.with_y(0.0);
 				// The right-handed angle about +Y from the pressed point.
 				let raw = from.cross(to).y.atan2(from.dot(to));
 				let mut turn = raw - angle.rem_euclid(std::f32::consts::TAU);
@@ -709,8 +709,8 @@ fn cylinder_hit(o: Vec3, d: Vec3, radius: f32) -> Vec3 {
 		0.0
 	};
 	let q = o + d * t;
-	let out = Vec3::new(q.x, 0.0, q.z).normalize_or(Vec3::Z) * radius;
-	Vec3::new(out.x, q.y, out.z)
+	let out = q.with_y(0.0).normalize_or(Vec3::Z) * radius;
+	out.with_y(q.y)
 }
 
 /// Where the ray `o + t·d` meets the sphere of `radius` about the origin

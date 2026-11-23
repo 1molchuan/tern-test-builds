@@ -10,7 +10,7 @@
 use std::{fmt, path::PathBuf, str::FromStr};
 
 use stencil_harness::{CommandError, Settle};
-use stencil_ui::NodeId;
+use stencil_ui::{NodeId, gfx::Vec2};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{Phase, drag, ops};
@@ -434,7 +434,7 @@ fn drag_card(
 		.filter_map(|c| view.cards.get(c).map(|n| n.root))
 		.collect();
 	let from = app.ui.rect(node);
-	let start = (from.x + from.w / 2.0, from.y + from.h / 2.0);
+	let start = from.center();
 	let lane_box = app.ui.rect(lane_root);
 	let x = lane_box.x + lane_box.w / 2.0;
 	let y = match (others.get(slot), others.last()) {
@@ -445,11 +445,12 @@ fn drag_card(
 		},
 		(None, None) => app.ui.rect(cards_el).y + 6.0,
 	};
+	let target = Vec2::new(x, y);
 	drag::grab(app, id, card, start);
 	const STEPS: u8 = 6;
 	for step in 1..=STEPS {
 		let f = f32::from(step) / f32::from(STEPS);
-		let at = (start.0 + (x - start.0) * f, start.1 + (y - start.1) * f);
+		let at = start + (target - start) * f;
 		drag::hover(app, id, at);
 	}
 	if !hold {

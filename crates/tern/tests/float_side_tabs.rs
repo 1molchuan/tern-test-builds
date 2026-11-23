@@ -3,6 +3,7 @@
 //! to the window's top.
 
 use stencil_harness::{Session, Viewport};
+use stencil_math::DRect;
 use stencil_tern::view::Tern;
 use stencil_window::Json;
 
@@ -14,15 +15,15 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// The `[x, y, width, height]` box of the first element matching `selector`.
-fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
+/// The box of the first element matching `selector`.
+fn rect(session: &mut Session<Tern>, selector: &str) -> DRect {
 	let dump = run(session, &format!("dump {selector}")).expect("dump replies");
 	let rect = &dump["elements"][0]["rect"];
-	std::array::from_fn(|i| {
+	DRect::from(std::array::from_fn(|i| {
 		rect[i]
 			.as_f64()
 			.unwrap_or_else(|| panic!("no box for {selector}: {dump}"))
-	})
+	}))
 }
 
 #[test]
@@ -46,13 +47,13 @@ fn float_side_tabs_put_the_tools_in_the_column() {
 	let tools = rect(&mut session, "#tabbar .tb-tools");
 	let panel = rect(&mut session, "#panel");
 	assert!(
-		bar[0] + bar[2] <= column[0] + column[2],
+		bar.x + bar.w <= column.x + column.w,
 		"the bar {bar:?} reaches past the column {column:?}"
 	);
-	assert!(tools[0] >= column[0], "the tools {tools:?} sit outside the column {column:?}");
+	assert!(tools.x >= column.x, "the tools {tools:?} sit outside the column {column:?}");
 	assert!(
-		tools[0] + tools[2] <= column[0] + column[2],
+		tools.x + tools.w <= column.x + column.w,
 		"the tools {tools:?} sit outside the column {column:?}"
 	);
-	assert!(panel[1] <= 0.0, "the terminal starts {} px down", panel[1]);
+	assert!(panel.y <= 0.0, "the terminal starts {} px down", panel.y);
 }

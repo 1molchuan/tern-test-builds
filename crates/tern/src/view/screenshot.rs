@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use stencil_color::{Oklch, Rgb8};
 use stencil_kit::Theme;
+use stencil_math::{Size, Vec2};
 use stencil_platform::{ClipboardData, Image};
 use stencil_ui::{color::Rgba, gfx};
 
@@ -80,16 +81,16 @@ fn framing(app: &Tern) -> Framing {
 	} else {
 		&LIGHT
 	};
-	let stencil_ui::gfx::Size { w, h } = app.ui.document().viewport;
-	let padding = (w.min(h) * 0.08).clamp(40.0, 112.0);
-	let size = [w + 2.0 * padding, h + 2.0 * padding];
+	let viewport = app.ui.document().viewport;
+	let padding = (viewport.w.min(viewport.h) * 0.08).clamp(40.0, 112.0);
+	let size = viewport + Size::new(padding, padding) * 2.0;
 	let hues = spread(
 		app.tint
 			.map_or([FALLBACK; 2], |v| v.chrome.wash.map(Rgb8::to_oklch)),
 	);
 	let linear = gfx::Paint::Linear(gfx::LinearGradient {
-		start:     [0.0, 0.0],
-		end:       size,
+		start:     Vec2::ZERO,
+		end:       Vec2::from(size),
 		stops:     vec![gfx::Stop { offset: 0.0, color: shade(hues[0], looks.ends[0]) }, gfx::Stop {
 			offset: 1.0,
 			color:  shade(hues[1], looks.ends[1]),
@@ -97,11 +98,11 @@ fn framing(app: &Tern) -> Framing {
 		repeating: false,
 		tile:      None,
 	});
-	let glow = |i: usize, center: [f32; 2]| {
+	let glow = |i: usize, center: Vec2| {
 		let color = shade(hues[i], looks.glows[i]);
 		gfx::Paint::Radial(gfx::RadialGradient {
 			center,
-			radius: [size[0] * 0.8, size[1] * 0.9],
+			radius: Vec2::new(size.w * 0.8, size.h * 0.9),
 			stops: vec![gfx::Stop { offset: 0.0, color }, gfx::Stop {
 				offset: 1.0,
 				color:  color.with_alpha(0.0),
@@ -111,14 +112,14 @@ fn framing(app: &Tern) -> Framing {
 		})
 	};
 	let shadow = |offset_y: f32, blur: f32, spread: f32, alpha: f32| gfx::Shadow {
-		offset: [0.0, offset_y],
+		offset: Vec2::new(0.0, offset_y),
 		blur,
 		spread,
 		color: Rgba::new(0.0, 0.0, 0.0, alpha * looks.shadow),
 		inset: false,
 	};
 	Framing {
-		backdrop: vec![linear, glow(0, [0.0, 0.0]), glow(1, size)],
+		backdrop: vec![linear, glow(0, Vec2::ZERO), glow(1, Vec2::from(size))],
 		padding,
 		radius: RADIUS,
 		shadows: vec![

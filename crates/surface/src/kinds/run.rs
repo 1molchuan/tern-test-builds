@@ -43,6 +43,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use stencil_markdown_view::Fence;
+use stencil_math::Size;
 use stencil_term::{Document, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
@@ -302,7 +303,7 @@ impl Run {
 	fn show<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
-		(grid, zoom): ((f32, (f32, f32), f32), f32),
+		(grid, zoom): ((f32, Size, f32), f32),
 		card: NodeId,
 		button: Option<NodeId>,
 	) {

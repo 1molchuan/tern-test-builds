@@ -209,7 +209,7 @@ fn kit(app: &mut App, src: &str) -> NodeId {
 		.source(src)
 		.on_image(move |_, src| {
 			if src == "pic.png" {
-				Picture::Ready { key, size: [2.0, 2.0] }
+				Picture::Ready { key, size: gfx::Size::new(2.0, 2.0) }
 			} else {
 				Picture::Missing
 			}

@@ -6,6 +6,7 @@
 //! `a.concatenating(b)` (apply `a`, then `b`), and `t.pre_translate(x, y)` is
 //! `t.translatedBy(x:y:)` (translate in `t`'s local space).
 
+use stencil_math::Vec2;
 use stencil_ui::gfx;
 use tiny_skia::{Path, PathBuilder, PathSegment, Transform};
 
@@ -243,15 +244,16 @@ pub(crate) fn retain(path: &Path) -> Option<gfx::Path> {
 /// Point-in-fill test with the nonzero winding rule; open contours count as
 /// closed.
 pub fn winding_contains(path: &Path, x: f32, y: f32) -> bool {
+	let point = Vec2::new(x, y);
 	let mut winding = 0i32;
-	let mut start = None::<(f32, f32)>;
-	let mut last = (0.0f32, 0.0f32);
-	let edge = |a: (f32, f32), b: (f32, f32), winding: &mut i32| {
-		if a.1 <= y {
-			if b.1 > y && cross(a, b, (x, y)) > 0.0 {
+	let mut start = None::<Vec2>;
+	let mut last = Vec2::ZERO;
+	let edge = |a: Vec2, b: Vec2, winding: &mut i32| {
+		if a.y <= y {
+			if b.y > y && (b - a).perp_dot(point - a) > 0.0 {
 				*winding += 1;
 			}
-		} else if b.1 <= y && cross(a, b, (x, y)) < 0.0 {
+		} else if b.y <= y && (b - a).perp_dot(point - a) < 0.0 {
 			*winding -= 1;
 		}
 	};
@@ -261,12 +263,12 @@ pub fn winding_contains(path: &Path, x: f32, y: f32) -> bool {
 				if let Some(s) = start {
 					edge(last, s, &mut winding);
 				}
-				start = Some((p.x, p.y));
-				last = (p.x, p.y);
+				start = Some(Vec2::new(p.x, p.y));
+				last = Vec2::new(p.x, p.y);
 			},
 			PathSegment::LineTo(p) => {
-				edge(last, (p.x, p.y), &mut winding);
-				last = (p.x, p.y);
+				edge(last, Vec2::new(p.x, p.y), &mut winding);
+				last = Vec2::new(p.x, p.y);
 			},
 			PathSegment::Close => {
 				if let Some(s) = start {
@@ -276,8 +278,8 @@ pub fn winding_contains(path: &Path, x: f32, y: f32) -> bool {
 				start = None;
 			},
 			PathSegment::QuadTo(_, p) | PathSegment::CubicTo(_, _, p) => {
-				edge(last, (p.x, p.y), &mut winding);
-				last = (p.x, p.y);
+				edge(last, Vec2::new(p.x, p.y), &mut winding);
+				last = Vec2::new(p.x, p.y);
 			},
 		}
 	}
@@ -285,10 +287,6 @@ pub fn winding_contains(path: &Path, x: f32, y: f32) -> bool {
 		edge(last, s, &mut winding);
 	}
 	winding != 0
-}
-
-fn cross(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
-	(b.0 - a.0) * (p.1 - a.1) - (p.0 - a.0) * (b.1 - a.1)
 }
 
 #[cfg(test)]

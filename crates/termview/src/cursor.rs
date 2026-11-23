@@ -41,7 +41,7 @@ impl Grid {
 			// hides it).
 			let at = read.unwrap_or_else(|| ui.rect(c));
 			ui.to_local(self.drawn.rows_el, at.x, at.y)
-				.map(|[x, y]| [x.round(), y.round()])
+				.map(|v| v.round())
 		});
 		if self.editor.caret_at == caret {
 			return;
@@ -75,9 +75,9 @@ impl Grid {
 			.filter(|_| (style.glide_ms > 0 || style.effects()) && !self.composer_hosted(ui))
 			.map(|c| ui.rect(c));
 		let at = rect.and_then(|r| {
-			let [x0, y0] = ui.to_local(self.editor.fx_top, r.x, r.y)?;
-			let [x1, y1] = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
-			Some(gfx::Rect::new(x0, y0, x1 - x0, y1 - y0))
+			let p0 = ui.to_local(self.editor.fx_top, r.x, r.y)?;
+			let p1 = ui.to_local(self.editor.fx_top, r.right(), r.bottom())?;
+			Some(gfx::Rect::from_origin_size(p0, (p1 - p0).into()))
 		});
 		match (caret, at) {
 			(Some(c), Some(to)) => {
@@ -155,7 +155,7 @@ impl Grid {
 	/// composites again, where `left` / `top` would lay the grid out each
 	/// time. The place it has writes nothing.
 	pub(super) fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
-		let [x, y] = if let Some(at) = self.editor.caret_at {
+		let at = if let Some(at) = self.editor.caret_at {
 			at
 		} else {
 			let (Some(m), Some((r, c))) =
@@ -163,12 +163,12 @@ impl Grid {
 			else {
 				return;
 			};
-			[f32::from(c) * m.w, self.row_top(ui, r)]
+			Vec2::new(f32::from(c) * m.w, self.row_top(ui, r))
 		};
 		ui.style(self.typing.input)
 			.set(P::Left, Length::ZERO)
 			.set(P::Top, Length::ZERO)
-			.set(P::Transform, TransformFn::translate(x, y));
+			.set(P::Transform, TransformFn::translate(at.x, at.y));
 	}
 
 	/// Shows the cursor element at its box as of now: on its way while it
@@ -250,8 +250,8 @@ impl Grid {
 					self.editor.composer_fx.effects(now, style, row, &mut top.0);
 					if let Some((_, at)) = mid {
 						let radius = style.shape.map_or(1.0, |s| {
-							let [rx, ry] = s.radii(at).tl;
-							rx.min(ry)
+							let r = s.radii(at).tl;
+							r.x.min(r.y)
 						});
 						top.0
 							.push(caret::Shape::Fill { rect: at, radius, alpha: 1.0 });

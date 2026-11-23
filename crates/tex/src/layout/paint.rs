@@ -36,8 +36,8 @@ pub(super) fn paint(formula: &MathBox) -> Math {
 			},
 			Item::Line { from, to, stroke, color } => {
 				let d = &mut shape_for(&mut frames, *color, Paint::Stroke(*stroke)).d;
-				command(d, 'M', &[from.0, from.1]);
-				command(d, 'L', &[to.0, to.1]);
+				command(d, 'M', &[from.x, from.y]);
+				command(d, 'L', &[to.x, to.y]);
 			},
 		}
 	}
@@ -65,7 +65,7 @@ fn shape_for(shapes: &mut Vec<Shape>, color: Option<Rgba8>, paint: Paint) -> &mu
 /// Appends a rectangle wound like the font's outer contours (after the y
 /// flip), so rules touching glyphs unite with them instead of canceling.
 fn rect_path(d: &mut String, rect: &Rect) {
-	let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+	let (right, bottom) = (rect.x + rect.w, rect.y + rect.h);
 	command(d, 'M', &[rect.x, rect.y]);
 	if font().counterclockwise() {
 		command(d, 'V', &[bottom]);

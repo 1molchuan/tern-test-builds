@@ -24,9 +24,9 @@ stencil-image.workspace = true
 stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
 stencil-kit.workspace = true
+stencil-math.workspace = true
 stencil-markdown-view.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }
-stencil-math.workspace = true
 stencil-mesh.workspace = true
 stencil-model.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
@@ -34,6 +34,7 @@ stencil-model.workspace = true
 # external view's page.
 stencil-platform.workspace = true
 stencil-os.workspace = true
+stencil-tex.workspace = true
 stencil-text = { workspace = true, features = ["svg"] }
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true

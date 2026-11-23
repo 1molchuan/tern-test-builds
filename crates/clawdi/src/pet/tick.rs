@@ -5,9 +5,10 @@
 
 use std::f64::consts::PI;
 
+use stencil_math::{DRect, DVec2};
+
 use crate::{
 	agents::reaction::{AgentReaction, Animation, Sound as ReactionSound},
-	geom::{Point, Rect},
 	motion::{
 		CuriosityModel, CursorTracking, EditPopSpawner, FrameRateTier, HeatModel, Hunting,
 		JumpSequence, KneadMotion, PoseControl, PurrState, ReactionMotion, ReleaseBlockers,
@@ -60,7 +61,7 @@ pub struct Motion {
 	/// The cursor is over the head.
 	pub hover_head:           bool,
 	/// The cursor at the previous frame (screen points).
-	pub last_mouse:           Option<Point>,
+	pub last_mouse:           Option<DVec2>,
 	/// Last input (cursor movement, key, scroll).
 	pub last_input_at:        f64,
 	/// Last cursor movement within tracking range.
@@ -319,7 +320,7 @@ impl Pet {
 	}
 
 	/// Purring while the cursor pets the head of an idle cat.
-	fn update_purr(&mut self, now: f64, moved: bool, view_mouse: Point, cat_rect: Rect) {
+	fn update_purr(&mut self, now: f64, moved: bool, view_mouse: DVec2, cat_rect: DRect) {
 		let s = &mut self.state;
 		let can_purr = s.pose == PetPose::Idle && !s.hunting && !s.hunting_return;
 		let purring = if can_purr {
@@ -332,7 +333,7 @@ impl Pet {
 		s.purr_face_offset = if purring {
 			CatHitTester::purr_face_offset(view_mouse, cat_rect)
 		} else {
-			Point::default()
+			DVec2::default()
 		};
 		if purring {
 			self.sound.start_purring(&mut self.system);
@@ -343,10 +344,10 @@ impl Pet {
 
 	/// Cock the head toward a cursor lingering near (not on) the cat, unless
 	/// a reaction owns the tilt.
-	fn update_curiosity(&mut self, now: f64, mouse: Point, center: Point, moved: bool) {
+	fn update_curiosity(&mut self, now: f64, mouse: DVec2, center: DVec2, moved: bool) {
 		let m = &mut self.motion;
 		let s = &mut self.state;
-		let nearby = CuriosityModel::is_nearby(mouse, center, self.frame.width);
+		let nearby = CuriosityModel::is_nearby(mouse, center, self.frame.w);
 		let engaged = s.pose != PetPose::Idle
 			|| s.hunting
 			|| s.hunting_return
@@ -473,7 +474,7 @@ impl Pet {
 		let expanded = WindowGeometry::expanded_sequence_frame(self.work_area);
 		self.restore_frame = Some(self.frame);
 		self.request_frame(expanded);
-		self.resting_height = expanded.height;
+		self.resting_height = expanded.h;
 		self.sky_room = 0.0;
 	}
 
@@ -524,7 +525,7 @@ impl Pet {
 		self.sound.stop_purring(&mut self.system);
 		self.motion.purr = PurrState::default();
 		self.state.purring = false;
-		self.state.purr_face_offset = Point::default();
+		self.state.purr_face_offset = DVec2::default();
 	}
 
 	/// An upward drag on the cat drives the mochi lift (`up` points pulled
@@ -554,15 +555,15 @@ impl Pet {
 		}
 		let cat = self.cat_rect();
 		let angle = now * 2.0 * PI * 1.5;
-		let head = Point {
-			x: cat.x + cat.width * (0.40 + 0.06 * angle.cos()),
-			y: cat.y + cat.height * (0.33 + 0.05 * angle.sin()),
-		};
+		let head = DVec2::new(
+			cat.x + cat.w * (0.40 + 0.06 * angle.cos()),
+			cat.y + cat.h * (0.33 + 0.05 * angle.sin()),
+		);
 		self.mouse = self.to_screen(head);
 	}
 
 	/// The resting cat square inside the view (points, top-left).
-	pub fn cat_rect(&self) -> Rect {
+	pub fn cat_rect(&self) -> DRect {
 		crate::motion::layout::CatLayout::cat_draw_rect(
 			self.view_size(),
 			self.resting_height,
@@ -579,6 +580,6 @@ impl Pet {
 }
 
 /// The center of `rect`.
-pub fn center(rect: Rect) -> Point {
-	Point { x: rect.x + rect.width / 2.0, y: rect.y + rect.height / 2.0 }
+pub fn center(rect: DRect) -> DVec2 {
+	rect.center()
 }

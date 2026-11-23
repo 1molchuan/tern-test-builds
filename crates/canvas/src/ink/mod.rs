@@ -14,7 +14,7 @@ mod freehand;
 mod presets;
 mod stroke;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use self::freehand::Opts;
 pub use self::{
@@ -25,7 +25,7 @@ pub use self::{
 	stroke::{Drawing, Sample},
 };
 use crate::{
-	geom::{Path, Rect},
+	geom::{DRect, Path},
 	model::{Ink, Pen, Pressure},
 };
 
@@ -136,16 +136,16 @@ pub fn radius(ink: &Ink) -> f64 {
 
 /// Local bounds of everything the stroke paints.
 #[must_use]
-pub fn bounds(ink: &Ink) -> Rect {
+pub fn bounds(ink: &Ink) -> DRect {
 	let opts = Opts::of(ink);
 	if let Some(disc) = disc(ink, &opts) {
-		return Rect::from_points(disc).unwrap_or_default();
+		return DRect::from_points(disc).unwrap_or_default();
 	}
 	let points = ink
 		.points
 		.iter()
 		.map(|p| DVec2::new(f64::from(p.x), f64::from(p.y)));
-	Rect::from_points(points).map_or_default(|r| r.inflate(opts.max_radius()))
+	DRect::from_points(points).map_or_default(|r| r.outset(opts.max_radius()))
 }
 
 /// One endpoint-preserving Chaikin pass: cuts every corner at a quarter and

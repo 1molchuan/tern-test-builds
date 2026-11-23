@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{freehand::Opts, *};
 use crate::{
@@ -455,7 +455,7 @@ fn bounds_hold_the_outline() {
 	for stroke in &strokes {
 		let outer = bounds(stroke);
 		let inner = outline(stroke).bounds().unwrap();
-		assert!(outer.inflate(1e-9).contains_rect(&inner), "{outer:?} ⊉ {inner:?}");
+		assert!(outer.outset(1e-9).contains_rect(&inner), "{outer:?} ⊉ {inner:?}");
 	}
 }
 
@@ -516,7 +516,7 @@ fn wet_chunks_cover_what_the_finished_stroke_covers() {
 		let full = flatten(&outline(&finished), corner);
 
 		let b = bounds(&finished);
-		let (lo, hi) = (corner + b.min(), corner + b.max());
+		let (lo, hi) = (corner + b.origin(), corner + b.max());
 		let (mut both, mut only_full, mut only_wet) = (0, 0, 0);
 		let step = 0.5;
 		let cells = ((hi - lo) / step).ceil();
@@ -584,7 +584,7 @@ fn wet_matches_the_finished_outline_before_any_chunk() {
 	let (corner, finished) = drawing.finish().unwrap();
 	let a = wet.tail.bounds().unwrap();
 	let b = outline(&finished).bounds().unwrap();
-	assert!((origin + a.min()).distance(corner + b.min()) < 1e-3);
+	assert!((origin + a.origin()).distance(corner + b.origin()) < 1e-3);
 	assert!((origin + a.max()).distance(corner + b.max()) < 1e-3);
 }
 

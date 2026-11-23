@@ -128,15 +128,15 @@ impl Canvas {
 			);
 			let e = effect.unwrap_or_default();
 			if effect.is_some() {
-				if !e
-					.offset
-					.iter()
-					.chain(e.scale.iter())
-					.chain([e.opacity, e.blur].iter())
-					.all(|v| v.is_finite())
+				if !(e.offset.x.is_finite()
+					&& e.offset.y.is_finite()
+					&& e.scale.x.is_finite()
+					&& e.scale.y.is_finite()
+					&& e.opacity.is_finite()
+					&& e.blur.is_finite())
 					|| e.opacity <= 0.0
-					|| e.scale[0] == 0.0
-					|| e.scale[1] == 0.0
+					|| e.scale.x == 0.0
+					|| e.scale.y == 0.0
 				{
 					continue;
 				}
@@ -161,8 +161,8 @@ impl Canvas {
 			} else {
 				kind::GLYPH
 			});
-			p.quad = r4(&quad);
-			p.rect = r4(&ink);
+			p.quad = quad;
+			p.rect = ink;
 			p.p0 = [slot.page as f32, 0.0, 0.0, 0.0];
 			if effect.is_some() || scale != surf.glyph_scale {
 				p.kind = if slot.color {
@@ -250,7 +250,7 @@ impl Canvas {
 		sh: &mut Access<'_>,
 		surf: &mut Surf,
 		source: &Arc<crate::svg::DeferredSvg>,
-		transform: glam::Affine2,
+		transform: stencil_math::Affine2,
 	) {
 		let [a, b, c, d, x, y] = transform.to_cols_array();
 		if ![a, b, c, d, x, y].iter().all(|v| v.is_finite())
@@ -274,7 +274,7 @@ impl Canvas {
 		if visible.is_empty() {
 			return;
 		}
-		let need = texel_rect(&visible, scale, [0.0; 2], f32::MAX);
+		let need = texel_rect(&visible, scale, Vec2::splat(0.0), f32::MAX);
 		// Canvases drawing SVG rasters are planned with write access.
 		let Some((sh, gpu)) = sh.write() else {
 			debug_assert!(false, "an SVG raster planned without write access to the shared state");
@@ -349,15 +349,15 @@ impl Canvas {
 						height as f32 / scale,
 					);
 					let comp = Comp {
-						m:      m.to_cols_array(),
-						quad:   r4(&quad),
-						src:    r4(&placement),
-						shape:  r4(&bounds),
-						sr0:    [0.0; 4],
-						sr1:    [0.0; 4],
-						mask:   [0.0; 4],
+						m,
+						quad,
+						src: placement,
+						shape: bounds,
+						sr0: [0.0; 4],
+						sr1: [0.0; 4],
+						mask: [0.0; 4],
 						params: [1.0, 0.0, surf.clip_f(), 0.0],
-						extra:  [1.0, 1.0, 0.0, 0.0],
+						extra: [1.0, 1.0, 0.0, 0.0],
 					};
 					self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), Tex::Image(image.0));
 				}
@@ -425,8 +425,8 @@ impl Canvas {
 		}
 		let (r0, r1) = radii4(&radii.clamped(&rect));
 		let mut p = prim(kind::IMAGE);
-		p.quad = r4(&quad);
-		p.rect = r4(&rect);
+		p.quad = quad;
+		p.rect = rect;
 		p.r0 = r0;
 		p.r1 = r1;
 		p.p0 = [opacity.min(1.0), flag(a8), flag(sampling == Sampling::Nearest), 0.0];
@@ -450,13 +450,13 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, rect.origin(), surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let mut p = prim(kind::MASK);
-		p.quad = r4(&quad);
-		p.rect = r4(&rect);
+		p.quad = quad;
+		p.rect = rect;
 		p.p0 = [0.0, flag(!a8), 0.0, 0.0];
 		p.p1 = [0.0, 0.0, 1.0, 1.0];
 		p.color = color;
@@ -468,7 +468,7 @@ impl Canvas {
 		&mut self,
 		scale: f32,
 		surf: &mut Surf,
-		pts: &[[f32; 2]],
+		pts: &[Vec2],
 		width: f32,
 		paint: &Paint,
 		dash: Option<&Dash>,
@@ -479,9 +479,9 @@ impl Canvas {
 		}
 		let hw = width * 0.5;
 		let pad = hw + 1.0 / scale;
-		let mut bb = Rect::new(pts[0][0], pts[0][1], 0.0, 0.0);
+		let mut bb = Rect::from_origin_size(pts[0], Size::ZERO);
 		for p in pts {
-			bb = bb.union(&Rect::new(p[0], p[1], 0.0, 0.0));
+			bb = bb.union(&Rect::from_origin_size(*p, Size::ZERO));
 		}
 		let area = bb.outset(pad).intersect(&surf.visible());
 		if area.is_empty() {
@@ -496,8 +496,9 @@ impl Canvas {
 		let mut cum = 0.0_f32;
 		let mut prev = pts[0];
 		for p in pts {
-			cum += ((p[0] - prev[0]).powi(2) + (p[1] - prev[1]).powi(2)).sqrt();
-			self.bufs.data.push([p[0], p[1], cum, 0.0]);
+			let d = *p - prev;
+			cum += d.length();
+			self.bufs.data.push([p.x, p.y, cum, 0.0]);
 			prev = *p;
 		}
 		let (mut dash_base, mut ndash, mut total, mut offset) = (0u32, 0u32, 1.0_f32, 0.0_f32);
@@ -535,7 +536,7 @@ impl Canvas {
 				self.bufs.data.push(v);
 			}
 			let mut p = prim(kind::STROKE);
-			p.quad = r4(&t);
+			p.quad = t;
 			p.rect = p.quad;
 			p.p0 = [hw, hdr as f32, base as f32, list.len() as f32];
 			p.color = color;
@@ -549,7 +550,7 @@ impl Canvas {
 	pub(super) fn push_mask(
 		&mut self,
 		mask: Option<&Mask>,
-		origin: [f32; 2],
+		origin: Vec2,
 	) -> (f32, [f32; 4], f32, f32) {
 		let Some(mask) = mask else {
 			return (0.0, [0.0; 4], 0.0, 0.0);
@@ -607,7 +608,7 @@ impl Canvas {
 		(scale, opacity): (f32, f32),
 		at: usize,
 		most: usize,
-	) -> Option<[f32; 2]> {
+	) -> Option<Vec2> {
 		let plain = layer.backdrop.is_empty()
 			&& layer.mask.is_none()
 			&& layer.blend == BlendMode::Normal
@@ -698,7 +699,7 @@ impl Canvas {
 				}
 			}
 		}
-		Some([tx, ty])
+		Some(Vec2::new(tx, ty))
 	}
 
 	/// Plans `layer`, which [`Self::folded`] found to need no raster, as
@@ -716,7 +717,7 @@ impl Canvas {
 		parent: &mut Surf,
 		layer: &Layer,
 		bounds: &Rect,
-		shift: [f32; 2],
+		shift: Vec2,
 		opacity: f32,
 		glyph_scale: f32,
 	) {
@@ -727,13 +728,13 @@ impl Canvas {
 		let landed = [anchor[0] + shift[0], anchor[1] + shift[1]];
 		let placed = [landed[0] - parent.anchor[0], landed[1] - parent.anchor[1]];
 		parent.offset = shift;
-		parent.anchor = landed;
+		parent.anchor = Vec2::from(landed);
 		parent.glyph_scale = glyph_scale;
 		parent.alpha *= opacity;
 		let how = hash_of(&(parent.alpha, placed));
 		// What the raster would leave out: content past the layer's bounds,
 		// clip and shape.
-		let moved = |r: &Rect| r.translate(shift[0], shift[1]);
+		let moved = |r: &Rect| *r + shift;
 		self.push_clip(parent, moved(bounds), Radii::ZERO);
 		if let Some((r, radii)) = &layer.clip {
 			self.push_clip(parent, moved(r), *radii);

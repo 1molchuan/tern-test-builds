@@ -135,14 +135,11 @@
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	ClipboardData, DragData, DropOp, Modifiers, ScrollPhase, SwipeDirection, accesskit::Action,
+	ClipboardData, DragData, DropOp, Modifiers, ScrollPhase, SwipeDirection, Vec2, accesskit::Action,
 };
 use stencil_window::grammar::{Args, Form, Grammar, Token, quoted, tokenize, word};
 
 use crate::commands::{Commands, Owner};
-
-/// A point in viewport CSS px.
-pub type Point = [f32; 2];
 
 /// `Changed` events of a `pinch` or `rotate` without `steps`.
 pub const GESTURE_STEPS: u32 = 8;
@@ -154,24 +151,24 @@ pub const SWIPE_TRAVEL: f64 = 0.6;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TouchAction {
 	/// `down ID X Y`: touches down at the point.
-	Down(Point),
+	Down(Vec2),
 	/// `move ID X Y [steps N]`: moves to the point in `steps` interpolated
 	/// moves, each a frame after the last.
 	Move {
 		/// Where it ends.
-		to:    Point,
+		to:    Vec2,
 		/// Interpolated moves (≥ 1).
 		steps: u32,
 	},
 	/// `up ID X Y`: lifts at the point.
-	Up(Point),
+	Up(Vec2),
 	/// `cancel ID`: the system takes the touch away (no `up` follows).
 	Cancel,
 	/// `tap ID X Y [taps N]`: touches down and lifts at the point, `taps`
 	/// times in quick succession, each press counting its taps.
 	Tap {
 		/// Where it taps.
-		at:   Point,
+		at:   Vec2,
 		/// Taps in a row (≥ 1): 2 is a double tap.
 		taps: u32,
 	},
@@ -181,7 +178,7 @@ pub enum TouchAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClickTarget {
 	/// A viewport point.
-	At(Point),
+	At(Vec2),
 	/// The center of the first element matching a CSS selector.
 	Selector(String),
 }
@@ -255,7 +252,7 @@ pub enum A11yData {
 	/// None.
 	None,
 	/// `set-scroll-offset X,Y`: the scroll offset in CSS px.
-	Offset(f64, f64),
+	Offset(stencil_math::DVec2),
 	/// `set-value` / `replace-selected-text`: the text.
 	Text(String),
 	/// `set-text-selection ANCHOR,FOCUS`: character indices in the field's
@@ -289,10 +286,10 @@ pub enum Op {
 	},
 	/// `down [x y]`: primary button press, after moving to `(x, y)` when
 	/// given (Playwright `mouse.down`); with `move` and `up` it draws drags.
-	Down(Option<Point>),
+	Down(Option<Vec2>),
 	/// `up [x y]`: primary button release, after moving to `(x, y)` when
 	/// given (Playwright `mouse.up`).
-	Up(Option<Point>),
+	Up(Option<Vec2>),
 	/// `click x y | click <selector>` (`dblclick`: two clicks, the second
 	/// with click count 2), then [`ClickOpts`].
 	Click {
@@ -322,7 +319,7 @@ pub enum Op {
 	/// multiply to `scale`, `Ended`, one frame apart.
 	Pinch {
 		/// The anchor (the pointer moves there first).
-		at:    Point,
+		at:    Vec2,
 		/// Total zoom factor (> 0; 2 zooms in 2x).
 		scale: f32,
 		/// `Changed` events (≥ 1; [`GESTURE_STEPS`] by default).
@@ -332,14 +329,14 @@ pub enum Op {
 	/// `(X, Y)` by `degrees` (positive clockwise), shaped like `pinch`.
 	Rotate {
 		/// The anchor (the pointer moves there first).
-		at:      Point,
+		at:      Vec2,
 		/// Total rotation in degrees, positive clockwise.
 		degrees: f32,
 		/// `Changed` events (≥ 1; [`GESTURE_STEPS`] by default).
 		steps:   u32,
 	},
 	/// `smart-magnify X Y`: a two-finger double tap at `(X, Y)`.
-	SmartMagnify(Point),
+	SmartMagnify(Vec2),
 	/// `swipe left|right [X Y] [discrete]`, `swipe up|down [X Y] discrete`:
 	/// a navigation swipe whose fingers move `direction`, at `(X, Y)` or the
 	/// current pointer. Interactive (default): a two-finger trackpad scroll
@@ -349,7 +346,7 @@ pub enum Op {
 		/// The way the fingers move.
 		direction: SwipeDirection,
 		/// Where; `None`: the current pointer.
-		at:        Option<Point>,
+		at:        Option<Vec2>,
 		/// A discrete three-finger swipe instead of a scroll gesture.
 		discrete:  bool,
 	},
@@ -361,7 +358,7 @@ pub enum Op {
 		/// The way the fingers move.
 		direction: SwipeDirection,
 		/// Where; `None`: the current pointer.
-		at:        Option<Point>,
+		at:        Option<Vec2>,
 		/// Travel as swipe progress, `0 < to ≤ 1`.
 		to:        f32,
 		/// The fingers stay down.
@@ -831,12 +828,12 @@ impl fmt::Display for Op {
 			Self::Hover(query) => write!(f, " {query}"),
 			Self::Move { x, y } => write!(f, " {x} {y}"),
 			Self::Down(at) | Self::Up(at) => match at {
-				Some([x, y]) => write!(f, " {x} {y}"),
+				Some(at) => write!(f, " {} {}", at.x, at.y),
 				None => Ok(()),
 			},
 			Self::Click { target, opts, .. } => {
 				match target {
-					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
+					ClickTarget::At(at) => write!(f, " {} {}", at.x, at.y)?,
 					ClickTarget::Selector(selector) => write!(f, " {selector}")?,
 				}
 				match opts.button {
@@ -860,19 +857,18 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::Pinch { at: [x, y], scale: value, steps }
-			| Self::Rotate { at: [x, y], degrees: value, steps } => {
-				write!(f, " {x} {y} {value}")?;
+			Self::Pinch { at, scale: value, steps } | Self::Rotate { at, degrees: value, steps } => {
+				write!(f, " {} {} {value}", at.x, at.y)?;
 				if *steps != GESTURE_STEPS {
 					write!(f, " steps {steps}")?;
 				}
 				Ok(())
 			},
-			Self::SmartMagnify([x, y]) => write!(f, " {x} {y}"),
+			Self::SmartMagnify(at) => write!(f, " {} {}", at.x, at.y),
 			Self::Swipe { direction, at, discrete } => {
 				write!(f, " {}", swipe_name(*direction))?;
-				if let Some([x, y]) = at {
-					write!(f, " {x} {y}")?;
+				if let Some(at) = at {
+					write!(f, " {} {}", at.x, at.y)?;
 				}
 				if *discrete {
 					f.write_str(" discrete")?;
@@ -881,8 +877,8 @@ impl fmt::Display for Op {
 			},
 			Self::FingerSwipe { direction, at, to, hold } => {
 				write!(f, " {}", swipe_name(*direction))?;
-				if let Some([x, y]) = at {
-					write!(f, " {x} {y}")?;
+				if let Some(at) = at {
+					write!(f, " {} {}", at.x, at.y)?;
 				}
 				if matches!(direction, SwipeDirection::Left | SwipeDirection::Right) {
 					f.write_str(" fingers")?;
@@ -896,22 +892,22 @@ impl fmt::Display for Op {
 				Ok(())
 			},
 			Self::ForceClick(target) => match target {
-				ClickTarget::At([x, y]) => write!(f, " {x} {y}"),
+				ClickTarget::At(at) => write!(f, " {} {}", at.x, at.y),
 				ClickTarget::Selector(selector) => write!(f, " {selector}"),
 			},
 			Self::Touch { id, action } => match action {
-				TouchAction::Down([x, y]) => write!(f, " down {id} {x} {y}"),
-				TouchAction::Move { to: [x, y], steps } => {
-					write!(f, " move {id} {x} {y}")?;
+				TouchAction::Down(at) => write!(f, " down {id} {} {}", at.x, at.y),
+				TouchAction::Move { to, steps } => {
+					write!(f, " move {id} {} {}", to.x, to.y)?;
 					if *steps != 1 {
 						write!(f, " steps {steps}")?;
 					}
 					Ok(())
 				},
-				TouchAction::Up([x, y]) => write!(f, " up {id} {x} {y}"),
+				TouchAction::Up(at) => write!(f, " up {id} {} {}", at.x, at.y),
 				TouchAction::Cancel => write!(f, " cancel {id}"),
-				TouchAction::Tap { at: [x, y], taps } => {
-					write!(f, " tap {id} {x} {y}")?;
+				TouchAction::Tap { at, taps } => {
+					write!(f, " tap {id} {} {}", at.x, at.y)?;
 					if *taps != 1 {
 						write!(f, " taps {taps}")?;
 					}
@@ -939,7 +935,7 @@ impl fmt::Display for Op {
 				word(f, selector)?;
 				match data {
 					A11yData::None => Ok(()),
-					A11yData::Offset(x, y) => write!(f, " {x},{y}"),
+					A11yData::Offset(at) => write!(f, " {},{}", at.x, at.y),
 					A11yData::Text(text) => {
 						f.write_str(" ")?;
 						quoted(f, text)
@@ -949,7 +945,7 @@ impl fmt::Display for Op {
 			},
 			Self::Drop { target, data, op, hold } => {
 				match target {
-					ClickTarget::At([x, y]) => write!(f, " {x} {y}")?,
+					ClickTarget::At(at) => write!(f, " {} {}", at.x, at.y)?,
 					ClickTarget::Selector(selector) => {
 						f.write_str(" ")?;
 						word(f, selector)?;
@@ -1313,7 +1309,7 @@ fn a11y(a: &Args<'_>) -> Result<Op, String> {
 	let data = match action {
 		Action::SetScrollOffset => {
 			let (x, y) = a11y_pair(name, "X,Y", value)?;
-			A11yData::Offset(x, y)
+			A11yData::Offset(stencil_math::DVec2::new(x, y))
 		},
 		Action::SetTextSelection => {
 			let (anchor, focus) = a11y_pair(name, "ANCHOR,FOCUS", value)?;
@@ -1613,14 +1609,14 @@ mod tests {
 
 	/// A world with one command, `run "<prompt>" [x y]`.
 	#[derive(Clone, Debug, PartialEq)]
-	struct Run(String, Option<Point>);
+	struct Run(String, Option<Vec2>);
 
 	impl fmt::Display for Run {
 		fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 			f.write_str("run ")?;
 			quoted(f, &self.0)?;
-			if let Some([x, y]) = self.1 {
-				write!(f, " {x} {y}")?;
+			if let Some(at) = self.1 {
+				write!(f, " {} {}", at.x, at.y)?;
 			}
 			Ok(())
 		}
@@ -1671,14 +1667,14 @@ mod tests {
 		let cmds: Vec<_> = steps.iter().map(|s| s.cmd.clone()).collect();
 		assert_eq!(cmds, [
 			Command::Op(Op::Size { w: 1440.0, h: 900.0, scale: None }),
-			Command::World(Run("audit \"auth\"".to_owned(), Some([10.0, -2.5]))),
+			Command::World(Run("audit \"auth\"".to_owned(), Some(Vec2::new(10.0, -2.5)))),
 			Command::Op(Op::Click {
 				target: ClickTarget::Selector(".backlink.sm".to_owned()),
 				clicks: 1,
 				opts:   ClickOpts::default(),
 			}),
 			Command::Op(Op::Click {
-				target: ClickTarget::At([3.0, 4.0]),
+				target: ClickTarget::At(Vec2::new(3.0, 4.0)),
 				clicks: 1,
 				opts:   ClickOpts {
 					button: ClickButton::Right,
@@ -1686,7 +1682,7 @@ mod tests {
 				},
 			}),
 			Command::Op(Op::Key("Meta+k".to_owned())),
-			Command::Op(Op::Down(Some([5.0, 6.0]))),
+			Command::Op(Op::Down(Some(Vec2::new(5.0, 6.0)))),
 			Command::Op(Op::Move { x: 7.0, y: 8.0 }),
 			Command::Op(Op::Up(None)),
 			Command::Op(Op::Wheel {
@@ -1767,8 +1763,16 @@ mod tests {
 			a11y(Action::SetValue, ".search", A11yData::Text(String::new())),
 			a11y(Action::SetValue, "input", A11yData::Text("hello world".to_owned())),
 			a11y(Action::ReplaceSelectedText, "#f", A11yData::Text("a \"b\"".to_owned())),
-			a11y(Action::SetScrollOffset, ".list", A11yData::Offset(0.0, -12.5)),
-			a11y(Action::SetScrollOffset, ".list", A11yData::Offset(3.0, 4.0)),
+			a11y(
+				Action::SetScrollOffset,
+				".list",
+				A11yData::Offset(stencil_math::DVec2::new(0.0, -12.5))
+			),
+			a11y(
+				Action::SetScrollOffset,
+				".list",
+				A11yData::Offset(stencil_math::DVec2::new(3.0, 4.0))
+			),
 			a11y(Action::SetTextSelection, "#f input", A11yData::Selection(2, 5)),
 			a11y(Action::Expand, "[role=tree] > .row", A11yData::None),
 		]);
@@ -1815,7 +1819,7 @@ mod tests {
 				hold:   false,
 			}),
 			Command::Op(Op::Drop {
-				target: ClickTarget::At([10.0, 20.5]),
+				target: ClickTarget::At(Vec2::new(10.0, 20.5)),
 				data:   data(&[], Some("move"), &[]),
 				op:     None,
 				hold:   false,
@@ -1857,15 +1861,15 @@ mod tests {
 		let touch = |id, action| op(Op::Touch { id, action });
 		let swipe = |direction, at, discrete| op(Op::Swipe { direction, at, discrete });
 		assert_eq!(cmds, [
-			op(Op::Pinch { at: [100.0, 200.0], scale: 1.5, steps: GESTURE_STEPS }),
-			op(Op::Pinch { at: [10.0, 20.0], scale: 0.5, steps: 3 }),
-			op(Op::Rotate { at: [5.0, 6.0], degrees: -30.0, steps: GESTURE_STEPS }),
-			op(Op::Rotate { at: [5.0, 6.0], degrees: 90.0, steps: 2 }),
-			op(Op::SmartMagnify([7.0, 8.0])),
+			op(Op::Pinch { at: Vec2::new(100.0, 200.0), scale: 1.5, steps: GESTURE_STEPS }),
+			op(Op::Pinch { at: Vec2::new(10.0, 20.0), scale: 0.5, steps: 3 }),
+			op(Op::Rotate { at: Vec2::new(5.0, 6.0), degrees: -30.0, steps: GESTURE_STEPS }),
+			op(Op::Rotate { at: Vec2::new(5.0, 6.0), degrees: 90.0, steps: 2 }),
+			op(Op::SmartMagnify(Vec2::new(7.0, 8.0))),
 			swipe(SwipeDirection::Right, None, false),
-			swipe(SwipeDirection::Left, Some([300.0, 40.0]), false),
+			swipe(SwipeDirection::Left, Some(Vec2::new(300.0, 40.0)), false),
 			swipe(SwipeDirection::Up, None, true),
-			swipe(SwipeDirection::Right, Some([1.0, 2.0]), true),
+			swipe(SwipeDirection::Right, Some(Vec2::new(1.0, 2.0)), true),
 			op(Op::FingerSwipe {
 				direction: SwipeDirection::Down,
 				at:        None,
@@ -1874,13 +1878,13 @@ mod tests {
 			}),
 			op(Op::FingerSwipe {
 				direction: SwipeDirection::Up,
-				at:        Some([10.0, 20.0]),
+				at:        Some(Vec2::new(10.0, 20.0)),
 				to:        0.5,
 				hold:      true,
 			}),
 			op(Op::FingerSwipe {
 				direction: SwipeDirection::Left,
-				at:        Some([5.0, 6.0]),
+				at:        Some(Vec2::new(5.0, 6.0)),
 				to:        0.4,
 				hold:      true,
 			}),
@@ -1890,15 +1894,15 @@ mod tests {
 				to:        1.0,
 				hold:      false,
 			}),
-			op(Op::ForceClick(ClickTarget::At([3.0, 4.0]))),
+			op(Op::ForceClick(ClickTarget::At(Vec2::new(3.0, 4.0)))),
 			op(Op::ForceClick(ClickTarget::Selector(".card .title".to_owned()))),
-			touch(1, TouchAction::Down([10.0, 20.0])),
-			touch(1, TouchAction::Move { to: [30.0, 40.0], steps: 5 }),
-			touch(2, TouchAction::Move { to: [1.0, 2.0], steps: 1 }),
-			touch(1, TouchAction::Up([30.0, 40.0])),
+			touch(1, TouchAction::Down(Vec2::new(10.0, 20.0))),
+			touch(1, TouchAction::Move { to: Vec2::new(30.0, 40.0), steps: 5 }),
+			touch(2, TouchAction::Move { to: Vec2::new(1.0, 2.0), steps: 1 }),
+			touch(1, TouchAction::Up(Vec2::new(30.0, 40.0))),
 			touch(2, TouchAction::Cancel),
-			touch(3, TouchAction::Tap { at: [5.0, 6.0], taps: 1 }),
-			touch(3, TouchAction::Tap { at: [5.0, 6.0], taps: 2 }),
+			touch(3, TouchAction::Tap { at: Vec2::new(5.0, 6.0), taps: 1 }),
+			touch(3, TouchAction::Tap { at: Vec2::new(5.0, 6.0), taps: 2 }),
 		]);
 		for cmd in cmds {
 			assert!(matches!(&cmd, Command::Op(op) if op.is_input()), "`{cmd}` dismisses menus");

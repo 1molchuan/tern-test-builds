@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
+use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth, Tags,
 	kinds::editing::EXPECT_MS,
@@ -181,7 +182,7 @@ fn a_live_thought_shows_whole_in_every_chat_style() {
 		let reason = pane.el("reason").expect("reason drawn");
 		let section = pane.app.ui.rect(thought);
 		let content = pane.app.ui.rect(reason);
-		assert!(content.h > 8.0 * pane.cell.1, "{chat:?}: the thought is long");
+		assert!(content.h > 8.0 * pane.cell.h, "{chat:?}: the thought is long");
 		assert!(
 			content.y >= section.y && content.y + content.h <= section.y + section.h + 0.1,
 			"{chat:?}: the whole streamed thought fits inside its section"
@@ -340,7 +341,7 @@ fn a_hovered_thought_copies_its_text_without_its_head() {
 		let lead = pane.el("a.k0").expect("thought drawn");
 		let copy = pane.child(lead, "sf-thought-copy");
 		let r = pane.app.ui.rect(copy);
-		let at = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let at = r.center();
 		pane.move_to(at);
 		pane.sync();
 		pane.press(at, 1);
@@ -514,9 +515,9 @@ fn a_selection_keeps_its_text_while_the_transcript_scrolls_away() {
 	pane.sync();
 	let (first, last) = (pane.el("t1").expect("t1 drawn"), pane.el("t4").expect("t4 drawn"));
 	let (a, b) = (pane.app.ui.rect(first), pane.app.ui.rect(last));
-	pane.press((a.x + 1.0, a.y + a.h / 2.0), 1);
-	pane.move_to((b.x + 40.0, b.y + b.h / 2.0));
-	pane.release((b.x + 40.0, b.y + b.h / 2.0));
+	pane.press(Vec2::new(a.x + 1.0, a.center().y), 1);
+	pane.move_to(Vec2::new(b.x + 40.0, b.center().y));
+	pane.release(Vec2::new(b.x + 40.0, b.center().y));
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.starts_with("block 1\n") && selected.contains("block 3\n"), "{selected:?}");
 	// Far down the transcript, only the blocks holding the selection's ends
@@ -546,9 +547,9 @@ fn a_selection_across_md_blocks_keeps_its_text_while_the_transcript_scrolls_away
 	pane.sync();
 	let (first, last) = (pane.el("m1").expect("m1 drawn"), pane.el("m4").expect("m4 drawn"));
 	let (a, b) = (pane.app.ui.rect(first), pane.app.ui.rect(last));
-	pane.press((a.x + 1.0, a.y + a.h / 2.0), 1);
-	pane.move_to((b.x + 40.0, b.y + b.h / 2.0));
-	pane.release((b.x + 40.0, b.y + b.h / 2.0));
+	pane.press(Vec2::new(a.x + 1.0, a.center().y), 1);
+	pane.move_to(Vec2::new(b.x + 40.0, b.center().y));
+	pane.release(Vec2::new(b.x + 40.0, b.center().y));
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.contains("para 1") && selected.contains("para 3"), "{selected:?}");
 	// Scrolled far away, the blocks holding the selection's ends stay
@@ -619,9 +620,9 @@ fn an_asked_question_is_text_to_select() {
 	pane.sync();
 	let q = pane.el("q").expect("question drawn");
 	let r = pane.app.ui.rect(q);
-	pane.press((r.x + 1.0, r.y + r.h / 2.0), 1);
-	pane.move_to((r.x + r.w - 1.0, r.y + r.h / 2.0));
-	pane.release((r.x + r.w - 1.0, r.y + r.h / 2.0));
+	pane.press(Vec2::new(r.x + 1.0, r.center().y), 1);
+	pane.move_to(Vec2::new(r.max().x - 1.0, r.center().y));
+	pane.release(Vec2::new(r.max().x - 1.0, r.center().y));
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.contains("credits policy"), "{selected:?}");
 }
@@ -637,9 +638,9 @@ fn selected_markdown_copies_as_its_source() {
 	pane.sync();
 	let md = pane.el("m").expect("markdown drawn");
 	let r = pane.app.ui.rect(md);
-	pane.press((r.x + 1.0, r.y + 1.0), 1);
-	pane.move_to((r.x + r.w - 1.0, r.y + r.h - 1.0));
-	pane.release((r.x + r.w - 1.0, r.y + r.h - 1.0));
+	pane.press(r.origin() + 1.0, 1);
+	pane.move_to(r.max() - 1.0);
+	pane.release(r.max() - 1.0);
 	// All of it drawn selected: the source as written, heading marker,
 	// link target, list markers and fence with its language included.
 	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), source);
@@ -669,7 +670,7 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 		pane.sync();
 		let full = pane.app.ui.rect(body);
 		let content = pane.app.ui.rect(reason);
-		assert!(content.h > 4.0 * pane.cell.1, "the thought exceeds the old clamp");
+		assert!(content.h > 4.0 * pane.cell.h, "the thought exceeds the old clamp");
 		assert!(
 			content.y >= full.y && content.y + content.h <= full.y + full.h + 0.1,
 			"the entire streamed thought fits inside its body"
@@ -905,7 +906,7 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	assert!(!pane.app.ui.has_class(image, "missing"));
 	let frame = pane.app.ui.children(image)[0];
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 40.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(80.0, 40.0)));
 
 	let height = pane.view.height(&mut pane.app.ui);
 	pane.sync_range(height - 100.0, height);
@@ -917,13 +918,13 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "image"));
 	let frame = pane.app.ui.children(image)[0];
 	assert!(!pane.app.ui.has_class(image, "missing"));
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 160.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(80.0, 160.0)));
 
 	// A reused upload does not freeze sizing or font-dependent max-height.
 	pane.frame(json!([["set", "image", {"w": 40, "max": {"h": "2lines"}}]]));
-	pane.cell = (9.0, 22.0);
+	pane.cell = Size::new(9.0, 22.0);
 	pane.sync_range(0.0, 300.0);
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([40.0, 80.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(40.0, 80.0)));
 	assert_eq!(
 		pane
 			.app
@@ -1170,8 +1171,8 @@ fn shell_ordinary_code_click_and_drag_select_text_without_actions_or_decorations
 		"ordinary code clicks do not select/expand AST nodes"
 	);
 	let rect = pane.app.ui.rect(code);
-	let start = (rect.x + 0.5, rect.y + rect.h / 2.0);
-	let end = (rect.x + rect.w - 0.5, start.1);
+	let start = Vec2::new(rect.x + 0.5, rect.center().y);
+	let end = Vec2::new(rect.max().x - 0.5, start.y);
 	pane.press(start, 1);
 	pane.move_to(end);
 	pane.release(end);
@@ -1553,8 +1554,8 @@ fn shell_streaming_row_splices_preserve_source_spans_and_selection() {
 	let rows = visual(&pane);
 	let segment = all(&pane, "[data-row='visual/r0'] .sf-shell-segment")[0];
 	let rect = pane.app.ui.rect(segment);
-	let start = (rect.x + 0.5, rect.y + rect.h / 2.0);
-	let end = (rect.x + rect.w - 0.5, start.1);
+	let start = Vec2::new(rect.x + 0.5, rect.center().y);
+	let end = Vec2::new(rect.max().x - 0.5, start.y);
 	pane.press(start, 1);
 	pane.move_to(end);
 	pane.release(end);
@@ -2110,7 +2111,7 @@ fn shell_steps_select_execution_nodes_mark_hover_and_focus_without_details() {
 	assert!(!step(&pane, "0:0:3").is_empty());
 
 	let rect = pane.app.ui.rect(name);
-	pane.move_to((rect.x + 2.0, rect.y + rect.h / 2.0));
+	pane.move_to(Vec2::new(rect.x + 2.0, rect.center().y));
 	assert_eq!(marked(&pane, "0:0:31", "sv-step-hover"), Some(true), "hover marks the step");
 	assert_eq!(marked(&pane, "0:0:32", "sv-step-hover"), Some(false));
 
@@ -2215,7 +2216,7 @@ fn shell_controls_route_to_shell_and_chip_hover_crosslinks_opposite_pane() {
 	}
 	let chip = all(&pane, ".sf-shell-visual .sv-chip[data-node='0:0:31']")[0];
 	let rect = pane.app.ui.rect(chip);
-	pane.move_to((rect.x + 2.0, rect.y + rect.h / 2.0));
+	pane.move_to(Vec2::new(rect.x + 2.0, rect.center().y));
 	assert!(!all(&pane, ".sf-shell-original .linked").is_empty(), "hover source links locally");
 	pane.click(chip);
 	assert!(
@@ -2265,7 +2266,7 @@ fn shell_controls_route_to_shell_and_chip_hover_crosslinks_opposite_pane() {
 		assert!(pane.events().iter().any(|event| event["value"] == value));
 	}
 	let rect = pane.app.ui.rect(seek);
-	let middle = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	let middle = rect.center();
 	pane.press(middle, 1);
 	pane.release(middle);
 	assert!(
@@ -2430,8 +2431,8 @@ fn an_unwrapped_diff_scrolls_its_lines_sideways_together() {
 	let shift = Modifiers { shift: true, ..Modifiers::default() };
 	let wheel = |pane: &mut Pane, dy: f32, mods: Modifiers| {
 		Ui::handle_input(&mut pane.app, InputEvent::Wheel {
-			x: r.x + r.w / 2.0,
-			y: r.y + r.h / 2.0,
+			x: r.center().x,
+			y: r.center().y,
 			dx: 0.0,
 			dy,
 			precise: true,
@@ -2528,7 +2529,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "a") && image_is_ready(pane, "b"));
 	assert_eq!(pane.app.ui.images.len(), 1, "one decode/upload serves both subscribers");
 	let frame = pane.app.ui.children(a)[0];
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([120.0, 60.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(120.0, 60.0)));
 	assert_eq!(
 		pane
 			.app
@@ -2570,7 +2571,7 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	assert!(image_is_ready(&pane, "remount"), "an idle cache hit draws without waiting");
 	let remount = pane.el("remount").expect("cached remount");
 	let frame = pane.app.ui.children(remount)[0];
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([60.0, 30.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(60.0, 30.0)));
 	assert_eq!(pane.app.ui.images.len(), 1);
 	assert_eq!(pane.app.ui.images[&key].size, [2, 1], "the idle upload is reused");
 }
@@ -2624,7 +2625,7 @@ fn raster_replacement_and_unmount_before_callback_cannot_resurrect_pixels() {
 	assert!(pane.el("gone").is_none());
 	let el = pane.el("image").expect("replacement");
 	let frame = pane.app.ui.children(el)[0];
-	assert_eq!(pane.app.ui.node(frame).intrinsic, Some([80.0, 160.0]));
+	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(80.0, 160.0)));
 	assert_eq!(pane.app.ui.images.len(), 1, "the abandoned shared decode never uploads");
 
 	// Even a completed worker result must wait for the UI callback: removing
@@ -3859,29 +3860,29 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 	assert!(r.h > 17.0 * 20.0, "the open head shows the whole command: {r:?}");
 	let pointer = Pointer::default();
 	let mods = Modifiers::default();
-	let press = |pane: &mut Pane, (x, y): (f32, f32)| {
+	let press = |pane: &mut Pane, at: Vec2| {
 		Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button: PointerButton::Primary,
 			clicks: 1,
 			pointer,
 			mods,
 		});
 	};
-	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
+	let release = |pane: &mut Pane, at: Vec2| {
 		Ui::handle_input(&mut pane.app, InputEvent::PointerUp {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button: PointerButton::Primary,
 			pointer,
 			mods,
 		});
 	};
 	// Drag down the command, selecting lines of it.
-	let (from, to) = ((r.x + 2.0, r.y + 30.0), (r.x + 60.0, r.y + 120.0));
+	let (from, to) = (r.origin() + Vec2::new(2.0, 30.0), r.origin() + Vec2::new(60.0, 120.0));
 	press(&mut pane, from);
-	Ui::handle_input(&mut pane.app, InputEvent::PointerMove { x: to.0, y: to.1, pointer, mods });
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove { x: to.x, y: to.y, pointer, mods });
 	release(&mut pane, to);
 	let selected = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(selected.contains("a long heredoc line\n"), "{selected:?}");
@@ -4073,7 +4074,7 @@ fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	let first = caret(&mut pane);
 	pane.frame(json!([["set", "ed", {"text": "asdas\n", "cursor": 6}]]));
 	let next = caret(&mut pane);
-	assert!(next.y >= first.y + first.h * 0.5, "{next:?} is not below {first:?}");
+	assert!(next.y >= first.center().y, "{next:?} is not below {first:?}");
 	assert!((next.x - first.x).abs() < 1.0, "{next:?} does not start its line");
 }
 
@@ -4462,7 +4463,7 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 	pane.sync();
 	let caret = pane.app.ui.rect(caret);
 	assert!(
-		caret.y >= line.y + line.h * 0.5,
+		caret.y >= line.center().y,
 		"the caret ({caret:?}) draws below the draft's line ({line:?})"
 	);
 }
@@ -4748,25 +4749,25 @@ fn a_double_click_selects_the_whole_word_and_drags_by_words() {
 	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
 	let c = pane.app.ui.rect(caret);
 	// Just left of the caret, on the `e` of `be|ta`.
-	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
+	let on_beta = (c.x - 2.0, c.center().y);
 	let ed = pane.el("ed").expect("editor drawn");
 	let ed = pane.app.ui.rect(ed);
 	let (before, past) = ((ed.x + 1.0, on_beta.1), (ed.x + ed.w - 1.0, on_beta.1));
 	let double_click = |pane: &mut Pane| {
-		pane.press(on_beta, 1);
-		pane.release(on_beta);
-		pane.press(on_beta, 2);
+		pane.press(Vec2::from(on_beta), 1);
+		pane.release(Vec2::from(on_beta));
+		pane.press(Vec2::from(on_beta), 2);
 	};
 	double_click(&mut pane);
-	pane.release(on_beta);
+	pane.release(Vec2::from(on_beta));
 	assert_eq!(pane.selected("ed"), "beta");
 	double_click(&mut pane);
-	pane.move_to(past);
-	pane.release(past);
+	pane.move_to(Vec2::from(past));
+	pane.release(Vec2::from(past));
 	assert_eq!(pane.selected("ed"), "beta gamma");
 	double_click(&mut pane);
-	pane.move_to(before);
-	pane.release(before);
+	pane.move_to(Vec2::from(before));
+	pane.release(Vec2::from(before));
 	assert_eq!(pane.selected("ed"), "alpha beta");
 }
 
@@ -4786,7 +4787,7 @@ fn a_click_places_the_caret_but_the_window_activating_click_does_not() {
 	pane.sync();
 	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
 	let c = pane.app.ui.rect(caret);
-	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
+	let on_beta = (c.x - 2.0, c.center().y);
 	pane.frame(json!([["set", "ed", {"cursor": 16}]]));
 	pane.sync();
 	let click = |pane: &mut Pane, activating: bool| {
@@ -5656,7 +5657,7 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 	let r = pane.app.ui.rect(raw);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
-		y:       r.y + r.h / 2.0,
+		y:       r.center().y,
 		pointer: Pointer::default(),
 		mods:    Modifiers::default(),
 	});
@@ -5724,7 +5725,7 @@ fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
 	let r = pane.app.ui.rect(native);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
-		y:       r.y + r.h / 2.0,
+		y:       r.center().y,
 		pointer: Pointer::default(),
 		mods:    Modifiers::default(),
 	});
@@ -5752,26 +5753,27 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	]}]]));
 	pane.sync();
 	pane.sync();
-	let (w, h) = pane.cell;
+	let (w, h) = (pane.cell.w, pane.cell.h);
 	let mini = pane.app.ui.query_all(".tv-mini").expect("selector")[0];
 	let r = pane.app.ui.rect(mini);
-	let at = |col: f32, line: f32| ((col + 0.5).mul_add(w, r.x), (line + 0.5).mul_add(h, r.y));
+	let at =
+		|col: f32, line: f32| Vec2::new((col + 0.5).mul_add(w, r.x), (line + 0.5).mul_add(h, r.y));
 	let pointer = Pointer::default();
 	let mods = Modifiers::default();
-	let press = |pane: &mut Pane, (x, y): (f32, f32), clicks: u32| {
+	let press = |pane: &mut Pane, at: Vec2, clicks: u32| {
 		Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button: PointerButton::Primary,
 			clicks,
 			pointer,
 			mods,
 		});
 	};
-	let release = |pane: &mut Pane, (x, y): (f32, f32)| {
+	let release = |pane: &mut Pane, at: Vec2| {
 		Ui::handle_input(&mut pane.app, InputEvent::PointerUp {
-			x,
-			y,
+			x: at.x,
+			y: at.y,
 			button: PointerButton::Primary,
 			pointer,
 			mods,
@@ -5779,9 +5781,14 @@ fn terminal_output_selects_with_the_mouse_like_the_grid() {
 	};
 	// A drag selects cells linearly, lines ending in a line break.
 	press(&mut pane, at(6.0, 0.0), 1);
-	let (x, y) = at(5.0, 1.0);
-	Ui::handle_input(&mut pane.app, InputEvent::PointerMove { x, y, pointer, mods });
-	release(&mut pane, (x, y));
+	let moved = at(5.0, 1.0);
+	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
+		x: moved.x,
+		y: moved.y,
+		pointer,
+		mods,
+	});
+	release(&mut pane, moved);
 	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "line\nsecond");
 	// A double click selects a word.
 	press(&mut pane, at(1.0, 2.0), 1);
@@ -5799,7 +5806,7 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 	// `ps`: a grid cell snapped under the face's real advance (7.2px), and
 	// `%CPU` in the sans head wider than four cells.
 	let mut pane = Pane::new();
-	pane.cell = (7.0, 17.0);
+	pane.cell = Size::new(7.0, 17.0);
 	let cmd = "/usr/bin/some-long-command --flag ".repeat(12);
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "t", "k": "table", "p": {
@@ -5884,7 +5891,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		font:              DESIGN_FONT,
 		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,
-		advance:           pane.cell.0,
+		advance:           pane.cell.w,
 		now:               pane.now,
 		visible:           true,
 		sized_headings:    false,
@@ -6411,7 +6418,7 @@ fn a_long_wrapping_kv_keeps_late_values_and_full_capture() {
 #[test]
 fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 	let mut pane = Pane::new();
-	pane.cell = (7.0, 17.0);
+	pane.cell = Size::new(7.0, 17.0);
 	let table = |use_cell: Value| {
 		json!({"id": "t", "k": "table", "p": {
 			"cols": [
@@ -6646,9 +6653,9 @@ fn table_rows_select_activate_and_act_naming_the_row() {
 	pane.click(cell);
 	pane.sync();
 	let r = pane.app.ui.rect(cell);
-	let at = (r.x + 4.0, r.y + r.h / 2.0);
-	pane.press(at, 2);
-	pane.release(at);
+	let at = (r.x + 4.0, r.center().y);
+	pane.press(Vec2::from(at), 2);
+	pane.release(Vec2::from(at));
 	pane.sync();
 	let events = pane.events();
 	assert!(
@@ -6691,7 +6698,7 @@ fn table_rows_select_activate_and_act_naming_the_row() {
 	let r = pane.app.ui.rect(a);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 		x:       r.x + 4.0,
-		y:       r.y + r.h / 2.0,
+		y:       r.center().y,
 		button:  PointerButton::Secondary,
 		clicks:  1,
 		pointer: Pointer::default(),
@@ -6749,7 +6756,7 @@ fn a_disabled_table_row_sends_nothing() {
 	let r = pane.app.ui.rect(b);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
 		x:       r.x + 4.0,
-		y:       r.y + r.h / 2.0,
+		y:       r.center().y,
 		button:  PointerButton::Secondary,
 		clicks:  1,
 		pointer: Pointer::default(),
@@ -7582,7 +7589,8 @@ fn a_picker_keeps_the_scope_and_tab_the_keys_move_to_in_sight() {
 			.copied()
 			.find(|&c| ui.has_class(c, "on"))
 			.expect("an active child");
-		let ([x, y], [left, top]) = (ui.offset_in(on, scroller), ui.node(scroller).scroll);
+		let (Vec2 { x, y }, Vec2 { x: left, y: top }) =
+			(ui.offset_in(on, scroller), ui.node(scroller).scroll);
 		let (size, view) = (ui.box_size(on), ui.client_size(scroller));
 		x >= left && x + size.w <= left + view.w + 0.5 && y >= top && y + size.h <= top + view.h + 0.5
 	};
@@ -7650,7 +7658,8 @@ fn every_agent_row_shows_its_model_chip_whatever_its_name() {
 	for name in names {
 		let tags = one(&format!("#pk-{name} .pk-tags"));
 		let chip = one(&format!("#pk-{name} .pk-chip"));
-		let [x, y] = ui.offset_in(chip, tags);
+		let at = ui.offset_in(chip, tags);
+		let (x, y) = (at.x, at.y);
 		assert!(
 			y < 0.5 && x + ui.box_size(chip).w <= ui.box_size(tags).w + 0.5,
 			"{name}'s model chip shows on its line (at {x},{y} in a {}px strip)",
@@ -7736,7 +7745,7 @@ mod find {
 	fn text_at(pane: &Pane, r: gfx::Rect) -> String {
 		let ui = &pane.app.ui;
 		let at = ui
-			.text_position_at([r.x + 1.0, r.y + r.h / 2.0])
+			.text_position_at(Vec2::new(r.x + 1.0, r.center().y))
 			.expect("text under the mark");
 		match &ui.node(at.node).kind {
 			NodeKind::Text(text) => text[at.offset..].to_owned(),
@@ -7988,7 +7997,7 @@ fn an_unknown_el_tag_draws_a_div_reported_once_per_version() {
 		json!({"ev": "error", "id": "s", "msg": "unknown el tag script", "sf": "s1"}),
 		json!({"ev": "error", "id": "t", "msg": "unknown el tag input type text", "sf": "s1"}),
 	]);
-	pane.cell = (7.5, 18.0);
+	pane.cell = Size::new(7.5, 18.0);
 	pane.sync();
 	assert_eq!(pane.events(), [] as [Value; 0], "a redraw of the same version reports nothing");
 	pane.frame(json!([["set", "s", {"class": "x"}]]));
@@ -9055,7 +9064,7 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	assert!(ui.attr(col, "inert").is_some() && ui.attr(col, "aria-hidden").is_some());
 	assert!(ui.box_size(col).w > 0.0 && ui.box_size(col).h > 0.0, "still laid out where it was");
 	let r = ui.rect(col);
-	let hit = ui.hit_test(r.x + 4.0, r.y + r.h / 2.0);
+	let hit = ui.hit_test(r.x + 4.0, r.center().y);
 	assert!(
 		hit.is_none_or(|h| h != col && !ui.ancestors(h).any(|a| a == col)),
 		"the pointer passes through it"
@@ -10021,7 +10030,7 @@ fn chart_marks_draw_across_the_bars_in_one_domain_with_their_tone_and_tooltip() 
 	assert_eq!(attr(&pane, mk[0], "title").as_deref(), Some("target 8 req/s"));
 	// The line sits at its value: 40% up the bars' box.
 	let (area, line) = (ui.rect_now(bars), ui.rect_now(mk[0]));
-	let center = line.y + line.h / 2.0;
+	let center = line.center().y;
 	assert!((area.y + area.h * 0.6 - center).abs() < 2.0, "{center} in {area:?}");
 	// `min` and `max` fix the domain; values outside clamp to its edges.
 	let fixed = pane.child(pane.el("fixed").expect("spark drawn"), "bars");
@@ -10114,7 +10123,7 @@ fn point_at(pane: &mut Pane, id: &str) {
 /// Points at the middle of element `el`, and the frame after the move ticks.
 fn point_at_el(pane: &mut Pane, el: NodeId) {
 	let r = pane.app.ui.rect_now(el);
-	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	pane.move_to(r.center());
 	wait(pane, 0.0);
 }
 
@@ -10179,8 +10188,8 @@ fn a_press_closes_a_hovercard_until_the_pointer_comes_back() {
 	wait(&mut pane, 360.0);
 	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1);
 	let r = pane.app.ui.rect_now(pane.el("pill").expect("pill"));
-	pane.press((r.x + 2.0, r.y + r.h / 2.0), 1);
-	pane.release((r.x + 2.0, r.y + r.h / 2.0));
+	pane.press(Vec2::new(r.x + 2.0, r.center().y), 1);
+	pane.release(Vec2::new(r.x + 2.0, r.center().y));
 	wait(&mut pane, 16.0);
 	assert!(with_class(&pane, "sf-hovercard").is_empty(), "a press closes it at once");
 	wait(&mut pane, 1000.0);
@@ -10223,7 +10232,7 @@ fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_ne
 	};
 	let rest_on = |pane: &mut Pane, el: NodeId| {
 		let r = pane.app.ui.rect_now(el);
-		pane.move_to((r.x + 40.0, r.y + r.h / 2.0));
+		pane.move_to(Vec2::new(r.x + 40.0, r.center().y));
 		wait(pane, 0.0);
 	};
 	let shown = |pane: &Pane| {
@@ -10250,7 +10259,7 @@ fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_ne
 	// C's row lies under B's card; the pointer reaches it through the card.
 	let c = row(&pane, "C");
 	let (cr, kr) = (pane.app.ui.rect_now(c), pane.app.ui.rect_now(card));
-	assert!(kr.y < cr.y + cr.h / 2.0 && cr.y + cr.h / 2.0 < kr.y + kr.h, "{kr:?} covers {cr:?}");
+	assert!(kr.y < cr.center().y && cr.center().y < kr.y + kr.h, "{kr:?} covers {cr:?}");
 	rest_on(&mut pane, c);
 	wait(&mut pane, 16.0);
 	assert!(shown(&pane).is_some_and(|t| t.contains("Charlie")), "switched to C's card");
@@ -10359,15 +10368,15 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	// A press inside it keeps it; a press elsewhere closes it, as its pill
 	// does.
 	// Clear of its rounded corners, which hit nothing.
-	let inside = (p.x + p.w / 2.0, p.y + 2.0);
-	pane.press(inside, 1);
-	pane.release(inside);
+	let inside = (p.center().x, p.y + 2.0);
+	pane.press(Vec2::from(inside), 1);
+	pane.release(Vec2::from(inside));
 	pane.sync();
 	assert!(pane.view.popover_open(&pane.app.ui), "a press inside keeps it");
 	let h = pane.app.ui.rect(pane.host);
 	let outside = (h.x + h.w - 2.0, h.y + 2.0);
-	pane.press(outside, 1);
-	pane.release(outside);
+	pane.press(Vec2::from(outside), 1);
+	pane.release(Vec2::from(outside));
 	pane.sync();
 	assert!(!pane.view.popover_open(&pane.app.ui));
 	assert!(
@@ -10480,8 +10489,8 @@ fn a_press_on_the_spotlight_sheets_backdrop_closes_it() {
 		let dim = with_class(&pane, "sf-ov-dim")[0];
 		let r = pane.app.ui.rect(dim);
 		pane.view.take();
-		pane.press((r.x + 3.0, r.y + 3.0), 1);
-		pane.release((r.x + 3.0, r.y + 3.0));
+		pane.press(r.origin() + 3.0, 1);
+		pane.release(r.origin() + 3.0);
 		let escaped = pane.view.take().iter().any(|o| matches!(o, Output::Escape));
 		assert_eq!(escaped, closes, "{role}: a press at {r:?}");
 	}
@@ -10825,12 +10834,12 @@ fn a_code_overview_follows_the_scroll_and_a_press_on_it_scrolls_there() {
 	pane.sync();
 	let r = pane.app.ui.rect(map);
 	let before = pane.scroll_top();
-	let end = (r.x + r.w * 0.95, r.y + r.h / 2.0);
+	let end = Vec2::new(r.x + r.w * 0.95, r.center().y);
 	pane.press(end, 1);
 	pane.sync();
 	let pressed = pane.scroll_top();
 	assert!(pressed > before, "a press scrolls towards its line: {before} → {pressed}");
-	let start = (r.x + r.w * 0.05, r.y + r.h / 2.0);
+	let start = Vec2::new(r.x + r.w * 0.05, r.center().y);
 	pane.move_to(start);
 	pane.release(start);
 	pane.sync();
@@ -10852,7 +10861,7 @@ fn a_code_fold_with_a_hovercard_opens_it_while_the_pointer_rests_on_its_head() {
 	let head = code_rows(&pane, "src")[4];
 	assert!(pane.app.ui.has_class(head, "sf-fold"));
 	let r = pane.app.ui.rect_now(head);
-	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	pane.move_to(r.center());
 	wait(&mut pane, 0.0);
 	assert!(with_class(&pane, "sf-hovercard").is_empty(), "not before the pointer rests");
 	wait(&mut pane, 200.0);

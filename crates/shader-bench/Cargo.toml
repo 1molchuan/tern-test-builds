@@ -8,11 +8,11 @@ authors.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
-glam.workspace = true
 serde_json.workspace = true
 stencil-color.workspace = true
 stencil-effects.workspace = true
 stencil-gfx = { workspace = true, features = ["custom-gpu", "shader-patch"] }
+stencil-math.workspace = true
 stencil-model.workspace = true
 stencil-ui.workspace = true
 tracing-subscriber.workspace = true

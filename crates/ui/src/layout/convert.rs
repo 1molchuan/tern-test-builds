@@ -399,9 +399,10 @@ pub(super) fn style(
 	(style, handles)
 }
 
-/// Resolved `[top, right, bottom, left]` of four longhands against `basis`.
-pub(super) fn edges(cs: &ComputedStyle, props: [P; 4], basis: f32) -> [f32; 4] {
-	props.map(|p| cs.px(p, basis))
+/// Resolved top/right/bottom/left of four longhands against `basis`.
+pub(super) fn edges(cs: &ComputedStyle, props: [P; 4], basis: f32) -> gfx::Insets {
+	let [t, r, b, l] = props.map(|p| cs.px(p, basis));
+	gfx::Insets::new(t, r, b, l)
 }
 
 /// Border longhands in `[top, right, bottom, left]` order.

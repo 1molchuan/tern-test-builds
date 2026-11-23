@@ -17,7 +17,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use glam::{
+use stencil_math::{
 	Mat4, Quat, Vec2, Vec3,
 	camera::rh::{proj::directx::perspective, view::look_at_mat4},
 };
@@ -153,7 +153,7 @@ impl Pose {
 	/// The eye's rotation (−Z ahead, +Y up).
 	fn rotation(&self) -> Quat {
 		let (right, up, forward) = self.basis();
-		Quat::from_mat3(&glam::Mat3::from_cols(right, up, -forward)).normalize()
+		Quat::from_mat3(&stencil_math::Mat3::from_cols(right, up, -forward)).normalize()
 	}
 
 	/// How far a flight from here to `to` goes ([`flight_ms`]): the angle
@@ -462,7 +462,7 @@ impl Orbit {
 	/// home changes. Degenerate bounds (a single point) frame a unit sphere
 	/// around it.
 	pub fn frame(&mut self, bounds: Bounds, viewpoint: Option<&Viewpoint>) {
-		let center = Vec3::from(bounds.center());
+		let center = bounds.center();
 		let center = if center.is_finite() {
 			center
 		} else {
@@ -491,8 +491,8 @@ impl Orbit {
 	/// a rolled or vertical one orbits its own up, where its view is level.
 	/// An up that is missing or along the view counts as level.
 	fn author(&self, viewpoint: &Viewpoint) -> Option<(Pose, Lens)> {
-		let position = Vec3::from(viewpoint.position);
-		let direction = Vec3::from(viewpoint.direction).normalize_or_zero();
+		let position = viewpoint.position;
+		let direction = viewpoint.direction.normalize_or_zero();
 		if !position.is_finite() || direction == Vec3::ZERO {
 			return None;
 		}
@@ -514,7 +514,7 @@ impl Orbit {
 		} else {
 			self.radius
 		};
-		let pose = orient(position, direction, Vec3::from(viewpoint.up), depth)?;
+		let pose = orient(position, direction, viewpoint.up, depth)?;
 		Some((pose, Lens::Author { fov, distance: depth }))
 	}
 
@@ -527,8 +527,7 @@ impl Orbit {
 	/// Orbits by a drag of `delta` CSS px: right turns the model right
 	/// (around the turntable axis), down tilts its top toward the viewer;
 	/// pitch stops short of the poles.
-	pub fn rotate(&mut self, delta: [f32; 2]) {
-		let delta = Vec2::from(delta);
+	pub fn rotate(&mut self, delta: Vec2) {
 		if delta.is_finite() {
 			self.grab();
 			if self.elastic {
@@ -579,9 +578,8 @@ impl Orbit {
 	/// Pans by a drag of `delta` px in a `view`-px viewport: the target moves
 	/// in the eye's plane so the model follows the pointer at the target's
 	/// depth.
-	pub fn pan(&mut self, delta: [f32; 2], view: [f32; 2]) {
-		let delta = Vec2::from(delta);
-		let [w, h] = view;
+	pub fn pan(&mut self, delta: Vec2, view: Vec2) {
+		let (w, h) = (view.x, view.y);
 		if !(delta.is_finite() && w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
 			return;
 		}
@@ -606,8 +604,7 @@ impl Orbit {
 
 	/// Keeps orbiting after a drag released at `velocity` px/s at `now` ms,
 	/// decaying exponentially; a slow release just stops.
-	pub fn fling(&mut self, velocity: [f32; 2], now: f64) {
-		let velocity = Vec2::from(velocity);
+	pub fn fling(&mut self, velocity: Vec2, now: f64) {
 		self.grab();
 		self.release();
 		self.spin = (velocity.is_finite() && velocity.length() >= FLING_START)
@@ -751,12 +748,12 @@ impl Orbit {
 
 #[cfg(test)]
 mod tests {
-	use glam::Vec4;
+	use stencil_math::Vec4;
 
 	use super::*;
 
 	fn bounds() -> Bounds {
-		Bounds { min: [-1.0, -2.0, -0.5], max: [3.0, 1.0, 4.0] }
+		Bounds { min: Vec3::new(-1.0, -2.0, -0.5), max: Vec3::new(3.0, 1.0, 4.0) }
 	}
 
 	fn corners(b: Bounds) -> impl Iterator<Item = Vec3> {
@@ -777,7 +774,7 @@ mod tests {
 	}
 
 	/// `p` in viewport px (y down).
-	fn px(clip: Mat4, p: Vec3, view: [f32; 2]) -> Vec2 {
+	fn px(clip: Mat4, p: Vec3, view: Vec2) -> Vec2 {
 		let n = ndc(clip, p);
 		Vec2::new(f32::midpoint(n.x, 1.0) * view[0], f32::midpoint(1.0, -n.y) * view[1])
 	}
@@ -798,7 +795,7 @@ mod tests {
 			inside(orbit.matrices(aspect).clip, bounds());
 		}
 		// From any angle.
-		orbit.rotate([300.0, -100.0]);
+		orbit.rotate(Vec2::new(300.0, -100.0));
 		orbit.settle();
 		for aspect in [0.5, 1.0, 2.0] {
 			inside(orbit.matrices(aspect).clip, bounds());
@@ -809,11 +806,11 @@ mod tests {
 	fn frame_follows_until_touched() {
 		let mut orbit = Orbit::new();
 		orbit.frame(bounds(), None);
-		assert_eq!(orbit.pose.target, Vec3::from(bounds().center()));
+		assert_eq!(orbit.pose.target, bounds().center());
 		orbit.zoom(2.0);
 		assert!(orbit.touched());
 		let before = orbit.pose;
-		orbit.frame(Bounds { min: [10.0; 3], max: [12.0; 3] }, None);
+		orbit.frame(Bounds { min: Vec3::splat(10.0), max: Vec3::splat(12.0) }, None);
 		assert_eq!(orbit.pose, before, "a touched camera stays");
 		assert_eq!(orbit.home.target, Vec3::splat(11.0));
 	}
@@ -824,7 +821,7 @@ mod tests {
 		orbit.frame(bounds(), None);
 		let target = orbit.pose.target;
 		let before = orbit.matrices(1.0);
-		orbit.rotate([40.0, 25.0]);
+		orbit.rotate(Vec2::new(40.0, 25.0));
 		orbit.settle();
 		assert!(orbit.touched());
 		assert_eq!(orbit.pose.target, target);
@@ -832,12 +829,12 @@ mod tests {
 		// The target stays at the center of the view.
 		let c = ndc(orbit.matrices(1.0).clip, target);
 		assert!(c.x.abs() < 1e-5 && c.y.abs() < 1e-5);
-		orbit.rotate([0.0, 1e6]);
+		orbit.rotate(Vec2::new(0.0, 1e6));
 		assert_eq!(orbit.pose.pitch, PITCH_LIMIT);
-		orbit.rotate([0.0, -1e6]);
+		orbit.rotate(Vec2::new(0.0, -1e6));
 		assert_eq!(orbit.pose.pitch, -PITCH_LIMIT);
 		assert!(orbit.matrices(1.0).clip.is_finite());
-		orbit.rotate([f32::NAN, 0.0]);
+		orbit.rotate(Vec2::new(f32::NAN, 0.0));
 		assert!(orbit.pose.yaw.is_finite());
 	}
 
@@ -847,17 +844,17 @@ mod tests {
 		orbit.frame(bounds(), None);
 		orbit.set_elastic(true);
 		// Pulled far toward the pole it stretches, short of the band.
-		orbit.rotate([0.0, 1e4]);
+		orbit.rotate(Vec2::new(0.0, 1e4));
 		let stretched = orbit.pose.pitch;
 		assert!(stretched > ELASTIC_LIMIT && stretched < ELASTIC_LIMIT + POLE_BAND);
 		// Farther pulls resist more.
-		orbit.rotate([0.0, 1e4]);
+		orbit.rotate(Vec2::new(0.0, 1e4));
 		assert!(orbit.pose.pitch > stretched && orbit.pose.pitch < ELASTIC_LIMIT + POLE_BAND);
 		// Let go, it heads back to the resting range.
-		orbit.fling([0.0, 0.0], 0.0);
+		orbit.fling(Vec2::new(0.0, 0.0), 0.0);
 		assert_eq!(orbit.pose.pitch, ELASTIC_LIMIT);
 		// Within the range a drag follows the finger exactly.
-		orbit.rotate([0.0, -100.0]);
+		orbit.rotate(Vec2::new(0.0, -100.0));
 		assert!((orbit.pose.pitch - (ELASTIC_LIMIT - 100.0 * RADIANS_PER_PX)).abs() < 1e-5);
 		orbit.release();
 		// The other pole alike.
@@ -869,13 +866,13 @@ mod tests {
 	fn pan_moves_in_the_view_plane_with_the_pointer() {
 		let mut orbit = Orbit::new();
 		orbit.frame(bounds(), None);
-		orbit.rotate([30.0, 10.0]);
+		orbit.rotate(Vec2::new(30.0, 10.0));
 		orbit.settle();
-		let view = [800.0, 500.0];
+		let view = Vec2::new(800.0, 500.0);
 		let before = orbit.matrices(view[0] / view[1]);
 		let target = orbit.pose.target;
 		let (_, _, forward) = orbit.pose.basis();
-		orbit.pan([50.0, -20.0], view);
+		orbit.pan(Vec2::new(50.0, -20.0), view);
 		orbit.settle();
 		let moved = orbit.pose.target - target;
 		assert!(moved.length() > 0.0);
@@ -884,7 +881,7 @@ mod tests {
 		let after = orbit.matrices(view[0] / view[1]);
 		let shift = px(after.clip, target, view) - px(before.clip, target, view);
 		assert!((shift - Vec2::new(50.0, -20.0)).length() < 0.05, "{shift}");
-		orbit.pan([1.0, 1.0], [0.0, 100.0]);
+		orbit.pan(Vec2::new(1.0, 1.0), Vec2::new(0.0, 100.0));
 		assert!(orbit.pose.target.is_finite());
 	}
 
@@ -910,7 +907,7 @@ mod tests {
 	#[test]
 	fn fling_decays_to_a_stop() {
 		let mut orbit = Orbit::new();
-		orbit.fling([2000.0, 0.0], 0.0);
+		orbit.fling(Vec2::new(2000.0, 0.0), 0.0);
 		let yaw = orbit.pose.yaw;
 		let mut now = 0.0;
 		let mut frames = 0;
@@ -927,10 +924,10 @@ mod tests {
 		let expected = (2000.0 * FLING_TAU * RADIANS_PER_PX) % TAU;
 		assert!((wrap(turned - expected)).abs() < 0.1, "{turned} vs {expected}");
 		// A slow release does not spin.
-		orbit.fling([10.0, 0.0], now);
+		orbit.fling(Vec2::new(10.0, 0.0), now);
 		assert!(!orbit.tick(now + 16.0));
 		// Stop ends a fling.
-		orbit.fling([2000.0, 0.0], now);
+		orbit.fling(Vec2::new(2000.0, 0.0), now);
 		orbit.stop();
 		assert!(!orbit.tick(now + 16.0));
 	}
@@ -950,8 +947,8 @@ mod tests {
 		let mut orbit = Orbit::new();
 		orbit.frame(bounds(), None);
 		let start = orbit.eye(1.0).0;
-		orbit.rotate([150.0, 40.0]);
-		orbit.pan([30.0, -10.0], [600.0, 400.0]);
+		orbit.rotate(Vec2::new(150.0, 40.0));
+		orbit.pan(Vec2::new(30.0, -10.0), Vec2::new(600.0, 400.0));
 		orbit.zoom(1.5);
 		let mut goal = orbit.clone();
 		goal.settle();
@@ -971,7 +968,7 @@ mod tests {
 		assert!(now > 100.0, "glided for {now} ms");
 		assert_eq!(orbit.matrices(1.0), goal.matrices(1.0));
 		// A stalled frame does not jump all the way.
-		orbit.rotate([300.0, 0.0]);
+		orbit.rotate(Vec2::new(300.0, 0.0));
 		orbit.tick(now);
 		orbit.tick(now + 10_000.0);
 		assert_ne!(orbit.shown, orbit.pose);
@@ -983,14 +980,14 @@ mod tests {
 		orbit.frame(bounds(), None);
 		let home = orbit.home;
 		// A small turn flies home quickly.
-		orbit.rotate([60.0, 0.0]);
+		orbit.rotate(Vec2::new(60.0, 0.0));
 		orbit.settle();
 		orbit.home(1000.0, false);
 		let short = rest(&mut orbit, 1000.0) - 1000.0;
 		// Far away: turned, panned and zoomed in, the flight takes longer,
 		// up to the cap.
-		orbit.rotate([500.0, 80.0]);
-		orbit.pan([100.0, 40.0], [600.0, 400.0]);
+		orbit.rotate(Vec2::new(500.0, 80.0));
+		orbit.pan(Vec2::new(100.0, 40.0), Vec2::new(600.0, 400.0));
 		orbit.zoom(8.0);
 		orbit.settle();
 		assert!(orbit.touched());
@@ -1003,12 +1000,12 @@ mod tests {
 		assert_eq!((orbit.pose, orbit.shown), (home, home));
 		assert!(!orbit.touched());
 		// Mid-flight the view is between, and a reframe retargets the flight.
-		orbit.rotate([200.0, 0.0]);
+		orbit.rotate(Vec2::new(200.0, 0.0));
 		orbit.settle();
 		orbit.home(0.0, false);
 		orbit.tick(100.0);
 		assert_ne!(orbit.shown, orbit.home);
-		orbit.frame(Bounds { min: [5.0; 3], max: [7.0; 3] }, None);
+		orbit.frame(Bounds { min: Vec3::splat(5.0), max: Vec3::splat(7.0) }, None);
 		rest(&mut orbit, 116.0);
 		assert_eq!(orbit.shown.target, Vec3::splat(6.0));
 		// Instant.
@@ -1024,7 +1021,7 @@ mod tests {
 	fn input_during_a_flight_takes_over_where_the_view_is() {
 		let mut orbit = Orbit::new();
 		orbit.frame(bounds(), None);
-		orbit.rotate([400.0, 60.0]);
+		orbit.rotate(Vec2::new(400.0, 60.0));
 		orbit.settle();
 		orbit.home(0.0, false);
 		orbit.tick(0.0);
@@ -1068,9 +1065,9 @@ mod tests {
 	fn degenerate_bounds_give_finite_matrices() {
 		let mut orbit = Orbit::new();
 		for b in [
-			Bounds { min: [1.0, 2.0, 3.0], max: [1.0, 2.0, 3.0] },
-			Bounds { min: [f32::NAN; 3], max: [f32::NAN; 3] },
-			Bounds { min: [0.0; 3], max: [0.0, 0.0, 1e-30] },
+			Bounds { min: Vec3::new(1.0, 2.0, 3.0), max: Vec3::new(1.0, 2.0, 3.0) },
+			Bounds { min: Vec3::NAN, max: Vec3::NAN },
+			Bounds { min: Vec3::ZERO, max: Vec3::new(0.0, 0.0, 1e-30) },
 		] {
 			orbit.frame(b, None);
 			for aspect in [0.0, -1.0, f32::NAN, 0.5, 1.0, 3.0] {
@@ -1083,39 +1080,41 @@ mod tests {
 		// Degenerate viewpoints too.
 		for v in [
 			Viewpoint {
-				position: [0.0; 3],
-				direction: [0.0; 3],
-				up: [0.0; 3],
+				position: Vec3::ZERO,
+				direction: Vec3::ZERO,
+				up: Vec3::ZERO,
 				fov: 0.0,
 				ortho: None,
 				..Viewpoint::default()
 			},
 			Viewpoint {
-				position: [f32::NAN; 3],
-				direction: [0.0, 0.0, -1.0],
-				up: [0.0; 3],
+				position: Vec3::NAN,
+				direction: Vec3::new(0.0, 0.0, -1.0),
+				up: Vec3::ZERO,
 				fov: 1.0,
 				ortho: None,
 				..Viewpoint::default()
 			},
 			Viewpoint {
-				position: [1.0, 2.0, 3.0],
-				direction: [0.0, 1.0, 0.0],
-				up: [0.0; 3],
+				position: Vec3::new(1.0, 2.0, 3.0),
+				direction: Vec3::Y,
+				up: Vec3::ZERO,
 				fov: 9.0,
 				ortho: None,
 				..Viewpoint::default()
 			},
 			Viewpoint {
-				position: [1.0, 2.0, 3.0],
-				direction: [0.0, 0.0, -1.0],
-				up: [0.0; 3],
+				position: Vec3::new(1.0, 2.0, 3.0),
+				direction: Vec3::new(0.0, 0.0, -1.0),
+				up: Vec3::ZERO,
 				fov: 1.0,
 				ortho: None,
 				..Viewpoint::default()
 			},
 		] {
-			for b in [bounds(), Bounds { min: [1.0, 2.0, 3.0], max: [1.0, 2.0, 3.0] }] {
+			for b in
+				[bounds(), Bounds { min: Vec3::new(1.0, 2.0, 3.0), max: Vec3::new(1.0, 2.0, 3.0) }]
+			{
 				orbit.frame(b, Some(&v));
 				for aspect in [0.0, f32::NAN, 0.5, 2.0] {
 					let m = orbit.matrices(aspect);
@@ -1131,9 +1130,9 @@ mod tests {
 		let direction = Vec3::new(0.4, -0.3, -1.0).normalize();
 		let right = direction.cross(Vec3::Y).normalize();
 		Viewpoint {
-			position: [-1.0, 3.0, 9.0],
-			direction: direction.to_array(),
-			up: right.cross(direction).to_array(),
+			position: Vec3::new(-1.0, 3.0, 9.0),
+			direction,
+			up: right.cross(direction),
 			fov: 0.6,
 			ortho: None,
 			..Viewpoint::default()
@@ -1143,8 +1142,7 @@ mod tests {
 	#[test]
 	fn frame_reproduces_a_viewpoint() {
 		let v = viewpoint();
-		let (position, direction, up) =
-			(Vec3::from(v.position), Vec3::from(v.direction), Vec3::from(v.up));
+		let (position, direction, up) = (v.position, v.direction, v.up);
 		let right = direction.cross(up);
 		let half = (v.fov * 0.5).tan();
 		let mut orbit = Orbit::new();
@@ -1168,11 +1166,11 @@ mod tests {
 			}
 		}
 		// The target is on the view ray at the bounds center's depth.
-		let center = Vec3::from(bounds().center());
+		let center = bounds().center();
 		let depth = (center - position).dot(direction);
 		assert!((orbit.pose.target - (position + direction * depth)).length() < 1e-4);
 		// Orbiting turns around that target; home comes back to the viewpoint.
-		orbit.rotate([120.0, 40.0]);
+		orbit.rotate(Vec2::new(120.0, 40.0));
 		orbit.zoom(2.0);
 		orbit.settle();
 		assert_eq!(orbit.pose.target, orbit.home.target);
@@ -1189,8 +1187,7 @@ mod tests {
 	/// narrower axis, in portrait and landscape.
 	#[track_caller]
 	fn shows(orbit: &Orbit, v: &Viewpoint) {
-		let (position, direction, up) =
-			(Vec3::from(v.position), Vec3::from(v.direction), Vec3::from(v.up));
+		let (position, direction, up) = (v.position, v.direction, v.up);
 		let right = direction.cross(up);
 		let half = (v.fov * 0.5).tan();
 		for aspect in [0.5, 2.0] {
@@ -1214,17 +1211,17 @@ mod tests {
 		// VRML `orientation 0 0 1 1.5708`: rolled 90°, −X up;
 		// `orientation 1 0 0 -1.5708`: straight down, −Z up.
 		let rolled = Viewpoint {
-			position: [0.0, 0.0, 10.0],
-			direction: [0.0, 0.0, -1.0],
-			up: [-1.0, 0.0, 0.0],
+			position: Vec3::new(0.0, 0.0, 10.0),
+			direction: Vec3::new(0.0, 0.0, -1.0),
+			up: Vec3::new(-1.0, 0.0, 0.0),
 			fov: 0.7,
 			ortho: None,
 			..Viewpoint::default()
 		};
 		let down = Viewpoint {
-			position: [0.5, 10.0, 0.0],
-			direction: [0.0, -1.0, 0.0],
-			up: [0.0, 0.0, -1.0],
+			position: Vec3::new(0.5, 10.0, 0.0),
+			direction: Vec3::new(0.0, -1.0, 0.0),
+			up: Vec3::new(0.0, 0.0, -1.0),
 			fov: 0.9,
 			ortho: None,
 			..Viewpoint::default()
@@ -1235,13 +1232,13 @@ mod tests {
 			shows(&orbit, &v);
 			// Orbiting turns around the viewpoint's up: it stays up on screen.
 			let target = orbit.pose.target;
-			orbit.rotate([150.0, 0.0]);
+			orbit.rotate(Vec2::new(150.0, 0.0));
 			orbit.settle();
 			let m = orbit.matrices(1.0);
-			assert!((m.view.transform_vector3(Vec3::from(v.up)) - Vec3::Y).length() < 1e-4);
+			assert!((m.view.transform_vector3(v.up) - Vec3::Y).length() < 1e-4);
 			let c = ndc(m.clip, target);
 			assert!(c.x.abs() < 1e-4 && c.y.abs() < 1e-4);
-			orbit.rotate([0.0, 1e6]);
+			orbit.rotate(Vec2::new(0.0, 1e6));
 			assert!(orbit.matrices(1.0).clip.is_finite());
 			orbit.home(0.0, true);
 			shows(&orbit, &v);
@@ -1298,14 +1295,14 @@ mod tests {
 		// Looking away from the bounds center: the target is as far as the
 		// center, straight ahead.
 		let v = Viewpoint {
-			position: [0.0, 0.0, 0.0],
-			direction: [0.0, 0.0, 1.0],
-			up: [0.0, 1.0, 0.0],
+			position: Vec3::ZERO,
+			direction: Vec3::new(0.0, 0.0, 1.0),
+			up: Vec3::Y,
 			fov: 0.8,
 			ortho: None,
 			..Viewpoint::default()
 		};
-		let b = Bounds { min: [-1.0, -1.0, -11.0], max: [1.0, 1.0, -9.0] };
+		let b = Bounds { min: Vec3::new(-1.0, -1.0, -11.0), max: Vec3::new(1.0, 1.0, -9.0) };
 		let mut orbit = Orbit::new();
 		orbit.frame(b, Some(&v));
 		assert!((orbit.pose.target - Vec3::new(0.0, 0.0, 10.0)).length() < 1e-4);

@@ -5,7 +5,10 @@
 //! `caretPositionFromPoint`.
 
 use smallvec::SmallVec;
-use stencil_ui::{Document, NodeId, Tag, TextPos, gfx::Rect};
+use stencil_ui::{
+	Document, NodeId, Tag, TextPos,
+	gfx::{Rect, Vec2},
+};
 
 use super::desc::{DescId, Kind, Tree, is_inside, text_len};
 use crate::edit::{
@@ -246,7 +249,7 @@ pub(super) fn pos_at_coords(
 		let at = if unit(elt) { elt } else { inner };
 		Some(TextPos::new(at, 0))
 	} else {
-		doc.text_position_at([x, y])
+		doc.text_position_at(Vec2::new(x, y))
 			.filter(|tp| is_inside(doc, tp.node, root_dom))
 	};
 	let pos = if caret.is_some_and(|tp| unit(tp.node)) {
@@ -418,10 +421,10 @@ fn child_rects(doc: &Document, child: NodeId) -> SmallVec<[Rect; 4]> {
 fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId, usize) {
 	let mut closest: Option<NodeId> = None;
 	let mut dx_closest = f32::MAX;
-	let mut coords_closest = (x, y);
+	let mut coords_closest = Vec2::new(x, y);
 	let mut offset = 0;
 	let (mut row_top, mut row_bot) = (y, y);
-	let mut first_below: Option<(NodeId, (f32, f32))> = None;
+	let mut first_below: Option<(NodeId, Vec2)> = None;
 	for (child_index, &child) in doc.children(node).iter().enumerate() {
 		if doc.node(child).pseudo.is_some() || !laid_out(doc, child) {
 			continue;
@@ -442,7 +445,7 @@ fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId,
 					closest = Some(child);
 					dx_closest = dx;
 					coords_closest = if dx > 0.0 && is_text {
-						(
+						Vec2::new(
 							if rect.right() < x {
 								rect.right()
 							} else {
@@ -451,7 +454,7 @@ fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId,
 							y,
 						)
 					} else {
-						(x, y)
+						Vec2::new(x, y)
 					};
 					if !is_text && dx > 0.0 {
 						offset = child_index + usize::from(x >= rect.x + rect.w / 2.0);
@@ -459,7 +462,7 @@ fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId,
 					continue;
 				}
 			} else if rect.y > y && first_below.is_none() && rect.x <= x && rect.right() >= x {
-				first_below = Some((child, (x.clamp(rect.x, rect.right()), rect.y)));
+				first_below = Some((child, Vec2::new(x.clamp(rect.x, rect.right()), rect.y)));
 			}
 			if closest.is_none()
 				&& ((x >= rect.right() && y >= rect.y) || (x >= rect.x && y >= rect.bottom()))
@@ -478,7 +481,7 @@ fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId,
 	match closest {
 		Some(c) if doc.node(c).is_text() => find_offset_in_text(doc, c, coords_closest),
 		Some(c) if dx_closest == 0.0 => {
-			find_offset_in_node(doc, c, coords_closest.0, coords_closest.1)
+			find_offset_in_node(doc, c, coords_closest.x, coords_closest.y)
 		},
 		_ => (node, offset),
 	}
@@ -486,7 +489,7 @@ fn find_offset_in_node(doc: &Document, node: NodeId, x: f32, y: f32) -> (NodeId,
 
 /// The offset in text node `node` nearest `coords`, by its characters'
 /// boxes (`findOffsetInText`).
-fn find_offset_in_text(doc: &Document, node: NodeId, (x, y): (f32, f32)) -> (NodeId, usize) {
+fn find_offset_in_text(doc: &Document, node: NodeId, at: Vec2) -> (NodeId, usize) {
 	let stencil_ui::NodeKind::Text(text) = &doc.node(node).kind else {
 		return (node, 0);
 	};
@@ -499,8 +502,8 @@ fn find_offset_in_text(doc: &Document, node: NodeId, (x, y): (f32, f32)) -> (Nod
 		if r.h <= 0.0 {
 			continue;
 		}
-		if in_rect(x, y, r) {
-			return (node, if x >= r.x + r.w / 2.0 { end } else { i });
+		if in_rect(at.x, at.y, r) {
+			return (node, if at.x >= r.x + r.w / 2.0 { end } else { i });
 		}
 	}
 	(node, 0)

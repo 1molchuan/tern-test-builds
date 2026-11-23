@@ -28,6 +28,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, NodeId, PointerButton, PointerType, ScrollBehavior, Ui,
 	css::{Length, Property, TransformFn},
+	gfx::Vec2,
 	ui,
 };
 
@@ -96,7 +97,7 @@ struct Swipe {
 	/// The row.
 	node:   NodeId,
 	/// Where the finger touched down (window px).
-	start:  (f32, f32),
+	start:  Vec2,
 	/// The row's offset when it started (an open row's).
 	base:   f32,
 	/// Its offset now (px; right is positive).
@@ -474,7 +475,7 @@ fn close_open(app: &mut Tern, id: u64) {
 }
 
 /// Arms a swipe of `target`'s row `node` from window point `at`.
-fn arm(app: &mut Tern, id: u64, target: Target, node: NodeId, at: (f32, f32)) {
+fn arm(app: &mut Tern, id: u64, target: Target, node: NodeId, at: Vec2) {
 	let width = app.ui.local_rect(node).w;
 	let Some(view) = app.stage.board_mut(id) else {
 		return;
@@ -508,7 +509,7 @@ pub(super) fn press(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 		if let Some(card) = card
 			&& app.ui.closest(ev.target, "input,textarea,button").is_none()
 		{
-			drag::grab(app, id, card, (ev.x, ev.y));
+			drag::grab(app, id, card, Vec2::new(ev.x, ev.y));
 		}
 		return true;
 	}
@@ -537,7 +538,7 @@ pub(super) fn press(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 			.and_then(|v| v.cards.get(&card))
 			.map(|n| n.root)
 	{
-		arm(app, id, Target::Card(card), node, (ev.x, ev.y));
+		arm(app, id, Target::Card(card), node, Vec2::new(ev.x, ev.y));
 	}
 	true
 }
@@ -553,12 +554,12 @@ pub(super) fn follow(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 	let Some(s) = view.ph.swipe.as_mut() else {
 		return false;
 	};
-	let (dx, dy) = (ev.x - s.start.0, ev.y - s.start.1);
+	let d = Vec2::new(ev.x, ev.y) - s.start;
 	if !s.on {
-		if dx.abs() < SLOP && dy.abs() < SLOP {
+		if d.x.abs() < SLOP && d.y.abs() < SLOP {
 			return true;
 		}
-		if dy.abs() > dx.abs() {
+		if d.y.abs() > d.x.abs() {
 			view.ph.swipe = None;
 			return false;
 		}
@@ -573,7 +574,7 @@ pub(super) fn follow(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 		Target::Card(_) => most,
 		Target::Sub(_) => 0.0,
 	};
-	s.dx = (s.base + dx).clamp(least, right);
+	s.dx = (s.base + d.x).clamp(least, right);
 	offset(ui, s.node, s.dx, false);
 	let past = s.dx.abs() >= REVEAL;
 	let crossed = past && !s.past;
@@ -622,7 +623,7 @@ pub(super) fn swipe(app: &mut Tern, id: u64, card: CardId, left: bool) {
 	let s = Swipe {
 		target: Target::Card(card),
 		node,
-		start: (0.0, 0.0),
+		start: Vec2::ZERO,
 		base: 0.0,
 		dx,
 		on: true,
@@ -1367,7 +1368,7 @@ fn sub_down(app: &mut Tern, id: u64, ev: &mut Event) {
 			.into_iter()
 			.map(|r| {
 				let b = app.ui.rect(r);
-				b.y + b.h / 2.0
+				b.center().y
 			})
 			.collect();
 		app.ui.set_pointer_capture(row);
@@ -1386,7 +1387,7 @@ fn sub_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		close_open(app, id);
 	}
 	if app.ui.closest(ev.target, ".bd-ck").is_none() {
-		arm(app, id, Target::Sub(n), row, (ev.x, ev.y));
+		arm(app, id, Target::Sub(n), row, Vec2::new(ev.x, ev.y));
 	}
 }
 

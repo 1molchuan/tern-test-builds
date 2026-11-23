@@ -14,7 +14,6 @@ mod common;
 
 use std::fmt;
 
-use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	editor::{CLIP_TYPE, Command, Editor, MenuFacts},
@@ -27,6 +26,7 @@ use stencil_canvas::{
 };
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::Theme;
+use stencil_math::{DVec2, Vec2};
 use stencil_system::{DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System};
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
@@ -73,7 +73,7 @@ pub struct App {
 #[derive(Clone, Copy)]
 struct ScenarioPen {
 	/// Viewport point.
-	at:       [f32; 2],
+	at:       Vec2,
 	/// Pressure while down.
 	pressure: f32,
 	/// Touching the surface.
@@ -213,7 +213,7 @@ impl App {
 
 	/// The scenario pen touching with `pressure` (0 hovering), tilted
 	/// `[tiltX, tiltY]` degrees.
-	const fn pen_pointer(pressure: f32, tilt: [f32; 2]) -> Pointer {
+	const fn pen_pointer(pressure: f32, tilt: Vec2) -> Pointer {
 		Pointer {
 			kind: PointerType::Pen,
 			id: PEN_ID,
@@ -613,13 +613,13 @@ impl WorldCommand for World {
 			},
 			Self::PenDown { x, y, pressure } => {
 				let pressure = pressure.unwrap_or(PEN_PRESSURE);
-				app.pen = Some(ScenarioPen { at: [x, y], pressure, down: true });
+				app.pen = Some(ScenarioPen { at: Vec2::new(x, y), pressure, down: true });
 				app.input(InputEvent::PointerDown {
 					x,
 					y,
 					button: PointerButton::Primary,
 					clicks: 1,
-					pointer: App::pen_pointer(pressure, [0.0; 2]),
+					pointer: App::pen_pointer(pressure, Vec2::ZERO),
 					mods: Modifiers::default(),
 				});
 				return Ok(Settle::After(16.0));
@@ -632,23 +632,23 @@ impl WorldCommand for World {
 					let t = i as f32 / steps as f32;
 					let lerp = |a: f32, b: f32| a + (b - a) * t;
 					app.input(InputEvent::PointerMove {
-						x:       lerp(from.at[0], x),
-						y:       lerp(from.at[1], y),
-						pointer: App::pen_pointer(lerp(from.pressure, to), [0.0; 2]),
+						x:       lerp(from.at.x, x),
+						y:       lerp(from.at.y, y),
+						pointer: App::pen_pointer(lerp(from.pressure, to), Vec2::ZERO),
 						mods:    Modifiers::default(),
 					});
 				}
-				app.pen = Some(ScenarioPen { at: [x, y], pressure: to, down: true });
+				app.pen = Some(ScenarioPen { at: Vec2::new(x, y), pressure: to, down: true });
 				return Ok(Settle::After(16.0));
 			},
 			Self::PenUp => {
 				let pen = app.pen_down("pen up")?;
 				app.pen = Some(ScenarioPen { down: false, ..pen });
 				app.input(InputEvent::PointerUp {
-					x:       pen.at[0],
-					y:       pen.at[1],
+					x:       pen.at.x,
+					y:       pen.at.y,
 					button:  PointerButton::Primary,
-					pointer: App::pen_pointer(0.0, [0.0; 2]),
+					pointer: App::pen_pointer(0.0, Vec2::ZERO),
 					mods:    Modifiers::default(),
 				});
 				return Ok(Settle::After(16.0));
@@ -657,11 +657,12 @@ impl WorldCommand for World {
 				if app.pen.is_some_and(|p| p.down) {
 					return Err(CommandError::Failed("pen hover: the pen is down".into()));
 				}
-				app.pen = Some(ScenarioPen { at: [x, y], pressure: 0.0, down: false });
+				app.pen =
+					Some(ScenarioPen { at: Vec2::new(x, y), pressure: 0.0, down: false });
 				app.input(InputEvent::PointerMove {
 					x,
 					y,
-					pointer: App::pen_pointer(0.0, [tx.unwrap_or(0.0), ty.unwrap_or(0.0)]),
+					pointer: App::pen_pointer(0.0, Vec2::new(tx.unwrap_or(0.0), ty.unwrap_or(0.0))),
 					mods: Modifiers::default(),
 				});
 				return Ok(Settle::After(16.0));

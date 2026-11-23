@@ -302,9 +302,9 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 		ui.set_attr(link, "title", "Reveal in Elements");
 		ui.append_text(link, &w.label);
 		ui.append(meta, link);
-		let [x, y, wd, h] = w.rect;
+		let r = w.rect;
 		let geo = ui.create(Tag::Span);
-		ui.append_text(geo, &format!("{wd:.0} × {h:.0} at {x:.0}, {y:.0}"));
+		ui.append_text(geo, &format!("{:.0} × {:.0} at {:.0}, {:.0}", r.w, r.h, r.x, r.y));
 		ui.append(meta, geo);
 		ui.append(row, meta);
 		ui.append(list, row);

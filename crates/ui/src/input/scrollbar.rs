@@ -10,7 +10,7 @@
 
 use super::{Drag, scroll};
 use crate::{
-	Document, NodeId,
+	Document, NodeId, gfx,
 	paint::{
 		scrollbar::{Bar, bars_local},
 		to_local,
@@ -24,26 +24,21 @@ use crate::{
 pub(super) fn at(
 	doc: &Document,
 	hit: Option<NodeId>,
-	pos: [f32; 2],
-) -> Option<(NodeId, usize, Bar, [f32; 2])> {
+	pos: gfx::Vec2,
+) -> Option<(NodeId, usize, Bar, gfx::Vec2)> {
 	let _span = tracing::trace_span!("scrollbar_hit").entered();
 	doc.inclusive_ancestors(hit?).find_map(|node| {
 		let bars = bars_local(doc, node);
 		if bars == [None; 2] {
 			return None;
 		}
-		let local = to_local(doc, node, pos[0], pos[1])?;
+		let local = to_local(doc, node, pos.x, pos.y)?;
 		(0..2).find_map(|axis| {
 			bars[axis]
-				.filter(|bar| contains(&bar.grab, local))
+				.filter(|bar| bar.grab.contains(local))
 				.map(|bar| (node, axis, bar, local))
 		})
 	})
-}
-
-/// Whether `r` holds point `p`.
-fn contains(r: &crate::gfx::Rect, p: [f32; 2]) -> bool {
-	p[0] >= r.x && p[0] < r.right() && p[1] >= r.y && p[1] < r.bottom()
 }
 
 /// Makes `node` the container whose scrollbar the pointer holds
@@ -90,7 +85,7 @@ pub(super) fn press(
 	node: NodeId,
 	axis: usize,
 	bar: Bar,
-	local: [f32; 2],
+	local: gfx::Vec2,
 ) -> Drag {
 	doc.input.cancel_wheel(node);
 	let (start, len) = span(&bar.thumb, axis);
@@ -105,24 +100,24 @@ pub(super) fn press(
 
 /// The thumb of `node` along `axis`, grabbed `grab` CSS px from its start,
 /// follows the pointer at `local` (container coordinates).
-fn drag(doc: &mut Document, node: NodeId, axis: usize, grab: f32, local: [f32; 2]) {
+fn drag(doc: &mut Document, node: NodeId, axis: usize, grab: f32, local: gfx::Vec2) {
 	let Some(bar) = bars_local(doc, node)[axis] else {
 		return;
 	};
 	let (track, _) = span(&bar.track, axis);
 	let to = bar.offset_at(axis, local[axis] - grab - track);
-	let mut delta = [0.0; 2];
+	let mut delta = gfx::Vec2::ZERO;
 	delta[axis] = to - doc.node(node).scroll[axis];
 	scroll::scroll_alone(doc, node, delta);
 }
 
 /// The pointer moved to viewport `pos` while dragging the thumb of `node`.
-pub(super) fn moved(doc: &mut Document, node: NodeId, axis: usize, grab: f32, pos: [f32; 2]) {
+pub(super) fn moved(doc: &mut Document, node: NodeId, axis: usize, grab: f32, pos: gfx::Vec2) {
 	let _span = tracing::trace_span!("scrollbar_drag", id = ?node, axis).entered();
 	if !doc.contains(node) {
 		return;
 	}
-	if let Some(local) = to_local(doc, node, pos[0], pos[1]) {
+	if let Some(local) = to_local(doc, node, pos.x, pos.y) {
 		drag(doc, node, axis, grab, local);
 	}
 }

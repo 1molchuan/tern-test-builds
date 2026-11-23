@@ -40,7 +40,8 @@ use std::ops::Range;
 use stencil_textbuf::EditKind;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Key, KeyPress, Modifiers, NodeId, PointerButton,
-	ScrollBehavior, Tag, Ui, gfx::Rect,
+	ScrollBehavior, Tag, Ui,
+	gfx::{Rect, Size, Vec2},
 };
 
 use crate::edit::{
@@ -786,11 +787,11 @@ impl Editor {
 		let Some(drag) = self.drag else {
 			return false;
 		};
-		let (x, y) = match input::scroller(ui, self.view.root()) {
+		let at = match input::scroller(ui, self.view.root()) {
 			Some(s) => input::autoscroll(ui, s, x, y),
-			None => (x, y),
+			None => Vec2::new(x, y),
 		};
-		let Some(at) = self.view.pos_at_coords(ui, x, y) else {
+		let Some(at) = self.view.pos_at_coords(ui, at.x, at.y) else {
 			return true;
 		};
 		let doc = self.state.doc.clone();
@@ -1544,7 +1545,7 @@ impl Editor {
 	/// opens beside it).
 	fn sync_caret<A: 'static>(&self, ui: &mut Ui<A>) {
 		if let Some(r) = self.head_rect(ui) {
-			let rect = Rect::new(r.x, r.y, r.w.max(1.0), r.h.max(1.0));
+			let rect = Rect::from_origin_size(r.origin(), r.size().max(Size::new(1.0, 1.0)));
 			ui.set_edit_caret(self.view.root(), rect);
 		}
 	}

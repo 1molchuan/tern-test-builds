@@ -488,7 +488,9 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 		fills.push(arc);
 	}
 	for mark in &d.marks {
-		let ((x1, y1), (x2, y2)) = ring_mark(mark.at, 8.0, 8.0, RING_R - 2.2, RING_R + 1.6);
+		let (a, b) = ring_mark(mark.at, 8.0, 8.0, RING_R - 2.2, RING_R + 1.6);
+		let (x1, y1) = (a.x, a.y);
+		let (x2, y2) = (b.x, b.y);
 		let line = ui.create(Tag::Line);
 		ui.add_class(line, "mark");
 		ui.set_attr(line, "x1", x1);

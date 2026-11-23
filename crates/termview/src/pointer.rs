@@ -323,7 +323,7 @@ fn grid_press<A: 'static>(
 			grid.mouse.mode = SelectionMode::Char;
 		},
 	}
-	grid.mouse.pointer = Some((ev.x, ev.y));
+	grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
 	grid.draw(ui, term);
 	Pressed::Done
 }
@@ -336,16 +336,16 @@ fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
 		return;
 	};
 	grid.mouse.auto = false;
-	let (Some((x, y)), Some(m)) = (grid.mouse.pointer, grid.sizing.metrics) else {
+	let (Some(p), Some(m)) = (grid.mouse.pointer, grid.sizing.metrics) else {
 		return;
 	};
-	let (up, beyond) = grid.beyond(ui, y);
+	let (up, beyond) = grid.beyond(ui, p.y);
 	let lines = i32::try_from(scrollbar::auto_lines(beyond, m.h)).unwrap_or(0);
 	if lines == 0 {
 		return;
 	}
 	grid.scroll_by(ui, term, if up { lines } else { -lines });
-	if let Some((at, _)) = grid.cell_at(ui, term, x, y) {
+	if let Some((at, _)) = grid.cell_at(ui, term, p.x, p.y) {
 		term.screen_mut().extend_selection(at, grid.mouse.mode);
 	}
 	grid.draw(ui, term);
@@ -382,8 +382,8 @@ pub fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			touch.speed = touch.speed.mul_add(0.4, dy / dt * 0.6);
 			touch.last = ev.time;
 		}
-		let (x0, y0) = touch.start;
-		touch.panned |= (ev.x - x0).hypot(ev.y - y0) > ui.host_config().tuning.touch_slop;
+		let start = touch.start;
+		touch.panned |= Vec2::new(ev.x, ev.y).distance(start) > ui.host_config().tuning.touch_slop;
 		if touch.panned {
 			scroll_by(ui, grid, term, id, ev, dy, true);
 		}
@@ -396,7 +396,7 @@ pub fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		return;
 	};
 	if grid.mouse.pointer.is_some() {
-		grid.mouse.pointer = Some((ev.x, ev.y));
+		grid.mouse.pointer = Some(Vec2::new(ev.x, ev.y));
 		term.screen_mut().extend_selection(at, grid.mouse.mode);
 		grid.draw(ui, term);
 		if !grid.mouse.auto && grid.beyond(ui, ev.y).1 > 0.0 {

@@ -15,14 +15,14 @@ use std::sync::{
 	atomic::{AtomicU64, Ordering},
 };
 
-use glam::{DAffine2, DVec2};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
+use stencil_math::{DAffine2, DSize, DVec2};
 
 pub use self::history::{Entry, History, Write};
 use self::spatial::Grid;
 use crate::{
-	geom::{self, Rect},
+	geom::{self, DRect},
 	model::{Asset, AssetId, Change, Id, Kind, Meta, Op, Records, Shape, Snapshot},
 };
 
@@ -158,11 +158,11 @@ impl Doc {
 	/// A group without descendants has an empty rectangle at its origin; an
 	/// absent shape the default rectangle.
 	#[must_use]
-	pub fn bounds(&self, id: Id) -> Rect {
+	pub fn bounds(&self, id: Id) -> DRect {
 		self.derived.nodes.get(&id).map_or_default(|n| {
 			n.bounds.unwrap_or_else(|| {
 				let origin = n.transform.translation;
-				Rect::new(origin.x, origin.y, 0.0, 0.0)
+				DRect::from_origin_size(origin, DSize::ZERO)
 			})
 		})
 	}
@@ -171,7 +171,7 @@ impl Doc {
 	/// [`Doc::bounds`]); `None` when nothing has bounds. Kept until the next
 	/// change, so the camera asks it on every input for free.
 	#[must_use]
-	pub fn content(&self) -> Option<Rect> {
+	pub fn content(&self) -> Option<DRect> {
 		*self.derived.content.get_or_init(|| {
 			self
 				.children(None)
@@ -183,7 +183,7 @@ impl Doc {
 
 	/// The non-group shapes whose page bounds meet `area`, appended to `out`
 	/// in no particular order.
-	pub fn query(&self, area: Rect, out: &mut Vec<Id>) {
+	pub fn query(&self, area: DRect, out: &mut Vec<Id>) {
 		self.derived.grid.query(area, out);
 	}
 
@@ -242,7 +242,7 @@ struct Node {
 	/// Local → page.
 	transform: DAffine2,
 	/// Page bounds; `None` for a group without descendants.
-	bounds:    Option<Rect>,
+	bounds:    Option<DRect>,
 	/// The clock when anything it paints last changed.
 	stamp:     u64,
 }
@@ -270,7 +270,7 @@ struct Derived {
 	on_cycle:   HashSet<Id>,
 	paint:      OnceLock<Paint>,
 	/// [`Doc::content`], computed on first ask after a change.
-	content:    OnceLock<Option<Rect>>,
+	content:    OnceLock<Option<DRect>>,
 	clock:      u64,
 	look_stamp: u64,
 }

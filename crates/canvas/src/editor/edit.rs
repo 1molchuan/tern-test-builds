@@ -8,11 +8,11 @@
 //! keep up. Ending an edit keeps what was typed (Escape too, as in tldraw
 //! and Freeform); undo takes the whole edit back.
 
-use glam::DVec2;
+use stencil_math::{DSize, DVec2};
 
 use super::{Core, Editing, Measure};
 use crate::{
-	geom::{self, Rect},
+	geom::{self, DRect},
 	model::{Align, Change, Form, Id, Kind, Look, Meta, Op, Shape, TextStyle},
 	render::ARROW_LABEL_SIZE,
 };
@@ -44,7 +44,7 @@ pub(super) fn open(core: &Core, id: Id, fresh: bool) -> Option<Editing> {
 
 /// Where `shape`'s text lays out, locally: its style, box, wrap width and
 /// whether it shrinks to fit the box.
-fn area(shape: &Shape) -> Option<(TextStyle, Rect, Option<f64>, bool)> {
+fn area(shape: &Shape) -> Option<(TextStyle, DRect, Option<f64>, bool)> {
 	Some(match &shape.kind {
 		Kind::Text(t) => {
 			let area = geom::frame(shape);
@@ -72,7 +72,7 @@ fn area(shape: &Shape) -> Option<(TextStyle, Rect, Option<f64>, bool)> {
 				..TextStyle::default()
 			};
 			let at = geom::arrow_label_at(a);
-			let area = geom::label_box(a).unwrap_or_else(|| Rect::new(at.x, at.y, 0.0, 0.0));
+			let area = geom::label_box(a).unwrap_or_else(|| DRect::from_origin_size(at, DSize::ZERO));
 			(style, area, None, false)
 		},
 		_ => return None,
@@ -221,6 +221,7 @@ pub fn refit_all(core: &Core, look: Look, measure: &mut dyn Measure) -> Vec<Op> 
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::Vec2;
 	use stencil_ui::{Key, Modifiers, PointerType};
 
 	use super::*;
@@ -357,7 +358,7 @@ mod tests {
 			button: Button::Primary,
 			pos: DVec2::new(80.0, 50.0),
 			pressure: 0.5,
-			tilt: [0.0; 2],
+			tilt: Vec2::ZERO,
 			mods: Modifiers::default(),
 			time,
 			clicks,

@@ -187,7 +187,7 @@ pub struct PointerSample {
 	/// Normalized pressure `0..=1`, as [`Pointer::pressure`].
 	pub pressure: f32,
 	/// Pen tilt in degrees, as [`Pointer::tilt`].
-	pub tilt:     [f32; 2],
+	pub tilt:     gfx::Vec2,
 	/// When, in document time ms (like [`Event::time`]).
 	pub time:     f64,
 }
@@ -201,7 +201,7 @@ pub struct Pencil {
 	pub preferred: PencilAction,
 	/// Where the Pencil hovered over the window (viewport CSS px), when the
 	/// host knows; [`Event::x`] and [`Event::y`] carry it too.
-	pub hover:     Option<[f32; 2]>,
+	pub hover:     Option<gfx::Vec2>,
 }
 
 /// What made a [`EventKind::Swipe`] ([`Event::swipe_kind`]).
@@ -362,7 +362,7 @@ pub struct Event {
 	/// Wheel deltas in CSS px (web convention). Unlike the DOM's, a `Wheel`
 	/// handler may rewrite them: the default scroll moves by what they hold
 	/// after dispatch (a tab strip turning a vertical wheel sideways).
-	pub delta:        [f32; 2],
+	pub delta:        gfx::Vec2,
 	/// Whether wheel deltas are pixel-precise (trackpad).
 	pub precise:      bool,
 	/// Modifier keys.
@@ -435,7 +435,7 @@ impl Event {
 			swipe_kind: SwipeKind::Scroll,
 			progress: 0.0,
 			clicks: 0,
-			delta: [0.0, 0.0],
+			delta: gfx::Vec2::ZERO,
 			precise: false,
 			mods: Modifiers {
 				shift:     false,
@@ -642,7 +642,7 @@ pub struct WheelEvent<'a> {
 	/// Pointer position in viewport CSS px.
 	pub y:        f32,
 	/// The event's deltas in CSS px ([`Event::delta`]).
-	pub delta:    &'a mut [f32; 2],
+	pub delta:    &'a mut gfx::Vec2,
 	/// Whether the deltas are pixel-precise (trackpad).
 	pub precise:  bool,
 	/// Gesture phase of a trackpad scroll.
@@ -689,7 +689,7 @@ pub struct NodeInput {
 	/// the start, positive past the end): a touch pan stretching past an edge,
 	/// or momentum overshooting one, until it springs back. Paint only
 	/// ([`crate::Node::painted_scroll`]); the scroll offset stays in range.
-	pub overscroll:       [f32; 2],
+	pub overscroll:       gfx::Vec2,
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
 	ime_off:              bool,
@@ -880,9 +880,9 @@ impl std::fmt::Debug for dyn SourceCopy {
 /// hosts drop it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EditMenu {
-	/// What the menu points at, `[x, y, w, h]` in viewport CSS px (the
-	/// caret, the selection): it shows beside it, never over it.
-	pub rect:       [f32; 4],
+	/// What the menu points at in viewport CSS px (the caret, the
+	/// selection): it shows beside it, never over it.
+	pub rect:       gfx::Rect,
 	/// Copy is offered (something is selected).
 	pub copy:       bool,
 	/// Cut is offered (something editable is selected).
@@ -898,7 +898,7 @@ pub struct EditMenu {
 enum Loupe {
 	#[default]
 	Unchanged,
-	Show([f32; 2]),
+	Show(gfx::Vec2),
 	Hide,
 }
 
@@ -922,7 +922,7 @@ pub struct InputState {
 	dismissals: u64,
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
-	pub(crate) caret: Option<[f32; 4]>,
+	pub(crate) caret: Option<gfx::Rect>,
 	/// The focused element.
 	pub(crate) focused: Option<NodeId>,
 	/// Current document text selection.
@@ -995,7 +995,7 @@ pub struct InputState {
 	/// drags ([`scrollbar`]).
 	bar: Option<NodeId>,
 	/// Last pointer position in the window.
-	pointer: Option<[f32; 2]>,
+	pointer: Option<gfx::Vec2>,
 	/// Changes that can affect a still pointer's target since the last hit
 	/// test ([`InputState::moved`], [`InputState::moved_inside`]).
 	moved: Vec<HoverMove>,
@@ -1110,7 +1110,7 @@ impl InputState {
 
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
-	pub const fn caret(&self) -> Option<[f32; 4]> {
+	pub const fn caret(&self) -> Option<gfx::Rect> {
 		self.caret
 	}
 
@@ -1173,13 +1173,13 @@ impl InputState {
 	/// The pointer behind the press [`InputState::pressed`] reports and its
 	/// last position in viewport CSS px (the press point, updated by its
 	/// moves; drivers synthesize a swallowed touch release there).
-	pub fn pressed_pointer(&self) -> Option<(Pointer, [f32; 2])> {
+	pub fn pressed_pointer(&self) -> Option<(Pointer, gfx::Vec2)> {
 		self.press.map(|press| (press.pointer, press.pos))
 	}
 
 	/// The last pointer position in viewport CSS px (`None` after the
 	/// pointer left the window).
-	pub const fn pointer(&self) -> Option<[f32; 2]> {
+	pub const fn pointer(&self) -> Option<gfx::Vec2> {
 		self.pointer
 	}
 
@@ -1376,7 +1376,7 @@ struct Press {
 	/// The pointer that pressed.
 	pointer:  Pointer,
 	/// Its last position (viewport CSS px).
-	pos:      [f32; 2],
+	pos:      gfx::Vec2,
 	/// A handler prevented the `PointerDown` or a `PointerMove`: the document
 	/// handles the drag (a touch does not pan).
 	claimed:  bool,
@@ -1497,7 +1497,7 @@ pub(crate) fn focusable(doc: &Document, node: NodeId) -> bool {
 /// The user-scrollable range of `node`: the maximum offset `[left, top]` and
 /// which axes the user may scroll (`overflow: auto | scroll`); `None` unless
 /// it is a scroll container with something to scroll.
-pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<([f32; 2], [bool; 2])> {
+pub(crate) fn scroll_range(doc: &Document, node: NodeId) -> Option<(gfx::Vec2, [bool; 2])> {
 	scroll::scroller(doc, node).map(|s| (s.max, s.user))
 }
 
@@ -1550,7 +1550,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 /// its running smooth scroll, wheel glide and snap tracking move with it, so
 /// they land on the content they were heading for, and an anchored Scroll
 /// event is queued.
-pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
 	smooth::shift(doc, node, delta);
 	wheel_smooth::shift(doc, node, delta);
 	snap::shift(doc, node, delta);
@@ -1706,7 +1706,7 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	// A drag released beyond the window's edge leaves the pointer there
 	// (no exit follows): what moved waits for it to come back.
 	let crate::gfx::Size { w, h } = doc.viewport;
-	if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > w || pos[1] > h {
+	if pos.x < 0.0 || pos.y < 0.0 || pos.x > w || pos.y > h {
 		return false;
 	}
 	if let Some(until) = input.hover_held(doc.now) {
@@ -1732,7 +1732,7 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 		}
 		return false;
 	}
-	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]).pointer);
+	let hit = pointer::target(doc, hit_test(doc, pos.x, pos.y).pointer);
 	let before = doc.input.hovered;
 	pointer::hover(app, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
 	dispatch::flush_pending(app);
@@ -1815,15 +1815,15 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 	}
 	let handled = match event {
 		InputEvent::PointerMove { x, y, pointer, mods } => {
-			if let Some(ran) = handles::moved(app, pointer.id, [x, y]) {
+			if let Some(ran) = handles::moved(app, pointer.id, gfx::Vec2::new(x, y)) {
 				return finish(app, ran);
 			}
 			let target = hit(app, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
 			app.ui().input.hover_settled();
-			scroll::end_ticks(app.ui(), Some([x, y]));
+			scroll::end_ticks(app.ui(), Some(gfx::Vec2::new(x, y)));
 			let p = pointer::PointerInput {
-				pos: [x, y],
+				pos: gfx::Vec2::new(x, y),
 				button: PointerButton::Primary,
 				clicks: 0,
 				pointer,
@@ -1838,11 +1838,11 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			}
 		},
 		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
-			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
+			let p = pointer::PointerInput { pos: gfx::Vec2::new(x, y), button, clicks, pointer, mods };
 			// Selection handles take a finger's press before anything under
 			// them.
 			let direct = touch::takes(app.ui(), &p, true) && button == PointerButton::Primary;
-			if direct && handles::grab(app.ui(), pointer.id, [x, y]) {
+			if direct && handles::grab(app.ui(), pointer.id, gfx::Vec2::new(x, y)) {
 				return finish(app, true);
 			}
 			handles::pressed(app.ui(), direct);
@@ -1862,7 +1862,8 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 				return finish(app, ran);
 			}
 			let target = hit(app, x, y);
-			let p = pointer::PointerInput { pos: [x, y], button, clicks: 0, pointer, mods };
+			let p =
+				pointer::PointerInput { pos: gfx::Vec2::new(x, y), button, clicks: 0, pointer, mods };
 			if touch::takes(app.ui(), &p, false) {
 				touch::up(app, target, p)
 			} else {
@@ -1877,7 +1878,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			} else {
 				hit(app, x, y)
 			};
-			gesture::magnify(app, target, [x, y], scale, phase)
+			gesture::magnify(app, target, gfx::Vec2::new(x, y), scale, phase)
 		},
 		InputEvent::Rotate { x, y, degrees, phase } => {
 			let target = if starts(phase) {
@@ -1885,22 +1886,22 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 			} else {
 				hit(app, x, y)
 			};
-			gesture::rotate(app, target, [x, y], degrees, phase)
+			gesture::rotate(app, target, gfx::Vec2::new(x, y), degrees, phase)
 		},
 		InputEvent::SmartMagnify { x, y } => {
 			let target = hit_dismissing(app, x, y);
-			gesture::smart_magnify(app, target, [x, y])
+			gesture::smart_magnify(app, target, gfx::Vec2::new(x, y))
 		},
 		InputEvent::Swipe { x, y, direction } => {
 			let target = hit(app, x, y);
-			swipe::discrete(app, target, [x, y], direction)
+			swipe::discrete(app, target, gfx::Vec2::new(x, y), direction)
 		},
 		InputEvent::FingerSwipe { x, y, dx, dy, phase } => {
 			let target = hit(app, x, y);
-			swipe::fingers(app, target, [x, y], [dx, dy], phase)
+			swipe::fingers(app, target, gfx::Vec2::new(x, y), gfx::Vec2::new(dx, dy), phase)
 		},
 		InputEvent::Pressure { x, y, stage, pressure } => {
-			gesture::pressure(app, [x, y], stage, pressure)
+			gesture::pressure(app, gfx::Vec2::new(x, y), stage, pressure)
 		},
 		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
@@ -1911,8 +1912,9 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 				app.ui().flush();
 			}
 			let scale = app.ui().host.prefs.wheel_scale;
-			let delta = [dx * scale, dy * scale];
-			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
+			let delta = gfx::Vec2::new(dx * scale, dy * scale);
+			let wheel =
+				scroll::Wheel { pos: gfx::Vec2::new(x, y), delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).
 			let ran = scroll::wheel(app, |doc| hit_test(doc, x, y), wheel);
 			kinetic::track(app.ui(), &wheel);
@@ -1925,7 +1927,9 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		InputEvent::Preedit { text, cursor } => keys::preedit(app, Preedit { text, cursor }),
 		InputEvent::Command(command) => keys::command(app, command),
 		InputEvent::Select { anchor, focus } => host_text::select(app, anchor, focus),
-		InputEvent::FocusField { node, x, y } => host_text::focus_field(app.ui(), node, [x, y]),
+		InputEvent::FocusField { node, x, y } => {
+			host_text::focus_field(app.ui(), node, gfx::Vec2::new(x, y))
+		},
 		InputEvent::WindowFocus(focused) => {
 			let doc: &mut Document = app.ui();
 			doc.input.window_blurred = !focused;
@@ -1943,14 +1947,14 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		},
 		InputEvent::DragEnter { x, y, kinds, allowed, mods } => {
 			let target = hit(app, x, y);
-			drag::enter(app, target, [x, y], kinds, allowed, mods)
+			drag::enter(app, target, gfx::Vec2::new(x, y), kinds, allowed, mods)
 		},
 		InputEvent::DragOver { x, y, allowed, mods } => {
 			let target = hit(app, x, y);
-			drag::over(app, target, [x, y], allowed, mods)
+			drag::over(app, target, gfx::Vec2::new(x, y), allowed, mods)
 		},
 		InputEvent::DragLeave => drag::leave(app),
-		InputEvent::Drop { x, y, data, op } => drag::drop(app, [x, y], data, op),
+		InputEvent::Drop { x, y, data, op } => drag::drop(app, gfx::Vec2::new(x, y), data, op),
 		InputEvent::DragEnd(op) => drag::end(app, op),
 	};
 	finish(app, handled)

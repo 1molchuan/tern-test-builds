@@ -65,9 +65,9 @@ fn repeating_radial_gradient_repeats_its_rings_out_to_the_box_edge() {
 }
 
 /// The point `r` px from `center` at `deg` degrees clockwise from up.
-fn polar(center: [f32; 2], r: f32, deg: f32) -> (u32, u32) {
+fn polar(center: gfx::Vec2, r: f32, deg: f32) -> (u32, u32) {
 	let a = deg.to_radians();
-	((center[0] + r * a.sin()) as u32, (center[1] - r * a.cos()) as u32)
+	((center.x + r * a.sin()) as u32, (center.y - r * a.cos()) as u32)
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn conic_gradient_sweeps_clockwise_from_its_start_angle_around_its_center() {
 		let px = image.pixel(x, y).0;
 		(0..3).all(|c| px[c].abs_diff(want[c]) < 16)
 	};
-	let c = [30.0, 60.0];
+	let c = gfx::Vec2::new(30.0, 60.0);
 	assert!(is(polar(c, 25.0, 110.0), [255, 0, 0]), "right, a little down: the first quarter");
 	assert!(is(polar(c, 25.0, 200.0), [0, 255, 0]), "down, a little left: the second");
 	assert!(is(polar(c, 25.0, 290.0), [0, 0, 255]), "left, a little up: the third");
@@ -126,7 +126,7 @@ fn repeating_conic_gradients_and_conic_masks_sweep_around_their_center() {
 	};
 	let white = |(x, y): (u32, u32)| image.pixel(x, y).0.iter().all(|&c| c > 240);
 	// Spokes: a 72° period, red for its first 36°.
-	let c = [60.0, 60.0];
+	let c = gfx::Vec2::new(60.0, 60.0);
 	assert!(shown(polar(c, 40.0, 18.0), 0), "first spoke");
 	assert!(white(polar(c, 40.0, 54.0)), "first gap");
 	assert!(shown(polar(c, 40.0, 90.0), 0), "the spoke repeats a period on");

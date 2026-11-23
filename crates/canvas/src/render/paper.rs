@@ -6,9 +6,9 @@
 //! only over an opaque backdrop, and a transparent tile turned highlighter
 //! ink over bare page gray.
 
-use glam::DVec2;
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
+use stencil_math::{DVec2, Size, Vec2};
 
 use crate::model::Paper;
 
@@ -52,49 +52,49 @@ pub(super) fn draw(
 	// Where page multiples of the spacing land, relative to the rect.
 	let phase = (-corner).rem_euclid(DVec2::splat(spacing));
 	let [px, py] = [phase.x as f32, phase.y as f32];
-	let tile = |origin: [f32; 2]| gfx::Tile {
+	let tile = |origin: Vec2| gfx::Tile {
 		origin,
-		size: [s, s],
+		size: Size::new(s, s),
 		repeat: [true, true],
-		spacing: [0.0; 2],
+		spacing: Vec2::splat(0.0),
 	};
 	match paper {
 		Paper::Dots => {
 			let r = DOT + 0.5;
 			let paint = gfx::Paint::Radial(gfx::RadialGradient {
-				center:    [s * 0.5, s * 0.5],
-				radius:    [r, r],
+				center:    Vec2::new(s * 0.5, s * 0.5),
+				radius:    Vec2::new(r, r),
 				stops:     vec![
 					gfx::Stop { offset: 0.0, color: ink },
 					gfx::Stop { offset: (DOT - 0.5) / r, color: ink },
 					gfx::Stop { offset: 1.0, color: clear },
 				],
 				repeating: false,
-				tile:      Some(tile([px - s * 0.5, py - s * 0.5])),
+				tile:      Some(tile(Vec2::new(px - s * 0.5, py - s * 0.5))),
 			});
 			scene.fill(rect, gfx::Radii::ZERO, &paint);
 		},
 		Paper::Grid | Paper::Lines => {
-			let band = |start: [f32; 2], end: [f32; 2], origin: [f32; 2]| {
+			let band = |start: Vec2, end: Vec2, origin: Vec2| {
 				let edge = LINE / s;
 				gfx::Paint::Linear(gfx::LinearGradient {
-					start,
-					end,
-					stops: vec![
+					start:     Vec2::from(start.to_array()),
+					end:       Vec2::from(end.to_array()),
+					stops:     vec![
 						gfx::Stop { offset: 0.0, color: ink },
 						gfx::Stop { offset: edge, color: ink },
 						gfx::Stop { offset: edge, color: clear },
 						gfx::Stop { offset: 1.0, color: clear },
 					],
 					repeating: false,
-					tile: Some(tile(origin)),
+					tile:      Some(tile(origin)),
 				})
 			};
 			let half = LINE * 0.5;
-			let rows = band([0.0, 0.0], [0.0, s], [px, py - half]);
+			let rows = band(Vec2::new(0.0, 0.0), Vec2::new(0.0, s), Vec2::new(px, py - half));
 			scene.fill(rect, gfx::Radii::ZERO, &rows);
 			if paper == Paper::Grid {
-				let cols = band([0.0, 0.0], [s, 0.0], [px - half, py]);
+				let cols = band(Vec2::new(0.0, 0.0), Vec2::new(s, 0.0), Vec2::new(px - half, py));
 				scene.fill(rect, gfx::Radii::ZERO, &cols);
 			}
 		},

@@ -18,7 +18,7 @@
 //! footprint where it would draw: a faint dot of the ink, or the
 //! highlighter's chisel.
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use super::{
@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
 	editor::{Core, Pointer, WIDTHS},
-	geom::{self, Rect},
+	geom::{self, DRect},
 	ink::{self, Drawing, Sample},
 	model::{
 		Arrow, Change, Color, Geo, Head, Heads, Id, Kind, Label, Line, Op, Pen, Route, Terminal,
@@ -251,12 +251,12 @@ fn scratched(core: &Core, drawing: &Drawing, ms: f64) -> Vec<Id> {
 	if !recognize::is_scratch_out(&points, ms, core.camera.zoom) {
 		return Vec::new();
 	}
-	let Some(area) = Rect::from_points(points.iter().copied()) else {
+	let Some(area) = DRect::from_points(points.iter().copied()) else {
 		return Vec::new();
 	};
 	let margin = f64::from(drawing.params().size) * 0.5;
 	let mut near = Vec::new();
-	core.doc.query(area.inflate(margin), &mut near);
+	core.doc.query(area.outset(margin), &mut near);
 	near.retain(|&id| {
 		let Some(Kind::Ink(stroke)) = core.doc.shape(id).map(|s| &s.kind) else {
 			return false;

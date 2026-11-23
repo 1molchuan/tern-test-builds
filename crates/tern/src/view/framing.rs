@@ -50,6 +50,6 @@ impl Framing {
 		if let Some((width, paint)) = &self.rim {
 			scene.ring(bounds, radii, *width, paint);
 		}
-		Composed { scene, size: [fw, fh], clear: stencil_ui::color::Rgba::TRANSPARENT }
+		Composed { scene, size: gfx::Size::new(fw, fh), clear: stencil_ui::color::Rgba::TRANSPARENT }
 	}
 }

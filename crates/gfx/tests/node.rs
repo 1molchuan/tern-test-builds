@@ -6,7 +6,7 @@ use std::sync::{
 	atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-use stencil_color::{Rgba, Rgba8};
+use stencil_color::{PremulRgba, Rgba, Rgba8};
 use stencil_gfx::{
 	GlyphImage, GlyphKey, GlyphSource, Gpu, NodeEncode, NodeUpload, Radii, Rect, RenderNode,
 	Renderer, Scene,
@@ -24,7 +24,7 @@ impl GlyphSource for NoGlyphs {
 /// Clears its target to a color, counting its uploads and encodes.
 struct Flat {
 	version:  AtomicU64,
-	color:    [f32; 4],
+	color:    Rgba,
 	prepared: AtomicU32,
 	encoded:  AtomicU32,
 	/// The size of the last encode.
@@ -44,10 +44,11 @@ impl RenderNode for Flat {
 		self.encoded.fetch_add(1, Ordering::Relaxed);
 		*self.px.lock() = px;
 		// The clear is the whole render.
-		drop(
-			cx.commands
-				.pass(&PassDesc::new("test node", target, Load::Clear(self.color))),
-		);
+		drop(cx.commands.pass(&PassDesc::new(
+			"test node",
+			target,
+			Load::Clear(PremulRgba(self.color.0)),
+		)));
 	}
 }
 
@@ -57,7 +58,7 @@ fn a_node_is_drawn_once_and_reused_while_its_version_and_size_hold() {
 	let mut renderer = Renderer::new(&gpu);
 	let flat = Arc::new(Flat {
 		version:  AtomicU64::new(1),
-		color:    [0.0, 0.5, 1.0, 1.0],
+		color:    Rgba::new(0.0, 0.5, 1.0, 1.0),
 		prepared: AtomicU32::new(0),
 		encoded:  AtomicU32::new(0),
 		px:       parking_lot::Mutex::new([0; 2]),

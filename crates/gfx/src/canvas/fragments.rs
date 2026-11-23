@@ -2,6 +2,7 @@
 //! planning threads that render them in parallel.
 
 use super::*;
+use crate::{Size, Vec2};
 
 mod levels;
 mod planners;
@@ -15,7 +16,7 @@ pub struct FragCanvas {
 	/// Version of the recording last planned.
 	pub(super) version:     u64,
 	/// Logical size of the recording last planned.
-	pub(super) size:        [f32; 2],
+	pub(super) size:        Size,
 	/// Texels per local px of the canvas target.
 	pub(super) scale:       f32,
 	/// Raster scale the references wanted at the last plan (settle tracking).
@@ -356,7 +357,8 @@ impl WindowGraph {
 				}
 				// Visibility uses the original arc's size even when a
 				// publication overrides the recording it draws.
-				visible &= old.size.map(f32::to_bits) == current.size.map(f32::to_bits);
+				visible &= old.size.w.to_bits() == current.size.w.to_bits()
+					&& old.size.h.to_bits() == current.size.h.to_bits();
 				let new = newest
 					.get(&id)
 					.filter(|p| p.version > current.version)
@@ -437,7 +439,8 @@ pub(super) fn same_references(old: &Fragment, new: &Fragment) -> bool {
 /// Whether replacing the selected recording with the same references
 /// preserves every visibility / hoist decision based on its local scene.
 pub(super) fn same_fragment_layout(old: &Fragment, new: &Fragment) -> bool {
-	old.size.map(f32::to_bits) == new.size.map(f32::to_bits)
+	old.size.w.to_bits() == new.size.w.to_bits()
+		&& old.size.h.to_bits() == new.size.h.to_bits()
 		&& crate::plan::fragment_layout(&old.scene) == crate::plan::fragment_layout(&new.scene)
 }
 
@@ -577,7 +580,7 @@ impl Scheduling {
 				scale: raster,
 				device: work.scale,
 				clear: Rgba::TRANSPARENT,
-				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
+				clip: Some(Rect::from_origin_size(Vec2::ZERO, frag.size)),
 				window: Some(window),
 				drawable: None,
 			});
@@ -600,7 +603,7 @@ impl Scheduling {
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) struct Shown {
 	pub(super) generation: u64,
-	pub(super) size:       [f32; 2],
+	pub(super) size:       Size,
 	pub(super) scale:      f32,
 	pub(super) at:         [u32; 2],
 	pub(super) px:         [u32; 2],
@@ -754,12 +757,12 @@ pub(super) fn reaches(draw: &Draw, g: &Globals, rect: [u32; 4]) -> bool {
 /// Whether what lies within `b` (logical px of a surface whose texel 0 is at
 /// `origin`, `scale` texels per px) can change a pixel of `rect`, as
 /// [`reaches`] tells for a draw with those bounds.
-pub fn bounds_reach(b: &Rect, origin: [f32; 2], scale: f32, rect: [u32; 4]) -> bool {
+pub fn bounds_reach(b: &Rect, origin: crate::Vec2, scale: f32, rect: [u32; 4]) -> bool {
 	// Bounds the planner could not measure reach everything.
 	if ![b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) {
 		return true;
 	}
-	let [ox, oy] = origin;
+	let (ox, oy) = (origin.x, origin.y);
 	let x0 = (b.x - ox) * scale - REACH_PAD;
 	let y0 = (b.y - oy) * scale - REACH_PAD;
 	let x1 = (b.right() - ox) * scale + REACH_PAD;
@@ -1121,7 +1124,7 @@ impl Hoisting<'_> {
 						return false;
 					};
 					let frag = self.latest.get(&fragment.id).unwrap_or(fragment);
-					let [w, h] = frag.size;
+					let (w, h) = (frag.size.w, frag.size.h);
 					if (rect.w - w).abs() > 1e-3 || (rect.h - h).abs() > 1e-3 {
 						return false;
 					}
@@ -1243,7 +1246,7 @@ impl FragCanvas {
 		Self {
 			canvas: Canvas::new(device),
 			version: 0,
-			size: [0.0; 2],
+			size: Size::from([0.0; 2]),
 			scale: 0.0,
 			ideal: 0.0,
 			px: [0; 2],
@@ -1329,7 +1332,7 @@ impl FragCanvas {
 			scale:    self.scale,
 			device:   self.scale,
 			clear:    Rgba::TRANSPARENT,
-			clip:     Some(Rect::new(0.0, 0.0, self.size[0], self.size[1])),
+			clip:     Some(Rect::from_origin_size(Vec2::ZERO, self.size)),
 			window:   Some(self.window),
 			drawable: None,
 		});
@@ -1476,10 +1479,10 @@ pub(super) fn raster_of(
 	prev: Option<(f32, f32)>,
 	wanted: f32,
 	device: f32,
-	size: [f32; 2],
+	size: stencil_math::Size,
 	max: f32,
 ) -> Option<(f32, f32, [u32; 2])> {
-	let [w, h] = size;
+	let (w, h) = (size.w, size.h);
 	if !(wanted.is_finite() && wanted > 0.0 && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0)
 	{
 		return None;
@@ -1525,15 +1528,15 @@ pub(super) struct Seen {
 	pub(super) shown: Option<Rect>,
 	/// Size of the largest visible rect around one, unclipped: what the
 	/// clips could show of the fragment scrolled under them.
-	pub(super) reach: [f32; 2],
+	pub(super) reach: Size,
 }
 
 impl Seen {
 	/// Adds a reference to a fragment of `size` whose visible rect, mapped
 	/// into the fragment, is `visible`.
-	pub(super) fn add(&mut self, visible: Rect, size: [f32; 2]) {
-		self.reach = [self.reach[0].max(visible.w), self.reach[1].max(visible.h)];
-		let shown = visible.intersect(&Rect::new(0.0, 0.0, size[0], size[1]));
+	pub(super) fn add(&mut self, visible: Rect, size: stencil_math::Size) {
+		self.reach = self.reach.max(visible.size());
+		let shown = visible.intersect(&Rect::from_origin_size(Vec2::ZERO, size));
 		if !shown.is_empty() {
 			self.shown = Some(self.shown.map_or(shown, |s| s.union(&shown)));
 		}
@@ -1584,7 +1587,7 @@ pub(super) fn window_of(
 		let (a, b) = kept.unwrap_or_else(|| grown(WINDOW_MARGIN));
 		at[axis] = a;
 		px[axis] = b - a;
-		let reach = ((seen.reach[axis] * scale).ceil() as u32).saturating_add(2);
+		let reach = ((seen.reach.to_array()[axis] * scale).ceil() as u32).saturating_add(2);
 		cap[axis] = reach
 			.saturating_add(2 * (WINDOW_MARGIN + t))
 			.min(f)

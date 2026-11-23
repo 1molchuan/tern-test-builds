@@ -4,6 +4,7 @@
 
 use stencil_color::Rgba;
 use stencil_gfx::{Dash, GlyphImage, GlyphKey, GlyphSource, Gpu, Image, Paint, Renderer, Scene};
+use stencil_math::Vec2;
 
 struct NoGlyphs;
 
@@ -78,7 +79,7 @@ fn dashed_stroke_places_every_gap_exactly() {
 	let offset = 2.25;
 	let mut scene = Scene::new();
 	scene.stroke(
-		&[[10.0, 20.5], [110.0, 20.5]],
+		&[Vec2::new(10.0, 20.5), Vec2::new(110.0, 20.5)],
 		4.0,
 		&Paint::Solid(RED),
 		Some(Dash { pattern: pattern.to_vec(), offset }),
@@ -104,7 +105,9 @@ fn dashed_stroke_places_every_gap_exactly() {
 #[test]
 fn dense_polyline_with_a_long_pattern_keeps_its_dashes() {
 	// 4000 collinear segments of 1/4 px: hundreds through every 48 px tile.
-	let points: Vec<[f32; 2]> = (0..=4000).map(|i| [12.0 + i as f32 * 0.25, 24.5]).collect();
+	let points: Vec<Vec2> = (0..=4000)
+		.map(|i| Vec2::new(12.0 + i as f32 * 0.25, 24.5))
+		.collect();
 	// 41 lengths: repeated twice, 82 intervals whose parity flips.
 	let pattern: Vec<f32> = (0..41)
 		.map(|i| {
@@ -183,7 +186,7 @@ fn fan_through_one_point_matches_a_reference_rasterizer() {
 	scene.fill_path(
 		&path,
 		stencil_gfx::FillRule::NonZero,
-		glam::Affine2::IDENTITY,
+		stencil_math::Affine2::IDENTITY,
 		&Paint::Solid(RED),
 	);
 	let image = render(&scene, 128, 128);

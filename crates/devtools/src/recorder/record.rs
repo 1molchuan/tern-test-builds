@@ -7,7 +7,9 @@
 //! gesture, pinches and rotations one `pinch` / `rotate`, and pauses
 //! between them `wait N`.
 
-use stencil_ui::{InputEvent, Key, Modifiers, PointerButton, ScrollPhase, SwipeDirection};
+use stencil_ui::{
+	InputEvent, Key, Modifiers, PointerButton, ScrollPhase, SwipeDirection, gfx::Vec2,
+};
 
 /// A pause shorter than this (ms) between two steps is no `wait`.
 pub const MIN_WAIT: f64 = 300.0;
@@ -24,7 +26,7 @@ const GESTURE_GAP: f64 = 400.0;
 
 /// What the recorder learns about a press from the document: the scenario
 /// target of the element under it (a selector or `X Y`).
-pub type Hit<'a> = &'a mut dyn FnMut(f32, f32) -> String;
+pub type Hit<'a> = &'a mut dyn FnMut(Vec2) -> String;
 
 /// Steps recorded so far, and what the last one may still absorb.
 #[derive(Debug, Default)]
@@ -44,7 +46,7 @@ pub struct Recording {
 	/// When the last recorded input arrived (ms).
 	last:      Option<f64>,
 	/// Where a replay leaves the pointer, when the steps pin it.
-	pointer:   Option<[f32; 2]>,
+	pointer:   Option<Vec2>,
 }
 
 /// What the last step can still absorb.
@@ -81,7 +83,7 @@ enum Open {
 #[derive(Debug, Clone)]
 struct Press {
 	/// Where it went down.
-	at:       [f32; 2],
+	at:       Vec2,
 	/// Which button.
 	button:   PointerButton,
 	/// Click count.
@@ -160,9 +162,9 @@ impl Recording {
 			InputEvent::KeyUp { .. } => self.flush(),
 			InputEvent::PointerDown { x, y, button, clicks, mods, .. } => {
 				self.flush();
-				let target = hit(*x, *y);
+				let target = hit(Vec2::new(*x, *y));
 				self.press = Some(Press {
-					at: [*x, *y],
+					at: Vec2::new(*x, *y),
 					button: *button,
 					clicks: *clicks,
 					mods: *mods,
@@ -174,14 +176,14 @@ impl Recording {
 			InputEvent::PointerUp { x, y, .. } => self.pointer_up(at, *x, *y),
 			InputEvent::PointerCancel { .. } => self.press = None,
 			InputEvent::Wheel { x, y, dx, dy, precise, mods, .. } => {
-				self.wheel(at, [*x, *y], [*dx, *dy], !*precise, *mods);
+				self.wheel(at, Vec2::new(*x, *y), Vec2::new(*dx, *dy), !*precise, *mods);
 			},
 			InputEvent::Magnify { x, y, scale, phase } => self.pinch(at, *x, *y, *scale, *phase),
 			InputEvent::Rotate { x, y, degrees, phase } => self.rotate(at, *x, *y, *degrees, *phase),
 			InputEvent::SmartMagnify { x, y } => {
 				self.flush();
 				self.push(at, format!("smart-magnify {} {}", num(*x), num(*y)), true);
-				self.pointer = Some([*x, *y]);
+				self.pointer = Some(Vec2::new(*x, *y));
 			},
 			InputEvent::Swipe { x, y, direction } => {
 				self.flush();
@@ -192,7 +194,7 @@ impl Recording {
 					SwipeDirection::Down => "down",
 				};
 				self.push(at, format!("swipe {way} {} {} discrete", num(*x), num(*y)), true);
-				self.pointer = Some([*x, *y]);
+				self.pointer = Some(Vec2::new(*x, *y));
 			},
 			_ => {},
 		}
@@ -251,16 +253,16 @@ impl Recording {
 			return;
 		}
 		if !press.dragging {
-			let [x0, y0] = press.at;
-			if (x - x0).hypot(y - y0) < DRAG {
+			let origin = press.at;
+			if Vec2::new(x, y).distance(origin) < DRAG {
 				return;
 			}
 			press.dragging = true;
 			self.flush();
-			self.push(at, format!("down {} {}", num(x0), num(y0)), true);
+			self.push(at, format!("down {} {}", num(origin.x), num(origin.y)), true);
 			self.push(at, format!("move {} {}", num(x), num(y)), false);
 			self.open = Open::Move { at };
-			self.pointer = Some([x, y]);
+			self.pointer = Some(Vec2::new(x, y));
 			return;
 		}
 		self.drag_to(at, x, y);
@@ -280,7 +282,7 @@ impl Recording {
 				self.open = Open::Move { at };
 			},
 		}
-		self.pointer = Some([x, y]);
+		self.pointer = Some(Vec2::new(x, y));
 	}
 
 	/// A release: ends a drag (`up`) or makes the press a click.
@@ -319,40 +321,33 @@ impl Recording {
 		self.open = Open::Click;
 		// A click at a point leaves the pointer there; one at a selector, at
 		// its element's center.
-		let [x0, y0] = press.at;
+		let (x0, y0) = (press.at.x, press.at.y);
 		let point = press.target == format!("{} {}", num(x0), num(y0));
 		self.pointer = point.then_some(press.at);
 	}
 
 	/// A wheel step: joins the open gesture or starts one, moving the
 	/// pointer there first when the steps leave it elsewhere.
-	fn wheel(
-		&mut self,
-		at: f64,
-		[x, y]: [f32; 2],
-		[dx, dy]: [f32; 2],
-		lines: bool,
-		mods: Modifiers,
-	) {
+	fn wheel(&mut self, at: f64, point: Vec2, delta: Vec2, lines: bool, mods: Modifiers) {
 		self.flush();
 		if let Open::Wheel { dx: sx, dy: sy, lines: l, mods: m, at: since, x: wx, y: wy } =
 			&mut self.open
 			&& *l == lines
 			&& *m == mods
 			&& at - *since < GESTURE_GAP
-			&& (x - *wx).hypot(y - *wy) < DRAG
+			&& point.distance(Vec2::new(*wx, *wy)) < DRAG
 		{
-			*sx += dx;
-			*sy += dy;
+			*sx += delta.x;
+			*sy += delta.y;
 			*since = at;
 			let line = wheel_line(*sx, *sy, lines, mods);
 			self.last = Some(at);
 			self.rewrite(line);
 			return;
 		}
-		self.point_at(at, x, y);
-		self.push(at, wheel_line(dx, dy, lines, mods), false);
-		self.open = Open::Wheel { dx, dy, lines, mods, at, x, y };
+		self.point_at(at, point.x, point.y);
+		self.push(at, wheel_line(delta.x, delta.y, lines, mods), false);
+		self.open = Open::Wheel { dx: delta.x, dy: delta.y, lines, mods, at, x: point.x, y: point.y };
 	}
 
 	/// A pinch step: a phased gesture becomes one `pinch`.
@@ -371,7 +366,7 @@ impl Recording {
 		}
 		self.push(at, format!("pinch {} {} {}", num(x), num(y), factor(scale)), true);
 		self.open = Open::Pinch { scale, at, x, y };
-		self.pointer = Some([x, y]);
+		self.pointer = Some(Vec2::new(x, y));
 	}
 
 	/// A rotation step: a phased gesture becomes one `rotate`.
@@ -390,7 +385,7 @@ impl Recording {
 		}
 		self.push(at, format!("rotate {} {} {}", num(x), num(y), factor(degrees)), true);
 		self.open = Open::Rotate { degrees, at, x, y };
-		self.pointer = Some([x, y]);
+		self.pointer = Some(Vec2::new(x, y));
 	}
 
 	/// Moves the replayed pointer to `(x, y)` unless the steps already
@@ -398,10 +393,10 @@ impl Recording {
 	fn point_at(&mut self, at: f64, x: f32, y: f32) {
 		let there = self
 			.pointer
-			.is_some_and(|[px, py]| (px - x).hypot(py - y) < DRAG);
+			.is_some_and(|p| p.distance(Vec2::new(x, y)) < DRAG);
 		if !there {
 			self.push(at, format!("move {} {}", num(x), num(y)), true);
-			self.pointer = Some([x, y]);
+			self.pointer = Some(Vec2::new(x, y));
 		}
 	}
 
@@ -575,7 +570,7 @@ mod tests {
 	fn record(events: &[(f64, InputEvent)]) -> Vec<String> {
 		let mut rec = Recording::default();
 		for (at, event) in events {
-			rec.feed(*at, event, &mut |_, _| ".btn".to_owned());
+			rec.feed(*at, event, &mut |_| ".btn".to_owned());
 		}
 		rec.close();
 		rec.steps

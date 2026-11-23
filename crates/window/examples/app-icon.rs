@@ -168,7 +168,7 @@ fn grid_or_render(grid: &BTreeMap<u32, Vec<u8>>, svg: &Svg, px: u32) -> Result<V
 
 /// `svg` (square) rendered `px` × `px`, straight alpha.
 fn render(svg: &Svg, px: u32) -> Result<Vec<Rgba8>, String> {
-	let [w, h] = svg.size();
+	let stencil_math::Size { w, h } = svg.size();
 	if w != h {
 		return Err(format!("art must be square, not {w}×{h}"));
 	}

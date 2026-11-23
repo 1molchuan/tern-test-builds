@@ -2,6 +2,7 @@
 //! fractional `size` (`docs/src/elements/chrome.md`).
 
 use serde_json::{Value, json};
+use stencil_math::Insets;
 use stencil_ui::{NodeId, gfx};
 
 use crate::support::Pane;
@@ -38,9 +39,10 @@ fn boxes(pane: &mut Pane) -> (gfx::Rect, gfx::Rect) {
 }
 
 /// The card's distances to the overlay's left, top, right and bottom edges.
-fn gaps(pane: &mut Pane) -> [f32; 4] {
+fn gaps(pane: &mut Pane) -> Insets {
 	let (o, c) = boxes(pane);
-	[c.x - o.x, c.y - o.y, (o.x + o.w) - (c.x + c.w), (o.y + o.h) - (c.y + c.h)]
+	let (d0, d1) = (c.origin() - o.origin(), o.max() - c.max());
+	Insets::new(d0.y, d1.x, d1.y, d0.x)
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -57,7 +59,7 @@ fn a_side_docks_the_card_to_that_edge_over_any_anchor() {
 		for other in ["right", "left", "bottom"] {
 			assert_eq!(has(&pane, &format!("side-{other}")), other == side, "{side}: side-{other}");
 		}
-		let [left, top, right, bottom] = gaps(&mut pane);
+		let Insets { top, right, bottom, left } = gaps(&mut pane);
 		let (o, c) = boxes(&mut pane);
 		assert!(c.w > 0.0 && c.h > 0.0, "{side}: drawn {c:?}");
 		let docked = match side {
@@ -85,13 +87,13 @@ fn an_unknown_side_keeps_the_anchors_placement() {
 #[test]
 fn dropping_the_side_returns_the_card_to_its_anchor() {
 	let mut pane = overlay(json!({"side": "right", "size": 0.4}));
-	assert!(near(gaps(&mut pane)[2], 0.0), "docked right");
+	assert!(near(gaps(&mut pane).right, 0.0), "docked right");
 	pane.frame(json!([["set", "ov", {"side": null, "size": null}]]));
 	pane.sync();
 	assert!(has(&pane, "at-center") && !has(&pane, "at-side") && !has(&pane, "side-right"));
 	assert!(has(&pane, "sz-md"), "back to the anchor's size");
 	// Centered again: the fraction set on the card went with the side.
-	let [left, _, right, _] = gaps(&mut pane);
+	let Insets { left, right, .. } = gaps(&mut pane);
 	assert!(near(left, right) && left > 0.0, "centered: {left} | {right}");
 }
 
@@ -99,14 +101,14 @@ fn dropping_the_side_returns_the_card_to_its_anchor() {
 fn inset_floats_the_card_off_every_edge_it_docks_to() {
 	let mut pane = overlay(json!({"side": "right", "variant": "inset"}));
 	assert!(has(&pane, "inset"));
-	let [left, top, right, bottom] = gaps(&mut pane);
+	let Insets { top, right, bottom, left } = gaps(&mut pane);
 	assert!(
 		right > 0.0 && near(top, right) && near(bottom, right) && left > right,
 		"{left} {top} {right} {bottom}"
 	);
 
 	let mut pane = overlay(json!({"side": "bottom", "variant": "inset"}));
-	let [left, top, right, bottom] = gaps(&mut pane);
+	let Insets { top, right, bottom, left } = gaps(&mut pane);
 	assert!(
 		bottom > 0.0 && near(left, bottom) && near(right, bottom) && top > bottom,
 		"{left} {top} {right} {bottom}"
@@ -119,7 +121,7 @@ fn inset_floats_the_card_off_every_edge_it_docks_to() {
 		assert!(!has(&pane, "inset"), "{props}");
 	}
 	let mut pane = overlay(json!({"side": "left"}));
-	let [left, top, _, bottom] = gaps(&mut pane);
+	let Insets { top, bottom, left, .. } = gaps(&mut pane);
 	assert!(near(left, 0.0) && near(top, 0.0) && near(bottom, 0.0), "{left} {top} {bottom}");
 }
 

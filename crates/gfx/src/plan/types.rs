@@ -214,7 +214,7 @@ pub(super) struct FragUse {
 #[derive(Debug, PartialEq)]
 pub(super) struct Composited {
 	pub(super) generation: u64,
-	pub(super) size:       [f32; 2],
+	pub(super) size:       Size,
 	pub(super) scale:      f32,
 	pub(super) at:         [u32; 2],
 	pub(super) px:         [u32; 2],
@@ -390,41 +390,30 @@ pub struct GlyphRun {
 /// glyph run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Span {
-	pub(super) lo: [f32; 2],
-	pub(super) hi: [f32; 2],
+	pub(super) lo: Vec2,
+	pub(super) hi: Vec2,
 }
 
 impl Span {
-	/// The span of one `[x, y, w, h]` quad.
-	pub(super) const fn of(quad: &[f32; 4]) -> Self {
-		Self { lo: [quad[0], quad[1]], hi: [quad[0] + quad[2], quad[1] + quad[3]] }
+	/// The span of one quad.
+	pub(super) fn of(quad: &Rect) -> Self {
+		Self { lo: quad.origin(), hi: quad.max() }
 	}
 
 	/// This span grown to hold `quad` too.
-	pub(super) fn with(self, quad: &[f32; 4]) -> Self {
+	pub(super) fn with(self, quad: &Rect) -> Self {
 		let quad = Self::of(quad);
-		Self {
-			lo: [self.lo[0].min(quad.lo[0]), self.lo[1].min(quad.lo[1])],
-			hi: [self.hi[0].max(quad.hi[0]), self.hi[1].max(quad.hi[1])],
-		}
+		Self { lo: self.lo.min(quad.lo), hi: self.hi.max(quad.hi) }
 	}
 
 	/// Whether every quad in this span lies within non-empty `vis`.
 	pub(super) fn inside(self, vis: &Rect) -> bool {
-		!vis.is_empty()
-			&& self.lo[0] >= vis.x
-			&& self.lo[1] >= vis.y
-			&& self.hi[0] <= vis.right()
-			&& self.hi[1] <= vis.bottom()
+		!vis.is_empty() && self.lo.cmpge(vis.origin()).all() && self.hi.cmple(vis.max()).all()
 	}
 
 	/// Whether every quad in this span is disjoint from non-empty `vis`.
 	pub(super) fn disjoint(self, vis: &Rect) -> bool {
-		!vis.is_empty()
-			&& (self.hi[0] <= vis.x
-				|| self.lo[0] >= vis.right()
-				|| self.hi[1] <= vis.y
-				|| self.lo[1] >= vis.bottom())
+		!vis.is_empty() && (self.hi.cmple(vis.origin()).any() || self.lo.cmpge(vis.max()).any())
 	}
 }
 
@@ -439,7 +428,7 @@ pub(super) struct BackdropJob {
 	/// Filtered extent (region plus margins).
 	pub(super) ext:        [u32; 2],
 	/// Parent device px of the result's texel 0.
-	pub(super) tex_origin: [f32; 2],
+	pub(super) tex_origin: Vec2,
 	/// The punch and the composite sampling the result (`Canvas::comps`),
 	/// pointed at its atlas slot once packed.
 	pub(super) comps:      [usize; 2],
@@ -490,7 +479,7 @@ pub struct ChainSurf {
 	/// Render target.
 	pub(super) target:      Tex,
 	/// Logical origin.
-	pub(super) origin:      [f32; 2],
+	pub(super) origin:      Vec2,
 	/// Extent in device px.
 	pub(super) extent:      [u32; 2],
 	/// Texels per logical px.
@@ -500,7 +489,7 @@ pub struct ChainSurf {
 	/// Whether backdrops inside see the parent's content too.
 	pub(super) see_through: bool,
 	/// Origin its items' hashes are relative to ([`crate::damage::anchor`]).
-	pub(super) anchor:      [f32; 2],
+	pub(super) anchor:      Vec2,
 }
 
 /// Whether `layer` leaves its backdrop root to an ancestor (it only moves
@@ -523,31 +512,31 @@ pub(super) struct ClipEntry {
 	pub(super) radii:    Radii,
 	pub(super) data:     u32,
 	pub(super) hash:     u64,
-	/// A rounded rect's fully covered interior, `[left, top, right,
-	/// bottom]`: its rect inset by its largest corner radius and the
+	/// A rounded rect's fully covered interior as edges (empty when they
+	/// cross): its rect inset by its largest corner radius and the
 	/// antialiasing reach of its surface (`Canvas::clip_pad`), computed once
 	/// as the level is pushed. `None` for a path or `ShapeSet` clip.
-	pub(super) inner:    Option<[f32; 4]>,
+	pub(super) inner:    Option<Span>,
 	/// This level and every one below it are rounded rects.
 	pub(super) pathless: bool,
 }
 
 impl ClipEntry {
-	/// A rounded-rect level whose record holds the rows `r4(&rect)`, `r0`,
-	/// `r1` at `data`; `pad` is the antialiasing reach on its surface and
+	/// A rounded-rect level whose record holds the rows `rect`, `r0`, `r1`
+	/// at `data`; `pad` is the antialiasing reach on its surface and
 	/// `pathless` whether the levels below are rounded rects too.
 	pub(super) fn rounded(
 		(rect, radii): (Rect, Radii),
-		[r0, r1]: [[f32; 4]; 2],
 		data: u32,
 		hash: u64,
 		pad: f32,
 		pathless: bool,
 	) -> Self {
-		let radius = r0.iter().chain(&r1).copied().fold(0.0, f32::max);
+		let radius = [radii.tl, radii.tr, radii.br, radii.bl]
+			.into_iter()
+			.fold(0.0_f32, |m, c| m.max(c.max_element()));
 		let inset = radius + pad;
-		let inner =
-			[rect.x + inset, rect.y + inset, rect.x + rect.w - inset, rect.y + rect.h - inset];
+		let inner = Span { lo: rect.origin() + inset, hi: rect.max() - inset };
 		Self { rect, radii, data, hash, inner: Some(inner), pathless }
 	}
 
@@ -569,11 +558,7 @@ pub(super) fn kept_clips(clips: &[ClipEntry], span: &Span) -> (usize, bool) {
 		let Some(inner) = clip.inner else {
 			return (below + 1, true);
 		};
-		if !(span.lo[0] >= inner[0]
-			&& span.lo[1] >= inner[1]
-			&& span.hi[0] <= inner[2]
-			&& span.hi[1] <= inner[3])
-		{
+		if !(span.lo.cmpge(inner.lo).all() && span.hi.cmple(inner.hi).all()) {
 			return (below + 1, false);
 		}
 	}
@@ -595,7 +580,7 @@ pub(super) fn clips_pathless(clips: &[ClipEntry], kept: usize) -> bool {
 /// A render target being planned (the root or a layer).
 pub(super) struct Surf {
 	pub(super) target:        Tex,
-	pub(super) origin:        [f32; 2],
+	pub(super) origin:        Vec2,
 	pub(super) extent:        [u32; 2],
 	/// Texels per logical px of the render target.
 	pub(super) scale:         f32,
@@ -605,7 +590,7 @@ pub(super) struct Surf {
 	pub(super) glyph_scale:   f32,
 	pub(super) bounds:        Rect,
 	pub(super) globals:       u32,
-	pub(super) clear:         [f64; 4],
+	pub(super) clear:         PremulRgba,
 	/// Clip stack; each entry is the intersection of the whole chain.
 	pub(super) clips:         Vec<ClipEntry>,
 	pub(super) segs:          Vec<Seg>,
@@ -616,10 +601,10 @@ pub(super) struct Surf {
 	pub(super) pending:       Option<Rect>,
 	/// Origin the scene's command hashes are relative to here
 	/// ([`crate::damage::anchor`]; the root's is zero), in this surface's px.
-	pub(super) anchor:        [f32; 2],
+	pub(super) anchor:        Vec2,
 	/// What moves the scene's local px into this surface's px: minus the
 	/// [`rebase`] of a layer's raster origin, zero elsewhere.
-	pub(super) offset:        [f32; 2],
+	pub(super) offset:        Vec2,
 	/// A see-through layer's surface (its backdrop work can run up front).
 	pub(super) through:       bool,
 	/// Backdrop recomputation waiting to be flushed.
@@ -634,26 +619,23 @@ pub(super) struct Surf {
 
 impl Surf {
 	/// Both ends of each axis fall exactly on the target's device pixel grid.
-	pub(super) fn pixel_aligned(&self, rect: [f32; 4]) -> bool {
-		(0..2).all(|axis| {
-			let lo = (rect[axis] - self.origin[axis]) * self.scale;
-			let hi = (rect[axis] + rect[axis + 2] - self.origin[axis]) * self.scale;
-			lo.fract() == 0.0 && hi.fract() == 0.0
-		})
+	pub(super) fn pixel_aligned(&self, rect: Rect) -> bool {
+		let lo = (rect.origin() - self.origin) * self.scale;
+		let hi = (rect.max() - self.origin) * self.scale;
+		lo.fract() == Vec2::ZERO && hi.fract() == Vec2::ZERO
 	}
 
 	/// An identity-filter raster can disappear only if its resolved pixels land
 	/// 1:1 and its parent's clip doesn't apply partial coverage to the group.
 	/// Clipping each overlapping child separately would darken that edge.
 	pub(super) fn can_inline_filtered(&self, rect: Rect, scale: f32) -> bool {
-		let bounds = r4(&rect);
-		if !self.single_sample || self.scale != scale || !self.pixel_aligned(bounds) {
+		if !self.single_sample || self.scale != scale || !self.pixel_aligned(rect) {
 			return false;
 		}
-		let (kept, _) = kept_clips(&self.clips, &Span::of(&bounds));
-		self.clips[..kept].iter().all(|clip| {
-			clip.pathless && clip.radii == Radii::ZERO && self.pixel_aligned(r4(&clip.rect))
-		})
+		let (kept, _) = kept_clips(&self.clips, &Span::of(&rect));
+		self.clips[..kept]
+			.iter()
+			.all(|clip| clip.pathless && clip.radii == Radii::ZERO && self.pixel_aligned(clip.rect))
 	}
 
 	/// Logical rect that can still receive pixels (bounds ∩ clip).
@@ -696,59 +678,53 @@ impl Surf {
 /// Where a displacement pass lives relative to the map's local space.
 pub(super) struct DispSpace {
 	/// Parent logical -> local linear part (columns).
-	pub(super) inv:        [f32; 4],
+	pub(super) inv:        Mat2,
 	/// Parent logical -> local translation.
-	pub(super) t:          [f32; 2],
+	pub(super) t:          Vec2,
 	/// Local -> parent logical linear part (columns).
-	pub(super) fwd:        [f32; 4],
+	pub(super) fwd:        Mat2,
 	/// Exact z=0-plane homographies for analytic spatial filters.
 	pub(super) project:    Mat3,
 	pub(super) unproject:  Mat3,
 	/// Rect the map is stretched over (local).
 	pub(super) map:        Rect,
 	/// Logical origin of the surface the filtered texture belongs to.
-	pub(super) origin:     [f32; 2],
+	pub(super) origin:     Vec2,
 	/// Device px of the filtered texture's texel 0 in that surface.
-	pub(super) tex_origin: [f32; 2],
+	pub(super) tex_origin: Vec2,
 	/// Texel of the filter input's texture that holds the filtered
 	/// texture's texel 0: nonzero only when a spatial filter with an area
 	/// ([`crate::Spatial::area`]) reads a crop of a larger texture (a
 	/// fragment canvas) in place.
-	pub(super) src_at:     [f32; 2],
+	pub(super) src_at:     Vec2,
 }
 
 impl DispSpace {
 	/// Space for a layer's own filters: local px are the surface's logical px.
-	pub(super) const fn identity(map: Rect, origin: [f32; 2]) -> Self {
+	pub(super) const fn identity(map: Rect, origin: Vec2) -> Self {
 		Self {
-			inv: [1.0, 0.0, 0.0, 1.0],
-			t: [0.0; 2],
-			fwd: [1.0, 0.0, 0.0, 1.0],
+			inv: Mat2::IDENTITY,
+			t: Vec2::ZERO,
+			fwd: Mat2::IDENTITY,
 			project: Mat3::IDENTITY,
 			unproject: Mat3::IDENTITY,
 			map,
 			origin,
-			tex_origin: [0.0; 2],
-			src_at: [0.0; 2],
+			tex_origin: Vec2::ZERO,
+			src_at: Vec2::splat(0.0),
 		}
 	}
 
 	/// Space for a backdrop under `m`. Legacy map displacement uses the
 	/// affine part; analytic spatial effects use the exact plane homography.
-	pub(super) fn from_transform(
-		m: &Mat4,
-		map: Rect,
-		origin: [f32; 2],
-		tex_origin: [f32; 2],
-	) -> Self {
-		let fwd =
-			Mat2::from_cols(Vec2::new(m.x_axis.x, m.x_axis.y), Vec2::new(m.y_axis.x, m.y_axis.y));
+	pub(super) fn from_transform(m: &Mat4, map: Rect, origin: Vec2, tex_origin: Vec2) -> Self {
+		let fwd = Mat2::from_cols(m.x_axis.truncate().truncate(), m.y_axis.truncate().truncate());
 		let inv = if fwd.determinant().abs() > 1e-8 {
 			fwd.inverse()
 		} else {
 			Mat2::IDENTITY
 		};
-		let t = -(inv * Vec2::new(m.w_axis.x, m.w_axis.y));
+		let t = -(inv * m.w_axis.truncate().truncate());
 		let project = Mat3::from_cols(
 			Vec3::new(m.x_axis.x, m.x_axis.y, m.x_axis.w),
 			Vec3::new(m.y_axis.x, m.y_axis.y, m.y_axis.w),
@@ -759,17 +735,7 @@ impl DispSpace {
 		} else {
 			Mat3::IDENTITY
 		};
-		Self {
-			inv: inv.to_cols_array(),
-			t: t.to_array(),
-			fwd: fwd.to_cols_array(),
-			project,
-			unproject,
-			map,
-			origin,
-			tex_origin,
-			src_at: [0.0; 2],
-		}
+		Self { inv, t, fwd, project, unproject, map, origin, tex_origin, src_at: Vec2::splat(0.0) }
 	}
 }
 
@@ -815,7 +781,7 @@ pub(super) fn emit_segs(
 	target: Tex,
 	extent: [u32; 2],
 	globals: u32,
-	clear: [f64; 4],
+	clear: PremulRgba,
 	segs: Vec<Seg>,
 ) {
 	let mut cleared = false;

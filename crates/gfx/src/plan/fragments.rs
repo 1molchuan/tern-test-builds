@@ -164,7 +164,7 @@ pub(super) fn walk_refs(
 				let rect = expand(g.need, g.full, max);
 				let origin = g.origin_of(rect);
 				let mut clip =
-					Rect::new(origin[0], origin[1], rect[2] as f32 / g.scale, rect[3] as f32 / g.scale);
+					Rect::from_origin_size(origin, Size::new(rect[2] as f32, rect[3] as f32) / g.scale);
 				if let Some((r, _)) = &layer.clip {
 					clip = clip.intersect(r);
 				}
@@ -209,7 +209,7 @@ pub(super) fn walk_refs(
 				if fragment.scene.fragments().next().is_some() {
 					ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
 				}
-				let [w, h] = fragment.size;
+				let (w, h) = (fragment.size.w, fragment.size.h);
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
 				if k.is_finite() && k > 0.0 && fragment_shows(rect, visible) {
 					let scale = level.scale * k;
@@ -232,8 +232,8 @@ pub(super) fn fragment_shows(rect: &Rect, visible: &Rect) -> bool {
 
 /// The `visible` rect around a fragment of `size` drawn over `rect` (not
 /// empty), in the fragment's local px.
-pub(super) fn local_visible(rect: &Rect, size: [f32; 2], visible: &Rect) -> Rect {
-	let (sx, sy) = (size[0] / rect.w, size[1] / rect.h);
+pub(super) fn local_visible(rect: &Rect, size: crate::Size, visible: &Rect) -> Rect {
+	let (sx, sy) = (size.w / rect.w, size.h / rect.h);
 	let x = [(visible.x - rect.x) * sx, (visible.right() - rect.x) * sx];
 	let y = [(visible.y - rect.y) * sy, (visible.bottom() - rect.y) * sy];
 	Rect::new(x[0].min(x[1]), y[0].min(y[1]), (x[1] - x[0]).abs(), (y[1] - y[0]).abs())
@@ -334,12 +334,12 @@ pub(super) fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
 		return Some(Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()));
 	}
 	let mut out: Option<Rect> = None;
-	for (x, y) in corners(r) {
-		let h = *m * Vec4::new(x, y, 0.0, 1.0);
+	for c in r.corners() {
+		let h = *m * c.extend(0.0).extend(1.0);
 		if h.w <= 1e-6 {
 			return None;
 		}
-		let p = Rect::new(h.x / h.w, h.y / h.w, 0.0, 0.0);
+		let p = Rect::from_origin_size(h.project().truncate(), Size::ZERO);
 		out = Some(out.map_or(p, |o| o.union(&p)));
 	}
 	out
@@ -376,14 +376,14 @@ pub(super) struct ProjectedTiles {
 
 pub(super) fn project_fragment_tile(
 	matrix: &Mat4,
-	origin: [f32; 2],
+	origin: Vec2,
 	src: Rect,
 	fallback: Rect,
 	(tile, spread, columns): (f32, f32, u32),
 	i: usize,
 ) -> Option<Rect> {
 	let (x, y) = ((i as u32 % columns) as f32, (i as u32 / columns) as f32);
-	let local = Rect::new(origin[0] + x * tile, origin[1] + y * tile, tile, tile)
+	let local = Rect::from_origin_size(origin + Vec2::new(x, y) * tile, Size::new(tile, tile))
 		.outset(spread)
 		.intersect(&src);
 	(!local.is_empty()).then(|| project_bounds(matrix, &local).unwrap_or(fallback))
@@ -394,7 +394,7 @@ impl FragmentTiles {
 		&mut self,
 		frame: u64,
 		matrix: &Mat4,
-		origin: [f32; 2],
+		origin: Vec2,
 		src: Rect,
 		fallback: Rect,
 		(scale, spread, columns): (f32, f32, u32),
@@ -406,9 +406,9 @@ impl FragmentTiles {
 		}
 		let key = TileProjection {
 			matrix: matrix.to_cols_array().map(f32::to_bits),
-			origin: origin.map(f32::to_bits),
-			src: r4(&src).map(f32::to_bits),
-			fallback: r4(&fallback).map(f32::to_bits),
+			origin: origin.to_array().map(f32::to_bits),
+			src: src.to_array().map(f32::to_bits),
+			fallback: fallback.to_array().map(f32::to_bits),
 			scale: scale.to_bits(),
 			spread: spread.to_bits(),
 			columns,

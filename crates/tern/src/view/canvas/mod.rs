@@ -37,13 +37,12 @@ pub mod world;
 
 use std::cell::Ref;
 
-use glam::DVec2;
 use serde_json::{Value, json};
 use stencil_canvas::{
 	camera::Camera,
 	editor::{CLIP_TYPE, Clip, Command, Editor},
 	export,
-	geom::Rect,
+	geom::DRect,
 	model::{Change, Ids, Look, Op, Paper, Snapshot},
 	view::{
 		CanvasEvent, CanvasHost, CanvasView, Export, Feel, ImageFormat, MenuCommand, MoreFacts,
@@ -51,6 +50,7 @@ use stencil_canvas::{
 	},
 };
 use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
+use stencil_math::DVec2;
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -905,7 +905,7 @@ pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
 
 /// Page area `area` of block `id` as PNG bytes in the window's theme, at
 /// `scale` px per page unit: the shapes on the page's color.
-pub fn shot(app: &mut Tern, id: u64, area: Rect, scale: f32) -> Result<Vec<u8>, String> {
+pub fn shot(app: &mut Tern, id: u64, area: DRect, scale: f32) -> Result<Vec<u8>, String> {
 	let dark = app.theme == Theme::Dark;
 	let Tern { stage, ui, .. } = app;
 	let editor = stage

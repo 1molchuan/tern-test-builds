@@ -14,9 +14,9 @@
 //! first; normals the file stores for the undeformed mesh are then
 //! recomputed, keeping their hard edges.
 
-use glam::DVec3;
 use stencil_color::Rgba8;
 use stencil_hash::HashMap;
+use stencil_math::{DVec3, Vec2, Vec3, Vec4};
 
 use super::tree::Node;
 use crate::{
@@ -376,7 +376,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	piece.mesh.stats.skipped += valid.iter().filter(|v| !**v).count();
 
 	let authored = normals.as_ref().filter(|_| !deformed);
-	let corner_normals: Vec<[f32; 3]> = match authored {
+	let corner_normals: Vec<Vec3> = match authored {
 		Some(el) => {
 			let faces = face_normals(&cps, &polygons, &valid);
 			(0..polygons.cp.len())
@@ -384,9 +384,9 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 					let a = at(c);
 					let n = el
 						.get(a)
-						.map(|v| unit([v[0] as f32, v[1] as f32, v[2] as f32]));
-					n.filter(|n| *n != [0.0; 3])
-						.unwrap_or_else(|| unit3(faces[a.polygon]))
+						.map(|v| unit(Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32)));
+					n.filter(|n| *n != Vec3::ZERO)
+						.unwrap_or_else(|| faces[a.polygon].as_vec3().normalize_or_zero())
 				})
 				.collect()
 		},
@@ -403,7 +403,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 	let mut out_colors = colors.as_ref().map(|_| Vec::new());
 	let mut out_tangents = with_tangents.then(Vec::new);
 	let mut ids: Vec<u32> = Vec::new();
-	let mut corners: Vec<[f32; 3]> = Vec::new();
+	let mut corners: Vec<Vec3> = Vec::new();
 	let mut local: Vec<u32> = Vec::new();
 	let mut slots: Vec<(Option<u32>, Option<u32>)> = Vec::new();
 	for p in 0..polygons.len() {
@@ -423,38 +423,48 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 		ids.clear();
 		for c in range.clone() {
 			let a = at(c);
-			let normal = if n >= 3 { corner_normals[c] } else { [0.0; 3] };
-			let uv = uv0.map(|e| e.get(a).map_or_default(|v| [v[0] as f32, v[1] as f32]));
-			let uv1v = uv1.map(|e| e.get(a).map_or_default(|v| [v[0] as f32, v[1] as f32]));
+			let normal = if n >= 3 {
+				corner_normals[c]
+			} else {
+				Vec3::ZERO
+			};
+			let uv = uv0.map(|e| {
+				e.get(a)
+					.map_or_default(|v| Vec2::new(v[0] as f32, v[1] as f32))
+			});
+			let uv1v = uv1.map(|e| {
+				e.get(a)
+					.map_or_default(|v| Vec2::new(v[0] as f32, v[1] as f32))
+			});
 			let color = colors
 				.as_ref()
 				.map(|e| e.get(a).map_or(Rgba8([255; 4]), color8));
 			let tangent = if with_tangents && n >= 3 {
 				tangents.as_ref().and_then(|t| t.get(a)).map(|t| {
-					let t = unit([t[0] as f32, t[1] as f32, t[2] as f32]);
+					let t = unit(Vec3::new(t[0] as f32, t[1] as f32, t[2] as f32));
 					let b = binormals.as_ref().and_then(|b| b.get(a));
 					let w = b.map_or(1.0, |b| {
-						let nb = cross(normal, t);
-						let d = nb[0] * b[0] as f32 + nb[1] * b[1] as f32 + nb[2] * b[2] as f32;
+						let nb = normal.cross(t);
+						let d = nb.dot(Vec3::new(b[0] as f32, b[1] as f32, b[2] as f32));
 						if d < 0.0 { -1.0 } else { 1.0 }
 					});
-					[t[0], t[1], t[2], w]
+					t.extend(w)
 				})
 			} else {
 				None
 			};
 			let key = Key {
 				cp:      polygons.cp[c],
-				normal:  normal.map(f32::to_bits),
-				uv:      uv.unwrap_or_default().map(f32::to_bits),
-				uv1:     uv1v.unwrap_or_default().map(f32::to_bits),
+				normal:  normal.to_array().map(f32::to_bits),
+				uv:      uv.unwrap_or_default().to_array().map(f32::to_bits),
+				uv1:     uv1v.unwrap_or_default().to_array().map(f32::to_bits),
 				color:   color.map_or_default(|c| c.0),
-				tangent: tangent.unwrap_or_default().map(f32::to_bits),
+				tangent: tangent.unwrap_or_default().to_array().map(f32::to_bits),
 			};
 			let next = m.positions.len() as u32;
 			let id = *lookup.entry(key).or_insert_with(|| {
 				points.push(polygons.cp[c]);
-				m.positions.push(cps[a.cp].as_vec3().to_array());
+				m.positions.push(cps[a.cp].as_vec3());
 				m.normals.push(normal);
 				if let (Some(out), Some(uv)) = (out_uvs.as_mut(), uv) {
 					out.push(uv);
@@ -466,7 +476,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 					out.push(c);
 				}
 				if let Some(out) = out_tangents.as_mut() {
-					out.push(tangent.unwrap_or([0.0, 0.0, 0.0, 1.0]));
+					out.push(tangent.unwrap_or(Vec4::new(0.0, 0.0, 0.0, 1.0)));
 				}
 				next
 			});
@@ -508,7 +518,7 @@ pub fn mesh(node: Node, shapes: &[Shape], uv1: Option<&[u8]>, tri: &mut Triangul
 			},
 			_ => {
 				corners.clear();
-				corners.extend(range.map(|c| cps[polygons.cp[c] as usize].as_vec3().to_array()));
+				corners.extend(range.map(|c| cps[polygons.cp[c] as usize].as_vec3()));
 				local.clear();
 				m.stats.triangles += tri.run(&corners, &mut local);
 				target.extend(local.iter().map(|&k| ids[k as usize]));
@@ -548,8 +558,8 @@ fn points(piece: &mut Piece, node: Node, cps: &[DVec3]) {
 		.filter(|e| matches!(e.mapping, Mapping::Vertex | Mapping::Same));
 	piece.points = (0..cps.len() as u32).collect();
 	let m = &mut piece.mesh;
-	m.positions = cps.iter().map(|p| p.as_vec3().to_array()).collect();
-	m.normals = vec![[0.0; 3]; cps.len()];
+	m.positions = cps.iter().map(|p| p.as_vec3()).collect();
+	m.normals = vec![Vec3::splat(0.0); cps.len()];
 	m.colors = colors.map(|e| {
 		(0..cps.len())
 			.map(|i| {
@@ -649,16 +659,6 @@ fn face_normals(cps: &[DVec3], polygons: &Polygons, valid: &[bool]) -> Vec<DVec3
 		.collect()
 }
 
-/// `v` as a unit `f32` vector (zero stays zero).
-fn unit3(v: DVec3) -> [f32; 3] {
-	unit(v.as_vec3().to_array())
-}
-
-/// `a × b`.
-const fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-	[a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
 /// A color element as straight sRGB (FBX stores what the DCC shows).
 fn color8(v: &[f64]) -> Rgba8 {
 	Rgba8([v[0], v[1], v[2], v[3]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8))
@@ -674,7 +674,7 @@ fn computed_normals(
 	smoothing: Option<&Element>,
 	stale: Option<&Element>,
 	at: &dyn Fn(usize) -> At,
-) -> Vec<[f32; 3]> {
+) -> Vec<Vec3> {
 	let faces = face_normals(cps, polygons, valid);
 	let corners = polygons.cp.len();
 	if let Some(smoothing) = smoothing {
@@ -716,12 +716,7 @@ fn computed_normals(
 }
 
 /// Normals summing the face normals of the corners sharing a class.
-fn class_normals(
-	classes: &[u32],
-	count: usize,
-	polygons: &Polygons,
-	faces: &[DVec3],
-) -> Vec<[f32; 3]> {
+fn class_normals(classes: &[u32], count: usize, polygons: &Polygons, faces: &[DVec3]) -> Vec<Vec3> {
 	let mut acc = vec![DVec3::ZERO; count];
 	for (c, &k) in classes.iter().enumerate() {
 		if k != FLAT {
@@ -734,8 +729,12 @@ fn class_normals(
 		.map(|(c, &k)| {
 			let face = faces[polygons.poly[c] as usize];
 			let sum = if k == FLAT { face } else { acc[k as usize] };
-			let n = unit3(sum);
-			if n == [0.0; 3] { unit3(face) } else { n }
+			let n = sum.as_vec3().normalize_or_zero();
+			if n == Vec3::ZERO {
+				face.as_vec3().normalize_or_zero()
+			} else {
+				n
+			}
 		})
 		.collect()
 }
@@ -785,12 +784,7 @@ fn edge_classes(polygons: &Polygons, smooth: impl Fn(usize) -> bool) -> Vec<u32>
 /// Normals by smoothing group masks (3ds Max): a corner sums the faces
 /// around its control point whose mask shares a bit with its polygon's;
 /// mask 0 shades flat.
-fn group_normals(
-	points: usize,
-	polygons: &Polygons,
-	faces: &[DVec3],
-	masks: &[i64],
-) -> Vec<[f32; 3]> {
+fn group_normals(points: usize, polygons: &Polygons, faces: &[DVec3], masks: &[i64]) -> Vec<Vec3> {
 	let mut start = vec![0usize; points + 1];
 	for &cp in &polygons.cp {
 		if let Some(s) = start.get_mut(cp as usize + 1) {
@@ -814,15 +808,19 @@ fn group_normals(
 			let mask = masks[p];
 			let cp = polygons.cp[c] as usize;
 			if mask == 0 || cp >= points {
-				return unit3(faces[p]);
+				return faces[p].as_vec3().normalize_or_zero();
 			}
 			let sum: DVec3 = around[start[cp]..start[cp + 1]]
 				.iter()
 				.filter(|&&q| masks[q as usize] & mask != 0)
 				.map(|&q| faces[q as usize])
 				.sum();
-			let n = unit3(sum);
-			if n == [0.0; 3] { unit3(faces[p]) } else { n }
+			let n = sum.as_vec3().normalize_or_zero();
+			if n == Vec3::ZERO {
+				faces[p].as_vec3().normalize_or_zero()
+			} else {
+				n
+			}
 		})
 		.collect()
 }

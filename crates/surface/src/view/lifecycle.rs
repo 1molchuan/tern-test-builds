@@ -154,7 +154,7 @@ impl View {
 		)]
 		let look = {
 			let px = |v: f32| (v * 100.0) as u32;
-			(px(env.font), px(env.ui_font), px(env.cell.0), px(env.cell.1), px(env.advance))
+			(px(env.font), px(env.ui_font), px(env.cell.w), px(env.cell.h), px(env.advance))
 		};
 		if st.idle(surface, env, look) {
 			return false;
@@ -204,7 +204,7 @@ impl View {
 			st.look.force = true;
 			st.look.metrics = look;
 			st.look.tab_width = env.tab_width;
-			st.line = env.cell.1.max(1.0);
+			st.line = env.cell.h.max(1.0);
 			st.zoom = env.zoom();
 			// The grid metrics in the regions' own (zoomed) px, so they come
 			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
@@ -217,8 +217,8 @@ impl View {
 				.with_var("--sf-fs", Length::Px(st.css(env.font)))
 				.with_var("--sf-lh", Length::Px(st.line_css()))
 				.with_var("--sf-grid-lh", Length::Px(st.css(st.line)))
-				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)))
-				.with_var("--sf-ls", Length::Px(st.css(env.cell.0 - env.advance)))
+				.with_var("--sf-cw", Length::Px(st.css(env.cell.w)))
+				.with_var("--sf-ls", Length::Px(st.css(env.cell.w - env.advance)))
 				.with_var("--sf-tab", f32::from(env.tab_width));
 			for &el in &st.regions {
 				ui.set_style(el, style.clone());

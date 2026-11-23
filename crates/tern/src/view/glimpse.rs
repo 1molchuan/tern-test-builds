@@ -63,15 +63,15 @@ struct Pull {
 	/// The glimpse's view root.
 	root: NodeId,
 	/// Where the drag first passed.
-	from: (f32, f32),
+	from: stencil_math::Vec2,
 	/// How far it leans (px).
-	lean: (f32, f32),
+	lean: stencil_math::Vec2,
 }
 
 impl Pull {
 	/// Writes the lean as the root's inline translate.
 	fn show(self, ui: &mut Document) {
-		let (dx, dy) = self.lean;
+		let stencil_math::Vec2 { x: dx, y: dy } = self.lean;
 		ui.style(self.root)
 			.set(P::Transform, vec![TransformFn::translate(Length::Px(dx), Length::Px(dy))]);
 	}
@@ -98,14 +98,12 @@ fn pull(app: &mut Tern, ev: &mut Event) {
 	let Some(root) = app.stage.pane_root(g.pane) else {
 		return;
 	};
-	let (root, from) = app
-		.glimpse
-		.pull
-		.map_or((root, (ev.x, ev.y)), |p| (p.root, p.from));
+	let at = stencil_math::Vec2::new(ev.x, ev.y);
+	let (root, from) = app.glimpse.pull.map_or((root, at), |p| (p.root, p.from));
 	let max = PULL_MAX * super::zoom::factor(app);
 	// Near-linear for small moves, saturating at `max`.
 	let band = |d: f32| d.signum() * max * (1.0 - 1.0 / (1.0 + d.abs() * PULL_GAIN / max));
-	let pull = Pull { root, from, lean: (band(ev.x - from.0), band(ev.y - from.1)) };
+	let pull = Pull { root, from, lean: (at - from).map(band) };
 	app.glimpse.pull = Some(pull);
 	pull.show(&mut app.ui);
 }
@@ -192,8 +190,9 @@ fn grow(app: &mut Tern, root: NodeId, from: gfx::Rect) {
 	}
 	// Around the box's center (the default origin), in its own px.
 	let zoom = app.ui.zoom_of(root);
-	let dx = zoom.local_f64(f64::from((from.x + from.w * 0.5) - (to.x + to.w * 0.5)));
-	let dy = zoom.local_f64(f64::from((from.y + from.h * 0.5) - (to.y + to.h * 0.5)));
+	let d = from.center() - to.center();
+	let dx = zoom.local_f64(f64::from(d.x));
+	let dy = zoom.local_f64(f64::from(d.y));
 	let (sx, sy) = (f64::from(from.w / to.w), f64::from(from.h / to.h));
 	let keys = frames([
 		Frame::new()

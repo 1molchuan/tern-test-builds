@@ -16,7 +16,7 @@ use super::{
 	host::Host,
 	shared::{DARK_QUERY, Shared},
 };
-use crate::{Accelerator, Display, Event, HostError, KeepAwake, Point, Progress, Rect64};
+use crate::{Accelerator, DRect, Display, Event, HostError, KeepAwake, Progress, Vec2};
 
 /// Group B host services: dock-like state, documents, global shortcuts and
 /// system state.
@@ -92,7 +92,7 @@ impl Host {
 	}
 
 	/// Always `None`: pages only see the pointer over them.
-	pub const fn cursor_position(&self) -> Option<Point> {
+	pub const fn cursor_position(&self) -> Option<Vec2> {
 		None
 	}
 
@@ -211,17 +211,16 @@ pub fn displays(shared: &Shared) -> Vec<Display> {
 			.and_then(|value| value.as_f64())
 			.unwrap_or(0.0)
 	};
-	let frame =
-		Rect64 { x: 0.0, y: 0.0, width: number("width"), height: number("height") };
-	let work_area = Rect64 {
-		x:      number("availLeft"),
-		y:      number("availTop"),
-		width:  number("availWidth"),
-		height: number("availHeight"),
+	let frame = DRect { x: 0.0, y: 0.0, w: number("width"), h: number("height") };
+	let work_area = DRect {
+		x: number("availLeft"),
+		y: number("availTop"),
+		w: number("availWidth"),
+		h: number("availHeight"),
 	};
 	vec![Display {
-		frame:     frame.into(),
-		work_area: work_area.into(),
+		frame:     frame.as_rect(),
+		work_area: work_area.as_rect(),
 		scale:     shared.window.device_pixel_ratio(),
 		primary:   true,
 	}]

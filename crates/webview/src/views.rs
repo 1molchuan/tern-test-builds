@@ -41,7 +41,8 @@
 //! origin, invisible and taking no input, behind the shown ones, where the
 //! host can show pages translucent; elsewhere it hides as any other.
 
-use stencil_platform::{Host, Rect, Size, WebInspector, WebViewHole, WebViewId, WebViewLook};
+use stencil_math::{Corners, DCorners, Mat4};
+use stencil_platform::{Host, Rect, Size, Vec2, WebInspector, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
 	Document, ImageKey, NativeHole, NodeId,
 	css::{Keyword, Property},
@@ -84,22 +85,22 @@ impl Caps {
 /// holes owned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebLook {
-	/// Where the page shows (`[x, y, w, h]`, CSS px; the bounding box of a
-	/// transformed page).
-	pub rect:        [f32; 4],
+	/// Where the page shows (CSS px; the bounding box of a transformed
+	/// page).
+	pub rect:        Rect,
 	/// The page's own box size.
-	pub size:        [f32; 2],
+	pub size:        Size,
 	/// Its box-to-viewport matrix when more than a translation and a
 	/// uniform scale.
-	pub transform:   Option<[f32; 16]>,
+	pub transform:   Option<Mat4>,
 	/// Its uniform scale without a `transform`.
 	pub zoom:        f32,
 	/// Its page zoom.
 	pub page_zoom:   f32,
 	/// Corner radii (top-left, top-right, bottom-right, bottom-left).
-	pub radius:      [f32; 4],
+	pub radius:      Corners,
 	/// What the ancestors' overflow clips leave showing.
-	pub clip:        Option<[f32; 4]>,
+	pub clip:        Option<Rect>,
 	/// Opacity.
 	pub alpha:       f32,
 	/// Takes clicks and pointer moves.
@@ -118,7 +119,7 @@ pub struct WebLook {
 
 impl WebLook {
 	/// Whether it looks like `layer` with `holes` (without allocating).
-	fn matches(&self, layer: &WebLayer, rect: [f32; 4], holes: &[NativeHole]) -> bool {
+	fn matches(&self, layer: &WebLayer, rect: Rect, holes: &[NativeHole]) -> bool {
 		self.rect == rect
 			&& self.size == layer.size
 			&& self.transform == layer.transform
@@ -136,7 +137,7 @@ impl WebLook {
 	}
 
 	/// Takes `layer`'s look, reusing the holes' buffer.
-	fn assign(&mut self, layer: &WebLayer, rect: [f32; 4], holes: &[NativeHole]) {
+	fn assign(&mut self, layer: &WebLayer, rect: Rect, holes: &[NativeHole]) {
 		self.rect = rect;
 		self.size = layer.size;
 		self.transform = layer.transform;
@@ -378,7 +379,7 @@ impl Views {
 					};
 					let store = convert::host_web_store(&slot.profile);
 					let proxy = slot.proxy.as_ref().map(convert::host_web_proxy);
-					let id = host.create_webview(&slot.url, host_rect(rect), store, proxy, slot.needs);
+					let id = host.create_webview(&slot.url, rect, store, proxy, slot.needs);
 					tracing::debug!(
 						id = id.0,
 						store = store.kind(),
@@ -403,11 +404,11 @@ impl Views {
 					}
 					let look = WebLook {
 						rect,
-						size: [rect[2], rect[3]],
+						size: rect.size(),
 						transform: None,
 						zoom: 1.0,
 						page_zoom: 1.0,
-						radius: [0.0; 4],
+						radius: Corners::ZERO,
 						clip: None,
 						alpha: 1.0,
 						interactive: true,
@@ -494,7 +495,7 @@ impl Views {
 			// Out of sight but live: invisible at the window's origin, which
 			// only a host showing pages translucent can do (else it hides).
 			let rect = layer.rect.or_else(|| {
-				(layer.offstage && caps.alpha).then_some([0.0, 0.0, layer.size[0], layer.size[1]])
+				(layer.offstage && caps.alpha).then(|| Rect::from_origin_size(Vec2::ZERO, layer.size))
 			});
 			if stand_in != live.stand_in.is_some() {
 				live.stand_in = stand_in.then_some(now);
@@ -564,7 +565,7 @@ impl Views {
 						host_look(&live.next, &mut self.host);
 						&self.host
 					});
-					host.place_webview(live.id, host_rect(live.next.rect), look);
+					host.place_webview(live.id, live.next.rect, look);
 				}
 				if !live.shown {
 					host.set_webview_visible(live.id, true);
@@ -599,7 +600,8 @@ impl Views {
 	/// stand-in still to refresh, a cover whose wait for a still runs out,
 	/// or a cover whose still the next frame paints (`now`).
 	pub fn due(&self, now: f64) -> Option<f64> {
-		self.live
+		self
+			.live
 			.iter()
 			.flat_map(|l| {
 				let cover = match l.cover {
@@ -616,7 +618,8 @@ impl Views {
 	/// Whether a page waits for a still to cover it with: a still arriving
 	/// needs a frame.
 	pub fn covering(&self) -> bool {
-		self.live
+		self
+			.live
 			.iter()
 			.any(|l| matches!(l.cover, Cover::Waiting { .. }))
 	}
@@ -676,12 +679,14 @@ impl Views {
 /// `look` as the host's, into `out` (its holes' buffer reused).
 fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	let f = f64::from;
-	out.radius = look.radius.map(f);
-	out.size = Size::new(look.size[0], look.size[1]);
-	out.transform = look.transform.map(|m| m.map(f));
+	out.radius = DCorners::from_array(look.radius.to_array().map(f));
+	out.size = look.size;
+	out.transform = look
+		.transform
+		.map(|m| stencil_math::DMat4::from_cols_array(&m.to_cols_array().map(f)));
 	out.zoom = f(look.zoom);
 	out.page_zoom = f(look.page_zoom);
-	out.clip = look.clip.map(host_rect);
+	out.clip = look.clip;
 	out.alpha = f(look.alpha);
 	out.interactive = look.interactive;
 	out.wheel = look.wheel;
@@ -689,18 +694,16 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	out.isolated = look.isolated;
 	out.escapes = look.escapes;
 	out.holes.clear();
-	out.holes.extend(
-		look
-			.holes
-			.iter()
-			.map(|h| WebViewHole { rect: host_rect(h.rect), radius: h.radius.map(f) }),
-	);
+	out.holes.extend(look.holes.iter().map(|h| WebViewHole {
+		rect:   h.rect,
+		radius: DCorners::from_array(h.radius.to_array().map(f)),
+	}));
 }
 
 /// Where element `node`'s web view shows now (`[x, y, w, h]` in viewport CSS
 /// px, through transforms and scrolling), `None` while it cannot: the app
 /// hides it, or the element is detached, undisplayed, invisible or empty.
-pub fn place(doc: &mut Document, node: NodeId) -> Option<[f32; 4]> {
+pub fn place(doc: &mut Document, node: NodeId) -> Option<Rect> {
 	let hidden = doc.web_slot(node).is_none_or(|s| s.hidden);
 	if hidden || !doc.is_attached(node) {
 		return None;
@@ -709,20 +712,15 @@ pub fn place(doc: &mut Document, node: NodeId) -> Option<[f32; 4]> {
 	let style = &doc.node(node).style().computed;
 	let invisible = style.is(Property::Visibility, Keyword::Hidden)
 		|| style.is(Property::Visibility, Keyword::Collapse);
-	(!invisible && r.w > 0.0 && r.h > 0.0).then_some([r.x, r.y, r.w, r.h])
+	(!invisible && r.w > 0.0 && r.h > 0.0).then_some(r)
 }
 
 /// Where element `node`'s web view stays live out of sight while the
 /// element does not show ([`Document::set_web_offstage`]): its page size at
 /// the window's origin.
-fn offstage(doc: &Document, node: NodeId) -> Option<[f32; 4]> {
-	let [w, h] = doc.web_slot(node)?.offstage?;
-	Some([0.0, 0.0, w, h])
-}
-
-/// `[x, y, w, h]` in CSS px as the host's rectangle (view points).
-const fn host_rect([x, y, w, h]: [f32; 4]) -> Rect {
-	Rect::new(x, y, w, h)
+fn offstage(doc: &Document, node: NodeId) -> Option<Rect> {
+	let size = doc.web_slot(node)?.offstage?;
+	Some(Rect::from_origin_size(Vec2::ZERO, size))
 }
 
 #[cfg(test)]
@@ -755,7 +753,7 @@ mod tests {
 			transform:   None,
 			zoom:        1.0,
 			page_zoom:   1.0,
-			radius:      [0.0; 4],
+			radius:      Corners::ZERO,
 			clip:        None,
 			alpha:       1.0,
 			interactive: true,
@@ -841,7 +839,10 @@ mod tests {
 	fn without_a_still_in_time_the_page_is_covered_with_what_it_had() {
 		let (mut doc, page, menu, mut views) = scene();
 		frame(&mut doc, &mut views, page, 0.0);
-		doc.set_style(menu, "position:absolute;left:0;top:0;width:400px;height:300px;background:rgba(0,0,0,.4)");
+		doc.set_style(
+			menu,
+			"position:absolute;left:0;top:0;width:400px;height:300px;background:rgba(0,0,0,.4)",
+		);
 		frame(&mut doc, &mut views, page, 10.0);
 		assert_eq!(views.due(10.0), Some(10.0 + COVER_WAIT_MS));
 		assert_eq!(frame(&mut doc, &mut views, page, 10.0 + COVER_WAIT_MS), (true, false));

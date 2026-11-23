@@ -38,7 +38,7 @@
 //! [`Settings::quick_hotkey`]: crate::settings::Settings::quick_hotkey
 //! [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
 
-use stencil_platform::{Chrome, Display, Host, Level, Material, Point, Rect, Size, WindowOptions};
+use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2, WindowOptions};
 use stencil_term::Prompt;
 use stencil_ui::{Event, NodeId, ui};
 
@@ -66,7 +66,7 @@ const FOOT: f32 = 32.0;
 /// The gap between the card and the work area's edges (points).
 const MARGIN: f32 = 8.0;
 /// The smallest window either style takes (points).
-const MIN: (f32, f32) = (320.0, 24.0);
+const MIN: Size = Size::new(320.0, 24.0);
 /// The smallest Drop its structure keeps and reopens (points; windows'
 /// smallest is larger: [`crate::session::Session::set_min_window`]).
 pub const MIN_KEPT: (u32, u32) = (320, 120);
@@ -136,7 +136,7 @@ pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Quick Terminal"),
 		size: Size::new(960.0, 420.0),
-		min_size: Size::new(MIN.0, MIN.1),
+		min_size: MIN,
 		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 0.0,
 		material: Some(Material::Hud),
@@ -310,8 +310,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) -> bool {
 	let q = quick_mut(app);
 	if let Some(place) = place {
 		q.placed = true;
-		#[expect(clippy::cast_possible_truncation, reason = "window sizes in points")]
-		let size = place.size.map(|(w, h)| Size::new(w as f32, h as f32));
+		let size = place.size.map(|s| s.as_size());
 		q.size = q.size.or(size);
 	}
 	if asked {
@@ -415,10 +414,7 @@ fn settle_hidden(app: &mut Tern, host: &mut Host) {
 		let q = quick_mut(app);
 		if q.frame.map(|f| f.size()) != Some(size) {
 			q.size = Some(size);
-			if app
-				.session
-				.set_window_place((f64::from(size.w), f64::from(size.h)), None, None)
-			{
+			if app.session.set_window_place(size.as_dsize(), None, None) {
 				app.session.publish();
 			}
 		}
@@ -477,11 +473,11 @@ pub fn stage(app: &mut Tern, style: QuickStyle) {
 	}
 	app.session.settings.quick_style = style;
 	let viewport = app.ui.viewport;
-	set_panel(app, (viewport.h - FOOT).max(MIN.1));
+	set_panel(app, (viewport.h - FOOT).max(MIN.h));
 	let q = quick_mut(app);
 	q.shown = true;
 	q.hiding = false;
-	q.area = Some(Rect::new(0.0, 0.0, viewport.w, viewport.h));
+	q.area = Some(Rect::from_origin_size(Vec2::ZERO, viewport));
 	app.render();
 }
 
@@ -586,7 +582,7 @@ fn summon_content(app: &mut Tern) -> (f32, bool) {
 	if bottom <= 0.0 {
 		return (max, true);
 	}
-	let height = (bottom + top.max(0.0)).clamp(MIN.1, max);
+	let height = (bottom + top.max(0.0)).clamp(MIN.h, max);
 	(height, above || height >= max)
 }
 
@@ -620,12 +616,12 @@ fn crowded(app: &Tern) -> bool {
 /// area's width and under half its height) centered just below its top,
 /// kept inside it.
 fn drop_frame(area: Rect, size: Option<Size>) -> Rect {
-	let room = Size::new(area.w - 2.0 * MARGIN, area.h - 2.0 * MARGIN);
+	let room = area.size() - Size::new(MARGIN, MARGIN) * 2.0;
 	let size = size.unwrap_or_else(|| {
 		Size::new((area.w * DROP_WIDTH).min(DROP_MAX_WIDTH), area.h * DROP_HEIGHT)
 	});
-	let w = size.w.clamp(MIN.0.min(room.w), room.w.max(MIN.0));
-	let h = size.h.clamp(MIN.1.min(room.h), room.h.max(MIN.1));
+	let w = size.w.clamp(MIN.w.min(room.w), room.w.max(MIN.w));
+	let h = size.h.clamp(MIN.h.min(room.h), room.h.max(MIN.h));
 	Rect::new(area.x + (area.w - w) / 2.0, area.y + MARGIN, w, h)
 }
 
@@ -637,20 +633,20 @@ fn summon_frame(area: Rect, height: f32) -> Rect {
 		.clamp(least, most)
 		.min(area.w - 2.0 * MARGIN);
 	let y = area.y + area.h * SUMMON_TOP;
-	Rect::new(area.x + (area.w - w) / 2.0, y, w, height.max(MIN.1))
+	Rect::new(area.x + (area.w - w) / 2.0, y, w, height.max(MIN.h))
 }
 
 /// Summon's tallest card on work area `area` (points, its foot aside): its
 /// terminals' height.
 fn summon_max(area: Rect) -> f32 {
 	let below = area.bottom() - (area.y + area.h * SUMMON_TOP) - MARGIN - FOOT;
-	(area.h * SUMMON_HEIGHT).min(below).max(MIN.1)
+	(area.h * SUMMON_HEIGHT).min(below).max(MIN.h)
 }
 
 /// The work area of the display under `pointer`, else of the primary
 /// display, else of the first; `None` without displays.
-fn work_area(displays: &[Display], pointer: Option<Point>) -> Option<Rect> {
-	let under = |p: Point| {
+fn work_area(displays: &[Display], pointer: Option<Vec2>) -> Option<Rect> {
+	let under = |p: Vec2| {
 		displays.iter().find(|d| {
 			let f = d.frame;
 			p.x >= f.x && p.x < f.right() && p.y >= f.y && p.y < f.bottom()
@@ -847,11 +843,11 @@ mod tests {
 		let main = Rect::new(0.0, 0.0, 1512.0, 982.0);
 		let main_area = Rect::new(0.0, 37.0, 1512.0, 945.0);
 		let displays = [display(main, main_area, true), display(left, left, false)];
-		assert_eq!(work_area(&displays, Some(Point { x: -10.0, y: 500.0 })), Some(left));
-		assert_eq!(work_area(&displays, Some(Point { x: 10.0, y: 500.0 })), Some(main_area));
+		assert_eq!(work_area(&displays, Some(Vec2 { x: -10.0, y: 500.0 })), Some(left));
+		assert_eq!(work_area(&displays, Some(Vec2 { x: 10.0, y: 500.0 })), Some(main_area));
 		assert_eq!(work_area(&displays, None), Some(main_area), "the primary without a pointer");
 		assert_eq!(
-			work_area(&displays, Some(Point { x: 5000.0, y: 0.0 })),
+			work_area(&displays, Some(Vec2 { x: 5000.0, y: 0.0 })),
 			Some(main_area),
 			"the primary for a pointer off every display"
 		);
@@ -881,6 +877,6 @@ mod tests {
 		let tallest = summon_frame(area, summon_max(area) + FOOT);
 		assert!(tallest.bottom() <= area.bottom() - MARGIN + 0.01);
 		assert_eq!(tallest.y, 25.0 + 775.0 * SUMMON_TOP);
-		assert_eq!(summon_frame(area, 0.0).h, MIN.1, "never shorter than a line's window");
+		assert_eq!(summon_frame(area, 0.0).h, MIN.h, "never shorter than a line's window");
 	}
 }

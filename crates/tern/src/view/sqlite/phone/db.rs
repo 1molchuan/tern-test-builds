@@ -6,6 +6,7 @@
 
 use stencil_db::sqlite::{ObjectId, schema::Objects};
 use stencil_kit::MenuItem;
+use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton, Ui,
@@ -56,7 +57,7 @@ struct Swipe {
 	/// The row's face (what moves).
 	face:     NodeId,
 	/// Where the press was.
-	at:       (f32, f32),
+	at:       Vec2,
 	/// The face's offset at the press (open rows start at −144).
 	base:     f32,
 	/// The offset now.
@@ -401,7 +402,7 @@ fn tapped(app: &mut Tern, id: u64, obj: &Obj) {
 				.and_then(|v| row_face(&app.ui, v, &other.key()));
 			let (x, y) = face.map_or((24.0, 200.0), |f| {
 				let r = app.ui.rect(f);
-				(r.x + 16.0, r.y + r.h)
+				(r.x + 16.0, r.max().y)
 			});
 			menu(app, id, other, x, y);
 		},
@@ -437,7 +438,7 @@ fn press(app: &mut Tern, id: u64, key: &str, face: NodeId, ev: &Event) {
 	view.phone.db.swipe = Some(Swipe {
 		key: key.to_owned(),
 		face,
-		at: (ev.x, ev.y),
+		at: Vec2::new(ev.x, ev.y),
 		base,
 		dx: base,
 		tracking: false,
@@ -457,14 +458,14 @@ fn drag(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(s) = view.phone.db.swipe.as_mut() else {
 		return;
 	};
-	let (dx, dy) = (ev.x - s.at.0, ev.y - s.at.1);
+	let d = Vec2::new(ev.x, ev.y) - s.at;
 	if !s.tracking {
-		if dx.abs() < SLOP || dx.abs() < dy.abs() {
+		if d.x.abs() < SLOP || d.x.abs() < d.y.abs() {
 			return;
 		}
 		s.tracking = true;
 	}
-	s.dx = (s.base + dx).clamp(-s.width, 0.0);
+	s.dx = (s.base + d.x).clamp(-s.width, 0.0);
 	let face = s.face;
 	let at = s.dx;
 	let reveal = at <= -ACTIONS_W * 0.5;
@@ -593,7 +594,7 @@ pub fn menu_of(app: &mut Tern, id: u64, name: &str) -> bool {
 		return false;
 	};
 	let r = app.ui.rect(face);
-	menu(app, id, &obj, r.x + 24.0, r.y + r.h * 0.5);
+	menu(app, id, &obj, r.x + 24.0, r.center().y);
 	true
 }
 

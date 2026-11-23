@@ -37,12 +37,14 @@ use std::{
 	hash::{Hash, Hasher},
 };
 
+use stencil_math::Vec2;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
 use stencil_ui::{
 	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
+	color::Rgba,
 	css::{Length, Property},
 	gfx,
 };
@@ -62,7 +64,7 @@ const STARBURST: &[&str] = &["·", "✢", "✳", "✶", "✻", "✽", "✻", "�
 /// The Spindle mark's view box (x, y, width, height), fit into the content
 /// box and centered. The pen (x 100, y 30–172) is the axle, the nib sits on
 /// top (26), and a turning layer stays inside it.
-const SPINDLE_VIEW: [f32; 4] = [42.0, 6.0, 116.0, 176.0];
+const SPINDLE_VIEW: gfx::Rect = gfx::Rect::new(42.0, 6.0, 116.0, 176.0);
 /// Center heights of the mark's three layers, top first; each layer is a
 /// 100×50 (2:1 isometric) diamond.
 const LAYER_CY: [f32; 3] = [70.0, 100.0, 130.0];
@@ -362,11 +364,11 @@ impl Painted for Spindle {
 #[derive(Clone, Copy)]
 struct Placed {
 	/// The view box's top-left, device px.
-	at:    [f32; 2],
+	at:    Vec2,
 	/// When `at` last changed, ms.
 	moved: f64,
 	/// The quarter-pixel phase of its frames, device px.
-	phase: [f32; 2],
+	phase: Vec2,
 }
 
 impl Spindle {
@@ -375,7 +377,7 @@ impl Spindle {
 	/// draws at its own phase; a running one on the move keeps the phase it
 	/// drew at, so its loop replays cached frames (landing on the whole
 	/// device px nearest) instead of rasterizing a loop per phase it passes.
-	fn phase(&self, at: [f32; 2], now: f64, running: bool) -> [f32; 2] {
+	fn phase(&self, at: Vec2, now: f64, running: bool) -> Vec2 {
 		let own = at.map(quarter);
 		if !running {
 			self.placed.set(None);
@@ -383,7 +385,7 @@ impl Spindle {
 		}
 		let placed = match self.placed.get() {
 			None => Placed { at, moved: f64::NEG_INFINITY, phase: own },
-			Some(p) if p.at.map(f32::to_bits) != at.map(f32::to_bits) => {
+			Some(p) if p.at.to_array().map(f32::to_bits) != at.to_array().map(f32::to_bits) => {
 				Placed { at, moved: now, ..p }
 			},
 			Some(p) if now - p.moved >= REST_MS => Placed { phase: own, ..p },
@@ -422,9 +424,15 @@ fn frames_in(elapsed: f64) -> f64 {
 
 /// The raster cache key of loop `frame` in `color` at `k` device px per user
 /// unit and sub-pixel `phase`.
-fn frame_key(frame: u32, color: [f32; 4], k: f32, phase: [f32; 2]) -> u64 {
+fn frame_key(frame: u32, color: Rgba, k: f32, phase: Vec2) -> u64 {
 	let mut h = stencil_hash::hasher();
-	("sf-spindle", frame, color.map(f32::to_bits), k.to_bits(), phase.map(f32::to_bits))
+	(
+		"sf-spindle",
+		frame,
+		color.0.map(f32::to_bits),
+		k.to_bits(),
+		phase.to_array().map(f32::to_bits),
+	)
 		.hash(&mut h);
 	h.finish()
 }
@@ -460,31 +468,35 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 		spindle.start.set(None);
 		0
 	};
-	let [_, _, vw, vh] = SPINDLE_VIEW;
+	let (vw, vh) = (SPINDLE_VIEW.w, SPINDLE_VIEW.h);
 	// Device px per user unit.
 	let k = (r.w / vw).min(r.h / vh) * s;
 	// The view box's top-left in device px: a whole pixel plus a
 	// quarter-pixel phase, so a mark keeps hitting the same rasters.
-	let at = [r.x.mul_add(s, (r.w * s - vw * k) * 0.5), r.y.mul_add(s, (r.h * s - vh * k) * 0.5)];
-	let [fx, fy] = spindle.phase(at, cx.now, running);
-	let (x0, y0) = ((at[0] - fx).round(), (at[1] - fy).round());
+	let at = r
+		.origin()
+		.mul_add(Vec2::splat(s), Vec2::from(r.size() * s - SPINDLE_VIEW.size() * k) * 0.5);
+	let phase = spindle.phase(at, cx.now, running);
+	let d = (at - phase).round();
 	// A pixel of margin around the view box for antialiasing.
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "small positive sizes"
 	)]
-	let size = [vw.mul_add(k, fx).ceil() as u32 + 2, vh.mul_add(k, fy).ceil() as u32 + 2];
-	let color = cx.style.color(Property::Color).0;
+	let size = [vw.mul_add(k, phase.x).ceil() as u32 + 2, vh.mul_add(k, phase.y).ceil() as u32 + 2];
+	let color = cx.style.color(Property::Color);
 	let t = f64::from(frame) * SPINDLE_FRAME_MS;
-	let origin = [fx + 1.0, fy + 1.0];
+	let origin = phase + Vec2::ONE;
 	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| draw_spindle(pix, t, color, k, origin);
-	let Some(image) = cx.raster_image(frame_key(frame, color, k, [fx, fy]), size, &draw) else {
+	let Some(image) = cx.raster_image(frame_key(frame, color, k, phase), size, &draw) else {
 		return;
 	};
 	#[expect(clippy::cast_precision_loss, reason = "small pixel sizes")]
-	let rect =
-		gfx::Rect::new((x0 - 1.0) / s, (y0 - 1.0) / s, size[0] as f32 / s, size[1] as f32 / s);
+	let rect = gfx::Rect::from_origin_size(
+		(d - Vec2::ONE) / s,
+		gfx::Size::new(size[0] as f32, size[1] as f32) / s,
+	);
 	cx.scene
 		.image(rect, gfx::Radii::ZERO, image, 1.0, gfx::Sampling::Linear);
 }
@@ -507,12 +519,17 @@ fn layer_at(t: f64, i: usize) -> (f32, f32, f32) {
 
 /// The corners of the diamond centered at height `cy` turned by `a` radians
 /// in its plane (unsquashed to a square, rotated, squashed back), user space.
-fn diamond(cy: f32, a: f32) -> [(f32, f32); 4] {
+fn diamond(cy: f32, a: f32) -> [Vec2; 4] {
 	let (sin, cos) = a.sin_cos();
-	[(50.0, 0.0), (0.0, 25.0), (-50.0, 0.0), (0.0, -25.0)].map(|(x, y): (f32, f32)| {
-		let y = 2.0 * y;
-		(x.mul_add(cos, -y * sin) + 100.0, 0.5f32.mul_add(x.mul_add(sin, y * cos), cy))
-	})
+	[Vec2::new(50.0, 0.0), Vec2::new(0.0, 25.0), Vec2::new(-50.0, 0.0), Vec2::new(0.0, -25.0)].map(
+		|p| {
+			let y = 2.0 * p.y;
+			Vec2::new(
+				p.x.mul_add(cos, -y * sin) + 100.0,
+				0.5f32.mul_add(p.x.mul_add(sin, y * cos), cy),
+			)
+		},
+	)
 }
 
 /// Rasterizes the mark `t` ms into the loop with `ink` (straight RGBA) as
@@ -523,16 +540,8 @@ fn diamond(cy: f32, a: f32) -> [(f32, f32); 4] {
 /// the layer's unturned mask, so the 26-unit pen gap holds still while the
 /// layer turns through it, which also knocks out every layer above, 8 units
 /// clear, turned with it; the nib.
-fn draw_spindle(
-	pix: &mut tiny_skia::PixmapMut<'_>,
-	t: f64,
-	ink: [f32; 4],
-	k: f32,
-	origin: [f32; 2],
-) {
-	let px = |(x, y): (f32, f32)| {
-		((x - SPINDLE_VIEW[0]).mul_add(k, origin[0]), (y - SPINDLE_VIEW[1]).mul_add(k, origin[1]))
-	};
+fn draw_spindle(pix: &mut tiny_skia::PixmapMut<'_>, t: f64, ink: Rgba, k: f32, origin: Vec2) {
+	let px = |p: Vec2| (p - SPINDLE_VIEW.origin()).mul_add(Vec2::splat(k), origin);
 	let solid = |[r, g, b]: [f32; 3], a: f32| {
 		let mut paint = tiny_skia::Paint::default();
 		if let Some(c) = tiny_skia::Color::from_rgba(r, g, b, a.clamp(0.0, 1.0)) {
@@ -540,29 +549,29 @@ fn draw_spindle(
 		}
 		paint
 	};
-	let polygon = |pts: [(f32, f32); 4]| {
-		let [(x, y), rest @ ..] = pts.map(px);
+	let polygon = |pts: [Vec2; 4]| {
+		let [first, rest @ ..] = pts.map(px);
 		let mut b = tiny_skia::PathBuilder::new();
-		b.move_to(x, y);
-		for (x, y) in rest {
-			b.line_to(x, y);
+		b.move_to(first.x, first.y);
+		for p in rest {
+			b.line_to(p.x, p.y);
 		}
 		b.close();
 		b.finish()
 	};
 	let id = tiny_skia::Transform::identity();
-	let rgb = [ink[0], ink[1], ink[2]];
+	let rgb = [ink.0[0], ink.0[1], ink.0[2]];
 	let mut pen = tiny_skia::PathBuilder::new();
-	let ((x, top), (_, bottom)) = (px((100.0, 30.0)), px((100.0, 172.0)));
-	pen.move_to(x, top);
-	pen.line_to(x, bottom);
+	let (pen_top, pen_bottom) = (px(Vec2::new(100.0, 30.0)), px(Vec2::new(100.0, 172.0)));
+	pen.move_to(pen_top.x, pen_top.y);
+	pen.line_to(pen_bottom.x, pen_bottom.y);
 	if let Some(pen) = pen.finish() {
 		let stroke = tiny_skia::Stroke {
 			width: 12.0 * k,
 			line_cap: tiny_skia::LineCap::Round,
 			..tiny_skia::Stroke::default()
 		};
-		pix.stroke_path(&pen, &solid(rgb, ink[3]), &stroke, id, None);
+		pix.stroke_path(&pen, &solid(rgb, ink.0[3]), &stroke, id, None);
 	}
 	let layers: [_; 3] = std::array::from_fn(|i| {
 		let (a, ink, tint) = layer_at(t, i);
@@ -574,9 +583,9 @@ fn draw_spindle(
 		line_join: tiny_skia::LineJoin::Round,
 		..tiny_skia::Stroke::default()
 	};
-	let ((gap_l, gap_t), (gap_r, gap_b)) = (px((87.0, 0.0)), px((113.0, 200.0)));
-	let gap =
-		tiny_skia::Rect::from_ltrb(gap_l, gap_t, gap_r, gap_b).map(tiny_skia::PathBuilder::from_rect);
+	let (gap_lo, gap_hi) = (px(Vec2::new(87.0, 0.0)), px(Vec2::new(113.0, 200.0)));
+	let gap = tiny_skia::Rect::from_ltrb(gap_lo.x, gap_lo.y, gap_hi.x, gap_hi.y)
+		.map(tiny_skia::PathBuilder::from_rect);
 	for (i, (shape, ink_op, tint_op)) in layers.iter().enumerate() {
 		let Some(shape) = shape else {
 			continue;
@@ -597,15 +606,15 @@ fn draw_spindle(
 		pix.fill_path(shape, &solid(tint, *tint_op), tiny_skia::FillRule::Winding, id, Some(&mask));
 		pix.fill_path(
 			shape,
-			&solid(rgb, ink[3] * ink_op),
+			&solid(rgb, ink.0[3] * ink_op),
 			tiny_skia::FillRule::Winding,
 			id,
 			Some(&mask),
 		);
 	}
-	let (nx, ny) = px((100.0, 26.0));
-	if let Some(nib) = tiny_skia::PathBuilder::from_circle(nx, ny, 14.0 * k) {
-		pix.fill_path(&nib, &solid(rgb, ink[3]), tiny_skia::FillRule::Winding, id, None);
+	let nib_at = px(Vec2::new(100.0, 26.0));
+	if let Some(nib) = tiny_skia::PathBuilder::from_circle(nib_at.x, nib_at.y, 14.0 * k) {
+		pix.fill_path(&nib, &solid(rgb, ink.0[3]), tiny_skia::FillRule::Winding, id, None);
 	}
 }
 
@@ -724,6 +733,8 @@ mod tests {
 	use std::cell::Cell;
 
 	use stencil_hash::HashSet;
+	use stencil_math::Vec2;
+	use stencil_ui::color::Rgba;
 
 	use super::{REST_MS, SPINDLE_FRAMES, SPINDLE_MS, Spindle, frame_key, loop_frame, quarter};
 
@@ -734,7 +745,7 @@ mod tests {
 	#[test]
 	fn a_moving_spindle_replays_its_first_loop() {
 		let spindle = Spindle { start: Cell::new(None), placed: Cell::new(None) };
-		let (color, k) = ([0.9, 0.9, 0.9, 1.0], 0.25);
+		let (color, k) = (Rgba([0.9, 0.9, 0.9, 1.0]), 0.25);
 		let x = 40.25;
 		let mut y = 300.5_f32;
 		let mut keys = HashSet::default();
@@ -745,7 +756,7 @@ mod tests {
 			if i % 2 == 1 {
 				y += 0.37;
 			}
-			let phase = spindle.phase([x, y], now, true);
+			let phase = spindle.phase(Vec2::new(x, y), now, true);
 			if keys.insert(frame_key(loop_frame(now), color, k, phase)) {
 				if i < SPINDLE_FRAMES {
 					misses.0 += 1;
@@ -755,10 +766,14 @@ mod tests {
 			}
 		}
 		assert_eq!(misses, (SPINDLE_FRAMES, 0), "one loop of rasters, then replays");
-		assert_eq!(spindle.phase([x, y], now + 1.0, true), [0.25, 0.5], "moving keeps its phase");
 		assert_eq!(
-			spindle.phase([x, y], now + REST_MS + 1.0, true),
-			[quarter(x), quarter(y)],
+			spindle.phase(Vec2::new(x, y), now + 1.0, true),
+			Vec2::new(0.25, 0.5),
+			"moving keeps its phase"
+		);
+		assert_eq!(
+			spindle.phase(Vec2::new(x, y), now + REST_MS + 1.0, true),
+			Vec2::new(quarter(x), quarter(y)),
 			"at rest, its own phase"
 		);
 	}

@@ -12,15 +12,15 @@
 
 use std::ops::Range;
 
-use glam::DVec2;
 use stencil_gfx as gfx;
+use stencil_math::DVec2;
 use stencil_text::{
 	Family, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap,
 	WhiteSpace,
 };
 
 use crate::{
-	geom::Rect,
+	geom::DRect,
 	model::{Align, Look, TextStyle},
 };
 
@@ -280,7 +280,7 @@ impl TextLayout {
 
 	/// The underline of each non-empty line in a box `box_w` wide, layout
 	/// units from the box's top-left; none unless the style underlines.
-	pub fn underlines(&self, box_w: f64) -> impl Iterator<Item = Rect> + '_ {
+	pub fn underlines(&self, box_w: f64) -> impl Iterator<Item = DRect> + '_ {
 		let size = f64::from(self.size);
 		let thickness = (size / 14.0).max(0.5);
 		self
@@ -288,7 +288,7 @@ impl TextLayout {
 			.iter()
 			.filter(|l| self.underline && l.width > 0.0)
 			.map(move |l| {
-				Rect::new(self.line_x(l, box_w), l.baseline + size * 0.1, l.width, thickness)
+				DRect::new(self.line_x(l, box_w), l.baseline + size * 0.1, l.width, thickness)
 			})
 	}
 
@@ -296,11 +296,11 @@ impl TextLayout {
 	/// read: one per non-empty line, [`GREEK_THICKNESS`] of the size thick
 	/// but at least `min_thickness`, centered in its line; layout units from
 	/// the box's top-left.
-	pub fn greek(&self, box_w: f64, min_thickness: f64) -> impl Iterator<Item = Rect> + '_ {
+	pub fn greek(&self, box_w: f64, min_thickness: f64) -> impl Iterator<Item = DRect> + '_ {
 		let thickness = (f64::from(self.size * GREEK_THICKNESS)).max(min_thickness);
 		self.lines.iter().filter(|l| l.width > 0.0).map(move |l| {
 			let y = l.top + (self.line_height - thickness) * 0.5;
-			Rect::new(self.line_x(l, box_w), y, l.width, thickness)
+			DRect::new(self.line_x(l, box_w), y, l.width, thickness)
 		})
 	}
 
@@ -405,7 +405,7 @@ mod tests {
 		assert_eq!(laid.lines.len(), 3);
 		let line = &laid.lines[0];
 		assert!((laid.line_x(line, 300.0) + line.width - 300.0).abs() < 1e-9);
-		let bars: Vec<Rect> = laid.greek(300.0, 0.0).collect();
+		let bars: Vec<DRect> = laid.greek(300.0, 0.0).collect();
 		assert_eq!(bars.len(), 2, "the empty line has no bar");
 		assert!((bars[0].h - 11.0).abs() < 1e-4);
 		assert!(laid.greek(300.0, 15.0).all(|b| b.h == 15.0));

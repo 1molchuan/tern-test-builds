@@ -585,11 +585,11 @@ pub struct Node {
 	pub element_state:     ElementState,
 	/// Pending pipeline work.
 	pub(crate) dirty:      Dirty,
-	/// Scroll offset `[left, top]` in CSS px (scroll containers only).
-	pub scroll:            [f32; 2],
+	/// Scroll offset in CSS px (scroll containers only).
+	pub scroll:            gfx::Vec2,
 	/// Natural size of replaced content (`svg`, `img`, painted content), used
 	/// when CSS leaves the size `auto`.
-	pub intrinsic:         Option<[f32; 2]>,
+	pub intrinsic:         Option<gfx::Size>,
 	/// App-drawn content (icons, diagrams, a terminal grid), drawn in the
 	/// content box above the background and borders and below children
 	/// ([`Document::set_painted`]).
@@ -623,7 +623,7 @@ impl Node {
 			inline: None,
 			element_state: ElementState::default(),
 			dirty: Dirty::STYLE | Dirty::LAYOUT | Dirty::PAINT | Dirty::CONTENT,
-			scroll: [0.0; 2],
+			scroll: gfx::Vec2::ZERO,
 			intrinsic: None,
 			painted: None,
 			style: style::NodeStyle::default(),
@@ -667,12 +667,12 @@ impl Node {
 	/// scrollable range. It rounds to whole CSS px, the grid box edges snap
 	/// to, so a slow pan moves every child on the same frame instead of each
 	/// crossing its own rounding threshold (`scroll` stays fractional).
-	pub fn painted_scroll(&self) -> [f32; 2] {
+	pub fn painted_scroll(&self) -> gfx::Vec2 {
 		let over = self.input.overscroll;
-		[
-			crate::paint::geometry::snap(self.scroll[0] + over[0]),
-			crate::paint::geometry::snap(self.scroll[1] + over[1]),
-		]
+		gfx::Vec2::new(
+			crate::paint::geometry::snap(self.scroll.x + over.x),
+			crate::paint::geometry::snap(self.scroll.y + over.y),
+		)
 	}
 
 	/// Whether the class list contains `class`.
@@ -1597,7 +1597,7 @@ impl Document {
 	}
 
 	/// Sets the natural size of replaced content.
-	pub fn set_intrinsic(&mut self, id: NodeId, size: Option<[f32; 2]>) {
+	pub fn set_intrinsic(&mut self, id: NodeId, size: Option<gfx::Size>) {
 		if self.nodes[id].intrinsic != size {
 			self.nodes[id].intrinsic = size;
 			self.mark_layout(id);
@@ -1614,8 +1614,8 @@ impl Document {
 
 	/// Writes an animation's offset without canceling the motion producing it.
 	pub(crate) fn set_scroll_offset(&mut self, id: NodeId, left: f32, top: f32) {
-		if self.nodes[id].scroll != [left, top] {
-			self.nodes[id].scroll = [left, top];
+		if self.nodes[id].scroll != gfx::Vec2::new(left, top) {
+			self.nodes[id].scroll = gfx::Vec2::new(left, top);
 			self.mark_scrolled(id);
 		}
 	}
@@ -1647,13 +1647,13 @@ impl Document {
 		let key = ImageKey(self.next_image);
 		self.next_image += 1;
 		self.images.insert(key, ImageEntry {
-			pending: None,
+			pending:  None,
 			uploaded: None,
-			size: image.size(),
-			format: gfx::ImageFormat::Rgba8Premul,
-			patches: Patches::default(),
+			size:     image.size(),
+			format:   gfx::ImageFormat::Rgba8Premul,
+			patches:  Patches::default(),
 			external: Some(image),
-			foreign: true,
+			foreign:  true,
 		});
 		key
 	}
@@ -2277,14 +2277,14 @@ mod tests {
 		doc.set_attr(gone, "title", "t");
 		doc.set_text(gone, "text");
 		doc.style(gone).text(Property::Color, "red");
-		doc.node_mut(gone).scroll = [1.0, 2.0];
+		doc.node_mut(gone).scroll = stencil_math::Vec2::new(1.0, 2.0);
 		doc.clear_children(gone);
 		doc.remove(gone);
 		doc.append(body, gone);
 		assert!(!doc.contains(gone));
 		assert!(!doc.has_class(gone, "x") && doc.attr(gone, "title").is_none());
 		assert_eq!(doc.text_content(gone), "");
-		assert_eq!(doc.node(gone).scroll, [0.0; 2]);
+		assert_eq!(doc.node(gone).scroll, stencil_math::Vec2::ZERO);
 		assert_eq!(doc.children(body), [kept]);
 
 		// Under a removed parent, what is appended goes with it.

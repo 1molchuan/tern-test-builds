@@ -7,6 +7,7 @@ use super::{EventKind, dispatch::queue};
 use crate::{
 	Document, NodeId,
 	css::TimingFunction,
+	gfx,
 	scroll_glide::{self, FRAMES_PER_SECOND},
 };
 
@@ -37,8 +38,8 @@ pub(super) enum Curve {
 impl Curve {
 	/// Duration in ms for a move of `delta` (the larger axis counts, as in
 	/// Chrome's `MaximumDimension`).
-	fn duration(self, delta: [f32; 2]) -> f64 {
-		let distance = f64::from(delta[0].abs().max(delta[1].abs()));
+	fn duration(self, delta: gfx::Vec2) -> f64 {
+		let distance = f64::from(delta.abs().max_element());
 		match self {
 			Self::Programmatic => scroll_glide::duration(distance),
 			Self::Snap => {
@@ -66,16 +67,16 @@ pub(super) struct Animation {
 	/// The scroll container.
 	node:  NodeId,
 	/// Final offset `[left, top]`.
-	to:    [f32; 2],
+	to:    gfx::Vec2,
 	/// Timing.
 	curve: Curve,
 	/// Start time, start offset and duration (ms), fixed on the first tick.
-	run:   Option<(f64, [f32; 2], f64)>,
+	run:   Option<(f64, gfx::Vec2, f64)>,
 }
 
 /// Starts animating `node`'s scroll offset to `to` from wherever it is at the
 /// next tick, replacing a running animation of `node`.
-pub(super) fn start(doc: &mut Document, node: NodeId, to: [f32; 2], curve: Curve) {
+pub(super) fn start(doc: &mut Document, node: NodeId, to: gfx::Vec2, curve: Curve) {
 	cancel(doc, node);
 	doc.input
 		.smooth
@@ -83,7 +84,7 @@ pub(super) fn start(doc: &mut Document, node: NodeId, to: [f32; 2], curve: Curve
 }
 
 /// The target offset of `node`'s running smooth scroll, if any.
-pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
+pub(super) fn target(doc: &Document, node: NodeId) -> Option<gfx::Vec2> {
 	doc.input
 		.smooth
 		.iter()
@@ -93,11 +94,11 @@ pub(super) fn target(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 
 /// Moves `node`'s running smooth scroll by `delta` (its start and target),
 /// as its content moved.
-pub(super) fn shift(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
+pub(super) fn shift(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
 	for anim in doc.input.smooth.iter_mut().filter(|a| a.node == node) {
-		anim.to = [anim.to[0] + delta[0], anim.to[1] + delta[1]];
+		anim.to += delta;
 		if let Some((_, from, _)) = &mut anim.run {
-			*from = [from[0] + delta[0], from[1] + delta[1]];
+			*from += delta;
 		}
 	}
 }
@@ -122,15 +123,9 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 		}
 		let current = doc.node(anim.node).scroll;
 		let to = anim.to;
-		let (start, from, duration) = *anim.run.get_or_insert_with(|| {
-			(
-				now,
-				current,
-				anim
-					.curve
-					.duration([to[0] - current[0], to[1] - current[1]]),
-			)
-		});
+		let (start, from, duration) = *anim
+			.run
+			.get_or_insert_with(|| (now, current, anim.curve.duration(to - current)));
 		let t = if duration > 0.0 {
 			(now - start) / duration
 		} else {
@@ -140,10 +135,10 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 			(to, true)
 		} else {
 			let p = anim.curve.easing().evaluate(t.max(0.0) as f32);
-			(std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * p), false)
+			(from.lerp(to, p), false)
 		};
 		if next != current {
-			doc.set_scroll(anim.node, next[0], next[1]);
+			doc.set_scroll(anim.node, next.x, next.y);
 			queue(doc, EventKind::Scroll, anim.node);
 			if anim.curve == Curve::Snap {
 				// A settle is part of the user's scroll: keep the overlay

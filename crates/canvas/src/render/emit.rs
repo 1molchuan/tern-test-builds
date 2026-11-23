@@ -1,9 +1,9 @@
 //! Emits one cached shape into a target space: a world tile (cached
 //! layer) or the view (previews), with its level of detail.
 
-use glam::{DAffine2, DVec2, Mat4, Vec3};
 use stencil_color::Rgba;
 use stencil_gfx as gfx;
+use stencil_math::{DAffine2, DSize, DVec2, Mat4, Vec2, Vec3};
 use stencil_ui::PaintCx;
 
 use super::{
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
 	doc::Doc,
-	geom::{self, Rect},
+	geom::{self, DRect},
 };
 
 /// Ink thinner than this many device px draws its center line.
@@ -149,7 +149,7 @@ pub(super) fn emit(
 fn part_draw(
 	cx: &mut PaintCx<'_>,
 	part: &mut Part,
-	m: glam::Affine2,
+	m: stencil_math::Affine2,
 	dpp: f64,
 	ink: Option<&crate::model::Ink>,
 	alpha: f32,
@@ -170,7 +170,7 @@ fn part_draw(
 /// target's units, placed by the shape's (rotated) transform, over the
 /// local rect `local`: content inside draws unrotated and rasterizes at the
 /// target's density.
-fn push_local_layer(cx: &mut PaintCx<'_>, t: &Target, local: &Rect) {
+fn push_local_layer(cx: &mut PaintCx<'_>, t: &Target, local: &DRect) {
 	let k = t.units;
 	let m = t.scene() * DAffine2::from_scale(DVec2::splat(1.0 / k));
 	let a = affine(&m);
@@ -180,7 +180,7 @@ fn push_local_layer(cx: &mut PaintCx<'_>, t: &Target, local: &Rect) {
 		Vec3::Z.extend(0.0),
 		a.translation.extend(0.0).extend(1.0),
 	);
-	let bounds = gfx_rect(&Rect::new(local.x * k, local.y * k, local.w * k, local.h * k));
+	let bounds = gfx_rect(&DRect::from_origin_size(local.origin() * k, local.size() * k));
 	cx.scene.push_layer(gfx::Layer {
 		transform,
 		raster_scale: Some(t.density),
@@ -190,11 +190,11 @@ fn push_local_layer(cx: &mut PaintCx<'_>, t: &Target, local: &Rect) {
 
 /// Draws a sticky note's shadows ([`geom::NOTE_LIFT`]) under its local box
 /// `rect`, for the dark page or the light one, at opacity `alpha`.
-fn lift_draw(cx: &mut PaintCx<'_>, rect: &Rect, dark: bool, t: &Target, alpha: f32) {
+fn lift_draw(cx: &mut PaintCx<'_>, rect: &DRect, dark: bool, t: &Target, alpha: f32) {
 	let rotated = t.rotated();
 	let k = t.units;
 	if rotated {
-		push_local_layer(cx, t, &rect.inflate(geom::NOTE_LIFT_REACH));
+		push_local_layer(cx, t, &rect.outset(geom::NOTE_LIFT_REACH));
 	}
 	// Local → the space drawn in (scene coordinates, or the local layer).
 	let space = if rotated {
@@ -205,7 +205,7 @@ fn lift_draw(cx: &mut PaintCx<'_>, rect: &Rect, dark: bool, t: &Target, alpha: f
 	let r = gfx_rect(&rect.transform(&space));
 	for lift in geom::NOTE_LIFT {
 		let shadow = gfx::Shadow {
-			offset: [0.0, (lift.dy * k) as f32],
+			offset: Vec2::new(0.0, (lift.dy * k) as f32),
 			blur:   (lift.blur * k) as f32,
 			spread: (lift.spread * k) as f32,
 			color:  Rgba::new(0.0, 0.0, 0.0, lift.alpha[usize::from(dark)] * alpha),
@@ -227,7 +227,7 @@ fn picture_draw(
 	t: &Target,
 	alpha: f32,
 ) -> bool {
-	let local = Rect::new(0.0, 0.0, picture.size.x, picture.size.y);
+	let local = DRect::from_origin_size(DVec2::ZERO, DSize::from(picture.size));
 	let found = images.get(cx, doc, picture.asset);
 	let rotated = t.rotated();
 	let (space, k) = if rotated {
@@ -241,17 +241,15 @@ fn picture_draw(
 	match found {
 		Found::Ready(image) => {
 			let natural = doc.asset(picture.asset).map_or_else(
-				|| DVec2::new(local.w, local.h),
+				|| DVec2::from(local.size()),
 				|a| DVec2::new(f64::from(a.width), f64::from(a.height)),
 			);
 			match picture.crop {
 				Some(crop) if crop.w > 0.0 && crop.h > 0.0 => {
-					let s = DVec2::new(rect.w / crop.w, rect.h / crop.h);
-					let full = Rect::new(
-						rect.x - crop.x * s.x,
-						rect.y - crop.y * s.y,
-						natural.x * s.x,
-						natural.y * s.y,
+					let s = DVec2::from(rect.size()) / DVec2::new(crop.w, crop.h);
+					let full = DRect::from_origin_size(
+						rect.origin() - DVec2::new(crop.x, crop.y) * s,
+						DSize::from(natural * s),
 					);
 					cx.scene.push_clip(r, gfx::Radii::ZERO);
 					cx.scene.image(
@@ -289,7 +287,7 @@ const BROKEN_MIN: f64 = 12.0;
 /// A struck-through picture frame centered in `rect` (target units): the
 /// image's bytes are missing or do not decode, unlike a placeholder that is
 /// still decoding.
-fn broken_mark(cx: &mut PaintCx<'_>, rect: &Rect, alpha: f32) {
+fn broken_mark(cx: &mut PaintCx<'_>, rect: &DRect, alpha: f32) {
 	let side = rect.w.min(rect.h) * 0.3;
 	if side < BROKEN_MIN {
 		return;
@@ -319,7 +317,7 @@ fn broken_mark(cx: &mut PaintCx<'_>, rect: &Rect, alpha: f32) {
 	};
 	let ink = Rgba::new(0.5, 0.5, 0.55, 0.6 * alpha);
 	cx.scene
-		.stroke_path(&path, &stroke, glam::Affine2::IDENTITY, &gfx::Paint::Solid(ink));
+		.stroke_path(&path, &stroke, stencil_math::Affine2::IDENTITY, &gfx::Paint::Solid(ink));
 }
 
 /// Draws a text block: its pill, then glyphs (or greek bars when tiny),
@@ -360,8 +358,8 @@ fn text_draw(
 			.push_clip(gfx_rect(&clip.transform(&space)), gfx::Radii::ZERO);
 	}
 	let dpp = k * f64::from(t.density);
-	let origin = space.transform_point2(text.rect.min());
-	let bar = |r: Rect| Rect::new(origin.x + r.x * k, origin.y + r.y * k, r.w * k, r.h * k);
+	let origin = space.transform_point2(text.rect.origin());
+	let bar = |r: DRect| DRect::from_origin_size(origin + r.origin() * k, r.size() * k);
 	if f64::from(text.layout.size) * dpp < GREEK_PX {
 		let paint = gfx::Paint::Solid(text.color.fade(alpha * GREEK_ALPHA));
 		for r in text.layout.greek(text.rect.w, GREEK_MIN_PX / dpp) {
@@ -372,15 +370,14 @@ fn text_draw(
 		// and moved by whole device pixels into this target.
 		let shift = if rotated { DVec2::ZERO } else { t.shift };
 		text.place(cx.fonts, origin + shift, k, t.density);
-		let offset = text.placed.anchor - shift;
-		let (dx, dy) = (offset.x as f32, offset.y as f32);
+		let offset = (text.placed.anchor - shift).as_vec2();
 		scratch.glyphs.clear();
 		scratch
 			.glyphs
 			.extend(text.placed.glyphs.iter().map(|g| gfx::GlyphInstance {
 				key: g.key,
-				x:   g.x + dx,
-				y:   g.y + dy,
+				x:   g.x + offset.x,
+				y:   g.y + offset.y,
 			}));
 		let paint = gfx::Paint::Solid(text.color.fade(alpha));
 		cx.scene.glyphs(&scratch.glyphs, &paint);

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
 use stencil_harness::{Awaiting, CommandError, Settle};
+use stencil_math::Vec2;
 use stencil_textbuf::{Selection, Selections};
 use stencil_window::grammar::{Arg, Grammar};
 
@@ -641,7 +642,7 @@ impl File {
 				let image = view
 					.image_mut()
 					.ok_or_else(|| fail(String::from("no image view")))?;
-				image.zoom(ui, zoom, at.map(|(x, y)| [x as f32, y as f32]));
+				image.zoom(ui, zoom, at.map(|(x, y)| Vec2::new(x as f32, y as f32)));
 			},
 			Self::Find { query, case, .. }
 				if app

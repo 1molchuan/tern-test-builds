@@ -11,6 +11,8 @@ use objc2_metal::{
 };
 use parking_lot::Mutex;
 use smallvec::SmallVec;
+use stencil_color::PremulRgba;
+use stencil_math::Rect;
 
 use super::{
 	Metal, Obj,
@@ -74,7 +76,7 @@ struct Recorded {
 enum Op {
 	BeginPass(usize),
 	EndPass,
-	Viewport([f32; 4]),
+	Viewport(Rect),
 	Scissor([u32; 4]),
 	Pipeline(Pipeline),
 	Bind(u32, Bindings, [u32; MAX_DYNAMIC], usize),
@@ -583,7 +585,7 @@ impl backend::Commands<Metal> for Commands {
 		let color = unsafe { raw.colorAttachments().objectAtIndexedSubscript(0) };
 		color.setTexture(Some(desc.color.raw()));
 		match desc.load {
-			Load::Clear([red, green, blue, alpha]) => {
+			Load::Clear(PremulRgba([red, green, blue, alpha])) => {
 				color.setLoadAction(MTLLoadAction::Clear);
 				color.setClearColor(MTLClearColor {
 					red:   f64::from(red),
@@ -692,12 +694,12 @@ impl backend::Commands<Metal> for Commands {
 		}
 	}
 
-	fn viewport(&mut self, viewport: [f32; 4]) {
+	fn viewport(&mut self, viewport: Rect) {
 		if let Some(recorded) = &mut self.deferred {
 			recorded.ops.push(Op::Viewport(viewport));
 			return;
 		}
-		let [x, y, width, height] = viewport;
+		let (x, y, width, height) = (viewport.x, viewport.y, viewport.w, viewport.h);
 		if let Some(render) = &self.render {
 			render.setViewport(MTLViewport {
 				originX: f64::from(x),
@@ -1054,7 +1056,7 @@ mod tests {
 			let mut commands = device.recorded_commands();
 			for _ in 0..64 {
 				commands.begin_pass(&PassDesc::new("pass", &target, Load::Load));
-				commands.viewport([0.0, 0.0, 4.0, 4.0]);
+				commands.viewport(crate::Rect::new(0.0, 0.0, 4.0, 4.0));
 				commands.end_pass();
 			}
 			device.submit([commands], None).unwrap();

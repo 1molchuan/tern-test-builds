@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{
 	AtlasGeometry, Fragment, FragmentId, GlyphImage, GlyphInstance, GlyphKey, GlyphSource, Gpu,
 	Image, Layer, Paint, Rect, Renderer, Scene,
 };
+use stencil_math::{Mat4, Size, Vec3};
 
 struct Glyphs;
 
@@ -176,7 +176,7 @@ fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
 	let fragment = Arc::new(Fragment {
 		id:      FragmentId::next(),
 		version: 1,
-		size:    [288.0, 24.0],
+		size:    Size::new(288.0, 24.0),
 		scene:   recording,
 	});
 	let mut scene = Scene::new();

@@ -60,6 +60,7 @@
 use std::{fmt, num::NonZero, ops::ControlFlow, slice, str::FromStr};
 
 pub use stencil_macros::Grammar;
+use stencil_platform::Vec2;
 
 /// One token of a line: its text and whether it was a quoted string.
 #[derive(Clone, Debug)]
@@ -898,8 +899,8 @@ impl<'a> Args<'a> {
 	}
 
 	/// Two numeric arguments starting at `i` as a point.
-	pub fn point(&self, i: usize) -> Result<[f32; 2], String> {
-		Ok([self.num32(i, "x")?, self.num32(i + 1, "y")?])
+	pub fn point(&self, i: usize) -> Result<Vec2, String> {
+		Ok(Vec2::new(self.num32(i, "x")?, self.num32(i + 1, "y")?))
 	}
 }
 

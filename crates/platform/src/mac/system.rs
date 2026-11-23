@@ -28,7 +28,7 @@ use objc2_foundation::{
 use stencil_color::Rgba;
 
 use super::{secure_input, view::StencilView, window};
-use crate::{Display, Event, KeepAwake, Point64, PowerEvent};
+use crate::{DVec2, Display, Event, KeepAwake, PowerEvent};
 
 /// `IOPMAssertionID`.
 type AssertionId = u32;
@@ -271,8 +271,8 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
 		.iter()
 		.enumerate()
 		.map(|(index, screen)| Display {
-			frame:     window::rect_from_screen(mtm, screen.frame()).into(),
-			work_area: window::rect_from_screen(mtm, screen.visibleFrame()).into(),
+			frame:     window::rect_from_screen(mtm, screen.frame()).as_rect(),
+			work_area: window::rect_from_screen(mtm, screen.visibleFrame()).as_rect(),
 			scale:     screen.backingScaleFactor(),
 			primary:   index == 0,
 		})
@@ -281,9 +281,9 @@ pub fn displays(mtm: MainThreadMarker) -> Vec<Display> {
 
 /// The mouse location in screen points, top-left origin of the primary
 /// screen.
-pub fn cursor_position(mtm: MainThreadMarker) -> Point64 {
+pub fn cursor_position(mtm: MainThreadMarker) -> DVec2 {
 	let at = window::rect_from_screen(mtm, NSRect::new(NSEvent::mouseLocation(), NSSize::ZERO));
-	Point64 { x: at.x, y: at.y }
+	at.origin()
 }
 
 /// Holds (`Some`) or releases (`None`) `owner`'s power assertion, replacing

@@ -26,7 +26,8 @@
 
 use std::collections::VecDeque;
 
-use stencil_platform::{Event, Modifiers, Point, ScrollPhase};
+use stencil_math::DVec2;
+use stencil_platform::{Event, Modifiers, ScrollPhase, Vec2};
 
 /// Longest spacing (s) of reports in one stream: a longer one is a pause,
 /// which costs one uneven frame rather than a longer delay from then on.
@@ -46,9 +47,9 @@ pub struct Report {
 	/// Host time (s) of the report or, for travel split by a frame, of the
 	/// frame's display time.
 	pub time: f64,
-	pos:      Point,
-	/// Scroll travel `[dx, dy]` (pt, DOM sign).
-	delta:    [f64; 2],
+	pos:      Vec2,
+	/// Scroll travel (pt, DOM sign).
+	delta:    DVec2,
 	phase:    ScrollPhase,
 	momentum: ScrollPhase,
 	mods:     Modifiers,
@@ -59,7 +60,7 @@ impl Report {
 	pub const fn of(event: &Event, time: f64) -> Option<Self> {
 		match *event {
 			Event::Scroll { pos, dx, dy, precise: true, phase, momentum, mods } => {
-				Some(Self { time, pos, delta: [dx, dy], phase, momentum, mods })
+				Some(Self { time, pos, delta: DVec2::new(dx, dy), phase, momentum, mods })
 			},
 			_ => None,
 		}
@@ -69,8 +70,8 @@ impl Report {
 	pub const fn event(&self) -> Event {
 		Event::Scroll {
 			pos:      self.pos,
-			dx:       self.delta[0],
-			dy:       self.delta[1],
+			dx:       self.delta.x,
+			dy:       self.delta.y,
 			precise:  true,
 			phase:    self.phase,
 			momentum: self.momentum,
@@ -89,7 +90,7 @@ impl Report {
 	}
 
 	const fn moves(&self) -> bool {
-		self.delta[0] != 0.0 || self.delta[1] != 0.0
+		self.delta.x != 0.0 || self.delta.y != 0.0
 	}
 }
 
@@ -103,7 +104,7 @@ pub struct Resampler {
 	/// Reports not yet sent in full, oldest first.
 	queue:   VecDeque<Report>,
 	/// The travel of the front report already sent.
-	sent:    [f64; 2],
+	sent:    DVec2,
 	/// Time of the last report sent in full.
 	last:    f64,
 	/// Time of the newest report, and whether it was travel.
@@ -179,8 +180,8 @@ impl Resampler {
 					// `last` ≤ `display` < `front.time`: the span is never empty.
 					let from = self.last.max(front.time - GAP);
 					let t = ((self.display - from) / (front.time - from)).clamp(0.0, 1.0);
-					let reached = front.delta.map(|d| d * t);
-					let step = [reached[0] - self.sent[0], reached[1] - self.sent[1]];
+					let reached = front.delta * t;
+					let step = reached - self.sent;
 					self.sent = reached;
 					add(&mut travel, Report { time: self.display, delta: step, ..front });
 				}
@@ -197,8 +198,8 @@ impl Resampler {
 			}
 			self.queue.pop_front();
 			self.last = front.time;
-			let rest = [front.delta[0] - self.sent[0], front.delta[1] - self.sent[1]];
-			self.sent = [0.0; 2];
+			let rest = front.delta - self.sent;
+			self.sent = DVec2::ZERO;
 			add(&mut travel, Report { delta: rest, ..front });
 		}
 		travel.filter(Report::moves)
@@ -232,7 +233,7 @@ impl Peak {
 /// place, phases and modifiers.
 fn add(travel: &mut Option<Report>, step: Report) {
 	let sum = travel.map_or_default(|t| t.delta);
-	*travel = Some(Report { delta: [sum[0] + step.delta[0], sum[1] + step.delta[1]], ..step });
+	*travel = Some(Report { delta: sum + step.delta, ..step });
 }
 
 #[cfg(test)]
@@ -242,8 +243,8 @@ mod tests {
 	fn report(time: f64, dy: f64, phase: ScrollPhase, momentum: ScrollPhase) -> Report {
 		Report {
 			time,
-			pos: Point::default(),
-			delta: [0.0, dy],
+			pos: Vec2::default(),
+			delta: DVec2::new(0.0, dy),
 			phase,
 			momentum,
 			mods: Modifiers::default(),
@@ -298,7 +299,7 @@ mod tests {
 	fn travel(frames: &[Vec<Report>]) -> Vec<f64> {
 		frames
 			.iter()
-			.map(|f| f.iter().map(|r| r.delta[1]).sum())
+			.map(|f| f.iter().map(|r| r.delta.y).sum())
 			.collect()
 	}
 
@@ -311,7 +312,7 @@ mod tests {
 		for spacing in [1.0 / 60.0, 1.0 / 90.0, 1.004 / 120.0] {
 			for offset in [0.0, 0.002, 0.0041, 0.006] {
 				let reports = swipe(240, spacing, 720.0);
-				let sent: f64 = reports.iter().map(|r| r.delta[1]).sum();
+				let sent: f64 = reports.iter().map(|r| r.delta.y).sum();
 				let moved = travel(&play(&reports, 1.0 + offset, refresh));
 				let total: f64 = moved.iter().sum();
 				assert!((total - sent).abs() < 1e-6, "all the travel arrives: {total} of {sent}");
@@ -346,7 +347,7 @@ mod tests {
 		let phases: Vec<_> = sent
 			.iter()
 			.filter(|r| !r.travel())
-			.map(|r| (r.phase, r.momentum, r.delta[1]))
+			.map(|r| (r.phase, r.momentum, r.delta.y))
 			.collect();
 		assert_eq!(phases, [
 			(Began, None, 4.0),
@@ -355,14 +356,14 @@ mod tests {
 			(None, Ended, 0.0)
 		]);
 		let ended = sent.iter().position(|r| r.phase == Ended).unwrap();
-		let fingers: f64 = sent[..ended].iter().map(|r| r.delta[1]).sum();
+		let fingers: f64 = sent[..ended].iter().map(|r| r.delta.y).sum();
 		assert!((fingers - 16.0).abs() < 1e-9, "the fingers' travel lands before Ended: {fingers}");
 		assert!(
 			sent[1..ended]
 				.iter()
 				.all(|r| (r.phase, r.momentum) == (Changed, None))
 		);
-		let total: f64 = sent.iter().map(|r| r.delta[1]).sum();
+		let total: f64 = sent.iter().map(|r| r.delta.y).sum();
 		assert!((total - 40.0).abs() < 1e-9, "{total}");
 	}
 
@@ -376,7 +377,7 @@ mod tests {
 		resampler.frame(1.004, 1.012);
 		resampler.flush();
 		let sent: Vec<_> = std::iter::from_fn(|| resampler.next())
-			.map(|r| (r.phase, r.delta[1]))
+			.map(|r| (r.phase, r.delta.y))
 			.collect();
 		assert_eq!(sent, [(Changed, 10.0), (Ended, 0.0)]);
 		assert!(!resampler.pending());

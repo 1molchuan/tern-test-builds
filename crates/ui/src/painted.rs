@@ -30,7 +30,7 @@ pub trait Painted: Any {
 	/// recording); [`PaintCx::retained`] keeps costly parts across builds.
 	fn paint(&mut self, cx: &mut PaintCx<'_>);
 
-	/// The node's content-box size `[width, height]` (CSS px) when it lays
+	/// The node's content-box size (width, height; CSS px) when it lays
 	/// out as a leaf, given the border-box dimensions layout already knows
 	/// (`None` where it asks) and the space available. Called by layout on
 	/// leaf cache misses only. `None` (for every input) leaves the size to
@@ -42,7 +42,7 @@ pub trait Painted: Any {
 		_node: NodeId,
 		_known: [Option<f32>; 2],
 		_avail: [AvailableSpace; 2],
-	) -> Option<[f32; 2]> {
+	) -> Option<gfx::Size> {
 		None
 	}
 

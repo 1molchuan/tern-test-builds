@@ -42,6 +42,7 @@
 //! [`InputState::dismissals`]: stencil_ui::input::InputState::dismissals
 
 use stencil_hash::HashMap;
+use stencil_math::Size;
 use stencil_term::Kind;
 use stencil_ui::{
 	AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui,
@@ -347,15 +348,15 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let zoom = cx.st.zoom;
 	let css = |v: f32| v / zoom;
 	let (lr, hr) = (ui.rect_now(layer), ui.rect_now(host));
-	let anchor = gfx::Rect { x: css(hr.x - lr.x), y: css(hr.y - lr.y), w: css(hr.w), h: css(hr.h) };
+	let anchor = gfx::Rect::from_origin_size((hr.origin() - lr.origin()) / zoom, hr.size() / zoom);
 	// Its natural height, even while capped.
 	let gfx::Size { w, h } = ui.box_size(el);
 	let natural = css(h - ui.client_size(el).h + ui.scroll_size(el).h);
 	let layer = ui.box_size(layer);
 	let at = place_overlay(
 		anchor,
-		[css(w), natural],
-		gfx::Rect::new(0.0, 0.0, css(layer.w), css(layer.h)),
+		Size::new(css(w), natural),
+		gfx::Rect::from_origin_size(gfx::Vec2::ZERO, layer / zoom),
 		GAP,
 		MARGIN,
 		Side::Below,

@@ -31,7 +31,7 @@
 
 use std::sync::Arc;
 
-use glam::DVec2;
+use stencil_math::DVec2;
 
 use super::{Heads, InkPoint, Kind, Shape, Stroke, TextStyle};
 
@@ -140,11 +140,11 @@ pub fn coord(v: f64) -> f64 {
 /// A label's growth of a shape `extent` big: `0..=extent` per axis, `0`
 /// when not finite.
 fn grown(g: DVec2, extent: DVec2) -> DVec2 {
-	DVec2::new(finite_or(g.x, 0.0).clamp(0.0, extent.x), finite_or(g.y, 0.0).clamp(0.0, extent.y))
+	DVec2::new(finite_or(g.x, 0.0), finite_or(g.y, 0.0)).clamp(DVec2::ZERO, extent)
 }
 
 fn point(p: DVec2) -> DVec2 {
-	DVec2::new(coord(p.x), coord(p.y))
+	p.map(coord)
 }
 
 fn finite_or<T: Into<f64> + Copy>(v: T, default: T) -> T {

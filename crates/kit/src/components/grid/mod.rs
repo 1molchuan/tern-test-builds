@@ -83,6 +83,7 @@ mod view;
 
 use std::{borrow::Cow, ops::Range};
 
+use stencil_math::Vec2;
 use stencil_ui::{DragData, HasUi, ImageKey, Modifiers, NodeId, Ui, color::Rgba};
 
 use self::view::{Editor, HeadSlot, RowSlot};
@@ -581,7 +582,7 @@ pub struct Grid {
 	/// Pointer gesture.
 	drag:        Option<Drag>,
 	/// Last pointer position during a drag (viewport px).
-	pointer:     [f32; 2],
+	pointer:     Vec2,
 	/// An auto-scroll tick is scheduled.
 	ticking:     bool,
 	/// A resize just ended: the click it makes is not a header click.

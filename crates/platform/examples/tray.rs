@@ -58,23 +58,28 @@ fn terminal() -> Image {
 	/// Half the stroke width in pixels.
 	const HALF_STROKE: f64 = 1.5;
 	/// The prompt's chevron and cursor as line segments.
-	const STROKES: [[(f64, f64); 2]; 3] =
-		[[(10.0, 12.5), (15.5, 18.0)], [(15.5, 18.0), (10.0, 23.5)], [(19.0, 23.5), (26.0, 23.5)]];
+	const STROKES: [[stencil_math::DVec2; 2]; 3] = [
+		[stencil_math::DVec2::new(10.0, 12.5), stencil_math::DVec2::new(15.5, 18.0)],
+		[stencil_math::DVec2::new(15.5, 18.0), stencil_math::DVec2::new(10.0, 23.5)],
+		[stencil_math::DVec2::new(19.0, 23.5), stencil_math::DVec2::new(26.0, 23.5)],
+	];
 	// Distance to the outline of the window: a rounded rect around the
 	// center.
 	let frame = |x: f64, y: f64| {
 		let (half_width, half_height, radius) = (15.5, 13.0, 5.0);
-		let dx = (x - 18.0).abs() - (half_width - radius);
-		let dy = (y - 18.0).abs() - (half_height - radius);
-		let (ox, oy) = (dx.max(0.0), dy.max(0.0));
-		((ox * ox + oy * oy).sqrt() + dx.max(dy).min(0.0) - radius).abs()
+		let d = stencil_math::DVec2::new(
+			(x - 18.0).abs() - (half_width - radius),
+			(y - 18.0).abs() - (half_height - radius),
+		);
+		let o = d.max(stencil_math::DVec2::ZERO);
+		(o.length() + d.max_element().min(0.0) - radius).abs()
 	};
 	// Distance to a line segment.
-	let segment = |x: f64, y: f64, [(ax, ay), (bx, by)]: [(f64, f64); 2]| {
-		let (dx, dy) = (bx - ax, by - ay);
-		let along = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-		let (ox, oy) = (x - (ax + along * dx), y - (ay + along * dy));
-		(ox * ox + oy * oy).sqrt()
+	let segment = |x: f64, y: f64, [a, b]: [stencil_math::DVec2; 2]| {
+		let p = stencil_math::DVec2::new(x, y);
+		let d = b - a;
+		let along = ((p - a).dot(d) / d.dot(d)).clamp(0.0, 1.0);
+		(p - (a + d * along)).length()
 	};
 	let mut pixels = vec![Rgba8::TRANSPARENT; (SIZE * SIZE) as usize];
 	for y in 0..SIZE {

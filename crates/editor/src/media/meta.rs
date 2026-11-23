@@ -10,6 +10,7 @@
 use std::fmt::Write as _;
 
 use stencil_image::{Info, Orientation};
+use stencil_math::Size;
 use stencil_ui::{NodeId, Ui, ui};
 
 use crate::human_size;
@@ -26,7 +27,7 @@ pub enum Subject<'a> {
 	/// An SVG drawing.
 	Vector {
 		/// Its intrinsic size (CSS px).
-		size: [f32; 2],
+		size: Size,
 	},
 }
 
@@ -84,7 +85,7 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
 			}
 		},
 		Subject::Vector { size } => {
-			rows.push(("Size", format!("{} × {} pt", fmt_len(size[0]), fmt_len(size[1]))));
+			rows.push(("Size", format!("{} × {} pt", fmt_len(size.w), fmt_len(size.h))));
 			rows.push(("Format", String::from("SVG")));
 			rows.push(("File size", human_size(bytes)));
 		},

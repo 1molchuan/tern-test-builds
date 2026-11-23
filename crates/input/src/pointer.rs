@@ -1,6 +1,8 @@
 //! Pointers and gestures: buttons, devices, gesture phases and directions,
 //! Apple Pencil gestures.
 
+use stencil_math::Vec2;
+
 /// Button of a pointer press or release (DOM `PointerEvent.button`); a pen
 /// or finger touching down is [`PointerButton::Primary`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -44,9 +46,9 @@ pub struct Pointer {
 	/// Normalized pressure `0..=1` (DOM `pressure`); 0 for a mouse (the
 	/// document reports DOM's 0.5 while a button is down).
 	pub pressure:   f32,
-	/// Pen tilt from vertical in degrees, `[x, y]` in `-90..=90` (DOM
-	/// `tiltX` / `tiltY`); zero for other kinds.
-	pub tilt:       [f32; 2],
+	/// Pen tilt from vertical in degrees, in `-90..=90` (DOM `tiltX` /
+	/// `tiltY`); zero for other kinds.
+	pub tilt:       Vec2,
 	/// The primary pointer of its kind: the mouse, the pen, the first finger
 	/// down (DOM `isPrimary`).
 	pub primary:    bool,
@@ -69,7 +71,7 @@ impl Pointer {
 		kind:       PointerType::Mouse,
 		id:         1,
 		pressure:   0.0,
-		tilt:       [0.0, 0.0],
+		tilt:       Vec2::ZERO,
 		primary:    true,
 		eraser:     false,
 		activating: false,

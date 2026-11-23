@@ -10,8 +10,8 @@
 //! milliseconds on the document clock; VRML times (for `collideTime`) are
 //! seconds since the epoch.
 
-use glam::{
-	Mat3, Mat4, Quat, Vec3,
+use stencil_math::{
+	Mat3, Mat4, Quat, Vec2, Vec3,
 	camera::rh::{proj::directx::perspective, view::look_at_mat4},
 };
 use stencil_mesh::{
@@ -200,8 +200,8 @@ impl Rover {
 	/// Turns by a drag of `delta` CSS px, the scene following the pointer:
 	/// right turns the view left about `up`, down tilts it up (short of
 	/// straight up or down).
-	pub(super) fn look(&mut self, delta: [f32; 2], up: Vec3) {
-		let [dx, dy] = delta;
+	pub(super) fn look(&mut self, delta: Vec2, up: Vec3) {
+		let Vec2 { x: dx, y: dy } = delta;
 		if self.turn(dx * RADIANS_PER_PX, dy * RADIANS_PER_PX, up) {
 			self.touched = true;
 			self.flight = None;
@@ -280,7 +280,7 @@ impl Rover {
 		gait: Gait,
 		up: Vec3,
 	) -> Vec3 {
-		let [radius, height, step] = navigation.avatar.map(|v| v.max(0.0));
+		let Vec3 { x: radius, y: height, z: step } = navigation.avatar.max(Vec3::ZERO);
 		let length = delta.length_squared();
 		// Below the eye: the lowest sphere's center clears the highest step.
 		let low = match gait {
@@ -448,9 +448,9 @@ mod tests {
 	}
 
 	/// A box `size` with its bottom centered at `at`.
-	fn block(at: [f32; 3], size: [f32; 3]) -> String {
-		let [x, y, z] = at;
-		let [w, h, d] = size;
+	fn block(at: Vec3, size: Vec3) -> String {
+		let Vec3 { x, y, z } = at;
+		let Vec3 { x: w, y: h, z: d } = size;
 		format!(
 			"Transform {{ translation {x} {} {z} children Shape {{ geometry Box {{ size {w} {h} {d} \
 			 }} }} }}",
@@ -459,7 +459,7 @@ mod tests {
 	}
 
 	/// A rover standing at `position` looking along −Z.
-	fn at(position: [f32; 3]) -> Rover {
+	fn at(position: Vec3) -> Rover {
 		let mut rover = Rover::new();
 		rover.set_reach(1000.0);
 		rover.jump(&Viewpoint { position, ..Viewpoint::default() });
@@ -479,7 +479,7 @@ mod tests {
 	#[test]
 	fn walking_falls_to_the_avatar_height_and_keeps_it_while_moving() {
 		let mut world = scene("");
-		let mut rover = at([0.0, 6.0, 0.0]);
+		let mut rover = at(Vec3::new(0.0, 6.0, 0.0));
 		run(&mut rover, &mut world, Gait::Walk, Held::default(), 3.0);
 		let height = Navigation::default().avatar[1];
 		assert!((rover.view().0.y - height).abs() < 1e-3, "{}", rover.view().0);
@@ -490,16 +490,16 @@ mod tests {
 		assert!((eye.y - height).abs() < 1e-3, "{eye}");
 		assert!(eye.z < -1.5, "walked forward at 1 unit/s: {eye}");
 		// Below the height (a viewpoint in the floor's face), it stands up.
-		let mut low = at([0.0, 0.3, 0.0]);
+		let mut low = at(Vec3::new(0.0, 0.3, 0.0));
 		run(&mut low, &mut world, Gait::Walk, Held::default(), 0.1);
 		assert!((low.view().0.y - height).abs() < 1e-3);
 	}
 
 	#[test]
 	fn walking_stops_at_a_wall_and_climbs_only_low_steps() {
-		let wall = block([0.0, 0.0, -3.0], [20.0, 5.0, 0.2]);
+		let wall = block(Vec3::new(0.0, 0.0, -3.0), Vec3::new(20.0, 5.0, 0.2));
 		let mut world = scene(&wall);
-		let mut rover = at([0.0, 1.6, 0.0]);
+		let mut rover = at(Vec3::new(0.0, 1.6, 0.0));
 		let forward = Held { ahead: 1.0, ..Held::default() };
 		run(&mut rover, &mut world, Gait::Walk, forward, 6.0);
 		let z = rover.view().0.z;
@@ -511,15 +511,15 @@ mod tests {
 		// not.
 		let steps = format!(
 			"{}\n{}",
-			block([0.0, 0.0, -3.0], [2.0, 0.5, 2.0]),
-			block([10.0, 0.0, -3.0], [2.0, 1.0, 2.0])
+			block(Vec3::new(0.0, 0.0, -3.0), Vec3::new(2.0, 0.5, 2.0)),
+			block(Vec3::new(10.0, 0.0, -3.0), Vec3::new(2.0, 1.0, 2.0))
 		);
 		let mut world = scene(&steps);
-		let mut low = at([0.0, 1.6, 0.0]);
+		let mut low = at(Vec3::new(0.0, 1.6, 0.0));
 		run(&mut low, &mut world, Gait::Walk, forward, 3.0);
 		let eye = low.view().0;
 		assert!(eye.z < -2.5 && (eye.y - 2.1).abs() < 1e-3, "on the step: {eye}");
-		let mut high = at([10.0, 1.6, 0.0]);
+		let mut high = at(Vec3::new(10.0, 1.6, 0.0));
 		run(&mut high, &mut world, Gait::Walk, forward, 3.0);
 		let eye = high.view().0;
 		assert!(eye.z > -2.0 + radius - 1e-3 && (eye.y - 1.6).abs() < 1e-3, "blocked: {eye}");
@@ -527,8 +527,8 @@ mod tests {
 
 	#[test]
 	fn flying_ignores_gravity_and_collides() {
-		let mut world = scene(&block([0.0, 0.0, -3.0], [20.0, 20.0, 0.2]));
-		let mut rover = at([0.0, 6.0, 0.0]);
+		let mut world = scene(&block(Vec3::new(0.0, 0.0, -3.0), Vec3::new(20.0, 20.0, 0.2)));
+		let mut rover = at(Vec3::new(0.0, 6.0, 0.0));
 		run(&mut rover, &mut world, Gait::Fly, Held::default(), 2.0);
 		assert_eq!(rover.view().0, Vec3::new(0.0, 6.0, 0.0), "no fall");
 		let up = Held { rise: 1.0, ..Held::default() };
@@ -541,12 +541,12 @@ mod tests {
 
 	#[test]
 	fn looking_stays_level_and_short_of_the_poles() {
-		let mut rover = at([0.0, 1.6, 0.0]);
-		rover.look([200.0, 0.0], Vec3::Y);
+		let mut rover = at(Vec3::new(0.0, 1.6, 0.0));
+		rover.look(Vec2::new(200.0, 0.0), Vec3::Y);
 		let forward = rover.view().1 * Vec3::NEG_Z;
 		assert!(forward.x < -0.9, "dragging right turns the view left: {forward}");
 		assert!(rover.touched());
-		rover.look([0.0, 1e6], Vec3::Y);
+		rover.look(Vec2::new(0.0, 1e6), Vec3::Y);
 		let (_, rotation) = rover.view();
 		let forward = rotation * Vec3::NEG_Z;
 		assert!((forward.y.asin() - PITCH_LIMIT).abs() < 1e-3, "{forward}");

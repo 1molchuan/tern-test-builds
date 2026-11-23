@@ -14,6 +14,7 @@ use std::rc::Rc;
 
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
+use stencil_math::Vec2;
 
 use super::{Refresh, effect::Kind};
 use crate::{
@@ -45,7 +46,7 @@ pub struct ValueSlot {
 	/// Inputs that made this node eligible for its slot.
 	eligibility:          SlotKey,
 	/// Layout pass and sampled transform in the node's border-box space.
-	transform:            Option<(u64, Option<gfx::glam::Mat4>)>,
+	transform:            Option<(u64, Option<stencil_math::Mat4>)>,
 	/// Motion class with a whole-run containment proof.
 	motion:               Option<Envelope>,
 	/// The last attempted proof against the exact emitted allowance.
@@ -76,7 +77,7 @@ impl ValueSlots {
 	}
 
 	/// The held transform when it was sampled for the current layout.
-	pub(crate) fn transform(&self, node: NodeId, pass: u64) -> Option<Option<gfx::glam::Mat4>> {
+	pub(crate) fn transform(&self, node: NodeId, pass: u64) -> Option<Option<stencil_math::Mat4>> {
 		let (at, transform) = self.get(node)?.transform?;
 		(at == pass).then_some(transform)
 	}
@@ -186,7 +187,7 @@ enum Primitive {
 #[derive(Clone, Copy)]
 enum Envelope {
 	Disc,
-	Translation { min: [f32; 2], max: [f32; 2] },
+	Translation { min: Vec2, max: Vec2 },
 }
 
 /// Successful or failed containment, cached until the layout or ink changes.
@@ -227,8 +228,8 @@ impl Envelope {
 		let (w, h) = (n.layout.width, n.layout.height);
 		let mut kind = None;
 		// The base (including no transform) can hold between active intervals.
-		let mut min = [0.0_f32; 2];
-		let mut max = [0.0_f32; 2];
+		let mut min = Vec2::ZERO;
+		let mut max = Vec2::ZERO;
 		let values = std::iter::once(base.get(track.property))
 			.chain(track.frames.iter().filter_map(|f| f.value.as_ref()));
 		for value in values {
@@ -255,13 +256,12 @@ impl Envelope {
 						}) =>
 				{
 					let m = css::function_matrix(primitive, &cx, w, h);
-					for (i, v) in [m[12], m[13]].into_iter().enumerate() {
-						if !v.is_finite() {
-							return None;
-						}
-						min[i] = min[i].min(v);
-						max[i] = max[i].max(v);
+					let v = Vec2::new(m.w_axis.x, m.w_axis.y);
+					if !v.is_finite() {
+						return None;
 					}
+					min = min.min(v);
+					max = max.max(v);
 					Primitive::Translate
 				},
 				_ => return None,
@@ -299,20 +299,22 @@ impl Envelope {
 		let ink = paint::emit::ink(doc, node);
 		let bounds = match self {
 			Self::Disc => {
-				let [ox, oy] = paint::geometry::origin(
+				let o = paint::geometry::origin(
 					&n.style.computed,
 					Property::TransformOrigin,
 					n.layout.width,
 					n.layout.height,
 				);
-				let x = (ink.x - ox).abs().max((ink.right() - ox).abs());
-				let y = (ink.y - oy).abs().max((ink.bottom() - oy).abs());
+				let x = (ink.x - o.x).abs().max((ink.right() - o.x).abs());
+				let y = (ink.y - o.y).abs().max((ink.bottom() - o.y).abs());
 				let r = x.hypot(y);
-				gfx::Rect::new(at[0] + ox - r, at[1] + oy - r, 2.0 * r, 2.0 * r)
+				let center = Vec2::from(at) + o;
+				gfx::Rect::from_origin_size(center - Vec2::splat(r), gfx::Size::new(2.0 * r, 2.0 * r))
 			},
-			Self::Translation { min, max } => ink
-				.translate(at[0] + min[0], at[1] + min[1])
-				.union(&ink.translate(at[0] + max[0], at[1] + max[1])),
+			Self::Translation { min, max } => {
+				let at = Vec2::from(at);
+				(ink + at + min).union(&(ink + at + max))
+			},
 		};
 		// A finite margin covers floating-point interpolation and projection
 		// at ordinary CSS coordinates; huge coordinates retain the fallback.
@@ -482,7 +484,7 @@ fn transform_slot_ok(doc: &Document, node: NodeId) -> bool {
 	let rect = gfx::Rect::new(0.0, 0.0, w, h);
 	let fine = |value: &Value| match value {
 		Value::Transforms(list) if !list.is_empty() => {
-			let m = gfx::glam::Mat4::from_cols_array(&css::transform_matrix(list, &cx, w, h));
+			let m = css::transform_matrix(list, &cx, w, h);
 			gfx::transform_scale(&m, &rect) <= 1.0 + 1e-3
 		},
 		_ => true,

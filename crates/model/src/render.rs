@@ -28,8 +28,8 @@ use std::{
 };
 
 use bytemuck::Zeroable;
-use glam::{Mat3, Mat4, Vec3};
 use parking_lot::Mutex;
+use stencil_color::{PremulRgba, Rgba};
 use stencil_gfx::{
 	ImageData, NodeEncode, NodeState, NodeUpload, Radii, Rect, RenderNode, Scene,
 	gpu::{
@@ -39,6 +39,7 @@ use stencil_gfx::{
 	},
 };
 use stencil_hash::HashMap;
+use stencil_math::{Mat3, Mat4, Size, Vec3, Vec4};
 
 use crate::model::{
 	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
@@ -103,10 +104,10 @@ fn uniform_buffer<T>(device: &gpu::Device, label: &str) -> gpu::Buffer {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ViewUniform {
-	clip:      [f32; 16],
-	view:      [f32; 16],
-	base:      [f32; 4],
-	size:      [f32; 2],
+	clip:      Mat4,
+	view:      Mat4,
+	base:      Rgba,
+	size:      Size,
 	point:     f32,
 	/// −1 when the view mirrors, else 1.
 	mirror:    f32,
@@ -114,7 +115,7 @@ struct ViewUniform {
 	/// when the first light is the headlight, nodes in the node texture.
 	lighting:  [f32; 4],
 	/// Rows of eye space → the fog's frame (linear part).
-	fog:       [[f32; 4]; 3],
+	fog:       [Vec4; 3],
 	/// The fog's color; its range (0: no fog).
 	fog_color: [f32; 4],
 	/// Exponential fog, one-sided triangles cull in the fragment shader
@@ -127,14 +128,14 @@ struct ViewUniform {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct LightUniform {
 	/// Rows of eye space → the light's frame (affine).
-	frame:   [[f32; 4]; 3],
+	frame:   [Vec4; 3],
 	/// Eye-space unit direction toward a directional light, else its
 	/// eye-space position; kind (0 directional, 1 point, 2 spot).
-	place:   [f32; 4],
+	place:   Vec4,
 	/// Position in its frame; radius.
-	local:   [f32; 4],
+	local:   Vec4,
 	/// A spot's unit axis in its frame; its beam angle.
-	axis:    [f32; 4],
+	axis:    Vec4,
 	/// Color × intensity; a spot's cutoff angle.
 	direct:  [f32; 4],
 	/// Color × ambient intensity, 0.
@@ -148,11 +149,11 @@ struct LightUniform {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct BackdropUniform {
 	/// Clip space → model space.
-	unclip: [f32; 16],
+	unclip: Mat4,
 	/// Rows of model space → the backdrop's frame.
-	turn:   [[f32; 4]; 3],
+	turn:   [Vec4; 3],
 	/// The way the view looks, model space; 0.
-	ahead:  [f32; 4],
+	ahead:  Vec4,
 	/// Sky bands, ground bands, 0, 0.
 	counts: [f32; 4],
 	/// Per face (front, back, left, right, top, bottom): 1 with an image.
@@ -175,10 +176,10 @@ struct MapUniform {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialUniform {
-	diffuse:   [f32; 4],
-	specular:  [f32; 4],
+	diffuse:   Rgba,
+	specular:  Rgba,
 	/// Straight sRGB emissive; alpha scales it.
-	emissive:  [f32; 4],
+	emissive:  Rgba,
 	/// Shininess, opacity, unlit, has diffuse.
 	params:    [f32; 4],
 	/// Vertex colors on, one-sided, alpha mode, mask cutoff.
@@ -228,9 +229,9 @@ fn material_uniform(m: &ModelMaterial) -> MaterialUniform {
 	let [sr, sg, sb] = pbr.specular_color;
 	let [hr, hg, hb] = pbr.sheen_color;
 	MaterialUniform {
-		diffuse:   m.diffuse.unwrap_or(stencil_color::Rgba::WHITE).0,
-		specular:  m.specular.0,
-		emissive:  m.emissive.0,
+		diffuse:   m.diffuse.unwrap_or(Rgba::WHITE),
+		specular:  m.specular,
+		emissive:  m.emissive,
 		params:    [m.shininess, m.opacity.clamp(0.0, 1.0), flag(m.unlit), flag(m.diffuse.is_some())],
 		options:   [flag(m.vertex_colors), flag(m.one_sided), mode, cutoff],
 		pbr:       [pbr.metallic, pbr.roughness, pbr.ior, pbr.specular],
@@ -247,11 +248,16 @@ fn material_uniform(m: &ModelMaterial) -> MaterialUniform {
 			let Some(map) = m.map(slot) else {
 				return bytemuck::Zeroable::zeroed();
 			};
-			let [r0, r1] = map.transform;
+			let t = map.transform;
 			let once = |wrap: ModelWrap| flag(wrap == ModelWrap::Once);
 			MapUniform {
-				row0:  [r0[0], r0[1], r0[2], flag(map.uv_set > 0)],
-				row1:  [r1[0], r1[1], r1[2], channel_code(m.channel(slot))],
+				row0:  [t.matrix2.x_axis.x, t.matrix2.y_axis.x, t.translation.x, flag(map.uv_set > 0)],
+				row1:  [
+					t.matrix2.x_axis.y,
+					t.matrix2.y_axis.y,
+					t.translation.y,
+					channel_code(m.channel(slot)),
+				],
 				flags: [1.0, once(map.wrap[0]), once(map.wrap[1]), 0.0],
 			}
 		}),
@@ -892,7 +898,7 @@ struct ModelRender {
 	/// shader, per vertex.
 	self_cull:  bool,
 	/// Node texels and backdrop bands as last written (reused).
-	scratch:    Vec<[f32; 4]>,
+	scratch:    Vec<Vec4>,
 	/// Last frame that drew it.
 	used:       u64,
 }
@@ -942,13 +948,13 @@ fn render_key(model: &Model, view: &ModelView, version: u64) -> u64 {
 
 /// Whether `view` mirrors (swaps the screen winding of front faces).
 fn mirrors(view: &ModelView) -> bool {
-	glam::Mat3::from_mat4(view.view).determinant() < 0.0
+	stencil_math::Mat3::from_mat4(view.view).determinant() < 0.0
 }
 
 /// Rows of the affine part of `m`.
-fn rows(m: Mat4) -> [[f32; 4]; 3] {
+fn rows(m: Mat4) -> [Vec4; 3] {
 	let t = m.transpose();
-	[t.x_axis.to_array(), t.y_axis.to_array(), t.z_axis.to_array()]
+	[t.x_axis, t.y_axis, t.z_axis]
 }
 
 /// Whether every value of `values` is finite.
@@ -959,10 +965,10 @@ fn finite(values: &[f32]) -> bool {
 /// The headlight: white, intensity 1, no ambient light, shining along the
 /// view (toward eye-space +z).
 const HEADLIGHT: LightUniform = LightUniform {
-	frame:   [[0.0; 4]; 3],
-	place:   [0.0, 0.0, 1.0, 0.0],
-	local:   [0.0; 4],
-	axis:    [0.0; 4],
+	frame:   [Vec4::ZERO; 3],
+	place:   Vec4::new(0.0, 0.0, 1.0, 0.0),
+	local:   Vec4::ZERO,
+	axis:    Vec4::ZERO,
 	direct:  [1.0, 1.0, 1.0, 0.0],
 	ambient: [0.0; 4],
 	falloff: [0.0; 4],
@@ -989,9 +995,9 @@ fn light_uniform(light: &ModelLight, view: Mat4) -> Option<LightUniform> {
 	let [ar, ag, ab] = light.color.map(|c| c * light.ambient.max(0.0));
 	let u = match light.kind {
 		ModelLightKind::Directional { direction } => {
-			let along = (Mat3::from_mat4(to_eye) * Vec3::from(direction)).try_normalize()?;
+			let along = (Mat3::from_mat4(to_eye) * direction).try_normalize()?;
 			LightUniform {
-				place: (-along).extend(0.0).to_array(),
+				place: (-along).extend(0.0),
 				direct: [r, g, b, 0.0],
 				ambient: [ar, ag, ab, 0.0],
 				..LightUniform::zeroed()
@@ -999,12 +1005,9 @@ fn light_uniform(light: &ModelLight, view: Mat4) -> Option<LightUniform> {
 		},
 		ModelLightKind::Point { position, radius, attenuation: [a0, a1, a2] } => LightUniform {
 			frame:   from_eye,
-			place:   to_eye
-				.transform_point3(Vec3::from(position))
-				.extend(1.0)
-				.to_array(),
-			local:   Vec3::from(position).extend(radius).to_array(),
-			axis:    [0.0; 4],
+			place:   to_eye.transform_point3(position).extend(1.0),
+			local:   position.extend(radius),
+			axis:    Vec4::ZERO,
 			direct:  [r, g, b, 0.0],
 			ambient: [ar, ag, ab, 0.0],
 			falloff: [a0, a1, a2, 0.0],
@@ -1018,15 +1021,9 @@ fn light_uniform(light: &ModelLight, view: Mat4) -> Option<LightUniform> {
 			cutoff,
 		} => LightUniform {
 			frame:   from_eye,
-			place:   to_eye
-				.transform_point3(Vec3::from(position))
-				.extend(2.0)
-				.to_array(),
-			local:   Vec3::from(position).extend(radius).to_array(),
-			axis:    Vec3::from(direction)
-				.try_normalize()?
-				.extend(beam)
-				.to_array(),
+			place:   to_eye.transform_point3(position).extend(2.0),
+			local:   position.extend(radius),
+			axis:    direction.try_normalize()?.extend(beam),
 			direct:  [r, g, b, cutoff],
 			ambient: [ar, ag, ab, 0.0],
 			falloff: [a0, a1, a2, 0.0],
@@ -1037,10 +1034,10 @@ fn light_uniform(light: &ModelLight, view: Mat4) -> Option<LightUniform> {
 
 /// Eye space → `fog`'s frame (rows of the linear part), its color and
 /// range, and whether it is exponential; None without fog.
-fn fog_uniform(fog: &ModelFog, view: Mat4) -> Option<([[f32; 4]; 3], [f32; 4], bool)> {
+fn fog_uniform(fog: &ModelFog, view: Mat4) -> Option<([Vec4; 3], [f32; 4], bool)> {
 	let rows = rows(Mat4::from_mat3(Mat3::from_mat4((view * fog.frame).inverse())));
 	let color = Vec3::from(fog.color).extend(fog.range).to_array();
-	(fog.range > 0.0 && finite(rows.as_flattened()) && finite(&color)).then_some((
+	(fog.range > 0.0 && rows.iter().all(|r| r.is_finite()) && finite(&color)).then_some((
 		rows,
 		color,
 		fog.exponential,
@@ -1064,10 +1061,10 @@ fn view_uniform(
 		.and_then(|f| fog_uniform(f, view.view))
 		.unwrap_or_default();
 	ViewUniform {
-		clip: view.clip.to_cols_array(),
-		view: view.view.to_cols_array(),
-		base: view.base.0,
-		size: [w as f32, h as f32],
+		clip: view.clip,
+		view: view.view,
+		base: view.base,
+		size: Size::new(w as f32, h as f32),
 		point: (view.point_size * scale).max(0.0),
 		mirror: if mirrors(view) { -1.0 } else { 1.0 },
 		lighting: [lights as f32, flag(vrml), headlight as f32, nodes as f32],
@@ -1125,7 +1122,7 @@ const MAX_BANDS: usize = 1024;
 /// band can ever color a pixel (the shader takes the first band at or past
 /// the angle and the one before it), so the ones between are dropped; at
 /// most [`MAX_BANDS`] remain per range. Returns how many of each.
-fn bands(background: &ModelBackground, out: &mut Vec<[f32; 4]>) -> [usize; 2] {
+fn bands(background: &ModelBackground, out: &mut Vec<Vec4>) -> [usize; 2] {
 	let mut push = |colors: &[[f32; 3]], angles: &[f32], most: f32| {
 		let start = out.len();
 		let mut last = 0.0_f32;
@@ -1140,13 +1137,13 @@ fn bands(background: &ModelBackground, out: &mut Vec<[f32; 4]>) -> [usize; 2] {
 			// The previous two share this angle: the middle one is
 			// unreachable, the new one replaces it as the run's last.
 			if len >= 2 && out[out.len() - 2][3] == last && out[out.len() - 1][3] == last {
-				*out.last_mut().expect("two bands") = [r, g, b, last];
+				*out.last_mut().expect("two bands") = Vec4::new(r, g, b, last);
 				continue;
 			}
 			if len == MAX_BANDS {
 				break;
 			}
-			out.push([r, g, b, last]);
+			out.push(Vec4::new(r, g, b, last));
 		}
 		out.len() - start
 	};
@@ -1209,17 +1206,17 @@ impl ModelRender {
 		for node in nodes {
 			match shown(node) {
 				Some(m) => self.scratch.extend([
-					m.x_axis.truncate().extend(0.0).to_array(),
-					m.y_axis.truncate().extend(0.0).to_array(),
-					m.z_axis.truncate().extend(0.0).to_array(),
-					m.w_axis.truncate().extend(1.0).to_array(),
+					m.x_axis.truncate().extend(0.0),
+					m.y_axis.truncate().extend(0.0),
+					m.z_axis.truncate().extend(0.0),
+					m.w_axis.truncate().extend(1.0),
 				]),
-				None => self.scratch.extend([[0.0; 4]; 4]),
+				None => self.scratch.extend([Vec4::ZERO; 4]),
 			}
 		}
 		self
 			.scratch
-			.resize((extent[0] * extent[1]) as usize, [0.0; 4]);
+			.resize((extent[0] * extent[1]) as usize, Vec4::ZERO);
 		let resized = self.nodes.size() != extent;
 		if resized {
 			self.nodes = node_texture(device, extent);
@@ -1274,7 +1271,7 @@ impl ModelRender {
 		self.scratch.clear();
 		let [sky, ground] = bands(background, &mut self.scratch);
 		if self.scratch.is_empty() {
-			self.scratch.push([0.0; 4]);
+			self.scratch.push(Vec4::ZERO);
 		}
 		let faces = background
 			.faces
@@ -1282,15 +1279,9 @@ impl ModelRender {
 		let has = |i: usize| flag(faces[i].is_some());
 		let turn = background.rotation;
 		let uniform = BackdropUniform {
-			unclip: view.clip.inverse().to_cols_array(),
-			turn:   [
-				turn.x_axis.extend(0.0).to_array(),
-				turn.y_axis.extend(0.0).to_array(),
-				turn.z_axis.extend(0.0).to_array(),
-			],
-			ahead:  (Mat3::from_mat4(view.view).inverse() * Vec3::NEG_Z)
-				.extend(0.0)
-				.to_array(),
+			unclip: view.clip.inverse(),
+			turn:   [turn.x_axis.extend(0.0), turn.y_axis.extend(0.0), turn.z_axis.extend(0.0)],
+			ahead:  (Mat3::from_mat4(view.view).inverse() * Vec3::NEG_Z).extend(0.0),
 			counts: [sky as f32, ground as f32, 0.0, 0.0],
 			faces:  [[has(0), has(1), has(2), has(3)], [has(4), has(5), 0.0, 0.0]],
 		};
@@ -1304,7 +1295,7 @@ impl ModelRender {
 			let bands = device.buffer(
 				&BufferDesc {
 					label: "stencil model backdrop bands",
-					size:  (room * size_of::<[f32; 4]>()) as u64,
+					size:  (room * size_of::<Vec4>()) as u64,
 					uses:  BufferUses::STORAGE,
 				},
 				None,
@@ -1549,7 +1540,7 @@ fn encode_render(
 		resolve,
 		depth: Some(&target.depth),
 		store,
-		..PassDesc::new("stencil model", color, Load::Clear([0.0; 4]))
+		..PassDesc::new("stencil model", color, Load::Clear(PremulRgba([0.0; 4])))
 	});
 	if let Some(backdrop) = &render.backdrop {
 		pass.pipeline(&pipes.backdrop);
@@ -1619,7 +1610,7 @@ mod tests {
 
 	fn triangle() -> Arc<Model> {
 		let v = |x, y| ModelVertex {
-			position: [x, y, 0.0],
+			position: Vec3::new(x, y, 0.0),
 			color: Rgba8::new(255, 255, 255, 255),
 			..Default::default()
 		};
@@ -1650,13 +1641,13 @@ mod tests {
 	}
 
 	fn view(spin: f32) -> ModelView {
-		let m = glam::Mat4::from_rotation_z(spin);
+		let m = stencil_math::Mat4::from_rotation_z(spin);
 		ModelView { clip: m, view: m, base: Rgba::WHITE, point_size: 1.0 }
 	}
 
 	/// A model of one triangle textured by `image`.
 	fn textured(image: &Arc<ImageData>) -> Arc<Model> {
-		let v = |x, y| ModelVertex { position: [x, y, 0.0], ..Default::default() };
+		let v = |x, y| ModelVertex { position: Vec3::new(x, y, 0.0), ..Default::default() };
 		let mut m = ModelMaterial::default();
 		*m.map_mut(ModelSlot::Diffuse) = Some(ModelMap::new(0));
 		Arc::new(Model::new(
@@ -1739,8 +1730,8 @@ mod tests {
 		let mut out = Vec::new();
 		let [sky, ground] = bands(&background, &mut out);
 		// The run at 0.5 keeps its first (1) and last (4).
-		let sky_bands: Vec<[f32; 4]> = out[..sky].to_vec();
-		assert_eq!(sky_bands, [[0.0, 0.0, 0.0, 0.0], c4(1.0, 0.5), c4(4.0, 0.5), c4(5.0, 1.0)]);
+		let sky_bands: Vec<Vec4> = out[..sky].to_vec();
+		assert_eq!(sky_bands, [Vec4::ZERO, c4(1.0, 0.5), c4(4.0, 0.5), c4(5.0, 1.0)]);
 		assert_eq!(ground, 3, "the nadir band then the run's first and last");
 		assert_eq!(out[sky + 1][0], 1.0);
 		assert_eq!(out[sky + 2][0], (3 * MAX_BANDS - 1) as f32);
@@ -1754,8 +1745,8 @@ mod tests {
 	}
 
 	/// A band of gray `v` at `angle`.
-	fn c4(v: f32, angle: f32) -> [f32; 4] {
-		[v, v, v, angle]
+	fn c4(v: f32, angle: f32) -> Vec4 {
+		Vec4::new(v, v, v, angle)
 	}
 
 	#[test]

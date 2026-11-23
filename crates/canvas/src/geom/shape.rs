@@ -1,9 +1,9 @@
 //! The per-kind implementations behind the module's public functions.
 
-use glam::{DAffine2, DVec2};
+use stencil_math::{DAffine2, DSize, DVec2};
 
 use super::{
-	Blend, Cap, HIGHLIGHTER_ALPHA, Hit, Outline, Paint, Part, Path, Rect,
+	Blend, Cap, DRect, HIGHLIGHTER_ALPHA, Hit, Outline, Paint, Part, Path,
 	arrow::{self, HeadShape, route_line},
 	flatten::{
 		Cover, Polyline, Region, flatten, polygon_contains, ray_exit, segment_segment_distance,
@@ -78,7 +78,7 @@ fn star_vertices(w: f64, h: f64) -> Vec<DVec2> {
 			let r = if i % 2 == 0 { 1.0 } else { STAR_INNER };
 			let angle = -std::f64::consts::FRAC_PI_2 + f64::from(i) * std::f64::consts::PI / 5.0;
 			let p = DVec2::from_angle(angle) * r;
-			DVec2::new((p.x + half_w) / (2.0 * half_w) * w, (p.y + top) / height * h)
+			(p + DVec2::new(half_w, top)) / DVec2::new(2.0 * half_w, height) * DVec2::new(w, h)
 		})
 		.collect()
 }
@@ -93,16 +93,8 @@ fn half_ellipse(path: &mut Path, c: DVec2, r: DVec2, upper: bool, reverse: bool)
 	let (from, to) = if reverse { (r.x, -r.x) } else { (-r.x, r.x) };
 	let (kf, kt) = if reverse { (k.x, -k.x) } else { (-k.x, k.x) };
 	path
-		.cubic_to(
-			DVec2::new(c.x + from, c.y + ky),
-			DVec2::new(c.x + kf, c.y + ry),
-			DVec2::new(c.x, c.y + ry),
-		)
-		.cubic_to(
-			DVec2::new(c.x + kt, c.y + ry),
-			DVec2::new(c.x + to, c.y + ky),
-			DVec2::new(c.x + to, c.y),
-		);
+		.cubic_to(c + DVec2::new(from, ky), c + DVec2::new(kf, ry), c + DVec2::new(0.0, ry))
+		.cubic_to(c + DVec2::new(kt, ry), c + DVec2::new(to, ky), c + DVec2::new(to, 0.0));
 }
 
 /// The ellipse inscribed in the box from `a` to `b`, as four cubics.
@@ -112,27 +104,11 @@ pub(super) fn ellipse_path(a: DVec2, b: DVec2) -> Path {
 	let k = r * KAPPA;
 	let mut path = Path::default();
 	path
-		.move_to(DVec2::new(c.x + r.x, c.y))
-		.cubic_to(
-			DVec2::new(c.x + r.x, c.y + k.y),
-			DVec2::new(c.x + k.x, c.y + r.y),
-			DVec2::new(c.x, c.y + r.y),
-		)
-		.cubic_to(
-			DVec2::new(c.x - k.x, c.y + r.y),
-			DVec2::new(c.x - r.x, c.y + k.y),
-			DVec2::new(c.x - r.x, c.y),
-		)
-		.cubic_to(
-			DVec2::new(c.x - r.x, c.y - k.y),
-			DVec2::new(c.x - k.x, c.y - r.y),
-			DVec2::new(c.x, c.y - r.y),
-		)
-		.cubic_to(
-			DVec2::new(c.x + k.x, c.y - r.y),
-			DVec2::new(c.x + r.x, c.y - k.y),
-			DVec2::new(c.x + r.x, c.y),
-		)
+		.move_to(c + r.with_y(0.0))
+		.cubic_to(c + DVec2::new(r.x, k.y), c + DVec2::new(k.x, r.y), c + r.with_x(0.0))
+		.cubic_to(c + DVec2::new(-k.x, r.y), c + DVec2::new(-r.x, k.y), c - r.with_y(0.0))
+		.cubic_to(c - DVec2::new(r.x, k.y), c - DVec2::new(k.x, r.y), c - r.with_x(0.0))
+		.cubic_to(c + DVec2::new(k.x, -r.y), c + DVec2::new(r.x, -k.y), c + r.with_y(0.0))
 		.close();
 	path
 }
@@ -425,30 +401,30 @@ fn closed_parts(
 	}
 }
 
-pub(super) fn frame(shape: &Shape) -> Rect {
+pub(super) fn frame(shape: &Shape) -> DRect {
 	match &shape.kind {
-		Kind::Geo(g) => Rect::new(0.0, 0.0, g.w, g.h),
-		Kind::Text(t) => Rect::new(0.0, 0.0, t.w, t.h),
-		Kind::Image(i) => Rect::new(0.0, 0.0, i.w, i.h),
-		Kind::Line(l) => Rect::from_points(arrow::line_line(l).points).unwrap_or_default(),
-		Kind::Arrow(a) => Rect::from_points(route_line(a).points).unwrap_or_default(),
-		Kind::Polygon(p) => Rect::from_points(p.points.iter().copied()).unwrap_or_default(),
-		Kind::Curve(c) => Rect::from_points(
+		Kind::Geo(g) => DRect::from_corners(DVec2::ZERO, DVec2::new(g.w, g.h)),
+		Kind::Text(t) => DRect::new(0.0, 0.0, t.w, t.h),
+		Kind::Image(i) => DRect::new(0.0, 0.0, i.w, i.h),
+		Kind::Line(l) => DRect::from_points(arrow::line_line(l).points).unwrap_or_default(),
+		Kind::Arrow(a) => DRect::from_points(route_line(a).points).unwrap_or_default(),
+		Kind::Polygon(p) => DRect::from_points(p.points.iter().copied()).unwrap_or_default(),
+		Kind::Curve(c) => DRect::from_points(
 			flatten(&curve_path(c), TOLERANCE)
 				.into_iter()
 				.flat_map(|l| l.points),
 		)
 		.unwrap_or_default(),
 		Kind::Ink(i) => ink::bounds(i),
-		Kind::Group => Rect::default(),
+		Kind::Group => DRect::default(),
 	}
 }
 
-pub(super) fn bounds(shape: &Shape) -> Rect {
+pub(super) fn bounds(shape: &Shape) -> DRect {
 	let stroked =
-		|rect: Rect, stroke: &Stroke| rect.inflate(f64::from(stroke.width) * 0.5 + sketch::MARGIN);
+		|rect: DRect, stroke: &Stroke| rect.outset(f64::from(stroke.width) * 0.5 + sketch::MARGIN);
 	match &shape.kind {
-		Kind::Geo(g) if g.form == Form::Note => frame(shape).inflate(super::NOTE_LIFT_REACH),
+		Kind::Geo(g) if g.form == Form::Note => frame(shape).outset(super::NOTE_LIFT_REACH),
 		Kind::Geo(g) => stroked(frame(shape), &g.stroke),
 		Kind::Polygon(p) => stroked(frame(shape), &p.stroke),
 		Kind::Curve(c) => stroked(frame(shape), &c.stroke),
@@ -463,7 +439,7 @@ pub(super) fn bounds(shape: &Shape) -> Rect {
 				.iter()
 				.filter(|c| c.edge)
 				.flat_map(|c| c.line.points.iter().copied());
-			let mut rect = stroked(Rect::from_points(lines).unwrap_or_default(), stroke);
+			let mut rect = stroked(DRect::from_points(lines).unwrap_or_default(), stroke);
 			if let Kind::Arrow(a) = &shape.kind
 				&& let Some(label) = arrow::label_box(a)
 			{
@@ -520,7 +496,7 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 		Kind::Polygon(p) => {
 			let passes = sketchy.then(|| {
 				let mut rng =
-					Rng::new(sketch::seed(shape.id, p.points.iter().flat_map(|q| [q.x, q.y])));
+					Rng::new(sketch::seed(shape.id, p.points.iter().flat_map(|q| q.to_array())));
 				let passes = sketch::polygon(&mut rng, &p.points, 1.0);
 				(rng, passes, p.points.clone())
 			});
@@ -536,7 +512,7 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 			let passes = sketchy.then(|| {
 				let points = sample(&path);
 				let mut rng =
-					Rng::new(sketch::seed(shape.id, c.points.iter().flat_map(|q| [q.x, q.y])));
+					Rng::new(sketch::seed(shape.id, c.points.iter().flat_map(|q| q.to_array())));
 				let passes = sketch::path(&mut rng, &path, 1.0);
 				(rng, passes, points)
 			});
@@ -599,7 +575,7 @@ fn open_part(
 	sketchy: bool,
 ) -> Part {
 	let path = if sketchy {
-		let mut rng = Rng::new(sketch::seed(shape.id, points.iter().flat_map(|q| [q.x, q.y])));
+		let mut rng = Rng::new(sketch::seed(shape.id, points.iter().flat_map(|q| q.to_array())));
 		passes_path(&sketch::path(&mut rng, clean, 1.0))
 	} else {
 		clean.clone()
@@ -682,10 +658,8 @@ impl Skeleton {
 
 	/// The box around its contours; `None` when it has none (groups).
 	#[must_use]
-	pub fn bounds(&self) -> Option<Rect> {
-		self
-			.extent
-			.map(|(lo, hi)| Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
+	pub fn bounds(&self) -> Option<DRect> {
+		self.extent.map(|(lo, hi)| DRect::from_corners(lo, hi))
 	}
 
 	/// Whether the box from `lo` to `hi` comes within `reach` of the
@@ -911,11 +885,11 @@ pub(super) fn perfect_aspect(form: Form) -> Option<f64> {
 }
 
 /// Label padding inside a `w`×`h` box: `clamp(min(|w|, |h|)·0.08, 4, 12)`.
-fn label_padding(rect: &Rect) -> f64 {
+fn label_padding(rect: &DRect) -> f64 {
 	(rect.w.min(rect.h) * 0.08).clamp(4.0, 12.0)
 }
 
-pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
+pub(super) fn text_box(shape: &Shape) -> Option<DRect> {
 	match &shape.kind {
 		Kind::Geo(g) if g.form.is_open() => None,
 		Kind::Geo(g) => {
@@ -947,18 +921,23 @@ pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 				},
 				_ => (DVec2::ZERO, DVec2::new(w, h)),
 			};
-			let f = Rect::from_points([a, b]).unwrap_or_default();
+			let f = DRect::from_points([a, b]).unwrap_or_default();
 			let pad = if g.form == Form::Note {
 				NOTE_PADDING.min(f.w.min(f.h) * 0.25)
 			} else {
 				label_padding(&f)
 			};
-			Some(f.inflate(-pad))
+			let c = f.center();
+			let (w, h) = ((f.w - 2.0 * pad).max(0.0), (f.h - 2.0 * pad).max(0.0));
+			Some(DRect::from_center_size(c, DSize::new(w, h)))
 		},
 		Kind::Polygon(p) => {
 			let f = frame(shape);
 			let f = polygon_label_span(&p.points, &f).unwrap_or(f);
-			Some(f.inflate(-label_padding(&f)))
+			let pad = label_padding(&f);
+			let c = f.center();
+			let (w, h) = ((f.w - 2.0 * pad).max(0.0), (f.h - 2.0 * pad).max(0.0));
+			Some(DRect::from_center_size(c, DSize::new(w, h)))
 		},
 		Kind::Text(_) => Some(frame(shape)),
 		_ => None,
@@ -968,7 +947,7 @@ pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 /// The polygon's frame `f` narrowed to what lies inside its sides at a
 /// quarter, half and three quarters of its height (a slanted side takes
 /// its part of the width); `None` when no width is inside at all three.
-fn polygon_label_span(points: &[DVec2], f: &Rect) -> Option<Rect> {
+fn polygon_label_span(points: &[DVec2], f: &DRect) -> Option<DRect> {
 	let span = |t: f64| {
 		let y = f.y + f.h * t;
 		let n = points.len();
@@ -986,7 +965,7 @@ fn polygon_label_span(points: &[DVec2], f: &Rect) -> Option<Rect> {
 		lo = lo.max(l);
 		hi = hi.min(h);
 	}
-	(hi > lo).then(|| Rect::new(lo, f.y, hi - lo, f.h))
+	(hi > lo).then(|| DRect::new(lo, f.y, hi - lo, f.h))
 }
 
 /// A label box is at least this many font sizes wide.
@@ -1010,7 +989,7 @@ fn label_of(shape: &Shape) -> Option<(&str, f32)> {
 /// The width and height a labelled form keeps in proportion as its label
 /// grows it: the forms whose label box is a small part of their box (grown
 /// one way only they would stretch thin around it). `None`: it grows down.
-fn even_growth(shape: &Shape) -> Option<(f64, f64)> {
+fn even_growth(shape: &Shape) -> Option<DSize> {
 	match &shape.kind {
 		Kind::Geo(g)
 			if matches!(
@@ -1019,7 +998,7 @@ fn even_growth(shape: &Shape) -> Option<(f64, f64)> {
 			) && g.w.abs() > f64::EPSILON
 				&& g.h.abs() > f64::EPSILON =>
 		{
-			Some((g.w.abs(), g.h.abs()))
+			Some(DSize::new(g.w.abs(), g.h.abs()))
 		},
 		_ => None,
 	}
@@ -1049,7 +1028,7 @@ fn grow_axis(shape: &mut Shape, x: bool, by: f64, centered: bool) {
 			}
 		},
 		Kind::Polygon(p) => {
-			let Some(f) = Rect::from_points(p.points.iter().copied()) else {
+			let Some(f) = DRect::from_points(p.points.iter().copied()) else {
 				return;
 			};
 			let (lo, span) = if x { (f.x, f.w) } else { (f.y, f.h) };
@@ -1073,13 +1052,13 @@ fn grow_axis(shape: &mut Shape, x: bool, by: f64, centered: bool) {
 /// middle and deepening downward.
 fn grow(shape: &mut Shape, x: bool, by: f64) {
 	match even_growth(shape) {
-		Some((w, h)) if x => {
+		Some(size) if x => {
 			grow_axis(shape, true, by, true);
-			grow_axis(shape, false, by * h / w, false);
+			grow_axis(shape, false, by * size.h / size.w, false);
 		},
-		Some((w, h)) => {
+		Some(size) => {
 			grow_axis(shape, false, by, false);
-			grow_axis(shape, true, by * w / h, true);
+			grow_axis(shape, true, by * size.w / size.h, true);
 		},
 		None => grow_axis(shape, x, by, false),
 	}
@@ -1119,10 +1098,9 @@ fn grow_label_axis(shape: &mut Shape, x: bool, need: &mut dyn FnMut(f64) -> f64)
 /// a polygon's frame.
 fn extent(shape: &Shape) -> DVec2 {
 	if let Kind::Geo(g) = &shape.kind {
-		DVec2::new(g.w.abs(), g.h.abs())
+		DVec2::new(g.w, g.h).abs()
 	} else {
-		let f = frame(shape);
-		DVec2::new(f.w, f.h)
+		DVec2::from(frame(shape).size())
 	}
 }
 
@@ -1215,7 +1193,7 @@ pub(super) fn anchor_at(target: &Shape, p: DVec2, zoom: f64) -> DVec2 {
 
 pub(super) fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -> DVec2 {
 	let f = frame(target);
-	let from = f.min() + bind.anchor * DVec2::new(f.w, f.h);
+	let from = f.origin() + bind.anchor * DVec2::from(f.size());
 	if bind.precise {
 		return from;
 	}

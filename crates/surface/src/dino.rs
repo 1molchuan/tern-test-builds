@@ -309,30 +309,11 @@ struct Obstacle {
 }
 
 impl Obstacle {
-	fn bounds(self) -> Box2 {
+	fn bounds(self) -> gfx::Rect {
 		match self.kind {
-			Kind::Cactus => Box2 { x: self.x + 4.0, y: FLOOR - 38.0, w: 14.0, h: 38.0 },
-			Kind::Bird { height } => {
-				Box2 { x: self.x + 4.0, y: FLOOR - height - 22.0, w: 38.0, h: 18.0 }
-			},
+			Kind::Cactus => gfx::Rect::new(self.x + 4.0, FLOOR - 38.0, 14.0, 38.0),
+			Kind::Bird { height } => gfx::Rect::new(self.x + 4.0, FLOOR - height - 22.0, 38.0, 18.0),
 		}
-	}
-}
-
-#[derive(Clone, Copy)]
-struct Box2 {
-	x: f32,
-	y: f32,
-	w: f32,
-	h: f32,
-}
-
-impl Box2 {
-	fn overlaps(self, other: Self) -> bool {
-		self.x < other.x + other.w
-			&& self.x + self.w > other.x
-			&& self.y < other.y + other.h
-			&& self.y + self.h > other.y
 	}
 }
 
@@ -387,11 +368,11 @@ impl Game {
 		}
 	}
 
-	fn bounds(&self) -> Box2 {
+	fn bounds(&self) -> gfx::Rect {
 		if self.crouched() {
-			Box2 { x: DINO_X + 4.0, y: FLOOR - 22.0, w: 46.0, h: 20.0 }
+			gfx::Rect::new(DINO_X + 4.0, FLOOR - 22.0, 46.0, 20.0)
 		} else {
-			Box2 { x: DINO_X + 8.0, y: FLOOR - self.y - 42.0, w: 26.0, h: 40.0 }
+			gfx::Rect::new(DINO_X + 8.0, FLOOR - self.y - 42.0, 26.0, 40.0)
 		}
 	}
 
@@ -445,7 +426,7 @@ impl Game {
 			.obstacles
 			.iter()
 			.flatten()
-			.any(|obstacle| player.overlaps(obstacle.bounds()))
+			.any(|obstacle| player.intersects(&obstacle.bounds()))
 		{
 			self.phase = Phase::Dead;
 		}

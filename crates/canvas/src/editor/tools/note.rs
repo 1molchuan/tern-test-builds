@@ -1,7 +1,7 @@
 //! Click to place a sticky note and type on it; drag to move the new note
 //! before letting go (tldraw's note tool).
 
-use glam::DVec2;
+use stencil_math::DVec2;
 use stencil_ui::{Cursor, PointerType};
 
 use super::{Gesture, Input};

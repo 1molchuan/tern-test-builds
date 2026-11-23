@@ -93,17 +93,17 @@ pub fn key_resize(app: &mut Tern, dir: Dir) {
 	if let Some(a) = aspect.filter(|_| matches!(dir, Dir::Up | Dir::Down)) {
 		w = a.width(h);
 	}
-	let (w, h) = clamp_size((w, h), &p.frame, p.mode, aspect);
+	let size = clamp_size(Size::new(w, h), &p.frame, p.mode, aspect);
 	app.pip.expanded = None;
-	app.session.resize_pip(id, (w, h), p.mode != Mode::Glance);
+	app.session.resize_pip(id, size, p.mode != Mode::Glance);
 	app.render();
 }
 
 /// Where tab `tab`'s shown `PiPs` sit on a stage of `stage` px, as fractions
 /// (tab peek's thumbnails): each owner's corner columns, as the stage lays
 /// them out without decks.
-pub fn thumbs(tab: &crate::session::Tab, stage: [f32; 2]) -> Vec<(u64, Rect)> {
-	let [sw, sh] = stage;
+pub fn thumbs(tab: &crate::session::Tab, stage: stencil_math::Size) -> Vec<(u64, Rect)> {
+	let (sw, sh) = (stage.w, stage.h);
 	if sw <= 0.0 || sh <= 0.0 {
 		return Vec::new();
 	}
@@ -118,11 +118,11 @@ pub fn thumbs(tab: &crate::session::Tab, stage: [f32; 2]) -> Vec<(u64, Rect)> {
 					continue;
 				};
 				let sz = clamp_size(p.size, &f, Mode::Glance, None);
-				if off + sz.1 > f.px.h - 2.0 * l.inset {
+				if off + sz.h > f.px.h - 2.0 * l.inset {
 					break;
 				}
 				let b = corner_box(&f, corner, sz, off, l.inset);
-				off += sz.1 + GAP;
+				off += sz.h + GAP;
 				out.push((pane, Rect { x: b.x / sw, y: b.y / sh, w: b.w / sw, h: b.h / sh }));
 			}
 		}
@@ -138,7 +138,7 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 		.laid
 		.iter()
 		.find(|p| p.pane == id && p.deck != Deck::Hidden)?;
-	let [sw, sh] = app.pip.stage;
+	let (sw, sh) = (app.pip.stage.w, app.pip.stage.h);
 	(sw > 0.0 && sh > 0.0).then(|| Rect {
 		x: p.bx.x / sw,
 		y: p.bx.y / sh,
@@ -156,7 +156,7 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 /// it does not float, the window has not laid out yet (a share), or no
 /// terminal has measured its cell yet (cells).
 #[cfg(native)]
-pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f32), &'static str> {
+pub fn requested_size(app: &Tern, pane: u64, want: Size) -> Result<Size, &'static str> {
 	let tab = app
 		.session
 		.tab_of(pane)
@@ -172,9 +172,9 @@ pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f
 		let o = rects
 			.iter()
 			.find(|(id, _)| *id == owner)
-			.map_or(Rect::FULL, |&(_, r)| r);
-		let f = framing(o, [sw, sh], looks(app), heads(app, rects.len() > 1));
-		(f.px.w, f.px.h)
+			.map_or(crate::layout::FULL, |&(_, r)| r);
+		let f = framing(o, gfx::Size { w: sw, h: sh }, looks(app), heads(app, rects.len() > 1));
+		f.px.size()
 	});
 	let strip = STRIP * crate::view::zoom::factor(app);
 	sized(want, frame, crate::view::stage::cell(app), strip)
@@ -184,11 +184,11 @@ pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f
 /// cell of `cell` px, under a head strip `strip` px tall.
 #[cfg(native)]
 pub(super) fn sized(
-	(w, h): (f32, f32),
-	frame: Option<(f32, f32)>,
-	cell: Option<(f32, f32)>,
+	want: Size,
+	frame: Option<Size>,
+	cell: Option<Size>,
 	strip: f32,
-) -> Result<(f32, f32), &'static str> {
+) -> Result<Size, &'static str> {
 	let axis = |v: f32, span: Option<f32>, unit: Option<f32>, pad: f32| {
 		if v <= 1.0 {
 			span
@@ -200,9 +200,9 @@ pub(super) fn sized(
 				.ok_or("size not applied: no terminal has measured its cell yet")
 		}
 	};
-	Ok((
-		axis(w, frame.map(|f| f.0), cell.map(|c| c.0), 0.0)?,
-		axis(h, frame.map(|f| f.1), cell.map(|c| c.1), strip)?,
+	Ok(Size::new(
+		axis(want.w, frame.map(|f| f.w), cell.map(|c| c.w), 0.0)?,
+		axis(want.h, frame.map(|f| f.h), cell.map(|c| c.h), strip)?,
 	))
 }
 
@@ -301,7 +301,7 @@ pub fn fit(app: &mut Tern) {
 	let floating = !app.pip.laid.is_empty() || app.session.tab().is_some_and(|t| !t.pips.is_empty());
 	if floating && app.pip.drag.is_none() {
 		let size = app.ui.box_size(app.stage.root());
-		if [size.w, size.h] != app.pip.stage {
+		if size != app.pip.stage {
 			app.render();
 		}
 	}
@@ -444,8 +444,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"stashed": pip.stashed.map(|s| if s == Side::Left { "left" } else { "right" }),
 				"crowded": app.pip.crowded.contains(&pip.pane),
 				"tab": tab_box.map(|t| [t.bx.x, t.bx.y, t.bx.w, t.bx.h]),
-				"size": [pip.size.0, pip.size.1],
-				"focus_size": [focus_size.0, focus_size.1],
+				"size": [pip.size.w, pip.size.h],
+				"focus_size": [focus_size.w, focus_size.h],
 				"flying": app.pip.flights.iter().any(|f| f.pane == pip.pane && app.ui.now < f.t0 + f.ms),
 			})
 		})

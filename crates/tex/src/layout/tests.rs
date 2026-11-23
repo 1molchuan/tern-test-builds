@@ -1,4 +1,5 @@
 use stencil_color::Rgba8;
+use stencil_math::Vec2;
 
 use super::{
 	Ctx, St,
@@ -25,7 +26,7 @@ fn axis() -> f32 {
 }
 
 /// Positions of the glyph items drawing `ch` at `scale`, in paint order.
-fn glyphs_of(bx: &MathBox, ch: char) -> Vec<(f32, f32)> {
+fn glyphs_of(bx: &MathBox, ch: char) -> Vec<Vec2> {
 	let font = font();
 	let base = font.glyph(ch).expect("glyph in font");
 	bx.items
@@ -39,7 +40,7 @@ fn glyphs_of(bx: &MathBox, ch: char) -> Vec<(f32, f32)> {
 				} else {
 					super::ScriptLevel::ScriptScript
 				};
-				(glyph == font.at_level(base, level)).then_some((x, y))
+				(glyph == font.at_level(base, level)).then_some(Vec2::new(x, y))
 			},
 			_ => None,
 		})
@@ -67,10 +68,10 @@ fn ink(bx: &MathBox) -> (f32, f32, f32, f32) {
 				(x + b.x_min * scale, y - b.y_max * scale, x + b.x_max * scale, y - b.y_min * scale)
 			},
 			Item::Rule { rect, .. } | Item::Background { rect, .. } | Item::Frame { rect, .. } => {
-				(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height)
+				(rect.x, rect.y, rect.x + rect.w, rect.y + rect.h)
 			},
 			Item::Line { from, to, .. } => {
-				(from.0.min(to.0), from.1.min(to.1), from.0.max(to.0), from.1.max(to.1))
+				(from.x.min(to.x), from.y.min(to.y), from.x.max(to.x), from.y.max(to.y))
 			},
 		};
 		out = (out.0.min(x0), out.1.min(y0), out.2.max(x1), out.3.max(y1));
@@ -86,12 +87,12 @@ fn fraction_bar_sits_on_the_axis_between_numerator_and_denominator() {
 			panic!("one fraction bar")
 		};
 		let thickness = font().constants().fraction_rule_thickness;
-		assert!((bar.y + bar.height / 2.0 + axis()).abs() < 1e-4, "bar centered on the axis");
-		assert!((bar.height - thickness).abs() < 1e-4);
-		let [(_, num_y)] = glyphs_of(&bx, '𝑎')[..] else {
+		assert!((bar.y + bar.h / 2.0 + axis()).abs() < 1e-4, "bar centered on the axis");
+		assert!((bar.h - thickness).abs() < 1e-4);
+		let [Vec2 { y: num_y, .. }] = glyphs_of(&bx, '𝑎')[..] else {
 			panic!("one numerator glyph")
 		};
-		let [(_, den_y)] = glyphs_of(&bx, '𝑏')[..] else {
+		let [Vec2 { y: den_y, .. }] = glyphs_of(&bx, '𝑏')[..] else {
 			panic!("one denominator glyph")
 		};
 		assert!(num_y < bar.y, "numerator baseline above the bar");
@@ -107,10 +108,10 @@ fn fraction_bar_sits_on_the_axis_between_numerator_and_denominator() {
 fn binomial_stacks_without_bar_inside_grown_parentheses() {
 	let bx = hlist(r"\binom{n}{k}", DISPLAY);
 	assert!(rules(&bx).is_empty());
-	let [(_, n_y)] = glyphs_of(&bx, '𝑛')[..] else {
+	let [Vec2 { y: n_y, .. }] = glyphs_of(&bx, '𝑛')[..] else {
 		panic!()
 	};
-	let [(_, k_y)] = glyphs_of(&bx, '𝑘')[..] else {
+	let [Vec2 { y: k_y, .. }] = glyphs_of(&bx, '𝑘')[..] else {
 		panic!()
 	};
 	let gap = font().constants().stack_display_style_gap_min;
@@ -134,10 +135,10 @@ fn display_limits_stack_while_inline_scripts_attach_at_the_side() {
 	};
 	let (glyph, sigma_x) = sigma(&display);
 	let width = font().advance(glyph);
-	let [(k_x, k_y)] = glyphs_of(&display, '𝑘')[..] else {
+	let [Vec2 { x: k_x, y: k_y }] = glyphs_of(&display, '𝑘')[..] else {
 		panic!()
 	};
-	let [(n_x, n_y)] = glyphs_of(&display, '𝑛')[..] else {
+	let [Vec2 { x: n_x, y: n_y }] = glyphs_of(&display, '𝑛')[..] else {
 		panic!()
 	};
 	assert!(k_x > sigma_x && k_x < sigma_x + width, "lower limit under the operator");
@@ -149,10 +150,10 @@ fn display_limits_stack_while_inline_scripts_attach_at_the_side() {
 
 	let (glyph, sigma_x) = sigma(&inline);
 	let right = sigma_x + font().advance(glyph);
-	let [(k_x, _)] = glyphs_of(&inline, '𝑘')[..] else {
+	let [Vec2 { x: k_x, .. }] = glyphs_of(&inline, '𝑘')[..] else {
 		panic!()
 	};
-	let [(n_x, _)] = glyphs_of(&inline, '𝑛')[..] else {
+	let [Vec2 { x: n_x, .. }] = glyphs_of(&inline, '𝑛')[..] else {
 		panic!()
 	};
 	assert!(k_x >= right - 1e-4 && n_x >= right - 1e-4, "scripts to the right");
@@ -220,16 +221,16 @@ fn middle_delimiter_matches_the_outer_ones() {
 fn superscripts_rise_more_than_subscripts_drop_and_cramping_lowers_them() {
 	let sup = hlist("x^2", TEXT);
 	let sub = hlist("x_2", TEXT);
-	let [(_, sup_y)] = glyphs_of(&sup, '2')[..] else {
+	let [Vec2 { y: sup_y, .. }] = glyphs_of(&sup, '2')[..] else {
 		panic!()
 	};
-	let [(_, sub_y)] = glyphs_of(&sub, '2')[..] else {
+	let [Vec2 { y: sub_y, .. }] = glyphs_of(&sub, '2')[..] else {
 		panic!()
 	};
 	assert!(-sup_y > sub_y && sub_y > 0.0);
 
 	let cramped = hlist("x^2", TEXT.cramp());
-	let [(_, cramped_y)] = glyphs_of(&cramped, '2')[..] else {
+	let [Vec2 { y: cramped_y, .. }] = glyphs_of(&cramped, '2')[..] else {
 		panic!()
 	};
 	assert!(cramped_y > sup_y, "cramped superscript sits lower");
@@ -237,7 +238,7 @@ fn superscripts_rise_more_than_subscripts_drop_and_cramping_lowers_them() {
 	// With both scripts, they keep at least `SubSuperscriptGapMin` apart.
 	let both = hlist("x^{2}_{2}", TEXT);
 	let positions = glyphs_of(&both, '2');
-	let [(_, up), (_, down)] = positions[..] else {
+	let [Vec2 { y: up, .. }, Vec2 { y: down, .. }] = positions[..] else {
 		panic!()
 	};
 	let two = font().bounds(font().at_level(font().glyph('2').unwrap(), super::ScriptLevel::Script));
@@ -251,7 +252,7 @@ fn subscript_tucks_under_an_italic_overhang() {
 	// 𝑓 has an italic correction: the superscript clears it, the subscript
 	// does not.
 	let bx = hlist("f^2_2", TEXT);
-	let [(sup_x, _), (sub_x, _)] = glyphs_of(&bx, '2')[..] else {
+	let [Vec2 { x: sup_x, .. }, Vec2 { x: sub_x, .. }] = glyphs_of(&bx, '2')[..] else {
 		panic!()
 	};
 	let italic = font().italic(font().glyph('𝑓').unwrap());
@@ -267,12 +268,12 @@ fn array_columns_align_left_center_right() {
 	assert_eq!((a.len(), w.len()), (3, 9));
 	let a_width = hlist("a", TEXT).width;
 	let w_width = hlist("www", TEXT).width;
-	let columns: Vec<f32> = [0, 3, 6].iter().map(|&i| w[i].0).collect();
-	assert!((a[0].0 - columns[0]).abs() < 1e-4, "left");
-	assert!((a[1].0 - (columns[1] + (w_width - a_width) / 2.0)).abs() < 1e-3, "center");
-	assert!((a[2].0 - (columns[2] + w_width - a_width)).abs() < 1e-3, "right");
+	let columns: Vec<f32> = [0, 3, 6].iter().map(|&i| w[i].x).collect();
+	assert!((a[0].x - columns[0]).abs() < 1e-4, "left");
+	assert!((a[1].x - (columns[1] + (w_width - a_width) / 2.0)).abs() < 1e-3, "center");
+	assert!((a[2].x - (columns[2] + w_width - a_width)).abs() < 1e-3, "right");
 	// Rows stack downward at least a strut apart.
-	assert!(w[0].1 - a[0].1 >= 1.2 - 1e-4);
+	assert!(w[0].y - a[0].y >= 1.2 - 1e-4);
 	// Centered on the axis.
 	assert!(((bx.height - bx.depth) / 2.0 - axis()).abs() < 1e-4);
 }
@@ -288,7 +289,7 @@ fn align_pairs_meet_at_the_alignment_point() {
 	let bx = list::hlist(&parsed, DISPLAY, Ctx::default());
 	let equals = glyphs_of(&bx, '=');
 	assert_eq!(equals.len(), 2);
-	assert!((equals[0].0 - equals[1].0).abs() < 1e-4, "relations line up");
+	assert!((equals[0].x - equals[1].x).abs() < 1e-4, "relations line up");
 }
 
 #[test]
@@ -316,9 +317,9 @@ fn radical_rule_continues_the_surd_top_above_the_radicand() {
 		panic!("one radical rule")
 	};
 	let c = font().constants();
-	assert!((rule.height - c.radical_rule_thickness).abs() < 1e-4);
+	assert!((rule.h - c.radical_rule_thickness).abs() < 1e-4);
 	let x_top = font().bounds(font().glyph('𝑥').unwrap()).y_max;
-	assert!(-(rule.y + rule.height) >= x_top + c.radical_display_style_vertical_gap - 1e-4);
+	assert!(-(rule.y + rule.h) >= x_top + c.radical_display_style_vertical_gap - 1e-4);
 	let surd_top = bx
 		.items
 		.iter()
@@ -393,7 +394,10 @@ fn cancel_strokes_span_the_padded_box_corner_to_corner() {
 		})
 		.collect();
 	let (w, top, bottom) = (bx.width, -bx.height, bx.depth);
-	assert_eq!(lines, [((0.0, bottom), (w, top)), ((0.0, top), (w, bottom))]);
+	assert_eq!(lines, [
+		(Vec2::new(0.0, bottom), Vec2::new(w, top)),
+		(Vec2::new(0.0, top), Vec2::new(w, bottom))
+	]);
 	let letter = hlist("x", TEXT);
 	assert!(bx.width > letter.width && bx.height > letter.height, "padded around the letter");
 }
@@ -405,7 +409,7 @@ fn laps_take_no_width_and_overhang_their_side() {
 	for (tex, left) in [(r"\mathllap{x}", -x), (r"\mathrlap{x}", 0.0), (r"\mathclap{x}", -x / 2.0)] {
 		let bx = hlist(tex, TEXT);
 		assert!(bx.width.abs() < 1e-6, "{tex}: zero width");
-		let [(glyph_x, _)] = glyphs_of(&bx, '𝑥')[..] else {
+		let [Vec2 { x: glyph_x, .. }] = glyphs_of(&bx, '𝑥')[..] else {
 			panic!("{tex}: one x")
 		};
 		assert!((glyph_x - left).abs() < 1e-4, "{tex}: x at {glyph_x}, want {left}");

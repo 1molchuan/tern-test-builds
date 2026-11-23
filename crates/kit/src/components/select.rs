@@ -1068,7 +1068,7 @@ impl<A: HasUi> ControlledSelect<A> {
 		if pane.h > 0.0 && rect.h > 0.0 {
 			let at = stencil_ui::placement::place(
 				button,
-				[rect.w, rect.h],
+				[rect.w, rect.h].into(),
 				pane,
 				4.0 * zoom,
 				0.0,

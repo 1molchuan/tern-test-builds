@@ -12,6 +12,7 @@ use stencil_image::{
 	Limits, PixelRect,
 	svg::{Svg, usvg},
 };
+use stencil_math::{Size, Vec2};
 use stencil_text::SvgFonts;
 use stencil_thread::Wake;
 use stencil_ui::gfx;
@@ -92,17 +93,17 @@ pub struct Vector {
 
 impl Vector {
 	/// The intrinsic size (CSS px).
-	pub fn size(&self) -> [f32; 2] {
+	pub fn size(&self) -> Size {
 		self.svg.size()
 	}
 
 	/// Returns the color under SVG point `at` at the shown scale, or asks
 	/// a worker for it (`None` until [`Self::probed`] lands the answer).
-	pub fn probe(&mut self, at: [f32; 2], scale: f32, wake: &Wake) -> Option<Rgba8> {
+	pub fn probe(&mut self, at: Vec2, scale: f32, wake: &Wake) -> Option<Rgba8> {
 		let [w, h] = self.svg.pixel_size(scale)?;
 		let size = self.size();
-		let px = ((at[0] / size[0] * w as f32) as u32).min(w - 1);
-		let py = ((at[1] / size[1] * h as f32) as u32).min(h - 1);
+		let px = ((at.x / size.w * w as f32) as u32).min(w - 1);
+		let py = ((at.y / size.h * h as f32) as u32).min(h - 1);
 		let pixel = Pixel { scale, at: (px, py) };
 		if let Some((_, color)) = self.read.filter(|(p, _)| *p == pixel) {
 			return Some(color);

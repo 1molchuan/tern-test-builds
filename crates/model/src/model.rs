@@ -21,9 +21,9 @@ use std::{
 	},
 };
 
-use glam::{Mat3, Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx::{ImageData, ImageFormat};
+use stencil_math::{Affine2, Mat3, Mat4, Vec2, Vec3};
 
 /// Source of [`Model::id`]s, unique per process.
 static NEXT_MODEL: AtomicU64 = AtomicU64::new(1);
@@ -33,15 +33,15 @@ static NEXT_MODEL: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ModelVertex {
 	/// Object-space position.
-	pub position: [f32; 3],
+	pub position: Vec3,
 	/// Unit normal, or zero: the fragment takes its face's normal (flat
 	/// shading); unlit for points and lines.
-	pub normal:   [f32; 3],
+	pub normal:   Vec3,
 	/// First texture coordinates; each [`ModelMap::transform`] turns them
 	/// (or `uv1`) into the coordinates its texture is sampled at.
-	pub uv:       [f32; 2],
+	pub uv:       Vec2,
 	/// Second texture coordinates, for maps with [`ModelMap::uv_set`] 1.
-	pub uv1:      [f32; 2],
+	pub uv1:      Vec2,
 	/// Unit tangent along +u of the normal map's texture coordinates (as
 	/// the vertex holds them, +v pointing up the image), w ±1: the
 	/// bitangent is `w · normal × tangent`. Zero: the fragment derives the
@@ -179,9 +179,8 @@ pub struct ModelMap {
 	/// Index into the model's textures.
 	pub texture:   u32,
 	/// Affine map from the vertex's texture coordinates (`uv_set`) to where
-	/// the texture is sampled (origin top-left, 0..=1 across the image):
-	/// row `[a, b, c]` gives `a·u + b·v + c`.
-	pub transform: [[f32; 3]; 2],
+	/// the texture is sampled (origin top-left, 0..=1 across the image).
+	pub transform: Affine2,
 	/// Which vertex coordinates it reads: 0 [`ModelVertex::uv`], 1
 	/// [`ModelVertex::uv1`].
 	pub uv_set:    u8,
@@ -195,14 +194,14 @@ pub struct ModelMap {
 
 impl ModelMap {
 	/// The identity transform: vertex coordinates are texture coordinates.
-	pub const IDENTITY: [[f32; 3]; 2] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+	pub const IDENTITY: Affine2 = Affine2::IDENTITY;
 
 	/// `texture` over the first texture coordinates as they are, repeating,
 	/// its slot's default channel.
 	pub const fn new(texture: u32) -> Self {
 		Self {
 			texture,
-			transform: Self::IDENTITY,
+			transform: Affine2::IDENTITY,
 			uv_set: 0,
 			wrap: [ModelWrap::Repeat; 2],
 			channel: None,
@@ -308,7 +307,7 @@ pub struct ModelMaterial {
 	pub maps:               [Option<ModelMap>; 9],
 	/// Scales the decoded normal map's tangent-space x and y, each on its
 	/// own; a negative axis flips it (a −y map read as +y).
-	pub normal_scale:       [f32; 2],
+	pub normal_scale:       Vec2,
 	/// Height of the bump map's full 0..=1 range, in units of the vertex
 	/// texture coordinates the map reads.
 	pub bump_scale:         f32,
@@ -339,7 +338,7 @@ impl Default for ModelMaterial {
 			alpha:              ModelAlpha::Auto,
 			pbr:                None,
 			maps:               [None; 9],
-			normal_scale:       [1.0; 2],
+			normal_scale:       Vec2::ONE,
 			bump_scale:         1.0,
 			occlusion_strength: 1.0,
 			ambient:            1.0,
@@ -400,7 +399,7 @@ pub struct Model {
 	color:       Vec<bool>,
 	/// Per kept part: it blends (see [`Model::translucent`]).
 	translucent: Vec<bool>,
-	bounds:      Option<[[f32; 3]; 2]>,
+	bounds:      Option<[Vec3; 2]>,
 	/// Node frames at load (see [`Model::with_nodes`]).
 	nodes:       Vec<Option<Mat4>>,
 }
@@ -460,8 +459,8 @@ impl Model {
 		let mut kept = Vec::with_capacity(indices.len());
 		let mut kept_parts = Vec::with_capacity(parts.len());
 		let mut translucent = Vec::with_capacity(parts.len());
-		let mut lo = [f32::INFINITY; 3];
-		let mut hi = [f32::NEG_INFINITY; 3];
+		let mut lo = Vec3::INFINITY;
+		let mut hi = Vec3::NEG_INFINITY;
 		for part in parts {
 			let (start, end) = (part.range.start as usize, part.range.end as usize);
 			if start > end || end > indices.len() || part.material as usize >= materials.len() {
@@ -479,11 +478,9 @@ impl Model {
 				for &i in prim {
 					let vertex = &vertices[i as usize];
 					blends |= auto && material.vertex_colors && vertex.color.0[3] < 255;
-					for (axis, &v) in vertex.position.iter().enumerate() {
-						if v.is_finite() {
-							lo[axis] = lo[axis].min(v);
-							hi[axis] = hi[axis].max(v);
-						}
+					if vertex.position.is_finite() {
+						lo = lo.min(vertex.position);
+						hi = hi.max(vertex.position);
 					}
 				}
 			}
@@ -500,7 +497,7 @@ impl Model {
 				translucent.push(blends);
 			}
 		}
-		let bounds = (lo[0] <= hi[0] && lo[1] <= hi[1] && lo[2] <= hi[2]).then_some([lo, hi]);
+		let bounds = lo.cmple(hi).all().then_some([lo, hi]);
 		Self {
 			id: NEXT_MODEL.fetch_add(1, Ordering::Relaxed),
 			vertices,
@@ -527,7 +524,7 @@ impl Model {
 		let mut hi = Vec3::NEG_INFINITY;
 		for &i in &self.indices {
 			let vertex = &self.vertices[i as usize];
-			let p = Vec3::from(vertex.position);
+			let p = vertex.position;
 			let at = match nodes.get(vertex.node as usize) {
 				Some(Some(m)) => m.transform_point3(p),
 				Some(None) => continue,
@@ -538,7 +535,7 @@ impl Model {
 				hi = hi.max(at);
 			}
 		}
-		self.bounds = lo.cmple(hi).all().then_some([lo.to_array(), hi.to_array()]);
+		self.bounds = lo.cmple(hi).all().then_some([lo, hi]);
 		self.nodes = nodes;
 		self
 	}
@@ -622,7 +619,7 @@ impl Model {
 	/// `[min, max]` over the (finite) positions the parts' indices reference,
 	/// where [`Self::with_nodes`] puts them; None when empty. Cameras frame
 	/// the model from it.
-	pub const fn bounds(&self) -> Option<[[f32; 3]; 2]> {
+	pub const fn bounds(&self) -> Option<[Vec3; 2]> {
 		self.bounds
 	}
 }
@@ -726,12 +723,12 @@ pub enum ModelLightKind {
 	/// Parallel rays reaching everything.
 	Directional {
 		/// The way the rays travel.
-		direction: [f32; 3],
+		direction: Vec3,
 	},
 	/// Rays from a point every way.
 	Point {
 		/// Where it sits.
-		position:    [f32; 3],
+		position:    Vec3,
 		/// Farthest surface it lights.
 		radius:      f32,
 		/// Falloff with distance.
@@ -741,13 +738,13 @@ pub enum ModelLightKind {
 	/// radians of its axis, fading linearly in angle to none at `cutoff`.
 	Spot {
 		/// Where it sits.
-		position:    [f32; 3],
+		position:    Vec3,
 		/// Farthest surface it lights.
 		radius:      f32,
 		/// Falloff with distance.
 		attenuation: [f32; 3],
 		/// The cone's axis, the way it shines.
-		direction:   [f32; 3],
+		direction:   Vec3,
 		/// Angle from the axis lit at full strength, radians.
 		beam:        f32,
 		/// Angle from the axis where the light fades to none, radians.
@@ -1012,12 +1009,12 @@ fn halve(src: &[u8], size: [usize; 2], dst: &mut [u8], dst_size: [usize; 2], col
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelView {
 	/// Object → clip space (z in 0..=1), for the draw's rect aspect.
-	pub clip:       glam::Mat4,
+	pub clip:       stencil_math::Mat4,
 	/// Object → eye space (rigid, uniform scale): lighting is in eye space,
 	/// camera at the origin looking down −Z. A mirroring view (negative
 	/// determinant, its clip mirroring too) swaps which side of a triangle
 	/// is its front.
-	pub view:       glam::Mat4,
+	pub view:       stencil_math::Mat4,
 	/// Color of parts whose material has no diffuse (straight sRGB).
 	pub base:       Rgba,
 	/// Width of point splats, CSS px.
@@ -1028,7 +1025,7 @@ pub struct ModelView {
 mod tests {
 	use super::*;
 
-	fn vertex(position: [f32; 3]) -> ModelVertex {
+	fn vertex(position: Vec3) -> ModelVertex {
 		ModelVertex { position, color: Rgba8::new(255, 255, 255, 255), ..Default::default() }
 	}
 
@@ -1056,11 +1053,11 @@ mod tests {
 	#[test]
 	fn invalid_parts_and_primitives_are_dropped_and_bounds_cover_the_rest() {
 		let vertices = vec![
-			vertex([0.0, 0.0, 0.0]),
-			vertex([1.0, 0.0, 0.0]),
-			vertex([0.0, 2.0, -1.0]),
+			vertex(Vec3::new(0.0, 0.0, 0.0)),
+			vertex(Vec3::new(1.0, 0.0, 0.0)),
+			vertex(Vec3::new(0.0, 2.0, -1.0)),
 			// Never referenced by a kept primitive: outside the bounds.
-			vertex([50.0, 50.0, 50.0]),
+			vertex(Vec3::new(50.0, 50.0, 50.0)),
 		];
 		let indices = vec![0, 1, 2, 0, 1, 9, 3, 0, 1, 2, 0];
 		let parts = vec![
@@ -1081,16 +1078,20 @@ mod tests {
 			ModelPart { topology: Topology::Points, range: 3..5, material: 0 },
 		]);
 		assert_eq!(model.materials()[0].map(ModelSlot::Diffuse), None, "missing texture dropped");
-		assert_eq!(model.bounds(), Some([[0.0, 0.0, -1.0], [1.0, 2.0, 0.0]]));
+		assert_eq!(model.bounds(), Some([Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 0.0)]));
 		assert!(!model.is_empty());
 	}
 
 	#[test]
 	fn parts_blend_by_alpha_mode_opacity_translucent_texels_or_vertex_alpha() {
-		let mut faint = vertex([0.0, 0.0, 0.0]);
+		let mut faint = vertex(Vec3::ZERO);
 		faint.color = Rgba8::new(255, 255, 255, 128);
-		let vertices =
-			vec![vertex([0.0; 3]), vertex([1.0, 0.0, 0.0]), vertex([0.0, 1.0, 0.0]), faint];
+		let vertices = vec![
+			vertex(Vec3::ZERO),
+			vertex(Vec3::new(1.0, 0.0, 0.0)),
+			vertex(Vec3::new(0.0, 1.0, 0.0)),
+			faint,
+		];
 		let with = |slot: ModelSlot, texture: Option<u32>, opacity: f32, alpha: ModelAlpha| {
 			let mut m = ModelMaterial { opacity, alpha, ..ModelMaterial::default() };
 			*m.map_mut(slot) = texture.map(ModelMap::new);
@@ -1154,7 +1155,7 @@ mod tests {
 			let mut m = ModelMaterial::default();
 			*m.map_mut(slot) = Some(ModelMap::new(0));
 			let tri = ModelPart { topology: Topology::Triangles, range: 0..3, material: 0 };
-			let v = vec![vertex([0.0; 3]); 3];
+			let v = vec![vertex(Vec3::ZERO); 3];
 			Model::new(v, vec![0, 1, 2], vec![tri], vec![m], vec![Arc::clone(&image)])
 		};
 		let color = as_slot(ModelSlot::Diffuse);
@@ -1190,22 +1191,26 @@ mod tests {
 
 	#[test]
 	fn bounds_cover_visible_nodes_where_they_stand() {
-		let on = |node: u32, position: [f32; 3]| ModelVertex { node, ..vertex(position) };
+		let on = |node: u32, position: Vec3| ModelVertex { node, ..vertex(position) };
 		let vertices = vec![
-			on(0, [0.0, 0.0, 0.0]),
-			on(1, [1.0, 0.0, 0.0]),
-			on(2, [50.0, 50.0, 50.0]),
+			on(0, Vec3::ZERO),
+			on(1, Vec3::new(1.0, 0.0, 0.0)),
+			on(2, Vec3::new(50.0, 50.0, 50.0)),
 			// Past the nodes listed: the model frame.
-			on(7, [0.0, -1.0, 0.0]),
+			on(7, Vec3::new(0.0, -1.0, 0.0)),
 		];
 		let point =
 			|at: u32| ModelPart { topology: Topology::Points, range: at..at + 1, material: 0 };
 		let parts = (0..4).map(point).collect();
 		let model = Model::new(vertices, vec![0, 1, 2, 3], parts, vec![material()], Vec::new());
-		assert_eq!(model.bounds(), Some([[0.0, -1.0, 0.0], [50.0, 50.0, 50.0]]));
+		assert_eq!(model.bounds(), Some([Vec3::new(0.0, -1.0, 0.0), Vec3::new(50.0, 50.0, 50.0)]));
 		let up = Mat4::from_translation(Vec3::new(0.0, 0.0, 3.0));
 		let posed = model.with_nodes(vec![Some(Mat4::IDENTITY), Some(up), None]);
-		assert_eq!(posed.bounds(), Some([[0.0, -1.0, 0.0], [1.0, 0.0, 3.0]]), "node 2 hidden");
+		assert_eq!(
+			posed.bounds(),
+			Some([Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 3.0)]),
+			"node 2 hidden"
+		);
 		assert_eq!(posed.nodes().len(), 3);
 		let gone = posed.with_nodes(vec![None, None, None, None, None, None, None, None]);
 		assert_eq!(gone.bounds(), None, "every node hidden");
@@ -1217,7 +1222,7 @@ mod tests {
 			color:     [1.0; 3],
 			intensity: 1.0,
 			ambient:   0.0,
-			kind:      ModelLightKind::Directional { direction: [0.0, 0.0, -1.0] },
+			kind:      ModelLightKind::Directional { direction: Vec3::new(0.0, 0.0, -1.0) },
 			frame:     Mat4::IDENTITY,
 		};
 		let vrml = |count: usize, headlight: bool| {

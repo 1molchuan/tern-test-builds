@@ -185,8 +185,8 @@ fn transform_list_transitions_to_none() {
 		panic!("transform not animated");
 	};
 	let m = css::transform_matrix(&list, &css::LengthContext::default(), 100.0, 100.0);
-	assert!((m[13] - 3.0).abs() < 1e-3, "ty {}", m[13]);
-	assert!((m[0] - 0.9925).abs() < 1e-4, "sx {}", m[0]);
+	assert!((m.w_axis.y - 3.0).abs() < 1e-3, "ty {}", m.w_axis.y);
+	assert!((m.x_axis.x - 0.9925).abs() < 1e-4, "sx {}", m.x_axis.x);
 }
 
 #[test]

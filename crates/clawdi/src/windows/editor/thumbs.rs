@@ -3,9 +3,10 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use stencil_math::Mat4;
 use stencil_ui::{
 	PaintCx, Painted,
-	gfx::{Rect, glam::Mat4},
+	gfx::{Rect, Size, Vec2},
 };
 
 use crate::{
@@ -27,14 +28,15 @@ impl Painted for Thumb {
 		let frame = &self.0;
 		let area = cx.content;
 		let (w, h) = (area.w - 2.0 * PAD, area.h - 2.0 * PAD);
-		let [fw, fh] = frame.size();
+		let size = frame.size();
+		let (fw, fh) = (size.w, size.h);
 		if w <= 0.0 || h <= 0.0 || fw <= 0.0 || fh <= 0.0 {
 			return;
 		}
 		let fit = (w / fw).min(h / fh);
 		let (iw, ih) = (fw * fit, fh * fit);
-		let rect =
-			Rect { x: area.x + PAD + (w - iw) / 2.0, y: area.y + PAD + (h - ih) / 2.0, w: iw, h: ih };
+		let half = Vec2::new((w - iw) / 2.0, (h - ih) / 2.0);
+		let rect = Rect::from_origin_size(area.origin() + Vec2::splat(PAD) + half, Size::new(iw, ih));
 		frame.draw(cx.scene, rect, Mat4::IDENTITY);
 	}
 }
