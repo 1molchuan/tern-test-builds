@@ -192,6 +192,67 @@ fn metered_mirror_recovers_on_the_same_connection_after_replay_and_eviction() {
 	}
 }
 
+/// A mirror paused inside a synchronized update, whose missed output left
+/// the replay log, catches up on a checkpoint that shows the frame the
+/// update holds and parses on from the live screen (`kitten __benchmark__`
+/// floods its payload between frames it holds this way).
+#[test]
+fn a_mirror_paused_inside_a_synchronized_update_catches_up_on_the_held_frame() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let rx = hello_at(&mut daemon, 1, wire::CREDIT_LEVEL);
+	heard(&rx);
+	let epoch = daemon.epoch;
+	let read = |rx: &Frames| {
+		let mut replies = Vec::new();
+		let mut credit = 0;
+		for reply in received(rx) {
+			match reply {
+				Reply::PaneReceipt { bytes, .. } => credit += bytes,
+				other => replies.push(other),
+			}
+		}
+		(replies, credit)
+	};
+	daemon.sync(1, 7, epoch, None);
+	let (_, bytes) = read(&rx);
+	daemon.pane_credit(1, 7, bytes);
+	written(&mut daemon, 7, b"\x1b[?1049h\x1b[H\x1b[2JRunning\x1b[?2026h");
+	let (_, bytes) = read(&rx);
+	daemon.pane_credit(1, 7, bytes);
+	let payload = vec![b'x'; 48 << 10];
+	let mut held = 0;
+	for _ in 0..256 {
+		written(&mut daemon, 7, &payload);
+		held += read(&rx).1;
+		if daemon.clients[&1].pane_paused(7) {
+			break;
+		}
+	}
+	assert!(daemon.clients[&1].pane_paused(7), "withholding credit pauses the pane");
+	// Past the replay log: only a checkpoint catches the mirror up.
+	for _ in 0..32 {
+		written(&mut daemon, 7, &payload);
+	}
+	daemon.pane_credit(1, 7, held);
+	assert!(!daemon.clients[&1].pane_paused(7), "the mirror resumes inside the held update");
+	let (replies, _) = read(&rx);
+	let screen = replies
+		.iter()
+		.find_map(|r| match r {
+			Reply::Snapshot { pane: 7, screen, .. } => Some(screen.clone()),
+			_ => None,
+		})
+		.expect("a checkpoint");
+	let mirror =
+		stencil_term::Screen::restore(&screen, stencil_term::Config::default()).expect("restores");
+	let text = |runs: Vec<stencil_term::Run>| runs.into_iter().map(|r| r.text).collect::<String>();
+	assert!(mirror.synchronized());
+	assert_eq!(text(mirror.shown().runs(0)).trim_end(), "Running", "the held frame shows");
+	assert_eq!(text(mirror.runs(0)), "x".repeat(20), "the live screen parses on");
+}
+
 /// A window closing for good ends its panes for every window of its key: a
 /// viewer still connected loses its state of them, and the bytes it had in
 /// flight for them no longer count toward its viewer-wide allowance.

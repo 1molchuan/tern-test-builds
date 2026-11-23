@@ -14,8 +14,10 @@
 //! the scroll region, modes, keyboard flags, character sets, tab stops,
 //! titles, the working directory, shell-integration state (the current and
 //! next prompt bars included), hyperlinks, the program's progress report
-//! (`OSC 9;4`, [`Screen::progress`]) and its status records (OSC 7501,
-//! [`Screen::status`]).
+//! (`OSC 9;4`, [`Screen::progress`]), its status records (OSC 7501,
+//! [`Screen::status`]) and, while a synchronized update holds, the frame it
+//! holds ([`Screen::shown`]), so a mirror restored mid-update draws that
+//! frame, not the output the update hides.
 //! [`Screen::save_history`] is the scrollback: its cold pages are copied as
 //! they are stored (already packed and deflated) with their landmarks, the
 //! lines anchoring surfaces or carrying prompt bars, so restoring a long
@@ -58,6 +60,7 @@ use super::{
 	pack::{self, Corrupt, Writer},
 	scrollback::{Landmark, Scrollback},
 	snapshot_legacy,
+	sync::Frame,
 };
 use crate::{
 	Config,
@@ -82,10 +85,10 @@ impl Screen {
 	}
 
 	/// Whether the screen can be sent to a live mirror without losing an
-	/// unfinished graphics upload or a held synchronized frame.
+	/// unfinished graphics upload.
 	#[must_use]
 	pub fn can_save_live(&self) -> bool {
-		!self.synchronized() && !self.gfx.main.upload_pending() && !self.gfx.alt.upload_pending()
+		!self.gfx.main.upload_pending() && !self.gfx.alt.upload_pending()
 	}
 
 	/// [`Self::save`] with the parser and graphics needed to continue the
@@ -120,8 +123,9 @@ impl Screen {
 		} else {
 			Self::from_message(pb::Screen::decode(bytes).map_err(|_| Corrupt)?, config)?
 		};
-		// Saved inside a synchronized update: the update holds what was saved.
-		if screen.synchronized() {
+		// Saved inside a synchronized update by a writer that kept no held
+		// frame: the update holds what was saved.
+		if screen.synchronized() && screen.held().is_none() {
 			screen.freeze();
 		}
 		Ok(screen)
@@ -360,6 +364,10 @@ impl Screen {
 		{
 			return Err(Corrupt);
 		}
+		if let Some(held) = m.held.filter(|_| s.synchronized()) {
+			let frame = frame_of(held, rows, cols)?;
+			s.hold(frame);
+		}
 		Ok(s)
 	}
 }
@@ -462,11 +470,50 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		graphics_alt: live.then(|| s.gfx.alt.save_snapshot()).flatten(),
 		cell_width: if live { s.cell_px.width } else { 0 },
 		cell_height: if live { s.cell_px.height } else { 0 },
+		held: s.held().map(pb::HeldFrame::from),
 	}
 }
 
+impl From<&Frame> for pb::HeldFrame {
+	fn from(f: &Frame) -> Self {
+		Self {
+			grid:             grid_code(&f.lines),
+			grid_statuses:    pack::bar_statuses(&f.lines),
+			cursor_row:       f.cursor.map(|(row, _)| u32::from(row)),
+			cursor_col:       f.cursor.map_or(0, |(_, col)| u32::from(col)),
+			show_cursor:      f.show_cursor,
+			cursor_shape:     shape_code(f.shape),
+			cursor_shape_set: f.shape_set,
+			cursor_blink:     f.blink,
+		}
+	}
+}
+
+/// The frame a held synchronized update draws, as `h` describes it, inside
+/// a `rows`×`cols` grid.
+fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt> {
+	let cell = |v: u32, end: usize| {
+		u16::try_from(v)
+			.ok()
+			.filter(|&v| usize::from(v) < end)
+			.ok_or(Corrupt)
+	};
+	let cursor = h
+		.cursor_row
+		.map(|row| Ok((cell(row, rows)?, cell(h.cursor_col, cols)?)))
+		.transpose()?;
+	Ok(Frame {
+		lines: grid_of(&h.grid, &h.grid_statuses, rows, cols)?.into(),
+		cursor,
+		show_cursor: h.show_cursor,
+		shape: shape_of(h.cursor_shape)?,
+		shape_set: h.cursor_shape_set,
+		blink: h.cursor_blink,
+	})
+}
+
 /// `lines` packed, uncompressed.
-fn grid_code(lines: &VecDeque<Line>) -> Vec<u8> {
+fn grid_code<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<u8> {
 	let mut w = Writer::default();
 	pack::encode_lines(&mut w, lines);
 	w.0

@@ -263,6 +263,25 @@ message Screen {
   // Cell pixel dimensions the graphics placements were laid out at (0: unset).
   uint32 cell_width = 48;
   uint32 cell_height = 49;
+  // What renderers draw while a synchronized update holds (?2026, `modes`
+  // says whether one does): the screen as the update began. A reader that
+  // finds an update held without it holds the saved screen instead.
+  HeldFrame held = 50;
+}
+
+// The frame a held synchronized update draws (`screen/sync.rs`, `Frame`).
+message HeldFrame {
+  // The `rows` lines, packed like `Screen.grid`, and their bars' statuses.
+  bytes grid = 1;
+  repeated BarStatus grid_statuses = 2;
+  // The cursor's cell, shown or hidden; absent when it was off the screen.
+  optional uint32 cursor_row = 3;
+  uint32 cursor_col = 4;
+  bool show_cursor = 5;
+  CursorShape cursor_shape = 6;
+  // Whether `cursor_shape` was set explicitly (DECSCUSR).
+  bool cursor_shape_set = 7;
+  bool cursor_blink = 8;
 }
 
 // Which part of a CSI sequence a `ParserState` is accumulating.

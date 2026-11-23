@@ -8,14 +8,14 @@ use std::sync::atomic::Ordering;
 use super::{CursorShape, Marker, NEXT_VERSION, Run, Screen, Selection};
 use crate::cell::Line;
 
-/// The live screen as a synchronized update began: the grid's rows and what
-/// draws over them.
+/// The live screen as a synchronized update began: its [`Frame`] and what
+/// draws over it.
 #[derive(Debug)]
 pub(super) struct Frozen {
 	/// The frame's [`Shown::version`], one no screen state had before.
 	version:        u64,
-	/// The grid's rows.
-	lines:          Vec<Line>,
+	/// What it draws.
+	frame:          Frame,
 	/// The absolute line number of the first row.
 	first:          u64,
 	/// The selection.
@@ -24,16 +24,24 @@ pub(super) struct Frozen {
 	marker:         Option<Marker>,
 	/// The marker's version.
 	marker_version: u64,
+}
+
+/// What a held synchronized update draws: the grid's rows and the cursor,
+/// all a snapshot carries of the update ([`Screen::save`]).
+#[derive(Debug)]
+pub(super) struct Frame {
+	/// The grid's rows.
+	pub(super) lines:       Vec<Line>,
 	/// The cursor's (row, column), shown or hidden ([`Screen::cursor_cell`]).
-	cursor:         Option<(u16, u16)>,
+	pub(super) cursor:      Option<(u16, u16)>,
 	/// Whether the cursor was shown (DECTCEM).
-	show_cursor:    bool,
+	pub(super) show_cursor: bool,
 	/// [`Screen::cursor_shape`].
-	shape:          CursorShape,
+	pub(super) shape:       CursorShape,
 	/// [`Screen::cursor_shape_set`].
-	shape_set:      bool,
+	pub(super) shape_set:   bool,
 	/// [`Screen::cursor_blink`].
-	blink:          bool,
+	pub(super) blink:       bool,
 }
 
 impl Screen {
@@ -79,19 +87,32 @@ impl Screen {
 
 	/// Freezes what renderers draw as the live screen is now.
 	pub(super) fn freeze(&mut self) {
-		self.vt.frozen = Some(Frozen {
-			version:        NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
-			lines:          self.grid.iter().cloned().collect(),
-			first:          self.scroll.pushed,
-			selection:      self.selection.range(),
-			marker:         self.scroll.marker.clone(),
-			marker_version: self.scroll.marker_version,
-			cursor:         self.cursor_cell_at(0),
-			show_cursor:    self.modes.show_cursor,
-			shape:          self.look.cursor_shape,
-			shape_set:      self.look.cursor_shape_set,
-			blink:          self.modes.cursor_blink,
+		self.hold(Frame {
+			lines:       self.grid.iter().cloned().collect(),
+			cursor:      self.cursor_cell_at(0),
+			show_cursor: self.modes.show_cursor,
+			shape:       self.look.cursor_shape,
+			shape_set:   self.look.cursor_shape_set,
+			blink:       self.modes.cursor_blink,
 		});
+	}
+
+	/// Holds `frame` as what renderers draw, under the live screen's
+	/// selection and marker; a snapshot restores the frame it carried so.
+	pub(super) fn hold(&mut self, frame: Frame) {
+		self.vt.frozen = Some(Frozen {
+			version: NEXT_VERSION.fetch_add(1, Ordering::Relaxed),
+			frame,
+			first: self.scroll.pushed,
+			selection: self.selection.range(),
+			marker: self.scroll.marker.clone(),
+			marker_version: self.scroll.marker_version,
+		});
+	}
+
+	/// The frame a held synchronized update draws; `None` when none holds.
+	pub(super) fn held(&self) -> Option<&Frame> {
+		self.vt.frozen.as_ref().map(|frozen| &frozen.frame)
 	}
 }
 
@@ -127,7 +148,7 @@ impl Shown<'_> {
 	#[must_use]
 	pub fn row_stamp(&self, row: u16) -> u64 {
 		match self.frozen {
-			Some(frozen) => frozen.lines.get(usize::from(row)).map_or(0, |line| {
+			Some(frozen) => frozen.frame.lines.get(usize::from(row)).map_or(0, |line| {
 				Screen::frozen_row_stamp(
 					line,
 					frozen.version,
@@ -151,21 +172,25 @@ impl Shown<'_> {
 			self.screen.ahead_text(row, &mut runs);
 			return runs;
 		};
-		frozen.lines.get(usize::from(row)).map_or_default(|line| {
-			Screen::line_runs(
-				line,
-				frozen.selection,
-				frozen.marker.as_ref(),
-				frozen.first + u64::from(row),
-			)
-		})
+		frozen
+			.frame
+			.lines
+			.get(usize::from(row))
+			.map_or_default(|line| {
+				Screen::line_runs(
+					line,
+					frozen.selection,
+					frozen.marker.as_ref(),
+					frozen.first + u64::from(row),
+				)
+			})
 	}
 
 	/// [`Screen::cursor`] of what shows.
 	#[must_use]
 	pub fn cursor(&self) -> Option<(u16, u16)> {
 		match self.frozen {
-			Some(frozen) => frozen.cursor.filter(|_| frozen.show_cursor),
+			Some(frozen) => frozen.frame.cursor.filter(|_| frozen.frame.show_cursor),
 			None => self.screen.cursor(),
 		}
 	}
@@ -174,7 +199,7 @@ impl Shown<'_> {
 	#[must_use]
 	pub fn cursor_cell(&self) -> Option<(u16, u16)> {
 		match self.frozen {
-			Some(frozen) => frozen.cursor,
+			Some(frozen) => frozen.frame.cursor,
 			None => self.screen.cursor_cell(),
 		}
 	}
@@ -183,7 +208,7 @@ impl Shown<'_> {
 	#[must_use]
 	pub const fn cursor_shape(&self) -> CursorShape {
 		match self.frozen {
-			Some(frozen) => frozen.shape,
+			Some(frozen) => frozen.frame.shape,
 			None => self.screen.cursor_shape(),
 		}
 	}
@@ -192,7 +217,7 @@ impl Shown<'_> {
 	#[must_use]
 	pub const fn cursor_shape_set(&self) -> bool {
 		match self.frozen {
-			Some(frozen) => frozen.shape_set,
+			Some(frozen) => frozen.frame.shape_set,
 			None => self.screen.cursor_shape_set(),
 		}
 	}
@@ -201,7 +226,7 @@ impl Shown<'_> {
 	#[must_use]
 	pub const fn cursor_blink(&self) -> bool {
 		match self.frozen {
-			Some(frozen) => frozen.blink,
+			Some(frozen) => frozen.frame.blink,
 			None => self.screen.cursor_blink(),
 		}
 	}
