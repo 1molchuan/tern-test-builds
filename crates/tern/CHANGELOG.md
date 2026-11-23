@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - A menu, popup or floating pane opened over a web page is no longer cut off by it; the page blurs behind it instead, and only while something actually covers it
 - A terminal flooding a slow window with output catches up without reconnecting the window or interrupting its other panes.
 - Pasting at the shell prompt after omp (or another program that reads pastes itself) was killed pastes the text again instead of `5522;type=read:status=OK…` garbage
+- Ctrl+X over a selection no longer sometimes types an `x` over it instead of cutting it, and other Ctrl, Alt and Super shortcuts no longer type their letter (Linux with an input method such as IBus)
 
 ## 0.9.32
 

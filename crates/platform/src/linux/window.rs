@@ -1156,7 +1156,9 @@ impl Win {
 	/// The input method's commit, then its new preedit (byte offsets of its
 	/// cursor; negative: hidden). The first `done` after
 	/// [`Win::discard_composition`] drops a commit of the text it dropped:
-	/// the input method's echo of what the app committed itself.
+	/// the input method's echo of what the app committed itself. A commit
+	/// that was a chord ([`Win::chord_commit`]) goes through [`Win::key`]
+	/// as its key instead of being typed.
 	pub fn ime_done(&self, preedit: Option<(String, i32, i32)>, commit: Option<String>) {
 		// An empty `done` (one per disable and enable, say) may come before
 		// the echo: only one that carries something forgets the dropped text.
@@ -1164,8 +1166,13 @@ impl Win {
 			&& preedit.as_ref().is_none_or(|(text, ..)| text.is_empty());
 		let dropped = if empty { None } else { self.dropped.take() };
 		if let Some(text) = commit.filter(|t| !t.is_empty() && dropped.as_ref() != Some(t)) {
-			self.end_composition();
-			self.dispatch(Event::Text(text));
+			if let Some(code) = self.chord_commit(&text) {
+				self.key(code, true, false);
+				self.key(code, false, false);
+			} else {
+				self.end_composition();
+				self.dispatch(Event::Text(text));
+			}
 		}
 		match preedit.filter(|(text, ..)| !text.is_empty()) {
 			Some((text, begin, end)) => {
@@ -1177,6 +1184,25 @@ impl Win {
 			},
 			None => self.end_composition(),
 		}
+	}
+
+	/// The evdev key of an input method's commit of `text` when the commit
+	/// was a chord: one character, committed with no composition open while
+	/// the compositor reports Ctrl, Alt or Super held. Input methods that
+	/// commit the plain keys they leave alone as text (`IBus` on Wayland,
+	/// ibus/ibus#2940) judge "plain" by their own view of the modifiers; when
+	/// that view misses the Ctrl the compositor reports, Ctrl+X arrives as
+	/// an `x` typed over the selection it was meant to cut.
+	fn chord_commit(&self, text: &str) -> Option<u32> {
+		let mut chars = text.chars();
+		let (Some(ch), None) = (chars.next(), chars.next()) else {
+			return None;
+		};
+		let held = self.shared.seat.held.get();
+		if self.composing.get() || !(held.ctrl || held.alt || held.meta) {
+			return None;
+		}
+		self.shared.seat.xkb.borrow().as_ref()?.code_of(ch)
 	}
 
 	// ------------------------------------------------------------ pointer

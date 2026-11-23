@@ -37,6 +37,8 @@ use crate::{Code, Key, conventions, keycodes};
 
 /// Offset of xkb key codes over evdev codes.
 const EVDEV_OFFSET: u32 = 8;
+/// The highest evdev code an X keycode can carry (X keycodes stop at 255).
+const LAST_CODE: u32 = 255 - EVDEV_OFFSET;
 
 /// What a key press types once compose sequences are applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,6 +271,13 @@ impl Keyboard {
 	/// for keys typing no character, dead keys included).
 	pub fn unshifted(&self, code: u32) -> Option<char> {
 		self.level_char(code, 0)
+	}
+
+	/// The evdev key that types `ch` in the current layout, unshifted or
+	/// with Shift (the lowest code when several do): the key an input
+	/// method's commit of `ch` stands for. `None` when no key types it.
+	pub fn code_of(&self, ch: char) -> Option<u32> {
+		(1..=LAST_CODE).find(|&code| (0..2).any(|level| self.level_char(code, level) == Some(ch)))
 	}
 
 	/// The printable character of evdev key `code`'s first key symbol at
@@ -955,6 +964,16 @@ mod tests {
 		keyboard.set_modifiers([1, 0, 0], [0, 0, 0]);
 		assert!(keyboard.held().shift);
 		assert_eq!(keyboard.typed(KEY_SLASH), Typed::Text(String::from("?")));
+	}
+
+	#[test]
+	fn a_committed_character_maps_back_to_the_key_that_types_it() {
+		let keyboard = us_keyboard(StateFrom::Server);
+		assert_eq!(keyboard.code_of('x'), Some(45), "KEY_X");
+		assert_eq!(keyboard.code_of('X'), Some(45), "Shift+KEY_X");
+		assert_eq!(keyboard.code_of('?'), Some(53), "Shift+KEY_SLASH");
+		assert_eq!(keyboard.code_of('1'), Some(2), "the main row before the keypad");
+		assert_eq!(keyboard.code_of('é'), None, "no key types it");
 	}
 
 	#[test]
