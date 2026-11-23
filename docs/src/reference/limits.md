@@ -29,7 +29,8 @@ See [Manifest Reference](manifest.md).
 | Host call budget | 2 s of Lua time per call, including running `host.luau` | Raises `tern: <hook> exceeded 2000 ms`; the hook pauses in that VM |
 | Window call budget | 50 ms of Lua time per call, including running `window.luau` | Raises `tern: <hook> exceeded 50 ms`; hook paused |
 | Chrome formatters and `available` | 4 ms of Lua time per call | Raises `tern: <hook> exceeded 4 ms`; hook paused |
-| Wall time per call, native calls included | 10 budgets (20 s, 500 ms, 40 ms) | Raises `tern: <hook> exceeded <n> ms, native calls included`; hook paused |
+| Thread CPU time per call, native calls included | 10 budgets (20 s, 500 ms, 40 ms) | Raises `tern: <hook> exceeded <n> ms of CPU time, native calls included`; hook paused |
+| Wall time per call, blocked native calls included | 100 budgets (200 s, 5 s, 400 ms) | Raises `tern: <hook> exceeded <n> ms of wall time, blocked native calls included`; hook paused |
 | Nested calls | The outer call's deadline when earlier | |
 | Paused hook | 5 s after a first trip; doubled for a trip within 10 min of the last pause's end, up to 5 min; back to 5 s after 10 min without one. A reload ends it | Calls are skipped: `tern: <hook> is paused for <n> s after exceeding its budget`, logged at debug; due timer, process, fetch and await callbacks run when it ends |
 

@@ -217,10 +217,10 @@ fn native_calls_do_not_count_against_the_budget_but_end_at_the_wall_limit() {
 			.call::<i32>(nap())
 	});
 	assert_eq!(ran.unwrap(), 1);
-	// A loop of them still ends, at ten budgets of wall time.
+	// A loop of them still ends, at a hundred budgets of wall time.
 	let failure = f
 		.vm
-		.call("loop", Duration::from_millis(20), |lua| {
+		.call("loop", Duration::from_millis(2), |lua| {
 			lua.load("local nap = ...; while true do nap() end")
 				.call::<()>(nap())
 		})
@@ -229,7 +229,54 @@ fn native_calls_do_not_count_against_the_budget_but_end_at_the_wall_limit() {
 	assert!(
 		failure
 			.message
-			.contains("tern: loop exceeded 200 ms, native calls included"),
+			.contains("tern: loop exceeded 200 ms of wall time, blocked native calls included"),
+		"{failure:?}"
+	);
+}
+
+/// A native call that spins the CPU for `ms`.
+fn burn(lua: &Lua, ms: u64) -> Function {
+	lua.create_function(move |_, ()| {
+		let until = Instant::now() + Duration::from_millis(ms);
+		while Instant::now() < until {
+			std::hint::spin_loop();
+		}
+		Ok(())
+	})
+	.unwrap()
+}
+
+#[test]
+fn the_native_budget_counts_cpu_time_not_time_the_thread_waits() {
+	let f = fixture(&[]);
+	// Asleep (a napped or starved thread, a blocked native call) for far
+	// longer than ten budgets of CPU: no CPU spent, so the load passes.
+	let nap = f
+		.vm
+		.lua
+		.create_function(|_, ()| {
+			thread::sleep(Duration::from_millis(400));
+			Ok(())
+		})
+		.unwrap();
+	let ran = f.vm.call("load", Duration::from_millis(20), |lua| {
+		lua.load("local nap = ...; nap(); return 1")
+			.call::<i32>(nap)
+	});
+	assert_eq!(ran.unwrap(), 1, "200 ms of CPU budget, 400 ms asleep");
+	// Native calls that burn CPU still trip it, at ten budgets.
+	let failure = f
+		.vm
+		.call("spin", Duration::from_millis(20), |lua| {
+			lua.load("local burn = ...; while true do burn() end")
+				.call::<()>(burn(lua, 5))
+		})
+		.unwrap_err();
+	assert!(failure.tripped, "{failure:?}");
+	assert!(
+		failure
+			.message
+			.contains("tern: spin exceeded 200 ms of CPU time, native calls included"),
 		"{failure:?}"
 	);
 }

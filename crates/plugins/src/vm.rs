@@ -11,8 +11,11 @@
 //! it pauses and resumes). The budget
 //! counts the time Lua runs: a native call (Tern's API, a compile, a long
 //! builtin) or a wait for the CPU shows as a pause of [`NATIVE_GAP`] or more
-//! between two interrupts and is left out, up to [`WALL_FACTOR`] times the
-//! budget in all. Timer, process
+//! between two interrupts and is left out, up to [`CPU_FACTOR`] times the
+//! budget of the thread's CPU time in all (time the thread waits, blocked in a
+//! native call or starved by the system, does not count), and
+//! [`WALL_FACTOR`] times it of wall time as a backstop for a call blocked in
+//! native calls. Timer, process
 //! and fetch callbacks never run on other threads: they surface through
 //! [`Vm::ready`] and the owner runs each under [`Vm::call`]. Timers, sleeps
 //! and `tern.now` read the VM's [`Clock`] ([`Setup::clock`]); budgets and
@@ -45,6 +48,7 @@ use crate::{
 };
 
 pub(crate) mod children;
+mod cpu;
 mod os_time;
 
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
@@ -62,9 +66,17 @@ const MEMORY_LIMIT: usize = 256 << 20;
 /// compile, a long builtin) or the thread waiting for the CPU.
 const NATIVE_GAP: Duration = Duration::from_millis(1);
 
-/// How many budgets of wall time a call may take, native calls included,
-/// before it errors: a loop of slow native calls still ends.
-const WALL_FACTOR: u32 = 10;
+/// How many budgets of the thread's CPU time a call may take, native calls
+/// included, before it errors: a loop of slow native calls still ends. CPU
+/// time, not wall time, so a thread the system naps or starves (App Nap on a
+/// hidden window, a busy machine) is not failed for time it never ran.
+const CPU_FACTOR: u32 = 10;
+
+/// How many budgets of wall time a call may take, blocked native calls
+/// included, before it errors: the backstop for a call that waits (sleeps,
+/// reads) without spending CPU, far above [`CPU_FACTOR`] so scheduling alone
+/// never reaches it.
+const WALL_FACTOR: u32 = 100;
 
 /// How long a hook pauses after its first trip ([`Vm::call`]).
 const FIRST_PAUSE: Duration = Duration::from_secs(5);
@@ -188,9 +200,9 @@ pub struct Slice {
 	/// When the root coroutine should yield (wall time).
 	pub soft: Duration,
 	/// When even non-yieldable work must fail: Lua time, native calls and
-	/// waits for the CPU left out ([`NATIVE_GAP`]), up to [`WALL_FACTOR`]
-	/// times it of wall time, so a slow native call or a busy machine does
-	/// not fail the chunk.
+	/// waits for the CPU left out ([`NATIVE_GAP`]), up to [`CPU_FACTOR`]
+	/// times it of thread CPU time and [`WALL_FACTOR`] times it of wall time,
+	/// so a slow native call or a busy machine does not fail the chunk.
 	pub hard: Duration,
 }
 
@@ -294,26 +306,86 @@ pub struct Vm {
 #[derive(Clone, Debug)]
 struct Frame {
 	/// The hook whose deadline applies.
-	hook:     String,
+	hook:    String,
 	/// Its budget in ms.
-	ms:       u128,
+	ms:      u128,
 	/// When its Lua time runs out: [`State::lua_time`] reaching this.
-	lua_end:  Duration,
-	/// When its wall time runs out ([`WALL_FACTOR`] budgets).
-	deadline: Instant,
+	lua_end: Duration,
+	/// When its CPU and wall time run out.
+	limit:   Limit,
 	/// Whether this frame set the deadline (else it kept an outer one).
-	owner:    bool,
+	owner:   bool,
+}
+
+/// A call's or slice's limits on time with native calls: [`CPU_FACTOR`]
+/// budgets of the thread's CPU time, [`WALL_FACTOR`] of wall time.
+#[derive(Clone, Debug)]
+struct Limit {
+	/// When the thread's CPU time ([`cpu::thread_cpu`]) runs out.
+	cpu_end:   Duration,
+	/// The soonest wall time the CPU time could run out: CPU time never
+	/// advances faster than wall time, so the interrupt reads the thread's
+	/// CPU clock only from then on.
+	cpu_check: Cell<Instant>,
+	/// When its wall time runs out.
+	deadline:  Instant,
+}
+
+/// Which of a [`Limit`]'s clocks ran out.
+#[derive(Clone, Copy)]
+enum Over {
+	/// The thread's CPU time.
+	Cpu,
+	/// Wall time.
+	Wall,
+}
+
+impl Limit {
+	/// Limits for `budget` from `now`.
+	fn new(now: Instant, budget: Duration) -> Self {
+		let cpu = budget * CPU_FACTOR;
+		Self {
+			cpu_end:   cpu::thread_cpu() + cpu,
+			cpu_check: Cell::new(now + cpu),
+			deadline:  now + budget * WALL_FACTOR,
+		}
+	}
+
+	/// The tighter of `self` and `outer`.
+	fn within(self, outer: &Self) -> Self {
+		Self {
+			cpu_end:   self.cpu_end.min(outer.cpu_end),
+			cpu_check: Cell::new(self.cpu_check.get().min(outer.cpu_check.get())),
+			deadline:  self.deadline.min(outer.deadline),
+		}
+	}
+
+	/// Which clock ran out at `now`, if any.
+	fn over(&self, now: Instant) -> Option<Over> {
+		if now >= self.deadline {
+			return Some(Over::Wall);
+		}
+		if now < self.cpu_check.get() {
+			return None;
+		}
+		let cpu = cpu::thread_cpu();
+		if cpu >= self.cpu_end {
+			return Some(Over::Cpu);
+		}
+		self.cpu_check.set(now + (self.cpu_end - cpu));
+		None
+	}
 }
 
 /// The active root coroutine's slice deadlines.
 struct Slicing {
-	thread:   Thread,
-	soft:     Instant,
+	thread:  Thread,
+	soft:    Instant,
 	/// When its Lua time runs out: [`State::lua_time`] reaching this.
-	lua_end:  Duration,
-	/// When its wall time runs out ([`WALL_FACTOR`] hard budgets).
-	deadline: Instant,
-	ms:       u128,
+	lua_end: Duration,
+	/// When its CPU and wall time run out.
+	limit:   Limit,
+	ms:      u128,
 }
 
 /// What the VM and the `tern` API's callbacks share.
@@ -483,7 +555,10 @@ impl State {
 			self.lua_time.update(|time| time + gap);
 		}
 		if let Some(slice) = self.slicing.borrow().as_ref() {
-			if self.tripped.get() || self.lua_time.get() >= slice.lua_end || now >= slice.deadline {
+			if self.tripped.get()
+				|| self.lua_time.get() >= slice.lua_end
+				|| slice.limit.over(now).is_some()
+			{
 				self.tripped.set(true);
 				return Err(mlua::Error::runtime(format!(
 					"tern: lua exceeded hard slice budget of {} ms",
@@ -503,13 +578,24 @@ impl State {
 			self.tripped.set(true);
 			return Err(mlua::Error::runtime(format!("tern: {} exceeded {} ms", top.hook, top.ms)));
 		}
-		if now >= top.deadline {
-			self.tripped.set(true);
-			return Err(mlua::Error::runtime(format!(
-				"tern: {} exceeded {} ms, native calls included",
-				top.hook,
-				top.ms * u128::from(WALL_FACTOR)
-			)));
+		match top.limit.over(now) {
+			None => {},
+			Some(Over::Cpu) => {
+				self.tripped.set(true);
+				return Err(mlua::Error::runtime(format!(
+					"tern: {} exceeded {} ms of CPU time, native calls included",
+					top.hook,
+					top.ms * u128::from(CPU_FACTOR)
+				)));
+			},
+			Some(Over::Wall) => {
+				self.tripped.set(true);
+				return Err(mlua::Error::runtime(format!(
+					"tern: {} exceeded {} ms of wall time, blocked native calls included",
+					top.hook,
+					top.ms * u128::from(WALL_FACTOR)
+				)));
+			},
 		}
 		Ok(VmState::Continue)
 	}
@@ -693,11 +779,11 @@ impl Vm {
 		// What ran before this slice is not its own.
 		self.state.checked.set(started);
 		*self.state.slicing.borrow_mut() = Some(Slicing {
-			thread:   thread.clone(),
-			soft:     started + slice.soft,
-			lua_end:  self.state.lua_time.get() + slice.hard,
-			deadline: started + slice.hard * WALL_FACTOR,
-			ms:       slice.hard.as_millis(),
+			thread:  thread.clone(),
+			soft:    started + slice.soft,
+			lua_end: self.state.lua_time.get() + slice.hard,
+			limit:   Limit::new(started, slice.hard),
+			ms:      slice.hard.as_millis(),
 		});
 		self.state.preempted.set(false);
 		self.state.tripped.set(false);
@@ -826,10 +912,11 @@ impl Vm {
 			.map_err(|f| f.message)
 	}
 
-	/// Runs `f` under `budget` of Lua time, and [`WALL_FACTOR`] budgets of
-	/// wall time with native calls. Nested calls keep the outer (earlier)
-	/// deadline. A paused hook returns `Err(Failure { disabled: true, ..
-	/// })` without running. A tripped budget errors with `"tern: <hook>
+	/// Runs `f` under `budget` of Lua time, [`CPU_FACTOR`] budgets of the
+	/// thread's CPU time with native calls, and [`WALL_FACTOR`] budgets of
+	/// wall time with blocked native calls. Nested calls keep the outer
+	/// (earlier) deadline. A paused hook returns `Err(Failure { disabled: true,
+	/// .. })` without running. A tripped budget errors with `"tern: <hook>
 	/// exceeded <n> ms"` and pauses `hook`: [`FIRST_PAUSE`], or twice the
 	/// last pause (at most [`MOST_PAUSE`]) when it tripped again within
 	/// [`CLEAN_RUN`] of that pause's end.
@@ -857,7 +944,7 @@ impl Vm {
 		// What ran before this call is the caller's, not this budget's.
 		self.state.checked.set(now);
 		let lua_end = self.state.lua_time.get() + budget;
-		let deadline = now + budget * WALL_FACTOR;
+		let limit = Limit::new(now, budget);
 		let owner = {
 			let mut frames = self.state.frames.borrow_mut();
 			let frame = match frames.last() {
@@ -866,7 +953,10 @@ impl Vm {
 					hook: hook.to_owned(),
 					ms: budget.as_millis(),
 					lua_end,
-					deadline: outer.map_or(deadline, |o| o.deadline.min(deadline)),
+					limit: match outer {
+						Some(o) => limit.within(&o.limit),
+						None => limit,
+					},
 					owner: true,
 				},
 			};

@@ -118,10 +118,15 @@ Tern's API (`cx.board:open`, `cx.agents:list`, `tern.fs.read`,
 `tern.process.run`), compiling a module for `require`, a long builtin (a huge
 `string.rep`), or the thread waiting for the CPU. A timer that fires late
 starts its budget when it runs, not when it was due. So that a loop of slow
-native calls still ends, a call may also take at most ten budgets of wall
-time, native calls included (500 ms in a window, 40 ms in a chrome
-formatter, 20 s in a host half); past that it raises
-`tern: <hook> exceeded <n> ms, native calls included`.
+native calls still ends, a call may also take at most ten budgets of the
+thread's CPU time, native calls included (500 ms in a window, 40 ms in a
+chrome formatter, 20 s in a host half); past that it raises
+`tern: <hook> exceeded <n> ms of CPU time, native calls included`. Time the
+thread doesn't run (blocked in a native call, or starved or napped by the
+system, as macOS App Nap does to a hidden window) doesn't count; a call
+blocked in native calls ends at a hundred budgets of wall time (5 s in a
+window, 400 ms in a chrome formatter, 200 s in a host half) with
+`tern: <hook> exceeded <n> ms of wall time, blocked native calls included`.
 
 Budgets are enforced through Luau's interrupt, which runs at function calls,
 returns and loop iterations. A native call is never stopped midway: Tern

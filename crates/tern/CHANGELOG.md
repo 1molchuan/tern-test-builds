@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- A plugin's window half no longer fails to load in a window macOS has put to sleep (hidden behind another, App Nap) or on a busy machine
+
 ## 0.9.31
 
 ### Added
