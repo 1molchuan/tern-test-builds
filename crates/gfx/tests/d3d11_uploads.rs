@@ -5,7 +5,7 @@
 use stencil_gfx::gpu::{
 	Adapter, Bind, BufferDesc, BufferUses, Cull, Device, Entry, EntryKind, Format, InstanceDesc,
 	LayoutDesc, Load, PassDesc, PipelineDesc, Stages, TextureCopy, TextureDesc, TextureWrite,
-	Topology, Uses, d3d11::Direct3D11,
+	Topology, UNIFORM_ALIGN, Uses, d3d11::Direct3D11,
 };
 
 fn device() -> Device<Direct3D11> {
@@ -176,7 +176,7 @@ fn submissions_past_the_backlog_wait_and_keep_what_each_one_read() {
 		samples:           1,
 		alpha_to_coverage: false,
 	});
-	let mut shade = device.stream("frame shade", 16, BufferUses::UNIFORM);
+	let mut shade = device.stream("frame shade", UNIFORM_ALIGN, BufferUses::UNIFORM);
 	let bindings = device.bindings(&layout, 0, &[Bind::stream(&shade, 0, 16)]);
 	let target = device.texture(&TextureDesc::new(
 		"frame",
