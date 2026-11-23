@@ -1010,12 +1010,12 @@ pub(crate) fn push_utf8(cells: &[Cell], len: usize, out: &mut Vec<u8>) {
 	}
 }
 
-/// The continuation text of a row's clusters ([`Line::extra`]), back to back
-/// in one buffer, so a row's clusters cost no allocation each and a cluster
-/// being printed grows in place.
+/// The continuation text of a row's clusters ([`Line::extra`]) shares a
+/// buffer, so clusters cost no allocation each and the last grows in place.
 #[derive(Clone, Debug)]
 struct Extras {
-	/// The texts, live and overwritten ones.
+	/// The texts, including overwritten ones and base bytes between spans
+	/// from a [`Line::write_clusters`] run.
 	text:  String,
 	/// Each text's byte range in `text`; cells index this (1-based).
 	spans: Vec<(u32, u32)>,
@@ -1579,6 +1579,103 @@ impl Line {
 		self.invalidate();
 		self.grow_blank_from(to);
 		self.touched(from);
+	}
+
+	/// Writes a row of simple bases with width-neutral marks. Each cell gets
+	/// its own continuation span, but the spans refer into a single copy of
+	/// the input; the intervening base bytes are skipped on read. The last
+	/// span still ends the buffer, so a mark arriving later extends it in
+	/// place. Unmarked runs belong to the simple-text writer.
+	pub(crate) fn write_clusters(
+		&mut self,
+		start: usize,
+		cols: usize,
+		text: &str,
+		mut cell: Cell,
+		mut width: usize,
+	) -> Option<Filled> {
+		let mut base = cell.ch();
+		let mut len = base.len_utf8();
+		let mut marks = crate::width::neutral_marks(base, &text[len..]);
+		if marks == 0 {
+			return None;
+		}
+		let blank = start >= self.blank_from();
+		if !blank {
+			self.settle(start, cols, true);
+		}
+		self.make_room_for_extra();
+		let extras = self.extras.get_or_insert_default();
+		let cells = &mut self.cells.get_mut()[..cols];
+		let offset = extras.text.len();
+		let mut spacer = cell;
+		spacer.set_ch('\0');
+		spacer.set_width(Width::Spacer);
+		let mut filled = Filled { bytes: 0, end: start, last: base, last_col: start };
+		loop {
+			let col = filled.end;
+			if col + width > cols || extras.spans.len() >= usize::from(u16::MAX) {
+				break;
+			}
+			// A wide write clears the second cell and possibly the one after
+			// it. Leave that, and any occupied destination, to the scalar path.
+			if !blank
+				&& (cells[col].is_occupied()
+					|| width == 2
+						&& (cells[col + 1].is_occupied()
+							|| cells.get(col + 2).is_some_and(|next| next.is_occupied())))
+			{
+				break;
+			}
+			let from = filled.bytes + len;
+			filled.bytes = from + marks;
+			extras
+				.spans
+				.push(((offset + from) as u32, (offset + filled.bytes) as u32));
+			cell.extra = extras.spans.len() as u16;
+			cell.set_ch(base);
+			cell.set_width(if width == 2 {
+				Width::Wide
+			} else {
+				Width::Narrow
+			});
+			cells[col] = cell;
+			if width == 2 {
+				cells[col + 1] = spacer;
+			}
+			filled.last = base;
+			filled.last_col = col;
+			filled.end = col + width;
+			if filled.end == cols {
+				break;
+			}
+			let mut chars = text[filled.bytes..].chars();
+			let Some(next) = chars.next() else { break };
+			width = if matches!(next, ' '..='~') {
+				1
+			} else {
+				usize::from(simple_width(next))
+			};
+			if width == 0 {
+				break;
+			}
+			base = next;
+			len = next.len_utf8();
+			marks = crate::width::neutral_marks(base, chars.as_str());
+			if marks == 0 {
+				break;
+			}
+		}
+		if filled.bytes == 0 {
+			return None;
+		}
+		extras.text.push_str(&text[..filled.bytes]);
+		extras.owner = filled.last_col;
+		self.invalidate();
+		self.settle(start, filled.end, false);
+		self.grow_blank_from(filled.end);
+		self.touched(start);
+		Some(filled)
 	}
 
 	/// [`fill_text`] at `col`, the row being `cols` cells.

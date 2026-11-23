@@ -12,7 +12,7 @@ use super::{Charset, Screen};
 use crate::{
 	cell::{Cell, Multicell, Width},
 	parser::Osc,
-	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, simple_width},
+	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, simple_width, width_neutral},
 };
 
 /// Variation selector 15: asks for the narrow (text) presentation.
@@ -71,11 +71,10 @@ impl Screen {
 				i += written;
 				continue;
 			}
-			let (c, len) = next_char(&bytes[i..]);
-			// Only a simple character can start a batch: a combining mark
-			// goes straight to the scalar path.
-			if simple_width(c) != 0 && self.can_batch_simple(&mut state, c) {
-				let written = self.batch_simple(&bytes[i..], &mut state);
+			let c = text[i..].chars().next().expect("nonempty text");
+			let width = usize::from(simple_width(c));
+			if width != 0 && self.can_batch_simple(&mut state, c) {
+				let written = self.batch_simple(&text[i..], (c, width), &mut state);
 				if written > 0 {
 					i += written;
 					continue;
@@ -87,7 +86,7 @@ impl Screen {
 					continue;
 				}
 			}
-			i += len;
+			i += c.len_utf8();
 			self.print_char(c, &mut state);
 		}
 	}
@@ -285,7 +284,7 @@ impl Screen {
 			&& (!state.anchor_ok || state.breaks_before_simple() || !state.segmenter(self).peek(first))
 	}
 
-	/// Writes the leading simple characters ([`simple_width`]) of `bytes`,
+	/// Writes simple bases ([`simple_width`]) with their width-neutral marks,
 	/// wrapping as needed, and returns how many bytes they took.
 	///
 	/// A simple character after another starts a new cell, so kitty's
@@ -294,13 +293,17 @@ impl Screen {
 	/// [`Self::write_new_cell`]'s clearing rules one character at a time;
 	/// what the batch leaves (a cell that needs clearing at a wrap, a
 	/// character that is not simple) goes to [`Self::print_char`].
-	fn batch_simple(&mut self, bytes: &[u8], state: &mut TextLoop) -> usize {
+	fn batch_simple(&mut self, text: &str, first: (char, usize), state: &mut TextLoop) -> usize {
 		let cols = self.cols;
 		let mut at = 0;
-		let mut last = None;
-		while at < bytes.len() {
-			let (c, len) = next_char(&bytes[at..]);
-			let width = usize::from(simple_width(c));
+		while at < text.len() {
+			let tail = &text[at..];
+			let (c, width) = if at == 0 {
+				first
+			} else {
+				let c = tail.chars().next().expect("nonempty text");
+				(c, usize::from(simple_width(c)))
+			};
 			if width == 0 {
 				break;
 			}
@@ -316,18 +319,32 @@ impl Screen {
 			}
 			let (row, col) = (self.cursor.row, self.cursor.col);
 			let (style, link) = (self.cursor.style, self.active_link);
-			let filled = self.grid[row].write_text(col, cols, &bytes[at..], style, link);
+			let clusters =
+				self.grid[row].write_clusters(col, cols, tail, Cell::text(c, style, link), width);
+			let marked = clusters.is_some();
+			let filled = clusters
+				.unwrap_or_else(|| self.grid[row].write_text(col, cols, tail.as_bytes(), style, link));
 			if filled.bytes == 0 {
 				// The cells under the character hold a wide one.
 				self.write_new_cell(c, width as u8, state);
-				at += len;
-				last = Some(c);
+				state.start_cell(c);
+				state.ascii = c.is_ascii() && is_printable_ascii(c as u8);
+				at += c.len_utf8();
 				continue;
 			}
 			at += filled.bytes;
-			last = Some(filled.last);
+			self.last_char = Some(filled.last);
 			state.prev = Some((row, filled.last_col));
 			state.anchor_ok = true;
+			if marked {
+				// REP remembers the base; segmentation remembers the whole
+				// cell, but need only replay its marks for a non-simple join.
+				state.seed = Seed::Cell { row, col: filled.last_col, breaks_simple: true };
+				state.ascii = false;
+			} else {
+				state.start_cell(filled.last);
+				state.ascii = filled.last.is_ascii() && is_printable_ascii(filled.last as u8);
+			}
 			if filled.end >= cols {
 				self.cursor.col = cols - 1;
 				self.cursor.wrap_pending = true;
@@ -335,11 +352,6 @@ impl Screen {
 				self.cursor.col = filled.end;
 				self.cursor.wrap_pending = false;
 			}
-		}
-		if let Some(c) = last {
-			self.last_char = Some(c);
-			state.start_cell(c);
-			state.ascii = is_printable_ascii(c as u8) && c as u32 <= 0x7f;
 		}
 		at
 	}
@@ -349,10 +361,9 @@ impl Screen {
 	/// took: what [`Self::print_char`] does with each (a zero-width character
 	/// joins that cell whether or not the segmenter breaks before it),
 	/// without its setup per character. Leaves a block's cell, an empty
-	/// cell and a cluster near kitty's length cap to the scalar path, and
+	/// cell and input past kitty's length cap to the scalar path, and
 	/// like the other batches is not used once OSC 66 was seen.
 	fn attach_marks(&mut self, text: &str, state: &mut TextLoop) -> usize {
-		let bytes = text.as_bytes();
 		let Some((row, col)) = state.prev else {
 			return 0;
 		};
@@ -366,26 +377,25 @@ impl Screen {
 		} else {
 			col
 		};
-		if line.cell(origin).ch() == '\0' {
+		let base = line.cell(origin);
+		if base.ch() == '\0' {
 			return 0;
 		}
-		// Each character takes at least a byte, so a continuation this short
-		// is under the cap without counting its characters.
-		let mut joined = line.extra(origin).map_or_default(str::len);
+		let extra = line.extra_of(base).unwrap_or_default();
+		let room = (MAX_CLUSTER_CHARS - 1).saturating_sub(extra.chars().count());
+		if room == 0 {
+			return 0;
+		}
+		let seg = state.segmenter(self);
 		let mut at = 0;
-		while let Some(&lead) = bytes.get(at)
-			&& lead >= 0x80
-			&& joined + 1 < MAX_CLUSTER_CHARS
-		{
-			let (c, len) = next_char(&bytes[at..]);
+		for c in text.chars().take(room) {
 			if !is_plain_mark(c) {
 				break;
 			}
-			if !state.segmenter(self).step(c) {
-				state.start_cell(c);
-			}
-			joined += len;
-			at += len;
+			// On a break `step` already starts a new cluster. These marks
+			// aren't regional indicators, so there's no RI state to reset.
+			seg.step(c);
+			at += c.len_utf8();
 		}
 		if at > 0 {
 			self.grid[row].push_extra(origin, &text[..at]);
@@ -1053,11 +1063,11 @@ impl TextLoop {
 				.extra(col)
 				.and_then(|extra| extra.chars().next_back())
 				.unwrap_or_else(|| line.cell(col).ch());
-			self.seed = Seed::Cell { row, col, last };
 			self.anchor_ok = true;
 			// What the cluster ends with decides whether ASCII may join it: a
 			// prepend character takes the next one along.
 			self.ascii = is_printable_ascii(last as u8) && last as u32 <= 0x7f;
+			self.seed = Seed::Cell { row, col, breaks_simple: self.ascii || simple_width(last) != 0 };
 		}
 	}
 
@@ -1093,7 +1103,8 @@ impl TextLoop {
 		match self.seed {
 			Seed::Ready => self.seg.breaks_before_simple(),
 			Seed::Empty => false,
-			Seed::Char(last) | Seed::Cell { last, .. } => simple_width(last) != 0,
+			Seed::Char(last) => simple_width(last) != 0,
+			Seed::Cell { breaks_simple, .. } => breaks_simple,
 		}
 	}
 }
@@ -1110,9 +1121,9 @@ enum Seed {
 	Empty,
 	/// A reset and the cell's first character.
 	Char(char),
-	/// A reset and the cluster of the cell at (`row`, `col`), ending in
-	/// `last`.
-	Cell { row: usize, col: usize, last: char },
+	/// Replay the cell at (`row`, `col`) if needed. `breaks_simple` proves
+	/// a simple base cannot join, without replaying the marks.
+	Cell { row: usize, col: usize, breaks_simple: bool },
 }
 
 /// The metadata of an OSC 66 command, all zero when absent.
@@ -1180,29 +1191,13 @@ impl SizeCommand {
 /// selector): [`Screen::print_char`] only ever appends it to the cell before
 /// the cursor.
 fn is_plain_mark(c: char) -> bool {
-	c as u32 >= 256 && c != VS15 && c != VS16 && char_width(c) == 0
+	c as u32 >= 256 && width_neutral(c)
 }
 
 /// Whether `byte` is a printable ASCII character (which the batched path may
 /// write).
 const fn is_printable_ascii(byte: u8) -> bool {
 	byte >= 0x20 && byte < 0x7f
-}
-
-/// The character starting valid UTF-8 `bytes` and its length.
-fn next_char(bytes: &[u8]) -> (char, usize) {
-	let lead = u32::from(bytes[0]);
-	let (len, mut cp) = match lead {
-		0x00..=0x7f => return (char::from(bytes[0]), 1),
-		0xc0..=0xdf => (2, lead & 0x1f),
-		0xe0..=0xef => (3, lead & 0x0f),
-		_ => (4, lead & 0x07),
-	};
-	let len = len.min(bytes.len());
-	for &byte in &bytes[1..len] {
-		cp = cp << 6 | u32::from(byte & 0x3f);
-	}
-	(char::from_u32(cp).unwrap_or('\u{fffd}'), len)
 }
 
 /// The second column of `cell` widened to two: the base's colors, link and
@@ -2316,6 +2311,30 @@ mod tests {
 			b"\x1b[H",
 			ideographs.as_bytes(),
 		]);
+	}
+
+	#[test]
+	fn marked_rows_match_scalar_at_every_byte_split() {
+		// Overwrite and compact live spans, wrap a wide marked cell, then
+		// exercise the segmentation state left for GB11, GB9c, RI and VS.
+		let before = "áb̀ĉd̃ēf̆ġ\r\x1b[31m\x1b]8;;https://x\x1b\\";
+		let marked = concat!(
+			"é\u{34f}中\u{20dd}\u{301}👩\u{303}\u{200d}👧",
+			"क\u{302}\u{94d}ष🇩🇪❤\u{fe0f}🙂\u{fe0e}x\u{36f}",
+		);
+		let after = "\u{1dc1}\x1b[2b\x1b]8;;\x1b\\\rZ\u{300}Ω\u{301}";
+		for cut in 0..=marked.len() {
+			let (head, tail) = marked.as_bytes().split_at(cut);
+			assert_same_as_scalar(7, 2, &[before.as_bytes(), head, tail, after.as_bytes()]);
+		}
+
+		// Store the maximum-sized prefix; the discarded joiner must still
+		// participate in segmentation in the same print call.
+		let full = format!("áb̀👩{}\u{200d}👧x\u{303}", "\u{301}".repeat(MAX_CLUSTER_CHARS - 1));
+		for cut in 0..=full.len() {
+			let (head, tail) = full.as_bytes().split_at(cut);
+			assert_same_as_scalar(4, 2, &[head, tail, b"\x1b[2b"]);
+		}
 	}
 
 	#[test]

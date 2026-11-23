@@ -65,6 +65,63 @@ pub(crate) fn simple_width(c: char) -> u8 {
 	xutf::simple_width(c) as u8
 }
 
+/// Byte length of the marks after a simple `base` that can be stored with it
+/// without changing its width or joining the next simple base. Stop *before*
+/// a doubtful mark, or at the cell's length cap: the scalar loop will step the
+/// remaining input, including characters the cap prevents it from storing.
+#[inline]
+pub(crate) fn neutral_marks(base: char, tail: &str) -> usize {
+	let bytes = tail.as_bytes();
+	let mut end = 0;
+	let mut left = MAX_CLUSTER_CHARS - 1;
+	// The Combining Diacritical Marks block (U+0300..U+036F) is all
+	// zero-width Extend, with no Indic linkers or variation selectors. Its
+	// UTF-8 pairs need neither decoding nor segmentation.
+	while left > 0 {
+		match bytes.get(end..) {
+			Some([0xcc, _, ..] | [0xcd, 0x80..=0xaf, ..]) => {
+				end += 2;
+				left -= 1;
+			},
+			Some([0x80..=0xff, ..]) => return other_marks(base, tail, end, left),
+			_ => break,
+		}
+	}
+	end
+}
+
+/// Less common marks: ask the actual cluster, not just the character's
+/// width. A virama or emoji joiner can admit the next base and needs the
+/// full terminal segmentation path.
+fn other_marks(base: char, tail: &str, mut end: usize, left: usize) -> usize {
+	let mut chars = tail[end..].chars();
+	let first = chars.next().expect("nonempty tail");
+	if !width_neutral(first) {
+		return end;
+	}
+	let mut cluster = xutf::Cluster::new(base);
+	for mark in tail[..end].chars() {
+		cluster.push(mark);
+	}
+	if cluster.push(first) && !cluster.joins_simple() {
+		end += first.len_utf8();
+		for mark in chars.take(left - 1) {
+			if !width_neutral(mark) || !cluster.push(mark) || cluster.joins_simple() {
+				break;
+			}
+			end += mark.len_utf8();
+		}
+	}
+	end
+}
+
+/// A mark still needs a grapheme check, but neither presentation selector may
+/// be batched even when it joins: the terminal can change the cell's width.
+#[inline]
+pub(crate) fn width_neutral(c: char) -> bool {
+	!matches!(c, '\u{fe0e}' | '\u{fe0f}') && char_width(c) == 0
+}
+
 /// Whether `c` is one of the 26 regional indicator symbols (U+1F1E6…U+1F1FF),
 /// which kitty pairs into flag clusters.
 fn is_regional_indicator(c: char) -> bool {
