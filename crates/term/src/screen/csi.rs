@@ -601,7 +601,7 @@ impl Screen {
 		if top > bottom || left > right || top >= self.rows {
 			return;
 		}
-		let sgr: Vec<&[u32]> = params.iter().skip(4).collect();
+		let sgr = params.iter().skip(4);
 		let rows: Vec<(usize, usize, usize)> = if self.modes.decsace {
 			// A strict rectangle: the same columns on every row.
 			(top..=bottom.min(self.rows - 1))
@@ -621,9 +621,7 @@ impl Screen {
 			}
 			let to = to.min(self.cols - 1);
 			for cell in &mut self.grid[row].cells_mut()[from..=to] {
-				let mut pen = cell.pen();
-				apply_sgr_groups(&mut pen, sgr.iter().copied());
-				cell.set_pen(&pen);
+				apply_sgr_groups(cell.style_mut(), sgr.clone());
 			}
 		}
 	}

@@ -400,68 +400,38 @@ impl Style {
 		}
 	}
 
-	/// Applies the SGR code of a parameter group without sub-parameters to
-	/// the packed words, as [`Pen`] would take it; false (and nothing
-	/// changed) for the codes that read further parameters (`38`, `48`,
-	/// `58`), which need the whole parameter list.
-	pub(crate) const fn apply_simple_sgr(&mut self, code: u32) -> bool {
-		/// Attribute flag `flag` (an [`Attrs`] bit) set or cleared.
-		const fn attr(style: &mut Style, flag: Attrs, on: bool) {
-			let low = (flag.bits() as u32 & 0x3f) << SPARE_SHIFT;
-			let high = (flag.bits() as u32 >> 6 & 1) << SPARE_SHIFT;
-			if on {
-				style.fg |= low;
-				style.bg |= high;
-			} else {
-				style.fg &= !low;
-				style.bg &= !high;
-			}
+	/// Sets or clears attribute flags without unpacking the colors.
+	pub(crate) const fn set_attrs(&mut self, flags: Attrs, on: bool) {
+		let low = (flags.bits() as u32 & 0x3f) << SPARE_SHIFT;
+		let high = (flags.bits() as u32 >> 6 & 1) << SPARE_SHIFT;
+		if on {
+			self.fg |= low;
+			self.bg |= high;
+		} else {
+			self.fg &= !low;
+			self.bg &= !high;
 		}
-		/// The underline style's bits in `bg`.
-		const UNDERLINE: u32 = 0b111 << (SPARE_SHIFT + 1);
-		const fn underline(style: &mut Style, underline: Underline) {
-			style.bg = style.bg & !UNDERLINE | (underline.code() as u32) << (SPARE_SHIFT + 1);
-		}
-		const fn fg(style: &mut Style, color: u32) {
-			style.fg = style.fg & !COLOR_MASK | color;
-		}
-		const fn bg(style: &mut Style, color: u32) {
-			style.bg = style.bg & !COLOR_MASK | color;
-		}
-		match code {
-			0 => *self = Self::DEFAULT,
-			1 => attr(self, Attrs::BOLD, true),
-			2 => attr(self, Attrs::DIM, true),
-			3 => attr(self, Attrs::ITALIC, true),
-			4 => underline(self, Underline::Straight),
-			5 => attr(self, Attrs::BLINK, true),
-			7 => attr(self, Attrs::INVERSE, true),
-			8 => attr(self, Attrs::HIDDEN, true),
-			9 => attr(self, Attrs::STRIKE, true),
-			21 => underline(self, Underline::Double),
-			22 => {
-				attr(self, Attrs::BOLD, false);
-				attr(self, Attrs::DIM, false);
-			},
-			23 => attr(self, Attrs::ITALIC, false),
-			24 => underline(self, Underline::None),
-			25 => attr(self, Attrs::BLINK, false),
-			27 => attr(self, Attrs::INVERSE, false),
-			28 => attr(self, Attrs::HIDDEN, false),
-			29 => attr(self, Attrs::STRIKE, false),
-			30..=37 => fg(self, COLOR_INDEXED | (code - 30)),
-			39 => fg(self, 0),
-			40..=47 => bg(self, COLOR_INDEXED | (code - 40)),
-			49 => bg(self, 0),
-			59 => self.ul = 0,
-			90..=97 => fg(self, COLOR_INDEXED | (code - 90 + 8)),
-			100..=107 => bg(self, COLOR_INDEXED | (code - 100 + 8)),
-			221 => attr(self, Attrs::BOLD, false),
-			222 => attr(self, Attrs::DIM, false),
-			38 | 48 | 58 => return false,
-			_ => {},
-		}
-		true
+	}
+
+	/// Replaces only the underline style in the background word.
+	pub(crate) const fn set_underline(&mut self, underline: Underline) {
+		const SHIFT: u32 = SPARE_SHIFT + 1;
+		self.bg = self.bg & !(0b111 << SHIFT) | (underline.code() as u32) << SHIFT;
+	}
+
+	/// Replaces the foreground color, keeping its attribute flags.
+	pub(crate) const fn set_fg(&mut self, color: Color) {
+		self.fg = self.fg & !COLOR_MASK | color_bits(color);
+	}
+
+	/// Replaces the background color, keeping its flags and underline style.
+	pub(crate) const fn set_bg(&mut self, color: Color) {
+		self.bg = self.bg & !COLOR_MASK | color_bits(color);
+	}
+
+	/// Replaces the underline color.
+	pub(crate) const fn set_underline_color(&mut self, color: Color) {
+		self.ul = color_bits(color);
 	}
 
 	/// The default pen with background `bg` (an erased cell's).
@@ -608,12 +578,18 @@ impl Cell {
 		self.style
 	}
 
+	/// The packed pen, for SGR applied to an existing cell.
+	pub(crate) const fn style_mut(&mut self) -> &mut Style {
+		&mut self.style
+	}
+
 	/// Colors and attributes.
 	pub(crate) const fn pen(self) -> Pen {
 		self.style.pen()
 	}
 
 	/// Sets the colors and attributes.
+	#[cfg(test)]
 	pub(crate) const fn set_pen(&mut self, pen: &Pen) {
 		self.style = Style::new(pen);
 	}

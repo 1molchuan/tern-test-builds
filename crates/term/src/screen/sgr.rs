@@ -3,7 +3,7 @@
 use stencil_color::Rgb8;
 
 use crate::{
-	cell::{Attrs, Color, Pen, Style, Underline},
+	cell::{Attrs, Color, Style, Underline},
 	parser::Params,
 };
 
@@ -35,81 +35,74 @@ fn extended_color<'a>(first: &[u32], rest: &mut impl Iterator<Item = &'a [u32]>)
 	}
 }
 
-/// Applies SGR parameters to the packed `style`, exactly as
-/// [`apply_sgr_groups`] would to its [`Pen`]; no parameters at all reset it.
-/// Plain codes change the packed words in place
-/// ([`Style::apply_simple_sgr`]); from the first group that takes more
-/// (sub-parameters, an extended color) on, the rest go through the pen.
+/// Applies SGR to the cursor's packed style.
 pub(super) fn apply_sgr(style: &mut Style, params: &Params) {
-	if params.is_empty() {
-		*style = Style::DEFAULT;
-		return;
-	}
-	for i in 0..params.len() {
-		let group = params.group(i);
-		if group.len() > 1 || !style.apply_simple_sgr(group[0]) {
-			let mut pen = style.pen();
-			apply_sgr_groups(&mut pen, (i..params.len()).map(|i| params.group(i)));
-			*style = Style::new(&pen);
-			return;
-		}
-	}
+	apply_sgr_groups(style, params.iter());
 }
 
 /// Applies SGR parameter groups (each `;`-separated group with its `:`
-/// sub-parameters) to `pen`; an empty list resets it, as an SGR with no
-/// parameters does.
-pub(super) fn apply_sgr_groups<'a>(pen: &mut Pen, groups: impl IntoIterator<Item = &'a [u32]>) {
-	let mut iter = groups.into_iter().peekable();
-	if iter.peek().is_none() {
-		*pen = Pen::default();
+/// sub-parameters) directly to the packed style; an empty list resets it.
+pub(super) fn apply_sgr_groups<'a>(
+	style: &mut Style,
+	mut groups: impl ExactSizeIterator<Item = &'a [u32]>,
+) {
+	if groups.len() == 0 {
+		*style = Style::DEFAULT;
 		return;
 	}
-	while let Some(param) = iter.next() {
+	while let Some(param) = groups.next() {
 		match param[0] {
-			0 => *pen = Pen::default(),
-			1 => pen.attrs.insert(Attrs::BOLD),
-			2 => pen.attrs.insert(Attrs::DIM),
-			3 => pen.attrs.insert(Attrs::ITALIC),
-			4 => {
-				pen.underline = match param.get(1).copied().unwrap_or(1) {
-					0 => Underline::None,
-					1 => Underline::Straight,
-					2 => Underline::Double,
-					3 => Underline::Curly,
-					4 => Underline::Dotted,
-					_ => Underline::Dashed,
-				};
-			},
-			5 => pen.attrs.insert(Attrs::BLINK),
-			7 => pen.attrs.insert(Attrs::INVERSE),
-			8 => pen.attrs.insert(Attrs::HIDDEN),
-			9 => pen.attrs.insert(Attrs::STRIKE),
-			21 => pen.underline = Underline::Double,
+			0 => *style = Style::DEFAULT,
+			1 => style.set_attrs(Attrs::BOLD, true),
+			2 => style.set_attrs(Attrs::DIM, true),
+			3 => style.set_attrs(Attrs::ITALIC, true),
+			4 => style.set_underline(match param.get(1).copied().unwrap_or(1) {
+				0 => Underline::None,
+				1 => Underline::Straight,
+				2 => Underline::Double,
+				3 => Underline::Curly,
+				4 => Underline::Dotted,
+				_ => Underline::Dashed,
+			}),
+			5 => style.set_attrs(Attrs::BLINK, true),
+			7 => style.set_attrs(Attrs::INVERSE, true),
+			8 => style.set_attrs(Attrs::HIDDEN, true),
+			9 => style.set_attrs(Attrs::STRIKE, true),
+			21 => style.set_underline(Underline::Double),
 			22 => {
-				pen.attrs.remove(Attrs::BOLD);
-				pen.attrs.remove(Attrs::DIM);
+				style.set_attrs(Attrs::BOLD, false);
+				style.set_attrs(Attrs::DIM, false);
 			},
-			23 => pen.attrs.remove(Attrs::ITALIC),
-			24 => pen.underline = Underline::None,
-			25 => pen.attrs.remove(Attrs::BLINK),
-			27 => pen.attrs.remove(Attrs::INVERSE),
-			28 => pen.attrs.remove(Attrs::HIDDEN),
-			29 => pen.attrs.remove(Attrs::STRIKE),
-			n @ 30..=37 => pen.fg = Color::Indexed((n - 30) as u8),
-			38 => pen.fg = extended_color(param, &mut iter).unwrap_or(pen.fg),
-			39 => pen.fg = Color::Default,
-			n @ 40..=47 => pen.bg = Color::Indexed((n - 40) as u8),
-			48 => pen.bg = extended_color(param, &mut iter).unwrap_or(pen.bg),
-			49 => pen.bg = Color::Default,
+			23 => style.set_attrs(Attrs::ITALIC, false),
+			24 => style.set_underline(Underline::None),
+			25 => style.set_attrs(Attrs::BLINK, false),
+			27 => style.set_attrs(Attrs::INVERSE, false),
+			28 => style.set_attrs(Attrs::HIDDEN, false),
+			29 => style.set_attrs(Attrs::STRIKE, false),
+			n @ 30..=37 => style.set_fg(Color::Indexed((n - 30) as u8)),
+			38 => {
+				if let Some(color) = extended_color(param, &mut groups) {
+					style.set_fg(color);
+				}
+			},
+			39 => style.set_fg(Color::Default),
+			n @ 40..=47 => style.set_bg(Color::Indexed((n - 40) as u8)),
+			48 => {
+				if let Some(color) = extended_color(param, &mut groups) {
+					style.set_bg(color);
+				}
+			},
+			49 => style.set_bg(Color::Default),
 			58 => {
-				pen.underline_color = extended_color(param, &mut iter).unwrap_or(pen.underline_color);
+				if let Some(color) = extended_color(param, &mut groups) {
+					style.set_underline_color(color);
+				}
 			},
-			59 => pen.underline_color = Color::Default,
-			n @ 90..=97 => pen.fg = Color::Indexed((n - 90 + 8) as u8),
-			n @ 100..=107 => pen.bg = Color::Indexed((n - 100 + 8) as u8),
-			221 => pen.attrs.remove(Attrs::BOLD),
-			222 => pen.attrs.remove(Attrs::DIM),
+			59 => style.set_underline_color(Color::Default),
+			n @ 90..=97 => style.set_fg(Color::Indexed((n - 90 + 8) as u8)),
+			n @ 100..=107 => style.set_bg(Color::Indexed((n - 100 + 8) as u8)),
+			221 => style.set_attrs(Attrs::BOLD, false),
+			222 => style.set_attrs(Attrs::DIM, false),
 			_ => {},
 		}
 	}
@@ -118,46 +111,45 @@ pub(super) fn apply_sgr_groups<'a>(pen: &mut Pen, groups: impl IntoIterator<Item
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::screen::Screen;
-
-	/// The groups of an SGR parameter string, as the parser splits them.
-	fn groups(params: &str) -> Vec<Vec<u32>> {
-		params
-			.split(';')
-			.map(|group| group.split(':').map(|v| v.parse().unwrap_or(0)).collect())
-			.collect()
-	}
+	use crate::{cell::Pen, screen::Screen};
 
 	#[test]
-	fn packed_sgr_matches_the_pen() {
-		let cases = [
-			"1;2;3;4;5;7;8;9",
-			"31;42;4",
-			"1;22;3;23;4;24;5;25;7;27;8;28;9;29",
-			"21;24;4:3;4:0",
-			"91;101;39;49",
-			"38;5;196;48;2;1;2;3;1",
-			"1;38:2::10:20:30;4:2;58;5;3;59",
-			"0;1;0",
-			"35;221;1;2;222;8",
-			"38;5",
-			"48;2;1",
-			"6;10;53;73;99;200;300",
-			"97;107;37;47;30;40",
-		];
+	fn grouped_colors_preserve_packed_attributes() {
 		let mut s = Screen::new(10, 2);
-		for (i, case) in cases.iter().enumerate() {
-			// From the default pen and from the one the previous case left.
-			for start in [Pen::default(), s.cursor.style.pen()] {
-				s.cursor.style = Style::new(&start);
-				s.feed(format!("\x1b[{case}m").as_bytes());
-				let mut pen = start;
-				let groups = groups(case);
-				apply_sgr_groups(&mut pen, groups.iter().map(Vec::as_slice));
-				assert_eq!(s.cursor.style, Style::new(&pen), "case {i}: {case}");
-			}
-		}
-		s.feed(b"\x1b[1;31m\x1b[m");
+		s.feed(b"\x1b[1;2;3;5;7;8;9;4:3;38:5:300;48;2;1;256;3;58:2::4:5:6m");
+		let mut pen = Pen {
+			attrs:           Attrs::from_bits(0x7f),
+			underline:       Underline::Curly,
+			fg:              Color::Indexed(255),
+			bg:              Color::Rgb(Rgb8::new(1, 255, 3)),
+			underline_color: Color::Rgb(Rgb8::new(4, 5, 6)),
+		};
+		assert_eq!(s.cursor.style.pen(), pen);
+
+		// Truncated and unknown color forms leave the color alone. A
+		// semicolon selector consumes its group, but not the next SGR code.
+		s.feed(b"\x1b[48;2;1m\x1b[58:2:1m\x1b[38;99;22m");
+		pen.attrs.remove(Attrs::BOLD);
+		pen.attrs.remove(Attrs::DIM);
+		assert_eq!(s.cursor.style.pen(), pen);
+
+		s.feed(b"\x1b[38:2:7:8:9;48:5:10;4:999;59m");
+		pen.fg = Color::Rgb(Rgb8::new(7, 8, 9));
+		pen.bg = Color::Indexed(10);
+		pen.underline = Underline::Dashed;
+		pen.underline_color = Color::Default;
+		assert_eq!(s.cursor.style.pen(), pen);
+
+		s.feed(b"\x1b[23;24;25;27;28;29;39;49m");
+		assert_eq!(s.cursor.style, Style::DEFAULT);
+		s.feed(b"\x1b[91;107;21m");
+		assert_eq!(s.cursor.style.pen(), Pen {
+			fg: Color::Indexed(9),
+			bg: Color::Indexed(15),
+			underline: Underline::Double,
+			..Pen::default()
+		});
+		s.feed(b"\x1b[m");
 		assert_eq!(s.cursor.style, Style::DEFAULT);
 	}
 }

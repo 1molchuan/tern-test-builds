@@ -171,30 +171,27 @@ impl Params {
 	/// The first value of group `i`, or 0 when the group or its value is absent.
 	#[must_use]
 	pub(crate) fn get(&self, i: usize) -> u32 {
-		let group = self.group(i);
-		group.first().copied().unwrap_or(0)
-	}
-
-	/// Group `i` including its sub-parameters, i.e. `38:2::1:2:3` gives
-	/// `[38, 2, 0, 1, 2, 3]`; an empty slice when the group is absent.
-	#[must_use]
-	pub(crate) fn group(&self, i: usize) -> &[u32] {
 		if i >= self.len() {
-			return &[];
+			return 0;
 		}
-		&self.values[usize::from(self.starts[i])..usize::from(self.starts[i + 1])]
+		if i == 0 {
+			self.values[0]
+		} else {
+			self.values[usize::from(self.starts[i])]
+		}
 	}
 
 	/// Every group, in order.
-	pub(crate) fn iter(&self) -> impl Iterator<Item = &[u32]> {
-		(0..self.len()).map(|i| self.group(i))
+	pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = &[u32]> + Clone {
+		self.starts[..=self.len()]
+			.windows(2)
+			.map(|ends| &self.values[usize::from(ends[0])..usize::from(ends[1])])
 	}
 
 	/// Forgets every value, keeping the storage.
 	const fn clear(&mut self) {
 		self.ngroups = 0;
 		self.nvalues = 0;
-		self.starts[0] = 0;
 	}
 
 	/// Index at which the next value will be stored.
@@ -789,10 +786,13 @@ impl Parser {
 	/// Plain text, C0 controls and the ESC that starts everything else.
 	fn consume_normal<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
 		while at < bytes.len() {
-			if bytes[at] == 0x1b {
+			let byte = bytes[at];
+			let pending = self.utf8.is_pending();
+			if byte == 0x1b {
 				// An incomplete sequence is replaced before the escape starts.
-				self.flush_pending_utf8();
-				self.esc_at = self.base + at as u64;
+				if pending {
+					self.flush_pending_utf8();
+				}
 				at += 1;
 				if bytes.get(at) == Some(&b'[')
 					&& let Some(end) = self.csi_whole(handler, bytes, at + 1)
@@ -800,48 +800,55 @@ impl Parser {
 					at = end;
 					continue;
 				}
+				self.esc_at = self.base + (at - 1) as u64;
 				self.state = State::Esc;
 				self.n_esc_intermediates = 0;
 				return at;
 			}
-			if !self.utf8.is_pending() {
-				// Printable ASCII is the bulk of terminal traffic; take it in
-				// one slice. A run that is all the text there is (it ends at a
-				// control or the chunk's end) goes out borrowed; one that runs
-				// into other characters joins them.
+			if !pending {
 				let start = at;
-				let ascii_end = at + xutf::plain_prefix(&bytes[at..]);
-				let next = bytes.get(ascii_end);
-				if ascii_end > start && next.is_none_or(|&next| next < 0x80) {
-					at = ascii_end;
-					// SAFETY: `plain_prefix` measured printable ASCII, which is
-					// UTF-8.
+				match byte {
+					control @ 0x00..=0x1f => {
+						self.execute(handler, control);
+						at += 1;
+						continue;
+					},
+					0x7f => {
+						at += 1;
+						continue;
+					},
+					0x20..=0x7e => {
+						// A lone character between controls needs no vector scan.
+						at += 1;
+						at += xutf::plain_prefix(&bytes[at..]);
+						if bytes.get(at).is_none_or(u8::is_ascii) {
+							// SAFETY: the first byte and the entire prefix are
+							// printable ASCII.
+							let run = unsafe { std::str::from_utf8_unchecked(&bytes[start..at]) };
+							if self.print.is_empty() {
+								handler.print_ascii(run);
+							} else {
+								self.print.push_str(run);
+							}
+							continue;
+						}
+					},
+					_ => {},
+				}
+				// Keep mixed text together (e.g. an ASCII base and combining
+				// marks), without validating the ASCII prefix a second time.
+				at += xutf::valid_text_prefix(&bytes[at..]).len();
+				if at > start {
+					// SAFETY: printable ASCII followed by the validated text prefix.
 					let run = unsafe { std::str::from_utf8_unchecked(&bytes[start..at]) };
-					if self.print.is_empty() {
-						handler.print_ascii(run);
+					if self.print.is_empty() && bytes.get(at).is_none_or(u8::is_ascii) {
+						handler.print(run);
 					} else {
 						self.print.push_str(run);
 					}
 					continue;
 				}
-				// Other text up to the next control: its valid UTF-8 decodes
-				// exactly as byte by byte, so it is taken whole, borrowed by
-				// the same rule; the decoder below handles what is invalid or
-				// incomplete.
-				if next.is_some_and(|&next| next >= 0x80) {
-					let valid = xutf::valid_text_prefix(&bytes[start..]);
-					if !valid.is_empty() {
-						at += valid.len();
-						if self.print.is_empty() && bytes.get(at).is_none_or(|&next| next < 0x80) {
-							handler.print(valid);
-						} else {
-							self.print.push_str(valid);
-						}
-						continue;
-					}
-				}
 			}
-			let byte = bytes[at];
 			at += 1;
 			loop {
 				let was_pending = self.utf8.is_pending();
@@ -1046,51 +1053,82 @@ impl Parser {
 		bytes: &[u8],
 		mut at: usize,
 	) -> Option<usize> {
-		let csi = &mut self.csi;
-		csi.reset();
-		match *bytes.get(at)? {
-			leader @ (b'?' | b'>' | b'<' | b'=') => {
-				csi.leader = Some(leader);
+		let mut byte = *bytes.get(at)?;
+		let leader = match byte {
+			b'?' | b'>' | b'<' | b'=' => {
+				let leader = byte;
 				at += 1;
+				byte = *bytes.get(at)?;
+				Some(leader)
 			},
 			// A leading `:` aborts the sequence, which the state machine does.
 			b':' => return None,
-			_ => {},
-		}
-		let mut byte = loop {
-			let byte = *bytes.get(at)?;
-			at += 1;
-			match byte {
-				b'0'..=b'9' => csi.add_digit(byte),
-				b';' => {
-					if !csi.commit_with_zero() {
-						return None;
-					}
-					csi.params.close_group();
-				},
-				b':' => {
-					if !csi.commit_with_zero() {
-						return None;
-					}
-				},
-				_ => {
-					if !csi.commit_digits() {
-						return None;
-					}
-					break byte;
-				},
-			}
+			_ => None,
 		};
-		while matches!(byte, 0x20..=0x2f) {
-			csi.push_intermediate(byte);
-			byte = *bytes.get(at)?;
+
+		// Only the values and group boundaries escape this call. Do not
+		// initialize or update the incremental parser for a complete CSI.
+		let params = &mut self.csi.params;
+		let mut nvalues = 0;
+		let mut ngroups = 0;
+		while matches!(byte, b'0'..=b'9' | b';' | b':') {
+			loop {
+				let value = if byte.is_ascii_digit() {
+					let mut value = u32::from(byte - b'0');
+					let start = at;
+					loop {
+						at += 1;
+						byte = *bytes.get(at)?;
+						if !byte.is_ascii_digit() {
+							break;
+						}
+						if at - start < usize::from(MAX_CSI_DIGITS) {
+							// Only the low 32 bits are delivered.
+							value = value.wrapping_mul(10).wrapping_add(u32::from(byte - b'0'));
+						}
+					}
+					value
+				} else if matches!(byte, b';' | b':') {
+					0
+				} else {
+					// A trailing colon has no value after it.
+					break;
+				};
+				*params.values.get_mut(nvalues)? = value;
+				nvalues += 1;
+				if byte != b':' {
+					break;
+				}
+				at += 1;
+				byte = *bytes.get(at)?;
+			}
+			ngroups += 1;
+			params.starts[ngroups] = nvalues as u16;
+			if byte != b';' {
+				break;
+			}
 			at += 1;
+			byte = *bytes.get(at)?;
+		}
+
+		let start = at;
+		while matches!(byte, 0x20..=0x2f) {
+			at += 1;
+			byte = *bytes.get(at)?;
 		}
 		if !is_csi_trailer(byte) {
 			return None;
 		}
-		self.dispatch_csi(handler, byte);
-		Some(at)
+		params.ngroups = ngroups as u16;
+		params.nvalues = nvalues as u16;
+		self.flush_print(handler);
+		handler.csi(&Csi {
+			leader,
+			params: &self.csi.params,
+			intermediates: &bytes[start..start + (at - start).min(MAX_INTERMEDIATES)],
+			final_byte: byte,
+		});
+		Some(at + 1)
 	}
 
 	/// An OSC, DCS, APC, PM or SOS payload, up to BEL or ST.
@@ -1251,7 +1289,6 @@ impl Parser {
 			final_byte,
 		};
 		handler.csi(&csi);
-		self.csi.reset();
 		self.state = State::Normal;
 	}
 
@@ -1495,6 +1532,12 @@ mod tests {
 		assert_eq!(parse_one(b"\x00"), vec![Event::Execute(0)]);
 		assert_eq!(parse_one(b"\x7f"), Vec::new());
 		assert_eq!(parse_one(b"a\x7fb"), only_text("ab"));
+		// Short ASCII adjoining Unicode is printable, but DEL never becomes
+		// part of the mixed run, even next to a split combining character.
+		let mixed = b"x\xcc\x81\x7fA\xc3\xa9\x7fB";
+		for split in 0..=mixed.len() {
+			assert_eq!(parse(&[&mixed[..split], &mixed[split..]]), only_text("x\u{301}AéB"));
+		}
 		// A run is delivered in one call per chunk.
 		assert_eq!(parse_one(b"one two three"), only_text("one two three"));
 	}
@@ -1728,6 +1771,20 @@ mod tests {
 		assert!(text_of(&log).ends_with('m'));
 		// How the input is chunked does not move the point of abandonment.
 		assert_eq!(parse(&[&too_many[..7], &too_many[7..]]), log);
+
+		// Subparameters count toward the same limit. A trailing colon
+		// before intermediates closes the group without adding value 257.
+		let mut subparams = b"\x1b[?".to_vec();
+		for _ in 0..MAX_CSI_PARAMS {
+			subparams.extend_from_slice(b"7:");
+		}
+		subparams.extend_from_slice(b" $#$!p\x1b[m");
+		let expected = vec![
+			Event::csi_full(Some(b'?'), b" $#$", &[&[7; MAX_CSI_PARAMS]], b'p'),
+			Event::csi(&[], b'm'),
+		];
+		assert_eq!(parse_one(&subparams), expected);
+		assert_eq!(parse(&subparams.chunks(1).collect::<Vec<_>>()), expected);
 	}
 
 	#[test]
@@ -2170,9 +2227,6 @@ mod tests {
 				assert_eq!(params.get(0), 38);
 				assert_eq!(params.get(1), 0);
 				assert_eq!(params.get(2), 0);
-				assert_eq!(params.group(0), &[38, 2, 0, 1, 2, 3]);
-				assert_eq!(params.group(1), &[0]);
-				assert_eq!(params.group(2), &[] as &[u32]);
 				let groups: Vec<&[u32]> = params.iter().collect();
 				assert_eq!(groups, vec![&[38, 2, 0, 1, 2, 3][..], &[0][..]]);
 				assert_eq!(format!("{params:?}"), "[[38, 2, 0, 1, 2, 3], [0]]");
