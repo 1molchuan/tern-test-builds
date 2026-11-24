@@ -1477,6 +1477,12 @@ fn attach(app: &mut Tern, dir: &Path, server: &Server) -> HostId {
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.render();
 	assert_eq!(app.session.current_host(), host, "the window shows the host");
+	// The host's shell gets its terminal once its first screen came, which
+	// a busy machine delivers a poll or more after attaching.
+	view_until(app, "the host's shell running", |app| {
+		let pane = app.session.focus_id()?;
+		app.session.pane(pane)?.term.as_ref().map(|_| ())
+	});
 	host
 }
 
