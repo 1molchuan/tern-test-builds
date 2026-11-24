@@ -105,7 +105,13 @@ macro_rules! vectors {
 				let (a4, b4) = (m::$V4::from((a3, s)), m::$V4::from((b3, a[0])));
 				let (ga4, gb4) = (g::$V4::from((ga3, s)), g::$V4::from((gb3, a[0])));
 				check!("v4 arith", (a4 * b4 + a4 - b4 * s).to_array(), (ga4 * gb4 + ga4 - gb4 * s).to_array(), $T 0.0);
-				check!("v4 dot", [a4.dot(b4), a4.length()], [ga4.dot(gb4), ga4.length()], $T 2.0);
+				// glam's SSE2 `Vec4` sums the products in another order: the
+				// rounding error scales with the terms, not with a sum that
+				// cancels down.
+				let terms = f64::from((ga4 * gb4).abs().element_sum());
+				let (dot, gdot) = (f64::from(a4.dot(b4)), f64::from(ga4.dot(gb4)));
+				assert!((dot - gdot).abs() <= 2.0 * f64::from($T::EPSILON) * terms, "v4 dot: ours {dot:e}, glam {gdot:e}");
+				check!("v4 length", [a4.length()], [ga4.length()], $T 2.0);
 				check!("v4 normalize", a4.normalize().to_array(), ga4.normalize().to_array(), $T 2.0);
 			}
 		}
