@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.33
+
 ### Added
 
 - **Pane recording**: record what a terminal pane shows (Record pane in the palette or the pane menu), pause when you need to, and get a link to share when you stop (signed in to Stencil)
