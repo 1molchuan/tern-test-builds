@@ -845,7 +845,7 @@ impl Engine {
 			view,
 			window,
 			state,
-			size: Cell::new((1.0, 1.0)),
+			size: Cell::new(crate::DSize::splat(1.0)),
 			factor: Cell::new(1.0),
 			inside: Cell::new(false),
 			touch: Cell::new(None),

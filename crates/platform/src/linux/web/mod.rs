@@ -657,8 +657,7 @@ impl WebViews {
 	/// `pos` (window points) relative to web view `view`'s window, while it
 	/// shows.
 	fn local(&self, view: WebViewId, pos: DVec2) -> Option<DVec2> {
-		let (x, y) = self.find(view)?.present.borrow().strip_origin(0)?;
-		Some(pos - DVec2::new(x, y))
+		Some(pos - self.find(view)?.present.borrow().strip_origin(0)?)
 	}
 
 	/// The pointer came into `win` (`entered`) or moved within it to `pos`

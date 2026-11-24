@@ -17,10 +17,10 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DRect, Decorations, DialogId,
-	Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox,
-	OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2, WindowOptions,
-	menu,
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, DRect, DVec2, Decorations,
+	DialogId, Display, DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu,
+	MessageBox, OpenDialog, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
+	WindowOptions, menu,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
@@ -290,7 +290,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.win
-			.set_text_input(input.map(|input| input.caret.as_rect()));
+			.set_text_input(input.map(|input| input.caret.as_drect()));
 	}
 
 	/// Always `false`: the input method reads no field
@@ -802,7 +802,7 @@ impl Host {
 	/// has the layer shell), else `None`.
 	pub fn cursor_position(&self) -> Option<Vec2> {
 		let shared = &self.win.shared;
-		shared.server.cursor_position(shared).map(Vec2::from)
+		shared.server.cursor_position(shared).map(DVec2::as_vec2)
 	}
 
 	/// Turns the global input monitor on or off for this window: while on,

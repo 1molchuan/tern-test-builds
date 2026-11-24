@@ -369,25 +369,26 @@ pub enum WebInspector {
 
 /// A frame of a page its engine drew offscreen
 /// ([`WebViewEvent::Frame`]), on the main thread. Cloning shares it: the
-/// first [`take`](Self::take) has its pixels.
+/// first [`take`](Self::take) has its pixels. `Send`, as every
+/// [`Event`](crate::Event) is: hosts queue events from other threads.
 #[derive(Clone)]
-pub struct WebFrame(std::rc::Rc<std::cell::Cell<Option<WebPixels>>>);
+pub struct WebFrame(std::sync::Arc<parking_lot::Mutex<Option<WebPixels>>>);
 
 impl WebFrame {
 	/// A frame of `pixels`.
 	pub fn new(pixels: WebPixels) -> Self {
-		Self(std::rc::Rc::new(std::cell::Cell::new(Some(pixels))))
+		Self(std::sync::Arc::new(parking_lot::Mutex::new(Some(pixels))))
 	}
 
 	/// Its pixels, the first time.
 	pub fn take(&self) -> Option<WebPixels> {
-		self.0.take()
+		self.0.lock().take()
 	}
 }
 
 impl PartialEq for WebFrame {
 	fn eq(&self, other: &Self) -> bool {
-		std::rc::Rc::ptr_eq(&self.0, &other.0)
+		std::sync::Arc::ptr_eq(&self.0, &other.0)
 	}
 }
 
@@ -413,6 +414,12 @@ pub enum WebPixels {
 		release: WebRelease,
 	},
 }
+
+// SAFETY: only `Surface` holds a non-`Send` field, its `IOSurfaceRef`. An
+// IOSurface may be read and released on any thread (CF retain counts are
+// atomic, and IOSurface guards its buffer itself); `release` is `Send`.
+#[cfg(target_os = "macos")]
+unsafe impl Send for WebPixels {}
 
 /// Hands a page frame's GPU buffer back to its engine as it drops
 /// ([`WebPixels::Surface`]): on whichever thread drops it, once.

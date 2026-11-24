@@ -163,7 +163,7 @@ define_class!(
 		#[unsafe(method(rect))]
 		fn rect(&self) -> CGRect {
 			let r = self.ivars().rect;
-			uikit::rect(r.x, r.y, r.width, r.height)
+			uikit::rect(r.x, r.y, r.w, r.h)
 		}
 
 		#[unsafe(method(writingDirection))]

@@ -372,7 +372,7 @@ impl Ime {
 			.caret
 			.get()
 			.filter(|_| focused && win.ime.get())
-			.map(|caret| [pixel(caret.x * scale), pixel((caret.y + caret.height) * scale)]);
+			.map(|caret| [pixel(caret.x * scale), pixel((caret.y + caret.h) * scale)]);
 		let mut state = self.state.borrow_mut();
 		if focused && state.focused != Some(window) {
 			// Gaining focus retries a server given up on (one that stopped

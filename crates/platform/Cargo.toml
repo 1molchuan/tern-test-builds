@@ -58,6 +58,7 @@ locale = []
 stencil-hash.workspace = true
 accesskit.workspace = true
 bytemuck.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
@@ -81,7 +82,6 @@ tempfile.workspace = true
 # Windows' `\\?\` prefix where the path fits.
 dunce.workspace = true
 flume.workspace = true
-parking_lot.workspace = true
 stencil-sys.workspace = true
 stencil-thread.workspace = true
 

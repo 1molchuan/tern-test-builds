@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 #[cfg(target_os = "linux")]
 use stencil_platform::ClipboardData;
-#[cfg(any(target_os = "macos", windows))]
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", windows))]
 use stencil_platform::menu;
 #[cfg(any(target_os = "linux", target_os = "android"))]

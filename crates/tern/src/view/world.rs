@@ -2097,7 +2097,7 @@ fn ios_launch(app: &mut Tern) {
 		},
 		Err(error) => {
 			tracing::error!(error = %error, "cannot load device key");
-			app.session.toasts.push(crate::session::Toast {
+			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Error,
 				text:  String::from("No key for this device"),
 				sub:   error.to_string(),

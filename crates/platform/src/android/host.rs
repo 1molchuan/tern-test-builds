@@ -20,9 +20,10 @@ use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
-	Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
-	OpenDialog, Pick, PickSource, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, Vec2,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DVec2, DialogId, DialogResult, Display,
+	DropOp, Event, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu,
+	MessageBox, OpenDialog, Pick, PickSource, Progress, Rect, SaveDialog, Size, TextFieldFrame,
+	TextInput, Vec2,
 	menu::{self, Target},
 };
 #[cfg(feature = "notifications")]
@@ -853,7 +854,7 @@ impl Host {
 
 	/// Where the mouse is while over the window; `None` for touches.
 	pub fn cursor_position(&self) -> Option<Vec2> {
-		self.state.mouse.get().map(Vec2::from)
+		self.state.mouse.get().map(DVec2::as_vec2)
 	}
 
 	/// Keeps the screen on while `Some` (`FLAG_KEEP_SCREEN_ON`); `None` lets
