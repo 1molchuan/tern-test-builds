@@ -123,7 +123,7 @@ use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior, Tag, Ui, css::Length,
+	Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior, Tag, Ui, css::Length, gfx,
 };
 
 use crate::{
@@ -759,9 +759,6 @@ struct CodeState {
 	window:    Range<usize>,
 	/// Mounted rows, in item order (`window`).
 	rows:      Vec<Row>,
-	/// An explicit find target's line, kept materialized until the match is
-	/// cleared.
-	hit_line:  Option<usize>,
 	/// Wrapping and geometry (wrap width or 0, cell, line) used by the
 	/// estimates.
 	wrap:      bool,
@@ -1146,20 +1143,12 @@ impl CodeState {
 			.collect()
 	}
 
-	/// The rows to mount: those around a held find target's, else the
-	/// engine's wanted ones for `lines`.
+	/// The rows to mount: the engine's wanted ones for `lines`, within the
+	/// items.
 	fn window_wanted<A: 'static>(&self, ui: &Ui<A>, lines: NodeId) -> Range<usize> {
 		let n = self.items.len();
-		self.hit_line.map_or_else(
-			|| {
-				let wanted = ui.wanted_items(lines);
-				wanted.start.min(n)..wanted.end.min(n)
-			},
-			|line| {
-				let at = self.row_of(line);
-				at.saturating_sub(3)..(at + 48).min(n)
-			},
-		)
+		let wanted = ui.wanted_items(lines);
+		wanted.start.min(n)..wanted.end.min(n)
 	}
 
 	/// Mounts exactly the rows of `window` (reusing mounted ones) and
@@ -1918,7 +1907,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			map.view(cx.ui, view);
 		}
 	}
-	let held = s.hit_line.is_some();
 	// The engine picks the wanted rows after every layout, whatever moved
 	// the block's clip viewport: follow them whenever they or their extents
 	// move, and the wrap width with the block's box; the overview's bracket
@@ -1930,20 +1918,23 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		items: Some(dom.lines),
 		..FitWhen::default()
 	});
-	if !held && cx.ui.items_pending(dom.lines) {
+	if cx.ui.items_pending(dom.lines) {
 		let now = cx.ui.now;
 		cx.ui.wake_at(now);
 	}
 }
 
-/// Materializes a source-backed find row without building the unseen
-/// prefix, opening the closed fold it is in.
+/// The mounted row drawing find occurrence `nth` of `query` and the
+/// occurrence's number within it, the closed fold its line is in opened;
+/// `Err` with where the row will be (viewport px) while it is not mounted:
+/// the host scrolls there and the rows follow the clip viewport as ever.
+/// `None` when the text holds no such occurrence.
 pub(crate) fn reveal_hit<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	m: &mut Mounted,
 	query: &crate::find::Query,
 	nth: usize,
-) -> Option<(NodeId, usize)> {
+) -> Option<Result<(NodeId, usize), gfx::Rect>> {
 	let s = m.state::<CodeState>();
 	let byte = query.find_in(&s.text).nth(nth)?.start;
 	let index = s
@@ -1954,25 +1945,20 @@ pub(crate) fn reveal_hit<A: HasUi>(
 	if let Some(f) = s.fold_of(index).filter(|&f| !s.folds[f].open) {
 		s.toggle(cx.ui, &mut cx.st.chrome.hover, f);
 	}
-	s.hit_line = Some(index);
-	let window = s.window_wanted(cx.ui, dom.lines);
-	s.sync_rows(cx.ui, &mut cx.st.chrome.hover, dom, window);
-	let Part::Line(row) = &s.rows.iter().find(|row| row.key == index as u64)?.part else {
-		return None;
-	};
-	let skipped = query.find_in(&s.text[..s.ranges[index].start]).count();
-	Some((row.txt, nth.saturating_sub(skipped)))
-}
-
-/// Releases a find-only source row; normal viewport fitting resumes.
-pub(crate) fn clear_hit(m: &mut Mounted) {
-	if let Some(s) = m
-		.state
-		.as_mut()
-		.and_then(|state| state.downcast_mut::<CodeState>())
+	if let Some(Row { part: Part::Line(row), .. }) =
+		s.rows.iter().find(|row| row.key == index as u64)
 	{
-		s.hit_line = None;
+		let skipped = query.find_in(&s.text[..s.ranges[index].start]).count();
+		return Some(Ok((row.txt, nth.saturating_sub(skipped))));
 	}
+	let at = s.row_of(index);
+	let r = cx.ui.rect(dom.lines);
+	let top = cx.ui.item_top(dom.lines, at);
+	let h = cx.ui.item_extent(dom.lines, at).px;
+	Some(Err(gfx::Rect::from_origin_size(
+		r.origin() + gfx::Vec2::new(0.0, top),
+		gfx::Size::new(r.w, h.max(1.0)),
+	)))
 }
 
 #[cfg(test)]

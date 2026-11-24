@@ -17,8 +17,9 @@
 //!   command block, found in raw output its drawn view may not show), rings the
 //!   node (`.sf-hit`) instead. A `kv`, `table` or `tree` counts its rows' text
 //!   ([`crate::kinds::data::find_text`]) and marks the occurrence in the row
-//!   drawing it; a row not mounted yet is scrolled toward, its estimated place
-//!   standing for the match until it mounts.
+//!   drawing it, as a `code` block does in its line's row; a row not mounted
+//!   yet is scrolled toward, its estimated place standing for the match until
+//!   it mounts.
 //!
 //! [`View::hit_offset`] then says where the match is in `main`, for the host
 //! to scroll the pane to it, and [`View::hit_rect`] where it is on screen.
@@ -156,12 +157,6 @@ pub(crate) fn set<A: 'static>(ui: &mut Ui<A>, st: &mut State, hit: Option<Hit>) 
 		return;
 	}
 	if let Some(mut old) = st.scrolling.hit.take() {
-		if let Some(m) = st.nodes.get_mut(&old.hit.id)
-			&& matches!(m.kind, stencil_term::Kind::Code)
-		{
-			kinds::code::clear_hit(m);
-		}
-		st.dirty = true;
 		old.unmark(ui);
 		if let Some(layer) = old.layer {
 			ui.remove(layer);
@@ -264,14 +259,14 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		return found.unmark(cx.ui);
 	};
 	// Long Markdown, code, diffs and data rows lay out only what is near the
-	// viewport: their kinds bring the occurrence's part in, whatever is laid
-	// out now.
+	// viewport: their kinds bring the occurrence's part in, or say where it
+	// will be.
 	let prepared = found.hit.occurrence.as_ref().and_then(|(query, nth)| {
 		let node = cx.doc().get(&found.hit.id)?;
 		let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
 		let target = match mounted.kind {
 			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
-			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
 			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth).map(Ok),
 			stencil_term::Kind::Kv | stencil_term::Kind::Table | stencil_term::Kind::Tree => {
 				kinds::data::reveal_hit(cx, node, &mounted, query, *nth)

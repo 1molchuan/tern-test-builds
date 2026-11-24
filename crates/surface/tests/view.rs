@@ -7894,6 +7894,53 @@ mod find {
 		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
 		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
 	}
+
+	#[test]
+	fn a_code_match_out_of_sight_leaves_its_rows_following_the_viewport() {
+		let mut pane = Pane::new();
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "src", "k": "code", "p": {"text": rust_lines(400), "numbers": true}},
+		]}]]));
+		pane.clip(300.0);
+		pane.scroll_end();
+		pane.sync();
+		// Whether the drawn rows cover the part of the lines in the host's
+		// viewport.
+		let covered = |pane: &mut Pane| {
+			let rows = code_rows(pane, "src");
+			let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
+				return false;
+			};
+			let ui = &mut pane.app.ui;
+			let (view, lines) = (ui.rect(pane.host), ui.parent(first).map(|l| ui.rect(l)));
+			let Some(lines) = lines else {
+				return false;
+			};
+			let (first, last) = (ui.rect(first), ui.rect(last));
+			first.y <= view.y.max(lines.y)
+				&& last.y + last.h >= (view.y + view.h).min(lines.y + lines.h)
+		};
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("src", "x100 =", 0)));
+		pane.sync();
+		// The host puts the match mid-viewport, rows above it in sight.
+		let (top, _) = pane.view.hit_offset().expect("where the row will be");
+		pane.scroll_to(top - 150.0);
+		for _ in 0..3 {
+			pane.sync();
+		}
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1, "{marks:?}");
+		assert!(text_at(&pane, marks[0]).starts_with("x100 ="));
+		assert!(covered(&mut pane), "every row in sight draws: {:?}", code_shown(&pane, "src"));
+		// Scrolled away with the match still current, the rows follow.
+		pane.scroll_to(0.0);
+		for _ in 0..3 {
+			pane.sync();
+		}
+		assert!(covered(&mut pane), "the top draws: {:?}", code_shown(&pane, "src"));
+	}
 }
 
 /// `el` node `id` with `props` and `children`.
@@ -10784,8 +10831,7 @@ fn a_find_match_inside_a_closed_code_fold_opens_it() {
 	);
 	pane.sync();
 	pane.sync();
-	// The match holds the rows around its line, which draws as an open
-	// fold's.
+	// The match's line draws as an open fold's.
 	let shown = code_shown(&pane, "src");
 	let at = shown
 		.iter()
@@ -10793,7 +10839,7 @@ fn a_find_match_inside_a_closed_code_fold_opens_it() {
 		.expect("the match's line draws");
 	assert!(pane.app.ui.has_class(code_rows(&pane, "src")[at], "folded"));
 
-	// Its head draws open once the rows follow the viewport again.
+	// The fold stays open once the match goes.
 	pane.view.set_hit(&mut pane.app.ui, None);
 	pane.sync();
 	pane.sync();
