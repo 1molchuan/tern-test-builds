@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Find no longer leaves lines blank above a match in long command output (a file shown with `cat`), or wherever you scroll while the find bar is open
 
+#### omp & agent chats
+
+- A long omp question, such as a big command up for approval, no longer hides its options and buttons: its text scrolls in its own box
+
 ## 0.9.33
 
 ### Added

@@ -433,9 +433,15 @@
 	flex: none;
 	overflow: visible;
 }
+/* a long question (a command up for approval) scrolls in its own box, about twelve lines, so the
+   options and the action bar stay in reach under it */
 .sf-picker.sz-md.no-query .pk-title .sub {
 	display: block;
 	line-height: 1.45;
+	max-height: min(216px, 30vh);
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	scrollbar-width: thin;
 }
 
 /* ---------- body: scopes | list (| preview) */
