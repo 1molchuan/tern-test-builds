@@ -1,8 +1,10 @@
 //! Forking an omp or ACP chat into a block of its own: the JSON script
 //! protocol's fork op ([`json::Fork`]), which the chat's `/fork` sends from
 //! a Tern pane. The daemon splits the chat's block in its window's
-//! structure, starts the new block running that chat again on a fork of the
-//! session it reported ([`Reopen::Fork`]: its agent command relaunched with
+//! structure (or opens a tab of its own right after the block's, held to
+//! that tab's ceilings, when the op says `"tab":true`), starts the new block
+//! running that chat again on a fork of the session it reported
+//! ([`Reopen::Fork`]: its agent command relaunched with
 //! `--fork`, else a login shell typed `omp --fork FILE` or `tern acp --fork
 //! AGENT:SESSION`, with `--handoff TOKEN` when an ACP chat's op names the
 //! handoff it left), focuses it and publishes the structure as a script's
@@ -11,7 +13,7 @@
 
 use super::{
 	Daemon, Note, Spawn,
-	json::{self, ForkError},
+	json::{self, ForkError, Forked},
 	state::{self, Handle, Opening, Reopen},
 };
 use crate::{
@@ -51,9 +53,10 @@ impl Daemon {
 		}
 	}
 
-	/// Forks block `op.block`'s chat into a new block beside it, started for
-	/// client `from`; the new block.
-	fn fork_block(&mut self, from: u64, op: json::Fork) -> Result<u64, ForkError> {
+	/// Forks block `op.block`'s chat into a new block beside it, or into a
+	/// tab of its own right after its tab ([`json::Fork::tab`]), started for
+	/// client `from`; where the new block went.
+	fn fork_block(&mut self, from: u64, op: json::Fork) -> Result<Forked, ForkError> {
 		let block = op.block;
 		let source = self.panes.get(&block).ok_or(ForkError::NotFound(block))?;
 		let handle = source
@@ -110,14 +113,15 @@ impl Daemon {
 			.find(|p| p.id == block)
 			.cloned()
 			.ok_or(ForkError::NotFound(block))?;
+		let at = structure.tab_of(block).ok_or(ForkError::NotFound(block))?;
 		let client = self
 			.clients
 			.get_mut(&from)
 			.ok_or_else(|| ForkError::Failed(String::from("the script is gone")))?;
-		let (pane, split) = (client.key.next_id, client.key.next_id + 1);
+		// The new block and its split, or its tab.
+		let (pane, node) = (client.key.next_id, client.key.next_id + 1);
 		client.key.next_id += 2;
 		let cwd = source.dir().to_path_buf();
-		let axis = op.dir.axis();
 		let fork = SavedPane {
 			id: pane,
 			cwd: cwd.clone(),
@@ -133,22 +137,30 @@ impl Daemon {
 			end_on_success: false,
 			..shown
 		};
-		let in_tab = structure.tab_of(block).is_some();
-		if !structure.split(block, fork, split, axis) {
-			return Err(if in_tab {
-				ForkError::Unsupported("a picture in picture does not split; dock it first")
-			} else {
-				ForkError::NotFound(block)
-			});
-		}
+		// Its half of the block, or a tab the block's size, until its windows
+		// lay it out.
+		let (cols, rows) = (source.term.screen().cols(), source.term.screen().rows());
+		let (tab, (cols, rows), limits) = if op.tab {
+			let limits = structure.tabs[at].limits.of_tab(node);
+			structure.open_tab_after(at, node, fork);
+			(Some(node), (cols, rows), limits)
+		} else {
+			let axis = op.dir.axis();
+			// `block` is in a tab, so only a picture in picture fails to split.
+			if !structure.split(block, fork, node, axis) {
+				return Err(ForkError::Unsupported(
+					"a picture in picture does not split; dock it first",
+				));
+			}
+			let size = match axis {
+				Axis::Row => ((cols / 2).max(1), rows),
+				Axis::Column => (cols, (rows / 2).max(1)),
+			};
+			// The fork shares its source's tab, and so its sandbox.
+			(None, size, source.limits)
+		};
 		structure.focus(pane);
 		let json = serde_json::to_string(&structure).map_err(|e| ForkError::Failed(e.to_string()))?;
-		// Its half of the block, until its windows lay it out.
-		let (cols, rows) = (source.term.screen().cols(), source.term.screen().rows());
-		let (cols, rows) = match axis {
-			Axis::Row => ((cols / 2).max(1), rows),
-			Axis::Column => (cols, (rows / 2).max(1)),
-		};
 		let spawn = Spawn {
 			pane,
 			cwd: cwd.to_string_lossy().into_owned(),
@@ -162,8 +174,7 @@ impl Daemon {
 			// turned the native prompt off.
 			prompt: source.prompt.filter(|_| self.defaults.looks.native_prompt),
 			plugin: None,
-			// The fork shares its source's tab, and so its sandbox.
-			limits: source.limits,
+			limits,
 		};
 		let identity = source.identity.clone();
 		self
@@ -174,6 +185,6 @@ impl Daemon {
 		}
 		self.started(pane, from, None);
 		self.relay_layout(from, window, json);
-		Ok(pane)
+		Ok(Forked { block: pane, tab })
 	}
 }

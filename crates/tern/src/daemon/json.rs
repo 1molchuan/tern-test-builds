@@ -13,12 +13,14 @@
 //!
 //! - `{"id":N,"browser":OP}` (`OP` a browser op, `{"op":…}`), answered by
 //!   `{"id":N,"browser":ANSWER}`.
-//! - `{"id":N,"fork":{"block":B,"dir":"right"|"down","handoff":TOKEN}}`
-//!   ([`Fork`]): the chat in block `B` forks its session into a new block
-//!   beside it, which the windows focus (an ACP chat's new one started with
-//!   `--handoff TOKEN` when the op names one); answered by
-//!   `{"id":N,"fork":{"ok":{"block":NEW}}}` or an error of a [`ForkError`]
-//!   kind.
+//! - `{"id":N,"fork":{"block":B,"dir":"right"|"down","tab":true,"handoff":
+//!   TOKEN}}` ([`Fork`]): the chat in block `B` forks its session into a new
+//!   block beside it, or with `"tab":true` into a tab of its own right after
+//!   `B`'s (a daemon from before `tab` splits instead), which the windows focus
+//!   (an ACP chat's new one started with `--handoff TOKEN` when the op names
+//!   one); answered by `{"id":N,"fork":{"ok":{"block":NEW}}}`, with `"tab":TAB`
+//!   beside `block` when it opened tab `TAB` ([`Forked`]), or an error of a
+//!   [`ForkError`] kind.
 //!
 //! Members and message kinds a side does not know are skipped; a frame
 //! that is no such object ends the connection. A JSON script is a
@@ -39,12 +41,14 @@
 //! ← {"id":1,"browser":{"ok":{"block":12,"url":"https://example.com/"}}}
 //! → {"id":2,"fork":{"block":3}}
 //! ← {"id":2,"fork":{"ok":{"block":13}}}
+//! → {"id":3,"fork":{"block":3,"tab":true}}
+//! ← {"id":3,"fork":{"ok":{"block":15,"tab":16}}}
 //! ```
 //!
 //! [`ClientKind::Cli`]: super::wire::ClientKind::Cli
 //! [`read_frame`]: super::wire::read_frame
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use super::wire::{DecodeError, Reply};
@@ -83,9 +87,13 @@ pub(super) enum Message {
 pub(super) struct Fork {
 	/// The block whose chat forks (the `TERN_PANE` it runs in).
 	pub(super) block:   u64,
-	/// Where the new block goes.
+	/// Where the new block goes beside `block`, unless [`Self::tab`].
 	#[serde(default)]
 	pub(super) dir:     Beside,
+	/// The new block goes into a tab of its own right after `block`'s
+	/// instead.
+	#[serde(default)]
+	pub(super) tab:     bool,
 	/// The handoff an ACP chat's fork left for the chat it opens
 	/// ([`super::state::handoff_token`]), which that chat gets as
 	/// `--handoff TOKEN`.
@@ -112,6 +120,17 @@ impl Beside {
 			Self::Down => Axis::Column,
 		}
 	}
+}
+
+/// Where a fork op's new block went: its answer's `ok`.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Forked {
+	/// The new block.
+	pub(super) block: u64,
+	/// The tab opened for it ([`Fork::tab`]); `None` beside the block it
+	/// forks.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub(super) tab:   Option<u64>,
 }
 
 /// Why a fork op failed; [`Self::kind`] is its answer's `error.kind`.
@@ -212,11 +231,11 @@ pub(super) fn encode(reply: &Reply) -> Option<Vec<u8>> {
 	}
 }
 
-/// The frame payload answering fork op `id`: the new block, or why there
-/// is none.
-pub(super) fn fork_answer(id: u64, answer: &Result<u64, ForkError>) -> Vec<u8> {
+/// The frame payload answering fork op `id`: where the new block went, or
+/// why there is none.
+pub(super) fn fork_answer(id: u64, answer: &Result<Forked, ForkError>) -> Vec<u8> {
 	let answer = match answer {
-		Ok(block) => serde_json::json!({ "ok": { "block": block } }),
+		Ok(forked) => serde_json::json!({ "ok": forked }),
 		Err(error) => {
 			serde_json::json!({ "error": { "kind": error.kind(), "message": error.message() } })
 		},
@@ -258,7 +277,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_fork_op_goes_right_unless_it_says_down_and_a_bad_one_is_answered() {
+	fn a_fork_op_goes_right_unless_it_says_down_or_tab_and_a_bad_one_is_answered() {
 		let fork = |payload: &[u8]| match decode(payload) {
 			Ok(Message::Fork { id: 4, op }) => op,
 			other => panic!("not fork 4: {other:?}"),
@@ -268,7 +287,12 @@ mod tests {
 		let down = fork(br#"{"id":4,"fork":{"block":3,"dir":"down"}}"#).expect("parses");
 		assert_eq!((down.dir.axis(), down.handoff), (Axis::Column, None));
 		let handed = fork(br#"{"id":4,"fork":{"block":3,"handoff":"12-3-0"}}"#).expect("parses");
-		assert_eq!(handed.handoff.as_deref(), Some("12-3-0"));
+		assert_eq!((handed.handoff.as_deref(), handed.tab), (Some("12-3-0"), false));
+		assert!(
+			fork(br#"{"id":4,"fork":{"block":3,"tab":true}}"#)
+				.expect("parses")
+				.tab
+		);
 		// A bad op still has an id to answer under.
 		for bad in [
 			&br#"{"id":4,"fork":{"block":3,"dir":"left"}}"#[..],

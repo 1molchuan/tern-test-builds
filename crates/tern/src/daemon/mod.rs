@@ -592,9 +592,10 @@
 //! omp's `/fork` in a pane, and an ACP chat's (`tern acp`), ask over the
 //! same JSON frames (`{"id":N,"fork":{"block":TERN_PANE}}`) to go on in a
 //! block of its own: the daemon splits that block in its window's
-//! structure, starts the new block running the pane's chat again on a fork
-//! of the session it reported (omp's `--fork FILE`, `tern acp --fork
-//! AGENT:SESSION`, as a crash restore relaunches it with `--resume`; an
+//! structure (or, for an op saying `"tab":true`, opens a tab of its own
+//! right after the block's), starts the new block running the pane's chat
+//! again on a fork of the session it reported (omp's `--fork FILE`, `tern acp
+//! --fork AGENT:SESSION`, as a crash restore relaunches it with `--resume`; an
 //! ACP chat's op may name the `"handoff"` its fork left, which the new chat
 //! gets as `--handoff TOKEN`), focuses it and publishes the structure as a
 //! script's split does. The

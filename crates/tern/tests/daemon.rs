@@ -4,7 +4,7 @@
 //! daemon killed hard or idled out comes back from its state file. Scripts ask
 //! it what runs, read screens, type keys, follow events and wait for programs.
 //! A window mirrors the daemon's (synthetic) display and drives it. An omp
-//! forks itself into a block beside its own.
+//! forks itself into a block beside its own, or into a tab of its own.
 #![cfg(unix)]
 
 use std::{
@@ -765,7 +765,7 @@ fn an_omp_that_understands_restore_is_relaunched_with_it_after_a_crash() {
 }
 
 #[test]
-fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork() {
+fn an_omp_forks_into_a_focused_block_beside_it_or_in_a_tab_that_runs_its_command_on_a_fork() {
 	let d = daemon_with("fork", &[("SHELL", "/bin/sh")]);
 	let dir = std::env::temp_dir().join(format!("tern-fork-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
@@ -827,6 +827,23 @@ fn an_omp_forks_into_a_focused_block_beside_it_that_runs_its_command_on_a_fork()
 		})
 	});
 	screen(&window, fork);
+
+	// Asked for a tab, it opens one right after the omp's, shown, the fork
+	// alone in it.
+	json.send(&json!({ "id": 3, "fork": { "block": omp_block, "tab": true } }));
+	let answer = json.next();
+	let ok = &answer["fork"]["ok"];
+	let (Some(tabbed), Some(tab)) = (ok["block"].as_u64(), ok["tab"].as_u64()) else {
+		panic!("no tab fork: {answer}");
+	};
+	script.reload().expect("reloads");
+	let tree = script.tree();
+	let tabs = &tree.sessions[0].tabs;
+	assert_eq!(tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [tabs[0].id, tab]);
+	assert!(tabs[1].shown, "the fork's tab is shown");
+	let blocks: Vec<_> = tabs[1].blocks.iter().map(|b| (b.id, b.focused)).collect();
+	assert_eq!(blocks, [(tabbed, true)]);
+	screen(&window, tabbed);
 	let _ = std::fs::remove_dir_all(&dir);
 }
 

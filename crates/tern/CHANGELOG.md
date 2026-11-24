@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **omp: `/fork window` opens a tab**: omp's `/fork window` (or `/fork tab`) opens the fork in a new tab right after omp's, held to that tab's resource limits, while the original session keeps running
+
 ### Fixed
 
 - Find no longer leaves lines blank above a match in long command output (a file shown with `cat`), or wherever you scroll while the find bar is open

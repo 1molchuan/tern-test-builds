@@ -2147,6 +2147,23 @@ fn not_in_tab(pane: u64) -> io::Error {
 
 // A tab's pictures in picture, as `Session`'s `Tab` has them.
 impl SavedTab {
+	/// Tab `id` of session `space` with block `pane` alone in it, focused,
+	/// unnamed and with no ceilings: a new tab's.
+	const fn alone(id: u64, space: u64, pane: u64) -> Self {
+		Self {
+			id,
+			space,
+			name: None,
+			color: None,
+			limits: Limits::NONE,
+			root: Node::Leaf(pane),
+			focus: pane,
+			zoomed: false,
+			pips: Vec::new(),
+			files: None,
+		}
+	}
+
 	/// `PiP` `pane`.
 	fn pip(&self, pane: u64) -> Option<&Pip> {
 		self.pips.iter().find(|p| p.pane == pane)
@@ -2251,20 +2268,8 @@ impl Structure {
 	/// Opens tab `tab` in session `space` holding `pane`; a structure that
 	/// showed no tab shows it.
 	fn open_tab(&mut self, space: u64, tab: u64, pane: SavedPane) {
-		let root = pane.id;
+		self.tabs.push(SavedTab::alone(tab, space, pane.id));
 		self.panes.push(pane);
-		self.tabs.push(SavedTab {
-			id: tab,
-			space,
-			name: None,
-			color: None,
-			limits: Limits::NONE,
-			root: Node::Leaf(root),
-			focus: root,
-			zoomed: false,
-			pips: Vec::new(),
-			files: None,
-		});
 		if self.spaces.iter().all(|s| s.id != self.space) {
 			self.space = space;
 		}
@@ -2275,6 +2280,16 @@ impl Structure {
 		{
 			self.active = Some(tab);
 		}
+	}
+
+	/// Opens tab `tab` holding `pane` right after tab `at`, in its session
+	/// and held to its ceilings (a fork's tab); the tab shown stays.
+	pub(super) fn open_tab_after(&mut self, at: usize, tab: u64, pane: SavedPane) {
+		let (space, limits) = (self.tabs[at].space, self.tabs[at].limits);
+		self
+			.tabs
+			.insert(at + 1, SavedTab { limits, ..SavedTab::alone(tab, space, pane.id) });
+		self.panes.push(pane);
 	}
 
 	/// Splits pane `target` along `axis` with `pane` after it, as split
@@ -2444,18 +2459,7 @@ impl Structure {
 			.ok_or_else(|| format!("block {pane} is in no tab"))?;
 		let space = self.tabs[at].space;
 		let pips = self.detach(pane);
-		let taken = SavedTab {
-			id: tab,
-			space,
-			name: None,
-			color: None,
-			limits: Limits::NONE,
-			root: Node::Leaf(pane),
-			focus: pane,
-			zoomed: false,
-			pips,
-			files: None,
-		};
+		let taken = SavedTab { pips, ..SavedTab::alone(tab, space, pane) };
 		let panes = self.take_panes(&taken.blocks());
 		Ok((taken, panes))
 	}
@@ -2598,18 +2602,9 @@ impl Structure {
 		}
 		let space = self.tabs[at].space;
 		let pips = self.detach(pane);
-		self.tabs.push(SavedTab {
-			id: tab,
-			space,
-			name: None,
-			color: None,
-			limits: Limits::NONE,
-			root: Node::Leaf(pane),
-			focus: pane,
-			zoomed: false,
-			pips,
-			files: None,
-		});
+		self
+			.tabs
+			.push(SavedTab { pips, ..SavedTab::alone(tab, space, pane) });
 		Ok(())
 	}
 
@@ -2855,6 +2850,8 @@ impl Structure {
 
 #[cfg(test)]
 mod tests {
+	use std::num::NonZeroU16;
+
 	use super::*;
 
 	/// A pane in `/tmp`.
@@ -2930,6 +2927,23 @@ mod tests {
 		assert_eq!(s.tabs[0].root.leaves(), [2, 3]);
 		// The split kept the focus where it was.
 		assert_eq!(s.shown_tab_of(1).map(|at| s.tabs[at].focus), Some(3));
+	}
+
+	#[test]
+	fn a_forks_tab_follows_its_source_tab_with_its_ceilings_and_leaves_the_shown_tab() {
+		let mut s = structure();
+		let limits = Limits { cpus: NonZeroU16::new(2), memory_mib: None };
+		s.tabs[0].limits = limits;
+		s.open_tab_after(0, 13, pane(7));
+		let tabs: Vec<_> = s
+			.tabs
+			.iter()
+			.map(|t| (t.id, t.space, t.root.leaves()))
+			.collect();
+		assert_eq!(tabs, [(10, 1, vec![2, 3]), (13, 1, vec![7]), (11, 1, vec![4]), (12, 5, vec![6])]);
+		assert_eq!(s.tabs[1].limits, limits, "the source tab's ceilings hold the fork");
+		assert_eq!(s.active, Some(10));
+		assert!(s.panes.iter().any(|p| p.id == 7));
 	}
 
 	#[test]
