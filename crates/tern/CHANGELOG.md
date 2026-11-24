@@ -15,20 +15,27 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Pane recording**: Record pane (palette or a terminal's pane menu) records what the pane shows, with Pause and Stop on the pane; stopping uploads the clip to live.omp.sh and copies its link (signed in to Stencil). Clips leave out the environment variables your shell hands Tern's native prompt, all but `HOME`
+- **Pane recording**: record what a terminal pane shows (Record pane in the palette or the pane menu), pause when you need to, and get a link to share when you stop (signed in to Stencil)
 
 ### Changed
 
-- **Web pages in the canvas**: on macOS, browser blocks and file previews draw their pages as part of the window, so menus, popups and floating panes show over them and pages move, fade and zoom with their block
-- Tern processes streams of styled text, combining marks and images faster, with less CPU spent keeping the window up to date
-- Scrolling an omp chat to a Mermaid diagram no longer stutters while the diagram draws
+- **Web pages in the canvas**: browser blocks and file previews move, fade and zoom with their block like the rest of the canvas (macOS)
+- Busy terminals use less CPU: heavy output with colors, accents or images draws faster
+
+#### omp & agent chats
+
+- Scrolling past Mermaid diagrams no longer stutters while they draw
+- The agents tray shows agents waiting on their subagents apart from the ones still working
 
 ### Fixed
 
-- A menu, popup or floating pane opened over a web page is no longer cut off by it; the page blurs behind it instead, and only while something actually covers it
-- A terminal flooding a slow window with output catches up without reconnecting the window or interrupting its other panes.
-- Pasting at the shell prompt after omp (or another program that reads pastes itself) was killed pastes the text again instead of `5522;type=read:status=OK…` garbage
-- Ctrl+X over a selection no longer sometimes types an `x` over it instead of cutting it, and other Ctrl, Alt and Super shortcuts no longer type their letter (Linux with an input method such as IBus)
+- Menus, popups and floating panes no longer get hidden behind web pages
+- A pane printing huge amounts of output no longer disconnects its window or stalls its other panes
+- Pasting after omp or another program quit unexpectedly pastes your text instead of garbled characters
+
+#### Linux
+
+- Shortcuts such as Ctrl+X no longer type their letter instead of running when an input method such as IBus is on
 
 ## 0.9.32
 
