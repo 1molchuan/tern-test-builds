@@ -276,13 +276,20 @@ impl Omp {
 		let writer_inbox = Arc::clone(&inbox);
 		let writer_stop = stop.clone();
 		runtime.spawn(async move {
-			if let Err(((id, _), error)) =
+			// A write fails once omp stopped reading, usually because it exited:
+			// the request gets why it ended (its stderr), not the broken pipe.
+			// The output reader answers it as omp's output ends, unless it
+			// already did before the request was queued.
+			if let Err(((id, _), _)) =
 				write_queued(stdin, requests, |(_, line)| Some(line.as_bytes())).await
 			{
-				let waiting = writer_inbox.lock().waiting.remove(&id);
-				if let Some(waiting) = waiting {
-					let _ = waiting.send(Err(OmpError::Start(error)));
+				let mut inbox = writer_inbox.lock();
+				if let Some(why) = inbox.ended.clone()
+					&& let Some(waiting) = inbox.waiting.remove(&id)
+				{
+					let _ = waiting.send(Err(OmpError::Exited(why)));
 				}
+				drop(inbox);
 				let _ = writer_stop.try_send(());
 			}
 		});
