@@ -4227,23 +4227,33 @@ fn a_recorded_pane_gives_a_v2_clip_without_what_it_wrote_while_paused() {
 	assert_eq!(header["ompcast"], 2);
 	assert_eq!((header["cols"].as_u64(), header["rows"].as_u64()), (Some(20), Some(4)));
 	assert_eq!(header["title"], "demo");
-	assert!(header["createdAt"].as_str().is_some_and(|at| at.ends_with('Z')));
+	assert!(
+		header["createdAt"]
+			.as_str()
+			.is_some_and(|at| at.ends_with('Z'))
+	);
 	let events = &lines[1..];
-	let kinds: Vec<_> = events.iter().map(|event| event[1].as_str().expect("kind")).collect();
+	let kinds: Vec<_> = events
+		.iter()
+		.map(|event| event[1].as_str().expect("kind"))
+		.collect();
 	assert_eq!(kinds, ["k", "o", "o", "k", "r", "o"], "{events:?}");
 	assert_eq!(events[0][0], 0, "the first keyframe is at the start");
 	assert_eq!(events[1][2], "before ");
 	assert_eq!(events[2][2], "é", "carried across outputs");
 	assert_eq!((events[4][2].as_u64(), events[4][3].as_u64()), (Some(30), Some(5)));
 	assert_eq!(events[5][2], "after");
-	let times: Vec<u64> = events.iter().map(|event| event[0].as_u64().expect("ms")).collect();
+	let times: Vec<u64> = events
+		.iter()
+		.map(|event| event[0].as_u64().expect("ms"))
+		.collect();
 	assert!(times.is_sorted(), "{times:?}");
 	// The resumed keyframe holds what came meanwhile.
 	let snapshot = STANDARD
 		.decode(events[3][2].as_str().expect("base64"))
 		.expect("standard base64");
-	let screen = stencil_term::Screen::restore(&snapshot, stencil_term::Config::default())
-		.expect("a screen");
+	let screen =
+		stencil_term::Screen::restore(&snapshot, stencil_term::Config::default()).expect("a screen");
 	let shown = screen.capture(stencil_term::CaptureFormat::Text, stencil_term::Capture {
 		scrollback: false,
 		surfaces:   false,
