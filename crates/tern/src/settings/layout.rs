@@ -248,10 +248,9 @@ pub fn random_intro(pane: u64) -> Intro {
 	if let Some(&intro) = draws.by_pane.get(&pane) {
 		return intro;
 	}
-	let mut bytes = [0; 4];
-	// Without the OS's randomness the bytes stay zero: the first other intro.
-	getrandom::fill(&mut bytes).unwrap_or(());
-	let intro = other_than(draws.last, u32::from_le_bytes(bytes));
+	// Without the system's randomness: the first other intro.
+	let roll = crate::random().map_or_default(|bits| bits as u32);
+	let intro = other_than(draws.last, roll);
 	draws.last = Some(intro);
 	draws.by_pane.insert(pane, intro);
 	intro

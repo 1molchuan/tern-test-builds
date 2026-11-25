@@ -151,6 +151,27 @@ pub fn release() -> Option<&'static str> {
 	commit().map(|_| VERSION)
 }
 
+/// 128 bits from the system's randomness; `None` when it has none to give.
+///
+/// Callers: session keys (`session::webdata::space_key`) and the welcome
+/// intro a chat draws (`settings::random_intro`).
+#[cfg(native)]
+pub fn random() -> Option<u128> {
+	let mut bytes = [0u8; 16];
+	getrandom::fill(&mut bytes).ok()?;
+	Some(u128::from_le_bytes(bytes))
+}
+
+/// 128 bits from the browser's randomness (`crypto.getRandomValues`); `None`
+/// outside a window or when the browser refuses.
+#[cfg(wasm)]
+pub fn random() -> Option<u128> {
+	let crypto = web_sys::window()?.crypto().ok()?;
+	let mut bytes = [0u8; 16];
+	crypto.get_random_values_with_u8_array(&mut bytes).ok()?;
+	Some(u128::from_le_bytes(bytes))
+}
+
 /// A commit's first seven characters.
 pub fn short_commit(commit: &str) -> &str {
 	commit.get(..7).unwrap_or(commit)

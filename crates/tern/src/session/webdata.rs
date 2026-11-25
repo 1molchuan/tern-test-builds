@@ -145,7 +145,7 @@ pub fn repository_root(dir: &Path) -> PathBuf {
 /// A new session's key ([`Space::key`](super::Space::key)): 128 random
 /// bits in hex.
 pub fn space_key() -> String {
-	let key = random().unwrap_or_else(|| {
+	let key = crate::random().unwrap_or_else(|| {
 		// Unique enough without the system's randomness: the clock's
 		// nanoseconds and how many keys this process made.
 		static MADE: AtomicU64 = AtomicU64::new(0);
@@ -156,23 +156,6 @@ pub fn space_key() -> String {
 		nanos ^ (u128::from(MADE.fetch_add(1, Ordering::Relaxed)) << 96)
 	});
 	format!("{key:032x}")
-}
-
-/// 128 bits from the system's randomness.
-#[cfg(native)]
-fn random() -> Option<u128> {
-	let mut bytes = [0u8; 16];
-	getrandom::fill(&mut bytes).ok()?;
-	Some(u128::from_le_bytes(bytes))
-}
-
-/// 128 bits from the browser's randomness.
-#[cfg(wasm)]
-fn random() -> Option<u128> {
-	let crypto = web_sys::window()?.crypto().ok()?;
-	let mut bytes = [0u8; 16];
-	crypto.get_random_values_with_u8_array(&mut bytes).ok()?;
-	Some(u128::from_le_bytes(bytes))
 }
 
 impl Session {
