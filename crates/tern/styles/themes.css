@@ -20,40 +20,48 @@ html.tn-themed {
 	--well-line: rgb(from var(--ink) r g b/6.5%);
 	--pop-bg: light-dark(rgb(from var(--tn-pop) r g b/84%), rgb(from var(--tn-pop) r g b/98%));
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
-	/* modals are tinted glass: the accent washes in from the top corner over half the popover
-	   color, the blur short enough that what they cover still reads as shapes, and the dim
-	   light, so the pane stays in view. The light face is near the popover's own, with a fainter
-	   wash: over the dimmed page it has to read brighter, as the dark one does by its rim */
+	/* floating glass carries the theme's hue evenly: the accent mixed into the popover color, no
+	   wash with a shape of its own. Modals are that glass at half the popover color, the blur
+	   short enough that what they cover still reads as shapes, and the dim light, so the pane
+	   stays in view. A neutral light falls on the head, a fixed length from the top edge: a
+	   dialog and a full sheet catch the same. The light face is near the popover's own: over the
+	   dimmed page it has to read brighter, as the dark one does by its rim */
 	--modal-bg:
-		radial-gradient(
-			130% 90% at 0% 0%,
-			light-dark(rgb(from var(--accent) r g b/9%), rgb(from var(--accent) r g b/16%)),
-			transparent 60%
-		),
-		radial-gradient(
-			90% 70% at 100% 100%,
-			light-dark(rgb(from var(--accent) r g b/5%), rgb(from var(--accent) r g b/8%)),
-			transparent 60%
-		),
-		light-dark(rgb(from var(--tn-pop) r g b/86%), rgb(from var(--tn-pop) r g b/52%));
+		linear-gradient(light-dark(rgb(255 255 255/45%), rgb(255 255 255/4%)), transparent 56px),
+		light-dark(
+			color-mix(
+				in oklab,
+				rgb(from var(--tn-pop) r g b/86%),
+				rgb(from var(--accent) r g b/86%) 4%
+			),
+			color-mix(
+				in oklab,
+				rgb(from var(--tn-pop) r g b/52%),
+				rgb(from var(--accent) r g b/52%) 7%
+			)
+		);
 	--modal-filter: blur(14px) saturate(200%) brightness(1.02);
 	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
 	--modal-dim: light-dark(rgb(from var(--ink) r g b/8%), rgb(0 0 0/30%));
 	--modal-dim-filter: none;
-	/* menus and popovers float on the same glass at popover density: a fainter wash over a denser
-	   tint (their text sits on terminal text), a longer blur */
-	--pop-glass:
-		radial-gradient(140% 110% at 0% 0%, rgb(from var(--accent) r g b/9%), transparent 62%),
-		light-dark(rgb(from var(--tn-pop) r g b/86%), rgb(from var(--tn-pop) r g b/88%));
+	/* menus and popovers float on the same glass at popover density: a denser tint (their text
+	   sits on terminal text), a longer blur, and no light but the ladder's line: over a surface
+	   that small a fade is a gradient again */
+	--pop-glass: light-dark(
+		color-mix(in oklab, rgb(from var(--tn-pop) r g b/86%), rgb(from var(--accent) r g b/86%) 4%),
+		color-mix(in oklab, rgb(from var(--tn-pop) r g b/88%), rgb(from var(--accent) r g b/88%) 5%)
+	);
 	--pop-filter: blur(24px) saturate(180%);
 	/* one shadow ladder for what floats: the rim, the glass's top light, a contact shadow and one
-	   soft drop; modals take the same steps one size up */
+	   soft drop; modals take the same steps one size up, and their top light is the accent's: the
+	   one place the glass shows its color as light (a picker sheet fades it down its rim) */
+	--modal-rim: light-dark(rgb(from var(--accent) r g b/32%), rgb(from var(--accent) r g b/40%));
 	--pop-shadow:
 		0 0 0 1px light-dark(var(--l2), var(--l3)), inset 0 1px 0 var(--glass-hi),
 		0 1px 2px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
 		0 12px 28px -10px light-dark(rgb(0 0 0/22%), rgb(0 0 0/60%));
 	--modal-shadow:
-		0 0 0 1px light-dark(var(--l2), var(--l3)), inset 0 1px 0 var(--glass-hi),
+		0 0 0 1px light-dark(var(--l2), var(--l3)), inset 0 1px 0 var(--modal-rim),
 		0 2px 5px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
 		0 24px 56px -20px light-dark(rgb(0 0 0/28%), rgb(0 0 0/65%));
 	--sf-neutral: var(--ink);

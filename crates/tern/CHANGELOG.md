@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - New blocks and parked panes fill a tab in tidy rows: side by side while each keeps about 800px, then a full-width row below, up to three across and two down
+- The palette, pickers and dialogs sit on evenly tinted glass without the corner glow: the selected row and the main button carry the accent, and palette and picker corners are tighter
 
 ### Fixed
 
