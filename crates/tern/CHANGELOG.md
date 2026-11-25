@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random for each new chat, never the same twice in a row; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
+- **Sliding tabs in Tiles**: switching tabs slides the next one in beside the last, like an endless strip that wraps from the last tab back to the first; a three-finger swipe carries on from where your fingers let go. Turn it off in Settings › Appearance › Slide between tabs
 - Plugins can run an action when a click lands outside a node (`actions.outside`), to close or let go of what it shows
 - A plugin's settings page can make its search a real text field: an `input` child with `slot = "search"`
 

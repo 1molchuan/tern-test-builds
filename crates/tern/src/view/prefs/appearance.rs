@@ -330,6 +330,16 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 		|s, v| s.layout = v,
 	);
 	stack(app, ctl);
+	switch(
+		app,
+		sec,
+		"Slide between tabs",
+		"In Tiles, tabs sit side by side on an endless strip: switching slides the next one in from \
+		 the side it lies on, past the last tab back to the first. Off, tabs swap at once. Respects \
+		 Reduce Motion.",
+		|s| s.tab_slide,
+		|s, v| s.tab_slide = v,
+	);
 	let materials: Vec<(Material, &str)> = Material::ALL.iter().map(|&m| (m, m.label())).collect();
 	segmented(
 		app,

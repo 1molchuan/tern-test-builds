@@ -37,6 +37,14 @@
 //! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
 //! fill is on its way before the frame that shows the new tab's panes, which
 //! can take a while; the fill holds still over that frame and runs on after.
+//! In Tiles (unless Settings › Appearance › Slide between tabs is off) the
+//! tabs sit side by side on an endless carousel ([`Slide`]):
+//! the tab leaving slides out one side as the new one comes in from the
+//! other, a stage width behind it. The way follows the tabs' order, or the
+//! step a command or swipe took ([`head`]; wrapping, past the last tab the
+//! first comes in from the right). A switch during a slide picks up where
+//! its tab stood, as a swipe's release picks up where the fingers left the
+//! stage ([`carry`]). The tab leaving keeps its look and its last frame.
 //!
 //! **Warming up.** A pane the stage never laid out since it mounted (the
 //! tabs the session daemon kept across a restart) would mount and measure
@@ -55,7 +63,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
-	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
+	motion::{Frame, OUT, Pin, SAMPLE_HZ, flip, frames, reveal, timing, translate},
 };
 use stencil_math::{Size, Vec2};
 use stencil_term::{ProgressState, Terminal};
@@ -64,7 +72,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
 	anim::{AnimId, Fill, Timing},
-	css::{Length, Property},
+	css::{Length, Property, TimingFunction},
 	gfx,
 	retention::{Recording, Styling},
 	ui,
@@ -105,6 +113,19 @@ pub const SPLIT_MS: f64 = 180.0;
 pub const MOVE_MS: f64 = 250.0;
 /// How long zooming a pane in or out takes (ms).
 pub const ZOOM_MS: f64 = 310.0;
+
+/// How long a tab switch slides on the carousel (ms, [`Slide`]).
+const SLIDE_MS: f64 = 500.0;
+/// How many times the way left halves over a slide ([`slide_ease`]).
+const SLIDE_HALVINGS: f64 = 10.0;
+
+/// How far along a slide is at `t` (fractions of [`SLIDE_MS`]): an
+/// exponential ease-out, the way left halving every tenth of the slide
+/// (fast off the mark, settling without an end), scaled to land at 1.
+fn slide_ease(t: f64) -> f64 {
+	let left = |t: f64| (-SLIDE_HALVINGS * t).exp2();
+	(1.0 - left(t.clamp(0.0, 1.0))) / (1.0 - left(1.0))
+}
 
 /// How long the stage keeps showing the tab it showed once the tab strip's
 /// fill sets off toward another (ms, [`Lag`]): a quarter of the fill's way.
@@ -152,6 +173,41 @@ struct Motion {
 	ghosts: Vec<NodeId>,
 	/// The end.
 	timer:  Option<TimerId>,
+	/// A tab switch sliding: `held` are the tab leaving.
+	slide:  Option<Slide>,
+}
+
+/// A tab switch on the carousel (Tiles, [`slide_way`]): the tab leaving
+/// travels from `from` to `to` (px off its place along the stage, `to` a
+/// stage width away) as the new one comes in beside it, a stage width
+/// behind, to its place. The tab leaving stays laid out (`Motion::held`)
+/// as it last showed: its classes, its grids' last frames.
+#[derive(Clone, Copy, Debug)]
+struct Slide {
+	/// When it began (document ms).
+	start: f64,
+	/// Where the tab leaving began (px off its place).
+	from:  f32,
+	/// Where it ends.
+	to:    f32,
+}
+
+impl Slide {
+	/// Where the tab coming in stands at `now` (px off its place).
+	fn at(self, now: f64) -> f32 {
+		let eased = slide_ease((now - self.start) / SLIDE_MS);
+		(self.from - self.to) * (1.0 - eased as f32)
+	}
+}
+
+/// What the next tab switch's cause knows about its slide that the tabs'
+/// order does not ([`head`], [`carry`]); every [`sync`] takes it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Heading {
+	/// The switch steps through the tabs this way, wrapping (1: the next).
+	step: Option<isize>,
+	/// Where the tab leaving stands (px off its place).
+	from: Option<f32>,
 }
 
 /// A tab switch the stage lags behind the tab strip ([`lag`]): it shows
@@ -674,6 +730,8 @@ pub struct Stage {
 	motion:     Option<Motion>,
 	/// A tab switch the stage still lags behind.
 	lag:        Option<Lag>,
+	/// The next tab switch's slide, as its cause set it up.
+	heading:    Heading,
 	/// The pane warming up out of sight.
 	warming:    Option<Warming>,
 	/// When the next warm-up may start (document ms).
@@ -1697,6 +1755,59 @@ pub(super) fn lag(app: &mut Tern) {
 	app.ui.wake_at(due);
 }
 
+/// Whether tab switches slide on the carousel ([`Slide`]): Tiles, Slide
+/// between tabs on (Settings › Appearance), motion not reduced. The tab
+/// swipe hands its release over to it ([`carry`]).
+pub(super) fn slides(app: &Tern) -> bool {
+	app.session.settings.tab_slide
+		&& !app.ui.reduced_motion
+		&& super::shell::layout(app) == Some(crate::settings::Layout::Tiles)
+}
+
+/// The next tab switch steps `step` through the tabs (⇧⌘] / ⇧⌘[, the tab
+/// swipe): its slide runs that way, past either end too, whatever the
+/// tabs' order says.
+pub(super) const fn head(app: &mut Tern, step: isize) {
+	app.stage.heading.step = Some(step);
+}
+
+/// The next tab switch's slide starts with the tab leaving `x` px off its
+/// place (where a swipe's fingers left the stage), not at rest.
+pub(super) const fn carry(app: &mut Tern, x: f32) {
+	app.stage.heading.from = Some(x);
+}
+
+/// Which way the switch from `old` to `new` slides on the carousel: 1 when
+/// the new tab comes in from the right (the next one, or `step`'s way),
+/// -1 from the left; `None` when it shows at once. It does in other
+/// layouts, under reduced motion, with the overview up or a divider held,
+/// when the tab leaving closed, and when either tab floats a picture in
+/// picture, a glimpse or holds a browser page (a native view that a
+/// transform does not move).
+fn slide_way(app: &Tern, old: &Laid, new: &Laid, step: Option<isize>) -> Option<f32> {
+	if !slides(app)
+		|| app.stage.drag.is_some()
+		|| super::peek::is_open(app)
+		|| super::peek::zooming(app)
+	{
+		return None;
+	}
+	let plain = |laid: &Laid| {
+		!laid.panes.is_empty()
+			&& laid.panes.iter().all(|&(id, _)| app.stage.web(id).is_none())
+			&& app
+				.session
+				.tab_by_id(laid.tab)
+				.is_some_and(|t| t.pips.is_empty() && t.glimpse.is_none())
+	};
+	if !plain(old) || !plain(new) {
+		return None;
+	}
+	let at = |tab: u64| app.session.tabs.iter().position(|t| t.id == tab);
+	let ahead = step.map_or_else(|| at(new.tab) > at(old.tab), |step| step > 0);
+	Some(if ahead { 1.0 } else { -1.0 })
+}
+
 /// Whether the stage lags a tab switch ([`Lag`]).
 pub(super) const fn lagging(app: &Tern) -> bool {
 	app.stage.lag.is_some()
@@ -1935,6 +2046,7 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_sync").entered();
+	let heading = std::mem::take(&mut app.stage.heading);
 	sync_face(app);
 	app.session.fit(floor(app));
 	// The headers' git parts: read the directories now on screen.
@@ -1966,7 +2078,15 @@ pub fn sync(app: &mut Tern) {
 	let mut paths: Vec<(u64, Path)> = Vec::new();
 	let mut exits: Vec<(u64, Path)> = Vec::new();
 	let mut ms = MOVE_MS;
+	let mut slid = false;
 	if laid != app.stage.laid {
+		// A slide under way hands the next its tab where it stands.
+		let carried = app
+			.stage
+			.motion
+			.as_ref()
+			.and_then(|m| m.slide)
+			.map(|s| s.at(app.ui.now));
 		end_motion(app);
 		let before = app.stage.laid.take();
 		// A tab leaving the stage keeps the frame it last showed as its
@@ -2002,6 +2122,21 @@ pub fn sync(app: &mut Tern) {
 			} else {
 				MOVE_MS
 			};
+		} else if let (Some(old), Some(new)) = (&before, &laid)
+			&& old.tab != new.tab
+			&& let Some(sign) = slide_way(app, old, new, heading.step)
+		{
+			let w = app.ui.box_size(app.stage.root).w;
+			if w > 0.0 {
+				let from = heading.from.or(carried).unwrap_or(0.0);
+				let slide = Slide { start: app.ui.now, from, to: -sign * w };
+				app.stage.motion = Some(Motion {
+					held: old.panes.clone(),
+					slide: Some(slide),
+					..Motion::default()
+				});
+				slid = true;
+			}
 		}
 		app.stage.laid.clone_from(&laid);
 		if !paths.is_empty() || !exits.is_empty() {
@@ -2077,6 +2212,7 @@ pub fn sync(app: &mut Tern) {
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
 	let held = app.stage.motion.as_ref().map_or_default(|m| m.held.clone());
+	let sliding = app.stage.motion.as_ref().is_some_and(|m| m.slide.is_some());
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
@@ -2171,6 +2307,10 @@ pub fn sync(app: &mut Tern) {
 			}
 			continue;
 		};
+		// The tab sliding out keeps the look it last showed.
+		if sliding && placed(&rects).is_none() {
+			continue;
+		}
 		let on = worn.focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
 		ui.toggle_class(view.root, "glimpse", glimpsed);
@@ -2300,6 +2440,9 @@ pub fn sync(app: &mut Tern) {
 	}
 	if !paths.is_empty() || !ghosts.is_empty() {
 		start_motion(app, &paths, &exits, &ghosts, ms);
+	}
+	if slid {
+		start_slide(app);
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
@@ -2551,6 +2694,56 @@ fn start_motion(
 	motion.timer = Some(timer);
 }
 
+/// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
+/// (the held panes) and the tab shown travel together, clipped to the
+/// stage (`.sliding`, stage.css); [`end_motion`] when it ends.
+fn start_slide(app: &mut Tern) {
+	let Some(motion) = &app.stage.motion else {
+		return;
+	};
+	let Some(slide) = motion.slide else {
+		return;
+	};
+	let roots = |panes: &[(u64, Rect)]| -> Vec<NodeId> {
+		panes
+			.iter()
+			.filter_map(|&(id, _)| app.stage.pane_root(id))
+			.collect()
+	};
+	let leaving = roots(&motion.held);
+	let coming = roots(app.stage.laid.as_ref().map_or_default(|l| l.panes.as_slice()));
+	// The exponential, sampled a keyframe per 120 Hz frame and played
+	// linearly ([`slide_ease`]).
+	let samples = (SLIDE_MS / 1000.0 * SAMPLE_HZ).ceil() as usize;
+	let curve: Vec<f32> = (0..=samples)
+		.map(|i| slide_ease(i as f64 / samples as f64) as f32)
+		.collect();
+	let t = timing(SLIDE_MS, TimingFunction::Linear, Fill::Both);
+	let go = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, from: f32, to: f32| {
+		let at = |p: &f32| {
+			let x = from + (to - from) * p;
+			Frame::new().set(Property::Transform, translate(f64::from(x), 0.0))
+		};
+		ui.animate(node, frames(curve.iter().map(at)), t)
+	};
+	let mut anims = Vec::with_capacity(leaving.len() + coming.len());
+	for node in leaving {
+		anims.push(go(&mut app.ui, node, slide.from, slide.to));
+	}
+	for node in coming {
+		anims.push(go(&mut app.ui, node, slide.from - slide.to, 0.0));
+	}
+	app.ui.add_class(app.stage.root, "sliding");
+	let timer = app.ui.after(SLIDE_MS, |app: &mut Tern| {
+		end_motion(app);
+		app.render();
+	});
+	if let Some(motion) = &mut app.stage.motion {
+		motion.anims = anims;
+		motion.timer = Some(timer);
+	}
+}
+
 /// Grows the panes on screen out of the stage's old box `was` (viewport
 /// px) into the larger one it now has, over `ms`.
 ///
@@ -2721,6 +2914,9 @@ pub fn end_motion(app: &mut Tern) {
 	}
 	for ghost in motion.ghosts {
 		app.ui.remove(ghost);
+	}
+	if motion.slide.is_some() {
+		app.ui.remove_class(app.stage.root, "sliding");
 	}
 }
 

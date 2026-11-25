@@ -411,6 +411,9 @@ pub struct Settings {
 	pub contrast:                Contrast,
 	/// Window chrome.
 	pub layout:                  Layout,
+	/// Tiles' tab switches slide on a carousel (`view/stage.rs` `Slide`);
+	/// off, tabs swap at once.
+	pub tab_slide:               bool,
 	/// The terminal's font size (px, within [`FONT_RANGE`]; Settings ›
 	/// Appearance › Font): the grid, and the text drawn in its face beside
 	/// it (editors, diffs, notebooks, programs' native views).
@@ -1034,6 +1037,7 @@ impl Default for Settings {
 			close_empty_sessions:    false,
 			contrast:                Contrast::default(),
 			layout:                  Layout::default(),
+			tab_slide:               true,
 			font_size:               DEFAULT_FONT,
 			ui_font_size:            None,
 			font_family:             String::new(),

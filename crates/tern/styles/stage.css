@@ -23,6 +23,12 @@
 	left: 0;
 	bottom: max(0px, calc(var(--tn-home-clear) - var(--tn-pad-y)));
 	right: 0;
+	/* a tab switch sliding on Tiles' carousel (view/stage.rs `Slide`): the
+	   tab leaving and the one coming in pass the stage's edges, not the
+	   tab column's or the Files pane's */
+	&.sliding {
+		clip-path: inset(0);
+	}
 }
 
 /* ---------- panes */
