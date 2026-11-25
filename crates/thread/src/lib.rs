@@ -375,7 +375,8 @@ impl Builder {
 /// background, `pool(q).scope(..)` / `pool(q).join(..)` fork and wait (use
 /// [`fan_out`] when a frame is waiting), and `pool(q).install(..)` runs rayon's
 /// parallel iterators on this pool instead of rayon's global one. A panic
-/// from `spawn` is logged; `scope`, `join` and `install` re-raise it to the caller.
+/// from `spawn` is logged; `scope`, `join` and `install` re-raise it to the
+/// caller.
 ///
 /// # Panics
 ///
@@ -394,8 +395,9 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 	}
 }
 
-/// Runs `job` on every item and returns when all ran: the calling thread starts on them
-/// at once and idle threads of `qos`'s pool take what it has not started.
+/// Runs `job` on every item and returns when all ran: the calling thread starts
+/// on them at once and idle threads of `qos`'s pool take what it has not
+/// started.
 ///
 /// Use this for short CPU-bound work on a thread that a frame waits on.
 /// `pool(qos).scope(..)` parks a caller outside the pool until a worker picks

@@ -45,9 +45,9 @@
 //! directories are there. The login shell asked for its `PATH` is not one
 //! of them: the process asks it once, in the user's home.
 
-use std::{borrow::Cow, process::Command};
 #[cfg(windows)]
 use std::sync::OnceLock;
+use std::{borrow::Cow, process::Command};
 #[cfg(unix)]
 use std::{
 	env::var_os,
@@ -287,7 +287,9 @@ pub fn command(program: &str, args: &[&str]) -> Option<Command> {
 	#[cfg(not(unix))]
 	let mut command = Command::new(program);
 	if let Some(env) = env {
-		command.env_clear().envs(env.iter().map(|(key, value)| (key, value)));
+		command
+			.env_clear()
+			.envs(env.iter().map(|(key, value)| (key, value)));
 	}
 	command.args(args);
 	Some(command)

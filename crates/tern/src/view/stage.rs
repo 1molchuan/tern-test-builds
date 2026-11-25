@@ -3616,7 +3616,8 @@ pub fn fit(app: &mut Tern) {
 
 /// Gives the live panes the sizes their grids planned
 /// ([`stencil_termview::Resize::apply`]). The caller starts rewrapping
-/// immediately, with idle interactive workers helping when several panes resize.
+/// immediately, with idle interactive workers helping when several panes
+/// resize.
 fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 	use stencil_thread::Qos;
 	let jobs: Vec<_> = session
@@ -3627,8 +3628,8 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 			Some((pane.term.as_mut()?, planned.fit.resize?))
 		})
 		.collect();
-	let _span = (jobs.len() > 1)
-		.then(|| tracing::trace_span!("pane_resizes", count = jobs.len()).entered());
+	let _span =
+		(jobs.len() > 1).then(|| tracing::trace_span!("pane_resizes", count = jobs.len()).entered());
 	stencil_thread::fan_out(Qos::Interactive, jobs, |(term, resize)| resize.apply(term));
 }
 
