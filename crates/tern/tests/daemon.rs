@@ -657,7 +657,8 @@ fn fake_omp(dir: &Path, build: OmpBuild) -> PathBuf {
 	let script = format!(
 		r#"#!/bin/sh
 here=$(dirname "$0")
-if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$here/argv"; fi
+# Written whole, then renamed: a reader never sees it half written.
+if [ $# -gt 0 ]; then printf '%s\n' "$@" > "$here/argv.part" && mv "$here/argv.part" "$here/argv"; fi
 file=$(printf %s "$here/session.jsonl" | base64 | tr -d '\n')
 {restore}
 printf '\033]1337;SetUserVar=omp_session_file=%s\007' "$file"
