@@ -1488,10 +1488,27 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 	let mut a = window();
 	let (client, welcome) = connect(&d.socket);
 	a.attach(client, welcome);
-	a.publish();
+	let first = a.tab().expect("A's initial tab").id;
+	// Publish is asynchronous. B must join A's existing layout, not create
+	// an independent default tab if its hello reaches the daemon first.
+	eventually("the daemon publishing A's initial tab", || {
+		a.poll();
+		a.publish();
+		watcher
+			.updates()
+			.into_iter()
+			.find_map(|update| match update {
+				Update::Layout { json, .. } => {
+					let layout = serde_json::from_str::<serde_json::Value>(&json).expect("layout");
+					(layout["tabs"][0]["id"].as_u64() == Some(first)).then_some(())
+				},
+				_ => None,
+			})
+	});
 	let mut b = window();
 	let (client, welcome) = connect(&d.socket);
 	b.attach(client, welcome);
+	assert_eq!(b.tab().map(|tab| tab.id), Some(first), "B joined A's initial tab");
 	// A opens a tab and shows it; B takes the tab and keeps showing its own.
 	// Both windows poll and publish as they do every frame: a write the
 	// daemon refused (its structure moved on meanwhile, as when a new pane's
@@ -1512,6 +1529,8 @@ fn two_windows_showing_different_tabs_do_not_echo_each_others_structure() {
 		exchange(&mut a, &mut b);
 		(b.tabs.len() == 2 && a.tabs.len() == 2).then_some(())
 	});
+	assert_eq!(b.tab().map(|tab| tab.id), Some(first), "B kept its selection");
+	assert_ne!(a.tab().expect("A shows its new tab").id, first);
 	// Once they agree, nothing more goes back and forth between them.
 	let settle = Instant::now() + Duration::from_millis(300);
 	while Instant::now() < settle {
