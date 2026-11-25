@@ -22,11 +22,12 @@ const BUILT_IN: &[&str] = &["claude", "codex", "copilot"];
 #[sides(crate::settings::side)]
 pub struct AgentSettings {
 	/// Typing an agent CLI (`claude`, `codex`, …) in a Tern shell opens it
-	/// as an ACP chat in Tern instead of the agent's own interface. Shells
-	/// started while it is on wrap the CLIs (`TERN_ACP=1`); off, typing one
-	/// runs it untouched.
+	/// as an ACP chat in Tern instead of the agent's own interface. `None`
+	/// until the user answers: the first agent CLI typed in a pane asks once
+	/// and the answer stands (a shell started before it still wraps the
+	/// CLIs, `TERN_ACP`). `Some(false)` runs one untouched.
 	#[side(host)]
-	pub auto_acp:               bool,
+	pub auto_acp:               Option<bool>,
 	/// Built-in agent ids that keep their own interface when typed.
 	#[side(host)]
 	pub keep_tui:               Vec<String>,
@@ -69,7 +70,7 @@ pub struct AgentSettings {
 impl Default for AgentSettings {
 	fn default() -> Self {
 		Self {
-			auto_acp:               false,
+			auto_acp:               None,
 			keep_tui:               Vec::new(),
 			custom:                 Vec::new(),
 			mcp:                    Vec::new(),
@@ -429,6 +430,13 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl AgentSettings {
+	/// Whether typed agent CLIs open as Tern's chats: the user's answer, or
+	/// off while they have not made one ([`Self::auto_acp`] is `None`, so the
+	/// first one typed asks once).
+	pub fn opens_chats(&self) -> bool {
+		self.auto_acp.unwrap_or(false)
+	}
+
 	/// Drops custom agents with an invalid or built-in id, a blank command,
 	/// or an id an earlier one already took, and MCP servers with a
 	/// [`McpServer::problem`] or a name an earlier one already took.

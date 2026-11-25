@@ -278,15 +278,24 @@ pub fn push_line(app: &Tern) -> Option<String> {
 /// (`own_tools`), each on its own labeled row.
 #[cfg(desktop)]
 fn acp_chats(app: &mut Tern) {
+	// A pane may have answered the first-run question when an agent CLI was
+	// typed; show what it saved (the answer is the host's) while this window
+	// has not answered itself.
+	if super::remote::host(app).is_none()
+		&& host_agents(app).auto_acp.is_none()
+		&& let Some(saved) = crate::settings::Settings::load().agents.auto_acp
+	{
+		host_agents(app).auto_acp = Some(saved);
+	}
 	let sec = section(app, "ACP chats");
 	switch(
 		app,
 		sec,
 		"Open agent commands as ACP chats",
-		"Typing claude, codex or copilot in a new Tern shell opens it in Tern's chat over ACP. \
-		 `command claude` runs its own interface.",
-		|s| s.agents.auto_acp,
-		|s, v| s.agents.auto_acp = v,
+		"Typing claude, codex or copilot in a new Tern shell opens it in Tern's chat over ACP; \
+		 the first one asks once. `command claude` runs its own interface.",
+		|s| s.agents.opens_chats(),
+		|s, v| s.agents.auto_acp = Some(v),
 	);
 	switch(
 		app,

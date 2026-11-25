@@ -155,7 +155,7 @@ mod tests {
 	#[test]
 	fn host_part_carries_host_leaves_only_and_applies_back() {
 		let mut there = Settings { shell: String::from("/bin/zsh"), ..Settings::default() };
-		there.agents.auto_acp = true;
+		there.agents.auto_acp = Some(true);
 		there.agents.notify_turn_finished = true;
 		there.font_size = 20;
 		let part = host_part(&there);
@@ -168,7 +168,7 @@ mod tests {
 		let mut here = Settings::default();
 		apply_host(&mut here, &part).expect("host keys");
 		assert_eq!(here.shell, "/bin/zsh");
-		assert!(here.agents.auto_acp);
+		assert_eq!(here.agents.auto_acp, Some(true));
 		assert!(!here.agents.notify_turn_finished, "viewer leaves stay");
 		assert_eq!(here.font_size, Settings::default().font_size);
 	}

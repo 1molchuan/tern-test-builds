@@ -35,7 +35,8 @@ pub const ENV_CAPTURE_ENV: &str = "TERN_ENV_CAPTURE";
 pub const EXE_ENV: &str = "TERN_EXE";
 
 /// Pane environment variable naming the `tern` executable ([`crate::exe`])
-/// while [`agents::AgentSettings::auto_acp`] is on.
+/// while typed agent CLIs are wrapped ([`acp_var`]: until the user answers
+/// the first-run question with "no").
 ///
 /// The shell integration then wraps agent CLIs (`claude`, `codex`, …) to
 /// open as ACP chats through it (`$TERN_ACP acp --typed=claude …`).
@@ -45,10 +46,12 @@ pub const ACP_ENV: &str = "TERN_ACP";
 /// agent CLIs open as ACP chats (`tern` when it can't be found), empty
 /// otherwise, so a pane never inherits it.
 pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
-	let value = if agents.auto_acp {
-		crate::exe().unwrap_or("tern")
-	} else {
+	// Wrapped until the user has answered with "no" (`Some(false)`): the
+	// pane's `tern acp --typed` asks once, or opens the chat.
+	let value = if agents.auto_acp == Some(false) {
 		""
+	} else {
+		crate::exe().unwrap_or("tern")
 	};
 	(String::from(ACP_ENV), String::from(value))
 }

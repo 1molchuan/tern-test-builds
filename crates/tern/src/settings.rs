@@ -1588,7 +1588,12 @@ fn keep_unread(
 					continue;
 				}
 				let read = serde_json::from_value::<Settings>(nest(path, &key, value.clone()));
-				if !matches!(read, Ok(read) if read != *base) {
+				// A once-answered question ([`ANSWERED_ELSEWHERE`]) keeps
+				// the file's answer even where these settings read it as
+				// theirs.
+				if !matches!(read, Ok(read) if read != *base)
+					|| ANSWERED_ELSEWHERE.contains(&dotted(path, &key).as_str())
+				{
 					changes.insert(key.clone(), value);
 				}
 			},
@@ -1600,6 +1605,11 @@ fn keep_unread(
 /// a save drops them, so a successor the user changed since (an emptied
 /// widget bar) is not migrated again.
 const RETIRED: &[&str] = &["status_bar", "dim_unfocused"];
+
+/// Preferences a process answers once and every other keeps: a save that has
+/// not answered the first-run agent-CLI question leaves the file's answer
+/// alone, whichever window or pane wrote it (`agents.auto_acp`).
+const ANSWERED_ELSEWHERE: &[&str] = &["agents.auto_acp"];
 
 /// `changes` ([`Settings::changes`]) with what the file's previous `old`
 /// text holds that the settings did not read ([`keep_unread`]).
