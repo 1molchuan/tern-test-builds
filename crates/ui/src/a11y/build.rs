@@ -299,6 +299,9 @@ struct Ctx {
 	menu:      bool,
 	/// Inside `article`, `aside`, `main`, `nav` or `section`.
 	sectioned: bool,
+	/// A child of a virtual container ([`crate::items`]): an item the engine
+	/// mounts and unmounts at either end of its window.
+	item:      bool,
 }
 
 /// What a node's children's geometry derives from.
@@ -1495,6 +1498,7 @@ impl<'a> Walk<'a> {
 			menu:      ctx.menu || self.doc.a11y.listeners(id).pointer_down(),
 			sectioned: ctx.sectioned
 				|| matches!(tag, Tag::Article | Tag::Aside | Tag::Main | Tag::Nav | Tag::Section),
+			item:      self.doc.virtuals.contains_key(&id),
 		}
 	}
 
@@ -1728,12 +1732,16 @@ impl<'a> Walk<'a> {
 		}
 		let kids = self.cache.scratch.kids.split_off(start);
 		let generic = role == Role::GenericContainer;
-		let out = if generic && !rootable && runs.is_empty() && silent(&node) {
+		let out = if generic && !rootable && !ctx.item && runs.is_empty() && silent(&node) {
 			// Adapters skip generic containers: one that neither places its
 			// content (a space root) nor says anything is left out, its
 			// content joining its nearest exposed ancestor's, which keeps
 			// the platform's tree shallow and a growing container's bounds
-			// out of updates.
+			// out of updates. A virtual container's item stays while it has
+			// content (the adapters still skip it): its window moving then
+			// re-indexes the platform's items, where its content joining one
+			// long list would re-index every node after the change, and a
+			// change inside it sends it rather than that list.
 			Out::Ignored(kids)
 		} else if generic && kids.is_empty() && node.label().is_none() {
 			// Nothing to say (spacers, decorative painter icons).
@@ -2643,6 +2651,118 @@ mod update_tests {
 		let visited = &app.ui.a11y.cache.scratch.visited;
 		assert!(visited.contains(&text), "the changed node is rebuilt");
 		assert!(visited.iter().all(|node| chain.contains(node)), "{visited:?} outside {chain:?}");
+	}
+
+	/// Counts what an applied update changes in the platform's tree.
+	#[derive(Default)]
+	struct Count {
+		added:   usize,
+		updated: usize,
+		removed: usize,
+	}
+
+	impl TreeChangeHandler for Count {
+		fn node_added(&mut self, _: &NodeRef) {
+			self.added += 1;
+		}
+
+		fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {
+			self.updated += 1;
+		}
+
+		fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+
+		fn node_removed(&mut self, _: &NodeRef) {
+			self.removed += 1;
+		}
+	}
+
+	/// The nodes the platform holds, by id.
+	fn held(platform: &Tree) -> BTreeMap<AkId, Node> {
+		let mut held = BTreeMap::new();
+		let mut stack = vec![platform.state().root()];
+		while let Some(node) = stack.pop() {
+			held.insert(node.locate().0, node.data().clone());
+			stack.extend(node.children());
+		}
+		held
+	}
+
+	/// Mounts a code row reading `text` in three spans: the row and its
+	/// spans' parent.
+	fn code_row(ui: &mut Ui<App>, text: &str) -> (NodeId, NodeId) {
+		let row = ui.create(Tag::Div);
+		let line = ui.create(Tag::Span);
+		ui.append(row, line);
+		tokens(ui, line, text);
+		(row, line)
+	}
+
+	/// Fills `line` with three spans reading `text`, as a highlighter paints
+	/// a line again.
+	fn tokens(ui: &mut Ui<App>, line: NodeId, text: &str) {
+		ui.clear_children(line);
+		for k in 0..3 {
+			let token = ui.create(Tag::Span);
+			ui.append_text(token, &format!("{text}.{k}"));
+			ui.append(line, token);
+		}
+	}
+
+	#[test]
+	fn a_change_in_a_virtual_list_sends_its_item_and_a_moving_window_reindexes_items() {
+		let (mut app, main, _) = app(0);
+		app.ui.set_style(main, "display:block;height:400px;overflow:auto");
+		let list = app.ui.create(Tag::Div);
+		app.ui.append(main, list);
+		app.ui.set_uniform_items(list, 1000, 20.0);
+		app.ui.flush();
+		let window = app.ui.wanted_items(list);
+		let mut rows: Vec<(NodeId, NodeId)> =
+			window.clone().map(|i| code_row(&mut app.ui, &format!("line {i}"))).collect();
+		for &(row, _) in &rows {
+			app.ui.append(list, row);
+		}
+		let mount = |app: &mut App, first: usize, rows: &[(NodeId, NodeId)]| {
+			let els: Vec<NodeId> = rows.iter().map(|&(row, _)| row).collect();
+			app.ui.set_mounted_items(list, first, &els);
+			app.ui.update(0.0);
+		};
+		mount(&mut app, window.start, &rows);
+		assert!(rows.len() >= 20, "a window of {} rows", rows.len());
+		let first = app.ui.accessibility_update(Some("T"), false).expect("first tree");
+		let mut platform = Tree::new(first, true);
+
+		// A highlighter paints one line again: new spans, new text nodes.
+		tokens(&mut app.ui, rows[7].1, "edited");
+		app.ui.update(0.0);
+		let update = app.ui.accessibility_update(Some("T"), false).expect("changed");
+		let sent: Vec<usize> = update.nodes.iter().map(|(_, n)| n.children().len()).collect();
+		assert!(sent.len() <= 4 && sent.iter().all(|&kids| kids <= 3), "sent {sent:?}");
+		let values: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.value()).collect();
+		assert_eq!(values, ["edited.0", "edited.1", "edited.2"]);
+		platform.update_and_process_changes(update, &mut Quiet);
+		assert_eq!(held(&platform), fresh(&app));
+
+		// The window moves on: its first row leaves, one joins at its end.
+		let (gone, _) = rows.remove(0);
+		app.ui.remove(gone);
+		let end = window.end;
+		let joined = code_row(&mut app.ui, &format!("line {end}"));
+		app.ui.append(list, joined.0);
+		rows.push(joined);
+		mount(&mut app, window.start + 1, &rows);
+		let update = app.ui.accessibility_update(Some("T"), false).expect("moved");
+		let mut count = Count::default();
+		platform.update_and_process_changes(update, &mut count);
+		assert_eq!((count.added, count.removed), (4, 4), "a row and its three labels each way");
+		assert!(
+			count.updated <= rows.len() + 1,
+			"{} updated for {} rows: the rows move up one place, their content stays",
+			count.updated,
+			rows.len()
+		);
+		assert_eq!(held(&platform), fresh(&app));
 	}
 
 	#[test]

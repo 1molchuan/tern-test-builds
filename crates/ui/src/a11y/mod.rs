@@ -19,8 +19,11 @@
 //!   focusable become groups, generic scroll containers scroll views; other
 //!   generic elements are left out (their content joins their nearest exposed
 //!   ancestor's, as platform adapters would flatten them) unless they are space
-//!   roots (below) or carry a name, a description, a live region or a busy
-//!   state.
+//!   roots (below), items of a virtual container ([`crate::items`]) with
+//!   content (adapters flatten them still; the platform's tree keeps each
+//!   item's content under it, so the window moving re-indexes items, not
+//!   every node inside them) or carry a name, a description, a live region or
+//!   a busy state.
 //! - Names follow accname: `aria-labelledby` > `aria-label` > native
 //!   (`<label>`, `alt`, a field's `title` then `placeholder`) > content (for
 //!   name-from-content roles: buttons, links, headings, cells, menu items,

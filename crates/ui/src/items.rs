@@ -1002,6 +1002,8 @@ impl Document {
 				crate::memo::leaving(self, container);
 				self.virtuals.remove(&container);
 				crate::memo::dropped(&mut self.memos, container);
+			} else {
+				self.virtual_toggled(container);
 			}
 			crate::memo::arrived(self, container);
 		}
@@ -1017,6 +1019,13 @@ impl Document {
 			e.resume(old);
 			self.items_changed(container);
 		}
+	}
+
+	/// `container` became or stopped being a virtual container: the
+	/// accessibility tree exposes its items ([`crate::a11y`]) or no longer.
+	fn virtual_toggled(&mut self, container: NodeId) {
+		let nodes = self.nodes.len();
+		self.a11y.record(container, crate::a11y::Change::Node, nodes);
 	}
 
 	/// A change to `container`'s items: the next flush checks its window.
@@ -1082,6 +1091,7 @@ impl Document {
 			// its zoom first) lays out again with its extent.
 			Entry::Vacant(e) => {
 				e.insert(Virtual::new(model));
+				self.virtual_toggled(container);
 			},
 		}
 		self.items_changed(container);
@@ -1115,6 +1125,7 @@ impl Document {
 		crate::memo::leaving(self, container);
 		if self.virtuals.remove(&container).is_some() {
 			crate::memo::dropped(&mut self.memos, container);
+			self.virtual_toggled(container);
 			self.mark_layout(container);
 		}
 	}

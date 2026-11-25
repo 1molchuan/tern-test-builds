@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Watching omp stream a long file into a code block no longer keeps your CPU busy
+- Long code blocks no longer stutter as they stream or scroll while VoiceOver or another app that reads the screen is running
 
 ### Fixed
 
