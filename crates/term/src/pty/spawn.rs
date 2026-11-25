@@ -49,26 +49,7 @@ use libc::c_char;
 #[cfg(target_os = "macos")]
 use parking_lot::Mutex;
 
-use super::TermError;
-
-/// A program to start on a pseudoterminal.
-pub(crate) struct Command<'a> {
-	/// The program: a path when it holds a `/` (a relative one from the
-	/// working directory), else a name looked up in the environment's
-	/// `PATH`. The program's `argv[0]` as given.
-	pub program: &'a str,
-	/// Its arguments, without the program itself.
-	pub args:    &'a [String],
-	/// The working directory; the environment's `HOME` when it is not a
-	/// directory (a pane opened in a folder since deleted).
-	pub cwd:     &'a Path,
-	/// The whole environment.
-	pub env:     &'a [(OsString, OsString)],
-	/// The pseudoterminal's width in cells.
-	pub cols:    u16,
-	/// The pseudoterminal's height in cells.
-	pub rows:    u16,
-}
+use super::{Spawn, TermError};
 
 /// A program [`start`] started.
 pub(crate) struct Started {
@@ -87,7 +68,7 @@ pub(crate) struct Started {
 /// a NUL byte, no process can be created, or the child fails a step before
 /// `exec` (the directory vanished, the program cannot be executed), with
 /// the step and the system's reason.
-pub(crate) fn start(command: &Command<'_>) -> Result<Started, TermError> {
+pub(crate) fn start(command: &Spawn<'_>) -> Result<Started, TermError> {
 	let failed = |reason: String| TermError::Spawn { program: command.program.to_owned(), reason };
 	let (master, slave) =
 		open(command.cols, command.rows).map_err(|e| TermError::Open(e.to_string()))?;
@@ -490,26 +471,25 @@ impl Plan {
 	/// # Errors
 	/// When a string holds a NUL byte, or the slave has no name.
 	fn new(
-		command: &Command<'_>,
+		command: &Spawn<'_>,
 		program: &Path,
 		cwd: &Path,
 		master: &OwnedFd,
 		slave: &OwnedFd,
 	) -> io::Result<Self> {
-		let c = |bytes: &[u8]| CString::new(bytes).map_err(io::Error::other);
-		let path = c(program.as_os_str().as_bytes())?;
-		let mut strings = Vec::with_capacity(command.args.len() + command.env.len() + 2);
-		strings.push(c(command.program.as_bytes())?);
+		let path = CString::new(program.as_os_str().as_bytes())?;
+		let mut strings = Vec::with_capacity(command.args.len() + command.env.len() + 1);
+		strings.push(CString::new(command.program)?);
 		for arg in command.args {
-			strings.push(c(arg.as_bytes())?);
+			strings.push(CString::new(arg.as_str())?);
 		}
 		let args = strings.len();
 		for (key, value) in command.env {
-			let mut pair = Vec::with_capacity(key.len() + value.len() + 1);
+			let mut pair = Vec::with_capacity(key.len() + value.len() + 2);
 			pair.extend_from_slice(key.as_bytes());
 			pair.push(b'=');
 			pair.extend_from_slice(value.as_bytes());
-			strings.push(c(&pair)?);
+			strings.push(CString::new(pair)?);
 		}
 		let null = || ptr::null::<c_char>();
 		let argv = strings[..args]
@@ -536,7 +516,7 @@ impl Plan {
 			argv,
 			script,
 			envp,
-			cwd: c(cwd.as_os_str().as_bytes())?,
+			cwd: CString::new(cwd.as_os_str().as_bytes())?,
 			limit: limit(),
 			#[cfg(target_os = "linux")]
 			tty: slave_name(master)?,
@@ -671,7 +651,11 @@ unsafe fn prepare(plan: &mut Plan) -> Failure {
 			return Failure::now(Step::Terminal);
 		}
 		for stream in 0..3 {
-			if libc::dup2(tty, stream) == -1 {
+			// dup2 clears close-on-exec unless source and destination are
+			// the same descriptor (possible if the parent had closed stdio).
+			if libc::dup2(tty, stream) == -1
+				|| (tty == stream && libc::fcntl(stream, libc::F_SETFD, 0) == -1)
+			{
 				return Failure::now(Step::Streams);
 			}
 		}
@@ -748,6 +732,9 @@ unsafe fn close_listed() {
 				std::mem::size_of_val(&buf),
 			);
 			let Ok(read) = usize::try_from(read) else {
+				if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+					continue;
+				}
 				break;
 			};
 			if read == 0 {

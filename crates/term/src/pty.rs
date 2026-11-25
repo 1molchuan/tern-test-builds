@@ -22,10 +22,14 @@
 //!
 //! wasm32 has no pseudoterminals or processes: there every terminal is remote.
 
+#[cfg(windows)]
+pub(crate) mod conpty;
 #[cfg(any(windows, test))]
 mod conpty_input;
 #[cfg(any(windows, test))]
 mod conpty_output;
+#[cfg(native)]
+pub(crate) mod env;
 mod parse;
 #[cfg(unix)]
 mod poller;
@@ -45,6 +49,7 @@ mod windows;
 #[cfg(native)]
 use std::{
 	borrow::Cow,
+	ffi::OsString,
 	path::{Path, PathBuf},
 };
 use std::{
@@ -62,6 +67,8 @@ use parking_lot::Mutex;
 use stencil_thread::Wake;
 use web_time::Instant;
 
+#[cfg(native)]
+use self::env::Env;
 #[cfg(unix)]
 use self::unix::Local;
 #[cfg(windows)]
@@ -178,6 +185,26 @@ pub struct SpawnOptions<'a> {
 	/// tells each pane who started it and where to ask; [`PATH_PREPEND_ENV`]
 	/// keeps directories first on `PATH`).
 	pub env:               &'a [(String, String)],
+}
+
+#[cfg(native)]
+impl<'a> SpawnOptions<'a> {
+	/// Runs `program` directly, with shell integration and the inherited
+	/// environment.
+	pub fn new(program: &'a str, args: &'a [&'a str], cwd: &'a Path, cols: u16, rows: u16) -> Self {
+		Self {
+			program,
+			args,
+			launcher: &[],
+			cwd,
+			cols,
+			rows,
+			config: Config::default(),
+			shell_integration: ShellIntegration::Enabled,
+			base_env: None,
+			env: &[],
+		}
+	}
 }
 
 /// The variable naming directories (a `PATH`-style list) a spawn wants first
@@ -487,22 +514,19 @@ enum Backend {
 
 /// A program for a platform's `Local::spawn`.
 #[cfg(native)]
-struct Spawn<'a> {
+pub(crate) struct Spawn<'a> {
 	/// The program: a path, or a name looked up in `PATH`.
-	program: &'a str,
+	pub(crate) program: &'a str,
 	/// Its arguments, without the program itself.
-	args:    &'a [String],
+	pub(crate) args:    &'a [String],
 	/// The working directory.
-	cwd:     &'a Path,
-	/// Variables set over the environment (the last of a name wins).
-	env:     &'a [(String, String)],
-	/// Whether the environment starts from this process's, else from `env`
-	/// alone.
-	inherit: bool,
+	pub(crate) cwd:     &'a Path,
+	/// The whole environment.
+	pub(crate) env:     &'a [(OsString, OsString)],
 	/// The initial width in cells.
-	cols:    u16,
+	pub(crate) cols:    u16,
 	/// The initial height in cells.
-	rows:    u16,
+	pub(crate) rows:    u16,
 }
 
 /// A host's surface-clock sample, in monotonic milliseconds.
@@ -606,21 +630,7 @@ impl Terminal {
 	#[cfg(native)]
 	pub fn spawn(cwd: &Path, cols: u16, rows: u16, wake: Wake) -> Result<Self, TermError> {
 		let (program, args) = shell();
-		Self::spawn_with(
-			SpawnOptions {
-				program: &program,
-				args: &args,
-				launcher: &[],
-				cwd,
-				cols,
-				rows,
-				config: Config::default(),
-				shell_integration: ShellIntegration::Enabled,
-				base_env: None,
-				env: &[],
-			},
-			wake,
-		)
+		Self::spawn_with(SpawnOptions::new(&program, &args, cwd, cols, rows), wake)
 	}
 
 	/// Spawns `program` with `args` like [`Terminal::spawn`] does the shell.
@@ -636,21 +646,7 @@ impl Terminal {
 		rows: u16,
 		wake: Wake,
 	) -> Result<Self, TermError> {
-		Self::spawn_with(
-			SpawnOptions {
-				program,
-				args,
-				launcher: &[],
-				cwd,
-				cols,
-				rows,
-				config: Config::default(),
-				shell_integration: ShellIntegration::Enabled,
-				base_env: None,
-				env: &[],
-			},
-			wake,
-		)
+		Self::spawn_with(SpawnOptions::new(program, args, cwd, cols, rows), wake)
 	}
 
 	/// Spawns a program with full control over its settings, the environment
@@ -743,8 +739,9 @@ impl Terminal {
 		} = options;
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-		let mut env = child_env(base_env, cwd, &shell_integration, config.term_program.as_ref());
-		env.extend(extra.iter().cloned());
+		let mut env = Env::new(base_env);
+		child_env(&mut env, cwd, &shell_integration, config.term_program.as_ref());
+		env.overlay(extra);
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
@@ -755,8 +752,7 @@ impl Terminal {
 			},
 			None => (program, args),
 		};
-		let spawn =
-			Spawn { program, args: &args, cwd, env: &env, inherit: base_env.is_none(), cols, rows };
+		let spawn = Spawn { program, args: &args, cwd, env: env.entries(), cols, rows };
 		let local = Local::spawn(&spawn, wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
 		// A preset's bars are Tern's to draw, in its style.
@@ -1787,9 +1783,7 @@ impl Terminal {
 #[cfg(native)]
 const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 
-/// The environment a child is started with: `base` when given, else the
-/// parent's environment (the UTF-8 part of it; the rest is inherited from
-/// the process itself), with kitty's own additions.
+/// Adds the terminal's variables to the child's native environment.
 ///
 /// kitty's set is the terminal name and its generated terminfo entry, a
 /// true-color hint, this window's unique id, the terminal process's pid (kitty
@@ -1803,36 +1797,27 @@ const PROMPT_COLUMNS: &str = "TERN_PROMPT_COLUMNS";
 /// (`TERN_PROMPT_FILE` and `TERN_PROMPT_ENV` are never inherited either).
 #[cfg(native)]
 fn child_env(
-	base: Option<&[(String, String)]>,
+	env: &mut Env,
 	cwd: &Path,
 	shell_integration: &ShellIntegration,
 	term_program: Option<&TermProgram>,
-) -> Vec<(String, String)> {
-	let mut env: Vec<(String, String)> = match base {
-		Some(base) => base.to_vec(),
-		None => std::env::vars_os()
-			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-			.collect(),
-	};
+) {
 	// The terminal's own name only with its entry to look up: without one, a
 	// name every system has an entry for.
 	if let Some(dir) = terminfo_dir() {
-		set_env(&mut env, "TERM", terminfo::term_name());
-		set_env(&mut env, "TERMINFO", &dir.to_string_lossy());
+		env.set("TERM", terminfo::term_name());
+		env.set("TERMINFO", dir);
 	} else {
-		set_env(&mut env, "TERM", "xterm-256color");
+		env.set("TERM", "xterm-256color");
 	}
-	set_env(&mut env, "COLORTERM", "truecolor");
-	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
-	set_env(&mut env, "KITTY_PID", &std::process::id().to_string());
-	set_env(&mut env, "KITTY_SHELL_INTEGRATION", &shell_integration.flags());
+	env.set("COLORTERM", "truecolor");
+	env.set("KITTY_WINDOW_ID", next_window_id().to_string());
+	env.set("KITTY_PID", std::process::id().to_string());
+	env.set("KITTY_SHELL_INTEGRATION", shell_integration.flags().as_ref());
 	// The blank columns a preset's prompt takes, and a pane's prompt control
 	// file and engine environment ([`SpawnOptions::env`] passes a native
 	// pane's own). Never inherited: another pane's would steer this one.
-	env.retain(|(key, _)| {
-		![PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV", PATH_PREPEND_ENV]
-			.contains(&key.as_str())
-	});
+	env.remove(&[PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV", PATH_PREPEND_ENV]);
 	// The preset as it comes; the control file the daemon writes before the
 	// spawn has the user's parts.
 	if let ShellIntegration::NativePrompt(style) = shell_integration
@@ -1840,33 +1825,31 @@ fn child_env(
 	{
 		let columns =
 			crate::PromptConfig { style: *style, ..crate::PromptConfig::default() }.prompt_columns();
-		set_env(&mut env, PROMPT_COLUMNS, &columns.to_string());
+		env.set(PROMPT_COLUMNS, columns.to_string());
 	}
 	if let Some(program) = term_program {
-		set_env(&mut env, "TERM_PROGRAM", &program.name);
-		set_env(&mut env, "TERM_PROGRAM_VERSION", &program.version);
+		env.set("TERM_PROGRAM", &program.name);
+		env.set("TERM_PROGRAM_VERSION", &program.version);
 	}
 	if cwd.is_dir() {
-		set_env(&mut env, "PWD", &cwd.to_string_lossy());
+		env.set("PWD", cwd);
 	}
-	if cfg!(unix)
-		&& !env
-			.iter()
-			.any(|(key, _)| ["LANG", "LC_ALL", "LC_CTYPE"].contains(&key.as_str()))
+	#[cfg(unix)]
 	{
-		set_env(&mut env, "LANG", "en_US.UTF-8");
-	}
-	env
-}
-
-/// Sets `key` in `env`, replacing an earlier entry with the same key: the last
-/// writer wins, as in a process's environment.
-#[cfg(native)]
-fn set_env(env: &mut Vec<(String, String)>, key: &str, value: &str) {
-	if let Some(entry) = env.iter_mut().find(|(existing, _)| existing == key) {
-		value.clone_into(&mut entry.1);
-	} else {
-		env.push((key.to_owned(), value.to_owned()));
+		if ["LANG", "LC_ALL", "LC_CTYPE"]
+			.iter()
+			.all(|key| env.get(key).is_none())
+		{
+			env.set("LANG", "en_US.UTF-8");
+		}
+		// The password database's shell (else `/bin/sh`) when nothing names
+		// one.
+		if env.get("SHELL").is_none() {
+			let shell = stencil_sys::user::Account::current()
+				.and_then(|account| account.shell)
+				.unwrap_or_else(|| "/bin/sh".into());
+			env.set("SHELL", shell);
+		}
 	}
 }
 

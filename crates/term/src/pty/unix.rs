@@ -4,8 +4,6 @@
 //! reaped by pid and hung up on when the terminal drops.
 
 use std::{
-	collections::BTreeMap,
-	ffi::{OsStr, OsString},
 	fs::File,
 	os::fd::{OwnedFd, RawFd},
 	sync::Arc,
@@ -36,16 +34,7 @@ impl Local {
 	/// When the pseudoterminal or the program cannot start, or nothing can
 	/// read its output.
 	pub(super) fn spawn(spawn: &Spawn<'_>, wake: Wake) -> Result<Self, TermError> {
-		let env = environment(spawn.env, spawn.inherit);
-		let started = spawn::start(&spawn::Command {
-			program: spawn.program,
-			args:    spawn.args,
-			cwd:     spawn.cwd,
-			env:     &env,
-			cols:    spawn.cols,
-			rows:    spawn.rows,
-		})
-		.inspect_err(
+		let started = spawn::start(spawn).inspect_err(
 			|e| tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program"),
 		)?;
 		tracing::debug!(
@@ -75,6 +64,10 @@ impl Local {
 	) -> Result<Self, TermError> {
 		let io = |e: std::io::Error| TermError::Io(e.to_string());
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
+		// waitpid(0) and kill(0) target a process group, not an adopted child.
+		if pid == 0 {
+			return Err(TermError::Io("the adopted process id must be positive".into()));
+		}
 		stencil_os::fd::set_on_exec(&master, stencil_os::fd::OnExec::Close).map_err(io)?;
 		let local = Self::on(File::from(master), pid, status, wake)?;
 		tracing::debug!(pid, "pty program adopted");
@@ -189,27 +182,6 @@ impl Drop for Local {
 	}
 }
 
-/// The program's whole environment: this process's when `inherit`, with
-/// `vars` set over it (the last of a name wins), and the password
-/// database's shell (else `/bin/sh`) as `SHELL` when nothing names one.
-fn environment(vars: &[(String, String)], inherit: bool) -> Vec<(OsString, OsString)> {
-	let mut env: BTreeMap<OsString, OsString> = if inherit {
-		std::env::vars_os().collect()
-	} else {
-		BTreeMap::new()
-	};
-	for (key, value) in vars {
-		env.insert(key.into(), value.into());
-	}
-	if !env.contains_key(OsStr::new("SHELL")) {
-		let shell = stencil_sys::user::Account::current()
-			.and_then(|account| account.shell)
-			.unwrap_or_else(|| "/bin/sh".into());
-		env.insert("SHELL".into(), shell.into_os_string());
-	}
-	env.into_iter().collect()
-}
-
 /// Hangs up on a dropped terminal's program `pid` (SIGHUP, SIGKILL when it
 /// still runs 200 ms later), reaping it, with the wait on a detached thread
 /// so the caller (the UI's thread) does not sleep through the grace period.
@@ -219,13 +191,20 @@ fn hang_up(pid: libc::pid_t) {
 	/// system no longer has it.
 	fn reaped(pid: libc::pid_t) -> bool {
 		let mut status = 0;
-		// SAFETY: waits on this process's own child without blocking.
-		match unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } {
-			0 => false,
-			-1 if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) => {
-				!stencil_sys::process::alive(pid as u32)
-			},
-			_ => true,
+		loop {
+			// SAFETY: waits on this process's own child without blocking.
+			match unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } {
+				0 => return false,
+				-1 => {
+					let error = std::io::Error::last_os_error();
+					if error.kind() == std::io::ErrorKind::Interrupted {
+						continue;
+					}
+					return error.raw_os_error() != Some(libc::ECHILD)
+						|| !stencil_sys::process::alive(pid as u32);
+				},
+				_ => return true,
+			}
 		}
 	}
 	if reaped(pid) {
@@ -246,7 +225,10 @@ fn hang_up(pid: libc::pid_t) {
 			// SAFETY: as above; the blocking wait reaps it once killed.
 			unsafe {
 				libc::kill(pid, libc::SIGKILL);
-				libc::waitpid(pid, &raw mut status, 0);
+				while libc::waitpid(pid, &raw mut status, 0) == -1
+					&& std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+				{
+				}
 			}
 		}
 	});

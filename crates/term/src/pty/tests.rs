@@ -195,6 +195,16 @@ fn a_program_exiting_after_pty_eof_wakes_the_terminal_again() {
 }
 
 #[test]
+fn adoption_requires_a_positive_process_id() {
+	let (master, _slave) = spawn::open(80, 5).expect("a PTY");
+	// With an already-known status even a broken implementation that
+	// accepted zero cannot signal or wait for this test's process group.
+	let adopted =
+		Terminal::adopt(master, 0, Some(0), Screen::new(80, 5), stencil_thread::Wake::Noop);
+	assert!(matches!(adopted, Err(TermError::Io(_))));
+}
+
+#[test]
 fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 	let dir = std::env::temp_dir();
 	let script = "stty raw -echo; printf 'GO\\n'; head -c 2; stty size; exit 3";
@@ -2199,23 +2209,25 @@ fn only_a_preset_native_prompt_exports_its_columns_and_none_are_inherited() {
 	let cwd = std::env::temp_dir();
 	let base = [(String::from(PROMPT_COLUMNS), String::from("99"))];
 	let columns = |integration: ShellIntegration| {
-		child_env(Some(&base), &cwd, &integration, None)
-			.into_iter()
-			.filter(|(key, _)| key == PROMPT_COLUMNS)
-			.map(|(_, value)| value)
-			.collect::<Vec<_>>()
+		let mut env = Env::new(Some(&base));
+		child_env(&mut env, &cwd, &integration, None);
+		env.text(PROMPT_COLUMNS).map(str::to_owned)
 	};
-	assert_eq!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Classic)), ["4"]);
-	assert!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Imported)).is_empty());
-	assert!(columns(ShellIntegration::Enabled).is_empty());
-	assert!(columns(ShellIntegration::Disabled).is_empty());
+	assert_eq!(
+		columns(ShellIntegration::NativePrompt(crate::PromptStyle::Classic)).as_deref(),
+		Some("4")
+	);
+	assert!(columns(ShellIntegration::NativePrompt(crate::PromptStyle::Imported)).is_none());
+	assert!(columns(ShellIntegration::Enabled).is_none());
+	assert!(columns(ShellIntegration::Disabled).is_none());
 	// Another pane's control file and engine environment aren't either.
 	let base = [
 		(String::from("TERN_PROMPT_FILE"), String::from("/other/pane")),
 		(String::from("TERN_PROMPT_ENV"), String::from("PATH")),
 	];
-	let env = child_env(Some(&base), &cwd, &ShellIntegration::Enabled, None);
-	assert!(env.iter().all(|(key, _)| !key.starts_with("TERN_PROMPT_")), "{env:?}");
+	let mut env = Env::new(Some(&base));
+	child_env(&mut env, &cwd, &ShellIntegration::Enabled, None);
+	assert!(env.get("TERN_PROMPT_FILE").is_none() && env.get("TERN_PROMPT_ENV").is_none());
 }
 
 /// A shell script that asks the terminal what `kitten ssh`'s askpass asks,
@@ -2325,19 +2337,24 @@ fn a_program_finds_utf8_line_editing_on_from_its_first_instruction() {
 	// what the program had written and leave it waiting for that output to
 	// drain (zsh's `TCSADRAIN` before its prompt), and a shell that read the
 	// settings first would put them back without IUTF8.
-	use std::{ffi::OsString, io::Read as _};
-	let env: [(OsString, OsString); 1] = [("PATH".into(), "/usr/bin:/bin".into())];
+	let env = [("PATH".into(), "/usr/bin:/bin".into())];
 	let args = ["-c".to_owned(), "stty -a".to_owned()];
-	let cwd = std::env::temp_dir();
-	let command = spawn::Command {
+	let out = short_program_output(&Spawn {
 		program: "/bin/sh",
 		args:    &args,
-		cwd:     &cwd,
+		cwd:     &std::env::temp_dir(),
 		env:     &env,
 		cols:    80,
 		rows:    24,
-	};
-	let started = spawn::start(&command).expect("spawn /bin/sh");
+	});
+	assert!(out.split_whitespace().any(|flag| flag == "iutf8"), "{out}");
+}
+
+/// Runs a short, noninteractive program and reads its output to EOF.
+fn short_program_output(command: &Spawn<'_>) -> String {
+	use std::io::Read as _;
+
+	let started = spawn::start(command).expect("spawn");
 	let mut master = started.master;
 	let (send, receive) = flume::unbounded();
 	stencil_thread::Builder::new("test-pty-read", stencil_thread::Qos::User)
@@ -2359,6 +2376,5 @@ fn a_program_finds_utf8_line_editing_on_from_its_first_instruction() {
 		}
 		libc::waitpid(started.pid, &raw mut status, 0);
 	}
-	let out = String::from_utf8_lossy(&out.expect("stty ends")).into_owned();
-	assert!(out.split_whitespace().any(|flag| flag == "iutf8"), "{out}");
+	String::from_utf8(out.expect("program ends")).expect("UTF-8 output")
 }

@@ -53,11 +53,11 @@ web-time.workspace = true
 xutf.workspace = true
 xxhash-rust.workspace = true
 
-# ConPTY panes: the pseudoconsole (Unix pseudoterminals are the crate's own,
-# `pty::spawn`), the program's exit and its foreground process on Windows.
+# ConPTY panes (`pty::conpty`, as `pty::spawn` on Unix): the pseudoconsole,
+# the registry's environment, the program's exit and its foreground process
+# on Windows.
 [target.'cfg(windows)'.dependencies]
-portable-pty.workspace = true
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_System_Environment"] }
 
 # A browser has no pseudoterminals, processes or file descriptors: there a
 # terminal only mirrors a program served elsewhere (`Terminal::remote`).

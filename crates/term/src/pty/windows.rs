@@ -1,55 +1,67 @@
 //! A local terminal's program on Windows, on a `ConPTY` pseudoconsole
-//! (portable-pty's): its pipes cannot be polled, so a thread blocks reading
+//! ([`conpty`]): its pipes cannot be polled, so a thread blocks reading
 //! its output and another writing its input for the terminal's life, and
 //! one more waits for the program's exit (the pseudoconsole's output pipe
 //! stays open after it). Windows has no process groups or `tcgetpgrp`: the
 //! process in front is found by walking the program's process tree.
 
 use std::{
+	collections::BTreeMap,
+	ffi::OsString,
 	io::{self, Write},
-	os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+	os::windows::{
+		ffi::OsStringExt as _,
+		io::{AsHandle as _, AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+	},
+	path::Path,
 	ptr,
 };
 
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use stencil_thread::{Builder, Qos, Wake};
-use windows_sys::Win32::{
-	Foundation::{
-		DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED,
-	},
-	System::{
-		Diagnostics::ToolHelp::{
-			CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-			TH32CS_SNAPPROCESS,
+use windows_sys::{
+	Win32::{
+		Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, INVALID_HANDLE_VALUE, WAIT_FAILED},
+		System::{
+			Diagnostics::ToolHelp::{
+				CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+				TH32CS_SNAPPROCESS,
+			},
+			Environment::ExpandEnvironmentStringsW,
+			Registry::{
+				HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_MULTI_SZ,
+				REG_SZ, RegCloseKey, RegEnumValueW, RegOpenKeyExW,
+			},
+			Threading::{
+				GetProcessTimes, INFINITE, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+				WaitForSingleObject,
+			},
 		},
-		Threading::{
-			GetCurrentProcess, GetProcessTimes, INFINITE, OpenProcess,
-			PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
-		},
 	},
+	core::{PCWSTR, w},
 };
 
 use super::{
-	Spawn, TermError, conpty_input, conpty_output,
+	Spawn, TermError, conpty, conpty_input, conpty_output,
 	reader::{self, Shared},
 };
 
 /// A program on a local pseudoconsole.
 pub(super) struct Local {
-	/// The pseudoconsole's controlling side (for resizing).
-	master: Box<dyn MasterPty + Send>,
+	/// The pseudoconsole (for resizing); dropping it ends the program's
+	/// console.
+	console: conpty::Console,
 	/// The program.
-	child:  Box<dyn Child + Send + Sync>,
+	process: conpty::Process,
 	/// Input to the program, written in order by its writer thread so a
 	/// program that stops reading never blocks the caller. Dropping it ends
 	/// the thread.
-	input:  flume::Sender<Vec<u8>>,
+	input:   flume::Sender<Vec<u8>>,
 	/// The thread reading its output into the queue.
-	reader: reader::Reader,
+	reader:  reader::Reader,
 	/// The previous pump's allocation, exchanged for the next output.
-	output: Vec<u8>,
+	output:  Vec<u8>,
 	/// Its exit code once known.
-	status: Option<i32>,
+	status:  Option<i32>,
 }
 
 impl Local {
@@ -59,65 +71,39 @@ impl Local {
 	/// # Errors
 	/// When the pseudoconsole, the program or a thread cannot start.
 	pub(super) fn spawn(spawn: &Spawn<'_>, wake: Wake) -> Result<Self, TermError> {
-		let size = PtySize {
-			rows:         spawn.rows,
-			cols:         spawn.cols,
-			pixel_width:  0,
-			pixel_height: 0,
-		};
-		let pair = native_pty_system().openpty(size).map_err(|e| {
-			tracing::warn!(error = %e, "cannot open the pty");
-			TermError::Open(e.to_string())
-		})?;
-		let mut command = CommandBuilder::new(spawn.program);
-		// The builder starts from this process's environment.
-		if !spawn.inherit {
-			command.env_clear();
-		}
-		command.args(spawn.args);
 		// `canonicalize` spells a share `\\?\UNC\…`, which wsl.exe can't
 		// translate: it would start at home.
-		match spawn
+		let legacy = spawn
 			.cwd
 			.to_str()
-			.and_then(stencil_os::path::legacy_windows)
-		{
-			Some(dir) => command.cwd(dir),
-			None => command.cwd(spawn.cwd),
-		}
-		for (key, value) in spawn.env {
-			command.env(key, value);
-		}
+			.and_then(stencil_os::path::legacy_windows);
+		let cwd = legacy.as_deref().map_or(spawn.cwd, Path::new);
 		// The program inherits whether this process ignores Ctrl+C; one a
 		// launcher left ignoring it (a new process group, `start /b`) would
 		// make the pseudoconsole's Ctrl+C stop nothing here.
 		if let Err(error) = stencil_sys::console::heed_ctrl_c() {
 			tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
 		}
-		let child = pair.slave.spawn_command(command).map_err(|e| {
-			tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program");
-			TermError::Spawn { program: spawn.program.to_owned(), reason: e.to_string() }
-		})?;
+		let conpty::Started { console, process, input, output } =
+			conpty::start(&Spawn { cwd, ..*spawn }).inspect_err(
+				|e| tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program"),
+			)?;
 		tracing::debug!(
 			program = spawn.program,
-			pid = child.process_id(),
+			pid = process.pid(),
 			cols = spawn.cols,
 			rows = spawn.rows,
 			"pty program spawned"
 		);
-		drop(pair.slave);
-		let io = |e: &dyn std::fmt::Display| TermError::Io(e.to_string());
-		let source = pair.master.try_clone_reader().map_err(|e| io(&e))?;
 		// Programs drawing in the legacy console's default colors write its
 		// black background as SGR 40: the default background instead.
-		let source = conpty_output::BlackAsDefault::new(source);
-		let writer = pair.master.take_writer().map_err(|e| io(&e))?;
+		let source = conpty_output::BlackAsDefault::new(output);
 		// ConPTY's input parser drops APC strings: TSP replies and events
 		// travel to the program as OSC 877 instead.
-		let input = start_writer(conpty_input::TspOverOsc::new(writer))?;
-		watch_exit(child.as_ref(), wake.clone())?;
+		let input = start_writer(conpty_input::TspOverOsc::new(input))?;
+		watch_exit(&process, wake.clone())?;
 		let reader = reader::Reader::start(source, wake)?;
-		Ok(Self { master: pair.master, child, input, reader, output: Vec::new(), status: None })
+		Ok(Self { console, process, input, reader, output: Vec::new(), status: None })
 	}
 
 	/// The output queue.
@@ -136,11 +122,10 @@ impl Local {
 		let _ = self.input.send(bytes.to_vec());
 	}
 
-	/// Resizes the pseudoconsole to `cols`×`rows` cells covering
-	/// `width`×`height` pixels.
-	pub(super) fn resize(&self, cols: u16, rows: u16, width: u16, height: u16) {
-		let size = PtySize { rows, cols, pixel_width: width, pixel_height: height };
-		if let Err(e) = self.master.resize(size) {
+	/// Resizes the pseudoconsole to `cols`×`rows` cells (a pseudoconsole
+	/// has no pixel size).
+	pub(super) fn resize(&self, cols: u16, rows: u16, _width: u16, _height: u16) {
+		if let Err(e) = self.console.resize(cols, rows) {
 			tracing::warn!(error = %e, cols, rows, "cannot resize the pty");
 		}
 	}
@@ -148,14 +133,10 @@ impl Local {
 	/// The program's exit code once it exited.
 	pub(super) fn try_wait(&mut self) -> Option<i32> {
 		if self.status.is_none() {
-			match self.child.try_wait() {
-				Ok(Some(status)) => {
-					tracing::debug!(
-						pid = self.child.process_id(),
-						status = status.exit_code(),
-						"pty program exited"
-					);
-					self.status = Some(status.exit_code() as i32);
+			match self.process.exit_code() {
+				Ok(Some(code)) => {
+					tracing::debug!(pid = self.process.pid(), status = code, "pty program exited");
+					self.status = Some(code.cast_signed());
 				},
 				Ok(None) => {},
 				Err(e) => tracing::debug!(error = %e, "cannot query pty program exit"),
@@ -165,13 +146,14 @@ impl Local {
 	}
 
 	/// The program's process id.
-	pub(super) fn pid(&self) -> Option<u32> {
-		self.child.process_id()
+	#[expect(clippy::unnecessary_wraps, reason = "Unix's, which this matches, can have none")]
+	pub(super) const fn pid(&self) -> Option<u32> {
+		Some(self.process.pid())
 	}
 
 	/// The process in front of the program's console ([`foreground`]).
 	pub(super) fn foreground(&self) -> Option<i32> {
-		foreground(self.child.process_id()?).and_then(|pid| i32::try_from(pid).ok())
+		foreground(self.process.pid()).and_then(|pid| i32::try_from(pid).ok())
 	}
 }
 
@@ -179,9 +161,124 @@ impl Drop for Local {
 	/// Ends a program still running.
 	fn drop(&mut self) {
 		if self.try_wait().is_none() {
-			let _ = self.child.kill();
+			let _ = self.process.kill();
 		}
 	}
+}
+
+/// The inherited environment: this process's variables with machine and
+/// then user registry settings overlaid. Keep the latest name's spelling.
+pub(super) fn base_environment() -> Vec<(OsString, OsString)> {
+	let mut env: BTreeMap<_, _> = std::env::vars_os()
+		.map(|(name, value)| (conpty::fold(&name), (name, value)))
+		.collect();
+	registry_vars(
+		HKEY_LOCAL_MACHINE,
+		w!("System\\CurrentControlSet\\Control\\Session Manager\\Environment"),
+		|name, value| {
+			// Machine USERNAME is SYSTEM, not the current user.
+			if !name.eq_ignore_ascii_case("USERNAME") {
+				env.insert(conpty::fold(&name), (name, value));
+			}
+		},
+	);
+	registry_vars(HKEY_CURRENT_USER, w!("Environment"), |name, value| {
+		let key = conpty::fold(&name);
+		if name.eq_ignore_ascii_case("PATH")
+			&& let Some((spelling, path)) = env.get_mut(&key)
+		{
+			*spelling = name;
+			path.push(";");
+			path.push(value);
+		} else {
+			env.insert(key, (name, value));
+		}
+	});
+	env.into_values().collect()
+}
+
+/// Visits the registry key's string values without their trailing NULs.
+/// `REG_EXPAND_SZ` references are expanded against the process environment.
+fn registry_vars(root: HKEY, path: PCWSTR, mut visit: impl FnMut(OsString, OsString)) {
+	let mut key: HKEY = ptr::null_mut();
+	// SAFETY: a predefined root, a NUL-terminated path and an out-parameter.
+	if unsafe { RegOpenKeyExW(root, path, 0, KEY_READ, &raw mut key) } != ERROR_SUCCESS {
+		return;
+	}
+	let (mut name, mut data) = (vec![0_u16; 2048], vec![0_u16; 1024]);
+	let mut index = 0;
+	loop {
+		let mut name_len = u32::try_from(name.len()).unwrap_or(u32::MAX);
+		// Reserve a NUL beyond the data: even REG_EXPAND_SZ may lack one.
+		let mut bytes = u32::try_from((data.len() - 1) * 2).unwrap_or(u32::MAX);
+		let mut kind = 0;
+		// SAFETY: an open key, buffers of the lengths given and
+		// out-parameters.
+		let status = unsafe {
+			RegEnumValueW(
+				key,
+				index,
+				name.as_mut_ptr(),
+				&raw mut name_len,
+				ptr::null(),
+				&raw mut kind,
+				data.as_mut_ptr().cast(),
+				&raw mut bytes,
+			)
+		};
+		match status {
+			ERROR_SUCCESS => {},
+			// Names run to 16383 characters; `bytes` is the data's size.
+			ERROR_MORE_DATA => {
+				name.resize(16_384, 0);
+				data.resize((bytes as usize).div_ceil(2) + 1, 0);
+				continue;
+			},
+			_ => break,
+		}
+		index += 1;
+		let end = bytes as usize / 2;
+		let value = match kind {
+			REG_EXPAND_SZ => {
+				data[end] = 0;
+				let Some(value) = expand(&data[..=end]) else {
+					continue;
+				};
+				value
+			},
+			REG_SZ | REG_MULTI_SZ => OsString::from_wide(trim_nuls(&data[..end])),
+			_ => continue,
+		};
+		visit(OsString::from_wide(&name[..name_len as usize]), value);
+	}
+	// SAFETY: opened above, closed once.
+	unsafe { RegCloseKey(key) };
+}
+
+/// `text` with its `%NAME%` references replaced from this process's
+/// environment.
+fn expand(text: &[u16]) -> Option<OsString> {
+	let mut expanded = vec![0_u16; text.len()];
+	loop {
+		let room = u32::try_from(expanded.len()).ok()?;
+		// SAFETY: a NUL-terminated source and a buffer of `room` units.
+		let needed = unsafe { ExpandEnvironmentStringsW(text.as_ptr(), expanded.as_mut_ptr(), room) };
+		if needed == 0 {
+			return None;
+		}
+		if needed <= room {
+			return Some(OsString::from_wide(&expanded[..needed as usize - 1]));
+		}
+		expanded.resize(needed as usize, 0);
+	}
+}
+
+/// `words` without its trailing NULs.
+const fn trim_nuls(mut words: &[u16]) -> &[u16] {
+	while let [rest @ .., 0] = words {
+		words = rest;
+	}
+	words
 }
 
 /// Starts the thread writing a program's input to `writer`
@@ -216,33 +313,12 @@ fn write_loop(mut writer: impl Write + Send + 'static, queued: &flume::Receiver<
 	tracing::debug!("pty writer stopped");
 }
 
-/// Starts a thread that calls `wake` once `child` exits.
+/// Starts a thread that calls `wake` once `process` exits.
 ///
 /// # Errors
 /// When its process handle cannot be duplicated or the thread cannot start.
-pub(super) fn watch_exit(child: &dyn Child, wake: Wake) -> io::Result<()> {
-	let source = child
-		.as_raw_handle()
-		.ok_or_else(|| io::Error::other("the program has no process handle"))?;
-	let mut copy: HANDLE = ptr::null_mut();
-	// SAFETY: `source` is the child's live process handle (the terminal owns
-	// the child); the copy goes to this process with the same access.
-	let copied = unsafe {
-		DuplicateHandle(
-			GetCurrentProcess(),
-			source,
-			GetCurrentProcess(),
-			&raw mut copy,
-			0,
-			0,
-			DUPLICATE_SAME_ACCESS,
-		)
-	};
-	if copied == 0 {
-		return Err(io::Error::last_os_error());
-	}
-	// SAFETY: a fresh handle nothing else owns.
-	let process = unsafe { OwnedHandle::from_raw_handle(copy) };
+fn watch_exit(process: &conpty::Process, wake: Wake) -> io::Result<()> {
+	let process = process.as_handle().try_clone_to_owned()?;
 	Builder::new("term-pty-exit", Qos::User).spawn(move || {
 		// SAFETY: a live process handle this thread owns.
 		let result = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };

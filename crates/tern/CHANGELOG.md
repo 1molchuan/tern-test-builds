@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Tern no longer crashes over and over when opening a terminal while `PATHEXT` has an empty entry (such as a trailing `;`)
+- New terminals that inherit their environment pick up Windows user and system environment changes without restarting Tern
 
 ## 0.9.35
 

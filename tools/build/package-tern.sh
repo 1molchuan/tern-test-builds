@@ -96,8 +96,9 @@
 # Windows' own ConPTY (conhost) re-renders a program's output and drops the
 # APC strings Tern's surface protocol travels in; the ConPTY Windows Terminal
 # ships passes them through. It comes from NuGet (Microsoft.Windows.Console.ConPTY):
-# conpty.dll beside tern.exe, which portable-pty loads in preference to the
-# system's, and OpenConsole.exe beside the dll, which the dll starts.
+# conpty.dll beside tern.exe, which panes load in preference to the system's
+# (crates/term/src/pty/conpty.rs), and OpenConsole.exe beside the dll, which
+# the dll starts.
 #
 # The binary carries VERSION as $TERN_VERSION: the release Preferences, the
 # update toast and TERM_PROGRAM_VERSION name (crates/tern/src/lib.rs).

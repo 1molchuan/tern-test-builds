@@ -22,6 +22,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use crate::pty::env::Env;
+
 /// The zsh shim, installed as `$ZDOTDIR/.zshenv`.
 const ZSH_ZSHENV: &str = include_str!("../shell/zsh/.zshenv");
 /// The zsh integration, sourced by the shim.
@@ -248,9 +250,6 @@ enum Shell {
 	Wsl,
 }
 
-/// The environment of a spawn, as the caller passes it in.
-type Env = Vec<(String, String)>;
-
 /// Writes the integration scripts below `dir`, which is also the directory
 /// [`inject`] tells each shell to read them from.
 ///
@@ -327,7 +326,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		},
 	};
 	if applied {
-		set_env(env, FLAGS, &flags);
+		env.set(FLAGS, &flags);
 	}
 	applied
 }
@@ -357,7 +356,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 /// The flags the integration should run with, or `None` when it should not run
 /// at all.
 fn effective_flags(env: &Env) -> Option<String> {
-	let Some(value) = env_value(env, FLAGS) else {
+	let Some(value) = env.text(FLAGS) else {
 		return Some(DEFAULT_FLAGS.to_owned());
 	};
 	if value.split_whitespace().any(|flag| flag == "disabled") {
@@ -379,10 +378,10 @@ fn effective_flags(env: &Env) -> Option<String> {
 /// back. A zsh with no startup files at all is left alone: redirecting it would
 /// suppress the first-run prompt that offers to create them.
 fn inject_zsh(env: &mut Env, dir: &Path) -> bool {
-	let original = env_value(env, "ZDOTDIR").map(str::to_owned);
+	let original = env.text("ZDOTDIR").map(str::to_owned);
 	let startup_dir = match &original {
 		Some(value) if !value.is_empty() => PathBuf::from(value),
-		_ => match env_value(env, "HOME") {
+		_ => match env.text("HOME") {
 			Some(home) if !home.is_empty() => PathBuf::from(home),
 			_ => return false,
 		},
@@ -391,9 +390,9 @@ fn inject_zsh(env: &mut Env, dir: &Path) -> bool {
 		return false;
 	}
 	if let Some(value) = original {
-		set_env(env, "KITTY_ORIG_ZDOTDIR", &value);
+		env.set("KITTY_ORIG_ZDOTDIR", &value);
 	}
-	set_env(env, "ZDOTDIR", &dir.join("zsh").to_string_lossy());
+	env.set("ZDOTDIR", dir.join("zsh"));
 	true
 }
 
@@ -471,7 +470,7 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 			match arg.as_str() {
 				"--posix" => {
 					posix = true;
-					posix_env = env_value(env, "ENV").map(str::to_owned);
+					posix_env = env.text("ENV").map(str::to_owned);
 					remove.push(i);
 				},
 				"--login" => login = true,
@@ -511,22 +510,22 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 		if let Some(value) = posix_env
 			&& !value.is_empty()
 		{
-			set_env(env, "KITTY_BASH_POSIX_ENV", &value);
+			env.set("KITTY_BASH_POSIX_ENV", &value);
 		}
-		set_env(env, "ENV", &dir.join("bash").join("kitty.bash").to_string_lossy());
+		env.set("ENV", dir.join("bash").join("kitty.bash"));
 		args.insert(0, "--posix".to_owned());
 	} else if login {
 		// A login shell reads no rc file, so `ENV` in POSIX mode is the only
 		// hook there is; `--posix` reaches it and the integration leaves POSIX
 		// mode again. In POSIX mode bash keeps its history in `~/.sh_history`,
 		// so the usual file is remembered for the integration to put back.
-		set_env(env, "ENV", &dir.join("bash").join("kitty.bash").to_string_lossy());
+		env.set("ENV", dir.join("bash").join("kitty.bash"));
 		args.insert(0, "--posix".to_owned());
-		if env_value(env, "HISTFILE").is_none()
-			&& let Some(home) = env_value(env, "HOME")
+		if env.text("HISTFILE").is_none()
+			&& let Some(home) = env.text("HOME")
 		{
-			set_env(env, "HISTFILE", &format!("{home}/.bash_history"));
-			set_env(env, "KITTY_BASH_UNEXPORT_HISTFILE", "1");
+			env.set("HISTFILE", format!("{home}/.bash_history"));
+			env.set("KITTY_BASH_UNEXPORT_HISTFILE", "1");
 		}
 	} else {
 		let script = dir
@@ -537,9 +536,9 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 		args.insert(0, script);
 		args.insert(0, "--rcfile".to_owned());
 	}
-	set_env(env, "KITTY_BASH_INJECT", &flags.join(" "));
+	env.set("KITTY_BASH_INJECT", flags.join(" "));
 	if let Some(value) = rcfile {
-		set_env(env, "KITTY_BASH_RCFILE", &value);
+		env.set("KITTY_BASH_RCFILE", &value);
 	}
 	true
 }
@@ -548,15 +547,15 @@ fn inject_bash(args: &mut Vec<String>, env: &mut Env, dir: &Path, program_login:
 /// `fish/vendor_conf.d` from.
 fn inject_fish(env: &mut Env, dir: &Path) -> bool {
 	let root = dir.to_string_lossy().into_owned();
-	let existing = env_value(env, "XDG_DATA_DIRS").unwrap_or("").to_owned();
+	let existing = env.text("XDG_DATA_DIRS").unwrap_or("").to_owned();
 	let mut dirs: Vec<&str> = existing
 		.split(':')
 		.filter(|part| !part.is_empty())
 		.collect();
 	dirs.insert(0, &root);
 	let data_dirs = dirs.join(":");
-	set_env(env, "KITTY_FISH_XDG_DATA_DIR", &root);
-	set_env(env, "XDG_DATA_DIRS", &data_dirs);
+	env.set("KITTY_FISH_XDG_DATA_DIR", &root);
+	env.set("XDG_DATA_DIRS", &data_dirs);
 	true
 }
 
@@ -572,7 +571,7 @@ fn inject_powershell(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool 
 		return false;
 	}
 	let script = dir.join("powershell").join("kitty-integration.ps1");
-	set_env(env, POWERSHELL_SCRIPT, &script.to_string_lossy());
+	env.set(POWERSHELL_SCRIPT, script);
 	args.extend(["-NoExit".to_owned(), "-Command".to_owned(), POWERSHELL_COMMAND.to_owned()]);
 	true
 }
@@ -620,7 +619,7 @@ fn inject_nu(args: &mut Vec<String>, env: &Env, dir: &Path, flags: &str) -> bool
 			return false;
 		}
 	}
-	let acp = env_value(env, "TERN_ACP").is_some_and(|exe| !exe.is_empty());
+	let acp = env.text("TERN_ACP").is_some_and(|exe| !exe.is_empty());
 	args.extend(["-e".to_owned(), nu_command(dir, flags, acp)]);
 	true
 }
@@ -664,11 +663,12 @@ fn inject_cmd(args: &[String], env: &mut Env, flags: &str) -> bool {
 	if !args.is_empty() || flags.split_whitespace().any(|flag| flag == "no-cwd") {
 		return false;
 	}
-	let prompt = env_value(env, "PROMPT")
+	let prompt = env
+		.text("PROMPT")
 		.filter(|prompt| !prompt.is_empty())
 		.unwrap_or(CMD_PROMPT);
 	let prompt = format!("{CMD_PROMPT_CWD}{prompt}");
-	set_env(env, "PROMPT", &prompt);
+	env.set("PROMPT", &prompt);
 	true
 }
 
@@ -695,33 +695,16 @@ fn inject_wsl(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	}
 	let dir = dir.to_string_lossy();
 	let dir = stencil_os::path::legacy_windows(&dir).unwrap_or_else(|| dir.into_owned());
-	set_env(env, WSL_DIR, &dir);
+	env.set(WSL_DIR, dir.as_str());
 	let shared = WSL_SHARED.join(":");
-	let listed = match env_value(env, "WSLENV").filter(|listed| !listed.is_empty()) {
+	let listed = match env.text("WSLENV").filter(|listed| !listed.is_empty()) {
 		Some(listed) => format!("{listed}:{shared}"),
 		None => shared,
 	};
-	set_env(env, "WSLENV", &listed);
+	env.set("WSLENV", &listed);
 	options.extend(["--exec", "/bin/sh", "-c", WSL_START].map(str::to_owned));
 	*args = options;
 	true
-}
-
-/// The value of `key` in `env`.
-fn env_value<'a>(env: &'a Env, key: &str) -> Option<&'a str> {
-	env.iter()
-		.rev()
-		.find(|(k, _)| k == key)
-		.map(|(_, v)| v.as_str())
-}
-
-/// Sets `key` in `env`, replacing any previous value.
-fn set_env(env: &mut Env, key: &str, value: &str) {
-	if let Some(entry) = env.iter_mut().find(|(k, _)| k == key) {
-		value.clone_into(&mut entry.1);
-	} else {
-		env.push((key.to_owned(), value.to_owned()));
-	}
 }
 
 /// Writes `data` to `path` through a temporary file in the same directory.
@@ -755,8 +738,6 @@ mod tests {
 		time::Duration,
 	};
 
-	#[cfg(windows)]
-	use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 	use stencil_thread::{Builder, Qos};
 
 	use super::*;
@@ -796,9 +777,38 @@ mod tests {
 		}
 	}
 
-	/// A shell a test started on a pseudoconsole.
+	/// A shell a test started on a pseudoconsole, and the pseudoconsole,
+	/// closed once the shell exited so its output ends, as a pseudoterminal's
+	/// does.
 	#[cfg(windows)]
-	type Shell = Box<dyn portable_pty::Child + Send + Sync>;
+	struct Shell {
+		process: crate::pty::conpty::Process,
+		console: Option<crate::pty::conpty::Console>,
+	}
+
+	#[cfg(windows)]
+	impl Shell {
+		/// Kills it.
+		fn kill(&self) -> std::io::Result<()> {
+			self.process.kill()
+		}
+
+		/// Waits for it to exit.
+		fn wait(&mut self) -> std::io::Result<Option<u32>> {
+			let code = self.process.wait()?;
+			self.console = None;
+			Ok(Some(code))
+		}
+
+		/// Its exit code once it exited.
+		fn try_wait(&mut self) -> std::io::Result<Option<u32>> {
+			let code = self.process.exit_code()?;
+			if code.is_some() {
+				self.console = None;
+			}
+			Ok(code)
+		}
+	}
 
 	/// A pseudoterminal master's writer that ends the shell's input when it
 	/// drops (a newline, then the end-of-file character).
@@ -843,15 +853,14 @@ mod tests {
 
 	/// An environment for a shell the terminal starts.
 	fn base_env(home: &Path) -> Env {
-		let home = home.display().to_string();
-		vec![
-			("PATH".to_owned(), std::env::var("PATH").unwrap_or_default()),
-			// On macOS, .NET needs TMPDIR to open PSReadLine's history mutex.
-			#[cfg(target_os = "macos")]
-			("TMPDIR".to_owned(), home.clone()),
-			("HOME".to_owned(), home),
-			("TERM".to_owned(), "xterm-kitty".to_owned()),
-		]
+		let mut env = Env::new(Some(&[]));
+		env.set("PATH", std::env::var_os("PATH").unwrap_or_default());
+		// On macOS, .NET needs TMPDIR to open PSReadLine's history mutex.
+		#[cfg(target_os = "macos")]
+		env.set("TMPDIR", home);
+		env.set("HOME", home);
+		env.set("TERM", "xterm-kitty");
+		env
 	}
 
 	/// Runs `shell` on a pseudoterminal with the integration injected, in `cwd`,
@@ -898,43 +907,27 @@ mod tests {
 	) -> (Shell, Box<dyn Read + Send>, Box<dyn Write + Send>) {
 		let mut args: Vec<String> = initial.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = base_env(home);
-		env.push((FLAGS.to_owned(), flags.to_owned()));
+		env.set(FLAGS, flags);
 		assert!(inject(shell, &mut args, &mut env, integration), "{shell} is integrated");
+		let command = crate::pty::Spawn {
+			program: shell,
+			args: &args,
+			cwd,
+			env: env.entries(),
+			cols: 120,
+			rows: 40,
+		};
 		#[cfg(unix)]
 		{
-			use crate::pty::spawn;
-
-			let env: Vec<_> = env.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-			let command =
-				spawn::Command { program: shell, args: &args, cwd, env: &env, cols: 120, rows: 40 };
-			let started = spawn::start(&command).expect("spawn shell");
+			let started = crate::pty::spawn::start(&command).expect("spawn shell");
 			let reader = started.master.try_clone().expect("reader");
 			(Shell(started.pid), Box::new(reader), Box::new(Eof(started.master)))
 		}
 		#[cfg(windows)]
 		{
-			let pair = native_pty_system()
-				.openpty(PtySize {
-					rows:         40,
-					cols:         120,
-					pixel_width:  0,
-					pixel_height: 0,
-				})
-				.expect("open pty");
-			let mut command = CommandBuilder::new(shell);
-			for arg in &args {
-				command.arg(arg);
-			}
-			command.env_clear();
-			for (key, value) in &env {
-				command.env(key, value);
-			}
-			command.cwd(cwd);
-			let child = pair.slave.spawn_command(command).expect("spawn shell");
-			drop(pair.slave);
-			let reader = pair.master.try_clone_reader().expect("reader");
-			let writer = pair.master.take_writer().expect("writer");
-			(child, reader, writer)
+			let started = crate::pty::conpty::start(&command).expect("spawn shell");
+			let shell = Shell { process: started.process, console: Some(started.console) };
+			(shell, Box::new(started.output), Box::new(started.input))
 		}
 	}
 
@@ -1068,7 +1061,7 @@ mod tests {
 		let mut env = base_env(&home);
 		let mut args = Vec::new();
 		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
-		assert!(env_value(&env, "ZDOTDIR").is_some(), "zsh is pointed at ZDOTDIR");
+		assert!(env.text("ZDOTDIR").is_some(), "zsh is pointed at ZDOTDIR");
 		let mut env = base_env(&home);
 		assert!(inject("-/bin/bash", &mut args, &mut env, &dir));
 		let mut env = base_env(&home);
@@ -1150,18 +1143,18 @@ mod tests {
 
 		// A plain wsl.exe: the script, the caller's flags and `wsl`, and the
 		// integration's directory, as Windows names it.
-		let mut env = vec![(FLAGS.to_owned(), "no-title".to_owned())];
+		let mut env = Env::new(Some(&[(FLAGS.into(), "no-title".into())]));
 		let mut args = Vec::new();
 		assert!(inject("wsl.exe", &mut args, &mut env, &dir));
 		assert_eq!(args, start);
-		assert_eq!(env_value(&env, FLAGS), Some("no-title wsl"));
+		assert_eq!(env.text(FLAGS), Some("no-title wsl"));
 		let written = dir.display().to_string();
-		assert_eq!(env_value(&env, WSL_DIR), Some(written.as_str()));
-		assert_eq!(env_value(&env, "WSLENV"), Some(shared.as_str()));
+		assert_eq!(env.text(WSL_DIR), Some(written.as_str()));
+		assert_eq!(env.text("WSLENV"), Some(shared.as_str()));
 
 		// The distribution, user and start directory stay, `~` as `--cd ~`;
 		// the variables WSLENV already lists come first.
-		let mut env = vec![("WSLENV".to_owned(), "GOPATH/l".to_owned())];
+		let mut env = Env::new(Some(&[("WSLENV".into(), "GOPATH/l".into())]));
 		let mut args: Vec<String> = ["~", "-d", "Debian", "--user", "root"]
 			.map(str::to_owned)
 			.to_vec();
@@ -1172,9 +1165,9 @@ mod tests {
 			.chain(start.iter().cloned())
 			.collect();
 		assert_eq!(args, want);
-		assert_eq!(env_value(&env, FLAGS), Some("enabled wsl"));
+		assert_eq!(env.text(FLAGS), Some("enabled wsl"));
 		let listed = format!("GOPATH/l:{shared}");
-		assert_eq!(env_value(&env, "WSLENV"), Some(listed.as_str()));
+		assert_eq!(env.text("WSLENV"), Some(listed.as_str()));
 
 		// A command (an agent block's `--shell-type login --`), WSL's own
 		// management, a missing value or a late `~`: left alone.
@@ -1189,7 +1182,7 @@ mod tests {
 			vec!["~", "~"],
 		] {
 			let given: Vec<String> = given.into_iter().map(str::to_owned).collect();
-			let env0 = vec![("WSLENV".to_owned(), "GOPATH/l".to_owned())];
+			let env0 = Env::new(Some(&[("WSLENV".into(), "GOPATH/l".into())]));
 			let (mut args, mut env) = (given.clone(), env0.clone());
 			assert!(!inject("wsl.exe", &mut args, &mut env, &dir), "{given:?}");
 			assert_eq!((args, env), (given, env0));
@@ -1277,7 +1270,7 @@ mod tests {
 		let mut args = vec!["-c".to_owned(), "echo hi".to_owned()];
 		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
 		assert_eq!(args, ["-c", "echo hi"], "zsh needs no argument of its own");
-		assert_eq!(env_value(&env, "ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		assert_eq!(env.text("ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
 		let _ = fs::remove_dir_all(&home);
 	}
 
@@ -1300,18 +1293,18 @@ mod tests {
 		let mut env = base_env(&home_dir);
 		let mut args = Vec::new();
 		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
-		assert_eq!(env_value(&env, "ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
+		assert_eq!(env.text("ZDOTDIR"), Some(dir.join("zsh").to_str().expect("utf-8")));
 		// zsh had no ZDOTDIR of its own, so the shim has none to put back.
-		assert_eq!(env_value(&env, "KITTY_ORIG_ZDOTDIR"), None);
-		assert_eq!(env_value(&env, FLAGS), Some("enabled"));
+		assert_eq!(env.text("KITTY_ORIG_ZDOTDIR"), None);
+		assert_eq!(env.text(FLAGS), Some("enabled"));
 
 		// With a ZDOTDIR of its own, zsh reads its startup files from there, so
 		// that is the directory the shim has to give back.
 		let other = home("zdotdir-other", ".zshrc");
 		let mut env = base_env(&home_dir);
-		env.push(("ZDOTDIR".to_owned(), other.display().to_string()));
+		env.set("ZDOTDIR", &other);
 		assert!(inject("/bin/zsh", &mut args, &mut env, &dir));
-		assert_eq!(env_value(&env, "KITTY_ORIG_ZDOTDIR"), other.to_str());
+		assert_eq!(env.text("KITTY_ORIG_ZDOTDIR"), other.to_str());
 		let _ = fs::remove_dir_all(&home_dir);
 		let _ = fs::remove_dir_all(&other);
 	}
@@ -1330,14 +1323,14 @@ mod tests {
 		let mut args = vec!["--norc".to_owned(), "--noprofile".to_owned()];
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
 		assert_eq!(args, ["--rcfile", &script], "bash reads the integration as its rc file");
-		assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some("no-rc no-profile"));
-		assert!(env_value(&env, "ENV").is_none(), "bash needs ENV only in POSIX mode");
+		assert_eq!(env.text("KITTY_BASH_INJECT"), Some("no-rc no-profile"));
+		assert!(env.text("ENV").is_none(), "bash needs ENV only in POSIX mode");
 
 		let mut env = base_env(&home);
 		let mut args = vec!["--rcfile".to_owned(), "/tmp/other".to_owned(), "-i".to_owned()];
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
 		assert_eq!(args, ["--rcfile", &script, "-i"]);
-		assert_eq!(env_value(&env, "KITTY_BASH_RCFILE"), Some("/tmp/other"));
+		assert_eq!(env.text("KITTY_BASH_RCFILE"), Some("/tmp/other"));
 		let _ = fs::remove_dir_all(&home);
 	}
 
@@ -1356,18 +1349,18 @@ mod tests {
 			let mut args = vec!["-l".to_owned()];
 			assert!(inject(program, &mut args, &mut env, &dir));
 			assert_eq!(args, ["--posix", "-l"], "{program}");
-			assert_eq!(env_value(&env, "ENV"), Some(&script[..]));
+			assert_eq!(env.text("ENV"), Some(&script[..]));
 			// The integration leaves POSIX mode again, so it must not think the
 			// user asked for it.
-			assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some(""));
-			assert_eq!(env_value(&env, "KITTY_BASH_UNEXPORT_HISTFILE"), Some("1"));
+			assert_eq!(env.text("KITTY_BASH_INJECT"), Some(""));
+			assert_eq!(env.text("KITTY_BASH_UNEXPORT_HISTFILE"), Some("1"));
 		}
 		let mut env = base_env(&home);
 		let mut args = vec!["--posix".to_owned(), "-l".to_owned()];
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
 		assert_eq!(args, ["--posix", "-l"]);
-		assert_eq!(env_value(&env, "KITTY_BASH_INJECT"), Some("posix"), "the user asked for it");
-		assert!(env_value(&env, "KITTY_BASH_UNEXPORT_HISTFILE").is_none(), "not our doing");
+		assert_eq!(env.text("KITTY_BASH_INJECT"), Some("posix"), "the user asked for it");
+		assert!(env.text("KITTY_BASH_UNEXPORT_HISTFILE").is_none(), "not our doing");
 		let _ = fs::remove_dir_all(&home);
 	}
 
@@ -1376,22 +1369,22 @@ mod tests {
 		let dir = scratch("flags");
 		let home = home("flags-home", ".bashrc");
 		let mut env = base_env(&home);
-		env.push((FLAGS.to_owned(), "enabled no-title no-cursor".to_owned()));
+		env.set(FLAGS, "enabled no-title no-cursor");
 		let mut args = Vec::new();
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
-		assert_eq!(env_value(&env, FLAGS), Some("enabled no-title no-cursor"));
+		assert_eq!(env.text(FLAGS), Some("enabled no-title no-cursor"));
 		for setting in ["disabled", "enabled disabled", ""] {
 			let mut env = base_env(&home);
-			env.push((FLAGS.to_owned(), setting.to_owned()));
+			env.set(FLAGS, setting);
 			let mut args = Vec::new();
 			assert!(!inject("/bin/bash", &mut args, &mut env, &dir), "{setting:?}");
 			assert!(args.is_empty());
 		}
 		let mut env = base_env(&home);
-		env.push((FLAGS.to_owned(), "invalid".to_owned()));
+		env.set(FLAGS, "invalid");
 		let mut args = Vec::new();
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
-		assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+		assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
 		let _ = fs::remove_dir_all(&home);
 	}
 
@@ -1399,19 +1392,19 @@ mod tests {
 	fn inject_fish_prepends_the_integration_to_the_data_path() {
 		let dir = scratch("fish");
 		let mut env = base_env(Path::new("/tmp"));
-		env.push(("XDG_DATA_DIRS".to_owned(), "/usr/share:/usr/local/share".to_owned()));
+		env.set("XDG_DATA_DIRS", "/usr/share:/usr/local/share");
 		let mut args = Vec::new();
 		assert!(inject("/usr/bin/fish", &mut args, &mut env, &dir));
 		let root = dir.to_str().expect("utf-8");
 		assert_eq!(
-			env_value(&env, "XDG_DATA_DIRS"),
+			env.text("XDG_DATA_DIRS"),
 			Some(&format!("{root}:/usr/share:/usr/local/share")[..])
 		);
-		assert_eq!(env_value(&env, "KITTY_FISH_XDG_DATA_DIR"), Some(root));
+		assert_eq!(env.text("KITTY_FISH_XDG_DATA_DIR"), Some(root));
 		let mut env = base_env(Path::new("/tmp"));
 		let mut args = Vec::new();
 		assert!(inject("fish", &mut args, &mut env, &dir));
-		assert_eq!(env_value(&env, "XDG_DATA_DIRS"), Some(root));
+		assert_eq!(env.text("XDG_DATA_DIRS"), Some(root));
 	}
 
 	#[test]
@@ -1425,8 +1418,8 @@ mod tests {
 			let mut expected: Vec<&str> = given.to_vec();
 			expected.extend(["-NoExit", "-Command", POWERSHELL_COMMAND]);
 			assert_eq!(args, expected, "the user's options come first, the command last");
-			assert_eq!(env_value(&env, POWERSHELL_SCRIPT), script.to_str());
-			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+			assert_eq!(env.text(POWERSHELL_SCRIPT), script.to_str());
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
 		}
 		// A command, a script, or an option this does not know runs as given.
 		for given in [
@@ -1451,15 +1444,15 @@ mod tests {
 		let dir = scratch("cmd");
 		let mut env = base_env(Path::new("/tmp"));
 		assert!(inject("cmd.exe", &mut Vec::new(), &mut env, &dir));
-		assert_eq!(env_value(&env, "PROMPT"), Some(r"$e]9;9;$P$e\$P$G"));
+		assert_eq!(env.text("PROMPT"), Some(r"$e]9;9;$P$e\$P$G"));
 		// The user's prompt stays, after the report.
 		let mut env = base_env(Path::new("/tmp"));
-		env.push(("PROMPT".to_owned(), "$T$G".to_owned()));
+		env.set("PROMPT", "$T$G");
 		assert!(inject("CMD.EXE", &mut Vec::new(), &mut env, &dir));
-		assert_eq!(env_value(&env, "PROMPT"), Some(r"$e]9;9;$P$e\$T$G"));
+		assert_eq!(env.text("PROMPT"), Some(r"$e]9;9;$P$e\$T$G"));
 		// A command, or a pane that reports no directory, runs as given.
 		let mut no_cwd = base_env(Path::new("/tmp"));
-		no_cwd.push((FLAGS.to_owned(), "enabled no-cwd".to_owned()));
+		no_cwd.set(FLAGS, "enabled no-cwd");
 		for (given, env0) in [(&["/c", "dir"][..], base_env(Path::new("/tmp"))), (&[][..], no_cwd)] {
 			let mut env = env0.clone();
 			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
@@ -1488,7 +1481,7 @@ mod tests {
 			let mut expected: Vec<&str> = given.to_vec();
 			expected.extend(["--rc", script]);
 			assert_eq!(args, expected, "the user's options come first, the run control file last");
-			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
 		}
 		// A command, a script, other run control files, an option with its
 		// value missing or one this does not know runs as given.
@@ -1541,17 +1534,17 @@ mod tests {
 			let mut expected: Vec<&str> = given.to_vec();
 			expected.extend(["-e", command.as_str()]);
 			assert_eq!(args, expected, "the user's options come first, the integration last");
-			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+			assert_eq!(env.text(FLAGS), Some(DEFAULT_FLAGS));
 		}
 		// `ssh` only without `no-ssh`, the agent CLIs only with `TERN_ACP`.
 		let mut env = base_env(Path::new("/tmp"));
-		env.push((FLAGS.to_owned(), "enabled no-ssh".to_owned()));
-		env.push(("TERN_ACP".to_owned(), "/Applications/Tern.app/Contents/MacOS/tern".to_owned()));
+		env.set(FLAGS, "enabled no-ssh");
+		env.set("TERN_ACP", "/Applications/Tern.app/Contents/MacOS/tern");
 		let mut args = Vec::new();
 		assert!(inject("nu.exe", &mut args, &mut env, &dir));
 		assert_eq!(args, ["-e".to_owned(), format!("{integration}{acp}")]);
 		let mut env = base_env(Path::new("/tmp"));
-		env.push(("TERN_ACP".to_owned(), String::new()));
+		env.set("TERN_ACP", "");
 		let mut args = Vec::new();
 		assert!(inject("nu", &mut args, &mut env, &dir));
 		assert!(!args[1].contains("acp.nu"), "{args:?}");
@@ -2312,7 +2305,7 @@ mod tests {
 
 		let mut args = Vec::new();
 		let mut env = base_env(home);
-		env.push((FLAGS.to_owned(), "enabled".to_owned()));
+		env.set(FLAGS, "enabled");
 		assert!(inject("wsl.exe", &mut args, &mut env, integration), "wsl.exe is integrated");
 		assert_eq!(args[..2], ["--exec", "/bin/sh"]);
 		let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
@@ -2323,11 +2316,11 @@ mod tests {
 			("WSL_DISTRO_NAME".into(), "Tern-Test".into()),
 		];
 		for key in [FLAGS, WSL_DIR] {
-			if let Some(value) = env_value(&env, key) {
+			if let Some(value) = env.text(key) {
 				linux.push((key.into(), value.into()));
 			}
 		}
-		let command = spawn::Command {
+		let command = crate::pty::Spawn {
 			program: "/bin/sh",
 			args: &args[2..],
 			cwd,

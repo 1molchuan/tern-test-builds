@@ -494,9 +494,6 @@ png = "0.18.1"
 # answers later; stencil-platform, stencil-screen (Linux): blocking threads
 # wait on their zbus calls.
 pollster = "1.0.1"
-# stencil-term: the shell on a ConPTY pseudoconsole (Windows; Unix
-# pseudoterminals are its own).
-portable-pty = "0.9.0"
 # stencil-net: node ID serialization tests.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std", "experimental-derive"] }
 proc-macro2 = "1.0.107"
@@ -1187,6 +1184,5 @@ khronos-egl = { path = "vendor/khronos-egl" }
 merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
-portable-pty = { path = "vendor/portable-pty" }
 tracing-core = { path = "vendor/tracing-core" }
 x11rb = { path = "vendor/x11rb" }
