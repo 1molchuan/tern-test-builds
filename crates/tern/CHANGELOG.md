@@ -1,6 +1,17 @@
 # Tern changelog
 
-User-facing changes per released version. New notes go under `## Unreleased
+User-facing changes per released version. New notes go under `## Unreleased`;
+`tools/build/release.sh` turns that into the `## <version>` section of the
+`tern-v<version>` tag it pushes, which CI publishes with the build and the
+Discord build announcement shows. `bun run fix:changelog` moves notes added to
+an already released section back under Unreleased. To write notes,
+`bun tools/build/release-context.ts tern <version>` dumps the version's commits
+and the omp prompts behind them. The file is baked into Tern: after an update,
+the first launch opens the sections since the last version launched as one
+note, each `### <kind>` and its `#### <area>` subsections merged across
+versions (`src/changelog.rs`).
+
+## Unreleased
 
 ### Added
 
