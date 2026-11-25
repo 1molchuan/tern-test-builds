@@ -49,7 +49,7 @@ pub use self::{
 	script::{Batch, End, Make, ScriptError},
 };
 use crate::{
-	camera::{Camera, Scrolling},
+	camera::{Camera, Frame, Scrolling},
 	doc::{Doc, History},
 	freeform::Import,
 	geom::DRect,
@@ -861,7 +861,7 @@ impl Editor {
 		let room = self.core.room();
 		let motion = &mut self.core.motion;
 		if phase == Phase::Step {
-			motion.zoom_step(&self.core.camera, at, scale, time);
+			motion.zoom_step(&self.core.camera, at, scale, time, &room);
 		} else {
 			motion.pinch(&mut self.core.camera, at, scale, phase == Phase::Ended, time, &room);
 		}
@@ -904,19 +904,37 @@ impl Editor {
 
 	/// Puts the camera at `camera` at once (zoom clamped), stopping any
 	/// glide (a host restoring a saved view). It stays there, near the
-	/// content or not, until the user moves it.
+	/// content or not, until the user moves it; with a frame
+	/// ([`Self::set_frame`]) it is held on it.
 	pub fn set_camera(&mut self, camera: Camera) {
 		let scrolling = self.core.motion.scrolling();
 		self.core.motion = crate::camera::Motion::default();
 		self.core.motion.set_scrolling(scrolling);
-		self.core.camera = Camera {
-			zoom: camera
-				.zoom
-				.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM),
-			..camera
+		let room = self.core.room();
+		self.core.camera = if room.frame.is_some() {
+			room.hold(camera)
+		} else {
+			Camera {
+				zoom: camera
+					.zoom
+					.clamp(crate::camera::MIN_ZOOM, crate::camera::MAX_ZOOM),
+				..camera
+			}
 		};
 		self.tools.replay(&mut self.core);
 		self.sync();
+	}
+
+	/// Holds the camera on `frame` (a host whose page is one picture: Tern's
+	/// image annotator): drags, scrolls, pinches and flights zoom no further
+	/// out than shows it whole nor in than its `max_zoom`, and pan only
+	/// within it, rubber-banding at its edges; `None` lets the camera roam
+	/// the page again. A camera off the frame jumps onto it at once.
+	pub fn set_frame(&mut self, frame: Option<Frame>) {
+		self.core.frame = frame;
+		if frame.is_some() {
+			self.set_camera(self.core.camera);
+		}
 	}
 
 	/// Moves the view, keeping its zoom, so page point `center` sits in its
@@ -929,15 +947,24 @@ impl Editor {
 		if instant {
 			self.set_camera(target);
 		} else {
-			self.core.motion.fly(&self.core.camera, target, false, time);
+			let room = self.core.room();
+			self
+				.core
+				.motion
+				.fly(&self.core.camera, target, false, time, &room);
 		}
 	}
 
-	/// A two-finger double tap: fit ↔ 100% about `at`.
+	/// A two-finger double tap: fit ↔ 100% about `at` (with a frame: its fit
+	/// ↔ twice that, at least 100%).
 	pub fn smart_magnify(&mut self, at: DVec2, time: f64) {
 		self.core.now = time;
 		let target = commands::smart_target(&self.core, at);
-		self.core.motion.fly(&self.core.camera, target, false, time);
+		let room = self.core.room();
+		self
+			.core
+			.motion
+			.fly(&self.core.camera, target, false, time, &room);
 	}
 
 	/// A key press the host did not bind to a [`Command`] (Space, Escape,
@@ -1207,6 +1234,28 @@ impl Editor {
 	#[must_use]
 	pub const fn cropping(&self) -> Option<Id> {
 		self.core.cropping
+	}
+
+	/// Puts image `id` in crop mode with the select tool, locked or not: a
+	/// host keeping a picture locked against the pointer (Tern's image
+	/// annotator) crops it here, where [`Command::Crop`] takes only an
+	/// unlocked one. Whether `id` is an image whose pixels the document
+	/// holds.
+	pub fn crop(&mut self, id: Id) -> bool {
+		self.settle();
+		if !matches!(self.tools.tool(), Tool::Select | Tool::Lasso) {
+			self.tools.set_tool(&mut self.core, Tool::Select);
+		}
+		let began = crop::begin_held(&mut self.core, id);
+		self.sync();
+		began
+	}
+
+	/// Leaves crop mode, keeping the crop as it is; whether it was on.
+	pub fn end_crop(&mut self) -> bool {
+		let ended = crop::end(&mut self.core);
+		self.sync();
+		ended
 	}
 
 	/// Shows `text` in the shape being edited as it is typed (text boxes

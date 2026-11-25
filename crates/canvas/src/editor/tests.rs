@@ -1920,7 +1920,11 @@ fn cropping(rotation: f64) -> Mouse {
 }
 
 fn image_of(m: &Mouse) -> Image {
-	match &m.shape(1).kind {
+	image_of_shape(m.shape(1))
+}
+
+fn image_of_shape(shape: &Shape) -> Image {
+	match &shape.kind {
 		Kind::Image(i) => i.clone(),
 		other => panic!("{other:?}"),
 	}
@@ -1956,6 +1960,57 @@ fn a_corner_drag_crops_the_box_while_the_picture_stays_put() {
 		assert!(near(pixel_on_page(&m, *p), was), "pixel {p} moved");
 	}
 	assert_eq!(m.ed.cropping(), Some(Id(1)), "still cropping");
+}
+
+/// The pointer can't crop a locked picture, but its host can: crop mode
+/// holds it until the host or the user ends it, then it stays locked.
+#[test]
+fn the_host_crops_a_picture_it_keeps_locked() {
+	let mut m = picture(0.0);
+	m.ed.batch(&mut Mono).lock(&[Id(1)], true).expect("locked");
+	m.ed.select(&[Id(1)]);
+	assert!(!m.ed.run(Command::Crop), "Crop takes no locked picture");
+	assert!(m.ed.crop(Id(1)));
+	assert_eq!(m.ed.cropping(), Some(Id(1)));
+	m.drag(DVec2::new(300.0, 200.0), DVec2::new(250.0, 170.0), NONE);
+	let i = image_of(&m);
+	assert!(close(i.w, 150.0) && close(i.h, 70.0), "{i:?}");
+	assert!(m.ed.end_crop());
+	assert_eq!(m.ed.cropping(), None);
+	assert!(m.shape(1).locked, "it stays locked");
+	m.ed.run(Command::Undo);
+	assert!(image_of(&m).crop.is_none(), "the crop was one step");
+}
+
+/// New pixels keep the image's box and crop; another size is refused, and
+/// undo puts the old pixels back.
+#[test]
+fn a_repaint_swaps_the_pixels_in_place() {
+	let png = |w: u32, h: u32, c: u8| {
+		let mut out = Vec::new();
+		stencil_image::encode_png(
+			w,
+			h,
+			&vec![stencil_color::Rgba8::new(c, c, c, 255); (w * h) as usize],
+			&mut out,
+		)
+		.expect("png");
+		out
+	};
+	let mut m = picture(0.0);
+	let before = m.shape(1).clone();
+	m.ed
+		.batch(&mut Mono)
+		.repaint(Id(1), png(400, 200, 9))
+		.expect("repainted");
+	let after = image_of(&m);
+	assert_ne!(after.asset, image_of_shape(&before).asset);
+	assert!(m.ed.doc().asset(after.asset).is_some(), "its pixels came along");
+	assert_eq!((after.w, after.h, after.crop), (200.0, 100.0, None));
+	let refused = m.ed.batch(&mut Mono).repaint(Id(1), png(40, 20, 9));
+	assert!(matches!(refused, Err(ScriptError::Malformed(_))), "{refused:?}");
+	m.ed.run(Command::Undo);
+	assert_eq!(m.shape(1), &before);
 }
 
 #[test]

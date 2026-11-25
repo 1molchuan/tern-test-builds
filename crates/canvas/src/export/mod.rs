@@ -149,5 +149,23 @@ pub fn png(
 ) -> Result<Vec<u8>, ExportError> {
 	let _span = tracing::debug_span!("export_png", scale).entered();
 	let written = svg::write(doc, ids, dark, options, fonts)?;
+	png::encode(&written, scale)
+}
+
+/// [`png`]'s raster before it is encoded: straight-alpha pixels, for a host
+/// that picks the encoding itself (a JPEG for a photo).
+///
+/// # Errors
+/// As [`png`], but for encoding.
+pub fn raster(
+	doc: &Doc,
+	ids: Option<&[Id]>,
+	dark: bool,
+	options: &Options,
+	fonts: &mut FontSystem,
+	scale: f32,
+) -> Result<stencil_image::Bitmap, ExportError> {
+	let _span = tracing::debug_span!("export_raster", scale).entered();
+	let written = svg::write(doc, ids, dark, options, fonts)?;
 	png::rasterize(&written, scale)
 }

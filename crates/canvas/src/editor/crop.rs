@@ -46,17 +46,24 @@ pub enum Grip {
 	Pan,
 }
 
-/// The image shape `id` can be cropped: an unlocked image whose pixels
-/// the document holds.
-fn croppable(core: &Core, id: Id) -> Option<(&Shape, &Image, DVec2)> {
+/// Image shape `id`, its image and its picture's pixel size, when the
+/// document holds its pixels.
+fn picture(core: &Core, id: Id) -> Option<(&Shape, &Image, DVec2)> {
 	let shape = core.doc.shape(id)?;
 	let Kind::Image(image) = &shape.kind else {
 		return None;
 	};
 	let asset = core.doc.asset(image.asset)?;
 	let natural = DVec2::new(f64::from(asset.width), f64::from(asset.height));
-	(!core.locked(id) && natural.x > 0.0 && natural.y > 0.0 && image.w > 0.0 && image.h > 0.0)
+	(natural.x > 0.0 && natural.y > 0.0 && image.w > 0.0 && image.h > 0.0)
 		.then_some((shape, image, natural))
+}
+
+/// Image shape `id` can be cropped: an unlocked [`picture`], or the locked
+/// one the host holds in crop mode ([`begin_held`]).
+fn croppable(core: &Core, id: Id) -> Option<(&Shape, &Image, DVec2)> {
+	let held = core.crop_held && core.cropping == Some(id);
+	picture(core, id).filter(|_| held || !core.locked(id))
 }
 
 /// The lone selected image crop mode or [`Command::Crop`](super::Command)
@@ -126,13 +133,22 @@ fn framed(shape: &Shape, natural: DVec2, full: DRect, b: DRect) -> Shape {
 /// Enters crop mode on image `id` (selected alone), opening its undo step;
 /// whether it could.
 pub fn begin(core: &mut Core, id: Id) -> bool {
-	if croppable(core, id).is_none() {
-		return false;
-	}
+	croppable(core, id).is_some() && enter(core, id, false)
+}
+
+/// [`begin`] for the host, on a picture it may keep locked against the
+/// pointer ([`super::Editor::crop`]).
+pub fn begin_held(core: &mut Core, id: Id) -> bool {
+	picture(core, id).is_some() && enter(core, id, true)
+}
+
+/// Enters crop mode on image `id`, `held` by the host.
+fn enter(core: &mut Core, id: Id, held: bool) -> bool {
 	end(core);
 	core.mark();
 	core.set_selection(vec![id]);
 	core.cropping = Some(id);
+	core.crop_held = held;
 	true
 }
 

@@ -450,6 +450,41 @@ impl Batch<'_> {
 		Ok(())
 	}
 
+	/// Gives image `id` new pixels: `bytes`, an encoded picture of the same
+	/// pixel size as its own, so its box and crop stay as they are (a
+	/// host's edit of the picture itself, such as Tern's annotator
+	/// pixelating what it hides).
+	///
+	/// # Errors
+	/// [`ScriptError::Missing`] or [`ScriptError::Locked`] for the id,
+	/// [`ScriptError::Malformed`] for a shape that is no image, or a picture
+	/// of another size, [`ScriptError::Image`] for bytes that are no image.
+	pub fn repaint(&mut self, id: Id, bytes: Vec<u8>) -> Result<(), ScriptError> {
+		self.targets(&[id])?;
+		let core = &mut self.editor.core;
+		let shape = core.doc.shape(id).ok_or(ScriptError::Missing(id))?;
+		let Kind::Image(image) = &shape.kind else {
+			return Err(ScriptError::Malformed("only an image takes new pixels"));
+		};
+		let asset = Asset::image(bytes).ok_or(ScriptError::Image)?;
+		let same = core
+			.doc
+			.asset(image.asset)
+			.is_some_and(|old| (old.width, old.height) == (asset.width, asset.height));
+		if !same {
+			return Err(ScriptError::Malformed("new pixels must keep the picture's size"));
+		}
+		let next =
+			Shape { kind: Kind::Image(Image { asset: asset.id, ..image.clone() }), ..shape.clone() };
+		let mut ops = Vec::with_capacity(2);
+		if core.doc.asset(asset.id).is_none() {
+			ops.push(Op::PutAsset(asset));
+		}
+		ops.push(Op::Put(next));
+		core.commit(Change { ops });
+		Ok(())
+	}
+
 	/// Locks `ids` (they ignore the pointer and refuse every other edit
 	/// here) or unlocks them.
 	///

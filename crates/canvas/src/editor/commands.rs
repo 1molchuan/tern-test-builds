@@ -570,8 +570,11 @@ pub fn menu(core: &Core, copied: bool) -> MenuFacts {
 }
 
 /// Flies the camera to `target`.
-const fn fly(core: &mut Core, target: Camera) {
-	core.motion.fly(&core.camera, target, false, core.now);
+fn fly(core: &mut Core, target: Camera) {
+	let room = core.room();
+	core
+		.motion
+		.fly(&core.camera, target, false, core.now, &room);
 }
 
 /// Flies the camera to fit page area `bounds` with [`FIT_PAD`] around it,
@@ -779,6 +782,15 @@ fn set_meta(core: &mut Core, meta: Meta) -> bool {
 /// 100% about `at`.
 #[must_use]
 pub fn smart_target(core: &Core, at: DVec2) -> Camera {
+	let room = core.room();
+	if room.frame.is_some() {
+		let (fit, most) = room.zooms();
+		return if core.camera.zoom <= fit * 1.001 {
+			core.camera.zoomed_about(at, (fit * 2.0).max(1.0).min(most))
+		} else {
+			Camera { zoom: fit, ..core.camera }
+		};
+	}
 	let all: Vec<_> = core.doc.children(None).to_vec();
 	let bounds = all
 		.iter()

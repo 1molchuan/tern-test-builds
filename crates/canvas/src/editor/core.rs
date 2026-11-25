@@ -7,7 +7,7 @@ use stencil_math::{DAffine2, DSize, DVec2};
 
 use super::{Editing, Request, Style, tools::laser::Trail};
 use crate::{
-	camera::{Camera, Motion, Room},
+	camera::{Camera, Frame, Motion, Room},
 	doc::{Doc, History},
 	geom::{self, DRect, Skeleton},
 	model::{
@@ -60,6 +60,11 @@ pub struct Core {
 	pub editing:        Option<Editing>,
 	/// The image in crop mode ([`super::crop`]).
 	pub cropping:       Option<Id>,
+	/// The area the host holds the camera on ([`super::Editor::set_frame`]).
+	pub frame:          Option<Frame>,
+	/// Crop mode was entered on [`Self::cropping`] by the host
+	/// ([`super::Editor::crop`]), which may crop a picture it keeps locked.
+	pub crop_held:      bool,
 	/// The last press was a finger or a pen: chrome the pointer works
 	/// (crop handles) is finger-sized.
 	pub coarse:         bool,
@@ -124,6 +129,8 @@ impl Core {
 			overlay:        Overlay::default(),
 			editing:        None,
 			cropping:       None,
+			frame:          None,
+			crop_held:      false,
 			coarse:         false,
 			tuning:         stencil_ui::InputTuning::default(),
 			dots:           false,
@@ -397,7 +404,7 @@ impl Core {
 	/// content, as the view sees it.
 	#[must_use]
 	pub fn room(&self) -> Room {
-		Room { content: self.doc.content(), view: self.view }
+		Room { content: self.doc.content(), view: self.view, frame: self.frame }
 	}
 
 	/// The hit tolerance, 8 view px in page units.

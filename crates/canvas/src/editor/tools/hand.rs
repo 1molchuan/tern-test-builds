@@ -19,7 +19,8 @@ impl Gesture for Hand {
 		if p.clicks == 2 {
 			let zoom = crate::camera::step(core.camera.zoom, !p.mods.shift);
 			let target = core.camera.zoomed_about(p.pos, zoom);
-			core.motion.fly(&core.camera, target, false, p.time);
+			let room = core.room();
+			core.motion.fly(&core.camera, target, false, p.time, &room);
 			return;
 		}
 		self.panning = true;

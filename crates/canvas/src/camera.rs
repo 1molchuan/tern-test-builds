@@ -143,6 +143,35 @@ impl Default for Scrolling {
 	}
 }
 
+/// A page area the host holds the camera on (`Editor::set_frame`: Tern's
+/// image annotator, whose picture is all there is): user motion zooms no
+/// further out than shows it whole and pans only within it, the view
+/// keeping `pad` around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+	/// The area, page units.
+	pub area:     DRect,
+	/// Room the view keeps around `area`, CSS px.
+	pub pad:      f64,
+	/// The most the view zooms in.
+	pub max_zoom: f64,
+}
+
+impl Frame {
+	/// The zoom showing the area whole in a `view` (CSS px) with the pad
+	/// around it ([`MIN_ZOOM`] in a view too small for the pad).
+	#[must_use]
+	pub fn fit(&self, view: DVec2) -> f64 {
+		let room = view - DVec2::splat(2.0 * self.pad);
+		if room.x <= 0.0 || room.y <= 0.0 || self.area.w <= 0.0 || self.area.h <= 0.0 {
+			return MIN_ZOOM;
+		}
+		(room.x / self.area.w)
+			.min(room.y / self.area.h)
+			.clamp(MIN_ZOOM, MAX_ZOOM)
+	}
+}
+
 /// Where user motion may take the camera: never far from what is on the
 /// page.
 ///
@@ -150,21 +179,58 @@ impl Default for Scrolling {
 /// the content's own size (the navigable world is three times the content
 /// across), or by half the view where that is more, so the content can
 /// always be pushed to the view's edge but never leaves the view stranded
-/// in the empty page. On an empty page the camera roams freely.
+/// in the empty page. On an empty page the camera roams freely. With a
+/// [`Frame`] the view stays on the frame instead, between the zoom that
+/// fits it and its `max_zoom`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Room {
 	/// The page box of everything on the page; `None` when it is empty.
 	pub content: Option<DRect>,
 	/// The view's size, CSS px.
 	pub view:    DVec2,
+	/// The area the host holds the camera on, if any.
+	pub frame:   Option<Frame>,
 }
 
 impl Room {
+	/// The zooms user motion keeps to: with a [`Frame`], from the one that
+	/// fits it to its `max_zoom`; else [`MIN_ZOOM`] to [`MAX_ZOOM`].
+	#[must_use]
+	pub fn zooms(&self) -> (f64, f64) {
+		match self.frame {
+			Some(frame) => {
+				let fit = frame.fit(self.view);
+				(fit, frame.max_zoom.clamp(fit, MAX_ZOOM))
+			},
+			None => (MIN_ZOOM, MAX_ZOOM),
+		}
+	}
+
+	/// `camera` brought inside: its zoom within [`Self::zooms`] (about the
+	/// view's center), its center within the limits.
+	#[must_use]
+	pub fn hold(&self, camera: Camera) -> Camera {
+		let (lo, hi) = self.zooms();
+		let zoom = camera.zoom.clamp(lo, hi);
+		let center = camera.origin + self.half(camera.zoom);
+		self.clamp(Camera { origin: center - self.half(zoom), zoom })
+	}
+
 	/// The page box the view's center stays in at `zoom`; `None` on an
-	/// empty page.
+	/// empty page. With a frame, the view stays on it and its pad: an axis
+	/// the view is longer than that on keeps the frame centered.
 	#[must_use]
 	pub fn limits(&self, zoom: f64) -> Option<DRect> {
 		let half = self.half(zoom);
+		if let Some(frame) = self.frame {
+			let pad = DVec2::splat(frame.pad / zoom);
+			let (lo, hi) = (frame.area.origin() - pad + half, frame.area.max() + pad - half);
+			let mid = frame.area.center();
+			let axis = |lo: f64, hi: f64, mid: f64| if lo <= hi { (lo, hi) } else { (mid, mid) };
+			let (x0, x1) = axis(lo.x, hi.x, mid.x);
+			let (y0, y1) = axis(lo.y, hi.y, mid.y);
+			return Some(DRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+		}
 		let content = self.content?;
 		let margin = DVec2::from(content.size()).max(half);
 		Some(DRect {
@@ -502,7 +568,7 @@ impl Motion {
 		self.drop_notches();
 		if zoom {
 			let target = self.target(camera).zoom * (-delta.y * WHEEL_ZOOM_SPEED).exp();
-			self.glide_zoom(camera, at, target, time, PINCH_GLIDE_MS);
+			self.glide_zoom(camera, at, target, time, PINCH_GLIDE_MS, room.zooms());
 			return;
 		}
 		let shift = delta / camera.zoom;
@@ -542,9 +608,10 @@ impl Motion {
 		self.rest = None;
 		self.free = None;
 		if zoom {
-			let floor = MIN_ZOOM.ln() / NOTCH_ZOOM_SPEED;
+			let (lo, hi) = room.zooms();
+			let floor = lo.ln() / NOTCH_ZOOM_SPEED;
 			let position = camera.zoom.ln() / NOTCH_ZOOM_SPEED - floor;
-			let end = MAX_ZOOM.ln() / NOTCH_ZOOM_SPEED - floor;
+			let end = hi.ln() / NOTCH_ZOOM_SPEED - floor;
 			self.zooming.push(-delta.y, time, position, end);
 			self.anchor = Some((at, camera.to_page(at)));
 		} else {
@@ -562,13 +629,19 @@ impl Motion {
 			}
 		}
 		if !self.scrolling.smooth {
-			self.glide_notches(camera, time, false);
+			self.glide_notches(camera, time, false, room.zooms());
 		}
 	}
 
 	/// Moves the camera by the wheel springs' share at `time` (all that is
-	/// left when not `animate`).
-	fn glide_notches(&mut self, camera: &mut Camera, time: f64, animate: bool) {
+	/// left when not `animate`), its zoom within `(lo, hi)`.
+	fn glide_notches(
+		&mut self,
+		camera: &mut Camera,
+		time: f64,
+		animate: bool,
+		(lo, hi): (f64, f64),
+	) {
 		let pan =
 			DVec2::new(self.notches[0].step(time, animate), self.notches[1].step(time, animate));
 		if pan != DVec2::ZERO {
@@ -584,7 +657,7 @@ impl Motion {
 		{
 			let zoom = (camera.zoom.ln() + zoom * NOTCH_ZOOM_SPEED)
 				.exp()
-				.clamp(MIN_ZOOM, MAX_ZOOM);
+				.clamp(lo, hi);
 			*camera = Camera { origin: page - view / zoom, zoom };
 		}
 		if !self.zooming.active() {
@@ -615,15 +688,15 @@ impl Motion {
 
 	/// A zoom step by `factor` about view point `at` with no gesture around
 	/// it (a pinch the host reports as Ctrl+wheel): glides there in 64 ms,
-	/// compounding with the step in flight.
-	pub fn zoom_step(&mut self, camera: &Camera, at: DVec2, factor: f64, time: f64) {
+	/// compounding with the step in flight, within the room's zooms.
+	pub fn zoom_step(&mut self, camera: &Camera, at: DVec2, factor: f64, time: f64, room: &Room) {
 		self.clock = Some(time);
 		if !factor.is_finite() || factor <= 0.0 {
 			return;
 		}
 		self.loose = true;
 		let target = self.target(camera).zoom * factor;
-		self.glide_zoom(camera, at, target, time, PINCH_GLIDE_MS);
+		self.glide_zoom(camera, at, target, time, PINCH_GLIDE_MS, room.zooms());
 	}
 
 	/// A pinch step: the fingers' center `at` and the zoom factor since the
@@ -660,8 +733,9 @@ impl Motion {
 			1.0
 		};
 		let page = camera.to_page(pinch.at);
+		let zooms = room.zooms();
 		pinch.raw = (pinch.raw * scale).clamp(MIN_ZOOM * 1e-3, MAX_ZOOM * 1e3);
-		let zoom = rubber(pinch.raw);
+		let zoom = rubber(pinch.raw, zooms);
 		*camera = Camera { origin: page - at / zoom, zoom };
 		pinch.at = at;
 		pinch.samples.push(time, pinch.raw.ln());
@@ -670,9 +744,9 @@ impl Motion {
 		}
 		let samples = pinch.samples;
 		self.pinch = None;
-		let limited = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+		let limited = zoom.clamp(zooms.0, zooms.1);
 		if limited != zoom {
-			self.glide_zoom(camera, at, limited, time, FLY_MS);
+			self.glide_zoom(camera, at, limited, time, FLY_MS, zooms);
 			return;
 		}
 		let velocity = samples
@@ -694,23 +768,29 @@ impl Motion {
 			return;
 		};
 		self.clock = Some(time);
-		let limited = camera.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+		let zooms = room.zooms();
+		let limited = camera.zoom.clamp(zooms.0, zooms.1);
 		if limited == camera.zoom {
 			self.settle(camera, time, room);
 		} else {
-			self.glide_zoom(camera, pinch.at, limited, time, FLY_MS);
+			self.glide_zoom(camera, pinch.at, limited, time, FLY_MS, zooms);
 		}
 	}
 
 	/// Flies to `target` (eased; a jump when `instant`, landed by the next
 	/// [`Motion::tick`]). The target's zoom is clamped to the limits; the
-	/// camera stays where it lands, in the room or not.
-	pub const fn fly(&mut self, camera: &Camera, target: Camera, instant: bool, time: f64) {
+	/// camera stays where it lands, in the room or not, but for a room with a
+	/// [`Frame`], which holds it ([`Room::hold`]).
+	pub fn fly(&mut self, camera: &Camera, target: Camera, instant: bool, time: f64, room: &Room) {
 		self.stop();
 		self.clock = Some(time);
 		self.free = None;
 		self.loose = false;
-		let to = Camera { zoom: target.zoom.clamp(MIN_ZOOM, MAX_ZOOM), ..target };
+		let to = if room.frame.is_some() {
+			room.hold(target)
+		} else {
+			Camera { zoom: target.zoom.clamp(MIN_ZOOM, MAX_ZOOM), ..target }
+		};
 		let duration = if instant { 0.0 } else { FLY_MS };
 		self.glide = Some(Glide { from: *camera, to, start: time, duration, anchor: None });
 	}
@@ -747,11 +827,11 @@ impl Motion {
 				self.glide = None;
 			}
 		} else if let Some(spin) = &mut self.spin {
-			let zoom = (camera.zoom * (spin.velocity * travel).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
+			let (lo, hi) = room.zooms();
+			let zoom = (camera.zoom * (spin.velocity * travel).exp()).clamp(lo, hi);
 			*camera = Camera { origin: spin.page - spin.anchor / zoom, zoom };
 			spin.velocity *= decay;
-			let limited =
-				(zoom == MIN_ZOOM && spin.velocity < 0.0) || (zoom == MAX_ZOOM && spin.velocity > 0.0);
+			let limited = (zoom == lo && spin.velocity < 0.0) || (zoom == hi && spin.velocity > 0.0);
 			if spin.velocity.abs() < ZOOM_STOP || limited {
 				self.spin = None;
 			}
@@ -779,7 +859,7 @@ impl Motion {
 				self.velocity = DVec2::ZERO;
 			}
 		}
-		self.glide_notches(camera, time, true);
+		self.glide_notches(camera, time, true, room.zooms());
 		if self.rest.is_some_and(|rest| time >= rest) {
 			self.rest = None;
 		}
@@ -830,10 +910,18 @@ impl Motion {
 		}
 	}
 
-	/// Glides to `zoom` (clamped) keeping the page point under view point
-	/// `at` there.
-	fn glide_zoom(&mut self, camera: &Camera, at: DVec2, zoom: f64, time: f64, duration: f64) {
-		let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+	/// Glides to `zoom` (clamped to `(lo, hi)`) keeping the page point
+	/// under view point `at` there.
+	fn glide_zoom(
+		&mut self,
+		camera: &Camera,
+		at: DVec2,
+		zoom: f64,
+		time: f64,
+		duration: f64,
+		(lo, hi): (f64, f64),
+	) {
+		let zoom = zoom.clamp(lo, hi);
 		let page = camera.to_page(at);
 		let to = Camera { origin: page - at / zoom, zoom };
 		self.velocity = DVec2::ZERO;
@@ -860,14 +948,14 @@ fn ease_out_cubic(t: f64) -> f64 {
 }
 
 /// The zoom a pinch shows for its unclamped zoom `raw`: `raw` within the
-/// limits; past either limit a rubber band whose overshoot grows ever
+/// limits `(lo, hi)`; past either a rubber band whose overshoot grows ever
 /// slower toward [`STRETCH`] (in log space, so both ends feel alike).
-fn rubber(raw: f64) -> f64 {
+fn rubber(raw: f64, (lo, hi): (f64, f64)) -> f64 {
 	let band = |over: f64| over * STRETCH / (over + STRETCH);
-	if raw > MAX_ZOOM {
-		MAX_ZOOM * band((raw / MAX_ZOOM).ln()).exp()
-	} else if raw < MIN_ZOOM {
-		MIN_ZOOM * (-band((MIN_ZOOM / raw).ln())).exp()
+	if raw > hi {
+		hi * band((raw / hi).ln()).exp()
+	} else if raw < lo {
+		lo * (-band((lo / raw).ln())).exp()
 	} else {
 		raw
 	}
@@ -916,13 +1004,21 @@ mod tests {
 
 	/// A room no motion here reaches the limits of.
 	fn open() -> Room {
-		Room { content: Some(DRect::new(-1e9, -1e9, 2e9, 2e9)), view: DVec2::new(800.0, 600.0) }
+		Room {
+			content: Some(DRect::new(-1e9, -1e9, 2e9, 2e9)),
+			view:    DVec2::new(800.0, 600.0),
+			frame:   None,
+		}
 	}
 
 	/// A 100-unit square of content at the origin seen in an 800×600 view:
 	/// at zoom 1 the view's center stays in x −400..500, y −300..400.
 	fn small() -> Room {
-		Room { content: Some(DRect::new(0.0, 0.0, 100.0, 100.0)), view: DVec2::new(800.0, 600.0) }
+		Room {
+			content: Some(DRect::new(0.0, 0.0, 100.0, 100.0)),
+			view:    DVec2::new(800.0, 600.0),
+			frame:   None,
+		}
 	}
 
 	/// The view's center, page.
@@ -1174,13 +1270,44 @@ mod tests {
 		assert!(!motion.moving(), "nothing to spring back from");
 	}
 
+	/// A frame holds the view on it: no zoom out past its fit, no pan off it
+	/// and its pad; a drag past its edge stretches and springs back.
+	#[test]
+	fn a_frame_holds_the_view_on_it() {
+		// A 400×200 picture in an 824×424 view, 12 px around: it fits at 2.
+		let area = DRect::new(0.0, 0.0, 400.0, 200.0);
+		let room = Room {
+			content: Some(area),
+			view:    DVec2::new(824.0, 424.0),
+			frame:   Some(Frame { area, pad: 12.0, max_zoom: 8.0 }),
+		};
+		assert_eq!(room.zooms(), (2.0, 8.0));
+		let fit = room.hold(Camera { origin: DVec2::new(500.0, -300.0), zoom: 0.5 });
+		assert_eq!(fit, Camera { origin: DVec2::new(-6.0, -6.0), zoom: 2.0 });
+		// At 4× the view (206×106 units) stays on the picture and its 3-unit pad.
+		let held = room.hold(Camera { origin: DVec2::new(1000.0, 1000.0), zoom: 4.0 });
+		assert_eq!(held.origin, DVec2::new(197.0, 97.0));
+		let mut motion = Motion::default();
+		let mut camera = held;
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
+		motion.drag(&mut camera, DVec2::new(-300.0, 0.0), 10.0, &room);
+		assert!(camera.origin.x > 197.0, "stretched past the edge: {}", camera.origin.x);
+		motion.release(&mut camera, DVec2::new(-300.0, 0.0), 400.0, &room);
+		let mut t = 400.0;
+		while motion.tick(&mut camera, t, &room) {
+			t += 16.0;
+			assert!(t < 2000.0, "it springs back in time");
+		}
+		assert!((camera.origin.x - 197.0).abs() < 1e-6, "{}", camera.origin.x);
+	}
+
 	#[test]
 	fn flights_land_where_they_are_sent_even_out_of_the_room() {
 		let room = small();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let target = Camera { origin: DVec2::new(9000.0, 0.0), zoom: 1.0 };
-		motion.fly(&camera, target, true, 0.0);
+		motion.fly(&camera, target, true, 0.0, &room);
 		settle(&mut motion, &mut camera, 0.0, &room);
 		assert_eq!(camera, target);
 	}
@@ -1376,7 +1503,7 @@ mod tests {
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let target = Camera { origin: DVec2::new(100.0, 0.0), zoom: 2.0 };
-		motion.fly(&camera, target, false, 0.0);
+		motion.fly(&camera, target, false, 0.0, &room);
 		assert!(motion.tick(&mut camera, FLY_MS / 2.0, &room));
 		// ease-out cubic at one half: 0.875, front-loaded.
 		assert!((camera.origin.x - 87.5).abs() < 1e-9, "{}", camera.origin.x);
@@ -1384,7 +1511,7 @@ mod tests {
 		assert_eq!(camera, target);
 
 		let mut camera = Camera::default();
-		motion.fly(&camera, target, true, 500.0);
+		motion.fly(&camera, target, true, 500.0, &room);
 		assert!(!motion.tick(&mut camera, 500.0, &room));
 		assert_eq!(camera, target);
 	}

@@ -2,12 +2,28 @@
 //! outlined, so it needs no fonts).
 
 use stencil_color::PremulRgba8;
+use stencil_image::Bitmap;
 
 use super::{ExportError, MAX_PNG_SIDE, SCALE, svg::Written};
 
 /// Rasterizes `written` at `scale` px per page unit (shrunk so neither side
 /// exceeds [`MAX_PNG_SIDE`]) and encodes it as PNG.
-pub(super) fn rasterize(written: &Written, scale: f32) -> Result<Vec<u8>, ExportError> {
+pub(super) fn encode(written: &Written, scale: f32) -> Result<Vec<u8>, ExportError> {
+	let bitmap = rasterize(written, scale)?;
+	let mut out = Vec::new();
+	stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, &mut out)?;
+	tracing::debug!(
+		width = bitmap.width,
+		height = bitmap.height,
+		bytes = out.len(),
+		"canvas png exported"
+	);
+	Ok(out)
+}
+
+/// Rasterizes `written` at `scale` px per page unit (shrunk so neither side
+/// exceeds [`MAX_PNG_SIDE`]) into straight-alpha pixels.
+pub(super) fn rasterize(written: &Written, scale: f32) -> Result<Bitmap, ExportError> {
 	let (width, height) = size(written.view.w, written.view.h, scale);
 	let tree = usvg::Tree::from_str(&written.svg, &usvg::Options::default())?;
 	let mut pixmap =
@@ -20,14 +36,11 @@ pub(super) fn rasterize(written: &Written, scale: f32) -> Result<Vec<u8>, Export
 		height as f32 / size.height().max(f32::EPSILON),
 	);
 	resvg::render(&tree, transform, &mut pixmap.as_mut());
-	let pixels: Vec<_> = PremulRgba8::vec_from_bytes(pixmap.take())
+	let pixels = PremulRgba8::vec_from_bytes(pixmap.take())
 		.into_iter()
 		.map(PremulRgba8::unpremultiply)
 		.collect();
-	let mut out = Vec::new();
-	stencil_image::encode_png(width, height, &pixels, &mut out)?;
-	tracing::debug!(width, height, bytes = out.len(), "canvas png exported");
-	Ok(out)
+	Ok(Bitmap { width, height, pixels })
 }
 
 /// The pixel size of a `w`×`h` page-unit view at `scale` px per unit,
