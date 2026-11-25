@@ -126,8 +126,9 @@ impl Tray {
 
 	/// The helper of the `tern daemon` process serving `socket`: started
 	/// only for its user's own daemon (the socket windows find it on,
-	/// [`crate::daemon::socket_path`], so that a daemon a test runs beside
-	/// it shows no icon) in a graphical session ([`graphical`]), as the
+	/// [`crate::daemon::socket_path`], unmoved by
+	/// [`crate::daemon::SOCKET_ENV`], so that no daemon a test runs shows an
+	/// icon) in a graphical session ([`graphical`]), as the
 	/// executable this process runs now, while the setting is on: `wanted`
 	/// as the daemon read its settings starting up, then as a watch of
 	/// `settings.json` tells the loop through `notes`
@@ -137,7 +138,10 @@ impl Tray {
 	/// as Tern, and opening Tern would activate it instead of opening a window.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub(super) fn of(socket: &Path, wanted: bool, notes: &Arc<super::Notes>) -> Self {
-		let own = crate::daemon::socket_path().as_deref() == Some(socket);
+		let own = stencil_sys::user::Env::current()
+			.path(crate::daemon::SOCKET_ENV)
+			.is_none()
+			&& crate::daemon::socket_path().as_deref() == Some(socket);
 		let launch = (own && graphical())
 			.then(std::env::current_exe)
 			.and_then(|exe| {

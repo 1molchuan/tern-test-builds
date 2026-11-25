@@ -146,9 +146,10 @@
 //! process, `tern tray`, which it starts itself (never a window): this
 //! executable with [`SOCKET_ENV`] naming the daemon's socket, while
 //! Settings › Sessions › Show in the menu bar (`tray_icon`) is on, the
-//! daemon is its user's own (`tern daemon` on [`socket_path`]; an
-//! in-process stand-in and a daemon beside it on another socket start
-//! none), it runs in a graphical session (macOS: one with access to the
+//! daemon is its user's own (`tern daemon` on [`socket_path`] with
+//! [`SOCKET_ENV`] unset; an in-process stand-in, a daemon beside it on
+//! another socket and one a test moved with [`SOCKET_ENV`] start none),
+//! it runs in a graphical session (macOS: one with access to the
 //! window server; Linux: `DISPLAY` or `WAYLAND_DISPLAY` set), and no tray
 //! is attached. The helper connects as [`wire::ClientKind::Tray`]
 //! ([`client::Client::connect_tray`]), follows the attention summaries
