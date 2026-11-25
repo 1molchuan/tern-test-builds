@@ -4,35 +4,20 @@ User-facing changes per released version. New notes go under `## Unreleased
 
 ### Added
 
-- **Fork omp into a tab**: omp's `/fork window` (or `/fork tab`) opens the fork in a new tab while the original session keeps running
-- **Report performance issue** (palette): Tern records 20 seconds of what felt slow and sends it to the Tern team
-- **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot if you like
-- **Tab cards**: rest the pointer on a tab to see its panes and how much CPU and memory they use
-
-#### omp & agent chats
-
-- **Branch in omp's composer bar**: the branch omp works on, its changes and its pull request show beside the directory
+- **Report an issue or performance problem** (palette): send feedback, a screenshot or a short performance recording to the Tern team from Tern
+- **Tab cards**: rest the pointer on a tab to see its panes and their CPU and memory use
+- **omp**: `/fork window` opens the fork in a new tab, and the composer bar shows the branch, its changes and its pull request
 
 ### Changed
 
-- Background panes use less power while output streams in, keeping the pane you're using smoother
-- The desktop pet uses less power while it rests
+- Smoother and lighter on power while output streams in or the desktop pet rests
 
 ### Fixed
 
 - Find no longer leaves blank lines above a match in long output
-- Restarting the session daemon no longer closes your sessions when it is busy
-
-#### omp & agent chats
-
-- A long omp question no longer hides its options and buttons
-- A pane over ssh no longer shows this machine's branch and changes in its header
-- Replying to a `/btw` note no longer jumps to the end of the chat
-
-#### macOS
-
-- Tern no longer stutters while the Mac is busy with other work
-- Restarting the session daemon after an update keeps your programs and omp sessions running
+- Restarting the session daemon no longer closes busy sessions, and after an update it keeps your programs running
+- Several omp chat fixes: long questions keep their buttons, replies to `/btw` notes stay in view, and ssh panes show the right branch
+- Tern no longer stutters on macOS while the Mac is busy
 
 ## 0.9.33
 
