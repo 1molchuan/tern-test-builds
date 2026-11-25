@@ -207,6 +207,10 @@ pub struct DocWindow<D: Doc> {
 	inset:                  Option<f64>,
 	/// Frame timing.
 	pub(crate) perf:        perf::Perf,
+	/// Whether a profile recorded at the last frame: GPU timing follows it
+	/// ([`DocWindow::follow_profile`]).
+	#[cfg(native)]
+	profiling:              bool,
 	/// Input handling time (ms) since the last frame.
 	input_ms:               f64,
 	/// Thread CPU time (ms) of that input handling.
@@ -832,6 +836,8 @@ impl<D: Doc> DocWindow<D> {
 			frame_state: FrameState::default(),
 			inset: None,
 			perf,
+			#[cfg(native)]
+			profiling: false,
 			input_ms: 0.0,
 			input_cpu: 0.0,
 			injecting: false,
@@ -1534,10 +1540,27 @@ impl<D: Doc> DocWindow<D> {
 	/// extensions: `at` is the host time (s) of the refresh it was drawn in,
 	/// `more` whether it asked for the next.
 	fn record(&mut self, sample: perf::Sample, at: f64, more: bool) {
+		#[cfg(native)]
+		self.follow_profile();
 		let gpu = self.renderer.take_gpu_times();
 		#[cfg(native)]
 		self.frame_extensions(&sample, gpu.last().copied());
 		self.perf.record(sample, &gpu, Some(at), more);
+	}
+
+	/// Times the GPU work of frames from when a profile starts recording, for
+	/// its `frame gpu_ms` track ([`perf`]), until it ends; a window that
+	/// times its frames anyway (`STENCIL_PERF`) is left as it is.
+	#[cfg(native)]
+	fn follow_profile(&mut self) {
+		let recording = stencil_trace::profile::active();
+		if recording == self.profiling {
+			return;
+		}
+		self.profiling = recording;
+		if !self.perf.printing() {
+			self.renderer.set_gpu_timing(&self.gpu, recording);
+		}
 	}
 
 	/// Dispatches the pointer move held back by [`PlatformApp::event`], if

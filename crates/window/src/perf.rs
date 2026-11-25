@@ -35,6 +35,12 @@
 //! `--exit-after-first-frame` ([`exit_when_interactive`]) prints them to stdout
 //! and exits at `interactive`, for launch benchmarks.
 //!
+//! While a profile records ([`stencil_trace::profile`]), windows time their
+//! GPU work and every recorded frame adds its CPU time, GPU times and the
+//! interval since the frame before to the profile's counter tracks
+//! (`frame cpu_ms`, `frame gpu_ms`, `frame interval_ms`) and to the frames
+//! [`profiled_frames`] summarizes.
+//!
 //! `perf mark` starts a count of the frames after it (a command's work) and
 //! `perf since` reports them: the summary of those frames plus `settled`,
 //! the frames up to the first one that asked for no other (the command's
@@ -476,6 +482,51 @@ impl Window {
 	}
 }
 
+/// The frames every window drew while the recording profile (its number)
+/// recorded.
+#[cfg(native)]
+static PROFILED: parking_lot::Mutex<Option<(u64, Window)>> = parking_lot::Mutex::new(None);
+
+/// Adds `frame` and its `gpu` times to profile `profile`'s counter tracks
+/// and frames ([`PROFILED`]).
+#[cfg(native)]
+fn profiled(profile: u64, frame: Frame, gpu: &[f64]) {
+	use stencil_trace::profile::counter;
+
+	counter("frame", "cpu_ms", frame.sample.cpu());
+	if let Some(gap) = frame.gap {
+		counter("frame", "interval_ms", gap);
+	}
+	for &ms in gpu {
+		counter("frame", "gpu_ms", ms);
+	}
+	let mut profiled = PROFILED.lock();
+	match &mut *profiled {
+		Some((number, window)) if *number == profile => window.push(frame, gpu),
+		slot => {
+			let mut window = Window::default();
+			window.push(frame, gpu);
+			*slot = Some((profile, window));
+		},
+	}
+}
+
+/// The summary of the frames every window drew while the recording profile
+/// recorded: what a report of the profile says of them.
+///
+/// The `perf` summary's shape: phase p50/p95/max, GPU times, gaps, dropped
+/// frames, the worst frames. `None` while no profile records or no frame was
+/// drawn in it.
+#[cfg(native)]
+pub fn profiled_frames() -> Option<serde_json::Value> {
+	let profile = stencil_trace::profile::number()?;
+	PROFILED
+		.lock()
+		.as_ref()
+		.filter(|(number, _)| *number == profile)
+		.map(|(_, window)| window.summary())
+}
+
 /// Frame-time collector.
 #[derive(Debug, Default)]
 pub struct Perf {
@@ -557,6 +608,10 @@ impl Perf {
 		};
 		self.last = clock.map(|now| (now, more));
 		let frame = Frame { sample, gap };
+		#[cfg(native)]
+		if let Some(profile) = stencil_trace::profile::number() {
+			profiled(profile, frame, gpu);
+		}
 		self.all.push(frame, gpu);
 		if let Some(mark) = &mut self.mark {
 			mark.window.push(frame, gpu);
