@@ -431,7 +431,7 @@ fn dots(p: &Pane) -> Vec<String> {
 }
 
 #[test]
-fn a_short_pane_shows_a_dot_per_card_failed_first_settled_last() {
+fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 	let mut p = pane(&[
 		("a", "running"),
 		("b", "done"),
@@ -443,7 +443,11 @@ fn a_short_pane_shows_a_dot_per_card_failed_first_settled_last() {
 	]);
 	room(&mut p, tray::ROW_H - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
-	assert_eq!(dots(&p), ["failed", "running", "running", "queued", "queued", "done", "stopped"]);
+	assert_eq!(
+		dots(&p),
+		["running", "done", "queued", "queued", "failed", "stopped", "running"],
+		"as the cards and their scrubber segments, never by state"
+	);
 	p.frame(json!([["set", "a", {"status": "done"}], ["set", "q", {"status": "done"}],
 		["set", "c", {"status": "done"}], ["set", "d", {"status": "stopped"}],
 		["set", "r", {"status": "done"}]]));
@@ -488,14 +492,14 @@ fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
 	p.sync();
 	assert!(events(&mut p).is_empty());
 	assert_eq!(tier(&p), "tier-full");
-	assert_eq!(selected(&p).as_deref(), Some("a"), "failed first: the third dot is a");
+	assert_eq!(selected(&p).as_deref(), Some("c"), "the third dot is the third card");
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
 	room(&mut p, tray::ROW_H - 1.0);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
 	p.sync();
-	assert_eq!(events(&mut p), [act("tray.open", "a")]);
+	assert_eq!(events(&mut p), [act("tray.open", "c")]);
 }
 
 /// Lets `ms` of the document clock pass, ticking the tray.
@@ -1530,15 +1534,15 @@ fn the_dots_come_back_after_omp_redraws_the_status_row_out_of_sight() {
 	p.unseen = false;
 	p.sync();
 	assert_eq!(tier(&p), "tier-dots");
-	assert_eq!(dots(&p), ["failed", "failed", "running", "running"]);
+	assert_eq!(dots(&p), ["running", "failed", "running", "failed"]);
 	let head = p.el("act").expect("status row drawn");
 	let dots_el = p.app.ui.query_all(".sf-tray-dots").expect("selector")[0];
 	assert_eq!(p.app.ui.parent(dots_el), Some(head), "back in the status row");
 }
 
 /// An agent that only waits on its own agents (`waiting`) is told apart from
-/// one at work on its card, its segment and its dot, which follows the
-/// working ones.
+/// one at work on its card, its segment and its dot, which keeps its card's
+/// place.
 #[test]
 fn a_waiting_agent_is_marked_apart_from_working_ones() {
 	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &[
@@ -1566,7 +1570,7 @@ fn a_waiting_agent_is_marked_apart_from_working_ones() {
 		.collect();
 	assert_eq!(
 		labels,
-		[(Some("r, running".to_owned()), false), (Some("w, waiting".to_owned()), true)],
-		"working first"
+		[(Some("w, waiting".to_owned()), true), (Some("r, running".to_owned()), false)],
+		"in card order"
 	);
 }

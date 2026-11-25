@@ -306,7 +306,7 @@ line rides the tray's top edge while the tray shows cards.
 The tray shows its cards while your main agent waits on its agents or jobs,
 or has yielded (`main`: `waiting` or `idle`, or no `main`); while it works
 (`working`) the tray is a few dots at the start of the status row, one per
-card (failed first, then running, queued, then the settled ones, quiet), at
+card in the cards' order (the settled ones quiet), at
 most eight and a `+N`. Send the status row whenever the tray has cards,
 empty when you have nothing to say: the dots live in it. Tern lets `main` settle before it switches (a quarter
 second before the cards come in, nearly a second before they fold), and
