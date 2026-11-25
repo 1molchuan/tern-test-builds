@@ -1,6 +1,6 @@
 # Reader's column at each Chat width (Settings › Appearance › Programs) in a wide window, on the answer with every
-# markdown block: Standard keeps prose, code and the composer on 768px with the table free to grow right to 1000px,
-# Wide moves those to 1000px and 1240px, Full width runs them across the pane.
+# markdown block: Standard keeps prose, code and the table on 880px and the composer on 736px, Wide moves those
+# to 1000px and 856px, Full width runs them across the pane.
 size 1920 1000
 ready
 surface-play "goldens/fixtures/omp-transcript-markdown.jsonl" until 46

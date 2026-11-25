@@ -580,20 +580,21 @@ impl Chat {
 }
 
 /// How wide a chat's column runs in the styles it sizes ([`Env::chat_width`],
-/// [`Chat::sized`]): the transcript and the composer keep to it, centered in
-/// the pane. Each style's sheet sets the widths.
+/// [`Chat::sized`]): the transcript keeps to it and the composer to a narrower
+/// box, both centered in the pane. Each style's sheet sets the widths.
 #[derive(
 	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum ChatWidth {
-	/// A reading column: Reader's prose on 768px with tables growing right to
-	/// 1000px; Spine's 920px column, its prose on 760px.
+	/// A reading column: Reader's on 880px, its composer 736px; Spine's 920px
+	/// column, its prose on 760px.
 	#[default]
 	Standard,
-	/// A broader one: Reader's prose on 1000px, tables to 1240px; Spine's
-	/// 1240px column, its prose on 1080px.
+	/// A broader one: Reader's on 1000px, its composer 856px; Spine's 1240px
+	/// column, its prose on 1080px.
 	Wide,
-	/// The pane's whole width, the prose with it.
+	/// The pane's whole width, the prose with it; Reader's composer 144px
+	/// narrower (at least 736px).
 	Full,
 }
 
