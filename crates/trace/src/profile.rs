@@ -500,9 +500,13 @@ struct Capture {
 #[derive(Default)]
 struct Tree {
 	/// Node ids (from 1) by parent node (0 for none) and address.
-	nodes: HashMap<(u32, usize), u32>,
+	nodes:   HashMap<(u32, usize), u32>,
 	/// The time of its last sample written (µs).
-	last:  u64,
+	last:    u64,
+	/// Lets the recording test keep its worker alive until it has actually been
+	/// sampled.
+	#[cfg(test)]
+	samples: usize,
 }
 
 /// A node a chunk adds to a thread's call tree: its id, its parent's (0 for
@@ -674,6 +678,10 @@ impl Capture {
 					.insert(tid, Tree { last: first, ..Tree::default() });
 			}
 			let tree = self.trees.get_mut(&tid).expect("inserted above");
+			#[cfg(test)]
+			{
+				tree.samples += thread.len();
+			}
 			let mut added: Vec<NewNode> = Vec::new();
 			let mut leaves = Vec::with_capacity(thread.len());
 			let mut deltas = Vec::with_capacity(thread.len());
@@ -849,6 +857,7 @@ mod tests {
 	/// The only test that records: profiles are process-wide.
 	#[test]
 	fn a_profile_is_valid_chrome_json() {
+		const SAMPLES: usize = 64;
 		let dir = tempfile::tempdir().expect("dir");
 		let _ = HOME.set(crate::native::Home::scratch(dir.path()));
 		let dispatch = tracing::Dispatch::new(tracing_subscriber::registry().with(layer()));
@@ -867,8 +876,20 @@ mod tests {
 						let _job = tracing::debug_span!("job").entered();
 						counter("frame", "gpu_ms", 2.5);
 					});
-					spin_for_profile(Duration::from_millis(300));
-					crate::sample::current_tid()
+					let tid = crate::sample::current_tid();
+					let deadline = Instant::now() + Duration::from_secs(10);
+					loop {
+						spin_for_profile(Duration::from_millis(25));
+						if CAPTURE
+							.lock()
+							.as_ref()
+							.and_then(|c| c.trees.get(&tid))
+							.is_some_and(|t| t.samples >= SAMPLES)
+						{
+							break tid;
+						}
+						assert!(Instant::now() < deadline, "the sampler did not capture the worker");
+					}
 				})
 				.expect("spawn")
 				.join()
@@ -930,7 +951,7 @@ mod tests {
 			}
 			samples += leaves.len();
 		}
-		assert!(samples > 50, "a 300 ms spin sampled every ms: {samples} samples");
+		assert!(samples >= SAMPLES, "the trace retained only {samples} spinner samples");
 		// Windows frames carry their module and offset, no names.
 		if cfg!(unix) {
 			assert!(
