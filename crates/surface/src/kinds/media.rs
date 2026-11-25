@@ -28,10 +28,10 @@
 //!   shows on the next sync ([`arrived`]). `builtin` names an image Tern ships
 //!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
 //!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
-//!   [`crate::Output::Zoom`]) unless the node has a click action of its own;
-//!   an `annotate` one ([`crate::Output::Annotate`]) marks it `.sf-annotate`
-//!   and lays a pen over the picture (`div.sf-img-edit`, after the slot) that
-//!   shows on hover.
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own; an
+//!   `annotate` one ([`crate::Output::Annotate`]) marks it `.sf-annotate` and
+//!   lays a pen over the picture (`div.sf-img-edit`, after the slot) that shows
+//!   on hover.
 
 use std::{
 	cell::{Cell, RefCell},

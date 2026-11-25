@@ -386,8 +386,8 @@ impl Node {
 	///
 	/// 1. room: the new pane, and every pane it shrinks, keeps `min` px (options
 	///    without it are out; a tab of one pane wider than tall may still be
-	///    halved side by side whatever width that leaves: the first split of
-	///    a landscape tab goes left to right);
+	///    halved side by side whatever width that leaves: the first split of a
+	///    landscape tab goes left to right);
 	/// 2. crowding: at most [`GRID`] columns and rows;
 	/// 3. balance: at most one column more than rows (`x x` gets a row across
 	///    under it rather than a third column);

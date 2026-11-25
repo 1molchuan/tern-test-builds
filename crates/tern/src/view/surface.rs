@@ -258,7 +258,11 @@ impl Cx {
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
 			chat_width: app.session.settings.chat_width,
-			intro: app.session.settings.welcome_intro.fixed(app.session.files.headless),
+			intro: app
+				.session
+				.settings
+				.welcome_intro
+				.fixed(app.session.files.headless),
 			settings_window: app.session.settings.program_settings
 				== crate::settings::ProgramSettings::Window,
 			font: f32::from(app.session.settings.font_size),

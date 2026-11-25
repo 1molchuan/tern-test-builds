@@ -234,7 +234,7 @@ impl WelcomeIntro {
 #[derive(Default)]
 struct Draws {
 	/// The latest pick, which the next chat's differs from.
-	last: Option<Intro>,
+	last:    Option<Intro>,
 	/// Each chat's (pane's) pick, so a chat keeps its intro while it lives.
 	by_pane: stencil_hash::HashMap<u64, Intro>,
 }
@@ -260,7 +260,10 @@ pub fn random_intro(pane: u64) -> Intro {
 fn other_than(last: Option<Intro>, roll: u32) -> Intro {
 	let others = Intro::ALL.iter().filter(|&&i| Some(i) != last);
 	let count = others.clone().count();
-	others.copied().nth(roll as usize % count).unwrap_or_default()
+	others
+		.copied()
+		.nth(roll as usize % count)
+		.unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -292,8 +292,8 @@ fn acp_chats(app: &mut Tern) {
 		app,
 		sec,
 		"Open agent commands as ACP chats",
-		"Typing claude, codex or copilot in a new Tern shell opens it in Tern's chat over ACP; \
-		 the first one asks once. `command claude` runs its own interface.",
+		"Typing claude, codex or copilot in a new Tern shell opens it in Tern's chat over ACP; the \
+		 first one asks once. `command claude` runs its own interface.",
 		|s| s.agents.opens_chats(),
 		|s, v| s.agents.auto_acp = Some(v),
 	);

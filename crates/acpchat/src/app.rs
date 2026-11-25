@@ -44,10 +44,7 @@ use crate::{
 	paste::Paste,
 	sessions::Index,
 	transcript::Transcript,
-	view::{
-		self, Main,
-		dock::Queued,
-	},
+	view::{self, Main, dock::Queued},
 };
 
 mod agent;
@@ -366,11 +363,11 @@ struct Draft {
 /// What the view keeps between renders.
 struct Screen {
 	/// The `main` region's node cache.
-	main:   Main,
+	main:  Main,
 	/// The welcome logo's bytes and blob id.
-	logo:   Option<(Vec<u8>, String)>,
+	logo:  Option<(Vec<u8>, String)>,
 	/// Something changed since the last render.
-	dirty:  bool,
+	dirty: bool,
 }
 
 /// Leaving the chat: the armed Ctrl+C and the decided exit.

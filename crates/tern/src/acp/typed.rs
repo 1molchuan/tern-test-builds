@@ -69,8 +69,7 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 	let settings = Settings::load();
 	// A shell started before the question was answered still wraps the CLIs
 	// after it is answered: `Some(false)` is the answer, `None` asks below.
-	if settings.agents.auto_acp == Some(false)
-		|| settings.agents.keep_tui.iter().any(|id| id == cli)
+	if settings.agents.auto_acp == Some(false) || settings.agents.keep_tui.iter().any(|id| id == cli)
 	{
 		return passthrough();
 	}

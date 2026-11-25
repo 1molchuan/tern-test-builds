@@ -1794,7 +1794,10 @@ fn slide_way(app: &Tern, old: &Laid, new: &Laid, step: Option<isize>) -> Option<
 	}
 	let plain = |laid: &Laid| {
 		!laid.panes.is_empty()
-			&& laid.panes.iter().all(|&(id, _)| app.stage.web(id).is_none())
+			&& laid
+				.panes
+				.iter()
+				.all(|&(id, _)| app.stage.web(id).is_none())
 			&& app
 				.session
 				.tab_by_id(laid.tab)
@@ -2130,11 +2133,8 @@ pub fn sync(app: &mut Tern) {
 			if w > 0.0 {
 				let from = heading.from.or(carried).unwrap_or(0.0);
 				let slide = Slide { start: app.ui.now, from, to: -sign * w };
-				app.stage.motion = Some(Motion {
-					held: old.panes.clone(),
-					slide: Some(slide),
-					..Motion::default()
-				});
+				app.stage.motion =
+					Some(Motion { held: old.panes.clone(), slide: Some(slide), ..Motion::default() });
 				slid = true;
 			}
 		}
@@ -2715,7 +2715,12 @@ fn start_slide(app: &mut Tern) {
 			.collect()
 	};
 	let leaving = roots(&motion.held);
-	let coming = roots(app.stage.laid.as_ref().map_or_default(|l| l.panes.as_slice()));
+	let coming = roots(
+		app.stage
+			.laid
+			.as_ref()
+			.map_or_default(|l| l.panes.as_slice()),
+	);
 	// The exponential, sampled a keyframe per 120 Hz frame and played
 	// linearly ([`slide_ease`]).
 	let samples = (SLIDE_MS / 1000.0 * SAMPLE_HZ).ceil() as usize;

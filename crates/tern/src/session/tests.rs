@@ -429,7 +429,8 @@ fn blocks_beside_go_where_the_tab_has_room_at_the_interface_zoom() {
 	let shell = s.focus_id().expect("a pane");
 	let rect = |x, y, w, h| layout::Rect { x, y, w, h };
 	let panes = |s: &Session| s.tab().expect("a tab").root.layout(layout::FULL).0;
-	// A tab taller than wide: 700px halves are too narrow at the default font: below.
+	// A tab taller than wide: 700px halves are too narrow at the default font:
+	// below.
 	let below = s.new_browser("", file::Where::Beside);
 	assert_eq!(panes(&s), [(shell, rect(0.0, 0.0, 1.0, 0.5)), (below, rect(0.0, 0.5, 1.0, 0.5))]);
 	// A smaller interface font asks less room: beside the focused one.
