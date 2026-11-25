@@ -1040,7 +1040,7 @@ mod tests {
 	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
 	fn assert_marks(shell: &str, output: &str, cwd: &Path, marker: &str, command: &str) {
 		for (mark, what) in [
-			("\x1b]133;A\x07", "the start of the prompt"),
+			("\x1b]133;A", "the start of the prompt"),
 			("\x1b]133;B\x07", "the end of the prompt"),
 			(command, "the start of a command's output, with the command line"),
 			("\x1b]133;D;1\x07", "the end of a command that failed"),
@@ -2116,6 +2116,8 @@ mod tests {
 			"MARKER_FROM_RC",
 			"\x1b]133;C;cmdline_url=echo%20hi%3B%20false\x07",
 		);
+		// PSReadLine draws no prompt again on a resize: the terminal reflows it.
+		assert!(output.contains("\x1b]133;A;redraw=0\x07"), "{output:?}");
 		// The user's prompt still sees how the command ended.
 		assert!(output.contains("FAILED> \x1b]133;B\x07"), "{output:?}");
 		// An empty line ran nothing, so nothing ended.

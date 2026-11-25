@@ -36,7 +36,7 @@ const REPORTED: &str = "PATH:HOME:NPP_MARKER";
 const STATE: &[u8] = b"\x1b_npp;s;";
 
 /// The mark that starts a prompt, or a redraw of it.
-const PROMPT_START: &[u8] = b"\x1b]133;A\x07";
+const PROMPT_START: &[u8] = b"\x1b]133;A;redraw=0\x07";
 
 /// `pwsh` on a pseudoterminal, with everything it wrote.
 struct Session {
@@ -460,6 +460,23 @@ fn a_redrawn_prompt_keeps_its_bar() {
 	}
 	assert!(!screen_text(&session.term).contains("one"), "{}", dump(&session.term));
 	assert_eq!(bars(&session.term).len(), 1, "{}", dump(&session.term));
+}
+
+#[test]
+fn a_resized_prompt_is_not_owed_a_redraw() {
+	// PSReadLine draws no prompt again when the window is resized, so the
+	// prompt reflows with the rest: held out of the reflow for a redraw, it
+	// would be owed one for good, and a host waiting for it would wait on.
+	let home = Home::new("pwsh-resize");
+	home.write(PROFILE_PATH, PROFILE);
+	let Some(mut session) = Session::start(&home, &home.dir, PromptStyle::Lean) else {
+		return;
+	};
+	session.prompt(1);
+	session.term.resize(60, 20);
+	let screen = session.term.screen();
+	assert!(!screen.prompt_redraw_pending(), "{}", dump(&session.term));
+	assert!(screen.shell_prompt_ready(), "{}", dump(&session.term));
 }
 
 #[test]

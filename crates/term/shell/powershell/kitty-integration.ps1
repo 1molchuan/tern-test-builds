@@ -9,7 +9,8 @@
 #
 # What is written to the terminal:
 #
-#   OSC 133;A          the prompt is starting
+#   OSC 133;A;redraw=0 the prompt is starting; PSReadLine draws no prompt again
+#                      when the window is resized, so the terminal reflows it
 #   OSC 133;B          the prompt has been printed
 #   OSC 133;C          a command is starting; its output follows (PSReadLine)
 #   OSC 133;D;<status> a command finished with <status>
@@ -181,7 +182,7 @@ function global:prompt {
 	}
 	$global:__ksi.history = $id
 	$global:__ksi.code = $code
-	if ($global:__ksi.marks) { $out += __ksi_osc '133;A' }
+	if ($global:__ksi.marks) { $out += __ksi_osc '133;A;redraw=0' }
 	$out += __ksi_cwd
 	$out += __ksi_title $executionContext.SessionState.Path.CurrentLocation.Path
 	if ($global:__ksi.cursor) { $out += "$esc[5 q" }

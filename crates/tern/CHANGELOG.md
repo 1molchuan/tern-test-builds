@@ -28,6 +28,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A PowerShell prompt rewraps when its pane narrows instead of being cut off at the new width
+
 #### Windows
 
 - Tern no longer crashes over and over when opening a terminal while `PATHEXT` has an empty entry (such as a trailing `;`)
