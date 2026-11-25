@@ -4,6 +4,7 @@
 
 use std::sync::LazyLock;
 
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use stencil_surface::Intro;
 use stencil_window::grammar::Grammar;
@@ -182,7 +183,8 @@ impl ProgramSettings {
 /// medium as omp's welcome arrives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WelcomeIntro {
-	/// One of the others, picked once per launch.
+	/// One of the others, picked for each chat and never the one the chat
+	/// before drew.
 	#[default]
 	Random,
 	/// A ring of ASCII glyphs.
@@ -207,25 +209,78 @@ impl WelcomeIntro {
 		}
 	}
 
-	/// The intro omp's chats open with: this one, or for [`Self::Random`]
-	/// this launch's pick (headless: Halftone, so a scenario shoots the same
-	/// pixels every run).
-	pub fn resolve(self, headless: bool) -> Intro {
+	/// The intro every chat opens with, or `None` for [`Self::Random`]
+	/// (each chat draws its own, [`random_intro`]; headless: Halftone, so a
+	/// scenario shoots the same pixels every run).
+	pub const fn fixed(self, headless: bool) -> Option<Intro> {
 		match self {
-			Self::Random if headless => Intro::Halftone,
-			Self::Random => *LAUNCH_INTRO,
-			Self::Shockwave => Intro::Shockwave,
-			Self::DotMatrix => Intro::DotMatrix,
-			Self::Halftone => Intro::Halftone,
+			Self::Random if headless => Some(Intro::Halftone),
+			Self::Random => None,
+			Self::Shockwave => Some(Intro::Shockwave),
+			Self::DotMatrix => Some(Intro::DotMatrix),
+			Self::Halftone => Some(Intro::Halftone),
 		}
 	}
 }
 
-/// The intro [`WelcomeIntro::Random`] picked for this launch.
-static LAUNCH_INTRO: LazyLock<Intro> = LazyLock::new(|| {
+/// What [`random_intro`] has handed out this launch.
+#[derive(Default)]
+struct Draws {
+	/// The latest pick, which the next chat's differs from.
+	last: Option<Intro>,
+	/// Each chat's (pane's) pick, so a chat keeps its intro while it lives.
+	by_pane: stencil_hash::HashMap<u64, Intro>,
+}
+
+static DRAWS: LazyLock<Mutex<Draws>> = LazyLock::new(Mutex::default);
+
+/// The intro [`WelcomeIntro::Random`] gives the chat in pane `pane`: drawn
+/// when the pane first asks, then fixed for the launch.
+pub fn random_intro(pane: u64) -> Intro {
+	let mut draws = DRAWS.lock();
+	if let Some(&intro) = draws.by_pane.get(&pane) {
+		return intro;
+	}
 	let mut bytes = [0; 4];
-	// Without the OS's randomness the bytes stay zero: the first intro.
+	// Without the OS's randomness the bytes stay zero: the first other intro.
 	getrandom::fill(&mut bytes).unwrap_or(());
-	let pick = u32::from_le_bytes(bytes) as usize % Intro::ALL.len();
-	Intro::ALL[pick]
-});
+	let intro = other_than(draws.last, u32::from_le_bytes(bytes));
+	draws.last = Some(intro);
+	draws.by_pane.insert(pane, intro);
+	intro
+}
+
+/// The intro `roll` picks among those but `last`.
+fn other_than(last: Option<Intro>, roll: u32) -> Intro {
+	let others = Intro::ALL.iter().filter(|&&i| Some(i) != last);
+	let count = others.clone().count();
+	others.copied().nth(roll as usize % count).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_pick_never_repeats_the_last_and_reaches_every_other() {
+		for last in Intro::ALL {
+			let picks: Vec<Intro> = (0..64).map(|roll| other_than(Some(last), roll)).collect();
+			assert!(!picks.contains(&last));
+			for other in Intro::ALL.into_iter().filter(|&i| i != last) {
+				assert!(picks.contains(&other), "{other:?} after {last:?}");
+			}
+		}
+		let first: Vec<Intro> = (0..64).map(|roll| other_than(None, roll)).collect();
+		for intro in Intro::ALL {
+			assert!(first.contains(&intro));
+		}
+	}
+
+	#[test]
+	fn a_chat_keeps_its_intro_and_the_next_chat_draws_another() {
+		let (a, b) = (u64::MAX - 1, u64::MAX - 2);
+		let first = random_intro(a);
+		assert_eq!(random_intro(a), first);
+		assert_ne!(random_intro(b), first);
+	}
+}

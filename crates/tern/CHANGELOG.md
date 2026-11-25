@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random each time Tern starts; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
+- **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random for each new chat, never the same twice in a row; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
 - Plugins can run an action when a click lands outside a node (`actions.outside`), to close or let go of what it shows
 
 #### omp & agent chats
@@ -26,7 +26,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - **At the edge of a tab** (Settings › General, replaces Move focus past the edge to the next tab): moving focus past a tab's edge can stay, go to the next tab (which now stops at the first and last tab instead of looping) or wrap around to the block on the opposite edge; a switch you turned on before goes back to Stay
-- New blocks and parked panes fill a tab in tidy rows: side by side while each keeps about 800px, then a full-width row below, up to three across and two down
+- New blocks and parked panes fill a tab in tidy rows: a wide tab splits left to right first, then panes go side by side while each keeps about 800px, with a full-width row below, up to three across and two down
 - Chat width (Settings › Appearance › Programs, formerly Spine width) now sizes the Reader chat style as well as Spine; a Spine width you set before goes back to Standard
 - Reader keeps omp's replies, code and the message box on one reading column, and wide tables spread to the right instead of wrapping
 - The palette, pickers and dialogs sit on evenly tinted glass without the corner glow: the selected row and the main button carry the accent, and palette and picker corners are tighter

@@ -272,22 +272,30 @@ struct Fit {
 impl Fit {
 	/// Rates the tab laid out `after` (new pane `new`), formerly `before`,
 	/// in a tab `tab` px; `None` when a pane it shrinks, or the new one,
-	/// ends up smaller than `min` px, or `new` was not placed.
+	/// ends up smaller than `min` px (but for width, when the tab is one pane
+	/// wider than tall: its first split goes side by side), or `new` was
+	/// not placed.
 	fn rate(before: &[(u64, Rect)], after: &Node, new: u64, tab: Size, min: Size) -> Option<Self> {
 		let (panes, _) = after.layout(FULL);
-		let mut placed = false;
+		let mut fresh = None;
+		let mut landscape = false;
+		let alone = before.len() == 1;
 		for &(id, r) in &panes {
-			let was = if id == new {
-				placed = true;
-				Rect::new(0.0, 0.0, f32::INFINITY, f32::INFINITY)
-			} else {
-				before.iter().find(|&&(b, _)| b == id)?.1
-			};
+			if id == new {
+				fresh = Some(r);
+				continue;
+			}
+			let was = before.iter().find(|&&(b, _)| b == id)?.1;
 			let thin = r.w < was.w - EPS && r.w * tab.w < min.w;
 			let low = r.h < was.h - EPS && r.h * tab.h < min.h;
-			if thin || low {
+			if low || thin && !(alone && was.w * tab.w >= was.h * tab.h) {
 				return None;
 			}
+			landscape |= thin;
+		}
+		let fresh = fresh?;
+		if fresh.h * tab.h < min.h || fresh.w * tab.w < min.w && !landscape {
+			return None;
 		}
 		let (cols, rows) = (crossing(&panes, Axis::Row), crossing(&panes, Axis::Column));
 		let broken = if cols > GRID.0 || rows > GRID.1 {
@@ -295,7 +303,7 @@ impl Fit {
 		} else {
 			u8::from(cols > rows + 1)
 		};
-		placed.then_some(Self { broken, unruly: !after.is_rows(), rows, cols })
+		Some(Self { broken, unruly: !after.is_rows(), rows, cols })
 	}
 
 	/// Whether it fits better than `other`; ties keep `other`.
@@ -377,7 +385,9 @@ impl Node {
 	/// tab's bottom or right edge, are weighed by, in order:
 	///
 	/// 1. room: the new pane, and every pane it shrinks, keeps `min` px (options
-	///    without it are out);
+	///    without it are out; a tab of one pane wider than tall may still be
+	///    halved side by side whatever width that leaves: the first split of
+	///    a landscape tab goes left to right);
 	/// 2. crowding: at most [`GRID`] columns and rows;
 	/// 3. balance: at most one column more than rows (`x x` gets a row across
 	///    under it rather than a third column);
@@ -1069,12 +1079,21 @@ mod tests {
 	}
 
 	#[test]
-	fn automatic_placement_stacks_a_narrow_tab_then_halves_its_largest_pane() {
+	fn automatic_placement_splits_a_narrow_wide_tab_left_to_right_first() {
 		let narrow = Size::new(1280.0, 800.0);
-		assert_eq!(grow(narrow, 2), [(1, [0, 0, 6, 3]), (2, [0, 3, 6, 3])]);
-		// Neither 640px columns nor 266px rows have room: the focused
-		// (largest) pane halves along its longer side.
-		assert_eq!(grow(narrow, 3), [(1, [0, 0, 6, 3]), (2, [0, 3, 3, 3]), (3, [3, 3, 3, 3])]);
+		// 640px columns lack the room, but a lone pane wider than tall splits
+		// side by side all the same.
+		assert_eq!(grow(narrow, 2), [(1, [0, 0, 3, 6]), (2, [3, 0, 3, 6])]);
+		// Then a row across rather than a third 427px column.
+		assert_eq!(grow(narrow, 3), [(1, [0, 0, 3, 3]), (2, [3, 0, 3, 3]), (3, [0, 3, 6, 3])]);
+	}
+
+	#[test]
+	fn automatic_placement_stacks_a_tall_narrow_tab() {
+		let tall = Size::new(900.0, 1400.0);
+		// Neither 450px columns nor, once two are stacked, anything else has
+		// room for a lone portrait pane: it stacks.
+		assert_eq!(grow(tall, 2), [(1, [0, 0, 6, 3]), (2, [0, 3, 6, 3])]);
 	}
 
 	#[test]

@@ -17,7 +17,9 @@ use std::{
 };
 
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
-pub use layout::{Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro};
+pub use layout::{
+	Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro, random_intro,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{

@@ -59,9 +59,10 @@ Scrolling › Three-finger swipes does the same by swiping down.
 | **Even out splits** | ⌃⌘= (Alt+Shift+=) |
 
 Blocks that place themselves (a new agent, a page or file opened beside,
-a parked pane brought back) fill the tab in rows: side by side while each
-keeps about 800px of width, then a row across the whole tab below, up to
-three blocks across and two rows down; a row a block joins shares its width
+a parked pane brought back) fill the tab in rows: a tab wider than tall
+splits left to right first, then blocks go side by side while each keeps
+about 800px of width, with a row across the whole tab below, up to three
+blocks across and two rows down; a row a block joins shares its width
 evenly. Past that, or in a tab too small for it, the block takes a third
 row, or else halves the largest block. **Split right** and **Split down**
 always split the focused block.

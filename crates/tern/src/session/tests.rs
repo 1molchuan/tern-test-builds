@@ -411,13 +411,25 @@ fn a_new_tab_opens_right_of_the_active_one_and_the_plus_buttons_last() {
 }
 
 #[test]
+fn a_tab_wider_than_tall_splits_left_to_right_first_whatever_the_room() {
+	let mut s = session();
+	s.stage_size = stencil_math::Size::new(900.0, 700.0);
+	let shell = s.focus_id().expect("a pane");
+	let beside = s.new_browser("", file::Where::Beside);
+	assert_eq!(s.tab().expect("a tab").root.layout(layout::FULL).0, [
+		(shell, layout::Rect { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }),
+		(beside, layout::Rect { x: 0.5, y: 0.0, w: 0.5, h: 1.0 }),
+	]);
+}
+
+#[test]
 fn blocks_beside_go_where_the_tab_has_room_at_the_interface_zoom() {
 	let mut s = session();
-	s.stage_size = stencil_math::Size::new(1400.0, 900.0);
+	s.stage_size = stencil_math::Size::new(1400.0, 1500.0);
 	let shell = s.focus_id().expect("a pane");
 	let rect = |x, y, w, h| layout::Rect { x, y, w, h };
 	let panes = |s: &Session| s.tab().expect("a tab").root.layout(layout::FULL).0;
-	// 700px halves are too narrow at the default font: below.
+	// A tab taller than wide: 700px halves are too narrow at the default font: below.
 	let below = s.new_browser("", file::Where::Beside);
 	assert_eq!(panes(&s), [(shell, rect(0.0, 0.0, 1.0, 0.5)), (below, rect(0.0, 0.5, 1.0, 0.5))]);
 	// A smaller interface font asks less room: beside the focused one.

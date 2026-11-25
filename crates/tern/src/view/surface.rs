@@ -93,7 +93,7 @@ use stencil_window::grammar::{Arg, Grammar};
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(native)]
 use crate::session::Pane;
-use crate::{session::place::Place, view::notebook::output::Images};
+use crate::{session::place::Place, settings::random_intro, view::notebook::output::Images};
 
 /// Largest APC body the player sends in one message (the protocol's
 /// default `apc` limit); longer ones are chunked.
@@ -202,8 +202,9 @@ pub struct Cx {
 	pub chat:              Chat,
 	/// How wide Spine's column runs.
 	pub chat_width:        ChatWidth,
-	/// How an empty Reader chat opens.
-	pub intro:             Intro,
+	/// How an empty Reader chat opens; `None` (Random): each chat draws its
+	/// own ([`crate::settings::random_intro`]).
+	pub intro:             Option<Intro>,
 	/// Programs' settings open as a window over the pane, not a sheet
 	/// beside the chat ([`crate::settings::ProgramSettings`]).
 	pub settings_window:   bool,
@@ -257,11 +258,7 @@ impl Cx {
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
 			chat_width: app.session.settings.chat_width,
-			intro: app
-				.session
-				.settings
-				.welcome_intro
-				.resolve(app.session.files.headless),
+			intro: app.session.settings.welcome_intro.fixed(app.session.files.headless),
 			settings_window: app.session.settings.program_settings
 				== crate::settings::ProgramSettings::Window,
 			font: f32::from(app.session.settings.font_size),
@@ -651,7 +648,7 @@ fn env<'a>(
 		wrap_code: cx.wrap_code,
 		chat: cx.chat,
 		chat_width: cx.chat_width,
-		intro: cx.intro,
+		intro: cx.intro.unwrap_or_else(|| random_intro(pane.id)),
 		settings_window: cx.settings_window,
 		focused: pane.focused,
 		fold_unfocused: cx.fold_unfocused,
