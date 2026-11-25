@@ -7,7 +7,10 @@
 
 use std::sync::{Arc, LazyLock};
 
-use crate::render::{PetSkin, cells::CellMappings, scene::PoseLibrary};
+use crate::{
+	agents::AgentProvider,
+	render::{PetSkin, cells::CellMappings, scene::PoseLibrary},
+};
 
 /// `poses.pb`: the cat's pose library.
 pub const CAT_POSES: &[u8] = include_bytes!("../assets/poses.pb");
@@ -16,10 +19,21 @@ pub const FLOWER_POSES: &[u8] = include_bytes!("../assets/skins/flower-claude/fl
 /// `cell-mappings.pb`: pattern cell → pose pixel maps.
 pub const CELL_MAPPINGS: &[u8] = include_bytes!("../assets/cell-mappings.pb");
 
-/// The `OpenAI` provider logo (SVG, square).
-pub const OPENAI_LOGO: &str = include_str!("../assets/logos/openai.svg");
-/// The Anthropic provider logo (SVG, its view box cropped to the glyphs).
-pub const ANTHROPIC_LOGO: &str = include_str!("../assets/logos/anthropic.svg");
+/// The SVG mark for a model provider.
+pub const fn provider_logo(provider: AgentProvider) -> &'static str {
+	match provider {
+		AgentProvider::OpenAi => include_str!("../assets/logos/openai.svg"),
+		AgentProvider::Anthropic => include_str!("../assets/logos/anthropic.svg"),
+		AgentProvider::Google => include_str!("../assets/logos/google.svg"),
+		AgentProvider::Zai => include_str!("../assets/logos/zai.svg"),
+		AgentProvider::Kimi => include_str!("../assets/logos/kimi.svg"),
+		AgentProvider::DeepSeek => include_str!("../assets/logos/deepseek.svg"),
+		AgentProvider::Qwen => include_str!("../assets/logos/qwen.svg"),
+		AgentProvider::Xai => include_str!("../assets/logos/xai.svg"),
+		AgentProvider::Mistral => include_str!("../assets/logos/mistral.svg"),
+		AgentProvider::MiniMax => include_str!("../assets/logos/minimax.svg"),
+	}
+}
 
 /// Task-complete meow (16-bit PCM WAV, mono 22.05 kHz, as every host plays
 /// it).
@@ -92,7 +106,8 @@ mod tests {
 				.is_some()
 		);
 		assert!(mappings.pixels("sleep-curl", "head", 0, 0).is_some());
-		assert!(OPENAI_LOGO.starts_with("<svg"));
-		assert!(ANTHROPIC_LOGO.starts_with("<svg"));
+		for provider in AgentProvider::ALL {
+			assert!(provider_logo(provider).starts_with("<svg"));
+		}
 	}
 }

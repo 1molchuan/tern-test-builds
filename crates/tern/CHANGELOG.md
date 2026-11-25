@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The desktop pet recognizes more model providers and counts working subagents without reacting when they yield
 - Notebook shell commands finish printing before output from the next line appears
 - The desktop pet's flying file-edit labels move smoothly again instead of stuttering while an agent works
 

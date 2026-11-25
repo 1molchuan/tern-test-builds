@@ -5,7 +5,7 @@
 
 use stencil_math::DVec2;
 
-use crate::pattern::PatternModel;
+use crate::{agents::AgentProviderCounts, pattern::PatternModel};
 
 /// The pose the pet is drawn in; the value is the pose's name in the pose
 /// library.
@@ -176,10 +176,8 @@ pub struct RenderState {
 	pub hunting_return:          bool,
 	/// An agent is working (thinking dots).
 	pub thinking:                bool,
-	/// Working `OpenAI` sessions (badge count).
-	pub openai_count:            u32,
-	/// Working Anthropic sessions (badge count).
-	pub anthropic_count:         u32,
+	/// Working sessions by model provider.
+	pub provider_counts:         AgentProviderCounts,
 	/// Speech bubble text.
 	pub speech:                  Option<String>,
 	/// Speech bubble style.
@@ -243,8 +241,7 @@ impl Default for RenderState {
 			hunting:                 false,
 			hunting_return:          false,
 			thinking:                false,
-			openai_count:            0,
-			anthropic_count:         0,
+			provider_counts:         AgentProviderCounts::default(),
 			speech:                  None,
 			speech_kind:             SpeechKind::Notice,
 			scroll_progress:         0.0,

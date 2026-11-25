@@ -54,8 +54,7 @@ impl Pet {
 			AgentNews::Working(models) => {
 				let counts = AgentProviderCounts::of(&models);
 				self.state.thinking = !models.is_empty();
-				self.state.openai_count = u32::try_from(counts.openai).unwrap_or(u32::MAX);
-				self.state.anthropic_count = u32::try_from(counts.anthropic).unwrap_or(u32::MAX);
+				self.state.provider_counts = counts;
 				self.agents.working = models;
 			},
 			AgentNews::Finished { agent, title } => {

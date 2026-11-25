@@ -25,11 +25,11 @@ use std::collections::{HashSet, hash_map::Entry};
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_term::{
 	status::{Blocker, State},
-	surface::{Document, Node, SurfaceId, part},
+	surface::{Document, Kind, Node, SurfaceId, part},
 };
 
 use crate::{
-	plugins::ops::agents::{chat, content, find, role},
+	plugins::ops::agents::{chat, content, exited, find, role},
 	program::Program,
 	session::{Pane, Session},
 };
@@ -46,20 +46,26 @@ pub struct Watch {
 /// What [`Watch::look`] last saw of one agent pane.
 struct Watched {
 	/// Its program said it works.
-	working: bool,
+	working:   bool,
 	/// Its finished turns.
-	turns:   u32,
+	turns:     u32,
 	/// What it asks of the user: its chat's overlays', else its blocked
 	/// status report's.
-	waiting: Option<Ask>,
+	waiting:   Option<Ask>,
 	/// What its chat's overlays asked of the user.
-	overlay: Option<Ask>,
+	overlay:   Option<Ask>,
 	/// The chat looked at, and its document version then.
-	doc:     Option<(SurfaceId, u64)>,
+	doc:       Option<(SurfaceId, u64)>,
 	/// The model its chat showed then.
-	model:   String,
+	model:     String,
 	/// Tool calls already reported, or done before the watch began, by key.
-	tools:   HashSet<String>,
+	tools:     HashSet<String>,
+	/// Models of the live subagents in the latest chat.
+	subagents: Vec<String>,
+	/// Whether the composer is showing a subagent.
+	focused:   bool,
+	/// The tray's main-agent state, when present.
+	main:      Option<MainState>,
 }
 
 impl Watch {
@@ -80,8 +86,18 @@ impl Watch {
 					watched
 				},
 			};
-			if busy {
-				working.push(watched.model.clone());
+			if !exited(pane) {
+				if watched
+					.main
+					.map_or(busy, |state| state == MainState::Working)
+				{
+					working.push(if watched.focused {
+						String::new()
+					} else {
+						watched.model.clone()
+					});
+				}
+				working.extend(watched.subagents.iter().cloned());
 			}
 		}
 		self.panes.retain(|id, _| agents.contains(id));
@@ -97,13 +113,16 @@ impl Watched {
 	/// The baseline of `pane`: what it shows now is no news.
 	fn baseline(pane: &Pane, busy: bool) -> Self {
 		let mut watched = Self {
-			working: busy,
-			turns:   pane.signals.turns,
-			waiting: None,
-			overlay: None,
-			doc:     None,
-			model:   String::new(),
-			tools:   HashSet::new(),
+			working:   busy,
+			turns:     pane.signals.turns,
+			waiting:   None,
+			overlay:   None,
+			doc:       None,
+			model:     String::new(),
+			tools:     HashSet::new(),
+			subagents: Vec::new(),
+			focused:   false,
+			main:      None,
 		};
 		watched.read(pane, busy, None);
 		watched
@@ -111,12 +130,27 @@ impl Watched {
 
 	/// Adds what changed in `pane` since the last look to `news`.
 	fn look(&mut self, pane: &Pane, busy: bool, news: &mut Vec<AgentNews>) {
-		if pane.signals.turns > self.turns {
+		let previous_main = self.main;
+		let had_subagents = !self.subagents.is_empty();
+		let was = self.waiting;
+		self.read(pane, busy || self.working, Some(&mut *news));
+		// A child completing, or the main session yielding to its children,
+		// is not a completion for the user. The tray describes the main
+		// separately from the viewed composer and remains live while idle.
+		let root = Program::of(pane) != Program::Omp
+			|| pane.status().is_none_or(|record| record.id.is_empty());
+		if pane.signals.turns > self.turns
+			&& finished(
+				previous_main,
+				self.main,
+				self.focused,
+				had_subagents,
+				!self.subagents.is_empty(),
+				root,
+			) {
 			news.push(AgentNews::Finished { agent: name(pane), title: title(pane) });
 		}
 		self.turns = pane.signals.turns;
-		let was = self.waiting;
-		self.read(pane, busy || self.working, Some(&mut *news));
 		if let Some(ask) = self.waiting
 			&& was != Some(ask)
 		{
@@ -139,6 +173,9 @@ impl Watched {
 	fn read_chat(&mut self, pane: &Pane, busy: bool, news: Option<&mut Vec<AgentNews>>) {
 		let Some(surface) = chat(pane) else {
 			self.overlay = None;
+			self.subagents.clear();
+			self.focused = false;
+			self.main = None;
 			return;
 		};
 		let doc = surface.doc();
@@ -158,6 +195,10 @@ impl Watched {
 			.and_then(|dock| find(doc, dock, &part::model))
 			.map_or_default(|node| content(doc, node));
 		self.overlay = doc.get("layer").and_then(|layer| asks(doc, layer));
+		let agents = subagents(doc, &self.model);
+		self.subagents = agents.models;
+		self.focused = agents.focused;
+		self.main = agents.main;
 		let Some(main) = doc.get("main") else {
 			return;
 		};
@@ -169,6 +210,174 @@ impl Watched {
 				edits,
 			});
 		}
+	}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainState {
+	Working,
+	Waiting,
+	Idle,
+}
+
+/// Whether a reported turn end can be attributed to the main session,
+/// rather than a child or the main yielding while its children continue.
+fn finished(
+	previous: Option<MainState>,
+	current: Option<MainState>,
+	focused: bool,
+	had_subagents: bool,
+	has_subagents: bool,
+	root: bool,
+) -> bool {
+	root
+		&& !has_subagents
+		&& current.map_or(!focused && !had_subagents, |state| {
+			state == MainState::Idle
+				&& matches!(previous, Some(MainState::Working | MainState::Waiting))
+		})
+}
+
+/// A chat's currently working subagents and main session.
+struct Subagents {
+	models:  Vec<String>,
+	focused: bool,
+	main:    Option<MainState>,
+}
+
+/// Reads the tray as the authority when present: old transcript rows may
+/// still say running after a resumed session. Without a tray, the latest row
+/// for each name is the best available view of the roster.
+fn subagents(doc: &Document, composer_model: &str) -> Subagents {
+	let dock = doc.get("dock");
+	let focused_node = dock.and_then(|dock| find(doc, dock, &|n| role(n) == "omp.composer.agent"));
+	let focused_name = focused_node.map(|n| content(doc, n).replace('>', "."));
+	let focused = focused_name.as_ref().is_some_and(|name| !name.is_empty());
+	let focused_running = dock
+		.and_then(|dock| find(doc, dock, &|n| role(n).starts_with("omp.editor")))
+		.is_some_and(|editor| editor.props().get("tone").and_then(|v| v.as_str()) == Some("pending"));
+
+	let mut rows: Vec<(String, bool, String)> = Vec::new();
+	if let Some(main) = doc.get("main") {
+		agent_rows(doc, main, &mut rows);
+	}
+	let tray = dock.and_then(|dock| doc.children(dock).find(|n| role(n) == "omp.tray"));
+	let main = tray.map(|tray| match tray.props().get("main").and_then(|v| v.as_str()) {
+		Some("working") => MainState::Working,
+		Some("waiting") => MainState::Waiting,
+		_ => MainState::Idle,
+	});
+	let mut models = Vec::new();
+	let mut focused_counted = false;
+	let mut focused_in_tray = false;
+	if let Some(tray) = tray {
+		let mut seen = HashSet::new();
+		for card in doc.children(tray) {
+			let props = card.props();
+			if role(card) != "omp.tray.card"
+				|| props
+					.get("item")
+					.and_then(|v| v.as_str())
+					.unwrap_or("agent")
+					!= "agent"
+			{
+				continue;
+			}
+			let Some(id) = props
+				.get("ref")
+				.and_then(|v| v.as_str())
+				.filter(|s| !s.is_empty())
+			else {
+				continue;
+			};
+			let is_focused = focused_name
+				.as_deref()
+				.is_some_and(|name| agent_matches(id, name));
+			focused_in_tray |= is_focused;
+			if props
+				.get("status")
+				.and_then(|v| v.as_str())
+				.unwrap_or("running")
+				!= "running"
+				|| !seen.insert(id)
+			{
+				continue;
+			}
+			focused_counted |= is_focused;
+			let model = find(doc, card, &|n| role(n) == "omp.tray.model")
+				.map(|node| content(doc, node))
+				.filter(|model| !model.is_empty())
+				.or_else(|| {
+					rows
+						.iter()
+						.find(|(name, _, model)| name == id && !model.is_empty())
+						.map(|(_, _, model)| model.clone())
+				})
+				.unwrap_or_else(|| {
+					if is_focused {
+						composer_model.to_owned()
+					} else {
+						String::new()
+					}
+				});
+			models.push(model);
+		}
+	} else {
+		for (id, running, model) in rows {
+			if running {
+				let is_focused = focused_name
+					.as_deref()
+					.is_some_and(|name| agent_matches(&id, name));
+				focused_counted |= is_focused;
+				models.push(if model.is_empty() && is_focused {
+					composer_model.to_owned()
+				} else {
+					model
+				});
+			}
+		}
+	}
+	// The focused agent can be nested and absent from the main tray/roster.
+	if focused && focused_running && !focused_counted && !focused_in_tray {
+		models.push(composer_model.to_owned());
+	}
+	Subagents { models, focused, main }
+}
+
+/// omp displays nesting with `>` in transcript rows and `.` in tray refs.
+/// The focused header can show just the final segment.
+fn agent_matches(id: &str, name: &str) -> bool {
+	id == name || id.rsplit('.').next() == Some(name)
+}
+
+/// Collect each agent's last transcript row, including settled rows so that
+/// they replace an earlier running row with the same name.
+fn agent_rows(doc: &Document, node: &Node, rows: &mut Vec<(String, bool, String)>) {
+	if node.kind() == Kind::Agent {
+		let props = node.props();
+		if let Some(name) = props
+			.get("name")
+			.and_then(|v| v.as_str())
+			.filter(|s| !s.is_empty())
+		{
+			let row = (
+				name.replace('>', "."),
+				props.get("status").and_then(|v| v.as_str()) == Some("running"),
+				props
+					.get("model")
+					.and_then(|v| v.as_str())
+					.unwrap_or_default()
+					.to_owned(),
+			);
+			if let Some(existing) = rows.iter_mut().find(|(id, ..)| *id == row.0) {
+				*existing = row;
+			} else {
+				rows.push(row);
+			}
+		}
+	}
+	for child in doc.children(node) {
+		agent_rows(doc, child, rows);
 	}
 }
 
@@ -270,7 +479,103 @@ fn title(pane: &Pane) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+	use serde_json::{Value, json};
+	use stencil_term::{Config, Screen};
+
 	use super::*;
+
+	fn screen(main: Value, dock: Value) -> Screen {
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let send = |screen: &mut Screen, verb: &str, body: Value| {
+			screen.feed(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
+		};
+		send(&mut screen, "o", json!({"id": "s1", "mode": "inline", "role": "omp.session"}));
+		send(
+			&mut screen,
+			"f",
+			json!({"sf": "s1", "s": 1, "ops": [
+				["add", "main", "s1", null, {"id": "main", "k": "col", "c": main}],
+				["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": dock}],
+			]}),
+		);
+		screen
+	}
+
+	fn card(id: &str, status: &str, model: &str) -> Value {
+		json!({"id": format!("card-{id}"), "k": "col", "p": {
+			"role": "omp.tray.card", "item": "agent", "ref": id, "status": status
+		}, "c": [{"id": format!("model-{id}"), "k": "text", "p": {
+			"role": "omp.tray.model", "text": model
+		}}]})
+	}
+
+	#[test]
+	fn tray_counts_running_agents_not_jobs_history_or_duplicate_rows() {
+		let main = json!([
+			{"id": "old", "k": "agent", "p": {"name": "old", "status": "running", "model": "old-model"}},
+			{"id": "a", "k": "agent", "p": {"name": "A", "status": "running", "model": "row-model"}}
+		]);
+		let dock = json!([{"id": "tray", "k": "col", "p": {"role": "omp.tray", "main": "idle"}, "c": [
+			card("A", "running", "anthropic/sonnet"),
+			card("B", "done", "done-model"),
+			card("C", "queued", "queued-model"),
+			{"id": "job", "k": "col", "p": {"role": "omp.tray.card", "item": "job", "ref": "job", "status": "running"}},
+			{"id": "duplicate", "k": "col", "p": {"role": "omp.tray.card", "item": "agent", "ref": "A", "status": "running"}}
+		]}]);
+		let screen = screen(main, dock);
+		let doc = screen.surfaces().live().expect("surface").doc();
+		let agents = subagents(doc, "");
+		assert_eq!(agents.models, ["anthropic/sonnet"]);
+		assert!(agents.main == Some(MainState::Idle));
+	}
+
+	#[test]
+	fn focused_agent_is_counted_once_and_roster_keeps_latest_status() {
+		let main = json!([
+			{"id": "a1", "k": "agent", "p": {"name": "A", "status": "running", "model": "old"}},
+			{"id": "a2", "k": "agent", "p": {"name": "A", "status": "done"}},
+			{"id": "b", "k": "agent", "p": {"name": "Parent>B", "status": "running"}}
+		]);
+		let dock = json!([
+			{"id": "focus", "k": "text", "p": {"role": "omp.composer.agent", "text": "B"}},
+			{"id": "editor", "k": "col", "p": {"role": "omp.editor", "tone": "pending"}}
+		]);
+		let screen = screen(main, dock);
+		let doc = screen.surfaces().live().expect("surface").doc();
+		let agents = subagents(doc, "openai/model");
+		assert!(agents.focused);
+		assert_eq!(agents.models, ["openai/model"]);
+		assert!(agents.main.is_none());
+	}
+
+	#[test]
+	fn focused_tray_agent_is_not_double_counted_and_can_use_composer_model() {
+		let dock = json!([
+			{"id": "tray", "k": "col", "p": {"role": "omp.tray", "main": "working"}, "c": [
+				card("Parent.B", "running", ""),
+				card("other", "running", "anthropic/model")
+			]},
+			{"id": "focus", "k": "text", "p": {"role": "omp.composer.agent", "text": "B"}},
+			{"id": "editor", "k": "col", "p": {"role": "omp.editor", "tone": "pending"}}
+		]);
+		let screen = screen(json!([]), dock);
+		let agents = subagents(screen.surfaces().live().expect("surface").doc(), "openai/model");
+		assert_eq!(agents.models, ["openai/model", "anthropic/model"]);
+		assert!(agents.main == Some(MainState::Working));
+	}
+
+	#[test]
+	fn completion_is_only_for_the_main_session_not_yields() {
+		use MainState::{Idle, Waiting, Working};
+		assert!(finished(None, None, false, false, false, true));
+		assert!(finished(Some(Working), Some(Idle), false, false, false, true));
+		assert!(finished(Some(Waiting), Some(Idle), false, false, false, true));
+		assert!(!finished(Some(Working), Some(Idle), false, false, true, true));
+		assert!(!finished(Some(Working), Some(Waiting), false, false, false, true));
+		assert!(!finished(Some(Idle), Some(Idle), true, true, false, true));
+		assert!(!finished(None, None, true, true, false, true));
+		assert!(!finished(None, None, false, false, false, false));
+	}
 
 	#[test]
 	fn reads_line_stats() {

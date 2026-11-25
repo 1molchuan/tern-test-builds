@@ -12,7 +12,8 @@ use stencil_ui::{
 
 use super::{Pet, paint::ease_out_back};
 use crate::{
-	assets::{ANTHROPIC_LOGO, OPENAI_LOGO},
+	agents::AgentProvider,
+	assets::provider_logo,
 	motion::layout::CatHitTester,
 	state::{EditPop, PetPose, RenderState, SpeechKind},
 };
@@ -65,10 +66,8 @@ pub struct Chrome {
 	thinking:         NodeId,
 	/// Its three dots.
 	dots:             [NodeId; 3],
-	/// The `OpenAI` badge.
-	openai:           Segment,
-	/// The Anthropic badge.
-	anthropic:        Segment,
+	/// Provider badges in `AgentProvider::ALL` order.
+	providers:        Vec<Segment>,
 	/// The pills, in pop order.
 	pops:             Vec<PopNode>,
 	/// The hit geometry last laid out with every chrome element stowed.
@@ -91,9 +90,16 @@ impl Chrome {
 		let bubble = div(ui, root, "bubble stowed");
 		let thinking = div(ui, root, "thinking stowed");
 		let dots = [0, 1, 2].map(|_| div(ui, thinking, "tdot"));
-		let openai = segment(ui, thinking, OPENAI_LOGO);
-		let anthropic = segment(ui, thinking, ANTHROPIC_LOGO);
-		ui.add_class(anthropic.logo, "anthropic");
+		let providers = AgentProvider::ALL
+			.into_iter()
+			.map(|provider| {
+				let segment = segment(ui, thinking, provider_logo(provider));
+				if provider == AgentProvider::Anthropic {
+					ui.add_class(segment.logo, "anthropic");
+				}
+				segment
+			})
+			.collect();
 		let badge_canvas = div(ui, root, "canvas overlay");
 		let hits = [0, 1, 2].map(|_| div(ui, root, "hit stowed"));
 		Self {
@@ -104,8 +110,7 @@ impl Chrome {
 			bubble,
 			thinking,
 			dots,
-			openai,
-			anthropic,
+			providers,
 			pops: Vec::new(),
 			quiet: None,
 			shown: String::new(),
@@ -151,8 +156,9 @@ impl Chrome {
 					.set(P::Opacity, opacity as f32)
 					.set(P::Transform, TransformFn::translate_y(bob as f32));
 			}
-			update_segment(ui, &mut self.openai, s.openai_count);
-			update_segment(ui, &mut self.anthropic, s.anthropic_count);
+			for (segment, provider) in self.providers.iter_mut().zip(AgentProvider::ALL) {
+				update_segment(ui, segment, s.provider_counts.get(provider));
+			}
 		}
 
 		self.update_pops(ui, s, cat, view);
