@@ -1617,6 +1617,30 @@
 .sf-image.sf-zoom:active .sf-img-frame {
 	opacity: 0.85;
 }
+/* a click annotates it (Output::Annotate): the hand of every click action, and on hover
+   the picture dims under a pen (media.rs show_click) */
+.sf-img-edit {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	border-radius: 6px;
+	background: rgb(0 0 0 / 40%);
+	color: #fff;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.15s var(--ease);
+}
+.sf-img-edit > .ico {
+	width: 16px;
+	height: 16px;
+}
+.sf-image.sf-annotate:hover > .sf-img-edit {
+	opacity: 1;
+}
+.sf-image.sf-annotate:active > .sf-img-edit {
+	opacity: 0.8;
+}
 .sf-img-card {
 	display: inline-flex;
 	align-items: center;

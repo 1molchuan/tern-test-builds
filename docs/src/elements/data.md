@@ -1293,14 +1293,15 @@ restart) shows from the cache, in every window showing the pane.
 
 **Zoom.** A click on a drawn blob image opens it in Tern's image viewer, with a zoom-in cursor on hover. When the
 image's parent holds other blob images (a message's attachments), the viewer steps through all of them, starting at
-this one. The viewer title is `alt` (else `title`). A node with its own `click` action runs that instead. `builtin`
-images never zoom.
+this one. The viewer title is `alt` (else `title`). A node with its own `click` action runs that instead, with the
+pointing hand on hover. `builtin` images never zoom.
 
 **Annotate.** With the `annotate` action (`actions = { click = "annotate" }`, or in `dblclick` or `menu`), the image
 opens in Tern's annotator instead: the picture alone over the dimmed window with a bar of tools to draw on it with a
 pen and highlighter, type text, add arrows, boxes and ellipses, number steps, redact (pixelating the picture's own
-pixels under a box, so what it hides never reaches you) and crop it. Done (⌘⏎) sends a `change` for the node whose
-`value` is the result, the picture as cropped with the drawing over it (nothing drawn past its edges):
+pixels under a box, so what it hides never reaches you) and crop it. As the `click` action, it dims the picture under
+a pen on hover. Done (⌘⏎) sends a `change` for the node whose `value` is the result, the picture as cropped with the
+drawing over it (nothing drawn past its edges):
 `{ mime, data, w, h }`, `data` the base64 of a PNG (a JPEG for a big photo), `w` and `h` its pixels. Show it in place
 of the old picture (send it as a blob and set `blob`) and use its size from then on. Cancel sends nothing. Check the
 terminal feature `annotate` before you set the action:
@@ -1365,6 +1366,7 @@ take precedence for `click`.
 | --- | --- |
 | The node | `.sf-image` |
 | Zoomable | `.sf-image.sf-zoom` |
+| Annotatable (`annotate` click) | `.sf-image.sf-annotate`; its hover pen `.sf-img-edit` (inner, may change) |
 | Not drawn (absent, loading, undecodable) | `.sf-image.missing` |
 | Raster frame | `.sf-img-frame` (inner, may change) |
 | Inline SVG | `.sf-img-svg` (inner) and your own classes inside it |

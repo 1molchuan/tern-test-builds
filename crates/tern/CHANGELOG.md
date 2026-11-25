@@ -20,7 +20,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Annotate pasted images**: click an image you pasted into omp to draw, write, highlight and add arrows or shapes on it, crop it, redact secrets (pixelated for real, never sent) and number steps; Done (⌘⏎, Ctrl+Enter) attaches the marked-up picture in its place
+- **Annotate pasted images**: click an image you pasted into omp (a pen shows on hover) to draw, write, highlight and add arrows or shapes on it, crop it, redact secrets (pixelated for real, never sent) and number steps; Done (⌘⏎, Ctrl+Enter) attaches the marked-up picture in its place
 - Clicking outside the /btw note you're replying to sends the message box back to the chat (clicks in the message box keep it on the note)
 
 ### Changed

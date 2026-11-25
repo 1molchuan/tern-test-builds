@@ -28,7 +28,10 @@
 //!   shows on the next sync ([`arrived`]). `builtin` names an image Tern ships
 //!   ([`BUILTIN_IMAGES`]), drawn instead of any blob. A click on a drawn blob
 //!   image (`.sf-zoom`, a zoom-in cursor) zooms it (the `zoom` action:
-//!   [`crate::Output::Zoom`]) unless the node has a click action of its own.
+//!   [`crate::Output::Zoom`]) unless the node has a click action of its own;
+//!   an `annotate` one ([`crate::Output::Annotate`]) marks it `.sf-annotate`
+//!   and lays a pen over the picture (`div.sf-img-edit`, after the slot) that
+//!   shows on hover.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -105,8 +108,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 fn zoom_on_click<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let (id, el) = (node.id().to_owned(), m.el);
 	cx.on(el, EventKind::Click, move |st, ui, ev| {
-		if st.has_click(&id)
-			|| !ui.has_class(el, "sf-zoom")
+		// `.sf-zoom` is off while the node has a click action of its own.
+		if !ui.has_class(el, "sf-zoom")
 			|| std::iter::once(ev.target)
 				.chain(ui.ancestors(ev.target))
 				.take_while(|&at| at != el)
@@ -180,6 +183,14 @@ fn math<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 /// draw-on), `mark` (the fills) and the gradient stops `s0`–`s2`.
 const BUILTIN_IMAGES: &[(&str, &[u8])] = &[("omp", include_bytes!("../../images/omp.svg"))];
 
+/// The SVG of builtin image `name` ([`BUILTIN_IMAGES`]).
+fn builtin(name: &str) -> Option<&'static [u8]> {
+	BUILTIN_IMAGES
+		.iter()
+		.find(|(n, _)| *n == name)
+		.map(|(_, svg)| *svg)
+}
+
 /// What an image shows: the builtin or blob and the sizing props.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
@@ -212,6 +223,70 @@ struct ImageState {
 	pixels:  (u32, u32),
 	/// The blob is SVG, mounted as inline `svg` DOM (see [`mount_svg`]).
 	vector:  bool,
+	/// The pen shown over an image a click annotates ([`show_click`]).
+	edit:    Option<NodeId>,
+}
+
+impl ImageState {
+	/// Whether it shows the program's picture (its blob drawn), which a
+	/// click zooms or annotates; a builtin image shows Tern's own.
+	fn blob_drawn(&self) -> bool {
+		self.frames.is_some()
+			|| self.vector
+				&& self
+					.shown
+					.as_ref()
+					.is_some_and(|shown| builtin(&shown.builtin).is_none())
+	}
+}
+
+/// What a click on a drawn blob image does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Click {
+	/// Zooms it: the node has no click action of its own.
+	Zoom,
+	/// Opens it in the host's annotator (its own `annotate`).
+	Annotate,
+	/// Runs the program's own action.
+	Own,
+}
+
+impl Click {
+	/// What a click on image `id` does.
+	fn of(st: &State, id: &str) -> Self {
+		match st.click_act(id) {
+			None => Self::Zoom,
+			Some("annotate") => Self::Annotate,
+			Some(_) => Self::Own,
+		}
+	}
+}
+
+/// Shows on image `el` what `click` does once its blob is drawn: `.sf-zoom`
+/// (the zoom-in cursor) when it zooms; `.sf-annotate` and the pen over the
+/// picture (`div.sf-img-edit`, shown on hover) when it annotates; neither
+/// for the program's own action, which keeps the hand of every click action.
+fn show_click<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut ImageState, click: Click) {
+	let drawn = s.blob_drawn();
+	let annotates = drawn && click == Click::Annotate;
+	ui.toggle_class(el, "sf-zoom", drawn && click == Click::Zoom);
+	ui.toggle_class(el, "sf-annotate", annotates);
+	match (annotates, s.edit) {
+		(true, None) => {
+			let edit = ui.create(Tag::Div);
+			ui.add_class(edit, "sf-img-edit");
+			chips::append_icon(ui, edit, Icon::Pen);
+			// After the slot: frames and placeholders go before it, and
+			// `size_image` takes the first child for the picture.
+			ui.append(el, edit);
+			s.edit = Some(edit);
+		},
+		(false, Some(edit)) => {
+			ui.remove(edit);
+			s.edit = None;
+		},
+		_ => {},
+	}
 }
 
 /// Most decoded bytes retained after their last mounted image leaves.
@@ -516,8 +591,15 @@ pub fn natural_size(props: (Option<f32>, Option<f32>), pixels: (u32, u32)) -> Si
 	}
 }
 
-/// Draws an `image` node.
+/// Draws an `image` node: its picture, then what a click on it does.
 fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	picture(cx, node, m);
+	let click = Click::of(cx.st, node.id());
+	show_click(cx.ui, m.el, m.state::<ImageState>(), click);
+}
+
+/// Draws an `image` node's picture: the frame, SVG or placeholder.
+fn picture<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let positive = |key: &str| p.num(key).filter(|v| *v > 0.0).map(px);
 	let size = (positive("w"), positive("h"));
@@ -559,13 +641,9 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		s.raster = false;
 		s.loading = None;
 		s.vector = false;
-		clear_picture(ui, el, s.over);
-		let builtin = BUILTIN_IMAGES
-			.iter()
-			.find(|(name, _)| *name == shown.builtin)
-			.map(|(_, svg)| *svg);
+		clear_picture(ui, el, s);
 		let blob = cx.env.surfaces.blob(&shown.blob);
-		let svg = builtin.or_else(|| {
+		let svg = builtin(&shown.builtin).or_else(|| {
 			blob
 				.filter(|blob| blob.mime() == SVG_MIME)
 				.map(stencil_term::Blob::bytes)
@@ -610,9 +688,8 @@ fn image<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			(None, Some(why)) => placeholder(ui, el, s.over, &shown.alt, why),
 		}
 		ui.toggle_class(el, "missing", s.frames.is_none() && !s.vector);
-		ui.toggle_class(el, "sf-zoom", builtin.is_none() && (s.frames.is_some() || s.vector));
 	} else if s.frames.is_none() && !s.vector {
-		clear_picture(ui, el, s.over);
+		clear_picture(ui, el, s);
 		let why = if s.loading.is_some() {
 			Missing::Loading
 		} else {
@@ -733,6 +810,7 @@ fn land_images<A: 'static>(
 			landed = true;
 			continue;
 		}
+		let click = Click::of(st, &node);
 		let Some(m) = st.nodes.get_mut(&node) else {
 			st.resources.images.release(ui, id, &node);
 			continue;
@@ -751,7 +829,7 @@ fn land_images<A: 'static>(
 			continue;
 		}
 		s.loading = None;
-		clear_picture(ui, el, s.over);
+		clear_picture(ui, el, s);
 		match &result {
 			Ok(upload) => {
 				s.frames = Some(Rc::clone(&upload.frames));
@@ -768,7 +846,7 @@ fn land_images<A: 'static>(
 			},
 		}
 		ui.toggle_class(el, "missing", s.frames.is_none());
-		ui.toggle_class(el, "sf-zoom", s.frames.is_some());
+		show_click(ui, el, s, click);
 		size_image(ui, el, s, s.shown.as_ref().expect("a pending image is shown"));
 		// Fits above an image may depend on its now-known natural height.
 		for ancestor in ui.ancestors(el) {
@@ -798,10 +876,10 @@ const fn px(v: f64) -> f32 {
 }
 
 /// Removes the drawn picture (frame, SVG or placeholder) from `el`, keeping
-/// the children's overlay `over`.
-fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, over: Option<NodeId>) {
+/// the children's overlay and the pen.
+fn clear_picture<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &ImageState) {
 	for child in ui.children(el).to_vec() {
-		if Some(child) != over && ui.node(child).pseudo.is_none() {
+		if ![s.over, s.edit].contains(&Some(child)) && ui.node(child).pseudo.is_none() {
 			ui.remove(child);
 		}
 	}

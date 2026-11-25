@@ -802,7 +802,7 @@ fn image_callbacks_until(pane: &mut Pane, done: impl Fn(&Pane) -> bool) {
 fn image_is_ready(pane: &Pane, id: &str) -> bool {
 	pane
 		.el(id)
-		.is_some_and(|el| pane.app.ui.has_class(el, "sf-zoom"))
+		.is_some_and(|el| !pane.app.ui.has_class(el, "missing"))
 }
 
 #[test]
@@ -2603,7 +2603,9 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 }
 
 /// An image whose click is `annotate` asks the host to annotate its picture
-/// rather than zoom it; without its blob the act is the program's own.
+/// rather than zoom it, and shows a pen on hover instead of the zoom-in
+/// cursor, also when the action comes after the picture drew (omp's pasted
+/// images); without its blob the act is the program's own.
 #[test]
 fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
 	let mut pane = Pane::new();
@@ -2611,12 +2613,20 @@ fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
 	pane.screen.feed(&wire);
 	let annotate = json!({"click": "annotate"});
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "row", "c": [
-		{"id": "a", "k": "image", "p": {"blob": blob, "alt": "Image #1", "actions": annotate}},
+		{"id": "a", "k": "image", "p": {"blob": blob, "alt": "Image #1"}},
 		{"id": "b", "k": "image", "p": {"blob": "0".repeat(64), "actions": annotate}}
 	]}]]));
 	pane.sync();
 	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "a"));
 	let a = pane.el("a").expect("image a");
+	assert!(pane.app.ui.has_class(a, "sf-zoom"));
+	pane.frame(json!([["set", "a", {"actions": annotate}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(a, "sf-zoom"), "no zoom-in cursor");
+	assert!(pane.app.ui.has_class(a, "sf-annotate"));
+	assert_eq!(all(&pane, "[data-id='a'] .sf-img-edit").len(), 1, "the hover pen");
+	let b = pane.el("b").expect("image b");
+	assert!(!pane.app.ui.has_class(b, "sf-annotate"), "no picture to annotate");
 	pane.click(a);
 	pane.sync();
 	let out = pane.view.take();
@@ -2625,7 +2635,6 @@ fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
 		"{out:?}"
 	);
 	assert!(!out.iter().any(|o| matches!(o, Output::Zoom { .. })), "{out:?}");
-	let b = pane.el("b").expect("image b");
 	pane.click(b);
 	pane.sync();
 	let out = pane.view.take();
@@ -2634,6 +2643,12 @@ fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
 			if e["ev"] == "action" && e["id"] == "b" && e["act"] == "annotate")),
 		"{out:?}"
 	);
+	// The program's own click: the hand, neither zoom nor pen.
+	pane.frame(json!([["set", "a", {"actions": {"click": "pick"}}]]));
+	pane.sync();
+	assert!(!pane.app.ui.has_class(a, "sf-zoom"));
+	assert!(!pane.app.ui.has_class(a, "sf-annotate"));
+	assert!(all(&pane, "[data-id='a'] .sf-img-edit").is_empty());
 }
 
 #[test]

@@ -259,14 +259,10 @@ impl State {
 }
 
 impl State {
-	/// Whether node `id` has a click action of its own (`actions.click`),
-	/// which a kind's default click gives way to.
-	pub fn has_click(&self, id: &str) -> bool {
-		self
-			.pointer
-			.actions
-			.get(id)
-			.is_some_and(|a| a.click.is_some())
+	/// Node `id`'s own click action (`actions.click`), which a kind's
+	/// default click gives way to.
+	pub fn click_act(&self, id: &str) -> Option<&str> {
+		self.pointer.actions.get(id)?.click.as_deref()
 	}
 
 	/// Queues the `change` of control `id`, which the user just flipped, for
