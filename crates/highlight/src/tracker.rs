@@ -1620,10 +1620,9 @@ fn in_block_comment(text: &TaskText<'_>, line: usize, buf: &mut String) -> Optio
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		sync::{atomic::AtomicBool, mpsc},
-		thread::sleep,
-	};
+	use std::{sync::atomic::AtomicBool, thread::sleep};
+
+	use flume::{Receiver, RecvTimeoutError, Sender, unbounded};
 
 	use super::{super::HighlightStream, *};
 
@@ -1644,8 +1643,8 @@ mod tests {
 	/// A snapshot that holds the exact pass in its first read and the helper
 	/// inside its block-comment lookback. Dropping the sender releases both.
 	struct ReadProbe {
-		reads: mpsc::Sender<usize>,
-		gate:  Mutex<mpsc::Receiver<()>>,
+		reads: Sender<usize>,
+		gate:  Receiver<()>,
 	}
 
 	impl Lines for ReadProbe {
@@ -1656,7 +1655,7 @@ mod tests {
 		fn line(&self, i: usize, out: &mut String) {
 			let _ = self.reads.send(i);
 			if i == 0 || i == PRE_MIN / 2 - 2 {
-				let _ = self.gate.lock().recv();
+				let _ = self.gate.recv();
 			}
 			out.clear();
 			out.push_str("fn f() {}");
@@ -1968,9 +1967,9 @@ mod tests {
 
 	#[test]
 	fn an_edit_preempts_the_worker_within_one_line() {
-		let (reads, started) = mpsc::channel();
-		let (release, gate) = mpsc::channel();
-		let old = Arc::new(ReadProbe { reads, gate: Mutex::new(gate) });
+		let (reads, started) = unbounded();
+		let (release, gate) = unbounded();
+		let old = Arc::new(ReadProbe { reads, gate });
 		let mut t = Tracker::start(Grammar::Name(String::from("rust")), old, || {});
 		let mut pass = false;
 		let mut helper = false;
@@ -1986,7 +1985,7 @@ mod tests {
 		drop(release);
 		// Both in-flight lines may finish; neither worker may start even one
 		// more. Disconnection means both actually dropped their old snapshots.
-		assert_eq!(started.recv_timeout(timeout), Err(mpsc::RecvTimeoutError::Disconnected));
+		assert_eq!(started.recv_timeout(timeout), Err(RecvTimeoutError::Disconnected));
 	}
 
 	#[test]

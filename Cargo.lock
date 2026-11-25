@@ -8031,6 +8031,7 @@ name = "stencil-highlight"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "flume",
  "parking_lot",
  "phf 0.13.1",
  "phf_shared 0.14.0",
