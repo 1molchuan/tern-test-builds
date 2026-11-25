@@ -31,7 +31,7 @@ use stencil_tern::{
 	view::Tern,
 };
 
-use crate::checkout;
+use crate::{checkout, daemon::StopsServing};
 
 /// A daemon on its own socket, killed when dropped.
 struct Daemon {
@@ -137,7 +137,7 @@ fn next_layout(window: &Client) -> Value {
 }
 
 /// Asks `probe` until it has an answer.
-fn eventually<T>(what: &str, probe: impl Fn() -> Option<T>) -> T {
+fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
 		if let Some(found) = probe() {
@@ -524,6 +524,11 @@ fn hears_relaunch(window: &Client) {
 /// (this process: one that stays would be ended) leaves when it hears the
 /// restart, as a window starting Tern again does; what it printed.
 fn restart_leaving(socket: &Path, window: Client) -> Value {
+	window.offer_relaunch();
+	// Complete the offer on this connection before the CLI asks on another.
+	window
+		.inspect()
+		.expect("the daemon knows the window relaunches");
 	let restart = command(socket, &["restart", "--json"])
 		.stdout(Stdio::piped())
 		.spawn()
@@ -548,12 +553,22 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 		.spawn()
 		.expect("the daemon starts");
 	let mut d = Daemon { child, socket };
+	let _stops = StopsServing(&d.socket);
 	let (window, _) = connect(&d.socket);
-	window.offer_relaunch();
-	let block = ok(&d.socket, &["new", "session", "work", "--", "sleep", "600"]);
+	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
+	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);
 	let block = block.trim();
-	let program = || json_of(&d.socket, &["process", block, "--json"])["child"]["pid"].clone();
-	let running = eventually("the program runs", || Some(program()).filter(Value::is_u64));
+	let program = || json_of(&d.socket, &["process", block, "--json"])["child"]["pid"].as_u64();
+	let exchange = |word: &str| {
+		ok(&d.socket, &["run", block, word]);
+		let reply = format!("reply: {word}");
+		eventually("the program to answer on its PTY", || {
+			let screen = ok(&d.socket, &["capture", block]);
+			screen.contains(&reply).then_some(screen)
+		})
+	};
+	exchange("before");
+	let running = program().expect("the running program's pid");
 
 	// Nothing installed since: the window restarts, the daemon keeps its build.
 	let kept = restart_leaving(&d.socket, window);
@@ -563,9 +578,9 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	assert!(kept["kept"].is_string(), "{kept}");
 
 	// Another build renamed into place, as an update or a reinstall does: the
-	// daemon waits for the window to leave, then becomes it in place.
-	let (window, _) = connect(&d.socket);
-	window.offer_relaunch();
+	// daemon waits for the window to leave, then hands its state to that build.
+	let (window, welcome) = connect(&d.socket);
+	let layout = welcome.layout.expect("the window sees the work session");
 	let staged = dir.path().join("tern.new");
 	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
@@ -573,13 +588,26 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	assert_eq!(restarted["relaunched"], 1, "{restarted}");
 	assert_eq!(restarted["failed"], 0, "{restarted}");
 	assert_eq!(restarted["kept"], Value::Null, "{restarted}");
+	// `tern restart` has reconnected to the installed image. macOS starts
+	// a successor for its code identity; other Unix daemons exec in place.
+	#[cfg(target_os = "macos")]
+	{
+		let old = eventually("the original daemon to exit", || d.child.try_wait().expect("waits"));
+		assert!(old.success(), "the original daemon handed off cleanly: {old}");
+	}
+	#[cfg(not(target_os = "macos"))]
 	assert!(d.child.try_wait().expect("waits").is_none(), "the same process runs on");
-	assert_eq!(program(), running, "the program kept running");
+
+	let (window, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout.as_ref(), Some(&layout), "the window gets its session back");
+	window.detach();
+	assert_eq!(program(), Some(running), "the program kept running");
+	assert!(exchange("after").contains("reply: before"), "the PTY kept its previous output");
 
 	// The new image runs what is installed: nothing to become again.
 	let again = json_of(&d.socket, &["restart", "--json"]);
 	assert_eq!(again["windows"], 0, "{again}");
-	assert!(again["kept"].is_string(), "{again}");
+	assert_eq!(again["kept"], kept["kept"], "the installed executable is unchanged: {again}");
 }
 
 /// One frame of a window: apply what its daemon sent, then publish its

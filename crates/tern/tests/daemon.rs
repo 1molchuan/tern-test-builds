@@ -362,7 +362,7 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 
 /// Stops whichever daemon serves the socket when dropped: the successor a
 /// daemon handing itself on starts is no child of the test.
-struct StopsServing<'a>(&'a Path);
+pub(super) struct StopsServing<'a>(pub(super) &'a Path);
 
 impl Drop for StopsServing<'_> {
 	fn drop(&mut self) {

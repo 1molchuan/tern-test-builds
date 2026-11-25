@@ -92,8 +92,8 @@ use super::{
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
-		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Handover, Inspect,
-		PaneInfo, PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
+		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Handover, Inspect, PaneInfo,
+		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
 	},
 };
 use crate::{
@@ -639,7 +639,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 				(transport::bind(socket)?, None)
 			},
 		},
-		_ => (transport::bind(socket)?, None),
+		none => (transport::bind(socket)?, none),
 	};
 	let Some((claim, listener)) = claimed else {
 		return Ok(None);
