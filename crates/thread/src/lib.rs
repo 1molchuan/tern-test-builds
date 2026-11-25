@@ -12,6 +12,10 @@
 //!   (decoding, highlighting, planning, filtering). A job that blocks holds a
 //!   pool thread hostage and stalls every job queued behind it; give it a
 //!   [`Builder`] thread instead.
+//! - [`fan_out`]: short CPU-bound batches a frame waits on; the calling thread
+//!   works too, rather than waiting for a pool thread to start.
+//! - [`PriorityMutex`]: for state the UI thread takes every frame and shares
+//!   with lower-QoS threads.
 //!
 //! Async I/O (a tokio runtime per class, async child processes, bounded
 //! helper-program output) lives in `stencil-io`, so this crate needs no tokio.
@@ -26,18 +30,30 @@
 //!
 //! ```ignore
 //! use rayon::prelude::*;
-//! use stencil_thread::{Builder, Qos, pool};
+//! use stencil_thread::{Builder, Qos, fan_out, pool};
 //!
 //! let reader = Builder::new("pty-reader", Qos::User).spawn(move || drain(pty))?;
 //! pool(Qos::Background).spawn(move || index(root));
 //! let thumbs: Vec<_> = pool(Qos::User).install(|| paths.par_iter().map(decode).collect());
+//! fan_out(Qos::Interactive, glyphs.chunks_mut(16), rasterize);
 //! ```
 
+#[cfg(native)]
+use std::sync::{
+	LazyLock,
+	atomic::{AtomicUsize, Ordering},
+};
 use std::{
 	io,
 	sync::Arc,
 	thread::{self, JoinHandle, Scope, ScopedJoinHandle},
 };
+
+use parking_lot::Mutex;
+
+mod lock;
+
+pub use lock::{PriorityMutex, PriorityMutexGuard, RawPriorityMutex};
 
 /// Wakes the thread that owns a worker's results, from any thread.
 ///
@@ -104,7 +120,7 @@ impl Wake {
 /// window sets the target once it has one. A wake before that is held, and
 /// [`Later::set`] delivers it. Clones share the target.
 #[derive(Clone, Default)]
-pub struct Later(Arc<parking_lot::Mutex<Slot>>);
+pub struct Later(Arc<Mutex<Slot>>);
 
 /// Where a [`Later`] stands.
 enum Slot {
@@ -356,18 +372,16 @@ impl Builder {
 /// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`.
 ///
 /// For short CPU-bound jobs: `pool(q).spawn(job)` runs one in the
-/// background, `pool(q).scope(..)` / `pool(q).join(..)` fork and wait, and
-/// `pool(q).install(..)` runs rayon's parallel iterators on this pool instead
-/// of rayon's global one. A job that panics is logged and the pool carries
-/// on; the scope, join or install waiting on it re-raises the panic.
+/// background, `pool(q).scope(..)` / `pool(q).join(..)` fork and wait (use
+/// [`fan_out`] when a frame is waiting), and `pool(q).install(..)` runs rayon's
+/// parallel iterators on this pool instead of rayon's global one. A panic
+/// from `spawn` is logged; `scope`, `join` and `install` re-raise it to the caller.
 ///
 /// # Panics
 ///
 /// The OS refused to start the pool's first thread.
 #[cfg(native)]
 pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
-	use std::sync::LazyLock;
-
 	static INTERACTIVE: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Interactive));
 	static USER: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::User));
 	static UTILITY: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Utility));
@@ -377,6 +391,73 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 		Qos::User => &USER,
 		Qos::Utility => &UTILITY,
 		Qos::Background => &BACKGROUND,
+	}
+}
+
+/// Runs `job` on every item and returns when all ran: the calling thread starts on them
+/// at once and idle threads of `qos`'s pool take what it has not started.
+///
+/// Use this for short CPU-bound work on a thread that a frame waits on.
+/// `pool(qos).scope(..)` parks a caller outside the pool until a worker picks
+/// up the scope; `fan_out` starts work on the caller and only waits at the end.
+/// Execution order is unspecified. Where there are no threads (wasm) every
+/// item runs inline, and neither the items nor `job` need to cross threads.
+///
+/// # Panics
+///
+/// Propagates panics from `job` to the caller. On native targets it also panics
+/// if it needs to start the pool and cannot.
+///
+/// # Example
+///
+/// ```
+/// use stencil_thread::{Qos, fan_out};
+///
+/// let mut pixels = [0; 16];
+/// fan_out(Qos::Interactive, pixels.chunks_mut(4), |row| row.fill(255));
+/// assert_eq!(pixels, [255; 16]);
+/// ```
+#[cfg(native)]
+pub fn fan_out<T: Send>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T) + Sync) {
+	let mut items = items.into_iter();
+	let Some(first) = items.next() else { return };
+	let Some(second) = items.next() else {
+		job(first);
+		return;
+	};
+
+	let slots: Vec<_> = [first, second]
+		.into_iter()
+		.chain(items)
+		.map(|item| Mutex::new(Some(item)))
+		.collect();
+	let cursor = AtomicUsize::new(0);
+	let drain = || {
+		// Each index has one owner, so no slot lock contends.
+		while let Some(slot) = slots.get(cursor.fetch_add(1, Ordering::Relaxed)) {
+			let item = slot.lock().take().expect("each slot is claimed once");
+			job(item);
+		}
+	};
+
+	let pool = pool(qos);
+	// Rayon can leave one injected job for an idle worker still yielding.
+	// Queuing another behind it makes Rayon wake a sleeper, if there is one.
+	let helpers = (slots.len() - 1).min(pool.current_num_threads()).max(2);
+	pool.in_place_scope(|scope| {
+		for _ in 0..helpers {
+			scope.spawn(|_| drain());
+		}
+		drain();
+	});
+}
+
+/// [`fan_out`] where there are no threads: every item runs inline.
+#[cfg(not(native))]
+pub fn fan_out<T>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T)) {
+	let _ = qos;
+	for item in items {
+		job(item);
 	}
 }
 
@@ -398,4 +479,69 @@ fn start(qos: Qos) -> rayon::ThreadPool {
 		})
 		.build()
 		.unwrap_or_else(|e| panic!("cannot start the {} pool: {e}", qos.name()))
+}
+
+#[cfg(test)]
+mod tests {
+	#[cfg(native)]
+	use std::thread;
+
+	#[cfg(native)]
+	use super::{Builder, PriorityMutex};
+	use super::{Qos, fan_out};
+
+	#[cfg(native)]
+	#[test]
+	fn priority_mutex_serializes_updates() {
+		let count = PriorityMutex::new(0);
+		thread::scope(|scope| {
+			for _ in 0..4 {
+				let _worker = Builder::new("priority-lock-counter", Qos::User)
+					.spawn_scoped(scope, || {
+						for _ in 0..1000 {
+							*count.lock() += 1;
+						}
+					})
+					.unwrap();
+			}
+		});
+		assert_eq!(count.into_inner(), 4000);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn priority_mutex_try_lock_respects_ownership() {
+		let mutex = PriorityMutex::new(());
+		thread::scope(|scope| {
+			let guard = mutex.lock();
+			let contender = Builder::new("priority-lock-contender", Qos::User)
+				.spawn_scoped(scope, || mutex.try_lock().is_none())
+				.unwrap();
+			assert!(contender.join().unwrap());
+			drop(guard);
+		});
+		assert!(mutex.try_lock().is_some());
+	}
+
+	#[test]
+	fn fan_out_processes_each_borrowed_chunk_once() {
+		for chunks in [0, 1, 64] {
+			let mut data = vec![0; chunks * 4];
+			fan_out(Qos::Interactive, data.chunks_mut(4), |chunk| {
+				for value in chunk {
+					*value += 1;
+				}
+			});
+			assert!(data.iter().all(|&value| value == 1));
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	#[should_panic(expected = "fan-out job panicked")]
+	fn fan_out_propagates_panics() {
+		fan_out(Qos::Interactive, [false, true], |fail| {
+			assert!(!fail, "fan-out job panicked");
+		});
+	}
 }
