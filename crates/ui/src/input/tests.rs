@@ -354,6 +354,120 @@ fn hover_restyles_only_elements_a_hover_rule_can_match() {
 }
 
 #[test]
+fn header_hover_restyles_its_anchors_and_adjacent_button_not_other_panes() {
+	use crate::css::Property;
+
+	let mut app = app();
+	assert!(
+		app.ui
+			.add_sheet(
+				"header.css",
+				"
+		.tn-pane:hover { opacity:.9 }
+		.tn-head:has(> .tn-hb:hover) { margin-left:1px }
+		.sq-hb:has(~ :hover) { margin-top:2px }
+		.cy-pill:hover + .cy-close { margin-right:3px }
+		.tn-hb:active { margin-bottom:4px }
+		.tail:nth-child(even) { padding-left:1px }
+	"
+			)
+			.is_empty()
+	);
+	let body = app.ui.body();
+	let mut child = |parent, class| {
+		let node = el(&mut app, parent, Tag::Div);
+		app.ui.add_class(node, class);
+		node
+	};
+	let pane = child(body, "tn-pane");
+	let head = child(pane, "tn-head");
+	let anchor = child(head, "sq-hb");
+	let pill = child(head, "cy-pill");
+	let close = child(head, "cy-close");
+	let second = child(head, "cy-pill");
+	let unrelated = child(head, "else");
+	let content = child(pane, "content");
+	let tail = child(body, "tail");
+	app.ui.add_class(pill, "tn-hb");
+	let move_over = |app: &mut App, node| {
+		crate::style::restyle(&mut app.ui);
+		app.ui.work_trace = Some(crate::WorkTrace::default());
+		send(app, move_to(), Some(node));
+		crate::style::restyle(&mut app.ui);
+		app.ui.work_trace.take().unwrap().restyled
+	};
+	assert_eq!(move_over(&mut app, content), [pane]);
+	assert!(app.ui.matches(body, ":hover") && app.ui.matches(content, ":hover"));
+	assert_eq!(move_over(&mut app, pill), [head, anchor, pill, close]);
+	let margin = |app: &App, n, p| app.ui.node(n).style.computed.px(p, 0.0);
+	assert_eq!(margin(&app, head, Property::MarginLeft), 1.0);
+	assert_eq!(margin(&app, anchor, Property::MarginTop), 2.0);
+	assert_eq!(margin(&app, close, Property::MarginRight), 3.0);
+	app.ui.work_trace = Some(crate::WorkTrace::default());
+	set_flag(&mut app.ui, pill, ElementState::ACTIVE, true);
+	crate::style::restyle(&mut app.ui);
+	assert_eq!(app.ui.work_trace.take().unwrap().restyled, [pill], "active is not hover");
+	let moved = move_over(&mut app, second);
+	assert!(!moved.contains(&unrelated) && !moved.contains(&tail));
+	assert_eq!(margin(&app, head, Property::MarginLeft), 0.0);
+	assert_eq!(margin(&app, close, Property::MarginRight), 0.0);
+	assert_eq!(margin(&app, anchor, Property::MarginTop), 2.0);
+	app.ui.remove(second);
+	crate::style::restyle(&mut app.ui);
+	assert_eq!(margin(&app, anchor, Property::MarginTop), 0.0, "the hovered sibling left");
+}
+
+#[test]
+fn has_state_input_may_be_an_outer_context_or_a_counted_sibling() {
+	let mut app = app();
+	assert!(
+		app.ui
+			.add_sheet(
+				"contexts.css",
+				"
+		.box:has(:is(.ctx:active .x)) { margin-left:1px }
+		.badge:has(+ .item:nth-child(2 of .fixed, :hover)) { margin-right:2px }
+	"
+			)
+			.is_empty()
+	);
+	let body = app.ui.body();
+	let ctx = el(&mut app, body, Tag::Div);
+	let boxed = el(&mut app, ctx, Tag::Div);
+	let x = el(&mut app, boxed, Tag::Div);
+	let badge = el(&mut app, body, Tag::Div);
+	let item = el(&mut app, body, Tag::Div);
+	for (n, class) in
+		[(ctx, "ctx"), (boxed, "box"), (x, "x"), (badge, "badge"), (item, "item"), (item, "fixed")]
+	{
+		app.ui.add_class(n, class);
+	}
+	crate::style::restyle(&mut app.ui);
+	for (on, left, right) in [(true, 1.0, 2.0), (false, 0.0, 0.0)] {
+		set_flag(&mut app.ui, ctx, ElementState::ACTIVE, on);
+		crate::style::restyle(&mut app.ui);
+		assert_eq!(
+			app.ui
+				.node(boxed)
+				.style
+				.computed
+				.px(crate::css::Property::MarginLeft, 0.0),
+			left
+		);
+		set_flag(&mut app.ui, ctx, ElementState::HOVER, on);
+		crate::style::restyle(&mut app.ui);
+		assert_eq!(
+			app.ui
+				.node(badge)
+				.style
+				.computed
+				.px(crate::css::Property::MarginRight, 0.0),
+			right
+		);
+	}
+}
+
+#[test]
 fn content_moving_under_a_still_pointer_updates_hover() {
 	let mut app = app();
 	let body = app.ui.body();

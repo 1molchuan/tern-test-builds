@@ -175,7 +175,6 @@ impl Alternative {
 		let parts = &self.0;
 		let last = parts.len() - 1;
 		for (j, (_, compound)) in parts[..last].iter().enumerate() {
-			compound.record_tested(&Relaxed::default(), deps);
 			compound.record_contexts(false, deps);
 			let beside = parts[j + 1].0.is_sibling();
 			compound.record_has(&Relaxed::default(), HasReach::beside(beside), deps);
@@ -209,7 +208,9 @@ impl Alternative {
 			if follows_any(&parts[..=j]) {
 				deps.record_following(&parts[..=j], !own);
 			} else if own {
-				deps.adjacent_subject = true;
+				deps
+					.adjacent_subject
+					.insert(Relaxed::default().with(&parts[j].1));
 			} else {
 				deps.record_adjacent(&parts[..=j]);
 			}
@@ -588,6 +589,12 @@ impl RelaxedSet {
 		self.rest.is_empty() && self.by_class.is_empty()
 	}
 
+	/// Whether `node` meets one of the stored compounds.
+	fn matches_node(&self, node: &Node) -> bool {
+		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
+		self.any_matches(node.tag(), &node.classes, &has)
+	}
+
 	/// Whether an element with `tag`, `classes` and the attributes `has`
 	/// accepts meets one of them.
 	fn any_matches(&self, tag: Option<Tag>, classes: &[Atom], has: &dyn Fn(Atom) -> bool) -> bool {
@@ -609,6 +616,20 @@ impl RelaxedSet {
 /// requires the first compound's element to be a child of the element whose
 /// feature changed (the root of the active subject).
 pub(super) type Subject = Rc<[(Combinator, CompiledCompound)]>;
+
+/// One necessary class per invalidation subject. A subject without a direct
+/// class cannot be ruled out by a subtree's class bits.
+pub(super) fn subject_classes(subjects: &[(Subject, NodeId)]) -> u64 {
+	let mut bits = 0;
+	for (parts, _) in subjects {
+		let last = &parts[parts.len() - 1].1;
+		let Some(class) = last.classes.first() else {
+			return u64::MAX;
+		};
+		bits |= class.bit();
+	}
+	bits
+}
 
 /// A descendant invalidation entry of a feature (class, attribute or state
 /// flag) that an ancestor compound tests: when the feature changes on an
@@ -694,6 +715,8 @@ struct HasAnchor {
 	positional: bool,
 	/// What a flip re-matches.
 	reach:      HasReach,
+	/// State inputs whose flip can change this argument ([`HasStates`]).
+	states:     u32,
 	/// The bit of its argument's compounds in [`HasArgs`] when only a change
 	/// at an element matching one of them can flip it
 	/// ([`Relative::heeded`]); 0 when any change below can.
@@ -731,6 +754,8 @@ struct HasAnchors {
 	positional: bool,
 	/// Some is [`HasAnchor::far`].
 	far:        bool,
+	/// The state inputs of the filed anchors.
+	states:     u32,
 	/// The [`HasAnchor::group`]s of those that have one.
 	groups:     u32,
 	/// Some has no group: any change may flip it.
@@ -743,6 +768,7 @@ impl HasAnchors {
 		let (depth, span, positional, far) =
 			(anchor.depth, anchor.span, anchor.positional, anchor.far);
 		let group = anchor.group;
+		let states = anchor.states;
 		let list = if let Some(&class) = anchor.filter.classes.first() {
 			self.by_class.entry(class).or_default()
 		} else if let Some(tag) = anchor.filter.tag {
@@ -758,6 +784,7 @@ impl HasAnchors {
 		list.push(anchor);
 		self.any = true;
 		self.groups |= group;
+		self.states |= states;
 		self.ungrouped |= group == 0;
 		match depth {
 			Some(depth) => self.depth = self.depth.max(depth),
@@ -783,13 +810,16 @@ impl HasAnchors {
 	fn each_matching(
 		&self,
 		n: &Node,
+		states: Option<u32>,
 		mut visit: impl FnMut(&HasAnchor, &dyn Fn(&HasAnchor) -> bool),
 	) {
 		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
 		let meets = |anchor: &HasAnchor| anchor.filter.matches(n.tag(), n.classes.as_slice(), &has);
 		let mut test = |list: &[HasAnchor]| {
 			for anchor in list {
-				visit(anchor, &meets);
+				if states.is_none_or(|s| s & anchor.states != 0) {
+					visit(anchor, &meets);
+				}
 			}
 		};
 		if !self.rest.is_empty() {
@@ -827,11 +857,49 @@ pub(super) struct HasChange {
 	/// the change ([`AncestorDeps::has_groups`]; every group when unknown,
 	/// only its present ones when it is new where it stands).
 	pub groups:  u32,
+	/// For a state flip alone, which state inputs it matches. The named
+	/// groups are immaterial then: state inputs carry their own filters.
+	pub states:  Option<u32>,
 	/// The element comes or goes with everything below it (an insertion, a
 	/// removal), rather than changing a feature where it stands.
 	pub subtree: bool,
 	/// Its index in its parent's child list, when the caller has it.
 	pub index:   Option<usize>,
+}
+
+/// Sources of state changes inside `:has()` arguments: a flag and a
+/// relaxed compound on the element whose flag flips. Each has a bit in
+/// the anchors it can affect; a shared bit only admits extra anchors.
+#[derive(Debug, Default)]
+struct HasStates {
+	by_flag: [Vec<(Relaxed, u32)>; 5],
+	next:    u32,
+}
+
+impl HasStates {
+	/// The bit of `source` testing flag `i`, shared across its anchors.
+	fn intern(&mut self, i: usize, source: Relaxed) -> u32 {
+		let list = &mut self.by_flag[i];
+		if let Some((_, bit)) = list.iter().find(|(other, _)| *other == source) {
+			return *bit;
+		}
+		let bit = 1u32.rotate_left(self.next);
+		self.next = self.next.wrapping_add(1);
+		list.push((source, bit));
+		bit
+	}
+
+	/// All the argument sources a flip of flag `i` on `node` can affect.
+	fn matching(&self, i: usize, node: &Node) -> u32 {
+		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
+		let mut bits = 0;
+		for (source, bit) in &self.by_flag[i] {
+			if source.matches(node.tag(), &node.classes, &has) {
+				bits |= *bit;
+			}
+		}
+		bits
+	}
 }
 
 /// How many elements below a changed one [`HasArgs::below`] tests before
@@ -980,6 +1048,10 @@ pub(super) struct AncestorDeps {
 	/// `:has()` arguments, relaxed: a change on an element meeting one may
 	/// flip a `:has()` anywhere below its parent.
 	has_contexts:        RelaxedSet,
+	/// Argument state inputs and the subset tested by `:is()` / `:not()`
+	/// contexts (which may stand outside an anchor's subtree).
+	has_states:          HasStates,
+	has_context_states:  u32,
 	/// Interned subjects of the entries.
 	subjects:            HashSet<Subject>,
 	/// Every descendant entry added, by feature, filter and subject address
@@ -989,8 +1061,9 @@ pub(super) struct AncestorDeps {
 	/// Classes any selector tests, on any compound: toggling another one
 	/// cannot change what anything matches.
 	classes:             HashSet<Atom>,
-	/// Per state flag ([`STATES`] order), every compound testing it, relaxed:
-	/// flipping the flag on an element meeting none changes no match.
+	/// Per state flag, the relaxed compounds testing it outside `:has()`
+	/// arguments. These need a style mark on the element whose flag flipped;
+	/// an argument needs one on its anchors instead.
 	state_compounds:     [RelaxedSet; 5],
 	/// Attribute names any selector tests, on any compound (`id` included):
 	/// changing another attribute of an SVG element cannot change what it
@@ -1010,9 +1083,9 @@ pub(super) struct AncestorDeps {
 	pub placed:          Placement,
 	/// Some prefix follows a `+` step.
 	adjacent_below:      bool,
-	/// Some selector's subject follows a `+` step: an element whose previous
-	/// sibling changed may match differently.
-	adjacent_subject:    bool,
+	/// Relaxed subjects following `+`: only these may match differently
+	/// when their previous sibling changes.
+	adjacent_subject:    RelaxedSet,
 	/// Classes tested on an element's siblings: on a `+` step's previous
 	/// sibling, a `~` step's earlier ones and in `:nth-child(… of S)`
 	/// filters. Only these (with
@@ -1023,27 +1096,45 @@ pub(super) struct AncestorDeps {
 	pub sibling_attrs:   HashSet<Atom>,
 	/// State flags tested on siblings (`.a:hover + .b`), as
 	/// [`AncestorDeps::sibling_classes`].
-	pub sibling_states:  ElementState,
+	sibling_states:      ElementState,
+	/// The compounds that test each flag on a sibling. A hovered pane is
+	/// not a different sibling just because `.cy-pill:hover + …` exists.
+	sibling_state_tests: [RelaxedSet; 5],
 }
 
 impl AncestorDeps {
-	/// Whether some selector tests `class`.
 	/// Whether any selector uses a `+` combinator.
-	pub(super) const fn has_adjacent(&self) -> bool {
-		self.adjacent_subject || self.adjacent_below
+	pub(super) fn has_adjacent(&self) -> bool {
+		!self.adjacent_subject.is_empty() || self.adjacent_below
 	}
 
+	/// Whether some selector tests `class`.
 	pub(super) fn tests_class(&self, class: Atom) -> bool {
 		self.classes.contains(&class)
 	}
 
-	/// Whether some selector tests `flag` on a compound whose tag and
-	/// classes element `node` has.
+	/// Whether a state flip on `node` needs a style mark there, apart from
+	/// the separate invalidation of `:has()` anchors.
 	pub(super) fn tests_state(&self, node: &Node, flag: ElementState) -> bool {
-		let has = |name: Atom| node.attr(name).and_then(AttrValue::text).is_some();
-		state_index(flag).is_none_or(|i| {
-			self.state_compounds[i].any_matches(node.tag(), node.classes.as_slice(), &has)
-		})
+		state_index(flag).is_none_or(|i| self.state_compounds[i].matches_node(node))
+	}
+
+	/// The set state flags on `node` that a sibling selector can observe.
+	pub(super) fn sibling_state(&self, node: &Node) -> ElementState {
+		let mut set = node.element_state.intersection(self.sibling_states);
+		if set != ElementState::default() {
+			for (i, flag) in STATES.into_iter().enumerate() {
+				if set.contains(flag) && !self.sibling_state_tests[i].matches_node(node) {
+					set.set(flag, false);
+				}
+			}
+		}
+		set
+	}
+
+	/// Which `:has()` argument inputs this single state flip can affect.
+	pub(super) fn has_state_inputs(&self, node: &Node, flag: ElementState) -> u32 {
+		state_index(flag).map_or(0, |i| self.has_states.matching(i, node))
 	}
 
 	/// Adds to `out` (once each) the subjects of the descendant
@@ -1208,8 +1299,15 @@ impl AncestorDeps {
 		let group = rel
 			.heeded()
 			.map_or(0, |compounds| self.has_args.group(compounds));
+		let mut states = 0;
+		for compound in rel.compounds() {
+			compound.each_state(&Relaxed::default(), &mut |i, source| {
+				states |= self.has_states.intern(i, source);
+			});
+		}
 		let anchor = HasAnchor {
 			filter,
+			states,
 			span: rel.span,
 			far: rel.far,
 			depth: rel.depth,
@@ -1290,14 +1388,11 @@ impl AncestorDeps {
 		// lets match, so their anchors may be anywhere below its parent (and
 		// above it: every `:has()` with one has no depth).
 		let n = &nodes[node];
-		if !self.has_contexts.is_empty() {
-			let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
-			if self
-				.has_contexts
-				.any_matches(n.tag(), n.classes.as_slice(), &has)
-			{
-				out.push((node, HasReach::Siblings));
-			}
+		if change.states.map_or_else(
+			|| !self.has_contexts.is_empty() && self.has_contexts.matches_node(n),
+			|states| states & self.has_context_states != 0,
+		) {
+			out.push((node, HasReach::Siblings));
 		}
 		let mut below = if !change.subtree || n.children.is_empty() {
 			Some(0)
@@ -1305,9 +1400,15 @@ impl AncestorDeps {
 			None
 		};
 		let inside_may = self.has_inside.any
+			&& change
+				.states
+				.is_none_or(|s| s & self.has_inside.states != 0)
 			&& (self.has_inside.ungrouped
 				|| ((change.groups | below.unwrap_or(u32::MAX)) & self.has_inside.groups) != 0);
 		let beside_may = self.has_beside.any
+			&& change
+				.states
+				.is_none_or(|s| s & self.has_beside.states != 0)
 			&& (change.subtree
 				|| self.has_beside.ungrouped
 				|| (change.groups & self.has_beside.groups) != 0);
@@ -1338,21 +1439,23 @@ impl AncestorDeps {
 			}
 			if inside_here {
 				let mut seen = 0u8;
-				self.has_inside.each_matching(&nodes[x], |anchor, meets| {
-					if !(seen != 3
-						&& (seen & reach_bit(anchor.reach)) == 0
-						&& anchor.reaches(level)
-						&& (anchor.group == 0
-							|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0))
-						|| !meets(anchor)
-					{
-						return;
-					}
-					if self.heeds(doc, node, anchor, change, false, &mut below) {
-						seen |= reach_bit(anchor.reach);
-						out.push((x, anchor.reach));
-					}
-				});
+				self
+					.has_inside
+					.each_matching(&nodes[x], change.states, |anchor, meets| {
+						if !(seen != 3
+							&& (seen & reach_bit(anchor.reach)) == 0
+							&& anchor.reaches(level)
+							&& (anchor.group == 0
+								|| ((change.groups | below.unwrap_or(u32::MAX)) & anchor.group) != 0))
+							|| !meets(anchor)
+						{
+							return;
+						}
+						if self.heeds(doc, node, anchor, change, false, &mut below) {
+							seen |= reach_bit(anchor.reach);
+							out.push((x, anchor.reach));
+						}
+					});
 			}
 			let parent = nodes[x].parent;
 			let mut run_beside = beside_here && parent.is_some_and(|p| nodes[p].children.len() > 1);
@@ -1392,7 +1495,7 @@ impl AncestorDeps {
 						let mut seen = 0u8;
 						self
 							.has_beside
-							.each_matching(&nodes[sibling], |anchor, meets| {
+							.each_matching(&nodes[sibling], change.states, |anchor, meets| {
 								if !(seen != 3
 									&& (seen & reach_bit(anchor.reach)) == 0
 									&& anchor.reaches(level)
@@ -1413,9 +1516,10 @@ impl AncestorDeps {
 					if level == 0 && self.has_beside.positional {
 						for &sibling in siblings[i + 1..].iter().filter(element) {
 							let mut seen = 0u8;
-							self
-								.has_beside
-								.each_matching(&nodes[sibling], |anchor, meets| {
+							self.has_beside.each_matching(
+								&nodes[sibling],
+								change.states,
+								|anchor, meets| {
 									if !(seen != 3
 										&& (seen & reach_bit(anchor.reach)) == 0
 										&& anchor.reaches(level)
@@ -1426,7 +1530,8 @@ impl AncestorDeps {
 									}
 									seen |= reach_bit(anchor.reach);
 									out.push((sibling, anchor.reach));
-								});
+								},
+							);
 						}
 					}
 				}
@@ -1502,7 +1607,7 @@ impl AncestorDeps {
 		adjacent: bool,
 		bloom: &Bloom,
 	) -> (bool, bool) {
-		let mut own = adjacent && self.adjacent_subject;
+		let mut own = adjacent && self.adjacent_subject.matches_node(&doc.nodes[node]);
 		let mut below = false;
 		if !(placement.concerns(self.placed) || (adjacent && self.adjacent_below)) {
 			return (own, below);
@@ -1562,8 +1667,10 @@ impl CompiledSelector {
 			.iter()
 			.map(|(combinator, compound)| {
 				let compiled = CompiledCompound::new(compound);
-				compiled.record_attrs(deps);
-				compiled.record_tested(&Relaxed::default(), deps);
+				compiled.record_names(deps);
+				compiled.each_state(&Relaxed::default(), &mut |i, source| {
+					deps.state_compounds[i].insert(source);
+				});
 				(*combinator, compiled)
 			})
 			.collect();
@@ -1610,7 +1717,9 @@ impl CompiledSelector {
 				if follows_any(&parts[..=i]) {
 					deps.record_following(&parts[..=i], i < last);
 				} else if i == last {
-					deps.adjacent_subject = true;
+					deps
+						.adjacent_subject
+						.insert(Relaxed::default().with(&parts[i].1));
 				} else {
 					deps.record_adjacent(&parts[..=i]);
 				}
@@ -1629,15 +1738,22 @@ impl CompiledSelector {
 	/// which every element it matches has; a subject keyed only through
 	/// `:is()`, as `:is(h1, h2)`, by each alternative's), else, when the
 	/// subject is universal and a child (`.row > *`), by its parent's.
-	pub(super) fn filing(&self) -> Filing {
+	/// Also returns the subject's remaining state test when the filing
+	/// proves everything else about it.
+	pub(super) fn filing(&self) -> (Filing, Option<ElementState>) {
 		let mut keys = SmallVec::new();
-		match &*self.parts {
+		let filing = match &*self.parts {
 			[.., (_, subject)] if subject.buckets(&mut keys) => Filing::Subject(keys),
 			[.., (_, parent), (Combinator::Child, _)] if parent.buckets(&mut keys) => {
 				Filing::Parent(keys)
 			},
 			_ => Filing::Universal,
-		}
+		};
+		let state = self
+			.parts
+			.last()
+			.and_then(|(_, subject)| subject.state_after_filing(matches!(filing, Filing::Subject(_))));
+		(filing, state)
 	}
 
 	/// The bloom hashes the selector's ancestor compounds require.
@@ -1676,6 +1792,13 @@ impl CompiledSelector {
 		self.parts.iter().any(|(combinator, c)| {
 			combinator.is_sibling() || c.uses(&CompiledPseudo::is_indexed) || c.links_siblings()
 		})
+	}
+
+	/// Tests the context of an already-matched subject. The rule index
+	/// supplies the subject's element and checked its remaining state, if any.
+	pub(super) fn context_matches(&self, doc: &Document, id: NodeId, node: &Node) -> bool {
+		let i = self.parts.len() - 1;
+		i == 0 || MatchCx { doc }.matches_before(&self.parts, i, id, Scope::Document, node.parent)
 	}
 
 	/// Whether element `node` matches.
@@ -1818,7 +1941,9 @@ impl CompiledCompound {
 						let last = alt.0.len() - 1;
 						for (_, context) in &alt.0[..last] {
 							deps.has_contexts.insert(Relaxed::default().with(context));
-							context.record_tested(&Relaxed::default(), deps);
+							context.each_state(&Relaxed::default(), &mut |i, source| {
+								deps.has_context_states |= deps.has_states.intern(i, source);
+							});
 						}
 						alt.compounds().for_each(|c| c.record_has_contexts(deps));
 					}
@@ -1860,6 +1985,28 @@ impl CompiledCompound {
 				CompiledPseudo::Is(list) => list.iter().all(|alt| alt.own().keyed()),
 				_ => false,
 			})
+	}
+
+	/// A subject with only state flags and at most one tag, id, class or
+	/// `:root` test needs no compound match: when that test is present,
+	/// its own bucket must have supplied the candidate. A parent bucket
+	/// proves nothing about the subject. In particular, keep testing
+	/// attributes (the bucket may only require the name) and `:is()`
+	/// alternatives (the key may be just one test of an alternative).
+	fn state_after_filing(&self, own_bucket: bool) -> Option<ElementState> {
+		if self.never || !self.attrs.is_empty() {
+			return None;
+		}
+		let mut keys =
+			self.classes.len() + usize::from(self.tag.is_some()) + usize::from(self.id.is_some());
+		for pseudo in &self.pseudo {
+			match pseudo {
+				CompiledPseudo::State(_) => {},
+				CompiledPseudo::Root => keys += 1,
+				_ => return None,
+			}
+		}
+		(keys <= usize::from(own_bucket)).then_some(self.state)
 	}
 
 	/// Pushes onto `out` (once each) the index buckets of the elements this
@@ -1907,9 +2054,10 @@ impl CompiledCompound {
 		true
 	}
 
-	/// Adds every attribute name this compound (or a nested compound) tests to
-	/// [`AncestorDeps::selector_attrs`].
-	fn record_attrs(&self, deps: &mut AncestorDeps) {
+	/// Files every class and attribute name tested, including those tested
+	/// only inside `:has()` arguments.
+	fn record_names(&self, deps: &mut AncestorDeps) {
+		deps.classes.extend(self.classes.iter().copied());
 		deps
 			.selector_attrs
 			.extend(self.attrs.iter().map(|(name, _)| *name));
@@ -1922,33 +2070,31 @@ impl CompiledCompound {
 					list
 						.iter()
 						.flat_map(Alternative::compounds)
-						.for_each(|c| c.record_attrs(deps));
+						.for_each(|c| c.record_names(deps));
 				},
 				CompiledPseudo::Has(list) => {
 					list
 						.iter()
 						.flat_map(Relative::compounds)
-						.for_each(|c| c.record_attrs(deps));
+						.for_each(|c| c.record_names(deps));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
-					list.iter().for_each(|c| c.record_attrs(deps));
+					list.iter().for_each(|c| c.record_names(deps));
 				},
 				_ => {},
 			}
 		}
 	}
 
-	/// Adds the classes this compound (or a nested compound) tests to
-	/// [`AncestorDeps::classes`] and, for each state flag it tests, its
-	/// requirements with `outer`'s (a nested compound's host) to
-	/// [`AncestorDeps::state_compounds`]. `:nth-child(… of S)` filters test
-	/// siblings: without the host's requirements.
-	fn record_tested(&self, outer: &Relaxed, deps: &mut AncestorDeps) {
-		if self.never {
+	/// Visits state tests with the requirements on the element whose flag
+	/// flips. Alternatives' own compounds share their host's requirements;
+	/// context compounds and `of S` filters test other elements. A `:has()`
+	/// argument has its own invalidation target and is registered separately.
+	fn each_state(&self, outer: &Relaxed, visit: &mut impl FnMut(usize, Relaxed)) {
+		if self.never || self.pseudo.is_empty() {
 			return;
 		}
 		let relaxed = outer.with(self);
-		deps.classes.extend(self.classes.iter().copied());
 		// An element matching this compound meets one alternative of its first
 		// `:is()` too: the state is tested only on elements meeting one.
 		let alternatives = self.pseudo.iter().find_map(|p| match p {
@@ -1964,30 +2110,24 @@ impl CompiledCompound {
 					match alternatives {
 						Some(list) => {
 							for alt in list.iter().filter(|alt| !alt.never()) {
-								deps.state_compounds[i].insert(relaxed.with(alt.own()));
+								visit(i, relaxed.with(alt.own()));
 							}
 						},
-						None => deps.state_compounds[i].insert(relaxed.clone()),
+						None => visit(i, relaxed.clone()),
 					}
 				},
-				// The context compounds are recorded by `record_contexts`.
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
-					list
-						.iter()
-						.for_each(|alt| alt.own().record_tested(&relaxed, deps));
-				},
-				// Tested on other elements; the contexts of their `:is()`s are
-				// recorded by `record_has_contexts`.
-				CompiledPseudo::Has(list) => {
-					list
-						.iter()
-						.flat_map(Relative::compounds)
-						.for_each(|c| c.record_tested(&Relaxed::default(), deps));
+					for alt in list.iter().filter(|alt| !alt.never()) {
+						for (_, context) in &alt.0[..alt.0.len() - 1] {
+							context.each_state(&Relaxed::default(), visit);
+						}
+						alt.own().each_state(&relaxed, visit);
+					}
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list
 						.iter()
-						.for_each(|c| c.record_tested(&Relaxed::default(), deps));
+						.for_each(|c| c.each_state(&Relaxed::default(), visit));
 				},
 				_ => {},
 			}
@@ -2042,10 +2182,17 @@ impl CompiledCompound {
 		}
 	}
 
-	/// Adds the classes and attributes this compound (tested on a sibling)
-	/// and its nested compounds test to [`AncestorDeps::sibling_classes`] /
-	/// [`AncestorDeps::sibling_attrs`].
+	/// Records the features this compound can test on a sibling.
 	fn record_sibling(&self, deps: &mut AncestorDeps) {
+		self.each_state(&Relaxed::default(), &mut |i, source| {
+			deps.sibling_states.set(STATES[i], true);
+			deps.sibling_state_tests[i].insert(source);
+		});
+		self.record_sibling_names(deps);
+	}
+
+	/// Adds every class and attribute tested here to the sibling signature.
+	fn record_sibling_names(&self, deps: &mut AncestorDeps) {
 		deps.sibling_classes.extend(self.classes.iter().copied());
 		deps
 			.sibling_attrs
@@ -2055,15 +2202,14 @@ impl CompiledCompound {
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
-				CompiledPseudo::State(state) => deps.sibling_states.set(*state, true),
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
 					list
 						.iter()
 						.flat_map(Alternative::compounds)
-						.for_each(|c| c.record_sibling(deps));
+						.for_each(|c| c.record_sibling_names(deps));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
-					list.iter().for_each(|c| c.record_sibling(deps));
+					list.iter().for_each(|c| c.record_sibling_names(deps));
 				},
 				_ => {},
 			}
@@ -2339,7 +2485,18 @@ impl MatchCx<'_> {
 				_ => true,
 			};
 		}
-		let mut at = n.parent;
+		self.matches_before(parts, i, node, scope, n.parent)
+	}
+
+	/// Follows the combinator left of an already-matched compound (`i > 0`).
+	fn matches_before(
+		&self,
+		parts: &[(Combinator, CompiledCompound)],
+		i: usize,
+		node: NodeId,
+		scope: Scope,
+		mut at: Option<NodeId>,
+	) -> bool {
 		let stop = match scope {
 			Scope::Has { stop, .. } => Some(stop),
 			Scope::Document | Scope::Subject(_) => None,
@@ -2700,30 +2857,27 @@ fn element_features(node: &Node, values: &BloomValues, mut f: impl FnMut(u32)) {
 	}
 }
 
-/// Number of counters in the ancestor bloom filter (a power of two).
+/// Number of slots in the ancestor bloom filter (a power of two).
 const BLOOM_SLOTS: usize = 4096;
-/// Mask selecting a counter slot from hash bits.
+/// Mask selecting a slot from hash bits.
 const BLOOM_MASK: u32 = 4095;
 
-/// Counting bloom filter over the features of the ancestors of the element
-/// being matched.
+/// Membership filter over the current ancestor path. Descending records
+/// only newly occupied slots, so ascending never rehashes an element.
 #[derive(Debug, Default)]
 pub(super) struct Bloom {
-	/// Counters, two per feature (empty until [`Bloom::ensure`]).
-	counts: Vec<u16>,
-	/// Which attribute values need to be represented in the counters.
-	values: BloomValues,
+	occupied: Vec<u8>,
+	trail:    Vec<u16>,
+	/// Which attribute values need to be represented in the filter.
+	values:   BloomValues,
 }
 
 impl Bloom {
-	/// Allocates the counters (once) and clears them.
+	/// Reuses an empty filter after a walk or a partial ancestor-path read.
 	pub(super) fn ensure(&mut self, values: BloomValues) {
 		self.values = values;
-		if self.counts.len() == BLOOM_SLOTS {
-			self.counts.fill(0);
-		} else {
-			self.counts = vec![0; BLOOM_SLOTS];
-		}
+		self.occupied.resize(BLOOM_SLOTS, 0);
+		self.pop(0);
 	}
 
 	/// The two counter slots of a hash.
@@ -2734,32 +2888,29 @@ impl Bloom {
 	/// Whether a feature may be present.
 	fn may_contain(&self, hash: u32) -> bool {
 		let [a, b] = Self::slots(hash);
-		self.counts[a] != 0 && self.counts[b] != 0
+		self.occupied[a] & self.occupied[b] != 0
 	}
 
 	/// Adds an element's features (entering its subtree).
-	pub(super) fn push(&mut self, node: &Node) {
-		let counts = &mut self.counts;
+	pub(super) fn push(&mut self, node: &Node) -> usize {
+		let start = self.trail.len();
 		element_features(node, &self.values, |h| {
-			for s in Self::slots(h) {
-				counts[s] = counts[s].saturating_add(1);
-			}
-		});
-	}
-
-	/// Removes an element's features (leaving its subtree). Must mirror a
-	/// [`Bloom::push`] of the same, unchanged node.
-	pub(super) fn pop(&mut self, node: &Node) {
-		let counts = &mut self.counts;
-		element_features(node, &self.values, |h| {
-			for s in Self::slots(h) {
-				// A saturated count no longer knows its depth. Keep it a
-				// possible match until the walk resets the filter.
-				if counts[s] != u16::MAX {
-					counts[s] = counts[s].saturating_sub(1);
+			for slot in Self::slots(h) {
+				if self.occupied[slot] == 0 {
+					self.occupied[slot] = 1;
+					#[expect(clippy::cast_possible_truncation, reason = "12-bit bloom slot")]
+					self.trail.push(slot as u16);
 				}
 			}
 		});
+		start
+	}
+
+	/// Restores the filter to the checkpoint returned by [`Self::push`].
+	pub(super) fn pop(&mut self, start: usize) {
+		for slot in self.trail.drain(start..) {
+			self.occupied[usize::from(slot)] = 0;
+		}
 	}
 }
 

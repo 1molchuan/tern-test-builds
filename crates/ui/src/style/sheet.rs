@@ -16,7 +16,7 @@ use super::{
 	matching::{AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing},
 };
 use crate::{
-	Atom, AttrValue, Document, NodeId, Tag,
+	Atom, AttrValue, Document, ElementState, NodeId, Tag,
 	css::{self, DeclValue, Declaration, MediaQuery, Property, PseudoElement, Value},
 };
 
@@ -411,6 +411,8 @@ struct Entry {
 	rule:     Rc<Rule>,
 	/// Selector index within the rule.
 	selector: u16,
+	/// When the filing proves the rest of the subject, its required state.
+	state:    Option<ElementState>,
 }
 
 /// An author sheet's registration: the rules it filed and the `@keyframes`
@@ -595,8 +597,9 @@ impl RuleIndex {
 	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
 		let compiled = &rule.selectors[usize::from(selector)];
 		let filter = compiled.ancestor_filter(values);
-		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector };
-		match compiled.filing() {
+		let (filing, state) = compiled.filing();
+		let entry = || Entry { filter: filter.clone(), rule: Rc::clone(rule), selector, state };
+		match filing {
 			Filing::Subject(keys) => keys.into_iter().for_each(|key| self.own.file(key, entry())),
 			Filing::Parent(keys) => keys
 				.into_iter()
@@ -1197,7 +1200,8 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	let env = doc.media_env();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
-			if !entry.filter.admits(bloom) {
+			if entry.state.is_some_and(|s| !n.element_state.contains(s)) || !entry.filter.admits(bloom)
+			{
 				continue;
 			}
 			let rule = &entry.rule;
@@ -1207,7 +1211,12 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];
-			if !selector.matches(doc, node) {
+			let matches = if entry.state.is_some() {
+				selector.context_matches(doc, node, n)
+			} else {
+				selector.matches(doc, node)
+			};
+			if !matches {
 				continue;
 			}
 			note(&doc.styles, rule);
@@ -1254,4 +1263,58 @@ fn merge_duplicates(out: &mut Vec<Matched>) {
 		kept += 1;
 	}
 	out.truncate(kept);
+}
+
+#[cfg(test)]
+mod tests {
+	use std::rc::Rc;
+
+	use crate::{Document, ElementState, Tag, style::restyle};
+
+	#[test]
+	fn indexed_subjects_match_the_full_selector() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"indexed.css",
+			"\
+			.head { opacity: 1 }
+			.pane > .head:hover::after { opacity: 1 }
+			.head + .head { opacity: 1 }
+			.pane > :hover { opacity: 1 }
+			.head.extra { opacity: 1 }
+			:is(.head.extra, #elsewhere) { opacity: 1 }
+			[data-mode^=go] { opacity: 1 }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		doc.append(doc.body(), pane);
+		let heads = [pane, pane, doc.body()].map(|parent| {
+			let head = doc.create(Tag::Div);
+			doc.add_class(head, "head");
+			doc.set_attr(head, "data-mode", "stop");
+			doc.append(parent, head);
+			head
+		});
+		for &head in &heads[1..] {
+			doc.nodes[head].element_state.set(ElementState::HOVER, true);
+		}
+		restyle(&mut doc);
+		let rules = &doc.styles.sheets.last().unwrap().rules;
+		for head in heads {
+			let matched = &doc.nodes[head].style.cache.matched;
+			for rule in rules {
+				let selector = &rule.selectors[0];
+				let indexed = matched.iter().find(|m| Rc::ptr_eq(&m.rule, rule));
+				assert_eq!(
+					indexed.map(|m| (m.specificity, m.pseudo)),
+					selector
+						.matches(&doc, head)
+						.then_some((selector.specificity, selector.pseudo_element)),
+					"{:?}",
+					rule.source
+				);
+			}
+		}
+	}
 }

@@ -1399,19 +1399,15 @@ enum ChainKind {
 /// Up to one chain of nodes (target plus ancestors).
 type Chain = SmallVec<[NodeId; 32]>;
 
-/// Sets or clears `flag` on `node`, restyling it when it changed and some
-/// selector tests the flag on an element like it.
+/// Sets or clears `flag` on `node` and invalidates the selectors that can
+/// observe the flip, including `:has()` on other elements.
 fn set_flag(doc: &mut Document, node: NodeId, flag: ElementState, on: bool) {
 	let state = &mut doc.node_mut(node).element_state;
 	if state.contains(flag) == on {
 		return;
 	}
 	state.set(flag, on);
-	if doc.styles.tests_state(doc.node(node), flag) {
-		doc.mark_style(node);
-	} else {
-		doc.changed(node);
-	}
+	crate::style::state_changed(doc, node, flag);
 }
 
 /// Makes `node` and its ancestors the chain of `kind`, flipping the flag on
@@ -1618,9 +1614,7 @@ impl InputState {
 		// A footprint is supplied only when it encloses *both* positions
 		// and every descendant that can take a hit. Real pointer movement
 		// hits afresh; a release at a new position also invalidates hover.
-		if bounds.is_some_and(|r| {
-			p.x < r.x || p.y < r.y || p.x > r.right() || p.y > r.bottom()
-		}) {
+		if bounds.is_some_and(|r| p.x < r.x || p.y < r.y || p.x > r.right() || p.y > r.bottom()) {
 			return;
 		}
 		self.note(node, HoverMove::Box);
@@ -1734,7 +1728,10 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	// The old target is evidence, too: its former hit region need no
 	// longer be inside the current clips after a reparent or restyle.
 	let stale = detached
-		|| input.hover_chain.iter().any(|n| input.moved.contains_key(n))
+		|| input
+			.hover_chain
+			.iter()
+			.any(|n| input.moved.contains_key(n))
 		|| crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
 	doc.input.moved_seen = seen;
 	doc.input.hover_settled();

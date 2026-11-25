@@ -59,6 +59,11 @@ impl Atom {
 		INTERNER.with_borrow(|interner| interner.ids.get(s).map(|&id| Self(id)))
 	}
 
+	/// A conservative membership bit for small sets of selector names.
+	pub(crate) const fn bit(self) -> u64 {
+		1 << (self.0 & 63)
+	}
+
 	/// The interned text.
 	pub fn text(self) -> Rc<str> {
 		INTERNER.with_borrow(|interner| Rc::clone(&interner.strings[self.0 as usize]))

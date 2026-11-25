@@ -1272,15 +1272,15 @@ fn ancestor_filter_rejects_unrelated_chat_roles_but_rematches_dynamic_ones() {
 	let mut bloom = Bloom::default();
 	bloom.ensure(deps.bloom_values);
 	bloom.push(doc.node(reader));
-	bloom.push(doc.node(composer));
+	let before = bloom.push(doc.node(composer));
 	assert!(!filter.admits(&bloom), "an unrelated role is not a witness");
-	bloom.pop(doc.node(composer));
+	bloom.pop(before);
 
 	for (role, left) in [("send", 4.0), ("stop", 4.0), ("message", 0.0)] {
 		doc.set_attr(composer, "data-role", role);
-		bloom.push(doc.node(composer));
+		let before = bloom.push(doc.node(composer));
 		assert_eq!(filter.admits(&bloom), left != 0.0);
-		bloom.pop(doc.node(composer));
+		bloom.pop(before);
 		assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), left);
 	}
 
@@ -1600,6 +1600,30 @@ fn an_ancestor_class_change_re_matches_only_descendants_its_selectors_can_reach(
 	assert_eq!(restyled, [p, b1], "`:is()` keys each alternative; `>` reaches children only");
 	assert_eq!(px(&style(&mut doc, b1), Property::MarginRight), 4.0);
 	assert_eq!(px(&style(&mut doc, b2), Property::MarginRight), 0.0);
+}
+
+#[test]
+fn moving_a_styled_subtree_keeps_its_descendants_reachable_by_later_selectors() {
+	let mut doc = doc_with("");
+	let body = doc.body();
+	let left = el(&mut doc, body, Tag::Div, "");
+	let right = el(&mut doc, body, Tag::Div, "");
+	let rows = el(&mut doc, left, Tag::Div, "");
+	let row = el(&mut doc, rows, Tag::Div, "");
+	let badge = el(&mut doc, row, Tag::Span, "badge");
+	// The subtree and its classes predate the selector.
+	assert!(
+		doc.add_sheet("late.css", ".busy .badge{opacity:.5}")
+			.is_empty()
+	);
+	restyle(&mut doc);
+	doc.lift(rows);
+	doc.append(right, rows);
+	restyle(&mut doc);
+	doc.add_class(right, "busy");
+	assert_eq!(style(&mut doc, badge).number(Property::Opacity), Some(0.5));
+	doc.remove_class(right, "busy");
+	assert_eq!(style(&mut doc, badge).number(Property::Opacity), Some(1.0));
 }
 
 #[test]

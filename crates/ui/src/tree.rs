@@ -1547,6 +1547,10 @@ impl Document {
 		if self.styles.tests_class(atom) {
 			self.mark_style(id);
 		} else {
+			if on {
+				// Sheets added later can use the class for descendant invalidation.
+				style::include_classes(&mut self.nodes, id, atom.bit());
+			}
 			self.changed(id);
 		}
 	}

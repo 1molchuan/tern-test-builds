@@ -75,7 +75,7 @@ use self::{
 	groups::Values,
 	matching::{
 		AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES, Subject,
-		element_bounds, matches_any, push_subject, reach_below,
+		element_bounds, matches_any, push_subject, reach_below, subject_classes,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -159,6 +159,9 @@ impl Default for NodeStyle {
 /// Cached inputs of an element's style walk.
 #[derive(Clone, Debug, Default)]
 struct NodeCache {
+	/// Classes in this subtree, this element included. Removals may leave
+	/// bits set; only the absence of a bit rules out descendant selectors.
+	subtree_classes:   u64,
 	/// The element has been styled at least once.
 	styled:            bool,
 	/// A demand read published this node without visiting its children. Its
@@ -767,9 +770,8 @@ impl Styles {
 		}
 	}
 
-	/// Whether some selector tests state `flag` on a compound that, apart
-	/// from pseudo-classes, ids and attributes, `node` matches: flipping it
-	/// elsewhere restyles nothing.
+	/// Whether flipping `flag` requires a style mark on `node`, in addition
+	/// to any `:has()` anchors the change may affect.
 	pub(crate) fn tests_state(&self, node: &Node, flag: ElementState) -> bool {
 		self.deps.tests_state(node, flag)
 	}
@@ -1008,6 +1010,9 @@ struct Walk {
 	/// ancestors whose tested features changed: a descendant matching one
 	/// re-matches.
 	subjects:             Vec<(Subject, NodeId)>,
+	/// Union of necessary class bits of the active subjects, or all ones if
+	/// any cannot be filtered by class. Restored on leaving each frame.
+	subject_classes:      u64,
 	/// The hidden boundary requested by an explicit style read.
 	resolve:              Option<NodeId>,
 	/// Publish only the current element; leave changes below it for the frame.
@@ -1104,6 +1109,11 @@ fn element_rules_eq(kept: &[Matched], all: &[Matched]) -> bool {
 	iter.next().is_none()
 }
 impl Walk {
+	/// Could any active selector's subject occur in this inclusive subtree?
+	const fn subjects_reach(&self, cache: &NodeCache) -> bool {
+		self.subject_classes == u64::MAX || self.subject_classes & cache.subtree_classes != 0
+	}
+
 	/// A base style a cascade gave an earlier element that equals what the
 	/// cascade would compute for element `node` (no inline style,
 	/// presentational hints or animation, as the element giving it had none)
@@ -1258,6 +1268,7 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 	}
 	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
+	walk.subject_classes = 0;
 	walk
 }
 
@@ -1358,8 +1369,8 @@ impl Document {
 	}
 
 	/// Publishes pending computed styles on the path to `node`, without
-	/// laying out or draining unrelated dirty branches. Use [`Self::resolve_styles`]
-	/// when the read includes its whole subtree.
+	/// laying out or draining unrelated dirty branches. Use
+	/// [`Self::resolve_styles`] when the read includes its whole subtree.
 	pub fn resolve_pending_styles(&mut self, node: NodeId) {
 		if !self.styles_pending(node) {
 			return;
@@ -1388,13 +1399,8 @@ impl Document {
 		self.styles.dirty = false;
 		walk.reading_path = true;
 		walk.resolve = None;
-		let mut pass = Pass {
-			full,
-			rematch: full,
-			recascade: full,
-			parent_changed: full,
-			..Pass::default()
-		};
+		let mut pass =
+			Pass { full, rematch: full, recascade: full, parent_changed: full, ..Pass::default() };
 		let mut placement = false;
 		for &id in path.iter().rev() {
 			let n = &self.nodes[id];
@@ -1403,7 +1409,9 @@ impl Document {
 				|| (pass.parent_changed && n.is_text())
 				|| !walk.subjects.is_empty()
 				|| !n.style.cache.styled
-				|| n.dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
+				|| n
+					.dirty
+					.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
 			{
 				let _ = enter(self, id, pass, &mut walk);
 			}
@@ -2076,9 +2084,9 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 /// did before, and, when the element comes or goes, has no such element
 /// below it (a feature change moves nothing below it, so nothing there is
 /// looked at). What it matched before is what this function saw the last
-/// time it ran for the element ([`HasSeen`]): it runs for every insertion,
-/// removal and change of a feature some selector tests, so nothing an
-/// argument tests changes between two runs. An inserted element, or one
+/// time it ran for the element ([`HasSeen`]): insertions, removals and
+/// changes to features the relaxed argument compounds test come through
+/// here. State alone cannot change those groups. An inserted element, or one
 /// under another parent than at the last run, is new where it stands and
 /// matched nothing there before (a leaving one is recorded as standing
 /// nowhere); groups read before the sheets' arguments changed count as
@@ -2105,8 +2113,38 @@ fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<us
 		parent
 	};
 	doc.nodes[node].style.cache.has_seen = HasSeen { parent: stands, generation, groups };
-	let change =
-		HasChange { groups: before | groups, subtree: came || event == HasEvent::Leaving, index };
+	let change = HasChange {
+		groups: before | groups,
+		states: None,
+		subtree: came || event == HasEvent::Leaving,
+		index,
+	};
+	apply_has_change(doc, node, change);
+}
+
+/// A state flag changed in place. An argument such as `:has(~ :hover)`
+/// tests the state of any element but only its anchors need a re-match;
+/// the element itself changes in the DOM whether or not CSS tests it.
+pub(crate) fn state_changed(doc: &mut Document, node: NodeId, flag: ElementState) {
+	let n = &doc.nodes[node];
+	let own = doc.styles.tests_state(n, flag);
+	let states = doc.styles.deps.has_state_inputs(n, flag);
+	if own {
+		doc.mark_own_style(node);
+	} else {
+		doc.changed(node);
+	}
+	if states != 0 && !doc.nodes[node].is_text() && doc.nodes[node].pseudo.is_none() {
+		// The state inputs have already tested the unchanged classes, tag
+		// and attributes; a pure state flip cannot change `HasSeen`.
+		let change =
+			HasChange { groups: u32::MAX, states: Some(states), subtree: false, index: None };
+		apply_has_change(doc, node, change);
+	}
+}
+
+/// Applies the anchor reach computed for a structural, feature or state change.
+fn apply_has_change(doc: &mut Document, node: NodeId, change: HasChange) {
 	let mut anchors = SmallVec::new();
 	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
 	for (anchor, reach) in anchors {
@@ -2205,7 +2243,6 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 		|| pass.rematch
 		|| pass.placement.any()
 		|| pass.recascade
-		|| !walk.subjects.is_empty()
 		|| walk.resolve == Some(node)
 	{
 		return false;
@@ -2214,6 +2251,7 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 	let cache = &n.style.cache;
 	// Text re-shares a replaced parent style; elements read only `recascade`.
 	!(pass.parent_changed && n.is_text())
+		&& !walk.subjects_reach(cache)
 		&& cache.styled
 		&& !(cache.deferred || cache.deferred_move || cache.resume_animation)
 		&& !n
@@ -2348,7 +2386,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				display: n.style.computed.keyword(Property::Display),
 			};
 			if !defer_children(doc, node, pass.force, subjects, deferred, walk) {
-				return Some(Frame::element(doc, node, ChildPlan::default(), subjects, walk));
+				return Frame::element(doc, node, ChildPlan::default(), subjects, walk);
 			}
 		}
 		return None;
@@ -2628,7 +2666,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	if walk.reading_path {
 		// Preserve sparse descendant marks and sibling placement bookkeeping.
 		let n = &mut doc.nodes[node];
-		n.dirty.remove(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED);
+		n.dirty
+			.remove(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED);
 		if !n.children.is_empty()
 			&& (rematch_children || walk.subjects.len() > subjects || change.changed)
 		{
@@ -2743,7 +2782,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		fresh: pass.fresh || replay,
 		force: pass.force,
 	};
-	Some(Frame::element(doc, node, plan, subjects, walk))
+	Frame::element(doc, node, plan, subjects, walk)
 }
 
 /// How the walk enters an element's children.
@@ -2828,17 +2867,20 @@ struct Frame {
 enum FrameKind {
 	/// An element's children, entered as `plan` says.
 	Element {
-		plan:     ChildPlan,
+		plan:           ChildPlan,
 		/// The descendant invalidation subjects there were before the
 		/// element pushed its own.
-		subjects: usize,
+		subjects:       usize,
+		/// Parent's active subject mask and ancestor-filter checkpoint.
+		parent_classes: u64,
+		bloom:          usize,
 		/// The last element child visited (`+` selectors).
-		prev:     Option<NodeId>,
+		prev:           Option<NodeId>,
 		/// The list items visited (`::marker` ordinals).
-		ordinal:  usize,
+		ordinal:        usize,
 		/// A child was a list item when the walk last left the children
 		/// ([`NodeCache::lists`]): every child's `display` is read.
-		lists:    bool,
+		lists:          bool,
 	},
 	/// A generated node's children, all entered with `pass`.
 	Generated { pass: Pass },
@@ -2860,15 +2902,25 @@ impl Frame {
 		plan: ChildPlan,
 		subjects: usize,
 		walk: &mut Walk,
-	) -> Self {
+	) -> Option<Self> {
 		let n = &mut doc.nodes[node];
 		// Every marked child is entered from here: the bound starts over.
 		let from = std::mem::replace(&mut n.style.cache.dirty_from, usize::MAX);
 		let lists = n.style.cache.lists;
 		let len = n.children.len();
-		walk.bloom.push(n);
-		let marked_only = plan.idle() && !lists && walk.subjects.is_empty() && walk.resolve.is_none();
+		let parent_classes = walk.subject_classes;
+		walk.subject_classes |= subject_classes(&walk.subjects[subjects..]);
+		let marked_only =
+			plan.idle() && !lists && !walk.subjects_reach(&n.style.cache) && walk.resolve.is_none();
 		let next = if marked_only { from.min(len) } else { 0 };
+		if next == len {
+			n.style.cache.lists = false;
+			walk.subject_classes = parent_classes;
+			walk.subjects.truncate(subjects);
+			clear_style_flags(doc, node);
+			return None;
+		}
+		let bloom = walk.bloom.push(n);
 		let prev = doc.nodes[node].children[..next]
 			.iter()
 			.rev()
@@ -2877,8 +2929,9 @@ impl Frame {
 				let c = &doc.nodes[c];
 				c.pseudo.is_none() && !c.is_text()
 			});
-		let kind = FrameKind::Element { plan, subjects, prev, ordinal: 0, lists };
-		Self { node, len, next, entered: false, kind }
+		let kind =
+			FrameKind::Element { plan, subjects, parent_classes, bloom, prev, ordinal: 0, lists };
+		Some(Self { node, len, next, entered: false, kind })
 	}
 
 	/// Finishes the child visited last (its subtree is done) and returns the
@@ -2917,8 +2970,9 @@ impl Frame {
 	/// features from the bloom filter and the descendant invalidation
 	/// subjects it pushed.
 	fn leave(self, doc: &mut Document, walk: &mut Walk) {
-		if let FrameKind::Element { subjects, ordinal, .. } = self.kind {
-			walk.bloom.pop(&doc.nodes[self.node]);
+		if let FrameKind::Element { subjects, parent_classes, bloom, ordinal, .. } = self.kind {
+			walk.bloom.pop(bloom);
+			walk.subject_classes = parent_classes;
 			walk.subjects.truncate(subjects);
 			doc.nodes[self.node].style.cache.lists = ordinal > 0;
 		}
@@ -2943,6 +2997,21 @@ fn tail_index(children: &[NodeId], child: NodeId) -> usize {
 		.map_or(0, |back| children.len() - 1 - back)
 }
 
+/// Carries newly seen classes up the tree. A move carries the subtree's
+/// accumulated bits to its new parent; leaving and bit collisions can only
+/// make a future walk consider extra elements.
+pub(crate) fn include_classes(nodes: &mut Nodes, mut id: NodeId, bits: u64) {
+	loop {
+		let n = &mut nodes[id];
+		if bits & !n.style.cache.subtree_classes == 0 {
+			break;
+		}
+		n.style.cache.subtree_classes |= bits;
+		let Some(parent) = n.parent else { break };
+		id = parent;
+	}
+}
+
 /// Records that `node`, just marked for restyle
 /// ([`Document::mark_style`]), is a marked child of its parent
 /// ([`NodeCache::dirty_from`]) and, when it is an element, may have changed
@@ -2954,6 +3023,9 @@ fn tail_index(children: &[NodeId], child: NodeId) -> usize {
 /// start at the first one and all the places hashed, without looking for
 /// it.
 pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
+	// `node_mut` callers publish raw class-list edits through `mark_style`.
+	let bits = nodes[node].classes.iter().fold(0, |bits, c| bits | c.bit());
+	include_classes(nodes, node, bits);
 	let n = &nodes[node];
 	let Some(parent) = n.parent else {
 		return;
@@ -2971,8 +3043,14 @@ pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
 /// [`child_marked`] for `child` just inserted at `index` of `parent`'s
 /// children ([`Document::insert_before`]): nothing before it changed.
 pub(crate) fn child_inserted(nodes: &mut Nodes, parent: NodeId, child: NodeId, index: usize) {
-	let n = &nodes[child];
+	let n = &mut nodes[child];
 	let element = n.pseudo.is_none() && !n.is_text();
+	let bits = n
+		.classes
+		.iter()
+		.fold(n.style.cache.subtree_classes, |bits, c| bits | c.bit());
+	n.style.cache.subtree_classes = bits;
+	include_classes(nodes, parent, bits);
 	let cache = &mut nodes[parent].style.cache;
 	cache.dirty_from = cache.dirty_from.min(index);
 	if element {
@@ -3057,9 +3135,7 @@ fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut stencil_hash::ContentHas
 	let n = &doc.nodes[c];
 	c.hash(hasher);
 	n.tag().hash(hasher);
-	n.element_state
-		.intersection(deps.sibling_states)
-		.hash(hasher);
+	deps.sibling_state(n).hash(hasher);
 	for class in n
 		.classes
 		.iter()
