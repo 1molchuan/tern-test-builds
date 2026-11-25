@@ -16,6 +16,8 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **omp: `/fork window` opens a tab**: omp's `/fork window` (or `/fork tab`) opens the fork in a new tab right after omp's, held to that tab's resource limits, while the original session keeps running
+- **Report performance issue** (palette): Tern profiles itself for 20 seconds while you repeat what felt slow, then sends the profile to the Tern team
+- **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot of the window if you like
 
 ### Fixed
 

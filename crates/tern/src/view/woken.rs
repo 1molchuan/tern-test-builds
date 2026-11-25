@@ -107,6 +107,9 @@ pub enum Source {
 	/// Pane recordings' uploads.
 	#[cfg(desktop)]
 	Recordings,
+	/// User reports filed.
+	#[cfg(desktop)]
+	Reports,
 	/// Background scrollback search results. Keep new variants before `Find`
 	/// (or update the capacity assertion below) so the guard covers every
 	/// target.

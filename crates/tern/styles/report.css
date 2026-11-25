@@ -1,0 +1,245 @@
+/* Report performance issue (view/report.rs): while Tern profiles itself, a glass pill in the window's top-right
+   corner under the layout's bar, where the notification banners sit (they move down under it while it shows): a red
+   dot that breathes, Profiling and the seconds left in mono, then Finish now and Cancel as bare round buttons, as a
+   recorded pane's pill (stage.css `.tn-rec`, whose keyframes it shares). Filing, the dot turns --accent and quickens,
+   the label says Sending… and the time and buttons go. Sizes follow the font size (zoom). */
+.tn-perf {
+	position: fixed;
+	z-index: 95;
+	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 10px);
+	right: 12px;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 30px;
+	padding: 0 3px 0 11px;
+	border-radius: 999px;
+	zoom: var(--tn-zoom, 1);
+	font: 500 12px/16px var(--sans);
+	color: var(--t1);
+	white-space: nowrap;
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	animation: tnRecIn 0.45s var(--out) both;
+	.tn-perf-dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		margin-right: 7px;
+		border-radius: 50%;
+		background: var(--bad);
+		box-shadow: 0 0 0 3px rgb(from var(--bad) r g b/18%);
+		animation: tnRecDot 1.6s var(--ease) infinite;
+	}
+	.tn-perf-label {
+		margin-right: 6px;
+		color: var(--t2);
+	}
+	.tn-perf-time {
+		min-width: 4ch;
+		margin-right: 4px;
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+	}
+	.tn-perf-btn {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		color: var(--t2);
+		background: transparent;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		&:active {
+			background: var(--l3);
+		}
+		&:focus-visible {
+			outline: 2px solid var(--accent);
+			outline-offset: 1px;
+		}
+	}
+	&.filing {
+		padding-right: 11px;
+		.tn-perf-dot {
+			background: var(--accent);
+			box-shadow: 0 0 0 3px rgb(from var(--accent) r g b/18%);
+			animation-duration: 0.9s;
+		}
+		.tn-perf-label {
+			margin-right: 0;
+		}
+		:is(.tn-perf-time, .tn-perf-btn) {
+			display: none;
+		}
+	}
+}
+body.tn-perf-on #banners.tn-bn-stack {
+	top: calc(var(--tn-bar, 38px) / var(--tn-zoom, 1) + 50px);
+}
+
+/* The notice: a glass card in the middle of the window, as macOS's volume HUD, its icon on an --accent tile over the
+   title and a line of text. It takes no input, so the pointer goes through to the window; it rises in, and fades
+   and sinks away after a few seconds (`.out`). */
+.tn-perf-notice-layer {
+	position: fixed;
+	z-index: 95;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	pointer-events: none;
+}
+.tn-perf-notice {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	max-width: calc(100vw / var(--tn-zoom, 1) - 48px);
+	padding: 20px 28px 18px;
+	border-radius: 18px;
+	zoom: var(--tn-zoom, 1);
+	text-align: center;
+	color: var(--t1);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	animation: tnPerfIn 0.4s var(--out) both;
+	.tn-perf-notice-layer.out & {
+		animation: tnPerfOut 0.24s var(--ease) forwards;
+	}
+	.tn-perf-notice-ic {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		margin-bottom: 12px;
+		border-radius: 12px;
+		color: var(--accent);
+		background: rgb(from var(--accent) r g b/14%);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+	}
+	.tn-perf-notice-t {
+		font: 600 15px/20px var(--sans);
+	}
+	.tn-perf-notice-s {
+		margin-top: 4px;
+		font: 13px/18px var(--sans);
+		color: var(--t2);
+	}
+}
+@keyframes tnPerfIn {
+	from {
+		opacity: 0;
+		transform: translateY(6px) scale(0.96);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+@keyframes tnPerfOut {
+	to {
+		opacity: 0;
+		transform: translateY(4px) scale(0.97);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tn-perf,
+	.tn-perf-notice {
+		animation: none;
+	}
+	.tn-perf .tn-perf-dot {
+		animation: none;
+	}
+	.tn-perf-notice-layer.out .tn-perf-notice {
+		animation: none;
+		opacity: 0;
+	}
+}
+
+/* Report issue or feature request… (view/report.rs): a kit dialog, out of the way for the paint that takes the
+   window's screenshot (`.tn-fb-shooting`). The attached screenshot shows as a thumbnail over the text, 72px tall at
+   the window's aspect, a hairline around it and a round × on its corner; the Screenshot button (+) sits under the
+   text until one is attached; a quiet line under the field says what comes along. */
+.mdl-layer.tn-fb-shooting {
+	display: none;
+}
+.tn-fb-add[hidden] {
+	display: none;
+}
+.tn-fb {
+	.fld-area-input {
+		font: 13px/20px var(--sans);
+		/* the field's frame shows the focus */
+		&:focus-visible {
+			box-shadow: none;
+		}
+	}
+	.fld-area-leading {
+		padding-bottom: 4px;
+	}
+	.tn-fb-note {
+		margin: 8px 2px 0;
+		font-size: 12px;
+		color: var(--t3);
+	}
+	.fld-area-bottom {
+		justify-content: flex-start;
+		margin: 0 -4px -2px;
+	}
+}
+.tn-fb-shot {
+	position: relative;
+	display: flex;
+	padding: 2px;
+	.tn-fb-img {
+		display: block;
+		height: 72px;
+		max-width: 100%;
+		border-radius: 6px;
+		box-shadow: 0 0 0 1px var(--l2);
+	}
+	.tn-fb-x {
+		position: absolute;
+		top: -4px;
+		right: -4px;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		border-radius: 999px;
+		color: var(--t1);
+		background: var(--pop-bg);
+		box-shadow: var(--pop-shadow);
+		.ico {
+			width: 10px;
+			height: 10px;
+		}
+		&:hover {
+			color: var(--bad);
+		}
+		&:focus-visible {
+			outline: 2px solid var(--accent);
+			outline-offset: 1px;
+		}
+	}
+}

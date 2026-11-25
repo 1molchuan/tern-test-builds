@@ -178,7 +178,7 @@ impl Pill {
 }
 
 /// `elapsed` as `m:ss` (`h:mm:ss` past an hour).
-fn clock(elapsed: Duration) -> String {
+pub(super) fn clock(elapsed: Duration) -> String {
 	let secs = elapsed.as_secs();
 	let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
 	if h > 0 {

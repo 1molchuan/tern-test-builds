@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn all_command_ids_are_unique_and_non_empty() {
-	assert_eq!(Command::ALL.len(), 241);
+	assert_eq!(Command::ALL.len(), 243);
 	let mut seen = HashSet::default();
 	for command in Command::ALL {
 		let id = command.id();

@@ -154,8 +154,9 @@ pub fn gpu(info: &stencil_ui::gfx::GpuInfo) {
 	crash_context("gpu_software", if info.software { "true" } else { "false" });
 }
 
-/// [`ENV`]'s verdict: `Some` for `0` or `1`.
-fn forced(value: Option<&str>) -> Option<bool> {
+/// A `0`-or-`1` override's verdict ([`ENV`], [`crate::report::ENV`]):
+/// `Some` for `0` or `1`.
+pub(crate) fn forced(value: Option<&str>) -> Option<bool> {
 	match value?.trim() {
 		"0" => Some(false),
 		"1" => Some(true),
@@ -250,8 +251,8 @@ pub fn main() -> ExitCode {
 /// Whether a report the build service answered `status` for (`None`: it
 /// was not reached) stays for a later run: rate limits, server errors and
 /// the network pass; anything else (taken, malformed, too large, unknown
-/// product) won't change.
-const fn keep(status: Option<u16>) -> bool {
+/// product) won't change. User reports ([`crate::report`]) follow it too.
+pub(crate) const fn keep(status: Option<u16>) -> bool {
 	match status {
 		None => true,
 		Some(status) => matches!(status, 408 | 429 | 500..=599),

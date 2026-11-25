@@ -96,6 +96,8 @@ pub mod pulls;
 #[cfg(native)]
 pub mod push;
 pub mod record;
+#[cfg(desktop)]
+pub mod report;
 pub mod reviews;
 #[cfg(desktop)]
 pub mod sandbox;

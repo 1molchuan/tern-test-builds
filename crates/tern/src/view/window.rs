@@ -889,6 +889,7 @@ impl Doc for Tern {
 			super::account::attach(self, woken.tagged(Source::Account));
 			super::update::start(self, woken.tagged(Source::Update));
 			if let Some(access) = super::account::access(self) {
+				crate::report::start(access.clone());
 				crate::crash::start(access);
 			}
 			super::managed::start(self, &woken.tagged(Source::Managed));

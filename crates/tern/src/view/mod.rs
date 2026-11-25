@@ -153,6 +153,8 @@ pub(crate) mod reconnect;
 pub mod record;
 #[cfg(target_os = "macos")]
 pub mod relocate;
+#[cfg(desktop)]
+pub mod report;
 #[cfg(native)]
 pub mod remoteworld;
 #[cfg(native)]
@@ -274,6 +276,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("themes.css", "../../styles/themes.css"),
 	sheet!("inbox.css", "../../styles/inbox.css"),
 	sheet!("banners.css", "../../styles/banners.css"),
+	sheet!("report.css", "../../styles/report.css"),
 	sheet!("peek.css", "../../styles/peek.css"),
 	sheet!("park.css", "../../styles/park.css"),
 	sheet!("tabswipe.css", "../../styles/tabswipe.css"),
@@ -672,8 +675,8 @@ pub struct PhoneUi {
 }
 
 /// What only a desktop window runs: updates, managed tools, Send to
-/// cloud, pairing, session links, transfers, the permissions guide, the
-/// quick terminal and the desktop pet.
+/// cloud, pairing, session links, transfers, reports, the permissions
+/// guide, the quick terminal and the desktop pet.
 #[cfg(desktop)]
 #[derive(Default)]
 pub struct Desktop {
@@ -701,6 +704,9 @@ pub struct Desktop {
 	pub session_links: session_link::Lookups,
 	/// Files moved between this machine and a remote host ([`transfer`]).
 	pub transfers:     transfer::Transfers,
+	/// Report performance issue's recording and the Report issue dialog
+	/// ([`report`]).
+	pub report:        report::View,
 }
 
 /// Input under way: key sequences and taps, pastes waiting for the host,
@@ -829,6 +835,8 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Upload], poll: poll_uploads },
 	#[cfg(desktop)]
 	Producer { wakes: &[Source::Recordings], poll: record::poll_uploads },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Reports], poll: report::poll },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Push], poll: push::poll },
 	#[cfg(native)]

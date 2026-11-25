@@ -1609,6 +1609,23 @@ define_commands! {
 		icon: Icon::Help,
 		keywords: &["docs", "manual", "guide"],
 	}],
+	/// Profile Tern while the user shows what is slow, then send the
+	/// profile to the Tern team (save it, in a development build); while
+	/// profiling, finish it ([`super::report`]).
+	ReportPerformance => [{
+		id: "report_performance",
+		label: "Report performance issue",
+		icon: Icon::Activity,
+		keywords: &["slow", "lag", "profile", "trace", "perf", "feedback"],
+	}],
+	/// Write the Tern team about a problem or a wish, optionally with a
+	/// screenshot of the window ([`super::report`]).
+	ReportIssue => [{
+		id: "report_issue",
+		label: "Report issue or feature request…",
+		icon: Icon::Message,
+		keywords: &["bug", "feedback", "feature", "idea", "suggestion", "support"],
+	}],
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate => [{
@@ -1701,6 +1718,8 @@ impl Command {
 			Self::MoveTabLeft if column() => "Move tab up",
 			Self::MoveTabRight if column() => "Move tab down",
 			Self::RecordPane if super::record::focused_recording(app) => "Stop recording",
+			#[cfg(desktop)]
+			Self::ReportPerformance if super::report::profiling(app) => "Finish profiling",
 			_ => self.label(),
 		}
 	}
@@ -1982,6 +2001,12 @@ impl Command {
 			Self::CopySessionLink => false,
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
+			// A desktop window, which keeps and sends reports; one
+			// performance report at a time.
+			#[cfg(desktop)]
+			Self::ReportPerformance => super::report::performance_available(app),
+			#[cfg(not(desktop))]
+			Self::ReportPerformance | Self::ReportIssue => false,
 			// A desktop window's Files tree on a remote host (with a
 			// selection, to download).
 			#[cfg(desktop)]
@@ -2719,6 +2744,18 @@ impl Command {
 			Self::Help => {
 				palette::close(app);
 				app.system.open_url(DOCS_URL);
+				return;
+			},
+			Self::ReportPerformance => {
+				palette::close(app);
+				#[cfg(desktop)]
+				super::report::performance(app);
+				return;
+			},
+			Self::ReportIssue => {
+				palette::close(app);
+				#[cfg(desktop)]
+				super::report::feedback(app);
 				return;
 			},
 			Self::SessionNote => {
