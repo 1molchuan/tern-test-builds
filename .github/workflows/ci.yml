@@ -16,6 +16,12 @@ name: CI
 # - `windows`: `just check-windows`'s clippy for x86_64-pc-windows-msvc,
 #   through the cargo-xwin and MSVC sysroot stencil-ci bakes in.
 #
+# `linux` and `macos` link with mold: the compilers run the `ld` in
+# $COMPILER_PATH ahead of the system's. On Linux that is the mold package's
+# (stencil-ci bakes it in); on macOS mold's Mach-O linker, which no mold
+# release has yet, built once per pinned commit and cached. Unlike linker
+# rustflags, $COMPILER_PATH leaves the cached target/ fresh.
+#
 # Tests that draw open a device with `Gpu::new()`, which without an adapter
 # returns `Error::Adapter` and fails the test (`.expect("GPU device")`); a
 # few (crates/code, crates/effects) skip instead. vmon runners have no GPU,
@@ -90,6 +96,12 @@ jobs:
               dpkg -s "${packages[@]}" >/dev/null 2>&1 ||
                  { sudo apt-get update && sudo apt-get install -y --no-install-recommends "${packages[@]}"; }
 
+         - name: Use mold
+           run: |
+              dpkg -s mold >/dev/null 2>&1 ||
+                 { sudo apt-get update && sudo apt-get install -y --no-install-recommends mold; }
+              echo "COMPILER_PATH=/usr/libexec/mold" >> "$GITHUB_ENV"
+
          - name: Restore the build cache
            uses: actions/cache/restore@v4
            with:
@@ -147,21 +159,46 @@ jobs:
    macos:
       name: macOS (clippy, tests)
       runs-on: blacksmith-12vcpu-macos-26
+      env:
+         # The mold commit ld64.mold is built from.
+         MOLD_REV: 331ac663668dc0b1f4949403854613b9b1913025
       steps:
          - uses: useblacksmith/checkout@v1
 
          - name: Fetch LFS assets
            run: git lfs pull --include "assets/**,crates/**"
 
-         # .cargo/config.toml links aarch64-apple-darwin with Homebrew's
-         # ld64.lld; jq for `just test`'s doctest step.
-         - name: Install lld and jq
-           run: |
-              [[ -x /opt/homebrew/bin/ld64.lld ]] || brew install lld
-              command -v jq >/dev/null || brew install jq
+         # jq for `just test`'s doctest step.
+         - name: Install jq
+           run: command -v jq >/dev/null || brew install jq
 
          - name: Install Rust
            run: rustup toolchain install
+
+         - name: Restore mold
+           id: mold
+           uses: actions/cache@v4
+           with:
+              path: ~/.mold
+              key: mold-${{ env.MOLD_REV }}-${{ runner.os }}-${{ runner.arch }}
+
+         # mold acts as ld64 only under an ld64.* name, so the `ld` clang
+         # finds in $COMPILER_PATH is a script that execs ld64.mold.
+         - name: Build mold
+           if: steps.mold.outputs.cache-hit != 'true'
+           run: |
+              cargo install --locked --root ~/.mold --git https://github.com/rui314/mold --rev "$MOLD_REV" \
+                 --no-default-features --features macho-arm64 mold
+              ln -sf mold ~/.mold/bin/ld64.mold
+              mkdir -p ~/.mold/compiler-path
+              cat > ~/.mold/compiler-path/ld <<'EOF'
+              #!/bin/sh
+              exec "${0%/*}/../bin/ld64.mold" "$@"
+              EOF
+              chmod +x ~/.mold/compiler-path/ld
+
+         - name: Use mold
+           run: echo "COMPILER_PATH=$HOME/.mold/compiler-path" >> "$GITHUB_ENV"
 
          - name: Install just and cargo-nextest
            uses: taiki-e/install-action@v2

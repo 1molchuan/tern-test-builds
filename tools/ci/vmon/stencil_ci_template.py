@@ -13,7 +13,8 @@ in what .github/workflows/tern.yml's jobs would otherwise fetch every run:
 
 - apt: the cross toolchains' packages (clang/lld/llvm and the 20 series for
   the Windows legs, cmake, zlib/bzip2 headers, hfsprogs, zip/unzip) and
-  OpenJDK 17 for the Android SDK's tools (`JAVA_HOME` in the runner's `.env`);
+  OpenJDK 17 for the Android SDK's tools (`JAVA_HOME` in the runner's `.env`),
+  and mold, which ci.yml's `linux` job links with;
 - wasm-pack and binaryen at the pins of tern.yml's `web` job;
 - the macOS SDK package-tern.sh pins, unpacked in /opt/macos-sdk
   (`TERN_MACOS_SDK` in the runner's `.env`);
@@ -107,6 +108,7 @@ APT_PACKAGES = [
     "lld-20",
     "llvm-20",
     "openjdk-17-jdk-headless",
+    "mold",
 ]
 
 # Retries a flaky download (the Microsoft CDN cuts bodies short now and then).

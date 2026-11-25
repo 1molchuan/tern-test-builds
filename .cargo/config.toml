@@ -1,10 +1,6 @@
-[target.aarch64-apple-darwin]
-# lld links several times faster than ld64. No `-Z threads`: the parallel
-# frontend made .rmeta output nondeterministic (`cango audit`: 19 crates),
-# which changed the keys of 137 dependent units across checkouts.
-rustflags = [
-	"-C", "link-arg=--ld-path=/opt/homebrew/bin/ld64.lld",
-]
+# No `-Z threads` in rustflags: the parallel frontend made .rmeta output
+# nondeterministic (`cango audit`: 19 crates), which changed the keys of 137
+# dependent units across checkouts.
 
 # Link the MSVC C runtime statically: a dynamic one needs VCRUNTIME140.dll,
 # which a clean Windows install (and Tern's installer) does not provide. Its
@@ -81,3 +77,15 @@ split-debuginfo = "off"
 [profile.release.package."*"]
 opt-level = 3
 codegen-units = 16
+
+# A user-global config may turn `release` LTO off for fast local builds. The
+# profiles that must match what ships pin Cargo.toml's thin LTO back on (`ci`
+# is what CI ships, `release-profiling` profiles it, `ship` is the global
+# config's "release as the repo defines it").
+[profile.ci]
+lto = "thin"
+[profile.release-profiling]
+lto = "thin"
+[profile.ship]
+inherits = "release"
+lto = "thin"
