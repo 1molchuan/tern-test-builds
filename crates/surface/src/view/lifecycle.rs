@@ -69,9 +69,16 @@ impl View {
 			let rc = Rc::clone(&st);
 			// A press outside a `web` node's focused page takes the keyboard
 			// back from it ([`kinds::web::pressed`]).
+			// A press in `main` or the dock outside a node with an `outside`
+			// action runs it ([`acts::pressed_outside`]); one in the layer is
+			// on a popup above them all.
+			let regions = el != layer;
 			ui.on_capture(el, EventKind::PointerDown, move |app: &mut A, ev| {
 				if let Ok(mut st) = rc.try_borrow_mut() {
 					kinds::web::pressed(&mut st, app.ui(), &rc, ev.target);
+					if regions {
+						acts::pressed_outside(&mut st, app.ui(), ev.target, ev.mods);
+					}
 				}
 			});
 			let rc = Rc::clone(&st);

@@ -1300,6 +1300,8 @@ struct Actions {
 	dblclick: Option<String>,
 	/// Context-menu entries.
 	menu:     Vec<MenuItem>,
+	/// A press starting outside the node ([`acts::pressed_outside`]).
+	outside:  Option<String>,
 }
 
 /// The composer bar's model and effort chips as last drawn, which an open

@@ -115,7 +115,7 @@ pty as they are typed.
 
 The common `actions` prop says what a pointer does on a node. It is an
 object with an action per gesture, `{"click": act, "dblclick": act, "menu":
-[act…]}`, every key optional:
+[act…], "outside": act}`, every key optional:
 
 ```json
 {"id": "row", "k": "text", "p": {"text": "build.log",
@@ -152,6 +152,11 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   by an `add` with a new node id and the same key under the same parent
   preserves the fold; the same key under another parent has independent
   state. Without a key, local state uses the node's id.
+- `outside` runs when a press (any button or finger) starts outside the
+  node, anywhere in the surface's `main` or `dock` but the dock's composer:
+  a press there writes to the node, so it counts as inside, as do presses
+  on overlays and menus. It runs on every such press, so make it harmless
+  to repeat (blur only what is still focused). A scroll does not run it.
 - For `select` and `activate` on an `item` of a `list`, `id` is the list and
   `item` the item; on a `table` row, `id` is the table and `item` the row's
   `id`; from the other kinds below that pick something (a nav item, a

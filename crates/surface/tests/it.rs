@@ -25,6 +25,7 @@ mod menubar;
 mod message;
 mod nav;
 mod otp;
+mod outside;
 mod overlay_edges;
 mod pager;
 mod questions;

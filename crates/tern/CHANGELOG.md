@@ -16,10 +16,12 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random each time Tern starts; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
+- Plugins can run an action when a click lands outside a node (`actions.outside`), to close or let go of what it shows
 
 #### omp & agent chats
 
 - **Annotate pasted images**: click an image you pasted into omp to draw, write, highlight and add arrows or shapes on it, crop it, redact secrets (pixelated for real, never sent) and number steps; Done (⌘⏎, Ctrl+Enter) attaches the marked-up picture in its place
+- Clicking outside the /btw note you're replying to sends the message box back to the chat (clicks in the message box keep it on the note)
 
 ### Changed
 

@@ -260,6 +260,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		click:    a.str("click").map(str::to_owned),
 		dblclick: a.str("dblclick").map(str::to_owned),
 		menu:     parse_menu(a.arr("menu")),
+		outside:  a.str("outside").map(str::to_owned),
 	};
 	if button {
 		// A button clicks with `click` when the program names no act;
@@ -323,6 +324,44 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		st.out
 			.push(Output::Menu { node: menu_id.clone(), item: None, x: ev.x, y: ev.y, items });
 	});
+}
+
+/// A press starting on `target` in `main` or the dock: queues the `outside`
+/// action of every node it lands outside of. A press in the dock's composer
+/// counts as inside: it writes to the node (omp's follow-ups to the /btw
+/// note the composer talks to), so it keeps what the node stands for.
+pub(super) fn pressed_outside<A: 'static>(
+	st: &mut State,
+	ui: &Ui<A>,
+	target: NodeId,
+	mods: Modifiers,
+) {
+	if st.pointer.actions.values().all(|a| a.outside.is_none()) {
+		return;
+	}
+	let composer = st
+		.composer
+		.ids
+		.borrow()
+		.col
+		.as_deref()
+		.and_then(|id| st.nodes.get(id))
+		.map(|m| m.el);
+	let path: Vec<NodeId> = ui.inclusive_ancestors(target).collect();
+	if composer.is_some_and(|el| path.contains(&el)) {
+		return;
+	}
+	let outside: Vec<(String, String)> = st
+		.pointer
+		.actions
+		.iter()
+		.filter_map(|(id, a)| Some((id, a.outside.as_ref()?)))
+		.filter(|(id, _)| st.nodes.get(*id).is_none_or(|m| !path.contains(&m.el)))
+		.map(|(id, act)| (id.clone(), act.clone()))
+		.collect();
+	for (id, act) in outside {
+		queue_act(st, &id, None, &act, mods);
+	}
 }
 
 /// A context menu's entries for `menu` actions, then Copy (labeled `copy`)
