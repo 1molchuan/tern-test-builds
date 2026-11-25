@@ -13,10 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Fixed
-
-- `git show`, `git log -p` and `jj diff --git` no longer leave out the names of the files they changed
-
 ## 0.9.34
 
 ### Added
