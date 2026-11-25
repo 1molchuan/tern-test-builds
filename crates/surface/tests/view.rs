@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Tags,
 	Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro, Output, Place, Ran, RunId,
 	Shell, Tags,
 	kinds::editing::EXPECT_MS,
@@ -2601,6 +2600,40 @@ fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	assert_eq!(pane.app.ui.node(frame).intrinsic, Some(Size::new(60.0, 30.0)));
 	assert_eq!(pane.app.ui.images.len(), 1);
 	assert_eq!(pane.app.ui.images[&key].size, [2, 1], "the idle upload is reused");
+}
+
+/// An image whose click is `annotate` asks the host to annotate its picture
+/// rather than zoom it; without its blob the act is the program's own.
+#[test]
+fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
+	let mut pane = Pane::new();
+	let (blob, wire) = image_png(2, 1);
+	pane.screen.feed(&wire);
+	let annotate = json!({"click": "annotate"});
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "row", "c": [
+		{"id": "a", "k": "image", "p": {"blob": blob, "alt": "Image #1", "actions": annotate}},
+		{"id": "b", "k": "image", "p": {"blob": "0".repeat(64), "actions": annotate}}
+	]}]]));
+	pane.sync();
+	image_callbacks_until(&mut pane, |pane| image_is_ready(pane, "a"));
+	let a = pane.el("a").expect("image a");
+	pane.click(a);
+	pane.sync();
+	let out = pane.view.take();
+	assert!(
+		out.contains(&Output::Annotate { node: "a".into(), blob, name: "Image #1".into() }),
+		"{out:?}"
+	);
+	assert!(!out.iter().any(|o| matches!(o, Output::Zoom { .. })), "{out:?}");
+	let b = pane.el("b").expect("image b");
+	pane.click(b);
+	pane.sync();
+	let out = pane.view.take();
+	assert!(
+		out.iter().any(|o| matches!(o, Output::Event(e)
+			if e["ev"] == "action" && e["id"] == "b" && e["act"] == "annotate")),
+		"{out:?}"
+	);
 }
 
 #[test]

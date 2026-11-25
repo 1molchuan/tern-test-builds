@@ -368,9 +368,9 @@ user clicks `l` and `b`, Go sends `values = {size = "l", notify = true, tags =
 triggers are `click` and `dblclick` (one action id each) and `menu` (a list
 of action ids for the right-click menu, which gets a Copy item unless it
 lists `copy`); see [Views](../guides/views.md) and the [common
-props](index.md). Tern keeps `toggle`, `copy`, `open` and `zoom` for itself
-(`toggle`, `copy`, `open` and `zoom` with nothing to collapse, copy, open or
-zoom arrive as
+props](index.md). Tern keeps `toggle`, `copy`, `open`, `zoom` and `annotate` for itself
+(`toggle`, `copy`, `open`, `zoom` and `annotate` with nothing to collapse, copy, open,
+zoom or annotate arrive as
 `action` events) and sends `select` and `activate` as their own events; pick
 another name for an action of yours. For an action on its own, the
 [`button` kind](input.md#button) is the natural choice; inside a form, either

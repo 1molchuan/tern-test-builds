@@ -825,6 +825,12 @@ const OVERLAYS: &[OverlaySpec] = &[
 		dismiss: Some(dismiss_glass),
 	},
 	OverlaySpec {
+		name:    "annotate",
+		is_open: super::annotate::is_open,
+		capture: KeyCapture::AllKeys,
+		dismiss: Some(super::annotate::escape),
+	},
+	OverlaySpec {
 		name:    "peek",
 		is_open: super::peek::is_open,
 		capture: KeyCapture::BlockBack,

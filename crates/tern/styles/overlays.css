@@ -743,6 +743,203 @@
 	}
 }
 
+/* ---------- image annotator (annotate.rs): the picture alone on a dark scrim, as large as the
+   window lets it, a compact glass bar of tools floating over it; under menus (95) and toasts.
+   The canvas under the picture draws on a transparent page, so the scrim shows in the margin
+   its crop handles reach into. */
+.tn-an-layer {
+	z-index: 92;
+}
+.tn-an-host {
+	top: 0 !important;
+	left: 0 !important;
+	width: 100%;
+	height: 100%;
+	max-height: none !important;
+	overflow: hidden;
+}
+.tn-an {
+	position: fixed;
+	inset: 0;
+	outline: none;
+	background: rgba(6, 6, 8, 0.72);
+	-webkit-backdrop-filter: blur(10px) saturate(110%);
+	backdrop-filter: blur(10px) saturate(110%);
+	animation: tnLbIn 0.2s var(--out);
+}
+.tn-an-stage {
+	position: absolute;
+	.cv {
+		--canvas-page: transparent;
+		--canvas-handle: #fff;
+	}
+}
+/* the picture's edge on the scrim: a hairline and a soft drop, under the canvas (inset by its
+   handles' margin, annotate.rs HANDLES) */
+.tn-an-edge {
+	position: absolute;
+	inset: 12px;
+	border-radius: 2px;
+	box-shadow:
+		0 0 0 1px rgba(255, 255, 255, 0.14),
+		0 24px 64px -20px rgba(0, 0, 0, 0.85);
+}
+.tn-an-top {
+	position: absolute;
+	left: 0;
+	right: 0;
+	display: flex;
+	justify-content: center;
+	padding: 0 20px;
+	pointer-events: none;
+}
+.tn-an-bar {
+	max-width: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-items: center;
+	gap: 2px;
+	padding: 4px;
+	border-radius: 12px;
+	pointer-events: auto;
+	background: rgba(30, 30, 34, 0.88);
+	box-shadow:
+		0 0 0 1px rgba(255, 255, 255, 0.08),
+		0 12px 32px -12px rgba(0, 0, 0, 0.7),
+		inset 0 1px 0 rgba(255, 255, 255, 0.06);
+	-webkit-backdrop-filter: blur(20px);
+	backdrop-filter: blur(20px);
+	animation: tnLbZoom 0.24s var(--out);
+}
+/* tools | steps, redact, crop | colors | undo, redo | Cancel, Done */
+.tn-an-group {
+	display: flex;
+	align-items: center;
+	gap: 1px;
+	& + .tn-an-group,
+	& + .tn-an-cancel {
+		margin-left: 4px;
+		padding-left: 5px;
+		box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.1);
+	}
+}
+.tn-an-tool {
+	width: 30px;
+	height: 30px;
+	border-radius: 8px;
+	color: var(--t2);
+	.ico {
+		width: 15px;
+		height: 15px;
+	}
+	&:hover {
+		color: var(--t1);
+		background: rgba(255, 255, 255, 0.08);
+	}
+	&.on,
+	&.on:hover {
+		color: #fff;
+		background: var(--accent);
+	}
+	&[disabled] {
+		opacity: 0.35;
+		background: none;
+	}
+}
+.tn-an-dot {
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 30px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: none;
+	i {
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+	}
+	&:hover {
+		background: rgba(255, 255, 255, 0.08);
+	}
+	&.on i {
+		box-shadow:
+			0 0 0 2px rgba(30, 30, 34, 1),
+			0 0 0 3.5px #fff;
+	}
+}
+/* touch screens: finger-sized tools (the phone's bar wraps into rows under the picture,
+   annotate.rs places it over the home indicator) */
+html.tn-touch .tn-an {
+	.tn-an-tool {
+		width: 38px;
+		height: 38px;
+	}
+	.tn-an-dot {
+		width: 30px;
+		height: 38px;
+	}
+}
+/* the phone's bar wraps its groups into rows: no rule at a row's start */
+.tn-an.phone .tn-an-group {
+	& + .tn-an-group,
+	& + .tn-an-cancel {
+		margin-left: 0;
+		padding-left: 0;
+		box-shadow: none;
+	}
+}
+.tn-an-cancel {
+	margin-left: 4px;
+}
+.tn-an-done,
+.tn-an-done:hover {
+	color: #fff;
+	background: var(--accent);
+	box-shadow: none;
+}
+/* Escape armed it: the next one discards the drawing */
+.tn-an-cancel.armed {
+	color: var(--bad);
+}
+/* An armed op's pointer layer over the canvas's painter */
+.tn-an-pick {
+	position: absolute;
+	inset: 0;
+	cursor: crosshair;
+	touch-action: none;
+	&[hidden] {
+		display: none;
+	}
+	.tn-an[data-op='steps'] & {
+		cursor: copy;
+	}
+}
+/* Redact's box as it is dragged */
+.tn-an-band {
+	position: absolute;
+	pointer-events: none;
+	border-radius: 2px;
+	box-shadow: inset 0 0 0 1.5px var(--accent);
+	background: repeating-linear-gradient(
+		45deg,
+		color-mix(in srgb, var(--accent) 22%, transparent) 0 6px,
+		color-mix(in srgb, var(--accent) 8%, transparent) 6px 12px
+	);
+	&[hidden] {
+		display: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tn-an,
+	.tn-an-bar {
+		animation: none;
+	}
+}
+
 /* ---------- the lightbox on the phone (lightbox/phone.rs): a full-screen viewer on the
    always-dark page. On top ‹ Chat, the title over a mono line and a figure's 44px
    Diagram | Source switch; the picture, its source (cross-fading .16s) or the 3D model edge

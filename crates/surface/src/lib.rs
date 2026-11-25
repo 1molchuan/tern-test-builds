@@ -51,6 +51,7 @@
 //!         | Output::FieldMenu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
+//!         | Output::Annotate { .. } // then a `change` for its node, once drawn on
 //!         | Output::Image { .. }
 //!         | Output::Diagram(_)
 //!         | Output::Figure { .. }

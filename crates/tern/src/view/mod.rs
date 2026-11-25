@@ -46,6 +46,7 @@
 
 pub mod account;
 pub mod addstrip;
+pub mod annotate;
 pub mod app;
 pub mod ask;
 mod attach;
@@ -580,6 +581,8 @@ pub struct Tern {
 	pub quicklook:      quicklook::QuickLook,
 	/// A surface image shown large.
 	pub lightbox:       lightbox::Lightbox,
+	/// A surface image being drawn on ([`annotate`]).
+	pub annotator:      annotate::Annotator,
 	/// The media viewers in surfaces' `media` nodes.
 	pub surface_media:  surface_media::SurfaceMedia,
 	/// The file reads surface views asked for.
@@ -964,6 +967,7 @@ impl Tern {
 			profiles: profiler::Profiles::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
+			annotator: annotate::Annotator::default(),
 			surface_media: surface_media::SurfaceMedia::default(),
 			surface_reads: surface_read::SurfaceReads::default(),
 			#[cfg(native)]

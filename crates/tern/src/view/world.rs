@@ -2262,6 +2262,7 @@ impl Tern {
 		state["tmux_status"] = json!(self.session.settings.tmux_status);
 		state["quicklook"] = super::quicklook::state(self);
 		state["lightbox"] = super::lightbox::state(self);
+		state["annotator"] = super::annotate::state(self);
 		state["crumbs"] = super::crumbs::state(self);
 		state["park"] = super::park::state(self);
 		state["phone"] = super::phone::state(self);

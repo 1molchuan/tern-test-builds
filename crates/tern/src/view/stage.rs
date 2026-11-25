@@ -3327,6 +3327,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::park::raised(app)
 		|| super::quicklook::is_open(app)
 		|| super::lightbox::is_open(app)
+		|| super::annotate::is_open(app)
 		|| super::glass::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::prefs::has_focus(app)

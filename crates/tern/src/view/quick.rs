@@ -604,6 +604,7 @@ fn crowded(app: &Tern) -> bool {
 		|| super::crumbs::is_open(app)
 		|| super::glass::is_open(app)
 		|| super::lightbox::is_open(app)
+		|| super::annotate::is_open(app)
 		|| super::quicklook::is_open(app)
 		|| super::path_preview::is_open(app)
 		|| super::addstrip::is_open(app)

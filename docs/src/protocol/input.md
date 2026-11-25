@@ -128,6 +128,7 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
 | `copy` | Tern copies the node's text (Markdown source for `md`, raw text for `code`, `ansi` and `text`, a `block`'s raw output, the `href` when it has one), flashes the node and shows Copied | none |
 | `open` | Tern opens the node's `href` or `path` | none |
 | `zoom` | Tern shows the `image` large in its viewer, stepping through the images beside it | none |
+| `annotate` | Tern opens the `image` in its annotator, a canvas over the window to draw, write and mark on the picture; Done sends the result (terminal feature `annotate`) | `{"ev":"change","id","value":{"mime","data","w","h"}}` on Done, none on Cancel |
 | `select` | The program | `{"ev":"select","id","item","values?"}` |
 | `activate` | The program | `{"ev":"activate","id","item","values?"}` |
 | any other name | The program | `{"ev":"action","id","act","value?","item?","mods?","checked?","values?"}` |
@@ -191,6 +192,7 @@ own. Some kinds send events of their own without an `actions` prop:
 | `tree` | `toggle` with `key` the item ([Data](../elements/data.md#tree)) |
 | `split` | `change` on release with `value` every pane's share, summing to 1 ([Layout](../elements/layout.md#split)) |
 | `carousel` | `change` with `value` the index of the slide now shown ([Data](../elements/data.md#carousel)) |
+| `image` with the `annotate` action | `change` with `value` the annotated picture `{"mime","data","w","h"}` once the user is done ([Data](../elements/data.md#image)) |
 | `attachment` | `action` with `act` `remove`, `retry` or one of its `actions` ([Data](../elements/data.md#attachment)) |
 | `picker` | `select`, `activate` and `action` ([Picker events](../elements/lists.md#events)) |
 | `prefs` | `select`, `activate`, `action`, `focus`, and `change` with `item` and `value` ([prefs](../elements/work.md#prefs)) |
@@ -266,7 +268,7 @@ the rejected message named a surface.
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
 | `checkout` | `shown` | The window reads this pane's checkout (its branch, what changed, its branch's pull request) and shows it in the pane's composer bar itself. Show the branch and changes from `shown` and read none of it yourself while it is `true`; read them again when it goes back. Sent when the pane's live surface is first drawn, and again when `shown` or the surface changes; absent from a window that shows no checkout. |
 | `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs, table rows and what the kinds above pick; `checked` from a check or radio menu row; a `toggle` from `select`, `menu`, `menubar` or `trace` carries `open` instead of `collapsed`) | A user action. |
-| `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, or changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer). |
+| `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer), or annotated an `image` (`value` the new picture). |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
 | `edit` | `id`, `from`, `to`, `text`, `cursor`, `len` | Native editing: replace UTF-16 `[from, to)` of field `id`'s text with `text` (one undo step), then put the caret at `cursor`. `from == to` with empty `text` only moves the caret. `len` is the length of the text Tern saw: ignore the event when your text has changed since (keys in flight). Only with the `edit` feature. |
 | `undo` | `id` | Undo the last change to field `id` through your own history; nothing when there is none. Written in order with the keys around it. Only with the `undo` feature. |

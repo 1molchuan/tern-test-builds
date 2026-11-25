@@ -1,0 +1,1511 @@
+//! The image annotator: a picture a program offers (the `annotate` action,
+//! [`stencil_surface::Output::Annotate`]: omp's pasted images) on its own
+//! over the dimmed window, to draw, write and mark on, then hand back.
+//!
+//! The picture is all there is: it sits centered on a dark scrim, as large
+//! as the window lets it (at most [`FIT_ZOOM`]), with a compact bar of tools
+//! floating over it (under it on a phone, in reach of the thumb). There is
+//! no page around it: zooming in (pinch, ⌘-scroll, ⌘= and ⌘−, a two-finger
+//! double tap; up to [`PIXEL_ZOOM`]) and panning (scroll, Space-drag, two
+//! fingers, one where a Pencil draws) stay on the picture, rubber-banding at
+//! its edges, and zooming out stops where it fits (⌘0). The result is never
+//! bigger than the picture: what is drawn past its edges is cut off.
+//!
+//! Under the picture runs a canvas block's engine ([`stencil_canvas`]'s
+//! editor and renderer, [`CanvasView`] without its chrome) held here alone:
+//! nothing saves or syncs it, and it goes when the annotator closes. Its
+//! camera is held on the picture ([`Editor::set_frame`]); its page is
+//! transparent, so the scrim shows in the [`HANDLES`] margin its crop
+//! handles reach into. On a touch screen the canvas's own fingers apply: a
+//! two-finger tap undoes, three redo. The picture lies
+//! locked at the page origin in the clean look on the light theme, whatever
+//! the window's; a picture longer than [`LONG`] px a side lies at a
+//! power-of-two fraction of its size, so pens and text keep a size that
+//! reads on it, and the result gets its pixels back.
+//!
+//! # The bar
+//!
+//! Tools (select V, pen P, highlighter H, arrow A, rectangle R, ellipse O,
+//! text T: each stays in hand after drawing), then what screenshot markup
+//! tools (CleanShot X, Shottr, macOS Markup) add for a picture:
+//!
+//! - **Steps** (N or #): a click puts a numbered badge there, one past the
+//!   highest number on the picture, to name a place "step 2".
+//! - **Redact** (B): a box dragged over the picture pixelates what is under it
+//!   in the picture's own pixels ([`Batch::repaint`]), so what it hides never
+//!   reaches the program: coarse blocks, each a little lighter or darker than
+//!   the colors it averages, so no text can be read back.
+//! - **Crop** (C): the picture in the canvas's crop mode ([`Editor::crop`]):
+//!   the whole picture shows, the part cut off dimmed, handles on the box, ⇧
+//!   keeping its proportions, a drag inside moving the picture under it. C
+//!   again, ⏎, Esc or a click off it ends it, the tool in hand before coming
+//!   back.
+//!
+//! Then six colors (1–6), undo and redo (⌘Z, ⇧⌘Z), Cancel and Done. Steps
+//! and Redact take the pointer, a pen or one finger over the picture while
+//! armed (a `.tn-an-pick` layer over the canvas's painter), handing a
+//! second finger, the wheel and trackpad pinches on to the canvas; Esc or
+//! another tool puts them away. Every edit is one undo step.
+//!
+//! # The result
+//!
+//! Done (⌘⏎) renders the picture as cropped with what was drawn over it, at
+//! its own pixels and transparency, and sends the program a `change` for
+//! the image node whose `value` is the new picture: `{mime, data, w, h}`,
+//! `data` base64, a PNG or a JPEG for a big photo
+//! ([`super::window::encoded`]). Cancel drops it. An Escape nothing else
+//! takes (an op, the canvas's gesture or selection) closes an annotator
+//! with nothing drawn; after a drawing it arms Cancel as Discard, and a
+//! second Escape discards. The window's keymap stands down meanwhile
+//! ([`super::keys`]); Edit › Copy, Cut and Paste reach the canvas as they
+//! reach a canvas block ([`super::canvas`]).
+//!
+//! DOM: `.tn-an[role=dialog][data-op]` (the scrim) > `.tn-an-stage`
+//! (`.tn-an-edge`, the picture's ring and shadow under the canvas's `.cv`,
+//! which holds `.tn-an-pick > .tn-an-band` over its painter) +
+//! `.tn-an-top > .tn-an-bar[role=toolbar]` (`.tn-an-tool[data-mode]`,
+//! `.tn-an-dots > .tn-an-dot`, undo, redo, Cancel, Done).
+//!
+//! [`Batch::repaint`]: stencil_canvas::editor::Batch::repaint
+
+use serde_json::{Value, json};
+use stencil_canvas::{
+	camera::{Camera, Frame},
+	doc::Doc,
+	editor::{Command, Editor, Make, Pointer, StyleEdit, Tool},
+	export,
+	geom::DRect,
+	model::{
+		Align, Asset, Color, Crop, Dash, FORMAT, FillStyle, Form, Id, Image, Kind, Look, Meta, Paper,
+		Shape, Snapshot, VAlign, ZIndex,
+	},
+	view::{self as canvas_view, CanvasEvent, CanvasView, Options},
+};
+use stencil_color::{Rgba, Rgba8};
+use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_image::Bitmap;
+use stencil_kit::{IconButton, Popover, PopoverDismiss, PopoverFocus, PopoverHandle, ToastLevel};
+use stencil_math::{DVec2, Vec2};
+use stencil_tern_icons::Icon;
+use stencil_ui::{
+	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, PointerType, Tag, Ui,
+	css::{Length, Property as P},
+	ui,
+};
+
+use super::Tern;
+
+/// The key the annotator's canvas is hosted under
+/// ([`stencil_canvas::view::CanvasHost`]); no canvas block has it.
+pub const KEY: u64 = u64::MAX - 4;
+
+/// The picture's shape: the editor mints random ids, so a fixed small one
+/// never meets theirs.
+const PICTURE: Id = Id(1);
+
+/// The longest picture side, in page units, that lies a page unit a pixel;
+/// a longer one lies at a power-of-two fraction of its size.
+pub const LONG: f64 = 1600.0;
+
+/// The most the picture is enlarged to fit the window.
+pub const FIT_ZOOM: f64 = 2.0;
+
+/// The closest the user zooms in: a picture pixel this many CSS px.
+pub const PIXEL_ZOOM: f64 = 8.0;
+
+/// Room between the window's edges and the picture or the bar, px.
+const EDGE: f32 = 20.0;
+
+/// Room between the bar and the picture, px.
+const GAP: f32 = 10.0;
+
+/// The canvas's margin around the picture, px: its crop handles reach into
+/// it; the scrim shows through.
+pub const HANDLES: f32 = 12.0;
+
+/// A step badge's diameter, page units.
+const BADGE: f64 = 24.0;
+
+/// The bar's tools: tool, icon, name, key.
+const TOOLS: [(Tool, Icon, &str, char); 7] = [
+	(Tool::Select, Icon::Cursor, "Select", 'v'),
+	(Tool::Draw, Icon::Pen, "Pen", 'p'),
+	(Tool::Highlight, Icon::Highlighter, "Highlighter", 'h'),
+	(Tool::Arrow, Icon::ArrowDiag, "Arrow", 'a'),
+	(Tool::Geo(Form::Rect), Icon::Rect, "Rectangle", 'r'),
+	(Tool::Geo(Form::Ellipse), Icon::Ellipse, "Ellipse", 'o'),
+	(Tool::Text, Icon::Type, "Text", 't'),
+];
+
+/// The bar's colors, keys 1–6: name, color.
+const COLORS: [(&str, Rgba8); 6] = [
+	("Red", Rgba8([255, 59, 48, 255])),
+	("Yellow", Rgba8([255, 204, 0, 255])),
+	("Green", Rgba8([52, 199, 89, 255])),
+	("Blue", Rgba8([10, 132, 255, 255])),
+	("Black", Rgba8([17, 17, 17, 255])),
+	("White", Rgba8([255, 255, 255, 255])),
+];
+
+/// The open annotator, if any.
+#[derive(Default)]
+pub struct Annotator {
+	open: Option<Shown>,
+}
+
+impl Annotator {
+	/// The canvas, while the annotator shows.
+	pub fn view(&self) -> Option<&CanvasView> {
+		self.open.as_ref().map(|s| &s.view)
+	}
+
+	/// The canvas, mutably.
+	pub fn view_mut(&mut self) -> Option<&mut CanvasView> {
+		self.open.as_mut().map(|s| &mut s.view)
+	}
+}
+
+/// Where the annotated picture goes: image node `node` of surface `sf` in
+/// pane `pane`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+	/// The pane.
+	pub pane: u64,
+	/// The surface's id (`sf`).
+	pub sf:   String,
+	/// The `image` node.
+	pub node: String,
+}
+
+/// An op that takes the pointer over the picture while armed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+	/// Put a numbered badge where clicked.
+	Steps,
+	/// Pixelate a dragged box.
+	Redact,
+}
+
+impl Op {
+	/// Its `data-op` and `state` name.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Steps => "steps",
+			Self::Redact => "redact",
+		}
+	}
+}
+
+/// What a bar button puts in hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+	/// A canvas tool.
+	Tool(Tool),
+	/// An op of the annotator's.
+	Op(Op),
+	/// Crop mode.
+	Crop,
+}
+
+/// A press of an armed op.
+#[derive(Clone, Debug)]
+struct Press {
+	/// Where, px from the pick layer's corner.
+	at:      Vec2,
+	/// Where, on the page.
+	page:    DVec2,
+	/// The contact as the canvas would take it, where it is now: a second
+	/// finger hands it over to pinch ([`relay`]).
+	pointer: Pointer,
+}
+
+/// The annotator while it shows.
+struct Shown {
+	/// The modal layer.
+	layer:   PopoverHandle,
+	/// `.tn-an`, the scrim.
+	root:    NodeId,
+	/// `.tn-an-stage`, the canvas's box.
+	stage:   NodeId,
+	/// `.tn-an-top`, the bar's row.
+	top:     NodeId,
+	/// `.tn-an-bar`.
+	bar:     NodeId,
+	/// The mode buttons.
+	modes:   Vec<(NodeId, Mode)>,
+	/// The color dots.
+	dots:    Vec<(NodeId, Rgba8)>,
+	/// Undo and redo.
+	history: [NodeId; 2],
+	/// Cancel (Discard once Escape armed it).
+	cancel:  NodeId,
+	/// `.tn-an-pick`, the armed op's pointer layer.
+	pick:    NodeId,
+	/// `.tn-an-band`, Redact's box.
+	band:    NodeId,
+	/// The canvas.
+	view:    CanvasView,
+	/// Where the result goes.
+	target:  Target,
+	/// The picture's size, px.
+	natural: (u32, u32),
+	/// Its pixels per page unit (a power of two).
+	scale:   f64,
+	/// The page area the stage last showed and its box, px.
+	placed:  Option<(DRect, [f32; 4])>,
+	/// Touch contacts the pick layer hands to the canvas: two fingers pinch,
+	/// pan or tap there, an op armed or not.
+	relay:   Vec<u32>,
+	/// Escape armed Cancel as Discard.
+	discard: bool,
+	/// The armed op.
+	op:      Option<Op>,
+	/// The armed op's press under way.
+	press:   Option<Press>,
+	/// Crop mode was entered from the bar over this tool, which comes back
+	/// when it ends.
+	cropped: Option<Tool>,
+}
+
+/// Whether the annotator shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.annotator.open.is_some()
+}
+
+/// Shows picture `bytes` (called `name`) in the annotator over the window,
+/// replacing any annotator, its result going to `target`. A picture the
+/// canvas can't read says so in a toast instead.
+pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
+	close(app);
+	super::menus::close(app);
+	let Some(asset) = Asset::image(bytes.to_vec()) else {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Can't annotate this image",
+			"Tern can't read its format",
+		);
+		return;
+	};
+	let natural = (asset.width, asset.height);
+	let scale = scale_for(natural);
+	let editor = Editor::new(snapshot(asset, scale), super::canvas::seed(app, KEY));
+	let ui = &mut app.ui;
+	let layer = Popover::new()
+		.dismiss(PopoverDismiss::None)
+		.focus(PopoverFocus::Restore)
+		.on_close(|app: &mut Tern| {
+			close(app);
+		})
+		.open(ui);
+	ui.add_class(layer.root, "tn-an-host");
+	if let Some(backdrop) = ui.parent(layer.root) {
+		ui.add_class(backdrop, "tn-an-layer");
+	}
+	let title = if name.is_empty() {
+		String::from("Annotate image")
+	} else {
+		format!("Annotate {name}")
+	};
+	let done_title =
+		format!("Attach the annotated image  {}", super::keymap::chord_label("cmd+enter"));
+	let r = ui!(ui, layer.root =>
+		<div class="tn-an" role="dialog" aria-label={title} data-theme="dark" tabindex="-1"
+			on:keydown={key}>
+			<div ref=stage class="tn-an-stage" data-theme="light">
+				<div class="tn-an-edge"/>
+			</div>
+			<div ref=top class="tn-an-top">
+				<div ref=bar class="tn-an-bar" role="toolbar" aria-label="Annotate">
+					<div ref=tools class="tn-an-group"/>
+					<div ref=ops class="tn-an-group"/>
+					<div ref=dots class="tn-an-group tn-an-dots" role="radiogroup" aria-label="Color"/>
+					<div ref=edits class="tn-an-group"/>
+					<button ref=cancel class="btn sm quiet tn-an-cancel" title="Discard the drawing  Esc"
+						on:click={|app: &mut Tern, _| { close(app); }}>"Cancel"</button>
+					<button class="btn sm primary tn-an-done" title={done_title}
+						on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
+				</div>
+			</div>
+		</div>
+	);
+	let mut modes = Vec::with_capacity(TOOLS.len() + 3);
+	for (tool, icon, name, k) in TOOLS {
+		let title = format!("{name}  {}", k.to_ascii_uppercase());
+		modes.push((tool_button(ui, r.tools, icon, &title, Mode::Tool(tool)), Mode::Tool(tool)));
+	}
+	for (icon, title, mode) in [
+		(Icon::ListOrdered, "Numbered steps: click to place 1, 2, 3…  N", Mode::Op(Op::Steps)),
+		(Icon::EyeOff, "Redact: drag over what the agent must not see  B", Mode::Op(Op::Redact)),
+		(Icon::Crop, "Crop  C", Mode::Crop),
+	] {
+		modes.push((tool_button(ui, r.ops, icon, title, mode), mode));
+	}
+	let dots = COLORS
+		.iter()
+		.zip(1..)
+		.map(|(&(name, color), n)| (color_dot(ui, r.dots, name, n, color), color))
+		.collect();
+	let undo = IconButton::default()
+		.icon(Icon::Undo)
+		.title(format!("Undo  {}", super::keymap::chord_label("cmd+z")))
+		.mount(ui, r.edits);
+	let redo = IconButton::default()
+		.icon(Icon::Redo)
+		.title(format!("Redo  {}", super::keymap::chord_label("shift+cmd+z")))
+		.mount(ui, r.edits);
+	for (button, command) in [(undo, Command::Undo), (redo, Command::Redo)] {
+		ui.add_class(button, "tn-an-tool");
+		ui.on(button, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
+			CanvasView::run(app, KEY, command);
+			refocus(app);
+			sync(app);
+		});
+	}
+	// ⌘⏎ (Done), Escape over an armed op and Space (no panning) are the
+	// annotator's wherever the keys are, ahead of the canvas.
+	ui.on_capture(r.root, EventKind::KeyDown, captured_key);
+	// The bar follows whatever the canvas did with a press.
+	ui.on_capture(r.root, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| {
+		app.ui.after(0.0, sync);
+	});
+	let view = CanvasView::mount(ui, r.stage, KEY, editor, Options { keys: false, chrome: false });
+	let (pick, band) = mount_pick(ui, &view);
+	ui.observe_size(r.root, |app: &mut Tern, _, _| layout(app));
+	ui.observe_size(r.bar, |app: &mut Tern, _, _| layout(app));
+	stencil_kit::focus::contain(ui, r.root);
+	view.focus(ui);
+	app.annotator.open = Some(Shown {
+		layer,
+		root: r.root,
+		stage: r.stage,
+		top: r.top,
+		bar: r.bar,
+		modes,
+		dots,
+		history: [undo, redo],
+		cancel: r.cancel,
+		pick,
+		band,
+		view,
+		target,
+		natural,
+		scale,
+		placed: None,
+		relay: Vec::new(),
+		discard: false,
+		op: None,
+		press: None,
+		cropped: None,
+	});
+	let dots = super::phone::on(app);
+	CanvasView::edit(app, KEY, |e, m| {
+		e.set_dots(dots);
+		e.run(Command::Tool(Tool::Draw));
+		// Tools stay in hand after drawing, as markup tools keep them.
+		e.run(Command::ToggleToolLock);
+		e.set_style(StyleEdit::Color(Color::Rgba(COLORS[0].1)), m);
+	});
+	layout(app);
+	sync(app);
+	app.render();
+}
+
+/// A mode button of the bar (`.tn-an-tool[data-mode]`) in `parent`.
+fn tool_button(ui: &mut Ui<Tern>, parent: NodeId, icon: Icon, title: &str, mode: Mode) -> NodeId {
+	let button = IconButton::default()
+		.icon(icon)
+		.title(title)
+		.mount(ui, parent);
+	ui.add_class(button, "tn-an-tool");
+	ui.set_attr(button, "aria-pressed", "false");
+	ui.on(button, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
+		choose(app, mode);
+		refocus(app);
+	});
+	button
+}
+
+/// A color dot of the bar (`.tn-an-dot`), color `n` of [`COLORS`].
+fn color_dot(ui: &mut Ui<Tern>, parent: NodeId, name: &str, n: u8, color: Rgba8) -> NodeId {
+	let dot = ui.create(Tag::Button);
+	ui.add_class(dot, "tn-an-dot");
+	ui.set_attr(dot, "role", "radio");
+	ui.set_attr(dot, "aria-label", name.to_owned());
+	ui.set_attr(dot, "title", format!("{name}  {n}"));
+	let swatch = ui.create(Tag::I);
+	ui.set_style(swatch, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
+	ui.append(dot, swatch);
+	ui.append(parent, dot);
+	ui.on(dot, EventKind::Click, move |app: &mut Tern, _: &mut Event| {
+		paint(app, color);
+		refocus(app);
+	});
+	dot
+}
+
+/// The armed op's pointer layer (`.tn-an-pick`, hidden until an op is
+/// armed) and Redact's box in it, over the canvas's painter.
+fn mount_pick(ui: &mut Ui<Tern>, view: &CanvasView) -> (NodeId, NodeId) {
+	let r = ui!(ui, view.root() =>
+		<div class="tn-an-pick" hidden>
+			<div ref=band class="tn-an-band" hidden/>
+		</div>
+	);
+	let after = ui
+		.children(view.root())
+		.iter()
+		.position(|&n| n == view.surface())
+		.and_then(|at| ui.children(view.root()).get(at + 1).copied());
+	ui.insert_before(view.root(), r.root, after);
+	for kind in [
+		EventKind::PointerDown,
+		EventKind::PointerMove,
+		EventKind::PointerUp,
+		EventKind::PointerCancel,
+		EventKind::LostPointerCapture,
+		EventKind::Wheel,
+		EventKind::Magnify,
+		EventKind::SmartMagnify,
+	] {
+		ui.on(r.root, kind, pick_event);
+	}
+	(r.root, r.band)
+}
+
+/// The pixels a page unit stands for: the least power of two that lays the
+/// picture's longer side within [`LONG`] units.
+fn scale_for((w, h): (u32, u32)) -> f64 {
+	let long = f64::from(w.max(h));
+	let mut scale = 1.0;
+	while long / scale > LONG {
+		scale *= 2.0;
+	}
+	scale
+}
+
+/// The document the annotator opens on: `asset` as a locked picture at the
+/// page origin, `scale` pixels a unit, on blank paper in the clean look.
+fn snapshot(asset: Asset, scale: f64) -> Snapshot {
+	let (w, h) = (f64::from(asset.width) / scale, f64::from(asset.height) / scale);
+	let mut picture = Shape::new(
+		PICTURE,
+		ZIndex::first(),
+		Kind::Image(Image { asset: asset.id, w, h, crop: None }),
+	);
+	picture.locked = true;
+	Snapshot {
+		format: FORMAT,
+		meta:   Meta { look: Look::Clean, paper: Paper::None },
+		shapes: vec![picture],
+		assets: vec![asset],
+	}
+}
+
+/// The page area the stage shows: the picture as cropped, or all of it in
+/// crop mode (the part cut off shows dimmed).
+fn shown_area(editor: &Editor) -> Option<DRect> {
+	let doc = editor.doc();
+	let shape = doc.shape(PICTURE)?;
+	let Kind::Image(image) = &shape.kind else {
+		return None;
+	};
+	if editor.cropping().is_none() {
+		return Some(DRect::new(shape.x, shape.y, image.w, image.h));
+	}
+	let asset = doc.asset(image.asset)?;
+	let (nw, nh) = (f64::from(asset.width), f64::from(asset.height));
+	let crop = image.crop.unwrap_or(Crop { x: 0.0, y: 0.0, w: nw, h: nh });
+	let (sx, sy) = (image.w / crop.w, image.h / crop.h);
+	Some(DRect::new(shape.x - crop.x * sx, shape.y - crop.y * sy, nw * sx, nh * sy))
+}
+
+/// Lays the picture out on the window when the window, the bar or the area
+/// to show changed: as large as the room beside the bar lets it (at most
+/// [`FIT_ZOOM`]), centered, the stage [`HANDLES`] around it, the bar over
+/// it (under it on a phone, in reach of the thumb, above the home
+/// indicator). The camera fits it and is held on it ([`Editor::set_frame`]):
+/// pinches, ⌘-scrolls and ⌘± zoom in up to [`PIXEL_ZOOM`] and no further
+/// out than the fit, scrolls and drags pan only over the picture.
+fn layout(app: &mut Tern) {
+	let phone = super::phone::on(app);
+	let home = app.home_indicator as f32;
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let Some(area) = shown_area(&shown.view.editor()) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let viewport = ui.viewport;
+	let bar = ui.box_size(shown.bar).h.max(36.0);
+	let (above, below) = if phone {
+		(EDGE, EDGE + bar + GAP + home)
+	} else {
+		(EDGE + bar + GAP, EDGE)
+	};
+	let room_w = f64::from(viewport.w - 2.0 * (EDGE + HANDLES));
+	let room_h = f64::from(viewport.h - above - below - 2.0 * HANDLES);
+	if room_w <= 0.0 || room_h <= 0.0 || area.w <= 0.0 || area.h <= 0.0 {
+		return;
+	}
+	let zoom = (room_w / area.w).min(room_h / area.h).min(FIT_ZOOM);
+	let (w, h) = ((area.w * zoom) as f32, (area.h * zoom) as f32);
+	let x = ((viewport.w - w) / 2.0).round();
+	let y = (above + HANDLES + (room_h as f32 - h) / 2.0).round();
+	let placed = [x - HANDLES, y - HANDLES, w + 2.0 * HANDLES, h + 2.0 * HANDLES];
+	if shown.placed == Some((area, placed)) {
+		return;
+	}
+	shown.placed = Some((area, placed));
+	let [sx, sy, sw, sh] = placed;
+	ui.set_style(
+		shown.stage,
+		InlineStyle::new()
+			.with(P::Left, Length::Px(sx))
+			.with(P::Top, Length::Px(sy))
+			.with(P::Width, Length::Px(sw))
+			.with(P::Height, Length::Px(sh)),
+	);
+	let bar_at = if phone {
+		InlineStyle::new().with(P::Bottom, Length::Px(EDGE + home))
+	} else {
+		InlineStyle::new().with(P::Top, Length::Px((y - HANDLES - GAP - bar).max(EDGE)))
+	};
+	ui.set_style(shown.top, bar_at);
+	ui.toggle_class(shown.root, "phone", phone);
+	let pad = f64::from(HANDLES);
+	let frame = Frame { area, pad, max_zoom: PIXEL_ZOOM * shown.scale };
+	let fit = Camera { origin: area.origin() - DVec2::splat(pad / zoom), zoom };
+	let view = DVec2::new(f64::from(sw), f64::from(sh));
+	CanvasView::edit(app, KEY, |e, _| {
+		// The stage's new size, before the canvas lays it out.
+		e.set_view(view);
+		e.set_frame(Some(frame));
+		e.set_camera(fit);
+	});
+}
+
+/// The annotator's keys ahead of the canvas: ⌘⏎ (Done) and an Escape that
+/// puts an armed op away. After any key, the bar follows what it did.
+fn captured_key(app: &mut Tern, ev: &mut Event) {
+	app.ui.after(0.0, sync);
+	let m = ev.mods;
+	let bare = !(m.primary || m.secondary || m.alt || m.shift);
+	match ev.key {
+		Some(Key::Enter) if m.primary && !(m.shift || m.alt || m.secondary) => done(app),
+		Some(Key::Escape) if bare && disarm(app) => sync(app),
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// The annotator's keys the canvas left, none while its text editor has
+/// them: the tools' and ops' letters, 1–6 for the colors, ⌘Z and ⇧⌘Z (⌘Y)
+/// to undo and redo, ⌘= and ⌘− to zoom, ⌘0 to fit, Escape ([`escape`]).
+fn key(app: &mut Tern, ev: &mut Event) {
+	let (Some(k), m) = (ev.key, ev.mods) else {
+		return;
+	};
+	if m.secondary || m.alt || app.ui.closest(ev.target, "input,textarea").is_some() {
+		return;
+	}
+	if m.primary {
+		let command = match k {
+			Key::Char('z' | 'Z') if m.shift => Command::Redo,
+			Key::Char('z') => Command::Undo,
+			Key::Char('y') if !m.shift => Command::Redo,
+			Key::Char('=' | '+') => Command::ZoomIn,
+			Key::Char('-') => Command::ZoomOut,
+			// Held on the picture, fitting what is on it fits the picture.
+			Key::Char('0') => Command::ZoomToFit,
+			_ => return,
+		};
+		CanvasView::run(app, KEY, command);
+		sync(app);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	let mode = match k {
+		Key::Escape if !m.shift => {
+			escape(app);
+			None
+		},
+		Key::Char('#') => Some(Mode::Op(Op::Steps)),
+		Key::Char('3') if m.shift => Some(Mode::Op(Op::Steps)),
+		Key::Char(c @ '1'..='6') if !m.shift => {
+			paint(app, COLORS[usize::from(c as u8 - b'1')].1);
+			None
+		},
+		Key::Char(c) if !m.shift => match c.to_ascii_lowercase() {
+			'n' => Some(Mode::Op(Op::Steps)),
+			'b' => Some(Mode::Op(Op::Redact)),
+			'c' => Some(Mode::Crop),
+			'd' => Some(Mode::Tool(Tool::Draw)),
+			c => match TOOLS.iter().find(|t| t.3 == c) {
+				Some(&(tool, ..)) => Some(Mode::Tool(tool)),
+				None => return,
+			},
+		},
+		_ => return,
+	};
+	if let Some(mode) = mode {
+		choose(app, mode);
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// Puts `mode` in hand: a tool, an op (armed, or put away when it was), or
+/// crop mode (entered, or ended when on). Every mode ends the others.
+fn choose(app: &mut Tern, mode: Mode) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let (cropping, tool) = {
+		let editor = shown.view.editor();
+		(editor.cropping().is_some(), editor.tool())
+	};
+	let armed = shown.op;
+	disarm(app);
+	if cropping {
+		CanvasView::edit(app, KEY, |e, _| e.end_crop());
+		sync(app);
+	}
+	match mode {
+		Mode::Tool(tool) => {
+			CanvasView::run(app, KEY, Command::Tool(tool));
+		},
+		Mode::Op(op) if armed != Some(op) => {
+			if let Some(shown) = app.annotator.open.as_mut() {
+				shown.op = Some(op);
+				app.ui.set_attr(shown.pick, "hidden", false);
+				app.ui.set_attr(shown.root, "data-op", op.name());
+			}
+		},
+		Mode::Op(_) => {},
+		Mode::Crop if !cropping => {
+			if let Some(shown) = app.annotator.open.as_mut() {
+				shown.cropped = Some(tool);
+			}
+			CanvasView::edit(app, KEY, |e, _| e.crop(PICTURE));
+		},
+		Mode::Crop => {},
+	}
+	sync(app);
+}
+
+/// Sets the color of what is drawn next, and of the selection.
+fn paint(app: &mut Tern, color: Rgba8) {
+	CanvasView::set_style(app, KEY, StyleEdit::Color(Color::Rgba(color)));
+	sync(app);
+}
+
+/// Gives the canvas the keys back after a press on the bar.
+fn refocus(app: &mut Tern) {
+	let Tern { annotator, ui, .. } = app;
+	if let Some(shown) = annotator.open.as_ref() {
+		shown.view.focus(ui);
+	}
+}
+
+/// Puts the armed op away; whether one was armed.
+fn disarm(app: &mut Tern) -> bool {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return false;
+	};
+	if shown.op.take().is_none() {
+		return false;
+	}
+	if shown.press.take().is_some() {
+		app.ui.release_pointer_capture();
+	}
+	app.ui.set_attr(shown.pick, "hidden", true);
+	app.ui.set_attr(shown.band, "hidden", true);
+	app.ui.remove_attr(shown.root, "data-op");
+	true
+}
+
+/// Brings the annotator up to date with the canvas: the tool in hand before
+/// a crop back once crop mode ended (the picture unselected), the layout
+/// (crop mode shows the whole picture; an undo may bring a crop back), and
+/// the bar's pressed mode, color, undo and redo.
+fn sync(app: &mut Tern) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let cropping = shown.view.editor().cropping().is_some();
+	if !cropping && let Some(before) = shown.cropped.take() {
+		CanvasView::edit(app, KEY, |e, _| {
+			e.select(&[]);
+			e.run(Command::Tool(before));
+		});
+	}
+	layout(app);
+	let Some(shown) = app.annotator.open.as_ref() else {
+		return;
+	};
+	let editor = shown.view.editor();
+	let mode = match (shown.op, cropping) {
+		(Some(op), _) => Mode::Op(op),
+		(None, true) => Mode::Crop,
+		(None, false) => Mode::Tool(editor.tool()),
+	};
+	let style = editor.style();
+	let color = if editor.tool() == Tool::Highlight {
+		style.marker
+	} else {
+		style.color
+	};
+	let can = [editor.can(Command::Undo), editor.can(Command::Redo)];
+	drop(editor);
+	let ui = &mut app.ui;
+	for &(button, m) in &shown.modes {
+		let on = m == mode;
+		ui.set_attr(button, "aria-pressed", if on { "true" } else { "false" });
+		ui.toggle_class(button, "on", on);
+	}
+	for &(dot, c) in &shown.dots {
+		let on = color == Color::Rgba(c);
+		ui.set_attr(dot, "aria-checked", if on { "true" } else { "false" });
+		ui.toggle_class(dot, "on", on);
+	}
+	for (button, can) in shown.history.into_iter().zip(can) {
+		ui.set_attr(button, "disabled", !can);
+	}
+}
+
+/// The pick layer's input while an op is armed: Redact's box and Steps'
+/// click from the pointer, a pen or one finger. A second finger hands both
+/// to the canvas ([`relay`]), which pinches and pans the picture (or takes
+/// a two-finger tap as undo); wheel, trackpad pinch and smart zoom go on to
+/// its camera.
+fn pick_event(app: &mut Tern, ev: &mut Event) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	let Some(op) = shown.op else {
+		return;
+	};
+	let origin = app.ui.rect(shown.pick).origin();
+	let at = Vec2::new(ev.x, ev.y) - origin;
+	let id = ev.pointer.id;
+	let contact = canvas_view::button(ev).map(|button| canvas_view::pointer(ev, origin, button));
+	match ev.kind {
+		EventKind::PointerDown => {
+			let Some(pointer) = contact.filter(|_| ev.button == PointerButton::Primary) else {
+				return;
+			};
+			ev.keep_focus();
+			ev.prevent();
+			ev.stop();
+			if pointer.device == PointerType::Touch
+				&& (shown.press.is_some() || !shown.relay.is_empty())
+			{
+				let first = shown.press.take();
+				let band = shown.band;
+				app.ui.set_attr(band, "hidden", true);
+				relay(app, first.map(|p| p.pointer), Relay::Down(pointer));
+				return;
+			}
+			if shown.press.is_some() {
+				return;
+			}
+			let page = shown.view.editor().camera().to_page(at.as_dvec2());
+			shown.press = Some(Press { at, page, pointer });
+			let (pick, band) = (shown.pick, shown.band);
+			app.ui.set_pointer_capture(pick);
+			if op == Op::Redact {
+				place_band(&mut app.ui, band, at, at);
+				app.ui.set_attr(band, "hidden", false);
+			}
+		},
+		EventKind::PointerMove => {
+			if shown.relay.contains(&id) {
+				if let Some(pointer) = contact {
+					relay(app, None, Relay::Move(pointer));
+				}
+				return;
+			}
+			let Some(press) = shown.press.as_mut().filter(|p| p.pointer.id == id) else {
+				return;
+			};
+			if let Some(pointer) = contact {
+				press.pointer = pointer;
+			}
+			if op == Op::Redact {
+				let (from, band) = (press.at, shown.band);
+				place_band(&mut app.ui, band, from, at);
+			}
+		},
+		EventKind::PointerUp => {
+			if shown.relay.contains(&id) {
+				if let Some(pointer) = contact {
+					relay(app, None, Relay::Up(pointer));
+				}
+				return;
+			}
+			let Some(press) = shown.press.take_if(|p| p.pointer.id == id) else {
+				return;
+			};
+			ev.stop();
+			let band = shown.band;
+			app.ui.release_pointer_capture();
+			app.ui.set_attr(band, "hidden", true);
+			let page = shown.view.editor().camera().to_page(at.as_dvec2());
+			match op {
+				// A box too small to see is no drag: nothing to hide.
+				Op::Redact if (at - press.at).abs().min_element() >= 3.0 => {
+					redact(app, DRect::from_corners(press.page, page));
+				},
+				Op::Redact => {},
+				Op::Steps => place_step(app, press.page),
+			}
+			sync(app);
+		},
+		EventKind::PointerCancel | EventKind::LostPointerCapture => {
+			if shown.relay.contains(&id) {
+				relay(app, None, Relay::Cancel(id));
+			} else if shown.press.take_if(|p| p.pointer.id == id).is_some() {
+				let band = shown.band;
+				app.ui.set_attr(band, "hidden", true);
+			}
+		},
+		EventKind::Wheel if shown.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let (delta, precise, mods, time) = (ev.delta.as_dvec2(), ev.precise, ev.mods, ev.time);
+			CanvasView::edit(app, KEY, |e, _| e.wheel(at.as_dvec2(), delta, precise, mods, time));
+		},
+		EventKind::Magnify if shown.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let (scale, phase, time) = (f64::from(ev.scale), canvas_view::phase(ev.phase), ev.time);
+			CanvasView::edit(app, KEY, |e, _| e.magnify(at.as_dvec2(), scale, phase, time));
+		},
+		EventKind::SmartMagnify if shown.press.is_none() => {
+			ev.prevent();
+			ev.stop();
+			let time = ev.time;
+			CanvasView::edit(app, KEY, |e, _| e.smart_magnify(at.as_dvec2(), time));
+		},
+		_ => {},
+	}
+}
+
+/// A touch contact [`relay`] hands to the canvas.
+enum Relay {
+	/// It pressed.
+	Down(Pointer),
+	/// It moved.
+	Move(Pointer),
+	/// It lifted.
+	Up(Pointer),
+	/// It was taken away.
+	Cancel(u32),
+}
+
+/// Hands touch contact `contact` to the canvas, as the canvas would have
+/// taken it from its own painter: `first`, the finger an op's press held,
+/// goes down there first, where it is now, so a second finger makes a
+/// pinch of the two. The relayed contacts are the canvas's until they
+/// lift.
+fn relay(app: &mut Tern, first: Option<Pointer>, contact: Relay) {
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return;
+	};
+	if let Some(first) = &first {
+		shown.relay.push(first.id);
+	}
+	match &contact {
+		Relay::Down(p) => shown.relay.push(p.id),
+		Relay::Up(Pointer { id, .. }) | Relay::Cancel(id) => shown.relay.retain(|r| r != id),
+		Relay::Move(_) => {},
+	}
+	if shown.relay.is_empty() {
+		app.ui.release_pointer_capture();
+	}
+	CanvasView::edit(app, KEY, |e, _| {
+		if let Some(first) = &first {
+			e.pointer_down(first);
+		}
+		match &contact {
+			Relay::Down(p) => e.pointer_down(p),
+			Relay::Move(p) => e.pointer_move(p),
+			Relay::Up(p) => e.pointer_up(p),
+			Relay::Cancel(id) => e.pointer_cancel(*id),
+		}
+	});
+}
+
+/// Shows Redact's box from `a` to `b` (px in the pick layer).
+fn place_band(ui: &mut Ui<Tern>, band: NodeId, a: Vec2, b: Vec2) {
+	let (min, max) = (a.min(b), a.max(b));
+	ui.set_style(
+		band,
+		InlineStyle::new()
+			.with(P::Left, Length::Px(min.x))
+			.with(P::Top, Length::Px(min.y))
+			.with(P::Width, Length::Px(max.x - min.x))
+			.with(P::Height, Length::Px(max.y - min.y)),
+	);
+}
+
+/// Redact: pixelates the picture's pixels under page box `area`, as one
+/// undo step. A box off the picture does nothing; a picture that won't
+/// decode or encode again says so.
+fn redact(app: &mut Tern, area: DRect) {
+	let Some(scale) = app.annotator.open.as_ref().map(|s| s.scale) else {
+		return;
+	};
+	let done = CanvasView::edit(app, KEY, |e, m| -> Result<bool, String> {
+		let Some((bytes, pixels)) = picture_pixels(e.doc(), area) else {
+			return Ok(false);
+		};
+		let format = stencil_image::Format::sniff(&bytes)
+			.ok_or_else(|| String::from("Tern can't read the picture's format"))?;
+		let mut bitmap = stencil_image::decode(format, &bytes, stencil_image::Limits::NONE)
+			.map_err(|error| error.to_string())?;
+		pixelate(&mut bitmap, pixels, block(pixels, scale));
+		let mut png = Vec::new();
+		stencil_image::encode_png(bitmap.width, bitmap.height, &bitmap.pixels, &mut png)
+			.map_err(|error| error.to_string())?;
+		let mut batch = e.batch(m);
+		let repainted = batch
+			.lock(&[PICTURE], false)
+			.and_then(|()| batch.repaint(PICTURE, png))
+			.and_then(|()| batch.lock(&[PICTURE], true));
+		match repainted {
+			Ok(()) => Ok(true),
+			Err(error) => {
+				batch.abandon();
+				Err(error.to_string())
+			},
+		}
+	});
+	if let Some(Err(error)) = done {
+		tracing::warn!(%error, "the picture was not redacted");
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Can't redact the picture", &error);
+	}
+}
+
+/// The picture's encoded pixels and the source pixel box `[x0, y0, x1,
+/// y1)` page box `area` covers of it, kept to the part its crop shows;
+/// `None` when the box shows none of it.
+fn picture_pixels(doc: &Doc, area: DRect) -> Option<(std::sync::Arc<[u8]>, [u32; 4])> {
+	let shape = doc.shape(PICTURE)?;
+	let Kind::Image(image) = &shape.kind else {
+		return None;
+	};
+	let asset = doc.asset(image.asset)?;
+	let (nw, nh) = (f64::from(asset.width), f64::from(asset.height));
+	let crop = image.crop.unwrap_or(Crop { x: 0.0, y: 0.0, w: nw, h: nh });
+	let per = DVec2::new(crop.w / image.w, crop.h / image.h);
+	let at = |page: DVec2| (page - DVec2::new(shape.x, shape.y)) * per + DVec2::new(crop.x, crop.y);
+	let (lo, hi) = (at(area.origin()), at(area.max()));
+	let x0 = lo.x.max(crop.x).floor().max(0.0);
+	let y0 = lo.y.max(crop.y).floor().max(0.0);
+	let x1 = hi.x.min(crop.x + crop.w).ceil().min(nw);
+	let y1 = hi.y.min(crop.y + crop.h).ceil().min(nh);
+	(x1 > x0 && y1 > y0).then(|| (asset.bytes.clone(), [x0 as u32, y0 as u32, x1 as u32, y1 as u32]))
+}
+
+/// Redact's block side for source box `[x0, y0, x1, y1)` of a picture at
+/// `scale` pixels a page unit: a third of its shorter side, at least 8
+/// page units' worth (so a line of text is two or three blocks high) and
+/// at most 48 px.
+fn block([x0, y0, x1, y1]: [u32; 4], scale: f64) -> u32 {
+	let least = (8.0 * scale) as u32;
+	((x1 - x0).min(y1 - y0) / 3).clamp(least, least.max(48))
+}
+
+/// Pixelates source box `[x0, y0, x1, y1)` of `bitmap` in place: each
+/// `block`-px square (from the box's corner) takes its pixels' average
+/// color, nudged lighter or darker by a fixed amount of its own, so the
+/// blocks can't be matched back to text rendered under them.
+fn pixelate(bitmap: &mut Bitmap, [x0, y0, x1, y1]: [u32; 4], block: u32) {
+	let block = block.max(1);
+	let width = bitmap.width as usize;
+	for by in (y0..y1).step_by(block as usize) {
+		for bx in (x0..x1).step_by(block as usize) {
+			let (ex, ey) = ((bx + block).min(x1), (by + block).min(y1));
+			let mut sum = [0u64; 4];
+			for y in by..ey {
+				for x in bx..ex {
+					let Rgba8(px) = bitmap.pixels[y as usize * width + x as usize];
+					for (s, c) in sum.iter_mut().zip(px) {
+						*s += u64::from(c);
+					}
+				}
+			}
+			let n = u64::from((ex - bx) * (ey - by));
+			let nudge = noise(bx, by);
+			let avg = sum.map(|s| (s / n) as u8);
+			let shade = |c: u8| c.saturating_add_signed(nudge);
+			let color = Rgba8([shade(avg[0]), shade(avg[1]), shade(avg[2]), avg[3]]);
+			for y in by..ey {
+				let row = y as usize * width;
+				bitmap.pixels[row + bx as usize..row + ex as usize].fill(color);
+			}
+		}
+	}
+}
+
+/// Block `(x, y)`'s fixed nudge, −12..=12.
+fn noise(x: u32, y: u32) -> i8 {
+	let mut z = ((u64::from(x) << 32) | u64::from(y)).wrapping_add(0x9e37_79b9_7f4a_7c15);
+	z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+	z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+	((z ^ (z >> 31)) % 25) as i8 - 12
+}
+
+/// Steps: a numbered badge centered on page point `at`, one past the
+/// highest number on the picture: the number and its ring in the color in
+/// hand on a white disc (a black one for white).
+fn place_step(app: &mut Tern, at: DVec2) {
+	CanvasView::edit(app, KEY, |e, m| {
+		let color = e.style().color;
+		let white = Color::Rgba(COLORS[5].1);
+		let disc = if color == white {
+			Color::Rgba(COLORS[4].1)
+		} else {
+			white
+		};
+		let style = [
+			StyleEdit::Color(color),
+			StyleEdit::Fill(Some(disc)),
+			StyleEdit::FillStyle(Some(FillStyle::Solid)),
+			StyleEdit::Width(3.0),
+			StyleEdit::Dash(Dash::Solid),
+			StyleEdit::Opacity(1.0),
+			StyleEdit::FontSize(13.0),
+			StyleEdit::Bold(true),
+			StyleEdit::Align(Align::Center),
+			StyleEdit::VAlign(VAlign::Middle),
+		];
+		let label = (last_step(e.doc()) + 1).to_string();
+		let rect = DRect::new(at.x - BADGE / 2.0, at.y - BADGE / 2.0, BADGE, BADGE);
+		let make = Make::Geo { form: Form::Ellipse, rect, label };
+		if let Err(error) = e.batch(m).add(make, &style) {
+			tracing::warn!(%error, "the step badge was not placed");
+		}
+	});
+}
+
+/// The highest number a step badge shows: an ellipse whose label is a
+/// number (a badge renumbered by hand counts as its new number); 0 with
+/// none.
+fn last_step(doc: &Doc) -> u32 {
+	doc.paint_order()
+		.iter()
+		.filter_map(|&id| match &doc.shape(id)?.kind {
+			Kind::Geo(g) if g.form == Form::Ellipse => g.label.text.trim().parse::<u32>().ok(),
+			_ => None,
+		})
+		.max()
+		.unwrap_or(0)
+}
+
+/// Escape: puts an armed op away; else closes an annotator with nothing
+/// drawn; with a drawing, the first arms Cancel (it reads Discard) and the
+/// second discards. Whether the annotator was open.
+pub fn escape(app: &mut Tern) -> bool {
+	if disarm(app) {
+		sync(app);
+		return true;
+	}
+	let Some(shown) = app.annotator.open.as_mut() else {
+		return false;
+	};
+	let drawn = shown.view.editor().history().can_undo();
+	if drawn && !shown.discard {
+		shown.discard = true;
+		app.ui.set_text(shown.cancel, "Discard");
+		app.ui.add_class(shown.cancel, "armed");
+		return true;
+	}
+	close(app);
+	true
+}
+
+/// What the canvas tells the annotator of its own (the rest goes as a
+/// canvas block's does, [`super::canvas`]); whether it took `event`. An edit
+/// disarms Escape's Discard; the object menu and the phone's style sheet
+/// have no place here. The bar follows every event.
+pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {
+	app.ui.after(0.0, sync);
+	match event {
+		CanvasEvent::Changed(_) => {
+			if let Some(shown) = app.annotator.open.as_mut()
+				&& std::mem::take(&mut shown.discard)
+			{
+				app.ui.set_text(shown.cancel, "Cancel");
+				app.ui.remove_class(shown.cancel, "armed");
+			}
+			true
+		},
+		CanvasEvent::Menu { .. }
+		| CanvasEvent::Minimap(_)
+		| CanvasEvent::Styling(_)
+		| CanvasEvent::More(_) => true,
+		_ => false,
+	}
+}
+
+/// Done: sends the program the result ([`render`]) and closes. A program
+/// that went in the meantime, or a result that does not render, says so
+/// and keeps the annotator open.
+fn done(app: &mut Tern) {
+	let Some(target) = app.annotator.open.as_ref().map(|s| s.target.clone()) else {
+		return;
+	};
+	disarm(app);
+	// The text being typed lands in the document first, and a crop under way
+	// stays as it is.
+	CanvasView::edit(app, KEY, |e, _| {
+		if e.editing().is_some() {
+			e.key_down(&Key::Escape, stencil_ui::Modifiers::default());
+		}
+		e.end_crop();
+	});
+	let listening = app
+		.session
+		.pane(target.pane)
+		.and_then(|p| p.term.as_ref())
+		.is_some_and(|t| {
+			t.screen()
+				.surfaces()
+				.iter()
+				.any(|s| s.id() == target.sf && s.is_open() && s.listens())
+		});
+	if !listening {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Can't attach the annotated image",
+			"The program that showed it is gone",
+		);
+		return;
+	}
+	let event = match render(app) {
+		Ok(value) => json!({"ev": "change", "sf": target.sf, "id": target.node, "value": value}),
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Can't attach the annotated image",
+				&error,
+			);
+			return;
+		},
+	};
+	if let Some(term) = app
+		.session
+		.pane_mut(target.pane)
+		.and_then(|p| p.term.as_mut())
+	{
+		term.respond(|s| s.surface_event(&event));
+	}
+	close(app);
+}
+
+/// The result as the `change` value, `{mime, data, w, h}`: the picture as
+/// cropped with what was drawn over it (what reaches past its edges cut
+/// off), at its own pixels, in the light theme the annotator draws in.
+fn render(app: &mut Tern) -> Result<Value, String> {
+	let Tern { annotator, ui, .. } = app;
+	let shown = annotator
+		.open
+		.as_ref()
+		.ok_or_else(|| String::from("The annotator closed"))?;
+	let editor = shown.view.editor();
+	let frame = editor
+		.frame(PICTURE)
+		.ok_or_else(|| String::from("The picture is gone"))?;
+	// On whole pixels.
+	let scale = shown.scale;
+	let (x0, y0) = ((frame.x * scale).floor() / scale, (frame.y * scale).floor() / scale);
+	let (x1, y1) =
+		(((frame.x + frame.w) * scale).ceil() / scale, ((frame.y + frame.h) * scale).ceil() / scale);
+	let frame = DRect::new(x0, y0, x1 - x0, y1 - y0);
+	let options = export::Options { padding: 0.0, background: false, frame: Some(frame) };
+	let bitmap = export::raster(editor.doc(), None, false, &options, &mut ui.fonts, scale as f32)
+		.map_err(|error| error.to_string())?;
+	let (mime, bytes) = super::window::encoded(bitmap.width, bitmap.height, &bitmap.pixels, true)
+		.ok_or_else(|| String::from("The picture did not encode"))?;
+	Ok(json!({"mime": mime, "data": STANDARD.encode(bytes), "w": bitmap.width, "h": bitmap.height}))
+}
+
+/// Closes the annotator, dropping what was drawn, and gives focus back to
+/// what had it before (else the grid); whether it was open.
+pub fn close(app: &mut Tern) -> bool {
+	let Some(shown) = app.annotator.open.take() else {
+		return false;
+	};
+	if shown.press.is_some() {
+		app.ui.release_pointer_capture();
+	}
+	shown.view.remove(&mut app.ui);
+	shown.layer.close(&mut app.ui);
+	let focused = app.ui.focused();
+	super::stage::return_focus(app, focused);
+	app.render();
+	true
+}
+
+/// Whether the canvas holds the keys outside its text editor: what its
+/// copy, cut and paste take ([`super::canvas`]).
+pub fn holds_keys(app: &Tern) -> bool {
+	let (Some(view), Some(focused)) = (app.annotator.view(), app.ui.focused()) else {
+		return false;
+	};
+	view.holds_focus(&app.ui) && app.ui.closest(focused, "input,textarea").is_none()
+}
+
+/// What the annotator shows, for `state`: where its result goes, the
+/// picture's size and scale, the stage's box, the tool, the armed op, crop
+/// mode and the shapes drawn.
+pub fn state(app: &Tern) -> Value {
+	let Some(shown) = app.annotator.open.as_ref() else {
+		return Value::Null;
+	};
+	let editor = shown.view.editor();
+	json!({
+		"pane": shown.target.pane,
+		"node": shown.target.node,
+		"size": [shown.natural.0, shown.natural.1],
+		"scale": shown.scale,
+		"stage": shown.placed.map(|(_, placed)| placed),
+		"zoom": editor.camera().zoom,
+		"tool": format!("{:?}", editor.tool()),
+		"op": shown.op.map(Op::name),
+		"cropping": editor.cropping().is_some(),
+		"drawn": editor.doc().paint_order().len().saturating_sub(1),
+		"discard": shown.discard,
+	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// The picture's colors: blue, with a white stripe down columns 12–15.
+	const BLUE: Rgba8 = Rgba8([20, 60, 200, 255]);
+	const WHITE: Rgba8 = Rgba8([255, 255, 255, 255]);
+
+	/// A `w`×`h` PNG: [`BLUE`] with a [`WHITE`] stripe down columns 12–15.
+	fn png(w: u32, h: u32) -> Vec<u8> {
+		let pixels: Vec<Rgba8> = (0..w * h)
+			.map(|i| {
+				if (12..16).contains(&(i % w)) {
+					WHITE
+				} else {
+					BLUE
+				}
+			})
+			.collect();
+		let mut png = Vec::new();
+		stencil_image::encode_png(w, h, &pixels, &mut png).expect("a PNG");
+		png
+	}
+
+	/// A 1280×800 window on an ephemeral session, the annotator open on
+	/// `png`.
+	fn annotating(png: &[u8]) -> Tern {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let target = Target { pane: 0, sf: String::from("s1"), node: String::from("img") };
+		open(&mut app, target, png, "Image #1");
+		assert!(is_open(&app));
+		app
+	}
+
+	/// A red-filled rectangle over `rect` (one undo step).
+	fn rect(app: &mut Tern, rect: DRect) -> Id {
+		CanvasView::edit(app, KEY, |e, m| {
+			let fill = StyleEdit::Fill(Some(Color::Rgba(COLORS[0].1)));
+			let make = Make::Geo { form: Form::Rect, rect, label: String::new() };
+			e.batch(m).add(make, &[fill]).expect("drawn")
+		})
+		.expect("the canvas shows")
+	}
+
+	/// The result, decoded.
+	fn result(app: &mut Tern) -> Bitmap {
+		let value = render(app).expect("it renders");
+		let bytes = STANDARD
+			.decode(value["data"].as_str().expect("base64 data"))
+			.expect("base64");
+		let format = stencil_image::Format::sniff(&bytes).expect("a picture");
+		let back =
+			stencil_image::decode(format, &bytes, stencil_image::Limits::NONE).expect("it decodes");
+		assert_eq!(
+			(value["w"].as_u64(), value["h"].as_u64()),
+			(Some(u64::from(back.width)), Some(u64::from(back.height)))
+		);
+		back
+	}
+
+	fn near(a: Rgba8, b: Rgba8) -> bool {
+		a.0.iter().zip(b.0).all(|(x, y)| x.abs_diff(y) <= 2)
+	}
+
+	/// The picture is enlarged to the room under the bar (at most
+	/// [`FIT_ZOOM`]) and centered, the camera showing exactly it with the
+	/// handles' margin around it; zooming in stays on the picture, and
+	/// zooming out stops at the fit.
+	#[test]
+	fn the_picture_fills_the_room_and_the_camera_shows_just_it() {
+		let app = annotating(&png(400, 100));
+		let [x, y, w, h] =
+			serde_json::from_value::<[f32; 4]>(state(&app)["stage"].clone()).expect("laid out");
+		assert_eq!((w, h), (800.0 + 2.0 * HANDLES, 200.0 + 2.0 * HANDLES), "at most twice");
+		assert_eq!(x + w / 2.0, 640.0, "centered");
+		assert!(y > EDGE, "under the bar");
+		let editor = app.annotator.view().expect("shown").editor();
+		let corner = editor.camera().to_view(DVec2::ZERO);
+		assert_eq!(corner, DVec2::splat(f64::from(HANDLES)));
+		drop(editor);
+		let mut app = app;
+		CanvasView::edit(&mut app, KEY, |e, _| {
+			// Zoomed 4× about a point near the right edge, the view stays on
+			// the picture; zoomed out past the fit, it stops at the fit.
+			e.set_camera(Camera { origin: DVec2::new(390.0, 0.0), zoom: 4.0 });
+			let c = e.camera();
+			assert!((c.origin.x + 824.0 / 4.0 - 403.0).abs() < 1e-9, "{c:?}");
+			e.set_camera(Camera { origin: DVec2::ZERO, zoom: 0.5 });
+			assert_eq!(e.camera().zoom, 2.0);
+		});
+	}
+
+	/// Drawing keeps the result at the picture's size, the picture under it
+	/// kept; what reaches past the edge is cut off.
+	#[test]
+	fn the_result_is_the_picture_with_what_was_drawn_over_it() {
+		let mut app = annotating(&png(40, 30));
+		rect(&mut app, DRect::new(20.0, 10.0, 30.0, 10.0));
+		let back = result(&mut app);
+		assert_eq!((back.width, back.height), (40, 30), "nothing past the edge");
+		assert!(near(back.pixel(2, 2), BLUE), "kept: {:?}", back.pixel(2, 2));
+		assert!(near(back.pixel(13, 2), WHITE), "kept: {:?}", back.pixel(13, 2));
+		assert!(!near(back.pixel(25, 15), BLUE), "drawn over: {:?}", back.pixel(25, 15));
+	}
+
+	/// A long picture lies at a fraction of its size on the page; the result
+	/// still has every pixel.
+	#[test]
+	fn a_large_picture_comes_back_at_its_own_pixels() {
+		assert_eq!(scale_for((1600, 900)), 1.0);
+		assert_eq!(scale_for((3456, 2234)), 4.0);
+		let mut app = annotating(&png(1800, 20));
+		assert_eq!(state(&app)["scale"], 2.0);
+		let back = result(&mut app);
+		assert_eq!((back.width, back.height), (1800, 20));
+		assert!(near(back.pixel(13, 10), WHITE), "{:?}", back.pixel(13, 10));
+	}
+
+	/// Redact pixelates only the box, in blocks, for real: the stripe under
+	/// it is gone from the result, the rest kept; undo brings it back.
+	#[test]
+	fn redact_pixelates_the_pixels_under_the_box() {
+		let mut app = annotating(&png(40, 30));
+		redact(&mut app, DRect::new(8.0, 4.0, 16.0, 16.0));
+		let back = result(&mut app);
+		assert!(near(back.pixel(13, 2), WHITE), "above the box: {:?}", back.pixel(13, 2));
+		assert!(near(back.pixel(2, 10), BLUE), "beside the box: {:?}", back.pixel(2, 10));
+		// One 8 px block from the box's corner: (8, 4)–(16, 12).
+		let block = back.pixel(10, 6);
+		assert!(!near(block, WHITE) && !near(block, BLUE), "{block:?}");
+		assert_eq!(back.pixel(13, 8), block, "the stripe is gone in its block");
+		assert_eq!(back.pixel(14, 10), block);
+		assert_eq!(state(&app)["drawn"], 0, "no shape: the picture itself changed");
+		CanvasView::run(&mut app, KEY, Command::Undo);
+		assert!(near(result(&mut app).pixel(13, 8), WHITE), "undone");
+	}
+
+	/// Steps number on from the highest badge, one renumbered by hand
+	/// included.
+	#[test]
+	fn steps_count_on_from_the_highest_badge() {
+		let mut app = annotating(&png(40, 30));
+		place_step(&mut app, DVec2::new(10.0, 10.0));
+		place_step(&mut app, DVec2::new(30.0, 10.0));
+		let labels = |app: &Tern| -> Vec<String> {
+			let editor = app.annotator.view().expect("shown").editor();
+			let doc = editor.doc();
+			doc.paint_order()
+				.iter()
+				.filter_map(|&id| match &doc.shape(id)?.kind {
+					Kind::Geo(g) => Some(g.label.text.clone()),
+					_ => None,
+				})
+				.collect()
+		};
+		assert_eq!(labels(&app), ["1", "2"]);
+		let first = app
+			.annotator
+			.view()
+			.and_then(|v| v.editor().doc().paint_order().get(1).copied())
+			.expect("the first badge");
+		CanvasView::edit(&mut app, KEY, |e, m| e.batch(m).retext(first, "7").expect("renumbered"));
+		place_step(&mut app, DVec2::new(20.0, 25.0));
+		assert_eq!(labels(&app), ["7", "2", "8"]);
+	}
+
+	/// Crop shows the whole picture with the select tool; ending it brings
+	/// the pen back with nothing selected. Another mode ends it too.
+	#[test]
+	fn crop_comes_and_goes_with_the_tool_in_hand() {
+		let mut app = annotating(&png(40, 30));
+		choose(&mut app, Mode::Crop);
+		assert_eq!(state(&app)["cropping"], true);
+		assert_eq!(state(&app)["tool"], "Select");
+		choose(&mut app, Mode::Crop);
+		assert_eq!(state(&app)["cropping"], false);
+		assert_eq!(state(&app)["tool"], "Draw");
+		assert!(
+			app.annotator
+				.view()
+				.expect("shown")
+				.editor()
+				.selection()
+				.is_empty()
+		);
+		choose(&mut app, Mode::Crop);
+		choose(&mut app, Mode::Op(Op::Redact));
+		assert_eq!(state(&app)["cropping"], false);
+		assert_eq!(state(&app)["op"], "redact");
+	}
+
+	/// Escape puts an armed op away first; then closes an untouched
+	/// annotator at once; after a drawing it arms Discard, a new stroke
+	/// disarms it, and a second Escape discards.
+	#[test]
+	fn escape_puts_ops_away_and_discards_a_drawing_only_when_pressed_twice() {
+		let mut app = annotating(&png(40, 30));
+		choose(&mut app, Mode::Op(Op::Redact));
+		assert_eq!(state(&app)["op"], "redact");
+		assert!(escape(&mut app));
+		assert!(is_open(&app));
+		assert_eq!(state(&app)["op"], Value::Null);
+		assert!(escape(&mut app));
+		assert!(!is_open(&app), "nothing drawn: it closes");
+
+		let mut app = annotating(&png(40, 30));
+		rect(&mut app, DRect::new(5.0, 5.0, 10.0, 10.0));
+		escape(&mut app);
+		assert!(is_open(&app));
+		assert_eq!(state(&app)["discard"], true);
+		rect(&mut app, DRect::new(20.0, 5.0, 10.0, 10.0));
+		assert_eq!(state(&app)["discard"], false, "drawing on disarms it");
+		escape(&mut app);
+		escape(&mut app);
+		assert!(!is_open(&app), "the second Escape discards");
+	}
+}

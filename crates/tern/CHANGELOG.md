@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random each time Tern starts; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
 
+#### omp & agent chats
+
+- **Annotate pasted images**: click an image you pasted into omp to draw, write, highlight and add arrows or shapes on it, crop it, redact secrets (pixelated for real, never sent) and number steps; Done (⌘⏎, Ctrl+Enter) attaches the marked-up picture in its place
+
 ### Changed
 
 - **At the edge of a tab** (Settings › General, replaces Move focus past the edge to the next tab): moving focus past a tab's edge can stay, go to the next tab (which now stops at the first and last tab instead of looping) or wrap around to the block on the opposite edge; a switch you turned on before goes back to Stay

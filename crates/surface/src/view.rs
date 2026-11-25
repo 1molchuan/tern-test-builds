@@ -742,6 +742,19 @@ pub enum Output {
 		/// The one clicked.
 		at:     usize,
 	},
+	/// Let the user draw on an image (the `annotate` action on an `image`
+	/// the program offers for it): the host shows the picture in its
+	/// annotation editor and, when the user is done, sends the program a
+	/// `change` for `node` whose `value` is the new picture (`{mime, data,
+	/// w, h}`, `data` base64).
+	Annotate {
+		/// The `image` node.
+		node: String,
+		/// Its blob id ([`stencil_term::Surfaces::blob`]).
+		blob: String,
+		/// What it is called (`alt`, else `title`; may be empty).
+		name: String,
+	},
 	/// Show an `md` node's image large (a click on its drawn picture): the
 	/// host resolves `src` as it did through [`Env::images`].
 	Image {

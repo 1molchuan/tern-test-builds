@@ -66,7 +66,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
   "tool","checklist","agent","chart","meter","block","effort","select","switch","slider","field","otp",
   "buttons","avatar","avatars","breadcrumb","pager","empty","skeleton","calendar","date","menu","menubar",
   "nav","split","scroll","carousel","message","attachment","trace","stacktrace","shell","suggestions","questions","el"],
- "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow","font","pace","tray"],
+ "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow","font","pace","tray","annotate"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false,"hour12":false}
 ```
@@ -99,6 +99,7 @@ Terminal features:
 | `flow` | `mode:"flow"` surfaces ([Modes](surfaces.md#modes)) and `listen:false` ([Open and close](surfaces.md#open-and-close)). |
 | `font` | `o` takes `font:"sans"` to draw a surface in the UI face ([Open and close](surfaces.md#open-and-close)). A Tern without the feature draws every surface mono. |
 | `pace` | An `md` with `stream:true` types the text it receives out at a steady pace, so send each `append` as it arrives rather than pacing the text yourself ([Markdown](../elements/text.md)). Under Reduce Motion, and once `stream` ends, it shows whole. |
+| `annotate` | The `annotate` action on an `image` opens Tern's annotator over the picture and sends the drawn-on picture back as a `change` ([Pointer actions](input.md#pointer-actions)). Without the feature, keep `image` clicks on Tern's own `zoom`: an older Tern takes `annotate` for an action of yours. |
 | `tray` | A `col` with `role:"omp.tray"` in the `dock` is a row of live cards over the composer that Tern lays out, scrolls, selects and moves through by keyboard itself, telling you what the user asked for with `tray.*` actions ([Tray](surfaces.md#tray)). Without the feature, describe your running work another way. Tern leaves it out while its Agents tray setting is off, or while a Tern too old to draw the tray shows your session (a phone not yet updated), and a `features` event tells you when that changes. |
 
 ## Other queries

@@ -758,6 +758,7 @@ const fn overlay_open(app: &Tern) -> bool {
 		|| super::inbox::is_open(app)
 		|| super::quicklook::is_open(app)
 		|| super::lightbox::is_open(app)
+		|| super::annotate::is_open(app)
 		|| super::glass::is_open(app)
 		|| super::hosts::popover_open(app)
 		|| super::hosts::dialog_open(app)

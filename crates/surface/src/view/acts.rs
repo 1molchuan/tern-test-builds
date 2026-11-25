@@ -103,6 +103,27 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				};
 				cx.st.out.push(Output::Zoom { images, at });
 			},
+			"annotate" => {
+				// The picture the program offers to have drawn on; with none
+				// held, the act is the program's own.
+				let p = Props(node.props());
+				let blob = p
+					.str("blob")
+					.filter(|_| node.kind() == Kind::Image)
+					.filter(|blob| cx.env.surfaces.blob(blob).is_some());
+				match blob {
+					Some(blob) => cx.st.out.push(Output::Annotate {
+						node: id.clone(),
+						blob: blob.to_owned(),
+						name: p
+							.str("alt")
+							.or_else(|| p.str("title"))
+							.unwrap_or_default()
+							.to_owned(),
+					}),
+					None => send_action(cx, &id, node, &act, None, mods),
+				}
+			},
 			"select" | "activate" => {
 				// The list an item belongs to; a lone node is its own list.
 				let list = node

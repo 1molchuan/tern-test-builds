@@ -74,6 +74,7 @@ use std::{
 	hash::{Hash, Hasher},
 	path::PathBuf,
 	str::FromStr,
+	sync::Arc,
 };
 
 use serde_json::{Value, json};
@@ -431,6 +432,15 @@ pub enum Ask {
 		shots: Vec<lightbox::Shot>,
 		/// The one clicked.
 		at:    usize,
+	},
+	/// Let the user draw on this picture of a program's ([`super::annotate`]).
+	Annotate {
+		/// Where the drawing goes.
+		target: super::annotate::Target,
+		/// The picture, from the screen's blob store.
+		bytes:  Arc<[u8]>,
+		/// What it is called (may be empty).
+		name:   String,
 	},
 	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
 	Diagram(String),
@@ -1030,6 +1040,29 @@ impl Views {
 							})
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
+					},
+					// A surface the program closed takes no drawing back: the
+					// picture only shows large.
+					Output::Annotate { node, blob, name } => {
+						let surfaces = term.screen().surfaces();
+						let Some(bytes) = surfaces.blob(&blob).map(|b| b.shared()) else {
+							continue;
+						};
+						let sf = surfaces
+							.get(m.key)
+							.filter(|s| s.is_open() && s.listens())
+							.map(|s| s.id().to_owned());
+						asks.push(match sf {
+							Some(sf) => Ask::Annotate {
+								target: super::annotate::Target { pane, sf, node },
+								bytes,
+								name,
+							},
+							None => {
+								let shot = lightbox::Shot { bytes, name, href: None, source: None };
+								Ask::Zoom { shots: vec![shot], at: 0 }
+							},
+						});
 					},
 					// A chat's Markdown image, as its `md` resolved it (`env`).
 					Output::Image { src, name } => {
@@ -2435,6 +2468,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				);
 			},
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
+			Ask::Annotate { target, bytes, name } => {
+				super::annotate::open(app, target, &bytes, &name);
+			},
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
 			Ask::Figure { svg, source } => lightbox::open_figure(app, svg, source),
 			Ask::Model { lang, source } => lightbox::open_model(app, &lang, source),

@@ -1296,6 +1296,17 @@ image's parent holds other blob images (a message's attachments), the viewer ste
 this one. The viewer title is `alt` (else `title`). A node with its own `click` action runs that instead. `builtin`
 images never zoom.
 
+**Annotate.** With the `annotate` action (`actions = { click = "annotate" }`, or in `dblclick` or `menu`), the image
+opens in Tern's annotator instead: the picture alone over the dimmed window with a bar of tools to draw on it with a
+pen and highlighter, type text, add arrows, boxes and ellipses, number steps, redact (pixelating the picture's own
+pixels under a box, so what it hides never reaches you) and crop it. Done (⌘⏎) sends a `change` for the node whose
+`value` is the result, the picture as cropped with the drawing over it (nothing drawn past its edges):
+`{ mime, data, w, h }`, `data` the base64 of a PNG (a JPEG for a big photo), `w` and `h` its pixels. Show it in place
+of the old picture (send it as a blob and set `blob`) and use its size from then on. Cancel sends nothing. Check the
+terminal feature `annotate` before you set the action:
+a Tern without it sends `annotate` to you as an action of yours, and its click no longer zooms. A surface already
+closed only zooms the picture; an image whose blob Tern does not hold sends the action to you.
+
 **SVG.** Tern draws the `svg`, `g`, `defs`, `linearGradient`, `stop`, `path`, `circle`, `line`, `rect`, `mask` and
 `text` elements; any other element (`script`, `foreignObject`, `image`, `use`, `title`, …) is dropped with its subtree.
 Attributes pass through as written, since nothing in an SVG runs or loads: presentation attributes (`fill`,
@@ -1323,8 +1334,9 @@ views only.
 
 **Children:** any nodes, drawn over the picture (see **Children** above).
 
-**Events:** none of its own. A click on a zoomable image runs the `zoom` action (it shows the viewer; your block
-receives nothing). Your own `actions` work as on any node and take precedence for `click`.
+**Events:** `change` with the annotated picture after its `annotate` action (above). A click on a zoomable image
+runs the `zoom` action (it shows the viewer; your block receives nothing). Your own `actions` work as on any node and
+take precedence for `click`.
 
 **Styling:**
 

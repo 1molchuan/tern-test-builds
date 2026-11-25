@@ -638,7 +638,10 @@ fn flavors(data: stencil_window::ClipboardData, picture: PictureAs) -> Vec<(Stri
 	if data.files.is_empty() {
 		out.extend(match picture {
 			PictureAs::Copied => self::picture(data.custom, data.image.as_ref()),
-			PictureAs::Png => data.image.as_ref().and_then(|image| encoded(image, false)),
+			PictureAs::Png => data
+				.image
+				.as_ref()
+				.and_then(|image| encoded(image.width, image.height, &image.pixels, false)),
 		});
 	}
 	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
@@ -675,7 +678,8 @@ fn picture(
 		.filter_map(|(_, bytes)| Some((super::attach::mime_of(&bytes)?, bytes)))
 		.collect();
 	let Some((first, bytes)) = copied.first() else {
-		return encoded(decoded?, true);
+		let decoded = decoded?;
+		return encoded(decoded.width, decoded.height, &decoded.pixels, true);
 	};
 	let jpeg = (*first == "image/png" && bytes.len() > BIG_PNG)
 		.then(|| copied.iter().position(|(mime, _)| *mime == "image/jpeg"))
@@ -684,23 +688,29 @@ fn picture(
 	Some((mime.to_owned(), bytes))
 }
 
-/// `image` encoded for a paste (MIME type, bytes): as a PNG, every pixel
+/// A `width`×`height` picture encoded for a program (MIME type, bytes): a
+/// paste, an annotated image ([`super::annotate`]). As a PNG, every pixel
 /// as it is. With `compact`, a PNG over [`BIG_PNG`] (a photo) gives way to
 /// a JPEG, as one copied does ([`picture`]), unless the image has
-/// transparency to lose. `None`, logged, when it does not encode.
-fn encoded(image: &stencil_window::Image, compact: bool) -> Option<(String, Vec<u8>)> {
-	let (width, height) = (image.width, image.height);
-	let pixels = image.pixels.get(..width as usize * height as usize)?;
+/// transparency to lose. `None`, logged, when it does not encode or
+/// `pixels` falls short of its size.
+pub(super) fn encoded(
+	width: u32,
+	height: u32,
+	pixels: &[stencil_color::Rgba8],
+	compact: bool,
+) -> Option<(String, Vec<u8>)> {
+	let pixels = pixels.get(..width as usize * height as usize)?;
 	let mut png = Vec::new();
 	if let Err(error) = stencil_image::encode_png(width, height, pixels, &mut png) {
-		tracing::warn!(%error, "the pasted image did not encode");
+		tracing::warn!(%error, "the picture did not encode");
 		return None;
 	}
 	if compact && png.len() > BIG_PNG && pixels.iter().all(|px| px.a() == u8::MAX) {
 		let mut jpeg = Vec::new();
 		match stencil_image::encode_jpeg(width, height, pixels, JPEG_QUALITY, &mut jpeg) {
 			Ok(()) => return Some((String::from("image/jpeg"), jpeg)),
-			Err(error) => tracing::warn!(%error, "the pasted photo stays a PNG"),
+			Err(error) => tracing::warn!(%error, "the photo stays a PNG"),
 		}
 	}
 	Some((String::from("image/png"), png))
@@ -1668,7 +1678,10 @@ mod tests {
 		assert_eq!(picture(copied, Some(&decoded)), Some((String::from("image/jpeg"), jpeg)));
 		// What is no picture programs read is passed over.
 		let copied = vec![(String::from("public.png"), b"not a picture".to_vec())];
-		assert_eq!(picture(copied, Some(&decoded)), encoded(&decoded, true));
+		assert_eq!(
+			picture(copied, Some(&decoded)),
+			encoded(decoded.width, decoded.height, &decoded.pixels, true)
+		);
 		assert_eq!(picture(Vec::new(), None), None);
 	}
 

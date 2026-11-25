@@ -58,8 +58,10 @@ use stencil_window::{Clipboard, ClipboardData};
 
 use super::{
 	Tern,
+	annotate::{self, Annotator},
 	keymap::CanvasChord,
 	phone_sheet::{self, Detent, Dismiss, Row, Spec},
+	stage::Stage,
 	touch::{self, Haptic},
 };
 use crate::{
@@ -228,12 +230,29 @@ impl CanvasBlockView {
 	}
 }
 
+/// Canvas `key`'s view: canvas block `key`'s, or the image annotator's
+/// ([`annotate::KEY`]), whose canvas the blocks' clipboard, menu and export
+/// paths serve too.
+fn view_of<'a>(stage: &'a Stage, annotator: &'a Annotator, key: u64) -> Option<&'a CanvasView> {
+	if key == annotate::KEY {
+		annotator.view()
+	} else {
+		stage.canvas(key).map(|v| &v.view)
+	}
+}
+
 impl CanvasHost for Tern {
 	fn canvas(&mut self, key: u64) -> Option<&mut CanvasView> {
+		if key == annotate::KEY {
+			return self.annotator.view_mut();
+		}
 		self.stage.canvas_mut(key).map(|v| &mut v.view)
 	}
 
 	fn canvas_event(&mut self, key: u64, event: CanvasEvent) {
+		if key == annotate::KEY && annotate::canvas_event(self, &event) {
+			return;
+		}
 		match event {
 			CanvasEvent::Changed(changes) => push(self, key, changes),
 			CanvasEvent::Menu { x, y, facts } => {
@@ -486,9 +505,13 @@ pub fn focused(app: &Tern) -> Option<u64> {
 		.map(|p| p.id)
 }
 
-/// The focused canvas block whose canvas holds the keys outside its text
-/// editor (and shows).
+/// The canvas holding the keys outside its text editor: the image
+/// annotator's while it shows (over every block), else the focused canvas
+/// block's (once it shows).
 fn keys_in(app: &Tern) -> Option<u64> {
+	if annotate::is_open(app) {
+		return annotate::holds_keys(app).then_some(annotate::KEY);
+	}
 	let id = focused(app)?;
 	let view = app.stage.canvas(id)?;
 	let f = app.ui.focused()?;
@@ -903,6 +926,11 @@ pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
 	}
 }
 
+/// The selection (empty: nothing selected) of canvas `id`.
+fn selection(app: &Tern, id: u64) -> Vec<stencil_canvas::model::Id> {
+	view_of(&app.stage, &app.annotator, id).map_or_default(|v| v.editor().selection().to_vec())
+}
+
 /// Page area `area` of block `id` as PNG bytes in the window's theme, at
 /// `scale` px per page unit: the shapes on the page's color.
 pub fn shot(app: &mut Tern, id: u64, area: DRect, scale: f32) -> Result<Vec<u8>, String> {
@@ -917,12 +945,12 @@ pub fn shot(app: &mut Tern, id: u64, area: DRect, scale: f32) -> Result<Vec<u8>,
 	export::png(editor.doc(), None, dark, &options, &mut ui.fonts, scale).map_err(|e| e.to_string())
 }
 
-/// The selection (`None`: nothing selected) of block `id` as PNG bytes in
-/// the window's theme, or the whole canvas when `ids` is `None`.
+/// Shapes `ids` of canvas `id` as PNG bytes in the window's theme, or the
+/// whole canvas when `ids` is `None`.
 fn png(app: &mut Tern, id: u64, ids: Option<&[stencil_canvas::model::Id]>) -> Option<Vec<u8>> {
 	let dark = app.theme == Theme::Dark;
-	let Tern { stage, ui, .. } = app;
-	let editor = stage.canvas(id)?.view.editor();
+	let Tern { stage, annotator, ui, .. } = app;
+	let editor = view_of(stage, annotator, id)?.editor();
 	export::png(editor.doc(), ids, dark, &export::Options::default(), &mut ui.fonts, export::SCALE)
 		.inspect_err(|error| tracing::debug!(%error, "canvas not rendered as PNG"))
 		.ok()
@@ -959,10 +987,11 @@ fn put_clip(app: &mut Tern, id: u64, clip: Clip, png_bytes: Option<Vec<u8>>) {
 	});
 }
 
-/// Copies block `id`'s selection; false when it isn't a canvas block, has
-/// nothing selected or its text editor holds the keys.
+/// Copies canvas `id`'s selection; false when it doesn't hold the keys
+/// ([`keys_in`]: its text editor has them, another canvas does, or it is
+/// no canvas) or has nothing selected.
 pub fn copy(app: &mut Tern, id: u64) -> bool {
-	if app.stage.canvas(id).is_none() || keys_in(app) != Some(id) {
+	if keys_in(app) != Some(id) {
 		return false;
 	}
 	let Some(clip) = CanvasView::copy(app, id) else {
@@ -972,11 +1001,11 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
-/// Cuts block `id`'s selection's unlocked shapes (their picture rendered
+/// Cuts canvas `id`'s selection's unlocked shapes (their picture rendered
 /// first); whether there were any.
 fn cut(app: &mut Tern, id: u64) -> bool {
-	let ids = app.stage.canvas(id).map_or_default(|v| {
-		let editor = v.view.editor();
+	let ids = view_of(&app.stage, &app.annotator, id).map_or_default(|v| {
+		let editor = v.editor();
 		let doc = editor.doc();
 		editor
 			.selection()
@@ -1232,16 +1261,14 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 #[cfg(wasm)]
 const fn export_dialog(_: &mut Tern, _: u64, _: Export) {}
 
-/// Block `id` as `what`: the selection (else the whole canvas) for the
+/// Canvas `id` as `what`: the selection (else the whole canvas) for the
 /// pictures, the whole canvas for the canvas file.
 #[cfg(native)]
 fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String> {
 	let dark = app.theme == Theme::Dark;
-	let Tern { stage, ui, .. } = app;
-	let editor = stage
-		.canvas(id)
-		.ok_or_else(|| String::from("The canvas block closed."))?
-		.view
+	let Tern { stage, annotator, ui, .. } = app;
+	let editor = view_of(stage, annotator, id)
+		.ok_or_else(|| String::from("The canvas closed."))?
 		.editor();
 	let selection = editor.selection().to_vec();
 	let ids = (!selection.is_empty()).then_some(selection.as_slice());
@@ -1277,13 +1304,10 @@ fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
 	}
 }
 
-/// Copy as PNG: block `id`'s selection (else the whole canvas) as a
+/// Copy as PNG: canvas `id`'s selection (else the whole canvas) as a
 /// picture on the pasteboard.
 fn copy_png(app: &mut Tern, id: u64) {
-	let selection = app
-		.stage
-		.canvas(id)
-		.map_or_default(|v| v.view.editor().selection().to_vec());
+	let selection = selection(app, id);
 	let ids = (!selection.is_empty()).then_some(selection.as_slice());
 	let Some(image) = png(app, id, ids).as_deref().and_then(bitmap) else {
 		stencil_kit::toast_level(
@@ -1343,17 +1367,17 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	items
 }
 
-/// Copy as SVG: block `id`'s selection (else the whole canvas) as SVG
+/// Copy as SVG: canvas `id`'s selection (else the whole canvas) as SVG
 /// markup on the pasteboard, as text (what design tools and code editors
 /// paste) and as an SVG image.
 fn copy_svg(app: &mut Tern, id: u64) {
 	let dark = app.theme == Theme::Dark;
 	let svg = {
-		let Tern { stage, ui, .. } = app;
-		let Some(view) = stage.canvas(id) else {
+		let Tern { stage, annotator, ui, .. } = app;
+		let Some(view) = view_of(stage, annotator, id) else {
 			return;
 		};
-		let editor = view.view.editor();
+		let editor = view.editor();
 		let selection = editor.selection().to_vec();
 		let ids = (!selection.is_empty()).then_some(selection.as_slice());
 		export::svg(editor.doc(), ids, dark, &export::Options::default(), &mut ui.fonts)
