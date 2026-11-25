@@ -716,7 +716,9 @@ mod runtime {
 			let path = home.path().join(".config/tern/environment.json");
 			let mut environment: EnvironmentFile =
 				serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-			environment.start = "printf started > started".to_owned();
+			// The presence of the marker signals completion, not just shell
+			// redirection.
+			environment.start = "printf started > started.tmp && mv started.tmp started".to_owned();
 			json_file(&path, &environment, false).unwrap();
 			start_applied_environment(home.path(), &log).unwrap();
 			assert!(!log.exists());

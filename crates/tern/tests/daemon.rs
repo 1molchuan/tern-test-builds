@@ -530,7 +530,7 @@ if [ -e "$here/ran" ]; then
 	echo restored
 	prompt
 	IFS= read -r line
-	printf '%s\n' "$line" > "$here/typed"
+	printf '%s\n' "$line" > "$here/typed.tmp" && mv "$here/typed.tmp" "$here/typed"
 	exec sleep 30
 fi
 : > "$here/ran"
