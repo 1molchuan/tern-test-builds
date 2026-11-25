@@ -515,6 +515,14 @@ impl Document {
 		found
 	}
 
+	/// Whether the last layout pass rendered `node`: `false` below a
+	/// `display: none` element, inside the contents `content-visibility`
+	/// skips, and for a node never laid out. Unless a layout ran since, this
+	/// is whether the last frame could show it.
+	pub fn rendered(&self, node: NodeId) -> bool {
+		self.nodes[node].layout.data.visible
+	}
+
 	/// Whether layout-dependent callbacks can read real content geometry,
 	/// rather than a skipped placeholder or an element outside the render tree.
 	pub fn layout_ready(&self, node: NodeId) -> bool {

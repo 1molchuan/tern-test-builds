@@ -21,7 +21,10 @@
 //! easing. Stagger is a fraction of the complete run and is compressed for long
 //! text so progress 1 always finishes every cluster. Removing the effect class
 //! releases old runs immediately. Reduced motion shows the committed final
-//! text.
+//! text, as does text changed on a node the last layout did not render (a
+//! `display: none` ancestor, skipped `content-visibility` contents): nothing
+//! of it was on screen to move from, so no styles resolve and nothing lays
+//! out early for it.
 //!
 //! The APIs of [`DocumentGlyphEffects`] work on a [`Document`] and on a `Ui`
 //! (through its document). Indices follow shaped glyph paint order
@@ -1633,7 +1636,8 @@ fn change_glyph_text(
 			!css.controlled && css_duration(&doc.node(css.owner).style().computed) <= 0.0
 		},
 	};
-	if doc.reduced_motion || instant || state(doc).is_none() {
+	// A node the last layout did not render shows nothing to move from.
+	if doc.reduced_motion || instant || state(doc).is_none() || !doc.rendered(node) {
 		doc.clear_glyph_effects(node);
 		doc.commit_text(node, value);
 		return;
@@ -1962,6 +1966,14 @@ fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) 
 		|| glyphs.css_nodes.contains(&node);
 	if !has_layout {
 		return false;
+	}
+	// A hidden owner (its tab's pane `display: none` last frame) showed none
+	// of its old glyphs: commit at once rather than resolve its path and
+	// lay the document out to capture nothing.
+	if !doc.rendered(node) {
+		doc.clear_glyph_effects(node);
+		doc.commit_text(node, value);
+		return true;
 	}
 	// Current styles need no resolution. Pending ones are resolved only on a
 	// path that may hold an owner: the index reads live DOM features
@@ -2453,6 +2465,53 @@ mod tests {
 		assert_eq!(matched, &[Some(1), Some(2), Some(0)]);
 		assert_eq!(used, &[true, true, true, false]);
 		assert_eq!(old.clusters[3].text, "!");
+	}
+
+	#[test]
+	fn css_owner_hidden_last_frame_commits_without_resolving_or_flushing() {
+		let (mut doc, parent) = label("");
+		assert!(
+			doc.add_sheet(
+				"hidden-tab.css",
+				r"
+			.off { display: none }
+			.count { -stencil-text-effect: numeric; -stencil-text-duration: 100ms }
+		"
+			)
+			.is_empty()
+		);
+		let pane = doc.create(Tag::Div);
+		doc.append(parent, pane);
+		let hidden = doc.create(Tag::Div);
+		doc.append(pane, hidden);
+		doc.add_class(hidden, "count");
+		doc.set_text(hidden, "1");
+		let shown = doc.create(Tag::Div);
+		doc.append(parent, shown);
+		doc.add_class(shown, "count");
+		doc.set_text(shown, "1");
+		doc.flush();
+		assert!(glyphs(&doc).css_nodes.contains(&hidden));
+		// Its tab hides for a frame, then shows again: the reveal is pending
+		// when the hidden counter's text changes.
+		doc.add_class(pane, "off");
+		doc.flush();
+		doc.remove_class(pane, "off");
+		doc.take_flush_times();
+		glyphs(&doc).forced_resolutions.set(0);
+
+		doc.set_text(hidden, "2");
+		assert_eq!(doc.text_content(hidden), "2");
+		assert_eq!(doc.take_flush_times().flushes, 0, "nothing to capture: no layout");
+		assert_eq!(glyphs(&doc).forced_resolutions.get(), 0, "no style resolution");
+		assert!(!glyphs(&doc).morphs.contains_key(&hidden));
+		assert!(!doc.glyph_effects_active(hidden));
+
+		doc.set_text(shown, "2");
+		assert!(doc.glyph_effects_active(shown), "a counter on screen still rolls");
+		doc.flush();
+		assert!(!doc.glyph_effects_active(hidden));
+		assert!(glyphs(&doc).entries.contains_key(&shown));
 	}
 
 	#[test]
