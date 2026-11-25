@@ -21,7 +21,7 @@ use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
 	settings::{
-		self, BlockKind, Headings, Layout, PaneHeaders, TabOrientation, ThemePref,
+		self, BlockKind, FocusEdge, Headings, Layout, PaneHeaders, TabOrientation, ThemePref,
 		prompt::Part as PromptPart,
 	},
 	widgets::Look,
@@ -3137,16 +3137,20 @@ pub fn select_all(app: &mut Tern) -> bool {
 /// [`settings::Settings::focus_enters_files`] is on: ← from a block along
 /// that edge goes into it while it shows. → from it goes back to the block
 /// along that edge focused last, either way. With nothing further that
-/// way, a move along the tab list (←/→ under tabs along the top, ↑/↓ beside
-/// side tabs) selects the previous or next tab while
-/// [`settings::Settings::focus_crosses_tabs`] is on
-/// ([`Session::cross_tab`](crate::session::Session::cross_tab)).
+/// way, [`settings::Settings::focus_edge`] decides: a move along the tab
+/// list (←/→ under tabs along the top, ↑/↓ beside side tabs) selects the
+/// previous or next tab
+/// ([`Session::cross_tab`](crate::session::Session::cross_tab)), or focus
+/// wraps to the opposite edge of the tab
+/// ([`Session::focus_wrap`](crate::session::Session::focus_wrap)).
 pub fn focus_dir(app: &mut Tern, dir: Dir) {
 	if super::files::has_focus(app) {
 		let moved = if dir == Dir::Right {
 			app.session.focus_edge(Dir::Left)
 		} else {
-			crosses_tabs(app, dir) && app.session.cross_tab(dir)
+			app.session.settings.focus_edge == FocusEdge::Tab
+				&& along_tabs(app, dir)
+				&& app.session.cross_tab(dir)
 		};
 		if moved {
 			app.ui.blur();
@@ -3160,21 +3164,26 @@ pub fn focus_dir(app: &mut Tern, dir: Dir) {
 	} else if dir == Dir::Left && app.session.settings.focus_enters_files && super::files::shows(app)
 	{
 		super::files::enter(app);
-	} else if crosses_tabs(app, dir) && app.session.cross_tab(dir) {
-		app.render();
+	} else {
+		let moved = match app.session.settings.focus_edge {
+			FocusEdge::Stop => false,
+			FocusEdge::Tab => along_tabs(app, dir) && app.session.cross_tab(dir),
+			FocusEdge::Wrap => app.session.focus_wrap(dir),
+		};
+		if moved {
+			app.render();
+		}
 	}
 }
 
-/// Whether a focus move in direction `dir` that finds nothing goes on to
-/// the next tab: [`settings::Settings::focus_crosses_tabs`] is on and `dir`
-/// runs along the tab list.
-fn crosses_tabs(app: &Tern, dir: Dir) -> bool {
+/// Whether `dir` runs along the tab list.
+fn along_tabs(app: &Tern, dir: Dir) -> bool {
 	let along = if vtabs::vertical(app) {
 		Axis::Column
 	} else {
 		Axis::Row
 	};
-	app.session.settings.focus_crosses_tabs && dir.axis() == along
+	dir.axis() == along
 }
 
 /// Moves the focused pane's nearest divider in direction `dir`.

@@ -799,14 +799,36 @@ impl Node {
 	/// is more recent, 0 never focused). Going one way and back then returns
 	/// to the pane left, whatever the overlaps of a T-junction.
 	pub fn neighbor_by(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
-		let (panes, _) = self.layout(FULL);
-		let r = panes.iter().find(|(id, _)| *id == from)?.1;
-		let touches = |o: Rect| match dir {
+		self.neighbor_touching(from, dir, recency, |r, o| match dir {
 			Dir::Left => (o.x + o.w - r.x).abs() < EPS,
 			Dir::Right => (r.x + r.w - o.x).abs() < EPS,
 			Dir::Up => (o.y + o.h - r.y).abs() < EPS,
 			Dir::Down => (r.y + r.h - o.y).abs() < EPS,
-		};
+		})
+	}
+
+	/// The pane on the opposite edge, aligned with `from`, for a focus move
+	/// that wraps around the tab.
+	pub fn wrap_neighbor(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
+		self.neighbor_touching(from, dir, recency, |_, o| match dir {
+			Dir::Left => (o.x + o.w - 1.0).abs() < EPS,
+			Dir::Right => o.x < EPS,
+			Dir::Up => (o.y + o.h - 1.0).abs() < EPS,
+			Dir::Down => o.y < EPS,
+		})
+	}
+
+	/// [`Self::neighbor_by`] over the panes `touches(from's rect, candidate)`
+	/// accepts.
+	fn neighbor_touching(
+		&self,
+		from: u64,
+		dir: Dir,
+		recency: impl Fn(u64) -> usize,
+		touches: impl Fn(Rect, Rect) -> bool,
+	) -> Option<u64> {
+		let (panes, _) = self.layout(FULL);
+		let r = panes.iter().find(|(id, _)| *id == from)?.1;
 		let overlap = |o: Rect| match dir.axis() {
 			Axis::Row => (r.y + r.h).min(o.y + o.h) - r.y.max(o.y),
 			Axis::Column => (r.x + r.w).min(o.x + o.w) - r.x.max(o.x),
@@ -820,7 +842,7 @@ impl Node {
 		panes
 			.iter()
 			.rev()
-			.filter(|(id, o)| *id != from && touches(*o) && overlap(*o) > EPS)
+			.filter(|(id, o)| *id != from && touches(r, *o) && overlap(*o) > EPS)
 			.max_by(|(a_id, a), (b_id, b)| {
 				recency(*a_id)
 					.cmp(&recency(*b_id))

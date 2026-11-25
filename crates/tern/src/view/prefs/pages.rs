@@ -11,8 +11,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AutoSave, BrowserData, ConfirmClose, CrossSessionClick, FrameRate, LinkClick,
-		LinkTarget, Msaa, NewBlocks, Permission, TabDir,
+		self, AutoSave, BrowserData, ConfirmClose, CrossSessionClick, FocusEdge, FrameRate,
+		LinkClick, LinkTarget, Msaa, NewBlocks, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -135,14 +135,16 @@ pub fn general(app: &mut Tern) {
 	);
 	#[cfg(desktop)]
 	start_folder(app, sec);
-	switch(
+	segmented(
 		app,
 		sec,
-		"Move focus past the edge to the next tab",
-		"Moving focus further towards the window's edge from a block along it selects the previous \
-		 or next tab: ← and → with tabs along the top, ↑ and ↓ with side tabs.",
-		|s| s.focus_crosses_tabs,
-		|s, v| s.focus_crosses_tabs = v,
+		"At the edge of a tab",
+		"What moving focus further towards a tab's edge does. Next tab goes to the previous or next \
+		 tab (← and → with tabs along the top, ↑ and ↓ with side tabs) and stops at the first and \
+		 last; Wrap around loops to the block on the opposite edge.",
+		&[(FocusEdge::Stop, "Stay"), (FocusEdge::Tab, "Next tab"), (FocusEdge::Wrap, "Wrap around")],
+		|s| s.focus_edge,
+		|s, v| s.focus_edge = v,
 	);
 	switch(
 		app,

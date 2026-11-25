@@ -136,8 +136,35 @@ fn crossing_tabs_lands_on_the_block_along_the_edge_it_enters() {
 	assert_eq!(s.focus_id(), Some(first), "the next tab's block along its left edge");
 	assert!(s.cross_tab(Dir::Left));
 	assert_eq!(s.focus_id(), Some(right), "the edge it comes in from, not the tab's focus");
-	assert!(s.cross_tab(Dir::Left), "wraps past the first tab");
+	assert!(!s.cross_tab(Dir::Left), "stops at the first tab");
+	assert_eq!(s.nav.active, 0);
+	assert!(s.cross_tab(Dir::Right));
+	assert!(!s.cross_tab(Dir::Right), "stops at the last tab");
 	assert_eq!(s.nav.active, 1);
+}
+
+#[test]
+fn wrapping_focus_stays_in_the_same_row_or_column() {
+	let mut s = session();
+	let top_left = s.focus_id().expect("a pane");
+	s.split(Axis::Column);
+	let bottom_left = s.focus_id().expect("a pane");
+	s.focus(top_left);
+	s.split(Axis::Row);
+	let top_right = s.focus_id().expect("a pane");
+	s.focus(bottom_left);
+	s.split(Axis::Row);
+	let bottom_right = s.focus_id().expect("a pane");
+
+	s.focus(top_left);
+	assert!(s.focus_wrap(Dir::Left));
+	assert_eq!(s.focus_id(), Some(top_right));
+	assert!(s.focus_wrap(Dir::Up));
+	assert_eq!(s.focus_id(), Some(bottom_right));
+	assert!(s.focus_wrap(Dir::Right));
+	assert_eq!(s.focus_id(), Some(bottom_left));
+	assert!(s.focus_wrap(Dir::Down));
+	assert_eq!(s.focus_id(), Some(top_left));
 }
 
 #[test]

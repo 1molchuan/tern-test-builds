@@ -239,6 +239,26 @@ pub enum NewBlocks {
 	Ask,
 }
 
+/// What the focus keys do at a tab's edge ([`Settings::focus_edge`]).
+///
+/// Scenarios spell it by its word (`focus-edge wrap`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+pub enum FocusEdge {
+	/// Focus stays where it is: the default.
+	#[default]
+	#[op("stop")]
+	Stop,
+	/// Focus goes on to the previous or next tab, stopping at the first and
+	/// last ([`Session::cross_tab`](crate::session::Session::cross_tab)).
+	#[op("tab")]
+	Tab,
+	/// Focus loops round to the block on the tab's opposite edge in the same
+	/// row or column, like Mario leaving one side of the screen
+	/// ([`Session::focus_wrap`](crate::session::Session::focus_wrap)).
+	#[op("wrap")]
+	Wrap,
+}
+
 impl NewBlocks {
 	/// The kind of block it opens straight away; `None` for [`Self::Ask`].
 	pub const fn kind(self) -> Option<BlockKind> {

@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **At the edge of a tab** (Settings › General, replaces Move focus past the edge to the next tab): moving focus past a tab's edge can stay, go to the next tab (which now stops at the first and last tab instead of looping) or wrap around to the block on the opposite edge; a switch you turned on before goes back to Stay
 - New blocks and parked panes fill a tab in tidy rows: side by side while each keeps about 800px, then a full-width row below, up to three across and two down
 - The palette, pickers and dialogs sit on evenly tinted glass without the corner glow: the selected row and the main button carry the accent, and palette and picker corners are tighter
 

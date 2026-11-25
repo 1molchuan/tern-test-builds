@@ -21,9 +21,9 @@ pub use layout::{Layout, PaneHeaders, ProgramSettings, TabOrientation};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
-	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, LENSES_ENV,
-	MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar, TabDir, acp_var,
-	pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
+	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
+	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar, TabDir,
+	acp_var, pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
 };
 use stencil_kit::cell::CellAdjust;
 use stencil_macros::Sides;
@@ -507,13 +507,12 @@ pub struct Settings {
 	/// across sessions). Tabs along the top keep the current session's
 	/// numbers: [`Session::numbered_tabs`](crate::session::Session).
 	pub global_tab_numbers:      bool,
-	/// The focus keys go on to the next tab: moving focus further towards
-	/// the window's edge from a block along it selects the previous or next
-	/// tab and focuses its block along the edge it comes in from (Settings ›
-	/// General › Move focus past the edge to the next tab). ← and → move
-	/// between tabs along the top, ↑ and ↓ between side tabs
+	/// What moving focus further towards the tab's edge does (Settings ›
+	/// General › At the edge of a tab): stay, go on to the previous or next
+	/// tab (← and → between tabs along the top, ↑ and ↓ between side tabs;
+	/// the first and last tab stop it), or wrap to the opposite edge
 	/// (`view::commands::focus_dir`).
-	pub focus_crosses_tabs:      bool,
+	pub focus_edge:              FocusEdge,
 	/// The Files pane is the left edge's neighbor for the focus keys: moving
 	/// focus left from a block along the stage's left edge focuses it while
 	/// it shows (Settings › General › Move focus left into Files). Off, the
@@ -1051,7 +1050,7 @@ impl Default for Settings {
 			tabs_autohide:           false,
 			wheel_tabs:              false,
 			global_tab_numbers:      false,
-			focus_crosses_tabs:      false,
+			focus_edge:              FocusEdge::default(),
 			focus_enters_files:      true,
 			program_icons:           BTreeMap::new(),
 			system_title_bar:        false,

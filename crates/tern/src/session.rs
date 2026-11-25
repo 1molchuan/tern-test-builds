@@ -2369,6 +2369,15 @@ impl Session {
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 
+	/// Wraps focus to an aligned pane on the opposite edge of the active tab.
+	pub fn focus_wrap(&mut self, dir: Dir) -> bool {
+		let next = self.tab().and_then(|t| {
+			t.root
+				.wrap_neighbor(t.focused_leaf(), dir, |id| self.focus_recency(id))
+		});
+		next.inspect(|&id| self.focus(id)).is_some()
+	}
+
 	/// Focuses the active tab's block along its `side` edge, coming into the
 	/// tab from there (the Files pane is left of every tab): the focused
 	/// block when it is along that edge or zoomed, else the one along it
@@ -2386,13 +2395,20 @@ impl Session {
 	}
 
 	/// Selects the current space's tab before the active one (`dir` left or
-	/// up) or after it (right or down), wrapping, and focuses its block along
+	/// up) or after it (right or down), and focuses its block along
 	/// the edge focus comes in from ([`Self::focus_edge`]): the focus keys
-	/// going on past a tab's edge ([`Settings::focus_crosses_tabs`]). False
-	/// when the space has no other tab.
+	/// going on past a tab's edge ([`FocusEdge::Tab`]). False
+	/// when there is no tab in that direction.
 	pub fn cross_tab(&mut self, dir: Dir) -> bool {
-		let step = if dir.forward() { 1 } else { -1 };
-		let Some(index) = self.cycled_tab(step).filter(|&i| i != self.nav.active) else {
+		let (tabs, Some(at)) = self.space_position() else {
+			return false;
+		};
+		let next = if dir.forward() {
+			at.checked_add(1)
+		} else {
+			at.checked_sub(1)
+		};
+		let Some(index) = next.and_then(|i| tabs.get(i)).copied() else {
 			return false;
 		};
 		self.select_tab(index);
