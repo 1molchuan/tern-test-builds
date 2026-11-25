@@ -1222,7 +1222,7 @@ impl StencilView {
 		self.with_client(|app, host| app.attached(host));
 		self.notify_resize(false);
 		iv.opening.set(false);
-		iv.accessibility.announce(self);
+		iv.accessibility.attached(self);
 	}
 
 	/// Whether the view is inside the `attach` of a window that shows once

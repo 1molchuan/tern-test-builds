@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 - Watching omp stream a long file into a code block no longer keeps your CPU busy
 - Long code blocks no longer stutter as they stream or scroll while VoiceOver or another app that reads the screen is running
 
+#### macOS
+
+- Apps and agents reading Tern's window through macOS accessibility see it whole from their first read, and Tern stops spending CPU on them seconds after their last read
+
 ### Fixed
 
 - The desktop pet recognizes more model providers and counts working subagents without reacting when they yield

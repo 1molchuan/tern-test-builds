@@ -213,6 +213,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::Menu(_)
 		| Event::MenuClosed
 		| Event::AccessibilityActive(_)
+		| Event::AccessibilityRead { .. }
 		| Event::AccessibilityAction(_)
 		| Event::Dialog { .. }
 		| Event::OpenFiles(_)

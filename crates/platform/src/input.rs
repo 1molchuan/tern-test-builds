@@ -309,6 +309,16 @@ pub enum Event {
 	/// [`Host::update_accessibility`](crate::Host::update_accessibility);
 	/// the first update after activation must be a complete tree.
 	AccessibilityActive(bool),
+	/// A client is about to read the window's accessibility tree (macOS):
+	/// push what changed since the last update through
+	/// [`Host::update_accessibility`](crate::Host::update_accessibility)
+	/// before returning, so the read sees the window as it is. Between reads
+	/// the host asks for updates every frame only briefly
+	/// ([`Host::accessibility_active`](crate::Host::accessibility_active)).
+	AccessibilityRead {
+		/// The platform holds no tree of the app's yet: send a complete one.
+		full: bool,
+	},
 	/// An assistive technology asked for an action on a node of the window's
 	/// accessibility tree (press, focus, scroll, set value, …).
 	AccessibilityAction(accesskit::ActionRequest),

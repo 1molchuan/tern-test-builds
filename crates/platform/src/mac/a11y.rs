@@ -2,21 +2,21 @@
 //! exposes the app's AccessKit tree to `VoiceOver` and other `NSAccessibility`
 //! clients.
 //!
-//! - Activation: the view forwards `accessibilityChildren`,
-//!   `accessibilityFocusedUIElement` and `accessibilityHitTest:` to the
-//!   adapter. The first of them marks the window active and answers with
-//!   AccessKit's placeholder tree; right after (asynchronously, on the main
-//!   queue) the app receives `Event::AccessibilityActive(true)` and a frame, in
-//!   which it pushes its full tree. The adapter has no way back to inactive:
-//!   once an assistive technology asked, the window stays active until it
-//!   closes. Any accessibility client asks this way, not only `VoiceOver`:
-//!   window managers, launchers, text expanders and password managers read the
-//!   focused element of every app, so most windows end up active. Which client
-//!   it is, whether it still listens and what it reads off AccessKit's own
-//!   nodes afterwards cannot be told from here, so nothing is ever held back
-//!   for a quiet client; before the first request the app builds no tree at all
-//!   ([`Accessibility::is_active`]), after it the app bounds the cost by
-//!   coalescing its updates.
+//! - Reads: the view forwards `accessibilityChildren`,
+//!   `accessibilityFocusedUIElement` and `accessibilityHitTest:`, where every
+//!   client starts a read (agents walking the window, launchers and window
+//!   managers asking for the focused element), to the adapter. Before
+//!   answering, the app gets [`Event::AccessibilityRead`] and pushes what
+//!   changed since its last update, so the read sees the window as it is. The
+//!   first read activates the adapter: the app's complete tree, built in that
+//!   event, is the adapter's initial tree (AccessKit's placeholder only when
+//!   the app is mid-callback; the event then follows once it returns).
+//! - The adapter has no way back to inactive, and clients that read once (a
+//!   launcher asking for the focused element) never say they left. So the app
+//!   keeps the tree current every frame only for [`QUIET`] after a read
+//!   ([`Accessibility::is_active`]); then it stops, and the next read catches
+//!   the adapter up. A client holding nodes it read and reading them again
+//!   without going through the view sees them as of the last update.
 //! - Updates ([`Host::update_accessibility`](crate::Host::update_accessibility))
 //!   arrive in view points; AccessKit's macOS adapter expects backing pixels
 //!   (top-left origin in the flipped view), so the root node gets a
@@ -32,6 +32,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
+	time::{Duration, Instant},
 };
 
 use accesskit::{
@@ -39,11 +40,15 @@ use accesskit::{
 };
 use accesskit_macos::{Adapter, QueuedEvents};
 use dispatch2::{DispatchQueue, MainThreadBound};
-use objc2::{MainThreadOnly, Message, rc::Weak, runtime::AnyObject};
+use objc2::{MainThreadOnly, rc::Weak, runtime::AnyObject};
 use objc2_foundation::{MainThreadMarker, NSPoint};
 
 use super::view::StencilView;
 use crate::Event;
+
+/// How long after a client's last read the app keeps the tree current every
+/// frame.
+const QUIET: Duration = Duration::from_secs(5);
 
 /// A view's accessibility state: the adapter and what the host adds to the
 /// app's tree updates.
@@ -51,10 +56,17 @@ pub struct Accessibility {
 	/// The adapter; `None` before the view is initialized and after its
 	/// window closed.
 	adapter:    RefCell<Option<Adapter>>,
-	/// An assistive technology activated the adapter.
+	/// A client activated the adapter.
 	active:     Cell<bool>,
-	/// The activation has not been delivered to the app yet.
-	announce:   Cell<bool>,
+	/// When a client last started a read.
+	read:       Cell<Option<Instant>>,
+	/// The app builds the complete tree for the activation under way.
+	collecting: Cell<bool>,
+	/// That tree, taken by [`Activation`].
+	initial:    RefCell<Option<TreeUpdate>>,
+	/// The adapter is raising its events: the reads they make of the view
+	/// are the adapter's own, not a client's.
+	raising:    Cell<bool>,
 	/// The adapter holds its placeholder tree: only a complete tree may
 	/// replace it.
 	needs_full: Cell<bool>,
@@ -75,7 +87,10 @@ impl Accessibility {
 		Self {
 			adapter:    RefCell::new(None),
 			active:     Cell::new(false),
-			announce:   Cell::new(false),
+			read:       Cell::new(None),
+			collecting: Cell::new(false),
+			initial:    RefCell::new(None),
+			raising:    Cell::new(false),
 			needs_full: Cell::new(false),
 			root:       RefCell::new(None),
 			focus:      Cell::new(None),
@@ -99,7 +114,7 @@ impl Accessibility {
 	/// destroyed.
 	pub fn close(&self) {
 		self.active.set(false);
-		self.announce.set(false);
+		self.read.set(None);
 		let adapter = self
 			.adapter
 			.try_borrow_mut()
@@ -108,9 +123,10 @@ impl Accessibility {
 		drop(adapter);
 	}
 
-	/// Whether an assistive technology activated the adapter.
-	pub const fn is_active(&self) -> bool {
-		self.active.get()
+	/// Whether the app keeps the tree current every frame: a client
+	/// activated the adapter and read within the last [`QUIET`].
+	pub fn is_active(&self) -> bool {
+		self.active.get() && self.read.get().is_some_and(|at| at.elapsed() < QUIET)
 	}
 
 	/// `accessibilityChildren`: the tree's root, or `None` without an adapter
@@ -133,9 +149,14 @@ impl Accessibility {
 	}
 
 	/// Applies the app's `update` (view points) while active, converting its
-	/// root to the adapter's backing pixels. Updates after an activation are
-	/// dropped until a complete tree replaces the placeholder.
+	/// root to the adapter's backing pixels; keeps it as the initial tree of
+	/// an activation under way ([`Self::read`]). Updates after an activation
+	/// are dropped until a complete tree replaces the placeholder.
 	pub fn update(&self, view: &StencilView, update: TreeUpdate) {
+		if self.collecting.get() {
+			self.initial.replace(Some(update));
+			return;
+		}
 		if !self.active.get() || (self.needs_full.get() && update.tree.is_none()) {
 			return;
 		}
@@ -169,40 +190,52 @@ impl Accessibility {
 			.try_borrow_mut()
 			.ok()
 			.and_then(|mut adapter| adapter.as_mut()?.update_view_focus_state(focused));
-		raise(events);
+		self.raise(events);
 	}
 
-	/// Delivers a pending activation to `view`'s app, with a frame to push
-	/// the full tree in; kept pending until the app is attached.
-	pub fn announce(&self, view: &StencilView) {
-		if view.is_attached() && self.announce.replace(false) {
-			view.dispatch(Event::AccessibilityActive(true));
-			view.request_frame();
+	/// The app attached to `view`: a client that read before replaces the
+	/// placeholder it got with the app's complete tree.
+	pub fn attached(&self, view: &StencilView) {
+		if self.active.get() && self.needs_full.get() {
+			view.dispatch(Event::AccessibilityRead { full: true });
 		}
 	}
 
-	/// Runs `f` with the adapter and an activation handler; `None` without an
-	/// adapter or while it is in use. Schedules the activation's delivery
-	/// when `f` activated the adapter.
+	/// A client starts a read: the app pushes what changed since its last
+	/// update ([`Event::AccessibilityRead`]), before an activation its
+	/// complete tree, kept for [`Activation`]. Mid-callback the event waits
+	/// for the app to return, and the read sees the last update.
+	fn read(&self, view: &StencilView) {
+		if self.raising.get() {
+			return;
+		}
+		self.read.set(Some(Instant::now()));
+		let active = self.active.get();
+		// Mid-callback the event waits: its complete tree then replaces the
+		// placeholder.
+		self.collecting.set(!active);
+		view.dispatch(Event::AccessibilityRead { full: !active || self.needs_full.get() });
+		self.collecting.set(false);
+	}
+
+	/// Runs `f` with the adapter and an activation handler, after the app
+	/// brought the tree current for the read `f` makes ([`Self::read`]);
+	/// `None` without an adapter or while it is in use.
 	fn with_adapter<R>(
 		&self,
 		view: &StencilView,
 		f: impl FnOnce(&mut Adapter, &mut Activation<'_>) -> R,
 	) -> Option<R> {
-		let mut activation = Activation { a11y: self, activated: false };
-		let result = {
-			let mut adapter = self.adapter.try_borrow_mut().ok()?;
-			f(adapter.as_mut()?, &mut activation)
-		};
-		if activation.activated {
-			let view = MainThreadBound::new(view.retain(), view.mtm());
-			DispatchQueue::main().exec_async(move || {
-				if let Some(mtm) = MainThreadMarker::new() {
-					let view = view.get(mtm);
-					view.accessibility().announce(view);
-				}
-			});
+		if self.adapter.try_borrow().ok()?.is_none() {
+			return None;
 		}
+		self.read(view);
+		let mut activation = Activation { a11y: self, scale: backing_scale(view) };
+		let mut adapter = self.adapter.try_borrow_mut().ok()?;
+		let result = f(adapter.as_mut()?, &mut activation);
+		// An activation took the initial tree; a read that activated nothing
+		// built none.
+		self.initial.take();
 		Some(result)
 	}
 
@@ -219,8 +252,18 @@ impl Accessibility {
 			};
 			adapter.update_if_active(|| update)
 		};
-		raise(events);
+		self.raise(events);
 		true
+	}
+
+	/// Raises the adapter's queued events, if any, marking the reads of the
+	/// view they make as the adapter's own.
+	fn raise(&self, events: Option<QueuedEvents>) {
+		if let Some(events) = events {
+			self.raising.set(true);
+			events.raise();
+			self.raising.set(false);
+		}
 	}
 
 	/// `update` with the backing-scale transform on its root node (or the
@@ -256,23 +299,23 @@ impl Accessibility {
 	}
 }
 
-/// The adapter's [`ActivationHandler`]: the tree is built by the app in its
-/// next frame, so it answers with AccessKit's placeholder and records the
-/// activation.
+/// The adapter's [`ActivationHandler`]: answers with the complete tree the
+/// app built for the read activating it ([`Accessibility::read`]), else
+/// AccessKit's placeholder until the app's queued read replaces it.
 struct Activation<'a> {
 	/// The view's accessibility state.
-	a11y:      &'a Accessibility,
-	/// The adapter asked for the initial tree during this call.
-	activated: bool,
+	a11y:  &'a Accessibility,
+	/// The view's backing scale.
+	scale: f64,
 }
 
 impl ActivationHandler for Activation<'_> {
 	fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-		self.a11y.active.set(true);
-		self.a11y.needs_full.set(true);
-		self.a11y.announce.set(true);
-		self.activated = true;
-		None
+		let a11y = self.a11y;
+		a11y.active.set(true);
+		let initial = a11y.initial.take();
+		a11y.needs_full.set(initial.is_none());
+		initial.map(|update| a11y.scaled(update, self.scale))
 	}
 }
 
@@ -297,13 +340,6 @@ impl ActionHandler for Actions {
 				view.get(mtm).dispatch(Event::AccessibilityAction(request));
 			}
 		});
-	}
-}
-
-/// Raises the adapter's queued events, if any.
-fn raise(events: Option<QueuedEvents>) {
-	if let Some(events) = events {
-		events.raise();
 	}
 }
 

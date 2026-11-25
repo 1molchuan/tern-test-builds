@@ -1325,6 +1325,30 @@ impl<D: Doc> DocWindow<D> {
 		handled
 	}
 
+	/// Hands the host the accessibility changes since the last update (the
+	/// complete tree with `full`), if any.
+	fn send_accessibility(&mut self, host: &mut Host, full: bool) {
+		let _a11y = tracing::trace_span!("accessibility", full).entered();
+		self.a11y_sent = self.now;
+		self.a11y_due = None;
+		let title = Some(self.title.as_str());
+		if let Some(update) = self.doc.ui().accessibility_update(title, full) {
+			host.update_accessibility(update);
+		}
+	}
+
+	/// A client is about to read the accessibility tree
+	/// ([`Event::AccessibilityRead`]): the tree it reads is the document as
+	/// it is now, laid out first if it changed since the last frame.
+	fn read_accessibility(&mut self, host: &mut Host, full: bool) {
+		let ui = self.doc.ui();
+		if ui.needs_flush() {
+			ui.flush();
+		}
+		self.a11y_full &= !full;
+		self.send_accessibility(host, full);
+	}
+
 	/// [`PlatformApp::event`] for events the document may handle: presses
 	/// on `app-region: drag` areas move the window (a double click zooms it
 	/// like a titlebar). `time` is the event's host time, when known.
@@ -2296,11 +2320,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 					},
 				};
 			if send {
-				let _a11y = tracing::trace_span!("accessibility", full).entered();
-				self.a11y_sent = self.now;
-				if let Some(update) = ui.accessibility_update(title, full) {
-					host.update_accessibility(update);
-				}
+				self.send_accessibility(host, full);
 			}
 		} else if !host.accessibility_active() {
 			self.a11y_due = None;
@@ -2354,6 +2374,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
 		if matches!(self.setup, Setup::Refused) {
 			return false;
+		}
+		// A client reading the tree is no input: nothing else runs for it.
+		if let Event::AccessibilityRead { full } = event {
+			self.read_accessibility(host, full);
+			return true;
 		}
 		let injected = self.injecting;
 		crate::tap::send(self.tap, || crate::tap::Tapped::Event { event: event.clone(), injected });

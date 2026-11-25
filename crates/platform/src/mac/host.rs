@@ -793,10 +793,10 @@ impl Host {
 	/// Automation client asked; web: always true — browsers don't reveal
 	/// screen readers).
 	///
-	/// macOS: activation is announced by
-	/// [`Event::AccessibilityActive`](crate::Event::AccessibilityActive)
-	/// `(true)` followed by a frame; it lasts until the window closes
-	/// (AccessKit's macOS adapter never deactivates).
+	/// macOS: a client read the tree within the last few seconds; every read
+	/// first brings it current through
+	/// [`Event::AccessibilityRead`](crate::Event::AccessibilityRead), the first
+	/// one with the complete tree.
 	pub fn accessibility_active(&self) -> bool {
 		self.view.accessibility().is_active()
 	}
