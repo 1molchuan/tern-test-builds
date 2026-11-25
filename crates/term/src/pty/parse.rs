@@ -69,9 +69,10 @@ const JOB_SLICE: Duration = Duration::from_millis(4);
 #[cfg(native)]
 const DRAIN_GRACE: Duration = JOB_SLICE;
 
-/// Keep the same worker through frame-sized gaps, but not for a quiet pane.
+/// Keep a parked worker for a few seconds after output so panes that redraw
+/// every second or two can reuse it instead of starting a thread each time.
 #[cfg(native)]
-const WORKER_IDLE: Duration = Duration::from_millis(250);
+const WORKER_IDLE: Duration = Duration::from_secs(5);
 
 /// What parsing changes: the screen, and a remote terminal's output taken
 /// from its inbox and not parsed yet.
@@ -447,7 +448,7 @@ pub(super) struct Job {
 	inbox:  Inbox,
 	/// [`IDLE`], [`RUNNING`], [`PARKED`], [`SETTLING`] or [`ON_OWNER`].
 	phase:  AtomicU8,
-	/// A worker belongs to the current burst, not to the pane's lifetime.
+	/// The worker can sleep across bursts and retires when the pane stays quiet.
 	worker: Mutex<Worker>,
 	/// Work arrived, the owner released the screen, or the pane closed.
 	ready:  Condvar,
@@ -494,7 +495,7 @@ impl Job {
 		}
 	}
 
-	/// Wakes the burst's worker, starting one only on a cold pane.
+	/// Wakes the pane's worker, starting one only on a cold pane.
 	fn schedule(self: &Arc<Self>) {
 		let mut worker = self.worker.lock();
 		match *worker {
