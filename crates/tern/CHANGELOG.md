@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- `git show`, `git log -p` and `jj diff --git` no longer leave out the names of the files they changed
+- **omp**: the composer bar shows the branch and its changes even when the widget bar or pane headers show them too
 
 ## 0.9.34
 
