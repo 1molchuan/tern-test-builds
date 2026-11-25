@@ -642,7 +642,7 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 }
 
 /// One file of a patch.
-struct FileDiff {
+pub struct FileDiff {
 	path:   String,
 	from:   Option<String>,
 	change: (&'static str, &'static str),
@@ -659,6 +659,40 @@ impl FileDiff {
 	/// An empty file record for `path`.
 	const fn new(path: String, change: (&'static str, &'static str), merged: bool) -> Self {
 		Self { path, from: None, change, hunks: String::new(), merged, binary: false, ins: 0, del: 0 }
+	}
+
+	/// The file as a bare card: status, path and counts in the head, the
+	/// native diff as body. `commit` is the commit whose patch it is, if one's:
+	/// the card is keyed `commit:path` (a log shows a path once per commit), and
+	/// a combined diff is its merge's, not a conflict.
+	pub fn card(&self, commit: Option<&str>, cwd: Option<&Path>) -> Node {
+		let change = if self.merged && commit.is_some() {
+			("merged", "info")
+		} else {
+			self.change
+		};
+		let mut head = vec![build::span(change.0, change.1), build::span(" ", "")];
+		head.extend(path_label(&self.path, self.from.as_deref(), cwd));
+		if self.ins + self.del > 0 {
+			head.push(build::span("  ", ""));
+			head.push(build::span(format!("+{}", self.ins), "ins"));
+			head.push(build::span(" ", ""));
+			head.push(build::span(format!("−{}", self.del), "del"));
+		}
+		let body = if self.merged {
+			vec![build::code(self.hunks.as_str(), Some("diff"), None)]
+		} else if !self.hunks.is_empty() {
+			vec![build::diff(self.hunks.as_str(), Some(self.path.as_str()))]
+		} else if self.binary {
+			vec![build::text(vec![build::span("Binary file", "muted")])]
+		} else {
+			Vec::new()
+		};
+		let card = build::card(head, body).prop("variant", "bare");
+		match commit {
+			Some(commit) => card.key(format!("{commit}:{}", self.path)),
+			None => card.key(self.path.as_str()),
+		}
 	}
 }
 
@@ -692,12 +726,11 @@ fn git_header_path(h: &str) -> String {
 
 /// The files of a patch, in order; `* Unmerged path x` lines become
 /// content-less entries.
-fn patch_files(lines: &[OutputLine]) -> Vec<FileDiff> {
+pub fn patch_files<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<FileDiff> {
 	let mut files: Vec<FileDiff> = Vec::new();
 	let mut in_hunks = false;
 	let mut parents = 1;
-	for line in lines {
-		let t = line.text.as_str();
+	for t in lines {
 		if let Some(h) = t.strip_prefix("diff --git ") {
 			files.push(FileDiff::new(git_header_path(h), ("modified", "warning"), false));
 			(in_hunks, parents) = (false, 1);
@@ -768,45 +801,28 @@ fn patch_files(lines: &[OutputLine]) -> Vec<FileDiff> {
 	files
 }
 
-/// One bare card per file: status, path and counts in the head, the native diff
-/// as body.
-fn diff_patch(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
-	let files = patch_files(lines);
+/// A patch as one bare card per file ([`FileDiff::card`]), `None` without
+/// files.
+pub fn patch(lines: &[OutputLine], cwd: Option<&Path>) -> Option<Node> {
+	let files = patch_files(lines.iter().map(|l| l.text.as_str()));
 	if files.is_empty() {
 		return None;
 	}
-	let cwd = ctx.cwd.as_deref();
 	let hidden = files.len().saturating_sub(MAX_ROWS);
 	let mut cards: Vec<Node> = files
 		.iter()
 		.take(MAX_ROWS)
-		.map(|f| {
-			let mut head = vec![build::span(f.change.0, f.change.1), build::span(" ", "")];
-			head.extend(path_label(&f.path, f.from.as_deref(), cwd));
-			if f.ins + f.del > 0 {
-				head.push(build::span("  ", ""));
-				head.push(build::span(format!("+{}", f.ins), "ins"));
-				head.push(build::span(" ", ""));
-				head.push(build::span(format!("−{}", f.del), "del"));
-			}
-			let body = if f.merged {
-				vec![build::code(f.hunks.as_str(), Some("diff"), None)]
-			} else if !f.hunks.is_empty() {
-				vec![build::diff(f.hunks.as_str(), Some(f.path.as_str()))]
-			} else if f.binary {
-				vec![build::text(vec![build::span("Binary file", "muted")])]
-			} else {
-				Vec::new()
-			};
-			build::card(head, body)
-				.prop("variant", "bare")
-				.key(f.path.as_str())
-		})
+		.map(|f| f.card(None, cwd))
 		.collect();
 	if hidden > 0 {
 		cards.push(build::overflow(hidden));
 	}
 	Some(build::col(cards))
+}
+
+/// `git diff`: its patch.
+fn diff_patch(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
+	patch(lines, ctx.cwd.as_deref())
 }
 
 /// One `--stat` (or `--numstat`) row.

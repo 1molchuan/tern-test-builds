@@ -1060,8 +1060,8 @@ fn commit_card(
 }
 
 /// File output of a commit or stash: stat lines as one table with change
-/// meters, name lists as a list, summary lines muted, and a native diff per
-/// `diff --git` section keyed `key:path`.
+/// meters, name lists as a list, summary lines muted, and its patch as a card
+/// per file ([`git_tree::FileDiff::card`]) keyed `key:path`.
 fn files(key: &str, lines: &[String], cwd: Option<&Path>) -> Vec<Node> {
 	let start = lines
 		.iter()
@@ -1096,24 +1096,16 @@ fn files(key: &str, lines: &[String], cwd: Option<&Path>) -> Vec<Node> {
 	if !notes.is_empty() {
 		nodes.push(build::text(vec![span(notes.join("\n"), "muted")]));
 	}
-	let mut sections = diffs
+	// The blank line before a log's next commit is no line of the last hunk.
+	let end = diffs
 		.iter()
-		.enumerate()
-		.filter(|(_, l)| is_diff_header(l))
-		.map(|(i, _)| i)
-		.peekable();
-	while let Some(from) = sections.next() {
-		let to = sections.peek().copied().unwrap_or(diffs.len());
-		let end = diffs[from..to]
+		.rposition(|l| !l.is_empty())
+		.map_or(0, |i| i + 1);
+	nodes.extend(
+		git_tree::patch_files(diffs[..end].iter().map(String::as_str))
 			.iter()
-			.rposition(|l| !l.is_empty())
-			.map_or(from + 1, |i| from + i + 1);
-		let section = &diffs[from..end];
-		let path = diff_path(section);
-		let mut text = section.join("\n");
-		text.push('\n');
-		nodes.push(build::diff(text, Some(path)).key(format!("{key}:{path}")));
-	}
+			.map(|f| f.card(Some(key), cwd)),
+	);
 	nodes
 }
 
@@ -1122,26 +1114,6 @@ fn is_diff_header(line: &str) -> bool {
 	["diff --git ", "diff --cc ", "diff --combined "]
 		.iter()
 		.any(|p| line.starts_with(p))
-}
-
-/// The path a diff section is about: its `+++ b/…` side, the `--- a/…` side for
-/// deletions, else the header's.
-fn diff_path(section: &[String]) -> &str {
-	let side = |prefix: &str, strip: &str| {
-		section
-			.iter()
-			.take_while(|l| !l.starts_with("@@"))
-			.find_map(|l| l.strip_prefix(prefix))
-			.filter(|p| *p != "/dev/null")
-			.map(|p| p.strip_prefix(strip).unwrap_or(p))
-	};
-	side("+++ ", "b/")
-		.or_else(|| side("--- ", "a/"))
-		.unwrap_or_else(|| {
-			let header = section[0].as_str();
-			let rest = header.splitn(3, ' ').nth(2).unwrap_or(header);
-			rest.rsplit_once(" b/").map_or(rest, |(_, b)| b)
-		})
 }
 
 /// A `path` span: a link unless it's a stat's shortened (`.../x`) or rename (`a
@@ -1998,27 +1970,33 @@ mod tests {
 		assert!(oneline_commit("not-a-sha subject").is_none());
 	}
 
+	/// A card's head as text.
+	fn head_text(card: &Node) -> String {
+		card["p"]["head"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter_map(|s| s["t"].as_str())
+			.collect()
+	}
+
 	#[test]
-	fn patch_log_is_a_card_per_commit_with_a_keyed_diff_per_file() {
+	fn patch_log_is_a_card_per_commit_with_a_card_per_file_naming_it() {
 		let node = view("git log -p -n 2", LOG_PATCH);
 		let cards = testing::find(&node, "card");
-		assert_eq!(cards.len(), 2);
-		assert_eq!(cards[0]["p"]["variant"], "bare");
-		let diffs = testing::find(&node, "diff");
-		let paths: Vec<&str> = diffs
-			.iter()
-			.filter_map(|d| d["p"]["path"].as_str())
-			.collect();
-		assert_eq!(paths, [
-			"ARCHITECTURE.md",
-			"crates/ui/bindgen/.cargo/config.toml",
-			"crates/canvas/examples/gpu-editor/.cargo/config.toml"
+		assert!(cards.iter().all(|c| c["p"]["variant"] == "bare"));
+		// The native diff draws no header: the card around it names the file.
+		let (commits, files): (Vec<&Node>, Vec<&Node>) = cards
+			.into_iter()
+			.partition(|c| testing::find(c, "card").len() > 1);
+		assert_eq!(commits.len(), 2);
+		let heads: Vec<String> = files.iter().map(|f| head_text(f)).collect();
+		assert_eq!(heads, [
+			"modified ARCHITECTURE.md  +4 −4",
+			"deleted crates/ui/bindgen/.cargo/config.toml  +0 −4",
+			"deleted crates/canvas/examples/gpu-editor/.cargo/config.toml  +0 −4",
 		]);
-		let text = diffs[0]["p"]["text"].as_str().expect("text");
-		assert!(
-			text.starts_with("diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md\n")
-				&& text.contains("\n@@ -78,15 +78,15 @@")
-		);
+		assert!(files.iter().all(|f| testing::find(f, "diff").len() == 1));
 		assert_eq!(testing::find(&node, "md").len(), 2);
 	}
 
@@ -2092,9 +2070,10 @@ mod tests {
 		);
 
 		let node = view("git show 179e3174", SHOW_PATCH);
-		let diffs = testing::find(&node, "diff");
-		assert_eq!(diffs.len(), 1);
-		assert_eq!(diffs[0]["p"]["path"], "rust-toolchain.toml");
+		let cards = testing::find(&node, "card");
+		assert_eq!(cards.len(), 2);
+		assert_eq!(head_text(cards[1]), "modified rust-toolchain.toml  +1 −1");
+		assert_eq!(testing::find(cards[1], "diff").len(), 1);
 	}
 
 	#[test]

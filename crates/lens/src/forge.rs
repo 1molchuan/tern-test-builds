@@ -8,7 +8,7 @@ use crate::{
 	build::{self, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
 	collect, collect_done,
 	command::Command,
-	parse,
+	git_tree, parse,
 };
 
 /// Options that switch `gh` to machine or browser output.
@@ -649,33 +649,10 @@ fn jj_commit(v: &str) -> Vec<Span> {
 	out
 }
 
-/// `jj diff --git`: one native diff per file.
-fn jj_diff(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
+/// `jj diff --git`: its patch, as `git diff`'s reads.
+fn jj_diff(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	status?;
-	let mut files: Vec<(String, String)> = Vec::new();
-	for line in lines {
-		let t = &line.text;
-		if let Some(rest) = t.strip_prefix("diff --git a/") {
-			let path = rest.split_once(" b/").map_or(rest, |(_, b)| b);
-			files.push((path.to_string(), String::new()));
-		}
-		let Some((_, text)) = files.last_mut() else {
-			continue;
-		};
-		text.push_str(t);
-		text.push('\n');
-	}
-	if files.is_empty() {
-		return None;
-	}
-	let mut out = Vec::new();
-	let files = capped(files, &mut out);
-	let mut diffs: Vec<Node> = files
-		.into_iter()
-		.map(|(p, t)| build::diff(t, Some(&p)))
-		.collect();
-	diffs.extend(out);
-	Some(build::col(diffs))
+	git_tree::patch(lines, ctx.cwd.as_deref())
 }
 
 #[cfg(test)]
@@ -874,11 +851,21 @@ mod tests {
 	}
 
 	#[test]
-	fn jj_git_diff_per_file() {
+	fn jj_git_diff_is_a_card_per_file_naming_it() {
 		let v = run("jj diff --git", include_str!("../tests/fixtures/forge/jj_diff_git.txt"));
-		let diffs = find(&v, "diff");
-		assert_eq!(diffs.len(), 2);
-		assert_eq!(diffs[0]["p"]["path"], "src/lib.rs");
-		assert!(diffs[1]["p"]["text"].as_str().unwrap().contains("+hello"));
+		let cards = find(&v, "card");
+		let heads: Vec<String> = cards
+			.iter()
+			.map(|c| {
+				c["p"]["head"]
+					.as_array()
+					.into_iter()
+					.flatten()
+					.filter_map(|s| s["t"].as_str())
+					.collect()
+			})
+			.collect();
+		assert_eq!(heads, ["modified src/lib.rs  +1 −0", "added hello.txt  +1 −0"]);
+		assert!(cards.iter().all(|c| find(c, "diff").len() == 1));
 	}
 }
