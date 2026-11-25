@@ -910,7 +910,7 @@
 			pointer-events: none;
 		}
 	}
-	/* keyboard focus on a row (a host's `.focus`, the kit page's own :focus-visible) and its section's title */
+	/* keyboard focus on a row (a host's `.focus`, the kit page's own :focus-visible) */
 	&.focus,
 	&:focus-visible {
 		border-radius: 12px;
@@ -925,8 +925,16 @@
 			0 0 0 3px rgb(from var(--accent) r g b/13%);
 	}
 }
-.pf-sec.focus > .pf-sec-t {
-	color: var(--accent-ink);
+/* keyboard focus on a section (a host's `.focus`): its title in accent, its card ringed as a focused row is */
+.pf-sec.focus {
+	> .pf-sec-t {
+		color: var(--accent-ink);
+	}
+	> .pf-rows {
+		box-shadow:
+			0 0 0 1.5px rgb(from var(--accent) r g b/55%),
+			0 0 0 4.5px rgb(from var(--accent) r g b/13%);
+	}
 }
 .pf-reset {
 	height: 24px;

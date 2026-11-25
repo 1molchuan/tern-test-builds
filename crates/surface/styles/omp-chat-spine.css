@@ -3034,8 +3034,14 @@
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
+/* keyboard focus on a section: its title as it is, its rows as one focused row */
 .sf-chat-spine .sf-prefs .pf-sec.focus > .pf-sec-t {
 	color: var(--t1);
+}
+.sf-chat-spine .sf-prefs .pf-sec.focus > .pf-rows {
+	border-radius: 7px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-chat-spine .sf-prefs .pf-reset {
 	height: 26px;

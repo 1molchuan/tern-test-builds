@@ -26,6 +26,10 @@ versions (`src/changelog.rs`).
 - The desktop pet's flying file-edit labels move smoothly again instead of stuttering while an agent works
 - Clicking into a text field that already has focus, such as the Settings search, shows the caret at once instead of leaving it mid-blink
 
+#### omp & agent chats
+
+- omp's `/settings`: Tab onto a section shows which one is focused in every chat style, and ↑/↓ visibly move between sections instead of the section title hiding under the page heading
+
 ## 0.9.34
 
 ### Added

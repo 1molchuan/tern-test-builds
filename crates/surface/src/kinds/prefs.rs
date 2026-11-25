@@ -130,6 +130,9 @@ struct Pf {
 	bound:    bool,
 	/// The page height set (px).
 	height:   f32,
+	/// The `scroll-padding-top` set on `.pf-scroll` (CSS px): the wide
+	/// window's sticky heading.
+	pad:      f32,
 	/// The open choice menu and the room (CSS px) set on it ([`fit_menu`]).
 	menu:     Option<(NodeId, f32)>,
 	/// The phone sheet's parts, drawn on a phone ([`forms_phone::prefs`]).
@@ -202,6 +205,25 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let wide = window && cx.st.css(cx.ui.client_size(root).w) >= WIDE_BELOW;
 	if cx.ui.has_class(root, "wide") != wide {
 		cx.ui.toggle_class(root, "wide", wide);
+	}
+	// The wide window's heading sticks over the document's top: the focus
+	// scrolls to just below it, not under it.
+	let pad = if wide {
+		pf.doc
+			.and_then(|doc| find_class(cx.ui, doc, "pf-head"))
+			.map_or_default(|head| cx.st.css(cx.ui.rect_now(head).h))
+	} else {
+		0.0
+	};
+	if (pad - pf.pad).abs() > 0.5
+		&& let Some(scroll) = pf.scroll
+	{
+		pf.pad = pad;
+		if pad > 0.0 {
+			cx.ui.style(scroll).set(Property::ScrollPaddingTop, pad);
+		} else {
+			cx.ui.style(scroll).clear(Property::ScrollPaddingTop);
+		}
 	}
 	fit_menu(cx, pf);
 	let focus = pf.focus.clone();

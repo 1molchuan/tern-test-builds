@@ -4232,8 +4232,21 @@
 	font-weight: 400;
 	color: var(--t4);
 }
+/* keyboard focus on a section: its heading in accent, the rows' ❯ in its gutter */
 .sf-chat-console .sf-prefs .pf-sec.focus > .pf-sec-t {
+	position: relative;
 	color: var(--accent-ink);
+}
+.sf-chat-console .sf-prefs .pf-sec.focus > .pf-sec-t::after {
+	content: '❯';
+	position: absolute;
+	left: calc(-3.5 * var(--sf-cw));
+	top: 0;
+	width: calc(2 * var(--sf-cw));
+	line-height: var(--sf-lh);
+	text-align: center;
+	font-weight: 400;
+	color: var(--accent);
 }
 .sf-chat-console .sf-prefs .pf-rows {
 	border-radius: 0;

@@ -2404,8 +2404,13 @@
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l4);
 }
+/* keyboard focus on a section: its title lit, its card as a focused row */
 .sf-chat-reader .sf-prefs .pf-sec.focus > .pf-sec-t {
 	color: var(--t1);
+}
+.sf-chat-reader .sf-prefs .pf-sec.focus > .pf-rows {
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l4);
 }
 .sf-chat-reader .sf-prefs .pf-reset {
 	border-radius: 999px;

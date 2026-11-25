@@ -4948,6 +4948,78 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 }
 
 #[test]
+fn a_settings_window_reveals_a_focused_section_below_its_pinned_heading() {
+	let mut pane = Pane::new();
+	pane.window_settings = true;
+	pane.still = true;
+	// Room for the window's labeled page column (`.pf.sheet.wide`), whose
+	// heading sticks.
+	pane.app.ui.set_viewport(1200.0, 700.0, 1.0);
+	let rows = |section: &str| -> Vec<Value> {
+		(0..10)
+			.map(|i| {
+				json!({"id": format!("{section}.{i}"), "label": format!("{section} {i}"),
+				"control": {"k": "switch", "on": false}})
+			})
+			.collect()
+	};
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		{"id": "pf", "k": "prefs", "p": {
+			"title": "Settings", "page": "a", "lead": "What this page sets.",
+			"pages": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+			"sections": [
+				{"id": "one", "title": "One", "rows": rows("one")},
+				{"id": "two", "title": "Two", "rows": rows("two")},
+				{"id": "three", "title": "Three", "rows": rows("three")},
+			],
+			"focus": "one.0",
+		}},
+	]}]]));
+	// The first fit makes the sheet a window; the next measures it wide.
+	for _ in 0..3 {
+		pane.sync();
+	}
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(classed_under(&pane, "pf", "pf"), "wide"),
+		"a wide window"
+	);
+	// omp's Tab + ↓: the section rail's focus on a section the page scrolls to
+	// (not the last, whose reveal the scroll range would clamp).
+	pane.frame(json!([["set", "pf", {"focus": "two"}]]));
+	pane.sync();
+	pane.now += 1000.0;
+	pane.sync();
+	let section = classed_under(&pane, "pf", "focus");
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.attr(section, "data-sec")
+			.and_then(|v| v.text())
+			.as_deref(),
+		Some("two"),
+		"the ring on the focused section"
+	);
+	// The heading sticks to the scroller's top.
+	let (head, scroll, title) = (
+		classed_under(&pane, "pf", "pf-head"),
+		classed_under(&pane, "pf", "pf-scroll"),
+		pane.child(section, "pf-sec-t"),
+	);
+	let head = pane.app.ui.rect(head).h;
+	let scroll = pane.app.ui.rect(scroll);
+	let title = pane.app.ui.rect(title);
+	assert!(
+		title.y >= scroll.y + head - 0.5 && title.y + title.h <= scroll.y + scroll.h,
+		"the focused section's title ({title:?}) shows in the scroller ({scroll:?}) below its \
+		 pinned {head}px heading"
+	);
+}
+
+#[test]
 fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte() {
 	let mut pane = Pane::new();
 	pane.markdown = true;
