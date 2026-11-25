@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 flume.workspace = true
+pollster.workspace = true
 stencil-thread.workspace = true
 tokio.workspace = true
 

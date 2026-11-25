@@ -39,10 +39,12 @@ pub mod process;
 pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
 	use std::sync::LazyLock;
 
-	static INTERACTIVE: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Interactive));
-	static USER: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::User));
-	static UTILITY: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Utility));
-	static BACKGROUND: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Background));
+	static INTERACTIVE: LazyLock<tokio::runtime::Handle> =
+		LazyLock::new(|| drive("io", Qos::Interactive));
+	static USER: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive("io", Qos::User));
+	static UTILITY: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive("io", Qos::Utility));
+	static BACKGROUND: LazyLock<tokio::runtime::Handle> =
+		LazyLock::new(|| drive("io", Qos::Background));
 	match qos {
 		Qos::Interactive => &INTERACTIVE,
 		Qos::User => &USER,
@@ -51,10 +53,27 @@ pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
 	}
 }
 
+/// Runs an I/O future directly on the synchronous caller's thread. Only I/O
+/// notifications and timers need a reactor thread; the future can borrow its
+/// inputs, and no task or result channel is needed.
+///
+/// Use a private, shared reactor: a caller on *any* public runtime can block
+/// its driver, and that must not stall this or another caller's deadlines.
+/// Do not spawn tasks on the reactor from `operation`.
+pub fn block_on<F: Future>(operation: F) -> F::Output {
+	use std::sync::LazyLock;
+
+	static REACTOR: LazyLock<tokio::runtime::Handle> =
+		LazyLock::new(|| drive("sync-io", Qos::User));
+	let _entered = REACTOR.enter();
+	// A nested caller's Tokio task budget isn't replenished by pollster.
+	pollster::block_on(tokio::task::unconstrained(operation))
+}
+
 /// Builds the runtime [`io`] returns for `qos` and starts the thread that
 /// drives it for the life of the process.
-fn drive(qos: Qos) -> tokio::runtime::Handle {
-	let name = format!("stencil-io-{}", qos.name());
+fn drive(service: &str, qos: Qos) -> tokio::runtime::Handle {
+	let name = format!("stencil-{service}-{}", qos.name());
 	let runtime = tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.thread_name(format!("{name}-blocking"))

@@ -8117,6 +8117,7 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "libc",
+ "pollster",
  "stencil-thread",
  "tempfile",
  "tokio",
@@ -9134,13 +9135,16 @@ dependencies = [
 name = "stencil-vcs"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "gix",
  "parking_lot",
  "stencil-cfg",
+ "stencil-io",
  "stencil-sys",
  "stencil-thread",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 

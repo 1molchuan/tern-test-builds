@@ -9,9 +9,15 @@
 //! stripped, bounded output capture, and a deadline kill.
 
 use std::{
+	io,
 	path::Path,
 	process::{Command, Stdio},
 	time::Duration,
+};
+
+use tokio::{
+	io::{AsyncRead, AsyncReadExt as _},
+	process::Child,
 };
 
 use crate::error::{Error, Result};
@@ -27,7 +33,7 @@ const TRUNCATION_MARKER: &str = "\n[git subprocess output truncated at the captu
 /// Captured result of a completed git invocation.
 #[derive(Debug, Clone)]
 pub struct CliOutput {
-	/// Process exit code (`124` designates a deadline kill).
+	/// Process exit code (a deadline kill returns [`Error::CliTimeout`] instead).
 	pub exit_code: i32,
 	/// Captured stdout, possibly truncated.
 	pub stdout:    String,
@@ -37,28 +43,12 @@ pub struct CliOutput {
 /// (paths in `-z` output need not be UTF-8).
 #[derive(Debug, Clone)]
 pub struct CliBytes {
-	/// Process exit code (`124` designates a deadline kill).
+	/// Process exit code (a deadline kill returns [`Error::CliTimeout`] instead).
 	pub exit_code: i32,
 	/// Captured stdout, cut at the retention cap.
 	pub stdout:    Vec<u8>,
 	/// Whether stdout exceeded the cap and was cut.
 	pub truncated: bool,
-}
-
-/// Build the hardened argv prefix: `--no-optional-locks` (every call is a
-/// read).
-///
-/// That already keeps a read from rewriting the index, so the repository's
-/// fsmonitor and untracked cache stay in effect: a whole-worktree `git status`
-/// on a large repository, repeated on a timer for every visible pane, is far
-/// cheaper with both.
-fn hardened_args(args: &[String]) -> Vec<String> {
-	let mut out = Vec::with_capacity(args.len() + 1);
-	if !args.iter().any(|arg| arg == "--no-optional-locks") {
-		out.push("--no-optional-locks".to_owned());
-	}
-	out.extend(args.iter().cloned());
-	out
 }
 
 /// Apply the non-interactive environment contract to a command builder:
@@ -112,10 +102,7 @@ pub fn run_sync(cwd: &Path, args: &[String], timeout: Duration) -> Result<CliOut
 	run_sync_capped(cwd, args, timeout, OUTPUT_LIMIT_BYTES)
 }
 
-/// [`run_sync`] with an explicit retention cap. The cap is a parameter rather
-/// than a constant read inside the reader threads so a test can exercise the
-/// truncation contract on one call without lowering the limit for every other
-/// invocation in the process.
+/// [`run_sync`] with an explicit stdout retention cap.
 pub fn run_sync_capped(
 	cwd: &Path,
 	args: &[String],
@@ -140,51 +127,31 @@ pub fn run_sync_bytes(
 ) -> Result<CliBytes> {
 	let _span = tracing::debug_span!("git", cmd = subcommand(args)).entered();
 	let started = std::time::Instant::now();
-	let argv = hardened_args(args);
 	let mut cmd = Command::new(super::program::program().map_err(Error::NoGit)?);
-	cmd.args(&argv)
+	let add_prefix = !args.iter().any(|arg| arg == "--no-optional-locks");
+	if add_prefix {
+		cmd.arg("--no-optional-locks");
+	}
+	cmd.args(args)
 		.current_dir(cwd)
 		.stdin(Stdio::null())
-		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
 	apply_env(&mut cmd);
 	stencil_sys::console::windowless(&mut cmd);
-	let mut child = cmd.spawn().map_err(|err| spawn_error(cwd, err))?;
-	let stdout = spawn_sync_reader("git-cli-stdout", child.stdout.take(), limit);
-
-	let deadline = std::time::Instant::now() + timeout;
-	let status = loop {
-		match child.try_wait()? {
-			Some(status) => break Some(status),
-			None if std::time::Instant::now() >= deadline => {
-				let _ = child.kill();
-				let _ = child.wait();
-				break None;
-			},
-			None => std::thread::sleep(Duration::from_millis(10)),
-		}
-	};
-	// The child has exited (or been killed), so the pipe reaches EOF and the
-	// reader terminates; join can only block briefly on the final drain.
-	let (stdout, truncated) = stdout.map_or_default(|h| {
-		h.join().unwrap_or_else(|_| {
-			tracing::warn!(cmd = subcommand(args), "the git output reader panicked");
-			Default::default()
-		})
-	});
-	let Some(status) = status else {
-		tracing::warn!(cmd = subcommand(args), timeout = ?timeout, "git timed out and was killed");
-		return Err(Error::CliTimeout { command: format!("git {}", argv.join(" ")) });
+	let Some(out) = stencil_io::block_on(capture(cmd, cwd, timeout, limit))? else {
+		tracing::warn!(cmd = subcommand(args), ?timeout, "git timed out");
+		let prefix = if add_prefix { "--no-optional-locks " } else { "" };
+		return Err(Error::CliTimeout { command: format!("git {prefix}{}", args.join(" ")) });
 	};
 	tracing::debug!(
 		cmd = subcommand(args),
-		status = ?status.code(),
-		bytes = stdout.len(),
-		truncated,
+		status = out.exit_code,
+		bytes = out.stdout.len(),
+		truncated = out.truncated,
 		elapsed = ?started.elapsed(),
 		"git finished"
 	);
-	Ok(CliBytes { exit_code: status.code().unwrap_or(-1), stdout, truncated })
+	Ok(out)
 }
 
 /// The git subcommand of `args`: the first word that is neither an option nor
@@ -201,47 +168,114 @@ fn subcommand(args: &[String]) -> &str {
 	""
 }
 
-/// Drain a child stream on a helper thread with capped retention.
-///
-/// `None` when the stream is absent or the thread cannot be spawned (e.g.
-/// under memory pressure); dropping the stream then closes the pipe, so a
-/// chatty child fails with EPIPE and
-/// surfaces as a non-zero exit instead of a hang.
-fn spawn_sync_reader(
-	name: &'static str,
-	stream: Option<impl std::io::Read + Send + 'static>,
+/// Run the command to completion (including stdout EOF), or kill and reap it
+/// on an I/O error or deadline. The pipe closes before cleanup: a descendant
+/// that inherited stdout must not hold the caller or a reader thread hostage.
+async fn capture(
+	mut command: Command,
+	cwd: &Path,
+	timeout: Duration,
 	limit: usize,
-) -> Option<std::thread::JoinHandle<(Vec<u8>, bool)>> {
-	let stream = stream?;
-	stencil_thread::Builder::new(name, stencil_thread::Qos::User)
-		.spawn(move || read_capped_sync(stream, limit))
-		.inspect_err(|err| tracing::warn!(error = %err, "cannot spawn the git output reader"))
-		.ok()
-}
+) -> Result<Option<CliBytes>> {
+	#[cfg(windows)]
+	let stdout = windows_stdout(&mut command).await?;
+	#[cfg(not(windows))]
+	command.stdout(Stdio::piped());
+	let mut child = tokio::process::Command::from(command)
+		.kill_on_drop(true)
+		.spawn()
+		.map_err(|err| spawn_error(cwd, err))?;
+	#[cfg(not(windows))]
+	let stdout = child.stdout.take().expect("spawned with piped stdout");
 
-/// Cap retention at `limit` while draining to EOF so the child never blocks.
-/// Returns the retained bytes and whether anything past the cap was dropped.
-fn read_capped_sync(mut stream: impl std::io::Read, limit: usize) -> (Vec<u8>, bool) {
-	let mut retained: Vec<u8> = Vec::new();
-	let mut buf = [0u8; 8 * 1024];
-	let mut truncated = false;
-	loop {
-		let n = match stream.read(&mut buf) {
-			Ok(0) | Err(_) => break,
-			Ok(n) => n,
-		};
-		if truncated {
-			continue;
-		}
-		let remaining = limit - retained.len();
-		if n <= remaining {
-			retained.extend_from_slice(&buf[..n]);
-		} else {
-			retained.extend_from_slice(&buf[..remaining]);
-			truncated = true;
+	let result = collect(stdout, &mut child, timeout, limit).await;
+	if !matches!(result, Ok(Some(_))) {
+		loop {
+			match child.kill().await {
+				Ok(()) => break, // Tokio kills and reaps.
+				Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
+				Err(err) => {
+					// A descendant can still hold stdout after git exits. A
+					// failed kill is harmless if we can reap it now; never
+					// wait indefinitely for a live child we couldn't kill.
+					if child.try_wait()?.is_none() {
+						return Err(err.into());
+					}
+					break;
+				},
+			}
 		}
 	}
-	(retained, truncated)
+	Ok(result?)
+}
+
+/// Tokio's standard Windows child stdout uses a blocking-pool read, which
+/// cannot be cancelled if a descendant holds the writer. Give the child a
+/// normal synchronous write handle, but use overlapped I/O on the read end.
+#[cfg(windows)]
+async fn windows_stdout(
+	command: &mut Command,
+) -> io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
+	use tokio::net::windows::named_pipe::ServerOptions;
+
+	let mut nonce = [0; 16];
+	getrandom::fill(&mut nonce).map_err(io::Error::other)?;
+	let name = format!(r"\\.\pipe\stencil-git-{:032x}", u128::from_ne_bytes(nonce));
+	let reader = ServerOptions::new()
+		.first_pipe_instance(true)
+		.max_instances(1)
+		.access_outbound(false)
+		.reject_remote_clients(true)
+		.create(&name)?;
+	let writer = std::fs::OpenOptions::new().write(true).open(name)?;
+	reader.connect().await?;
+	command.stdout(writer);
+	Ok(reader)
+}
+
+/// One deadline for both phases. Check it on *each read*, even after the
+/// retention cap: a producer with permanently ready stdout need never yield.
+async fn collect(
+	mut stdout: impl AsyncRead + Unpin,
+	child: &mut Child,
+	timeout: Duration,
+	limit: usize,
+) -> io::Result<Option<CliBytes>> {
+	let deadline = tokio::time::sleep(timeout);
+	tokio::pin!(deadline);
+	let mut retained = Vec::new();
+	let mut buf = [0; 8192];
+	let mut truncated = false;
+	loop {
+		let result = tokio::select! {
+			biased;
+			() = &mut deadline => return Ok(None),
+			result = stdout.read(&mut buf) => result,
+		};
+		match result {
+			Ok(0) => break,
+			Ok(n) => {
+				let keep = n.min(limit - retained.len());
+				retained.extend_from_slice(&buf[..keep]);
+				truncated |= n > keep;
+			},
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
+			Err(err) => return Err(err),
+		}
+	}
+	drop(stdout);
+	let status = loop {
+		let result = tokio::select! {
+			biased;
+			() = &mut deadline => return Ok(None),
+			result = child.wait() => result,
+		};
+		match result {
+			Err(err) if err.kind() == io::ErrorKind::Interrupted => {},
+			result => break result?,
+		}
+	};
+	Ok(Some(CliBytes { exit_code: status.code().unwrap_or(-1), stdout: retained, truncated }))
 }
 
 fn spawn_error(cwd: &Path, err: std::io::Error) -> Error {
@@ -261,6 +295,54 @@ fn spawn_error(cwd: &Path, err: std::io::Error) -> Error {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn captures_stdout_from_inside_a_current_thread_runtime() {
+		let mut cmd = Command::new("git");
+		cmd.arg("--version");
+		let out = stencil_io::block_on(capture(cmd, Path::new("."), SYNC_TIMEOUT, 3))
+			.expect("run git")
+			.expect("completed before deadline");
+		assert_eq!(out.stdout.as_slice(), b"git");
+		assert!(out.truncated);
+		assert_eq!(out.exit_code, 0);
+	}
+
+	#[cfg(unix)]
+	fn shell(script: &str, timeout: Duration, limit: usize) -> Option<CliBytes> {
+		let mut cmd = Command::new("/bin/sh");
+		cmd.args(["-c", script])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null());
+		stencil_io::block_on(capture(cmd, Path::new("/"), timeout, limit)).expect("run shell")
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn deadline_bounds_both_stdout_and_child_exit() {
+		for script in [
+			"exec 1>&-; exec sleep 4", // EOF, but the child is still running.
+			"sleep 4 & exit 0",        // The child exits; its descendant holds stdout.
+			"exec yes",                // No EOF and a perpetually readable pipe.
+		] {
+			let start = std::time::Instant::now();
+			assert!(shell(script, Duration::from_millis(100), 0).is_none(), "{script}");
+			assert!(start.elapsed() < Duration::from_secs(3), "{script}");
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn drains_past_cap_without_losing_status_or_raw_bytes() {
+		let out = shell("dd if=/dev/zero bs=65536 count=16; exit 7", SYNC_TIMEOUT, 3)
+			.expect("completed before deadline");
+		assert_eq!(out.exit_code, 7);
+		assert_eq!(out.stdout, [0; 3]);
+		assert!(out.truncated);
+		let exact = shell(r"printf '\377\000'", SYNC_TIMEOUT, 2).expect("completed before deadline");
+		assert_eq!(exact.stdout, [0xff, 0]);
+		assert!(!exact.truncated);
+	}
 
 	/// Set on the re-executed child; carries the fixture repository it should
 	/// probe. Its presence is what tells the test body which side it is on.
