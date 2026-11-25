@@ -1242,6 +1242,17 @@ fn a_focused_fields_caret_blinks_on_a_timer_not_every_frame() {
 }
 
 #[test]
+fn a_click_into_the_focused_field_shows_its_caret_at_once() {
+	let (mut app, input) = field_app();
+	app.ui.update(700.0);
+	assert_eq!(app.ui.next_timer_due(), Some(1000.0), "mid-blink, the caret is off");
+	send(&mut app, down(1), Some(input));
+	send(&mut app, up(), Some(input));
+	app.ui.update(720.0);
+	assert_eq!(app.ui.next_timer_due(), Some(1200.0), "the click at 700 restarted the blink");
+}
+
+#[test]
 fn an_idle_fields_caret_holds_until_typing_or_the_window_coming_back() {
 	let (mut app, _input) = field_app();
 	app.ui.update(crate::CARET_BLINK_TIMEOUT_MS + 100.0);

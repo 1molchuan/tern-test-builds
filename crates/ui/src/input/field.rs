@@ -840,6 +840,9 @@ pub(super) fn pointer_down(
 		},
 	};
 	select(doc, node, caret, anchor);
+	// The caret shows at once, as a browser's does, even when the press left
+	// it where it was (a click into the field that already had focus).
+	touched(doc, node, false);
 	Some(Drag::Field { node, unit, origin })
 }
 
