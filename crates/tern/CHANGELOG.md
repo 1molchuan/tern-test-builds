@@ -1,49 +1,38 @@
 # Tern changelog
 
-User-facing changes per released version. New notes go under `## Unreleased`;
-`tools/build/release.sh` turns that into the `## <version>` section of the
-`tern-v<version>` tag it pushes, which CI publishes with the build and the
-Discord build announcement shows. `bun run fix:changelog` moves notes added to
-an already released section back under Unreleased. To write notes,
-`bun tools/build/release-context.ts tern <version>` dumps the version's commits
-and the omp prompts behind them. The file is baked into Tern: after an update,
-the first launch opens the sections since the last version launched as one
-note, each `### <kind>` and its `#### <area>` subsections merged across
-versions (`src/changelog.rs`).
-
-## Unreleased
+User-facing changes per released version. New notes go under `## Unreleased
 
 ### Added
 
-- **omp: `/fork window` opens a tab**: omp's `/fork window` (or `/fork tab`) opens the fork in a new tab right after omp's, held to that tab's resource limits, while the original session keeps running
-- **Report performance issue** (palette): Tern profiles itself for 20 seconds while you repeat what felt slow, then sends the profile to the Tern team
-- **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot of the window if you like
-- **Tab cards**: resting the pointer on a tab shows its name, each pane with its app icon, and the CPU and memory its programs use together, on gauges that run from green to red as the tab nears its resource limits or the machine's
+- **Fork omp into a tab**: omp's `/fork window` (or `/fork tab`) opens the fork in a new tab while the original session keeps running
+- **Report performance issue** (palette): Tern records 20 seconds of what felt slow and sends it to the Tern team
+- **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot if you like
+- **Tab cards**: rest the pointer on a tab to see its panes and how much CPU and memory they use
 
 #### omp & agent chats
 
-- **The branch in omp's composer bar**: the branch omp works on, its changes and its pull request show beside the directory; Tern reads them, so omp no longer runs `git status` and `gh` itself on every turn
+- **Branch in omp's composer bar**: the branch omp works on, its changes and its pull request show beside the directory
 
 ### Changed
 
-- Parked pane previews refresh less often during streaming output, leaving more time to draw the pane you’re using
-- The desktop pet stops requesting frames while it’s still and wakes for its next reaction
+- Background panes use less power while output streams in, keeping the pane you're using smoother
+- The desktop pet uses less power while it rests
 
 ### Fixed
 
-- Find no longer leaves lines blank above a match in long command output (a file shown with `cat`), or wherever you scroll while the find bar is open
-- Restarting the session daemon no longer gives up on a busy one that takes a few seconds to save its sessions, leaving them closed
+- Find no longer leaves blank lines above a match in long output
+- Restarting the session daemon no longer closes your sessions when it is busy
 
 #### omp & agent chats
 
-- A long omp question, such as a big command up for approval, no longer hides its options and buttons: its text scrolls in its own box
-- A directory a program reported over ssh no longer shows this machine's branch and changes in its pane header
-- Sending a follow-up to a `/btw` note no longer jumps to the end of the chat: the note you're answering stays in view
+- A long omp question no longer hides its options and buttons
+- A pane over ssh no longer shows this machine's branch and changes in its header
+- Replying to a `/btw` note no longer jumps to the end of the chat
 
 #### macOS
 
-- Tern no longer stutters or drops frames while the Mac is busy with other work, such as a large build
-- Restarting the session daemon after an update (the "Restart the session daemon" card, or finishing an update) keeps every program running, omp sessions included, instead of ending them
+- Tern no longer stutters while the Mac is busy with other work
+- Restarting the session daemon after an update keeps your programs and omp sessions running
 
 ## 0.9.33
 
