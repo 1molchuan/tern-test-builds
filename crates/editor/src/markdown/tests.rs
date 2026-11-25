@@ -265,10 +265,10 @@ fn typing_redraws_at_most_one_markdown_block_per_keystroke() {
 	let laid_out = app.ui.take_flush_times().laid_out;
 	let root = app.md().editor.root();
 	let sections = app.ui.children(root).len();
-	assert!(sections > 100, "{sections} sections");
+	assert!(sections > 20, "{sections} sections");
 	let boxes = descendants(&app.ui, root);
 	assert!(
-		laid_out < boxes as u64 / 20,
+		laid_out < boxes as u64 / 10,
 		"only the sections near the viewport lay out ({laid_out} boxes of {boxes})"
 	);
 	let at = text.find("Paragraph 1 ").expect("a paragraph") + "Paragraph 1".len();

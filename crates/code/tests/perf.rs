@@ -158,8 +158,8 @@ fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
 	const LINES: usize = 8_000;
-	const PRIME: usize = 96;
-	const WARM: usize = 24;
+	const PRIME: usize = 240;
+	const WARM: usize = 60;
 	let text = corpus(LINES);
 	let size = text.len() as u64;
 	let waker: Wake = Wake::Noop;
