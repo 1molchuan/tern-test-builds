@@ -69,7 +69,7 @@ use super::{
 	Tern,
 	deck::{self, Deck},
 	panedrag,
-	tabbar::{self, hint, meta, number, tab_press, tooltip},
+	tabbar::{self, hint, meta, number, tab_press},
 	tabdrag::{self, List},
 };
 use crate::{
@@ -119,9 +119,11 @@ struct Row {
 	picked: bool,
 	/// Its deck.
 	deck:   Deck,
-	/// The labels of the blocks its title leaves out
-	/// ([`Session::tab_rest`]): its tooltip's lines.
-	rest:   Vec<String>,
+	/// Its title is a name ([`tabbar::tab_name`]): its `title` heads its
+	/// blocks with it ([`tabbar::tooltip`]).
+	named:  bool,
+	/// Its blocks' labels ([`Session::tab_labels`]): its `title`'s lines.
+	labels: Vec<String>,
 	/// Its place among the numbered tabs ([`Session::numbered_tabs`]: what
 	/// its shortcut and number pick); `None` for a tab they leave out
 	/// (another session's, unless the numbers run through every session).
@@ -377,7 +379,6 @@ fn groups(
 	query: &str,
 	picked: &[u64],
 ) -> Vec<Group> {
-	let retitle = plugins.formatters().tab;
 	let global = s.numbers_globally();
 	// The tabs of the sessions listed so far: where the next session's
 	// numbers start while they run through every session.
@@ -396,10 +397,9 @@ fn groups(
 				.filter_map(|(nth, i)| {
 					let tab = &s.tabs[i];
 					let deck = Deck::of(s, tab);
-					let title = retitle
-						.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, tab)))
-						.flatten()
-						.unwrap_or_else(|| {
+					let name = tabbar::tab_name(s, plugins, tab);
+					let named = name.is_some();
+					let title = name.unwrap_or_else(|| {
 							if s.settings.layout == Layout::Studio {
 								s.tab_caption(tab)
 							} else {
@@ -419,7 +419,8 @@ fn groups(
 						on: current && i == s.nav.active,
 						picked: picked.contains(&tab.id),
 						deck,
-						rest: s.tab_rest(tab),
+						named,
+						labels: s.tab_labels(tab),
 						nth: (global || current).then_some(first + nth),
 					})
 				})
@@ -702,7 +703,9 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}
-			ui.set_attr(r.root, "title", tooltip(&row.title, &keys, &row.rest));
+			let name = row.named.then_some(&*row.title);
+			ui.set_attr(r.root, "title", tabbar::tooltip(name, &keys, &row.labels));
+			super::tabcard::watch(ui, r.root, row.tab, keys, List::Vertical);
 			let spoken = deck::spoken(&row.deck.cards);
 			let spoken = format!("{spoken}{}", tabbar::spoken_limits(limited.as_deref()));
 			ui.set_attr(r.root, "aria-label", format!("{}{spoken}", row.title));

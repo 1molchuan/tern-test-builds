@@ -1774,6 +1774,71 @@ fn a_vitals_session_sends_the_machines_meters_not_its_processes() {
 	daemon.note(Note::Gone(1));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_load_session_measures_the_panes_programs_alone() {
+	use super::super::procs::{Loads, PaneLoad, ProcsReply, ProcsRequest};
+
+	let run = tempfile::tempdir().expect("run dir");
+	let (mut daemon, wakeup, rx) = git_daemon();
+	let pane = 5;
+	daemon.note(Note::Request(
+		1,
+		Request::Spawn(Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/cat"),
+			args: Vec::new(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+		}),
+	));
+	let send = |daemon: &mut Daemon, request: &ProcsRequest| {
+		let json = serde_json::to_string(request).expect("encode");
+		daemon.note(Note::Request(1, Request::Procs { id: 3, json }));
+	};
+	// Pane 6 does not exist: it is left out.
+	send(&mut daemon, &ProcsRequest::Load {
+		on:       true,
+		every_ms: 100,
+		panes:    vec![pane, 6],
+	});
+	let mut loads: Vec<Loads> = Vec::new();
+	let rated = |loads: &[Loads]| loads.iter().flat_map(|l| &l.panes).any(|l| l.cpu.is_some());
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !rated(&loads) && Instant::now() < deadline {
+		if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+			daemon.note(note);
+		}
+		for reply in heard(&rx) {
+			let Reply::Procs { id: 3, json } = reply else {
+				continue;
+			};
+			match serde_json::from_str::<ProcsReply>(&json).expect("decode") {
+				ProcsReply::Load(load) => loads.push(load),
+				other => panic!("a load session sent {other:?}"),
+			}
+		}
+	}
+	assert!(rated(&loads), "a sample measures CPU: {loads:?}");
+	for load in &loads {
+		assert!(
+			matches!(load.panes[..], [PaneLoad { pane: 5, memory, .. }] if memory > 0),
+			"{load:?}"
+		);
+		assert!(load.cores > 0 && load.memory > 0, "the machine's figures: {load:?}");
+	}
+	send(&mut daemon, &ProcsRequest::Close);
+	assert!(daemon.clients[&1].sessions.procs.is_empty(), "closing ends the sampler");
+	daemon.note(Note::Request(1, Request::Kill { pane }));
+	daemon.note(Note::Gone(1));
+}
+
 /// A daemon with window 1 joined, its notes' receiver and its frames.
 fn git_daemon() -> (Daemon, Wakeup, Frames) {
 	let (wakeup, notes) = channel().expect("channel");

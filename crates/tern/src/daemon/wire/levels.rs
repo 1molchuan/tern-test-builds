@@ -127,6 +127,9 @@ use super::*;
 /// 64: a live [`Reply::Output`] carries its own parsed-byte credit.
 /// 65: pane recordings ([`Request::Record`], [`Reply::Recording`],
 /// [`Reply::Recorded`], [`RECORD_LEVEL`]).
+/// 66: process sessions measure what panes' processes use for the tab under
+/// a window's pointer ([`super::super::procs::ProcsRequest::Load`],
+/// [`LOAD_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
@@ -134,6 +137,13 @@ use super::*;
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
 pub const VERSION: u32 = 65;
+
+/// The first level whose process sessions measure what panes' processes
+/// use ([`super::super::procs::ProcsRequest::Load`]).
+///
+/// An older daemon drops the request as malformed, so a window asks only
+/// daemons from here on.
+pub const LOAD_LEVEL: u32 = 66;
 
 /// The first level whose daemons record a pane's output as an `.ompcast`
 /// v2 clip ([`Request::Record`]) and tell windows where each recording is

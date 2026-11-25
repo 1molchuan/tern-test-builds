@@ -1,9 +1,11 @@
-//! The daemon machine's processes and vital signs, sampled there
-//! ([`Client::procs_session`], [`Client::vitals_session`]).
+//! The daemon machine's processes and vital signs, and what its panes'
+//! processes use, sampled there ([`Client::procs_session`],
+//! [`Client::vitals_session`], [`Client::load_session`]).
 
 use super::*;
 
-/// What a [`ProcsSession`] or a [`VitalsSession`] shares with the reader.
+/// What a [`ProcsSession`], a [`VitalsSession`] or a [`LoadSession`] shares
+/// with the reader.
 #[derive(Debug, Default)]
 pub(super) struct Sampled {
 	/// Its samples, news and the run a reconnect sends again.
@@ -18,13 +20,16 @@ struct SampledState {
 	latest:   Option<Arc<stencil_procs::Snapshot>>,
 	/// The newest vital signs, renumbered likewise.
 	vitals:   Option<stencil_procs::Vitals>,
+	/// The newest panes' loads and their number, numbered likewise.
+	load:     Option<(u64, crate::daemon::procs::Loads)>,
 	/// Samples received so far: the host's numbering starts over with
 	/// every connection, the session's does not.
 	received: u64,
 	/// Signal outcomes and failures, not taken yet.
 	news:     VecDeque<crate::daemon::procs::ProcsReply>,
-	/// The last [`crate::daemon::procs::ProcsRequest::Run`] or
-	/// [`crate::daemon::procs::ProcsRequest::Vitals`] sent: sent again after a
+	/// The last [`crate::daemon::procs::ProcsRequest::Run`],
+	/// [`crate::daemon::procs::ProcsRequest::Vitals`] or
+	/// [`crate::daemon::procs::ProcsRequest::Load`] sent: sent again after a
 	/// reconnect.
 	run:      Option<crate::daemon::procs::ProcsRequest>,
 }
@@ -45,6 +50,11 @@ impl Sampled {
 				state.received += 1;
 				vitals.seq = state.received;
 				state.vitals = Some(vitals);
+			},
+			Ok(ProcsReply::Load(load)) => {
+				let mut state = self.state.lock();
+				state.received += 1;
+				state.load = Some((state.received, load));
 			},
 			Ok(news) => self.state.lock().news.push_back(news),
 			Err(error) => tracing::warn!(id, %error, "malformed process reply"),
@@ -170,9 +180,48 @@ impl VitalsSession {
 	}
 }
 
+/// What the processes of some of the daemon's panes use: what a tab's
+/// tooltip adds up while the pointer rests on it ([`Client::load_session`]).
+///
+/// The host measures them while [`LoadSession::run`] says so and every
+/// sample arrives in the background ([`LoadSession::latest`]), waking the
+/// window as a process session's do. A network link that reconnects
+/// re-sends the last run; [`LoadSession::reattach`] moves the session to the
+/// next connection. Dropping it stops the host's sampler.
+#[derive(Debug)]
+pub struct LoadSession {
+	/// The session on the connection.
+	link: ProcsLink,
+}
+
+impl LoadSession {
+	/// Measures `panes` (the daemon's pane ids) every `every` while `on`,
+	/// else pauses (the newest sample stays); the first that is `on`
+	/// samples at once.
+	pub fn run(&self, on: bool, every: Duration, panes: Vec<u64>) {
+		let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+		self
+			.link
+			.run(crate::daemon::procs::ProcsRequest::Load { on, every_ms, panes });
+	}
+
+	/// The newest sample and its number, counted by the session from 1 (the
+	/// first measures no CPU yet).
+	pub fn latest(&self) -> Option<(u64, crate::daemon::procs::Loads)> {
+		self.link.sampled.state.lock().load.clone()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last run
+	/// goes out again.
+	pub fn reattach(&mut self, client: &Client) {
+		self.link.reattach(client);
+	}
+}
+
 /// A process session's place on its connection, shared by
-/// [`ProcsSession`] and [`VitalsSession`]: its id there, what arrived for
-/// it, and the connection. Dropping it ends the session.
+/// [`ProcsSession`], [`VitalsSession`] and [`LoadSession`]: its id there,
+/// what arrived for it, and the connection. Dropping it ends the session.
 #[derive(Debug)]
 pub(super) struct ProcsLink {
 	/// Its id on the connection.
@@ -196,8 +245,8 @@ impl ProcsLink {
 		send_procs(&self.shared, self.id, request);
 	}
 
-	/// Sends `run` (a `Run` or `Vitals`) unless it was the last one sent,
-	/// keeping it to send again after a reconnect.
+	/// Sends `run` (a `Run`, `Vitals` or `Load`) unless it was the last one
+	/// sent, keeping it to send again after a reconnect.
 	pub(super) fn run(&self, run: crate::daemon::procs::ProcsRequest) {
 		let mut state = self.sampled.state.lock();
 		if state.run.as_ref() == Some(&run) {
@@ -243,5 +292,12 @@ impl Client {
 	/// so; dropping it ends the session.
 	pub fn vitals_session(&self) -> VitalsSession {
 		VitalsSession { link: ProcsLink::open(&self.shared) }
+	}
+
+	/// What the processes of some of the daemon's panes use, measured there
+	/// for a tab's tooltip: nothing is measured until [`LoadSession::run`]
+	/// says so; dropping it ends the session.
+	pub fn load_session(&self) -> LoadSession {
+		LoadSession { link: ProcsLink::open(&self.shared) }
 	}
 }

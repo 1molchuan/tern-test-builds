@@ -814,25 +814,6 @@ fn tab_titles_prefer_the_name_then_the_pane() {
 }
 
 #[test]
-fn tab_rest_names_the_blocks_the_title_leaves_out() {
-	let mut s = session();
-	let first = s.focus_id().expect("a pane");
-	s.split(Axis::Row);
-	let second = s.focus_id().expect("a pane");
-	for (id, title) in [(first, "omp: review"), (second, "omp: fix")] {
-		s.pane_mut(id).expect("the pane").title = title.to_owned();
-	}
-	let rest = |s: &Session| s.tab().map_or_default(|t| s.tab_rest(t));
-	// The title names the focused pane; the other goes by its own title.
-	assert_eq!(rest(&s), ["omp: review"]);
-	s.focus(first);
-	assert_eq!(rest(&s), ["omp: fix"]);
-	// A name stands for no pane: every one is listed, in reading order.
-	s.rename_tab(Some("work"));
-	assert_eq!(rest(&s), ["omp: review", "omp: fix"]);
-}
-
-#[test]
 fn shell_titles_that_restate_the_directory_fall_back_to_its_name() {
 	let mut s = session();
 	let id = s.focus_id().expect("a pane");

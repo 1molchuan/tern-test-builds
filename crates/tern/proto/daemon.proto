@@ -667,8 +667,9 @@ message Request {
   }
   // A message for process session `id` of this client (level 21): `request`
   // is `daemon::procs::ProcsRequest` JSON (sample the daemon machine's
-  // processes, or from level 56 its meters, every so often or pause, sample
-  // now, signal a process, end).
+  // processes, from level 56 its meters, or from level 66 what panes'
+  // processes use, every so often or pause, sample now, signal a process,
+  // end).
   message Procs {
     uint64 id = 1;
     string request = 2;

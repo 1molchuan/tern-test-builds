@@ -95,7 +95,7 @@ pub use notebook_session::{HostKernel, NotebookSession};
 use omp_session::OmpInbox;
 pub use omp_session::OmpSession;
 use procs_session::Sampled;
-pub use procs_session::{ProcsSession, VitalsSession};
+pub use procs_session::{LoadSession, ProcsSession, VitalsSession};
 use profile_session::Followed;
 pub use profile_session::ProfileSession;
 pub use screen_session::ScreenSession;
@@ -2261,6 +2261,12 @@ impl Client {
 	/// vital signs for a window ([`Client::vitals_session`]).
 	pub fn runs_vitals(&self) -> bool {
 		self.shared.level() >= wire::VITALS_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) measures what its panes'
+	/// processes use for a window ([`Client::load_session`]).
+	pub fn runs_load(&self) -> bool {
+		self.shared.level() >= wire::LOAD_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) writes files a window

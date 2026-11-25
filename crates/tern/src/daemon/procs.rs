@@ -12,10 +12,16 @@
 //! the host's vital signs instead ([`ProcsRequest::Vitals`]; the first starts
 //! a `stencil_procs::VitalsMonitor` there), and hear each sample
 //! ([`ProcsReply::Vitals`]).
+//!
+//! A tab under the pointer holds one that measures what its panes' processes
+//! use ([`ProcsRequest::Load`]; the first starts a `stencil_procs::Monitor`
+//! there), and hears each pane's share of every sample ([`ProcsReply::Load`],
+//! [`load`]).
 
 use std::io;
 
 use serde::{Deserialize, Serialize};
+use stencil_hash::HashMap;
 use stencil_procs::{Snapshot, Vitals};
 use stencil_sys::process::Signal;
 
@@ -40,6 +46,18 @@ pub enum ProcsRequest {
 		/// The interval.
 		every_ms: u64,
 	},
+	/// Measure what the processes of `panes` (the daemon's pane ids) use,
+	/// every `every_ms` milliseconds while `on`, else pause, as
+	/// [`Self::Run`] does ([`super::wire::LOAD_LEVEL`]); a later one changes
+	/// the panes too.
+	Load {
+		/// Sampling, or paused.
+		on:       bool,
+		/// The interval.
+		every_ms: u64,
+		/// The panes.
+		panes:    Vec<u64>,
+	},
 	/// Sample now, also while paused (after a signal).
 	Refresh,
 	/// Send `signal` to each of `targets` (id and name, the name only
@@ -61,6 +79,9 @@ pub enum ProcsReply {
 	Sample(Snapshot),
 	/// The host's newest vital signs ([`ProcsRequest::Vitals`]).
 	Vitals(Vitals),
+	/// What the panes [`ProcsRequest::Load`] names use as of the host's
+	/// newest sample ([`load`]).
+	Load(Loads),
 	/// How [`ProcsRequest::Signal`] went, per target (`None`: sent).
 	Signaled {
 		/// The signal.
@@ -85,6 +106,70 @@ pub fn sample_json(snapshot: &Snapshot) -> serde_json::Result<String> {
 		Sample(&'a Snapshot),
 	}
 	serde_json::to_string(&Borrowed::Sample(snapshot))
+}
+
+/// What some panes' processes use, and the machine they share
+/// ([`ProcsReply::Load`]).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Loads {
+	/// Each pane's; panes running no program there are left out.
+	pub panes:  Vec<PaneLoad>,
+	/// The machine's logical CPUs.
+	pub cores:  usize,
+	/// The machine's physical memory in bytes.
+	pub memory: u64,
+}
+
+/// What one pane's processes use together ([`Loads`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaneLoad {
+	/// The pane (the daemon's id).
+	pub pane:   u64,
+	/// Percent of one core since the previous sample (can exceed 100);
+	/// `None` from a session's first sample, which measures no share yet.
+	pub cpu:    Option<f32>,
+	/// Resident memory in bytes.
+	pub memory: u64,
+}
+
+/// What each of `roots` (a pane, its program's process id) uses in `snapshot`.
+///
+/// A pane's program counts with every process below it; panes whose program
+/// is not in the sample are left out. The machine's CPUs and memory come too.
+pub fn load(snapshot: &Snapshot, roots: &[(u64, u32)]) -> Loads {
+	let procs = &snapshot.procs;
+	let at: HashMap<u32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+	let mut children: HashMap<u32, Vec<usize>> = HashMap::default();
+	for (i, p) in procs.iter().enumerate() {
+		if let Some(parent) = p.parent {
+			children.entry(parent).or_default().push(i);
+		}
+	}
+	// Measured from the second sample on: the first has no rates.
+	let rated = snapshot.seq > 1;
+	let mut seen = vec![false; procs.len()];
+	let mut stack = Vec::new();
+	let panes = roots
+		.iter()
+		.filter_map(|&(pane, pid)| {
+			let root = *at.get(&pid)?;
+			let (mut cpu, mut memory) = (0.0, 0);
+			stack.push(root);
+			while let Some(i) = stack.pop() {
+				// A reused id could make a cycle, or nest one pane's program
+				// under another's.
+				if std::mem::replace(&mut seen[i], true) {
+					continue;
+				}
+				let p = &procs[i];
+				cpu += p.cpu;
+				memory += p.memory;
+				stack.extend(children.get(&p.pid).into_iter().flatten());
+			}
+			Some(PaneLoad { pane, cpu: rated.then_some(cpu), memory })
+		})
+		.collect();
+	Loads { panes, cores: snapshot.totals.cores.len(), memory: snapshot.totals.memory_total }
 }
 
 /// Why a host could not signal a process.
@@ -130,31 +215,69 @@ mod tests {
 
 	use super::*;
 
+	fn proc(pid: u32, parent: Option<u32>, cpu: f32, memory: u64) -> Proc {
+		Proc {
+			pid,
+			parent,
+			name: String::from("zsh"),
+			exe: None,
+			cwd: None,
+			cmd: vec![String::from("-zsh")],
+			user: Some(String::from("me")),
+			state: State::Sleeping,
+			cpu,
+			memory,
+			gpu: None,
+			gpu_memory: None,
+			disk_read: 0,
+			disk_write: 0,
+			threads: Some(1),
+			started: 7,
+		}
+	}
+
+	fn sample(seq: u64, procs: Vec<Proc>) -> Snapshot {
+		Snapshot { seq, procs, totals: Totals::default(), took: Duration::ZERO }
+	}
+
+	#[test]
+	fn a_panes_load_sums_its_program_and_everything_below_it() {
+		let procs = vec![
+			proc(1, None, 50.0, 1000),
+			proc(10, Some(1), 1.0, 10),
+			proc(11, Some(10), 2.0, 20),
+			proc(12, Some(11), 4.0, 40),
+			proc(20, Some(1), 8.0, 80),
+		];
+		let roots = [(7, 10), (8, 20), (9, 99)];
+		let loads = load(&sample(2, procs.clone()), &roots);
+		assert_eq!(loads.panes, [PaneLoad { pane: 7, cpu: Some(7.0), memory: 70 }, PaneLoad {
+			pane:   8,
+			cpu:    Some(8.0),
+			memory: 80,
+		},]);
+		let first = load(&sample(1, procs), &roots);
+		assert_eq!(first.panes[0], PaneLoad { pane: 7, cpu: None, memory: 70 }, "no rates yet");
+	}
+
+	#[test]
+	fn a_process_counts_once_however_its_ids_loop() {
+		let procs = vec![proc(10, Some(11), 1.0, 10), proc(11, Some(10), 2.0, 20)];
+		let loads = load(&sample(2, procs), &[(7, 10), (8, 11)]);
+		assert_eq!(loads.panes, [PaneLoad { pane: 7, cpu: Some(3.0), memory: 30 }, PaneLoad {
+			pane:   8,
+			cpu:    Some(0.0),
+			memory: 0,
+		},]);
+	}
+
 	#[test]
 	fn a_borrowed_sample_reads_back_as_a_sample_reply() {
-		let proc = Proc {
-			pid:        42,
-			parent:     Some(1),
-			name:       String::from("zsh"),
-			exe:        None,
-			cwd:        None,
-			cmd:        vec![String::from("-zsh")],
-			user:       Some(String::from("me")),
-			state:      State::Sleeping,
-			cpu:        1.5,
-			memory:     4096,
-			gpu:        None,
-			gpu_memory: None,
-			disk_read:  0,
-			disk_write: 0,
-			threads:    Some(1),
-			started:    7,
-		};
+		let proc = proc(42, Some(1), 1.5, 4096);
 		let snapshot = Snapshot {
-			seq:    3,
-			procs:  vec![proc.clone()],
 			totals: Totals { cpu: 12.0, ..Totals::default() },
-			took:   Duration::from_millis(5),
+			took: Duration::from_millis(5),
+			..sample(3, vec![proc.clone()])
 		};
 		let json = sample_json(&snapshot).expect("encodes");
 		let Ok(ProcsReply::Sample(back)) = serde_json::from_str::<ProcsReply>(&json) else {

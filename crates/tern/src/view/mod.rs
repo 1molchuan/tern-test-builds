@@ -181,6 +181,7 @@ pub mod surface;
 pub mod surface_media;
 pub mod surface_read;
 pub mod tabbar;
+pub mod tabcard;
 pub mod tabdrag;
 mod tabrow;
 pub mod tabswipe;
@@ -282,6 +283,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("tabswipe.css", "../../styles/tabswipe.css"),
 	sheet!("deck.css", "../../styles/deck.css"),
 	sheet!("tabs.css", "../../styles/tabs.css"),
+	sheet!("tab-card.css", "../../styles/tab-card.css"),
 	sheet!("quick.css", "../../styles/quick.css"),
 	sheet!("picker.css", "../../styles/picker.css"),
 	sheet!("sessions.css", "../../styles/sessions.css"),
@@ -450,6 +452,8 @@ pub struct Tern {
 	pub regions:        Regions,
 	/// Tab bar refs.
 	pub tabbar:         tabbar::Tabbar,
+	/// The card of the tab under the pointer.
+	pub tabcard:        tabcard::TabCard,
 	/// The widget bar, its editor and feeds.
 	pub widgets:        widgets::Widgets,
 	/// The top bar height the window's traffic lights were last centered
@@ -798,6 +802,8 @@ const PRODUCERS: &[Producer] = &[
 	// A remote host's meters and widget cards' processes arrive as process
 	// replies.
 	Producer { wakes: &[Source::Widgets, Source::Procs], poll: widgets::poll },
+	// The load the tab card shows arrives as process replies too.
+	Producer { wakes: &[Source::Procs], poll: tabcard::poll },
 	Producer { wakes: &[Source::Screen], poll: screen::poll },
 	#[cfg(native)]
 	Producer { wakes: &[Source::Scan], poll: scan::poll },
@@ -898,6 +904,7 @@ impl Tern {
 			system_motion: false,
 			regions: Regions::default(),
 			tabbar: tabbar::Tabbar::default(),
+			tabcard: tabcard::TabCard::default(),
 			widgets: widgets::Widgets::default(),
 			lights: None,
 			backdrop: None,

@@ -1125,14 +1125,11 @@ impl Session {
 			.unwrap_or_default()
 	}
 
-	/// The labels of tab `tab`'s blocks its [title](Self::tab_title) leaves
-	/// out, in reading order ([`Tab::blocks`]): all but its focused leaf, or
-	/// all of them once it has a name. Its tooltip lists them under the title.
-	pub fn tab_rest(&self, tab: &Tab) -> Vec<String> {
-		let lead = tab.name.is_none().then(|| tab.focused_leaf());
+	/// The labels of tab `tab`'s blocks, in reading order ([`Tab::blocks`]):
+	/// its tooltip lists them, each with its session icon.
+	pub fn tab_labels(&self, tab: &Tab) -> Vec<String> {
 		tab.blocks()
 			.into_iter()
-			.filter(|&id| Some(id) != lead)
 			.filter_map(|id| self.pane(id))
 			.map(Pane::label)
 			.collect()

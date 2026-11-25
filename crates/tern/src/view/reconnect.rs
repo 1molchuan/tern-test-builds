@@ -22,6 +22,7 @@ pub fn poll(app: &mut Tern) {
 		super::procs::reattach(app, host, &client);
 		super::profiler::reattach(app, host, &client);
 		super::screen::reattach(app, host, &client);
+		super::tabcard::reattach(app, host, &client);
 		super::widgets::reattach(app, host, &client);
 		super::sqlite::reattach(app, host, &client);
 		crate::filetree::reattach(&mut app.session, host, &client);

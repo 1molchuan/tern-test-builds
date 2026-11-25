@@ -8,10 +8,11 @@
 //! ([`limits_text`]), then the tab's shortcut where a layout shows it
 //! and its color label ([`meta`], [`color`]); while ⌥ alone is held, its
 //! number instead, the digit ⌥N
-//! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
-//! the title leaves out by their labels ([`tooltip`]). While the pane its
-//! title names works, a glint sweeps the title (`.working`,
-//! [`Deck::working`]). One `#tabbar` serves
+//! picks it by ([`number`], [`show_numbers`]); the pointer resting on it
+//! shows its card ([`super::tabcard`]), and its `title` says the same in
+//! words ([`tooltip`]). While the pane its title names works, a glint
+//! sweeps the title
+//! (`.working`, [`Deck::working`]). One `#tabbar` serves
 //! every layout (`vtabs` has the orientation rule; rail with vertical tabs
 //! makes it the tab column's head): its tabs, a new-tab button and the pane
 //! tools (Files, the splits, Find, the palette and Settings, pressed while
@@ -135,9 +136,11 @@ pub struct TabRow {
 	pub picked: bool,
 	/// Its Deck icon.
 	pub deck:   Deck,
-	/// The labels of the blocks its title leaves out
-	/// ([`Session::tab_rest`]): its tooltip's lines ([`tooltip`]).
-	pub rest:   Vec<String>,
+	/// Its title is a name ([`tab_name`]): its `title` heads its blocks with
+	/// it ([`tooltip`]).
+	pub named:  bool,
+	/// Its blocks' labels ([`Session::tab_labels`]): its `title`'s lines.
+	pub labels: Vec<String>,
 	/// Where tabs are text alone ([`Layout::tab_icons`]): its blocks
 	/// (leaves and `PiPs`) whose icons lead the title, the others in
 	/// reading order, then the focused leaf the title names.
@@ -240,7 +243,6 @@ pub struct Tabbar {
 pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 	let (s, plugins) = (&app.session, &app.plugins);
 	let layout = super::shell::layout(app);
-	let retitle = plugins.formatters().tab;
 	let picked = picked(app);
 	s.space_tabs(space)
 		.into_iter()
@@ -249,10 +251,9 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 			let panes = t.root.leaves().len();
 			let lead = t.focused_leaf();
 			let cwd = s.pane(lead).map_or_default(|p| s.place(p).label);
-			let title = retitle
-				.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
-				.flatten();
-			let title = title.unwrap_or_else(|| {
+			let name = tab_name(s, plugins, t);
+			let named = name.is_some();
+			let title = name.unwrap_or_else(|| {
 				if layout == Some(Layout::Studio) {
 					s.tab_caption(t)
 				} else {
@@ -287,12 +288,29 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 				on: i == s.nav.active,
 				picked: picked.contains(&t.id),
 				deck,
-				rest: s.tab_rest(t),
+				named,
+				labels: s.tab_labels(t),
 				faces,
 				peer: s.peer_changes(t.id),
 			}
 		})
 		.collect()
+}
+
+/// Tab `t`'s name: a plugin's title (`tern.chrome.tab_title`), else the
+/// name it was given; `None` while its focused pane names it. The tab lists
+/// and its card ([`super::tabcard`]) head its blocks with it.
+pub fn tab_name(
+	s: &crate::session::Session,
+	plugins: &crate::plugins::Window,
+	t: &crate::session::Tab,
+) -> Option<String> {
+	plugins
+		.formatters()
+		.tab
+		.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, t)))
+		.flatten()
+		.or_else(|| t.name.clone())
 }
 
 /// The tab buttons by tab id (orientation switches animate them).
@@ -334,18 +352,22 @@ pub fn hint(index: usize) -> String {
 	keymap::shown_label(&keymap::Action::Tab(index))
 }
 
-/// A tab's tooltip in the tab bar and the vertical list: its `title` and
-/// shortcut `keys` heading the labels of the blocks the title leaves out
-/// ([`TabRow::rest`]), one per line.
-pub fn tooltip(title: &str, keys: &str, rest: &[String]) -> String {
-	let mut out = String::from(title);
+/// A tab's `title` in the tab bar and the vertical list.
+///
+/// What its card shows, in words for assistive technology (the card keeps
+/// its tooltip silent, [`super::tabcard`]): its `name`, when it has one,
+/// heading its blocks' `labels` ([`TabRow::labels`]), one per line, its
+/// shortcut `keys` ending the first line.
+pub fn tooltip(name: Option<&str>, keys: &str, labels: &[String]) -> String {
+	let mut lines = name.into_iter().chain(labels.iter().map(String::as_str));
+	let mut out = String::from(lines.next().unwrap_or_default());
 	if !keys.is_empty() {
 		out.push_str("  ");
 		out.push_str(keys);
 	}
-	for label in rest {
+	for line in lines {
 		out.push('\n');
-		out.push_str(label);
+		out.push_str(line);
 	}
 	out
 }
@@ -903,6 +925,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		app.tabbar.shown = Some(rows);
 	}
+	// After both tab lists refilled their tabs.
+	super::tabcard::sync(app);
 	super::widgets::sync(app);
 }
 
@@ -1148,6 +1172,7 @@ fn remount(
 		ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| click(app, index, ev));
 		number(ui, root, Some(mk), i);
 		close_button(ui, root, id);
+		super::tabcard::watch(ui, root, id, hint(i), List::Bar);
 		panedrag::attach_tab(ui, root, index);
 		ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			// A plain primary press selects on `on:click`, unless it drags
@@ -1214,7 +1239,8 @@ fn fill(
 		None => ui.set_attr(item.lim, "hidden", true),
 	}
 	color(ui, root, row.color);
-	ui.set_attr(root, "title", tooltip(&row.title, &keys, &row.rest));
+	let name = row.named.then_some(&*row.title);
+	ui.set_attr(root, "title", tooltip(name, &keys, &row.labels));
 	ui.set_text(item.nm, &row.title);
 	ui.set_text(item.sub, &row.sub);
 	let was = old.map(|o| &o.deck);

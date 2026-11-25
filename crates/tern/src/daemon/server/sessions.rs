@@ -118,14 +118,22 @@ pub(super) struct ProcsFeed {
 }
 
 /// What a process session samples: the machine's processes
-/// ([`crate::daemon::procs::ProcsRequest::Run`]) or its vital signs
-/// ([`crate::daemon::procs::ProcsRequest::Vitals`]).
+/// ([`crate::daemon::procs::ProcsRequest::Run`]), its vital signs
+/// ([`crate::daemon::procs::ProcsRequest::Vitals`]) or what panes' processes
+/// use ([`crate::daemon::procs::ProcsRequest::Load`]).
 #[cfg(hosts)]
 pub(super) enum Sampler {
 	/// The process table.
 	Procs(stencil_procs::Monitor),
 	/// The meters.
 	Vitals(stencil_procs::VitalsMonitor),
+	/// The process table, summed per pane.
+	Load {
+		/// The process table.
+		monitor: stencil_procs::Monitor,
+		/// The panes measured.
+		panes:   Vec<u64>,
+	},
 }
 
 #[cfg(hosts)]
@@ -133,7 +141,7 @@ impl Sampler {
 	/// Samples every `every` while `on`, else pauses.
 	pub(super) fn run(&self, on: bool, every: Duration) {
 		match self {
-			Self::Procs(monitor) => {
+			Self::Procs(monitor) | Self::Load { monitor, .. } => {
 				monitor.set_interval(every);
 				monitor.set_paused(!on);
 			},
@@ -147,7 +155,7 @@ impl Sampler {
 	/// Samples at once, also while paused.
 	pub(super) fn refresh(&self) {
 		match self {
-			Self::Procs(monitor) => monitor.refresh(),
+			Self::Procs(monitor) | Self::Load { monitor, .. } => monitor.refresh(),
 			Self::Vitals(monitor) => monitor.refresh(),
 		}
 	}
@@ -891,11 +899,11 @@ impl Daemon {
 
 	/// Hands client `from`'s process session `id` a request
 	/// ([`crate::daemon::procs::ProcsRequest`] JSON): the first `Run`
-	/// (processes) or `Vitals` (meters) that samples starts the session's
-	/// sampler (at most [`MAX_PROCS`] per client: more fail), later ones set its
-	/// interval or pause it, `Refresh` samples at once, `Signal` signals
-	/// processes on this machine and answers how it went, and `Close` ends the
-	/// session.
+	/// (processes), `Vitals` (meters) or `Load` (panes' processes) that
+	/// samples starts the session's sampler (at most [`MAX_PROCS`] per client:
+	/// more fail), later ones set its interval or pause it (and a `Load` its
+	/// panes), `Refresh` samples at once, `Signal` signals processes on this
+	/// machine and answers how it went, and `Close` ends the session.
 	pub(super) fn procs_request(&mut self, from: u64, id: u64, json: &str) {
 		use crate::daemon::procs::{ProcsReply, ProcsRequest, Refusal};
 
@@ -910,9 +918,16 @@ impl Daemon {
 			return;
 		};
 		match request {
-			ProcsRequest::Run { on, every_ms } | ProcsRequest::Vitals { on, every_ms } => {
+			ProcsRequest::Run { on, every_ms }
+			| ProcsRequest::Vitals { on, every_ms }
+			| ProcsRequest::Load { on, every_ms, .. } => {
 				let every = Duration::from_millis(every_ms.max(100));
-				if let Some(feed) = client.sessions.procs.get(&id) {
+				if let Some(feed) = client.sessions.procs.get_mut(&id) {
+					if let (Sampler::Load { panes, .. }, ProcsRequest::Load { panes: asked, .. }) =
+						(&mut feed.sampler, request)
+					{
+						*panes = asked;
+					}
 					feed.sampler.run(on, every);
 					return;
 				}
@@ -930,10 +945,14 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Procs { client: from, id });
 				});
-				let sampler = if matches!(request, ProcsRequest::Vitals { .. }) {
-					Sampler::Vitals(stencil_procs::VitalsMonitor::start(every, wake))
-				} else {
-					Sampler::Procs(stencil_procs::Monitor::start(every, wake))
+				let sampler = match request {
+					ProcsRequest::Vitals { .. } => {
+						Sampler::Vitals(stencil_procs::VitalsMonitor::start(every, wake))
+					},
+					ProcsRequest::Load { panes, .. } => {
+						Sampler::Load { monitor: stencil_procs::Monitor::start(every, wake), panes }
+					},
+					_ => Sampler::Procs(stencil_procs::Monitor::start(every, wake)),
 				};
 				tracing::debug!(client = from, id, every_ms, "daemon process session opened");
 				client
@@ -967,7 +986,8 @@ impl Daemon {
 	}
 
 	/// Sends client `client` the newest sample of its process session `id`
-	/// when it has not had it yet.
+	/// when it has not had it yet (a `Load` session's summed per pane, by
+	/// each pane's program: [`crate::daemon::procs::load`]).
 	pub(super) fn procs_events(&mut self, client: u64, id: u64) {
 		let Some(c) = self.clients.get_mut(&client) else {
 			return;
@@ -989,6 +1009,21 @@ impl Daemon {
 				};
 				feed.sent = vitals.seq;
 				serde_json::to_string(&crate::daemon::procs::ProcsReply::Vitals(vitals))
+			},
+			Sampler::Load { monitor, panes } => {
+				let Some(snapshot) = monitor.latest().filter(|s| s.seq > feed.sent) else {
+					return;
+				};
+				feed.sent = snapshot.seq;
+				let roots: Vec<(u64, u32)> = panes
+					.iter()
+					.filter_map(|&pane| {
+						let p = self.panes.get(&pane).filter(|p| p.exited.is_none())?;
+						Some((pane, p.term.child_pid()?))
+					})
+					.collect();
+				let load = crate::daemon::procs::load(&snapshot, &roots);
+				serde_json::to_string(&crate::daemon::procs::ProcsReply::Load(load))
 			},
 		};
 		send_procs(&c.conn.tx, id, json);
