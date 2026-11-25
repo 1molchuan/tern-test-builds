@@ -128,12 +128,45 @@
 	display: inline-block;
 	vertical-align: middle;
 }
+/* the program's search field (`search` slot): its input fills the pill bare, in the pill's face,
+   in place of the drawn query; its caret shows only while it has the keys */
+.sf-prefs .pf-field {
+	display: none;
+	flex: 1;
+	min-width: 0;
+	height: 100%;
+	align-items: center;
+	font-size: 13px;
+	color: var(--t1);
+}
+.sf-prefs .pf-search.has-field {
+	> .q {
+		display: none;
+	}
+	> .pf-field {
+		display: flex;
+	}
+}
+.sf-prefs .pf-field > .sf-input {
+	--sf-lh: 18px;
+	flex: 1;
+	height: 100%;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	font: inherit;
+	line-height: var(--sf-lh);
+	&:not(.focused) .sf-caret {
+		visibility: hidden;
+	}
+}
 /* the field with the keys (focus in it, or the program's caret): a hairline of accent, no glow,
    as Tern's settings search and the find bar's field */
 .sf-prefs .pf-search {
 	transition: box-shadow 0.15s var(--ease);
 	&:focus-within,
-	&:has(.pf-caret) {
+	&:has(.pf-caret),
+	&:has(.sf-input.focused) {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 		transition: box-shadow 0s;
 	}

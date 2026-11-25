@@ -1699,7 +1699,7 @@ of rows. Each row has a `control` whose `k` is one of seven kinds.
 | `lead` | string | none | A paragraph under the page title. |
 | `sections` | array of sections | `[]` | The document's sections (see below). |
 | `query` | string | `""` | Search text. Non-empty (trimmed): the document shows results, grouped by each section's `page` under a page heading, with the matching words of labels and hints in `<mark>`. Tern does not filter: you send only the matching sections, each with its `page`. |
-| `cursor` | integer | none | UTF-16 caret position in the search field; set while your search field has the keys. Without it the field shows the trimmed query, or "Search settings". |
+| `cursor` | integer | none | UTF-16 caret position in the drawn search field; set while your search field has the keys. Without it the field shows the trimmed query, or "Search settings". A `search` child (see Children) replaces the drawn field. |
 | `focus` | string | none | A row id or section id with the focus ring (`.focus`); the page scrolls it into view (sections to the top, rows to the nearest edge). |
 | `editing` | `{ row, option?, draft?, cursor? }` | none | The row you are editing with the keyboard (see Editing). |
 
@@ -1747,11 +1747,15 @@ slides instead of redrawing.
 **Children:** placed by their `slot` prop. `slot = "section:<id>"` puts the child in a
 `.pf-preview` after section `<id>` (a preview of what the section sets; it is not
 drawn while that section isn't shown). `slot = "editor"` puts it in `.pf-editor`, a
-glass card over the page (for an editor with no native control). Any other child,
-or another `slot` value, goes after the sections in `.pf-extra`. Without `slot`, a
-`picker` (a large choice's submenu) goes into `.pf-editor` too, and omp's roles
-`omp.prefs.preview.status` and `omp.prefs.editor` mean `section:status-line` and
-`editor`.
+glass card over the page (for an editor with no native control). `slot = "search"`
+puts an [`input`](input.md#input) in the nav's search field (`.pf-field`) in place of
+the drawn query: an input like any other, so a click places its caret, Tern selects
+in it natively and sends its edits as `edit` events (with the `edit` feature), and
+keys still reach your `key` handler. Keep `query` in step with its text. Any other
+child, or another `slot` value, goes after the sections in `.pf-extra`. Without
+`slot`, a `picker` (a large choice's submenu) goes into `.pf-editor` too, and omp's
+roles `omp.prefs.preview.status`, `omp.prefs.editor` and `omp.prefs.search` mean
+`section:status-line`, `editor` and `search`.
 
 **Events:** all of them carry `id` = the prefs node's id.
 
@@ -1778,7 +1782,7 @@ plugin block's `event`.
 	<div class="pf on [rail] [sheet]" aria-label="Settings">
 		<nav class="pf-nav">
 			<div class="pf-brand"><span class="pf-mark"></span><span class="pf-brand-t">Settings</span><button class="icon-btn pf-close"></button></div>
-			<div class="pf-search"><!-- icon --><span class="q [ph]"><span class="pre"></span><span class="pf-caret"></span><span class="post"></span></span></div>
+			<div class="pf-search [has-field]"><!-- icon --><span class="q [ph]"><span class="pre"></span><span class="pf-caret"></span><span class="post"></span></span><div class="pf-field"><!-- the search child --></div></div>
 			<div class="pf-groups">
 				<div class="nav-group pf-group"><div class="nav-head">General</div>
 					<div class="pf-items"><button class="nav-row [on] [off]" data-v="look"><!-- icon --><span class="lbl">Look</span><span class="meta pf-changed">2</span></button></div>
@@ -1809,7 +1813,7 @@ plugin block's `event`.
 | --- | --- |
 | The node | `.sf-prefs`; in the layer, `.sf-layer .sf-prefs` |
 | Page, rail, sheet | `.pf`, `.pf.rail`, `.pf.sheet` (kit classes, inner, may change) |
-| Nav | `.pf-nav`, `.pf-brand`, `.pf-close`, `.pf-search .q` (`.ph`, `.pf-caret`), `.pf-groups`, `.nav-group`, `.nav-head`, `.nav-row` (`.on`, `.off`), `.pf-changed` (inner, may change) |
+| Nav | `.pf-nav`, `.pf-brand`, `.pf-close`, `.pf-search .q` (`.ph`, `.pf-caret`), `.pf-search.has-field .pf-field`, `.pf-groups`, `.nav-group`, `.nav-head`, `.nav-row` (`.on`, `.off`), `.pf-changed` (inner, may change) |
 | Document | `.pf-scroll`, `.pf-doc` (`.arrive`), `.pf-head` (`.pf-found` for search), `.pf-eyebrow`, `.pf-title`, `.pf-lead`, `.pf-part`, `.pf-part-h` (`.off`), `.pf-part-b`, `.pf-none` (inner, may change) |
 | Sections | `.pf-sec[data-sec='<id>']` (`.focus`), `.pf-sec-t`, `.pf-rows`, `.pf-preview`, `.pf-extra`, `.pf-editor.on` (inner, may change) |
 | Rows | `.pf-row[data-row='<id>']` with `.changed`, `.warn`, `.off`, `.editing`, `.stack` (multi), `.focus`, `.pf-key` (keys); `.pf-dot`, `.pf-lbl .t`, `.pf-lbl .h`, `.pf-warn`, `.pf-why`, `.pf-ctl`, `.pf-reset`, `mark` (inner, may change) |

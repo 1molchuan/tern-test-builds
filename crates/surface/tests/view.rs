@@ -11418,6 +11418,7 @@ fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 		text("st", json!({"slot": "section:sx", "role": "omp.prefs.preview.status"})),
 		text("ed", json!({"slot": "editor"})),
 		text("ex", json!({"slot": "aside", "role": "omp.prefs.editor"})),
+		json!({"id": "q", "k": "input", "p": {"text": "x", "role": "omp.prefs.search"}}),
 	]})]);
 	let ui = &pane.app.ui;
 	let under =
@@ -11426,6 +11427,10 @@ fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 	assert!(under("st", "[data-sec=sx] .pf-preview"), "the slot beats omp's status role");
 	assert!(under("ed", ".pf-editor"));
 	assert!(under("ex", ".pf-extra"), "an unknown slot beats omp's editor role");
+	assert!(
+		under("q", ".pf-search.has-field .pf-field"),
+		"omp's search field stands in for the drawn query"
+	);
 	let untargeted = ui.nodes.iter().any(|(nid, _)| {
 		ui.is_attached(nid)
 			&& ui.attr(nid, "data-sec").and_then(|v| v.text()).as_deref() == Some("sz")

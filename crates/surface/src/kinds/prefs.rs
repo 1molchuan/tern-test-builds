@@ -34,22 +34,26 @@
 //! Keys stay the program's: `focus` (a row id, or a section id while the
 //! program's section rail has focus) draws the focus ring and scrolls there;
 //! `editing` opens a row's menu with the program's highlighted option, or
-//! shows a text row's draft with a caret.
+//! shows a text row's draft with a caret. The search field is the program's
+//! `input` child in slot `search` when it sends one (omp's
+//! `omp.prefs.search`): an input like any other, which takes clicks, native
+//! selection and `edit` events, in place of the drawn query.
 //!
 //! The document rebuilds when its structure changes (page, query, the
 //! sections' rows); otherwise rows patch in place so switches slide. Below
 //! [`RAIL_BELOW`] px the page's nav collapses to an icon rail (`.pf.rail`).
 //!
-//! Children are previews placed by their `slot` ([`slot`]): `section:<id>`
-//! after section `<id>` (drawn for them even without rows), `editor` in a
-//! glass card over the page (sub-editors without a native control), anything
-//! else after the sections. Without `slot`, a `picker` (a large choice's
-//! submenu) goes in that same card, and omp's roles place its previews:
-//! `omp.prefs.preview.status` after the `status-line` section,
-//! `omp.prefs.editor` over the page.
+//! Children are placed by their `slot` ([`slot`]): `section:<id>` after
+//! section `<id>` (drawn for them even without rows), `editor` in a glass
+//! card over the page (sub-editors without a native control), `search` in the
+//! search field, anything else after the sections. Without `slot`, a `picker`
+//! (a large choice's submenu) goes in that same card, and omp's roles place
+//! its children: `omp.prefs.preview.status` after the `status-line` section,
+//! `omp.prefs.editor` over the page, `omp.prefs.search` in the search field.
 //!
 //! DOM: `div.sf-prefs > div.pf.on[.rail|.sheet] > [nav.pf-nav >
-//! (div.pf-brand > (…, button.pf-close), div.pf-search, div.pf-groups),
+//! (div.pf-brand > (…, button.pf-close), div.pf-search[.has-field] > (…,
+//! span.q, div.pf-field), div.pf-groups),
 //! div.pf-scroll > div.pf-doc, div.pf-top, div.pf-editor]` (the sheet shows
 //! `.pf-close`, the page `.pf-top`).
 
@@ -59,7 +63,7 @@ use stencil_kit::{Kbd, keycap, prefs};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, NodeId, ScrollBlock, Ui,
+	Component, Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},
 };
 
@@ -85,6 +89,8 @@ const ROLE_STATUS: &str = "omp.prefs.preview.status";
 const STATUS_SECTION: &str = "status-line";
 /// omp's role of a sub-editor shown over the page.
 const ROLE_EDITOR: &str = "omp.prefs.editor";
+/// omp's role of its search field.
+const ROLE_SEARCH: &str = "omp.prefs.search";
 
 /// A drawn prefs page.
 #[derive(Default)]
@@ -95,6 +101,10 @@ struct Pf {
 	title:    Option<NodeId>,
 	/// `.pf-search` query holder.
 	query:    Option<NodeId>,
+	/// `.pf-search`.
+	search:   Option<NodeId>,
+	/// `.pf-field` (the `search` child).
+	field:    Option<NodeId>,
 	/// `.pf-groups`.
 	groups:   Option<NodeId>,
 	/// `.pf-scroll`.
@@ -288,6 +298,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	append_icon(ui, chrome.search, Icon::Search);
 	ui.append(chrome.search, chrome.query);
 	let query = chrome.query;
+	let field = ui.create(Tag::Div);
+	ui.add_class(field, "pf-field");
+	ui.append(chrome.search, field);
 	let groups = frame.groups;
 	let scroll = frame.scroll;
 	let doc = frame.doc;
@@ -301,6 +314,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		root: Some(root),
 		title: Some(title),
 		query: Some(query),
+		search: Some(search),
+		field: Some(field),
 		groups: Some(groups),
 		scroll: Some(scroll),
 		doc: Some(doc),
@@ -1090,6 +1105,8 @@ enum Slot<'a> {
 	Editor,
 	/// After the section with this id (`section:<id>`).
 	Section(&'a str),
+	/// In the search field (`search`).
+	Search,
 	/// After the sections.
 	Extra,
 }
@@ -1100,6 +1117,7 @@ fn slot(child: &Node) -> Slot<'_> {
 	if let Some(slot) = child.prop("slot").and_then(Value::as_str) {
 		return match slot {
 			"editor" => Slot::Editor,
+			"search" => Slot::Search,
 			_ => slot
 				.strip_prefix("section:")
 				.map_or(Slot::Extra, Slot::Section),
@@ -1108,6 +1126,7 @@ fn slot(child: &Node) -> Slot<'_> {
 	match child.prop("role").and_then(Value::as_str) {
 		Some(ROLE_STATUS) => Slot::Section(STATUS_SECTION),
 		Some(ROLE_EDITOR) => Slot::Editor,
+		Some(ROLE_SEARCH) => Slot::Search,
 		// A large choice's submenu arrives as a picker sheet.
 		_ if child.kind() == Kind::Picker => Slot::Editor,
 		_ => Slot::Extra,
@@ -1130,7 +1149,7 @@ fn slotted(doc: &Document, node: &Node) -> Vec<String> {
 /// Places the preview children by their [`slot`] (see the module docs).
 fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let mut sections: Vec<(String, Vec<String>)> = Vec::new();
-	let (mut editor, mut extra) = (Vec::new(), Vec::new());
+	let (mut editor, mut search, mut extra) = (Vec::new(), Vec::new(), Vec::new());
 	for id in node.children() {
 		let Some(child) = cx.doc().get(id.as_ref()) else {
 			continue;
@@ -1141,6 +1160,7 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				None => sections.push((sec.to_owned(), vec![id.to_string()])),
 			},
 			Slot::Editor => editor.push(id.to_string()),
+			Slot::Search => search.push(id.to_string()),
 			Slot::Extra => extra.push(id.to_string()),
 		}
 	}
@@ -1149,7 +1169,7 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.into_iter()
 		.filter_map(|(sec, ids)| pf.previews.get(&sec).map(|&slot| (slot, ids)))
 		.collect();
-	let (editor_el, doc) = (pf.editor, pf.doc);
+	let (editor_el, doc, search_el, field) = (pf.editor, pf.doc, pf.search, pf.field);
 	if !extra.is_empty()
 		&& pf.extra.is_none()
 		&& let Some(doc) = doc
@@ -1174,6 +1194,15 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	if let Some(slot) = extra_el {
 		kids.extend(cx.place_children(slot, &extra));
+	}
+	// The program's search field stands in for the drawn query.
+	if let (Some(search_el), Some(slot)) = (search_el, field) {
+		let placed = cx.place_children(slot, &search);
+		let on = !placed.is_empty();
+		if cx.ui.has_class(search_el, "has-field") != on {
+			cx.ui.toggle_class(search_el, "has-field", on);
+		}
+		kids.extend(placed);
 	}
 	// The view drops the children not placed (a preview while its section
 	// is not shown).

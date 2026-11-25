@@ -102,10 +102,10 @@ html.tn-phone {
 			border-radius: 999px;
 			background: var(--l1);
 			box-shadow: none;
-			&.ph-on {
+			&:is(.ph-on, .has-field) {
 				display: flex;
 			}
-			.q {
+			:is(.q, .pf-field) {
 				font-size: 15px;
 			}
 		}

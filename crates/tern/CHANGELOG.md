@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random for each new chat, never the same twice in a row; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
 - Plugins can run an action when a click lands outside a node (`actions.outside`), to close or let go of what it shows
+- A plugin's settings page can make its search a real text field: an `input` child with `slot = "search"`
 
 #### omp & agent chats
 
@@ -52,6 +53,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's `/settings`: Tab onto a section shows which one is focused in every chat style, and ↑/↓ visibly move between sections instead of the section title hiding under the page heading
+- The search field in omp's `/settings` now works like any other text field: click to place the caret, select with ⇧ and the arrows, ⌘A or the mouse, and copy, cut or type over the selection (needs the matching omp update)
 
 ## 0.9.34
 
