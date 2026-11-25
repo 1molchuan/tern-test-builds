@@ -88,6 +88,11 @@
 	&.leave {
 		display: flex;
 	}
+	/* away with a tab that slid out on Tiles' carousel while another slide runs (view/stage.rs `Slide`): back in its
+	   room, unseen, until the carousel settles and it slides in again */
+	&.away {
+		opacity: 0;
+	}
 }
 @keyframes ft-in {
 	from {

@@ -226,6 +226,9 @@ pub struct TreeView {
 	/// The slide-out under way: the pane's travel and the timer that hides
 	/// it.
 	leaving:      Option<(Option<AnimId>, TimerId)>,
+	/// The pane left with a tab sliding out on the carousel and is out of
+	/// its room until the carousel settles ([`depart`], [`land`]).
+	away:         bool,
 	/// The grip being dragged: pointer x and width at the press.
 	grip:         Option<(f32, f32)>,
 	/// Type-to-select.
@@ -829,6 +832,8 @@ fn sync_width(app: &mut Tern, open: bool) {
 	}
 	let first = app.tree.width.is_none();
 	let was_open = app.tree.open;
+	// A pane away with a sliding tab takes its new place at once.
+	let away = come_back(app);
 	app.tree.open = open;
 	app.tree.width = Some(want);
 	// A margin, not a custom property: a custom property changing on the
@@ -855,10 +860,8 @@ fn sync_width(app: &mut Tern, open: bool) {
 	if open && !was_open && !first && !app.ui.reduced_motion {
 		// Make room (or float over a narrow stage), then slide into it.
 		set(app);
-		app.ui.add_class(node, "enter");
-		app.ui
-			.after(SLIDE_MS, move |app: &mut Tern| app.ui.remove_class(node, "enter"));
-	} else if !open && was_open && !app.ui.reduced_motion {
+		slide_in(app, node);
+	} else if !open && was_open && !away && !app.ui.reduced_motion {
 		// Give the room back at once and ride out with the stage's edge as
 		// its panes grow into it. Hits pass through the leaving pane:
 		// `inert`, not `pointer-events`, which every element under it
@@ -880,6 +883,61 @@ fn sync_width(app: &mut Tern, open: bool) {
 	} else {
 		set(app);
 	}
+}
+
+/// The room the pane takes beside the stage (px): its width while shown,
+/// 0 while hidden or floating over a narrow stage. A tab on the stage's
+/// carousel is the stage and this room ([`super::stage`]).
+pub fn room(app: &Tern) -> f32 {
+	app.tree.width.map_or(0.0, |(w, _)| f32::from(w))
+}
+
+/// Takes the pane away with the tab sliding out on the carousel.
+///
+/// Its node, for the stage to slide out with that tab's panes, while it
+/// shows in its room; `None` otherwise. A pane already away (an earlier
+/// slide took it) stays out of sight. It comes back on [`land`].
+pub fn depart(app: &mut Tern) -> Option<NodeId> {
+	let node = app.tree.root;
+	if app.tree.away {
+		app.ui.add_class(node, "away");
+		return None;
+	}
+	if !app.tree.mounted || !app.tree.open || app.tree.leaving.is_some() {
+		return None;
+	}
+	app.tree.away = true;
+	app.ui.remove_class(node, "enter");
+	app.ui.set_attr(node, "inert", true);
+	Some(node)
+}
+
+/// Brings the pane back once the carousel settles ([`depart`]): it slides
+/// into its room as when shown.
+pub fn land(app: &mut Tern) {
+	if come_back(app) {
+		let node = app.tree.root;
+		slide_in(app, node);
+	}
+}
+
+/// Ends the pane's time [`away`](depart), in place at once; whether it was
+/// away.
+fn come_back(app: &mut Tern) -> bool {
+	if !std::mem::take(&mut app.tree.away) {
+		return false;
+	}
+	let node = app.tree.root;
+	app.ui.remove_class(node, "away");
+	app.ui.remove_attr(node, "inert");
+	true
+}
+
+/// Slides the pane into its room (`.enter`, files.css).
+fn slide_in(app: &mut Tern, node: NodeId) {
+	app.ui.add_class(node, "enter");
+	app.ui
+		.after(SLIDE_MS, move |app: &mut Tern| app.ui.remove_class(node, "enter"));
 }
 
 /// `width` within [`MIN_TREE_WIDTH`]…min([`MAX_TREE_WIDTH`], 45% of the

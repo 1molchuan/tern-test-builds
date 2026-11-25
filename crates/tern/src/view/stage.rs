@@ -45,6 +45,9 @@
 //! first comes in from the right). A switch during a slide picks up where
 //! its tab stood, as a swipe's release picks up where the fingers left the
 //! stage ([`carry`]). The tab leaving keeps its look and its last frame.
+//! A tab on the carousel is the stage and the Files pane's room beside it:
+//! the pane slides out with the tab leaving and back into its room once
+//! the carousel settles ([`super::files::depart`]).
 //!
 //! **Warming up.** A pane the stage never laid out since it mounted (the
 //! tabs the session daemon kept across a restart) would mount and measure
@@ -72,7 +75,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
 	anim::{AnimId, Fill, Timing},
-	css::{Length, Property, TimingFunction},
+	css::{InsetRect, Length, Property, TimingFunction, Value},
 	gfx,
 	retention::{Recording, Styling},
 	ui,
@@ -179,9 +182,10 @@ struct Motion {
 
 /// A tab switch on the carousel (Tiles, [`slide_way`]): the tab leaving
 /// travels from `from` to `to` (px off its place along the stage, `to` a
-/// stage width away) as the new one comes in beside it, a stage width
-/// behind, to its place. The tab leaving stays laid out (`Motion::held`)
-/// as it last showed: its classes, its grids' last frames.
+/// tab away: the stage's width and the Files pane's room) as the new one
+/// comes in beside it, a tab behind, to its place. The tab leaving stays
+/// laid out (`Motion::held`) as it last showed: its classes, its grids'
+/// last frames, the Files pane.
 #[derive(Clone, Copy, Debug)]
 struct Slide {
 	/// When it began (document ms).
@@ -2083,7 +2087,8 @@ pub fn sync(app: &mut Tern) {
 	let mut ms = MOVE_MS;
 	let mut slid = false;
 	if laid != app.stage.laid {
-		// A slide under way hands the next its tab where it stands.
+		// A slide under way hands the next its tab where it stands (and
+		// the Files pane it took away, still away: [`start_slide`]).
 		let carried = app
 			.stage
 			.motion
@@ -2132,7 +2137,8 @@ pub fn sync(app: &mut Tern) {
 			let w = app.ui.box_size(app.stage.root).w;
 			if w > 0.0 {
 				let from = heading.from.or(carried).unwrap_or(0.0);
-				let slide = Slide { start: app.ui.now, from, to: -sign * w };
+				let to = -sign * (w + super::files::room(app));
+				let slide = Slide { start: app.ui.now, from, to };
 				app.stage.motion =
 					Some(Motion { held: old.panes.clone(), slide: Some(slide), ..Motion::default() });
 				slid = true;
@@ -2447,6 +2453,9 @@ pub fn sync(app: &mut Tern) {
 	}
 	if slid {
 		start_slide(app);
+	} else if app.stage.motion.as_ref().is_none_or(|m| m.slide.is_none()) {
+		// No carousel under way: a Files pane a slide took away comes back.
+		super::files::land(app);
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
@@ -2699,8 +2708,10 @@ fn start_motion(
 }
 
 /// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
-/// (the held panes) and the tab shown travel together, clipped to the
-/// stage (`.sliding`, stage.css); [`end_motion`] when it ends.
+/// (the held panes and the Files pane, [`super::files::depart`]) and the
+/// tab shown travel together, clipped to the stage and the Files pane's
+/// room (the tab column stays clear); [`end_motion`] when it ends, and the
+/// Files pane lands ([`super::files::land`]).
 fn start_slide(app: &mut Tern) {
 	let Some(motion) = &app.stage.motion else {
 		return;
@@ -2721,6 +2732,7 @@ fn start_slide(app: &mut Tern) {
 			.as_ref()
 			.map_or_default(|l| l.panes.as_slice()),
 	);
+	let files = super::files::depart(app);
 	// The exponential, sampled a keyframe per 120 Hz frame and played
 	// linearly ([`slide_ease`]).
 	let samples = (SLIDE_MS / 1000.0 * SAMPLE_HZ).ceil() as usize;
@@ -2736,15 +2748,25 @@ fn start_slide(app: &mut Tern) {
 		ui.animate(node, frames(curve.iter().map(at)), t)
 	};
 	let mut anims = Vec::with_capacity(leaving.len() + coming.len());
-	for node in leaving {
+	for node in leaving.into_iter().chain(files) {
 		anims.push(go(&mut app.ui, node, slide.from, slide.to));
 	}
 	for node in coming {
 		anims.push(go(&mut app.ui, node, slide.from - slide.to, 0.0));
 	}
-	app.ui.add_class(app.stage.root, "sliding");
+	let clip = InsetRect {
+		top:    Length::ZERO,
+		right:  Length::ZERO,
+		bottom: Length::ZERO,
+		left:   Length::Px(-super::files::room(app)),
+		radii:  InsetRect::SQUARE,
+	};
+	app.ui
+		.style(app.stage.root)
+		.set(Property::ClipPath, Value::ClipInset(Box::new(clip)));
 	let timer = app.ui.after(SLIDE_MS, |app: &mut Tern| {
 		end_motion(app);
+		super::files::land(app);
 		app.render();
 	});
 	if let Some(motion) = &mut app.stage.motion {
@@ -2925,7 +2947,7 @@ pub fn end_motion(app: &mut Tern) {
 		app.ui.remove(ghost);
 	}
 	if motion.slide.is_some() {
-		app.ui.remove_class(app.stage.root, "sliding");
+		app.ui.style(app.stage.root).clear(Property::ClipPath);
 	}
 }
 
