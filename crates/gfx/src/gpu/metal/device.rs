@@ -22,6 +22,7 @@ use objc2_metal::{
 	MTLLanguageVersion, MTLOrigin, MTLResourceOptions, MTLSize,
 };
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::PriorityMutex;
 
 use super::{
 	Metal, Obj,
@@ -95,11 +96,14 @@ pub(super) struct Shared {
 	hangs:                   AtomicU64,
 	lost:                    AtomicBool,
 	lost_reason:             Mutex<Option<String>>,
-	/// Buffer and texture writes waiting for the next submission.
-	uploads:                 Mutex<Uploads>,
+	/// Buffer and texture writes waiting for the next submission; priority
+	/// inheritance lets UI writers and couriers lend priority to the holder.
+	uploads:                 PriorityMutex<Uploads>,
 	/// A taken batch must reach the queue before another submission may
 	/// take later writes. Writers can continue staging during encoding.
-	upload_order:            Mutex<()>,
+	/// Priority inheritance lets the UI and couriers lend priority to the
+	/// holder while it encodes and commits a fused batch.
+	upload_order:            PriorityMutex<()>,
 	/// Depth states by [`pipeline::depth_index`].
 	pub(super) depth_states: [Retained<ProtocolObject<dyn MTLDepthStencilState>>; 4],
 	/// The counter set pass timestamps sample, where passes sample at their
@@ -313,8 +317,8 @@ impl Device {
 				outstanding: AtomicUsize::new(0),
 				lost: AtomicBool::new(false),
 				lost_reason: Mutex::new(None),
-				uploads: Mutex::new(Uploads::default()),
-				upload_order: Mutex::default(),
+				uploads: PriorityMutex::new(Uploads::default()),
+				upload_order: PriorityMutex::default(),
 				depth_states,
 				timestamps,
 				tick_ns,
