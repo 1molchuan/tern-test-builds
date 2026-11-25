@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.34
+
 ### Added
 
 - **Report an issue or performance problem** (palette): send feedback, a screenshot or a short performance recording to the Tern team from Tern
