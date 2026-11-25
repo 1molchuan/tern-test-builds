@@ -38,11 +38,12 @@ fn glyph_image(bitmap: GlyphBitmap) -> GlyphImage {
 
 #[cfg(coretext)]
 impl FontSystem {
-	/// Rasterizes the native side of a batch of atlas misses, in parallel.
+	/// Rasterizes a batch of CoreText atlas misses on the caller, with idle
+	/// pool threads helping on other chunks.
 	///
 	/// Font/sized setup deliberately stays on the caller: it mutates
-	/// `self.faces` and `self.sized`, which the draw closure then borrows
-	/// immutably, so preparation has to run before the pool scope opens.
+	/// `self.faces` and `self.sized`, which rasterization then borrows
+	/// immutably.
 	fn rasterize_batch_coretext(&mut self, jobs: &mut [(AtlasKey, Option<GlyphImage>)]) {
 		use stencil_thread::{Qos, pool};
 
@@ -75,16 +76,10 @@ impl FontSystem {
 
 		let pool = pool(Qos::Interactive);
 		let chunk = jobs.len().div_ceil(pool.current_num_threads() * 2).max(16);
-		pool.scope(|scope| {
-			for jobs in jobs.chunks_mut(chunk) {
-				let draw = &draw;
-				scope.spawn(move |_| {
-					let _span =
-						tracing::trace_span!("glyph_raster_chunk", glyphs = jobs.len()).entered();
-					for (key, image) in jobs {
-						*image = draw(GlyphKey(key.0));
-					}
-				});
+		stencil_thread::fan_out(Qos::Interactive, jobs.chunks_mut(chunk), |jobs| {
+			let _span = tracing::trace_span!("glyph_raster_chunk", glyphs = jobs.len()).entered();
+			for (key, image) in jobs {
+				*image = draw(GlyphKey(key.0));
 			}
 		});
 	}

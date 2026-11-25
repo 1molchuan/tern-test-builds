@@ -3615,9 +3615,10 @@ pub fn fit(app: &mut Tern) {
 }
 
 /// Gives the live panes the sizes their grids planned
-/// ([`stencil_termview::Resize::apply`]): on the interactive pool when
-/// several resize at once, so their rewraps run side by side.
+/// ([`stencil_termview::Resize::apply`]). The caller starts rewrapping
+/// immediately, with idle interactive workers helping when several panes resize.
 fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
+	use stencil_thread::Qos;
 	let jobs: Vec<_> = session
 		.panes
 		.iter_mut()
@@ -3626,19 +3627,9 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
 			Some((pane.term.as_mut()?, planned.fit.resize?))
 		})
 		.collect();
-	#[cfg(native)]
-	if jobs.len() > 1 {
-		let _span = tracing::trace_span!("pane_resizes", count = jobs.len()).entered();
-		stencil_thread::pool(stencil_thread::Qos::Interactive).scope(|scope| {
-			for (term, resize) in jobs {
-				scope.spawn(move |_| resize.apply(term));
-			}
-		});
-		return;
-	}
-	for (term, resize) in jobs {
-		resize.apply(term);
-	}
+	let _span = (jobs.len() > 1)
+		.then(|| tracing::trace_span!("pane_resizes", count = jobs.len()).entered());
+	stencil_thread::fan_out(Qos::Interactive, jobs, |(term, resize)| resize.apply(term));
 }
 
 /// Whether a visible pane has surface work to run on the next frame drawn.
