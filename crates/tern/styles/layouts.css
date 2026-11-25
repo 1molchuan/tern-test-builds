@@ -3,7 +3,8 @@
    the terminal, with #tabbar (view/tabbar.rs) and #widgetbar
    (view/widgets, its widgets in widgets.css) placed and
    styled here (studio, which restyles the pane headers, lives in
-   studio.css). Pane headers follow Preferences › Panes (stage.css). The window's
+   studio.css; the dock, whose bar is a capsule at the window's foot, in
+   dock.css). Pane headers follow Preferences › Panes (stage.css). The window's
    traffic lights follow each bar (tabbar::titlebar_height).
 
    The frame follows the font size (view/zoom.rs): #tabbar, #sidebar and
@@ -454,6 +455,11 @@ html.lay-rail #tabbar .tb-set {
 html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
+}
+/* .tb-cmd: the dock's command field (dock.css); the other layouts open the
+   palette from the tools */
+.tb-cmd {
+	display: none;
 }
 /* Narrow windows (the iOS client takes the phone shell instead, phone.css):
    the open tab keeps the room. The host and session names shorten, and the

@@ -977,6 +977,11 @@ define_commands! {
 			label: "Layout: Studio",
 			icon: Icon::Layers,
 		},
+		(Layout::Dock) => {
+			id: "layout:dock",
+			label: "Layout: Dock",
+			icon: Icon::Layers,
+		},
 	],
 	/// Open the preferences page (Settings…).
 	Preferences => [{

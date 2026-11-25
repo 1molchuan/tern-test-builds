@@ -81,13 +81,14 @@ use stencil_math::Vec2;
 
 pub use self::{
 	background::stops as gradient_stops,
+	convert::radii,
 	geometry::to_viewport,
 	hit::{Hits, hits},
 	masks::MaskCache,
 	svg_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
 };
 pub(crate) use self::{
-	convert::{accent, radii},
+	convert::accent,
 	geometry::{contains_rounded, has_transform, map_rect, to_parent, to_parent_content},
 	hit::{
 		client_rect, hit_ink_covers_subtree, hit_test, hover_bounds, map_hover_bounds, shows_moves,

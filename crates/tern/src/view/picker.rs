@@ -490,6 +490,11 @@ fn glass_alpha(opacity: u8, dark: bool) -> (f32, f32) {
 	(panel, (1.0 - (1.0 - panel) * stretch).max(0.0))
 }
 
+/// `#pick`, which the dock uses to position unanchored pickers.
+pub(super) const fn root(app: &Tern) -> NodeId {
+	app.picker.root
+}
+
 /// Whether a picker shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.picker.mode.is_some()
@@ -1408,6 +1413,7 @@ const fn style_detail(option: StyleOption) -> &'static str {
 		StyleOption::Layout(Layout::Float) => "a glass pill that hides while you type",
 		StyleOption::Layout(Layout::Tiles) => "every pane its own card",
 		StyleOption::Layout(Layout::Studio) => "tab pills in the titlebar, a header on every pane",
+		StyleOption::Layout(Layout::Dock) => "tabs and a command field in one capsule at the foot",
 		StyleOption::Material(Material::Glass) => "translucent, the desktop shows through",
 		StyleOption::Material(Material::Clear) => "the desktop blurred, without the system tint",
 		StyleOption::Material(Material::Solid) => "opaque system colors",

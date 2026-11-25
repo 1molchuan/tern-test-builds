@@ -74,6 +74,7 @@ pub mod csd;
 #[cfg(native)]
 pub mod daemon;
 pub mod deck;
+pub mod dock;
 mod edge_panel;
 pub mod extrakeys;
 pub mod file;
@@ -351,6 +352,7 @@ const SHEETS: &[Sheet] = &[
 	stencil_canvas::view::SHEET,
 	sheet!("canvas-block.css", "../../styles/canvas-block.css"),
 	sheet!("studio.css", "../../styles/studio.css"),
+	sheet!("dock.css", "../../styles/dock.css"),
 	sheet!("pip.css", "../../styles/pip.css"),
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
@@ -453,6 +455,8 @@ pub struct Tern {
 	pub regions:        Regions,
 	/// Tab bar refs.
 	pub tabbar:         tabbar::Tabbar,
+	/// The dock layout's join with what stands on the dock.
+	pub dock:           dock::Dock,
 	/// The card of the tab under the pointer.
 	pub tabcard:        tabcard::TabCard,
 	/// The widget bar, its editor and feeds.
@@ -907,6 +911,7 @@ impl Tern {
 			system_motion: false,
 			regions: Regions::default(),
 			tabbar: tabbar::Tabbar::default(),
+			dock: dock::Dock::default(),
 			tabcard: tabcard::TabCard::default(),
 			widgets: widgets::Widgets::default(),
 			lights: None,

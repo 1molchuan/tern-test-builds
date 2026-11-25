@@ -78,6 +78,7 @@ pub fn sync(app: &mut Tern) {
 	for each in Layout::ALL {
 		app.ui.toggle_class(html, class(each), Some(each) == layout);
 	}
+	super::tabbar::retain(app, layout);
 	for each in PaneHeaders::ALL {
 		app.ui.toggle_class(html, each.class(), each == heads);
 	}
@@ -92,5 +93,6 @@ const fn class(layout: Layout) -> &'static str {
 		Layout::Float => "lay-float",
 		Layout::Tiles => "lay-tiles",
 		Layout::Studio => "lay-studio",
+		Layout::Dock => "lay-dock",
 	}
 }

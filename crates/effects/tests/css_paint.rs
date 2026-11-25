@@ -44,6 +44,45 @@ fn changed(a: &gfx::Image, b: &gfx::Image) -> usize {
 }
 
 #[test]
+fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.dock, .sheet { position:absolute; background:black; border-radius:10px }
+		.dock { left:20px; top:60px; width:100px; height:24px;
+			-stencil-bridge:bridge(--menu top 10px 12px) }
+		.sheet { left:44px; top:20px; width:52px; height:32px;
+			-stencil-bridge-name:--menu }
+		.sheet.raised { top:8px }
+		.shell { position:absolute; inset:0 }
+	",
+		140.0,
+		100.0,
+	);
+	let body = doc.body();
+	let shell = element(&mut doc, body, "shell");
+	let sheet = element(&mut doc, shell, "sheet");
+	doc.set_retention(shell, stencil_ui::Retention::FRAGMENT);
+	let chrome = element(&mut doc, body, "shell");
+	doc.set_retention(chrome, stencil_ui::Retention::FRAGMENT);
+	element(&mut doc, chrome, "dock");
+	let black = Rgba8([0, 0, 0, 255]);
+	let white = Rgba8([255, 255, 255, 255]);
+	let joined = frame(&mut doc, &gpu, &mut renderer, 140, 100);
+	assert_eq!(joined.pixel(55, 55), black, "the open gap becomes ink");
+	assert_eq!(joined.pixel(39, 51), white, "the shoulder does not swell");
+	doc.add_class(sheet, "raised");
+	assert_eq!(frame(&mut doc, &gpu, &mut renderer, 140, 100).pixel(55, 55), white);
+	doc.remove_class(sheet, "raised");
+	assert_eq!(frame(&mut doc, &gpu, &mut renderer, 140, 100).pixel(55, 55), black);
+	doc.remove(shell);
+	assert_eq!(frame(&mut doc, &gpu, &mut renderer, 140, 100).pixel(55, 55), white);
+}
+
+#[test]
 fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;

@@ -2,7 +2,7 @@
 //! framework's registries instead of patched into it: vendor `-stencil-*`
 //! longhands (registered properties), procedural paints (`color-field()`,
 //! `omp-intro()`, `flux()`, `perimeter-gradient()`, `mesh-gradient()`),
-//! analytic geometry (`-stencil-shape: shape-union(…)`), analytic filters
+//! analytic geometry (`-stencil-shape: shape-union(…)`, `-stencil-bridge`), analytic filters
 //! (`analytic-lens()`,
 //! `ripple()`, `variable-blur()`, `snapshot-warp()`, `dissolve()`,
 //! `color-matrix()`), CSS-described snapshot transitions and background
@@ -16,6 +16,7 @@
 //! [`Plugin::register`] on it.
 
 pub mod blur;
+pub mod bridge;
 pub mod compose;
 pub mod field;
 pub mod flux;
@@ -59,6 +60,7 @@ impl Plugin for Effects {
 			gpu::register();
 			props::register();
 			shape::register();
+			bridge::register();
 			field::register();
 			intro::register();
 			flux::register();

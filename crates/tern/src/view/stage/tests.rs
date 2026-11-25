@@ -259,3 +259,28 @@ fn a_render_while_new_tab_is_pressed_keeps_the_new_tab() {
 	// next one, the two tabs trading focus every frame.
 	assert!(!Ui::dispatch_pending(&mut app), "focus settled");
 }
+
+/// Of two stacked panes only the lower one reaches the stage's foot
+/// (`.foot`): the dock layout runs that pane's wash on down under the dock,
+/// which a pane ending at a divider would paint over the pane below it.
+#[test]
+fn only_a_pane_at_the_stages_foot_is_marked_so() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.render();
+	app.session.split(crate::layout::Axis::Column);
+	app.render();
+	app.ui.update(0.0);
+	let mut panes = app
+		.ui
+		.query_all(".tn-stage > .tn-pane:not(.off)")
+		.expect("parses");
+	panes.sort_by(|&a, &b| app.ui.rect(a).y.total_cmp(&app.ui.rect(b).y));
+	let at_foot: Vec<bool> = panes
+		.iter()
+		.map(|&pane| app.ui.has_class(pane, "foot"))
+		.collect();
+	assert_eq!(at_foot, [false, true]);
+}

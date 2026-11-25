@@ -13,8 +13,8 @@
 //! red dot and Retry once it gave up — and a press on the head opens the
 //! host popover ([`super::hosts`]). This Mac's sessions come first, headed
 //! by its name only while another host has sessions too (one still
-//! connecting or failed leaves them unnamed). Float, tiles and studio get a
-//! vertical tab column of the list: `#sidebar` shown at the window's
+//! connecting or failed leaves them unnamed). Float, tiles, studio and dock
+//! get a vertical tab column of the list: `#sidebar` shown at the window's
 //! left edge with only the list and the filter, the tab bar keeping its
 //! tools (and the traffic lights) but not its tabs; studio adds a
 //! Preferences gear before the filter. Rail's bar is already a column of

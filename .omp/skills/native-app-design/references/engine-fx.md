@@ -11,6 +11,7 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 | Family | Implemented authoring surface |
 |---|---|
 | P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap |
+| Facing boxes with concave joins | `-stencil-bridge: bridge(--name side radius reach)` on the host and `-stencil-bridge-name: --name` on each partner |
 | P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
 | P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`, `flux(<heat>, <color>, <color>)` (streaming energy that heats to fire; loop `-stencil-time` 0s→60s); field clock via `-stencil-time` |
 | P4 Text reveal, replacement, numeric roll | `-stencil-text-effect: reveal | morph | numeric`; retained shaped-cluster effects, no span per character |
@@ -47,6 +48,15 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
 ```
 
 `round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Use zero strengths rather than removing the filter when interpolating materialization.
+
+### Facing boxes
+
+```css
+.dock { -stencil-bridge: bridge(--dock top 22px 16px); }
+.popup { -stencil-bridge-name: --dock; }
+```
+
+Give both boxes the same opaque background. The host fills the join with its background color in its own stacking and clipping context, so place it where the bridge can paint outside its border box. `side` is the edge of the host (`top`, `right`, `bottom`, `left`); `radius` rounds the concave shoulders, `reach` is the maximum gap it can bridge. Both accept CSS lengths or percentages of the host’s size along the join axis. Boxes may be in separate retained fragments, but their viewport transforms must be translations. Layout, hit areas, shadows and backdrop filters are unchanged.
 
 ### Color fields, meshes and perimeter light
 

@@ -266,6 +266,7 @@ fn show(
 	app.menus.open = Some(handle);
 	app.menus.invoker = invoker;
 	dismissible(app, handle.root, invoker);
+	super::dock::seat(app, handle.root, invoker, x, y);
 	handle
 }
 

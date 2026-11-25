@@ -2319,6 +2319,7 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "dim", false);
 			ui.toggle_class(view.root, "multi", false);
 			ui.toggle_class(view.root, "lone", false);
+			ui.toggle_class(view.root, "foot", false);
 		} else {
 			if ui.has_class(view.root, "pip") {
 				unfloated.push((view.root, view.id));
@@ -2337,6 +2338,9 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "dim", dim > 0 && veiled && !on && !glimpsed);
 			ui.toggle_class(view.root, "multi", worn.multi && !glimpsed);
 			ui.toggle_class(view.root, "lone", worn.lone && !glimpsed);
+			// It reaches the stage's foot: the dock layout runs its wash on
+			// down under the dock (`dock.css`).
+			ui.toggle_class(view.root, "foot", r.y + r.h > 1.0 - 1e-3);
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));

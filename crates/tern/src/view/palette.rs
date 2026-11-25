@@ -658,6 +658,11 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.palette.open
 }
 
+/// `#pal` once mounted, which the dock uses to position the palette.
+pub(super) fn root(app: &Tern) -> Option<NodeId> {
+	app.palette.handle.map(|handle| handle.root)
+}
+
 /// Types `query` into the open palette (automation).
 pub fn set_query(app: &mut Tern, query: &str) {
 	if let Some(handle) = app.palette.handle {

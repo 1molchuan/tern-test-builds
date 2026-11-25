@@ -69,6 +69,7 @@
 
 mod atlas;
 mod bins;
+mod bridge;
 mod canvas;
 mod custom;
 mod damage;
@@ -98,6 +99,7 @@ mod turbulence_render;
 
 pub use atlas::AtlasGeometry;
 pub use bins::BinDisc;
+pub use bridge::{BoxBridge, BridgeAxis};
 pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
 	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,

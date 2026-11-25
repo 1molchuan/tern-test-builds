@@ -12,9 +12,10 @@ use stencil_window::grammar::Grammar;
 /// How much chrome frames the terminals, switched at runtime (palette, ⌃⌘L).
 ///
 /// Every layout is terminal-first (the window is the terminal, a
-/// tab bar above it) and shows the same tabs and panes. A layout name a
-/// settings file no longer knows loads as the default. Automation names it
-/// by its word (`Display`, `FromStr`: `layout rail`).
+/// tab bar above it, the dock's at its foot) and shows the same tabs and
+/// panes. A layout name a settings file no longer knows loads as the
+/// default. Automation names it by its word (`Display`, `FromStr`:
+/// `layout rail`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Grammar)]
 pub enum Layout {
 	/// Arc: two-line tabs down the left edge on the glass, no top bar.
@@ -32,11 +33,16 @@ pub enum Layout {
 	/// headed (title, split buttons), the whole window one tinted surface.
 	#[op("studio")]
 	Studio,
+	/// Dock: the terminals fill the window; one ink capsule at its foot
+	/// holds the session, the tabs and a command field, and the palette
+	/// rises from where it stands.
+	#[op("dock")]
+	Dock,
 }
 
 impl Layout {
 	/// Every layout, in the order ⌃⌘L cycles them.
-	pub const ALL: [Self; 4] = [Self::Rail, Self::Float, Self::Tiles, Self::Studio];
+	pub const ALL: [Self; 5] = [Self::Rail, Self::Float, Self::Tiles, Self::Studio, Self::Dock];
 
 	/// The next layout ⌃⌘L switches to.
 	pub fn next(self) -> Self {
@@ -57,6 +63,7 @@ impl Layout {
 			Self::Float => "Float",
 			Self::Tiles => "Tiles",
 			Self::Studio => "Studio",
+			Self::Dock => "Dock",
 		}
 	}
 }

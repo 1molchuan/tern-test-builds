@@ -794,7 +794,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 /// Puts the popover under the shown badge, its right edge on the badge's, kept
 /// inside the window (above the badge when it would run off the bottom;
-/// the top-right corner when no badge shows).
+/// the top-right corner when no badge shows); on the dock under the dock
+/// layout, its right edge on the dock's.
 fn place(app: &mut Tern) {
 	let root = app.inbox.root;
 	let anchor = current(app)
@@ -811,15 +812,17 @@ fn place(app: &mut Tern) {
 		|| Rect::new(vw - size.w - EDGE * 2.0, EDGE * 6.0 - GAP, 0.0, 0.0),
 		|a| Rect::new(a.x + a.w - size.w, a.y, 0.0, a.h),
 	);
-	let placed = place_fixed(
-		anchor,
-		size,
-		Rect::new(0.0, 0.0, vw, vh),
-		GAP,
-		EDGE,
-		Side::Below,
-		Overflow::Flip,
-	);
+	// The dock layout stands it on the dock, over the dock's far end
+	// (`dock.rs` joins the two).
+	let (anchor, gap, side) = match super::dock::rect(app) {
+		Some(dock) => {
+			let left = (dock.x + dock.w - size.w).max(EDGE);
+			(Rect::new(left, dock.y, 0.0, dock.h), 0.0, Side::Above)
+		},
+		None => (anchor, GAP, Side::Below),
+	};
+	let placed =
+		place_fixed(anchor, size, Rect::new(0.0, 0.0, vw, vh), gap, EDGE, side, Overflow::Flip);
 	app.ui
 		.style(root)
 		.set(P::Left, zoom.local(placed.x))

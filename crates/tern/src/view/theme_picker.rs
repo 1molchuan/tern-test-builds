@@ -113,6 +113,11 @@ fn saved(app: &Tern) -> usize {
 	app.session.theme(app.dark_slot())
 }
 
+/// `#thm`, which the dock uses to position the theme picker.
+pub(super) const fn root(app: &Tern) -> NodeId {
+	app.theme_picker.root
+}
+
 /// Whether the picker shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.theme_picker.open

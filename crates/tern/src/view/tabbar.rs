@@ -28,7 +28,10 @@
 //! [`close_picked`]). The strip rebuilds only when what it shows changes.
 //!
 //! In the float layout the tab pill fades while you type into a grid
-//! ([`typed`]) and returns when the pointer moves.
+//! ([`typed`]) and returns when the pointer moves. In the dock layout the
+//! strip is a capsule at the window's foot that stays up: its command field
+//! (`.tb-cmd`, shown there alone) opens the palette, which rises from where
+//! the dock stands, and the pane tools wait in a tray over it (`dock.css`).
 //!
 //! **Motion** (none under reduced motion). When
 //! tabs open, close or move, each tab that stays slides from where it shows
@@ -235,6 +238,10 @@ pub struct Tabbar {
 	pub(super) add: super::addstrip::AddStrip,
 	/// The active tab should be scrolled into view once laid out ([`follow`]).
 	reveal:         bool,
+	/// The strip paints inline, not into a fragment of its own ([`retain`]).
+	inline:         bool,
+	/// `.tb-cmd`, the dock layout's command field.
+	cmd:            NodeId,
 }
 
 /// Space `space`'s tabs' rows, in tab order (the tab bar shows the current
@@ -328,6 +335,11 @@ pub fn tab_nodes(app: &Tern) -> Vec<(u64, NodeId)> {
 /// The tab buttons' container (the session button mounts before it).
 pub const fn tabs_host(app: &Tern) -> NodeId {
 	app.tabbar.tabs
+}
+
+/// `.tb-cmd`, the dock layout's command field ([`super::dock`]).
+pub const fn command_field(app: &Tern) -> NodeId {
+	app.tabbar.cmd
 }
 
 /// `.tb-in`, the strip the bell ends while the bar holds it (the phone's top
@@ -701,6 +713,8 @@ pub fn titlebar_height(layout: Layout, zoom: f32) -> f64 {
 		Layout::Float => 44.0,
 		Layout::Tiles => 40.0,
 		Layout::Studio => 38.0,
+		// No bar up there: a title bar's strip for the window's controls.
+		Layout::Dock => 28.0,
 	};
 	(px * f64::from(zoom)).max(MIN_TITLEBAR)
 }
@@ -729,6 +743,11 @@ pub fn mount(app: &mut Tern) {
 					<i:gear/><span class="lbl">"Settings"</span><Kbds keys={&Command::Preferences.keys()}/>
 				</button>
 				<span class="tb-sp"/>
+				<button ref=cmd class="tb-cmd" aria-label="Run a command"
+					on:click={|app: &mut Tern, _| palette::open(app)}>
+					<i:search/><span class="lbl">"Run a command"</span>
+					<Kbds keys={&keymap::shown_caps(&keymap::Action::Palette)}/>
+				</button>
 				<div class="tb-tools" role="group" aria-label="Blocks">
 					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
 						aria-pressed={if files { "true" } else { "false" }}
@@ -753,7 +772,7 @@ pub fn mount(app: &mut Tern) {
 	// The strip paints into a retained fragment: a change in it records it
 	// alone, and the window's own scene stays a few references. The strip,
 	// not the bar: float's strip filters its backdrop, which a root draws in
-	// the scene around it.
+	// the scene around it. The dock layout takes it off again ([`retain`]).
 	ui.set_retention(r.inner, Retention::FRAGMENT);
 	let add = super::addstrip::mount(ui, r.add, r.add_icon, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
@@ -775,10 +794,27 @@ pub fn mount(app: &mut Tern) {
 		find: r.find,
 		prefs: r.prefs,
 		prefs_row: r.prefs_row,
+		cmd: r.cmd,
 		add,
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);
+}
+
+/// Keeps the strip a fragment root, except under the dock layout: its tools
+/// rise out of the strip in a tray (`dock.css`), and a root clips what it
+/// holds to its border box.
+pub fn retain(app: &mut Tern, layout: Option<Layout>) {
+	let inline = layout == Some(Layout::Dock);
+	if app.tabbar.inline != inline {
+		app.tabbar.inline = inline;
+		let retention = if inline {
+			Retention::NONE
+		} else {
+			Retention::FRAGMENT
+		};
+		app.ui.set_retention(app.tabbar.inner, retention);
+	}
 }
 
 /// Moves keyboard focus to the tab list: the vertical list's active row
@@ -1309,7 +1345,8 @@ fn placed_last(app: &Tern, root: NodeId) -> Rect {
 enum Pill {
 	/// Corners of 8 px (tiles).
 	Rounded,
-	/// A capsule (float's and studio's tab pills, the phone's tab bar).
+	/// A capsule (float's and studio's tab pills, the dock's, the phone's
+	/// tab bar).
 	Capsule,
 }
 
@@ -1319,7 +1356,7 @@ fn pill(app: &Tern) -> Option<Pill> {
 	match super::shell::layout(app) {
 		Some(Layout::Rail) => None,
 		Some(Layout::Tiles) => Some(Pill::Rounded),
-		Some(Layout::Float | Layout::Studio) | None => Some(Pill::Capsule),
+		Some(Layout::Float | Layout::Studio | Layout::Dock) | None => Some(Pill::Capsule),
 	}
 }
 
