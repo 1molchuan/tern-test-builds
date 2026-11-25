@@ -18,7 +18,9 @@
 //! - [`Fill`] retains those spans across code-block edits and remounts, so
 //!   streaming Markdown keeps its colors between background batches.
 //! - A [`Job`] highlights streams of lines on a background thread for views
-//!   that manage their own rows (the git block's diff surface).
+//!   that manage their own rows (the git block's diff surface); a
+//!   [`Job::resumable`] one saves [`Checkpoints`] so a text that keeps
+//!   changing is lexed again from its first changed line only.
 //! - [`language`] resolves a path (and [`lookup`] a language name) to a
 //!   [`Lang`]; a [`HighlightStream`] carries parser state across
 //!   [`HighlightStream::push`]es, so highlighting a text in chunks of whole
@@ -54,7 +56,7 @@ mod token;
 mod tracker;
 
 #[cfg(wasm)]
-pub use self::plain::{Job, Tracker};
+pub use self::plain::{Checkpoint, Checkpoints, Job, Tracker};
 pub use self::{
 	comments::{Comments, comments},
 	fill::{Fill, fill, settle, settle_trackers},
@@ -63,7 +65,7 @@ pub use self::{
 };
 #[cfg(native)]
 pub use self::{
-	job::Job,
+	job::{Checkpoint, Checkpoints, Job},
 	syntax::{HighlightStream, Lang, language, lookup, user_syntaxes, warm},
 	tracker::Tracker,
 };

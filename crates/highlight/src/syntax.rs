@@ -436,7 +436,8 @@ fn stack_token(stack: &ScopeStack) -> Option<Token> {
 /// Carries syntect's parser state across [`Self::push`]es, so highlighting
 /// a text in chunks of whole lines gives the same spans as highlighting it in
 /// one push. Only the final chunk may lack a trailing newline. Without a
-/// grammar every line comes back plain.
+/// grammar every line comes back plain. A clone goes on from the same state.
+#[derive(Clone)]
 pub struct HighlightStream {
 	/// Parser and scope state; `None` passes through.
 	state: Option<(ParseState, ScopeStack)>,

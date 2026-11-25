@@ -1143,7 +1143,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 
 /// Whether the mounted diff still has syntax spans arriving.
 pub(crate) fn highlight_pending(m: &Mounted) -> bool {
-	m.get::<DiffState>().is_some_and(|s| s.hl.is_some())
+	m.get::<DiffState>()
+		.is_some_and(|s| s.hl.as_ref().is_some_and(Hl::running))
 }
 
 /// Leaves a finished highlight's spans in the app-wide [`code::Memo`] as the
@@ -1153,7 +1154,7 @@ pub fn unmount(m: &mut Mounted) {
 		.state
 		.as_mut()
 		.and_then(|state| state.downcast_mut::<DiffState>())
-		.filter(|s| s.hl.is_none())
+		.filter(|s| s.hl.as_ref().is_none_or(|hl| !hl.running()))
 	else {
 		return;
 	};

@@ -119,7 +119,7 @@
 mod clip;
 mod markdown;
 
-use std::{borrow::Cow, ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
@@ -378,7 +378,7 @@ struct Ed {
 	grammar:    Option<Grammar>,
 	/// The text's lines while it has a grammar.
 	code:       Vec<Line>,
-	/// The running highlight.
+	/// The highlight of the text (running, or finished and resumable).
 	hl:         Option<Hl>,
 	/// The text's Markdown structure while it draws its Markdown.
 	preview:    Option<Preview>,
@@ -731,34 +731,36 @@ impl Ed {
 			self.grammar = grammar;
 		}
 		let grammar = self.grammar.clone()?;
-		let mut changed = false;
-		let mut n = 0;
+		// The first line that changed: the highlight resumes above it.
+		let mut changed = None;
+		let mut rows = Vec::new();
+		let mut at = 0;
 		for (i, t) in text.split('\n').enumerate() {
-			n = i + 1;
+			rows.push(at..at + t.len());
+			at += t.len() + 1;
 			match self.code.get_mut(i) {
 				Some(l) if l.text == t => {},
 				Some(l) => {
 					t.clone_into(&mut l.text);
-					changed = true;
+					changed.get_or_insert(i);
 				},
 				None => {
 					self.code.push(Line { text: t.to_owned(), spans: None });
-					changed = true;
+					changed.get_or_insert(i);
 				},
 			}
 		}
-		if self.code.len() > n {
-			self.code.truncate(n);
-			changed = true;
+		if self.code.len() > rows.len() {
+			self.code.truncate(rows.len());
+			changed.get_or_insert(rows.len());
 		}
-		if !changed {
-			return None;
+		let changed = changed?;
+		let (source, rows): (Arc<str>, Arc<[Range<usize>]>) = (Arc::from(text), Arc::from(rows));
+		match &mut self.hl {
+			Some(hl) => hl.edit(grammar, source, rows, changed),
+			None => self.hl = Some(Hl::source(grammar, source, rows, usize::MAX)),
 		}
-		let lines = self.code.iter().map(|l| l.text.clone()).collect();
-		let hl = Hl::start(grammar, [vec![lines], Vec::new()]);
-		let epoch = hl.generation();
-		self.hl = Some(hl);
-		Some(epoch)
+		self.hl.as_ref().map(Hl::generation)
 	}
 
 	/// The token runs over the whole text; stale spans that no longer fit

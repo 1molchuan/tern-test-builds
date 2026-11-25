@@ -13,6 +13,13 @@
 //! (a streaming diff), and dropping the handle cancels it after the batch in
 //! progress. Every job started on a thread is registered there, so
 //! [`wait_all`] can block until they are caught up (offscreen captures).
+//!
+//! A text that keeps changing while shown (a streamed file) highlights on
+//! [`Job::resumable`] jobs: they save the parser state before every
+//! [`CHECKPOINT`]th line and where each batch ends ([`Checkpoint`]), which the
+//! view keeps across versions ([`Checkpoints`]), so the job for the next
+//! version starts at the last checkpoint above its first changed line
+//! instead of the first line.
 
 use std::{
 	cell::RefCell,
@@ -31,6 +38,9 @@ const BATCH: usize = 400;
 
 /// Streams per job: old and new side (a file uses the first).
 const STREAMS: usize = 2;
+
+/// Lines between the checkpoints a resumable job saves.
+const CHECKPOINT: usize = 32;
 
 /// Input for one stream.
 #[derive(Clone, Debug)]
@@ -67,6 +77,8 @@ struct Stream {
 	next:  usize,
 	/// Published batches, in line order.
 	out:   Vec<Batch>,
+	/// Checkpoints published and not yet pulled ([`Checkpoints::pull`]).
+	marks: Vec<Checkpoint>,
 }
 
 impl Stream {
@@ -160,16 +172,139 @@ struct Engine {
 	grammar: Grammar,
 	/// The resolved grammar and each stream's parser state.
 	parsers: Option<(Lang, [HighlightStream; STREAMS])>,
+	/// Stream 0's parser state to start from, until the first batch.
+	seed:    Option<HighlightStream>,
+	/// Save checkpoints ([`Job::resumable`]).
+	saving:  bool,
 	/// The stream to try first next batch.
 	turn:    usize,
 }
 
+/// The parser state before a line of a stream, saved by a
+/// [`Job::resumable`]: a later job lexes on from it when only that line and
+/// the ones after it changed.
+#[derive(Clone)]
+pub struct Checkpoint {
+	/// The line it comes before.
+	line:  usize,
+	/// The parser state.
+	state: Arc<Saved>,
+}
+
+impl Checkpoint {
+	/// Saves `parser`'s state before line `line`.
+	fn of(line: usize, parser: &HighlightStream) -> Self {
+		Self { line, state: Arc::new(Saved(parser.clone())) }
+	}
+
+	/// The line it comes before.
+	pub const fn line(&self) -> usize {
+		self.line
+	}
+}
+
+/// A parser state shared between threads.
+struct Saved(HighlightStream);
+
 #[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
-// SAFETY: the parsers' syntect `ParseState`s are `!Send` only through the
+// SAFETY: as for `Engine`, the state is `!Send`/`!Sync` only through the
 // Oniguruma `Region` of a backreferencing context's captures: a plain heap
-// block each state owns exclusively, with no thread affinity and no interior
-// mutability (the tracker's checkpoints rely on the same). An engine sits
-// behind its job's mutex, so the one drainer running the job moves it.
+// block the value owns exclusively (cloning copies it), with no thread
+// affinity and no interior mutability. A `Saved` is only read through `&`
+// (cloned into a new job's parser), so moving and sharing it is sound.
+unsafe impl Send for Saved {}
+// SAFETY: see above; nothing mutates a `Saved` through a shared reference.
+unsafe impl Sync for Saved {}
+
+/// The [`Checkpoint`]s of stream 0 that a changing text keeps across its
+/// versions' jobs: [`Self::rewind`] to its first changed line gives where
+/// the next version's job resumes ([`Job::resumable`]).
+#[derive(Clone, Default)]
+pub struct Checkpoints(Vec<Checkpoint>);
+
+impl Checkpoints {
+	/// Takes the checkpoints `job` published on stream 0 since the last
+	/// pull. Of those off the [`CHECKPOINT`] grid (where a batch ended) only
+	/// the newest stays.
+	pub fn pull(&mut self, job: &Job) {
+		let published = std::mem::take(&mut job.shared.state.lock().streams[0].marks);
+		for mark in published {
+			let Some(last) = self.0.last() else {
+				self.0.push(mark);
+				continue;
+			};
+			if last.line >= mark.line {
+				continue;
+			}
+			if !last.line.is_multiple_of(CHECKPOINT) {
+				self.0.pop();
+			}
+			self.0.push(mark);
+		}
+	}
+
+	/// Drops the checkpoints after line `line`, where the text changed; the
+	/// last one left is where a job for the new text resumes.
+	pub fn rewind(&mut self, line: usize) -> Option<&Checkpoint> {
+		let kept = self.0.partition_point(|mark| mark.line <= line);
+		self.0.truncate(kept);
+		self.0.last()
+	}
+}
+
+/// One batch's lexing of a stream: one spans entry per row, and with `save`
+/// a checkpoint before every line at a multiple of [`CHECKPOINT`].
+struct Lexer<'a> {
+	/// The stream's parser.
+	parser: &'a mut HighlightStream,
+	/// The stream's line the next row is.
+	at:     usize,
+	/// Save checkpoints.
+	save:   bool,
+	/// Rows buffered for one push, each with its line break.
+	text:   String,
+	/// How many rows `text` holds.
+	held:   usize,
+	/// Spans of the rows lexed.
+	spans:  Vec<Spans>,
+	/// Checkpoints saved.
+	marks:  Vec<Checkpoint>,
+}
+
+impl Lexer<'_> {
+	/// Buffers the next row, saving a checkpoint before it on the grid.
+	fn row(&mut self, row: &str) {
+		if self.save && self.at > 0 && self.at.is_multiple_of(CHECKPOINT) {
+			self.flush();
+			self.marks.push(Checkpoint::of(self.at, self.parser));
+		}
+		self.text.push_str(row);
+		self.text.push('\n');
+		self.held += 1;
+		self.at += 1;
+	}
+
+	/// Lexes the buffered rows: one entry per row even if a row held a stray
+	/// break.
+	fn flush(&mut self) {
+		if self.held == 0 {
+			return;
+		}
+		let mut got = self.parser.push(&self.text);
+		got.resize_with(self.held, Vec::new);
+		self.spans.extend(got);
+		self.text.clear();
+		self.held = 0;
+	}
+}
+
+#[expect(clippy::non_send_fields_in_send_ty, reason = "see the safety comment")]
+// SAFETY: the parsers' (and the seed's) syntect `ParseState`s are `!Send`
+// only through the Oniguruma `Region` of a backreferencing context's
+// captures: a plain heap block each state owns exclusively, with no thread
+// affinity and no interior mutability (the tracker's checkpoints rely on the
+// same). An engine sits behind its job's mutex, so the one drainer running
+// the job moves it.
 unsafe impl Send for Engine {}
 
 /// A job as the UI thread and the drainers share it.
@@ -198,7 +333,7 @@ impl Shared {
 	/// input (it stays queued and goes back to the run queue).
 	fn step(&self) -> bool {
 		let mut engine = self.engine.lock();
-		let Engine { grammar, parsers, turn } = &mut *engine;
+		let Engine { grammar, parsers, seed, saving, turn } = &mut *engine;
 		let (lang, parsers) = if let Some((lang, parsers)) = parsers {
 			(*lang, parsers)
 		} else {
@@ -207,8 +342,16 @@ impl Shared {
 				self.state.lock().exit(&self.idle);
 				return false;
 			};
-			let (_, parsers) =
-				parsers.insert((lang, std::array::from_fn(|_| HighlightStream::new(Some(lang)))));
+			let mut seed = seed.take();
+			let (_, parsers) = parsers.insert((
+				lang,
+				std::array::from_fn(|i| {
+					(i == 0)
+						.then(|| seed.take())
+						.flatten()
+						.unwrap_or_else(|| HighlightStream::new(Some(lang)))
+				}),
+			));
 			(lang, parsers)
 		};
 		let (stream, start, parts) = {
@@ -244,34 +387,37 @@ impl Shared {
 				.sum::<usize>()
 		)
 		.entered();
-		let mut spans: Vec<Spans> = Vec::new();
+		let save = *saving;
+		let mut lex = Lexer {
+			parser: &mut parsers[stream],
+			at: start,
+			save,
+			text: String::new(),
+			held: 0,
+			spans: Vec::new(),
+			marks: Vec::new(),
+		};
 		for part in parts {
 			match part {
-				Part::Reset => parsers[stream] = HighlightStream::new(Some(lang)),
+				Part::Reset => *lex.parser = HighlightStream::new(Some(lang)),
 				Part::Source(source, rows, range) => {
-					let rows = &rows[range];
-					let mut text = String::with_capacity(rows.iter().map(|r| r.len() + 1).sum());
-					for row in rows {
-						text.push_str(&source[row.clone()]);
-						text.push('\n');
+					for row in &rows[range] {
+						lex.row(&source[row.clone()]);
 					}
-					let mut got = parsers[stream].push(&text);
-					got.resize_with(rows.len(), Vec::new);
-					spans.extend(got);
+					lex.flush();
 				},
 				Part::Lines(chunk, range) => {
-					let lines = &chunk[range];
-					let mut text = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
-					for line in lines {
-						text.push_str(line);
-						text.push('\n');
+					for line in &chunk[range] {
+						lex.row(line);
 					}
-					let mut got = parsers[stream].push(&text);
-					// One entry per line even if a line held a stray break.
-					got.resize_with(lines.len(), Vec::new);
-					spans.extend(got);
+					lex.flush();
 				},
 			}
+		}
+		let Lexer { at, spans, mut marks, .. } = lex;
+		// Where the input ends for now: text appended there resumes here.
+		if save && at > start {
+			marks.push(Checkpoint::of(at, &parsers[stream]));
 		}
 		drop(span);
 		drop(engine);
@@ -288,6 +434,7 @@ impl Shared {
 			state.streams[stream].out.push((start, batch));
 			state.fresh = true;
 		}
+		state.streams[stream].marks.extend(marks);
 		let more = state.has_input();
 		state.queued = more;
 		if !more {
@@ -428,17 +575,41 @@ impl Job {
 	/// Starts highlighting with `grammar` (resolved on a drainer); without a
 	/// grammar nothing gets spans. `wake` is woken after each published batch.
 	pub fn start(grammar: Grammar, wake: Wake) -> Self {
+		Self::new(grammar, wake, None, false)
+	}
+
+	/// [`Self::start`] for a text that may change: the job saves
+	/// [`Checkpoint`]s on its streams ([`Checkpoints::pull`]). With `from`
+	/// (saved by an earlier job with the same grammar) stream 0 goes on from
+	/// there: its first line pushed is line [`Checkpoint::line`], lexed from
+	/// the state saved before it.
+	pub fn resumable(grammar: Grammar, wake: Wake, from: Option<&Checkpoint>) -> Self {
+		Self::new(grammar, wake, from, true)
+	}
+
+	/// A job, stream 0 from `from` on, saving checkpoints with `saving`.
+	fn new(grammar: Grammar, wake: Wake, from: Option<&Checkpoint>, saving: bool) -> Self {
+		let mut streams: [Stream; STREAMS] = Default::default();
+		if let Some(from) = from {
+			streams[0].next = from.line;
+		}
 		let shared = Arc::new(Shared {
 			state: Mutex::new(State {
-				streams:  Default::default(),
+				streams,
 				canceled: false,
-				fresh:    false,
-				busy:     false,
-				queued:   false,
-				exited:   false,
+				fresh: false,
+				busy: false,
+				queued: false,
+				exited: false,
 			}),
 			idle: Condvar::new(),
-			engine: Mutex::new(Engine { grammar, parsers: None, turn: 0 }),
+			engine: Mutex::new(Engine {
+				grammar,
+				parsers: None,
+				seed: from.map(|from| from.state.0.clone()),
+				saving,
+				turn: 0,
+			}),
 			wake,
 		});
 		JOBS.with_borrow_mut(|jobs| jobs.push(Arc::downgrade(&shared)));
@@ -613,6 +784,42 @@ mod tests {
 		until(&mut h, |h| h.spans(0, lines.len() - 1).is_some());
 		for (i, want) in want.iter().enumerate() {
 			assert_eq!(h.spans(0, i), Some(want), "line {i}");
+		}
+	}
+
+	#[test]
+	fn a_resumed_job_lexes_from_the_checkpoint_above_the_change() {
+		let grammar = || Grammar::Path(String::from("a.ts"));
+		// A template literal open across the checkpoint at line CHECKPOINT: a
+		// job resuming there from a fresh state would lex its inside as code.
+		let mut lines: Vec<String> = (0..3 * CHECKPOINT)
+			.map(|i| format!("const v{i}: number = {i};"))
+			.collect();
+		lines[CHECKPOINT - 2] = String::from("const t = `open");
+		lines[CHECKPOINT + 8] = String::from("close`;");
+		let mut first = Job::resumable(grammar(), Wake::Noop, None);
+		first.push(0, Arc::from(lines.clone()));
+		until(&mut first, |h| !h.pending());
+		let mut marks = Checkpoints::default();
+		marks.pull(&first);
+		// Where the input ended: lines appended resume there.
+		assert_eq!(marks.rewind(lines.len()).map(Checkpoint::line), Some(lines.len()));
+		// An edit inside the literal, and a line appended.
+		let changed = CHECKPOINT + 4;
+		lines[changed] = String::from("still inside");
+		lines.push(String::from("let tail = 1;"));
+		let from = marks
+			.rewind(changed)
+			.expect("a checkpoint above the change");
+		assert_eq!(from.line(), CHECKPOINT);
+		let mut second = Job::resumable(grammar(), Wake::Noop, Some(from));
+		second.push(0, Arc::from(&lines[CHECKPOINT..]));
+		let last = lines.len() - 1;
+		until(&mut second, |h| h.spans(0, last).is_some());
+		assert!(second.spans(0, CHECKPOINT - 1).is_none(), "lexed above the checkpoint");
+		let want = one_pass(&lines);
+		for (line, want) in want.iter().enumerate().skip(CHECKPOINT) {
+			assert_eq!(second.spans(0, line), Some(want), "line {line}");
 		}
 	}
 

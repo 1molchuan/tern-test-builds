@@ -22,6 +22,12 @@ impl Job {
 		Self
 	}
 
+	/// Starts a job that would save checkpoints; no line of it ever gets
+	/// spans.
+	pub fn resumable(_grammar: Grammar, _wake: Wake, _from: Option<&Checkpoint>) -> Self {
+		Self
+	}
+
 	/// Always `false`: nothing waits for spans.
 	pub const fn pending(&self) -> bool {
 		false
@@ -43,6 +49,32 @@ impl Job {
 
 	/// Always `None`: every line is plain.
 	pub const fn spans(&self, _stream: usize, _line: usize) -> Option<&Spans> {
+		None
+	}
+}
+
+/// A saved parser state; there is no parser to save one.
+#[derive(Clone, Debug)]
+pub enum Checkpoint {}
+
+impl Checkpoint {
+	/// The line it comes before.
+	pub const fn line(&self) -> usize {
+		match *self {}
+	}
+}
+
+/// The checkpoints a changing text keeps; always none.
+#[derive(Clone, Debug, Default)]
+pub struct Checkpoints;
+
+#[allow(clippy::unused_self, reason = "the native checkpoints' API")]
+impl Checkpoints {
+	/// Takes nothing: no job saves checkpoints.
+	pub const fn pull(&mut self, _job: &Job) {}
+
+	/// Always `None`: there is nothing to resume from.
+	pub const fn rewind(&mut self, _line: usize) -> Option<&Checkpoint> {
 		None
 	}
 }

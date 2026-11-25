@@ -77,7 +77,9 @@
 //! block behind a preview highlights only what it can show). It lands per line:
 //! every line keeps its highlighted spans, so rows mounted later, rows re-shown
 //! after scrolling, and unchanged lines of a streaming text paint at once
-//! without waiting for the next job.
+//! without waiting for the next job. A changed text is lexed again from the
+//! last checkpoint at or above its first changed line ([`Hl::edit`]), so each
+//! update of a streaming text costs the lines it touched, not the whole text.
 //!
 //! A row draws at most [`LINE_BYTES`] of its line ([`drawn`]); a longer
 //! line ends in `span.sf-elided` counting the characters left out, and is
@@ -118,7 +120,7 @@ use std::{
 
 use stencil_cache::Lru;
 use stencil_hash::HashMap;
-use stencil_highlight::{Grammar, Job, Spans};
+use stencil_highlight::{Checkpoint, Checkpoints, Grammar, Job, Spans};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
@@ -219,9 +221,13 @@ type SharedSource = (Arc<str>, Arc<[Range<usize>]>);
 
 /// A background highlight of up to two streams of lines (a file uses
 /// stream 0; a diff its old and new side), pulled by [`poll`].
+///
+/// It outlives its job: a [`Self::source`] highlight keeps the job's
+/// checkpoints, so [`Self::edit`] lexes a changed text from its first
+/// changed line on.
 pub struct Hl {
-	/// The job.
-	job:     Job,
+	/// The job, until it finished.
+	job:     Option<Job>,
 	/// Its generation.
 	epoch:   u64,
 	/// Per stream, the next line whose spans have not landed.
@@ -230,8 +236,12 @@ pub struct Hl {
 	total:   [usize; 2],
 	/// [`Self::source`]'s shared text and the rows not pushed yet.
 	rest:    Option<SharedSource>,
+	/// Rows lexed ahead of the last one drawn ([`Self::reach`]).
+	lead:    usize,
 	/// Whether a [`poll`] drives it.
 	polling: bool,
+	/// Stream 0's checkpoints ([`Self::edit`]).
+	marks:   Checkpoints,
 }
 
 impl Hl {
@@ -250,42 +260,96 @@ impl Hl {
 			}
 		}
 		Self {
-			job,
+			job: Some(job),
 			epoch: GENERATION.fetch_add(1, Ordering::Relaxed),
 			next: [0; 2],
 			total,
 			rest: None,
+			lead: 0,
 			polling: true,
+			marks: Checkpoints::default(),
 		}
 	}
 
-	/// Starts highlighting shared source rows, the first [`FIRST_LINES`] of
-	/// them; the rest waits for [`Self::reach`].
-	pub fn source(grammar: Grammar, source: Arc<str>, rows: Arc<[Range<usize>]>) -> Self {
-		let job = Job::start(grammar, Wake::Noop);
-		let first = rows.len().min(FIRST_LINES);
-		let rest = if first == rows.len() {
-			job.push_source(0, source, rows);
-			None
-		} else {
-			job.push_source(0, Arc::clone(&source), Arc::from(&rows[..first]));
-			Some((source, rows))
+	/// Starts highlighting shared source rows, the first `lead` of them; the
+	/// rest waits until the rows drawn come within half of `lead` of them
+	/// ([`Self::reach`]).
+	pub fn source(
+		grammar: Grammar,
+		source: Arc<str>,
+		rows: Arc<[Range<usize>]>,
+		lead: usize,
+	) -> Self {
+		let mut hl = Self {
+			job: None,
+			epoch: 0,
+			next: [0; 2],
+			total: [0; 2],
+			rest: None,
+			lead,
+			polling: false,
+			marks: Checkpoints::default(),
 		};
-		let epoch = GENERATION.fetch_add(1, Ordering::Relaxed);
-		Self { job, epoch, next: [0; 2], total: [first, 0], rest, polling: true }
+		hl.lex(grammar, source, rows, 0);
+		hl
+	}
+
+	/// Highlights the new text `source` of a [`Self::source`] highlight (same
+	/// grammar) whose rows from `changed` on changed: lexing resumes at the
+	/// last checkpoint at or above `changed`, as far ahead as before; the
+	/// lines above keep their spans.
+	pub fn edit(
+		&mut self,
+		grammar: Grammar,
+		source: Arc<str>,
+		rows: Arc<[Range<usize>]>,
+		changed: usize,
+	) {
+		if let Some(job) = self.job.take() {
+			self.marks.pull(&job);
+		}
+		self.lex(grammar, source, rows, changed);
+	}
+
+	/// Starts a job lexing `rows` from the last checkpoint at or above
+	/// `changed` (the first row without one).
+	fn lex(
+		&mut self,
+		grammar: Grammar,
+		source: Arc<str>,
+		rows: Arc<[Range<usize>]>,
+		changed: usize,
+	) {
+		let from = self.marks.rewind(changed);
+		let at = from.map_or(0, Checkpoint::line).min(rows.len());
+		let job = Job::resumable(grammar, Wake::Noop, from);
+		let first = rows.len().min(self.total[0].max(self.lead)).max(at);
+		if first > at {
+			let now = if at == 0 && first == rows.len() {
+				Arc::clone(&rows)
+			} else {
+				Arc::from(&rows[at..first])
+			};
+			job.push_source(0, Arc::clone(&source), now);
+		}
+		self.rest = (first < rows.len()).then_some((source, rows));
+		self.job = Some(job);
+		self.epoch = GENERATION.fetch_add(1, Ordering::Relaxed);
+		self.next = [at, 0];
+		self.total = [first, 0];
+		self.polling = true;
 	}
 
 	/// Pushes the rows not yet pushed once line `line` comes within half of
-	/// [`FIRST_LINES`] of them; the generation to [`poll`] when that restarts
-	/// the polling.
+	/// the lead of them; the generation to [`poll`] when that restarts the
+	/// polling.
 	fn reach(&mut self, line: usize) -> Option<u64> {
-		if line + FIRST_LINES / 2 < self.total[0] {
+		if line.saturating_add(self.lead / 2) < self.total[0] {
 			return None;
 		}
+		let job = self.job.as_ref()?;
 		let (source, rows) = self.rest.take()?;
-		self
-			.job
-			.push_source(0, source, Arc::from(&rows[self.total[0]..]));
+		job.push_source(0, source, Arc::from(&rows[self.total[0]..]));
 		self.total[0] = rows.len();
 		(!std::mem::replace(&mut self.polling, true)).then_some(self.epoch)
 	}
@@ -294,11 +358,16 @@ impl Hl {
 	pub const fn generation(&self) -> u64 {
 		self.epoch
 	}
+
+	/// Whether its job still runs (spans still arrive).
+	pub const fn running(&self) -> bool {
+		self.job.is_some()
+	}
 }
 
 /// Kind state that receives highlighted lines from its [`Hl`].
 pub trait Lit: 'static {
-	/// The running highlight, if any.
+	/// The highlight, running or finished ([`Hl::running`]), if any.
 	fn hl(&mut self) -> &mut Option<Hl>;
 	/// The spans of line `line` of `stream` landed.
 	fn land<A: 'static>(&mut self, ui: &mut Ui<A>, stream: usize, line: usize, spans: Spans);
@@ -332,23 +401,24 @@ pub fn poll<A: HasUi, S: Lit>(ui: &mut Ui<A>, rc: Weak<RefCell<State>>, id: Stri
 
 /// Applies what landed; whether to poll again.
 fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
-	let Some(hl) = s.hl().as_mut().filter(|h| h.epoch == epoch) else {
+	let Some(Hl { job: Some(job), next, total, .. }) = s.hl().as_mut().filter(|h| h.epoch == epoch)
+	else {
 		return false;
 	};
 	// Read before syncing: batches published before a `false` are pulled.
-	let pending = hl.job.pending();
-	hl.job.sync();
+	let pending = job.pending();
+	job.sync();
 	let mut landed = Vec::new();
 	for stream in 0..2 {
-		while hl.next[stream] < hl.total[stream] {
-			let Some(spans) = hl.job.spans(stream, hl.next[stream]) else {
+		while next[stream] < total[stream] {
+			let Some(spans) = job.spans(stream, next[stream]) else {
 				break;
 			};
-			landed.push((stream, hl.next[stream], spans.clone()));
-			hl.next[stream] += 1;
+			landed.push((stream, next[stream], spans.clone()));
+			next[stream] += 1;
 		}
 	}
-	let done = hl.next == hl.total;
+	let done = next == total;
 	let any = !landed.is_empty();
 	for (stream, line, spans) in landed {
 		s.land(ui, stream, line, spans);
@@ -360,8 +430,11 @@ fn step<A: 'static, S: Lit>(ui: &mut Ui<A>, s: &mut S, epoch: u64) -> bool {
 		return false;
 	};
 	if !pending && !done || done && hl.rest.is_none() {
-		// Finished (or no grammar): release the thread.
-		*s.hl() = None;
+		// Finished (or no grammar): release the thread, keeping the
+		// checkpoints the next edit resumes from.
+		if let Some(job) = hl.job.take() {
+			hl.marks.pull(&job);
+		}
 		return false;
 	}
 	if done {
@@ -1022,10 +1095,11 @@ impl CodeState {
 		numbers
 	}
 
-	/// Takes `text`: changed lines lose their spans; whether it changed.
-	fn set_text(&mut self, text: &str) -> bool {
+	/// Takes `text`: changed lines lose their spans. The first line that
+	/// changed (the new end when lines only went), `None` for the same text.
+	fn set_text(&mut self, text: &str) -> Option<usize> {
 		if &*self.text == text {
-			return false;
+			return None;
 		}
 		let n = xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1;
 		let mut ranges = Arc::<[Range<usize>]>::new_uninit_slice(n);
@@ -1039,11 +1113,15 @@ impl CodeState {
 		// SAFETY: both identical split iterators have n items, initializing every
 		// range.
 		let ranges = unsafe { ranges.assume_init() };
+		let mut first = None;
 		for (i, range) in ranges.iter().enumerate() {
 			let unchanged = self
 				.ranges
 				.get(i)
 				.is_some_and(|old| self.text[old.clone()] == text[range.clone()]);
+			if !unchanged {
+				first.get_or_insert(i);
+			}
 			match self.lines.get_mut(i) {
 				Some(_) if unchanged => {},
 				Some(line) => {
@@ -1060,7 +1138,7 @@ impl CodeState {
 		self.lines.truncate(n);
 		self.text = Arc::from(text);
 		self.ranges = ranges;
-		true
+		Some(first.unwrap_or(n))
 	}
 
 	/// Brings the engine's items in `lines` up to the rows and the
@@ -1688,8 +1766,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.map(|l| Grammar::Name(l.to_owned()))
 		.or_else(|| path.map(|p| Grammar::Path(p.to_owned())));
 	let mut started = None;
-	if changed || grammar != s.grammar {
-		s.hl = None;
+	if changed.is_some() || grammar != s.grammar {
+		// The checkpoints hold this grammar's states.
+		let edit = changed.filter(|_| grammar == s.grammar);
 		if let Some(g) = &grammar {
 			// Scrolled back in, or shown again: the spans a block of this
 			// text left as it unmounted.
@@ -1701,12 +1780,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				for (l, spans) in s.lines.iter_mut().zip(kept) {
 					l.spans = Some(spans);
 				}
+				s.hl = None;
 			} else {
-				let hl = Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges());
-				started = Some(hl.generation());
-				s.hl = Some(hl);
+				let (text, rows) = (Arc::clone(&s.text), s.drawn_ranges());
+				match (&mut s.hl, edit) {
+					(Some(hl), Some(changed)) => hl.edit(g.clone(), text, rows, changed),
+					_ => s.hl = Some(Hl::source(g.clone(), text, rows, FIRST_LINES)),
+				}
+				started = s.hl.as_ref().map(Hl::generation);
 			}
 		} else if grammar != s.grammar {
+			s.hl = None;
 			// The grammar went away: back to plain lines.
 			for l in &mut s.lines {
 				if l.spans.take().is_some() {
@@ -1734,7 +1818,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		width - gutter,
 		cx.env.cell.w,
 		cx.st.line,
-		changed || restructured || rewrapped,
+		changed.is_some() || restructured || rewrapped,
 	);
 	let window = s.window_wanted(ui, dom.lines);
 	let reach = s.reach_of(&window);
@@ -1786,7 +1870,7 @@ pub fn unmount(m: &mut Mounted) {
 		.state
 		.as_mut()
 		.and_then(|state| state.downcast_mut::<CodeState>())
-		.filter(|s| s.hl.is_none())
+		.filter(|s| s.hl.as_ref().is_none_or(|hl| !hl.running()))
 	else {
 		return;
 	};
@@ -1978,7 +2062,7 @@ mod tests {
 	#[test]
 	fn a_block_without_lines_numbers_its_gutter_from_start() {
 		let mut s = CodeState::default();
-		assert!(!s.set_text(""), "an empty block stays empty");
+		assert_eq!(s.set_text(""), None, "an empty block stays empty");
 		let props = serde_json::Map::new();
 		s.numbering = Numbering::of(Props(&props), s.lines.len());
 		assert_eq!(s.gutter_px(10.0), 10.0);
@@ -1992,7 +2076,7 @@ mod tests {
 	fn empty_spans_land_on_a_plain_line_without_a_new_revision() {
 		let mut ui = Ui::<()>::new();
 		let mut s = CodeState::default();
-		assert!(s.set_text("let a;\n"));
+		assert_eq!(s.set_text("let a;\n"), Some(0));
 		let revs: Vec<u64> = s.lines.iter().map(|l| l.rev).collect();
 		s.land(&mut ui, 0, 1, Spans::new());
 		assert_eq!(s.lines[1].rev, revs[1], "nothing to paint anew");
@@ -2007,15 +2091,41 @@ mod tests {
 	#[test]
 	fn text_updates_keep_unchanged_lines_and_their_revisions() {
 		let mut s = CodeState::default();
-		assert!(s.set_text("a\nb\nc"));
+		assert_eq!(s.set_text("a\nb\nc"), Some(0));
 		let revs: Vec<u64> = s.lines.iter().map(|l| l.rev).collect();
-		assert!(s.set_text("a\nB\nc\nd"));
+		assert_eq!(s.set_text("a\nB\nc\nd"), Some(1), "the first changed line");
 		assert_eq!(s.lines[0].rev, revs[0]);
 		assert_ne!(s.lines[1].rev, revs[1]);
 		assert_eq!(s.lines[2].rev, revs[2]);
 		assert_eq!(s.lines.len(), 4);
-		assert!(s.set_text("a"));
+		assert_eq!(s.set_text("a"), Some(1), "lines only went: the new end");
 		assert_eq!(s.lines.len(), 1);
-		assert!(!s.set_text("a"));
+		assert_eq!(s.set_text("a"), None);
+	}
+
+	#[test]
+	fn a_finished_highlight_resumes_an_edit_near_its_end() {
+		let mut ui = Ui::<()>::new();
+		let mut s = CodeState::default();
+		let text = (0..200)
+			.map(|i| format!("let v{i} = {i};\n"))
+			.collect::<Vec<_>>()
+			.concat();
+		s.set_text(&text);
+		let g = Grammar::Name(String::from("rust"));
+		let hl = Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges(), FIRST_LINES);
+		let epoch = hl.generation();
+		s.hl = Some(hl);
+		stencil_highlight::settle();
+		while step(&mut ui, &mut s, epoch) {}
+		assert!(s.hl.as_ref().is_some_and(|hl| !hl.running()), "the job finished");
+		// A streamed text grows its last line.
+		let changed = s.set_text(&format!("{text}let tail")).expect("changed");
+		assert_eq!(changed, 200);
+		let (text, rows) = (Arc::clone(&s.text), s.drawn_ranges());
+		let hl = s.hl.as_mut().expect("kept");
+		hl.edit(g, text, rows, changed);
+		assert!(hl.next[0] > changed / 2, "lexing restarted at line {}", hl.next[0]);
+		assert!(hl.next[0] <= changed);
 	}
 }
