@@ -241,6 +241,19 @@ impl View {
 			})
 	}
 
+	/// Whether a plain Return in the focused editor keeps the view where it
+	/// is (`part::stays`): its composer's sends are answered elsewhere, such
+	/// as follow-ups to a side question's note.
+	pub fn sends_stay(&self, surface: &Surface) -> bool {
+		let st = self.st.borrow();
+		let doc = surface.doc();
+		st.editing
+			.focus
+			.as_deref()
+			.and_then(|id| doc.get(id))
+			.is_some_and(|field| part::in_staying_composer(doc, field))
+	}
+
 	/// Draws the host's IME composition `preedit` at the focused editor's
 	/// caret, and none in any other (`None`: no composition). Keys and the
 	/// commit still go to the program, whose next frame shows the text; a

@@ -912,6 +912,9 @@ struct Editor {
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
+	/// A plain Return in the composer keeps the view: its sends are answered
+	/// away from the live end ([`Grid::set_composer_stays`]).
+	stays:         bool,
 	/// The focused surface editor's caret element outside the dock (a field
 	/// in a block): typing into it keeps the view on it, not at the live
 	/// end ([`Grid::send_typed`]).

@@ -1135,13 +1135,18 @@ impl Views {
 	/// Puts the grid's IME field at the live view's focused editor's caret
 	/// ([`Grid::set_caret`]), where the frame's draws left it; there it
 	/// takes a password while that editor is a secret field
-	/// ([`View::secret`]: phone keyboards type one).
+	/// ([`View::secret`]: phone keyboards type one), and a Return keeps the
+	/// view while that editor's sends are answered elsewhere
+	/// ([`View::sends_stay`]: follow-ups to a side question's note).
 	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
 		let live = self.live(term);
 		let caret = live.and_then(|v| v.caret(ui));
 		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
 		ui.set_secret(grid.input(), secret);
 		grid.set_caret(ui, caret);
+		let surface = term.screen().surfaces().live();
+		let stays = caret.is_some() && live.zip(surface).is_some_and(|(v, s)| v.sends_stay(s));
+		grid.set_composer_stays(stays);
 	}
 
 	/// Whether one of the pane's views shows a full-screen page or hold

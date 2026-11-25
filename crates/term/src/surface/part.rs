@@ -80,6 +80,24 @@ pub fn asks(node: &Node) -> bool {
 		.unwrap_or_else(|| text(node, "role") == Some("omp.editor.ask"))
 }
 
+/// Whether a plain Return in composer container `node` keeps the view where
+/// it is rather than following the live end, its sends being answered
+/// elsewhere: `stay: true`, else omp's `omp.editor.btw` (follow-ups to a side
+/// question's note, answered in the note).
+#[must_use]
+pub fn stays(node: &Node) -> bool {
+	node
+		.prop("stay")
+		.and_then(Value::as_bool)
+		.unwrap_or_else(|| text(node, "role") == Some("omp.editor.btw"))
+}
+
+/// Whether the field itself or an ancestor is a composer that [`stays`].
+#[must_use]
+pub fn in_staying_composer(doc: &Document, field: &Node) -> bool {
+	std::iter::successors(Some(field), |node| node.parent().and_then(|id| doc.get(id))).any(stays)
+}
+
 /// Whether `node`, a child of a composer that [`asks`], is the row of its
 /// answer actions: `composerPart: "actions"`, else omp's `omp.actions`.
 #[must_use]

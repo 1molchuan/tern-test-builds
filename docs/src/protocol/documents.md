@@ -58,9 +58,14 @@ its container. It then takes answers, not prompts: Tern never sends a prompt
 into it. Mark the row of its answer actions `composerPart: "actions"`; Tern
 keeps the bar's model and effort chips there while the question shows.
 
+A plain Return in a composer brings the view back to the live end, as a chat
+does. A composer whose sends are answered elsewhere, such as follow-ups to a
+side question's note in `main`, sets boolean `stay` on its container: the
+view then stays where it is.
+
 The external omp role vocabulary supplies these same parts when
-`composerPart` (or `ask`) is absent. An explicit part overrides that role
-mapping, even one Tern does not know.
+`composerPart` (or `ask`, or `stay`) is absent. An explicit part overrides
+that role mapping, even one Tern does not know.
 
 A modal overlay can set boolean `lightDismiss` to request (or disable)
 outside-input dismissal, which sends Escape to the program.

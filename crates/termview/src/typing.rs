@@ -29,13 +29,21 @@ impl Grid {
 		self.cursor.epoch = ui.now;
 	}
 
+	/// Marks the composer as one whose sends are answered away from the live
+	/// end, such as follow-ups to a side question's note in the transcript:
+	/// a plain Return in it keeps the view where it is.
+	pub const fn set_composer_stays(&mut self, on: bool) {
+		self.editor.stays = on;
+	}
+
 	/// Whether keys or text the user sends the program tail-lock the view,
 	/// so the prompt and what was typed show, as in every terminal: not
 	/// while a surface editor has the keys. The docked composer is always
 	/// in view, and only `sending` from it (a plain Return) follows, as in
-	/// a chat; a field in a block keeps the view on it.
+	/// a chat, unless its sends are answered elsewhere
+	/// ([`Grid::set_composer_stays`]); a field in a block keeps the view on it.
 	const fn follows_typing(&self, sending: bool) -> bool {
-		self.editor.field.is_none() && (!self.editor.composer || sending)
+		self.editor.field.is_none() && (!self.editor.composer || (sending && !self.editor.stays))
 	}
 
 	/// Sends keys or text the user typed (`sending`: a plain Return) to the

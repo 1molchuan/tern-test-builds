@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - A long omp question, such as a big command up for approval, no longer hides its options and buttons: its text scrolls in its own box
+- Sending a follow-up to a `/btw` note no longer jumps to the end of the chat: the note you're answering stays in view
 
 ## 0.9.33
 
