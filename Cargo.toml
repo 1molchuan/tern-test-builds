@@ -1187,5 +1187,6 @@ khronos-egl = { path = "vendor/khronos-egl" }
 merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
+portable-pty = { path = "vendor/portable-pty" }
 tracing-core = { path = "vendor/tracing-core" }
 x11rb = { path = "vendor/x11rb" }

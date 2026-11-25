@@ -26,6 +26,12 @@ versions (`src/changelog.rs`).
 
 - A long draft in the omp composer scrolls after 12 lines, or sooner in a short pane, with a light scrollbar showing there is more, so the transcript, the model chip and the welcome stay in view
 
+### Fixed
+
+#### Windows
+
+- Tern no longer crashes over and over when opening a terminal while `PATHEXT` has an empty entry (such as a trailing `;`)
+
 ## 0.9.35
 
 ### Added
