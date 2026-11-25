@@ -2417,6 +2417,33 @@ fn a_retimed_subtree_times_like_an_important_rule_restyling_nothing() {
 }
 
 #[test]
+fn reading_two_labels_during_sibling_changes_leaves_clean_rows_alone() {
+	let mut doc = doc_with(".flag + .aside{opacity:.5}.busy{opacity:.8}.busy .hot{opacity:.25}");
+	let body = doc.body();
+	let before = el(&mut doc, body, Tag::Div, "");
+	let panel = el(&mut doc, body, Tag::Div, "");
+	let first = el(&mut doc, panel, Tag::Span, "");
+	let second = el(&mut doc, panel, Tag::Span, "");
+	let hot = el(&mut doc, panel, Tag::Div, "hot");
+	fillers(&mut doc, panel, 128);
+	let restyled = restyled_by(&mut doc, |doc| {
+		doc.add_class(before, "flag");
+		doc.add_class(panel, "busy");
+		doc.resolve_pending_styles(first);
+		doc.resolve_pending_styles(second);
+		assert_eq!(doc.node(panel).style.computed.number(Property::Opacity), Some(0.8));
+	});
+	// The ancestor's actual class change must still reach its selector's
+	// subject, not every row below the panel.
+	assert_eq!(doc.node(hot).style.computed.number(Property::Opacity), Some(0.25));
+	let unrelated = restyled
+		.iter()
+		.filter(|&&id| ![before, panel, first, second, hot].contains(&id))
+		.count();
+	assert_eq!(unrelated, 0, "reading a label rematched {unrelated} unrelated elements");
+}
+
+#[test]
 fn demand_path_reads_live_selectors_and_inheritance_without_draining_siblings() {
 	let mut doc = doc_with(
 		".on{--size:27px}.panel{font-size:var(--size,13px)}.flag + .panel .leaf{opacity:.5}",

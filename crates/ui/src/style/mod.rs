@@ -2359,7 +2359,11 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 
 	let display_before = n.style.computed.keyword(Property::Display);
 	let parent = n.parent;
-	let mut rematch_children = pass.rematch || resibling_below || rematch_below;
+	// A frame propagates an incoming rematch down the subtree. A path read
+	// propagates it only to the next path element in `resolve_pending_styles`.
+	// Queue only changes originating here for the frame to replay.
+	let mut rematch_children =
+		(!walk.reading_path && pass.rematch) || resibling_below || rematch_below;
 	let rematch = pass.rematch || resibling || subject;
 	let mut need_cascade = recascade || !styled || cascade_dirty;
 	let subjects = walk.subjects.len();
@@ -2622,24 +2626,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	}
 
 	if walk.reading_path {
-		// Publish this element normally (including transitions, extension
-		// notifications and layout invalidation), but not its subtree. Keep
-		// existing sparse descendant marks and sibling placement bookkeeping.
-		// An incoming rematch is already pending at its source. Don't turn
-		// examining a path under provisional sibling selectors into a full
-		// subtree rematch at every element along it.
-		let local_rematch = rematch_children && (!pass.rematch || style_dirty);
+		// Preserve sparse descendant marks and sibling placement bookkeeping.
 		let n = &mut doc.nodes[node];
 		n.dirty.remove(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED);
 		if !n.children.is_empty()
-			&& (local_rematch || walk.subjects.len() > subjects || change.changed)
+			&& (rematch_children || walk.subjects.len() > subjects || change.changed)
 		{
 			let cache = &mut n.style.cache;
 			if !cache.refresh_children {
 				cache.deferred_display = display_before;
 			}
 			cache.refresh_children = true;
-			cache.deferred_rematch |= local_rematch;
+			cache.deferred_rematch |= rematch_children;
 			cache.deferred_change = cache.deferred_change.then(change);
 			for (subject, root) in &walk.subjects[subjects..] {
 				push_subject(&mut cache.deferred_subjects, subject, *root);
