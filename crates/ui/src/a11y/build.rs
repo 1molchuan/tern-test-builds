@@ -1039,8 +1039,14 @@ pub(super) fn update(
 	cache.scratch.kids.clear();
 	#[cfg(test)]
 	cache.scratch.visited.clear();
-	let mut w =
-		Walk { doc, names: Names::new(), cache, sink: Sink::default(), focused: doc.focused() };
+	let mut w = Walk {
+		doc,
+		names: Names::new(),
+		cache,
+		sink: Sink::default(),
+		focused: doc.focused(),
+		items: true,
+	};
 	w.visit(doc.root(), Ctx::default(), false, force);
 	let window = window(doc, title, w.cache.scratch.kids.split_off(0));
 	let mut claimed = HashSet::default();
@@ -1128,14 +1134,31 @@ impl Cache {
 	}
 }
 
-/// The complete tree of `doc` for a window titled `title`, built from
-/// scratch without keeping anything.
-pub(super) fn tree(doc: &Document, title: Option<&str>) -> TreeUpdate {
+/// Which tree a complete build ([`tree`]) makes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shape {
+	/// The platform's, as [`update`]s leave it: a virtual container's
+	/// unnamed items are nodes of their own.
+	Platform,
+	/// What a client reads off it: unnamed items leave their content to
+	/// their container, as the adapters filter them.
+	Inspection,
+}
+
+/// The complete tree of `doc` for a window titled `title` in `shape`, built
+/// from scratch without keeping anything.
+pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpdate {
 	let _span = tracing::trace_span!("a11y_tree").entered();
 	let names = Names::new();
 	let mut cache = Cache { refs: Refs::collect(doc, &names, doc.nodes.keys()), ..Cache::default() };
-	let mut w =
-		Walk { doc, names, cache: &mut cache, sink: Sink::default(), focused: doc.focused() };
+	let mut w = Walk {
+		doc,
+		names,
+		cache: &mut cache,
+		sink: Sink::default(),
+		focused: doc.focused(),
+		items: shape == Shape::Platform,
+	};
 	w.visit(doc.root(), Ctx::default(), false, true);
 	let window = window(doc, title, std::mem::take(&mut cache.scratch.kids));
 	// Everything a fresh walk exposes is reachable.
@@ -1209,6 +1232,9 @@ struct Walk<'a> {
 	sink:    Sink,
 	/// The focused element.
 	focused: Option<NodeId>,
+	/// A virtual container's unnamed items stay nodes of their own
+	/// ([`Shape`]).
+	items:   bool,
 }
 
 impl<'a> Walk<'a> {
@@ -1498,7 +1524,7 @@ impl<'a> Walk<'a> {
 			menu:      ctx.menu || self.doc.a11y.listeners(id).pointer_down(),
 			sectioned: ctx.sectioned
 				|| matches!(tag, Tag::Article | Tag::Aside | Tag::Main | Tag::Nav | Tag::Section),
-			item:      self.doc.virtuals.contains_key(&id),
+			item:      self.items && self.doc.virtuals.contains_key(&id),
 		}
 	}
 
@@ -2454,9 +2480,9 @@ mod update_tests {
 		update.nodes.into_iter().collect()
 	}
 
-	/// The complete tree a fresh walk builds.
+	/// The complete tree a fresh walk builds, as the platform holds it.
 	fn fresh(app: &App) -> BTreeMap<AkId, Node> {
-		by_id(app.ui.accessibility_tree(Some("T")))
+		by_id(tree(&app.ui, Some("T"), Shape::Platform))
 	}
 
 	/// Painted text with a width-dependent line box and a read counter.
@@ -2712,14 +2738,17 @@ mod update_tests {
 	#[test]
 	fn a_change_in_a_virtual_list_sends_its_item_and_a_moving_window_reindexes_items() {
 		let (mut app, main, _) = app(0);
-		app.ui.set_style(main, "display:block;height:400px;overflow:auto");
+		app.ui
+			.set_style(main, "display:block;height:400px;overflow:auto");
 		let list = app.ui.create(Tag::Div);
 		app.ui.append(main, list);
 		app.ui.set_uniform_items(list, 1000, 20.0);
 		app.ui.flush();
 		let window = app.ui.wanted_items(list);
-		let mut rows: Vec<(NodeId, NodeId)> =
-			window.clone().map(|i| code_row(&mut app.ui, &format!("line {i}"))).collect();
+		let mut rows: Vec<(NodeId, NodeId)> = window
+			.clone()
+			.map(|i| code_row(&mut app.ui, &format!("line {i}")))
+			.collect();
 		for &(row, _) in &rows {
 			app.ui.append(list, row);
 		}
@@ -2730,14 +2759,24 @@ mod update_tests {
 		};
 		mount(&mut app, window.start, &rows);
 		assert!(rows.len() >= 20, "a window of {} rows", rows.len());
-		let first = app.ui.accessibility_update(Some("T"), false).expect("first tree");
+		let first = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("first tree");
 		let mut platform = Tree::new(first, true);
 
 		// A highlighter paints one line again: new spans, new text nodes.
 		tokens(&mut app.ui, rows[7].1, "edited");
 		app.ui.update(0.0);
-		let update = app.ui.accessibility_update(Some("T"), false).expect("changed");
-		let sent: Vec<usize> = update.nodes.iter().map(|(_, n)| n.children().len()).collect();
+		let update = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("changed");
+		let sent: Vec<usize> = update
+			.nodes
+			.iter()
+			.map(|(_, n)| n.children().len())
+			.collect();
 		assert!(sent.len() <= 4 && sent.iter().all(|&kids| kids <= 3), "sent {sent:?}");
 		let values: Vec<&str> = update.nodes.iter().filter_map(|(_, n)| n.value()).collect();
 		assert_eq!(values, ["edited.0", "edited.1", "edited.2"]);
@@ -2752,7 +2791,10 @@ mod update_tests {
 		app.ui.append(list, joined.0);
 		rows.push(joined);
 		mount(&mut app, window.start + 1, &rows);
-		let update = app.ui.accessibility_update(Some("T"), false).expect("moved");
+		let update = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("moved");
 		let mut count = Count::default();
 		platform.update_and_process_changes(update, &mut count);
 		assert_eq!((count.added, count.removed), (4, 4), "a row and its three labels each way");
@@ -2763,6 +2805,43 @@ mod update_tests {
 			rows.len()
 		);
 		assert_eq!(held(&platform), fresh(&app));
+	}
+
+	#[test]
+	fn inspection_leaves_virtual_items_out_as_the_platform_filters_them() {
+		let (mut app, main, _) = app(0);
+		app.ui
+			.set_style(main, "display:block;height:400px;overflow:auto");
+		let list = app.ui.create(Tag::Div);
+		app.ui.append(main, list);
+		app.ui.set_uniform_items(list, 100, 20.0);
+		app.ui.flush();
+		let window = app.ui.wanted_items(list);
+		let rows: Vec<(NodeId, NodeId)> = window
+			.clone()
+			.map(|i| code_row(&mut app.ui, &format!("line {i}")))
+			.collect();
+		for &(row, _) in &rows {
+			app.ui.append(list, row);
+		}
+		let els: Vec<NodeId> = rows.iter().map(|&(row, _)| row).collect();
+		app.ui.set_mounted_items(list, window.start, &els);
+		app.ui.update(0.0);
+		let platform = by_id(tree(&app.ui, Some("T"), Shape::Platform));
+		let inspected = by_id(app.ui.accessibility_tree(Some("T")));
+		let row = node_id(rows[0].0);
+		assert!(platform.contains_key(&row), "the platform holds the item");
+		assert!(!inspected.contains_key(&row), "a reader never sees it");
+		let labels = |tree: &BTreeMap<AkId, Node>| -> Vec<String> {
+			let mut labels: Vec<String> = tree
+				.values()
+				.filter_map(|n| n.value().map(str::to_owned))
+				.collect();
+			labels.sort();
+			labels
+		};
+		assert_eq!(labels(&inspected), labels(&platform), "the same text either way");
+		assert!(inspected.values().all(|n| !n.children().contains(&row)), "no node lists the item");
 	}
 
 	#[test]

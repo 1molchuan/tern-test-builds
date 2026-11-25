@@ -1025,7 +1025,9 @@ impl Document {
 	/// accessibility tree exposes its items ([`crate::a11y`]) or no longer.
 	fn virtual_toggled(&mut self, container: NodeId) {
 		let nodes = self.nodes.len();
-		self.a11y.record(container, crate::a11y::Change::Node, nodes);
+		self
+			.a11y
+			.record(container, crate::a11y::Change::Node, nodes);
 	}
 
 	/// A change to `container`'s items: the next flush checks its window.

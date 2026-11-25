@@ -21,9 +21,9 @@
 //!   ancestor's, as platform adapters would flatten them) unless they are space
 //!   roots (below), items of a virtual container ([`crate::items`]) with
 //!   content (adapters flatten them still; the platform's tree keeps each
-//!   item's content under it, so the window moving re-indexes items, not
-//!   every node inside them) or carry a name, a description, a live region or
-//!   a busy state.
+//!   item's content under it, so the window moving re-indexes items, not every
+//!   node inside them) or carry a name, a description, a live region or a busy
+//!   state.
 //! - Names follow accname: `aria-labelledby` > `aria-label` > native
 //!   (`<label>`, `alt`, a field's `title` then `placeholder`) > content (for
 //!   name-from-content roles: buttons, links, headings, cells, menu items,
@@ -766,9 +766,10 @@ impl Document {
 
 	/// The complete accessibility tree for a window titled `title`, for
 	/// inspection: leaves [`Document::accessibility_update`]'s change tracking
-	/// alone.
+	/// alone, and the unnamed items of virtual containers its updates keep
+	/// out, as platform adapters filter them from what clients read.
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
-		build::tree(self, title)
+		build::tree(self, title, build::Shape::Inspection)
 	}
 }
 
