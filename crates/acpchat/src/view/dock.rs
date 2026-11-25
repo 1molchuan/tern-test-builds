@@ -1,15 +1,10 @@
 //! The `dock` region (← Hermes `view/dock.tsx`), top to bottom as omp's:
 //! the running-subagents pill, the steering and queued prompts, the working
 //! row while a turn runs, and the composer (`omp.editor`) with its
-//! context meter, attachment chips, model, effort and mode chips, the branch
-//! fact (Tern draws the directory itself), the session cost, and Send / Stop.
+//! context meter, attachment chips, model, effort and mode chips, the
+//! session cost, and Send / Stop.
 //! Roles match omp's so
 //! Tern's composer styles apply.
-
-use std::{
-	fs,
-	path::{Path, PathBuf},
-};
 
 use stencil_acp::ext::{AuthKind, AuthStatus, LimitStatus, RateLimit};
 use tern_sdk::{Node, ui, wire::Edit};
@@ -93,8 +88,6 @@ pub struct Dock<'a> {
 	pub effort:      Option<&'a str>,
 	/// The mode's name, when there are two or more.
 	pub mode:        Option<&'a str>,
-	/// The git branch (Tern draws the directory itself, beside the facts).
-	pub branch:      Option<&'a str>,
 	/// Context tokens used and the window, when known.
 	pub context:     Option<(u64, u64)>,
 	/// What the session cost so far, in its currency.
@@ -386,16 +379,6 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		.role("omp.composer.extras")
 		.prop("composerPart", "extras")
 		.transparent(true);
-	if let Some(branch) = cx.branch {
-		extras = extras.child(
-			ui::seg(ui::span(branch).style("statusLineGitClean"))
-				.icon("git-branch")
-				.key("git")
-				.prop("priority", 4)
-				.role("omp.composer.fact")
-				.title(format!("Branch {branch}")),
-		);
-	}
 	if let Some(account) = cx.account {
 		let (label, style) = match account.kind {
 			AuthKind::None => ("Not signed in", "warning"),
@@ -505,36 +488,6 @@ fn reset_time(at: i64) -> Option<String> {
 			.strftime("%H:%M")
 			.to_string(),
 	)
-}
-
-/// The git branch checked out at or above `cwd`: `ref: refs/heads/X` → X,
-/// else a detached HEAD's 7-char sha. A `.git` file is followed through its
-/// `gitdir:`.
-pub fn branch(cwd: &Path) -> Option<String> {
-	let git = cwd
-		.ancestors()
-		.map(|dir| dir.join(".git"))
-		.find(|git| git.exists())?;
-	let dir = if git.is_file() {
-		let pointer = fs::read_to_string(&git).ok()?;
-		let target = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
-		if target.is_absolute() {
-			target
-		} else {
-			git.parent()?.join(target)
-		}
-	} else {
-		git
-	};
-	let head = fs::read_to_string(dir.join("HEAD")).ok()?;
-	let head = head.trim();
-	match head.strip_prefix("ref:") {
-		Some(r) => {
-			let r = r.trim();
-			Some(r.strip_prefix("refs/heads/").unwrap_or(r).to_owned())
-		},
-		None => Some(head.get(..7)?.to_owned()),
-	}
 }
 
 #[cfg(test)]

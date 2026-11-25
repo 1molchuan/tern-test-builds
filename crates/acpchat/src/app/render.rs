@@ -134,7 +134,6 @@ impl App {
 			model,
 			effort,
 			mode,
-			branch: self.screen.branch.as_deref(),
 			context: usage.map(|u| (u.used, u.size)),
 			cost: usage.and_then(|u| u.cost.as_ref()),
 			ghost: &ghost,

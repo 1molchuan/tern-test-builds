@@ -20,7 +20,7 @@ use crate::{
 	osc,
 	overlay::{self, Feed},
 	overlays::picker::{self, Picker},
-	view::dock::{self, Queued},
+	view::dock::Queued,
 };
 
 /// The MCP servers whose transport the agent takes (stdio always; HTTP and
@@ -349,12 +349,11 @@ impl App {
 	}
 
 	/// The chat moves to `place`: host terminals, `@` completion and paths
-	/// resolve there, the branch follows and Tern hears the folder (OSC 7).
+	/// resolve there and Tern hears the folder (OSC 7).
 	fn move_to(&mut self, ui: &mut Ui, place: Place) {
 		if place.cwd != self.launch.cwd {
 			tracing::info!(cwd = %place.cwd.display(), "the chat follows the session's folder");
 			ui.raw(&osc::place(&place.cwd));
-			self.screen.branch = dock::branch(&place.cwd);
 			if let Some(client) = &mut self.agent.client {
 				client.set_cwd(place.cwd.clone());
 			}

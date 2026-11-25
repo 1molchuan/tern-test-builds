@@ -46,7 +46,7 @@ use crate::{
 	transcript::Transcript,
 	view::{
 		self, Main,
-		dock::{self, Queued},
+		dock::Queued,
 	},
 };
 
@@ -369,8 +369,6 @@ struct Screen {
 	main:   Main,
 	/// The welcome logo's bytes and blob id.
 	logo:   Option<(Vec<u8>, String)>,
-	/// The git branch at the cwd.
-	branch: Option<String>,
 	/// Something changed since the last render.
 	dirty:  bool,
 }
@@ -463,7 +461,6 @@ impl App {
 		});
 		let mut transcript = Transcript::new();
 		transcript.push(Entry::Welcome);
-		let branch = dock::branch(&launch.cwd);
 		Self {
 			tsp: Tsp {
 				options,
@@ -497,7 +494,7 @@ impl App {
 				files:      Files::default(),
 				paste:      Paste::new(),
 			},
-			screen: Screen { main: Main::new(), logo, branch, dirty: true },
+			screen: Screen { main: Main::new(), logo, dirty: true },
 			leave: Leave::default(),
 			launch,
 		}

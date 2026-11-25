@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 
 - omp's `/settings`: Tab onto a section shows which one is focused in every chat style, and ↑/↓ visibly move between sections instead of the section title hiding under the page heading
 - The search field in omp's `/settings` now works like any other text field: click to place the caret, select with ⇧ and the arrows, ⌘A or the mouse, and copy, cut or type over the selection (needs the matching omp update)
+- An ACP agent chat (Claude Code, Codex) no longer shows its branch twice in the composer bar
 
 ## 0.9.34
 
