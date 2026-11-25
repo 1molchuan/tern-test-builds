@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.35
+
 ### Added
 
 - **Welcome intro**: new omp chats open with a short animation across the pane, a different one each time (Settings › Appearance › Programs › Welcome intro)
