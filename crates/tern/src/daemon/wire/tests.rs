@@ -166,7 +166,12 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Focus,
 		Request::CloseWindow,
 		Request::Stop,
-		Request::Upgrade { id: 4, exe: String::from("/Applications/Tern.app/Contents/MacOS/tern") },
+		Request::Upgrade {
+			id:       4,
+			exe:      String::from("/Applications/Tern.app/Contents/MacOS/tern"),
+			handover: Handover::InPlace,
+		},
+		Request::Upgrade { id: 5, exe: String::from("tern"), handover: Handover::Successor },
 		Request::ListDir {
 			id:        3,
 			path:      String::from("~/src"),

@@ -918,25 +918,37 @@ impl Session {
 	/// ([`Client::runs_other_identity`]: one an update replaced since it
 	/// started, even after it became this build in place), so macOS privacy
 	/// refuses its programs Documents and other folders until a restart
-	/// that stops it ([`Session::restart_daemon`], not in place). False
-	/// when it may not be restarted ([`Session::daemon_restartable`]).
+	/// gives it a new process ([`Session::restart_daemon`] with
+	/// [`Programs::Renew`] or [`Programs::End`]). False when it may not be
+	/// restarted ([`Session::daemon_restartable`]).
 	#[cfg(target_os = "macos")]
 	pub fn daemon_other_identity(&self) -> bool {
 		self.daemon.stale_identity && self.daemon_restartable()
 	}
 
 	/// Whether restarting this machine's attached daemon
-	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
-	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)),
-	/// and on macOS the restart does not move it under Tern's launch agent
+	/// ([`Session::restart_daemon`]) keeps its programs running: it hands
+	/// them to a new process of this build
+	/// ([`Session::daemon_renews_keeping_programs`]), or it upgrades in place
+	/// ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place))
+	/// and the restart does not move it under Tern's launch agent
 	/// (`Client::moves_to_agent`, which asks launchd).
 	#[cfg(target_os = "macos")]
 	pub fn daemon_restart_keeps_programs(&self) -> bool {
-		self.daemon.upgrades_in_place()
-			&& !self
-				.host(LOCAL)
-				.and_then(|h| h.link.client())
-				.is_some_and(Client::moves_to_agent)
+		self.daemon_renews_keeping_programs()
+			|| (self.daemon.upgrades_in_place()
+				&& !self
+					.host(LOCAL)
+					.and_then(|h| h.link.client())
+					.is_some_and(Client::moves_to_agent))
+	}
+
+	/// Whether this machine's attached daemon can hand its programs to a new
+	/// daemon process of this build ([`Programs::Renew`]), so a restart
+	/// renewing its process keeps them running.
+	#[cfg(target_os = "macos")]
+	pub const fn daemon_renews_keeping_programs(&self) -> bool {
+		self.daemon.hands_on()
 	}
 
 	/// Whether restarting this machine's attached daemon
@@ -979,16 +991,19 @@ impl Session {
 
 	/// Restarts this machine's attached daemon as this build's
 	/// ([`Client::restart_local`]) and takes its panes' screens afresh, doing
-	/// to its programs only what `programs` allows: one that upgrades in
-	/// place, unless they must end ([`Programs::End`]), keeps every program
-	/// running; else, where they may end, they do: agent panes resume their
-	/// omp sessions, agents and editors start again and the rest come back
-	/// as shells under their scrollback. Other windows reconnect by
-	/// themselves. Toasts say how it went.
+	/// to its programs only what `programs` allows: one that can become this
+	/// build keeping them (in a new process, or in place unless
+	/// [`Programs::Renew`] wants a new one), unless they must end
+	/// ([`Programs::End`]), keeps every program running; else, where they
+	/// may end, they do: agent panes resume their omp sessions, agents and
+	/// editors start again and the rest come back as shells under their
+	/// scrollback. Other windows reconnect by themselves. Toasts say how it
+	/// went.
 	///
 	/// Why the daemon runs on unchanged, still attached, when it could not
-	/// become this build in place and [`Programs::Keep`] allowed nothing
-	/// else: the caller may offer the restart that ends its programs.
+	/// become this build keeping its programs and [`Programs::Keep`] or
+	/// [`Programs::Renew`] allowed nothing else: the caller may offer the
+	/// restart that ends them.
 	#[cfg(native)]
 	pub fn restart_daemon(&mut self, programs: Programs) -> Option<String> {
 		let _span = tracing::debug_span!("daemon_restart", ?programs).entered();
@@ -1015,7 +1030,7 @@ impl Session {
 				tracing::warn!(why = %why, "session daemon kept running its build");
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  String::from("The session daemon couldn't become this build in place"),
+					text:  String::from("The session daemon couldn't switch to this build"),
 					sub:   format!("{why} · every program kept running"),
 					pane:  None,
 				});

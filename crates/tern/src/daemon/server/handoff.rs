@@ -19,6 +19,11 @@
 //! plugin's `process_exit` handlers. An `exec` that never returns leaves
 //! the handoff file untaken, which a window rescues the socket from
 //! (`daemon::rescue`).
+//!
+//! The process stays, and on macOS so does the code identity it started
+//! with, which macOS privacy holds against every program it starts: there
+//! a daemon rather hands the same over to a new process of the build
+//! ([`super::successor`]), whose programs are then no children of it.
 
 use std::{
 	collections::HashMap,
@@ -54,10 +59,21 @@ use crate::{
 
 /// The plugins' `tern.process.run` children a handover passes on.
 #[cfg(hosts)]
-type Children = Vec<Handed>;
+pub(super) type Children = Vec<Handed>;
 /// None: no plugin host runs here.
 #[cfg(not(hosts))]
-type Children = Vec<std::convert::Infallible>;
+pub(super) type Children = Vec<std::convert::Infallible>;
+
+/// What a handover passes on ([`Daemon::pack`]).
+pub(super) struct Packed {
+	/// What the build after takes over, descriptors by this process's
+	/// numbers.
+	pub(super) handoff:  Handoff,
+	/// The plugins' children, whose pipes `handoff` names: this image
+	/// watches them no more, and takes them back should the handover fail
+	/// ([`Daemon::unpack`]).
+	pub(super) children: Children,
+}
 
 impl Daemon {
 	/// Becomes the build at `exe` ([module docs](self)). Returns only when
@@ -69,80 +85,18 @@ impl Daemon {
 		let Some(path) = self.saves.store.handoff() else {
 			return String::from("no directory for the daemon's state");
 		};
-		// The plugins stop with their blocks' state saved; the panes'
-		// readers stop, and what they read goes on the screens first. What
-		// the programs write from now on waits in their pseudoterminals for
-		// the new image.
-		self.stop_plugins();
-		for pane in self.panes.values_mut() {
-			pane.term.stop_reading();
-		}
-		let ids: Vec<u64> = self.panes.keys().copied().collect();
-		for id in ids {
-			self.output(id);
-		}
-		let panes: Vec<HandoffPane> = self
-			.panes
-			.iter()
-			.filter_map(|(&pane, p)| {
-				Some(HandoffPane {
-					pane,
-					master: p.term.pty_fd()?,
-					pid: p.term.child_pid()?,
-					window: p.window.clone(),
-				})
-			})
-			.collect();
-		let mut snapshot = self.snapshot(usize::MAX);
-		snapshot
-			.panes
-			.retain(|s| s.plugin.is_some() || panes.iter().any(|h| h.pane == s.pane));
-		// A new image that cannot read the handoff restores this instead,
-		// as after a crash.
-		if let Some(saved) = self.state() {
-			self.saves.store.save(StateUpdate::Full(saved));
-		}
-		// The new image loads canvases from disk: what changed in the last
-		// second goes there first, or this image stays (windows already
-		// dropped the changes the hub acknowledged).
-		if let Some(hub) = &self.hubs.canvases
-			&& let Err(error) = hub.flush()
-		{
-			self.resume_reading();
-			self.restart_plugins();
-			return format!("cannot save the canvases: {error}");
-		}
-		// From here this image no longer reaps the plugins' processes.
-		let children = self.hand_over_children();
-		let handoff = Handoff {
-			state: snapshot,
-			panes,
-			listener,
-			lock,
-			scrollback: u64::try_from(self.defaults.looks.scrollback).unwrap_or(u64::MAX),
-			open_files: stencil_os::open_files::inherited(),
-			children: records(&children),
+		let Packed { handoff, children } = match self.pack(lock, listener) {
+			Ok(packed) => packed,
+			Err(error) => return error,
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
-			self.resume_reading();
-			self.restart_plugins();
-			self.adopt_children(children);
+			self.unpack(children);
 			return format!("cannot write the handoff: {error}");
 		}
 		// The state file is written in full before the `exec`; the store
 		// starts its writer again with its next save, should that fail.
 		self.saves.store.close();
-		let kept: Vec<RawFd> = [lock, listener]
-			.into_iter()
-			.chain(handoff.panes.iter().map(|p| p.master))
-			.chain(
-				handoff
-					.children
-					.iter()
-					.flat_map(|c| [c.stdout, c.stderr])
-					.flatten(),
-			)
-			.collect();
+		let kept: Vec<RawFd> = handoff.descriptors().collect();
 		let error = match set_on_exec(&kept, OnExec::Inherit) {
 			Ok(()) => {
 				tracing::info!(
@@ -171,10 +125,80 @@ impl Daemon {
 		// Still this image: as it was.
 		let _ = set_on_exec(&kept, OnExec::Close);
 		let _ = std::fs::remove_file(&path);
+		self.unpack(children);
+		error
+	}
+
+	/// Readies a handover of everything to the build after this one
+	/// ([`Daemon::hand_over`], [`Daemon::hand_on`]): the plugins stop with
+	/// their blocks' state saved; the panes' readers stop, and what they
+	/// read goes on the screens first (what the programs write from now on
+	/// waits in their pseudoterminals for the build after); the state file
+	/// and the canvases are saved; the plugins' children are this image's
+	/// no longer. What the build after gets, its descriptors by this
+	/// process's numbers (`lock` and `listener`: the socket's), else why
+	/// not, everything as it was.
+	pub(super) fn pack(&mut self, lock: RawFd, listener: RawFd) -> Result<Packed, String> {
+		self.stop_plugins();
+		for pane in self.panes.values_mut() {
+			pane.term.stop_reading();
+		}
+		let ids: Vec<u64> = self.panes.keys().copied().collect();
+		for id in ids {
+			self.output(id);
+		}
+		let panes: Vec<HandoffPane> = self
+			.panes
+			.iter()
+			.filter_map(|(&pane, p)| {
+				Some(HandoffPane {
+					pane,
+					master: p.term.pty_fd()?,
+					pid: p.term.child_pid()?,
+					window: p.window.clone(),
+				})
+			})
+			.collect();
+		let mut snapshot = self.snapshot(usize::MAX);
+		snapshot
+			.panes
+			.retain(|s| s.plugin.is_some() || panes.iter().any(|h| h.pane == s.pane));
+		// A build after that cannot take the handoff restores this instead,
+		// as after a crash.
+		if let Some(saved) = self.state() {
+			self.saves.store.save(StateUpdate::Full(saved));
+		}
+		// The build after loads canvases from disk: what changed in the last
+		// second goes there first, or this image stays (windows already
+		// dropped the changes the hub acknowledged).
+		if let Some(hub) = &self.hubs.canvases
+			&& let Err(error) = hub.flush()
+		{
+			self.resume_reading();
+			self.restart_plugins();
+			return Err(format!("cannot save the canvases: {error}"));
+		}
+		// From here this image no longer reaps the plugins' processes.
+		let children = self.hand_over_children();
+		let handoff = Handoff {
+			state: snapshot,
+			panes,
+			listener,
+			lock,
+			scrollback: u64::try_from(self.defaults.looks.scrollback).unwrap_or(u64::MAX),
+			open_files: stencil_os::open_files::inherited(),
+			children: records(&children),
+		};
+		Ok(Packed { handoff, children })
+	}
+
+	/// Takes back what [`Daemon::pack`] readied, the handover having
+	/// failed: the panes are read again, and the plugins start again and
+	/// watch their `children` on.
+	pub(super) fn unpack(&mut self, children: Children) {
 		self.resume_reading();
 		self.restart_plugins();
 		self.adopt_children(children);
-		error
 	}
 
 	/// The plugins' `tern.process.run` children for the image the `exec`
@@ -375,10 +399,16 @@ pub(super) fn take(path: &Path) -> Option<Handoff> {
 			tracing::error!(path = %path.display(), error = %error, "cannot decode the daemon handoff");
 		})
 		.ok()?;
+	inherit_open_files(&handoff);
+	Some(handoff)
+}
+
+/// Has the programs this process starts get the open-file limit the daemon
+/// before found ([`Handoff::open_files`]), not one it raised since.
+pub(super) fn inherit_open_files(handoff: &Handoff) {
 	if let Some(limit) = handoff.open_files {
 		stencil_os::open_files::inherit(limit);
 	}
-	Some(handoff)
 }
 
 /// The plugins' children as the handoff file keeps them, their pipes by
@@ -467,17 +497,7 @@ fn adopted(_records: Vec<HandoffChild>) -> Children {
 /// Closes every descriptor `handoff` holds (its programs hang up): this
 /// image could not take the socket over.
 pub(super) fn release(handoff: &Handoff) {
-	let fds = [handoff.lock, handoff.listener]
-		.into_iter()
-		.chain(handoff.panes.iter().map(|p| p.master))
-		.chain(
-			handoff
-				.children
-				.iter()
-				.flat_map(|c| [c.stdout, c.stderr])
-				.flatten(),
-		);
-	for fd in fds {
+	for fd in handoff.descriptors() {
 		// SAFETY: descriptors the image before handed over; nothing in this
 		// one took them.
 		drop(unsafe { OwnedFd::from_raw_fd(fd) });

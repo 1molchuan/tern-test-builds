@@ -130,13 +130,21 @@ use super::*;
 /// 66: process sessions measure what panes' processes use for the tab under
 /// a window's pointer ([`super::super::procs::ProcsRequest::Load`],
 /// [`LOAD_LEVEL`]).
+/// 67: a daemon hands its programs to a daemon process of the build it
+/// becomes ([`Request::Upgrade`]'s [`Handover::Successor`], [`SUCCESSOR`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 65;
+pub const VERSION: u32 = 67;
+
+/// The first level whose daemons on Unix hand their running programs to a
+/// new daemon process of the build replacing them
+/// ([`Handover::Successor`]); older ones become it in place, whatever the
+/// window asked.
+pub const SUCCESSOR: u32 = 67;
 
 /// The first level whose process sessions measure what panes' processes
 /// use ([`super::super::procs::ProcsRequest::Load`]).

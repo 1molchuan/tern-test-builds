@@ -414,6 +414,48 @@ fn a_restart_keeping_programs_never_stops_a_daemon_that_cannot_hand_over() {
 	assert!(matches!(too_old, Err(RestartError::Kept(_))), "{too_old:?}");
 	let requests = std::mem::take(&mut *sent.lock());
 	assert!(requests.is_empty(), "nothing asked of a daemon too old: {requests:?}");
+
+	// A renewal keeps the programs in a new process or not at all: never in
+	// place, never ending them.
+	let renew = client.restart_unattached(wire::HANDOFF, Programs::Renew);
+	assert!(matches!(renew, Err(RestartError::Kept(_))), "{renew:?}");
+	let requests = std::mem::take(&mut *sent.lock());
+	assert!(requests.is_empty(), "a daemon too old to hand on: {requests:?}");
+}
+
+/// On macOS a daemon that hands its programs on is asked to first, and
+/// only an upgrade that may stay in the same process goes in place when
+/// that fails.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_macos_restart_hands_the_programs_to_a_new_process_first() {
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let shared = Arc::new_cyclic(|this| {
+		Shared::new(Refusing { sent: Arc::clone(&sent), shared: this.clone() })
+	});
+	shared.welcomed(0, wire::VERSION, None);
+	let client = Client::from_shared(shared);
+	let handovers = |sent: &Mutex<Vec<Request>>| -> Vec<Handover> {
+		std::mem::take(&mut *sent.lock())
+			.into_iter()
+			.filter_map(|request| match request {
+				Request::Upgrade { handover, .. } => Some(handover),
+				_ => None,
+			})
+			.collect()
+	};
+
+	let kept = client.restart_unattached(wire::SUCCESSOR, Programs::Keep);
+	assert_eq!(kept, Err(RestartError::Kept(String::from(NO_HANDOFF))));
+	assert_eq!(handovers(&sent), [Handover::Successor, Handover::InPlace]);
+
+	let renew = client.restart_unattached(wire::SUCCESSOR, Programs::Renew);
+	assert_eq!(renew, Err(RestartError::Kept(String::from(NO_HANDOFF))));
+	assert_eq!(handovers(&sent), [Handover::Successor], "never in place");
+
+	let older = client.restart_unattached(wire::SUCCESSOR - 1, Programs::Keep);
+	assert!(matches!(older, Err(RestartError::Kept(_))), "{older:?}");
+	assert_eq!(handovers(&sent), [Handover::InPlace], "a daemon before it goes in place");
 }
 
 /// An omp session's answers come by ticket; a cancelled post's and

@@ -346,12 +346,11 @@ fn update(client: &Client) {
 
 /// Restart Session Daemon, as the palette's command for this machine's
 /// daemon, doing to its programs only what `programs` allows: it becomes
-/// this build in place, else, where they may end, stops and this build's
-/// starts and restores what it saved. Either ends this connection; the
-/// helper outlives it until the new daemon runs ([`Shared::over`]), which
-/// starts a tray of its own. Why the daemon runs on unchanged, when
-/// [`Programs::Keep`] allowed nothing but an upgrade in place that could
-/// not be.
+/// this build keeping them, else, where they may end, stops and this
+/// build's starts and restores what it saved. Either ends this connection;
+/// the helper outlives it until the new daemon runs ([`Shared::over`]),
+/// which starts a tray of its own. Why the daemon runs on unchanged, when
+/// [`Programs::Keep`] allowed nothing but keeping them, which could not be.
 fn restart_daemon(
 	client: &Client,
 	version: u32,

@@ -27,6 +27,12 @@ use super::{
 	reader::{self, Shared},
 };
 
+/// The exit status a program reports that this process did not start
+/// (another daemon process started it and handed it over): the system
+/// tells how a process ended only to its parent, so it ends as a program
+/// its user quit does.
+const UNTOLD: i32 = 0;
+
 /// Who reads a port's output.
 enum Reading {
 	/// Nothing: not started, or stopped ([`Port::stop`]).
@@ -52,8 +58,10 @@ pub(super) struct Port {
 	file:    File,
 	/// The output queue.
 	out:     Shared,
-	/// The unreaped child, locked so an exit probe cannot race reaping and
-	/// observe a different child with the same PID.
+	/// The unreaped program, locked so an exit probe cannot race reaping
+	/// and observe a different child with the same PID: this process's
+	/// child, or one another process handed over, whose parent it is not
+	/// ([`Port::reap`]).
 	child:   Mutex<Option<libc::pid_t>>,
 	/// Who reads the output. Locked before the poller's watched set.
 	reading: Mutex<Reading>,
@@ -86,6 +94,10 @@ impl Port {
 	}
 
 	/// Reaps the child if it has exited, without waiting.
+	///
+	/// A program this process did not start (another daemon process started
+	/// it and handed it over) is no child to reap: once its output ended and
+	/// the system no longer has it, it ended with [`UNTOLD`].
 	pub(super) fn reap(&self) -> Option<i32> {
 		let mut child = self.child.lock();
 		let pid = (*child)?;
@@ -100,11 +112,16 @@ impl Port {
 					if error.kind() == std::io::ErrorKind::Interrupted {
 						continue;
 					}
-					if error.raw_os_error() == Some(libc::ECHILD) {
-						*child = None;
+					if error.raw_os_error() != Some(libc::ECHILD) {
+						tracing::debug!(pid, %error, "cannot query pty program exit");
+						return None;
 					}
-					tracing::debug!(pid, %error, "cannot query pty program exit");
-					return None;
+					if !self.out.closed() || stencil_sys::process::alive(pid as u32) {
+						return None;
+					}
+					*child = None;
+					tracing::debug!(pid, "handed-over pty program ended");
+					return Some(UNTOLD);
 				},
 				_ => {
 					*child = None;
@@ -126,7 +143,8 @@ impl Port {
 	}
 
 	/// Whether the child still runs, or `None` if it cannot be watched.
-	/// Only the owner reaps it, so its status survives an `exec` handoff.
+	/// Only the owner reaps it, so its status survives an `exec` handoff;
+	/// a program another process handed over runs while the system has it.
 	pub(super) fn exit_pending(&self) -> Option<bool> {
 		let child = self.child.lock();
 		let pid = libc::id_t::try_from((*child)?).ok()?;
@@ -149,10 +167,11 @@ impl Port {
 			let error = std::io::Error::last_os_error();
 			match error.kind() {
 				std::io::ErrorKind::Interrupted => Some(true),
+				_ if error.raw_os_error() == Some(libc::ECHILD) => {
+					Some(stencil_sys::process::alive(pid))
+				},
 				_ => {
-					if error.raw_os_error() != Some(libc::ECHILD) {
-						tracing::warn!(pid, %error, "cannot watch pty program exit");
-					}
+					tracing::warn!(pid, %error, "cannot watch pty program exit");
 					None
 				},
 			}

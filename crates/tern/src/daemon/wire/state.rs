@@ -9,9 +9,12 @@ pub(super) const STATE_MAGIC: &[u8; 4] = b"TDS8";
 /// The first bytes of a handoff file ([`Handoff::encode`]).
 pub(super) const HANDOFF_MAGIC: &[u8; 4] = b"TDH1";
 
-/// What a daemon replacing itself in place ([`Request::Upgrade`]) leaves
-/// its new image: the file is the magic `TDH1`, then a
-/// `tern.daemon.Handoff`. The descriptors stay open across the `exec`.
+/// What a daemon replacing itself ([`Request::Upgrade`]) hands the build
+/// after it. In place ([`Handover::InPlace`]) the file is the magic `TDH1`,
+/// then a `tern.daemon.Handoff`, and the descriptors stay open across the
+/// `exec`, each field naming one by number. To a successor process
+/// ([`Handover::Successor`]) the same bytes go over a socket after the
+/// descriptors, each field naming one by its place among them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Handoff {
 	/// The daemon's state, every scrollback whole.
@@ -41,7 +44,7 @@ pub struct Handoff {
 pub struct HandoffChild {
 	/// The plugin that started it.
 	pub plugin:      String,
-	/// Its process, still the daemon's child while it runs.
+	/// Its process: the daemon's child (in place, still while it runs).
 	pub pid:         u32,
 	/// The read end of its standard output's pipe, while it runs.
 	pub stdout:      Option<i32>,
@@ -66,13 +69,38 @@ pub struct HandoffPane {
 	pub pane:   u64,
 	/// The pseudoterminal's controlling side.
 	pub master: i32,
-	/// The program's process, still the daemon's child.
+	/// The program's process: the daemon's child (in place, still).
 	pub pid:    u32,
 	/// The window key whose windows show it.
 	pub window: String,
 }
 
 impl Handoff {
+	/// Every descriptor it names, in one fixed order: the lock, the
+	/// listener, each pane's master, each running child's standard output
+	/// then error.
+	pub fn descriptors(&self) -> impl Iterator<Item = i32> + '_ {
+		[self.lock, self.listener]
+			.into_iter()
+			.chain(self.panes.iter().map(|p| p.master))
+			.chain(self.children.iter().flat_map(|c| [c.stdout, c.stderr]).flatten())
+	}
+
+	/// Each descriptor field, in [`Handoff::descriptors`]' order: to name
+	/// them otherwise (a successor process numbers them by their place
+	/// among those passed).
+	pub fn descriptors_mut(&mut self) -> impl Iterator<Item = &mut i32> {
+		[&mut self.lock, &mut self.listener]
+			.into_iter()
+			.chain(self.panes.iter_mut().map(|p| &mut p.master))
+			.chain(
+				self.children
+					.iter_mut()
+					.flat_map(|c| [c.stdout.as_mut(), c.stderr.as_mut()])
+					.flatten(),
+			)
+	}
+
 	/// The handoff file's bytes.
 	pub fn encode(&self) -> Vec<u8> {
 		let children: usize = self

@@ -177,9 +177,11 @@ impl From<&Request> for pb::Request {
 			Request::HostSettings { patch } => {
 				Kind::HostSettings(request::HostSettings { patch: patch.clone() })
 			},
-			Request::Upgrade { id, exe } => {
-				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
-			},
+			Request::Upgrade { id, exe, handover } => Kind::Upgrade(request::Upgrade {
+				id:        *id,
+				exe:       exe.clone(),
+				successor: *handover == Handover::Successor,
+			}),
 			Request::PluginReload { id, plugin } => {
 				Kind::PluginReload(request::PluginReload { id: *id, plugin: plugin.clone() })
 			},
@@ -404,7 +406,11 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Lenses(m) => Self::Lenses { off: m.off },
 			Kind::NativePrompt(m) => Self::NativePrompt(m.on),
 			Kind::HostSettings(m) => Self::HostSettings { patch: m.patch },
-			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
+			Kind::Upgrade(m) => Self::Upgrade {
+				id:       m.id,
+				exe:      m.exe,
+				handover: if m.successor { Handover::Successor } else { Handover::InPlace },
+			},
 			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },

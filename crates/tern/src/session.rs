@@ -393,6 +393,14 @@ impl LocalDaemon {
 		crate::daemon::client::upgrades_in_place(self.version)
 	}
 
+	/// Whether restarting it passes its programs to a new daemon process of
+	/// this build, running on
+	/// ([`client::hands_on`](crate::daemon::client::hands_on)).
+	#[cfg(target_os = "macos")]
+	const fn hands_on(&self) -> bool {
+		crate::daemon::client::hands_on(self.version)
+	}
+
 	/// Whether it tells its panes' processes and clients
 	/// ([`crate::daemon::wire::PROCS_LEVEL`]).
 	const fn lists_procs(&self) -> bool {

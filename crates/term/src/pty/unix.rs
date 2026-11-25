@@ -1,7 +1,7 @@
 //! A local terminal's program on Unix: started on a pseudoterminal of its
-//! own ([`spawn`]) or adopted from the image before an `exec`, its output
-//! and input crossing a [`Port`], reaped by pid and hung up on when the
-//! terminal drops.
+//! own ([`spawn`]) or adopted from the image before an `exec` or another
+//! process that handed it over, its output and input crossing a [`Port`],
+//! reaped by pid and hung up on when the terminal drops.
 
 use std::{
 	collections::BTreeMap,
@@ -21,7 +21,8 @@ pub(super) struct Local {
 	port:   Arc<Port>,
 	/// The previous pump's allocation, exchanged for the next output.
 	output: Vec<u8>,
-	/// The program, this process's child.
+	/// The program: this process's child, or one another process handed
+	/// over.
 	pid:    libc::pid_t,
 	/// Its exit code once reaped.
 	status: Option<i32>,
@@ -57,10 +58,11 @@ impl Local {
 		Self::on(started.master, started.pid, None, wake)
 	}
 
-	/// The program `pid` (this process's child, reaped already when its
-	/// exit `status` is known) on the pseudoterminal whose master is
-	/// `master`, left open across the `exec` that started this image;
-	/// closed on `exec` again.
+	/// The program `pid` (reaped already when its exit `status` is known)
+	/// on the pseudoterminal whose master is `master`: this process's child
+	/// with the master left open across the `exec` that started this image,
+	/// or another process's, which passed the master over. Closed on `exec`
+	/// again.
 	///
 	/// # Errors
 	/// When `master` is not an open descriptor, `pid` is out of range, or
@@ -212,16 +214,25 @@ fn environment(vars: &[(String, String)], inherit: bool) -> Vec<(OsString, OsStr
 /// still runs 200 ms later), reaping it, with the wait on a detached thread
 /// so the caller (the UI's thread) does not sleep through the grace period.
 fn hang_up(pid: libc::pid_t) {
-	/// Whether `pid` ended and is reaped now (or is gone already).
+	/// Whether `pid` ended and is reaped now (or is gone already): a
+	/// program another process handed over, no child to reap, once the
+	/// system no longer has it.
 	fn reaped(pid: libc::pid_t) -> bool {
 		let mut status = 0;
 		// SAFETY: waits on this process's own child without blocking.
-		(unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) }) != 0
+		match unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } {
+			0 => false,
+			-1 if std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD) => {
+				!stencil_sys::process::alive(pid as u32)
+			},
+			_ => true,
+		}
 	}
 	if reaped(pid) {
 		return;
 	}
-	// SAFETY: signals this process's own child, unreaped so its pid is its.
+	// SAFETY: signals the program: this process's own child, unreaped so its
+	// pid is its, or one handed over that `reaped` just found running.
 	unsafe { libc::kill(pid, libc::SIGHUP) };
 	let reaper = Builder::new("stencil-term-reap", Qos::Background).spawn(move || {
 		for _ in 0..4 {

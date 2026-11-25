@@ -260,6 +260,58 @@ fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 	assert_eq!(term.exit_status(), Some(3));
 }
 
+/// A program another process started (a session daemon handing its
+/// programs to a new process) is no child of the one adopting it: it runs
+/// on while the system has it, and once it is gone it ends with 0, its
+/// status told to its parent alone.
+#[test]
+fn a_handed_over_program_of_another_process_ends_once_it_is_gone() {
+	use std::process::{Command, Stdio};
+
+	let dir = std::env::temp_dir().join(format!("stencil-handed-over-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(&dir).expect("a fixture directory");
+	let (gate, pid_file) = (dir.join("gate"), dir.join("pid"));
+	fifo(&gate);
+	let (master, slave) = spawn::open(80, 5).expect("a PTY");
+	// The outer shell starts the program (holding the PTY until the gate
+	// opens) and exits: the program is its, not this process's.
+	let started = Command::new("/bin/sh")
+		.args(["-c", "(exec sh -c 'read x <\"$1\"; exit 23' sh \"$1\") & echo $! >\"$2\""])
+		.args(["sh", &gate.to_string_lossy(), &pid_file.to_string_lossy()])
+		.stdin(Stdio::null())
+		.stdout(Stdio::from(slave))
+		.status()
+		.expect("the outer shell");
+	assert!(started.success());
+	let pid: u32 = std::fs::read_to_string(&pid_file)
+		.expect("the program's pid")
+		.trim()
+		.parse()
+		.expect("a pid");
+	let (wake, wakes) = flume::unbounded();
+	let mut term = Terminal::adopt(
+		master,
+		pid,
+		None,
+		Screen::new(80, 5),
+		stencil_thread::Wake::Channel(wake),
+	)
+	.expect("adopts");
+	thread::sleep(Duration::from_millis(100));
+	assert_eq!(term.exit_status(), None, "it runs on");
+	std::fs::write(&gate, b"go\n").expect("opens the gate");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		wakes.recv_deadline(deadline).expect("its end wakes the terminal");
+		if let Some(status) = term.exit_status() {
+			assert_eq!(status, 0, "its own status (23) is its parent's to hear");
+			break;
+		}
+	}
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Makes a named pipe at `path`: a command that reads it runs until the test
 /// writes it, however long the test takes to look.
 fn fifo(path: &Path) {

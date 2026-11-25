@@ -45,7 +45,7 @@ use super::{access::Pam, pam, utmp};
 use crate::daemon::{
 	client::{Client, Welcome, upgrades_in_place},
 	identity::{IDENTITY_ENV, Identity},
-	wire::{self, ClientKind},
+	wire::{self, ClientKind, Handover},
 };
 
 /// Variables the service's own environment passes on (locale, time zone).
@@ -188,7 +188,7 @@ pub(super) fn upgrade_outdated(daemon: UnixStream) {
 		},
 	};
 	if outdated(&welcome, commit) {
-		match client.upgrade(&exe) {
+		match client.upgrade(&exe, Handover::InPlace) {
 			Ok(()) => tracing::info!("session daemon upgraded in place"),
 			Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
 		}

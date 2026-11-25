@@ -783,10 +783,13 @@ impl Terminal {
 	/// A terminal for a program already running on a pseudoterminal this
 	/// process holds: `master` its controlling side, `pid` the program, a
 	/// child of this process (a session daemon that replaced its image
-	/// with `exec` keeps both), `screen` what it showed so far
-	/// ([`Screen::restore`]) and `status` its exit status when it already
-	/// exited. Its output is read on as [`Terminal::spawn_with`]'s is,
-	/// running `wake`; `master` is closed on `exec` again.
+	/// with `exec` keeps both) or of another that passed `master` over (a
+	/// session daemon handing its programs to a new process; such a
+	/// program's exit status is not told, and it exits with 0), `screen`
+	/// what it showed so far ([`Screen::restore`]) and `status` its exit
+	/// status when it already exited. Its output is read on as
+	/// [`Terminal::spawn_with`]'s is, running `wake`; `master` is closed on
+	/// `exec` again.
 	///
 	/// # Errors
 	/// When `master` is not an open descriptor, or nothing can watch for

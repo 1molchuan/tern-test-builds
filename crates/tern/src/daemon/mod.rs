@@ -110,7 +110,20 @@
 //! file ([`wire::Handoff`]). The new image (`tern daemon --handoff PATH`)
 //! takes the socket and every pane over as they were: the programs stay
 //! the process's children and keep running, and windows reconnect to the
-//! same socket. A daemon that cannot (older, on Windows, its handoff file
+//! same socket.
+//!
+//! On macOS `exec` keeps the process, and with it the code identity it
+//! started with, which macOS privacy holds against every program it
+//! starts. There a daemon of protocol 67 or later is asked to hand
+//! everything on to a new process instead
+//! ([`Handover::Successor`](wire::Handover::Successor)): it starts the
+//! window's build's daemon (as Tern's launch agent when the agent runs no
+//! daemon) and passes it the same descriptors over a socket beside its own
+//! (`SCM_RIGHTS`), with the same handoff, then exits. The programs keep
+//! running, no longer children of the daemon: their exit statuses are
+//! lost. Only when that fails does it become the build in place.
+//!
+//! A daemon that cannot do either (older, on Windows, its handoff file
 //! unwritable, or the `exec` failed) is stopped and restored as after a
 //! crash only when the window's user let its programs end or nothing would
 //! be lost ([`client::Programs`]); otherwise it runs on unchanged, and the

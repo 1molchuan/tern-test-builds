@@ -10,9 +10,9 @@
 //! ([`Signal::Kill`]) rather than leave it running unseen, holding on to
 //! Tern's launches; Tern started again shows its windows. Then, when the
 //! executable this daemon started from changed on disk since (a build
-//! installed over it), the daemon becomes that build in place
-//! ([`Daemon::hand_over`]), so none of the windows sees its daemon go away:
-//! the Tern each starts attaches only after it exited.
+//! installed over it), the daemon becomes that build keeping every program
+//! ([`Daemon::become_build`]), so none of the windows sees its daemon go
+//! away: the Tern each starts attaches only after it exited.
 //!
 //! Stopping for the user ([`Request::Shutdown`](super::Request::Shutdown),
 //! see the [module docs](super::super#tray)) waits the same way: the
@@ -262,7 +262,7 @@ impl Daemon {
 			return;
 		}
 		// Becoming another build would start the daemon it just stopped.
-		if let Some((from, id, _)) = self.life.upgrade.take() {
+		if let Some(super::Upgrading { from, id, .. }) = self.life.upgrade.take() {
 			let error = String::from("the session daemon stops instead");
 			self.send(from, &Reply::Error { id, error });
 		}
@@ -390,7 +390,7 @@ impl Daemon {
 				let Ok(exe) = installed else {
 					return;
 				};
-				let error = self.hand_over(&exe);
+				let error = self.become_build(&exe);
 				tracing::warn!(error = %error, "cannot restart the daemon");
 				let failed = Reply::RestartFailed { error: error.clone() };
 				for &window in &restarting.windows {
@@ -402,6 +402,20 @@ impl Daemon {
 			},
 			Then::Stop => self.life.stopping = true,
 		}
+	}
+
+	/// Becomes the build at `exe` keeping every program running: on macOS
+	/// through a new process ([`Daemon::hand_on`]), the only one to hold the
+	/// build's code identity, which macOS privacy holds against the programs
+	/// it starts; elsewhere, or when that failed, in place
+	/// ([`Daemon::hand_over`]). Returns only when it could not, with why.
+	fn become_build(&mut self, exe: &str) -> String {
+		#[cfg(target_os = "macos")]
+		{
+			let error = self.hand_on(exe);
+			tracing::warn!(error = %error, "cannot hand the daemon on; becoming the build in place");
+		}
+		self.hand_over(exe)
 	}
 
 	/// Ends the processes of `windows` still attached: told to start again,
@@ -637,7 +651,12 @@ mod tests {
 		// The tray may: the sessions are held before anyone hears, this
 		// machine's windows and the tray are told to quit, and the upgrade
 		// a window had just asked for does not happen.
-		daemon.note(Note::Request(1, Request::Upgrade { id: 9, exe: String::from("/new/tern") }));
+		let upgrade = |id| Request::Upgrade {
+			id,
+			exe: String::from("/new/tern"),
+			handover: crate::daemon::wire::Handover::Successor,
+		};
+		daemon.note(Note::Request(1, upgrade(9)));
 		daemon.note(Note::Request(4, Request::Shutdown { id: 2, confirmed: false }));
 		assert!(state::is_held(&marker));
 		let nothing_runs = Stop::Stopping { programs: 0, working: 0 };
@@ -652,7 +671,7 @@ mod tests {
 		// which would serve again without the marker.
 		daemon.note(Note::Request(5, Request::Restart { id: 3 }));
 		assert!(matches!(&heard(&script)[..], [Reply::Error { id: 3, .. }]));
-		daemon.note(Note::Request(1, Request::Upgrade { id: 4, exe: String::from("/new/tern") }));
+		daemon.note(Note::Request(1, upgrade(4)));
 		assert!(matches!(&heard(&first)[..], [Reply::Error { id: 4, .. }]));
 		assert!(daemon.life.upgrade.is_none());
 		assert!(state::is_held(&marker));

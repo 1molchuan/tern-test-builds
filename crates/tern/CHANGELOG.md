@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Find no longer leaves lines blank above a match in long command output (a file shown with `cat`), or wherever you scroll while the find bar is open
+- Restarting the session daemon no longer gives up on a busy one that takes a few seconds to save its sessions, leaving them closed
 
 #### omp & agent chats
 
@@ -32,6 +33,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tern no longer stutters or drops frames while the Mac is busy with other work, such as a large build
+- Restarting the session daemon after an update (the "Restart the session daemon" card, or finishing an update) keeps every program running, omp sessions included, instead of ending them
 
 ## 0.9.33
 

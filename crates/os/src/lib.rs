@@ -1,6 +1,7 @@
 //! OS primitives for the apps (remote hosting, terminals, file watching) that
 //! the UI toolkit does not need: Unix [`signal`]s as events and the terminal
-//! going away ([`hangup`]), [`errno`], descriptor flags ([`fd`]), program
+//! going away ([`hangup`]), [`errno`], descriptor flags and passing
+//! descriptors to another process ([`fd`]), program
 //! lookup, raw path bytes and `file://` URLs ([`path`]), interface addresses
 //! ([`net`]), the process's open-file limit on Unix ([`open_files`]), the
 //! process macOS holds responsible for a program's privacy permissions

@@ -7,7 +7,9 @@
 //! runtime) and passes on its pid, its output pipes and what is left of its
 //! `timeout_ms`. No signal tells the new image's runtime about a child it
 //! did not start, so an adopted child's exit is looked for every
-//! [`POLL`].
+//! [`POLL`]. A daemon handing them to a new process instead passes the
+//! same: there they are no children, and each ends (with -1, its status
+//! told to its parent alone) once the system no longer has it.
 
 use std::{io, os::fd::OwnedFd, time::Duration};
 
@@ -169,8 +171,9 @@ async fn reap(pid: u32, deadline: Option<Instant>) -> (i32, bool) {
 		let next = now + POLL;
 		tokio::time::sleep_until(deadline.map_or(next, |at| at.min(next))).await;
 	}
-	// SAFETY: `pid` is this process's child and not reaped yet, so no other
-	// process has its id.
+	// SAFETY: `pid` is this process's child and not reaped yet, or one
+	// another process handed over that `reaped` just found running, so no
+	// other process has its id.
 	unsafe { libc::kill(pid, libc::SIGKILL) };
 	loop {
 		if reaped(pid).is_some() {
@@ -181,15 +184,20 @@ async fn reap(pid: u32, deadline: Option<Instant>) -> (i32, bool) {
 }
 
 /// Child `pid`'s exit status once it ended, reaping it: its exit code, or
-/// -1 when a signal ended it or nothing is left to reap.
+/// -1 when a signal ended it or nothing is left to reap. A process another
+/// one handed over, no child of this one, ends (-1) once the system no
+/// longer has it.
 fn reaped(pid: libc::pid_t) -> Option<i32> {
 	let mut status = 0;
 	// SAFETY: waits on this process's own child without blocking; `status`
 	// outlives the call.
 	match unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } {
 		0 => None,
-		-1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => None,
-		-1 => Some(-1),
+		-1 => match io::Error::last_os_error().raw_os_error() {
+			Some(libc::EINTR) => None,
+			Some(libc::ECHILD) if stencil_sys::process::alive(pid as u32) => None,
+			_ => Some(-1),
+		},
 		_ if libc::WIFEXITED(status) => Some(libc::WEXITSTATUS(status)),
 		_ => Some(-1),
 	}

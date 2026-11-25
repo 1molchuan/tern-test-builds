@@ -410,16 +410,19 @@ pub enum Request {
 		/// What to change; `None` reads.
 		patch: Option<String>,
 	},
-	/// Replace the daemon with the build at `exe` in place (Unix `exec`),
-	/// handing it every running program with its screen and scrollback
-	/// ([`Handoff`]): nothing ends. Only a local window may ([`HANDOFF`]).
+	/// Replace the daemon with the build at `exe`, handing it every running
+	/// program with its screen and scrollback ([`Handoff`]) as `handover`
+	/// says: nothing ends. Only a local window may ([`HANDOFF`]; a daemon
+	/// before [`SUCCESSOR`] becomes it in place whatever `handover` says).
 	/// [`Reply::Error`] answers `id` when it cannot; when it did, the
 	/// connection closes and the socket answers as the new build.
 	Upgrade {
 		/// The question's id.
-		id:  u64,
+		id:       u64,
 		/// The executable to become.
-		exe: String,
+		exe:      String,
+		/// In place, or through a new process.
+		handover: Handover,
 	},
 	/// Reload every plugin, or only `plugin` when it is not empty (an
 	/// older daemon reloads them all); [`Reply::Plugins`] answers `id` (and

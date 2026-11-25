@@ -32,7 +32,7 @@ use stencil_tern::{
 	daemon::{
 		client::{Attach, Client, ConnectError, ScreenSession, Update, Welcome},
 		script::{Launch, Script},
-		wire::{self, ClientKind, Event, Events, Spawn, Until},
+		wire::{self, ClientKind, Event, Events, Handover, Spawn, Until},
 	},
 	layout::{Axis, Node},
 };
@@ -358,6 +358,57 @@ fn a_program_keeps_running_while_detached_and_reattaching_restores_it() {
 	client.detach();
 	let (client, _) = connect(&d.socket);
 	runs_none(&client, pane);
+}
+
+/// Stops whichever daemon serves the socket when dropped: the successor a
+/// daemon handing itself on starts is no child of the test.
+struct StopsServing<'a>(&'a Path);
+
+impl Drop for StopsServing<'_> {
+	fn drop(&mut self) {
+		if let Ok((client, _)) = Client::connect_to(self.0) {
+			client.stop(self.0, Duration::from_secs(10));
+		}
+	}
+}
+
+/// A daemon handing itself on to a new daemon process of the build keeps
+/// every program running: the old process exits, the socket answers from
+/// the new one, and the counter goes on in the same process, its screen
+/// and scrollback with it.
+#[test]
+fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
+	let mut d = daemon("hand-on");
+	let _stops = StopsServing(&d.socket);
+	let (client, welcome) = connect(&d.socket);
+	let id = welcome.ids + 1;
+	let counter = "echo \"pid $$\"; i=0; while :; do i=$((i+1)); echo \"tick $i\"; sleep 0.02; done";
+	let mut term = client.spawn(pane(id, "/bin/sh", &["-c", counter]), Config::default());
+	let text = wait_for(&mut term, "the counter", |t| last_tick(t) >= 10);
+	let program: u32 = text
+		.lines()
+		.find_map(|l| l.trim().strip_prefix("pid "))
+		.and_then(|pid| pid.trim().parse().ok())
+		.expect("the program's pid");
+	client.publish(String::from("{\"layout\":1}"));
+	client
+		.upgrade(&checkout::tern(), Handover::Successor)
+		.expect("the daemon hands itself on");
+	let old = d.child.wait().expect("the old daemon's end");
+	assert!(old.success(), "the old daemon exits once handed on: {old:?}");
+
+	let (client, welcome) = connect(&d.socket);
+	assert_eq!(welcome.layout.as_deref(), Some("{\"layout\":1}"), "the structure goes along");
+	let mut term = screen(&client, id);
+	term
+		.screen_mut()
+		.restore_history(&history(&client, id))
+		.expect("a scrollback snapshot");
+	let text = term.screen().scrollback_text();
+	assert!(text.contains(&format!("pid {program}\n")), "the same program's screen:\n{text}");
+	let now = last_tick(&text);
+	wait_for(&mut term, "the counter going on", |t| last_tick(t) > now + 10);
+	assert!(stencil_sys::process::alive(program), "the program was not restarted");
 }
 
 #[test]
@@ -1612,7 +1663,11 @@ fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
 		window:   String::new(),
 		fresh:    false,
 	};
-	let upgrade = Request::Upgrade { id: 1, exe: checkout::tern().to_string_lossy().into_owned() };
+	let upgrade = Request::Upgrade {
+		id:       1,
+		exe:      checkout::tern().to_string_lossy().into_owned(),
+		handover: Handover::InPlace,
+	};
 	wire::write_frame(&mut window, &hello.frame().expect("frame")).expect("says hello");
 	wire::write_frame(&mut window, &upgrade.frame().expect("frame")).expect("asks");
 	// It closes the connection once it hands over, answering only a failure.

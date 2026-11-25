@@ -58,7 +58,8 @@ use super::{
 	looks::Looks,
 	omp::OmpFailure,
 	wire::{
-		self, Event, Events, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn, Summary, Until,
+		self, Event, Events, Handover, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn,
+		Summary, Until,
 	},
 };
 use crate::{
@@ -115,16 +116,23 @@ const HANDSHAKE: Duration = Duration::from_secs(2);
 const STARTUP: Duration = Duration::from_secs(2);
 /// How long a daemon being replaced gets to stop: after SIGTERM, and again
 /// after SIGKILL, or after `TerminateProcess` ([`Client::replace`]), or
-/// after [`Request::Stop`] ([`Client::restart_local`]). Longer on Windows,
-/// where a daemon stopping closes each pane's pseudoconsole, which waits for
-/// its console host and the programs in it to end.
+/// after [`Request::Stop`] ([`Client::restart_local`]). A daemon stopping
+/// saves its state whole first (every pane's screen and newest scrollback,
+/// tens of MB written and synced to disk) and lets go of its socket's lock
+/// only then; on Windows it also closes each pane's pseudoconsole, which
+/// waits for its console host and the programs in it to end.
 #[cfg(native)]
-const STOP: Duration = Duration::from_secs(if cfg!(windows) { 10 } else { 2 });
+const STOP: Duration = Duration::from_secs(10);
 /// How long a daemon upgrading in place gets to hand everything over and
 /// its new image to take it ([`Client::restart_local`]): every scrollback
 /// goes through a file both ways.
 #[cfg(native)]
 const UPGRADE: Duration = Duration::from_secs(10);
+/// How long a daemon handing itself on gets to start its successor, which
+/// launchd may hold back, and pass it everything
+/// ([`Handover::Successor`]; the daemon's own waits add up to less).
+#[cfg(native)]
+const HAND_ON: Duration = Duration::from_secs(30);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
 const QUERY: Duration = Duration::from_secs(10);
@@ -172,10 +180,11 @@ pub struct Recorded {
 }
 
 /// How long a restarting daemon gets to see the windows it told leave
-/// ([`wire::RESTART_WAIT`] at most) and hand itself over
-/// ([`Client::restart`]).
+/// ([`wire::RESTART_WAIT`] at most) and hand itself over, on macOS to a
+/// new process first ([`Client::restart`]).
 #[cfg(native)]
-const RESTART: Duration = Duration::from_secs(wire::RESTART_WAIT.as_secs() + UPGRADE.as_secs());
+const RESTART: Duration =
+	Duration::from_secs(wire::RESTART_WAIT.as_secs() + HAND_ON.as_secs() + UPGRADE.as_secs());
 /// How long the daemon gets to write one [`Client::put`] chunk (a slow
 /// disk, a crowded relay).
 const PUT_WAIT: Duration = Duration::from_secs(60);
@@ -186,6 +195,15 @@ const PUT_WAIT: Duration = Duration::from_secs(60);
 #[cfg(native)]
 pub const fn upgrades_in_place(version: u32) -> bool {
 	cfg!(unix) && version >= wire::HANDOFF
+}
+
+/// Whether a daemon of protocol level `version` on this machine hands every
+/// program to a new daemon process of another build
+/// ([`Handover::Successor`]; Unix only: a Windows daemon cannot pass its
+/// pseudoconsoles on).
+#[cfg(native)]
+pub const fn hands_on(version: u32) -> bool {
+	cfg!(unix) && version >= wire::SUCCESSOR
 }
 
 /// Reads `source` into `buf` until it is full or the source ends; how much
@@ -207,7 +225,8 @@ fn fill(source: &mut impl io::Read, buf: &mut [u8]) -> io::Result<usize> {
 #[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Restart {
-	/// It became this build in place: every program runs on.
+	/// It became this build, in place or in a new process: every program
+	/// runs on.
 	HandedOver,
 	/// It stopped and this build's daemon restored what it saved: the
 	/// programs started again (agent panes resuming their omp sessions,
@@ -220,16 +239,23 @@ pub enum Restart {
 #[cfg(native)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Programs {
-	/// Keep them running: the daemon becomes this build in place, or else
-	/// runs on unchanged ([`RestartError::Kept`]). What a restart whose
-	/// user was told everything keeps running, or was told nothing, does.
+	/// Keep them running: the daemon becomes this build keeping them
+	/// (`Client::keep_programs`), or else runs on unchanged
+	/// ([`RestartError::Kept`]). What a restart whose user was told
+	/// everything keeps running, or was told nothing, does.
 	Keep,
-	/// End them if it must: in place where it can, else the daemon stops
+	/// End them if it must: kept where they can be, else the daemon stops
 	/// and this build's restores what it saved. Its user was told they end,
 	/// or nothing would be lost.
 	MayEnd,
-	/// End them: never in place, which keeps the daemon's process (macOS:
-	/// renewing the code identity privacy holds against its programs).
+	/// Keep them running in a new daemon process of this build, never in
+	/// place, which keeps the daemon's process (macOS: renewing the code
+	/// identity privacy holds against the programs it starts), or else run
+	/// on unchanged ([`RestartError::Kept`]).
+	Renew,
+	/// End them: the daemon stops and this build's restores what it saved,
+	/// a new process (macOS: renewing the code identity where no new
+	/// process could take the programs over).
 	End,
 }
 
@@ -237,9 +263,9 @@ pub enum Programs {
 #[cfg(native)]
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RestartError {
-	/// It could not become this build in place, which was all
-	/// [`Programs::Keep`] allowed: it runs on unchanged, its programs with
-	/// it. Why.
+	/// It could not become this build keeping its programs, which was all
+	/// [`Programs::Keep`] or [`Programs::Renew`] allowed: it runs on
+	/// unchanged, its programs with it. Why.
 	#[error("{0}")]
 	Kept(String),
 	/// The restart failed: why.
@@ -720,18 +746,16 @@ impl Client {
 	/// (its protocol level `version`, from the welcome), as this build's,
 	/// and attaches to it as a window of key `window`.
 	///
-	/// Unless `programs` is [`Programs::End`], a daemon that
-	/// [`upgrades_in_place`] becomes this executable ([`Request::Upgrade`])
-	/// and keeps every program running ([`Restart::HandedOver`]), unless the
-	/// restart moves it under Tern's launch agent (macOS:
-	/// `Client::moves_to_agent`). Where it cannot, or that fails,
-	/// [`Programs::Keep`] leaves it running unchanged, this client still
-	/// attached ([`RestartError::Kept`]); otherwise it is asked to stop
-	/// ([`Request::Stop`]: its programs end and it saves its state), and
-	/// once its socket closed this executable's daemon starts
-	/// ([`start_daemon`]: the launch agent's where it can) and restores what
-	/// it saved ([`Restart::Restored`]). The window keeps its key
-	/// ([`Attach::Restore`]).
+	/// Unless `programs` is [`Programs::End`], the daemon becomes this
+	/// executable keeping every program running ([`Restart::HandedOver`],
+	/// `Client::keep_programs`). Where it cannot, or that fails,
+	/// [`Programs::Keep`] and [`Programs::Renew`] leave it running
+	/// unchanged, this client still attached ([`RestartError::Kept`]);
+	/// otherwise it is asked to stop ([`Request::Stop`]: its programs end and
+	/// it saves its state), and once its socket closed this executable's
+	/// daemon starts ([`start_daemon`]: the launch agent's where it can) and
+	/// restores what it saved ([`Restart::Restored`]). The window keeps its
+	/// key ([`Attach::Restore`]).
 	///
 	/// # Errors
 	/// [`RestartError::Kept`] as above; [`RestartError::Failed`] when the
@@ -765,8 +789,9 @@ impl Client {
 	/// this executable's started in its place ([`Restart::Restored`]).
 	///
 	/// # Errors
-	/// [`RestartError::Kept`]: it could not become this build in place,
-	/// all [`Programs::Keep`] allowed, and runs on unchanged.
+	/// [`RestartError::Kept`]: it could not become this build keeping its
+	/// programs, all [`Programs::Keep`] or [`Programs::Renew`] allowed, and
+	/// runs on unchanged.
 	/// [`RestartError::Failed`]: the daemon stops for its user (it told this
 	/// client to quit: a successor would undo that stop), the executable or
 	/// the socket's directory is unknown, the old daemon still accepts
@@ -783,11 +808,11 @@ impl Client {
 		}
 		let exe = std::env::current_exe().map_err(|e| RestartError::Failed(e.to_string()))?;
 		if programs != Programs::End {
-			let why = match self.in_place(&exe, version) {
+			let why = match self.keep_programs(&exe, version, programs) {
 				Ok(()) => return Ok(Restart::HandedOver),
 				Err(why) => why,
 			};
-			if programs == Programs::Keep {
+			if programs != Programs::MayEnd {
 				return Err(RestartError::Kept(why));
 			}
 		}
@@ -810,12 +835,39 @@ impl Client {
 		Ok(Restart::Restored)
 	}
 
-	/// Has the daemon (protocol level `version`) become `exe`'s build in
-	/// place for [`Client::restart_unattached`], where it can: done, or why
-	/// not (it [`upgrades_in_place`] not, moves under Tern's launch agent,
-	/// or [`Client::upgrade`] failed), in its user's words.
+	/// Has the daemon (protocol level `version`) become `exe`'s build
+	/// keeping every program, as `programs` allows, for
+	/// [`Client::restart_unattached`]: done, or why not, in its user's
+	/// words.
+	///
+	/// On macOS a daemon that [`hands_on`] passes them to a new daemon
+	/// process ([`Handover::Successor`]): only a new process holds the
+	/// build's code identity, which macOS privacy holds against the programs
+	/// it starts, and runs as Tern's launch agent where the daemon was
+	/// spawned (`Client::moves_to_agent`). When that fails, or elsewhere, a
+	/// daemon that [`upgrades_in_place`] becomes the build in place
+	/// ([`Handover::InPlace`]), unless the process must be new
+	/// ([`Programs::Renew`], or the move under the launch agent).
 	#[cfg(native)]
-	fn in_place(&self, exe: &Path, version: u32) -> Result<(), String> {
+	fn keep_programs(&self, exe: &Path, version: u32, programs: Programs) -> Result<(), String> {
+		#[cfg(target_os = "macos")]
+		if hands_on(version) {
+			let error = match self.upgrade(exe, Handover::Successor) {
+				Ok(()) => return Ok(()),
+				Err(error) => error.to_string(),
+			};
+			tracing::warn!(error = %error, "session daemon did not hand itself on");
+			if programs == Programs::Renew || self.moves_to_agent() {
+				return Err(error);
+			}
+		}
+		if programs == Programs::Renew {
+			return Err(String::from(if hands_on(version) {
+				"only macOS renews a daemon's process"
+			} else {
+				"it runs a Tern too old to hand its programs to a new process"
+			}));
+		}
 		#[cfg(target_os = "macos")]
 		if self.moves_to_agent() {
 			tracing::info!("moving the session daemon under its launch agent");
@@ -828,7 +880,7 @@ impl Client {
 				"on Windows a running daemon cannot hand itself over"
 			}));
 		}
-		self.upgrade(exe).map_err(|error| {
+		self.upgrade(exe, Handover::InPlace).map_err(|error| {
 			tracing::warn!(error = %error, "session daemon did not upgrade in place");
 			error.to_string()
 		})
@@ -863,9 +915,9 @@ impl Client {
 	/// other folders refuse them): it runs another executable file (one an
 	/// update set aside, another copy of Tern), or it started before that
 	/// one was installed (becoming this build in place keeps the launch-time
-	/// identity). Only stopping it and starting this build's daemon gives it
-	/// this one. False when the daemon's process or this executable is
-	/// unknown.
+	/// identity). Only a new daemon process gives its programs this one
+	/// ([`Programs::Renew`]). False when the daemon's process or this
+	/// executable is unknown.
 	#[cfg(target_os = "macos")]
 	pub fn runs_other_identity(&self) -> bool {
 		let Some(&pid) = self.shared.daemon_pid.get() else {
@@ -875,16 +927,23 @@ impl Client {
 			.is_ok_and(|exe| super::process::runs_other_identity(pid, &daemon_program(&exe)))
 	}
 
-	/// Has the daemon become `exe`'s daemon program ([`daemon_program`]) in
-	/// place ([`Request::Upgrade`]; this client must be a window on its
-	/// machine): done once it closes this connection without answering.
+	/// Has the daemon become `exe`'s daemon program ([`daemon_program`]) as
+	/// `handover` says ([`Request::Upgrade`]; this client must be a window
+	/// on its machine): done once it closes this connection without
+	/// answering. A restart's step ([`Client::restart_unattached`]), and
+	/// the remote login helper's.
 	///
 	/// # Errors
-	/// When it answers why it cannot, or does not close within [`UPGRADE`].
+	/// When it answers why it cannot, or does not close within [`UPGRADE`]
+	/// (in place) or [`HAND_ON`] (to a new process).
 	#[cfg(native)]
-	pub(in crate::daemon) fn upgrade(&self, exe: &Path) -> io::Result<()> {
+	pub fn upgrade(&self, exe: &Path, handover: Handover) -> io::Result<()> {
 		let exe = daemon_program(exe).to_string_lossy().into_owned();
-		match self.ask(|id| Request::Upgrade { id, exe }, Some(UPGRADE)) {
+		let within = match handover {
+			Handover::InPlace => UPGRADE,
+			Handover::Successor => HAND_ON,
+		};
+		match self.ask(|id| Request::Upgrade { id, exe, handover }, Some(within)) {
 			Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => Ok(()),
 			Err(error) => Err(error),
 			Ok(_) => Err(io::Error::other("the session daemon answered the upgrade")),

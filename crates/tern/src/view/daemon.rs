@@ -15,8 +15,10 @@
 //! `TERM_PROGRAM_VERSION`. [`offer`] has a packaged window upgrade it as
 //! soon as it attaches when nothing is lost by it
 //! ([`Session::daemon_restart_keeps_programs`]: from protocol 13 on Unix the
-//! daemon becomes this build in place and every program keeps running), the
-//! way an update finishes. Otherwise an older daemon stops and this build's
+//! daemon becomes this build in place, and from protocol 67 on macOS it
+//! hands everything to a new daemon process of this build; either way every
+//! program keeps running), the way an update finishes. Otherwise an older
+//! daemon stops and this build's
 //! restores what it saved, as does on Windows any daemon, and on macOS one a
 //! Tern spawned itself, which Tern's launch agent replaces (else the app
 //! stays "Running in Background" in the Dock after it quits): a Tern that
@@ -43,8 +45,10 @@
 //! refused Documents and other folders. `renew` shows a card at the foot
 //! of the banner stack while the attached daemon runs under another
 //! identity than this window (`Session::daemon_other_identity`): its
-//! Restart stops the daemon and starts this build's (never in place),
-//! asking first when programs would end; Later puts it away in this window.
+//! Restart has the daemon hand every program to a new process of this
+//! build (`Programs::Renew`, from protocol 67), else stops it and starts
+//! this build's, asking first when programs would end; Later puts it away
+//! in this window.
 //!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
@@ -286,16 +290,17 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 }
 
 /// Asks whether to restart the daemon and end its programs, which it
-/// can't become this build without (`kept`: why its upgrade in place just
-/// failed); Restart does it ([`Programs::MayEnd`]).
+/// can't become this build without (`kept`: why keeping them just failed);
+/// Restart does it ([`Programs::MayEnd`]).
 fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 	const ENDS: &str = "Restarting it ends the programs it runs: omp sessions resume, agents and \
 	                    editors start again, other panes come back as shells with their scrollback.";
 	let detail = match kept {
 		Some(why) => format!(
-			"It couldn't become this build in place ({why}) and kept running as it was. {ENDS}"
+			"It couldn't switch to this build and keep them ({why}), so it kept running as it \
+			 was. {ENDS}"
 		),
-		None => format!("It can't become this build in place. {ENDS}"),
+		None => format!("It can't switch to this build and keep them. {ENDS}"),
 	};
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
@@ -402,11 +407,22 @@ pub fn renew(app: &mut Tern) {
 }
 
 /// Mounts the card at the foot of the banner stack (the banners arrive
-/// above it): what is wrong, that a restart ends the daemon's programs,
-/// Later and Restart. Its slot.
+/// above it): what is wrong, what a restart does to the daemon's programs
+/// (they keep running where it hands them to a new process), Later and
+/// Restart. Its slot.
 #[cfg(target_os = "macos")]
 fn mount_renew(app: &mut Tern) -> NodeId {
 	let stack = super::banners::root(app);
+	let programs = if app.session.daemon_renews_keeping_programs() {
+		"Restarting it keeps everything it runs."
+	} else {
+		"Restarting it ends the programs it runs: omp sessions resume, agents and editors start \
+		 again, other panes come back as shells."
+	};
+	let body = format!(
+		"It runs an older copy of Tern than this window, so macOS may keep its programs out of \
+		 Documents and other folders. {programs}"
+	);
 	let ui = &mut app.ui;
 	let r = ui!(ui, stack =>
 		<div class="tn-bn tn-renew">
@@ -417,10 +433,7 @@ fn mount_renew(app: &mut Tern) -> NodeId {
 						<div class="tn-bn-hd">
 							<span class="tn-bn-t">"Restart the session daemon"</span>
 						</div>
-						<div class="tn-renew-b">"It runs an older copy of Tern than this window, so macOS \
-							may keep its programs out of Documents and other folders. Restarting it \
-							ends the programs it runs: omp sessions resume, agents and editors start \
-							again, other panes come back as shells."</div>
+						<div class="tn-renew-b">{body}</div>
 						<div class="tn-renew-do">
 							<button class="btn sm quiet" on:click={|app: &mut Tern, _| later(app)}>"Later"</button>
 							<button class="btn sm accent" on:click={|app: &mut Tern, _| renew_daemon(app)}>"Restart"</button>
@@ -441,30 +454,51 @@ fn later(app: &mut Tern) {
 	app.render();
 }
 
-/// The card's Restart: stops the daemon and starts this build's
-/// ([`renew_now`]), asking first unless nothing would be lost
-/// ([`Session::daemon_restart_loses_nothing`], which asks the daemon).
-///
-/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
+/// The card's Restart: has the daemon hand every program to a new process
+/// of this build ([`Programs::Renew`]) where it can, else, or when that
+/// fails, stops it and starts this build's ([`renew_ending`]).
 #[cfg(target_os = "macos")]
 fn renew_daemon(app: &mut Tern) {
 	if app.daemon_ux.renew.asking {
 		return;
 	}
+	if app.session.daemon_renews_keeping_programs() {
+		tracing::info!("renewing the session daemon's process, keeping its programs");
+		let kept = app.session.restart_daemon(Programs::Renew);
+		app.render();
+		if let Some(why) = kept {
+			renew_ending(app, Some(&why));
+		}
+		return;
+	}
+	renew_ending(app, None);
+}
+
+/// Stops the daemon and starts this build's ([`renew_now`]), its programs
+/// ending, asking first unless nothing would be lost
+/// ([`Session::daemon_restart_loses_nothing`], which asks the daemon);
+/// `kept`: why it just could not hand them to a new process.
+///
+/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
+#[cfg(target_os = "macos")]
+fn renew_ending(app: &mut Tern, kept: Option<&str>) {
 	if app.session.daemon_restart_loses_nothing() {
 		renew_now(app);
 		return;
 	}
+	const ENDS: &str = "Programs are running in it, in this window or others. Restarting it ends \
+	                    them: omp sessions resume, agents and editors start again, other panes \
+	                    come back as shells with their scrollback.";
+	let detail = match kept {
+		Some(why) => format!("It couldn't hand them to a new process ({why}). {ENDS}"),
+		None => String::from(ENDS),
+	};
 	app.daemon_ux.renew.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Session daemon")),
 		message:  String::from("Restart the session daemon and end its programs?"),
-		detail:   Some(String::from(
-			"Programs are running in it, in this window or others. Restarting it ends them: omp \
-			 sessions resume, agents and editors start again, other panes come back as shells with \
-			 their scrollback.",
-		)),
+		detail:   Some(detail),
 		buttons:  vec![String::from("Restart"), String::from("Cancel")],
 		default:  0,
 		cancel:   Some(1),

@@ -92,8 +92,8 @@ use super::{
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
-		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Inspect, PaneInfo,
-		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
+		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Handover, Inspect,
+		PaneInfo, PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
 	},
 };
 use crate::{
@@ -150,6 +150,8 @@ mod restart;
 mod sessions;
 mod shared_hosts;
 mod sqlite;
+#[cfg(unix)]
+mod successor;
 mod tray;
 mod watch;
 mod windows;
@@ -471,12 +473,11 @@ struct Lifecycle {
 	/// as on a stop signal.
 	stopping:   bool,
 	/// A local window asked it to become another build
-	/// ([`Request::Upgrade`]): the client, its question's id and the
-	/// executable.
-	upgrade:    Option<(u64, u64, String)>,
+	/// ([`Request::Upgrade`]).
+	upgrade:    Option<Upgrading>,
 	/// The lock file and listening socket a `tern daemon` process keeps
-	/// open across the `exec` of an upgrade (`None` in process: tests and
-	/// stand-ins never `exec`).
+	/// open across the `exec` of an upgrade, or passes to its successor
+	/// (`None` in process: tests and stand-ins never hand over).
 	#[cfg(unix)]
 	held:       Option<(RawFd, RawFd)>,
 	/// The executable a `tern daemon` process started from, which a
@@ -490,6 +491,19 @@ struct Lifecycle {
 	/// Whether a build was installed over the one it started from, as it
 	/// last looked ([`Daemon::outdated`]).
 	outdated:   restart::Outdated,
+}
+
+/// A local window's [`Request::Upgrade`], which the loop carries out once
+/// it is done with the requests before it.
+struct Upgrading {
+	/// The client that asked.
+	from:     u64,
+	/// Its question's id.
+	id:       u64,
+	/// The executable to become.
+	exe:      String,
+	/// In place, or through a new process.
+	handover: Handover,
 }
 
 /// The hubs and relays the daemon runs beside its panes.
@@ -545,9 +559,10 @@ pub fn serve(socket: &Path) -> io::Result<()> {
 /// SIGTERM, SIGHUP and SIGINT, like a window's [`Request::Stop`], write the
 /// state one last time (kept for the next daemon) and end it early; the
 /// signal that did is returned. A local window may have it become another
-/// build in place ([`Request::Upgrade`]): the image that build starts is
-/// given the handoff file `handoff` names, and takes the socket and every
-/// pane over from it.
+/// build ([`Request::Upgrade`]): in place, the image that build starts is
+/// given the handoff file `handoff` names; through a new process, that
+/// process finds the daemon handing itself on beside the socket
+/// (`successor`). Either takes the socket and every pane over.
 ///
 /// # Errors
 /// When the socket, its lock or the signal handlers cannot be set up.
@@ -581,9 +596,10 @@ pub fn carly_for_tests(
 #[derive(Clone, Copy)]
 enum Host<'a> {
 	/// Inside another program (tests, stand-ins): no stop signals, never an
-	/// `exec`.
+	/// `exec`, never a handover.
 	InProcess,
-	/// As `tern daemon`, with the handoff file an upgrade left it, if any.
+	/// As `tern daemon`, with the handoff file an upgrade in place left it,
+	/// if any (none: a daemon handing itself on may wait for it).
 	Process(
 		#[cfg_attr(windows, expect(dead_code, reason = "only a Unix daemon is handed over"))]
 		Option<&'a Path>,
@@ -606,17 +622,22 @@ fn asks_local_network(socket: &Path) -> bool {
 /// [`serve`] as `host` says; the signal that stopped it, if one did.
 fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let process = matches!(host, Host::Process(_));
-	let (claimed, handoff): (_, Option<wire::Handoff>) = match host {
+	let taken: Option<wire::Handoff> = match host {
 		#[cfg(unix)]
-		Host::Process(Some(path)) if let Some(taken) = handoff::take(path) => {
-			match transport::adopt(socket, taken.lock, taken.listener) {
-				Ok(claimed) => (Some(claimed), Some(taken)),
-				Err(error) => {
-					tracing::error!(error = %error, "cannot take over the daemon's socket");
-					handoff::release(&taken);
-					(transport::bind(socket)?, None)
-				},
-			}
+		Host::Process(Some(path)) => handoff::take(path),
+		#[cfg(unix)]
+		Host::Process(None) => successor::receive(socket),
+		_ => None,
+	};
+	let (claimed, handoff) = match taken {
+		#[cfg(unix)]
+		Some(taken) => match transport::adopt(socket, taken.lock, taken.listener) {
+			Ok(claimed) => (Some(claimed), Some(taken)),
+			Err(error) => {
+				tracing::error!(error = %error, "cannot take over the daemon's socket");
+				handoff::release(&taken);
+				(transport::bind(socket)?, None)
+			},
 		},
 		_ => (transport::bind(socket)?, None),
 	};
@@ -1039,6 +1060,18 @@ impl Daemon {
 		String::from("a daemon on Windows cannot upgrade in place")
 	}
 
+	/// A daemon on Windows cannot pass its programs' pseudoconsoles to
+	/// another process: why, for [`Request::Upgrade`].
+	#[cfg(windows)]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		reason = "the Unix `hand_on`'s signature, which takes the held socket"
+	)]
+	fn hand_on(&mut self, _exe: &str) -> String {
+		String::from("a daemon on Windows cannot hand its programs to another process")
+	}
+
 	/// Hands the file hub the notes and the canvas hub the canvases the
 	/// structure names, the first time there is one (restored or
 	/// published): note files and canvases nothing names are orphans
@@ -1346,10 +1379,13 @@ impl Daemon {
 			if self.life.stopping {
 				return End::Stopped(None);
 			}
-			if let Some((from, id, exe)) = self.life.upgrade.take() {
+			if let Some(Upgrading { from, id, exe, handover }) = self.life.upgrade.take() {
 				// Back only when it failed.
-				let error = self.hand_over(&exe);
-				tracing::warn!(error = %error, "cannot hand the daemon over");
+				let error = match handover {
+					Handover::InPlace => self.hand_over(&exe),
+					Handover::Successor => self.hand_on(&exe),
+				};
+				tracing::warn!(error = %error, ?handover, "cannot hand the daemon over");
 				self.send(from, &Reply::Error { id, error });
 			}
 			self.tray_due(Instant::now());
@@ -2285,13 +2321,13 @@ impl Daemon {
 				let error = String::from("the session daemon is stopping");
 				self.send(from, &Reply::Error { id, error });
 			},
-			Request::Upgrade { id, exe } => {
+			Request::Upgrade { id, exe, handover } => {
 				if self
 					.clients
 					.get(&from)
 					.is_some_and(|c| matches!(c.conn.kind, ClientKind::Window | ClientKind::Tray))
 				{
-					self.life.upgrade = Some((from, id, exe));
+					self.life.upgrade = Some(Upgrading { from, id, exe, handover });
 				} else {
 					let error =
 						String::from("only a window or the tray on this machine may upgrade the daemon");

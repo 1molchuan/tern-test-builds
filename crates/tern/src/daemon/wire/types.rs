@@ -150,6 +150,20 @@ impl ClientKind {
 	}
 }
 
+/// How a daemon becomes another build keeping every program running
+/// ([`Request::Upgrade`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handover {
+	/// It `exec`s the build in place: the programs stay its children (Unix).
+	InPlace,
+	/// It starts a daemon process of the build and passes it every program
+	/// with its pseudoterminal, then exits ([`SUCCESSOR`]): a new process,
+	/// which on macOS holds the build's code identity and runs as Tern's
+	/// launch agent, but which is told no exit status of the programs it
+	/// did not start.
+	Successor,
+}
+
 /// What a [`Request::Record`] does to a pane's recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordAction {
