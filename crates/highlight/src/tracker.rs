@@ -21,8 +21,9 @@
 //! - **Priority.** Explicit requests from [`Tracker::want`] (exact re-lex of
 //!   viewport lines the window lacks, then speculation) come before the pass,
 //!   which serves edits and fills the rest of the file. An atomic generation,
-//!   checked before every line, pre-empts stale work within one line; the pass
-//!   keeps what it did (its state becomes the frontier).
+//!   checked before every line read (including safe-start lookups), pre-empts
+//!   each worker within one line; the pass keeps what it did on the current
+//!   text (its state becomes the frontier).
 //! - **Speculation.** A viewport more than [`SPECULATE`] lines past the
 //!   frontier is lexed from a fresh state at a nearby *safe* line (see
 //!   [`safe_start`]); those spans are [`Exact::Speculative`] until the pass
@@ -1113,6 +1114,25 @@ struct Worker {
 /// Distinct states [`Worker::intern`] remembers.
 const INTERN: usize = 32;
 
+/// A task's snapshot and the generation in which it may read it. Both the
+/// lexer and its lookbacks go through `line`: only a read already in flight
+/// on this worker can cross cancellation.
+struct TaskText<'a> {
+	lines:      &'a dyn Lines,
+	epoch:      &'a AtomicU64,
+	generation: u64,
+}
+
+impl TaskText<'_> {
+	fn line(&self, i: usize, buf: &mut String) -> Option<()> {
+		if self.epoch.load(Ordering::Acquire) != self.generation {
+			return None;
+		}
+		self.lines.line(i, buf);
+		Some(())
+	}
+}
+
 /// What a task saw of the shared state when it started or last committed.
 struct View {
 	/// The text.
@@ -1207,16 +1227,9 @@ impl Worker {
 		}
 	}
 
-	/// Lexes line `i` of `text` from `state` (advanced past it); with
+	/// Lexes line `i`, already read into `buf`, advancing `state`; with
 	/// `publish` its spans become a published line.
-	fn lex(
-		&mut self,
-		text: &dyn Lines,
-		i: usize,
-		state: &mut State,
-		publish: Option<(Exact, bool)>,
-	) {
-		text.line(i, &mut self.buf);
+	fn lex(&mut self, i: usize, state: &mut State, publish: Option<(Exact, bool)>) {
 		if self.buf.len() > LINE_CAP
 			&& let Some((cut, _)) = self.buf.char_indices().nth(LINE_CAP)
 		{
@@ -1284,6 +1297,7 @@ impl Worker {
 	fn pass(&mut self, shared: &Arc<Shared>, mut g: MutexGuard<'_, Inner>, lang: Lang, epoch: u64) {
 		let mut view = View::of(&g);
 		let len = view.text.len();
+		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
 		let known = g.known;
 		let (mut line, mut state) = g.start_for(known, lang);
 		let mut last_ck = g.ckpt_before(line).map_or_default(|i| g.ckpts[i].0);
@@ -1375,7 +1389,7 @@ impl Worker {
 					batch = (Instant::now(), 0);
 				}
 			}
-			if shared.epoch.load(Ordering::Acquire) != epoch {
+			if text.line(line, &mut self.buf).is_none() {
 				let mut g = shared.inner.lock();
 				if g.edits != view.edits {
 					self.discard();
@@ -1394,7 +1408,7 @@ impl Worker {
 			}
 			let publish = (line >= known && view.window.contains(&line))
 				.then(|| (Exact::Exact, view.rows.contains(&line)));
-			self.lex(&*view.text, line, &mut state, publish);
+			self.lex(line, &mut state, publish);
 			#[cfg(test)]
 			shared.lexed.fetch_add(1, Ordering::Relaxed);
 			line += 1;
@@ -1415,10 +1429,11 @@ impl Worker {
 	) {
 		let view = View::of(&g);
 		let lines = lines.start..lines.end.min(g.known).min(view.text.len());
+		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
 		let (from, mut state) = g.start_for(lines.start, lang);
 		drop(g);
 		for line in from..lines.end {
-			if shared.epoch.load(Ordering::Acquire) != epoch {
+			if text.line(line, &mut self.buf).is_none() {
 				self.discard();
 				let mut g = shared.inner.lock();
 				if g.edits == view.edits && g.exact.is_none() {
@@ -1428,7 +1443,7 @@ impl Worker {
 			}
 			let publish = (lines.contains(&line) && view.window.contains(&line))
 				.then(|| (Exact::Exact, view.rows.contains(&line)));
-			self.lex(&*view.text, line, &mut state, publish);
+			self.lex(line, &mut state, publish);
 			#[cfg(test)]
 			shared.lexed.fetch_add(1, Ordering::Relaxed);
 		}
@@ -1455,26 +1470,28 @@ impl Worker {
 		let view = View::of(&g);
 		drop(g);
 		let lines = lines.start..lines.end.min(view.text.len());
-		let from = safe_start(&*view.text, lines.start, &mut self.buf);
-		let mut state = State::fresh(lang);
-		for line in from..lines.end {
-			if shared.epoch.load(Ordering::Acquire) != epoch {
-				self.discard();
-				let mut g = shared.inner.lock();
-				if g.edits == view.edits && g.spec.is_none() {
-					g.spec = Some((id, lines));
+		let text = TaskText { lines: &*view.text, epoch: &shared.epoch, generation: epoch };
+		let from = safe_start(&text, lines.start, &mut self.buf);
+		let done = from.is_some_and(|from| {
+			let mut state = State::fresh(lang);
+			for line in from..lines.end {
+				if text.line(line, &mut self.buf).is_none() {
+					return false;
 				}
-				return;
+				let publish = (lines.contains(&line) && view.window.contains(&line))
+					.then_some((Exact::Speculative, false));
+				self.lex(line, &mut state, publish);
+				#[cfg(test)]
+				shared.lexed.fetch_add(1, Ordering::Relaxed);
 			}
-			let publish = (lines.contains(&line) && view.window.contains(&line))
-				.then_some((Exact::Speculative, false));
-			self.lex(&*view.text, line, &mut state, publish);
-			#[cfg(test)]
-			shared.lexed.fetch_add(1, Ordering::Relaxed);
-		}
+			true
+		});
 		let mut g = shared.inner.lock();
-		if g.edits != view.edits {
+		if !done || g.edits != view.edits {
 			self.discard();
+			if g.edits == view.edits && g.spec.is_none() {
+				g.spec = Some((id, lines));
+			}
 			return;
 		}
 		self.flush(&mut g.out);
@@ -1514,8 +1531,11 @@ fn pre_start(shared: &Arc<Shared>, g: &mut Inner, lang: Lang) {
 fn pre_lex(shared: &Shared, id: u64, epoch: u64, text: &dyn Lines, target: usize, lang: Lang) {
 	let _span = tracing::trace_span!("pre_lex", target).entered();
 	let mut worker = Worker::default();
-	let from = safe_start(text, target, &mut worker.buf);
 	let len = text.len();
+	let text = TaskText { lines: text, epoch: &shared.pre_epoch, generation: epoch };
+	let Some(from) = safe_start(&text, target, &mut worker.buf) else {
+		return;
+	};
 	let mut state = State::fresh(lang);
 	let mut found: Vec<(usize, Arc<State>)> = Vec::new();
 	let mut line = from;
@@ -1533,13 +1553,13 @@ fn pre_lex(shared: &Shared, id: u64, epoch: u64, text: &dyn Lines, target: usize
 				return;
 			}
 		}
-		if shared.pre_epoch.load(Ordering::Acquire) != epoch {
+		if text.line(line, &mut worker.buf).is_none() {
 			return;
 		}
 		if line > from && (line - from).is_multiple_of(CHECKPOINT) {
 			found.push((line, worker.intern(&state)));
 		}
-		worker.lex(text, line, &mut state, None);
+		worker.lex(line, &mut state, None);
 		line += 1;
 	}
 }
@@ -1557,11 +1577,11 @@ fn finish(shared: &Shared, g: MutexGuard<'_, Inner>, published: bool) {
 /// The line speculation starts from for a viewport at `from`: the nearest
 /// line at or above it (within [`SAFE_LOOK`]) that starts a construct at
 /// column 0 and does not sit in an obvious string or block comment by a byte
-/// scan of the lines above; else `from` itself.
-fn safe_start(text: &dyn Lines, from: usize, buf: &mut String) -> usize {
+/// scan of the lines above; else `from` itself. `None` on cancellation.
+fn safe_start(text: &TaskText<'_>, from: usize, buf: &mut String) -> Option<usize> {
 	let floor = from.saturating_sub(SAFE_LOOK);
 	for i in (floor..=from).rev() {
-		text.line(i, buf);
+		text.line(i, buf)?;
 		let clean = buf
 			.bytes()
 			.next()
@@ -1570,38 +1590,38 @@ fn safe_start(text: &dyn Lines, from: usize, buf: &mut String) -> usize {
 			continue;
 		}
 		if i == 0 {
-			return 0;
+			return Some(0);
 		}
-		text.line(i - 1, buf);
+		text.line(i - 1, buf)?;
 		let open_quote = buf.bytes().filter(|&b| b == b'"').count() % 2 == 1
 			|| buf.bytes().filter(|&b| b == b'`').count() % 2 == 1
 			|| buf.ends_with('\\');
-		if !open_quote && !in_block_comment(text, i, buf) {
-			return i;
+		if !open_quote && !in_block_comment(text, i, buf)? {
+			return Some(i);
 		}
 	}
-	from
+	Some(from)
 }
 
 /// Whether the nearest block-comment delimiter within [`COMMENT_LOOK`]
 /// lines above `line` opens one.
-fn in_block_comment(text: &dyn Lines, line: usize, buf: &mut String) -> bool {
+fn in_block_comment(text: &TaskText<'_>, line: usize, buf: &mut String) -> Option<bool> {
 	for i in (line.saturating_sub(COMMENT_LOOK)..line).rev() {
-		text.line(i, buf);
+		text.line(i, buf)?;
 		match (buf.rfind("/*"), buf.rfind("*/")) {
-			(Some(open), Some(close)) => return open > close,
-			(Some(_), None) => return true,
-			(None, Some(_)) => return false,
+			(Some(open), Some(close)) => return Some(open > close),
+			(Some(_), None) => return Some(true),
+			(None, Some(_)) => return Some(false),
 			(None, None) => {},
 		}
 	}
-	false
+	Some(false)
 }
 
 #[cfg(test)]
 mod tests {
 	use std::{
-		sync::atomic::{AtomicBool, AtomicUsize},
+		sync::{atomic::AtomicBool, mpsc},
 		thread::sleep,
 	};
 
@@ -1621,18 +1641,25 @@ mod tests {
 		}
 	}
 
-	/// A text counting its line reads.
-	struct Counted(Vec<String>, AtomicUsize);
+	/// A snapshot that holds the exact pass in its first read and the helper
+	/// inside its block-comment lookback. Dropping the sender releases both.
+	struct ReadProbe {
+		reads: mpsc::Sender<usize>,
+		gate:  Mutex<mpsc::Receiver<()>>,
+	}
 
-	impl Lines for Counted {
+	impl Lines for ReadProbe {
 		fn len(&self) -> usize {
-			self.0.len()
+			PRE_MIN
 		}
 
 		fn line(&self, i: usize, out: &mut String) {
-			self.1.fetch_add(1, Ordering::Relaxed);
+			let _ = self.reads.send(i);
+			if i == 0 || i == PRE_MIN / 2 - 2 {
+				let _ = self.gate.lock().recv();
+			}
 			out.clear();
-			out.push_str(&self.0[i]);
+			out.push_str("fn f() {}");
 		}
 	}
 
@@ -1941,20 +1968,25 @@ mod tests {
 
 	#[test]
 	fn an_edit_preempts_the_worker_within_one_line() {
-		let lines = rust(400_000);
-		let old = Arc::new(Counted(lines.clone(), AtomicUsize::new(0)));
-		let mut t = Tracker::start(Grammar::Name(String::from("rust")), old.clone(), || {});
-		t.want(0..40, None);
-		let deadline = Instant::now() + Duration::from_secs(30);
-		while t.progress().0 < 2_000 {
-			assert!(Instant::now() < deadline);
-			sleep(Duration::from_millis(1));
+		let (reads, started) = mpsc::channel();
+		let (release, gate) = mpsc::channel();
+		let old = Arc::new(ReadProbe { reads, gate: Mutex::new(gate) });
+		let mut t = Tracker::start(Grammar::Name(String::from("rust")), old, || {});
+		let mut pass = false;
+		let mut helper = false;
+		let timeout = Duration::from_secs(30);
+		while !pass || !helper {
+			let i = started
+				.recv_timeout(timeout)
+				.expect("both workers must enter their reads");
+			pass |= i == 0;
+			helper |= i == PRE_MIN / 2 - 2;
 		}
-		t.edit(Arc::new(Text(lines)), 5, 1, 1);
-		let at_edit = old.1.load(Ordering::Relaxed);
-		sleep(Duration::from_millis(100));
-		let after = old.1.load(Ordering::Relaxed);
-		assert!(after - at_edit <= 1, "{} lines read after the edit", after - at_edit);
+		t.edit(Arc::new(Text(Vec::new())), 0, PRE_MIN, 0);
+		drop(release);
+		// Both in-flight lines may finish; neither worker may start even one
+		// more. Disconnection means both actually dropped their old snapshots.
+		assert_eq!(started.recv_timeout(timeout), Err(mpsc::RecvTimeoutError::Disconnected));
 	}
 
 	#[test]
