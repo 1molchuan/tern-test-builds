@@ -204,6 +204,9 @@ struct Look {
 	zoomed:      bool,
 	/// The window names the panes' directories already ([`places_shown`]).
 	places:      bool,
+	/// The window shows the panes' checkouts already
+	/// ([`checkouts_shown`]).
+	checkouts:   bool,
 	/// Tree panes wear their headers (Preferences › Panes).
 	headed:      bool,
 }
@@ -221,6 +224,7 @@ impl Look {
 			pip_focused: tab.is_some_and(|t| t.pip(t.focus).is_some()),
 			zoomed: tab.is_some_and(|t| t.zoomed),
 			places: places_shown(app, tab),
+			checkouts: checkouts_shown(app, tab),
 			headed: app.session.settings.pane_headers.shows(multi),
 		}
 	}
@@ -1860,7 +1864,8 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 		.pane(w.pane)
 		.and_then(|p| composer_place(look.places, || app.session.place(p)));
 	let run_code = super::runs::here(&app.session, w.pane);
-	let (profile, pull) = app.session.chat_tags(w.pane);
+	let tags = app.session.chat_tags(w.pane);
+	let checkout = app.session.shows_checkout(w.pane);
 	let Tern { ui, session, stage, .. } = app;
 	let settled = match (stage.surfaces_mut(w.pane), session.pane_mut(w.pane)) {
 		(Some((grid, views)), Some(pane)) => {
@@ -1873,8 +1878,10 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 				place: place.as_ref(),
 				run_code,
 				attach: super::surface::attaches(pane),
-				profile: &profile,
-				pull: pull.as_ref(),
+				profile: &tags.profile,
+				pull: tags.pull.as_ref(),
+				git: composer_git(tags.git.as_ref(), look.checkouts),
+				checkout,
 			};
 			pane
 				.term
@@ -2198,7 +2205,8 @@ pub fn sync(app: &mut Tern) {
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
 		let run_code = super::runs::here(session, view.id);
-		let (profile, pull) = session.chat_tags(view.id);
+		let tags = session.chat_tags(view.id);
+		let checkout = session.shows_checkout(view.id);
 		let wait = wait_of(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
@@ -2221,8 +2229,10 @@ pub fn sync(app: &mut Tern) {
 				place: composer_place(worn.places, || &place),
 				run_code,
 				attach: super::surface::attaches(pane),
-				profile: &profile,
-				pull: pull.as_ref(),
+				profile: &tags.profile,
+				pull: tags.pull.as_ref(),
+				git: composer_git(tags.git.as_ref(), worn.checkouts),
+				checkout,
 			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
@@ -2916,6 +2926,26 @@ fn composer_place<P>(shown: bool, place: impl FnOnce() -> P) -> Option<P> {
 	(!shown).then(place)
 }
 
+/// Whether the window shows its panes' checkouts itself: the widget bar's
+/// Branch widget (the focused pane's; the quick terminal has no bar, and a
+/// bar put away shows none), or headers on `tab`'s panes.
+fn checkouts_shown(app: &Tern, tab: Option<&Tab>) -> bool {
+	let settings = &app.session.settings;
+	(!app.is_quick()
+		&& !settings.widgets_hidden
+		&& crate::widgets::holds(&settings.widgets, crate::widgets::Builtin::Git))
+		|| tab.is_some_and(|t| settings.pane_headers.shows(t.laid().len() > 1))
+}
+
+/// Supplies the composer's checkout ([`stencil_surface::Tags::git`]) only
+/// when the window doesn't already show it ([`checkouts_shown`]).
+fn composer_git<'a>(
+	git: Option<&'a stencil_surface::Checkout>,
+	shown: bool,
+) -> Option<&'a stencil_surface::Checkout> {
+	(!shown).then_some(git).flatten()
+}
+
 /// Syncs a pane's header (`studio`: titled as a window title, like the
 /// studio layout's tabs, [`Pane::caption`]): the title, the directory as
 /// `place` names it unless the title already says it (a `lone` pane's
@@ -3512,6 +3542,7 @@ pub fn fit(app: &mut Tern) {
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(app, shown(app));
+	let checkouts = checkouts_shown(app, shown(app));
 	let shown = super::surface::Cx::of(app, true);
 	let window_context = shown.fit_context();
 	let context = |pane: &Pane, run_code: bool| {
@@ -3586,13 +3617,14 @@ pub fn fit(app: &mut Tern) {
 					session.pane(view.id).and_then(|p| composer_place(places, || session.place(p))),
 					super::runs::here(session, view.id),
 					session.chat_tags(view.id),
+					session.shows_checkout(view.id),
 				)
 			});
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
 		let focused = typed == Some(view.id);
-		if let Some((planned, place, run_code, (profile, pull))) = prep {
+		if let Some((planned, place, run_code, tags, checkout)) = prep {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
@@ -3602,8 +3634,10 @@ pub fn fit(app: &mut Tern) {
 				place: place.as_ref(),
 				run_code,
 				attach: super::surface::attaches(pane),
-				profile: &profile,
-				pull: pull.as_ref(),
+				profile: &tags.profile,
+				pull: tags.pull.as_ref(),
+				git: composer_git(tags.git.as_ref(), checkouts),
+				checkout,
 			};
 			let context = context(pane, run_code);
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
@@ -3692,6 +3726,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(app, shown(app));
+	let checkouts = checkouts_shown(app, shown(app));
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let Tern { ui, session, stage, .. } = app;
@@ -3749,7 +3784,8 @@ pub fn tick(app: &mut Tern) -> bool {
 		}
 		let place = composer_place(places, || session.place(pane));
 		let run_code = super::runs::here(session, view.id);
-		let (profile, pull) = session.chat_tags(view.id);
+		let tags = session.chat_tags(view.id);
+		let checkout = session.shows_checkout(view.id);
 		if let Some(pane) = session.pane_mut(view.id) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
@@ -3760,8 +3796,10 @@ pub fn tick(app: &mut Tern) -> bool {
 				place: place.as_ref(),
 				run_code,
 				attach: super::surface::attaches(pane),
-				profile: &profile,
-				pull: pull.as_ref(),
+				profile: &tags.profile,
+				pull: tags.pull.as_ref(),
+				git: composer_git(tags.git.as_ref(), checkouts),
+				checkout,
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);

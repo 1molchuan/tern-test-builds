@@ -220,6 +220,9 @@ pub struct Tags<'a> {
 	/// The pull request of the branch the program works on: a chip that
 	/// opens it.
 	pub pull:    Option<Pull<'a>>,
+	/// The checkout the program works in: a chip with the branch, what
+	/// changed and how far the branch is from its upstream.
+	pub git:     Option<&'a Checkout>,
 }
 
 /// A pull request ([`Tags::pull`]).
@@ -233,11 +236,72 @@ pub struct Pull<'a> {
 	pub title:  &'a str,
 }
 
+/// A checkout ([`Tags::git`]): the branch the program works on, what changed
+/// in it and how far it is from its upstream.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checkout {
+	/// The checked-out branch; `None` when `HEAD` is detached.
+	pub branch:     Option<String>,
+	/// `HEAD`'s commit; `None` on an unborn branch.
+	pub commit:     Option<String>,
+	/// The branch's upstream (`origin/main`), when it has one.
+	pub upstream:   Option<String>,
+	/// Commits on the branch that its upstream lacks.
+	pub ahead:      u32,
+	/// Commits on the upstream that the branch lacks.
+	pub behind:     u32,
+	/// Paths with changes in the index.
+	pub staged:     u32,
+	/// Tracked paths changed in the working tree, not yet staged.
+	pub modified:   u32,
+	/// Untracked paths (an untracked directory counts once).
+	pub untracked:  u32,
+	/// Unmerged paths.
+	pub conflicted: u32,
+}
+
+impl Checkout {
+	/// The chip's whole story: `feat/x · 3 modified, 2 staged · 2 ahead, 1
+	/// behind origin/feat/x`.
+	pub fn describe(&self) -> String {
+		use std::fmt::Write as _;
+		let mut text = match (&self.branch, &self.commit) {
+			(Some(branch), _) => branch.clone(),
+			(None, Some(commit)) => format!("Detached at {}", commit.chars().take(7).collect::<String>()),
+			(None, None) => String::from("No commits yet"),
+		};
+		let counts: Vec<String> = [
+			(self.conflicted, "conflicted"),
+			(self.modified, "modified"),
+			(self.staged, "staged"),
+			(self.untracked, "untracked"),
+		]
+		.into_iter()
+		.filter(|(n, _)| *n > 0)
+		.map(|(n, what)| format!("{n} {what}"))
+		.collect();
+		if counts.is_empty() {
+			text.push_str(" · clean");
+		} else {
+			let _ = write!(text, " · {}", counts.join(", "));
+		}
+		let _ = match (&self.upstream, self.ahead, self.behind) {
+			(None, ..) => write!(text, " · no upstream"),
+			(Some(up), 0, 0) => write!(text, " · up to date with {up}"),
+			(Some(up), a, 0) => write!(text, " · {a} ahead of {up}"),
+			(Some(up), 0, b) => write!(text, " · {b} behind {up}"),
+			(Some(up), a, b) => write!(text, " · {a} ahead, {b} behind {up}"),
+		};
+		text
+	}
+}
+
 /// [`Tags`] as drawn, for the next ones to compare with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tagged {
 	profile: String,
 	pull:    Option<(u64, String, String)>,
+	git:     Option<Checkout>,
 }
 
 impl Tagged {
@@ -249,6 +313,7 @@ impl Tagged {
 				(None, None) => true,
 				_ => false,
 			}
+			&& self.git.as_ref() == tags.git
 	}
 
 	/// Takes `tags`, reusing the strings' buffers.
@@ -257,6 +322,7 @@ impl Tagged {
 		self.pull = tags
 			.pull
 			.map(|p| (p.number, p.url.to_owned(), p.title.to_owned()));
+		self.git = tags.git.cloned();
 	}
 }
 
@@ -576,6 +642,8 @@ pub enum Output {
 		/// The modifiers held (none for a menu's `open`).
 		mods:   Modifiers,
 	},
+	/// Review the checkout's changes ([`Tags::git`]'s chip).
+	ReviewChanges,
 	/// Show a context menu at viewport (`x`, `y`); answer with
 	/// [`View::menu_chosen`].
 	Menu {

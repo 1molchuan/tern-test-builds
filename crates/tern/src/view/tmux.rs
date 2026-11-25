@@ -286,6 +286,8 @@ pub(super) fn sync(
 			attach:   false,
 			profile:  "",
 			pull:     None,
+			git:      None,
+			checkout: false,
 		};
 		surface::sync(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
 	}
@@ -426,6 +428,8 @@ pub(super) fn fit(
 			attach:   false,
 			profile:  "",
 			pull:     None,
+			git:      None,
+			checkout: false,
 		};
 		surface::fit(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx, true, asks);
 	}
@@ -468,6 +472,8 @@ pub(super) fn tick(
 			attach:   false,
 			profile:  "",
 			pull:     None,
+			git:      None,
+			checkout: false,
 		};
 		frames |= surface::tick(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
 	}

@@ -20,6 +20,10 @@ versions (`src/changelog.rs`).
 - **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot of the window if you like
 - **Tab cards**: resting the pointer on a tab shows its name, each pane with its app icon, and the CPU and memory its programs use together, on gauges that run from green to red as the tab nears its resource limits or the machine's
 
+#### omp & agent chats
+
+- **The branch in omp's composer bar**: the branch omp works on, its changes and its pull request show beside the directory; Tern reads them, so omp no longer runs `git status` and `gh` itself on every turn
+
 ### Changed
 
 - Parked pane previews refresh less often during streaming output, leaving more time to draw the pane you’re using
@@ -33,6 +37,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - A long omp question, such as a big command up for approval, no longer hides its options and buttons: its text scrolls in its own box
+- A directory a program reported over ssh no longer shows this machine's branch and changes in its pane header
 - Sending a follow-up to a `/btw` note no longer jumps to the end of the chat: the note you're answering stays in view
 
 #### macOS

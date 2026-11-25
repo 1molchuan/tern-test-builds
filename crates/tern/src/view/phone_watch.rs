@@ -373,6 +373,8 @@ fn draw_hidden(app: &mut Tern, pane: u64) {
 		attach:   false,
 		profile:  "",
 		pull:     None,
+		git:      None,
+		checkout: false,
 	};
 	let Some(term) = p.term.as_mut().or(p.ended.as_mut()) else {
 		return;

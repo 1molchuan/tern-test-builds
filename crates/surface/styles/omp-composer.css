@@ -726,8 +726,9 @@
 	flex: none;
 }
 /* tags: the host's facts about the session (the view's deco after the folder): the omp profile
-   (omp's mark and its name, as omp's own status line tags its brand) and the branch's pull request,
-   a link. They go whole, after the folder (bar.rs) */
+   (omp's mark and its name, as omp's own status line tags its brand), the checkout (branch, counts,
+   upstream distance) and the branch's pull request, a link. They go whole, after the folder
+   (bar.rs) */
 .sf-tags {
 	flex: none;
 	display: flex;
@@ -739,7 +740,7 @@
 	white-space: pre;
 	color: var(--t3);
 }
-.sf-tags > :is(.sf-profile, .sf-pull) {
+.sf-tags > :is(.sf-profile, .sf-pull, .sf-git) {
 	display: flex;
 	align-items: center;
 	height: 100%;
@@ -757,6 +758,73 @@
 	color: var(--accent-ink);
 	> .ico {
 		color: inherit;
+	}
+}
+/* the checkout: branch, counts and upstream distance, in the git marks (the branch widget's own
+   reading, crates/tern/styles/place.css): a count at 0 is [hidden] */
+.sf-tags > .sf-git {
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		background: var(--l1);
+		transition-duration: 0s;
+	}
+	&:active {
+		background: var(--l2);
+	}
+	> .sf-git-br {
+		max-width: 20ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--t2);
+		&.det {
+			color: var(--t3);
+		}
+	}
+	> .sf-git-c {
+		margin-left: 5px;
+		&[hidden] {
+			display: none;
+		}
+		&.mod {
+			color: var(--warn);
+			&::before {
+				content: '●';
+			}
+		}
+		&.stg {
+			color: var(--ok);
+			&::before {
+				content: '+';
+			}
+		}
+		&.new {
+			color: var(--t3);
+			&::before {
+				content: '?';
+			}
+		}
+		&.bad {
+			color: var(--bad);
+			&::before {
+				content: '!';
+			}
+		}
+		&.up {
+			color: var(--t3);
+			&::before {
+				content: '↑';
+			}
+		}
+		&.dn {
+			color: var(--t3);
+			&::before {
+				content: '↓';
+			}
+		}
 	}
 }
 .sf-tags > .sf-pull {

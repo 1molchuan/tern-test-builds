@@ -144,6 +144,9 @@ pub struct Views {
 	fit_key:  Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
 	told:     Option<(u16, (u32, u32), bool)>,
+	/// What the program was last told of its checkout: the live surface and
+	/// whether the window reads and shows it (the `checkout` event).
+	checkout_told: Option<(String, bool)>,
 	/// Continuous motion or pending fits from the last [`Views::tick`].
 	/// Frames drawn meanwhile run the app ([`Views::frame_pending`]).
 	stepping: bool,
@@ -302,6 +305,13 @@ pub struct PaneCx<'a> {
 	/// The pull request of the branch the pane works on
 	/// ([`crate::session::Session::pull_of`]).
 	pub pull:     Option<&'a crate::pulls::Pull>,
+	/// The checkout the pane works in ([`crate::session::ChatTags::git`]),
+	/// for its composer bar chip.
+	pub git:      Option<&'a stencil_surface::Checkout>,
+	/// The window reads and shows this pane's checkout
+	/// ([`crate::session::Session::shows_checkout`]): its program hears so
+	/// (`checkout`) and reads none itself.
+	pub checkout: bool,
 	/// Pictures and files can be attached to its program's prompt
 	/// ([`stencil_surface::Env::attach`], [`attaches`]).
 	pub attach:   bool,
@@ -403,6 +413,12 @@ pub enum Ask {
 		pane:   u64,
 		/// The row's `file://` URL.
 		target: String,
+	},
+	/// Review the pane's checkout's changes over the tab
+	/// ([`stencil_surface::Output::ReviewChanges`], its composer bar chip).
+	ReviewChanges {
+		/// The pane.
+		pane: u64,
 	},
 	/// Show these images large, from the one at `at` ([`super::lightbox`]).
 	Zoom {
@@ -638,6 +654,7 @@ fn env<'a>(
 				url:    &p.url,
 				title:  &p.title,
 			}),
+			git:     pane.git,
 		},
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
@@ -900,6 +917,7 @@ impl Views {
 		cx: &Cx,
 		asks: &mut Vec<Ask>,
 	) {
+		let checkout = pane.checkout;
 		let (pane, dir) = (pane.id, pane.dir.as_path());
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
@@ -981,6 +999,7 @@ impl Views {
 						asks.push(Ask::Copy(text));
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
@@ -1049,6 +1068,15 @@ impl Views {
 			if was.is_some_and(|(.., v)| v != visible) {
 				events.push(json!({"ev": "visible", "sf": sf, "visible": visible}));
 			}
+		}
+		// The program hears whether the window reads and shows its checkout:
+		// while it does, the program's own git and pull-request reads stand
+		// down, and they come back when it stops.
+		if let Some(sf) = screen.surfaces().live().map(|s| s.id().to_owned())
+			&& self.checkout_told.as_ref() != Some(&(sf.clone(), checkout))
+		{
+			self.checkout_told = Some((sf.clone(), checkout));
+			events.push(json!({"ev": "checkout", "sf": sf, "shown": checkout}));
 		}
 		if !typed.is_empty() {
 			term.write(typed.as_bytes());
@@ -1485,7 +1513,7 @@ impl SyncStamp {
 			return None;
 		}
 		let mut hash = stencil_hash::hasher();
-		let PaneCx { id, dir, focused, caption, place, run_code, profile, pull, attach } = pane;
+		let PaneCx { id, dir, focused, caption, place, run_code, profile, pull, attach, .. } = pane;
 		(
 			id,
 			dir,
@@ -2378,6 +2406,12 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();
 				app.open_url(pane, &target, Modifiers::default());
+			},
+			Ask::ReviewChanges { pane } => {
+				if app.session.focus_id() != Some(pane) {
+					app.session.focus(pane);
+				}
+				super::git::review::toggle(app);
 			},
 			Ask::Paged => app.render(),
 			Ask::Compose { pane } => {

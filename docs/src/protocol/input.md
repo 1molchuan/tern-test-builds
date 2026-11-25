@@ -264,6 +264,7 @@ the rejected message named a surface.
 | `motion` | `reduce` | Reduce Motion was toggled. |
 | `features` | `features` | The terminal's features changed (Tern drops `tray` when its Agents tray setting is turned off or a Tern too old to draw the tray attaches, and adds it back when that ends). The list replaces the `hello` reply's; describe again what depends on them. |
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |
+| `checkout` | `shown` | The window reads this pane's checkout (its branch, what changed, its branch's pull request) and shows it in the pane's composer bar itself. Show the branch and changes from `shown` and read none of it yourself while it is `true`; read them again when it goes back. Sent when the pane's live surface is first drawn, and again when `shown` or the surface changes; absent from a window that shows no checkout. |
 | `toggle`, `select`, `activate`, `action` | above (`item` for list items, tabs, table rows and what the kinds above pick; `checked` from a check or radio menu row; a `toggle` from `select`, `menu`, `menubar` or `trace` carries `open` instead of `collapsed`) | A user action. |
 | `change` | `id`, `value`, `checked`, `name?`, `values?`; from `prefs`: `id`, `item`, `value`; from the other kinds above: `id`, `value` (with `item` from `questions`, `on` from `message`) | The user flipped an `el` checkbox or radio ([HTML Elements](../elements/el.md#the-change-event)), changed a `prefs` row's value, or changed a control kind's value (a select, switch, slider, calendar or date, a pager's page, a split's sizes, a carousel's slide, a `multi` table's picks, a reaction, an answer). |
 | `focus` | `id` | A click asked for the keys: in an `editor` or `input` (not `readonly`) that isn't the focus, or in a `prefs` node while the focus is in a field outside it. Move your focus there (and answer with a `focus` op), or ignore it: a modal overlay keeps the keys. |
@@ -294,8 +295,8 @@ The algorithm, with a worked example, is in
 Whatever the terminal writes to the pty is typed text to a shell, so Tern
 sends only what a program reads:
 
-- Events Tern originates (`ack`, `resize`, `visible`, `theme`, `motion`, `features`,
-  pointer and view events) go out only while some surface of the pane is open,
+- Events Tern originates (`ack`, `resize`, `visible`, `checkout`, `theme`, `motion`,
+  `features`, pointer and view events) go out only while some surface of the pane is open,
   and an event that names a surface only while that surface is open.
 - A surface opened with `listen:false` never hears anything: no acks, events
   or errors about it, and after its `o` no answers at all until your next `q`

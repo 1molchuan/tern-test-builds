@@ -277,6 +277,12 @@ impl Session {
 							Some(State::Error) => Some(TurnEnd::Failed),
 							_ => None,
 						};
+						// The turn's tools may have committed, staged or
+						// checked out.
+						#[cfg(native)]
+						if local && end.is_some() {
+							self.git.refresh(&pane.dir.path);
+						}
 						// With a prompt waiting, the agent is about to work
 						// again: the turn that ended is not the one asked for.
 						if let Some(end) = end

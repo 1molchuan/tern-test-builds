@@ -665,13 +665,15 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 /// Keeps what the host knows of the program besides its directory
 /// ([`Env::tags`]) as a `div.sf-deco.sf-tags` in the dock's composer bar,
 /// right after the place chip (else where that would go, [`sync_place`]):
-/// `span.sf-profile` naming the omp profile (omp's mark, then the name) and
-/// `span.sf-pull` (a link) with the branch's pull request (`#123`, its title in
-/// the tooltip), which opens it ([`Output::Open`]). Nowhere without a bar or a
-/// tag. True when the DOM changed.
+/// `span.sf-profile` naming the omp profile (omp's mark, then the name),
+/// `span.sf-git` with the checkout (branch, counts, upstream distance), which
+/// reviews its changes, and `span.sf-pull` (a link) with the branch's pull
+/// request (`#123`, its title in the tooltip), which opens it
+/// ([`Output::Open`]). Nowhere without a bar or a tag. True when the DOM
+/// changed.
 pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let tags = cx.env.tags;
-	let shown = !tags.profile.is_empty() || tags.pull.is_some();
+	let shown = !tags.profile.is_empty() || tags.pull.is_some() || tags.git.is_some();
 	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
@@ -697,6 +699,11 @@ pub(super) fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-tags");
 		cx.on(el, EventKind::Click, |st: &mut State, ui, ev| {
+			if ui.closest(ev.target, ".sf-git").is_some() {
+				ev.stop();
+				st.out.push(Output::ReviewChanges);
+				return;
+			}
 			let Some(pull) = ui.closest(ev.target, ".sf-pull") else {
 				return;
 			};
@@ -758,6 +765,9 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 		ui.set_attr(s, "title", format!("omp profile {}", tags.profile));
 		ui.append(el, s);
 	}
+	if let Some(git) = tags.git {
+		draw_git(ui, el, git);
+	}
 	if let Some(pull) = tags.pull {
 		let a = ui.create(Tag::Span);
 		ui.add_class(a, "sf-pull");
@@ -776,6 +786,48 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 		ui.set_attr(a, "title", title);
 		ui.append(el, a);
 	}
+}
+
+/// Fills tags chip `el` with the checkout ([`Tags::git`]): the branch icon
+/// (a commit when `HEAD` is detached), `span.sf-git-br` with the branch — or
+/// its short commit, dim (`.det`) — then `span.sf-git-c` counts (`n.bad`,
+/// `n.mod`, `n.stg`, `n.new`) and the upstream distance (`ab.up`, `ab.dn`),
+/// each hidden at 0. The whole story is the tooltip.
+fn draw_git<A: 'static>(ui: &mut Ui<A>, el: NodeId, git: &Checkout) {
+	let s = ui.create(Tag::Span);
+	ui.add_class(s, "sf-git");
+	let lead = if git.branch.is_some() { Icon::Branch } else { Icon::Commit };
+	chips::append_icon(ui, s, lead);
+	let name = match (&git.branch, &git.commit) {
+		(Some(branch), _) => branch.clone(),
+		(None, Some(commit)) => commit.chars().take(7).collect(),
+		(None, None) => String::from("HEAD"),
+	};
+	let br = ui.create(Tag::Span);
+	ui.add_class(br, "sf-git-br");
+	ui.append_text(br, &name);
+	ui.toggle_class(br, "det", git.branch.is_none());
+	ui.append(s, br);
+	for (part, kind, n) in [
+		("n", "bad", git.conflicted),
+		("n", "mod", git.modified),
+		("n", "stg", git.staged),
+		("n", "new", git.untracked),
+		("ab", "up", git.ahead),
+		("ab", "dn", git.behind),
+	] {
+		let c = ui.create(Tag::Span);
+		ui.add_class(c, "sf-git-c");
+		ui.add_class(c, part);
+		ui.add_class(c, kind);
+		ui.append_text(c, &n.to_string());
+		if n == 0 {
+			ui.set_attr(c, "hidden", true);
+		}
+		ui.append(s, c);
+	}
+	ui.set_attr(s, "title", git.describe());
+	ui.append(el, s);
 }
 
 /// Keeps the composer bar's model and effort chips, as last drawn, in an

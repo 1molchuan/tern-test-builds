@@ -25,8 +25,6 @@
 //! review (palette › Review changes, `git::review`); its card shows on
 //! hover.
 
-use std::fmt::Write as _;
-
 use stencil_tern_icons::Icon;
 
 use super::{
@@ -63,7 +61,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	};
 	Face::Tree(Tree {
 		els,
-		title: describe(s),
+		title: crate::gitinfo::chip(s).describe(),
 		click: Some(Act::Command(Command::ReviewChanges.id().to_owned())),
 		..Tree::default()
 	})
@@ -193,37 +191,4 @@ fn ahead_behind(s: &Summary) -> [El; 2] {
 /// The branch has an upstream and is level with it.
 const fn in_step(s: &Summary) -> bool {
 	s.upstream.is_some() && s.ahead == 0 && s.behind == 0
-}
-
-/// The tooltip: `feat/x · 3 modified, 2 staged · 2 ahead, 1 behind
-/// origin/feat/x`.
-fn describe(s: &Summary) -> String {
-	let mut text = match (&s.branch, &s.commit) {
-		(Some(branch), _) => branch.clone(),
-		(None, Some(commit)) => format!("Detached at {}", commit.chars().take(7).collect::<String>()),
-		(None, None) => String::from("No commits yet"),
-	};
-	let counts: Vec<String> = [
-		(s.conflicted, "conflicted"),
-		(s.modified, "modified"),
-		(s.staged, "staged"),
-		(s.untracked, "untracked"),
-	]
-	.into_iter()
-	.filter(|(n, _)| *n > 0)
-	.map(|(n, what)| format!("{n} {what}"))
-	.collect();
-	if counts.is_empty() {
-		text.push_str(" · clean");
-	} else {
-		let _ = write!(text, " · {}", counts.join(", "));
-	}
-	let _ = match (&s.upstream, s.ahead, s.behind) {
-		(None, ..) => write!(text, " · no upstream"),
-		(Some(up), 0, 0) => write!(text, " · up to date with {up}"),
-		(Some(up), a, 0) => write!(text, " · {a} ahead of {up}"),
-		(Some(up), 0, b) => write!(text, " · {b} behind {up}"),
-		(Some(up), a, b) => write!(text, " · {a} ahead, {b} behind {up}"),
-	};
-	text
 }

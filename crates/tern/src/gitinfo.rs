@@ -58,6 +58,22 @@ pub struct Worktree {
 	pub primary: PathBuf,
 }
 
+/// `summary` as the composer bar's checkout chip
+/// ([`stencil_surface::Checkout`], [`crate::session::ChatTags`]).
+pub fn chip(summary: &Summary) -> stencil_surface::Checkout {
+	stencil_surface::Checkout {
+		branch:     summary.branch.clone(),
+		commit:     summary.commit.clone(),
+		upstream:   summary.upstream.clone(),
+		ahead:      summary.ahead,
+		behind:     summary.behind,
+		staged:     summary.staged,
+		modified:   summary.modified,
+		untracked:  summary.untracked,
+		conflicted: summary.conflicted,
+	}
+}
+
 /// How often the worker reads the watched directories again.
 pub const POLL: Duration = Duration::from_secs(10);
 

@@ -245,6 +245,19 @@ pub struct Session {
 	user_home:             PathBuf,
 }
 
+/// What pane `id`'s omp chat shows in its composer bar beside its directory
+/// ([`stencil_surface::Tags`], [`Session::chat_tags`]).
+#[derive(Clone, Debug, Default)]
+pub struct ChatTags {
+	/// The named omp profile the program runs under
+	/// ([`Session::omp_profile`]); empty for the default one.
+	pub profile: String,
+	/// The branch's pull request ([`Session::pull_of`]).
+	pub pull:    Option<crate::pulls::Pull>,
+	/// The pane's checkout ([`Session::shows_checkout`]).
+	pub git:     Option<stencil_surface::Checkout>,
+}
+
 /// Where the window is and where it was: the active tab, what each space
 /// and the user showed last, closed tabs to reopen, and where blocks land.
 pub struct Nav {
@@ -981,7 +994,7 @@ impl Session {
 	}
 
 	/// The git summary of pane `id`'s directory, when it is known and a
-	/// git checkout on this machine.
+	/// git checkout this window reads.
 	pub fn git_of(&self, id: u64) -> Option<&crate::gitinfo::Summary> {
 		self
 			.pane(id)
@@ -989,13 +1002,30 @@ impl Session {
 			.map(|c| &c.summary)
 	}
 
+	/// Whether pane `pane`'s directory is one this window reads git in: on
+	/// this machine (a directory a program reports over ssh names another
+	/// machine's), and not a Carly block's, which names no directory.
+	fn reads_here(&self, pane: &Pane) -> bool {
+		hosts::host_of(pane.id) == hosts::LOCAL && pane.dir.host.is_none() && !pane.is_carly()
+	}
+
 	/// What pane `pane`'s directory shows as a git checkout, when it is
-	/// known and on this machine (never a Carly block's: it names no
-	/// directory).
+	/// known and [`Self::reads_here`].
 	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
-		(hosts::host_of(pane.id) == hosts::LOCAL && !pane.is_carly())
-			.then(|| self.git.get(&pane.dir.path))
-			.flatten()
+		self.reads_here(pane).then(|| self.git.get(&pane.dir.path)).flatten()
+	}
+
+	/// Whether the window reads pane `id`'s checkout and its branch's pull
+	/// request itself, to show them in the pane's composer bar: an omp chat
+	/// on this machine, in a build and session that run the readers (a
+	/// headless one asks `gh` nothing).
+	pub fn shows_checkout(&self, id: u64) -> bool {
+		if !cfg!(desktop) || self.ephemeral {
+			return false;
+		}
+		self
+			.pane(id)
+			.is_some_and(|p| p.shows_omp() && self.reads_here(p))
 	}
 
 	/// How the window names pane `pane`'s directory ([`place::Place`]): by
@@ -1045,12 +1075,9 @@ impl Session {
 			.tab()
 			.map_or_default(Tab::visible)
 			.into_iter()
-			.filter(|&id| hosts::host_of(id) == hosts::LOCAL)
 			.filter_map(|id| {
-				self
-					.pane(id)
-					.filter(|p| !p.is_carly())
-					.map(|p| p.dir.path.clone())
+				let pane = self.pane(id)?;
+				self.reads_here(pane).then(|| pane.dir.path.clone())
 			})
 			.collect();
 		self.git.watch(dirs);
@@ -1112,12 +1139,22 @@ impl Session {
 	}
 
 	/// What to call tab `tab`: its name, else its [focused
-	/// leaf](Tab::focused_leaf)'s label (a focused `PiP` never names it).
+	/// leaf](Tab::focused_leaf)'s label (a focused `PiP` never names it). An
+	/// unnamed tab whose focused pane's checkout the window shows carries its
+	/// branch's pull request (`name · #123`), since its program no longer
+	/// names it ([`Self::shows_checkout`]).
 	pub fn tab_title(&self, tab: &Tab) -> String {
-		tab.name
-			.clone()
-			.or_else(|| self.pane(tab.focused_leaf()).map(Pane::label))
-			.unwrap_or_default()
+		if let Some(name) = &tab.name {
+			return name.clone();
+		}
+		let leaf = tab.focused_leaf();
+		let Some(label) = self.pane(leaf).map(Pane::label) else {
+			return String::new();
+		};
+		match self.pull_of(leaf).filter(|_| self.shows_checkout(leaf)) {
+			Some(pull) => format!("{label} · #{}", pull.number),
+			None => label,
+		}
 	}
 
 	/// [`Self::tab_title`] as a window title puts it: its name, else its
@@ -3452,13 +3489,20 @@ impl Session {
 
 	/// What pane `id`'s omp chat shows in its composer bar beside its
 	/// directory ([`stencil_surface::Tags`]): its omp profile (empty for
-	/// the default one) and its branch's pull request; nothing for a pane
-	/// showing no omp chat.
-	pub fn chat_tags(&self, id: u64) -> (String, Option<crate::pulls::Pull>) {
+	/// the default one), its checkout and its branch's pull request;
+	/// nothing for a pane showing no omp chat.
+	pub fn chat_tags(&self, id: u64) -> ChatTags {
 		if !self.pane(id).is_some_and(Pane::shows_omp) {
-			return (String::new(), None);
+			return ChatTags::default();
 		}
-		(self.omp_profile(id).unwrap_or_default(), self.pull_of(id).cloned())
+		ChatTags {
+			profile: self.omp_profile(id).unwrap_or_default(),
+			pull:    self.pull_of(id).cloned(),
+			git:     self
+				.shows_checkout(id)
+				.then(|| self.git_of(id).map(crate::gitinfo::chip))
+				.flatten(),
+		}
 	}
 
 	/// Cycles the appearance (system, light, dark) and saves it.

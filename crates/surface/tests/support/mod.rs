@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, Place, Pull, SpineWidth, Tags, View,
+	Chat, Checkout, Env, Hosts, Output, Place, Pull, SpineWidth, Tags, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
@@ -67,6 +67,8 @@ pub struct Pane {
 	/// The host's tags for the composer bar: the omp profile and the pull
 	/// request (number, URL).
 	pub tags:            (String, Option<(u64, String)>),
+	/// The host's checkout for the composer bar chip ([`Tags::git`]).
+	pub git:             Option<Checkout>,
 	/// Programs' settings open as a window
 	/// ([`stencil_surface::Env::settings_window`]).
 	pub window_settings: bool,
@@ -143,6 +145,7 @@ impl Pane {
 			caption: String::new(),
 			place: (String::new(), String::new()),
 			tags: (String::new(), None),
+			git: None,
 			window_settings: false,
 			markdown: false,
 			plain: false,
@@ -278,6 +281,7 @@ impl Pane {
 					url,
 					title: "",
 				}),
+				git:     self.git.as_ref(),
 			},
 			spine_width:       SpineWidth::Standard,
 			settings_window:   self.window_settings,

@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth, Tags,
-	kinds::editing::EXPECT_MS,
+	Chat, Checkout, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth,
+	Tags, kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
 use stencil_ui::{
@@ -5456,6 +5456,70 @@ fn the_composer_bar_tags_the_profile_and_opens_the_pull_request() {
 	pane.tags = (String::new(), None);
 	pane.sync();
 	assert!(tags(&pane).is_none(), "gone with the tags");
+}
+
+#[test]
+fn the_composer_bar_shows_the_checkout_and_reviews_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras"}},
+			]},
+		]},
+	]}]]));
+	let chip = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let tags = ui
+			.children(pane.el("bar").expect("bar drawn"))
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-tags"))?;
+		ui.children(tags).iter().copied().find(|&c| ui.has_class(c, "sf-git"))
+	};
+	let part = |pane: &Pane, class: &str| -> Option<NodeId> {
+		let el = chip(pane)?;
+		pane
+			.app
+			.ui
+			.children(el)
+			.iter()
+			.copied()
+			.find(|&c| pane.app.ui.has_class(c, class))
+	};
+	pane.sync();
+	assert!(chip(&pane).is_none(), "no checkout: no chip");
+	pane.git = Some(Checkout {
+		branch:   Some("feat/x".into()),
+		commit:   Some("0123456789abcdef".into()),
+		upstream: Some("origin/feat/x".into()),
+		ahead:    2,
+		staged:   2,
+		modified: 3,
+		..Checkout::default()
+	});
+	pane.sync();
+	let el = chip(&pane).expect("the checkout chip");
+	let br = part(&pane, "sf-git-br").expect("the branch span");
+	assert_eq!(pane.app.ui.text_content(br), "feat/x");
+	let text = |class: &str| part(&pane, class).map(|c| pane.app.ui.text_content(c));
+	assert_eq!(text("mod").as_deref(), Some("3"), "the modified count");
+	assert_eq!(text("stg").as_deref(), Some("2"), "the staged count");
+	assert_eq!(text("up").as_deref(), Some("2"), "ahead of the upstream");
+	let title = pane.app.ui.node(el).attr("title".into()).and_then(|v| v.text());
+	assert_eq!(
+		title.as_deref(),
+		Some("feat/x · 3 modified, 2 staged · 2 ahead of origin/feat/x"),
+		"the whole story in the tooltip"
+	);
+	pane.click(el);
+	assert_eq!(pane.view.take(), [Output::ReviewChanges], "a click reviews the changes");
+	pane.git = None;
+	pane.sync();
+	assert!(chip(&pane).is_none(), "gone with the checkout");
 }
 
 #[test]
