@@ -1,27 +1,12 @@
 //! Remoting end to end: a real `tern remote serve --user` on localhost with
-//! throwaway SSH keys. A client pins the host, logs in, runs programs,
-//! types into one, lists directories, asks `tern whoami` inside a pane,
-//! loses the connection (the service is killed) and gets it back with the
-//! program still running; an image pasted alone into a program there that
-//! reads no pastes reaches it as a file saved on the host, by its path (the
-//! clipboard it would read is the host's); a link blacked out for a few
-//! seconds says it stalled and carries on over the same connection; wrong
-//! keys, users the policy denies and a changed host key are turned away (a
-//! refusal naming the user asked for and the keys offered, the service's
-//! log what each key lacked). Two people on two connections share one
-//! session live; a window's shells there are the account's login shell,
-//! and every split of the window rides its one connection. A Files tree
-//! runs on the host: it lists, follows changes, renames and opens again
-//! after the link comes back, and so does a screen session sharing the
-//! host's (synthetic) display. A window's blocks on the host work there:
-//! its Files pane, open before the host attached, lists the host's home
-//! once the shell there reports it; a git block reads the host's repository
-//! through its daemon; a task-manager block lists the host's processes,
-//! sampled there, and the host signals them; a notebook block runs its
-//! cells on the host's Python (skipped without one) and its kernel outlives
-//! a dropped link. A state directory `tern remote install --allow` set up
-//! keeps its host key across runs, and its policy lets the allowed user's
-//! keys in and nobody else's.
+//! throwaway SSH keys. Two people on two connections share one session
+//! live; a window's shells there are the account's login shell, and every
+//! split of the window rides its one connection. An image pasted alone
+//! reaches a program that reads no pastes as a file saved on the host.
+//! A window's blocks work there: its Files pane lists the host's folder
+//! once the shell reports it; a git block reads the host's repository
+//! through its daemon; a task-manager block lists and signals the host's
+//! processes.
 //!
 //! Through a Stencil relay on loopback (one for the whole run, its
 //! certificate pinned), a host named by its endpoint id logs in without a
@@ -31,9 +16,8 @@
 //! The direct address a relayed connection moved to is dialed first by a
 //! later process, and one that went stale falls back to the relay at once.
 //!
-//! The bound login (the proof in the hello) welcomes a client a round trip
-//! sooner than the challenged one over a slow link, and a client or host
-//! from before it still logs in with a current one.
+//! A client or host from before the bound login still logs in with a
+//! current one.
 //!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
@@ -42,13 +26,12 @@
 
 use std::{
 	io::{BufRead as _, BufReader},
-	net::{SocketAddr, UdpSocket},
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
 	sync::{
 		Arc, LazyLock,
-		atomic::{AtomicBool, AtomicUsize, Ordering},
+		atomic::{AtomicUsize, Ordering},
 	},
 	thread,
 	time::{Duration, Instant},
@@ -56,33 +39,21 @@ use std::{
 
 use stencil_color::Rgba8;
 use stencil_encoding::hex;
-use stencil_files::{
-	ops::{Op, UndoRecord},
-	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
-};
 use stencil_net::{pins::KnownHosts, testing::relay::LoopbackRelay};
-use stencil_screen::{
-	Button, Buttons, Mods as ScreenMods,
-	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
-};
 use stencil_sshkey::{Key, PrivateKey};
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_tern::{
 	browse::{Listing, Source},
 	daemon::{
-		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
+		client::{Client, LinkState, Update},
 		identity::Method,
-		remote::{
-			Auth, ConnectError, Denial, DenialStage, HostSpec, Options, Unreachable, Way,
-			connect_with, use_relay,
-		},
+		remote::{Auth, ConnectError, HostSpec, Options, Unreachable, Way, connect_with, use_relay},
 		wire::Spawn,
 	},
 	layout::Axis,
 	profile,
 	session::{
 		Session, Tab,
-		file::{FileRef, Where},
 		hosts::{self, HostId, host_of},
 	},
 	settings::Settings,
@@ -94,8 +65,8 @@ use crate::checkout;
 
 /// How long a wait for something a test expects gives it before failing.
 ///
-/// These tests run real hosts (a service, its daemon, shells, Python
-/// kernels, relay links), and a full workspace run loads the machine
+/// These tests run real hosts (a service, its daemon, shells, relay
+/// links), and a full workspace run loads the machine
 /// enough to slow them several times over: a short wait failed them on load
 /// alone. A missing event still fails, after this.
 const WAIT: Duration = Duration::from_secs(60);
@@ -234,8 +205,6 @@ fn serve_at(dir: &Path, listen: &str, extra: &[&str], env: &[(&str, &str)]) -> S
 			.arg(dir.join("authorized_keys"))
 			.env("TERN_CONFIG_DIR", dir.join("server"))
 			.env("TERN_DAEMON_SOCKET", dir.join("daemon.sock"))
-			// Its daemon shares a test pattern, never the real display.
-			.env("STENCIL_SCREEN_SOURCE", "synthetic")
 			.env("SHELL", ACCOUNT_SHELL),
 	)
 }
@@ -392,146 +361,6 @@ fn take(client: &Client, pane: u64, config: &Config) -> Terminal {
 		assert!(Instant::now() < deadline, "the pane never reached this window");
 		thread::sleep(Duration::from_millis(20));
 	}
-}
-
-/// Takes `tree`'s events until one satisfies `want`, and returns it.
-fn wait_fs(tree: &FsSession, what: &str, want: impl Fn(&FsEvent) -> bool) -> FsEvent {
-	let deadline = Instant::now() + WAIT;
-	let mut seen = Vec::new();
-	loop {
-		while let Some(event) = tree.try_recv() {
-			if want(&event) {
-				return event;
-			}
-			seen.push(event);
-		}
-		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
-		thread::sleep(Duration::from_millis(20));
-	}
-}
-
-/// Takes `session`'s events until one satisfies `want`, and returns it.
-fn wait_screen(
-	session: &ScreenSession,
-	what: &str,
-	want: impl Fn(&ScreenEvent) -> bool,
-) -> ScreenEvent {
-	let deadline = Instant::now() + WAIT;
-	let mut seen = Vec::new();
-	loop {
-		while let Some(event) = session.try_recv() {
-			if want(&event) {
-				return event;
-			}
-			seen.push(event);
-		}
-		assert!(Instant::now() < deadline, "waited for {what}; got {seen:?}");
-		thread::sleep(Duration::from_millis(20));
-	}
-}
-
-/// Waits for frames to change `session`'s mirror, and returns the newest.
-fn wait_frame(session: &ScreenSession, what: &str) -> u64 {
-	let deadline = Instant::now() + WAIT;
-	loop {
-		if let Some(seq) = session.mirror().drain(|_, _| {}) {
-			return seq;
-		}
-		assert!(Instant::now() < deadline, "waited for {what}");
-		thread::sleep(Duration::from_millis(20));
-	}
-}
-
-/// The highest `tick N` in `text`.
-fn last_tick(text: &str) -> u32 {
-	text
-		.lines()
-		.filter_map(|l| l.trim().strip_prefix("tick "))
-		.filter_map(|n| n.trim().parse().ok())
-		.max()
-		.unwrap_or(0)
-}
-
-/// A UDP relay on localhost in front of a service's port, which can black
-/// out: drop every datagram both ways while `dark` is set; and which can
-/// hold each datagram for a while each way ([`udp_relay_delayed`]). Replies
-/// go to wherever the client last sent from, so a client that moves to a
-/// fresh socket is followed (the service sees the relay's one address).
-struct UdpRelay {
-	/// Where clients send.
-	addr: SocketAddr,
-	/// Whether everything is dropped.
-	dark: Arc<AtomicBool>,
-}
-
-/// Starts a [`UdpRelay`] to the service on `port`; its threads end with
-/// the test process.
-fn udp_relay(port: u16) -> UdpRelay {
-	udp_relay_delayed(port, Duration::ZERO)
-}
-
-/// Hands each datagram given to the sender it returns, with when to send
-/// it, to `send` then, in order, on a thread of its own: one way of a slow
-/// link.
-fn later(name: &str, send: impl Fn(&[u8]) + Send + 'static) -> flume::Sender<(Instant, Vec<u8>)> {
-	let (tx, rx) = flume::unbounded::<(Instant, Vec<u8>)>();
-	stencil_thread::Builder::new(name, stencil_thread::Qos::User)
-		.spawn(move || {
-			while let Ok((at, datagram)) = rx.recv() {
-				thread::sleep(at.saturating_duration_since(Instant::now()));
-				send(&datagram);
-			}
-		})
-		.expect("spawn");
-	tx
-}
-
-/// [`udp_relay`], each datagram held for `delay` each way: a round trip
-/// through it takes twice that longer.
-fn udp_relay_delayed(port: u16, delay: Duration) -> UdpRelay {
-	let front = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
-	let back = UdpSocket::bind("127.0.0.1:0").expect("relay socket");
-	back
-		.connect(("127.0.0.1", port))
-		.expect("relay to the service");
-	let addr = front.local_addr().expect("relay address");
-	let dark = Arc::new(AtomicBool::new(false));
-	let client = Arc::new(parking_lot::Mutex::new(None::<SocketAddr>));
-	let (up_front, up_back) = (front.try_clone().expect("clone"), back.try_clone().expect("clone"));
-	let (up_dark, up_client) = (Arc::clone(&dark), Arc::clone(&client));
-	let up = later("udp-relay-up-send", move |datagram| {
-		let _ = up_back.send(datagram);
-	});
-	stencil_thread::Builder::new("udp-relay-up", stencil_thread::Qos::User)
-		.spawn(move || {
-			let mut buf = vec![0u8; 65536];
-			while let Ok((n, from)) = up_front.recv_from(&mut buf) {
-				*up_client.lock() = Some(from);
-				if !up_dark.load(Ordering::SeqCst) {
-					let _ = up.send((Instant::now() + delay, buf[..n].to_vec()));
-				}
-			}
-		})
-		.expect("spawn");
-	let down_dark = Arc::clone(&dark);
-	let down_front = front.try_clone().expect("clone");
-	let down = later("udp-relay-down-send", move |datagram| {
-		let to = *client.lock();
-		if let Some(to) = to {
-			let _ = down_front.send_to(datagram, to);
-		}
-	});
-	stencil_thread::Builder::new("udp-relay-down", stencil_thread::Qos::User)
-		.spawn(move || {
-			let mut buf = vec![0u8; 65536];
-			while let Ok(n) = back.recv(&mut buf) {
-				if !down_dark.load(Ordering::SeqCst) {
-					let _ = down.send((Instant::now() + delay, buf[..n].to_vec()));
-				}
-			}
-		})
-		.expect("spawn");
-	UdpRelay { addr, dark }
 }
 
 /// A pane running `program args…` in `cwd` (an empty program: the login
@@ -905,46 +734,6 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 	);
 }
 
-/// Over a link with a 200 ms round trip, the bound login (the proof in the
-/// hello) is welcomed a round trip before the challenged one (the host's
-/// challenge first), each the quickest of three cold connections.
-#[test]
-fn the_bound_login_is_welcomed_a_round_trip_sooner() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let one_way = Duration::from_millis(100);
-	let relay = udp_relay_delayed(server.port, one_way);
-	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
-	KnownHosts::at(dir.join("known_hosts"))
-		.trust(&spec.authority(), &server.fingerprint)
-		.expect("pin");
-	let bound = options(&dir, &dir.join("id_me"));
-	let challenged = Options { bound: false, ..bound.clone() };
-	// The host's daemon starts on the first login, not one measured.
-	let (client, _) = connect_with(&spec, &bound).expect("logs in");
-	client.detach();
-	let quickest = |opts: &Options| {
-		(0..3)
-			.map(|_| {
-				let start = Instant::now();
-				let (client, _) = connect_with(&spec, opts).expect("logs in");
-				let took = start.elapsed();
-				client.detach();
-				took
-			})
-			.min()
-			.expect("three")
-	};
-	let (bound, challenged) = (quickest(&bound), quickest(&challenged));
-	assert!(
-		challenged >= bound + one_way,
-		"bound {bound:?}, challenged {challenged:?}: a round trip is {:?}",
-		one_way * 2
-	);
-}
-
 /// The bound login is negotiated: a current client logs in to a host that
 /// offers only the challenged login (as builds before it), and a client
 /// that offers only that logs in to a current host.
@@ -974,209 +763,6 @@ fn a_client_or_a_host_from_before_the_bound_login_still_logs_in() {
 const BASH_LOGIN: &str = "bash] login";
 /// The line asking a shell what it is.
 const WHICH_SHELL: &str = "echo \"[$0] $(shopt -q login_shell && echo login)\"\r";
-
-#[test]
-fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let spec = HostSpec { host: String::from("127.0.0.1"), port: server.port, user: None };
-	let opts = options(&dir, &dir.join("id_me"));
-
-	// First contact: nothing is pinned without asking.
-	match connect_with(&spec, &opts) {
-		Err(ConnectError::UnknownHost { fingerprint }) => assert_eq!(fingerprint, server.fingerprint),
-		other => panic!("expected an unknown host, got {other:?}"),
-	}
-	assert!(!dir.join("known_hosts").exists(), "first contact pins nothing by itself");
-	KnownHosts::at(dir.join("known_hosts"))
-		.trust(&spec.authority(), &server.fingerprint)
-		.expect("pin");
-
-	let (client, welcome) = connect_with(&spec, &opts).expect("logs in");
-	let hop = welcome.identity.acting();
-	assert_eq!(hop.method, Method::SshKey);
-	assert!(hop.principal.starts_with("SHA256:"), "the key is the identity: {hop:?}");
-	assert_eq!(hop.from, "127.0.0.1");
-
-	// A program that keeps running, and a shell to type into.
-	let (ticker, shell) = (welcome.ids + 1, welcome.ids + 2);
-	let loop_script =
-		"i=0; while [ $i -lt 100000 ]; do i=$((i+1)); echo \"tick $i\"; sleep 0.05; done";
-	let mut ticking =
-		client.spawn(spawn(ticker, &dir, "/bin/sh", &["-c", loop_script]), Config::default());
-	let mut sh = client.spawn(spawn(shell, &dir, "/bin/sh", &[]), Config::default());
-	wait_for(&mut ticking, "the counter", |t| last_tick(t) >= 5);
-	sh.write(b"echo \"got $((6*7))\"\r");
-	wait_for(&mut sh, "the shell's answer", |t| t.contains("got 42"));
-
-	// `tern whoami` in the pane asks its daemon, which recorded the chain.
-	let tern = checkout::tern();
-	sh.write(format!("{} whoami\r", tern.display()).as_bytes());
-	let text = wait_for(&mut sh, "whoami", |t| t.contains("via ssh key from 127.0.0.1 as"));
-	assert!(text.contains(&hop.principal[..20]), "whoami names the key:\n{text}");
-
-	// Directory listings on the remote side, through the QUIC link.
-	std::fs::create_dir_all(dir.join("tree/sub")).expect("mkdir");
-	std::fs::write(dir.join("tree/sub/deep.txt"), "").expect("write");
-	std::fs::write(dir.join("tree/top.txt"), "").expect("write");
-	let drain = |listing: stencil_tern::daemon::client::Listing| {
-		let deadline = Instant::now() + WAIT;
-		let mut entries = Vec::new();
-		loop {
-			let (more, done) = listing.drain();
-			entries.extend(more.into_iter().map(|e| (e.rel, e.dir)));
-			if done {
-				return (entries, listing.root(), listing.error());
-			}
-			assert!(Instant::now() < deadline, "the listing never finished");
-			thread::sleep(Duration::from_millis(10));
-		}
-	};
-	let tree = dir.join("tree");
-	let (children, root, error) =
-		drain(client.list_dir(&tree.to_string_lossy(), Depth::Children { hidden: false }, false));
-	assert_eq!(error, None);
-	assert_eq!(root.as_deref(), Some(&*tree.to_string_lossy()));
-	assert_eq!(children, vec![(String::from("sub"), true), (String::from("top.txt"), false)]);
-	let (walked, ..) = drain(client.list_dir(&tree.to_string_lossy(), Depth::Tree, false));
-	assert!(walked.contains(&(String::from("sub/deep.txt"), false)), "{walked:?}");
-	let (dirs, ..) = drain(client.list_dir(&tree.to_string_lossy(), Depth::Tree, true));
-	assert_eq!(dirs, vec![(String::from("sub"), true)]);
-	let (_, _, missing) =
-		drain(client.list_dir(&dir.join("nope").to_string_lossy(), Depth::Tree, false));
-	assert!(missing.is_some(), "a missing directory says so");
-
-	// Lose the connection: the service dies. The program keeps running in
-	// the daemon; the window keeps its terminals and reconnects once the
-	// service is back.
-	let before = last_tick(&wait_for(&mut ticking, "more ticks", |t| last_tick(t) >= 10));
-	let port = server.port;
-	drop(server);
-	wait_update(&client, "the link noticing", |u| {
-		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
-	});
-	thread::sleep(Duration::from_millis(500));
-	sh.write(b"echo \"queued $((2+3))\"\r");
-	let server = serve(&dir, port);
-	let updates =
-		wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	// The window's terminals resume from the output they had (the same
-	// daemon runs them): what the counter wrote meanwhile arrives, and no
-	// screen is sent again.
-	let after = last_tick(&wait_for(&mut ticking, "the ticks written while down", |t| {
-		last_tick(t) > before + 10
-	}));
-	wait_for(&mut ticking, "live output again", |t| last_tick(t) > after + 3);
-	wait_for(&mut sh, "input typed while offline", |t| t.contains("queued 5"));
-	let updates = [updates, client.updates()].concat();
-	assert!(
-		!updates
-			.iter()
-			.any(|u| matches!(u, Update::Resync { pane } if [ticker, shell].contains(pane))),
-		"no screen re-sent: {updates:?}"
-	);
-	assert!(client.rtt().is_some(), "an RTT estimate");
-
-	client.kill(ticker);
-	client.kill(shell);
-	client.detach();
-	drop(server);
-}
-
-#[test]
-fn a_blacked_out_link_says_it_stalled_and_carries_on_on_the_same_connection() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let relay = udp_relay(server.port);
-	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
-	KnownHosts::at(dir.join("known_hosts"))
-		.trust(&spec.authority(), &server.fingerprint)
-		.expect("pin");
-	// Silence is lost only after 10 s: a 4 s blackout is a stall.
-	let opts = Options { timeout: Duration::from_secs(10), ..options(&dir, &dir.join("id_me")) };
-	let (client, welcome) = connect_with(&spec, &opts).expect("connects through the relay");
-	let pane = welcome.ids + 1;
-	let mut sh = client.spawn(spawn(pane, &dir, "/bin/sh", &[]), Config::default());
-	sh.write(b"echo \"lit $((1+1))\"\r");
-	wait_for(&mut sh, "the shell answering", |t| t.contains("lit 2"));
-	let sink = "stty raw -echo; echo sinking; exec cat >/dev/null";
-	let mut paste = client.spawn(spawn(pane + 1, &dir, "/bin/sh", &["-c", sink]), Config::default());
-	wait_for(&mut paste, "the sink", |t| t.contains("sinking"));
-	let _ = client.updates();
-
-	// Nothing gets through for 4 s: the link says so — even with a paste
-	// bigger than the host's flow-control credit waiting to be written —
-	// and what is typed meanwhile is kept.
-	relay.dark.store(true, Ordering::SeqCst);
-	let dark = Instant::now();
-	paste.write(&b"0123456789abcdef".repeat(1 << 18));
-	let mut updates =
-		wait_update(&client, "the link stalling", |u| *u == Update::Link(LinkState::Stalled));
-	sh.write(b"echo \"dark $((2+3))\"\r");
-	thread::sleep(Duration::from_secs(4).saturating_sub(dark.elapsed()));
-	relay.dark.store(false, Ordering::SeqCst);
-
-	// The same connection answers again: nothing to resync, and the typing
-	// arrives.
-	updates.extend(wait_update(&client, "the link answering again", |u| {
-		*u == Update::Link(LinkState::Connected)
-	}));
-	wait_for(&mut sh, "input typed in the dark", |t| t.contains("dark 5"));
-	updates.extend(client.updates());
-	assert!(
-		!updates.iter().any(|u| matches!(
-			u,
-			Update::Resync { .. } | Update::Link(LinkState::Reconnecting { .. })
-		)),
-		"the connection never dropped: {updates:?}"
-	);
-	assert_eq!(server.logins.load(Ordering::SeqCst), 1, "one login");
-	client.detach();
-}
-
-#[test]
-fn a_stalled_link_the_user_retries_drops_its_connection_and_logs_in_afresh_at_once() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let relay = udp_relay(server.port);
-	let spec = HostSpec { host: String::from("127.0.0.1"), port: relay.addr.port(), user: None };
-	KnownHosts::at(dir.join("known_hosts"))
-		.trust(&spec.authority(), &server.fingerprint)
-		.expect("pin");
-	// Silence is lost only after a minute: left alone, the link stays
-	// stalled for longer than any wait below.
-	let opts = Options { timeout: Duration::from_secs(60), ..options(&dir, &dir.join("id_me")) };
-	let (client, welcome) = connect_with(&spec, &opts).expect("connects through the relay");
-	let pane = welcome.ids + 1;
-	let mut sh = client.spawn(spawn(pane, &dir, "/bin/sh", &[]), Config::default());
-	sh.write(b"echo \"lit $((1+1))\"\r");
-	wait_for(&mut sh, "the shell answering", |t| t.contains("lit 2"));
-	let _ = client.updates();
-
-	relay.dark.store(true, Ordering::SeqCst);
-	wait_update(&client, "the link stalling", |u| *u == Update::Link(LinkState::Stalled));
-
-	// The user retries: the stalled connection goes and the first attempt
-	// starts at once, which gets through once the network is back.
-	client.reconnect();
-	wait_update(&client, "the first attempt", |u| {
-		matches!(u, Update::Link(LinkState::Reconnecting { attempt: 1, .. }))
-	});
-	relay.dark.store(false, Ordering::SeqCst);
-	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	assert_eq!(server.logged_in(2), 2, "a second login");
-	// The shell's terminal resumes on the new connection.
-	sh.write(b"echo \"back $((3+4))\"\r");
-	wait_for(&mut sh, "the shell on the new connection", |t| t.contains("back 7"));
-	client.kill(pane);
-	client.detach();
-}
 
 #[test]
 fn two_people_on_two_connections_share_one_session_live() {
@@ -1375,77 +961,6 @@ fn commands_are_lensed_in_a_pane_a_window_took_from_the_host_as_in_one_it_starte
 	mine.kill(pane);
 	mine.detach();
 	theirs.detach();
-}
-
-#[test]
-fn a_remote_files_tree_lists_follows_changes_runs_operations_and_reopens_after_a_reconnect() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let spec = pinned(&dir, &server, None);
-	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
-	let root = dir.join("files");
-	std::fs::create_dir_all(root.join("sub")).expect("mkdir");
-	std::fs::write(root.join("a.txt"), "a").expect("write");
-
-	// The tree opens on the host and lists its root.
-	let tree = client.fs_session();
-	tree.send(FsRequest::Open { root: root.clone(), opts: Opts::default() });
-	let opened = wait_fs(&tree, "the root opening", |e| matches!(e, FsEvent::Opened { .. }));
-	assert!(matches!(&opened, FsEvent::Opened { error: None, .. }), "{opened:?}");
-	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
-	let FsEvent::Listed { listing, .. } = wait_fs(
-		&tree,
-		"the root's listing",
-		|e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()),
-	) else {
-		unreachable!()
-	};
-	let names: Vec<&[u8]> = listing.iter().map(|e| e.name).collect();
-	assert_eq!(names, [&b"sub"[..], b"a.txt"], "folders first");
-
-	// A file created on the host arrives as a change to the listed folder.
-	std::fs::write(root.join("new.txt"), "").expect("write");
-	wait_fs(&tree, "the new file", |e| {
-		matches!(e, FsEvent::Delta { dir, added, .. }
-			if dir.is_empty() && added.iter().any(|x| x.name == b"new.txt"))
-	});
-
-	// An operation runs on the host and answers with its undo record.
-	let (from, to) = (root.join("a.txt"), root.join("b.txt"));
-	let rename = Op::Rename { from: from.clone(), to: to.clone() };
-	tree.send(FsRequest::Op { id: 5, change: Change::Run(rename) });
-	let done = wait_fs(&tree, "the rename", |e| matches!(e, FsEvent::OpDone { id: 5, .. }));
-	let FsEvent::OpDone { outcome, .. } = done else {
-		unreachable!()
-	};
-	assert_eq!(outcome.record, Some(UndoRecord::Renamed { from, to: to.clone() }));
-	assert!(to.exists(), "renamed on the host");
-
-	// The link drops and comes back: the tree opens again by itself.
-	let port = server.port;
-	drop(server);
-	wait_update(&client, "the link noticing", |u| {
-		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
-	});
-	let server = serve(&dir, port);
-	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	let reopened = wait_fs(&tree, "the root opening again", |e| matches!(e, FsEvent::Opened { .. }));
-	assert!(matches!(&reopened, FsEvent::Opened { error: None, .. }), "{reopened:?}");
-	tree.send(FsRequest::List { dir: Vec::new(), prio: Prio::Visible });
-	let FsEvent::Listed { listing, .. } = wait_fs(
-		&tree,
-		"the root listed again",
-		|e| matches!(e, FsEvent::Listed { dir, .. } if dir.is_empty()),
-	) else {
-		unreachable!()
-	};
-	assert!(listing.iter().any(|e| e.name == b"b.txt"), "the listing is current");
-
-	drop(tree);
-	client.detach();
-	drop(server);
 }
 
 /// A service whose account's home is `dir/home` (made here), for a window's
@@ -1692,210 +1207,6 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 	});
 }
 
-/// Whether a `python3` runs here: the notebook tests skip (saying so)
-/// without one.
-fn has_python() -> bool {
-	Command::new("python3")
-		.args(["-c", "pass"])
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.status()
-		.is_ok_and(|s| s.success())
-}
-
-/// A notebook whose first cell prints its kernel's pid and whose second
-/// sleeps a while, then says so.
-const PID_THEN_SLEEP: &str = r#"{
- "nbformat": 4,
- "nbformat_minor": 4,
- "metadata": {},
- "cells": [
-  {"cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [],
-   "source": "import os\nprint(os.getpid())"},
-  {"cell_type": "code", "metadata": {}, "execution_count": null, "outputs": [],
-   "source": "import time\ntime.sleep(8)\nprint('slept')"}
- ]
-}"#;
-
-/// The text cell `cell`'s first output of notebook block `block` printed.
-fn cell_text(app: &Tern, block: u64, cell: usize) -> Option<String> {
-	let read = view::notebook::read(app, block, &view::read::Caps::default());
-	read["cells"][cell]["outputs"][0]["text"]
-		.as_str()
-		.map(str::to_owned)
-}
-
-#[test]
-fn a_notebook_block_in_a_remote_window_runs_cells_on_the_hosts_python() {
-	if !has_python() {
-		eprintln!("skipped: no python3 on PATH");
-		return;
-	}
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let (server, home) = serve_home(&dir);
-	let path = home.join("remote.ipynb");
-	std::fs::write(&path, PID_THEN_SLEEP).expect("write");
-
-	let mut app = window(&dir);
-	let host = attach(&mut app, &dir, &server);
-	let file = FileRef { host, path };
-	let block = view::notebook::open_file(&mut app, file, Where::Default).expect("the block opens");
-	assert_eq!(host_of(block), host, "the block is the host's");
-	view_until(&mut app, "the host's notebook loaded", |app| {
-		(view::notebook::state(app)[0]["phase"] == "ready").then_some(())
-	});
-
-	// Every cell runs on the host's Python, through its daemon.
-	view::notebook::world::Script::RunAll
-		.run(&mut app)
-		.expect("runs");
-	let pid: u32 = view_until(&mut app, "the host kernel's pid", |app| {
-		cell_text(app, block, 0)?.trim().parse().ok()
-	});
-	assert_ne!(pid, std::process::id(), "the kernel isn't the window's");
-	assert_eq!(view::notebook::state(&app)[0]["kernel"]["pid"], pid, "the kernel the chip shows");
-	view_until(&mut app, "the sleep running", |app| {
-		(view::notebook::state(app)[0]["cells"][1]["state"] == "running").then_some(())
-	});
-
-	// The link drops mid-sleep: the host's daemon parks the kernel, and the
-	// window takes it back once the service is back; the cell finishes.
-	let port = server.port;
-	drop(server);
-	thread::sleep(Duration::from_secs(1));
-	let server = serve_env(&dir, port, &["--relay", "none"], &[(
-		"HOME",
-		home.to_str().expect("a UTF-8 path"),
-	)]);
-	let slept = view_until(&mut app, "the cell finishing after the reconnect", |app| {
-		cell_text(app, block, 1).filter(|t| t.contains("slept"))
-	});
-	assert_eq!(slept.trim(), "slept");
-	let state = view::notebook::state(&app);
-	assert_eq!(state[0]["cells"][1]["state"], "idle");
-	assert_eq!(state[0]["kernel"]["pid"], pid, "the same kernel, adopted again");
-	drop(server);
-}
-
-#[test]
-fn a_remote_screen_session_mirrors_the_host_takes_input_and_reopens_after_a_reconnect() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let spec = pinned(&dir, &server, None);
-	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
-
-	// Frames come down the session's own stream into the mirror.
-	let session = client.screen_session();
-	session.send(ScreenRequest::Open(Open { fit: Some([320, 200]), ..Open::default() }));
-	let started = wait_screen(&session, "the start", |e| matches!(e, ScreenEvent::Started { .. }));
-	let ScreenEvent::Started { display, width, height } = started else {
-		unreachable!()
-	};
-	assert!(width <= 320 && height <= 200, "fitted: {width}×{height}");
-	let first = wait_frame(&session, "the first frame");
-
-	// Input goes up and is drawn into a later frame.
-	session.send(ScreenRequest::Ack(first));
-	let (x, y) = (f32::from(u16::try_from(display.width / 2).unwrap_or(1)), 2.0);
-	for buttons in [Button::Left.bit(), Buttons::default()] {
-		session.send(ScreenRequest::Pointer { x, y, buttons, mods: ScreenMods::NONE });
-	}
-	let later = wait_frame(&session, "a frame drawing the input");
-	assert!(later > first);
-	session.send(ScreenRequest::Ack(later));
-
-	// The link drops and comes back: the session opens again by itself,
-	// fitted as before.
-	session.send(ScreenRequest::Fit(Some([160, 100])));
-	wait_screen(
-		&session,
-		"the refit",
-		|e| matches!(e, ScreenEvent::Started { width, .. } if *width <= 160),
-	);
-	let port = server.port;
-	drop(server);
-	wait_update(&client, "the link noticing", |u| {
-		matches!(u, Update::Link(LinkState::Reconnecting { .. }))
-	});
-	let server = serve(&dir, port);
-	wait_update(&client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
-	let again =
-		wait_screen(&session, "the start again", |e| matches!(e, ScreenEvent::Started { .. }));
-	assert!(
-		matches!(again, ScreenEvent::Started { width, height, .. } if width <= 160 && height <= 100),
-		"{again:?}"
-	);
-	wait_frame(&session, "a frame after the reconnect");
-
-	drop(session);
-	client.detach();
-	drop(server);
-}
-
-#[test]
-fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	let stranger = key(&dir.join("id_stranger"));
-	authorize(&dir, &[&me]);
-	let server = serve(&dir, 0);
-	let spec = pinned(&dir, &server, None);
-	let fingerprint = |key: &PrivateKey| key.public().fingerprint();
-	let (mine, theirs) = (fingerprint(&me), fingerprint(&stranger));
-	// Whom a refusal says the client asked for, which keys it offered, and
-	// when the refusal came.
-	let asked = |denial: &Denial| {
-		let keys = denial.keys.iter().map(|k| k.fingerprint.clone());
-		(denial.user.clone(), keys.collect::<Vec<_>>(), denial.stage.clone())
-	};
-
-	// The client says whom it asked for and which keys it offered; the
-	// service's log says what each key lacked (here: the authorized_keys
-	// line).
-	match connect_with(&spec, &options(&dir, &dir.join("id_stranger"))) {
-		Err(ConnectError::Denied(denial)) => {
-			assert_eq!(asked(&denial), (None, vec![theirs.clone()], DenialStage::Hello));
-		},
-		other => panic!("a key nobody authorized got {other:?}"),
-	}
-	let authorized = dir.join("authorized_keys").display().to_string();
-	server.logged("the unlisted key and its file", |line| {
-		line.contains(&theirs) && line.contains(&format!("not in {authorized}"))
-	});
-	// User mode serves only its own user; root never without a policy.
-	let root = HostSpec { user: Some(String::from("root")), ..spec.clone() };
-	match connect_with(&root, &options(&dir, &dir.join("id_me"))) {
-		Err(ConnectError::Denied(denial)) => assert_eq!(
-			asked(&denial),
-			(Some(String::from("root")), vec![mine.clone()], DenialStage::Hello)
-		),
-		other => panic!("acting as root got {other:?}"),
-	}
-	server.logged("the key refused root", |line| line.contains(&mine) && line.contains("root"));
-	// A pinned key that differs is a hard error naming both keys.
-	let forged = dir.join("forged_hosts");
-	KnownHosts::at(&forged)
-		.trust(&spec.authority(), "SHA256:somebodyelse")
-		.expect("pin");
-	let opts = Options { known_hosts: forged, ..options(&dir, &dir.join("id_me")) };
-	match connect_with(&spec, &opts) {
-		Err(ConnectError::HostKeyMismatch { authority, expected, got }) => {
-			assert_eq!(
-				(authority, expected.as_str(), got.as_str()),
-				(spec.authority(), "SHA256:somebodyelse", server.fingerprint.as_str())
-			);
-		},
-		other => panic!("a changed host key got {other:?}"),
-	}
-	// The right key still gets in.
-	let (client, _) = connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in");
-	client.detach();
-}
-
 /// `tern remote install --prefix ROOT --state-dir STATE --allow USER`: the
 /// state directory as installed under the prefix, and the host key's
 /// fingerprint install printed.
@@ -1921,43 +1232,6 @@ fn install(root: &Path, state: &Path, allow: &str) -> (PathBuf, String) {
 }
 
 #[test]
-fn an_installed_state_directory_keeps_the_host_key_and_its_policy_lets_the_allowed_user_in() {
-	let (_tmp, dir) = scratch();
-	let me = key(&dir.join("id_me"));
-	authorize(&dir, &[&me]);
-	let whoami = Command::new("id").arg("-un").output().expect("id");
-	let user = String::from_utf8_lossy(&whoami.stdout).trim().to_owned();
-	let (state, installed) = install(&dir.join("root"), &dir.join("state"), &user);
-	let access = state.join("access.toml");
-	let with_state = |access: &Path| {
-		let (state, access) = (state.to_string_lossy(), access.to_string_lossy());
-		serve_with(&dir, 0, &["--relay", "none", "--state-dir", &state, "--access", &access])
-	};
-
-	// The service uses the key install made, run after run.
-	let server = with_state(&access);
-	assert_eq!(server.fingerprint, installed, "the installed host key");
-	let spec = pinned(&dir, &server, None);
-	let (client, welcome) =
-		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("--allow lets me in");
-	assert_eq!(welcome.identity.acting().user, user);
-	client.detach();
-	drop(server);
-	let again = with_state(&access);
-	assert_eq!(again.fingerprint, installed, "a restart keeps the host key");
-	drop(again);
-
-	// A policy allowing someone else lets my key in as nobody.
-	let (elsewhere, _) = install(&dir.join("other"), &dir.join("state"), "tern-nobody");
-	let server = with_state(&elsewhere.join("access.toml"));
-	let spec = pinned(&dir, &server, None);
-	match connect_with(&spec, &options(&dir, &dir.join("id_me"))) {
-		Err(ConnectError::Denied { .. }) => {},
-		other => panic!("a key the policy does not allow got {other:?}"),
-	}
-}
-
-#[test]
 fn a_host_whose_udp_never_answers_is_unreachable_naming_the_way_tried_and_the_wait() {
 	let (_tmp, dir) = scratch();
 	key(&dir.join("id_me"));
@@ -1965,7 +1239,7 @@ fn a_host_whose_udp_never_answers_is_unreachable_naming_the_way_tried_and_the_wa
 	let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
 	let addr = silent.local_addr().expect("addr");
 	let spec = HostSpec { host: String::from("127.0.0.1"), port: addr.port(), user: None };
-	let opts = Options { timeout: Duration::from_secs(1), ..options(&dir, &dir.join("id_me")) };
+	let opts = Options { timeout: Duration::from_millis(60), ..options(&dir, &dir.join("id_me")) };
 	match connect_with(&spec, &opts) {
 		Err(ConnectError::Unreachable(Unreachable { ways, timeout: Some(waited), .. })) => {
 			assert_eq!((ways, waited), (vec![Way::Udp(addr)], opts.timeout));

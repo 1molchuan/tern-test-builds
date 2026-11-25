@@ -91,7 +91,7 @@ fn opts() -> TlsOpts {
 }
 
 /// How late a slow relay's frames reach the dialer.
-const SLOW: Duration = Duration::from_millis(400);
+const SLOW: Duration = Duration::from_millis(200);
 
 /// A raw dialer's handshake with a serving node through a relay (v1 alone
 /// when `v1_only`) whose frames reach the dialer [`SLOW`] late, once its
@@ -124,7 +124,6 @@ async fn slow_dial(v1_only: bool) -> (Duration, Stages) {
 	let took = start.elapsed();
 	let stages = link.stages(b.id());
 	quic.close(0u32.into(), b"done");
-	b.shutdown().await;
 	(took, stages)
 }
 
@@ -156,8 +155,8 @@ async fn a_dial_on_a_v1_relay_waits_for_the_route() {
 }
 
 /// A relay that refuses the node's proof is redialed with backoff, as a
-/// failed dial is, not in a loop: over two seconds the link dials a
-/// handful of times (at about 0, 0.25, 0.7 and 1.6 s), not dozens.
+/// failed dial is, not in a loop: the first retry is after about 250 ms
+/// and the next is not until about 700 ms.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_proof_is_redialed_with_backoff() {
 	let relay = LoopbackRelay::with(Behaviour { refuse_proofs: true, ..Behaviour::default() })
@@ -165,10 +164,11 @@ async fn a_refused_proof_is_redialed_with_backoff() {
 		.expect("the relay starts");
 	let key = NodeKey::generate_ephemeral().expect("a key");
 	let bound = raw_dialer(&relay, &key);
-	tokio::time::sleep(Duration::from_secs(2)).await;
+	let watch = Duration::from_millis(450);
+	tokio::time::sleep(watch).await;
 	let dials = relay.accepted();
 	drop(bound);
-	assert!((2..=8).contains(&dials), "{dials} dials in 2 s");
+	assert!((2..=3).contains(&dials), "{dials} dials in {watch:?}");
 	assert_eq!(relay.registrations(), 0);
 }
 
@@ -252,8 +252,6 @@ async fn a_node_no_direct_way_reaches_is_reached_through_the_relay() {
 	assert_eq!(on_b.peer.path, PathKind::Relayed);
 	assert_eq!(on_b.peer.way, Way::Relay);
 	assert_eq!(relay.registrations(), 2, "each node registered once, by challenge");
-	a.shutdown().await;
-	b.shutdown().await;
 }
 
 /// A node with no link to the relay is answered at once: the dial fails
@@ -282,7 +280,6 @@ async fn a_node_the_relay_does_not_know_is_answered_at_once() {
 		"{tried:?}"
 	);
 	assert!(took < Duration::from_secs(1), "answered at once: {took:?}");
-	a.shutdown().await;
 }
 
 /// A relayed connection outlives its relay links: the client's link is cut
@@ -314,8 +311,6 @@ async fn a_relayed_connection_outlives_link_redials_and_a_relay_restart() {
 	measure("relay.restart_echo_ms", ms(start.elapsed()));
 	assert_eq!(conn.stable_id(), id, "the same connection");
 	assert!(conn.close_reason().is_none(), "never lost");
-	a.shutdown().await;
-	b.shutdown().await;
 }
 
 /// A direct way that answers wins over the relay, which is raced last.

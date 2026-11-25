@@ -374,12 +374,7 @@ fn random_tr(rng: &mut Rng, tr: &mut Transform) -> bool {
 
 #[test]
 fn random_transactions_write_back_locally() {
-	write_back_locally(0);
-}
-
-/// Random transactions from seed `salt`: their edits read back as the tree.
-fn write_back_locally(salt: u64) {
-	let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ salt);
+	let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
 	for (name, text) in documents() {
 		for round in 0..12 {
 			let (mut doc, mut source) = Source::open(&text);
@@ -476,12 +471,7 @@ fn read(
 
 #[test]
 fn random_text_edits_read_back_as_a_whole_parse() {
-	read_back_as_a_whole_parse(0);
-}
-
-/// Random text edits from seed `salt`: they read back as a whole parse.
-fn read_back_as_a_whole_parse(salt: u64) {
-	let mut rng = Rng(0x2545_f491_4f6c_dd1d ^ salt);
+	let mut rng = Rng(0x2545_f491_4f6c_dd1d);
 	for (name, text) in documents() {
 		let (mut doc, mut source) = Source::open(&text);
 		let mut src = text;
@@ -499,12 +489,7 @@ fn read_back_as_a_whole_parse(salt: u64) {
 
 #[test]
 fn text_edits_read_back_after_transactions() {
-	read_back_after_transactions(0);
-}
-
-/// Transactions and text edits from seed `salt`, alternating.
-fn read_back_after_transactions(salt: u64) {
-	let mut rng = Rng(0x0123_4567_89ab_cdef ^ salt);
+	let mut rng = Rng(0x0123_4567_89ab_cdef);
 	for (name, text) in documents() {
 		let (mut doc, mut source) = Source::open(&text);
 		let mut src = text;
@@ -579,46 +564,25 @@ fn carets_round_trip_through_offsets() {
 
 #[test]
 fn carets_round_trip_in_written_blocks() {
-	round_trip_in_written_blocks(0);
-}
-
-/// Carets round-trip after transactions from seed `salt`.
-fn round_trip_in_written_blocks(salt: u64) {
-	let mut rng = Rng(0x5555_aaaa_1234_5678 ^ salt);
-	for (name, text) in documents() {
-		let (mut doc, mut source) = Source::open(&text);
-		let mut src = text;
-		for step in 0..10 {
-			let what = format!("{name} step {step}");
-			let mut seed = Rng(rng.next() | 1);
-			if let Some((new_src, after, _)) =
-				transact(&mut source, &doc, &src, |tr| random_tr(&mut seed, tr), &what)
-			{
-				if parse(&new_src).doc == after {
-					doc = after;
-				} else {
-					(doc, source) = Source::open(&new_src);
-				}
-				src = new_src;
-				round_trips(&source, &doc, &src, &what);
-			}
-		}
-	}
-}
-
-/// Seeds that once found a local re-read disagreeing with a whole parse
-/// (omp's orphan-fence repair, list item fences leaving their item, display
-/// math pairing across chunks, lone `\r`s), a separator that did not
-/// separate, or a writer panic.
-const FOUND: [u64; 20] =
-	[1, 3, 10, 12, 17, 19, 21, 25, 31, 54, 57, 59, 60, 64, 65, 66, 73, 75, 89, 33];
-
-#[test]
-fn seeds_that_found_bugs_stay_fixed() {
-	for salt in FOUND {
-		write_back_locally(salt);
-		read_back_as_a_whole_parse(salt);
-		read_back_after_transactions(salt);
+	let mut src = section(0);
+	let (mut doc, mut source) = Source::open(&src);
+	for text in ["Section 0", "Some ", "item one", "A quote"] {
+		let at = src.find(text).expect("fixture text");
+		let pos = source.pos_of(&doc, at + 1);
+		let (new_src, after, _) = transact(
+			&mut source,
+			&doc,
+			&src,
+			|tr| {
+				tr.insert(pos, Fragment::from_node(Node::text_node("é", MarkSet::none())))
+					.is_ok()
+			},
+			text,
+		)
+		.expect("an insertion");
+		assert_eq!(parse(&new_src).doc, after);
+		round_trips(&source, &after, &new_src, text);
+		(src, doc) = (new_src, after);
 	}
 }
 

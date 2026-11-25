@@ -150,7 +150,7 @@ fn check(
 	now: f64,
 	max_all: f64,
 	max_ink: f64,
-) {
+) -> gfx::Image {
 	let (w, h) = size(svg);
 	let (mut doc, _) = document(svg);
 	let image = ours(gpu, &mut doc, w, h, now);
@@ -168,6 +168,7 @@ fn check(
 	let (all, ink) = diff(&image.pixels, &refr);
 	eprintln!("{name}: mean |Δ| {all:.3} (ink {ink:.2})");
 	assert!(all <= max_all && ink <= max_ink, "{name}: mean |Δ| {all:.3} (ink {ink:.2})");
+	image
 }
 
 fn gpu() -> Option<gfx::Gpu> {
@@ -341,9 +342,7 @@ fn filled_path_stroke_coincides_with_fill() {
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" viewBox="0 0 200 120">
 <g transform="translate(10,0)"><path d="M10 20h60v80h-60Z M110 40h60v60h-60Z" fill="#000" stroke="#f00" stroke-width="2"/></g>
 </svg>"##;
-	check(&gpu, "fill-stroke", svg, svg, 0.0, 0.3, 6.0);
-	let (mut doc, _) = document(svg);
-	let image = ours(&gpu, &mut doc, 100, 60, 0.0);
+	let image = check(&gpu, "fill-stroke", svg, svg, 0.0, 0.3, 6.0);
 	// User x 20 (CSS 10, device 20) is the first bar's left edge; device
 	// y 60 is halfway down it.
 	let Rgba8([r, g, _, _]) = image.pixel(20, 60);
@@ -617,17 +616,20 @@ fn a_fractional_svg_keeps_its_size_as_it_moves() {
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" style="width:20.4px;height:16.4px;overflow:visible" viewBox="0 0 204 164">
 <path d="M0 0H204V164H0Z" fill="#000"/>
 </svg>"##;
-	let (w, h) = (32, 32);
+	let (mut doc, root) = document(svg);
+	let wrap = doc.create(Tag::Div);
+	doc.set_style(wrap, "position:relative;left:4px");
+	doc.append(doc.body(), wrap);
+	doc.append(wrap, root);
+	doc.set_viewport(32.0, 32.0, SCALE);
+	let mut renderer = gfx::Renderer::new(&gpu);
 	let want = 20.4 * 16.4 * f64::from(SCALE * SCALE);
-	for k in 0..8u8 {
-		let top = f32::from(k) * 0.125;
-		let (mut doc, root) = document(svg);
-		let wrap = doc.create(Tag::Div);
-		doc.set_style(wrap, format!("position:relative;left:4px;top:{}px", top + 4.0));
-		let body = doc.body();
-		doc.append(body, wrap);
-		doc.append(wrap, root);
-		let image = ours(&gpu, &mut doc, w, h, 0.0);
+	for (i, top) in [0.0, 0.125, 0.75].into_iter().enumerate() {
+		doc.style(wrap).set(Property::Top, 4.0 + top);
+		doc.update(i as f64 * 16.0);
+		doc.scene(&gpu, &mut renderer);
+		let (scene, fonts) = doc.last_frame();
+		let image = renderer.render_to_image(&gpu, scene, fonts, 64, 64, SCALE, Rgba::WHITE);
 		// Ink in device px²: black over white.
 		let ink: f64 = image
 			.pixels

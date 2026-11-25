@@ -38,7 +38,11 @@ use super::{Completion, Prop, Remote, ValueKind, syntax};
 use crate::{agent::Cx, node};
 
 /// How long one evaluation may run.
-const BUDGET: Duration = Duration::from_secs(2);
+const BUDGET: Duration = if cfg!(test) {
+	Duration::from_millis(150)
+} else {
+	Duration::from_secs(2)
+};
 
 /// The VM's memory.
 const MEMORY: usize = 64 << 20;
@@ -184,7 +188,7 @@ impl Repl {
 		let timer = Rc::clone(&shared);
 		lua.set_interrupt(move |_| match timer.deadline.get() {
 			Some(at) if Instant::now() >= at => {
-				Err(fail(format!("timed out: the code ran longer than {} s", BUDGET.as_secs())))
+				Err(fail(format!("timed out: the code ran longer than {} s", BUDGET.as_secs_f32())))
 			},
 			_ => Ok(VmState::Continue),
 		});

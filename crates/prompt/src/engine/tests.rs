@@ -427,26 +427,28 @@ fn a_slow_segment_rests_between_recomputes_for_file_changes() {
 		watch:   Watch { files: &["busy"], ..Watch::NONE },
 		compute: |_| {
 			COUNT.fetch_add(1, Ordering::SeqCst);
-			thread::sleep(Duration::from_millis(200));
+			thread::sleep(Duration::from_millis(50));
 			text("x")
 		},
 	};
 	let dir = tempfile::tempdir().expect("tempdir");
 	let busy = dir.path().join("busy");
 	fs::write(&busy, "0").expect("write");
-	let (engine, wakes) = engine(vec![&BUSY]);
+	let (tx, wakes) = flume::unbounded();
+	let engine =
+		Engine::with_catalog(vec![&BUSY], Wake::Channel(tx), HOLD, Duration::from_millis(10));
 	engine.open(1, vec!["busy".into()]);
 	engine.observe(1, dir.path(), &state(), true);
 	let mut seen = Vec::new();
 	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "busy") == Some("x"));
-	// Changes every 20 ms for 3 s: back to back that is 15 computations; at
-	// most one per five times the 200 ms one takes, it is about 4.
+	// Changes every 5 ms for 700 ms: back to back that is 14 computations; at
+	// most one per five times the 50 ms one takes, it is about 3.
 	let start = Instant::now();
 	let mut n = 0_u32;
-	while start.elapsed() < Duration::from_secs(3) {
+	while start.elapsed() < Duration::from_millis(700) {
 		n += 1;
 		fs::write(&busy, n.to_string()).expect("write");
-		thread::sleep(Duration::from_millis(20));
+		thread::sleep(Duration::from_millis(5));
 	}
 	let count = COUNT.load(Ordering::SeqCst);
 	assert!((2..=6).contains(&count), "computed {count} times");

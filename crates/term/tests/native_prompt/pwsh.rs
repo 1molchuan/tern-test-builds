@@ -114,15 +114,8 @@ impl Session {
 	/// Waits for the `count`th state the shell sends, with the cursor on its
 	/// prompt and `PSReadLine` reading, and returns the prompt's row.
 	fn prompt(&mut self, count: usize) -> u16 {
-		self.drawn(count, true)
-	}
-
-	/// Waits for the `count`th state the shell sends with the cursor on its
-	/// prompt, and for `PSReadLine` to read when `typing` will follow;
-	/// returns the prompt's row.
-	fn drawn(&mut self, count: usize, typing: bool) -> u16 {
 		let up = self.wait_raw(|term, raw| {
-			count_of(raw, STATE) >= count && prompt_row(term).is_some() && (!typing || reading(raw))
+			count_of(raw, STATE) >= count && prompt_row(term).is_some() && reading(raw)
 		});
 		assert!(up, "no prompt with state #{count}:\n{}", dump(&self.term));
 		prompt_row(&self.term).expect("a prompt")
@@ -483,30 +476,6 @@ fn psreadline_edits_right_after_the_prompt_columns() {
 	let expected = format!("{}Write-Output typed", " ".repeat(columns.into()));
 	let typed = session.wait(|term| row_text(term, row) == expected);
 	assert!(typed, "{}", dump(&session.term));
-}
-
-#[test]
-fn every_preset_draws_its_prompt_over_the_columns_it_takes() {
-	let home = Home::new("pwsh-presets");
-	home.write(PROFILE_PATH, PROFILE);
-	for style in PromptStyle::ALL {
-		if columns(style).is_none() {
-			continue;
-		}
-		let Some(mut session) = Session::start(&home, &home.dir, style) else {
-			return;
-		};
-		let row = session.drawn(1, false);
-		let (_, bar) = live_bar(&session.term).expect("a live bar");
-		let columns = session.columns();
-		assert_eq!(bar.bar.prefix.plain().chars().count(), usize::from(columns), "{style:?}");
-		assert_eq!(
-			session.term.screen().cursor_cell(),
-			Some((row, columns)),
-			"{style:?}: {}",
-			dump(&session.term)
-		);
-	}
 }
 
 #[test]

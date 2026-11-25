@@ -663,10 +663,22 @@ impl Client {
 		window: &str,
 		attach: Attach,
 	) -> io::Result<(Self, Welcome)> {
+		Self::connect_window_within(socket, window, attach, HANDSHAKE)
+	}
+
+	/// [`Client::connect_window`], giving each hello at least `handshake`
+	/// to be welcomed.
+	#[cfg(native)]
+	fn connect_window_within(
+		socket: &Path,
+		window: &str,
+		attach: Attach,
+		handshake: Duration,
+	) -> io::Result<(Self, Welcome)> {
 		let _span =
 			tracing::debug_span!("daemon_connect", path = %socket.display(), ?attach).entered();
 		let deadline = Instant::now() + UPGRADE;
-		let mut wait = HANDSHAKE;
+		let mut wait = handshake;
 		loop {
 			let stream = transport::connect(socket)?;
 			match Self::handshake(stream, ClientKind::Window, window, attach, wait) {
@@ -677,7 +689,7 @@ impl Client {
 					thread::sleep(Duration::from_millis(50));
 					wait = deadline
 						.saturating_duration_since(Instant::now())
-						.max(HANDSHAKE);
+						.max(handshake);
 				},
 				attached => return attached,
 			}

@@ -519,7 +519,11 @@ fn each_refusal_is_logged_with_its_cause_and_key_but_sounds_the_same_to_the_peer
 				},
 				host:        String::from("test"),
 				connections: Connections {
-					gate:  Gate::new(GateOpts { max_pending: 1, ..GateOpts::default() }),
+					gate:  Gate::new(GateOpts {
+						max_pending: 1,
+						deny_delay: BRIEF_DENY,
+						..GateOpts::default()
+					}),
 					whois: Arc::new(Semaphore::new(1)),
 				},
 				updates:     Updates { takes: None, restart: Restart::default() },
@@ -732,6 +736,10 @@ fn the_system_service_installs_no_build_a_client_names() {
 	assert!(user.wanted(lent()).is_err());
 }
 
+/// How long the services these tests run hold back a denial: as long for
+/// every cause, and brief.
+const BRIEF_DENY: Duration = Duration::from_millis(50);
+
 /// A user's own service in `dir` letting `listed` in, and its host key.
 fn letting_in(dir: &Path, listed: &proof::ssh::Credential) -> (Arc<Server>, NodeKey) {
 	forwarding(dir, listed, Forward::Any)
@@ -760,7 +768,11 @@ fn forwarding(
 		},
 		host:        String::from("test"),
 		connections: Connections {
-			gate:  Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
+			gate:  Gate::new(GateOpts {
+				max_pending: 4,
+				deny_delay: BRIEF_DENY,
+				..GateOpts::default()
+			}),
 			whois: Arc::new(Semaphore::new(1)),
 		},
 		updates:     Updates { takes: None, restart: Restart::default() },
@@ -1134,7 +1146,11 @@ fn a_fresh_device_pairs_once_with_a_code_and_reconnects_without_it() {
 		},
 		host:        String::from("test"),
 		connections: Connections {
-			gate:  Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
+			gate:  Gate::new(GateOpts {
+				max_pending: 4,
+				deny_delay: BRIEF_DENY,
+				..GateOpts::default()
+			}),
 			whois: Arc::new(Semaphore::new(1)),
 		},
 		updates:     Updates { takes: None, restart: Restart::default() },

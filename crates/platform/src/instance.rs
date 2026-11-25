@@ -230,7 +230,11 @@ mod imp {
 
 	/// How long a launch waits for the primary to take it: a busy main
 	/// thread answers late, a stuck or gone one never.
-	const ANSWER_WAIT: Duration = Duration::from_secs(3);
+	const ANSWER_WAIT: Duration = if cfg!(test) {
+		Duration::from_millis(300)
+	} else {
+		Duration::from_secs(3)
+	};
 
 	/// How long a launch waits for a primary that still starts ([`STARTING`]).
 	const START_WAIT: Duration = Duration::from_secs(20);

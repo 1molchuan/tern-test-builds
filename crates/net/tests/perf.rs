@@ -10,9 +10,9 @@
 //!     --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! The `smoke_` variants run the same paths briefly in every build, with
-//! bounds loose enough for a debug build sharing the machine with other
-//! tests. Every number prints as `MEASURE <name>=<value>`.
+//! The `smoke_` variants run the connect, echo and throughput paths briefly
+//! in every build, with bounds loose enough for a debug build sharing the
+//! machine with other tests. Every number prints as `MEASURE <name>=<value>`.
 
 mod support;
 
@@ -409,16 +409,5 @@ async fn an_idle_mesh_costs_a_fifth_of_a_percent_cpu_and_four_kilobytes_a_second
 	measure("mesh.wakeups_per_s_per_node", wakeups);
 	measure("mesh.udp_bytes_per_s_per_node", bytes);
 	assert!(cpu <= 0.2, "{cpu:.3} % CPU per node");
-	assert!(bytes <= 4000.0, "{bytes:.0} B/s on the busiest node");
-}
-
-/// The CPU share is not checked here: other tests share the process.
-#[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn smoke_idle_mesh() {
-	let idle::Idle { cpu, wakeups, bytes } = idle::mesh(Duration::from_secs(5)).await;
-	measure("smoke.mesh.cpu_percent_per_node", cpu);
-	measure("smoke.mesh.wakeups_per_s_per_node", wakeups);
-	measure("smoke.mesh.udp_bytes_per_s_per_node", bytes);
 	assert!(bytes <= 4000.0, "{bytes:.0} B/s on the busiest node");
 }

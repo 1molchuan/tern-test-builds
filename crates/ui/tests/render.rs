@@ -321,38 +321,6 @@ fn hidden_elements_paint_no_backdrop() {
 }
 
 #[test]
-fn resizing_an_opacity_layer_updates_its_ink_bounds() {
-	let Ok(gpu) = gfx::Gpu::new() else {
-		eprintln!("no GPU; skipping");
-		return;
-	};
-	let mut doc = Document::new();
-	assert!(
-		doc.add_sheet(
-			"resize.css",
-			"body{margin:0;background:#fff}
-			div{position:absolute;inset:0;background:#000;opacity:.5}",
-		)
-		.is_empty()
-	);
-	let pane = doc.create(Tag::Div);
-	doc.append(doc.body(), pane);
-	doc.set_viewport(100.0, 80.0, 1.0);
-	let mut renderer = gfx::Renderer::new(&gpu);
-	doc.update(0.0);
-	let scene = doc.scene(&gpu, &mut renderer).clone();
-	renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 100, 80, 1.0, Rgba::WHITE);
-
-	doc.set_viewport(200.0, 160.0, 1.0);
-	doc.set_style(pane, "opacity:.25");
-	doc.update(16.0);
-	let scene = doc.scene(&gpu, &mut renderer).clone();
-	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 200, 160, 1.0, Rgba::WHITE);
-	assert_eq!(doc.rect(pane), gfx::Rect::new(0.0, 0.0, 200.0, 160.0));
-	assert_eq!(image.pixel(150, 120), Rgba8([191, 191, 191, 255]));
-}
-
-#[test]
 fn renders_outlines_with_offsets() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");

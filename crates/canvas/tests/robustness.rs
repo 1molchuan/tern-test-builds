@@ -28,6 +28,7 @@ use stencil_thread::{Builder, Qos};
 const INK_POINTS: usize = 1_000_000;
 /// Groups nested in a chain.
 const NESTING: usize = 10_000;
+const NESTED_ROOT: usize = 1_000;
 
 /// Runs `f` on its own thread, failing when it takes more than `secs`.
 fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -97,7 +98,7 @@ fn edited(shape: &Shape, edit: impl FnOnce(&mut Value)) -> String {
 
 /// A snapshot's JSON holding every adversarial record, in the sketch look
 /// (hachure fills).
-fn adversarial() -> Vec<u8> {
+fn adversarial(ink_points: usize, waypoints: i32, nesting: usize) -> Vec<u8> {
 	let mut parts = Vec::new();
 	// A page-sized filled box with a huge stroke and a huge label.
 	parts.push(edited(&shape(1, geo(1.0, 1.0, "huge")), |v| {
@@ -148,7 +149,7 @@ fn adversarial() -> Vec<u8> {
 			v["props"]["stroke"]["width"] = json!(1e300);
 		},
 	));
-	let waypoints = (0..50_000)
+	let waypoints = (0..waypoints)
 		.map(|k| DVec2::new(f64::from(k) * 1e15, -f64::from(k) * 1e15))
 		.collect();
 	parts.push(edited(
@@ -194,8 +195,8 @@ fn adversarial() -> Vec<u8> {
 		),
 		|_| {},
 	));
-	// A million-point stroke, its size beyond f32.
-	let points: Arc<[InkPoint]> = (0..INK_POINTS)
+	// An ink stroke with its size beyond f32.
+	let points: Arc<[InkPoint]> = (0..ink_points)
 		.map(|k| InkPoint { x: (k % 1000) as f32, y: (k / 1000) as f32, pressure: 0.5 })
 		.collect();
 	let stroke_shape = shape(
@@ -221,17 +222,28 @@ fn adversarial() -> Vec<u8> {
 		"\"size\":1e300",
 		1,
 	));
-	// Groups nested 10k deep around one box.
-	let first = 1_000;
-	for k in 0..NESTING {
-		let mut group = shape((first + k) as u64, Kind::Group);
-		group.x = 1.0;
-		group.parent = (k > 0).then(|| Id((first + k - 1) as u64));
-		parts.push(serde_json::to_string(&group).unwrap());
-	}
-	let mut leaf = shape((first + NESTING) as u64, geo(10.0, 10.0, "deep"));
-	leaf.parent = Some(Id((first + NESTING - 1) as u64));
-	parts.push(serde_json::to_string(&leaf).unwrap());
+	parts.extend(nested_groups(nesting));
+	snapshot_json(&parts)
+}
+
+fn nested_groups(depth: usize) -> impl Iterator<Item = String> {
+	(0..=depth).map(move |k| {
+		let id = (NESTED_ROOT + k) as u64;
+		let kind = if k == depth {
+			geo(10.0, 10.0, "deep")
+		} else {
+			Kind::Group
+		};
+		let mut record = shape(id, kind);
+		if k < depth {
+			record.x = 1.0;
+		}
+		record.parent = (k > 0).then(|| Id(id - 1));
+		serde_json::to_string(&record).unwrap()
+	})
+}
+
+fn snapshot_json(parts: &[String]) -> Vec<u8> {
 	format!(
 		r#"{{"format":1,"meta":{{"look":"sketch"}},"shapes":[{}],"assets":[]}}"#,
 		parts.join(",")
@@ -241,7 +253,9 @@ fn adversarial() -> Vec<u8> {
 
 #[test]
 fn adversarial_snapshots_decode_into_the_documented_ranges() {
-	let snapshot = within(30, || Snapshot::from_json(&adversarial()).expect("decodes"));
+	let snapshot = within(30, || {
+		Snapshot::from_json(&adversarial(INK_POINTS, 50_000, NESTING)).expect("decodes")
+	});
 	assert_eq!(snapshot.shapes.len(), 8 + NESTING + 1);
 	let max_coord = sanitize::MAX_COORD;
 	for shape in &snapshot.shapes {
@@ -270,7 +284,7 @@ fn adversarial_snapshots_decode_into_the_documented_ranges() {
 #[test]
 fn adversarial_documents_load_render_prepare_and_round_trip() {
 	within(50, || {
-		let snapshot = Snapshot::from_json(&adversarial()).expect("decodes");
+		let snapshot = Snapshot::from_json(&adversarial(1_024, 64, 128)).expect("decodes");
 		let doc = Doc::new(snapshot);
 		let mut fonts = fonts();
 		for shape in doc.records().shapes() {
@@ -303,9 +317,10 @@ fn adversarial_documents_load_render_prepare_and_round_trip() {
 #[test]
 fn deep_nesting_rasterizes() {
 	within(50, || {
-		let snapshot = Snapshot::from_json(&adversarial()).expect("decodes");
+		let groups: Vec<_> = nested_groups(NESTING).collect();
+		let snapshot = Snapshot::from_json(&snapshot_json(&groups)).expect("decodes");
 		let doc = Doc::new(snapshot);
-		let root = Id(1_000);
+		let root = Id(NESTED_ROOT as u64);
 		let png =
 			export::png(&doc, Some(&[root]), false, &Options::default(), &mut fonts(), 1.0).unwrap();
 		assert!(png.starts_with(b"\x89PNG"));

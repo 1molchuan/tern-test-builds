@@ -195,7 +195,9 @@ fn retained_svg_replays_at_new_resolution_without_rebuilding() {
 		let svg = Svg::new(Arc::clone(&tree));
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, Rect::new(0.0, 0.0, 160.0, 96.0), None);
-		for zoom in [1u32, 16] {
+		// Keep the higher zoom for the tight comparison of resampled tiles.
+		let enlarged = if name == "patterns" { 16 } else { 4 };
+		for zoom in [1u32, enlarged] {
 			let (w, h) = (160 * zoom, 96 * zoom);
 			let actual =
 				renderer.render_to_image(&gpu, &scene, &mut NoText, w, h, zoom as f32, Rgba::WHITE);

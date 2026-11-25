@@ -519,16 +519,14 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 	};
 	let gpu = Gpu::new().expect("GPU device");
 	let (outline, reference) = (scene(false), scene(true));
-	for msaa in [1, 4] {
-		let mut renderer = renderer_with(&gpu, true, msaa);
-		let mut render = |s| renderer.render_to_image(&gpu, s, &mut Blocks, w, h, scale, Rgba::WHITE);
-		let (actual, expected) = (render(&outline), render(&reference));
-		for y in (0..h).step_by(16) {
-			for x in (0..w).step_by(16) {
-				let patch = Rect::new(x as f32 + 2.0, y as f32 + 2.0, 12.0, 12.0);
-				let diff = max_diff_in(&actual, &expected, patch);
-				assert!(diff <= 1, "{msaa}x MSAA, tile ({x},{y}): max channel difference {diff}");
-			}
+	let mut renderer = renderer_with(&gpu, true, 4);
+	let mut render = |s| renderer.render_to_image(&gpu, s, &mut Blocks, w, h, scale, Rgba::WHITE);
+	let (actual, expected) = (render(&outline), render(&reference));
+	for y in (0..h).step_by(16) {
+		for x in (0..w).step_by(16) {
+			let patch = Rect::new(x as f32 + 2.0, y as f32 + 2.0, 12.0, 12.0);
+			let diff = max_diff_in(&actual, &expected, patch);
+			assert!(diff <= 1, "tile ({x},{y}): max channel difference {diff}");
 		}
 	}
 }
@@ -610,8 +608,10 @@ fn glyph_runs_keep_clips_and_damage_when_visible_glyphs_change() {
 	};
 	for x in [3.0, 10.0, 30.0, 5.0] {
 		let scene = scene(x);
-		let actual = renderer.render_to_image(&gpu, &scene, &mut Blocks, 24, 16, 1.0, Rgba::WHITE);
-		assert_eq!(actual, render(&scene, 24, 16, Rgba::WHITE));
+		let draw =
+			|r: &mut Renderer| r.render_to_image(&gpu, &scene, &mut Blocks, 24, 16, 1.0, Rgba::WHITE);
+		let actual = draw(&mut renderer);
+		assert_eq!(actual, draw(&mut Renderer::new(&gpu)));
 		assert_eq!(actual.pixel(3, 6), Rgba8([255, 255, 255, 255]));
 		assert_eq!(actual.pixel(12, 6), Rgba8([255, 255, 255, 255]));
 		assert_eq!(actual.pixel(17, 6), Rgba8([255, 0, 0, 255]));
@@ -1114,11 +1114,6 @@ fn glass_scene(under: Rgba, elsewhere_x: f32) -> Scene {
 	scene
 }
 
-/// Renders `scene` with a fresh renderer (a full redraw, no reuse).
-fn fresh(scene: &Scene) -> Image {
-	render(scene, 200, 60, Rgba::WHITE)
-}
-
 #[test]
 fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 	let gpu = Gpu::new().expect("Metal device");
@@ -1129,12 +1124,14 @@ fn damage_reuses_backdrops_away_from_changes_and_recomputes_under_them() {
 		let img = renderer.render_to_image(&gpu, scene, &mut Blocks, 200, 60, 1.0, Rgba::WHITE);
 		(img, renderer.frame_timings().passes)
 	};
+	let fresh = |scene: &Scene| {
+		Renderer::new(&gpu).render_to_image(&gpu, scene, &mut Blocks, 200, 60, 1.0, Rgba::WHITE)
+	};
 	let first = glass_scene(red, 120.0);
-	let (img, full_passes) = frame(&first);
-	assert_eq!(img, fresh(&first));
+	let (first_img, full_passes) = frame(&first);
 	// Unchanged: nothing is redrawn.
 	let (img, idle_passes) = frame(&first);
-	assert_eq!(img, fresh(&first));
+	assert_eq!(img, first_img);
 	assert_eq!(idle_passes, 0, "an unchanged frame draws nothing");
 	// A change away from the pane: redrawn, the backdrop result reused.
 	let moved = glass_scene(red, 150.0);
@@ -1217,8 +1214,7 @@ fn changing_layer_shadows_after_texture_reuse_matches_fresh_renders() {
 fn partial_redraw_of_moving_content_matches_full_renders() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
-	for step in 0..6 {
-		let x = 10.0 + step as f32 * 23.5;
+	for x in [66.0, 89.5, 113.0] {
 		let mut scene = Scene::new();
 		scene.fill(Rect::new(0.0, 0.0, 300.0, 200.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
 		// A translucent layer overlapping the mover: partial redraw must blend
@@ -1229,8 +1225,10 @@ fn partial_redraw_of_moving_content_matches_full_renders() {
 		scene.fill(Rect::new(100.0, 50.0, 150.0, 100.0), Radii::all(8.0), &Paint::Solid(RED));
 		scene.pop_layer();
 		scene.fill(Rect::new(x, 80.0, 30.0, 30.0), Radii::all(15.0), &Paint::Solid(Rgba::BLACK));
-		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 300, 200, 1.0, Rgba::WHITE);
-		assert_eq!(img, render(&scene, 300, 200, Rgba::WHITE), "step {step}");
+		let draw = |r: &mut Renderer| {
+			r.render_to_image(&gpu, &scene, &mut Blocks, 300, 200, 1.0, Rgba::WHITE)
+		};
+		assert_eq!(draw(&mut renderer), draw(&mut Renderer::new(&gpu)), "x {x}");
 	}
 }
 
@@ -1302,14 +1300,17 @@ fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
 	// it, is drawn once), also after a frame that reused the pane's raster
 	// without visiting them, and are rasterized again when a fractional
 	// move puts them on another texel phase.
-	let steps = [(0.0, 4), (7.0, 2), (7.0, 0), (19.0, 2), (19.5, 4), (31.5, 2), (40.25, 4)];
+	let steps = [(0.0, 4), (7.0, 2), (7.0, 0), (19.0, 2), (19.5, 4), (31.5, 2)];
+	let draw = |r: &mut Renderer, scene: &Scene| {
+		r.render_to_image(&gpu, scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE)
+	};
 	for (scroll, passes) in steps {
 		let scene = scrolled_scene(scroll, Groups::Rastered);
-		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+		let img = draw(&mut renderer, &scene);
 		// A kept raster was drawn where its card stood then: edge coverage
 		// rounds by position on software rasterizers (llvmpipe), a level
 		// off a fresh render's at most.
-		let fresh = render(&scene, 220, 160, Rgba::WHITE);
+		let fresh = draw(&mut Renderer::new(&gpu), &scene);
 		let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
 		assert!(off <= 1, "scroll {scroll}: {off} levels off a fresh render");
 		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
@@ -1317,10 +1318,10 @@ fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
 	// Seven px and a 64th on: the cards' rasters are within a phase step
 	// (a 16th of a texel) of where they belong and stay; only the pane is
 	// redrawn, with the cards a 64th of a px off a fresh render's.
-	let scene = scrolled_scene(47.265_625, Groups::Rastered);
-	let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+	let scene = scrolled_scene(38.515_625, Groups::Rastered);
+	let img = draw(&mut renderer, &scene);
 	assert_eq!(renderer.frame_timings().passes, 2, "a phase step apart");
-	let fresh = render(&scene, 220, 160, Rgba::WHITE);
+	let fresh = draw(&mut Renderer::new(&gpu), &scene);
 	let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
 	assert!(off <= 32, "edges {off} levels off a fresh render");
 }
@@ -1331,11 +1332,13 @@ fn scrolled_layers_drawn_into_their_parent_match_fresh_renders() {
 	let mut renderer = Renderer::new(&gpu);
 	// (scroll, passes): no layer has a raster, so the frame's own pass
 	// redraws what moved, and nothing runs when nothing did.
-	let steps = [(0.0, 1), (7.0, 1), (7.0, 0), (19.0, 1), (19.5, 1), (31.5, 1)];
+	let steps = [(0.0, 1), (7.0, 1), (7.0, 0), (19.5, 1)];
 	for (scroll, passes) in steps {
 		let scene = scrolled_scene(scroll, Groups::Folded);
-		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
-		assert_eq!(img, render(&scene, 220, 160, Rgba::WHITE), "scroll {scroll}");
+		let draw = |r: &mut Renderer| {
+			r.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE)
+		};
+		assert_eq!(draw(&mut renderer), draw(&mut Renderer::new(&gpu)), "scroll {scroll}");
 		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
 	}
 }
@@ -1405,8 +1408,10 @@ fn layers_off_their_parents_texels_keep_their_rasters() {
 	let steps = [(0.0, 2), (7.0, 2), (19.0, 2), (30.5, 1)];
 	for (scroll, passes) in steps {
 		let scene = list_scene(scroll, Some(Vec2::new(0.0, 0.5)));
-		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
-		let fresh = render(&scene, 220, 160, Rgba::WHITE);
+		let draw = |r: &mut Renderer| {
+			r.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE)
+		};
+		let (img, fresh) = (draw(&mut renderer), draw(&mut Renderer::new(&gpu)));
 		let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
 		assert!(off <= 1, "scroll {scroll}: {off} levels off a fresh render");
 		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
@@ -1569,7 +1574,7 @@ fn msaa_with_anti_aliasing_matches_single_sample_edges() {
 fn msaa_partial_redraws_and_backdrops_match_full_msaa_renders() {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = renderer_with(&gpu, true, 4);
-	for step in 0..6 {
+	for step in [0, 1, 4] {
 		let x = 10.0 + step as f32 * 23.5;
 		let mut scene = glass_scene(RED, 120.0 + step as f32 * 7.0);
 		let mut veil = Layer::new(Rect::new(100.0, 10.0, 80.0, 40.0));

@@ -104,17 +104,28 @@ fn changing_the_outline_redraws_the_cached_layer() {
 	let red = Rgba::new(1.0, 0.0, 0.0, 1.0);
 	let square = Rect::new(10.0, 10.0, 6.0, 6.0);
 	let blue = Rgba::new(0.0, 0.0, 1.0, 1.0);
-	for (radius, color) in [(2.0, GREEN), (2.0, GREEN), (2.0, blue), (3.0, blue), (2.0, GREEN)] {
-		let scene = outlined(square, red, radius, color);
-		let expected = render(&mut Renderer::new(&gpu), &gpu, &scene, 1.0);
+	let green_pixel = Rgba8([0, 255, 0, 255]);
+	let blue_pixel = Rgba8([0, 0, 255, 255]);
+	for (radius, color, edge) in [
+		(2, GREEN, green_pixel),
+		(2, GREEN, green_pixel),
+		(2, blue, blue_pixel),
+		(3, blue, blue_pixel),
+		(2, GREEN, green_pixel),
+	] {
+		let scene = outlined(square, red, radius as f32, color);
 		let actual = render(&mut renderer, &gpu, &scene, 1.0);
+		let outlined = 10 - radius..16 + radius;
 		for y in 0..SIZE {
 			for x in 0..SIZE {
-				assert_eq!(
-					actual.pixel(x, y),
-					expected.pixel(x, y),
-					"radius {radius} {color:?} at {x},{y}"
-				);
+				let expected = if (10..16).contains(&x) && (10..16).contains(&y) {
+					Rgba8([255, 0, 0, 255])
+				} else if outlined.contains(&x) && outlined.contains(&y) {
+					edge
+				} else {
+					CLEAR
+				};
+				assert_eq!(actual.pixel(x, y), expected, "radius {radius} {color:?} at {x},{y}");
 			}
 		}
 	}

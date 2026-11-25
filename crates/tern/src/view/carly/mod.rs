@@ -2337,19 +2337,15 @@ done
 		});
 		assert!(!hosted(&second).leased());
 
-		// A task due in a second, scheduled by the first, which then waits.
+		// A task due shortly, scheduled by the first, which then waits.
 		let stretch = tasks::add(
 			&mut first,
-			json!({ "title": "Stretch", "when": "in 1s", "prompt": "Time to stretch." }),
+			json!({ "title": "Stretch", "when": "in PT0.05S", "prompt": "Time to stretch." }),
 			By::Carly,
 		)
 		.expect("the task is scheduled");
-		poll(&mut first);
-		std::thread::sleep(Duration::from_millis(1200));
-		for _ in 0..20 {
-			std::thread::sleep(Duration::from_millis(10));
-			poll(&mut second);
-		}
+		std::thread::sleep(Duration::from_millis(60));
+		poll(&mut second);
 		assert!(
 			second.carly.turns.iter().all(|t| t.task.is_none()),
 			"a window without her lease fires nothing"

@@ -494,7 +494,7 @@ fn process_results_surface_through_ready() {
 		tern.process.run({"sh", "-c", "cat; echo err >&2; exit 3"}, {stdin = "in", env = {X = "1"}}, function(r)
 			result = r
 		end)
-		tern.process.run({"sh", "-c", "sleep 5"}, {timeout_ms = 50}, function(r) slow = r end)
+		tern.process.run({"sleep", "5"}, {timeout_ms = 50}, function(r) slow = r end)
 		"#,
 	)
 	.unwrap();

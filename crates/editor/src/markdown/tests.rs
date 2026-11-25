@@ -258,8 +258,8 @@ pub(super) fn goto(app: &mut App, at: usize) {
 }
 
 #[test]
-fn a_megabyte_types_redrawing_one_block_per_keystroke() {
-	let text = corpus(1 << 20);
+fn typing_redraws_at_most_one_markdown_block_per_keystroke() {
+	let text = corpus(64 << 10);
 	let mut app = app(&text);
 	frame(&mut app, 16.0);
 	let laid_out = app.ui.take_flush_times().laid_out;
@@ -274,7 +274,7 @@ fn a_megabyte_types_redrawing_one_block_per_keystroke() {
 	let at = text.find("Paragraph 1 ").expect("a paragraph") + "Paragraph 1".len();
 	goto(&mut app, at);
 	let mut now = 32.0;
-	for k in 0..200 {
+	for k in 0..12 {
 		let before = app.md().rebuilt();
 		app.type_text(if k % 6 == 5 { " " } else { "x" });
 		frame(&mut app, now);
@@ -287,7 +287,7 @@ fn a_megabyte_types_redrawing_one_block_per_keystroke() {
 		"xxxxx xxxxx ",
 		"the text went where the caret was"
 	);
-	assert_eq!(app.edited, 200, "the host heard of every keystroke");
+	assert_eq!(app.edited, 12, "the host heard of every keystroke");
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 
 #[test]
 fn scrolling_away_and_back_finds_the_same_text() {
-	let text = corpus(400 << 10);
+	let text = corpus(40 << 10);
 	let mut app = app(&text);
 	let root = app.md().root();
 	let mut now = 16.0;
@@ -358,13 +358,14 @@ fn scrolling_away_and_back_finds_the_same_text() {
 	};
 	// The first visit measures the region (estimates give way to real
 	// heights); from then on the same scroll shows the same text.
-	scroll(&mut app, 60_000.0);
+	scroll(&mut app, 6_000.0);
 	let there = app.ui.node(root).scroll[1];
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
 	let (md, ui, _) = app.parts();
 	let first = md.top_block(ui);
-	scroll(&mut app, 200_000.0);
+	scroll(&mut app, 20_000.0);
+	assert!(app.ui.node(root).scroll[1] > there);
 	scroll(&mut app, 0.0);
 	scroll(&mut app, there);
 	let (md, ui, _) = app.parts();

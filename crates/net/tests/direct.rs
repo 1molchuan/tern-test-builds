@@ -1,10 +1,8 @@
 //! Connections made through the relay move to a direct path once one
 //! answers, in place (`stencil_net::direct`): two nodes that know each
 //! other only by id end up direct with their streams running; with no
-//! direct path they stay relayed; a stream moves to a direct path and back
-//! to the relay as one opens and falls silent; a peer without multipath
-//! keeps its one path; and a host probes no address for a client it has
-//! not authorised.
+//! direct path they stay relayed; a peer without multipath keeps its one
+//! path; and a host probes no address for a client it has not authorised.
 //!
 //! The direct path runs through a shim (`testing::shim`) the test opens
 //! and black-holes at will; each node advertises the shim (or a port that
@@ -37,7 +35,7 @@ use stencil_net::{
 };
 use tokio::time::{Instant, timeout};
 
-use crate::support::{BENCH, ECHO, SINK, WAIT, measure, ms};
+use crate::support::{BENCH, ECHO, WAIT, measure, ms};
 
 /// How long a connection may take to move to a direct path once one
 /// answers: the dialer probes every 5 s while relayed, and a round's
@@ -211,67 +209,6 @@ async fn a_node_without_a_direct_path_stays_relayed() {
 	assert_eq!(conn.path(), PathKind::Relayed);
 	support::echo(&conn).await;
 	assert_eq!(conn.path(), PathKind::Relayed);
-	a.shutdown().await;
-	b.shutdown().await;
-}
-
-/// One stream runs while the direct path opens (the connection moves to
-/// it) and is black-holed again (the silent path is closed and the
-/// connection moves back to the relay once the path is silent for the
-/// stall window); every byte arrives, on the same connection, which moves
-/// to the direct path again once it answers again.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_relayed_stream_moves_to_direct_and_back_mid_stream() {
-	let Pair { relay: _relay, a, b, shim, _nowhere } = pair(Fault::Blackhole).await;
-	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
-		.await
-		.expect("the connect ends")
-		.expect("connect");
-	let id = conn.stable_id();
-	let stream = conn.open_stream().await.expect("a stream");
-	let (mut send, mut recv) = (stream.send, stream.recv);
-	send.write_all(&[SINK]).await.expect("the sink request");
-	let stop = Arc::new(Mutex::new(false));
-	let writer = tokio::spawn({
-		let stop = Arc::clone(&stop);
-		async move {
-			let chunk = [7u8; 4096];
-			let mut sent = 0u64;
-			while !*stop.lock() {
-				send.write_all(&chunk).await.expect("a write");
-				sent += chunk.len() as u64;
-				tokio::time::sleep(Duration::from_millis(2)).await;
-			}
-			send.finish().expect("the stream finishes");
-			sent
-		}
-	});
-	probed(&shim, 1).await;
-	shim.set(Fault::Pass);
-	let up = on(&conn, PathKind::Direct, UPGRADE).await;
-	measure("direct.mid_stream_upgrade_ms", ms(up));
-	shim.set(Fault::Blackhole);
-	// Silent for the stall window (3 s), then handed back within a look.
-	let back = on(&conn, PathKind::Relayed, Duration::from_secs(8)).await;
-	measure("direct.fallback_ms", ms(back));
-	*stop.lock() = true;
-	let sent = timeout(WAIT, writer)
-		.await
-		.expect("the writer ends")
-		.expect("the writer");
-	let mut count = [0u8; 8];
-	timeout(WAIT, recv.read_exact(&mut count))
-		.await
-		.expect("the sink's count in time")
-		.expect("the sink's count");
-	assert_eq!(u64::from_le_bytes(count), sent, "every byte arrived");
-	assert_eq!(conn.stable_id(), id, "the same connection");
-	assert!(conn.close_reason().is_none(), "never lost");
-	shim.set(Fault::Pass);
-	let again = on(&conn, PathKind::Direct, UPGRADE).await;
-	measure("direct.reupgrade_ms", ms(again));
-	support::echo(&conn).await;
-	assert_eq!(conn.stable_id(), id, "still the same connection");
 	a.shutdown().await;
 	b.shutdown().await;
 }

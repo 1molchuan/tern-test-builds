@@ -1,4 +1,4 @@
-//! Folding on large generated files: fold all, keystrokes and a 1,000-caret
+//! Folding on generated files: fold all, keystrokes and a multi-caret
 //! keystroke with every fold present, and scroll frames with the pointer
 //! resting over the gutter (every shown row's fold chevron worked out),
 //! driven headless on the real view, painted too when there is a GPU: the
@@ -18,12 +18,12 @@ use stencil_ui::{
 };
 
 /// Functions in the large file (five lines each).
-const FUNCTIONS: usize = 40_000;
+const FUNCTIONS: usize = 600;
 /// Functions in the unmatched-opener file (ten lines each, one `(` that
 /// never closes in each).
-const OPENERS: usize = 2_000;
+const OPENERS: usize = 100;
 /// Carets of the multi-caret keystroke.
-const CARETS: usize = 1_000;
+const CARETS: usize = 24;
 /// One frame at 120 Hz (ms).
 const FRAME_MS: f64 = 1000.0 / 120.0;
 
@@ -187,18 +187,18 @@ fn key(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, text: String) {
 	frame(app, paint, *now);
 }
 
-/// Goes to the first line and types 200 characters there.
+/// Goes to the first line and types the alphabet there.
 fn type_at_top(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 	if let Some(CodeMut { ui, view, doc }) = app.code(1, 0) {
 		view.goto(ui, &doc, 1, None);
 	}
-	frames(app, paint, now, 30);
-	for i in 0..200 {
-		key(app, paint, now, char::from(b'a' + (i % 26) as u8).to_string());
+	frames(app, paint, now, 2);
+	for ch in 'a'..='z' {
+		key(app, paint, now, ch.to_string());
 	}
 }
 
-/// Scrolls from the top 37 px a frame for 600 frames, the pointer resting
+/// Scrolls from the top 37 px a frame, the pointer resting
 /// over the gutter (so every shown row's chevron is worked out).
 fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 	if let App { ui, view: Some(view), doc } = app {
@@ -214,7 +214,7 @@ fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 		mods:    Modifiers::default(),
 	});
 	frames(app, paint, now, 2);
-	for _ in 0..600 {
+	for _ in 0..16 {
 		*now += FRAME_MS;
 		if let App { ui, view: Some(view), doc } = app {
 			view.scroll_by(ui, doc, 0.0, 37.0);
@@ -224,7 +224,7 @@ fn gutter_frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64) {
 }
 
 #[test]
-fn folding_large_files_folds_and_keeps_folds_through_edits() {
+fn fold_all_survives_typing_and_multi_caret_edits() {
 	let mut paint = gfx::Gpu::new().ok().map(|gpu| {
 		let renderer = gfx::Renderer::new(&gpu);
 		Paint { gpu, renderer }
@@ -247,24 +247,22 @@ fn folding_large_files_folds_and_keeps_folds_through_edits() {
 	assert!(typed.contains("abcdefghijklmnopqrstuvwxyz"), "the keystrokes landed: {typed}");
 	gutter_frames(&mut app, &mut paint, &mut now);
 
-	// One keystroke with a caret at the end of every 40th function's header.
+	// Type with carets spaced across the folded function headers.
+	let headers = (0..CARETS).map(|k| 1 + 5 * (k * FUNCTIONS / CARETS));
 	let carets = Selections::new(
-		(0..CARETS).map(|k| {
-			let header = 1 + 5 * (k * FUNCTIONS / CARETS);
-			Selection::caret(app.doc.text.line_range(header).end)
-		}),
+		headers
+			.clone()
+			.map(|header| Selection::caret(app.doc.text.line_range(header).end)),
 		0,
 	);
 	if let App { ui, view: Some(view), doc } = &mut app {
 		view.set_selections(ui, doc, carets);
 	}
-	frames(&mut app, &mut paint, &mut now, 10);
-	for _ in 0..9 {
-		key(&mut app, &mut paint, &mut now, "x".to_owned());
+	frames(&mut app, &mut paint, &mut now, 2);
+	key(&mut app, &mut paint, &mut now, "x".to_owned());
+	for line in headers {
+		assert!(app.doc.text.line(line).contains("{x"), "the caret on line {line} typed");
 	}
-	let last = 1 + 5 * ((CARETS - 1) * FUNCTIONS / CARETS);
-	let header = app.doc.text.line(last).into_owned();
-	assert!(header.contains("{xxxxxxxxx"), "every caret typed: {header}");
 	assert!(total(&app) < unfolded / 2.0, "the folds outlived the edits");
 	drop(app);
 

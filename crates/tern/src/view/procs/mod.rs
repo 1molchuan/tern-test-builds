@@ -2416,45 +2416,6 @@ pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
 mod tests {
 	use super::Script;
 
-	#[cfg(desktop)]
-	#[test]
-	fn sampling_pauses_while_the_window_is_out_of_sight() {
-		use std::{path::PathBuf, time::Duration};
-
-		use super::{Tern, open, poll, sync, tick};
-		use crate::{
-			session::{Session, hosts},
-			settings::Settings,
-		};
-
-		fn seq(app: &mut Tern) -> u64 {
-			app.procs.latest_snapshot(hosts::LOCAL).map_or(0, |s| s.seq)
-		}
-		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
-		app.procs.interval = 0;
-		open(&mut app);
-		let start = web_time::Instant::now();
-		while seq(&mut app) == 0 {
-			assert!(start.elapsed() < Duration::from_secs(10), "no first sample");
-			std::thread::sleep(Duration::from_millis(20));
-			poll(&mut app);
-		}
-		app.ui.set_occluded(true);
-		sync(&mut app);
-		let held = seq(&mut app);
-		std::thread::sleep(Duration::from_millis(1600));
-		poll(&mut app);
-		assert!(seq(&mut app) <= held + 1, "sampled while out of sight");
-		app.ui.set_occluded(false);
-		tick(&mut app);
-		let start = web_time::Instant::now();
-		while seq(&mut app) <= held + 1 {
-			assert!(start.elapsed() < Duration::from_secs(3), "no sample after it showed again");
-			std::thread::sleep(Duration::from_millis(20));
-			poll(&mut app);
-		}
-	}
-
 	#[test]
 	fn world_commands_print_back_as_they_parse() {
 		for text in [

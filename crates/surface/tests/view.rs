@@ -6038,21 +6038,23 @@ fn attached_data_rows(pane: &Pane, class: &str) -> Vec<NodeId> {
 
 #[test]
 fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
+	const ROWS: usize = 768;
+	let tail = format!("row-{:05}", ROWS - 1);
 	for kind in ["col", "code", "md", "list"] {
 		let mut pane = Pane::new();
 		let content = match kind {
-			"col" => json!({"id":"large","k":"col","c":(0..10_050)
+			"col" => json!({"id":"large","k":"col","c":(0..ROWS)
 				.map(|index| json!({"id":format!("row-{index}"),"k":"text","p":{"text":format!("row-{index:05}")}}))
 				.collect::<Vec<_>>()}),
-			"list" => json!({"id":"large","k":"list","c":(0..10_050)
+			"list" => json!({"id":"large","k":"list","c":(0..ROWS)
 				.map(|index| json!({"id":format!("row-{index}"),"k":"item","p":{"label":format!("row-{index:05}")}}))
 				.collect::<Vec<_>>()}),
-			"code" => json!({"id":"large","k":"code","p":{"text":(0..10_050)
+			"code" => json!({"id":"large","k":"code","p":{"text":(0..ROWS)
 			.fold(String::new(), |mut s, index| {
 				let _ = writeln!(s, "row-{index:05}");
 				s
 			})}}),
-			_ => json!({"id":"large","k":"md","p":{"text":(0..10_050)
+			_ => json!({"id":"large","k":"md","p":{"text":(0..ROWS)
 			.fold(String::new(), |mut s, index| {
 				let _ = writeln!(s, "- row-{index:05}");
 				s
@@ -6068,9 +6070,9 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 		}
 		pane.sync_range(0.0, 300.0);
 		assert!(laid_out(&pane, "row-00000"), "{kind}: first visible row is real content");
-		assert!(!laid_out(&pane, "row-10049"), "{kind}: invisible tail stays unlaid out");
+		assert!(!laid_out(&pane, &tail), "{kind}: invisible tail stays unlaid out");
 		if kind == "code" || kind == "md" {
-			let query = stencil_surface::find::Query::new("row-10049").expect("query");
+			let query = stencil_surface::find::Query::new(&tail).expect("query");
 			pane.view.set_hit(
 				&mut pane.app.ui,
 				Some(stencil_surface::find::Hit {
@@ -6086,13 +6088,13 @@ fn cold_nested_transcripts_code_and_markdown_mount_only_visible_content() {
 			assert!(top > 300.0, "{kind}: out of the host's sight: {top}");
 			pane.sync_range(top - 100.0, top + 200.0);
 			pane.sync_range(top - 100.0, top + 200.0);
-			assert!(laid_out(&pane, "row-10049"), "{kind}: find reveals unseen source");
+			assert!(laid_out(&pane, &tail), "{kind}: find reveals unseen source");
 			assert!(pane.view.hit_offset().is_some(), "{kind}: revealed match has actual geometry");
 		} else {
 			let total = pane.view.height(&mut pane.app.ui);
 			pane.sync_range(total - 300.0, total);
 			pane.sync_range(total - 300.0, total);
-			assert!(laid_out(&pane, "row-10049"), "{kind}: scrolling reveals the real tail");
+			assert!(laid_out(&pane, &tail), "{kind}: scrolling reveals the real tail");
 		}
 	}
 }

@@ -568,9 +568,9 @@ mod tests {
 
 	#[test]
 	fn shutdown_waits_for_the_reader_reaping_an_agent_that_closed_its_stdout() {
-		// Says its pid on stderr, closes stdout and stays.
+		// Says its pid on stderr, closes stdout and reads until stdin closes.
 		let mut command = Command::new("sh");
-		command.args(["-c", "echo $$ >&2; exec >&-; exec sleep 30"]);
+		command.args(["-c", "echo $$ >&2; exec >&-; read -r line; exec sleep 0.05"]);
 		let conn = spawn(command, Wake::Noop).unwrap();
 		let deadline = Instant::now() + Duration::from_secs(10);
 		let pid = loop {
@@ -581,7 +581,8 @@ mod tests {
 			assert!(Instant::now() < deadline, "the agent never said its pid");
 			thread::sleep(REAP_POLL);
 		};
-		// The reader takes the agent once stdout closes and gives it `GRACE`.
+		// The reader takes the agent once stdout closes and reaps it once
+		// shutdown closes its stdin.
 		while conn.shared.child.lock().is_some() {
 			assert!(Instant::now() < deadline, "the reader never took the agent");
 			thread::sleep(REAP_POLL);
@@ -593,7 +594,7 @@ mod tests {
 	#[test]
 	fn the_agent_leads_a_process_group_of_its_own() {
 		let mut command = Command::new("sh");
-		command.args(["-c", "exec sleep 30"]);
+		command.args(["-c", "exec cat"]);
 		let conn = spawn(command, Wake::Noop).unwrap();
 		let pid = conn
 			.shared

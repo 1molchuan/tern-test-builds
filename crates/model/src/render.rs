@@ -62,11 +62,11 @@ const MATERIAL_SLOT: u64 = uniform_size::<MaterialUniform>();
 const IDLE_FRAMES: u64 = 600;
 /// Frames a pair of render attachments is kept once no render of its size
 /// is drawn.
-const ATTACHMENT_FRAMES: u64 = 120;
+const ATTACHMENT_FRAMES: u64 = if cfg!(test) { 4 } else { 120 };
 /// Frames a shared model texture survives with no model sampling it (its
 /// image still alive), so a model rebuilt after the last one went reuses
 /// the upload.
-const TEXTURE_FRAMES: u64 = 120;
+const TEXTURE_FRAMES: u64 = if cfg!(test) { 4 } else { 120 };
 /// Most anisotropic filtering taps of material textures.
 const ANISOTROPY: u16 = 16;
 /// Nodes per row of a node texture (four texels each).
@@ -1678,7 +1678,7 @@ mod tests {
 		for model in models {
 			ModelNode::new().draw(&mut scene, rect, Radii::ZERO, model, &view(0.0), &studio);
 		}
-		renderer.render_to_image(gpu, &scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::TRANSPARENT);
+		renderer.render_offscreen(gpu, &scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::TRANSPARENT);
 	}
 
 	#[test]
@@ -1794,7 +1794,7 @@ mod tests {
 			if let Some((node, model)) = shown {
 				node.draw(&mut scene, rect, Radii::ZERO, model, &view(spin), &studio);
 			}
-			renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 32, 32, scale, Rgba::TRANSPARENT);
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 64, 64, scale, Rgba::TRANSPARENT);
 		};
 		let renders = |renderer: &Renderer| -> Vec<(u64, [u32; 2])> {
 			let data = cache(renderer).models.values().next().expect("a model");
@@ -1810,19 +1810,27 @@ mod tests {
 		plan(&mut renderer, shown, 1.0, 2.0);
 		assert_eq!(renders(&renderer).len(), 2, "a new size renders anew");
 		assert_eq!(cache(&renderer).targets.len(), 2, "attachments per size");
-		// gfx lets a render undrawn for 120 frames go.
-		for _ in 0..=120 {
-			plan(&mut renderer, shown, 1.0, 2.0);
+		// gfx keeps a node's three most recently drawn renders.
+		plan(&mut renderer, shown, 1.0, 3.0);
+		plan(&mut renderer, shown, 1.0, 4.0);
+		plan(&mut renderer, shown, 1.0, 4.0);
+		let mut kept: Vec<[u32; 2]> = renders(&renderer).iter().map(|r| r.1).collect();
+		kept.sort_unstable();
+		assert_eq!(
+			kept,
+			[[32, 32], [48, 48], [64, 64]],
+			"the render gfx released lost its resources"
+		);
+		for _ in 0..ATTACHMENT_FRAMES {
+			plan(&mut renderer, shown, 1.0, 4.0);
 		}
-		let kept = renders(&renderer);
-		assert_eq!(kept.len(), 1, "the render gfx released lost its resources");
-		assert_eq!(kept[0].1, [32, 32]);
+		assert_eq!(renders(&renderer).len(), 3);
 		assert_eq!(cache(&renderer).targets.len(), 1, "idle attachments go");
 		drop(node);
-		plan(&mut renderer, None, 1.0, 2.0);
+		plan(&mut renderer, None, 1.0, 4.0);
 		assert!(renders(&renderer).is_empty(), "a dropped node's renders go");
 		drop(model);
-		plan(&mut renderer, None, 1.0, 2.0);
+		plan(&mut renderer, None, 1.0, 4.0);
 		assert!(cache(&renderer).models.is_empty(), "a dead model releases its data");
 	}
 }

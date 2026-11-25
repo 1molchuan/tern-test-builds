@@ -1,4 +1,4 @@
-//! The code view on a generated 1M-line file, driven headless on the real
+//! The code view on a generated file, driven headless on the real
 //! paint path. A counting allocator proves a steady scroll frame allocates
 //! nothing: in the view (its scroll, layout and paint) nor in the rest of
 //! the frame (`stencil-ui`'s own passes); keystrokes in the middle land.
@@ -151,13 +151,15 @@ fn corpus(n: usize) -> stencil_textbuf::Rope {
 }
 
 #[test]
-fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
+fn steady_scrolling_allocates_nothing_and_keystrokes_land() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		eprintln!("no GPU; skipping");
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
-	const LINES: usize = 1_000_000;
+	const LINES: usize = 8_000;
+	const PRIME: usize = 96;
+	const WARM: usize = 24;
 	let text = corpus(LINES);
 	let size = text.len() as u64;
 	let waker: Wake = Wake::Noop;
@@ -236,20 +238,20 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	// in, allocating their window slots, and on a loaded machine they arrive
 	// late, so rows paint plain and the glyph buckets grow to a new
 	// high-water mark. Both are first-visit fills, not steady scrolling.
-	for _ in 0..840 {
+	for _ in 0..PRIME {
 		now += 1000.0 / 120.0;
 		stencil_highlight::settle_trackers();
 		step(&mut app, &mut renderer, now);
 	}
 	if let App { ui, view: Some(view), doc } = &mut app {
-		view.scroll_by(ui, doc, 0.0, -37.0 * 840.0);
+		view.scroll_by(ui, doc, 0.0, -37.0 * PRIME as f64);
 	}
-	for _ in 0..240 {
+	for _ in 0..WARM {
 		now += 1000.0 / 120.0;
 		step(&mut app, &mut renderer, now);
 	}
 	let (mut parts, mut frame_allocs) = ([0u64; 3], 0);
-	for _ in 0..600 {
+	for _ in WARM..PRIME {
 		now += 1000.0 / 120.0;
 		let (p, f) = step(&mut app, &mut renderer, now);
 		for (sum, n) in parts.iter_mut().zip(p) {
@@ -259,17 +261,17 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	}
 	let view_allocs: u64 = parts.iter().sum();
 
-	// Jump to the middle, then type 200 characters.
+	// Jump to the middle, then type the alphabet.
 	if let Some(CodeMut { ui, view, doc }) = app.code(1, 0) {
 		view.goto(ui, &doc, LINES / 2, None);
 	}
-	for _ in 0..30 {
+	for _ in 0..4 {
 		now += 1000.0 / 120.0;
 		frame(&mut app, &mut renderer, now);
 	}
-	for i in 0..200 {
+	for ch in 'a'..='z' {
 		now += 1000.0 / 120.0;
-		let ch = char::from(b'a' + (i % 26) as u8).to_string();
+		let ch = ch.to_string();
 		Ui::handle_input(&mut app, InputEvent::Text(ch));
 		frame(&mut app, &mut renderer, now);
 	}

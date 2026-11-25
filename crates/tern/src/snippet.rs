@@ -31,7 +31,11 @@ use stencil_sys::process::{self, Signal};
 use stencil_thread::Wake;
 
 /// How long an interrupted run gets to end before its group is killed.
-pub const GRACE: Duration = Duration::from_secs(2);
+pub const GRACE: Duration = if cfg!(test) {
+	Duration::from_millis(200)
+} else {
+	Duration::from_secs(2)
+};
 
 /// The most one read takes.
 const CHUNK: usize = 64 * 1024;

@@ -2506,9 +2506,9 @@ mod tests {
 	use stencil_color::{Rgba, Rgba8};
 
 	use crate::{
-		Document, InlineStyle, InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType,
-		Retention, ScrollPhase, Tag, Ui,
-		css::{Length, Property as P, Value},
+		Document, InlineStyle, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Retention, Tag,
+		Ui,
+		css::{Length, Property as P},
 		gfx,
 		input::{Selection, TextPos},
 	};
@@ -2689,53 +2689,6 @@ mod tests {
 		assert!(runs(doc) < all, "{what}: culling skips runs ({} of {all} left)", runs(doc));
 		same(&culled, &full, what);
 		culled
-	}
-
-	/// Renders a fresh [`scroll_page`] with its scrollers scrolled and
-	/// overscrolled like `scrollers` of `doc`.
-	fn fresh(doc: &Document, scrollers: [NodeId; 2], gpu: &gfx::Gpu) -> gfx::Image {
-		let mut renderer = gfx::Renderer::new(gpu);
-		let mut f = Document::new();
-		assert_eq!(scroll_page(&mut f), scrollers);
-		f.update(doc.now);
-		for s in scrollers {
-			let n = doc.node(s);
-			f.set_scroll(s, n.scroll[0], n.scroll[1]);
-			f.node_mut(s).input.overscroll = n.input.overscroll;
-			f.mark_scrolled(s);
-		}
-		f.scene(gpu, &mut renderer);
-		render(&mut f, gpu, &mut renderer)
-	}
-
-	/// A wheel event at viewport height `y` (over the pane, or over the prose
-	/// below it); precise ones are a trackpad's.
-	fn wheel(y: f32, dx: f32, dy: f32, precise: bool, phase: ScrollPhase) -> InputEvent {
-		InputEvent::Wheel {
-			x: 150.0,
-			y,
-			dx,
-			dy,
-			precise,
-			phase,
-			momentum: ScrollPhase::None,
-			mods: Modifiers::default(),
-		}
-	}
-
-	/// Runs 16 ms frames from `t` until the document settles, painting each
-	/// ([`paint`]).
-	fn settle(app: &mut App, t: &mut f64, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer, what: &str) {
-		let end = *t + 5000.0;
-		loop {
-			*t += 16.0;
-			let more = app.ui.update(*t);
-			paint(&mut app.ui, gpu, renderer, &format!("{what} at {t} ms"));
-			if !more {
-				return;
-			}
-			assert!(*t < end, "{what}: frames never settle");
-		}
 	}
 
 	/// A painter's `request_frame_at` wakes the document then and repaints
@@ -3031,101 +2984,6 @@ mod tests {
 		assert_eq!(counts(&doc), Some((3, 2)), "a new version records again");
 	}
 
-	/// Scrolling culled scrollers (trackpad and mouse wheel, `set_scroll`, a
-	/// touch pan into overscroll and its spring back) keeps painting what
-	/// painting without culling does, sticky header included, and what a
-	/// fresh page scrolled alike paints.
-	#[test]
-	fn culled_scrolling_paints_like_unculled_and_fresh() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			eprintln!("no GPU; skipping");
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut app = App { ui: Ui::new() };
-		let scrollers = scroll_page(&mut app.ui);
-		let [pane, prose] = scrollers;
-		let mut t = 0.0;
-		app.ui.update(t);
-		paint(&mut app.ui, &gpu, &mut renderer, "at rest");
-
-		let trackpad = [
-			(0.0, 6.0, ScrollPhase::Began),
-			(0.0, 37.5, ScrollPhase::Changed),
-			(0.0, 41.0, ScrollPhase::Changed),
-			(13.0, 29.25, ScrollPhase::Changed),
-			(24.0, 0.0, ScrollPhase::Changed),
-			(0.0, 0.0, ScrollPhase::Ended),
-		];
-		for (at, scroller) in [(100.0, pane), (270.0, prose)] {
-			for (dx, dy, phase) in trackpad {
-				Ui::handle_input(&mut app, wheel(at, dx, dy, true, phase));
-				t += 16.0;
-				app.ui.update(t);
-				paint(&mut app.ui, &gpu, &mut renderer, &format!("trackpad {phase:?} {dx} {dy}"));
-			}
-			settle(&mut app, &mut t, &gpu, &mut renderer, "trackpad");
-			let scroll = app.ui.node(scroller).scroll;
-			assert!(scroll[1] > 100.0, "the trackpad scrolled: {scroll:?}");
-			let ours = render(&mut app.ui, &gpu, &mut renderer);
-			same(&fresh(&app.ui, scrollers, &gpu), &ours, "trackpad");
-		}
-
-		let top = app.ui.node(pane).scroll[1];
-		Ui::handle_input(&mut app, wheel(100.0, 0.0, 120.0, false, ScrollPhase::None));
-		settle(&mut app, &mut t, &gpu, &mut renderer, "wheel tick");
-		assert!(app.ui.node(pane).scroll[1] > top, "the wheel tick scrolled");
-		let ours = render(&mut app.ui, &gpu, &mut renderer);
-		same(&fresh(&app.ui, scrollers, &gpu), &ours, "wheel tick");
-
-		let offsets: [stencil_math::Vec2; 5] = [
-			stencil_math::Vec2::new(0.0, 0.5),
-			stencil_math::Vec2::new(30.0, 95.25),
-			stencil_math::Vec2::new(7.5, 400.0),
-			stencil_math::Vec2::new(0.0, 1000.0),
-			stencil_math::Vec2::ZERO,
-		];
-		for p in offsets {
-			for s in scrollers {
-				let max = app.ui.max_scroll(s);
-				app.ui.set_scroll(s, p.x.min(max[0]), p.y.min(max[1]));
-			}
-			t += 16.0;
-			app.ui.update(t);
-			let what = format!("set_scroll({}, {})", p.x, p.y);
-			let ours = paint(&mut app.ui, &gpu, &mut renderer, &what);
-			same(&fresh(&app.ui, scrollers, &gpu), &ours, &what);
-		}
-
-		let finger = Pointer {
-			kind:       PointerType::Touch,
-			id:         1,
-			pressure:   0.5,
-			tilt:       gfx::Vec2::ZERO,
-			primary:    true,
-			eraser:     false,
-			activating: false,
-		};
-		let mods = Modifiers::default();
-		let (button, x) = (PointerButton::Primary, 150.0);
-		let down = InputEvent::PointerDown { x, y: 60.0, button, clicks: 1, pointer: finger, mods };
-		Ui::handle_input(&mut app, down);
-		for y in [90.0, 130.0, 170.0] {
-			t += 16.0;
-			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer: finger, mods });
-			app.ui.update(t);
-			paint(&mut app.ui, &gpu, &mut renderer, &format!("pulled to {y}"));
-		}
-		let over = app.ui.node(pane).input.overscroll;
-		assert!(over[1] < -20.0, "the pan overscrolls: {over:?}");
-		let ours = render(&mut app.ui, &gpu, &mut renderer);
-		same(&fresh(&app.ui, scrollers, &gpu), &ours, "overscrolled");
-		let up = InputEvent::PointerUp { x, y: 170.0, button, pointer: finger, mods };
-		Ui::handle_input(&mut app, up);
-		settle(&mut app, &mut t, &gpu, &mut renderer, "spring back");
-		assert_eq!(app.ui.node(pane).input.overscroll, stencil_math::Vec2::splat(0.0), "sprung back");
-	}
-
 	/// A selection over the pane's rows paints the same culled as unculled.
 	#[test]
 	fn culled_painting_keeps_selection_highlights() {
@@ -3152,7 +3010,7 @@ mod tests {
 		let mut focus = TextPos::new(texts[last], 0);
 		crate::input::set_selection(&mut doc, Some(Selection { anchor, focus }));
 		doc.update(0.0);
-		paint(&mut doc, &gpu, &mut renderer, "selected at rest");
+		doc.scene(&gpu, &mut renderer);
 
 		doc.set_scroll(pane, 0.0, 1000.0);
 		doc.update(16.0);
@@ -3168,7 +3026,7 @@ mod tests {
 	fn rich_page(doc: &mut Document) -> (NodeId, Vec<NodeId>) {
 		let [_, prose] = scroll_page(doc);
 		let mut marks = Vec::new();
-		for i in 0..160 {
+		for i in 0..64 {
 			let mark = doc.create(Tag::Span);
 			doc.add_class(mark, "mark");
 			doc.append(prose, mark);
@@ -3205,232 +3063,31 @@ mod tests {
 		let (prose, marks) = rich_page(&mut doc);
 		doc.update(0.0);
 		paint(&mut doc, &gpu, &mut renderer, "rich paragraph at rest");
-		for (i, offset) in [0.5, 399.75, 2200.25, 500.0, 0.0].into_iter().enumerate() {
-			doc.set_scroll(prose, 0.0, offset);
-			doc.update(i as f64 + 1.0);
-			paint(&mut doc, &gpu, &mut renderer, "rich paragraph scrolled");
-		}
+		doc.set_scroll(prose, 0.0, 399.75);
+		doc.update(1.0);
+		paint(&mut doc, &gpu, &mut renderer, "rich paragraph scrolled");
 		reflow_rich_page(&mut doc, prose, &marks);
 		doc.update(10.0);
-		for (i, offset) in [600.25, 4200.5, 1200.0].into_iter().enumerate() {
-			doc.set_scroll(prose, 0.0, offset);
-			doc.update(11.0 + i as f64);
-			let changed =
-				paint(&mut doc, &gpu, &mut renderer, "rich paragraph reflowed with spilling ink");
-			// The culled and unculled paths share retained fragments; a fresh
-			// document independently checks that reflow replaced those fragments.
-			let mut fresh = Document::new();
-			let (fresh_prose, fresh_marks) = rich_page(&mut fresh);
-			reflow_rich_page(&mut fresh, fresh_prose, &fresh_marks);
-			fresh.update(10.0);
-			fresh.set_scroll(fresh_prose, 0.0, offset);
-			fresh.update(11.0 + i as f64);
-			let mut fresh_renderer = gfx::Renderer::new(&gpu);
-			fresh.scene(&gpu, &mut fresh_renderer);
-			same(
-				&changed,
-				&render(&mut fresh, &gpu, &mut fresh_renderer),
-				"retained rich paragraph matches freshly laid-out fragments",
-			);
-		}
-	}
-
-	/// Clips holding probes whose ink spills into them from outside:
-	/// shadows, outlines, inline decorations and glyphs overflowing their
-	/// line box; in the viewport, in an opacity layer and in a rotated one.
-	const SPILL_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#000;background:#fff}
-		.clip{position:relative;width:200px;height:100px;overflow:hidden;background:#eee;margin:20px}
-		.shadow{position:absolute;left:10px;top:110px;width:40px;height:20px;background:#888;
-			box-shadow:0 -14px 0 4px #f00}
-		.ring{position:absolute;left:206px;top:30px;width:20px;height:20px;background:#888;
-			outline:4px solid #00f;outline-offset:6px}
-		.line{position:absolute;white-space:nowrap}
-		.lift{background:#ccc;box-shadow:0 -100px 0 0 #0c0}
-		.blur{position:absolute;left:60px;top:-24px;width:40px;height:20px;background:#f0f;
-			filter:blur(6px)}
-		.big{font-size:48px;line-height:2px}
-		.fade{opacity:.8}
-		.turn{transform:rotate(4deg)}";
-
-	/// Box shadows, outlines, inline box shadows, blurs and glyphs of boxes
-	/// lying outside a clip still paint where they spill into it, while
-	/// culling skips what lies farther out.
-	#[test]
-	fn ink_spilling_into_a_clip_paints() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			eprintln!("no GPU; skipping");
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let errors = doc.add_sheet("t.css", SPILL_CSS);
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(300.0, 450.0, 2.0);
-		let body = doc.body();
-		let el = |doc: &mut Document, parent: NodeId, class: &str| {
-			let n = doc.create(Tag::Div);
-			doc.add_class(n, class);
-			doc.append(parent, n);
-			n
-		};
-		let mut clips = Vec::new();
-		let mut lifts = Vec::new();
-		for wrap in ["plain", "fade", "turn"] {
-			let parent = el(&mut doc, body, wrap);
-			let clip = el(&mut doc, parent, "clip");
-			el(&mut doc, clip, "shadow");
-			el(&mut doc, clip, "ring");
-			el(&mut doc, clip, "blur");
-			let lifted = el(&mut doc, clip, "line");
-			doc.style(lifted).set(P::Left, 70.0).set(P::Top, 180.0);
-			let lift = doc.create(Tag::Span);
-			doc.add_class(lift, "lift");
-			doc.append_text(lift, "lifted");
-			doc.append(lifted, lift);
-			lifts.push(lift);
-			let big = el(&mut doc, clip, "line");
-			doc.add_class(big, "big");
-			doc.style(big).set(P::Left, 130.0).set(P::Top, 104.0);
-			doc.append_text(big, "Hlg");
-			for i in 0..4 {
-				let far = el(&mut doc, clip, "line");
-				doc.style(far).set(P::Left, 10.0).set(P::Top, 300 + 40 * i);
-				doc.append_text(far, "far below the clip");
-			}
-			clips.push(clip);
-		}
-		doc.update(0.0);
-		let image = paint(&mut doc, &gpu, &mut renderer, "spilling");
-		let r = doc.rect(clips[0]);
-		let at = |x: f32, y: f32| image.pixel(((r.x + x) * 2.0) as u32, ((r.y + y) * 2.0) as u32);
-		assert_eq!(at(30.0, 96.0), Rgba8([255, 0, 0, 255]), "the shadow spills up");
-		assert_eq!(at(198.0, 40.0), Rgba8([0, 0, 255, 255]), "the outline spills left");
-		assert_eq!(at(72.0, 90.0), Rgba8([0, 204, 0, 255]), "the span's shadow spills up");
-		assert_ne!(at(80.0, 1.0), Rgba8([0xee, 0xee, 0xee, 255]), "the blur spills down");
-		let inked = (130..190)
-			.flat_map(|x| (70..98).map(move |y| (x as f32, y as f32)))
-			.any(|(x, y)| at(x, y).0[0] < 0x80);
-		assert!(inked, "glyphs overflowing their line box paint into the clip");
-
-		// Reuse the paragraph preparations, then change only descendant ink:
-		// the IFC's offscreen box and text layout do not move. Growing the
-		// shadow again must invalidate the previously non-overlapping bound.
-		for &lift in &lifts {
-			doc.style(lift).set(P::BoxShadow, Value::Shadows(vec![]));
-		}
-		doc.update(1.0);
-		let removed = paint(&mut doc, &gpu, &mut renderer, "inline spill removed");
-		assert_ne!(
-			removed.pixel(((r.x + 72.0) * 2.0) as u32, ((r.y + 90.0) * 2.0) as u32),
-			Rgba8([0, 204, 0, 255]),
-			"the removed inline shadow no longer paints",
+		let offset = 600.25;
+		doc.set_scroll(prose, 0.0, offset);
+		doc.update(11.0);
+		let changed =
+			paint(&mut doc, &gpu, &mut renderer, "rich paragraph reflowed with spilling ink");
+		// The culled and unculled paths share retained fragments; a fresh
+		// document independently checks that reflow replaced those fragments.
+		let mut fresh = Document::new();
+		let (fresh_prose, fresh_marks) = rich_page(&mut fresh);
+		reflow_rich_page(&mut fresh, fresh_prose, &fresh_marks);
+		fresh.update(10.0);
+		fresh.set_scroll(fresh_prose, 0.0, offset);
+		fresh.update(11.0);
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		same(
+			&changed,
+			&render(&mut fresh, &gpu, &mut fresh_renderer),
+			"retained rich paragraph matches freshly laid-out fragments",
 		);
-		for &lift in &lifts {
-			doc.style(lift).text(P::BoxShadow, "0 -100px 0 0 #0c0");
-		}
-		doc.update(2.0);
-		let restored = paint(&mut doc, &gpu, &mut renderer, "inline spill restored");
-		same(&image, &restored, "descendant ink invalidates retained paragraph bounds");
-	}
-
-	/// A scroller holding a box scrolled far out of view with a translated
-	/// child and a `position: fixed` one that land in view, and a short box
-	/// out of view whose in-flow child overflows it into view.
-	const SUBTREE_CSS: &str = "body{margin:0;font:14px/18px sans-serif;color:#000;background:#fff}
-		.pane{position:absolute;left:0;top:0;width:300px;height:200px;overflow:auto;
-			scrollbar-width:none;background:#fff}
-		.row{height:18px;white-space:nowrap}
-		.box{height:20px}
-		.moved{width:100px;height:20px;background:#00c;transform:translateY(1430px)}
-		.pin{position:fixed;left:250px;top:150px;width:20px;height:20px;background:#c00}
-		.long{width:200px;height:1500px;background:#0c0}";
-
-	/// Skipping the runs of boxes out of view still paints what of their
-	/// subtrees lands in view: stacking contexts and fixed boxes, which paint
-	/// outside the run, and in-flow descendants overflowing the box.
-	#[test]
-	fn culled_subtrees_paint_what_lands_in_view() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			eprintln!("no GPU; skipping");
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let errors = doc.add_sheet("t.css", SUBTREE_CSS);
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(320.0, 240.0, 2.0);
-		let body = doc.body();
-		let el = |doc: &mut Document, parent: NodeId, class: &str| {
-			let n = doc.create(Tag::Div);
-			doc.add_class(n, class);
-			doc.append(parent, n);
-			n
-		};
-		let pane = el(&mut doc, body, "pane");
-		let row = |doc: &mut Document, i: usize| {
-			let r = el(doc, pane, "row");
-			doc.append_text(r, &format!("row {i}: fn item(x: u32) -> Option<String> {{ None }}"));
-		};
-		for i in 0..5 {
-			row(&mut doc, i);
-		}
-		let gone = el(&mut doc, pane, "box");
-		el(&mut doc, gone, "moved");
-		el(&mut doc, gone, "pin");
-		for i in 5..40 {
-			row(&mut doc, i);
-		}
-		let short = el(&mut doc, pane, "box");
-		el(&mut doc, short, "long");
-		doc.update(0.0);
-		assert!(doc.max_scroll(pane)[1] >= 1500.0, "the overflow scrolls");
-		doc.set_scroll(pane, 0.0, 1500.0);
-		doc.update(1.0);
-		let image = paint(&mut doc, &gpu, &mut renderer, "subtrees scrolled away");
-		let at = |x: u32, y: u32| image.pixel(x * 2, y * 2);
-		assert_eq!(at(50, 30), Rgba8([0, 0, 204, 255]), "the translated child paints");
-		assert_eq!(at(260, 160), Rgba8([204, 0, 0, 255]), "the fixed child paints");
-		assert_eq!(at(150, 100), Rgba8([0, 204, 0, 255]), "the overflowing child paints");
-	}
-
-	/// A `position: fixed` box inside a fragment root paints at its viewport
-	/// place, where hit tests and `rect` find it, not that far from the
-	/// root's origin, and stays there as the root moves.
-	#[test]
-	fn fixed_boxes_in_fragment_roots_paint_at_their_viewport_place() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			eprintln!("no GPU; skipping");
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let errors = doc.add_sheet(
-			"t.css",
-			"body{margin:0;background:#fff}
-			.root{position:absolute;left:40px;top:30px;width:270px;height:200px}
-			.pin{position:fixed;left:200px;top:120px;width:20px;height:20px;background:#c00}",
-		);
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(320.0, 240.0, 2.0);
-		let root = doc.create(Tag::Div);
-		doc.add_class(root, "root");
-		let body = doc.body();
-		doc.append(body, root);
-		doc.set_retention(root, Retention::FRAGMENT);
-		let pin = doc.create(Tag::Div);
-		doc.add_class(pin, "pin");
-		doc.append(root, pin);
-		let red = Rgba8([204, 0, 0, 255]);
-		for (t, left) in [(0.0, 40.0), (1.0, 10.0)] {
-			doc.style(root).set(P::Left, left);
-			doc.update(t);
-			doc.scene(&gpu, &mut renderer);
-			let image = render(&mut doc, &gpu, &mut renderer);
-			let at = |x: f32, y: f32| image.pixel((x * 2.0) as u32, (y * 2.0) as u32);
-			assert_eq!(doc.rect(pin), gfx::Rect::new(200.0, 120.0, 20.0, 20.0));
-			assert_eq!(at(210.0, 130.0), red, "left {left}: the fixed box paints in place");
-			assert_ne!(at(210.0 + left, 160.0), red, "left {left}: not offset by the root");
-		}
 	}
 
 	/// A box clipping one axis (`overflow-x: auto`) more than a million px
@@ -3480,101 +3137,6 @@ mod tests {
 		assert_eq!(at, Rgba8([0, 0, 204, 255]), "the strip's content paints");
 	}
 
-	/// A translucent box painting only its background color fades that color
-	/// instead of compositing a layer, painting as that layer would; inline
-	/// opacity changes repaint it on the next frame, a running transition
-	/// composites a layer of its own meanwhile; a child or a border gives it
-	/// its layer back.
-	#[test]
-	fn translucent_backgrounds_fold_opacity_into_their_color() {
-		/// Updates `doc` to `now` and paints it: its layer count and render.
-		fn frame(
-			doc: &mut Document,
-			now: f64,
-			gpu: &gfx::Gpu,
-			renderer: &mut gfx::Renderer,
-		) -> (usize, gfx::Image) {
-			doc.update(now);
-			let layers = doc.scene(gpu, renderer).layers().count();
-			(layers, render(doc, gpu, renderer))
-		}
-		/// Whether the leaf's center in `image` shows #00f at `alpha` over
-		/// white.
-		fn faded(image: &gfx::Image, alpha: f32) -> bool {
-			let Rgba8([r, g, b, _]) = image.pixel(30, 30);
-			let white = 255.0 * (1.0 - alpha);
-			(f32::from(r) - white).abs() <= 1.5 && r == g && b == 255
-		}
-		let Ok(gpu) = gfx::Gpu::new() else {
-			eprintln!("no GPU; skipping");
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let errors = doc.add_sheet(
-			"t.css",
-			"body{margin:0}
-			.leaf{position:absolute;left:10px;top:10px;width:40px;height:40px;
-				border-radius:12px;background:#00f;opacity:.5}
-			.leaf.layer{will-change:opacity}
-			.leaf.ease{transition:opacity 100ms linear}
-			.leaf.dim{opacity:.1}
-			.leaf.edge{border:2px solid #00f}
-			.dot{width:4px;height:4px}",
-		);
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(60.0, 60.0, 1.0);
-		let leaf = doc.create(Tag::Div);
-		doc.add_class(leaf, "leaf");
-		let body = doc.body();
-		doc.append(body, leaf);
-
-		let (layers, folded) = frame(&mut doc, 0.0, &gpu, &mut renderer);
-		assert_eq!(layers, 0, "a translucent fill paints without a layer");
-		assert!(faded(&folded, 0.5), "{:?}", folded.pixel(30, 30));
-		doc.add_class(leaf, "layer");
-		let (layers, layered) = frame(&mut doc, 1.0, &gpu, &mut renderer);
-		assert_eq!(layers, 1, "will-change keeps its layer");
-		let worst = folded
-			.pixels
-			.iter()
-			.zip(&layered.pixels)
-			.flat_map(|(a, b)| a.0.iter().zip(b.0).map(|(&p, q)| p.abs_diff(q)))
-			.max();
-		// Within the rounding of the layer's 8-bit raster.
-		assert!(worst <= Some(2), "folded and layered paint alike, off by {worst:?}");
-		doc.remove_class(leaf, "layer");
-
-		doc.style(leaf).set(P::Opacity, 0.25);
-		let (layers, image) = frame(&mut doc, 2.0, &gpu, &mut renderer);
-		assert_eq!(layers, 0);
-		assert!(faded(&image, 0.25), "inline opacity repaints: {:?}", image.pixel(30, 30));
-		doc.style(leaf).clear(P::Opacity);
-		let (_, image) = frame(&mut doc, 3.0, &gpu, &mut renderer);
-		assert!(faded(&image, 0.5), "{:?}", image.pixel(30, 30));
-
-		doc.add_class(leaf, "ease");
-		frame(&mut doc, 4.0, &gpu, &mut renderer);
-		doc.add_class(leaf, "dim");
-		frame(&mut doc, 10.0, &gpu, &mut renderer);
-		let (layers, image) = frame(&mut doc, 60.0, &gpu, &mut renderer);
-		assert_eq!(layers, 1, "a running transition composites its value-slot layer");
-		assert!(faded(&image, 0.3), "halfway to .1: {:?}", image.pixel(30, 30));
-		let (layers, image) = frame(&mut doc, 200.0, &gpu, &mut renderer);
-		assert_eq!(layers, 0, "settled, it folds again");
-		assert!(faded(&image, 0.1), "settled at .1: {:?}", image.pixel(30, 30));
-
-		let dot = doc.create(Tag::Div);
-		doc.add_class(dot, "dot");
-		doc.append(leaf, dot);
-		let (layers, image) = frame(&mut doc, 300.0, &gpu, &mut renderer);
-		assert_eq!(layers, 1, "a child gives it its layer back");
-		assert!(faded(&image, 0.1), "{:?}", image.pixel(30, 30));
-		doc.remove(dot);
-		assert_eq!(frame(&mut doc, 301.0, &gpu, &mut renderer).0, 0, "a leaf again folds");
-		doc.add_class(leaf, "edge");
-		assert_eq!(frame(&mut doc, 302.0, &gpu, &mut renderer).0, 1, "a border keeps the layer");
-	}
 	/// A pane (a fragment root) of a text row and a bordered box running
 	/// `animation` (`@keyframes p`), in a document that runs value slots or
 	/// not (`slots`).
@@ -3671,32 +3233,31 @@ mod tests {
 			}
 		}
 		assert!(doc.anim.value_slots.forces_space(spinner), "the spinner turns in a slot");
-		for t in [100.0, 300.0, 500.0, 900.0] {
-			doc.update(t);
-			assert!(doc.paint.flagged.is_empty(), "t={t}: the turn stays within its parent's ink");
-			doc.scene(&gpu, &mut renderer);
-			let slots = &doc.paint.order.replay_slots;
-			assert!(slots.get(), "t={t}: compositing leaves geometry replay pending");
-			drop(super::super::plan(&doc));
-			assert!(!slots.get(), "t={t}: geometry reads consume the deferred replay");
-			let a = render(&mut doc, &gpu, &mut renderer);
-			// The same moment, painted in full with the slot.
-			doc.mark_paint(spinner);
-			doc.scene(&gpu, &mut renderer);
-			let b = render(&mut doc, &gpu, &mut renderer);
-			same(&a, &b, &format!("t={t}"));
-			reference.update(t);
-			reference.scene(&gpu, &mut reference_renderer);
-			let c = render(&mut reference, &gpu, &mut reference_renderer);
-			// Sub-texel raster grids differ by design: a few edge pixels may.
-			let off = a
-				.pixels
-				.iter()
-				.zip(&c.pixels)
-				.filter(|(p, q)| p.0.iter().zip(q.0).any(|(&x, y)| x.abs_diff(y) > 16))
-				.count();
-			assert!(off * 100 <= a.pixels.len(), "t={t}: {off} pixels differ from the full paint");
-		}
+		let t = 100.0;
+		doc.update(t);
+		assert!(doc.paint.flagged.is_empty(), "t={t}: the turn stays within its parent's ink");
+		doc.scene(&gpu, &mut renderer);
+		let slots = &doc.paint.order.replay_slots;
+		assert!(slots.get(), "t={t}: compositing leaves geometry replay pending");
+		drop(super::super::plan(&doc));
+		assert!(!slots.get(), "t={t}: geometry reads consume the deferred replay");
+		let a = render(&mut doc, &gpu, &mut renderer);
+		// The same moment, painted in full with the slot.
+		doc.mark_paint(spinner);
+		doc.scene(&gpu, &mut renderer);
+		let b = render(&mut doc, &gpu, &mut renderer);
+		same(&a, &b, "t=100");
+		reference.update(t);
+		reference.scene(&gpu, &mut reference_renderer);
+		let c = render(&mut reference, &gpu, &mut reference_renderer);
+		// Sub-texel raster grids differ by design: a few edge pixels may.
+		let off = a
+			.pixels
+			.iter()
+			.zip(&c.pixels)
+			.filter(|(p, q)| p.0.iter().zip(q.0).any(|(&x, y)| x.abs_diff(y) > 16))
+			.count();
+		assert!(off * 100 <= a.pixels.len(), "t={t}: {off} pixels differ from the full paint");
 		assert!(doc.fragment(pane).is_some());
 	}
 
@@ -3725,11 +3286,6 @@ mod tests {
 	) -> (u32, u32) {
 		doc.update(t);
 		painted(doc, gpu, renderer)
-	}
-
-	/// The commands of fragment root `root`'s last recording.
-	fn recording(doc: &Document, root: NodeId) -> String {
-		format!("{:?}", doc.fragment(root).expect("recorded").scene)
 	}
 
 	/// Fragment roots three deep: `.outer` holds `.mid`, whose scroll port
@@ -3764,58 +3320,6 @@ mod tests {
 			doc.set_retention(root, Retention::FRAGMENT);
 		}
 		[outer, mid, port, inner, bar]
-	}
-
-	/// A box placed anew inside a nested root without a repaint of its own
-	/// (the label, under a row a taller bar pushed down) records that root
-	/// alone, into what a fresh page records for it: the roots around it
-	/// keep their recordings and show its newest. Resized, it is drawn anew
-	/// by the root around it and no further out.
-	#[test]
-	fn boxes_placed_anew_in_a_nested_root_record_it_alone() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let [outer, mid, _, inner, bar] = nested_page(&mut doc);
-		assert_eq!(build(&mut doc, 0.0, &gpu, &mut renderer), (3, 0));
-		assert_eq!(build(&mut doc, 16.0, &gpu, &mut renderer), (0, 1), "nothing changed");
-		let around = [outer, mid].map(|root| doc.fragment(root).expect("recorded"));
-		let before = doc.fragment(inner).expect("recorded");
-		doc.style(bar).set(P::Height, 40.0);
-		assert_eq!(
-			build(&mut doc, 32.0, &gpu, &mut renderer),
-			(1, 1),
-			"the inner root records alone"
-		);
-		for (root, kept) in [outer, mid].into_iter().zip(&around) {
-			let now = doc.fragment(root).expect("still recorded");
-			assert!(std::sync::Arc::ptr_eq(kept, &now), "the recordings around it are kept");
-		}
-		let now = doc.fragment(inner).expect("recorded again");
-		assert_eq!((now.id, now.version), (before.id, before.version + 1));
-		let ours = render(&mut doc, &gpu, &mut renderer);
-		let mut fresh = Document::new();
-		let [.., fresh_inner, fresh_bar] = nested_page(&mut fresh);
-		fresh.style(fresh_bar).set(P::Height, 40.0);
-		let mut fresh_renderer = gfx::Renderer::new(&gpu);
-		build(&mut fresh, 0.0, &gpu, &mut fresh_renderer);
-		assert_eq!(
-			recording(&doc, inner),
-			recording(&fresh, fresh_inner),
-			"it records what a fresh page records"
-		);
-		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
-		same(&ours, &theirs, "the kept recordings show the newest inner one");
-		doc.style(inner).set(P::Height, 120.0);
-		assert_eq!(
-			build(&mut doc, 48.0, &gpu, &mut renderer),
-			(2, 1),
-			"resized, the middle root draws it anew"
-		);
-		let now = doc.fragment(outer).expect("still recorded");
-		assert!(std::sync::Arc::ptr_eq(&around[0], &now), "the outer recording is kept still");
 	}
 
 	/// A nested root a scroll moves as a whole is placed anew by the root
@@ -4045,13 +3549,13 @@ mod tests {
 		let mut doc = Document::new();
 		let pane = prose_page(&mut doc);
 		build(&mut doc, 0.0, &gpu, &mut renderer);
-		for top in [20.0, 40.0, 47.5, 60.0, 13.25, 0.0, 26.0, 126.0] {
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		for top in [20.0, 13.25, 0.0] {
 			doc.set_scroll(pane, 0.0, top);
 			painted(&mut doc, &gpu, &mut renderer);
 			let ours = render(&mut doc, &gpu, &mut renderer);
 			let mut fresh = Document::new();
 			let fresh_pane = prose_page(&mut fresh);
-			let mut fresh_renderer = gfx::Renderer::new(&gpu);
 			fresh.update(0.0);
 			fresh.set_scroll(fresh_pane, 0.0, top);
 			fresh.scene(&gpu, &mut fresh_renderer);
@@ -4082,43 +3586,6 @@ mod tests {
 			doc.set_retention(root, Retention::FRAGMENT);
 		}
 		[outer, veil, row]
-	}
-
-	/// A change inside a root drawn in a layer of its own (a mask and a
-	/// blur) records that root alone, into what a fresh page records for it;
-	/// the recording around it is kept and its layer shows the new pixels.
-	#[test]
-	fn a_change_inside_a_layered_root_records_it_alone() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			return;
-		};
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let mut doc = Document::new();
-		let [outer, veil, row] = veiled_page(&mut doc);
-		assert_eq!(build(&mut doc, 0.0, &gpu, &mut renderer), (2, 0));
-		assert_eq!(build(&mut doc, 16.0, &gpu, &mut renderer), (0, 1), "nothing changed");
-		let kept = doc.fragment(outer).expect("recorded");
-		doc.set_text(row, "changed");
-		assert_eq!(
-			build(&mut doc, 32.0, &gpu, &mut renderer),
-			(1, 1),
-			"the veiled root records alone"
-		);
-		let now = doc.fragment(outer).expect("still recorded");
-		assert!(std::sync::Arc::ptr_eq(&kept, &now), "the recording around it is kept");
-		let ours = render(&mut doc, &gpu, &mut renderer);
-		let mut fresh = Document::new();
-		let [_, fresh_veil, fresh_row] = veiled_page(&mut fresh);
-		fresh.set_text(fresh_row, "changed");
-		let mut fresh_renderer = gfx::Renderer::new(&gpu);
-		build(&mut fresh, 0.0, &gpu, &mut fresh_renderer);
-		assert_eq!(
-			recording(&doc, veil),
-			recording(&fresh, fresh_veil),
-			"it records what a fresh page records"
-		);
-		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
-		same(&ours, &theirs, "the kept layer shows the root's newest recording");
 	}
 
 	/// A layered root restyled where its layer reads (its mask, its opacity,

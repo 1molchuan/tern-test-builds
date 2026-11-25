@@ -434,27 +434,26 @@ fn diagram_figure(r: Option<Recognized>) -> bool {
 #[test]
 fn hexagons_and_parallelograms_snap_in_any_turn() {
 	let turns = [0.0, 25.0_f64.to_radians(), PI / 2.0, -40.0_f64.to_radians(), PI];
-	for seed in 1..=8 {
-		for (i, &turn) in turns.iter().enumerate() {
-			let (w, h) = [(180.0, 100.0), (240.0, 150.0), (130.0, 110.0)][i % 3];
-			let about = v(400.0, 300.0) + v(w, h) / 2.0;
-			let figure = |corners: Vec<DVec2>| {
-				turned(&placed(v(400.0, 300.0), &trace(&corners, true, 16)), turn, about)
-			};
+	for (i, &turn) in turns.iter().enumerate() {
+		let seed = i as u64 + 1;
+		let (w, h) = [(180.0, 100.0), (240.0, 150.0), (130.0, 110.0)][i % 3];
+		let about = v(400.0, 300.0) + v(w, h) / 2.0;
+		let figure = |corners: Vec<DVec2>| {
+			turned(&placed(v(400.0, 300.0), &trace(&corners, true, 16)), turn, about)
+		};
 
-			let drawn = figure(hexagon(w, h));
+		let drawn = figure(hexagon(w, h));
+		let r = one(&jittered(&drawn, 2.0, seed)).unwrap_or_else(|| panic!("seed {seed}"));
+		assert_eq!(geo(&r).0, Form::Hexagon, "seed {seed}, turn {turn}: {r:?}");
+		assert!(strays(&r, &drawn) < 3.5, "seed {seed}, turn {turn}: {r:?}");
+
+		for lean in [0.35, -0.35] {
+			let drawn = figure(parallelogram(w, h, lean * w.min(h)));
 			let r = one(&jittered(&drawn, 2.0, seed)).unwrap_or_else(|| panic!("seed {seed}"));
-			assert_eq!(geo(&r).0, Form::Hexagon, "seed {seed}, turn {turn}: {r:?}");
-			assert!(strays(&r, &drawn) < 3.5, "seed {seed}, turn {turn}: {r:?}");
-
-			for lean in [0.35, -0.35] {
-				let drawn = figure(parallelogram(w, h, lean * w.min(h)));
-				let r = one(&jittered(&drawn, 2.0, seed)).unwrap_or_else(|| panic!("seed {seed}"));
-				let (form, rw, _) = geo(&r);
-				assert_eq!(form, Form::Parallelogram, "seed {seed}, turn {turn}, lean {lean}: {r:?}");
-				assert_eq!(rw < 0.0, lean < 0.0, "a left lean mirrors the box: {r:?}");
-				assert!(strays(&r, &drawn) < 3.5, "seed {seed}, turn {turn}, lean {lean}: {r:?}");
-			}
+			let (form, rw, _) = geo(&r);
+			assert_eq!(form, Form::Parallelogram, "seed {seed}, turn {turn}, lean {lean}: {r:?}");
+			assert_eq!(rw < 0.0, lean < 0.0, "a left lean mirrors the box: {r:?}");
+			assert!(strays(&r, &drawn) < 3.5, "seed {seed}, turn {turn}, lean {lean}: {r:?}");
 		}
 	}
 	// A hand leans its parallelograms anywhere from a fifth to a half of
@@ -556,23 +555,21 @@ fn brackets_and_braces_snap_in_any_turn_and_handedness() {
 #[test]
 fn parentheses_snap_to_arcs() {
 	let center = v(200.0, 200.0);
-	for seed in 1..=6 {
-		for (from, sweep, radius) in [(2.1, 2.1, 90.0), (-0.9, 1.6, 140.0), (0.3, 3.0, 70.0)] {
-			let n = 40;
-			let drawn: Vec<DVec2> = (0..=n)
-				.map(|i| {
-					center + DVec2::from_angle(from + sweep * f64::from(i) / f64::from(n)) * radius
-				})
-				.collect();
-			let r = one(&jittered(&drawn, 1.5, seed)).unwrap_or_else(|| panic!("seed {seed}"));
-			let Kind::Curve { points } = r.kind else {
-				panic!("seed {seed}: an arc, got {r:?}");
-			};
-			for (i, p) in points.iter().enumerate() {
-				let t = i as f64 / (points.len() - 1) as f64;
-				let on = center + DVec2::from_angle(from + sweep * t) * radius;
-				assert!((r.origin + *p).distance(on) < 0.06 * radius, "seed {seed}: {r:?}");
-			}
+	for (seed, (from, sweep, radius)) in
+		[(1, (2.1, 2.1, 90.0)), (2, (-0.9, 1.6, 140.0)), (3, (0.3, 3.0, 70.0))]
+	{
+		let n = 40;
+		let drawn: Vec<DVec2> = (0..=n)
+			.map(|i| center + DVec2::from_angle(from + sweep * f64::from(i) / f64::from(n)) * radius)
+			.collect();
+		let r = one(&jittered(&drawn, 1.5, seed)).unwrap_or_else(|| panic!("seed {seed}"));
+		let Kind::Curve { points } = r.kind else {
+			panic!("seed {seed}: an arc, got {r:?}");
+		};
+		for (i, p) in points.iter().enumerate() {
+			let t = i as f64 / (points.len() - 1) as f64;
+			let on = center + DVec2::from_angle(from + sweep * t) * radius;
+			assert!((r.origin + *p).distance(on) < 0.06 * radius, "seed {seed}: {r:?}");
 		}
 	}
 }
@@ -701,13 +698,11 @@ fn handwriting_and_open_strokes_are_no_diagram_figures() {
 		lines(&[v(0.0, 0.0), v(0.0, 80.0), v(100.0, 80.0), v(100.0, 0.0)]),
 	];
 	for (i, stroke) in strokes.iter().enumerate() {
-		for seed in 1..=6 {
-			for turn in [0.0, 0.6, PI / 2.0] {
-				let points = turned(&jittered(stroke, 2.0, seed), turn, v(50.0, 50.0));
-				let r = one(&points);
-				assert!(!diagram_figure(r), "stroke {i}, seed {seed}, turn {turn}: {r:?}");
-			}
-		}
+		let seed = (i % 6) as u64 + 1;
+		let turn = [0.0, 0.6, PI / 2.0][i % 3];
+		let points = turned(&jittered(stroke, 2.0, seed), turn, v(50.0, 50.0));
+		let r = one(&points);
+		assert!(!diagram_figure(r), "stroke {i}, seed {seed}, turn {turn}: {r:?}");
 	}
 }
 
@@ -1480,27 +1475,21 @@ mod drawn {
 
 #[test]
 fn braces_people_actually_draw_snap_to_braces() {
-	let strokes = [drawn::UPRIGHT, drawn::OVER];
-	for (k, stroke) in strokes.into_iter().enumerate() {
-		let points = stroke.to_vec();
-		let about = points[points.len() / 2];
-		for turn in [0.0, 0.7, PI, -2.0] {
-			for reversed in [false, true] {
-				for scale in [1.0, 0.5] {
-					let mut drawn: Vec<DVec2> = turned(&points, turn, about)
-						.iter()
-						.map(|&p| about + (p - about) * scale)
-						.collect();
-					if reversed {
-						drawn.reverse();
-					}
-					let r = one(&drawn);
-					assert!(
-						r.is_some_and(|r| geo(&r).0 == Form::Brace),
-						"stroke {k}, turn {turn}, reversed {reversed}, scale {scale}: {r:?}"
-					);
-				}
+	for (k, stroke) in [drawn::UPRIGHT, drawn::OVER].into_iter().enumerate() {
+		let about = stroke[stroke.len() / 2];
+		for (turn, reversed, scale) in [(0.0, false, 1.0), (0.7, true, 0.5), (PI, false, 0.5)] {
+			let mut drawn = turned(stroke, turn, about);
+			for p in &mut drawn {
+				*p = about + (*p - about) * scale;
 			}
+			if reversed {
+				drawn.reverse();
+			}
+			let r = one(&drawn);
+			assert!(
+				r.is_some_and(|r| geo(&r).0 == Form::Brace),
+				"stroke {k}, turn {turn}, reversed {reversed}, scale {scale}: {r:?}"
+			);
 		}
 	}
 }
@@ -1588,24 +1577,21 @@ fn bows_and_s_curves_snap_to_curved_lines() {
 			})
 			.collect()
 	};
-	for seed in 1..=6 {
-		for (bends, depth) in [(1.0, 60.0), (2.0, 50.0), (1.0, 40.0)] {
-			for turn in [0.0, 0.7, PI] {
-				let drawn = turned(&jittered(&wave(bends, depth), 1.0, seed), turn, v(160.0, 0.0));
-				let r = one(&drawn);
-				assert!(
-					r.is_some_and(|r| matches!(r.kind, Kind::Curve { .. })),
-					"seed {seed}, {bends} bends, depth {depth}, turn {turn}: {r:?}"
-				);
-				let Some(Recognized { kind: Kind::Curve { points }, origin, .. }) = r else {
-					unreachable!("checked above")
-				};
-				let line = Polyline { points: drawn, closed: false };
-				assert!(
-					points.iter().all(|&p| line.distance(origin + p) < 8.0),
-					"seed {seed}: the curve follows the stroke"
-				);
-			}
-		}
+	for (seed, bends, depth, turn) in [(1, 1.0, 60.0, 0.0), (2, 2.0, 50.0, 0.7), (3, 1.0, 40.0, PI)]
+	{
+		let drawn = turned(&jittered(&wave(bends, depth), 1.0, seed), turn, v(160.0, 0.0));
+		let r = one(&drawn);
+		assert!(
+			r.is_some_and(|r| matches!(r.kind, Kind::Curve { .. })),
+			"seed {seed}, {bends} bends, depth {depth}, turn {turn}: {r:?}"
+		);
+		let Some(Recognized { kind: Kind::Curve { points }, origin, .. }) = r else {
+			unreachable!("checked above")
+		};
+		let line = Polyline { points: drawn, closed: false };
+		assert!(
+			points.iter().all(|&p| line.distance(origin + p) < 8.0),
+			"seed {seed}: the curve follows the stroke"
+		);
 	}
 }

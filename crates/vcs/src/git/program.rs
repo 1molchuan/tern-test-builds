@@ -458,7 +458,7 @@ mod tests {
 		);
 		std::fs::write(&git, script).expect("wrapper");
 		std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-		let probed = probe(&git);
+		let probed = probe_within(&git, Duration::from_millis(300));
 		// The leftover is still there to kill: the probe didn't wait for it.
 		let alive = std::fs::read_to_string(&pid).is_ok_and(|pid| {
 			Command::new("kill")

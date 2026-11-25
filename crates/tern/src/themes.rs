@@ -79,7 +79,11 @@ const BUNDLE: &str = include_str!("../themes/omp.json");
 const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
 
 /// How long theme files must stay still before the catalog reads them.
-const WATCH: Duration = Duration::from_millis(400);
+const WATCH: Duration = if cfg!(test) {
+	Duration::from_millis(50)
+} else {
+	Duration::from_millis(400)
+};
 
 /// Rechecks watched directories when OS watches are active, keeping
 /// mobile's polling-only cadence.

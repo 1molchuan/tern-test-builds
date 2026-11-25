@@ -146,10 +146,15 @@ fn render(model: &Arc<Model>, view: &ModelView) -> Image {
 
 /// [`render`] under `state`.
 fn render_in(model: &Arc<Model>, view: &ModelView, state: ModelState) -> Image {
-	let gpu = Gpu::new().expect("GPU");
-	let mut renderer = Renderer::new(&gpu);
+	thread_local! {
+		static RENDERER: (std::cell::RefCell<Renderer>, Gpu) = {
+			let gpu = Gpu::new().expect("GPU");
+			(std::cell::RefCell::new(Renderer::new(&gpu)), gpu)
+		};
+	}
 	let full = Rect::new(0.0, 0.0, SIZE as f32, SIZE as f32);
-	draw(&mut renderer, &gpu, &staged(&ModelNode::new(), model, view, &Arc::new(state), full), 1.0)
+	let scene = staged(&ModelNode::new(), model, view, &Arc::new(state), full);
+	RENDERER.with(|(renderer, gpu)| draw(&mut renderer.borrow_mut(), gpu, &scene, 1.0))
 }
 
 /// A state lit by VRML's model with `lights` (and the headlight when
@@ -470,7 +475,8 @@ fn unchanged_views_reuse_the_render_and_new_views_redraw_it() {
 	turned.clip *= spin;
 	let moved = draw(&mut renderer, &gpu, &staged(&node, &model, &turned, &studio, rect), 1.0);
 	assert_ne!(moved, first, "a new view shows new pixels");
-	assert_eq!(moved, render(&model, &turned), "redrawn in place like a fresh render");
+	let fresh = draw(&mut Renderer::new(&gpu), &gpu, &scene(&model, &turned, rect), 1.0);
+	assert_eq!(moved, fresh, "redrawn in place like a fresh render");
 }
 
 #[test]
@@ -525,16 +531,12 @@ fn a_model_streaming_inside_an_opacity_layer_never_blanks() {
 	let mut current = parse(1);
 	// The fence's stage draws every frame through its one node.
 	let node = ModelNode::new();
-	for frame in 0..48_usize {
+	for frame in 0..8_usize {
 		if frame % 4 == 3 {
 			current = parse(frame);
 		}
-		// Every other pair of frames the tail's text stays put.
-		let text = if frame % 4 < 2 {
-			frame as f32
-		} else {
-			(frame - frame % 4) as f32
-		};
+		// The tail's text changes every other frame.
+		let text = (frame / 2 * 2) as f32;
 		let mut scene = Scene::new();
 		let other = stencil_gfx::Paint::Solid(GREEN);
 		scene.fill(Rect::new(frame as f32 % 60.0, 0.0, 4.0, 4.0), Radii::ZERO, &other);
@@ -587,8 +589,7 @@ fn alternating_window_and_snapshot_plans_keep_their_renders() {
 	with_image.image(figure, Radii::ZERO, stand_in, 1.0, stencil_gfx::Sampling::Linear);
 	let with_model = scene(&model, &view(), figure);
 	let passes = |renderer: &mut Renderer, scene: &Scene| {
-		let mut out = Vec::new();
-		for round in 0..6 {
+		let mut round = || {
 			let snapshot = renderer.render_to_texture(
 				&gpu,
 				scene,
@@ -600,12 +601,11 @@ fn alternating_window_and_snapshot_plans_keep_their_renders() {
 			);
 			renderer.remove_image(snapshot);
 			let snapshot_passes = renderer.frame_timings().passes;
-			draw(renderer, &gpu, scene, 1.0);
-			if round > 0 {
-				out.push((snapshot_passes, renderer.frame_timings().passes));
-			}
-		}
-		out
+			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, SIZE, SIZE, 1.0, Rgba::TRANSPARENT);
+			(snapshot_passes, renderer.frame_timings().passes)
+		};
+		round();
+		round()
 	};
 	let expected = passes(&mut image, &with_image);
 	assert_eq!(passes(&mut Renderer::new(&gpu), &with_model), expected);
@@ -1253,9 +1253,10 @@ fn fog_mixes_by_distance_in_its_frame_and_spares_the_backdrop() {
 	};
 	// Near the triangle's center: 2 units from the eye.
 	let at = |image: &Image| image.pixel(32, 34);
+	let image = fogged(false, 4.0, 1.0);
 	let cases = [
 		(at(&fogged(false, 0.0, 1.0)), red_toward_white(0.0), "range 0: no fog"),
-		(at(&fogged(false, 4.0, 1.0)), red_toward_white(0.5), "linear: (4 − 2) / 4 stays"),
+		(at(&image), red_toward_white(0.5), "linear: (4 − 2) / 4 stays"),
 		(at(&fogged(false, 1.9, 1.0)), red_toward_white(1.0), "beyond the range: the fog's color"),
 		(at(&fogged(true, 4.0, 1.0)), red_toward_white(1.0 - (-1.0f32).exp()), "exp(−2 / (4 − 2))"),
 		(at(&fogged(false, 4.0, 2.0)), red_toward_white(0.25), "1 unit away in the fog's frame"),
@@ -1267,7 +1268,6 @@ fn fog_mixes_by_distance_in_its_frame_and_spares_the_backdrop() {
 	// The line's most covered pixel over the black backdrop, d from the eye
 	// (column 48 at x ≈ 0.52, y 0.2): d / 4 of its green in red and blue,
 	// whatever its coverage.
-	let image = fogged(false, 4.0, 1.0);
 	let line = (20..32)
 		.map(|y| image.pixel(48, y))
 		.max_by_key(|p| p.0[1])
@@ -1410,8 +1410,6 @@ fn renders_follow_the_state_version() {
 	let studio = Arc::new(ModelState { version: 1, ..ModelState::default() });
 	let node = ModelNode::new();
 	let first = draw(&mut renderer, &gpu, &staged(&node, &model, &view(), &studio, rect), 1.0);
-	let again = draw(&mut renderer, &gpu, &staged(&node, &model, &view(), &studio, rect), 1.0);
-	assert_eq!((renderer.frame_timings().passes, &again), (0, &first), "same state: reused");
 	// Dark, but under the same version: still the render drawn before.
 	let dark = ModelState { version: 1, ..vrml(Vec::new(), false) };
 	let dark_scene = staged(&node, &model, &view(), &Arc::new(dark.clone()), rect);

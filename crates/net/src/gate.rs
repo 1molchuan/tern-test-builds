@@ -620,8 +620,8 @@ mod tests {
 	async fn a_stalled_handshake_is_closed_at_the_pre_auth_deadline() {
 		let (server, client, config) = endpoints();
 		let addr = server.local_addr().expect("addr");
-		let deadline = GateOpts::default().pre_auth;
-		let gate = Gate::new(GateOpts::default());
+		let deadline = Duration::from_millis(300);
+		let gate = Gate::new(GateOpts { pre_auth: deadline, ..GateOpts::default() });
 		let mut outcomes = serve(&gate, server);
 		let start = Instant::now();
 		let conn = dial(&client, &config, addr).await.expect("handshake");
@@ -651,7 +651,7 @@ mod tests {
 	async fn timed_out_handshakes_count_until_their_address_is_refused_before_the_handshake() {
 		let (server, client, config) = endpoints();
 		let addr = server.local_addr().expect("addr");
-		let deadline = Duration::from_millis(200);
+		let deadline = Duration::from_millis(80);
 		let gate = Gate::new(GateOpts { pre_auth: deadline, ..GateOpts::default() });
 		let mut outcomes = serve(&gate, server);
 		for _ in 0..limit::MAX_FAILURES {

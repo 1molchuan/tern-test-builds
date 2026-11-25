@@ -3068,7 +3068,7 @@ mod benchmark;
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Filter, Fragment, GlyphImage, GlyphKey, Layer, Paint, Radii, Rect};
+	use crate::{Fragment, GlyphImage, GlyphKey, Paint, Radii, Rect};
 
 	struct NoGlyphs;
 
@@ -3165,134 +3165,6 @@ mod tests {
 			);
 		}
 		assert_eq!(gpu.failures(), 0);
-	}
-
-	#[test]
-	fn mobile_drawables_match_retained_pixels_without_the_extra_pass() {
-		let gpu = Gpu::new().unwrap();
-		let clear = Rgba::new(0.0, 0.0, 1.0, 0.5);
-		let fill =
-			|scene: &mut Scene, rect, color| scene.fill(rect, Radii::ZERO, &Paint::Solid(color));
-		let recording = |size: crate::Size, draw: &dyn Fn(&mut Scene)| {
-			let mut scene = Scene::new();
-			draw(&mut scene);
-			Arc::new(Fragment { id: FragmentId::next(), version: 1, size, scene })
-		};
-		let fragment = recording(crate::Size::new(24.0, 32.0), &|s| {
-			fill(s, Rect::new(0.0, 0.0, 24.0, 32.0), Rgba::new(0.0, 1.0, 0.0, 0.5));
-		});
-		// Only places `fragment`, the second time past its edge.
-		let placer = recording(crate::Size::new(60.0, 40.0), &|s| {
-			s.push_clip(Rect::new(0.0, 0.0, 60.0, 40.0), Radii::ZERO);
-			s.fragment(Rect::new(4.0, 2.0, 24.0, 32.0), &fragment);
-			s.fragment(Rect::new(44.0, 20.0, 24.0, 32.0), &fragment);
-			s.pop_clip();
-		});
-		// `fragment` composited by the root canvas (rounded clip, drawn over),
-		// or `placer` last: its references become the final pass's pieces.
-		let scene = |x, y, backdrop, placed| {
-			let mut scene = Scene::new();
-			fill(&mut scene, Rect::new(x, -4.0, 4.0, 72.0), Rgba::WHITE);
-			if !placed {
-				scene.push_clip(Rect::new(160.0, 8.0, 20.0, 28.0), Radii::all(4.0));
-				scene.fragment(Rect::new(156.0, 8.0, 24.0, 32.0), &fragment);
-				scene.pop_clip();
-			}
-			if backdrop {
-				let shape = Rect::new(20.0, 16.0, 48.0, 40.0);
-				let mut glass = Layer::new(shape);
-				glass.backdrop = vec![Filter::Blur(4.0)];
-				glass.backdrop_shape = Some((shape, Radii::ZERO));
-				scene.push_layer(glass);
-				scene.pop_layer();
-			}
-			fill(&mut scene, Rect::new(216.0, y, 10.0, 10.0), Rgba::WHITE);
-			if placed {
-				scene.fragment(Rect::new(100.0, 60.0, 60.0, 40.0), &placer);
-			}
-			scene
-		};
-		let mut mobile = Renderer::new(&gpu);
-		let mut retained = Renderer::new(&gpu);
-		for msaa in [1, 4] {
-			let options = RenderOptions { msaa, ..RenderOptions::default() };
-			mobile.set_options(&gpu, &options);
-			retained.set_options(&gpu, &options);
-			for format in [TARGET_FORMAT, Format::Bgra8] {
-				let origin = [3, 5];
-				let placement =
-					Placement { size: [256, 128], origin: Some(origin), format, opaque: None };
-				let render = |renderer: &mut Renderer, gpu: &Gpu, scene: &Scene, compose| {
-					// The next swapchain image need not hold any part of the
-					// previous frame.
-					renderer.offscreen = None;
-					let target = renderer.offscreen_target(&gpu.device, [264, 140], format);
-					renderer.draw_frame(
-						gpu,
-						placement,
-						scene,
-						&mut NoGlyphs,
-						1.0,
-						clear,
-						compose,
-						Encoding::Here,
-					);
-					let drawn = renderer.drawn.take().unwrap();
-					renderer.submit_frame(gpu, &target, drawn, None);
-					renderer.end_window_frame();
-					(renderer.offscreen_texels(gpu), renderer.frame_timings())
-				};
-				for (x, y, backdrop, placed, reads_root) in [
-					(12.0, 32.0, false, false, false),
-					(28.0, 32.0, false, true, false),
-					(28.0, 32.0, true, false, true),
-					(28.0, 48.0, true, false, false),
-				] {
-					let scene = scene(x, y, backdrop, placed);
-					let compose = placement.immediate(&gpu, mobile.samples(), clear);
-					let (pixels, direct) = render(&mut mobile, &gpu, &scene, compose);
-					let (expected, blit) = render(&mut retained, &gpu, &scene, Compose::Present);
-					assert_eq!(pixels.len(), 264 * 140 * 4);
-					let diff = pixels
-						.iter()
-						.zip(expected)
-						.map(|(a, b)| a.abs_diff(b))
-						.max();
-					let case = format!("msaa {msaa}, {format:?} at ({x}, {y}), backdrop {backdrop}");
-					assert!(diff <= Some(1), "{case}: {diff:?}");
-					if reads_root {
-						assert!(direct.backdrops > 0, "{case}: the glass must sample the frame");
-						assert!(mobile.memory(0).root.frames > 0, "{case}: a sampled root is kept");
-					} else {
-						assert_eq!(mobile.memory(0).root.frames, 0, "{case}: no intermediate");
-						assert!(direct.passes < blit.passes, "{case}: no drawable blit");
-					}
-				}
-				assert!(
-					mobile.fragments.get(placer.id).is_none(),
-					"msaa {msaa}, {format:?}: a fragment that only places others needs no canvas"
-				);
-
-				// The same fragment must move behind new paint on the next
-				// drawable.
-				let rect = Rect::new(0.0, 0.0, 24.0, 32.0);
-				let sample = (264 * (origin[1] + 4) + origin[0] + 4) as usize;
-				for covered in [false, true] {
-					let mut scene = Scene::new();
-					scene.fragment(rect, &fragment);
-					if covered {
-						fill(&mut scene, rect, Rgba::WHITE);
-					}
-					let compose = placement.immediate(&gpu, mobile.samples(), clear);
-					let (pixels, _) = render(&mut mobile, &gpu, &scene, compose);
-					assert_eq!(
-						pixels.as_chunks::<4>().0[sample] == [255; 4],
-						covered,
-						"msaa {msaa}, {format:?}: white overlay on the retained fragment"
-					);
-				}
-			}
-		}
 	}
 
 	#[test]

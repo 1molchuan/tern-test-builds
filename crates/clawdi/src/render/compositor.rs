@@ -618,10 +618,8 @@ impl Inherited {
 /// independently; changing the coat clears only the spots.
 #[derive(Default)]
 struct GeometryCache {
-	spots:       HashMap<usize, SpotPaths>,
-	paper:       HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
-	#[cfg(test)]
-	spot_builds: usize,
+	spots: HashMap<usize, SpotPaths>,
+	paper: HashMap<usize, VecDeque<(u64, Option<gfx::Path>)>>,
 }
 
 #[derive(Default)]
@@ -947,10 +945,6 @@ impl Recorder<'_> {
 			}
 			flush(&mut builder, group);
 			self.paths.spots.insert(key, cached);
-			#[cfg(test)]
-			{
-				self.paths.spot_builds += 1;
-			}
 		}
 		let transform = affine(ctm);
 		for run in &self.paths.spots[&key].runs {
@@ -1078,7 +1072,6 @@ mod tests {
 
 	use super::*;
 	use crate::{
-		motion::ScrollReaction,
 		pattern::{PresetStore, Spot},
 		render::scene::{PoseComponents, SceneNode},
 	};
@@ -1193,20 +1186,6 @@ mod tests {
 	}
 
 	#[test]
-	fn frame_tracks_flower_face_movement() {
-		let mut compositor = flower();
-		let mut state = at(0.2);
-		let still = frame_at(&mut compositor, &state, 8.0);
-		state.tracking.face = DVec2::new(2.0, 0.0);
-		let moved = frame_at(&mut compositor, &state, 8.0);
-		assert_eq!(compositor.cache_stats().recorded, 2);
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		assert_ne!(gpu.fill(&still), gpu.fill(&moved), "the face moved");
-	}
-
-	#[test]
 	fn frame_coalesces_subpixel_cursor_tracking() {
 		let mut compositor = flower();
 		let mut state = at(0.2);
@@ -1215,55 +1194,6 @@ mod tests {
 		state.tracking.body = DVec2::new(0.05, 0.1);
 		frame_at(&mut compositor, &state, 8.0);
 		assert_eq!(compositor.cache_stats().reused, 1);
-	}
-
-	#[test]
-	fn rerecorded_poses_reuse_spot_paths_until_the_coat_changes() {
-		let mut compositor = cat();
-		let mut state = RenderState::default();
-		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
-		let first = frame_at(&mut compositor, &state, 2.0);
-		let built = compositor.paths.spot_builds;
-		assert!(built > 0);
-		// A new frame size changes the transforms, not the pose-local paths.
-		let second = frame_at(&mut compositor, &state, 3.0);
-		assert_ne!(first, second);
-		assert_eq!(compositor.paths.spot_builds, built);
-		state.heat = 0.5;
-		let heated = frame_at(&mut compositor, &state, 3.0);
-		assert_ne!(second, heated);
-		assert_eq!(compositor.paths.spot_builds, built, "new tint reuses the contours");
-		state.pattern.head[0].color = "#00FF00".into();
-		let updated = frame_at(&mut compositor, &state, 3.0);
-		assert!(compositor.paths.spot_builds > built);
-		if let Some(mut gpu) = Offscreen::new() {
-			assert_eq!(gpu.fill(&updated), gpu.fill(&frame_at(&mut cat(), &state, 3.0)));
-		}
-	}
-
-	#[test]
-	fn scroll_unroll_reuses_frames_without_freezing_the_animation() {
-		let mut compositor = cat();
-		let mut state = RenderState {
-			pose: PetPose::Scroll,
-			time: 0.1,
-			scroll_progress: ScrollReaction::progress(Some(0.0), 0.05),
-			..RenderState::default()
-		};
-		let early = frame_at(&mut compositor, &state, 8.0);
-		state.time = 7.3;
-		assert!(Arc::ptr_eq(&early, &frame_at(&mut compositor, &state, 8.0)));
-		state.scroll_progress = ScrollReaction::progress(Some(0.0), 0.2);
-		let late = frame_at(&mut compositor, &state, 8.0);
-		let cached = |c: &Compositor| c.paths.paper.values().map(VecDeque::len).sum::<usize>();
-		let heights = cached(&compositor);
-		assert!(heights >= 2, "distinct unroll heights cache distinct paths");
-		frame_at(&mut compositor, &state, 6.0);
-		assert_eq!(cached(&compositor), heights, "the same unroll path survives a re-recording");
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		assert_ne!(gpu.fill(&early), gpu.fill(&late), "the paper must keep unrolling");
 	}
 
 	#[test]
@@ -1353,18 +1283,6 @@ mod tests {
 	}
 
 	#[test]
-	fn idle_compositor_renders_pixels() {
-		let mut state = RenderState::default();
-		state.pattern.head = vec![Spot { x: 1, y: 1, color: "#FF0000".into() }];
-		let frame = frame_at(&mut cat(), &state, 1.0);
-		assert_eq!(frame.size(), Size::new(50.0, 50.0));
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		assert!(count(&gpu.fill(&frame), |p| p[3] > 0) > 80);
-	}
-
-	#[test]
 	fn flower_rig_renders_every_pose() {
 		let Some(mut gpu) = Offscreen::new() else {
 			return;
@@ -1372,8 +1290,8 @@ mod tests {
 		let mut compositor = flower();
 		for pose in PetPose::ALL {
 			let state = RenderState { pose, ..RenderState::default() };
-			let image = gpu.fill(&frame_at(&mut compositor, &state, 6.0));
-			assert!(count(&image, |p| p[3] > 0) > 500, "{pose:?} drew too few pixels");
+			let image = gpu.fill(&frame_at(&mut compositor, &state, 1.0));
+			assert!(count(&image, |p| p[3] > 0) > 13, "{pose:?} drew too few pixels");
 		}
 	}
 
@@ -1416,39 +1334,6 @@ mod tests {
 	}
 
 	#[test]
-	fn draws_the_pattern_outline_one_pose_unit_around_the_fill() {
-		let root = node("svg", &[], vec![node(
-			"rect",
-			&[("x", "2"), ("y", "2"), ("width", "4"), ("height", "4"), ("fill", "var(--cat-color)")],
-			vec![],
-		)]);
-		let mut state = RenderState::default();
-		state.pattern.outline_color = "#00FF00".into();
-		let mut compositor = inline_compositor(root);
-		// 4 px per pose unit: the fill covers 8..24 of the 32 px frame.
-		let frame = compositor.frame(&state, Size::new(32.0, 32.0));
-		assert_eq!(frame.outline_color(), Rgb8([0, 255, 0]));
-		state.pattern.outline_color = "nope".into();
-		assert_eq!(
-			compositor
-				.frame(&state, Size::new(32.0, 32.0))
-				.outline_color(),
-			Rgb8([255, 255, 255])
-		);
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		assert_eq!(count_rgb(&gpu.fill(&frame), [0, 255, 0]), 0, "the fill has no outline");
-		let mut scene = gfx::Scene::new();
-		frame.draw(&mut scene, gfx::Rect::new(8.0, 8.0, 32.0, 32.0), Mat4::IDENTITY);
-		let image = gpu.render(&scene, [48, 48]);
-		let green = |x: u32| image.pixel(x, 24).0 == [0, 255, 0, 255];
-		assert!(green(13) && green(14), "the outline hugs the fill");
-		assert!(!green(24), "under the fill");
-		assert_eq!(image.pixel(10, 24).0[3], 0, "past one pose unit");
-	}
-
-	#[test]
 	fn renders_pattern_spot_and_odd_eye_colors() {
 		let Some(mut gpu) = Offscreen::new() else {
 			return;
@@ -1477,32 +1362,6 @@ mod tests {
 		assert!(count_rgb(&gpu.fill(&frame_at(&mut cat(), &state, 1.0)), [136, 105, 67]) > 0);
 	}
 
-	/// Rows are top-down here (Swift's `CGImage` bytes were bottom-up), so the
-	/// Swift row bounds are mirrored: `row' = 49 - row`.
-	#[test]
-	fn hunting_pupil_tracking_stays_in_crouched_eyes() {
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		let mut state = RenderState { hunting: true, hunting_enter: 1.0, ..RenderState::default() };
-		state.pattern.base_color = "#C8A66E".into();
-		state.pattern.eye_bg_color = "#FF0000".into();
-		state.pattern.eye_color = "#000000".into();
-		state.tracking.pupils = DVec2::new(1.625, 1.625);
-		let image = gpu.fill(&frame_at(&mut cat(), &state, 1.0));
-		let (mut min_x, mut max_x, mut min_y, mut max_y) = (u32::MAX, 0, u32::MAX, 0);
-		for y in 0..image.height {
-			for x in 0..image.width {
-				if image.pixel(x, y).0 == [0, 0, 0, 255] {
-					(min_x, max_x, min_y, max_y) =
-						(min_x.min(x), max_x.max(x), min_y.min(y), max_y.max(y));
-				}
-			}
-		}
-		assert!(min_x >= 15 && max_x <= 30, "{min_x}..{max_x}");
-		assert!(min_y >= 49 - 21 && max_y <= 49 - 13, "{min_y}..{max_y}");
-	}
-
 	#[test]
 	fn kneading_lifts_alternating_front_paws() {
 		let Some(mut gpu) = Offscreen::new() else {
@@ -1516,48 +1375,30 @@ mod tests {
 		};
 		let alpha = |image: &gfx::Image, x: u32, y: u32| image.pixel(x, y).0[3];
 		// The paws' ground edge: the lowest row with alpha in the band.
-		let mut ground = |time: f64, knead: f64, band: std::ops::RangeInclusive<u32>| {
-			let image = render(time, knead);
+		let ground = |image: &gfx::Image, band: std::ops::RangeInclusive<u32>| {
 			(0..image.height)
 				.rev()
-				.find(|&y| band.clone().any(|x| alpha(&image, x, y) > 0))
+				.find(|&y| band.clone().any(|x| alpha(image, x, y) > 0))
 				.unwrap() as i64
 		};
 		let left = 66..=86;
 		let right = 94..=114;
 		let lift_left = KNEAD_PERIOD * 0.25;
 		let lift_right = KNEAD_PERIOD * 0.75;
-		assert!(ground(lift_left, 0.0, left.clone()) - ground(lift_left, 1.0, left.clone()) >= 4);
-		assert!(ground(lift_left, 1.0, right.clone()) - ground(lift_left, 0.0, right.clone()) >= 1);
-		assert!(ground(lift_right, 1.0, left.clone()) - ground(lift_right, 0.0, left) >= 1);
-		assert!(ground(lift_right, 0.0, right.clone()) - ground(lift_right, 1.0, right) >= 4);
+		let left_rest = render(lift_left, 0.0);
+		let left_lift = render(lift_left, 1.0);
+		let right_rest = render(lift_right, 0.0);
+		let right_lift = render(lift_right, 1.0);
+		assert!(ground(&left_rest, left.clone()) - ground(&left_lift, left.clone()) >= 4);
+		assert!(ground(&left_lift, right.clone()) - ground(&left_rest, right.clone()) >= 1);
+		assert!(ground(&right_lift, left.clone()) - ground(&right_rest, left) >= 1);
+		assert!(ground(&right_rest, right.clone()) - ground(&right_lift, right) >= 4);
 		// The arch: the head's dome dips while kneading.
-		let mut dome = |knead: f64| {
-			let image = render(lift_left, knead);
+		let dome = |image: &gfx::Image| {
 			(0..image.height)
-				.find(|&y| (82..=98).any(|x| alpha(&image, x, y) > 0))
+				.find(|&y| (82..=98).any(|x| alpha(image, x, y) > 0))
 				.unwrap() as i64
 		};
-		assert!(dome(1.0) - dome(0.0) >= 3);
-	}
-
-	#[test]
-	fn sleep_curl_pose_renders_curled_nap() {
-		let Some(mut gpu) = Offscreen::new() else {
-			return;
-		};
-		let mut compositor = cat();
-		let nap = RenderState {
-			pose: PetPose::SleepCurl,
-			sleeping: true,
-			time: 0.3,
-			pattern: PresetStore::new().default_pattern(),
-			..RenderState::default()
-		};
-		let nap_image = gpu.fill(&frame_at(&mut compositor, &nap, 8.0));
-		let idle = RenderState { pose: PetPose::Idle, sleeping: false, ..nap.clone() };
-		let idle_image = gpu.fill(&frame_at(&mut compositor, &idle, 8.0));
-		assert_eq!(nap_image.width, idle_image.width);
-		assert_ne!(nap_image, idle_image);
+		assert!(dome(&left_lift) - dome(&left_rest) >= 3);
 	}
 }

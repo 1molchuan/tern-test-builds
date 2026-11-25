@@ -92,7 +92,11 @@ const END_LIMIT: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_secs(1);
 
 /// How often a starting machine is asked for its state.
-const START_POLL: Duration = Duration::from_secs(2);
+const START_POLL: Duration = if cfg!(test) {
+	Duration::from_millis(50)
+} else {
+	Duration::from_secs(2)
+};
 
 /// How long a machine gets to start.
 const START_LIMIT: Duration = Duration::from_mins(10);

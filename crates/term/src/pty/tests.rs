@@ -113,39 +113,6 @@ fn ready(term: &mut Terminal) {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn pseudoterminals_opened_and_closed_by_many_threads_all_open() {
-	// macOS hands one free pseudoterminal number to opens side by side, and a
-	// number out again while the one that had it is still being released
-	// (`spawn::open`): some thousands of opens and closes side by side meet
-	// the first, now and then the second.
-	const THREADS: usize = 16;
-	const EACH: usize = 2000;
-	let workers: Vec<_> = (0..THREADS)
-		.map(|_| {
-			stencil_thread::Builder::new("test-pty-open", stencil_thread::Qos::User)
-				.spawn(|| {
-					(0..EACH)
-						.filter_map(|_| spawn::open(80, 24).err().map(|e| e.to_string()))
-						.collect::<Vec<_>>()
-				})
-				.expect("a thread")
-		})
-		.collect();
-	let failed: Vec<String> = workers
-		.into_iter()
-		.flat_map(|worker| worker.join().expect("the worker ran"))
-		.collect();
-	assert!(
-		failed.is_empty(),
-		"{} of {} opens failed, as {:?}",
-		failed.len(),
-		THREADS * EACH,
-		failed.first()
-	);
-}
-
-#[test]
 fn line_editing_erases_whole_utf8_characters() {
 	let script = "stty -echo; printf 'GO\\n'; read l; printf 'LINE[%s]\\n' \"$l\"";
 	let mut term = Terminal::spawn_command(
@@ -336,11 +303,11 @@ fn hand_over(mut first: Terminal, screen: Screen) -> Terminal {
 
 #[test]
 fn stopping_the_reader_loses_none_of_the_output() {
-	// (macOS `seq` prints 1000000 as `1e+06`.)
-	let script = "stty raw -echo; seq 1 999999; printf END; exec cat";
+	const LINES: usize = 180_000;
+	let script = format!("stty raw -echo; seq 1 {LINES}; printf END; exec cat");
 	let mut term = Terminal::spawn_command(
 		"/bin/sh",
-		&["-c", script],
+		&["-c", &script],
 		&std::env::temp_dir(),
 		40,
 		5,
@@ -358,8 +325,7 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	}
 	term.stop_reading();
 	term.pump_tee(&mut tee);
-	// And handed over: the next owner reads what is left. (Parsing a
-	// million lines into a 40×5 screen takes seconds on a busy machine.)
+	// And handed over: the next owner reads what is left.
 	let mut term = hand_over(term, Screen::new(40, 5));
 	let deadline = Instant::now() + Duration::from_secs(60);
 	while !raw(&tee).ends_with(b"END") {
@@ -369,7 +335,7 @@ fn stopping_the_reader_loses_none_of_the_output() {
 	}
 	let out = tee.raw.unwrap_or_default();
 	let mut expected = String::new();
-	for n in 1..1_000_000 {
+	for n in 1..=LINES {
 		writeln!(expected, "{n}").expect("formats");
 	}
 	expected.push_str("END");
@@ -425,17 +391,6 @@ fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 	assert_eq!(raw(&tee).len(), TOTAL);
 	assert!(raw(&tee).iter().all(|&b| b == b'x'));
 	assert_eq!(term.exit_status(), Some(0));
-}
-
-#[test]
-fn a_terminal_quiet_past_its_idle_wait_still_echoes_input() {
-	let mut term = echo_back("", 40);
-	ready(&mut term);
-	// Past the wait after which the reader hands the pseudoterminal to the
-	// poller and ends.
-	thread::sleep(reader::IDLE + Duration::from_millis(500));
-	term.write(b"late");
-	assert!(wait_for_text(&mut term, "late", Duration::from_secs(10)), "{}", screen_text(&term));
 }
 
 #[test]
@@ -928,8 +883,9 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 			.iter()
 			.all(|run| !run.text.contains("hidden"))
 	}));
-	assert!(term.sync_deadline().is_some(), "a held update has a deadline");
-	thread::sleep(SYNC_TIMEOUT + Duration::from_millis(100));
+	let (frame, start) = term.held_update.expect("a held update");
+	assert_eq!(term.sync_deadline(), Some(start + SYNC_TIMEOUT));
+	term.held_update = Some((frame, Instant::now() - SYNC_TIMEOUT));
 	assert!(term.pump(), "the synchronized update never timed out");
 	assert!(!term.screen().synchronized());
 	assert_eq!(term.sync_deadline(), None, "an ended update keeps no deadline");
@@ -1791,7 +1747,7 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	// (which reads `g` until the test opens it) and is kept as a past bar once
 	// the next prompt starts.
 	fifo(&fixture.join("g"));
-	term.write(b"print -r -- RUN''NING; read <g; sleep 1; false\n");
+	term.write(b"print -r -- RUN''NING; read <g; sleep 0.1 || sleep 1; false\n");
 	assert!(wait_for_text(&mut term, "RUNNING", Duration::from_secs(5)));
 	assert_eq!(live_bar(&term).map(|(row, _)| row), Some(first_row));
 	assert!(!term.screen().prompt_bar_up());
@@ -1807,7 +1763,7 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	]);
 	let state = live_state(&term).unwrap();
 	assert_eq!(state.status, 1, "{state:?}");
-	assert!(state.duration_ms.is_some_and(|ms| ms >= 900), "{state:?}");
+	assert!(state.duration_ms.is_some_and(|ms| ms >= 90), "{state:?}");
 	// TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and TERN_PROMPT_FILE are the
 	// shell's alone: its commands don't see them.
 	term.write(

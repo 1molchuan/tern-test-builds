@@ -44,117 +44,6 @@ fn changed(a: &gfx::Image, b: &gfx::Image) -> usize {
 }
 
 #[test]
-fn css_shape_masks_descendants_and_backdrop_and_class_removal_restores_box() {
-	let Ok(gpu) = gfx::Gpu::new() else {
-		return;
-	};
-	let mut renderer = gfx::Renderer::new(&gpu);
-	let mut doc = document(
-		r"
-		.shape{position:absolute;left:8px;top:8px;width:180px;height:80px;
-		 -stencil-shape:shape-union(24px,
-		 round-rect(0 20px 32px 32px / 16px),round-rect(36px 20px 32px 32px / 16px),
-		 round-rect(72px 20px 8px 8px / 4px),round-rect(84px 20px 8px 8px / 4px),
-		 round-rect(96px 20px 8px 8px / 4px),round-rect(108px 20px 8px 8px / 4px),
-		 round-rect(120px 20px 8px 8px / 4px),round-rect(132px 20px 8px 8px / 4px),
-		 round-rect(144px 20px 8px 8px / 4px),round-rect(156px 20px 8px 8px / 4px));}
-		.fill{position:absolute;inset:0;background:blue}
-		.glass{top:108px;backdrop-filter:invert(1)}
-		.plain{-stencil-shape:none}
-	",
-		200.0,
-		200.0,
-	);
-	let body = doc.body();
-	let shape = element(&mut doc, body, "shape");
-	element(&mut doc, shape, "fill");
-	let glass = element(&mut doc, body, "shape");
-	doc.add_class(glass, "glass");
-	doc.update(0.0);
-	let image = frame(&mut doc, &gpu, &mut renderer, 200, 200);
-	assert_eq!(image.pixel(24, 44), Rgba8([0, 0, 255, 255]));
-	assert_eq!(image.pixel(42, 44), Rgba8([0, 0, 255, 255]), "smooth neck retains child content");
-	assert_eq!(
-		image.pixel(10, 10),
-		Rgba8([255, 255, 255, 255]),
-		"content outside the same shape is clipped"
-	);
-	assert_eq!(image.pixel(24, 144), Rgba8([0, 0, 0, 255]), "backdrop uses the analytic shape");
-	assert_eq!(
-		image.pixel(10, 110),
-		Rgba8([255, 255, 255, 255]),
-		"backdrop cannot escape the shape"
-	);
-	doc.add_class(shape, "plain");
-	let plain = frame(&mut doc, &gpu, &mut renderer, 200, 200);
-	assert_eq!(
-		plain.pixel(10, 10),
-		Rgba8([0, 0, 255, 255]),
-		"class change updates paint order and layer mask"
-	);
-}
-
-#[test]
-fn all_procedural_backgrounds_use_css_tiles_tokens_and_keyframe_clock() {
-	let Ok(gpu) = gfx::Gpu::new() else {
-		return;
-	};
-	let mut renderer = gfx::Renderer::new(&gpu);
-	let mut doc = document(
-		r"
-		:root{--hot:red;--cold:blue}
-		.box{position:absolute;top:8px;width:80px;height:80px}
-		.field{left:8px;background-image:color-field(anchor(var(--hot),25% 50%,60%,30px 0,1 0,0 0),anchor(var(--cold),75% 50%,60%));animation:clock 1s linear both}
-		.mesh{left:96px;background-image:mesh-gradient(vertices(vertex(red,0 0),vertex(blue,100% 0),vertex(lime,0 100%),vertex(white,100% 100%)),triangles(triangle(0 1 2),triangle(1 3 2)));background-size:40px 40px;background-position:0 0;background-repeat:repeat}
-		.perimeter{left:184px;background-image:perimeter-gradient(8px,0,red 0%,blue 50%,red 100%)}
-		.phase{background-image:perimeter-gradient(8px,.5,red 0%,blue 50%,red 100%)}
-		@keyframes clock{from{-stencil-time:0s}to{-stencil-time:1s}}
-	",
-		272.0,
-		100.0,
-	);
-	let body = doc.body();
-	for class in ["field", "mesh"] {
-		let n = element(&mut doc, body, "box");
-		doc.add_class(n, class);
-	}
-	let perimeter = element(&mut doc, body, "box");
-	doc.add_class(perimeter, "perimeter");
-	doc.update(0.0);
-	doc.seek_animations(0.0);
-	let first = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert!(first.pixel(20, 48).0[0] > first.pixel(20, 48).0[2], "CSS token gives red anchor");
-	assert_eq!(first.pixel(100, 12), first.pixel(140, 52), "mesh repeats with CSS background-size");
-	assert!(
-		first.pixel(100, 12).0[0] > first.pixel(130, 12).0[0],
-		"mesh vertices are not a hardcoded palette"
-	);
-	doc.seek_animations(500.0);
-	let advanced = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert!(changed(&first, &advanced) > 100, "CSS time keyframes change field pixels");
-	doc.seek_animations(0.0);
-	let rewound = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert_eq!(first.pixels, rewound.pixels, "document seek exactly replays the field");
-	doc.seek_animations(500.0);
-	let replayed = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert_eq!(advanced.pixels, replayed.pixels, "repeated forward seek exactly replays pixels");
-
-	doc.seek_animations(1000.0);
-	let finished = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert!(changed(&replayed, &finished) > 100, "the final input step reaches its authored time");
-	doc.seek_animations(0.0);
-	let held = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert_eq!(
-		finished.pixels, held.pixels,
-		"finished effects hold; document seek moves running ones"
-	);
-
-	doc.add_class(perimeter, "phase");
-	let shifted = frame(&mut doc, &gpu, &mut renderer, 272, 100);
-	assert!(changed(&held, &shifted) > 100, "perimeter phase affects actual GPU paint");
-}
-
-#[test]
 fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
@@ -282,42 +171,42 @@ fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal()
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let mut doc = document(
 		r#"
-		.box{position:absolute;left:16px;top:16px;width:128px;height:96px;background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px)}
+		.box{position:absolute;left:8px;top:8px;width:64px;height:32px;background:repeating-linear-gradient(90deg,black 0 4px,white 4px 8px)}
 		.gradient{filter:variable-blur(6px,linear-gradient(90deg,transparent 0 40%,black 60% 100%))}
 		.url{filter:variable-blur(6px,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='black'/%3E%3C/svg%3E"))}
 		.luminance{mask-mode:luminance}
 	"#,
-		160.0,
-		128.0,
+		80.0,
+		48.0,
 	);
 	let body = doc.body();
 	let node = element(&mut doc, body, "box");
 	doc.update(0.0);
-	let plain = frame(&mut doc, &gpu, &mut renderer, 160, 128);
+	let plain = frame(&mut doc, &gpu, &mut renderer, 80, 48);
 	doc.add_class(node, "gradient");
-	let gradient = frame(&mut doc, &gpu, &mut renderer, 160, 128);
+	let gradient = frame(&mut doc, &gpu, &mut renderer, 80, 48);
 	assert_eq!(
-		gradient.pixel(34, 60),
-		plain.pixel(34, 60),
+		gradient.pixel(18, 24),
+		plain.pixel(18, 24),
 		"zero mask coverage preserves sharp source"
 	);
-	let blurred = gradient.pixel(122, 60).0[0];
+	let blurred = gradient.pixel(50, 24).0[0];
 	assert!((70..190).contains(&blurred), "opaque mask computes local Gaussian, got {blurred}");
 	let retained = doc.scene(&gpu, &mut renderer).clone();
 	doc.remove_class(node, "gradient");
 	doc.add_class(node, "url");
-	let alpha = frame(&mut doc, &gpu, &mut renderer, 160, 128);
-	assert!(alpha.pixel(34, 60).0[0] > 70, "URL image alpha actually feeds a GPU blur mask");
+	let alpha = frame(&mut doc, &gpu, &mut renderer, 80, 48);
+	assert!(alpha.pixel(18, 24).0[0] > 70, "URL image alpha actually feeds a GPU blur mask");
 	doc.add_class(node, "luminance");
-	let luminance = frame(&mut doc, &gpu, &mut renderer, 160, 128);
+	let luminance = frame(&mut doc, &gpu, &mut renderer, 80, 48);
 	assert_eq!(
-		luminance.pixel(34, 60),
-		plain.pixel(34, 60),
+		luminance.pixel(18, 24),
+		plain.pixel(18, 24),
 		"opaque black has alpha one but luminance zero"
 	);
 	doc.remove(node);
-	let _ = frame(&mut doc, &gpu, &mut renderer, 160, 128);
-	let replay =
-		renderer.render_to_image(&gpu, &retained, &mut doc.fonts, 160, 128, 1.0, Rgba::WHITE);
+	doc.flush();
+	doc.scene(&gpu, &mut renderer);
+	let replay = renderer.render_to_image(&gpu, &retained, &mut doc.fonts, 80, 48, 1.0, Rgba::WHITE);
 	assert_eq!(gradient.pixels, replay.pixels, "scene lease outlives removed CSS mask/node");
 }

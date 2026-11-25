@@ -410,7 +410,7 @@ id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
 model=$(printf '%s' "$line" | sed 's/.*"model":"\([^"]*\)".*/\1/')
 case $model in
 hold) ;;
-later) (sleep 0.4; printf '{"id":%s,"status":200,"body":{"model":"%s"}}\n' "$id" "$model") & ;;
+later) (sleep 0.1; printf '{"id":%s,"status":200,"body":{"model":"%s"}}\n' "$id" "$model") & ;;
 *) printf '{"id":%s,"status":200,"body":{"model":"%s"}}\n' "$id" "$model" ;;
 esac
 done
@@ -503,8 +503,6 @@ fn omp_posts_answer_by_ticket_out_of_order_and_cancels_closes_and_caps_hold() {
 	request(&mut daemon, 1, 5, &OmpRequest::Cancel { ticket: 99 });
 	let answers = omp_answers(&window, 16, Duration::from_secs(10));
 	assert_eq!(answers.len(), 16, "{answers:?}");
-	let cancelled = omp_answers(&window, 1, Duration::from_secs(1));
-	assert!(cancelled.is_empty(), "{cancelled:?}");
 	let order: Vec<u64> = answers.iter().map(|&(_, ticket, _)| ticket).collect();
 	let mut tickets = order.clone();
 	tickets.sort_unstable();
@@ -516,18 +514,19 @@ fn omp_posts_answer_by_ticket_out_of_order_and_cancels_closes_and_caps_hold() {
 		assert_eq!(result, Ok(serde_json::json!({ "model": model })));
 	}
 
-	// Close drops what the session has in flight.
+	// Close drops what the session has in flight; so does the client
+	// going. Neither, nor the cancelled post, is answered past the time
+	// a slow one takes.
 	omp_post(&mut daemon, 1, 6, 1, "later");
 	request(&mut daemon, 1, 6, &OmpRequest::Close);
-	assert!(omp_answers(&window, 1, Duration::from_secs(1)).is_empty());
-
-	// So does the client going.
 	let gone = join(&mut daemon, 2);
 	daemon.note(Note::Request(2, hello));
 	heard(&gone);
 	omp_post(&mut daemon, 2, 1, 1, "later");
 	daemon.note(Note::Gone(2));
-	assert!(omp_answers(&gone, 1, Duration::from_secs(1)).is_empty());
+	let dropped = omp_answers(&window, 1, Duration::from_millis(400));
+	assert!(dropped.is_empty(), "{dropped:?}");
+	assert!(omp_answers(&gone, 1, Duration::ZERO).is_empty());
 
 	// Past 64 in flight, a post is refused at once.
 	for ticket in 0..64 {

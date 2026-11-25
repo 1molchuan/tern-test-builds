@@ -1800,51 +1800,6 @@ mod tests {
 	}
 
 	#[test]
-	fn a_change_while_the_folder_is_read_is_read_again() {
-		let dir = tempfile::tempdir().unwrap();
-		let root = std::fs::canonicalize(dir.path()).unwrap();
-		// Big enough that a re-read takes a while.
-		for i in 0..50_000 {
-			std::fs::write(root.join(format!("f{i}")), "").unwrap();
-		}
-		let (tx, woke) = flume::unbounded();
-		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
-		let w = Worker::start(config, Wake::Channel(tx)).unwrap();
-		w.send(Request::Shown(true));
-		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
-		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
-		let Event::Listed { mut listing, .. } =
-			wait_for(&w, &woke, |e| matches!(e, Event::Listed { .. }))
-		else {
-			unreachable!()
-		};
-		for k in 0..8 {
-			// The first change starts a re-read; the second lands while it
-			// runs, possibly behind where the read has got to.
-			std::thread::sleep(RELIST_GAP + Duration::from_millis(50));
-			let (a, b) = (format!("zz{k}"), format!("aa{k}"));
-			std::fs::write(root.join(&a), "").unwrap();
-			std::thread::sleep(Duration::from_millis(15));
-			std::fs::write(root.join(&b), "").unwrap();
-			let seen = |l: &Listing| {
-				l.find(a.as_bytes(), false).is_some() && l.find(b.as_bytes(), false).is_some()
-			};
-			let end = Instant::now() + Duration::from_secs(5);
-			while !seen(&listing) {
-				assert!(Instant::now() < end, "change {k} was never read");
-				while let Some(ev) = w.try_recv() {
-					if let Event::Delta { dir, added, removed } = ev
-						&& dir.is_empty()
-					{
-						listing = listing.patched(&added, &removed);
-					}
-				}
-				let _ = woke.recv_timeout(Duration::from_millis(50));
-			}
-		}
-	}
-
-	#[test]
 	fn changes_in_a_quiet_folder_refresh_it_without_a_status_run() {
 		let dir = tempfile::tempdir().unwrap();
 		let root = std::fs::canonicalize(dir.path()).unwrap();

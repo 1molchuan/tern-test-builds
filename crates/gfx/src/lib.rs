@@ -1032,20 +1032,6 @@ impl Gpu {
 		pollster::block_on(Self::open_with_options(options))
 	}
 
-	/// [`Self::new`] on a device held to the three fragment-stage storage
-	/// arrays every adapter offers ([`gpu::Caps::fragment_storage`]), as
-	/// some OpenGL ES 3.1 devices come: its renderers bind no path store
-	/// and encode every path with the frame that draws it.
-	///
-	/// # Errors
-	/// As [`Self::open_with_options`].
-	#[cfg(all(test, native))]
-	pub(crate) fn without_path_store() -> Result<Self, Error> {
-		let mut gpu = Self::new()?;
-		gpu.device.limit_fragment_storage(3);
-		Ok(gpu)
-	}
-
 	/// Metal command buffers that hung the GPU in this process so far (ran
 	/// past its watchdog, or were ignored by macOS for that); 0 off Metal.
 	#[must_use]

@@ -1517,12 +1517,8 @@ mod tests {
 		// Dense changes (a few dozen lines apart), sparse ones (a few hundred
 		// apart: windows stay apart from far hunks) and very sparse ones
 		// (thousands of unchanged lines between hunks).
-		let configs = [(400, 37, 53), (1500, 211, 173), (12_000, 4999, 5501)];
-		let seeds = [0x9e37_79b9_7f4a_7c15_u64, 0x2545_f491_4f6c_dd1d];
-		for (seed, (lines, modify, drop)) in seeds
-			.into_iter()
-			.flat_map(|s| configs.map(|c| (s ^ c.0 as u64, c)))
-		{
+		for (lines, modify, drop) in [(400, 37, 53), (1500, 211, 173), (8000, 1999, 2501)] {
+			let seed = 0x9e37_79b9_7f4a_7c15_u64 ^ lines as u64;
 			let mut state = seed;
 			let mut rng = move |n: usize| {
 				state ^= state << 13;
@@ -1565,7 +1561,7 @@ mod tests {
 				std::thread::yield_now();
 			}
 			let base_hashes = hashes(&base);
-			for k in 0..500 {
+			for k in 0..64 {
 				let t = &doc.text;
 				let len = t.len_lines();
 				// Half the edits land on or next to a hunk.

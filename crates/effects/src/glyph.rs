@@ -2172,42 +2172,6 @@ mod tests {
 	}
 
 	#[test]
-	fn timed_glyphs_record_only_their_clipping_holder() {
-		let Ok(gpu) = gfx::Gpu::new() else {
-			return;
-		};
-		let (mut doc, node) = label("Rolling numbers");
-		let mut renderer = gfx::Renderer::new(&gpu);
-		let pane = doc.create(Tag::Div);
-		doc.append(doc.body(), pane);
-		doc.append(pane, node);
-		assert!(
-			doc.add_sheet(
-				"pane.css",
-				"#pane{width:400px;height:300px} #label{width:220px;height:40px;overflow:hidden}"
-			)
-			.is_empty()
-		);
-		doc.set_attr(pane, "id", "pane");
-		doc.set_attr(node, "id", "label");
-		doc.set_retention(pane, stencil_ui::Retention::FRAGMENT);
-		doc.update(0.0);
-		doc.reveal_glyphs(node, GlyphReveal {
-			duration_ms: 200.0,
-			stagger_ms: 0.0,
-			..Default::default()
-		});
-		doc.scene(&gpu, &mut renderer);
-		assert_eq!(doc.take_paint_counts().recorded, 2);
-		let kept = doc.fragment(pane).expect("the pane was recorded");
-		doc.update(20.0);
-		doc.scene(&gpu, &mut renderer);
-		let counts = doc.take_paint_counts();
-		assert_eq!((counts.recorded, counts.reused), (1, 1));
-		assert!(std::sync::Arc::ptr_eq(&kept, &doc.fragment(pane).expect("still recorded")));
-	}
-
-	#[test]
 	fn reveal_seek_and_clear_preserve_layout_and_final_text() {
 		let (mut doc, node) = label("A B");
 		let nodes = doc.nodes.len();

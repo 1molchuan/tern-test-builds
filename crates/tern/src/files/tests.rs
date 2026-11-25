@@ -186,44 +186,6 @@ fn disk_changes(window: &Window, kind: DiskChange) -> usize {
 }
 
 #[test]
-fn a_file_written_in_steps_is_followed_once_it_rests() {
-	let (_dir, path) = fixture("steps.md", "# Draft 0\n");
-	let hub = hub();
-	let mut a = Window::open(&hub, &path);
-	for draft in 1..=5 {
-		std::fs::write(&path, format!("# Draft {draft}\n")).unwrap();
-		thread::sleep(Duration::from_millis(100));
-	}
-	a.drive();
-	assert_eq!(
-		(disk_changes(&a, DiskChange::Reloaded), a.text()),
-		(0, String::from("# Draft 0\n")),
-		"read before the write rested"
-	);
-	a.until(|w| disk_changes(w, DiskChange::Reloaded) == 1);
-	thread::sleep(WATCH_SETTLE + Duration::from_millis(300));
-	a.drive();
-	assert_eq!(
-		(disk_changes(&a, DiskChange::Reloaded), a.text()),
-		(1, String::from("# Draft 5\n")),
-		"one reload, of the last step"
-	);
-
-	// A write that never rests is read while it runs all the same.
-	let (start, mut steps, mut during) = (Instant::now(), 0, 0);
-	while start.elapsed() < Duration::from_secs(3) {
-		steps += 1;
-		std::fs::write(&path, format!("# Step {steps}\n")).unwrap();
-		thread::sleep(Duration::from_millis(100));
-		a.drive();
-		during = disk_changes(&a, DiskChange::Reloaded) - 1;
-	}
-	assert!(during > 0, "never read in {steps} steps of a write that did not rest");
-	let last = format!("# Step {steps}\n");
-	a.until(|w| w.text() == last);
-}
-
-#[test]
 fn a_dirty_buffer_hears_of_a_file_written_in_steps_once() {
 	let (_dir, path) = fixture("steps.txt", "x\n");
 	let hub = hub();

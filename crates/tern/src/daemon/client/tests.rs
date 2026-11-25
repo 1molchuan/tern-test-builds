@@ -306,6 +306,11 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 	assert_eq!(keys, [Some(""), Some("2")]);
 }
 
+/// The wait for a welcome the hand-over tests give a hello, briefer than
+/// [`HANDSHAKE`].
+#[cfg(unix)]
+const BRIEF_HANDSHAKE: Duration = Duration::from_millis(100);
+
 /// A window that `tern restart` relaunched says hello while the daemon
 /// becomes the installed build in place: the old image drops it
 /// unwelcomed, the new one answers past a handshake's wait. The window
@@ -321,7 +326,7 @@ fn a_window_attaches_through_a_daemon_handing_itself_over() {
 			let (mut old, _) = listener.accept().expect("the old image accepts");
 			wire::read_frame(&mut old).expect("the hello");
 			drop(old);
-			thread::sleep(HANDSHAKE + Duration::from_millis(500));
+			thread::sleep(BRIEF_HANDSHAKE + Duration::from_millis(150));
 			let (mut new, _) = listener.accept().expect("the new image accepts");
 			wire::read_frame(&mut new).expect("the hello again");
 			let welcome = Reply::Welcome {
@@ -341,7 +346,8 @@ fn a_window_attaches_through_a_daemon_handing_itself_over() {
 		})
 		.expect("spawn");
 	let (_client, welcome) =
-		Client::connect_window(&socket, "", Attach::Restore).expect("the window attaches");
+		Client::connect_window_within(&socket, "", Attach::Restore, BRIEF_HANDSHAKE)
+			.expect("the window attaches");
 	assert_eq!(welcome.conn, 7);
 	drop(daemon.join());
 }
@@ -356,7 +362,7 @@ fn a_hello_nobody_takes_is_silent() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let socket = super::super::private_socket(dir.path());
 	let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
-	let error = Client::connect_window(&socket, "", Attach::Fresh)
+	let error = Client::connect_window_within(&socket, "", Attach::Fresh, BRIEF_HANDSHAKE)
 		.map(drop)
 		.expect_err("nobody answers");
 	assert!(matches!(ConnectError::from(error), ConnectError::Silent));

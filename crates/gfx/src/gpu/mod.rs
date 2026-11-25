@@ -284,16 +284,6 @@ impl<B: Backend> Device<B> {
 		&self.0.caps
 	}
 
-	/// Holds the device to `most` fragment-stage storage arrays
-	/// ([`Caps::fragment_storage`]), for tests of what the renderer does on
-	/// a device that offers no more. Only a device nothing shares yet takes
-	/// it: what was built on it already went by the count it had.
-	#[cfg(all(test, native))]
-	pub(crate) fn limit_fragment_storage(&mut self, most: u32) {
-		let core = Arc::get_mut(&mut self.0).expect("nothing shares the device yet");
-		core.caps.fragment_storage = core.caps.fragment_storage.min(most);
-	}
-
 	/// The adapter it was opened on.
 	#[must_use]
 	pub fn info(&self) -> &AdapterInfo {

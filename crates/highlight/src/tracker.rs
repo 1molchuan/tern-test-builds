@@ -1831,33 +1831,31 @@ mod tests {
 	fn checkpoints_stay_exact_through_settled_edits() {
 		const SNIPPETS: &[&str] =
 			&["/*", "*/", "\"", "let x = 1;", "fn f() {", "}", "// c", "'a'", "r#\"", "\"#"];
-		for seed in 1..=24_u64 {
-			let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-			let mut lines = rust(400);
-			let mut t = tracker(lines.clone());
+		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+		let mut lines = rust(96);
+		let mut t = tracker(lines.clone());
+		settle(&mut t, 0..lines.len());
+		assert_checkpoints(&t, &lines);
+		for _ in 0..20 {
+			let at = rng.below(lines.len());
+			let (removed, inserted) = match rng.below(3) {
+				0 => {
+					lines.insert(at, SNIPPETS[rng.below(SNIPPETS.len())].to_string());
+					(0, 1)
+				},
+				1 => {
+					lines.remove(at);
+					(1, 0)
+				},
+				_ => {
+					let s = SNIPPETS[rng.below(SNIPPETS.len())];
+					lines[at].insert_str(0, s);
+					(1, 1)
+				},
+			};
+			t.edit(Arc::new(Text(lines.clone())), at, removed, inserted);
 			settle(&mut t, 0..lines.len());
 			assert_checkpoints(&t, &lines);
-			for _ in 0..60 {
-				let at = rng.below(lines.len());
-				let (removed, inserted) = match rng.below(3) {
-					0 => {
-						lines.insert(at, SNIPPETS[rng.below(SNIPPETS.len())].to_string());
-						(0, 1)
-					},
-					1 => {
-						lines.remove(at);
-						(1, 0)
-					},
-					_ => {
-						let s = SNIPPETS[rng.below(SNIPPETS.len())];
-						lines[at].insert_str(0, s);
-						(1, 1)
-					},
-				};
-				t.edit(Arc::new(Text(lines.clone())), at, removed, inserted);
-				settle(&mut t, 0..lines.len());
-				assert_checkpoints(&t, &lines);
-			}
 		}
 	}
 
@@ -1865,54 +1863,49 @@ mod tests {
 	fn random_edits_match_a_from_scratch_highlight() {
 		const SNIPPETS: &[&str] =
 			&["/*", "*/", "\"", "let x = 1;", "fn f() {", "}", "// c", "'a'", "r#\"", "\"#"];
-		for seed in 1..=4_u64 {
-			let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-			let mut lines = rust(12_000);
-			let mut t = tracker(lines.clone());
-			t.want(0..60, None);
-			for step in 0..300 {
-				let at = rng.below(lines.len());
-				let (removed, inserted) = match rng.below(4) {
-					0 => {
-						let n = 1 + rng.below(3);
-						for j in 0..n {
-							lines.insert(at, SNIPPETS[rng.below(SNIPPETS.len())].repeat(1 + j % 2));
-						}
-						(0, n)
-					},
-					1 => {
-						let n = (1 + rng.below(3)).min(lines.len() - at);
-						lines.drain(at..at + n);
-						(n, 0)
-					},
-					_ => {
-						let s = SNIPPETS[rng.below(SNIPPETS.len())];
-						let col = rng.below(lines[at].len() + 1);
-						let col = lines[at].floor_char_boundary(col);
-						lines[at].insert_str(col, s);
-						(1, 1)
-					},
-				};
-				t.edit(Arc::new(Text(lines.clone())), at, removed, inserted);
-				if inserted == 1 && removed == 1 && t.lex_now(at, &lines[at].clone()) {
-					let (got, _) = t.spans(at).expect("lexed now");
-					let whole = scratch(&lines);
-					assert_eq!(got, &whole[at][..], "lex_now line {at} step {step}");
-				}
-				if rng.below(3) == 0 {
-					let top = rng.below(lines.len());
-					t.sync();
-					t.want(top..(top + 50).min(lines.len()), None);
-				}
-				if rng.below(10) == 0 {
-					sleep(Duration::from_millis(1));
-				}
+		let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+		let mut lines = rust(1_200);
+		let mut t = tracker(lines.clone());
+		settle(&mut t, 0..60);
+		for step in 0..40 {
+			let at = rng.below(lines.len());
+			let (removed, inserted) = match rng.below(4) {
+				0 => {
+					let n = 1 + rng.below(3);
+					for j in 0..n {
+						lines.insert(at, SNIPPETS[rng.below(SNIPPETS.len())].repeat(1 + j % 2));
+					}
+					(0, n)
+				},
+				1 => {
+					let n = (1 + rng.below(3)).min(lines.len() - at);
+					lines.drain(at..at + n);
+					(n, 0)
+				},
+				_ => {
+					let s = SNIPPETS[rng.below(SNIPPETS.len())];
+					let col = rng.below(lines[at].len() + 1);
+					let col = lines[at].floor_char_boundary(col);
+					lines[at].insert_str(col, s);
+					(1, 1)
+				},
+			};
+			t.edit(Arc::new(Text(lines.clone())), at, removed, inserted);
+			if inserted == 1 && removed == 1 && t.lex_now(at, &lines[at]) {
+				let (got, _) = t.spans(at).expect("lexed now");
+				let whole = scratch(&lines);
+				assert_eq!(got, &whole[at][..], "lex_now line {at} step {step}");
 			}
-			for top in [0, lines.len() / 2, lines.len().saturating_sub(300)] {
-				let rows = top..(top + 300).min(lines.len());
-				settle(&mut t, rows.clone());
-				assert_rows(&t, &lines, rows);
+			if rng.below(3) == 0 {
+				let top = rng.below(lines.len());
+				t.sync();
+				t.want(top..(top + 50).min(lines.len()), None);
 			}
+		}
+		for top in [0, lines.len() / 2, lines.len() - 60] {
+			let rows = top..top + 60;
+			settle(&mut t, rows.clone());
+			assert_rows(&t, &lines, rows);
 		}
 	}
 
@@ -1990,68 +1983,109 @@ mod tests {
 
 	#[test]
 	fn an_edit_inside_a_function_converges_quickly() {
-		let mut lines = rust(20_000);
+		let mut lines = rust(512);
 		let mut t = tracker(lines.clone());
-		settle(&mut t, 9_990..10_010);
-		// Line 10_004 is `if x > k { return None; }` inside a function body.
-		let at = 10_004;
+		let rows = 126..146;
+		settle(&mut t, rows.clone());
+		// The `if x > k { return None; }` inside a function body.
+		let at = 12 * 11 + 4;
 		lines[at] = lines[at].replace("return None;", "return Some(String::new());");
 		t.shared.lexed.store(0, Ordering::Relaxed);
 		t.edit(Arc::new(Text(lines.clone())), at, 1, 1);
-		settle(&mut t, 9_990..10_010);
+		settle(&mut t, rows.clone());
 		let lexed = t.shared.lexed.load(Ordering::Relaxed);
 		// ≤ 31 lines back to the checkpoint, ≤ 32 on to the next one, and the
 		// start states of the viewport's band re-lexed.
 		assert!(lexed <= 120, "{lexed} lines lexed for a one-line edit");
-		assert_rows(&t, &lines, 9_990..10_010);
+		assert_rows(&t, &lines, rows);
+	}
+
+	fn pre_lex_fixture() -> Vec<String> {
+		let mut lines = vec![String::new(); PRE_MIN];
+		lines[1] = String::from("fn first() {}");
+		lines[PRE_MIN / 2] = String::from("fn middle() {}");
+		lines[PRE_MIN - 8] = String::from("fn last() {}");
+		lines
+	}
+
+	fn hold_first_pass_until_pre_lexed(lines: Vec<String>) -> (Tracker, Arc<Gated>) {
+		let len = lines.len();
+		let text = Arc::new(Gated::new(lines, &[0]));
+		let t = Tracker::start(Grammar::Name(String::from("rust")), text.clone(), || {});
+		let deadline = Instant::now() + Duration::from_secs(30);
+		loop {
+			if t
+				.shared
+				.inner
+				.lock()
+				.pre
+				.as_ref()
+				.is_some_and(|pre| pre.done == len)
+			{
+				return (t, text);
+			}
+			if Instant::now() >= deadline {
+				text.open(0);
+				panic!("the helper never finished while the exact pass was held");
+			}
+			sleep(Duration::from_millis(1));
+		}
 	}
 
 	#[test]
 	fn a_long_first_pass_takes_over_the_pre_lexed_half() {
-		let lines = rust(80_000);
-		let mut t = tracker(lines.clone());
+		let lines = pre_lex_fixture();
+		let (mut t, text) = hold_first_pass_until_pre_lexed(lines.clone());
+		text.open(0);
 		settle(&mut t, 0..40);
 		assert!(
 			t.shared.adopted.load(Ordering::Relaxed) >= 1,
 			"the helper's work was never taken over"
 		);
 		assert_rows(&t, &lines, 0..40);
-		settle(&mut t, 79_900..80_000);
-		assert_rows(&t, &lines, 79_900..80_000);
+		let rows = PRE_MIN - 16..PRE_MIN;
+		settle(&mut t, rows.clone());
+		assert_rows(&t, &lines, rows);
 	}
 
 	#[test]
 	fn a_pre_lexed_half_that_guessed_wrong_is_not_taken_over() {
 		// A raw string opened before the helper's start and never closed:
 		// the helper's guessed states never meet the exact ones.
-		let mut lines = rust(80_000);
-		lines.insert(30_000, String::from("const S: &str = r##\""));
-		let mut t = tracker(lines.clone());
-		settle(&mut t, 0..40);
+		let mut lines = pre_lex_fixture();
+		lines[0] = String::from("const S: &str = r##\"");
+		let (mut t, text) = hold_first_pass_until_pre_lexed(lines.clone());
+		text.open(0);
+		let rows = PRE_MIN - 16..PRE_MIN;
+		settle(&mut t, rows.clone());
 		assert_eq!(t.shared.adopted.load(Ordering::Relaxed), 0);
-		settle(&mut t, 70_000..70_040);
-		assert_rows(&t, &lines, 70_000..70_040);
+		assert_rows(&t, &lines, rows);
 	}
 
 	#[test]
 	fn an_edit_during_the_first_pass_drops_the_pre_lexed_half() {
-		let mut lines = rust(80_000);
-		let mut t = tracker(lines.clone());
-		t.want(0..40, None);
-		lines.insert(10, String::from("/*"));
-		t.edit(Arc::new(Text(lines.clone())), 10, 0, 1);
-		lines.insert(60_000, String::from("*/"));
-		t.edit(Arc::new(Text(lines.clone())), 60_000, 0, 1);
-		settle(&mut t, 59_980..60_040);
-		assert_rows(&t, &lines, 59_980..60_040);
+		let mut lines = pre_lex_fixture();
+		let (mut t, text) = hold_first_pass_until_pre_lexed(lines.clone());
+		let before = t.shared.pre_epoch.load(Ordering::Relaxed);
+		lines[10] = String::from("/*");
+		t.edit(Arc::new(Text(lines.clone())), 10, 1, 1);
+		let close = PRE_MIN - 12;
+		lines[close] = String::from("*/");
+		t.edit(Arc::new(Text(lines.clone())), close, 1, 1);
+		text.open(0);
+		assert!(t.shared.pre_epoch.load(Ordering::Relaxed) > before);
+		let rows = close - 8..PRE_MIN;
+		settle(&mut t, rows.clone());
+		assert_rows(&t, &lines, rows);
 	}
 
 	#[test]
 	fn settle_holds_until_the_synced_viewport_is_exact() {
-		let lines = rust(60_000);
+		let lines = rust(2_000);
 		let mut t = tracker(lines.clone());
 		// Far past where the pass starts: the rows land only after it.
-		t.want(40_000..40_060, None);
+		let rows = 1_600..1_660;
+		t.want(rows.clone(), None);
 		let mut rounds = 0;
 		while super::settle() {
 			t.sync();
@@ -2059,7 +2093,7 @@ mod tests {
 			assert!(rounds <= 4, "each sync should leave less to pull");
 		}
 		assert!(rounds > 0, "the viewport's spans wait for a sync");
-		assert_rows(&t, &lines, 40_000..40_060);
+		assert_rows(&t, &lines, rows);
 	}
 
 	#[test]

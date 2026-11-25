@@ -143,6 +143,7 @@ impl Context {
 	#[must_use]
 	pub const fn budget(self) -> Duration {
 		match self {
+			Self::Host if cfg!(test) => Duration::from_millis(250),
 			Self::Host => Duration::from_secs(2),
 			Self::Window => Duration::from_millis(50),
 		}

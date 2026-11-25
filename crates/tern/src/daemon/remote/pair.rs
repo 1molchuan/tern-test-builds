@@ -378,9 +378,14 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 	Ok(file.metadata()?.is_file() && stencil_sys::fs::owned_by_me(file)?)
 }
 
-/// How long [`rewrite`] waits for another holder of the offers lock.
+/// How long [`rewrite`] waits for another holder of the offers lock
+/// (briefly in tests, which hold it on purpose).
 #[cfg(desktop)]
-const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const LOCK_WAIT: std::time::Duration = if cfg!(test) {
+	std::time::Duration::from_millis(200)
+} else {
+	std::time::Duration::from_secs(2)
+};
 
 /// Rewrites the offers file in `dir` with what `change` makes of its
 /// live offers (expired ones dropped first), holding the lock beside it

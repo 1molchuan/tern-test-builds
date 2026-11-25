@@ -868,7 +868,6 @@ fn a_block_event_opens_in_the_window_that_sent_it() {
 	ready(&rt, "links");
 	let launch = BlockLaunch { kind: "links.links".into(), ..BlockLaunch::default() };
 	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
-	collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
 	let here = b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main\",\"act\":\"here\"}\x1b\\";
 
 	rt.set_origin(Some(Origin { conn: 7, window: "2".into() }));

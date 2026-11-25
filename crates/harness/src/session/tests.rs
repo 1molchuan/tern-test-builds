@@ -759,14 +759,14 @@ fn a_wait_for_background_work_holds_app_time_still() {
 
 	// Real time passes while the worker works; app time does not, so
 	// the fade stands where it was.
-	run(&mut session, "work 300");
+	run(&mut session, "work 100");
 	assert!(answered(&session.app), "the wait lasted until the answer");
 	assert_eq!(session.clock.now, now, "no app time passed");
 	assert_eq!(session.app.opacity(), opacity, "the fade stood still");
 
 	// Once the work is in, the app's own clock runs to the fade's end:
 	// the rest of its second, however long the work took.
-	run(&mut session, "work 300 fade");
+	run(&mut session, "work 100 fade");
 	assert_eq!(session.app.opacity(), 1.0);
 	let ran = session.clock.now - now;
 	assert!((900.0 - 2.0 * FRAME_MS..=900.0 + 2.0 * FRAME_MS).contains(&ran), "ran {ran} ms");

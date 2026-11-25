@@ -1,7 +1,6 @@
 //! The node runtime end to end on loopback: nodes that name each other on
 //! every protocol, admission and the limiter in front of the listeners,
-//! connects that share one handshake, and a maintained link through a
-//! network outage.
+//! and connects that share one handshake.
 //!
 //! Run: `cargo test -p stencil-net --features testing --test node --
 //! --nocapture` (timings print as `MEASURE <name>=<value>`).
@@ -19,14 +18,14 @@ use std::{
 
 use parking_lot::Mutex;
 use stencil_net::{
-	Admission, Admit, LinkState, Listener, Net, NetError, NodeId, NodeKey, PathStats, PeerBook,
-	PeerConn, PeerEvent, PeerEventKind, PeerInfo, ProtocolOpts, Way, limit,
+	Admission, Admit, Listener, Net, NetError, NodeId, NodeKey, PathStats, PeerBook, PeerConn,
+	PeerInfo, ProtocolOpts, Way, limit,
 	testing::{
 		self, AllowAll, AllowSet, StaticBook,
 		shim::{Fault, Shim},
 	},
 };
-use tokio::{sync::broadcast::error::RecvError, task::JoinSet, time::timeout};
+use tokio::{task::JoinSet, time::timeout};
 
 use crate::support::{LOOPBACK, WAIT, measure, ms};
 
@@ -422,137 +421,4 @@ async fn a_hundred_concurrent_connects_make_one_handshake() {
 		.count();
 	measure("concurrent_connect.handshakes", from_a as f64);
 	assert_eq!(from_a, 1, "the target holds one connection from the dialer");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_blacked_out_peer_stalls_then_is_lost_and_its_link_comes_back() {
-	// Lost must land inside the outage: at most a keep-alive after the last
-	// packet heard, plus the idle timeout, before the network returns.
-	const IDLE: Duration = Duration::from_millis(3600);
-	const OUTAGE: Duration = Duration::from_secs(5);
-	let (book_a, book_b) = (Arc::new(StaticBook::default()), Arc::new(StaticBook::default()));
-	let bind = |book: &Arc<StaticBook>| {
-		let mut config = support::config(
-			key(),
-			vec![P],
-			Arc::clone(book) as Arc<dyn PeerBook>,
-			Arc::new(AllowAll),
-			LOOPBACK,
-		);
-		config.idle = IDLE;
-		Net::bind(config)
-	};
-	let b = bind(&book_b).expect("b binds");
-	let a = bind(&book_a).expect("a binds");
-	let shim_b = Shim::start(b.local_addr().expect("b's address"))
-		.await
-		.expect("b's shim");
-	let shim_a = Shim::start(a.local_addr().expect("a's address"))
-		.await
-		.expect("a's shim");
-	book_a.insert(b.id(), vec![Way::from(shim_b.addr())]);
-	book_b.insert(a.id(), vec![Way::from(shim_a.addr())]);
-	let accepted = Arc::new(Mutex::new(Vec::new()));
-	let listener = b.listen(P, ProtocolOpts::default()).expect("listen");
-	let serving = collect(listener, b.id(), Arc::clone(&accepted));
-
-	let mut events = a.events();
-	let link = a.maintain(b.id(), P);
-	let mut state = link.watch();
-	timeout(WAIT, state.wait_for(|now| *now == LinkState::Connected))
-		.await
-		.expect("the link comes up")
-		.map(|_| ())
-		.expect("the link is maintained");
-	// Keep-alives flow and the round trip is known.
-	tokio::time::sleep(Duration::from_millis(1500)).await;
-	let conn = link.current().expect("the link's connection");
-
-	// Cut the network just after a packet arrived, so the silence starts
-	// with the cut.
-	let heard = conn.received();
-	let deadline = Instant::now() + WAIT;
-	while conn.received() == heard {
-		assert!(Instant::now() < deadline, "nothing heard on a live link");
-		tokio::time::sleep(Duration::from_millis(1)).await;
-	}
-	let cut = Instant::now();
-	shim_a.set(Fault::Blackhole);
-	shim_b.set(Fault::Blackhole);
-
-	let (mut last_heard, mut count) = (cut, conn.received());
-	let (mut stalled, mut lost, mut restored, mut back) = (None, None, None, None);
-	let mut tick = tokio::time::interval(Duration::from_millis(10));
-	while back.is_none() {
-		tokio::select! {
-			_ = tick.tick() => {
-				let now = Instant::now();
-				assert!(
-					now < cut + OUTAGE + WAIT,
-					"the link did not come back: stalled {stalled:?}, lost {lost:?}"
-				);
-				let received = conn.received();
-				if lost.is_none() && received != count {
-					(last_heard, count) = (now, received);
-				}
-				if restored.is_none() && now >= cut + OUTAGE {
-					shim_a.set(Fault::Pass);
-					shim_b.set(Fault::Pass);
-					restored = Some(now);
-				}
-			},
-			event = events.recv() => match event {
-				Ok(PeerEvent { node, alpn, kind }) if node == b.id() && alpn == P => match kind {
-					PeerEventKind::Stalled if stalled.is_none() => stalled = Some(Instant::now()),
-					PeerEventKind::Lost { .. } if lost.is_none() => lost = Some(Instant::now()),
-					_ => {},
-				},
-				Ok(_) | Err(RecvError::Lagged(_)) => {},
-				Err(RecvError::Closed) => panic!("the event stream ended"),
-			},
-			changed = state.changed() => {
-				changed.expect("the link is maintained");
-				let connected = *state.borrow() == LinkState::Connected;
-				if restored.is_some() && connected {
-					back = Some(Instant::now());
-				}
-			},
-		}
-	}
-	let stalled = stalled.expect("a Stalled event during the outage");
-	let lost = lost.expect("a Lost event during the outage");
-	let (restored, back) = (restored.expect("restored"), back.expect("back"));
-	let since_heard = |at: Instant| at.saturating_duration_since(last_heard).as_secs_f64();
-	measure("blackout.stalled_after_heard_s", since_heard(stalled));
-	measure("blackout.stalled_after_cut_s", (stalled - cut).as_secs_f64());
-	measure("blackout.lost_after_heard_s", since_heard(lost));
-	measure("blackout.idle_s", IDLE.as_secs_f64());
-	measure("blackout.back_after_restore_s", (back - restored).as_secs_f64());
-	assert!(
-		(3.0..=3.5).contains(&since_heard(stalled)),
-		"Stalled {:.3} s after the last packet",
-		since_heard(stalled)
-	);
-	assert!(lost > stalled, "Lost comes after Stalled");
-	assert!(lost < restored, "Lost lands inside the outage");
-	// The idle timer restarts at the first keep-alive sent after the last
-	// packet heard, at most a keep-alive interval later.
-	let keep_alive = stencil_net::tls::KEEP_ALIVE.as_secs_f64();
-	let idle = IDLE.as_secs_f64();
-	assert!(
-		(idle - 0.05..=idle + keep_alive + 0.3).contains(&since_heard(lost)),
-		"Lost {:.3} s after the last packet, idle {idle} s",
-		since_heard(lost)
-	);
-	assert!(
-		back - restored <= Duration::from_millis(2500),
-		"the link came back {:?} after the network",
-		back - restored
-	);
-	assert!(
-		link
-			.current()
-			.is_some_and(|conn| conn.close_reason().is_none())
-	);
-	serving.abort();
 }

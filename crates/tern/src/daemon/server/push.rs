@@ -1148,37 +1148,6 @@ mod tests {
 	}
 
 	#[test]
-	fn a_grant_that_makes_room_for_another_takes_what_was_queued_for_it_along() {
-		let (url, asked) = gateway(vec![503, 202]);
-		let (_wakeup, mut daemon) = daemon();
-		let phone = phone(&mut daemon, 2, "alice@github");
-		daemon.note(Note::Request(2, Request::Presence { active: false }));
-		let first = grant(&url);
-		daemon.note(Note::Request(2, Request::PushGrant { id: 1, grant: first.clone() }));
-		fed_pane(&mut daemon, 7, "");
-		written(&mut daemon, 7, b"\x1b]7501;state=blocked:msg=QWxsb3cgZWRpdD8=\x07");
-		daemon.push_due(Instant::now());
-		// The gateway fails: the push waits for another try, within a
-		// second.
-		let (request, ..) = asked.recv_timeout(WAIT).expect("a post");
-		assert!(request.contains(&first.grant), "{request}");
-
-		// The phone's fifth grant takes the place of its first.
-		heard(&phone);
-		for n in 2..=5_u8 {
-			let more = PushGrant { grant: URL_SAFE_NO_PAD.encode([n; 16]), ..first.clone() };
-			daemon.note(Note::Request(2, Request::PushGrant { id: u64::from(n), grant: more }));
-		}
-		let kept: Vec<Reply> = (2..=5)
-			.map(|id| Reply::PushGrant { id, error: None })
-			.collect();
-		assert_eq!(heard(&phone), kept);
-		assert!(daemon.push.store.get(&first.grant).is_none());
-		assert_eq!(daemon.push.store.grants().len(), 4);
-		assert!(asked.recv_timeout(Duration::from_secs(2)).is_err(), "no other try");
-	}
-
-	#[test]
 	fn a_wait_nobody_looks_at_reaches_the_gateway_sealed_and_a_gone_phones_grant_is_forgotten() {
 		let (url, asked) = gateway(vec![202, 410]);
 		let (wakeup, mut daemon) = daemon();

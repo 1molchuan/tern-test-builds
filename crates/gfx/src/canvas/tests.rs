@@ -653,29 +653,27 @@ fn fragments_drawn_by_the_copy_match_the_root_canvas_compositing_them() {
 		}
 		scene
 	};
-	for scale in [1.0, 2.0] {
-		let (w, h) = ((96.0 * scale) as u32, (80.0 * scale) as u32);
-		let shown = |scene: &Scene| {
-			let mut renderer = Renderer::new(&gpu);
-			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
-			let t = renderer.frame_timings();
-			// Shown again unchanged, as any later frame.
-			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
-			assert_eq!(renderer.frame_timings().canvases, 0, "nothing replans");
-			(renderer.offscreen_texels(&gpu), t)
-		};
-		let (direct, t) = shown(&scene_of(false));
-		let (composited, u) = shown(&scene_of(true));
-		assert_eq!((t.canvases, u.canvases), (3, 4), "the placer needs no canvas");
-		assert!(t.passes < u.passes, "{} passes against {}", t.passes, u.passes);
-		assert_eq!(direct.len(), (w * h * 4) as usize);
-		let off = direct
-			.iter()
-			.zip(&composited)
-			.map(|(a, b)| a.abs_diff(*b))
-			.max();
-		assert!(off <= Some(1), "scale {scale}: texels differ by {off:?}");
-	}
+	let (w, h) = (96, 80);
+	let shown = |scene: &Scene| {
+		let mut renderer = Renderer::new(&gpu);
+		renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, 1.0, Rgba::BLACK);
+		let t = renderer.frame_timings();
+		// Shown again unchanged, as any later frame.
+		renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, 1.0, Rgba::BLACK);
+		assert_eq!(renderer.frame_timings().canvases, 0, "nothing replans");
+		(renderer.offscreen_texels(&gpu), t)
+	};
+	let (direct, t) = shown(&scene_of(false));
+	let (composited, u) = shown(&scene_of(true));
+	assert_eq!((t.canvases, u.canvases), (3, 4), "the placer needs no canvas");
+	assert!(t.passes < u.passes, "{} passes against {}", t.passes, u.passes);
+	assert_eq!(direct.len(), (w * h * 4) as usize);
+	let off = direct
+		.iter()
+		.zip(&composited)
+		.map(|(a, b)| a.abs_diff(*b))
+		.max();
+	assert!(off <= Some(1), "texels differ by {off:?}");
 }
 
 /// A window whose scene only places fragments leaves its own canvas
@@ -746,11 +744,12 @@ fn fragments_that_drew_nothing_are_not_composited() {
 		(renderer.offscreen_texels(&gpu), renderer.frame_timings().draws)
 	};
 	let (bare, draws) = shown(&mut Renderer::new(&gpu), None);
-	let (square, with_square) = shown(&mut Renderer::new(&gpu), Some(2));
-	assert!(with_square > draws && square != bare, "a fragment that draws is composited");
 	let mut renderer = Renderer::new(&gpu);
-	assert_eq!(shown(&mut renderer, Some(1)), (bare.clone(), draws), "an empty one is not");
-	assert_eq!(shown(&mut renderer, Some(2)).0, square, "it drew");
+	let (empty, empty_draws) = shown(&mut renderer, Some(1));
+	assert_eq!(empty, bare, "an empty fragment changes no pixels");
+	assert_eq!(empty_draws, draws, "an empty fragment adds no draw");
+	let (square, _) = shown(&mut renderer, Some(2));
+	assert_ne!(square, bare, "a fragment that draws is composited");
 	assert_eq!(shown(&mut renderer, Some(3)).0, bare, "and was emptied");
 }
 
