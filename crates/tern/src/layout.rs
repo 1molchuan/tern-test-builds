@@ -277,17 +277,36 @@ impl Node {
 		}
 	}
 
-	/// Chooses the largest pane for automatic insertion, splitting its
-	/// longer dimension in tab pixels (`size`). Equal areas prefer
-	/// `preferred`, then reading order; square panes split right.
-	pub fn split_target(&self, size: stencil_math::Size, preferred: u64) -> (u64, Axis) {
+	/// Chooses the largest pane for automatic insertion and how to split it
+	/// in a tab of `size` px: below it when it is narrower than `narrow` px,
+	/// else along its longer dimension (a square pane splits right). Equal
+	/// areas prefer `preferred`, then reading order.
+	pub fn split_target(
+		&self,
+		size: stencil_math::Size,
+		narrow: f32,
+		preferred: u64,
+	) -> (u64, Axis) {
 		let (pane, rect) = self.largest(FULL, preferred);
-		let axis = if rect.w * size.w >= rect.h * size.h {
-			Axis::Row
-		} else {
+		let (w, h) = (rect.w * size.w, rect.h * size.h);
+		let axis = if w < narrow || w < h {
 			Axis::Column
+		} else {
+			Axis::Row
 		};
 		(pane, axis)
+	}
+
+	/// Pane `pane`'s rectangle within `area`; `None` when it is not in the
+	/// tree.
+	pub fn rect(&self, pane: u64, area: Rect) -> Option<Rect> {
+		match self {
+			Self::Leaf(id) => (*id == pane).then_some(area),
+			Self::Split(s) => {
+				let (a, b) = cut(area, s.axis, s.ratio);
+				s.a.rect(pane, a).or_else(|| s.b.rect(pane, b))
+			},
+		}
 	}
 
 	/// Finds the largest leaf without materializing pane and divider lists.
@@ -795,20 +814,28 @@ mod tests {
 	#[test]
 	fn automatic_splits_choose_area_not_focus_or_tree_depth() {
 		let mut root = tree();
-		assert_eq!(root.split_target(stencil_math::Size::new(1280.0, 800.0), 3), (1, Axis::Column));
+		let wide = stencil_math::Size::new(1280.0, 800.0);
+		assert_eq!(root.split_target(wide, 0.0, 3), (1, Axis::Column));
 		root.set_ratio(10, 0.2, Floor::NONE);
 		root.set_ratio(11, 0.75, Floor::NONE);
-		assert_eq!(root.split_target(stencil_math::Size::new(1280.0, 800.0), 3), (2, Axis::Row));
+		assert_eq!(root.split_target(wide, 0.0, 3), (2, Axis::Row));
 		// The same fractional rectangle becomes tall in a portrait window.
-		assert_eq!(root.split_target(stencil_math::Size::new(600.0, 1200.0), 3), (2, Axis::Column));
+		assert_eq!(
+			root.split_target(stencil_math::Size::new(600.0, 1200.0), 0.0, 3),
+			(2, Axis::Column)
+		);
+		// Pane 2 is 1024px wide: split beside it unless that counts as narrow.
+		assert_eq!(root.split_target(wide, 1000.0, 3), (2, Axis::Row));
+		assert_eq!(root.split_target(wide, 1100.0, 3), (2, Axis::Column));
 	}
 
 	#[test]
 	fn automatic_split_ties_prefer_focus_then_reading_order() {
 		let mut root = Node::Leaf(1);
 		root.split(1, 2, 10, Axis::Row);
-		assert_eq!(root.split_target(stencil_math::Size::new(1600.0, 800.0), 2), (2, Axis::Row));
-		assert_eq!(root.split_target(stencil_math::Size::new(1600.0, 800.0), 99), (1, Axis::Row));
+		let size = stencil_math::Size::new(1600.0, 800.0);
+		assert_eq!(root.split_target(size, 0.0, 2), (2, Axis::Row));
+		assert_eq!(root.split_target(size, 0.0, 99), (1, Axis::Row));
 	}
 
 	#[test]
@@ -816,7 +843,7 @@ mod tests {
 		let mut root = Node::Leaf(1);
 		let mut focus = 1;
 		for pane in 2..=4 {
-			let (target, axis) = root.split_target(stencil_math::Size::new(1280.0, 800.0), focus);
+			let (target, axis) = root.split_target(stencil_math::Size::new(1280.0, 800.0), 0.0, focus);
 			root.split(target, pane, pane + 10, axis);
 			focus = pane;
 		}

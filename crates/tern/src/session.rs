@@ -70,8 +70,8 @@ use crate::{
 	plugins::TurnEnd,
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission,
-		Settings, TabDir, TabOrientation, ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, PaneHeaders,
+		Permission, Settings, TabDir, TabOrientation, ThemePref,
 	},
 	view::woken::{Source, Woken},
 };
@@ -93,6 +93,11 @@ const BACKLOG_POLL: Duration = Duration::from_millis(250);
 /// How far one keyboard resize step moves a divider (fraction of the
 /// split's area).
 pub const RESIZE_STEP: f32 = 0.05;
+/// Pane width (px at the default font) below which a new block that may go
+/// either way opens below the pane instead of beside it: an omp chat's
+/// Reader column with its padding (`--rd-measure`, omp-chat-reader.css),
+/// so a pane already narrower than a conversation is not halved again.
+const NARROW: f32 = 912.0;
 
 /// How far to move a pane's view through its scrollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2064,10 +2069,25 @@ impl Session {
 			.map(|p| p.id)
 	}
 
-	/// Places new pane `pane` beside pane `focus` (`None`: in a tab of its
-	/// own) and focuses it.
+	/// Places new pane `pane` beside pane `focus`, on its right or, when
+	/// `focus` is narrower than [`NARROW`], below it (`None`: in a tab of
+	/// its own), and focuses it.
 	fn open_beside(&mut self, focus: Option<u64>, pane: u64) {
-		self.open_split(focus, pane, Axis::Row);
+		let narrow = focus
+			.and_then(|f| self.tab()?.root.rect(self.leaf_under(f), layout::FULL))
+			.is_some_and(|r| r.w * self.stage_size.w < self.narrow());
+		let axis = if narrow { Axis::Column } else { Axis::Row };
+		self.open_split(focus, pane, axis);
+	}
+
+	/// [`NARROW`] in window px at the interface's zoom: what automatic
+	/// placement ([`Self::open_beside`], [`Self::deal`]) counts as a narrow
+	/// pane. 0, nothing narrow, until the view first measures the stage.
+	fn narrow(&self) -> f32 {
+		if self.stage_size.w <= 1.0 {
+			return 0.0;
+		}
+		NARROW * f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT)
 	}
 
 	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on

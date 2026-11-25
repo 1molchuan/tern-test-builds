@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- New blocks and parked panes open below a pane too narrow for an omp chat instead of squeezing in on its right
+
 ### Fixed
 
 - Notebook shell commands finish printing before output from the next line appears

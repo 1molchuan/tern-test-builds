@@ -49,7 +49,7 @@ as `nil`; the next handler runs.
 | `how` | Placement |
 | --- | --- |
 | `default` | Tern's usual place: the block already showing the file, else a new block per the open's context. |
-| `beside` | A split beside the focused pane. |
+| `beside` | A split beside the focused pane: on its right, or below it when the pane is narrower than an omp chat's column (about 900px at the default font size). |
 | `below` | A split below it. |
 | `split` | A split the gesture picked (a drop onto a pane's edge). In a decision, `split` means `beside`. |
 | `tab` | A new tab. |

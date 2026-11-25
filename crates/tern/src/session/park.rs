@@ -271,9 +271,9 @@ impl Session {
 		true
 	}
 
-	/// Deals parked pane `pane` into the current tab beside its focused
-	/// block (on its right) and focuses it, marking it seen; a card of
-	/// another session's deck moves to the current session. With no tab
+	/// Deals parked pane `pane` into the current tab, splitting its largest
+	/// block ([`Node::split_target`]), and focuses it, marking it seen; a card
+	/// of another session's deck moves to the current session. With no tab
 	/// here, or a tab on another host, it gets a new tab of its own: in the
 	/// current session, or (a program cannot move machines) in the session
 	/// that parked it when the current one is on another host. False when
@@ -289,7 +289,10 @@ impl Session {
 		let placement = self
 			.tab()
 			.filter(|tab| hosts::host_of(tab.focused_leaf()) == host)
-			.map(|tab| tab.root.split_target(self.stage_size, tab.focused_leaf()));
+			.map(|tab| {
+				tab.root
+					.split_target(self.stage_size, self.narrow(), tab.focused_leaf())
+			});
 		tracing::debug!(id = pane, ?placement, "parked pane dealt");
 		let placed = placement.is_some_and(|(target, axis)| {
 			let split = self.id_on(host);
