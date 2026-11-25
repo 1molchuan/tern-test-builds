@@ -329,6 +329,14 @@ fn captures_fd_output_shell_commands_and_magics() {
 	assert!(stdout.starts_with("shell\n"), "{stdout}");
 	assert!(stdout.contains("Wall time:"), "{stdout}");
 
+	let run = session.run(
+		"import sys\n!\"{sys.executable}\" -c \"import sys; sys.stdout.write('out'); \
+		 sys.stderr.write('err'); sys.exit(7)\"\nprint(_exit_code)\nprint(_exit_code, \
+		 file=sys.stderr)",
+	);
+	assert_eq!(run.stdout(), "out7\n");
+	assert_eq!(run.stream(Stream::Stderr), "err7\n");
+
 	let run = session.run("files = !echo a b\nfiles.s");
 	assert_eq!(text(run.result().unwrap().1, "text/plain"), "'a b'");
 

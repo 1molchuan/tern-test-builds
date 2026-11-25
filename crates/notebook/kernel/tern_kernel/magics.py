@@ -905,6 +905,10 @@ class Magics:
                 process.kill()
                 process.wait()
             raise
+        finally:
+            if not (out_var and err_var):
+                # Inherited descriptors still have asynchronous readers.
+                protocol.sync()
         if out_var:
             self.shell.ns[out_var] = out.decode("utf-8", "replace")
         if err_var:

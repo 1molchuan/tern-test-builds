@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Notebook shell commands finish printing before output from the next line appears
+
 ## 0.9.34
 
 ### Added

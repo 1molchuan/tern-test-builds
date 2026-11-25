@@ -401,11 +401,14 @@ class Shell:
             code = process.wait()
         except BaseException:
             try:
-                code = process.wait(1)
+                process.wait(1)
             except BaseException:
                 process.kill()
                 process.wait()
             raise
+        finally:
+            # wait() reaps the child, not the threads reading its stdout/stderr.
+            protocol.sync()
         self.ns["_exit_code"] = code
 
     def getoutput(self, command):
