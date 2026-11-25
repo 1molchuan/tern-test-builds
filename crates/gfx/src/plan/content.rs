@@ -6,7 +6,7 @@ use super::*;
 impl Canvas {
 	/// Plans a glyph run whose command hashes to `hash`. An unclipped run
 	/// planned last frame with the same content, scale and anchor (under the
-	/// same atlas epoch) copies last frame's instances whenever it still
+	/// same atlas epoch) keeps last frame's instances whenever it still
 	/// lies within the visible rect (or culls in O(1) when disjoint from
 	/// it), and a clipped run reuses its instances when the visible rect
 	/// matches; only the clip and paint indices are this frame's.
@@ -37,65 +37,56 @@ impl Canvas {
 		} else {
 			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
 		};
-		let start = self.bufs.prims.len() as u32;
+		let start = self.bufs.prim_count as u32;
 		let offset = surf.offset.map(|v| if v == 0.0 { 0.0 } else { v });
-		let key =
-			mix(hash, hash_of(&(((scale, surf.glyph_scale), (surf.anchor, offset)), surf.alpha)));
+		let key = GlyphRunKey {
+			content: hash,
+			placement: [
+				scale, surf.glyph_scale, surf.anchor.x, surf.anchor.y, offset.x, offset.y, surf.alpha,
+			].map(f32::to_bits),
+		};
 		let epoch = sh.atlas.epoch();
-		if let Some(run) = self.bufs.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
-			let hit = if !run.clipped {
-				if let Some(span) = run.span {
-					if span.disjoint(&vis) {
-						self.bufs.runs.insert(key, GlyphRun {
-							prims: start..start,
-							bounds: None,
-							epoch,
-							span: None,
-							wrote: None,
-							vis,
-							clipped: true,
-							full: Some(span),
-						});
-						return;
-					}
-					run.vis == vis || span.inside(&vis)
-				} else {
-					self.bufs.runs.insert(key, GlyphRun {
-						prims: start..start,
-						wrote: None,
-						..run.clone()
-					});
-					return;
-				}
-			} else if run.full.is_some_and(|s| s.disjoint(&vis)) {
-				self.bufs.runs.insert(key, GlyphRun {
-					prims: start..start,
-					bounds: None,
-					span: None,
-					wrote: None,
-					vis,
-					..run.clone()
-				});
+		let runs = &mut self.bufs.runs;
+		let ordinal = runs.cursor;
+		runs.cursor += 1;
+		if ordinal == runs.entries.len() {
+			runs.entries.push(None);
+		}
+		if let Some(mut run) = runs.entries[ordinal].take().filter(|r| r.key == key && r.epoch == epoch) {
+			let outside = run.full.is_some_and(|s| s.disjoint(&vis));
+			if outside || (!run.clipped && run.span.is_none()) {
+				run.prims = start..start;
+				run.bounds = None;
+				run.span = None;
+				run.vis = vis;
+				run.clipped |= outside;
+				run.wrote = GlyphWrites::Uniform { clip: NONE, paint: paint_idx };
+				runs.entries[ordinal] = Some(run);
 				return;
-			} else {
-				run.vis == vis
-			};
-			if hit {
-				let run = run.clone();
-				self.bufs.prims.extend_from_slice(
-					&self.bufs.prev_prims[run.prims.start as usize..run.prims.end as usize],
-				);
-				let wrote = self.clip_run(surf, start, run.span, run.wrote, paint_idx);
+			}
+			let visible = run.vis == vis || (!run.clipped && run.span.is_some_and(|s| s.inside(&vis)));
+			// Earlier commands may have overwritten the old range. Only
+			// reuse a nonempty run from the untouched suffix. A leftward
+			// shift is a single (possibly overlapping) move; a stable run
+			// just advances the cursor at its existing GPU instance index.
+			if visible && (run.prims.is_empty() || run.prims.start >= start) {
+				let len = run.prims.len();
+				if len != 0 && run.prims.start != start {
+					self.bufs.prims.copy_within(
+						run.prims.start as usize..run.prims.end as usize,
+						start as usize,
+					);
+				}
+				self.bufs.prim_count += len;
+				let end = self.bufs.prim_count as u32;
+				run.prims = start..end;
+				self.clip_run(surf, start, run.span, &mut run.wrote, paint_idx);
 				// Its pages were marked used by the prepass (`Canvas::prepare`).
-				let end = self.bufs.prims.len() as u32;
 				if let Some(bounds) = run.bounds {
 					surf.touch(bounds);
 					surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
 				}
-				self
-					.bufs
-					.runs
-					.insert(key, GlyphRun { prims: start..end, wrote, ..run });
+				self.bufs.runs.entries[ordinal] = Some(run);
 				return;
 			}
 		}
@@ -181,14 +172,15 @@ impl Canvas {
 				None => Span::of(&p.quad),
 			});
 			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
-			self.bufs.prims.push(p);
+			self.bufs.push_instance(p);
 		}
 		drop(placing);
 		// So far the instances hold no clip, and this paint.
-		let wrote = self.clip_run(surf, start, span, Some((NONE, paint_idx)), paint_idx);
+		let mut wrote = GlyphWrites::Uniform { clip: NONE, paint: paint_idx };
+		self.clip_run(surf, start, span, &mut wrote, paint_idx);
 		// Every glyph uses the same pipeline and texture. Publish the run
 		// once, retaining only the bounds of glyphs actually emitted.
-		let end = self.bufs.prims.len() as u32;
+		let end = self.bufs.prim_count as u32;
 		if let Some(bounds) = bounds {
 			surf.touch(bounds);
 			surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
@@ -196,7 +188,8 @@ impl Canvas {
 		surf.missing |= self.bufs.missing != missing;
 		// A glyph without room is retried next frame, not frozen out.
 		if self.bufs.missing == missing {
-			self.bufs.runs.insert(key, GlyphRun {
+			self.bufs.runs.entries[ordinal] = Some(GlyphRun {
+				key,
 				prims: start..end,
 				bounds,
 				epoch,
@@ -212,35 +205,53 @@ impl Canvas {
 	/// Gives a glyph run's instances (`prims` from `start`, their quads
 	/// within `span`) the clip each keeps on `surf` and `paint`: one walk of
 	/// the clip stack for the run ([`kept_clips`]), and one per glyph only
-	/// where the run crosses the edge of the clip it keeps. `wrote` is the
-	/// clip and paint every instance holds already, if all hold the same;
-	/// returns what they hold now, likewise.
-	pub(super) fn clip_run(
+	/// where the run crosses the edge of the clip it keeps and the old
+	/// decisions can no longer be used. An unsettled run keeps the exact
+	/// clip interiors and GPU data indices that decided its per-quad clips.
+	fn clip_run(
 		&mut self,
 		surf: &Surf,
 		start: u32,
 		span: Option<Span>,
-		wrote: Option<(u32, u32)>,
+		wrote: &mut GlyphWrites,
 		paint: u32,
-	) -> Option<(u32, u32)> {
-		let (kept, settled) = kept_clips(&surf.clips, &span?);
-		let prims = &mut self.bufs.prims[start as usize..];
-		if !settled {
-			let clips = &surf.clips[..kept];
+	) {
+		let Some(span) = span else { return };
+		let (kept, settled) = kept_clips(&surf.clips, &span);
+		let prims = &mut self.bufs.prims[start as usize..self.bufs.prim_count];
+		let clips = &surf.clips[..kept];
+		if settled {
+			let clip = clip_index(clips, kept);
+			if !matches!(wrote, GlyphWrites::Uniform { clip: c, paint: p } if *c == clip && *p == paint) {
+				for p in prims {
+					p.clip = clip;
+					p.paint = paint;
+				}
+			}
+			*wrote = GlyphWrites::Uniform { clip, paint };
+			return;
+		}
+		let runs = &mut self.bufs.runs;
+		let inputs = || clips.iter().map(|c| (c.data, c.inner));
+		let same = matches!(wrote, GlyphWrites::Mixed { stack, .. }
+			if inputs().eq(runs.prev_clips[stack.clone()].iter().copied()));
+		if !same {
 			for p in prims {
 				p.clip = clip_index(clips, kept_clips(clips, &Span::of(&p.quad)).0);
 				p.paint = paint;
 			}
-			return None;
-		}
-		let now = (clip_index(&surf.clips, kept), paint);
-		if wrote != Some(now) {
+		} else if matches!(wrote, GlyphWrites::Mixed { paint: old, .. } if *old != paint) {
 			for p in prims {
-				p.clip = now.0;
-				p.paint = now.1;
+				p.paint = paint;
 			}
 		}
-		Some(now)
+		// Data rows are append-only within a plan; a top row uniquely
+		// identifies its entire stack there (including deferred leaves).
+		if runs.clips.last().map(|c| c.0) != clips.last().map(|c| c.data) {
+			runs.clips.extend(inputs());
+		}
+		let end = runs.clips.len();
+		*wrote = GlyphWrites::Mixed { stack: end - kept..end, paint };
 	}
 
 	/// Evaluates only retained raster/effect commands, at the active surface's
@@ -626,7 +637,7 @@ impl Canvas {
 		// Inside a folded layer that fades, its draws fade with that one's.
 		let fades = opacity * parent.alpha < 1.0;
 		let most = if fades { most.min(FOLD_UNITS) } else { most };
-		let solid = |paint: &Paint| matches!(paint, Paint::Solid(_));
+		let solid = |paint: &crate::scene::PaintRef| matches!(paint, crate::scene::PaintRef::Solid(_));
 		// Bounds of each draw, in the layer's px, where the command tells.
 		let mut units = [None; FOLD_UNITS];
 		let mut count = 0;
@@ -650,7 +661,7 @@ impl Canvas {
 					// A nested layer composites as one draw; blending it with
 					// the group's content alone needs the group's raster.
 					next = self.damage.hashes.end[i];
-					let inner = sh.slots.resolve(inner);
+					let inner = sh.slots.resolve(cx.scene.data.layer(*inner));
 					if inner.blend != BlendMode::Normal {
 						return None;
 					}
@@ -670,7 +681,7 @@ impl Canvas {
 				Cmd::Border { rect, .. } | Cmd::Image { rect, .. } | Cmd::Fragment { rect, .. } => {
 					(Some(*rect), true)
 				},
-				Cmd::FillShape { shape, paint } => (Some(shape.bounds()), solid(paint)),
+				Cmd::FillShape { shape, paint } => (Some(cx.scene.data.shape(*shape).bounds()), solid(paint)),
 				Cmd::Shadow { .. } => (None, true),
 				Cmd::Glyphs { paint, .. }
 				| Cmd::GlyphsEffects { paint, .. }

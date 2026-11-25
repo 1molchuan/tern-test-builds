@@ -1362,8 +1362,13 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 /// if its contents changed.
 fn look(app: &mut Tern, pane: Option<u64>) {
 	let hand = &mut app.park.hand;
+	let before = hand.looking;
 	hand.looking = pane.filter(|_| hand.open && !hand.moving);
-	face::refresh_preview(app);
+	if let Some(selected) = hand.looking.filter(|p| Some(*p) != before) {
+		face::selected_preview(app, selected);
+	} else {
+		face::refresh_preview(app);
+	}
 	draw_look(app);
 }
 

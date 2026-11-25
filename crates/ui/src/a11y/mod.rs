@@ -103,7 +103,8 @@
 //! ([`Pending::Deferrable`]: content streaming in, layout, scrolling), in
 //! which case the host sends them at most every [`DEFER_MS`]. Platform
 //! adapters pay per updated node (macOS filters each through its ancestry),
-//! so a document changing every frame reaches them ten times a second.
+//! so deferrable content changing every frame reaches them at most four
+//! times a second (less often during interaction).
 //! While a wheel scroll goes on, geometry alone waits for it to pause, as
 //! hover does: a scroll reaches them once it settles. A change at or inside
 //! the focused element is urgent as the echo of what the user just did
@@ -314,8 +315,8 @@ impl Listeners {
 
 /// How long (ms) changes that may wait coalesce between accessibility
 /// updates: [`Pending::Deferrable`] changes reach the platform at most this
-/// often (10 Hz), however often the document changes.
-pub const DEFER_MS: f64 = 100.0;
+/// often (4 Hz), however often the document changes.
+pub const DEFER_MS: f64 = 250.0;
 /// Like [`DEFER_MS`], but while the user is actively interacting:
 /// [`Pending::Deferrable`] changes reach the platform at most this often (2.5
 /// Hz) during interaction, reverting to [`DEFER_MS`] once interaction pauses.
@@ -689,8 +690,7 @@ impl Document {
 		state.focus = focus;
 		state.scanned = 0;
 		state.urgent = false;
-		// Sized by the changes of this update, not by a past burst's.
-		state.outside.trim();
+		state.outside.trim_keeping(build::SCRATCH_RESERVE);
 		state.outside.clear();
 		if retitled {
 			state.title = title.map(str::to_owned);

@@ -308,10 +308,14 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput
 		p.pointer.pressure = 0.0;
 	}
 	let touch = p.touch();
-	if !touch {
-		app.ui().input.pointer = Some(p.pos);
-	}
 	let doc: &mut Document = app.ui();
+	if !touch && doc.input.pointer != Some(p.pos) {
+		// The release does not synthesize a move: check hover at its new
+		// position even if every footprint missed the old position.
+		doc.input.pointer = Some(p.pos);
+		let root = doc.root();
+		doc.input.moved(root);
+	}
 	if let Some(Drag::Thumb { .. }) = doc.input.drag
 		&& doc
 			.input

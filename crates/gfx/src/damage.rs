@@ -31,13 +31,16 @@ const MAX_RECTS: usize = 24;
 /// damage counts as the whole frame ([`whole_if_most`]).
 const MOST: (u64, u64) = (3, 4);
 
-/// Combines two hashes (order matters).
+/// Combines two in-memory fingerprints in order. Rotate the running hash
+/// before adding the next word; the odd multiply and xor-fold disperse its
+/// bits without setting up a streaming hasher for every tile intersection.
 #[inline]
-pub fn mix(a: u64, b: u64) -> u64 {
-	let mut h = hasher();
-	h.write_u64(a);
-	h.write_u64(b);
-	h.finish()
+pub const fn mix(a: u64, b: u64) -> u64 {
+	let x = a
+		.rotate_left(27)
+		.wrapping_add(b ^ 0x9e37_79b9_7f4a_7c15)
+		.wrapping_mul(0x9fb2_1c65_1e98_df25);
+	x ^ (x >> 31)
 }
 
 /// Feeds a value's pixel-relevant content into a hasher.
@@ -78,6 +81,12 @@ impl<T: Feed> Feed for [T] {
 		for v in self {
 			v.feed(h);
 		}
+	}
+}
+
+impl<T: Feed> Feed for &T {
+	fn feed(&self, h: &mut ContentHasher) {
+		T::feed(self, h);
 	}
 }
 
@@ -542,6 +551,12 @@ pub(crate) struct ChunkHashes {
 }
 
 impl ChunkHashes {
+	/// Capacity for an empty recording replacing a still-held one.
+	pub(crate) fn reserve_like(&mut self, other: &Self) {
+		self.hashes.reserve_exact(other.hashes.len());
+		self.inside.reserve_exact(other.inside.len());
+	}
+
 	pub(crate) fn clear(&mut self) {
 		self.hashes.clear();
 		self.inside.clear();
@@ -671,6 +686,7 @@ impl SceneHashes {
 		for (i, (cmd, cmd_out)) in scene.cmds.iter().zip(self.cmd.iter_mut()).enumerate() {
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
+					let layer = scene.data.layer(*layer);
 					let mut h = hasher();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
@@ -694,12 +710,13 @@ impl SceneHashes {
 						*cmd_out = 0;
 						continue;
 					};
+					let layer = scene.data.layer(*layer);
 					let (opacity, transform) = slots.values(layer);
 					let parent = open.last().map_or(Origin::CANVAS, |p| p.3);
 					let at = placement(layer, transform, parent);
 					mix(mix(composite_with_opacity(layer, opacity, images), content), at)
 				},
-				_ => match live_hash(cmd, images, origin) {
+				_ => match live_hash(scene, cmd, images, origin) {
 					Some(own) => own,
 					None if same => self.kept[i],
 					None => scene
@@ -754,7 +771,7 @@ impl SceneHashes {
 			.refs_in(at)
 			.iter()
 			.fold(self.layer[at], |h, &i| match scene.cmds.get(i as usize) {
-				Some(Cmd::Fragment { fragment, .. }) => mix(h, shown(fragment.id)),
+				Some(Cmd::Fragment { fragment, .. }) => mix(h, shown(scene.data.fragment(*fragment).id)),
 				_ => h,
 			})
 	}
@@ -799,13 +816,13 @@ const LANES: usize = 4;
 /// Hash of a command showing what can change under an unchanged recording
 /// (an image's texels, a render node's version), its geometry hashed from
 /// `o`; `None` for every other command, which [`cmd_hash`] hashes.
-fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
+fn live_hash(scene: &Scene, cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
 	match cmd {
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			let mut h = hasher();
 			h.write_u8(8);
 			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
+			radii.get(scene).feed(&mut h);
 			h.write_u64(image_hash(images, *image));
 			opacity.feed(&mut h);
 			h.write_u8(*sampling as u8);
@@ -817,6 +834,7 @@ fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<
 			h.write_u8(19);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
+			let node = scene.data.node(*node);
 			h.write_usize(node.key());
 			h.write_u64(node.0.version());
 			Some(h.finish())
@@ -826,7 +844,7 @@ fn live_hash(cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<
 			h.write_u8(9);
 			rel(rect, o).feed(&mut h);
 			h.write_u64(image_hash(images, *mask));
-			paint.feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 			Some(h.finish())
 		},
 		_ => None,
@@ -843,7 +861,7 @@ pub(crate) fn cache_scene_hashes(scene: &mut Scene) {
 	let mut origins = smallvec::SmallVec::<[Origin; 8]>::new();
 	for (i, cmd) in scene.cmds.iter().enumerate() {
 		match cmd {
-			Cmd::PushLayer(layer) => origins.push(Origin::of(layer)),
+			Cmd::PushLayer(layer) => origins.push(Origin::of(scene.data.layer(*layer))),
 			Cmd::PopLayer => {
 				origins.pop();
 			},
@@ -879,23 +897,27 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 			radii.feed(&mut h);
 		},
 		Cmd::PopClip => h.write_u8(2),
-		Cmd::FillPath { path, rule, transform, paint } => {
+		Cmd::FillPath { path, rule, paint } => {
+			let (path, transform) = scene.data.path(*path);
 			h.write_u8(13);
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
 			transform.matrix2.to_cols_array().feed(&mut h);
 			o.point(transform.translation).feed(&mut h);
-			paint.feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
-		Cmd::StrokePath { path, stroke_key, transform, paint, .. } => {
+		Cmd::StrokePath { path, stroke, paint } => {
+			let (path, transform) = scene.data.path(*path);
+			let (_, stroke_key) = scene.data.stroke(*stroke);
 			h.write_u8(14);
 			h.write_u64(path.hash());
 			h.write_u64(*stroke_key);
 			transform.matrix2.to_cols_array().feed(&mut h);
 			o.point(transform.translation).feed(&mut h);
-			paint.feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
-		Cmd::PushPathClip { path, rule, transform } => {
+		Cmd::PushPathClip { path, rule } => {
+			let (path, transform) = scene.data.path(*path);
 			h.write_u8(15);
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
@@ -904,22 +926,23 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 		},
 		Cmd::FillShape { shape, paint } => {
 			h.write_u8(11);
-			shape.feed(&mut h);
-			paint.feed(&mut h);
+			scene.data.shape(*shape).feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
 		Cmd::GlyphsEffects { range, effects, paint } => {
 			h.write_u8(12);
-			h.write_u64(glyphs_hash(&scene.glyphs[range.clone()], o));
-			scene.glyph_effects[effects.clone()].feed(&mut h);
-			paint.feed(&mut h);
+			h.write_u64(glyphs_hash(&scene.glyphs[range.range()], o));
+			scene.glyph_effects[effects.range()].feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
 		Cmd::Fill { rect, radii, paint } => {
 			h.write_u8(3);
 			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
-			paint.feed(&mut h);
+			radii.get(scene).feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
-		Cmd::Border { rect, radii, widths, colors, styles } => {
+		Cmd::Border { rect, radii, style } => {
+			let (widths, colors, styles) = scene.data.border(*style);
 			h.write_u8(4);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
@@ -932,43 +955,44 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
 		Cmd::Ring { rect, radii, width, paint } => {
 			h.write_u8(5);
 			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
+			radii.get(scene).feed(&mut h);
 			width.feed(&mut h);
-			paint.feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
 		},
 		Cmd::Shadow { rect, radii, shadow } => {
 			h.write_u8(6);
 			rel(rect, o).feed(&mut h);
 			radii.feed(&mut h);
-			shadow.feed(&mut h);
+			scene.data.shadow(*shadow).feed(&mut h);
 		},
 		Cmd::Glyphs { range, paint } => {
 			h.write_u8(7);
-			h.write_u64(glyphs_hash(&scene.glyphs[range.clone()], o));
-			paint.feed(&mut h);
+			h.write_u64(glyphs_hash(&scene.glyphs[range.range()], o));
+			paint.with(scene, |p| p.feed(&mut h));
 		},
 		Cmd::SvgRaster { source, transform } => {
 			h.write_u8(16);
-			h.write_u64(source.id());
+			h.write_u64(scene.data.svg(*source).id());
 			transform.matrix2.to_cols_array().feed(&mut h);
 			o.point(transform.translation).feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint, dash, round_caps } => {
 			h.write_u8(10);
-			let pts = &scene.points[points.clone()];
+			let pts = &scene.points[points.range()];
 			h.write_usize(pts.len());
 			for p in pts {
 				o.point(*p).feed(&mut h);
 			}
 			width.feed(&mut h);
-			paint.feed(&mut h);
-			dash.feed(&mut h);
+			paint.with(scene, |p| p.feed(&mut h));
+			dash.map(|d| scene.data.dash(d).as_ref()).feed(&mut h);
 			round_caps.feed(&mut h);
 		},
 		// A leaf: the version stands for the recording, which is never walked.
 		Cmd::Fragment { rect, fragment } => {
 			h.write_u8(18);
 			rel(rect, o).feed(&mut h);
+			let fragment = scene.data.fragment(*fragment);
 			h.write_u64(fragment.id.get());
 			h.write_u64(fragment.version);
 			fragment.size.feed(&mut h);
@@ -1012,9 +1036,11 @@ pub fn tile_hashes(
 		let (x0, y0) = (x0 as usize, y0 as usize);
 		let x1 = (x1 as usize).min(nx - 1);
 		let y1 = (y1 as usize).min(ny - 1);
-		if x0 == x1 && y0 == y1 {
-			let tile = &mut out[y0 * nx + x0];
-			*tile = mix(*tile, *hash);
+		if y0 == y1 {
+			let row = y0 * nx;
+			for tile in &mut out[row + x0..=row + x1] {
+				*tile = mix(*tile, *hash);
+			}
 			continue;
 		}
 		for row in out[y0 * nx..(y1 + 1) * nx].chunks_exact_mut(nx) {
@@ -1536,6 +1562,56 @@ mod tests {
 			assert_eq!(reused.cmd, direct.cmd);
 			assert_eq!(reused.layer, direct.layer);
 		}
+	}
+
+	#[test]
+	fn mixed_payloads_keep_their_hashes_after_cached_and_moving_appends() {
+		let draw = |direct: &mut Scene, other: &mut Scene, k: f32| {
+			let rect = Rect::new(k, k, 12.0, 8.0);
+			let radii = Radii { tl: Vec2::new(k, 2.0), ..Radii::ZERO };
+			let paint = Paint::Linear(crate::LinearGradient {
+				start:     Vec2::ZERO,
+				end:       Vec2::splat(k),
+				tile:      None,
+				repeating: false,
+				stops:     vec![Stop { offset: k, color: Rgba::WHITE }],
+			});
+			// Stroke keys are interned per path. Both recordings use the same input.
+			let path = crate::PathBuilder::from_rect(rect).unwrap();
+			let m = stencil_math::Affine2::IDENTITY;
+			let style = crate::StrokeStyle { width: k, ..Default::default() };
+			for s in [direct, other] {
+				s.push_path_clip(&path, crate::FillRule::EvenOdd, m);
+				s.stroke_path(&path, &style, m, &paint);
+				s.fill(rect, radii, &paint);
+				s.border(rect, radii, Insets::splat(k), [Rgba::WHITE; 4], [crate::LineStyle::Solid; 4]);
+				s.shadow(rect, radii, &Shadow {
+					offset: Vec2::ZERO,
+					blur:   k,
+					spread: k,
+					color:  Rgba::BLACK,
+					inset:  false,
+				});
+				s.stroke(
+					&[Vec2::ZERO, Vec2::splat(k)],
+					k,
+					&paint,
+					Some(Dash { pattern: vec![k, k], offset: k }),
+					true,
+				);
+				s.pop_clip();
+			}
+		};
+		let mut direct = Scene::new();
+		let mut joined = Scene::new();
+		let mut chunk = Scene::new();
+		draw(&mut direct, &mut joined, 1.0);
+		draw(&mut direct, &mut chunk, 2.0);
+		joined.append_cached(&chunk);
+		chunk.clear();
+		draw(&mut direct, &mut chunk, 3.0);
+		joined.append(&mut chunk);
+		assert_eq!(hashes_of(&joined).cmd, hashes_of(&direct).cmd);
 	}
 
 	/// The hashes of `scene`, which draws no uploaded image and names no

@@ -400,12 +400,12 @@ fn groups(
 					let name = tabbar::tab_name(s, plugins, tab);
 					let named = name.is_some();
 					let title = name.unwrap_or_else(|| {
-							if s.settings.layout == Layout::Studio {
-								s.tab_caption(tab)
-							} else {
-								s.tab_title(tab)
-							}
-						});
+						if s.settings.layout == Layout::Studio {
+							s.tab_caption(tab)
+						} else {
+							s.tab_title(tab)
+						}
+					});
 					let title = deck.beside(title);
 					let option = ListboxRow { label: title, ..ListboxRow::default() };
 					let hits = option.matches(query)?.hits;

@@ -20,6 +20,8 @@ pub const KNEAD_PERIOD: f64 = 1.8;
 pub const BREATHE_PERIOD: f64 = 3.5;
 /// Blink cycle, seconds.
 pub const BLINK_PERIOD: f64 = 4.0;
+const BLINK_START: f64 = BLINK_PERIOD * 0.965;
+const BLINK_END: f64 = BLINK_PERIOD * 0.99;
 
 /// Breathing steps per breath the frame keys tell apart.
 pub const BREATHE_STEPS: f64 = 12.0;
@@ -48,8 +50,21 @@ pub fn breathe_phase(time: f64) -> f64 {
 /// Whether the eyes are mid-blink (a short window at the end of each 4 s
 /// cycle).
 pub fn blinking(time: f64) -> bool {
-	let p = phase(time, BLINK_PERIOD);
-	p > 0.965 && p < 0.99
+	let cycle = (time / BLINK_PERIOD).floor() * BLINK_PERIOD;
+	(cycle + BLINK_START..cycle + BLINK_END).contains(&time)
+}
+
+/// The next blink or reopening, on the same clock (and boundaries) the
+/// renderer samples. Even a slow ambient animation must show a short blink.
+pub(crate) fn next_blink(time: f64) -> f64 {
+	let cycle = (time / BLINK_PERIOD).floor() * BLINK_PERIOD;
+	if time < cycle + BLINK_START {
+		cycle + BLINK_START
+	} else if time < cycle + BLINK_END {
+		cycle + BLINK_END
+	} else {
+		cycle + BLINK_PERIOD + BLINK_START
+	}
 }
 
 /// Idle tail angle in degrees.

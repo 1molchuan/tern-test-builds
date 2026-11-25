@@ -218,8 +218,26 @@ fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
 fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 	let gpu = Gpu::new().expect("GPU device");
 	let mut renderer = Renderer::new(&gpu);
-	for radius in [0.0, 16.0, 0.0] {
+	// Insert and remove an earlier instance, then change only its clip
+	// allocation. A reused run must use this plan's prim range and clip
+	// data rows, even when its own glyphs and rounded clip didn't change.
+	for (radius, prefix, clipped_prefix) in [
+		(0.0, true, false),
+		(16.0, false, false),
+		(16.0, true, false),
+		(16.0, true, true),
+		(0.0, false, false),
+	] {
 		let mut scene = Scene::new();
+		if prefix {
+			if clipped_prefix {
+				scene.push_clip(Rect::new(0.0, 0.0, 2.0, 2.0), Radii::ZERO);
+			}
+			scene.fill(Rect::new(0.0, 0.0, 4.0, 4.0), Radii::ZERO, &Paint::Solid(RED));
+			if clipped_prefix {
+				scene.pop_clip();
+			}
+		}
 		scene.push_clip(Rect::new(4.0, 4.0, 32.0, 32.0), Radii::all(radius));
 		scene.glyphs(
 			&[GlyphInstance { key: GlyphKey(0), x: 6.0, y: 9.0 }, GlyphInstance {
@@ -237,6 +255,8 @@ fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
 		scene.pop_clip();
 		let image =
 			renderer.render_to_image(&gpu, &scene, &mut Blocks, 40, 40, 1.0, Rgba::TRANSPARENT);
+		assert_eq!(image.pixel(1, 1).0[3], if prefix { 255 } else { 0 });
+		assert_eq!(image.pixel(3, 3).0[3], if prefix && !clipped_prefix { 255 } else { 0 });
 		assert_eq!(image.pixel(20, 20), Rgba8([255, 0, 0, 255]));
 		assert_eq!(image.pixel(29, 10), Rgba8([0, 255, 0, 255]));
 		if radius == 0.0 {

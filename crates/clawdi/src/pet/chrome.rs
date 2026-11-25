@@ -71,6 +71,8 @@ pub struct Chrome {
 	anthropic:        Segment,
 	/// The pills, in pop order.
 	pops:             Vec<PopNode>,
+	/// The hit geometry last laid out with every chrome element stowed.
+	quiet:            Option<(DRect, bool)>,
 	/// Text shown by the bubble.
 	shown:            String,
 	/// One invisible `.hit` element per cat hit shape (an ellipse
@@ -105,6 +107,7 @@ impl Chrome {
 			openai,
 			anthropic,
 			pops: Vec::new(),
+			quiet: None,
 			shown: String::new(),
 			hits,
 		}
@@ -113,6 +116,14 @@ impl Chrome {
 	/// Places and fills every element for `s` with the resting cat square
 	/// `cat` in a `view`-sized window.
 	pub fn update(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
+		// Breathing, blinking, cursor tracking and most other rig samples
+		// don't move a single DOM node.
+		let quiet = (s.speech.is_none() && !s.thinking && s.edit_pops.is_empty())
+			.then_some((cat, s.pose == PetPose::StretchEnd));
+		if quiet.is_some() && self.quiet == quiet {
+			return;
+		}
+		self.quiet = quiet;
 		self.place_hits(ui, s, cat);
 		let mid_x = cat.center().x;
 

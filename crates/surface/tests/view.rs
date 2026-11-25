@@ -84,6 +84,31 @@ fn a_text_change_patches_its_node_and_leaves_siblings_alone() {
 }
 
 #[test]
+fn an_unchanged_child_list_repairs_out_of_slot_and_replaced_elements() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "box", "k": "col", "c": [
+			{"id": "a", "k": "text", "p": {"text": "first"}},
+			{"id": "b", "k": "text", "p": {"text": "second"}}
+		]}
+	]}]]));
+	pane.sync();
+	let slot = pane.el("box").expect("slot");
+	let a = pane.el("a").expect("first child");
+	let b = pane.el("b").expect("second child");
+	pane.app.ui.lift(a);
+	pane.frame(json!([["text", "b", "append", "!"]]));
+	pane.sync();
+	assert_eq!(pane.app.ui.children(slot), &[a, b]);
+
+	pane.frame(json!([["del", "a"], ["add", "a", "box", "b", {"id":"a","k":"col"}]]));
+	pane.sync();
+	let replaced = pane.el("a").expect("replacement");
+	assert_ne!(replaced, a);
+	assert_eq!(pane.app.ui.children(slot), &[replaced, b]);
+}
+
+#[test]
 fn a_card_toggles_locally_and_tells_the_program() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [

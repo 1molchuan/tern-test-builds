@@ -1794,6 +1794,34 @@ fn slot_values_replan_canvases_without_new_versions() {
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a removed slot replans it");
 }
 
+/// The root recording has no slots of its own, but a nested recording's
+/// slotted layer controls whether a grandchild needs a published canvas.
+#[test]
+fn nested_fragment_slots_invalidate_window_visibility() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let slot = crate::SlotId::next();
+	let leaf = fragment(1, FragmentId::next());
+	let rect = Rect::new(0.0, 0.0, 40.0, 30.0);
+	let mut inner = Scene::new();
+	inner.push_layer(Layer { slot: Some(slot), opacity: 0.0, ..Layer::new(rect) });
+	inner.fragment(rect, &leaf);
+	inner.pop_layer();
+	let parent = Arc::new(Fragment {
+		id: FragmentId::next(),
+		version: 1,
+		size: Size::new(40.0, 30.0),
+		scene: inner,
+	});
+	let mut root = Scene::new();
+	root.fragment(rect, &parent);
+	frame(&mut renderer, &gpu, &root);
+	assert!(renderer.fragments.views().get(leaf.id).is_none());
+	renderer.set_slot(slot, crate::SlotValue { opacity: Some(1.0), transform: None });
+	frame(&mut renderer, &gpu, &root);
+	assert!(renderer.fragments.views().get(leaf.id).is_some());
+}
+
 /// A slotted layer of the root scene damages only the tiles its old and new
 /// composite touch.
 #[test]

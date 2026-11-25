@@ -1238,10 +1238,12 @@ impl<'a> Emitter<'a> {
 				(last.scene, None)
 			},
 			held => {
-				let scene = spare
-					.and_then(Arc::into_inner)
-					.map_or_default(|spare| spare.scene);
-				(scene, held.and_then(Result::err))
+				let held = held.and_then(Result::err);
+				let scene = spare.and_then(Arc::into_inner).map_or_else(
+					|| held.as_ref().map_or_default(|last| last.scene.empty_like()),
+					|spare| spare.scene,
+				);
+				(scene, held)
 			},
 		};
 		recording.clear();

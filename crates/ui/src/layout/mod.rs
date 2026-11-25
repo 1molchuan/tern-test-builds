@@ -456,6 +456,63 @@ impl Document {
 		self.layout.dirty = true;
 	}
 
+	/// Whether a glyph capture can use the last published paragraphs for
+	/// `target` without a layout pass. The caller has resolved styles on the
+	/// path to `target`; styles below it and the other spans sharing its
+	/// lines may still be pending. Unrelated geometry changes can move the
+	/// destination next frame, but do not change the old presentation origin.
+	pub fn has_retained_glyph_layout(&self, target: NodeId) -> bool {
+		if self.layout.viewport != self.viewport
+			|| self.layout.cascade != self.fonts.cascade_generation()
+		{
+			return false;
+		}
+		let path: smallvec::SmallVec<[NodeId; 16]> = self.inclusive_ancestors(target).collect();
+		if path.last().copied() != Some(self.root())
+			|| path
+				.iter()
+				.any(|&id| self.nodes[id].dirty.intersects(Dirty::LAYOUT | Dirty::TEXT))
+		{
+			return false;
+		}
+		let usable = |holder: NodeId, inline: &InlineLayout| {
+			!self.nodes[holder]
+				.dirty
+				.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
+				&& inline.spans.iter().all(|&span| {
+					self.nodes.get(span).is_some_and(|n| {
+						!n.dirty.intersects(Dirty::LAYOUT | Dirty::TEXT)
+							&& (n.is_text() || path.contains(&span) || !self.styles_pending(span))
+					})
+				})
+		};
+		let mut found = false;
+		if let Some((holder, inline)) = inline_layout(self, target) {
+			if !usable(holder, inline) {
+				return false;
+			}
+			found = true;
+		}
+		let mut stack = smallvec::SmallVec::<[NodeId; 16]>::new();
+		stack.push(target);
+		while let Some(id) = stack.pop() {
+			let n = &self.nodes[id];
+			if n.dirty.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT | Dirty::TEXT)
+				|| (id != target && !n.is_text() && self.styles_pending(id))
+			{
+				return false;
+			}
+			for inline in n.layout.inline.iter().chain(&n.layout.anonymous) {
+				if !usable(id, inline) {
+					return false;
+				}
+				found = true;
+			}
+			stack.extend_from_slice(&n.children);
+		}
+		found
+	}
+
 	/// Whether layout-dependent callbacks can read real content geometry,
 	/// rather than a skipped placeholder or an element outside the render tree.
 	pub fn layout_ready(&self, node: NodeId) -> bool {

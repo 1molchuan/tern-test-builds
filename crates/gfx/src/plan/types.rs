@@ -357,12 +357,36 @@ pub(super) struct Deferred {
 	pub(super) clips:  usize,
 }
 
+/// Runs in planning order. A changed command, position or atlas epoch is
+/// a miss, never a reason to search the command stream or rebuild a map.
+#[derive(Debug, Default)]
+pub(crate) struct GlyphRuns {
+	pub(super) entries: Vec<Option<GlyphRun>>,
+	pub(super) cursor: usize,
+	/// Exact per-level elision inputs and GPU indices for runs crossing a
+	/// clip edge. Adjacent runs under the same stack share its snapshot.
+	pub(super) clips: Vec<(u32, Option<Span>)>,
+	pub(super) prev_clips: Vec<(u32, Option<Span>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GlyphRunKey {
+	pub(super) content: u64,
+	pub(super) placement: [u32; 7],
+}
+
+#[derive(Debug)]
+pub(super) enum GlyphWrites {
+	Uniform { clip: u32, paint: u32 },
+	Mixed { stack: Range<usize>, paint: u32 },
+}
+
 /// A planned glyph run's instances, kept for reuse by the next plan's
 /// identical run (`Canvas::glyph_run`).
-#[derive(Clone, Debug)]
-pub struct GlyphRun {
-	/// Its instances in `Canvas::prims` (`prev_prims` once the next plan
-	/// starts).
+#[derive(Debug)]
+pub(super) struct GlyphRun {
+	pub(super) key:     GlyphRunKey,
+	/// Its dense instance range in the plan buffer.
 	pub(super) prims:   Range<u32>,
 	/// Bounds of the emitted glyphs.
 	pub(super) bounds:  Option<Rect>,
@@ -370,9 +394,8 @@ pub struct GlyphRun {
 	pub(super) epoch:   u64,
 	/// Extent of the emitted glyphs' quads (`None` without any).
 	pub(super) span:    Option<Span>,
-	/// The clip and paint indices every instance holds, when all hold the
-	/// same (`Canvas::clip_run`).
-	pub(super) wrote:   Option<(u32, u32)>,
+	/// Which GPU data indices its instances already hold.
+	pub(super) wrote:   GlyphWrites,
 	/// Visible rect this entry was planned for when clipped or culled.
 	pub(super) vis:     Rect,
 	/// Whether any glyph in the run was culled by `vis` (so `prims` only

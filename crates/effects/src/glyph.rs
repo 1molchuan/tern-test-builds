@@ -1639,7 +1639,13 @@ fn change_glyph_text(
 		return;
 	}
 	if doc.needs_flush() {
-		doc.flush();
+		if matches!(drive, MorphDrive::Programmatic(_)) {
+			// The CSS setter already resolved the effect owner's path.
+			doc.resolve_pending_styles(node);
+		}
+		if !doc.has_retained_glyph_layout(node) {
+			doc.flush();
+		}
 	}
 	let mut old = doc.capture_glyphs(node);
 	let old_origin = doc.content_origin(old.anchor);
@@ -2616,6 +2622,31 @@ mod tests {
 		assert_eq!(doc.take_flush_times().laid_out, 0);
 		assert_eq!(glyphs(&doc).fingerprints.get(), fingerprints + 1);
 		assert_eq!(glyphs(&doc).entries[&node].snapshot.clusters[3].text, "4");
+	}
+
+	#[test]
+	fn numeric_writes_share_a_frame_but_repeated_writes_refresh_the_old_source() {
+		let (mut doc, first) = label("12");
+		let next = doc.create(Tag::Div);
+		doc.append(doc.body(), next);
+		doc.set_text(next, "34");
+		for node in [first, next] {
+			doc.set_style(node, "-stencil-text-effect:numeric;-stencil-text-duration:1s");
+		}
+		doc.flush();
+		doc.take_flush_times();
+		doc.set_text(first, "13");
+		doc.set_text(next, "35");
+		assert_eq!(doc.flush_times().flushes, 0);
+		let pending = &glyphs(&doc).morphs[&next];
+		assert_eq!(pending.old.clusters[1].text, "4");
+		assert_eq!(pending.origin, doc.content_origin(next));
+
+		// Its own text source is now ahead of the retained shaping. Never
+		// pair the old glyph IDs with the new string's cluster ranges.
+		doc.set_text(next, "36");
+		assert!(doc.flush_times().flushes > 0);
+		assert_eq!(glyphs(&doc).morphs[&next].old.clusters[1].text, "5");
 	}
 
 	#[test]

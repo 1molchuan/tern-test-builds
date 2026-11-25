@@ -495,6 +495,7 @@ pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
 				rect.feed(&mut h);
 			},
 			Cmd::PushLayer(layer) => {
+				let layer = scene.data.layer(*layer);
 				h.write_u8(1);
 				layer.bounds.feed(&mut h);
 				layer.transform.feed(&mut h);
@@ -521,18 +522,6 @@ pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
 		}
 	}
 	h.finish()
-}
-
-/// Slots that can change a reference's visibility or raster geometry.
-/// Slots in scenes without references or after the last one cannot.
-pub(crate) fn fragment_slots(scene: &Scene) -> impl Iterator<Item = SlotId> + '_ {
-	scene
-		.structure_to_last_fragment()
-		.iter()
-		.filter_map(|&at| match &scene.cmds[at as usize] {
-			Cmd::PushLayer(layer) => layer.slot,
-			_ => None,
-		})
 }
 
 /// Calls `f` with every fragment reference of `scene` that can show, the
@@ -572,13 +561,13 @@ pub fn fragment_refs(
 	if let Some(refs) = found {
 		for seen in refs.iter() {
 			if let Cmd::Fragment { fragment, .. } = &scene.cmds[seen.cmd as usize] {
-				f(fragment, seen.scale, seen.visible);
+				f(scene.data.fragment(*fragment), seen.scale, seen.visible);
 			}
 		}
 		return;
 	}
 	let mut walked = known.then(Walked::default);
-	walk_refs(&scene.cmds, structure, bounds, base, device, max, slots, walked.as_mut(), f);
+	walk_refs(scene, structure, bounds, base, device, max, slots, walked.as_mut(), f);
 	if let Some(walked) = walked {
 		ANALYSED.with_borrow_mut(|analysed| analysed.keep(at, params, walked));
 	}

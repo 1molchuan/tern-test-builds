@@ -507,19 +507,27 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 /// callbacks, forced style and layout, [`Doc::fit`] (and style and layout
 /// again when it wrote), hover. Returns whether another frame is needed.
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
-	doc.ui().begin_layout_batch();
-	let animating = doc.ui().update(now_ms);
-	let (fitting, hovered, _) = update_layout(doc, now_ms);
+	let more = update_document(doc, now_ms);
+	let hovered = Ui::update_hover(doc);
 	doc.document_frame_done();
-	animating || hovered || fitting || doc.ui().animating()
+	more || hovered || doc.ui().animating()
 }
 
-fn update_layout<D: Doc>(doc: &mut D, now_ms: f64) -> (bool, bool, bool) {
+/// A forced update through committed layout. A window serving a request
+/// inside a display frame leaves hover to the same final scene as usual.
+fn update_document<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
+	doc.ui().begin_layout_batch();
+	let animating = doc.ui().update(now_ms);
+	let (fitting, _) = update_layout(doc, now_ms);
+	animating || fitting || doc.ui().animating()
+}
+
+fn update_layout<D: Doc>(doc: &mut D, now_ms: f64) -> (bool, bool) {
 	stencil_ui::run_callbacks(doc);
 	doc.ui().flush();
 	let mut fitting = false;
 	let observed = stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
-	(fitting, Ui::update_hover(doc), observed)
+	(fitting, observed)
 }
 
 /// Longest gap between app ticks while frames are already coming in.
@@ -635,6 +643,19 @@ impl FrameState {
 	/// # Panics
 	/// In check mode, panics if skipped document stages do work.
 	pub fn finish<D: Doc>(&mut self, doc: &mut D, now: f64, tick: FrameTick) -> FrameWork {
+		let mut work = self.finish_document(doc, now, tick);
+		self.finish_hover(doc, &mut work);
+		if work.updated || work.check {
+			doc.document_frame_done();
+		}
+		work
+	}
+
+	/// Layout and callbacks, up to the point where a window can paint. The
+	/// stationary pointer is evaluated against that scene's *finished*
+	/// order (including recording promotions), not a second provisional
+	/// order built between fit and paint.
+	fn finish_document<D: Doc>(&mut self, doc: &mut D, now: f64, tick: FrameTick) -> FrameWork {
 		let ui = doc.ui();
 		let generation = ui.generation();
 		ui.begin_layout_batch();
@@ -650,7 +671,7 @@ impl FrameState {
 			|| callbacks;
 		let check = tick.check && !updated;
 		self.changed = tick.changed;
-		let (animating, fitting, hovered, observed) = if updated || check {
+		let (animating, fitting, observed) = if updated || check {
 			let generation = ui.generation();
 			let flushes = ui.flush_times().flushes;
 			ui.flush();
@@ -658,37 +679,49 @@ impl FrameState {
 			callbacks |= !tick.app && !callbacks && ui.frame_callbacks_pending();
 			let before_fit = ui.generation();
 			let painting = check && ui.needs_paint();
-			let (fitting, hovered, observed) = update_layout(doc, now);
+			let (fitting, observed) = update_layout(doc, now);
 			let ui = doc.ui();
 			self.changed |= ui.generation() != before_fit;
 			if check {
 				assert!(
-					!fitting && !hovered && !observed && !callbacks,
-					"skipped fit, hover or callbacks did work"
+					!fitting && !observed && !callbacks,
+					"skipped fit or callbacks did work"
 				);
 				assert_frame_clean(ui, generation, flushes, "document update");
 				assert!(painting || !ui.needs_paint(), "skipped document update requested paint");
 			}
-			doc.document_frame_done();
-			(animating, fitting, hovered, observed)
+			(animating, fitting, observed)
 		} else {
 			ui.end_idle_layout_batch();
-			(ui.finish_frame_time(scrolling), false, false, false)
+			(ui.finish_frame_time(scrolling), false, false)
 		};
 
 		let ui = doc.ui();
 		self.generation = ui.generation();
 		self.continued = tick.ticking || fitting;
-		// Callbacks, observers and synthetic hover can enter app code on a
-		// document frame without changing the DOM, e.g. to post a native effect.
-		let entered = callbacks || observed || hovered;
+		// Callbacks and observers can enter app code on a document frame
+		// without changing the DOM, e.g. to post a native effect.
+		let entered = callbacks || observed;
 		let follow_up = !tick.app && entered;
 		self.invalidated |= follow_up;
 		FrameWork {
-			more: self.continued || animating || hovered || follow_up || ui.animating(),
+			more: self.continued || animating || follow_up || ui.animating(),
 			updated,
 			sync: tick.app || fitting || entered,
 			check: tick.check,
+		}
+	}
+
+	/// A headless update may not paint; a window runs this after painting
+	/// and staging its native views. Boundary handlers and hover CSS are
+	/// applied now. Changes to what's drawn get their own layout/fit and
+	/// scene next frame rather than invalidating an order mid-build.
+	fn finish_hover<D: Doc>(&mut self, doc: &mut D, work: &mut FrameWork) {
+		if Ui::update_hover(doc) {
+			self.invalidate();
+			work.more = true;
+			work.sync = true;
+			work.updated = true;
 		}
 	}
 }
@@ -875,6 +908,38 @@ mod frame_tests {
 		assert_app_frame(&step(&mut state, &mut doc, due + 2.0));
 		assert_eq!((doc.ticks, doc.hover), (ticks + 2, 1));
 		assert!(doc.fits > fits, "the event ran fit");
+	}
+
+	#[test]
+	fn window_hover_follows_final_geometry_and_schedules_its_layout_change() {
+		let mut doc = Probe::default();
+		let mut state = FrameState::default();
+		doc.ui.set_viewport(300.0, 200.0, 1.0);
+		let body = doc.ui.body();
+		let box_ = doc.ui.create(Tag::Div);
+		doc.ui.add_class(box_, "box");
+		doc.ui.append(body, box_);
+		let css = ".box{position:absolute;left:100px;top:0;width:40px;height:40px}
+			.box.near{left:0}.box:hover{height:60px}";
+		assert!(doc.ui.add_sheet("hover.css", css).is_empty());
+		step(&mut state, &mut doc, 0.0);
+		Ui::handle_input(&mut doc, InputEvent::PointerMove {
+			x: 12.0,
+			y: 12.0,
+			pointer: Pointer::MOUSE,
+			mods: Modifiers::default(),
+		});
+		let tick = state.begin(&mut doc, 16.0, 16.0);
+		let mut work = state.finish_document(&mut doc, 16.0, tick);
+		// A final write after fit. Materialize the order the scene sees.
+		doc.ui.add_class(box_, "near");
+		doc.ui.flush();
+		assert_eq!(doc.ui.hit_test(12.0, 12.0), Some(box_));
+		assert_ne!(doc.ui.input().hovered(), Some(box_));
+		state.finish_hover(&mut doc, &mut work);
+		assert_eq!(doc.ui.input().hovered(), Some(box_));
+		assert_eq!(doc.ui.box_size(box_).h, 60.0);
+		assert!(work.more && work.sync && state.invalidated);
 	}
 
 	#[test]

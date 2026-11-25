@@ -1132,12 +1132,8 @@ impl Tree<'_> {
 			|| nl.parent != parent
 			|| nl.border != border
 			|| nl.padding != padding;
-		let hover = if changed && had_box {
-			self
-				.doc
-				.input
-				.hover_move_end()
-				.and_then(|at| crate::paint::hover_bounds(self.doc, n).map(|before| (at, before)))
+		let hover = if changed && had_box && self.doc.input.tracks_hover() {
+			crate::paint::hover_bounds(self.doc, n)
 		} else {
 			None
 		};
@@ -1154,12 +1150,10 @@ impl Tree<'_> {
 		nl.parent = parent;
 		nl.data.visible = true;
 		if changed {
-			self.doc.mark_moved(n);
-			if let Some((at, before)) = hover
-				&& let Some(after) = crate::paint::hover_bounds(self.doc, n)
-			{
-				self.doc.input.limit_hover_move(at, before.union(&after));
-			}
+			let bounds = hover.and_then(|before| {
+				crate::paint::hover_bounds(self.doc, n).map(|after| before.union(&after))
+			});
+			self.doc.mark_moved_within(n, bounds);
 		}
 		let node = &mut self.doc.nodes[n];
 		if kind != Kind::Skipped && remembers(&node.style.computed) {

@@ -85,62 +85,54 @@ impl Canvas {
 		let moved = |r: &Rect| *r + offset;
 		let placed = |t: &Affine2| Affine2 { translation: t.translation + offset, ..*t };
 		match &scene.cmds[at] {
-			Cmd::FillPath { path, rule, transform, paint } => {
-				self.path_prim(surf, path, *rule, None, placed(transform), paint);
+			Cmd::FillPath { path, rule, paint } => {
+				let (path, transform) = scene.data.path(*path);
+				paint.with(scene, |p| self.path_prim(surf, path, *rule, None, placed(transform), p));
 			},
-			Cmd::StrokePath { path, stroke, transform, paint, .. } => {
-				self.path_prim(
-					surf,
-					path,
-					crate::FillRule::NonZero,
-					Some(stroke),
-					placed(transform),
-					paint,
-				);
+			Cmd::StrokePath { path, stroke, paint } => {
+				let (path, transform) = scene.data.path(*path);
+				let stroke = &scene.data.stroke(*stroke).0;
+				paint.with(scene, |p| self.path_prim(surf, path, crate::FillRule::NonZero, Some(stroke), placed(transform), p));
 			},
-			Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
+			Cmd::FillShape { shape, paint } => {
+				paint.with(scene, |p| self.shape_prim(scale, surf, scene.data.shape(*shape), p));
+			},
 			Cmd::GlyphsEffects { range, effects, paint } => {
-				self.glyph_run(
-					cx,
-					sh,
-					surf,
-					range.clone(),
-					Some(effects.clone()),
-					paint,
-					self.damage.hashes.cmd[at],
-				);
+				paint.with(scene, |p| self.glyph_run(cx, sh, surf, range.range(), Some(effects.range()), p, self.damage.hashes.cmd[at]));
 			},
 			Cmd::Fill { rect, radii, paint } => {
-				self.rrect(scale, surf, moved(rect), *radii, paint, Insets::ZERO);
+				paint.with(scene, |p| self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO));
 			},
-			Cmd::Border { rect, radii, widths, colors, styles } => {
-				self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
+			Cmd::Border { rect, radii, style } => {
+				let (widths, colors, styles) = *scene.data.border(*style);
+				self.border(scale, surf, moved(rect), *radii, widths, colors, styles);
 			},
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
-					self.rrect(scale, surf, moved(rect), *radii, paint, Insets::splat(*width));
+					paint.with(scene, |p| self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width)));
 				}
 			},
 			Cmd::Shadow { rect, radii, shadow } => {
-				self.shadow(scale, surf, moved(rect), *radii, shadow);
+				self.shadow(scale, surf, moved(rect), *radii, scene.data.shadow(*shadow));
 			},
 			Cmd::Glyphs { range, paint } => {
-				self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.damage.hashes.cmd[at]);
+				paint.with(scene, |p| self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]));
 			},
 			Cmd::Image { rect, radii, image, opacity, sampling } => {
-				self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
+				self.image(sh, scale, surf, moved(rect), radii.get(scene), image.0, *opacity, *sampling);
 			},
 			Cmd::Mask { rect, mask, paint } => {
-				self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
+				paint.with(scene, |p| self.mask_prim(sh, scale, surf, moved(rect), mask.0, p));
 			},
 			Cmd::Stroke { points, width, paint, dash, round_caps } => {
-				let pts = &scene.points[points.clone()];
+				let pts = &scene.points[points.range()];
 				let pts: Cow<'_, [Vec2]> = if surf.offset == Vec2::splat(0.0) {
 					Cow::Borrowed(pts)
 				} else {
 					pts.iter().map(|p| *p + offset).collect()
 				};
-				self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
+				let dash = dash.map(|d| scene.data.dash(d).as_ref());
+				paint.with(scene, |p| self.stroke(scale, surf, &pts, *width, p, dash, *round_caps));
 			},
 			_ => debug_assert!(false, "command {at} draws beyond its surface"),
 		}
@@ -342,16 +334,17 @@ impl Canvas {
 		};
 		let quad = p.quad;
 		surf.touch(quad);
-		let start = self.bufs.prims.len() as u32;
+		let start = self.bufs.prim_count as u32;
 		if quads.is_empty() {
-			self.bufs.prims.push(p);
+			self.bufs.push_instance(p);
 		} else {
-			self
-				.bufs
-				.prims
-				.extend(quads.iter().map(|r| Prim { quad: *r, ..p }));
+			let extra = (self.bufs.prim_count + quads.len()).saturating_sub(self.bufs.prims.len());
+			self.bufs.prims.reserve(extra);
+			for &quad in quads {
+				self.bufs.push_instance(Prim { quad, ..p });
+			}
 		}
-		surf.add_draw(pipe, tex, start..self.bufs.prims.len() as u32, quad);
+		surf.add_draw(pipe, tex, start..self.bufs.prim_count as u32, quad);
 	}
 
 	pub(super) fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {

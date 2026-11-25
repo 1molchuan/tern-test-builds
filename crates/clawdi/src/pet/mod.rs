@@ -33,7 +33,11 @@ mod tick;
 pub mod windows;
 pub mod world;
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+	cell::Cell,
+	rc::Rc,
+	time::{Duration, Instant},
+};
 
 use serde_json::json;
 use stencil_color::Rgba;
@@ -53,7 +57,7 @@ use self::{
 	windows::Windows,
 };
 use crate::{
-	motion::{FrameRateTier, layout::CatLayout},
+	motion::{FrameRateTier, SleepModel, layout::CatLayout},
 	render::Compositor,
 	shared::Data,
 	state::{PetPose, RenderState},
@@ -111,6 +115,8 @@ pub struct Pet {
 	pub shared:         Shared<Data>,
 	/// The host's Rendering settings, shared with the pattern editor.
 	options:            Rc<Cell<RenderOptions>>,
+	/// Most recent input or output in any of the host's windows (when embedded).
+	host_activity:      Option<Rc<Cell<Instant>>>,
 	/// The driver.
 	pub mode:           Mode,
 	/// Sounds, the input monitor and other system calls.
@@ -252,6 +258,7 @@ impl Pet {
 			on_hide: None,
 			fonts: None,
 			options: Rc::default(),
+			host_activity: None,
 			windowed: false,
 			displays_dirty: false,
 			windows: Windows::default(),
@@ -278,6 +285,13 @@ impl Pet {
 	/// editor.
 	pub fn render_options(mut self, options: Rc<Cell<RenderOptions>>) -> Self {
 		self.options = options;
+		self
+	}
+
+	/// Shares the host windows' latest interaction/output time. Only ambient
+	/// frames read the hint; updating it doesn't wake the pet.
+	pub fn with_host_activity(mut self, activity: Rc<Cell<Instant>>) -> Self {
+		self.host_activity = Some(activity);
 		self
 	}
 
@@ -472,6 +486,55 @@ impl Pet {
 		self.chrome.update(&mut self.ui, &self.state, cat, view);
 	}
 
+	/// Schedules actual changes only. Input, agent news and settings wake us
+	/// independently, including during the static hold of a paw or scroll pose.
+	fn schedule_next_frame(&mut self) -> bool {
+		let m = &self.motion;
+		let s = &self.state;
+		if m.tier == FrameRateTier::Interactive || self.now < self.stroke_until {
+			return true;
+		}
+
+		// wake_at keeps every request until it matures. Arm only the *first*
+		// deadline, not a new four-minute sleep timer for each cursor movement.
+		let mut due = self.stretch_due.unwrap_or(f64::INFINITY);
+		for at in [m.pose.release_at(), m.speech_until, m.last_input_at + SleepModel::IDLE_TIMEOUT] {
+			if at > self.now {
+				due = due.min(at);
+			}
+		}
+		if let Some(at) = m.curiosity.next_change(self.now) {
+			due = due.min(at);
+		}
+		let mut due_ms = due * 1000.0;
+		let idle = s.pose == PetPose::Idle;
+		let animating = s.purring
+			|| s.sleeping
+			|| s.heat > 0.0
+			|| s.stretching_heat > 0.0
+			|| !s.edit_pops.is_empty()
+			|| m.curiosity.easing()
+			|| (idle && (s.thinking || s.knead_phase > 0.0 || m.tracking.settling()));
+		if animating || idle {
+			let busy = self
+				.host_activity
+				.as_ref()
+				.is_some_and(|activity| activity.get().elapsed() < Duration::from_secs(1));
+			let fps = f64::from(m.tier.preferred(busy));
+			let sample = if animating {
+				stencil_ui::anim::grid_after(self.ui.now, fps)
+			} else {
+				self.compositor.next_idle_change(s, fps)
+			};
+			due_ms = due_ms.min(sample);
+		}
+		if due_ms.is_finite() {
+			let at = due_ms.max(self.ui.now.next_up());
+			self.ui.wake_at(at);
+		}
+		false
+	}
+
 	/// Re-reads the window's display: work area, height, primary height.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn update_displays(&mut self, displays: &[Display]) {
@@ -584,6 +647,16 @@ impl Doc for Pet {
 		self.check_permissions();
 	}
 
+	fn waker(&mut self, wake: stencil_window::Wake) {
+		self.shared.watch(wake);
+	}
+
+	fn app_frame_pending(&self) -> bool {
+		!self.agents.news.is_empty()
+			|| self.shared.revision() != self.applied.revision
+			|| self.motion.last_mouse != Some(self.mouse)
+	}
+
 	fn tick(&mut self, _now_ms: f64) -> bool {
 		self.now = self.ui.now / 1000.0;
 		if !self.windowed {
@@ -593,26 +666,20 @@ impl Doc for Pet {
 		self.sync_shared();
 		self.tick_stretch();
 		self.poll_agents();
+		if self.ui.occluded() {
+			if let Some(due) = self.stretch_due {
+				self.ui.wake_at(due * 1000.0);
+			}
+			return false;
+		}
 		self.frame_tick();
 		self.render();
-		let doc_now = self.ui.now;
-		if let Some(due) = self.stretch_due {
-			self.ui.wake_at(due * 1000.0);
-		}
-		// Visible, every tier keeps frames coming; hidden or covered, frames
-		// stop and the workers' wakes run `refresh`.
-		match self.motion.tier {
-			FrameRateTier::Interactive => true,
-			tier => {
-				let fps = f64::from(tier.range().preferred);
-				self.ui.wake_at(stencil_ui::anim::grid_after(doc_now, fps));
-				false
-			},
-		}
+		self.schedule_next_frame()
 	}
 
 	fn refresh(&mut self) {
 		self.stamp_now();
+		self.sync_shared();
 		self.tick_stretch();
 		self.poll_agents();
 	}
@@ -639,8 +706,15 @@ impl Doc for Pet {
 			self.frame = window.frame().as_drect();
 			self.frame_due = now + FRAME_REFRESH_MS;
 		}
-		if let Some(mouse) = host.cursor_position() {
+		if let Some(mouse) = host.cursor_position()
+			&& self.mouse != mouse.as_dvec2()
+		{
 			self.mouse = mouse.as_dvec2();
+			// Following a distant pointer is ambient motion. Sampling a new
+			// position here must not defeat its cap while Tern is being used.
+			if self.drag.is_some() || crate::motion::is_near_window(self.mouse, self.frame.center()) {
+				host.request_frame();
+			}
 		}
 		self.sync_drag();
 		if let Some(frame) = self.pending_frame.take() {
@@ -681,5 +755,30 @@ impl HasSystem for Pet {
 			},
 			_ => {},
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn static_paw_waits_for_release_and_agent_news_preempts_it() {
+		let mut pet = Pet::new(Shared::new(Data::ephemeral()), Mode::Headless);
+		pet.ui.set_time(10_000.0);
+		pet.stamp_now();
+		pet.key_down();
+		assert!(!pet.tick(10_000.0));
+		let due = pet.motion.pose.release_at() * 1000.0;
+		assert_eq!(pet.ui.next_app_timer_due(), Some(due));
+		assert!(!pet.app_frame_pending());
+		pet.feed()
+			.send(crate::agents::AgentNews::Working(vec!["model".into()]))
+			.unwrap();
+		assert!(pet.app_frame_pending());
+		pet.ui.set_time(due);
+		pet.tick(due);
+		assert_eq!(pet.state.pose, PetPose::Idle);
+		assert!(pet.state.thinking);
 	}
 }

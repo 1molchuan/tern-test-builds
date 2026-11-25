@@ -52,13 +52,15 @@
 	   in it would inherit; its fragment records inside that transform, so the
 	   still shows it in place. What arrived shows as arrived, as a block scrolled
 	   back does (`.sf-back`): a parked pane laid out out of sight for its
-	   card's face (view/park/face.rs) holds its animations (`.sf-paused`), so
+	   card's face (view/park/face.rs, `.pk-capture`) keeps its body paused
+	   between recordings (`.sf-paused`), so
 	   messages it mounts then would otherwise stay at their first, invisible
 	   frame. Its descendants' animations run 60s in (view/stage.rs
 	   `retime_still`). A pane of a tab never shown since a restart warms up
 	   the same way, laid out at its place in its tab (view/stage.rs
 	   `Warming`). */
-	&.off.still {
+	&.off.still,
+	&.off.pk-capture {
 		display: flex;
 		transform: translateX(-30000px);
 	}

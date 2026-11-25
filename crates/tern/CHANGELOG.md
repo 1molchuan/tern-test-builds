@@ -20,6 +20,11 @@ versions (`src/changelog.rs`).
 - **Report issue or feature request…** (palette): write to the Tern team from Tern, with a screenshot of the window if you like
 - **Tab cards**: resting the pointer on a tab shows its name, each pane with its app icon, and the CPU and memory its programs use together, on gauges that run from green to red as the tab nears its resource limits or the machine's
 
+### Changed
+
+- Parked pane previews refresh less often during streaming output, leaving more time to draw the pane you’re using
+- The desktop pet stops requesting frames while it’s still and wakes for its next reaction
+
 ### Fixed
 
 - Find no longer leaves lines blank above a match in long command output (a file shown with `cat`), or wherever you scroll while the find bar is open

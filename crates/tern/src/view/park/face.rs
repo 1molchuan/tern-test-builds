@@ -6,7 +6,7 @@
 //! a face costs no offscreen render.
 //!
 //! A pane parked from the stage is captured as it leaves: it paints once
-//! more out of sight (`.still`, as tab stills do in `thumbs`) and the next
+//! more out of sight (`.pk-capture`, as tab stills do in `thumbs`) and the next
 //! paint records it. Later captures lay a parked pane out out of sight at
 //! the size of its last capture, draw its grid there without resizing its
 //! program ([`surface::refresh_hidden`]) and capture that. Views that never
@@ -22,7 +22,9 @@
 //! shows (in the pile's front): a big deck takes the faces of the few
 //! cards in sight, not of every parked pane. The hand's cards show no
 //! faces: its hover preview does ([`Face::content`]). Output schedules a
-//! new frame only for the pane under the pointer ([`refresh_preview`]).
+//! new frame only for the preview ([`refresh_preview`]). The first face
+//! and choosing a different preview are immediate; later output coalesces
+//! until that pane's next quiet capture ([`RECAPTURE_MS`]).
 //! Put away, the hand has the ones that went stale meanwhile taken again
 //! ([`want_changed`]). A failed one keeps the
 //! old face, and like a taken one it marks the screen version it tried
@@ -72,6 +74,8 @@ pub(super) struct Face {
 	/// The screen version it shows, or a failed capture last tried (none:
 	/// no grid).
 	version:      Option<u64>,
+	/// Earliest document time for a background recapture (ms).
+	next_at:      f64,
 }
 
 impl Face {
@@ -138,6 +142,8 @@ impl Painted for Cover {
 /// each frame painting what the last one found missing. Past them the last
 /// recording is kept: views that never settle show what they have.
 const SETTLE_TRIES: u8 = 16;
+/// Minimum interval between automatic recaptures of the same pane (ms).
+const RECAPTURE_MS: f64 = 1500.0;
 /// Room left under the latest rows in a face (px of the pane).
 const BELOW_LATEST: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
@@ -232,10 +238,32 @@ fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
 	surface::left(ui, views, [r.y, r.y + r.h]).map_or_default(|x| (x - r.x - room).max(0.0))
 }
 
+/// A queued capture. Selecting a preview promotes an already queued
+/// background request instead of waiting for its cooldown.
+#[derive(Clone, Copy)]
+pub(super) struct Request {
+	/// The pane to record.
+	pub pane: u64,
+	explicit: bool,
+	tries:    u8,
+}
+
+impl Request {
+	const fn new(pane: u64, explicit: bool) -> Self {
+		Self { pane, explicit, tries: 1 }
+	}
+}
+
+/// The geometry a hidden capture displaced. An unstyled pane has no
+/// inline style to put back; a capture of a visible pane displaced nothing.
+struct Hidden {
+	inline: Option<Box<InlineStyle>>,
+}
+
 /// A capture under way.
 pub(super) struct Taking {
-	/// The pane.
-	pub pane: u64,
+	/// The request this frame answers.
+	request: Request,
 	/// Its completion's token.
 	token:    u64,
 	/// Its `.tn-pane`.
@@ -248,13 +276,10 @@ pub(super) struct Taking {
 	latest:   Option<f32>,
 	/// The screen version it captures.
 	version:  Option<u64>,
-	/// The pane was laid out out of sight for it: its inline style and
-	/// whether it was paused before, to restore.
-	hidden:   Option<(Option<Box<InlineStyle>>, bool)>,
+	/// The pane was laid out out of sight for it: its previous inline style.
+	hidden:   Option<Hidden>,
 	/// Its views had settled when it was asked for.
 	settled:  bool,
-	/// Which capture of the pane in a row this is (from 1).
-	tries:    u8,
 }
 
 /// Pane `pane`'s screen version (none: no grid).
@@ -349,29 +374,28 @@ enum Shot {
 /// that cannot show itself yet ([`sitting`]) is queued, and taken once it
 /// can ([`fit`]).
 pub(super) fn take(app: &mut Tern, pane: u64) {
-	shoot(app, pane, 1);
+	shoot(app, Request::new(pane, true));
 }
 
-/// [`take`]'s capture number `tries` of pane `pane`, which leaves the queue
-/// unless it [`Shot::Waits`].
-fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
-	if app.park.taking.iter().any(|t| t.pane == pane) {
+/// Starts `request`, which leaves the queue unless it [`Shot::Waits`].
+fn shoot(app: &mut Tern, request: Request) -> Shot {
+	let pane = request.pane;
+	if app.park.taking.iter().any(|t| t.request.pane == pane) {
 		return Shot::Taking;
 	}
 	if app.stage.web(pane).is_some() {
-		app.park.due.retain(|&p| p != pane);
+		app.park.due.retain(|r| r.pane != pane);
 		return Shot::Skipped;
 	}
 	let Some((root, at)) = sitting(app, pane) else {
-		if !app.park.due.contains(&pane) {
-			app.park.due.push(pane);
+		if !app.park.due.iter().any(|r| r.pane == pane) {
+			app.park.due.push(request);
 		}
 		return Shot::Waits;
 	};
-	app.park.due.retain(|&p| p != pane);
+	app.park.due.retain(|r| r.pane != pane);
 	let hidden = at.map(|size| {
 		let inline = app.ui.node(root).inline.clone();
-		let paused = app.ui.has_class(root, "sf-paused");
 		app.ui.set_style(
 			root,
 			InlineStyle::new()
@@ -380,10 +404,11 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 				.with(P::Width, size.w)
 				.with(P::Height, size.h),
 		);
-		app.ui.add_class(root, "sf-paused");
-		(inline, paused)
+		Hidden { inline }
 	});
-	app.ui.add_class(root, "still");
+	// Only this root's offscreen box changes per capture. The stage owns
+	// parked panes' paused surfaces and still timing across captures.
+	app.ui.add_class(root, "pk-capture");
 	stage::retime_still(&mut app.ui, root);
 	let settled = hidden.is_none() || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
@@ -392,7 +417,8 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 	let latest = latest_end(app, pane, root);
 	if size.w <= 0.0 || size.h <= 0.0 {
 		restore(app, root, hidden);
-		missed(app, Face { pane, size, left, latest, fragment: None, version });
+		let next_at = app.ui.now + RECAPTURE_MS;
+		missed(app, Face { pane, size, left, latest, fragment: None, version, next_at });
 		return Shot::Skipped;
 	}
 	app.park.token = app.park.token.wrapping_add(1);
@@ -402,7 +428,7 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 			develop(app, token, recorded);
 		});
 	app.park.taking.push(Taking {
-		pane,
+		request,
 		token,
 		root,
 		size,
@@ -411,7 +437,6 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 		version,
 		hidden,
 		settled,
-		tries,
 	});
 	Shot::Taking
 }
@@ -421,7 +446,10 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) -> Shot {
 /// holds no recording) until the pane changes.
 fn missed(app: &mut Tern, tried: Face) {
 	match app.park.faces.iter_mut().find(|f| f.pane == tried.pane) {
-		Some(face) => face.version = tried.version,
+		Some(face) => {
+			face.version = tried.version;
+			face.next_at = tried.next_at;
+		},
 		None => app.park.faces.push(tried),
 	}
 }
@@ -470,18 +498,15 @@ fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 }
 
 /// Puts pane view `root` back as it was before a capture laid it out.
-fn restore(app: &mut Tern, root: NodeId, hidden: Option<(Option<Box<InlineStyle>>, bool)>) {
+fn restore(app: &mut Tern, root: NodeId, hidden: Option<Hidden>) {
 	if !app.ui.contains(root) {
 		return;
 	}
-	app.ui.remove_class(root, "still");
+	app.ui.remove_class(root, "pk-capture");
 	stage::retime_still(&mut app.ui, root);
-	let Some((inline, paused)) = hidden else {
+	let Some(Hidden { inline }) = hidden else {
 		return;
 	};
-	if !paused {
-		app.ui.remove_class(root, "sf-paused");
-	}
 	// A pane dealt back in flight has already received its live geometry.
 	if app.ui.has_class(root, "off") {
 		app.ui
@@ -511,54 +536,64 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 		return;
 	};
 	let t = app.park.taking.swap_remove(at);
+	let request = t.request;
+	let pane = request.pane;
+	let parked = app.session.parked(pane) && app.stage.pane_root(pane) == Some(t.root);
 	// Before the pane leaves the box the recording was painted in.
-	let settled = t.settled && (t.hidden.is_none() || whole(app, t.pane));
+	let settled = !parked || t.settled && (t.hidden.is_none() || whole(app, pane));
 	restore(app, t.root, t.hidden);
-	let parked = app.session.parked(t.pane);
+	let next_at = app.ui.now + RECAPTURE_MS;
 	match recorded {
-		Ok(_) if parked && !settled && t.tries < SETTLE_TRIES => {
-			shoot(app, t.pane, t.tries + 1);
+		Ok(_) if parked && !settled && request.tries < SETTLE_TRIES => {
+			let retry = Request { tries: request.tries + 1, ..request };
+			if !request.explicit
+				&& let Some(face) = app.park.faces.iter_mut().find(|f| f.pane == pane)
+			{
+				face.next_at = next_at;
+				app.park.due.push(retry);
+			} else {
+				shoot(app, retry);
+			}
 		},
 		Ok(fragment) if parked => {
 			let face = Face {
-				pane:     t.pane,
+				pane,
 				size:     t.size,
 				left:     t.left,
 				latest:   t.latest,
 				fragment: Some(thumbs::keep(&fragment)),
 				version:  t.version,
+				next_at,
 			};
-			match app.park.faces.iter_mut().find(|f| f.pane == t.pane) {
+			match app.park.faces.iter_mut().find(|f| f.pane == pane) {
 				Some(f) => *f = face,
 				None => app.park.faces.push(face),
 			}
-			repaint(app, t.pane);
+			repaint(app, pane);
 		},
 		Ok(_) => {},
 		Err(error) => {
-			tracing::debug!(pane = t.pane, ?error, "parked face not captured");
+			tracing::debug!(pane, ?error, "parked face not captured");
 			if parked {
 				let tried = Face {
-					pane:     t.pane,
+					pane,
 					size:     t.size,
 					left:     t.left,
 					latest:   t.latest,
 					fragment: None,
 					version:  t.version,
+					next_at,
 				};
 				missed(app, tried);
 			}
 		},
 	}
-	if app.park.hand.previewed() == Some(t.pane) {
+	if app.park.hand.previewed() == Some(pane) {
 		// Output can arrive after the capture started. Publish this frame,
-		// then capture the newest screen without waiting for another wake.
+		// then schedule the newest screen even if no more output comes.
 		refresh_preview(app);
 	}
-	if !app.park.due.is_empty() {
-		let now = app.ui.now;
-		app.ui.wake_at(now);
-	}
+	wake_queued(app);
 }
 
 /// Installs pane `pane`'s face on its card, and in the hand's preview of
@@ -573,20 +608,32 @@ fn repaint(app: &mut Tern, pane: u64) {
 /// Queues pane `pane`'s face for a capture, when it shows ([`shown`]) and a
 /// capture can see it.
 pub(super) fn want(app: &mut Tern, pane: u64) {
+	queue(app, pane, false);
+}
+
+fn queue(app: &mut Tern, pane: u64, explicit: bool) {
 	if !shown(app, pane)
 		|| app.stage.web(pane).is_some()
-		|| app.park.due.contains(&pane)
-		|| app.park.taking.iter().any(|t| t.pane == pane)
+		|| app.park.taking.iter().any(|t| t.request.pane == pane)
 	{
 		return;
 	}
-	if app.park.hand.previewed() == Some(pane) {
-		app.park.due.insert(0, pane);
+	if let Some(at) = app.park.due.iter().position(|r| r.pane == pane) {
+		if !explicit || app.park.due[at].explicit {
+			return;
+		}
+		let mut request = app.park.due.remove(at);
+		request.explicit = true;
+		app.park.due.insert(0, request);
 	} else {
-		app.park.due.push(pane);
+		let request = Request::new(pane, explicit);
+		if app.park.hand.previewed() == Some(pane) {
+			app.park.due.insert(0, request);
+		} else {
+			app.park.due.push(request);
+		}
 	}
-	let now = app.ui.now;
-	app.ui.wake_at(now);
+	wake_queued(app);
 }
 
 /// Queues a new frame for the hovered pane when its screen has changed.
@@ -595,6 +642,14 @@ pub(super) fn refresh_preview(app: &mut Tern) {
 		&& stale(app, pane)
 	{
 		want(app, pane);
+	}
+}
+
+/// The user chose a different preview: don't make them wait for a queued
+/// background refresh of it. Later output goes through the normal throttle.
+pub(super) fn selected_preview(app: &mut Tern, pane: u64) {
+	if stale(app, pane) {
+		queue(app, pane, true);
 	}
 }
 
@@ -611,28 +666,98 @@ pub(super) fn want_changed(app: &mut Tern) {
 	}
 }
 
-/// Whether a queued capture can start: its pane's screen has come
-/// ([`arrived`]). Scenarios wait for those, not for a screen still to come.
+/// Whether a queued capture can start now. Scenarios don't wait for
+/// missing screens, another input release or a background cooldown.
 pub(super) fn pending(app: &Tern) -> bool {
-	app.park.due.iter().any(|&pane| arrived(app, pane))
+	app.park.due.iter().any(|&r| {
+		arrived(app, r.pane)
+			&& background_at(app, r).is_none_or(|at| at <= app.ui.now && !busy(app))
+	})
+}
+
+/// None for first faces and explicit requests; otherwise this pane's
+/// cooldown and any outstanding wait for the user to finish interacting.
+fn background_at(app: &Tern, r: Request) -> Option<f64> {
+	if r.explicit {
+		return None;
+	}
+	app.park
+		.face(r.pane)
+		.map(|f| f.next_at.max(app.park.quiet_at))
+}
+
+fn busy(app: &Tern) -> bool {
+	app.ui.occluded()
+		|| !stage::resting(app)
+		|| app.park.turning
+		|| app.pane_drag.dragging().is_some()
+		|| app.session.backlogged()
+}
+
+/// A screen may arrive without changing the visible DOM. Request one frame
+/// at the earliest eligible time; duplicate deadlines coalesce in the UI.
+pub(super) fn wake_queued(app: &mut Tern) {
+	let now = app.ui.now;
+	if let Some(at) = app
+		.park
+		.due
+		.iter()
+		.map(|&r| background_at(app, r).unwrap_or(now))
+		.reduce(f64::min)
+	{
+		app.ui.wake_at(at.max(now));
+	}
+}
+
+/// Release a cancelled recording before another park of the same pane can
+/// start. Its late paint callback finds no token.
+pub(super) fn cancel_unparked(app: &mut Tern) {
+	for at in (0..app.park.taking.len()).rev() {
+		let t = &app.park.taking[at];
+		if !app.session.parked(t.request.pane)
+			|| app.stage.pane_root(t.request.pane) != Some(t.root)
+		{
+			let t = app.park.taking.swap_remove(at);
+			restore(app, t.root, t.hidden);
+		}
+	}
 }
 
 /// Paid post-layout pass: starts the first queued capture whose pane can
 /// show itself ([`sitting`]) once none runs and the hand is still, dropping
 /// those whose cards no longer show. The others stay queued for the frames
-/// to come, which ask for none themselves: what they wait for brings one (a
-/// screen that comes, with its render: [`super::sync`]).
+/// to come. Screens and motion bring their own frame; background captures
+/// also arm a deadline for their cooldown or the end of an input hold.
 pub fn fit(app: &mut Tern) {
 	if app.park.due.is_empty() || !app.park.taking.is_empty() || app.park.hand.moving() {
 		return;
 	}
 	let mut next = 0;
-	while let Some(&pane) = app.park.due.get(next) {
+	while let Some(&request) = app.park.due.get(next) {
+		let pane = request.pane;
 		if !app.session.parked(pane) || !shown(app, pane) {
 			app.park.due.remove(next);
 			continue;
 		}
-		match shoot(app, pane, 1) {
+		if let Some(at) = background_at(app, request) {
+			let now = app.ui.now;
+			if at > now {
+				app.ui.wake_at(at);
+				next += 1;
+				continue;
+			}
+			if busy(app) {
+				// Releases, motion, backlog drain and uncovering all deliver a
+				// frame. An input hold can expire in silence; arm one deadline.
+				if app.ui.frame_policy().interacting && !app.ui.occluded() {
+					app.park.quiet_at = now + stencil_window::INPUT_HOLD_MS;
+					app.ui.wake_at(app.park.quiet_at);
+				}
+				next += 1;
+				continue;
+			}
+		}
+		match shoot(app, request) {
 			Shot::Taking => return,
 			Shot::Waits => next += 1,
 			Shot::Skipped => {},

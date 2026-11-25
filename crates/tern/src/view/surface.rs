@@ -138,6 +138,8 @@ struct Mounted {
 pub struct Views {
 	/// Mounted surfaces.
 	mounted:  Vec<Mounted>,
+	/// A draw in the current window tick that its surface clock can reuse.
+	staged:   Option<SyncStamp>,
 	/// The last settled visible fit for this pane.
 	fit_key:  Option<FitKey>,
 	/// What the program was last told: columns, cell size, shown.
@@ -169,6 +171,8 @@ const HEARD: usize = 16;
 /// What a pane's views need from the window this frame.
 #[derive(Clone)]
 pub struct Cx {
+	/// Window tick and window inputs for a draw that its clock can reuse.
+	stage_tick:            Option<(u64, u64)>,
 	/// Dark appearance.
 	pub dark:              bool,
 	/// Reduce Motion.
@@ -232,7 +236,8 @@ impl Cx {
 	/// The window's context for pane views.
 	pub fn of(app: &Tern, visible: bool) -> Self {
 		let env = app.session.surface_env();
-		Self {
+		let mut cx = Self {
+			stage_tick: None,
 			dark: env.dark,
 			reduce_motion: env.reduce_motion,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
@@ -259,7 +264,13 @@ impl Cx {
 			phone: super::phone::on(app),
 			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
+		};
+		if visible
+			&& let Some(tick) = app.stage.surface_tick()
+		{
+			cx.stage_tick = Some((tick, cx.fit_context()));
 		}
+		cx
 	}
 }
 
@@ -700,7 +711,6 @@ impl Views {
 			.iter()
 			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(|surface| surface.key());
-		let (mut floor, mut bare, mut slot) = (None, None, None);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -741,28 +751,10 @@ impl Views {
 			};
 			let env = env(surfaces, cx, pane, cell, ui.now);
 			let drawn = m.view.sync(ui, surface, &env);
-			// The live inline surface's composer floors the pane's dock.
-			if tail == Some(key) {
-				let at = (key, surface.doc().version(), ui.structure_generation());
-				let parts = match self.docked {
-					Some((seen, parts)) if seen == at => parts,
-					_ => {
-						let floor = m.view.floor(ui, surface);
-						let bare = floor.and_then(|f| m.view.bare(ui, f));
-						// An empty chat's composer waits in the pane's middle.
-						let parts = [floor, bare, m.view.slot(ui)];
-						self.docked = Some((at, parts));
-						parts
-					},
-				};
-				[floor, bare, slot] = parts;
-			}
 			m.remark |= drawn;
 			changed |= drawn;
 		}
-		grid.set_floor(floor);
-		grid.set_bare(bare);
-		grid.set_slot(slot);
+		self.sync_dock(ui, grid, surfaces, tail);
 		let works = tail
 			.and_then(|key| surfaces.get(key))
 			.is_some_and(|surface| self.works(surface));
@@ -776,6 +768,35 @@ impl Views {
 				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live));
 		}
 		changed
+	}
+
+	/// Installs the inline tail's composer floor, bare row and welcome slot.
+	/// The structural stamp can move after the stage draw (e.g. on laying
+	/// out its grid) even when no pane inputs or surface documents changed.
+	fn sync_dock(
+		&mut self,
+		ui: &Ui<Tern>,
+		grid: &mut Grid,
+		surfaces: &stencil_term::Surfaces,
+		tail: Option<SurfaceId>,
+	) {
+		self.docked = tail.and_then(|key| {
+			let surface = surfaces.get(key)?;
+			let at = (key, surface.doc().version(), ui.structure_generation());
+			if let Some((seen, parts)) = self.docked
+				&& seen == at
+			{
+				return Some((seen, parts));
+			}
+			let m = self.mounted.iter().find(|m| m.key == key)?;
+			let floor = m.view.floor(ui, surface);
+			let bare = floor.and_then(|f| m.view.bare(ui, f));
+			Some((at, [floor, bare, m.view.slot(ui)]))
+		});
+		let [floor, bare, slot] = self.docked.map_or([None; 3], |(_, parts)| parts);
+		grid.set_floor(floor);
+		grid.set_bare(bare);
+		grid.set_slot(slot);
 	}
 
 	/// Whether omp works on a turn in `surface` ([`working`]). Its dock is
@@ -1440,6 +1461,64 @@ impl Views {
 /// whose fits may settle their blocks to heights the next draw lays out.
 const DRAW_ROUNDS: usize = 3;
 
+/// The inputs to a single pane draw within a window tick. A real frame
+/// boundary always expires it: even a frozen document clock can have
+/// pending view-local work on a tick that didn't render the stage.
+#[derive(Clone, Copy, PartialEq)]
+struct SyncStamp {
+	tick:   u64,
+	inputs: u64,
+}
+
+impl SyncStamp {
+	fn of(
+		ui: &Ui<Tern>,
+		grid: &Grid,
+		term: &Terminal,
+		pane: &PaneCx<'_>,
+		cx: &Cx,
+	) -> Option<Self> {
+		let (tick, window) = cx.stage_tick?;
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		if surfaces.is_empty() {
+			return None;
+		}
+		let mut hash = stencil_hash::hasher();
+		let PaneCx { id, dir, focused, caption, place, run_code, profile, pull, attach } = pane;
+		(
+			id,
+			dir,
+			focused,
+			caption,
+			place.map(|p| (&p.label, &p.path, std::mem::discriminant(&p.icon))),
+			run_code,
+			profile,
+			pull.map(|p| (p.number, &p.url, &p.title)),
+			attach,
+		)
+			.hash(&mut hash);
+		let (cell, advance) = cell(grid, screen);
+		(
+			window,
+			ui.now.to_bits(),
+			cell.w.to_bits(),
+			cell.h.to_bits(),
+			advance.to_bits(),
+			grid.composition(ui).map(|p| (&p.text, p.cursor)),
+			screen.version(),
+			surfaces.blob_version(),
+		)
+			.hash(&mut hash);
+		// Parsed output and replacement screens take a new screen version;
+		// include the document stamps for view-side changes as well.
+		for s in surfaces.iter() {
+			(s.key(), s.doc().version()).hash(&mut hash);
+		}
+		Some(Self { tick, inputs: hash.finish() })
+	}
+}
+
 /// The writes of pane `pane`'s frame: syncs its surfaces' views and draws
 /// its grid, both from the layout as last flushed; [`fit`] follows once
 /// the frame is laid out.
@@ -1452,7 +1531,9 @@ pub fn sync(
 	cx: &Cx,
 ) {
 	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
+	let stamp = SyncStamp::of(ui, grid, term, pane, cx);
 	views.sync(ui, grid, term, cx, pane);
+	views.staged = stamp;
 	grid.draw(ui, term);
 }
 
@@ -1756,6 +1837,7 @@ pub fn refresh_hidden(
 	pane: &PaneCx<'_>,
 	cx: &Cx,
 ) -> bool {
+	views.staged = None;
 	for m in &mut views.mounted {
 		m.held.extend(m.view.take());
 	}
@@ -1858,8 +1940,8 @@ pub fn acknowledge(views: &mut Views, term: &mut Terminal, captured: &[(SurfaceI
 	}
 }
 
-/// A frame's writes for pane `pane`: diffs its views (cheap when nothing
-/// changed); returns whether frames are needed (motion the views clock).
+/// Advances the pane's views, syncing them first unless this window tick
+/// already drew them with the same inputs. Motion and deadlines always run.
 pub fn tick(
 	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
@@ -1869,13 +1951,25 @@ pub fn tick(
 	cx: &Cx,
 ) -> bool {
 	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
-	views.sync(ui, grid, term, cx, pane);
+	let drawn = views.staged.take().is_some_and(|stamp| {
+		cx.stage_tick.is_some_and(|(tick, _)| tick == stamp.tick)
+			&& Some(stamp) == SyncStamp::of(ui, grid, term, pane, cx)
+			&& views.mounted.iter().all(|m| !m.view.sync_pending())
+	});
+	if !drawn {
+		views.sync(ui, grid, term, cx, pane);
+	} else if let Some(((tail, _, structure), _)) = views.docked
+		&& structure != ui.structure_generation()
+	{
+		views.sync_dock(ui, grid, term.screen().surfaces(), Some(tail));
+	}
 	views.tick(ui)
 }
 
 /// The pane went out of sight (another tab): its live surface's program
 /// hears it once (`visible:false`); the next draw reports it shown.
 pub fn hide(views: &mut Views, term: &mut Terminal) {
+	views.staged = None;
 	let Some((cols, cell, true)) = views.told else {
 		return;
 	};

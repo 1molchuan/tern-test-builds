@@ -663,6 +663,7 @@ impl Canvas {
 		else {
 			return false;
 		};
+		let fragment = cx.scene.data.fragment(*fragment);
 		let plain = end == at + 3
 			&& layer.backdrop.is_empty()
 			&& layer.shape.is_none()

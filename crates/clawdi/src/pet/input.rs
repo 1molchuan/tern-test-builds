@@ -70,16 +70,18 @@ impl Pet {
 		}
 	}
 
-	/// Pointer motion: headless, the pointer is the cursor and drags follow
-	/// it (windows read the system cursor in
-	/// [`Doc::sync`](stencil_window::Doc::sync)).
+	/// An arriving pointer wakes tracking on this frame, without waiting
+	/// for a timer to sample the system cursor. During a window drag use
+	/// the screen cursor instead (the window under the pointer is moving).
 	fn pointer_move(&mut self, ev: &mut Event) {
-		if self.windowed {
+		if self.windowed && self.drag.is_some() {
 			return;
 		}
 		let at = self.to_screen(Vec2::new(ev.x, ev.y).as_dvec2());
 		self.mouse = at;
-		self.drag_to(at);
+		if !self.windowed {
+			self.drag_to(at);
+		}
 	}
 
 	/// The press ends: the lift springs back and a moved window's position

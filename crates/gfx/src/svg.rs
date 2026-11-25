@@ -1340,10 +1340,10 @@ mod tests {
 	}
 
 	/// The commands `svg` draws into `rect`.
-	fn recorded(svg: &Svg, rect: Rect, tint: Option<&Paint>) -> Vec<Cmd> {
+	fn recorded(svg: &Svg, rect: Rect, tint: Option<&Paint>) -> Scene {
 		let mut scene = Scene::new();
 		svg.draw(&mut scene, rect, tint);
-		scene.cmds.clone()
+		scene
 	}
 
 	/// Whether `a` and `b` are one rect to within rounding.
@@ -1356,29 +1356,32 @@ mod tests {
 	/// Asserts that `a` and `b` are the same commands on the same paths in
 	/// the same paints, their transforms and layer bounds equal to within
 	/// rounding.
-	fn assert_same(a: &[Cmd], b: &[Cmd]) {
-		assert_eq!(a.len(), b.len(), "{a:?}\n{b:?}");
-		for (a, b) in a.iter().zip(b) {
+	fn assert_same(left: &Scene, right: &Scene) {
+		assert_eq!(left.cmds.len(), right.cmds.len(), "{left:?}\n{right:?}");
+		let same_paint = |a: &crate::scene::PaintRef, b: &crate::scene::PaintRef| {
+			a.with(left, |a| b.with(right, |b| a == b))
+		};
+		for (a, b) in left.cmds.iter().zip(&right.cmds) {
 			let same = match (a, b) {
 				(Cmd::PushClip(a, ar), Cmd::PushClip(b, br)) => a == b && ar == br,
 				(Cmd::PopClip, Cmd::PopClip) | (Cmd::PopLayer, Cmd::PopLayer) => true,
 				(Cmd::PushLayer(a), Cmd::PushLayer(b)) => {
-					let mut moved = (**b).clone();
+					let (a, b) = (left.data.layer(*a).as_ref(), right.data.layer(*b).as_ref());
+					let mut moved = b.clone();
 					moved.bounds = a.bounds;
-					close(a.bounds, b.bounds) && **a == moved
+					close(a.bounds, b.bounds) && *a == moved
 				},
-				(
-					Cmd::FillPath { path: ap, rule: ar, transform: at, paint: aw },
-					Cmd::FillPath { path: bp, rule: br, transform: bt, paint: bw },
-				) => ap.hash() == bp.hash() && ar == br && at.abs_diff_eq(*bt, 1e-3) && aw == bw,
-				(
-					Cmd::StrokePath { stroke_key: ak, transform: at, paint: aw, .. },
-					Cmd::StrokePath { stroke_key: bk, transform: bt, paint: bw, .. },
-				) => ak == bk && at.abs_diff_eq(*bt, 1e-3) && aw == bw,
-				(
-					Cmd::SvgRaster { source: a, transform: at },
-					Cmd::SvgRaster { source: b, transform: bt },
-				) => Arc::ptr_eq(a, b) && at.abs_diff_eq(*bt, 1e-3),
+				(Cmd::FillPath { path: ap, rule: ar, paint: aw }, Cmd::FillPath { path: bp, rule: br, paint: bw }) => {
+					let ((ap, at), (bp, bt)) = (left.data.path(*ap), right.data.path(*bp));
+					ap.hash() == bp.hash() && ar == br && at.abs_diff_eq(*bt, 1e-3) && same_paint(aw, bw)
+				},
+				(Cmd::StrokePath { path: ap, stroke: ak, paint: aw }, Cmd::StrokePath { path: bp, stroke: bk, paint: bw }) => {
+					let ((ap, at), (bp, bt)) = (left.data.path(*ap), right.data.path(*bp));
+					ap.hash() == bp.hash() && left.data.stroke(*ak).1 == right.data.stroke(*bk).1 && at.abs_diff_eq(*bt, 1e-3) && same_paint(aw, bw)
+				},
+				(Cmd::SvgRaster { source: a, transform: at }, Cmd::SvgRaster { source: b, transform: bt }) => {
+					Arc::ptr_eq(left.data.svg(*a), right.data.svg(*b)) && at.abs_diff_eq(*bt, 1e-3)
+				},
 				_ => false,
 			};
 			assert!(same, "{a:?}\n{b:?}");
@@ -1388,7 +1391,8 @@ mod tests {
 	/// How many layers `svg` draws into its own canvas and the alphas of
 	/// its solid fills and strokes.
 	fn layers_and_alphas(svg: &Svg, tint: Option<&Paint>) -> (usize, Vec<f32>) {
-		let cmds = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
+		let scene = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
+		let cmds = &scene.cmds;
 		let layers = cmds
 			.iter()
 			.filter(|c| matches!(c, Cmd::PushLayer(_)))
@@ -1396,8 +1400,8 @@ mod tests {
 		let alphas = cmds
 			.iter()
 			.filter_map(|c| match c {
-				Cmd::FillPath { paint: Paint::Solid(c), .. }
-				| Cmd::StrokePath { paint: Paint::Solid(c), .. } => Some(c.a()),
+				Cmd::FillPath { paint: crate::scene::PaintRef::Solid(c), .. }
+				| Cmd::StrokePath { paint: crate::scene::PaintRef::Solid(c), .. } => Some(c.a()),
 				_ => None,
 			})
 			.collect();
@@ -1463,7 +1467,7 @@ mod tests {
 			Rect::new(12.25, 7.5, 21.0, 13.0),
 			Rect::new(-3.0, 4.0, 3.0, 400.0),
 		];
-		let draws = |svg: &Svg| -> Vec<Vec<Cmd>> {
+		let draws = |svg: &Svg| -> Vec<Scene> {
 			rects
 				.iter()
 				.flat_map(|&rect| [recorded(svg, rect, None), recorded(svg, rect, Some(&tint))])
@@ -1473,7 +1477,7 @@ mod tests {
 		let mut scene = Scene::new();
 		let all = SvgReveal { drawn: svg.shapes(), progress: 0.0 };
 		svg.draw_revealed(&mut scene, rects[1], all);
-		assert_same(&recorded(&svg, rects[1], None), &scene.cmds);
+		assert_same(&recorded(&svg, rects[1], None), &scene);
 		let flat = draws(&svg);
 		svg.flat = None;
 		for (flat, tree) in flat.iter().zip(draws(&svg)) {

@@ -1857,10 +1857,13 @@ impl PathMemo {
 					break;
 				}
 				let (path, stroke, transform) = match cmd {
-					Cmd::FillPath { path, transform, .. }
-					| Cmd::PushPathClip { path, transform, .. } => (path, None, *transform),
-					Cmd::StrokePath { path, stroke, transform, .. } => {
-						(path, Some(stroke.as_ref()), *transform)
+					Cmd::FillPath { path, .. } | Cmd::PushPathClip { path, .. } => {
+						let (path, transform) = scene.data.path(*path);
+						(path, None, *transform)
+					},
+					Cmd::StrokePath { path, stroke, .. } => {
+						let (path, transform) = scene.data.path(*path);
+						(path, Some(scene.data.stroke(*stroke).0.as_ref()), *transform)
 					},
 					_ => unreachable!("only path commands are indexed"),
 				};

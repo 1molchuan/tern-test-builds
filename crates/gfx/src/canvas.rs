@@ -650,6 +650,10 @@ pub struct DamageState {
 	/// Per damage tile of the persistent frame: hash of what it shows.
 	pub(crate) tiles:          Vec<u64>,
 	pub(crate) tile_scratch:   Vec<u64>,
+	/// A full root redraw needs no diff. Its unmodified items remain the
+	/// baseline until the next plan needs tile hashes; fragment canvases
+	/// publish their hashes to parents immediately.
+	pub(crate) pending_tiles:  Option<(stencil_math::Vec2, f32, [u32; 2])>,
 	pub(crate) damage_scratch: crate::damage::DamageScratch,
 	pub(crate) rect_scratch:   Vec<[u32; 4]>,
 	/// Destination bounds of fragment tiles, kept while their placement holds.
@@ -690,12 +694,10 @@ pub struct SurfaceChain {
 #[derive(Debug)]
 pub struct PlanBuffers {
 	pub(crate) prims:             Vec<Prim>,
-	/// The previous plan's instances, which its glyph runs index.
-	pub(crate) prev_prims:        Vec<Prim>,
-	/// Glyph runs planned this plan, by content key.
-	pub(crate) runs:              HashMap<u64, crate::plan::GlyphRun>,
-	/// The previous plan's glyph runs, reusable by identical runs.
-	pub(crate) prev_runs:         HashMap<u64, crate::plan::GlyphRun>,
+	/// During planning, only this prefix is committed. The untouched tail
+	/// still contains the last plan's instances for ordered glyph hits.
+	pub(crate) prim_count:        usize,
+	pub(crate) runs:              crate::plan::GlyphRuns,
 	/// The layers this plan looked up in the raster cache, by the index of
 	/// their command: their content and whether no raster of it was there
 	/// (`Canvas::plan_layer`).
@@ -717,6 +719,19 @@ pub struct PlanBuffers {
 	pub(crate) node_passes:       Vec<crate::node::NodePass>,
 	/// Glyph lookups of this plan that found no atlas room.
 	pub(crate) missing:           u64,
+}
+
+impl PlanBuffers {
+	/// Keep the untouched suffix readable until this plan claims it.
+	#[inline]
+	pub(crate) fn push_instance(&mut self, prim: Prim) {
+		if let Some(slot) = self.prims.get_mut(self.prim_count) {
+			*slot = prim;
+		} else {
+			self.prims.push(prim);
+		}
+		self.prim_count += 1;
+	}
 }
 
 /// Render targets owned by this canvas: the pool, frame targets awaiting
@@ -1004,6 +1019,7 @@ impl Canvas {
 			damage: DamageState {
 				tiles:          Vec::new(),
 				tile_scratch:   Vec::new(),
+				pending_tiles:  None,
 				damage_scratch: crate::damage::DamageScratch::default(),
 				rect_scratch:   Vec::new(),
 				fragment_tiles: crate::plan::FragmentTiles::default(),
@@ -1021,9 +1037,8 @@ impl Canvas {
 			},
 			bufs: PlanBuffers {
 				prims: Vec::new(),
-				prev_prims: Vec::new(),
-				runs: HashMap::default(),
-				prev_runs: HashMap::default(),
+				prim_count: 0,
+				runs: crate::plan::GlyphRuns::default(),
 				layers: HashMap::default(),
 				prev_layers: HashMap::default(),
 				comps: Vec::new(),

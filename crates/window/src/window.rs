@@ -2051,7 +2051,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.tick = ms(start);
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
-		let work = self.frame_state.finish(&mut *self.doc, now, tick);
+		let mut work = self.frame_state.finish_document(&mut *self.doc, now, tick);
+		if work.updated || work.check {
+			self.doc.document_frame_done();
+		}
 		let extension_updated = self.extensions.updated(self.doc.ui());
 		if extension_updated {
 			self.frame_state.invalidate();
@@ -2066,13 +2069,20 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let more = if served {
 			// The update applies it now; its resulting app work runs next.
 			host.request_frame();
-			self.update_doc(now) || more
+			self.frame_state.invalidate();
+			let changed = crate::update_document(&mut *self.doc, now);
+			self.doc.document_frame_done();
+			self.extensions.updated(self.doc.ui()) || changed || more
 		} else {
 			more
 		};
 		drop(span);
+		// Host extensions and document_frame_done can write after fit. The
+		// order built for this scene and reused by hover must see those writes.
+		if self.doc.ui().needs_flush() {
+			self.doc.ui().flush();
+		}
 		sample.update = ms(start);
-		sample.flushed(self.doc.ui().take_flush_times());
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
@@ -2158,6 +2168,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
+		// Hit-test the final frame, not a provisional tree between fit and
+		// display-list preparation. This also runs when no scene was needed:
+		// cursor-only changes and scroll holds don't require painting.
+		let start = Instant::now();
+		self.frame_state.finish_hover(&mut *self.doc, &mut work);
+		sample.update += ms(start);
+		sample.flushed(self.doc.ui().take_flush_times());
+		let more = more || work.more;
+		sync |= work.sync;
 		// A frame waiting for a drawable has its passes submitted beside this
 		// thread; only its blit then waits. One presenting now submits them
 		// with its blit.

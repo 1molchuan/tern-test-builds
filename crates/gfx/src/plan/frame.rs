@@ -30,11 +30,26 @@ impl Canvas {
 		#[cfg(feature = "custom-gpu")]
 		self.bufs.node_passes.clear();
 		self.caches.path_tiles.begin();
-		// The last plan's instances and glyph runs stay readable for reuse.
-		std::mem::swap(&mut self.bufs.prims, &mut self.bufs.prev_prims);
-		self.bufs.prims.clear();
-		std::mem::swap(&mut self.bufs.runs, &mut self.bufs.prev_runs);
-		self.bufs.runs.clear();
+		self.bufs.prim_count = 0;
+		let runs = &mut self.bufs.runs;
+		runs.cursor = 0;
+		std::mem::swap(&mut runs.clips, &mut runs.prev_clips);
+		runs.clips.clear();
+		// Before a moved window can carry old tiles over, or we clear
+		// its old items, materialize a deferred root baseline if needed.
+		if let Some((origin, old_scale, px)) = self.damage.pending_tiles.take()
+			&& !self.damage.full_redraw
+			&& (window.is_some() || (px == [w, h] && scale == old_scale))
+		{
+			crate::damage::tile_hashes(
+				&self.surfaces.items[0],
+				origin,
+				old_scale,
+				px,
+				0,
+				&mut self.damage.tiles,
+			);
+		}
 		std::mem::swap(&mut self.bufs.layers, &mut self.bufs.prev_layers);
 		self.bufs.layers.clear();
 		self.bufs.comps.clear();
@@ -101,6 +116,8 @@ impl Canvas {
 		self.plan_cmds(&mut cx, sh, &mut cursor, &mut surf, true);
 		self.flush_backdrops(device, sh, &mut surf);
 		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
+		self.bufs.prims.truncate(self.bufs.prim_count);
+		self.bufs.runs.entries.truncate(self.bufs.runs.cursor);
 		self.emit(surf);
 		if let Some(origin) = drawable {
 			// A fresh drawable can serve as the frame only if the last pass
@@ -121,7 +138,7 @@ impl Canvas {
 		drop(span);
 		if !damaged {
 			let _span = tracing::trace_span!("damage").entered();
-			self.damage([w, h], origin, scale);
+			self.damage([w, h], origin, scale, me.is_some());
 		}
 		self.plan_msaa(sh, device);
 		self.leaves.view = self.leaves.track.then_some(key);
@@ -194,7 +211,7 @@ impl Canvas {
 			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
 				return false;
 			};
-			let layer = sh.slots.resolve(layer);
+			let layer = sh.slots.resolve(scene.data.layer(*layer));
 			let opacity = opacity_of(&layer);
 			if layer.transform != site.transform
 				|| opacity <= 0.0
@@ -238,7 +255,7 @@ impl Canvas {
 			let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) else {
 				continue;
 			};
-			let layer = sh.slots.resolve(layer);
+			let layer = sh.slots.resolve(scene.data.layer(*layer));
 			let opacity = opacity_of(&layer);
 			if opacity.to_bits() == site.opacity.to_bits() {
 				continue;
@@ -307,7 +324,7 @@ impl Canvas {
 		}
 		for site in sites.iter_mut() {
 			if let Some(Cmd::PushLayer(layer)) = scene.cmds.get(site.cmd) {
-				site.opacity = opacity_of(&sh.slots.resolve(layer));
+				site.opacity = opacity_of(&sh.slots.resolve(scene.data.layer(*layer)));
 			}
 		}
 		*patched = !undo_comps.is_empty();
@@ -342,7 +359,7 @@ impl Canvas {
 		}
 		{
 			let _span = tracing::trace_span!("damage").entered();
-			self.damage(px, origin, scale);
+			self.damage(px, origin, scale, cx.me.is_some());
 		}
 		let all = !self.damage.root_reads.is_empty()
 			|| self.surfaces.read_mid.first().copied().unwrap_or(true);
@@ -409,8 +426,20 @@ impl Canvas {
 	/// reads (it must see this frame's pixels there), or all of the frame
 	/// when that is most of it ([`crate::damage::whole_if_most`]). `origin`
 	/// is the logical px at the frame's top-left.
-	pub(super) fn damage(&mut self, px: [u32; 2], origin: Vec2, scale: f32) {
+	pub(super) fn damage(&mut self, px: [u32; 2], origin: Vec2, scale: f32, published: bool) {
 		let full = std::mem::take(&mut self.damage.full_redraw);
+		if full && !published {
+			// No parent samples this canvas's tiles. Its root items remain
+			// intact between plans; do not hash a full redraw on its critical
+			// path (or at all when another full redraw supersedes it).
+			self.damage.pending_tiles = Some((origin, scale, px));
+			self.damage.tiles.clear();
+			if let Some(rects) = self.damage.redraw.take() {
+				self.damage.rect_scratch = rects;
+			}
+			self.timings.full_redraw = true;
+			return;
+		}
 		self.damage.redraw = self.damage_rects(px, origin, scale, full);
 		self.timings.full_redraw = self.damage.redraw.is_none();
 		std::mem::swap(&mut self.damage.tiles, &mut self.damage.tile_scratch);
@@ -621,28 +650,29 @@ impl Canvas {
 					}
 				},
 				Cmd::PushLayer(layer) => {
-					let layer = sh.slots.resolve(layer);
+					let layer = sh.slots.resolve(scene.data.layer(*layer));
 					self.plan_layer(cx, sh, cursor, surf, &layer, top);
 				},
 				Cmd::PushClip(rect, radii) => self.push_clip(surf, moved(rect), *radii),
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
-				Cmd::PushPathClip { path, rule, transform } => {
+				Cmd::PushPathClip { path, rule } => {
+					let (path, transform) = scene.data.path(*path);
 					self.path_clip(surf, path, *rule, placed(transform), self.damage.hashes.cmd[at]);
 				},
 				// Their uploads stay only while plans ask for them: no replay.
 				Cmd::SvgRaster { source, transform } => {
 					self.replay.forget();
-					self.plan_svg_raster(sh, surf, source, placed(transform));
+					self.plan_svg_raster(sh, surf, scene.data.svg(*source), placed(transform));
 				},
 				#[cfg(feature = "custom-gpu")]
 				Cmd::Node { rect, radii, node } => {
 					self.replay.forget();
-					self.plan_node(sh, surf, moved(rect), *radii, node);
+					self.plan_node(sh, surf, moved(rect), *radii, scene.data.node(*node));
 				},
 				Cmd::Fragment { rect, fragment } => {
-					self.plan_fragment(cx, sh, surf, moved(rect), fragment, top);
+					self.plan_fragment(cx, sh, surf, moved(rect), scene.data.fragment(*fragment), top);
 				},
 				// The root surface's walk.
 				_ if top && self.leaves.track => {

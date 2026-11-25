@@ -658,6 +658,10 @@ pub struct Stage {
 	root:       NodeId,
 	/// Every pane of every tab.
 	panes:      Vec<PaneView>,
+	/// Counts window ticks independently of the document clock (which can
+	/// be frozen). Only stages drawn inside this tick can satisfy its sync.
+	ticks:      u64,
+	in_tick:    bool,
 	/// Index of [`Self::panes`] by pane id.
 	pane_index: HashMap<u64, usize>,
 	/// Divider grips by split id.
@@ -686,6 +690,17 @@ pub struct Stage {
 }
 
 impl Stage {
+	/// Opens the same-tick handoff from stage draws to the pane clocks.
+	pub(super) fn begin_tick(&mut self) {
+		self.ticks += 1;
+		self.in_tick = true;
+	}
+
+	/// The tick a stage draw can satisfy, never one from an earlier frame.
+	pub(super) fn surface_tick(&self) -> Option<u64> {
+		self.in_tick.then_some(self.ticks)
+	}
+
 	/// `.tn-stage`, the panes' positioning box.
 	pub const fn root(&self) -> NodeId {
 		self.root
@@ -1075,12 +1090,15 @@ const STILL_DELAY_MS: f64 = -60_000.0;
 
 /// Retimes CSS animations inside pane view `root` after a class change.
 ///
-/// [`STILL_DELAY_MS`] is used while it is both `off` and `still`, as
-/// `animation-delay: -60s !important` on `.tn-pane.off.still *` would,
-/// without restyling every element of the pane as `.still` toggles; their
-/// own delays otherwise.
+/// Out of sight, stills run as arrived, as `animation-delay: -60s
+/// !important` on descendants would, without restyling every element.
+/// Parked panes keep this offset between recordings; only `.pk-capture`,
+/// the root's offscreen layout, changes for each face.
 pub fn retime_still(ui: &mut stencil_ui::Document, root: NodeId) {
-	let parked = ui.has_class(root, "off") && ui.has_class(root, "still");
+	let parked = ui.has_class(root, "off")
+		&& (ui.has_class(root, "pk-parked")
+			|| ui.has_class(root, "still")
+			|| ui.has_class(root, "pk-capture"));
 	ui.retime_subtree(root, parked.then_some(STILL_DELAY_MS));
 }
 
@@ -1723,7 +1741,7 @@ fn arrangement(tab: &Tab, one: bool) -> (Vec<(u64, Rect)>, Vec<Divider>) {
 /// ([`stencil_ui::anim::FramePolicy::interacting`]), no press held, and
 /// nothing moving that the long frame would stall (the stage's lagging
 /// switch, rearrangement or divider drag, the tab strip, the overview).
-fn resting(app: &Tern) -> bool {
+pub(super) fn resting(app: &Tern) -> bool {
 	!app.ui.frame_policy().interacting
 		&& app.ui.input().pressed().is_none()
 		&& app.stage.lag.is_none()
@@ -1837,7 +1855,10 @@ fn fit_warm(app: &mut Tern, cx: &super::surface::Cx) {
 		.tab_of(w.pane)
 		.map(|at| app.session.tabs[at].clone());
 	let look = Look::of(app, tab.as_ref());
-	let place = composer_place(&app.session, w.pane, look.places);
+	let place = app
+		.session
+		.pane(w.pane)
+		.and_then(|p| composer_place(look.places, || app.session.place(p)));
 	let run_code = super::runs::here(&app.session, w.pane);
 	let (profile, pull) = app.session.chat_tags(w.pane);
 	let Tern { ui, session, stage, .. } = app;
@@ -2108,6 +2129,14 @@ pub fn sync(app: &mut Tern) {
 			None => (rect, &look),
 		};
 		ui.toggle_class(view.root, "off", rect.is_none() || warming.is_some());
+		// Park owns the pause on the body, not the root: phone watch and tab
+		// thumbnails may independently pause the root during a recording.
+		// Only the capture box toggles as a parked face is refreshed.
+		let parked = rect.is_none() && session.parked(me);
+		if ui.has_class(view.root, "pk-parked") != parked {
+			ui.toggle_class(view.root, "pk-parked", parked);
+			ui.toggle_class(view.inner, "sf-paused", parked);
+		}
 		if warming.is_some() {
 			ui.add_class(view.root, "still");
 		} else {
@@ -2189,7 +2218,7 @@ pub fn sync(app: &mut Tern) {
 				dir: pane.dir.path.clone(),
 				focused: worn.typed == Some(view.id),
 				caption: &caption,
-				place: (!worn.places).then_some(&place),
+				place: composer_place(worn.places, || &place),
 				run_code,
 				attach: super::surface::attaches(pane),
 				profile: &profile,
@@ -2205,7 +2234,7 @@ pub fn sync(app: &mut Tern) {
 				pane,
 				grid_options,
 				font,
-				on,
+				worn.typed == Some(view.id),
 				tmux_status,
 				&shown,
 			);
@@ -2880,14 +2909,11 @@ fn places_shown(app: &Tern, tab: Option<&Tab>) -> bool {
 		|| tab.is_some_and(|t| settings.pane_headers.shows(t.laid().len() > 1))
 }
 
-/// The directory pane `id`'s program composer names in its bar
-/// ([`stencil_surface::Env::place`]): none when the window names it
-/// already (`shown`, [`places_shown`]); with no header, nothing else would.
-fn composer_place(session: &Session, id: u64, shown: bool) -> Option<Place> {
-	if shown {
-		return None;
-	}
-	session.pane(id).map(|p| session.place(p))
+/// Supplies the composer's directory ([`stencil_surface::Env::place`]) only
+/// when the window doesn't already name it. The stage borrows the place it
+/// built for the pane header; the clock and fit needn't even build it when hidden.
+fn composer_place<P>(shown: bool, place: impl FnOnce() -> P) -> Option<P> {
+	(!shown).then(place)
 }
 
 /// Syncs a pane's header (`studio`: titled as a window title, like the
@@ -3557,7 +3583,7 @@ pub fn fit(app: &mut Tern) {
 			.map(|(_, planned)| {
 				(
 					*planned,
-					composer_place(session, view.id, places),
+					session.pane(view.id).and_then(|p| composer_place(places, || session.place(p))),
 					super::runs::here(session, view.id),
 					session.chat_tags(view.id),
 				)
@@ -3713,11 +3739,15 @@ pub fn tick(app: &mut Tern) -> bool {
 		// A pane without a live terminal, one that never had a surface, or
 		// whose last one is dropped, has nothing to sync: its place, caption
 		// and directory are not worked out.
-		let live = session.pane(view.id).and_then(|p| p.term.as_ref());
-		if live.is_none_or(|t| view.surfaces.is_empty() && t.screen().surfaces().iter().len() == 0) {
+		let Some(pane) = session.pane(view.id) else { continue };
+		if pane
+			.term
+			.as_ref()
+			.is_none_or(|t| view.surfaces.is_empty() && t.screen().surfaces().is_empty())
+		{
 			continue;
 		}
-		let place = composer_place(session, view.id, places);
+		let place = composer_place(places, || session.place(pane));
 		let run_code = super::runs::here(session, view.id);
 		let (profile, pull) = session.chat_tags(view.id);
 		if let Some(pane) = session.pane_mut(view.id) {
@@ -3738,6 +3768,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			}
 		}
 	}
+	app.stage.in_tick = false;
 	frames |= super::surface_media::tick(app);
 	frames |= super::file::tick(app, &visible, window);
 	frames |= super::sqlite::tick(app, window);

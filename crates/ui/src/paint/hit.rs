@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 use smallvec::SmallVec;
-use stencil_hash::HashSet;
+use stencil_hash::{HashMap, HashSet};
 use stencil_math::Vec2;
 
 use super::{
@@ -585,64 +585,53 @@ impl<'a> Probe<'a> {
 	}
 }
 
-/// Whether a viewport point may show any of the moves. A known footprint
-/// must cover it, too. Descendants paint inside the overflow clip of every
-/// ancestor box that clips (the paint order clips each box by its DOM
-/// ancestors' clips), so a change can show only inside the border box of
-/// the nearest such box clipping both axes, or anywhere without one; never
-/// outside the document. That box moving or changing is a change of its
-/// own (of it or an ancestor), which covers where it was and is.
+/// Whether a viewport point may show any move not already ruled out by its
+/// footprint. Descendants paint inside their ancestors' overflow clips;
+/// a clip moving or changing is a change of its own. Without a clip a
+/// change could reach anywhere unless its subtree is detached.
 ///
 /// `seen` is scratch: chains that meet a visited node end there, since the
 /// verdict for the rest of that chain is in already (no change shows where
 /// it leads).
 pub(crate) fn shows_moves(
 	doc: &Document,
-	moved: &[crate::input::HoverMove],
+	moved: &HashMap<NodeId, crate::input::HoverMove>,
 	p: Vec2,
 	seen: &mut HashSet<NodeId>,
 ) -> bool {
 	let Vec2 { x, y } = p;
 	seen.clear();
 	let root = doc.root();
-	moved
-		.iter()
-		.any(|&crate::input::HoverMove { node, inside, bounds }| {
-			if bounds.is_some_and(|r| x < r.x || y < r.y || x > r.right() || y > r.bottom()) {
+	moved.iter().any(|(&node, &change)| {
+		let mut top = node;
+		let mut at = match change {
+			crate::input::HoverMove::Inside => Some(node),
+			crate::input::HoverMove::Box => doc.parent(node),
+		};
+		while let Some(a) = at {
+			if !seen.insert(a) {
 				return false;
 			}
-			if !doc.contains(node) {
-				// Removed: its parent's children changed when it left.
+			let n = doc.node(a);
+			// Showing a skipped subtree again invalidates its own box.
+			if (!n.layout.has_box && convert::display_none(&n.style.computed)) || n.layout.skipped() {
 				return false;
 			}
-			let mut top = node;
-			let mut at = if inside { Some(node) } else { doc.parent(node) };
-			while let Some(a) = at {
-				if !seen.insert(a) {
+			if n.layout.has_box && Look::of_node(n).clips_both() {
+				let local = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+				// A clip straddling the projection plane has no finite
+				// enclosing rect. An outer clip may still rule it out.
+				if map_hover_bounds(doc, a, &local)
+					.is_some_and(|r| x < r.x || y < r.y || x > r.right() || y > r.bottom())
+				{
 					return false;
 				}
-				let n = doc.node(a);
-				// Changes inside a `display: none` or `content-visibility`-skipped
-				// ancestor paint nowhere; showing it again marks that ancestor.
-				if !n.layout.has_box && convert::display_none(&n.style.computed) {
-					return false;
-				}
-				if n.layout.skipped() && (inside || a != node) {
-					return false;
-				}
-				if n.layout.has_box && Look::of_node(n).clips_both() {
-					let m = geometry::to_viewport(doc, a);
-					let local = gfx::Rect::new(-1.0, -1.0, n.layout.width + 2.0, n.layout.height + 2.0);
-					let r = geometry::map_rect(&m, &local);
-					let finite = [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite());
-					return !finite || (x >= r.x && y >= r.y && x <= r.right() && y <= r.bottom());
-				}
-				top = a;
-				at = doc.parent(a);
 			}
-			// No clip above: anywhere in the document, unless detached.
-			top == root
-		})
+			top = a;
+			at = doc.parent(a);
+		}
+		top == root
+	})
 }
 
 /// Maps a motion footprint to the viewport without discarding projected

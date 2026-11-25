@@ -481,6 +481,13 @@ fn hover_hit_tests_only_where_content_moved() {
 
 	row(&mut app, far);
 	assert_eq!(frame(&mut app, 16.0), 0, "a row joining the far pane");
+	let rows = &app.ui.children(far)[..2];
+	let (first, second) = (rows[0], rows[1]);
+	for _ in 0..1025 {
+		app.ui.input.moved(first);
+		app.ui.input.moved(second);
+	}
+	assert_eq!(frame(&mut app, 24.0), 0, "a burst remains confined to the far pane");
 	app.ui.set_scroll(far, 0.0, 40.0);
 	assert_eq!(frame(&mut app, 32.0), 0, "the far pane scrolling");
 	row(&mut app, near);

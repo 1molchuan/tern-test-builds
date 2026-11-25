@@ -132,7 +132,7 @@ pub(crate) use select::Bounds;
 pub(crate) use select::set_selection;
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
-use stencil_hash::HashSet;
+use stencil_hash::{HashMap, HashSet};
 pub use stencil_input::{
 	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, EventKind, Held, Key,
 	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType,
@@ -998,10 +998,7 @@ pub struct InputState {
 	pointer: Option<gfx::Vec2>,
 	/// Changes that can affect a still pointer's target since the last hit
 	/// test ([`InputState::moved`], [`InputState::moved_inside`]).
-	moved: Vec<HoverMove>,
-	/// More nodes moved than `moved` keeps: anything under the pointer may
-	/// have.
-	moved_all: bool,
+	moved: HashMap<NodeId, HoverMove>,
 	/// Cursor style or explicit override changed on a node since the last
 	/// hover update: refreshes [`Self::cursor`] without a hit test when no
 	/// geometry moved.
@@ -1120,9 +1117,9 @@ impl InputState {
 	}
 
 	/// Whether queued dispatch or hover work requires a document update.
-	pub const fn frame_work_pending(&self) -> bool {
+	pub fn frame_work_pending(&self) -> bool {
 		!self.pending.is_empty()
-			|| ((self.moved_all || !self.moved.is_empty() || self.cursor_dirty)
+			|| ((!self.moved.is_empty() || self.cursor_dirty)
 				&& self.pointer.is_some()
 				&& self.press.is_none()
 				&& !self.window_blurred)
@@ -1589,18 +1586,15 @@ pub(crate) fn callbacks_pending(doc: &Document) -> bool {
 /// the pointer and the wheel there.
 type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Hits;
 
-/// The affected region of a change, when both its old and new footprints
-/// are known in viewport coordinates.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct HoverMove {
-	pub(crate) node:   NodeId,
-	pub(crate) inside: bool,
-	pub(crate) bounds: Option<crate::gfx::Rect>,
+/// Where changes to a node could reach the stationary pointer. Changes to
+/// the whole box include changes to its contents; the converse is not true.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HoverMove {
+	/// The box itself or its descendants.
+	Box,
+	/// Only content inside the box.
+	Inside,
 }
-
-/// Moved nodes [`InputState::moved`] keeps; beyond, the next hover update
-/// hit-tests wherever the pointer is.
-const MAX_MOVED: usize = 1024;
 
 impl InputState {
 	/// `node`'s box or subtree moved or changed (layout moved it or it
@@ -1614,25 +1608,37 @@ impl InputState {
 	/// changed): the next [`Ui::update_hover`] hit-tests again if the pointer
 	/// is where its descendants may paint (inside it when it clips).
 	pub(crate) fn moved_inside(&mut self, node: NodeId) {
-		self.note(HoverMove { node, inside: true, bounds: None });
+		self.note(node, HoverMove::Inside);
 	}
 
 	/// Records the union of a box's old and new hit bounds, or `None` when
 	/// they cannot be bounded without walking its whole subtree.
 	pub(crate) fn moved_within(&mut self, node: NodeId, bounds: Option<crate::gfx::Rect>) {
-		self.note(HoverMove { node, inside: false, bounds });
+		let Some(p) = self.pointer else { return };
+		// A footprint is supplied only when it encloses *both* positions
+		// and every descendant that can take a hit. Real pointer movement
+		// hits afresh; a release at a new position also invalidates hover.
+		if bounds.is_some_and(|r| {
+			p.x < r.x || p.y < r.y || p.x > r.right() || p.y > r.bottom()
+		}) {
+			return;
+		}
+		self.note(node, HoverMove::Box);
 	}
 
-	/// The end of the move log while there is a pointer to track.
-	pub(crate) fn hover_move_end(&self) -> Option<usize> {
-		(self.pointer.is_some() && !self.moved_all).then_some(self.moved.len())
+	/// Whether a movement could need a footprint.
+	pub(crate) const fn tracks_hover(&self) -> bool {
+		self.pointer.is_some()
 	}
 
-	/// Narrows a move only if it appended a new note. An earlier unbounded
-	/// change for this node (e.g. a restyle) must stay unbounded.
-	pub(crate) fn limit_hover_move(&mut self, at: usize, bounds: crate::gfx::Rect) {
-		if let Some(note) = self.moved.get_mut(at) {
-			note.bounds = Some(bounds);
+	/// A freed node can no longer reach the pointer. Unlinking its subtree
+	/// already noted the parent it left.
+	pub(crate) fn forget_hover_move(&mut self, node: NodeId) {
+		if !self.moved.is_empty() {
+			self.moved.remove(&node);
+		}
+		if self.hovered == Some(node) || self.hovered_pseudo == Some(node) {
+			self.cursor_dirty = true;
 		}
 	}
 
@@ -1653,25 +1659,20 @@ impl InputState {
 	}
 
 	/// Notes `change` for the next [`Ui::update_hover`].
-	fn note(&mut self, change: HoverMove) {
-		if self.pointer.is_none() {
-			return;
-		}
-		if self.moved_all || self.moved.last() == Some(&change) {
-			return;
-		}
-		if self.moved.len() < MAX_MOVED {
-			self.moved.push(change);
-		} else {
-			self.moved.clear();
-			self.moved_all = true;
+	fn note(&mut self, node: NodeId, change: HoverMove) {
+		if self.pointer.is_some() {
+			// Coalesce by live node, not by event count. A wheel hold or
+			// blurred window may accumulate many frames before evaluation.
+			let pending = self.moved.entry(node).or_insert(change);
+			if change == HoverMove::Box {
+				*pending = change;
+			}
 		}
 	}
 
 	/// Hover is up to date with every move so far.
 	fn hover_settled(&mut self) {
 		self.moved.clear();
-		self.moved_all = false;
 		self.cursor_dirty = false;
 	}
 
@@ -1697,8 +1698,13 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 		doc.input.hover_settled();
 		return false;
 	};
+	// An extension or the host's frame completion hook can have written
+	// after fit. Never query an order for pending style or layout.
+	if doc.needs_flush() {
+		doc.flush();
+	}
 	let input = &doc.input;
-	let geometry_dirty = !input.moved.is_empty() || input.moved_all;
+	let geometry_dirty = !input.moved.is_empty();
 	let cursor_dirty = input.cursor_dirty;
 	if input.press.is_some() || input.window_blurred || (!geometry_dirty && !cursor_dirty) {
 		return false;
@@ -1714,7 +1720,10 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 		doc.wake_at(until);
 		return false;
 	}
-	let detached = doc.input.hovered.is_some_and(|h| !doc.is_attached(h));
+	let detached = [input.hovered, input.hovered_pseudo]
+		.into_iter()
+		.flatten()
+		.any(|h| !doc.is_attached(h));
 	if !geometry_dirty && !detached {
 		doc.input.cursor_dirty = false;
 		pointer::update_cursor(doc, pos);
@@ -1722,8 +1731,11 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	}
 	let mut seen = std::mem::take(&mut doc.input.moved_seen);
 	let input = &doc.input;
-	let stale =
-		detached || input.moved_all || crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
+	// The old target is evidence, too: its former hit region need no
+	// longer be inside the current clips after a reparent or restyle.
+	let stale = detached
+		|| input.hover_chain.iter().any(|n| input.moved.contains_key(n))
+		|| crate::paint::shows_moves(doc, &input.moved, pos, &mut seen);
 	doc.input.moved_seen = seen;
 	doc.input.hover_settled();
 	if !stale {
@@ -1734,15 +1746,18 @@ fn update_hover<A: HasUi>(app: &mut A, hit_test: HitTest<'_>) -> bool {
 	}
 	let hit = pointer::target(doc, hit_test(doc, pos.x, pos.y).pointer);
 	let before = doc.input.hovered;
-	pointer::hover(app, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
-	dispatch::flush_pending(app);
+	let generation = doc.generation();
+	let entered = pointer::hover(app, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
+	let pending = dispatch::flush_pending(app);
 	let doc: &mut Document = app.ui();
-	pointer::update_cursor(doc, pos);
-	if before == hit {
-		return false;
+	// Reparenting the same target can change the hovered chain and enter
+	// handlers just as a new target does.
+	let changed = before != hit || entered || pending || generation != doc.generation();
+	if changed {
+		doc.flush();
 	}
-	doc.flush();
-	true
+	pointer::update_cursor(doc, pos);
+	changed
 }
 
 /// [`Ui::handle_input`] with an injectable hit test.
@@ -2004,9 +2019,9 @@ impl<A: HasUi> Ui<A> {
 	/// (outside the overflow clip of the nearest clipping ancestor of every
 	/// such change) while the hovered element stays in the document, and
 	/// held while a wheel scroll goes on (a wake-up asks
-	/// for the frame it pauses in). Returns whether the hovered element
-	/// changed (style is flushed again then; the caller should request another
-	/// frame).
+	/// for the frame it pauses in). Returns whether the hovered chain changed
+	/// or a boundary handler ran (style is flushed again then; the caller
+	/// should request another frame).
 	pub fn update_hover(app: &mut A) -> bool {
 		update_hover(app, &crate::paint::hits)
 	}

@@ -48,7 +48,7 @@ mod turn;
 use stencil_ui::NodeId;
 use stencil_window::grammar::Grammar;
 
-use self::face::{Face, Taking};
+use self::face::{Face, Request, Taking};
 pub use self::pile::{dodge, lift};
 use super::{Tern, deck, stage, standing::Group};
 use crate::{
@@ -167,7 +167,9 @@ pub struct View {
 	/// Captures under way.
 	taking:  Vec<Taking>,
 	/// Panes whose faces wait for a capture, in order.
-	due:     Vec<u64>,
+	due:     Vec<Request>,
+	/// Next quiet-frame check after an input hold (document ms).
+	quiet_at: f64,
 	/// The last capture's token.
 	token:   u64,
 	/// A card of the pile is turning ([`turn::show`]).
@@ -215,13 +217,11 @@ pub fn park_focused(app: &mut Tern) {
 /// Parks pane `pane`: its face is taken from the stage as it shows now,
 /// then its card joins the pile.
 pub fn park(app: &mut Tern, pane: u64) {
-	if app.session.parked(pane) {
-		return;
-	}
-	face::take(app, pane);
 	if !app.session.park_pane(pane) {
 		return;
 	}
+	// The stage still has its live geometry until render.
+	face::take(app, pane);
 	pile::arriving(app, pane);
 	app.render();
 }
@@ -241,13 +241,11 @@ pub fn deal(app: &mut Tern, pane: u64) {
 /// as it leaves the stage. False when the session refuses.
 pub fn deal_onto(app: &mut Tern, pane: u64, target: u64, place: Place) -> bool {
 	let swap = place == Place::Swap;
-	if swap {
-		face::take(app, target);
-	}
 	if !app.session.move_pane(pane, target, place) {
 		return false;
 	}
 	if swap {
+		face::take(app, target);
 		pile::arriving(app, target);
 	}
 	true
@@ -297,20 +295,13 @@ pub fn tick(app: &mut Tern, now: f64) -> bool {
 /// Structural render: forgets faces of panes no longer parked, syncs the
 /// pile and an open hand.
 pub fn sync(app: &mut Tern) {
-	let parked: Vec<u64> = app
-		.session
-		.spaces
-		.iter()
-		.flat_map(|s| s.park.cards())
-		.collect();
-	app.park.faces.retain(|f| parked.contains(&f.pane));
-	app.park.due.retain(|p| parked.contains(p));
+	let session = &app.session;
+	app.park.faces.retain(|f| session.parked(f.pane));
+	app.park.due.retain(|r| session.parked(r.pane));
+	face::cancel_unparked(app);
 	// A face waiting for its pane's screen: the render that brings it may
 	// change nothing a frame would be drawn for.
-	if !app.park.due.is_empty() {
-		let now = app.ui.now;
-		app.ui.wake_at(now);
-	}
+	face::wake_queued(app);
 	pile::sync(app);
 	if app.park.hand.raised() {
 		if app.session.park().is_empty() {
@@ -525,6 +516,9 @@ mod tests {
 		assert_eq!(leaves(&app), [left], "the split closed");
 		assert_eq!(app.session.park().cards().collect::<Vec<_>>(), [right]);
 		assert!(app.session.pane(right).is_some(), "its program runs on");
+		let root = app.stage.pane_root(right).expect("parked pane");
+		assert!(app.ui.has_class(root, "pk-parked"));
+		assert_eq!(app.ui.query_all(".tn-body.sf-paused").unwrap().len(), 1);
 
 		Command::ParkedPanes.run(&mut app);
 		assert!(app.park.hand.raised(), "the hand rises");
@@ -535,6 +529,9 @@ mod tests {
 		assert_eq!(leaves(&app), [left, right]);
 		assert_eq!(app.session.focus_id(), Some(right));
 		assert!(app.session.park().is_empty());
+		assert!(!app.ui.has_class(root, "pk-parked"));
+		assert!(!app.ui.has_class(root, "pk-capture"), "the in-flight take was retired");
+		assert!(app.ui.query_all(".tn-body.sf-paused").unwrap().is_empty());
 	}
 
 	/// The raised hand keeps the keys through renders: the focused pane

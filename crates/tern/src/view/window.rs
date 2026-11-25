@@ -1060,6 +1060,7 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
+		self.stage.begin_tick();
 		let launching = self.launch.frames < 2;
 		if launching {
 			// The first frame is this one's predecessor: start the shells.

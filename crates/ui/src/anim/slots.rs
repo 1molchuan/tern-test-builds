@@ -579,7 +579,7 @@ fn slot_tick(doc: &mut Document, node: NodeId, drives: Drives) {
 	} else {
 		None
 	};
-	let tracks_hover = drives.transform && doc.input.hover_move_end().is_some();
+	let tracks_hover = drives.transform && doc.input.tracks_hover();
 	let envelope = if tracks_hover {
 		proof.filter(|(_, hit)| *hit).and_then(|(bounds, _)| {
 			let parent = layout::layout_parent(doc, node)?;

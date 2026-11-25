@@ -102,7 +102,7 @@ impl Motion {
 			hover_head:           false,
 			last_mouse:           None,
 			last_input_at:        0.0,
-			last_nearby_mouse_at: 0.0,
+			last_nearby_mouse_at: f64::NEG_INFINITY,
 			last_frame_at:        None,
 			speech_until:         0.0,
 			transient_speech:     None,
@@ -152,7 +152,7 @@ impl Pet {
 		}
 
 		self.state.time = now;
-		if now > self.motion.speech_until {
+		if now >= self.motion.speech_until {
 			self.motion.transient_speech = None;
 			self.motion.transient_kind = SpeechKind::Notice;
 			self.clear_speech();
@@ -202,27 +202,29 @@ impl Pet {
 		self.update_purr(now, moved, view_mouse, cat_rect);
 		self.update_curiosity(now, mouse, center, moved);
 		self.update_knead(now);
+		if self.motion.pending_wake_stretch {
+			self.motion.pending_wake_stretch = false;
+			self.run_stretch_sequence();
+		}
 
 		let m = &self.motion;
 		let s = &self.state;
 		self.motion.tier = frame_rate_tier(&TierInputs {
 			now,
 			last_nearby_mouse_at: m.last_nearby_mouse_at,
+			tracking: moved || m.tracking.settling(),
 			jumping: m.jump.is_running(),
 			reacting: m.reaction.is_running(),
 			stretch_in_progress: m.stretch.in_progress(),
 			hunting: s.hunting,
 			hunting_return: s.hunting_return,
 			pose: s.pose,
-			pose_release_at: m.pose.release_at(),
+			unrolling: s.pose == PetPose::Scroll && s.scroll_progress < 1.0,
+			dragging: self.drag.is_some(),
 			mochi_stretch_active: s.mochi_stretch_active,
 			chain_activity: m.chain.activity(),
 			sleeping: m.sleep.sleeping(),
 		});
-		if self.motion.pending_wake_stretch {
-			self.motion.pending_wake_stretch = false;
-			self.run_stretch_sequence();
-		}
 	}
 
 	/// The scheduled stretch sequence (Swift's timer): the stretch pose

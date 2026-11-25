@@ -130,6 +130,18 @@ impl View {
 			.unwrap_or_else(|changed| changed)
 	}
 
+	/// Whether a host that already synced this view in the current frame
+	/// must do so again despite unchanged surface, environment and clock:
+	/// a local edit, queued action, fault or reload still needs applying.
+	pub fn sync_pending(&self) -> bool {
+		let st = self.st.borrow();
+		self.reload.get()
+			|| matches!(st.fault, Fault::Pending(_))
+			|| st.dirty
+			|| st.look.force
+			|| !st.pointer.acts.is_empty()
+	}
+
 	/// [`View::sync`], panics unguarded.
 	///
 	/// Idle when the document and the host's inputs are as the last sync

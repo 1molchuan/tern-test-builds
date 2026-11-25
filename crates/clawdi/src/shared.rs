@@ -5,9 +5,8 @@
 //! The pet, the pattern editor and the reminders window each hold a
 //! [`Shared<Data>`](stencil_window::Shared). Every change goes through
 //! [`Shared::update`](stencil_window::Shared::update), which bumps
-//! [`Shared::revision`](stencil_window::Shared::revision); the pet compares
-//! it on its next tick to pick the change up (it ticks continuously while
-//! visible). Headless sessions keep everything in memory, starting from the
+//! [`Shared::revision`](stencil_window::Shared::revision) and wakes the pet,
+//! even between animation frames. Headless sessions start from in-memory
 //! defaults, so goldens never read or write the user's files.
 
 use std::fs;

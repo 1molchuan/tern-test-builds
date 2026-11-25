@@ -161,6 +161,10 @@ impl Default for NodeStyle {
 struct NodeCache {
 	/// The element has been styled at least once.
 	styled:            bool,
+	/// A demand read published this node without visiting its children. Its
+	/// child inputs share the deferred plan, but are not a reveal (no fresh
+	/// animations). The frame replays them with its other pending changes.
+	refresh_children:  bool,
 	/// Opt-in boundary: descendants may retain their last-resolved styles
 	/// while this element is `display: none`.
 	defer_hidden:      bool,
@@ -1006,6 +1010,8 @@ struct Walk {
 	subjects:             Vec<(Subject, NodeId)>,
 	/// The hidden boundary requested by an explicit style read.
 	resolve:              Option<NodeId>,
+	/// Publish only the current element; leave changes below it for the frame.
+	reading_path:         bool,
 	/// An element stopped being `display: none`.
 	revealed:             bool,
 	/// Styled elements that became `display: none`.
@@ -1228,8 +1234,8 @@ pub(crate) fn restyle(doc: &mut Document) {
 	restyle_for(doc, None);
 }
 
-fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
-	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
+/// Takes and prepares the reusable cascade state for either kind of walk.
+fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 	// Longhands registered since the last restyle: styles computed from now
 	// on start from groups that hold them ([`groups`]).
 	let initial = initial_style();
@@ -1238,8 +1244,6 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		doc.styles.initial = initial;
 		doc.extensions.refresh_undeclared();
 	}
-	doc.styles.dirty = false;
-	let full = std::mem::take(&mut doc.styles.full);
 	let mut walk = std::mem::take(&mut doc.styles.walk);
 	let registrations = css::registrations();
 	if full
@@ -1254,6 +1258,14 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	}
 	walk.bloom.ensure(doc.styles.deps.bloom_values);
 	walk.subjects.clear();
+	walk
+}
+
+fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
+	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
+	doc.styles.dirty = false;
+	let full = std::mem::take(&mut doc.styles.full);
+	let mut walk = begin_walk(doc, full);
 	walk.resolve = resolve;
 	let root = doc.root();
 	let pass = Pass {
@@ -1345,12 +1357,93 @@ impl Document {
 		restyle_for(self, Some(root));
 	}
 
-	/// [`Self::resolve_styles`] only when a pending change may reach `node`
-	/// or one of its ancestors ([`may_restyle`]): what a text update reads
-	/// from them is current afterwards, and a pending change elsewhere stays
-	/// batched.
+	/// Publishes pending computed styles on the path to `node`, without
+	/// laying out or draining unrelated dirty branches. Use [`Self::resolve_styles`]
+	/// when the read includes its whole subtree.
 	pub fn resolve_pending_styles(&mut self, node: NodeId) {
-		if self.styles_pending(node) {
+		if !self.styles_pending(node) {
+			return;
+		}
+		let path: SmallVec<[NodeId; 16]> = self.inclusive_ancestors(node).collect();
+		if path.last().copied() != Some(self.root()) {
+			return;
+		}
+		// Hidden retention replays omitted inputs and starts or parks animations
+		// together. Generated nodes are synchronized by their host's cascade.
+		if path.iter().any(|&id| {
+			let n = &self.nodes[id];
+			n.pseudo.is_some()
+				|| n.style.cache.deferred
+				|| n.style.cache.deferred_move
+				|| n.style.cache.resume_animation
+				|| hides(&self.nodes, id)
+		}) {
+			self.resolve_styles(node);
+			return;
+		}
+		let full = self.styles.full;
+		let mut walk = begin_walk(self, full);
+		// Like a frame cascade, don't re-enter the same dirty pass from an
+		// extension notified while publishing a computed style.
+		self.styles.dirty = false;
+		walk.reading_path = true;
+		walk.resolve = None;
+		let mut pass = Pass {
+			full,
+			rematch: full,
+			recascade: full,
+			parent_changed: full,
+			..Pass::default()
+		};
+		let mut placement = false;
+		for &id in path.iter().rev() {
+			let n = &self.nodes[id];
+			if pass.rematch
+				|| pass.recascade
+				|| (pass.parent_changed && n.is_text())
+				|| !walk.subjects.is_empty()
+				|| !n.style.cache.styled
+				|| n.dirty.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
+			{
+				let _ = enter(self, id, pass, &mut walk);
+			}
+			// Structural selectors match the live DOM, not the frame's old
+			// sibling hashes. If the siblings change *back* before that frame,
+			// it must still revisit styles sampled under this interim order.
+			if placement {
+				self.nodes[id].dirty.insert(Dirty::STYLE);
+			}
+			let n = &self.nodes[id];
+			let cache = &n.style.cache;
+			placement |=
+				cache.children_marked && (self.styles.uses_position || self.styles.uses_siblings);
+			for (subject, root) in &cache.deferred_subjects {
+				push_subject(&mut walk.subjects, subject, *root);
+			}
+			let change = cache.deferred_change;
+			pass = Pass {
+				full: pass.full,
+				rematch: placement || pass.rematch || cache.deferred_rematch,
+				recascade: pass.full || change.inherit,
+				parent_changed: pass.full || change.changed,
+				prune: change.prune,
+				vars: change.vars,
+				..Pass::default()
+			};
+			if !n.is_text() {
+				walk.bloom.push(n);
+			}
+		}
+		if placement {
+			request_resolution(self, node);
+		}
+		walk.reading_path = false;
+		self.styles.dirty = true;
+		let visibility_changed = walk.revealed || !walk.hid.is_empty();
+		self.styles.walk = walk;
+		// A display change has document-wide animation lifecycle work, even
+		// for clean descendants. Consume it via the ordinary pipeline.
+		if visibility_changed {
 			self.resolve_styles(node);
 		}
 	}
@@ -1567,7 +1660,10 @@ pub(crate) fn may_restyle(doc: &Document, node: NodeId) -> bool {
 			let cache = &n.style.cache;
 			n.dirty
 				.intersects(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED)
-				|| cache.children_marked
+				|| (id != node
+					&& (cache.refresh_children
+						|| (cache.children_marked
+							&& (doc.styles.uses_position || doc.styles.uses_siblings))))
 				|| cache.deferred
 				|| cache.deferred_move
 		})
@@ -1737,7 +1833,7 @@ fn defer_children(
 	let n = &doc.nodes[node];
 	let has_children = !n.children.is_empty();
 	let cache = &mut doc.nodes[node].style.cache;
-	if !cache.deferred {
+	if !cache.deferred && !cache.refresh_children {
 		cache.deferred_display = plan.display;
 	}
 	cache.deferred = has_children;
@@ -2242,7 +2338,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	{
 		// Nothing here or below is dirty; only active subjects reach below,
 		// and only those that can match that deep.
-		if n.pseudo.is_none() && reach_below(doc, node, &walk.subjects) {
+		if !walk.reading_path && n.pseudo.is_none() && reach_below(doc, node, &walk.subjects) {
 			let subjects = walk.subjects.len();
 			let deferred = DeferredPlan {
 				full:    false,
@@ -2525,6 +2621,38 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		sync_generated(doc, node);
 	}
 
+	if walk.reading_path {
+		// Publish this element normally (including transitions, extension
+		// notifications and layout invalidation), but not its subtree. Keep
+		// existing sparse descendant marks and sibling placement bookkeeping.
+		// An incoming rematch is already pending at its source. Don't turn
+		// examining a path under provisional sibling selectors into a full
+		// subtree rematch at every element along it.
+		let local_rematch = rematch_children && (!pass.rematch || style_dirty);
+		let n = &mut doc.nodes[node];
+		n.dirty.remove(Dirty::STYLE | Dirty::CASCADE | Dirty::ANIMATED);
+		if !n.children.is_empty()
+			&& (local_rematch || walk.subjects.len() > subjects || change.changed)
+		{
+			let cache = &mut n.style.cache;
+			if !cache.refresh_children {
+				cache.deferred_display = display_before;
+			}
+			cache.refresh_children = true;
+			cache.deferred_rematch |= local_rematch;
+			cache.deferred_change = cache.deferred_change.then(change);
+			for (subject, root) in &walk.subjects[subjects..] {
+				push_subject(&mut cache.deferred_subjects, subject, *root);
+			}
+			n.dirty.insert(Dirty::DESCENDANT);
+		}
+		if n.style.computed.is(Property::Display, Keyword::ListItem)
+			&& let Some(parent) = n.parent
+		{
+			doc.nodes[parent].style.cache.lists = true;
+		}
+		return None;
+	}
 	let deferred = DeferredPlan {
 		full: pass.full,
 		rematch: rematch_children,
@@ -2539,13 +2667,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let display = doc.nodes[node].style.computed.keyword(Property::Display);
 	let cache = &mut doc.nodes[node].style.cache;
 	let replay = std::mem::take(&mut cache.deferred);
+	let sampled = std::mem::take(&mut cache.refresh_children);
 	let replay_full = std::mem::take(&mut cache.deferred_full);
 	let replay_rematch = std::mem::take(&mut cache.deferred_rematch);
 	let replay_change = std::mem::take(&mut cache.deferred_change);
 	let replay_dirty = std::mem::take(&mut cache.deferred_dirty);
 	let replay_subjects = std::mem::take(&mut cache.deferred_subjects);
 	let previous_display = cache.deferred_display.take();
-	if replay && !replay_full {
+	if (replay || sampled) && !replay_full {
 		// The children last resolved under the style before the first omitted
 		// change: they take everything changed since as one change.
 		change = replay_change.then(change);
@@ -2555,7 +2684,11 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			// read while hidden publishes blockification under `none`).
 			let i = Property::Display.index();
 			if previous_display == display {
-				prune[i / 64] &= !(1 << (i % 64));
+				// A path read may have published the intermediate display to
+				// some children. They must blockify again if it changed back.
+				if !sampled {
+					prune[i / 64] &= !(1 << (i % 64));
+				}
 			} else {
 				prune[i / 64] |= 1 << (i % 64);
 			}

@@ -11,6 +11,8 @@ use crate::state::TrackingOffsets;
 pub struct CursorTracking {
 	/// Continuous eased offsets; only the returned copy is quantized.
 	offsets: TrackingOffsets,
+	/// At least one visible offset hasn't reached its final bucket yet.
+	settling: bool,
 }
 
 impl CursorTracking {
@@ -23,6 +25,11 @@ impl CursorTracking {
 	/// Quantizes `value` to whole eighths (device pixels of the 8× pose grid).
 	pub fn quantize(value: f64) -> f64 {
 		(value * 8.0).round() / 8.0
+	}
+
+	/// Another sample may still visibly move a layer with a stationary cursor.
+	pub const fn settling(&self) -> bool {
+		self.settling
 	}
 
 	/// Eases the rig toward `mouse` over `elapsed` seconds (capped at 0.1 s so
@@ -51,12 +58,18 @@ impl CursorTracking {
 		o.body = ease(o.body, nx * 0.7, ny * 0.7, 0.09, ticks);
 		// Quantize the output only: quantizing the eased state in place would
 		// feed rounded values back into the ease and stall it below target.
-		TrackingOffsets {
+		let visible = TrackingOffsets {
 			pupils: quantize_point(o.pupils),
 			eyes:   quantize_point(o.eyes),
 			face:   quantize_point(o.face),
 			body:   quantize_point(o.body),
-		}
+		};
+		let direction = DVec2::new(nx, ny);
+		self.settling = visible.pupils != quantize_point(direction * 1.6)
+			|| visible.eyes != quantize_point(direction * 0.8)
+			|| visible.face != quantize_point(direction * 2.2)
+			|| visible.body != quantize_point(direction * 0.7);
+		visible
 	}
 }
 
@@ -64,7 +77,11 @@ impl CursorTracking {
 /// compounded over `ticks`.
 fn ease(current: DVec2, x: f64, y: f64, amount: f64, ticks: f64) -> DVec2 {
 	let step = 1.0 - (1.0 - amount).powf(ticks);
-	current + (DVec2::new(x, y) - current) * step
+	let target = DVec2::new(x, y);
+	let next = current + (target - current) * step;
+	// At a bucket boundary the asymptote can stop one ulp short. Finish
+	// there too, rather than keeping frames alive for an unreachable bucket.
+	if ticks > 0.0 && next == current { target } else { next }
 }
 
 /// Both coordinates of `point` through [`CursorTracking::quantize`].

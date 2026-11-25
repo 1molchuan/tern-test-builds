@@ -730,107 +730,172 @@ pub struct Fragment {
 	pub scene:   Scene,
 }
 
-/// One recorded display-list entry.
-#[derive(Clone, Debug)]
-pub enum Cmd {
-	PushLayer(Arc<Layer>),
+/// Inline when solid, otherwise a shared immutable paint in the recording.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PaintRef {
+	Solid(Rgba),
+	Complex(u32),
+}
+
+impl PaintRef {
+	#[inline]
+	pub(crate) fn with<T>(self, scene: &Scene, f: impl FnOnce(&Paint) -> T) -> T {
+		match self {
+			Self::Solid(c) => f(&Paint::Solid(c)),
+			Self::Complex(id) => f(scene.data.paint(id)),
+		}
+	}
+}
+
+/// Ordinary boxes need only one radius. Preserve even signed zero and NaN
+/// payloads when deciding whether all eight components can share a value.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Corners {
+	All(f32),
+	Full(u32),
+}
+
+impl Corners {
+	#[inline]
+	pub(crate) fn get(self, scene: &Scene) -> Radii {
+		match self {
+			Self::All(r) => Radii::all(r),
+			Self::Full(id) => *scene.data.corners(id),
+		}
+	}
+}
+
+/// A `Range<usize>` without the iterator state/API, so it can be `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Span {
+	start: usize,
+	end: usize,
+}
+
+impl Span {
+	pub(crate) const fn range(self) -> Range<usize> { self.start..self.end }
+
+	fn shift(&mut self, by: usize) {
+		self.start += by;
+		self.end += by;
+	}
+}
+
+/// The hot command stream owns no resources. In particular appending it is a
+/// slice copy, and clearing it never dispatches on the recorded variants.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Cmd {
+	PushLayer(u32),
 	PopLayer,
 	PushClip(Rect, Radii),
 	PopClip,
-	/// Filled curves in local user coordinates.
-	FillPath {
-		path:      crate::Path,
-		rule:      crate::FillRule,
-		transform: stencil_math::Affine2,
-		paint:     Paint,
-	},
-	/// A geometric stroke, expanded only at final device resolution.
-	StrokePath {
-		path:       crate::Path,
-		stroke:     Arc<tiny_skia::Stroke>,
-		stroke_key: u64,
-		transform:  stencil_math::Affine2,
-		paint:      Paint,
-	},
-	/// A curved clip, balanced by `PopClip`.
-	PushPathClip {
-		path:      crate::Path,
-		rule:      crate::FillRule,
-		transform: stencil_math::Affine2,
-	},
-	FillShape {
-		shape: ShapeSet,
-		paint: Paint,
-	},
-	GlyphsEffects {
-		range:   Range<usize>,
-		effects: Range<usize>,
-		paint:   Paint,
-	},
-	Fill {
-		rect:  Rect,
-		radii: Radii,
-		paint: Paint,
-	},
-	Border {
-		rect:   Rect,
-		radii:  Radii,
-		widths: Insets,
-		colors: [Rgba; 4],
-		styles: [LineStyle; 4],
-	},
-	Ring {
-		rect:  Rect,
-		radii: Radii,
-		width: f32,
-		paint: Paint,
-	},
-	Shadow {
-		rect:   Rect,
-		radii:  Radii,
-		shadow: Shadow,
-	},
-	Glyphs {
-		range: Range<usize>,
-		paint: Paint,
-	},
-	/// Immutable embedded pixels or an isolated SVG effect, evaluated lazily.
-	SvgRaster {
-		source:    Arc<crate::svg::DeferredSvg>,
-		transform: stencil_math::Affine2,
-	},
-	Image {
-		rect:     Rect,
-		radii:    Radii,
-		image:    ImageId,
-		opacity:  f32,
-		sampling: Sampling,
-	},
-	Mask {
-		rect:  Rect,
-		mask:  ImageId,
-		paint: Paint,
-	},
-	/// An external render node's output over `rect`, clipped to `radii`.
+	FillPath { path: u32, rule: crate::FillRule, paint: PaintRef },
+	StrokePath { path: u32, stroke: u32, paint: PaintRef },
+	PushPathClip { path: u32, rule: crate::FillRule },
+	FillShape { shape: u32, paint: PaintRef },
+	GlyphsEffects { range: Span, effects: Span, paint: PaintRef },
+	Fill { rect: Rect, radii: Corners, paint: PaintRef },
+	Border { rect: Rect, radii: Radii, style: u32 },
+	Ring { rect: Rect, radii: Corners, width: f32, paint: PaintRef },
+	Shadow { rect: Rect, radii: Radii, shadow: u32 },
+	Glyphs { range: Span, paint: PaintRef },
+	SvgRaster { source: u32, transform: stencil_math::Affine2 },
+	Image { rect: Rect, radii: Corners, image: ImageId, opacity: f32, sampling: Sampling },
+	Mask { rect: Rect, mask: ImageId, paint: PaintRef },
 	#[cfg(feature = "custom-gpu")]
-	Node {
-		rect:  Rect,
-		radii: Radii,
-		node:  crate::node::NodeRef,
-	},
-	Stroke {
-		points:     Range<usize>,
-		width:      f32,
-		paint:      Paint,
-		dash:       Option<Dash>,
-		round_caps: bool,
-	},
-	/// A retained recording's local `[0, 0, size]` mapped onto `rect`; its
-	/// scene (and the image leases it holds) live as long as the `Arc`.
-	Fragment {
-		rect:     Rect,
-		fragment: Arc<Fragment>,
-	},
+	Node { rect: Rect, radii: Radii, node: u32 },
+	Stroke { points: Span, width: f32, paint: PaintRef, dash: Option<u32>, round_caps: bool },
+	Fragment { rect: Rect, fragment: u32 },
+}
+
+const _: () = assert!(std::mem::size_of::<Cmd>() <= 64);
+
+/// The payload arrays have identical ownership/relocation rules. Keep their
+/// origin, capacity reservation and both append paths together: a new arena
+/// cannot accidentally keep data from a previous recording after `clear`.
+macro_rules! arenas {
+	($( $(#[$attr:meta])* $field:ident : $ty:ty ),+ $(,)?) => {
+		#[derive(Clone, Default, Debug)]
+		struct Buffers { $( $(#[$attr])* $field: Vec<$ty>, )+ }
+
+		// Most small retained chunks have only inline boxes and glyphs. Don't
+		// put a dozen empty Vec headers into each of them.
+		#[derive(Clone, Default)]
+		pub(crate) struct Arenas(Option<Box<Buffers>>);
+
+		impl fmt::Debug for Arenas {
+			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+				match self.0.as_deref() {
+					Some(b) => fmt::Debug::fmt(b, f),
+					None => fmt::Debug::fmt(&Buffers::default(), f),
+				}
+			}
+		}
+
+		#[derive(Default, PartialEq)]
+		struct Bases { $( $(#[$attr])* $field: usize, )+ }
+
+		impl Arenas {
+			#[inline]
+			fn write(&mut self) -> &mut Buffers { self.0.get_or_insert_with(Box::default) }
+
+			fn bases(&self) -> Bases {
+				self.0.as_ref().map_or_else(Bases::default, |b| Bases {
+					$( $(#[$attr])* $field: b.$field.len(), )+
+				})
+			}
+			fn clear(&mut self) {
+				if let Some(b) = self.0.as_mut() { $( $(#[$attr])* b.$field.clear(); )+ }
+			}
+			fn reserve_like(&mut self, other: &Self) {
+				if let Some(src) = other.0.as_ref() {
+					let dst = self.write();
+					$( $(#[$attr])* dst.$field.reserve_exact(src.$field.len()); )+
+				}
+			}
+			fn append(&mut self, other: &mut Self) {
+				if let Some(src) = other.0.as_mut() {
+					let dst = self.write();
+					$( $(#[$attr])* dst.$field.append(&mut src.$field); )+
+				}
+			}
+			fn append_cached(&mut self, other: &Self) {
+				if let Some(src) = other.0.as_ref() {
+					let dst = self.write();
+					$( $(#[$attr])* dst.$field.extend_from_slice(&src.$field); )+
+				}
+			}
+			$( $(#[$attr])* #[inline] pub(crate) fn $field(&self, id: u32) -> &$ty {
+				&self.0.as_ref().expect("command references an arena").$field[id as usize]
+			} )+
+		}
+	};
+}
+
+arenas! {
+	paint: Arc<Paint>,
+	corners: Radii,
+	layer: Arc<Layer>,
+	path: (crate::Path, stencil_math::Affine2),
+	stroke: (Arc<tiny_skia::Stroke>, u64),
+	shape: ShapeSet,
+	border: (Insets, [Rgba; 4], [LineStyle; 4]),
+	shadow: Shadow,
+	svg: Arc<crate::svg::DeferredSvg>,
+	fragment: Arc<Fragment>,
+	dash: Arc<Dash>,
+	#[cfg(feature = "custom-gpu")]
+	node: crate::node::NodeRef,
+}
+
+#[inline]
+fn arena_index(len: usize) -> u32 { u32::try_from(len).expect("scene arena exceeds u32") }
+
+#[inline]
+fn store<T>(arena: &mut Vec<T>, value: T) -> u32 {
+	let id = arena_index(arena.len());
+	arena.push(value);
+	id
 }
 
 /// A [`Cmd::Fragment`] of a scene, placed among the scene's own image uses.
@@ -840,6 +905,8 @@ struct Ref {
 	cmd:    u32,
 	/// How many of the scene's own image uses were recorded before it.
 	images: u32,
+	/// Number of own layer slots before this reference.
+	slots: u32,
 }
 
 /// What a scene draws itself and through the fragments it references,
@@ -902,6 +969,9 @@ impl Clone for Stamp {
 #[derive(Clone, Default)]
 pub struct Scene {
 	pub(crate) cmds:          Vec<Cmd>,
+	pub(crate) data:          Arenas,
+	/// Commands containing an arena index or a glyph/effect/point slice.
+	fixups:                   Vec<u32>,
 	pub(crate) glyphs:        Vec<GlyphInstance>,
 	pub(crate) points:        Vec<Vec2>,
 	pub(crate) glyph_effects: Vec<GlyphEffect>,
@@ -919,8 +989,6 @@ pub struct Scene {
 	glyph_runs:               Vec<(Range<usize>, u64)>,
 	/// This scene itself needs write access while planning a deferred SVG.
 	svg_rasters:              bool,
-	/// Whether appending this recording may need to rebase stroke points.
-	has_strokes:              bool,
 	/// Images the scene's own draws and layer filters sample: one entry per
 	/// use, in recording order.
 	images:                   Vec<ImageId>,
@@ -944,6 +1012,7 @@ impl fmt::Debug for Scene {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Scene")
 			.field("cmds", &self.cmds)
+			.field("data", &self.data)
 			.field("glyphs", &self.glyphs)
 			.field("points", &self.points)
 			.field("glyph_effects", &self.glyph_effects)
@@ -966,25 +1035,56 @@ fn run_keys(acc: u64, glyphs: &[GlyphInstance]) -> u64 {
 	glyphs.iter().fold(acc, |acc, g| fold(acc, g.key.0))
 }
 
-/// Shifts `draw`'s payload ranges by where the payloads it indexes landed.
-#[inline]
-const fn rebase_cmd(draw: &mut Cmd, glyphs: usize, effects: usize, points: usize) {
-	match draw {
-		Cmd::Glyphs { range, .. } => {
-			range.start += glyphs;
-			range.end += glyphs;
-		},
-		Cmd::GlyphsEffects { range, effects: span, .. } => {
-			range.start += glyphs;
-			range.end += glyphs;
-			span.start += effects;
-			span.end += effects;
-		},
-		Cmd::Stroke { points: span, .. } => {
-			span.start += points;
-			span.end += points;
-		},
-		_ => {},
+impl Cmd {
+	/// The sparse relocation table omits common boxes with no arena handles.
+	fn needs_fixup(&self) -> bool {
+		!matches!(self,
+			Self::PopLayer | Self::PushClip(..) | Self::PopClip
+			| Self::Fill { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
+			| Self::Ring { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
+			| Self::Image { radii: Corners::All(_), .. }
+			| Self::Mask { paint: PaintRef::Solid(_), .. }
+		)
+	}
+
+	fn relocate(&mut self, b: &Bases, [glyphs, effects_base, points_base]: [usize; 3]) {
+		macro_rules! id {
+			($id:expr, $field:ident) => { *$id = arena_index(*$id as usize + b.$field) };
+		}
+		let paint = |p: &mut PaintRef| {
+			if let PaintRef::Complex(p) = p { id!(p, paint); }
+		};
+		let corners = |r: &mut Corners| {
+			if let Corners::Full(r) = r { id!(r, corners); }
+		};
+		match self {
+			Self::PushLayer(i) => id!(i, layer),
+			Self::PopLayer | Self::PushClip(..) | Self::PopClip => {},
+			Self::FillPath { path, paint: p, .. } => { id!(path, path); paint(p); },
+			Self::StrokePath { path, stroke, paint: p } => { id!(path, path); id!(stroke, stroke); paint(p); },
+			Self::PushPathClip { path, .. } => id!(path, path),
+			Self::FillShape { shape, paint: p } => { id!(shape, shape); paint(p); },
+			Self::Glyphs { range, paint: p } => { range.shift(glyphs); paint(p); },
+			Self::GlyphsEffects { range, effects, paint: p } => {
+				range.shift(glyphs); effects.shift(effects_base); paint(p);
+			},
+			Self::Fill { radii, paint: p, .. } | Self::Ring { radii, paint: p, .. } => {
+				corners(radii); paint(p);
+			},
+			Self::Border { style, .. } => id!(style, border),
+			Self::Shadow { shadow, .. } => id!(shadow, shadow),
+			Self::SvgRaster { source, .. } => id!(source, svg),
+			Self::Image { radii, .. } => corners(radii),
+			Self::Mask { paint: p, .. } => paint(p),
+			#[cfg(feature = "custom-gpu")]
+			Self::Node { node, .. } => id!(node, node),
+			Self::Stroke { points, paint: p, dash, .. } => {
+				points.shift(points_base);
+				if let Some(d) = dash { id!(d, dash); }
+				paint(p);
+			},
+			Self::Fragment { fragment, .. } => id!(fragment, fragment),
+		}
 	}
 }
 
@@ -997,6 +1097,8 @@ impl Scene {
 	/// Removes every command, keeping allocations.
 	pub fn clear(&mut self) {
 		self.cmds.clear();
+		self.data.clear();
+		self.fixups.clear();
 		self.glyphs.clear();
 		self.points.clear();
 		self.glyph_effects.clear();
@@ -1006,7 +1108,6 @@ impl Scene {
 		self.paths.clear();
 		self.glyph_runs.clear();
 		self.svg_rasters = false;
-		self.has_strokes = false;
 		self.images.clear();
 		self.slots.clear();
 		#[cfg(feature = "custom-gpu")]
@@ -1014,6 +1115,29 @@ impl Scene {
 		self.reach = OnceLock::new();
 		self.stamp.forget();
 		self.cached_hashes.clear();
+	}
+
+	/// Empty recording with room for the same content, when a painter cannot
+	/// reclaim the last recording's buffers because another thread holds it.
+	pub fn empty_like(&self) -> Self {
+		let mut scene = Self::new();
+		scene.cmds.reserve_exact(self.cmds.len());
+		scene.fixups.reserve_exact(self.fixups.len());
+		scene.glyphs.reserve_exact(self.glyphs.len());
+		scene.points.reserve_exact(self.points.len());
+		scene.glyph_effects.reserve_exact(self.glyph_effects.len());
+		scene.leases.reserve_exact(self.leases.len());
+		scene.refs.reserve_exact(self.refs.len());
+		scene.structure.reserve_exact(self.structure.len());
+		scene.paths.reserve_exact(self.paths.len());
+		scene.glyph_runs.reserve_exact(self.glyph_runs.len());
+		scene.images.reserve_exact(self.images.len());
+		scene.slots.reserve_exact(self.slots.len());
+		#[cfg(feature = "custom-gpu")]
+		scene.nodes.reserve_exact(self.nodes.len());
+		scene.data.reserve_like(&self.data);
+		scene.cached_hashes.reserve_like(&self.cached_hashes);
+		scene
 	}
 
 	/// Precomputes content hashes for repeated appends. Hashes inside a chunk's
@@ -1031,51 +1155,48 @@ impl Scene {
 		for lease in &other.leases {
 			self.retain_image(lease);
 		}
-		let [glyphs, effects, points] = self.append_payloads(other);
-		let n = other.cmds.len();
-		if n == 0 {
-			return;
-		}
 		let start = self.cmds.len();
+		let bases = self.data.bases();
+		let offsets = self.append_payloads(other);
+		self.data.append_cached(&other.data);
 		self.cmds.extend_from_slice(&other.cmds);
-		if (glyphs != 0 && !other.glyph_runs.is_empty())
-			|| (effects != 0 && !other.glyph_effects.is_empty())
-			|| (points != 0 && other.has_strokes)
-		{
-			for cmd in &mut self.cmds[start..] {
-				rebase_cmd(cmd, glyphs, effects, points);
-			}
-		}
+		self.append_fixups(start, &other.fixups, &bases, offsets);
 	}
 
 	/// Moves `other`'s commands and payloads here, in recording order, leaving
 	/// `other` empty while keeping its allocations for reuse.
 	///
-	/// Avoids cloning and then dropping every [`Cmd`] when the caller does not
-	/// retain `other`.
+	/// Moves the arena entries instead of cloning their ownership handles.
 	pub fn append(&mut self, other: &mut Self) {
 		for lease in other.leases.drain(..) {
 			if !self.leases.iter().any(|l| Arc::ptr_eq(&l.0, &lease.0)) {
 				self.leases.push(lease);
 			}
 		}
-		let [glyphs, effects, points] = self.append_payloads(other);
-		if (glyphs != 0 && !other.glyph_runs.is_empty())
-			|| (effects != 0 && !other.glyph_effects.is_empty())
-			|| (points != 0 && other.has_strokes)
-		{
-			for cmd in &mut other.cmds {
-				rebase_cmd(cmd, glyphs, effects, points);
-			}
-		}
+		let start = self.cmds.len();
+		let bases = self.data.bases();
+		let offsets = self.append_payloads(other);
+		self.data.append(&mut other.data);
 		self.cmds.append(&mut other.cmds);
+		self.append_fixups(start, &other.fixups, &bases, offsets);
 		other.clear();
+	}
+
+	fn append_fixups(&mut self, start: usize, fixups: &[u32], bases: &Bases, offsets: [usize; 3]) {
+		if fixups.is_empty() { return; }
+		let shift = offsets != [0; 3] || *bases != Bases::default();
+		self.fixups.extend(fixups.iter().map(|&at| {
+			let i = start + at as usize;
+			if shift { self.cmds[i].relocate(bases, offsets); }
+			arena_index(i)
+		}));
 	}
 
 	/// Copies the arenas and indexes shared by both append paths.
 	fn append_payloads(&mut self, other: &Self) -> [usize; 3] {
 		let cmd = self.cmds.len() as u32;
 		let images = self.images.len() as u32;
+		let slots = self.slots.len() as u32;
 		let offsets = [self.glyphs.len(), self.glyph_effects.len(), self.points.len()];
 		if other.cmds.is_empty() {
 			return offsets;
@@ -1091,7 +1212,7 @@ impl Scene {
 			other
 				.refs
 				.iter()
-				.map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images }),
+				.map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images, slots: slots + r.slots }),
 		);
 		self
 			.structure
@@ -1104,7 +1225,6 @@ impl Scene {
 				.map(|(range, hash)| (range.start + glyphs..range.end + glyphs, *hash)),
 		);
 		self.svg_rasters |= other.svg_rasters;
-		self.has_strokes |= other.has_strokes;
 		self.images.extend_from_slice(&other.images);
 		self.slots.extend_from_slice(&other.slots);
 		let changed_reach = !other.images.is_empty() || !other.refs.is_empty();
@@ -1129,6 +1249,7 @@ impl Scene {
 	/// is forgotten and a structural command is indexed.
 	#[inline]
 	fn push(&mut self, cmd: Cmd) {
+		if cmd.needs_fixup() { self.fixups.push(arena_index(self.cmds.len())); }
 		self.stamp.forget();
 		if matches!(
 			cmd,
@@ -1146,11 +1267,10 @@ impl Scene {
 				self.paths.push(self.cmds.len() as u32);
 			},
 			Cmd::Glyphs { range, .. } | Cmd::GlyphsEffects { range, .. } => {
-				let keys = run_keys(0, &self.glyphs[range.clone()]);
-				self.glyph_runs.push((range.clone(), keys));
+				let keys = run_keys(0, &self.glyphs[range.range()]);
+				self.glyph_runs.push((range.range(), keys));
 			},
 			Cmd::SvgRaster { .. } => self.svg_rasters = true,
-			Cmd::Stroke { .. } => self.has_strokes = true,
 			_ => {},
 		}
 		self.cmds.push(cmd);
@@ -1240,7 +1360,7 @@ impl Scene {
 	/// The fragment reference `r` draws.
 	fn referenced(&self, r: Ref) -> Option<&Arc<Fragment>> {
 		match &self.cmds[r.cmd as usize] {
-			Cmd::Fragment { fragment, .. } => Some(fragment),
+			Cmd::Fragment { fragment, .. } => Some(self.data.fragment(*fragment)),
 			_ => None,
 		}
 	}
@@ -1260,7 +1380,7 @@ impl Scene {
 		self.cmds.iter().filter_map(move |cmd| match cmd {
 			Cmd::PushLayer(layer) => {
 				depth += 1;
-				Some((depth - 1, &**layer))
+				Some((depth - 1, self.data.layer(*layer).as_ref()))
 			},
 			Cmd::PopLayer => {
 				depth = depth.saturating_sub(1);
@@ -1275,6 +1395,29 @@ impl Scene {
 		self.slots.iter().copied()
 	}
 
+	/// Own layer slots preceding this scene's last fragment reference.
+	pub(crate) fn slots_to_last_fragment(&self) -> &[crate::SlotId] {
+		&self.slots[..self.refs.last().map_or(0, |r| r.slots as usize)]
+	}
+
+	#[inline]
+	fn paint(&mut self, paint: &Paint) -> PaintRef {
+		match paint {
+			Paint::Solid(c) => PaintRef::Solid(*c),
+			_ => PaintRef::Complex(store(&mut self.data.write().paint, Arc::new(paint.clone()))),
+		}
+	}
+
+	#[inline]
+	fn corners(&mut self, r: Radii) -> Corners {
+		let v = r.tl.x.to_bits();
+		if [r.tl.y, r.tr.x, r.tr.y, r.br.x, r.br.y, r.bl.x, r.bl.y].into_iter().all(|c| c.to_bits() == v) {
+			Corners::All(r.tl.x)
+		} else {
+			Corners::Full(store(&mut self.data.write().corners, r))
+		}
+	}
+
 	/// Starts an offscreen group; commands until [`Self::pop_layer`] are in its
 	/// local px.
 	pub fn push_layer(&mut self, layer: Layer) {
@@ -1284,7 +1427,8 @@ impl Scene {
 			}
 		}
 		self.slots.extend(layer.slot);
-		self.push(Cmd::PushLayer(Arc::new(layer)));
+		let layer = store(&mut self.data.write().layer, Arc::new(layer));
+		self.push(Cmd::PushLayer(layer));
 	}
 
 	/// Ends the innermost group.
@@ -1307,9 +1451,10 @@ impl Scene {
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
 		self
 			.refs
-			.push(Ref { cmd: self.cmds.len() as u32, images: self.images.len() as u32 });
+			.push(Ref { cmd: self.cmds.len() as u32, images: self.images.len() as u32, slots: self.slots.len() as u32 });
 		self.reach = OnceLock::new();
-		self.push(Cmd::Fragment { rect, fragment: fragment.clone() });
+		let fragment = store(&mut self.data.write().fragment, Arc::clone(fragment));
+		self.push(Cmd::Fragment { rect, fragment });
 	}
 
 	/// Command indices of the fragment references, in recording order.
@@ -1362,7 +1507,7 @@ impl Scene {
 	pub(crate) fn collect_nodes(&self, out: &mut Vec<Weak<dyn crate::RenderNode>>) {
 		let own = |at: u32, out: &mut Vec<Weak<dyn crate::RenderNode>>| {
 			if let Cmd::Node { node, .. } = &self.cmds[at as usize] {
-				out.push(Arc::downgrade(&node.0));
+				out.push(Arc::downgrade(&self.data.node(*node).0));
 			}
 		};
 		let mut nodes = self.nodes.iter().peekable();
@@ -1397,7 +1542,9 @@ impl Scene {
 		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
-		self.push(Cmd::FillPath { path: path.clone(), rule, transform, paint: paint.clone() });
+		let path = store(&mut self.data.write().path, (path.clone(), transform));
+		let paint = self.paint(paint);
+		self.push(Cmd::FillPath { path, rule, paint });
 	}
 
 	/// Strokes retained curves with local-space caps, joins, miter and dashes,
@@ -1427,13 +1574,10 @@ impl Scene {
 		transform: stencil_math::Affine2,
 		paint: &Paint,
 	) {
-		self.push(Cmd::StrokePath {
-			path: path.clone(),
-			stroke: Arc::clone(stroke),
-			stroke_key,
-			transform,
-			paint: paint.clone(),
-		});
+		let path = store(&mut self.data.write().path, (path.clone(), transform));
+		let stroke = store(&mut self.data.write().stroke, (Arc::clone(stroke), stroke_key));
+		let paint = self.paint(paint);
+		self.push(Cmd::StrokePath { path, stroke, paint });
 	}
 
 	/// Intersects the clip with retained curves, balanced by [`Self::pop_clip`].
@@ -1443,12 +1587,15 @@ impl Scene {
 		rule: crate::FillRule,
 		transform: stencil_math::Affine2,
 	) {
-		self.push(Cmd::PushPathClip { path: path.clone(), rule, transform });
+		let path = store(&mut self.data.write().path, (path.clone(), transform));
+		self.push(Cmd::PushPathClip { path, rule });
 	}
 
 	/// Fills a retained smooth-union analytic shape.
 	pub fn fill_shape(&mut self, shape: &ShapeSet, paint: &Paint) {
-		self.push(Cmd::FillShape { shape: shape.clone(), paint: paint.clone() });
+		let shape = store(&mut self.data.write().shape, shape.clone());
+		let paint = self.paint(paint);
+		self.push(Cmd::FillShape { shape, paint });
 	}
 
 	/// Draws glyphs with optional per-glyph effects without changing static
@@ -1469,16 +1616,19 @@ impl Scene {
 		self
 			.glyph_effects
 			.extend_from_slice(&effects[..effects.len().min(glyphs.len())]);
+		let paint = self.paint(paint);
 		self.push(Cmd::GlyphsEffects {
-			range:   start..self.glyphs.len(),
-			effects: effect_start..self.glyph_effects.len(),
-			paint:   paint.clone(),
+			range: Span { start, end: self.glyphs.len() },
+			effects: Span { start: effect_start, end: self.glyph_effects.len() },
+			paint,
 		});
 	}
 
 	/// Fills a rounded rect.
 	pub fn fill(&mut self, rect: Rect, radii: Radii, paint: &Paint) {
-		self.push(Cmd::Fill { rect, radii, paint: paint.clone() });
+		let radii = self.corners(radii);
+		let paint = self.paint(paint);
+		self.push(Cmd::Fill { rect, radii, paint });
 	}
 
 	/// CSS border: per-side widths, colors and styles `[t, r, b, l]`, corners
@@ -1491,19 +1641,23 @@ impl Scene {
 		colors: [Rgba; 4],
 		styles: [LineStyle; 4],
 	) {
-		self.push(Cmd::Border { rect, radii, widths, colors, styles });
+		let style = store(&mut self.data.write().border, (widths, colors, styles));
+		self.push(Cmd::Border { rect, radii, style });
 	}
 
 	/// A uniform-width rim just inside `rect` filled with `paint` (gradient
 	/// borders).
 	pub fn ring(&mut self, rect: Rect, radii: Radii, width: f32, paint: &Paint) {
-		self.push(Cmd::Ring { rect, radii, width, paint: paint.clone() });
+		let radii = self.corners(radii);
+		let paint = self.paint(paint);
+		self.push(Cmd::Ring { rect, radii, width, paint });
 	}
 
 	/// A box shadow of the box `rect`/`radii`: the border box for outer
 	/// shadows, the padding box for inset shadows.
 	pub fn shadow(&mut self, rect: Rect, radii: Radii, shadow: &Shadow) {
-		self.push(Cmd::Shadow { rect, radii, shadow: *shadow });
+		let shadow = store(&mut self.data.write().shadow, *shadow);
+		self.push(Cmd::Shadow { rect, radii, shadow });
 	}
 
 	/// A glyph run painted with `paint` (solid, or a gradient for
@@ -1511,7 +1665,8 @@ impl Scene {
 	pub fn glyphs(&mut self, glyphs: &[GlyphInstance], paint: &Paint) {
 		let start = self.glyphs.len();
 		self.glyphs.extend_from_slice(glyphs);
-		self.push(Cmd::Glyphs { range: start..self.glyphs.len(), paint: paint.clone() });
+		let paint = self.paint(paint);
+		self.push(Cmd::Glyphs { range: Span { start, end: self.glyphs.len() }, paint });
 	}
 
 	/// [`Self::glyphs`], joined to the last command when that is a glyph run
@@ -1521,7 +1676,11 @@ impl Scene {
 	pub fn extend_glyphs(&mut self, glyphs: &[GlyphInstance], paint: &Paint) {
 		if let Some(Cmd::Glyphs { range, paint: last }) = self.cmds.last_mut()
 			&& range.end == self.glyphs.len()
-			&& last == paint
+			&& match (*last, paint) {
+				(PaintRef::Solid(a), Paint::Solid(b)) => a == *b,
+				(PaintRef::Complex(id), b) => self.data.paint(id).as_ref() == b,
+				_ => false,
+			}
 		{
 			self.glyphs.extend_from_slice(glyphs);
 			range.end = self.glyphs.len();
@@ -1544,7 +1703,8 @@ impl Scene {
 		source: &Arc<crate::svg::DeferredSvg>,
 		transform: stencil_math::Affine2,
 	) {
-		self.push(Cmd::SvgRaster { source: source.clone(), transform });
+		let source = store(&mut self.data.write().svg, Arc::clone(source));
+		self.push(Cmd::SvgRaster { source, transform });
 	}
 
 	/// An uploaded image stretched over `rect`, clipped to `radii`, its
@@ -1558,6 +1718,7 @@ impl Scene {
 		sampling: Sampling,
 	) {
 		self.sample(image);
+		let radii = self.corners(radii);
 		self.push(Cmd::Image { rect, radii, image, opacity, sampling });
 	}
 
@@ -1569,13 +1730,15 @@ impl Scene {
 	pub fn node(&mut self, rect: Rect, radii: Radii, node: &Arc<dyn crate::RenderNode>) {
 		self.nodes.push(self.cmds.len() as u32);
 		self.reach = OnceLock::new();
-		self.push(Cmd::Node { rect, radii, node: crate::node::NodeRef(Arc::clone(node)) });
+		let node = store(&mut self.data.write().node, crate::node::NodeRef(Arc::clone(node)));
+		self.push(Cmd::Node { rect, radii, node });
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.
 	pub fn mask(&mut self, rect: Rect, mask: ImageId, paint: &Paint) {
 		self.sample(mask);
-		self.push(Cmd::Mask { rect, mask, paint: paint.clone() });
+		let paint = self.paint(paint);
+		self.push(Cmd::Mask { rect, mask, paint });
 	}
 
 	/// An anti-aliased polyline with round joins, optional dashes and round
@@ -1590,10 +1753,12 @@ impl Scene {
 	) {
 		let start = self.points.len();
 		self.points.extend_from_slice(points);
+		let paint = self.paint(paint);
+		let dash = dash.map(|d| store(&mut self.data.write().dash, Arc::new(d)));
 		self.push(Cmd::Stroke {
-			points: start..self.points.len(),
+			points: Span { start, end: self.points.len() },
 			width,
-			paint: paint.clone(),
+			paint,
 			dash,
 			round_caps,
 		});
@@ -1646,6 +1811,7 @@ mod index_tests {
 				Cmd::Image { image, .. } => out.push(*image),
 				Cmd::Mask { mask, .. } => out.push(*mask),
 				Cmd::PushLayer(layer) => {
+					let layer = scene.data.layer(*layer);
 					for filter in layer.filters.iter().chain(&layer.backdrop) {
 						match filter {
 							Filter::Displacement { map, .. } => out.push(*map),
@@ -1654,7 +1820,7 @@ mod index_tests {
 						}
 					}
 				},
-				Cmd::Fragment { fragment, .. } => walked(&fragment.scene, out),
+				Cmd::Fragment { fragment, .. } => walked(&scene.data.fragment(*fragment).scene, out),
 				_ => {},
 			}
 		}
@@ -1738,15 +1904,15 @@ mod index_tests {
 		scene.append_cached(&chunk);
 		let capacity = chunk.cmds.capacity();
 		let layer = match &chunk.cmds[0] {
-			Cmd::PushLayer(layer) => Arc::as_ptr(layer),
+			Cmd::PushLayer(layer) => Arc::as_ptr(chunk.data.layer(*layer)),
 			_ => unreachable!(),
 		};
 		let start = moved.cmds.len();
 		moved.append(&mut chunk);
 		assert!(chunk.is_empty());
 		assert_eq!(chunk.cmds.capacity(), capacity);
-		assert!(matches!(&moved.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(l) == layer));
-		assert!(matches!(&scene.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(l) == layer));
+		assert!(matches!(&moved.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(moved.data.layer(*l)) == layer));
+		assert!(matches!(&scene.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(scene.data.layer(*l)) == layer));
 		assert_eq!(format!("{moved:?}"), format!("{direct:?}"));
 		assert_eq!(moved.reach().images, direct.reach().images);
 		assert_eq!(format!("{scene:?}"), format!("{direct:?}"));
@@ -1891,6 +2057,7 @@ mod index_tests {
 		scene.pop_layer();
 		scene.push_layer(layer(Some(a)));
 		assert_eq!(scene.own_slots().collect::<Vec<_>>(), [a, a]);
+		assert_eq!(scene.slots_to_last_fragment(), [a]);
 		scene.clear();
 		assert_eq!(scene.own_slots().count(), 0);
 	}

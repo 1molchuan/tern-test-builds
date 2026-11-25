@@ -112,7 +112,7 @@ thread_local! {
 /// between them. With `walked`, records there what it finds and the slot
 /// values it reads.
 pub(super) fn walk_refs(
-	cmds: &[Cmd],
+	scene: &Scene,
 	structure: &[u32],
 	bounds: Rect,
 	base: f32,
@@ -137,7 +137,7 @@ pub(super) fn walk_refs(
 	// Depth of nested layers inside a skipped one.
 	let mut skipped = 0_usize;
 	for &at in structure {
-		let cmd = &cmds[at as usize];
+		let cmd = &scene.cmds[at as usize];
 		if skipped > 0 {
 			match cmd {
 				Cmd::PushLayer(_) => skipped += 1,
@@ -148,6 +148,7 @@ pub(super) fn walk_refs(
 		}
 		match cmd {
 			Cmd::PushLayer(layer) => {
+				let layer = scene.data.layer(*layer);
 				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
 					return;
 				};
@@ -202,6 +203,7 @@ pub(super) fn walk_refs(
 				}
 			},
 			Cmd::Fragment { rect, fragment } => {
+				let fragment = scene.data.fragment(*fragment);
 				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
 					return;
 				};

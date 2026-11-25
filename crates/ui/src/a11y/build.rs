@@ -1069,27 +1069,42 @@ pub(super) fn update(
 /// Capacity below which a per-node map is never shrunk.
 const TRIM_FLOOR: usize = 1024;
 
+/// Scratch lookups alternate between small diffs and subtree-sized walks.
+/// Keep their high-water allocation up to twice this many slots per table;
+/// after an exceptional peak, leave room for another ordinary walk. The
+/// retained tree and `Record::nodes` (iterated even for small diffs) instead
+/// track their live size.
+pub(super) const SCRATCH_RESERVE: usize = 4096;
+
 /// A hash table whose capacity can be cut back to its length.
 pub(super) trait Trim {
 	/// Shrinks to twice the length once capacity exceeds four times it
 	/// (and [`TRIM_FLOOR`]), so a steady size never reallocates.
-	fn trim(&mut self);
+	fn trim(&mut self) {
+		self.trim_keeping(0);
+	}
+
+	/// Like [`Self::trim`], but retain a working set of at least `keep`
+	/// entries when shrinking, and leave up to twice that capacity alone.
+	fn trim_keeping(&mut self, keep: usize);
 }
 
 impl<K: Eq + std::hash::Hash, V, S: std::hash::BuildHasher> Trim
 	for std::collections::HashMap<K, V, S>
 {
-	fn trim(&mut self) {
-		if self.capacity() > TRIM_FLOOR.max(4 * self.len()) {
-			self.shrink_to(2 * self.len());
+	fn trim_keeping(&mut self, keep: usize) {
+		let target = keep.max(2 * self.len());
+		if self.capacity() > TRIM_FLOOR.max(2 * target) {
+			self.shrink_to(target);
 		}
 	}
 }
 
 impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> Trim for std::collections::HashSet<K, S> {
-	fn trim(&mut self) {
-		if self.capacity() > TRIM_FLOOR.max(4 * self.len()) {
-			self.shrink_to(2 * self.len());
+	fn trim_keeping(&mut self, keep: usize) {
+		let target = keep.max(2 * self.len());
+		if self.capacity() > TRIM_FLOOR.max(2 * target) {
+			self.shrink_to(target);
 		}
 	}
 }
@@ -1102,11 +1117,11 @@ impl Cache {
 		self.referrers.trim();
 		self.dependents.trim();
 		let s = &mut self.scratch;
-		s.placed.trim();
-		s.roots.trim();
-		s.bare.trim();
-		s.under.trim();
-		s.seen.trim();
+		s.placed.trim_keeping(SCRATCH_RESERVE);
+		s.roots.trim_keeping(SCRATCH_RESERVE);
+		s.bare.trim_keeping(SCRATCH_RESERVE);
+		s.under.trim_keeping(SCRATCH_RESERVE);
+		s.seen.trim_keeping(SCRATCH_RESERVE);
 	}
 }
 
@@ -2353,6 +2368,21 @@ mod trim_tests {
 		let cap = small.capacity();
 		small.trim();
 		assert_eq!(small.capacity(), cap);
+	}
+
+	#[test]
+	fn small_walk_reuses_scratch_but_releases_an_exceptional_peak() {
+		let mut cache = Cache::default();
+		cache.scratch.placed.reserve(SCRATCH_RESERVE);
+		cache.holders.reserve(SCRATCH_RESERVE);
+		let ordinary = cache.scratch.placed.capacity();
+		cache.trim();
+		assert_eq!(cache.scratch.placed.capacity(), ordinary);
+		assert!(cache.holders.capacity() < ordinary);
+
+		cache.scratch.placed.reserve(4 * SCRATCH_RESERVE);
+		cache.trim();
+		assert!((SCRATCH_RESERVE..=2 * SCRATCH_RESERVE).contains(&cache.scratch.placed.capacity()));
 	}
 }
 

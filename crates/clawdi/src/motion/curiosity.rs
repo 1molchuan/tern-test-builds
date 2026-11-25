@@ -17,6 +17,8 @@ pub struct CuriosityModel {
 	cooldown_until: f64,
 	/// Eased tilt, radians.
 	tilt:           f64,
+	/// The tilt is easing rather than holding its target.
+	easing:         bool,
 }
 
 impl CuriosityModel {
@@ -34,6 +36,23 @@ impl CuriosityModel {
 	/// The eased tilt, radians.
 	pub const fn tilt(&self) -> f64 {
 		self.tilt
+	}
+
+	/// A stationary cursor still needs samples while the head eases.
+	pub const fn easing(&self) -> bool {
+		self.easing
+	}
+
+	/// The next time a stationary cursor changes the target tilt, if any.
+	pub fn next_change(&self, now: f64) -> Option<f64> {
+		let start = self.linger_start?;
+		let tilt = (start + Self::LINGER_DELAY).max(self.cooldown_until);
+		let release = start + Self::LINGER_DELAY + Self::HOLD_DURATION;
+		if now < tilt {
+			Some(tilt)
+		} else {
+			(now < release).then_some(release)
+		}
 	}
 
 	/// Whether `mouse` lies in the nearby band around the window `center`:
@@ -78,6 +97,7 @@ impl CuriosityModel {
 		if (self.tilt - target).abs() < 0.001 {
 			self.tilt = target;
 		}
+		self.easing = self.tilt != target;
 		self.tilt
 	}
 

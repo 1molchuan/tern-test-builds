@@ -25,6 +25,7 @@ use std::{
 	cell::{Cell, RefCell},
 	collections::BTreeMap,
 	rc::Rc,
+	time::Instant,
 };
 
 use flume::Sender;
@@ -61,11 +62,13 @@ struct Process {
 /// The pet out on the desktop.
 struct Out {
 	/// Its window.
-	window:  Window,
+	window:   Window,
 	/// Where its news goes ([`Pet::feed`]).
-	feed:    Sender<AgentNews>,
+	feed:     Sender<AgentNews>,
+	/// Latest interaction or screen/session update in any Tern window.
+	activity: Rc<Cell<Instant>>,
 	/// The models of each window's working sessions, by window number.
-	working: BTreeMap<u64, Vec<String>>,
+	working:  BTreeMap<u64, Vec<String>>,
 }
 
 impl Out {
@@ -189,6 +192,9 @@ pub const fn changed(app: &mut Tern) {
 fn report(app: &mut Tern) {
 	let open = PET.with_borrow(|p| {
 		let Some(out) = &p.out else { return false };
+		if !app.desktop.clawdi.looked || app.ui.frame_policy().interacting {
+			out.activity.set(Instant::now());
+		}
 		let options = app.session.settings.render_options();
 		if p.options.replace(options) != options {
 			out.window.request_frame();
@@ -242,8 +248,10 @@ fn bring_out(app: &mut Tern, host: &mut Host) {
 		p.options.set(app.session.settings.render_options());
 		(Rc::clone(&p.hidden), Rc::clone(&p.options))
 	});
+	let activity = Rc::new(Cell::new(Instant::now()));
 	let pet = Pet::new(shared, Mode::Window)
 		.render_options(options)
+		.with_host_activity(Rc::clone(&activity))
 		.with_fonts(stencil_termview::add_symbols)
 		.on_hide(move || {
 			hidden.set(true);
@@ -256,7 +264,7 @@ fn bring_out(app: &mut Tern, host: &mut Host) {
 	let extensions = extensions.with(stencil_devtools::Devtools::new());
 	let window =
 		stencil_window::open(host, pet, extensions, &stencil_clawdi::pet::options(), TARGET);
-	PET.with_borrow_mut(|p| p.out = Some(Out { window, feed, working: BTreeMap::new() }));
+	PET.with_borrow_mut(|p| p.out = Some(Out { window, feed, activity, working: BTreeMap::new() }));
 	// Every window tells the new pet what its panes show now.
 	super::windows::wake_all();
 }

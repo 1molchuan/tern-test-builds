@@ -114,7 +114,7 @@ impl PoseControl {
 	/// below 0.01). Sleep re-asserts its curl afterwards.
 	pub fn release(&self, now: f64, pose: PetPose, blockers: ReleaseBlockers) -> PetPose {
 		let blocked = blockers.hunting || blockers.jumping || blockers.stretch_in_progress;
-		if now <= self.release_at || blocked {
+		if now < self.release_at || blocked {
 			return pose;
 		}
 		if pose != PetPose::StretchEnd || blockers.chain_activity < 0.01 {

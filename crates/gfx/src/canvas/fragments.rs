@@ -299,7 +299,7 @@ impl WindowGraph {
 	}
 
 	pub(super) fn read_slots(&mut self, scene: &Scene, slots: &crate::slots::Slots) {
-		for id in crate::plan::fragment_slots(scene) {
+		for &id in scene.slots_to_last_fragment() {
 			self.geometry.entry(id).or_insert_with(|| slots.hash(id));
 		}
 	}
@@ -670,7 +670,8 @@ pub enum Encoding {
 }
 
 impl Encoding {
-	pub(super) fn commands(self, device: &gpu::Device) -> gpu::Commands {
+	/// Starts an immediate recorder or one the courier will replay.
+	pub(crate) fn commands(self, device: &gpu::Device) -> gpu::Commands {
 		match self {
 			Self::Here => device.commands(),
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1016,7 +1017,7 @@ impl Hoisting<'_> {
 			return false;
 		};
 		let (clips, pieces, hoists) = (self.clips.len(), self.pieces.len(), self.hoists.len());
-		let composed = self.commands(&scene.cmds, first, me, at, clip);
+		let composed = self.commands(scene, first, me, at, clip);
 		self.clips.truncate(clips);
 		if !composed {
 			self.pieces.truncate(pieces);
@@ -1029,7 +1030,7 @@ impl Hoisting<'_> {
 	/// `first`; what it listed is taken back by the caller when it refuses.
 	pub(super) fn commands(
 		&mut self,
-		cmds: &[Cmd],
+		scene: &Scene,
 		first: usize,
 		me: Option<(FragmentId, [i32; 4])>,
 		at: [i32; 2],
@@ -1056,7 +1057,7 @@ impl Hoisting<'_> {
 		};
 		// What the scene draws itself: its canvas keeps it.
 		let (mut own, mut layers) = (false, 0_usize);
-		for cmd in &cmds[..first] {
+		for cmd in &scene.cmds[..first] {
 			match cmd {
 				Cmd::PushClip(rect, radii) => {
 					let around = open(&self.clips[..]);
@@ -1088,12 +1089,12 @@ impl Hoisting<'_> {
 			self.pieces.push(Piece { id, at, clip });
 			self.hoists.push(id);
 		}
-		let mut rest = cmds[first..].iter();
+		let mut rest = scene.cmds[first..].iter();
 		while let Some(cmd) = rest.next() {
 			match cmd {
 				// A layer faded out altogether paints over no reference: it
 				// stays in the scene's own canvas, which draws under them.
-				Cmd::PushLayer(layer) if unseen(layer) => {
+				Cmd::PushLayer(layer) if unseen(scene.data.layer(*layer)) => {
 					let mut depth = 1_usize;
 					for inner in rest.by_ref() {
 						match inner {
@@ -1123,6 +1124,7 @@ impl Hoisting<'_> {
 					let Some(around) = open(&self.clips[..]) else {
 						return false;
 					};
+					let fragment = scene.data.fragment(*fragment);
 					let frag = self.latest.get(&fragment.id).unwrap_or(fragment);
 					let (w, h) = (frag.size.w, frag.size.h);
 					if (rect.w - w).abs() > 1e-3 || (rect.h - h).abs() > 1e-3 {

@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Slot children owned by placement, in their current DOM order.
+fn placed_children<A: 'static>(ui: &Ui<A>, slot: NodeId) -> impl Iterator<Item = NodeId> + Clone {
+	ui.children(slot).iter().copied().filter(move |&c| {
+		let node = ui.node(c);
+		node.pseudo.is_none()
+			&& !matches!(node.kind, NodeKind::Text(_))
+			&& !ui.has_class(c, "sf-deco")
+			&& !ui.has_class(c, "sf-ghost")
+	})
+}
+
 /// Puts `els` under `slot` in order, moving only what is out of place;
 /// anything else in `slot` is detached, except generated pseudo-elements,
 /// text nodes (an `el`'s text, before its children), the view's own
@@ -15,13 +26,7 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 	if kids == els {
 		return;
 	}
-	let items = kids.iter().copied().filter(|&c| {
-		let node = ui.node(c);
-		node.pseudo.is_none()
-			&& !matches!(node.kind, NodeKind::Text(_))
-			&& !ui.has_class(c, "sf-deco")
-			&& !ui.has_class(c, "sf-ghost")
-	});
+	let items = placed_children(ui, slot);
 	if items.clone().eq(els.iter().copied()) {
 		return;
 	}
@@ -47,17 +52,21 @@ pub fn place<A: 'static>(ui: &mut Ui<A>, slot: NodeId, els: &[NodeId]) {
 pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slot: NodeId) {
 	let ids = node.children();
 	if m.kids.len() == ids.len() && m.kids.iter().zip(ids).all(|(a, b)| **a == **b) {
-		// Descendant props changed, not membership: reuse the tracked ids.
-		// A changed child can still replace its element, so place its result.
-		let mut els = Vec::with_capacity(ids.len());
-		m.kids.retain(|id| {
-			let Some(el) = sync_node(cx, id) else {
-				return false;
-			};
-			els.push(el);
-			true
-		});
-		place(cx.ui, slot, &els);
+		// Membership is unchanged, but a child can replace its element or
+		// move slots. Compare the *resulting* elements against the actual
+		// slot, not just their ids or old parents. Only a repair needs a vec.
+		m.kids.retain(|id| sync_node(cx, id).is_some());
+		let els = m.kids.iter().map(|id| cx.st.nodes[id].el);
+		let kids = cx.ui.children(slot);
+		let in_place = if kids.len() == m.kids.len() {
+			kids.iter().copied().eq(els.clone())
+		} else {
+			placed_children(cx.ui, slot).eq(els.clone())
+		};
+		if !in_place {
+			let els = els.collect::<Vec<_>>();
+			place(cx.ui, slot, &els);
+		}
 		return;
 	}
 	for old in std::mem::take(&mut m.kids) {

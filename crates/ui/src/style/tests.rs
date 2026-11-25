@@ -2417,6 +2417,37 @@ fn a_retimed_subtree_times_like_an_important_rule_restyling_nothing() {
 }
 
 #[test]
+fn demand_path_reads_live_selectors_and_inheritance_without_draining_siblings() {
+	let mut doc = doc_with(
+		".on{--size:27px}.panel{font-size:var(--size,13px)}.flag + .panel .leaf{opacity:.5}",
+	);
+	let body = doc.body();
+	let before = el(&mut doc, body, Tag::Div, "");
+	let panel = el(&mut doc, body, Tag::Div, "panel");
+	let leaf = el(&mut doc, panel, Tag::Span, "leaf");
+	let sibling = el(&mut doc, panel, Tag::Span, "leaf");
+	restyle(&mut doc);
+
+	doc.add_class(before, "flag");
+	doc.add_class(body, "on");
+	doc.resolve_pending_styles(leaf);
+	let current = &doc.node(leaf).style.computed;
+	assert_eq!(current.font_size(), 27.0);
+	assert_eq!(current.number(Property::Opacity), Some(0.5));
+	assert_eq!(doc.node(sibling).style.computed.font_size(), 13.0);
+
+	// Reverting the adjacent selector before the frame restores even the
+	// sampled leaf. The sibling still needs the inherited custom property.
+	doc.remove_class(before, "flag");
+	restyle(&mut doc);
+	for id in [leaf, sibling] {
+		let current = &doc.node(id).style.computed;
+		assert_eq!(current.font_size(), 27.0);
+		assert_eq!(current.number(Property::Opacity), Some(1.0));
+	}
+}
+
+#[test]
 fn deferred_display_demand_and_changed_display_publish_blockification() {
 	let mut doc = doc_with(".pane{display:flex}.pane.off{display:none}.pane.block{display:block}");
 	let body = doc.body();

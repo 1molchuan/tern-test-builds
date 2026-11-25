@@ -2674,7 +2674,7 @@ impl Renderer {
 	) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("encode_present").entered();
-		let (commands, rendered) = self.record_present(gpu, target, drawn);
+		let (commands, rendered) = self.record_present(gpu, target, drawn, Encoding::Here);
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);
 		let start = web_time::Instant::now();
@@ -2707,7 +2707,8 @@ impl Renderer {
 			timer.collect();
 		}
 		let target = drawable.texture().clone();
-		let (commands, rendered) = self.record_present(gpu, &target, drawn);
+		let encoding = self.frame_encoding(surface);
+		let (commands, rendered) = self.record_present(gpu, &target, drawn, encoding);
 		drop(span);
 		self.root.timings.encode_ms += ms_since(start);
 		let start = web_time::Instant::now();
@@ -2737,10 +2738,11 @@ impl Renderer {
 		gpu: &Gpu,
 		target: &gpu::Texture,
 		drawn: Drawn,
+		encoding: Encoding,
 	) -> (gpu::Commands, Rendered) {
 		let (mut commands, rendered) = match drawn.work {
 			Some(Work { rendered, commands }) => (commands, rendered),
-			None => (gpu.device.commands(), Rendered::default()),
+			None => (encoding.commands(&gpu.device), Rendered::default()),
 		};
 		let Placement { size: [w, h], origin, format, .. } = drawn.placement;
 		let samples = match drawn.root {

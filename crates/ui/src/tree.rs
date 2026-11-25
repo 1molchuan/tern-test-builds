@@ -1317,6 +1317,7 @@ impl Document {
 				self.painter_timelines.remove(&node);
 			}
 			self.input.cancel_wheel(node);
+			self.input.forget_hover_move(node);
 			if !self.unplaced.is_empty() {
 				self.unplaced.remove(&node);
 			}
@@ -1810,8 +1811,14 @@ impl Document {
 	/// Marks `id` for repaint after its geometry changed (see
 	/// [`Document::moved`]).
 	pub(crate) fn mark_moved(&mut self, id: NodeId) {
+		self.mark_moved_within(id, None);
+	}
+
+	/// [`Self::mark_moved`] with the known viewport bounds of all hits that
+	/// moved, covering the old and new layout.
+	pub(crate) fn mark_moved_within(&mut self, id: NodeId, bounds: Option<gfx::Rect>) {
 		self.moved(id);
-		self.input.moved(id);
+		self.input.moved_within(id, bounds);
 		self.mark_repaint(id);
 		self.visibility_moved(id);
 	}

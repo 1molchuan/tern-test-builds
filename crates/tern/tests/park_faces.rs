@@ -163,7 +163,6 @@ fn the_selected_card_previews_its_live_output_without_the_pointer() {
 	{
 		run(&mut session, line);
 	}
-	let opened = session.app().ui.now;
 	run(&mut session, "park hand");
 	let previews = |session: &mut Session<Tern>| {
 		let shown = run(session, "tree .pk-look.on").expect("a tree");
@@ -179,8 +178,11 @@ fn the_selected_card_previews_its_live_output_without_the_pointer() {
 	assert!(red > initial.len() / 2, "the preview should show the first frame");
 
 	run(&mut session, "wait 200");
+	let held = picture(&mut session, PREVIEW, 0, "park-preview-held");
+	let red = held.iter().filter(|p| p[0] > p[2].saturating_add(60)).count();
+	assert!(red > held.len() / 2, "background output waits for the pane's cooldown");
+	run(&mut session, "wait 1600");
 	let updated = picture(&mut session, PREVIEW, 0, "park-preview-after");
-	assert!(session.app().ui.now - opened < 1000.0, "before the card summary refresh");
 	let blue = updated
 		.iter()
 		.filter(|p| p[2] > p[0].saturating_add(60))

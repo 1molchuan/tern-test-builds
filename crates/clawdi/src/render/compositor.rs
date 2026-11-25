@@ -238,6 +238,23 @@ impl Compositor {
 		frame
 	}
 
+	/// The first sample that would draw a different quiet idle pose, in
+	/// document ms. Breathing, tail sway, ear flicks and whiskers are all
+	/// stepped; don't wake a window to rediscover an identical frame. Use
+	/// the recording's own key rather than a second model of those rhythms.
+	pub(crate) fn next_idle_change(&self, state: &RenderState, fps: f64) -> f64 {
+		let blink = super::rhythm::next_blink(state.time) * 1000.0;
+		let mut at = stencil_ui::anim::grid_after(state.time * 1000.0, fps);
+		if let Some((key, _, _)) = &self.last {
+			while at < blink
+				&& idle_animation_signature(state, at / 1000.0) == key.visual_signature.animation
+			{
+				at = stencil_ui::anim::grid_after(at, fps);
+			}
+		}
+		at.min(blink)
+	}
+
 	/// `state` drawn `size` logical px, recorded as `version` of `canvas`.
 	pub(crate) fn record(
 		&self,
@@ -370,7 +387,7 @@ enum AnimationSignature {
 /// The animation inputs of the pose.
 fn animation_signature(state: &RenderState) -> AnimationSignature {
 	match state.pose {
-		PetPose::Idle | PetPose::SleepCurl => idle_animation_signature(state),
+		PetPose::Idle | PetPose::SleepCurl => idle_animation_signature(state, state.time),
 		PetPose::JumpIng => AnimationSignature::Jump((
 			quantized(phase(state.time, 0.32), 64.0),
 			quantized(phase(state.time, 0.42), 64.0),
@@ -404,8 +421,7 @@ fn animation_signature(state: &RenderState) -> AnimationSignature {
 	}
 }
 
-fn idle_animation_signature(state: &RenderState) -> AnimationSignature {
-	let time = state.time;
+fn idle_animation_signature(state: &RenderState, time: f64) -> AnimationSignature {
 	let tail = idle_tail_angle(
 		time,
 		state.hunting,
@@ -1309,6 +1325,22 @@ mod tests {
 		assert_eq!(compositor.frame_key(&state), compositor.frame_key(&state));
 		state.tracking.eyes = DVec2::new(-1.0, 0.5);
 		assert_ne!(compositor.frame_key(&state), compositor.frame_key(&at(0.25)));
+	}
+
+	#[test]
+	fn quiet_frames_skip_unchanged_beats_but_never_sleep_through_a_blink() {
+		let mut compositor = cat();
+		let start = at(0.0);
+		frame_at(&mut compositor, &start, 8.0);
+		let due = compositor.next_idle_change(&start, 30.0);
+		assert!(due > 1000.0 / 30.0);
+		assert_ne!(compositor.frame_key(&start), compositor.frame_key(&at(due / 1000.0)));
+
+		let before = at(3.85);
+		frame_at(&mut compositor, &before, 8.0);
+		let blink = compositor.next_idle_change(&before, 12.0) / 1000.0;
+		assert!(blinking(blink));
+		assert!(!blinking(crate::render::rhythm::next_blink(blink)));
 	}
 
 	#[test]
