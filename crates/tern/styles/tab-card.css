@@ -133,7 +133,13 @@ body > .tbc {
 	bottom: 0;
 	border-radius: 999px;
 	/* sized to the whole gauge: a short fill shows only its calm start */
-	background: linear-gradient(90deg, var(--ok), var(--warn) 60%, var(--bad));
+	background: linear-gradient(
+		90deg,
+		var(--ok),
+		light-dark(#d4a900, #ffd426) 45%,
+		var(--warn) 70%,
+		var(--bad)
+	);
 	background-size: 44px 100%;
 	transition: width 0.4s var(--out);
 }

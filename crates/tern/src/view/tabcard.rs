@@ -62,6 +62,9 @@ const EVERY: Duration = Duration::from_secs(2);
 /// The share of what the tab may use past which a figure warns, and past
 /// which it alarms.
 const LEVELS: (f32, f32) = (0.6, 0.85);
+/// CPU (percent of one core) from which the CPU figure is full and alarms,
+/// whatever the tab may use.
+const HOT_CPU: f32 = 200.0;
 /// Room between the tab and its card (CSS px).
 const GAP: f32 = 6.0;
 /// The card's least room from the window's edges (CSS px).
@@ -427,16 +430,25 @@ fn paint(ui: &mut Ui<Tern>, root: NodeId, c: &Content) {
 		return;
 	}
 	let row = ui!(ui, root => <div class="tbc-load"/>).root;
-	let (cpu, memory) = shares(c);
-	let cpu_text = c
+	let (cpu_share, memory) = shares(c);
+	let cpu = c
 		.load
 		.and_then(|l| l.cpu)
-		.map_or_else(|| String::from("–"), |cpu| format!("{}%", units::share(cpu)));
+		.map_or_else(|| String::from("–"), cpu_text);
 	let memory_text = c
 		.load
 		.map_or_else(|| String::from("–"), |l| units::size(l.memory));
-	figure(ui, row, Icon::Cpu, cpu_text, cpu);
+	figure(ui, row, Icon::Cpu, cpu, cpu_share);
 	figure(ui, row, Icon::Ram, memory_text, memory);
+}
+
+/// CPU in percent of one core: one decimal below 10 %, whole above.
+fn cpu_text(cpu: f32) -> String {
+	if cpu < 10.0 {
+		format!("{}%", units::share(cpu))
+	} else {
+		format!("{cpu:.0}%")
+	}
 }
 
 /// Appends shortcut `keys`' keycaps to `row`, when there are any.
@@ -478,10 +490,13 @@ fn shares(c: &Content) -> (Option<f32>, Option<f32>) {
 		.limits
 		.cpus
 		.map_or(load.cores as f32, |n| f32::from(n.get()));
-	let cpu = load
-		.cpu
-		.filter(|_| cores > 0.0)
-		.map(|cpu| cpu / (100.0 * cores));
+	let cpu = load.cpu.filter(|_| cores > 0.0).map(|cpu| {
+		if cpu >= HOT_CPU {
+			1.0
+		} else {
+			cpu / (100.0 * cores)
+		}
+	});
 	let room = c
 		.limits
 		.memory_mib
