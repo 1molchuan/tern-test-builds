@@ -3168,11 +3168,43 @@ pub fn focus_dir(app: &mut Tern, dir: Dir) {
 		let moved = match app.session.settings.focus_edge {
 			FocusEdge::Stop => false,
 			FocusEdge::Tab => along_tabs(app, dir) && app.session.cross_tab(dir),
-			FocusEdge::Wrap => app.session.focus_wrap(dir),
+			FocusEdge::Wrap => {
+				let along = caret_along(app, dir);
+				app.session.focus_wrap(dir, along)
+			},
 		};
 		if moved {
 			app.render();
 		}
+	}
+}
+
+/// Where the focused pane's caret sits across a move in `dir`, from 0 (top,
+/// or left for ↑/↓) to 1; the middle when the pane shows no caret.
+fn caret_along(app: &mut Tern, dir: Dir) -> f32 {
+	let Some(id) = app.session.focus_id() else {
+		return 0.5;
+	};
+	let Tern { ui, session, stage, .. } = app;
+	let Some(root) = stage.pane_root(id) else {
+		return 0.5;
+	};
+	let frame = ui.rect(root);
+	let caret = session
+		.pane(id)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| stage.caret(ui, id, term));
+	let Some(caret) = caret else {
+		return 0.5;
+	};
+	let (at, lo, len) = match dir.axis() {
+		Axis::Row => (caret.y + caret.h / 2.0, frame.y, frame.h),
+		Axis::Column => (caret.x + caret.w / 2.0, frame.x, frame.w),
+	};
+	if len > 0.0 {
+		((at - lo) / len).clamp(0.0, 1.0)
+	} else {
+		0.5
 	}
 }
 

@@ -2369,12 +2369,15 @@ impl Session {
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 
-	/// Wraps focus to an aligned pane on the opposite edge of the active tab.
-	pub fn focus_wrap(&mut self, dir: Dir) -> bool {
-		let next = self.tab().and_then(|t| {
-			t.root
-				.wrap_neighbor(t.focused_leaf(), dir, |id| self.focus_recency(id))
-		});
+	/// Wraps focus to the pane on the opposite edge of the active tab that
+	/// lies nearest the caret
+	/// ([`Node::wrap_neighbor`](crate::layout::Node::wrap_neighbor): `along` is
+	/// the caret's place across the focused pane, 0–1). False when no other pane
+	/// lies along that edge.
+	pub fn focus_wrap(&mut self, dir: Dir, along: f32) -> bool {
+		let next = self
+			.tab()
+			.and_then(|t| t.root.wrap_neighbor(t.focused_leaf(), dir, along));
 		next.inspect(|&id| self.focus(id)).is_some()
 	}
 

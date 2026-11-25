@@ -799,36 +799,14 @@ impl Node {
 	/// is more recent, 0 never focused). Going one way and back then returns
 	/// to the pane left, whatever the overlaps of a T-junction.
 	pub fn neighbor_by(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
-		self.neighbor_touching(from, dir, recency, |r, o| match dir {
+		let (panes, _) = self.layout(FULL);
+		let r = panes.iter().find(|(id, _)| *id == from)?.1;
+		let touches = |o: Rect| match dir {
 			Dir::Left => (o.x + o.w - r.x).abs() < EPS,
 			Dir::Right => (r.x + r.w - o.x).abs() < EPS,
 			Dir::Up => (o.y + o.h - r.y).abs() < EPS,
 			Dir::Down => (r.y + r.h - o.y).abs() < EPS,
-		})
-	}
-
-	/// The pane on the opposite edge, aligned with `from`, for a focus move
-	/// that wraps around the tab.
-	pub fn wrap_neighbor(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
-		self.neighbor_touching(from, dir, recency, |_, o| match dir {
-			Dir::Left => (o.x + o.w - 1.0).abs() < EPS,
-			Dir::Right => o.x < EPS,
-			Dir::Up => (o.y + o.h - 1.0).abs() < EPS,
-			Dir::Down => o.y < EPS,
-		})
-	}
-
-	/// [`Self::neighbor_by`] over the panes `touches(from's rect, candidate)`
-	/// accepts.
-	fn neighbor_touching(
-		&self,
-		from: u64,
-		dir: Dir,
-		recency: impl Fn(u64) -> usize,
-		touches: impl Fn(Rect, Rect) -> bool,
-	) -> Option<u64> {
-		let (panes, _) = self.layout(FULL);
-		let r = panes.iter().find(|(id, _)| *id == from)?.1;
+		};
 		let overlap = |o: Rect| match dir.axis() {
 			Axis::Row => (r.y + r.h).min(o.y + o.h) - r.y.max(o.y),
 			Axis::Column => (r.x + r.w).min(o.x + o.w) - r.x.max(o.x),
@@ -842,13 +820,47 @@ impl Node {
 		panes
 			.iter()
 			.rev()
-			.filter(|(id, o)| *id != from && touches(r, *o) && overlap(*o) > EPS)
+			.filter(|(id, o)| *id != from && touches(*o) && overlap(*o) > EPS)
 			.max_by(|(a_id, a), (b_id, b)| {
 				recency(*a_id)
 					.cmp(&recency(*b_id))
 					.then_with(|| overlap(*a).total_cmp(&overlap(*b)))
 					.then_with(|| distance(*b).total_cmp(&distance(*a)))
 			})
+			.map(|(id, _)| *id)
+	}
+
+	/// The pane on the tab's edge opposite `dir`, for a focus move that
+	/// wraps around the tab: of the panes along it, the one whose span
+	/// across the move holds, or lies nearest to, `from`'s caret. `along`
+	/// (0–1) is the caret's place across `from`: its height for ←/→, its
+	/// distance from the left for ↑/↓. Ties go to the first in reading order.
+	pub fn wrap_neighbor(&self, from: u64, dir: Dir, along: f32) -> Option<u64> {
+		let (panes, _) = self.layout(FULL);
+		let r = panes.iter().find(|(id, _)| *id == from)?.1;
+		// The caret's point on the axis across the move, in tab fractions.
+		let at = match dir.axis() {
+			Axis::Row => r.y + r.h * along,
+			Axis::Column => r.x + r.w * along,
+		};
+		let opposite = |o: Rect| match dir {
+			Dir::Left => (o.x + o.w - 1.0).abs() < EPS,
+			Dir::Right => o.x < EPS,
+			Dir::Up => (o.y + o.h - 1.0).abs() < EPS,
+			Dir::Down => o.y < EPS,
+		};
+		// Zero while the point lies within the pane's span.
+		let gap = |o: Rect| {
+			let (lo, hi) = match dir.axis() {
+				Axis::Row => (o.y, o.y + o.h),
+				Axis::Column => (o.x, o.x + o.w),
+			};
+			(lo - at).max(at - hi).max(0.0)
+		};
+		panes
+			.iter()
+			.filter(|(id, o)| *id != from && opposite(*o))
+			.min_by(|(_, a), (_, b)| gap(*a).total_cmp(&gap(*b)))
 			.map(|(id, _)| *id)
 	}
 
