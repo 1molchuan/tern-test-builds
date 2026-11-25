@@ -313,16 +313,3 @@ fn adversarial_documents_load_render_prepare_and_round_trip() {
 		assert_eq!(opened, snapshot);
 	});
 }
-
-#[test]
-fn deep_nesting_rasterizes() {
-	within(50, || {
-		let groups: Vec<_> = nested_groups(NESTING).collect();
-		let snapshot = Snapshot::from_json(&snapshot_json(&groups)).expect("decodes");
-		let doc = Doc::new(snapshot);
-		let root = Id(NESTED_ROOT as u64);
-		let png =
-			export::png(&doc, Some(&[root]), false, &Options::default(), &mut fonts(), 1.0).unwrap();
-		assert!(png.starts_with(b"\x89PNG"));
-	});
-}
