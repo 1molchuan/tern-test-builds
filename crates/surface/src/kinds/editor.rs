@@ -19,13 +19,14 @@
 //! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
 //! span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] |
 //! [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph], runs…, span.sf-ed-eol?]`,
-//! then `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
-//! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
-//! colored it; selected runs sit in `span.sf-ed-sel`; `span.sf-ed-eol` holds
-//! open the empty line a trailing `\n` ends the text on. The caret
-//! is one retained element ([`Mounted::caret`]): it blinks while the node has
-//! the document's focus (steady under reduced motion) and dims otherwise. It
-//! sits among the runs but draws over the text, out of its lines
+//! then `span.sf-ed-mode[data-mode]` and `span.sf-ed-thumb` (a capped
+//! field's resting scrollbar thumb, [`place_thumb`]). A run is bare text or a
+//! token span ([`crate::text::append`]), inside a `span.tk-*` where the
+//! highlighter colored it; selected runs sit in `span.sf-ed-sel`;
+//! `span.sf-ed-eol` holds open the empty line a trailing `\n` ends the text on.
+//! The caret is one retained element ([`Mounted::caret`]): it blinks while the
+//! node has the document's focus (steady under reduced motion) and dims
+//! otherwise. It sits among the runs but draws over the text, out of its lines
 //! ([`place_caret`]): a box in a line is a place for the line to break, and
 //! a caret moved through a word would wrap the word at it.
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside
@@ -129,8 +130,8 @@ use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
 use stencil_ui::{
-	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, InlineStyle, NodeId, NodeKind,
-	PointerButton, Tag, TextPos, Ui,
+	EditCommand, Event, EventKind, FieldLine, HasUi, HostText, NodeId, NodeKind, PointerButton,
+	ScrollbarPolicy, Tag, TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -368,6 +369,8 @@ struct Ed {
 	caret:      Option<NodeId>,
 	/// The vim mode chip.
 	mode:       Option<NodeId>,
+	/// The resting scrollbar thumb ([`place_thumb`]).
+	thumb:      Option<NodeId>,
 	/// Content drawn.
 	drawn:      Option<Drawn>,
 	/// Mode label drawn.
@@ -837,10 +840,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.on(el, EventKind::PointerUp, move |st, ui, ev| pointer_up(st, ui, ev, &id));
 		cx.on(el, EventKind::Click, move |st, ui, ev| click(st, ui, ev, el, &clicked));
 	}
-	let ui = &mut *cx.ui;
 	if pass.first || m.get::<Ed>().is_none_or(|ed| ed.text.is_none()) {
-		build(ui, m);
+		build(cx.ui, m);
+		hook_scroll(cx, node.id(), m);
 	}
+	let ui = &mut *cx.ui;
 	let p = Props(node.props());
 	let text = node.text();
 	let readonly = p.flag("readonly");
@@ -1018,14 +1022,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(chip, "on", mode.is_some());
 		ed.shown = mode;
 	}
+	// The cap is the sheet's (`input.css`), so a host's sheet may tighten it
+	// (omp's composer: `omp-composer.css`). On the scroller: the editor's own
+	// inline style is its common props'.
 	if ed.lines != lines {
 		match lines {
-			Some(n) => ui.set_style(
-				scroll,
-				InlineStyle::new().with_text(P::MaxHeight, &format!("calc({n} * var(--sf-lh))")),
-			),
-			None => ui.set_style(scroll, ""),
-		}
+			Some(n) => ui.style(scroll).var("--sf-ed-lines", n),
+			None => ui.style(scroll).clear_var("--sf-ed-lines"),
+		};
 		ui.toggle_class(el, "capped", lines.is_some());
 		ed.lines = lines;
 	}
@@ -1614,6 +1618,63 @@ pub fn replace(m: &Mounted, typo: &Misspelling, with: &str) -> Option<Value> {
 		let (from, to) = (typo.range.start, typo.range.end);
 		edit_event(&typo.node, text, (from, to), with, from + len16(with))
 	})
+}
+
+/// Editor `m`'s text and caret (UTF-16) as native editing works on them
+/// ([`Ed::state`]), for a host to edit elsewhere ([`crate::View::draft`]).
+///
+/// `None` before its first draw, and while native editing steps aside from
+/// it: a modal or `readonly` field, a `secret`, typing kept for its program.
+pub fn content<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<(String, usize)> {
+	let ed = m.get::<Ed>()?;
+	if ed.modal || ed.secret.is_some() || !ed.ahead.kept.is_empty() {
+		return None;
+	}
+	ed.state(ui.now)
+		.map(|(text, cursor)| (text.to_owned(), cursor))
+}
+
+/// The `edit` event putting `with` in editor `m` (node `id`) in place of all
+/// its text, the caret at `cursor` (UTF-16 into `with`), and expects the
+/// program to show it. `None` where [`content`] is.
+pub fn rewrite<A: 'static>(
+	ui: &mut Ui<A>,
+	m: &mut Mounted,
+	id: &str,
+	with: &str,
+	cursor: usize,
+) -> Option<Value> {
+	let el = m.el;
+	let (text, _) = content(ui, m)?;
+	let now = ui.now;
+	let cursor = cursor.min(len16(with));
+	let ed = m.state::<Ed>();
+	ed.predict.expire(now);
+	ed.sel = None;
+	ed.goal = None;
+	let event = edit_event(id, &text, (0, len16(&text)), with, cursor);
+	ed.expect(Echo { text: with.to_owned(), cursor }, now);
+	ed.reselect(ui, el);
+	Some(event)
+}
+
+/// Whether editor `m`'s text takes more than one line as last laid out: a
+/// line break, or a line wrapping. False while it is empty.
+pub fn multiline<A: 'static>(ui: &Ui<A>, m: &Mounted) -> bool {
+	let Some(ed) = m.get::<Ed>() else {
+		return false;
+	};
+	let Some(d) = ed.drawn.as_ref().filter(|d| !d.text.is_empty()) else {
+		return false;
+	};
+	if d.text.contains('\n') {
+		return true;
+	}
+	let (Some(flow), Some(caret)) = (ed.text, ed.caret) else {
+		return false;
+	};
+	let line = ui.box_size(caret).h;
+	line > 0.0 && ui.box_size(flow).h > 1.5 * line
 }
 
 /// The `edit` event (`docs/src/protocol/input.md`): replace `from..to` of
@@ -2444,6 +2505,10 @@ fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	let mode = ui.create(Tag::Span);
 	ui.add_class(mode, "sf-ed-mode");
 	ui.append(m.el, mode);
+	let thumb = ui.create(Tag::Span);
+	ui.add_class(thumb, "sf-ed-thumb");
+	ui.set_attr(thumb, "aria-hidden", "true");
+	ui.append(m.el, thumb);
 	m.caret = Some(caret);
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 	*m.state::<Ed>() = Ed {
@@ -2451,8 +2516,57 @@ fn build<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 		text: Some(flow),
 		caret: Some(caret),
 		mode: Some(mode),
+		thumb: Some(thumb),
 		..Ed::default()
 	};
+}
+
+/// Moves editor `m`'s (node `id`) resting thumb along as its text scrolls.
+fn hook_scroll<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &Mounted) {
+	let Some(scroll) = m.get::<Ed>().and_then(|ed| ed.scroll) else {
+		return;
+	};
+	let key = id.to_owned();
+	cx.on(scroll, EventKind::Scroll, move |st, ui, ev| {
+		if ev.target != scroll {
+			return;
+		}
+		let zoom = st.zoom;
+		if let Some(m) = st.nodes.get(&key)
+			&& let Some(ed) = m.get::<Ed>()
+		{
+			place_thumb(ui, m.el, ed, zoom);
+		}
+	});
+}
+
+/// Draws editor `ed`'s (element `el`) resting scrollbar thumb
+/// (`.sf-ed-thumb.on`) while its capped text overflows, where the overlay
+/// scrollbar's thumb runs (the document's [`ScrollbarPolicy`]): a long text
+/// shows it holds more before anyone scrolls it, and the overlay's own thumb
+/// draws over it while that shows. `zoom` is the region's.
+fn place_thumb<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &Ed, zoom: f32) {
+	let (Some(scroll), Some(thumb)) = (ed.scroll, ed.thumb) else {
+		return;
+	};
+	let view = ui.client_size(scroll);
+	let total = ui.scroll_size(scroll).h;
+	let on = ed.lines.is_some() && view.h > 0.0 && total > view.h + 0.5;
+	ui.toggle_class(thumb, "on", on);
+	if !on {
+		return;
+	}
+	let ScrollbarPolicy { thumb: width, inset, .. } = ui.host_config().scrollbars;
+	let len = (view.h - 2.0 * inset).max(0.0);
+	let size = (len * view.h / total).max(24.0).min(len);
+	let along = (ui.node(scroll).scroll[1] / (total - view.h)).clamp(0.0, 1.0);
+	let at = ui.offset_in(scroll, el);
+	let z = zoom.max(0.01);
+	ui.style(thumb)
+		.set(P::Left, (at.x + view.w - inset - width) / z)
+		.set(P::Top, (at.y + inset + along * (len - size)) / z)
+		.set(P::Width, width / z)
+		.set(P::Height, size / z);
 }
 
 /// Redraws the text flow `flow` from `d`, re-inserting the retained `caret`.
@@ -2684,8 +2798,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	place_caret(cx.ui, ed, cx.st.zoom);
 }
 
-/// Applies program-owned scrolling, otherwise reveals the caret when enabled.
+/// Applies program-owned scrolling, otherwise reveals the caret when
+/// enabled; then draws the resting scrollbar thumb ([`place_thumb`]).
 pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	scroll_to(cx, node, m);
+	if let Some(ed) = m.get::<Ed>() {
+		place_thumb(cx.ui, m.el, ed, cx.st.zoom);
+	}
+}
+
+/// Applies program-owned scrolling, otherwise reveals the caret when enabled.
+fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let multi = node.kind() == Kind::Editor;
 	let top = Props(node.props()).count("topline").filter(|_| multi);
 	let Some(ed) = m.get::<Ed>() else { return };

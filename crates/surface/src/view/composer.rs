@@ -67,7 +67,11 @@ pub fn ancestors(doc: &Document) -> Vec<Level> {
 
 /// The first node under `root` (itself included) satisfying `want`, depth
 /// first.
-fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> Option<&'d Node> {
+pub(super) fn find<'d>(
+	doc: &'d Document,
+	root: &'d Node,
+	want: impl Fn(&Node) -> bool,
+) -> Option<&'d Node> {
 	let mut stack = vec![root];
 	while let Some(node) = stack.pop() {
 		if want(node) {
@@ -544,6 +548,68 @@ pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.st.composer.attach = Some(el);
 	!placed
+}
+
+/// Keeps the expand button as a `button.sf-deco.sf-expand` at the top right
+/// of the dock composer's editor, in the editor's row, while the host edits
+/// drafts in its own editor ([`Env::draft_editor`]) and the program applies
+/// `edit` events: a click asks the host to ([`Output::EditDraft`]). It
+/// shows (`.on`) once the draft runs past a line ([`fit_expand`]). True when
+/// the DOM changed.
+pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let host = (cx.env.draft_editor && cx.st.host.features.edit)
+		.then(|| composer_editor(cx.ui, cx.st).map(|(_, m)| m.el))
+		.flatten()
+		.and_then(|el| cx.ui.parent(el));
+	let old = cx
+		.st
+		.composer
+		.expand
+		.take()
+		.filter(|&el| cx.ui.contains(el));
+	let Some(host) = host else {
+		let Some(el) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Button);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-expand");
+		cx.ui.set_attr(el, "aria-label", "Open in editor");
+		cx.ui.set_attr(el, "title", "Open in editor");
+		chips::append_icon(cx.ui, el, Icon::Expand);
+		// The keys stay in the composer until the editor takes them.
+		cx.on(el, EventKind::PointerDown, |_, _, ev| ev.keep_focus());
+		cx.on(el, EventKind::Click, |st, _, ev| {
+			ev.stop();
+			st.out.push(Output::EditDraft);
+		});
+		el
+	});
+	let moved = cx.ui.parent(el) != Some(host);
+	if moved {
+		cx.ui.append(host, el);
+	}
+	cx.st.composer.expand = Some(el);
+	moved
+}
+
+/// Shows the expand button ([`sync_expand`]) while the composer's draft runs
+/// past a line as laid out ([`kinds::editor::multiline`]). True when that
+/// changed.
+pub(super) fn fit_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let Some(el) = cx.st.composer.expand.filter(|&el| cx.ui.contains(el)) else {
+		return false;
+	};
+	let on = composer_editor(cx.ui, cx.st).is_some_and(|(_, m)| kinds::editor::multiline(cx.ui, m));
+	if cx.ui.has_class(el, "on") == on {
+		return false;
+	}
+	cx.ui.toggle_class(el, "on", on);
+	true
 }
 
 /// Keeps the composer's place in an empty chat ([`Composer::fresh`]) as a

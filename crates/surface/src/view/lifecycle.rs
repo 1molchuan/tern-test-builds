@@ -414,6 +414,7 @@ impl View {
 		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_attach(&mut cx);
+		changed |= sync_expand(&mut cx);
 		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
 		decos |= sync_tags(&mut cx);
@@ -598,6 +599,7 @@ impl View {
 		changed |= crate::bar::fit(&mut cx);
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
+		changed |= fit_expand(&mut cx);
 		sweep_orphans(&mut cx);
 		clip_fades(&mut cx);
 		changed |= crate::hovercard::fit(&mut cx);

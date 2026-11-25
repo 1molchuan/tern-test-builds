@@ -171,7 +171,8 @@ A multi-line field. Text soft-wraps (`white-space: pre-wrap`, breaking
 anywhere), so a long line never scrolls sideways; `nowrap` clips a long line
 instead, like a terminal row. Without `maxLines` it grows with its text; with
 `maxLines = N` it grows to N lines and then scrolls inside itself, keeping the
-caret in view after each frame; a `topline` puts the scroll in the program's
+caret in view after each frame (a chat composer, `omp.editor*`, scrolls past
+12 lines, or sooner in a short pane); a `topline` puts the scroll in the program's
 hands (that line at the top, the caret no longer moving it). `gutter` spans
 (line numbers, signs) draw at each line's start and `virt` spans (inlay hints,
 diagnostics) at each line's end; both are laid out with the text but are not
@@ -221,7 +222,7 @@ existing scroll without pinning a particular line. Colors in `decor`,
 | `readonly` | boolean | `false` | Not editable: hides the caret unless focused, default cursor, `aria-readonly`, no `focus` event on click, no native editing, no `send` |
 | `sendable` | boolean | `false` | The owner accepts an atomic `send` into this field ([Sending](../protocol/input.md#native-editing), with the `send` hello feature). Tern drops a `send` to a field that isn't `sendable: true` or is `readonly`, `disabled` or `hidden`. Plugin blocks don't advertise `send`, so it has no effect from a block |
 | `typeahead` | boolean | `false` | You cannot read input yet: while it is set and the field has the focus, Tern keeps the text typed into it, draws it at the caret (`span.sf-ed-ahead`) and writes it to the pty as typed once you clear it ([Typeahead](../protocol/input.md#typeahead)). No effect with a `mode` or `readonly` |
-| `maxLines` | number | none | Cap the height at N lines (`calc(N * var(--sf-lh))`) and scroll inside; adds `.capped`. `0` or absent: no cap |
+| `maxLines` | number | none | Cap the height at N lines (`--sf-ed-lines` on `.sf-ed-scroll`, `calc(N * var(--sf-lh))`) and scroll inside; adds `.capped`. `0` or absent: no cap |
 | `nowrap` | boolean | `false` | A long line clips like a terminal row instead of soft-wrapping (`white-space: pre`); adds `.nowrap`. A capped field still scrolls vertically |
 | `topline` | number (0-based line) | none | The program owns the scroll: that line sits at the top and the caret no longer scrolls the field. Absent: Tern keeps the caret in view (with `maxLines`) |
 | `followCursor` | boolean | `true` | Set false to leave scrolling alone when the caret moves. A supplied `topline` is authoritative regardless of this flag |

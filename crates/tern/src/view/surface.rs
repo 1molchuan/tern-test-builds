@@ -375,6 +375,12 @@ pub enum Ask {
 		/// The composer's + button, which the menu opens from.
 		anchor: NodeId,
 	},
+	/// Edit pane `pane`'s composer draft in the draft editor (its expand
+	/// button, [`super::draft`]).
+	EditDraft {
+		/// The pane.
+		pane: u64,
+	},
 	/// Type into pane `pane`'s composer: on a phone it unfolds over the
 	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
 	Compose {
@@ -685,6 +691,9 @@ fn env<'a>(
 		images: Some(cx.images.resolver(pane.id, pane.dir.clone(), None)),
 		images_version: cx.images.revision(),
 		attach: cx.touch_client && pane.attach,
+		// The draft editor stands over the tab as a glimpse does: the
+		// phone, which has no glimpses, keeps the composer's own.
+		draft_editor: !cx.phone,
 	}
 }
 
@@ -1021,6 +1030,7 @@ impl Views {
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
 					Output::Attach { anchor } => asks.push(Ask::Attach { pane, anchor }),
+					Output::EditDraft => asks.push(Ask::EditDraft { pane }),
 					Output::ReadFile { id, path } => {
 						asks.push(Ask::ReadFile { pane, key: m.key, id, path });
 					},
@@ -1134,10 +1144,7 @@ impl Views {
 				}
 			});
 			for event in events {
-				if self.heard.len() == HEARD {
-					self.heard.pop_front();
-				}
-				self.heard.push_back(event);
+				self.hear(event);
 			}
 		}
 		for (key, id, span, at) in reveals {
@@ -1350,6 +1357,36 @@ impl Views {
 	/// The last events the views sent the program, oldest first.
 	pub fn heard(&self) -> impl Iterator<Item = &Value> {
 		self.heard.iter()
+	}
+
+	/// Keeps `event`, just sent the program, among the last ([`Views::heard`]).
+	fn hear(&mut self, event: Value) {
+		if self.heard.len() == HEARD {
+			self.heard.pop_front();
+		}
+		self.heard.push_back(event);
+	}
+
+	/// Puts `text` in the live view's composer editor `node` in place of its
+	/// draft, the caret at byte `cursor`, telling the program
+	/// ([`View::redraft`]); false when that editor is gone.
+	pub fn redraft(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		term: &mut Terminal,
+		node: &str,
+		text: &str,
+		cursor: usize,
+	) -> bool {
+		let Some(event) = self
+			.live_mut(term)
+			.and_then(|view| view.redraft(ui, node, text, cursor))
+		else {
+			return false;
+		};
+		term.respond(|s| s.surface_event(&event));
+		self.hear(event);
+		true
 	}
 
 	/// Whether a chat tray's cards have the keyboard
@@ -2499,6 +2536,9 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 			},
 			Ask::FieldMenu { pane, x, y } => menus::field_menu(app, pane, x, y),
 			Ask::Attach { pane, anchor } => super::attach::menu(app, pane, anchor),
+			Ask::EditDraft { pane } => {
+				super::draft::open(app, pane);
+			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}
 	}

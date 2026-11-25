@@ -75,6 +75,7 @@ pub mod csd;
 pub mod daemon;
 pub mod deck;
 pub mod dock;
+pub mod draft;
 mod edge_panel;
 pub mod extrakeys;
 pub mod file;
@@ -355,6 +356,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("dock.css", "../../styles/dock.css"),
 	sheet!("pip.css", "../../styles/pip.css"),
 	sheet!("glimpse.css", "../../styles/glimpse.css"),
+	sheet!("draft.css", "../../styles/draft.css"),
 	sheet!("complete.css", "../../styles/complete.css"),
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
@@ -566,6 +568,8 @@ pub struct Tern {
 	pub pip:            pip::Pips,
 	/// The glimpse's scrim and light dismiss.
 	pub glimpse:        glimpse::Glimpses,
+	/// A chat composer's draft in the editor ([`draft`]).
+	pub draft:          draft::DraftEditor,
 	/// Open files: their documents and the file service.
 	pub files:          file::Files,
 	/// The task-manager blocks' sampler and samples.
@@ -857,6 +861,7 @@ const PRODUCERS: &[Producer] = &[
 	#[cfg(native)]
 	Producer { wakes: &[], poll: crate::plugins::pending::poll },
 	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
+	Producer { wakes: &[Source::Drafts], poll: draft::poll },
 ];
 
 /// Re-renders when the session's git state changed: repositories it tracks
@@ -963,6 +968,7 @@ impl Tern {
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
 			glimpse: glimpse::Glimpses::default(),
+			draft: draft::DraftEditor::default(),
 			files: file::Files::default(),
 			procs: procs::Procs::default(),
 			sqlite: sqlite::Sqlite::default(),
@@ -1041,6 +1047,7 @@ impl Tern {
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
 		glimpse::mount(&mut app);
+		draft::mount(&mut app);
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);

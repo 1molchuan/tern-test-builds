@@ -55,9 +55,25 @@
 	flex: 1;
 	min-width: 0;
 }
+/* `maxLines` (`--sf-ed-lines`, kinds/editor.rs): the text scrolls past that many lines */
 .sf-editor.capped .sf-ed-scroll {
+	max-height: calc(var(--sf-ed-lines) * var(--sf-lh));
 	overflow-y: auto;
 	scrollbar-width: thin;
+	scrollbar-color: rgb(from var(--t1) r g b / 40%) transparent;
+}
+/* the resting thumb (kinds/editor.rs `place_thumb`): while a capped text runs past its field, a
+   light thumb where the overlay scrollbar's runs says there is more before anyone scrolls; the
+   overlay's own, stronger, draws over it while it shows */
+.sf-ed-thumb {
+	position: absolute;
+	display: none;
+	border-radius: 999px;
+	background: rgb(from var(--t1) r g b / 16%);
+	pointer-events: none;
+	&.on {
+		display: block;
+	}
 }
 .sf-input .sf-ed-scroll {
 	overflow-x: auto;

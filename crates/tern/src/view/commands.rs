@@ -660,6 +660,14 @@ define_commands! {
 		label: "Jump to start of reply",
 		icon: Icon::ChevUp,
 	}],
+	/// Edit the focused chat's draft in the editor ([`super::draft`]); in
+	/// the editor, put it back in the composer.
+	EditDraft => [{
+		id: "edit_draft",
+		label: "Edit Draft in Editor",
+		icon: Icon::Expand,
+		keywords: &["composer", "prompt", "external editor", "expand"],
+	}],
 	/// Scroll one line up.
 	LineUp => [{
 		id: "scroll_line_up",
@@ -1988,6 +1996,9 @@ impl Command {
 				.focus_id()
 				.and_then(|id| app.stage.grid(id))
 				.is_some_and(stencil_termview::Grid::has_marks),
+			// The draft editor is open, or the focused pane's composer holds
+			// a draft.
+			Self::EditDraft => super::draft::available(app),
 			// A browser block to inspect.
 			Self::InspectPage => super::browser::focused(app),
 			// Only hosts that open the pet's window.
@@ -2386,6 +2397,11 @@ impl Command {
 			},
 			Self::ReplyStart => {
 				jump_reply(app);
+				return;
+			},
+			Self::EditDraft => {
+				palette::close(app);
+				super::draft::toggle(app);
 				return;
 			},
 			Self::OpenScrollback => open_scrollback(app),

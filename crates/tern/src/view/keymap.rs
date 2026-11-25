@@ -875,6 +875,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// key (Ctrl+Shift+E shows the Files pane, as VS Code's Explorer).
 	("apple:cmd+e", Action::Run(Command::ToggleSource)),
 	("pc:ctrl+e", Action::Run(Command::ToggleSource)),
+	// omp's ⌃G (its draft in `$EDITOR`) opens the draft in Tern's editor
+	// where a composer holds one, and puts it back from there; a text
+	// view's ⌃G goes to a line.
+	("ctrl+g", Action::Run(Command::EditDraft)),
 	("ctrl+g", Action::Run(Command::GoToLine)),
 	("alt+z", Action::Run(Command::ToggleWrap)),
 	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
@@ -2373,6 +2377,9 @@ mod tests {
 			// Only in the quick terminal.
 			Action::Run(Command::KeepQuick) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
+			// Only while a composer holds a draft or the draft editor is
+			// open.
+			Action::Run(Command::EditDraft) => return (&[Place::Terminal], true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
 			Action::Run(Command::InspectPage) => &[Place::Browser],
 			Action::Run(Command::InsertPath) => &[Place::Terminal, Place::Code, Place::Markdown],

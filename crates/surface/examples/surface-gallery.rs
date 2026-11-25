@@ -144,6 +144,7 @@ fn main() {
 				images: None,
 				images_version: 0,
 				attach: false,
+				draft_editor: false,
 			};
 			// Drawn, laid out, then fit to that layout.
 			view.sync(&mut app.ui, surface, &env);

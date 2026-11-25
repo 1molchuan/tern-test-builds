@@ -2,6 +2,7 @@
 //! system and IME composition.
 
 use super::*;
+use crate::kinds::{editing::byte_to_utf16, editor::utf16_to_byte};
 
 impl View {
 	/// Whether the focused editor takes `op` now, keeping it for its program
@@ -312,12 +313,189 @@ impl View {
 		Some(event)
 	}
 
+	/// The dock composer's draft, for a host editing it elsewhere (Tern's
+	/// draft editor, ⌃G): its focused editor, else the composer's first,
+	/// with the attachments `surface` shows in the composer's chips row
+	/// ([`attachments`]). `None` without a drawn composer editor, while
+	/// native editing steps aside from it ([`kinds::editor::content`]) or
+	/// when the program does not apply `edit` events, which
+	/// [`View::redraft`] sends.
+	pub fn draft<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> Option<Draft> {
+		let st = self.st.borrow();
+		if !st.host.features.edit {
+			return None;
+		}
+		let (node, m) = composer_editor(ui, &st)?;
+		let (text, cursor) = kinds::editor::content(ui, m)?;
+		let cursor = utf16_to_byte(&text, cursor);
+		let doc = surface.doc();
+		let attachments =
+			composer::composer_node(&st, doc).map_or_default(|col| attachments(doc, col));
+		Some(Draft { node: node.to_owned(), text, cursor, attachments })
+	}
+
+	/// The `edit` event (its `sf` set) putting `text` in composer editor
+	/// `node` ([`Draft::node`]) in place of all it holds now, the caret at
+	/// byte `cursor` of `text`, for the host to send the program. `None`
+	/// when that editor is gone or native editing steps aside from it.
+	pub fn redraft<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		node: &str,
+		text: &str,
+		cursor: usize,
+	) -> Option<Value> {
+		let mut st = self.st.borrow_mut();
+		let st = &mut *st;
+		let m = st
+			.nodes
+			.get_mut(node)
+			.filter(|m| m.kind == Kind::Editor && ui.contains(m.el))?;
+		let cursor = byte_to_utf16(text, cursor.min(text.len()));
+		let mut event = kinds::editor::rewrite(ui, m, node, text, cursor)?;
+		if let Value::Object(ev) = &mut event {
+			ev.insert("sf".into(), Value::String(st.sf.clone()));
+		}
+		st.refit.push(node.to_owned());
+		st.dirty = true;
+		Some(event)
+	}
+
 	/// The focused editor's drawn caret element, if any.
 	pub fn caret<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
 		let st = self.st.borrow();
 		let caret = st.nodes.get(st.editing.focus.as_deref()?)?.caret?;
 		ui.contains(caret).then_some(caret)
 	}
+}
+
+/// The dock composer's draft ([`View::draft`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Draft {
+	/// The composer editor's node id.
+	pub node:        String,
+	/// Its text as the program holds it (omp's attachments as their inline
+	/// labels, `📷 #1`).
+	pub text:        String,
+	/// The caret, a byte offset into `text`.
+	pub cursor:      usize,
+	/// The attachments the composer holds, in its chips row's order.
+	pub attachments: Vec<Attachment>,
+}
+
+/// An attachment the composer holds (omp's chips), as its draft names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+	/// Its label, the exact text standing for it in the draft (`📷 #1`).
+	pub label:     String,
+	/// What it is.
+	pub kind:      AttachmentKind,
+	/// The picture's blob id (an image's; a video's contact sheet).
+	pub blob:      Option<String>,
+	/// Pasted text's first lines.
+	pub preview:   Option<String>,
+	/// The card's caption (`800x600`, `+42 lines`).
+	pub caption:   Option<String>,
+	/// Pasted text's full content, when the program sends it.
+	pub expansion: Option<String>,
+}
+
+/// What an [`Attachment`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttachmentKind {
+	/// A picture.
+	Image,
+	/// A video (its contact sheet as the picture).
+	Video,
+	/// Pasted text.
+	Text,
+}
+
+/// The attachments composer `col` holds: one per card of its chips row
+/// (`omp.composer.chips`), named by the card's `head`. Its kind is the
+/// card's `kind` prop (`image`, `video`, `paste`), else an image child
+/// makes it a picture and none pasted text; the image child's `blob` is
+/// its picture, a paste's first text child its preview and the last text
+/// child the caption.
+fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
+	let Some(chips) = composer::find(doc, col, |n| part::composer(n) == Some("attachments")) else {
+		return Vec::new();
+	};
+	let spans = |n: &Node| -> String {
+		Props(n.props())
+			.spans_or_text()
+			.into_iter()
+			.map(|s| s.t)
+			.collect()
+	};
+	doc.children(chips)
+		.filter(|card| card.kind() == Kind::Card)
+		.filter_map(|card| {
+			let props = Props(card.props());
+			let label: String = props.text("head").into_iter().map(|s| s.t).collect();
+			let label = label.trim();
+			if label.is_empty() {
+				return None;
+			}
+			let image = doc.children(card).find(|n| n.kind() == Kind::Image);
+			let kind = match props.str("kind") {
+				Some("image") => AttachmentKind::Image,
+				Some("video") => AttachmentKind::Video,
+				Some("paste") => AttachmentKind::Text,
+				_ if image.is_some() => AttachmentKind::Image,
+				_ => AttachmentKind::Text,
+			};
+			let texts: Vec<String> = doc
+				.children(card)
+				.filter(|n| n.kind() == Kind::Text)
+				.map(spans)
+				.collect();
+			let (preview, caption) = match kind {
+				AttachmentKind::Text => (texts.first().cloned(), texts.get(1).cloned()),
+				AttachmentKind::Image | AttachmentKind::Video => (None, texts.last().cloned()),
+			};
+			Some(Attachment {
+				label: label.to_owned(),
+				kind,
+				blob: image
+					.and_then(|n| Props(n.props()).str("blob"))
+					.map(str::to_owned),
+				preview,
+				caption,
+				expansion: props.str("expansion").map(str::to_owned),
+			})
+		})
+		.collect()
+}
+
+/// The dock composer's editor (node id and mounted state): the focused
+/// editor when it is one, else the first drawn in the composer.
+pub(super) fn composer_editor<'s, A: 'static>(
+	ui: &Ui<A>,
+	st: &'s State,
+) -> Option<(&'s str, &'s Mounted)> {
+	let dock = st.regions[1];
+	let col = st
+		.composer
+		.ids
+		.borrow()
+		.col
+		.as_deref()
+		.and_then(|id| st.nodes.get(id))
+		.map(|m| m.el)
+		.filter(|&el| ui.contains(el) && ui.ancestors(el).any(|a| a == dock))?;
+	let inside = |m: &Mounted| {
+		m.kind == Kind::Editor && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == col)
+	};
+	let focused = st
+		.editing
+		.focus
+		.as_ref()
+		.and_then(|id| st.nodes.get_key_value(id))
+		.filter(|(_, m)| inside(m));
+	focused
+		.or_else(|| st.nodes.iter().find(|(_, m)| inside(m)))
+		.map(|(id, m)| (id.as_str(), m))
 }
 
 /// The focused node, when it is an `editor` or `input` drawn.

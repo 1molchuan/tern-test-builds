@@ -84,6 +84,9 @@ pub struct Pane {
 	pub phone:           bool,
 	/// The host attaches to the prompt ([`stencil_surface::Env::attach`]).
 	pub attach:          bool,
+	/// The host edits drafts in its own editor
+	/// ([`stencil_surface::Env::draft_editor`]).
+	pub draft_editor:    bool,
 	/// The host draws the pane out of sight, for a picture of it
 	/// ([`stencil_surface::Env::visible`] off).
 	pub unseen:          bool,
@@ -153,6 +156,7 @@ impl Pane {
 			native: true,
 			phone: false,
 			attach: false,
+			draft_editor: false,
 			unseen: false,
 			host: main,
 		}
@@ -294,6 +298,7 @@ impl Pane {
 			images:            None,
 			images_version:    0,
 			attach:            self.attach,
+			draft_editor:      self.draft_editor,
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);

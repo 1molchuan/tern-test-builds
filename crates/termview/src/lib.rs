@@ -665,13 +665,15 @@ pub struct GridMut<'a, A: 'static> {
 struct GridKey(u64);
 
 /// A grid's root changed size ([`Ui::observe_size`]): the next
-/// [`Grid::fit`] fits the new box.
+/// [`Grid::fit`] fits the new box, and the dock's content reads the pane's
+/// height as `--tv-h` (px; a composer keeps to its share of it).
 fn resized<A: TermHost>(app: &mut A, root: NodeId, size: gfx::Size) {
 	let Some(&GridKey(id)) = app.ui().state::<GridKey>(root) else {
 		return;
 	};
-	if let Some(GridMut { grid, .. }) = app.grid(id) {
+	if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
 		grid.sizing.size = size;
+		ui.style(grid.dock.el).var("--tv-h", Length::Px(size.h));
 	}
 }
 

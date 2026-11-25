@@ -1,0 +1,218 @@
+//! The draft editor: ⌃G in a chat whose composer holds a draft opens it in
+//! Tern's Markdown editor (source), the caret where the composer had it;
+//! Esc puts the edited text back in the composer as one whole-draft `edit`
+//! event, the caret where it was left, and the composer has the keys again.
+//!
+//! Headless: omp's three-line draft (`omp-composer-draft-edit.jsonl`, its
+//! caret at the end of the second line) over a stand-in program that
+//! applies `edit` events (its `hello`).
+
+use serde_json::Value;
+use stencil_harness::{Session, Viewport};
+use stencil_tern::view::Tern;
+use stencil_window::Json;
+
+use crate::checkout;
+
+/// The fixture's draft.
+const DRAFT: &str = "Refactor the frame loop so acks go out after the diff.\nKeep the credit \
+                     window per surface.\nThen rerun the flow-control budget test.";
+/// The fixture's caret: the end of the draft's second line.
+const CARET: usize = 90;
+
+/// Runs control line `line`; panics on an error.
+fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
+	let (result, _) = session.control(line);
+	result.unwrap_or_else(|e| panic!("{line}: {e}"))
+}
+
+/// The window's state.
+fn state(session: &mut Session<Tern>) -> Json {
+	run(session, "state").expect("state replies")
+}
+
+#[test]
+fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
+	session
+		.open("draft-editor", std::env::temp_dir().join("stencil-draft-editor"), viewport, false, "")
+		.expect("tern boots");
+	let path = checkout::crate_dir().join("goldens/fixtures/omp-composer-draft-edit.jsonl");
+	let play = format!("surface-play {:?} until 1", path.display().to_string());
+	for line in ["ready", &play, "wait 700"] {
+		run(&mut session, line);
+	}
+	assert_eq!(state(&mut session)["draft"], Value::Null, "no editor before ⌃G");
+
+	for line in ["key Control+g", "wait 300"] {
+		run(&mut session, line);
+	}
+	let draft = state(&mut session)["draft"].clone();
+	assert_eq!(draft["text"], DRAFT, "the composer's draft: {draft}");
+	assert_eq!(draft["caret"], CARET, "at the composer's caret: {draft}");
+	assert_eq!(draft["mode"], "source", "as Markdown source: {draft}");
+	assert_eq!(draft["focused"], true, "with the keys: {draft}");
+
+	let added = " Same for the ack budget.";
+	for line in [&format!("type {added:?}"), "wait 100", "key Escape", "wait 300"] {
+		run(&mut session, line);
+	}
+	let state = state(&mut session);
+	assert_eq!(state["draft"], Value::Null, "Esc closed it");
+	let edited = format!("{}{added}{}", &DRAFT[..CARET], &DRAFT[CARET..]);
+	let edits: Vec<&Value> = state["focused"]["surface_events"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|e| e["ev"] == "edit")
+		.collect();
+	assert_eq!(edits.len(), 1, "one edit event: {edits:?}");
+	let edit = edits[0];
+	// The whole draft replaced (UTF-16 offsets; the draft is ASCII).
+	assert_eq!(edit["from"], 0, "{edit}");
+	assert_eq!(edit["to"], DRAFT.len(), "{edit}");
+	assert_eq!(edit["len"], DRAFT.len(), "{edit}");
+	assert_eq!(edit["text"], edited.as_str(), "{edit}");
+	assert_eq!(edit["cursor"], CARET + added.len(), "the caret where it was left: {edit}");
+	assert_eq!(edit["sf"], "s:1", "{edit}");
+	let focused = state["focused_element"].to_string();
+	assert!(focused.contains("tv-input"), "the composer's grid has the keys: {focused}");
+}
+
+/// The attachments fixture: omp's composer holding a picture (`IMG #1`)
+/// and 124 lines of pasted text (`TXT #2`, sent whole), its caret at the
+/// end; its second frame is omp taking a pasted picture (`IMG #3`).
+const ATTACHED: &str = "goldens/fixtures/omp-draft-attachments.jsonl";
+/// The picture's label (omp's nerd glyph).
+const IMG: &str = "\u{f03e}";
+/// The pasted text's label glyph.
+const TXT: &str = "\u{f15c}";
+
+/// The attachments fixture's draft.
+fn attached_draft() -> String {
+	format!("{IMG} #1 compare these against the ANSI render {TXT} #2")
+}
+
+/// Boots Tern headless as `name`, plays the attachments fixture's first
+/// frame and opens its draft with ⌃G.
+fn open_attached(name: &str) -> Session<Tern> {
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
+	session
+		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
+		.expect("tern boots");
+	let path = checkout::crate_dir().join(ATTACHED);
+	let play = format!("surface-play {:?} until 1", path.display().to_string());
+	for line in ["ready", &play, "wait 700", "key Control+g", "wait 400"] {
+		run(&mut session, line);
+	}
+	session
+}
+
+/// The open draft editor's attachment cards (`state`'s `draft.attachments`).
+fn cards(session: &mut Session<Tern>) -> Vec<Value> {
+	state(session)["draft"]["attachments"]["cards"]
+		.as_array()
+		.cloned()
+		.unwrap_or_default()
+}
+
+#[test]
+fn the_draft_strip_marks_a_removed_label_gone_and_a_click_restores_it() {
+	let mut session = open_attached("draft-strip");
+	let draft = state(&mut session)["draft"].clone();
+	assert_eq!(draft["text"], attached_draft().as_str(), "{draft}");
+	let cards_now = cards(&mut session);
+	let labels: Vec<&str> = cards_now
+		.iter()
+		.filter_map(|c| c["label"].as_str())
+		.collect();
+	assert_eq!(labels, [format!("{IMG} #1"), format!("{TXT} #2")], "a card per chip: {cards_now:?}");
+	assert_eq!(cards_now[0]["kind"], "image");
+	assert_eq!(cards_now[1]["kind"], "text");
+	assert_eq!(cards_now[1]["expands"], true, "the paste is sent whole");
+	assert!(cards_now.iter().all(|c| c["gone"] == false), "both labels in the text: {cards_now:?}");
+
+	// ⌫ at the end takes the paste's pill whole.
+	for line in ["key Backspace", "wait 100"] {
+		run(&mut session, line);
+	}
+	let text = state(&mut session)["draft"]["text"].clone();
+	assert_eq!(text, format!("{IMG} #1 compare these against the ANSI render ").as_str());
+	let cards_now = cards(&mut session);
+	assert_eq!(cards_now[1]["gone"], true, "its card says it is dropped: {cards_now:?}");
+	assert_eq!(cards_now[1]["shown"], true, "and stays to bring it back: {cards_now:?}");
+
+	for line in ["click .tn-draft-att.gone .tn-draft-att-main", "wait 100"] {
+		run(&mut session, line);
+	}
+	let draft = state(&mut session)["draft"].clone();
+	assert_eq!(draft["text"], attached_draft().as_str(), "the label back at the caret: {draft}");
+	assert_eq!(draft["caret"], attached_draft().len(), "after it: {draft}");
+	assert!(cards(&mut session).iter().all(|c| c["gone"] == false));
+}
+
+#[test]
+fn expand_puts_the_draft_paste_in_place_of_its_label() {
+	let mut session = open_attached("draft-expand");
+	for line in ["click .tn-draft-att-expand", "wait 100"] {
+		run(&mut session, line);
+	}
+	let text = state(&mut session)["draft"]["text"]
+		.as_str()
+		.unwrap_or_default()
+		.to_owned();
+	assert!(
+		text.starts_with(&format!(
+			"{IMG} #1 compare these against the ANSI render import {{ Agent }}"
+		)),
+		"the label's place holds the pasted text: {text:?}"
+	);
+	assert!(text.ends_with("// line 124"), "all of it: {text:?}");
+	assert!(!text.contains(TXT), "no label left: {text:?}");
+	let cards_now = cards(&mut session);
+	assert_eq!(cards_now[1]["shown"], false, "it is text now, no attachment: {cards_now:?}");
+	assert_eq!(cards_now[0]["shown"], true);
+}
+
+#[test]
+fn a_picture_pasted_into_the_draft_lands_at_its_caret_once_the_program_attaches_it() {
+	let mut session = open_attached("draft-paste");
+	let dir = tempfile::tempdir().expect("a temporary directory");
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(9, 8, 7, 255)], &mut png)
+		.expect("a PNG");
+	let shot = dir.path().join("shot.png");
+	std::fs::write(&shot, &png).expect("written");
+	let clipboard = format!("clipboard flavor image/png {:?}", shot.display().to_string());
+	for line in [clipboard.as_str(), "key Meta+v", "wait 100"] {
+		run(&mut session, line);
+	}
+	assert_eq!(
+		state(&mut session)["draft"]["text"],
+		attached_draft().as_str(),
+		"nothing lands before the program takes it"
+	);
+	assert_eq!(
+		state(&mut session)["draft"]["attachments"]["waiting"],
+		true,
+		"the picture went to the program, which has yet to take it"
+	);
+	// omp attaches it: its next frame shows the label in the composer and a
+	// third chip.
+	let path = checkout::crate_dir().join(ATTACHED);
+	let play = format!("surface-play {:?} from 1 until 2", path.display().to_string());
+	for line in [play.as_str(), "wait 300"] {
+		run(&mut session, line);
+	}
+	let draft = state(&mut session)["draft"].clone();
+	let want = format!("{} {IMG} #3 ", attached_draft());
+	assert_eq!(draft["text"], want.as_str(), "the label at the caret: {draft}");
+	assert_eq!(draft["caret"], want.len(), "the caret after it: {draft}");
+	let cards_now = cards(&mut session);
+	assert_eq!(cards_now.len(), 3, "its card joins the strip: {cards_now:?}");
+	assert_eq!(cards_now[2]["gone"], false);
+}

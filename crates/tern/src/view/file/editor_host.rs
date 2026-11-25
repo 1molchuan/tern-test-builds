@@ -9,6 +9,9 @@ impl EditorHost for Tern {
 		if id == crate::view::quicklook::BLOCK {
 			return crate::view::quicklook::editor(self);
 		}
+		if id == crate::view::draft::BLOCK {
+			return crate::view::draft::editor(self);
+		}
 		if crate::view::git::editor::hosts(self, id) {
 			return crate::view::git::editor::editor(self, id);
 		}
@@ -77,6 +80,10 @@ impl EditorHost for Tern {
 	}
 
 	fn mode(&mut self, id: u64, mode: Mode) {
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::mode(self, mode);
+			return;
+		}
 		if mode == Mode::Table {
 			if crate::view::phone::on(self) {
 				record::table_mode(self, id);
@@ -98,6 +105,10 @@ impl EditorHost for Tern {
 	fn action(&mut self, id: u64, what: FileAction) {
 		if id == crate::view::quicklook::BLOCK {
 			crate::view::quicklook::action(self, what);
+			return;
+		}
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::action(self, what);
 			return;
 		}
 		if crate::view::git::editor::hosts(self, id) {
@@ -161,6 +172,12 @@ impl EditorHost for Tern {
 	}
 
 	fn paste_image(&mut self, id: u64) -> bool {
+		// A draft has no folder to save a picture in: its program takes
+		// pictures pasted into its composer.
+		if id == crate::view::draft::BLOCK {
+			self.files.pasted = None;
+			return false;
+		}
 		let Some(image) = self.files.pasted.take() else {
 			return false;
 		};
@@ -211,6 +228,10 @@ impl EditorHost for Tern {
 	}
 
 	fn crumb(&mut self, id: u64, at: Crumb, crumb: NodeId) {
+		// A draft is in no folder.
+		if id == crate::view::draft::BLOCK {
+			return;
+		}
 		crate::view::crumbs::open(self, id, at, crumb);
 	}
 

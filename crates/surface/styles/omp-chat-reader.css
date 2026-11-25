@@ -1123,8 +1123,11 @@
 		background-image: conic-gradient(from var(--rd-wind), var(--rd-aurora));
 	}
 }
-/* the empty chat's composer: three lines tall; it settles to the docked size as it glides down */
+/* the empty chat's composer: three lines tall; it settles to the docked size as it glides down.
+   Its draft takes less of the pane (omp-composer.css), so the lockup over it stays in a short
+   one */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
+	--sf-draft-share: 0.3;
 	padding: 18px 14px 12px 22px;
 	border-radius: 26px;
 	.sf-editor {

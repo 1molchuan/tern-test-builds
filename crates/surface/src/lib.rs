@@ -121,8 +121,8 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Chat, ChatWidth, Checkout, CopiedTable, Env, Hosts, Intro, MarkdownAt, MenuItem, Output,
-		Place, Pull, ReadId, Tags, View, Zoomed,
+		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
+		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
 	},
 };
 

@@ -155,7 +155,7 @@ pub(crate) use self::{
 };
 pub use self::{
 	acts::{click_selected, run_action, run_item_action},
-	editing::commit_composition,
+	editing::{Attachment, AttachmentKind, Draft, commit_composition},
 	isolate::isolating,
 };
 
@@ -490,6 +490,11 @@ pub struct Env<'a, A: 'static> {
 	/// that reads pastes, as omp does): the dock's composer bar leads with
 	/// a + button ([`sync_attach`], [`Output::Attach`]).
 	pub attach:            bool,
+	/// The host edits the composer's draft in an editor of its own
+	/// ([`View::draft`]; Tern's, ⌃G): once the draft runs past a line, its
+	/// top right shows an expand button ([`sync_expand`],
+	/// [`Output::EditDraft`]).
+	pub draft_editor:      bool,
 }
 
 impl<A: 'static> Env<'_, A> {
@@ -807,6 +812,10 @@ pub enum Output {
 		/// The + button, which the host's menu opens from.
 		anchor: NodeId,
 	},
+	/// Edit the composer's draft in the host's editor: the expand button at
+	/// the draft's top right ([`Env::draft_editor`]). The host reads it with
+	/// [`View::draft`] and hands it back with [`View::redraft`].
+	EditDraft,
 	/// Interrupt run `id` (its Stop): what it started gets SIGINT, and is
 	/// killed if it does not end soon.
 	Stop(RunId),
@@ -1533,6 +1542,9 @@ pub(crate) struct Composer {
 	brand:          Option<(NodeId, String)>,
 	/// The composer bar's + button ([`sync_attach`]), while drawn.
 	attach:         Option<NodeId>,
+	/// The expand button at the draft's top right ([`sync_expand`]), while
+	/// drawn.
+	expand:         Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:          Option<(NodeId, Placed)>,
@@ -1805,8 +1817,9 @@ struct Drawn {
 	output:  bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
 	/// [`Env::window_focused`], [`Env::sized_headings`],
-	/// [`Env::fold_unfocused`], [`Env::attach`] and [`Env::settings_window`].
-	flags:   [bool; 8],
+	/// [`Env::fold_unfocused`], [`Env::attach`], [`Env::draft_editor`] and
+	/// [`Env::settings_window`].
+	flags:   [bool; 9],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -1817,7 +1830,7 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 8] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 9] {
 		[
 			env.reduce_motion,
 			env.visible,
@@ -1826,6 +1839,7 @@ impl Drawn {
 			env.sized_headings,
 			env.fold_unfocused,
 			env.attach,
+			env.draft_editor,
 			env.settings_window,
 		]
 	}
@@ -1845,7 +1859,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 8],
+			flags:   [false; 9],
 			caption: String::new(),
 			place:   Placed::default(),
 			tags:    Tagged::default(),

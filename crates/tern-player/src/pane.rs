@@ -304,6 +304,7 @@ fn env<A: 'static>(
 		images: None,
 		images_version: 0,
 		attach: false,
+		draft_editor: false,
 	}
 }
 

@@ -2459,6 +2459,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
+	super::draft::sync(app);
 	focus_grid(app);
 	// The find bar closes with its pane, now that the panes and `PiPs` are
 	// placed: the tab bar, synced after the stage, reads whether it is open
@@ -3553,6 +3554,7 @@ pub fn focus_grid(app: &mut Tern) {
 		|| super::peek::is_open(app)
 		|| super::park::raised(app)
 		|| super::quicklook::is_open(app)
+		|| super::draft::is_open(app)
 		|| super::lightbox::is_open(app)
 		|| super::annotate::is_open(app)
 		|| super::glass::is_open(app)

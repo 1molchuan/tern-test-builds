@@ -447,15 +447,18 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	let board = super::board::focused(app).is_some();
 	let canvas = super::canvas::focused(app).is_some();
 	let screen = super::screen::focused(app);
+	// The draft editor's view (a chat composer's draft, ⌃G) takes the
+	// editor chords of its mode, as a file block's does.
+	let draft = super::draft::focused(app);
 	let grid = app
 		.ui
 		.focused()
 		.is_some_and(|n| app.ui.has_class(n, "tv-input"));
 	match action {
 		// ⌘⏎ stays a SQL editor's Execute (a cell editor's Run comes first).
-		Action::Code(CodeChord::Leave | CodeChord::NewLine(false)) => {
-			file.is_some_and(|m| m.is_code() || m == Mode::Hex)
-		},
+		Action::Code(CodeChord::Leave | CodeChord::NewLine(false)) => file
+			.or(draft)
+			.is_some_and(|m| m.is_code() || m == Mode::Hex),
 		// ⌘L stays a SQLite block's log.
 		Action::Code(CodeChord::SelectLine) if sql_editor => false,
 		// The notebook's find bar searches every cell: a cell editor's own
@@ -463,14 +466,18 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Code(CodeChord::Find(_)) if cell_editor => false,
 		// Rendered Markdown finds over the text it draws.
 		Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection)
-			if file == Some(Mode::Rendered) =>
+			if file.or(draft) == Some(Mode::Rendered) =>
 		{
 			true
 		},
 		Action::Code(_) => {
-			file.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
+			file
+				.or(draft)
+				.is_some_and(|m| m.is_code() || m == Mode::Hex)
+				|| sql_editor
+				|| cell_editor
 		},
-		Action::Markdown(_) => file == Some(Mode::Rendered),
+		Action::Markdown(_) => file.or(draft) == Some(Mode::Rendered),
 		Action::Sqlite(chord) => super::sqlite::applies(app, *chord),
 		Action::Notebook(chord) => super::notebook::applies(app, *chord),
 		Action::Board(chord) => super::board::applies(app, *chord),
@@ -494,6 +501,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		Action::Run(Command::KeepQuick) => Command::KeepQuick.available(app),
 		// A terminal's own text: a field or editor keeps its select all.
 		Action::Run(Command::SelectAll) => grid,
+		// Where a composer holds a draft, or in the draft editor (back to
+		// the composer); elsewhere ⌃G stays the program's or the view's.
+		Action::Run(Command::EditDraft) => super::draft::applies(app),
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		Action::Run(Command::InspectPage) => browser,
 		// Only while a screen block drives its host; elsewhere the program
@@ -519,12 +529,13 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// Text views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
 		// (the palette parks them); the open hand takes them anywhere.
 		Action::Run(Command::ParkPane | Command::ParkedPanes) => {
-			app.park.is_open() || !(file.is_some_and(Mode::is_text) || sql_editor || notebook)
+			app.park.is_open()
+				|| !(file.is_some_and(Mode::is_text) || draft.is_some() || sql_editor || notebook)
 		},
 		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
 		Action::Run(Command::InsertPath) => {
-			file.is_none_or(Mode::is_text) && !browser && !git && !screen
+			file.is_none_or(Mode::is_text) && draft.is_none() && !browser && !git && !screen
 		},
 		// Images zoom with the font size keys; a screen's host gets them.
 		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
@@ -534,14 +545,17 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// filter; a screen block copies on its host.
 		// A surface `doc` being edited copies its own selection (`edit.copy`).
 		Action::Run(Command::Copy) => {
-			!browser && file.is_none() && !git && !super::surface::doc_editing(app)
+			!browser && file.is_none() && draft.is_none() && !git && !super::surface::doc_editing(app)
 		},
-		Action::Run(Command::Find) => !browser && file.is_none() && !git && !screen,
+		Action::Run(Command::Find) => {
+			!browser && file.is_none() && draft.is_none() && !git && !screen
+		},
 		// A screen block pastes on its host; a focused text field takes the
 		// editor's paste.
 		Action::Run(Command::Paste) => {
 			!browser
 				&& file.is_none()
+				&& draft.is_none()
 				&& !procs
 				&& !git
 				&& !sqlite
@@ -573,6 +587,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		) => {
 			!browser
 				&& file.is_none()
+				&& draft.is_none()
 				&& !procs
 				&& !git
 				&& !sqlite

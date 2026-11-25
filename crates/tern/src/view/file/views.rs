@@ -18,6 +18,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		frames = true;
 	}
 	frames |= crate::view::quicklook::tick(app, window);
+	frames |= crate::view::draft::tick(app, window);
 	frames |= crate::view::lightbox::tick(app);
 	stencil_code::work::drive(&mut app.ui);
 	frames
@@ -52,13 +53,16 @@ pub(super) fn first_changes(app: &mut Tern, visible: &[u64]) -> bool {
 	moved
 }
 
-/// Fits the visible file blocks' views and the peek's to the frame's
-/// layout ([`stencil_window::Doc::fit`]): a rendered Markdown caret and
-/// selection move with text a resize reflowed in this frame.
+/// Fits the visible file blocks' views, the peek's and the draft editor's to
+/// the frame's layout ([`stencil_window::Doc::fit`]).
+///
+/// A rendered Markdown caret and selection move with text a resize reflowed
+/// in this frame.
 pub fn fit(app: &mut Tern, visible: &[u64]) {
 	let _span = tracing::trace_span!("file_fit", count = visible.len()).entered();
 	each_view(app, visible, |ui, view, doc| view.fit(ui, doc.as_deref()));
 	crate::view::quicklook::fit(app);
+	crate::view::draft::fit(app);
 }
 
 /// Runs `f` on the view of each file block in `visible`, with its document

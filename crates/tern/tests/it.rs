@@ -12,6 +12,7 @@ mod cloud;
 mod cross_session;
 mod daemon;
 mod dock_ask;
+mod draft;
 mod mission_blocks;
 mod monochrome;
 mod park_dodge;

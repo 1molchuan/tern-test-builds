@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro, Output, Place, Ran, RunId,
-	Shell, Tags,
+	Attachment, AttachmentKind, Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Intro,
+	Output, Place, Ran, RunId, Shell, Tags,
 	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
@@ -4132,6 +4132,227 @@ fn the_composer_grows_to_contain_wrapped_drafts() {
 }
 
 #[test]
+fn a_long_draft_scrolls_within_its_share_of_the_pane() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	let dock = pane.app.ui.children(pane.app.ui.body())[1];
+	let text = (1..=30)
+		.map(|i| format!("line {i}"))
+		.collect::<Vec<_>>()
+		.join("\n");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0, "maxLines": 18}},
+				]},
+				{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+					{"id": "model", "k": "text", "p": {"text": "Opus"}},
+				]},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	// The draft's box and one line's height in a pane `h` px tall (termview's
+	// `--tv-h` on its dock).
+	let shown = |pane: &mut Pane, h: f32| {
+		let dock_style = format!("position:absolute;left:0;right:0;bottom:0;--tv-h:{h}px");
+		pane.app.ui.set_style(dock, dock_style);
+		pane.sync();
+		let ed = pane.el("ed").expect("editor drawn");
+		let bar = pane.el("bar").expect("bar drawn");
+		let ui = &mut pane.app.ui;
+		let scroll = ui.children(ed)[0];
+		let flow = ui.children(scroll)[0];
+		let field = ui.rect(scroll);
+		assert!(field.y + field.h <= ui.rect(bar).y + 0.5, "the bar stays under the draft in {h} px");
+		(field.h, ui.box_size(flow).h / 30.0)
+	};
+	let (tall, line) = shown(&mut pane, 2000.0);
+	assert!((tall - 12.0 * line).abs() < 1.0, "12 lines, not omp's 18: {tall} px at {line} a line");
+	let (short, _) = shown(&mut pane, 400.0);
+	assert!((short - 160.0).abs() < 1.0, "40% of a short pane: {short} px");
+	let ed = pane.el("ed").expect("editor drawn");
+	let ui = &mut pane.app.ui;
+	let thumb = ui.query_all(".sf-ed-thumb.on").expect("selector");
+	let scroll = ui.children(ed)[0];
+	let field = ui.rect(scroll);
+	let at = thumb
+		.first()
+		.map(|&t| ui.rect(t))
+		.expect("a light thumb says there is more");
+	assert!(
+		at.x > field.center().x && at.y >= field.y && at.y + at.h <= field.y + field.h + 0.5,
+		"along the field's right edge: {at:?} in {field:?}"
+	);
+}
+
+#[test]
+fn a_redraft_replaces_the_whole_draft_and_places_the_caret() {
+	let composer = json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "📷 #1 look", "cursor": 2}},
+			]},
+		]}],
+	]);
+	let mut pane = Pane::new();
+	pane.frame(composer.clone());
+	pane.sync();
+	let surface = pane.screen.surfaces().live().expect("a live surface");
+	let draft = pane
+		.view
+		.draft(&pane.app.ui, surface)
+		.expect("the composer's draft");
+	assert_eq!(
+		(draft.node.as_str(), draft.text.as_str(), draft.cursor),
+		("ed", "📷 #1 look", "📷".len()),
+		"the caret in bytes"
+	);
+	let text = "📷 #1 look here\nand there";
+	let at = text.find("here").expect("in the text");
+	let ev = pane.view.redraft(&mut pane.app.ui, &draft.node, text, at);
+	assert_eq!(
+		ev,
+		Some(json!({
+			"ev": "edit", "id": "ed", "from": 0, "to": 10, "text": text, "cursor": 11, "len": 10,
+			"sf": "s1",
+		})),
+		"UTF-16 on the wire, the whole draft replaced"
+	);
+
+	let mut plain = Pane::for_program(&[]);
+	plain.frame(composer);
+	plain.sync();
+	let surface = plain.screen.surfaces().live().expect("a live surface");
+	assert_eq!(
+		plain.view.draft(&plain.app.ui, surface),
+		None,
+		"a program that applies no edits keeps its draft"
+	);
+}
+
+#[test]
+fn a_draft_reads_its_attachments_from_the_chips_row() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+					{"id": "c1", "k": "card", "p": {"role": "omp.composer.chip", "kind": "image",
+						"head": [{"s": "strong", "t": "img #1", "href": "file:///tmp/a.png"}]}, "c": [
+						{"id": "c1i", "k": "image", "p": {"blob": "b1", "w": 800, "h": 600}},
+						{"id": "c1t", "k": "text", "p": {"spans": [{"s": "dim", "t": "800x600"}]}},
+					]},
+					{"id": "c2", "k": "card", "p": {"role": "omp.composer.chip", "kind": "paste",
+						"expansion": "one\ntwo\nthree\nfour\nfive",
+						"head": [{"s": "strong", "t": "txt #1"}]}, "c": [
+						{"id": "c2p", "k": "text", "p": {"spans": [{"s": "muted", "t": "one\ntwo\nthree\nfour"}]}},
+						{"id": "c2t", "k": "text", "p": {"spans": [{"s": "dim", "t": "+5 lines"}]}},
+					]},
+					// No `kind`: an image child makes it a picture, none pasted text.
+					{"id": "c3", "k": "card", "p": {"role": "omp.composer.chip",
+						"head": [{"s": "strong", "t": "vid #1"}]}, "c": [
+						{"id": "c3i", "k": "image", "p": {"blob": "b3"}},
+					]},
+					{"id": "c4", "k": "card", "p": {"role": "omp.composer.chip", "head": "txt #2"}, "c": [
+						{"id": "c4p", "k": "text", "p": {"text": "hello"}},
+						{"id": "c4t", "k": "text", "p": {"text": "5 chars"}},
+					]},
+				]},
+				{"id": "ed", "k": "editor", "p": {"text": "img #1 txt #1 vid #1 txt #2", "cursor": 0}},
+			]},
+		]}],
+	]));
+	pane.sync();
+	let surface = pane.screen.surfaces().live().expect("a live surface");
+	let draft = pane
+		.view
+		.draft(&pane.app.ui, surface)
+		.expect("the composer's draft");
+	let attachment = |label: &str,
+	                  kind,
+	                  blob: Option<&str>,
+	                  preview: Option<&str>,
+	                  caption: Option<&str>,
+	                  expansion: Option<&str>| Attachment {
+		label: label.into(),
+		kind,
+		blob: blob.map(Into::into),
+		preview: preview.map(Into::into),
+		caption: caption.map(Into::into),
+		expansion: expansion.map(Into::into),
+	};
+	assert_eq!(
+		draft.attachments,
+		vec![
+			attachment("img #1", AttachmentKind::Image, Some("b1"), None, Some("800x600"), None),
+			attachment(
+				"txt #1",
+				AttachmentKind::Text,
+				None,
+				Some("one\ntwo\nthree\nfour"),
+				Some("+5 lines"),
+				Some("one\ntwo\nthree\nfour\nfive"),
+			),
+			attachment("vid #1", AttachmentKind::Image, Some("b3"), None, None, None),
+			attachment("txt #2", AttachmentKind::Text, None, Some("hello"), Some("5 chars"), None),
+		],
+		"kind from the prop, else from an image child; preview, caption and expansion"
+	);
+}
+
+#[test]
+fn the_expand_button_shows_once_the_draft_runs_past_a_line() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane.draft_editor = true;
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "one line", "cursor": 0, "maxLines": 18}},
+				]},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let button = |pane: &Pane| {
+		pane
+			.app
+			.ui
+			.query_all(".sf-expand")
+			.expect("selector")
+			.first()
+			.copied()
+	};
+	let shown = |pane: &Pane| button(pane).is_some_and(|b| pane.app.ui.has_class(b, "on"));
+	assert!(button(&pane).is_some() && !shown(&pane), "one line: drawn, hidden");
+
+	let wrapped = "a long line ".repeat(200);
+	for text in [wrapped.as_str(), "first\nsecond"] {
+		pane.frame(json!([["set", "ed", {"text": text}]]));
+		pane.sync();
+		assert!(shown(&pane), "shown past a line: {text:.20}");
+	}
+	pane.view.take();
+	pane.click(button(&pane).expect("drawn"));
+	assert!(
+		pane
+			.view
+			.take()
+			.iter()
+			.any(|o| matches!(o, Output::EditDraft)),
+		"a click asks the host"
+	);
+
+	pane.draft_editor = false;
+	pane.sync();
+	assert!(button(&pane).is_none(), "a host without a draft editor has none");
+}
+
+#[test]
 fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	// ⇧⏎ at the end of a draft: the program's text ends in "\n".
 	let mut pane = Pane::new();
@@ -6138,6 +6359,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		images:            None,
 		images_version:    0,
 		attach:            false,
+		draft_editor:      false,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();

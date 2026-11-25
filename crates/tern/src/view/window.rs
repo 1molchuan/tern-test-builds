@@ -483,6 +483,10 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 		app.render();
 		return;
 	}
+	if matches!(to, super::Paste::Text) && paste_draft(app, clipboard) {
+		app.render();
+		return;
+	}
 	let text = clipboard.text().filter(|t| !t.is_empty());
 	match to {
 		super::Paste::Text => {
@@ -517,6 +521,19 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 		},
 	}
 	app.render();
+}
+
+/// A paste into the focused draft editor: its composer's program attaches
+/// pasted files, and a picture pasted without text
+/// ([`super::draft::paste`]); text is the editor's own. Whether it took the
+/// paste.
+fn paste_draft(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool {
+	if super::draft::focused(app).is_none() {
+		return false;
+	}
+	let data = pane_data(clipboard);
+	let text = data.text.as_deref().is_some_and(|t| !t.is_empty());
+	(!data.files.is_empty() || !text) && super::draft::paste(app, data)
 }
 
 /// The clipboard flavors holding a picture in a type programs read as it
@@ -579,7 +596,7 @@ pub(super) fn paste_files(app: &mut Tern, pane: u64, files: Vec<std::path::PathB
 /// ([`Request::Paste`](crate::daemon::wire::Request::Paste)). Files pasted
 /// into another machine's pane are copied there first and pasted as their
 /// copies' paths ([`super::upload`]).
-fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
+pub(super) fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 	#[cfg(native)]
 	if !data.files.is_empty() && !hosts::on_this_machine(hosts::host_of(pane)) {
 		let target = super::upload::Target::Pane { pane, paste: true };
@@ -1053,12 +1070,18 @@ impl Doc for Tern {
 	}
 
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
-	/// Freeform's, an image or text land on it. While a grid has them, the
-	/// pane's paste ([`paste_pane`]): files, text over the composer's
-	/// selection, an image to a program that reads pastes; a middle click on
-	/// the grid pastes the primary selection the same way.
+	/// Freeform's, an image or text land on it. While the draft editor has
+	/// them, its program attaches files and a picture ([`paste_draft`]).
+	/// While a grid has them, the pane's paste ([`paste_pane`]): files,
+	/// text over the composer's selection, an image to a program that reads
+	/// pastes; a middle click on the grid pastes the primary selection the
+	/// same way.
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
 		if super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard) {
+			return true;
+		}
+		if paste_draft(self, clipboard) {
+			self.render();
 			return true;
 		}
 		if super::composer::focused_grid(self).is_none() {

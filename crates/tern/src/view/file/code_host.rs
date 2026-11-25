@@ -28,6 +28,11 @@ impl CodeHost for Tern {
 			crate::view::notebook::edited(self, id, tx);
 			return;
 		}
+		// A draft is the view's own text until it goes back to its composer.
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::edited(self);
+			return;
+		}
 		let Some(doc) = self.files.doc_of_block(id).map(|d| d.id) else {
 			return;
 		};
@@ -76,9 +81,20 @@ impl CodeHost for Tern {
 	}
 
 	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
-		// A link in the peek opens as one in the block it peeks from.
+		// A line of the draft goes in the draft's view.
+		if id == crate::view::draft::BLOCK
+			&& let OpenTarget::Path { path, line: Some(line), col, .. } = target
+			&& path.is_empty()
+		{
+			crate::view::draft::goto(self, line.saturating_sub(1), col.unwrap_or(1).saturating_sub(1));
+			return;
+		}
+		// A link in the peek opens as one in the block it peeks from, one
+		// in the draft from its composer's pane.
 		let id = if id == crate::view::quicklook::BLOCK {
 			crate::view::quicklook::owner(self).unwrap_or(id)
+		} else if id == crate::view::draft::BLOCK {
+			crate::view::draft::owner(self).unwrap_or(id)
 		} else {
 			id
 		};
@@ -140,6 +156,10 @@ impl CodeHost for Tern {
 	}
 
 	fn menu(&mut self, id: u64, x: f32, y: f32, at: MenuContext) {
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::menu(self, x, y, &at);
+			return;
+		}
 		if crate::view::surface_media::owns(id) {
 			if let MenuContext::Image { pixel } = at {
 				crate::view::surface_media::menu(self, id, x, y, pixel.is_some());
@@ -207,6 +227,10 @@ impl CodeHost for Tern {
 	}
 
 	fn selection_changed(&mut self, id: u64) {
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::facts(self);
+			return;
+		}
 		if crate::view::git::editor::hosts(self, id) {
 			crate::view::git::editor::selection_changed(self, id);
 			return;
@@ -239,7 +263,7 @@ impl CodeHost for Tern {
 	}
 
 	fn peek(&mut self, id: u64, target: &OpenTarget, at: stencil_ui::gfx::Rect) -> bool {
-		if id == crate::view::quicklook::BLOCK {
+		if id == crate::view::quicklook::BLOCK || id == crate::view::draft::BLOCK {
 			return false;
 		}
 		// On the phone a long press on a path lifts Quick Look with its menu.
@@ -272,11 +296,25 @@ impl CodeHost for Tern {
 		crate::view::touch::haptic(self, h);
 	}
 
+	fn atom_hover(&mut self, id: u64, _slot: u32, hover: Option<stencil_code::AtomHover>) {
+		// The draft's attachment labels peek at their attachment.
+		if id == crate::view::draft::BLOCK {
+			crate::view::draft::atom_hover(self, hover);
+		}
+	}
+
 	fn undoable(&mut self, id: u64, slot: u32, what: stencil_code::Undoable) {
+		// A draft offers no Undo toast: ⌘Z undoes in it.
+		if id == crate::view::draft::BLOCK {
+			return;
+		}
 		undo::offer(self, id, slot, what);
 	}
 
 	fn refused(&mut self, id: u64) {
+		if id == crate::view::draft::BLOCK {
+			return;
+		}
 		if crate::view::git::editor::hosts(self, id) {
 			crate::view::git::editor::refused(self, id);
 			return;

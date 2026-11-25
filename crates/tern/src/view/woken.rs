@@ -67,6 +67,8 @@ pub enum Source {
 	Cloud,
 	/// Carly's agent and detached jobs.
 	Carly,
+	/// The draft editor's decoded pictures.
+	Drafts,
 	/// Process-wide window registry changes, applied during host sync.
 	Windows,
 	/// Window plugin VM work.

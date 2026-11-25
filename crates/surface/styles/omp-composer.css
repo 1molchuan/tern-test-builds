@@ -1106,6 +1106,65 @@
 		scale: 0.97;
 	}
 }
+/* ---------- the draft's height: it scrolls past 12 lines (omp asks for more) and past its share
+   (`--sf-draft-share`, 40%; a chat style may lower it) of the room the pane leaves its dock
+   (termview's `--tv-h` less the pane's padding, the host's px: unzoomed here), so a long draft
+   never crowds out the transcript or the composer's own bar */
+.sf-col[data-role^='omp.editor'] .sf-editor.capped .sf-ed-scroll {
+	max-height: min(
+		calc(var(--sf-ed-lines) * var(--sf-lh)),
+		calc(12 * var(--sf-lh)),
+		calc(
+			(var(--tv-h, 100vh) - 2 * var(--tv-py, 0px)) * var(--sf-draft-share, 0.4) /
+				var(--sf-zoom, 1)
+		)
+	);
+}
+/* the expand button (the view's `.sf-expand` deco, composer.rs `sync_expand`): the draft opens in
+   the host's editor. A quiet glass square at the top right of the draft's row once the draft runs
+   past a line (`.on`), its text running on under it; full strength under the pointer */
+:is(.sf-row, .sf-col):has(> .sf-expand) {
+	position: relative;
+}
+.sf-expand {
+	position: absolute;
+	top: 0;
+	right: 0;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: light-dark(rgb(255 255 255 / 60%), rgb(30 32 38 / 60%));
+	-webkit-backdrop-filter: blur(8px);
+	backdrop-filter: blur(8px);
+	box-shadow: 0 0 0 1px var(--l2);
+	color: var(--t2);
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity 0.18s var(--ease),
+		color 0.12s var(--ease);
+	.ico {
+		width: 13px;
+		height: 13px;
+	}
+	&.on {
+		opacity: 0.55;
+		pointer-events: auto;
+	}
+	&.on:hover {
+		opacity: 1;
+		color: var(--t1);
+	}
+	&:active {
+		scale: 0.97;
+	}
+}
 /* it ends where the usage begins (bar.rs `end_caption`), short of it */
 .sf-caption {
 	position: absolute;
