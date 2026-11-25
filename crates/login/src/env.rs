@@ -45,14 +45,16 @@
 //! directories are there. The login shell asked for its `PATH` is not one
 //! of them: the process asks it once, in the user's home.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, process::Command};
 #[cfg(windows)]
 use std::sync::OnceLock;
 #[cfg(unix)]
 use std::{
+	env::var_os,
+	ffi::OsString,
 	io::{self, Read as _},
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::Stdio,
 	sync::{
 		LazyLock, OnceLock,
 		atomic::{AtomicBool, Ordering},
@@ -60,6 +62,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+use stencil_os::path::which;
 #[cfg(unix)]
 use stencil_sys::user::Account;
 #[cfg(unix)]
@@ -257,6 +261,36 @@ pub fn basics(account: &Account) -> Vec<(String, String)> {
 		(String::from("PATH"), String::from(DEFAULT_PATH)),
 		(String::from("MAIL"), format!("/var/mail/{}", account.name)),
 	]
+}
+
+/// The command running `program` with `args` in [`pane`]'s environment.
+///
+/// On Unix `program` is found on that environment's `PATH` first
+/// ([`which`]; relative directories are skipped), so std can start it with
+/// `posix_spawn`: a bare name under a replaced `PATH` makes it fork the
+/// whole process instead. `None` when it is not there. Elsewhere the
+/// platform looks the program up as it spawns.
+pub fn command(program: &str, args: &[&str]) -> Option<Command> {
+	let env = pane(program, args);
+	#[cfg(unix)]
+	let mut command = {
+		let path = match env.as_deref() {
+			Some(env) => env
+				.iter()
+				.rev()
+				.find(|(key, _)| key == "PATH")
+				.map(|(_, path)| OsString::from(path)),
+			None => var_os("PATH"),
+		}?;
+		Command::new(which(program, &path, None)?)
+	};
+	#[cfg(not(unix))]
+	let mut command = Command::new(program);
+	if let Some(env) = env {
+		command.env_clear().envs(env.iter().map(|(key, value)| (key, value)));
+	}
+	command.args(args);
+	Some(command)
 }
 
 /// The environment a program running as `program` with `args` starts from

@@ -7,12 +7,11 @@
 //! points git's credential helper at `gh`, so private remotes clone and
 //! push there as here.
 
-use std::{
-	process::Command,
-	time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use stencil_io::bounded::{self, Bounded};
+use stencil_login::env;
+use stencil_sys::console;
 
 /// How long `gh` or the credential helper gets to answer.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,12 +28,13 @@ pub fn token() -> Option<String> {
 /// token.
 fn gh() -> Option<String> {
 	let args = ["auth", "token", "--hostname", "github.com"];
-	let mut command = Command::new("gh");
-	if let Some(env) = stencil_login::env::pane("gh", &args) {
-		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
-	}
-	stencil_sys::console::windowless(&mut command).args(args);
-	match bounded::output(command, None, Instant::now() + TIMEOUT, LIMIT) {
+	let output = env::command("gh", &args)
+		.ok_or(Bounded::NotFound)
+		.and_then(|mut command| {
+			console::windowless(&mut command);
+			bounded::output(command, None, Instant::now() + TIMEOUT, LIMIT)
+		});
+	match output {
 		Ok(out) => Some(String::from_utf8_lossy(&out).trim().to_owned()).filter(|t| !t.is_empty()),
 		Err(Bounded::NotFound) => {
 			tracing::debug!("gh is not installed");
@@ -51,16 +51,16 @@ fn gh() -> Option<String> {
 /// when a helper has one stored.
 fn credential() -> Option<String> {
 	let args = ["credential", "fill"];
-	let mut command = Command::new("git");
-	if let Some(env) = stencil_login::env::pane("git", &args) {
-		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
-	}
-	stencil_sys::console::windowless(&mut command)
-		.env("GIT_TERMINAL_PROMPT", "0")
-		.env("GCM_INTERACTIVE", "never")
-		.args(args);
 	let input = b"protocol=https\nhost=github.com\n\n";
-	match bounded::output(command, Some(input), Instant::now() + TIMEOUT, LIMIT) {
+	let output = env::command("git", &args)
+		.ok_or(Bounded::NotFound)
+		.and_then(|mut command| {
+			console::windowless(&mut command)
+				.env("GIT_TERMINAL_PROMPT", "0")
+				.env("GCM_INTERACTIVE", "never");
+			bounded::output(command, Some(input), Instant::now() + TIMEOUT, LIMIT)
+		});
+	match output {
 		Ok(out) => password(&String::from_utf8_lossy(&out)),
 		Err(Bounded::NotFound) => {
 			tracing::debug!("git is not installed");

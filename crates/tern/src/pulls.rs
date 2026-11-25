@@ -24,6 +24,12 @@ use std::{collections::HashMap, path::PathBuf};
 #[cfg(desktop)]
 use flume::{Receiver, RecvTimeoutError, Sender};
 #[cfg(desktop)]
+use stencil_io::bounded::{self, Bounded};
+#[cfg(desktop)]
+use stencil_login::env;
+#[cfg(desktop)]
+use stencil_sys::console;
+#[cfg(desktop)]
 use stencil_thread::Wake;
 
 /// A pull request.
@@ -184,19 +190,17 @@ fn work(asks: &Receiver<Vec<Key>>, answers: &Sender<(Key, Option<Pull>)>, wake: 
 /// can't say (missing, signed out, offline, not a GitHub repository).
 #[cfg(desktop)]
 fn ask(dir: &std::path::Path) -> Option<Pull> {
-	use stencil_io::bounded::{self, Bounded};
-
 	let _span = tracing::debug_span!("pull_request", path = %dir.display()).entered();
 	let args = ["pr", "view", "--json", "number,url,title,baseRefName"];
-	let mut command = std::process::Command::new("gh");
-	if let Some(env) = stencil_login::env::pane("gh", &args) {
-		command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
-	}
-	stencil_sys::console::windowless(&mut command)
-		.current_dir(dir)
-		.env("GH_PROMPT_DISABLED", "1")
-		.args(args);
-	match bounded::output(command, None, Instant::now() + TIMEOUT, LIMIT) {
+	let output = env::command("gh", &args)
+		.ok_or(Bounded::NotFound)
+		.and_then(|mut command| {
+			console::windowless(&mut command)
+				.current_dir(dir)
+				.env("GH_PROMPT_DISABLED", "1");
+			bounded::output(command, None, Instant::now() + TIMEOUT, LIMIT)
+		});
+	match output {
 		Ok(out) => parse(&out),
 		Err(Bounded::NotFound) => {
 			tracing::debug!("gh is not installed");
