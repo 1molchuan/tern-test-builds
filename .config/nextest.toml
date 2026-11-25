@@ -17,7 +17,10 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 # none hang. Applies to every profile.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "macos")'
-filter = 'package(stencil-gfx) | package(stencil-effects)'
+filter = '''
+    package(stencil-gfx) | package(stencil-effects)
+    | (package(stencil-model) & (binary(=render) | test(/^render::tests::/)))
+'''
 test-group = "gpu"
 
 [test-groups]
