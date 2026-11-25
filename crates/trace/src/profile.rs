@@ -15,6 +15,14 @@
 //! a push; a span's fields are formatted once, when it is created); the
 //! `stencil-profile` thread turns the marks into JSON every 100 ms. A
 //! profile stops by itself at 1 GiB. The ten newest profiles are kept.
+//!
+//! Threads are the system's thread ids, so a lane's spans and that
+//! thread's stack samples share a track. While a profile records, the
+//! sampler ([`crate::sample`]) takes the stacks of the threads that ran, every
+//! millisecond; the writer adds them as V8 CPU profile events (`P`:
+//! `Profile`, then `ProfileChunk`s of call-tree nodes and samples), which
+//! Perfetto draws as each thread's samples and flame graphs. [`counter`]
+//! values become counter tracks (`C`), such as the GPU time of each frame.
 
 use std::{
 	fmt::{self, Write as _},
@@ -30,6 +38,7 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
+use stencil_hash::HashMap;
 use stencil_thread::{Builder, Qos};
 use tracing::{
 	Metadata, Subscriber,
@@ -104,11 +113,16 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let dependencies = dependency_level(&filter, &home.ours);
 	set_filter(Some(filter));
 	crate::native::set_profile_dependencies(Some(dependencies));
+	RECORDING.store(generation, Ordering::Relaxed);
 	let spawned = Builder::new("stencil-profile", Qos::Background)
 		.spawn(move || write_until_stopped(generation));
 	if let Err(e) = spawned {
 		stop();
 		return Err(format!("no writer thread: {e}"));
+	}
+	match crate::sample::start() {
+		Ok(sampler) => *SAMPLER.lock() = Some(sampler),
+		Err(e) => tracing::warn!(error = %e, "the profile records no stack samples"),
 	}
 	Ok(path)
 }
@@ -116,10 +130,41 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 /// Stops the recording profile and finishes its file (`None` when none
 /// records).
 pub fn stop() -> Option<Recorded> {
+	end_recording();
 	set_filter(None);
 	crate::native::set_profile_dependencies(None);
 	let capture = CAPTURE.lock().take()?;
 	Some(capture.finish())
+}
+
+/// Whether a profile records: windows time their GPU work for its counter
+/// tracks meanwhile.
+pub fn active() -> bool {
+	number().is_some()
+}
+
+/// The recording profile's number (each profile takes the next one), so a
+/// collector can tell one profile's frames from the previous one's; `None`
+/// while none records.
+pub fn number() -> Option<u64> {
+	Some(RECORDING.load(Ordering::Relaxed)).filter(|&n| n != 0)
+}
+
+/// Records `value` of series `series` of counter `track` now, while a
+/// profile records; nothing otherwise. Perfetto draws each series over the
+/// timeline as the track `<track> <series>` (`frame gpu_ms`).
+pub fn counter(track: &'static str, series: &'static str, value: f64) {
+	if active() {
+		push(Mark { at: now(), kind: Kind::Counter(track, series, value) });
+	}
+}
+
+/// Marks the profile stopped and stops its sampler, whose last stacks the
+/// writer then takes.
+fn end_recording() {
+	RECORDING.store(0, Ordering::Relaxed);
+	let sampler = SAMPLER.lock().take();
+	drop(sampler);
 }
 
 /// The file the recording profile writes to.
@@ -139,6 +184,7 @@ pub(crate) fn flush() {
 /// Finishes the recording profile's file as the process exits, leaving the
 /// filters alone.
 pub(crate) fn close() {
+	end_recording();
 	let capture = CAPTURE.lock().take();
 	if let Some(capture) = capture {
 		capture.finish();
@@ -159,6 +205,13 @@ static FILTER: RwLock<Option<Targets>> = RwLock::new(None);
 /// The open profile.
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 
+/// The recording profile's [`GENERATION`], 0 while none records
+/// ([`number`]).
+static RECORDING: AtomicU64 = AtomicU64::new(0);
+
+/// The recording profile's sampler, when the system allows one.
+static SAMPLER: Mutex<Option<crate::sample::Running>> = Mutex::new(None);
+
 /// Counts profiles, so a writer thread outliving its profile stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -167,9 +220,6 @@ static ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// Every thread that recorded marks.
 static LANES: Mutex<Vec<Arc<Lane>>> = Mutex::new(Vec::new());
-
-/// The next [`Lane::tid`].
-static NEXT_TID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
 	/// This thread's lane.
@@ -212,14 +262,15 @@ impl<S> Filter<S> for Gate {
 	}
 }
 
-/// Nanoseconds since [`ORIGIN`].
-fn now() -> u64 {
+/// Nanoseconds since [`ORIGIN`]: the clock of marks and stack samples.
+pub(crate) fn now() -> u64 {
 	ORIGIN.elapsed().as_nanos() as u64
 }
 
 /// One thread's marks.
 struct Lane {
-	/// The thread's number in the trace.
+	/// The thread's system id ([`crate::sample::current_tid`]), which its
+	/// stack samples carry too.
 	tid:   u64,
 	/// Its name.
 	name:  Box<str>,
@@ -230,7 +281,7 @@ struct Lane {
 impl Lane {
 	/// A lane for the calling thread, listed in [`LANES`].
 	fn register() -> Arc<Self> {
-		let tid = NEXT_TID.fetch_add(1, Ordering::Relaxed);
+		let tid = crate::sample::current_tid();
 		let name = thread::current()
 			.name()
 			.map_or_else(|| format!("thread {tid}"), str::to_owned);
@@ -246,24 +297,25 @@ fn push(mark: Mark) {
 	let _ = LANE.try_with(|lane| lane.marks.lock().push(mark));
 }
 
-/// A span entered or left, or an event.
+/// A span entered or left, an event or a counter's value.
 struct Mark {
 	/// When ([`now`]).
 	at:   u64,
-	/// The callsite.
-	meta: &'static Metadata<'static>,
 	/// What happened.
 	kind: Kind,
 }
 
 /// What a [`Mark`] records.
 enum Kind {
-	/// A span entered, with its fields as JSON members.
-	Begin(Option<Arc<str>>),
+	/// A span entered (its callsite), with its fields as JSON members.
+	Begin(&'static Metadata<'static>, Option<Arc<str>>),
 	/// A span left.
 	End,
-	/// An event: its message and its other fields as JSON members.
-	Event(Box<str>, Box<str>),
+	/// An event (its callsite): its message and its other fields as JSON
+	/// members.
+	Event(&'static Metadata<'static>, Box<str>, Box<str>),
+	/// A counter series' value ([`counter`]): track, series, value.
+	Counter(&'static str, &'static str, f64),
 }
 
 /// A span's fields as JSON members (`"k":v,…`), kept in its extensions.
@@ -306,7 +358,7 @@ where
 		args.key("level");
 		quote(&mut args.members, meta.level().as_str());
 		let message = args.message.unwrap_or_else(|| meta.name().to_owned());
-		push(Mark { at, meta, kind: Kind::Event(message.into(), args.members.into()) });
+		push(Mark { at, kind: Kind::Event(meta, message.into(), args.members.into()) });
 	}
 
 	fn on_enter(&self, id: &Id, ctx: Context<'_, S>) {
@@ -316,13 +368,14 @@ where
 			.extensions()
 			.get::<SpanArgs>()
 			.map(|a| Arc::clone(&a.0));
-		push(Mark { at, meta: span.metadata(), kind: Kind::Begin(args) });
+		push(Mark { at, kind: Kind::Begin(span.metadata(), args) });
 	}
 
 	fn on_exit(&self, id: &Id, ctx: Context<'_, S>) {
 		let at = now();
-		let Some(span) = ctx.span(id) else { return };
-		push(Mark { at, meta: span.metadata(), kind: Kind::End });
+		if ctx.span(id).is_some() {
+			push(Mark { at, kind: Kind::End });
+		}
 	}
 }
 
@@ -434,7 +487,27 @@ struct Capture {
 	generation: u64,
 	/// One entry being formatted.
 	entry:      String,
+	/// Each sampled thread's call tree as written so far, by thread.
+	trees:      HashMap<u64, Tree>,
+	/// The call-frame names of stacks' addresses: function and module.
+	frames:     HashMap<usize, (Box<str>, Box<str>)>,
+	/// The names the sampler found for threads.
+	threads:    HashMap<u64, String>,
 }
+
+/// A sampled thread's stacks as a call tree: the nodes its `ProfileChunk`
+/// events defined so far.
+#[derive(Default)]
+struct Tree {
+	/// Node ids (from 1) by parent node (0 for none) and address.
+	nodes: HashMap<(u32, usize), u32>,
+	/// The time of its last sample written (µs).
+	last:  u64,
+}
+
+/// A node a chunk adds to a thread's call tree: its id, its parent's (0 for
+/// none) and its address.
+type NewNode = (u32, u32, usize);
 
 impl Capture {
 	/// Creates the file at `path` and writes its opening and the process's
@@ -451,6 +524,9 @@ impl Capture {
 			bytes: 0,
 			generation,
 			entry: String::new(),
+			trees: HashMap::default(),
+			frames: HashMap::default(),
+			threads: HashMap::default(),
 		};
 		capture.out.write_all(b"[")?;
 		capture.bytes = 1;
@@ -477,8 +553,32 @@ impl Capture {
 		Ok(())
 	}
 
-	/// Writes every lane's marks since the last drain.
+	/// Writes every lane's marks and the stacks sampled since the last
+	/// drain.
 	fn drain(&mut self) -> io::Result<()> {
+		self.drain_lanes()?;
+		self.drain_samples()
+	}
+
+	/// Writes a `thread_name` entry for thread `tid` unless one was.
+	fn name_thread(&mut self, tid: u64, name: &str) -> io::Result<()> {
+		if self.named.contains(&tid) {
+			return Ok(());
+		}
+		self.named.push(tid);
+		let pid = self.pid;
+		self.entry(|e| {
+			let _ = write!(
+				e,
+				r#"{{"ph":"M","name":"thread_name","pid":{pid},"tid":{tid},"args":{{"name":"#
+			);
+			quote(e, name);
+			e.push_str("}}");
+		})
+	}
+
+	/// Writes every lane's marks since the last drain.
+	fn drain_lanes(&mut self) -> io::Result<()> {
 		let lanes = {
 			let mut lanes = LANES.lock();
 			// A finished thread's lane goes once it is empty.
@@ -491,45 +591,44 @@ impl Capture {
 				continue;
 			}
 			let (pid, tid) = (self.pid, lane.tid);
-			if !self.named.contains(&tid) {
-				self.named.push(tid);
-				self.entry(|e| {
-					let _ = write!(
-						e,
-						r#"{{"ph":"M","name":"thread_name","pid":{pid},"tid":{tid},"args":{{"name":"#
-					);
-					quote(e, &lane.name);
-					e.push_str("}}");
-				})?;
-			}
+			self.name_thread(tid, &lane.name)?;
 			let from = self.from;
 			for mark in marks.iter().filter(|mark| mark.at >= from) {
 				let ts = mark.at - from;
 				let (us, ns) = (ts / 1000, ts % 1000);
 				self.entry(|e| {
 					let phase = match mark.kind {
-						Kind::Begin(_) => "B",
+						Kind::Begin(..) => "B",
 						Kind::End => "E",
 						Kind::Event(..) => "i",
+						Kind::Counter(..) => "C",
 					};
 					let _ = write!(e, r#"{{"ph":"{phase}","pid":{pid},"tid":{tid},"ts":{us}.{ns:03}"#);
 					match &mark.kind {
-						Kind::Begin(args) => {
+						Kind::Begin(meta, args) => {
 							e.push_str(r#","name":"#);
-							quote(e, mark.meta.name());
+							quote(e, meta.name());
 							e.push_str(r#","cat":"#);
-							quote(e, mark.meta.target());
+							quote(e, meta.target());
 							if let Some(args) = args {
 								let _ = write!(e, r#","args":{{{args}}}"#);
 							}
 						},
 						Kind::End => {},
-						Kind::Event(message, args) => {
+						Kind::Event(meta, message, args) => {
 							e.push_str(r#","s":"t","name":"#);
 							quote(e, message);
 							e.push_str(r#","cat":"#);
-							quote(e, mark.meta.target());
+							quote(e, meta.target());
 							let _ = write!(e, r#","args":{{{args}}}"#);
+						},
+						Kind::Counter(track, series, value) => {
+							e.push_str(r#","name":"#);
+							quote(e, track);
+							e.push_str(r#","args":{"#);
+							quote(e, series);
+							let value = if value.is_finite() { *value } else { 0.0 };
+							let _ = write!(e, ":{value}}}");
 						},
 					}
 					e.push('}');
@@ -539,7 +638,129 @@ impl Capture {
 		Ok(())
 	}
 
-	/// Writes the last marks and closes the file.
+	/// Writes the stacks sampled since the last drain, each thread's as
+	/// a V8 CPU profile: a `Profile` entry starting it, then a
+	/// `ProfileChunk` adding the call-tree nodes its new stacks need, the
+	/// leaf node of each and the µs since the one before.
+	fn drain_samples(&mut self) -> io::Result<()> {
+		let samples = crate::sample::take();
+		for (tid, name) in &samples.names {
+			self.threads.entry(*tid).or_insert_with(|| name.clone());
+		}
+		let from = self.from;
+		let mut stacks: Vec<&crate::sample::Stack> =
+			samples.stacks.iter().filter(|s| s.at >= from).collect();
+		// By thread, each thread's in the order taken (a stable sort).
+		stacks.sort_by_key(|stack| stack.tid);
+		for thread in stacks.chunk_by(|a, b| a.tid == b.tid) {
+			let tid = thread[0].tid;
+			let first = (thread[0].at - from) / 1000;
+			if !self.trees.contains_key(&tid) {
+				let name = self
+					.threads
+					.get(&tid)
+					.cloned()
+					.unwrap_or_else(|| format!("thread {tid}"));
+				self.name_thread(tid, &name)?;
+				let pid = self.pid;
+				self.entry(|e| {
+					let _ = write!(
+						e,
+						r#"{{"ph":"P","name":"Profile","id":"{tid:#x}","pid":{pid},"tid":{tid},"ts":{first},"args":{{"data":{{"startTime":{first}}}}}}}"#
+					);
+				})?;
+				self
+					.trees
+					.insert(tid, Tree { last: first, ..Tree::default() });
+			}
+			let tree = self.trees.get_mut(&tid).expect("inserted above");
+			let mut added: Vec<NewNode> = Vec::new();
+			let mut leaves = Vec::with_capacity(thread.len());
+			let mut deltas = Vec::with_capacity(thread.len());
+			for stack in thread {
+				let frames = samples.frames_of(stack);
+				let mut parent = 0;
+				// Outermost first; a return address names its call (one byte
+				// back), the innermost address its own instruction.
+				for (depth, &address) in frames.iter().enumerate().rev() {
+					let address = if depth == 0 {
+						address
+					} else {
+						address.saturating_sub(1)
+					};
+					let next = u32::try_from(tree.nodes.len() + 1).unwrap_or(u32::MAX);
+					let id = *tree.nodes.entry((parent, address)).or_insert_with(|| {
+						added.push((next, parent, address));
+						next
+					});
+					parent = id;
+				}
+				let us = (stack.at - from) / 1000;
+				leaves.push(parent);
+				deltas.push(us.saturating_sub(tree.last));
+				tree.last = us.max(tree.last);
+			}
+			let nodes = self.nodes_json(&added);
+			let pid = self.pid;
+			self.entry(|e| {
+				let _ = write!(
+					e,
+					r#"{{"ph":"P","name":"ProfileChunk","id":"{tid:#x}","pid":{pid},"tid":{tid},"ts":{first},"args":{{"data":{{"cpuProfile":{{"nodes":[{nodes}],"samples":["#
+				);
+				join(e, &leaves);
+				e.push_str(r#"]},"timeDeltas":["#);
+				join(e, &deltas);
+				e.push_str("]}}}");
+			})?;
+		}
+		Ok(())
+	}
+
+	/// `nodes` as the members of a `cpuProfile`'s `nodes` array, each with
+	/// its call frame's function and module ([`Self::frame`]).
+	fn nodes_json(&mut self, nodes: &[NewNode]) -> String {
+		let mut json = String::new();
+		for &(id, parent, address) in nodes {
+			if !json.is_empty() {
+				json.push(',');
+			}
+			let _ = write!(json, r#"{{"id":{id},"#);
+			if parent != 0 {
+				let _ = write!(json, r#""parent":{parent},"#);
+			}
+			let (function, module) = self.frame(address);
+			json.push_str(r#""callFrame":{"functionName":"#);
+			quote(&mut json, function);
+			json.push_str(r#","url":"#);
+			quote(&mut json, module);
+			json.push_str("}}");
+		}
+		json
+	}
+
+	/// The function and module names of the code at `address`, looked up
+	/// once ([`crate::sample::symbol`]): the symbol where the module names
+	/// one, else the offset in the module (`0x1a2b`) to resolve against its
+	/// symbols, else the address itself.
+	fn frame(&mut self, address: usize) -> (&str, &str) {
+		let (function, module) =
+			self
+				.frames
+				.entry(address)
+				.or_insert_with(|| match crate::sample::symbol(address) {
+					Some(symbol) => (
+						symbol
+							.name
+							.unwrap_or_else(|| format!("{:#x}", symbol.offset))
+							.into(),
+						symbol.module.into(),
+					),
+					None => (format!("{address:#x}").into(), "".into()),
+				});
+		(function, module)
+	}
+
+	/// Writes the last marks and stacks and closes the file.
 	fn finish(mut self) -> Recorded {
 		let _ = self.drain();
 		let _ = self.out.write_all(b"\n]\n");
@@ -552,6 +773,7 @@ impl Capture {
 /// until that profile stops, stopping it when its file fails or passes
 /// [`LIMIT`].
 fn write_until_stopped(generation: u64) {
+	crate::sample::quiet(crate::sample::current_tid());
 	loop {
 		thread::sleep(INTERVAL);
 		let mut capture = CAPTURE.lock();
@@ -564,6 +786,7 @@ fn write_until_stopped(generation: u64) {
 		}
 		let open = capture.take();
 		drop(capture);
+		end_recording();
 		set_filter(None);
 		crate::native::set_profile_dependencies(None);
 		if let Some(open) = open {
@@ -576,6 +799,16 @@ fn write_until_stopped(generation: u64) {
 			}
 		}
 		return;
+	}
+}
+
+/// Appends `values` to `out`, comma-separated.
+fn join<T: fmt::Display>(out: &mut String, values: &[T]) {
+	for (i, value) in values.iter().enumerate() {
+		if i > 0 {
+			out.push(',');
+		}
+		let _ = write!(out, "{value}");
 	}
 }
 
@@ -603,6 +836,16 @@ mod tests {
 
 	use super::*;
 
+	/// Keeps a CPU busy for `time`, in a frame the stack samples name.
+	#[inline(never)]
+	fn spin_for_profile(time: Duration) {
+		let end = Instant::now() + time;
+		let mut x = 1_u64;
+		while Instant::now() < end {
+			x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+		}
+	}
+
 	/// The only test that records: profiles are process-wide.
 	#[test]
 	fn a_profile_is_valid_chrome_json() {
@@ -618,11 +861,14 @@ mod tests {
 				let _inner = tracing::trace_span!("paint").entered();
 			}
 			let worker = dispatch.clone();
-			Builder::new("worker", Qos::User)
+			let spinner = Builder::new("worker", Qos::User)
 				.spawn(move || {
 					tracing::dispatcher::with_default(&worker, || {
 						let _job = tracing::debug_span!("job").entered();
+						counter("frame", "gpu_ms", 2.5);
 					});
+					spin_for_profile(Duration::from_millis(300));
+					crate::sample::current_tid()
 				})
 				.expect("spawn")
 				.join()
@@ -632,18 +878,67 @@ mod tests {
 			let recorded = stop().expect("recording");
 			assert_eq!(recorded.path, path);
 			assert!(stop().is_none());
+			assert!(!active());
 			// Stopped: nothing more is recorded.
 			let _late = tracing::trace_span!("late").entered();
-			path
+			counter("frame", "gpu_ms", 9.0);
+			(path, spinner)
 		});
+		let (path, spinner) = path;
 		let text = fs::read_to_string(&path).expect("trace");
 		let entries: Vec<Value> = serde_json::from_str(&text).expect("valid JSON");
 		let names: Vec<&str> = entries
 			.iter()
-			.filter(|e| e["ph"] != "M" && e["ph"] != "E")
+			.filter(|e| !["M", "E", "P", "C"].contains(&e["ph"].as_str().unwrap_or_default()))
 			.filter_map(|e| e["name"].as_str())
 			.collect();
 		assert_eq!(names, ["frame", "read", "paint", "job"]);
+		let counters: Vec<(&str, f64)> = entries
+			.iter()
+			.filter(|e| e["ph"] == "C")
+			.map(|e| (e["name"].as_str().unwrap(), e["args"]["gpu_ms"].as_f64().unwrap()))
+			.collect();
+		assert_eq!(counters, [("frame", 2.5)], "recorded only while recording");
+		// The spinning thread's stacks: a `Profile`, then chunks whose
+		// samples name nodes they (or earlier chunks) define, one time delta
+		// each.
+		let chunks: Vec<&Value> = entries
+			.iter()
+			.filter(|e| e["ph"] == "P" && e["tid"] == spinner && e["name"] == "ProfileChunk")
+			.collect();
+		assert!(
+			entries
+				.iter()
+				.any(|e| e["name"] == "Profile" && e["tid"] == spinner),
+			"the spinner's samples start with a Profile"
+		);
+		let mut nodes = std::collections::BTreeMap::new();
+		let mut samples = 0;
+		for chunk in &chunks {
+			let data = &chunk["args"]["data"];
+			for node in data["cpuProfile"]["nodes"].as_array().unwrap() {
+				let name = node["callFrame"]["functionName"]
+					.as_str()
+					.unwrap()
+					.to_owned();
+				nodes.insert(node["id"].as_u64().unwrap(), name);
+			}
+			let leaves = data["cpuProfile"]["samples"].as_array().unwrap();
+			assert_eq!(leaves.len(), data["timeDeltas"].as_array().unwrap().len());
+			for leaf in leaves {
+				assert!(nodes.contains_key(&leaf.as_u64().unwrap()), "a sample names a node");
+			}
+			samples += leaves.len();
+		}
+		assert!(samples > 50, "a 300 ms spin sampled every ms: {samples} samples");
+		// Windows frames carry their module and offset, no names.
+		if cfg!(unix) {
+			assert!(
+				nodes.values().any(|name| name.contains("spin_for_profile")),
+				"frames are named: {:?}",
+				nodes.values().take(20).collect::<Vec<_>>()
+			);
+		}
 		let frame = entries
 			.iter()
 			.find(|e| e["name"] == "frame")

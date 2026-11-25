@@ -400,12 +400,14 @@ linux-musl-*)
 	fi
 	# Clang compiles (cc-rs) and links (rustc) against the sysroot, through
 	# its GCC for the C++ headers, crt files and libgcc. Without crt-static
-	# rustc links musl dynamically, as Alpine's own toolchain would.
+	# rustc links musl dynamically, as Alpine's own toolchain would. RUSTFLAGS
+	# replaces .cargo/config.toml's, so it keeps Linux's frame pointers too
+	# (profiles' stack samples walk them).
 	musl=(--target="$triple" --sysroot="$sysroot" --gcc-install-dir="$(echo "$sysroot"/usr/lib/gcc/*/*)")
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar" \
 		"CFLAGS_$env=${musl[*]}" "CXXFLAGS_$env=${musl[*]}"
-	cross=(env RUSTFLAGS="-Ctarget-feature=-crt-static ${musl[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
+	cross=(env RUSTFLAGS="-Ctarget-feature=-crt-static -Cforce-frame-pointers=yes ${musl[*]/#/-Clink-arg=} -Clink-arg=-fuse-ld=lld")
 	build=(cargo build)
 	objcopy=llvm-objcopy
 	;;

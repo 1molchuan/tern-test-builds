@@ -15,6 +15,9 @@
 //! ([`ring`](crate::ring)). The user's home folder reads `~` in the message,
 //! the location and the log.
 //!
+//! A report the user sends (Tern's Report issue…) carries the same
+//! description of the process without a panic: [`snapshot`].
+//!
 //! Bounded so a crash loop can't fill the disk: [`PER_PROCESS`] reports a
 //! process, [`KEEP`] pending in the folder (the oldest go), each at most
 //! [`MAX_BYTES`] (the log's oldest lines go first). Writing never panics; a
@@ -118,6 +121,55 @@ pub struct Report {
 	pub log:        Option<String>,
 }
 
+/// This process as a report describes it, without a panic: what a report
+/// the user sends carries besides their words ([`snapshot`]). The fields
+/// are a [`Report`]'s, under the same names and caps.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Snapshot {
+	/// The app's release (`0.9.10`).
+	pub version: String,
+	/// The build's target (`linux-x86_64`).
+	pub target:  String,
+	/// The commit it was built from.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub commit:  Option<String>,
+	/// Its release channel (`stable`, `canary`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub channel: Option<String>,
+	/// The process's role (`tern`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub process: Option<String>,
+	/// What the app said about the system (`os`, `gpu`, …).
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub system:  BTreeMap<String, String>,
+	/// The newest log lines, oldest first.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub log:     Option<String>,
+}
+
+/// The process now as a [`Snapshot`]: the app's [`crash_context`] and the
+/// newest log lines in at most `max_log` bytes, the home folder written `~`
+/// as in crash reports.
+pub fn snapshot(max_log: usize) -> Snapshot {
+	let context = CONTEXT.lock().clone();
+	let setup = SETUP.get();
+	let home = setup.and_then(|s| s.home.clone()).or_else(home);
+	let top = |key: &str| context.get(key).cloned();
+	Snapshot {
+		version: top("version").unwrap_or_default(),
+		target:  top("target").unwrap_or_default(),
+		commit:  top("commit"),
+		channel: top("channel"),
+		process: setup
+			.map(|s| s.role.clone())
+			.filter(|role| !role.is_empty()),
+		system:  system(&context),
+		log:     crate::ring::tail(max_log, LOCK_WAIT)
+			.map(|log| tilde(&log, home.as_deref()))
+			.filter(|log| !log.is_empty()),
+	}
+}
+
 /// What the app said for its reports ([`crash_context`]).
 static CONTEXT: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -176,15 +228,19 @@ pub fn folder() -> Option<PathBuf> {
 /// Turns reports on for this process: into `<log_dir>/crashes`, with
 /// `hooks`; runs the start hook.
 pub(crate) fn enable(log_dir: &Path, role: &str, hooks: CrashHooks) {
-	let home = stencil_sys::user::Env::current()
-		.home()
-		.and_then(|home| home.into_os_string().into_string().ok());
-	let setup = Setup { dir: log_dir.join(DIR), role: role.to_owned(), home, hooks };
+	let setup = Setup { dir: log_dir.join(DIR), role: role.to_owned(), home: home(), hooks };
 	if SETUP.set(setup).is_ok()
 		&& let Some(start) = hooks.start
 	{
 		start();
 	}
+}
+
+/// The user's home folder as text, for `~`.
+fn home() -> Option<String> {
+	stencil_sys::user::Env::current()
+		.home()
+		.and_then(|home| home.into_os_string().into_string().ok())
 }
 
 /// A panic as the hook saw it.
@@ -249,33 +305,38 @@ struct Facts<'a> {
 /// The report of `panic` with `context`.
 fn build(context: &BTreeMap<String, String>, panic: &Panic<'_>, facts: &Facts<'_>) -> Report {
 	let top = |key: &str| context.get(key).cloned();
-	let system = context
-		.iter()
-		.filter(|(key, _)| !TOP.contains(&key.as_str()))
-		.take(MAX_SYSTEM)
-		.map(|(key, value)| (key.clone(), value.clone()))
-		.collect();
 	Report {
-		version: top("version").unwrap_or_default(),
-		target: top("target").unwrap_or_default(),
-		commit: top("commit"),
-		channel: top("channel"),
+		version:    top("version").unwrap_or_default(),
+		target:     top("target").unwrap_or_default(),
+		commit:     top("commit"),
+		channel:    top("channel"),
 		crashed_at: facts.crashed_at.to_string(),
-		process: Some(clip(facts.role, MAX_SHORT).to_owned()).filter(|role| !role.is_empty()),
-		thread: Some(clip(panic.thread, MAX_THREAD).to_owned()),
-		message: clip(&tilde(panic.message, facts.home), MAX_MESSAGE).to_owned(),
-		location: panic
+		process:    Some(clip(facts.role, MAX_SHORT).to_owned()).filter(|role| !role.is_empty()),
+		thread:     Some(clip(panic.thread, MAX_THREAD).to_owned()),
+		message:    clip(&tilde(panic.message, facts.home), MAX_MESSAGE).to_owned(),
+		location:   panic
 			.location
 			.map(|location| clip(&tilde(location, facts.home), MAX_LOCATION).to_owned()),
 		image_base: (facts.image_base != 0).then(|| format!("{:#x}", facts.image_base)),
-		frames: frames(panic.trace),
-		system,
-		log: facts
+		frames:     frames(panic.trace),
+		system:     system(context),
+		log:        facts
 			.log
 			.as_deref()
 			.map(|log| tilde(log, facts.home))
 			.filter(|log| !log.is_empty()),
 	}
+}
+
+/// The context's keys a report carries under `system`: all but [`TOP`], at
+/// most [`MAX_SYSTEM`].
+fn system(context: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+	context
+		.iter()
+		.filter(|(key, _)| !TOP.contains(&key.as_str()))
+		.take(MAX_SYSTEM)
+		.map(|(key, value)| (key.clone(), value.clone()))
+		.collect()
 }
 
 /// The instruction pointers of a backtrace `{:#}` printed, innermost first,

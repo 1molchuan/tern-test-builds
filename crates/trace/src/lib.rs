@@ -127,6 +127,8 @@ mod native;
 pub mod profile;
 #[cfg(native)]
 pub mod ring;
+#[cfg(native)]
+mod sample;
 
 #[cfg(native)]
 pub use crash::crash_context;

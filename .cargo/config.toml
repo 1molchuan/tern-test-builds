@@ -21,6 +21,12 @@ rustflags = [
 	"-C", "link-arg=/STACK:8388608",
 ]
 
+# Profiles' stack samples (stencil-trace's sampler) walk frame pointers, which
+# Linux and Android code otherwise omits; Apple's ABIs keep them, and Windows
+# unwinds by its tables.
+[target.'cfg(any(target_os = "linux", target_os = "android"))']
+rustflags = ["-C", "force-frame-pointers=yes"]
+
 [build]
 # Freshness by content checksum instead of mtime: concurrent agent sessions,
 # git operations, and no-op formatter rewrites stop invalidating artifacts
