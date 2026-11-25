@@ -15,48 +15,44 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random for each new chat, never the same twice in a row; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
-- **Sliding tabs in Tiles**: switching tabs slides the next one in beside the last, like an endless strip that wraps from the last tab back to the first; a three-finger swipe carries on from where your fingers let go. Turn it off in Settings › Appearance › Slide between tabs
-- **Dock layout** (Settings › Appearance › Layout): the terminals fill the window and one dark capsule at its foot holds the session, your tabs, a command field and the bell. The palette, tab menus, the inbox, Settings and omp's pickers and panels open out of it as one shape
-- Plugins can run an action when a click lands outside a node (`actions.outside`), to close or let go of what it shows
-- A plugin's settings page can make its search a real text field: an `input` child with `slot = "search"`
+- **Welcome intro**: new omp chats open with a short animation across the pane, a different one each time (Settings › Appearance › Programs › Welcome intro)
+- **Sliding tabs**: in the Tiles layout, switching tabs slides the next one into view, and a three-finger swipe follows your fingers (Settings › Appearance › Slide between tabs)
+- **Dock layout** (Settings › Appearance › Layout): terminals fill the window, and one bar at the bottom holds your tabs, a command field and notifications, with menus and panels opening out of it
+- Plugins can react to clicks outside what they show (`actions.outside`) and put a search field on their settings page (`slot = "search"`)
 
 #### omp & agent chats
 
-- **Annotate pasted images**: click an image you pasted into omp (a pen shows on hover) to draw, write, highlight and add arrows or shapes on it, crop it, redact secrets (pixelated for real, never sent) and number steps; Done (⌘⏎, Ctrl+Enter) attaches the marked-up picture in its place
-- Clicking outside the /btw note you're replying to sends the message box back to the chat (clicks in the message box keep it on the note)
-- The first agent CLI you type in a shell or block (claude, codex, copilot) asks once whether to open in Tern's chat or the agent's own interface; the answer sticks (Settings › Agents › ACP chats)
+- **Annotate pasted images**: click an image you pasted into omp to draw, add text, arrows and shapes, crop it or pixelate secrets before sending
+- Running Claude Code, Codex or Copilot in a terminal for the first time asks whether to open it in Tern's chat or the agent's own interface (Settings › Agents › ACP chats)
 
 ### Changed
 
-- **At the edge of a tab** (Settings › General, replaces Move focus past the edge to the next tab): moving focus past a tab's edge can stay, go to the next tab (which now stops at the first and last tab instead of looping) or wrap around to the block on the opposite edge; a switch you turned on before goes back to Stay
-- New blocks and parked panes fill a tab in tidy rows: a wide tab splits left to right first, then panes go side by side while each keeps about 800px, with a full-width row below, up to three across and two down
-- Chat width (Settings › Appearance › Programs, formerly Spine width) now sizes the Reader chat style as well as Spine; a Spine width you set before goes back to Standard
-- The palette, pickers and dialogs sit on evenly tinted glass without the corner glow: the selected row and the main button carry the accent, and palette and picker corners are tighter
-- Switching tabs shows the new tab sooner, most of all a tab with agent chats
+- **At the edge of a tab** (Settings › General): moving focus past a tab's edge can stay put, go to the next tab or wrap around. It replaces Move focus past the edge to the next tab; if you had that on, it goes back to Stay
+- New blocks fill a tab in neat rows and columns
+- Chat width (Settings › Appearance › Programs, formerly Spine width) now applies to the Reader chat style too; a width you set before goes back to Standard
+- Cleaner look for the palette, pickers and dialogs
+- Switching tabs is faster, especially to tabs with agent chats
 
 #### omp & agent chats
 
-- The agent tray's dots follow its cards' order, as its scrubber does, instead of putting failed agents first
-- Watching omp stream a long file into a code block no longer keeps your CPU busy
-- Long code blocks no longer stutter as they stream or scroll while VoiceOver or another app that reads the screen is running
+- Clicking away from a `/btw` note you're replying to goes back to replying in the chat
+- Long code blocks use less CPU and stream and scroll smoothly, even with a screen reader running
+- The agent tray's dots keep the same order as its cards
 
 #### macOS
 
-- Apps and agents reading Tern's window through macOS accessibility see it whole from their first read, and Tern stops spending CPU on them seconds after their last read
+- Accessibility tools and agents see Tern's whole window right away, and Tern stops using CPU for them once they're done
 
 ### Fixed
 
-- The desktop pet recognizes more model providers and counts working subagents without reacting when they yield
-- Notebook shell commands finish printing before output from the next line appears
-- The desktop pet's flying file-edit labels move smoothly again instead of stuttering while an agent works
-- Clicking into a text field that already has focus, such as the Settings search, shows the caret at once instead of leaving it mid-blink
+- The desktop pet animates smoothly again and keeps better track of agents, subagents and model providers
+- Notebook shell commands no longer print out of order
+- Clicking into a text field that already has focus, such as the Settings search, shows the caret right away
 
 #### omp & agent chats
 
-- omp's `/settings`: Tab onto a section shows which one is focused in every chat style, and ↑/↓ visibly move between sections instead of the section title hiding under the page heading
-- The search field in omp's `/settings` now works like any other text field: click to place the caret, select with ⇧ and the arrows, ⌘A or the mouse, and copy, cut or type over the selection (needs the matching omp update)
-- An ACP agent chat (Claude Code, Codex) no longer shows its branch twice in the composer bar
+- omp's `/settings` works better from the keyboard: the focused section stays visible, and the search field selects, copies and pastes like any text field (search needs the latest omp)
+- Claude Code and Codex chats no longer show their branch twice
 
 ## 0.9.34
 
