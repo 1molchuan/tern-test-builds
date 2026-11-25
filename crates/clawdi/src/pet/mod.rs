@@ -512,7 +512,6 @@ impl Pet {
 			|| s.sleeping
 			|| s.heat > 0.0
 			|| s.stretching_heat > 0.0
-			|| !s.edit_pops.is_empty()
 			|| m.curiosity.easing()
 			|| (idle && (s.thinking || s.knead_phase > 0.0 || m.tracking.settling()));
 		if animating || idle {

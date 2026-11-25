@@ -215,6 +215,7 @@ impl Pet {
 			tracking: moved || m.tracking.settling(),
 			jumping: m.jump.is_running(),
 			reacting: m.reaction.is_running(),
+			popping: !s.edit_pops.is_empty(),
 			stretch_in_progress: m.stretch.in_progress(),
 			hunting: s.hunting,
 			hunting_return: s.hunting_return,

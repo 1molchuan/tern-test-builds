@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Notebook shell commands finish printing before output from the next line appears
+- The desktop pet's flying file-edit labels move smoothly again instead of stuttering while an agent works
 
 ## 0.9.34
 

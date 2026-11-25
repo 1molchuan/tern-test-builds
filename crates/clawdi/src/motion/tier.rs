@@ -66,6 +66,8 @@ pub struct TierInputs {
 	pub jumping:              bool,
 	/// A reaction motion or badge runs.
 	pub reacting:             bool,
+	/// Edit-pop pills are live (flying or fading).
+	pub popping:              bool,
 	/// The scheduled stretch runs.
 	pub stretch_in_progress:  bool,
 	/// The hunting crouch holds.
@@ -89,8 +91,8 @@ pub struct TierInputs {
 /// The tier the frame loop should run at.
 ///
 /// Interactive while anything latency-sensitive runs (recent nearby cursor
-/// motion, a jump, reaction, stretch, hunting, unrolling, dragging or a
-/// live lift); otherwise resting while asleep and
+/// motion, a jump, reaction, edit pop, stretch, hunting, unrolling, dragging
+/// or a live lift); otherwise resting while asleep and
 /// ambient awake. The shell applies a change on the next tick.
 pub fn frame_rate_tier(inputs: &TierInputs) -> FrameRateTier {
 	let interactive = (inputs.tracking
@@ -98,6 +100,7 @@ pub fn frame_rate_tier(inputs: &TierInputs) -> FrameRateTier {
 		&& inputs.now - inputs.last_nearby_mouse_at < FrameRateTier::INTERACTIVE_INPUT_WINDOW)
 		|| inputs.jumping
 		|| inputs.reacting
+		|| inputs.popping
 		|| inputs.stretch_in_progress
 		|| inputs.hunting
 		|| inputs.hunting_return
@@ -149,9 +152,10 @@ mod tests {
 
 	#[test]
 	fn every_motion_flag_forces_interactive_even_asleep() {
-		let flags: [fn(&mut TierInputs); 9] = [
+		let flags: [fn(&mut TierInputs); 10] = [
 			|i| i.jumping = true,
 			|i| i.reacting = true,
+			|i| i.popping = true,
 			|i| i.stretch_in_progress = true,
 			|i| i.hunting = true,
 			|i| i.hunting_return = true,
