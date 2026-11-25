@@ -439,6 +439,9 @@ pub struct Env<'a, A: 'static> {
 	/// runs (`.sf-width-wide`, `.sf-width-full` on the regions); Console keeps
 	/// its own measure ([`Chat::sized`]).
 	pub chat_width:        ChatWidth,
+	/// How an empty Reader chat opens (`.sf-intro-*` on the regions): Tern
+	/// picks one per launch unless its "Welcome intro" setting names one.
+	pub intro:             Intro,
 	/// Tern's "omp settings" choice: a program's settings page in `layer`
 	/// (omp's `/settings`) opens as a window centered over the pane on a dim
 	/// backdrop (`.sf-prefs.sf-window`), the pane's content staying whole
@@ -614,6 +617,41 @@ impl ChatWidth {
 			Self::Standard => None,
 			Self::Wide => Some("sf-width-wide"),
 			Self::Full => Some("sf-width-full"),
+		}
+	}
+}
+
+/// How an empty Reader chat opens ([`Env::intro`]).
+///
+/// A burst over the pane in one medium as omp's welcome arrives, its mark
+/// landing in the lockup and keeping the medium until the first prompt, a
+/// band of it left over the horizon. `omp-chat-reader.css` draws each with
+/// `omp-intro()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Intro {
+	/// A ring of ASCII glyphs bursting over the pane, leaving glyph clouds
+	/// over the horizon.
+	Shockwave,
+	/// A printhead printing braille hills, low hills staying over the
+	/// horizon.
+	DotMatrix,
+	/// A ripple swelling the dot field into a halftone, the plain dots
+	/// staying over the horizon.
+	#[default]
+	Halftone,
+}
+
+impl Intro {
+	/// Every intro.
+	pub const ALL: [Self; 3] = [Self::Shockwave, Self::DotMatrix, Self::Halftone];
+
+	/// The class Reader's regions carry for it (`omp-chat-reader.css` maps it
+	/// to `omp-intro()`'s medium).
+	const fn class(self) -> &'static str {
+		match self {
+			Self::Shockwave => "sf-intro-shockwave",
+			Self::DotMatrix => "sf-intro-dot-matrix",
+			Self::Halftone => "sf-intro-halftone",
 		}
 	}
 }
@@ -1400,6 +1438,8 @@ pub(crate) struct Look {
 	chat:             Chat,
 	/// [`Env::chat_width`] the DOM was drawn with.
 	chat_width:       ChatWidth,
+	/// [`Env::intro`] the DOM was drawn with.
+	intro:            Intro,
 	/// [`Env::settings_window`] the DOM was drawn with.
 	settings_window:  bool,
 	/// [`Env::run_code`] the DOM was drawn with.
@@ -1490,6 +1530,9 @@ pub(crate) struct Composer {
 	/// The composer's place in the opening's welcome card ([`sync_slot`]),
 	/// while drawn.
 	slot:           Option<NodeId>,
+	/// Where the welcome card's mark sits for the intro, as last published
+	/// on the slot ([`fit_slot`]): its middle, width and the sky's height.
+	mark:           Option<[f32; 4]>,
 	/// The composer bar's chips as last read ([`sync_ask_bar`]), and the
 	/// bar's subtree stamp they were read at.
 	bar_chips:      (Option<u64>, BarChips),

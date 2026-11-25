@@ -222,7 +222,7 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
 </figure>
 
 `image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
-four native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
+five native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
 or height, and radius percentages of its shorter side:
 
 | Function | Paints |
@@ -230,6 +230,7 @@ or height, and radius percentages of its shorter side:
 | `color-field(anchor(<color>, <x> <y>, <radius> [, <ax> <ay>, <fx> <fy>, <px> <py>])#)` | Soft color blobs, each fading out at its radius. The optional triple makes an anchor drift: amplitude (lengths), frequency (radians per second) and phase per axis, sampled at `-stencil-time`. |
 | `flux(<heat>, <color>, <color>)` | A gradient from the first color to the second with energy streaming through it toward the second, sampled at `-stencil-time`. `<heat>` (0–1) sets how much moves: still at 0, then drifting noise that brightens and speeds up, bright filaments from about 0.3, and flames with twinkling sparks near 1. Every motion repeats over 60 s, so `-stencil-time` looping linearly from `0s` to `60s` never jumps. |
 | `mesh-gradient(vertices(vertex(<color>, <x> <y>)#), triangles(triangle(<i> <j> <k>)#))` | Triangles with colors interpolated between their vertices. Needs at least three vertices; indices are 0-based and distinct. |
+| `omp-intro(glyphs \| braille \| halftone burst \| band \| mark, <ink>, <color>#{4} [, <x> <y> <width>, <clear> <sky>])` | omp's welcome intro in ASCII glyphs, braille dots or a halftone grid, one layer per box. `burst` covers the pane, the horizon at the box's middle: a wave crosses it with omp's mark large over the composer, then the mark shrinks onto the lockup (its middle `<x>` right and `<y>` up from the horizon, its logo image `<width>` wide) and the rest dissolves; `<clear>` and `<sky>` are the room from the horizon up to the composer's top and the pane's top. It runs on `-stencil-time` from `0s` to `1.75s`, then draws nothing. `band` is the sky left over the horizon (the box's bottom edge): drifting glyph clouds or braille hills, nothing for `halftone`. `mark` fills omp's mark, centered in the box as in its logo image, with the medium. `<ink>` colors the cells; the four colors (omp's pink, violet, cyan and blue) light the wave and fill the mark. Bands and marks move with `-stencil-time` too. |
 | `perimeter-gradient(<radius>, <phase>, <color-stops>)` | Color stops laid clockwise around a rounded rectangle of corner radius `<radius>`; `<phase>` (turns) rotates the start. |
 
 ```css

@@ -17,7 +17,7 @@ use std::{
 };
 
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
-pub use layout::{Layout, PaneHeaders, ProgramSettings, TabOrientation};
+pub use layout::{Layout, PaneHeaders, ProgramSettings, TabOrientation, WelcomeIntro};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
@@ -646,6 +646,9 @@ pub struct Settings {
 	/// How wide the Reader and Spine chat styles' column runs: Standard, Wide
 	/// or the pane's full width (Settings › Appearance › Programs › Chat width).
 	pub chat_width:              ChatWidth,
+	/// How an empty Reader chat opens: an intro picked per launch, or the
+	/// one named (Settings › Appearance › Programs › Welcome intro).
+	pub welcome_intro:           WelcomeIntro,
 	/// How omp's settings (`/settings`) open over its chat: a window, or a
 	/// sheet beside it.
 	pub program_settings:        ProgramSettings,
@@ -1086,6 +1089,7 @@ impl Default for Settings {
 			composer_text:           ComposerText::default(),
 			surface_chat:            Chat::default(),
 			chat_width:              ChatWidth::default(),
+			welcome_intro:           WelcomeIntro::default(),
 			program_settings:        ProgramSettings::default(),
 			shell:                   String::new(),
 			scrollback_lines:        crate::profile::SCROLLBACK_LINES,

@@ -281,6 +281,11 @@ impl View {
 			st.look.force = true;
 			changed = true;
 		}
+		// The intro is the regions' class alone: nothing redraws.
+		if st.look.intro != env.intro {
+			st.look.intro = env.intro;
+			changed = true;
+		}
 		// Code blocks offer Run while rendering: a new answer redraws them.
 		if st.look.run_code != env.run_code {
 			st.look.run_code = env.run_code;
@@ -323,6 +328,9 @@ impl View {
 				if let Some(class) = width.class() {
 					ui.toggle_class(el, class, sized && width == env.chat_width);
 				}
+			}
+			for intro in Intro::ALL {
+				ui.toggle_class(el, intro.class(), chat_skin && intro == env.intro);
 			}
 		}
 		if let Some(drawn) = &st.sync.drawn
@@ -576,6 +584,7 @@ impl View {
 		}
 		// The welcome card mounts with main's window: its slot with it.
 		changed |= sync_slot(&mut cx);
+		fit_slot(&mut cx);
 		// A fork's strip mounts as it scrolls into reach: its pills with it.
 		changed |= crate::rewind::sync(&mut cx);
 		// Before the fits: the bar leaves its facts to their own fit.

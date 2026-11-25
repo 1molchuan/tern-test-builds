@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, ChatWidth, Checkout, Env, Hosts, Output, Place, Pull, Tags, View,
+	Chat, ChatWidth, Checkout, Env, Hosts, Intro, Output, Place, Pull, Tags, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
@@ -284,6 +284,7 @@ impl Pane {
 				git:     self.git.as_ref(),
 			},
 			chat_width:        ChatWidth::Standard,
+			intro:             Intro::default(),
 			settings_window:   self.window_settings,
 			native_editing:    true,
 			markdown_composer: self.markdown,

@@ -66,7 +66,7 @@ use crate::{
 		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
 		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material,
 		PaneHeaders, PointerShape, ProgramSettings, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation,
-		ThemePref, WEIGHT_RANGE,
+		ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -466,6 +466,19 @@ fn programs(app: &mut Tern) {
 		&widths,
 		|s| s.chat_width,
 		|s, v| s.chat_width = v,
+	);
+	let intros: Vec<(WelcomeIntro, &str)> =
+		WelcomeIntro::ALL.iter().map(|&i| (i, i.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Welcome intro",
+		"How an empty Reader chat opens: a burst of ASCII glyphs, braille printed down the pane or \
+		 a ripple through the dots, with omp's mark in it until the first prompt. Random picks one \
+		 each time Tern starts.",
+		&intros,
+		|s| s.welcome_intro,
+		|s, v| s.welcome_intro = v,
 	);
 	let windows: Vec<(ProgramSettings, &str)> = ProgramSettings::ALL
 		.iter()

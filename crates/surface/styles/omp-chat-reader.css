@@ -792,16 +792,22 @@
 	background: var(--l2);
 }
 
-/* ---------- an empty chat: the horizon. Until something is said, omp's welcome card closes on
-   a slot as tall as the dock with room around it (View::slot), and the pane seats the composer
-   over it in its middle (Grid::set_slot), taller than the docked one over the aurora
-   (below): the lockup above, omp's notices under it on its width. A hairline in omp's colors
-   crosses the pane through the composer (its column's ::after, over a glow, its ::before),
-   drawn out from the middle with a light running across it as the chat opens; a field of dots
-   over it brightens toward it (the slot's ::before). Once a prompt goes, the slot closes and
-   the composer shrinks as it glides down to the pane's bottom (termview.css, on the same
-   spring), the line sliding up to its top edge and narrowing into the context line as it
-   fades. */
+/* ---------- an empty chat: the horizon and the intro. Until something is said, omp's welcome
+   card closes on a slot as tall as the dock with room around it (View::slot), and the pane seats
+   the composer over it in its middle (Grid::set_slot), taller than the docked one over the
+   aurora (below): the lockup above, omp's notices under it on its width. A hairline in omp's
+   colors crosses the pane through the composer (its column's ::after, over a glow, its
+   ::before), drawn out from the middle with a light running across it as the chat opens.
+
+   The intro (`.sf-intro-*` on the regions, the host's pick: `omp-intro()` in glyphs, braille or
+   halftone dots) bursts over the whole pane as the chat opens (the slot's ::after, centered on
+   the horizon): a wave in its medium with omp's mark large over the composer, landing on the
+   lockup's mark 0.7s in (where the view measures it: `--sf-mark`, `--sf-sky`), the rest gone by
+   0.9s. The composer takes keys all along. A band of it stays over the horizon (the slot's
+   ::before: drifting glyph clouds, braille hills, plain dots), and the lockup's mark keeps the
+   medium until the first prompt (below). Once a prompt goes, the slot closes and the composer
+   shrinks as it glides down to the pane's bottom (termview.css, on the same spring), the line
+   sliding up to its top edge and narrowing into the context line as it fades. */
 .sf-chat-reader {
 	--rd-slot-gap: 28px;
 	--rd-glide: 0.6s spring(600ms, 0.12);
@@ -809,6 +815,17 @@
 	--rd-aurora:
 		light-dark(#d6259f, #ed4abf), light-dark(#7a3fe6, #9b4dff), light-dark(#0f9fb5, #5ad8e6),
 		#3b6cff, light-dark(#d6259f, #ed4abf);
+	/* the intro's medium and omp's colors for it: pink, violet, cyan, blue */
+	--rd-intro: halftone;
+	--rd-omp:
+		light-dark(#d6259f, #ed4abf), light-dark(#7a3fe6, #9b4dff), light-dark(#0f9fb5, #5ad8e6),
+		#3b6cff;
+	&.sf-intro-shockwave {
+		--rd-intro: glyphs;
+	}
+	&.sf-intro-dot-matrix {
+		--rd-intro: braille;
+	}
 }
 .sf-chat-reader .sf-slot {
 	position: relative;
@@ -821,8 +838,8 @@
 		height: calc(var(--tv-dock-h, 0px) / var(--sf-zoom, 1) + 2 * var(--rd-slot-gap));
 		transition: none;
 	}
-	/* the sky: dots in the ink over the horizon, densest and lit by omp's violet near it,
-	   fading up and out to the sides */
+	/* the band (halftone's): dots in the ink over the horizon, densest and lit by omp's violet
+	   near it, fading up and out to the sides; in as the burst passes */
 	&::before {
 		content: '';
 		position: absolute;
@@ -848,13 +865,151 @@
 	}
 	&.open::before {
 		opacity: 1;
-		animation: rd-sky 1.4s var(--out) 0.2s both;
+		animation: rd-fade-in 0.6s var(--out) 0.6s both;
+	}
+	/* the burst: the whole pane, the horizon at its middle, the composer's top half the dock
+	   over it; once through it draws nothing */
+	&::after {
+		content: '';
+		position: absolute;
+		left: -1600px;
+		right: -1600px;
+		top: calc(50% - 1600px);
+		z-index: -1;
+		height: 3200px;
+		pointer-events: none;
+		background-image: omp-intro(
+			var(--rd-intro) burst,
+			var(--t1),
+			var(--rd-omp),
+			var(--sf-mark, 0px 120px 52px),
+			calc(var(--tv-dock-h, 0px) / var(--sf-zoom, 1) / 2) var(--sf-sky, 400px)
+		);
+		opacity: 0;
+		transition: opacity 0.4s var(--ease);
+	}
+	&.open::after {
+		opacity: 1;
+		animation: rd-burst 1.03s linear both;
 	}
 }
-@keyframes rd-sky {
+/* the glyph and braille bands: cells over the horizon, in once the burst is through, drifting on
+   a clock ticking ten times a second (`-stencil-time`, a step every 100 ms so the frames between
+   stay asleep) that holds while the pane or the window is elsewhere */
+.sf-chat-reader:is(.sf-intro-shockwave, .sf-intro-dot-matrix) .sf-slot {
+	&::before {
+		background-image: omp-intro(var(--rd-intro) band, var(--t1), var(--rd-omp));
+		background-size: 100% 100%;
+		background-repeat: no-repeat;
+		background-position: 0 0;
+		mask-image: none;
+	}
+	&.open::before {
+		animation:
+			rd-fade-in 0.6s var(--out) 0.68s both,
+			rd-intro-clock 3600s steps(36000) infinite;
+	}
+}
+.sf-chat-reader:is(.sf-intro-shockwave, .sf-intro-dot-matrix):is(
+		.sf-blurred,
+		.sf-unfocused,
+		.sf-paused
+	)
+	.sf-slot.open::before {
+	animation-play-state: running, paused;
+}
+/* the lockup's mark in a chat that opened empty (its card holds the slot): the intro's medium
+   fills it (the logo's ::after) from the burst landing it until the first prompt, when the logo
+   settles in the ink; it no longer rises in or sweeps omp's colors */
+.sf-chat-reader [data-role='omp.welcome']:has(.sf-slot) {
+	[data-role='omp.welcome.logo'] {
+		position: relative;
+		animation: none;
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			pointer-events: none;
+			background-image: omp-intro(var(--rd-intro) mark, var(--t1), var(--rd-omp));
+			opacity: 0;
+			transition: opacity 0.45s var(--ease);
+		}
+		.sf-img-svg {
+			transition: opacity 0.45s var(--ease);
+		}
+		:is(.trace, .mark, .s0, .s1, .s2) {
+			animation: none;
+		}
+		.trace {
+			stroke-opacity: 0;
+		}
+	}
+	[data-role='omp.welcome.mark'] {
+		animation-delay: 0.6s;
+	}
+}
+.sf-chat-reader.sf-fresh [data-role='omp.welcome']:has(.sf-slot) [data-role='omp.welcome.logo'] {
+	&::after {
+		opacity: 1;
+		transition: none;
+		animation:
+			rd-fade-in 0.16s linear 0.6s both,
+			rd-intro-clock 3600s steps(36000) infinite;
+	}
+	.sf-img-svg {
+		opacity: 0;
+		transition: none;
+	}
+}
+.sf-chat-reader.sf-fresh:is(.sf-blurred, .sf-unfocused, .sf-paused)
+	[data-role='omp.welcome']:has(.sf-slot)
+	[data-role='omp.welcome.logo']::after {
+	animation-play-state: running, paused;
+}
+/* reduced motion: no burst; the band and the mark stand still */
+.sf-chat-reader.sf-still,
+.sf-still .sf-chat-reader {
+	.sf-slot.open::after {
+		opacity: 0;
+		animation: none;
+	}
+	.sf-slot.open::before,
+	&.sf-fresh [data-role='omp.welcome']:has(.sf-slot) [data-role='omp.welcome.logo']::after {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-chat-reader {
+		.sf-slot.open::after {
+			opacity: 0;
+			animation: none;
+		}
+		&:is(.sf-intro-shockwave, .sf-intro-dot-matrix) .sf-slot.open::before,
+		&.sf-fresh [data-role='omp.welcome']:has(.sf-slot) [data-role='omp.welcome.logo']::after {
+			animation: none;
+		}
+	}
+}
+@keyframes rd-fade-in {
 	from {
 		opacity: 0;
-		transform: translateY(10px);
+	}
+}
+/* the burst's clock: its first 1.52s in 0.8s, the tail at its pace */
+@keyframes rd-burst {
+	from {
+		-stencil-time: 0s;
+	}
+	77.67% {
+		-stencil-time: 1.52s;
+	}
+	to {
+		-stencil-time: 1.75s;
+	}
+}
+@keyframes rd-intro-clock {
+	to {
+		-stencil-time: 3600s;
 	}
 }
 /* the horizon on the composer's column, at rest on its top edge, unseen */

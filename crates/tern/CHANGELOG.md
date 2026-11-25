@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Welcome intro**: a new omp chat opens with a short burst across the pane (ASCII glyphs, braille printed down the pane, or a ripple through the dots), picked at random each time Tern starts; omp's logo keeps the effect until your first message. Choose one in Settings › Appearance › Programs › Welcome intro
+
 ### Changed
 
 - **At the edge of a tab** (Settings › General, replaces Move focus past the edge to the next tab): moving focus past a tab's edge can stay, go to the next tab (which now stops at the first and last tab instead of looping) or wrap around to the block on the opposite edge; a switch you turned on before goes back to Stay

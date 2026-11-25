@@ -1,7 +1,11 @@
 //! Layout preferences: the window's layout, when panes wear headers,
-//! where the tab list sits and how a program's settings page opens.
+//! where the tab list sits, how a program's settings page opens and how an
+//! empty omp chat opens.
+
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
+use stencil_surface::Intro;
 use stencil_window::grammar::Grammar;
 
 /// How much chrome frames the terminals, switched at runtime (palette, ⌃⌘L).
@@ -173,3 +177,55 @@ impl ProgramSettings {
 		}
 	}
 }
+
+/// How an empty omp chat opens ([`Intro`]): a burst over the pane in one
+/// medium as omp's welcome arrives.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WelcomeIntro {
+	/// One of the others, picked once per launch.
+	#[default]
+	Random,
+	/// A ring of ASCII glyphs.
+	Shockwave,
+	/// A printhead printing braille.
+	DotMatrix,
+	/// A ripple through the dot field.
+	Halftone,
+}
+
+impl WelcomeIntro {
+	/// Every choice, in Settings' order.
+	pub const ALL: [Self; 4] = [Self::Random, Self::Shockwave, Self::DotMatrix, Self::Halftone];
+
+	/// Label for Settings.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Random => "Random",
+			Self::Shockwave => "Shockwave",
+			Self::DotMatrix => "Dot-matrix",
+			Self::Halftone => "Halftone",
+		}
+	}
+
+	/// The intro omp's chats open with: this one, or for [`Self::Random`]
+	/// this launch's pick (headless: Halftone, so a scenario shoots the same
+	/// pixels every run).
+	pub fn resolve(self, headless: bool) -> Intro {
+		match self {
+			Self::Random if headless => Intro::Halftone,
+			Self::Random => *LAUNCH_INTRO,
+			Self::Shockwave => Intro::Shockwave,
+			Self::DotMatrix => Intro::DotMatrix,
+			Self::Halftone => Intro::Halftone,
+		}
+	}
+}
+
+/// The intro [`WelcomeIntro::Random`] picked for this launch.
+static LAUNCH_INTRO: LazyLock<Intro> = LazyLock::new(|| {
+	let mut bytes = [0; 4];
+	// Without the OS's randomness the bytes stay zero: the first intro.
+	getrandom::fill(&mut bytes).unwrap_or(());
+	let pick = u32::from_le_bytes(bytes) as usize % Intro::ALL.len();
+	Intro::ALL[pick]
+});

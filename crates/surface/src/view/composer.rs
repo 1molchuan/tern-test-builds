@@ -2,6 +2,8 @@
 //! decos the view draws around it (caption, brand, + button, place and
 //! tag chips, the welcome card's slot, the bar's chips in an ask).
 
+use stencil_ui::VarValue;
+
 use super::*;
 
 /// What omp's viewing row calls its main session among the levels above a
@@ -581,6 +583,51 @@ pub(super) fn sync_slot<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.ui.toggle_class(el, "open", true);
 	cx.st.composer.slot = Some(el);
 	moved
+}
+
+/// Publishes where the welcome card's mark sits for the intro to land it
+/// there (`omp-intro()` in `omp-chat-reader.css`), from the open slot's
+/// middle (the horizon), in its own px: `--sf-mark` the card's first image's
+/// middle (x right, y up) and width, `--sf-sky` the room from the horizon up
+/// to the top of `main`'s host (the pane; `main` itself starts at the card
+/// while the chat is empty). Read after layout, written only when they move
+/// half a px; nothing while the chat is not fresh.
+pub(super) fn fit_slot<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let Some(slot) = cx.st.composer.slot.filter(|_| cx.st.composer.fresh) else {
+		return;
+	};
+	let logo = opening(cx.doc())
+		.and_then(|card| find(cx.doc(), card, |n| n.kind() == Kind::Image))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let Some(logo) = logo else {
+		return;
+	};
+	let main = cx.st.regions[0];
+	let host = cx.ui.parent(main).unwrap_or(main);
+	let s = cx.ui.rect(slot);
+	let l = cx.ui.rect(logo);
+	let top = cx.ui.rect(host).y;
+	let laid = cx.ui.node(slot).layout().width;
+	if laid <= 0.0 || s.w <= 0.0 {
+		return;
+	}
+	// Rects are viewport px after transforms: undo a transform scaling the
+	// pane, then the regions' zoom.
+	let per_px = s.w / laid * cx.ui.zoom_of(slot).factor();
+	let own = |px: f32| (px / per_px * 2.0).round() / 2.0;
+	let (hx, hy) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
+	let mark = [own(l.x + l.w / 2.0 - hx), own(hy - (l.y + l.h / 2.0)), own(l.w), own(hy - top)];
+	if cx.st.composer.mark == Some(mark) {
+		return;
+	}
+	cx.st.composer.mark = Some(mark);
+	let [x, y, w, sky] = mark;
+	let text = format!("{x}px {y}px {w}px");
+	cx.ui
+		.style(slot)
+		.var("--sf-mark", VarValue::Text(&text))
+		.var("--sf-sky", VarValue::Length(Length::Px(sky)));
 }
 
 /// Keeps the directory the program works in ([`Env::place`]) as a

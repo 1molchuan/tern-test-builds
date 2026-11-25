@@ -73,6 +73,7 @@ fn complete_authoring_surface_is_typed() {
 			 triangles(triangle(0 1 2)))",
 		),
 		(P::BackgroundImage, "perimeter-gradient(20px, .25, red 0%, blue 50%, red 100%)"),
+		(P::BackgroundImage, "omp-intro(braille band, rgb(0 0 0 / 20%), red, #9b4dff, cyan, blue)"),
 	] {
 		value(property, css);
 	}
@@ -98,6 +99,10 @@ fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
 		(P::BackgroundImage, "color-field()"),
 		(P::BackgroundImage, "color-field(anchor(red, 0 0, 2px, 1px 2px))"),
 		(P::BackgroundImage, "perimeter-gradient(2px, 0, red)"),
+		(P::BackgroundImage, "omp-intro(stars burst, red, red, red, red, red)"),
+		(P::BackgroundImage, "omp-intro(glyphs wave, red, red, red, red, red)"),
+		(P::BackgroundImage, "omp-intro(glyphs burst, red, red, red, red)"),
+		(P::BackgroundImage, "omp-intro(glyphs burst, red, red, red, red, red, 0 0 -1px, 0 0)"),
 		(
 			P::BackgroundImage,
 			"mesh-gradient(vertices(vertex(red, 0 0), vertex(blue, 100% 0), vertex(green, 0 100%)), \
@@ -143,6 +148,9 @@ fn serialization_round_trips() {
 		"mesh-gradient(vertices(vertex(red, 0px 0px), vertex(blue, 100% 0px), vertex(green, 0px \
 		 100%)), triangles(triangle(0 1 2)))",
 		"perimeter-gradient(12px, 0.25, red, blue 50%, red)",
+		"omp-intro(glyphs burst, red, #ed4abf, #9b4dff, #5ad8e6, #3b6cff, -46px 128px 52px, 69px \
+		 412px)",
+		"omp-intro(halftone mark, rgba(0, 0, 0, 0.2), red, red, red, red)",
 	] {
 		round_trip(P::BackgroundImage, css);
 	}
