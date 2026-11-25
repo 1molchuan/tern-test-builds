@@ -189,8 +189,10 @@ mod fill {
 	pub const FOLD_BG: usize = 23;
 	/// The selection's other occurrences.
 	pub const OCCUR: usize = 24;
+	/// Atom pills: images (then videos, text: by kind code).
+	pub const ATOM: usize = 25;
 	/// Number of fill slots.
-	pub const COUNT: usize = 25;
+	pub const COUNT: usize = 28;
 }
 
 /// Custom properties of the fills, by slot.
@@ -220,6 +222,9 @@ const FILL_VARS: [&str; fill::COUNT] = [
 	"--ed-fold",
 	"--ed-fold-bg",
 	"--ed-occur",
+	"--ed-atom-image",
+	"--ed-atom-video",
+	"--ed-atom-text",
 ];
 
 /// Git marker: added lines.
@@ -369,6 +374,9 @@ pub struct Row {
 	/// Diagnostic squiggles: display-column ranges and the severity code
 	/// ([`super::Severity`]).
 	pub diags:        SmallVec<[(u32, u32, u8); 1]>,
+	/// Atom pills: display-column ranges and the kind code
+	/// ([`super::AtomKind::code`]).
+	pub atoms:        SmallVec<[(u32, u32, u8); 1]>,
 	/// Whether the text changed since the glyphs were placed.
 	pub dirty:        bool,
 	/// Placed glyphs.
@@ -402,6 +410,7 @@ impl Row {
 		self.marks.clear();
 		self.occur.clear();
 		self.diags.clear();
+		self.atoms.clear();
 		self.preedit = None;
 		self.lossy = false;
 		self.trailing = 0;
@@ -825,6 +834,16 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
 			cx.scene
 				.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(slot));
+		}
+		for &(a, b, kind) in &row.atoms {
+			let inset = (m.h * 0.08).round().max(1.0);
+			let x = snap(x_of(a));
+			let pill = gfx::Rect::new(x, y + inset, snap(x_of(b)) - x, m.h - 2.0 * inset);
+			cx.scene.fill(
+				pill,
+				gfx::Radii::all((pill.h * 0.3).min(5.0)),
+				&solid(fill::ATOM + usize::from(kind)),
+			);
 		}
 		for &(a, b, current) in &row.marks {
 			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);

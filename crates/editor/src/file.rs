@@ -299,6 +299,8 @@ pub struct FileView {
 	prefs:    Option<Prefs>,
 	/// The git bases and chip.
 	git:      GitState,
+	/// The host's atoms (applied to the code view as it mounts).
+	atoms:    Vec<stencil_code::Atom>,
 	/// The finger-driven toolbar.
 	touch:    Touch,
 	/// Load and disk state.
@@ -619,6 +621,7 @@ impl FileView {
 			waker,
 			prefs: None,
 			git: GitState { bases: None, shown: None },
+			atoms: Vec::new(),
 			touch: Touch { on: false, parts: touch_parts },
 			disk: Disk {
 				shown:         None,
@@ -830,6 +833,21 @@ impl FileView {
 		}
 		if let Some(md) = self.views.markdown.as_mut() {
 			md.set_git_bases(ui, doc, self.git.bases.clone());
+		}
+	}
+
+	/// Sets the labels the code view edits and draws as atoms
+	/// ([`CodeView::set_atoms`]), now and on a code view mounted later (a
+	/// mode switch).
+	pub fn set_atoms<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&Document>,
+		atoms: Vec<stencil_code::Atom>,
+	) {
+		self.atoms = atoms;
+		if let (Some(code), Some(doc)) = (self.views.code.as_mut(), doc) {
+			code.set_atoms(ui, doc, self.atoms.clone());
 		}
 	}
 

@@ -85,6 +85,9 @@ pub struct Ctx<'a> {
 	pub quoted:   &'a dyn Fn(usize) -> bool,
 	/// The time (ms) the edit happens at.
 	pub now:      f64,
+	/// The atoms an edit takes whole ([`crate::CodeView::set_atoms`]);
+	/// `None` without any.
+	pub atoms:    Option<&'a crate::atom::Atoms>,
 }
 
 /// What an operation produced.
@@ -133,6 +136,19 @@ impl Ctx<'_> {
 			.chars_before(at)
 			.next()
 			.filter(|&c| c != '\n' && c != '\r')
+	}
+
+	/// `r` widened over every atom it reaches into.
+	fn widen(&self, r: Range<usize>) -> Range<usize> {
+		match self.atoms {
+			Some(a) => a.widen(r),
+			None => r,
+		}
+	}
+
+	/// `at`, or the nearer edge of the atom it falls inside.
+	fn outside(&self, at: usize) -> usize {
+		self.atoms.map_or(at, |a| a.outside(at))
 	}
 
 	/// The primary index.
@@ -191,7 +207,7 @@ pub fn insert(cx: &Ctx<'_>, s: &str) -> Outcome {
 	let mut shift = 0isize;
 	let mut last_end = 0;
 	for sel in cx.sels {
-		let r = sel.range();
+		let r = cx.widen(sel.range());
 		let at = |pos: usize| (pos as isize + shift) as usize;
 		let prev_end = std::mem::replace(&mut last_end, r.end);
 		match pair {
@@ -313,6 +329,7 @@ pub fn overwrite(cx: &Ctx<'_>, s: &str) -> Outcome {
 				r.end = stencil_textbuf::segment::next_grapheme(cx.text, r.end);
 			}
 		}
+		let mut r = cx.widen(r);
 		// Neighboring carets may reach into each other: clip.
 		r.start = r.start.max(last_end);
 		r.end = r.end.max(r.start);
@@ -424,8 +441,13 @@ fn replace_each<T: AsRef<str> + Into<Arc<str>>>(
 	let mut b = ChangeSet::builder(cx.text.len());
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
 	let mut shift = 0isize;
+	let mut last_end = 0;
 	for (i, sel) in cx.sels.iter().enumerate() {
-		let r = sel.range();
+		let mut r = cx.widen(sel.range());
+		// Widened neighbors may overlap: clip.
+		r.start = r.start.max(last_end);
+		r.end = r.end.max(r.start);
+		last_end = r.end;
 		let s = text(i);
 		let len = s.as_ref().len();
 		b.replace(r.clone(), s);
@@ -472,6 +494,7 @@ fn deletions(
 				r.end += next.len_utf8();
 			}
 		}
+		let mut r = cx.widen(r);
 		// Deletions of neighboring carets may overlap: clip.
 		r.start = r.start.max(last_end);
 		r.end = r.end.max(r.start);
@@ -541,7 +564,7 @@ pub fn newline(cx: &Ctx<'_>) -> Outcome {
 	let mut carets: SmallVec<[Selection; 1]> = SmallVec::new();
 	let mut shift = 0isize;
 	for sel in cx.sels {
-		let r = sel.range();
+		let r = cx.widen(sel.range());
 		let ind = indentation(cx.text, r.start);
 		let indent = cx.text.text(ind);
 		// The char before the caret, skipping blanks.
@@ -1195,6 +1218,7 @@ pub fn replace_all(cx: &Ctx<'_>, changes: ChangeSet) -> Outcome {
 /// on the selection itself (its ends included) does nothing.
 pub fn drop_text(cx: &Ctx<'_>, to: usize, copy: bool) -> Outcome {
 	let from = cx.sels.primary().range();
+	let to = cx.outside(to);
 	if from.is_empty() || (from.start..=from.end).contains(&to) {
 		return Outcome::None;
 	}
@@ -1288,6 +1312,7 @@ mod tests {
 			tags,
 			quoted: &quoted,
 			now: 0.0,
+			atoms: None,
 		};
 		match op(&cx) {
 			Outcome::Edit(tx) => {
@@ -1359,6 +1384,7 @@ mod tests {
 			tags:     None,
 			quoted:   &quoted,
 			now:      0.0,
+			atoms:    None,
 		};
 		let Outcome::Edit(tx) = insert(&cx, "(") else {
 			panic!("an edit");
@@ -1438,6 +1464,7 @@ mod tests {
 			tags:     None,
 			quoted:   &quoted,
 			now:      0.0,
+			atoms:    None,
 		};
 		let Outcome::Edit(tx) = insert(&cx, "}") else {
 			panic!("an edit");

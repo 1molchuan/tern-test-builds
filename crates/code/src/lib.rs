@@ -87,6 +87,7 @@
 //! the box size has held for [`SETTLE_MS`], so size morphs never reflow per
 //! frame.
 
+mod atom;
 mod carets;
 pub mod cells;
 mod changes;
@@ -141,15 +142,16 @@ use stencil_textbuf::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Atom, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide, Sheet, TimerId, Ui,
-	WheelScroll, css::Value, gfx, sheet, ui,
+	Atom as ClassAtom, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide, Sheet, TimerId,
+	Ui, WheelScroll, css::Value, gfx, sheet, ui,
 };
 
 pub use self::{
+	atom::{Atom, AtomKind},
 	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
-	host::{CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
+	host::{AtomHover, CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
 	input::{command, run_chord},
 	kind::{Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
@@ -459,6 +461,8 @@ pub struct CodeView {
 	git:       GitView,
 	/// The host's diagnostics and their note.
 	diags:     diag::Diagnostics,
+	/// The host's atoms and their occurrences.
+	atoms:     atom::Atoms,
 	/// Highlighting of an inline view and the caches read off highlighting.
 	highlight: Highlight,
 	/// Background and deferred work.
@@ -889,6 +893,7 @@ impl CodeView {
 				hover:    None,
 			},
 			diags: diag::Diagnostics::default(),
+			atoms: atom::Atoms::default(),
 			highlight: Highlight {
 				tracker: None,
 				grammar: None,
@@ -914,7 +919,7 @@ impl CodeView {
 /// selector parsing, so frame ticks allocate nothing).
 pub fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
 	// Interned once for the walk, not once per ancestor.
-	let class = Atom::new(class);
+	let class = ClassAtom::new(class);
 	ui.inclusive_ancestors(node)
 		.any(|n| ui.node(n).has_class(class))
 }

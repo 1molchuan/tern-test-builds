@@ -27,7 +27,7 @@ use stencil_ui::{
 };
 
 use super::{
-	CodeView, Drag, DragMode, Exit, Layout, NOTCH_PX, NOTCH_ROWS,
+	CodeView, Drag, DragMode, Exit, Layout, NOTCH_PX, NOTCH_ROWS, atom,
 	edit::{self, Outcome, Reach},
 	select::{self, Motion, Unit},
 };
@@ -54,13 +54,20 @@ pub fn wire<A: CodeHost>(
 	});
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
 	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+		let atom = {
+			let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+				return;
+			};
 			view.close_hover(ui);
 			view.hover_diagnostic(ui, &doc, None);
 			view.input.pointer = None;
 			view.set_link(ui, &doc, None);
 			ui.remove_class(view.nodes.text, "gutter");
 			view.hover_gutter(ui, false);
+			view.hover_atom(ui, &doc, None)
+		};
+		if let Some(atom::Hovered(hover)) = atom {
+			app.atom_hover(id, slot, hover);
 		}
 	});
 	ui.on(root, EventKind::DragOver, move |app: &mut A, ev| drag_over(app, id, slot, ev));
@@ -235,6 +242,18 @@ impl CodeView {
 		at: usize,
 	) -> Option<(OpenTarget, stencil_ui::gfx::Rect)> {
 		let (range, target) = link_at(&doc.text, at)?;
+		Some((target, self.range_box(ui, doc, range)?))
+	}
+
+	/// The viewport box of document bytes `range` on the row where it
+	/// starts (to the row's end when it wraps); `None` before the cell is
+	/// measured.
+	pub(crate) fn range_box<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		range: std::ops::Range<usize>,
+	) -> Option<stencil_ui::gfx::Rect> {
 		let m = self.font.metrics?;
 		let origin = ui.rect(self.nodes.text);
 		let gutter = self.gutter_cols(doc) as f32 * m.w;
@@ -243,14 +262,11 @@ impl CodeView {
 		let end = if end_row == row { end } else { start + 1 };
 		let y = (row as f64).mul_add(f64::from(m.h), -self.offset()) as f32 + self.scroll.band.over;
 		let x = (f64::from(start) * f64::from(m.w) - self.scroll.x) as f32;
-		Some((
-			target,
-			stencil_ui::gfx::Rect::new(
-				origin.x + gutter + x,
-				origin.y + y,
-				end.saturating_sub(start).max(1) as f32 * m.w,
-				m.h,
-			),
+		Some(stencil_ui::gfx::Rect::new(
+			origin.x + gutter + x,
+			origin.y + y,
+			end.saturating_sub(start).max(1) as f32 * m.w,
+			m.h,
 		))
 	}
 
@@ -289,7 +305,7 @@ impl CodeView {
 	/// The document byte under viewport point (`x`, `y`) and its visual
 	/// row and display column (fractional); `None` before the cell is
 	/// measured.
-	fn hit_at<A: 'static>(
+	pub(crate) fn hit_at<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
 		doc: &crate::Document,
@@ -1091,6 +1107,7 @@ fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
 					// History keeps the selections of its time; edits since (another
 					// window's, a remote's) may have moved the text under them.
 					view.sels.clamp(&doc.text);
+					view.snap_selections(None);
 					view.after_edit(ui, &doc);
 					Did::Edited(tx)
 				},
@@ -1734,6 +1751,11 @@ fn pointermove<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 				.hit_at(ui, &doc, ev.x, ev.y)
 				.and_then(|(at, ..)| view.diags.at(at));
 			view.hover_diagnostic(ui, &doc, over);
+		}
+		let atom = view.hover_atom(ui, &doc, Some((ev.x, ev.y)));
+		drop(doc);
+		if let Some(atom::Hovered(hover)) = atom {
+			app.atom_hover(id, slot, hover);
 		}
 		return;
 	}

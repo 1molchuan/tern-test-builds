@@ -52,6 +52,11 @@
   and the current number's ink; the chip is a quiet ink-alpha fill. */
 	--ed-fold: color-mix(in srgb, var(--ed-fg) 48%, var(--tv-bg, var(--card)));
 	--ed-fold-bg: var(--l2);
+	/* Atom pills (a draft's attachment labels): a tinted wash per kind under
+  the text's own ink, a touch stronger in dark. */
+	--ed-atom-image: light-dark(rgb(from var(--accent) r g b/24%), rgb(from var(--accent) r g b/28%));
+	--ed-atom-video: light-dark(rgb(from var(--warn) r g b/24%), rgb(from var(--warn) r g b/26%));
+	--ed-atom-text: light-dark(rgb(from var(--ok) r g b/24%), rgb(from var(--ok) r g b/24%));
 }
 
 /* ---------- the view */

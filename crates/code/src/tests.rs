@@ -42,11 +42,13 @@ fn offered_primary(app: &mut App) -> Option<String> {
 /// A host with one code view over one document.
 struct App {
 	/// The UI.
-	ui:   Ui<Self>,
+	ui:     Ui<Self>,
 	/// The view.
-	view: Option<CodeView>,
+	view:   Option<CodeView>,
 	/// The document.
-	doc:  Document,
+	doc:    Document,
+	/// The atom hovers the view reported, in order.
+	hovers: Vec<Option<crate::AtomHover>>,
 }
 
 impl HasUi for App {
@@ -67,6 +69,10 @@ impl CodeHost for App {
 	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
+
+	fn atom_hover(&mut self, _id: u64, _slot: u32, hover: Option<crate::AtomHover>) {
+		self.hovers.push(hover);
+	}
 }
 
 /// A code view laid out as `layout` over `text` in a `w`×`h` viewport,
@@ -81,7 +87,7 @@ fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 	let meta =
 		FileMeta::new("notes.dat", Kind::Code, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
-	let mut app = App { ui: Ui::new(), view: None, doc };
+	let mut app = App { ui: Ui::new(), view: None, doc, hovers: Vec::new() };
 	stencil_kit::install(&mut app.ui, &[&stencil_theme_geist::GEIST]);
 	stencil_kit::add_sheets(&mut app.ui, &[stencil_highlight::SHEET]);
 	<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
@@ -180,7 +186,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	assert!((app.view.as_ref().expect("mounted").offset() - direct).abs() < 1e-4);
 	wheel(&mut app, 80.0, 40.0, false);
 	{
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.reveal(ui, doc, 0, false);
@@ -234,7 +240,7 @@ fn a_railed_view_marks_its_changes_and_a_press_goes_to_one() {
 	let base = Rope::from(text.replace("line 150\n", "old 150\n").as_str());
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
 	{
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.set_railed(ui, true);
@@ -344,7 +350,7 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 	let (mut app, _) = app(&format!("{line}\nshort\n"), Layout::Block, 1440.0, 900.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	let App { ui, view: Some(view), doc } = &mut app else {
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
 		panic!("mounted");
 	};
 	view.set_wrap(ui, doc, WrapMode::Whitespace);
@@ -370,7 +376,7 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 
 /// Sets the selections to the byte ranges `ranges` (the first primary).
 fn select_ranges(app: &mut App, ranges: &[(usize, usize)]) {
-	let App { ui, view: Some(view), doc } = app else {
+	let App { ui, view: Some(view), doc, .. } = app else {
 		panic!("mounted");
 	};
 	let sels = ranges.iter().map(|&(a, b)| Selection::new(a, b));
@@ -410,7 +416,7 @@ fn a_view_handed_a_document_changed_since_its_last_tick_follows_it_first() {
 	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	select_ranges(&mut app, &[(3, 3)]);
-	let App { ui, view: Some(view), doc } = &mut app else {
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
 		panic!("mounted");
 	};
 	doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, "a"));
@@ -490,7 +496,7 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 	}
 	for (w, h, all) in [(800.0, 600.0, false), (400_000.0, 4_000.0, true)] {
 		let (mut app, wakes) = app(&text, Layout::Inline, w, h);
-		if let App { ui, view: Some(view), doc } = &mut app {
+		if let App { ui, view: Some(view), doc, .. } = &mut app {
 			view.set_range(ui, doc, 0..doc.text.len() - 1);
 			view.set_hang(ui, doc, true);
 			view.set_wrap(ui, doc, WrapMode::Whitespace);
@@ -550,7 +556,7 @@ fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() 
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let rows = {
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.set_caret(ui, doc, 2);
@@ -635,7 +641,7 @@ mod pointer {
 	}
 
 	fn select(app: &mut App, anchor: usize, head: usize) {
-		let App { ui, view: Some(view), doc } = app else {
+		let App { ui, view: Some(view), doc, .. } = app else {
 			panic!("mounted")
 		};
 		view.set_selections(ui, doc, Selections::single(Selection::new(anchor, head)));
@@ -723,7 +729,7 @@ mod pointer {
 	fn a_line_pick_on_a_folded_header_takes_the_fold_along() {
 		let mut app = mounted("fn a() {\n    one\n    two\n}\nfn b() {\n    three\n}\n");
 		{
-			let App { ui, view: Some(view), doc } = &mut app else {
+			let App { ui, view: Some(view), doc, .. } = &mut app else {
 				panic!("mounted")
 			};
 			view.fold_chord(ui, doc, crate::keys::Chord::FoldAll);
@@ -816,6 +822,157 @@ mod pointer {
 		assert_eq!(boxed, [(1, 4), (8, 11), (15, 18)]);
 		assert!(!requests(&mut app).contains(&HostRequest::PastePrimary), "a drag pastes nothing");
 	}
+
+	/// Atoms: labels edited and drawn whole.
+	mod atoms {
+		use super::*;
+		use crate::{Atom, AtomKind};
+
+		/// `see 📷 #1 here`: the atom is bytes 4..11, display cells 4..9.
+		const TEXT: &str = "see 📷 #1 here\n";
+		const ATOM: std::ops::Range<usize> = 4..11;
+
+		fn mounted_with(labels: &[&str]) -> App {
+			let mut app = mounted(TEXT);
+			let App { ui, view: Some(view), doc, .. } = &mut app else {
+				panic!("mounted")
+			};
+			let atoms = labels
+				.iter()
+				.map(|l| Atom { label: (*l).to_owned(), kind: AtomKind::Image })
+				.collect();
+			view.set_atoms(ui, doc, atoms);
+			app
+		}
+
+		fn ranges(app: &App) -> Vec<std::ops::Range<usize>> {
+			let view = app.view.as_ref().expect("mounted");
+			view.atom_ranges().map(|(r, _)| r).collect()
+		}
+
+		fn caret(app: &mut App, at: usize) {
+			select(app, at, at);
+		}
+
+		fn head(app: &App) -> usize {
+			primary(app).1
+		}
+
+		fn run(app: &mut App, cmd: EditCommand) {
+			super::super::super::command(app, 1, 0, cmd);
+		}
+
+		#[test]
+		fn atom_caret_steps_over_it_and_never_rests_inside() {
+			let mut app = mounted_with(&["📷 #1"]);
+			assert_eq!(ranges(&app), vec![ATOM]);
+			caret(&mut app, 4);
+			run(&mut app, EditCommand::MoveRight { extend: false });
+			assert_eq!(head(&app), 11, "right from its start crosses it");
+			run(&mut app, EditCommand::MoveLeft { extend: false });
+			assert_eq!(head(&app), 4, "left from its end crosses it back");
+			caret(&mut app, 8);
+			assert_eq!(head(&app), 8 + 3, "a caret set inside goes to the nearer edge");
+			for forward in [true, false] {
+				caret(&mut app, if forward { 0 } else { TEXT.len() - 1 });
+				for _ in 0..8 {
+					let cmd = if forward {
+						EditCommand::MoveWordRight { extend: false }
+					} else {
+						EditCommand::MoveWordLeft { extend: false }
+					};
+					run(&mut app, cmd);
+					let h = head(&app);
+					assert!(!(ATOM.start < h && h < ATOM.end), "word motion landed inside at {h}");
+				}
+			}
+			// Extending over it covers it whole.
+			caret(&mut app, 4);
+			run(&mut app, EditCommand::MoveRight { extend: true });
+			assert_eq!(primary(&app), (4, 11));
+			run(&mut app, EditCommand::MoveLeft { extend: true });
+			assert_eq!(primary(&app), (4, 4));
+		}
+
+		#[test]
+		fn atom_backspace_and_delete_take_it_whole() {
+			let mut app = mounted_with(&["📷 #1"]);
+			caret(&mut app, 11);
+			run(&mut app, EditCommand::DeleteBackward);
+			assert_eq!(text(&app), "see  here\n");
+			assert_eq!(head(&app), 4);
+			assert!(ranges(&app).is_empty());
+			let mut app = mounted_with(&["📷 #1"]);
+			caret(&mut app, 4);
+			run(&mut app, EditCommand::DeleteForward);
+			assert_eq!(text(&app), "see  here\n");
+			// A selection reaching into it takes it too.
+			let mut app = mounted_with(&["📷 #1"]);
+			select(&mut app, 1, 2);
+			run(&mut app, EditCommand::MoveRight { extend: true });
+			run(&mut app, EditCommand::MoveRight { extend: true });
+			run(&mut app, EditCommand::MoveRight { extend: true });
+			assert_eq!(primary(&app), (1, 11), "the third step crosses the atom");
+			run(&mut app, EditCommand::DeleteBackward);
+			assert_eq!(text(&app), "s here\n");
+		}
+
+		#[test]
+		fn atom_drag_over_part_of_it_covers_it() {
+			let mut app = mounted_with(&["📷 #1"]);
+			let none = Modifiers::default();
+			down(&mut app, (0, 2), PointerButton::Primary, 1, none);
+			drag(&mut app, (0, 7));
+			up(&mut app, (0, 7), PointerButton::Primary, none);
+			assert_eq!(primary(&app), (2, 11));
+			// From inside it, back over it.
+			down(&mut app, (0, 7), PointerButton::Primary, 1, none);
+			drag(&mut app, (0, 1));
+			up(&mut app, (0, 1), PointerButton::Primary, none);
+			let (anchor, head) = primary(&app);
+			assert!(!(ATOM.start < anchor && anchor < ATOM.end), "anchor inside at {anchor}");
+			assert_eq!(head, 1);
+		}
+
+		#[test]
+		fn atom_typing_a_label_makes_one_and_splitting_one_unmakes_it() {
+			let mut app = mounted_with(&["📷 #1", "📷 #2"]);
+			caret(&mut app, TEXT.len() - 1);
+			for s in ["📷", " ", "#", "2"] {
+				crate::input::type_text(&mut app, 1, 0, s);
+			}
+			let end = TEXT.len() - 1;
+			assert_eq!(ranges(&app), vec![ATOM, end..end + 7]);
+			let view = app.view.as_ref().expect("mounted");
+			let label = view.atom_ranges().nth(1).map(|(_, a)| a.label.clone());
+			assert_eq!(label.as_deref(), Some("📷 #2"));
+			// An edit splitting the first label (a remote's: the caret can't).
+			let doc = &mut app.doc;
+			doc.apply_remote(&ChangeSet::insert(doc.text.len(), 9, "x"));
+			frame(&mut app, 32.0);
+			assert_eq!(ranges(&app), vec![end + 1..end + 8], "only the typed label is left");
+		}
+
+		#[test]
+		fn atom_hover_reports_the_label_and_its_box() {
+			let mut app = mounted_with(&["📷 #1"]);
+			drag(&mut app, (0, 7));
+			let Some(Some(hover)) = app.hovers.last().cloned() else {
+				panic!("no hover: {:?}", app.hovers)
+			};
+			assert_eq!(hover.label, "📷 #1");
+			assert_eq!(hover.kind, AtomKind::Image);
+			let (first, last, past) =
+				(cell(&mut app, (0, 4)), cell(&mut app, (0, 8)), cell(&mut app, (0, 9)));
+			let r = hover.rect;
+			let covers = |p: Vec2| r.x <= p.x && p.x < r.x + r.w && r.y <= p.y && p.y < r.y + r.h;
+			assert!(covers(first) && covers(last) && !covers(past), "{r:?}");
+			drag(&mut app, (0, 8));
+			assert_eq!(app.hovers.len(), 1, "moving within it reports nothing");
+			drag(&mut app, (0, 1));
+			assert_eq!(app.hovers.last(), Some(&None), "leaving it reports none");
+		}
+	}
 }
 
 /// Folding on a mounted block view: the chords, carets leaving folds, edits
@@ -831,7 +988,7 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		let lines = doc.text.len_lines() as u64;
@@ -855,7 +1012,7 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.fold_chord(ui, doc, Chord::FoldAll);
@@ -876,7 +1033,7 @@ mod folding {
 		let (mut app, _) = app(SRC, Layout::Block, 320.0, 200.0);
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.set_caret(ui, doc, doc.text.line_to_byte(1) + 4);
@@ -976,7 +1133,7 @@ mod occurrences {
 			.tick_starts(64)
 			.collect();
 		assert_eq!(starts, [4, 17, 39], "every whole-word occurrence, its own included");
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.insert_text(ui, doc, "x");
@@ -1013,7 +1170,7 @@ mod occurrences {
 		frame(&mut app, 16.0);
 		now = 16.0;
 		assert!(counted(&mut app, &mut now));
-		let App { ui, view: Some(view), doc } = &mut app else {
+		let App { ui, view: Some(view), doc, .. } = &mut app else {
 			panic!("mounted")
 		};
 		view.search(ui, doc, "tags", true, false);
@@ -1060,7 +1217,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	frame(&mut app, 0.0);
 	let hunk = crate::git::Hunk { kind: crate::git::Kind::Modified, new: 1..3, old: 1..3 };
 	{
-		let App { ui, view, doc } = &mut app;
+		let App { ui, view, doc, .. } = &mut app;
 		let view = view.as_mut().expect("mounted");
 		view.set_git_diff(ui, doc, Rope::from("a\nb\nc\nd\n"), vec![hunk]);
 	}
@@ -1071,7 +1228,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	};
 	let before = rows_of(&app);
 	let opened = {
-		let App { ui, view, doc } = &mut app;
+		let App { ui, view, doc, .. } = &mut app;
 		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
 	};
 	assert!(opened, "a tap on a closed hunk opens its bar");
@@ -1103,7 +1260,7 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 		);
 	}
 	let opened = {
-		let App { ui, view, doc } = &mut app;
+		let App { ui, view, doc, .. } = &mut app;
 		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
 	};
 	assert!(!opened, "a second tap folds it");
@@ -1230,7 +1387,7 @@ fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
 	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
-	let App { ui, view: Some(view), doc } = &mut app else {
+	let App { ui, view: Some(view), doc, .. } = &mut app else {
 		panic!("mounted");
 	};
 	// An unchanged show must leave the shared painted frame untouched: layout

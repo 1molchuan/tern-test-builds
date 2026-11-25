@@ -62,8 +62,9 @@ impl CodeView {
 	/// on screen and restarting the blink.
 	pub fn set_selections<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, sels: Selections) {
 		self.catch_up(doc);
-		self.sels = sels;
+		let prev = std::mem::replace(&mut self.sels, sels);
 		self.sels.clamp(&doc.text);
+		self.snap_selections(Some(&prev));
 		self.carets.epoch = ui.now;
 		let head = self.sels.primary().head;
 		self.reveal(ui, doc, head, false);
@@ -103,6 +104,7 @@ impl CodeView {
 			range.start + blanks.min(range.len())
 		};
 		self.sels = Selections::caret(at);
+		self.snap_selections(None);
 		self.carets.epoch = ui.now;
 		// A fade, not motion: it plays under reduced motion too.
 		self.rows.frame.borrow_mut().flash = Some((line, ui.now));
@@ -170,6 +172,7 @@ impl CodeView {
 		self.follow(doc);
 		self.sels = tx.after.clone();
 		self.sels.clamp(&doc.text);
+		self.snap_selections(None);
 		self.after_edit(ui, doc);
 	}
 
@@ -228,6 +231,7 @@ impl CodeView {
 			tags: stencil_highlight::tags(&grammar),
 			quoted,
 			now,
+			atoms: self.edit_atoms(),
 		}
 	}
 }

@@ -20,7 +20,7 @@ use std::{
 use stencil_textbuf::Transaction;
 use stencil_ui::{HasUi, KeyPress, Modifiers, Ui};
 
-use crate::{CodeView, Exit, document::Document};
+use crate::{AtomKind, CodeView, Exit, document::Document};
 
 /// The app document hosting code views (see the module docs).
 pub trait CodeHost: HasUi + Sized + 'static {
@@ -100,6 +100,23 @@ pub trait CodeHost: HasUi + Sized + 'static {
 	/// notebook's cells) takes the caret back. A file block's own view
 	/// (slot 0) never exits.
 	fn code_exit(&mut self, _id: u64, _slot: u32, _exit: Exit) {}
+
+	/// The pointer moved onto an atom of code view `slot` of `id`
+	/// ([`CodeView::set_atoms`]), or off it or the view (`None`): the host
+	/// shows or hides its preview, applying any delay. Hosts without
+	/// previews ignore it.
+	fn atom_hover(&mut self, _id: u64, _slot: u32, _hover: Option<AtomHover>) {}
+}
+
+/// The atom under the pointer ([`CodeHost::atom_hover`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtomHover {
+	/// Its label.
+	pub label: String,
+	/// Its kind.
+	pub kind:  AtomKind,
+	/// Viewport box of its text (on the row where it starts).
+	pub rect:  stencil_ui::gfx::Rect,
 }
 
 /// What a moment the user caused feels like under a finger

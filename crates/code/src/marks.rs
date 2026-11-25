@@ -61,6 +61,7 @@ impl CodeView {
 			row.marks.clear();
 			row.occur.clear();
 			row.diags.clear();
+			row.atoms.clear();
 			if row.line == usize::MAX {
 				continue;
 			}
@@ -195,6 +196,14 @@ impl CodeView {
 				let b = Self::col_in_row(row, line_start, m.end.min(row_end), tab).unwrap_or(a);
 				(a < b).then_some((a, b))
 			};
+			let found = &self.atoms.found;
+			let from = found.partition_point(|f| f.range.end <= row_start);
+			for f in found[from..].iter().take_while(|f| f.range.start < row_end) {
+				if let Some((a, b)) = cols(row, &f.range) {
+					let kind = self.atoms.list[f.atom].kind.code();
+					row.atoms.push((a, b, kind));
+				}
+			}
 			for m in visible {
 				if let Some((a, b)) = cols(row, m) {
 					row.marks.push((a, b, current_hit.as_ref() == Some(m)));

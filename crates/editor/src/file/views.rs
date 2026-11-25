@@ -137,9 +137,17 @@ impl FileView {
 				let (id, kind, prefs) = (self.id, self.kind, self.prefs);
 				let pending = self.fed.pending_anchor.take();
 				let git = if fresh { self.git.bases.clone() } else { None };
+				let atoms = if fresh && !self.atoms.is_empty() {
+					Some(self.atoms.clone())
+				} else {
+					None
+				};
 				let code = self.ensure_code(ui);
 				if fresh && let Some(prefs) = prefs {
 					apply_prefs(ui, code, doc, prefs, kind);
+				}
+				if let Some(atoms) = atoms {
+					code.set_atoms(ui, doc, atoms);
 				}
 				if git.is_some() {
 					code.set_git_bases(ui, doc, git);

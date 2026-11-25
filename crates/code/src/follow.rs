@@ -63,12 +63,17 @@ impl CodeView {
 						Change::Edit(cs, splices) => {
 							self.sels.map(cs);
 							self.diags.map(cs);
+							self.atoms.map(cs);
 							self.splice(splices);
 							self.edit_inline_tracker(doc, splices);
 						},
-						Change::Append { splice, .. } => self.splice(std::slice::from_ref(splice)),
+						Change::Append { at, len, splice } => {
+							self.atoms.appended(*at..*at + *len);
+							self.splice(std::slice::from_ref(splice));
+						},
 						Change::Reset => {
 							self.diags.list.clear();
+							self.atoms.rescan(doc.text.len());
 							self.reset(doc);
 						},
 					}
@@ -77,9 +82,13 @@ impl CodeView {
 			},
 			Since::Lost => {
 				self.diags.list.clear();
+				self.atoms.rescan(doc.text.len());
 				self.reset(doc);
 			},
 		}
+		// Labels edited away or typed in, and carets a new one closed around.
+		self.atoms.settle(&doc.text);
+		self.snap_selections(None);
 		// Hunks below an edit follow it until the next diff lands, and so do
 		// their phantom rows.
 		self.git.changes.follow(doc);
