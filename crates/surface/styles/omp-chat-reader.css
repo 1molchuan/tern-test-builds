@@ -2,10 +2,11 @@
    conversation to read. Every rule is scoped to .sf-chat-reader, the class
    the view puts on the regions, and restyles the DOM the omp-*.css role
    sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
-   Prose in Geist on an 880px measure (--rd-measure) centered in the pane, blocks 20px apart;
+   Prose in Geist on a 768px measure (--rd-measure) centered in the pane, blocks 20px apart;
+   a reply's tables grow right past it up to --rd-wide, its code stays on it;
    the user's turn a right-hand bubble; tools, thoughts and reads as quiet
    rows (no rings) with source cards and file pills; code as a headed card;
-   the composer a 736px glass card with its toolbar under the text and the
+   the composer a glass card on the same measure with its toolbar under the text and the
    status line a quiet mono footer under it. */
 
 /* ---------- hairlines of what sits in the page (fences, runs, wells, cards, pills, the composer):
@@ -15,9 +16,23 @@
 	--rd-line: light-dark(var(--l2), var(--l1));
 }
 
+/* ---------- widths (Tern's Chat width): --rd-measure is the reading column the transcript, the
+   composer and the dock's rows keep to; --rd-wide how far right a reply's tables may grow */
+.sf-chat-reader {
+	--rd-measure: 768px;
+	--rd-wide: 1000px;
+}
+.sf-chat-reader.sf-width-wide {
+	--rd-measure: 1000px;
+	--rd-wide: 1240px;
+}
+.sf-chat-reader.sf-width-full {
+	--rd-measure: 100%;
+	--rd-wide: 100%;
+}
+
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
 .sf-chat-reader.sf-main {
-	--rd-measure: 880px;
 	--rd-gap: 20px;
 	align-items: center;
 	gap: var(--rd-gap);
@@ -26,6 +41,18 @@
 .sf-chat-reader.sf-main > * {
 	align-self: center;
 	width: 100%;
+	max-width: var(--rd-measure);
+}
+/* a reply starts where the measure does and runs on right to --rd-wide (the pane's edge before
+   that); everything in it but a table keeps to the measure */
+.sf-chat-reader.sf-main > [data-role^='omp.assistant'] {
+	align-self: stretch;
+	width: auto;
+	max-width: var(--rd-wide);
+	margin-left: max(0px, calc((100% - var(--rd-measure)) / 2));
+}
+.sf-chat-reader.sf-main > [data-role^='omp.assistant'] > :not(.sf-md),
+.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md > :not(.tbl) {
 	max-width: var(--rd-measure);
 }
 /* the pane cover (prefs, full-screen apps, screen pickers) is a page of its own: no measure, edge to edge */
@@ -690,9 +717,8 @@
 	color: var(--t4);
 }
 
-/* ---------- dock: quiet rows over a 736px glass composer, a mono footer under it;
-   whatever else omp docks (a pending diff, a live tool) sits on its 720px line too,
-   narrower than the transcript's measure.
+/* ---------- dock: quiet rows over a glass composer on the transcript's measure, a mono footer
+   under it; whatever else omp docks (a pending diff, a live tool) sits 8px inside it too.
    Scrolled back, the transcript slides on under the rows over the composer
    and on under the floating composer itself (Chat::docking), sinking into the
    scroll edge from the dock's top, whose 24px the dock keeps clear when nothing
@@ -703,7 +729,7 @@
 .sf-chat-reader.sf-dock > .sf-col:not([data-role]) > :not([data-role^='omp.editor']) {
 	align-self: center;
 	width: calc(100% - 32px);
-	max-width: 720px;
+	max-width: calc(var(--rd-measure) - 16px);
 }
 .sf-chat-reader
 	:is(
@@ -716,7 +742,7 @@
 .sf-chat-reader.sf-dock > .sf-col[data-role='omp.hud.status'] {
 	align-self: center;
 	width: calc(100% - 32px);
-	max-width: 720px;
+	max-width: calc(var(--rd-measure) - 16px);
 	margin-left: auto;
 	margin-right: auto;
 }
@@ -1017,15 +1043,14 @@
 	> .sf-card-body {
 	opacity: 0;
 }
-/* omp's notices (a warning at startup) line up under the composer, then widen to the measure */
+/* omp's notices (a warning at startup) line up with the composer's text, then ease out to the
+   measure's edges */
 .sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
 	transition:
-		max-width var(--rd-glide),
 		padding-left var(--rd-glide),
 		padding-right var(--rd-glide);
 }
 .sf-chat-reader.sf-main.sf-fresh > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
-	max-width: 736px;
 	padding-left: 22px;
 	padding-right: 22px;
 	transition: none;
@@ -1050,7 +1075,7 @@
 .sf-chat-reader .sf-col[data-role^='omp.editor'] {
 	align-self: center;
 	width: calc(100% - 24px);
-	max-width: 736px;
+	max-width: var(--rd-measure);
 	margin: 0 auto 10px;
 	padding: 14px 12px 10px 18px;
 	gap: 8px;
@@ -2133,7 +2158,7 @@
 /* ask: the composer's glass holding the question (omp-panels.css); the chosen radio or check in
    ink, as the primary is the ink pill; rows rounded to the glass */
 .sf-chat-reader .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card {
-	width: min(736px, 100%);
+	width: min(var(--rd-measure), 100%);
 	border-radius: 22px;
 }
 .sf-chat-reader.sf-dock .sf-col[data-role='omp.editor.ask'] {

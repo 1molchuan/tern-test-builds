@@ -81,7 +81,7 @@ use serde_json::{Value, json};
 use stencil_harness::{CommandError, Settle};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, Ran, RunId, Shell, SpineWidth, View,
+	Chat, ChatWidth, Env, Hosts, Output, Ran, RunId, Shell, View,
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
@@ -200,7 +200,7 @@ pub struct Cx {
 	/// How chat transcripts read.
 	pub chat:              Chat,
 	/// How wide Spine's column runs.
-	pub spine_width:       SpineWidth,
+	pub chat_width:        ChatWidth,
 	/// Programs' settings open as a window over the pane, not a sheet
 	/// beside the chat ([`crate::settings::ProgramSettings`]).
 	pub settings_window:   bool,
@@ -253,7 +253,7 @@ impl Cx {
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
-			spine_width: app.session.settings.spine_width,
+			chat_width: app.session.settings.chat_width,
 			settings_window: app.session.settings.program_settings
 				== crate::settings::ProgramSettings::Window,
 			font: f32::from(app.session.settings.font_size),
@@ -633,7 +633,7 @@ fn env<'a>(
 		expand_thoughts: cx.expand_thoughts,
 		wrap_code: cx.wrap_code,
 		chat: cx.chat,
-		spine_width: cx.spine_width,
+		chat_width: cx.chat_width,
 		settings_window: cx.settings_window,
 		focused: pane.focused,
 		fold_unfocused: cx.fold_unfocused,
@@ -1703,7 +1703,7 @@ impl Cx {
 		(
 			self.tab_width,
 			self.chat,
-			self.spine_width,
+			self.chat_width,
 			self.font.to_bits(),
 			self.ui_font.to_bits(),
 			self.aside.to_bits(),

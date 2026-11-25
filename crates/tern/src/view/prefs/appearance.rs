@@ -45,7 +45,7 @@ use stencil_kit::{
 	},
 };
 use stencil_math::Vec2;
-use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
+use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -455,16 +455,17 @@ fn programs(app: &mut Tern) {
 		|s| s.surface_chat,
 		|s, v| s.surface_chat = v,
 	);
-	let widths: Vec<(SpineWidth, &str)> = SpineWidth::ALL.iter().map(|&w| (w, w.label())).collect();
+	let widths: Vec<(ChatWidth, &str)> = ChatWidth::ALL.iter().map(|&w| (w, w.label())).collect();
 	segmented(
 		app,
 		sec,
-		"Spine width",
-		"How wide Spine's column runs: Standard keeps the conversation to a centered column, Wide \
-		 to a broader one, Full width spreads it across the pane as Console does.",
+		"Chat width",
+		"How wide Reader's and Spine's column runs: Standard keeps the conversation to a centered \
+		 reading column, Wide to a broader one, Full width spreads it across the pane as Console \
+		 does.",
 		&widths,
-		|s| s.spine_width,
-		|s, v| s.spine_width = v,
+		|s| s.chat_width,
+		|s, v| s.chat_width = v,
 	);
 	let windows: Vec<(ProgramSettings, &str)> = ProgramSettings::ALL
 		.iter()

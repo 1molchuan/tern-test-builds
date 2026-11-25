@@ -435,10 +435,10 @@ pub struct Env<'a, A: 'static> {
 	/// branch's pull request): chips in the composer bar after the place
 	/// ([`sync_tags`], `.sf-tags`).
 	pub tags:              Tags<'a>,
-	/// Tern's "Spine width": how wide the Spine chat style's column runs
-	/// (`.sf-spine-wide`, `.sf-spine-full` on the regions); other styles keep
-	/// their own measure.
-	pub spine_width:       SpineWidth,
+	/// Tern's "Chat width": how wide the Reader and Spine chat styles' column
+	/// runs (`.sf-width-wide`, `.sf-width-full` on the regions); Console keeps
+	/// its own measure ([`Chat::sized`]).
+	pub chat_width:        ChatWidth,
 	/// Tern's "omp settings" choice: a program's settings page in `layer`
 	/// (omp's `/settings`) opens as a window centered over the pane on a dim
 	/// backdrop (`.sf-prefs.sf-window`), the pane's content staying whole
@@ -548,6 +548,12 @@ impl Chat {
 		}
 	}
 
+	/// Whether [`Env::chat_width`] sizes this style's column: Reader's and
+	/// Spine's; Console keeps its terminal measure.
+	pub const fn sized(self) -> bool {
+		matches!(self, Self::Reader | Self::Spine)
+	}
+
 	/// How this style's dock sits in the pane: the Reader's composer card
 	/// floats clear of its edges, the scrollbar and the transcript running
 	/// on beside and under it to the pane's bottom, and waits in the pane's
@@ -570,22 +576,25 @@ impl Chat {
 	}
 }
 
-/// How wide Spine's column runs ([`Env::spine_width`]): the transcript, its
-/// rail and the composer's text keep to it, centered in the pane.
+/// How wide a chat's column runs in the styles it sizes ([`Env::chat_width`],
+/// [`Chat::sized`]): the transcript and the composer keep to it, centered in
+/// the pane. Each style's sheet sets the widths.
 #[derive(
 	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
-pub enum SpineWidth {
-	/// A 920px column, its prose on a 760px measure.
+pub enum ChatWidth {
+	/// A reading column: Reader's prose on 768px with tables growing right to
+	/// 1000px; Spine's 920px column, its prose on 760px.
 	#[default]
 	Standard,
-	/// A 1240px column, its prose on a 1080px measure.
+	/// A broader one: Reader's prose on 1000px, tables to 1240px; Spine's
+	/// 1240px column, its prose on 1080px.
 	Wide,
 	/// The pane's whole width, the prose with it.
 	Full,
 }
 
-impl SpineWidth {
+impl ChatWidth {
 	/// Every width, in the picker's order.
 	pub const ALL: [Self; 3] = [Self::Standard, Self::Wide, Self::Full];
 
@@ -598,12 +607,13 @@ impl SpineWidth {
 		}
 	}
 
-	/// The class Spine's regions carry for it; none for the standard column.
+	/// The class a sized style's regions carry for it; none for the standard
+	/// column.
 	const fn class(self) -> Option<&'static str> {
 		match self {
 			Self::Standard => None,
-			Self::Wide => Some("sf-spine-wide"),
-			Self::Full => Some("sf-spine-full"),
+			Self::Wide => Some("sf-width-wide"),
+			Self::Full => Some("sf-width-full"),
 		}
 	}
 }
@@ -1388,8 +1398,8 @@ pub(crate) struct Look {
 	markdown:         bool,
 	/// [`Env::chat`] the DOM was drawn with.
 	chat:             Chat,
-	/// [`Env::spine_width`] the DOM was drawn with.
-	spine_width:      SpineWidth,
+	/// [`Env::chat_width`] the DOM was drawn with.
+	chat_width:       ChatWidth,
 	/// [`Env::settings_window`] the DOM was drawn with.
 	settings_window:  bool,
 	/// [`Env::run_code`] the DOM was drawn with.

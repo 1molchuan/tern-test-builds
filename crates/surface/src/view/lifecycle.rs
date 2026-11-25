@@ -272,11 +272,11 @@ impl View {
 		}
 		// A new chat style changes every block's size: measure and fit again.
 		if st.look.chat != env.chat
-			|| st.look.spine_width != env.spine_width
+			|| st.look.chat_width != env.chat_width
 			|| st.look.settings_window != env.settings_window
 		{
 			st.look.chat = env.chat;
-			st.look.spine_width = env.spine_width;
+			st.look.chat_width = env.chat_width;
 			st.look.settings_window = env.settings_window;
 			st.look.force = true;
 			changed = true;
@@ -318,10 +318,10 @@ impl View {
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
-			let spine = chat_skin && env.chat == Chat::Spine;
-			for width in SpineWidth::ALL {
+			let sized = chat_skin && env.chat.sized();
+			for width in ChatWidth::ALL {
 				if let Some(class) = width.class() {
-					ui.toggle_class(el, class, spine && width == env.spine_width);
+					ui.toggle_class(el, class, sized && width == env.chat_width);
 				}
 			}
 		}

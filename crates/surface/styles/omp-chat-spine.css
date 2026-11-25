@@ -3,7 +3,7 @@
    on the regions, and restyles the DOM the omp-*.css role sheets draw.
    Design reference: research/explorations/omp-chat/3-spine.html.
 
-   One column (920px; Tern's Spine width widens it); main's blocks sit 40px right of a rail (a 1px --l2
+   One column (920px; Tern's Chat width widens it); main's blocks sit 40px right of a rail (a 1px --l2
    line drawn as main's background, fading out after the last block) and
    each block puts a node on it: a tool's head icon becomes a 28px ringed
    circle, thinking/notices a small hollow dot, the user a gradient disc,
@@ -14,17 +14,17 @@
    at its right, the tok/s readout in the row above it. Prose is Geist, mono stays for
    machine strings (targets, hosts, paths, numbers, code). */
 
-/* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Spine width:
-   Standard here, .sf-spine-wide and .sf-spine-full on the regions widen both) */
+/* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Chat width:
+   Standard here, .sf-width-wide and .sf-width-full on the regions widen both) */
 .sf-chat-spine {
 	--sp-col: 920px;
 	--sp-measure: 760px;
 }
-.sf-chat-spine.sf-spine-wide {
+.sf-chat-spine.sf-width-wide {
 	--sp-col: 1240px;
 	--sp-measure: 1080px;
 }
-.sf-chat-spine.sf-spine-full {
+.sf-chat-spine.sf-width-full {
 	--sp-col: 100%;
 	--sp-measure: none;
 }

@@ -313,8 +313,8 @@ shape `main` itself:
 
 | Skin | What it does to an inline surface's `main` (omp's transcript) |
 | --- | --- |
-| Reader | Centers `main`'s children on a 720px measure, 20px apart, with `24px 16px 0` padding. |
-| Spine | One column at most 920px wide (Spine width Wide: 1240px; Full width: the pane's, `.sf-spine-wide` / `.sf-spine-full` on the regions), centered, with a rail drawn by `main::before`. |
+| Reader | Centers `main`'s children on a 768px measure, 20px apart, with `24px 16px 20px` padding; a reply's tables grow right past it to 1000px (Chat width Wide: 1000px and 1240px; Full width: the pane's, `.sf-width-wide` / `.sf-width-full` on the regions). |
+| Spine | One column at most 920px wide (Chat width Wide: 1240px; Full width: the pane's, `.sf-width-wide` / `.sf-width-full` on the regions), centered, with a rail drawn by `main::before`. |
 | Console | One column at most 1040px wide, centered, with a 3-cell left gutter, children 0.75 lines apart. |
 
 A plugin block is a **screen** surface: its regions mount in the pane's

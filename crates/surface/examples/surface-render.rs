@@ -20,7 +20,7 @@ use std::{
 use serde_json::{Map, Value, json};
 use stencil_kit::Theme;
 use stencil_math::Size;
-use stencil_surface::{Chat, Env, Hosts, Output, Place, SpineWidth, Tags, View, view::TAB_WIDTH};
+use stencil_surface::{Chat, ChatWidth, Env, Hosts, Output, Place, Tags, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, NodeId, NodeKind, Plugin, Tag, Ui, gfx};
 
@@ -415,7 +415,7 @@ fn draw(
 		caption: "",
 		place: Place::default(),
 		tags: Tags::default(),
-		spine_width: SpineWidth::Standard,
+		chat_width: ChatWidth::Standard,
 		settings_window: false,
 		native_editing: true,
 		markdown_composer: false,

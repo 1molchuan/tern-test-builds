@@ -19,7 +19,7 @@ use stencil_encoding::{
 };
 use stencil_kit::Theme;
 use stencil_math::Size;
-use stencil_surface::{Chat, Env, Hosts, Output, Place, SpineWidth, Tags, View, view::TAB_WIDTH};
+use stencil_surface::{Chat, ChatWidth, Env, Hosts, Output, Place, Tags, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx};
 
@@ -131,7 +131,7 @@ fn main() {
 				caption: "",
 				place: Place::default(),
 				tags: Tags::default(),
-				spine_width: SpineWidth::Standard,
+				chat_width: ChatWidth::Standard,
 				settings_window: false,
 				native_editing: true,
 				markdown_composer: false,

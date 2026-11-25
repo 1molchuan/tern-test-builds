@@ -112,7 +112,7 @@ impl State {
 			&& self.look.wrap_code == env.wrap_code
 			&& self.look.markdown == env.markdown_composer
 			&& self.look.chat == env.chat
-			&& self.look.spine_width == env.spine_width
+			&& self.look.chat_width == env.chat_width
 			&& self.look.run_code == env.run_code
 			&& self.look.native_output == env.native_output
 			&& self.sf == surface.id()

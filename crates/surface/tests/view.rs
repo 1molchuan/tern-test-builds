@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
-	Chat, Checkout, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth,
+	Chat, ChatWidth, Checkout, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell,
 	Tags,
 	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
@@ -6078,7 +6078,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		caption:           "",
 		place:             Place::default(),
 		tags:              Tags::default(),
-		spine_width:       SpineWidth::Standard,
+		chat_width:        ChatWidth::Standard,
 		settings_window:   false,
 		native_editing:    true,
 		markdown_composer: false,

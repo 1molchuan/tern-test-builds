@@ -12,7 +12,7 @@
 //! fits move what it lays out).
 
 use stencil_math::{Size, Vec2};
-use stencil_surface::{Chat, Env, Hosts, Output, Place, SpineWidth, Tags, View, view::TAB_WIDTH};
+use stencil_surface::{Chat, ChatWidth, Env, Hosts, Output, Place, Tags, View, view::TAB_WIDTH};
 use stencil_term::{
 	CellSize, Config, Inbox, Link, RevealAt, Screen, SurfaceClock, SurfaceId, SurfaceMode, Terminal,
 };
@@ -291,7 +291,7 @@ fn env<A: 'static>(
 		caption: "",
 		place: Place::default(),
 		tags: Tags::default(),
-		spine_width: SpineWidth::default(),
+		chat_width: ChatWidth::default(),
 		settings_window: false,
 		native_editing: true,
 		markdown_composer: false,

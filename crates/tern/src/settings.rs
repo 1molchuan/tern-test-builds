@@ -28,7 +28,7 @@ pub use shell::{
 use stencil_kit::cell::CellAdjust;
 use stencil_macros::Sides;
 use stencil_math::Size;
-use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
+use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
@@ -643,9 +643,9 @@ pub struct Settings {
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
 	pub surface_chat:            Chat,
-	/// How wide the Spine chat style's column runs: Standard, Wide or the
-	/// pane's full width.
-	pub spine_width:             SpineWidth,
+	/// How wide the Reader and Spine chat styles' column runs: Standard, Wide
+	/// or the pane's full width (Settings › Appearance › Programs › Chat width).
+	pub chat_width:              ChatWidth,
 	/// How omp's settings (`/settings`) open over its chat: a window, or a
 	/// sheet beside it.
 	pub program_settings:        ProgramSettings,
@@ -1085,7 +1085,7 @@ impl Default for Settings {
 			keep_composer_open:      false,
 			composer_text:           ComposerText::default(),
 			surface_chat:            Chat::default(),
-			spine_width:             SpineWidth::default(),
+			chat_width:              ChatWidth::default(),
 			program_settings:        ProgramSettings::default(),
 			shell:                   String::new(),
 			scrollback_lines:        crate::profile::SCROLLBACK_LINES,

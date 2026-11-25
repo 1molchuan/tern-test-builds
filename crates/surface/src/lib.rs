@@ -22,7 +22,7 @@
 //!     expand_thoughts: false, wrap_code: true, chat: Chat::Reader, focused: true,
 //!     fold_unfocused: true,
 //!     window_focused: true, phone: false, caption: "",
-//!     place: Place::default(), tags: Tags::default(), spine_width: SpineWidth::Standard,
+//!     place: Place::default(), tags: Tags::default(), chat_width: ChatWidth::Standard,
 //!     settings_window: false, native_editing: true, markdown_composer: false,
 //!     plain_links: false, run_code: true, native_output: true,
 //!     images: Some(images.clone()), images_version: images.revision() };
@@ -119,8 +119,8 @@ pub use self::{
 		run::{Ran, RunId, Shell},
 	},
 	view::{
-		Chat, Checkout, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, Pull, ReadId,
-		SpineWidth, Tags, View, Zoomed,
+		Chat, ChatWidth, Checkout, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place,
+		Pull, ReadId, Tags, View, Zoomed,
 	},
 };
 
