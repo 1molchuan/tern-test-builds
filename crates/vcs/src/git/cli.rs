@@ -33,7 +33,8 @@ const TRUNCATION_MARKER: &str = "\n[git subprocess output truncated at the captu
 /// Captured result of a completed git invocation.
 #[derive(Debug, Clone)]
 pub struct CliOutput {
-	/// Process exit code (a deadline kill returns [`Error::CliTimeout`] instead).
+	/// Process exit code (a deadline kill returns [`Error::CliTimeout`]
+	/// instead).
 	pub exit_code: i32,
 	/// Captured stdout, possibly truncated.
 	pub stdout:    String,
@@ -43,7 +44,8 @@ pub struct CliOutput {
 /// (paths in `-z` output need not be UTF-8).
 #[derive(Debug, Clone)]
 pub struct CliBytes {
-	/// Process exit code (a deadline kill returns [`Error::CliTimeout`] instead).
+	/// Process exit code (a deadline kill returns [`Error::CliTimeout`]
+	/// instead).
 	pub exit_code: i32,
 	/// Captured stdout, cut at the retention cap.
 	pub stdout:    Vec<u8>,
@@ -140,7 +142,11 @@ pub fn run_sync_bytes(
 	stencil_sys::console::windowless(&mut cmd);
 	let Some(out) = stencil_io::block_on(capture(cmd, cwd, timeout, limit))? else {
 		tracing::warn!(cmd = subcommand(args), ?timeout, "git timed out");
-		let prefix = if add_prefix { "--no-optional-locks " } else { "" };
+		let prefix = if add_prefix {
+			"--no-optional-locks "
+		} else {
+			""
+		};
 		return Err(Error::CliTimeout { command: format!("git {prefix}{}", args.join(" ")) });
 	};
 	tracing::debug!(

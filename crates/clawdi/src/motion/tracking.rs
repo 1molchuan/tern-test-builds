@@ -10,7 +10,7 @@ use crate::state::TrackingOffsets;
 #[derive(Clone, Debug, Default)]
 pub struct CursorTracking {
 	/// Continuous eased offsets; only the returned copy is quantized.
-	offsets: TrackingOffsets,
+	offsets:  TrackingOffsets,
 	/// At least one visible offset hasn't reached its final bucket yet.
 	settling: bool,
 }
@@ -81,7 +81,11 @@ fn ease(current: DVec2, x: f64, y: f64, amount: f64, ticks: f64) -> DVec2 {
 	let next = current + (target - current) * step;
 	// At a bucket boundary the asymptote can stop one ulp short. Finish
 	// there too, rather than keeping frames alive for an unreachable bucket.
-	if ticks > 0.0 && next == current { target } else { next }
+	if ticks > 0.0 && next == current {
+		target
+	} else {
+		next
+	}
 }
 
 /// Both coordinates of `point` through [`CursorTracking::quantize`].

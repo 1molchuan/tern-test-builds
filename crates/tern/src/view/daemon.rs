@@ -297,8 +297,8 @@ fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 	                    editors start again, other panes come back as shells with their scrollback.";
 	let detail = match kept {
 		Some(why) => format!(
-			"It couldn't switch to this build and keep them ({why}), so it kept running as it \
-			 was. {ENDS}"
+			"It couldn't switch to this build and keep them ({why}), so it kept running as it was. \
+			 {ENDS}"
 		),
 		None => format!("It can't switch to this build and keep them. {ENDS}"),
 	};

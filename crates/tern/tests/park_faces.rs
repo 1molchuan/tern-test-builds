@@ -179,7 +179,10 @@ fn the_selected_card_previews_its_live_output_without_the_pointer() {
 
 	run(&mut session, "wait 200");
 	let held = picture(&mut session, PREVIEW, 0, "park-preview-held");
-	let red = held.iter().filter(|p| p[0] > p[2].saturating_add(60)).count();
+	let red = held
+		.iter()
+		.filter(|p| p[0] > p[2].saturating_add(60))
+		.count();
 	assert!(red > held.len() / 2, "background output waits for the pane's cooldown");
 	run(&mut session, "wait 1600");
 	let updated = picture(&mut session, PREVIEW, 0, "park-preview-after");

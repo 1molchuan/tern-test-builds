@@ -771,7 +771,9 @@ impl SceneHashes {
 			.refs_in(at)
 			.iter()
 			.fold(self.layer[at], |h, &i| match scene.cmds.get(i as usize) {
-				Some(Cmd::Fragment { fragment, .. }) => mix(h, shown(scene.data.fragment(*fragment).id)),
+				Some(Cmd::Fragment { fragment, .. }) => {
+					mix(h, shown(scene.data.fragment(*fragment).id))
+				},
 				_ => h,
 			})
 	}
@@ -816,7 +818,12 @@ const LANES: usize = 4;
 /// Hash of a command showing what can change under an unchanged recording
 /// (an image's texels, a render node's version), its geometry hashed from
 /// `o`; `None` for every other command, which [`cmd_hash`] hashes.
-fn live_hash(scene: &Scene, cmd: &Cmd, images: &HashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
+fn live_hash(
+	scene: &Scene,
+	cmd: &Cmd,
+	images: &HashMap<u64, ImageEntry>,
+	o: Origin,
+) -> Option<u64> {
 	match cmd {
 		Cmd::Image { rect, radii, image, opacity, sampling } => {
 			let mut h = hasher();
@@ -1576,7 +1583,8 @@ mod tests {
 				repeating: false,
 				stops:     vec![Stop { offset: k, color: Rgba::WHITE }],
 			});
-			// Stroke keys are interned per path. Both recordings use the same input.
+			// Stroke keys are interned per path. Both recordings use the same
+			// input.
 			let path = crate::PathBuilder::from_rect(rect).unwrap();
 			let m = stencil_math::Affine2::IDENTITY;
 			let style = crate::StrokeStyle { width: k, ..Default::default() };

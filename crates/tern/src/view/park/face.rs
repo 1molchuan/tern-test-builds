@@ -265,21 +265,21 @@ pub(super) struct Taking {
 	/// The request this frame answers.
 	request: Request,
 	/// Its completion's token.
-	token:    u64,
+	token:   u64,
 	/// Its `.tn-pane`.
-	root:     NodeId,
+	root:    NodeId,
 	/// Its box (px).
-	size:     Size,
+	size:    Size,
 	/// Where its content starts ([`Face::left`]).
-	left:     f32,
+	left:    f32,
 	/// Where its latest rows end ([`latest_end`]).
-	latest:   Option<f32>,
+	latest:  Option<f32>,
 	/// The screen version it captures.
-	version:  Option<u64>,
+	version: Option<u64>,
 	/// The pane was laid out out of sight for it: its previous inline style.
-	hidden:   Option<Hidden>,
+	hidden:  Option<Hidden>,
 	/// Its views had settled when it was asked for.
-	settled:  bool,
+	settled: bool,
 }
 
 /// Pane `pane`'s screen version (none: no grid).
@@ -560,11 +560,11 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 		Ok(fragment) if parked => {
 			let face = Face {
 				pane,
-				size:     t.size,
-				left:     t.left,
-				latest:   t.latest,
+				size: t.size,
+				left: t.left,
+				latest: t.latest,
 				fragment: Some(thumbs::keep(&fragment)),
-				version:  t.version,
+				version: t.version,
 				next_at,
 			};
 			match app.park.faces.iter_mut().find(|f| f.pane == pane) {
@@ -579,11 +579,11 @@ fn develop(app: &mut Tern, token: u64, recorded: Result<Arc<gfx::Fragment>, Snap
 			if parked {
 				let tried = Face {
 					pane,
-					size:     t.size,
-					left:     t.left,
-					latest:   t.latest,
+					size: t.size,
+					left: t.left,
+					latest: t.latest,
 					fragment: None,
-					version:  t.version,
+					version: t.version,
 					next_at,
 				};
 				missed(app, tried);
@@ -672,8 +672,7 @@ pub(super) fn want_changed(app: &mut Tern) {
 /// missing screens, another input release or a background cooldown.
 pub(super) fn pending(app: &Tern) -> bool {
 	app.park.due.iter().any(|&r| {
-		arrived(app, r.pane)
-			&& background_at(app, r).is_none_or(|at| at <= app.ui.now && !busy(app))
+		arrived(app, r.pane) && background_at(app, r).is_none_or(|at| at <= app.ui.now && !busy(app))
 	})
 }
 
@@ -716,8 +715,7 @@ pub(super) fn wake_queued(app: &mut Tern) {
 pub(super) fn cancel_unparked(app: &mut Tern) {
 	for at in (0..app.park.taking.len()).rev() {
 		let t = &app.park.taking[at];
-		if !app.session.parked(t.request.pane)
-			|| app.stage.pane_root(t.request.pane) != Some(t.root)
+		if !app.session.parked(t.request.pane) || app.stage.pane_root(t.request.pane) != Some(t.root)
 		{
 			let t = app.park.taking.swap_remove(at);
 			restore(app, t.root, t.hidden);

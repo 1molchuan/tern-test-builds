@@ -796,7 +796,11 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 fn draw_git<A: 'static>(ui: &mut Ui<A>, el: NodeId, git: &Checkout) {
 	let s = ui.create(Tag::Span);
 	ui.add_class(s, "sf-git");
-	let lead = if git.branch.is_some() { Icon::Branch } else { Icon::Commit };
+	let lead = if git.branch.is_some() {
+		Icon::Branch
+	} else {
+		Icon::Commit
+	};
 	chips::append_icon(ui, s, lead);
 	let name = match (&git.branch, &git.commit) {
 		(Some(branch), _) => branch.clone(),

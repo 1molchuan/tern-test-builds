@@ -13,11 +13,11 @@ use crate::{
 /// The pet's end of the news channel.
 pub struct Agents {
 	/// Where Tern (and world commands) send news.
-	feed:    Sender<AgentNews>,
+	feed:            Sender<AgentNews>,
 	/// News awaiting the next frame.
 	pub(super) news: Receiver<AgentNews>,
 	/// The models of the sessions working now.
-	working: Vec<String>,
+	working:         Vec<String>,
 }
 
 impl Default for Agents {

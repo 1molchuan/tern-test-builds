@@ -83,7 +83,13 @@ impl Handoff {
 		[self.lock, self.listener]
 			.into_iter()
 			.chain(self.panes.iter().map(|p| p.master))
-			.chain(self.children.iter().flat_map(|c| [c.stdout, c.stderr]).flatten())
+			.chain(
+				self
+					.children
+					.iter()
+					.flat_map(|c| [c.stdout, c.stderr])
+					.flatten(),
+			)
 	}
 
 	/// Each descriptor field, in [`Handoff::descriptors`]' order: to name
@@ -94,7 +100,8 @@ impl Handoff {
 			.into_iter()
 			.chain(self.panes.iter_mut().map(|p| &mut p.master))
 			.chain(
-				self.children
+				self
+					.children
 					.iter_mut()
 					.flat_map(|c| [c.stdout.as_mut(), c.stderr.as_mut()])
 					.flatten(),

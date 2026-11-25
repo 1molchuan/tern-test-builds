@@ -683,10 +683,7 @@ impl FrameState {
 			let ui = doc.ui();
 			self.changed |= ui.generation() != before_fit;
 			if check {
-				assert!(
-					!fitting && !observed && !callbacks,
-					"skipped fit or callbacks did work"
-				);
+				assert!(!fitting && !observed && !callbacks, "skipped fit or callbacks did work");
 				assert_frame_clean(ui, generation, flushes, "document update");
 				assert!(painting || !ui.needs_paint(), "skipped document update requested paint");
 			}
@@ -924,10 +921,10 @@ mod frame_tests {
 		assert!(doc.ui.add_sheet("hover.css", css).is_empty());
 		step(&mut state, &mut doc, 0.0);
 		Ui::handle_input(&mut doc, InputEvent::PointerMove {
-			x: 12.0,
-			y: 12.0,
+			x:       12.0,
+			y:       12.0,
 			pointer: Pointer::MOUSE,
-			mods: Modifiers::default(),
+			mods:    Modifiers::default(),
 		});
 		let tick = state.begin(&mut doc, 16.0, 16.0);
 		let mut work = state.finish_document(&mut doc, 16.0, tick);

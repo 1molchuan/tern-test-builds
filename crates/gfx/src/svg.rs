@@ -1371,17 +1371,27 @@ mod tests {
 					moved.bounds = a.bounds;
 					close(a.bounds, b.bounds) && *a == moved
 				},
-				(Cmd::FillPath { path: ap, rule: ar, paint: aw }, Cmd::FillPath { path: bp, rule: br, paint: bw }) => {
+				(
+					Cmd::FillPath { path: ap, rule: ar, paint: aw },
+					Cmd::FillPath { path: bp, rule: br, paint: bw },
+				) => {
 					let ((ap, at), (bp, bt)) = (left.data.path(*ap), right.data.path(*bp));
 					ap.hash() == bp.hash() && ar == br && at.abs_diff_eq(*bt, 1e-3) && same_paint(aw, bw)
 				},
-				(Cmd::StrokePath { path: ap, stroke: ak, paint: aw }, Cmd::StrokePath { path: bp, stroke: bk, paint: bw }) => {
+				(
+					Cmd::StrokePath { path: ap, stroke: ak, paint: aw },
+					Cmd::StrokePath { path: bp, stroke: bk, paint: bw },
+				) => {
 					let ((ap, at), (bp, bt)) = (left.data.path(*ap), right.data.path(*bp));
-					ap.hash() == bp.hash() && left.data.stroke(*ak).1 == right.data.stroke(*bk).1 && at.abs_diff_eq(*bt, 1e-3) && same_paint(aw, bw)
+					ap.hash() == bp.hash()
+						&& left.data.stroke(*ak).1 == right.data.stroke(*bk).1
+						&& at.abs_diff_eq(*bt, 1e-3)
+						&& same_paint(aw, bw)
 				},
-				(Cmd::SvgRaster { source: a, transform: at }, Cmd::SvgRaster { source: b, transform: bt }) => {
-					Arc::ptr_eq(left.data.svg(*a), right.data.svg(*b)) && at.abs_diff_eq(*bt, 1e-3)
-				},
+				(
+					Cmd::SvgRaster { source: a, transform: at },
+					Cmd::SvgRaster { source: b, transform: bt },
+				) => Arc::ptr_eq(left.data.svg(*a), right.data.svg(*b)) && at.abs_diff_eq(*bt, 1e-3),
 				_ => false,
 			};
 			assert!(same, "{a:?}\n{b:?}");

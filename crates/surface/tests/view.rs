@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, Checkout, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth,
-	Tags, kinds::editing::EXPECT_MS,
+	Tags,
+	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
 use stencil_ui::{
@@ -5478,7 +5479,10 @@ fn the_composer_bar_shows_the_checkout_and_reviews_it() {
 			.iter()
 			.copied()
 			.find(|&c| ui.has_class(c, "sf-tags"))?;
-		ui.children(tags).iter().copied().find(|&c| ui.has_class(c, "sf-git"))
+		ui.children(tags)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-git"))
 	};
 	let part = |pane: &Pane, class: &str| -> Option<NodeId> {
 		let el = chip(pane)?;
@@ -5493,11 +5497,11 @@ fn the_composer_bar_shows_the_checkout_and_reviews_it() {
 	pane.sync();
 	assert!(chip(&pane).is_none(), "no checkout: no chip");
 	pane.git = Some(Checkout {
-		branch:   Some("feat/x".into()),
-		commit:   Some("0123456789abcdef".into()),
+		branch: Some("feat/x".into()),
+		commit: Some("0123456789abcdef".into()),
 		upstream: Some("origin/feat/x".into()),
-		ahead:    2,
-		staged:   2,
+		ahead: 2,
+		staged: 2,
 		modified: 3,
 		..Checkout::default()
 	});
@@ -5509,7 +5513,12 @@ fn the_composer_bar_shows_the_checkout_and_reviews_it() {
 	assert_eq!(text("mod").as_deref(), Some("3"), "the modified count");
 	assert_eq!(text("stg").as_deref(), Some("2"), "the staged count");
 	assert_eq!(text("up").as_deref(), Some("2"), "ahead of the upstream");
-	let title = pane.app.ui.node(el).attr("title".into()).and_then(|v| v.text());
+	let title = pane
+		.app
+		.ui
+		.node(el)
+		.attr("title".into())
+		.and_then(|v| v.text());
 	assert_eq!(
 		title.as_deref(),
 		Some("feat/x · 3 modified, 2 staged · 2 ahead of origin/feat/x"),

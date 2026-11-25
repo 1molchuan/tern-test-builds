@@ -40,10 +40,17 @@ impl Canvas {
 		let start = self.bufs.prim_count as u32;
 		let offset = surf.offset.map(|v| if v == 0.0 { 0.0 } else { v });
 		let key = GlyphRunKey {
-			content: hash,
+			content:   hash,
 			placement: [
-				scale, surf.glyph_scale, surf.anchor.x, surf.anchor.y, offset.x, offset.y, surf.alpha,
-			].map(f32::to_bits),
+				scale,
+				surf.glyph_scale,
+				surf.anchor.x,
+				surf.anchor.y,
+				offset.x,
+				offset.y,
+				surf.alpha,
+			]
+			.map(f32::to_bits),
 		};
 		let epoch = sh.atlas.epoch();
 		let runs = &mut self.bufs.runs;
@@ -52,7 +59,10 @@ impl Canvas {
 		if ordinal == runs.entries.len() {
 			runs.entries.push(None);
 		}
-		if let Some(mut run) = runs.entries[ordinal].take().filter(|r| r.key == key && r.epoch == epoch) {
+		if let Some(mut run) = runs.entries[ordinal]
+			.take()
+			.filter(|r| r.key == key && r.epoch == epoch)
+		{
 			let outside = run.full.is_some_and(|s| s.disjoint(&vis));
 			if outside || (!run.clipped && run.span.is_none()) {
 				run.prims = start..start;
@@ -72,10 +82,10 @@ impl Canvas {
 			if visible && (run.prims.is_empty() || run.prims.start >= start) {
 				let len = run.prims.len();
 				if len != 0 && run.prims.start != start {
-					self.bufs.prims.copy_within(
-						run.prims.start as usize..run.prims.end as usize,
-						start as usize,
-					);
+					self
+						.bufs
+						.prims
+						.copy_within(run.prims.start as usize..run.prims.end as usize, start as usize);
 				}
 				self.bufs.prim_count += len;
 				let end = self.bufs.prim_count as u32;
@@ -222,7 +232,8 @@ impl Canvas {
 		let clips = &surf.clips[..kept];
 		if settled {
 			let clip = clip_index(clips, kept);
-			if !matches!(wrote, GlyphWrites::Uniform { clip: c, paint: p } if *c == clip && *p == paint) {
+			if !matches!(wrote, GlyphWrites::Uniform { clip: c, paint: p } if *c == clip && *p == paint)
+			{
 				for p in prims {
 					p.clip = clip;
 					p.paint = paint;
@@ -637,7 +648,8 @@ impl Canvas {
 		// Inside a folded layer that fades, its draws fade with that one's.
 		let fades = opacity * parent.alpha < 1.0;
 		let most = if fades { most.min(FOLD_UNITS) } else { most };
-		let solid = |paint: &crate::scene::PaintRef| matches!(paint, crate::scene::PaintRef::Solid(_));
+		let solid =
+			|paint: &crate::scene::PaintRef| matches!(paint, crate::scene::PaintRef::Solid(_));
 		// Bounds of each draw, in the layer's px, where the command tells.
 		let mut units = [None; FOLD_UNITS];
 		let mut count = 0;
@@ -681,7 +693,9 @@ impl Canvas {
 				Cmd::Border { rect, .. } | Cmd::Image { rect, .. } | Cmd::Fragment { rect, .. } => {
 					(Some(*rect), true)
 				},
-				Cmd::FillShape { shape, paint } => (Some(cx.scene.data.shape(*shape).bounds()), solid(paint)),
+				Cmd::FillShape { shape, paint } => {
+					(Some(cx.scene.data.shape(*shape).bounds()), solid(paint))
+				},
 				Cmd::Shadow { .. } => (None, true),
 				Cmd::Glyphs { paint, .. }
 				| Cmd::GlyphsEffects { paint, .. }

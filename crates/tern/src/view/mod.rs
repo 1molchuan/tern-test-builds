@@ -153,12 +153,12 @@ pub(crate) mod reconnect;
 pub mod record;
 #[cfg(target_os = "macos")]
 pub mod relocate;
-#[cfg(desktop)]
-pub mod report;
 #[cfg(native)]
 pub mod remoteworld;
 #[cfg(native)]
 pub mod replay;
+#[cfg(desktop)]
+pub mod report;
 pub mod runs;
 #[cfg(native)]
 pub mod scan;

@@ -409,7 +409,11 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Upgrade(m) => Self::Upgrade {
 				id:       m.id,
 				exe:      m.exe,
-				handover: if m.successor { Handover::Successor } else { Handover::InPlace },
+				handover: if m.successor {
+					Handover::Successor
+				} else {
+					Handover::InPlace
+				},
 			},
 			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },

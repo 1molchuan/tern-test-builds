@@ -1012,7 +1012,10 @@ impl Session {
 	/// What pane `pane`'s directory shows as a git checkout, when it is
 	/// known and [`Self::reads_here`].
 	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
-		self.reads_here(pane).then(|| self.git.get(&pane.dir.path)).flatten()
+		self
+			.reads_here(pane)
+			.then(|| self.git.get(&pane.dir.path))
+			.flatten()
 	}
 
 	/// Whether the window reads pane `id`'s checkout and its branch's pull

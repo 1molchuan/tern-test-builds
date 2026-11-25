@@ -290,20 +290,17 @@ fn a_handed_over_program_of_another_process_ends_once_it_is_gone() {
 		.parse()
 		.expect("a pid");
 	let (wake, wakes) = flume::unbounded();
-	let mut term = Terminal::adopt(
-		master,
-		pid,
-		None,
-		Screen::new(80, 5),
-		stencil_thread::Wake::Channel(wake),
-	)
-	.expect("adopts");
+	let mut term =
+		Terminal::adopt(master, pid, None, Screen::new(80, 5), stencil_thread::Wake::Channel(wake))
+			.expect("adopts");
 	thread::sleep(Duration::from_millis(100));
 	assert_eq!(term.exit_status(), None, "it runs on");
 	std::fs::write(&gate, b"go\n").expect("opens the gate");
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {
-		wakes.recv_deadline(deadline).expect("its end wakes the terminal");
+		wakes
+			.recv_deadline(deadline)
+			.expect("its end wakes the terminal");
 		if let Some(status) = term.exit_status() {
 			assert_eq!(status, 0, "its own status (23) is its parent's to hear");
 			break;

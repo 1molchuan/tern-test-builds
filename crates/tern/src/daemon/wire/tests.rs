@@ -171,7 +171,11 @@ fn every_message_round_trips_through_a_frame() {
 			exe:      String::from("/Applications/Tern.app/Contents/MacOS/tern"),
 			handover: Handover::InPlace,
 		},
-		Request::Upgrade { id: 5, exe: String::from("tern"), handover: Handover::Successor },
+		Request::Upgrade {
+			id:       5,
+			exe:      String::from("tern"),
+			handover: Handover::Successor,
+		},
 		Request::ListDir {
 			id:        3,
 			path:      String::from("~/src"),

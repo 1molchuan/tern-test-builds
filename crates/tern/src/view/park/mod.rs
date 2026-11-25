@@ -159,21 +159,21 @@ fn status(p: &Pane) -> String {
 #[derive(Default)]
 pub struct View {
 	/// The resting pile.
-	pile:    pile::Pile,
+	pile:     pile::Pile,
 	/// The hand.
-	hand:    hand::Hand,
+	hand:     hand::Hand,
 	/// Each parked pane's face.
-	faces:   Vec<Face>,
+	faces:    Vec<Face>,
 	/// Captures under way.
-	taking:  Vec<Taking>,
+	taking:   Vec<Taking>,
 	/// Panes whose faces wait for a capture, in order.
-	due:     Vec<Request>,
+	due:      Vec<Request>,
 	/// Next quiet-frame check after an input hold (document ms).
 	quiet_at: f64,
 	/// The last capture's token.
-	token:   u64,
+	token:    u64,
 	/// A card of the pile is turning ([`turn::show`]).
-	turning: bool,
+	turning:  bool,
 }
 
 impl View {

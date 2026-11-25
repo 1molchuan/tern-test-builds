@@ -63,8 +63,7 @@ pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
 pub fn block_on<F: Future>(operation: F) -> F::Output {
 	use std::sync::LazyLock;
 
-	static REACTOR: LazyLock<tokio::runtime::Handle> =
-		LazyLock::new(|| drive("sync-io", Qos::User));
+	static REACTOR: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive("sync-io", Qos::User));
 	let _entered = REACTOR.enter();
 	// A nested caller's Tokio task budget isn't replenished by pollster.
 	pollster::block_on(tokio::task::unconstrained(operation))

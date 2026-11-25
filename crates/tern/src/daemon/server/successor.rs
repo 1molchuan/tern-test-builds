@@ -21,8 +21,8 @@
 //! there it starts as ever. The first connection from this user's process
 //! running the build asked for ([`admits`]) gets, in turn:
 //!
-//! 1. [`HELLO`], then the count of descriptors (`u32`) and the handoff's
-//!    length (`u64`), little-endian;
+//! 1. [`HELLO`], then the count of descriptors (`u32`) and the handoff's length
+//!    (`u64`), little-endian;
 //! 2. the descriptors, at most [`MAX_FDS`] with each byte [`FDS`];
 //! 3. the encoded [`Handoff`], each descriptor field naming one by its place
 //!    among them ([`Handoff::descriptors_mut`]).
@@ -39,7 +39,10 @@ use std::{
 	io::{self, Read as _, Write as _},
 	os::{
 		fd::{AsRawFd as _, BorrowedFd, IntoRawFd as _, OwnedFd, RawFd},
-		unix::{fs::PermissionsExt as _, net::{UnixListener, UnixStream}},
+		unix::{
+			fs::PermissionsExt as _,
+			net::{UnixListener, UnixStream},
+		},
 	},
 	path::{Path, PathBuf},
 	time::{Duration, Instant},
@@ -157,7 +160,8 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
 	if crate::daemon::client::agent_serves(exe, socket)
-		&& stencil_platform::agent_process(&crate::daemon::AGENT).is_ok_and(|running| running.is_none())
+		&& stencil_platform::agent_process(&crate::daemon::AGENT)
+			.is_ok_and(|running| running.is_none())
 	{
 		match stencil_platform::start_agent(&crate::daemon::AGENT) {
 			Ok(()) => return Ok(()),
@@ -236,8 +240,10 @@ fn offer(stream: &UnixStream, packed: &mut Packed) -> io::Result<()> {
 	for batch in fds.chunks(MAX_FDS) {
 		// SAFETY: the daemon's lock, listener, pane masters and plugin
 		// children's pipes, which it keeps open while it runs.
-		let batch: Vec<BorrowedFd<'_>> =
-			batch.iter().map(|&fd| unsafe { BorrowedFd::borrow_raw(fd) }).collect();
+		let batch: Vec<BorrowedFd<'_>> = batch
+			.iter()
+			.map(|&fd| unsafe { BorrowedFd::borrow_raw(fd) })
+			.collect();
 		stencil_os::fd::send(stream, &[FDS], &batch)?;
 	}
 	(&*stream).write_all(&payload)?;
@@ -349,7 +355,11 @@ fn gone(stream: &UnixStream) {
 fn expect(stream: &UnixStream, answer: u8) -> io::Result<()> {
 	let mut byte = [0];
 	(&*stream).read_exact(&mut byte)?;
-	if byte == [answer] { Ok(()) } else { Err(malformed()) }
+	if byte == [answer] {
+		Ok(())
+	} else {
+		Err(malformed())
+	}
 }
 
 /// The other side does not follow the rendezvous.
@@ -406,10 +416,8 @@ mod tests {
 		let (old, new) = UnixStream::pair().expect("socket pair");
 		let pipes: Vec<_> = (0..4).map(|_| std::io::pipe().expect("pipe")).collect();
 		let fd = |at: usize| pipes[at].1.as_raw_fd();
-		let mut packed = Packed {
-			handoff:  handoff(fd(0), fd(1), fd(2), fd(3)),
-			children: Vec::new(),
-		};
+		let mut packed =
+			Packed { handoff: handoff(fd(0), fd(1), fd(2), fd(3)), children: Vec::new() };
 		let sent = packed.handoff.clone();
 		let old = Builder::new("test-old-daemon", Qos::User)
 			.spawn(move || {

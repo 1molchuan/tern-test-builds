@@ -1808,10 +1808,10 @@ fn nested_fragment_slots_invalidate_window_visibility() {
 	inner.fragment(rect, &leaf);
 	inner.pop_layer();
 	let parent = Arc::new(Fragment {
-		id: FragmentId::next(),
+		id:      FragmentId::next(),
 		version: 1,
-		size: Size::new(40.0, 30.0),
-		scene: inner,
+		size:    Size::new(40.0, 30.0),
+		scene:   inner,
 	});
 	let mut root = Scene::new();
 	root.fragment(rect, &parent);

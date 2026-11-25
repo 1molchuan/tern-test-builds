@@ -245,7 +245,7 @@ impl Compositor {
 	pub(crate) fn next_idle_change(&self, state: &RenderState, fps: f64) -> f64 {
 		let blink = super::rhythm::next_blink(state.time) * 1000.0;
 		let mut at = stencil_ui::anim::grid_after(state.time * 1000.0, fps);
-		if let Some((key, _, _)) = &self.last {
+		if let Some((key, ..)) = &self.last {
 			while at < blink
 				&& idle_animation_signature(state, at / 1000.0) == key.visual_signature.animation
 			{

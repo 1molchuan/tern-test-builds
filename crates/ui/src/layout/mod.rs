@@ -497,7 +497,9 @@ impl Document {
 		stack.push(target);
 		while let Some(id) = stack.pop() {
 			let n = &self.nodes[id];
-			if n.dirty.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT | Dirty::TEXT)
+			if n
+				.dirty
+				.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT | Dirty::TEXT)
 				|| (id != target && !n.is_text() && self.styles_pending(id))
 			{
 				return false;

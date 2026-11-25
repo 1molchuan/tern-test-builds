@@ -361,17 +361,17 @@ pub(super) struct Deferred {
 /// a miss, never a reason to search the command stream or rebuild a map.
 #[derive(Debug, Default)]
 pub(crate) struct GlyphRuns {
-	pub(super) entries: Vec<Option<GlyphRun>>,
-	pub(super) cursor: usize,
+	pub(super) entries:    Vec<Option<GlyphRun>>,
+	pub(super) cursor:     usize,
 	/// Exact per-level elision inputs and GPU indices for runs crossing a
 	/// clip edge. Adjacent runs under the same stack share its snapshot.
-	pub(super) clips: Vec<(u32, Option<Span>)>,
+	pub(super) clips:      Vec<(u32, Option<Span>)>,
 	pub(super) prev_clips: Vec<(u32, Option<Span>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct GlyphRunKey {
-	pub(super) content: u64,
+	pub(super) content:   u64,
 	pub(super) placement: [u32; 7],
 }
 

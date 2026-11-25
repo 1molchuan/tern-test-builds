@@ -267,7 +267,9 @@ impl Checkout {
 		use std::fmt::Write as _;
 		let mut text = match (&self.branch, &self.commit) {
 			(Some(branch), _) => branch.clone(),
-			(None, Some(commit)) => format!("Detached at {}", commit.chars().take(7).collect::<String>()),
+			(None, Some(commit)) => {
+				format!("Detached at {}", commit.chars().take(7).collect::<String>())
+			},
 			(None, None) => String::from("No commits yet"),
 		};
 		let counts: Vec<String> = [

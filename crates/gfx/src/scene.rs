@@ -769,11 +769,13 @@ impl Corners {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Span {
 	start: usize,
-	end: usize,
+	end:   usize,
 }
 
 impl Span {
-	pub(crate) const fn range(self) -> Range<usize> { self.start..self.end }
+	pub(crate) const fn range(self) -> Range<usize> {
+		self.start..self.end
+	}
 
 	fn shift(&mut self, by: usize) {
 		self.start += by;
@@ -789,23 +791,87 @@ pub(crate) enum Cmd {
 	PopLayer,
 	PushClip(Rect, Radii),
 	PopClip,
-	FillPath { path: u32, rule: crate::FillRule, paint: PaintRef },
-	StrokePath { path: u32, stroke: u32, paint: PaintRef },
-	PushPathClip { path: u32, rule: crate::FillRule },
-	FillShape { shape: u32, paint: PaintRef },
-	GlyphsEffects { range: Span, effects: Span, paint: PaintRef },
-	Fill { rect: Rect, radii: Corners, paint: PaintRef },
-	Border { rect: Rect, radii: Radii, style: u32 },
-	Ring { rect: Rect, radii: Corners, width: f32, paint: PaintRef },
-	Shadow { rect: Rect, radii: Radii, shadow: u32 },
-	Glyphs { range: Span, paint: PaintRef },
-	SvgRaster { source: u32, transform: stencil_math::Affine2 },
-	Image { rect: Rect, radii: Corners, image: ImageId, opacity: f32, sampling: Sampling },
-	Mask { rect: Rect, mask: ImageId, paint: PaintRef },
+	FillPath {
+		path:  u32,
+		rule:  crate::FillRule,
+		paint: PaintRef,
+	},
+	StrokePath {
+		path:   u32,
+		stroke: u32,
+		paint:  PaintRef,
+	},
+	PushPathClip {
+		path: u32,
+		rule: crate::FillRule,
+	},
+	FillShape {
+		shape: u32,
+		paint: PaintRef,
+	},
+	GlyphsEffects {
+		range:   Span,
+		effects: Span,
+		paint:   PaintRef,
+	},
+	Fill {
+		rect:  Rect,
+		radii: Corners,
+		paint: PaintRef,
+	},
+	Border {
+		rect:  Rect,
+		radii: Radii,
+		style: u32,
+	},
+	Ring {
+		rect:  Rect,
+		radii: Corners,
+		width: f32,
+		paint: PaintRef,
+	},
+	Shadow {
+		rect:   Rect,
+		radii:  Radii,
+		shadow: u32,
+	},
+	Glyphs {
+		range: Span,
+		paint: PaintRef,
+	},
+	SvgRaster {
+		source:    u32,
+		transform: stencil_math::Affine2,
+	},
+	Image {
+		rect:     Rect,
+		radii:    Corners,
+		image:    ImageId,
+		opacity:  f32,
+		sampling: Sampling,
+	},
+	Mask {
+		rect:  Rect,
+		mask:  ImageId,
+		paint: PaintRef,
+	},
 	#[cfg(feature = "custom-gpu")]
-	Node { rect: Rect, radii: Radii, node: u32 },
-	Stroke { points: Span, width: f32, paint: PaintRef, dash: Option<u32>, round_caps: bool },
-	Fragment { rect: Rect, fragment: u32 },
+	Node {
+		rect:  Rect,
+		radii: Radii,
+		node:  u32,
+	},
+	Stroke {
+		points:     Span,
+		width:      f32,
+		paint:      PaintRef,
+		dash:       Option<u32>,
+		round_caps: bool,
+	},
+	Fragment {
+		rect:     Rect,
+		fragment: u32,
+	},
 }
 
 const _: () = assert!(std::mem::size_of::<Cmd>() <= 64);
@@ -889,7 +955,9 @@ arenas! {
 }
 
 #[inline]
-fn arena_index(len: usize) -> u32 { u32::try_from(len).expect("scene arena exceeds u32") }
+fn arena_index(len: usize) -> u32 {
+	u32::try_from(len).expect("scene arena exceeds u32")
+}
 
 #[inline]
 fn store<T>(arena: &mut Vec<T>, value: T) -> u32 {
@@ -906,7 +974,7 @@ struct Ref {
 	/// How many of the scene's own image uses were recorded before it.
 	images: u32,
 	/// Number of own layer slots before this reference.
-	slots: u32,
+	slots:  u32,
 }
 
 /// What a scene draws itself and through the fragments it references,
@@ -1038,38 +1106,63 @@ fn run_keys(acc: u64, glyphs: &[GlyphInstance]) -> u64 {
 impl Cmd {
 	/// The sparse relocation table omits common boxes with no arena handles.
 	fn needs_fixup(&self) -> bool {
-		!matches!(self,
-			Self::PopLayer | Self::PushClip(..) | Self::PopClip
-			| Self::Fill { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
-			| Self::Ring { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
-			| Self::Image { radii: Corners::All(_), .. }
-			| Self::Mask { paint: PaintRef::Solid(_), .. }
+		!matches!(
+			self,
+			Self::PopLayer
+				| Self::PushClip(..)
+				| Self::PopClip
+				| Self::Fill { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
+				| Self::Ring { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
+				| Self::Image { radii: Corners::All(_), .. }
+				| Self::Mask { paint: PaintRef::Solid(_), .. }
 		)
 	}
 
 	fn relocate(&mut self, b: &Bases, [glyphs, effects_base, points_base]: [usize; 3]) {
 		macro_rules! id {
-			($id:expr, $field:ident) => { *$id = arena_index(*$id as usize + b.$field) };
+			($id:expr, $field:ident) => {
+				*$id = arena_index(*$id as usize + b.$field)
+			};
 		}
 		let paint = |p: &mut PaintRef| {
-			if let PaintRef::Complex(p) = p { id!(p, paint); }
+			if let PaintRef::Complex(p) = p {
+				id!(p, paint);
+			}
 		};
 		let corners = |r: &mut Corners| {
-			if let Corners::Full(r) = r { id!(r, corners); }
+			if let Corners::Full(r) = r {
+				id!(r, corners);
+			}
 		};
 		match self {
 			Self::PushLayer(i) => id!(i, layer),
 			Self::PopLayer | Self::PushClip(..) | Self::PopClip => {},
-			Self::FillPath { path, paint: p, .. } => { id!(path, path); paint(p); },
-			Self::StrokePath { path, stroke, paint: p } => { id!(path, path); id!(stroke, stroke); paint(p); },
+			Self::FillPath { path, paint: p, .. } => {
+				id!(path, path);
+				paint(p);
+			},
+			Self::StrokePath { path, stroke, paint: p } => {
+				id!(path, path);
+				id!(stroke, stroke);
+				paint(p);
+			},
 			Self::PushPathClip { path, .. } => id!(path, path),
-			Self::FillShape { shape, paint: p } => { id!(shape, shape); paint(p); },
-			Self::Glyphs { range, paint: p } => { range.shift(glyphs); paint(p); },
+			Self::FillShape { shape, paint: p } => {
+				id!(shape, shape);
+				paint(p);
+			},
+			Self::Glyphs { range, paint: p } => {
+				range.shift(glyphs);
+				paint(p);
+			},
 			Self::GlyphsEffects { range, effects, paint: p } => {
-				range.shift(glyphs); effects.shift(effects_base); paint(p);
+				range.shift(glyphs);
+				effects.shift(effects_base);
+				paint(p);
 			},
 			Self::Fill { radii, paint: p, .. } | Self::Ring { radii, paint: p, .. } => {
-				corners(radii); paint(p);
+				corners(radii);
+				paint(p);
 			},
 			Self::Border { style, .. } => id!(style, border),
 			Self::Shadow { shadow, .. } => id!(shadow, shadow),
@@ -1080,7 +1173,9 @@ impl Cmd {
 			Self::Node { node, .. } => id!(node, node),
 			Self::Stroke { points, paint: p, dash, .. } => {
 				points.shift(points_base);
-				if let Some(d) = dash { id!(d, dash); }
+				if let Some(d) = dash {
+					id!(d, dash);
+				}
 				paint(p);
 			},
 			Self::Fragment { fragment, .. } => id!(fragment, fragment),
@@ -1183,11 +1278,15 @@ impl Scene {
 	}
 
 	fn append_fixups(&mut self, start: usize, fixups: &[u32], bases: &Bases, offsets: [usize; 3]) {
-		if fixups.is_empty() { return; }
+		if fixups.is_empty() {
+			return;
+		}
 		let shift = offsets != [0; 3] || *bases != Bases::default();
 		self.fixups.extend(fixups.iter().map(|&at| {
 			let i = start + at as usize;
-			if shift { self.cmds[i].relocate(bases, offsets); }
+			if shift {
+				self.cmds[i].relocate(bases, offsets);
+			}
 			arena_index(i)
 		}));
 	}
@@ -1208,12 +1307,11 @@ impl Scene {
 		self
 			.cached_hashes
 			.append(cmd as usize, &other.cached_hashes);
-		self.refs.extend(
-			other
-				.refs
-				.iter()
-				.map(|r| Ref { cmd: cmd + r.cmd, images: images + r.images, slots: slots + r.slots }),
-		);
+		self.refs.extend(other.refs.iter().map(|r| Ref {
+			cmd:    cmd + r.cmd,
+			images: images + r.images,
+			slots:  slots + r.slots,
+		}));
 		self
 			.structure
 			.extend(other.structure.iter().map(|&at| cmd + at));
@@ -1249,7 +1347,9 @@ impl Scene {
 	/// is forgotten and a structural command is indexed.
 	#[inline]
 	fn push(&mut self, cmd: Cmd) {
-		if cmd.needs_fixup() { self.fixups.push(arena_index(self.cmds.len())); }
+		if cmd.needs_fixup() {
+			self.fixups.push(arena_index(self.cmds.len()));
+		}
 		self.stamp.forget();
 		if matches!(
 			cmd,
@@ -1411,7 +1511,10 @@ impl Scene {
 	#[inline]
 	fn corners(&mut self, r: Radii) -> Corners {
 		let v = r.tl.x.to_bits();
-		if [r.tl.y, r.tr.x, r.tr.y, r.br.x, r.br.y, r.bl.x, r.bl.y].into_iter().all(|c| c.to_bits() == v) {
+		if [r.tl.y, r.tr.x, r.tr.y, r.br.x, r.br.y, r.bl.x, r.bl.y]
+			.into_iter()
+			.all(|c| c.to_bits() == v)
+		{
 			Corners::All(r.tl.x)
 		} else {
 			Corners::Full(store(&mut self.data.write().corners, r))
@@ -1449,9 +1552,11 @@ impl Scene {
 	/// Draws `fragment`'s local `[0, 0, size]` mapped onto `rect` (current
 	/// space: transforms, clips and layers around it apply as for any draw).
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
-		self
-			.refs
-			.push(Ref { cmd: self.cmds.len() as u32, images: self.images.len() as u32, slots: self.slots.len() as u32 });
+		self.refs.push(Ref {
+			cmd:    self.cmds.len() as u32,
+			images: self.images.len() as u32,
+			slots:  self.slots.len() as u32,
+		});
 		self.reach = OnceLock::new();
 		let fragment = store(&mut self.data.write().fragment, Arc::clone(fragment));
 		self.push(Cmd::Fragment { rect, fragment });
@@ -1680,8 +1785,7 @@ impl Scene {
 				(PaintRef::Solid(a), Paint::Solid(b)) => a == *b,
 				(PaintRef::Complex(id), b) => self.data.paint(id).as_ref() == b,
 				_ => false,
-			}
-		{
+			} {
 			self.glyphs.extend_from_slice(glyphs);
 			range.end = self.glyphs.len();
 			// The run the command was indexed as grows with it.
@@ -1911,8 +2015,12 @@ mod index_tests {
 		moved.append(&mut chunk);
 		assert!(chunk.is_empty());
 		assert_eq!(chunk.cmds.capacity(), capacity);
-		assert!(matches!(&moved.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(moved.data.layer(*l)) == layer));
-		assert!(matches!(&scene.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(scene.data.layer(*l)) == layer));
+		assert!(
+			matches!(&moved.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(moved.data.layer(*l)) == layer)
+		);
+		assert!(
+			matches!(&scene.cmds[start], Cmd::PushLayer(l) if Arc::as_ptr(scene.data.layer(*l)) == layer)
+		);
 		assert_eq!(format!("{moved:?}"), format!("{direct:?}"));
 		assert_eq!(moved.reach().images, direct.reach().images);
 		assert_eq!(format!("{scene:?}"), format!("{direct:?}"));

@@ -92,16 +92,37 @@ impl Canvas {
 			Cmd::StrokePath { path, stroke, paint } => {
 				let (path, transform) = scene.data.path(*path);
 				let stroke = &scene.data.stroke(*stroke).0;
-				paint.with(scene, |p| self.path_prim(surf, path, crate::FillRule::NonZero, Some(stroke), placed(transform), p));
+				paint.with(scene, |p| {
+					self.path_prim(
+						surf,
+						path,
+						crate::FillRule::NonZero,
+						Some(stroke),
+						placed(transform),
+						p,
+					)
+				});
 			},
 			Cmd::FillShape { shape, paint } => {
 				paint.with(scene, |p| self.shape_prim(scale, surf, scene.data.shape(*shape), p));
 			},
 			Cmd::GlyphsEffects { range, effects, paint } => {
-				paint.with(scene, |p| self.glyph_run(cx, sh, surf, range.range(), Some(effects.range()), p, self.damage.hashes.cmd[at]));
+				paint.with(scene, |p| {
+					self.glyph_run(
+						cx,
+						sh,
+						surf,
+						range.range(),
+						Some(effects.range()),
+						p,
+						self.damage.hashes.cmd[at],
+					)
+				});
 			},
 			Cmd::Fill { rect, radii, paint } => {
-				paint.with(scene, |p| self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO));
+				paint.with(scene, |p| {
+					self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO)
+				});
 			},
 			Cmd::Border { rect, radii, style } => {
 				let (widths, colors, styles) = *scene.data.border(*style);
@@ -109,17 +130,30 @@ impl Canvas {
 			},
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
-					paint.with(scene, |p| self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width)));
+					paint.with(scene, |p| {
+						self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width))
+					});
 				}
 			},
 			Cmd::Shadow { rect, radii, shadow } => {
 				self.shadow(scale, surf, moved(rect), *radii, scene.data.shadow(*shadow));
 			},
 			Cmd::Glyphs { range, paint } => {
-				paint.with(scene, |p| self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]));
+				paint.with(scene, |p| {
+					self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at])
+				});
 			},
 			Cmd::Image { rect, radii, image, opacity, sampling } => {
-				self.image(sh, scale, surf, moved(rect), radii.get(scene), image.0, *opacity, *sampling);
+				self.image(
+					sh,
+					scale,
+					surf,
+					moved(rect),
+					radii.get(scene),
+					image.0,
+					*opacity,
+					*sampling,
+				);
 			},
 			Cmd::Mask { rect, mask, paint } => {
 				paint.with(scene, |p| self.mask_prim(sh, scale, surf, moved(rect), mask.0, p));

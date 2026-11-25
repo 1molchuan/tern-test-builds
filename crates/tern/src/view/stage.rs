@@ -2917,7 +2917,8 @@ fn places_shown(app: &Tern, tab: Option<&Tab>) -> bool {
 
 /// Supplies the composer's directory ([`stencil_surface::Env::place`]) only
 /// when the window doesn't already name it. The stage borrows the place it
-/// built for the pane header; the clock and fit needn't even build it when hidden.
+/// built for the pane header; the clock and fit needn't even build it when
+/// hidden.
 fn composer_place<P>(shown: bool, place: impl FnOnce() -> P) -> Option<P> {
 	(!shown).then(place)
 }
@@ -3589,7 +3590,9 @@ pub fn fit(app: &mut Tern) {
 			.map(|(_, planned)| {
 				(
 					*planned,
-					session.pane(view.id).and_then(|p| composer_place(places, || session.place(p))),
+					session
+						.pane(view.id)
+						.and_then(|p| composer_place(places, || session.place(p))),
 					super::runs::here(session, view.id),
 					session.chat_tags(view.id),
 					session.shows_checkout(view.id),
@@ -3748,7 +3751,9 @@ pub fn tick(app: &mut Tern) -> bool {
 		// A pane without a live terminal, one that never had a surface, or
 		// whose last one is dropped, has nothing to sync: its place, caption
 		// and directory are not worked out.
-		let Some(pane) = session.pane(view.id) else { continue };
+		let Some(pane) = session.pane(view.id) else {
+			continue;
+		};
 		if pane
 			.term
 			.as_ref()
