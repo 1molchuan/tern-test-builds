@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- New blocks and parked panes open below a pane too narrow for an omp chat instead of squeezing in on its right
+- New blocks and parked panes fill a tab in tidy rows: side by side while each keeps about 800px, then a full-width row below, up to three across and two down
 
 ### Fixed
 

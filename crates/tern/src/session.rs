@@ -65,7 +65,7 @@ use web_time::{Instant, SystemTime, UNIX_EPOCH};
 use crate::{
 	attention::{self, AttentionState},
 	daemon::looks::Looks,
-	layout::{self, Axis, Dir, Floor, Node, Place},
+	layout::{self, Axis, Dir, Floor, Node, Place, Placement},
 	limits::{Limits, Room, TabLimits},
 	plugins::TurnEnd,
 	profile, program,
@@ -93,11 +93,11 @@ const BACKLOG_POLL: Duration = Duration::from_millis(250);
 /// How far one keyboard resize step moves a divider (fraction of the
 /// split's area).
 pub const RESIZE_STEP: f32 = 0.05;
-/// Pane width (px at the default font) below which a new block that may go
-/// either way opens below the pane instead of beside it: an omp chat's
-/// Reader column with its padding (`--rd-measure`, omp-chat-reader.css),
-/// so a pane already narrower than a conversation is not halved again.
-const NARROW: f32 = 912.0;
+/// The least room automatic placement leaves a pane ([`Node::placement`]),
+/// in px at the default font: 800px wide, about an omp chat's Reader
+/// column and its padding (`--rd-measure`, omp-chat-reader.css), and
+/// 300px tall.
+const ROOM: stencil_math::Size = stencil_math::Size::new(800.0, 300.0);
 
 /// How far to move a pane's view through its scrollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1654,7 +1654,7 @@ impl Session {
 		};
 		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
 		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
-		self.open_split(None, pane, Axis::Row);
+		self.open_split(None, pane, None);
 		Some(pane)
 	}
 
@@ -2069,33 +2069,34 @@ impl Session {
 			.map(|p| p.id)
 	}
 
-	/// Places new pane `pane` beside pane `focus`, on its right or, when
-	/// `focus` is narrower than [`NARROW`], below it (`None`: in a tab of
-	/// its own), and focuses it.
+	/// Places new pane `pane` in pane `focus`'s tab where automatic
+	/// placement says ([`Self::placement`]), `None`: in a tab of its own,
+	/// and focuses it.
 	fn open_beside(&mut self, focus: Option<u64>, pane: u64) {
-		let narrow = focus
-			.and_then(|f| self.tab()?.root.rect(self.leaf_under(f), layout::FULL))
-			.is_some_and(|r| r.w * self.stage_size.w < self.narrow());
-		let axis = if narrow { Axis::Column } else { Axis::Row };
-		self.open_split(focus, pane, axis);
+		self.open_split(focus, pane, None);
 	}
 
-	/// [`NARROW`] in window px at the interface's zoom: what automatic
-	/// placement ([`Self::open_beside`], [`Self::deal`]) counts as a narrow
-	/// pane. 0, nothing narrow, until the view first measures the stage.
-	fn narrow(&self) -> f32 {
-		if self.stage_size.w <= 1.0 {
-			return 0.0;
+	/// Where automatic placement puts a new pane in the active tab, focused
+	/// on leaf `focus`: [`Node::placement`] with [`ROOM`] at the
+	/// interface's zoom; right of `focus` until the view first measures the
+	/// stage.
+	fn placement(&self, focus: u64) -> Placement {
+		match self.tab() {
+			Some(tab) if self.stage_size.w > 1.0 => {
+				let zoom = f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT);
+				tab.root.placement(self.stage_size, ROOM * zoom, focus)
+			},
+			_ => Placement::Split(focus, Axis::Row),
 		}
-		NARROW * f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT)
 	}
 
 	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on
-	/// its right; `Column`: below it; `focus` `None`: in a tab of its own),
-	/// or where [`Self::landing`] says, and focuses it. The block a focused
+	/// its right; `Column`: below it; `None`: by [`Self::placement`];
+	/// `focus` `None`: in a tab of its own), or where [`Self::landing`]
+	/// says, and focuses it. The block a focused
 	/// chooser's choice opens takes the chooser's place instead
 	/// ([`Self::take_choice`]).
-	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
+	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Option<Axis>) {
 		if self.take_choice(pane) {
 			return;
 		}
@@ -2106,10 +2107,11 @@ impl Session {
 			.filter(|_| landing != Landing::Tab)
 			.map(|f| self.leaf_under(f));
 		if let Some(focus) = focus {
+			let at = axis.map_or_else(|| self.placement(focus), |axis| Placement::Split(focus, axis));
 			if let Some(tab) = self.tab_mut() {
 				match landing {
 					Landing::Edge(dir) => tab.root.insert(focus, pane, id, dir),
-					Landing::Beside | Landing::Tab => tab.root.split(focus, pane, id, axis),
+					Landing::Beside | Landing::Tab => tab.root.place(at, pane, id),
 				};
 				tab.focus = pane;
 				tab.zoomed = false;

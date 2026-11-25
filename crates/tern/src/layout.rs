@@ -12,6 +12,7 @@ pub use pip::{
 	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind,
 	stack,
 };
+use stencil_math::Size;
 use stencil_window::grammar::Grammar;
 
 /// Most splits from a tab's root down to a pane. A deeper tree, which only
@@ -142,7 +143,7 @@ impl Floor {
 
 	/// The floor for panes at least `min` (width, height) px in a tab
 	/// `tab` px; [`Self::NONE`] for an empty tab.
-	pub fn new(min: stencil_math::Size, tab: stencil_math::Size) -> Self {
+	pub fn new(min: Size, tab: Size) -> Self {
 		if tab.w <= 0.0 || tab.h <= 0.0 {
 			return Self::NONE;
 		}
@@ -237,6 +238,99 @@ impl Divider {
 	}
 }
 
+/// Where [`Node::place`] puts a new pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+	/// The pane halved along the axis, the new pane after it.
+	Split(u64, Axis),
+	/// As [`Placement::Split`], the run of same-axis splits it joins then
+	/// sharing its length evenly: a row of two becomes three equal panes.
+	Join(u64, Axis),
+	/// A column (`Row`) down the whole tab's right edge or a row (`Column`)
+	/// across its bottom, sharing the run it joins evenly.
+	Edge(Axis),
+}
+
+/// The most columns and rows automatic placement fills a tab with before
+/// crowding it ([`Node::placement`]).
+const GRID: (usize, usize) = (3, 2);
+
+/// How well one option of [`Node::placement`] fits; lower fields win, in
+/// order.
+#[derive(Clone, Copy, Debug)]
+struct Fit {
+	/// Rules broken: 0 none, 1 balance, 2 crowding.
+	broken: u8,
+	/// The tab is no longer rows of panes side by side.
+	unruly: bool,
+	/// Rows after it.
+	rows:   usize,
+	/// Columns after it.
+	cols:   usize,
+}
+
+impl Fit {
+	/// Rates the tab laid out `after` (new pane `new`), formerly `before`,
+	/// in a tab `tab` px; `None` when a pane it shrinks, or the new one,
+	/// ends up smaller than `min` px, or `new` was not placed.
+	fn rate(before: &[(u64, Rect)], after: &Node, new: u64, tab: Size, min: Size) -> Option<Self> {
+		let (panes, _) = after.layout(FULL);
+		let mut placed = false;
+		for &(id, r) in &panes {
+			let was = if id == new {
+				placed = true;
+				Rect::new(0.0, 0.0, f32::INFINITY, f32::INFINITY)
+			} else {
+				before.iter().find(|&&(b, _)| b == id)?.1
+			};
+			let thin = r.w < was.w - EPS && r.w * tab.w < min.w;
+			let low = r.h < was.h - EPS && r.h * tab.h < min.h;
+			if thin || low {
+				return None;
+			}
+		}
+		let (cols, rows) = (crossing(&panes, Axis::Row), crossing(&panes, Axis::Column));
+		let broken = if cols > GRID.0 || rows > GRID.1 {
+			2
+		} else {
+			u8::from(cols > rows + 1)
+		};
+		placed.then_some(Self { broken, unruly: !after.is_rows(), rows, cols })
+	}
+
+	/// Whether it fits better than `other`; ties keep `other`.
+	fn beats(&self, other: &Self) -> bool {
+		let key = |f: &Self| (f.broken, f.unruly, f.rows, f.cols);
+		key(self) < key(other)
+	}
+}
+
+/// The most panes one line across the tab crosses: along `Row` (a
+/// horizontal line) the columns, along `Column` the rows.
+fn crossing(panes: &[(u64, Rect)], axis: Axis) -> usize {
+	let span = |r: &Rect| match axis {
+		Axis::Row => (r.y, r.y + r.h),
+		Axis::Column => (r.x, r.x + r.w),
+	};
+	let crossed = |at: f32| {
+		panes
+			.iter()
+			.filter(|(_, q)| {
+				let (lo, hi) = span(q);
+				lo <= at && at < hi
+			})
+			.count()
+	};
+	panes
+		.iter()
+		.map(|(_, p)| {
+			let (lo, hi) = span(p);
+			crossed(lo.midpoint(hi))
+		})
+		.max()
+		.unwrap_or(0)
+}
+
 impl Node {
 	/// Pane ids in reading order (left to right, top to bottom).
 	pub fn leaves(&self) -> Vec<u64> {
@@ -277,35 +371,139 @@ impl Node {
 		}
 	}
 
-	/// Chooses the largest pane for automatic insertion and how to split it
-	/// in a tab of `size` px: below it when it is narrower than `narrow` px,
-	/// else along its longer dimension (a square pane splits right). Equal
-	/// areas prefer `preferred`, then reading order.
-	pub fn split_target(
-		&self,
-		size: stencil_math::Size,
-		narrow: f32,
-		preferred: u64,
-	) -> (u64, Axis) {
-		let (pane, rect) = self.largest(FULL, preferred);
-		let (w, h) = (rect.w * size.w, rect.h * size.h);
-		let axis = if w < narrow || w < h {
+	/// Where a new pane goes in a tab of `tab` px whose focus is `focus`, on
+	/// its own (blocks opening beside the focus, parked panes dealt back).
+	/// Joining every pane on either axis, and a new row or column along the
+	/// tab's bottom or right edge, are weighed by, in order:
+	///
+	/// 1. room: the new pane, and every pane it shrinks, keeps `min` px (options
+	///    without it are out);
+	/// 2. crowding: at most [`GRID`] columns and rows;
+	/// 3. balance: at most one column more than rows (`x x` gets a row across
+	///    under it rather than a third column);
+	/// 4. form: the tab stays rows of panes side by side (that row spans the tab
+	///    rather than sitting under one pane);
+	/// 5. fewest rows, then fewest columns;
+	/// 6. `focus`, then reading order, the edges last.
+	///
+	/// When no option keeps room, the largest pane (`focus` on ties) is
+	/// halved along its longer side.
+	pub fn placement(&self, tab: Size, min: Size, focus: u64) -> Placement {
+		const NEW: u64 = u64::MAX;
+		let (before, _) = self.layout(FULL);
+		let others = before.iter().map(|&(id, _)| id).filter(|&id| id != focus);
+		let joins = std::iter::once(focus)
+			.chain(others)
+			.flat_map(|id| [Axis::Row, Axis::Column].map(|axis| Placement::Join(id, axis)));
+		let edges = [Axis::Row, Axis::Column]
+			.map(Placement::Edge)
+			.into_iter()
+			.filter(|_| matches!(self, Self::Split(_)));
+		let mut best: Option<(Fit, Placement)> = None;
+		for at in joins.chain(edges) {
+			let mut after = self.clone();
+			after.place(at, NEW, NEW);
+			let Some(fit) = Fit::rate(&before, &after, NEW, tab, min) else {
+				continue;
+			};
+			if best.is_none_or(|(b, _)| fit.beats(&b)) {
+				best = Some((fit, at));
+			}
+		}
+		if let Some((_, at)) = best {
+			return at;
+		}
+		let (pane, r) = self.largest(FULL, focus);
+		let axis = if r.w * tab.w < r.h * tab.h {
 			Axis::Column
 		} else {
 			Axis::Row
 		};
-		(pane, axis)
+		Placement::Split(pane, axis)
 	}
 
-	/// Pane `pane`'s rectangle within `area`; `None` when it is not in the
-	/// tree.
-	pub fn rect(&self, pane: u64, area: Rect) -> Option<Rect> {
-		match self {
-			Self::Leaf(id) => (*id == pane).then_some(area),
-			Self::Split(s) => {
-				let (a, b) = cut(area, s.axis, s.ratio);
-				s.a.rect(pane, a).or_else(|| s.b.rect(pane, b))
+	/// Puts new pane `new` where `at` says, as split `split`; false when
+	/// `at` splits a pane not in the tree. Past [`MAX_DEPTH`] the tree is
+	/// rebuilt balanced.
+	pub fn place(&mut self, at: Placement, new: u64, split: u64) -> bool {
+		let axis = match at {
+			Placement::Split(pane, axis) => return self.split(pane, new, split, axis),
+			Placement::Join(pane, axis) => {
+				if !self.split_in(pane, new, split, axis) {
+					return false;
+				}
+				axis
 			},
+			Placement::Edge(axis) => {
+				let rest = std::mem::replace(self, Self::Leaf(new));
+				*self = Self::Split(Split {
+					id: split,
+					axis,
+					ratio: 0.5,
+					a: Box::new(rest),
+					b: Box::new(Self::Leaf(new)),
+				});
+				axis
+			},
+		};
+		self.even_run(split, axis);
+		self.keep_shallow();
+		true
+	}
+
+	/// Gives the panes of the run of `axis` splits holding split `split`
+	/// equal shares; false when no run under this node holds it.
+	fn even_run(&mut self, split: u64, axis: Axis) -> bool {
+		if self.in_run(split, axis) {
+			self.even(axis);
+			return true;
+		}
+		match self {
+			Self::Leaf(_) => false,
+			Self::Split(s) => s.a.even_run(split, axis) || s.b.even_run(split, axis),
+		}
+	}
+
+	/// Whether split `split` is in the run of `axis` splits this node heads.
+	fn in_run(&self, split: u64, axis: Axis) -> bool {
+		match self {
+			Self::Split(s) if s.axis == axis => {
+				s.id == split || s.a.in_run(split, axis) || s.b.in_run(split, axis)
+			},
+			_ => false,
+		}
+	}
+
+	/// Gives the panes of the run of `axis` splits this node heads equal
+	/// shares.
+	fn even(&mut self, axis: Axis) {
+		if let Self::Split(s) = self
+			&& s.axis == axis
+		{
+			let (a, b) = (s.a.weight(axis), s.b.weight(axis));
+			#[expect(clippy::cast_precision_loss, reason = "pane counts are small")]
+			let ratio = a as f32 / (a + b) as f32;
+			s.ratio = ratio;
+			s.a.even(axis);
+			s.b.even(axis);
+		}
+	}
+
+	/// Whether this node is rows of panes side by side: a run of `Column`
+	/// splits over [rows](Self::is_row).
+	fn is_rows(&self) -> bool {
+		match self {
+			Self::Split(s) if s.axis == Axis::Column => s.a.is_rows() && s.b.is_rows(),
+			_ => self.is_row(),
+		}
+	}
+
+	/// Whether this node is one row: a pane or a run of `Row` splits over
+	/// panes.
+	fn is_row(&self) -> bool {
+		match self {
+			Self::Leaf(_) => true,
+			Self::Split(s) => s.axis == Axis::Row && s.a.is_row() && s.b.is_row(),
 		}
 	}
 
@@ -433,19 +631,19 @@ impl Node {
 		let _span = tracing::trace_span!("split_layout").entered();
 		let mut panes = Vec::new();
 		let mut dividers = Vec::new();
-		self.place(area, &mut panes, &mut dividers);
+		self.lay_out(area, &mut panes, &mut dividers);
 		(panes, dividers)
 	}
 
 	/// [`Self::layout`] into `panes` and `dividers`.
-	fn place(&self, area: Rect, panes: &mut Vec<(u64, Rect)>, dividers: &mut Vec<Divider>) {
+	fn lay_out(&self, area: Rect, panes: &mut Vec<(u64, Rect)>, dividers: &mut Vec<Divider>) {
 		match self {
 			Self::Leaf(id) => panes.push((*id, area)),
 			Self::Split(s) => {
 				let (a, b) = cut(area, s.axis, s.ratio);
 				dividers.push(Divider { split: s.id, axis: s.axis, area });
-				s.a.place(a, panes, dividers);
-				s.b.place(b, panes, dividers);
+				s.a.lay_out(a, panes, dividers);
+				s.b.lay_out(b, panes, dividers);
 			},
 		}
 	}
@@ -812,48 +1010,68 @@ mod tests {
 	}
 
 	#[test]
-	fn automatic_splits_choose_area_not_focus_or_tree_depth() {
-		let mut root = tree();
-		let wide = stencil_math::Size::new(1280.0, 800.0);
-		assert_eq!(root.split_target(wide, 0.0, 3), (1, Axis::Column));
-		root.set_ratio(10, 0.2, Floor::NONE);
-		root.set_ratio(11, 0.75, Floor::NONE);
-		assert_eq!(root.split_target(wide, 0.0, 3), (2, Axis::Row));
-		// The same fractional rectangle becomes tall in a portrait window.
-		assert_eq!(
-			root.split_target(stencil_math::Size::new(600.0, 1200.0), 0.0, 3),
-			(2, Axis::Column)
-		);
-		// Pane 2 is 1024px wide: split beside it unless that counts as narrow.
-		assert_eq!(root.split_target(wide, 1000.0, 3), (2, Axis::Row));
-		assert_eq!(root.split_target(wide, 1100.0, 3), (2, Axis::Column));
-	}
-
-	#[test]
-	fn automatic_split_ties_prefer_focus_then_reading_order() {
-		let mut root = Node::Leaf(1);
-		root.split(1, 2, 10, Axis::Row);
-		let size = stencil_math::Size::new(1600.0, 800.0);
-		assert_eq!(root.split_target(size, 0.0, 2), (2, Axis::Row));
-		assert_eq!(root.split_target(size, 0.0, 99), (1, Axis::Row));
-	}
-
-	#[test]
-	fn repeated_automatic_splits_fill_a_grid_instead_of_narrowing_focus() {
-		let mut root = Node::Leaf(1);
-		let mut focus = 1;
-		for pane in 2..=4 {
-			let (target, axis) = root.split_target(stencil_math::Size::new(1280.0, 800.0), 0.0, focus);
-			root.split(target, pane, pane + 10, axis);
-			focus = pane;
-		}
-		let (panes, _) = root.layout(FULL);
-		assert_eq!(panes, [
-			(1, Rect { x: 0.0, y: 0.0, w: 0.5, h: 0.5 }),
-			(4, Rect { x: 0.0, y: 0.5, w: 0.5, h: 0.5 }),
-			(2, Rect { x: 0.5, y: 0.0, w: 0.5, h: 0.5 }),
-			(3, Rect { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }),
+	fn automatic_placement_fills_rows_of_at_most_three_then_crowds_a_row_across() {
+		let wide = Size::new(2560.0, 1440.0);
+		assert_eq!(grow(wide, 2), [(1, [0, 0, 3, 6]), (2, [3, 0, 3, 6])]);
+		// A row across under the two, not a third column.
+		assert_eq!(grow(wide, 3), [(1, [0, 0, 3, 3]), (2, [3, 0, 3, 3]), (3, [0, 3, 6, 3])]);
+		assert_eq!(grow(wide, 4), [
+			(1, [0, 0, 3, 3]),
+			(2, [3, 0, 3, 3]),
+			(3, [0, 3, 3, 3]),
+			(4, [3, 3, 3, 3]),
 		]);
+		// Rows take a third pane each, shared evenly.
+		assert_eq!(grow(wide, 6), [
+			(1, [0, 0, 2, 3]),
+			(6, [2, 0, 2, 3]),
+			(2, [4, 0, 2, 3]),
+			(3, [0, 3, 2, 3]),
+			(4, [2, 3, 2, 3]),
+			(5, [4, 3, 2, 3]),
+		]);
+		// Past three by two: a third row across rather than 640px columns.
+		assert_eq!(grow(wide, 7)[6], (7, [0, 4, 6, 2]));
+	}
+
+	#[test]
+	fn automatic_placement_stacks_a_narrow_tab_then_halves_its_largest_pane() {
+		let narrow = Size::new(1280.0, 800.0);
+		assert_eq!(grow(narrow, 2), [(1, [0, 0, 6, 3]), (2, [0, 3, 6, 3])]);
+		// Neither 640px columns nor 266px rows have room: the focused
+		// (largest) pane halves along its longer side.
+		assert_eq!(grow(narrow, 3), [(1, [0, 0, 6, 3]), (2, [0, 3, 3, 3]), (3, [3, 3, 3, 3])]);
+	}
+
+	#[test]
+	fn automatic_placement_keeps_a_console_row_across_the_tab() {
+		// 1 over a short console 2: 3 joins 1 rather than taking the right edge.
+		let mut root = Node::Leaf(1);
+		assert!(root.split(1, 2, 10, Axis::Column));
+		root.set_ratio(10, 0.75, Floor::NONE);
+		let at = root.placement(Size::new(2560.0, 800.0), ROOM, 2);
+		assert_eq!(at, Placement::Join(1, Axis::Row));
+	}
+
+	/// The least room the placement tests leave a pane.
+	const ROOM: Size = Size::new(800.0, 300.0);
+
+	/// A tab `tab` px grown from pane 1 by automatic placement up to pane
+	/// `last`, the newest focused each time, in sixths of the tab (`x`,
+	/// `y`, `w`, `h`).
+	fn grow(tab: Size, last: u64) -> Vec<(u64, [u8; 4])> {
+		let mut root = Node::Leaf(1);
+		for pane in 2..=last {
+			let at = root.placement(tab, ROOM, pane - 1);
+			assert!(root.place(at, pane, pane + 100));
+		}
+		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "sixths")]
+		let sixths = |v: f32| (v * 6.0).round() as u8;
+		let (panes, _) = root.layout(FULL);
+		panes
+			.into_iter()
+			.map(|(id, r)| (id, [sixths(r.x), sixths(r.y), sixths(r.w), sixths(r.h)]))
+			.collect()
 	}
 
 	#[test]

@@ -58,6 +58,14 @@ Scrolling › Three-finger swipes does the same by swiping down.
 | **Zoom block** | ⇧⌘↩ (Ctrl+Shift+R) |
 | **Even out splits** | ⌃⌘= (Alt+Shift+=) |
 
+Blocks that place themselves (a new agent, a page or file opened beside,
+a parked pane brought back) fill the tab in rows: side by side while each
+keeps about 800px of width, then a row across the whole tab below, up to
+three blocks across and two rows down; a row a block joins shares its width
+evenly. Past that, or in a tab too small for it, the block takes a third
+row, or else halves the largest block. **Split right** and **Split down**
+always split the focused block.
+
 **Move pane to tab…**, **Move pane to session…** and **Move pane to
 window…** move a block elsewhere. **Park pane** ⌃⇧↓ (Ctrl+Shift+↓) puts a
 block aside without ending it; **Parked panes** ⌃⇧↑ (Ctrl+Shift+↑) brings

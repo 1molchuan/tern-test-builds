@@ -271,11 +271,11 @@ impl Session {
 		true
 	}
 
-	/// Deals parked pane `pane` into the current tab, splitting its largest
-	/// block ([`Node::split_target`]), and focuses it, marking it seen; a card
-	/// of another session's deck moves to the current session. With no tab
-	/// here, or a tab on another host, it gets a new tab of its own: in the
-	/// current session, or (a program cannot move machines) in the session
+	/// Deals parked pane `pane` into the current tab where automatic
+	/// placement says ([`Node::placement`]) and focuses it, marking it
+	/// seen; a card of another session's deck moves to the current session. With
+	/// no tab here, or a tab on another host, it gets a new tab of its own: in
+	/// the current session, or (a program cannot move machines) in the session
 	/// that parked it when the current one is on another host. False when
 	/// `pane` isn't parked.
 	pub fn deal(&mut self, pane: u64) -> bool {
@@ -289,16 +289,13 @@ impl Session {
 		let placement = self
 			.tab()
 			.filter(|tab| hosts::host_of(tab.focused_leaf()) == host)
-			.map(|tab| {
-				tab.root
-					.split_target(self.stage_size, self.narrow(), tab.focused_leaf())
-			});
+			.map(|tab| self.placement(tab.focused_leaf()));
 		tracing::debug!(id = pane, ?placement, "parked pane dealt");
-		let placed = placement.is_some_and(|(target, axis)| {
+		let placed = placement.is_some_and(|at| {
 			let split = self.id_on(host);
 			self.tab_mut().is_some_and(|tab| {
 				tab.zoomed = false;
-				tab.root.split(target, pane, split, axis)
+				tab.root.place(at, pane, split)
 			})
 		});
 		if !placed {
@@ -430,7 +427,7 @@ impl Session {
 			return false;
 		}
 		tracing::debug!(id, "covering block kept as a tab");
-		self.open_split(None, id, crate::layout::Axis::Row);
+		self.open_split(None, id, None);
 		self.focus(id);
 		self.touch();
 		true
@@ -686,7 +683,7 @@ mod tests {
 		s.record(a, Alert::Waiting, String::from("Allow edit?"));
 		s.split(Axis::Column);
 		let c = s.focus_id().expect("a pane below");
-		s.stage_size = stencil_math::Size::new(1280.0, 800.0);
+		s.stage_size = stencil_math::Size::new(2560.0, 800.0);
 		s.resize_pane(c, Dir::Down, 0.25, Floor::NONE);
 		s.tab_mut().expect("a tab").zoomed = true;
 		assert!(s.deal(a));

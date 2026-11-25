@@ -166,7 +166,7 @@ impl Session {
 			Where::Pip => {
 				self.open_pip(id)?;
 			},
-			Where::Below => self.open_split(focus, id, Axis::Column),
+			Where::Below => self.open_split(focus, id, Some(Axis::Column)),
 			Where::Split(target, dir) if hosts::host_of(target) == host => {
 				self.split_file(target, id, dir);
 			},

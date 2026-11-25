@@ -203,8 +203,8 @@ pub enum Where {
 	/// As [`Where::Default`] within the tab, but focus stays with the
 	/// caller and the block used becomes the tab's preview block.
 	Preview,
-	/// A new split beside the focused pane: on its right, below it when
-	/// the pane is narrower than an omp chat's column.
+	/// A new pane where the focused pane's tab has room for it (automatic
+	/// placement, `Node::placement`).
 	Beside,
 	/// A new split below the focused pane.
 	Below,
@@ -863,7 +863,7 @@ impl Session {
 			Where::Below => {
 				let id = self.add_file_block(file.clone(), rendered, false);
 				let focus = self.focus_id();
-				self.open_split(focus, id, Axis::Column);
+				self.open_split(focus, id, Some(Axis::Column));
 				Opened { id, fresh: true }
 			},
 			Where::Pip => {
@@ -1313,7 +1313,7 @@ impl Session {
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Over(target) => self.open_over(target, id),
-			Where::Below => self.open_split(focus, id, super::Axis::Column),
+			Where::Below => self.open_split(focus, id, Some(super::Axis::Column)),
 			Where::Pip => {
 				if self.open_pip(id).is_none() {
 					self.open_beside(None, id);

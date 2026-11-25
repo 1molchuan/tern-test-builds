@@ -362,25 +362,23 @@ fn a_new_tab_opens_right_of_the_active_one_and_the_plus_buttons_last() {
 }
 
 #[test]
-fn a_block_beside_a_pane_narrower_than_a_chat_opens_below_it() {
+fn blocks_beside_go_where_the_tab_has_room_at_the_interface_zoom() {
 	let mut s = session();
-	s.stage_size = stencil_math::Size::new(1600.0, 900.0);
+	s.stage_size = stencil_math::Size::new(1400.0, 900.0);
 	let shell = s.focus_id().expect("a pane");
-	let right = s.new_browser("", file::Where::Beside);
-	let below = s.new_browser("", file::Where::Beside);
 	let rect = |x, y, w, h| layout::Rect { x, y, w, h };
-	assert_eq!(s.tab().expect("a tab").root.layout(layout::FULL).0, [
-		(shell, rect(0.0, 0.0, 0.5, 1.0)),
-		(right, rect(0.5, 0.0, 0.5, 0.5)),
-		(below, rect(0.5, 0.5, 0.5, 0.5)),
+	let panes = |s: &Session| s.tab().expect("a tab").root.layout(layout::FULL).0;
+	// 700px halves are too narrow at the default font: below.
+	let below = s.new_browser("", file::Where::Beside);
+	assert_eq!(panes(&s), [(shell, rect(0.0, 0.0, 1.0, 0.5)), (below, rect(0.0, 0.5, 1.0, 0.5))]);
+	// A smaller interface font asks less room: beside the focused one.
+	s.settings.ui_font_size = Some(10);
+	let right = s.new_browser("", file::Where::Beside);
+	assert_eq!(panes(&s), [
+		(shell, rect(0.0, 0.0, 1.0, 0.5)),
+		(below, rect(0.0, 0.5, 0.5, 0.5)),
+		(right, rect(0.5, 0.5, 0.5, 0.5)),
 	]);
-	// A smaller interface font narrows the chat: 800px is room enough.
-	s.settings.ui_font_size = Some(11);
-	let beside = s.new_browser("", file::Where::Beside);
-	assert_eq!(
-		s.tab().expect("a tab").root.rect(beside, layout::FULL),
-		Some(rect(0.75, 0.5, 0.25, 0.5))
-	);
 }
 
 #[test]

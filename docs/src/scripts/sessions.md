@@ -74,8 +74,8 @@ Setting it uses the same prompt wait and 450 ms settle as above.
 
 A shell block opens beside the focused pane, in its directory; with no tab
 open it gets a tab of its own. Agent blocks follow the agent-placement
-preference: by default a split beside the focused pane (below it when the
-pane is narrower than an omp chat's column), optionally a new tab or
+preference: by default a new pane where the tab has room (automatic
+placement, as other blocks), optionally a new tab or
 replacement of the tab's only idle shell. Explicit `block` commands ignore
 `new-blocks`.
 
