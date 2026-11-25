@@ -77,10 +77,15 @@ static FP: AtomicUsize = AtomicUsize::new(0);
 /// Whether a [`Sampler`] holds the signal: one at a time.
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// The calling thread's system id, including on glibc before its `gettid` wrapper.
+fn thread_id() -> pid_t {
+	// SAFETY: the gettid system call takes no arguments and returns a pid_t.
+	pid_t::try_from(unsafe { libc::syscall(libc::SYS_gettid) }).unwrap_or_default()
+}
+
 /// The calling thread's system id (`gettid`).
 pub fn current_tid() -> u64 {
-	// SAFETY: `gettid` has no preconditions.
-	u64::try_from(unsafe { libc::gettid() }).unwrap_or_default()
+	u64::try_from(thread_id()).unwrap_or_default()
 }
 
 /// The registers a walk starts from.
@@ -136,10 +141,8 @@ extern "C" fn on_signal(_signal: c_int, _info: *mut libc::siginfo_t, context: *m
 	let request = REQUEST.load(Ordering::Acquire);
 	let number = (request >> 32) as u32;
 	let tid = request as u32 as pid_t;
-	// SAFETY: `gettid` has no preconditions.
-	let me = unsafe { libc::gettid() };
 	if tid != 0
-		&& tid == me
+		&& tid == thread_id()
 		// Taken: a second signal, or the sampler withdrawing it, cannot.
 		&& REQUEST
 			.compare_exchange(request, u64::from(number) << 32, Ordering::AcqRel, Ordering::Relaxed)
@@ -337,8 +340,7 @@ impl Sampler {
 			self.list(out);
 		}
 		self.refresh -= 1;
-		// SAFETY: `gettid` has no preconditions.
-		let me = unsafe { libc::gettid() };
+		let me = thread_id();
 		for i in 0..self.threads.len() {
 			let thread = &mut self.threads[i];
 			if thread.tid == me || thread.deaf {
@@ -374,7 +376,7 @@ impl Sampler {
 		REQUEST.store(request, Ordering::Release);
 		// SAFETY: plain system call; `tid` names a thread of this process or
 		// none (then it fails).
-		if unsafe { libc::tgkill(self.pid, tid, SIGNAL) } != 0 {
+		if unsafe { libc::syscall(libc::SYS_tgkill, self.pid, tid, SIGNAL) } != 0 {
 			REQUEST.store(0, Ordering::Relaxed);
 			return Some(0);
 		}
