@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 - A long omp question, such as a big command up for approval, no longer hides its options and buttons: its text scrolls in its own box
 - Sending a follow-up to a `/btw` note no longer jumps to the end of the chat: the note you're answering stays in view
 
+#### macOS
+
+- Tern no longer stutters or drops frames while the Mac is busy with other work, such as a large build
+
 ## 0.9.33
 
 ### Added

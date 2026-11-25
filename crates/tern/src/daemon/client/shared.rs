@@ -5,6 +5,7 @@
 //! each subsystem ([`Subsystems`]), each domain behind one lock.
 
 use stencil_hash::HashMap;
+use stencil_thread::PriorityMutex;
 use web_time::Instant;
 
 use super::*;
@@ -293,8 +294,10 @@ pub(in crate::daemon) struct Shared {
 	pub(super) wakes:      Mutex<Option<WakeRoute>>,
 	/// What any thread reads without a lock.
 	pub(super) meta:       ConnMeta,
-	/// What the connection keeps per pane.
-	pub(super) panes:      Mutex<Panes>,
+	/// What the connection keeps per pane. This lock inherits priority so
+	/// the UI thread, which takes it every frame, can lend priority to the
+	/// lower-QoS reader and parser threads that share it.
+	pub(super) panes:      PriorityMutex<Panes>,
 	/// The session's queues, feeds and settings.
 	pub(super) session:    Mutex<SessionState>,
 	/// Every session registry ([`Shared::subsystems`]).
@@ -328,7 +331,7 @@ impl Shared {
 				away: AtomicBool::new(false),
 				pull_gen,
 			},
-			panes: Mutex::new(panes),
+			panes: PriorityMutex::new(panes),
 			session: Mutex::default(),
 			subsystems: Mutex::default(),
 		}
