@@ -21,7 +21,6 @@ versions (`src/changelog.rs`).
 
 - **Draft editor**: ⌃G (Ctrl+G), or the expand button at the top right of a draft that runs past a line, opens the omp composer's draft in a full-size Markdown editor; Esc puts the edited text back in the composer, the caret where you left it
 - Attachments in the draft editor show as tokens that delete whole (hover a picture's to preview it), a strip along the bottom lists them (a removed one dimmed, a click puts it back), pasted text expands in place, and pictures or files pasted or dropped in are attached
-- omp's Google AI Ultra plan models show the Gemini logo in the model picker and chats
 
 ### Changed
 
