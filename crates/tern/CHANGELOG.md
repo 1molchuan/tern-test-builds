@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- omp's composer bar no longer shows the branch twice after you restart omp in the same pane
+
 ## 0.9.36
 
 ### Added
