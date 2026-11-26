@@ -112,7 +112,8 @@ const PROVIDERS: &[(&str, Icon)] = &[
 	("apple", Icon::ProviderAppleIntelligence),
 	("bedrock-mantle", Icon::ProviderAmazonBedrock),
 	("cloudflare-workers-ai", Icon::ProviderCloudflareAiGateway),
-	// Google's branding rules group the AI Ultra plan's models under the Gemini spark.
+	// Google's branding rules group the AI Ultra plan's models under the Gemini
+	// spark.
 	("google-ai-ultra", Icon::ProviderGemini),
 ];
 
