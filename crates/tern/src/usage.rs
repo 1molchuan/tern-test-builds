@@ -309,7 +309,6 @@ fn display_name(id: &str) -> String {
 		"openai-codex" => "Codex",
 		"github-copilot" => "Copilot",
 		"google-antigravity" => "Antigravity",
-		"google-gemini-cli" => "Gemini CLI",
 		"xai-oauth" => "Grok",
 		"zai" => "Z.ai",
 		"cursor" => "Cursor",
