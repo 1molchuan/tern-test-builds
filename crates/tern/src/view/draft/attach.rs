@@ -634,13 +634,18 @@ fn paint(app: &mut Tern, blob: &str, node: NodeId) {
 		.insert(blob.to_owned(), Thumb::Loading(vec![node]));
 	let (tx, _) = draft.decoder.0.get_or_insert_with(flume::unbounded);
 	let (tx, id) = (tx.clone(), blob.to_owned());
-	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+	let job = move || {
 		let _span = tracing::debug_span!("draft_thumb").entered();
 		let raster = decode(&bytes);
 		if tx.send((id, raster)).is_ok() {
 			wake.wake();
 		}
-	});
+	};
+	#[cfg(native)]
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(job);
+	// No threads on the web: decode now, and `poll` takes it in as usual.
+	#[cfg(not(native))]
+	job();
 }
 
 /// Picture `bytes` decoded, halved until its longest side fits
