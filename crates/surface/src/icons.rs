@@ -112,6 +112,8 @@ const PROVIDERS: &[(&str, Icon)] = &[
 	("apple", Icon::ProviderAppleIntelligence),
 	("bedrock-mantle", Icon::ProviderAmazonBedrock),
 	("cloudflare-workers-ai", Icon::ProviderCloudflareAiGateway),
+	// Google's branding rules group the AI Ultra plan's models under the Gemini spark.
+	("google-ai-ultra", Icon::ProviderGemini),
 ];
 
 /// Role suffixes (the segment after `omp.tool.`, else the second segment) and
@@ -299,6 +301,7 @@ mod tests {
 		// Dots in omp's id are dashes in the file name, not icon prefixes.
 		assert_eq!(named("provider:llama.cpp"), Some(Icon::ProviderLlamaCpp));
 		assert_eq!(named("provider:apple"), Some(Icon::ProviderAppleIntelligence));
+		assert_eq!(named("provider:google-ai-ultra"), Some(Icon::ProviderGemini));
 		// No logo: the mark draws its initials.
 		assert_eq!(named("provider:g0i"), None);
 		assert_eq!(named("provider:"), None);
