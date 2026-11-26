@@ -20,6 +20,14 @@ const DRAFT: &str = "Refactor the frame loop so acks go out after the diff.\nKee
 /// The fixture's caret: the end of the draft's second line.
 const CARET: usize = 90;
 
+/// omp's ⌃G (Ctrl+G) as this host's keyboard reports it: ⌃, the harness's
+/// `Control`, on Apple keyboards; Ctrl is `primary`, its `Meta`, on PCs.
+const CTRL_G: &str = if stencil_termview::Keyboard::HOST.is_pc() {
+	"key Meta+g"
+} else {
+	"key Control+g"
+};
+
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);
@@ -46,7 +54,7 @@ fn ctrl_g_edits_the_draft_and_esc_puts_it_back() {
 	}
 	assert_eq!(state(&mut session)["draft"], Value::Null, "no editor before ⌃G");
 
-	for line in ["key Control+g", "wait 300"] {
+	for line in [CTRL_G, "wait 300"] {
 		run(&mut session, line);
 	}
 	let draft = state(&mut session)["draft"].clone();
@@ -106,7 +114,7 @@ fn open_attached(name: &str) -> Session<Tern> {
 		.expect("tern boots");
 	let path = checkout::crate_dir().join(ATTACHED);
 	let play = format!("surface-play {:?} until 1", path.display().to_string());
-	for line in ["ready", &play, "wait 700", "key Control+g", "wait 400"] {
+	for line in ["ready", &play, "wait 700", CTRL_G, "wait 400"] {
 		run(&mut session, line);
 	}
 	session
