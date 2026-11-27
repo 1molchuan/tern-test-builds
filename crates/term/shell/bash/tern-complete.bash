@@ -4,8 +4,9 @@
 # Tab runs the completion bash would run for the word before the cursor: the
 # command's `complete -F` function (or its other `complete` actions), commands
 # in command position, file names otherwise. One candidate, or none, is left
-# to readline's own completion; with several, the common prefix is inserted,
-# the candidates go to the terminal as
+# to readline's own completion, as is an empty word right before another (the
+# cursor where a history search left it); with several, the common prefix is
+# inserted, the candidates go to the terminal as
 #
 #   ESC _ cmp;q;<json> ESC \
 #
@@ -327,6 +328,12 @@ __tern_cmp_put() {
 __tern_complete() {
 	local noop='"\C-x\C-_b": redraw-current-line' fallback="\"\\C-x\\C-_b\": $__tern_cmp_orig"
 	builtin bind "$fallback"
+	# An empty word right before another, as a history search (⌃R) leaves the
+	# cursor at the start of its match, is readline's: a pick would run into
+	# the word after it.
+	local next=${READLINE_LINE:READLINE_POINT:1} prev=''
+	(( READLINE_POINT )) && prev=${READLINE_LINE:READLINE_POINT-1:1}
+	[[ -n $next && $next != [[:blank:]] && ( -z $prev || $prev == [[:blank:]\;\|\&\(\)] ) ]] && return 0
 	__tern_cmp_candidates
 	local -i n=${#__tern_cmp_words[@]} i
 	(( n > 1 )) || return 0

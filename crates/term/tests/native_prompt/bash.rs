@@ -607,6 +607,55 @@ fn bash_titles_the_window_with_the_whole_line_typed() {
 	}
 }
 
+/// Tab after a history search keeps the line it found: the cursor rests at
+/// the start of the match, so Tern's list (command names for the empty word
+/// there) never opens, and readline's own completion has the key.
+#[test]
+fn bash_tab_after_a_history_search_keeps_the_found_line() {
+	for bash in bashes() {
+		let home = home_for("search-tab", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\nhistory -s 'echo found-it'\n");
+		let complete = [("TERN_COMPLETE".to_owned(), "1".to_owned())];
+		let mut term = start_plain(&bash, &home, &complete);
+		let up = wait_until(&mut term, PATIENCE, |term| prompt_after(term, None).is_some());
+		assert!(up, "{}: {}", bash.display(), dump(&term));
+		term.write(b"\x12echo f");
+		let found = wait_until(&mut term, PATIENCE, |term| {
+			screen_text(term).contains("search)`echo f': echo found-it")
+		});
+		assert!(found, "{}: {}", bash.display(), dump(&term));
+		term.write(b"\t\r");
+		let ran = wait_until(&mut term, PATIENCE, |term| {
+			screen_text(term)
+				.lines()
+				.any(|line| line.trim_end() == "found-it")
+		});
+		assert!(ran, "{}: {}", bash.display(), dump(&term));
+		let events = term.events();
+		assert!(
+			!events
+				.iter()
+				.any(|event| matches!(event, Event::Completion(_))),
+			"{}: asked for a list: {}",
+			bash.display(),
+			dump(&term)
+		);
+		let reported: Vec<_> = events
+			.into_iter()
+			.filter_map(|event| match event {
+				Event::CommandStarted { cmdline } => Some(cmdline),
+				_ => None,
+			})
+			.collect();
+		assert!(
+			matches!(reported.as_slice(), [line] if line.trim_end() == "echo found-it"),
+			"{}: reported {reported:?}: {}",
+			bash.display(),
+			dump(&term)
+		);
+	}
+}
+
 #[test]
 fn bash_completes_with_tab_whatever_its_version() {
 	for bash in bashes() {
