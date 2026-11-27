@@ -198,13 +198,11 @@ pub enum WelcomeIntro {
 	Shockwave,
 	/// A printhead printing braille.
 	DotMatrix,
-	/// A ripple through the dot field.
-	Halftone,
 }
 
 impl WelcomeIntro {
 	/// Every choice, in Settings' order.
-	pub const ALL: [Self; 4] = [Self::Random, Self::Shockwave, Self::DotMatrix, Self::Halftone];
+	pub const ALL: [Self; 3] = [Self::Random, Self::Shockwave, Self::DotMatrix];
 
 	/// Label for Settings.
 	pub const fn label(self) -> &'static str {
@@ -212,20 +210,18 @@ impl WelcomeIntro {
 			Self::Random => "Random",
 			Self::Shockwave => "Shockwave",
 			Self::DotMatrix => "Dot-matrix",
-			Self::Halftone => "Halftone",
 		}
 	}
 
 	/// The intro every chat opens with, or `None` for [`Self::Random`]
-	/// (each chat draws its own, [`random_intro`]; headless: Halftone, so a
+	/// (each chat draws its own, [`random_intro`]; headless: Shockwave, so a
 	/// scenario shoots the same pixels every run).
 	pub const fn fixed(self, headless: bool) -> Option<Intro> {
 		match self {
-			Self::Random if headless => Some(Intro::Halftone),
+			Self::Random if headless => Some(Intro::Shockwave),
 			Self::Random => None,
 			Self::Shockwave => Some(Intro::Shockwave),
 			Self::DotMatrix => Some(Intro::DotMatrix),
-			Self::Halftone => Some(Intro::Halftone),
 		}
 	}
 }

@@ -7,7 +7,6 @@
 // drawn in its viewBox units (`u`: 14 16 36 30, y down), placed by its middle
 // (`mc`, in q) and px per unit (`ms`).
 
-const OI_TAU: f32 = 6.2831853;
 // A glyph cell and a braille cell, px. Module constants: a function-local
 // constant `let` passed on through calls trips naga's override pass (the
 // MSL backend rejects the function).
@@ -347,35 +346,6 @@ fn oi_burst_braille(f: OiFrame, q: vec2f) -> vec4f {
 	return hc + c * (1.0 - hc.a);
 }
 
-// Halftone: a ripple swells the dot field into a halftone with the mark in
-// big dots; the dots spring back and fade into the plain field.
-fn oi_burst_halftone(f: OiFrame, q: vec2f) -> vec4f {
-	let t = f.t;
-	let pitch = 14.0;
-	// on the plain field's grid: dots 7px over the horizon, every 14px
-	let ci = vec2f(floor(q.x / pitch + 0.5), floor((q.y - 7.0) / pitch + 0.5));
-	let cq = vec2f(ci.x * pitch, ci.y * pitch + 7.0);
-	let d = length(vec2f(cq.x * 0.55, cq.y));
-	let r = 950.0 * pow(t, 1.25);
-	let z = (d - r) / 50.0;
-	let ring = exp(-z * z) * (1.0 - oi_step(0.6, 0.95, t));
-	let swept = oi_step(r, r - 80.0, d);
-	let n = oi_noise(vec2f(cq.x / 170.0 - t * 0.3, cq.y / 110.0));
-	let recoil = select(exp(-6.0 * (t - 0.85)) * cos(10.0 * (t - 0.85)), 1.0, t < 0.85);
-	let v = clamp(max(swept * (0.12 + 0.5 * n * n) * exp(-abs(cq.y) / 380.0) * recoil, ring), -0.12, 1.0);
-	var rad = mix(0.9, 6.4, v);
-	var col = mix(f.ink, oi_pal(f, atan2(cq.y, cq.x) / OI_TAU + t * 0.2), oi_sat(ring * 1.5));
-	var a = 0.5 * (1.0 - oi_step(0.95, 1.5, t));
-	let lv = oi_step(10.0, -10.0, oi_mark_sd(f, cq)) * (1.0 - f.fade)
-		* oi_step(r, r - 80.0, length(cq - f.mc) * 0.6);
-	if lv > 0.02 {
-		rad = max(rad, mix(0.9, 6.6, lv));
-		col = oi_mark_color(f, cq);
-		a = lv * max(oi_mark_in(f, cq), 0.5);
-	}
-	return vec4f(col, 1.0) * a * oi_cover(length(q - cq) - rad, f.px);
-}
-
 // The glyph band: clouds in the ink over the horizon, violet near its middle.
 fn oi_band_glyphs(f: OiFrame, q: vec2f) -> vec4f {
 	let s = OI_GLYPH;
@@ -412,7 +382,7 @@ fn oi_band_braille(f: OiFrame, q: vec2f) -> vec4f {
 }
 
 // The lockup mark filled with the medium, `p` px from the logo's middle (y
-// down): scanning glyph rows, flickering braille dots, pulsing halftone dots.
+// down): scanning glyph rows, flickering braille dots.
 fn oi_mark(f: OiFrame, p: vec2f, pattern: u32) -> vec4f {
 	let q = vec2f(p.x, -p.y);
 	let u = oi_unit(f, q);
@@ -429,16 +399,11 @@ fn oi_mark(f: OiFrame, p: vec2f, pattern: u32) -> vec4f {
 			let scan = step(0.42, oi_noise(vec2f(p.x / 3.0 - t * 5.0 + row * 7.0, row * 1.3)));
 			m = 0.35 + 0.65 * step(fract(p.y / 3.0), 0.55) * scan;
 		}
-		case 1u: {
+		default: {
 			let c = floor(p / 2.4);
 			let o = p - (c + 0.5) * 2.4;
 			let lit = step(0.45, oi_noise(c * 0.6 + vec2f(t * 3.0, 0.0)));
 			m = 0.3 + 0.7 * lit * oi_cover(length(o) - 0.75, f.px);
-		}
-		default: {
-			let c = floor(p / 3.0 + 0.5) * 3.0;
-			let pulse = 0.5 + 0.5 * sin((c.x - c.y) / 6.0 - t * 4.0);
-			m = 0.25 + 0.75 * oi_cover(length(p - c) - (0.4 + 0.9 * pulse), f.px);
 		}
 	}
 	return vec4f(oi_mark_color(f, q), 1.0) * m * cov;
@@ -479,11 +444,8 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 				case 0u: {
 					c = oi_burst_glyphs(f, q);
 				}
-				case 1u: {
-					c = oi_burst_braille(f, q);
-				}
 				default: {
-					c = oi_burst_halftone(f, q);
+					c = oi_burst_braille(f, q);
 				}
 			}
 		}
@@ -494,10 +456,9 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 				case 0u: {
 					c = oi_band_glyphs(f, q);
 				}
-				case 1u: {
+				default: {
 					c = oi_band_braille(f, q);
 				}
-				default: {}
 			}
 		}
 		default: {

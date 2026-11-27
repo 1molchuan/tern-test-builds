@@ -637,19 +637,16 @@ impl ChatWidth {
 pub enum Intro {
 	/// A ring of ASCII glyphs bursting over the pane, leaving glyph clouds
 	/// over the horizon.
+	#[default]
 	Shockwave,
 	/// A printhead printing braille hills, low hills staying over the
 	/// horizon.
 	DotMatrix,
-	/// A ripple swelling the dot field into a halftone, the plain dots
-	/// staying over the horizon.
-	#[default]
-	Halftone,
 }
 
 impl Intro {
 	/// Every intro.
-	pub const ALL: [Self; 3] = [Self::Shockwave, Self::DotMatrix, Self::Halftone];
+	pub const ALL: [Self; 2] = [Self::Shockwave, Self::DotMatrix];
 
 	/// The class Reader's regions carry for it (`omp-chat-reader.css` maps it
 	/// to `omp-intro()`'s medium).
@@ -657,7 +654,6 @@ impl Intro {
 		match self {
 			Self::Shockwave => "sf-intro-shockwave",
 			Self::DotMatrix => "sf-intro-dot-matrix",
-			Self::Halftone => "sf-intro-halftone",
 		}
 	}
 }

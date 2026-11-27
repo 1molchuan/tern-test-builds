@@ -23,7 +23,7 @@
 //!     fold_unfocused: true,
 //!     window_focused: true, phone: false, caption: "",
 //!     place: Place::default(), tags: Tags::default(), chat_width: ChatWidth::Standard,
-//!     intro: Intro::Halftone,
+//!     intro: Intro::Shockwave,
 //!     settings_window: false, native_editing: true, markdown_composer: false,
 //!     plain_links: false, run_code: true, native_output: true,
 //!     images: Some(images.clone()), images_version: images.revision() };

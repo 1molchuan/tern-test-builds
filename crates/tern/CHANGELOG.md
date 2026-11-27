@@ -39,6 +39,12 @@ versions (`src/changelog.rs`).
 
 - Remote sessions no longer freeze every few seconds when the host is reachable more than one direct way (such as over Tailscale and Cloudflare Mesh): the connection stays on one direct path instead of hopping between them and the relay
 
+### Removed
+
+#### omp & agent chats
+
+- The Halftone welcome intro (Settings › Appearance › Programs › Welcome intro); chats set to it open with a random intro
+
 ## 0.9.36
 
 ### Added

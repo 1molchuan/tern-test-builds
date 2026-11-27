@@ -1,22 +1,20 @@
 //! `omp-intro()`: omp's welcome intro as an `<image>`.
 //!
 //! `omp-intro(<pattern> <layer>, <ink>, <color>#{4} [, <x> <y> <width>,
-//! <clear> <sky>])` draws in one of three media (`glyphs`: ASCII cells,
-//! `braille`: braille dots, `halftone`: a halftone dot grid) one of three
-//! layers:
+//! <clear> <sky>])` draws in one of two media (`glyphs`: ASCII cells,
+//! `braille`: braille dots) one of three layers:
 //!
 //! - `burst`: the intro over the whole pane, the horizon at the tile's middle.
 //!   A wave crosses the pane in the medium (a ring of glyphs leaving clouds, a
-//!   printhead printing hills, a ripple swelling the dots) with omp's mark
-//!   large in it over the composer; the mark then shrinks into the lockup and
-//!   the rest dissolves. `-stencil-time` runs it: 0s to 1.75s (the mark lands
-//!   at 1.3s), after which it draws nothing. The geometry places it: the lockup
+//!   printhead printing hills) with omp's mark large in it over the composer;
+//!   the mark then shrinks into the lockup and the rest dissolves.
+//!   `-stencil-time` runs it: 0s to 1.75s (the mark lands at 1.3s), after
+//!   which it draws nothing. The geometry places it: the lockup
 //!   mark's middle (`x` right and `y` up from the horizon) and its image's
 //!   width (omp's 44-unit viewBox), the room from the horizon up to the
 //!   composer's top (`clear`) and to the pane's top (`sky`).
 //! - `band`: the sky that stays over the horizon after it, the horizon at the
-//!   tile's foot: drifting ASCII clouds, braille hills. `halftone` draws none
-//!   (its band is the plain dot field).
+//!   tile's foot: drifting ASCII clouds, braille hills.
 //! - `mark`: the lockup mark filled with the medium, the tile being omp's logo
 //!   image (the mark at its middle, 36 of its 44 units wide).
 //!
@@ -54,8 +52,6 @@ pub enum Pattern {
 	Glyphs,
 	/// Braille dots.
 	Braille,
-	/// A halftone dot grid.
-	Halftone,
 }
 
 impl Pattern {
@@ -64,7 +60,6 @@ impl Pattern {
 		match self {
 			Self::Glyphs => "glyphs",
 			Self::Braille => "braille",
-			Self::Halftone => "halftone",
 		}
 	}
 
@@ -73,7 +68,6 @@ impl Pattern {
 		match self {
 			Self::Glyphs => 0.0,
 			Self::Braille => 1.0,
-			Self::Halftone => 2.0,
 		}
 	}
 }
@@ -178,7 +172,6 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	let pattern = match css_grammar::ident_lower(input)?.as_str() {
 		"glyphs" => Pattern::Glyphs,
 		"braille" => Pattern::Braille,
-		"halftone" => Pattern::Halftone,
 		_ => return invalid("unknown omp-intro pattern"),
 	};
 	let layer = match css_grammar::ident_lower(input)?.as_str() {

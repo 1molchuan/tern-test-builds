@@ -150,7 +150,7 @@ fn serialization_round_trips() {
 		"perimeter-gradient(12px, 0.25, red, blue 50%, red)",
 		"omp-intro(glyphs burst, red, #ed4abf, #9b4dff, #5ad8e6, #3b6cff, -46px 128px 52px, 69px \
 		 412px)",
-		"omp-intro(halftone mark, rgba(0, 0, 0, 0.2), red, red, red, red)",
+		"omp-intro(braille mark, rgba(0, 0, 0, 0.2), red, red, red, red)",
 	] {
 		round_trip(P::BackgroundImage, css);
 	}
