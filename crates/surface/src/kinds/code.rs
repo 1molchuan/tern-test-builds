@@ -78,8 +78,9 @@
 //! every line keeps its highlighted spans, so rows mounted later, rows re-shown
 //! after scrolling, and unchanged lines of a streaming text paint at once
 //! without waiting for the next job. A changed text is lexed again from the
-//! last checkpoint at or above its first changed line ([`Hl::edit`]), so each
-//! update of a streaming text costs the lines it touched, not the whole text.
+//! last checkpoint at or above its first changed line, or above the first line
+//! whose spans have not landed yet ([`Hl::edit`]), so each update of a
+//! streaming text costs the lines it touched, not the whole text.
 //!
 //! A row draws at most [`LINE_BYTES`] of its line ([`drawn`]); a longer
 //! line ends in `span.sf-elided` counting the characters left out, and is
@@ -296,8 +297,9 @@ impl Hl {
 
 	/// Highlights the new text `source` of a [`Self::source`] highlight (same
 	/// grammar) whose rows from `changed` on changed: lexing resumes at the
-	/// last checkpoint at or above `changed`, as far ahead as before; the
-	/// lines above keep their spans.
+	/// last checkpoint at or above `changed` and the first line whose spans
+	/// have not landed, as far ahead as before; the lines above keep their
+	/// spans.
 	pub fn edit(
 		&mut self,
 		grammar: Grammar,
@@ -308,7 +310,10 @@ impl Hl {
 		if let Some(job) = self.job.take() {
 			self.marks.pull(&job);
 		}
-		self.lex(grammar, source, rows, changed);
+		// The dropped job's checkpoints can lie past lines whose spans it
+		// published but no poll landed (the text changed again first):
+		// resuming there would leave those lines plain for good.
+		self.lex(grammar, source, rows, changed.min(self.next[0]));
 	}
 
 	/// Starts a job lexing `rows` from the last checkpoint at or above
@@ -2131,5 +2136,31 @@ mod tests {
 		hl.edit(g, text, rows, changed);
 		assert!(hl.next[0] > changed / 2, "lexing restarted at line {}", hl.next[0]);
 		assert!(hl.next[0] <= changed);
+	}
+
+	#[test]
+	fn an_edit_before_a_poll_relexes_the_lines_that_never_landed() {
+		let mut ui = Ui::<()>::new();
+		let mut s = CodeState::default();
+		let text = (0..40)
+			.map(|i| format!("let v{i} = {i};\n"))
+			.collect::<String>();
+		s.set_text(&text);
+		let g = Grammar::Name(String::from("rust"));
+		s.hl = Some(Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges(), FIRST_LINES));
+		// The job publishes every line and a checkpoint past the first 32,
+		// but the text streams on before a poll lands them.
+		stencil_highlight::settle();
+		let changed = s.set_text(&format!("{text}let tail")).expect("changed");
+		let (text, rows) = (Arc::clone(&s.text), s.drawn_ranges());
+		let hl = s.hl.as_mut().expect("kept");
+		hl.edit(g, text, rows, changed);
+		let epoch = hl.generation();
+		stencil_highlight::settle();
+		while step(&mut ui, &mut s, epoch) {}
+		let plain: Vec<usize> = (0..s.lines.len())
+			.filter(|&i| s.lines[i].spans.is_none())
+			.collect();
+		assert!(plain.is_empty(), "lines {plain:?} never got spans");
 	}
 }

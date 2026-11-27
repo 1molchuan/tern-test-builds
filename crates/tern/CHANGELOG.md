@@ -56,6 +56,7 @@ versions (`src/changelog.rs`).
 
 - omp's composer bar no longer shows the branch twice after you restart omp in the same pane
 - A file an agent writes no longer flashes between plain and colored text while a long line streams in
+- Code an agent streams in (such as omp's eval cells) no longer stays uncolored in its first lines
 - On iPhone and Android, agent chats no longer leave a wide blank gap under file reads and other tool calls
 
 #### Remote
