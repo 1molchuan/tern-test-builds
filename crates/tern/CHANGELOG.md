@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer crashes when you hover or Ctrl/⌘-point at text next to a non-breaking or full-width space
 - Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
 

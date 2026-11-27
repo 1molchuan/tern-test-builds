@@ -1672,9 +1672,12 @@ pub fn link_at(
 	}
 	let s = text.text(range.clone());
 	let local = at - range.start;
+	// Past the whitespace char itself: NBSP and the ideographic space are
+	// wider than one byte.
 	let start = s[..local]
-		.rfind(char::is_whitespace)
-		.map_or_default(|i| i + 1);
+		.char_indices()
+		.rfind(|&(_, c)| c.is_whitespace())
+		.map_or_default(|(i, c)| i + c.len_utf8());
 	let end = s[local..]
 		.find(char::is_whitespace)
 		.map_or(s.len(), |i| local + i);
@@ -2210,5 +2213,23 @@ mod tests {
 			}))
 		);
 		assert_eq!(link_at(&text, 62), None);
+	}
+
+	#[test]
+	fn links_after_multibyte_whitespace() {
+		let path = |path: &str| OpenTarget::Path {
+			path:     path.into(),
+			line:     None,
+			col:      None,
+			fragment: None,
+		};
+		// U+00A0 (2 bytes) and U+3000 (3 bytes) are whitespace: the word
+		// starts after the whole char, not one byte into it.
+		let text = rope("ab\u{a0}cd.rs\n");
+		assert_eq!(link_at(&text, 5), Some((4..9, path("cd.rs"))));
+		let text = rope("见\u{3000}src/main.rs\n");
+		assert_eq!(link_at(&text, 8), Some((6..17, path("src/main.rs"))));
+		let text = rope("x\u{3000}\u{a0}\n");
+		assert_eq!(link_at(&text, 4), None);
 	}
 }

@@ -108,7 +108,8 @@ impl Link {
 /// `/^(.*\bcode:?\s+)([A-Za-z0-9][A-Za-z0-9-]{3,})\s*$/s`).
 fn device_code(message: &str) -> Option<(&str, &str)> {
 	let text = message.trim_end();
-	let start = text.rfind(char::is_whitespace)? + 1;
+	let (i, space) = text.char_indices().rfind(|&(_, c)| c.is_whitespace())?;
+	let start = i + space.len_utf8();
 	let (lead, code) = text.split_at(start);
 	let valid = code.len() >= 4
 		&& code.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -274,6 +275,8 @@ mod tests {
 		assert_eq!(device_code("Enter the passcode: ABCD-1234"), None);
 		assert_eq!(device_code("Enter code: AB1"), None);
 		assert_eq!(device_code("Enter code: -ABCD"), None);
+		assert_eq!(device_code("Enter code:\u{a0}3F9C7Q"), Some(("Enter code:\u{a0}", "3F9C7Q")));
+		assert_eq!(device_code("Enter code\u{3000}3F9C7Q"), Some(("Enter code\u{3000}", "3F9C7Q")));
 	}
 
 	#[test]
