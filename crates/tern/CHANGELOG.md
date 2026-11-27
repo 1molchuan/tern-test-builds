@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
 
+### Changed
+
+#### omp & agent chats
+
+- omp's call panel (`/live`) shows your voice as a moving wave in the call's color, what it hears as a caption, and a breathing status dot
+
 ### Fixed
 
 #### omp & agent chats

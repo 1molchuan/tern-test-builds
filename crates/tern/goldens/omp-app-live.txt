@@ -1,0 +1,8 @@
+# omp's /live call panel in the composer's place: the voice as a wave meter in the phase's tone, then the phase beside Mute and End call; the speaking phase adds the caption.
+ready
+surface-play "goldens/fixtures/omp-app-live.jsonl" until s:1#1
+wait 600
+shot omp-app-live
+surface-play "goldens/fixtures/omp-app-live.jsonl" from s:1#1
+wait 600
+shot omp-app-live-speaking

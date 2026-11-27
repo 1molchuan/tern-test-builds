@@ -940,17 +940,75 @@
 	}
 }
 
-/* ---------- live call panel */
-.sf-row[data-role='omp.app.live.level'] {
-	gap: 10px;
+/* ---------- live call panel: the call's voice as a wave in the phase's tone (the meter's
+   painted bars), the user's words under it as a caption, then the phase beside Mute and End
+   call. The face takes a breath of the tone at its top; the phase's dot breathes while the
+   call listens or speaks */
+.sf-card[data-role='omp.app.live'] {
+	background-image: linear-gradient(
+		to bottom,
+		color-mix(in oklab, var(--tc, var(--accent)) 7%, transparent),
+		transparent 75%
+	);
 }
-.sf-row[data-role='omp.app.live.level'] > .sf-meter {
-	flex: 1 1 0;
+.sf-meter[data-role='omp.app.live.wave'] {
+	margin: 6px 0 2px;
+	.sf-mt-wave {
+		height: 48px;
+	}
+}
+.sf-text[data-role='omp.app.live.transcript'] {
+	font: 400 13px/18px var(--sans);
+	text-align: center;
+	.sf-t-accent {
+		color: var(--t2);
+	}
+}
+.sf-card[data-role='omp.app.live']
+	.sf-row[data-role='omp.actions']
+	> :is(.sf-spinner, [data-role='omp.app.live.phase']) {
+	font: 500 12.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	text-transform: capitalize;
+}
+.sf-row[data-role='omp.app.live.phase'] {
+	gap: 8px;
+}
+/* the phase's glyph is the terminal's; here a dot in the tone with a soft halo */
+.sf-text[data-role='omp.app.live.dot'] {
+	flex: none;
+	width: 7px;
+	height: 7px;
+	margin-left: 2px;
+	overflow: hidden;
+	border-radius: 50%;
+	font-size: 0;
+	color: transparent;
+	background: var(--tc, var(--t3));
+	box-shadow: 0 0 0 3px color-mix(in oklab, var(--tc, var(--t3)) 18%, transparent);
+}
+.sf-card[data-role='omp.app.live']:is([data-tone='success'], [data-tone='accent'])
+	.sf-text[data-role='omp.app.live.dot'] {
+	animation: omp-live-breathe 0.8s var(--ease) infinite alternate;
+}
+@keyframes omp-live-breathe {
+	from {
+		opacity: 1;
+		transform: scale(1);
+	}
+	to {
+		opacity: 0.55;
+		transform: scale(0.85);
+	}
+}
+.sf-still .sf-text[data-role='omp.app.live.dot'] {
+	animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.sf-row[data-role='omp.app.confirm'],
-	[data-role^='omp.setup.'] {
+	[data-role^='omp.setup.'],
+	.sf-text[data-role='omp.app.live.dot'] {
 		animation: none;
 	}
 	:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'],
