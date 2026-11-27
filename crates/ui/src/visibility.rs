@@ -30,6 +30,12 @@
 //! Transforms are ignored: boxes are placed by layout offsets and scroll
 //! alone (element extension transforms, such as `stencil-effects`'
 //! `-stencil-follow`, move content at paint only).
+//!
+//! Inside a host layout batch ([`Document::begin_layout_batch`]) a check
+//! only reveals: what a provisional layout puts out of reach (a pane
+//! resized, before its fits settle) stays laid out until the batch commits
+//! ([`commit_batch`]), rather than dropping its layout to rebuild it a round
+//! later.
 
 use smallvec::SmallVec;
 use stencil_hash::HashMap;
@@ -86,6 +92,9 @@ pub struct Visibility {
 	pub auto:       bool,
 	/// First real measurement belongs to the current host layout batch.
 	measuring:      bool,
+	/// Out of reach during the current host layout batch, kept laid out
+	/// until it commits ([`VisibilityState::deferred`]).
+	deferred:       bool,
 	/// Listed in [`VisibilityState::auto`].
 	listed:         bool,
 	/// Keys an entry of [`VisibilityState::found`].
@@ -118,6 +127,9 @@ pub struct VisibilityState {
 	pub lazy:    bool,
 	/// Auto boxes taking their first real measurement in the host batch.
 	measuring:   Vec<NodeId>,
+	/// Auto boxes a check in the host batch would have skipped: the commit
+	/// judges them again ([`commit_batch`]).
+	deferred:    Vec<NodeId>,
 	/// The `auto` elements a whole walk from a moved box reached (not
 	/// descending into skipped contents), by box: valid until a child list,
 	/// `auto` or skipped state the walk depends on changes ([`restructured`]).
@@ -164,6 +176,7 @@ impl Default for VisibilityState {
 			touched:   Vec::new(),
 			lazy:      true,
 			measuring: Vec::new(),
+			deferred:  Vec::new(),
 			found:     HashMap::default(),
 			scratch:   Scratch::default(),
 			geometry:  Geometry::default(),
@@ -176,6 +189,12 @@ impl VisibilityState {
 	/// Whether a [`check`] has anything to look at.
 	pub const fn pending(&self) -> bool {
 		self.dirty || !self.moved.is_empty() || !self.touched.is_empty()
+	}
+
+	/// Whether the host batch holds skips back until it commits
+	/// ([`commit_batch`]).
+	pub const fn deferring(&self) -> bool {
+		!self.deferred.is_empty()
 	}
 
 	/// Box `id` moved, resized or scrolled: the next [`check`] looks inside
@@ -713,18 +732,33 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 		|| (!v.skipped && touches(rect, place.clip.far))
 		|| focus.holds(doc, id);
 	if relevant == v.skipped {
+		if !relevant && doc.layout_batch != 0 {
+			if !v.deferred {
+				doc.nodes[id].visibility.deferred = true;
+				doc.visibility.deferred.push(id);
+			}
+			return false;
+		}
 		set_skipped(doc, id, !relevant);
 		return true;
 	}
 	false
 }
 
-/// Releases first-measurement boxes only after the host committed their
-/// fitted geometry; offscreen boxes can now use those remembered sizes.
-pub fn commit_measurements(doc: &mut Document) {
+/// Releases what the host batch held back once it committed its fitted
+/// geometry: first-measurement boxes (offscreen ones can now use their
+/// remembered sizes) and boxes kept laid out though out of reach. The next
+/// check judges both again.
+pub fn commit_batch(doc: &mut Document) {
 	for id in std::mem::take(&mut doc.visibility.measuring) {
 		if doc.contains(id) {
 			doc.nodes[id].visibility.measuring = false;
+			doc.visibility.moved(id);
+		}
+	}
+	for id in std::mem::take(&mut doc.visibility.deferred) {
+		if doc.contains(id) {
+			doc.nodes[id].visibility.deferred = false;
 			doc.visibility.moved(id);
 		}
 	}
@@ -985,6 +1019,34 @@ mod tests {
 		assert_eq!(holds(&d, plain[0]), Holds::No);
 		assert!(lead_to(&mut d, lead, 3000));
 		assert!(d.node(late).layout.has_box && items.iter().all(|&i| d.skips_contents(i)));
+	}
+
+	#[test]
+	fn a_batch_moving_content_out_of_reach_and_back_keeps_its_layout() {
+		let (mut d, lead, _, _, items) = groups(8);
+		let first = items[0];
+		let content = d.node(first).children[0];
+		assert!(!d.skips_contents(first) && d.node(content).layout.has_box);
+
+		// A provisional layout pushes the item far out of reach; the next,
+		// before the commit, brings it back: it never drops its layout.
+		d.begin_layout_batch();
+		d.set_style(lead, "height:3000px");
+		d.flush();
+		assert!(!d.skips_contents(first), "kept laid out until the commit");
+		assert!(d.node(content).layout.has_box);
+		d.set_style(lead, "height:3px");
+		d.flush();
+		d.end_layout_batch();
+		assert!(!d.skips_contents(first) && d.node(content).layout.has_box);
+
+		// Still out of reach when the batch commits: skipped then.
+		d.begin_layout_batch();
+		d.set_style(lead, "height:3000px");
+		d.flush();
+		assert!(!d.skips_contents(first));
+		d.end_layout_batch();
+		assert!(d.skips_contents(first) && !d.node(content).layout.has_box);
 	}
 
 	#[test]

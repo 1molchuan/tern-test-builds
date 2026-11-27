@@ -472,7 +472,10 @@ impl Document {
 
 	/// Whether the frame has style/layout, visibility or measurement work.
 	pub fn frame_layout_pending(&self) -> bool {
-		self.needs_flush() || self.visibility.pending() || !self.item_measurements.is_empty()
+		self.needs_flush()
+			|| self.visibility.pending()
+			|| self.visibility.deferring()
+			|| !self.item_measurements.is_empty()
 	}
 
 	/// Commits the outermost host layout transaction and measures its final
@@ -492,7 +495,7 @@ impl Document {
 		}
 		let before = self.generation();
 		self.flush();
-		crate::visibility::commit_measurements(self);
+		crate::visibility::commit_batch(self);
 		self.flush();
 		crate::anchor::adjust(self);
 		self.generation() != before
