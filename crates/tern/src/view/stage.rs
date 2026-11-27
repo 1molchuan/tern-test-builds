@@ -3675,6 +3675,16 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
+	// A `doc` being edited (an omp plan) holds the keys until Escape or a
+	// press outside ends the editing: a frame arriving meanwhile must not
+	// take them back, which would end it.
+	if app
+		.stage
+		.surfaces(id)
+		.is_some_and(|views| views.doc_editing(&app.ui))
+	{
+		return;
+	}
 	// A chat's tray holds the keys once omp moved them there; a key it
 	// leaves hands them back ([`super::surface::tray_key`]).
 	if app

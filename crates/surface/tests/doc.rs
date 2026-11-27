@@ -135,6 +135,21 @@ fn an_edit_sends_one_change_after_typing_pauses() {
 }
 
 #[test]
+fn a_double_click_edits_without_selecting_a_word() {
+	let mut pane = Pane::new();
+	show(&mut pane, json!({"text": "Hello world", "edit": true}));
+	let at = text_start(&mut pane);
+	pane.press(at, 1);
+	pane.release(at);
+	pane.press(at, 2);
+	// What a copy on select would take as the second press lifts.
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "");
+	pane.release(at);
+	let evs = events(&mut pane);
+	assert_eq!(named(&evs, "editing").len(), 1, "{evs:?}");
+}
+
+#[test]
 fn a_mermaid_fence_draws_its_diagram_and_its_source_while_editing() {
 	let mut pane = Pane::new();
 	let text = "Flow\n\n```mermaid\ngraph LR\n  A --> B\n```\n";

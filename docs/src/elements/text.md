@@ -550,12 +550,12 @@ selection; keys go to the program as usual. A mermaid fence draws as its diagram
 Source toggle and Copy); editing shows its source.
 
 **Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
-the caret at the double-clicked point (`.editing`, an `editing` event). While editing, the doc has the keyboard as
-a focused web page in a chat does: typing, arrows, ⌫, Enter, undo and redo, select all, copy, cut and paste (Tern's
-Paste pastes into it), IME composition and the editor's formatting chords. Escape ends the editing and never
-reaches the program; so does a press outside the doc. Tern's own chords (the palette, tabs) still work. The edits
-reach the program as `change` events carrying the whole new source, 300 ms after typing pauses and at once when
-editing ends.
+the caret at the double-clicked point (`.editing`, an `editing` event); it selects no word on the way. While
+editing, the doc has the keyboard as a focused web page in a chat does: typing, arrows, ⌫, Enter, undo and redo,
+select all, copy, cut and paste (Tern's Paste pastes into it), IME composition and the editor's formatting chords.
+Escape ends the editing and never reaches the program; so does a press outside the doc. Tern's own chords (the
+palette, tabs) still work. The edits reach the program as `change` events carrying the whole new source, 300 ms
+after typing pauses and at once when editing ends.
 
 **Comments** (`comment: true`). A non-empty selection held still for 300 ms shows a small glass bubble above it
 with a Comment button. Comment opens a draft card in the margin at the selection's line with a focused field

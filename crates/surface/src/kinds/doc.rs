@@ -14,7 +14,8 @@
 //! diagram, as an `md` node draws it (its Source toggle and Copy too).
 //!
 //! **Editing** (`edit`). A double click makes the root an edit context
-//! with the caret at the point (`.editing`, an `editing` event) and gives
+//! with the caret at the point (`.editing`, an `editing` event; its second
+//! press selects no word) and the mermaid fences their source, and gives
 //! it the keyboard: typing, IME composition, the editor's keymap, undo and
 //! redo ([`history`]), paste and copy all reach it. The caret and the
 //! selection are drawn in `div.sf-doc-over` from the editor's geometry, the
@@ -1018,6 +1019,13 @@ fn press<A: HasUi>(
 		}
 		hide_bubble(ui, live);
 		if !live.editing {
+			// The second press of a double click starts editing on its
+			// release ([`dblclick`]): it selects no word (nothing for a
+			// copy on select to take) and focus stays where it is.
+			if live.edit && ev.clicks == 2 && ev.button == PointerButton::Primary {
+				ev.prevent();
+				return Vec::new();
+			}
 			// A phone's long press selects the word under it and offers
 			// the bubble; the pane's own long-press sheet stays shut.
 			if phone && ev.button == PointerButton::Secondary {
