@@ -12,7 +12,7 @@ use crate::{
 	session::hosts,
 	settings::{
 		self, AutoSave, BrowserData, ConfirmClose, CrossSessionClick, FocusEdge, FrameRate,
-		LinkClick, LinkTarget, Msaa, NewBlocks, Permission, TabDir,
+		LinkClick, LinkTarget, Msaa, NewBlocks, Permission, SplitDir, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -123,6 +123,22 @@ pub fn general(app: &mut Tern) {
 		],
 		|s| s.new_blocks,
 		|s, v| s.new_blocks = v,
+	);
+	segmented(
+		app,
+		sec,
+		"Place new blocks",
+		&format!(
+			"Where blocks opened beside the focused one go: {}, files, browsers and agents. Where \
+			 they fit fills the tab side by side first, then in rows. {} and {} always split right \
+			 and down.",
+			key(Command::NewShellBlock, "cmd+shift+t"),
+			key(Command::SplitRight, "cmd+d"),
+			key(Command::SplitDown, "cmd+shift+d")
+		),
+		&[(SplitDir::Auto, "Where they fit"), (SplitDir::Right, "Right"), (SplitDir::Below, "Below")],
+		|s| s.new_splits,
+		|s, v| s.new_splits = v,
 	);
 	segmented(
 		app,

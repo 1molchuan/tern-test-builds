@@ -25,8 +25,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
-	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar, TabDir,
-	acp_var, pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
+	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
+	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
 };
 use stencil_kit::cell::CellAdjust;
 use stencil_macros::Sides;
@@ -706,6 +706,10 @@ pub struct Settings {
 	/// What new tabs and splits open (⌘T, ⌘D, ⇧⌘D…): a shell, the agent
 	/// command, or a chooser asking which block.
 	pub new_blocks:              NewBlocks,
+	/// Where blocks opened beside the focused one go (Settings › General ›
+	/// Place new blocks): where the tab has room, or always right of or
+	/// below it (`Session::placement`).
+	pub new_splits:              SplitDir,
 	/// Where New agent block opens the agent.
 	pub agent_placement:         AgentPlacement,
 	/// What a press on another session's tab does.
@@ -1106,6 +1110,7 @@ impl Default for Settings {
 			new_tabs:                TabDir::default(),
 			start_folder:            String::new(),
 			new_blocks:              NewBlocks::default(),
+			new_splits:              SplitDir::default(),
 			agent_placement:         AgentPlacement::default(),
 			cross_session_click:     CrossSessionClick::default(),
 			share_sessions:          true,

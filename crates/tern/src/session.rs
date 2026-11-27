@@ -71,7 +71,7 @@ use crate::{
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, PaneHeaders,
-		Permission, Settings, TabDir, TabOrientation, ThemePref,
+		Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
 	view::woken::{Source, Woken},
 };
@@ -2113,16 +2113,19 @@ impl Session {
 	}
 
 	/// Where automatic placement puts a new pane in the active tab, focused
-	/// on leaf `focus`: [`Node::placement`] with [`ROOM`] at the
-	/// interface's zoom; right of `focus` until the view first measures the
-	/// stage.
+	/// on leaf `focus`: joining `focus`'s row or column when
+	/// [`Settings::new_splits`] picks a side, else [`Node::placement`] with
+	/// [`ROOM`] at the interface's zoom (right of `focus` until the view
+	/// first measures the stage).
 	fn placement(&self, focus: u64) -> Placement {
-		match self.tab() {
-			Some(tab) if self.stage_size.w > 1.0 => {
+		match (self.settings.new_splits, self.tab()) {
+			(SplitDir::Right, _) => Placement::Join(focus, Axis::Row),
+			(SplitDir::Below, _) => Placement::Join(focus, Axis::Column),
+			(SplitDir::Auto, Some(tab)) if self.stage_size.w > 1.0 => {
 				let zoom = f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT);
 				tab.root.placement(self.stage_size, ROOM * zoom, focus)
 			},
-			_ => Placement::Split(focus, Axis::Row),
+			(SplitDir::Auto, _) => Placement::Split(focus, Axis::Row),
 		}
 	}
 

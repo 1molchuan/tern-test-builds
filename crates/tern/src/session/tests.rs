@@ -444,6 +444,26 @@ fn blocks_beside_go_where_the_tab_has_room_at_the_interface_zoom() {
 }
 
 #[test]
+fn blocks_beside_go_the_side_place_new_blocks_picks_whatever_the_room() {
+	let mut s = session();
+	s.stage_size = stencil_math::Size::new(1400.0, 1500.0);
+	let shell = s.focus_id().expect("a pane");
+	let rect = |x, y, w, h| layout::Rect { x, y, w, h };
+	let panes = |s: &Session| s.tab().expect("a tab").root.layout(layout::FULL).0;
+	// Too narrow for halves side by side: Where they fit would go below.
+	s.settings.new_splits = SplitDir::Right;
+	let right = s.new_browser("", file::Where::Beside);
+	assert_eq!(panes(&s), [(shell, rect(0.0, 0.0, 0.5, 1.0)), (right, rect(0.5, 0.0, 0.5, 1.0))]);
+	s.settings.new_splits = SplitDir::Below;
+	let below = s.new_browser("", file::Where::Beside);
+	assert_eq!(panes(&s), [
+		(shell, rect(0.0, 0.0, 0.5, 1.0)),
+		(right, rect(0.5, 0.0, 0.5, 0.5)),
+		(below, rect(0.5, 0.5, 0.5, 0.5)),
+	]);
+}
+
+#[test]
 fn what_a_program_says_it_does_marks_it_out_of_sight_in_place_of_its_notices() {
 	/// A completion notification (OSC 99, its type `completion`
 	/// base64-encoded as kitty's protocol has it).

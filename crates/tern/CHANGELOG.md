@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Place new blocks setting (Settings › General › Tabs and splits): new blocks open always to the right, always below, or where they fit
 - Plugins can leave Copy out of a context menu with `{ id = "copy", hidden = true }` in `actions.menu`; any menu item with `hidden = true` is left out
 
 ### Changed

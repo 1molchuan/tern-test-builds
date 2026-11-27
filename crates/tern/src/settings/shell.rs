@@ -82,6 +82,22 @@ pub enum TabDir {
 	Home,
 }
 
+/// Where blocks opened beside the focused one go ([`Settings::new_splits`]):
+/// New shell block, files, browsers, agents, parked blocks dealt back. Split
+/// right and Split down (⌘D, ⇧⌘D) always go their own way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitDir {
+	/// Where the tab has room ([`crate::layout::Node::placement`]): side by
+	/// side first, then in rows.
+	#[default]
+	Auto,
+	/// Right of the focused block, its row sharing the width evenly.
+	Right,
+	/// Below the focused block, its column sharing the height evenly.
+	Below,
+}
+
 /// The mouse pointer over terminals ([`Settings::pointer_shape`]), kitty's
 /// `default_pointer_shape`; links a click opens show the hand either way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,7 +293,8 @@ impl NewBlocks {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentPlacement {
-	/// In a split on the focused pane's right.
+	/// In a split beside the focused pane, where [`Settings::new_splits`]
+	/// puts it.
 	#[default]
 	Split,
 	/// In place of the tab's only pane when that is a shell idle at its
