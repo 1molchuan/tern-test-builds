@@ -93,7 +93,8 @@ use super::{
 	transport::{self, Claim, Listener},
 	wire::{
 		self, ClientInfo, ClientKind, DecodeError, Depth, Event, Events, Handover, Inspect, PaneInfo,
-		PaneState, PluginLaunch, ProcessInfo, Reply, Request, Route, Spawn, State, Until,
+		PaneState, PluginLaunch, ProcessInfo, Reply, Request, ResumeRecord, Route, Spawn, State,
+		Until,
 	},
 };
 use crate::{
@@ -986,6 +987,7 @@ impl Daemon {
 			saves: Saves {
 				store,
 				dirty: false,
+				resume_dirty: false,
 				relaid: false,
 				stored: false,
 				saved_at: None,
@@ -1625,11 +1627,14 @@ impl Daemon {
 		self.saves.dirty = true;
 		pane.state_dirty = true;
 		pane.wrote_at = Instant::now();
-		let (events, hooks, observed) = answer(id, pane);
+		let (events, hooks, observed, resume_changed) = answer(id, pane);
 		// Nobody hears of a mirror: its program is the tmux pane's.
 		let (events, hooks, observed) = if shadow {
 			(Vec::new(), Vec::new(), None)
 		} else {
+			if resume_changed {
+				self.saves.resume_dirty = true;
+			}
 			(events, hooks, observed)
 		};
 		if let Some((state, new_prompt)) = observed {
@@ -1835,7 +1840,46 @@ impl Daemon {
 				self.follow_dir(id);
 			}
 		}
+		self.check_resumes();
 		self.tmux_sweep();
+	}
+
+	/// Monitors OSC 7577 owning processes on every pane: records the timestamp
+	/// when an owner first exits (or its pid is reused) and removes the record
+	/// once [`state::RESUME_EXIT_GRACE_MS`] has elapsed so shutdown-race exits
+	/// still resume while user exits clear automatically.
+	fn check_resumes(&mut self) {
+		let now = state::unix_now_ms();
+		let mut pruned_any = false;
+		for pane in self.panes.values_mut() {
+			if pane.shadow.is_some() || pane.resume.is_empty() {
+				continue;
+			}
+			let mut changed = false;
+			for record in &mut pane.resume {
+				if record.exited_at_ms.is_none() && !process::same_alive(record.pid, record.started) {
+					record.exited_at_ms = Some(now);
+					pane.state_dirty = true;
+					self.saves.dirty = true;
+				}
+			}
+			let before = pane.resume.len();
+			pane.resume.retain(|record| {
+				record
+					.exited_at_ms
+					.is_none_or(|at| now.saturating_sub(at) < state::RESUME_EXIT_GRACE_MS)
+			});
+			if pane.resume.len() != before {
+				changed = true;
+			}
+			if changed {
+				pane.state_dirty = true;
+				pruned_any = true;
+			}
+		}
+		if pruned_any {
+			self.saves.resume_dirty = true;
+		}
 	}
 
 	/// Follows a tmux client in front of pane `id`'s shell into the
@@ -1989,6 +2033,7 @@ impl Daemon {
 		if exits.is_empty() {
 			return;
 		}
+		self.check_resumes();
 		self.saves.dirty = true;
 		for (pane, status) in exits {
 			self.prompts.close(pane);
@@ -2107,7 +2152,7 @@ impl Daemon {
 				let output = self
 					.panes
 					.values()
-					.filter(|pane| matches!(pane.handles.handle, Some(Handle::Omp { .. })))
+					.filter(|pane| matches!(pane.handles.handle, Some(Handle::Omp(_))))
 					.map(|pane| pane.wrote_at);
 				let decision = super::keepalive::decide(Instant::now(), output, None);
 				let _ = reply.send(decision);
@@ -3242,6 +3287,19 @@ impl Daemon {
 	/// When the block type is unknown here, or the pseudoterminal or the
 	/// program cannot start.
 	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), String> {
+		self.start_with(spawn, identity, window, None)
+	}
+
+	/// Like [`Self::start`], optionally passing a private one-time
+	/// `TERN_RESUME_FILE` for a restored shell pane to execute at its first
+	/// prompt.
+	fn start_with(
+		&mut self,
+		spawn: &Spawn,
+		identity: Identity,
+		window: String,
+		resume_file: Option<&Path>,
+	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		if let Some(launch) = &spawn.plugin {
 			return self.start_block(spawn, launch, identity, window);
@@ -3290,6 +3348,12 @@ impl Daemon {
 			let shown = self.shown_prompt().clone();
 			env.extend(self.prompts.prepare(spawn.pane, &shown));
 		}
+		if let Some(path) = resume_file {
+			env.push((
+				String::from(stencil_term::resume::RESUME_FILE_ENV),
+				path.to_string_lossy().into_owned(),
+			));
+		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		// The pane keeps `args` as written: a restore reads them back.
 		let run = state::own_acp(&program, &args);
@@ -3329,6 +3393,7 @@ impl Daemon {
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env:          base_env.as_deref(),
 			env:               &env,
+			resume:            !stencil_sys::user::is_elevated(),
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
 		let spawned = Terminal::spawn_with(
@@ -3365,6 +3430,8 @@ impl Daemon {
 			wrote_at: Instant::now(),
 			window,
 			handles: HandleTracker::new(),
+			resume: Vec::new(),
+			resume_file: None,
 			typed: None,
 			plugin: None,
 			inbox: None,
@@ -3544,17 +3611,23 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// directory changed or the shell reported its state, the last state
 /// reported and whether a new prompt came ([`Observed`]). What the program
 /// asks of its user goes to the pane's [`Attention`].
-fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
-	let term = &mut pane.term;
+fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool) {
+	let events = pane.term.events();
 	let mut heard = Vec::new();
 	let mut hooks = Vec::new();
 	let mut observed: Observed = None;
 	// Its state or a surface changed: the approval it waits on is read
 	// again once the events are through.
 	let mut asked = false;
-	for event in term.events() {
+	let mut resume_changed = false;
+	for event in events {
 		match shell_events::classify_event(event) {
 			ShellEvent::HandleVar(var) => pane.handles.apply_var(var),
+			ShellEvent::Resume(report) => {
+				if apply_resume_report(pane, report) {
+					resume_changed = true;
+				}
+			},
 			ShellEvent::CommandStarted { cmdline } => {
 				pane.handles.command_started();
 				pane.cut_off = None;
@@ -3562,9 +3635,10 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				if let Some(typed) = pane.typed.take()
 					&& !typed.held.is_empty()
 				{
-					term.write(&typed.held);
+					pane.term.write(&typed.held);
 				}
-				let cwd = term
+				let cwd = pane
+					.term
 					.screen()
 					.cwd()
 					.map(|dir| dir.to_string_lossy().into_owned());
@@ -3580,15 +3654,26 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 					pane.cut_off = (!quit).then(|| (line.clone(), handle));
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
 				}
+				// Check whether any OSC 7577 owner exited with this command
+				// (entering the grace window rather than clearing immediately).
+				let now = state::unix_now_ms();
+				for record in &mut pane.resume {
+					if record.exited_at_ms.is_none() && !process::same_alive(record.pid, record.started)
+					{
+						record.exited_at_ms = Some(now);
+					}
+				}
 			},
-			ShellEvent::ClipboardRead(request) => term.respond(|s| s.clipboard_read_denied(&request)),
+			ShellEvent::ClipboardRead(request) => {
+				pane.term.respond(|s| s.clipboard_read_denied(&request));
+			},
 			ShellEvent::ClipboardPermission(request) => {
-				term.respond(|s| {
+				pane.term.respond(|s| {
 					s.resolve_clipboard_permission(&request, stencil_term::PermissionAnswer::Deny);
 				});
 			},
 			ShellEvent::TransferRequest(request) => {
-				term.respond(|s| s.permit_transfer(&request.id, false));
+				pane.term.respond(|s| s.permit_transfer(&request.id, false));
 			},
 			ShellEvent::TitleChanged { title } => {
 				hooks.push(Hook::Title(title.clone()));
@@ -3612,7 +3697,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				asked = true;
 			},
 			ShellEvent::Notification(notification) => {
-				pane.attention.notified(notification, term.screen());
+				pane.attention.notified(notification, pane.term.screen());
 				asked = true;
 			},
 			ShellEvent::CloseNotification(_) => {
@@ -3624,9 +3709,64 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 		}
 	}
 	if asked {
-		pane.attention.settle(term.screen());
+		pane.attention.settle(pane.term.screen());
 	}
-	(heard, hooks, observed)
+	(heard, hooks, observed, resume_changed)
+}
+
+/// Applies an authenticated OSC 7577 report to `pane`'s resume records.
+/// Returns `true` if `pane.resume` changed and should be saved immediately.
+fn apply_resume_report(pane: &mut Pane, report: stencil_term::resume::Report) -> bool {
+	if pane.shadow.is_some() || stencil_sys::user::is_elevated() {
+		return false;
+	}
+	match report {
+		stencil_term::resume::Report::Set { pid, argv, cwd, .. } => {
+			let Some(user) = stencil_sys::user::current_id() else {
+				return false;
+			};
+			let Some(owner) = process::validate_resume_owner(pid, pane.term.child_pid()) else {
+				// Authenticated report whose pid fails validation is rejected:
+				// remove any existing records for that pid.
+				let before = pane.resume.len();
+				pane.resume.retain(|r| r.pid != pid);
+				tracing::debug!(pid, "rejected OSC 7577 report after pid validation");
+				return pane.resume.len() != before;
+			};
+			let record = ResumeRecord {
+				pid,
+				argv,
+				cwd,
+				process_cwd: owner.cwd,
+				first_process: owner.first_process,
+				ancestors: owner.ancestors,
+				user,
+				started: owner.started,
+				exited_at_ms: None,
+			};
+			if let Some(at) = pane.resume.iter().position(|r| r.pid == pid) {
+				if pane.resume[at] == record {
+					return false;
+				}
+				pane.resume.remove(at);
+			} else if pane.resume.len() >= state::MAX_RESUME_RECORDS {
+				pane.resume.remove(0);
+			}
+			pane.resume.push(record);
+			true
+		},
+		stencil_term::resume::Report::Clear { pid, .. } => {
+			let before = pane.resume.len();
+			pane.resume.retain(|r| r.pid != pid);
+			pane.resume.len() != before
+		},
+		stencil_term::resume::Report::Reject { pid: Some(pid) } => {
+			let before = pane.resume.len();
+			pane.resume.retain(|r| r.pid != pid);
+			pane.resume.len() != before
+		},
+		stencil_term::resume::Report::Reject { pid: None } => false,
+	}
 }
 
 /// What the prompt engine observes of a pane's output ([`answer`]): when

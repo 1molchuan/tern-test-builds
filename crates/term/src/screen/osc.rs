@@ -87,6 +87,8 @@ impl Screen {
 			Some(133) => self.shell_mark(payload),
 			// OSC 7501: what the program is doing.
 			Some(7501) => self.program_status(payload, osc.data.len(), bell),
+			// OSC 7577: how to resume the program after a terminal restart.
+			Some(7577) => self.program_resume(payload, osc.data.len(), bell),
 			// OSC 5113: file transfers.
 			Some(5113) => self.transfer(payload),
 			// systemd's OSC 3008 context protocol: ignored, as in kitty.
@@ -237,6 +239,27 @@ impl Screen {
 			return;
 		}
 		self.change_status(|records| records.report(body));
+	}
+
+	/// Installs the per-terminal OSC 7577 authentication token.
+	pub fn set_resume_token(&mut self, token: crate::resume::Token) {
+		self.host.resume.set_token(token);
+	}
+
+	/// The per-terminal OSC 7577 authentication token, if enabled.
+	#[must_use]
+	pub const fn resume_token(&self) -> Option<&crate::resume::Token> {
+		self.host.resume.token()
+	}
+
+	/// OSC 7577: a program resume report. Verified against this terminal's
+	/// token and wall clock; ignored reports have no effect, while
+	/// authenticated reports emit [`Event::Resume`].
+	fn program_resume(&mut self, body: &[u8], len: usize, bell: bool) {
+		let whole = b"\x1b]".len() + len + if bell { 1 } else { 2 };
+		if let Some(report) = self.host.resume.verify(body, whole) {
+			self.events.push(Event::Resume(report));
+		}
 	}
 
 	/// The mouse pointer shape in effect on the active screen: the top of its

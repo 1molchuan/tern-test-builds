@@ -63,16 +63,31 @@ pub struct HandoffChild {
 }
 
 /// A pane's program as it crosses the `exec` of a [`Handoff`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HandoffPane {
 	/// The pane.
-	pub pane:   u64,
+	pub pane:         u64,
 	/// The pseudoterminal's controlling side.
-	pub master: i32,
+	pub master:       i32,
 	/// The program's process: the daemon's child (in place, still).
-	pub pid:    u32,
+	pub pid:          u32,
 	/// The window key whose windows show it.
-	pub window: String,
+	pub window:       String,
+	/// Per-pane OSC 7577 authentication token, kept across a daemon upgrade so
+	/// still-running processes on this PTY can keep reporting.
+	pub resume_token: Option<String>,
+}
+
+impl std::fmt::Debug for HandoffPane {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("HandoffPane")
+			.field("pane", &self.pane)
+			.field("master", &self.master)
+			.field("pid", &self.pid)
+			.field("window", &self.window)
+			.field("resume_token", &self.resume_token.as_ref().map(|_| "<redacted>"))
+			.finish()
+	}
 }
 
 impl Handoff {
@@ -123,10 +138,11 @@ impl Handoff {
 				.panes
 				.iter()
 				.map(|p| pb::HandoffPane {
-					pane:   p.pane,
-					master: p.master,
-					pid:    p.pid,
-					window: p.window.clone(),
+					pane:         p.pane,
+					master:       p.master,
+					pid:          p.pid,
+					window:       p.window.clone(),
+					resume_token: p.resume_token.clone(),
 				})
 				.collect(),
 			listener:   self.listener,
@@ -169,10 +185,11 @@ impl Handoff {
 				.panes
 				.into_iter()
 				.map(|p| HandoffPane {
-					pane:   p.pane,
-					master: p.master,
-					pid:    p.pid,
-					window: p.window,
+					pane:         p.pane,
+					master:       p.master,
+					pid:          p.pid,
+					window:       p.window,
+					resume_token: p.resume_token,
 				})
 				.collect(),
 			listener:   pb.listener,
@@ -242,9 +259,6 @@ pub struct PaneState {
 	/// running or that ended without its user quitting it (`cut_off`; older
 	/// daemons kept a shell's after any end).
 	pub omp_session_file: Option<String>,
-	/// The omp it ran understands `--restore` (it set `omp_restore`), which
-	/// a restart relaunches it with.
-	pub omp_restore:      bool,
 	/// The `<agent>:<session>` the `tern acp` chat it runs reported
 	/// (`tern_acp_session`), which a restart resumes with `tern acp`.
 	pub acp_session:      Option<String>,
@@ -257,6 +271,11 @@ pub struct PaneState {
 	/// restart brings it back, with the chat it reported, as though it still
 	/// ran.
 	pub cut_off:          bool,
+	/// Accepted OSC 7577 program resume records for this pane, newest last.
+	pub resume:           Vec<ResumeRecord>,
+	/// Unix milliseconds when this pane state was snapshotted, used to check
+	/// the shutdown grace window for recently-exited resume owners.
+	pub saved_at_ms:      Option<u64>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
 	pub cwd:              String,
@@ -288,6 +307,32 @@ pub struct PaneState {
 	pub limits:           Option<TabLimits>,
 }
 
+/// One accepted OSC 7577 program resume record persisted on a [`PaneState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResumeRecord {
+	/// Owning process id.
+	pub pid:           u32,
+	/// Resume command and arguments (`argv[0]` is a bare non-`-` name or an
+	/// absolute path).
+	pub argv:          Vec<String>,
+	/// Explicit absolute working directory from the report's `cwd` key, if any.
+	pub cwd:           Option<String>,
+	/// Working directory of the owning process read from the OS at acceptance.
+	pub process_cwd:   Option<String>,
+	/// Whether the owning process was the first process on the pseudoterminal.
+	pub first_process: bool,
+	/// Ancestor pids up to the pane's initial child, for preferring ancestors
+	/// over descendants when selecting a record on restore.
+	pub ancestors:     Vec<u32>,
+	/// OS user identity (`uid:<euid>` / `sid:<SID>`) that accepted the report.
+	pub user:          String,
+	/// OS process start stamp at acceptance to detect pid reuse.
+	pub started:       Option<u64>,
+	/// Unix milliseconds when the owning process was first observed dead;
+	/// `None` while still running.
+	pub exited_at_ms:  Option<u64>,
+}
+
 impl State {
 	/// Reads a state file a build before the log wrote whole: `TDS8`, or
 	/// the encoding before it (`legacy::state_v7`).
@@ -316,12 +361,24 @@ impl State {
 				let file = p.omp_session_file.as_ref().map_or_default(String::len);
 				let acp = p.acp_session.as_ref().map_or_default(String::len);
 				let command = p.command.as_ref().map_or_default(String::len);
+				let resume: usize = p
+					.resume
+					.iter()
+					.map(|r| {
+						64 + r.argv.iter().map(String::len).sum::<usize>()
+							+ r.cwd.as_ref().map_or_default(String::len)
+							+ r.process_cwd.as_ref().map_or_default(String::len)
+							+ r.user.len()
+							+ r.ancestors.len() * 4
+					})
+					.sum();
 				PANE_FRAMING
 					+ p.program.len()
 					+ args
 					+ file
 					+ acp
 					+ command
+					+ resume
 					+ p.cwd.len()
 					+ p.screen.len()
 					+ p.history.len()

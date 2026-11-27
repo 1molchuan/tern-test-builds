@@ -79,6 +79,8 @@ $global:__ksi = @{
 	# Whether to wrap ssh, and the script that does it.
 	ssh     = $true
 	sshScript = $null
+	# One-time file holding OSC 7577 resume argv lines.
+	resumeFile = "$env:TERN_RESUME_FILE"
 }
 # Set here, not in the literal: Windows PowerShell 5.1 cannot parse an entry
 # whose value is an `if` without `else` when another entry follows.
@@ -110,7 +112,7 @@ if ($env:TERN_PATH_PREPEND) {
 }
 # Read once: what this session starts must not inherit them.
 Remove-Item Env:KITTY_SHELL_INTEGRATION, Env:KITTY_POWERSHELL_SCRIPT, Env:TERN_PROMPT_COLUMNS, Env:TERN_PROMPT_ENV,
-	Env:TERN_PROMPT_FILE, Env:TERN_PATH_PREPEND -ErrorAction SilentlyContinue
+	Env:TERN_PROMPT_FILE, Env:TERN_PATH_PREPEND, Env:TERN_RESUME_FILE -ErrorAction SilentlyContinue
 
 # An OSC sequence with its BEL terminator.
 function global:__ksi_osc([string] $body) {
@@ -346,5 +348,33 @@ if ($env:TERN_EXE) {
 			return (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches
 		}
 		$results
+	}
+}
+
+# Run the OSC 7577 resume command once, after profiles and PATH setup, directly
+# on the console host (outside `prompt`, whose stdout is captured as prompt text).
+if ($global:__ksi.resumeFile) {
+	$resumeFile = $global:__ksi.resumeFile
+	$global:__ksi.resumeFile = ''
+	if (Test-Path -LiteralPath $resumeFile) {
+		try {
+			$resumeArgs = [System.IO.File]::ReadAllLines($resumeFile)
+		} catch {
+			$resumeArgs = @()
+		}
+		Remove-Item -LiteralPath $resumeFile -Force -ErrorAction SilentlyContinue
+		if ($resumeArgs.Length -gt 0) {
+			$resumeProg = $resumeArgs[0]
+			$resumeRest = if ($resumeArgs.Length -gt 1) {
+				$resumeArgs[1..($resumeArgs.Length - 1)]
+			} else {
+				@()
+			}
+			$resumeCmd = Get-Command -Name $resumeProg -CommandType Application -ErrorAction SilentlyContinue |
+				Select-Object -First 1
+			if ($resumeCmd) {
+				& $resumeCmd.Source @resumeRest
+			}
+		}
 	}
 }

@@ -131,6 +131,7 @@ fn chat(launch: Launch) -> Exit {
 		if let Some(code) = hangup::exit_code() {
 			tracing::info!(code, "hung up; leaving");
 			app.sign_in.login = None;
+			app.leave.hung_up = true;
 			app.leave.exit = Some(Exit::Quit(code));
 		}
 		app.drain_install();
@@ -163,11 +164,13 @@ fn read(app: &mut App, ui: &mut Ui, timeout: Option<Duration>) -> bool {
 		},
 		Ok(None) => false,
 		Err(tern_sdk::Error::InputClosed) => {
+			app.leave.hung_up = true;
 			app.leave.exit = Some(Exit::Quit(0));
 			false
 		},
 		Err(err) => {
 			tracing::warn!(%err, "reading the terminal failed");
+			app.leave.hung_up = true;
 			app.leave.exit = Some(Exit::Quit(0));
 			false
 		},
@@ -215,31 +218,33 @@ impl Ui {
 /// The chat's state.
 struct App {
 	/// How the chat was launched.
-	launch:     Launch,
+	launch:       Launch,
 	/// The TSP connection's settings and waker.
-	tsp:        Tsp,
+	tsp:          Tsp,
 	/// The agent: its install, its process and what it said about itself.
-	agent:      Agent,
+	agent:        Agent,
 	/// Signing in: the ways to, what waits on it and who is signed in.
-	sign_in:    SignIn,
+	sign_in:      SignIn,
 	/// The open session, the one opening, and its modes and models.
-	session:    SessionState,
+	session:      SessionState,
 	/// Our requests in flight and the agent's requests waiting on the user.
-	requests:   Requests,
+	requests:     Requests,
 	/// The running turn, the prompts waiting for it and the steer out.
-	prompts:    Prompts,
+	prompts:      Prompts,
 	/// The program status (OSC 7501).
-	status:     Status,
+	status:       Status,
+	/// Per-terminal OSC 7577 token captured at launch (`None` when unsupported).
+	resume_token: Option<String>,
 	/// The transcript.
-	transcript: Transcript,
+	transcript:   Transcript,
 	/// Open overlays.
-	overlays:   Stack,
+	overlays:     Stack,
 	/// The prompt being written and what feeds it.
-	draft:      Draft,
+	draft:        Draft,
 	/// What the view keeps between renders.
-	screen:     Screen,
+	screen:       Screen,
 	/// Leaving the chat.
-	leave:      Leave,
+	leave:        Leave,
 }
 
 /// The TSP side the chat keeps across a terminal sign-in's reconnect.
@@ -374,9 +379,12 @@ struct Screen {
 #[derive(Default)]
 struct Leave {
 	/// When a Ctrl+C armed the exit.
-	armed: Option<Instant>,
+	armed:   Option<Instant>,
 	/// How to leave, once decided.
-	exit:  Option<Exit>,
+	exit:    Option<Exit>,
+	/// Left because of SIGHUP/SIGTERM or terminal loss (must not clear OSC
+	/// 7577).
+	hung_up: bool,
 }
 
 /// The running turn, for the working row.
@@ -483,6 +491,9 @@ impl App {
 			requests: Requests::default(),
 			prompts: Prompts::default(),
 			status: Status::default(),
+			resume_token: std::env::var(osc::RESUME_TOKEN_ENV)
+				.ok()
+				.filter(|t| (22..=64).contains(&t.len())),
 			transcript,
 			overlays: Stack::default(),
 			draft: Draft {

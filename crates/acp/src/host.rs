@@ -666,6 +666,7 @@ fn shell(command: &str, args: &[String]) -> Command {
 		std::env::var_os("PATH").and_then(|path| stencil_os::path::which("bash", &path, None));
 	let mut shell = Command::new(bash.as_deref().unwrap_or_else(|| Path::new("/bin/sh")));
 	shell
+		.env_remove("OSC7577_TOKEN")
 		.arg("-c")
 		.arg(command_line(command, args, quote_posix))
 		.process_group(0);
@@ -688,7 +689,10 @@ fn shell(command: &str, args: &[String]) -> Command {
 		line.insert_str(0, "& ");
 	}
 	let mut shell = Command::new(program);
-	shell.args(["-NoLogo", "-NoProfile", "-Command"]).arg(line);
+	shell
+		.env_remove("OSC7577_TOKEN")
+		.args(["-NoLogo", "-NoProfile", "-Command"])
+		.arg(line);
 	stencil_sys::console::windowless(&mut shell);
 	shell
 }

@@ -78,24 +78,20 @@
 //!
 //! The daemon also keeps that structure, every pane's program and
 //! arguments, size, directory, screen and (capped) scrollback, and the omp
-//! session file the omp it runs reported (its agent, or the command its
-//! shell runs) with whether that omp understands `--restore` (it set the
-//! user variable `omp_restore`), in a state file ([`wire::State`]), written
+//! session file the omp it runs reported, and any OSC 7577 program resume
+//! records, in a state file ([`wire::State`]), written
 //! off its loop (each save appending what changed since the one before)
-//! after each structure change and every few seconds of output, once more
-//! when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
+//! after each structure or resume change and every few seconds of output, once
+//! more when SIGTERM, SIGHUP or SIGINT (Unix) or a window's
 //! [`Request::Stop`](wire::Request::Stop) stops it or it idles out (no
 //! window, nothing running). A daemon that starts and finds one left
 //! by a daemon that crashed, was stopped or idled out restarts each pane in its
 //! directory, under its saved screen and scrollback (without the prompt a
-//! shell sat at; omp transcripts as read-only surfaces): an agent pane whose
-//! session file is still there runs its command again with `--restore`
-//! that file when its omp understands it (omp itself then goes on with the
-//! turn and the subagents the end cut off, with no window needed: a daemon
-//! started at login, [`LOGIN`], restores it before Tern opens), else with
-//! `--resume`; every other pane a login shell, which gets the same flag
-//! (`omp --restore` or `omp --resume` that file) typed at its first prompt
-//! when omp was the command it ran.
+//! shell sat at; omp transcripts as read-only surfaces): any pane with an
+//! accepted OSC 7577 record resumes that program verbatim (including omp's
+//! `--restore`); otherwise an agent pane whose session file is still there runs
+//! its command again with `--resume`, and every other pane starts a login shell
+//! that reopens its chat or restartable command at its first prompt.
 //! It offers each saved structure to the next window of its key, the login
 //! shells marked restored.
 //!

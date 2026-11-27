@@ -9,6 +9,7 @@ use crate::{
 	dnd::DndAction,
 	notify::{Notification, ProgressState},
 	pointer::PointerShape,
+	resume::Report as ResumeReport,
 	status::Update,
 	surface::{NamedMedia, SurfaceId},
 	transfer::TransferRequest,
@@ -54,6 +55,9 @@ pub enum Event {
 	/// 7501), legacy progress, shell prompts, process exits and full resets
 	/// can change it; [`crate::Screen::status`] has every record.
 	Status(Update),
+	/// An authenticated OSC 7577 program resume report arrived (set, clear,
+	/// or a rejected report whose owner's records must be removed).
+	Resume(ResumeReport),
 	/// OSC 9;4 (`ConEmu`) reported progress for the taskbar/dock.
 	Progress {
 		/// The new state.

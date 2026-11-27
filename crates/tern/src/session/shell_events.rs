@@ -3,22 +3,19 @@
 //! and the window session loop (`session.rs::Session::poll`).
 //!
 //! Centralizing OSC 133 command-boundary semantics, OSC 1337 session handle
-//! parsing (`omp_session_file`, `omp_restore`, `tern_acp_session`), and
-//! event classification guarantees the daemon and attached windows agree on
-//! command lifecycle and session state transitions.
+//! parsing (`omp_session_file`, `tern_acp_session`), OSC 7577 resume events,
+//! and event classification guarantees the daemon and attached windows agree
+//! on command lifecycle and session state transitions.
 
 use std::path::{Path, PathBuf};
 
 use stencil_term::{
 	Event, Notification, PermissionRequest, ReadRequest, ShellState, SurfaceId, TransferRequest,
-	status::Update,
+	resume::Report as ResumeReport, status::Update,
 };
 
 /// The OSC 1337 user variable omp sets to its session file's absolute path.
 pub const OMP_SESSION_VAR: &str = "omp_session_file";
-/// The OSC 1337 user variable an omp that understands `--restore` sets to `1`
-/// before each [`OMP_SESSION_VAR`] report.
-pub const OMP_RESTORE_VAR: &str = "omp_restore";
 /// The OSC 1337 user variable `tern acp` sets to its chat's
 /// `<agent>:<session>` identifier.
 pub const ACP_SESSION_VAR: &str = "tern_acp_session";
@@ -59,13 +56,8 @@ pub const fn command_was_quit(exit_status: i32) -> bool {
 /// The chat session reported by a program running in a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SessionHandle {
-	/// An omp session file.
-	Omp {
-		/// Validated session file path ([`parse_omp_session`]).
-		file:    String,
-		/// Whether omp declared `--restore` support ([`OMP_RESTORE_VAR`]).
-		restore: bool,
-	},
+	/// An omp session file ([`parse_omp_session`]).
+	Omp(String),
 	/// A `tern acp` chat's `<agent>:<session>` ([`parse_acp_session`]).
 	Acp(String),
 }
@@ -73,8 +65,6 @@ pub enum SessionHandle {
 /// Parsed OSC 1337 user-variable update affecting a pane's chat session handle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HandleVar {
-	/// `omp_restore` flag (`true` only when the value is `"1"`).
-	OmpRestore(bool),
 	/// `omp_session_file` report (`Some` when valid, `None` when cleared or
 	/// invalid).
 	OmpSession(Option<String>),
@@ -88,28 +78,23 @@ pub enum HandleVar {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HandleTracker {
 	/// Active chat session reported during the current command, if any.
-	pub handle:   Option<SessionHandle>,
-	/// Whether omp declared `--restore` support for its next session report.
-	pub restores: bool,
+	pub handle: Option<SessionHandle>,
 }
 
 impl HandleTracker {
 	/// Creates an empty tracker with no active session handle.
 	pub const fn new() -> Self {
-		Self { handle: None, restores: false }
+		Self { handle: None }
 	}
 
 	/// Applies a classified [`HandleVar`] update.
 	pub fn apply_var(&mut self, var: HandleVar) {
 		match var {
-			HandleVar::OmpRestore(on) => self.restores = on,
 			HandleVar::OmpSession(Some(file)) => {
-				let restore = self.restores;
-				self.handle = Some(SessionHandle::Omp { file, restore });
+				self.handle = Some(SessionHandle::Omp(file));
 			},
 			HandleVar::OmpSession(None) => {
-				self.restores = false;
-				if matches!(self.handle, Some(SessionHandle::Omp { .. })) {
+				if matches!(self.handle, Some(SessionHandle::Omp(_))) {
 					self.handle = None;
 				}
 			},
@@ -124,16 +109,13 @@ impl HandleTracker {
 		}
 	}
 
-	/// Resets the handle and restore flag when a new shell command starts.
+	/// Resets the handle when a new shell command starts.
 	pub fn command_started(&mut self) {
 		self.handle = None;
-		self.restores = false;
 	}
 
-	/// Takes the active handle and clears the restore flag when a shell command
-	/// finishes.
+	/// Takes the active handle when a shell command finishes.
 	pub const fn command_finished(&mut self) -> Option<SessionHandle> {
-		self.restores = false;
 		self.handle.take()
 	}
 }
@@ -179,6 +161,8 @@ pub enum ShellEvent {
 	Bell,
 	/// Program status update (OSC 7501 / legacy progress).
 	Status(Update),
+	/// Authenticated program resume report (OSC 7577).
+	Resume(ResumeReport),
 	/// Desktop notification request (OSC 9/99/777).
 	Notification(Notification),
 	/// Desktop notification dismissal by id (OSC 99).
@@ -198,9 +182,7 @@ pub enum ShellEvent {
 /// Classifies an OSC 1337 user variable into a [`HandleVar`] if it names a
 /// chat session handle variable.
 pub fn classify_user_var(name: &str, value: Option<&str>) -> Option<HandleVar> {
-	if name == OMP_RESTORE_VAR {
-		Some(HandleVar::OmpRestore(value == Some("1")))
-	} else if name == OMP_SESSION_VAR {
+	if name == OMP_SESSION_VAR {
 		Some(HandleVar::OmpSession(value.and_then(parse_omp_session).map(str::to_owned)))
 	} else if name == ACP_SESSION_VAR {
 		Some(HandleVar::AcpSession(value.and_then(parse_acp_session).map(str::to_owned)))
@@ -226,6 +208,7 @@ pub fn classify_event(event: Event) -> ShellEvent {
 		Event::PromptState { state, new_prompt } => ShellEvent::PromptState { state, new_prompt },
 		Event::Bell => ShellEvent::Bell,
 		Event::Status(update) => ShellEvent::Status(update),
+		Event::Resume(report) => ShellEvent::Resume(report),
 		Event::Notification(notification) => ShellEvent::Notification(notification),
 		Event::CloseNotification(id) => ShellEvent::CloseNotification(id),
 		Event::SurfaceChanged(id) => ShellEvent::SurfaceChanged(id),
@@ -244,18 +227,6 @@ mod tests {
 	fn classifies_user_vars_and_tracks_handle_lifecycle() {
 		let mut tracker = HandleTracker::new();
 
-		// `omp_restore=1` arms restore for the next valid `omp_session_file`.
-		let restore = classify_event(Event::UserVar {
-			name:  OMP_RESTORE_VAR.to_owned(),
-			value: Some(String::from("1")),
-		});
-		assert_eq!(restore, ShellEvent::HandleVar(HandleVar::OmpRestore(true)));
-		if let ShellEvent::HandleVar(var) = restore {
-			tracker.apply_var(var);
-		}
-		assert!(tracker.restores);
-		assert_eq!(tracker.handle, None);
-
 		let session_path = if cfg!(windows) {
 			r"C:\sessions\chat.jsonl"
 		} else {
@@ -272,16 +243,13 @@ mod tests {
 		if let ShellEvent::HandleVar(var) = omp_set {
 			tracker.apply_var(var);
 		}
-		assert_eq!(
-			tracker.handle,
-			Some(SessionHandle::Omp { file: session_path.to_owned(), restore: true })
-		);
+		assert_eq!(tracker.handle, Some(SessionHandle::Omp(session_path.to_owned())));
 
 		// Clearing ACP does not clear an active omp handle.
 		tracker.apply_var(HandleVar::AcpSession(None));
-		assert!(matches!(tracker.handle, Some(SessionHandle::Omp { .. })));
+		assert!(matches!(tracker.handle, Some(SessionHandle::Omp(_))));
 
-		// Invalid omp path clears the omp handle and restore flag.
+		// Invalid omp path clears the omp handle.
 		let invalid_omp = classify_event(Event::UserVar {
 			name:  OMP_SESSION_VAR.to_owned(),
 			value: Some(String::from("relative.jsonl")),
@@ -291,7 +259,6 @@ mod tests {
 			tracker.apply_var(var);
 		}
 		assert_eq!(tracker.handle, None);
-		assert!(!tracker.restores);
 
 		// Valid ACP handle sets and clears cleanly.
 		let acp_set = classify_event(Event::UserVar {
@@ -313,14 +280,11 @@ mod tests {
 			Some(SessionHandle::Acp(String::from("claude:sess-1")))
 		);
 		assert_eq!(tracker.handle, None);
-		assert!(!tracker.restores);
 
-		// Command started clears any prior handle and restore flag.
-		tracker.apply_var(HandleVar::OmpRestore(true));
+		// Command started clears any prior handle.
 		tracker.apply_var(HandleVar::AcpSession(Some(String::from("codex:xyz"))));
 		tracker.command_started();
 		assert_eq!(tracker.handle, None);
-		assert!(!tracker.restores);
 
 		// Unrelated user variables pass through as `Other`.
 		let other = classify_event(Event::UserVar {

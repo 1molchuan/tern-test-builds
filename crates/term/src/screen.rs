@@ -649,6 +649,9 @@ struct HostState {
 	notify_support: NotifySupport,
 	/// What the program says it is doing (OSC 7501).
 	status:         Records,
+	/// OSC 7577 program resume authentication state (never cleared by resets
+	/// or prompt marks, and never serialized into snapshots).
+	resume:         crate::resume::Verifier,
 	/// OSC 52/5522 clipboard state.
 	clipboard:      Clipboard,
 	/// OSC 22 pointer stacks, main (0) then alternate (1); the protocol
@@ -817,6 +820,7 @@ impl Screen {
 				notifications: Notifications::new(),
 				notify_support: NotifySupport::default(),
 				status: Records::default(),
+				resume: crate::resume::Verifier::default(),
 				clipboard,
 				pointers: [PointerStack::new(), PointerStack::new()],
 				dnd: Dnd::default(),

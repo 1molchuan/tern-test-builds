@@ -208,6 +208,8 @@ impl Daemon {
 				wrote_at: Instant::now(),
 				window,
 				handles: HandleTracker::new(),
+				resume: Vec::new(),
+				resume_file: None,
 				typed: None,
 				plugin: Some(launch.clone()),
 				limits: None,

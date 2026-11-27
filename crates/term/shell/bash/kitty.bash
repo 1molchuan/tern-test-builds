@@ -39,7 +39,7 @@
 [[ -n ${KITTY_SHELL_INTEGRATION-} ]] || return
 if [[ -n ${_ksi_loaded-} ]]; then
 	builtin unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
-	builtin unset TERN_PATH_PREPEND
+	builtin unset TERN_PATH_PREPEND TERN_RESUME_FILE
 	return
 fi
 _ksi_loaded=1
@@ -54,8 +54,9 @@ _ksi_npp_columns=${TERN_PROMPT_COLUMNS-}
 _ksi_npp_env=${TERN_PROMPT_ENV-}
 _ksi_npp_file=${TERN_PROMPT_FILE-}
 _ksi_path_prepend=${TERN_PATH_PREPEND-}
+_ksi_resume_file=${TERN_RESUME_FILE-}
 builtin unset KITTY_SHELL_INTEGRATION KITTY_BASH_INJECT KITTY_BASH_RCFILE
-builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND
+builtin unset TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND TERN_RESUME_FILE
 builtin unset KITTY_BASH_POSIX_ENV ENV
 
 _ksi_sourceable() { [[ -f $1 && -r $1 ]]; }
@@ -612,8 +613,35 @@ _ksi_armed='\_ksi_arm 2>/dev/null'
 # the user's prompt commands set, the marks go back into a PS1 those set anew
 # (a theme's does at every prompt), and then the next command is armed for,
 # only once every prompt command has run since the trap fires for those too.
+# Runs the OSC 7577 resume command stored one-argument-per-line in
+# `_ksi_resume_file`, removing the file before executing. Resolves bare names
+# strictly on `$PATH` (bypassing aliases, functions, and builtins) and passes
+# every argument verbatim without shell parsing.
+_ksi_resume() {
+	builtin local f=${_ksi_resume_file-} line resolved
+	builtin local -a args
+	args=()
+	builtin unset _ksi_resume_file
+	[[ -n $f && -r $f ]] || builtin return 0
+	while IFS= builtin read -r line; do
+		args+=("$line")
+	done < "$f"
+	builtin command rm -f -- "$f" 2>/dev/null
+	(( ${#args[@]} > 0 )) || builtin return 0
+	if [[ ${args[0]} == /* ]]; then
+		resolved=${args[0]}
+	else
+		resolved=$(builtin type -P -- "${args[0]}" 2>/dev/null)
+	fi
+	[[ -n $resolved ]] || builtin return 0
+	( builtin exec -a "${args[0]}" -- "$resolved" "${args[@]:1}" )
+}
+
 _ksi_arm() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_arm; return 0; }
+	if [[ -n ${_ksi_resume_file-} ]]; then
+		_ksi_resume
+	fi
 	(( ! _ksi_npp )) || _npp_precmd
 	(( ! _ksi_marks )) || _ksi_mark_prompt
 	_ksi_history=$(HISTTIMEFORMAT= \builtin history 1)

@@ -245,6 +245,7 @@ impl Session {
 							(state != ProgressState::Unset).then_some((state, percent));
 						pane.commands.reports = true;
 					},
+					ShellEvent::Resume(_) => {},
 					ShellEvent::Status(Update { record, entered }) => {
 						pane.commands.reports |= record.is_some();
 						let (state, msg) = record.map_or_default(|r| {

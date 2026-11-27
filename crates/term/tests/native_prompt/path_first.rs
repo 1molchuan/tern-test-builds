@@ -127,6 +127,7 @@ fn the_prepended_directories_are_first_once_the_startup_files_have_run() {
 				shell_integration: ShellIntegration::Enabled,
 				base_env:          Some(&base),
 				env:               &env,
+				resume:            false,
 			},
 			stencil_thread::Wake::Noop,
 		)

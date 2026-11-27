@@ -63,6 +63,8 @@ windows-sys = { workspace = true, features = ["Win32_System_Environment"] }
 # terminal only mirrors a program served elsewhere (`Terminal::remote`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libc.workspace = true
+# Cryptographically random per-pane OSC 7577 resume tokens.
+getrandom.workspace = true
 # The pseudoterminal's threads, scrollback packing, blob cache writes and
 # remote terminals parsing in the background.
 stencil-thread.workspace = true

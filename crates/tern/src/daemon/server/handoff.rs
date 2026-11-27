@@ -156,6 +156,7 @@ impl Daemon {
 					master: p.term.pty_fd()?,
 					pid: p.term.child_pid()?,
 					window: p.window.clone(),
+					resume_token: p.term.resume_token().map(|t| t.as_str().to_owned()),
 				})
 			})
 			.collect();
@@ -289,7 +290,7 @@ impl Daemon {
 			let wake = stencil_thread::Wake::new(move || {
 				let _ = notes.send(Note::Pane(id));
 			});
-			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen, wake) {
+			let mut term = match Terminal::adopt(master, pane.pid, saved.exited, screen, wake) {
 				Ok(term) => term,
 				Err(error) => {
 					tracing::warn!(id = saved.pane, error = %error, "cannot take over daemon pane");
@@ -297,15 +298,20 @@ impl Daemon {
 					continue;
 				},
 			};
+			if !stencil_sys::user::is_elevated()
+				&& let Some(token) = pane
+					.resume_token
+					.and_then(stencil_term::resume::Token::parse)
+			{
+				term.set_resume_token(token);
+			}
 			seeded.push(saved.clone());
 			// Its program still blocks, works or rests as its screen says.
 			let attention = Attention::of(term.screen());
-			let handle = saved.acp_session.map(Handle::Acp).or_else(|| {
-				let restore = saved.omp_restore;
-				saved
-					.omp_session_file
-					.map(|file| Handle::Omp { file, restore })
-			});
+			let handle = saved
+				.acp_session
+				.map(Handle::Acp)
+				.or_else(|| saved.omp_session_file.map(Handle::Omp));
 			// Its shell still runs that command, or it ended without its user
 			// quitting it; a later restore brings either back.
 			let (handle, running, cut_off) = match saved.command {
@@ -325,7 +331,9 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
-				handles: HandleTracker { restores: saved.omp_restore && handle.is_some(), handle },
+				handles: HandleTracker { handle },
+				resume: saved.resume,
+				resume_file: None,
 				typed: None,
 				plugin: None,
 				inbox: None,

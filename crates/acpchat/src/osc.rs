@@ -4,9 +4,16 @@
 //! (OSC 7) and the clipboard. (Kitty's clipboard-read mode for pastes is
 //! `paste::Paste`'s.)
 
-use std::path::Path;
+use std::{
+	path::Path,
+	time::{SystemTime, UNIX_EPOCH},
+};
 
-use stencil_encoding::base64::{Engine as _, STANDARD};
+use sha2::{Digest as _, Sha256};
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 
 /// OSC 9;4: the indeterminate progress ring while a turn runs.
 pub const BUSY: &[u8] = b"\x1b]9;4;3\x07";
@@ -21,6 +28,12 @@ const STATUS_MSG_MAX: usize = 2048;
 
 /// The user variable naming the open session (`<agent>:<session>`).
 pub const SESSION_VAR: &str = "tern_acp_session";
+
+/// Environment variable carrying the per-terminal OSC 7577 token.
+pub const RESUME_TOKEN_ENV: &str = "OSC7577_TOKEN";
+
+/// Protocol minimum sequence length limit for OSC 7577 reports.
+const RESUME_MAX_BYTES: usize = 2048;
 
 /// A program status (OSC 7501) state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +153,64 @@ pub fn user_var(name: &str, value: &str) -> Vec<u8> {
 /// The session variable for `agent`'s session `session`.
 pub fn session(agent: &str, session: &str) -> Vec<u8> {
 	user_var(SESSION_VAR, &format!("{agent}:{session}"))
+}
+
+/// OSC 7577: reports how to resume `tern acp` on `agent`'s `session` in `cwd`,
+/// authenticated with `token`. Returns `None` if the sequence cannot fit within
+/// the protocol limit or contains control characters.
+pub fn resume(agent: &str, session: &str, cwd: &Path, token: &str) -> Option<Vec<u8>> {
+	let pid = std::process::id();
+	let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+	if pid == 0 || now == 0 {
+		return None;
+	}
+	let exe = std::env::current_exe()
+		.ok()
+		.and_then(|p| p.to_str().map(str::to_owned))
+		.filter(|p| Path::new(p).is_absolute() && !p.chars().any(char::is_control))
+		.unwrap_or_else(|| String::from("tern"));
+	let target = format!("{agent}:{session}");
+	if target.chars().any(char::is_control) {
+		return None;
+	}
+	let mut body = format!(
+		"pid={pid}:time={now}:argv={},{},{},{}",
+		STANDARD.encode(&exe),
+		STANDARD.encode("acp"),
+		STANDARD.encode("--resume"),
+		STANDARD.encode(&target),
+	);
+	if let Some(dir) = cwd.to_str()
+		&& cwd.is_absolute()
+		&& !dir.chars().any(char::is_control)
+	{
+		body.push_str(":cwd=");
+		body.push_str(&STANDARD.encode(dir));
+	}
+	let seq = sign_resume(&body, token);
+	(seq.len() <= RESUME_MAX_BYTES).then_some(seq)
+}
+
+/// OSC 7577: removes this process's resume record on user-initiated quit.
+pub fn resume_clear(token: &str) -> Option<Vec<u8>> {
+	let pid = std::process::id();
+	let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+	if pid == 0 || now == 0 {
+		return None;
+	}
+	Some(sign_resume(&format!("pid={pid}:time={now}:clear=1"), token))
+}
+
+/// Signs an OSC 7577 `body` (without `:mac=`) with `token` and wraps it in
+/// `ESC ] 7577 ; ... ESC \`.
+fn sign_resume(body: &str, token: &str) -> Vec<u8> {
+	let mut hasher = Sha256::new();
+	hasher.update(body.as_bytes());
+	hasher.update(b":");
+	hasher.update(token.as_bytes());
+	let digest: [u8; 32] = hasher.finalize().into();
+	let mac = hex::encode(&digest);
+	format!("\x1b]7577;{body}:mac={mac}\x1b\\").into_bytes()
 }
 
 /// OSC 7: the working directory as a `file://` URL, so Tern shows the

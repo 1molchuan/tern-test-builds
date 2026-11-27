@@ -39,6 +39,7 @@ mod pointer;
 pub mod prompt_bar;
 mod pty;
 mod reflow;
+pub mod resume;
 mod screen;
 #[cfg(native)]
 mod shell;

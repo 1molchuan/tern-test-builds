@@ -376,6 +376,14 @@ impl App {
 	pub(super) fn quit(mut self, mut ui: Ui, exit: Exit) -> Exit {
 		ui.raw(osc::IDLE);
 		self.status.clear(&mut ui);
+		// Clear OSC 7577 only on user-initiated exit, never on
+		// SIGHUP/SIGTERM/terminal loss.
+		if !self.leave.hung_up
+			&& let Some(token) = &self.resume_token
+			&& let Some(clear) = osc::resume_clear(token)
+		{
+			ui.raw(&clear);
+		}
 		let off = self.draft.paste.stop();
 		ui.raw(&off);
 		if let Err(err) = ui.tern.close() {

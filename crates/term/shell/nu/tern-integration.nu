@@ -58,8 +58,9 @@ do --env {
 	)
 	let control_file = ($env.TERN_PROMPT_FILE? | default "")
 	let path_first = ($env.TERN_PATH_PREPEND? | default "" | split row (char esep) | where $it != "" | uniq)
+	let resume_file = ($env.TERN_RESUME_FILE? | default "")
 	# For this shell only: never for the programs it starts.
-	hide-env -i KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND
+	hide-env -i KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE TERN_PATH_PREPEND TERN_RESUME_FILE
 	if ($flags | is-empty) or ("disabled" in $flags) or not $nu.is-interactive {
 		return
 	}
@@ -172,6 +173,8 @@ do --env {
 		ran: false
 		# What the pager hints replaced: name, whether it was set, its value.
 		hinted: []
+		# One-time file holding OSC 7577 resume argv lines.
+		resume_file: $resume_file
 	}
 
 	# Takes the prompt variables: one that isn't the integration's was set
@@ -376,6 +379,23 @@ do --env {
 
 	# Last of the prompt hooks: what the user's hooks changed is in.
 	let prompt = {||
+		let rf = ($env.__tern.resume_file? | default "")
+		if ($rf | is-not-empty) {
+			$env.__tern.resume_file = ""
+			if ($rf | path exists) {
+				let raw = (try { open --raw $rf | decode utf-8 } catch { "" })
+				try { rm -f $rf }
+				if ($raw | is-not-empty) {
+					let trimmed = if ($raw | str ends-with "\n") { $raw | str substring 0..-2 } else { $raw }
+					let args = ($trimmed | split row "\n")
+					if ($args | is-not-empty) {
+						let prog = ($args | first)
+						let rest = ($args | skip 1)
+						try { ^($prog) ...($rest) }
+					}
+				}
+			}
+		}
 		let ran = $env.__tern.ran
 		$env.__tern.ran = false
 		if $prompts {

@@ -6,28 +6,31 @@ use super::*;
 /// The state file and when the state last went into it.
 pub(super) struct Saves {
 	/// The state file.
-	pub(super) store:     Store,
+	pub(super) store:        Store,
 	/// Panes changed (output, sizes, exits) since the last save.
-	pub(super) dirty:     bool,
+	pub(super) dirty:        bool,
+	/// A pane's OSC 7577 resume records changed and should be saved at once.
+	pub(super) resume_dirty: bool,
 	/// A structure arrived since the last save.
-	pub(super) relaid:    bool,
+	pub(super) relaid:       bool,
 	/// The state file may hold a structure (one was saved, restored or
 	/// handed over): [`Daemon::state`] empties it once none is left.
-	pub(super) stored:    bool,
+	pub(super) stored:       bool,
 	/// When the state was last saved.
-	pub(super) saved_at:  Option<Instant>,
+	pub(super) saved_at:     Option<Instant>,
 	/// When a layout or pane autosave was last sent.
-	pub(super) relaid_at: Option<Instant>,
+	pub(super) relaid_at:    Option<Instant>,
 }
 
 impl Saves {
-	/// Whether changed panes are due a save at `now`: every
-	/// [`state::SAVE_EVERY`].
+	/// Whether changed panes are due a save at `now`: immediately when OSC 7577
+	/// resume records changed, else every [`state::SAVE_EVERY`].
 	fn panes_due(&self, now: Instant) -> bool {
-		self.dirty
-			&& self
-				.saved_at
-				.is_none_or(|at| now.duration_since(at) >= state::SAVE_EVERY)
+		self.resume_dirty
+			|| (self.dirty
+				&& self
+					.saved_at
+					.is_none_or(|at| now.duration_since(at) >= state::SAVE_EVERY))
 	}
 
 	/// Whether a new structure is due a save at `now`: at once, at most
@@ -47,6 +50,7 @@ impl Saves {
 		if panes {
 			self.saved_at = Some(now);
 			self.dirty = false;
+			self.resume_dirty = false;
 		}
 	}
 
@@ -151,10 +155,9 @@ impl Daemon {
 			program: p.program.clone(),
 			args: p.args.clone(),
 			omp_session_file: match handle {
-				Some(Handle::Omp { file, .. }) => Some(file.clone()),
+				Some(Handle::Omp(file)) => Some(file.clone()),
 				_ => None,
 			},
-			omp_restore: matches!(handle, Some(Handle::Omp { restore: true, .. })),
 			acp_session: match handle {
 				Some(Handle::Acp(session)) => Some(session.clone()),
 				_ => None,
@@ -166,6 +169,8 @@ impl Daemon {
 				.or(p.cut_off.as_ref().map(|(line, _)| line))
 				.cloned(),
 			cut_off: p.cut_off.is_some(),
+			resume: p.resume.clone(),
+			saved_at_ms: (!p.resume.is_empty()).then(state::unix_now_ms),
 			cwd: p.dir().to_string_lossy().into_owned(),
 			width: p.pixels.0,
 			height: p.pixels.1,
@@ -221,6 +226,9 @@ impl Daemon {
 	pub(super) fn restore(&mut self, saved: State) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
+		if let Some(dir) = self.saves.store.resume_dir() {
+			state::clean_resume_dir(&dir);
+		}
 		self.saves.hold();
 		self.windows.skip_to(saved.next_block);
 		self.defaults.looks.theme = saved.theme;
@@ -288,38 +296,65 @@ impl Daemon {
 				self.mirror_lenses(),
 			),
 		);
-		let restore = pane.omp_restore;
-		let handle = pane.acp_session.map(Handle::Acp).or_else(|| {
-			pane
-				.omp_session_file
-				.map(|file| Handle::Omp { file, restore })
-		});
-		let handle = handle.as_ref();
-		let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
-		let filter = |opening: Opening<'_>| {
-			let line = pane.command.as_deref();
-			self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+		let resume_plan = (!stencil_sys::user::is_elevated())
+			.then(stencil_sys::user::current_id)
+			.flatten()
+			.and_then(|user| state::plan_resume(&pane, &user));
+		let mut resume_file = None;
+		let (program, args, cwd, relaunched, typed) = match resume_plan {
+			Some(
+				state::ResumePlan::Direct { program, args, cwd }
+				| state::ResumePlan::ShellExec { program, args, cwd },
+			) => (program, args, cwd, true, None),
+			Some(state::ResumePlan::ShellFile { argv, cwd }) => {
+				let dir = self
+					.saves
+					.store
+					.resume_dir()
+					.or_else(|| state::state_dir().map(|d| d.join("resume")));
+				resume_file = dir.and_then(|d| state::write_resume_file(&d, pane.pane, &argv));
+				let args = profile::login_args(&pane.program);
+				(pane.program, args, cwd, false, None)
+			},
+			Some(state::ResumePlan::Blocked) => {
+				let args = profile::login_args(&pane.program);
+				(pane.program, args, pane.cwd, false, None)
+			},
+			None => {
+				let handle = pane
+					.acp_session
+					.map(Handle::Acp)
+					.or_else(|| pane.omp_session_file.map(Handle::Omp));
+				let handle = handle.as_ref();
+				let reopen = Reopen::Resume;
+				let filter = |opening: Opening<'_>| {
+					let line = pane.command.as_deref();
+					self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+				};
+				let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen, filter)
+					.or_else(|| {
+						pane
+							.exited
+							.is_none()
+							.then(|| state::rerun(&pane.program, &pane.args))
+							.flatten()
+					});
+				let relaunched = relaunch.is_some();
+				let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
+				let typed = (pane.cut_off || seed.as_ref().is_some_and(|s| s.running))
+					.then(|| {
+						state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
+							.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
+					})
+					.flatten();
+				(pane.program, args, pane.cwd, relaunched, typed)
+			},
 		};
-		let relaunch =
-			state::relaunch(&pane.program, &pane.args, handle, reopen, filter).or_else(|| {
-				pane
-					.exited
-					.is_none()
-					.then(|| state::rerun(&pane.program, &pane.args))
-					.flatten()
-			});
-		let relaunched = relaunch.is_some();
-		let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
-		let typed = (pane.cut_off || seed.as_ref().is_some_and(|s| s.running))
-			.then(|| {
-				state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
-					.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
-			})
-			.flatten();
+		let had_resume = !pane.resume.is_empty();
 		let spawn = Spawn {
 			pane: pane.pane,
-			cwd: pane.cwd,
-			program: pane.program,
+			cwd,
+			program,
 			args,
 			cols: pane.cols,
 			rows: pane.rows,
@@ -331,11 +366,20 @@ impl Daemon {
 			plugin: None,
 			limits: pane.limits,
 		};
-		if let Err(error) = self.start(&spawn, pane.identity, window) {
+		if let Err(error) = self.start_with(&spawn, pane.identity, window, resume_file.as_deref()) {
+			if let Some(path) = resume_file {
+				let _ = std::fs::remove_file(path);
+			}
 			tracing::warn!(id = spawn.pane, error = %error, "cannot restore daemon pane");
 			return false;
 		}
+		if had_resume {
+			// Persist consumption immediately so a failed resume or startup
+			// crash is never retried on the next restart.
+			self.saves.resume_dirty = true;
+		}
 		if let Some(p) = self.panes.get_mut(&pane.pane) {
+			p.resume_file = resume_file;
 			p.resize(pane.cols, pane.rows, pane.width, pane.height);
 			p.typed = typed.map(Typed::new);
 			if let Some(seed) = seed {

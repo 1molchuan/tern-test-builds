@@ -360,6 +360,12 @@ impl App {
 		}
 		self.launch.cwd = place.cwd;
 		self.launch.add_dirs = place.add_dirs;
+		if let Some(id) = &self.session.id
+			&& let Some(token) = &self.resume_token
+			&& let Some(seq) = osc::resume(&self.launch.agent.id, &id.0, &self.launch.cwd, token)
+		{
+			ui.raw(&seq);
+		}
 	}
 
 	/// A session exists: the user variable, its modes and options, the
@@ -387,6 +393,13 @@ impl App {
 		self.session.modes = modes;
 		if let Some(config) = config {
 			self.transcript.session.config = config;
+		}
+		if let Some(token) = &self.resume_token {
+			if let Some(seq) = osc::resume(&self.launch.agent.id, &id.0, &self.launch.cwd, token) {
+				ui.raw(&seq);
+			} else if let Some(clear) = osc::resume_clear(token) {
+				ui.raw(&clear);
+			}
 		}
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;

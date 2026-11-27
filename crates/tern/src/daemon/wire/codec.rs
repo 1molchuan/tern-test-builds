@@ -1028,6 +1028,38 @@ impl Reply {
 	}
 }
 
+impl From<&ResumeRecord> for pb::ResumeRecord {
+	fn from(record: &ResumeRecord) -> Self {
+		Self {
+			pid:           record.pid,
+			argv:          record.argv.clone(),
+			cwd:           record.cwd.clone(),
+			process_cwd:   record.process_cwd.clone(),
+			first_process: record.first_process,
+			ancestors:     record.ancestors.clone(),
+			user:          record.user.clone(),
+			started:       record.started,
+			exited_at_ms:  record.exited_at_ms,
+		}
+	}
+}
+
+impl From<pb::ResumeRecord> for ResumeRecord {
+	fn from(pb: pb::ResumeRecord) -> Self {
+		Self {
+			pid:           pb.pid,
+			argv:          pb.argv,
+			cwd:           pb.cwd,
+			process_cwd:   pb.process_cwd,
+			first_process: pb.first_process,
+			ancestors:     pb.ancestors,
+			user:          pb.user,
+			started:       pb.started,
+			exited_at_ms:  pb.exited_at_ms,
+		}
+	}
+}
+
 impl From<&PaneState> for pb::PaneState {
 	fn from(pane: &PaneState) -> Self {
 		Self {
@@ -1035,10 +1067,11 @@ impl From<&PaneState> for pb::PaneState {
 			program:          pane.program.clone(),
 			args:             pane.args.clone(),
 			omp_session_file: pane.omp_session_file.clone(),
-			omp_restore:      pane.omp_restore,
 			acp_session:      pane.acp_session.clone(),
 			command:          pane.command.clone(),
 			cut_off:          pane.cut_off,
+			resume:           pane.resume.iter().map(pb::ResumeRecord::from).collect(),
+			saved_at_ms:      pane.saved_at_ms,
 			cwd:              pane.cwd.clone(),
 			width:            u32::from(pane.width),
 			height:           u32::from(pane.height),
@@ -1065,10 +1098,11 @@ impl TryFrom<pb::PaneState> for PaneState {
 			program:          pb.program,
 			args:             pb.args,
 			omp_session_file: pb.omp_session_file,
-			omp_restore:      pb.omp_restore,
 			acp_session:      pb.acp_session,
 			command:          pb.command,
 			cut_off:          pb.cut_off,
+			resume:           pb.resume.into_iter().map(ResumeRecord::from).collect(),
+			saved_at_ms:      pb.saved_at_ms,
 			cwd:              pb.cwd,
 			width:            u16_of(pb.width)?,
 			height:           u16_of(pb.height)?,

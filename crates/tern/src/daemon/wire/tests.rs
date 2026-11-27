@@ -1349,10 +1349,29 @@ fn pane(pane: u64, keep_open: bool, prompt: Option<PromptStyle>) -> PaneState {
 		program: String::from("/bin/zsh"),
 		args: vec![String::from("-l"), String::from("-c"), String::from("omp")],
 		omp_session_file: (pane == 2).then(|| String::from("/tmp/a b.jsonl")),
-		omp_restore: pane == 2,
 		acp_session: (pane == 3).then(|| String::from("claude:abc")),
 		command: (pane == 1).then(|| String::from("claude --model opus")),
 		cut_off: pane == 1,
+		resume: if pane == 2 {
+			vec![ResumeRecord {
+				pid:           74877,
+				argv:          vec![
+					String::from("nvim"),
+					String::from("-S"),
+					String::from("/tmp/s.vim"),
+				],
+				cwd:           Some(String::from("/tmp")),
+				process_cwd:   Some(String::from("/tmp")),
+				first_process: false,
+				ancestors:     vec![1000],
+				user:          String::from("uid:501"),
+				started:       Some(1_700_000_000_000_000),
+				exited_at_ms:  None,
+			}]
+		} else {
+			Vec::new()
+		},
+		saved_at_ms: (pane == 2).then_some(1_795_543_200_000),
 		cwd: String::from("/tmp"),
 		width: 640,
 		height: 480,
@@ -1433,8 +1452,20 @@ fn a_handoff_file_round_trips() {
 	let handoff = Handoff {
 		state:      state(),
 		panes:      vec![
-			HandoffPane { pane: 1, master: 9, pid: 4242, window: String::new() },
-			HandoffPane { pane: 2, master: 12, pid: 4243, window: String::from("2") },
+			HandoffPane {
+				pane:         1,
+				master:       9,
+				pid:          4242,
+				window:       String::new(),
+				resume_token: Some(String::from("dummy-token-replace-me")),
+			},
+			HandoffPane {
+				pane:         2,
+				master:       12,
+				pid:          4243,
+				window:       String::from("2"),
+				resume_token: None,
+			},
 		],
 		listener:   5,
 		lock:       4,
@@ -1616,7 +1647,8 @@ fn a_state_file_of_the_previous_encoding_still_reads() {
 		pane.command = None;
 		pane.cut_off = false;
 		pane.limits = None;
-		pane.omp_restore = false;
+		pane.resume.clear();
+		pane.saved_at_ms = None;
 	}
 	let v7 = V7::state(&state);
 	assert_eq!(State::decode(&v7), Ok(state.clone()));

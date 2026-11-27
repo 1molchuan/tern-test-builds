@@ -1578,6 +1578,7 @@ impl Session {
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
 			base_env: base_env.as_deref(),
 			env: &env,
+			resume: false,
 		};
 		let engine_wake = wake.clone();
 		let spawned = Terminal::spawn_with(options, wake);

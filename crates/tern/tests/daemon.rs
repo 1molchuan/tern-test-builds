@@ -635,10 +635,9 @@ fn a_restored_shell_runs_again_the_agent_cli_it_was_running_but_not_a_build() {
 /// Which omp a [`fake_omp`] stands in for.
 #[derive(Clone, Copy)]
 enum OmpBuild {
-	/// One that understands `--restore`: it sets `omp_restore` before it
-	/// reports its session file.
+	/// One that speaks OSC 7577 to report its own `--restore` command.
 	Restoring,
-	/// One from before `--restore`.
+	/// Older build that only reports `omp_session_file` (OSC 1337).
 	Older,
 }
 
@@ -651,7 +650,16 @@ fn fake_omp(dir: &Path, build: OmpBuild) -> PathBuf {
 	std::fs::write(dir.join("session.jsonl"), b"{}\n").expect("the session file");
 	let omp = dir.join("omp");
 	let restore = match build {
-		OmpBuild::Restoring => r"printf '\033]1337;SetUserVar=omp_restore=MQ==\007'",
+		OmpBuild::Restoring => {
+			r#"if [ -n "${OSC7577_TOKEN-}" ]; then
+  a0=$(printf %s "$0" | base64 | tr -d '\n')
+  a1=$(printf %s "--restore" | base64 | tr -d '\n')
+  a2=$(printf %s "$here/session.jsonl" | base64 | tr -d '\n')
+  body="pid=$$:time=$(date +%s):argv=$a0,$a1,$a2"
+  mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+  printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+fi"#
+		},
 		OmpBuild::Older => "",
 	};
 	let script = format!(
@@ -669,6 +677,99 @@ exec sleep 30
 	std::fs::write(&omp, script).expect("omp");
 	std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 	omp
+}
+
+#[test]
+fn osc7577_resumes_program_with_exact_argv_and_cwd_and_respects_clear_and_missing_cwd() {
+	let shell = if Path::new("/bin/zsh").exists() {
+		"/bin/zsh"
+	} else {
+		"/bin/bash"
+	};
+	let mut d = daemon_with("osc7577", &[("SHELL", shell)]);
+	let dir = std::env::temp_dir().join(format!("tern-osc7577-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let work_ok = dir.join("work-ok");
+	let work_gone = dir.join("work-gone");
+	std::fs::create_dir_all(&work_ok).expect("work-ok");
+	std::fs::create_dir_all(&work_gone).expect("work-gone");
+
+	let helper = dir.join("reporter");
+	let script = r#"#!/bin/sh
+mode="$1"
+out="$2"
+cwd_arg="$3"
+if [ "$mode" = "resumed" ]; then
+  { printf 'PWD=%s\n' "$PWD"; shift 3; for a in "$@"; do printf 'ARG=<%s>\n' "$a"; done; } > "$out.part"
+  mv "$out.part" "$out"
+  echo resumed-ok
+  exec sleep 30
+fi
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+send() {
+  body="$1"
+  mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+  printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+}
+a0=$(b64 "$0")
+a1=$(b64 "resumed")
+a2=$(b64 "$out")
+a3=$(b64 "$cwd_arg")
+a4=$(b64 '$(echo PWNED)')
+a5=$(b64 'a; echo PWNED')
+c=$(b64 "$cwd_arg")
+send "pid=$$:time=$(date +%s):argv=$a0,$a1,$a2,$a3,,$a4,$a5:cwd=$c"
+if [ "$mode" = "clear" ]; then
+  send "pid=$$:time=$(date +%s):clear=1"
+fi
+echo "ready-$mode"
+exec sleep 30
+"#;
+	std::fs::write(&helper, script).expect("helper");
+	std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+	let (client, welcome) = connect(&d.socket);
+	let (p_ok, p_gone, p_clear) = (welcome.ids + 1, welcome.ids + 2, welcome.ids + 3);
+	let out_ok = dir.join("out-ok");
+	let out_gone = dir.join("out-gone");
+	let out_clear = dir.join("out-clear");
+	let helper_s = helper.to_string_lossy().into_owned();
+	let _a = client.spawn(
+		pane(p_ok, &helper_s, &["set", out_ok.to_str().unwrap(), work_ok.to_str().unwrap()]),
+		Config::default(),
+	);
+	let _b = client.spawn(
+		pane(p_gone, &helper_s, &["set", out_gone.to_str().unwrap(), work_gone.to_str().unwrap()]),
+		Config::default(),
+	);
+	let _c = client.spawn(
+		pane(p_clear, &helper_s, &["clear", out_clear.to_str().unwrap(), work_ok.to_str().unwrap()]),
+		Config::default(),
+	);
+	capture_until(&client, p_ok, "p_ok ready", |t| t.contains("ready-set"));
+	capture_until(&client, p_gone, "p_gone ready", |t| t.contains("ready-set"));
+	capture_until(&client, p_clear, "p_clear ready", |t| t.contains("ready-clear"));
+	client.publish(format!(r#"{{"panes":[{{"id":{p_ok}}},{{"id":{p_gone}}},{{"id":{p_clear}}}]}}"#));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	// Remove work_gone before restart so its explicit cwd no longer exists.
+	std::fs::remove_dir_all(&work_gone).expect("remove work_gone");
+	d.crash_and_restart();
+
+	let _ = connect(&d.socket);
+	let got = eventually("resumed output", || std::fs::read_to_string(&out_ok).ok());
+	let canonical_ok = std::fs::canonicalize(&work_ok).unwrap_or(work_ok);
+	let lines: Vec<&str> = got.lines().collect();
+	assert_eq!(lines.len(), 4, "got: {got:?}");
+	let got_pwd = std::fs::canonicalize(lines[0].strip_prefix("PWD=").unwrap()).unwrap();
+	assert_eq!(got_pwd, canonical_ok);
+	assert_eq!(lines[1], "ARG=<>");
+	assert_eq!(lines[2], "ARG=<$(echo PWNED)>");
+	assert_eq!(lines[3], "ARG=<a; echo PWNED>");
+	thread::sleep(Duration::from_millis(300));
+	assert!(!out_gone.exists(), "missing explicit cwd must not resume");
+	assert!(!out_clear.exists(), "cleared record must not resume");
+	let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

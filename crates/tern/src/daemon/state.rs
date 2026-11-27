@@ -26,31 +26,36 @@
 //! that scrollback where their anchor rows went (not flattened to text),
 //! where the new shell's prompts leave them.
 //!
-//! An agent pane (a login shell running `-c COMMAND`) whose chat reported
-//! its session ([`Handle`]: an omp's session file, the OSC 1337 user
-//! variable [`OMP_SESSION_VAR`], still on disk; or a `tern acp` chat's
-//! `<agent>:<session>`, the user variable [`ACP_SESSION_VAR`]) runs again
-//! resuming that session ([`relaunch`]): an omp its command, an ACP chat
-//! `tern acp`. An omp that said it understands `--restore` (the user
-//! variable [`OMP_RESTORE_VAR`]) runs with `--restore FILE`, so omp itself
-//! goes on with the turn and the subagents the end cut off; any other with
-//! `--resume FILE`. An agent pane whose chat reported no session runs its
-//! command again as it was when that is a `tern acp` chat or an
-//! interactive program safe to start again ([`rerun`], [`restartable`]:
+//! Programs that speak the Program Resume Protocol (OSC 7577) report their
+//! own resume command and working directory ([`plan_resume`]). When a pane
+//! carries an accepted OSC 7577 record from the same OS user (still alive or
+//! exited within [`RESUME_EXIT_GRACE_MS`] before the daemon ended), the daemon
+//! resumes it directly—passing `argv` verbatim without shell parsing, either
+//! via a private one-time file at the integrated shell's first prompt, via a
+//! login shell positional-argument exec for `-c` panes, or as the first
+//! process on the pseudoterminal.
+//!
+//! For programs without OSC 7577, an agent pane (a login shell running
+//! `-c COMMAND`) whose chat reported its session ([`Handle`]: an omp's
+//! session file, the OSC 1337 user variable [`OMP_SESSION_VAR`], still on
+//! disk; or a `tern acp` chat's `<agent>:<session>`, the user variable
+//! [`ACP_SESSION_VAR`]) runs again resuming that session ([`relaunch`]): an
+//! omp its command, an ACP chat `tern acp`. An agent pane whose chat reported
+//! no session runs its command again as it was when that is a `tern acp` chat
+//! or an interactive program safe to start again ([`rerun`], [`restartable`]:
 //! Claude Code's own interface, an editor).
 //! Every other pane runs its program as a login shell (with the native
 //! prompt style it had), and the structure the next window's welcome offers
 //! marks it `"restored": true` (its window drops the agent command it
-//! named). A shell that was running an omp gets the same flag typed at its
-//! first prompt, `omp --restore FILE` or `omp --resume FILE`
-//! ([`typed_reopen`]; an ACP chat `tern acp --resume AGENT:SESSION`), so
-//! that chat comes back in it as if typed again; a shell that was running
-//! another restartable program gets that command line typed again
-//! ([`typed_rerun`]: `claude`, `nvim notes.md`). A command its user did not
-//! quit counts as still running ([`quit`]): a host shutting down stops every
-//! program, often before the daemon, whose last save then finds the shell
-//! back at its prompt, and a crash may end one at any time. The daemon's own
-//! saves replace the file from then on.
+//! named). A shell that was running an omp gets `omp --resume FILE` typed at
+//! its first prompt ([`typed_reopen`]; an ACP chat
+//! `tern acp --resume AGENT:SESSION`); a shell that was running another
+//! restartable program gets that command line typed again ([`typed_rerun`]:
+//! `claude`, `nvim notes.md`). A command its user did not quit counts as still
+//! running ([`quit`]): a host shutting down stops every program, often before
+//! the daemon, whose last save then finds the shell back at its prompt, and a
+//! crash may end one at any time. The daemon's own saves replace the file from
+//! then on.
 //!
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
 //! place of `--resume` ([`Reopen`]).
@@ -77,13 +82,19 @@ use stencil_sys::user::Env;
 use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
 
 use self::file::Log;
-use super::wire::{PaneState, State};
+use super::wire::{PaneState, ResumeRecord, State};
 pub use crate::session::shell_events::parse_omp_session as session_file;
 #[cfg(doc)]
-use crate::session::shell_events::{ACP_SESSION_VAR, OMP_RESTORE_VAR, command_was_quit as quit};
+use crate::session::shell_events::{ACP_SESSION_VAR, OMP_SESSION_VAR, command_was_quit as quit};
 pub(super) use crate::session::shell_events::{
 	SessionHandle as Handle, parse_acp_session as acp_session,
 };
+/// Grace window after an OSC 7577 owning process exits during which its record
+/// still counts as running if the terminal shuts down (protocol guidance:
+/// 1–2s).
+pub(super) const RESUME_EXIT_GRACE_MS: u64 = 2_000;
+/// Maximum OSC 7577 records kept per pane.
+pub(super) const MAX_RESUME_RECORDS: usize = 64;
 /// How often output is saved at most (a new structure is saved at once).
 pub(super) const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// The least time between two saves a run of structure changes (a split
@@ -108,24 +119,15 @@ impl Handle {
 	/// command started it, as the chat may have switched agents since.
 	pub(super) const fn launcher(&self) -> Option<&'static str> {
 		match self {
-			Self::Omp { .. } => None,
+			Self::Omp(_) => None,
 			Self::Acp(_) => Some("tern acp"),
-		}
-	}
-
-	/// How a restart reopens it: [`Reopen::Restore`] for an omp that
-	/// understands it, else [`Reopen::Resume`].
-	pub(super) const fn reopen(&self) -> Reopen {
-		match self {
-			Self::Omp { restore: true, .. } => Reopen::Restore,
-			Self::Omp { restore: false, .. } | Self::Acp(_) => Reopen::Resume,
 		}
 	}
 
 	/// The command a [`typed_reopen`] types in `shell` before its flag.
 	fn typed_prefix(&self, shell: Flavor) -> Cow<'static, str> {
 		match self {
-			Self::Omp { .. } => Cow::Borrowed("omp"),
+			Self::Omp(_) => Cow::Borrowed("omp"),
 			Self::Acp(_) => Cow::Owned(acp_launcher(shell)),
 		}
 	}
@@ -134,7 +136,7 @@ impl Handle {
 	/// an ACP agent keeps its own sessions.
 	pub(super) fn exists(&self) -> bool {
 		match self {
-			Self::Omp { file, .. } => Path::new(file).is_file(),
+			Self::Omp(file) => Path::new(file).is_file(),
 			Self::Acp(_) => true,
 		}
 	}
@@ -143,7 +145,7 @@ impl Handle {
 	/// `acp`.
 	pub(super) const fn agent(&self) -> &'static str {
 		match self {
-			Self::Omp { .. } => "omp",
+			Self::Omp(_) => "omp",
 			Self::Acp(_) => "acp",
 		}
 	}
@@ -151,7 +153,7 @@ impl Handle {
 	/// The session file or `<agent>:<session>`.
 	pub(super) fn text(&self) -> &str {
 		match self {
-			Self::Omp { file: text, .. } | Self::Acp(text) => text,
+			Self::Omp(text) | Self::Acp(text) => text,
 		}
 	}
 
@@ -159,7 +161,7 @@ impl Handle {
 	/// [`acp_session`]), so every quoting a relaunch uses keeps it whole.
 	fn valid(&self) -> bool {
 		match self {
-			Self::Omp { file, .. } => session_file(file).is_some(),
+			Self::Omp(file) => session_file(file).is_some(),
 			Self::Acp(session) => acp_session(session).is_some(),
 		}
 	}
@@ -170,10 +172,6 @@ impl Handle {
 pub(super) enum Reopen {
 	/// `--resume`: it goes on with that session (a restored pane).
 	Resume,
-	/// `--restore`: it goes on with that session and with whatever its last
-	/// process left unfinished (a restored pane whose omp set
-	/// [`OMP_RESTORE_VAR`]).
-	Restore,
 	/// `--fork`: it goes on with a copy of that session under an id of its
 	/// own (the pane an omp forks into: `fork` in [`super::json`]).
 	Fork,
@@ -181,7 +179,7 @@ pub(super) enum Reopen {
 
 impl Reopen {
 	/// Every way, to recognize the relaunches each made.
-	const ALL: [Self; 3] = [Self::Resume, Self::Restore, Self::Fork];
+	const ALL: [Self; 2] = [Self::Resume, Self::Fork];
 
 	/// What a POSIX shell's relaunched agent command gets appended: the
 	/// session file is the shell's first positional parameter, never spliced
@@ -189,7 +187,6 @@ impl Reopen {
 	const fn posix(self) -> &'static str {
 		match self {
 			Self::Resume => " --resume \"$1\"",
-			Self::Restore => " --restore \"$1\"",
 			Self::Fork => " --fork \"$1\"",
 		}
 	}
@@ -199,7 +196,6 @@ impl Reopen {
 	const fn fish(self) -> &'static str {
 		match self {
 			Self::Resume => " --resume \"$argv[2]\"",
-			Self::Restore => " --restore \"$argv[2]\"",
 			Self::Fork => " --fork \"$argv[2]\"",
 		}
 	}
@@ -208,7 +204,6 @@ impl Reopen {
 	pub(super) const fn name(self) -> &'static str {
 		match self {
 			Self::Resume => "resume",
-			Self::Restore => "restore",
 			Self::Fork => "fork",
 		}
 	}
@@ -217,7 +212,6 @@ impl Reopen {
 	pub(super) const fn flag(self) -> &'static str {
 		match self {
 			Self::Resume => "--resume",
-			Self::Restore => "--restore",
 			Self::Fork => "--fork",
 		}
 	}
@@ -573,7 +567,7 @@ fn relaunch_in(
 			reopened = if acp_session(&opened).is_some() {
 				Handle::Acp(opened)
 			} else {
-				Handle::Omp { file: opened, restore: was == Reopen::Restore }
+				Handle::Omp(opened)
 			};
 			(&reopened, was)
 		},
@@ -648,7 +642,7 @@ pub(super) fn typed_reopen(
 /// is on disk is the caller's to check.
 #[cfg(hosts)]
 pub fn typed_resume(shell: Option<&str>, file: &str) -> Option<String> {
-	let handle = Handle::Omp { file: session_file(file)?.to_owned(), restore: false };
+	let handle = Handle::Omp(session_file(file)?.to_owned());
 	let reopen = Reopen::Resume;
 	let flavor = match shell {
 		Some(shell) => Flavor::of(shell),
@@ -694,6 +688,230 @@ pub(super) fn rerun(program: &str, args: &[String]) -> Option<Vec<String>> {
 		.strip_prefix("tern acp")
 		.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
 	(acp || restartable(command)).then(|| args.to_vec())
+}
+
+/// How an accepted OSC 7577 record on a saved pane should be resumed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ResumePlan {
+	/// Run the command as the first process on the pseudoterminal (owning
+	/// process was the first process, or the pane's shell has no integration).
+	Direct { program: String, args: Vec<String>, cwd: String },
+	/// Run the user's login shell with a constant `-c` script that resolves
+	/// `argv[0]` on `$PATH` (bypassing builtins/functions/aliases) and `exec`s
+	/// it with all `argv` elements passed verbatim as positional parameters.
+	ShellExec { program: String, args: Vec<String>, cwd: String },
+	/// Start the interactive integrated login shell and hand `argv` via a
+	/// one-time `0600` file (`TERN_RESUME_FILE`) executed at its first prompt.
+	ShellFile { argv: Vec<String>, cwd: String },
+	/// The selected record specified an explicit `cwd` key whose directory no
+	/// longer exists; per protocol, do not resume it or fall back to heuristics.
+	Blocked,
+}
+
+/// Current Unix wall-clock time in milliseconds.
+pub(super) fn unix_now_ms() -> u64 {
+	SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.ok()
+		.and_then(|d| u64::try_from(d.as_millis()).ok())
+		.unwrap_or(0)
+}
+
+/// Selects the highest-priority valid OSC 7577 record on `pane` accepted by
+/// `current_user`:
+///
+/// 1. Same OS user (`record.user == current_user`).
+/// 2. Valid `argv` and optional `cwd` (defense in depth on disk load).
+/// 3. Still running at snapshot time, or exited within [`RESUME_EXIT_GRACE_MS`]
+///    before `pane.saved_at_ms`.
+/// 4. Prefers ancestors over descendants (drops any record whose `ancestors`
+///    names another surviving record's `pid`).
+/// 5. Among remaining records, prefers `first_process`, else the most recent.
+pub(super) fn select_resume<'a>(
+	pane: &'a PaneState,
+	current_user: &str,
+) -> Option<&'a ResumeRecord> {
+	let surviving: Vec<&ResumeRecord> = pane
+		.resume
+		.iter()
+		.filter(|r| {
+			r.user == current_user
+				&& stencil_term::resume::valid_argv(&r.argv)
+				&& r.cwd.as_deref().is_none_or(stencil_term::resume::valid_cwd)
+				&& match r.exited_at_ms {
+					None => true,
+					Some(exited) => pane
+						.saved_at_ms
+						.is_some_and(|saved| saved.saturating_sub(exited) <= RESUME_EXIT_GRACE_MS),
+				}
+		})
+		.collect();
+	if surviving.is_empty() {
+		return None;
+	}
+	let roots: Vec<&ResumeRecord> = surviving
+		.iter()
+		.copied()
+		.filter(|candidate| {
+			!surviving
+				.iter()
+				.any(|other| other.pid != candidate.pid && candidate.ancestors.contains(&other.pid))
+		})
+		.collect();
+	roots
+		.iter()
+		.rev()
+		.find(|r| r.first_process)
+		.or_else(|| roots.last())
+		.copied()
+}
+
+/// Plans how to resume `pane`'s selected OSC 7577 record for `current_user`,
+/// or `None` when the pane has no eligible OSC 7577 record.
+pub(super) fn plan_resume(pane: &PaneState, current_user: &str) -> Option<ResumePlan> {
+	let record = select_resume(pane, current_user)?;
+	// Working directory priority: explicit `cwd` key (must exist or do not
+	// resume!), else OS process cwd at acceptance (if it still exists), else
+	// the pane's start directory (never untrusted OSC 7).
+	let cwd = if let Some(explicit) = &record.cwd {
+		if !Path::new(explicit).is_dir() {
+			tracing::info!(
+				pane = pane.pane,
+				cwd = %explicit,
+				"skipping OSC 7577 resume because explicit cwd no longer exists"
+			);
+			return Some(ResumePlan::Blocked);
+		}
+		explicit.clone()
+	} else if let Some(pcwd) = record
+		.process_cwd
+		.as_deref()
+		.filter(|d| Path::new(d).is_dir())
+	{
+		pcwd.to_owned()
+	} else {
+		pane.cwd.clone()
+	};
+
+	let is_c_pane = pane.args.iter().any(|a| a == "-c");
+	if record.first_process && !is_c_pane {
+		return Some(ResumePlan::Direct {
+			program: record.argv[0].clone(),
+			args: record.argv[1..].to_vec(),
+			cwd,
+		});
+	}
+	if is_c_pane {
+		if let Some(args) = shell_exec_args(&pane.program, &pane.args, &record.argv) {
+			return Some(ResumePlan::ShellExec { program: pane.program.clone(), args, cwd });
+		}
+		return Some(ResumePlan::Direct {
+			program: record.argv[0].clone(),
+			args: record.argv[1..].to_vec(),
+			cwd,
+		});
+	}
+	if supports_resume_file(&pane.program) {
+		Some(ResumePlan::ShellFile { argv: record.argv.clone(), cwd })
+	} else {
+		Some(ResumePlan::Direct {
+			program: record.argv[0].clone(),
+			args: record.argv[1..].to_vec(),
+			cwd,
+		})
+	}
+}
+
+/// Whether `program` (empty: host default shell) is a shell whose integration
+/// reads and executes `TERN_RESUME_FILE` at its first prompt.
+fn supports_resume_file(program: &str) -> bool {
+	let program = if program.is_empty() {
+		crate::profile::shell()
+	} else {
+		program
+	};
+	matches!(
+		crate::profile::shell_name(program).as_str(),
+		"zsh" | "bash" | "fish" | "pwsh" | "powershell" | "nu" | "xonsh"
+	)
+}
+
+/// Builds login-shell `-c` arguments that load startup files and execute
+/// `resume_argv` verbatim from positional parameters without ever constructing
+/// shell source text from user data.
+fn shell_exec_args(
+	program: &str,
+	orig_args: &[String],
+	resume_argv: &[String],
+) -> Option<Vec<String>> {
+	let at = orig_args.iter().position(|a| a == "-c")?;
+	let shell = if program.is_empty() {
+		crate::profile::shell()
+	} else {
+		program
+	};
+	let name = crate::profile::shell_name(shell);
+	let script = match name.as_str() {
+		"zsh" => {
+			r#"if [[ $1 == /* ]]; then r=$1; else r=$(builtin whence -p -- "$1" 2>/dev/null); fi; [[ -n $r ]] && builtin exec -a "$1" -- "$r" "${@:2}""#
+		},
+		"bash" => {
+			r#"if [[ $1 == /* ]]; then r=$1; else r=$(builtin type -P -- "$1" 2>/dev/null); fi; [[ -n $r ]] && builtin exec -a "$1" -- "$r" "${@:2}""#
+		},
+		"sh" | "dash" | "ksh" | "mksh" | "ash" | "yash" => {
+			r#"p=$1; shift; case $p in /*) r=$p ;; *) r=; IFS=:; for d in $PATH; do [ -z "$d" ] && d=.; if [ -f "$d/$p" ] && [ -x "$d/$p" ]; then r="$d/$p"; break; fi; done ;; esac; [ -n "$r" ] && exec "$r" "$@""#
+		},
+		"fish" => {
+			r#"set p $argv[2]; set rest; if test (count $argv) -gt 2; set rest $argv[3..-1]; end; if string match -q '/*' -- $p; and test -x $p; exec $p $rest; else if command -q -- $p; exec (command -s -- $p) $rest; end"#
+		},
+		_ => return None,
+	};
+	let mut out = orig_args[..=at].to_vec();
+	out.push(script.to_owned());
+	out.push(RELAUNCHED.to_owned());
+	out.extend_from_slice(resume_argv);
+	Some(out)
+}
+
+/// Writes a private `0600` one-time resume file containing `argv` (one
+/// LF-terminated argument per line) inside `dir`.
+pub(super) fn write_resume_file(dir: &Path, pane: u64, argv: &[String]) -> Option<PathBuf> {
+	let contents = stencil_term::resume::encode_resume_file(argv)?;
+	if let Err(error) = stencil_sys::fs::private_dirs().recursive(true).create(dir) {
+		tracing::warn!(path = %dir.display(), %error, "cannot create resume directory");
+		return None;
+	}
+	let mut nonce = [0u8; 8];
+	let _ = getrandom::fill(&mut nonce);
+	let tag = stencil_encoding::hex::encode(&nonce);
+	let path = dir.join(format!("pane-{pane}-{tag}"));
+	let mut file = match stencil_sys::fs::private_files()
+		.write(true)
+		.create_new(true)
+		.open(&path)
+	{
+		Ok(file) => file,
+		Err(error) => {
+			tracing::warn!(path = %path.display(), %error, "cannot create resume file");
+			return None;
+		},
+	};
+	if let Err(error) = file.write_all(contents.as_bytes()) {
+		let _ = std::fs::remove_file(&path);
+		tracing::warn!(path = %path.display(), %error, "cannot write resume file");
+		return None;
+	}
+	Some(path)
+}
+
+/// Removes stale one-time resume files left behind by a previous run.
+pub(super) fn clean_resume_dir(dir: &Path) {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let _ = std::fs::remove_file(entry.path());
+	}
 }
 
 /// What a restored login shell (its `args` run no command) is typed at its
@@ -1014,6 +1232,17 @@ impl Store {
 			path.with_file_name("buffers")
 		} else {
 			path.with_extension("buffers")
+		})
+	}
+
+	/// Where one-time OSC 7577 resume argument files live while restored
+	/// shells start up: `resume/` beside `daemon.state`, else `<name>.resume`.
+	pub(super) fn resume_dir(&self) -> Option<PathBuf> {
+		let path = self.path.as_ref()?;
+		Some(if path.file_name().is_some_and(|name| name == FILE) {
+			path.with_file_name("resume")
+		} else {
+			path.with_extension("resume")
 		})
 	}
 
@@ -1385,10 +1614,11 @@ mod tests {
 			program:          String::from("/bin/sh"),
 			args:             Vec::new(),
 			omp_session_file: None,
-			omp_restore:      false,
 			acp_session:      None,
 			command:          None,
 			cut_off:          false,
+			resume:           Vec::new(),
+			saved_at_ms:      None,
 			cwd:              String::from("/"),
 			width:            0,
 			height:           0,
@@ -1421,16 +1651,9 @@ mod tests {
 		text(&p.history, p.cols)
 	}
 
-	/// An omp's session file `file` as a handle (an omp that knows no
-	/// `--restore`).
+	/// An omp's session file `file` as a handle.
 	fn omp(file: &str) -> Handle {
-		Handle::Omp { file: file.to_owned(), restore: false }
-	}
-
-	/// An omp's session file `file` as the handle of one that understands
-	/// `--restore`.
-	fn restorable(file: &str) -> Handle {
-		Handle::Omp { file: file.to_owned(), restore: true }
+		Handle::Omp(file.to_owned())
 	}
 
 	#[test]
@@ -1753,63 +1976,105 @@ mod tests {
 		assert_eq!(typed("/usr/bin/xonsh", &login, Some(file)), None);
 	}
 
+	#[test]
+	fn osc7577_selection_enforces_user_hierarchy_grace_and_cwd() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut p = saved(1, &Screen::new(80, 24));
+		p.program = String::from("/bin/zsh");
+		p.saved_at_ms = Some(10_000);
+		let rec = |pid, argv: &[&str], user: &str| ResumeRecord {
+			pid,
+			argv: argv.iter().map(|s| (*s).to_owned()).collect(),
+			cwd: None,
+			process_cwd: None,
+			first_process: false,
+			ancestors: Vec::new(),
+			user: user.to_owned(),
+			started: Some(1),
+			exited_at_ms: None,
+		};
+
+		// Mismatched user is discarded.
+		p.resume = vec![rec(10, &["nvim"], "uid:999")];
+		assert_eq!(select_resume(&p, "uid:501"), None);
+
+		// Ancestor wins over descendant even when descendant reported later.
+		let mut child = rec(20, &["child-tool"], "uid:501");
+		child.ancestors = vec![10];
+		p.resume = vec![rec(10, &["parent-tool"], "uid:501"), child];
+		assert_eq!(select_resume(&p, "uid:501").map(|r| r.pid), Some(10));
+
+		// Exit grace window: within 2s survives, past 2s is skipped.
+		let mut recent = rec(30, &["nvim"], "uid:501");
+		recent.exited_at_ms = Some(8_500);
+		p.resume = vec![recent];
+		assert_eq!(select_resume(&p, "uid:501").map(|r| r.pid), Some(30));
+
+		p.resume[0].exited_at_ms = Some(7_999);
+		assert_eq!(select_resume(&p, "uid:501"), None);
+
+		// Missing explicit cwd blocks resumption rather than falling back.
+		let mut missing_cwd = rec(40, &["lazygit"], "uid:501");
+		missing_cwd.cwd = Some(dir.path().join("gone").to_string_lossy().into_owned());
+		p.resume = vec![missing_cwd];
+		assert_eq!(plan_resume(&p, "uid:501"), Some(ResumePlan::Blocked));
+
+		// Existing explicit cwd plans ShellFile for integrated login shells.
+		p.resume[0].cwd = Some(dir.path().to_string_lossy().into_owned());
+		assert_eq!(
+			plan_resume(&p, "uid:501"),
+			Some(ResumePlan::ShellFile {
+				argv: vec![String::from("lazygit")],
+				cwd:  dir.path().to_string_lossy().into_owned(),
+			})
+		);
+
+		// First-process record plans Direct execution.
+		p.resume[0].first_process = true;
+		assert_eq!(
+			plan_resume(&p, "uid:501"),
+			Some(ResumePlan::Direct {
+				program: String::from("lazygit"),
+				args:    Vec::new(),
+				cwd:     dir.path().to_string_lossy().into_owned(),
+			})
+		);
+	}
+
 	#[cfg(unix)]
 	#[test]
-	fn an_omp_that_understands_restore_is_relaunched_and_typed_with_it_in_each_shell() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let file = dir.path().join("it's a \"session\" $HOME `x`.jsonl");
-		std::fs::write(&file, b"{}\n").expect("writes");
-		let file = file.to_str().expect("UTF-8");
-		let other = dir.path().join("next.jsonl");
-		std::fs::write(&other, b"{}\n").expect("writes");
-		let other = other.to_str().expect("UTF-8");
-		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-		// A restart restores only an omp that said it understands it.
-		assert_eq!(restorable(file).reopen(), Reopen::Restore);
-		assert_eq!(omp(file).reopen(), Reopen::Resume);
-		assert_eq!(Handle::Acp(String::from("claude:abc")).reopen(), Reopen::Resume);
-		// The file reaches omp after `--restore` as one argument. Restored
-		// again with no session reported since, it restores that file again;
-		// with one reported since, it opens that one as the caller says.
-		let agent = own(&["-l", "-c", "printf '%s\\n'"]);
-		for shell in ["/bin/sh", "fish"] {
-			let restored = relaunch(shell, &agent, Some(&restorable(file)), Reopen::Restore, |_| None)
-				.expect("relaunches");
-			// Where the shell is installed, omp gets the file whole.
-			if let Ok(out) = std::process::Command::new(shell)
-				.args(&restored[1..])
-				.output()
-			{
-				let out = String::from_utf8(out.stdout).expect("UTF-8");
-				assert_eq!(out, format!("--restore\n{file}\n"), "{shell}");
-			}
-			let resume = |args: &[String], file: Option<&str>| {
-				relaunch(shell, args, file.map(omp).as_ref(), Reopen::Resume, |_| None)
-			};
-			assert_eq!(resume(&restored, None), Some(restored.clone()), "{shell}");
-			assert_eq!(resume(&restored, Some(other)), resume(&agent, Some(other)), "{shell}");
-		}
-		let ps = own(&["-NoLogo", "-c", "omp"]);
-		let resume = |args: &[String], file: Option<&str>| {
-			relaunch_in(Flavor::PowerShell, args, file.map(omp).as_ref(), Reopen::Resume, |_| None)
-		};
-		let restored =
-			relaunch_in(Flavor::PowerShell, &ps, Some(&restorable(other)), Reopen::Restore, |_| None)
-				.expect("relaunches");
-		assert_eq!(restored, own(&["-NoLogo", "-c", &format!("omp --restore '{other}'")]));
-		assert_eq!(resume(&restored, None), Some(restored.clone()));
-		assert_eq!(resume(&restored, Some(file)), resume(&ps, Some(file)));
-		// A shell that ran omp gets `--restore` typed.
-		let line =
-			typed_reopen("/bin/sh", &own(&["-l"]), Some(&restorable(file)), Reopen::Restore, |_| None)
-				.expect("typed");
-		assert!(line.starts_with("omp --restore '"), "{line}");
+	fn shell_exec_passes_tricky_argv_verbatim_and_blocks_builtins() {
+		let args = shell_exec_args(
+			"/bin/sh",
+			&words(&["-l", "-c", "omp"]),
+			&words(&[
+				"/bin/sh",
+				"-c",
+				"printf '%s|%s|%s\\n' \"$1\" \"$2\" \"$3\"",
+				"x",
+				"",
+				"$(echo PWNED)",
+				"a; echo PWNED",
+			]),
+		)
+		.expect("builds args");
 		let out = std::process::Command::new("/bin/sh")
-			.args(["-c", &format!("omp() {{ printf '%s\\n' \"$@\"; }}; {line}")])
+			.args(&args[1..])
 			.output()
 			.expect("runs");
-		let out = String::from_utf8(out.stdout).expect("UTF-8");
-		assert_eq!(out, format!("--restore\n{file}\n"));
+		assert!(out.status.success(), "{out:?}");
+		assert_eq!(String::from_utf8_lossy(&out.stdout), "|$(echo PWNED)|a; echo PWNED\n");
+
+		// Builtin `eval` must not execute as a shell builtin.
+		let eval_args =
+			shell_exec_args("/bin/sh", &words(&["-l", "-c", "omp"]), &words(&["eval", "echo PWNED"]))
+				.expect("builds args");
+		let out = std::process::Command::new("/bin/sh")
+			.args(&eval_args[1..])
+			.output()
+			.expect("runs");
+		assert!(!out.status.success());
+		assert!(out.stdout.is_empty());
 	}
 
 	#[test]
@@ -1824,9 +2089,8 @@ mod tests {
 			(opening.command == "omp").then(|| String::from("sandbox -k omp"))
 		};
 		// A shell that ran omp gets the wrapper typed before the flag.
-		let typed =
-			typed_reopen("/bin/sh", &own(&["-l"]), Some(&restorable(file)), Reopen::Restore, sandbox);
-		assert_eq!(typed, Some(format!("sandbox -k omp --restore '{file}'")));
+		let typed = typed_reopen("/bin/sh", &own(&["-l"]), Some(&omp(file)), Reopen::Resume, sandbox);
+		assert_eq!(typed, Some(format!("sandbox -k omp --resume '{file}'")));
 		// An agent pane relaunches in it and keeps it: a restore with no
 		// session reported since runs the wrapper again.
 		let agent = own(&["-l", "-c", "omp"]);

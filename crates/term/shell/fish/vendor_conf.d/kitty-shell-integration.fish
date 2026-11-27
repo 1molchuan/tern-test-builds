@@ -58,7 +58,8 @@ set --local npp_env "$TERN_PROMPT_ENV"
 set --local npp_file "$TERN_PROMPT_FILE"
 set --erase TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE
 set --global __ksi_path_prepend (string split : -- "$TERN_PATH_PREPEND")
-set --erase TERN_PATH_PREPEND
+set --global __ksi_resume_file "$TERN_RESUME_FILE"
+set --erase TERN_PATH_PREPEND TERN_RESUME_FILE
 
 status is-interactive; or return 0
 test -n "$KITTY_SHELL_INTEGRATION"; or return 0
@@ -294,6 +295,32 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 		for cli in claude codex copilot
 			functions -q $cli; or eval "function $cli --wraps $cli; __ksi_acp $cli \$argv; end"
 		end
+	end
+	if set -q __ksi_resume_file; and test -n "$__ksi_resume_file"
+		set --local resume_file "$__ksi_resume_file"
+		set --erase __ksi_resume_file
+		if test -r "$resume_file"
+			set --local args
+			set --local IFS ""
+			while read --local --line line
+				set --append -- args "$line"
+			end < "$resume_file"
+			command rm -f -- "$resume_file" 2>/dev/null
+			if test (count $args) -gt 0
+				set --local prog $args[1]
+				set --local rest
+				if test (count $args) -gt 1
+					set rest $args[2..-1]
+				end
+				if string match -q '/*' -- "$prog"; and test -x "$prog"
+					command $prog $rest
+				else if command -q -- "$prog"
+					command $prog $rest
+				end
+			end
+		end
+	else
+		set --erase __ksi_resume_file
 	end
 end
 

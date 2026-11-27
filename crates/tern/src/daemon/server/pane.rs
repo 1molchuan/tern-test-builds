@@ -52,9 +52,14 @@ pub(super) struct Pane {
 	pub(super) wrote_at:    Instant,
 	/// The window key whose windows show it.
 	pub(super) window:      String,
-	/// Chat session handle and `--restore` flag tracked from OSC 1337 user
-	/// variables across OSC 133 command boundaries (`shell_events`).
+	/// Chat session handle tracked from OSC 1337 user variables across OSC 133
+	/// command boundaries (`shell_events`).
 	pub(super) handles:     HandleTracker,
+	/// Accepted OSC 7577 program resume records for this pane, newest last.
+	pub(super) resume:      Vec<ResumeRecord>,
+	/// One-time `TERN_RESUME_FILE` created for this restored pane, removed on
+	/// pane drop if the shell did not consume it.
+	pub(super) resume_file: Option<PathBuf>,
 	/// What its shell is typed at its first prompt to open a chat session
 	/// ([`state::typed_reopen`]) or run a program again
 	/// ([`state::typed_rerun`]): a restored shell's, the chat or program it
@@ -204,7 +209,7 @@ impl Pane {
 			title: screen.title().to_owned(),
 			followed: self.tmux.dir.is_some(),
 			omp_session_file: match &self.handles.handle {
-				Some(Handle::Omp { file, .. }) => Some(file.clone()),
+				Some(Handle::Omp(file)) => Some(file.clone()),
 				_ => None,
 			},
 			quiet_ms: u64::try_from(self.wrote_at.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -246,6 +251,9 @@ impl Daemon {
 		// Its recording ends with it, its windows told while it is still here.
 		self.cast_ended(pane);
 		let dropped = self.panes.remove(&pane);
+		if let Some(path) = dropped.as_ref().and_then(|p| p.resume_file.as_deref()) {
+			let _ = std::fs::remove_file(path);
+		}
 		for client in self.clients.values_mut() {
 			client.view.forget(pane);
 		}

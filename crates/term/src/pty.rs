@@ -185,6 +185,11 @@ pub struct SpawnOptions<'a> {
 	/// tells each pane who started it and where to ask; [`PATH_PREPEND_ENV`]
 	/// keeps directories first on `PATH`).
 	pub env:               &'a [(String, String)],
+	/// Whether to arm OSC 7577 program resumption: generates a fresh random
+	/// [`crate::resume::TOKEN_ENV`] token for the child's initial environment
+	/// and verifies OSC 7577 reports on this terminal's screen. Never armed
+	/// when the process runs with elevated privileges.
+	pub resume:            bool,
 }
 
 #[cfg(native)]
@@ -203,6 +208,7 @@ impl<'a> SpawnOptions<'a> {
 			shell_integration: ShellIntegration::Enabled,
 			base_env: None,
 			env: &[],
+			resume: false,
 		}
 	}
 }
@@ -736,12 +742,22 @@ impl Terminal {
 			shell_integration,
 			base_env,
 			env: extra,
+			resume,
 		} = options;
 		let (cols, rows) = (cols.max(1), rows.max(1));
 		let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
 		let mut env = Env::new(base_env);
 		child_env(&mut env, cwd, &shell_integration, config.term_program.as_ref());
 		env.overlay(extra);
+		// Never allow callers or inherited environments to supply the token;
+		// generate a fresh random one only when armed and non-elevated.
+		env.remove(&[crate::resume::TOKEN_ENV]);
+		let resume_token = (resume && !stencil_sys::user::is_elevated())
+			.then(crate::resume::Token::generate)
+			.flatten();
+		if let Some(token) = &resume_token {
+			env.set(crate::resume::TOKEN_ENV, token.as_str());
+		}
 		if let Some(dir) = shell_dir() {
 			shell::inject(program, &mut args, &mut env, dir);
 		}
@@ -755,6 +771,9 @@ impl Terminal {
 		let spawn = Spawn { program, args: &args, cwd, env: env.entries(), cols, rows };
 		let local = Local::spawn(&spawn, wake)?;
 		let mut screen = Screen::with_config(cols, rows, config);
+		if let Some(token) = resume_token {
+			screen.set_resume_token(token);
+		}
 		// A preset's bars are Tern's to draw, in its style.
 		if let ShellIntegration::NativePrompt(style) = shell_integration {
 			screen.set_prompt_config(crate::PromptConfig { style, ..crate::PromptConfig::default() });
@@ -1533,6 +1552,21 @@ impl Terminal {
 		}
 	}
 
+	/// The per-terminal OSC 7577 authentication token, if armed (solely for
+	/// handing an already-running terminal to a successor daemon).
+	#[cfg(native)]
+	#[must_use]
+	pub fn resume_token(&self) -> Option<&crate::resume::Token> {
+		self.screen().resume_token()
+	}
+
+	/// Installs an existing OSC 7577 authentication token on an adopted
+	/// terminal so still-running processes can continue reporting.
+	#[cfg(native)]
+	pub fn set_resume_token(&mut self, token: crate::resume::Token) {
+		self.state.screen_mut().set_resume_token(token);
+	}
+
 	/// The process group in front of the program: on Unix the
 	/// pseudoterminal's foreground group (`tcgetpgrp`), the job the program
 	/// runs in front, the shell itself at its prompt. Windows has no process
@@ -1814,10 +1848,17 @@ fn child_env(
 	env.set("KITTY_WINDOW_ID", next_window_id().to_string());
 	env.set("KITTY_PID", std::process::id().to_string());
 	env.set("KITTY_SHELL_INTEGRATION", shell_integration.flags().as_ref());
-	// The blank columns a preset's prompt takes, and a pane's prompt control
-	// file and engine environment ([`SpawnOptions::env`] passes a native
-	// pane's own). Never inherited: another pane's would steer this one.
-	env.remove(&[PROMPT_COLUMNS, "TERN_PROMPT_FILE", "TERN_PROMPT_ENV", PATH_PREPEND_ENV]);
+	// The blank columns a preset's prompt takes, a pane's prompt control file
+	// and engine environment, and any outer terminal's OSC 7577 resume token
+	// or one-time resume file. Never inherited.
+	env.remove(&[
+		PROMPT_COLUMNS,
+		"TERN_PROMPT_FILE",
+		"TERN_PROMPT_ENV",
+		PATH_PREPEND_ENV,
+		crate::resume::TOKEN_ENV,
+		crate::resume::RESUME_FILE_ENV,
+	]);
 	// The preset as it comes; the control file the daemon writes before the
 	// spawn has the user's parts.
 	if let ShellIntegration::NativePrompt(style) = shell_integration
@@ -1987,11 +2028,14 @@ pub fn ssh_command<S: AsRef<std::ffi::OsStr>>(
 ) -> std::process::Command {
 	let Some(dir) = shell_dir() else {
 		let mut command = std::process::Command::new("ssh");
-		command.args(args);
+		command.env_remove(crate::resume::TOKEN_ENV).args(args);
 		return command;
 	};
 	let mut command = std::process::Command::new("sh");
-	command.arg(dir.join("ssh/ssh.sh")).args(args);
+	command
+		.env_remove(crate::resume::TOKEN_ENV)
+		.arg(dir.join("ssh/ssh.sh"))
+		.args(args);
 	if std::env::var_os("TERMINFO").is_none()
 		&& let Some(terminfo) = terminfo_dir()
 	{

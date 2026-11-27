@@ -28,6 +28,7 @@ impl Spec {
 	pub fn command(&self, cwd: &Path) -> Command {
 		let mut command = Command::new(&self.program);
 		command
+			.env_remove("OSC7577_TOKEN")
 			.args(&self.args)
 			.envs(self.env.iter().map(|(key, value)| (key, value)))
 			.current_dir(cwd);

@@ -402,6 +402,230 @@ const fn children(_pid: u32) -> Vec<u32> {
 	Vec::new()
 }
 
+/// Validated OS metadata for an OSC 7577 owning process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ResumeOwner {
+	/// OS-specific process start stamp for detecting pid reuse.
+	pub(super) started:       Option<u64>,
+	/// Working directory of the process read from the OS, if available.
+	pub(super) cwd:           Option<String>,
+	/// Ancestor pids from immediate parent up to (and including) the pane's
+	/// initial child, for preferring ancestors over descendants on restore.
+	pub(super) ancestors:     Vec<u32>,
+	/// Whether the owning process is the first process on the pseudoterminal.
+	pub(super) first_process: bool,
+}
+
+/// Low-level OS snapshot of a live (non-zombie) process for OSC 7577 checks.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[derive(Clone, Copy, Debug)]
+struct LiveMeta {
+	#[cfg(unix)]
+	uid:     u32,
+	#[cfg(unix)]
+	ppid:    u32,
+	started: u64,
+	#[cfg(unix)]
+	tty:     Option<u64>,
+}
+
+/// Validates that `pid` is a live process belonging to the current user and
+/// associated with the pane (either `child_pid`, a descendant of `child_pid`,
+/// or attached to the same controlling terminal as `child_pid`), and captures
+/// its start time, ancestors, and working directory.
+///
+/// Returns `None` if `pid` is dead, a zombie, belongs to another user, runs in
+/// a different root (chroot on Linux), or cannot be linked to this pane.
+pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<ResumeOwner> {
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	{
+		let meta = live_meta(pid)?;
+		if meta.uid != stencil_sys::user::uid() {
+			return None;
+		}
+		// Walk parent chain up to `child_pid` (bounded against cycles).
+		let mut ancestors = Vec::new();
+		let mut cur = meta.ppid;
+		let mut is_descendant = child_pid == Some(pid);
+		for _ in 0..32 {
+			if cur <= 1 || cur == pid || ancestors.contains(&cur) {
+				break;
+			}
+			ancestors.push(cur);
+			if child_pid == Some(cur) {
+				is_descendant = true;
+				break;
+			}
+			let Some(parent) = live_meta(cur) else {
+				break;
+			};
+			cur = parent.ppid;
+		}
+		let same_tty = meta.tty.is_some()
+			&& child_pid
+				.and_then(live_meta)
+				.is_some_and(|child| child.tty == meta.tty);
+		if child_pid.is_some() && !is_descendant && !same_tty {
+			return None;
+		}
+		#[cfg(target_os = "linux")]
+		if let Some(child) = child_pid
+			&& !same_root(pid, child)
+		{
+			return None;
+		}
+		Some(ResumeOwner {
+			started: Some(meta.started),
+			cwd: cwd(pid),
+			ancestors,
+			first_process: child_pid == Some(pid),
+		})
+	}
+	#[cfg(windows)]
+	{
+		let meta = live_meta(pid)?;
+		let me = stencil_sys::sid::User::current().ok()?;
+		let owner = stencil_sys::sid::User::of_process(pid).ok()?;
+		if !me.same(&owner) {
+			return None;
+		}
+		Some(ResumeOwner {
+			started:       Some(meta.started),
+			cwd:           None,
+			ancestors:     Vec::new(),
+			first_process: child_pid == Some(pid),
+		})
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	{
+		if !stencil_sys::process::alive(pid) {
+			return None;
+		}
+		Some(ResumeOwner {
+			started:       None,
+			cwd:           None,
+			ancestors:     Vec::new(),
+			first_process: child_pid == Some(pid),
+		})
+	}
+}
+
+/// Whether `pid` is still alive (not a zombie) and, if `started` was captured,
+/// still has the same OS start stamp (detecting pid reuse).
+pub(super) fn same_alive(pid: u32, started: Option<u64>) -> bool {
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	{
+		let Some(meta) = live_meta(pid) else {
+			return false;
+		};
+		started.is_none_or(|stamp| stamp == meta.started)
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+	{
+		let _ = started;
+		stencil_sys::process::alive(pid)
+	}
+}
+
+/// Live process metadata on macOS via `PROC_PIDTBSDINFO`.
+#[cfg(target_os = "macos")]
+fn live_meta(pid: u32) -> Option<LiveMeta> {
+	/// `SZOMB` (`sys/proc.h`).
+	const SZOMB: u32 = 5;
+	let info = stencil_sys::process::bsd_info(pid)?;
+	if info.pbi_status == SZOMB {
+		return None;
+	}
+	let started = info
+		.pbi_start_tvsec
+		.saturating_mul(1_000_000)
+		.saturating_add(info.pbi_start_tvusec);
+	let tty = (info.e_tdev != 0 && info.e_tdev != u32::MAX).then_some(u64::from(info.e_tdev));
+	Some(LiveMeta { uid: info.pbi_uid, ppid: info.pbi_ppid, started, tty })
+}
+
+/// Live process metadata on Linux via `/proc/<pid>/stat` and
+/// `/proc/<pid>/status`.
+#[cfg(target_os = "linux")]
+fn live_meta(pid: u32) -> Option<LiveMeta> {
+	let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+	let (_, after_comm) = stat.rsplit_once(')')?;
+	let mut fields = after_comm.split_whitespace();
+	// Field 3: state (`Z` zombie, `X`/`x` dead).
+	let state = fields.next()?;
+	if matches!(state, "Z" | "X" | "x") {
+		return None;
+	}
+	// Field 4: ppid.
+	let ppid: u32 = fields.next()?.parse().ok()?;
+	// Skip field 5 (pgrp), 6 (session).
+	fields.next()?;
+	fields.next()?;
+	// Field 7: tty_nr.
+	let tty_nr: i64 = fields.next()?.parse().ok()?;
+	// Skip fields 8..=21 (14 fields) to reach field 22 (starttime).
+	let started: u64 = fields.nth(14)?.parse().ok()?;
+	let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+	let uid: u32 = status
+		.lines()
+		.find_map(|line| line.strip_prefix("Uid:"))?
+		.split_whitespace()
+		// Real, effective, saved, filesystem uid: check effective uid.
+		.nth(1)?
+		.parse()
+		.ok()?;
+	let tty = u64::try_from(tty_nr).ok().filter(|&n| n != 0);
+	Some(LiveMeta { uid, ppid, started, tty })
+}
+
+/// Whether `pid` and `other` share the same filesystem root
+/// (`/proc/<pid>/root`) on Linux, rejecting chrooted children that kept the
+/// token.
+#[cfg(target_os = "linux")]
+fn same_root(pid: u32, other: u32) -> bool {
+	let Ok(a) = std::fs::read_link(format!("/proc/{pid}/root")) else {
+		return true;
+	};
+	let Ok(b) = std::fs::read_link(format!("/proc/{other}/root")) else {
+		return true;
+	};
+	a == b
+}
+
+/// Live process metadata on Windows via `OpenProcess`, `GetExitCodeProcess`,
+/// and `stencil_sys::process::started`.
+#[cfg(windows)]
+fn live_meta(pid: u32) -> Option<LiveMeta> {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::System::Threading::{
+		GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+	};
+
+	/// `STILL_ACTIVE` (259).
+	const STILL_ACTIVE: u32 = 259;
+
+	// SAFETY: opens a query-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+	if process.is_null() {
+		return None;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	let mut code = 0u32;
+	// SAFETY: valid handle and writable out-parameter.
+	if unsafe { GetExitCodeProcess(process.as_raw_handle(), &raw mut code) } == 0
+		|| code != STILL_ACTIVE
+	{
+		return None;
+	}
+	let started = stencil_sys::process::started(pid)?
+		.duration_since(std::time::UNIX_EPOCH)
+		.ok()?;
+	let micros = u64::try_from(started.as_micros()).unwrap_or(u64::MAX);
+	Some(LiveMeta { started: micros })
+}
+
 // Arguments and directories are only read on macOS and Linux.
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {

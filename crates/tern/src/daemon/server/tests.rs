@@ -3037,6 +3037,8 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		wrote_at: Instant::now(),
 		window: window.to_owned(),
 		handles: HandleTracker::new(),
+		resume: Vec::new(),
+		resume_file: None,
 		typed: None,
 		plugin: None,
 		inbox: Some(inbox),

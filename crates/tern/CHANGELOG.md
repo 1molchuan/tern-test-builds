@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Program resume**: editors, coding agents and other tools that speak OSC 7577 (including omp and agent chats) tell Tern how to bring them back after a crash, reboot or restart, resuming in the right directory with their exact arguments
 - `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
 
 #### Carly

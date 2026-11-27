@@ -32,6 +32,9 @@
 # the session no tunnel): a host that has the entry keeps it, any other gets
 # TERM=xterm-256color.
 
+# Never forward a local OSC 7577 program resume token off this machine.
+unset OSC7577_TOKEN
+
 # Prints when the entry is copied; anything else the host prints is ignored.
 marker=terminfo-installed
 

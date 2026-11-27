@@ -1813,9 +1813,8 @@ message PaneState {
   optional string acp_session = 17;
   // Its tab's resource ceilings it was started with, kept when it restarts.
   TabLimits limits = 18;
-  // The omp it ran understands `--restore` (it set `omp_restore`), which a
-  // restart relaunches it with.
-  bool omp_restore = 19;
+  // 19: `omp_restore`, retired: omp reports `--restore` via OSC 7577 (`resume`).
+  reserved 19;
   // The command line its shell was running (`OSC 133;C`), which a restart
   // runs again at the new shell's first prompt when it is an interactive
   // program safe to start again (an agent CLI, an editor, a monitor).
@@ -1825,6 +1824,37 @@ message PaneState {
   // since: a restart brings it back, with the chat it reported, as though it
   // still ran.
   bool cut_off = 21;
+  // Active OSC 7577 program resume records for this pane, newest last.
+  repeated ResumeRecord resume = 22;
+  // Unix milliseconds when this pane state was snapshotted, used to decide
+  // whether a recently-exited resume record is within the shutdown grace window.
+  optional uint64 saved_at_ms = 23;
+}
+
+// One accepted OSC 7577 program resume record for a pane.
+message ResumeRecord {
+  // Owning process id.
+  uint32 pid = 1;
+  // Command and arguments to execute on resume (`argv[0]` is a bare non-`-`
+  // name or an absolute path).
+  repeated string argv = 2;
+  // Explicit absolute working directory reported via the `cwd` key, if any.
+  optional string cwd = 3;
+  // Working directory of the owning process read from the OS at acceptance.
+  optional string process_cwd = 4;
+  // Whether the owning process was the first process on the pseudoterminal.
+  bool first_process = 5;
+  // Ancestor pids up to the pane's initial child, for preferring ancestors
+  // over descendants when selecting which record to resume.
+  repeated uint32 ancestors = 6;
+  // OS user identity (`uid:<euid>` on Unix, `sid:<SID>` on Windows) that
+  // accepted the report; discarded on restore if the user differs.
+  string user = 7;
+  // OS-specific process start stamp captured at acceptance to detect pid reuse.
+  optional uint64 started = 8;
+  // Unix milliseconds when the owning process was first observed dead; unset
+  // while still running.
+  optional uint64 exited_at_ms = 9;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed
@@ -1934,4 +1964,7 @@ message HandoffPane {
   uint32 pid = 3;
   // The window key whose windows show it.
   string window = 4;
+  // Per-pane OSC 7577 authentication token so still-running processes can
+  // continue reporting across a daemon upgrade handover.
+  optional string resume_token = 5;
 }

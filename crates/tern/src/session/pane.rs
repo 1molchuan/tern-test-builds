@@ -672,7 +672,7 @@ impl Pane {
 	/// neither said one.
 	#[cfg(desktop)]
 	pub fn omp_session(&self) -> Option<&str> {
-		if let Some(shell_events::SessionHandle::Omp { file, .. }) = &self.commands.handles.handle {
+		if let Some(shell_events::SessionHandle::Omp(file)) = &self.commands.handles.handle {
 			return Some(file.as_str());
 		}
 		self

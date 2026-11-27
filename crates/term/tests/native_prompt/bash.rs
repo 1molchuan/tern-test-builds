@@ -94,6 +94,7 @@ fn spawn(
 			shell_integration: integration,
 			base_env: Some(&base),
 			env,
+			resume: false,
 		},
 		stencil_thread::Wake::Noop,
 	)

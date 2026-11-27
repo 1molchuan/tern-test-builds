@@ -218,6 +218,87 @@ pub fn is_root() -> bool {
 	uid() == 0
 }
 
+/// Whether this process runs with elevated privileges: real or effective root
+/// on Unix, an elevated token on Windows.
+#[must_use]
+pub fn is_elevated() -> bool {
+	#[cfg(unix)]
+	{
+		// SAFETY: getuid and geteuid have no preconditions and cannot fail.
+		unsafe { libc::geteuid() == 0 || libc::getuid() == 0 }
+	}
+	#[cfg(windows)]
+	{
+		windows_elevated()
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		false
+	}
+}
+
+/// Whether the current Windows process token is elevated; fails closed when
+/// the token cannot be queried.
+#[cfg(windows)]
+fn windows_elevated() -> bool {
+	use std::{
+		os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+		ptr,
+	};
+
+	use windows_sys::Win32::{
+		Foundation::HANDLE,
+		Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
+		System::Threading::{GetCurrentProcess, OpenProcessToken},
+	};
+
+	let mut token: HANDLE = ptr::null_mut();
+	// SAFETY: pseudo handle needs no closing; `token` is an out-parameter.
+	if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+		return true;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let token = unsafe { OwnedHandle::from_raw_handle(token) };
+	let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+	let mut len = 0u32;
+	let size = u32::try_from(size_of::<TOKEN_ELEVATION>()).unwrap_or(0);
+	// SAFETY: `elevation` is writable for `size` bytes, matching
+	// `TokenElevation`.
+	let ok = unsafe {
+		GetTokenInformation(
+			token.as_raw_handle(),
+			TokenElevation,
+			(&raw mut elevation).cast(),
+			size,
+			&raw mut len,
+		)
+	};
+	ok == 0 || elevation.TokenIsElevated != 0
+}
+
+/// A stable string naming the OS user this process runs as (`uid:<euid>` on
+/// Unix, `sid:<SID>` on Windows), to ensure persisted records are only
+/// restored as the same user that accepted them.
+#[must_use]
+pub fn current_id() -> Option<String> {
+	#[cfg(unix)]
+	{
+		Some(format!("uid:{}", uid()))
+	}
+	#[cfg(windows)]
+	{
+		crate::sid::User::current()
+			.ok()?
+			.sid_string()
+			.ok()
+			.map(|sid| format!("sid:{sid}"))
+	}
+	#[cfg(not(any(unix, windows)))]
+	{
+		None
+	}
+}
+
 /// The effective user id of the process at the other end of `socket`: who
 /// a local service is talking to.
 ///

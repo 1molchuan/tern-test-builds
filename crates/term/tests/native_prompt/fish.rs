@@ -74,6 +74,7 @@ impl Session {
 				shell_integration: ShellIntegration::NativePrompt(style),
 				base_env: Some(&home.env()),
 				env: &pane,
+				resume: false,
 			},
 			stencil_thread::Wake::Noop,
 		)

@@ -220,6 +220,7 @@ fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 			shell_integration: ShellIntegration::Disabled,
 			base_env:          None,
 			env:               &[],
+			resume:            false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -650,6 +651,7 @@ fn a_named_host_sets_term_program() {
 		shell_integration: ShellIntegration::Disabled,
 		base_env: None,
 		env: &[],
+		resume: false,
 	};
 	let mut term = Terminal::spawn_with(options, stencil_thread::Wake::Noop).expect("spawn /bin/sh");
 	assert!(
@@ -686,6 +688,7 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 		shell_integration: ShellIntegration::Disabled,
 		base_env: None,
 		env: &[],
+		resume: false,
 	};
 	let mut term = Terminal::spawn_with(options, stencil_thread::Wake::Noop).expect("spawn /bin/sh");
 	// Only pumps, as the UI loop does: nothing is ever written to the program.
@@ -1043,6 +1046,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 			shell_integration: ShellIntegration::Enabled,
 			base_env:          None,
 			env:               &[],
+			resume:            false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -1191,6 +1195,7 @@ fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16)
 			shell_integration: ShellIntegration::NativePrompt(style),
 			base_env: None,
 			env: &env,
+			resume: false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -2006,6 +2011,7 @@ fn the_first_prompt_is_native_and_marked_when_a_zshrc_hook_sets_ps1_after_ours()
 			shell_integration: ShellIntegration::Enabled,
 			base_env:          None,
 			env:               &env,
+			resume:            false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -2155,6 +2161,7 @@ fn shell_integration_can_be_declined() {
 			shell_integration: ShellIntegration::Disabled,
 			base_env:          None,
 			env:               &[],
+			resume:            false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -2184,6 +2191,7 @@ fn a_launcher_runs_the_program_with_its_shell_integration() {
 			shell_integration: ShellIntegration::Enabled,
 			base_env:          None,
 			env:               &[],
+			resume:            false,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -2377,4 +2385,147 @@ fn short_program_output(command: &Spawn<'_>) -> String {
 		libc::waitpid(started.pid, &raw mut status, 0);
 	}
 	String::from_utf8(out.expect("program ends")).expect("UTF-8 output")
+}
+
+#[test]
+fn osc7577_token_is_fresh_never_inherited_and_survives_terminal_resets() {
+	let dir = std::env::temp_dir();
+	let inherited =
+		[(crate::resume::TOKEN_ENV.to_owned(), "inherited-outer-token-0123456789".to_owned())];
+
+	// When resume is disabled, any inherited token is stripped.
+	let mut disabled = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/sh",
+			args:              &["-c", "printf 'TOK=%s\\n' \"${OSC7577_TOKEN-unset}\""],
+			launcher:          &[],
+			cwd:               &dir,
+			cols:              80,
+			rows:              5,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::Disabled,
+			base_env:          Some(&inherited),
+			env:               &[],
+			resume:            false,
+		},
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn disabled");
+	assert!(
+		wait_for_text(&mut disabled, "TOK=unset", Duration::from_secs(10)),
+		"{}",
+		screen_text(&disabled)
+	);
+	assert!(disabled.resume_token().is_none());
+
+	// When resume is enabled, a fresh random token is generated (not the
+	// inherited one), and an authenticated OSC 7577 report still verifies after
+	// RIS, DECSTR, and OSC 133.
+	let script = r#"
+		printf '\033c\033[!p\033]133;A\007'
+		body="pid=$$:time=$(date +%s):argv=bnZpbQ=="
+		mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+		printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+		printf 'SENT=%s\n' "$OSC7577_TOKEN"
+	"#;
+	let mut armed = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/sh",
+			args:              &["-c", script],
+			launcher:          &[],
+			cwd:               &dir,
+			cols:              120,
+			rows:              5,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::Disabled,
+			base_env:          Some(&inherited),
+			env:               &[],
+			resume:            true,
+		},
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn armed");
+	let token = armed
+		.resume_token()
+		.expect("resume token armed")
+		.as_str()
+		.to_owned();
+	assert_ne!(token, "inherited-outer-token-0123456789");
+
+	let mut got_report = None;
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while Instant::now() < deadline && got_report.is_none() {
+		armed.pump();
+		for event in armed.events() {
+			if let crate::Event::Resume(report) = event {
+				got_report = Some(report);
+			}
+		}
+		if got_report.is_none() {
+			thread::sleep(Duration::from_millis(10));
+		}
+	}
+	assert!(
+		matches!(
+			got_report,
+			Some(crate::resume::Report::Set { ref argv, cwd: None, .. }) if argv == &["nvim"]
+		),
+		"expected verified OSC 7577 report after resets, got {got_report:?}"
+	);
+}
+
+#[test]
+fn shell_integration_executes_resume_file_verbatim_and_removes_it() {
+	let fixture = std::env::temp_dir().join(format!("tern-resume-file-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).expect("fixture");
+	let out = fixture.join("out.txt");
+	let resume_file = fixture.join("resume.args");
+	let argv = vec![
+		"/bin/sh".to_owned(),
+		"-c".to_owned(),
+		r#"printf '%s|%s|%s\n' "$1" "$2" "$3" > "$0""#.to_owned(),
+		out.to_string_lossy().into_owned(),
+		String::new(),
+		"$(echo PWNED)".to_owned(),
+		"a; echo PWNED".to_owned(),
+	];
+	let encoded = crate::resume::encode_resume_file(&argv).expect("encode");
+	std::fs::write(&resume_file, encoded).expect("write resume file");
+
+	// Use bash with an empty HOME so no user rc interferes.
+	let base = [
+		("HOME".to_owned(), fixture.to_string_lossy().into_owned()),
+		("PATH".to_owned(), "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin".to_owned()),
+		("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()),
+	];
+	let env =
+		[(crate::resume::RESUME_FILE_ENV.to_owned(), resume_file.to_string_lossy().into_owned())];
+	let mut term = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/bash",
+			args:              &[],
+			launcher:          &[],
+			cwd:               &fixture,
+			cols:              100,
+			rows:              10,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::Enabled,
+			base_env:          Some(&base),
+			env:               &env,
+			resume:            false,
+		},
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn bash");
+
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !out.exists() && Instant::now() < deadline {
+		term.pump();
+		thread::sleep(Duration::from_millis(20));
+	}
+	let got = std::fs::read_to_string(&out).expect("resume command ran");
+	assert_eq!(got, "|$(echo PWNED)|a; echo PWNED\n");
+	assert!(!resume_file.exists(), "one-time resume file must be removed after reading");
+	let _ = std::fs::remove_dir_all(&fixture);
 }

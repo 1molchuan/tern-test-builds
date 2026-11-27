@@ -52,6 +52,7 @@ def _ksi_setup(rc_file, ctx):
 	for entry in str(env.get("TERN_PATH_PREPEND", "")).split(os.pathsep):
 		if entry and entry not in path_first:
 			path_first.append(entry)
+	resume_file = [str(env.get("TERN_RESUME_FILE", ""))]
 	# For this shell only: never for the programs it starts.
 	for name in (
 		"KITTY_SHELL_INTEGRATION",
@@ -59,6 +60,7 @@ def _ksi_setup(rc_file, ctx):
 		"TERN_PROMPT_ENV",
 		"TERN_PROMPT_FILE",
 		"TERN_PATH_PREPEND",
+		"TERN_RESUME_FILE",
 	):
 		if env.is_manually_set(name):
 			del env[name]
@@ -244,6 +246,25 @@ def _ksi_setup(rc_file, ctx):
 
 	@events.on_pre_prompt
 	def _ksi_prompt(**_):
+		if resume_file[0]:
+			path = resume_file[0]
+			resume_file[0] = ""
+			try:
+				with open(path, "r", encoding="utf-8") as handle:
+					argv = handle.read().splitlines()
+			except OSError:
+				argv = []
+			try:
+				os.unlink(path)
+			except OSError:
+				pass
+			if argv:
+				resolved = argv[0] if os.path.isabs(argv[0]) else shutil.which(argv[0])
+				if resolved:
+					try:
+						subprocess.call(argv, executable=resolved)
+					except OSError:
+						pass
 		if cwd:
 			report_cwd()
 		if cursor:
