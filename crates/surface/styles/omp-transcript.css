@@ -896,7 +896,8 @@
    the question being answered is open on the card's raised face, its controls the ask form's
    (omp-panels.css); every other question folds to one quiet line over its answer or a few option
    pills a click picks; Cancel and Submit sit under a hairline at its foot. While a composer draft
-   would skip it, its questions dim (`mark: drop`) over a warning line. omp glides questions
+   would skip it, a warning line says so under its questions, which stay as they are (omp marks
+   them `drop`). omp glides questions
    between folded and open (`transition: layout`). */
 .sf-col[data-role='omp.ask.card'] {
 	--ask-x: 16px;
@@ -923,7 +924,7 @@
 	transition: opacity 0.15s var(--ease);
 }
 .sf-col[data-role='omp.ask.card.body'][data-mark='drop'] {
-	opacity: 0.45;
+	opacity: 1;
 }
 /* the context above every question */
 .sf-col[data-role='omp.ask.intro'] {
