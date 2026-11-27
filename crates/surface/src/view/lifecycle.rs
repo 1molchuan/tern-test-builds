@@ -390,7 +390,7 @@ impl View {
 					// every frame.
 					let covered = cx.st.nodes.values().any(|m| {
 						let sheet = match m.kind {
-							Kind::Picker => true,
+							Kind::Picker => kinds::picker::is_modal(m),
 							Kind::Prefs => cx.env.settings_window && !cx.env.phone,
 							Kind::Overlay => ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"),
 							_ => false,

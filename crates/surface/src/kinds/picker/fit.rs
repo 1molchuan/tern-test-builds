@@ -19,6 +19,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	} else {
 		None
 	};
+	let caret = ps
+		.anchor_caret
+		.as_deref()
+		.and_then(|id| cx.st.nodes.get(id))
+		.and_then(|n| n.caret);
 	let ui = &mut *cx.ui;
 	let zoom = cx.st.zoom;
 	if ui.frame_layout_pending() {
@@ -27,13 +32,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ps = m.state::<PickerState>();
 	if ps.at_composer {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
+		let caret = caret.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		ui.toggle_class(root, "at-composer", composer.is_some());
 		let want = if ps.fit_h > 0.0 {
 			ps.fit_h.min(RISE_MAX_H)
 		} else {
 			RISE_MAX_H
 		};
-		let placed = composer.map(|c| Rise::of(ui, cx.st, c, want));
+		let placed = composer.map(|c| Rise::of(ui, cx.st, c, want, caret));
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
@@ -230,22 +236,35 @@ pub(super) enum Toward {
 impl Rise {
 	/// Where the sheet goes beside `composer` when `want` px tall
 	/// ([`Rise::beside`]).
-	fn of<A: 'static>(ui: &Ui<A>, st: &State, composer: NodeId, want: f32) -> Self {
+	fn of<A: 'static>(
+		ui: &Ui<A>,
+		st: &State,
+		composer: NodeId,
+		want: f32,
+		caret: Option<NodeId>,
+	) -> Self {
 		let layer = st.regions[2];
 		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
 		let zoom = st.zoom;
 		let size = lr.size() / zoom;
 		let composer =
 			gfx::Rect::from_origin_size((cr.origin() - lr.origin()) / zoom, cr.size() / zoom);
-		Self::beside(size, composer, want)
+		let caret_x = caret.map(|c| (ui.rect_now(c).x - lr.x) / zoom);
+		Self::beside(size, composer, want, caret_x)
 	}
 
 	/// Where the sheet goes beside `composer` in a `layer` that size (CSS
 	/// px) when `want` px tall: above; below when above is short of `want`
 	/// and below has more room; over the composer when the side chosen
 	/// offers less than [`RISE_MIN_H`] (or `want`, if less) and that gives
-	/// more.
-	pub(super) fn beside(layer: gfx::Size, composer: gfx::Rect, want: f32) -> Self {
+	/// more. When `caret_x` is given, shifts horizontally toward `caret_x - 16`
+	/// clamped inside `[composer.x, composer.right() - width]`.
+	pub(super) fn beside(
+		layer: gfx::Size,
+		composer: gfx::Rect,
+		want: f32,
+		caret_x: Option<f32>,
+	) -> Self {
 		let (top, bottom) = (composer.y, composer.bottom());
 		let room = |span: f32| (span - 2.0 * RISE_GAP).max(0.0);
 		let (above, below, over) = (room(top), room(layer.h - bottom), room(bottom));
@@ -259,7 +278,7 @@ impl Rise {
 		} else {
 			at
 		};
-		let (x, edge, room) = match at {
+		let (default_x, edge, room) = match at {
 			Toward::Above => (composer.x, layer.h - top + RISE_GAP, above),
 			Toward::Below => (composer.x, bottom + RISE_GAP, below),
 			Toward::Over => (composer.x + RISE_GAP, layer.h - bottom + RISE_GAP, over),
@@ -267,6 +286,13 @@ impl Rise {
 		let width = (composer.w * RISE_WIDTH)
 			.max(RISE_MIN_W)
 			.min(layer.w - 2.0 * RISE_GAP);
+		let x = match caret_x {
+			Some(cx) => {
+				let max_left = (composer.x + composer.w - width).max(composer.x);
+				(cx - 16.0).clamp(composer.x, max_left)
+			},
+			None => default_x,
+		};
 		let left = x.min(layer.w - RISE_GAP - width).max(RISE_GAP);
 		Self { left, width, edge, room, at }
 	}

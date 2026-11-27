@@ -93,7 +93,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	ps.pv_side = preview == "side";
 	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
-	ui.toggle_class(dom.dim, "sf-hidden", size == "screen");
+	let modeless = p.get("modal") == Some(&Value::Bool(false));
+	ps.modeless = modeless;
+	ui.toggle_class(root, "pk-inline", modeless);
+	ui.toggle_class(dom.dim, "sf-hidden", size == "screen" || modeless);
+	if modeless {
+		ui.remove_attr(dom.sheet, "aria-modal");
+	} else {
+		ui.set_attr(dom.sheet, "aria-modal", "true");
+	}
 	// Search in the list (`search: "list"`): the head row goes, the search
 	// leads the column heads' row and the head actions top the scopes.
 	// Snug rows (`density: "snug"`): shorter rows and group headers, tighter
@@ -112,6 +120,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 		}
 	}
+	let search_none = p.str("search") == Some("none") && ps.phone.is_none();
+	ui.toggle_class(root, "sq-none", search_none);
 	let inline = p.str("search") == Some("list") && ps.phone.is_none();
 	if inline != ps.inline {
 		ps.inline = inline;
@@ -125,7 +135,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	// The fit places a sheet rising from the composer (`.at-composer` once
 	// it found one).
-	ps.at_composer = p.str("anchor") == Some("composer") && ps.phone.is_none();
+	let anchor = p.get("anchor");
+	let anchor_caret = anchor
+		.and_then(Value::as_object)
+		.and_then(|o| o.get("caret"))
+		.and_then(Value::as_str)
+		.map(str::to_owned);
+	ps.at_composer =
+		(anchor.and_then(Value::as_str) == Some("composer") || anchor_caret.is_some())
+			&& ps.phone.is_none();
+	ps.anchor_caret = if ps.at_composer { anchor_caret } else { None };
 	if !ps.at_composer && ps.placed.take().is_some() {
 		ui.remove_class(root, "at-composer");
 		ui.remove_class(root, "drop");
@@ -221,10 +240,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		changed(&mut ps.drawn, "scope", get("scope")) | changed(&mut ps.drawn, "tab", get("tab"));
 	ps.reveal_scope |= moved;
 	ps.rescoped |= moved && !opened;
-	let rail = p.str("scopeStyle") == Some("rail");
+	let scope_style = p.str("scopeStyle");
+	let rail = scope_style == Some("rail");
+	let pills = scope_style == Some("pills");
 	ui.toggle_class(root, "sc-rail", rail);
-	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
-		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
+	ui.toggle_class(root, "sc-pills", pills);
+	ui.set_attr(dom.scopes, "aria-orientation", if pills { "horizontal" } else { "vertical" });
+	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail, pills])) {
+		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail, pills);
 	}
 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
@@ -623,6 +646,7 @@ fn draw_scopes<A: 'static>(
 	scopes: &[Value],
 	active: Option<&str>,
 	rail: bool,
+	pills: bool,
 ) -> Vec<(String, String)> {
 	ui.clear_children(dom.scopes);
 	let mut out = Vec::new();
@@ -635,11 +659,11 @@ fn draw_scopes<A: 'static>(
 		let Some(id) = s.str("id") else { continue };
 		let g = s.str("group");
 		if g != group {
-			if let Some(g) = g.filter(|_| !rail) {
+			if let Some(g) = g.filter(|_| !rail && !pills) {
 				let h = el(ui, dom.scopes, Tag::Div, "pk-sgh");
 				ui.set_attr(h, "role", "presentation");
 				ui.append_text(h, g);
-			} else if !out.is_empty() {
+			} else if !pills && !out.is_empty() {
 				el(ui, dom.scopes, Tag::Div, "pk-ssep");
 			}
 			group = g;
@@ -649,6 +673,8 @@ fn draw_scopes<A: 'static>(
 		let row = el(ui, dom.scopes, Tag::Div, "pk-scope nav-row");
 		let on = Some(id) == active;
 		ui.toggle_class(row, "on", on);
+		ui.toggle_class(row, "pk-loading", s.bool("loading").unwrap_or(false));
+		ui.toggle_class(row, "pk-locked", s.bool("locked").unwrap_or(false));
 		ui.set_attr(row, "role", "tab");
 		ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(row, "data-pk", "scope");

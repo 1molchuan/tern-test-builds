@@ -509,7 +509,10 @@ pub(super) fn focused_editor(st: &State) -> Option<&Mounted> {
 fn open_picker<'s, A: 'static>(ui: &Ui<A>, st: &'s State) -> Option<(&'s String, &'s Mounted)> {
 	let layer = st.regions[2];
 	st.nodes.iter().find(|(_, m)| {
-		m.kind == Kind::Picker && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
+		m.kind == Kind::Picker
+			&& kinds::picker::is_modal(m)
+			&& ui.contains(m.el)
+			&& ui.ancestors(m.el).any(|a| a == layer)
 	})
 }
 
@@ -582,21 +585,40 @@ fn edits_natively<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 		&& !lists_at_caret(ui, st, op)
 }
 
-/// Whether `op` is a plain ↑/↓ while a list is open at the caret (omp's
-/// autocomplete): the program's keys, which walk the list.
+/// Whether `op` is a plain ↑/↓ while a list or inline picker is open at the
+/// caret, or Shift+←/→ while an inline picker with a `level` slider is open:
+/// the program's keys, which walk the list or step the slider.
 fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 	let EditOp::Command(cmd) = op else {
 		return false;
 	};
-	Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend) && list_at_caret(ui, st)
+	if Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
+		&& list_at_caret(ui, st)
+	{
+		return true;
+	}
+	matches!(cmd, EditCommand::MoveLeft { extend: true } | EditCommand::MoveRight { extend: true })
+		&& inline_picker_has_level(ui, st)
 }
 
 /// Whether an `overlay` anchored at an editor's caret (omp's autocomplete
-/// list) is drawn.
+/// list) or an inline picker (`.pk-inline`) is drawn.
 pub(super) fn list_at_caret<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
-	st.nodes
-		.values()
-		.any(|m| m.kind == Kind::Overlay && ui.contains(m.el) && ui.has_class(m.el, "at-caret"))
+	st.nodes.values().any(|m| {
+		ui.contains(m.el)
+			&& ((m.kind == Kind::Overlay && ui.has_class(m.el, "at-caret"))
+				|| (m.kind == Kind::Picker && ui.has_class(m.el, "pk-inline")))
+	})
+}
+
+/// Whether an inline picker (`.pk-inline`) with an active `level` slider is drawn.
+fn inline_picker_has_level<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
+	st.nodes.values().any(|m| {
+		m.kind == Kind::Picker
+			&& ui.contains(m.el)
+			&& ui.has_class(m.el, "pk-inline")
+			&& kinds::picker::has_level(m)
+	})
 }
 
 /// Commits the IME composition the focused editor draws ([`View::compose`])

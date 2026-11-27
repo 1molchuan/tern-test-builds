@@ -882,7 +882,9 @@
    the editor being typed in; the phone's strip stays docked above the folded composer) */
 .sf-ov-card.lost,
 .sf-unfocused .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card,
-.sf-blurred .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card {
+.sf-blurred .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card,
+.sf-unfocused .sf-picker.pk-inline:not(.ph) .pk-sheet,
+.sf-blurred .sf-picker.pk-inline:not(.ph) .pk-sheet {
 	visibility: hidden;
 }
 .sf-ov-head {

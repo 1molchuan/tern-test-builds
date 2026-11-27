@@ -72,6 +72,11 @@ const ALIASES: &[(&str, Icon)] = &[
 	("advisor", Icon::Sparkle),
 	// Picker heads and scopes.
 	("git-branch", Icon::Branch),
+	("git-commit", Icon::Commit),
+	("git-pull-request", Icon::Merge),
+	("circle-dot", Icon::Info),
+	("issue", Icon::Info),
+	("sessions", Icon::Message),
 	("sparkles", Icon::Sparkle),
 	// Slash-command icons (omp's `SlashCommandIconName`) not named after a
 	// Tern icon.

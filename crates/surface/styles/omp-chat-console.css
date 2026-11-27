@@ -2635,13 +2635,13 @@
 }
 
 /* scopes: plain rows; the chosen scope takes the strip, its ❯ lit while the column has the keys */
-.sf-chat-console .pk-scopes {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scopes {
 	gap: 0;
 	padding: 6px 0;
 	background: none;
 	box-shadow: inset -1px 0 0 var(--l2);
 }
-.sf-chat-console .pk-scope.nav-row {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.nav-row {
 	position: relative;
 	height: 26px;
 	gap: var(--sf-cw);
@@ -2651,20 +2651,20 @@
 	box-shadow: none;
 	color: var(--t2);
 }
-.sf-chat-console .pk-scope.nav-row:hover {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.nav-row:hover {
 	background: var(--l1);
 	color: var(--t1);
 }
-.sf-chat-console .pk-scope.nav-row.on,
-[data-theme] .sf-chat-console .pk-scope.nav-row.on,
-[data-theme] .sf-chat-console .pk-sheet.f-scopes .pk-scope.nav-row.on {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.nav-row.on,
+[data-theme] .sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.nav-row.on,
+[data-theme] .sf-chat-console .sf-picker:not(.sc-pills) .pk-sheet.f-scopes .pk-scope.nav-row.on {
 	background: var(--cn-sel);
 	box-shadow:
 		inset 0 1px 0 var(--l1),
 		inset 0 -1px 0 var(--l1);
 	color: var(--t1);
 }
-.sf-chat-console .pk-scope.nav-row.on::after {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.nav-row.on::after {
 	content: '❯';
 	position: absolute;
 	left: calc(0.5 * var(--sf-cw));
@@ -2674,19 +2674,19 @@
 	text-align: center;
 	color: var(--t4);
 }
-.sf-chat-console .pk-sheet.f-scopes .pk-scope.nav-row.on::after {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-sheet.f-scopes .pk-scope.nav-row.on::after {
 	color: var(--accent);
 }
-.sf-chat-console .pk-scope .ico {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope .ico {
 	width: 13px;
 	height: 13px;
 	color: var(--t4);
 	stroke: currentColor;
 }
-.sf-chat-console .pk-scope.on .ico {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope.on .ico {
 	color: var(--t2);
 }
-.sf-chat-console .pk-scope .meta {
+.sf-chat-console .sf-picker:not(.sc-pills) .pk-scope .meta {
 	color: var(--t4);
 }
 .sf-chat-console .pk-sgh {

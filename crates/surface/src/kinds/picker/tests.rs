@@ -67,8 +67,9 @@ fn text_columns_grow_into_the_room_the_label_leaves() {
 #[test]
 fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
-	let at =
-		|y: f32, h: f32, want: f32| Rise::beside(layer, gfx::Rect { x: 40.0, y, w: 820.0, h }, want);
+	let at = |y: f32, h: f32, want: f32| {
+		Rise::beside(layer, gfx::Rect { x: 40.0, y, w: 820.0, h }, want, None)
+	};
 	// Docked at the bottom with the transcript above: it rises over it.
 	let docked = at(460.0, 120.0, RISE_MAX_H);
 	assert_eq!((docked.at, docked.edge, docked.room), (Toward::Above, 148.0, 444.0));
@@ -82,6 +83,23 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 	// A short list that fits a short side stays beside the composer.
 	assert_eq!(at(176.0, 300.0, 150.0).at, Toward::Above);
 	assert_eq!(at(176.0, 300.0, RISE_MAX_H).at, Toward::Over);
+}
+
+#[test]
+fn caret_anchor_shifts_left_clamped_inside_composer() {
+	let layer = gfx::Size { w: 1000.0, h: 600.0 };
+	let composer = gfx::Rect { x: 40.0, y: 460.0, w: 820.0, h: 120.0 };
+	let base = Rise::beside(layer, composer, RISE_MAX_H, None);
+	let max_left = composer.x + composer.w - base.width;
+	// Caret near the middle: shifts to caret_x - 16.
+	let mid = Rise::beside(layer, composer, RISE_MAX_H, Some(200.0));
+	assert_eq!(mid.left, 184.0);
+	// Caret near left edge: clamps to composer.x.
+	let left = Rise::beside(layer, composer, RISE_MAX_H, Some(45.0));
+	assert_eq!(left.left, composer.x);
+	// Caret near right edge: clamps to composer.right() - width.
+	let right = Rise::beside(layer, composer, RISE_MAX_H, Some(840.0));
+	assert_eq!(right.left, max_left);
 }
 
 #[test]

@@ -37,6 +37,40 @@ html.tn-phone {
 		&.ph-held > .pk-sheet {
 			transition: none;
 		}
+		/* modeless inline palette (`modal: false`): docked cleanly above the composer without a dim backdrop */
+		&.ph-inline {
+			padding: 0 8px 8px;
+			> .pk-sheet {
+				padding-top: 4px;
+				border-radius: 18px;
+				max-height: 56%;
+				box-shadow: var(
+					--pop-shadow,
+					0 0 0 1px var(--l2),
+					inset 0 1px 0 var(--glass-hi),
+					0 14px 36px -10px rgba(0, 0, 0, 0.32)
+				);
+			}
+			.pk-grab,
+			.pk-head {
+				display: none;
+			}
+			.pk-segb.pk-locked {
+				background: rgb(from var(--accent) r g b/18%);
+				color: var(--accent-ink);
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/42%);
+			}
+			.pk-segb.pk-loading::after {
+				content: '';
+				display: inline-block;
+				width: 5px;
+				height: 5px;
+				margin-left: 5px;
+				border-radius: 999px;
+				background: var(--accent);
+				animation: pk-pulse 1.1s ease-in-out infinite;
+			}
+		}
 		/* large: the pane under the top bar, attached to the bottom edge */
 		&:is(.ph-lg, .ph-up) {
 			padding: 6px 0 0;

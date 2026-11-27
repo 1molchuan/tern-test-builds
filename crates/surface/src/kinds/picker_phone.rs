@@ -519,6 +519,8 @@ pub(super) fn render<A: 'static>(
 	let root_lg = ui.has_class(f.root, "sz-lg") || ui.has_class(f.root, "sz-screen");
 	ui.toggle_class(f.root, "ph-lg", root_lg);
 	ui.toggle_class(f.root, "ph-roles", ph.roles);
+	let inline = ui.has_class(f.root, "pk-inline");
+	ui.toggle_class(f.root, "ph-inline", inline);
 
 	// The model sheet: browsing models (not assigning, no strip open).
 	let title = head(drawn, "title").and_then(Value::as_str).unwrap_or("");
@@ -587,11 +589,11 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str
 	ui.toggle_class(ph.seg, "sf-hidden", scopes.is_empty());
 	ui.toggle_class(ph.seg, "two", hub);
 	ui.toggle_class(ph.seg, "chips", !hub);
-	let opts: Vec<(String, String, bool)> = if hub {
+	let opts: Vec<(String, String, bool, bool, bool)> = if hub {
 		let roles = active == Some("roles");
 		vec![
-			("all".to_owned(), "Models".to_owned(), !roles),
-			("roles".to_owned(), "Roles".to_owned(), roles),
+			("all".to_owned(), "Models".to_owned(), !roles, false, false),
+			("roles".to_owned(), "Roles".to_owned(), roles, false, false),
 		]
 	} else {
 		scopes
@@ -599,14 +601,22 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str
 			.filter_map(|s| {
 				let p = Props(s.as_object()?);
 				let id = p.str("id")?;
-				Some((id.to_owned(), text::plain(&p.text("label")), Some(id) == active))
+				Some((
+					id.to_owned(),
+					text::plain(&p.text("label")),
+					Some(id) == active,
+					p.bool("loading").unwrap_or(false),
+					p.bool("locked").unwrap_or(false),
+				))
 			})
 			.collect()
 	};
 	let wrap = el(ui, ph.seg, Tag::Div, "pk-seg-in");
-	for (id, label, on) in opts {
+	for (id, label, on, loading, locked) in opts {
 		let b = el(ui, wrap, Tag::Button, "pk-segb tp-press");
 		ui.toggle_class(b, "on", on);
+		ui.toggle_class(b, "pk-loading", loading);
+		ui.toggle_class(b, "pk-locked", locked);
 		ui.set_attr(b, "role", "tab");
 		ui.set_attr(b, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(b, "data-pk", "seg");

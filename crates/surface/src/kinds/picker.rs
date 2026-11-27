@@ -676,6 +676,18 @@ fn draw_query<A: 'static>(
 	}
 }
 
+/// Whether the picker is modal (`modal != false`).
+pub fn is_modal(m: &Mounted) -> bool {
+	m.get::<PickerState>().is_none_or(|ps| !ps.modeless)
+}
+
+/// Whether picker `m` currently has an active `level` slider.
+pub fn has_level(m: &Mounted) -> bool {
+	m.get::<PickerState>()
+		.and_then(|ps| ps.level.as_ref())
+		.is_some_and(picker_level::Level::is_active)
+}
+
 /// The program's query in picker `m`, when it has a non-empty one: what
 /// select all (⌘A, Ctrl+A) takes ([`select_all`]).
 pub fn query(m: &Mounted) -> Option<&str> {
@@ -803,9 +815,14 @@ struct PickerState {
 	phone:        Option<picker_phone::Phone>,
 	/// The level slider docked above the action bar, once mounted.
 	level:        Option<picker_level::Level>,
-	/// The sheet rises from the composer (`anchor: "composer"`, off a
-	/// phone).
+	/// The sheet rises from the composer (`anchor: "composer"` or
+	/// `{ caret }`, off a phone).
 	at_composer:  bool,
+	/// Optional editor id whose caret horizontally anchors the sheet.
+	anchor_caret: Option<String>,
+	/// Modeless inline palette (`modal: false`): no dim backdrop, keeps
+	/// composer focus on pointer interaction.
+	modeless:     bool,
 	/// Where the fit last put a sheet anchored to the composer.
 	placed:       Option<Rise>,
 }
@@ -1613,6 +1630,12 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	cx.on(scroll, EventKind::Scroll, move |st: &mut State, ui, _e| {
 		if let Some(ps) = picker_state(st, &id) {
 			ps.sticky(ui);
+		}
+	});
+	let id = pid.clone();
+	cx.on(sheet, EventKind::PointerDown, move |st: &mut State, _ui, e: &mut Event| {
+		if picker_state(st, &id).is_some_and(|ps| ps.modeless) {
+			e.keep_focus();
 		}
 	});
 	let id = pid.clone();
