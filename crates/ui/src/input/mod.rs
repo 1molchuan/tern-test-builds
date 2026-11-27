@@ -1925,8 +1925,18 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 		},
 		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
+			// A scroll starts with a wheel tick, or when a trackpad gesture's
+			// fingers first move: fingers merely resting on it (AppKit's
+			// `MayBegin`, a `Began` without a delta) are no scroll, and a
+			// two-finger press, which opens a context menu, sends them.
+			let moved = dx != 0.0 || dy != 0.0;
+			let scroll_starts = match phase {
+				ScrollPhase::None => true,
+				ScrollPhase::Began | ScrollPhase::Changed => moved && !app.ui().input.two_fingers,
+				ScrollPhase::Ended | ScrollPhase::Canceled => false,
+			};
 			if momentum == ScrollPhase::None
-				&& starts(phase)
+				&& scroll_starts
 				&& dismiss::outside(app, |app| hit(app, x, y))
 			{
 				app.ui().flush();

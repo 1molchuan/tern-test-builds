@@ -1882,23 +1882,34 @@ fn input_inside_a_lower_popup_dismisses_only_those_above_it() {
 
 #[test]
 fn only_the_start_of_a_scroll_or_pinch_outside_dismisses() {
-	use ScrollPhase::{Began, Changed, None as Unphased};
+	use ScrollPhase::{Began, Canceled, Changed, None as Unphased};
 	let mut app = app();
 	let body = app.ui.body();
 	let outside = el(&mut app, body, Tag::Div);
 	let pinch = |phase| InputEvent::Magnify { x: 1.0, y: 1.0, scale: 1.1, phase };
-	for (event, dismisses) in [
-		(pad(0.0, 4.0, Changed, Unphased), false),
-		(pad(0.0, 4.0, Unphased, Began), false),
-		(pinch(Changed), false),
-		(pad(0.0, 4.0, Began, Unphased), true),
-		(wheel(40.0, Unphased, Unphased), true),
-		(pinch(Began), true),
+	// Each case: the events before the popup opens, then the one after it.
+	for (before, event, dismisses) in [
+		(vec![pad(0.0, 4.0, Began, Unphased)], pad(0.0, 4.0, Changed, Unphased), false),
+		(vec![], pad(0.0, 4.0, Unphased, Began), false),
+		(vec![], pinch(Changed), false),
+		(vec![], pad(0.0, 4.0, Began, Unphased), true),
+		(vec![], wheel(40.0, Unphased, Unphased), true),
+		(vec![], pinch(Began), true),
+		// Fingers resting on the trackpad (AppKit's `MayBegin`), as a
+		// two-finger press that opened a context menu sends them, are no
+		// scroll; their first move is its start.
+		(vec![], pad(0.0, 0.0, Began, Unphased), false),
+		(vec![], pad(0.0, 0.0, Canceled, Unphased), false),
+		(vec![pad(0.0, 0.0, Began, Unphased)], pad(0.0, 4.0, Changed, Unphased), true),
 	] {
+		for e in before {
+			send(&mut app, e, Some(outside));
+		}
 		let menu = popup(&mut app, body, None, "menu");
 		send(&mut app, event.clone(), Some(outside));
 		assert_eq!(app.ui.contains(menu), !dismisses, "{event:?}");
 		app.ui.remove(menu);
+		send(&mut app, pad(0.0, 0.0, Canceled, Unphased), Some(outside));
 	}
 }
 
