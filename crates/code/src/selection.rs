@@ -122,6 +122,8 @@ impl CodeView {
 			.carets
 			.first()
 			.and_then(|c| frame.index(c.row).map(|i| (frame.rows[i].line, c.col)))
+			// A row an edit re-marked has no line until it is painted again.
+			.filter(|&(line, _)| line != usize::MAX)
 			.unwrap_or((0, 0));
 		format!("Ln {}, Col {}", line + 1, col + 1)
 	}
