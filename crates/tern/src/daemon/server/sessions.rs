@@ -10,8 +10,8 @@ use super::*;
 /// A connection's sessions on this machine, by session id.
 #[derive(Default)]
 pub(super) struct Sessions {
-	/// Its Files tree sessions' engines by session id.
-	pub(super) fs:        HashMap<u64, Worker>,
+	/// Its Files tree sessions by session id.
+	pub(super) fs:        HashMap<u64, Tree>,
 	/// Its screen sharing sessions by session id.
 	pub(super) screens:   HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
@@ -43,7 +43,7 @@ impl Sessions {
 	/// Ends what the leaving connection's sessions run on this machine:
 	/// engines retire, errands and omp posts answer nobody, listings stop.
 	pub(super) fn end(&mut self) {
-		retire(self.fs.drain().map(|(_, worker)| worker).collect());
+		retire(self.fs.drain().map(|(_, tree)| tree.worker).collect());
 		retire(self.screens.drain().map(|(_, screen)| screen).collect());
 		retire(self.gits.drain().map(|(_, worker)| worker).collect());
 		retire(self.procs.drain().map(|(_, feed)| feed).collect());
@@ -75,6 +75,66 @@ impl Sessions {
 		let stop = Arc::new(AtomicBool::new(false));
 		self.listings.insert(id, Arc::clone(&stop));
 		stop
+	}
+}
+
+/// A Files tree session: its engine, and the folders its client named
+/// otherwise than this machine does.
+pub(super) struct Tree {
+	/// The engine.
+	worker: Worker,
+	/// How the client named them.
+	names:  Names,
+}
+
+/// The folders a Files tree's client named otherwise than this machine
+/// does ([`crate::pathlink::host_path`]: a WSL program's Linux path on
+/// Windows, as a Mac showing a WSL pane asks to resolve `/home/me/repo`),
+/// each as the client named it by the name this machine gives it. The
+/// engine works on this machine's names; its answers about those folders
+/// name them as the client did, which is how it matches them to what it
+/// asked ([`fs::Event::Resolved`]'s directory, [`fs::Event::Opened`]'s
+/// root).
+#[derive(Default)]
+pub(super) struct Names(HashMap<PathBuf, PathBuf>);
+
+impl Names {
+	/// `request` for the engine: the folder a [`fs::Request::Resolve`] or
+	/// [`fs::Request::Open`] names by this machine's name for it
+	/// (`native`, `None` when the client's is this machine's).
+	pub(super) fn ask(
+		&mut self,
+		request: fs::Request,
+		native: impl Fn(&Path) -> Option<PathBuf>,
+	) -> fs::Request {
+		let mut here = |path: PathBuf| match native(&path) {
+			Some(native) => {
+				self.0.insert(native.clone(), path);
+				native
+			},
+			None => {
+				// Asked by this machine's name now.
+				self.0.remove(&path);
+				path
+			},
+		};
+		match request {
+			fs::Request::Resolve { dir } => fs::Request::Resolve { dir: here(dir) },
+			fs::Request::Open { root, opts } => fs::Request::Open { root: here(root), opts },
+			other => other,
+		}
+	}
+
+	/// `event` as the client reads it: a folder it asked about by another
+	/// name, by its name.
+	pub(super) fn answer(&mut self, mut event: fs::Event) -> fs::Event {
+		if let fs::Event::Resolved { dir: path, .. } | fs::Event::Opened { root: path, .. } =
+			&mut event
+			&& let Some(asked) = self.0.remove(path)
+		{
+			*path = asked;
+		}
+		event
 	}
 }
 
@@ -564,7 +624,10 @@ impl Daemon {
 			};
 			match started {
 				Ok(worker) => {
-					client.sessions.fs.insert(id, worker);
+					client
+						.sessions
+						.fs
+						.insert(id, Tree { worker, names: Names::default() });
 				},
 				Err(error) => {
 					let root = match request {
@@ -577,21 +640,22 @@ impl Daemon {
 				},
 			}
 		}
-		if let Some(worker) = client.sessions.fs.get(&id) {
-			worker.send(request);
+		if let Some(tree) = client.sessions.fs.get_mut(&id) {
+			let request = tree.names.ask(request, crate::pathlink::host_path);
+			tree.worker.send(request);
 		}
 	}
 
 	/// Sends client `client` what its Files tree session `id` queued.
-	pub(super) fn fs_events(&self, client: u64, id: u64) {
-		let Some(c) = self.clients.get(&client) else {
+	pub(super) fn fs_events(&mut self, client: u64, id: u64) {
+		let Some(c) = self.clients.get_mut(&client) else {
 			return;
 		};
-		let Some(worker) = c.sessions.fs.get(&id) else {
+		let Some(tree) = c.sessions.fs.get_mut(&id) else {
 			return;
 		};
-		while let Some(event) = worker.try_recv() {
-			queue(&c.conn.tx, &Reply::Fs { id, event });
+		while let Some(event) = tree.worker.try_recv() {
+			queue(&c.conn.tx, &Reply::Fs { id, event: tree.names.answer(event) });
 		}
 	}
 
@@ -809,8 +873,10 @@ impl Daemon {
 				let found =
 					stencil_thread::Builder::new("tern-daemon-git-find", stencil_thread::Qos::User)
 						.spawn(move || {
-							let found = stencil_git::discover(Path::new(&dir), &config)
-								.map(|root| path_string(&root));
+							let dir = crate::pathlink::host_path(Path::new(&dir))
+								.unwrap_or_else(|| PathBuf::from(dir));
+							let found =
+								stencil_git::discover(&dir, &config).map(|root| path_string(&root));
 							if running.end() {
 								send_git(&tx, id, &GitReply::Found(found));
 							}

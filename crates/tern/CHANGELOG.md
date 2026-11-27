@@ -23,6 +23,18 @@ versions (`src/changelog.rs`).
 
 - Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
 
+#### Remote
+
+- In a WSL pane on a remote Windows host, file links open the file instead of an empty one in a folder that doesn't exist, and the Files pane shows the pane's folder
+
+#### macOS
+
+- Pressing the trackpad to right-click no longer opens the context menu and closes it at once
+
+#### iOS & Android
+
+- Tern on Android no longer crashes at launch on Android 12 and older
+
 ## 0.9.37
 
 ### Added

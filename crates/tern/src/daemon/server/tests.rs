@@ -1626,6 +1626,36 @@ fn a_client_keeps_at_most_eight_file_trees_until_it_closes_them_or_leaves() {
 }
 
 #[test]
+fn a_file_tree_works_on_this_machines_names_and_answers_in_the_clients() {
+	// A Mac showing a Windows host's WSL pane follows its Linux directory;
+	// the host reaches it through WSL's share.
+	let linux = Path::new("/home/me/repo/src");
+	let native = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\me\repo\src");
+	let root = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\me\repo");
+	let wsl = |path: &Path| (path == linux).then(|| native.clone());
+	let mut names = Names::default();
+	let resolve = names.ask(fs::Request::Resolve { dir: linux.into() }, wsl);
+	assert_eq!(resolve, fs::Request::Resolve { dir: native.clone() });
+	let resolved = fs::Event::Resolved { dir: native.clone(), root: root.clone() };
+	assert_eq!(
+		names.answer(resolved),
+		fs::Event::Resolved { dir: linux.into(), root: root.clone() },
+		"the client hears of the directory it asked about, in the project the host found"
+	);
+	let open = |at: &Path| fs::Request::Open { root: at.into(), opts: fs::Opts::default() };
+	let opened = |at: &Path| fs::Event::Opened { root: at.into(), repo: None, error: None };
+	assert_eq!(names.ask(open(linux), wsl), open(&native));
+	assert_eq!(names.answer(opened(&native)), opened(linux));
+	// A folder asked by the host's own name stays so.
+	assert_eq!(names.ask(open(&root), wsl), open(&root));
+	assert_eq!(names.answer(opened(&root)), opened(&root));
+	// Asked by both names, the latest is answered.
+	names.ask(open(linux), wsl);
+	names.ask(open(&native), wsl);
+	assert_eq!(names.answer(opened(&native)), opened(&native));
+}
+
+#[test]
 fn a_git_result_too_large_for_a_frame_fails_under_its_ticket() {
 	use stencil_git::{ops::Op, worker::Event as GitEvent};
 

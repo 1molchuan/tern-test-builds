@@ -247,13 +247,15 @@ pub enum Access {
 }
 
 /// `path` on this machine: `~` and `~/…` under the user's home, relative
-/// paths from it too.
+/// paths from it too; on Windows a Linux path a program in WSL wrote where
+/// Windows reaches it ([`crate::pathlink::host_path`]), not on the
+/// daemon's drive.
 pub(crate) fn expand_home(path: &str) -> PathBuf {
 	let home = crate::session::home_dir();
 	match path.strip_prefix('~') {
 		Some("") => home,
 		Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
-		_ => home.join(path),
+		_ => crate::pathlink::host_path(Path::new(path)).unwrap_or_else(|| home.join(path)),
 	}
 }
 

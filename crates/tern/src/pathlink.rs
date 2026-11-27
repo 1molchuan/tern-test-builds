@@ -145,18 +145,47 @@ pub fn windows_absolute(path: &str) -> Option<&str> {
 /// Two Windows paths rooted at a drive or a server ([`windows_absolute`])
 /// compare by Windows' rules on any machine: either separator, letters in
 /// any case. A remote Windows host's pane seen from a Mac reports `C:\x\y`
-/// where its git names the checkout `C:/x`.
+/// where its git names the checkout `C:/x`. A WSL distribution's share is
+/// one by either of its names (`\\wsl.localhost\Ubuntu`, `\\wsl$\Ubuntu`),
+/// and a Linux path against a Windows one is a WSL program's
+/// ([`linux_native`]): a pane in WSL works in `/home/me/repo`, which its
+/// Windows host's hub and git name `\\wsl.localhost\Ubuntu\home\me\repo`.
 pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 	fn rooted(path: &str) -> Option<(&str, &str)> {
 		windows_root(path).filter(|(root, _)| !root.is_empty())
 	}
-	let windows = (path.to_str().and_then(rooted), dir.to_str().and_then(rooted));
+	let sep = |c: char| c == '/' || c == '\\';
+	let (text, dir_text) = (path.to_str(), dir.to_str());
+	let windows = (text.and_then(rooted), dir_text.and_then(rooted));
 	let ((root, mut rest), (dir_root, dir_rest)) = match windows {
 		(Some(path), Some(dir)) => (path, dir),
 		(None, None) => return path.strip_prefix(dir).ok(),
-		_ => return None,
+		// A program in WSL names a folder by its Linux path, Windows by the
+		// share or drive it reaches it by: the Linux side as Windows names
+		// it in the Windows side's distribution.
+		(Some((root, _)), None) => {
+			let dir = linux_native(dir_text?, wsl_distro(root))?;
+			return below(path, Path::new(&dir));
+		},
+		(None, Some((dir_root, _))) => {
+			let native = linux_native(text?, wsl_distro(dir_root))?;
+			let names = below(Path::new(&native), dir)?
+				.to_str()?
+				.split(sep)
+				.filter(|name| !name.is_empty())
+				.count();
+			// The Linux path ends in the same names, after its own separator.
+			let text = text?.trim_end_matches(sep);
+			let mut start = text.len();
+			for _ in 0..names {
+				start = text[..start]
+					.trim_end_matches(sep)
+					.rfind(sep)
+					.map_or(0, |at| at + 1);
+			}
+			return Some(Path::new(&text[start..]));
+		},
 	};
-	let sep = |c: char| c == '/' || c == '\\';
 	let same = |a: &str, b: &str| {
 		a.len() == b.len()
 			&& a
@@ -164,7 +193,10 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 				.zip(b.chars())
 				.all(|(a, b)| a.eq_ignore_ascii_case(&b) || (sep(a) && sep(b)))
 	};
-	if !same(root, dir_root) {
+	let shares = wsl_distro(root)
+		.zip(wsl_distro(dir_root))
+		.is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+	if !shares && !same(root, dir_root) {
 		return None;
 	}
 	for name in dir_rest.split(sep).filter(|n| !n.is_empty() && *n != ".") {
@@ -178,6 +210,15 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 	Some(Path::new(rest.trim_start_matches(sep)))
 }
 
+/// The WSL distribution whose share is `root` (a [`windows_root`] root),
+/// by either name Windows gives it: `\\wsl.localhost\Ubuntu`, and
+/// `\\wsl$\Ubuntu` as Windows 10 names it.
+fn wsl_distro(root: &str) -> Option<&str> {
+	let (server, distro) = root.strip_prefix(r"\\")?.split_once(['/', '\\'])?;
+	let wsl = server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$");
+	(wsl && !distro.is_empty()).then_some(distro)
+}
+
 /// `path` under directory `dir` when relative.
 ///
 /// A Windows path rooted at a drive or a server ([`windows_absolute`])
@@ -188,6 +229,24 @@ pub fn join(dir: &Path, path: &Path) -> PathBuf {
 		Some(windows) => PathBuf::from(windows),
 		None => dir.join(path),
 	}
+}
+
+/// Where this machine reaches `path`, which a window sent its daemon or hub,
+/// when it names that file otherwise: on Windows, a Linux path a program in
+/// WSL wrote ([`wsl`]). A window keeps the paths a remote host's panes write
+/// as they write them, so a Mac showing a Windows host's WSL pane asks for
+/// `/home/me/x.rs`. `None` for any other path, and on any other machine.
+#[cfg(windows)]
+pub fn host_path(path: &Path) -> Option<PathBuf> {
+	wsl(path)
+}
+
+/// Where this machine reaches `path`, which a window sent its daemon or hub,
+/// when it names that file otherwise: on Windows, a Linux path a program in
+/// WSL wrote. `None` for any other path, and on any other machine.
+#[cfg(not(windows))]
+pub const fn host_path(_path: &Path) -> Option<PathBuf> {
+	None
 }
 
 /// [`resolve`] for a pane on `host`.
@@ -259,7 +318,6 @@ fn wsl_in(path: &str, cwd: &str, distro: Option<&str>) -> Option<String> {
 
 /// [`wsl`]'s Windows path for `path` (`/` or `\` separated), with `distro`
 /// the default WSL distribution.
-#[cfg(any(windows, test))]
 fn linux_native(path: &str, distro: Option<&str>) -> Option<String> {
 	if stencil_editor::file::drive_path(path).len() < path.len() {
 		return None;
@@ -621,6 +679,35 @@ mod tests {
 		// POSIX paths keep their own rules.
 		assert_eq!(at("/home/me/repo/src", "/home/me/repo"), Some(Path::new("src")));
 		assert_eq!(at("/home/me/Repo", "/home/me/repo"), None);
+	}
+
+	#[test]
+	fn below_takes_a_wsl_programs_linux_path_for_the_share_windows_reaches_it_by() {
+		let at = |path: &'static str, dir: &str| below(Path::new(path), Path::new(dir));
+		let repo = r"\\wsl.localhost\Ubuntu\home\me\repo";
+		// omp in WSL works in /home/me/repo; its Windows host's hub opened
+		// the file it linked by the share's name.
+		assert_eq!(
+			at(r"\\wsl.localhost\Ubuntu\home\me\repo\src\a.rs", "/home/me/repo"),
+			Some(Path::new(r"src\a.rs"))
+		);
+		// The pane works in the checkout its host's git found.
+		assert_eq!(at("/home/me/repo/src/a.rs", repo), Some(Path::new("src/a.rs")));
+		assert_eq!(at("/home/me/repo/", repo), Some(Path::new("")));
+		// The share by either of its names.
+		assert_eq!(
+			at(r"\\wsl$\Ubuntu\home\me\repo\a", r"\\wsl.localhost\ubuntu\home\me\repo"),
+			Some(Path::new("a"))
+		);
+		assert_eq!(at("/home/me/repo/a", r"\\WSL$\Ubuntu\home\me\repo"), Some(Path::new("a")));
+		// A drive WSL mounts.
+		assert_eq!(at(r"C:\work\repo\a.rs", "/mnt/c/work/repo"), Some(Path::new("a.rs")));
+		assert_eq!(at("/mnt/c/work/repo/a.rs", r"C:\work\repo"), Some(Path::new("a.rs")));
+		// Another distribution, a sibling, a server's share, a drive.
+		assert_eq!(at(r"\\wsl.localhost\Debian\home\me\repo\a", repo), None);
+		assert_eq!(at("/home/me/repo2", repo), None);
+		assert_eq!(at(r"\\server\share\home\me\repo\a", "/home/me/repo"), None);
+		assert_eq!(at(r"C:\home\me\repo\a", "/home/me/repo"), None);
 	}
 
 	#[test]
