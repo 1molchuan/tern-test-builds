@@ -137,11 +137,12 @@
 //!
 //! **File blocks.** While a file block has focus, its view owns the editing
 //! keys (the table in `stencil_code::keys`): copy/paste/cut, find and its
-//! steps, ⌃⇧↑↓ (add a caret above/below in text), page and document
-//! scrolling, ⌘↑↓ (document start/end), ⌘D (add the next occurrence in
-//! text; split right stays on the header and the palette), ⌘L (select
-//! lines in code; PCs: Ctrl+L), ⌘⏎ (a new line below in code),
-//! ⌘+/−/0 in images (zoom; in text the shared font size, as in terminals).
+//! steps, ⌃⇧↑↓ (add a caret above/below in code; rendered Markdown parks
+//! instead), page and document scrolling, ⌘↑↓ (document start/end), ⌘D (add
+//! the next occurrence in text; split right stays on the header and the
+//! palette), ⌘L (select lines in code; PCs: Ctrl+L), ⌘⏎ (a new line below in
+//! code), ⌘+/−/0 in images (zoom; in text the shared font size, as in
+//! terminals).
 //! Tern's chords that apply there:
 //!
 //! | keys | action |
@@ -526,11 +527,12 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			file.is_some_and(Mode::is_text)
 		},
 		Action::Run(Command::ToggleSource) => matches!(file, Some(Mode::Rendered | Mode::Source)),
-		// Text views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
-		// (the palette parks them); the open hand takes them anywhere.
+		// Code views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
+		// (the palette parks them); rendered Markdown has no carets to add,
+		// so it parks. The open hand takes them anywhere.
 		Action::Run(Command::ParkPane | Command::ParkedPanes) => {
 			app.park.is_open()
-				|| !(file.is_some_and(Mode::is_text) || draft.is_some() || sql_editor || notebook)
+				|| !(file.is_some_and(Mode::is_code) || draft.is_some() || sql_editor || notebook)
 		},
 		Action::Run(Command::ToggleWrap) => file.is_some_and(Mode::is_code),
 		Action::Run(Command::NextChange | Command::PrevChange) => file.is_some(),
