@@ -242,6 +242,8 @@ pub(crate) struct State {
 	last_press:    Cell<Option<Press>>,
 	/// Where the mouse is, while over the view.
 	mouse:         Cell<Option<DVec2>>,
+	/// The mouse buttons held at its last event (`AMOTION_EVENT_BUTTON_*`).
+	buttons:       Cell<u32>,
 	/// Set while a [`Proxy::wake`] waits for the loop.
 	wake_queued:   Arc<AtomicBool>,
 }
@@ -283,6 +285,7 @@ impl State {
 			fingers: RefCell::new(gesture::Fingers::default()),
 			last_press: Cell::new(None),
 			mouse: Cell::new(None),
+			buttons: Cell::new(0),
 			wake_queued: Arc::new(AtomicBool::new(false)),
 		}
 	}

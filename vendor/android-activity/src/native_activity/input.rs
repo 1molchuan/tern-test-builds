@@ -68,8 +68,24 @@ impl MotionEvent<'_> {
     /// See [the MotionEvent docs](https://developer.android.com/reference/android/view/MotionEvent#getActionButton())
     #[inline]
     pub fn action_button(&self) -> Button {
-        let action_button =
-            unsafe { ndk_sys::AMotionEvent_getActionButton(self.ndk_event.ptr().as_ptr()) as u32 };
+        // stencil patch: AMotionEvent_getActionButton is API 33; linking it
+        // directly keeps the library from loading on older Android. Resolve it
+        // at runtime and report an unknown button (0) where it is missing.
+        type GetActionButton = unsafe extern "C" fn(*const ndk_sys::AInputEvent) -> i32;
+        static GET: std::sync::LazyLock<Option<GetActionButton>> = std::sync::LazyLock::new(|| {
+            // SAFETY: the name is NUL-terminated; libandroid is already loaded.
+            let address = unsafe {
+                libc::dlsym(libc::RTLD_DEFAULT, c"AMotionEvent_getActionButton".as_ptr())
+            };
+            // SAFETY: the symbol has exactly the NDK signature above.
+            (!address.is_null())
+                .then(|| unsafe { std::mem::transmute::<*mut libc::c_void, GetActionButton>(address) })
+        });
+        let action_button = match *GET {
+            // SAFETY: the event is a live motion event.
+            Some(get) => unsafe { get(self.ndk_event.ptr().as_ptr()) as u32 },
+            None => 0,
+        };
         action_button.into()
     }
 

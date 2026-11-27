@@ -227,16 +227,22 @@ fn mouse(
 		eraser:     false,
 		activating: false,
 	};
-	let pressed = buttons_held(motion.button_state());
+	let held = motion.button_state();
+	let before = state.buttons.replace(held.0);
+	let pressed = buttons_held(held);
 	let event = match motion.action() {
 		MotionAction::ButtonPress | MotionAction::Down => {
-			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
+			let button = button(motion.action_button())
+				.or_else(|| changed(held.0 & !before))
+				.unwrap_or(PointerButton::Primary);
 			let press = Press::next(state.last_press.get(), time, pos, button, MULTI_CLICK);
 			state.last_press.set(Some(press));
 			Event::PointerDown { pos: pos.as_vec2(), button, clicks: press.clicks, pointer, mods }
 		},
 		MotionAction::ButtonRelease | MotionAction::Up => {
-			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
+			let button = button(motion.action_button())
+				.or_else(|| changed(before & !held.0))
+				.unwrap_or(PointerButton::Primary);
 			Event::PointerUp { pos: pos.as_vec2(), button, pointer, mods }
 		},
 		MotionAction::Move | MotionAction::HoverMove | MotionAction::HoverEnter => {
@@ -271,6 +277,12 @@ const fn button(button: Button) -> Option<PointerButton> {
 		Button::Forward => PointerButton::Forward,
 		_ => return None,
 	})
+}
+
+/// The button among `bits` (`AMOTION_EVENT_BUTTON_*`) that changed, where
+/// Android before 13 has no `AMotionEvent_getActionButton`.
+fn changed(bits: u32) -> Option<PointerButton> {
+	button(Button::from(bits & bits.wrapping_neg()))
 }
 
 /// Whether any mouse button is held.

@@ -1150,9 +1150,12 @@ codegen-units = 1
 # android-activity 0.6.1's NativeActivity looper logs an error for every
 # ALOOPER_POLL_CALLBACK, which Choreographer's frame callback returns every
 # requested display frame; the patch reports it as PollEvent::Wake, which the
-# platform looper ignores, so it only silences that per-frame error. The change
-# is also kept as vendor/android-activity.patch, to reapply on an upgrade; drop
-# it once upstream stops treating callback results as errors.
+# platform looper ignores, so it only silences that per-frame error. It also
+# resolves AMotionEvent_getActionButton (API 33) at runtime, which linked
+# directly kept Tern from loading on Android 12 and older. The changes are also
+# kept as vendor/android-activity.patch, to reapply on an upgrade; drop them
+# once upstream stops treating callback results as errors and linking API 33
+# symbols.
 # khronos-egl 6.0.0 with a `// stencil patch:` fix: a failed EGL call whose
 # driver set no error (Mesa's Intel driver under Wayland, presenting through
 # stencil-gfx's GL backend) panicked unwrapping `eglGetError`'s `SUCCESS`; it
