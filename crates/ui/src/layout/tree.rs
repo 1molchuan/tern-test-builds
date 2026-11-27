@@ -2064,7 +2064,9 @@ impl Entry {
 /// Rebuilds `n`'s layout children, anonymous boxes and out-of-flow list.
 fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let kind = doc.nodes[n].layout.data.kind;
-	let old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
+	// `old_anons[..kept]` are the old boxes a run took over; the rest go.
+	let mut old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
+	let mut kept = 0;
 	let mut children = std::mem::take(&mut doc.nodes[n].layout.data.children);
 	let mut out_of_flow = std::mem::take(&mut doc.nodes[n].layout.data.out_of_flow);
 	let old_count = children.len() + out_of_flow.len();
@@ -2158,10 +2160,15 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 						if has_boxes && !preserve && whitespace_only(doc, &run) {
 							continue;
 						}
-						let reused = old_anons
-							.iter()
-							.copied()
-							.find(|&k| !anons.contains(&k) && doc.layout.anon[k].children == run);
+						// A node is in one run, so one old box at most holds
+						// this run; runs keep their order, so mostly the next.
+						let reused = (kept..old_anons.len())
+							.find(|&i| doc.layout.anon[old_anons[i]].children == run)
+							.map(|i| {
+								old_anons.swap(kept, i);
+								kept += 1;
+								old_anons[kept - 1]
+							});
 						let key = if let Some(k) = reused {
 							// Its text is styled after the holder's computed style
 							// (a child list change relays the holder out without
@@ -2194,10 +2201,8 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 		},
 		_ => {},
 	}
-	for k in old_anons {
-		if !anons.contains(&k) {
-			doc.layout.anon.remove(k);
-		}
+	for &k in &old_anons[kept..] {
+		doc.layout.anon.remove(k);
 	}
 	if old_count != children.len() + out_of_flow.len() {
 		doc.changed_layout(n);
