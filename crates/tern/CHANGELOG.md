@@ -15,74 +15,70 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Program resume**: editors, coding agents and other tools that speak OSC 7577 (including omp and agent chats) tell Tern how to bring them back after a crash, reboot or restart, resuming in the right directory with their exact arguments
-- `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
-- `tern ctl clawdi`: show, hide or move your desktop pet, change its size and shape, or play reactions and demos
-- `tiles` picker layout for plugins (`layout = "tiles"`): the items left to right, with the highlighted one's description under them
+- **Program resume**: editors, coding agents and other tools that support it (omp included) come back where they were after a crash, reboot or restart
+- `tern ctl clawdi` controls your desktop pet from the command line: show, hide, move or resize it, or play its reactions
+- Plugins can show a meter that moves with a live audio level and a picker that lays its items out as tiles
 
 #### omp & agent chats
 
-- **@ mentions**: typing `@` in omp's composer opens a strip of categories right at the prompt line (files, models, agents, sessions, git, PRs, issues, MCP, SSH); Tab or the arrows move along it, and Enter, Space or typing picks one, so `@` then Enter lists your folder's files (needs the latest omp)
+- **@ mentions**: type `@` in omp's composer to pick files, models, agents, sessions, pull requests, issues and more right at the prompt (needs the latest omp)
 
 #### Carly
 
-- **Hold Space to dictate**: in Carly's field and Carly blocks, what you say fills the field and goes to her when you let go (needs omp's speech-to-text)
-- Carly reads, searches and writes files and runs commands herself, and reads the rest of a long result she was shown shortened
+- **Hold Space to dictate**: what you say goes to Carly when you let go (needs omp's speech-to-text)
+- Carly reads, searches and edits files and runs commands on her own
 
 ### Changed
 
-- Buttons show their shortcut as a quiet hint after the label instead of a boxed keycap, and destructive buttons drop their red outline
-- Dock layout places widgets beside the window controls and widens the dock. Switch tools and one black panel glides between them, joined to the active button.
-- Plugins' `cx.layout:name_tab` and `color_tab` raise an error for a tab that doesn't exist instead of doing nothing, and `cx.layout:arrange` leaves the tabs it doesn't list where they are instead of putting the listed ones first
+- Buttons show their shortcut as a quiet hint after the label, and destructive buttons are less loud
+- The Dock layout is wider, sits beside the window controls and marks the active tool with a panel that glides between them
+- Plugins that rename or recolor a tab that doesn't exist now get an error, and arranging tabs leaves the ones not listed where they are
 
 #### omp & agent chats
 
-- omp's call panel (`/live`) shows your voice as a moving wave in the call's color, what it hears as a caption, and a breathing status dot
-- omp's dictation control is a red pill while recording, with a live wave of your voice and the time recorded
-- Only a click on a `/btw` note's question points the composer at it; clicking its answer to read or select it no longer does (needs the latest omp)
+- Voice in omp shows as a live wave: the call panel (`/live`) adds captions of what it hears, and dictation shows the time recorded
+- Selecting text in a `/btw` note's answer no longer points the composer at the note (needs the latest omp)
 
 #### Carly
 
-- **Talking to Carly** looks like a conversation: her bar folds into a glass orb that moves with your voice and hers (click it to stop), and the card under it shows what she heard and what she says
+- **Talking to Carly** looks like a conversation: a glass orb that moves with both your voices, and a card with what she heard and what she says
 
 #### iOS & Android
 
-- **Agents from the composer**: hold a chat's composer and its agents rise out of it, running ones first, to jump to one, open All agents… (in ⋯ too) or stop them; the Agents and Main buttons over the composer are gone
-- A chat's folded composer shows what omp is working on and for how long in place of the chat's title, which the top bar already shows, with the cost under the time; idle, it says who you're messaging
-- A chat's cost on the phone is one total, agents and advisor included; mixed with subscription use, it shows what you paid with an asterisk
+- **Agents from the composer**: hold a chat's composer to see its agents, jump to one or stop them, in place of the Agents and Main buttons
+- A folded composer shows what omp is working on and for how long, and a chat's cost is one total, agents included
 
 ### Fixed
 
-- Clawdi returns on-screen if its saved spot is no longer visible, including after unplugging a display
-- Account and host popover in the Dock layout now seats onto the dock instead of floating over it
-- AI usage widgets in the Rings and Accounts styles no longer show the limit's window (such as 7d) sitting higher than its share and reset time, or a wide gap before the reset
-- Plugins' `tern.process.run` and `tern.process.spawn` find your tools (such as Homebrew's) on your login shell's `PATH` when Tern was opened from the Dock or a desktop launcher (macOS and Linux)
-- The first process list Carly or a plugin (`cx.procs:list`) reads after Tern starts no longer shows 0% CPU for every process
+- Clawdi comes back on screen when its saved spot is no longer visible, such as after unplugging a display
+- The account and host popover in the Dock layout sits on the dock instead of floating over it
+- AI usage widgets in the Rings and Accounts styles no longer show misaligned labels
+- Plugins find your installed tools (such as Homebrew's) when Tern was opened from the Dock or a desktop launcher (macOS and Linux)
+- Process lists no longer show 0% CPU for every process right after Tern starts
 
 #### omp & agent chats
 
-- After you quit omp, the prompt no longer starts a line lower, and in PowerShell on Windows what you type no longer lands on the line above the prompt
-- omp's composer bar no longer shows the branch twice after you restart omp in the same pane
-- A file an agent writes no longer flashes between plain and colored text while a long line streams in
-- Code an agent streams in (such as omp's eval cells) no longer stays uncolored in its first lines
-- On iPhone and Android, agent chats no longer leave a wide blank gap under file reads and other tool calls
-- Long option lists in omp's `/settings` no longer jump back to the top while you scroll them
+- The prompt no longer shifts after you quit omp, including in PowerShell on Windows
+- omp's composer bar no longer shows the branch twice after you restart omp
+- Code and files an agent streams in are colored from the start instead of flashing or staying plain
+- Agent chats on iPhone and Android no longer leave blank gaps under tool calls
+- Long lists in omp's `/settings` no longer jump to the top while you scroll
 
 #### Remote
 
-- Remote sessions no longer freeze every few seconds when the host is reachable more than one direct way (such as over Tailscale and Cloudflare Mesh): the connection stays on one direct path instead of hopping between them and the relay
+- Remote sessions no longer freeze every few seconds when the host is reachable over more than one network (such as Tailscale)
 
 #### Carly
 
-- Carly no longer keeps listening and answering while her microphone shows off and she is closed, after a new conversation or model change mid-talk
-- Carly no longer fails to regroup your tabs, renames the wrong one or moves the ones she renames to the front, and no longer says she renamed a tab that had already closed
-- Carly no longer stays silent after promising to tell you when a program running in its own block ends
+- Carly no longer keeps listening after you close her or start a new conversation mid-talk
+- Carly no longer renames or regroups the wrong tabs, or says she renamed a tab that had closed
+- Carly no longer stays silent after promising to tell you when a program finishes
 
 ### Removed
 
 #### omp & agent chats
 
-- The Halftone welcome intro (Settings › Appearance › Programs › Welcome intro); chats set to it open with a random intro
+- The Halftone welcome intro; chats that used it open with a random one
 
 ## 0.9.36
 
