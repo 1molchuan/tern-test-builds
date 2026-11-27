@@ -604,19 +604,21 @@ enum FrameSource {
 /// ([`DocWindow::present_held`]).
 struct Held {
 	/// Its timing so far; presenting completes it.
-	sample: perf::Sample,
+	sample:  perf::Sample,
 	/// Host time (s) of the refresh it was drawn in: its place among the
 	/// frame gaps.
-	at:     f64,
+	at:      f64,
 	/// Whether animations asked for the frame after it.
-	more:   bool,
+	more:    bool,
 	/// Whether the frame after it is wanted at the next refresh (the
 	/// request it made went to waiting for a drawable).
-	next:   bool,
+	next:    bool,
+	/// Whether the app's tick asked for the frame after it.
+	ticking: bool,
 	/// Whether web view geometry staged with it goes out as it presents.
-	web:    bool,
+	web:     bool,
 	/// Its document time (ms).
-	now:    f64,
+	now:     f64,
 }
 
 /// Whether the window shows on screen: macOS may run frames for a window
@@ -1527,10 +1529,12 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Presents `held` now that the surface has a drawable free, and asks
-	/// for the frame after it when it wanted one.
+	/// again for the frames it asked for: a timer it set may have come due
+	/// while it waited, and the host ran this frame for it, so nothing else
+	/// would bring the paced animations' next frame.
 	fn present_held(&mut self, host: &mut Host, held: Held) {
 		let _frame = tracing::trace_span!("present_held").entered();
-		let Held { mut sample, at, more, next, web, now } = held;
+		let Held { mut sample, at, more, next, ticking, web, now } = held;
 		let scope = self.setup_scope();
 		self.present(host, web, now, FrameSource::Drawn);
 		if !self.setup_ok(host, scope) {
@@ -1543,8 +1547,26 @@ impl<D: Doc> DocWindow<D> {
 		if self.perf.frames() == 1 {
 			host.proxy().wake();
 		}
+		let paced = self.paced(self.now);
+		self.request_next(host, next, ticking, paced);
+		if let Some(due) = self.a11y_due {
+			host.request_frame_after(((due - self.now) / 1000.0).max(0.0));
+		}
+	}
+
+	/// Asks for the frame after the one at [`Self::now`]: at the next refresh
+	/// when `next`, else at the app's paced tick when it is `ticking`, else
+	/// when the document's next timer comes due, no sooner than `paced`.
+	fn request_next(&mut self, host: &mut Host, next: bool, ticking: bool, paced: Option<f64>) {
 		if next {
 			host.request_frame();
+		} else if let Some(wait) = paced.filter(|_| ticking) {
+			host.request_frame_after(wait);
+		} else if let Some(due) = self.doc.ui().next_timer_due()
+			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
+		{
+			let due = ms / 1000.0;
+			host.request_frame_after(paced.map_or(due, |wait| wait.max(due)));
 		}
 	}
 
@@ -2345,7 +2367,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			self.perf.deferred();
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			host.request_frame_when_presentable();
-			self.held = Some(Held { sample, at: time.now, more, next, web, now });
+			self.held = Some(Held { sample, at: time.now, more, next, ticking, web, now });
 		} else if drawn {
 			self.record(sample, time.now, more);
 			// The launch is interactive at the run loop's next turn.
@@ -2356,16 +2378,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		} else {
 			self.perf.idle(more, Some(time.now));
 		}
-		if next {
-			host.request_frame();
-		} else if let Some(wait) = paced.filter(|_| ticking) {
-			host.request_frame_after(wait);
-		} else if let Some(due) = self.doc.ui().next_timer_due()
-			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
-		{
-			let due = ms / 1000.0;
-			host.request_frame_after(paced.map_or(due, |wait| wait.max(due)));
-		}
+		self.request_next(host, next, ticking, paced);
 		#[cfg(native)]
 		self.pump(host);
 		self.deliver_queued(host);
