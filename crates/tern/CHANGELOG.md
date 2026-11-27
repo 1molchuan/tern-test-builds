@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- After you quit omp, the prompt no longer starts a line lower, and in PowerShell on Windows what you type no longer lands on the line above the prompt
 - omp's composer bar no longer shows the branch twice after you restart omp in the same pane
 - A file an agent writes no longer flashes between plain and colored text while a long line streams in
 - Code an agent streams in (such as omp's eval cells) no longer stays uncolored in its first lines

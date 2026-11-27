@@ -132,7 +132,10 @@ live surface of each mode per screen buffer.
 - **Close.** `x` with `{"id":"s1","keep":true}` closes the surface: its
   live-only regions (`dock`, overlays, focus) go and its `main` stays in the
   scrollback, until the shell's next prompt for an inline surface and for good
-  for a flow one. `keep:false` removes it. `keep` defaults to `true`.
+  for a flow one. `keep:false` removes it, and an inline surface's anchor row
+  is undone right away as at the shell's prompt (below), so what the program
+  writes after it starts where the program found the cursor. `keep` defaults
+  to `true`.
 - **Adopt.** `o` with `{"id":"s1","adopt":true}` reopens the newest closed
   inline surface with that id still in this pane's scrollback: the same
   document, fully editable again, with no `dock` or `layer` (close dropped

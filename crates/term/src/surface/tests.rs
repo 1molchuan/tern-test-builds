@@ -1360,6 +1360,22 @@ fn the_prompt_after_a_program_that_drew_nothing_starts_where_the_program_did() {
 }
 
 #[test]
+fn a_session_closed_without_keep_gives_the_cursor_back_at_once() {
+	// omp quits with `keep:false` and may write on (its resume hint) before
+	// the shell's prompt: both start on the row omp found the cursor on,
+	// the one a Windows `ConPTY` still has it on.
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.feed(b"$ omp\r\n");
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("x", &json!({"id": "s1", "keep": false})));
+	assert!(s.anchors().is_empty());
+	assert_eq!(s.cursor_cell(), Some((1, 0)));
+	s.feed(b"\rbye\r\n\x1b]133;A\x07$ ");
+	assert_eq!(rows_of(&s), ["$ omp", "bye", "$", "", "", ""]);
+	assert_eq!(s.cursor_cell(), Some((2, 2)));
+}
+
+#[test]
 fn the_anchor_scrolled_in_at_the_bottom_scrolls_back_out_with_the_prompt() {
 	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
 	s.feed(b"a\r\nb\r\nc\r\n$ omp\r\n");

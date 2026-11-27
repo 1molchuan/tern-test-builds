@@ -972,7 +972,9 @@ impl Screen {
 	}
 
 	/// Removes `key` and forgets its anchors; a block still capturing stops
-	/// (its output goes to the grid from here on).
+	/// (its output goes to the grid from here on). The program's inline
+	/// session surface gives its anchor row back first, as the shell's
+	/// prompt would ([`Screen::release_inline_anchor`]).
 	pub(super) fn remove_surface(&mut self, key: SurfaceId) {
 		if self.tsp.surfaces.remove(key).is_none() {
 			return;
@@ -987,7 +989,7 @@ impl Screen {
 			.as_ref()
 			.is_some_and(|(k, _)| *k == key)
 		{
-			self.tsp.inline_undo = None;
+			self.release_inline_anchor();
 		}
 		for line in self
 			.grid
@@ -1083,10 +1085,11 @@ impl Screen {
 		(self.cursor.row, self.cursor.col, self.cursor.wrap_pending) = anchored.cursor;
 	}
 
-	/// The shell takes the pane back with the cursor still where anchoring
-	/// the program's inline surface left it, at the start of the row below:
-	/// the program drew nothing in the grid, so the cursor goes back to
-	/// where the program found it.
+	/// The program's session ends (it removes its inline surface, as omp
+	/// does when it quits, or the shell prints its prompt) with the cursor
+	/// still where anchoring the surface left it, at the start of the row
+	/// below: the program drew nothing in the grid, so the cursor goes back
+	/// to where the program found it.
 	///
 	/// A terminal that knows no surfaces never moves the cursor for one.
 	/// Under Windows the program's output passes through a `ConPTY`, which

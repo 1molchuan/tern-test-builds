@@ -700,8 +700,9 @@ struct SurfaceState {
 	input:              Vec<u8>,
 	/// Frames rendered but not yet acknowledged: (surface, highest seq).
 	acks:               Vec<(SurfaceId, u64)>,
-	/// What anchoring the newest inline surface changed, so the shell taking
-	/// the pane back can undo it (see `screen/surface.rs`).
+	/// What anchoring the newest inline surface changed, so the end of the
+	/// program's session (its surface removed, or the shell's prompt) can
+	/// undo it (see `screen/surface.rs`).
 	inline_undo:        Option<(SurfaceId, surface::Anchored)>,
 	/// Whether a snapshot's surfaces are being replayed.
 	surfaces_restoring: bool,
