@@ -13,6 +13,18 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Plugins can leave Copy out of a context menu with `{ id = "copy", hidden = true }` in `actions.menu`; any menu item with `hidden = true` is left out
+
+### Changed
+
+- Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
+
+#### iOS & Android
+
+- The key row on phones shows all four arrow keys at a prompt too, in place of `|` and `~`
+
 ### Fixed
 
 - Tern no longer crashes when you hover or Ctrl/⌘-point at text next to a non-breaking or full-width space
@@ -23,13 +35,28 @@ versions (`src/changelog.rs`).
 - Transparent images sit on the theme's background in file blocks and the lightbox, instead of on a dark board or the desktop
 - Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
+- Clawdi shows its thinking dots while an omp session works without subagents
+- bash: Tab after a history search (Ctrl+R) keeps the command it found instead of clearing the line
+- Focus tab list no longer loses focus as soon as a program in a pane finishes
 - Browser blocks no longer look blurred while another pane has focus
 - The mouse wheel and trackpad scroll a zoomed browser block again
 - Previewing a PDF in `tern web serve` no longer freezes the browser tab
+- Dragging at the right edge of the window moves an omp chat's or terminal's scrollbar
 
 #### omp & agent chats
 
+- omp's composer bar keeps the session cost and the folder in a narrow pane; its other facts make room first
+- omp no longer slows to one update every 5 seconds after its window was covered, minimized or moved to another Space
+- The "Copied" chip no longer hides behind omp's overlays, such as plan review, Agents and Context
+- Double-clicking a plan in plan review edits it instead of selecting a word and copying it
+- Plan review draws Mermaid diagrams and puts comments right beside the text, with their × centred
 - Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
+- Enter on an answer in omp's Ask with several questions shows the next question from its top
+- Up and Down in omp's Ask no longer jump the chat to its end
+- omp's Ask questions no longer dim while a draft in the composer would skip them
+- A `/btw` note taller than the pane keeps its title, copy and × at the top while you scroll
+- The `/` command list shows commands' full descriptions instead of cutting them off
+- Reopening Tern or reconnecting a phone no longer replays old notices from agent chats
 
 #### Plugins
 
