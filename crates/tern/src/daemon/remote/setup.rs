@@ -2333,8 +2333,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let alive = woken.recv().is_ok();
 		for event in setup.poll() {
 			match event {
-				SetupEvent::Step(step) => println!("{}…", step.describe()),
-				SetupEvent::Note(note) => println!("  {note}"),
+				SetupEvent::Step(step) => stencil_trace::outln!("{}…", step.describe()),
+				SetupEvent::Note(note) => stencil_trace::outln!("  {note}"),
 				SetupEvent::Done(done) => return save(&done),
 				SetupEvent::Failed { error, needs_terminal, .. } => {
 					stencil_trace::errln!("tern remote setup: {error}");
@@ -2367,10 +2367,12 @@ fn save(done: &SetupDone) -> ExitCode {
 		stencil_trace::errln!("tern remote setup: couldn't save {}: {error}", done.spec);
 		return ExitCode::FAILURE;
 	}
-	println!(
+	stencil_trace::outln!(
 		"Added {} ({}) to your hosts: open it from a Tern window, or check it with `tern remote \
 		 doctor {}`.",
-		done.name, done.spec, done.spec
+		done.name,
+		done.spec,
+		done.spec
 	);
 	ExitCode::SUCCESS
 }

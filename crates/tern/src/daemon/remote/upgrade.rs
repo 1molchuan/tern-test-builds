@@ -199,22 +199,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	};
 	let label = offer.release.label();
 	if offer.release.commit == service.commit {
-		println!("{host} runs Tern {label}, the newest build.");
+		stencil_trace::outln!("{host} runs Tern {label}, the newest build.");
 		return ExitCode::SUCCESS;
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 	let mb = offer.size as f64 / 1e6;
-	println!("{host} downloads Tern {label}, {mb:.1} MB, over {}…", service.describe());
+	stencil_trace::outln!("{host} downloads Tern {label}, {mb:.1} MB, over {}…", service.describe());
 	match client::update_service(&spec, &options, &Build::from(&offer), &token, &mut |_, _| {}) {
 		Ok(true) => {
-			println!(
+			stencil_trace::outln!(
 				"{host} installed Tern {label}; its service starts again as it, its windows reconnect \
 				 and its sessions carry on."
 			);
 			ExitCode::SUCCESS
 		},
 		Ok(false) => {
-			println!("{host} runs Tern {label}, the newest build.");
+			stencil_trace::outln!("{host} runs Tern {label}, the newest build.");
 			ExitCode::SUCCESS
 		},
 		Err(why) => fail(&why),

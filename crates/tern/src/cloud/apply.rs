@@ -74,7 +74,7 @@ pub fn run(job: &Path) -> ExitCode {
 	match apply(&job) {
 		Ok(dests) => {
 			for dest in dests {
-				println!("tern cloud: ready in {}", dest.display());
+				stencil_trace::outln!("tern cloud: ready in {}", dest.display());
 			}
 			ExitCode::SUCCESS
 		},
@@ -857,7 +857,7 @@ fn describe(command: &Command) -> String {
 
 /// Prints a step for the pane (and the window's progress).
 fn step(what: &str) {
-	println!("tern cloud: {what}");
+	stencil_trace::outln!("tern cloud: {what}");
 }
 
 /// Prints a warning for the pane: something the checkout does without.

@@ -183,8 +183,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(code) => code,
 		Err(why) => return fail(&format!("cannot sign in: {why}")),
 	};
-	println!("Sign in to download Tern: open {}", code.verify_url);
-	println!("and confirm the code {}.", code.user_code);
+	stencil_trace::outln!("Sign in to download Tern: open {}", code.verify_url);
+	stencil_trace::outln!("and confirm the code {}.", code.user_code);
 	let token = match account::device_token(&origin, &code) {
 		Ok(account::Tokens { access_token: Some(token), .. }) => token,
 		Ok(_) => return fail("the sign-in server sent no access token"),
@@ -202,22 +202,24 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 			let mb = size as f64 / 1e6;
-			println!("Downloading Tern {}, {mb:.1} MB…", release.label());
+			stencil_trace::outln!("Downloading Tern {}, {mb:.1} MB…", release.label());
 		},
 		&mut |_, _| {},
 	);
 	match installed {
-		Ok(Some(release)) => println!("Installed Tern {} over {current}.", release.label()),
+		Ok(Some(release)) => {
+			stencil_trace::outln!("Installed Tern {} over {current}.", release.label())
+		},
 		Ok(None) => {
-			println!("Tern {current} is the newest build.");
+			stencil_trace::outln!("Tern {current} is the newest build.");
 			return ExitCode::SUCCESS;
 		},
 		Err(why) => return fail(&why),
 	}
 	match running(user) {
-		Ok(false) => println!("{STOPPED}"),
+		Ok(false) => stencil_trace::outln!("{STOPPED}"),
 		Ok(true) => match restart(user) {
-			Ok(()) => println!("{RESTARTED}"),
+			Ok(()) => stencil_trace::outln!("{RESTARTED}"),
 			Err(why) => return fail(&format!("cannot restart the service: {why}")),
 		},
 		Err(why) => return fail(&format!("restart the service to run the new build ({why})")),

@@ -387,7 +387,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_login").entered();
 	tracing::info!("remote login started");
 	let fail = |message: &str| {
-		println!("error {}", crate::daemon::identity::sanitize(message));
+		stencil_trace::outln!("error {}", crate::daemon::identity::sanitize(message));
 		tracing::error!("remote login failed");
 		ExitCode::FAILURE
 	};
@@ -444,7 +444,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 	}
-	println!("ready {}", socket.display());
+	stencil_trace::outln!("ready {}", socket.display());
 	let _ = io::stdout().flush();
 	// Hold the login until the service closes our input (the client left).
 	let mut sink = String::new();

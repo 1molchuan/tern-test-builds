@@ -713,7 +713,7 @@ impl Perf {
 			stencil_trace::errln!("startup {marks}");
 		}
 		if EXIT_WHEN_INTERACTIVE.load(Ordering::Relaxed) {
-			println!("{marks}");
+			stencil_trace::outln!("{marks}");
 			std::process::exit(0);
 		}
 		true

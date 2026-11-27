@@ -41,11 +41,11 @@ pub fn main() -> ExitCode {
 	};
 	match ask(std::path::Path::new(&socket), pane) {
 		Ok(Reply::Identity(identity)) if json => {
-			println!("{}", identity.to_env());
+			stencil_trace::outln!("{}", identity.to_env());
 			ExitCode::SUCCESS
 		},
 		Ok(Reply::Identity(identity)) => {
-			println!("{identity}");
+			stencil_trace::outln!("{identity}");
 			ExitCode::SUCCESS
 		},
 		Ok(Reply::Failed { error, .. }) => {

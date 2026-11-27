@@ -323,7 +323,7 @@ fn service_program(exe: &Path) -> Result<PathBuf, String> {
 		Program::Copy(why) => {
 			tracing::info!(%why, "copying Tern for the system service");
 			let copy = copy_for_service(exe)?;
-			println!(
+			stencil_trace::outln!(
 				"copied Tern to {} for the service: it runs as root, and {} is not root's alone",
 				copy.display(),
 				exe.display()
@@ -874,8 +874,8 @@ fn proxy_env() -> Vec<(String, String)> {
 fn show_host_key(keys: &Path) -> Result<(), String> {
 	let host =
 		NodeKey::load_or_create(keys, KeyFiles::TERN).map_err(|e| format!("host key: {e}"))?;
-	println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
-	println!(
+	stencil_trace::outln!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
+	stencil_trace::outln!(
 		"endpoint id {} (clients reach [user@]<endpoint id> through the relay from anywhere, no \
 		 inbound UDP needed)",
 		host.id()
@@ -982,7 +982,11 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				return fail(&format!("{}: {error}", path.display()));
 			}
 			let was = runs(old).unwrap_or_else(|| String::from("no tern"));
-			println!("rewrote {} (it ran {was}; it runs {} now)", path.display(), exe.display());
+			stencil_trace::outln!(
+				"rewrote {} (it ran {was}; it runs {} now)",
+				path.display(),
+				exe.display()
+			);
 			rewrote = true;
 			continue;
 		}
@@ -992,7 +996,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			if let Err(error) = replace(&File { path: file.path, text, mode }) {
 				return fail(&format!("{}: {error}", path.display()));
 			}
-			println!(
+			stencil_trace::outln!(
 				"rewrote {} (its sessions download cloud-only files they read now)",
 				path.display()
 			);
@@ -1000,8 +1004,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			continue;
 		}
 		match install(&prefix, &file) {
-			Ok(true) => println!("wrote {}", path.display()),
-			Ok(false) => println!("kept  {}", path.display()),
+			Ok(true) => stencil_trace::outln!("wrote {}", path.display()),
+			Ok(false) => stencil_trace::outln!("kept  {}", path.display()),
 			Err(error) => return fail(&format!("{}: {error}", path.display())),
 		}
 	}
@@ -1010,7 +1014,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-		println!("The service gets this shell's {} (for the relay).", names.join(", "));
+		stencil_trace::outln!("The service gets this shell's {} (for the relay).", names.join(", "));
 	}
 	if let Some(account) = &account {
 		user_next(account);
@@ -1018,20 +1022,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		system_next(&under(&prefix, &access), existing, &allow);
 	}
 	if rewrote {
-		println!("Restart a running service for the change to apply:");
+		stencil_trace::outln!("Restart a running service for the change to apply:");
 		if let Some(account) = &account {
-			println!(
+			stencil_trace::outln!(
 				"  launchctl bootout gui/{uid}/{LAUNCHD_LABEL}; launchctl bootstrap gui/{uid} {}",
 				service_file.display(),
 				uid = account.uid
 			);
 		} else if cfg!(target_os = "macos") {
-			println!(
+			stencil_trace::outln!(
 				"  sudo launchctl bootout system/{LAUNCHD_LABEL}; sudo launchctl bootstrap system \
 				 /{LAUNCHD_PLIST_PATH}"
 			);
 		} else {
-			println!("  sudo systemctl daemon-reload && sudo systemctl restart {SYSTEMD_UNIT}");
+			stencil_trace::outln!(
+				"  sudo systemctl daemon-reload && sudo systemctl restart {SYSTEMD_UNIT}"
+			);
 		}
 	}
 	ExitCode::SUCCESS
@@ -1068,8 +1074,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		return fail(&format!("state directory {}: give an absolute path", state.display()));
 	}
 	match register(&exe, &state) {
-		Ok(true) => println!(r"wrote {RUN_KEY}\{RUN_VALUE}"),
-		Ok(false) => println!(r"kept  {RUN_KEY}\{RUN_VALUE}"),
+		Ok(true) => stencil_trace::outln!(r"wrote {RUN_KEY}\{RUN_VALUE}"),
+		Ok(false) => stencil_trace::outln!(r"kept  {RUN_KEY}\{RUN_VALUE}"),
 		Err(why) => return fail(&why),
 	}
 	if let Err(why) = show_host_key(&state) {
@@ -1080,12 +1086,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	} else if let Err(why) = start_detached() {
 		return fail(&format!("the service did not start: {why}"));
 	} else {
-		println!("The service runs.");
+		stencil_trace::outln!("The service runs.");
 	}
 	let env = proxy_env();
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-		println!(
+		stencil_trace::outln!(
 			"It runs now with this shell's {}; started at sign-in, it gets your account's \
 			 environment variables (set them there for the relay).",
 			names.join(", ")
@@ -1158,19 +1164,21 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 			.unwrap_or_else(|| String::from("alice"));
 		stencil_trace::errln!("{}", nobody_warning(access, &example));
 	} else {
-		println!(
+		stencil_trace::outln!(
 			"\nWho may log in: {} (a login needs the client's key in the user's \
 			 ~/.ssh/authorized_keys and a rule there).",
 			access.display()
 		);
 	}
-	println!("Start the service:");
+	stencil_trace::outln!("Start the service:");
 	if cfg!(target_os = "macos") {
-		println!("  sudo launchctl bootstrap system /{LAUNCHD_PLIST_PATH}");
+		stencil_trace::outln!("  sudo launchctl bootstrap system /{LAUNCHD_PLIST_PATH}");
 	} else {
-		println!("  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}");
+		stencil_trace::outln!(
+			"  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}"
+		);
 	}
-	println!(
+	stencil_trace::outln!(
 		"Later, Update in a connected Tern's Settings › Hosts (or `sudo tern remote update`) brings \
 		 it to the newest build."
 	);
@@ -1564,23 +1572,23 @@ fn runs_replaced(pid: u32, program: &Path) -> bool {
 /// [`start_detached`] started.
 #[cfg(windows)]
 fn user_next(account: &Account) {
-	println!(
+	stencil_trace::outln!(
 		"\nWho may log in: the keys in {} (as {} only).",
 		account.home.join(r".ssh\authorized_keys").display(),
 		account.name
 	);
-	println!(
+	stencil_trace::outln!(
 		"It starts each time you sign in to Windows (Task Manager lists it among the Startup apps); \
 		 `tern remote doctor --host` checks it."
 	);
-	println!(
+	stencil_trace::outln!(
 		"Windows Firewall may block inbound UDP {port}: clients then reach it through the relay by \
 		 its endpoint id. To let them in directly, allow the port from an administrator's \
 		 terminal:\n  netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow \
 		 protocol=UDP localport={port}",
 		port = super::DEFAULT_PORT
 	);
-	println!("Later, `tern remote update` brings it to the newest build.");
+	stencil_trace::outln!("Later, `tern remote update` brings it to the newest build.");
 }
 
 /// What to do after installing `account`'s user service.
@@ -1589,26 +1597,28 @@ fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {
 		stencil_trace::errln!("\nWARNING: the service will refuse to start: {why}.");
 	}
-	println!(
+	stencil_trace::outln!(
 		"\nWho may log in: the keys in {} (as {} only).",
 		account.home.join(".ssh/authorized_keys").display(),
 		account.name
 	);
-	println!("Start it:");
+	stencil_trace::outln!("Start it:");
 	if cfg!(target_os = "macos") {
-		println!(
+		stencil_trace::outln!(
 			"  launchctl bootstrap gui/{} {}",
 			account.uid,
 			user_service_path(&account.home).display()
 		);
 	} else {
-		println!("  systemctl --user daemon-reload && systemctl --user enable --now {SYSTEMD_UNIT}");
-		println!(
+		stencil_trace::outln!(
+			"  systemctl --user daemon-reload && systemctl --user enable --now {SYSTEMD_UNIT}"
+		);
+		stencil_trace::outln!(
 			"and to have it start at boot, without logging in:\n  loginctl enable-linger {}",
 			account.name
 		);
 	}
-	println!("Later, `tern remote update` brings it to the newest build.");
+	stencil_trace::outln!("Later, `tern remote update` brings it to the newest build.");
 }
 
 #[cfg(test)]

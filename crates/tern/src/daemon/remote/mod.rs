@@ -455,8 +455,8 @@ pub fn main() -> ExitCode {
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
 				match name {
-					Some(name) => println!("{spec}\t{name}"),
-					None => println!("{spec}"),
+					Some(name) => stencil_trace::outln!("{spec}\t{name}"),
+					None => stencil_trace::outln!("{spec}"),
 				}
 			}
 			ExitCode::SUCCESS
@@ -464,7 +464,7 @@ pub fn main() -> ExitCode {
 		"forget" => forget_main(rest),
 		"discover" => {
 			for peer in discover() {
-				println!("{}\t{}\t{}", peer.name, peer.spec, peer.source);
+				stencil_trace::outln!("{}\t{}\t{}", peer.name, peer.spec, peer.source);
 			}
 			ExitCode::SUCCESS
 		},

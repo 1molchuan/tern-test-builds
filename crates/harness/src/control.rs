@@ -199,7 +199,10 @@ impl Listener {
 	pub fn announce(&self, name: &str) {
 		match &self.endpoint {
 			Endpoint::Tcp(port) => {
-				println!("{}", json!({ "control": { "host": "127.0.0.1", "port": port } }));
+				stencil_trace::outln!(
+					"{}",
+					json!({ "control": { "host": "127.0.0.1", "port": port } })
+				);
 			},
 			Endpoint::Unix(path) => stencil_trace::errln!("{name}: control on {}", path.display()),
 		}
@@ -465,7 +468,7 @@ fn here(line: &str) -> String {
 /// The exchange failed.
 pub fn ctl(channel: &mut dyn Channel, command: &str) -> io::Result<bool> {
 	let reply = channel.send(&here(&command.replace('\n', " ")))?;
-	println!("{reply}");
+	stencil_trace::outln!("{reply}");
 	Ok(is_ok(&reply))
 }
 
@@ -484,7 +487,7 @@ pub fn ctl_file(channel: &mut dyn Channel, source: &str) -> io::Result<bool> {
 		}
 		let line = line.trim();
 		let reply = channel.send(&here(line))?;
-		println!("> {line}\n< {}", reply.chars().take(400).collect::<String>());
+		stencil_trace::outln!("> {line}\n< {}", reply.chars().take(400).collect::<String>());
 		if !is_ok(&reply) {
 			return Ok(false);
 		}

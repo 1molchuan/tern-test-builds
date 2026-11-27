@@ -146,7 +146,7 @@ impl Report {
 	/// Records (and prints) `check`; its status.
 	fn add(&mut self, check: Check) -> Status {
 		if self.echo {
-			println!("{check}");
+			stencil_trace::outln!("{check}");
 		}
 		let status = check.status;
 		self.checks.push(check);

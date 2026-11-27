@@ -245,7 +245,7 @@ fn main() -> ExitCode {
 		},
 		#[cfg(hosts)]
 		Some("--version" | "-V") => {
-			println!("tern {}", stencil_tern::this_build());
+			stencil_trace::outln!("tern {}", stencil_tern::this_build());
 			ExitCode::SUCCESS
 		},
 		Some("whoami") => stencil_tern::daemon::whoami(),

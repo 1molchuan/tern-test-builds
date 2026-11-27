@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
+- `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
 
 #### omp & agent chats
 
