@@ -557,3 +557,28 @@ pub(super) fn fold(name: &OsStr) -> OsString {
 		.to_str()
 		.map_or_else(|| name.to_owned(), |name| name.to_lowercase().into())
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn resolve_skips_empty_pathext_entries() {
+		let dir = std::env::temp_dir().join(format!("stencil-pathext-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let shell = dir.join("shell.EXE");
+		std::fs::write(&shell, b"").unwrap();
+		// An empty entry (`;;`, a trailing `;`, an empty `PATHEXT`) names
+		// no extension instead of slicing its `.` off.
+		let env = |pathext: &str| {
+			[
+				(OsString::from("PATH"), dir.clone().into_os_string()),
+				(OsString::from("PATHEXT"), OsString::from(pathext)),
+			]
+		};
+		assert_eq!(resolve("shell", &env(";.EXE;")), shell);
+		assert_eq!(resolve("shell", &env("")), PathBuf::from("shell"));
+		assert_eq!(resolve("shell", &env(";")), PathBuf::from("shell"));
+		std::fs::remove_dir_all(&dir).unwrap();
+	}
+}
