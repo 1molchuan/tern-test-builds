@@ -155,8 +155,12 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
 - `outside` runs when a press (any button or finger) starts outside the
   node, anywhere in the surface's `main` or `dock` but the dock's composer:
   a press there writes to the node, so it counts as inside, as do presses
-  on overlays and menus. It runs on every such press, so make it harmless
-  to repeat (blur only what is still focused). A scroll does not run it.
+  on overlays and menus. A press in a `modal` overlay, on its backdrop or
+  in its card, runs it only for that overlay's own nodes it lands outside
+  of (the overlay itself is inside its card, so a backdrop press runs the
+  overlay's `outside`): the modal blocks `main` and the dock. It runs on
+  every such press, so make it harmless to repeat (blur only what is still
+  focused). A scroll does not run it.
 - For `select` and `activate` on an `item` of a `list`, `id` is the list and
   `item` the item; on a `table` row, `id` is the table and `item` the row's
   `id`; from the other kinds below that pick something (a nav item, a

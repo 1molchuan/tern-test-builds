@@ -245,6 +245,12 @@ fn parts(node: &Node) -> (Option<&str>, Option<&str>) {
 	(end, child("foot").filter(|id| end != Some(*id)))
 }
 
+/// The card of overlay `m` (its inside: a press elsewhere, as on the
+/// backdrop, is outside it); `None` for other kinds.
+pub(crate) fn card(m: &Mounted) -> Option<NodeId> {
+	m.get::<Ov>()?.card
+}
+
 /// Builds or patches an overlay and places its children.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	if pass.props {

@@ -336,11 +336,18 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 /// action of every node it lands outside of. A press in the dock's composer
 /// counts as inside: it writes to the node (omp's follow-ups to the /btw
 /// note the composer talks to), so it keeps what the node stands for.
+///
+/// In the layer (`layer`), only a press in a modal overlay, on its backdrop
+/// or in its card, sends any: the `outside` actions of that overlay's own
+/// nodes it lands outside of (the modal blocks everything else). An
+/// overlay's inside is its card, so a backdrop press reaches the overlay's
+/// own `outside`.
 pub(super) fn pressed_outside<A: 'static>(
 	st: &mut State,
 	ui: &Ui<A>,
 	target: NodeId,
 	mods: Modifiers,
+	layer: bool,
 ) {
 	if st.pointer.actions.values().all(|a| a.outside.is_none()) {
 		return;
@@ -357,12 +364,32 @@ pub(super) fn pressed_outside<A: 'static>(
 	if composer.is_some_and(|el| path.contains(&el)) {
 		return;
 	}
+	// The innermost modal overlay the press is in.
+	let modal = layer.then(|| {
+		st.nodes
+			.values()
+			.filter(|m| m.kind == Kind::Overlay && ui.has_class(m.el, "modal"))
+			.filter_map(|m| path.iter().position(|el| *el == m.el).map(|at| (at, m.el)))
+			.min_by_key(|(at, _)| *at)
+			.map(|(_, el)| el)
+	});
+	let modal = match modal {
+		Some(None) => return,
+		Some(Some(el)) => Some(el),
+		None => None,
+	};
 	let outside: Vec<(String, String)> = st
 		.pointer
 		.actions
 		.iter()
 		.filter_map(|(id, a)| Some((id, a.outside.as_ref()?)))
-		.filter(|(id, _)| st.nodes.get(*id).is_none_or(|m| !path.contains(&m.el)))
+		.filter(|(id, _)| match st.nodes.get(*id) {
+			None => modal.is_none(),
+			Some(m) => {
+				modal.is_none_or(|o| ui.inclusive_ancestors(m.el).any(|el| el == o))
+					&& !path.contains(&kinds::overlay::card(m).unwrap_or(m.el))
+			},
+		})
 		.map(|(id, act)| (id.clone(), act.clone()))
 		.collect();
 	for (id, act) in outside {

@@ -90,7 +90,7 @@ own.
 | `side` | `"right"` | left | Inside a `status`, the right group |
 | `priority` | number | `0` | Drop order when the strip is narrow: lower drops first |
 | `min` | `{ w = extent }` | none | Truncate down to this width instead of dropping. `"20ch"` (cells) or a fraction of the row (`0.3`); `"Nlines"` is ignored here. On a `seg`, `min.w` is not a CSS `min-width`: the strip's fit applies it, and the last segment standing truncates below it |
-| `actions` | `{ click?, dblclick?, menu? }` | none | Common actions: a click sends an `action` event |
+| `actions` | `{ click?, dblclick?, menu?, hold?, outside? }` | none | Common actions ([Common props](index.md)): a click sends an `action` event |
 
 A `role` of `omp.status.<icon>` also picks an icon when `icon` is absent;
 that is for omp.
@@ -306,8 +306,11 @@ under the dim and blur stays as rendered. The class goes when the sheet does.
 **Keys.** An overlay never takes the keyboard. Keys keep going to your block's
 `key` handler, so route them by your own state (an open dialog in state means
 ↑/↓/Enter/Escape act on it). A `modal` backdrop takes the pointer: clicks on
-it reach nothing beneath and send no event, so close the overlay on Escape or
-from a button inside it. omp's read-only panel sheets (`role`
+it reach nothing beneath. To close the overlay on a press outside its card,
+give it `actions = { outside = "close" }`: a press on the backdrop sends that
+`action`, as a press in the card does for the overlay's own nodes it lands
+outside of; nothing in `main` or the dock hears it. Close it on Escape too,
+and from a button inside it. omp's read-only panel sheets (`role`
 `omp.overlay.report`, `.context`, `.usage`, `.sessionInfo`, `.jobs`,
 `.hotkeys`, `.btwHistory`, `.spotlight`) are the exception: a press on their backdrop types
 Escape for the program, which closes them, as a click outside Tern's own
