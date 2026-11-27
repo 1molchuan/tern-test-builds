@@ -18,6 +18,10 @@
 	/* a finger pans the image, not the page; two pinch it (`none` would hand
 	   them over raw, which zooms nothing) */
 	touch-action: pinch-zoom;
+	/* the checkerboard under transparent pixels (paint.rs); an app whose
+	   surfaces are see-through gives it opaque squares */
+	--ed-check-a: var(--l1);
+	--ed-check-b: var(--l2);
 	&.pan,
 	&.space {
 		cursor: grab;

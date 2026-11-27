@@ -1156,6 +1156,13 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 .tn-stage .tn-pane.pip.file .ed-bar {
 	display: none;
 }
+/* an image's transparent pixels sit on the theme's opaque background, in a
+   file block or the lightbox alike: a see-through window never shows the
+   desktop inside an image (media.css draws the squares) */
+html.tn-themed .ed-img-stage {
+	--ed-check-a: color-mix(in srgb, var(--ink) 6%, var(--tv-bg));
+	--ed-check-b: color-mix(in srgb, var(--ink) 9%, var(--tv-bg));
+}
 .tn-dirty {
 	display: inline-block;
 	width: 7px;

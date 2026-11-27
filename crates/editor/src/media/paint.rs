@@ -63,8 +63,8 @@ pub type Shared = Rc<RefCell<Scene>>;
 pub struct StagePainted {
 	/// The view's scene.
 	scene:  Shared,
-	/// The hairline tokens.
-	tokens: [VarColor; 2],
+	/// The checkerboard's two tokens and the pixel grid's.
+	tokens: [VarColor; 3],
 }
 
 impl StagePainted {
@@ -77,19 +77,23 @@ impl StagePainted {
 impl Painted for StagePainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let tokens = &mut self.tokens;
-		tokens[0].sync(cx.style, "--l1");
-		tokens[1].sync(cx.style, "--l2");
-		let lines =
-			Lines { l1: tokens[0].get(Rgba::TRANSPARENT), l2: tokens[1].get(Rgba::TRANSPARENT) };
+		tokens[0].sync(cx.style, "--ed-check-a");
+		tokens[1].sync(cx.style, "--ed-check-b");
+		tokens[2].sync(cx.style, "--l2");
+		let lines = Lines {
+			check: [tokens[0].get(Rgba::TRANSPARENT), tokens[1].get(Rgba::TRANSPARENT)],
+			grid:  tokens[2].get(Rgba::TRANSPARENT),
+		};
 		paint(&self.scene.borrow(), lines, cx);
 	}
 }
 
-/// The hairline tokens the checkerboard and pixel grid are drawn in.
+/// The colors the checkerboard (`--ed-check-a`, `--ed-check-b`) and the
+/// pixel grid (`--l2`) are drawn in.
 #[derive(Clone, Copy)]
 struct Lines {
-	l1: Rgba,
-	l2: Rgba,
+	check: [Rgba; 2],
+	grid:  Rgba,
 }
 
 /// The grid's opacity at `zoom`: none below 400%, full from 800%.
@@ -153,16 +157,17 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	}
 	let alpha = grid_alpha(scene.zoom);
 	if alpha > 0.0 && scene.cell > 0.0 {
-		grid(cx, scene, pose, Vec2::new(x, y), shown, alpha, lines.l2);
+		grid(cx, scene, pose, Vec2::new(x, y), shown, alpha, lines.grid);
 	}
 	cx.scene.pop_clip();
 	cx.scene.pop_clip();
 }
 
-/// The checkerboard behind the image: 8 px squares of `--l1` and `--l2`
-/// anchored at the image's corner, drawn from one cached texture.
+/// The checkerboard behind the image: 8 px squares of `--ed-check-a` and
+/// `--ed-check-b` anchored at the image's corner, drawn from one cached
+/// texture.
 fn checkerboard(cx: &mut PaintCx<'_>, lines: Lines, image: Rect, shown: Rect) {
-	let (a, b) = (lines.l1.to_rgba8().premultiply(), lines.l2.to_rgba8().premultiply());
+	let [a, b] = lines.check.map(|c| c.to_rgba8().premultiply());
 	let scale = cx.scale.max(0.1);
 	let side = (CHECK_TILE * scale).round() as u32;
 	let square = (CHECK * scale).round().max(1.0) as u32;
