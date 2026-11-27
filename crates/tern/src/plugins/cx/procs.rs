@@ -135,12 +135,16 @@ fn inventory(
 	let Some(answer) = app.procs.request_snapshot() else {
 		return Err(mlua::Error::runtime("Process sampling is unavailable on this platform."));
 	};
+	let mut rated = crate::view::procs::Rated::default();
 	pending::hold(
 		lua,
 		app,
 		"process inventory",
 		Some(Instant::now() + Duration::from_secs(10)),
-		move |app, _| {
+		move |app, now| {
+			if !rated.ready(app, hosts::LOCAL, now) {
+				return None;
+			}
 			let snapshot = app
 				.procs
 				.latest_snapshot(hosts::LOCAL)

@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Account and host popover in the Dock layout now seats onto the dock instead of floating over it
 - AI usage widgets in the Rings and Accounts styles no longer show the limit's window (such as 7d) sitting higher than its share and reset time, or a wide gap before the reset
 - Plugins' `tern.process.run` and `tern.process.spawn` find your tools (such as Homebrew's) on your login shell's `PATH` when Tern was opened from the Dock or a desktop launcher (macOS and Linux)
+- The first process list Carly or a plugin (`cx.procs:list`) reads after Tern starts no longer shows 0% CPU for every process
 
 #### omp & agent chats
 

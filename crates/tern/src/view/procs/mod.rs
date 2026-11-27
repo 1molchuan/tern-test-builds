@@ -1006,6 +1006,41 @@ pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 	Ok(())
 }
 
+/// How long a sampler's first sample may stand alone before [`Rated`] asks
+/// for a second.
+const RATED_WAIT: Duration = Duration::from_secs(1);
+
+/// A plugin's or Carly's wait for a sample with per-process rates: a
+/// sampler's first sample reads every process's CPU as 0, and one over the
+/// synthetic table takes a second only when asked.
+#[derive(Default)]
+pub struct Rated {
+	/// When the first sample was first seen alone, and whether a second has
+	/// been asked for since.
+	alone: Option<(web_time::Instant, bool)>,
+}
+
+impl Rated {
+	/// Whether host `host`'s latest sample carries rates (`seq` past 1);
+	/// asks for a second ([`request`]) once the first has stood alone for
+	/// [`RATED_WAIT`].
+	pub fn ready(&mut self, app: &mut Tern, host: HostId, now: web_time::Instant) -> bool {
+		match app.procs.latest_snapshot(host).map(|s| s.seq) {
+			Some(seq) if seq > 1 => true,
+			Some(_) => {
+				let (seen, asked) = self.alone.get_or_insert((now, false));
+				if !*asked && now.duration_since(*seen) >= RATED_WAIT {
+					*asked = true;
+					// Its failure shows as the caller's timeout.
+					let _ = request(app, host);
+				}
+				false
+			},
+			None => false,
+		}
+	}
+}
+
 /// Applies a sample or a signal's outcome that landed since the last sync
 /// (the sampler's or the connection's wake).
 pub fn poll(app: &mut Tern) {

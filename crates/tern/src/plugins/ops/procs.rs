@@ -17,14 +17,15 @@ use crate::{
 pub enum Inventory {
 	/// Its answer.
 	Now(Answer),
-	/// It waits for the host's sampler's first snapshot.
+	/// It waits for a sample with per-process rates ([`procs::Rated`]).
 	Wait(ProcessWait),
 }
 
-/// A direct tool waiting for a host sampler's first snapshot.
+/// A direct tool waiting for a sample with per-process rates.
 pub struct ProcessWait {
 	host:     HostId,
 	caps:     Caps,
+	rated:    procs::Rated,
 	deadline: Instant,
 	next:     Instant,
 }
@@ -32,11 +33,10 @@ pub struct ProcessWait {
 impl ProcessWait {
 	/// Answers when the inventory arrives or the ten-second deadline expires.
 	pub fn step(&mut self, app: &mut Tern, now: Instant) -> Option<Answer> {
-		let value = procs::inspect(app, self.host, &self.caps);
-		if value["sampled"] == true {
-			Some(Answer::ok(value.to_string()))
+		if self.rated.ready(app, self.host, now) {
+			Some(Answer::ok(procs::inspect(app, self.host, &self.caps).to_string()))
 		} else if now >= self.deadline {
-			Some(Answer::err("The process sampler did not produce a snapshot within 10 seconds."))
+			Some(Answer::err("The process sampler did not produce a sample within 10 seconds."))
 		} else {
 			self.next = (now + Duration::from_millis(50)).min(self.deadline);
 			None
@@ -65,14 +65,15 @@ pub fn inspect(app: &mut Tern, host: HostId, args: &Value) -> Inventory {
 		return Inventory::Now(Answer::err(why));
 	}
 	let caps = Caps::clamp(args);
-	let value = procs::inspect(app, host, &caps);
-	if value["sampled"] == true {
-		return Inventory::Now(Answer::ok(value.to_string()));
-	}
 	let now = Instant::now();
+	let mut rated = procs::Rated::default();
+	if rated.ready(app, host, now) {
+		return Inventory::Now(Answer::ok(procs::inspect(app, host, &caps).to_string()));
+	}
 	Inventory::Wait(ProcessWait {
 		host,
 		caps,
+		rated,
 		deadline: now + Duration::from_secs(10),
 		next: now + Duration::from_millis(50),
 	})
