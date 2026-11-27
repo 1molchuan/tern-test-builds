@@ -550,7 +550,7 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 	}
 	let main = cx.st.regions[0];
 	let mounted = cx.ui.mounted_items(main);
-	let now = cx.ui.now;
+	let frame = Some(cx.ui.frame_count());
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
 	let back = cx.st.transcript.back && held.is_empty();
 	let fill = match &mut cx.st.transcript.fill {
@@ -561,12 +561,12 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 			cx.st
 				.transcript
 				.fill
-				.insert(Filling { frame: f64::NAN, left: 0 })
+				.insert(Filling { frame: None, left: 0 })
 		},
 		None => return wanted,
 	};
-	if fill.frame != now {
-		fill.frame = now;
+	if fill.frame != frame {
+		fill.frame = frame;
 		fill.left = FILL_BLOCKS;
 	}
 	let (mut lo, mut hi) = if held.is_empty() {
@@ -596,7 +596,8 @@ pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let Some(fill) = cx.st.transcript.fill else {
 		return;
 	};
-	let mounting = cx.env.visible && fill.frame == cx.ui.now && fill.left < FILL_BLOCKS;
+	let mounting =
+		cx.env.visible && fill.frame == Some(cx.ui.frame_count()) && fill.left < FILL_BLOCKS;
 	if mounting || cx.ui.items_pending(main) {
 		return;
 	}

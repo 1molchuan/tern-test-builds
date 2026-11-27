@@ -3099,6 +3099,29 @@ fn a_paced_view_fills_its_first_window_a_few_blocks_a_frame_unseen() {
 	assert_eq!(settle(&mut paced), want);
 }
 
+/// Frames go on while the timeline stands still (`freeze-anims`): a paced
+/// fill still mounts a few blocks a frame, and ends.
+#[test]
+fn a_paced_fill_ends_while_the_timeline_stands_still() {
+	let mut pane = Pane::new();
+	pane.view.pace(true);
+	let blocks: Vec<Value> = (0..1000)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.clip(300.0);
+	let main = pane.region();
+	pane.sync();
+	assert!(pane.app.ui.has_class(main, "sf-filling"), "a paced fill starts");
+	for _ in 0..40 {
+		pane.sync();
+		if !pane.app.ui.has_class(main, "sf-filling") {
+			return;
+		}
+	}
+	panic!("the fill never ends while `now` stands at {}", pane.now);
+}
+
 /// A paced view shown again ([`View::returned`]) whose window output moved
 /// off everything it held fills that window in a few blocks a frame,
 /// unseen, ending where an unpaced view shows it; a jump while shown still

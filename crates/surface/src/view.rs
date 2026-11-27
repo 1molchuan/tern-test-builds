@@ -1940,8 +1940,10 @@ const FILL_FADE_MS: f64 = 140.0;
 /// it at once would put it.
 #[derive(Clone, Copy, Debug)]
 struct Filling {
-	/// The frame (document ms) [`Self::left`] counts for.
-	frame: f64,
+	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
+	/// counts for: by the clock, a stopped timeline would never start
+	/// another. Blocks mounted in it wait for its update to measure them.
+	frame: Option<u64>,
 	/// Blocks it may still mount this frame.
 	left:  usize,
 }

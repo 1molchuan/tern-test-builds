@@ -407,11 +407,21 @@ impl Document {
 	/// final style/layout flush. Returns whether input needs another frame;
 	/// pass it to [`Self::finish_frame_time`] after any necessary flush.
 	pub fn advance_frame(&mut self, now_ms: f64) -> bool {
+		self.frames += 1;
 		self.set_time(now_ms);
 		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::extension::tick(self);
 		input::tick(self)
+	}
+
+	/// Frames the document has advanced ([`Self::advance_frame`]), one per
+	/// frame whether or not its timeline moved: what tells frames apart while
+	/// [`Self::now`] stands still (`freeze-anims`). App work a host runs
+	/// before a frame's update (a view's sync) reads the count of the frame
+	/// before; work after it (a fit), the new one.
+	pub const fn frame_count(&self) -> u64 {
+		self.frames
 	}
 
 	/// Schedules the next samples after [`Self::advance_frame`] and any

@@ -814,6 +814,8 @@ pub struct Document {
 	/// Document timeline time in ms (set by [`Document::set_time`] and
 	/// [`Document::update`]).
 	pub now: f64,
+	/// Frames advanced so far ([`Document::frame_count`]).
+	pub(crate) frames: u64,
 	/// The earliest frame explicitly requested, by the app or the engine.
 	pub(crate) wake: Option<f64>,
 	/// Those requests that may need app work, each until its time comes: an
@@ -922,6 +924,7 @@ impl Document {
 			color_scheme: css::Scheme::Light,
 			host: crate::HostConfig::default(),
 			now: 0.0,
+			frames: 0,
 			wake: None,
 			app_wakes: SmallVec::new(),
 			occluded: false,
