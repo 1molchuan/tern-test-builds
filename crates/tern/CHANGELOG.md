@@ -28,6 +28,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- AI usage widgets in the Rings and Accounts styles no longer show the limit's window (such as 7d) sitting higher than its share and reset time, or a wide gap before the reset
+
 #### omp & agent chats
 
 - omp's composer bar no longer shows the branch twice after you restart omp in the same pane

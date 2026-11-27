@@ -106,9 +106,7 @@ fn accounts(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 				.attr("data-level", if spent { "bad" } else { level(used) })
 				.style(format!("left: {:.1}%", used.clamp(0.0, 1.0) * 100.0))
 		}));
-	let mut els = vec![pool];
-	els.extend(figure(p, w, cx));
-	els
+	vec![pool, figure(p, w, cx)]
 }
 
 /// Concentric rings, one per window of `shown` (the first outside), then
@@ -135,20 +133,18 @@ fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 					.style(format!("stroke-dasharray: {:.3} 1", used.clamp(0.0, 1.0))),
 			]
 		}));
-	let mut els = vec![svg];
-	els.extend(figure(p, &p.windows[fullest(p, shown)], cx));
-	els
+	vec![svg, figure(p, &p.windows[fullest(p, shown)], cx)]
 }
 
-/// Window `w`'s share (tinted by its level), label and time to reset.
-fn figure(p: &Provider, w: &Window, cx: &Cx<'_>) -> [El; 3] {
+/// Window `w`'s share (tinted by its level), label and time to reset, on
+/// one baseline: their fonts differ, so centring each apart lifts the label.
+fn figure(p: &Provider, w: &Window, cx: &Cx<'_>) -> El {
 	let reset = w.resets.map_or_default(|at| left(at, cx.now));
 	let none = reset.is_empty();
-	[
-		reading("wg-usage-v", pct(w.used), "100%").attr("data-level", level(w.used)),
-		El::span("wg-usage-k").text(p.window_name(w, true)),
-		reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none),
-	]
+	El::span("wg-usage-fig")
+		.kid(reading("wg-usage-v", pct(w.used), "100%").attr("data-level", level(w.used)))
+		.kid(El::span("wg-usage-k").text(p.window_name(w, true)))
+		.kid(reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none))
 }
 
 /// The widest time to reset window `w` reads (`left`): `0h00m` within 10
