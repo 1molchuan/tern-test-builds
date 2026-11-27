@@ -27,7 +27,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		for id in ids {
 			let id = id.as_ref();
 			if let Some(el) = sync_node(self, id) {
-				if !self.st.walk.ported.contains(id) {
+				if !self.st.walk.ported.contains_key(id) {
 					els.push(el);
 				}
 				placed.push(id.to_owned());

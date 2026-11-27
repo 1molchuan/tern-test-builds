@@ -378,8 +378,8 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let Some(old) = old else {
 			return false;
 		};
-		// The status it shows goes back over the composer, not with it.
-		if let Some(id) = &old.status {
+		// What it shows goes back where it was, not with it.
+		for id in [&old.status, &old.usage].into_iter().flatten() {
 			unport(cx, id);
 		}
 		cx.ui.remove(old.el);
@@ -402,7 +402,14 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				st.event(json!({ "ev": "focus", "id": id }));
 			}
 		});
-		Caption { el, name: String::new(), draft: String::new(), editor: None, status: None }
+		Caption {
+			el,
+			name: String::new(),
+			draft: String::new(),
+			editor: None,
+			status: None,
+			usage: None,
+		}
 	};
 	cap.editor = editor;
 	if cx.ui.parent(cap.el) != Some(host) {
@@ -418,35 +425,148 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	changed |= sync_status(cx, &mut cap);
 	cx.st.composer.caption = Some(cap);
+	fold_usage(cx);
 	changed
 }
 
+/// On a phone, writes the composer's usage as one folded total
+/// ([`fold_cost`]) over the text omp drew, which its `title` keeps whole.
+fn fold_usage<A: HasUi>(cx: &mut Cx<'_, A>) {
+	if !cx.env.phone {
+		return;
+	}
+	let doc = cx.doc();
+	let Some(node) = composer_bar(cx.st, doc).and_then(|bar| {
+		doc.children(bar)
+			.find(|n| part::composer(n) == Some("usage"))
+	}) else {
+		return;
+	};
+	let Some(el) = cx.st.nodes.get(node.id()).map(|m| m.el) else {
+		return;
+	};
+	let Some(folded) = fold_cost(&text::plain(&Props(node.props()).spans_or_text())) else {
+		return;
+	};
+	if cx.ui.text_content(el) != folded {
+		cx.ui.set_text(el, &folded);
+	}
+}
+
+/// omp's cost summary (`$0.42`, `S1.20 (+0.30)`, `$1.20 (+0.40) + S0.10
+/// (adv)`: the session's spend in its unit, `$` paid or `S` (or an icon)
+/// on a subscription, subagents' `(+…)` in the same unit, an advisor's
+/// `+ …`) as one total for a phone: paid and subscription spend each summed,
+/// and with both, the paid alone and `*`. Pricing marks and premium requests
+/// drop. `None` when there is no amount to fold.
+fn fold_cost(text: &str) -> Option<String> {
+	let mut paid = 0.0_f64;
+	let mut sub = 0.0_f64;
+	let (mut any_paid, mut any_sub) = (false, false);
+	// The unit the session's own spend took, which bare amounts share.
+	let mut main_sub = None;
+	let mut sub_unit = String::from("S");
+	let mut pending: Option<(bool, String)> = None;
+	let mut premium = false;
+	let mut add = |is_sub: bool, amount: f64| {
+		if is_sub {
+			sub += amount;
+			any_sub = true;
+		} else {
+			paid += amount;
+			any_paid = true;
+		}
+	};
+	for token in text.split_whitespace() {
+		// `★ 3`: premium requests, no amount.
+		if std::mem::take(&mut premium) {
+			continue;
+		}
+		if token == "★" {
+			premium = true;
+			continue;
+		}
+		let bare = token.trim_start_matches("(+").trim_end_matches(')');
+		let (unit, digits) = if let Some(d) = bare.strip_prefix('$') {
+			(Some(false), d)
+		} else if let Some(d) = bare.strip_prefix('S').filter(|d| d.parse::<f64>().is_ok()) {
+			(Some(true), d)
+		} else {
+			(None, bare)
+		};
+		if let Ok(amount) = digits.parse::<f64>() {
+			let is_sub = match (unit, pending.take()) {
+				(Some(u), _) => u,
+				(None, Some((u, icon))) => {
+					sub_unit = icon;
+					u
+				},
+				(None, None) => main_sub.unwrap_or(false),
+			};
+			main_sub.get_or_insert(is_sub);
+			add(is_sub, amount);
+		} else if main_sub.is_none() && !token.is_ascii() && token.chars().count() == 1 {
+			// The subscription's icon before the session's amount (`↑`,
+			// `↓` lead nothing: they come after it).
+			pending = Some((true, format!("{token} ")));
+		}
+	}
+	match (any_paid, any_sub) {
+		(true, true) => Some(format!("${paid:.2}*")),
+		(true, false) => Some(format!("${paid:.2}")),
+		(false, true) => Some(format!("{sub_unit}{sub:.2}")),
+		(false, false) => None,
+	}
+}
+
 /// Shows the dock's status column ([`status_column`]: omp's working row,
-/// the Spindle, the turn's time and what it is doing, or its retry hint)
-/// first in caption `cap` on a phone while the composer folds, in the place
-/// of the session's name, and puts it back over the composer otherwise
-/// ([`port`]). The caption is `.sf-busy` while it shows something. True when
-/// the DOM changed.
+/// the Spindle, the turn's time and what it is doing, or its retry hint) in
+/// caption `cap` on a phone while the composer folds, in the place of the
+/// session's name, and puts it back over the composer otherwise ([`port`]).
+/// While it shows something the caption is `.sf-busy` and holds the
+/// composer's usage too, which the sheet sets under the turn's time. True
+/// when the DOM changed.
 fn sync_status<A: HasUi>(cx: &mut Cx<'_, A>, cap: &mut Caption) -> bool {
-	let want = (cx.env.phone && composer_folds(cx.env, cx.st, cx.doc()))
-		.then(|| status_column(cx.doc()))
+	let doc = cx.doc();
+	let status = (cx.env.phone && composer_folds(cx.env, cx.st, doc))
+		.then(|| status_column(doc))
 		.flatten()
 		.and_then(|n| cx.st.nodes.get(n.id()).map(|m| (n.id(), m.el)));
-	let old = cap
-		.status
-		.take_if(|old| want.is_none_or(|(id, _)| id != old.as_str()));
+	let mut changed = hold(cx, &mut cap.status, status, cap.el);
+	let busy = status.is_some_and(|(_, el)| !cx.ui.has_class(el, "sf-void"));
+	cx.ui.toggle_class(cap.el, "sf-busy", busy);
+	let usage = busy
+		.then(|| composer_bar(cx.st, doc))
+		.flatten()
+		.and_then(|bar| {
+			doc.children(bar)
+				.find(|n| part::composer(n) == Some("usage"))
+		})
+		.and_then(|n| cx.st.nodes.get(n.id()).map(|m| (n.id(), m.el)));
+	changed |= hold(cx, &mut cap.usage, usage, cap.el);
+	changed
+}
+
+/// Keeps drawn node `want` (its id and element) shown in caption element
+/// `host` ([`port`]), the node `held` names until then going back where it
+/// was ([`unport`]); `held` names `want` after. True when the DOM changed.
+fn hold<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	held: &mut Option<String>,
+	want: Option<(&str, NodeId)>,
+	host: NodeId,
+) -> bool {
+	let old = held.take_if(|old| want.is_none_or(|(id, _)| id != old.as_str()));
 	if let Some(old) = &old {
 		unport(cx, old);
 	}
-	let mut changed = old.is_some();
-	if let Some((id, el)) = want {
-		changed |= cx.ui.parent(el) != Some(cap.el);
-		port(cx, id, cap.el);
-		cap.status = Some(id.to_owned());
-	}
-	let busy = want.is_some_and(|(_, el)| !cx.ui.has_class(el, "sf-void"));
-	cx.ui.toggle_class(cap.el, "sf-busy", busy);
-	changed
+	let Some((id, el)) = want else {
+		return old.is_some();
+	};
+	let moved = cx.ui.parent(el) != Some(host);
+	port(cx, id, host);
+	*held = Some(id.to_owned());
+	old.is_some() || moved
 }
 
 /// omp's status column in the dock (`omp.hud.status`): a child of its
@@ -1177,4 +1297,21 @@ fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str)
 		}
 	};
 	ui.set_attr(el, "title", title);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::fold_cost;
+
+	#[test]
+	fn costs_fold_to_one_total_and_mixed_billing_shows_the_paid_part_starred() {
+		assert_eq!(fold_cost("$5.62 (+2.42)").as_deref(), Some("$8.04"));
+		assert_eq!(fold_cost("S1.20 (+0.30) ↑").as_deref(), Some("S1.50"));
+		assert_eq!(fold_cost("\u{f0d6} 1.20 (+0.30)").as_deref(), Some("\u{f0d6} 1.50"));
+		assert_eq!(fold_cost("$1.20 (+0.40) + S0.10 (adv)").as_deref(), Some("$1.60*"));
+		assert_eq!(fold_cost("S1.20 + $0.10 (adv)").as_deref(), Some("$0.10*"));
+		assert_eq!(fold_cost("$0.42 ★ 3").as_deref(), Some("$0.42"));
+		assert_eq!(fold_cost("(sub)"), None);
+		assert_eq!(fold_cost(""), None);
+	}
 }

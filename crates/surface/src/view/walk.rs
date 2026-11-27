@@ -60,7 +60,7 @@ pub(super) fn reconcile<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mount
 		let els = m
 			.kids
 			.iter()
-			.filter(|id| !ported.contains(id.as_str()))
+			.filter(|id| !ported.contains_key(id.as_str()))
 			.map(|id| cx.st.nodes[id].el);
 		let kids = cx.ui.children(slot);
 		let in_place = if kids.len() == m.kids.len() {
@@ -178,7 +178,7 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 			let slot = m.slot.unwrap_or(m.el);
 			reconcile(cx, node, &mut m, slot);
 			if matches!(kind, Kind::Col | Kind::Row) {
-				let void = shows_nothing(cx.ui, cx.st, node, &m.kids);
+				let void = shows_nothing(cx.ui, cx.st, node, m.el, &m.kids);
 				cx.ui.toggle_class(m.el, "sf-void", void);
 			}
 		},
@@ -220,15 +220,26 @@ pub(super) fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId
 	Some(el)
 }
 
-/// Whether a col or row `node` drawing `kids` shows nothing, so takes no
-/// room, gaps of its parent included (`.sf-void`): every child void, hidden
-/// or shown elsewhere ([`port`]). An empty one that grows is a spacer and
-/// shows.
-fn shows_nothing<A: 'static>(ui: &Ui<A>, st: &State, node: &Node, kids: &[String]) -> bool {
+/// Whether a col or row `node`, drawn as `el`, drawing `kids` shows
+/// nothing, so takes no room, gaps of its parent included (`.sf-void`):
+/// every child void, hidden or shown outside `el` ([`port`]). An empty one
+/// that grows is a spacer and shows.
+fn shows_nothing<A: 'static>(
+	ui: &Ui<A>,
+	st: &State,
+	node: &Node,
+	el: NodeId,
+	kids: &[String],
+) -> bool {
 	let spacer = kids.is_empty() && Props(node.props()).num("grow").is_some_and(|g| g > 0.0);
 	!spacer
 		&& kids.iter().all(|kid| {
-			st.walk.ported.contains(kid.as_str())
+			let gone = st
+				.walk
+				.ported
+				.get(kid.as_str())
+				.is_some_and(|&host| !ui.inclusive_ancestors(host).any(|a| a == el));
+			gone
 				|| st
 					.nodes
 					.get(kid)
@@ -236,28 +247,27 @@ fn shows_nothing<A: 'static>(ui: &Ui<A>, st: &State, node: &Node, kids: &[String
 		})
 }
 
-/// Shows drawn node `id`'s element first in `host`, out of its parent's
-/// slot: the parent leaves it there ([`reconcile`]) and takes no room when
-/// it holds nothing else ([`shows_nothing`]), while the node draws on where
-/// it is. [`unport`] puts it back.
+/// Shows drawn node `id`'s element in `host` (last, as it moves in), out of
+/// its parent's slot: the parent leaves it there ([`reconcile`]) and takes
+/// no room when it holds nothing else ([`shows_nothing`]), while the node
+/// draws on where it is. [`unport`] puts it back.
 pub(super) fn port<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, host: NodeId) {
 	let Some(el) = cx.st.nodes.get(id).map(|m| m.el) else {
 		return;
 	};
-	let first = cx.ui.children(host).first().copied();
-	if cx.st.walk.ported.contains(id) && first == Some(el) {
+	if cx.st.walk.ported.contains_key(id) && cx.ui.parent(el) == Some(host) {
 		return;
 	}
-	cx.st.walk.ported.insert(id.to_owned());
+	cx.st.walk.ported.insert(id.to_owned(), host);
 	cx.ui.lift(el);
-	cx.ui.insert_before(host, el, first.filter(|&f| f != el));
+	cx.ui.append(host, el);
 	revoid_parent(cx, id);
 }
 
 /// Puts node `id`, shown elsewhere ([`port`]), back in its parent's slot.
 /// One gone meanwhile took its element with it ([`drop_node`]).
 pub(super) fn unport<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
-	if !cx.st.walk.ported.remove(id) {
+	if cx.st.walk.ported.remove(id).is_none() {
 		return;
 	}
 	let Some(parent) = cx.doc().get(id).and_then(Node::parent) else {
@@ -271,7 +281,7 @@ pub(super) fn unport<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
 	let els: Vec<NodeId> = m
 		.kids
 		.iter()
-		.filter(|k| !ported.contains(k.as_str()))
+		.filter(|k| !ported.contains_key(k.as_str()))
 		.filter_map(|k| cx.st.nodes.get(k).map(|k| k.el))
 		.collect();
 	place(cx.ui, slot, &els);
@@ -291,8 +301,8 @@ fn revoid_parent<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) {
 	if !matches!(m.kind, Kind::Col | Kind::Row) || cx.st.regions.contains(&m.el) {
 		return;
 	}
-	let void = shows_nothing(cx.ui, cx.st, parent, &m.kids);
 	let el = m.el;
+	let void = shows_nothing(cx.ui, cx.st, parent, el, &m.kids);
 	cx.ui.toggle_class(el, "sf-void", void);
 }
 

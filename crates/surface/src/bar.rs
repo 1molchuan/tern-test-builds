@@ -31,7 +31,8 @@
 //!
 //! The folded composer's caption (the view's `.sf-caption` deco, laid over
 //! the bar) then gets the room up to the usage ([`end_caption`]), so a long
-//! session name ellipsizes before it rather than running under it.
+//! session name ellipsizes before it rather than running under it; with the
+//! usage in it (a phone's pill while omp works), up to the dictation.
 //!
 //! DOM: an item gone carries `.sf-cut`; the merged glyph is a
 //! `span.sf-deco.sf-effort[data-role=omp.composer.model.effort]` leading the
@@ -154,7 +155,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		})
 		&& fits_whole(cx.ui, el)
 	{
-		end_caption(cx, el, steps[USAGE]);
+		end_caption(cx, el, steps[USAGE], dictation(cx, bar));
 		return cx.ui.generation() != before;
 	}
 	let model = drawn("model");
@@ -217,7 +218,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	{
 		cx.ui.remove(m.el);
 	}
-	end_caption(cx, el, steps[USAGE]);
+	end_caption(cx, el, steps[USAGE], dictation(cx, bar));
 	// The facts were measured whole: fit them to the room they now have.
 	if let Some(extras) = extras {
 		cx.st.refit.push(extras.id().to_owned());
@@ -225,12 +226,27 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.ui.generation() != before
 }
 
-/// Ends the folded caption in bar `el` where `usage` begins: its
-/// `--sf-caption-end`, the CSS px from the bar's right padding edge to the
-/// usage's left edge. None while the usage is cut or absent (the sheet's
-/// default). Lays the bar out first: the fit measured it with nothing
-/// shrinking.
-fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) {
+/// The drawn dictation control (`omp.composer.dictation`) of bar `bar`.
+fn dictation<A: HasUi>(cx: &Cx<'_, A>, bar: &Node) -> Option<NodeId> {
+	cx.doc()
+		.children(bar)
+		.find(|n| Props(n.props()).str("role") == Some("omp.composer.dictation"))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
+}
+
+/// Ends the folded caption in bar `el` where `usage` begins, or, while the
+/// usage shows in the caption (composer.rs `sync_status`), where
+/// `dictation` does, else at the bar's end: its `--sf-caption-end`, the CSS
+/// px from the bar's right padding edge to that item's left edge. None while
+/// the usage is cut or absent (the sheet's default). Lays the bar out first:
+/// the fit measured it with nothing shrinking.
+fn end_caption<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	el: NodeId,
+	usage: Option<NodeId>,
+	dictation: Option<NodeId>,
+) {
 	let ui = &mut *cx.ui;
 	let Some(caption) = ui
 		.children(el)
@@ -240,16 +256,26 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 	else {
 		return;
 	};
+	let moved = usage.is_some_and(|u| ui.parent(u) == Some(caption));
+	let bound = if moved {
+		dictation
+	} else {
+		usage.filter(|&u| !ui.has_class(u, "sf-cut"))
+	};
 	// Both writes leave the caption alone when the inset is unchanged: a
 	// fit that moved nothing restyles nothing.
-	match usage.filter(|&u| !ui.has_class(u, "sf-cut")) {
-		Some(usage) => {
+	match bound {
+		Some(bound) => {
 			if ui.needs_flush() {
 				ui.flush();
 			}
 			let l = ui.node(el).layout();
-			let end = l.width - l.border.right - ui.node(usage).layout().x;
+			let end = l.width - l.border.right - ui.node(bound).layout().x;
 			let end = cx.st.css(end.max(0.0));
+			ui.style(caption).var("--sf-caption-end", Length::Px(end));
+		},
+		None if moved => {
+			let end = cx.st.css(ui.node(el).layout().padding.right);
 			ui.style(caption).var("--sf-caption-end", Length::Px(end));
 		},
 		None => {

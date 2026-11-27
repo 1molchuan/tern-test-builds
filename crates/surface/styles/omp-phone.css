@@ -592,7 +592,7 @@ html.tn-phone {
 	   session, so the pill says who a message goes to, quiet as a placeholder, or shows the draft
 	   waiting behind its pen. While omp works, its status (`sync_status`: the Spindle, the turn's
 	   time, what it is doing) leads the pill in their place at the pill's type size, a draft left
-	   meanwhile its pen alone after it; the usage stays, a size down, so the status keeps room */
+	   meanwhile its pen alone after it */
 	.sf-chat-reader .sf-caption {
 		height: 24px;
 		margin-top: -12px;
@@ -622,6 +622,66 @@ html.tn-phone {
 		&.sf-busy .sf-caption-draft > span,
 		&.sf-drafted > .sf-caption-name {
 			display: none;
+		}
+	}
+	/* working, the caption is a grid: the Spindle, the turn's time over the cost (moved in from the
+	   bar's end, `sync_status`), a hairline down both, then what omp is doing, a draft's pen last */
+	.sf-chat-reader .sf-caption.sf-busy {
+		display: grid;
+		grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+		align-content: center;
+		gap: 0 8px;
+		height: 32px;
+		margin-top: -16px;
+		> .sf-col[data-role='omp.hud.status'],
+		.sf-row[data-role='omp.working'] {
+			display: contents;
+		}
+		.sf-row[data-role='omp.working'] > * {
+			grid-row: 1 / 3;
+			align-self: center;
+		}
+		.sf-row[data-role='omp.working']
+			> :not(.sf-spinner, .sf-elapsed, .sf-shimmer, [data-role^='omp.working.']) {
+			display: none;
+		}
+		.sf-row[data-role='omp.working'] > .sf-spinner {
+			grid-column: 1;
+		}
+		.sf-row[data-role='omp.working'] > .sf-elapsed {
+			grid-column: 2;
+			grid-row: 1;
+			align-self: end;
+			font: 12px/15px var(--tv-font, var(--mono));
+			color: var(--t2);
+		}
+		> [data-role='omp.composer.usage'] {
+			grid-column: 2;
+			grid-row: 2;
+			align-self: start;
+			padding: 0;
+			font: 10.5px/13px var(--tv-font, var(--mono));
+		}
+		.sf-row[data-role='omp.working'] > [data-role='omp.working.sep'] {
+			grid-column: 3;
+			height: 22px;
+			margin: 0;
+		}
+		.sf-row[data-role='omp.working'] > :is(.sf-shimmer, [data-role='omp.working.label']) {
+			grid-column: 4;
+			display: block;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.sf-row[data-role='omp.hint.retry'] {
+			grid-column: 1 / 5;
+			grid-row: 1 / 3;
+		}
+		> .sf-caption-draft {
+			grid-column: 5;
+			grid-row: 1 / 3;
 		}
 	}
 	.sf-chat-reader [data-role='omp.composer.usage'] {

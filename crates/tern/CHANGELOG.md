@@ -40,7 +40,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - **Agents from the composer**: hold a chat's composer and its agents rise out of it, running ones first, to jump to one, open All agents… (in ⋯ too) or stop them; the Agents and Main buttons over the composer are gone
-- A chat's folded composer shows what omp is working on and for how long in place of the chat's title, which the top bar already shows; idle, it says who you're messaging
+- A chat's folded composer shows what omp is working on and for how long in place of the chat's title, which the top bar already shows, with the cost under the time; idle, it says who you're messaging
+- A chat's cost on the phone is one total, agents and advisor included; mixed with subscription use, it shows what you paid with an asterisk
 
 ### Fixed
 

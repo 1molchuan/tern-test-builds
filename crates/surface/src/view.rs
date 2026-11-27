@@ -1356,6 +1356,8 @@ struct Caption {
 	/// The dock's status column it shows on a phone while folded
 	/// ([`port`]).
 	status: Option<String>,
+	/// The composer's usage it shows under the turn's time meanwhile.
+	usage:  Option<String>,
 }
 
 /// Everything the view keeps between syncs, shared with its handlers: the
@@ -1519,9 +1521,9 @@ struct Walk {
 	/// While [`drop_node`] lets go of a removed element's subtree: that
 	/// element, whose removal takes its descendants' elements with it.
 	removing: Option<NodeId>,
-	/// Drawn nodes shown outside their parent's slot ([`port`]): their
-	/// parent's reconcile leaves them where they are.
-	ported:   HashSet<String>,
+	/// Drawn nodes shown outside their parent's slot ([`port`]), and the
+	/// element each shows in: their parent's reconcile leaves them there.
+	ported:   HashMap<String, NodeId>,
 }
 
 /// What comes to and leaves the dock: exits playing out, arrivals to
