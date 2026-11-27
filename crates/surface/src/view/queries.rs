@@ -412,10 +412,11 @@ impl View {
 		ui.contains(el).then(|| ui.rect(el))
 	}
 
-	/// Node `id`'s `(top, height)` in `main`'s px: exact when drawn, else
-	/// estimated from its top-level block's measured (or estimated) height,
-	/// so a host can scroll to a virtualized node and refine with
-	/// [`View::rect`] once it is drawn. `None` when `id` is not in `main`.
+	/// Node `id`'s `(top, height)` in `main`'s px: exact when drawn (where
+	/// it is laid out, [`laid_out`]), else estimated from its top-level
+	/// block's measured (or estimated) height, so a host can scroll to a
+	/// virtualized node and refine with [`View::rect`] once it is drawn.
+	/// `None` when `id` is not in `main`.
 	pub fn offset<A: 'static>(
 		&self,
 		ui: &mut Ui<A>,
@@ -428,8 +429,7 @@ impl View {
 			&& ui.contains(m.el)
 			&& ui.ancestors(m.el).any(|a| a == main)
 		{
-			let (r, top) = (ui.rect(m.el), ui.rect(main));
-			return Some((r.y - top.y, r.h));
+			return Some(laid_out(ui, m.el, main));
 		}
 		st.estimate(ui, surface.doc(), id)
 	}
@@ -449,8 +449,7 @@ impl View {
 			let main = st.regions[0];
 			let (el, node) = kinds::run::place(&st, ui, id)?;
 			if let Some(el) = el.filter(|&el| ui.ancestors(el).any(|a| a == main)) {
-				let (r, top) = (ui.rect(el), ui.rect(main));
-				return Some((r.y - top.y, r.h));
+				return Some(laid_out(ui, el, main));
 			}
 			node.to_owned()
 		};
@@ -625,4 +624,12 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 		chars += len;
 	}
 	label
+}
+
+/// `el`'s `(top, height)` in `main`'s px where layout puts it: a layout
+/// transition (or any animation) moving it by `transform` changes where it
+/// is painted for a while, not where a host scrolls to show it.
+fn laid_out<A: 'static>(ui: &mut Ui<A>, el: NodeId, main: NodeId) -> (f32, f32) {
+	ui.flush();
+	(ui.scrolled_offset_in(el, main)[1], ui.box_size(el).h)
 }
