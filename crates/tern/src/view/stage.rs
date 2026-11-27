@@ -2223,7 +2223,9 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(root, "multi", look.multi);
 		app.ui.toggle_class(root, "lone", look.lone);
 	}
-	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
+	let focus = tab.as_ref().map(|t| (t.id, t.focus));
+	let refocused = app.stage.focus != focus;
+	hand_off_focus(app, focus, &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
 	let held = app.stage.motion.as_ref().map_or_default(|m| m.held.clone());
 	let sliding = app.stage.motion.as_ref().is_some_and(|m| m.slide.is_some());
@@ -2468,7 +2470,11 @@ pub fn sync(app: &mut Tern) {
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
 	super::draft::sync(app);
-	focus_grid(app);
+	// A chrome control the keyboard moved to keeps the keys until another tab
+	// or pane takes the focus: a shell reporting a job done must not take them.
+	if refocused || !super::tabbar::keyed_on_chrome(app) {
+		focus_grid(app);
+	}
 	// The find bar closes with its pane, now that the panes and `PiPs` are
 	// placed: the tab bar, synced after the stage, reads whether it is open
 	// (its Find tool's pressed look) and must never read a bar on its way out.

@@ -852,16 +852,30 @@ pub fn focus_tabs(app: &mut Tern) {
 /// bar, tab column, a pane header, the window controls): back to the
 /// focused pane. False when focus is elsewhere.
 pub fn escape_chrome(app: &mut Tern) -> bool {
-	let on_chrome = app.ui.focused().is_some_and(|f| {
-		app.ui
-			.closest(f, "#tabbar,#widgetbar,#sidebar,.tn-head,.csd-ctl")
-			.is_some()
-	});
+	let on_chrome = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, CHROME).is_some());
 	if on_chrome {
 		app.ui.blur();
 		super::stage::focus_grid(app);
 	}
 	on_chrome
+}
+
+/// The window chrome controls: the tab bar, widget bar, tab column, the pane
+/// headers and the window controls.
+const CHROME: &str = "#tabbar,#widgetbar,#sidebar,.tn-head,.csd-ctl";
+
+/// Whether the keyboard moved focus to a shown window chrome control
+/// (Focus tab list, Tab): a press focuses one without `:focus-visible`.
+pub fn keyed_on_chrome(app: &mut Tern) -> bool {
+	let Some(f) = app.ui.focused() else {
+		return false;
+	};
+	app.ui.matches(f, ":focus-visible")
+		&& app.ui.closest(f, CHROME).is_some()
+		&& app.ui.rect(f).w > 0.0
 }
 
 /// A wheel over a strip whose tabs overflow it sideways scrolls it sideways
