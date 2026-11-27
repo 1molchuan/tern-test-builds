@@ -17,7 +17,9 @@
 //! ([`Document::set_native_hole`]), which the view does not cover (a
 //! terminal floating over a page), and what else paints above it over it
 //! ([`NativeLayer::occluders`]: a menu, a dialog, a floating card), so no
-//! element ever has to be listed for a view to make way.
+//! element ever has to be listed for a view to make way. Decoration the
+//! views may hide ([`Document::set_native_decor`]: a wash dimming a pane, a
+//! ring around it) is no occluder.
 //!
 //! What a view reports reaches its element as [`EventKind::Native`] (with
 //! [`Event::native`]) through [`Ui::native_event`], bubbling like other
@@ -116,8 +118,9 @@ pub struct NativeLayer {
 	/// What paints above it over part of what shows, as boxes (indices into
 	/// the boxes [`Document::native_layers`] filled, after the holes): those
 	/// with a background, border, shadow, outline, backdrop filter, text or
-	/// painted content, other than the element's own content, the holes and
-	/// later views' elements (a box inside another listed is left out). A
+	/// painted content, other than the element's own content, the holes,
+	/// decoration ([`Document::set_native_decor`]) and later views'
+	/// elements (a box inside another listed is left out). A
 	/// view drawn above the document would hide them, so it has to make way
 	/// while any is there; one the document draws itself takes no input
 	/// there.
@@ -153,6 +156,8 @@ pub struct NativeViews {
 	pub(crate) holes: Vec<NodeId>,
 	/// Bumped whenever `holes` changes.
 	pub(crate) holed: u64,
+	/// The elements marked as decoration ([`Document::set_native_decor`]).
+	pub(crate) decor: Vec<NodeId>,
 }
 
 impl Document {
@@ -218,6 +223,24 @@ impl Document {
 		self.native_views.holes.contains(&node)
 	}
 
+	/// Marks element `node` as decoration over the native views it paints
+	/// above (`true`) or unmarks it: a wash or a ring a view drawn above the
+	/// document may hide, so neither it nor its content occludes one
+	/// ([`NativeLayer::occluders`]). A view the document draws shows it as
+	/// painted; it takes no input there either way.
+	pub fn set_native_decor(&mut self, node: NodeId, decor: bool) {
+		let marks = &mut self.native_views.decor;
+		let at = marks.iter().position(|&n| n == node);
+		match (at, decor) {
+			(None, true) => marks.push(node),
+			(Some(at), false) => {
+				marks.swap_remove(at);
+			},
+			_ => return,
+		}
+		self.mark_paint(node);
+	}
+
 	/// Fills `layers` with how every native view slot's element shows now
 	/// (the slots whose element does not paint first, in slot order; then
 	/// the rest in paint order, back to front: native views stack that way)
@@ -234,8 +257,8 @@ impl Document {
 		self.native_views.slots.iter().any(|s| s.keyboard)
 	}
 
-	/// Drops the slots and holes of removed elements, the slots' views
-	/// releasing what they hold ([`NativeView::removed`]).
+	/// Drops the slots, holes and decoration of removed elements, the slots'
+	/// views releasing what they hold ([`NativeView::removed`]).
 	pub(crate) fn prune_native_views(&mut self) {
 		let nodes = &self.nodes;
 		let views = &mut self.native_views;
@@ -244,6 +267,7 @@ impl Document {
 		if views.holes.len() != holes {
 			views.holed += 1;
 		}
+		views.decor.retain(|&n| nodes.contains_key(n));
 		if views.slots.iter().all(|s| nodes.contains_key(s.node)) {
 			return;
 		}
@@ -461,6 +485,20 @@ mod tests {
 		doc.set_native_hole(beside, true);
 		doc.set_style(beside, "position:absolute;left:150px;top:0;width:100px;height:100px");
 		assert!(!derive(&mut doc).0[0].occluded(), "a hole cuts through instead");
+		doc.set_native_hole(beside, false);
+		doc.set_native_decor(beside, true);
+		assert!(!derive(&mut doc).0[0].occluded(), "decoration the view may hide");
+		let wash = above(
+			&mut doc,
+			"position:absolute;inset:0;background:#000;opacity:.2;pointer-events:none",
+		);
+		let ring = doc.create(Tag::Div);
+		doc.set_style(ring, "position:absolute;inset:0;border:1px solid red");
+		doc.append(wash, ring);
+		assert!(derive(&mut doc).0[0].occluded(), "a wash over it is cover");
+		doc.set_native_decor(wash, true);
+		assert!(!derive(&mut doc).0[0].occluded(), "nor is its content");
+		doc.remove(wash);
 		doc.remove(beside);
 		let card = doc.create(Tag::Div);
 		doc.set_style(

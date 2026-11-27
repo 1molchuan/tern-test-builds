@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 - Closing a session or block note no longer deletes its saved text
 - Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
+- Browser blocks no longer look blurred while another pane has focus
+- The mouse wheel and trackpad scroll a zoomed browser block again
 
 #### omp & agent chats
 

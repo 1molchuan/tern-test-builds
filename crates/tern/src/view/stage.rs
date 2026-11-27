@@ -1491,9 +1491,13 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
 	let wait = ui!(ui, r.body => <div class="tn-wait"/>).root;
 	let rec = super::record::Pill::mount(ui, r.body);
-	ui!(ui, r.body => <div class="tn-veil"/>);
-	// The zoom ring of a pane filling the stage (`.tn-pane.zoomed`, stage.css).
-	ui!(ui, r.body => <div class="tn-zoomring" aria-hidden="true"/>);
+	// The unfocused wash and the zoom ring of a pane filling the stage
+	// (`.tn-pane.zoomed`, stage.css) are decoration a web page drawn above
+	// the window hides: they neither cover the page nor take its pointer.
+	let veil = ui!(ui, r.body => <div class="tn-veil"/>).root;
+	ui.set_native_decor(veil, true);
+	let ring = ui!(ui, r.body => <div class="tn-zoomring" aria-hidden="true"/>).root;
+	ui.set_native_decor(ring, true);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;

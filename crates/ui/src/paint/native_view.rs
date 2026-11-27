@@ -162,8 +162,9 @@ fn fill(
 /// ([`paints`]), shows (not invisible, not faded out, not clipped away) and
 /// is neither inside the slot's element (its own content, which the view
 /// covers), nor inside an element marked as a hole (which the view does not
-/// cover), nor inside a later slot's element (whose own view stacks above
-/// it). Overlay scrollbars are no cover.
+/// cover) or as decoration (which it may hide), nor inside a later slot's
+/// element (whose own view stacks above it). Overlay scrollbars are no
+/// cover.
 fn occluders(
 	doc: &Document,
 	plan: &Plan,
@@ -196,7 +197,10 @@ fn occluders(
 		};
 		if out[start..].iter().any(inside)
 			|| doc.inclusive_ancestors(node).any(|a| {
-				a == slot || views.holes.contains(&a) || views.slots.iter().any(|s| s.node == a)
+				a == slot
+					|| views.holes.contains(&a)
+					|| views.decor.contains(&a)
+					|| views.slots.iter().any(|s| s.node == a)
 			})
 			|| alpha(doc, node) <= 0.0
 		{

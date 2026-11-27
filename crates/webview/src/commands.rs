@@ -244,6 +244,12 @@ pub fn webviews_json(doc: &mut Document) -> Json {
 						.map(|h| json!({ "box": h.rect.to_array(), "radius": h.radius.to_array() }))
 						.collect()
 				}),
+				"occluders": shown.map_or_else(Vec::new, |l| {
+					holes[l.occluders.clone()]
+						.iter()
+						.map(|h| json!({ "box": h.rect.to_array(), "radius": h.radius.to_array() }))
+						.collect()
+				}),
 				"frozen": slot.as_ref().is_some_and(|s| s.frozen),
 				"standIn": slot.as_ref().is_some_and(|s| s.stand_in),
 				"covered": slot.as_ref().is_some_and(|s| s.covered),
