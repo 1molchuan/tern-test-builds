@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
+
 ### Fixed
 
 #### omp & agent chats

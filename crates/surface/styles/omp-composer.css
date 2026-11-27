@@ -1647,7 +1647,7 @@
 	box-shadow: none;
 }
 
-/* ---------- meter: bar, ring, blocks */
+/* ---------- meter: bar, ring, blocks, wave */
 .sf-meter {
 	display: inline-flex;
 	align-items: center;
@@ -1656,12 +1656,12 @@
 	min-width: 0;
 	--mt: var(--accent);
 }
-.sf-meter[data-style='bar'] {
+.sf-meter:is([data-style='bar'], [data-style='wave']) {
 	flex: 1 1 60px;
 }
 /* in a column the basis would be a 60px height: stretch across instead */
 :is(.sf-col, .sf-card-body, .sf-section-body, .sf-main, .sf-block-body)
-	> .sf-meter[data-style='bar'] {
+	> .sf-meter:is([data-style='bar'], [data-style='wave']) {
 	flex: none;
 }
 .sf-meter[data-level='warn'] {
@@ -1856,6 +1856,21 @@
 }
 .sf-meter[data-steps] .sf-mt-blocks i.on {
 	background-color: var(--mt);
+}
+/* wave: bars painted in currentColor (kinds/meter.rs), about a fourteenth of the height wide,
+   swinging with the value; `--sf-wave: still` (surface.css) holds the swing */
+.sf-mt-wave {
+	display: block;
+	flex: 1 1 60px;
+	min-width: 40px;
+	height: 16px;
+	color: var(--mt);
+}
+.sf-meter[data-size='md'] .sf-mt-wave {
+	height: 28px;
+}
+.sf-meter[data-size='lg'] .sf-mt-wave {
+	height: 44px;
 }
 .sf-mt-lbl {
 	flex: none;

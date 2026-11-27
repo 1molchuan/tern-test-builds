@@ -15,7 +15,7 @@ omp's thinking-effort glyph.
 | [`elapsed`](#elapsed) | `tern.ui.node("elapsed", …)` | A live timer or countdown (`12.3s`, `4:05`) |
 | [`rate`](#rate) | `tern.ui.node("rate", …)` | A number that eases to each new value (`42.3 tok/s`) |
 | [`progress`](#progress) | `tern.ui.progress(value, label)` | A progress bar, determinate or indeterminate |
-| [`meter`](#meter) | `tern.ui.meter(value, label)` | A value or stacked parts as a bar, ring or block grid |
+| [`meter`](#meter) | `tern.ui.meter(value, label)` | A value or stacked parts as a bar, ring or block grid, or a live level as a wave |
 | [`chart`](#chart) | `tern.ui.bars(…)`, `tern.ui.spark(…)` | A heatmap, bars, a sparkline, a line or area over time (one series or several) or a donut of shares |
 | [`effort`](#effort) | `tern.ui.node("effort", …)` | A ring that fills by thinking-effort level |
 
@@ -45,7 +45,7 @@ Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 
 | Class | When | Effect on motion kinds |
 | --- | --- | --- |
-| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; a skeleton shows its plain blocks; the Spindle mark holds its rest frame |
+| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; a skeleton shows its plain blocks; the Spindle mark holds its rest frame; a wave meter stops swinging |
 | `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
 | `@media (prefers-reduced-motion: reduce)` | The system setting is on | The same as `.sf-still` (Tern's base sheet also zeroes every animation and transition duration) |
 
@@ -62,7 +62,7 @@ What each kind shows under reduced motion:
 | `elapsed` | Keeps ticking (it is text, not motion) |
 | `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
 | `progress` | Determinate: the fill moves at once under the system setting (it zeroes the transition); under `.sf-still` alone it still eases over 0.3 s. Indeterminate: a full-width fill at 35% opacity |
-| `meter` | No first-show grow; later bar and ring values jump instead of easing (`transition: none`). Block cells still fade over 0.3 s unless the system setting is on |
+| `meter` | No first-show grow; later bar and ring values jump instead of easing (`transition: none`). Block cells still fade over 0.3 s unless the system setting is on. A wave holds still at its level's height |
 | `chart` | Heatmap columns, bars, lines, areas, dots, legends and donut segments appear at once (no `omp-cell`/`omp-bar`/`sf-chart-*` arrival); hover dots and lines show without easing |
 | `effort` | No sweep or cross-fade; at `max` the fire shows but doesn't flicker |
 
@@ -534,9 +534,9 @@ return ui.col({
 
 ## `meter`
 
-A level drawn as a **bar** (the default), a **ring** or a **block grid**. It shows one `value`, or stacked `parts`
-that split a whole (for example used / cached / free). Thresholds color it `warn` or `bad`. Ticks (`marks`) can
-point out a limit on the track.
+A level drawn as a **bar** (the default), a **ring**, a **block grid** or a **wave**. It shows one `value`, or
+stacked `parts` that split a whole (for example used / cached / free). Thresholds color it `warn` or `bad`. Ticks
+(`marks`) can point out a limit on the track.
 
 The shape comes from `style`. Tern never picks it from the value:
 
@@ -545,10 +545,16 @@ The shape comes from `style`. Tern never picks it from the value:
 | `bar` (default, also any unknown value) | A rounded track that grows along its row (`flex: 1 1 60px`; stretched across in a column) | 4 / 6 / 10 px tall |
 | `ring` | A 16-unit SVG ring filling clockwise from 12 o'clock | 12 / 16 / 24 px |
 | `blocks` | A grid of 8 px squares, 10 columns. With `steps`, one row of that many slim bars instead | 2 / 5 / 10 rows (20 / 50 / 100 cells) |
+| `wave` | A row of round bars across its row, mirrored about the middle, that swing with `value`: a live voice or audio level. Tern animates it, so send a new `value` only when the level changes. A `value` of 0 draws a still row of dots | 16 / 28 / 44 px tall |
 
 On first show a bar or ring fill grows from zero over 0.6 s (`meter-fill`, a Web Animation, not a CSS keyframe).
 Later values ease over 0.4 s (CSS transitions on `width`/`left`, or `stroke-dasharray` for rings). Block cells
-don't grow; they change color over 0.3 s. Under reduced motion it draws the value at once.
+don't grow; they change color over 0.3 s. A wave's bars ease to each value (a 90 ms time constant) while two waves
+travel across them, repainting at 30 Hz while the value is above zero. Under reduced motion it draws the value at
+once and a wave holds still.
+
+A wave draws no parts (their sum is its level), marks or steps. Its bars are painted, not elements: they take the
+node's `--mt` color, and their width (2 px, 3 px at `lg`) follows the height a sheet gives `.sf-mt-wave`.
 
 **Build it:** `tern.ui.meter(value, label)` (see [UI Builders](../reference/ui.md#meter)), or
 `tern.ui.node("meter", { … })` for the props below. `tern.ui.test_summary(…)` builds a row with a stacked meter
@@ -560,7 +566,7 @@ don't grow; they change color over 0.3 s. Under reduced motion it draws the valu
 | `value` | number 0–1 | none | The level. Clamped to 0–1. Ignored for drawing when `parts` is given, but still used for `thresholds` |
 | `parts` | `{ { value, token?, label?, hatch? } }` | none | Stacked parts, left to right (clockwise on a ring). See below |
 | `thresholds` | `{ warn?: number, bad?: number }` | none | `value ≥ bad` sets `data-level="bad"`, else `value ≥ warn` sets `data-level="warn"`. Needs `value` |
-| `style` | `"bar"` \| `"ring"` \| `"blocks"` | `"bar"` | The shape |
+| `style` | `"bar"` \| `"ring"` \| `"blocks"` \| `"wave"` | `"bar"` | The shape. An older Tern draws `"wave"` as a bar |
 | `size` | `"sm"` \| `"md"` \| `"lg"` | `"sm"` | See the shape table. Any other value reads as `sm` |
 | `steps` | integer 1–20 | none | `blocks` only: one row of exactly this many cells (`data-steps`). Out-of-range values are ignored |
 | `marks` | `{ { at, tone?, title?, icon? } }` | none | Ticks at `at` (0–1, required). See below |
@@ -611,6 +617,7 @@ can draw its own meter. Without `value` or `parts`, the node gets class `unknown
 	</div>
 	<!-- ring:   <svg class="sf-mt-ring" viewBox="0 0 16 16"><circle class="track"/><circle class="arc"/>…<line class="mark"/></svg> -->
 	<!-- blocks: <div class="sf-mt-blocks"><i class="on"></i><i class="on hatch"></i><i></i>…</div> -->
+	<!-- wave:   <span class="sf-mt-wave" aria-hidden="true"></span>  (bars painted in its box) -->
 	<span class="sf-mt-lbl">78%</span>
 	<span class="sf-mt-total">200K</span>
 </div>
@@ -627,12 +634,14 @@ can draw its own meter. Without `value` or `parts`, the node gets class `unknown
 | Bar tick | `.sf-mt-mark`, `.sf-mt-mark.icon`, `.sf-mt-mark[data-tone]` (inner, may change) |
 | Ring | `.sf-mt-ring`, `.sf-mt-ring .track`, `.sf-mt-ring .arc` (`.gap`, `.sf-hidden` when empty), `.sf-mt-ring .mark` (inner, may change) |
 | Block grid, cell | `.sf-mt-blocks`, `.sf-mt-blocks i`, `i.on`, `i.hatch` (inner, may change) |
+| Wave | `.sf-mt-wave` (inner, may change): its `height` sizes the bars, its `color` paints them |
 | Label, total | `.sf-mt-lbl`, `.sf-mt-total` (inner, may change) |
 
 Variables: `--mt` is the fill color. It is `--accent` by default, `--warn` or `--bad` by level, and `--tc` when the
 node has a non-neutral tone. Override `--mt` to recolor every shape at once. Tracks use `--l2` (`--l3` for rings and
 stepped cells). The label is `--t3`, the total `--t4`. `--sf-mt-gap` sets the width of an icon mark's break.
-`--sf-meter` is the value, set by Tern. The meter rules live in the `omp-composer.css` sheet, but they aren't
+`--sf-meter` is the value, set by Tern. `--sf-wave: still` on `.sf-mt-wave` holds a wave's swing (Tern sets it under
+`.sf-still`, `.sf-paused` and `.sf-covered`). The meter rules live in the `omp-composer.css` sheet, but they aren't
 scoped to omp and apply to every surface.
 
 ```lua
@@ -667,6 +676,12 @@ return ui.col({
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-motion-meter.dark.png" srcset="../figures/elements-motion-meter.dark.png 2x" alt="A bar meter at 84% drawn in the warning color with a warning tick at 90%, labeled 84% 512G; below, a small ring split into a blue used part and a gray hatched cache part labeled 50%, a 20-cell block grid with 12 cells lit labeled 60%, and a row of five slim stepped bars with three lit">
 <figcaption>A bar past its <code>warn</code> threshold with a mark, a ring of two parts, a <code>sm</code> block grid (20 cells) and <code>steps = 5</code>.</figcaption>
 </figure>
+
+A voice level, sent whenever the microphone's loudness changes:
+
+```lua
+return tern.ui.node("meter", { style = "wave", size = "lg", tone = "success", value = state.level })
+```
 
 ## `chart`
 

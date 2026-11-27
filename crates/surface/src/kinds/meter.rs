@@ -1,6 +1,6 @@
 //! `meter` (`docs/src/elements/motion.md`): a value, or stacked parts,
-//! drawn as a bar, a ring or a block grid — the context segment, usage
-//! windows, agent context bars.
+//! drawn as a bar, a ring, a block grid or a wave — the context segment,
+//! usage windows, agent context bars, omp's call panel.
 //!
 //! The level ([`level`]) comes from `thresholds` (`warn`, `bad`) and tints
 //! the fill unless the node sets its own `tone`. `marks` are ticks on the
@@ -13,15 +13,20 @@
 //! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
 //! with `steps` is one row of that many cells (`data-steps`: the effort
 //! meter omp sends terminals without the `effort` kind, `▮▮▮▯`), else 10
-//! columns by the size's rows.
+//! columns by the size's rows. A wave is a row of bars painted in its own
+//! fragment ([`Wave`]): they swing with the level on the document clock.
 //!
 //! DOM: `div.sf-meter[data-style][data-size][data-level](role=meter) >
 //! [div.sf-mt-track[.gapped] > [div.sf-mt-rail], (div.sf-mt-fill |
 //! div.sf-mt-part…), div.sf-mt-mark[.icon]…]
 //! | svg.sf-mt-ring > [circle.track, circle.arc…, line.mark…]
-//! | div.sf-mt-blocks > i…` then `span.sf-mt-lbl`, `span.sf-mt-total`.
+//! | div.sf-mt-blocks > i…
+//! | span.sf-mt-wave` then `span.sf-mt-lbl`, `span.sf-mt-total`.
 
-use std::fmt::Write as _;
+use std::{
+	f32::consts::PI,
+	fmt::Write as _,
+};
 
 use serde_json::Value;
 use stencil_kit::components::meter::{
@@ -30,9 +35,10 @@ use stencil_kit::components::meter::{
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, NodeId, Tag, Ui,
+	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value as CssValue},
+	gfx,
 };
 
 use crate::{
@@ -52,6 +58,15 @@ const RING_R: f64 = 6.5;
 const MAX_STEPS: usize = 20;
 /// Surface's existing icon gap theme variable.
 const GAP_WIDTH: &str = "var(--sf-mt-gap, 14px)";
+/// One step of a wave's swing, ms: the frame of the terminal's call
+/// spectrum (omp's `omp.app.live` look), so both move alike.
+const WAVE_FRAME_MS: f64 = 80.0;
+/// How fast a wave's drawn level follows the sent one (time constant, ms).
+const WAVE_EASE_MS: f64 = 90.0;
+/// How often a swinging wave repaints, ms: 30 Hz, the paced motion rate.
+const WAVE_REPAINT_MS: f64 = 1000.0 / 30.0;
+/// A drawn level at or below this is silence: dots, and no more frames.
+const WAVE_REST: f32 = 0.002;
 
 /// How a meter is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,6 +78,8 @@ pub enum Style {
 	Ring,
 	/// A grid of 8px squares.
 	Blocks,
+	/// Painted bars swinging with the level, 16/28/44px tall ([`Wave`]).
+	Wave,
 }
 
 impl Style {
@@ -70,6 +87,7 @@ impl Style {
 		match s {
 			Some("ring") => Self::Ring,
 			Some("blocks") => Self::Blocks,
+			Some("wave") => Self::Wave,
 			_ => Self::Bar,
 		}
 	}
@@ -79,6 +97,7 @@ impl Style {
 			Self::Bar => "bar",
 			Self::Ring => "ring",
 			Self::Blocks => "blocks",
+			Self::Wave => "wave",
 		}
 	}
 }
@@ -135,6 +154,8 @@ struct Meter {
 	total: Option<NodeId>,
 	/// Number of block cells drawn.
 	cells: Vec<NodeId>,
+	/// A wave's painted bars.
+	wave:  Option<NodeId>,
 }
 
 /// The threshold level as the surface's `data-level` attribute.
@@ -283,6 +304,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			None => ui.remove_attr(el, "data-steps"),
 		}
 		st.cells.clear();
+		st.wave = None;
 		st.fills = match next.style {
 			Style::Bar => build_bar(ui, el, &next.parts, &next.marks),
 			Style::Ring => build_ring(ui, el, &next),
@@ -298,6 +320,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					st.cells.push(cell);
 				}
 				ui.append(el, grid);
+				Vec::new()
+			},
+			Style::Wave => {
+				let wave = ui.create(Tag::Span);
+				ui.add_class(wave, "sf-mt-wave");
+				ui.set_attr(wave, "aria-hidden", "true");
+				ui.set_painted(wave, Wave::default());
+				// Its repaint every swing frame records it alone.
+				ui.set_retention(wave, Retention::FRAGMENT);
+				ui.append(el, wave);
+				st.wave = Some(wave);
 				Vec::new()
 			},
 		};
@@ -324,6 +357,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			},
 			Style::Ring => fill_ring(ui, &st.fills, &next.parts, grow),
 			Style::Blocks => fill_blocks(ui, &st.cells, &next.parts),
+			Style::Wave => {
+				if let Some(wave) = st.wave {
+					#[expect(clippy::cast_possible_truncation, reason = "a level, 0–1")]
+					let level = total as f32;
+					let now = ui.now;
+					ui.update_painted::<Wave, _>(wave, |w| w.send(level, now));
+				}
+			},
 		}
 	}
 	if let Some(label) = st.label
@@ -590,6 +631,126 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 	}
 }
 
+/// A `wave` meter's bars ([`Style::Wave`]), painted in `currentColor`: a
+/// row of round bars mirrored about the middle whose heights swing with the
+/// level. Two waves cross the row on the document clock (the carrier and
+/// shimmer of the terminal's call spectrum, omp's `omp.app.live` look)
+/// under an envelope that tapers its ends; silence draws a row of dots and
+/// asks for no frames. The drawn level eases toward the sent one from when
+/// it arrived ([`Wave::at`]); `--sf-wave: still` (reduced motion, hidden or
+/// covered) holds the swing at rest and draws the level at once.
+#[derive(Default)]
+struct Wave {
+	/// The level sent, 0–1.
+	level: f32,
+	/// The level drawn when `level` arrived.
+	from:  f32,
+	/// When `level` arrived, ms.
+	since: f64,
+}
+
+impl Painted for Wave {
+	fn paint(&mut self, cx: &mut PaintCx<'_>) {
+		let r = cx.content;
+		let running = cx
+			.style
+			.var("--sf-wave")
+			.is_none_or(|v| v.trim() != "still");
+		let shown = if running { self.at(cx.now) } else { self.level };
+		let Some(row) = WaveRow::fit(r, cx.scale) else {
+			return;
+		};
+		let color = cx.style.color(Property::Color);
+		let t = if running { cx.now / WAVE_FRAME_MS } else { 0.0 };
+		let mid = r.y + r.h / 2.0;
+		let radii = gfx::Radii::all(row.bar / 2.0);
+		for i in 0..row.bars {
+			let (share, envelope) = swing(i, row.bars, t, shown);
+			let h = (share * r.h).max(row.bar);
+			#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
+			let x = (i as f32).mul_add(row.pitch, row.x);
+			let paint = gfx::Paint::Solid(color.fade(0.55f32.mul_add(envelope, 0.45)));
+			cx.scene
+				.fill(gfx::Rect::new(x, mid - h / 2.0, row.bar, h), radii, &paint);
+		}
+		if running && (self.level > 0.0 || shown > WAVE_REST) && cx.in_view(r) {
+			cx.request_frame_at(cx.now + WAVE_REPAINT_MS);
+		}
+	}
+}
+
+impl Wave {
+	/// The level drawn at `now`: easing from where it was when the level
+	/// arrived toward it, whenever paints happen.
+	fn at(&self, now: f64) -> f32 {
+		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+		let left = (-(now - self.since).max(0.0) / WAVE_EASE_MS).exp() as f32;
+		(self.from - self.level).mul_add(left, self.level)
+	}
+
+	/// Takes `level` arriving at `now`, easing from the level drawn then.
+	fn send(&mut self, level: f32, now: f64) {
+		self.from = self.at(now);
+		self.since = now;
+		self.level = level;
+	}
+}
+
+/// Where a wave's bars sit in its content box: as many as fit, centered,
+/// each bar and the gap after it whole device px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WaveRow {
+	/// The first bar's left edge, CSS px.
+	x:     f32,
+	/// A bar's width, and the gap after it, CSS px.
+	bar:   f32,
+	/// One bar's left edge to the next one's, CSS px.
+	pitch: f32,
+	/// How many bars.
+	bars:  usize,
+}
+
+impl WaveRow {
+	/// The row filling `r` at `scale` device px per CSS px, bars about a
+	/// fourteenth of its height wide (2–4px: 2 at `sm` and `md`, 3 at `lg`);
+	/// `None` when not one fits.
+	fn fit(r: gfx::Rect, scale: f32) -> Option<Self> {
+		if r.w <= 0.0 || r.h <= 0.0 || scale <= 0.0 {
+			return None;
+		}
+		let bar = ((r.h / 14.0).round().clamp(2.0, 4.0) * scale).round().max(1.0);
+		let pitch = 2.0 * bar;
+		let width = r.w * scale;
+		// A device px to spare, so placing the row on whole px keeps it inside.
+		let bars = ((width - 1.0 + bar) / pitch).floor();
+		if bars < 1.0 {
+			return None;
+		}
+		let used = bars.mul_add(pitch, -bar);
+		let x = r.x.mul_add(scale, (width - used) / 2.0).round() / scale;
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "a positive whole bar count"
+		)]
+		let bars = bars as usize;
+		Some(Self { x, bar: bar / scale, pitch: pitch / scale, bars })
+	}
+}
+
+/// Bar `i` of `n`'s height as a share of the wave's at `level` (0–1) and
+/// `t` swing frames, with its envelope (1 mid-row, .35 at the ends).
+fn swing(i: usize, n: usize, t: f64, level: f32) -> (f32, f32) {
+	#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
+	let (col, at) = (i as f64, (i as f32 + 0.5) / n as f32);
+	let carrier = 0.5f64.mul_add(t.mul_add(0.43, col * 0.71).sin(), 0.5);
+	let shimmer = 0.5f64.mul_add(t.mul_add(0.19, -col * 1.17).sin(), 0.5);
+	#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
+	let swing = shimmer.mul_add(0.2, carrier.mul_add(0.5, 0.3)) as f32;
+	let envelope = 0.65f32.mul_add((PI * at).sin(), 0.35);
+	(level * envelope * swing, envelope)
+}
+
 /// One keyframe setting `prop` to `value`.
 fn frame(prop: Property, value: &str) -> KeyframeSpec {
 	KeyframeSpec { offset: None, easing: None, props: vec![(prop, value.to_owned())] }
@@ -624,6 +785,21 @@ mod tests {
 		assert!((values[1] - 0.4).abs() < 1e-9);
 		assert!(values[2].abs() < 1e-9);
 		assert!((parts(Some(1.4), &[])[0].value - 1.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn wave_bars_fit_their_box_centered_on_whole_device_px() {
+		for (w, h, scale) in [(640.0, 44.0, 2.0), (61.5, 16.0, 1.0), (300.25, 28.0, 1.5)] {
+			let r = gfx::Rect::new(10.5, 4.0, w, h);
+			let row = WaveRow::fit(r, scale).unwrap();
+			#[expect(clippy::cast_precision_loss, reason = "a few hundred bars")]
+			let right = (row.bars as f32 - 1.0).mul_add(row.pitch, row.x + row.bar);
+			assert!(row.x >= r.x && right <= r.right() + 1e-3, "{row:?} overflows {r:?}");
+			assert!(((row.x - r.x) - (r.right() - right)).abs() <= 1.0 / scale + 1e-3);
+			let device = row.x * scale;
+			assert!((device - device.round()).abs() < 1e-3, "{row:?} off the pixel grid");
+		}
+		assert_eq!(WaveRow::fit(gfx::Rect::new(0.0, 0.0, 1.0, 44.0), 1.0), None);
 	}
 
 	#[test]

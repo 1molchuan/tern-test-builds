@@ -1379,6 +1379,12 @@ mark.sf-mark {
 .sf-paused .sf-spindle {
 	--sf-spindle: still;
 }
+/* a wave meter (kinds/meter.rs) holds its swing and draws its level at once */
+.sf-still .sf-mt-wave,
+.sf-paused .sf-mt-wave,
+.sf-covered .sf-mt-wave {
+	--sf-wave: still;
+}
 /* a block scrolled back into a virtualized main (view.rs `sync_window`): arrivals start
    already over, loops keep running */
 .sf-back,
@@ -1418,6 +1424,9 @@ mark.sf-mark {
 	}
 	.sf-spindle {
 		--sf-spindle: still;
+	}
+	.sf-mt-wave {
+		--sf-wave: still;
 	}
 	.sf-fx-shimmer {
 		background: none;
