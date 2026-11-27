@@ -29,6 +29,8 @@ html.tn-phone {
 	   Air or a Pro, so 38px), its ends concentric with the screen's corners;
 	   8px where the window's foot isn't the screen's (no home indicator) */
 	--ph-island: min(38px, calc(var(--tn-home) + 8px));
+	/* the one opaque face a chat's composer and the list risen out of it share (below) */
+	--ph-rise: light-dark(var(--card), var(--raise));
 
 	#tabbar,
 	#sidebar,
@@ -174,6 +176,72 @@ html.tn-phone {
 	}
 	.sf-chat-reader .sf-caption {
 		font-size: 15px;
+	}
+	/* held, a chat's composer lists its agents (surface agents.rs `list`) on a menu rising out of
+	   it as one body, as what the Dock layout opens stands on the dock (dock.css): it buds from
+	   the composer where the finger held, as wide as it, rests on a neck with concave fillets
+	   (phone_rise.rs seats it) and sinks back in as it closes. The join paints one opaque face,
+	   so while the menu is drawn the composer wears the menu's (#panel.ph-risen) and puts away
+	   what would cross the neck: its ring, its rim and the context line */
+	.sf-chat-reader .sf-col[data-role^='omp.editor'] {
+		-stencil-bridge: bridge(--ph-composer top 24px 24px);
+	}
+	#panel.ph-risen .sf-chat-reader .sf-col[data-role^='omp.editor'] {
+		background: var(--ph-rise);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		&::before,
+		&::after {
+			display: none;
+		}
+		> .sf-meter[data-role='omp.composer.context'] {
+			visibility: hidden;
+		}
+	}
+	body > .pop.ph-risen {
+		-stencil-bridge-name: --ph-composer;
+		-stencil-island: open var(--ph-anchor, 50%) 44px 410ms;
+		--leave: 260ms;
+		max-width: none;
+		padding: 6px;
+		border-radius: 24px;
+		background: var(--ph-rise);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		animation: none;
+		overflow: hidden;
+		> * {
+			-stencil-island: content;
+			animation: phRiseFace 230ms linear backwards;
+		}
+		&.closing:not(.blinking) {
+			-stencil-island: close var(--ph-anchor, 50%) 44px var(--leave);
+			> * {
+				animation: phRiseFace 125ms linear reverse both;
+			}
+		}
+		/* short of room over the composer (the keyboard up), it fills what there is and scrolls */
+		&.scroll {
+			overflow-y: auto;
+			scrollbar-width: none;
+		}
+		/* rows a thumb takes; an agent's second line is what it was asked */
+		.mi {
+			min-height: var(--tp-row);
+			border-radius: 18px;
+			font-size: var(--tp-text);
+		}
+		.mi.rich {
+			height: auto;
+			padding-top: 7px;
+			padding-bottom: 7px;
+		}
+		.mi-detail {
+			font-size: 13px;
+			line-height: 18px;
+		}
 	}
 	.tn-div::before {
 		display: none;
@@ -1734,6 +1802,12 @@ html.tn-phone {
 @keyframes phSheetUp {
 	from {
 		transform: translateY(24px);
+		opacity: 0;
+	}
+}
+/* the risen menu's rows resolve inside its moving body (phone_rise.rs) */
+@keyframes phRiseFace {
+	from {
 		opacity: 0;
 	}
 }

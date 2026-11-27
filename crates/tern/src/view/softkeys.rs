@@ -77,6 +77,7 @@ pub fn sync(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let typing = touch_client(app)
 		&& app.phone_ui.softkeys.engaged
+		&& !engaging(app)
 		&& app
 			.ui
 			.focused()
@@ -119,6 +120,15 @@ const fn touch_client(app: &Tern) -> bool {
 /// touch client, and there only while the user is typing.
 pub const fn may_focus(app: &Tern) -> bool {
 	!touch_client(app) || app.phone_ui.softkeys.engaged
+}
+
+/// Whether the touch press under way is what engaged typing (a finger down
+/// on a chat's folded composer, on a terminal's cells): until it lands the
+/// shell keeps its layout (`#panel.ph-typing` waits, [`sync`]) and a chat's
+/// composer stays folded (`stage::typed_in`), so a hold opens what it holds
+/// over the pill as it was, and a tap opens the composer as it lifts.
+pub fn engaging(app: &Tern) -> bool {
+	app.phone_ui.softkeys.engaged && matches!(app.phone_ui.softkeys.was, Some((false, _)))
 }
 
 /// Whether the user is typing (a touch client's keyboard is theirs, up): a
@@ -274,6 +284,26 @@ fn pressed(app: &mut Tern, ev: &mut Event) {
 	sync(app);
 }
 
+/// The press under way opened a menu by being held (the phone composer's,
+/// [`super::menus::rise`]): it types nothing, as a scroll doesn't
+/// ([`scrolled`]), so a folded composer it held stays folded.
+pub fn held(app: &mut Tern) {
+	if !touch_client(app) {
+		return;
+	}
+	scrolled(app);
+	// Lifted already: what it engaged lets go all the same while nothing
+	// that takes typing holds the keys.
+	let typing = app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, TYPING).is_some());
+	if app.phone_ui.softkeys.engaged && !typing {
+		app.phone_ui.softkeys.engaged = false;
+		sync(app);
+	}
+}
+
 /// The press became a scroll or a pinch: a field it focused lets go, and so
 /// does one a press that doesn't type leaves.
 fn scrolled(app: &mut Tern) {
@@ -293,13 +323,22 @@ fn scrolled(app: &mut Tern) {
 
 /// The press ended (capture, before its click): one that doesn't type lets
 /// go of the field now, so the keyboard goes down once the tap landed on what
-/// the finger touched, and a field its click focuses keeps focus.
+/// the finger touched, and a field its click focuses keeps focus; one that
+/// engaged typing ([`engaging`]) shows it now, the composer opening. The
+/// secondary button a long press's context menu lifts ends no press.
 fn released(app: &mut Tern, ev: &mut Event) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	let engaged = engaging(app);
 	app.phone_ui.softkeys.was = None;
-	if ev.button == PointerButton::Primary && std::mem::take(&mut app.phone_ui.softkeys.leaving) {
+	if std::mem::take(&mut app.phone_ui.softkeys.leaving) {
 		app.phone_ui.softkeys.engaged = false;
 		blur_field(app);
 		sync(app);
+	} else if engaged {
+		sync(app);
+		app.render();
 	}
 }
 

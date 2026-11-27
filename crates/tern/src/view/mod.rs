@@ -130,6 +130,7 @@ pub mod phone_hosts;
 pub mod phone_nav;
 pub mod phone_new;
 pub mod phone_peek;
+pub mod phone_rise;
 pub mod phone_search;
 pub mod phone_sheet;
 pub mod phone_swipe;
@@ -685,6 +686,8 @@ pub struct PhoneUi {
 	pub term_run:    term_run::TermRun,
 	/// The phone's peek at a split tab's other panes.
 	pub peek:        phone_peek::PhonePeek,
+	/// The menu risen out of the phone's composer.
+	pub rise:        phone_rise::Rise,
 	/// The software keyboard on a touch client: what raises it, its key row.
 	pub softkeys:    softkeys::SoftKeys,
 }

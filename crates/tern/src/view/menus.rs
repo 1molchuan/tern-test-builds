@@ -154,6 +154,25 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Me
 	open(app, x, y, None, items)
 }
 
+/// Opens `items` rising out of `from`'s top edge, as one body with it,
+/// where a finger held it at viewport (`x`, `y`) (the phone's composer:
+/// [`super::phone_rise::seat`]); where it can't stand there (off the phone,
+/// or taller than the room above), as [`open_at`] does. The keys stay where
+/// they are ([`Menu::keep_focus`]): a composer being typed in keeps its
+/// keyboard, and stays open under the menu.
+pub fn rise(
+	app: &mut Tern,
+	from: NodeId,
+	x: f32,
+	y: f32,
+	items: Vec<MenuItem<Tern>>,
+) -> MenuHandle {
+	super::softkeys::held(app);
+	let menu = show(app, x, y, None, Menu::default().items(items).keep_focus());
+	super::phone_rise::seat(app, menu.root, from, x);
+	menu
+}
+
 /// Opens `items` at viewport (`x`, `y`) as [`open_at`] does, from toggle
 /// control `invoker` (the button whose click opens it).
 ///

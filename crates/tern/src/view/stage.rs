@@ -2037,16 +2037,20 @@ fn end_warm(app: &mut Tern) {
 
 /// The pane its program's composer shows as typed in: `focus`, unless a
 /// press is just focusing it, or the keyboard of a touch client is down
-/// ([`super::softkeys::may_focus`]). A press keeps the composer folded until
-/// it ends: unfolding grows the composer and moves the transcript under
-/// the pointer, so the release would land beside what was pressed (a
-/// block's Copy) and the click would miss it.
+/// ([`super::softkeys::may_focus`]) or comes up with the finger's press
+/// under way ([`super::softkeys::engaging`]). A press keeps the composer
+/// folded until it ends: unfolding grows the composer and moves the
+/// transcript under the pointer, so the release would land beside what was
+/// pressed (a block's Copy) and the click would miss it, and a hold would
+/// open its menu over a composer on the move.
 fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 	let pressed = app
 		.stage
 		.pressed
 		.filter(|_| app.ui.input().pressed().is_some());
-	focus.filter(|&id| pressed != Some(id) && super::softkeys::may_focus(app))
+	focus.filter(|&id| {
+		pressed != Some(id) && super::softkeys::may_focus(app) && !super::softkeys::engaging(app)
+	})
 }
 
 /// Syncs panes, layout, dividers, headers, cards and grids with the

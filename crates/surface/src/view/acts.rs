@@ -321,8 +321,14 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		}
 		let items = menu_entries(actions.menu.clone(), "Copy");
 		ev.stop();
-		st.out
-			.push(Output::Menu { node: menu_id.clone(), item: None, x: ev.x, y: ev.y, items });
+		st.out.push(Output::Menu {
+			node: menu_id.clone(),
+			item: None,
+			x: ev.x,
+			y: ev.y,
+			items,
+			from: None,
+		});
 	});
 }
 

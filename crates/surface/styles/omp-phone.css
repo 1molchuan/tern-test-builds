@@ -588,6 +588,59 @@ html.tn-phone {
 	.sf-chat-reader.sf-folded .sf-attach {
 		--sf-attach-line: calc(var(--tp-ctl) - 4px);
 	}
+	/* the folded composer's caption (view/composer.rs `sync_caption`): the top bar names the
+	   session, so the pill says who a message goes to, quiet as a placeholder, or shows the draft
+	   waiting behind its pen. While omp works, its status (`sync_status`: the Spindle, the turn's
+	   time, what it is doing) leads the pill in their place at the pill's type size, a draft left
+	   meanwhile its pen alone after it; the usage stays, a size down, so the status keeps room */
+	.sf-chat-reader .sf-caption {
+		height: 24px;
+		margin-top: -12px;
+		gap: 8px;
+		.sf-caption-name {
+			color: var(--t3);
+		}
+		> .sf-col[data-role='omp.hud.status'] {
+			flex: 0 1 auto;
+			min-width: 0;
+		}
+		.sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
+			height: 24px;
+			padding: 0;
+			gap: 8px;
+			font: 15px/1 var(--sans);
+			color: var(--t2);
+		}
+		[data-role='omp.working'] :is(.sf-shimmer, [data-role='omp.working.label']) {
+			font: 15px/24px var(--sans);
+			letter-spacing: -0.003em;
+		}
+		[data-role='omp.working'] .sf-elapsed {
+			font: 13px/24px var(--tv-font, var(--mono));
+		}
+		&.sf-busy > .sf-caption-name,
+		&.sf-busy .sf-caption-draft > span,
+		&.sf-drafted > .sf-caption-name {
+			display: none;
+		}
+	}
+	.sf-chat-reader [data-role='omp.composer.usage'] {
+		font-size: 10.5px;
+	}
+	/* folded, the pill shows no Send or Stop: their slot closes, so the usage keeps to the pill's
+	   end and the status has the room */
+	.sf-chat-reader.sf-folded
+		.sf-row[data-role='omp.composer.bar']
+		> :is(
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop'],
+			[data-role='omp.composer.skip']
+		) {
+		width: 0;
+		min-width: 0;
+		padding: 0;
+		overflow: hidden;
+	}
 	/* the context meter keeps its look (the line on the composer's top edge, its share and window
 	   over it); folded, the pill under it is the target (a tap unfolds it), so a finger passes
 	   through the meter */

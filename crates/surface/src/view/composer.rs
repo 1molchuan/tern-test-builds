@@ -350,11 +350,16 @@ pub(super) fn draft(doc: &Document, col: &Node) -> String {
 /// `.sf-deco` children alone, `order` in CSS puts it first): the name
 /// ([`Env::caption`]) and, while the composer holds one, a preview of the
 /// unsent draft ([`draft`]), so a folded pane still shows what waits in it.
-/// Nowhere when there is no bar, or neither name nor draft. True when the
-/// DOM changed.
+/// A phone's top bar names the session: there the name says who a message
+/// goes to ([`crate::agents::addressee`]), and what omp says it is doing
+/// moves in ahead of it ([`sync_status`]). Nowhere when there is no bar, or
+/// neither name nor draft. True when the DOM changed.
 pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let agent = crate::agents::caption(cx);
-	let name = agent.as_deref().unwrap_or(cx.env.caption);
+	let name = if cx.env.phone {
+		Cow::Owned(format!("Message {}", crate::agents::addressee(cx)))
+	} else {
+		Cow::Borrowed(cx.env.caption)
+	};
 	let col = composer_node(cx.st, cx.doc());
 	let draft = col.map_or_default(|col| draft(cx.doc(), col));
 	let host = col
@@ -373,6 +378,10 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let Some(old) = old else {
 			return false;
 		};
+		// The status it shows goes back over the composer, not with it.
+		if let Some(id) = &old.status {
+			unport(cx, id);
+		}
 		cx.ui.remove(old.el);
 		return true;
 	};
@@ -393,7 +402,7 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				st.event(json!({ "ev": "focus", "id": id }));
 			}
 		});
-		Caption { el, name: String::new(), draft: String::new(), editor: None }
+		Caption { el, name: String::new(), draft: String::new(), editor: None, status: None }
 	};
 	cap.editor = editor;
 	if cx.ui.parent(cap.el) != Some(host) {
@@ -401,15 +410,59 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.insert_before(host, cap.el, first);
 		changed = true;
 	}
-	cx.ui.toggle_class(cap.el, "ag-viewing", agent.is_some());
 	if cap.name != name || cap.draft != draft {
-		draw_caption(cx.ui, cap.el, name, &draft);
-		name.clone_into(&mut cap.name);
+		draw_caption(cx.ui, cap.el, &name, &draft);
+		cap.name = name.into_owned();
 		cap.draft = draft;
 		changed = true;
 	}
+	changed |= sync_status(cx, &mut cap);
 	cx.st.composer.caption = Some(cap);
 	changed
+}
+
+/// Shows the dock's status column ([`status_column`]: omp's working row,
+/// the Spindle, the turn's time and what it is doing, or its retry hint)
+/// first in caption `cap` on a phone while the composer folds, in the place
+/// of the session's name, and puts it back over the composer otherwise
+/// ([`port`]). The caption is `.sf-busy` while it shows something. True when
+/// the DOM changed.
+fn sync_status<A: HasUi>(cx: &mut Cx<'_, A>, cap: &mut Caption) -> bool {
+	let want = (cx.env.phone && composer_folds(cx.env, cx.st, cx.doc()))
+		.then(|| status_column(cx.doc()))
+		.flatten()
+		.and_then(|n| cx.st.nodes.get(n.id()).map(|m| (n.id(), m.el)));
+	let old = cap
+		.status
+		.take_if(|old| want.is_none_or(|(id, _)| id != old.as_str()));
+	if let Some(old) = &old {
+		unport(cx, old);
+	}
+	let mut changed = old.is_some();
+	if let Some((id, el)) = want {
+		changed |= cx.ui.parent(el) != Some(cap.el);
+		port(cx, id, cap.el);
+		cap.status = Some(id.to_owned());
+	}
+	let busy = want.is_some_and(|(_, el)| !cx.ui.has_class(el, "sf-void"));
+	cx.ui.toggle_class(cap.el, "sf-busy", busy);
+	changed
+}
+
+/// omp's status column in the dock (`omp.hud.status`): a child of its
+/// activity line (`omp.hud.activity`), or of the dock itself from an omp
+/// without one.
+fn status_column(doc: &Document) -> Option<&Node> {
+	let is = |n: &Node, role: &str| Props(n.props()).str("role") == Some(role);
+	doc.children(doc.get("dock")?).find_map(|c| {
+		if is(c, "omp.hud.status") {
+			Some(c)
+		} else if is(c, "omp.hud.activity") {
+			doc.children(c).find(|k| is(k, "omp.hud.status"))
+		} else {
+			None
+		}
+	})
 }
 
 /// Keeps the program's mark (its app icon: omp's, hermes's) as a
@@ -470,25 +523,29 @@ const COMPOSER_BUTTONS: &str = concat!(
 /// A finger held on the dock's composer outside its focused field (the bar
 /// and its chips, the folded caption, the card around the text): the
 /// composer's, never the pane's context menu, which is no menu for a
-/// thumb. What a finger holds a composer for is Paste: the host is asked
-/// for the field's menu where the finger is ([`Output::FieldMenu`]), as a
-/// hold in the field asks on its lift ([`kinds::editor`]). Held on one of
-/// its buttons ([`COMPOSER_BUTTONS`]), nothing opens.
+/// thumb. On a phone whose session has agents, it lists them, rising out of
+/// the composer ([`crate::agents::list`]): a tap types, a hold goes to an
+/// agent. Otherwise what a finger holds a composer for is Paste: the host is
+/// asked for the field's menu where the finger is ([`Output::FieldMenu`]),
+/// as a hold in the field asks on its lift ([`kinds::editor`]). Held on one
+/// of its buttons ([`COMPOSER_BUTTONS`]), nothing opens.
 pub(super) fn composer_hold<A: 'static>(st: &mut State, ui: &Ui<A>, ev: &mut Event) {
 	// The finger's own press is still down (an assistive context menu
 	// request has none, and a mouse's secondary button is the pane's).
 	if ev.button != PointerButton::Secondary
 		|| !ui.direct(ev.pointer)
 		|| ui.input().pressed() != Some(PointerButton::Primary)
-		|| ui
-			.closest(ev.target, "[data-composer-part='composer']")
-			.is_none()
 	{
 		return;
 	}
+	let Some(composer) = ui.closest(ev.target, "[data-composer-part='composer']") else {
+		return;
+	};
 	ev.prevent();
 	ev.stop();
-	if ui.closest(ev.target, COMPOSER_BUTTONS).is_none() {
+	if ui.closest(ev.target, COMPOSER_BUTTONS).is_none()
+		&& !crate::agents::list(st, composer, ev.x, ev.y)
+	{
 		st.out.push(Output::FieldMenu { x: ev.x, y: ev.y });
 	}
 }
@@ -1088,9 +1145,14 @@ fn bar_el<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 
 /// Fills caption `el`: `span.sf-caption-name`, then `span.sf-caption-draft`
 /// (a pen and the preview) when `draft` isn't empty, `.sf-drafted` on `el`
-/// meanwhile.
+/// meanwhile. A status column shown in it ([`sync_status`]) stays first.
 fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str) {
-	ui.clear_children(el);
+	for i in (0..ui.children(el).len()).rev() {
+		let part = ui.children(el)[i];
+		if ui.has_class(part, "sf-caption-name") || ui.has_class(part, "sf-caption-draft") {
+			ui.remove(part);
+		}
+	}
 	ui.toggle_class(el, "sf-drafted", !draft.is_empty());
 	if !name.is_empty() {
 		let n = ui.create(Tag::Span);

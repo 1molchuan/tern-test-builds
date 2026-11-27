@@ -355,6 +355,8 @@ pub enum Ask {
 		y:     f32,
 		/// The entries.
 		items: Vec<stencil_surface::view::MenuItem>,
+		/// The element it rises out of ([`menus::rise`]), when one.
+		from:  Option<NodeId>,
 	},
 	/// Show the text menu of pane `pane`'s focused field
 	/// ([`menus::field_menu`]).
@@ -1092,8 +1094,8 @@ impl Views {
 					out @ (Output::Media { .. } | Output::Unmedia { .. }) => {
 						asks.extend(media_ask(pane, m.key, out));
 					},
-					Output::Menu { node, item, x, y, items } => {
-						asks.push(Ask::Menu { pane, key: m.key, node, item, x, y, items });
+					Output::Menu { node, item, x, y, items, from } => {
+						asks.push(Ask::Menu { pane, key: m.key, node, item, x, y, items, from });
 					},
 					Output::FieldMenu { x, y } => asks.push(Ask::FieldMenu { pane, x, y }),
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
@@ -2533,9 +2535,17 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 					super::stage::focus_grid(app);
 				}
 			},
-			Ask::Menu { pane, key, node, item, x, y, items } => {
-				let items = kit_menu(pane, key, &node, item.as_deref(), items);
-				menus::open_at(app, x, y, items);
+			Ask::Menu { pane, key, node, item, x, y, items, from } => {
+				let detail = if super::phone::on(app) {
+					Detail::Line
+				} else {
+					Detail::Tooltip
+				};
+				let items = kit_menu(pane, key, &node, item.as_deref(), items, detail);
+				match from {
+					Some(from) => menus::rise(app, from, x, y, items),
+					None => menus::open_at(app, x, y, items),
+				};
 			},
 			Ask::FieldMenu { pane, x, y } => menus::field_menu(app, pane, x, y),
 			Ask::Attach { pane, anchor } => super::attach::menu(app, pane, anchor),
@@ -2563,9 +2573,19 @@ const fn haptic(h: stencil_surface::Haptic) -> super::touch::Haptic {
 	}
 }
 
+/// Where a surface menu row shows its detail line
+/// ([`stencil_surface::view::MenuItem::detail`]).
+#[derive(Clone, Copy)]
+enum Detail {
+	/// As its tooltip, which a resting pointer shows.
+	Tooltip,
+	/// As a second line under its label: on the phone, where nothing hovers.
+	Line,
+}
+
 /// Kit menu items for a surface node's context-menu `items`: icons, keycaps,
 /// checks, radios, disabled and danger rows, separators, titles and
-/// submenus; a detail line is the row's tooltip. Choosing one answers
+/// submenus; a detail line shows as `detail` says. Choosing one answers
 /// [`stencil_surface::View::menu_chosen`] for node `node` (row `item`).
 fn kit_menu(
 	pane: u64,
@@ -2573,6 +2593,7 @@ fn kit_menu(
 	node: &str,
 	item: Option<&str>,
 	items: Vec<stencil_surface::view::MenuItem>,
+	detail: Detail,
 ) -> Vec<stencil_kit::MenuItem<Tern>> {
 	use stencil_surface::view::MenuRow;
 	items
@@ -2581,7 +2602,7 @@ fn kit_menu(
 			MenuRow::Separator => stencil_kit::MenuItem::separator(),
 			MenuRow::Header => stencil_kit::MenuItem::section(entry.label),
 			MenuRow::Item if !entry.items.is_empty() => {
-				let sub = kit_menu(pane, key, node, item, entry.items);
+				let sub = kit_menu(pane, key, node, item, entry.items, detail);
 				let mut row =
 					stencil_kit::MenuItem::submenu(entry.label, sub).disabled(entry.disabled.is_some());
 				if let Some(icon) = entry
@@ -2628,10 +2649,11 @@ fn kit_menu(
 				if entry.danger {
 					row = row.danger();
 				}
-				match (entry.disabled.filter(|r| !r.is_empty()), entry.detail) {
-					(Some(reason), _) => row.title(reason),
-					(None, Some(detail)) => row.title(detail),
-					(None, None) => row,
+				match (entry.disabled.filter(|r| !r.is_empty()), entry.detail, detail) {
+					(Some(reason), ..) => row.title(reason),
+					(None, Some(line), Detail::Line) => row.detail(line),
+					(None, Some(tip), Detail::Tooltip) => row.title(tip),
+					(None, None, _) => row,
 				}
 			},
 		})

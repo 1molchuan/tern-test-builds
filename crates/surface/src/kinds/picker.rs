@@ -1758,8 +1758,14 @@ fn click<A: 'static>(
 				.map(|(s, label)| MenuItem::new(format!("scope={s}"), label.clone()))
 				.collect();
 			let r = ui.rect(e.target);
-			st.out
-				.push(Output::Menu { node: id.to_owned(), item: None, x: r.x, y: r.y + r.h, items });
+			st.out.push(Output::Menu {
+				node: id.to_owned(),
+				item: None,
+				x: r.x,
+				y: r.y + r.h,
+				items,
+				from: None,
+			});
 		},
 		_ => picker_phone::click(st, ui, e, id, &kind, &v),
 	}

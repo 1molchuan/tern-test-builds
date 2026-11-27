@@ -31,6 +31,11 @@ versions (`src/changelog.rs`).
 - omp's call panel (`/live`) shows your voice as a moving wave in the call's color, what it hears as a caption, and a breathing status dot
 - omp's dictation control is a red pill while recording, with a live wave of your voice and the time recorded
 
+#### iOS & Android
+
+- **Agents from the composer**: hold a chat's composer and its agents rise out of it, running ones first, to jump to one, open All agents… (in ⋯ too) or stop them; the Agents and Main buttons over the composer are gone
+- A chat's folded composer shows what omp is working on and for how long in place of the chat's title, which the top bar already shows; idle, it says who you're messaging
+
 ### Fixed
 
 - Account and host popover in the Dock layout now seats onto the dock instead of floating over it

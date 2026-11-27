@@ -12,6 +12,7 @@ mod calendar;
 mod carousel;
 mod chart_lines;
 mod citations;
+mod composer_phone;
 mod doc;
 mod drag;
 mod effort_phone;

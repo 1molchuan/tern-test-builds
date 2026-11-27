@@ -1316,8 +1316,14 @@ html.tn-phone {
 		font: 500 11.5px/1 var(--mono);
 	}
 }
-/* the phone's menus keep their finger-sized rows (phone.css) */
+/* the phone's menus keep their finger-sized rows (phone.css) and to the screen, a row's detail
+   line (surface.rs `kit_menu`: no tooltips on a phone) ellipsized */
 :where(html.tn-phone) .pop {
+	max-width: calc(100vw - 16px);
+	.mi-text > * {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.mi,
 	.mi-row {
 		height: 32px;

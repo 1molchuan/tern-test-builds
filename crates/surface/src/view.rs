@@ -425,8 +425,9 @@ pub struct Env<'a, A: 'static> {
 	/// sheets, and taps that apply at once.
 	pub phone:             bool,
 	/// What the host calls the program (omp's session name, else its
-	/// command): the folded composer's caption ([`fold`]'s sibling deco,
-	/// `.sf-caption`). Empty: none.
+	/// command): the folded composer's caption ([`sync_caption`],
+	/// `.sf-caption`), except on a phone, whose top bar names it. Empty:
+	/// none.
 	pub caption:           &'a str,
 	/// Where the program works, as the host names it: a chip in the dock's
 	/// composer bar ([`sync_place`], `.sf-place`).
@@ -710,10 +711,16 @@ pub enum Output {
 		y:     f32,
 		/// The node's (or row's) `menu` actions, then Copy.
 		items: Vec<MenuItem>,
+		/// The element the menu grows out of, when a finger held one for it
+		/// (the phone's composer, [`crate::agents::list`]): a host may stand
+		/// the menu on its top edge, rising at `x`. `None`: a context menu at
+		/// the point.
+		from:  Option<NodeId>,
 	},
 	/// Show the focused field's text menu at viewport (`x`, `y`): a finger
 	/// held still in that `editor` or `input` and lifted, or held on the
-	/// dock's composer around it ([`composer_hold`]). The host offers
+	/// dock's composer around it while it lists no agents
+	/// ([`composer_hold`]). The host offers
 	/// Paste, and Cut, Copy and Select All as [`View::accepts`] takes them
 	/// (native editing over a selection, text to select), in place of its
 	/// own context menu.
@@ -1339,12 +1346,16 @@ struct AskBar {
 struct Caption {
 	/// `div.sf-caption`.
 	el:     NodeId,
-	/// The name it shows ([`Env::caption`]).
+	/// The name it shows ([`Env::caption`]; on a phone, who a message goes
+	/// to).
 	name:   String,
 	/// The draft preview it shows ([`draft`]).
 	draft:  String,
 	/// The composer's editor, which a click on the caption focuses.
 	editor: Option<String>,
+	/// The dock's status column it shows on a phone while folded
+	/// ([`port`]).
+	status: Option<String>,
 }
 
 /// Everything the view keeps between syncs, shared with its handlers: the
@@ -1508,6 +1519,9 @@ struct Walk {
 	/// While [`drop_node`] lets go of a removed element's subtree: that
 	/// element, whose removal takes its descendants' elements with it.
 	removing: Option<NodeId>,
+	/// Drawn nodes shown outside their parent's slot ([`port`]): their
+	/// parent's reconcile leaves them where they are.
+	ported:   HashSet<String>,
 }
 
 /// What comes to and leaves the dock: exits playing out, arrivals to

@@ -5,10 +5,9 @@
    - Task card agent rows are 58px finger rows with a chevron: the glyph,
      the name in mono and an unread chip on the first line, what it does now
      (or what it was asked, once done) on the second; a tap enters it.
-   - The HUD's agents segment is a chip: violet `2 running ›` while agents
-     run (--live means running), gray `Agents ›` once all are done.
-   - Two or more levels down, the Main chip leads the HUD row while folded.
-   - Folded, the caption is the agent's warm pill and "Message".
+   - The HUD's agents segment gives way to a hold on the composer, which
+     lists the agents (agents.rs `list`; the host raises the list out of
+     the composer).
    - Open, the viewing header's crumbs are finger targets and `esc main` is
      a Main chip (no keycap on a phone).
    - The agent hub (omp's picker) as the phone draws it: tree rows with a
@@ -95,103 +94,17 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- the HUD's agents chip */
-	.sf-row[data-role='omp.hud.pill'] {
-		height: auto;
-		padding: 0;
-		box-shadow: none;
-	}
-	/* omp's tray on the phone is the same chip (omp-tray.css lays it out, tray.rs writes its label) */
-	:is(.sf-row[data-role='omp.hud.seg'], .sf-tray-chip).ag-chip {
-		height: 36px;
-		gap: 6px;
-		padding: 0 14px 0 12px;
-		border-radius: 999px;
-		font: 550 13px/1 var(--sans);
-		letter-spacing: -0.003em;
-		color: var(--t2);
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l2);
-		transition: color 0.3s var(--ease);
-		> .sf-icon,
-		> .sf-icon .ico {
-			width: 15px;
-			height: 15px;
-		}
-		&.ag-live {
-			color: var(--live);
-			background-color: rgb(from var(--live) r g b / 12%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b / 26%);
-			> :is(.sf-icon, .ico) {
-				color: var(--live);
-			}
-		}
-		> .ico {
-			width: 15px;
-			height: 15px;
-		}
-	}
-	/* the pill's segment says it after its count */
-	.sf-row[data-role='omp.hud.seg'].ag-chip {
-		&::after {
-			content: 'Agents ›';
-		}
-		&.ag-live::after {
-			content: 'running ›';
-		}
-	}
-
-	/* ---------- the Main chip (folded, two or more levels down) */
-	.ag-main {
+	/* ---------- the HUD's agents segment: the composer's hold has it, so it takes no room, nor
+	   do the pill and the row it leaves empty; a segment after it loses its divider */
+	.ag-seg,
+	.sf-row[data-role='omp.hud.pill']:has(> .ag-seg:only-child),
+	.sf-row[data-role='omp.hud']:has(
+			> .sf-row[data-role='omp.hud.pill']:only-child > .ag-seg:only-child
+		) {
 		display: none;
-		flex: none;
-		align-items: center;
-		gap: 6px;
-		height: 36px;
-		margin-right: 6px;
-		padding: 0 14px 0 12px;
-		border-radius: 999px;
-		font: 550 13px/1 var(--sans);
-		letter-spacing: -0.003em;
-		color: var(--t1);
-		background-color: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l2);
-		.ico {
-			width: 15px;
-			height: 15px;
-		}
 	}
-	.sf-folded .ag-main {
-		display: inline-flex;
-	}
-	/* in the dock, when no HUD row shows: its own row at the right */
-	.sf-dock > .ag-main {
-		align-self: flex-end;
-		margin: 0 12px 6px 0;
-	}
-
-	/* ---------- the folded caption: the agent's warm pill, then Message */
-	.sf-caption.ag-viewing {
-		margin-top: -13px;
-		height: 26px;
-		gap: 8px;
-		.sf-caption-name {
-			flex: 0 1 auto;
-			height: 26px;
-			box-sizing: border-box;
-			padding: 0 10px;
-			border-radius: 999px;
-			font: 550 13px/26px var(--tv-font, var(--mono));
-			color: var(--warn);
-			background: rgb(from var(--sf-warn) r g b / 10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--sf-warn) r g b / 22%);
-		}
-		&:not(.sf-drafted)::after {
-			content: 'Message';
-			flex: none;
-			font: 15px/26px var(--sans);
-			color: var(--t3);
-		}
+	.ag-seg + .sf-row[data-role='omp.hud.seg']::before {
+		display: none;
 	}
 
 	/* ---------- the viewing header, open: finger crumbs and a Main chip */

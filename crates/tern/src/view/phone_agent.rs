@@ -13,11 +13,13 @@
 //! ([`actions`]): what it was asked, its model, who spawned it, its cost
 //! and context, then All agents, Find in transcript, Stop turn while it runs
 //! and Kill…, which says what stops and what stays before it kills it (a
-//! warning as it asks, success as the hub shows it killed).
+//! warning as it asks, success as the hub shows it killed). On the main
+//! session it starts with All agents while the session has any, the way in
+//! besides a hold on the composer.
 
 use stencil_surface::{View, agents::Viewing};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ui};
+use stencil_ui::{NodeId, Ui, ui};
 
 use super::{
 	Tern,
@@ -158,10 +160,18 @@ fn open_hub(app: &mut Tern) {
 	}
 }
 
-/// The agent group heading the ⋯ sheet's `page` while a subagent shows
-/// (see the module docs); nothing on the main session.
+/// The agent group heading the ⋯ sheet's `page` (see the module docs):
+/// while a subagent shows, it; on the main session, All agents while the
+/// session has any.
 pub fn actions(app: &mut Tern, page: NodeId) {
-	let Some(v) = (if phone::on(app) { viewing(app) } else { None }) else {
+	if !phone::on(app) {
+		return;
+	}
+	let Some(v) = viewing(app) else {
+		if has_hub(app) {
+			let group = phone_sheet::group(&mut app.ui, page, "Agents");
+			all_agents(&mut app.ui, group);
+		}
 		return;
 	};
 	let ui = &mut app.ui;
@@ -211,15 +221,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 		ui.toggle_class(meter.root, "warn", *fill >= 0.66);
 	}
 	let group = phone_sheet::group(ui, page, &format!("{} actions", v.agent));
-	Row::new("All agents")
-		.icon(Icon::Users)
-		.chevron()
-		.key("agents")
-		.on_click(|app| {
-			phone_sheet::close(app);
-			open_hub(app);
-		})
-		.mount(ui, group);
+	all_agents(ui, group);
 	Row::new("Find in transcript")
 		.icon(Icon::Search)
 		.key("agent-find")
@@ -247,6 +249,33 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 		.key("agent-kill")
 		.on_click(move |app| kill_page(app, agent.clone()))
 		.mount(ui, group);
+}
+
+/// The All agents row in `group`: omp's agent hub rises.
+fn all_agents(ui: &mut Ui<Tern>, group: NodeId) {
+	Row::new("All agents")
+		.icon(Icon::Users)
+		.chevron()
+		.key("agents")
+		.on_click(|app| {
+			phone_sheet::close(app);
+			open_hub(app);
+		})
+		.mount(ui, group);
+}
+
+/// Whether the focused pane's omp shows a way into its agent hub.
+fn has_hub(app: &Tern) -> bool {
+	let Some(pane) = app.session.focus_id() else {
+		return false;
+	};
+	let Some(term) = app.session.pane(pane).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	app.stage
+		.surfaces(pane)
+		.and_then(|views| views.live(term))
+		.is_some_and(View::has_hub)
 }
 
 /// Kill's confirmation, pushed in the sheet: what stops and what stays,

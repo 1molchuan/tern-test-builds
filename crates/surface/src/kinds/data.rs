@@ -1717,8 +1717,14 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 			return;
 		};
 		ev.stop();
-		st.out
-			.push(Output::Menu { node: id.clone(), item: Some(item), x: ev.x, y: ev.y, items });
+		st.out.push(Output::Menu {
+			node: id.clone(),
+			item: Some(item),
+			x: ev.x,
+			y: ev.y,
+			items,
+			from: None,
+		});
 	});
 }
 

@@ -5,17 +5,17 @@
 //!   tap (`focus:<id>` on the composer, the action the viewing header's crumbs
 //!   send) and wear a chevron (`.ag-enter`, `span.ag-chev`); a long press
 //!   offers Open, the row's details and the agent hub ([`row_menu`]).
-//! - The HUD's agents segment (the `omp.hud.seg` whose click opens the hub,
-//!   `agents.open`) is a chip: violet `N running ›` while agents run, gray
-//!   `Agents ›` once every one is done (`.ag-chip[.ag-live]`); holding it lists
-//!   the session's agents to jump to, then the hub and, while a turn runs, Stop
-//!   ([`quick_jump`]). omp on a host with the `tray` feature sends its tray
-//!   (`omp.tray`) instead, which the phone draws as the same chip
-//!   ([`crate::tray`]): the hub, the hold and the Main chip work from either.
-//! - Two or more levels down, a Main chip (`button.sf-deco.ag-main`) leads the
-//!   HUD row while the composer is folded: one tap to the main session.
-//! - The folded composer's caption names the agent it writes to ([`caption`],
-//!   `.sf-caption.ag-viewing`).
+//! - Holding the composer lists the session's agents to jump to (the main
+//!   session first while omp shows one of them, running ones before the rest),
+//!   then the hub and, while a turn runs, Stop ([`list`]): the menu rises out
+//!   of the composer (`from` of [`Output::Menu`]), so a tap on the composer
+//!   types and a hold goes to an agent. The hub opens on the click of the HUD's
+//!   agents segment (the `omp.hud.seg` whose click is `agents.open`), or of
+//!   omp's tray (`omp.tray`, sent instead to a host with the `tray` feature,
+//!   [`crate::tray`]). Neither shows on the phone: the segment gives way
+//!   (`.ag-seg`), as the tray does.
+//! - The folded composer's caption says who a message goes to: the agent omp
+//!   shows, else the program ([`addressee`]).
 //! - [`viewing`] tells the host which agent omp shows, for its title.
 //! - The menus answer with local actions (`agent:<verb>[:<id>]`, [`local`]):
 //!   they act on other nodes than the one the menu is for, or confirm first.
@@ -27,12 +27,10 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
-use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Ui};
 
 use crate::{
 	Haptic,
-	kinds::chips,
 	props::Props,
 	text,
 	view::{self, Cx, MenuItem, MenuRow, Output, State},
@@ -44,6 +42,8 @@ const HUB_ACT: &str = "agents.open";
 const FOCUS_ACT: &str = "focus:";
 /// The prefix of the local actions the menus answer with ([`local`]).
 const LOCAL: &str = "agent:";
+/// Most agents the composer's hold lists ([`list`]); the hub has the rest.
+const LISTED: usize = 6;
 
 /// What the phone keeps for omp's subagents between syncs (a field of
 /// [`State`]).
@@ -53,14 +53,13 @@ pub(crate) struct Agents {
 	composer: Option<String>,
 	/// The way back to the main session: the node and its click action.
 	main:     Option<(String, String)>,
-	/// The HUD's agents segment node, whose click opens the hub.
+	/// The node whose click opens the hub: the HUD's agents segment, else
+	/// omp's tray.
 	hub:      Option<String>,
 	/// A turn runs (the composer's `pending` tone): Stop is offered.
 	running:  bool,
-	/// The Main chip, while drawn.
-	chip:     Option<NodeId>,
-	/// The agents segment's element listened on for a hold.
-	seg:      Option<NodeId>,
+	/// The host is a phone: holding the composer lists the agents.
+	phone:    bool,
 	/// The agents the transcript's Task cards name, in order, and the
 	/// `main` subtree stamp they were read at.
 	roster:   (Option<u64>, Vec<Agent>),
@@ -81,9 +80,14 @@ pub(crate) struct Agents {
 }
 
 impl Agents {
-	/// The HUD's agents segment node, whose click opens the hub.
+	/// The node whose click opens the hub.
 	pub(crate) fn hub(&self) -> Option<String> {
 		self.hub.clone()
+	}
+
+	/// Whether there is a hub to open: the session has agents.
+	pub(crate) const fn has_hub(&self) -> bool {
+		self.hub.is_some()
 	}
 
 	/// The composer's node, whose actions show an agent or stop the turn.
@@ -179,27 +183,28 @@ pub fn viewing(doc: &Document) -> Option<Viewing> {
 	})
 }
 
-/// The name the folded composer's caption shows on the phone while omp
-/// shows a subagent: the agent's; `None` elsewhere (the host's caption).
-pub(crate) fn caption<A: HasUi>(cx: &Cx<'_, A>) -> Option<String> {
-	if !cx.env.phone {
-		return None;
-	}
-	let dock = cx.doc().get("dock")?;
-	first(cx.doc(), dock, |n| role(n) == Some("omp.composer.agent"))
+/// Who the folded composer's caption on a phone says a message goes to: the
+/// subagent omp shows (its viewing header's `omp.composer.agent`), else the
+/// program (`omp`).
+pub(crate) fn addressee<A: HasUi>(cx: &Cx<'_, A>) -> String {
+	let doc = cx.doc();
+	view::composer_node(cx.st, doc)
+		.and_then(|c| first(doc, c, |n| role(n) == Some("omp.composer.agent")))
 		.map(plain)
 		.filter(|n| !n.is_empty())
+		.unwrap_or_else(|| cx.env.surfaces.app().unwrap_or("omp").to_owned())
 }
 
-/// Keeps the phone's agent controls (see the module docs): the HUD chip and
-/// its hold, the Main chip, and what the menus act on. True when the DOM
-/// changed.
-pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+/// Keeps what the phone's agent controls act on (see the module docs): the
+/// composer, the way home, the hub and the agents to list; and on the phone
+/// the HUD's agents segment gives way to the composer's hold (`.ag-seg`).
+pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.doc();
 	let phone = cx.env.phone;
 	let composer = view::composer_node(cx.st, doc);
 	let above = view::ancestors(doc);
 	let ag = &mut cx.st.chrome.agents;
+	ag.phone = phone;
 	ag.composer = composer.map(|n| n.id().to_owned());
 	ag.running = composer.is_some_and(|c| Props(c.props()).tone() == Some("pending"));
 	ag.main = above.first().map(|l| (l.node.clone(), l.act.clone()));
@@ -215,136 +220,13 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			ag.roster = (Some(stamp), roster(doc, main));
 		}
 	}
-	let carded = match tray {
+	ag.carded = match tray {
 		Some(t) if phone => tray_agents(doc, t),
 		_ => Vec::new(),
 	};
-	cx.st.chrome.agents.carded = carded;
-	let mut changed = sync_seg(cx, seg, tray, phone);
-	let hud = dock
-		.and_then(|d| first(doc, d, |n| role(n) == Some("omp.hud")))
-		.or(tray)
-		.filter(|n| !Props(n.props()).flag("hidden"))
-		.and_then(|n| cx.st.nodes.get(n.id()))
-		.map(|m| m.el);
-	let host = (phone && above.len() >= 2)
-		.then(|| hud.map(Host::Lead).or_else(|| floor(cx).map(Host::Before)))
-		.flatten();
-	changed |= sync_main(cx, host);
-	changed
-}
-
-/// Where the Main chip goes.
-#[derive(Clone, Copy)]
-enum Host {
-	/// First in this row (the HUD row).
-	Lead(NodeId),
-	/// In the dock, right before this child of it.
-	Before(NodeId),
-}
-
-/// Marks the HUD's agents segment as the phone's chip (`.ag-chip`, and
-/// `.ag-live` while it counts running agents) and listens for a hold on it.
-fn sync_seg<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	seg: Option<&Node>,
-	tray: Option<&Node>,
-	phone: bool,
-) -> bool {
-	let el = seg.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
-	// The tray's chip draws itself; only its hold is wired here.
-	let held = el.or_else(|| tray.and_then(|t| crate::tray::chip_el(cx.st, cx.ui, t.id())));
-	let live = seg.is_some_and(|n| n.children().iter().any(|c| c.ends_with("count")));
-	if let Some(el) = el {
-		cx.ui.toggle_class(el, "ag-chip", phone);
-		cx.ui.toggle_class(el, "ag-live", phone && live);
-		if phone {
-			let label = if live {
-				"Agents running, open the agent hub"
-			} else {
-				"Open the agent hub"
-			};
-			cx.ui.set_attr(el, "aria-label", label.to_owned());
-			cx.ui.set_attr(el, "role", "button");
-		}
+	if let Some(el) = seg.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el) {
+		cx.ui.toggle_class(el, "ag-seg", phone);
 	}
-	if cx.st.chrome.agents.seg == held || !phone {
-		return false;
-	}
-	cx.st.chrome.agents.seg = held;
-	if let Some(el) = held {
-		cx.on(el, EventKind::PointerDown, |st: &mut State, ui, ev| quick_jump(st, ui, ev));
-	}
-	false
-}
-
-/// The dock's child holding the composer: where the Main chip goes when
-/// the HUD row doesn't show.
-fn floor<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
-	let dock = cx.st.regions[1];
-	let col = view::composer_node(cx.st, cx.doc())?;
-	let el = cx.st.nodes.get(col.id())?.el;
-	cx.ui
-		.inclusive_ancestors(el)
-		.find(|&a| cx.ui.parent(a) == Some(dock))
-}
-
-/// Keeps the Main chip at `host` (leading the HUD row; else before the
-/// composer, in the dock); none without a host. True when the DOM changed.
-fn sync_main<A: HasUi>(cx: &mut Cx<'_, A>, host: Option<Host>) -> bool {
-	let old = cx
-		.st
-		.chrome
-		.agents
-		.chip
-		.take()
-		.filter(|&c| cx.ui.contains(c));
-	let Some(host) = host else {
-		if let Some(old) = old {
-			cx.ui.remove(old);
-			return true;
-		}
-		return false;
-	};
-	let chip = old.unwrap_or_else(|| {
-		let ui = &mut *cx.ui;
-		let b = ui.create(Tag::Button);
-		ui.add_class(b, "sf-deco");
-		ui.add_class(b, "ag-main");
-		ui.add_class(b, "tp-press");
-		ui.add_class(b, "tp-btn");
-		ui.set_attr(b, "title", "Back to the main session");
-		ui.set_attr(b, "aria-label", "Back to the main session");
-		chips::append_icon(ui, b, Icon::Home);
-		let t = ui.create(Tag::Span);
-		ui.append_text(t, "Main");
-		ui.append(b, t);
-		cx.on(b, EventKind::Click, |st: &mut State, ui, ev| {
-			ev.stop();
-			if let Some((node, act)) = st.chrome.agents.main.clone() {
-				view::run_action(st, ui, &node, &act, ev);
-				st.out.push(Output::Haptic(Haptic::Light));
-			}
-		});
-		b
-	});
-	cx.st.chrome.agents.chip = Some(chip);
-	let (parent, before) = match host {
-		Host::Lead(row) => (row, cx.ui.children(row).first().copied()),
-		Host::Before(child) => (cx.st.regions[1], Some(child)),
-	};
-	let kids = cx.ui.children(parent);
-	let at = kids.iter().position(|&c| c == chip);
-	let placed = match host {
-		Host::Lead(_) => at == Some(0),
-		Host::Before(child) => at.is_some_and(|i| kids.get(i + 1) == Some(&child)),
-	};
-	if placed {
-		return false;
-	}
-	cx.ui
-		.insert_before(parent, chip, before.filter(|&b| b != chip));
-	true
 }
 
 /// The agents the transcript's Task cards name, in order of first mention,
@@ -400,20 +282,25 @@ pub(crate) fn agent_id(name: &str) -> String {
 	name.replace('>', ".")
 }
 
-/// Holding the HUD's agents chip: the session's agents to jump to (a medium
-/// impact as the menu lifts), then the hub and, while a turn runs, Stop.
-fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
-	if ev.button != PointerButton::Secondary {
-		return;
-	}
-	ev.prevent();
-	ev.stop();
-	let r = ui.rect(ev.current);
+/// Holding the composer (element `from`, the finger at viewport `x`, `y`) on
+/// a phone whose session has agents: the agents to jump to, the main session
+/// first while omp shows one of them and running ones before the rest, at
+/// most [`LISTED`], then the hub and, while a turn runs, Stop; the menu rises
+/// out of `from` (a medium impact as it lifts). False elsewhere, and while
+/// omp shows no hub.
+pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	let ag = &st.chrome.agents;
-	let (Some(hub), Some(_)) = (ag.hub.clone(), ag.composer.as_ref()) else {
-		return;
+	let (true, Some(hub), Some(_)) = (ag.phone, ag.hub.clone(), ag.composer.as_ref()) else {
+		return false;
 	};
-	let mut items: Vec<MenuItem> = Vec::with_capacity(ag.roster.1.len() + 5);
+	let carded = ag
+		.carded
+		.iter()
+		.filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
+	let mut agents: Vec<&Agent> = ag.roster.1.iter().chain(carded).collect();
+	// A stable sort: each group keeps the order the session named them in.
+	agents.sort_by_key(|a| !matches!(a.status.as_str(), "running" | "pending"));
+	let mut items: Vec<MenuItem> = Vec::with_capacity(agents.len().min(LISTED) + 5);
 	items.push(MenuItem { row: MenuRow::Header, label: "Jump to".into(), ..MenuItem::default() });
 	if ag.main.is_some() {
 		items.push(MenuItem {
@@ -421,11 +308,7 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}main"), "Main")
 		});
 	}
-	let carded = ag
-		.carded
-		.iter()
-		.filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
-	for a in ag.roster.1.iter().chain(carded) {
+	for a in agents.iter().take(LISTED) {
 		items.push(MenuItem {
 			icon: Some(status_icon(&a.status).into()),
 			detail: (!a.task.is_empty()).then(|| a.task.clone()),
@@ -433,15 +316,13 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 		});
 	}
 	items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
-	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, "All agents…") });
-	if ag.running
-		&& ag
-			.roster
-			.1
-			.iter()
-			.chain(&ag.carded)
-			.any(|a| a.status == "running")
-	{
+	let all = if agents.len() > LISTED {
+		format!("All {} agents…", agents.len())
+	} else {
+		String::from("All agents…")
+	};
+	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, all) });
+	if ag.running && agents.iter().any(|a| a.status == "running") {
 		items.push(MenuItem {
 			icon: Some("stop".into()),
 			danger: true,
@@ -449,10 +330,11 @@ fn quick_jump<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event) {
 			..MenuItem::new(format!("{LOCAL}stop"), "Stop running agents")
 		});
 	}
-	st.chrome.agents.at = r.origin();
+	st.chrome.agents.at = Vec2::new(x, y);
 	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out
-		.push(Output::Menu { node: hub, item: None, x: r.x, y: r.y, items });
+		.push(Output::Menu { node: hub, item: None, x, y, items, from: Some(from) });
+	true
 }
 
 /// The icon a menu row shows for an agent's `status`.
@@ -535,6 +417,7 @@ pub(crate) fn row_menu<A: 'static>(
 		x: r.x + 16.0,
 		y: r.y + r.h,
 		items,
+		from: None,
 	});
 }
 
@@ -715,6 +598,7 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 		x: r.x + 16.0,
 		y: r.y + r.h,
 		items,
+		from: None,
 	});
 }
 
@@ -744,9 +628,14 @@ fn hub_local<A: HasUi>(cx: &mut Cx<'_, A>, picker: &str, verb: &str, arg: &str) 
 				MenuItem::new(format!("{LOCAL}cancel"), "Cancel"),
 			];
 			cx.st.out.push(Output::Haptic(Haptic::Warning));
-			cx.st
-				.out
-				.push(Output::Menu { node: picker.to_owned(), item: None, x, y, items });
+			cx.st.out.push(Output::Menu {
+				node: picker.to_owned(),
+				item: None,
+				x,
+				y,
+				items,
+				from: None,
+			});
 		},
 		"do" => {
 			let Some((act, item)) = arg.split_once(':') else {

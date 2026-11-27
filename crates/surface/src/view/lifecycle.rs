@@ -409,9 +409,8 @@ impl View {
 		changed |= crate::hovercard::sync(&mut cx);
 		cx.st.look.force = false;
 		let mut decos = sync_caption(&mut cx);
-		// The tray first: the phone's agents controls work from its chip.
 		decos |= crate::tray::sync(&mut cx);
-		decos |= crate::agents::sync(&mut cx);
+		crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_attach(&mut cx);
 		changed |= sync_expand(&mut cx);

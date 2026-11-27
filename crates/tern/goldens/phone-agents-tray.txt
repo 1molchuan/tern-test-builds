@@ -1,4 +1,4 @@
-# omp's tray on an iPhone (a Tern with the `tray` feature, so omp sends `omp.tray` instead of its pill): the tray is the violet `3 running ›` chip over the folded composer, a tap opening the agent hub; holding it lists the session's agents to jump to (the tray's AppleMetal, IntentReview and CapabilityReview after the Task card's), then All agents… and Stop running agents. Once every agent is done (the tray quiet) the chip turns gray (`Agents ›`).
+# omp's tray on an iPhone (a Tern with the `tray` feature, so omp sends `omp.tray` instead of its pill): the tray shows nothing over the folded composer, which carries the turn (the Spindle, its time, what omp is doing) where the session's name was. Holding the composer lists the session's agents on a menu rising out of it as one body (the Task card's CreditAudit and SeqAudit, then the tray's AppleMetal, IntentReview and CapabilityReview, running ones first), then All agents… and Stop running agents. Once every agent is done the composer says who a message goes to.
 size 390 844 3
 phone
 home-indicator 34
@@ -6,11 +6,12 @@ ready
 surface-play "goldens/fixtures/phone-agents-tray.jsonl" until 1
 wait 400
 shot phone-agents-tray
-click ".sf-tray-chip" right
-wait 400
+touch down 1 260 782
+wait 1100
 shot phone-agents-tray-jump
+touch up 1 260 782
 key Escape
-wait 300
+wait 400
 surface-play "goldens/fixtures/phone-agents-tray.jsonl" from 1 until 2
 wait 400
 shot phone-agents-tray-done

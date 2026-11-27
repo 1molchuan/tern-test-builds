@@ -1141,33 +1141,10 @@
 		color: var(--t4);
 	}
 }
-/* ---------- the phone (tray.rs, Env::phone): the tray is its agents chip at the dock's right, and
-   nothing else (omp-agents.css draws the chip) */
-.sf-tray-chip {
-	display: none;
-}
+/* ---------- the phone (tray.rs, Env::phone): no tray; holding the composer lists its agents
+   (agents.rs) */
 .sf-col.sf-tray.phone {
-	flex-direction: row;
-	justify-content: flex-end;
-	align-items: center;
-	margin: 0 12px 6px;
-	padding: 0;
-	border-radius: 0;
-	overflow: visible;
-	background: none;
-	box-shadow: none;
-	> :not(.sf-tray-chip, .ag-main) {
-		display: none;
-	}
-	> .sf-tray-chip {
-		display: inline-flex;
-		flex: none;
-		align-items: center;
-		border: 0;
-		&.sf-hidden {
-			display: none;
-		}
-	}
+	display: none;
 }
 
 /* the card seated in the dots tier's floating card: its lines, no box of its own */

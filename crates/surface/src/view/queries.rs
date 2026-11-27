@@ -201,6 +201,12 @@ impl View {
 		crate::agents::viewing(surface.doc())
 	}
 
+	/// Whether omp shows a way into its agent hub ([`View::open_hub`]): the
+	/// session has agents.
+	pub fn has_hub(&self) -> bool {
+		self.st.borrow().chrome.agents.has_hub()
+	}
+
 	/// Opens omp's agent hub, as a click on the HUD's agents segment does,
 	/// on the next sync; false while omp shows none.
 	pub fn open_hub(&mut self) -> bool {

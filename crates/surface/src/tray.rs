@@ -136,11 +136,9 @@
 //! the keyboard moves along the dots. A tier change animates the tray's height
 //! (CSS).
 //!
-//! Phone ([`crate::view::Env::phone`], `.phone`): the tray is the agents
-//! chip (`button.sf-tray-chip.ag-chip[.ag-live]`): violet `N running ›`
-//! while agents run, gray `Agents ›` while only finished ones remain,
-//! nothing without agents; a tap sends `agents.open` on the tray node, and
-//! [`crate::agents`] wires its hold and the Main chip as for omp's pill.
+//! Phone ([`crate::view::Env::phone`], `.phone`): the tray shows nothing;
+//! holding the composer lists its agents and opens the hub on the tray node
+//! ([`crate::agents`]).
 //!
 //! MAIN bar (`button.sf-tray-main[.live][.sel]` before the strip, outside
 //! it: it never scrolls and the cards' width is the strip's): `MAIN` read
@@ -182,7 +180,7 @@
 //! ([`echoes_escape`]) rather than interrupt the program's turn. Text,
 //! Backspace and chords go on to the program as from its composer, focus
 //! going back there ([`crate::View::tray_focused`]). Nothing in the tray
-//! opens omp's agents hub but the phone's chip.
+//! opens omp's agents hub.
 
 use serde_json::{Value, json};
 use stencil_term::{Document, Kind, Node};
@@ -327,9 +325,6 @@ struct Dom {
 	more:  NodeId,
 	/// The dots tier's floating card: the hovered dot's card is seated in it.
 	float: NodeId,
-	/// The phone's chip and its label.
-	chip:  NodeId,
-	label: NodeId,
 	/// The MAIN bar at the left of the cards: the way back to the main
 	/// session while the user views a subagent.
 	main:  NodeId,
@@ -447,7 +442,7 @@ pub struct Tray {
 	/// The dots tier's card shows; when it goes once the pointer left (ms).
 	float_open:  bool,
 	float_close: Option<f64>,
-	/// The host is a phone: the tray is its agents chip.
+	/// The host is a phone: the tray shows nothing.
 	phone:       bool,
 	/// What omp's main agent does (`main`).
 	main:        Main,
@@ -527,8 +522,6 @@ enum Ask {
 	Peek(String),
 	/// `tray.open`.
 	Open(String),
-	/// `agents.open`.
-	Hub,
 }
 
 impl Tray {
@@ -732,7 +725,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	t.cards = drawn;
 	t.phone = phone;
 	arrange(ui, t, strip);
-	chip(ui, t);
+	if let Some(d) = &t.dom {
+		ui.toggle_class(d.root, "phone", phone);
+	}
 	// The closer look the program sent: its card is the selection, and the
 	// panel opens when there is room for it.
 	let peek_ref = peek_el
@@ -1084,11 +1079,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
 	ui.append_text(hint, "⏎ open · esc back");
-	let chip = div(ui, el, "sf-tray-chip", Tag::Button);
-	ui.add_class(chip, "ag-chip");
-	ui.add_class(chip, "tp-press");
-	chips::append_icon(ui, chip, Icon::Users);
-	let label = div(ui, chip, "sf-tray-chip-label", Tag::Span);
 
 	let key = id.to_owned();
 	// Presses act without taking the keyboard from where it is: the
@@ -1143,8 +1133,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			};
 			ev.stop();
 			ev.keep_focus();
-			st.out
-				.push(Output::Menu { node: key.clone(), item: None, x: ev.x, y: ev.y, items });
+			st.out.push(Output::Menu {
+				node: key.clone(),
+				item: None,
+				x: ev.x,
+				y: ev.y,
+				items,
+				from: None,
+			});
 		});
 	}
 	let key = id.to_owned();
@@ -1256,12 +1252,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			send(st, &key, asks);
 		}
 	});
-	// The phone's chip opens the agents hub.
-	let key = id.to_owned();
-	cx.on(chip, EventKind::Click, move |st, _ui, ev| {
-		ev.stop();
-		send(st, &key, vec![Ask::Hub]);
-	});
 	// The MAIN bar goes back to the main session while the user views a
 	// subagent; on the main session it only says where they are.
 	let key = id.to_owned();
@@ -1284,8 +1274,6 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		dots,
 		more,
 		float,
-		chip,
-		label,
 		main,
 	}
 }
@@ -1692,7 +1680,6 @@ fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
 		let ev = match ask {
 			Ask::Peek(r) => json!({"ev": "action", "id": id, "act": "tray.peek", "value": r}),
 			Ask::Open(r) => json!({"ev": "action", "id": id, "act": "tray.open", "value": r}),
-			Ask::Hub => json!({"ev": "action", "id": id, "act": "agents.open"}),
 		};
 		st.event(ev);
 	}
@@ -2738,37 +2725,6 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 	}
 	changed
-}
-
-/// The phone's chip (see the module docs): violet `N running ›` while
-/// agents run, gray `Agents ›` while only finished ones remain, nothing
-/// without agents.
-fn chip<A: 'static>(ui: &mut Ui<A>, t: &Tray) {
-	let Some(d) = t.dom.as_ref() else { return };
-	ui.toggle_class(d.root, "phone", t.phone);
-	let live = t
-		.cards
-		.iter()
-		.filter(|c| c.agent && matches!(c.status.as_str(), "running" | "queued"))
-		.count();
-	let any = t.cards.iter().any(|c| c.agent || c.r#ref == "done");
-	let (label, aria) = if live > 0 {
-		(format!("{live} running ›"), "Agents running, open the agent hub")
-	} else {
-		(String::from("Agents ›"), "Open the agent hub")
-	};
-	ui.set_text(d.label, &label);
-	ui.set_attr(d.chip, "aria-label", aria);
-	ui.toggle_class(d.chip, "ag-live", live > 0);
-	ui.toggle_class(d.chip, "sf-hidden", !t.phone || !any);
-}
-
-/// The phone's chip of tray node `id`, while it shows: the agents hub's way
-/// in ([`crate::agents`]).
-pub(crate) fn chip_el<A: 'static>(st: &State, ui: &Ui<A>, id: &str) -> Option<NodeId> {
-	let t = st.nodes.get(id)?.get::<Tray>()?;
-	let chip = t.dom.as_ref()?.chip;
-	(t.phone && !ui.has_class(chip, "sf-hidden")).then_some(chip)
 }
 
 /// Places the cards in the strip in display order, numbers them for

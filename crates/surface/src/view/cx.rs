@@ -19,15 +19,17 @@ impl<'a, A: HasUi> Cx<'a, A> {
 
 	/// Draws children `ids` into `slot`, in order, and returns the ids drawn
 	/// (unknown ones are skipped). `slot` holds nothing else: whatever else is
-	/// in it is detached. Kinds that own their children add the result to
-	/// [`Mounted::kids`].
+	/// in it is detached, and a child shown elsewhere ([`port`]) stays there.
+	/// Kinds that own their children add the result to [`Mounted::kids`].
 	pub fn place_children<S: AsRef<str>>(&mut self, slot: NodeId, ids: &[S]) -> Vec<String> {
 		let mut els = Vec::with_capacity(ids.len());
 		let mut placed = Vec::with_capacity(ids.len());
 		for id in ids {
 			let id = id.as_ref();
 			if let Some(el) = sync_node(self, id) {
-				els.push(el);
+				if !self.st.walk.ported.contains(id) {
+					els.push(el);
+				}
 				placed.push(id.to_owned());
 			}
 		}

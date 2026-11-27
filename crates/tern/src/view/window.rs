@@ -1190,6 +1190,7 @@ impl Doc for Tern {
 		super::pip::fit(self);
 		tabbar::follow(self);
 		super::dock::fit(self);
+		super::phone_rise::fit(self);
 		// The find bar and tab fades follow measured geometry and scroll,
 		// including when only the document moved.
 		super::find::follow(self);
