@@ -9692,6 +9692,37 @@ fn a_toast_removed_out_of_the_window_goes_and_its_id_names_a_new_toast() {
 	assert_eq!(toasts(&pane).len(), 1, "a new toast under a used id shows");
 }
 
+/// Toasts that came with a restored snapshot (Tern starting, a phone
+/// attaching or reconnecting) happened before the user was there: they stay
+/// quiet until they change, and one added afterwards shows.
+#[test]
+fn a_toast_restored_from_a_snapshot_stays_quiet_until_it_changes() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "old", "k": "toast", "p": {"text": "Rewound 1 turn", "action": "undo"}},
+		{"id": "a", "k": "text", "p": {"text": "hello"}},
+	]}]]));
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	pane.screen = stencil_term::Screen::restore(&pane.screen.save(), config).expect("restores");
+	pane.sync();
+	assert!(pane.el("a").is_some(), "the restored transcript is drawn");
+	assert!(toasts(&pane).is_empty(), "a restored toast stays quiet");
+	pane.frame(json!([["add", "new", "main", null,
+		{"id": "new", "k": "toast", "p": {"text": "MCP: 3 servers connected"}}]]));
+	pane.sync();
+	let shown = toasts(&pane);
+	assert_eq!(shown.len(), 1, "a toast added after the restore shows");
+	assert!(pane.app.ui.text_content(shown[0]).contains("3 servers"));
+	pane.frame(json!([["set", "old", {"text": "Rewound 2 turns"}]]));
+	pane.sync();
+	let shown = toasts(&pane);
+	assert_eq!(shown.len(), 1, "one toast at a time");
+	assert!(
+		pane.app.ui.text_content(shown[0]).contains("2 turns"),
+		"a restored toast that changes shows"
+	);
+}
+
 /// Elements in the document with class `class`.
 fn with_class(pane: &Pane, class: &str) -> Vec<NodeId> {
 	let ui = &pane.app.ui;

@@ -170,7 +170,9 @@ toast rises to 12 px above it instead, so it never covers your input. On a
 phone, toasts drop in under the top bar instead. It shows when the node is
 first drawn and again whenever its `text`, `sub`,
 `tone` or `ttl` changes; other prop changes don't re-show it, and neither
-does the node scrolling out of a long transcript and back. One toast shows at
+does the node scrolling out of a long transcript and back. A toast already in
+your tree when a window attaches (Tern starting, a phone opening or
+reconnecting) is old news: it shows only once it changes. One toast shows at
 a time in the whole window, so a new one (yours or Tern's) replaces the one
 up, in place: a toast updated in quick succession changes its text without
 animating in again. It stays 2.2 s (success) or 5.2 s (info, error), or

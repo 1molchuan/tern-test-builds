@@ -483,6 +483,9 @@ pub struct Document {
 	stamp:     u64,
 	/// Stamp of the last change anywhere (focus included).
 	version:   u64,
+	/// [`Self::version`] once a snapshot restored the document (0: never):
+	/// what is no newer came with it ([`Document::restored`]).
+	restored:  u64,
 	/// Nodes with `settled` set.
 	settled:   usize,
 	/// Sum of the nodes' retention weights.
@@ -526,6 +529,7 @@ impl Document {
 			suspended: false,
 			stamp: 1,
 			version: 1,
+			restored: 0,
 			settled: 0,
 			weight,
 			reveal: None,
@@ -603,6 +607,22 @@ impl Document {
 	#[must_use]
 	pub const fn version(&self) -> u64 {
 		self.version
+	}
+
+	/// The document's version once a snapshot restored it (a session
+	/// restored, a window attaching or reconnecting to the daemon; 0 when
+	/// it was built live): a node whose [`Node::version`] is no newer came
+	/// with the snapshot rather than as the host watched, so a transient
+	/// notice in it (a `toast`) is old news.
+	#[must_use]
+	pub const fn restored(&self) -> u64 {
+		self.restored
+	}
+
+	/// Records that a snapshot restored the document as it is now
+	/// ([`Self::restored`]).
+	pub(crate) const fn mark_restored(&mut self) {
+		self.restored = self.version;
 	}
 
 	/// The latest `reveal` request.

@@ -13,7 +13,10 @@
 //!
 //! **Toast.** Shown through kit's toast layer ([`stencil_kit::toast_level`]:
 //! `error` → error, `info`/`accent` → info, else success) when first drawn
-//! and whenever its props change; `ttl` (ms) takes it down early. What a
+//! and whenever its props change; `ttl` (ms) takes it down early. A toast
+//! that came with a restored snapshot (a cold start, a window attaching or
+//! reconnecting: [`Document::restored`]) happened before the user was there
+//! and counts as shown until it changes. What a
 //! toast showed and the notice still up belong to the view
 //! (`Chrome::toasts`), not to the node's element: a window letting go of the
 //! node leaves its notice up, still above the dock, and mounting it again
@@ -259,7 +262,8 @@ fn seg<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 
 /// A toast: shows kit's toast when its props differ from what the node's
 /// record in [`Chrome::toasts`](crate::view::Chrome::toasts) showed (none: a
-/// new toast).
+/// new toast) and it changed since a snapshot restored the document; one
+/// that came with the snapshot is only recorded.
 fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let p = Props(node.props());
 	cx.ui.set_attr(m.el, "aria-hidden", "true");
@@ -271,8 +275,13 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let tone = p.tone().unwrap_or_default().to_owned();
 	let ttl = p.count("ttl");
 	let next = (text, sub, tone, ttl);
+	let restored = node.version() <= cx.surface.doc().restored();
 	let t = cx.st.chrome.toasts.entry(node.id().to_owned()).or_default();
 	if t.shown.as_ref() == Some(&next) {
+		return;
+	}
+	if restored {
+		t.shown = Some(next);
 		return;
 	}
 	let action = p.str("action").filter(|a| !a.is_empty()).map(|act| {

@@ -1512,6 +1512,9 @@ impl Screen {
 		self.tsp.surfaces_restoring = true;
 		self.feed(bytes);
 		self.tsp.surfaces_restoring = false;
+		for surface in &mut self.tsp.surfaces.list {
+			surface.doc.mark_restored();
+		}
 		self.tsp.surfaces.next = self.tsp.surfaces.next.max(next);
 		self.replies.clear();
 		if let Some(answers) = &mut self.tsp.answers {
