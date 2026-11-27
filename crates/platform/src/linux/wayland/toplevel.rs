@@ -230,6 +230,10 @@ impl Xdg {
 	}
 }
 
+/// The layer [`Layer`] surfaces are on: above every window, full-screen ones
+/// included.
+const LAYER: zwlr_layer_shell_v1::Layer = zwlr_layer_shell_v1::Layer::Overlay;
+
 /// A layer-shell surface on the overlay layer, anchored at the top-left
 /// corner of its output and placed by its margins from there.
 struct Layer {
@@ -271,7 +275,7 @@ impl Layer {
 		let role = shell.get_layer_surface(
 			surface,
 			output.as_ref(),
-			zwlr_layer_shell_v1::Layer::Overlay,
+			LAYER,
 			app_identity().id.clone(),
 			&wl.qh,
 			id,
@@ -287,13 +291,17 @@ impl Layer {
 	}
 
 	/// Sends the whole surface state (applied with the next commit) before
-	/// the commit that maps it: the anchor, the size, the margins that put
-	/// it at its position, no exclusive zone (other surfaces' zones do not
-	/// shift it), and its keyboard interactivity. A surface unmapped
+	/// the commit that maps it: the layer, the anchor, the size, the margins
+	/// that put it at its position, no exclusive zone (other surfaces' zones
+	/// do not shift it), and its keyboard interactivity. A surface unmapped
 	/// returns to its state before the first commit, so remapping sends it
-	/// again.
+	/// again; the layer too (from version 2), as compositors on Smithay
+	/// before October 2026 (niri) reset it to the background on unmap.
 	fn arm(&self) {
 		let role = &self.role;
+		if role.version() >= 2 {
+			role.set_layer(LAYER);
+		}
 		role.set_anchor(Anchor::Top | Anchor::Left);
 		role.set_exclusive_zone(-1);
 		let (width, height) = self.size.get();

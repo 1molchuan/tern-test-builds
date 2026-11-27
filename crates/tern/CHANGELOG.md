@@ -44,6 +44,16 @@ versions (`src/changelog.rs`).
 - Pressing the trackpad to right-click no longer opens the context menu and closes it at once
 - Animations and timers no longer freeze for seconds while you leave the window alone
 
+#### Windows
+
+- Tern no longer crashes at launch on Windows 7; its window opens opaque there
+
+#### Linux
+
+- The Tern daemon no longer crashes when a terminal fails to start under PRoot (Termux) on older Android kernels
+- The quick terminal no longer opens behind other windows on niri and other Smithay-based compositors
+- On X11 tiling window managers, the window's edges no longer swallow clicks
+
 #### iOS & Android
 
 - Tern on Android no longer crashes at launch on Android 12 and older
