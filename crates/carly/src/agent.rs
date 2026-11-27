@@ -831,6 +831,11 @@ impl Agent {
 				self.events.push(Event::Voice(voice));
 			},
 			"live_end" => {
+				// The orderly stop before a child replacement ends this session,
+				// not the voice: the stop's response hands it to the next child.
+				if self.child.as_ref().is_some_and(|c| c.stopping.is_some()) {
+					return;
+				}
 				self.voice = false;
 				let error = frame
 					.get("error")
@@ -859,6 +864,11 @@ impl Agent {
 			child.stopping = None;
 			if ok {
 				self.voice = false;
+				// The user stopped the voice while it moved: it ends here, the
+				// session's `live_end` having gone unreported.
+				if self.voice_resume.is_none() {
+					self.events.push(Event::Voice(Voice::Ended(None)));
+				}
 			} else {
 				// No agent work is in flight; retire the failed bridge without
 				// silently reconnecting it. Queued prompts still use the new child.
@@ -1946,6 +1956,28 @@ done
 			.filter(|e| matches!(e, Event::Voice(Voice::Ended(_))))
 			.collect();
 		assert_eq!(ended, [&Event::Voice(Voice::Ended(Some(String::from("No microphone"))))]);
+	}
+
+	#[test]
+	fn a_child_replaced_under_the_voice_restarts_it_without_ending_it() {
+		let mut fake = Fake::new();
+		fake.carly.voice_start("");
+		fake.until(|agent, _| agent.child.as_ref().is_some_and(|c| c.live.is_none()));
+		fake.carly.set_model("@other");
+		let events = fake.until(|agent, _| {
+			agent
+				.child
+				.as_ref()
+				.is_some_and(|c| c.model == "@other" && c.live.is_none())
+		});
+		assert!(fake.carly.voice());
+		assert!(
+			!events
+				.iter()
+				.any(|e| matches!(e, Event::Voice(Voice::Ended(_)))),
+			"the window must keep showing the voice: {events:?}"
+		);
+		assert_eq!(fake.log().matches(r#""type":"live_start""#).count(), 2);
 	}
 
 	#[test]
