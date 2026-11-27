@@ -1652,8 +1652,8 @@
 /* ---------- autocomplete: a glass popover at the caret, above the bar */
 .sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
 	width: auto;
-	min-width: min(420px, 100%);
-	max-width: min(600px, 100%);
+	min-width: min(420px, calc(100% - 16px));
+	max-width: min(680px, calc(100% - 16px));
 	border-radius: 12px;
 	animation: omp-ac-in 0.16s var(--out);
 }
@@ -1683,13 +1683,20 @@
 .sf-overlay[data-role='omp.autocomplete'] .sf-item.sel .sf-item-ic {
 	color: var(--t1);
 }
-/* the name takes the room it needs (list.css: it shrinks only once the detail, basis 0, has
-   given up its own): a fixed share cut long names while the row had room to spare */
+/* the name takes the room it needs: a fixed share cut long names while the row had room to
+   spare. The description sizes the card up to its cap (list.css's basis 0 left the card at its
+   min-width, cutting every description), and only it gives way: beside one, the name never
+   shrinks (a share of the shortfall, however small, cut its last letter); a bare name (a path)
+   shrinks alone */
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-label {
 	font-family: var(--tv-font, var(--mono));
 	color: var(--t1);
 }
+.sf-overlay[data-role='omp.autocomplete'] .sf-item:has(> .sf-item-detail:not(:empty)) > .sf-item-label {
+	flex-shrink: 0;
+}
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-detail {
+	flex: 1 1 auto;
 	font: 12.5px/1.3 var(--sans);
 	color: var(--t3);
 	white-space: pre;
