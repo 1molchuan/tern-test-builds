@@ -749,8 +749,20 @@
 		inset 0 0 0 1.5px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/10%);
 }
+/* the head sticks under the pane's top while the rest of a note taller than the pane scrolls, so
+   × and copy stay in reach from the latest follow-up. It reaches to the card's ring (in by 14px,
+   the padding it borrows), and what scrolls under it frosts; in place, it frosts the card's own
+   even wash, which shows nothing */
 .sf-row[data-role='omp.btw.note.head'] {
+	position: sticky;
+	top: 0;
+	z-index: 1;
 	gap: 8px;
+	margin: -6px -14px;
+	padding: 6px 14px;
+	border-radius: 10px;
+	-webkit-backdrop-filter: blur(14px);
+	backdrop-filter: blur(14px);
 }
 .sf-text[data-role='omp.btw.note.tag'] {
 	flex: none;
