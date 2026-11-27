@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
 - Browser blocks no longer look blurred while another pane has focus
 - The mouse wheel and trackpad scroll a zoomed browser block again
+- Previewing a PDF in `tern web serve` no longer freezes the browser tab
 
 #### omp & agent chats
 

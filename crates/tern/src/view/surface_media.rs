@@ -756,6 +756,8 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 	if Kind::guess(&file.path) == Kind::External {
 		if hosts::on_this_machine(file.host) {
 			show(app, id, Media::External(&file.path));
+		} else if cfg!(wasm) {
+			not_in_browser(app, id);
 		} else {
 			h.load = Load::Read;
 			if let Err(error) = file::stream_copy(app, id, &file) {
@@ -770,6 +772,13 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 	}
 	h.load = Load::Read;
 	file::fetch_media(app, id, &file);
+}
+
+/// The card of a PDF, video or audio file in the web client, which has no
+/// reader or player for the host's files (nor files of its own to copy
+/// them to).
+fn not_in_browser(app: &mut Tern, id: u64) {
+	card(app, id, Icon::File, "No preview", "Files on the host don't open in the browser");
 }
 
 /// The "Too large" card for a file of `size` bytes.
@@ -837,6 +846,10 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 	}
 	if h.asked.rev.is_none() && hosts::on_this_machine(file.host) {
 		show(app, id, Media::External(&file.path));
+		return;
+	}
+	if cfg!(wasm) {
+		not_in_browser(app, id);
 		return;
 	}
 	let name = file

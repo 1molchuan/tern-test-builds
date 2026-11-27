@@ -467,10 +467,17 @@ impl LocalCopy {
 
 	/// Creates owner `key`'s empty file `name`, in a folder of its own: a
 	/// fresh copy of a file that changed has another address than the copy
-	/// it replaces (which goes when dropped).
+	/// it replaces (which goes when dropped). The web client has no files of
+	/// its own (`std::env::temp_dir` panics there): an error.
 	fn open(key: u64, name: &std::ffi::OsStr) -> std::io::Result<(std::fs::File, Self)> {
 		/// Tells one owner's copies apart.
 		static NEXT: AtomicU64 = AtomicU64::new(0);
+		if cfg!(wasm) {
+			return Err(std::io::Error::new(
+				std::io::ErrorKind::Unsupported,
+				"no local files in the browser",
+			));
+		}
 		let n = NEXT.fetch_add(1, Ordering::Relaxed);
 		let dir = std::env::temp_dir()
 			.join(format!("tern-files-{}", std::process::id()))
