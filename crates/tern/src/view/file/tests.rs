@@ -689,6 +689,49 @@ fn saving_a_new_file_on_close_writes_it_before_the_block_closes() {
 	assert_eq!(std::fs::read_to_string(&path).expect("the new file"), "fresh\n");
 }
 
+/// Closing a session's note keeps its file: no Undo runs out on it, and
+/// the note comes back with its saved text.
+#[test]
+fn a_closed_session_note_reopens_with_its_text() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let note = app.session.session_note().expect("the session's note");
+	app.render();
+	let file = app
+		.session
+		.pane(note)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+		.expect("a note block");
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the note loading", |app| loaded(app, h));
+	replace_document(&mut app, h, "Saleh Test\n");
+	save_document(&mut app, h, None, None, false);
+	until(&mut app, "the save", |app| {
+		matches!(document_save_state(app, h), SaveState::Saved { .. })
+	});
+	close_document(&mut app, h);
+
+	assert!(close_pane(&mut app, note));
+	assert!(app.session.pane(note).is_none());
+	assert!(app.files.closing.is_empty(), "no Undo deletes it later");
+	// Quitting deletes the closed notes whose Undo is still up.
+	quit(&mut app);
+	let again = app.session.session_note().expect("the note again");
+	app.render();
+	assert_eq!(
+		app.session
+			.pane(again)
+			.and_then(Pane::file)
+			.map(|b| &b.file),
+		Some(&file)
+	);
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the note loading again", |app| loaded(app, h));
+	assert_eq!(text_of(&app, h).as_deref(), Some("Saleh Test\n"));
+}
+
 /// A Linux host's path a Windows client folded keeps `/`, so the host
 /// opens that file rather than a new, empty one named with `\`.
 #[test]

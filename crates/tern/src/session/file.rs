@@ -954,6 +954,17 @@ impl Session {
 			.collect()
 	}
 
+	/// Whether note `file` is a session's or a block's note
+	/// ([`Self::session_note`], [`Self::pane_note`]): the structure names
+	/// it, so closing the blocks showing it keeps it.
+	pub fn note_attached(&self, file: &FileRef) -> bool {
+		let Some(path) = file.path.to_str() else {
+			return false;
+		};
+		let named = |note: &Option<String>| note.as_deref() == Some(path);
+		self.spaces.iter().any(|s| named(&s.note)) || self.panes.iter().any(|p| named(&p.note))
+	}
+
 	/// Every file block's id.
 	pub fn file_block_ids(&self) -> Vec<u64> {
 		self

@@ -64,15 +64,18 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 }
 
 /// Closes note block `id`: an empty note goes at once, one with text
-/// hides with an Undo toast and goes for good when the Undo runs out.
+/// hides with an Undo toast and goes for good when the Undo runs out. A
+/// session's or a block's note stays: its command brings it back.
 pub(super) fn close_note(app: &mut Tern, id: u64) {
 	// Where it stood comes back with Undo.
 	record(app, Some(id));
 	let Some(block) = app.session.pane(id).and_then(Pane::file).cloned() else {
 		return;
 	};
-	// Another block on the same note keeps it.
-	let shared = app.session.blocks_showing(&block.file).len() > 1;
+	// Another block on the same note keeps it, as does the session or block
+	// it belongs to.
+	let shared =
+		app.session.blocks_showing(&block.file).len() > 1 || app.session.note_attached(&block.file);
 	let empty = app
 		.files
 		.doc_of_block(id)
