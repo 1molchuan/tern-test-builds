@@ -611,6 +611,12 @@ fn open_pane_menu(
 	}
 	if selected {
 		items.push(item(Command::Copy));
+		// Copy gives the text as drawn; a selection in Markdown can copy
+		// its source instead.
+		let source = stencil_ui::input::selection_source(&app.ui);
+		if source != stencil_ui::input::selection_text(&app.ui) {
+			items.push(copy_item("Copy as Markdown", source));
+		}
 	}
 	// A program's docked composer (omp's, an ACP chat's) takes the selection
 	// as a quote to reply under.

@@ -653,23 +653,83 @@ fn an_asked_question_is_text_to_select() {
 	assert!(selected.contains("credits policy"), "{selected:?}");
 }
 
-#[test]
-fn selected_markdown_copies_as_its_source() {
-	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** it.\n\n- one\n- \
-	              two\n\n```rust\nlet x = 1;\n```";
+/// A pane drawing Markdown `source` as one `md` block, and that block.
+fn markdown_pane(source: &str) -> (Pane, NodeId) {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "m", "k": "md", "p": {"text": source}},
 	]}]]));
 	pane.sync();
 	let md = pane.el("m").expect("markdown drawn");
+	(pane, md)
+}
+
+/// Drags a selection from `from` to `to`.
+fn drag_select(pane: &mut Pane, from: Vec2, to: Vec2) {
+	pane.press(from, 1);
+	pane.move_to(to);
+	pane.release(to);
+}
+
+#[test]
+fn selected_markdown_copies_as_its_source_on_request() {
+	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** it.\n\n- one\n- \
+	              two\n\n```rust\nlet x = 1;\n```";
+	let (mut pane, md) = markdown_pane(source);
 	let r = pane.app.ui.rect(md);
-	pane.press(r.origin() + 1.0, 1);
-	pane.move_to(r.max() - 1.0);
-	pane.release(r.max() - 1.0);
-	// All of it drawn selected: the source as written, heading marker,
-	// link target, list markers and fence with its language included.
-	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), source);
+	drag_select(&mut pane, r.origin() + 1.0, r.max() - 1.0);
+	// Copy as Markdown: the source as written, heading marker, link
+	// target, list markers and fence with its language included.
+	assert_eq!(stencil_ui::input::selection_source(&pane.app.ui), source);
+	// Copy: the text as drawn (a heading's drawn `##` annotation too), no
+	// Markdown syntax the view does not draw.
+	let plain = stencil_ui::input::selection_text(&pane.app.ui);
+	assert_eq!(plain, "## Plan\nSee the docs and run it.\n• one\n• two\nlet x = 1;");
+	for syntax in ["**", "](", "```"] {
+		assert!(!plain.contains(syntax), "{syntax} in {plain:?}");
+	}
+}
+
+#[test]
+fn double_clicking_inline_code_copies_just_its_text() {
+	let (mut pane, _) = markdown_pane("Your build is `26B131` today.");
+	let code = all(&pane, ".md code")[0];
+	let at = pane.app.ui.rect(code).center();
+	pane.press(at, 1);
+	pane.release(at);
+	pane.press(at, 2);
+	pane.release(at);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "26B131");
+}
+
+#[test]
+fn selecting_bold_text_copies_it_without_asterisks() {
+	let (mut pane, _) = markdown_pane("Then **run the tests** again.");
+	let bold = all(&pane, ".md strong")[0];
+	let r = pane.app.ui.rect(bold);
+	drag_select(
+		&mut pane,
+		Vec2::new(r.x + 0.5, r.center().y),
+		Vec2::new(r.max().x - 0.5, r.center().y),
+	);
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "run the tests");
+}
+
+#[test]
+fn part_of_a_list_item_copies_only_that_part() {
+	let (mut pane, _) = markdown_pane("- first item here\n- second item here");
+	let item = all(&pane, ".md li")[1];
+	let r = pane.app.ui.rect(item);
+	let y = r.center().y;
+	// From inside the item's first word to its end: not the marker, not
+	// the first item.
+	drag_select(&mut pane, Vec2::new(r.x + 10.0, y), Vec2::new(r.max().x - 0.5, y));
+	let copied = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(copied.ends_with("item here"), "{copied:?}");
+	assert!(
+		!copied.contains("second") && !copied.contains('-') && !copied.contains("first"),
+		"{copied:?}"
+	);
 }
 
 #[test]

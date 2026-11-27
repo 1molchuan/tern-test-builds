@@ -1079,8 +1079,10 @@ fn append_stored(
 	any
 }
 
-/// The selected text (see [`super::selection_text`]).
-pub(super) fn text(doc: &Document) -> String {
+/// The selected text (see [`super::selection_text`]); with `source`, the
+/// source of what is selected in elements copying it
+/// ([`super::selection_source`]).
+pub(super) fn text(doc: &Document, source: bool) -> String {
 	if let Some(painted) = &doc.input.painted {
 		return painted.text();
 	}
@@ -1171,7 +1173,9 @@ pub(super) fn text(doc: &Document) -> String {
 			}
 			replaced = None;
 		}
-		let region = if std::mem::take(&mut first) {
+		let region = if !source {
+			None
+		} else if std::mem::take(&mut first) {
 			bounds.start_chain.iter().find(|&n| copies_source(doc, n))
 		} else {
 			Some(node).filter(|&n| copies_source(doc, n))
@@ -1277,7 +1281,7 @@ pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
 /// Puts the document selection on the clipboard ([`Document::copy`]); false
 /// when nothing is selected.
 pub(super) fn copy(doc: &mut Document) -> bool {
-	let text = text(doc);
+	let text = text(doc, false);
 	if text.is_empty() {
 		return false;
 	}

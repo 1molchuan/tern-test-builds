@@ -59,7 +59,8 @@
 //! auto` box standing in by its source's wrapped rows until laid out (kit
 //! makes the blocks inside lazy the same way), so only what is near the
 //! viewport lays out.
-//! Text selected in it copies as the Markdown that draws it
+//! Text selected in it copies as drawn; Copy as Markdown
+//! (`stencil_ui::input::selection_source`) gives the Markdown that draws it
 //! ([`SourceCopy`] on `div.sf-md`): the selection's ends map to the source
 //! ([`MarkdownHandle::source_offset`]), and the source between them widens
 //! so it cuts no syntax ([`stencil_markdown::SourceMap::copied`]: a

@@ -3712,11 +3712,13 @@ fn an_element_copying_its_source_copies_it_as_a_block() {
 	app.ui.set_copy_source(region, Some(Rc::new(Ends)));
 	app.ui.update(0.0);
 	select_between(&mut app, before, after);
-	assert_eq!(selection_text(&app.ui), "intro\n\n[out..out]\n\noutro");
+	assert_eq!(selection_source(&app.ui), "intro\n\n[out..out]\n\noutro");
+	// Plain copying gives what is drawn.
+	assert_eq!(selection_text(&app.ui), "intro\n\none\ntwo\n\noutro");
 	select_between(&mut app, one, after);
-	assert_eq!(selection_text(&app.ui), "[0..out]\n\noutro");
+	assert_eq!(selection_source(&app.ui), "[0..out]\n\noutro");
 	select_between(&mut app, before, two);
-	assert_eq!(selection_text(&app.ui), "intro\n\n[out..3]");
+	assert_eq!(selection_source(&app.ui), "intro\n\n[out..3]");
 }
 
 /// A selection covering a typeset formula (an `svg` with no text) copies

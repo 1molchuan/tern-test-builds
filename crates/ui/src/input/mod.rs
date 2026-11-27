@@ -1467,12 +1467,20 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// its first line, nested items indented by their parents' markers, table
 /// cells tab-separated with a row per line, the copy text of an element
 /// covered whole in place of its content ([`Document::set_copy_text`], a
-/// formula's TeX), and the source of what is selected in an element with a
-/// [`SourceCopy`] ([`Document::set_copy_source`], a block of its own); a
-/// claimed [`PaintedSelection`]'s text instead; empty when nothing is
-/// selected.
+/// formula's TeX); a claimed [`PaintedSelection`]'s text instead; empty when
+/// nothing is selected. Exactly what is selected, as drawn: an element with
+/// a [`SourceCopy`] gives its drawn text here ([`selection_source`] gives
+/// its source).
 pub fn selection_text(doc: &crate::Document) -> String {
-	select::text(doc)
+	select::text(doc, false)
+}
+
+/// The document selection as [`selection_text`] does, but the source of what
+/// is selected in an element with a [`SourceCopy`]
+/// ([`Document::set_copy_source`], a block of its own): a Markdown view's
+/// Markdown (Copy as Markdown).
+pub fn selection_source(doc: &crate::Document) -> String {
+	select::text(doc, true)
 }
 
 /// The viewport rectangles (CSS px, through transforms and scrolling) the
