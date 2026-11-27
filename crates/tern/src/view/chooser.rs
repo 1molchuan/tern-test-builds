@@ -123,7 +123,7 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 
 /// One tile.
 struct Tile {
-	/// The tile (`.nb-item`).
+	/// The tile (`.ch-item`).
 	root: NodeId,
 	/// Its number's keycap.
 	key:  NodeId,
@@ -133,7 +133,7 @@ struct Tile {
 pub struct ChooserView {
 	/// Its pane.
 	id:      u64,
-	/// `.tn-nb`.
+	/// `.tn-chooser`.
 	root:    NodeId,
 	/// The filter field.
 	field:   NodeId,
@@ -194,29 +194,29 @@ impl ChooserView {
 
 /// Tile `i` of chooser `id`'s element id.
 fn tile_id(id: u64, i: usize) -> String {
-	format!("nb-{id}-{i}")
+	format!("ch-{id}-{i}")
 }
 
 /// Mounts chooser block `id`'s view in `body`, offering `entries`.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, entries: Vec<Entry>) -> ChooserView {
-	let list_id = format!("nb-{id}-list");
+	let list_id = format!("ch-{id}-list");
 	let r = ui!(ui, body =>
-		<div class="tn-nb" role="group" aria-label="Choose a block"
+		<div class="tn-chooser" role="group" aria-label="Choose a block"
 			on:keydown={move |app: &mut Tern, ev: &mut Event| key(app, id, ev)}>
-			<div class="nb-in">
-				<h2 class="nb-title">"Open a block here"</h2>
-				<label class="nb-search">
+			<div class="ch-in">
+				<h2 class="ch-title">"Open a block here"</h2>
+				<label class="ch-search">
 					<i:search/>
-					<input ref=field class="nb-q" type="search" placeholder="Filter block types"
+					<input ref=field class="ch-q" type="search" placeholder="Filter block types"
 						aria-label="Filter block types" role="combobox" aria-expanded="true"
 						aria-autocomplete="list" spellcheck="false" autocapitalize="off"
 						autocomplete="off" on:input={move |app: &mut Tern, _| filter(app, id)}/>
 				</label>
-				<div ref=list class="nb-list" role="listbox" aria-label="Block types"/>
-				<p ref=empty class="nb-empty">"No block type matches"</p>
-				<p class="nb-note">
+				<div ref=list class="ch-list" role="listbox" aria-label="Block types"/>
+				<p ref=empty class="ch-empty">"No block type matches"</p>
+				<p class="ch-note">
 					"Choose what new tabs and splits open in "
-					<button class="nb-link" type="button"
+					<button class="ch-link" type="button"
 						on:click={|app: &mut Tern, _| prefs::open(app, Some(prefs::Page::General))}>
 						"Settings › General"
 					</button>
@@ -231,12 +231,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, entries: Vec<Entry>) -> C
 		.enumerate()
 		.map(|(i, entry)| {
 			let t = ui!(ui, r.list =>
-				<button class="nb-item" type="button" role="option" aria-selected="false"
+				<button class="ch-item" type="button" role="option" aria-selected="false"
 					tabindex="-1" title={entry.title.clone()}
 					on:click={move |app: &mut Tern, _| choose(app, id, i)}>
-					<span ref=icon class="nb-icon" aria-hidden="true"/>
-					<span class="nb-name">{entry.name.clone()}</span>
-					<span ref=key class="kbd nb-key" aria-hidden="true"/>
+					<span ref=icon class="ch-icon" aria-hidden="true"/>
+					<span class="ch-name">{entry.name.clone()}</span>
+					<span ref=key class="kbd ch-key" aria-hidden="true"/>
 				</button>
 			);
 			ui.set_attr(t.root, "id", tile_id(id, i));

@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 - Tern no longer crashes when you hover or Ctrl/⌘-point at text next to a non-breaking or full-width space
 - Closing a session or block note no longer deletes its saved text
 - Park pane (⌃⇧↓) works on rendered Markdown blocks
+- Notebook code cells no longer show blank
 - Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
 - Browser blocks no longer look blurred while another pane has focus
