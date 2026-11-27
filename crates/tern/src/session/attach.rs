@@ -2447,7 +2447,7 @@ impl Session {
 		h.prefs = None;
 		let name = h.name.clone();
 		let address = h.address().to_owned();
-		self.melt |= local;
+		self.power_off |= local;
 		self.attached.presence.remove(&host);
 		if local {
 			// A browser tab always attaches as the first window.

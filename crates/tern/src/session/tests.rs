@@ -1147,16 +1147,16 @@ fn moving_a_space_reorders_the_switcher_and_keeps_the_current_one() {
 }
 
 #[test]
-fn only_closing_the_shown_space_melts_the_window() {
+fn only_closing_the_shown_space_powers_the_window_off() {
 	let mut s = session();
 	let shown = s.space;
 	let other = s.new_space(Some(String::from("other")));
 	s.switch_space(shown);
 	s.close_space(other);
-	assert!(!s.melt, "a space out of sight closes in place");
+	assert!(!s.power_off, "a space out of sight closes in place");
 	assert_eq!(s.space, shown);
 	s.close_space(shown);
-	assert!(s.melt);
+	assert!(s.power_off);
 }
 
 /// The `session_ended` events since the last look: (session, shown).

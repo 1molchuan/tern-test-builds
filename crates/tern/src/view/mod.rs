@@ -103,7 +103,6 @@ pub mod lightbox;
 pub mod link;
 #[cfg(desktop)]
 pub mod managed;
-pub mod melt;
 pub mod menus;
 pub mod monochrome;
 #[cfg(native)]
@@ -141,6 +140,7 @@ pub mod picture;
 pub mod pip;
 pub mod place;
 pub mod plugins;
+pub mod power_off;
 pub mod prefs;
 pub mod procs;
 pub mod profiler;
@@ -902,9 +902,9 @@ impl Tern {
 		stencil_kit::add_sheets(&mut ui, stencil_surface::SHEETS);
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
-		// The renderer builds the melt's pipeline with the first frame, not
-		// with the first melt.
-		melt::filter();
+		// The renderer builds the power-off's pipeline with the first frame,
+		// not with the first power-off.
+		power_off::filter();
 		let git = git::Git::default();
 		#[cfg(unix)]
 		let home = session.private_home();
@@ -1063,17 +1063,18 @@ impl Tern {
 	}
 
 	/// Re-renders every view from the session and shows queued toasts and
-	/// clipboard writes; waits a frame while the melt captures the last
-	/// one ([`melt::hold`]).
+	/// clipboard writes; waits a frame while the power-off captures the
+	/// last one ([`power_off::hold`]).
 	pub fn render(&mut self) {
 		let _span = tracing::trace_span!("view_render").entered();
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		clawdi::changed(self);
 		// Blocks closed since: what scripts did with them goes.
 		automation::forget_gone(self);
-		// Before the melt: closing the session shown melts the window.
+		// Before the power-off: closing the session shown powers the window
+		// off.
 		self.session.close_empty_spaces();
-		if melt::hold(self) {
+		if power_off::hold(self) {
 			return;
 		}
 		self.wakes.screens_stale = false;
@@ -1435,7 +1436,7 @@ impl Tern {
 		let _span = tracing::trace_span!("screens").entered();
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		clawdi::changed(self);
-		if melt::hold(self) {
+		if power_off::hold(self) {
 			return;
 		}
 		self.wakes.screens_stale = false;

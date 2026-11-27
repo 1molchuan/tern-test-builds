@@ -105,7 +105,7 @@ fn modules() -> Vec<(String, String)> {
 		("turbulence", include_str!("../src/shaders/turbulence.wgsl").to_owned()),
 		("model", include_str!("../../model/src/shaders/model.wgsl").to_owned()),
 		("model background", include_str!("../../model/src/shaders/background.wgsl").to_owned()),
-		("melt filter", filter(FILTER, include_str!("../../tern/src/view/melt.wgsl"))),
+		("power-off filter", filter(FILTER, include_str!("../../tern/src/view/power_off.wgsl"))),
 		("monochrome filter", filter(FILTER, include_str!("../../tern/src/view/monochrome.wgsl"))),
 		("outline filter", filter(FILTER, include_str!("../../clawdi/src/render/outline.wgsl"))),
 	] {

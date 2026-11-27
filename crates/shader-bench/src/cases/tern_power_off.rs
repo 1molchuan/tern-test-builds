@@ -1,8 +1,9 @@
-//! Tern's melt screen transition (`crates/tern/src/view/melt.wgsl`): the
-//! filter registered as `melt.rs` does, composed as
-//! `stencil_effects::screen` composes a filter transition (a knockout layer
-//! and the captured frame's layer, both through the filter) over the whole
-//! window at scale 2, at several points of the timeline.
+//! Tern's power-off screen transition
+//! (`crates/tern/src/view/power_off.wgsl`): the filter registered as
+//! `power_off.rs` does, composed as `stencil_effects::screen` composes a
+//! filter transition (a knockout layer and the captured frame's layer, both
+//! through the filter) over the whole window at scale 2, at each stage of
+//! the timeline.
 
 use std::sync::LazyLock;
 
@@ -17,15 +18,12 @@ use crate::harness::Case;
 const SIZE: [u32; 2] = [2560, 1600];
 const SCALE: f32 = 2.0;
 
-/// `melt::STRIP`.
-const STRIP: f32 = 5.0;
-
-/// The melt's filter, registered as `melt::filter` does.
-fn melt() -> FilterKind {
+/// The power-off's filter, registered as `power_off::filter` does.
+fn power_off() -> FilterKind {
 	static KIND: LazyLock<FilterKind> = LazyLock::new(|| {
 		register_filter(FilterDesc {
-			label:   "tern melt",
-			wgsl:    include_str!("../../../tern/src/view/melt.wgsl").into(),
+			label:   "tern power-off",
+			wgsl:    include_str!("../../../tern/src/view/power_off.wgsl").into(),
 			margin:  |_| 0.0,
 			passes:  1,
 			spatial: None,
@@ -34,29 +32,34 @@ fn melt() -> FilterKind {
 	*KIND
 }
 
-/// This module's cases.
+/// This module's cases: `power_off::Beam`s (width, height, white, alpha,
+/// glow, dim) from each stage.
 pub fn cases() -> Vec<Case> {
-	[("early", 0.15, 1), ("stagger", 0.3, 2), ("mid", 0.55, 3), ("late", 0.85, 0xdead_beef)]
-		.into_iter()
-		.map(|(name, progress, seed)| {
-			Case::scene(&format!("tern_melt.{name}"), SIZE, move |_, _| scene(progress, seed))
-				.scale(SCALE)
-		})
-		.collect()
+	[
+		("squeeze", [1.0, 0.3, 0.2, 1.0, 0.0, 0.6]),
+		("band", [1.0, 0.02, 0.9, 1.0, 0.8, 0.83]),
+		("line", [0.4, 0.0, 1.0, 1.0, 1.0, 0.85]),
+		("dot", [0.0, 0.0, 1.0, 0.5, 0.5, 0.4]),
+	]
+	.into_iter()
+	.map(|(name, beam)| {
+		Case::scene(&format!("tern_power_off.{name}"), SIZE, move |_, _| scene(beam)).scale(SCALE)
+	})
+	.collect()
 }
 
-/// `melt::filter_params`.
-fn params(progress: f32, seed: u32) -> Filter {
-	let v = vec![[progress, STRIP, (seed & 0xffff) as f32, (seed >> 16) as f32]];
-	Filter::Custom { kind: melt(), params: v.into(), aux: None, shape: None }
+/// `power_off::Beam::params`.
+fn params([width, height, white, alpha, glow, dim]: [f32; 6]) -> Filter {
+	let v = vec![[width, height, white, alpha], [glow, dim, 0.0, 0.0]];
+	Filter::Custom { kind: power_off(), params: v.into(), aux: None, shape: None }
 }
 
 /// What the window shows next, the knockout of the captured frame and the
 /// frame itself, as `screen::compose` draws them.
-fn scene(progress: f32, seed: u32) -> Scene {
+fn scene(beam: [f32; 6]) -> Scene {
 	let (w, h) = (SIZE[0] as f32 / SCALE, SIZE[1] as f32 / SCALE);
 	let bounds = Rect::new(0.0, 0.0, w, h);
-	let filters = vec![params(progress, seed)];
+	let filters = vec![params(beam)];
 	let mut scene = Scene::new();
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(0.15, 0.2, 0.3, 1.0)));
 	let mut knockout = Layer::new(bounds);

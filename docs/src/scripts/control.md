@@ -95,7 +95,7 @@ inactive features may be `null` or empty.
 | `font`, `ui_font`, `font_family`, `face`, `faces` | Terminal and interface font sizes, requested family and resolved faces by style. |
 | `inbox`, `hosts`, `prefs`, `peek`, `pips`, `pip_commits`, `files` | Feature-specific state. |
 | `file_blocks`, `task_manager_blocks`, `screen_blocks`, `sqlite_blocks`, `board_blocks`, `profile_blocks` | Block-specific state. |
-| `quicklook`, `lightbox`, `term_link`, `account`, `melt` | Preview, link, Stencil account and screen-effect state. |
+| `quicklook`, `lightbox`, `term_link`, `account`, `screen_effect` | Preview, link, Stencil account and screen-effect state. |
 | `git_blocks`, `notebook_blocks`, `carly` | Desktop-only block and assistant state; absent on web and iOS. |
 | `update` | Update state; absent on iOS. |
 

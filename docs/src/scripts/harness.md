@@ -67,9 +67,9 @@ record stop
 ```
 
 State: `viewport` reports size and scale; `panes` reports terminal dimensions.
-`melt` reports a playing screen effect and its progress. There is no general
-animation-clock or screenshot field in `tern ctl state`; use `stats` for
-clock information and the capture's reply for its paths.
+`screen_effect` reports a playing screen effect and its progress. There is no
+general animation-clock or screenshot field in `tern ctl state`; use `stats`
+for clock information and the capture's reply for its paths.
 
 ## Pointer and scrolling
 

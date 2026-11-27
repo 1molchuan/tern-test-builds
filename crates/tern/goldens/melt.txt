@@ -1,7 +1,0 @@
-# Closing the session melts the window's last frame down in strips over
-# what comes next (the empty panel), frozen mid-melt.
-ready
-run "git log --oneline --decorate --graph -12 --color=always"
-melt 0.45
-freeze-anims
-shot melt

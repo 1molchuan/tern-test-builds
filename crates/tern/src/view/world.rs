@@ -269,12 +269,12 @@ pub enum World {
 	/// ([`super::park::Op`]).
 	#[op(flatten)]
 	Park(super::park::Op),
-	/// Closes the current session, playing that much of the melt over its
-	/// last frame (0–1, default 1).
+	/// Closes the current session, playing that much of the power-off over
+	/// its last frame (0–1, default 1).
 	///
-	/// `freeze-anims` after it holds the frame mid-melt.
-	#[op("melt [{progress}]")]
-	Melt(Option<super::melt::Progress>),
+	/// `freeze-anims` after it holds the frame mid-way.
+	#[op("power-off [{progress}]")]
+	PowerOff(Option<super::power_off::Progress>),
 	/// Plays a GPU hang: the window's device, renamed to the adapter given,
 	/// hung on a command buffer (`GpuPolicy::hung`). Headless sessions keep
 	/// the record in memory.
@@ -835,8 +835,9 @@ impl scenario::World for World {
 				let on = |app: &Tern| Awaiting::clock(super::park::ready(app));
 				return Ok(Settle::Await { on, then: SETTLED_MS });
 			},
-			Self::Melt(progress) => {
-				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
+			Self::PowerOff(progress) => {
+				let progress = progress.unwrap_or(super::power_off::Progress::END);
+				return Ok(super::power_off::run(app, progress));
 			},
 			Self::CrashPane(pane) => {
 				let pane = pane.or_else(|| s.focus_id()).ok_or_else(|| {
@@ -2247,10 +2248,10 @@ impl Tern {
 			"files": self.files_state(),
 			"file_blocks": file_blocks,
 			"pip_commits": self.pip.commits(),
-			"melt": stencil_effects::screen::playing(&self.ui).map(|(effect, progress)| {
+			"screen_effect": stencil_effects::screen::playing(&self.ui).map(|(effect, progress)| {
 				let effect = match effect {
 					ScreenTransition::Fade => "fade",
-					ScreenTransition::Filter(f) if f.kind == super::melt::filter() => "melt",
+					ScreenTransition::Filter(f) if f.kind == super::power_off::filter() => "power-off",
 					ScreenTransition::Filter(_) => "filter",
 				};
 				json!({ "effect": effect, "progress": progress })

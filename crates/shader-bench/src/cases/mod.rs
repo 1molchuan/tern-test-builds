@@ -22,8 +22,8 @@ mod research_canvas;
 mod research_reel;
 mod research_slate;
 mod smoke;
-mod tern_melt;
 mod tern_monochrome;
+mod tern_power_off;
 mod ui_shader;
 
 use crate::harness::Case;
@@ -53,8 +53,8 @@ pub fn all() -> Vec<Case> {
 		research_reel::cases(),
 		research_slate::cases(),
 		smoke::cases(),
-		tern_melt::cases(),
 		tern_monochrome::cases(),
+		tern_power_off::cases(),
 		ui_shader::cases(),
 	]
 	.into_iter()

@@ -212,10 +212,10 @@ pub struct Session {
 	attached:              attach::Attached,
 	/// What panes did out of sight, newest first ([`crate::inbox`]).
 	pub inbox:             crate::inbox::Inbox,
-	/// The next render plays the melt over the window's last frame
-	/// ([`crate::view::melt`]): the current session closed, or the daemon
-	/// went away.
-	pub melt:              bool,
+	/// The next render plays the power-off over the window's last frame
+	/// ([`crate::view::power_off`]): the current session closed, or the
+	/// daemon went away.
+	pub power_off:         bool,
 	/// Origin of the surface clock; `None` (ephemeral sessions) keeps it
 	/// at 0 so headless runs stay deterministic.
 	clock_origin:          Option<Instant>,
@@ -681,7 +681,7 @@ impl Session {
 			names,
 			attached: attach::Attached::default(),
 			inbox: crate::inbox::Inbox::new(!ephemeral),
-			melt: false,
+			power_off: false,
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
 			pulls: crate::pulls::Pulls::default(),
@@ -2862,17 +2862,17 @@ impl Session {
 	}
 
 	/// Closes space `id` and ends its tabs' and parked panes' programs.
-	/// Closing the current space melts the window ([`Self::melt`]) and goes
-	/// back to the space the window showed before it ([`Self::came_from`]),
-	/// else to the next one in the list (else the previous); closing the
-	/// only space leaves it open and empty. Another space goes without a
-	/// melt: the window shows the same. A space that goes tells the
-	/// window's plugins (`session_ended`).
+	/// Closing the current space powers the window off ([`Self::power_off`])
+	/// and goes back to the space the window showed before it
+	/// ([`Self::came_from`]), else to the next one in the list (else the
+	/// previous); closing the only space leaves it open and empty. Another space
+	/// goes without a power-off: the window shows the same. A space that goes
+	/// tells the window's plugins (`session_ended`).
 	pub fn close_space(&mut self, id: u64) {
 		let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
 			return;
 		};
-		self.melt |= self.space == id;
+		self.power_off |= self.space == id;
 		while let Some(&index) = self.space_tabs(id).last() {
 			self.drop_tab(index);
 		}
