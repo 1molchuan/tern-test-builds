@@ -23,6 +23,14 @@ rustflags = [
 [target.'cfg(any(target_os = "linux", target_os = "android"))']
 rustflags = ["-C", "force-frame-pointers=yes"]
 
+# One macOS deployment target for Rust and C. rustc defaults to 11.0 on
+# aarch64, but cc-rs (onig_sys, zstd-sys, …) falls back to the Xcode SDK's
+# DefaultDeploymentTarget, i.e. the host OS (27.2), and the linker then warns
+# once per C object "built for newer 'macOS' version than being linked". An
+# exported MACOSX_DEPLOYMENT_TARGET still wins (no `force`).
+[env]
+MACOSX_DEPLOYMENT_TARGET = "11.0"
+
 [build]
 # Freshness by content checksum instead of mtime: concurrent agent sessions,
 # git operations, and no-op formatter rewrites stop invalidating artifacts
