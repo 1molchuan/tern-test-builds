@@ -1095,8 +1095,10 @@ impl CodeState {
 		numbers
 	}
 
-	/// Takes `text`: changed lines lose their spans. The first line that
-	/// changed (the new end when lines only went), `None` for the same text.
+	/// Takes `text`: changed lines keep only the spans over the start they
+	/// share with their old text until the highlight lands, so a line growing
+	/// as it streams keeps its colors. The first line that changed (the new
+	/// end when lines only went), `None` for the same text.
 	fn set_text(&mut self, text: &str) -> Option<usize> {
 		if &*self.text == text {
 			return None;
@@ -1115,10 +1117,9 @@ impl CodeState {
 		let ranges = unsafe { ranges.assume_init() };
 		let mut first = None;
 		for (i, range) in ranges.iter().enumerate() {
-			let unchanged = self
-				.ranges
-				.get(i)
-				.is_some_and(|old| self.text[old.clone()] == text[range.clone()]);
+			let new = &text[range.clone()];
+			let old = self.ranges.get(i).map(|r| &self.text[r.clone()]);
+			let unchanged = old == Some(new);
 			if !unchanged {
 				first.get_or_insert(i);
 			}
@@ -1126,8 +1127,11 @@ impl CodeState {
 				Some(_) if unchanged => {},
 				Some(line) => {
 					self.rev += 1;
-					line.spans = None;
 					line.rev = self.rev;
+					if let Some(spans) = &mut line.spans {
+						let kept = old.map_or(0, |old| text::common_prefix(old, new));
+						spans.retain(|(_, r)| r.end <= kept);
+					}
 				},
 				None => {
 					self.rev += 1;

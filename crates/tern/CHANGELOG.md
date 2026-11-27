@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's composer bar no longer shows the branch twice after you restart omp in the same pane
+- A file an agent writes no longer flashes between plain and colored text while a long line streams in
 
 #### Remote
 

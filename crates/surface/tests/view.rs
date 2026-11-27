@@ -1010,6 +1010,27 @@ fn a_long_code_block_highlights_only_what_its_rows_reach_until_scrolled() {
 	assert!(!with_class(&pane, "tk-keyword").is_empty(), "colored once the rows reached them");
 }
 
+#[test]
+fn a_code_line_growing_as_it_streams_keeps_its_colors() {
+	// A streamed file (a Write tool's preview) arrives again as its last line
+	// grows: what the line showed stays colored until the new highlight lands.
+	let line = |n: usize| (0..n).map(|i| format!("let x{i} = {i};")).collect::<Vec<_>>().join(" ");
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "c", "k": "code", "p": {"text": line(3), "lang": "rust"}})]);
+	stencil_highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert_eq!(with_class(&pane, "tk-keyword").len(), 3, "highlighted");
+
+	pane.frame(json!([["set", "c", {"text": line(4)}]]));
+	pane.sync();
+	assert_eq!(with_class(&pane, "tk-keyword").len(), 3, "the line kept its colors");
+	stencil_highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert_eq!(with_class(&pane, "tk-keyword").len(), 4, "its new part colored once highlighted");
+}
+
 /// Raw/Pseudo fixtures include inspector replay, selection/seek,
 /// color off, settled live state and incremental/uncompiled no-history.
 fn shell_presentation(frame: usize) -> Value {

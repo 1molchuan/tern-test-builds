@@ -272,6 +272,16 @@ pub fn cells(s: &str) -> usize {
 	s.chars().map(segment::char_width).sum()
 }
 
+/// Bytes `a` and `b` share from their start, on a character boundary: what
+/// a changed text kept of the last (a reply typing on, a streamed code line).
+pub fn common_prefix(a: &str, b: &str) -> usize {
+	if b.starts_with(a) {
+		return a.len();
+	}
+	let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+	b.floor_char_boundary(same)
+}
+
 /// The spans' text joined.
 pub fn plain(spans: &[Span]) -> String {
 	spans.iter().map(|s| s.t.as_str()).collect()

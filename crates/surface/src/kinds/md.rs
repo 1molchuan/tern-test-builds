@@ -557,21 +557,12 @@ fn typed<A: HasUi>(
 		let kept = if pass.first {
 			source.floor_char_boundary(typing.shown())
 		} else {
-			common_prefix(old, source)
+			text::common_prefix(old, source)
 		};
 		typing.retarget(kept, source.len(), now);
 	}
 	typing.step(source, now, math);
 	typing.shown()
-}
-
-/// Bytes `a` and `b` share from their start, on a character boundary.
-fn common_prefix(a: &str, b: &str) -> usize {
-	if b.starts_with(a) {
-		return a.len();
-	}
-	let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
-	b.floor_char_boundary(same)
 }
 
 /// Steps the typing streams due by now ([`Typing::ready`]): draws more of
