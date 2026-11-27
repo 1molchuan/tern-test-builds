@@ -4,7 +4,7 @@ ready
 surface-play "goldens/fixtures/omp-btw.jsonl" until s:1#161
 wait 300
 shot omp-btw
-hover [data-role='omp.btw.note']
+hover [data-role='omp.btw.note.head']
 wait 700
 shot omp-btw-hover
 move 10 10

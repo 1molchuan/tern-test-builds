@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 
 - omp's call panel (`/live`) shows your voice as a moving wave in the call's color, what it hears as a caption, and a breathing status dot
 - omp's dictation control is a red pill while recording, with a live wave of your voice and the time recorded
+- Only a click on a `/btw` note's question points the composer at it; clicking its answer to read or select it no longer does (needs the latest omp)
 
 #### iOS & Android
 

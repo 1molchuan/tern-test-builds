@@ -728,7 +728,8 @@
 /* ---------- /btw notes: a side question answered where it was asked, apart from the turn. Open,
    an accent-washed card: `btw` and the question over the answers, a follow-up under a hairline,
    copy and × fading in on hover; the note the composer talks to rings in the accent. Folded,
-   one quiet line. A click anywhere on it is omp's (point the composer at it, reopen it). */
+   one quiet line. A click on the head points the composer at it (the head lights the ring);
+   folded, a click on the line reopens it. */
 .sf-col:is([data-role='omp.btw.note'], [data-role='omp.btw.note.active']) {
 	position: relative;
 	gap: 8px;
@@ -739,7 +740,7 @@
 	transition: box-shadow 0.15s var(--ease);
 	animation: omp-arrive 0.28s var(--out) backwards;
 }
-.sf-col[data-role='omp.btw.note']:hover {
+.sf-col[data-role='omp.btw.note']:has(> .sf-row[data-role='omp.btw.note.head']:hover) {
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
 	transition-duration: 0s;
 }
