@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
 
+#### Plugins
+
+- `actions.outside` fires for a modal overlay's own nodes, so a press on its backdrop can close it
+
 #### Remote
 
 - In a WSL pane on a remote Windows host, file links open the file instead of an empty one in a folder that doesn't exist, and the Files pane shows the pane's folder
