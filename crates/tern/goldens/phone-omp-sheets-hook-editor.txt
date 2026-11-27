@@ -1,5 +1,5 @@
 # An extension's multi-line editor (the commit hook) on an iPhone, full height on the keyboard in the
-# composer's place, the status strip hidden under it: Cancel · Commit message · Submit (the white
+# composer's place: Cancel · Commit message · Submit (the white
 # pill) in the head, the staged files as a bar ('3 staged · replay.rs, session.rs, omp.rs', Files ▾),
 # the subject's 'Subject 41/72' counter, the message in a native editor at 17pt, and chips inserting
 # the files' names above the keyboard; no Open in editor. Then the files bar opened to the full paths.

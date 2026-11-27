@@ -489,11 +489,6 @@ html.tn-phone {
 		}
 	}
 
-	/* ---------- hooks: the dock under a hook sheet shows nothing else (the status strip hides) */
-	.sf-dock.ph-hook [data-role='omp.status.host'] {
-		display: none;
-	}
-
 	/* ---------- hook prompt: docked on the keyboard. Title, timer pill and Cancel in the head; the field
 	   full width with a clear button, the whole error wrapping under it; Submit a white pill. */
 	.sf-region.sf-dock .sf-col[data-role='omp.overlay.hook-input'] {

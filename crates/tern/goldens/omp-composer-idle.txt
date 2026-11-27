@@ -1,4 +1,4 @@
-# Idle dock: the glass composer with its placeholder, thinking chip and send keycap over the status strip with the 9% context ring.
+# Idle dock: the glass composer with its placeholder, thinking chip and send keycap on an empty chat.
 ready
 surface-play "goldens/fixtures/omp-composer-idle.jsonl" until 1
 wait 700
