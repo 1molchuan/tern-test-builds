@@ -14,7 +14,10 @@
 //! would copy the whole table instead, sized for this process's highest
 //! descriptor rounded up to a power of two, which neither closing
 //! descriptors nor `exec` shrinks: with thousands of panes open every shell
-//! would carry half a megabyte of it. Older kernels get the full copy.
+//! would carry half a megabyte of it. Older kernels, without `close_range`
+//! (asked once), get the full copy at the clone: `unshare(2)` can't stand
+//! in for it, since `PRoot` voids the call and reports success, and the
+//! child then closed this process's own descriptors.
 //!
 //! Elsewhere the child is forked and closes every descriptor above the
 //! standard three itself (macOS lists them with `proc_pidinfo`).
@@ -27,7 +30,10 @@
 #[cfg(target_os = "linux")]
 use std::{
 	ffi::c_void,
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{
+		LazyLock,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 use std::{
 	ffi::{CString, OsStr, OsString},
@@ -439,10 +445,15 @@ struct Plan {
 	cwd:      CString,
 	/// The open-file limit to start the program with.
 	limit:    Option<libc::rlimit>,
-	/// The pseudoterminal's slave, by name: the child opens it after giving
-	/// up the descriptor table it shares.
+	/// The pseudoterminal's slave, by name: the child opens it once its
+	/// descriptor table is its own.
 	#[cfg(target_os = "linux")]
 	tty:      CString,
+	/// Whether the child starts on this process's descriptor table
+	/// (`CLONE_FILES`), to give it up with `close_range`, rather than on a
+	/// copy of it.
+	#[cfg(target_os = "linux")]
+	shares:   bool,
 	/// The pseudoterminal's slave, open in the forked child.
 	#[cfg(not(target_os = "linux"))]
 	slave:    RawFd,
@@ -520,6 +531,8 @@ impl Plan {
 			limit: limit(),
 			#[cfg(target_os = "linux")]
 			tty: slave_name(master)?,
+			#[cfg(target_os = "linux")]
+			shares: close_range_unshares(),
 			#[cfg(not(target_os = "linux"))]
 			slave: slave.as_raw_fd(),
 			#[cfg(not(target_os = "linux"))]
@@ -627,7 +640,7 @@ unsafe fn prepare(plan: &mut Plan) -> Failure {
 		libc::sigemptyset(&raw mut none);
 		libc::sigprocmask(libc::SIG_SETMASK, &raw const none, ptr::null_mut());
 		#[cfg(target_os = "linux")]
-		if !unshare_descriptors() {
+		if !unshare_descriptors(plan.shares) {
 			return Failure::now(Step::Descriptors);
 		}
 		if libc::setsid() == -1 {
@@ -680,31 +693,43 @@ unsafe fn prepare(plan: &mut Plan) -> Failure {
 	}
 }
 
-/// Gives up the descriptor table the child shares with this process for a
-/// private one holding only the standard three; false when it could not.
+/// Leaves the child a descriptor table of its own holding only the
+/// standard three: trades the one it `shares` with this process for it,
+/// else closes the rest of its copy; false when it could not.
 ///
 /// # Safety
 /// Only in the cloned child before `exec`.
 #[cfg(target_os = "linux")]
-unsafe fn unshare_descriptors() -> bool {
+unsafe fn unshare_descriptors(shares: bool) -> bool {
 	let first: libc::c_uint = 3;
 	// SAFETY: system calls only, on descriptors of the child's own (once
 	// unshared) table.
 	unsafe {
-		// Linux 5.9: copies only the descriptors below 3, into a table of
-		// the smallest size.
-		if libc::syscall(libc::SYS_close_range, first, libc::c_uint::MAX, libc::CLOSE_RANGE_UNSHARE)
-			== 0
-		{
-			return true;
-		}
-		// Older kernels: a copy of the whole table, closed one by one.
-		if libc::unshare(libc::CLONE_FILES) != 0 {
-			return false;
+		if shares {
+			// Copies only the descriptors below 3, into a table of the
+			// smallest size.
+			return libc::syscall(
+				libc::SYS_close_range,
+				first,
+				libc::c_uint::MAX,
+				libc::CLOSE_RANGE_UNSHARE,
+			) == 0;
 		}
 		close_listed();
 		true
 	}
+}
+
+/// Whether the kernel has `close_range` (Linux 5.9, with
+/// `CLOSE_RANGE_UNSHARE`), asked once.
+#[cfg(target_os = "linux")]
+fn close_range_unshares() -> bool {
+	static THERE: LazyLock<bool> = LazyLock::new(|| {
+		// SAFETY: closes the descriptor numbered `c_uint::MAX`, which no
+		// table holds: nothing.
+		unsafe { libc::syscall(libc::SYS_close_range, libc::c_uint::MAX, libc::c_uint::MAX, 0) == 0 }
+	});
+	*THERE
 }
 
 /// Closes every descriptor above the standard three that `/proc/self/fd`
@@ -813,8 +838,8 @@ unsafe fn close_descriptors(plan: &mut Plan) {
 	}
 }
 
-/// Starts the child (Linux): a clone sharing memory and descriptors until
-/// it unshares them and execs, while this thread waits.
+/// Starts the child (Linux): a clone sharing memory (and descriptors, when
+/// it can give them up) until it execs, while this thread waits.
 ///
 /// # Errors
 /// When no process can be created, or the child failed a step.
@@ -839,15 +864,16 @@ fn launch(plan: &mut Plan) -> Result<libc::pid_t, String> {
 	let stack = Stack::new().map_err(failed)?;
 	let pid = {
 		let _blocked = Blocked::all();
+		let files = if plan.shares { libc::CLONE_FILES } else { 0 };
 		// SAFETY: `entry` runs on `stack` (alive until the child execs or
 		// exits, which `CLONE_VFORK` waits for) and only reads `plan` and
-		// makes system calls; until it unshares the descriptor table it
+		// makes system calls; until its descriptor table is its own it
 		// touches no descriptor.
 		match unsafe {
 			libc::clone(
 				entry,
 				stack.top(),
-				libc::CLONE_VM | libc::CLONE_VFORK | libc::CLONE_FILES | libc::SIGCHLD,
+				libc::CLONE_VM | libc::CLONE_VFORK | files | libc::SIGCHLD,
 				ptr::from_mut(plan).cast(),
 			)
 		} {
