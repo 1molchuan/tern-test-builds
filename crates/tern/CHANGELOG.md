@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.37
+
 ### Added
 
 - **Program resume**: editors, coding agents and other tools that support it (omp included) come back where they were after a crash, reboot or restart
