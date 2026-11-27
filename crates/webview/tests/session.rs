@@ -104,6 +104,7 @@ fn webview_command_reports_to_the_element_with_the_web_view() {
 			"pageZoom": 1.0,
 			"tilted": false,
 			"holes": [],
+			"occluders": [],
 			"frozen": false,
 			"standIn": false,
 			"covered": false,
