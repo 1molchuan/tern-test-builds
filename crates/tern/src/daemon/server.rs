@@ -153,6 +153,8 @@ mod shared_hosts;
 mod sqlite;
 #[cfg(unix)]
 mod successor;
+#[cfg(target_os = "macos")]
+pub(super) use successor::reaping;
 mod tray;
 mod watch;
 mod windows;
@@ -773,6 +775,12 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		End::Stopped(signal) => signal,
 		End::Idle | End::Failed | End::Orphaned => None,
 	};
+	// A stop takes down the old daemons still reaping the programs they
+	// handed on, too.
+	#[cfg(target_os = "macos")]
+	if process && matches!(end, End::Stopped(_)) {
+		successor::end_reapers(socket);
+	}
 	tracing::info!(
 		kind = match end {
 			End::Idle => "idle",

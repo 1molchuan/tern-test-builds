@@ -315,10 +315,34 @@ impl Drop for StopsServing<'_> {
 	}
 }
 
+/// The descriptors process `pid` holds above the standard three.
+#[cfg(target_os = "macos")]
+pub(super) fn descriptors_above_stdio(pid: u32) -> Vec<i32> {
+	let entry = std::mem::size_of::<libc::proc_fdinfo>();
+	let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(256);
+	let room = libc::c_int::try_from(256 * entry).expect("room");
+	// SAFETY: `fds` has room for `room` bytes, which `proc_pidinfo` fills at
+	// most.
+	let filled = unsafe {
+		libc::proc_pidinfo(
+			libc::c_int::try_from(pid).expect("a pid"),
+			libc::PROC_PIDLISTFDS,
+			0,
+			fds.as_mut_ptr().cast(),
+			room,
+		)
+	};
+	// SAFETY: `proc_pidinfo` wrote `filled` bytes of whole entries.
+	unsafe { fds.set_len(usize::try_from(filled).unwrap_or(0) / entry) };
+	fds.iter().map(|f| f.proc_fd).filter(|&fd| fd > 2).collect()
+}
+
 /// A daemon handing itself on to a new daemon process of the build keeps
-/// every program running: the old process exits, the socket answers from
-/// the new one, and the counter goes on in the same process, its screen
-/// and scrollback with it.
+/// every program running: the socket answers from the new one, and the
+/// counter goes on in the same process, its screen and scrollback with it.
+/// The old process exits, on macOS once the program it started ended: it
+/// stays its parent, holding nothing, so the program keeps the permissions
+/// macOS privacy gave Tern.
 #[test]
 fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	let mut d = daemon("hand-on");
@@ -337,8 +361,21 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	client
 		.upgrade(&checkout::tern(), Handover::Successor)
 		.expect("the daemon hands itself on");
-	let old = d.child.wait().expect("the old daemon's end");
-	assert!(old.success(), "the old daemon exits once handed on: {old:?}");
+	#[cfg(not(target_os = "macos"))]
+	{
+		let old = d.child.wait().expect("the old daemon's end");
+		assert!(old.success(), "the old daemon exits once handed on: {old:?}");
+	}
+	#[cfg(target_os = "macos")]
+	{
+		let old = d.child.id();
+		eventually("the old daemon letting go of everything", || {
+			descriptors_above_stdio(old).is_empty().then_some(())
+		});
+		assert!(d.child.try_wait().expect("the old daemon").is_none(), "it reaps");
+		let parent = stencil_sys::process::bsd_info(program).map(|info| info.pbi_ppid);
+		assert_eq!(parent, Some(old), "the program it started is still its child");
+	}
 
 	let (client, welcome) = connect(&d.socket);
 	assert_eq!(welcome.layout.as_deref(), Some("{\"layout\":1}"), "the structure goes along");
@@ -352,6 +389,37 @@ fn a_daemon_handing_itself_on_to_a_new_process_keeps_its_programs_running() {
 	let now = last_tick(&text);
 	wait_for(&mut term, "the counter going on", |t| last_tick(t) > now + 10);
 	assert!(stencil_sys::process::alive(program), "the program was not restarted");
+
+	#[cfg(target_os = "macos")]
+	{
+		signal(program, Signal::Kill).expect("ends the program");
+		eventually("the new daemon telling the program ended", || {
+			let inspect = client.inspect().ok()?;
+			inspect
+				.panes
+				.iter()
+				.find(|p| p.pane == id)
+				.is_none_or(|p| p.exited.is_some())
+				.then_some(())
+		});
+		let old = eventually("the old daemon's end", || d.child.try_wait().expect("the old daemon"));
+		assert!(old.success(), "the old daemon exits once its program ended: {old:?}");
+		assert!(!stencil_sys::process::alive(program), "the old daemon reaped it: no zombie");
+	}
+}
+
+/// A daemon handing itself on with no program running exits at once.
+#[test]
+fn a_daemon_handing_itself_on_with_no_programs_exits_at_once() {
+	let mut d = daemon("hand-on-idle");
+	let _stops = StopsServing(&d.socket);
+	let (client, _) = connect(&d.socket);
+	client
+		.upgrade(&checkout::tern(), Handover::Successor)
+		.expect("the daemon hands itself on");
+	let old = d.child.wait().expect("the old daemon's end");
+	assert!(old.success(), "the old daemon exits once handed on: {old:?}");
+	connect(&d.socket);
 }
 
 #[test]

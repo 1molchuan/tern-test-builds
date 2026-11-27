@@ -30,6 +30,8 @@ use stencil_tern::{
 	settings::Settings,
 };
 
+#[cfg(target_os = "macos")]
+use crate::daemon::descriptors_above_stdio;
 use crate::{checkout, daemon::StopsServing};
 
 /// A daemon on its own socket, killed when dropped.
@@ -588,11 +590,16 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	assert_eq!(restarted["failed"], 0, "{restarted}");
 	assert_eq!(restarted["kept"], Value::Null, "{restarted}");
 	// `tern restart` has reconnected to the installed image. macOS starts
-	// a successor for its code identity; other Unix daemons exec in place.
+	// a successor for its code identity, the original daemon holding
+	// nothing but reaping the program it started; other Unix daemons exec
+	// in place.
 	#[cfg(target_os = "macos")]
 	{
-		let old = eventually("the original daemon to exit", || d.child.try_wait().expect("waits"));
-		assert!(old.success(), "the original daemon handed off cleanly: {old}");
+		let old = d.child.id();
+		eventually("the original daemon to let go of everything", || {
+			descriptors_above_stdio(old).is_empty().then_some(())
+		});
+		assert!(d.child.try_wait().expect("waits").is_none(), "it reaps its program");
 	}
 	#[cfg(not(target_os = "macos"))]
 	assert!(d.child.try_wait().expect("waits").is_none(), "the same process runs on");

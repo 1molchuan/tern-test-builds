@@ -917,8 +917,13 @@ impl Client {
 		let (Some(socket), Ok(exe)) = (super::socket_path(), std::env::current_exe()) else {
 			return false;
 		};
+		// An old daemon reaping its programs as the agent's process keeps
+		// launchd from starting another: a restart spawns the daemon again.
 		agent_serves(&exe, &socket)
-			&& stencil_platform::agent_process(&super::AGENT).is_ok_and(|running| running != Some(pid))
+			&& stencil_platform::agent_process(&super::AGENT).is_ok_and(|running| {
+				running != Some(pid)
+					&& !running.is_some_and(|agent| super::server::reaping(&socket, agent))
+			})
 	}
 
 	/// Whether this client's daemon process holds another code identity than

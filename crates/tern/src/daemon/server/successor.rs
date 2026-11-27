@@ -13,6 +13,22 @@
 //! not. The programs it did not start are not its children: the system
 //! tells it that one ended, not how (`stencil_term::Terminal::adopt`).
 //!
+//! # Reaping (macOS)
+//!
+//! macOS privacy answers for a program as the process responsible for it,
+//! which it inherits from its parent: the daemon that started it
+//! (`stencil_os::responsibility`). Once that process exits, the program and
+//! what it starts answer for themselves and lose Tern's permissions (Local
+//! Network, Full Disk Access), and nothing can give them back. So an old
+//! daemon that started programs it handed on stays as a bare reaper
+//! ([`Reaper`]): it holds no descriptor, runs no thread but the one that
+//! waits for those programs, serves nothing and writes nothing, and exits
+//! once they all ended. It marks itself beside the socket ([`reaping`]):
+//! where it was Tern's launch agent, launchd still takes it for the agent's
+//! daemon, so a daemon starting meanwhile is spawned rather than asked of
+//! launchd ([`crate::daemon::client::start_daemon`]), and a daemon told to
+//! stop ends the reapers with it ([`end_reapers`]).
+//!
 //! # Rendezvous
 //!
 //! The old daemon listens on a socket beside the daemon's ([`rendezvous`])
@@ -28,12 +44,13 @@
 //!    among them ([`Handoff::descriptors_mut`]).
 //!
 //! The successor answers [`TAKEN`] once it holds all of it; the old daemon
-//! stops its tray, answers [`GO`] and exits, running nothing more: nothing
-//! hangs up on the programs, whose pseudoterminals the successor holds
-//! open. The successor waits for that connection to close (the old process
-//! is gone) before it starts anything of its own. Until [`GO`] either side
-//! failing leaves the old daemon serving as it was, and the successor
-//! finds the socket taken and exits.
+//! stops its tray, answers [`GO`] and exits (on macOS reaps first, while
+//! programs it started run), running nothing more: nothing hangs up on the
+//! programs, whose pseudoterminals the successor holds open. The successor
+//! waits for that connection to close (the old process is gone, or reaps
+//! holding nothing) before it starts anything of its own. Until [`GO`]
+//! either side failing leaves the old daemon serving as it was, and the
+//! successor finds the socket taken and exits.
 
 use std::{
 	io::{self, Read as _, Write as _},
@@ -80,8 +97,9 @@ const MOST_FDS: u32 = 1 << 16;
 
 impl Daemon {
 	/// Hands every program to a new daemon process of the build at `exe`
-	/// ([module docs](self)) and exits. Returns only when that failed, with
-	/// why, everything as it was.
+	/// ([module docs](self)) and exits, on macOS once the programs it
+	/// started ended ([`Reaper`]). Returns only when that failed, with why,
+	/// everything as it was.
 	pub(super) fn hand_on(&mut self, exe: &str) -> String {
 		let Some((lock, listener)) = self.life.held else {
 			return String::from("this daemon runs inside another program");
@@ -120,13 +138,27 @@ impl Daemon {
 				);
 				// The successor starts its own build's.
 				self.tray.stop();
+				#[cfg(target_os = "macos")]
+				let reaper = Reaper::new(&self.socket, &packed.handoff);
 				stencil_trace::flush();
 				match (&stream).write_all(&[GO]) {
 					// Nothing runs any more here: no destructor hangs up on a
 					// program, and no thread touches what the successor
 					// serves.
-					Ok(()) => std::process::exit(0),
-					Err(error) => format!("the next daemon left: {error}"),
+					Ok(()) => {
+						#[cfg(target_os = "macos")]
+						if let Some(reaper) = reaper {
+							reaper.run();
+						}
+						std::process::exit(0)
+					},
+					Err(error) => {
+						#[cfg(target_os = "macos")]
+						if reaper.is_some() {
+							let _ = std::fs::remove_file(mark(&self.socket, std::process::id()));
+						}
+						format!("the next daemon left: {error}")
+					},
 				}
 			},
 			Err(error) => error,
@@ -134,6 +166,197 @@ impl Daemon {
 		let _ = std::fs::remove_file(&path);
 		self.unpack(packed.children);
 		error
+	}
+}
+
+/// What an old daemon that handed on programs it started keeps to reap
+/// them ([module docs](self#reaping-macos)): their pids, and its mark.
+#[cfg(target_os = "macos")]
+struct Reaper {
+	/// The programs it started that still run.
+	programs: Vec<libc::pid_t>,
+	/// Its mark beside the socket ([`mark`]), removed as it exits.
+	mark:     std::ffi::CString,
+}
+
+#[cfg(target_os = "macos")]
+impl Reaper {
+	/// The reaper for `handoff`'s panes and plugin children this process
+	/// started that still run, marked beside `socket`; `None` (nothing to
+	/// stay for) when it started none, or cannot mark itself.
+	fn new(socket: &Path, handoff: &Handoff) -> Option<Self> {
+		let me = std::process::id();
+		let programs: Vec<libc::pid_t> = handoff
+			.panes
+			.iter()
+			.map(|pane| pane.pid)
+			.chain(handoff.children.iter().map(|child| child.pid))
+			.filter(|&pid| stencil_sys::process::bsd_info(pid).is_some_and(|info| info.pbi_ppid == me))
+			.filter_map(|pid| libc::pid_t::try_from(pid).ok())
+			.collect();
+		if programs.is_empty() {
+			return None;
+		}
+		let started = crate::daemon::process::started(me)?;
+		let path = mark(socket, me);
+		let marked = std::fs::write(&path, started.to_string())
+			.map_err(|error| error.to_string())
+			.and_then(|()| {
+				std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+					.map_err(|error| error.to_string())
+			});
+		match marked {
+			Ok(mark) => {
+				tracing::info!(programs = programs.len(), "daemon reaps the programs it handed on");
+				Some(Self { programs, mark })
+			},
+			Err(error) => {
+				let _ = std::fs::remove_file(&path);
+				tracing::warn!(%error, "cannot mark the daemon reaping its programs; it exits");
+				None
+			},
+		}
+	}
+
+	/// Becomes the bare reaper, the successor serving: every other thread
+	/// stops for good, every descriptor but the standard three closes, stop
+	/// signals end the process again, and it waits for its programs, then
+	/// exits. Nothing it calls from here allocates, locks or logs: a
+	/// stopped thread may hold the allocator's lock.
+	fn run(mut self) -> ! {
+		// SAFETY: asking for the size writes nothing.
+		let listed = unsafe {
+			libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)
+		};
+		let entry = size_of::<libc::proc_fdinfo>();
+		let room = usize::try_from(listed).unwrap_or(0) / entry + 64;
+		let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(room);
+		// SAFETY: the calls below act on this process alone: its threads
+		// (all but this one stop, never to run again, so none touches a
+		// descriptor closed under it or reopens a number), its signal
+		// dispositions, its descriptors (listed into `fds`, allocated
+		// above) and its children.
+		unsafe {
+			stop_other_threads();
+			for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT, libc::SIGCHLD] {
+				libc::signal(signal, libc::SIG_DFL);
+			}
+			let mut all: libc::sigset_t = std::mem::zeroed();
+			libc::sigfillset(&raw mut all);
+			libc::pthread_sigmask(libc::SIG_UNBLOCK, &raw const all, std::ptr::null_mut());
+			let size = libc::c_int::try_from(room * entry).unwrap_or(libc::c_int::MAX);
+			let filled =
+				libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size);
+			let filled = usize::try_from(filled).unwrap_or(0) / entry;
+			if filled > 0 && filled < room {
+				fds.set_len(filled);
+				for info in &fds {
+					if info.proc_fd > 2 {
+						libc::close(info.proc_fd);
+					}
+				}
+			} else {
+				for fd in 3..libc::getdtablesize() {
+					libc::close(fd);
+				}
+			}
+			while !self.programs.is_empty() {
+				let pid = libc::waitpid(-1, std::ptr::null_mut(), 0);
+				if pid > 0 {
+					self.programs.retain(|&p| p != pid);
+				} else if *libc::__error() != libc::EINTR {
+					break;
+				}
+			}
+			libc::unlink(self.mark.as_ptr());
+			libc::_exit(0)
+		}
+	}
+}
+
+/// Suspends every thread of this process but the calling one.
+///
+/// # Safety
+/// The suspended threads never run again: nothing may wait for them or for
+/// a lock one of them may hold.
+#[cfg(target_os = "macos")]
+unsafe fn stop_other_threads() {
+	unsafe extern "C" {
+		/// Mach's `thread_suspend` (`mach/thread_act.h`), which libc does
+		/// not declare.
+		fn thread_suspend(target: libc::thread_act_t) -> libc::kern_return_t;
+		/// This task's port (`mach_task_self()`).
+		static mach_task_self_: libc::mach_port_t;
+	}
+	// SAFETY: as the caller promises; `task_threads` fills `threads` with
+	// `count` thread ports of this task, which stay valid as they are not
+	// deallocated (the process exits before long).
+	unsafe {
+		let me = libc::pthread_mach_thread_np(libc::pthread_self());
+		let mut threads: libc::thread_act_array_t = std::ptr::null_mut();
+		let mut count: libc::mach_msg_type_number_t = 0;
+		if libc::task_threads(mach_task_self_, &raw mut threads, &raw mut count) != 0 {
+			return;
+		}
+		for at in 0..count as usize {
+			let thread = *threads.add(at);
+			if thread != me {
+				thread_suspend(thread);
+			}
+		}
+	}
+}
+
+/// The mark a daemon `pid` reaping its programs beside `socket` leaves:
+/// `<socket>.reaper.<pid>`, holding its start stamp
+/// ([`crate::daemon::process::started`]).
+#[cfg(target_os = "macos")]
+fn mark(socket: &Path, pid: u32) -> PathBuf {
+	socket.with_added_extension(format!("reaper.{pid}"))
+}
+
+/// Whether process `pid` is an old daemon of `socket` reaping its programs
+/// ([`Reaper`]): its mark is there, and it is the process that left it.
+#[cfg(target_os = "macos")]
+pub(in crate::daemon) fn reaping(socket: &Path, pid: u32) -> bool {
+	std::fs::read_to_string(mark(socket, pid))
+		.ok()
+		.and_then(|stamp| stamp.trim().parse().ok())
+		.is_some_and(|stamp| crate::daemon::process::same_alive(pid, Some(stamp)))
+}
+
+/// Ends the old daemons of `socket` still reaping their programs (a stop
+/// takes everything down), and takes their marks away, along with marks
+/// left by reapers that are gone. Their programs go on until the daemon
+/// stopping hangs them up.
+#[cfg(target_os = "macos")]
+pub(in crate::daemon) fn end_reapers(socket: &Path) {
+	let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) else {
+		return;
+	};
+	let mut prefix = name.to_owned();
+	prefix.push(".reaper.");
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let Some(pid) = entry
+			.file_name()
+			.as_encoded_bytes()
+			.strip_prefix(prefix.as_encoded_bytes())
+			.and_then(|pid| std::str::from_utf8(pid).ok()?.parse::<u32>().ok())
+		else {
+			continue;
+		};
+		if reaping(socket, pid) {
+			tracing::info!(pid, "ending the old daemon reaping its programs");
+			if let Err(error) =
+				stencil_sys::process::signal(pid, stencil_sys::process::Signal::Terminate)
+			{
+				tracing::warn!(pid, %error, "cannot end the old daemon reaping its programs");
+			}
+		}
+		let _ = std::fs::remove_file(entry.path());
 	}
 }
 
@@ -154,9 +377,10 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 }
 
 /// Starts `exe`'s daemon on `socket` to take this one's programs over: as
-/// Tern's launch agent where the agent serves the socket and runs no daemon
-/// (this one is not its), else as this process's child, which outlives it
-/// ([`spawn_daemon`]: its own process group, responsible for itself).
+/// Tern's launch agent where the agent serves the socket and runs no process
+/// (neither this daemon nor an old one reaping, [`Reaper`]), else as this
+/// process's child, which outlives it ([`spawn_daemon`]: its own process
+/// group, responsible for itself).
 fn start(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
 	if crate::daemon::client::agent_serves(exe, socket)

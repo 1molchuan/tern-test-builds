@@ -72,6 +72,7 @@ versions (`src/changelog.rs`).
 
 - Pressing the trackpad to right-click no longer opens the context menu and closes it at once
 - Animations and timers no longer freeze for seconds while you leave the window alone
+- Programs that keep running through a daemon restart, such as after an update, keep Local Network and other permissions
 
 #### Windows
 

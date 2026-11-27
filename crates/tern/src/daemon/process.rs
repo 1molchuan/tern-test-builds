@@ -510,6 +510,13 @@ pub(super) fn validate_resume_owner(pid: u32, child_pid: Option<u32>) -> Option<
 	}
 }
 
+/// Process `pid`'s OS start stamp, as [`same_alive`] compares it; `None` when
+/// it is gone or a zombie.
+#[cfg(target_os = "macos")]
+pub(super) fn started(pid: u32) -> Option<u64> {
+	live_meta(pid).map(|meta| meta.started)
+}
+
 /// Whether `pid` is still alive (not a zombie) and, if `started` was captured,
 /// still has the same OS start stamp (detecting pid reuse).
 pub(super) fn same_alive(pid: u32, started: Option<u64>) -> bool {

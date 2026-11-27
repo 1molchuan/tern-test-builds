@@ -93,13 +93,18 @@ pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// parent, and macOS keeps an app that quit while a process it started runs
 /// on in the Dock as "Running in Background". Else, or when the agent does
 /// not start (the user turned Tern's background items off), this process
-/// spawns it ([`spawn_daemon`]).
+/// spawns it ([`spawn_daemon`]), as it does while launchd's agent process is
+/// an old daemon reaping the programs it handed on
+/// ([`crate::daemon::server::reaping`]): launchd starts none beside it.
 ///
 /// # Errors
 /// When the process cannot start.
 pub(in crate::daemon) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
-	if agent_serves(exe, socket) {
+	if agent_serves(exe, socket)
+		&& !stencil_platform::agent_process(&crate::daemon::AGENT)
+			.is_ok_and(|running| running.is_some_and(|pid| crate::daemon::server::reaping(socket, pid)))
+	{
 		match stencil_platform::start_agent(&crate::daemon::AGENT) {
 			Ok(()) => return Ok(()),
 			Err(error @ AgentError::Unavailable) => {
