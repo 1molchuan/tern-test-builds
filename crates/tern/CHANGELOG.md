@@ -22,7 +22,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **@ mentions**: typing `@` in omp's composer opens a strip of categories right at the prompt line (models, agents, sessions, git, PRs, issues, MCP, SSH); Tab or the arrows move along it, and typing narrows to the one you picked (needs the latest omp)
+- **@ mentions**: typing `@` in omp's composer opens a strip of categories right at the prompt line (files, models, agents, sessions, git, PRs, issues, MCP, SSH); Tab or the arrows move along it, and Enter, Space or typing picks one, so `@` then Enter lists your folder's files (needs the latest omp)
 
 #### Carly
 
