@@ -55,21 +55,6 @@ html.tn-phone {
 			.pk-head {
 				display: none;
 			}
-			.pk-segb.pk-locked {
-				background: rgb(from var(--accent) r g b/18%);
-				color: var(--accent-ink);
-				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/42%);
-			}
-			.pk-segb.pk-loading::after {
-				content: '';
-				display: inline-block;
-				width: 5px;
-				height: 5px;
-				margin-left: 5px;
-				border-radius: 999px;
-				background: var(--accent);
-				animation: pk-pulse 1.1s ease-in-out infinite;
-			}
 		}
 		/* large: the pane under the top bar, attached to the bottom edge */
 		&:is(.ph-lg, .ph-up) {

@@ -8,11 +8,11 @@
 //!   A wave crosses the pane in the medium (a ring of glyphs leaving clouds, a
 //!   printhead printing hills) with omp's mark large in it over the composer;
 //!   the mark then shrinks into the lockup and the rest dissolves.
-//!   `-stencil-time` runs it: 0s to 1.75s (the mark lands at 1.3s), after
-//!   which it draws nothing. The geometry places it: the lockup
-//!   mark's middle (`x` right and `y` up from the horizon) and its image's
-//!   width (omp's 44-unit viewBox), the room from the horizon up to the
-//!   composer's top (`clear`) and to the pane's top (`sky`).
+//!   `-stencil-time` runs it: 0s to 1.75s (the mark lands at 1.3s), after which
+//!   it draws nothing. The geometry places it: the lockup mark's middle (`x`
+//!   right and `y` up from the horizon) and its image's width (omp's 44-unit
+//!   viewBox), the room from the horizon up to the composer's top (`clear`) and
+//!   to the pane's top (`sky`).
 //! - `band`: the sky that stays over the horizon after it, the horizon at the
 //!   tile's foot: drifting ASCII clouds, braille hills.
 //! - `mark`: the lockup mark filled with the medium, the tile being omp's logo

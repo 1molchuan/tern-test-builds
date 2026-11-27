@@ -241,12 +241,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ps.rescoped |= moved && !opened;
 	let scope_style = p.str("scopeStyle");
 	let rail = scope_style == Some("rail");
-	let pills = scope_style == Some("pills");
 	ui.toggle_class(root, "sc-rail", rail);
-	ui.toggle_class(root, "sc-pills", pills);
-	ui.set_attr(dom.scopes, "aria-orientation", if pills { "horizontal" } else { "vertical" });
-	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail, pills])) {
-		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail, pills);
+	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
+		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
 	}
 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
@@ -651,7 +648,6 @@ fn draw_scopes<A: 'static>(
 	scopes: &[Value],
 	active: Option<&str>,
 	rail: bool,
-	pills: bool,
 ) -> Vec<(String, String)> {
 	ui.clear_children(dom.scopes);
 	let mut out = Vec::new();
@@ -664,11 +660,11 @@ fn draw_scopes<A: 'static>(
 		let Some(id) = s.str("id") else { continue };
 		let g = s.str("group");
 		if g != group {
-			if let Some(g) = g.filter(|_| !rail && !pills) {
+			if let Some(g) = g.filter(|_| !rail) {
 				let h = el(ui, dom.scopes, Tag::Div, "pk-sgh");
 				ui.set_attr(h, "role", "presentation");
 				ui.append_text(h, g);
-			} else if !pills && !out.is_empty() {
+			} else if !out.is_empty() {
 				el(ui, dom.scopes, Tag::Div, "pk-ssep");
 			}
 			group = g;
@@ -678,8 +674,6 @@ fn draw_scopes<A: 'static>(
 		let row = el(ui, dom.scopes, Tag::Div, "pk-scope nav-row");
 		let on = Some(id) == active;
 		ui.toggle_class(row, "on", on);
-		ui.toggle_class(row, "pk-loading", s.bool("loading").unwrap_or(false));
-		ui.toggle_class(row, "pk-locked", s.bool("locked").unwrap_or(false));
 		ui.set_attr(row, "role", "tab");
 		ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
 		ui.set_attr(row, "data-pk", "scope");

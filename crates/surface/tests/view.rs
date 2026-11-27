@@ -11771,18 +11771,16 @@ fn modeless_picker_does_not_cover_main_or_hijack_select_all() {
 			.any(|(id, _)| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel")),
 		"modeless picker did not hijack SelectAll"
 	);
-	// Shift+←/→ reach the program with no level slider shown yet: the first
-	// step is what opts a model row into a thinking level.
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveRight { extend: true }))
-	);
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveLeft { extend: true }))
-	);
+	// ↑/↓ walk the list, and Shift+←/→ reach the program with no level slider
+	// shown yet: the first step is what opts a model row into a thinking level.
+	for cmd in [
+		EditCommand::MoveUp { extend: false },
+		EditCommand::MoveDown { extend: false },
+		EditCommand::MoveLeft { extend: true },
+		EditCommand::MoveRight { extend: true },
+	] {
+		assert!(!pane.view.accepts(ui, EditOp::Command(cmd)), "{cmd:?} is the program's");
+	}
 }
 
 #[test]
@@ -11851,135 +11849,4 @@ fn tiles_light_the_selected_item_and_leave_the_arrows_to_the_program() {
 	for cmd in [EditCommand::MoveLeft { extend: false }, EditCommand::MoveRight { extend: false }] {
 		assert!(!pane.view.accepts(ui, EditOp::Command(cmd)));
 	}
-}
-
-#[test]
-fn picker_scope_pills_render_loading_and_locked_and_emit_scope_action() {
-	let mut pane = Pane::new();
-	pane.frame(json!([
-		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
-			{"id": "pk", "k": "picker", "p": {
-				"modal": false,
-				"size": "md",
-				"scopeStyle": "pills",
-				"scope": "files",
-				"scopes": [
-					{"id": "all", "label": "All"},
-					{"id": "files", "label": "Files", "locked": true},
-					{"id": "issues", "label": "Issues", "loading": true},
-				],
-				"items": [{"id": "f1", "label": "src/main.rs"}],
-				"selected": "f1",
-			}},
-		]}],
-	]));
-	pane.sync();
-	let ui = &pane.app.ui;
-	let pk = pane.el("pk").expect("picker drawn");
-	assert!(ui.has_class(pk, "sc-pills"), "scopeStyle: pills sets .sc-pills");
-	let pill = |val: &str| {
-		ui.nodes
-			.iter()
-			.map(|(id, _)| id)
-			.find(|&id| {
-				ui.is_attached(id)
-					&& ui.has_class(id, "pk-scope")
-					&& ui.attr(id, "data-v").and_then(|v| v.text()).as_deref() == Some(val)
-			})
-			.expect("scope pill")
-	};
-	let files_pill = pill("files");
-	let issues_pill = pill("issues");
-	assert!(ui.has_class(files_pill, "on"));
-	assert!(ui.has_class(files_pill, "pk-locked"), "locked scope has .pk-locked");
-	assert!(ui.has_class(issues_pill, "pk-loading"), "loading scope has .pk-loading");
-
-	pane.click(issues_pill);
-	let events = pane.events();
-	assert!(
-		events.iter().any(|ev| {
-			ev["ev"] == "action" && ev["id"] == "pk" && ev["act"] == "scope" && ev["value"] == "issues"
-		}),
-		"clicking a scope pill sends action {{ act: \"scope\", value }}: {events:?}"
-	);
-}
-
-#[test]
-fn inline_picker_pills_layout_side_by_side_and_forward_navigation_and_level_keys() {
-	let mut pane = Pane::new();
-	pane.frame(json!([
-		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "ed", "k": "editor", "p": {"text": "hello", "cursor": 5, "focused": true}},
-		]}],
-		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
-			{"id": "pk", "k": "picker", "p": {
-				"modal": false,
-				"size": "md",
-				"scopeStyle": "pills",
-				"scope": "files",
-				"scopes": [
-					{"id": "all", "label": "All"},
-					{"id": "files", "label": "Files"},
-					{"id": "issues", "label": "Issues"},
-				],
-				"items": [{"id": "f1", "label": "src/main.rs"}],
-				"selected": "f1",
-				"level": {
-					"label": "Thinking",
-					"value": "medium",
-					"steps": [
-						{"id": "off", "label": "Off"},
-						{"id": "medium", "label": "Medium"},
-						{"id": "high", "label": "High"},
-					],
-				},
-			}},
-		]}],
-	]));
-	pane.sync();
-	let ui = &mut pane.app.ui;
-	let (all_r, files_r) = {
-		let mut pill_rect = |val: &str| {
-			let id = ui
-				.nodes
-				.iter()
-				.map(|(id, _)| id)
-				.find(|&id| {
-					ui.is_attached(id)
-						&& ui.has_class(id, "pk-scope")
-						&& ui.attr(id, "data-v").and_then(|v| v.text()).as_deref() == Some(val)
-				})
-				.expect("scope pill");
-			ui.rect(id)
-		};
-		(pill_rect("all"), pill_rect("files"))
-	};
-	assert!(
-		files_r.x > all_r.x,
-		"scope pills must sit side-by-side: all={all_r:?}, files={files_r:?}"
-	);
-	assert!(all_r.w < 140.0, "scope pill must not stretch to full sheet width: all={all_r:?}");
-
-	// ↑/↓ and Shift+←/→ (with active level slider) must NOT be swallowed by
-	// native editing.
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveUp { extend: false }))
-	);
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveDown { extend: false }))
-	);
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveLeft { extend: true }))
-	);
-	assert!(
-		!pane
-			.view
-			.accepts(ui, EditOp::Command(EditCommand::MoveRight { extend: true }))
-	);
 }

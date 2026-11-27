@@ -1965,23 +1965,23 @@
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
 /* scopes: plain column, rounded soft rows */
-.sf-chat-reader .sf-picker:not(.sc-pills) .pk-scopes {
+.sf-chat-reader .pk-scopes {
 	gap: 2px;
 	padding: 12px 10px;
 	background: none;
 }
-.sf-chat-reader .sf-picker:not(.sc-pills) .pk-scope.nav-row {
+.sf-chat-reader .pk-scope.nav-row {
 	height: 32px;
 	padding: 0 10px;
 	border-radius: 10px;
 	font-size: 13.5px;
 }
-.sf-chat-reader .sf-picker:not(.sc-pills) .pk-scope.nav-row.on {
+.sf-chat-reader .pk-scope.nav-row.on {
 	color: var(--t1);
 	background: var(--l2);
 	box-shadow: none;
 }
-.sf-chat-reader .sf-picker:not(.sc-pills) .pk-sheet.f-scopes .pk-scope.nav-row.on {
+.sf-chat-reader .pk-sheet.f-scopes .pk-scope.nav-row.on {
 	box-shadow: inset 0 0 0 1px var(--l4);
 }
 .sf-chat-reader .pk-sgh {

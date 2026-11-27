@@ -23,10 +23,7 @@
 //! | div.sf-mt-blocks > i…
 //! | span.sf-mt-wave` then `span.sf-mt-lbl`, `span.sf-mt-total`.
 
-use std::{
-	f32::consts::PI,
-	fmt::Write as _,
-};
+use std::{f32::consts::PI, fmt::Write as _};
 
 use serde_json::Value;
 use stencil_kit::components::meter::{
@@ -718,7 +715,9 @@ impl WaveRow {
 		if r.w <= 0.0 || r.h <= 0.0 || scale <= 0.0 {
 			return None;
 		}
-		let bar = ((r.h / 14.0).round().clamp(2.0, 4.0) * scale).round().max(1.0);
+		let bar = ((r.h / 14.0).round().clamp(2.0, 4.0) * scale)
+			.round()
+			.max(1.0);
 		let pitch = 2.0 * bar;
 		let width = r.w * scale;
 		// A device px to spare, so placing the row on whole px keeps it inside.
