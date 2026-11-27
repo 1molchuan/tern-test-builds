@@ -1602,6 +1602,12 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		crate::syntaxes::install();
 	}
+	// Grammar regexes compile off the UI thread while the window comes up,
+	// not on the first code block shown (omp's /copy picker).
+	#[cfg(native)]
+	if !headless {
+		stencil_highlight::warm();
+	}
 	// Before the first text layout, so the Font setting finds their families.
 	#[cfg(target_os = "ios")]
 	if !headless {
