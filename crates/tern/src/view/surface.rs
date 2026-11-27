@@ -25,7 +25,10 @@
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
 //! hidden or shown (the appearance and Reduce Motion go out from
-//! [`crate::session::Session::set_surface_view`]).
+//! [`crate::session::Session::set_surface_view`]). A session daemon of
+//! the sight level tells `visible` itself, from what every window shows
+//! ([`stencil_term::Sight::FarEnd`]); a window going out of sight tells
+//! the panes it alone shows ([`crate::session::Session::set_window_shown`]).
 //!
 //! A `media` node's slot gets its viewer from [`super::surface_media`]: its
 //! view's [`Output::Media`] and [`Output::Unmedia`] go there as
@@ -1122,7 +1125,8 @@ impl Views {
 					json!({"ev": "resize", "sf": sf, "cols": cols, "cell": {"w": w, "h": h}, "visible": visible}),
 				);
 			}
-			if was.is_some_and(|(.., v)| v != visible) {
+			// A daemon of the sight level tells it whether any window shows it.
+			if was.is_some_and(|(.., v)| v != visible) && term.sight() != stencil_term::Sight::FarEnd {
 				events.push(json!({"ev": "visible", "sf": sf, "visible": visible}));
 			}
 		}
@@ -2063,6 +2067,10 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 	views.told = Some((cols, cell, false));
 	views.stepping = false;
 	views.clear_fit();
+	// Its daemon tells it, once no other window shows it either.
+	if term.sight() == stencil_term::Sight::FarEnd {
+		return;
+	}
 	let Some(sf) = term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
 		return;
 	};

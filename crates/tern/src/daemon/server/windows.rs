@@ -26,6 +26,9 @@ pub(super) struct Windows {
 	pub(super) focused:    Option<u64>,
 	/// The window whose sizes apply, by window key.
 	pub(super) sizing:     HashMap<String, u64>,
+	/// The panes no window shows, their programs told so (TSP `visible`,
+	/// [`Daemon::tell_sight`]).
+	pub(super) unseen:     stencil_hash::HashSet<u64>,
 }
 
 impl Windows {
@@ -382,6 +385,58 @@ impl Daemon {
 			.clients
 			.values()
 			.any(|c| c.conn.ready && c.conn.kind.is_window() && !c.key.closed && c.key.window == key)
+	}
+
+	/// Tells each pane's live surface whether a window shows the pane (TSP
+	/// `visible`), where that changed since its program last heard: a
+	/// window shows the panes it last said ([`Request::Shown`]; none while
+	/// it is out of sight), one below [`wire::SURFACE_SIGHT_LEVEL`] every
+	/// pane, as it tells its programs itself. A window yet to say has no
+	/// say, so attaching changes nothing until it does.
+	pub(super) fn tell_sight(&mut self) {
+		self
+			.windows
+			.unseen
+			.retain(|pane| self.panes.contains_key(pane));
+		let windows: Vec<&Client> = self
+			.clients
+			.values()
+			.filter(|c| c.conn.ready && c.conn.kind.is_window() && !c.key.closed)
+			.filter(|c| c.view.said || c.conn.version < wire::SURFACE_SIGHT_LEVEL)
+			.collect();
+		// No window says what it shows (none attached, or none has said
+		// yet): the programs keep what they last heard.
+		if windows.is_empty() {
+			return;
+		}
+		let all = windows
+			.iter()
+			.any(|c| c.conn.version < wire::SURFACE_SIGHT_LEVEL);
+		let changed: Vec<(u64, bool)> = self
+			.panes
+			.keys()
+			.map(|&pane| {
+				let seen = all || windows.iter().any(|c| c.view.shown.contains(&pane));
+				(pane, seen)
+			})
+			.filter(|&(pane, seen)| self.windows.unseen.contains(&pane) == seen)
+			.collect();
+		drop(windows);
+		for (pane, seen) in changed {
+			if seen {
+				self.windows.unseen.remove(&pane);
+			} else {
+				self.windows.unseen.insert(pane);
+			}
+			let Some(p) = self.panes.get_mut(&pane) else {
+				continue;
+			};
+			let Some(sf) = p.term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
+				continue;
+			};
+			let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": seen});
+			p.term.respond(|s| s.surface_event(&event));
+		}
 	}
 
 	/// Whether a window of the daemon's own user ([`ClientKind::Window`]:

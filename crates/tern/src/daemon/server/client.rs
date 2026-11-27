@@ -125,6 +125,9 @@ pub(super) struct View {
 	bulk:             Option<Bulk>,
 	/// The panes it shows now, as it last said ([`Request::Shown`]).
 	pub(super) shown: Vec<u64>,
+	/// It said what it shows at least once: until then it has no say in
+	/// which panes are seen ([`super::Daemon::tell_sight`]).
+	pub(super) said:  bool,
 }
 
 /// Credits return in stream order for each pane. Keep the position of the

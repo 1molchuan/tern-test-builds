@@ -2028,6 +2028,8 @@ impl Session {
 	/// Tells each host's daemon the order of its panes `order` (tagged ids,
 	/// the first `shown` on screen) ([`Client::prioritize`]).
 	fn prioritize(&self, order: &[u64], shown: usize) {
+		// A window out of sight shows none of them.
+		let shown = if self.window_shown { shown } else { 0 };
 		for host in &self.hosts {
 			let Some(client) = host.link.client() else {
 				continue;

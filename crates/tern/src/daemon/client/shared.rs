@@ -1339,4 +1339,15 @@ impl Link for PaneLink {
 	fn sizes_surfaces(&self) -> bool {
 		self.shared.level() >= wire::SURFACE_SIZE_LEVEL
 	}
+
+	/// A daemon at [`wire::SURFACE_SIGHT_LEVEL`] tells the program whether
+	/// any window shows its pane; an older one tells nothing, and other
+	/// windows may show the pane through it.
+	fn sight(&self) -> Sight {
+		if self.shared.level() >= wire::SURFACE_SIGHT_LEVEL {
+			Sight::FarEnd
+		} else {
+			Sight::Shared
+		}
+	}
 }

@@ -3225,6 +3225,59 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 	assert!(!told[0].iter().any(|f| f == "tray"), "{told:?}");
 }
 
+/// The `visible` of each `visible` event written to a program since the
+/// last call.
+fn sight_told(typed: &flume::Receiver<Vec<u8>>) -> Vec<bool> {
+	let written: Vec<u8> = typed.try_iter().flatten().collect();
+	String::from_utf8_lossy(&written)
+		.split("\x1b_tsp;e;")
+		.skip(1)
+		.filter_map(|event| event.split("\x1b\\").next())
+		.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+		.filter(|event| event["ev"] == "visible")
+		.filter_map(|event| event["visible"].as_bool())
+		.collect()
+}
+
+#[test]
+fn a_program_hears_its_pane_hidden_once_no_window_shows_it() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).expect("the pane");
+	let inbox = p.inbox.clone().expect("its inbox");
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	let screen = stencil_term::Screen::with_config(80, 24, config);
+	p.term = Terminal::remote(screen, Typed(tx), &inbox);
+	let _desk = welcomed(&mut daemon, 1);
+	let _laptop = welcomed(&mut daemon, 2);
+	written(&mut daemon, 7, b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+	let show = |daemon: &mut Daemon, id: u64, panes: Vec<u64>| {
+		daemon.note(Note::Request(id, Request::Shown { panes }));
+	};
+	show(&mut daemon, 1, vec![7]);
+	show(&mut daemon, 2, vec![7]);
+	assert!(sight_told(&typed).is_empty(), "shown");
+	// One window goes out of sight while the other still shows the pane.
+	show(&mut daemon, 1, Vec::new());
+	assert!(sight_told(&typed).is_empty(), "the other shows it");
+	show(&mut daemon, 2, Vec::new());
+	assert_eq!(sight_told(&typed), [false], "no window shows it");
+	show(&mut daemon, 2, Vec::new());
+	assert!(sight_told(&typed).is_empty(), "told once");
+	show(&mut daemon, 1, vec![7]);
+	assert_eq!(sight_told(&typed), [true], "back in sight");
+	// A window below the sight level tells its programs itself: while it
+	// is attached every pane counts as shown.
+	show(&mut daemon, 1, Vec::new());
+	assert_eq!(sight_told(&typed), [false]);
+	let _old = hello_at(&mut daemon, 3, wire::SURFACE_SIGHT_LEVEL - 1);
+	assert_eq!(sight_told(&typed), [true], "an old window attached");
+	show(&mut daemon, 3, Vec::new());
+	assert!(sight_told(&typed).is_empty(), "an old window shows every pane");
+}
+
 /// Window `id` of the first key saying hello at protocol level
 /// `version`; its welcome waits on the receiver.
 fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Frames {

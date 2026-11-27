@@ -132,13 +132,17 @@ use super::*;
 /// [`LOAD_LEVEL`]).
 /// 67: a daemon hands its programs to a daemon process of the build it
 /// becomes ([`Request::Upgrade`]'s [`Handover::Successor`], [`SUCCESSOR`]).
+/// 68: the daemon tells a pane's live surface whether any window shows the
+/// pane (TSP `visible`), from what they say they show ([`Request::Shown`];
+/// a window out of sight shows nothing), so windows send none
+/// ([`SURFACE_SIGHT_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 67;
+pub const VERSION: u32 = 68;
 
 /// The first level whose daemons on Unix hand their running programs to a
 /// new daemon process of the build replacing them
@@ -420,6 +424,13 @@ pub const BLOBS_LEVEL: u32 = 25;
 /// a stream of its own ([`Route::History`]), which could bring it before the
 /// replacement and lose it.
 pub const LATE_SNAPSHOTS: u32 = 37;
+
+/// The first level whose daemons tell a pane's live surface whether any
+/// window shows the pane (TSP `visible`), from the windows' [`Request::Shown`]:
+/// windows send no `visible` of their own, and a pane one window hides but
+/// another shows stays shown. A window below it never says it hides
+/// anything, so while one is attached every pane counts as shown.
+pub const SURFACE_SIGHT_LEVEL: u32 = 68;
 
 /// The first level whose daemons resize a pane's live surface.
 ///

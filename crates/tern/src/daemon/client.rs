@@ -43,7 +43,7 @@ use stencil_screen::{Mirror, proto as screen};
 use stencil_sys::user::Env;
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
-	RelayedImage, Screen, Terminal,
+	RelayedImage, Screen, Sight, Terminal,
 };
 
 #[cfg(unix)]

@@ -975,6 +975,7 @@ impl Daemon {
 				next_block: 1,
 				focused:    None,
 				sizing:     HashMap::new(),
+				unseen:     stencil_hash::HashSet::default(),
 			},
 			defaults: ScreenDefaults {
 				looks:  Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
@@ -1247,7 +1248,7 @@ impl Daemon {
 				"sf": sf,
 				"cols": cols,
 				"cell": {"w": cell.width, "h": cell.height},
-				"visible": true,
+				"visible": !self.windows.unseen.contains(&pane),
 			});
 			p.term.respond(|s| s.surface_event(&event));
 		}
@@ -2115,6 +2116,8 @@ impl Daemon {
 				}
 				// A window too old for the agents tray may have been the last.
 				self.apply_screen_env();
+				// What it showed may be shown nowhere now.
+				self.tell_sight();
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::Fork { client, id, op } => self.fork(client, id, op),
@@ -2225,6 +2228,8 @@ impl Daemon {
 				self.hello(from, version, identity, kind, window, fresh);
 				// A window too old for the agents tray takes it away.
 				self.apply_screen_env();
+				// One too old to say what it shows shows every pane.
+				self.tell_sight();
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
@@ -2400,7 +2405,9 @@ impl Daemon {
 			Request::Shown { panes } => {
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.view.shown = panes;
+					client.view.said = true;
 				}
+				self.tell_sight();
 			},
 			Request::Attention { on } => self.follow_attention(from, on, Instant::now()),
 			#[cfg(hosts)]
