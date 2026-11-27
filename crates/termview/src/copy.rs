@@ -38,6 +38,8 @@ impl Grid {
 
 	/// Flashes the document selection's text inside surface blocks and
 	/// raises the "Copied" chip from its first line, starting this frame.
+	/// Text selected in a surface overlay (a sheet in the layer) gets both
+	/// over the overlays, as a surface's `copy` action does.
 	fn flash_selection<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let host = ui.rect(self.flash.flashes);
 		let rects: Vec<gfx::Rect> = stencil_ui::input::selection_rects(ui)
@@ -47,6 +49,16 @@ impl Grid {
 			.collect();
 		let top_edge = rects.first().is_some_and(|r| r.y < CHIP_ROOM);
 		self.show_copied(ui, &rects, top_edge);
+		let layer = self.surfaces.layer;
+		let in_layer = ui
+			.input()
+			.selection()
+			.is_some_and(|sel| ui.ancestors(sel.anchor.node).any(|a| a == layer));
+		if in_layer {
+			for node in [self.flash.chip, self.flash.flashes] {
+				ui.add_class(node, "over");
+			}
+		}
 	}
 
 	/// Flashes `rect` (viewport px: the node a surface's `copy` action
