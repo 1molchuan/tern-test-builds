@@ -6,7 +6,11 @@
    the voice); a × sits on the pill's corner
    while the pointer is over her; a frosted card under the pill holds her
    last answer only, once there is something to show, under the steps of
-   her work folded into one line.
+   her work folded into one line. While the voice talks (`#carly.live`) the
+   pill folds into a glass sphere, Siri's: the bar draws in toward the
+   microphone and rounds into a ball of clear glass holding her colors under a
+   bright horizon that moves with the sound, the card under it showing what
+   she heard and what she says.
    `#carly[data-phase]` is idle, thinking, or the voice's connecting,
    listening, speaking, working, muted or error; `--cy-level` (0–1) is the
    louder of the microphone and the speaker while the voice is on. The whole
@@ -49,9 +53,18 @@
 		gap: 10px;
 		height: 48px;
 		padding: 0 9px 0 13px;
+		margin-left: 0px;
 		border-radius: 24px;
 		overflow: hidden;
 		animation: cyFade 0.28s var(--out);
+		/* the fold into the orb and back: the box springs, the lens follows */
+		transition:
+			margin-left 0.62s spring(600ms, 0.18),
+			height 0.5s spring(520ms, 0.24),
+			border-radius 0.5s spring(520ms, 0.24),
+			padding 0.4s var(--out),
+			backdrop-filter 0.5s var(--out),
+			transform 0.14s var(--ease);
 		background: light-dark(rgba(255, 255, 255, 0.24), rgb(from var(--pop-bg) r g b/46%));
 		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8)
 			brightness(1.04);
@@ -130,6 +143,24 @@
 		opacity: 0.5;
 		animation: cyDrift 8s ease-in-out infinite alternate;
 		transition: opacity 0.4s var(--ease);
+	}
+
+	/* What the pill holds (her glyph, the field, the microphone or the
+	   spinner): one track, which folds away while the voice talks and comes
+	   back once the bar has opened again. */
+	.cy-face {
+		position: relative;
+		z-index: 2;
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		transition:
+			opacity 0.22s var(--ease) 0.2s,
+			filter 0.22s var(--ease) 0.2s,
+			visibility 0s;
 	}
 
 	/* Her glyph: three colored orbits turning inside a faint ring. */
@@ -297,19 +328,6 @@
 				color 0s,
 				box-shadow 0.2s var(--ease),
 				transform 0.1s var(--out);
-		}
-
-		&[aria-pressed='true'] {
-			color: #fff;
-			background: linear-gradient(135deg, var(--carly-pink), var(--carly-violet));
-			box-shadow: 0 0 0 4px rgb(from var(--carly-pink) r g b/18%);
-
-			/* the voice's halo would hide the keyboard's ring */
-			&:focus-visible {
-				box-shadow:
-					0 0 0 1px var(--accent),
-					0 0 0 4px rgb(from var(--accent) r g b/18%);
-			}
 		}
 
 		/* Space held in the field dictates: red while it records, as omp's composer shows it;
@@ -532,6 +550,25 @@
 		}
 	}
 
+	/* What the voice heard, over her spoken answer: the user's words, as
+	   Siri shows them, dim until they are final. */
+	.cy-heard {
+		margin-bottom: 8px;
+		font: 550 15px/1.4 var(--sans);
+		letter-spacing: -0.006em;
+		color: var(--t1);
+		user-select: text;
+		transition: opacity 0.2s var(--ease);
+
+		&.partial {
+			opacity: 0.55;
+		}
+
+		&[hidden] {
+			display: none;
+		}
+	}
+
 	/* Her work (the steps, below): its own line over the answer. */
 	.cy-steps {
 		margin-bottom: 10px;
@@ -680,43 +717,223 @@
 		}
 	}
 
-	/* The voice: the glyph and the glow breathe with the sound. */
-	&[data-phase='connecting'] .cy-orb {
-		animation: cyPulse 1.2s var(--ease) infinite;
+	/* The voice: a glass sphere, the window behind bent through the pill's
+	   lens into a ball, dusk over its upper half and a lit floor under its
+	   horizon, her colors living below. A circle of the orb's size at the
+	   bar's microphone end, so the bar folds into it. A click stops the
+	   voice. */
+	.cy-sphere {
+		position: absolute;
+		top: 50%;
+		right: 0;
+		z-index: 0;
+		width: 60px;
+		height: 60px;
+		margin-top: -30px;
+		padding: 0;
+		border: 0;
+		border-radius: 50%;
+		cursor: default;
+		visibility: hidden;
+		opacity: 0;
+		transform: scale(0.6);
+		pointer-events: none;
+		background:
+			radial-gradient(
+				70% 46% at 50% 100%,
+				rgb(from var(--carly-blue) r g b/32%),
+				rgba(255, 255, 255, 0) 70%
+			),
+			linear-gradient(
+				180deg,
+				light-dark(rgba(30, 24, 70, 0.46), rgba(0, 0, 0, 0.58)) 0%,
+				light-dark(rgba(30, 24, 70, 0.2), rgba(0, 0, 0, 0.3)) 42%,
+				rgba(0, 0, 0, 0) 50%
+			);
+		box-shadow:
+			inset 0 -8px 14px -8px rgb(from var(--carly-violet) r g b/55%),
+			inset 0 0 0 1px light-dark(var(--white-alpha-35), var(--white-alpha-16));
+		transition:
+			opacity 0.12s var(--ease),
+			transform 0.2s var(--ease),
+			visibility 0s 0.12s;
+
+		/* her colors, alive under the horizon */
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			background-image: color-field(
+				anchor(rgb(from var(--carly-pink) r g b/70%), 30% 78%, 34px, 22% 8%, 0.9 0.7, 0 1),
+				anchor(rgb(from var(--carly-violet) r g b/66%), 50% 92%, 34px, 18% 6%, 1.2 0.8, 2 3),
+				anchor(rgb(from var(--carly-blue) r g b/70%), 70% 74%, 34px, 22% 8%, 0.7 1.1, 4 1)
+			);
+			/* below the horizon only: the dusk above stays clear */
+			mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0) 42%, #000 64%);
+			opacity: calc(0.5 + var(--cy-level) * 0.35);
+			-stencil-time: 0s;
+			animation: cyLive 60s linear infinite;
+			transition: opacity 0.12s var(--ease);
+		}
+
+		/* the light on the glass: a window top left, the floor's glint */
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			background:
+				radial-gradient(18% 9% at 40% 11%, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0) 80%),
+				radial-gradient(
+					58% 16% at 50% 95%,
+					light-dark(rgba(255, 255, 255, 0.5), var(--white-alpha-2)),
+					rgba(255, 255, 255, 0) 72%
+				);
+		}
+
+		/* its rim would hide the keyboard's ring */
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
+		}
 	}
 
-	&[data-phase='listening'],
-	&[data-phase='speaking'],
-	&[data-phase='working'] {
-		/* the glyph keeps up with the sound */
-		.cy-orb {
-			transform: scale(calc(1 + var(--cy-level) * 0.3));
-			transition: transform 0.12s var(--ease);
+	/* The horizon: a line of light across the sphere, white at its heart,
+	   her pink and blue toward its ends, swelling with the sound. */
+	.cy-horizon {
+		position: absolute;
+		z-index: 1;
+		top: 49%;
+		left: 0;
+		right: 0;
+		height: 8px;
+		margin-top: -4px;
+		border-radius: 50%;
+		background:
+			radial-gradient(
+				46% 28% at 50% 50%,
+				#fff 0%,
+				rgba(255, 255, 255, 0.85) 36%,
+				rgba(255, 255, 255, 0) 100%
+			),
+			radial-gradient(38% 50% at 28% 50%, rgb(from var(--carly-pink) r g b/75%), rgba(255, 79, 154, 0) 100%),
+			radial-gradient(38% 50% at 72% 50%, rgb(from var(--carly-blue) r g b/80%), rgba(79, 140, 255, 0) 100%);
+		mix-blend-mode: plus-lighter;
+		transform: scaleY(calc(0.45 + var(--cy-level) * 1.2));
+		transition: transform 0.12s var(--ease);
+	}
+
+	/* Live: the bar draws in toward the microphone (its track anchored at
+	   the right as the field folds away) and rounds into the sphere, which
+	   breathes with the sound. The root lets the pointer through where the
+	   bar was. */
+	&.live {
+		pointer-events: none;
+
+		.cy-pill,
+		.cy-card,
+		.cy-close {
+			pointer-events: auto;
+		}
+
+		.cy-pill {
+			justify-content: flex-end;
+			margin-left: calc(100% - 60px);
+			height: 60px;
+			padding: 0;
+			border-radius: 30px;
+			background: light-dark(rgba(255, 255, 255, 0.1), rgb(from var(--pop-bg) r g b/22%));
+			-webkit-backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.7)
+				brightness(1.02);
+			backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.7) brightness(1.02);
+			transform: scale(calc(1 + var(--cy-level) * 0.07));
+
+			[data-theme='dark'] & {
+				-webkit-backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.3)
+					brightness(0.94);
+				backdrop-filter: analytic-lens(30px, -30px -34px -39px, 1px) saturate(1.3)
+					brightness(0.94);
+			}
+		}
+
+		.cy-face {
+			flex: none;
+			min-width: 380px;
+			opacity: 0;
+			filter: blur(6px);
+			visibility: hidden;
+			transition:
+				opacity 0.12s var(--ease),
+				filter 0.12s var(--ease),
+				visibility 0s 0.12s;
 		}
 
 		.cy-glow {
-			opacity: calc(0.55 + var(--cy-level) * 0.45);
-		}
-	}
-
-	&[data-phase='speaking'] .cy-blob {
-		animation-duration: 3s;
-	}
-
-	/* Working on what she heard: the spinner too, beside the microphone,
-	   unlike listening for the next question. */
-	&[data-phase='working'] {
-		.cy-blob {
-			animation-duration: 1.6s;
+			opacity: 0;
 		}
 
-		.cy-spin {
-			display: grid;
+		.cy-sphere {
+			visibility: visible;
+			opacity: 1;
+			transform: none;
+			pointer-events: auto;
+			transition:
+				opacity 0.3s var(--out) 0.14s,
+				transform 0.5s spring(520ms, 0.3) 0.1s,
+				visibility 0s;
 		}
-	}
 
-	&[data-phase='error'] .cy-orb {
-		box-shadow: inset 0 0 0 1.25px rgb(from var(--bad) r g b / 70%);
+		/* the × sits on the sphere's shoulder */
+		.cy-close {
+			top: -1px;
+			left: auto;
+			right: 41px;
+		}
+
+		/* Connecting: the sphere gathers, pulsing, its horizon a thread. */
+		&[data-phase='connecting'] {
+			.cy-sphere {
+				animation: cyPulse 1.2s var(--ease) infinite;
+			}
+
+			.cy-horizon {
+				transform: scaleY(0.3);
+			}
+		}
+
+		/* Speaking: her colors and the horizon rise with her voice. */
+		&[data-phase='speaking'] {
+			.cy-sphere::before {
+				opacity: calc(0.6 + var(--cy-level) * 0.3);
+			}
+
+			.cy-horizon {
+				transform: scaleY(calc(0.8 + var(--cy-level) * 1.8));
+			}
+		}
+
+		/* Working on what she heard: the horizon turns like a gyroscope and
+		   her colors hurry. */
+		&[data-phase='working'] {
+			.cy-sphere::before {
+				animation-duration: 20s;
+			}
+
+			.cy-horizon {
+				animation: cyTurn 1.6s linear infinite;
+			}
+		}
+
+		&[data-phase='muted'] .cy-sphere {
+			opacity: 0.7;
+			filter: saturate(0.15);
+		}
+
+		&[data-phase='error'] .cy-sphere {
+			box-shadow: inset 0 0 0 1.5px rgb(from var(--bad) r g b/80%);
+		}
 	}
 }
 
@@ -1002,5 +1219,35 @@
 @keyframes cyPulse {
 	50% {
 		opacity: 0.55;
+	}
+}
+
+/* The clock of the sphere's living colors (`color-field`). */
+@keyframes cyLive {
+	from {
+		-stencil-time: 0s;
+	}
+
+	to {
+		-stencil-time: 60s;
+	}
+}
+
+@keyframes cyTurn {
+	from {
+		transform: rotate(0deg) scaleY(0.8);
+	}
+
+	to {
+		transform: rotate(360deg) scaleY(0.8);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#carly.tn-carly {
+		.cy-sphere::before,
+		.cy-horizon {
+			animation: none;
+		}
 	}
 }

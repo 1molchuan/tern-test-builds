@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 - omp's dictation control is a red pill while recording, with a live wave of your voice and the time recorded
 - Only a click on a `/btw` note's question points the composer at it; clicking its answer to read or select it no longer does (needs the latest omp)
 
+#### Carly
+
+- **Talking to Carly** looks like a conversation: her bar folds into a glass orb that moves with your voice and hers (click it to stop), and the card under it shows what she heard and what she says
+
 #### iOS & Android
 
 - **Agents from the composer**: hold a chat's composer and its agents rise out of it, running ones first, to jump to one, open All agents… (in ⋯ too) or stop them; the Agents and Main buttons over the composer are gone

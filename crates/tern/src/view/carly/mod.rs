@@ -20,7 +20,10 @@
 //! ([`tools::context`]); the pill's placeholder names it. The microphone
 //! (in-process only) starts omp's realtime voice, which talks and hands the
 //! work to the same agent; with Settings › Carly › Start with voice, opening
-//! her does too. Her memory is a folder of Markdown on her host (Settings ›
+//! her does too. While it talks the pill folds into a glass orb that moves
+//! with the sound (a click on it stops the voice), the card under it
+//! holding what she heard and what she says. Her memory is a folder of
+//! Markdown on her host (Settings ›
 //! Carly › Open memory); the window holding her key's lease runs her
 //! heartbeat, whose alerts open the card without taking the keys (and post a
 //! notification while the window is in the background; a browser tab asks
@@ -193,6 +196,8 @@ struct Nodes {
 	root:   NodeId,
 	/// The orb button.
 	orb:    NodeId,
+	/// The glass sphere the pill folds into while the voice talks.
+	sphere: NodeId,
 	/// The question field.
 	input:  NodeId,
 	/// The microphone button.
@@ -326,10 +331,12 @@ impl Turn {
 		}
 	}
 
-	/// Whether the card has something of it to show: work, an answer or a
-	/// failure (until then the pill's spinner is all she shows).
+	/// Whether the card has something of it to show: what the voice heard,
+	/// work, an answer or a failure (until then the pill's spinner is all
+	/// she shows).
 	fn shows(&self) -> bool {
 		matches!(self.kind, Kind::Alert | Kind::Task)
+			|| (self.kind == Kind::Spoken && !self.asked.is_empty())
 			|| !self.steps.is_empty()
 			|| !self.answer().is_empty()
 			|| self.error.is_some()
@@ -369,6 +376,8 @@ struct StepsDom {
 struct TurnDom {
 	/// `.cy-turn`.
 	root:    NodeId,
+	/// What the voice heard (`.cy-heard`), over a spoken turn's answer.
+	heard:   NodeId,
 	content: TurnContent,
 	/// The turn's [`Turn::rev`] drawn.
 	rev:     u64,
@@ -449,20 +458,26 @@ pub fn mount(app: &mut Tern) {
 				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
 				on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
 				<span class="cy-glow" aria-hidden="true"></span>
-				<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
-					on:click={|app: &mut Tern, _| orb(app)}>
-					<span class="cy-blob a" aria-hidden="true"></span>
-					<span class="cy-blob b" aria-hidden="true"></span>
-					<span class="cy-blob c" aria-hidden="true"></span>
-				</button>
-				<div ref=editor class="cy-editor"/>
-				<button ref=mic class="cy-mic" title="Talk to Carly" aria-label="Talk to Carly" aria-pressed="false"
+				<div class="cy-face">
+					<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
+						on:click={|app: &mut Tern, _| orb(app)}>
+						<span class="cy-blob a" aria-hidden="true"></span>
+						<span class="cy-blob b" aria-hidden="true"></span>
+						<span class="cy-blob c" aria-hidden="true"></span>
+					</button>
+					<div ref=editor class="cy-editor"/>
+					<button ref=mic class="cy-mic" title="Talk to Carly" aria-label="Talk to Carly" aria-pressed="false"
+						on:click={|app: &mut Tern, _| toggle_voice(app)}>
+						<i:mic/>
+					</button>
+					<button ref=spin class="cy-spin" title="Stop Carly" aria-label="Stop Carly"
+						on:click={|app: &mut Tern, _| stop(app)}>
+						<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
+					</button>
+				</div>
+				<button ref=sphere class="cy-sphere" title="Stop talking" aria-label="Stop talking"
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
-					<i:mic/>
-				</button>
-				<button ref=spin class="cy-spin" title="Stop Carly" aria-label="Stop Carly"
-					on:click={|app: &mut Tern, _| stop(app)}>
-					<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
+					<span class="cy-horizon" aria-hidden="true"></span>
 				</button>
 			</div>
 			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"
@@ -499,6 +514,7 @@ pub fn mount(app: &mut Tern) {
 	app.carly.nodes = Nodes {
 		root: r.root,
 		orb: r.orb,
+		sphere: r.sphere,
 		input,
 		mic: r.mic,
 		close: r.close,
@@ -1340,8 +1356,6 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 			{
 				push(app, Turn::new(Kind::Spoken, String::new()));
 			}
-			// The pill shows what she heard.
-			app.ui.set_input_value(app.carly.nodes.input, &text);
 			if let Some(turn) = app.carly.turns.last_mut() {
 				turn.asked = text;
 				turn.heard = last;
@@ -1705,6 +1719,15 @@ pub fn sync(app: &mut Tern) {
 			.shown
 			.as_ref()
 			.map_or_default(|(p, _, held)| (p == "thinking", *held));
+		// While the voice talks the pill is the orb: the keys go from the
+		// folded field to it and back (before a held field takes them).
+		app.ui.toggle_class(n.root, "live", shown.1);
+		let focused = app.ui.focused();
+		if shown.1 && focused == Some(n.input) {
+			app.ui.focus(n.sphere);
+		} else if !shown.1 && focused == Some(n.sphere) {
+			app.ui.focus(n.input);
+		}
 		if (busy, shown.2) != was {
 			// A notice holds the field as thinking does.
 			hold_field(app, busy || shown.2);
@@ -1815,13 +1838,14 @@ fn draw(app: &mut Tern, i: usize) {
 				}
 			</div>
 		);
+		let heard = ui!(ui, r.root => <div class="cy-heard" hidden></div>).root;
 		let (content, ()) = TurnContent::mount(ui, r.root, true, |ui, parent| {
 			let body = ui!(ui, parent => <div class="cy-reply"></div>).root;
 			let error = ui!(ui, parent => <div class="cy-error" hidden></div>).root;
 			(body, error, false, None, ())
 		});
 		ui.on(content.steps.head, EventKind::Click, fold);
-		app.carly.turns[i].dom = Some(TurnDom { root: r.root, content, rev: 0 });
+		app.carly.turns[i].dom = Some(TurnDom { root: r.root, heard, content, rev: 0 });
 	}
 	let Tern { ui, carly, .. } = app;
 	let turn = &mut carly.turns[i];
@@ -1832,6 +1856,13 @@ fn draw(app: &mut Tern, i: usize) {
 	ui.toggle_class(dom.root, "done", turn.done);
 	ui.toggle_class(dom.root, "alert", turn.kind == Kind::Alert);
 	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
+	// Her words under the orb follow what she heard as it firms up.
+	let heard = turn.kind == Kind::Spoken && !turn.asked.is_empty();
+	ui.set_attr(dom.heard, "hidden", !heard);
+	if heard {
+		ui.set_text(dom.heard, &turn.asked);
+		ui.toggle_class(dom.heard, "partial", !turn.heard);
+	}
 	dom.content
 		.draw(ui, turn, turn.unfolded, false, turn.error.as_deref());
 	// Her code cards take their controls once she is done: a card she is
