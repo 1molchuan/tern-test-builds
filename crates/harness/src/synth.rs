@@ -316,6 +316,13 @@ pub fn combo(combo: &str) -> Result<(Key, Modifiers), String> {
 /// Parses a Playwright-style combo (`Meta+k`, `cmd+shift+z`, `Escape`, `F1`,
 /// `[`, `Shift++`, `Alt`) into a key and modifiers.
 ///
+/// Modifier words name the shortcut roles of [`Modifiers`], not physical
+/// keys, so one script presses each platform's shortcut: `Meta` (`Cmd`) is
+/// `primary`, ⌘ on Apple keyboards and Ctrl on PCs; `Ctrl` is `secondary`,
+/// ⌃ on Apple keyboards and the Windows/Super key on PCs. On Windows and
+/// Linux a terminal program's Ctrl+D is `Meta+d`; `Ctrl+d` presses
+/// Windows+D.
+///
 /// `AltRight+q` holds the right Option key. A modifier key alone (`Alt`,
 /// `AltRight`, `Shift`, `Control`, `Meta`) is that key, holding its own
 /// flag as when pressed. Like

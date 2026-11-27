@@ -60,7 +60,9 @@
 //!     double tap (two `touch down`/`up` pairs are two single taps).
 //! - `click` / `dblclick` options: `right` (secondary button) or `middle`
 //!   (auxiliary button: a primary-selection paste on Linux, emulated headless)
-//!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
+//!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target,
+//!   which name roles as in `key` combos ([`crate::synth::parse_combo`]):
+//!   `meta` is Ctrl on PCs, `ctrl` the Windows/Super key.
 //! - `freeze-anims`: stops the document timeline; while it stands still,
 //!   animations sample every frame.
 //! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
@@ -376,7 +378,9 @@ pub enum Op {
 		/// What it does.
 		action: TouchAction,
 	},
-	/// `key <combo>` (`Meta+k`, `Escape`, `[`).
+	/// `key <combo>` (`Meta+k`, `Escape`, `[`). `Meta` is the platform's
+	/// shortcut key and `Ctrl` is ⌃ on Apple keyboards but the Windows/Super
+	/// key on PCs ([`crate::synth::parse_combo`]): a PC's Ctrl+D is `Meta+d`.
 	Key(String),
 	/// `keydown <combo>`: key down only (`keydown Alt`: a modifier key
 	/// alone, as `flagsChanged:` reports it, held for the pointer and key

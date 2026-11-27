@@ -406,7 +406,7 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'key',
          tier: 'write',
-         description: 'Press and release a key combo, e.g. `Meta+k`, `Escape`, `Shift+Tab`, `[`.',
+         description: 'Press and release a key combo, e.g. `Meta+k`, `Escape`, `Shift+Tab`, `[`. `Meta` is the platform shortcut key (⌘ on macOS, Ctrl on Windows and Linux); `Ctrl` is ⌃ on macOS but the Windows/Super key elsewhere, so a terminal program\'s Ctrl+D on Windows is `Meta+d`.',
          params: params({ combo: z.string() }),
          line: p => `key ${quote(p.combo)}`,
       }),
