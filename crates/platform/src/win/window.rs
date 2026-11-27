@@ -521,25 +521,19 @@ pub fn open(options: &WindowOptions, app: Box<dyn App>) -> Rc<Shared> {
 	// A translucent window (a material, or bare chrome) has no redirection
 	// surface: what its composition swapchain leaves transparent shows the
 	// backdrop or the desktop.
-	let styles = accessory::styles(options);
-	// SAFETY: the class is registered; the create parameter is a strong
-	// reference to `shared`, which `WM_NCCREATE` hands to the window.
-	let hwnd = unsafe {
-		CreateWindowExW(
-			styles.ex_style,
-			CLASS,
-			title.as_ptr(),
-			styles.style,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			CW_USEDEFAULT,
-			ptr::null_mut(),
-			ptr::null_mut(),
-			module(),
-			Rc::into_raw(Rc::clone(&shared)).cast(),
-		)
-	};
+	let mut styles = accessory::styles(options);
+	let mut hwnd = create(&shared, &title, styles);
+	if hwnd.is_null() && styles.ex_style & accessory::WS_EX_NOREDIRECTIONBITMAP != 0 {
+		// Windows 7 refuses the style (Windows 8's) as an invalid parameter:
+		// keep the redirection surface; the renderer then presents opaque
+		// with a swapchain of the window itself.
+		tracing::warn!(
+			error = %std::io::Error::last_os_error(),
+			"window without a redirection surface refused: it opens opaque"
+		);
+		styles.ex_style &= !accessory::WS_EX_NOREDIRECTIONBITMAP;
+		hwnd = create(&shared, &title, styles);
+	}
 	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
 	crate::launch_mark("window");
 	WINDOWS.with_borrow_mut(|windows| windows.push(Rc::clone(&shared)));
@@ -658,6 +652,40 @@ fn take(hwnd: HWND, first: u32, last: u32, queues: PEEK_MESSAGE_REMOVE_TYPE) -> 
 fn module() -> HINSTANCE {
 	// SAFETY: a null name is the executable's own module.
 	unsafe { GetModuleHandleW(ptr::null()) }
+}
+
+/// A window of the registered class with `styles` and `title` (UTF-16,
+/// NUL-terminated) for `shared`, at the default place and size; null when
+/// the system refuses it, with the reason in the thread's last error.
+fn create(shared: &Rc<Shared>, title: &[u16], styles: accessory::Styles) -> HWND {
+	shared.hwnd.set(ptr::null_mut());
+	let param = Rc::into_raw(Rc::clone(shared));
+	// SAFETY: the class is registered and `title` is NUL-terminated; the
+	// create parameter is a strong reference to `shared`, which
+	// `WM_NCCREATE` hands to the window.
+	let hwnd = unsafe {
+		CreateWindowExW(
+			styles.ex_style,
+			CLASS,
+			title.as_ptr(),
+			styles.style,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			CW_USEDEFAULT,
+			ptr::null_mut(),
+			ptr::null_mut(),
+			module(),
+			param.cast(),
+		)
+	};
+	if hwnd.is_null() && shared.hwnd.get().is_null() {
+		// Refused before `WM_NCCREATE`: no window took the reference.
+		// SAFETY: `param` came from `Rc::into_raw` above and nothing else
+		// released it.
+		drop(unsafe { Rc::from_raw(param) });
+	}
+	hwnd
 }
 
 /// Registers the window class (no background brush: the app paints every
