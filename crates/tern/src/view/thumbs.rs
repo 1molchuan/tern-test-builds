@@ -39,7 +39,6 @@ use std::{
 };
 
 use stencil_math::{Size, Vec2};
-use stencil_term::SurfaceId;
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
 	css::{Length, Property as P},
@@ -289,7 +288,6 @@ struct Job {
 	geometry:     u64,
 	native:       (u64, u64),
 	native_stale: bool,
-	sequences:    Vec<(u64, Vec<(SurfaceId, u64)>)>,
 	/// The stage's size the scene is drawn at (px).
 	size:         Size,
 	/// Each pane's place in the scene (fractions of the stage).
@@ -696,7 +694,6 @@ fn start(app: &mut Tern, tab: u64) {
 		geometry: app.thumbs.geometry,
 		native,
 		native_stale: false,
-		sequences: Vec::new(),
 		size,
 		panes: Vec::new(),
 	};
@@ -990,7 +987,6 @@ pub fn fit(app: &mut Tern) {
 	let cx = surface::Cx::of(app, false);
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let mut ready = true;
-	job.sequences.clear();
 	for &(id, _) in &job.mirrors {
 		let Tern { ui, stage, session, .. } = app;
 		let (Some((grid, views)), Some(pane)) = (stage.surfaces_mut(id), session.pane_mut(id)) else {
@@ -1050,21 +1046,6 @@ pub fn fit(app: &mut Tern) {
 		if let Some(f) = app.thumbs.frames.iter().find(|f| f.tab == job.tab) {
 			job.stamp = stamp_native(app, f, job.native);
 		}
-		for &(id, _) in &job.mirrors {
-			if let Some(pane) = app.session.pane(id)
-				&& let Some(term) = pane.term.as_ref().or(pane.ended.as_ref())
-			{
-				job.sequences.push((
-					id,
-					term
-						.screen()
-						.surfaces()
-						.iter()
-						.map(|s| (s.key(), s.seq()))
-						.collect(),
-				));
-			}
-		}
 		let token = job.token;
 		job.recording = true;
 		app.ui
@@ -1075,8 +1056,7 @@ pub fn fit(app: &mut Tern) {
 		// Virtual windows prefetch after their first paint. Untimed headless
 		// sessions paint only requested recordings, so merely waking another
 		// fit would wait forever. This discarded recording advances that
-		// paint barrier without publishing placeholders or acknowledging a
-		// frame.
+		// paint barrier without publishing placeholders.
 		let token = job.token;
 		job.recording = true;
 		app.ui
@@ -1151,14 +1131,6 @@ fn complete(app: &mut Tern, token: u64, recorded: Recorded) {
 		f.geometry = job.geometry;
 		f.taken = app.ui.now;
 		app.thumbs.completed += 1;
-		for (id, sequences) in &job.sequences {
-			if let (Some((_, views)), Some(pane)) =
-				(app.stage.surfaces_mut(*id), app.session.pane_mut(*id))
-				&& let Some(term) = pane.term.as_mut()
-			{
-				surface::acknowledge(views, term, sequences);
-			}
-		}
 		peek::paint_tab(app, tab);
 	}
 	cleanup(app, job);

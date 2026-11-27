@@ -1301,6 +1301,8 @@ impl Tern {
 			changed |= find::poll(self);
 		}
 		if sources.has(Source::Session) {
+			// Out of sight the platform stops frames, but wakes still poll.
+			self.session.set_window_shown(!self.ui.occluded());
 			let polled = self.session.poll();
 			// Hosts whose daemon came back hand it to their block sessions
 			// before anything renders them.

@@ -53,8 +53,8 @@ use stencil_kit::{ToastLevel, browser::Page};
 use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;
 use stencil_term::{
-	ClipboardTarget, Event, PermissionAnswer, ProgressState, PromptBar, PromptStyle, SurfaceClock,
-	Terminal,
+	ClipboardTarget, Event, PermissionAnswer, ProgressState, PromptBar, PromptStyle, Sight,
+	SurfaceClock, Terminal,
 	status::{Record, Records, State, Update},
 };
 #[cfg(native)]
@@ -165,6 +165,10 @@ pub struct Session {
 	pub daemon:            LocalDaemon,
 	/// The window has key focus.
 	pub window_focused:    bool,
+	/// The window shows on screen: not minimized, covered by other windows,
+	/// on another Space or hidden with its app ([`Self::set_window_shown`]).
+	/// Out of sight it draws and shows no pane.
+	window_shown:          bool,
 	/// The window draws a split tab one pane at a time, the focused one, as
 	/// a zoom would (the phone shell; `view::stage::sync` says so): what
 	/// [`Self::drawn`] counts as in sight.
@@ -640,6 +644,7 @@ impl Session {
 				opens: None,
 			},
 			window_focused: true,
+			window_shown: true,
 			solo: false,
 			looks: Looks {
 				theme: stencil_term::Theme::default(),
@@ -1969,6 +1974,31 @@ impl Session {
 			if back && cfg!(not(hosts)) {
 				client.check_link();
 			}
+		}
+	}
+
+	/// Notes whether the window shows on screen. Out of sight it shows none
+	/// of its panes: their screens acknowledge frames as they apply them
+	/// ([`Self::poll`]), the panes of its tab that it alone shows
+	/// ([`Sight::Window`]) tell their programs they are hidden (TSP
+	/// `visible`), and shown again once it is back. Its daemons hear it
+	/// shows nothing (`Request::Shown`) and tell their panes' programs
+	/// themselves, once no other window shows them either.
+	pub fn set_window_shown(&mut self, shown: bool) {
+		if self.window_shown == shown {
+			return;
+		}
+		self.window_shown = shown;
+		let visible = self.tab().map_or_default(Tab::visible);
+		for pane in self.panes.iter_mut().filter(|p| visible.contains(&p.id)) {
+			let Some(term) = pane.term.as_mut().filter(|t| t.sight() == Sight::Window) else {
+				continue;
+			};
+			let Some(sf) = term.screen().surfaces().live().map(|s| s.id().to_owned()) else {
+				continue;
+			};
+			let event = serde_json::json!({"ev": "visible", "sf": sf, "visible": shown});
+			term.respond(|s| s.surface_event(&event));
 		}
 	}
 

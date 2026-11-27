@@ -18,7 +18,10 @@
 //! provisional sizes are not persistent measurements. A frame with nothing
 //! moving lays out once; one still settling asks for another frame.
 //! Every drawn frame is acknowledged to the program
-//! (`ack`, flow control in `docs/src/protocol/operations.md`).
+//! (`ack`, flow control in `docs/src/protocol/operations.md`); a pane out of
+//! sight (another tab, its window covered or minimized) draws none, so its
+//! screen acknowledges frames as it applies them
+//! ([`stencil_term::Terminal::set_visible`]).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
 //! hidden or shown (the appearance and Reduce Motion go out from
@@ -38,8 +41,7 @@
 //! ([`mirror`]). Copies sync and fit only during that job ([`sync_copies`]),
 //! never on the primary pane's frame loop. Hidden primary panes are measured
 //! at their real geometry without resizing the PTY or reporting visibility,
-//! focus, viewport or input events; only a successfully captured sequence is
-//! acknowledged.
+//! focus, viewport or input events.
 //!
 //! Find searches surface text too ([`find_hits`]): each occurrence of the
 //! query in a node's text is a hit, which its view opens if folded away and
@@ -2023,26 +2025,6 @@ pub(super) fn highlighted(app: &Tern) -> bool {
 				.iter()
 				.all(|m| !m.view.pending_diff_highlights())
 		})
-}
-
-/// Acknowledges only the sequences in a successful thumbnail capture.
-/// Updates received while the GPU capture was pending remain unacknowledged.
-pub fn acknowledge(views: &mut Views, term: &mut Terminal, captured: &[(SurfaceId, u64)]) {
-	for &(key, seq) in captured {
-		let Some(m) = views.mounted.iter_mut().find(|m| m.key == key) else {
-			continue;
-		};
-		if seq > m.seq
-			&& term
-				.screen()
-				.surfaces()
-				.get(key)
-				.is_some_and(|s| s.is_open())
-		{
-			m.seq = seq;
-			term.respond(|s| s.surface_rendered(key, seq));
-		}
-	}
 }
 
 /// Advances the pane's views, syncing them first unless this window tick

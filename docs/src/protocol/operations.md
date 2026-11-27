@@ -12,9 +12,14 @@
   every frame; a slow one, a busy daemon or ssh latency sees fewer, larger
   frames, and the pty never floods. Credits replace render timers and update
   coalescing.
-- **Who acks.** The window that draws the surface sends the `ack`. While no
-  window shows the pane (a detached session), none arrive: hold your pending
-  ops, and the window that attaches draws the current document and acks it.
+- **Who acks.** The window that draws the surface sends the `ack`. A window
+  that has the pane but draws nothing of it (the pane in another tab, the
+  window covered, minimized or on another Space) acks each frame as it
+  applies it, so your credits keep coming back; once no window shows the
+  pane, a `visible` event says so: pause expensive work until the next one
+  says it shows again. While no window has the pane (a detached session),
+  none arrive: hold your pending ops, and the window that attaches draws
+  the current document and acks it.
   A surface opened with `listen:false` gets no acks, so it sends without
   credits.
 - **Streaming.** Stream text as `text append` ops on an `md`, `ansi` or other

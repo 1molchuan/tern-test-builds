@@ -278,6 +278,27 @@ pub trait Link: Send {
 	fn sizes_surfaces(&self) -> bool {
 		false
 	}
+	/// Who tells the program's live surface whether anyone sees its pane
+	/// (TSP `visible`): this window alone by default.
+	fn sight(&self) -> Sight {
+		Sight::Window
+	}
+}
+
+/// Who tells a program's live surface whether anyone sees its pane (TSP
+/// `visible`, [`Link::sight`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sight {
+	/// The window, which alone shows the pane: when it switches tabs and
+	/// when it goes out of sight.
+	Window,
+	/// The far end, which hears what each window shows (a session daemon):
+	/// the window tells nothing.
+	FarEnd,
+	/// Other windows may show the pane through a far end that tells
+	/// nothing (an older session daemon): the window tells its tab
+	/// switches only.
+	Shared,
 }
 
 /// A program served nowhere: a test hands its [`Terminal::remote`] the
@@ -934,6 +955,17 @@ impl Terminal {
 		matches!(&self.backend, Backend::Remote { link, .. } if link.sizes_surfaces())
 	}
 
+	/// Who tells the program's live surface whether anyone sees its pane
+	/// ([`Link::sight`]); a local program's window alone shows it.
+	#[must_use]
+	pub fn sight(&self) -> Sight {
+		match &self.backend {
+			Backend::Remote { link, .. } => link.sight(),
+			#[cfg(native)]
+			Backend::Pty(_) => Sight::Window,
+		}
+	}
+
 	/// [`Terminal::pump`], also appending the output it parsed to `tee`
 	/// (for mirroring the program to other screens) in the forms it asks
 	/// for: raw, without TSP `b` messages for mirrors that receive the blobs
@@ -1324,7 +1356,8 @@ impl Terminal {
 
 	/// Reports the window's visibility to the program when it asked for
 	/// visibility reports (mode 2033); a repeat of the current state sends
-	/// nothing.
+	/// nothing. While hidden, nothing draws its TSP surfaces, so their frames
+	/// are acknowledged as they apply instead ([`Screen::surface_rendered`]).
 	pub fn set_visible(&mut self, visible: bool) {
 		self.state.screen_mut().set_visibility(visible);
 		self.flush_replies();

@@ -397,16 +397,19 @@ impl Screen {
 	/// with any not yet sent to the highest sequence number. Ignored for
 	/// closed or non-listening surfaces and sequences already acknowledged.
 	pub fn surface_rendered(&mut self, surface: SurfaceId, seq: u64) {
-		let Some(s) = self.tsp.surfaces.get(surface) else {
-			return;
-		};
-		let seq = seq.min(s.seq);
-		if !s.listens() || seq <= s.acked {
-			return;
+		let tsp = &mut self.tsp;
+		if let Some(s) = tsp.surfaces.get(surface) {
+			queue_ack(&mut tsp.acks, s, seq);
 		}
-		match self.tsp.acks.iter_mut().find(|(key, _)| *key == surface) {
-			Some(entry) => entry.1 = entry.1.max(seq),
-			None => self.tsp.acks.push((surface, seq)),
+	}
+
+	/// The host stopped showing the screen ([`Screen::set_visibility`]):
+	/// nothing will draw the frames it applied since its last draw, so each
+	/// surface's newest one is acknowledged now.
+	pub(super) fn acknowledge_applied(&mut self) {
+		let tsp = &mut self.tsp;
+		for s in &tsp.surfaces.list {
+			queue_ack(&mut tsp.acks, s, s.seq);
 		}
 	}
 
@@ -825,6 +828,12 @@ impl Screen {
 			self.surface_reply("e", &json!({"ev": "error", "sf": sf, "s": seq, "op": op, "msg": msg}));
 		}
 		self.surface_changed(key);
+		// A hidden screen (another tab, a window out of sight) draws
+		// nothing that would acknowledge the frame: it is acknowledged as
+		// applied, so the program keeps its credits.
+		if !restoring && !self.visibility() {
+			self.surface_rendered(key, seq);
+		}
 	}
 
 	/// `b`: one blob, base64, named by the sha256 of its bytes. An `id`
@@ -1562,6 +1571,19 @@ struct Named<'a> {
 	blobs: Vec<&'a str>,
 	/// The ids of `media` nodes (each names a file).
 	media: Vec<&'a str>,
+}
+
+/// Queues an `ack` of frame `seq` of `s` in `acks`
+/// ([`Screen::surface_rendered`]).
+fn queue_ack(acks: &mut Vec<(SurfaceId, u64)>, s: &Surface, seq: u64) {
+	let seq = seq.min(s.seq);
+	if !s.listens() || seq <= s.acked {
+		return;
+	}
+	match acks.iter_mut().find(|(key, _)| *key == s.key) {
+		Some(entry) => entry.1 = entry.1.max(seq),
+		None => acks.push((s.key, seq)),
+	}
 }
 
 /// What the `image`, `media`, `editor` and `input` nodes a frame's `ops` add

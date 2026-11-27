@@ -941,6 +941,116 @@ impl stencil_term::Link for Played {
 	fn clear(&mut self) {}
 }
 
+/// A pane's far end that keeps what the window writes to its program.
+struct Heard(Arc<parking_lot::Mutex<Vec<u8>>>);
+
+impl stencil_term::Link for Heard {
+	fn write(&mut self, bytes: &[u8]) {
+		self.0.lock().extend_from_slice(bytes);
+	}
+
+	fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+	fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	fn clear(&mut self) {}
+}
+
+/// A window out of sight (covered, minimized, on another Space) draws no
+/// frame, so its panes acknowledge program frames as they apply them: the
+/// program's credits never run out.
+#[test]
+fn a_window_out_of_sight_acknowledges_its_panes_frames() {
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let (inbox, written) = heard_pane(&mut s, id);
+	let frame = |seq: u64| tsp("f", serde_json::json!({"sf": "s:1", "s": seq, "ops": []}));
+	let acks = || -> Vec<u64> {
+		heard(&written, "ack")
+			.iter()
+			.filter_map(|event| event["s"].as_u64())
+			.collect()
+	};
+	let open = tsp("o", serde_json::json!({"id": "s:1"}));
+	inbox.push(format!("{open}{}", frame(1)).as_bytes());
+	s.poll();
+	assert!(acks().is_empty(), "shown: the frame waits for its draw");
+	s.set_window_shown(false);
+	s.poll();
+	assert_eq!(acks(), [1], "out of sight: the frame no draw will take");
+	for seq in 2..=4 {
+		inbox.push(frame(seq).as_bytes());
+		s.poll();
+		assert_eq!(acks(), [seq], "out of sight: frame {seq} as it applies");
+	}
+}
+
+/// A window out of sight tells the program of a pane it alone shows that
+/// the pane is hidden, once, and that it shows again when the window is
+/// back.
+#[test]
+fn a_window_out_of_sight_tells_its_panes_programs() {
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let (inbox, written) = heard_pane(&mut s, id);
+	let visible = || -> Vec<bool> {
+		heard(&written, "visible")
+			.iter()
+			.filter_map(|event| event["visible"].as_bool())
+			.collect()
+	};
+	inbox.push(tsp("o", serde_json::json!({"id": "s:1"})).as_bytes());
+	s.poll();
+	assert!(visible().is_empty(), "shown");
+	s.set_window_shown(false);
+	s.poll();
+	assert_eq!(visible(), [false], "out of sight");
+	s.set_window_shown(false);
+	s.poll();
+	assert!(visible().is_empty(), "told once");
+	s.set_window_shown(true);
+	s.poll();
+	assert_eq!(visible(), [true], "back");
+}
+
+/// One TSP message.
+fn tsp(verb: &str, body: serde_json::Value) -> String {
+	format!("\x1b_tsp;{verb};{body}\x1b\\")
+}
+
+/// Puts a program in pane `id` of `s`: the test plays its output into the
+/// inbox returned, with what the window writes to the program.
+fn heard_pane(s: &mut Session, id: u64) -> (stencil_term::Inbox, Arc<parking_lot::Mutex<Vec<u8>>>) {
+	let inbox = stencil_term::Inbox::new();
+	let screen = stencil_term::Screen::with_config(
+		80,
+		24,
+		profile::config(
+			stencil_term::Theme::default(),
+			profile::SCROLLBACK_LINES,
+			Arc::new(stencil_lens::Registry::default()),
+		),
+	);
+	let written = Arc::new(parking_lot::Mutex::new(Vec::new()));
+	let link = Heard(Arc::clone(&written));
+	s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, link, &inbox));
+	(inbox, written)
+}
+
+/// The TSP events `ev` the window wrote to the program since the last call.
+fn heard(written: &parking_lot::Mutex<Vec<u8>>, ev: &str) -> Vec<serde_json::Value> {
+	let bytes = std::mem::take(&mut *written.lock());
+	String::from_utf8_lossy(&bytes)
+		.split("\x1b_tsp;e;")
+		.filter_map(|m| serde_json::from_str::<serde_json::Value>(m.split("\x1b\\").next()?).ok())
+		.filter(|event| event["ev"] == ev)
+		.collect()
+}
+
 #[test]
 fn a_surface_program_is_not_named_after_the_command_line_that_started_it() {
 	let mut s = session();

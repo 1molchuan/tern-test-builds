@@ -1594,6 +1594,35 @@ fn acks_coalesce_to_the_highest_rendered_frame_and_reach_mirrors() {
 	assert_eq!(s.surfaces().get(key).map(crate::Surface::state), Some(SurfaceState::Closed));
 }
 
+/// The stall of a window out of sight: no host draws its frames, which are
+/// acknowledged as they apply instead, so the program never runs out of
+/// credits.
+#[test]
+fn a_hidden_screen_acknowledges_frames_as_they_apply() {
+	let mut s = screen(10, 4, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let frame = |seq: u64| msg("f", &json!({"sf": "s1", "s": seq, "ops": []}));
+	let ack = |seq: u64| (String::from("e"), json!({"ev": "ack", "sf": "s1", "s": seq}));
+	s.feed(&frame(1));
+	s.feed(&frame(2));
+	assert!(s.take_surface_input().is_empty(), "shown: acknowledged once drawn");
+	// Hidden before drawing them: no draw ever will.
+	s.set_visibility(false);
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(2)]);
+	for seq in 3..=5 {
+		s.feed(&frame(seq));
+		assert_eq!(messages(&s.take_surface_input()), vec![ack(seq)], "hidden frame {seq}");
+	}
+	s.set_visibility(false);
+	assert!(s.take_surface_input().is_empty(), "still hidden: nothing new");
+	// Shown again, frames wait for the draw.
+	s.set_visibility(true);
+	s.feed(&frame(6));
+	assert!(s.take_surface_input().is_empty(), "shown again");
+	s.surface_rendered(key_of(&s), 6);
+	assert_eq!(messages(&s.take_surface_input()), vec![ack(6)]);
+}
+
 #[test]
 fn selection_text_includes_the_surface_text() {
 	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);

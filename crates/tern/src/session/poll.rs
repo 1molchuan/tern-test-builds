@@ -25,7 +25,13 @@ impl Session {
 		let daemon_changed = self.apply_daemon() | self.poll_prompts();
 		self.flush_canvas();
 		let heard = self.plugin.events.len();
-		let visible: Vec<u64> = self.tab().map_or_default(Tab::visible);
+		// A window out of sight shows none of its panes: frames stop, so
+		// their screens acknowledge program frames as they apply them.
+		let visible: Vec<u64> = if self.window_shown {
+			self.tab().map_or_default(Tab::visible)
+		} else {
+			Vec::new()
+		};
 		let focus = self.window_focused.then(|| self.focus_id()).flatten();
 		let clock = self.surface_clock();
 		let mut changed = daemon_changed;

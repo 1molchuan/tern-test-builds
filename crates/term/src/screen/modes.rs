@@ -142,8 +142,12 @@ impl Screen {
 	}
 
 	/// Records a visibility change (`Terminal::set_visible`); the report goes
-	/// out only while ?2033 is on (`send_visibility_report`).
+	/// screen's surface frames are acknowledged as they apply, as no host
+	/// draws them; hiding acknowledges those applied but not drawn yet.
 	pub(crate) fn set_visibility(&mut self, visible: bool) {
+		if !visible && self.visibility() {
+			self.acknowledge_applied();
+		}
 		self.host.visibility = if visible {
 			super::Visibility::Visible
 		} else {
