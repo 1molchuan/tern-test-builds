@@ -758,7 +758,11 @@ fn draw_row<A: 'static>(
 	}
 	// A menu already open (the program moved its highlight) must not pop in
 	// again.
-	let was_open = find_class(ui, el, "pf-menu").is_some();
+	let open_menu = find_class(ui, el, "pf-menu");
+	let was_open = open_menu.is_some();
+	// The rebuilt menu starts at the top; hovering a scrolled one previews an option, which
+	// rebuilds it, so its scroll offset carries over.
+	let menu_scroll = open_menu.map(|m| ui.node(m).scroll);
 	ui.clear_children(el);
 	let warning = r.str("warning").filter(|w| !w.is_empty());
 	let disabled = r.str("disabled").filter(|d| !d.is_empty());
@@ -795,6 +799,9 @@ fn draw_row<A: 'static>(
 			choice(ui, slot, c, edit.then_some(editing), label);
 			if was_open && let Some(menu) = find_class(ui, slot, "pf-menu") {
 				ui.add_class(menu, "still");
+				if let Some(at) = menu_scroll {
+					ui.set_scroll(menu, at[0], at[1]);
+				}
 			}
 		},
 		"number" => number(ui, slot, c, label),
