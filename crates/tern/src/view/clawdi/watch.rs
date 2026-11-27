@@ -247,7 +247,8 @@ struct Subagents {
 
 /// Reads the tray as the authority when present: old transcript rows may
 /// still say running after a resumed session. Without a tray, the latest row
-/// for each name is the best available view of the roster.
+/// for each name is the best available view of the roster. The main
+/// session's state is the tray's `main` prop, when it says one.
 fn subagents(doc: &Document, composer_model: &str) -> Subagents {
 	let dock = doc.get("dock");
 	let focused_node = dock.and_then(|dock| find(doc, dock, &|n| role(n) == "omp.composer.agent"));
@@ -262,11 +263,15 @@ fn subagents(doc: &Document, composer_model: &str) -> Subagents {
 		agent_rows(doc, main, &mut rows);
 	}
 	let tray = dock.and_then(|dock| doc.children(dock).find(|n| role(n) == "omp.tray"));
-	let main = tray.map(|tray| match tray.props().get("main").and_then(|v| v.as_str()) {
-		Some("working") => MainState::Working,
-		Some("waiting") => MainState::Waiting,
-		_ => MainState::Idle,
-	});
+	// omp leaves out `main` while the tray holds no cards (it is hidden
+	// then): the pane's status tells the main session's state.
+	let main = tray
+		.and_then(|tray| tray.props().get("main").and_then(|v| v.as_str()))
+		.map(|main| match main {
+			"working" => MainState::Working,
+			"waiting" => MainState::Waiting,
+			_ => MainState::Idle,
+		});
 	let mut models = Vec::new();
 	let mut focused_counted = false;
 	let mut focused_in_tray = false;
@@ -562,6 +567,17 @@ mod tests {
 		let agents = subagents(screen.surfaces().live().expect("surface").doc(), "openai/model");
 		assert_eq!(agents.models, ["openai/model", "anthropic/model"]);
 		assert!(agents.main == Some(MainState::Working));
+	}
+
+	/// omp's tray without cards is hidden and leaves out `main`: the main
+	/// session's state is then its status report's, not idle.
+	#[test]
+	fn hidden_tray_without_main_defers_to_the_status() {
+		let dock = json!([{"id": "tray", "k": "col", "p": {"role": "omp.tray", "hidden": true}}]);
+		let screen = screen(json!([]), dock);
+		let agents = subagents(screen.surfaces().live().expect("surface").doc(), "anthropic/model");
+		assert!(agents.models.is_empty());
+		assert!(agents.main.is_none());
 	}
 
 	#[test]
