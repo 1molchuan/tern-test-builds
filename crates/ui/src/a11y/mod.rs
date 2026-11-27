@@ -678,12 +678,26 @@ impl Document {
 			},
 			Changes::All if !full && cache.built() => {
 				cache.scan(self);
+				cache.invalidate_all();
 				(build::update(self, title, &mut cache, true, false), build::Record::default())
 			},
 			_ => {
 				cache.scan(self);
 				(build::update(self, title, &mut cache, true, true), build::Record::default())
 			},
+		};
+		// An update the platform could not apply would panic its adapter:
+		// replace its whole tree instead.
+		let update = match update {
+			Some(update) if update.tree.is_none() && !cache.applies(&update) => {
+				tracing::warn!(
+					nodes = update.nodes.len(),
+					"accessibility update lists children the platform lacks: sending the whole tree"
+				);
+				cache.scan(self);
+				build::update(self, title, &mut cache, true, true)
+			},
+			update => update,
 		};
 		record.clear();
 		let focus = self.focused();

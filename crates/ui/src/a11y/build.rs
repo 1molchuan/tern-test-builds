@@ -652,6 +652,29 @@ impl Cache {
 		self.refs = Refs::collect(doc, &names, doc.nodes.keys());
 	}
 
+	/// Marks every entry stale, for a rebuild of every node after changes
+	/// went unrecorded ([`super::Changes::All`]): the walk rebuilds the nodes
+	/// it visits, and the ones it does not reach (hidden, detached, or below
+	/// content it does not walk) are rebuilt when a later walk reaches them.
+	/// Trusted as they were, their outputs could list nodes freed or moved
+	/// meanwhile.
+	pub(super) fn invalidate_all(&mut self) {
+		for e in self.entries.values_mut() {
+			e.stale = true;
+		}
+	}
+
+	/// Whether the platform can apply incremental `update`: every child its
+	/// nodes list is sent with it or held by the platform already.
+	pub(super) fn applies(&self, update: &TreeUpdate) -> bool {
+		let sent: HashSet<AkId> = update.nodes.iter().map(|(id, _)| *id).collect();
+		update
+			.nodes
+			.iter()
+			.flat_map(|(_, node)| node.children())
+			.all(|&child| sent.contains(&child) || !is_node(child) || self.live(child))
+	}
+
 	/// Marks what the `record`ed changes affect.
 	pub(super) fn invalidate(&mut self, doc: &Document, record: &Record) {
 		let names = Names::new();
@@ -2833,6 +2856,63 @@ mod update_tests {
 		};
 		assert_eq!(labels(&inspected), labels(&platform), "the same text either way");
 		assert!(inspected.values().all(|n| !n.children().contains(&row)), "no node lists the item");
+	}
+
+	#[test]
+	fn content_hidden_through_a_rebuild_of_everything_comes_back_as_it_is() {
+		let (mut app, main, _) = app(0);
+		// A labelled panel whose rows sit in a silent group: the group's
+		// content joins the panel's children.
+		let panel = app.ui.create(Tag::Div);
+		app.ui.set_attr(panel, "aria-label", "Panel");
+		app.ui.append(main, panel);
+		let group = app.ui.create(Tag::Div);
+		app.ui.append(panel, group);
+		let rows: Vec<(NodeId, NodeId)> = (0..3)
+			.map(|i| row(&mut app.ui, group, &format!("row {i}")))
+			.collect();
+		app.ui.update(0.0);
+		let first = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("first tree");
+		let mut platform = Tree::new(first, true);
+
+		// The panel hides and a row inside it goes, among more changes than
+		// the record holds: the update rebuilds everything it walks, which
+		// stops at the hidden panel.
+		app.ui.set_attr(panel, "aria-hidden", "true");
+		app.ui.remove(rows[0].0);
+		for _ in 0..200 {
+			let span = app.ui.create(Tag::Span);
+			app.ui.append(main, span);
+			app.ui.remove(span);
+		}
+		app.ui.update(0.0);
+		assert!(matches!(app.ui.a11y.changes, Changes::All), "the record overflowed");
+		let hidden = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("panel hidden");
+		platform.update_and_process_changes(hidden, &mut Quiet);
+
+		app.ui.remove_attr(panel, "aria-hidden");
+		app.ui.update(0.0);
+		let shown = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("panel shown");
+		assert!(shown.tree.is_none(), "an incremental update brings the panel back");
+		let gone = node_id(rows[0].0);
+		assert!(
+			shown
+				.nodes
+				.iter()
+				.all(|(_, n)| !n.children().contains(&gone)),
+			"no node lists the removed row"
+		);
+		platform.update_and_process_changes(shown, &mut Quiet);
+		assert_eq!(held(&platform), fresh(&app));
 	}
 
 	#[test]

@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
+
 #### omp & agent chats
 
 - Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
