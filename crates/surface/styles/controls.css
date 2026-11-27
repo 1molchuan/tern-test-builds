@@ -106,16 +106,29 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* keycaps inside: a step smaller, on the label's line (a sans region's mono kbd rule aside) */
+/* keycaps inside: the keys as a quiet suffix in the label's own ink, never caps of their own (a
+   box in a box); the tooltip still draws them as caps. A tool card's actions (kinds/tool.rs)
+   and omp's plan options, list items drawn as buttons, carry theirs the same way */
 .sf-button > .sf-kbd {
+	gap: 2px;
 	line-height: 1;
 	letter-spacing: 0;
 }
-.sf-button > .sf-kbd .kbd {
-	height: 16px;
-	min-width: 16px;
-	font-size: 10px;
-	opacity: 0.8;
+.sf-button > .sf-kbd .kbd,
+:is(.sf-tool-act, .sf-tool-more) > .kbd,
+.sf-list[data-role='omp.plan.options'] .sf-item-hint .kbd {
+	height: auto;
+	min-width: 0;
+	padding: 0;
+	border-radius: 0;
+	font: 500 11.5px/1 var(--sans);
+	color: inherit;
+	opacity: 0.5;
+	background: none;
+	box-shadow: none;
+}
+.sf-button[data-size='sm'] > .sf-kbd .kbd {
+	font-size: 11px;
 }
 .sf-button[data-variant='primary'] {
 	color: var(--grad-ink);
@@ -129,13 +142,9 @@
 		inset 0 0 0 1px var(--l3),
 		0 6px 16px -8px rgb(from var(--accent) r g b/80%);
 }
-/* on the gradient a keycap is a faint chip of the ink's opposite, so its glyph doesn't float
-   and reads at least as well as the label */
+/* on a filled face the suffix keeps more of the ink, so it reads against the fill */
 .sf-button[data-variant='primary'] > .sf-kbd .kbd {
-	color: inherit;
-	background: rgb(from var(--grad-ink, #05070b) calc(255 - r) calc(255 - g) calc(255 - b) / 22%);
-	box-shadow: none;
-	opacity: 1;
+	opacity: 0.65;
 }
 .sf-button[data-variant='quiet'] {
 	background: transparent;
@@ -145,13 +154,14 @@
 	color: var(--t1);
 	background: var(--l1);
 }
+/* danger: its ink on its own tint, no ring (a tint and a ring of one red muddy each other) */
 .sf-button[data-variant='danger'] {
 	color: var(--bad);
-	background: rgb(from var(--bad) r g b/8%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+	background: rgb(from var(--bad) r g b/9%);
+	box-shadow: none;
 }
 .sf-button[data-variant='danger']:hover {
-	background: rgb(from var(--bad) r g b/14%);
+	background: rgb(from var(--bad) r g b/15%);
 }
 .sf-button.on {
 	color: var(--accent-ink);

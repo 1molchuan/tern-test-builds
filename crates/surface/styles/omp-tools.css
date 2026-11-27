@@ -374,12 +374,6 @@
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
-.sf-tool-act .kbd,
-.sf-tool-more .kbd {
-	height: 16px;
-	min-width: 16px;
-	font-size: 10px;
-}
 
 /* ---------- tool: body */
 .sf-tool-body {

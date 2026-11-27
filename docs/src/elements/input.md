@@ -1771,9 +1771,13 @@ sheet), `actions` and the flex props.
 | `variant` | Look | Use |
 | --- | --- | --- |
 | `default` | `--t2` text on `--chip-bg` with an `--l2` hairline ring; hover lifts to `--t1` on `--l2` | Most actions |
-| `primary` | `--grad-ink` text on the brand gradient (`--grad`) with a soft accent glow; keycaps take the text color | The one action the view exists for |
+| `primary` | `--grad-ink` text on the brand gradient (`--grad`) with a soft accent glow | The one action the view exists for |
 | `quiet` | No fill, no ring, `--t2` text; hover tints `--l1` | Secondary actions in bars and heads, Cancel |
-| `danger` | `--bad` text on an 8% `--bad` tint with a 22% `--bad` ring | The destructive action itself |
+| `danger` | `--bad` text on a 9% `--bad` tint, no ring; hover deepens the tint to 15% | The destructive action itself |
+
+`keys` draw after the label as a quiet suffix, not as caps: the key glyphs in
+the button's own text color at half its strength (65% on `primary`), 11.5px
+sans. The tooltip still draws them as caps.
 
 A press scales the button to 98% at once and releases over .3 s; hover
 arrives instantly and leaves over .15 s. Disabled buttons draw at 45%
@@ -1814,7 +1818,7 @@ Copying a view writes a button as `[Label]`.
 | Icon-only | `.sf-button.only-ic` |
 | Icon / label | `.sf-btn-ic`, `.sf-btn-label` (inner, may change) |
 | Busy spinner | `.sf-button .sf-orbit` (inner, may change) |
-| Keycaps | `.sf-button .kbd` (inner; 16px tall, 10px text) |
+| Keys | `.sf-button .kbd` (inner; the suffix's glyphs, no cap) |
 
 `md` is `500 12.5px` sans with `padding: 0 10px`, a 6px gap and 8px
 corners; `sm` is `500 12px` sans, `padding: 0 8px`, a 5px gap and 6px
@@ -1854,8 +1858,8 @@ you:
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-input-button.light.png" srcset="../figures/elements-input-button.light.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with ⌘ ⏎ keycaps, a ringed Refresh button with an icon and an R keycap, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-input-button.dark.png" srcset="../figures/elements-input-button.dark.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with ⌘ ⏎ keycaps, a ringed Refresh button with an icon and an R keycap, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-input-button.light.png" srcset="../figures/elements-input-button.light.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with a quiet ⌘⏎ after its label, a ringed Refresh button with an icon and a quiet R after its label, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-input-button.dark.png" srcset="../figures/elements-input-button.dark.png 2x" alt="Two rows of buttons. Medium: a gradient Deploy button with a quiet ⌘⏎ after its label, a ringed Refresh button with an icon and a quiet R after its label, a quiet Follow toggle drawn in an accent tint, and a red-tinted Delete button. Small: an Approve, a Retry with an icon, a Saving button with a spinner, a faded Publish and an icon-only More button">
 <figcaption>The four variants at <code>md</code>, then <code>sm</code> with <code>busy</code>, <code>disabled</code> and an icon-only button.</figcaption>
 </figure>
 

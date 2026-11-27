@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Buttons show their shortcut as a quiet hint after the label instead of a boxed keycap, and destructive buttons drop their red outline
+
 #### omp & agent chats
 
 - omp's call panel (`/live`) shows your voice as a moving wave in the call's color, what it hears as a caption, and a breathing status dot

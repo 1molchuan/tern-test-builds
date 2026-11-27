@@ -76,7 +76,7 @@ Every glass surface needs opaque and contrast variants. Kit routes the real pref
 ```css
 .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:5px;font:500 11px/1 var(--mono);color:var(--t2);background:var(--l1);box-shadow:inset 0 0 0 1px var(--l2),inset 0 -1px 0 var(--l1)}
 ```
-Inside buttons: `.btn.sm .kbd{height:17px;min-width:17px;font-size:10.5px;margin-right:-4px}`; on an `.on` button tint it with the accent.
+Inside buttons the keys are no caps (a box in a box): a quiet suffix in the button's own ink, `.btn .kbd{min-width:0;height:auto;padding:0;background:none;box-shadow:none;font:500 11.5px/1 var(--sans);color:inherit;opacity:.5}` (`.65` on filled faces); the tooltip still draws them as caps. Surface buttons (`.sf-button`) do the same.
 
 ## Segmented thumb
 ```css

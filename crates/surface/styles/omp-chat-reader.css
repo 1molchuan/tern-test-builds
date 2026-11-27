@@ -1926,33 +1926,21 @@
 	/* the hover's brightness eases back out from a filter of the same shape */
 	filter: brightness(1);
 }
-/* a shown keycap sits 8px from the primary's edge; where none shows (no keys, or a sheet hides it:
-   omp-panels.css) the label centers */
-.sf-chat-reader
-	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']
-	> .sf-kbd:last-child {
-	margin-right: -6px;
-}
 /* the hover lifts the face itself, so it answers the pointer whatever face a host's theme gives it */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
 	filter: brightness(1.08);
 	background: var(--t2);
 }
-.sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] .sf-kbd .kbd {
-	color: inherit;
-	background: rgba(127, 127, 127, 0.22);
-	box-shadow: none;
-}
 /* danger: its ink on its own tint, the pickers' Kill */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] {
 	color: var(--bad);
-	background: rgb(from var(--tc) r g b/8%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
+	background: rgb(from var(--tc) r g b/9%);
+	box-shadow: none;
 }
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error']:hover {
 	color: var(--bad);
-	background: rgb(from var(--tc) r g b/14%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/30%);
+	background: rgb(from var(--tc) r g b/15%);
+	box-shadow: none;
 }
 /* unavailable: the picker footer's disabled pill (dim ink in a dashed ring, nothing answers) */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted'],
@@ -2379,11 +2367,6 @@
 	--sf-grad-face: linear-gradient(transparent, transparent);
 	background: none;
 	box-shadow: none;
-	.sf-kbd .kbd {
-		color: inherit;
-		background: rgba(127, 127, 127, 0.22);
-		box-shadow: none;
-	}
 }
 .sf-chat-reader .sf-menu[data-role='omp.plan.model'] {
 	> .sf-menu-trigger {

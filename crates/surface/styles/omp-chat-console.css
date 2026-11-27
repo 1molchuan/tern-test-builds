@@ -3809,9 +3809,6 @@
 	.sf-item.sel::after {
 	display: none;
 }
-.sf-chat-console .sf-list[data-role='omp.plan.options'] .sf-item-hint .kbd {
-	background: none;
-}
 
 /* login: the pane's one mono face on the cell grid; the code and the link in hairline boxes,
    the field keeps its `> ` prompt */
