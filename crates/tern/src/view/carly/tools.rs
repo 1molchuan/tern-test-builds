@@ -241,8 +241,10 @@ fn build_registry() -> Vec<Builtin> {
 					 Blocks move between tabs (parked ones leave the deck); tabs left empty close \
 					 without ending programs. Use ids or block specs from the window outline; a tab's \
 					 id is on its `Tab N [id]` line, its blocks' ids under it. Empty blocks means \
-					 rename-only: {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus stays on the \
-					 same block. Unmentioned blocks stay put unless rest is last (a final Other tab).",
+					 rename-only: {tabs:[{tab:12, name:\"Logs\", blocks:[]}]}. Focus stays on the same \
+					 block. The listed tabs trade places in the order given and new ones follow them; \
+					 other tabs keep theirs, so a rename moves nothing. Unmentioned blocks stay put \
+					 unless rest is last (a final Other tab).",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -252,7 +254,7 @@ fn build_registry() -> Vec<Builtin> {
 						"tabs": { "type": "array", "items": {
 							"type": "object",
 							"properties": {
-								"tab": { "type": ["string", "integer"], "description": "Tab id (number or text), or a one-based position or title words as text; an integer is always an id. Omitted: the tab holding most of the blocks." },
+								"tab": { "type": ["string", "integer"], "description": "The tab's id from the outline (number or text), or its title words. Omitted: the tab holding most of the blocks." },
 								"name": { "type": "string", "description": "Pins the tab's title until renamed, whatever runs there later; omit it to let the tab follow its focused block's title (a name repeating that title pins nothing)." },
 								"color": { "type": "string", "enum": ["red","orange","yellow","green","teal","blue","purple","pink"] },
 								"split": { "type": "string", "enum": ["columns","rows","grid"] },
@@ -365,7 +367,7 @@ fn direct() -> [Builtin; 3] {
 					"type": "object",
 					"properties": {
 						"session": { "type": ["string","integer"], "description": "Session id or name to switch to." },
-						"tab": { "type": ["string","integer"], "description": "Tab id (number or text), or a one-based position or title words as text; an integer is always an id." },
+						"tab": { "type": ["string","integer"], "description": "The tab's id from the outline (number or text), or its title words." },
 						"block": { "type": "string", "description": "A block id, title or program name to focus." },
 						"url": { "type": "string" },
 						"external": { "type": "boolean", "description": "Open the URL in the system browser." },
@@ -480,9 +482,7 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 	match args.get("tab") {
 		None | Some(Value::Null) => {},
 		Some(Value::String(spec)) => {
-			let id = app
-				.session
-				.find_tab(spec, app.session.space)
+			let id = find_tab(&app.session, spec, app.session.space)
 				.ok_or_else(|| app.session.no_tab(spec, app.session.space))?;
 			ops::layout::select_tab(app, id)?;
 		},
@@ -1257,6 +1257,21 @@ fn arrange(app: &mut Tern, call: &Call) -> Outcome {
 	}
 }
 
+/// The tab `spec` names in session `space`: its id (the outline's `Tab N
+/// [id]`, written as text), else title words. Never a position: in a young
+/// session a tab's id and another tab's position are both small numbers,
+/// and models write ids as text.
+fn find_tab(s: &Session, spec: &str, space: u64) -> Option<u64> {
+	match spec.trim().parse::<u64>() {
+		Ok(id) => s
+			.tabs
+			.iter()
+			.find(|t| t.id == id && t.space == space)
+			.map(|t| t.id),
+		Err(_) => s.find_tab(spec, space),
+	}
+}
+
 fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 	let session = match args.get("session") {
 		None | Some(Value::Null) => None,
@@ -1280,10 +1295,9 @@ fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 	for group in groups {
 		let tab = match group.get("tab") {
 			None | Some(Value::Null) => None,
-			Some(Value::String(spec)) => Some(
-				s.find_tab(spec, space)
-					.ok_or_else(|| s.no_tab(spec, space))?,
-			),
+			Some(Value::String(spec)) => {
+				Some(find_tab(s, spec, space).ok_or_else(|| s.no_tab(spec, space))?)
+			},
 			Some(value) => Some(value.as_u64().ok_or("tab must be an id or tab spec")?),
 		};
 		let values = group
@@ -1739,6 +1753,7 @@ mod tests {
 		let first_tab = app.session.nav.active;
 		app.session.new_tab();
 		let second = app.session.focus_id().unwrap();
+		let second_tab = app.session.tab().expect("the second tab").id;
 		assert_ne!(first, second);
 
 		let answer = direct_call(&mut app, "open", json!({ "block": first.to_string() }));
@@ -1746,7 +1761,7 @@ mod tests {
 		assert_eq!(app.session.focus_id(), Some(first));
 		assert_eq!(app.session.nav.active, first_tab);
 
-		let answer = direct_call(&mut app, "open", json!({ "tab": "2" }));
+		let answer = direct_call(&mut app, "open", json!({ "tab": second_tab.to_string() }));
 		assert!(!answer.error, "{}", answer.text);
 		assert_eq!(app.session.focus_id(), Some(second));
 

@@ -266,17 +266,12 @@ impl Session {
 			.map(|n| n + 1)
 	}
 
-	/// Finds a one-based tab position, then a tab id, then title words,
-	/// within `space`.
+	/// Finds a one-based tab position, then title words, within `space`.
 	pub fn find_tab(&self, spec: &str, space: u64) -> Option<u64> {
 		let mut tabs = self.tabs.iter().filter(|t| t.space == space);
 		let spec = spec.trim();
-		if let Ok(n) = spec.parse::<u64>() {
-			let at = usize::try_from(n).ok().and_then(|n| n.checked_sub(1));
-			return at
-				.and_then(|at| tabs.nth(at))
-				.or_else(|| self.tabs.iter().find(|t| t.id == n && t.space == space))
-				.map(|t| t.id);
+		if let Ok(n) = spec.parse::<usize>() {
+			return n.checked_sub(1).and_then(|n| tabs.nth(n)).map(|t| t.id);
 		}
 		let word = spec.to_lowercase();
 		tabs
@@ -285,7 +280,7 @@ impl Session {
 			.map(|t| t.id)
 	}
 
-	/// Why no tab of session `space` answers `spec` (a tab id or a
+	/// Why no tab of session `space` answers `spec` (a tab id, a
 	/// [`Self::find_tab`] spec), for an error a script or Carly retries
 	/// from: the tab holding `spec` when it is a block's id, the session of
 	/// the tab it names when that is another, else the session's tabs.
@@ -517,7 +512,9 @@ impl Session {
 	}
 
 	/// Regroups tabs atomically without ending programs, keeping the previously
-	/// focused block. A parked block named by a group leaves its deck for the
+	/// focused block. The groups' tabs take the places of those that already
+	/// existed, in the groups' order (new ones after them); unlisted tabs keep
+	/// theirs. A parked block named by a group leaves its deck for the
 	/// group's tab. A group name that only repeats the title its tab shows
 	/// anyway (its focused block's [`label`](Pane::label), such as a
 	/// program's `Claude Code`) leaves the tab unnamed, so its title follows
@@ -683,15 +680,38 @@ impl Session {
 			}
 			tab.zoomed = false;
 		}
-		// Groups lead the selected session; all untouched tabs retain their
-		// relative order.
+		// The groups' tabs take the places the ones that already existed held,
+		// in the groups' order; new ones follow the last of those places (else
+		// end the tabs). Unlisted tabs keep their places, so a rename moves
+		// nothing.
+		let listed: Vec<usize> = order
+			.iter()
+			.filter_map(|id| tabs.iter().position(|t| t.id == *id))
+			.collect();
+		let mut places: Vec<usize> = listed
+			.iter()
+			.copied()
+			.filter(|&at| self.tab_index(tabs[at].id).is_some())
+			.collect();
+		places.sort_unstable();
+		let mut tabs: Vec<Option<Tab>> = tabs.into_iter().map(Some).collect();
+		let mut grouped = listed
+			.iter()
+			.filter_map(|&at| tabs[at].take())
+			.collect::<Vec<_>>()
+			.into_iter();
 		let mut arranged = Vec::with_capacity(tabs.len());
-		for id in &order {
-			if let Some(at) = tabs.iter().position(|t| t.id == *id) {
-				arranged.push(tabs.remove(at));
+		for (at, tab) in tabs.into_iter().enumerate() {
+			if places.binary_search(&at).is_ok() {
+				arranged.extend(grouped.next());
+				if places.last() == Some(&at) {
+					arranged.extend(grouped.by_ref());
+				}
+			} else {
+				arranged.extend(tab);
 			}
 		}
-		arranged.extend(tabs);
+		arranged.extend(grouped);
 		self.arrangement_events(&arranged);
 		self.tabs = arranged;
 		for &id in &named {
@@ -965,8 +985,6 @@ mod tests {
 		assert_eq!(s.find_tab("LOGS", home), Some(s.tabs[0].id));
 		assert_eq!(s.find_tab("0", home), None);
 		assert_eq!(s.find_tab("4", home), None);
-		let last = s.tabs[2].id;
-		assert_eq!(s.find_tab(&last.to_string(), home), Some(last), "a tab's id as text");
 		let other = s.new_space(Some(String::from("HOME")));
 		s.rename_space(home, String::from("home"));
 		assert_eq!(s.find_space("HOME"), Some(other));
@@ -1074,9 +1092,9 @@ mod tests {
 			..Arrange::default()
 		})
 		.expect("rename");
-		assert_eq!(s.tabs[0].id, tab);
-		assert_eq!(s.tabs[0].root, before);
-		assert_eq!(s.tabs[0].name.as_deref(), Some("Logs"));
+		assert_eq!(s.tabs[1].id, tab, "a rename moves no tab");
+		assert_eq!(s.tabs[1].root, before);
+		assert_eq!(s.tabs[1].name.as_deref(), Some("Logs"));
 		let result = s
 			.arrange(&Arrange {
 				tabs: vec![TabGroup {
@@ -1096,6 +1114,21 @@ mod tests {
 	}
 
 	#[test]
+	fn arrange_reorders_only_the_listed_tabs() {
+		let (mut s, _) = three();
+		let ids: Vec<u64> = s.tabs.iter().map(|t| t.id).collect();
+		s.arrange(&Arrange {
+			tabs: vec![TabGroup { tab: Some(ids[2]), ..TabGroup::default() }, TabGroup {
+				tab: Some(ids[0]),
+				..TabGroup::default()
+			}],
+			..Arrange::default()
+		})
+		.expect("reorder");
+		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [ids[2], ids[1], ids[0]]);
+	}
+
+	#[test]
 	fn arrange_moves_floating_blocks_into_another_tabs_tree() {
 		let (mut s, panes) = three();
 		assert!(s.float(panes[1], Some(panes[0]), Some(Corner::TopLeft)));
@@ -1107,7 +1140,7 @@ mod tests {
 		})
 		.expect("move float");
 		assert!(!s.is_pip(panes[1]));
-		assert!(s.tabs[0].root.contains(panes[1]));
+		assert_eq!(s.tab_of(panes[1]), s.tab_index(target));
 		assert_eq!(s.focus_id(), focus);
 		assert_eq!(s.panes.len(), panes.len());
 	}
@@ -1122,7 +1155,8 @@ mod tests {
 				..Arrange::default()
 			})
 			.expect("arrange");
-		assert_eq!(result.tabs[0].blocks, [panes[2], panes[1]]);
+		let group = result.tabs.iter().find(|t| t.blocks.contains(&panes[2]));
+		assert_eq!(group.expect("the group's tab").blocks, [panes[2], panes[1]]);
 		assert!(s.park().is_empty());
 	}
 

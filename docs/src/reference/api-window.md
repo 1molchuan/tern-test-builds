@@ -1435,8 +1435,8 @@ end
 
 `sessions()` returns `{id, name, current, locked, tabs}` for every session.
 `find_session` matches an id, then an exact name, then the name ignoring case.
-`find_tab` matches a one-based position, then a tab id, then title words
-within the given session (default current); `tab_of` includes floating blocks. Unknown matches
+`find_tab` matches a one-based position or title words within the given
+session (default current); `tab_of` includes floating blocks. Unknown matches
 return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
 `position` and focused `pane`; all four participate in chrome cache invalidation.
 
@@ -2019,8 +2019,9 @@ local tabs, err = cx.layout:arrange({
 `find_tab` spec; `blocks` accept ids or `resolve` specs such as `"@focused"`.
 An absent tab reuses the tab holding most of the group's blocks (ties:
 first), else creates one. Empty blocks move nothing into the tab, allowing
-rename-only calls. Groups lead the tab list in the supplied order; untouched
-tabs keep their relative order. Omitted `split` preserves the target tree,
+rename-only calls. The groups' existing tabs trade their places in the supplied
+order and new tabs follow the last of them; untouched tabs keep their places,
+so a rename moves no tab. Omitted `split` preserves the target tree,
 appending incoming blocks; `columns`, `rows` or balanced `grid` rebuild it.
 Unmentioned blocks stay put (`rest = "keep"`) or collect in one trailing
 **Other** tab (`"last"`); a parked block named in a group leaves its deck for
@@ -2029,7 +2030,8 @@ Validation rejects unknown, duplicate or cross-host blocks before changing
 anything. The result contains `{id, position, name, blocks}` for every
 resulting session tab. Focus stays on the same block and follows its tab.
 
-The direct Carly `arrange` tool takes the equivalent JSON and answers with
+The direct Carly `arrange` tool takes the equivalent JSON, except that a
+numeric `tab` text is a tab id (never a position), and answers with
 the same capped window outline as each request's context, including split
 trees. Carly uses that outline for orientation and the shared Lua APIs for
 focus, tab switching, file/URL opening and terminal creation.

@@ -218,19 +218,6 @@ fn resolve_spec(session: &crate::session::Session, spec: &str) -> Option<u64> {
 		.or_else(|| session.resolve(spec))
 }
 
-/// The tab string `spec` names within session `space`: a Lua id written
-/// out ([`app_id`]), else what
-/// [`Session::find_tab`](crate::session::Session::find_tab) makes of it (a
-/// position, title words).
-fn find_tab_spec(session: &crate::session::Session, spec: &str, space: u64) -> Option<u64> {
-	spec
-		.trim()
-		.parse::<i64>()
-		.ok()
-		.and_then(|n| session.find_tab(&app_id(n).to_string(), space))
-		.or_else(|| session.find_tab(spec, space))
-}
-
 /// A toast level named `success`, `info` or `error`.
 fn level(name: &str) -> mlua::Result<ToastLevel> {
 	match name {

@@ -3,9 +3,7 @@
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 use stencil_math::Size;
 
-use super::{
-	LayoutCx, SessionCx, app_id, borrow, find_tab_spec, layout::dir, lua_id, resolve_spec,
-};
+use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_spec};
 /// Restores the session's visible focus and private focus-event bookkeeping.
 pub use crate::session::Shown;
 use crate::{
@@ -383,7 +381,10 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 	});
 	methods.add_method("find_tab", |_, cx, (spec, space): (String, Option<i64>)| {
 		let app = borrow(&cx.app)?;
-		Ok(find_tab_spec(&app.session, &spec, space.map_or(app.session.space, app_id)).map(lua_id))
+		Ok(app
+			.session
+			.find_tab(&spec, space.map_or(app.session.space, app_id))
+			.map(lua_id))
 	});
 	methods.add_method("find_session", |_, cx, spec: String| {
 		Ok(borrow(&cx.app)?.session.find_space(&spec).map(lua_id))
@@ -490,7 +491,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 			.map(|v| match v {
 				Value::String(name) => {
 					let name = name.to_str()?;
-					find_tab_spec(s, &name, space)
+					s.find_tab(&name, space)
 						.ok_or_else(|| mlua::Error::runtime(s.no_tab(&name, space)))
 				},
 				Value::Integer(id) => Ok(app_id(id)),

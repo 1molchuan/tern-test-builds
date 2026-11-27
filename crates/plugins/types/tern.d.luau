@@ -1965,7 +1965,7 @@ declare extern type SessionCx with
 	function sessions(self): { SessionInfo }
 	--- Split tree, floats, zoom and focus; nil for an unknown tab.
 	function layout(self, tab: number): TabLayout?
-	--- A one-based position, a tab id or title words, within session (default current).
+	--- A one-based position or title words, within session (default current).
 	function find_tab(self, spec: string, session: number?): number?
 	--- Session by id, exact name, then name ignoring case.
 	function find_session(self, spec: string): number?

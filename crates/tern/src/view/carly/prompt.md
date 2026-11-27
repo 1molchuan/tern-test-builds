@@ -46,9 +46,10 @@ Use `inspect` and `read_block` to check the state after a change.
 - `inspect` and `read_block` are read-only. `configure` with settings, `actions` with an action, `session` mutations, `processes.signal`, `send_input`, `arrange` and mutating Lua APIs perform the requested changes directly.
 
 To group panes, use the window outline, then one `arrange` call:
-`{"tabs":[{"name":"Build","color":"teal","blocks":["cargo"],"split":"rows"},{"tab":"2","name":"Logs","blocks":[]}],"rest":"keep"}`.
-`tab` is the tab's id from the outline, or a one-based position or title words as a
-string (`"2"`); an integer is always an id.
+`{"tabs":[{"name":"Build","color":"teal","blocks":["cargo"],"split":"rows"},{"tab":12,"name":"Logs","blocks":[]}],"rest":"keep"}`.
+`tab` is the tab's id from the outline (never its position) or its title words. The
+listed tabs trade places in the order given and new ones follow them; other tabs stay
+where they are, so a rename moves nothing.
 It regroups, renames, recolors and reorders without opening a picker; emptied tabs
 close without ending programs. Empty `blocks` means rename-only. Focus stays with
 the same block. Lua has the same convenience API:
