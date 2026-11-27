@@ -3,5 +3,5 @@
 # tab's tinted pill (no gradient edge), tags and footer buttons are pills.
 ready
 layout studio
-surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#3
+surface-play "goldens/fixtures/omp-picker-switch.jsonl" until s:1#4
 shot layout-studio-picker

@@ -49,7 +49,7 @@
 //! the query, ringed whole.
 //!
 //! World command (`surface-play`, [`Play`]): feeds a
-//! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
+//! recording of a program's TSP output (the SDKs' `TERN_TSP_RECORD` JSONL: one
 //! `{"t","dir","verb","params","body"}` per message; the `out`
 //! `o`/`t`/`s`/`f`/`x`/`b` messages are replayed, a hand-written `osc`
 //! line, `{"dir":"out","verb":"osc","body":"2;Title"}`, is played as the

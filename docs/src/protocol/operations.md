@@ -89,7 +89,7 @@ applies without laying out anything between it and the viewport.
 
 - **Recording.** Log every TSP message you write and read, with a timestamp,
   as JSONL lines `{"t":ms,"dir":"out"|"in","verb":"f","params":{…},"body":{…}}`
-  (omp writes this with `PI_TUI_TSP_RECORD=<file>`).
+  (`tools/tern/record-omp.ts` records omp's from its terminal output).
 - **Replaying.** Tern's scenario command
   `surface-play "<file.jsonl>" [from <frame>] [until <frame>] [paced [<times>]]`
   feeds a recording's `out` messages (`o`, `t`, `s`, `f`, `x`, `b`) into the

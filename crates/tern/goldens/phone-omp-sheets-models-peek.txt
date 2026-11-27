@@ -6,7 +6,7 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#9
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#10
 wait 300
 click ".pk-row[data-v='anthropic/claude-opus-4-8']" right
 wait 500

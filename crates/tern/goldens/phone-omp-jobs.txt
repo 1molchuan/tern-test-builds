@@ -1,4 +1,4 @@
-# Background jobs in an omp chat on an iPhone, three running and five finished (four done, the Vulkan smoke test failed) beside two running agents, a queued one, a failed one and one done: the transcript keeps the screen, the omp tray only the violet `3 running ›` chip over the composer, no job listed. Then omp told the tray is gone (a Tern too old to draw it attached to the session): it drops the tray and docks its running-work pill instead, three agents and three jobs running, the finished jobs nowhere, the transcript as readable.
+# Background jobs in an omp chat on an iPhone, three running and five finished (four done, the Vulkan smoke test failed) beside two running agents, a queued one, a failed one and one done: the transcript keeps the screen, the omp tray nowhere (holding the composer lists the agents), no job listed. Then omp told the tray is gone (a Tern too old to draw it attached to the session): it drops the tray and docks its running-work pill instead, its agents segment giving way to the composer's hold and three jobs running, the finished jobs nowhere, the transcript as readable.
 size 390 844 3
 phone
 home-indicator 34

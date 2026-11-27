@@ -3,8 +3,9 @@
 // (the benchmark's sessions).
 //
 // omp speaks TSP only when its terminal does, so every recipe runs it in a headless Tern
-// (`tern serve`) with `PI_TUI_TSP_RECORD`, typing into the pane over the control socket the way a
-// user would. Nothing of the user's leaks in: Tern starts panes from a fresh login's environment
+// (`tern serve`), typing into the pane over the control socket the way a user would; omp logs
+// what it writes to the terminal (`PI_TUI_WRITE_LOG`) and `TspLog` turns that into the recording.
+// Nothing of the user's leaks in: Tern starts panes from a fresh login's environment
 // (crates/login/src/env.rs), so the shell reads its config from an empty ZDOTDIR and omp
 // gets its environment on its command line: a fresh HOME (so omp's agent dir, settings, themes,
 // sessions and auth are empty, and git reads no user config), Tern's fresh config dir, PATH and
@@ -12,7 +13,20 @@
 // (OpenAI-compatible streaming chat completions served here; each recipe scripts its replies per
 // prompt: thinking, text, tool calls). The scratch state in /tmp/omp-rec/<name> (Tern's control
 // socket, the raw recording, the model's request log) is removed afterwards unless `keep`.
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+   appendFileSync,
+   closeSync,
+   cpSync,
+   existsSync,
+   mkdirSync,
+   openSync,
+   readdirSync,
+   readFileSync,
+   readSync,
+   rmSync,
+   statSync,
+   writeFileSync,
+} from 'node:fs';
 import type { Server, Subprocess } from 'bun';
 import { join } from 'node:path';
 
@@ -85,7 +99,9 @@ export interface ModelServer {
  * holding one of the script's prompts and answered with the reply for the number of assistant
  * turns since it. Streams a piece every `pace` ms (default 35). Every request is appended to
  * `log`. omp sees it as provider `demo`, model `demo` ("Demo Model"), with a context window of
- * `contextWindow` tokens (default 200 000).
+ * `contextWindow` tokens (default 200 000), a reasoning model when `reasoning`. `providers`
+ * adds providers of a recipe's own to omp's models.yml; a model list asked for under
+ * `<url>/slow/` never comes (discovery still in flight).
  */
 export class Model implements ModelServer {
    readonly #script: Script;
@@ -93,18 +109,32 @@ export class Model implements ModelServer {
    readonly #log: string;
    readonly #pace: number;
    readonly #contextWindow: number;
+   readonly #reasoning: boolean;
+   readonly #providers: ((url: string) => string) | undefined;
    readonly #server: Server<undefined>;
    /** Replies streamed to the end, per prompt. */
    readonly #served = new Map<string, number>();
    #calls = 0;
    #first: number | undefined;
 
-   constructor(script: Script, title: string, log: string, { pace = 35, contextWindow = 200_000 } = {}) {
+   constructor(
+      script: Script,
+      title: string,
+      log: string,
+      {
+         pace = 35,
+         contextWindow = 200_000,
+         reasoning = false,
+         providers,
+      }: { pace?: number; contextWindow?: number; reasoning?: boolean; providers?: (url: string) => string } = {},
+   ) {
       this.#script = script;
       this.#title = title;
       this.#log = log;
       this.#pace = pace;
       this.#contextWindow = contextWindow;
+      this.#reasoning = reasoning;
+      this.#providers = providers;
       this.#server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => this.#fetch(request) });
    }
 
@@ -133,12 +163,12 @@ export class Model implements ModelServer {
             '    models:',
             '      - id: demo',
             '        name: Demo Model',
-            '        reasoning: false',
+            `        reasoning: ${this.#reasoning}`,
             '        input: [text]',
             `        contextWindow: ${this.#contextWindow}`,
             '        maxTokens: 16384',
             '        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }',
-            '',
+            this.#providers?.(this.url.replace(/\/v1$/, '')) ?? '',
          ].join('\n'),
       );
    }
@@ -162,6 +192,7 @@ export class Model implements ModelServer {
 
    async #fetch(request: Request) {
       const url = new URL(request.url);
+      if (url.pathname.startsWith('/slow/')) return new Promise<Response>(() => {});
       if (request.method === 'GET' && url.pathname.endsWith('/models')) {
          return Response.json({ object: 'list', data: [{ id: 'demo', object: 'model', owned_by: 'demo' }] });
       }
@@ -259,7 +290,7 @@ export function field(value: unknown, key: string): unknown {
    return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
 }
 
-/** A recorded TSP message (a line of omp's `PI_TUI_TSP_RECORD` JSONL), as far as replays read it. */
+/** A recorded TSP message (a line of a [`TspLog`] recording), as far as replays read it. */
 export interface Recorded {
    /** When omp sent or read it (ms). */
    t: number | undefined;
@@ -294,17 +325,119 @@ export function quote(text: string) {
    return `"${text.replace(/[\\"]/g, m => `\\${m}`).replace(/\n/g, '\\n')}"`;
 }
 
+const APC = Buffer.from('\x1b_');
+const ST = Buffer.from('\x1b\\');
+const TSP = Buffer.from('tsp;');
+/** A TSP parameter segment (`key=value`, crates/term/src/surface/wire.rs). */
+const PARAMETER = /^([A-Za-z0-9_-]+)=([\x21-\x3a\x3c-\x7e]*)$/;
+
+/**
+ * omp's terminal output (`PI_TUI_WRITE_LOG`, `raw`) turned into a TSP recording (`out`) as it
+ * grows: each `ESC _ tsp;<verb>[;<key>=<value>]*;<body> ESC \` message, its chunks (`c=<id>`,
+ * `m=1` on all but the last) joined, becomes one `{"t","dir":"out","verb","params","body"}`
+ * line, the format `surface-play` replays: a blob's (`b`) body its base64 text, any other its
+ * JSON. `t` is when the message was read. Everything else omp prints is dropped.
+ */
+export class TspLog {
+   readonly raw: string;
+   readonly out: string;
+   #offset = 0;
+   #pending = Buffer.alloc(0);
+   /** Chunk bodies so far, per chunk id. */
+   readonly #chunks = new Map<string, Buffer[]>();
+
+   constructor(raw: string, out: string) {
+      this.raw = raw;
+      this.out = out;
+   }
+
+   /** Appends the messages omp wrote since the last call. */
+   drain() {
+      const size = existsSync(this.raw) ? statSync(this.raw).size : 0;
+      if (size <= this.#offset) return;
+      const fresh = Buffer.alloc(size - this.#offset);
+      const fd = openSync(this.raw, 'r');
+      try {
+         readSync(fd, fresh, 0, fresh.length, this.#offset);
+      } finally {
+         closeSync(fd);
+      }
+      this.#offset = size;
+      const bytes = Buffer.concat([this.#pending, fresh]);
+      const lines: string[] = [];
+      let at = 0;
+      for (;;) {
+         const start = bytes.indexOf(APC, at);
+         if (start < 0) {
+            at = bytes.at(-1) === 0x1b ? bytes.length - 1 : bytes.length;
+            break;
+         }
+         const end = bytes.indexOf(ST, start + APC.length);
+         if (end < 0) {
+            at = start;
+            break;
+         }
+         at = end + ST.length;
+         const inner = bytes.subarray(start + APC.length, end);
+         if (inner.subarray(0, TSP.length).equals(TSP)) {
+            const line = this.#line(inner.subarray(TSP.length));
+            if (line) lines.push(line);
+         }
+      }
+      this.#pending = Buffer.from(bytes.subarray(at));
+      if (lines.length > 0) appendFileSync(this.out, `${lines.join('\n')}\n`);
+   }
+
+   /** The recording line for message `message` (after `tsp;`), once its last chunk is in. */
+   #line(message: Buffer): string | undefined {
+      let semi = message.indexOf(0x3b);
+      const verb = (semi < 0 ? message : message.subarray(0, semi)).toString('latin1');
+      const params: Record<string, string> = {};
+      let pos = semi < 0 ? message.length : semi + 1;
+      while ((semi = message.indexOf(0x3b, pos)) >= 0) {
+         const param = PARAMETER.exec(message.subarray(pos, semi).toString('latin1'));
+         if (!param) break;
+         params[param[1] ?? ''] = param[2] ?? '';
+         pos = semi + 1;
+      }
+      let body = message.subarray(pos);
+      const { c: chunk, m: more, ...rest } = params;
+      if (chunk !== undefined) {
+         const parts = this.#chunks.get(chunk) ?? [];
+         parts.push(Buffer.from(body));
+         if (more === '1') {
+            this.#chunks.set(chunk, parts);
+            return undefined;
+         }
+         this.#chunks.delete(chunk);
+         body = Buffer.concat(parts);
+      }
+      const text = body.toString('utf8');
+      let value: unknown = text;
+      if (verb !== 'b') {
+         try {
+            value = JSON.parse(text);
+         } catch {
+            value = text;
+         }
+      }
+      return JSON.stringify({ t: Date.now(), dir: 'out', verb, params: rest, body: value });
+   }
+}
+
 /** A headless Tern (`tern serve`) whose pane runs omp, and omp's TSP recording. */
 export class Rig {
    readonly #bin: string;
    readonly #control: string;
-   readonly #record: string;
+   readonly #tsp: TspLog;
+   readonly #pump: Timer;
    readonly #serve: Subprocess;
 
    constructor(bin: string, dir: string, home: string, env: Record<string, string>) {
       this.#bin = bin;
       this.#control = join(dir, 'control.sock');
-      this.#record = join(dir, 'tsp.jsonl');
+      this.#tsp = new TspLog(join(dir, 'omp-out.log'), join(dir, 'tsp.jsonl'));
+      this.#pump = setInterval(() => this.#tsp.drain(), 20);
       this.#serve = Bun.spawn([bin, 'serve', '--control', this.#control, '--out', join(dir, 'shots'), '--dir', home], {
          cwd: TERN_DIR,
          env,
@@ -313,8 +446,9 @@ export class Rig {
       });
    }
 
-   get recording() {
-      return this.#record;
+   /** Where omp logs its terminal output (its `PI_TUI_WRITE_LOG`). */
+   get writeLog() {
+      return this.#tsp.raw;
    }
 
    async start() {
@@ -358,7 +492,8 @@ export class Rig {
 
    /** The recording so far. */
    text() {
-      return existsSync(this.#record) ? readFileSync(this.#record, 'utf8') : '';
+      this.#tsp.drain();
+      return existsSync(this.#tsp.out) ? readFileSync(this.#tsp.out, 'utf8') : '';
    }
 
    /** Waits until the recording holds `needle` at or after index `from`; throws after `ms`. */
@@ -374,7 +509,8 @@ export class Rig {
       let size = -1;
       let since = Date.now();
       for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
-         const now = existsSync(this.#record) ? statSync(this.#record).size : 0;
+         this.#tsp.drain();
+         const now = existsSync(this.#tsp.out) ? statSync(this.#tsp.out).size : 0;
          if (now !== size) {
             size = now;
             since = Date.now();
@@ -386,6 +522,8 @@ export class Rig {
    }
 
    async stop() {
+      clearInterval(this.#pump);
+      this.#tsp.drain();
       try {
          await this.ctl('quit');
       } catch {
@@ -419,6 +557,12 @@ export interface Recipe {
    size?: [number, number];
    /** The demo model's context window in tokens (default 200 000). */
    contextWindow?: number;
+   /** The demo model is a reasoning model: omp shows its thinking level (default false). */
+   reasoning?: boolean;
+   /** Milliseconds between the pieces the demo model streams (default 35). */
+   pace?: number;
+   /** Providers of the recipe's own for omp's models.yml (YAML under `providers:`), given the demo server's root URL. */
+   providers?(url: string): string;
    /**
     * The model's replies per prompt, built after `setup`. `tag(path)` is the snapshot tag
     * omp's read gives a workspace file now, which a hashline edit must name.
@@ -506,14 +650,15 @@ export function paneEnv(home: string): Record<string, string> {
 
 /**
  * Makes `home` a fresh omp home. No onboarding wizard or update banner: the transcript starts
- * like a configured omp's. No ghost-text word completion or typo marks either: they arrive at
- * timing-dependent frames. `Model.install` adds the model.
+ * like a configured omp's. No ghost-text word completion, typo marks or predicted next prompts
+ * either: they arrive at timing-dependent frames (a prediction asks the model too). `Model.install`
+ * adds the model.
  */
 export function ompHome(home: string) {
    mkdirSync(join(home, '.omp', 'agent'), { recursive: true });
    writeFileSync(
       join(home, '.omp', 'agent', 'config.yml'),
-      'startup:\n  setupWizard: false\n  checkUpdate: false\nspelling:\n  typoDetection: false\n  autocomplete: "off"\n',
+      'startup:\n  setupWizard: false\n  checkUpdate: false\nspelling:\n  typoDetection: false\n  autocomplete: "off"\ncomposer:\n  predictions: false\n',
    );
 }
 
@@ -539,13 +684,18 @@ export async function record(name: string, recipe: Recipe, tools: Tools): Promis
    const log = join(dir, 'requests.jsonl');
    const model =
       recipe.server?.(log) ??
-      new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', log, { contextWindow: recipe.contextWindow });
+      new Model(recipe.script?.(tag) ?? {}, recipe.title ?? 'Demo', log, {
+         contextWindow: recipe.contextWindow,
+         reasoning: recipe.reasoning,
+         pace: recipe.pace,
+         providers: recipe.providers,
+      });
    model.install(home);
 
    // The shell reads its startup files from the empty ZDOTDIR; omp's own environment goes on its
    // command line (panes start from a fresh login's environment, whatever Tern's).
    const rig = new Rig(tools.bin, dir, home, { ...paneEnv(home), ZDOTDIR: home });
-   const assignments = Object.entries({ ...env, PI_TUI_TSP_RECORD: rig.recording })
+   const assignments = Object.entries({ ...env, PI_TUI_WRITE_LOG: rig.writeLog })
       .map(([key, value]) => `${key}='${value.replace(/'/g, `'\\''`)}'`)
       .join(' ');
    try {

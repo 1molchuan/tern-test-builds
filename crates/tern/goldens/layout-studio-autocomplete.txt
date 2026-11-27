@@ -2,5 +2,5 @@
 # takes the studio glass and the tinted-pill selection.
 ready
 layout studio
-surface-play "goldens/fixtures/omp-autocomplete.jsonl" until 5
+surface-play "goldens/fixtures/omp-autocomplete.jsonl" until s:1#6
 shot layout-studio-autocomplete

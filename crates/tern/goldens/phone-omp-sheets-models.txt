@@ -8,7 +8,7 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#9
+surface-play "goldens/fixtures/omp-picker-models.jsonl" until s:1#10
 wait 500
 freeze-anims
 shot phone-omp-sheets-models

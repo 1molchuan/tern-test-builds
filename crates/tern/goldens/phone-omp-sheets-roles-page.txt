@@ -7,7 +7,7 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#11
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#12
 wait 300
 click ".pk-row[data-v='role:default']"
 wait 600

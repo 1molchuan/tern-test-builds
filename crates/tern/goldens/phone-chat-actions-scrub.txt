@@ -3,7 +3,7 @@ size 390 844 3
 phone
 home-indicator 34
 ready
-surface-play "goldens/fixtures/omp-scrollback.jsonl" until 224
+surface-play "goldens/fixtures/omp-scrollback.jsonl" until s:1#141
 scroll 30
 wait 300
 touch down 1 384 560

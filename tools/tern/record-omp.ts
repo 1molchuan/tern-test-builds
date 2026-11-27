@@ -3,8 +3,7 @@
 //
 //   bun tools/tern/record-omp.ts [--bin PATH] [--omp CMD] [--session FILE] [--keep] [NAME...]
 //
-// NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-setup, omp-btw, omp-chat
-// (see `recipes`).
+// NAMEs (default: all): see `recipes` (omp-idle, omp-tools, omp-picker-models, omp-btw, …).
 //
 // Every recipe runs omp in a headless Tern (--bin, default target/debug/tern) with a fresh HOME
 // and a scripted fake model (tools/tern/omp-rig.ts). Workspaces are rebuilt at fixed paths under
@@ -19,9 +18,9 @@
 // goldens' `until` frames pick the states they show.
 //
 // --omp is the omp command line run in the pane (default `omp`, which must be the pi checkout).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { copyBlobs, fresh, type Recipe, record, ROOT, SCRATCH, TERN_DIR } from './omp-rig';
+import { copyBlobs, fresh, quote, type Recipe, record, type Rig, ROOT, type Run, SCRATCH, type Script, TERN_DIR } from './omp-rig';
 
 const FIXTURES = join(TERN_DIR, 'goldens', 'fixtures');
 
@@ -61,6 +60,253 @@ function git(cwd: string, ...command: string[]) {
 // Recipes
 
 const HELLO = 'def main():\n    print("hi")\n\n\nif __name__ == "__main__":\n    main()\n';
+
+/**
+ * `cwd` as a checkout on `main` with one modified, two staged and three untracked files (the
+ * branch and changes omp's composer facts show), `hello.py` among them.
+ */
+function demoCheckout(cwd: string) {
+   fresh(cwd);
+   writeTree(cwd, { 'hello.py': HELLO, 'frames.py': 'CREDITS = 2\n', 'acks.py': 'def ack(s):\n    return s\n', 'README.md': '# demo\n' });
+   git(cwd, 'init', '-q');
+   git(cwd, 'add', '-A');
+   git(cwd, 'commit', '-q', '-m', 'Initial import');
+   writeTree(cwd, {
+      'README.md': '# demo\n\nFrames out, acks back.\n',
+      'frames.py': 'CREDITS = 4\n',
+      'acks.py': 'def ack(s):\n    return s + 1\n',
+      'notes.md': '- ack after apply\n',
+      'credits.py': 'WINDOW = 8\n',
+      'replay.py': 'BUFFER = []\n',
+   });
+   git(cwd, 'add', 'frames.py', 'acks.py');
+}
+
+/** The markdown answer omp-streaming streams: a heading, a list and a code block. */
+const PLAN_MD =
+   "## Plan\n\nTern renders omp natively:\n\n- **frames** carry ops\n- *acks* return credits\n- blobs stay out of band\n\n```rust\nfn main() {\n    println!(\"hello, tern\");\n}\n```\n\nThat's the whole loop.";
+
+/** The three turns behind omp-picker-copy (as omp-picker-tree's first three). */
+const TIMELINE: Script = {
+   'Find where acks are handled': [
+      { tools: [{ name: 'grep', args: { i: 'Finding acks', pattern: 'hi', path: '.' } }] },
+      { tools: [{ name: 'read', args: { i: 'Reading hello.py', path: 'hello.py' } }] },
+      {
+         text: 'Acks are handled in `hello.py`:\n\n```python\ndef main():\n    print("hi")\n```\n\n> Frames flow out, acks flow back.\n\nThe protocol is described at https://example.com/tsp.',
+      },
+   ],
+   'Run it': [
+      { tools: [{ name: 'bash', args: { i: 'Running hello.py', command: 'python3 hello.py' } }] },
+      { text: 'It prints `hi` and exits.' },
+   ],
+   Thanks: [{ text: 'Anytime.' }],
+};
+
+/**
+ * The model hub's world (omp-picker-models and its kin): fake keys for eight bundled providers
+ * so the catalog is full, and no network, so discovery fails at once (a dead proxy).
+ */
+const HUB_ENV: Record<string, string> = {
+   ...Object.fromEntries(
+      ['ANTHROPIC', 'OPENAI', 'GEMINI', 'OPENROUTER', 'XAI', 'MISTRAL', 'GROQ', 'DEEPSEEK'].map(p => [`${p}_API_KEY`, 'sk-fake']),
+   ),
+   HTTP_PROXY: 'http://127.0.0.1:9',
+   HTTPS_PROXY: 'http://127.0.0.1:9',
+   ALL_PROXY: 'http://127.0.0.1:9',
+   NO_PROXY: '127.0.0.1,localhost',
+};
+
+/** The hub's roles: four assigned, the default one with a fallback chain, one model chain. */
+const HUB_ROLES = `modelRoles:
+  default: demo/demo
+  smol: anthropic/claude-haiku-4-5:low
+  slow: anthropic/claude-opus-4-8:high
+  plan: openai/gpt-5.5:xhigh
+retry:
+  fallbackChains:
+    default:
+      - anthropic/claude-sonnet-4-6
+      - openai/gpt-5.5
+    anthropic/*:
+      - openrouter/anthropic/claude-sonnet-4.6
+`;
+
+/** A /model hub recipe on the demo checkout at `size`, driven by `drive` once the hub is open. */
+function hub(drive: (run: Run) => Promise<void>, extra: Partial<Recipe> = {}): Recipe {
+   return {
+      cwd: '/tmp/omp-hub-demo',
+      workspace: '/tmp/omp-hub-demo',
+      reasoning: true,
+      env: HUB_ENV,
+      setup(cwd, _scratch, home) {
+         demoCheckout(cwd);
+         appendFileSync(join(home, '.omp', 'agent', 'config.yml'), HUB_ROLES);
+      },
+      command: () => '--model demo/demo',
+      async drive(run) {
+         await run.rig.type('/model');
+         await run.rig.settle(400);
+         run.mark('slash');
+         await run.rig.key('Enter');
+         await run.rig.settle(1500);
+         run.mark('hub');
+         await drive(run);
+      },
+      quit: closeAndQuit,
+      ...extra,
+   };
+}
+
+/**
+ * Closes what is open (Escape) and quits omp with a double Ctrl+C, whatever the composer holds;
+ * again until omp's surface ends (a picker's own Escape may only clear its query).
+ */
+async function closeAndQuit(rig: Rig) {
+   const from = rig.text().length;
+   const gone = () => rig.text().indexOf('"verb":"x","params":{},"body":{"id":"s:1"', from) >= 0;
+   for (let i = 0; i < 4 && !gone(); i++) {
+      await rig.key('Escape', 500);
+      await rig.key('Control+c', 300);
+      await rig.key('Control+c', 800);
+   }
+}
+
+/** A session file (format 3) in omp home `home`'s store for `cwd`, last touched `age` seconds ago. */
+function seedSession(
+   home: string,
+   cwd: string,
+   session: { id: string; title?: string; age: number; turns: [string, string][]; tail?: Record<string, unknown>; parent?: string },
+) {
+   const real = realpathSync(cwd);
+   const dir = join(home, '.omp', 'agent', 'sessions', `--${real.replace(/^\//, '').replace(/\//g, '-')}--`);
+   mkdirSync(dir, { recursive: true });
+   const touched = Date.now() / 1000 - session.age;
+   const created = touched - 600;
+   const iso = new Date(created * 1000).toISOString();
+   const path = join(dir, `${iso.replace(/[:.]/g, '-')}_${session.id}.jsonl`);
+   const lines: unknown[] = [
+      {
+         type: 'session',
+         version: 3,
+         id: session.id,
+         timestamp: iso,
+         cwd: real,
+         ...(session.title ? { title: session.title, titleSource: 'auto' } : {}),
+         ...(session.parent ? { parentSession: session.parent } : {}),
+      },
+   ];
+   let parent: string | null = null;
+   const entry = (message: Record<string, unknown>) => {
+      const id = `${session.id.slice(-4)}${String(lines.length).padStart(4, '0')}`;
+      lines.push({ type: 'message', id, parentId: parent, timestamp: iso, message: { timestamp: Math.round(created * 1000), ...message } });
+      parent = id;
+   };
+   for (const [role, text] of session.turns) {
+      entry({
+         role,
+         content: [{ type: 'text', text }],
+         ...(role === 'assistant'
+            ? {
+                 api: 'openai-completions',
+                 provider: 'demo',
+                 model: 'demo',
+                 stopReason: 'stop',
+                 usage: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 1280 },
+              }
+            : {}),
+      });
+   }
+   if (session.tail) entry(session.tail);
+   writeFileSync(path, `${lines.map(line => JSON.stringify(line)).join('\n')}\n`);
+   utimesSync(path, touched, touched);
+   return path;
+}
+
+/** Five sessions for /resume: two today (one a fork), two earlier in `cwd`, one in `other`. */
+function seedSessions(home: string, cwd: string, other: string) {
+   const hour = 3600;
+   const day = 86_400;
+   const frame = seedSession(home, cwd, {
+      id: '01a0e957-0000-7000-8000-000000000001',
+      title: 'Frame ack sequencing',
+      age: 2 * hour + 240,
+      turns: [
+         ['user', 'How should Tern ack TSP frames when the credit window runs out?'],
+         [
+            'assistant',
+            'Ack **after** the frame is applied, never on receipt.\n\n- each `f` carries `s`\n- the terminal answers `ack {sf, s}`\n- omp keeps at most `credits` frames in flight\n\nWhen the window is full omp marks the surface dirty and coalesces: the next ack flushes one frame with every pending op.',
+         ],
+      ],
+   });
+   seedSession(home, cwd, {
+      id: '01a0e957-0000-7000-8000-000000000002',
+      title: 'Picker preview layout',
+      age: 25 * 60,
+      turns: [
+         ['user', 'Lay out the session picker preview: title, facts, then the conversation.'],
+         [
+            'assistant',
+            'The preview pane is 340px on the side. It shows the title at 17/550, a two-column fact grid, then a Conversation section with the first prompt and an excerpt of the last answer.',
+         ],
+         ['user', 'Now run the picker tests.'],
+      ],
+      tail: { role: 'toolResult', toolCallId: 'call_x', toolName: 'bash', content: [{ type: 'text', text: '5 pass' }] },
+      parent: frame,
+   });
+   seedSession(home, cwd, {
+      id: '01a0e957-0000-7000-8000-000000000003',
+      title: 'Theme token audit',
+      age: 12 * day,
+      turns: [
+         ['user', 'Audit which omp theme tokens reach the native palette and which are ignored.'],
+         [
+            'assistant',
+            'All `md*`, `syntax*` and `tool*Bg` tokens map to `--sf-p-*` properties. `border`, `borderAccent` and `borderMuted` are ignored on the native path: rings come from `--l1..--l4`.',
+         ],
+      ],
+   });
+   seedSession(home, cwd, {
+      id: '01a0e957-0000-7000-8000-000000000004',
+      age: 40 * day,
+      turns: [['user', 'fix the flaky resize test in crates/term']],
+      tail: {
+         role: 'assistant',
+         content: [{ type: 'text', text: 'The provider returned an error.' }],
+         stopReason: 'error',
+         api: 'openai-completions',
+         provider: 'demo',
+         model: 'demo',
+      },
+   });
+   seedSession(home, other, {
+      id: '01a0e957-0000-7000-8000-000000000005',
+      title: 'Release notes draft',
+      age: 3 * day,
+      turns: [
+         ['user', 'Draft release notes for 14.2 from the changelog.'],
+         ['assistant', '## 14.2\n\n- Native pickers for models, sessions and history\n- Faster resume search'],
+      ],
+   });
+}
+
+/** A /resume recipe over `seedSessions`, driven by `drive` once the picker is open. */
+function resume(drive: (run: Run) => Promise<void>): Recipe {
+   return {
+      cwd: '/tmp/omp-resume/omp-demo',
+      workspace: '/tmp/omp-resume',
+      setup(cwd, _scratch, home) {
+         demoCheckout(cwd);
+         fresh('/tmp/omp-resume/omp-other');
+         seedSessions(home, cwd, '/tmp/omp-resume/omp-other');
+      },
+      command: () => '--model demo/demo',
+      async drive(run) {
+         await run.slash('/resume');
+         await drive(run);
+      },
+      quit: closeAndQuit,
+   };
+}
 
 /** Old and new `crates/surface/src/kinds/diff.rs` for omp-app-git. */
 const DIFF_RS: { old: string; edits: [string, string][] } = {
@@ -188,6 +434,295 @@ function appsCss() {
 }
 
 const recipes: Record<string, Recipe> = {
+   // omp at rest: the welcome splash settled over the empty chat, the composer under it.
+   'omp-idle': {
+      cwd: '/tmp/omp-idle-demo',
+      workspace: '/tmp/omp-idle-demo',
+      reasoning: true,
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, mark }) {
+         await rig.settle(2000);
+         mark('idle');
+      },
+   },
+
+   // An answer streaming in slowly: a heading, a list and a code block arriving piece by piece.
+   'omp-streaming': {
+      cwd: '/tmp/omp-streaming-demo',
+      workspace: '/tmp/omp-streaming-demo',
+      reasoning: true,
+      pace: 150,
+      script: () => ({ 'Explain the frame loop': [{ text: PLAN_MD }] }),
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, send, finish, mark }) {
+         await send('Explain the frame loop');
+         await rig.waitFor('fn main');
+         mark('streaming');
+         await finish('Explain the frame loop');
+         mark('done');
+      },
+   },
+
+   // A thinking section streaming (its head live), then the answer after it.
+   'omp-thinking': {
+      cwd: '/tmp/omp-thinking-demo',
+      workspace: '/tmp/omp-thinking-demo',
+      reasoning: true,
+      pace: 150,
+      script: () => ({
+         'How do credits work?': [
+            {
+               thinking:
+                  'The user wants a short answer. Let me think about how frames, acks and credits interact before replying, step by step: the renderer spends a credit per frame and the ack returns it.',
+               text: 'Frames flow out, acks flow back, and **credits** bound the in-flight window.',
+            },
+         ],
+      }),
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, send, finish, mark }) {
+         await send('How do credits work?');
+         await rig.waitFor('interact before');
+         mark('thinking');
+         await finish('How do credits work?');
+         mark('answer');
+      },
+   },
+
+   // Thirteen turns, each a bash call printing 17 lines (10 shown folded) and a reply; the last
+   // one's command still running, then idle, then Ctrl+O expanding every tool card.
+   'omp-scrollback': {
+      cwd: '/tmp/omp-scrollback-demo',
+      workspace: '/tmp/omp-scrollback-demo',
+      reasoning: true,
+      script: () =>
+         Object.fromEntries(
+            Array.from({ length: 13 }, (_, t) => [
+               `step ${t}`,
+               [
+                  {
+                     tools: [
+                        {
+                           name: 'bash',
+                           args: { i: `Running turn ${t}`, command: `echo turn ${t}; seq 1 16${t === 12 ? '; sleep 4' : ''}` },
+                        },
+                     ],
+                  },
+                  { text: `Turn ${t} done.` },
+               ],
+            ]),
+         ),
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, prompt, send, finish, mark }) {
+         for (let t = 0; t < 12; t++) await prompt(`step ${t}`);
+         await send('step 12');
+         await rig.waitFor('turn 12\\n');
+         await rig.settle(800);
+         mark('working');
+         await finish('step 12');
+         mark('idle');
+         await rig.key('Control+o');
+         await rig.settle();
+         mark('expanded');
+      },
+   },
+
+   // Slash-command completion for `/mo`, then the @-file completion for `@hel`.
+   'omp-autocomplete': {
+      cwd: '/tmp/omp-autocomplete-demo',
+      workspace: '/tmp/omp-autocomplete-demo',
+      reasoning: true,
+      setup(cwd) {
+         demoCheckout(cwd);
+         writeTree(cwd, { 'help/README.md': '# help\n', 'helpers/net.py': 'TIMEOUT = 5\n' });
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, mark }) {
+         await rig.type('/');
+         await rig.settle(800);
+         await rig.type('mo');
+         await rig.settle(800);
+         mark('slash');
+         for (let i = 0; i < 3; i++) await rig.key('Backspace');
+         await rig.type('@hel');
+         await rig.settle(1200);
+         mark('file');
+      },
+      quit: closeAndQuit,
+   },
+
+   // The /model hub: All models, Recent then a group per provider, demo/demo current. `slash`
+   // is `/model` typed, its completion strip open.
+   'omp-picker-models': hub(async () => {}),
+
+   // The hub searching `sonnet`.
+   'omp-picker-models-search': hub(async ({ rig, mark }) => {
+      await rig.type('sonnet', 150);
+      await rig.settle(1200);
+      mark('search');
+   }),
+
+   // The hub's Roles scope, the default role's first fallback selected.
+   'omp-picker-models-roles': hub(async ({ rig, mark }) => {
+      await rig.key('Up', 400);
+      await rig.key('Right', 400);
+      await rig.key('Down', 400);
+      await rig.settle(1200);
+      mark('roles');
+   }),
+
+   // The hub after Enter on a model: its role-assignment strip.
+   'omp-picker-models-assign': hub(async ({ rig, mark }) => {
+      await rig.key('Right', 400);
+      await rig.key('Down', 400);
+      await rig.key('Enter', 400);
+      await rig.settle(1200);
+      mark('assign');
+   }),
+
+   // The hub with a query matching nothing.
+   'omp-picker-models-empty': hub(async ({ rig, mark }) => {
+      await rig.type('zzqx', 150);
+      await rig.settle(1200);
+      mark('empty');
+   }),
+
+   // The hub on provider `lab`, whose model discovery never answers: skeleton rows.
+   'omp-picker-models-loading': hub(
+      async ({ rig, mark }) => {
+         for (let i = 0; i < 40 && !rig.text().includes('"scope":"provider:lab"'); i++) await rig.key('Down', 400);
+         await rig.settle(1500);
+         mark('loading');
+      },
+      {
+         providers: url =>
+            `  lab:\n    baseUrl: ${url}/slow/v1\n    apiKey: DEMO_KEY\n    api: openai-completions\n    discovery:\n      type: openai-models-list\n      timeoutMs: 120000\n`,
+         env: { ...HUB_ENV, DEMO_KEY: 'x' },
+      },
+   ),
+
+   // The hub in a narrow pane.
+   'omp-picker-narrow': hub(async () => {}, { size: [700, 820] }),
+
+   // The Alt+P quick model picker (ESC p: the headless pane's Option key types characters).
+   'omp-picker-switch': {
+      ...hub(async () => {}),
+      async drive({ rig, mark }) {
+         await rig.ctl('type', quote('\x1bp'));
+         await rig.settle(1500);
+         mark('switch');
+      },
+   },
+
+   // /resume: the sessions of this folder.
+   'omp-picker-sessions': resume(async ({ mark }) => {
+      mark('sessions');
+   }),
+
+   // /resume after Tab: every project's sessions.
+   'omp-picker-sessions-all': resume(async ({ rig, mark }) => {
+      await rig.key('Tab');
+      await rig.settle(1200);
+      mark('all');
+   }),
+
+   // /resume after Down and Delete: the confirm strip over the second session.
+   'omp-picker-sessions-delete': resume(async ({ rig, mark }) => {
+      await rig.key('Down', 400);
+      await rig.key('Delete');
+      await rig.settle(1200);
+      mark('delete');
+   }),
+
+   // Ctrl+R prompt history searching `deploy` after three prompts.
+   'omp-picker-history': {
+      cwd: '/tmp/omp-history-demo',
+      workspace: '/tmp/omp-history-demo',
+      script: () => ({
+         'deploy the release to staging': [{ text: 'Deployed to staging.' }],
+         'why did the deploy fail on arm64?': [{ text: 'The arm64 runner had no `cross` toolchain.' }],
+         'summarize the frame loop': [{ text: 'Frames out, acks back, credits bound the window.' }],
+      }),
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, prompt, mark }) {
+         await prompt('deploy the release to staging');
+         await prompt('why did the deploy fail on arm64?');
+         await prompt('summarize the frame loop');
+         await rig.key('Control+r');
+         await rig.settle(800);
+         await rig.type('deploy', 100);
+         await rig.settle(1200);
+         mark('history');
+      },
+      quit: closeAndQuit,
+   },
+
+   // /login: every provider with its auth state (keys set for Anthropic, OpenRouter, Copilot),
+   // the selection moved down two.
+   'omp-picker-login': {
+      cwd: '/tmp/omp-login-demo',
+      workspace: '/tmp/omp-login-demo',
+      env: { ANTHROPIC_API_KEY: 'sk-ant-demo', COPILOT_GITHUB_TOKEN: 'ghu_demo', OPENROUTER_API_KEY: 'sk-or-demo' },
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, slash, mark }) {
+         await slash('/login');
+         await rig.key('Down', 400);
+         await rig.key('Down', 400);
+         await rig.settle(1200);
+         mark('login');
+      },
+      quit: closeAndQuit,
+   },
+
+   // Settings › Dark theme: the theme picker over the settings page, the selection moved down
+   // two themes and the page restyled live by the one previewed.
+   'omp-picker-theme': {
+      cwd: '/tmp/omp-theme-demo',
+      workspace: '/tmp/omp-theme-demo',
+      setup: demoCheckout,
+      command: () => '--model demo/demo',
+      async drive({ rig, slash, mark }) {
+         await slash('/settings');
+         await rig.key('Enter', 600);
+         await rig.settle(800);
+         await rig.key('Down', 600);
+         await rig.key('Down', 600);
+         await rig.settle(1200);
+         mark('theme');
+      },
+      quit: closeAndQuit,
+   },
+
+   // /copy after three turns: the answer with a code block, quote and link selected and descended
+   // into, the quote focused.
+   'omp-picker-copy': {
+      cwd: '/tmp/omp-copy/omp-demo',
+      workspace: '/tmp/omp-copy',
+      script: () => TIMELINE,
+      setup(cwd) {
+         fresh(cwd);
+         writeTree(cwd, { 'hello.py': HELLO });
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, prompt, slash, mark }) {
+         await prompt('Find where acks are handled');
+         await prompt('Run it');
+         await prompt('Thanks');
+         await slash('/copy');
+         for (let i = 0; i < 5; i++) await rig.key('Up', 400);
+         await rig.key('Right', 600);
+         await rig.key('Down', 600);
+         await rig.settle(1200);
+         mark('copy');
+      },
+      quit: closeAndQuit,
+   },
+
    // Bash streaming its output (12 lines: past omp's 10-line preview), then an edit's diff and a
    // read; Ctrl+O expands the bash output.
    'omp-tools': {
