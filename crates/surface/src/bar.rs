@@ -16,7 +16,10 @@
 //! 5. The session's spending (`omp.composer.usage`).
 //! 6. The facts (`omp.composer.extras`), once not even one fits whole. Until
 //!    then they take what room is left and drop by their own priorities
-//!    ([`kinds::chrome`]), the last one standing ellipsized.
+//!    ([`kinds::chrome`]), the last one standing ellipsized: every step before
+//!    theirs is taken only once the items overflow with the facts down to their
+//!    narrowest one ([`give`]), so a fact never outlasts the folder or the
+//!    session's cost.
 //!
 //! Then the model's name ellipsizes. Send always stays.
 //!
@@ -25,7 +28,9 @@
 //! (`.sf-measure`: nothing shrinks, every fact shows, the folder is its last
 //! directory, `.sf-leaf`) and takes steps until what is left fits, laying
 //! out after each. A folder still there then gets its leading directories
-//! back, capped (`max-width`) by what they overflow. It runs when the bar's
+//! back, capped (`max-width`) by what they overflow with every fact shown,
+//! or stays its last directory while not even an ellipsized leading one
+//! fits. It runs when the bar's
 //! width or its node's subtree changed, or when a sync changed the view's
 //! decos in it or how anything measures ([`Bar::due`]).
 //!
@@ -178,13 +183,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.ui.add_class(el, "sf-measure");
 	cx.ui.flush();
 
+	let give = extras.map_or(0.0, |x| give(cx, x, steps[FACTS]));
 	let mut taken = 0;
 	let mut merged = false;
 	while taken < STEPS.len() {
-		let over = overflow(cx.ui, el);
-		if over <= SLACK
-			|| (taken == FACTS && extras.is_some_and(|x| fact_fits(cx, x, steps[FACTS], over)))
-		{
+		if overflow(cx.ui, el) - give <= SLACK {
 			break;
 		}
 		let step = taken;
@@ -201,13 +204,28 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.flush();
 	}
 	if let Some(place) = place {
+		// The folder as the steps measured it: its last directory alone.
+		let leaf = cx.ui.box_size(place).w;
 		cx.ui.remove_class(place, "sf-leaf");
 		if !cx.ui.has_class(place, "sf-cut") {
 			cx.ui.flush();
 			let over = overflow(cx.ui, el);
 			if over > SLACK {
-				let width = cx.st.css(cx.ui.box_size(place).w - over);
-				cx.ui.style(place).set(Property::MaxWidth, width);
+				let room = cx.ui.box_size(place).w - over;
+				// Ellipsized leading directories need an `…` and the `/`,
+				// a mono cell each, beside the last one.
+				let sep = cx
+					.ui
+					.children(place)
+					.iter()
+					.find(|&&c| cx.ui.has_class(c, "sf-place-sep"))
+					.map_or(0.0, |&c| cx.ui.box_size(c).w);
+				if room < leaf + 2.0 * sep {
+					cx.ui.add_class(place, "sf-leaf");
+				} else {
+					let width = cx.st.css(room);
+					cx.ui.style(place).set(Property::MaxWidth, width);
+				}
 			}
 		}
 	}
@@ -325,16 +343,17 @@ fn child<'d>(doc: &'d Document, bar: &'d Node, part: &str) -> Option<&'d Node> {
 		.find(|n| stencil_term::surface::part::composer(n) == Some(part))
 }
 
-/// Whether facts strip `extras` (drawn as `el`, measured whole) keeps room
-/// for its narrowest fact once its items reach `over` px past the bar.
-fn fact_fits<A: HasUi>(cx: &Cx<'_, A>, extras: &Node, el: Option<NodeId>, over: f32) -> bool {
-	let Some(el) = el else { return false };
-	let room = cx.ui.box_size(el).w - over;
+/// How many px facts strip `extras` (drawn as `el`, measured whole) gives up
+/// by dropping its facts down to its narrowest one; 0 without a fact.
+fn give<A: HasUi>(cx: &Cx<'_, A>, extras: &Node, el: Option<NodeId>) -> f32 {
+	let Some(el) = el else { return 0.0 };
 	cx.doc()
 		.children(extras)
 		.filter(|n| n.kind() == Kind::Seg)
 		.filter_map(|n| cx.st.nodes.get(n.id()))
-		.any(|m| cx.ui.box_size(m.el).w <= room + SLACK)
+		.map(|m| cx.ui.box_size(m.el).w)
+		.reduce(f32::min)
+		.map_or(0.0, |narrowest| cx.ui.box_size(el).w - narrowest)
 }
 
 /// Overflow (px) under [`SLACK`] counts as fitting: layout widths are

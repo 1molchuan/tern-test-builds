@@ -6057,6 +6057,81 @@ fn a_narrow_composer_bar_drops_whole_items_in_order() {
 }
 
 #[test]
+fn a_narrow_composer_bar_drops_facts_before_the_folder_and_the_cost() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "row", "p": {"role": "omp.composer.model"}, "c": [
+					{"id": "model.t", "k": "text", "p": {"text": "GPT-6.1 Terra", "wrap": "none"}},
+				]},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras", "transparent": true, "grow": 1}, "c": [
+					{"id": "quota", "k": "seg", "p": {"priority": 4, "spans": [{"t": "5h 42% · 7d 18%"}]}},
+					{"id": "cache", "k": "seg", "p": {"priority": 3, "spans": [{"t": "87% cached"}]}},
+					{"id": "tokens", "k": "seg", "p": {"priority": 2, "spans": [{"t": "↑12.4M ↓380K"}]}},
+					{"id": "time", "k": "seg", "p": {"priority": 1, "spans": [{"t": "1h 12m"}]}},
+				]},
+				{"id": "usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "$12.34", "wrap": "none"}},
+				{"id": "send", "k": "kbd", "p": {"role": "omp.composer.send", "keys": ["enter"]}},
+			]},
+		]},
+	]}]]));
+	pane.place = ("work/stencil".into(), "/work/stencil".into());
+	// At `width`: whether the folder and the cost show, and how many facts.
+	let at = |pane: &mut Pane, width: f32| -> (bool, bool, usize) {
+		pane.app.ui.set_viewport(width, 600.0, 1.0);
+		pane.sync();
+		let bar = pane.el("bar").expect("bar drawn");
+		let ui = &mut pane.app.ui;
+		let place = ui
+			.children(bar)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-place"))
+			.expect("folder drawn");
+		let folder = !ui.has_class(place, "sf-cut");
+		if folder {
+			let leaf = ui
+				.children(place)
+				.iter()
+				.copied()
+				.find(|&c| ui.has_class(c, "sf-place-leaf"))
+				.expect("last directory drawn");
+			let (leaf, place) = (ui.rect(leaf), ui.rect(place));
+			assert!(
+				leaf.x + leaf.w <= place.x + place.w + 0.5,
+				"{width}px: the last directory shows whole"
+			);
+		}
+		let ui = &pane.app.ui;
+		let cost = !ui.has_class(pane.el("usage").expect("usage drawn"), "sf-cut");
+		let facts = if ui.has_class(pane.el("extras").expect("extras drawn"), "sf-cut") {
+			0
+		} else {
+			["quota", "cache", "tokens", "time"]
+				.into_iter()
+				.filter(|id| !ui.has_class(pane.el(id).expect("fact drawn"), "sf-drop"))
+				.count()
+		};
+		(folder, cost, facts)
+	};
+	let seen: Vec<(f32, (bool, bool, usize))> = (0..=60)
+		.map(|i| 800.0 - 10.0 * i as f32)
+		.map(|w| (w, at(&mut pane, w)))
+		.collect();
+	assert!(
+		seen
+			.iter()
+			.any(|&(_, (folder, cost, facts))| folder && cost && (1..4).contains(&facts)),
+		"short of room for every fact, the low ones drop while the folder and the cost stay: \
+		 {seen:?}"
+	);
+}
+
+#[test]
 fn the_programs_hello_brands_its_regions_and_composer() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
