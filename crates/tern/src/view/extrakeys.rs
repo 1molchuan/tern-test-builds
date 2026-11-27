@@ -9,15 +9,14 @@
 //! the foot there too ([`place_row`]). Eight caps, each 47pt wide in a 48pt
 //! bar, labelled in lowercase mono like the grid:
 //!
-//! - At a prompt: `esc tab ctrl alt ↑ ↓ | ~`. In a full-screen program (the
-//!   alternate screen) the last four become the arrows, `← ↓ ↑ →`; the caps
-//!   cross-fade as the program enters or leaves it ([`sync`]). Home, End and
-//!   the page keys left the row; the Terminal Actions sheet presses them
-//!   ([`press_key`]).
-//! - A dim corner glyph marks a cap with alternates. Held .4s, `|` and `~` bud
-//!   a popover of them (`| \ & > <`, `` ~ / - ` $ ``) whose highlight follows
-//!   the finger, a selection tick per item crossed: lifting on an item types
-//!   it, lifting off it types nothing. Held, `↑` opens History ([`history`]).
+//! - Everywhere: `esc tab ctrl alt ← ↓ ↑ →`. The arrows edit a command line as
+//!   much as they move in a full-screen program (the alternate screen), so all
+//!   four stay; the keyboard types the shell's characters. Home, End and the
+//!   page keys left the row; the Terminal Actions sheet presses them
+//!   ([`press_key`]), and Your keys can add them.
+//! - At a prompt a dim History clock in `↑`'s corner says that holding it .4s
+//!   opens History ([`history`]); a full-screen program or a chat has no
+//!   History, and the clock fades out.
 //! - ctrl latches for the next key: the other seven caps cross-fade outward
 //!   from it to the chords they make, named (`^C stop`, `^D eof`, `^R search`,
 //!   `^L clear`, `^Z suspend`, `^A start`, `^E end`). Tapping one sends it; a
@@ -25,13 +24,12 @@
 //!   it sends ([`held_key`]). Either lets go of ctrl. A double tap locks it (a
 //!   lock glyph) until it's tapped again. alt latches for the next key the same
 //!   way, without a layer of its own.
-//! - In a chat (omp's composer has the keys) the row is `esc tab ctrl alt ← ↓ ↑
-//!   →`: the arrows move in the composer or reach omp as a hardware keyboard's
-//!   do, and History and the shell's characters stay with the terminal. ctrl's
-//!   layer there names what omp does with each chord (`^C clear`, `^D exit`,
-//!   `^R search`, `^A start`, `^E end`); the shell's `^L clear` and `^Z
-//!   suspend` leave, so `←` and `↓` keep their faces and go with Control
-//!   ([`CHAT_CHORDS`]).
+//! - In a chat (omp's composer has the keys) the arrows move in the composer or
+//!   reach omp as a hardware keyboard's do, and History stays with the
+//!   terminal. ctrl's layer there names what omp does with each chord (`^C
+//!   clear`, `^D exit`, `^R search`, `^A start`, `^E end`); the shell's `^L
+//!   clear` and `^Z suspend` leave, so `←` and `↓` keep their faces and go with
+//!   Control ([`CHAT_CHORDS`]).
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
@@ -67,15 +65,8 @@ use super::{
 /// which would hide a row at the window's foot.
 const DRAWN: bool = !cfg!(wasm);
 
-/// How long a finger rests on a cap with alternates before they show (ms).
+/// How long a finger rests on `↑` before History opens (ms).
 const HOLD_MS: f64 = 400.0;
-/// An alternate's width in the popover (px): `.ek-i` in `extrakeys.css`.
-const ITEM: f32 = 44.0;
-/// The popover's padding around its alternates (px): `.ek-pop`.
-const PAD: f32 = 4.0;
-/// How far the finger may stray past the popover (or below the cap it
-/// budded from) and still pick an alternate (px).
-const SLACK: f32 = 24.0;
 /// The ctrl cap's place in the row.
 const CTRL: usize = 2;
 
@@ -84,27 +75,13 @@ const CTRL: usize = 2;
 enum Does {
 	/// Presses the key.
 	Press(Key),
-	/// Types the character.
-	Type(char),
 	/// Holds Control for the next key.
 	Ctrl,
 	/// Holds Alt for the next key.
 	Alt,
 }
 
-/// What holding a cap offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Alts {
-	/// Nothing: holding it is a tap.
-	None,
-	/// A popover of the characters (the cap's own first).
-	Chars(&'static [char]),
-	/// History ([`history`]).
-	History,
-}
-
-/// A cap in one of the row's layers: what it shows, its accessible name,
-/// what a tap does and what holding it offers.
+/// A cap: what it shows, its accessible name and what a tap does.
 #[derive(Clone, Copy, Debug)]
 struct Face {
 	/// What it shows.
@@ -113,68 +90,29 @@ struct Face {
 	name:  &'static str,
 	/// What a tap does.
 	does:  Does,
-	/// What holding it offers.
-	alts:  Alts,
 }
 
 impl Face {
 	/// A cap pressing `key`.
 	const fn press(label: &'static str, name: &'static str, key: Key) -> Self {
-		Self { label, name, does: Does::Press(key), alts: Alts::None }
+		Self { label, name, does: Does::Press(key) }
 	}
 }
 
-/// esc, tab, ctrl and alt: the first four caps of either layer.
-const ESC: Face = Face::press("esc", "Escape", Key::Escape);
-/// Tab.
-const TAB: Face = Face::press("tab", "Tab", Key::Tab);
-/// Control.
-const CTRL_FACE: Face =
-	Face { label: "ctrl", name: "Control", does: Does::Ctrl, alts: Alts::None };
-/// Alt.
-const ALT: Face = Face { label: "alt", name: "Alt", does: Does::Alt, alts: Alts::None };
-/// Down, in both layers' fifth or sixth place.
-const DOWN: Face = Face::press("↓", "Down", Key::Down);
-
-/// The row at a prompt: history and the pipe and home keys.
-const PROMPT: [Face; 8] = [
-	ESC,
-	TAB,
-	CTRL_FACE,
-	ALT,
-	Face {
-		label: "↑",
-		name:  "Up, hold for history",
-		does:  Does::Press(Key::Up),
-		alts:  Alts::History,
-	},
-	DOWN,
-	Face {
-		label: "|",
-		name:  "Vertical bar, hold for more",
-		does:  Does::Type('|'),
-		alts:  Alts::Chars(&['|', '\\', '&', '>', '<']),
-	},
-	Face {
-		label: "~",
-		name:  "Tilde, hold for more",
-		does:  Does::Type('~'),
-		alts:  Alts::Chars(&['~', '/', '-', '`', '$']),
-	},
-];
-
-/// The row in a full-screen program (the alternate screen) and in a chat:
-/// the arrows.
-const FULL: [Face; 8] = [
-	ESC,
-	TAB,
-	CTRL_FACE,
-	ALT,
+/// The row, in every layer: the four arrows after esc, tab, ctrl and alt.
+const ROW: [Face; 8] = [
+	Face::press("esc", "Escape", Key::Escape),
+	Face::press("tab", "Tab", Key::Tab),
+	Face { label: "ctrl", name: "Control", does: Does::Ctrl },
+	Face { label: "alt", name: "Alt", does: Does::Alt },
 	Face::press("←", "Left", Key::Left),
-	DOWN,
+	Face::press("↓", "Down", Key::Down),
 	Face::press("↑", "Up", Key::Up),
 	Face::press("→", "Right", Key::Right),
 ];
+
+/// `↑`'s place in the row: held at a prompt, it opens History.
+const UP: usize = 6;
 
 /// A chord the ctrl layer shows on a cap: Control and its letter, named by
 /// what it does in a shell.
@@ -223,9 +161,9 @@ struct Held {
 /// What the row shows: the layer, and what ctrl and alt hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Look {
-	/// The full-screen program's layer ([`FULL`]) rather than the prompt's.
+	/// A full-screen program has the keys: no History on `↑`.
 	full:   bool,
-	/// A chat's composer has the keys: the arrows ([`FULL`]) and the chat's
+	/// A chat's composer has the keys: no History on `↑`, and the chat's
 	/// chords ([`CHAT_CHORDS`]).
 	chat:   bool,
 	/// What ctrl and alt hold.
@@ -234,31 +172,16 @@ struct Look {
 	locked: bool,
 }
 
-/// A finger holding a cap with alternates.
+/// A finger holding `↑` at a prompt.
 #[derive(Debug, Default)]
 enum Hold {
 	/// None.
 	#[default]
 	Idle,
-	/// Down on cap `cap`, [`HOLD_MS`] not up yet.
-	Pending {
-		/// The cap.
-		cap:   usize,
-		/// Fires at [`HOLD_MS`].
-		timer: TimerId,
-	},
+	/// Down on `↑`, [`HOLD_MS`] not up yet; the timer fires then.
+	Pending(TimerId),
 	/// Past [`HOLD_MS`]: History opened; the lift does nothing more.
 	Spent,
-	/// Past [`HOLD_MS`]: the popover of `chars` shows over cap `cap`, item
-	/// `at` highlighted (none while the finger is off it).
-	Open {
-		/// The cap it budded from.
-		cap:   usize,
-		/// Its characters.
-		chars: &'static [char],
-		/// The highlighted one.
-		at:    Option<usize>,
-	},
 }
 
 /// A key of the user's own on the row's strip ([`press_mine`]).
@@ -288,10 +211,6 @@ pub struct ExtraKeys {
 	mine:    Vec<Mine>,
 	/// The setting they were made from (`extra_keys`).
 	spelled: Vec<String>,
-	/// The alternates' popover (`.ek-pop`).
-	pop:     NodeId,
-	/// Its highlight (`.ek-hl`).
-	hl:      NodeId,
 	/// Whether the row shows.
 	shown:   bool,
 	/// What the row shows now.
@@ -317,89 +236,64 @@ pub fn mount(app: &mut Tern) {
 		.unwrap_or(body);
 	// A press on the row leaves focus in the pane's input: the keyboard
 	// stays up.
-	let r = ui!(ui, card =>
-		<div ref=row id="tn-ph-keys" role="toolbar" aria-label="Terminal keys" hidden
-			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}>
-			<div ref=pop class="ek-pop" role="listbox" aria-label="More keys" hidden>
-				<span ref=hl class="ek-hl"/>
-			</div>
-		</div>
-	);
-	let mut caps = [r.row; 8];
+	let row = ui!(ui, card =>
+		<div id="tn-ph-keys" role="toolbar" aria-label="Terminal keys" hidden
+			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}/>
+	)
+	.root;
+	let mut caps = [row; 8];
 	let mut names = [None; 8];
 	for (i, (cap, name)) in caps.iter_mut().zip(&mut names).enumerate() {
-		(*cap, *name) = mount_cap(ui, r.row, i);
+		(*cap, *name) = mount_cap(ui, row, i);
 	}
-	let strip = ui!(ui, r.row =>
+	let strip = ui!(ui, row =>
 		<div class="ek-mine" role="group" aria-label="Your keys" hidden/>
 	)
 	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
-	app.phone_ui.softkeys.extra = ExtraKeys {
-		row: r.row,
-		card,
-		caps,
-		names,
-		strip,
-		pop: r.pop,
-		hl: r.hl,
-		..ExtraKeys::default()
-	};
+	app.phone_ui.softkeys.extra =
+		ExtraKeys { row, card, caps, names, strip, ..ExtraKeys::default() };
 	paint(app);
 }
 
-/// Mounts cap `i` into `row`: its faces in both layers, its chord, its
-/// corner glyph, and its press and hold. Returns the cap and its chord's
-/// name, which [`paint`] names for a terminal or a chat.
+/// Mounts cap `i` into `row`: its face, its chord, `↑`'s History glyph,
+/// and its press and hold. Returns the cap and its chord's name, which
+/// [`paint`] names for a terminal or a chat.
 fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
-	let (prompt, full) = (PROMPT[i], FULL[i]);
+	let face = ROW[i];
 	let cap = ui!(ui, row =>
-		<button class="ek-k tp-press" aria-label={prompt.name}
+		<button class="ek-k tp-press" aria-label={face.name}
 			on:click={move |app: &mut Tern, ev: &mut Event| tap(app, i, ev.clicks)}/>
 	)
 	.root;
 	ui.on(cap, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| down(app, i, ev));
-	ui.on(cap, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		follow(app, ev.x, ev.y);
-	});
-	ui.on(cap, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| lift(app));
-	ui.on(cap, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| cancel_hold(app));
+	// Lifted before [`HOLD_MS`], the press is a tap (the click).
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+		ui.on(cap, kind, |app: &mut Tern, _: &mut Event| cancel_hold(app));
+	}
 	if i == CTRL {
 		ui.add_class(cap, "ek-ctl");
 		ui.set_attr(cap, "aria-pressed", "false");
 		let r = ui!(ui, cap =>
 			<span class="ek-l">
-				<span class="ek-f ek-b">{prompt.label}</span>
+				<span class="ek-f">{face.label}</span>
 				<span ref=lock class="ek-lock"/>
 			</span>
 		);
 		Component::<Tern>::mount(Icon::Lock, ui, r.lock);
 		return (cap, None);
 	}
-	if prompt.does == Does::Alt {
+	if face.does == Does::Alt {
 		ui.add_class(cap, "ek-alt");
 		ui.set_attr(cap, "aria-pressed", "false");
 	}
-	let faces = ui!(ui, cap => <span class="ek-l"/>).root;
-	if prompt.label == full.label {
-		ui!(ui, faces => <span class="ek-f ek-b">{prompt.label}</span>);
-	} else {
-		let face = ui!(ui, faces =>
-			<span class="ek-f ek-p">{prompt.label}</span>
-		)
-		.root;
-		match prompt.alts {
-			Alts::None => {},
-			Alts::Chars(chars) => {
-				let mark = chars.get(1).copied().unwrap_or_default().to_string();
-				ui!(ui, face => <span class="ek-g" aria-hidden="true">{mark}</span>);
-			},
-			Alts::History => {
-				let mark = ui!(ui, face => <span class="ek-g" aria-hidden="true"/>).root;
-				Component::<Tern>::mount(Icon::History, ui, mark);
-			},
-		}
-		ui!(ui, faces => <span class="ek-f ek-a">{full.label}</span>);
+	let label = ui!(ui, cap =>
+		<span class="ek-l"><span class="ek-f">{face.label}</span></span>
+	)
+	.root;
+	if i == UP {
+		let mark = ui!(ui, label => <span class="ek-g" aria-hidden="true"/>).root;
+		Component::<Tern>::mount(Icon::History, ui, mark);
 	}
 	let name = CHORDS[i].map(|chord| {
 		ui!(ui, cap =>
@@ -573,13 +467,6 @@ pub fn press_key(app: &mut Tern, key: Key) {
 pub fn state(app: &Tern) -> Value {
 	let extra = &app.phone_ui.softkeys.extra;
 	let look = extra.look;
-	let pop = match extra.hold {
-		Hold::Open { chars, at, .. } => json!({
-			"keys": chars.iter().collect::<String>(),
-			"at": at,
-		}),
-		Hold::Idle | Hold::Pending { .. } | Hold::Spent => Value::Null,
-	};
 	let mine: Vec<String> = extra
 		.mine
 		.iter()
@@ -599,7 +486,6 @@ pub fn state(app: &Tern) -> Value {
 		"ctrl": look.held.ctrl,
 		"locked": look.locked,
 		"alt": look.held.alt,
-		"alternates": pop,
 	})
 }
 
@@ -608,17 +494,13 @@ pub fn state(app: &Tern) -> Value {
 const fn does(look: Look, i: usize) -> Does {
 	match chord(look, i) {
 		Some(chord) if look.held.ctrl => Does::Press(Key::Char(chord.letter)),
-		_ => layer(look)[i].does,
+		_ => ROW[i].does,
 	}
 }
 
-/// The layer the row shows: the arrows in a full-screen program or a chat.
-const fn layer(look: Look) -> &'static [Face; 8] {
-	if look.full || look.chat {
-		&FULL
-	} else {
-		&PROMPT
-	}
+/// Whether holding cap `i` opens History: `↑` at a prompt.
+const fn history_on(look: Look, i: usize) -> bool {
+	i == UP && !look.full && !look.chat
 }
 
 /// The chord ctrl's layer makes of cap `i`: a chat's or a terminal's.
@@ -639,7 +521,6 @@ fn tap(app: &mut Tern, i: usize, clicks: u32) {
 			let_go(app);
 			press(app, key, look.held);
 		},
-		Does::Type(c) => type_char(app, c),
 	}
 }
 
@@ -666,17 +547,6 @@ fn ctrl(app: &mut Tern, clicks: u32) {
 	touch::haptic(app, feel);
 }
 
-/// Types `c`: as itself, or as a chord with what ctrl and alt hold.
-fn type_char(app: &mut Tern, c: char) {
-	let held = app.phone_ui.softkeys.extra.look.held;
-	if held == Held::default() {
-		Ui::handle_input(app, InputEvent::Text(c.to_string()));
-	} else {
-		let_go(app);
-		press(app, typed_key(c), held);
-	}
-}
-
 /// A key went with what ctrl and alt held: alt lets go, and ctrl unless
 /// locked.
 fn let_go(app: &mut Tern) {
@@ -692,166 +562,35 @@ fn history(app: &mut Tern) {
 }
 
 /// A finger (or the mouse) went down on cap `i`: the row claims the press
-/// (no context menu, no pan), and a cap with alternates starts its hold.
+/// (no context menu, no pan), and `↑` at a prompt starts its hold.
 fn down(app: &mut Tern, i: usize, ev: &mut Event) {
 	ev.prevent();
 	cancel_hold(app);
 	let look = app.phone_ui.softkeys.extra.look;
-	if look.held.ctrl || layer(look)[i].alts == Alts::None {
+	if look.held.ctrl || !history_on(look, i) {
 		return;
 	}
-	let timer = app
-		.ui
-		.after(HOLD_MS, move |app: &mut Tern| held_long(app, i));
-	app.phone_ui.softkeys.extra.hold = Hold::Pending { cap: i, timer };
+	let timer = app.ui.after(HOLD_MS, held_long);
+	app.phone_ui.softkeys.extra.hold = Hold::Pending(timer);
 }
 
-/// The finger rested [`HOLD_MS`] on cap `i`: `↑` opens History, `|` and `~`
-/// bud their popover with the cap's own character highlighted. Either way
-/// the lift clicks nothing.
-fn held_long(app: &mut Tern, i: usize) {
-	if !matches!(app.phone_ui.softkeys.extra.hold, Hold::Pending { cap, .. } if cap == i) {
+/// The finger rested [`HOLD_MS`] on `↑`: History opens, and the lift clicks
+/// nothing.
+fn held_long(app: &mut Tern) {
+	if !matches!(app.phone_ui.softkeys.extra.hold, Hold::Pending(_)) {
 		return;
 	}
 	app.ui.deny_click();
-	match layer(app.phone_ui.softkeys.extra.look)[i].alts {
-		Alts::None => app.phone_ui.softkeys.extra.hold = Hold::Idle,
-		Alts::History => {
-			app.phone_ui.softkeys.extra.hold = Hold::Spent;
-			touch::haptic(app, Haptic::Light);
-			history(app);
-		},
-		Alts::Chars(chars) => open(app, i, chars),
-	}
+	app.phone_ui.softkeys.extra.hold = Hold::Spent;
+	touch::haptic(app, Haptic::Light);
+	history(app);
 }
 
-/// Buds the popover of `chars` from cap `i`.
-fn open(app: &mut Tern, i: usize, chars: &'static [char]) {
-	let extra = &app.phone_ui.softkeys.extra;
-	let (row, cap, pop, hl) = (extra.row, extra.caps[i], extra.pop, extra.hl);
-	let row_rect = app.ui.rect(row);
-	let cap_rect = app.ui.rect(cap);
-	let width = popover_width(chars.len());
-	let center = cap_rect.x + cap_rect.w / 2.0 - row_rect.x;
-	let left = place(center, width, row_rect.w);
-	for item in app.ui.children(pop).to_vec() {
-		if item != hl {
-			app.ui.remove(item);
-		}
-	}
-	let ui = &mut app.ui;
-	for &c in chars {
-		ui!(ui, pop => <span class="ek-i" role="option">{c.to_string()}</span>);
-	}
-	ui.set_style(pop, format!("left:{left}px;--ek-o:{}px", center - left));
-	ui.set_attr(pop, "hidden", false);
-	app.phone_ui.softkeys.extra.hold = Hold::Open { cap: i, chars, at: None };
-	highlight(app, Some(0));
-}
-
-/// The popover's width for `n` alternates.
-fn popover_width(n: usize) -> f32 {
-	ITEM * n as f32 + 2.0 * PAD
-}
-
-/// The popover's left edge in the row: centred over the cap (`center`) and
-/// kept 4px inside the row (`row` wide).
-fn place(center: f32, width: f32, row: f32) -> f32 {
-	(center - width / 2.0).clamp(4.0, (row - width - 4.0).max(4.0))
-}
-
-/// The alternate under the finger at (`x`, `y`), the popover `n` items wide
-/// standing at `pop` over a cap whose foot is at `foot`: none off it.
-fn item_at(x: f32, y: f32, pop: stencil_ui::gfx::Rect, foot: f32, n: usize) -> Option<usize> {
-	let inside =
-		x >= pop.x - SLACK && x <= pop.x + pop.w + SLACK && y >= pop.y - SLACK && y <= foot + SLACK;
-	if !inside || n == 0 {
-		return None;
-	}
-	let at = ((x - pop.x - PAD) / ITEM).floor().max(0.0) as usize;
-	Some(at.min(n - 1))
-}
-
-/// The finger moved while holding a cap: past [`HOLD_MS`], the popover's
-/// highlight follows it.
-fn follow(app: &mut Tern, x: f32, y: f32) {
-	let Hold::Open { cap, chars, .. } = app.phone_ui.softkeys.extra.hold else {
-		return;
-	};
-	let (pop, cap) = (app.phone_ui.softkeys.extra.pop, app.phone_ui.softkeys.extra.caps[cap]);
-	let rect = app.ui.rect(pop);
-	let cap_rect = app.ui.rect(cap);
-	let at = item_at(x, y, rect, cap_rect.y + cap_rect.h, chars.len());
-	highlight(app, at);
-}
-
-/// Highlights alternate `at` (none: the finger is off the popover), with a
-/// selection tick on reaching a new one.
-fn highlight(app: &mut Tern, at: Option<usize>) {
-	let Hold::Open { at: was, .. } = &mut app.phone_ui.softkeys.extra.hold else {
-		return;
-	};
-	if *was == at {
-		return;
-	}
-	let crossed = was.is_some() && at.is_some();
-	*was = at;
-	let (pop, hl) = (app.phone_ui.softkeys.extra.pop, app.phone_ui.softkeys.extra.hl);
-	app.ui.toggle_class(pop, "ek-off", at.is_none());
-	if let Some(i) = at {
-		app.ui
-			.set_style(hl, format!("transform:translateX({}px)", ITEM * i as f32));
-		#[expect(
-			clippy::needless_collect,
-			reason = "the children borrow app.ui, which set_attr needs mutably"
-		)]
-		let items: Vec<NodeId> = app
-			.ui
-			.children(pop)
-			.iter()
-			.copied()
-			.filter(|&n| n != hl)
-			.collect();
-		for (j, item) in items.into_iter().enumerate() {
-			app.ui
-				.set_attr(item, "aria-selected", if j == i { "true" } else { "false" });
-		}
-	}
-	if crossed {
-		touch::haptic(app, Haptic::Selection);
-	}
-}
-
-/// The finger lifted off a held cap: on an alternate it types it; off the
-/// popover it types nothing; before [`HOLD_MS`] it's a tap (the click).
-fn lift(app: &mut Tern) {
-	let hold = std::mem::take(&mut app.phone_ui.softkeys.extra.hold);
-	match hold {
-		Hold::Pending { timer, .. } => app.ui.cancel_timer(timer),
-		Hold::Open { chars, at, .. } => {
-			close(app);
-			if let Some(&c) = at.and_then(|i| chars.get(i)) {
-				type_char(app, c);
-			}
-		},
-		Hold::Idle | Hold::Spent => {},
-	}
-}
-
-/// Drops a hold under way: its timer, its popover.
+/// Drops a hold under way.
 fn cancel_hold(app: &mut Tern) {
-	match std::mem::take(&mut app.phone_ui.softkeys.extra.hold) {
-		Hold::Pending { timer, .. } => app.ui.cancel_timer(timer),
-		Hold::Open { .. } => close(app),
-		Hold::Idle | Hold::Spent => {},
+	if let Hold::Pending(timer) = std::mem::take(&mut app.phone_ui.softkeys.extra.hold) {
+		app.ui.cancel_timer(timer);
 	}
-}
-
-/// Hides the popover.
-fn close(app: &mut Tern) {
-	let pop = app.phone_ui.softkeys.extra.pop;
-	app.ui.set_attr(pop, "hidden", true);
-	app.ui.remove_class(pop, "ek-off");
 }
 
 /// Draws the row as [`ExtraKeys::look`] says: the layer, ctrl's chords (a
@@ -892,8 +631,7 @@ fn paint(app: &mut Tern) {
 	ui.set_attr(caps[CTRL], "aria-pressed", pressed(look.held.ctrl));
 	ui.toggle_class(caps[CTRL], "ek-locked", look.locked);
 	for (i, &cap) in caps.iter().enumerate() {
-		let face = layer(look)[i];
-		if face.does == Does::Alt {
+		if ROW[i].does == Does::Alt {
 			ui.set_attr(cap, "aria-pressed", pressed(look.held.alt));
 		}
 		ui.set_attr(cap, "aria-label", label(look, i));
@@ -907,7 +645,8 @@ fn label(look: Look, i: usize) -> String {
 			format!("Control-{}, {}", chord.letter.to_ascii_uppercase(), chord.name)
 		},
 		_ if i == CTRL && look.locked => String::from("Control, locked"),
-		_ => layer(look)[i].name.to_owned(),
+		_ if history_on(look, i) => format!("{}, hold for history", ROW[i].name),
+		_ => ROW[i].name.to_owned(),
 	}
 }
 
@@ -981,8 +720,6 @@ fn modifiers(app: &Tern, held: Held) -> Modifiers {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::gfx::Rect;
-
 	use super::*;
 
 	/// Every cap's ctrl chord is Control and its letter, and ctrl keeps its
@@ -1000,25 +737,33 @@ mod tests {
 		assert_eq!(does(latched, CTRL), Does::Ctrl);
 		assert_eq!(label(latched, 0), "Control-C, stop");
 		assert_eq!(does(Look::default(), 0), Does::Press(Key::Escape));
-		assert_eq!(does(Look::default(), 6), Does::Type('|'));
+		assert_eq!(does(Look::default(), UP), Does::Press(Key::Up));
 	}
 
-	/// A full-screen program gets the four arrows where a prompt has history
-	/// and the pipe keys; the first four caps stay.
+	/// A prompt, a full-screen program and a chat all get the four arrows:
+	/// a command line needs ← and → as much as a program does. Only `↑` at
+	/// a prompt holds for History.
 	#[test]
-	fn a_full_screen_program_gets_the_arrows() {
-		let full = Look { full: true, ..Look::default() };
-		let keys: Vec<Does> = (4..8).map(|i| does(full, i)).collect();
-		assert_eq!(
-			keys,
-			[Key::Left, Key::Down, Key::Up, Key::Right]
-				.map(Does::Press)
-				.to_vec()
-		);
-		let labels = |l: &[Face; 8]| l.iter().map(|f| f.label).collect::<Vec<_>>().join(" ");
-		assert_eq!(labels(&PROMPT), "esc tab ctrl alt ↑ ↓ | ~");
-		assert_eq!(labels(&FULL), "esc tab ctrl alt ← ↓ ↑ →");
-		assert!(FULL.iter().all(|f| f.alts == Alts::None), "arrows have no alternates");
+	fn every_layer_gets_the_four_arrows() {
+		let labels: Vec<&str> = ROW.iter().map(|f| f.label).collect();
+		assert_eq!(labels.join(" "), "esc tab ctrl alt ← ↓ ↑ →");
+		let looks = [Look::default(), Look { full: true, ..Look::default() }, Look {
+			chat: true,
+			..Look::default()
+		}];
+		for look in looks {
+			let keys: Vec<Does> = (4..8).map(|i| does(look, i)).collect();
+			assert_eq!(
+				keys,
+				[Key::Left, Key::Down, Key::Up, Key::Right]
+					.map(Does::Press)
+					.to_vec(),
+				"{look:?}"
+			);
+		}
+		assert_eq!(label(looks[0], UP), "Up, hold for history");
+		assert_eq!(label(looks[1], UP), "Up");
+		assert!((0..8).all(|i| !history_on(looks[1], i) && !history_on(looks[2], i)));
 	}
 
 	/// The character a key types where no shortcut takes it: none under
@@ -1121,10 +866,9 @@ mod tests {
 
 		assert!(app.phone_ui.softkeys.extra.shown, "the row rides the keyboard in a chat");
 		assert_eq!(state(&app)["layer"], "chat");
-		assert!(app.ui.has_class(app.phone_ui.softkeys.extra.row, "ek-full"), "the arrows show");
+		assert!(app.ui.has_class(app.phone_ui.softkeys.extra.row, "ek-full"), "no History glyph");
 		let chat = app.phone_ui.softkeys.extra.look;
-		let alts = layer(chat).iter().all(|f| f.alts == Alts::None);
-		assert!(alts, "no History, no shell characters");
+		assert!((0..8).all(|i| !history_on(chat, i)), "no History");
 		let latched = Look { held: Held { ctrl: true, alt: false }, ..chat };
 		assert_eq!(label(latched, 0), "Control-C, clear");
 		assert_eq!(does(latched, 4), Does::Press(Key::Left), "no ^L clear in a chat");
@@ -1156,31 +900,5 @@ mod tests {
 			(Some(Key::Enter), false, true),
 			(Some(Key::Escape), false, false),
 		]);
-	}
-
-	/// The popover centres over its cap and stays inside the row at its
-	/// ends.
-	#[test]
-	fn the_popover_stays_inside_the_row() {
-		let width = popover_width(5);
-		assert_eq!(place(200.0, width, 390.0), 200.0 - width / 2.0);
-		assert_eq!(place(20.0, width, 390.0), 4.0);
-		assert_eq!(place(370.0, width, 390.0), 390.0 - width - 4.0);
-	}
-
-	/// The finger picks the alternate it's over, the nearest end past the
-	/// popover's sides within reach, and none once it strays off.
-	#[test]
-	fn the_finger_picks_the_alternate_it_is_over() {
-		let pop = Rect { x: 100.0, y: 300.0, w: popover_width(5), h: 56.0 };
-		let foot = 404.0;
-		let mid = |i: f32| pop.x + PAD + ITEM * i + ITEM / 2.0;
-		assert_eq!(item_at(mid(0.0), 330.0, pop, foot, 5), Some(0));
-		assert_eq!(item_at(mid(3.0), 390.0, pop, foot, 5), Some(3), "down on the cap still picks");
-		assert_eq!(item_at(pop.x - 10.0, 330.0, pop, foot, 5), Some(0));
-		assert_eq!(item_at(pop.x + pop.w + 10.0, 330.0, pop, foot, 5), Some(4));
-		assert_eq!(item_at(mid(2.0), 200.0, pop, foot, 5), None, "far above");
-		assert_eq!(item_at(pop.x + pop.w + 80.0, 330.0, pop, foot, 5), None, "far aside");
-		assert_eq!(item_at(mid(2.0), foot + 60.0, pop, foot, 5), None, "far below");
 	}
 }

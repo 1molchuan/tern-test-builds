@@ -1,21 +1,19 @@
 /* The key row (html.tn-touch, view/extrakeys.rs): eight caps just over the
-   software keyboard while a terminal or a chat's composer has the keys
-   (#tn-ph-keys.ek-full shows a chat the arrows), the pane stopping above
-   them, in the phone shell's card or, with the shell off (a phone on its
-   side, a tablet), at the window's foot. Each cap is 47pt wide in a 48pt bar and 44pt tall, labelled in
-   lowercase mono like the grid; a dim corner glyph marks one with
-   alternates. A cap tints the frame a finger lands (.tp-press) and fades in
-   .2s, with no dip, like the keyboard's own keys.
+   software keyboard while a terminal or a chat's composer has the keys,
+   the pane stopping above them, in the phone shell's card or, with the
+   shell off (a phone on its side, a tablet), at the window's foot. Each cap
+   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase mono like
+   the grid; at a prompt a dim History clock marks ↑, fading .2s away in a
+   full-screen program or a chat (#tn-ph-keys.ek-full). A cap tints the
+   frame a finger lands (.tp-press) and fades in .2s, with no dip, like the
+   keyboard's own keys.
 
-   A cap stacks its faces: .ek-l, its layer (.ek-p at a prompt and .ek-a in
-   a full-screen program, cross-fading .2s with #tn-ph-keys.ek-full, or one
-   .ek-b for both), and .ek-c, the chord ctrl makes of it. Latching ctrl
-   (#tn-ph-keys.ek-chords) cross-fades the other seven to their chords in
-   150ms, staggered 15ms outward from ctrl; ctrl fills with the accent
-   (snappy) and draws a lock glyph once locked. Holding | or ~ buds .ek-pop,
-   the alternates, from the cap; its highlight (.ek-hl) follows the
-   finger. The user's own keys (.ek-mine, html.ek-two) ride a second row
-   over the eight, scrolling sideways when they outgrow it. */
+   A cap stacks its face (.ek-l) and .ek-c, the chord ctrl makes of it.
+   Latching ctrl (#tn-ph-keys.ek-chords) cross-fades the other seven to
+   their chords in 150ms, staggered 15ms outward from ctrl; ctrl fills with
+   the accent (snappy) and draws a lock glyph once locked. The user's own
+   keys (.ek-mine, html.ek-two) ride a second row over the eight, scrolling
+   sideways when they outgrow it. */
 
 html.tn-touch {
 	/* the bar */
@@ -110,14 +108,7 @@ html.tn-touch {
 	.ek-c {
 		transition: opacity 150ms var(--out);
 	}
-	.ek-f {
-		transition: opacity 0.2s var(--ease);
-	}
-	#tn-ph-keys.ek-full .ek-p,
-	#tn-ph-keys:not(.ek-full) .ek-a {
-		opacity: 0;
-	}
-	/* the corner glyph: the first alternate, or History's clock */
+	/* the corner glyph: History's clock on ↑ at a prompt */
 	.ek-g {
 		position: absolute;
 		top: 4px;
@@ -129,10 +120,14 @@ html.tn-touch {
 		justify-content: center;
 		font: 500 11px/1 var(--mono);
 		color: var(--t4);
+		transition: opacity 0.2s var(--ease);
 		svg {
 			width: 11px;
 			height: 11px;
 		}
+	}
+	#tn-ph-keys.ek-full .ek-g {
+		opacity: 0;
 	}
 
 	/* ---------- the chords ctrl makes of the other caps */
@@ -164,28 +159,28 @@ html.tn-touch {
 			opacity: 0;
 		}
 	}
-	/* outward from ctrl (the popover is the row's first child) */
+	/* outward from ctrl, the third cap */
 	#tn-ph-keys .ek-k {
-		&:nth-child(2),
-		&:nth-child(6) {
+		&:nth-child(1),
+		&:nth-child(5) {
 			.ek-l,
 			.ek-c {
 				transition-delay: 15ms;
 			}
 		}
-		&:nth-child(7) {
+		&:nth-child(6) {
 			.ek-l,
 			.ek-c {
 				transition-delay: 30ms;
 			}
 		}
-		&:nth-child(8) {
+		&:nth-child(7) {
 			.ek-l,
 			.ek-c {
 				transition-delay: 45ms;
 			}
 		}
-		&:nth-child(9) {
+		&:nth-child(8) {
 			.ek-l,
 			.ek-c {
 				transition-delay: 60ms;
@@ -221,7 +216,7 @@ html.tn-touch {
 			opacity: 0;
 			transition: opacity 0.15s var(--out);
 		}
-		.ek-b {
+		.ek-f {
 			transition: color 0.15s var(--out);
 		}
 		&[aria-pressed='true'] {
@@ -232,7 +227,7 @@ html.tn-touch {
 			&::after {
 				opacity: 1;
 			}
-			.ek-b {
+			.ek-f {
 				color: var(--accent-ink);
 			}
 		}
@@ -258,76 +253,10 @@ html.tn-touch {
 		opacity: 1;
 		transform: none;
 	}
-
-	/* ---------- the alternates a held cap buds (snappy), over the row */
-	.ek-pop {
-		position: absolute;
-		z-index: 1;
-		bottom: calc(100% + 2px);
-		display: flex;
-		/* an alternate's cell and the padding around the row of them: the highlight is one cell */
-		--ek-iw: 44px;
-		--ek-ih: 48px;
-		--ek-pad: 4px;
-		padding: var(--ek-pad);
-		border-radius: 14px;
-		background: var(--pop-bg);
-		box-shadow:
-			0 0 0 0.5px var(--l3),
-			0 10px 28px rgb(0 0 0 / 38%);
-		backdrop-filter: blur(24px);
-		transform-origin: var(--ek-o) 100%;
-		animation: ekBud 0.5s spring(500ms, 0.15);
-		&[hidden] {
-			display: none;
-		}
-	}
-	.ek-hl {
-		position: absolute;
-		left: var(--ek-pad);
-		top: var(--ek-pad);
-		width: var(--ek-iw);
-		height: var(--ek-ih);
-		border-radius: 10px;
-		background: var(--accent-fill);
-		transition:
-			transform 0.5s spring(500ms, 0.15),
-			opacity 0.12s var(--out);
-	}
-	.ek-pop.ek-off .ek-hl {
-		opacity: 0;
-	}
-	.ek-i {
-		position: relative;
-		width: var(--ek-iw);
-		height: var(--ek-ih);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		font: 500 20px/1 var(--mono);
-		color: var(--t1);
-		&[aria-selected='true'] {
-			color: #fff;
-		}
-	}
-	.ek-pop.ek-off .ek-i {
-		color: var(--t1);
-	}
 }
 
-@keyframes ekBud {
-	from {
-		opacity: 0;
-		transform: scale(0.4);
-	}
-	to {
-		opacity: 1;
-		transform: none;
-	}
-}
-
-/* reduced motion: the chords cross-fade at once, the popover appears and
-   its highlight jumps; ctrl fills without growing */
+/* reduced motion: the chords cross-fade at once; ctrl fills without
+   growing */
 @media (prefers-reduced-motion: reduce) {
 	html.tn-touch {
 		#tn-ph-keys .ek-k .ek-l,
@@ -337,12 +266,6 @@ html.tn-touch {
 		.ek-ctl::before,
 		.ek-lock {
 			transform: none;
-		}
-		.ek-pop {
-			animation: none;
-		}
-		.ek-hl {
-			transition: opacity 0.12s var(--out);
 		}
 	}
 }
