@@ -19,6 +19,13 @@ files; `agents` starts and prompts coding agents; `tasks` schedules reminders.
 `next_layout`, `preferences`, …), including commands that open a field or picker for the
 user. There is no Lua here and no plugins load in the tab.
 
+`read`, `grep`, `write` and `bash` work on the host's files and run commands there out of
+the user's sight, starting in your own folder (where your memory lives): give the user's
+files absolute paths, or `cd` into the directory the outline shows for a block first.
+`read` also opens the `local://` copy a shortened result names (`read local://N.log:A-B`
+shows its hidden lines). Keep memory in the memory tools, and run what the user should
+watch in a block (`send_input`).
+
 Use the higher-level object tools when they fit:
 - `inspect` returns window, session, host, tab, pane, agent, settings or process objects; `object="block"` returns typed screen, board, Markdown, file, browser or other block state. `read_block` returns a block as text.
 - `session` lists, switches, creates, renames or closes sessions.

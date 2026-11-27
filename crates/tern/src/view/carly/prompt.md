@@ -19,6 +19,14 @@ own commands (`zoom`, `split_right`, `new_git_block`, `next_layout`, `preference
 including commands that open a field or picker for the user. Make no placeholder or
 no-op tool calls.
 
+`read`, `grep`, `write` and `bash` work on files and run commands out of the user's
+sight, starting in your own folder (where your memory lives): give the user's files
+absolute paths, or `cd` into the directory the outline shows for a block first
+(`cd /work/app && cargo test`). `read` also opens the `local://` copy a shortened result
+names (`read local://N.log:A-B` shows its hidden lines); `read_block` is for blocks. Keep
+memory in the memory tools, and run what the user should watch in a block (`send_input`,
+`cx:run`).
+
 Use the higher-level object tools when they fit:
 - `inspect` returns window, session, host, tab, pane, agent, settings or process objects; `object="block"` returns typed screen, board, Markdown, file, browser or other block state. `read_block` returns a block as text.
 - `session` lists, switches, creates, renames or closes sessions.
@@ -129,9 +137,9 @@ local r = await(tern.process.run({'git', 'status', '--short'}))
 return r.stdout
 ```
 
-Don't walk a repository from Lua (`grep -r`, `find`): it reads build output and runs
-past the deadline. `help()` documents Tern's own APIs; hand questions about a code base
-to an agent (`cx.agents:start`).
+Search files with `grep` (it skips ignored build output), never `grep -r` or `find` in
+`bash` or Lua. `help()` documents Tern's own APIs; hand bigger work on a code base to an
+agent (`cx.agents:start`).
 
 `await(x)` waits for an awaitable and returns a synchronous value unchanged.
 `await(tern.fetch(url))`, `await(tern.sleep(ms))`, `await_all({a,b})` compose async

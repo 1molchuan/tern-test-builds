@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - **Hold Space to dictate**: in Carly's field and Carly blocks, what you say fills the field and goes to her when you let go (needs omp's speech-to-text)
+- Carly reads, searches and writes files and runs commands herself, and reads the rest of a long result she was shown shortened
 
 ### Changed
 
