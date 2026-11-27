@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use stencil_thread::{Later, Wake};
 
 use crate::{
-	event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice},
+	event::{Answer, Attachment, Call, Dictation, Event, Image, Origin, Tool, ToolState, Voice},
 	heartbeat,
 	history::{self, reply, str_of, visible_text},
 	memory::{self, Workspace},
@@ -204,6 +204,9 @@ pub struct Agent {
 	/// Voice choice to restore across an orderly child replacement.
 	voice_name:   String,
 	voice_resume: Option<String>,
+	/// The dictation capture under way (its id, also its start's request
+	/// id), until omp ends it.
+	dictation:    Option<String>,
 	/// A successful reset needs a freshly bootstrapped child.
 	refresh:      bool,
 	/// Host calls that have not been answered or cancelled.
@@ -229,6 +232,7 @@ impl Agent {
 			voice_quit: false,
 			voice_name: String::new(),
 			voice_resume: None,
+			dictation: None,
 			refresh: false,
 			calls: Vec::new(),
 		}
@@ -433,6 +437,35 @@ impl Agent {
 		}
 	}
 
+	/// Starts dictating for the host's field: omp records with its
+	/// speech-to-text settings and reports [`Event::Dictation`] until the
+	/// capture ends, exactly once ([`Dictation::Ended`]). No-op while a
+	/// capture runs; omp refuses one while the voice is on or its
+	/// speech-to-text is off.
+	pub fn dictation_start(&mut self) {
+		if self.dictation.is_some() {
+			return;
+		}
+		let id = self.id();
+		self.dictation = Some(id.clone());
+		self.ensure_child();
+		if let Some(child) = &self.child {
+			child
+				.process
+				.send(&json!({ "id": id, "type": "dictation_start", "captureId": id }));
+		}
+	}
+
+	/// Stops the capture: omp transcribes what it recorded and ends it.
+	pub fn dictation_stop(&mut self) {
+		if self.dictation.is_none() {
+			return;
+		}
+		if let Some(child) = &self.child {
+			child.process.send(&json!({ "type": "dictation_stop" }));
+		}
+	}
+
 	/// Answers host tool call `id`.
 	pub fn answer(&mut self, id: &str, answer: Answer) {
 		self.calls.retain(|call| call != id);
@@ -538,12 +571,14 @@ impl Agent {
 		self.calls.clear();
 		self.voice = false;
 		self.voice_resume = None;
+		self.dictation = None;
 		self.refresh = false;
 	}
 
 	/// Whether a running child has nothing to do.
 	fn idle(&self) -> bool {
 		!self.voice
+			&& self.dictation.is_none()
 			&& self.queue.is_empty()
 			&& self
 				.child
@@ -571,6 +606,7 @@ impl Agent {
 				|| child.turn.is_some()
 				|| child.live.is_some()
 				|| child.stopping.is_some()
+				|| self.dictation.is_some()
 			{
 				return;
 			}
@@ -657,10 +693,17 @@ impl Agent {
 	}
 
 	/// A failed launch fails what waited for it: every queued prompt's turn
-	/// (so task runners record it too) and the voice.
+	/// (so task runners record it too), the dictation and the voice.
 	fn start_failed(&mut self, why: String) {
 		let jobs = std::mem::take(&mut self.queue);
-		let said = self.discard(jobs, &why);
+		let dropped = self.discard(jobs, &why);
+		let dictated = self.dictation.take().is_some();
+		if dictated {
+			self
+				.events
+				.push(Event::Dictation(Dictation::Ended(String::new(), Some(why.clone()))));
+		}
+		let said = dropped || dictated;
 		if std::mem::take(&mut self.voice) {
 			self.voice_resume = None;
 			self.events.push(Event::Voice(Voice::Ended(Some(why))));
@@ -810,6 +853,9 @@ impl Agent {
 				}
 			},
 			"extension_ui_request" => self.ui_request(&frame),
+			"dictation_state" | "dictation_transcript" | "dictation_end" => {
+				self.dictation_frame(kind, &frame);
+			},
 			"live_phase" => {
 				let phase = str_of(&frame, "phase");
 				self.events.push(Event::Voice(Voice::Phase(phase)));
@@ -848,6 +894,27 @@ impl Agent {
 		}
 	}
 
+	/// A frame of the capture under way (a stopped one's are stale).
+	fn dictation_frame(&mut self, kind: &str, frame: &Value) {
+		let capture = frame.get("captureId").and_then(Value::as_str);
+		if capture.is_none() || capture != self.dictation.as_deref() {
+			return;
+		}
+		let news = match kind {
+			"dictation_state" => Dictation::Phase(str_of(frame, "state")),
+			"dictation_transcript" => Dictation::Heard(str_of(frame, "text")),
+			_ => {
+				self.dictation = None;
+				let error = frame
+					.get("error")
+					.and_then(Value::as_str)
+					.map(str::to_owned);
+				Dictation::Ended(str_of(frame, "text"), error)
+			},
+		};
+		self.events.push(Event::Dictation(news));
+	}
+
 	/// A command's response: a failed job settles with its error, a failed
 	/// voice start ends the voice, a new session starts the day afresh.
 	fn response(&mut self, frame: &Value) {
@@ -860,6 +927,17 @@ impl Agent {
 			.and_then(Value::as_bool)
 			.unwrap_or(false);
 		let error = || str_of(frame, "error");
+		// A start omp refused before recording (the voice on, speech-to-text
+		// off) gets no `dictation_end`; one that failed later had its own.
+		if self.dictation.as_deref() == Some(id) {
+			if !ok {
+				self.dictation = None;
+				self
+					.events
+					.push(Event::Dictation(Dictation::Ended(String::new(), Some(error()))));
+			}
+			return;
+		}
 		if child.stopping.as_deref() == Some(id) {
 			child.stopping = None;
 			if ok {
@@ -1245,6 +1323,11 @@ impl Agent {
 				.events
 				.push(Event::Voice(Voice::Ended(Some(why.to_owned()))));
 		}
+		if self.dictation.take().is_some() {
+			self
+				.events
+				.push(Event::Dictation(Dictation::Ended(String::new(), Some(why.to_owned()))));
+		}
 		// Dropping the process closes stdin and kills a child that ignores abort.
 		// Unlike a process crash, a deadline never discards waiting jobs.
 	}
@@ -1280,6 +1363,12 @@ impl Agent {
 			self
 				.events
 				.push(Event::Voice(Voice::Ended(Some(why.clone()))));
+			said = true;
+		}
+		if self.dictation.take().is_some() {
+			self
+				.events
+				.push(Event::Dictation(Dictation::Ended(String::new(), Some(why.clone()))));
 			said = true;
 		}
 		if !self.queue.is_empty() {
@@ -1496,6 +1585,19 @@ while IFS= read -r line; do
 		cancelled=false
 		if [ -f "$log.cancel-reset" ]; then cancelled=true; fi
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true,\"data\":{\"cancelled\":$cancelled}}" ;;
+	*'"type":"dictation_start"'*)
+		capture=$id
+		if [ -f "$log.stt-off" ]; then
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"dictation_start\",\"success\":false,\"error\":\"Speech-to-text is disabled\"}"
+		else
+			echo "{\"type\":\"dictation_state\",\"captureId\":\"$id\",\"state\":\"recording\"}"
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"dictation_start\",\"success\":true}"
+			echo "{\"type\":\"dictation_transcript\",\"captureId\":\"$id\",\"text\":\"open the\"}"
+		fi ;;
+	*'"type":"dictation_stop"'*)
+		echo "{\"type\":\"dictation_state\",\"captureId\":\"$capture\",\"state\":\"transcribing\"}"
+		echo "{\"type\":\"dictation_end\",\"captureId\":\"$capture\",\"text\":\"open the logs\"}"
+		echo '{"type":"response","command":"dictation_stop","success":true,"data":{"text":"open the logs"}}' ;;
 	*'"type":"live_start"'*)
 		cut_short="{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_start\",\"success\":false,\"error\":\"Native live WebRTC peer was closed while starting\"}"
 		case $line in
@@ -1978,6 +2080,54 @@ done
 			"the window must keep showing the voice: {events:?}"
 		);
 		assert_eq!(fake.log().matches(r#""type":"live_start""#).count(), 2);
+	}
+
+	/// The dictation events of `events`.
+	fn dictation(events: &[Event]) -> Vec<&Dictation> {
+		events
+			.iter()
+			.filter_map(|e| match e {
+				Event::Dictation(news) => Some(news),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_dictation_previews_its_transcript_and_ends_once_with_the_whole() {
+		let mut fake = Fake::new();
+		fake.carly.dictation_start();
+		let mut events = fake.until(|_, events| dictation(events).len() == 2);
+		fake.carly.dictation_stop();
+		events.extend(fake.until(|_, events| {
+			dictation(events)
+				.iter()
+				.any(|news| matches!(news, Dictation::Ended(..)))
+		}));
+		assert_eq!(dictation(&events), [
+			&Dictation::Phase(String::from("recording")),
+			&Dictation::Heard(String::from("open the")),
+			&Dictation::Phase(String::from("transcribing")),
+			&Dictation::Ended(String::from("open the logs"), None),
+		]);
+		assert!(!fake.carly.busy(), "dictating asks Carly nothing");
+	}
+
+	#[test]
+	fn a_refused_dictation_ends_with_omps_reason_and_the_next_one_starts() {
+		let mut fake = Fake::new();
+		let off = fake.log.with_extension("log.stt-off");
+		fs::write(&off, "").unwrap();
+		fake.carly.dictation_start();
+		let events = fake.until(|_, events| !dictation(events).is_empty());
+		assert_eq!(dictation(&events), [&Dictation::Ended(
+			String::new(),
+			Some(String::from("Speech-to-text is disabled"))
+		)]);
+		fs::remove_file(&off).unwrap();
+		fake.carly.dictation_start();
+		let events = fake.until(|_, events| !dictation(events).is_empty());
+		assert_eq!(dictation(&events)[0], &Dictation::Phase(String::from("recording")));
 	}
 
 	#[test]

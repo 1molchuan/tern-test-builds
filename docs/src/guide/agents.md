@@ -65,6 +65,10 @@ can switch tabs, open files, start agents and draw on canvas blocks.
 - **Carly: New conversation** starts over.
 - **Carly: Scheduled tasks** lists reminders and checks you asked her to
   schedule.
+- Hold Space in her field, or in a Carly block's, to dictate. What you say
+  fills the field, and letting go sends it if it's two words or more; a tap
+  still types a space. It uses omp's speech-to-text (`stt.enabled` in omp's
+  settings) and works in desktop windows while her voice is off.
 
 Settings › Carly sets her model, her memory (Markdown files she reads at
 the start of every conversation and writes as she learns), her voice and

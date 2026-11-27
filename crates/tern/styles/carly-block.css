@@ -1011,6 +1011,18 @@
 	.cb-mic {
 		--cy-level: 0;
 
+		/* Space held in the field dictates: red while it records, as omp's composer shows it;
+		   breathing while omp opens the microphone or transcribes */
+		&[data-dictation] {
+			animation: cyPulse 1.2s var(--ease) infinite;
+		}
+
+		&[data-dictation='recording'] {
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b/12%);
+			animation: none;
+		}
+
 		&[aria-pressed='true'] {
 			width: 46px;
 			color: #fff;

@@ -146,6 +146,20 @@ pub enum Voice {
 	Ended(Option<String>),
 }
 
+/// Dictation into the host's field (`Agent::dictation_start`): omp's
+/// speech-to-text records the microphone and transcribes, asking Carly
+/// nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dictation {
+	/// `starting` (opening the microphone, loading the speech model),
+	/// `recording` or `transcribing`.
+	Phase(String),
+	/// The transcript so far, replacing the one before.
+	Heard(String),
+	/// The capture ended with its transcript, and why when it failed.
+	Ended(String, Option<String>),
+}
+
 /// What the window hears from the agent (`Agent::poll`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
@@ -170,6 +184,8 @@ pub enum Event {
 	Skipped(TaskId),
 	/// The realtime voice.
 	Voice(Voice),
+	/// Dictation.
+	Dictation(Dictation),
 	/// omp could not start or stopped with work in flight.
 	Failed(String),
 	/// The conversation so far, oldest exchange first, for the window to show
@@ -228,6 +244,9 @@ mod tests {
 			Event::Voice(Voice::Said(String::from("hi"), false)),
 			Event::Voice(Voice::Ended(Some(String::from("no microphone")))),
 			Event::Voice(Voice::Ended(None)),
+			Event::Dictation(Dictation::Phase(String::from("recording"))),
+			Event::Dictation(Dictation::Heard(String::from("open the"))),
+			Event::Dictation(Dictation::Ended(String::new(), Some(String::from("stt off")))),
 			Event::Failed(String::from("omp exited")),
 			Event::History(Ok(vec![exchange])),
 			Event::History(Err(String::from("not ready"))),

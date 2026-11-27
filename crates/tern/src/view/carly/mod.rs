@@ -32,7 +32,8 @@
 //! only peeking. A press on her card keeps the keys with her. ↵ asks (the
 //! field empties) with the attachments whose tokens the field holds
 //! ([`attach`]: what a paste of files, an image or a long text becomes), ↵
-//! on an empty field is a click on the microphone,
+//! on an empty field is a click on the microphone, Space held dictates into
+//! the field with omp's speech-to-text and sends on release ([`dictate`]),
 //! ↑/↓ walk the questions asked, `/new` starts a new conversation, a click on
 //! the glyph or the spinner's stop stops her mid-turn (as omp does when it
 //! stops answering for a while).
@@ -50,6 +51,7 @@ pub mod attach;
 pub mod block;
 pub mod brain;
 pub mod canvas;
+pub mod dictate;
 #[cfg(native)]
 pub mod lua;
 pub mod tasks;
@@ -145,6 +147,8 @@ pub struct Carly {
 	timer: Option<Instant>,
 	/// The realtime voice.
 	voice: VoiceView,
+	/// Space held in a field and the dictation it started.
+	dictation: dictate::State,
 	/// Questions asked, oldest first (↑ recalls them).
 	pub(crate) history: Vec<String>,
 	/// The question ↑ shows.
@@ -1179,6 +1183,7 @@ fn apply(app: &mut Tern, event: Event) {
 		},
 		Event::Skipped(id) => tasks::skipped(app, id),
 		Event::Voice(voice) => apply_voice(app, voice),
+		Event::Dictation(news) => dictate::apply(app, news),
 		Event::Failed(why) => {
 			if let Some(turn) = settling(app, true).and_then(|at| app.carly.turns.get_mut(at)) {
 				turn.error = Some(why.clone());
@@ -1619,6 +1624,7 @@ fn composer(ui: &mut Ui<Tern>, parent: NodeId, block: Option<u64>) -> NodeId {
 		.max_rows(rows)
 		.spellcheck(spellcheck)
 		.submit_policy(SubmitPolicy::Enter)
+		.on_key(move |app, ev| dictate::key(app, ev, block))
 		.on_submit(move |app, _| {
 			if let Some(id) = block {
 				block::submit(app, id);
@@ -1666,8 +1672,13 @@ fn composer(ui: &mut Ui<Tern>, parent: NodeId, block: Option<u64>) -> NodeId {
 			}
 		})
 		.mount(ui, parent);
-	ui.add_class(handle.area.input, class);
-	handle.area.input
+	let input = handle.area.input;
+	ui.add_class(input, class);
+	ui.on(input, EventKind::KeyUp, |app: &mut Tern, ev: &mut UiEvent| {
+		dictate::key_up(app, ev);
+	});
+	ui.on(input, EventKind::FocusOut, move |app: &mut Tern, _| dictate::blurred(app, input));
+	input
 }
 
 /// Why a hosted Carly can't take questions now (a desktop window's never
@@ -1735,6 +1746,11 @@ pub fn sync(app: &mut Tern) {
 	// Only an in-process Carly has the realtime voice.
 	let hidden = !thinks_here(app);
 	app.ui.set_attr(n.mic, "hidden", hidden);
+	// Space held in the field: the microphone shows the dictation.
+	match app.carly.dictation.phase(n.input).map(str::to_owned) {
+		Some(phase) => app.ui.set_attr(n.mic, "data-dictation", phase),
+		None => app.ui.remove_attr(n.mic, "data-dictation"),
+	}
 	// The card shows the last turn this window had, never one omp kept from
 	// before.
 	let last = app.carly.turns.len().checked_sub(1).filter(|&i| {
@@ -2384,12 +2400,12 @@ done
 		assert!(first.carly.turns.iter().all(|t| t.task.is_none()));
 	}
 
-	#[test]
-	fn a_stop_ends_the_waiting_action_and_the_running_question_each_in_its_own_turn() {
-		let dir = tempfile::tempdir().expect("a temporary directory");
-		let script = dir.path().join("omp.sh");
-		std::fs::write(&script, SLOW_OMP).unwrap();
-		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_owned(), true));
+	/// A headless window in `dir` whose Carly runs the script `omp` in
+	/// process.
+	fn with_local_carly(dir: &std::path::Path, omp: &str) -> Tern {
+		let script = dir.join("omp.sh");
+		std::fs::write(&script, omp).unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), dir.to_owned(), true));
 		let mut agent = stencil_carly::Agent::new(stencil_carly::Config {
 			launcher:  Arc::new(move || {
 				let mut command = std::process::Command::new("/bin/sh");
@@ -2397,8 +2413,8 @@ done
 				Ok(command)
 			}),
 			model:     String::from("@smol"),
-			workspace: dir.path().join("workspace"),
-			state:     dir.path().join("state"),
+			workspace: dir.join("workspace"),
+			state:     dir.join("state"),
 			host:      stencil_carly::prompt::Host {
 				name:  String::from("Tern"),
 				guide: String::new(),
@@ -2408,6 +2424,88 @@ done
 		});
 		agent.set_wake(Wake::Noop);
 		app.carly.brain = Some(Brain::Local(Box::new(agent)));
+		app
+	}
+
+	/// An omp that hears "open the", then "open the logs" once its
+	/// dictation stops, and settles every prompt at once.
+	const DICTATING_OMP: &str = r#"
+echo '{"type":"ready"}'
+while IFS= read -r line; do
+	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+	case $line in
+	*'"type":"dictation_start"'*)
+		capture=$id
+		echo "{\"type\":\"dictation_state\",\"captureId\":\"$id\",\"state\":\"recording\"}"
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"dictation_start\",\"success\":true}"
+		echo "{\"type\":\"dictation_transcript\",\"captureId\":\"$id\",\"text\":\"open the\"}" ;;
+	*'"type":"dictation_stop"'*)
+		echo "{\"type\":\"dictation_end\",\"captureId\":\"$capture\",\"text\":\"open the logs\"}" ;;
+	*'"type":"new_session"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true,\"data\":{\"cancelled\":false}}" ;;
+	*'"type":"prompt"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
+		echo '{"type":"agent_start"}'
+		echo '{"type":"agent_end"}'
+		echo "{\"type\":\"prompt_result\",\"id\":\"$id\",\"status\":\"completed\",\"agentInvoked\":true,\"sessionSettled\":true}" ;;
+	esac
+done
+"#;
+
+	#[test]
+	fn a_held_space_dictates_after_the_word_and_sends_on_release_while_a_tap_types() {
+		use stencil_ui::{InputEvent, Modifiers, run_callbacks};
+
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut app = with_local_carly(dir.path(), DICTATING_OMP);
+		let input = app.carly.nodes.input;
+		open(&mut app);
+		let press = |app: &mut Tern| {
+			let mods = Modifiers::default();
+			let physical = Default::default();
+			Ui::handle_input(app, InputEvent::KeyDown {
+				key: Key::Space,
+				mods,
+				repeat: false,
+				physical,
+			});
+			Ui::handle_input(app, InputEvent::Text(String::from(" ")));
+		};
+		let release = |app: &mut Tern| {
+			let (mods, physical) = (Modifiers::default(), Default::default());
+			Ui::handle_input(app, InputEvent::KeyUp { key: Key::Space, mods, physical });
+		};
+		let wait = |app: &mut Tern, ms: f64| {
+			let now = app.ui.now + ms;
+			app.ui.update(now);
+			run_callbacks(app);
+		};
+
+		app.ui.set_input_value(input, "fix");
+		press(&mut app);
+		release(&mut app);
+		wait(&mut app, 500.0);
+		assert_eq!(app.ui.input_value(input), "fix ", "a tap is a space");
+		assert_eq!(app.carly.dictation.phase(input), None);
+
+		app.ui.set_input_value(input, "fix");
+		press(&mut app);
+		wait(&mut app, 400.0);
+		// The hold took its space back; the transcript keeps a space after the
+		// word.
+		until(&mut app, "the preview", |app| app.ui.input_value(input) == "fix open the");
+		assert_eq!(app.carly.dictation.phase(input), Some("recording"));
+		release(&mut app);
+		until(&mut app, "the question", |app| app.carly.turns.iter().any(|t| t.kind == Kind::Asked));
+		assert_eq!(app.carly.turns.last().map(|t| t.asked.as_str()), Some("fix open the logs"));
+		assert_eq!(app.ui.input_value(input), "");
+		assert_eq!(app.carly.dictation.phase(input), None);
+	}
+
+	#[test]
+	fn a_stop_ends_the_waiting_action_and_the_running_question_each_in_its_own_turn() {
+		let dir = tempfile::tempdir().expect("a temporary directory");
+		let mut app = with_local_carly(dir.path(), SLOW_OMP);
 
 		app.ui
 			.set_input_value(app.carly.nodes.input, "What failed?");

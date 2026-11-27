@@ -15,7 +15,8 @@
 //! shows anywhere, and the block names no place for the window's chrome.
 //!
 //! Its field asks her as the pill's does (↵, `/new`, pasted attachments,
-//! [`super::attach`]), about the window rather than one block. Its button is
+//! [`super::attach`], Space held to dictate, [`super::dictate`]), about the
+//! window rather than one block. Its button is
 //! the waveform while the field is empty and she is idle (her voice, which
 //! she answers here too; while it is on, its bars follow the sound), send
 //! once it holds text, stop while she works. Her contact card and the field
@@ -95,15 +96,17 @@ pub struct CarlyView {
 /// What a view's chrome shows, to redraw only on change.
 #[derive(Clone, Debug, PartialEq)]
 struct Chrome {
-	past:   Past,
-	empty:  bool,
-	notice: Option<String>,
+	past:      Past,
+	empty:     bool,
+	notice:    Option<String>,
 	/// A hosted Carly's link notice, and whether it offers **Use here**.
-	link:   Option<(String, bool)>,
-	button: Button,
-	voice:  bool,
+	link:      Option<(String, bool)>,
+	button:    Button,
+	voice:     bool,
 	/// The microphone is there (an in-process Carly).
-	talks:  bool,
+	talks:     bool,
+	/// omp's phase of the dictation writing into the field.
+	dictation: Option<String>,
 }
 
 /// What the field's button is.
@@ -447,20 +450,25 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 		.map_or(1, |m| m.lines)
 		.min(MAX_LINES);
 	ui.style(view.input).var("--cb-lines", lines);
+	let dictation = carly.dictation.phase(view.input).map(str::to_owned);
 	let chrome = Chrome {
-		past:   carly.past.clone(),
-		empty:  turns.is_empty(),
+		past: carly.past.clone(),
+		empty: turns.is_empty(),
 		notice: carly.notice.clone(),
-		link:   around.link.clone(),
-		button: if typed {
+		link: around.link.clone(),
+		// The microphone stays while dictation fills the field.
+		button: if dictation.is_some() {
+			Button::Mic
+		} else if typed {
 			Button::Send
 		} else if around.working && !carly.voice.on {
 			Button::Stop
 		} else {
 			Button::Mic
 		},
-		voice:  carly.voice.on,
-		talks:  around.talks,
+		voice: carly.voice.on,
+		talks: around.talks,
+		dictation,
 	};
 	if view.chrome.as_ref() != Some(&chrome) {
 		draw_chrome(ui, view, &chrome);
@@ -495,6 +503,10 @@ fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 	ui.set_attr(view.send, "hidden", chrome.button != Button::Send);
 	ui.set_attr(view.stop, "hidden", chrome.button != Button::Stop);
 	ui.set_attr(view.mic, "aria-pressed", if chrome.voice { "true" } else { "false" });
+	match &chrome.dictation {
+		Some(phase) => ui.set_attr(view.mic, "data-dictation", phase.clone()),
+		None => ui.remove_attr(view.mic, "data-dictation"),
+	}
 	ui.set_attr(
 		view.mic,
 		"title",

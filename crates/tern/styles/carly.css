@@ -312,6 +312,21 @@
 			}
 		}
 
+		/* Space held in the field dictates: red while it records, as omp's composer shows it;
+		   breathing while omp opens the microphone or transcribes */
+		&[data-dictation] {
+			color: var(--t1);
+			background: var(--l1);
+			animation: cyPulse 1.2s var(--ease) infinite;
+		}
+
+		&[data-dictation='recording'] {
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b/12%);
+			box-shadow: 0 0 0 4px rgb(from var(--bad) r g b/10%);
+			animation: none;
+		}
+
 		/* A hosted Carly (a phone's, a remote window's) has no voice. */
 		&[hidden] {
 			display: none;

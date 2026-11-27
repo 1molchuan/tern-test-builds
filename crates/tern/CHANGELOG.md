@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
 
+#### Carly
+
+- **Hold Space to dictate**: in Carly's field and Carly blocks, what you say fills the field and goes to her when you let go (needs omp's speech-to-text)
+
 ### Changed
 
 - Buttons show their shortcut as a quiet hint after the label instead of a boxed keycap, and destructive buttons drop their red outline

@@ -50,7 +50,9 @@ pub mod worker;
 
 #[cfg(native)]
 pub use agent::{Agent, Config, IDLE};
-pub use event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice};
+pub use event::{
+	Answer, Attachment, Call, Dictation, Event, Image, Origin, Tool, ToolState, Voice,
+};
 pub use history::{Exchange, Step};
 pub use prompt::{Asked, Mention, MentionKind, Request};
 #[cfg(native)]
