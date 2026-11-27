@@ -13,7 +13,8 @@
 //! monitor. Integrated chrome keeps the window manager's frame;
 //! `Chrome::Client` and `Chrome::None` windows ask it for none through
 //! `_MOTIF_WM_HINTS`, move through `_NET_WM_MOVERESIZE` from the app's
-//! `app-region: drag` areas and resize from a band inside their edges.
+//! `app-region: drag` areas and resize from a band inside their edges
+//! where the window manager's `_NET_WM_ALLOWED_ACTIONS` lets them.
 //! Windows with a material get a 32-bit visual where a compositing manager
 //! runs (else they are opaque), and `KWin` blurs behind them
 //! (`_KDE_NET_WM_BLUR_BEHIND_REGION`). Input is `XInput` 2: pointers with
@@ -102,6 +103,8 @@ x11rb::atom_manager! {
 		_NET_WM_WINDOW_TYPE,
 		_NET_WM_WINDOW_TYPE_NORMAL,
 		_NET_WM_MOVERESIZE,
+		_NET_WM_ALLOWED_ACTIONS,
+		_NET_WM_ACTION_RESIZE,
 		_NET_WM_SYNC_REQUEST,
 		_NET_WM_SYNC_REQUEST_COUNTER,
 		_NET_WM_USER_TIME,
@@ -606,7 +609,9 @@ impl Conn {
 				}
 			},
 			Event::PropertyNotify(e) => {
-				if (e.atom == self.atoms._NET_WM_STATE || e.atom == self.atoms.WM_STATE)
+				if (e.atom == self.atoms._NET_WM_STATE
+					|| e.atom == self.atoms.WM_STATE
+					|| e.atom == self.atoms._NET_WM_ALLOWED_ACTIONS)
 					&& let Some(win) = Self::window_of(shared, e.window)
 					&& let Some(toplevel) = win.x11()
 				{

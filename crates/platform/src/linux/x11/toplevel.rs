@@ -112,6 +112,9 @@ pub struct Toplevel {
 	iconic:       Cell<bool>,
 	/// The window manager's `_NET_WM_STATE`, as states.
 	wm_states:    Cell<States>,
+	/// The window manager lists `_NET_WM_ACTION_RESIZE` in the window's
+	/// `_NET_WM_ALLOWED_ACTIONS`: it resizes the window from its edges.
+	wm_resizes:   Cell<bool>,
 	/// Has keyboard focus.
 	active:       Cell<bool>,
 	/// Size in pixels as last configured.
@@ -317,6 +320,7 @@ impl Toplevel {
 			mapped: Cell::new(false),
 			iconic: Cell::new(false),
 			wm_states: Cell::new(States::default()),
+			wm_resizes: Cell::new(false),
 			active: Cell::new(false),
 			pixels: Cell::new((width, height)),
 			origin: Cell::new((0, 0)),
@@ -433,9 +437,22 @@ impl Toplevel {
 		self.reconfigure(win);
 	}
 
-	/// `_NET_WM_STATE` or `WM_STATE` changed.
+	/// `_NET_WM_STATE`, `WM_STATE` or `_NET_WM_ALLOWED_ACTIONS` changed.
 	pub fn state_changed(&self, win: &Win) {
 		let atoms = &self.x.atoms;
+		let allowed = self
+			.x
+			.xcb
+			.get_property(false, self.window, atoms._NET_WM_ALLOWED_ACTIONS, AtomEnum::ATOM, 0, 64)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.and_then(|reply| {
+				reply
+					.value32()
+					.map(|mut v| v.any(|a| a == atoms._NET_WM_ACTION_RESIZE))
+			})
+			.unwrap_or(false);
+		self.wm_resizes.set(allowed);
 		let net: Vec<u32> = self
 			.x
 			.xcb
@@ -942,8 +959,15 @@ impl Toplevel {
 	}
 
 	/// The resize edge at `pos`: a band inside the edges (the window manager
-	/// draws no frame to resize from).
+	/// draws no frame to resize from), while the window manager says it
+	/// resizes the window. Tiling window managers (i3, dwm, bspwm) publish
+	/// no allowed actions and ignore a tiled window's resize request: there
+	/// the band would only take the edges from the app (a scrollbar at the
+	/// screen's edge), as maximized windows' allowed actions leave it out.
 	pub fn edge_at(&self, win: &Win, pos: DVec2, _on_frame: bool) -> Option<Edge> {
+		if !self.wm_resizes.get() {
+			return None;
+		}
 		Edge::within(pos, win.size.get())
 	}
 
