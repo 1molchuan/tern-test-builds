@@ -114,6 +114,42 @@ fn a_mounted_window_holds_while_it_covers_the_view() {
 }
 
 #[test]
+fn a_layout_batch_unmounts_nothing_until_it_commits() {
+	let (mut d, s, c) = scroller(".tall{height:50000px}");
+	let lead = d.create(Tag::Div);
+	d.insert_before(s, lead, Some(c));
+	let mut rows = HashMap::default();
+	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	let held = d.mounted_items(c);
+	assert!(!held.is_empty());
+	let holds = |d: &Document| {
+		let wanted = d.wanted_items(c);
+		wanted.start <= held.start && held.end <= wanted.end
+	};
+
+	// A provisional layout pushes the items out of reach, the next brings
+	// them back: nothing unmounts in between.
+	d.begin_layout_batch();
+	d.add_class(lead, "tall");
+	d.flush();
+	assert!(holds(&d), "held until the commit: {:?}", d.wanted_items(c));
+	d.remove_class(lead, "tall");
+	d.flush();
+	d.end_layout_batch();
+	assert!(holds(&d), "{:?}", d.wanted_items(c));
+
+	// Still out of reach when the batch commits: the window goes then.
+	d.begin_layout_batch();
+	d.add_class(lead, "tall");
+	d.flush();
+	assert!(holds(&d));
+	d.end_layout_batch();
+	assert!(d.wanted_items(c).is_empty(), "{:?}", d.wanted_items(c));
+}
+
+#[test]
 fn a_virtual_container_reports_its_own_padding() {
 	let (mut d, s, c) = scroller(".v{padding:10px 0}");
 	d.add_class(c, "v");

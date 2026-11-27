@@ -869,7 +869,8 @@ pub struct Document {
 	pub(crate) virtuals: HashMap<NodeId, crate::items::Virtual>,
 	/// Nested host layout batches defer persistent item measurements.
 	pub(crate) layout_batch: u32,
-	/// Containers laid out while a batch was open, measured at its commit.
+	/// Containers laid out, or whose windows were held, while a batch was
+	/// open: its commit measures and checks them again.
 	pub(crate) item_measurements: HashSet<NodeId>,
 	/// Scroll anchors by scroll container ([`crate::anchor`]).
 	pub(crate) anchors: HashMap<NodeId, crate::anchor::Anchor>,

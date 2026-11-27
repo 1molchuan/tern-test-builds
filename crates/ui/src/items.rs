@@ -33,7 +33,9 @@
 //! Measurements are committed after layout-dependent work finishes.
 //! [`Document::begin_layout_batch`] lets a host read intermediate layouts
 //! while fitting content without publishing those sizes to the persistent
-//! item model; [`Document::end_layout_batch`] commits the final geometry.
+//! item model, nor unmounting what they move out of reach (a window only
+//! grows inside a batch); [`Document::end_layout_batch`] commits the final
+//! geometry and checks the windows again.
 //! Auto-skipped content in a mounted item gets a real first measurement
 //! before standing in at its remembered size. A remount retains the previous
 //! measurement, never replacing it with an estimate. Nested measurement state
@@ -163,6 +165,25 @@ impl Model {
 		}
 		need.start.min(keep.start)..need.end.max(keep.end)
 	}
+}
+
+/// The window a check inside a host layout batch picks: `wanted` grown by
+/// the mounted `held` window, which a provisional layout (a pane resized,
+/// before its fits settle) must not unmount only for the next to mount it
+/// again; all of `held` when `wanted` is empty. `wanted` alone when the two
+/// lie apart (a jump: what lies between stays unmounted) or `held` reaches
+/// past the `len` items.
+fn batch_window(wanted: Range<usize>, held: Range<usize>, len: usize) -> Range<usize> {
+	if held.is_empty() || held.end > len {
+		return wanted;
+	}
+	if wanted.is_empty() {
+		return held;
+	}
+	if wanted.start > held.end || held.start > wanted.end {
+		return wanted;
+	}
+	wanted.start.min(held.start)..wanted.end.max(held.end)
 }
 
 /// The index of the `stride`-px item at `y`, 0 above the first.
@@ -928,12 +949,21 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			(item(from), item(to))
 		};
 		let need = items(along(place.inner.near));
-		v.wanted = if lazy {
+		let mut wanted = if lazy {
 			v.model
 				.wanted(need, items(along(place.inner.far)), v.window.clone())
 		} else {
 			0..v.model.len()
 		};
+		if doc.layout_batch != 0 {
+			let grown = batch_window(wanted.clone(), v.window.clone(), v.model.len());
+			if grown != wanted {
+				// The commit checks the container again on its final layout.
+				doc.item_measurements.insert(c);
+				wanted = grown;
+			}
+		}
+		v.wanted = wanted;
 		if v.copied {
 			if let Some(covered) = selected {
 				v.covered = covered;
