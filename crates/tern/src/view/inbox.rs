@@ -36,7 +36,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, TimerId,
 	anim::Fill,
-	css::{Property as P, TimingFunction},
+	css::{Length, Property as P, TimingFunction},
 	gfx::Rect,
 	placement::{Overflow, Side, place_fixed},
 	ui,
@@ -329,7 +329,7 @@ pub fn open(app: &mut Tern) {
 /// Closes the popover and gives the keyboard back to what had it before.
 pub fn close(app: &mut Tern) {
 	if let Some(popover) = app.inbox.popover.take() {
-		popover.close(&mut app.ui);
+		popover.dismiss(&mut app.ui);
 		closed(app);
 	}
 }
@@ -798,7 +798,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 /// layout, its right edge on the dock's.
 fn place(app: &mut Tern) {
 	let root = app.inbox.root;
-	let anchor = current(app)
+	let bell = current(app)
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	app.ui.style(root).clear(P::MaxHeight);
@@ -808,13 +808,14 @@ fn place(app: &mut Tern) {
 	let zoom = app.ui.zoom_of(root);
 	let size = app.ui.box_size(root);
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let anchor = anchor.map_or_else(
+	let anchor = bell.map_or_else(
 		|| Rect::new(vw - size.w - EDGE * 2.0, EDGE * 6.0 - GAP, 0.0, 0.0),
 		|a| Rect::new(a.x + a.w - size.w, a.y, 0.0, a.h),
 	);
 	// The dock layout stands it on the dock, over the dock's far end
-	// (`dock.rs` joins the two).
-	let (anchor, gap, side) = match super::dock::rect(app) {
+	// (`dock.rs` joins the two), where it rises out of the bell.
+	let dock = super::dock::rect(app);
+	let (anchor, gap, side) = match dock {
 		Some(dock) => {
 			let left = (dock.x + dock.w - size.w).max(EDGE);
 			(Rect::new(left, dock.y, 0.0, dock.h), 0.0, Side::Above)
@@ -827,6 +828,13 @@ fn place(app: &mut Tern) {
 		.style(root)
 		.set(P::Left, zoom.local(placed.x))
 		.set(P::Top, zoom.local(placed.y));
+	if let (Some(_), Some(bell)) = (dock, bell) {
+		let aim = super::dock::anchor(bell.x + bell.w * 0.5, placed.x, size.w);
+		app.ui
+			.style(root)
+			.var("--dock-anchor", aim)
+			.var("--dock-control-width", Length::Px(zoom.local(bell.w)));
+	}
 }
 
 /// The `alert` world command: an entry on the focused pane, as if it happened

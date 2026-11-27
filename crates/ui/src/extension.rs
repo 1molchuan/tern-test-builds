@@ -164,6 +164,13 @@ pub trait ElementExtension: Any {
 		None
 	}
 
+	/// Optional border-box radii in local pixels for an extension transform.
+	/// Matched geometry uses this to keep its visual corners circular under
+	/// nonuniform scaling. Invalidate the node's paint when they change.
+	fn local_radii(&self, _doc: &Document, _node: NodeId) -> Option<gfx::Radii> {
+		None
+	}
+
 	/// A tracked element was removed from the document.
 	fn removed(&mut self, _doc: &mut Document, _node: NodeId) {}
 
@@ -635,6 +642,11 @@ pub(crate) fn ink(
 	bits(set)
 		.filter_map(|i| doc.extensions.slots.get(i)?.ink(doc, node, style, content))
 		.reduce(|a, b| a.union(&b))
+}
+
+/// Corrected corner geometry, if a transforming extension supplies it.
+pub(crate) fn local_radii(doc: &Document, node: NodeId, set: u64) -> Option<gfx::Radii> {
+	bits(set).find_map(|i| doc.extensions.slots.get(i)?.local_radii(doc, node))
 }
 
 /// The transforms of the extensions in `set` for `node`, composed in id

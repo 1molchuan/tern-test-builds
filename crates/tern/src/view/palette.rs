@@ -658,9 +658,13 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.palette.open
 }
 
-/// `#pal` once mounted, which the dock uses to position the palette.
-pub(super) fn root(app: &Tern) -> Option<NodeId> {
-	app.palette.handle.map(|handle| handle.root)
+/// `#pal`, its `.cmdk` card and its `.ck-top` query row once mounted, which
+/// the dock uses to position the palette and keep the query row stationary in
+/// the dock while the card animates.
+pub(super) fn query_parts(app: &Tern) -> Option<(NodeId, NodeId, NodeId)> {
+	let handle = app.palette.handle?;
+	let top = app.ui.parent(handle.input)?;
+	Some((handle.root, handle.card, top))
 }
 
 /// Types `query` into the open palette (automation).

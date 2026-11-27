@@ -151,6 +151,29 @@ fn reversing_mid_flight_shortens_the_return() {
 }
 
 #[test]
+fn a_reversible_keyframe_changes_speed_without_jumping_and_can_drain_after_rest() {
+	let mut h = Harness::new("@keyframes tide { from { opacity: 0 } to { opacity: 1 } }");
+	h.doc.set_reversible_animations(&["tide"]);
+	let open = || style(&[(P::Animation, "tide 820ms linear backwards")]);
+	let close = || style(&[(P::Animation, "tide 630ms linear reverse both")]);
+	h.restyle(close());
+	assert_eq!(h.opacity(), Some(0.0), "an unseen surface cannot flash open");
+	h.restyle(open());
+	h.at(410.0);
+	h.restyle(close());
+	assert_close(h.opacity(), 0.5);
+	h.at(567.5);
+	assert_close(h.opacity(), 0.25);
+	h.restyle(open());
+	assert_close(h.opacity(), 0.25);
+	h.at(5000.0);
+	h.restyle(close());
+	assert_close(h.opacity(), 1.0);
+	h.at(5630.0);
+	assert_close(h.opacity(), 0.0);
+}
+
+#[test]
 fn retargeting_starts_from_the_current_value() {
 	let mut h = Harness::new("");
 	h.restyle(style(&[(P::Transition, "opacity 1s linear"), (P::Opacity, "0")]));

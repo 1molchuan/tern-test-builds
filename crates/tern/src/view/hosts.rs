@@ -273,6 +273,19 @@ struct Card {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shown(Option<(String, HostState)>);
 
+/// The open host/account popover and where it opened from.
+#[derive(Clone, Copy)]
+struct HostPopover {
+	/// Its backdrop (`.tn-hp-back`), holding `.tn-hp` as its only child.
+	back:    NodeId,
+	/// The host it describes.
+	host:    HostId,
+	/// The control that opened it (`.tn-peers` or `.tn-host-tab`), when one did.
+	invoker: Option<NodeId>,
+	/// Fallback viewport top-left when not seated on the dock.
+	at:      (f32, f32),
+}
+
 /// The host button, popover and dialog.
 #[derive(Default)]
 pub struct Hosts {
@@ -289,8 +302,8 @@ pub struct Hosts {
 	/// What the peer stack last showed: the signed-in account and its
 	/// picture, the others.
 	stacked:   Option<(Option<String>, Option<ImageKey>, Vec<Other>)>,
-	/// The open popover (its backdrop) and its host.
-	popover:   Option<(NodeId, HostId)>,
+	/// The open popover.
+	popover:   Option<HostPopover>,
 	/// What held focus when the popover opened (it gets it back on close).
 	prev:      Option<NodeId>,
 	/// What the open popover shows and its state line's text node (updated
@@ -336,14 +349,14 @@ pub fn mount(app: &mut Tern) {
 	let body = ui.body();
 	let bar = ui!(ui, body =>
 		<button class="tn-host-tab" hidden aria-haspopup="dialog" aria-expanded="false"
-			on:click={|app: &mut Tern, _| toggle_popover(app)}>
+			on:click={toggle_popover}>
 			<span ref=dot class="tn-hdot" aria-hidden="true"/>
 			<span ref=nm class="nm"/>
 		</button>
 	);
 	let bar_peers = ui!(ui, body =>
 		<button class="tn-peers" hidden aria-haspopup="dialog" aria-expanded="false"
-			on:click={|app: &mut Tern, _| toggle_popover(app)}/>
+			on:click={toggle_popover}/>
 	)
 	.root;
 	if let Some(parent) = bar_parent {
@@ -404,8 +417,8 @@ pub fn sync(app: &mut Tern) {
 		app.hosts.shown = Some(next);
 	}
 	sync_stack(app);
-	if let Some((_, host)) = app.hosts.popover
-		&& app.session.host(host).is_some()
+	if let Some(pop) = app.hosts.popover
+		&& app.session.host(pop.host).is_some()
 	{
 		render_popover(app);
 	} else if app.hosts.popover.is_some() {
@@ -650,21 +663,31 @@ fn tint(conn: u64) -> String {
 // ---------------------------------------------------------------- popover
 
 /// Opens the current host's popover, or closes it.
-fn toggle_popover(app: &mut Tern) {
+fn toggle_popover(app: &mut Tern, ev: &mut Event) {
 	if app.hosts.popover.is_some() {
 		close_popover(app);
 		return;
 	}
 	let host = app.session.current_host();
-	let button = anchor(app);
+	let button = if super::shell::layout(app) == Some(crate::settings::Layout::Dock) {
+		ev.current
+	} else {
+		anchor(app)
+	};
 	let at = app.ui.rect(button);
-	open_popover(app, host, at.x, at.y + at.h + 6.0);
+	open_popover_from(app, host, Some(button), at.x, at.y + at.h + 6.0);
 	// The button keeps its open look while its popover shows.
 	app.ui.set_attr(button, "aria-expanded", "true");
 }
 
 /// Opens host `host`'s popover with its top-left at viewport (`x`, `y`).
 pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
+	open_popover_from(app, host, None, x, y);
+}
+
+/// Opens host `host`'s popover, seating it on the dock when `invoker` sits
+/// in `#tabbar`, otherwise clamping its top-left to viewport (`x`, `y`).
+fn open_popover_from(app: &mut Tern, host: HostId, invoker: Option<NodeId>, x: f32, y: f32) {
 	let prev = app
 		.hosts
 		.popover
@@ -676,7 +699,7 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	let ui = &mut app.ui;
 	let back = ui!(ui, body =>
 		<div class="tn-hp-back" on:pointerdown={|app: &mut Tern, ev| {
-			if app.hosts.popover.is_some_and(|(back, _)| ev.target == back) {
+			if app.hosts.popover.is_some_and(|pop| ev.target == pop.back) {
 				close_popover(app);
 			}
 		}}>
@@ -684,16 +707,49 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 		</div>
 	)
 	.root;
-	app.hosts.popover = Some((back, host));
+	app.hosts.popover = Some(HostPopover { back, host, invoker, at: (x, y) });
 	render_popover(app);
 	let Some(card) = app.ui.children(back).first().copied() else {
 		return;
 	};
 	stencil_kit::focus::contain(&mut app.ui, card);
-	let r = app.ui.rect(card);
+	if let Some(first) = stencil_kit::focus::focusables(&mut app.ui, card)
+		.first()
+		.copied()
+	{
+		app.ui.focus(first);
+	}
+}
+
+/// Positions the open host popover: seated on the dock when a dock control
+/// opened it, else clamped inside the viewport from its anchor point.
+fn place_popover(app: &mut Tern) {
+	let Some(pop) = app.hosts.popover else {
+		return;
+	};
+	let Some(card) = app.ui.children(pop.back).first().copied() else {
+		return;
+	};
+	let seated = super::dock::seat(app, card, pop.invoker, pop.at.0, pop.at.1);
+	if seated != app.ui.has_class(pop.back, "seated") {
+		app.ui.toggle_class(pop.back, "seated", seated);
+		if seated {
+			// The seated backdrop lets a press through to another dock control.
+			// Its own invoker is exempt: that button's click toggles it closed.
+			app.ui.light_dismiss(pop.back, pop.invoker, close_popover);
+		} else {
+			app.ui.end_light_dismiss(pop.back);
+		}
+	}
+	if seated {
+		return;
+	}
+	app.ui.remove_class(card, "docked");
+	app.ui.rect(card);
+	let size = app.ui.box_size(card);
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let left = x.min(vw - r.w - EDGE).max(EDGE);
-	let top = y.min(vh - r.h - EDGE).max(EDGE);
+	let left = pop.at.0.min(vw - size.w - EDGE).max(EDGE);
+	let top = pop.at.1.min(vh - size.h - EDGE).max(EDGE);
 	// The card follows the font size: its px are at its zoom.
 	let zoom = app.ui.zoom_of(card);
 	app.ui.set_style(
@@ -702,23 +758,24 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 			.with(P::Left, zoom.local(left))
 			.with(P::Top, zoom.local(top)),
 	);
-	let first = app
-		.ui
-		.query_all(".tn-hp .tn-hp-act")
-		.ok()
-		.and_then(|n| n.first().copied());
-	if let Some(first) = first {
-		app.ui.focus(first);
-	}
 }
 
 /// Closes the host popover.
 pub fn close_popover(app: &mut Tern) {
 	app.hosts.card = None;
-	if let Some((back, _)) = app.hosts.popover.take()
-		&& app.ui.contains(back)
+	if let Some(pop) = app.hosts.popover.take()
+		&& app.ui.contains(pop.back)
 	{
-		app.ui.remove(back);
+		// A seated card drains back into the dock first (`dock.css`).
+		let back = pop.back;
+		let card = app.ui.children(back).first().copied().unwrap_or(back);
+		app.ui.end_light_dismiss(back);
+		app.ui.set_attr(back, "inert", true);
+		stencil_kit::motion::leave(&mut app.ui, card, move |ui| {
+			if ui.contains(back) {
+				ui.remove(back);
+			}
+		});
 		for button in [app.hosts.bar, app.hosts.bar_peers] {
 			app.ui.set_attr(button, "aria-expanded", "false");
 		}
@@ -743,7 +800,7 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
-	let acts = app.ui.query_all(".tn-hp .tn-hp-act").unwrap_or_default();
+	let acts = stencil_kit::focus::focusables(&mut app.ui, ev.current);
 	let Some(last) = acts.len().checked_sub(1) else {
 		return;
 	};
@@ -764,7 +821,7 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 /// (while the host is named), the others attached, actions. Rebuilds only
 /// when its [`Card`] changed; otherwise just refreshes the state line.
 fn render_popover(app: &mut Tern) {
-	let Some((back, id)) = app.hosts.popover else {
+	let Some(HostPopover { back, host: id, .. }) = app.hosts.popover else {
 		return;
 	};
 	let Some(card) = app.ui.children(back).first().copied() else {
@@ -807,10 +864,14 @@ fn render_popover(app: &mut Tern) {
 	let ui = &mut app.ui;
 	// The action row holding the keys, by place: the rebuilt card gives
 	// them to the row there, so they never fall out of the popover.
-	let held = ui.focused().and_then(|f| {
-		let rows = ui.query_all(".tn-hp .tn-hp-act").ok()?;
-		rows.iter().position(|&row| row == f)
-	});
+	let held = ui
+		.focused()
+		.filter(|&f| ui.ancestors(f).any(|n| n == card))
+		.and_then(|f| {
+			stencil_kit::focus::focusables(ui, card)
+				.iter()
+				.position(|&row| row == f)
+		});
 	ui.clear_children(card);
 	let label = if named {
 		format!("Host {name}")
@@ -865,12 +926,13 @@ fn render_popover(app: &mut Tern) {
 		ui.add_class(r, "danger");
 	}
 	if let Some(at) = held {
-		let rows = ui.children(acts);
+		let rows = stencil_kit::focus::focusables(ui, card);
 		let row = rows.get(at.min(rows.len().saturating_sub(1))).copied();
 		if let Some(row) = row {
 			ui.focus(row);
 		}
 	}
+	place_popover(app);
 }
 
 /// The popover's host section: its head (icon, name, connection dot and
@@ -2363,7 +2425,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 			"tern": h.service().map(|s| s.version),
 			"update": update_state(app, h.id),
 		})).collect::<Vec<_>>(),
-		"popover": app.hosts.popover.and_then(|(_, id)| app.session.host(id)).map(|h| h.name.clone()),
+		"popover": app.hosts.popover.and_then(|pop| app.session.host(pop.host)).map(|h| h.name.clone()),
 		"dialog": dialog,
 	})
 }

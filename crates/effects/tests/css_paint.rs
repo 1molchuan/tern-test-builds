@@ -83,6 +83,42 @@ fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
 }
 
 #[test]
+fn css_bridge_follows_scaled_partner_and_drops_at_zero_opacity() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.dock, .sheet { position:absolute; background:black; border-radius:10px }
+		.dock { left:20px; top:60px; width:100px; height:24px;
+			-stencil-bridge:bridge(--menu top 10px 12px) }
+		.sheet { left:30px; top:20px; width:80px; height:36px;
+			transform-origin:50% 100%;
+			-stencil-bridge-name:--menu }
+		.sheet.scaled { transform:scale(0.5, 0.5) }
+		.sheet.hidden { opacity:0 }
+	",
+		140.0,
+		100.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "dock");
+	let sheet = element(&mut doc, body, "sheet");
+	let black = Rgba8([0, 0, 0, 255]);
+	let white = Rgba8([255, 255, 255, 255]);
+	doc.add_class(sheet, "scaled");
+	let scaled = frame(&mut doc, &gpu, &mut renderer, 140, 100);
+	// Scaled width is 40px centered at x=70 (x=50..90), bottom still at y=56
+	// (gap 4px to y=60).
+	assert_eq!(scaled.pixel(70, 58), black, "scaled partner bridges across the gap");
+	assert_eq!(scaled.pixel(35, 57), white, "outside the scaled partner's fillet stays clear");
+	doc.add_class(sheet, "hidden");
+	let hidden = frame(&mut doc, &gpu, &mut renderer, 140, 100);
+	assert_eq!(hidden.pixel(70, 58), white, "zero-opacity partner drops the bridge");
+}
+
+#[test]
 fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;
@@ -248,4 +284,94 @@ fn variable_blur_masks_are_spatial_and_survive_class_change_and_source_removal()
 	doc.scene(&gpu, &mut renderer);
 	let replay = renderer.render_to_image(&gpu, &retained, &mut doc.fonts, 80, 48, 1.0, Rgba::WHITE);
 	assert_eq!(gradient.pixels, replay.pixels, "scene lease outlives removed CSS mask/node");
+}
+
+/// A new tool takes the old tool's presented rectangle. The intervening
+/// frames contain one moving hit target and an independently traveling neck,
+/// not a closing panel at one end plus an opening panel at the other.
+#[test]
+fn island_moves_the_panel_its_contents_and_its_neck_between_tools() {
+	let Ok(gpu) = gfx::Gpu::new() else { return };
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.dock { position:absolute;left:10px;top:180px;width:340px;height:36px;border-radius:18px;
+		 background:black;-stencil-bridge:bridge(--tools top 18px 24px) }
+		.card { position:absolute; border-radius:14px; background:black;overflow:hidden;
+		 -stencil-bridge-name:--tools; -stencil-island:open 30px 30px 400ms }
+		.left {left:30px;top:70px;width:130px;height:110px}
+		.right {left:185px;top:115px;width:140px;height:65px;-stencil-island:open 105px 28px 400ms}
+		.left.close {-stencil-island:close 30px 30px 260ms}
+		.right.close {-stencil-island:close 105px 28px 260ms}
+		.detail {position:absolute;left:30px;top:20px;width:12px;height:8px;background:lime;-stencil-island:content}
+		.off {display:none}
+		",
+		360.0,
+		225.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "dock");
+	let a = element(&mut doc, body, "card");
+	doc.add_class(a, "left");
+	let b = element(&mut doc, body, "card");
+	doc.add_class(b, "right");
+	doc.add_class(b, "off");
+	let detail = element(&mut doc, b, "detail");
+	doc.update(0.0);
+	doc.update(500.0);
+	let first = doc.rect_now(a);
+	assert_eq!(first, gfx::Rect::new(30.0, 60.0, 130.0, 110.0));
+	let black = Rgba8([0, 0, 0, 255]);
+	let white = Rgba8([255; 4]);
+	let before = frame(&mut doc, &gpu, &mut renderer, 360, 225);
+	assert_eq!(before.pixel(60, 175), black, "attached to the first tool");
+	assert_eq!(before.pixel(136, 175), white, "the neck doesn't span the whole panel");
+	doc.add_class(a, "close");
+	doc.remove_class(b, "off");
+	doc.update(500.0);
+	assert_eq!(doc.rect_now(b), first, "the replacement starts exactly where its predecessor stood");
+	assert!(doc.rect_now(a).is_empty(), "only the incoming surface is visible");
+	doc.update(650.0);
+	let midway = doc.rect_now(b);
+	assert!(
+		midway.x > first.x + 10.0 && midway.x < 180.0 && midway.h < first.h && midway.h > 65.0,
+		"{midway:?}"
+	);
+	let live = doc.rect_now(detail);
+	assert!(
+		(live.w - 12.0).abs() < 0.01 && (live.h - 8.0).abs() < 0.01,
+		"contents move without stretching"
+	);
+	let mid = frame(&mut doc, &gpu, &mut renderer, 360, 225);
+	assert_eq!(
+		mid.pixel(live.center().x as u32, live.center().y as u32),
+		Rgba8([0, 255, 0, 255]),
+		"actual painted child travels with its box"
+	);
+	assert_eq!(mid.pixel(40, 115), white, "no old panel is left behind");
+	doc.update(1000.0);
+	let after = frame(&mut doc, &gpu, &mut renderer, 360, 225);
+	assert_eq!(after.pixel(60, 175), white);
+	assert_eq!(after.pixel(290, 175), black, "neck has moved to the other tool");
+	doc.add_class(b, "close");
+	doc.update(1000.0);
+	doc.update(1100.0);
+	let closing = doc.rect_now(b);
+	assert!(closing.h > 0.0 && closing.h < 65.0);
+	doc.remove_class(b, "close");
+	doc.update(1100.0);
+	assert!(
+		(doc.rect_now(b).w - closing.w).abs() < 0.01,
+		"reopening does not restart from the dock"
+	);
+	doc.update(1600.0);
+	doc.add_class(b, "close");
+	doc.update(1600.0);
+	doc.update(1900.0);
+	assert!(doc.rect_now(b).is_empty());
+	assert_eq!(
+		frame(&mut doc, &gpu, &mut renderer, 360, 225).pixel(290, 175),
+		white,
+		"the neck leaves with its panel"
+	);
 }

@@ -1,6 +1,8 @@
 //! Rounded-box bridges leave the boxes' convex outlines alone. Each side
 //! extends the inset box's edge to a concave fillet on the other box.
 
+mod neck;
+
 use stencil_math::Affine2;
 
 use crate::{FillRule, Paint, Path, PathBuilder, Radii, Rect, Scene, Vec2};
@@ -243,6 +245,36 @@ mod tests {
 			.count()
 			% 2
 			== 1
+	}
+
+	#[test]
+	fn neck_has_a_waist_and_tracks_two_independent_contacts() {
+		let panel = (Rect::new(0.0, 0.0, 240.0, 80.0), Radii::all(18.0));
+		let dock = (Rect::new(0.0, 89.0, 240.0, 44.0), Radii::all(22.0));
+		let neck = |centers| BoxBridge::top_neck(panel, dock, centers, 50.0, 22.0, 12.0).unwrap();
+		let rest = neck([120.0, 120.0]);
+		assert_eq!(rest.bounds(), Rect::new(95.0, 79.0, 50.0, 11.0));
+		assert!(covers(&rest, 105.0, 80.25) && covers(&rest, 105.0, 88.75));
+		assert!(!covers(&rest, 105.0, 84.5) && covers(&rest, 120.0, 84.5));
+
+		let moving = neck([60.0, 165.0]);
+		assert!(covers(&moving, 60.0, 80.25));
+		assert!(covers(&moving, 112.5, 84.5));
+		assert!(covers(&moving, 165.0, 88.75));
+		assert!(!covers(&moving, 60.0, 84.5) && !covers(&moving, 165.0, 84.5));
+	}
+
+	#[test]
+	fn neck_laps_rounded_corners_but_never_reaches_into_the_dock_controls() {
+		let dock = (Rect::new(0.0, 89.0, 240.0, 44.0), Radii::all(22.0));
+		let panel = (Rect::new(-8.0, 60.0, 45.0, 32.0), Radii::all(18.0));
+		let neck = |panel| BoxBridge::top_neck(panel, dock, [12.0, 10.0], 40.0, 22.0, 12.0);
+		let embedded = neck(panel).unwrap();
+		assert!(covers(&embedded, 24.0, 89.5));
+		assert!(!covers(&embedded, 2.0, 89.5));
+		assert!(embedded.bounds().bottom() <= dock.0.y + 1.0);
+		assert!(neck((panel.0.translate(0.0, -20.0), panel.1)).is_none(), "too high");
+		assert!(neck((panel.0.translate(-60.0, 0.0), panel.1)).is_none(), "beside the dock");
 	}
 
 	#[test]

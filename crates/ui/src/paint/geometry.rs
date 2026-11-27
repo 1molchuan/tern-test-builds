@@ -373,7 +373,14 @@ impl BoxGeom {
 		let l = &n.layout;
 		let border =
 			snap_rect(gfx::Rect::from_origin_size(origin, gfx::Size::new(l.width, l.height)), at);
-		let radii = super::look::radii(n, border.w, border.h);
+		let set = super::look::Look::of_node(n).transforms;
+		let radii = if set != 0
+			&& let Some(r) = crate::extension::local_radii(doc, node, set)
+		{
+			r.clamped(&border)
+		} else {
+			super::look::radii(n, border.w, border.h)
+		};
 		Self { border, radii, widths: l.border, padding: l.padding }
 	}
 

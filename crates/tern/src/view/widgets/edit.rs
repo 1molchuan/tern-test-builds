@@ -186,12 +186,14 @@ pub fn edit(app: &mut Tern) {
 		.mount(ui, g.looks);
 	ui.add_class(looks.root, "mode-seg");
 	ui.set_attr(looks.root, "aria-label", "Widget bar style");
+	let offset = if super::at_top(app) { -14.0 } else { 14.0 };
 	let bar = app.widgets.bar;
+	let ui = &mut app.ui;
 	ui.add_class(bar, "editing");
 	if !ui.reduced_motion {
 		let rise = frames([
 			Frame::new()
-				.set(Property::Transform, translate(0.0, 14.0))
+				.set(Property::Transform, translate(0.0, offset))
 				.set(Property::Opacity, "0"),
 			Frame::new()
 				.set(Property::Transform, translate(0.0, 0.0))
@@ -231,6 +233,7 @@ pub fn done(app: &mut Tern) {
 	let Some(ed) = app.widgets.editor.take() else {
 		return;
 	};
+	let offset = if super::at_top(app) { -10.0 } else { 10.0 };
 	let ui = &mut app.ui;
 	ui.remove_class(app.widgets.bar, "editing");
 	for slot in &mut app.widgets.slots {
@@ -251,7 +254,7 @@ pub fn done(app: &mut Tern) {
 			frames([
 				Frame::new().set(Property::Opacity, "1"),
 				Frame::new()
-					.set(Property::Transform, translate(0.0, 10.0))
+					.set(Property::Transform, translate(0.0, offset))
 					.set(Property::Opacity, "0"),
 			])
 		} else {
@@ -813,7 +816,11 @@ fn place(app: &mut Tern) {
 	};
 	let (held, gap, prev) = (p.held, p.gap, p.to);
 	let Size { w, h } = p.size;
-	let over = p.at.y >= r.y - REACH * zoom;
+	let over = if super::at_top(app) {
+		p.at.y <= r.y + r.h + REACH * zoom
+	} else {
+		p.at.y >= r.y - REACH * zoom
+	};
 	let free = p.at - p.grab;
 	// Each other widget's start and width along the row as laid out (window
 	// px), and the room the copy leaves or opens.

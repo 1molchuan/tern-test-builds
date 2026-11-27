@@ -412,6 +412,8 @@ pub struct AnimState {
 	/// Finished CSS transitions kept for inspection, oldest first, while
 	/// [`Document::anim_retain_finished`] is on (`None` otherwise).
 	retired:                Option<std::collections::VecDeque<(NodeId, Effect)>>,
+	/// One-shot CSS animations that turn around at their current progress.
+	reversible:             &'static [&'static str],
 	/// The document's frame policy ([`Document::set_frame_policy`]).
 	policy:                 FramePolicy,
 	/// The `animation-delay` (ms) each node's descendants' CSS animations run
@@ -489,6 +491,16 @@ impl Document {
 				n.anim.still = DVec2::ZERO;
 			}
 		}
+	}
+
+	/// Treats these named, single-pass CSS animations as reversible state
+	/// changes. Switching `animation-direction` between `normal` and
+	/// `reverse` without a delay continues at the current point in the
+	/// keyframes, at the new duration's speed. Starting in reverse without
+	/// a preceding entrance stays at the closed endpoint. Other animations
+	/// keep CSS's ordinary behavior of retiming from the original start.
+	pub fn set_reversible_animations(&mut self, names: &'static [&'static str]) {
+		self.anim.reversible = names;
 	}
 
 	/// Runs the CSS animations of every element below `node` (not
@@ -849,6 +861,7 @@ fn update<'k>(
 			new,
 			delay,
 			state.policy,
+			state.reversible,
 			lookup,
 		);
 		anim.effects.sort_by_key(Effect::order);

@@ -314,10 +314,17 @@ impl<A: 'static> Handle for PaletteHandle<A> {
 	}
 }
 
+/// Hides palette layer `root`, after its exit when its stylesheet gives one
+/// ([`crate::motion::leave`]).
+fn hide<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
+	crate::motion::leave(ui, root, move |ui| ui.set_attr(root, "hidden", true));
+}
+
 impl<A: HasUi> PaletteHandle<A> {
-	/// Whether the overlay is visible.
+	/// Whether the overlay is open: shown, and not leaving
+	/// ([`crate::motion::leave`]).
 	pub fn is_open(self, ui: &Ui<A>) -> bool {
-		ui.attr(self.root, "hidden").is_none()
+		ui.attr(self.root, "hidden").is_none() && !crate::motion::leaving(ui, self.root)
 	}
 
 	/// The most recent opener, retained while an activated action transfers
@@ -332,6 +339,8 @@ impl<A: HasUi> PaletteHandle<A> {
 		if self.is_open(ui) {
 			return;
 		}
+		// Opened again while it leaves: it stays.
+		crate::motion::stay(ui, self.root);
 		let restore = ui.focused();
 		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
 			s.restore = restore;
@@ -355,7 +364,7 @@ impl<A: HasUi> PaletteHandle<A> {
 		let (restore, on_close, on_dismiss) = ui
 			.state::<State<A>>(self.root)
 			.map_or_default(|s| (s.restore, s.on_close.clone(), s.on_dismiss.clone()));
-		ui.set_attr(self.root, "hidden", true);
+		hide(ui, self.root);
 		ui.set_attr(self.input, "aria-expanded", "false");
 		ui.remove_attr(self.input, "aria-activedescendant");
 		ui.end_light_dismiss(self.card);
@@ -552,7 +561,7 @@ impl<A: HasUi> Component<A> for Palette<A> {
 				let (restore, on_close) = ui
 					.state_mut::<State<A>>(root)
 					.map_or_default(|s| (s.restore, s.on_close.clone()));
-				ui.set_attr(root, "hidden", true);
+				hide(ui, root);
 				ui.set_attr(input, "aria-expanded", "false");
 				ui.remove_attr(input, "aria-activedescendant");
 				ui.end_light_dismiss(card);

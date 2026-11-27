@@ -34,6 +34,13 @@ fn sheet_width(dock: Rect, zoom: f32) -> f32 {
 	}
 }
 
+/// `--dock-anchor` of a sheet `width` wide whose left edge is at `left`:
+/// where along its foot `x` lies (the control that opened it, window px),
+/// where the shared panel attaches to the capsule (`dock.css`).
+pub fn anchor(x: f32, left: f32, width: f32) -> Length {
+	Length::Percent(((x - left) / width.max(1.0)).clamp(0.0, 1.0) * 100.0)
+}
+
 /// The dock's capsule (window px) under the dock layout, laid out.
 pub fn rect(app: &mut Tern) -> Option<Rect> {
 	if super::shell::layout(app) != Some(Layout::Dock) {
@@ -43,27 +50,31 @@ pub fn rect(app: &mut Tern) -> Option<Rect> {
 	Some(app.ui.rect(strip)).filter(|r| r.w > 0.0 && r.h > 0.0)
 }
 
-/// Seats menu `root` on the dock when the dock opened it: one of its
-/// controls (`invoker`), or a press on it at viewport (`x`, `y`). The menu
-/// stands on the dock's top edge (`.pop.docked`), its left edge at the
-/// control's or the press's, kept over the dock's flat top or on one of its
-/// ends (never part-way round the capsule's corner); one taller than the
-/// room above the dock stays where it opened.
-pub fn seat(app: &mut Tern, root: NodeId, invoker: Option<NodeId>, x: f32, y: f32) {
+/// Seats popover `root` on the dock when a dock control (`invoker`) or a
+/// press on the dock (`x`, `y`) opened it; returns whether it seated.
+///
+/// The popover stands on the dock's top edge (`.docked`), its left edge at
+/// the control's or the press's, kept over the dock's flat top or on one of
+/// its ends (never part-way round the capsule's corner), with `--dock-anchor`
+/// aimed at the invoker's center. The island presents the box above the
+/// control on a short neck; one taller than the available room stays where it
+/// opened.
+pub fn seat(app: &mut Tern, root: NodeId, invoker: Option<NodeId>, x: f32, y: f32) -> bool {
 	let Some(dock) = rect(app) else {
-		return;
+		return false;
 	};
-	let (from, at) = match invoker {
-		Some(invoker) => (app.ui.closest(invoker, "#tabbar").is_some(), app.ui.rect(invoker).x),
-		None => {
-			let on = x >= dock.x && x < dock.x + dock.w && y >= dock.y && y < dock.y + dock.h;
-			(on, x)
-		},
+	// Where the popover's left edge wants to be, and what it rises out of.
+	let (from, at, anchor_x, control_width) = if let Some(invoker) = invoker {
+		let r = app.ui.rect(invoker);
+		(!r.is_empty() && app.ui.closest(invoker, "#tabbar").is_some(), r.x, r.center().x, r.w)
+	} else {
+		let on = x >= dock.x && x < dock.x + dock.w && y >= dock.y && y < dock.y + dock.h;
+		(on, x, x, dock.h * 0.7)
 	};
 	app.ui.rect(root);
 	let size = app.ui.box_size(root);
 	if !from || size.h > dock.y - 8.0 {
-		return;
+		return false;
 	}
 	// The room a fillet takes beside the capsule's corner.
 	let clear = dock.h;
@@ -82,11 +93,49 @@ pub fn seat(app: &mut Tern, root: NodeId, invoker: Option<NodeId>, x: f32, y: f3
 	app.ui
 		.style(root)
 		.set(P::Left, left / zoom)
-		.set(P::Top, (dock.y - size.h) / zoom);
+		.set(P::Top, (dock.y - size.h) / zoom)
+		.var("--dock-anchor", anchor(anchor_x, left, size.w))
+		.var("--dock-control-width", Length::Px(control_width / zoom));
+	true
+}
+
+/// Moves the palette, picker and theme picker query rows (`.ck-top`) out of
+/// `.cmdk` into their layer while docked, and back otherwise.
+///
+/// Outside `.cmdk` the row stays in the dock's command field while the
+/// shared panel moves from one control to the next.
+pub fn sync_queries(app: &mut Tern) {
+	let docked = super::shell::layout(app) == Some(Layout::Dock);
+	let mut items = [
+		palette::query_parts(app).map(|(l, c, t)| (l, c, t, docked)),
+		Some({
+			let (l, c, t) = picker::query_parts(app);
+			(l, c, t, docked && !app.ui.has_class(l, "anchored"))
+		}),
+		Some({
+			let (l, c, t) = theme_picker::query_parts(app);
+			(l, c, t, docked)
+		}),
+	];
+	let ui = &mut app.ui;
+	for (layer, card, top, detach) in items.iter_mut().filter_map(|i| *i) {
+		if !ui.contains(layer) || !ui.contains(card) || !ui.contains(top) {
+			continue;
+		}
+		if detach {
+			if ui.parent(top) != Some(layer) {
+				ui.append(layer, top);
+			}
+		} else if ui.parent(top) != Some(card) {
+			let first = ui.children(card).first().copied();
+			ui.insert_before(card, top, first);
+		}
+	}
 }
 
 /// After layout, updates the palette card geometry and the capsule's chrome.
 pub fn fit(app: &mut Tern) {
+	sync_queries(app);
 	let strip = tabbar::strip(app);
 	let bar = tabbar::bar(app);
 	let dock = app.ui.rect_now(strip);
@@ -106,18 +155,25 @@ pub fn fit(app: &mut Tern) {
 	if app.dock.told == Some((field, width)) {
 		return;
 	}
-	let Some(palette) = palette::root(app) else {
+	let Some((palette, ..)) = palette::query_parts(app) else {
 		return;
 	};
+	let (picker, ..) = picker::query_parts(app);
+	let (theme, ..) = theme_picker::query_parts(app);
 	app.dock.told = Some((field, width));
-	for layer in [palette, picker::root(app), theme_picker::root(app)] {
+	for layer in [palette, picker, theme] {
 		app.ui
 			.style(layer)
 			.var("--dock-cmd-x", Length::Px(field.x))
 			.var("--dock-cmd-y", Length::Px(field.y))
 			.var("--dock-cmd-w", Length::Px(field.w))
 			.var("--dock-cmd-h", Length::Px(field.h))
-			.var("--dock-sheet-w", Length::Px(width));
+			.var("--dock-sheet-w", Length::Px(width))
+			// The card stands centered on the dock and rises out of the field.
+			.var(
+				"--dock-anchor",
+				anchor(field.x + field.w * 0.5, dock.x + (dock.w - width) * 0.5, width),
+			);
 	}
 }
 
@@ -135,5 +191,140 @@ mod tests {
 		assert_eq!(on(512.0), 512.0, "88px short of the least: the dock's width");
 		assert_eq!(on(511.0), 600.0, "44px shoulders and more");
 		assert_eq!(sheet_width(Rect::new(0.0, 0.0, 400.0, 66.0), 1.5), 900.0, "at the zoom");
+	}
+
+	/// Press the visible controls, not their handlers. Cycle both ways without
+	/// waiting for exits, including reopening the same account card while its
+	/// old nodes still exist.
+	#[test]
+	#[cfg(native)]
+	fn dock_switches_live_panel_on_the_first_click() {
+		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton, Ui};
+
+		use super::super::{account, hosts, inbox, prefs};
+		use crate::{session::Session, settings::Settings};
+
+		let settings = Settings { layout: Layout::Dock, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		account::Script::SignedIn { name: None, picture: None }
+			.run(&mut app)
+			.expect("sign in");
+		app.ui.update(1000.0);
+		fit(&mut app);
+		let peers = app.ui.query_all("#tabbar .tn-peers").unwrap()[0];
+		let commands = tabbar::command_field(&app);
+		let bell = inbox::badge_button(&app).expect("bell mounted");
+
+		let click = |app: &mut Tern, x, y| {
+			let (button, pointer, mods) =
+				(PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+			Ui::handle_input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			Ui::handle_input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
+			fit(app);
+		};
+		let press = |app: &mut Tern, node| {
+			let p = app.ui.rect(node).center();
+			click(app, p.x, p.y);
+		};
+		for tool in [peers, commands, bell, commands, peers, bell, peers] {
+			press(&mut app, tool);
+			assert_eq!(hosts::popover_open(&app), tool == peers);
+			assert_eq!(palette::is_open(&app), tool == commands);
+			assert_eq!(inbox::is_open(&app), tool == bell);
+			let focus = app.ui.focused().expect("the new panel owns the keys");
+			let owner = if tool == peers {
+				".tn-hp-back:not([inert]) .tn-hp-act"
+			} else if tool == commands {
+				"#pal input"
+			} else {
+				".tn-ib-list"
+			};
+			assert!(
+				app.ui.matches(focus, owner),
+				"focus expected in {owner}, got {focus:?} ({:?})",
+				app.ui.attr(focus, "class")
+			);
+		}
+		press(&mut app, peers);
+		assert!(!hosts::popover_open(&app), "the same invoker toggles off");
+
+		prefs::open(&mut app, None);
+		press(&mut app, commands);
+		assert!(palette::is_open(&app) && !prefs::is_open(&app));
+		Ui::handle_input(&mut app, InputEvent::KeyDown {
+			key:      Key::Escape,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		assert!(!palette::is_open(&app), "Escape dismisses the current owner");
+
+		theme_picker::open(&mut app);
+		press(&mut app, bell);
+		assert!(inbox::is_open(&app) && !theme_picker::is_open(&app));
+		click(&mut app, 90.0, 120.0);
+		assert!(!inbox::is_open(&app), "a press on the stage dismisses");
+	}
+
+	/// In the dock layout, widgets move into the top strip while the dock
+	/// sits at the foot with no row under it.
+	#[test]
+	fn dock_puts_widgets_at_the_top_and_seats_host_popover_on_the_dock() {
+		use std::path::PathBuf;
+
+		use crate::{
+			session::{Session, hosts::LOCAL},
+			settings::Settings,
+			widgets::Placed,
+		};
+
+		let settings = Settings {
+			layout: Layout::Dock,
+			widgets: vec![Placed::new("cwd"), Placed::new("clock")],
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+
+		let bar_node = super::super::widgets::bar(&app);
+		let bar = app.ui.rect(bar_node);
+		let dock = rect(&mut app).expect("dock laid out");
+		assert!(bar.y < 1.0, "widget bar sits at the top edge: {bar:?}");
+		assert!(bar.bottom() <= 32.0, "widget bar fills the title bar strip: {bar:?}");
+		assert!(dock.y > 700.0, "dock sits cleanly near the window foot: {dock:?}");
+
+		// The open panel sits on a short neck above its dock control.
+		let invoker = tabbar::command_field(&app);
+		let at = app.ui.rect(invoker);
+		super::super::hosts::open_popover(&mut app, LOCAL, at.x, at.y + at.h + 6.0);
+		let card = app.ui.query_all(".tn-hp").unwrap()[0];
+		assert!(seat(&mut app, card, Some(invoker), at.x, at.y));
+		app.ui.update(1500.0);
+		assert!(app.ui.has_class(card, "docked"));
+		// After the surface settles, the neck still attaches it to the dock.
+		app.ui.update(2400.0);
+		let gap = dock.y - app.ui.rect_now(card).bottom();
+		assert!(
+			(9.0..=11.0).contains(&gap),
+			"the panel stands above its control on a neck: gap={gap}, panel={:?}, dock={dock:?}",
+			app.ui.rect_now(card)
+		);
+		assert!(
+			stencil_effects::bridge::is_joined(&app.ui, tabbar::strip(&app)),
+			"seated host popover joins the dock's bridge"
+		);
+
+		let (pal_root, pal_card, pal_top) = palette::query_parts(&app).expect("palette mounted");
+		assert_eq!(
+			app.ui.parent(pal_top),
+			Some(pal_root),
+			"query row detaches from .cmdk while docked"
+		);
+		app.session.set_layout(Layout::Tiles);
+		app.render();
+		assert_eq!(app.ui.parent(pal_top), Some(pal_card), "query row returns inside .cmdk off dock");
 	}
 }

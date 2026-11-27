@@ -31,10 +31,12 @@ use stencil_ui::{
 pub mod fling;
 mod follow;
 pub mod layout;
+mod leave;
 mod run;
 mod shape;
 
 pub use follow::{Follow, FollowParams, FollowSample, SquashStretch};
+pub use leave::{exit, leave, leaving, stay};
 pub use run::{SpringAnimation, SpringCallbacks, SpringRun};
 pub use shape::{FlipGeometry, FlipRect, flip_morph_spring};
 

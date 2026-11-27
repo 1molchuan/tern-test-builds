@@ -52,6 +52,7 @@ fn walk<A: 'static>(
 	root: NodeId,
 	from: Option<NodeId>,
 ) -> (Vec<NodeId>, Option<usize>) {
+	ui.flush();
 	let mut out = Vec::new();
 	let mut before = None;
 	let mut stack: Vec<NodeId> = ui.children(root).iter().rev().copied().collect();
@@ -75,9 +76,11 @@ fn walk<A: 'static>(
 			Some(i) => i >= 0,
 			None => control || ui.edit_context(n).is_some(),
 		};
-		if takes && ui.attr(n, "disabled").is_none() {
-			let r = ui.rect(n);
-			if r.w > 0.0 || r.h > 0.0 {
+		// A transform (including the first frame of an arriving panel) moves
+		// pointer targets, not the tab order of its rendered controls.
+		if takes && ui.attr(n, "disabled").is_none() && ui.rendered(n) {
+			let size = ui.box_size(n);
+			if size.w > 0.0 || size.h > 0.0 {
 				out.push(n);
 			}
 		}

@@ -38,6 +38,8 @@ pub struct ThemePicker {
 	root:       NodeId,
 	/// The dialog card used by light dismissal.
 	card:       NodeId,
+	/// The `.ck-top` query row.
+	top:        NodeId,
 	/// The filter field.
 	input:      NodeId,
 	/// The scrolling list.
@@ -72,7 +74,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div id="thm" class="tn-thm-layer" hidden>
 			<div ref=card class="cmdk tn-thm" role="dialog" aria-label="Themes">
-				<div class="ck-top">
+				<div ref=top class="ck-top">
 					<i:sun/>
 					<input ref=input autocomplete="off" spellcheck="false" placeholder="Filter themes…"
 						aria-label="Filter themes"
@@ -92,6 +94,7 @@ pub fn mount(app: &mut Tern) {
 	app.theme_picker = ThemePicker {
 		root: r.root,
 		card: r.card,
+		top: r.top,
 		input: r.input,
 		list: r.list,
 		mode: r.mode,
@@ -113,9 +116,9 @@ fn saved(app: &Tern) -> usize {
 	app.session.theme(app.dark_slot())
 }
 
-/// `#thm`, which the dock uses to position the theme picker.
-pub(super) const fn root(app: &Tern) -> NodeId {
-	app.theme_picker.root
+/// `#thm`, its `.cmdk` card and its `.ck-top` query row.
+pub(super) const fn query_parts(app: &Tern) -> (NodeId, NodeId, NodeId) {
+	(app.theme_picker.root, app.theme_picker.card, app.theme_picker.top)
 }
 
 /// Whether the picker shows.
@@ -141,10 +144,12 @@ pub fn open(app: &mut Tern) {
 	p.restore = restore;
 	p.preview = Some(current);
 	p.drawn = None;
+	stencil_kit::motion::stay(&mut app.ui, root);
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
+	let top = app.theme_picker.top;
 	let popover = Popover::new()
-		.dismiss(PopoverDismiss::Light { invoker: None })
+		.dismiss(PopoverDismiss::Light { invoker: Some(top) })
 		.on_close(|app: &mut Tern| close(app, false))
 		.attach(&mut app.ui, app.theme_picker.card);
 	app.theme_picker.popover = Some(popover);
@@ -169,7 +174,7 @@ pub fn close(app: &mut Tern, keep: bool) {
 		let dark = app.dark_slot();
 		app.session.set_theme(dark, index);
 	}
-	app.ui.set_attr(root, "hidden", true);
+	stencil_kit::motion::leave(&mut app.ui, root, move |ui| ui.set_attr(root, "hidden", true));
 	if let Some(popover) = app.theme_picker.popover.take() {
 		popover.close(&mut app.ui);
 	}

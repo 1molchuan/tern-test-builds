@@ -201,15 +201,42 @@ impl PopoverHandle {
 		if !ui.contains(self.layer) {
 			return;
 		}
-		let inside = ui
-			.focused()
-			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|n| n == self.layer));
+		let inside = self.holds_focus(ui);
 		ui.end_light_dismiss(self.root);
 		unregister_layer(ui, self.layer);
 		ui.remove(self.layer);
 		if inside && let Some(node) = self.restore.filter(|&node| ui.contains(node)) {
 			ui.focus(node);
 		}
+	}
+
+	/// Closes the overlay as [`PopoverHandle::close`] does, but one its
+	/// stylesheet gives an exit leaves with it ([`crate::motion::leave`]):
+	/// closed for the app at once, removed when the exit ends.
+	pub fn dismiss<A: HasUi>(self, ui: &mut Ui<A>) {
+		if !ui.contains(self.layer) || crate::motion::exit(ui, self.root).is_none() {
+			self.close(ui);
+			return;
+		}
+		let inside = self.holds_focus(ui);
+		ui.end_light_dismiss(self.root);
+		unregister_layer(ui, self.layer);
+		ui.set_attr(self.layer, "inert", true);
+		let layer = self.layer;
+		crate::motion::leave(ui, self.root, move |ui| {
+			if ui.contains(layer) {
+				ui.remove(layer);
+			}
+		});
+		if inside && let Some(node) = self.restore.filter(|&node| ui.contains(node)) {
+			ui.focus(node);
+		}
+	}
+
+	/// Whether focus is in the overlay, or nowhere.
+	fn holds_focus<A: 'static>(self, ui: &Ui<A>) -> bool {
+		ui.focused()
+			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|n| n == self.layer))
 	}
 
 	/// Recomputes placement after the anchor or content changes.
@@ -325,7 +352,7 @@ impl<A: HasUi> Popover<A> {
 			if !app.ui().contains(layer) {
 				return;
 			}
-			handle.close(app.ui());
+			handle.dismiss(app.ui());
 			if let Some(callback) = &self.on_close {
 				callback(app);
 			}

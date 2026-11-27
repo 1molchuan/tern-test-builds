@@ -314,12 +314,17 @@ pub fn close(app: &mut Tern) -> bool {
 	app.menus.invoker = None;
 	if let Some(menu) = app.menus.open.take() {
 		closed = menu.is_open(&app.ui);
-		menu.close(&mut app.ui);
+		menu.dismiss(&mut app.ui);
 	}
 	if let Some((root, _)) = app.menus.rename.take() {
 		app.menus.target = Renaming::None;
 		if app.ui.contains(root) {
-			app.ui.remove(root);
+			app.ui.end_light_dismiss(root);
+			stencil_kit::motion::leave(&mut app.ui, root, move |ui| {
+				if ui.contains(root) {
+					ui.remove(root);
+				}
+			});
 		}
 		closed = true;
 	}
@@ -1325,8 +1330,9 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 		.on_move(|_, _, _| {})
 		.mount(ui, r.field)
 		.input;
-	let anchor = app.ui.rect(anchor);
-	place_at(&mut app.ui, r.root, anchor.x, anchor.y + anchor.h + 6.0);
+	let rect = app.ui.rect(anchor);
+	place_at(&mut app.ui, r.root, rect.x, rect.y + rect.h + 6.0);
+	super::dock::seat(app, r.root, Some(anchor), rect.x, rect.y);
 	app.menus.rename = Some((r.root, input));
 	app.menus.target = Renaming::None;
 	dismissible(app, r.root, None);

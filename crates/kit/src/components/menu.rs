@@ -17,7 +17,8 @@
 //! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
 //! moving out of it.
 //!
-//! Leaving: Esc and input or focus outside remove the menu at once. A
+//! Leaving: Esc and input or focus outside remove the menu at once, or after
+//! the exit its stylesheet gives it ([`crate::motion::leave`]). A
 //! choice inside it runs first, then the menu is closed for the app (inert,
 //! off the Escape stack, focus back; [`MenuHandle::is_open`] false, so
 //! another menu may open over it) while the chosen item blinks once
@@ -36,6 +37,7 @@ use stencil_ui::{
 };
 
 use super::{Kbds, TypeAhead};
+use crate::motion;
 
 /// Callback for choosing a host-independent menu item.
 type OnChoose<A, C> = Rc<dyn Fn(&mut A, C)>;
@@ -597,6 +599,23 @@ impl MenuHandle {
 		}
 	}
 
+	/// Closes the menu as [`MenuHandle::close`] does, but one its
+	/// stylesheet gives an exit leaves with it ([`motion::leave`]): closed
+	/// for the app at once, removed when the exit ends. Esc and input or
+	/// focus outside dismiss it.
+	pub fn dismiss<A: HasUi>(self, ui: &mut Ui<A>) {
+		if !self.is_open(ui)
+			|| ui.has_class(self.root, "choosing")
+			|| motion::exit(ui, self.root).is_none()
+		{
+			self.close(ui);
+			return;
+		}
+		self.retire(ui);
+		let root = self.root;
+		motion::leave(ui, root, move |ui| ui.remove(root));
+	}
+
 	/// Whether the menu is open: mounted and not fading out after a choice
 	/// (it takes no input then, and another menu may open over it).
 	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
@@ -647,13 +666,25 @@ impl MenuHandle {
 			return;
 		}
 		self.retire(ui);
-		let mut stay = MENU_FADE_MS;
+		let exit = motion::exit(ui, self.root);
+		let root = self.root;
+		let mut stay = exit.unwrap_or(MENU_FADE_MS);
 		if let Some(item) = item.filter(|&i| ui.contains(i)) {
 			ui.add_class(item, "chosen");
-			ui.add_class(self.root, "chose");
+			ui.add_class(root, "chose");
+			if exit.is_some() {
+				// A custom exit can keep playing its entrance during the blink,
+				// then turn around from wherever it got to.
+				ui.add_class(root, "blinking");
+				ui.after(MENU_BLINK_MS, move |app: &mut A| {
+					let ui = app.ui();
+					if ui.contains(root) {
+						ui.remove_class(root, "blinking");
+					}
+				});
+			}
 			stay += MENU_BLINK_MS;
 		}
-		let root = self.root;
 		ui.after(stay, move |app: &mut A| {
 			let ui = app.ui();
 			if ui.contains(root) {
@@ -1520,7 +1551,7 @@ fn close_all<A: HasUi>(app: &mut A, top: &Top<A>, exit: Exit) {
 		return;
 	}
 	match exit {
-		Exit::Dismissed => top.handle.close(ui),
+		Exit::Dismissed => top.handle.dismiss(ui),
 		Exit::Chose(item) => top.handle.leave(ui, item),
 	}
 	if let Some(f) = &top.on_close {

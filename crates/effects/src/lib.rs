@@ -2,13 +2,14 @@
 //! framework's registries instead of patched into it: vendor `-stencil-*`
 //! longhands (registered properties), procedural paints (`color-field()`,
 //! `omp-intro()`, `flux()`, `perimeter-gradient()`, `mesh-gradient()`),
-//! analytic geometry (`-stencil-shape: shape-union(…)`, `-stencil-bridge`),
+//! analytic geometry (`-stencil-shape: shape-union(…)`, `-stencil-bridge`)
+//! and source-matched tool panels (`-stencil-island`),
 //! analytic filters (`analytic-lens()`,
-//! `ripple()`, `variable-blur()`, `snapshot-warp()`, `dissolve()`,
-//! `color-matrix()`), CSS-described snapshot transitions and background
-//! extension, retained glyph motion (`-stencil-text-effect`), whole-screen
-//! transitions over a captured frame ([`screen`]), and the GPU passes behind
-//! them.
+//! `ripple()`, `variable-blur()`, `snapshot-warp()`,
+//! `dissolve()`, `color-matrix()`), CSS-described snapshot transitions and
+//! background extension, retained glyph motion (`-stencil-text-effect`),
+//! whole-screen transitions over a captured frame ([`screen`]), and the GPU
+//! passes behind them.
 //!
 //! Apps list the [`Effects`] plugin first in `#[app(plugins = [..])]`,
 //! which registers it before the first stylesheet parses or
@@ -25,6 +26,7 @@ pub mod glyph;
 pub mod gpu;
 mod grammar;
 pub mod intro;
+mod island;
 pub mod lens;
 pub mod matrix;
 pub mod mesh;
@@ -60,6 +62,7 @@ impl Plugin for Effects {
 			gpu::register();
 			props::register();
 			shape::register();
+			island::register(); // the bridge reads the pose after geometry is sampled
 			bridge::register();
 			field::register();
 			intro::register();

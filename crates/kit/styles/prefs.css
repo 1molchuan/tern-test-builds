@@ -1200,7 +1200,7 @@
 /* sheet (Form::Sheet): docked beside a live surface, which the app sizes and places; a header (title, close, search, the pages
    as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room;
    stacked (.stack, a phone): the pages as a full-screen list (.listing), each page pushed over it under a back button (.searching: results);
-   closed, the root keeps .leaving for 120ms: a host that still gives the sheet its box then fades it there (Tern's stage does) */
+   closed, the root keeps .leaving for --leave (default 120ms): a host that still gives the sheet a box can draw its exit */
 .pf.sheet {
 	flex-direction: column;
 	background: light-dark(var(--raise), var(--panel));

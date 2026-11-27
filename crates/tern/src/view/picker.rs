@@ -313,6 +313,8 @@ pub struct Picker {
 	root:     NodeId,
 	/// The glass card.
 	card:     NodeId,
+	/// The `.ck-top` query row.
+	top:      NodeId,
 	/// The leading icon slot.
 	icon:     NodeId,
 	/// The query field.
@@ -378,7 +380,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div id="pick" class="tn-pick" hidden>
 			<div ref=card class="cmdk tn-cmdk tn-pk" role="dialog" aria-label="Picker">
-				<div class="ck-top">
+				<div ref=top class="ck-top">
 					<span ref=icon class="tn-pk-ic"/>
 					<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter"
 						on:input={|app: &mut Tern, _| query_changed(app)}
@@ -432,6 +434,7 @@ pub fn mount(app: &mut Tern) {
 	app.picker = Picker {
 		root: r.root,
 		card: r.card,
+		top: r.top,
 		icon: r.icon,
 		input: r.input,
 		path: r.path,
@@ -495,6 +498,11 @@ pub(super) const fn root(app: &Tern) -> NodeId {
 	app.picker.root
 }
 
+/// `#pick`, its `.cmdk` card and its `.ck-top` query row.
+pub(super) const fn query_parts(app: &Tern) -> (NodeId, NodeId, NodeId) {
+	(app.picker.root, app.picker.card, app.picker.top)
+}
+
 /// Whether a picker shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.picker.mode.is_some()
@@ -537,6 +545,7 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let root = app.picker.root;
 	app.ui
 		.toggle_class(root, "anchored", kind == Browse::Insert);
+	super::dock::sync_queries(app);
 	match kind {
 		Browse::Goto => legend(app, &[
 			(&["/"], "open folder"),
@@ -659,6 +668,7 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 	{
 		app.ui.remove_class(root, "anchored");
 	}
+	super::dock::sync_queries(app);
 }
 
 /// Asks host path ask `ask` in the file browser over its host's files
@@ -734,8 +744,8 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 		.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)));
 	let p = &mut app.picker;
 	p.restore = restore;
-	let (root, card, icon_host, input, list, path) =
-		(p.root, p.card, p.icon, p.input, p.list, p.path);
+	let (root, card, top, icon_host, input, list, path) =
+		(p.root, p.card, p.top, p.icon, p.input, p.list, p.path);
 	p.mode = Some(mode);
 	p.walk = None;
 	p.listing = None;
@@ -745,6 +755,7 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	p.children.clear();
 	p.walking = false;
 	let ui = &mut app.ui;
+	stencil_kit::motion::stay(ui, root);
 	ui.remove_attr(root, "hidden");
 	ui.remove_class(root, "anchored");
 	ui.remove_attr(list, "hidden");
@@ -762,10 +773,11 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	}
 	app.picker.layer = Some(
 		Popover::new()
-			.dismiss(PopoverDismiss::Light { invoker: None })
+			.dismiss(PopoverDismiss::Light { invoker: Some(top) })
 			.on_close(|app: &mut Tern| cancel(app))
 			.attach(ui, card),
 	);
+	super::dock::sync_queries(app);
 	render(app);
 	app.ui.focus(input);
 }
@@ -824,7 +836,7 @@ fn dismiss(app: &mut Tern) {
 		app.picker.windows = None;
 		app.picker.walking = false;
 	}
-	app.ui.set_attr(root, "hidden", true);
+	stencil_kit::motion::leave(&mut app.ui, root, move |ui| ui.set_attr(root, "hidden", true));
 	app.ui.blur();
 	if let Some(reply) = app.picker.reply.take() {
 		reply(None);

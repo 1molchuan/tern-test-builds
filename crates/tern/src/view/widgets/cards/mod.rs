@@ -288,10 +288,11 @@ fn show(app: &mut Tern, key: u64, pinned: bool) {
 	};
 	let warm = app.widgets.cards.shown.is_some();
 	close(app);
+	let top = super::at_top(app);
 	let name = super::name(app, &placed);
 	let handle = Popover::new()
 		.anchor(PopoverAnchor::Node(root))
-		.prefer(Side::Above)
+		.prefer(if top { Side::Below } else { Side::Above })
 		.dismiss(PopoverDismiss::Light { invoker: Some(root) })
 		.role("dialog", name)
 		.on_close(move |app: &mut Tern| dismissed(app, key))
@@ -307,7 +308,7 @@ fn show(app: &mut Tern, key: u64, pinned: bool) {
 	if !warm && !ui.reduced_motion {
 		let rise = frames([
 			Frame::new()
-				.set(Property::Transform, translate(0.0, 4.0))
+				.set(Property::Transform, translate(0.0, if top { -4.0 } else { 4.0 }))
 				.set(Property::Opacity, "0"),
 			Frame::new()
 				.set(Property::Transform, translate(0.0, 0.0))

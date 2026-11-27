@@ -2,8 +2,8 @@
 //!
 //! Paint kinds include color fields, omp's intro, flux and perimeter
 //! gradients; spatial filters include analytic lens, ripple, variable blur,
-//! snapshot warp, and dissolve. They use gfx's registries
-//! ([`stencil_ui::gfx::register_paint`],
+//! snapshot warp, and dissolve.
+//! They use gfx's registries ([`stencil_ui::gfx::register_paint`],
 //! [`stencil_ui::gfx::register_filter`]).
 //!
 //! Geometry is in

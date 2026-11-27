@@ -370,6 +370,7 @@ fn draw(app: &mut Tern) {
 		forget(app);
 		return;
 	};
+	let dock = super::dock::rect(app);
 	let Tern { ui, tabcard, .. } = app;
 	let Some(shown) = &mut tabcard.shown else {
 		return;
@@ -378,7 +379,7 @@ fn draw(app: &mut Tern) {
 		paint(ui, shown.root, &content);
 		shown.drawn = Some(content);
 	}
-	let at = spot(ui, shown.root, shown.host, hover.list);
+	let at = spot(ui, shown.root, shown.host, hover.list, dock);
 	if at != shown.at {
 		ui.style(shown.root)
 			.set(Property::Left, at.x)
@@ -507,7 +508,7 @@ fn shares(c: &Content) -> (Option<f32>, Option<f32>) {
 
 /// Where card `root` goes beside row `host` (CSS px at its zoom): under a
 /// strip's tab, right of a vertical list's row, inside the window.
-fn spot(ui: &mut Ui<Tern>, root: NodeId, host: NodeId, list: List) -> Vec2 {
+fn spot(ui: &mut Ui<Tern>, root: NodeId, host: NodeId, list: List, dock: Option<Rect>) -> Vec2 {
 	let anchor = ui.rect(host);
 	// Lays the card out.
 	ui.rect(root);
@@ -516,7 +517,11 @@ fn spot(ui: &mut Ui<Tern>, root: NodeId, host: NodeId, list: List) -> Vec2 {
 	let (x, y) = match list {
 		List::Bar => {
 			let bounds = Rect::from_origin_size(Vec2::ZERO, view);
-			let placed = place(anchor, [size.w, size.h].into(), bounds, GAP, EDGE, Side::Below);
+			let (target, gap, side) = match dock {
+				Some(dock) => (Rect::new(anchor.x, dock.y, anchor.w, dock.h), GAP + 2.0, Side::Above),
+				None => (anchor, GAP, Side::Below),
+			};
+			let placed = place(target, [size.w, size.h].into(), bounds, gap, EDGE, side);
 			(placed.x, placed.y)
 		},
 		List::Vertical => (

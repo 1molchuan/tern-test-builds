@@ -88,7 +88,7 @@
 use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior,
-	ScrollBlock, Shortcut, Tag, Ui, ui,
+	ScrollBlock, Shortcut, Tag, TimerId, Ui, ui,
 };
 
 use super::Kbds;
@@ -308,6 +308,8 @@ struct Found {
 pub struct Prefs<A: PrefsApp> {
 	/// The open page.
 	page:         Option<A::Page>,
+	/// End of a pending exit; canceled if the sheet reopens before it goes.
+	leave_timer:  Option<TimerId>,
 	/// Page or sheet.
 	form:         Form,
 	/// Whether the sheet is stacked ([`set_stacked`]).
@@ -381,6 +383,7 @@ impl<A: PrefsApp> Default for Prefs<A> {
 	fn default() -> Self {
 		Self {
 			page:         None,
+			leave_timer:  None,
 			form:         Form::Page,
 			stacked:      false,
 			wide:         false,
@@ -853,14 +856,25 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 		if ui.has_class(root, "on") {
 			ui.remove_class(root, "on");
 			ui.add_class(root, "leaving");
-			ui.after(LEAVE_MS, move |app: &mut A| {
-				app.ui().remove_class(root, "leaving");
+			let ms = crate::motion::exit(ui, root).unwrap_or(LEAVE_MS);
+			ui.set_attr(root, "inert", true);
+			let timer = ui.after(ms, move |app: &mut A| {
+				app.prefs().leave_timer = None;
+				let ui = app.ui();
+				ui.remove_class(root, "leaving");
+				ui.remove_attr(root, "inert");
 			});
+			app.prefs().leave_timer = Some(timer);
 		}
 		app.prefs().shown = None;
 		return;
 	};
-	app.ui().remove_class(root, "leaving");
+	if let Some(timer) = app.prefs().leave_timer.take() {
+		let ui = app.ui();
+		ui.cancel_timer(timer);
+		ui.remove_class(root, "leaving");
+		ui.remove_attr(root, "inert");
+	}
 	app.ui().add_class(root, "on");
 	let moved = face(app, page);
 	rebuild(app, page);
@@ -1031,8 +1045,7 @@ fn reveal_tab<A: PrefsApp>(app: &mut A) {
 /// How long a landed-on row's flash lasts (ms; `pfFlash` in `prefs.css`).
 const FLASH_MS: f64 = 700.0;
 
-/// How long a closed page keeps `leaving` (ms): the time a host's exit
-/// fade has, about half an arrival.
+/// Default exit fade (ms) when the host hasn't specified `--leave`.
 const LEAVE_MS: f64 = 120.0;
 
 /// Scrolls a page opened from search to the section `land` names and
@@ -3791,6 +3804,30 @@ mod tests {
 			show(&mut app, P::One);
 			assert!(super::super::focus_search(&mut app));
 			(app, outside)
+		}
+
+		#[test]
+		fn reopening_settings_cancels_only_the_old_exit() {
+			let (mut app, _) = open();
+			let root = app.prefs.root();
+			app.ui.add_sheet("exit", ".pf.sheet { --leave: 630ms }");
+			app.ui.update(0.0);
+			super::super::close(&mut app);
+			assert!(app.ui.attr(root, "inert").is_some());
+
+			app.ui.update(250.0);
+			show(&mut app, P::One);
+			assert!(app.ui.attr(root, "inert").is_none());
+			app.ui.update(300.0);
+			super::super::close(&mut app);
+			app.ui.update(650.0);
+			stencil_ui::run_callbacks(&mut app);
+			assert!(app.ui.has_class(root, "leaving"), "the first exit cannot hide the second");
+
+			app.ui.update(940.0);
+			stencil_ui::run_callbacks(&mut app);
+			assert!(!app.ui.has_class(root, "leaving"));
+			assert!(app.ui.attr(root, "inert").is_none());
 		}
 
 		#[test]

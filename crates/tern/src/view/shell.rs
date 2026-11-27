@@ -79,6 +79,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(html, class(each), Some(each) == layout);
 	}
 	super::tabbar::retain(app, layout);
+	super::dock::sync_queries(app);
 	for each in PaneHeaders::ALL {
 		app.ui.toggle_class(html, each.class(), each == heads);
 	}

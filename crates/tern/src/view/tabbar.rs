@@ -783,6 +783,16 @@ pub fn mount(app: &mut Tern) {
 	stencil_kit::Tabs::<Tern>::attach_manual(ui, r.tabs, "Tabs");
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(r.tabs, EventKind::Wheel, sideways);
+	// Settings' click-away scrim ends at the stage. A press on the dock is
+	// outside the sheet too, except on the gear whose own click toggles it.
+	ui.on_capture(r.root, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
+		if super::prefs::is_open(app)
+			&& super::shell::layout(app) == Some(Layout::Dock)
+			&& app.ui.closest(ev.target, ".tb-prefs, .tb-set").is_none()
+		{
+			super::prefs::close(app);
+		}
+	});
 	ui.on(body, EventKind::PointerMove, moved);
 	// The find bar opens without a render (⌘F): its field taking the
 	// keyboard is when the Find button learns of it.

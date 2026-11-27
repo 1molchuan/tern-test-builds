@@ -70,6 +70,7 @@ pub fn update<'k>(
 	new: &ComputedStyle,
 	delay: Option<f64>,
 	policy: FramePolicy,
+	reversible: &[&str],
 	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
 ) {
 	let names = list!(new, AnimationName, AnimationNames);
@@ -146,6 +147,18 @@ pub fn update<'k>(
 			// it goes back to the timeline (held there while paused), else a
 			// pause across the change would hold it at the old end for good.
 			if effect.timing != timing {
+				let old = effect.timing;
+				if one_pass(old)
+					&& one_pass(timing)
+					&& matches!(
+						(old.direction, timing.direction),
+						(Direction::Normal, Direction::Reverse) | (Direction::Reverse, Direction::Normal)
+					)
+					&& reversible.contains(&name.as_str())
+				{
+					let elapsed = (effect.local(now) / old.duration).clamp(0.0, 1.0);
+					effect.seek(now, (1.0 - elapsed) * timing.duration);
+				}
 				effect.timing = timing;
 				if effect.finished {
 					effect.finished = false;
@@ -173,6 +186,14 @@ pub fn update<'k>(
 			};
 			let start = on_beat(now, &timing, policy);
 			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
+			if timing.direction == Direction::Reverse
+				&& one_pass(timing)
+				&& reversible.contains(&name.as_str())
+			{
+				// Open and closed before the first paint: there was no arrival
+				// to reverse. Don't flash the fully-open surface on dismissal.
+				effect.seek(now, timing.duration);
+			}
 			if paused {
 				effect.pause(now);
 			}
@@ -182,6 +203,11 @@ pub fn update<'k>(
 	for gone in &previous {
 		motion.canceled(node, gone);
 	}
+}
+
+/// The undelayed, single traversal used by a reversible animation.
+fn one_pass(timing: Timing) -> bool {
+	timing.iterations == 1.0 && timing.duration > 0.0 && timing.delay == 0.0
 }
 
 /// `start` moved back onto `policy`'s beat ([`FramePolicy::beat_floor`])

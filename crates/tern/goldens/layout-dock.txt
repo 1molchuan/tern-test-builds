@@ -13,16 +13,18 @@ split right
 run "git status -sb"
 shot layout-dock
 palette
+wait 900
 shot layout-dock-palette
 key Escape
 click ".tt.on" right
-wait 200
+wait 900
 shot layout-dock-tab-menu
 key Escape
+wait 700
 context pane
 wait 200
 shot layout-dock-menu
 key Escape
 prefs general
-wait 200
+wait 900
 shot layout-dock-prefs

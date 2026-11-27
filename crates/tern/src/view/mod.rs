@@ -895,6 +895,7 @@ impl Tern {
 	/// shell and every view, then the first render.
 	pub fn new(session: Session) -> Self {
 		let mut ui = <Self as stencil_window::App>::new_ui();
+		ui.set_reversible_animations(&["dockFace"]);
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 		stencil_termview::add_symbols(&mut ui.fonts);

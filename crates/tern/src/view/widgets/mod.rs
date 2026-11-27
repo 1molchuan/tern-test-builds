@@ -128,6 +128,13 @@ pub const fn has_bar(app: &Tern) -> bool {
 	!super::phone::on(app) && !app.is_quick()
 }
 
+/// Whether the widget bar runs along the window's top edge rather than its
+/// foot (`Layout::Dock` puts the dock at the foot and moves widgets into the
+/// title bar's strip).
+pub(super) fn at_top(app: &Tern) -> bool {
+	super::shell::layout(app) == Some(crate::settings::Layout::Dock)
+}
+
 /// Hands the feeds the window's wake (tagged for the widgets).
 pub fn set_wake(app: &mut Tern, wake: stencil_thread::Wake) {
 	app.widgets.feeds.set_wake(wake);

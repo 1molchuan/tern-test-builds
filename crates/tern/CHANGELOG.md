@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Buttons show their shortcut as a quiet hint after the label instead of a boxed keycap, and destructive buttons drop their red outline
+- Dock layout places widgets beside the window controls and widens the dock. Switch tools and one black panel glides between them, joined to the active button.
 
 #### omp & agent chats
 
@@ -28,6 +29,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Account and host popover in the Dock layout now seats onto the dock instead of floating over it
 - AI usage widgets in the Rings and Accounts styles no longer show the limit's window (such as 7d) sitting higher than its share and reset time, or a wide gap before the reset
 
 #### omp & agent chats
