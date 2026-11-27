@@ -36,14 +36,24 @@ impl Grid {
 		self.editor.stays = on;
 	}
 
+	/// Marks the program's keys as kept for what its surface draws, no
+	/// editor focused (an ask walking its options): keys move what shows
+	/// there, so they keep the view where it is ([`Grid::follows_typing`]).
+	pub const fn set_keys_held(&mut self, on: bool) {
+		self.editor.held = on;
+	}
+
 	/// Whether keys or text the user sends the program tail-lock the view,
 	/// so the prompt and what was typed show, as in every terminal: not
-	/// while a surface editor has the keys. The docked composer is always
-	/// in view, and only `sending` from it (a plain Return) follows, as in
-	/// a chat, unless its sends are answered elsewhere
-	/// ([`Grid::set_composer_stays`]); a field in a block keeps the view on it.
+	/// while a surface editor or what the surface draws has the keys
+	/// ([`Grid::set_keys_held`]). The docked composer is always in view, and
+	/// only `sending` from it (a plain Return) follows, as in a chat, unless
+	/// its sends are answered elsewhere ([`Grid::set_composer_stays`]); a
+	/// field in a block keeps the view on it.
 	const fn follows_typing(&self, sending: bool) -> bool {
-		self.editor.field.is_none() && (!self.editor.composer || (sending && !self.editor.stays))
+		self.editor.field.is_none()
+			&& !self.editor.held
+			&& (!self.editor.composer || (sending && !self.editor.stays))
 	}
 
 	/// Sends keys or text the user typed (`sending`: a plain Return) to the

@@ -922,6 +922,10 @@ struct Editor {
 	/// in a block): typing into it keeps the view on it, not at the live
 	/// end ([`Grid::send_typed`]).
 	field:         Option<NodeId>,
+	/// The program keeps the keys for what its surface draws, no editor
+	/// focused (an ask walking its options): they move what shows there,
+	/// so the view stays ([`Grid::set_keys_held`]).
+	held:          bool,
 }
 
 /// Keyboard input: the focused field, IME composition and echo.

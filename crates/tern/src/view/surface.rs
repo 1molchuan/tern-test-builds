@@ -1244,7 +1244,10 @@ impl Views {
 	/// takes a password while that editor is a secret field
 	/// ([`View::secret`]: phone keyboards type one), and a Return keeps the
 	/// view while that editor's sends are answered elsewhere
-	/// ([`View::sends_stay`]: follow-ups to a side question's note).
+	/// ([`View::sends_stay`]: follow-ups to a side question's note). With
+	/// no editor focused, an inline surface's program keeps the keys for
+	/// what it draws (omp's ask walking its options), so they keep the view
+	/// where it is ([`Grid::set_keys_held`]).
 	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
 		let live = self.live(term);
 		let caret = live.and_then(|v| v.caret(ui));
@@ -1254,6 +1257,9 @@ impl Views {
 		let surface = term.screen().surfaces().live();
 		let stays = caret.is_some() && live.zip(surface).is_some_and(|(v, s)| v.sends_stay(s));
 		grid.set_composer_stays(stays);
+		grid.set_keys_held(
+			caret.is_none() && surface.is_some_and(|s| s.mode() == SurfaceMode::Inline),
+		);
 	}
 
 	/// Whether one of the pane's views shows a full-screen page or hold
