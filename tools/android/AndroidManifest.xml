@@ -100,6 +100,13 @@
             android:authorities="so.stencil.tern.capture"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- Share: lends the app picked in the share sheet the files shared
+             with it, read-only, by the share intent's grant alone. -->
+        <provider
+            android:name="so.stencil.platform.StencilShareProvider"
+            android:authorities="so.stencil.tern.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- @PUSH_BEGIN@ -->
         <!-- firebase-messaging: Play services, the only holder of the SEND

@@ -551,12 +551,21 @@ impl Host {
 		id
 	}
 
-	/// Opening URLs is not supported yet.
+	/// Opens `url` in the app the system picks for it (`Intent.ACTION_VIEW`),
+	/// on the UI thread; a link no app opens is only logged.
 	///
 	/// # Errors
-	/// Always [`HostError::Unsupported`].
-	pub const fn open_url(&mut self, _url: &str) -> Result<(), HostError> {
-		Err(HostError::Unsupported)
+	/// Never: the activity opens it later.
+	pub fn open_url(&mut self, url: &str) -> Result<(), HostError> {
+		let url = url.to_owned();
+		on_ui_thread(&self.state.activity, "open a link", move |env, activity| {
+			let url = env.new_string(&url)?;
+			env.call_method(activity, jni_str!("openUrl"), jni_sig!("(Ljava/lang/String;)V"), &[
+				JValue::Object(&url),
+			])?;
+			Ok(())
+		});
+		Ok(())
 	}
 
 	/// Opening paths is not supported.
@@ -584,13 +593,20 @@ impl Host {
 		crate::host_trash::trash_path(path)
 	}
 
-	/// The share sheet is not reached yet.
+	/// Shows the system's share sheet for `data` (`anchor` is unused: the
+	/// sheet rises from the screen's foot).
+	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows with the
+	/// package of the app picked, or `None` when dismissed.
 	///
 	/// # Errors
-	/// Always [`HostError::Unsupported`].
+	/// [`HostError::Failed`] for empty `data`.
 	#[cfg(feature = "share")]
-	pub const fn share(&mut self, _data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
-		Err(HostError::Unsupported)
+	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
+		if data.is_empty() {
+			return Err(HostError::Failed(String::from("nothing to share")));
+		}
+		super::share::share(&self.state.activity, data);
+		Ok(())
 	}
 
 	/// No-op: phones have no system beep.

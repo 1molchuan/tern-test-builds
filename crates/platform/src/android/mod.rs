@@ -72,6 +72,8 @@ mod picker;
 mod push;
 #[cfg(feature = "secrets")]
 pub mod secrets;
+#[cfg(feature = "share")]
+mod share;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 pub mod storage;
@@ -216,6 +218,9 @@ pub(crate) struct State {
 	ime:           ime::Ime,
 	/// The system pickers' answers, as Java reports them.
 	picker:        picker::Picker,
+	/// How the share sheets ended, as Java reports them.
+	#[cfg(feature = "share")]
+	shares:        share::Shares,
 	/// The clicks on the app's notifications, as Java reports them.
 	#[cfg(feature = "notifications")]
 	clicks:        notify::Clicks,
@@ -254,6 +259,8 @@ impl State {
 		Self {
 			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
 			picker: picker::Picker::new(&activity).expect("take Android's picker answers"),
+			#[cfg(feature = "share")]
+			shares: share::Shares::new(&activity).expect("take Android's share sheet answers"),
 			#[cfg(feature = "notifications")]
 			clicks: notify::Clicks::new(&activity).expect("take Android's notification clicks"),
 			#[cfg(feature = "notifications")]
@@ -459,6 +466,8 @@ impl Looper {
 		self.text_input();
 		self.open_urls();
 		self.picked();
+		#[cfg(feature = "share")]
+		self.shared();
 		#[cfg(feature = "notifications")]
 		self.notification_clicks();
 		#[cfg(feature = "notifications")]
@@ -791,6 +800,14 @@ impl Looper {
 		while let Some((id, blobs)) = self.state.picker.next() {
 			let result = DialogResult::Open { files: Vec::new(), blobs };
 			self.dispatch(Event::Dialog { id, result });
+		}
+	}
+
+	/// Delivers how the share sheets shown ended.
+	#[cfg(feature = "share")]
+	fn shared(&mut self) {
+		while let Some(target) = self.state.shares.next() {
+			self.dispatch(Event::ShareFinished(target));
 		}
 	}
 

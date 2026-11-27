@@ -1,11 +1,15 @@
 package so.stencil.platform;
 
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -166,10 +170,21 @@ public final class StencilActivity extends NativeActivity {
     private static native void nativePicked(
             long id, String[] names, String[] mimes, byte[][] data);
 
+    private static native void nativeShared(String target);
+
     // The request codes of the pickers' results (picker.rs).
     private static final int PICK_PHOTOS = 0x5701;
     private static final int TAKE_PHOTO = 0x5702;
     private static final int PICK_DOCUMENTS = 0x5703;
+    // The share sheet's request code, and the broadcast its chooser sends with the
+    // target picked (share.rs).
+    private static final int SHARE = 0x5704;
+    private static final String SHARE_CHOSEN = "so.stencil.platform.SHARE_CHOSEN";
+    // The share sheet shows, and the package of the target picked in it so far (UI
+    // thread only); the receiver of SHARE_CHOSEN, once one was shown.
+    private boolean shareOpen;
+    private String shareTarget;
+    private BroadcastReceiver shareReceiver;
     // requestPermissions' code for the camera permission ahead of a capture (camera.rs
     // asks with 1, storage.rs with 2, StencilNotifications with 3).
     private static final int CAPTURE_PERMISSION = 4;
@@ -393,9 +408,130 @@ public final class StencilActivity extends NativeActivity {
         return types.toArray(new String[0]);
     }
 
+    /**
+     * Called by native code on the UI thread: opens {@code url} in the app the system
+     * picks for it, logging when none does.
+     */
+    public void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "no app opens the link", e);
+        } catch (RuntimeException e) {
+            // A file: URI leaving the app (FileUriExposedException).
+            Log.w(TAG, "cannot open the link", e);
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread: shows the system's share sheet for
+     * {@code text} and the {@code files} at those absolute paths (StencilShareProvider
+     * lends them to the target picked), headed {@code title} (also the subject).
+     * nativeShared answers with the target's package once the sheet closes (null:
+     * canceled); a share still open is answered first.
+     */
+    public void share(String title, String text, String[] files) {
+        finishShare();
+        ArrayList<Uri> streams = new ArrayList<>();
+        String type = null;
+        for (String path : files) {
+            streams.add(StencilShareProvider.uri(this, path));
+            type = commonType(type, StencilShareProvider.type(path));
+        }
+        Intent send;
+        if (streams.size() > 1) {
+            send = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams);
+        } else {
+            send = new Intent(Intent.ACTION_SEND);
+        }
+        if (streams.isEmpty()) {
+            send.setType("text/plain");
+        } else {
+            send.setType(type);
+            if (streams.size() == 1) {
+                send.putExtra(Intent.EXTRA_STREAM, streams.get(0));
+            }
+            // An extra grants nothing: the target's access to the files travels with
+            // the intent's clip.
+            ClipData clip = ClipData.newRawUri("", streams.get(0));
+            for (int i = 1; i < streams.size(); i++) {
+                clip.addItem(new ClipData.Item(streams.get(i)));
+            }
+            send.setClipData(clip);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        if (text != null) {
+            send.putExtra(Intent.EXTRA_TEXT, text);
+        }
+        if (title != null) {
+            send.putExtra(Intent.EXTRA_SUBJECT, title);
+        }
+        listenForShareTarget();
+        // Mutable: the chooser fills in the component picked.
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        PendingIntent chosen = PendingIntent.getBroadcast(
+                this, SHARE, new Intent(SHARE_CHOSEN).setPackage(getPackageName()), flags);
+        shareOpen = true;
+        try {
+            startActivityForResult(
+                    Intent.createChooser(send, title, chosen.getIntentSender()), SHARE);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "cannot show the share sheet", e);
+            finishShare();
+        }
+    }
+
+    /** The MIME type covering both {@code a} (null: none yet) and {@code b}. */
+    private static String commonType(String a, String b) {
+        if (a == null || a.equals(b)) {
+            return b;
+        }
+        String major = a.substring(0, a.indexOf('/') + 1);
+        return b.startsWith(major) ? major + "*" : "*/*";
+    }
+
+    /** Registers the receiver of the target the share sheet's chooser reports, once. */
+    private void listenForShareTarget() {
+        if (shareReceiver != null) {
+            return;
+        }
+        shareReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                ComponentName target = intent.getParcelableExtra(Intent.EXTRA_CHOSEN_COMPONENT);
+                if (shareOpen && target != null) {
+                    shareTarget = target.getPackageName();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(SHARE_CHOSEN);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(shareReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(shareReceiver, filter);
+        }
+    }
+
+    /** Answers the share sheet still open with the target picked in it, if any. */
+    private void finishShare() {
+        if (!shareOpen) {
+            return;
+        }
+        shareOpen = false;
+        String target = shareTarget;
+        shareTarget = null;
+        nativeShared(target);
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SHARE) {
+            finishShare();
+            return;
+        }
         if (pickRequest == 0 || request != pickAwaits) {
             return;
         }
@@ -1139,6 +1275,10 @@ public final class StencilActivity extends NativeActivity {
         }
         inputEnabled = false;
         keyboardRequested = false;
+        if (shareReceiver != null) {
+            unregisterReceiver(shareReceiver);
+            shareReceiver = null;
+        }
         super.onDestroy();
     }
 

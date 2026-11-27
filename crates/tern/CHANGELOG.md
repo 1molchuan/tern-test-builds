@@ -47,6 +47,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tern on Android no longer crashes at launch on Android 12 and older
+- Links open and Share works on Android instead of saying "not supported on this platform"
 
 ## 0.9.37
 
