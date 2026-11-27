@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
+
 ## 0.9.37
 
 ### Added

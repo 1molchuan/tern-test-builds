@@ -747,21 +747,16 @@ pub fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 	if n.tag().is_some_and(crate::Tag::is_svg_content) {
 		return super::svg::client_rect(doc, node);
 	}
-	let Some(h) = holder(doc, node) else {
+	let Some((h, inline)) = layout::inline_layout(doc, node) else {
 		return gfx::Rect::default();
 	};
-	let hn = doc.node(h);
 	let m = geometry::to_viewport(doc, h);
-	let mut out: Option<gfx::Rect> = None;
-	for inline in hn.layout.inline.iter().chain(&hn.layout.anonymous) {
-		for r in inline.span_rects(node) {
-			let scroll = hn.painted_scroll();
-			let r = r - scroll;
-			let r = geometry::map_rect(&m, &r);
-			out = Some(out.map_or(r, |o| o.union(&r)));
-		}
-	}
-	out.unwrap_or_default()
+	let scroll = doc.node(h).painted_scroll();
+	inline
+		.span_rects(node)
+		.map(|r| geometry::map_rect(&m, &(r - scroll)))
+		.reduce(|o, r| o.union(&r))
+		.unwrap_or_default()
 }
 
 /// Viewport point → `node`'s border-box local px (inverting ancestor

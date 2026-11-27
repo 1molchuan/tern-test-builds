@@ -1422,22 +1422,26 @@ impl Tree<'_> {
 			}
 		}
 		let text_revision = text_changed.then(|| self.doc.changed_text(owner));
+		let index = u32::try_from(index).expect("IFC count fits u32");
 		let count = self.doc.layout.anon[k].children.len();
 		for i in 0..count {
 			let c = self.doc.layout.anon[k].children[i];
-			self.emit_inline(c, owner, origin, changed, text_revision);
+			self.emit_inline(c, owner, index, origin, changed, text_revision);
 		}
 	}
 
-	/// Output for inline-level content of an IFC owned by `owner`.
+	/// Output for inline-level content of the IFC owned by `owner` at `index`
+	/// among its formatting contexts ([`super::NodeLayout`]'s `ifc`).
 	fn emit_inline(
 		&mut self,
 		c: NodeId,
 		owner: NodeId,
+		index: u32,
 		origin: gfx::Vec2,
 		changed: bool,
 		text_revision: Option<u64>,
 	) {
+		self.doc.nodes[c].layout.ifc = index;
 		let data = &self.doc.nodes[c].layout.data;
 		let (kind, absolute, placed) = (data.kind, data.absolute, data.placed);
 		match kind {
@@ -1461,7 +1465,7 @@ impl Tree<'_> {
 				let count = self.doc.nodes[c].children.len();
 				for i in 0..count {
 					let child = self.doc.nodes[c].children[i];
-					self.emit_inline(child, owner, origin, changed, text_revision);
+					self.emit_inline(child, owner, index, origin, changed, text_revision);
 				}
 			},
 			Kind::Hidden | Kind::Marker => self.hide(c),
@@ -1735,6 +1739,7 @@ impl Tree<'_> {
 			let changed = cl.has_box || cl.parent != Some(marker) || !cl.data.visible;
 			cl.has_box = false;
 			cl.parent = Some(marker);
+			cl.ifc = 0;
 			cl.data.visible = true;
 			if changed {
 				self.doc.changed_layout(c);

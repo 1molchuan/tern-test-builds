@@ -98,6 +98,32 @@ fn flex_order_is_stable_across_flattened_children_and_anonymous_runs() {
 }
 
 #[test]
+fn inline_layout_follows_runs_renumbered_by_a_removal() {
+	let mut d = doc(".item{height:10px}");
+	let body = d.body();
+	let flow = el(&mut d, body, Tag::Div, "");
+	let first = d.append_text(flow, "first");
+	let gap = el(&mut d, flow, Tag::Div, "item");
+	let second = d.append_text(flow, "second");
+	el(&mut d, flow, Tag::Div, "item");
+	let third = d.append_text(flow, "third");
+	d.flush();
+	let run = |d: &Document, text| {
+		let (owner, ifc) = super::inline_layout(d, text).expect("text is laid out");
+		assert_eq!(owner, flow);
+		let runs = &d.node(flow).layout.anonymous;
+		runs.iter().position(|r| std::ptr::eq(r, ifc)).unwrap()
+	};
+	assert_eq!((run(&d, second), run(&d, third)), (1, 2));
+
+	d.remove(first);
+	d.remove(gap);
+	d.flush();
+	assert_eq!((run(&d, second), run(&d, third)), (0, 1));
+	assert!(super::inline_layout(&d, first).is_none());
+}
+
+#[test]
 fn calc_lengths_follow_restyles_removals_and_new_boxes() {
 	// `calc()` lengths live in a table behind handles each box owns: a
 	// restyle that adds, swaps or drops expressions, and a freed box whose

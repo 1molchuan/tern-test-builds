@@ -134,6 +134,10 @@ pub struct NodeLayout {
 	pub symbol:        Option<MarkerSymbol>,
 	/// The node `x`/`y` are relative to.
 	parent:            Option<NodeId>,
+	/// Which of the `parent`'s inline formatting contexts (its `inline`, then
+	/// its `anonymous`) held this inline-level node when last laid out:
+	/// [`inline_layout`] finds it without scanning a holder of many runs.
+	ifc:               u32,
 	/// Last layout pass that changed this node's or a descendant's geometry
 	/// or laid-out availability. Kept even when skipped contents shed state.
 	revision:          u64,
@@ -361,13 +365,11 @@ pub fn layout_parent(doc: &Document, node: NodeId) -> Option<NodeId> {
 /// The inline formatting context containing text node, inline element or
 /// atomic inline box `node`: its owner and the layout.
 pub fn inline_layout(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout)> {
-	let owner = doc.nodes.get(node)?.layout.parent?;
+	let n = &doc.nodes.get(node)?.layout;
+	let owner = n.parent?;
 	let l = &doc.nodes.get(owner)?.layout;
-	l.inline
-		.iter()
-		.chain(&l.anonymous)
-		.find(|ifc| ifc.contains(node))
-		.map(|ifc| (owner, ifc))
+	let ifc = l.inline.iter().chain(&l.anonymous).nth(n.ifc as usize)?;
+	ifc.contains(node).then_some((owner, ifc))
 }
 
 /// The computed style of `node`, held apart from the document while layout

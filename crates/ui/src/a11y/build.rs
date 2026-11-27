@@ -2355,25 +2355,16 @@ impl<'a> Walk<'a> {
 
 	/// The union of inline content `id`'s fragments in its space.
 	fn inline_bounds(&mut self, id: NodeId) -> Option<gfx::Rect> {
-		let doc = self.doc;
-		let mut holder = layout::layout_parent(doc, id);
-		while let Some(h) = holder.filter(|&h| !doc.node(h).layout.has_box) {
-			holder = layout::layout_parent(doc, h);
-		}
-		let holder = holder?;
-		let h = doc.node(holder);
+		let (holder, inline) = layout::inline_layout(self.doc, id)?;
+		let h = self.doc.node(holder);
 		// A space root holds its content unscrolled in its content space,
 		// where its painted scroll offset leaves the overscroll.
 		let root = self.cache.scratch.roots.contains_key(&holder);
 		let shift = if root { h.input.overscroll } else { -h.scroll };
-		let mut union: Option<gfx::Rect> = None;
-		for inline in h.layout.inline.iter().chain(&h.layout.anonymous) {
-			for r in inline.span_rects(id) {
-				let r = r + shift;
-				union = Some(union.map_or(r, |u| u.union(&r)));
-			}
-		}
-		let union = union?;
+		let union = inline
+			.span_rects(id)
+			.map(|r| r + shift)
+			.reduce(|u, r| u.union(&r))?;
 		let (from, m) = if root {
 			(Some(holder), Mat4::IDENTITY)
 		} else {

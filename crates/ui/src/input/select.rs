@@ -24,7 +24,7 @@ use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
 	gfx,
-	layout::InlineLayout,
+	layout::{InlineLayout, inline_layout},
 	paint,
 };
 
@@ -84,16 +84,6 @@ fn has_text(doc: &Document, inline: &InlineLayout) -> bool {
 fn ifcs(doc: &Document, holder: NodeId) -> impl Iterator<Item = &InlineLayout> {
 	let layout = &doc.node(holder).layout;
 	layout.inline.iter().chain(layout.anonymous.iter())
-}
-
-/// The IFC holder (nearest ancestor block) whose inline content includes
-/// `node`, with that IFC.
-fn inline_layout(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout)> {
-	doc.ancestors(node).find_map(|holder| {
-		ifcs(doc, holder)
-			.find(|inline| inline.spans.contains(&node))
-			.map(|inline| (holder, inline))
-	})
 }
 
 /// Viewport point → paragraph coordinates of `inline` held by `holder`.
