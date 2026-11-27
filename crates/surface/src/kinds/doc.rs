@@ -2,14 +2,16 @@
 //! reads, selects, edits in place and comments on.
 //!
 //! The text is drawn by the rich Markdown editor
-//! ([`stencil_markdown::edit::Editor`], plain node views: formulas and
-//! diagrams as their source, code unhighlighted) in the `md` kind's prose
-//! look (`div.sf-doc-text` is also `.sf-md`, so the rules styling an `md`
-//! where the node sits style it alike).
+//! ([`stencil_markdown::edit::Editor`], node views [`Views`]: formulas as
+//! their source, code unhighlighted, a mermaid fence as its diagram while
+//! reading and as its source while editing) in the `md` kind's prose look
+//! (`div.sf-doc-text` is also `.sf-md`, so the rules styling an `md` where
+//! the node sits style it alike).
 //!
 //! **Reading.** Not editing, the editor's root is a plain element: its text
 //! takes the document selection as any surface text does (the host's Copy
-//! copies it) and keys stay the program's.
+//! copies it) and keys stay the program's. A mermaid fence shows its
+//! diagram, as an `md` node draws it (its Source toggle and Copy too).
 //!
 //! **Editing** (`edit`). A double click makes the root an edit context
 //! with the caret at the point (`.editing`, an `editing` event) and gives
@@ -59,10 +61,19 @@
 mod history;
 mod margin;
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+	cell::RefCell,
+	marker::PhantomData,
+	ops::Range,
+	rc::{Rc, Weak},
+};
 
 use serde_json::{Value, json};
-use stencil_markdown::edit::{Editor, EditorEvent, NodeType, view::PlainViews};
+use stencil_markdown::edit::{
+	Editor, EditorEvent, Node as MdNode, NodeType,
+	view::{NodeView, NodeViews},
+};
+use stencil_markdown_view::{Builder, Hooks};
 use stencil_math::{Rect, Vec2};
 use stencil_term::Node;
 use stencil_ui::{
@@ -98,6 +109,56 @@ const DRAFT: &str = "\u{0}draft";
 pub struct Doc {
 	/// Everything, once built.
 	live: Option<Live>,
+}
+
+/// How the editor draws the text: every node the plain way (formulas as
+/// their source, code unhighlighted) but, while reading, a mermaid fence
+/// as its diagram (kit's figure, with its Source toggle and Copy, as an
+/// `md` node draws one).
+struct Views<A> {
+	/// Mermaid fences draw as diagrams (not editing).
+	figures: bool,
+	/// The view state a figure's Copy queues [`Output::Copy`] on.
+	st:      Weak<RefCell<State>>,
+	/// The app it draws for.
+	app:     PhantomData<fn() -> A>,
+}
+
+impl<A: HasUi> NodeViews<A> for Views<A> {
+	fn render(&mut self, ui: &mut Ui<A>, node: &MdNode) -> Option<NodeView> {
+		if !self.figures || !is_mermaid(node) {
+			return None;
+		}
+		let st = self.st.clone();
+		let hooks = Hooks::<A> {
+			on_copy: Some(Rc::new(move |_: &mut A, text: &str| {
+				if let Some(st) = st.upgrade()
+					&& let Ok(mut st) = st.try_borrow_mut()
+				{
+					st.out
+						.push(Output::Copy { text: text.to_owned(), node: None });
+					st.dirty = true;
+				}
+			})),
+			sources: true,
+			..Hooks::default()
+		};
+		// Kit's builder appends to a parent: a holder of its own, dropped.
+		let holder = ui.create(Tag::Div);
+		let fig = Builder::new(ui, &hooks, &mut Vec::new()).mermaid(holder, 0, &node.text_content());
+		ui.detach(fig);
+		ui.remove(holder);
+		Some(NodeView { dom: fig, content_dom: None })
+	}
+}
+
+/// Whether `node` is a mermaid fence.
+fn is_mermaid(node: &MdNode) -> bool {
+	node.kind() == NodeType::CodeBlock
+		&& node
+			.attrs()
+			.language()
+			.is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
 /// A comment of the `comments` prop.
@@ -261,6 +322,32 @@ struct Live {
 	restore:  Option<NodeId>,
 	/// The text area's min-height drawn (px: the cards' extent).
 	reach:    f32,
+	/// The view state (a figure's Copy queues on it).
+	st:       Weak<RefCell<State>>,
+}
+
+impl Live {
+	/// The node views for the text as it shows now: diagrams unless
+	/// editing.
+	fn views<A>(&self) -> Views<A> {
+		Views { figures: !self.editing, st: self.st.clone(), app: PhantomData }
+	}
+}
+
+/// Draws the mermaid fences again for what the doc does now: diagrams
+/// while reading, their source while editing.
+fn redraw_figures<A: HasUi>(ui: &mut Ui<A>, live: &mut Live) {
+	let mut at = Vec::new();
+	live.editor.state().doc.descendants(&mut |node, pos, _, _| {
+		if is_mermaid(node) {
+			at.push(pos);
+		}
+		true
+	});
+	let mut views = live.views::<A>();
+	for pos in at {
+		live.editor.view_mut().redraw(ui, pos, &mut views);
+	}
 }
 
 /// Builds or patches a `doc` node.
@@ -325,7 +412,7 @@ pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &mut Mounted) {
 	let Some(live) = m.state::<Doc>().live.as_mut() else {
 		return;
 	};
-	let mut out = leave(ui, live, el, false);
+	let mut out = stop_editing(ui, live, el, false);
 	out.extend(flush(ui, live));
 	for timer in [live.still.take(), live.pause.take()].into_iter().flatten() {
 		ui.cancel_timer(timer);
@@ -348,7 +435,7 @@ pub fn editing<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 
 /// Ends editing in every `doc` of `st` (Escape), focus going back where it
 /// was; whether one was editing.
-pub fn leave_all<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+pub fn leave_all<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	let mut out = Vec::new();
 	for m in st.nodes.values_mut() {
 		let el = m.el;
@@ -372,6 +459,7 @@ pub fn leave_all<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 
 /// Creates the DOM, the editor and the handlers.
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let st = Rc::downgrade(cx.rc);
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
@@ -406,7 +494,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	ui.set_text(copy, "Copy");
 	ui.append(bubble, copy);
 	let src = node.text();
-	let mut editor = Editor::mount(ui, text, src, &mut PlainViews);
+	let mut views = Views { figures: true, st: st.clone(), app: PhantomData };
+	let mut editor = Editor::mount(ui, text, src, &mut views);
 	// Read-only until a double click: a plain element the document
 	// selection runs through, never the keyboard's.
 	editor.set_editable(ui, false);
@@ -446,6 +535,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		drag: false,
 		restore: None,
 		reach: 0.0,
+		st,
 	});
 	let id = node.id().to_owned();
 	let rc = Rc::clone(cx.rc);
@@ -513,7 +603,7 @@ fn settle_comments(live: &mut Live) {
 /// Takes a new `text` prop: unless it is what the doc shows or what it last
 /// sent (the echo of an older change), it replaces the text where it
 /// differs.
-fn read_prop<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
+fn read_prop<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
 	if text == live.prop {
 		return;
 	}
@@ -532,11 +622,12 @@ fn read_prop<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
 
 /// Replaces the editor's text with `text` where they differ, the selection
 /// mapped through (or `sel`, source offsets in `text`).
-fn replace<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str, sel: Option<(usize, usize)>) {
+fn replace<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, text: &str, sel: Option<(usize, usize)>) {
 	let (range, len) = splice(live.editor.text(), text);
+	let mut views = live.views::<A>();
 	live
 		.editor
-		.read_text(ui, &[(range, len)], text, sel, &mut PlainViews);
+		.read_text(ui, &[(range, len)], text, sel, &mut views);
 	// An outside change reports no text change; the selection is redrawn.
 	live.editor.take_events();
 	text.clone_into(&mut live.before);
@@ -662,8 +753,9 @@ fn flush<A: 'static>(ui: &mut Ui<A>, live: &mut Live) -> Option<Value> {
 	Some(json!({ "ev": "change", "id": live.id, "text": text }))
 }
 
-/// Starts editing at viewport point (`x`, `y`).
-fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) -> Vec<Value> {
+/// Starts editing at viewport point (`x`, `y`), the mermaid fences drawn
+/// as their source first.
+fn enter<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) -> Vec<Value> {
 	if live.editing || !live.edit {
 		return Vec::new();
 	}
@@ -674,7 +766,9 @@ fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32
 	live.editing = true;
 	live.editor.set_editable(ui, true);
 	ui.toggle_class(el, "editing", true);
+	redraw_figures(ui, live);
 	let at = clamp(ui, root, x, y);
+	let mut views = live.views::<A>();
 	live.editor.pointer_down(
 		ui,
 		at.x,
@@ -682,7 +776,7 @@ fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32
 		PointerButton::Primary,
 		1,
 		stencil_ui::Modifiers::default(),
-		&mut PlainViews,
+		&mut views,
 	);
 	live.editor.pointer_up();
 	drain(ui, live);
@@ -690,9 +784,24 @@ fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32
 	vec![json!({ "ev": "editing", "id": live.id, "on": true })]
 }
 
+/// Ends editing ([`stop_editing`]) and draws the mermaid fences as
+/// diagrams again.
+fn leave<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
+	let out = stop_editing(ui, live, el, restore);
+	if !out.is_empty() {
+		redraw_figures(ui, live);
+	}
+	out
+}
+
 /// Ends editing: the edits go, the root is a plain element again, and
 /// (`restore`) focus goes back where it was before editing.
-fn leave<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
+fn stop_editing<A: 'static>(
+	ui: &mut Ui<A>,
+	live: &mut Live,
+	el: NodeId,
+	restore: bool,
+) -> Vec<Value> {
 	if !live.editing {
 		return Vec::new();
 	}
@@ -808,7 +917,7 @@ fn hold<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live) {
 
 /// Undo (`redo`: redo): the text goes back to the step's, with its
 /// selection.
-fn history<A: 'static>(ui: &mut Ui<A>, live: &mut Live, redo: bool) -> bool {
+fn history<A: HasUi>(ui: &mut Ui<A>, live: &mut Live, redo: bool) -> bool {
 	let current =
 		Snap { text: live.editor.text().to_owned(), sel: live.editor.selection_offsets() };
 	let Some(snap) = live.history.step(redo, current) else {
@@ -930,7 +1039,7 @@ fn press<A: HasUi>(
 			ev.button,
 			ev.clicks.max(1),
 			ev.mods,
-			&mut PlainViews,
+			&mut live.views::<A>(),
 		);
 		let d = drain(ui, live);
 		if live.editor.dragging() {
@@ -956,7 +1065,9 @@ fn pointer_move<A: HasUi>(
 			return Vec::new();
 		}
 		ev.stop();
-		live.editor.pointer_move(ui, ev.x, ev.y, &mut PlainViews);
+		live
+			.editor
+			.pointer_move(ui, ev.x, ev.y, &mut live.views::<A>());
 		let d = drain(ui, live);
 		follow(ui, rc, live, d);
 		relayout(ui, live, el);
@@ -1120,7 +1231,7 @@ fn keydown<A: HasUi>(
 			relayout(ui, live, el);
 			return out;
 		}
-		if live.editor.key_down(ui, &press, &mut PlainViews) {
+		if live.editor.key_down(ui, &press, &mut live.views::<A>()) {
 			ev.prevent();
 			ev.stop();
 		}
@@ -1158,7 +1269,7 @@ fn before_input<A: HasUi>(
 			BeforeInput::Paste(text) if text.is_empty() => true,
 			BeforeInput::Select { .. } => false,
 			_ => {
-				let handled = live.editor.before_input(ui, &input, &mut PlainViews);
+				let handled = live.editor.before_input(ui, &input, &mut live.views::<A>());
 				let d = drain(ui, live);
 				follow(ui, rc, live, d);
 				handled
@@ -1425,7 +1536,7 @@ fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
 		};
 		ui.set_attr(del, "aria-label", label);
 		ui.set_attr(del, "title", label);
-		ui.set_text(del, "×");
+		super::chips::append_icon(ui, del, stencil_tern_icons::Icon::X);
 		ui.append(card, del);
 	}
 }

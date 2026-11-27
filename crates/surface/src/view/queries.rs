@@ -347,7 +347,7 @@ impl View {
 	/// Ends editing in the view's `doc` nodes (Escape): their edits go to
 	/// the program, focus goes back where it was before; whether one was
 	/// editing.
-	pub fn leave_doc<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn leave_doc<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
 		kinds::doc::leave_all(&mut self.st.borrow_mut(), ui)
 	}
 

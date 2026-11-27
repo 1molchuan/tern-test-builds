@@ -1790,6 +1790,19 @@
 	-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
 	mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
 }
+/* with comments the text takes the prose's measure (a table or code block scrolls in it) and the
+   comment cards sit right beside it, not at the sheet's far edge across a gap */
+.sf-col[data-role='omp.plan.body'] > .sf-doc[data-role='omp.plan.doc'].margin:not(.narrow) {
+	--plan-measure: min(640px, calc(100% - var(--sf-doc-margin) - 16px));
+	.sf-doc-text {
+		width: var(--plan-measure);
+		margin-right: 0;
+	}
+	.sf-doc-margin {
+		right: auto;
+		left: calc(var(--plan-measure) + 16px);
+	}
+}
 /* Approve ▾: a pill, the action and its options one gradient (buttons.css), at the panels' 30px */
 .sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
 	--r-ctl: 999px;

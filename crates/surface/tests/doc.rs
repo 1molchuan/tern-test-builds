@@ -135,6 +135,25 @@ fn an_edit_sends_one_change_after_typing_pauses() {
 }
 
 #[test]
+fn a_mermaid_fence_draws_its_diagram_and_its_source_while_editing() {
+	let mut pane = Pane::new();
+	let text = "Flow\n\n```mermaid\ngraph LR\n  A --> B\n```\n";
+	show(&mut pane, json!({"text": text, "edit": true}));
+	let figures = |pane: &Pane| {
+		let el = pane.el("d").expect("doc");
+		find(pane, el, |n| pane.app.ui.has_class(n, "mfig")).len()
+	};
+	assert_eq!(figures(&pane), 1, "reading draws the diagram");
+	start_editing(&mut pane);
+	assert_eq!(figures(&pane), 0, "editing shows the source");
+	let text_el = part(&pane, "sf-doc-text");
+	let code = find(&pane, text_el, |n| pane.app.ui.node(n).tag() == Some(Tag::Pre));
+	assert_eq!(code.len(), 1);
+	key(&mut pane, Key::Escape);
+	assert_eq!(figures(&pane), 1, "the diagram is back once editing ends");
+}
+
+#[test]
 fn escape_ends_editing_and_sends_the_edits_at_once() {
 	let mut pane = Pane::new();
 	show(&mut pane, json!({"text": "Hello world", "edit": true}));

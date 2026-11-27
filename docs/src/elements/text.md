@@ -546,7 +546,8 @@ it is its own scroller once its box is height-bound (comment cards scroll with t
 `hello` reply's `kinds` lists `doc`.
 
 **Reading.** Without editing, the text is selectable like any surface text and the copy shortcut copies the
-selection; keys go to the program as usual.
+selection; keys go to the program as usual. A mermaid fence draws as its diagram, as in an `md` node (with its
+Source toggle and Copy); editing shows its source.
 
 **Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
 the caret at the double-clicked point (`.editing`, an `editing` event). While editing, the doc has the keyboard as

@@ -215,17 +215,23 @@
 }
 .sf-doc-del {
 	flex: none;
+	display: grid;
+	place-items: center;
 	width: 18px;
 	height: 18px;
 	padding: 0;
 	border: none;
 	border-radius: 999px;
-	font: 14px/18px var(--sans);
 	color: var(--t3);
 	background: transparent;
 	opacity: 0;
 	cursor: pointer;
 	transition: opacity 0.12s var(--ease);
+	.ico {
+		width: 10px;
+		height: 10px;
+		stroke-width: 2;
+	}
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
