@@ -11,6 +11,7 @@
 //! headless sessions never read or write it.
 
 use std::{
+	cell::RefCell,
 	collections::BTreeMap,
 	io,
 	path::{Path, PathBuf},
@@ -1676,6 +1677,40 @@ pub fn save_failure() -> Option<String> {
 #[cfg(native)]
 pub fn flush() {
 	writer::flush();
+}
+
+thread_local! {
+	/// The settings a window saved last, and how many window saves came
+	/// before and with it ([`publish`]). The windows all run on this thread.
+	static SAVED: RefCell<(u64, Option<Settings>)> = const { RefCell::new((0, None)) };
+}
+
+/// Keeps `settings`, which a window just saved, for this process's other
+/// windows to take on ([`saved_since`]), so a later save of theirs keeps
+/// them. Returns the number of window saves so far.
+pub fn publish(settings: &Settings) -> u64 {
+	SAVED.with_borrow_mut(|saved| {
+		saved.0 += 1;
+		saved.1 = Some(settings.clone());
+		saved.0
+	})
+}
+
+/// The number of window saves so far ([`publish`]).
+pub fn saves() -> u64 {
+	SAVED.with_borrow(|saved| saved.0)
+}
+
+/// The settings a window saved last, with the number of saves so far, when
+/// it saved after save number `seen`.
+pub fn saved_since(seen: u64) -> Option<(u64, Settings)> {
+	SAVED.with_borrow(|saved| {
+		let (saves, settings) = saved;
+		settings
+			.as_ref()
+			.filter(|_| *saves > seen)
+			.map(|settings| (*saves, settings.clone()))
+	})
 }
 
 pub mod agents;

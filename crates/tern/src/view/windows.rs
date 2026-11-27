@@ -208,6 +208,9 @@ pub struct Window {
 	slot:     Option<Slot>,
 	/// The process-wide settings as this window last saw them.
 	seen:     Common,
+	/// The process's window saves of settings as this window last counted
+	/// them ([`follow_saves`]).
+	saves:    u64,
 	/// The global hotkeys this window holds for the process.
 	held:     Hotkeys,
 }
@@ -385,6 +388,28 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 /// The slot of window `app`, once it can be woken.
 fn slot_of(app: &Tern) -> Option<u64> {
 	app.windows.slot.as_ref().map(|slot| slot.0)
+}
+
+/// Brings window `app` in step with the settings another window of the
+/// process saved, and wakes the others after a save of its own so each
+/// does. Every window keeps its own copy of the settings and saves it
+/// whole: one that missed another's change would undo it with its next
+/// save (the widget bar a window set up gone after a restart).
+fn follow_saves(app: &mut Tern) {
+	let saves = crate::settings::saves();
+	if app.windows.saves == saves {
+		return;
+	}
+	app.windows.saves = saves;
+	let Some(old) = app.session.follow_saved() else {
+		wake_all();
+		return;
+	};
+	let new = &app.session.settings;
+	if old.keymap != new.keymap || old.keybinds != new.keybinds {
+		super::keys::apply(app);
+	}
+	app.render();
 }
 
 /// Brings window `app` in step with the process-wide settings
@@ -1118,6 +1143,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	let _ = host;
+	follow_saves(app);
 	sync_global(app);
 	let session = &app.session;
 	let titled = app

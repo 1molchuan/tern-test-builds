@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Tern no longer crashes when you hover or Ctrl/⌘-point at text next to a non-breaking or full-width space
 - Closing a session or block note no longer deletes its saved text
+- Settings such as widget bar changes are no longer lost when another Tern window saves its settings
 - Park pane (⌃⇧↓) works on rendered Markdown blocks
 - Notebook code cells no longer show blank
 - Transparent images sit on the theme's background in file blocks and the lightbox, instead of on a dark board or the desktop

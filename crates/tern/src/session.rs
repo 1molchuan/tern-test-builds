@@ -185,6 +185,10 @@ pub struct Session {
 	pub version:           u64,
 	/// Settings stay in memory (headless sessions).
 	ephemeral:             bool,
+	/// The window saves of this process ([`crate::settings::publish`]) its
+	/// settings include: those up to its own last save or the last it took
+	/// on ([`Self::follow_saved`]).
+	saves_seen:            u64,
 	/// The private home an ephemeral session's programs run in, removed
 	/// with the session ([`stencil_login::home`], [`home_dir`],
 	/// [`scratch_dir`]).
@@ -669,6 +673,7 @@ impl Session {
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
+			saves_seen: crate::settings::saves(),
 			#[cfg(unix)]
 			private_home: home,
 			window_key: String::new(),
@@ -3698,6 +3703,22 @@ impl Session {
 		if !self.ephemeral {
 			self.settings = Settings::load();
 		}
+		self.apply_reloaded();
+	}
+
+	/// Takes on the settings another window of this process saved since
+	/// this one last saved or took them on, so a save of its own keeps
+	/// them. Returns the settings it had, when it took any on.
+	pub fn follow_saved(&mut self) -> Option<Settings> {
+		let (saves, settings) = crate::settings::saved_since(self.saves_seen)?;
+		self.saves_seen = saves;
+		let old = std::mem::replace(&mut self.settings, settings);
+		self.apply_reloaded();
+		Some(old)
+	}
+
+	/// Puts settings just read or taken on in effect.
+	fn apply_reloaded(&mut self) {
 		self.repos.configure(&self.settings.git);
 		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);
@@ -3757,6 +3778,7 @@ impl Session {
 			tracing::error!(error = %error, "cannot save session settings");
 			self.out.toasts.push(unsaved_toast(error.to_string()));
 		}
+		self.saves_seen = crate::settings::publish(&self.settings);
 	}
 
 	// ------------------------------------------------------------ output

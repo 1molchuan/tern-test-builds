@@ -1548,3 +1548,31 @@ fn durations_read_at_every_scale() {
 	assert_eq!(duration(Duration::from_secs(245)), "4m 05s");
 	assert_eq!(duration(Duration::from_mins(62)), "1h 02m");
 }
+
+/// A window takes on the settings another window of the process saved, so
+/// a save of its own keeps them: the widget bar one window set up survives
+/// another window's later save.
+#[test]
+#[cfg(native)]
+fn a_save_in_one_window_keeps_what_another_saved() {
+	let dir = tempfile::tempdir().expect("a config directory");
+	// SAFETY: nextest runs each test in a process of its own; nothing
+	// else reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+	let window = || {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		s.ephemeral = false;
+		s
+	};
+	let (mut a, mut b) = (window(), window());
+	let widgets = vec![crate::widgets::Placed::new("cpu")];
+	a.set_widgets(widgets.clone());
+	assert!(a.follow_saved().is_none(), "its own save");
+	assert!(b.follow_saved().is_some_and(|old| old.widgets.is_empty()));
+	assert!(b.follow_saved().is_none(), "taken on once");
+	b.toggle_copy_on_select();
+	assert!(a.follow_saved().is_some_and(|old| !old.copy_on_select));
+	let saved = Settings::load();
+	assert_eq!(saved.widgets, widgets);
+	assert!(saved.copy_on_select);
+}
