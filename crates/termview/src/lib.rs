@@ -228,6 +228,7 @@ pub use self::{
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},
 	rail::Scrub,
+	track::bar_down,
 	typing::keydown,
 };
 use self::{
@@ -237,7 +238,7 @@ use self::{
 	paint::{Face, Frame, Row, Source},
 	pointer::{pointerdown, pointermove, pointerup},
 	segments::{Layout, Pos, Span},
-	track::{bar_down, bar_move, bar_up},
+	track::{bar_move, bar_up},
 	typing::input,
 	wheel::wheel,
 };

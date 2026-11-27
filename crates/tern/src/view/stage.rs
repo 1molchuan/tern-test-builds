@@ -1188,6 +1188,47 @@ pub fn mount(app: &mut Tern) {
 	);
 	app.stage.root = r.root;
 	ui.observe_size(r.root, resized);
+	let body = ui.body();
+	ui.on_capture(body, EventKind::PointerDown, edge_bar);
+}
+
+/// Widest strip between a pane's scrollbar and the window's right edge that
+/// still counts as the bar (px): the layout's inset around the panes.
+const EDGE_BAR_REACH: f32 = 16.0;
+
+/// A mouse press between a pane's scrollbar and the window's right edge
+/// (the pointer flung to the screen's edge, past the panel) presses the bar
+/// at its height, as in a browser filling the screen: the drag holds the
+/// thumb, a press beside it pages. Right of the bar there is only the pane's
+/// edge and the window's.
+fn edge_bar(app: &mut Tern, ev: &mut Event) {
+	if ev.button != stencil_ui::PointerButton::Primary
+		|| ev.pointer.kind != stencil_ui::PointerType::Mouse
+	{
+		return;
+	}
+	let Tern { ui, stage, regions, .. } = app;
+	let edge = ui.viewport.w;
+	// On the window's or the stage's own edge, or a pane's: not on what
+	// floats over them (a toast, a sheet).
+	let bare = [ui.body(), regions.panel, stage.root].contains(&ev.target)
+		|| ui
+			.inclusive_ancestors(ev.target)
+			.any(|a| stage.panes.iter().any(|v| v.root == a));
+	if ev.x < edge - EDGE_BAR_REACH || !bare {
+		return;
+	}
+	let pane = stage.panes.iter().find_map(|v| {
+		let bar = v.body.grid()?.bar();
+		let r = ui.rect_now(bar);
+		(ui.has_class(bar, "has")
+			&& (edge - EDGE_BAR_REACH..=ev.x).contains(&r.right())
+			&& (r.y..r.bottom()).contains(&ev.y))
+		.then_some(v.id)
+	});
+	if let Some(id) = pane {
+		stencil_termview::bar_down(app, id, ev);
+	}
 }
 
 /// The stage resized (its size observer, [`stencil_ui::Ui::observe_size`]):

@@ -135,7 +135,9 @@ impl Grid {
 
 /// Press on the scrollbar ([`overview::press`]): glides to a pressed mark's
 /// tick, holds the thumb, or pages toward the press in the track. Never
-/// reaches the grid (no selection, no focus change).
+/// reaches the grid (no selection, no focus change). Only the press's height
+/// counts, so a host passes it a press beside the bar too (between the bar
+/// and the window's edge); a held thumb takes the pointer's capture.
 pub fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
