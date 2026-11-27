@@ -64,6 +64,7 @@ versions (`src/changelog.rs`).
 
 - Carly no longer keeps listening and answering while her microphone shows off and she is closed, after a new conversation or model change mid-talk
 - Carly no longer fails to regroup your tabs, renames the wrong one or moves the ones she renames to the front, and no longer says she renamed a tab that had already closed
+- Carly no longer stays silent after promising to tell you when a program running in its own block ends
 
 ### Removed
 

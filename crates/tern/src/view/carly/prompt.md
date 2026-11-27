@@ -191,8 +191,11 @@ return tern.carly.schedule({
 ```
 
 This watch handles live completion events only; use a saved pane-state baseline
-to detect completion on resume. Use `when = 'every 5m'` for polling (minimum five
-minutes for model turns, one minute for promptless checks); event watches default
+to detect completion on resume. `command_started` and `command_finished` come from a
+shell's prompt: a block that runs its program directly (an `agent terminal` in the
+outline) sends neither, so watch its end with `tocarly` (below). Use
+`when = 'every 5m'` for polling (minimum five minutes for model turns, one minute for
+promptless checks); event watches default
 to once and expire after 12 hours. Check state persists as JSON; closures do not.
 
 To act once an agent is done ("when A finishes, ask B …, then start an agent for …"),

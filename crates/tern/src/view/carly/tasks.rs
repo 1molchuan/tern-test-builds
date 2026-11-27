@@ -616,6 +616,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		.filter(|v| !v.is_null())
 		.map(|v| v.as_i64().map(app_id).ok_or("pane: expected an integer"))
 		.transpose()?;
+	prompt_events(app, &when, pane)?;
 	let task = Task {
 		id,
 		title: text("title")?.ok_or("title: required")?,
@@ -654,6 +655,30 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 	app.carly.tasks.resumed.remove(&id);
 	super::schedule(app);
 	Ok(id)
+}
+
+/// Refuses a watch for a shell prompt's events (`command_started`,
+/// `command_finished`) on a block that runs its program directly (an agent
+/// block, a launched command): no prompt there sends them, so it would never
+/// fire. Its program's end comes as `agent_finished`.
+fn prompt_events(app: &Tern, when: &When, pane: Option<u64>) -> Result<(), String> {
+	let (When::On { event, .. }, Some(pane)) = (when, pane) else {
+		return Ok(());
+	};
+	if !matches!(event.as_str(), "command_started" | "command_finished")
+		|| app
+			.session
+			.pane(pane)
+			.is_none_or(|p| p.agent.command.is_none())
+	{
+		return Ok(());
+	}
+	let id = lua_id(pane);
+	Err(format!(
+		"on: block {id} runs its program directly, not at a shell prompt, so it sends no {event}; \
+		 for its end use cx.agents:get({id}):tocarly('finished', message), whose result says exited \
+		 or closed"
+	))
 }
 
 /// Edits a task using the same validation and dry run as Lua creation.
@@ -1146,6 +1171,18 @@ mod tests {
 		assert_eq!(store(&app).state(id)["seen"], 2);
 		assert_eq!(store(&app).runs(id)[0].outcome, Outcome::Quiet);
 		assert!(app.carly.turns.is_empty());
+	}
+
+	#[test]
+	fn a_prompt_watch_on_a_block_without_a_prompt_is_refused() {
+		let mut app = app();
+		let id = app.session.focus_id().expect("a pane");
+		let watch = json!({"title":"Done","on":"command_finished","pane":lua_id(id),
+			"prompt":"Say it finished."});
+		add(&mut app, watch.clone(), By::Carly).expect("a shell's prompt sends it");
+		app.session.pane_mut(id).expect("the pane").agent.command = Some(String::from("top"));
+		let why = add(&mut app, watch, By::Carly).unwrap_err();
+		assert!(why.contains("tocarly"), "{why}");
 	}
 
 	#[test]
