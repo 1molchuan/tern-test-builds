@@ -90,8 +90,9 @@ const BACK: usize = 1;
 struct Wire {
 	/// What happens to datagrams.
 	fault:   Mutex<Fault>,
-	/// The one-way delay every datagram has on top of the fault.
-	latency: Mutex<Duration>,
+	/// The one-way delay every datagram has on top of the fault: toward
+	/// the target, and back.
+	latency: Mutex<[Duration; 2]>,
 	/// How many datagrams were dropped toward the target, and back.
 	dropped: [AtomicU64; 2],
 }
@@ -142,6 +143,17 @@ impl Shim {
 	/// `latency` on top of the fault: a link's one-way delay, so round
 	/// trips outweigh the scheduling noise of a loaded test host.
 	pub fn set_latency(&self, latency: Duration) {
+		self.set_latencies(latency, latency);
+	}
+
+	/// Delays every datagram from now on by `toward` on its way to the
+	/// target and by `back` on its way to the sender: a link slower one way
+	/// than the other, so the two ends see its packets arrive in another
+	/// order.
+	pub fn set_latencies(&self, toward: Duration, back: Duration) {
+		let mut latency = [Duration::ZERO; 2];
+		latency[TOWARD] = toward;
+		latency[BACK] = back;
 		*self.wire.latency.lock() = latency;
 	}
 
@@ -237,7 +249,7 @@ impl Line {
 			wire.dropped[way].fetch_add(1, Ordering::Relaxed);
 			return;
 		};
-		let wait = *wire.latency.lock() + delay;
+		let wait = wire.latency.lock()[way] + delay;
 		if wait.is_zero() && self.queue.is_empty() {
 			let _ = socket.send_to(datagram, to).await;
 			return;

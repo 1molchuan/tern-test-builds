@@ -34,6 +34,10 @@ versions (`src/changelog.rs`).
 
 - omp's composer bar no longer shows the branch twice after you restart omp in the same pane
 
+#### Remote
+
+- Remote sessions no longer freeze every few seconds when the host is reachable more than one direct way (such as over Tailscale and Cloudflare Mesh): the connection stays on one direct path instead of hopping between them and the relay
+
 ## 0.9.36
 
 ### Added

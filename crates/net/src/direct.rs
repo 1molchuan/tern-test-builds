@@ -20,13 +20,19 @@
 //! client that has not logged in cannot have a host probe anyone but
 //! itself.
 //!
-//! Every connection's ends choose the same way ([`select`]): the direct
-//! path with the lowest round trip (a LAN one over a tailnet one when they
-//! are close), the relayed one while no direct path is heard. A direct
-//! path that falls silent for the stall window is closed: what was in
-//! flight on it goes again on the relayed path (a path still open keeps
-//! its unacknowledged packets to itself), and the dialer's next probing
-//! round opens a direct path again once one answers.
+//! The dialer chooses the path ([`select`]): the direct path with the
+//! lowest round trip (a LAN one over a tailnet one when they are close),
+//! the relayed one while no direct path is heard. The acceptor carries the
+//! connection on the path the dialer marked available ([`follow`]). One
+//! end decides because each end sends on its own choice alone, so each
+//! hears on a path only what its peer sends there: two ends that chose
+//! apart (each sees round trips the other doesn't, and paths come up in
+//! another order at each end) would each hear nothing on the path it chose
+//! and close it, over and over. A direct path that falls silent for the
+//! stall window is closed: what was in flight on it goes again on the
+//! relayed path (a path still open keeps its unacknowledged packets to
+//! itself), and the dialer's next probing round opens a direct path again
+//! once one answers.
 
 use std::{
 	collections::HashMap,
@@ -562,12 +568,12 @@ const fn beats(challenger: &Seen, held: &Seen) -> bool {
 	}
 }
 
-/// The path that should carry a connection now, given its established
-/// `paths` and the one carrying it (`current`): the best direct path that
-/// is heard, else the relayed one, else whatever there is. A direct path
-/// carrying the connection keeps it until another settled one
-/// ([`SETTLED`]) [`beats`] it; a connection on the relay takes any heard
-/// direct path at once.
+/// The path that should carry a connection its end dialed now, given its
+/// established `paths` and the one carrying it (`current`): the best
+/// direct path that is heard, else the relayed one, else whatever there
+/// is. A direct path carrying the connection keeps it until another
+/// settled one ([`SETTLED`]) [`beats`] it; a connection on the relay takes
+/// any heard direct path at once.
 pub(crate) fn select(paths: &[Seen], current: Option<PathId>) -> Option<PathId> {
 	let live = |seen: &&Seen| !seen.relayed && !seen.silent;
 	let held = current.and_then(|id| paths.iter().find(|seen| seen.id == id));
@@ -595,6 +601,17 @@ pub(crate) fn select(paths: &[Seen], current: Option<PathId>) -> Option<PathId> 
 		.find(|seen| seen.relayed)
 		.or_else(|| paths.first())
 		.map(|seen| seen.id)
+}
+
+/// The path that should carry a connection its end accepted, given its
+/// established `paths` and the one its dialer marked available last
+/// (`chosen`): that one once it is established here and heard, else the
+/// relayed one, else whatever there is.
+pub(crate) fn follow(paths: &[Seen], chosen: Option<PathId>) -> Option<PathId> {
+	chosen
+		.filter(|&id| paths.iter().any(|seen| seen.id == id && !seen.silent))
+		.or_else(|| paths.iter().find(|seen| seen.relayed).map(|seen| seen.id))
+		.or_else(|| paths.first().map(|seen| seen.id))
 }
 
 /// The candidates datagram: [`CANDIDATES`], a count, the addresses
@@ -654,6 +671,9 @@ struct Book {
 	pending:   Vec<PathId>,
 	/// The path carrying the connection.
 	selected:  Option<PathId>,
+	/// The path the peer marked available last: where an acceptor carries
+	/// the connection ([`follow`]).
+	chosen:    Option<PathId>,
 	/// The candidates this end advertises now.
 	locals:    Vec<SocketAddr>,
 	/// The peer's candidates (a dialer's view).
@@ -701,6 +721,7 @@ async fn run(weak: noq::WeakConnectionHandle, state: Arc<PathState>, side: Side,
 		paths: HashMap::new(),
 		pending: (0..MAX_PATHS).map(PathId::from).collect(),
 		selected: None,
+		chosen: None,
 		locals: Vec::new(),
 		remotes: Vec::new(),
 		// The peer's candidates may have arrived before this task subscribed.
@@ -799,6 +820,11 @@ impl Book {
 			PathEvent::Abandoned { id, .. } | PathEvent::Discarded { id, .. } => {
 				self.paths.remove(id);
 				self.pending.retain(|pending| pending != id);
+				self.chosen = self.chosen.filter(|chosen| chosen != id);
+			},
+			PathEvent::RemoteStatus { id, status, .. } => match status {
+				PathStatus::Available => self.chosen = Some(*id),
+				PathStatus::Backup => self.chosen = self.chosen.filter(|chosen| chosen != id),
 			},
 			_ => {},
 		}
@@ -898,10 +924,18 @@ impl Book {
 			});
 			true
 		});
-		let chosen = select(&seen, self.selected);
+		let chosen = match self.side {
+			Side::Dialer => select(&seen, self.selected),
+			Side::Acceptor => follow(&seen, self.chosen),
+		};
 		if chosen != self.selected {
 			let was_direct = self.selected.is_some() && !self.relayed_selected();
 			self.selected = chosen;
+			// Its silence counts from now: the peer sends on it only once it
+			// hears of the choice.
+			if let Some(track) = chosen.and_then(|id| self.paths.get_mut(&id)) {
+				track.heard = now;
+			}
 			self.apply(quic);
 			if self.relayed_selected() && was_direct {
 				self.rounds = 0;
@@ -1111,6 +1145,24 @@ mod tests {
 		let heard = seen(1, false, 2, 0, 9, false);
 		assert_eq!(select(&[relay, heard], Some(relay.id)), Some(heard.id));
 		assert_eq!(select(&[], None), None);
+	}
+
+	/// An acceptor carries the connection where its dialer marked: on the
+	/// relay until the dialer's pick is established here, and back on it
+	/// when that falls silent; never on a path of its own choosing, however
+	/// much faster it looks from here.
+	#[test]
+	fn an_acceptor_carries_the_connection_where_its_dialer_does() {
+		let relay = seen(0, true, 80, 2, 10, false);
+		let picked = seen(1, false, 30, 2, 9, false);
+		let faster = seen(2, false, 2, 0, 9, false);
+		assert_eq!(follow(&[relay, picked, faster], Some(picked.id)), Some(picked.id));
+		assert_eq!(follow(&[relay, faster], Some(picked.id)), Some(relay.id), "not established yet");
+		assert_eq!(follow(&[relay, picked, faster], None), Some(relay.id), "nothing marked yet");
+		let silent = Seen { silent: true, ..picked };
+		assert_eq!(follow(&[relay, silent, faster], Some(picked.id)), Some(relay.id));
+		assert_eq!(follow(&[relay, faster], Some(relay.id)), Some(relay.id));
+		assert_eq!(follow(&[], Some(picked.id)), None);
 	}
 
 	/// Candidates: a fixed list as given (capped), none for `None`, the

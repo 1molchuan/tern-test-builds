@@ -2,7 +2,8 @@
 //! answers, in place (`stencil_net::direct`): two nodes that know each
 //! other only by id end up direct with their streams running; with no
 //! direct path they stay relayed; a peer without multipath keeps its one
-//! path; and a host probes no address for a client it has not authorised.
+//! path; with two direct paths both ends settle on the dialer's pick; and
+//! a host probes no address for a client it has not authorised.
 //!
 //! The direct path runs through a shim (`testing::shim`) the test opens
 //! and black-holes at will; each node advertises the shim (or a port that
@@ -25,6 +26,7 @@ use stencil_net::{
 	Conn, Net, NodeId, NodeKey, PathKind, PeerBook, PeerEventKind, ProtocolOpts,
 	direct::Candidates,
 	infra::{Infra, ProxyMode},
+	live,
 	relay::{self, RelayIdentity, RelayTarget, Relaying},
 	testing::{
 		AllowAll, StaticBook,
@@ -295,5 +297,69 @@ async fn a_peer_without_multipath_keeps_its_one_relayed_path() {
 	recv.read_exact(&mut byte).await.expect("the echo");
 	assert_eq!(byte, [9]);
 	assert_eq!(conn.path(), PathKind::Relayed);
+	b.shutdown().await;
+}
+
+/// Two direct paths, each slower one way than the other, come up in
+/// another order at each end: the dialer hears back first on one, the
+/// acceptor on the other. The acceptor carries the connection where the
+/// dialer does, so neither end goes unheard on the path it sends on: once
+/// settled the connection stays on its path, through two stall windows of
+/// traffic, rather than each end closing the path it chose as silent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_ends_carry_a_connection_on_one_direct_path() {
+	let relay = LoopbackRelay::start().await.expect("the relay starts");
+	let at = free_port();
+	let (one, two) =
+		(Shim::start(at).await.expect("a shim"), Shim::start(at).await.expect("a shim"));
+	// The dialer hears back on `two` first (25 ms against 31), the acceptor,
+	// which validates each path once the dialer's first packet arrives, on
+	// `one` (32 ms against 45).
+	one.set_latencies(Duration::from_millis(1), Duration::from_millis(30));
+	two.set_latencies(Duration::from_millis(20), Duration::from_millis(5));
+	let b = node(&relay, at, Candidates::Fixed(vec![one.addr(), two.addr()]));
+	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
+	let (_nowhere, sink) = nowhere();
+	let a = node(&relay, support::LOOPBACK, Candidates::Fixed(vec![sink]));
+	linked(&relay, 2).await;
+	let mut moves = b.events();
+	let conn = timeout(WAIT, a.connect(b.id(), BENCH))
+		.await
+		.expect("the connect ends")
+		.expect("connect");
+	on(&conn, PathKind::Direct, UPGRADE).await;
+	let traffic = async {
+		loop {
+			support::echo(&conn).await;
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+	};
+	let settled = async {
+		tokio::time::sleep(Duration::from_millis(2_500)).await;
+		let held = conn.path_changes().borrow().addr;
+		while moves.try_recv().is_ok() {}
+		let mut changes = conn.path_changes();
+		let watched = timeout(live::STALL * 2, async {
+			loop {
+				tokio::select! {
+					_ = changes.changed() => break Some(*changes.borrow_and_update()),
+					event = moves.recv() => if let Ok(event) = event
+						&& matches!(event.kind, PeerEventKind::PathChanged { .. })
+					{
+						panic!("the acceptor moved the settled connection: {event:?}");
+					},
+				}
+			}
+		})
+		.await;
+		(held, watched)
+	};
+	let (held, moved) = tokio::select! {
+		_ = traffic => unreachable!("the traffic runs until the watch ends"),
+		watched = settled => watched,
+	};
+	assert_eq!(moved.ok().flatten(), None, "the settled connection stays on path {held:?}");
+	assert_eq!(conn.path(), PathKind::Direct);
+	a.shutdown().await;
 	b.shutdown().await;
 }
