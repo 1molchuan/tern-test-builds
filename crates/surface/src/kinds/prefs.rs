@@ -760,8 +760,8 @@ fn draw_row<A: 'static>(
 	// again.
 	let open_menu = find_class(ui, el, "pf-menu");
 	let was_open = open_menu.is_some();
-	// The rebuilt menu starts at the top; hovering a scrolled one previews an option, which
-	// rebuilds it, so its scroll offset carries over.
+	// The rebuilt menu starts at the top; hovering a scrolled one previews an
+	// option, which rebuilds it, so its scroll offset carries over.
 	let menu_scroll = open_menu.map(|m| ui.node(m).scroll);
 	ui.clear_children(el);
 	let warning = r.str("warning").filter(|w| !w.is_empty());
