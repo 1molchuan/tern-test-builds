@@ -429,8 +429,8 @@ pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	changed
 }
 
-/// On a phone, writes the composer's usage as one folded total
-/// ([`fold_cost`]) over the text omp drew, which its `title` keeps whole.
+/// On a phone, writes the composer's usage as one total of what it bills
+/// ([`total`]) over the text omp drew, which its `title` keeps whole.
 fn fold_usage<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if !cx.env.phone {
 		return;
@@ -445,7 +445,7 @@ fn fold_usage<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let Some(el) = cx.st.nodes.get(node.id()).map(|m| m.el) else {
 		return;
 	};
-	let Some(folded) = fold_cost(&text::plain(&Props(node.props()).spans_or_text())) else {
+	let Some(folded) = total(Props(node.props())) else {
 		return;
 	};
 	if cx.ui.text_content(el) != folded {
@@ -453,68 +453,18 @@ fn fold_usage<A: HasUi>(cx: &mut Cx<'_, A>) {
 	}
 }
 
-/// omp's cost summary (`$0.42`, `S1.20 (+0.30)`, `$1.20 (+0.40) + S0.10
-/// (adv)`: the session's spend in its unit, `$` paid or `S` (or an icon)
-/// on a subscription, subagents' `(+…)` in the same unit, an advisor's
-/// `+ …`) as one total for a phone: paid and subscription spend each summed,
-/// and with both, the paid alone and `*`. Pricing marks and premium requests
-/// drop. `None` when there is no amount to fold.
-fn fold_cost(text: &str) -> Option<String> {
-	let mut paid = 0.0_f64;
-	let mut sub = 0.0_f64;
-	let (mut any_paid, mut any_sub) = (false, false);
-	// The unit the session's own spend took, which bare amounts share.
-	let mut main_sub = None;
-	let mut sub_unit = String::from("S");
-	let mut pending: Option<(bool, String)> = None;
-	let mut premium = false;
-	let mut add = |is_sub: bool, amount: f64| {
-		if is_sub {
-			sub += amount;
-			any_sub = true;
-		} else {
-			paid += amount;
-			any_paid = true;
-		}
-	};
-	for token in text.split_whitespace() {
-		// `★ 3`: premium requests, no amount.
-		if std::mem::take(&mut premium) {
-			continue;
-		}
-		if token == "★" {
-			premium = true;
-			continue;
-		}
-		let bare = token.trim_start_matches("(+").trim_end_matches(')');
-		let (unit, digits) = if let Some(d) = bare.strip_prefix('$') {
-			(Some(false), d)
-		} else if let Some(d) = bare.strip_prefix('S').filter(|d| d.parse::<f64>().is_ok()) {
-			(Some(true), d)
-		} else {
-			(None, bare)
-		};
-		if let Ok(amount) = digits.parse::<f64>() {
-			let is_sub = match (unit, pending.take()) {
-				(Some(u), _) => u,
-				(None, Some((u, icon))) => {
-					sub_unit = icon;
-					u
-				},
-				(None, None) => main_sub.unwrap_or(false),
-			};
-			main_sub.get_or_insert(is_sub);
-			add(is_sub, amount);
-		} else if main_sub.is_none() && !token.is_ascii() && token.chars().count() == 1 {
-			// The subscription's icon before the session's amount (`↑`,
-			// `↓` lead nothing: they come after it).
-			pending = Some((true, format!("{token} ")));
-		}
-	}
-	match (any_paid, any_sub) {
+/// One total of what a cost text bills (its `spend`: `paid` dollars and
+/// `subscription` use): the paid amount, starred when subscription use
+/// mixes in, else the subscription's (`S`). `None` without a `spend` or an
+/// amount: the text stays.
+fn total(p: Props<'_>) -> Option<String> {
+	let spend = p.obj("spend")?;
+	let paid = spend.num("paid").unwrap_or(0.0);
+	let sub = spend.num("subscription").unwrap_or(0.0);
+	match (paid > 0.0, sub > 0.0) {
 		(true, true) => Some(format!("${paid:.2}*")),
 		(true, false) => Some(format!("${paid:.2}")),
-		(false, true) => Some(format!("{sub_unit}{sub:.2}")),
+		(false, true) => Some(format!("S{sub:.2}")),
 		(false, false) => None,
 	}
 }
@@ -1301,17 +1251,22 @@ fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str)
 
 #[cfg(test)]
 mod tests {
-	use super::fold_cost;
+	use serde_json::{Value, json};
+
+	use super::total;
+	use crate::props::Props;
+
+	fn of(props: &Value) -> Option<String> {
+		total(Props(props.as_object().expect("an object")))
+	}
 
 	#[test]
-	fn costs_fold_to_one_total_and_mixed_billing_shows_the_paid_part_starred() {
-		assert_eq!(fold_cost("$5.62 (+2.42)").as_deref(), Some("$8.04"));
-		assert_eq!(fold_cost("S1.20 (+0.30) ↑").as_deref(), Some("S1.50"));
-		assert_eq!(fold_cost("\u{f0d6} 1.20 (+0.30)").as_deref(), Some("\u{f0d6} 1.50"));
-		assert_eq!(fold_cost("$1.20 (+0.40) + S0.10 (adv)").as_deref(), Some("$1.60*"));
-		assert_eq!(fold_cost("S1.20 + $0.10 (adv)").as_deref(), Some("$0.10*"));
-		assert_eq!(fold_cost("$0.42 ★ 3").as_deref(), Some("$0.42"));
-		assert_eq!(fold_cost("(sub)"), None);
-		assert_eq!(fold_cost(""), None);
+	fn a_phone_shows_one_total_and_stars_paid_spend_mixed_with_a_subscription() {
+		let spend = |paid: f64, subscription: f64| json!({"spend": {"paid": paid, "subscription": subscription}});
+		assert_eq!(of(&spend(5.62, 0.0)).as_deref(), Some("$5.62"));
+		assert_eq!(of(&spend(1.2, 0.3)).as_deref(), Some("$1.20*"));
+		assert_eq!(of(&spend(0.0, 1.5)).as_deref(), Some("S1.50"));
+		assert_eq!(of(&spend(0.0, 0.0)), None, "nothing billed: omp's text stays");
+		assert_eq!(of(&json!({"text": "$0.42"})), None, "an omp without amounts: its text stays");
 	}
 }
