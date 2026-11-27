@@ -3,7 +3,7 @@
 # upward drag.
 size 500 557
 pet-size 40
-skin cat
+shape cat
 pet 3
 wait 900
 shot pet-purr

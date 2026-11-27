@@ -4,6 +4,6 @@ size 500 557
 pet-size 40
 wait 400
 shot pet-idle-flower
-skin cat
+shape cat
 wait 400
 shot pet-idle-cat

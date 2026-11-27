@@ -104,6 +104,43 @@ command, busy state, last command/status, exit/error state, prompt readiness
 and selected terminal text. `viewport` reflects resizing; CSS patches,
 profiling and web calls have no dedicated Tern state field.
 
+## Desktop pet (Clawdi)
+
+Use these commands from a Tern pane, or use `tern ctl --control <endpoint>`
+against a running desktop Tern window. They work on macOS, Windows and Linux,
+not in `tern serve` (except `clawdi help`). They do not require `target clawdi`.
+
+| Command | Does |
+| --- | --- |
+| `clawdi help` | Lists the available commands. |
+| `clawdi show` / `clawdi hide` | Shows or hides Clawdi and saves that preference. |
+| `clawdi state` | Reports `visible`; when shown, also reports the window `frame`, its local `catRect`, `skin`, `petSize` and current behavior. Rectangles are `[x, y, width, height]`. |
+| `clawdi move <x> <y>` | Moves the top-left of the resting pet's square in desktop points, with y increasing downward. It keeps the pet on the nearest display's usable area. On Wayland, the compositor may restrict placement to the current output. |
+| `clawdi reset-position` | Brings the pet back to its default spot on the primary display. |
+| `clawdi shape cat` / `clawdi shape flower-claude` | Picks Cat or Flowery Claude. |
+| `clawdi size <points>` | Changes the pet's size (20–400 points). |
+| `clawdi preset <id>` | Applies a coat preset, such as `brown-tabby` or `calico-cat`, to Cat. |
+| `clawdi yawn [<seconds>]` | Plays a yawn while idle (default 1.5 seconds). |
+| `clawdi react jump\|tilt\|pop\|shake\|none` | Plays a body reaction; `none` perks its ears. |
+| `clawdi stretch` / `clawdi sleep` / `clawdi wake` / `clawdi shake` | Stretches, simulates an idle period, wakes, or cues the hunting crouch. |
+| `clawdi speak <text...>` | Shows a speech bubble for four seconds. |
+| `clawdi demo complete\|ask\|plan\|knead\|edit\|all` | Previews a reaction or plays all five in order, without starting an agent. |
+| `clawdi demo edit [flight <seconds>] [rise <fraction>]` | Previews a flying edit pill with optional flight time (0.1–10 seconds) and height (0–2 times the pet's height). |
+
+Show Clawdi first, then send actions. The animation continues after the
+command replies. If Clawdi is stretching, a move sets where it returns
+afterward. If a saved position would put Clawdi off-screen when it reopens,
+it returns to the primary display instead.
+
+```sh
+tern ctl clawdi show
+tern ctl clawdi move 120 180
+tern ctl clawdi shape cat
+tern ctl clawdi size 40
+tern ctl clawdi yawn
+tern ctl clawdi demo all
+```
+
 ## CSS patches
 
 | Command | Does |

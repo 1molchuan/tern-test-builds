@@ -7,7 +7,7 @@ use stencil_window::Display;
 
 use crate::{
 	features::settings::{Settings, StoredPoint},
-	motion::layout::WindowGeometry,
+	motion::layout::{CatLayout, WindowGeometry},
 };
 
 /// The work area used when no display is known (headless sessions).
@@ -68,28 +68,84 @@ pub fn origin_from_stored(stored: StoredPoint, size: DSize, primary_height: f64)
 	DVec2::new(stored.x, primary_height - stored.y - size.h)
 }
 
-/// The window's first frame, in screen points.
-///
-/// The stored position when it still overlaps a display's work area, else
-/// the default spot of the primary display (80 points in from the right,
-/// 100 down from the top of its work area).
-pub fn initial_frame(settings: &Settings, displays: &[Display]) -> DRect {
-	let size = window_size(settings.pet_size);
-	let primary_display = primary(displays);
-	let primary_height = primary_display.map_or(FALLBACK_WORK_AREA.h, |d| f64::from(d.frame.h));
-	let work_areas: Vec<DRect> = displays
+/// The resting pet's draw square relative to its window, excluding transparent
+/// padding.
+pub(super) fn resting_rect(size: DSize, pet_size: i64) -> DRect {
+	let points = pet_size_points(pet_size);
+	CatLayout::cat_draw_rect(
+		size,
+		WindowGeometry::resting_height(points),
+		WindowGeometry::sky_room(points),
+	)
+}
+
+/// Moves the resting pet's square into the work area, centering it on axes
+/// where it is too large to fit. The invisible window padding can overhang.
+fn fit(frame: DRect, pet_size: i64, area: DRect) -> DRect {
+	let cat = resting_rect(frame.size(), pet_size) + frame.origin();
+	let fit_axis = |start: f64, end: f64, size: f64, edge: f64| {
+		if size <= end - start {
+			edge.clamp(start, end - size)
+		} else {
+			(start + end - size) * 0.5
+		}
+	};
+	frame
+		+ DVec2::new(
+			fit_axis(area.x, area.right(), cat.w, cat.x) - cat.x,
+			fit_axis(area.y, area.bottom(), cat.h, cat.y) - cat.y,
+		)
+}
+
+/// A safe frame near the primary work area's upper right.
+pub(super) fn default_frame(pet_size: i64, displays: &[Display]) -> DRect {
+	let size = window_size(pet_size);
+	let area = primary(displays).map_or(FALLBACK_WORK_AREA, |d| d.work_area.as_drect());
+	let origin = WindowGeometry::default_position(area, size);
+	fit(DRect::from_origin_size(origin, size), pet_size, area)
+}
+
+/// Keeps a requested position on the work area nearest the pet's center.
+pub(super) fn fit_frame(frame: DRect, pet_size: i64, displays: &[Display]) -> DRect {
+	let center = resting_rect(frame.size(), pet_size).center() + frame.origin();
+	let area = displays
 		.iter()
-		.map(|display| display.work_area.as_drect())
-		.collect();
-	let stored = settings
-		.pet_position
-		.map(|stored| origin_from_stored(stored, size, primary_height))
-		.filter(|origin| WindowGeometry::is_visible(*origin, size, &work_areas));
-	let origin = stored.unwrap_or_else(|| {
-		let work_area = primary_display.map_or(FALLBACK_WORK_AREA, |d| d.work_area.as_drect());
-		WindowGeometry::default_position(work_area, size)
-	});
-	DRect::from_origin_size(origin, size)
+		.min_by(|a, b| {
+			let distance = |display: &Display| {
+				let area = display.work_area.as_drect();
+				let nearest = center.clamp(area.origin(), DVec2::new(area.right(), area.bottom()));
+				center.distance_squared(nearest)
+			};
+			distance(a)
+				.total_cmp(&distance(b))
+				.then_with(|| b.primary.cmp(&a.primary))
+		})
+		.map(|d| d.work_area.as_drect())
+		.unwrap_or(FALLBACK_WORK_AREA);
+	fit(frame, pet_size, area)
+}
+
+/// Restores the cat on its original display when its center is still there,
+/// or uses the primary display instead of restoring a lost pet.
+pub(super) fn recover_frame(frame: DRect, pet_size: i64, displays: &[Display]) -> DRect {
+	let center = resting_rect(frame.size(), pet_size).center() + frame.origin();
+	displays
+		.iter()
+		.map(|d| d.work_area.as_drect())
+		.find(|area| area.contains(center))
+		.map_or_else(|| default_frame(pet_size, displays), |area| fit(frame, pet_size, area))
+}
+
+/// The first window frame, restored only when the pet itself is on a display.
+pub fn initial_frame(settings: &Settings, displays: &[Display]) -> DRect {
+	let pet_size = settings.pet_size;
+	let Some(stored) = settings.pet_position else {
+		return default_frame(pet_size, displays);
+	};
+	let size = window_size(pet_size);
+	let primary_height = primary(displays).map_or(FALLBACK_WORK_AREA.h, |d| f64::from(d.frame.h));
+	let origin = origin_from_stored(stored, size, primary_height);
+	recover_frame(DRect::from_origin_size(origin, size), pet_size, displays)
 }
 
 #[cfg(test)]
@@ -144,8 +200,37 @@ mod tests {
 		let frame = initial_frame(&settings, &[display]);
 		assert_eq!((frame.x, frame.y), (1728.0 - 500.0 - 80.0, 38.0 + 100.0));
 
-		settings.pet_position = Some(StoredPoint { x: 300.0, y: 200.0 });
-		let frame = initial_frame(&settings, &[display]);
-		assert_eq!((frame.x, frame.y + frame.h), (300.0, 1117.0 - 200.0));
+		let size = window_size(settings.pet_size);
+		let valid = DRect::from_origin_size(DVec2::new(300.0, 200.0), size);
+		settings.pet_position = Some(stored_from_frame(valid, 1117.0));
+		assert_eq!(initial_frame(&settings, &[display]), valid);
+
+		// Transparent dangle room still overlaps the display, but the pet is
+		// above it. The window itself is not a valid visibility check.
+		settings.pet_position = Some(stored_from_frame(valid + DVec2::new(0.0, -600.0), 1117.0));
+		assert_eq!(initial_frame(&settings, &[display]), frame);
+	}
+
+	#[test]
+	fn recovering_on_a_secondary_display_keeps_the_pet_inside_its_work_area() {
+		let primary = display(DRect::new(0.0, 0.0, 1440.0, 900.0), true);
+		let secondary = display(DRect::new(-1000.0, -200.0, 1000.0, 800.0), false);
+		let pet_size = 100;
+		let size = window_size(pet_size);
+		let frame = DRect::from_origin_size(DVec2::new(-1200.0, -360.0), size);
+		let recovered = recover_frame(frame, pet_size, &[primary, secondary]);
+		let cat = resting_rect(size, pet_size) + recovered.origin();
+		assert_eq!(cat.origin(), DVec2::new(-1000.0, -72.0));
+		assert_eq!(recover_frame(frame, pet_size, &[primary]), default_frame(pet_size, &[primary]));
+	}
+
+	#[test]
+	fn oversized_pet_stays_centered_on_the_nearest_display() {
+		let primary = display(DRect::new(0.0, 0.0, 1440.0, 900.0), true);
+		let small = display(DRect::new(-600.0, 0.0, 600.0, 420.0), false);
+		let size = window_size(400);
+		let request = DRect::from_origin_size(DVec2::new(-2000.0, -500.0), size);
+		let fitted = fit_frame(request, 400, &[primary, small]);
+		assert_eq!(resting_rect(size, 400).center() + fitted.origin(), DVec2::new(-300.0, 210.0));
 	}
 }

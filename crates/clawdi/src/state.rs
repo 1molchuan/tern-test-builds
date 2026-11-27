@@ -170,6 +170,8 @@ pub struct RenderState {
 	pub purring:                 bool,
 	/// Napping (curled, eyes shut, z's).
 	pub sleeping:                bool,
+	/// Yawn opening, in sixteenths from closed to fully open.
+	pub yawn:                    u8,
 	/// Hunting crouch (pupils dilate, body grows, tail rises).
 	pub hunting:                 bool,
 	/// Easing back out of the hunting crouch.
@@ -238,6 +240,7 @@ impl Default for RenderState {
 			stretching_heat:         0.0,
 			purring:                 false,
 			sleeping:                false,
+			yawn:                    0,
 			hunting:                 false,
 			hunting_return:          false,
 			thinking:                false,
@@ -271,9 +274,8 @@ impl Default for RenderState {
 }
 
 impl RenderState {
-	/// The eyes are drawn shut while purring (content squint) and while
-	/// sleeping; every closed-eye visibility and cache decision keys off this.
+	/// Whether the eyes draw shut for a purr, nap or yawn.
 	pub const fn eyes_closed(&self) -> bool {
-		self.purring || self.sleeping
+		self.purring || self.sleeping || (matches!(self.pose, PetPose::Idle) && self.yawn != 0)
 	}
 }

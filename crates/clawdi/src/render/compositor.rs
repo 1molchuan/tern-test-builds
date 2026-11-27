@@ -14,7 +14,7 @@
 use std::{
 	collections::{HashMap, VecDeque},
 	f64::consts::PI,
-	sync::Arc,
+	sync::{Arc, LazyLock},
 };
 
 use stencil_color::Rgb8;
@@ -366,6 +366,8 @@ enum AnimationSignature {
 		knead:    Option<QPoint>,
 		/// 0 open, 1 blinking, 2 closed.
 		blink:    u8,
+		/// Mouth opening during a yawn.
+		yawn:     u8,
 	},
 	Jump(QPoint),
 	Static,
@@ -459,6 +461,7 @@ fn idle_animation_signature(state: &RenderState, time: f64) -> AnimationSignatur
 		bob,
 		knead,
 		blink,
+		yawn: state.yawn,
 	}
 }
 
@@ -779,6 +782,18 @@ impl Recorder<'_> {
 			self.draw_mochi_body_and_pattern(ctm);
 		}
 		self.draw_pattern(node, ctm);
+		if state.pose == PetPose::Idle && state.yawn != 0 && node.is("face-js") {
+			// Both idle rigs share the same face coordinates.
+			static MOUTH: LazyLock<gfx::Path> =
+				LazyLock::new(|| PathBuilder::from_circle(0.0, 0.0, 1.0).unwrap());
+			let open = f32::from(state.yawn) / 16.0;
+			let mouth = ctm.pre_translate(14.0, 18.5);
+			if self.skip_user_patches {
+				// Flowery Claude's ink smile is baked onto a white face.
+				self.fill(&MOUTH, Rgb8::WHITE, mouth.pre_scale(4.6, 2.6));
+			}
+			self.fill(&MOUTH, Rgb8([36, 31, 29]), mouth.pre_scale(2.5 * open, 2.8 * open));
+		}
 		if clipped {
 			self.scene.pop_clip();
 		}

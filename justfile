@@ -211,11 +211,11 @@ reel-oracle:
 clawdi-shots *scenarios:
     cargo run -p stencil-clawdi --locked --example goldens -- shot {{ scenarios }} --out {{ absolute_path(env("CLAWDI_SHOT_OUT", "target/shots/clawdi")) }}
 
-# Preview pet reactions on Tern's desktop pet (turned on from the palette): complete, ask, plan,
-# knead, edit[:flight=…,rise=…] or all (sent over its agent socket like a hook would).
+# Preview a reaction on the running desktop pet from a Tern pane. No arguments plays the reel.
 [group('clawdi')]
-clawdi-demo name="all":
-    cargo run -p stencil-tern {{ tern_release }} -- --clawdi-demo {{ name }}
+[positional-arguments]
+clawdi-demo *args:
+    tern ctl clawdi demo "${@:-all}"
 
 # ---------------------------------------------------------------------------
 # Tern

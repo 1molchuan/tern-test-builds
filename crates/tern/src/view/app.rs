@@ -29,6 +29,8 @@ use super::Tern;
 	gpu_choice = crate::gpu::choice,
 	extensions = [
 		stencil_chrome::Chrome,
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		super::clawdi::Commands,
 		#[cfg(native)]
 		stencil_webview::WebViews,
 		#[cfg(all(feature = "devtools", native))]

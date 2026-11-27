@@ -285,8 +285,6 @@ impl WindowGeometry {
 	pub const SKY_ROOM_RATIO: f64 = 0.6;
 	/// Resting height per point of pet size.
 	pub const STRETCH_RATIO: f64 = 4.8;
-	/// Inset of each screen's work area when checking a stored position.
-	pub const VISIBLE_INSET: f64 = 20.0;
 	/// Window width per point of pet size.
 	pub const WINDOW_WIDTH_RATIO: f64 = 2.0;
 
@@ -334,24 +332,6 @@ impl WindowGeometry {
 		)
 	}
 
-	/// Whether a window at `origin` (top-left corner) of `size` overlaps any
-	/// of the screen work areas `screens`, each inset by 20 points, with a
-	/// non-empty intersection. Screen points, top-left origin, y down; the
-	/// test is symmetric, so identical to the AppKit original.
-	pub fn is_visible(origin: DVec2, size: DSize, screens: &[DRect]) -> bool {
-		let (left, top) = (origin.x, origin.y);
-		let (right, bottom) = (left + size.w, top + size.h);
-		screens.iter().any(|screen| {
-			let b = inset(*screen, Self::VISIBLE_INSET);
-			b.w >= 0.0
-				&& b.h >= 0.0
-				&& right > b.x
-				&& left < b.x + b.w
-				&& bottom > b.y
-				&& top < b.y + b.h
-		})
-	}
-
 	/// Temporarily expanded square of the stretch sequence: 90 % of the work
 	/// area's height, centered in `work_area`. Screen points (symmetric, so
 	/// either orientation).
@@ -359,11 +339,6 @@ impl WindowGeometry {
 		let side = work_area.h * Self::EXPANDED_FRACTION;
 		DRect::from_center_size(work_area.center(), DSize::splat(side))
 	}
-}
-
-/// `rect` shrunk by `by` on every side.
-fn inset(rect: DRect, by: f64) -> DRect {
-	rect.outset(-by)
 }
 
 #[cfg(test)]
@@ -541,17 +516,5 @@ mod tests {
 		let size = DSize::new(500.0, 1411.0);
 		let origin = WindowGeometry::default_position(display, size);
 		assert_eq!(origin, DVec2::new(860.0, 125.0));
-	}
-
-	#[test]
-	fn visibility_needs_overlap_with_an_inset_work_area() {
-		let screens = [DRect::new(0.0, 0.0, 1440.0, 900.0)];
-		let size = DSize::new(500.0, 600.0);
-		assert!(WindowGeometry::is_visible(DVec2::new(100.0, 100.0), size, &screens));
-		// Overlapping only the 20-point edge band does not count.
-		assert!(!WindowGeometry::is_visible(DVec2::new(1430.0, 100.0), size, &screens));
-		assert!(!WindowGeometry::is_visible(DVec2::new(100.0, -590.0), size, &screens));
-		assert!(WindowGeometry::is_visible(DVec2::new(100.0, -570.0), size, &screens));
-		assert!(!WindowGeometry::is_visible(DVec2::new(100.0, 100.0), size, &[]));
 	}
 }

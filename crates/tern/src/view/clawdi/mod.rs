@@ -19,6 +19,7 @@
 //!
 //! [`Settings::clawdi`]: crate::settings::Settings::clawdi
 
+mod control;
 mod watch;
 
 use std::{
@@ -29,12 +30,16 @@ use std::{
 };
 
 use flume::Sender;
-use stencil_clawdi::{agents::AgentNews, pet::Pet};
+use stencil_clawdi::{
+	agents::AgentNews,
+	pet::{Pet, world::Request},
+};
 use stencil_kit::ToastLevel;
 use stencil_platform::{Host, Window};
 use stencil_ui::gfx::RenderOptions;
 use stencil_window::Mode;
 
+pub(super) use self::control::Commands;
 use self::watch::Watch;
 use super::Tern;
 
@@ -65,6 +70,8 @@ struct Out {
 	window:   Window,
 	/// Where its news goes ([`Pet::feed`]).
 	feed:     Sender<AgentNews>,
+	/// Control actions the pet runs on its own window.
+	controls: Sender<Request>,
 	/// Latest interaction or screen/session update in any Tern window.
 	activity: Rc<Cell<Instant>>,
 	/// The models of each window's working sessions, by window number.
@@ -172,7 +179,11 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	if wanted && !open && !stencil_window::perf::interactive() {
 		host.request_frame();
 	} else if wanted && !open {
-		bring_out(app, host);
+		if let Err(why) = bring_out(app, host) {
+			tracing::error!(%why, "desktop pet not opened");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No desktop pet", &why);
+			app.session.set_clawdi(false);
+		}
 	} else if !wanted && open {
 		close();
 	}
@@ -229,28 +240,19 @@ fn report(app: &mut Tern) {
 	});
 }
 
-/// Opens the pet's window over its data in Tern's configuration directory;
-/// a toast says why it cannot, and the setting goes off.
-fn bring_out(app: &mut Tern, host: &mut Host) {
-	let data = crate::settings::config_dir()
-		.ok_or_else(|| String::from("Tern has no configuration directory"))
-		.and_then(|dir| stencil_clawdi::open_data(&dir.join("clawdi")).map_err(|e| e.to_string()));
-	let shared = match data {
-		Ok(shared) => shared,
-		Err(why) => {
-			tracing::error!(%why, "desktop pet not opened");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No desktop pet", &why);
-			app.session.set_clawdi(false);
-			return;
-		},
-	};
+/// Opens the pet's window over its data in Tern's configuration directory.
+fn bring_out(app: &Tern, host: &mut Host) -> Result<(), String> {
+	let dir = crate::settings::config_dir().ok_or("Tern has no configuration directory")?;
+	let shared = stencil_clawdi::open_data(&dir.join("clawdi")).map_err(|err| err.to_string())?;
 	let (hidden, options) = PET.with_borrow(|p| {
 		p.options.set(app.session.settings.render_options());
 		(Rc::clone(&p.hidden), Rc::clone(&p.options))
 	});
 	let activity = Rc::new(Cell::new(Instant::now()));
+	let (controls, inbox) = flume::unbounded();
 	let pet = Pet::new(shared, Mode::Window)
 		.render_options(options)
+		.with_controls(inbox)
 		.with_host_activity(Rc::clone(&activity))
 		.with_fonts(stencil_termview::add_symbols)
 		.on_hide(move || {
@@ -259,14 +261,27 @@ fn bring_out(app: &mut Tern, host: &mut Host) {
 		});
 	let feed = pet.feed();
 	// The pet's window has no keymap: ⌥⌘I and F12 toggle its devtools.
-	let extensions = stencil_window::Extensions::default().with(stencil_chrome::Chrome::default());
+	let extensions = stencil_window::Extensions::default()
+		.with(stencil_chrome::Chrome::default())
+		.with(stencil_system::Integration::default());
 	#[cfg(feature = "devtools")]
 	let extensions = extensions.with(stencil_devtools::Devtools::new());
 	let window =
 		stencil_window::open(host, pet, extensions, &stencil_clawdi::pet::options(), TARGET);
-	PET.with_borrow_mut(|p| p.out = Some(Out { window, feed, activity, working: BTreeMap::new() }));
+	if !window.is_open() {
+		return Err("Clawdi's window did not open".to_owned());
+	}
+	PET.with_borrow_mut(|p| {
+		p.out = Some(Out { window, feed, controls, activity, working: BTreeMap::new() });
+	});
 	// Every window tells the new pet what its panes show now.
 	super::windows::wake_all();
+	Ok(())
+}
+
+/// Whether the process has a live pet window.
+fn is_open() -> bool {
+	PET.with_borrow(|p| p.out.as_ref().is_some_and(|out| out.window.is_open()))
 }
 
 /// Tern quits: the pet goes and stays away.

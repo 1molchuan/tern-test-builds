@@ -1417,8 +1417,8 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 		(
 			"tern ctl COMMAND...",
 			"in a Tern pane, a control command (`tern help dev`) for the window showing it, such as \
-			 css reload after editing Tern's CSS, state or shot NAME (--control EP: a window or \
-			 serve started with that endpoint)",
+			 css reload, state or clawdi help (--control EP: a window or serve started with that \
+			 endpoint)",
 		),
 		(
 			"tern ssh [SSH ARGUMENTS...]",

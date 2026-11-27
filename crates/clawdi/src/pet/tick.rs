@@ -152,6 +152,7 @@ impl Pet {
 		}
 
 		self.state.time = now;
+		self.state.yawn = self.demo.yawn_amount(now);
 		if now >= self.motion.speech_until {
 			self.motion.transient_speech = None;
 			self.motion.transient_kind = SpeechKind::Notice;
@@ -372,7 +373,8 @@ impl Pet {
 	fn update_knead(&mut self, now: f64) {
 		let m = &mut self.motion;
 		let s = &self.state;
-		let eligible = s.thinking
+		let quiet = s.thinking && now - m.last_input_at > KneadMotion::TYPING_GRACE;
+		let eligible = (quiet || self.demo.kneading(now))
 			&& !s.sleeping
 			&& !s.purring
 			&& !s.hunting
@@ -381,7 +383,6 @@ impl Pet {
 			&& !m.jump.is_running()
 			&& !m.stretch_active(s)
 			&& !m.stretch.in_progress()
-			&& now - m.last_input_at > KneadMotion::TYPING_GRACE
 			&& s.pose == PetPose::Idle;
 		self.state.knead_phase = m.knead.step(now, eligible);
 	}
@@ -475,7 +476,7 @@ impl Pet {
 	/// restore; the cat fills it.
 	fn expand_for_sequence(&mut self) {
 		let expanded = WindowGeometry::expanded_sequence_frame(self.work_area);
-		self.restore_frame = Some(self.frame);
+		self.restore_frame = Some(self.pending_frame.unwrap_or(self.frame));
 		self.request_frame(expanded);
 		self.resting_height = expanded.h;
 		self.sky_room = 0.0;

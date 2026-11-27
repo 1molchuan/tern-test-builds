@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Program resume**: editors, coding agents and other tools that speak OSC 7577 (including omp and agent chats) tell Tern how to bring them back after a crash, reboot or restart, resuming in the right directory with their exact arguments
 - `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
+- `tern ctl clawdi`: show, hide or move your desktop pet, change its size and shape, or play reactions and demos
 
 #### Carly
 
@@ -47,6 +48,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Clawdi returns on-screen if its saved spot is no longer visible, including after unplugging a display
 - Account and host popover in the Dock layout now seats onto the dock instead of floating over it
 - AI usage widgets in the Rings and Accounts styles no longer show the limit's window (such as 7d) sitting higher than its share and reset time, or a wide gap before the reset
 - Plugins' `tern.process.run` and `tern.process.spawn` find your tools (such as Homebrew's) on your login shell's `PATH` when Tern was opened from the Dock or a desktop launcher (macOS and Linux)

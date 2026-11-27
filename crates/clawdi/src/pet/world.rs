@@ -1,12 +1,10 @@
 //! The pet's world commands.
 //!
-//! What headless scenarios (goldens) and the live control channel (`clawdi
-//! ctl --control SOCK '…'`) do to the pet beyond the runtime's own input
-//! (`move`, `click`, `global-input key|scroll`, …).
+//! Actions shared by Clawdi's headless scenarios and `tern ctl clawdi`.
 
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCmd};
 use stencil_math::{DSize, DVec2};
-use stencil_window::grammar::Grammar;
+use stencil_window::{Mode, grammar::Grammar};
 
 use super::Pet;
 use crate::{
@@ -21,6 +19,74 @@ use crate::{
 const DEMO_CWD: &str = "/Users/demo/clawdi";
 /// The agent the news commands speak for.
 const DEMO_AGENT: &str = "omp";
+
+/// A pet action requested by Tern's control channel.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub enum Control {
+	/// Inspect the live pet.
+	State,
+	/// Move the resting pet's top-left corner to this screen point.
+	Move(DVec2),
+	/// Move the pet back to its default spot.
+	ResetPosition,
+	/// Run a shared scenario action.
+	Action(World),
+}
+
+/// A control request and the reply from the pet's next host sync.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub struct Request {
+	/// The action to perform.
+	pub command: Control,
+	/// An inspection result, command success without data, or an error.
+	pub reply:   flume::Sender<Result<Option<serde_json::Value>, String>>,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+impl Pet {
+	/// Applies a Tern control command, indicating whether to report state
+	/// after syncing the pet's frame.
+	pub(super) fn run_control(
+		&mut self,
+		command: Control,
+		displays: &[stencil_window::Display],
+	) -> Result<bool, String> {
+		use stencil_math::DRect;
+
+		use super::place;
+
+		self.stamp_now();
+		let origin = match command {
+			Control::State => return Ok(true),
+			Control::Move(at) => Some(at),
+			Control::ResetPosition => None,
+			Control::Action(action) => {
+				action.run(self).map_err(|err| err.to_string())?;
+				return Ok(false);
+			},
+		};
+		if self.dragging() {
+			return Err("Clawdi is being dragged".to_owned());
+		}
+		if displays.is_empty() {
+			return Err("no display work area is available".to_owned());
+		}
+		let pet_size = self.applied.pet_size;
+		let frame = if let Some(at) = origin {
+			let size = place::window_size(pet_size);
+			let origin = at - place::resting_rect(size, pet_size).origin();
+			place::fit_frame(DRect::from_origin_size(origin, size), pet_size, displays)
+		} else {
+			place::default_frame(pet_size, displays)
+		};
+		if let Some(restore) = &mut self.restore_frame {
+			*restore = frame;
+		} else {
+			self.request_frame(frame);
+		}
+		Ok(false)
+	}
+}
 
 /// A world command.
 ///
@@ -63,8 +129,7 @@ pub enum World {
 		/// Points from the window's top.
 		y: f64,
 	},
-	/// Strokes the cat's head for `seconds`: the cursor circles over it
-	/// (headless).
+	/// Strokes the cat's head for `seconds`: the cursor circles over it.
 	#[op("pet {seconds}")]
 	Stroke(f64),
 	/// A mouse shake: the hunting crouch.
@@ -77,7 +142,7 @@ pub enum World {
 	#[op("wake")]
 	Wake,
 	/// The character: `cat` or `flower-claude`.
-	#[op("skin {name}")]
+	#[op("shape {name}")]
 	Skin(String),
 	/// The pet size setting, points (the window resizes; headless sessions
 	/// keep their viewport, so pair it with `size W H`).
@@ -104,12 +169,27 @@ pub enum World {
 	/// The scheduled stretch, now.
 	#[op("stretch")]
 	Stretch,
+	/// Plays a yawn while the pet is idle (default: 1.5 seconds).
+	#[op("yawn [{seconds}]")]
+	Yawn(Option<f64>),
+	/// Previews a desktop pet reaction, or plays the full reel.
+	#[op("demo {preview...}")]
+	Demo(Demo),
 }
 
 impl WorldCmd for World {
 	type App = Pet;
 
 	fn run(&self, pet: &mut Pet) -> Result<Settle<Pet>, CommandError> {
+		if pet.mode == Mode::Window
+			&& matches!(
+				self,
+				Self::CursorHead | Self::CursorNear | Self::Cursor { .. } | Self::Stroke(_)
+			) {
+			return Err(failed(
+				"cursor and pet are headless only; live Clawdi follows the real pointer".to_owned(),
+			));
+		}
 		match self {
 			Self::Working(models) => {
 				let models = models
@@ -199,8 +279,148 @@ impl WorldCmd for World {
 			Self::StretchPull { up, side } => pet.stretch_drag(*up, side.unwrap_or(0.0), false),
 			Self::StretchRelease => pet.stretch_drag(0.0, 0.0, true),
 			Self::Stretch => pet.run_stretch_sequence(),
+			Self::Yawn(seconds) => {
+				let seconds = seconds.unwrap_or(1.5);
+				if !seconds.is_finite() || !(0.1..=10.0).contains(&seconds) {
+					return Err(failed("yawn duration must be between 0.1 and 10 seconds".to_owned()));
+				}
+				pet.demo.yawn = Some((pet.now, seconds));
+			},
+			Self::Demo(demo) => {
+				if let Demo::Edit { flight, rise } = demo {
+					if flight.is_some_and(|n| !(0.1..=10.0).contains(&n)) {
+						return Err(failed("edit flight must be between 0.1 and 10 seconds".to_owned()));
+					}
+					if rise.is_some_and(|n| !(0.0..=2.0).contains(&n)) {
+						return Err(failed("edit rise must be between 0 and 2 pet heights".to_owned()));
+					}
+				}
+				pet.demo.reel = None;
+				pet.preview(*demo);
+			},
 		}
 		Ok(Settle::NONE)
+	}
+}
+
+/// A preview of one of the reactions Clawdi normally performs on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Grammar)]
+pub enum Demo {
+	/// Celebrates a completed turn.
+	#[op("complete")]
+	Complete,
+	/// Tilts its head at a question from an agent.
+	#[op("ask")]
+	Ask,
+	/// Pops a badge for a plan awaiting approval.
+	#[op("plan")]
+	Plan,
+	/// Kneads with alternating paws for three seconds while idle.
+	#[op("knead")]
+	Knead,
+	/// Sends a sample edit pill flying, with optional seconds and apex height.
+	#[op("edit [flight {flight}] [rise {rise}]")]
+	Edit {
+		/// Seconds before landing.
+		flight: Option<f64>,
+		/// Apex height as a fraction of the pet's height.
+		rise:   Option<f64>,
+	},
+	/// Plays complete, ask, plan, knead and edit in order.
+	#[op("all")]
+	All,
+}
+
+/// The previews waiting on the pet's document clock (seconds).
+#[derive(Default)]
+pub(super) struct Preview {
+	/// Index and deadline of the next reel action.
+	reel:        Option<(usize, f64)>,
+	/// Deadline of a forced knead.
+	knead_until: f64,
+	/// Start and duration of a yawn.
+	yawn:        Option<(f64, f64)>,
+}
+
+impl Preview {
+	/// The deadline of the next reel action.
+	pub(super) fn next_at(&self) -> f64 {
+		self.reel.map_or(f64::INFINITY, |(_, at)| at)
+	}
+
+	/// Whether a preview is forcing kneading.
+	pub(super) fn kneading(&self, now: f64) -> bool {
+		now < self.knead_until
+	}
+
+	/// Whether the yawn is still running.
+	pub(super) fn yawning(&self, now: f64) -> bool {
+		self
+			.yawn
+			.is_some_and(|(start, duration)| now < start + duration)
+	}
+
+	/// The mouth opening, quantized alongside the rest of the pose.
+	pub(super) fn yawn_amount(&mut self, now: f64) -> u8 {
+		let Some((start, duration)) = self.yawn else {
+			return 0;
+		};
+		let progress = (now - start) / duration;
+		if progress >= 1.0 {
+			self.yawn = None;
+			return 0;
+		}
+		((progress * std::f64::consts::PI).sin() * 16.0).round() as u8
+	}
+}
+
+impl Pet {
+	/// Plays one preview or schedules the reel's first action.
+	fn preview(&mut self, demo: Demo) {
+		match demo {
+			Demo::Complete => self.hear(AgentNews::Finished {
+				agent: DEMO_AGENT.to_owned(),
+				title: Some("Ship the release".to_owned()),
+			}),
+			Demo::Ask | Demo::Plan => self.hear(AgentNews::Waiting {
+				agent: DEMO_AGENT.to_owned(),
+				ask:   if demo == Demo::Ask {
+					Ask::Question
+				} else {
+					Ask::Plan
+				},
+				title: None,
+			}),
+			Demo::Knead => self.demo.knead_until = self.now + 3.0,
+			Demo::Edit { flight, rise } => {
+				self.hear(AgentNews::Edited {
+					cwd:   Some(DEMO_CWD.to_owned()),
+					edits: vec![FileEdit { path: "pet.rs".to_owned(), added: 12, removed: 3 }],
+				});
+				if let Some(pop) = self.state.edit_pops.last_mut() {
+					pop.flight_time = flight.unwrap_or(pop.flight_time);
+					pop.rise = rise.unwrap_or(pop.rise);
+				}
+			},
+			Demo::All => {
+				self.preview(Demo::Complete);
+				self.demo.reel = Some((1, self.now + 4.5));
+			},
+		}
+	}
+
+	/// Plays the next reel step once the previous one has had time to show.
+	pub(super) fn tick_demo(&mut self) {
+		const REEL: [Demo; 5] = [Demo::Complete, Demo::Ask, Demo::Plan, Demo::Knead, Demo::Edit {
+			flight: None,
+			rise:   None,
+		}];
+		if let Some((step, at)) = self.demo.reel
+			&& self.now >= at
+		{
+			self.demo.reel = (step + 1 < REEL.len()).then_some((step + 1, self.now + 4.5));
+			self.preview(REEL[step]);
+		}
 	}
 }
 
@@ -230,4 +450,44 @@ fn files(spec: &str) -> Result<Vec<FileEdit>, CommandError> {
 			Ok(FileEdit { path, added, removed })
 		})
 		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_window::{Doc, Shared};
+
+	use super::*;
+	use crate::shared::Data;
+
+	fn frame(pet: &mut Pet, seconds: f64) {
+		pet.ui.set_time(seconds * 1000.0);
+		pet.tick(seconds * 1000.0);
+	}
+
+	#[test]
+	fn yawn_opens_then_closes_without_leaving_the_eyes_shut() {
+		let mut pet = Pet::new(Shared::new(Data::ephemeral()), Mode::Headless);
+		World::Yawn(Some(2.0)).run(&mut pet).unwrap();
+		frame(&mut pet, 1.0);
+		assert_eq!(pet.state.yawn, 16);
+		assert!(pet.state.eyes_closed());
+		frame(&mut pet, 2.0);
+		assert_eq!(pet.state.yawn, 0);
+		assert!(!pet.state.eyes_closed());
+	}
+
+	#[test]
+	fn demo_edit_uses_the_requested_flight_and_expires() {
+		let mut pet = Pet::new(Shared::new(Data::ephemeral()), Mode::Headless);
+		"demo edit flight 0.5 rise 0.9"
+			.parse::<World>()
+			.unwrap()
+			.run(&mut pet)
+			.unwrap();
+		assert_eq!(pet.state.edit_pops[0].rise, 0.9);
+		frame(&mut pet, 1.2);
+		assert_eq!(pet.state.edit_pops.len(), 1);
+		frame(&mut pet, 1.3);
+		assert!(pet.state.edit_pops.is_empty());
+	}
 }

@@ -184,6 +184,11 @@ pub struct Pet {
 	stretch_due:        Option<f64>,
 	/// The stretch interval scheduled, minutes.
 	stretch_interval:   u64,
+	/// Pending control lines from Tern's window.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	controls:           Option<flume::Receiver<world::Request>>,
+	/// A preview running on the pet's document clock.
+	demo:               world::Preview,
 }
 
 impl Pet {
@@ -264,6 +269,9 @@ impl Pet {
 			windows: Windows::default(),
 			stretch_due: None,
 			stretch_interval: 0,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			controls: None,
+			demo: world::Preview::default(),
 			system,
 			menus: Menus::default(),
 			shared,
@@ -278,6 +286,13 @@ impl Pet {
 	/// just before its window closes: the host turns the pet off for good.
 	pub fn on_hide(mut self, hide: impl Fn() + 'static) -> Self {
 		self.on_hide = Some(Box::new(hide));
+		self
+	}
+
+	/// Receives `tern ctl clawdi` requests from Tern's window.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub fn with_controls(mut self, controls: flume::Receiver<world::Request>) -> Self {
+		self.controls = Some(controls);
 		self
 	}
 
@@ -367,20 +382,26 @@ impl Pet {
 			self.compositor = Compositor::new(skin);
 		}
 		if pet_size != self.applied.pet_size {
-			self.applied.pet_size = pet_size;
-			self.resize_for_pet_size();
+			let old_size = std::mem::replace(&mut self.applied.pet_size, pet_size);
+			self.resize_for_pet_size(old_size);
 		}
 	}
 
-	/// Resizes the window for the pet size, keeping the cat's top edge in
-	/// place: the sky band absorbs its own growth above, the dangle room
-	/// grows below.
-	fn resize_for_pet_size(&mut self) {
-		let old_sky = self.sky_room;
-		self.apply_resting_layout();
+	/// Resizes around the cat's top-left, without interrupting a stretch.
+	fn resize_for_pet_size(&mut self, old_size: i64) {
 		let size = place::window_size(self.applied.pet_size);
-		let y = self.frame.y + old_sky - self.sky_room;
-		self.request_frame(DRect::from_origin_size(DVec2::new(self.frame.x, y), size));
+		let resized = |frame: DRect| {
+			let at = place::resting_rect(frame.size(), old_size).origin() + frame.origin();
+			let origin = at - place::resting_rect(size, self.applied.pet_size).origin();
+			DRect::from_origin_size(origin, size)
+		};
+		if let Some(restore) = &mut self.restore_frame {
+			*restore = resized(*restore);
+		} else {
+			let frame = resized(self.pending_frame.unwrap_or(self.frame));
+			self.apply_resting_layout();
+			self.request_frame(frame);
+		}
 	}
 
 	/// Moves the pet's clock to the document's: events, menus and wakes
@@ -491,13 +512,19 @@ impl Pet {
 	fn schedule_next_frame(&mut self) -> bool {
 		let m = &self.motion;
 		let s = &self.state;
-		if m.tier == FrameRateTier::Interactive || self.now < self.stroke_until {
+		if m.tier == FrameRateTier::Interactive
+			|| self.now < self.stroke_until
+			|| self.demo.yawning(self.now)
+		{
 			return true;
 		}
 
 		// wake_at keeps every request until it matures. Arm only the *first*
 		// deadline, not a new four-minute sleep timer for each cursor movement.
-		let mut due = self.stretch_due.unwrap_or(f64::INFINITY);
+		let mut due = self
+			.stretch_due
+			.unwrap_or(f64::INFINITY)
+			.min(self.demo.next_at());
 		for at in [m.pose.release_at(), m.speech_until, m.last_input_at + SleepModel::IDLE_TIMEOUT] {
 			if at > self.now {
 				due = due.min(at);
@@ -540,7 +567,9 @@ impl Pet {
 		if let Some(primary) = place::primary(displays) {
 			self.primary_height = f64::from(primary.frame.h);
 		}
-		if let Some(display) = place::display_of(self.frame, displays) {
+		let cat = CatLayout::cat_draw_rect(self.frame.size(), self.resting_height, self.sky_room);
+		let pet = cat + self.frame.origin();
+		if let Some(display) = place::display_of(pet, displays) {
 			self.screen_height = f64::from(display.frame.h);
 			self.work_area = display.work_area.as_drect();
 		}
@@ -575,6 +604,8 @@ impl Pet {
 			"speechKind": format!("{:?}", s.speech_kind),
 			"purring": s.purring,
 			"sleeping": s.sleeping,
+			"yawn": s.yawn,
+			"kneadPhase": s.knead_phase,
 			"hunting": s.hunting,
 			"heat": s.heat,
 			"jumpPhase": s.jump_phase,
@@ -664,6 +695,7 @@ impl Doc for Pet {
 		self.sync_shared();
 		self.tick_stretch();
 		self.poll_agents();
+		self.tick_demo();
 		if self.ui.occluded() {
 			if let Some(due) = self.stretch_due {
 				self.ui.wake_at(due * 1000.0);
@@ -715,13 +747,47 @@ impl Doc for Pet {
 			}
 		}
 		self.sync_drag();
-		if let Some(frame) = self.pending_frame.take() {
-			window.set_frame(frame.as_rect());
-			self.frame = frame;
-			self.frame_settle_until = now + FRAME_SETTLE_MS;
-		}
-		if self.frame != before || std::mem::take(&mut self.displays_dirty) {
-			self.update_displays(&host.displays());
+		let control = self
+			.controls
+			.as_ref()
+			.and_then(|inbox| inbox.try_recv().ok());
+		let displays_dirty = std::mem::take(&mut self.displays_dirty);
+		if self.frame != before || self.pending_frame.is_some() || displays_dirty || control.is_some()
+		{
+			let displays = host.displays();
+			let reply = control.map(|request| {
+				let result = self.run_control(request.command, &displays);
+				self.sync_shared();
+				host.request_frame();
+				(request.reply, result)
+			});
+			let resting = self.restore_frame.is_none() && self.drag.is_none();
+			let pet_size = self.applied.pet_size;
+			let frame = self
+				.pending_frame
+				.take()
+				.or_else(|| (displays_dirty && resting && !displays.is_empty()).then_some(self.frame));
+			if let Some(mut frame) = frame {
+				if resting && !displays.is_empty() {
+					frame = place::recover_frame(frame, pet_size, &displays);
+				}
+				if frame != self.frame {
+					window.set_frame(frame.as_rect());
+					self.frame = frame;
+					self.frame_settle_until = now + FRAME_SETTLE_MS;
+				}
+			}
+			self.update_displays(&displays);
+			if let Some((reply, result)) = reply {
+				let _ = reply.send(result.map(|inspect| inspect.then(|| self.state_json())));
+				if self
+					.controls
+					.as_ref()
+					.is_some_and(|inbox| !inbox.is_empty())
+				{
+					window.proxy().wake();
+				}
+			}
 		}
 		self.open_pattern_editor(host);
 		self.sync_input_region();
