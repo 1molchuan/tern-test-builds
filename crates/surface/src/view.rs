@@ -965,6 +965,19 @@ pub fn parse_menu(items: &[Value]) -> Vec<MenuItem> {
 	items.iter().filter_map(parse_menu_item).collect()
 }
 
+/// Whether entries `items` (as [`parse_menu`] reads them) hide Tern's Copy:
+/// an item `copy` with `hidden`, at any depth.
+fn hides_copy(items: &[Value]) -> bool {
+	items.iter().any(|v| {
+		let p = Props(match v.as_object() {
+			Some(o) => o,
+			None => return false,
+		});
+		(p.flag("hidden") && p.str("id").or_else(|| p.str("act")) == Some("copy"))
+			|| hides_copy(p.arr("items"))
+	})
+}
+
 /// One entry of [`parse_menu`].
 fn parse_menu_item(v: &Value) -> Option<MenuItem> {
 	match v {
@@ -983,6 +996,11 @@ fn parse_menu_item(v: &Value) -> Option<MenuItem> {
 					label: h.to_owned(),
 					..MenuItem::default()
 				});
+			}
+			// A hidden item is left out (a hidden `copy` leaves Tern's out
+			// too: [`hides_copy`]).
+			if p.flag("hidden") {
+				return None;
 			}
 			let act = p.str("id").or_else(|| p.str("act"))?.to_owned();
 			let radio = p.str("radio").map(str::to_owned);
@@ -1313,6 +1331,9 @@ struct Actions {
 	dblclick: Option<String>,
 	/// Context-menu entries.
 	menu:     Vec<MenuItem>,
+	/// Whether the context menu ends in Tern's Copy (no hidden `copy` item:
+	/// [`hides_copy`]).
+	copy:     bool,
 	/// A press starting outside the node ([`acts::pressed_outside`]).
 	outside:  Option<String>,
 }

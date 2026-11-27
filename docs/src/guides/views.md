@@ -180,14 +180,16 @@ p.actions = { click = "sort=name" }
   an id Tern made up for that view.
 
 `menu` lists what a right-click offers, in order, followed by Tern's Copy
-unless the list names `copy` (after a separator when the menu has icons,
+unless the list names `copy` (`{ id = "copy", hidden = true }` leaves it
+out; otherwise Copy comes after a separator when the menu has icons,
 keys or separators). A string is an action labeled from its name
 (`open-file` reads Open file), `"-"` a separator and `{ header = "…" }` a
 dim section title. An item object takes the fields of a
 [`menu`](../elements/lists.md#menu) row: `id` (the action), `label`,
 `icon`, `keys` (only shown; you bind them), `detail` (its tooltip here),
 `checked` for a check row, `radio` naming a group for a radio row,
-`disabled` (a string is the reason), `danger`, and `items` for a submenu.
+`disabled` (a string is the reason), `danger`, `hidden` (left out), and
+`items` for a submenu.
 Choosing a row runs its `id` as a click does, without `mods`; the event of
 a check or radio row also carries `checked`, the row's new state.
 

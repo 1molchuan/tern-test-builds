@@ -283,6 +283,13 @@ It is pointer-only like the [`el`](el.md) controls: it never takes focus, so
 keys stay yours. A click opens it at once; drive it from the keyboard with
 `open` and `active`.
 
+The dropdown is drawn inside the node, so a scrolling or clipping ancestor
+(a `list` or column with `max`, a `scroll`) cuts it off at its edge. A
+"…" menu on a row of a scrolling list is better as the row's
+[`actions.menu`](#right-click-menus-actionsmenu), which Tern draws as a
+native menu over everything, or as an [`overlay`](chrome.md#overlay)
+anchored to the row.
+
 As the last child of a [`buttons`](input.md#buttons) group with
 `variant = "split"`, the menu is the split's menu part: give it
 `icon = "chev"` and no `text`, and its trigger draws as the group's narrow
@@ -412,6 +419,7 @@ local state is kept per node), `tone` and the flex props.
 | `radio` | `string` | none | Makes the row a radio row of this group (`menuitemradio`): a dot while `checked`; choosing it turns the group's others off |
 | `disabled` | `boolean` \| `string` | `false` | Dimmed, not choosable; a string is the reason, shown as the row's tooltip |
 | `danger` | `boolean` | `false` | A destructive action, drawn in `--bad` |
+| `hidden` | `boolean` | `false` | Leaves the row out. In `actions.menu`, `{ id = "copy", hidden = true }` leaves out the Copy Tern adds |
 | `items` | `{ item }` | none | A submenu, opening beside the row on hover or click; the row itself sends nothing |
 
 A row with both an `icon` and `checked` shows its icon while off and the
@@ -465,9 +473,11 @@ entries, so a right-click menu can have icons, keys, checks, radio groups,
 separators, headers, disabled and danger rows and submenus. Plain strings
 keep working as before. Tern draws the menu (its own native menu) and adds
 Copy at the end, after a separator when the menu has icons, keys or
-separators. Choosing a row sends `action` with `act`, and `checked` (the new
-state) for check and radio rows; a row's `detail` shows as its tooltip
-there.
+separators; an entry `copy` puts it there instead, and
+`{ id = "copy", hidden = true }` leaves it out (a header holding only a
+label and a count has nothing worth copying). Choosing a row sends
+`action` with `act`, and `checked` (the new state) for check and radio
+rows; a row's `detail` shows as its tooltip there.
 
 ```lua
 local file = tern.ui.text("deploy.log")

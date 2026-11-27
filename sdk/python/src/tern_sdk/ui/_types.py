@@ -960,7 +960,8 @@ class CalendarPreset(TypedDict, total=False):
 class MenuItem(TypedDict, total=False):
     """One command of a menu (a `menu`, a `menubar` menu or `actions.menu`):
     `checked` makes it a check row, `radio` a radio row of that group,
-    `items` a submenu."""
+    `items` a submenu, `hidden` leaves it out (`{"id": "copy", "hidden":
+    True}` in `actions.menu` leaves out Tern's Copy)."""
 
     id: Required[str]
     label: str
@@ -971,6 +972,7 @@ class MenuItem(TypedDict, total=False):
     radio: str
     disabled: bool | str
     danger: bool
+    hidden: bool
     items: Sequence[MenuEntry]
 
 

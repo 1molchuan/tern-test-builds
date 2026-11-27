@@ -260,6 +260,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		click:    a.str("click").map(str::to_owned),
 		dblclick: a.str("dblclick").map(str::to_owned),
 		menu:     parse_menu(a.arr("menu")),
+		copy:     !hides_copy(a.arr("menu")),
 		outside:  a.str("outside").map(str::to_owned),
 	};
 	if button {
@@ -319,7 +320,11 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		if actions.menu.is_empty() {
 			return;
 		}
-		let items = menu_entries(actions.menu.clone(), "Copy");
+		let items = if actions.copy {
+			menu_entries(actions.menu.clone(), "Copy")
+		} else {
+			actions.menu.clone()
+		};
 		ev.stop();
 		st.out.push(Output::Menu {
 			node: menu_id.clone(),

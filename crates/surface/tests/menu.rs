@@ -244,6 +244,21 @@ fn a_string_context_menu_stays_as_it_was() {
 }
 
 #[test]
+fn a_hidden_copy_leaves_copy_out_of_the_context_menu() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "t", "k": "text", "p": {"text": "To do 3", "actions": {"menu": [
+		"reset-order",
+		{"id": "copy", "hidden": true},
+		{"id": "spare", "hidden": true},
+	]}}})]);
+	let acts: Vec<String> = context_menu(&mut pane, "t")
+		.into_iter()
+		.map(|i| i.act)
+		.collect();
+	assert_eq!(acts, ["reset-order"]);
+}
+
+#[test]
 fn a_rich_context_menu_keeps_its_rows_and_reports_checks() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "t", "k": "text", "p": {"text": "api", "actions": {"menu": [

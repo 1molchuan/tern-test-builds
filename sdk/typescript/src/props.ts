@@ -403,6 +403,8 @@ export interface MenuItem {
    readonly disabled?: boolean | string;
    /** A destructive action, drawn in the error color. */
    readonly danger?: boolean;
+   /** Left out of the menu; `{ id: 'copy', hidden: true }` in `actions.menu` leaves out Tern's Copy. */
+   readonly hidden?: boolean;
    /** A submenu, opening beside the row; the row itself sends nothing. */
    readonly items?: readonly MenuEntry[];
 }

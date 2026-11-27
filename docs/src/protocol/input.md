@@ -139,13 +139,14 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   Links opens them on a plain click) opens it instead of running `click`.
 - `menu` lists context-menu entries, labeled from the action name
   (`open-file` reads Open file), with Tern's Copy appended unless the list
-  names `copy`. An entry can also be `"-"` (a separator), `{"header"}` (a
+  names `copy` (`{"id": "copy", "hidden": true}` leaves it out). An entry
+  can also be `"-"` (a separator), `{"header"}` (a
   section title) or an item object with the fields of a
   [`menu`](../elements/lists.md#menu) row: `id` (the action), `label`,
-  `icon`, `keys`, `detail`, `checked`, `radio`, `disabled`, `danger` and
-  `items` (a submenu). A pick runs the action as a click does, without
-  `mods`; a check or radio row's action also carries `checked`, its new
-  state.
+  `icon`, `keys`, `detail`, `checked`, `radio`, `disabled`, `danger`,
+  `hidden` (left out) and `items` (a submenu). A pick runs the action as a
+  click does, without `mods`; a check or radio row's action also carries
+  `checked`, its new state.
 - `toggle`'s `key` is still the bare node `key` prop, when it has one; the
   event does not qualify it with the parent. Tern remembers the local fold
   by that key among the node's siblings, not surface-wide. A `del` followed
