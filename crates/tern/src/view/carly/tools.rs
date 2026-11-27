@@ -82,7 +82,7 @@ pub const GUIDE: &str = include_str!("prompt-web.md");
 fn build_registry() -> Vec<Builtin> {
 	let block = json!({
 		"type": "string",
-		"description": "A block id, @focused (the block the user is on), a title or a program name (zsh, cargo, omp). Default @focused."
+		"description": "A block id (not a tab id), @focused (the block the user is on), a title or a program name (zsh, cargo, omp). Default @focused."
 	});
 	let mut builtins = vec![
 		Builtin {
@@ -239,10 +239,10 @@ fn build_registry() -> Vec<Builtin> {
 				description: String::from(
 					"Rename, recolor, reorder and regroup tabs in one call without opening a picker. \
 					 Blocks move between tabs (parked ones leave the deck); tabs left empty close \
-					 without ending programs. Use ids or block specs from the window outline. Empty \
-					 blocks means rename-only: {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus \
-					 stays on the same block. Unmentioned blocks stay put unless rest is last (a final \
-					 Other tab).",
+					 without ending programs. Use ids or block specs from the window outline; a tab's \
+					 id is on its `Tab N [id]` line, its blocks' ids under it. Empty blocks means \
+					 rename-only: {tabs:[{tab:\"2\", name:\"Logs\", blocks:[]}]}. Focus stays on the \
+					 same block. Unmentioned blocks stay put unless rest is last (a final Other tab).",
 				),
 				parameters:  json!({
 					"type": "object",
@@ -252,7 +252,7 @@ fn build_registry() -> Vec<Builtin> {
 						"tabs": { "type": "array", "items": {
 							"type": "object",
 							"properties": {
-								"tab": { "type": ["string", "integer"], "description": "Tab id, or string position/title; otherwise reuse the tab holding most blocks." },
+								"tab": { "type": ["string", "integer"], "description": "Tab id (number or text), or a one-based position or title words as text; an integer is always an id. Omitted: the tab holding most of the blocks." },
 								"name": { "type": "string", "description": "Pins the tab's title until renamed, whatever runs there later; omit it to let the tab follow its focused block's title (a name repeating that title pins nothing)." },
 								"color": { "type": "string", "enum": ["red","orange","yellow","green","teal","blue","purple","pink"] },
 								"split": { "type": "string", "enum": ["columns","rows","grid"] },
@@ -365,7 +365,7 @@ fn direct() -> [Builtin; 3] {
 					"type": "object",
 					"properties": {
 						"session": { "type": ["string","integer"], "description": "Session id or name to switch to." },
-						"tab": { "type": ["string","integer"], "description": "Tab id (integer), or one-based position or title words (string)." },
+						"tab": { "type": ["string","integer"], "description": "Tab id (number or text), or a one-based position or title words as text; an integer is always an id." },
 						"block": { "type": "string", "description": "A block id, title or program name to focus." },
 						"url": { "type": "string" },
 						"external": { "type": "boolean", "description": "Open the URL in the system browser." },
@@ -483,7 +483,7 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 			let id = app
 				.session
 				.find_tab(spec, app.session.space)
-				.ok_or_else(|| format!("No tab `{spec}` in this session."))?;
+				.ok_or_else(|| app.session.no_tab(spec, app.session.space))?;
 			ops::layout::select_tab(app, id)?;
 		},
 		Some(value) => {
@@ -495,7 +495,7 @@ fn open_in(app: &mut Tern, call: &Call) -> Result<(), String> {
 		let id = app
 			.session
 			.resolve(&spec)
-			.ok_or_else(|| format!("No block is called `{spec}`."))?;
+			.ok_or_else(|| app.session.no_block(&spec))?;
 		app.session.focus(id);
 	}
 	if let Some(url) = text("url") {
@@ -579,7 +579,7 @@ fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 	let id = app
 		.session
 		.resolve(&spec)
-		.ok_or_else(|| format!("No block is called `{spec}`."))?;
+		.ok_or_else(|| app.session.no_block(&spec))?;
 	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
 		return Err(format!("Block {id} runs no agent."));
 	}
@@ -1233,9 +1233,9 @@ fn session(app: &mut Tern, args: &Value) -> Answer {
 /// The block `spec` names (empty: the focused one).
 fn resolve(app: &Tern, spec: &str) -> Result<u64, Answer> {
 	let spec = if spec.is_empty() { "@focused" } else { spec };
-	app.session.resolve(spec).ok_or_else(|| {
-		Answer::err(format!("No block is called `{spec}`. Inspect panes or use cx.session:panes()."))
-	})
+	app.session
+		.resolve(spec)
+		.ok_or_else(|| Answer::err(app.session.no_block(spec)))
 }
 
 /// The direct grouping tool and the Lua API use the same Rust arrangement
@@ -1282,7 +1282,7 @@ fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 			None | Some(Value::Null) => None,
 			Some(Value::String(spec)) => Some(
 				s.find_tab(spec, space)
-					.ok_or_else(|| format!("unknown tab `{spec}`"))?,
+					.ok_or_else(|| s.no_tab(spec, space))?,
 			),
 			Some(value) => Some(value.as_u64().ok_or("tab must be an id or tab spec")?),
 		};
@@ -1293,9 +1293,7 @@ fn arrange_spec(s: &Session, args: &Value) -> Result<Arrange, String> {
 		let mut blocks = Vec::with_capacity(values.len());
 		for value in values {
 			blocks.push(match value {
-				Value::String(spec) => s
-					.resolve(spec)
-					.ok_or_else(|| format!("unknown block `{spec}`"))?,
+				Value::String(spec) => s.resolve(spec).ok_or_else(|| s.no_block(spec))?,
 				value => value
 					.as_u64()
 					.ok_or("blocks must contain ids or block specs")?,

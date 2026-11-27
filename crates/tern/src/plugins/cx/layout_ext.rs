@@ -3,7 +3,9 @@
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 use stencil_math::Size;
 
-use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_spec};
+use super::{
+	LayoutCx, SessionCx, app_id, borrow, find_tab_spec, layout::dir, lua_id, resolve_spec,
+};
 /// Restores the session's visible focus and private focus-event bookkeeping.
 pub use crate::session::Shown;
 use crate::{
@@ -116,6 +118,18 @@ pub(super) fn finish(app: &mut Tern, shown: Shown, pane: Option<u64>) {
 
 struct Snapshot(Arrangement);
 impl UserData for Snapshot {}
+
+/// The app id of Lua tab id `tab`; an error naming the current session's
+/// tabs when no tab has it, so a script (Carly's included) cannot take a
+/// rename of a tab that has closed for done.
+fn known_tab(session: &Session, tab: i64) -> mlua::Result<u64> {
+	let id = app_id(tab);
+	if session.tab_by_id(id).is_some() {
+		Ok(id)
+	} else {
+		Err(mlua::Error::runtime(session.no_tab(&tab.to_string(), session.space)))
+	}
+}
 
 /// Registers the extended tab and pane arrangement methods.
 pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
@@ -250,9 +264,10 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 	});
 	methods.add_method("name_tab", |_, cx, (tab, name): (i64, Option<String>)| {
 		let mut app = borrow(&cx.app)?;
+		let tab = known_tab(&app.session, tab)?;
 
 		begin(&mut app, &cx.caller);
-		app.session.name_tab(app_id(tab), name.as_deref());
+		app.session.name_tab(tab, name.as_deref());
 		Ok(())
 	});
 	methods.add_method("color_tab", |_, cx, (tab, color): (i64, Option<String>)| {
@@ -262,9 +277,10 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			.transpose()
 			.map_err(mlua::Error::runtime)?;
 		let mut app = borrow(&cx.app)?;
+		let tab = known_tab(&app.session, tab)?;
 
 		begin(&mut app, &cx.caller);
-		app.session.color_tab(app_id(tab), color);
+		app.session.color_tab(tab, color);
 		Ok(())
 	});
 	methods.add_method("order_tab", |_, cx, (tab, position): (i64, usize)| {
@@ -367,10 +383,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 	});
 	methods.add_method("find_tab", |_, cx, (spec, space): (String, Option<i64>)| {
 		let app = borrow(&cx.app)?;
-		Ok(app
-			.session
-			.find_tab(&spec, space.map_or(app.session.space, app_id))
-			.map(lua_id))
+		Ok(find_tab_spec(&app.session, &spec, space.map_or(app.session.space, app_id)).map(lua_id))
 	});
 	methods.add_method("find_session", |_, cx, spec: String| {
 		Ok(borrow(&cx.app)?.session.find_space(&spec).map(lua_id))
@@ -475,9 +488,11 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 		let tab = group
 			.get::<Option<Value>>("tab")?
 			.map(|v| match v {
-				Value::String(name) => s.find_tab(&name.to_str()?, space).ok_or_else(|| {
-					mlua::Error::runtime(format!("unknown tab `{}`", name.to_string_lossy()))
-				}),
+				Value::String(name) => {
+					let name = name.to_str()?;
+					find_tab_spec(s, &name, space)
+						.ok_or_else(|| mlua::Error::runtime(s.no_tab(&name, space)))
+				},
 				Value::Integer(id) => Ok(app_id(id)),
 				Value::Number(id) => Ok(app_id(id as i64)),
 				_ => Err(mlua::Error::runtime("tab must be an id or tab spec")),
@@ -488,9 +503,10 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 			blocks.push(match pane? {
 				Value::Integer(id) => app_id(id),
 				Value::Number(id) => app_id(id as i64),
-				Value::String(name) => resolve_spec(s, &name.to_str()?).ok_or_else(|| {
-					mlua::Error::runtime(format!("unknown block `{}`", name.to_string_lossy()))
-				})?,
+				Value::String(name) => {
+					let name = name.to_str()?;
+					resolve_spec(s, &name).ok_or_else(|| mlua::Error::runtime(s.no_block(&name)))?
+				},
 				_ => return Err(mlua::Error::runtime("blocks must contain ids or block specs")),
 			});
 		}
@@ -603,6 +619,15 @@ mod tests {
 		)
 		.expect("Carly edits");
 		assert_eq!(app.carly.arrangement.as_ref().map(|(turn, ..)| *turn), Some(17));
+	}
+
+	#[test]
+	fn naming_or_coloring_an_unknown_tab_raises() {
+		let mut app = app();
+		for code in ["cx.layout:name_tab(999999, 'Gone')", "cx.layout:color_tab(999999, 'teal')"] {
+			let why = run(&mut app, &carly(), code).expect_err(code).to_string();
+			assert!(why.contains("unknown tab 999999"), "{why}");
+		}
 	}
 
 	#[test]

@@ -266,18 +266,63 @@ impl Session {
 			.map(|n| n + 1)
 	}
 
-	/// Finds a one-based tab position, then title words, within `space`.
+	/// Finds a one-based tab position, then a tab id, then title words,
+	/// within `space`.
 	pub fn find_tab(&self, spec: &str, space: u64) -> Option<u64> {
 		let mut tabs = self.tabs.iter().filter(|t| t.space == space);
 		let spec = spec.trim();
-		if let Ok(n) = spec.parse::<usize>() {
-			return n.checked_sub(1).and_then(|n| tabs.nth(n)).map(|t| t.id);
+		if let Ok(n) = spec.parse::<u64>() {
+			let at = usize::try_from(n).ok().and_then(|n| n.checked_sub(1));
+			return at
+				.and_then(|at| tabs.nth(at))
+				.or_else(|| self.tabs.iter().find(|t| t.id == n && t.space == space))
+				.map(|t| t.id);
 		}
 		let word = spec.to_lowercase();
 		tabs
 			.into_iter()
 			.find(|t| self.tab_title(t).to_lowercase().contains(&word))
 			.map(|t| t.id)
+	}
+
+	/// Why no tab of session `space` answers `spec` (a tab id or a
+	/// [`Self::find_tab`] spec), for an error a script or Carly retries
+	/// from: the tab holding `spec` when it is a block's id, the session of
+	/// the tab it names when that is another, else the session's tabs.
+	pub fn no_tab(&self, spec: &str, space: u64) -> String {
+		let why = format!("unknown tab {spec} in session {space}");
+		let id = spec.trim().parse::<u64>().ok();
+		if let Some(at) = id.and_then(|id| self.tab_of(id)) {
+			return format!("{why}: {spec} is a block, in tab {}", self.tabs[at].id);
+		}
+		if let Some(tab) = id.and_then(|id| self.tab_by_id(id)) {
+			return format!("{why}: it is a tab of session {}", tab.space);
+		}
+		let tabs = self
+			.tabs
+			.iter()
+			.filter(|t| t.space == space)
+			.enumerate()
+			.map(|(n, t)| format!("{} [{}] \"{}\"", n + 1, t.id, self.tab_title(t)))
+			.collect::<Vec<_>>();
+		format!("{why}; its tabs: {}", tabs.join(", "))
+	}
+
+	/// Why no open or parked block answers `spec` ([`Self::resolve`]), for
+	/// an error a script or Carly retries from: the blocks of the tab whose
+	/// id `spec` is, since a window outline lists tab ids beside block ids.
+	pub fn no_block(&self, spec: &str) -> String {
+		let why = format!("unknown block {spec}");
+		let Some(tab) = spec
+			.trim()
+			.parse::<u64>()
+			.ok()
+			.and_then(|id| self.tab_by_id(id))
+		else {
+			return why;
+		};
+		let blocks = tab.blocks().iter().map(u64::to_string).collect::<Vec<_>>();
+		format!("{why}: {spec} is a tab, holding blocks {}", blocks.join(", "))
 	}
 
 	/// Finds a session by id, exact name, then case-insensitive name.
@@ -488,7 +533,7 @@ impl Session {
 		for group in &spec.tabs {
 			if let Some(id) = group.tab {
 				let Some(tab) = self.tabs.iter().find(|t| t.id == id && t.space == space) else {
-					return Err(format!("unknown tab {id} in session {space}"));
+					return Err(self.no_tab(&id.to_string(), space));
 				};
 				if !targets.insert(tab.id) {
 					return Err(format!("tab {id} occurs in two groups"));
@@ -496,7 +541,7 @@ impl Session {
 			}
 			for &id in &group.blocks {
 				if self.tab_of(id).is_none() && !self.parked(id) {
-					return Err(format!("unknown block {id}"));
+					return Err(self.no_block(&id.to_string()));
 				}
 				if !named.insert(id) {
 					return Err(format!("block {id} occurs in two groups"));
@@ -920,6 +965,8 @@ mod tests {
 		assert_eq!(s.find_tab("LOGS", home), Some(s.tabs[0].id));
 		assert_eq!(s.find_tab("0", home), None);
 		assert_eq!(s.find_tab("4", home), None);
+		let last = s.tabs[2].id;
+		assert_eq!(s.find_tab(&last.to_string(), home), Some(last), "a tab's id as text");
 		let other = s.new_space(Some(String::from("HOME")));
 		s.rename_space(home, String::from("home"));
 		assert_eq!(s.find_space("HOME"), Some(other));

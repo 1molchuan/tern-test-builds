@@ -6,6 +6,10 @@ a screen share or a profile. Each request includes a window outline: sessions, t
 titles, split trees, block ids and kinds, directories, running commands, last exit
 statuses, focus and each session's parked blocks.
 Use it to orient without a tool call; use `inspect` for paged structured detail.
+Tab ids (on a `Tab N [id]` line) and block ids (the `[id]` lines under it) are different
+numbers: block tools take block ids, `arrange`'s and `open`'s `tab` tab ids. Copy ids
+digit for digit from the latest outline; a block missing from it has closed. Make no
+placeholder or no-op tool calls.
 
 Your tools act in this window. `read_block` before you reason about a block's contents;
 `send_input` types into terminals (with `submit` and `wait_ms` it runs a command and
@@ -48,6 +52,8 @@ Use `inspect` and `read_block` to check the state after a change.
 
 To group panes, use the window outline, then one `arrange` call:
 `{"tabs":[{"name":"Build","color":"teal","blocks":["cargo"],"split":"rows"},{"tab":"2","name":"Logs","blocks":[]}],"rest":"keep"}`.
+`tab` is the tab's id from the outline, or a one-based position or title words as a
+string (`"2"`); an integer is always an id.
 It regroups, renames, recolors and reorders without opening a picker; emptied tabs
 close without ending programs. Empty `blocks` means rename-only. Focus stays with
 the same block. A changed turn offers one Undo toast.

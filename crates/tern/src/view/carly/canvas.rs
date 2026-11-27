@@ -158,20 +158,20 @@ const EDIT_GUIDE: &str =
 	 (lists of ids, each moved as one) `gap` apart (default 40) from the top-left `x`, `y` \
 	 (default: where they start): `axis` horizontal|vertical makes a row or column lined up across \
 	 it at `edge` (top|middle|bottom, left|center|right; default the middle), or `cols` fills a \
-	 grid row by row, each centered in its cell.\n- look (`look` clean|mono|sketch), paper \
-	 (`paper` dots|grid|lines|none), show (`ids`, or x, y, w, h: moves the user's view there; \
-	 place new shapes inside canvas_read's `view` or show them).\nDiagrams: lay out each tier as a \
-	 row, then stack the tiers with layout `groups` and `axis` vertical. A panel behind a tier is \
-	 a rect sent `order` back, its caption the rect's own `text` with `valign` top and `align` \
-	 left. Leave a gap between shapes an arrow joins.\nStyle fields: `color` and `fill` take \
-	 palette names that follow the light or dark theme (ink, red, orange, yellow, green, emerald, \
-	 cyan, sky, blue, violet, pink, indigo, slate, light slate, pale slate, paper) or #rrggbb \
-	 (fill \"none\" clears it); `width` (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` \
-	 0-1, `font_size`, `align` left|center|right, `valign` top|middle|bottom, `bold`, `italic`, \
-	 `underline`, `size` (ink diameter), `start_head`, `end_head` \
-	 none|open|filled|bar|dot|diamond, `route` straight|curve|elbow. Locked shapes refuse edits \
-	 until unlocked. Answers with the refs, the shapes touched as canvas_read lists them, those \
-	 removed, and notes on style fields no shape took and on arrows whose shapes touch.";
+	 grid row by row, each centered in its cell.\n- look (`look` clean|mono|sketch) and paper \
+	 (`paper` dots|grid|lines|none), two separate edits; show (`ids`, or x, y, w, h: moves the \
+	 user's view there; place new shapes inside canvas_read's `view` or show them).\nDiagrams: lay \
+	 out each tier as a row, then stack the tiers with layout `groups` and `axis` vertical. A \
+	 panel behind a tier is a rect sent `order` back, its caption the rect's own `text` with \
+	 `valign` top and `align` left. Leave a gap between shapes an arrow joins.\nStyle fields: \
+	 `color` and `fill` take palette names that follow the light or dark theme (ink, red, orange, \
+	 yellow, green, emerald, cyan, sky, blue, violet, pink, indigo, slate, light slate, pale \
+	 slate, paper) or #rrggbb (fill \"none\" clears it); `width` (outline, 0.5-32), `dash` \
+	 solid|dashed|dotted, `opacity` 0-1, `font_size`, `align` left|center|right, `valign` \
+	 top|middle|bottom, `bold`, `italic`, `underline`, `size` (ink diameter), `start_head`, \
+	 `end_head` none|open|filled|bar|dot|diamond, `route` straight|curve|elbow. Locked shapes \
+	 refuse edits until unlocked. Answers with the refs, the shapes touched as canvas_read lists \
+	 them, those removed, and notes on style fields no shape took and on arrows whose shapes touch.";
 
 /// The schema of one `canvas_edit` edit.
 fn edit_schema(ids: &Value) -> Value {
@@ -259,7 +259,7 @@ fn target(app: &Tern, args: &Value) -> Result<u64, String> {
 		let id = app
 			.session
 			.resolve(&spec)
-			.ok_or_else(|| format!("No block is called `{spec}`."))?;
+			.ok_or_else(|| app.session.no_block(&spec))?;
 		Some(id)
 	};
 	script::block(app, pane)

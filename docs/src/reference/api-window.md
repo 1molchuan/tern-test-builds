@@ -1435,8 +1435,8 @@ end
 
 `sessions()` returns `{id, name, current, locked, tabs}` for every session.
 `find_session` matches an id, then an exact name, then the name ignoring case.
-`find_tab` matches a one-based position or title words within the given
-session (default current); `tab_of` includes floating blocks. Unknown matches
+`find_tab` matches a one-based position, then a tab id, then title words
+within the given session (default current); `tab_of` includes floating blocks. Unknown matches
 return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
 `position` and focused `pane`; all four participate in chrome cache invalidation.
 
@@ -1988,7 +1988,8 @@ block elsewhere, `move`, `move_to_tab`, `move_to_new_tab`, `float` with `over`,
 `parked = true` and no `tab`.
 
 `even` equalizes splits by tab id. `name_tab` clears the explicit title for
-nil/blank; `color_tab` clears for nil; `order_tab` uses a one-based session
+nil/blank; `color_tab` clears for nil; both raise for a tab that does not
+exist, naming the session's tabs. `order_tab` uses a one-based session
 position. `rename_session` refuses a blank name or unknown session.
 `snapshot` captures trees, floats, names, colors, order and parked panes, not
 programs.

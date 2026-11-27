@@ -112,7 +112,12 @@ impl UserData for CxProxy {
 			let method_name = Rc::clone(&name);
 			let method = lua.create_function(move |lua, mut args: MultiValue| {
 				let Some(Value::UserData(receiver)) = args.pop_front() else {
-					return Err(mlua::Error::runtime("cx methods need their context receiver"));
+					let path =
+						domain.map_or_else(|| String::from("cx"), |domain| format!("cx.{domain}"));
+					return Err(mlua::Error::runtime(format!(
+						"call {path}:{method_name}(…) with a colon; {path}.{method_name}(…) passes no \
+						 context"
+					)));
 				};
 				let receiver = receiver.borrow::<Self>()?;
 				if receiver.domain != domain {

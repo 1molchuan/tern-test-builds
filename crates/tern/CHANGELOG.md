@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 - Buttons show their shortcut as a quiet hint after the label instead of a boxed keycap, and destructive buttons drop their red outline
 - Dock layout places widgets beside the window controls and widens the dock. Switch tools and one black panel glides between them, joined to the active button.
+- Plugins' `cx.layout:name_tab` and `color_tab` raise an error for a tab that doesn't exist instead of doing nothing, and `cx.session:find_tab` also finds a tab by its id
 
 #### omp & agent chats
 
@@ -60,6 +61,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - Carly no longer keeps listening and answering while her microphone shows off and she is closed, after a new conversation or model change mid-talk
+- Carly no longer fails to regroup tabs she names by the id she sees, and no longer says she renamed a tab that had already closed
 
 ### Removed
 
