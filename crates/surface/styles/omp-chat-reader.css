@@ -1470,6 +1470,14 @@
 .sf-chat-reader [data-role='omp.composer.send'] {
 	margin-left: auto;
 }
+/* dictation as tall as the send disc beside it */
+.sf-chat-reader .sf-row[data-role='omp.composer.dictation'] {
+	min-width: 32px;
+	height: 32px;
+	&:is([data-tone='error'], [data-tone='pending']) {
+		padding: 0 14px 0 12px;
+	}
+}
 .sf-chat-reader [data-role='omp.composer.send'] .kbd {
 	width: 32px;
 	min-width: 32px;

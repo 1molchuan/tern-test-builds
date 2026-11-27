@@ -857,6 +857,67 @@
 [data-role='omp.composer.usage'][data-tone='error'] {
 	color: var(--bad);
 }
+/* Dictation (omp's composer microphone, `dictation.toggle`): the mic as a bare icon; while it
+   records a red capsule holding a filled stop square, the voice as a wave and the time recorded
+   (omp sends the wave and the clock natively, `Recording · Stop` to terminals); while it starts
+   or transcribes, its spinner on a quiet capsule */
+.sf-row[data-role='omp.composer.dictation'] {
+	flex: none;
+	justify-content: center;
+	gap: 7px;
+	min-width: 24px;
+	height: 24px;
+	padding: 0 4px;
+	border-radius: 999px;
+	font: 500 12px/1 var(--sans);
+	color: var(--t3);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		color: var(--t1);
+		background: var(--l1);
+		transition:
+			background-color 0s,
+			color 0s;
+	}
+	&:is([data-tone='error'], [data-tone='pending']) {
+		padding: 0 11px 0 9px;
+	}
+	&[data-tone='error'] {
+		color: var(--bad);
+		background: rgb(from var(--bad) r g b/10%);
+		&:hover {
+			background: rgb(from var(--bad) r g b/16%);
+		}
+		/* the stop square, filled */
+		> .sf-icon {
+			width: 9px;
+			height: 9px;
+			border-radius: 2px;
+			background: currentColor;
+			> * {
+				display: none;
+			}
+		}
+	}
+	&[data-tone='pending'] {
+		color: var(--t2);
+		background: var(--l1);
+	}
+	> .sf-meter {
+		flex: none;
+		width: 56px;
+	}
+	.sf-mt-wave {
+		min-width: 0;
+	}
+	> .sf-elapsed {
+		min-width: 4ch;
+		font: 500 11.5px/1 var(--tv-font, var(--mono));
+		font-variant-numeric: tabular-nums;
+	}
+}
 /* Send keycap, or Stop while a turn runs. Cancellation is visible on the first frame. The
    tint lands with the pointer and eases away; a press dips the button on the same frame
    (`scale`: the bar's fold keeps `transform`) and the release pushes back */
