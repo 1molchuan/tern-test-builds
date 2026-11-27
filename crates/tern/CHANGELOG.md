@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `actions.outside` fires for a modal overlay's own nodes, so a press on its backdrop can close it
+- Esc closes a plugin canvas opened as a glimpse, and the glimpse takes the keys when it opens
 
 #### Remote
 

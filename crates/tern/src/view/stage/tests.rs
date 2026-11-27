@@ -75,9 +75,10 @@ fn deliver(app: &mut Tern) {
 	Ui::dispatch_pending(app);
 }
 
+/// A window with the native canvas Lua `code` opens (run as Carly), drawn,
+/// and that canvas's pane.
 #[cfg(desktop)]
-#[test]
-fn canvas_actions_are_delivered_without_a_layout_pass() {
+fn canvas(code: &str) -> (Tern, u64) {
 	use stencil_plugins::catalog::CANVAS;
 
 	use crate::view::carly::{lua, tools::Outcome};
@@ -91,15 +92,10 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	let call = stencil_carly::Call {
-		id:     String::from("canvas-click"),
+		id:     String::from("canvas"),
 		name:   String::from("lua"),
 		origin: stencil_carly::Origin::User,
-		args:   serde_json::json!({"code": r#"
-			return cx.canvas:open {
-				title = "CI", about = "Retry checks CI status.",
-				view = tern.ui.node("badge", {text = "Retry", actions = {click = "retry"}}),
-			}
-		"#}),
+		args:   serde_json::json!({ "code": code }),
 	};
 	let mut outcome = lua::run(&mut app, &call);
 	// A hang guard: a loaded run can take seconds.
@@ -136,6 +132,20 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 	fit(&mut app);
 	app.ui.update(1000.0);
 	deliver(&mut app);
+	(app, pane)
+}
+
+#[cfg(desktop)]
+#[test]
+fn canvas_actions_are_delivered_without_a_layout_pass() {
+	let (mut app, pane) = canvas(
+		r#"
+			return cx.canvas:open {
+				title = "CI", about = "Retry checks CI status.",
+				view = tern.ui.node("badge", {text = "Retry", actions = {click = "retry"}}),
+			}
+		"#,
+	);
 	assert_eq!(
 		crate::plugins::cx::canvas::metadata(&app.session, pane)
 			.expect("native replica has metadata")
@@ -173,6 +183,33 @@ fn canvas_actions_are_delivered_without_a_layout_pass() {
 		.expect("the Action fallback was queued");
 	assert!(action.text.contains("[canvas action]"));
 	assert!(action.text.contains("Retry checks CI status."));
+}
+
+/// A canvas opened as a glimpse takes the keys, and Esc closes it, as its
+/// footer says and as it closes a file glimpse.
+#[cfg(desktop)]
+#[test]
+fn escape_closes_a_canvas_glimpse() {
+	let (mut app, pane) = canvas(
+		r#"
+			return cx.canvas:open {
+				title = "Test", how = "glimpse",
+				view = tern.ui.node("badge", {text = "Retry"}),
+			}
+		"#,
+	);
+	app.render();
+	deliver(&mut app);
+	assert_eq!(app.session.glimpse().map(|g| g.pane), Some(pane), "the canvas is a glimpse");
+	assert_eq!(app.session.focus_id(), Some(pane), "the glimpse has the keys");
+	Ui::handle_input(&mut app, InputEvent::KeyDown {
+		key:      Key::Escape,
+		mods:     Modifiers::default(),
+		repeat:   false,
+		physical: Default::default(),
+	});
+	deliver(&mut app);
+	assert!(app.session.glimpse().is_none(), "Esc closed the glimpse");
 }
 
 #[test]

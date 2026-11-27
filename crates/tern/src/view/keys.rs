@@ -659,12 +659,15 @@ pub fn binds(press: &KeyPress, action: &Action) -> bool {
 
 /// Whether a focused grid hands a plain Escape to the app because its pane
 /// shows a surface popover (omp's todo list), which the Escape closes
-/// ([`dismiss_chrome`]) instead of interrupting the program, or a tab or
-/// session is being dragged, which it puts back.
+/// ([`dismiss_chrome`]) instead of interrupting the program, a tab or
+/// session is being dragged, which it puts back, or it is a canvas shown as
+/// the glimpse, which reads no keys and closes as a file glimpse does.
 pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
 	matches!(press.key, Key::Escape)
 		&& press.mods == Modifiers::default()
-		&& (super::surface::popover_open(app) || super::tabdrag::lifted(app))
+		&& (super::surface::popover_open(app)
+			|| super::tabdrag::lifted(app)
+			|| super::glimpse::canvas_focused(app))
 }
 
 /// Whether a focused file view hands `press` to the app

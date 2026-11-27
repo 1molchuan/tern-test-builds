@@ -238,6 +238,19 @@ pub fn escape(app: &mut Tern) -> bool {
 	true
 }
 
+/// Whether the keys are in a canvas shown as the glimpse: a canvas reads
+/// no keys, so its grid hands Esc on to close it ([`escape`]).
+pub fn canvas_focused(app: &Tern) -> bool {
+	let s = &app.session;
+	s.glimpse().is_some_and(|g| {
+		s.focus_id() == Some(g.pane)
+			&& s
+				.pane(g.pane)
+				.and_then(|p| p.plugin.as_ref())
+				.is_some_and(|p| p.kind == stencil_plugins::catalog::CANVAS)
+	})
+}
+
 /// Keeps the glimpse where `how` says ([`Session::keep_glimpse`]): its
 /// header's Keep beside and New tab, and the picture-in-picture button.
 ///

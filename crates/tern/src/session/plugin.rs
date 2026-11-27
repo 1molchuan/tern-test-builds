@@ -172,8 +172,12 @@ impl Session {
 			},
 			Where::Split(..) => self.open_beside(focus, id),
 			Where::Over(target) => self.open_over(target, id),
+			// A glimpse takes the keys, as a file glimpse and every other
+			// placement does.
 			Where::Glimpse => {
-				if self.open_glimpse(id).is_none() {
+				if self.open_glimpse(id).is_some() {
+					self.focus(id);
+				} else {
 					self.open_beside(None, id);
 				}
 			},
