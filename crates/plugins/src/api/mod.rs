@@ -38,6 +38,8 @@ pub(crate) mod kv;
 mod log;
 mod parse;
 pub(crate) mod process;
+#[cfg(all(unix, hosts))]
+pub use process::set_login_path;
 mod sha256;
 pub(crate) mod timer;
 mod ui;

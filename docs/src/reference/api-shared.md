@@ -426,7 +426,7 @@ status, not an await error.
 
 | Parameter | Type | Meaning |
 | --- | --- | --- |
-| `argv` | `{ string }` | Program and arguments; the program is looked up on `PATH` |
+| `argv` | `{ string }` | Program and arguments; the program is looked up on `PATH` (below) |
 | `opts` | `ProcessOptions?` | May be omitted entirely: `run(argv, cb)` |
 | `cb` | function | Receives the result; in the window context also a fresh window `cx` |
 
@@ -448,6 +448,12 @@ Every process also gets `TERN_PLUGIN_DATA` set to `tern.plugin.data`. In
 the window context it also gets `TERN_WINDOW_KEY` set to the window's key
 ([`cx:window_key()`](api-window.md#window-cx)), so `tern …` commands it
 runs work on that window's sessions; `opts.env` can override either.
+
+On macOS and Linux a process runs with the `PATH` the user's login shell
+builds, and its program is looked up there, as a terminal's prompt finds it:
+a Tern started from the Dock or a desktop launcher otherwise has only the
+system's. `PATH` in `opts.env` replaces it; when the login shell gives no
+answer, a process keeps Tern's own `PATH`. `tern.process.spawn` does the same.
 
 Raises at the call:
 

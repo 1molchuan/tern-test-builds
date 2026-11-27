@@ -12,8 +12,15 @@
 //! event instead. A spawned child's output waits for its VM in a backlog
 //! ([`super::backlog`]): past it the child's readers stop, so its writes
 //! block, until the VM takes what waits.
+//!
+//! On macOS and Linux a child runs with, and its program is found on, the
+//! login shell's `PATH` once the app has said where that comes from
+//! ([`set_login_path`]): an app started from the Dock has only the
+//! system's, where the user's tools (Homebrew's, a toolchain's) are not.
 
 use std::rc::Rc;
+#[cfg(all(unix, hosts))]
+use std::{ffi::OsStr, sync::OnceLock};
 #[cfg(hosts)]
 use std::{rc::Weak, sync::Arc, time::Instant};
 
@@ -48,6 +55,29 @@ const LINE: usize = 16 << 20;
 /// piece).
 #[cfg(hosts)]
 const READ: usize = 64 << 10;
+
+/// Where children find programs: the login shell's `PATH`
+/// ([`set_login_path`]).
+#[cfg(all(unix, hosts))]
+static LOGIN_PATH: OnceLock<fn() -> Option<&'static str>> = OnceLock::new();
+
+/// Has `tern.process` children run with the login shell's `PATH`.
+///
+/// They find programs as a terminal's prompt does, instead of on this
+/// process's `PATH`. `login` returns that `PATH`, `None` while it is unknown
+/// (children then keep this process's); it may wait for the login shell
+/// once. Set once, as the process starts; later calls are ignored.
+#[cfg(all(unix, hosts))]
+pub fn set_login_path(login: fn() -> Option<&'static str>) {
+	let _ = LOGIN_PATH.set(login);
+}
+
+/// The login shell's `PATH` ([`set_login_path`]), for a child whose own
+/// variables set none.
+#[cfg(all(unix, hosts))]
+fn login_path() -> Option<&'static str> {
+	LOGIN_PATH.get().and_then(|login| login())
+}
 
 /// Installs `tern.process`.
 pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
@@ -148,26 +178,51 @@ fn command(
 	let (program, args) = argv
 		.split_first()
 		.ok_or_else(|| mlua::Error::runtime(format!("{call}: argv is empty")))?;
+	let (cwd, vars) = match opts {
+		Some(opts) => (opts.get::<Option<String>>("cwd")?, opts.get::<Option<Table>>("env")?),
+		None => (None, None),
+	};
+	let process_env = state.process_env.borrow();
 	let mut cmd = Command::new(program);
+	#[cfg(unix)]
+	{
+		let sets_path = process_env.iter().any(|(key, _)| key == "PATH")
+			|| vars
+				.as_ref()
+				.map(|vars| vars.contains_key("PATH"))
+				.transpose()?
+				.unwrap_or_default();
+		if !sets_path && let Some(path) = login_path() {
+			// Found here so std can `posix_spawn` it: a bare name under a
+			// replaced `PATH` makes it fork the whole process instead.
+			let found = (!program.contains('/'))
+				.then(|| stencil_os::path::which(program, OsStr::new(path), None))
+				.flatten();
+			if let Some(found) = found {
+				use std::os::unix::process::CommandExt as _;
+
+				cmd = Command::new(found);
+				cmd.arg0(program);
+			}
+			cmd.env("PATH", path);
+		}
+	}
 	// No console window (or Windows Terminal tab) per child from GUI `tern.exe`.
 	stencil_sys::console::windowless(&mut cmd);
 	cmd.args(args)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
-	cmd.current_dir(&state.dir);
-	for (name, value) in state.process_env.borrow().iter() {
-		cmd.env(name, value);
-	}
-	if let Some(opts) = opts {
-		if let Some(cwd) = opts.get::<Option<String>>("cwd")? {
-			cmd.current_dir(state.resolve(&cwd));
-		}
-		if let Some(env) = opts.get::<Option<Table>>("env")? {
-			for pair in env.pairs::<String, String>() {
-				let (k, v) = pair?;
-				cmd.env(k, v);
-			}
+	match cwd {
+		Some(cwd) => cmd.current_dir(state.resolve(&cwd)),
+		None => cmd.current_dir(&state.dir),
+	};
+	cmd.envs(process_env.iter().map(|(key, value)| (key, value)));
+	drop(process_env);
+	if let Some(vars) = vars {
+		for pair in vars.pairs::<String, String>() {
+			let (key, value) = pair?;
+			cmd.env(key, value);
 		}
 	}
 	cmd.env("TERN_PLUGIN_DATA", &state.data);

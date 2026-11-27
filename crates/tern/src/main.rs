@@ -191,6 +191,10 @@ fn main() -> ExitCode {
 		stencil_login::env::shell_path,
 		stencil_login::env::fallback_path,
 	);
+	// Plugins' and Carly's programs (`tern.process`) start on the login
+	// shell's `PATH` too.
+	#[cfg(all(unix, hosts))]
+	stencil_plugins::api::set_login_path(stencil_login::env::shell_path);
 	#[cfg(windows)]
 	{
 		let launcher = std::env::var_os(LAUNCHER_ENV);
@@ -304,6 +308,13 @@ fn main() -> ExitCode {
 			}
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
+			// The window's plugins and Carly start programs on the login
+			// shell's `PATH` (above): have it asked while the window opens, so
+			// the first of them need not wait for it on the UI thread.
+			#[cfg(any(target_os = "macos", target_os = "linux"))]
+			if command.as_deref().is_none_or(|cmd| !is_command_line(cmd)) {
+				stencil_login::env::warm();
+			}
 			stencil_tern::view::app::main()
 		},
 	};
