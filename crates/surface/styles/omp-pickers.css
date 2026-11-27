@@ -119,7 +119,9 @@
    of the composer's width (`--pk-w`) and at most 380px tall, puts the left edge on the composer's (`--pk-left`), the bottom edge over its top
    (`--pk-edge`, from the layer's bottom) and caps the height at the room above it (`--pk-room`); with too little room
    above it drops from the composer's bottom instead (`.drop`, `--pk-edge` from the layer's top), and with too little
-   on either side it rises from inside the composer's bottom edge, over the composer */
+   on either side it rises from inside the composer's bottom edge, over the composer. A sheet at the caret
+   (`anchor: {caret}`: the `@` palette) sits by the caret's line instead: 4px under it while it fits there, else
+   4px over it, its left edge 16px left of the caret */
 .sf-picker.sz-md.at-composer .pk-sheet {
 	position: absolute;
 	left: var(--pk-left, 8px);
@@ -158,6 +160,157 @@
 }
 .sf-picker.sq-none:not(.ph) .pk-head {
 	display: none;
+}
+/* ---------- tiles (`layout: "tiles"`): the items left to right in a sheet as wide as they are, each
+   its icon and label; picker.rs's fit swaps the labels for the short names (.tf-short), then drops
+   both for the icons alone (.tf-icon) while the tiles overflow. The lit tile (`selected`), or the
+   one under the pointer, writes its short name and detail on the line under them, which never
+   widens the sheet */
+.sf-picker.lay-tiles :is(.pk-list, .pk-colhead, .pk-state),
+.sf-picker:not(.lay-tiles) :is(.pk-tiles, .pk-tdesc) {
+	display: none;
+}
+.sf-picker.lay-tiles .pk-sheet,
+.sf-picker.sz-md.lay-tiles.at-composer .pk-sheet {
+	width: max-content;
+	min-width: 300px;
+	max-width: calc(100% - 16px);
+	height: auto;
+}
+/* the sheet is as tall as its tiles and line: no part flexes to a height it lacks */
+.sf-picker.lay-tiles .pk-sheet :is(.pk-body, .pk-main) {
+	flex: none;
+}
+.sf-picker.lay-tiles .pk-sheet .pk-center {
+	flex: 1 1 auto;
+}
+.sf-picker.lay-tiles .pk-main {
+	position: relative;
+	padding-bottom: 34px;
+}
+.pk-tiles {
+	display: flex;
+	gap: 2px;
+	padding: 6px 6px 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.pk-cell {
+	/* the tile's hue: its icon, its tint when lit */
+	--pk-c: var(--t2);
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	height: 32px;
+	padding: 0 12px 0 10px;
+	border-radius: 8px;
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+	color: var(--t2);
+	transition:
+		background-color 0.12s var(--ease),
+		color 0.12s var(--ease),
+		box-shadow 0.12s var(--ease);
+	.ico {
+		width: 15px;
+		height: 15px;
+		color: var(--pk-c);
+		opacity: 0.72;
+		transition: opacity 0.12s var(--ease);
+	}
+	&.hot {
+		color: var(--t1);
+		background: var(--l1);
+		.ico {
+			opacity: 1;
+		}
+	}
+	&.sel {
+		color: var(--t1);
+		background: rgb(from var(--pk-c) r g b/12%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--pk-c) r g b/30%);
+		.ico {
+			opacity: 1;
+		}
+		.pk-cell-n {
+			color: var(--t3);
+		}
+	}
+	&.off {
+		opacity: 0.45;
+	}
+}
+.pk-cell-s {
+	display: none;
+	font: 500 12px/1 var(--mono);
+}
+.pk-cell-n {
+	font: 11px/1 var(--mono);
+	color: var(--t4);
+}
+.sf-picker.tf-short .pk-cell-l,
+.sf-picker.tf-icon :is(.pk-cell-l, .pk-cell-n) {
+	display: none;
+}
+.sf-picker.tf-short .pk-cell-s {
+	display: inline;
+}
+.sf-picker.tf-icon .pk-cell {
+	padding: 0 9px;
+}
+.pk-tdesc {
+	--pk-c: var(--t2);
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 34px;
+	padding: 0 16px 2px;
+	font-size: 12.5px;
+	color: var(--t3);
+	white-space: nowrap;
+	.k {
+		flex: none;
+		font: 600 12px/1 var(--mono);
+		color: var(--pk-c);
+	}
+	.d {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+/* omp's mention categories, each tile and its line in the hue the terminal draws that category in */
+.sf-picker[data-role='omp.mention-picker'] :is(.pk-cell, .pk-tdesc) {
+	&[data-icon='file'] {
+		--pk-c: var(--omp-statusLinePath, var(--sf-c-path));
+	}
+	&[data-icon='cpu'] {
+		--pk-c: var(--omp-statusLineModel, var(--sf-c-accent));
+	}
+	&[data-icon='users'] {
+		--pk-c: var(--omp-statusLineSubagents, var(--sf-c-info));
+	}
+	&[data-icon='message'] {
+		--pk-c: var(--omp-customMessageLabel, var(--sf-c-accent));
+	}
+	&[data-icon='branch'] {
+		--pk-c: var(--omp-statusLineGitClean, var(--sf-c-success));
+	}
+	&:is([data-icon='merge'], [data-icon='info']) {
+		--pk-c: var(--omp-success, var(--sf-c-success));
+	}
+	&[data-icon='plug'] {
+		--pk-c: var(--omp-syntaxType, var(--sf-c-info));
+	}
+	&[data-icon='laptop'] {
+		--pk-c: var(--omp-mdLink, var(--sf-c-link));
+	}
 }
 .sf-picker.sz-screen {
 	position: relative;

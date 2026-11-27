@@ -24,8 +24,15 @@
 //!
 //! Without a `title` the head is the icon and the search alone. An `md`
 //! sheet with `anchor: "composer"` rises from the program's composer, drops
-//! under it, or covers it when neither side has room (the fit places it,
-//! [`Rise`]); `scopeStyle: "rail"` draws the scopes as an icon rail.
+//! under it, or covers it when neither side has room; with `anchor: {caret}`
+//! it sits by that editor's caret line (the fit places both, [`Rise`]);
+//! `scopeStyle: "rail"` draws the scopes as an icon rail.
+//!
+//! `layout: "tiles"` draws the items left to right as tiles instead of the
+//! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
+//! short name and `detail` on a line under them (`div.pk-tdesc`); the fit
+//! drops the labels for the short names (the first column's facts), then
+//! those for the icons alone, while the tiles overflow ([`TileFace`]).
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
 //! heights per layout and are the keyed items of an engine virtual container
@@ -45,7 +52,8 @@
 //! [div.pk-scopes(role=tablist), div.pk-center >
 //! [div.pk-main > [div.pk-tabs, div.pk-colhead, div.pk-list > [div.pk-sticky,
 //! div.pk-scroll > div.pk-rows(role=listbox) > [div.pk-selbar,
-//! div.pk-confirm, div.pk-row…]], div.pk-state], div.pk-pv >
+//! div.pk-confirm, div.pk-row…]], div.pk-tiles(role=listbox) >
+//! div.pk-cell[.sel][.hot]…, div.pk-tdesc, div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-level,
 //! div.pk-bar]]`.
 //!
@@ -67,6 +75,7 @@ use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui,
 	css::{Length, Property as P, TransformFn},
 	gfx,
+	placement::{Side, place},
 };
 
 use crate::{
@@ -106,6 +115,11 @@ const RISE_MIN_W: f32 = 520.0;
 /// The tallest a sheet rising from the composer gets (px), as
 /// `omp-pickers.css` caps it.
 const RISE_MAX_H: f32 = 380.0;
+/// How far under (or over) the caret's line a sheet anchored at the caret
+/// sits, and how far left of the caret it starts, so its rows' text starts
+/// near the token being typed (px).
+const CARET_GAP: f32 = 4.0;
+const CARET_INSET: f32 = 16.0;
 /// The least height (px) a side of the composer must offer a sheet taller
 /// than that before it covers the composer instead ([`Toward::Over`]): the
 /// head, the footer and about five rows.
@@ -140,14 +154,19 @@ enum Layout {
 	Cards,
 	Timeline,
 	Tree,
+	/// The items left to right as tiles, not rows (`div.pk-tiles`).
+	Tiles,
 }
 
 impl Layout {
+	const ALL: [Self; 5] = [Self::Rows, Self::Cards, Self::Timeline, Self::Tree, Self::Tiles];
+
 	fn parse(s: Option<&str>) -> Self {
 		match s {
 			Some("cards") => Self::Cards,
 			Some("timeline") => Self::Timeline,
 			Some("tree") => Self::Tree,
+			Some("tiles") => Self::Tiles,
 			_ => Self::Rows,
 		}
 	}
@@ -158,6 +177,7 @@ impl Layout {
 			Self::Cards => "cards",
 			Self::Timeline => "timeline",
 			Self::Tree => "tree",
+			Self::Tiles => "tiles",
 		}
 	}
 
@@ -176,8 +196,9 @@ impl Layout {
 		}
 		let snug = density == Density::Snug;
 		match self {
-			Self::Rows if snug => 30.0,
-			Self::Rows => 36.0,
+			// Tiles draw no rows: the hidden list keeps the rows' heights.
+			Self::Rows | Self::Tiles if snug => 30.0,
+			Self::Rows | Self::Tiles => 36.0,
 			Self::Cards if snug => 48.0,
 			Self::Cards => 54.0,
 			Self::Timeline => {
@@ -578,6 +599,9 @@ struct Dom {
 	pv:       NodeId,
 	pv_empty: NodeId,
 	pv_slot:  NodeId,
+	/// The tiles of `layout: "tiles"`, and the line under them.
+	tiles:    NodeId,
+	tdesc:    NodeId,
 	strip:    NodeId,
 	bar:      NodeId,
 }
@@ -679,13 +703,6 @@ fn draw_query<A: 'static>(
 /// Whether the picker is modal (`modal != false`).
 pub fn is_modal(m: &Mounted) -> bool {
 	m.get::<PickerState>().is_none_or(|ps| !ps.modeless)
-}
-
-/// Whether picker `m` currently has an active `level` slider.
-pub fn has_level(m: &Mounted) -> bool {
-	m.get::<PickerState>()
-		.and_then(|ps| ps.level.as_ref())
-		.is_some_and(picker_level::Level::is_active)
 }
 
 /// The program's query in picker `m`, when it has a non-empty one: what
@@ -825,6 +842,48 @@ struct PickerState {
 	modeless:     bool,
 	/// Where the fit last put a sheet anchored to the composer.
 	placed:       Option<Rise>,
+	/// What the tiles show to fit (`layout: "tiles"`).
+	face:         TileFace,
+	/// Width (px) the tiles took with each face they overflowed with
+	/// ([`TileFace::Label`], [`TileFace::Short`]): that face comes back once
+	/// that much room is.
+	face_need:    [f32; 2],
+	/// The tile under the pointer: it lights and its line shows.
+	hot:          Option<String>,
+}
+
+/// What each tile of a `tiles` picker shows, tightest last: its label, its
+/// short name (the first column's fact), its icon alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum TileFace {
+	#[default]
+	Label,
+	Short,
+	Icon,
+}
+
+impl TileFace {
+	/// Sets the root's `tf-short`/`tf-icon` class for this face.
+	fn apply<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) {
+		ui.toggle_class(root, "tf-short", self == Self::Short);
+		ui.toggle_class(root, "tf-icon", self == Self::Icon);
+	}
+
+	const fn tighter(self) -> Option<Self> {
+		match self {
+			Self::Label => Some(Self::Short),
+			Self::Short => Some(Self::Icon),
+			Self::Icon => None,
+		}
+	}
+
+	const fn looser(self) -> Option<Self> {
+		match self {
+			Self::Label => None,
+			Self::Short => Some(Self::Label),
+			Self::Icon => Some(Self::Short),
+		}
+	}
 }
 
 /// How far a bar too narrow for its buttons is folded, in order: the
@@ -1613,6 +1672,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	ui.set_attr(selbar, "aria-hidden", "true");
 	let confirm = el(ui, rows, Tag::Div, "pk-confirm sf-hidden");
 	ui.set_attr(confirm, "role", "alertdialog");
+	let tiles = el(ui, main, Tag::Div, "pk-tiles");
+	ui.set_attr(tiles, "role", "listbox");
+	ui.set_attr(tiles, "aria-orientation", "horizontal");
+	let tdesc = el(ui, main, Tag::Div, "pk-tdesc");
+	ui.set_attr(tdesc, "aria-hidden", "true");
 	let state = el(ui, main, Tag::Div, "pk-state sf-hidden");
 	let pv = el(ui, center, Tag::Div, "pk-pv");
 	let pv_empty = text_el(ui, pv, "pk-pv-empty sf-hidden", "Nothing to preview");
@@ -1641,6 +1705,17 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let id = pid.clone();
 	cx.on(root, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {
 		click(st, ui, e, &id, root, dim);
+	});
+	let id = pid.clone();
+	cx.on(tiles, EventKind::PointerMove, move |st: &mut State, ui, e: &mut Event| {
+		let hot = hit(ui, e.target, tiles)
+			.filter(|(kind, ..)| kind == "row")
+			.map(|(_, v, _)| v);
+		hover_tile(st, ui, &id, hot);
+	});
+	let id = pid.clone();
+	cx.on(tiles, EventKind::PointerLeave, move |st: &mut State, ui, _e| {
+		hover_tile(st, ui, &id, None);
 	});
 	let id = pid;
 	cx.on(rows, EventKind::DblClick, move |st: &mut State, ui, e: &mut Event| {
@@ -1681,8 +1756,21 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		pv,
 		pv_empty,
 		pv_slot,
+		tiles,
+		tdesc,
 		strip,
 		bar,
+	}
+}
+
+/// The pointer moved onto tile `hot` (`None`: off the tiles) of picker `id`.
+fn hover_tile<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, hot: Option<String>) {
+	let Some(ps) = picker_state(st, id) else {
+		return;
+	};
+	if ps.hot != hot {
+		ps.hot = hot;
+		render::mark_tiles(ui, ps);
 	}
 }
 

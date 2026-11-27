@@ -586,19 +586,29 @@ fn edits_natively<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 }
 
 /// Whether `op` is a plain ↑/↓ while a list or inline picker is open at the
-/// caret, or Shift+←/→ while an inline picker with a `level` slider is open:
-/// the program's keys, which walk the list or step the slider.
+/// caret, Shift+←/→ while an inline picker is open, or a plain ←/→ while
+/// that picker draws `tiles`: the program's keys, which walk the list or the
+/// tiles or step the highlighted row's `level` (omp's thinking effort, shown
+/// once the first step opts in). A row with no level leaves Shift+←/→ to
+/// the program's own selection, as native editing would.
 fn lists_at_caret<A: 'static>(ui: &Ui<A>, st: &State, op: EditOp<'_>) -> bool {
 	let EditOp::Command(cmd) = op else {
 		return false;
 	};
-	if Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend)
-		&& list_at_caret(ui, st)
+	if Motion::of(cmd).is_some_and(|(m, extend)| m.is_vertical() && !extend) && list_at_caret(ui, st)
 	{
 		return true;
 	}
-	matches!(cmd, EditCommand::MoveLeft { extend: true } | EditCommand::MoveRight { extend: true })
-		&& inline_picker_has_level(ui, st)
+	let picker = inline_picker(ui, st);
+	match cmd {
+		EditCommand::MoveLeft { extend: true } | EditCommand::MoveRight { extend: true } => {
+			picker.is_some()
+		},
+		EditCommand::MoveLeft { extend: false } | EditCommand::MoveRight { extend: false } => {
+			picker.is_some_and(|el| ui.has_class(el, "lay-tiles"))
+		},
+		_ => false,
+	}
 }
 
 /// Whether an `overlay` anchored at an editor's caret (omp's autocomplete
@@ -611,14 +621,12 @@ pub(super) fn list_at_caret<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
 	})
 }
 
-/// Whether an inline picker (`.pk-inline`) with an active `level` slider is drawn.
-fn inline_picker_has_level<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
-	st.nodes.values().any(|m| {
-		m.kind == Kind::Picker
-			&& ui.contains(m.el)
-			&& ui.has_class(m.el, "pk-inline")
-			&& kinds::picker::has_level(m)
-	})
+/// The drawn inline picker's element (`.pk-inline`), if one is.
+fn inline_picker<A: 'static>(ui: &Ui<A>, st: &State) -> Option<NodeId> {
+	st.nodes
+		.values()
+		.find(|m| m.kind == Kind::Picker && ui.contains(m.el) && ui.has_class(m.el, "pk-inline"))
+		.map(|m| m.el)
 }
 
 /// Commits the IME composition the focused editor draws ([`View::compose`])

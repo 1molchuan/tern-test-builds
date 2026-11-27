@@ -1312,6 +1312,24 @@ selectable list in your own layout use [`list`](#list).
   rows need more than that room and there is more below (a composer high in a
   fresh session), it drops from the composer's bottom instead (`.drop`).
   Without a drawn composer, and on a phone, it sits as without `anchor`.
+- **At the caret.** With `anchor = { caret = "<editor id>" }` the sheet sits
+  by that editor's caret line instead, as a completion list does: its left
+  edge 16px left of the caret, its top 4px under the line while it fits
+  there, else its bottom 4px over the line. Without a drawn caret it rises
+  from the composer as above.
+- **Tiles.** `layout = "tiles"` draws the items left to right as tiles in a
+  sheet only as wide as they are (`.pk-tiles`, `.pk-cell`): each its `icon`
+  (the drawn icon's name in `data-icon`, `branch` for `git-branch`) and
+  `label`, then its other facts small and dim.
+  The first column's fact is the tile's short name: when the tiles overflow
+  the widest sheet the surface holds, the labels give way to the short names
+  (`.tf-short`), then everything but the icons (`.tf-icon`), and come back
+  once the room is. The `selected` tile is lit (`.sel`), the one under the
+  pointer lights too (`.hot`), and the line under the tiles (`.pk-tdesc`)
+  shows the hovered tile's short name and `detail`, else the selected
+  one's. A click on a tile sends `select`, as on a row. While an inline
+  (`modal = false`) tiles picker is open, ←/→ in the editor are your keys,
+  as ↑/↓ are for any inline picker.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
   button (`.narrow`) whose menu sends the same `scope` action (a `rail`
   stays), and the subtitle hides. A side preview moves below the list under 980px
@@ -1354,7 +1372,7 @@ builder.
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `size` | `"md"` \| `"lg"` \| `"screen"` | `"lg"` | Sheet size (above). Other values fall back to `"lg"` |
-| `layout` | `"rows"` \| `"cards"` \| `"timeline"` \| `"tree"` | `"rows"` | Row template. `cards` puts `detail` on its own line; `timeline` draws a node per row; `tree` draws depth guides and a disclosure chevron |
+| `layout` | `"rows"` \| `"cards"` \| `"timeline"` \| `"tree"` \| `"tiles"` | `"rows"` | Row template. `cards` puts `detail` on its own line; `timeline` draws a node per row; `tree` draws depth guides and a disclosure chevron; `tiles` draws the items left to right (above) |
 | `preview` | `"side"` \| `"below"` \| `"none"` | `"side"`, `"none"` for `md` | Where the preview pane sits |
 | `title` | Spans | none | Heading (not the common tooltip). Without it the head is the icon and the search only (`.no-title`); the sheet's accessible name is then `placeholder`, else `noun` |
 | `subtitle` | Spans | none | Second part of the heading |
@@ -1363,7 +1381,7 @@ builder.
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
-| `anchor` | `"composer"` | none | `"composer"` raises an `md` sheet out of your composer (above) |
+| `anchor` | `"composer"` \| `{ caret = string }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. Ignored on a phone |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
@@ -1518,7 +1536,8 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Target | Selector |
 | --- | --- |
 | The node | `.sf-picker`, `.sf-picker[data-id=…]`, `[data-role=…]` |
-| Size, layout, preview | `.sz-md` `.sz-lg` `.sz-screen`, `.lay-rows` `.lay-cards` `.lay-timeline` `.lay-tree`, `.pv-side` `.pv-below` `.pv-none` |
+| Size, layout, preview | `.sz-md` `.sz-lg` `.sz-screen`, `.lay-rows` `.lay-cards` `.lay-timeline` `.lay-tree` `.lay-tiles`, `.pv-side` `.pv-below` `.pv-none` |
+| Tiles | `.pk-tiles`, `.pk-cell`, `.pk-cell.sel/.hot/.off`, `.pk-cell[data-icon=…]`, `.pk-cell-ic`, `.pk-cell-l`, `.pk-cell-s`, `.pk-cell-n`, `.pk-tdesc .k/.d`, `.tf-short`, `.tf-icon` (inner, may change) |
 | Width states | `.narrow`, `.pv-below-auto`, `.pv-hide`, `.fold-esc`, `.fold-keys`, `.h0`–`.h7` (column hidden) |
 | Content states | `.no-title`, `.no-query`, `.has-cur`, `.st-loading`, `.st-error` |
 | Backdrop, sheet | `.pk-dim`, `.pk-sheet`, `.pk-sheet.f-<focus>` (inner, may change) |

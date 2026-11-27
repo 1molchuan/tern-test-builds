@@ -80,7 +80,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(root, &format!("sz-{s}"), s == size);
 	}
 	let layout = Layout::parse(p.str("layout"));
-	for l in [Layout::Rows, Layout::Cards, Layout::Timeline, Layout::Tree] {
+	for l in Layout::ALL {
 		ui.toggle_class(root, &format!("lay-{}", l.class()), l == layout);
 	}
 	let default_pv = if size == "md" { "none" } else { "side" };
@@ -141,9 +141,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.and_then(|o| o.get("caret"))
 		.and_then(Value::as_str)
 		.map(str::to_owned);
-	ps.at_composer =
-		(anchor.and_then(Value::as_str) == Some("composer") || anchor_caret.is_some())
-			&& ps.phone.is_none();
+	ps.at_composer = (anchor.and_then(Value::as_str) == Some("composer") || anchor_caret.is_some())
+		&& ps.phone.is_none();
 	ps.anchor_caret = if ps.at_composer { anchor_caret } else { None };
 	if !ps.at_composer && ps.placed.take().is_some() {
 		ui.remove_class(root, "at-composer");
@@ -420,6 +419,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		ui.add_class(dom.selbar, "sf-hidden");
 		ui.remove_attr(dom.rows, "aria-activedescendant");
+	}
+
+	if layout == Layout::Tiles
+		&& changed(&mut ps.drawn, "tiles", &json!([ps.generation, ps.selected, get("columns")]))
+	{
+		draw_tiles(ui, dom, ps);
 	}
 
 	// Confirm strip over the selected row.
@@ -760,6 +765,87 @@ fn draw_tabs<A: 'static>(ui: &mut Ui<A>, dom: Dom, tabs: &[Value], active: Optio
 		}
 	}
 	ui.toggle_class(dom.tabs, "sf-hidden", tabs.is_empty());
+}
+
+/// Draws a `tiles` picker's items left to right: each tile its icon (named
+/// in `data-icon`), label, short name (the first column's fact) and other
+/// facts, which `.tf-*` faces show or drop; then lights them
+/// ([`mark_tiles`]).
+fn draw_tiles<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &PickerState) {
+	ui.clear_children(dom.tiles);
+	for entry in &ps.entries {
+		let Entry::Item(id) = entry else { continue };
+		let Some(item) = ps.items.get(id) else {
+			continue;
+		};
+		let t = el(ui, dom.tiles, Tag::Div, "pk-cell");
+		ui.set_attr(t, "role", "option");
+		ui.set_attr(t, "data-pk", "row");
+		ui.set_attr(t, "data-v", id.clone());
+		ui.set_attr(t, "id", format!("pk-{id}"));
+		ui.toggle_class(t, "off", item.disabled.is_some());
+		set_attr_opt(ui, t, "aria-disabled", item.disabled.is_some().then_some("true"));
+		set_attr_opt(ui, t, "data-icon", item.icon.map(Icon::name));
+		set_attr_opt(ui, t, "data-tone", item.tone.as_deref());
+		if let Some(icon) = item.icon {
+			let ic = el(ui, t, Tag::Span, "pk-cell-ic");
+			chips::append_icon(ui, ic, icon);
+		}
+		let label = el(ui, t, Tag::Span, "pk-cell-l");
+		text::append(ui, label, &item.label);
+		let mut facts = ps.columns.iter().map(|c| item.fact(&c.id));
+		if let Some(Some(short)) = facts.next() {
+			let s = el(ui, t, Tag::Span, "pk-cell-s");
+			append_fact(ui, s, short);
+		}
+		for fact in facts.flatten() {
+			let n = el(ui, t, Tag::Span, "pk-cell-n");
+			append_fact(ui, n, fact);
+		}
+	}
+	mark_tiles(ui, ps);
+}
+
+/// Writes `fact` into `e`: its spans, a number compact.
+fn append_fact<A: 'static>(ui: &mut Ui<A>, e: NodeId, fact: &Fact) {
+	match fact {
+		Fact::Text(spans) => text::append(ui, e, spans),
+		Fact::Num(v) => {
+			ui.append_text(e, &compact(*v));
+		},
+	}
+}
+
+/// Lights `ps`'s selected tile (`.sel`) and the one under the pointer
+/// (`.hot`), and writes the line under the tiles for the hovered one, else
+/// the selected one: its short name, then its `detail`.
+pub(super) fn mark_tiles<A: 'static>(ui: &mut Ui<A>, ps: &PickerState) {
+	let Some(dom) = ps.dom else { return };
+	let is = |v: Option<&str>, id: Option<&String>| v.is_some() && v == id.map(String::as_str);
+	for t in ui.children(dom.tiles).to_vec() {
+		let v = ui
+			.attr(t, "data-v")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned());
+		let sel = is(v.as_deref(), ps.selected.as_ref());
+		ui.toggle_class(t, "sel", sel);
+		ui.set_attr(t, "aria-selected", if sel { "true" } else { "false" });
+		ui.toggle_class(t, "hot", is(v.as_deref(), ps.hot.as_ref()));
+	}
+	ui.clear_children(dom.tdesc);
+	let shown = ps
+		.hot
+		.iter()
+		.chain(&ps.selected)
+		.find_map(|id| ps.items.get(id));
+	set_attr_opt(ui, dom.tdesc, "data-icon", shown.and_then(|i| i.icon).map(Icon::name));
+	let Some(item) = shown else { return };
+	if let Some(short) = ps.columns.first().and_then(|c| item.fact(&c.id)) {
+		let k = el(ui, dom.tdesc, Tag::Span, "k");
+		append_fact(ui, k, short);
+	}
+	let d = el(ui, dom.tdesc, Tag::Span, "d");
+	text::append(ui, d, &item.detail);
 }
 
 /// The chip strip docked above the action bar.

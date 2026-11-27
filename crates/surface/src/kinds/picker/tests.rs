@@ -68,7 +68,8 @@ fn text_columns_grow_into_the_room_the_label_leaves() {
 fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
 	let at = |y: f32, h: f32, want: f32| {
-		Rise::beside(layer, gfx::Rect { x: 40.0, y, w: 820.0, h }, want, None)
+		let composer = gfx::Rect { x: 40.0, y, w: 820.0, h };
+		Rise::beside(layer, composer, want, Rise::width(layer, composer.w))
 	};
 	// Docked at the bottom with the transcript above: it rises over it.
 	let docked = at(460.0, 120.0, RISE_MAX_H);
@@ -86,20 +87,19 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 }
 
 #[test]
-fn caret_anchor_shifts_left_clamped_inside_composer() {
-	let layer = gfx::Size { w: 1000.0, h: 600.0 };
-	let composer = gfx::Rect { x: 40.0, y: 460.0, w: 820.0, h: 120.0 };
-	let base = Rise::beside(layer, composer, RISE_MAX_H, None);
-	let max_left = composer.x + composer.w - base.width;
-	// Caret near the middle: shifts to caret_x - 16.
-	let mid = Rise::beside(layer, composer, RISE_MAX_H, Some(200.0));
-	assert_eq!(mid.left, 184.0);
-	// Caret near left edge: clamps to composer.x.
-	let left = Rise::beside(layer, composer, RISE_MAX_H, Some(45.0));
-	assert_eq!(left.left, composer.x);
-	// Caret near right edge: clamps to composer.right() - width.
-	let right = Rise::beside(layer, composer, RISE_MAX_H, Some(840.0));
-	assert_eq!(right.left, max_left);
+fn a_caret_sheet_sits_by_the_caret_line() {
+	let layer = gfx::Size { w: 900.0, h: 600.0 };
+	let at =
+		|x: f32, y: f32| Rise::by_caret(layer, gfx::Rect { x, y, w: 1.0, h: 20.0 }, 200.0, 520.0);
+	// Room under the line: it drops 4px under it, starting 16px left of the
+	// caret.
+	let under = at(300.0, 150.0);
+	assert_eq!((under.at, under.edge, under.left), (Toward::Below, 174.0, 284.0));
+	// A line at the pane's foot: it rises, its bottom 4px over the line.
+	let over = at(300.0, 540.0);
+	assert_eq!((over.at, over.edge), (Toward::Above, 64.0));
+	// A caret near the right edge keeps the sheet inside the layer.
+	assert_eq!(at(880.0, 150.0).left, 900.0 - RISE_GAP - 520.0);
 }
 
 #[test]

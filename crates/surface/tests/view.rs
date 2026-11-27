@@ -1014,7 +1014,12 @@ fn a_long_code_block_highlights_only_what_its_rows_reach_until_scrolled() {
 fn a_code_line_growing_as_it_streams_keeps_its_colors() {
 	// A streamed file (a Write tool's preview) arrives again as its last line
 	// grows: what the line showed stays colored until the new highlight lands.
-	let line = |n: usize| (0..n).map(|i| format!("let x{i} = {i};")).collect::<Vec<_>>().join(" ");
+	let line = |n: usize| {
+		(0..n)
+			.map(|i| format!("let x{i} = {i};"))
+			.collect::<Vec<_>>()
+			.join(" ")
+	};
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "c", "k": "code", "p": {"text": line(3), "lang": "rust"}})]);
 	stencil_highlight::settle();
@@ -11753,15 +11758,99 @@ fn modeless_picker_does_not_cover_main_or_hijack_select_all() {
 	let all = EditOp::Command(EditCommand::SelectAll);
 	// SelectAll must NOT be hijacked by the modeless picker's query.
 	assert!(
-		!ui.nodes.iter().any(|(id, _)| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel")),
+		!ui.nodes
+			.iter()
+			.any(|(id, _)| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel")),
 		"picker query is not selected"
 	);
 	let _ = pane.view.edit(&mut pane.app.ui, all);
 	let ui = &pane.app.ui;
 	assert!(
-		!ui.nodes.iter().any(|(id, _)| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel")),
+		!ui.nodes
+			.iter()
+			.any(|(id, _)| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel")),
 		"modeless picker did not hijack SelectAll"
 	);
+	// Shift+←/→ reach the program with no level slider shown yet: the first
+	// step is what opts a model row into a thinking level.
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveRight { extend: true }))
+	);
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveLeft { extend: true }))
+	);
+}
+
+#[test]
+fn tiles_light_the_selected_item_and_leave_the_arrows_to_the_program() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "@", "cursor": 1}},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"modal": false,
+				"size": "md",
+				"search": "none",
+				"layout": "tiles",
+				"anchor": {"caret": "ed"},
+				"columns": [{"id": "meta"}, {"id": "right"}],
+				"items": [
+					{"id": "ns:models", "label": "Models", "detail": "Tag a model", "icon": "cpu",
+						"facts": {"meta": "@m:", "right": "25"}},
+					{"id": "ns:agents", "label": "Agents", "detail": "Tag an agent", "icon": "users",
+						"facts": {"meta": "@p2p:"}},
+				],
+				"selected": "ns:agents",
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let tiles = all(&pane, ".pk-cell");
+	let ui = &pane.app.ui;
+	let ids: Vec<String> = tiles
+		.iter()
+		.filter_map(|&t| {
+			ui.attr(t, "data-v")
+				.and_then(|v| v.text())
+				.map(|v| v.into_owned())
+		})
+		.collect();
+	assert_eq!(ids, ["ns:models", "ns:agents"], "one tile per item, in order");
+	let lit: Vec<bool> = tiles.iter().map(|&t| ui.has_class(t, "sel")).collect();
+	assert_eq!(lit, [false, true]);
+	let line = |pane: &Pane| pane.app.ui.text_content(all(pane, ".pk-tdesc")[0]);
+	assert_eq!(line(&pane), "@p2p:Tag an agent", "the lit tile's short name and detail");
+
+	// The pointer over another tile lights it and swaps the line, leaving the
+	// selection to the program.
+	let models = pane.app.ui.rect(tiles[0]).center();
+	pane.move_to(models);
+	pane.sync();
+	assert!(pane.app.ui.has_class(tiles[0], "hot"));
+	assert_eq!(line(&pane), "@m:Tag a model");
+	assert!(pane.events().is_empty(), "hovering sends nothing");
+
+	pane.click(tiles[0]);
+	let picked = pane.events();
+	assert!(
+		picked
+			.iter()
+			.any(|ev| ev["ev"] == "select" && ev["item"] == "ns:models"),
+		"a click selects the tile: {picked:?}"
+	);
+
+	// ←/→ walk the tiles: they are the program's, not the caret's.
+	let ui = &pane.app.ui;
+	for cmd in [EditCommand::MoveLeft { extend: false }, EditCommand::MoveRight { extend: false }] {
+		assert!(!pane.view.accepts(ui, EditOp::Command(cmd)));
+	}
 }
 
 #[test]
@@ -11869,14 +11958,28 @@ fn inline_picker_pills_layout_side_by_side_and_forward_navigation_and_level_keys
 		files_r.x > all_r.x,
 		"scope pills must sit side-by-side: all={all_r:?}, files={files_r:?}"
 	);
-	assert!(
-		all_r.w < 140.0,
-		"scope pill must not stretch to full sheet width: all={all_r:?}"
-	);
+	assert!(all_r.w < 140.0, "scope pill must not stretch to full sheet width: all={all_r:?}");
 
-	// ↑/↓ and Shift+←/→ (with active level slider) must NOT be swallowed by native editing.
-	assert!(!pane.view.accepts(ui, EditOp::Command(EditCommand::MoveUp { extend: false })));
-	assert!(!pane.view.accepts(ui, EditOp::Command(EditCommand::MoveDown { extend: false })));
-	assert!(!pane.view.accepts(ui, EditOp::Command(EditCommand::MoveLeft { extend: true })));
-	assert!(!pane.view.accepts(ui, EditOp::Command(EditCommand::MoveRight { extend: true })));
+	// ↑/↓ and Shift+←/→ (with active level slider) must NOT be swallowed by
+	// native editing.
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveUp { extend: false }))
+	);
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveDown { extend: false }))
+	);
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveLeft { extend: true }))
+	);
+	assert!(
+		!pane
+			.view
+			.accepts(ui, EditOp::Command(EditCommand::MoveRight { extend: true }))
+	);
 }

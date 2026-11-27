@@ -30,6 +30,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ui.flush();
 	}
 	let ps = m.state::<PickerState>();
+	let layer_w = ui.box_size(cx.st.regions[2]).w / zoom;
+	if ps.layout == Layout::Tiles {
+		fit_tiles(ui, root, dom, ps, layer_w, zoom);
+	}
 	if ps.at_composer {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		let caret = caret.filter(|&c| ui.contains(c) && ui.is_attached(c));
@@ -39,7 +43,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		} else {
 			RISE_MAX_H
 		};
-		let placed = composer.map(|c| Rise::of(ui, cx.st, c, want, caret));
+		// Tiles are as wide as they need (CSS); a list takes the width the
+		// rise gives it.
+		let tiles_w = (ps.layout == Layout::Tiles).then(|| ui.box_size(dom.sheet).w / zoom);
+		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w));
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
@@ -200,19 +207,52 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Where a sheet anchored to the composer sits, in the layer's CSS px
-/// ([`PickerState::placed`]).
+/// Folds `tiles` picker `ps`'s tiles a face tighter while they overflow the
+/// widest sheet the layer (`layer_w` CSS px wide) holds, and back looser
+/// once the room a looser face took is there ([`TileFace`]).
+fn fit_tiles<A: 'static>(
+	ui: &mut Ui<A>,
+	root: NodeId,
+	dom: Dom,
+	ps: &mut PickerState,
+	layer_w: f32,
+	zoom: f32,
+) {
+	loop {
+		let need = ui.scroll_size(dom.tiles).w / zoom;
+		let chrome = (ui.box_size(dom.sheet).w - ui.client_size(dom.tiles).w) / zoom;
+		let room = layer_w - 2.0 * RISE_GAP - chrome;
+		let next = if need > room + 0.5 {
+			let face = ps.face;
+			face
+				.tighter()
+				.inspect(|_| ps.face_need[face as usize] = need)
+		} else {
+			ps.face
+				.looser()
+				.filter(|l| room >= ps.face_need[*l as usize])
+		};
+		let Some(next) = next else { break };
+		ps.face = next;
+		next.apply(ui, root);
+		ui.flush();
+	}
+}
+
+/// Where a sheet anchored to the composer or its caret sits, in the layer's
+/// CSS px ([`PickerState::placed`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Rise {
 	/// Its left edge: the composer's ([`RISE_GAP`] in from it when covering
-	/// it), inside the layer's margins.
+	/// it) or [`CARET_INSET`] left of the caret, inside the layer's margins.
 	pub(super) left:  f32,
 	/// Its width: [`RISE_WIDTH`] of the composer's, at least [`RISE_MIN_W`],
 	/// within the layer.
 	pub(super) width: f32,
-	/// Its bottom edge's distance from the layer's bottom ([`RISE_GAP`] over
-	/// the composer's top, or over its bottom when covering it), or, dropping,
-	/// its top edge's from the layer's top (under the composer's bottom).
+	/// Its bottom edge's distance from the layer's bottom (over the
+	/// composer's top or the caret's line, or over the composer's bottom when
+	/// covering it), or, dropping, its top edge's from the layer's top (under
+	/// the composer's bottom or the caret's line).
 	pub(super) edge:  f32,
 	/// The height it may take there.
 	pub(super) room:  f32,
@@ -220,13 +260,16 @@ pub(super) struct Rise {
 	pub(super) at:    Toward,
 }
 
-/// Which way a sheet anchored to the composer goes ([`Rise::beside`]).
+/// Which way a sheet anchored to the composer goes ([`Rise::beside`],
+/// [`Rise::by_caret`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Toward {
-	/// Up from the composer's top.
+	/// Up from the composer's top, or from the caret's line when the room
+	/// under it is short.
 	Above,
-	/// Down from the composer's bottom (`.drop`): too little room above and
-	/// more below (a composer high in a fresh session).
+	/// Down (`.drop`): from the caret's line while the sheet fits under it;
+	/// from the composer's bottom when above is short and below has more room
+	/// (a composer high in a fresh session).
 	Below,
 	/// Up from inside the composer's bottom edge, over the composer: neither
 	/// side has room for a useful list (a tall draft, a short window).
@@ -234,37 +277,51 @@ pub(super) enum Toward {
 }
 
 impl Rise {
-	/// Where the sheet goes beside `composer` when `want` px tall
-	/// ([`Rise::beside`]).
+	/// Where the sheet goes when `want` px tall, `width` wide (else as wide as
+	/// [`Rise::width`] makes it): by `caret` while one is drawn
+	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]).
 	fn of<A: 'static>(
 		ui: &Ui<A>,
 		st: &State,
 		composer: NodeId,
-		want: f32,
 		caret: Option<NodeId>,
+		want: f32,
+		width: Option<f32>,
 	) -> Self {
 		let layer = st.regions[2];
-		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
+		let (lr, mut cr) = (ui.rect_now(layer), ui.rect_now(composer));
+		// The composer's top as drawn: a child riding over its edge (the
+		// context meter) counts, so a sheet rising above clears it. Only the
+		// top: a child easing inside the box (its rows fold) would push a
+		// dropped sheet off the composer.
+		let top = ui
+			.children(composer)
+			.iter()
+			.map(|&c| ui.rect_now(c))
+			.filter(|r| !r.is_empty())
+			.fold(cr.y, |top, r| top.min(r.y));
+		cr = gfx::Rect::new(cr.x, top, cr.w, cr.bottom() - top);
 		let zoom = st.zoom;
 		let size = lr.size() / zoom;
-		let composer =
-			gfx::Rect::from_origin_size((cr.origin() - lr.origin()) / zoom, cr.size() / zoom);
-		let caret_x = caret.map(|c| (ui.rect_now(c).x - lr.x) / zoom);
-		Self::beside(size, composer, want, caret_x)
+		let local = |r: gfx::Rect| {
+			gfx::Rect::from_origin_size((r.origin() - lr.origin()) / zoom, r.size() / zoom)
+		};
+		let composer = local(cr);
+		let width = width
+			.unwrap_or_else(|| Self::width(size, composer.w))
+			.min(size.w - 2.0 * RISE_GAP);
+		match caret {
+			Some(k) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
+			None => Self::beside(size, composer, want, width),
+		}
 	}
 
-	/// Where the sheet goes beside `composer` in a `layer` that size (CSS
-	/// px) when `want` px tall: above; below when above is short of `want`
-	/// and below has more room; over the composer when the side chosen
+	/// Where a sheet `width` wide goes beside `composer` in a `layer` that
+	/// size (CSS px) when `want` px tall: above; below when above is short of
+	/// `want` and below has more room; over the composer when the side chosen
 	/// offers less than [`RISE_MIN_H`] (or `want`, if less) and that gives
-	/// more. When `caret_x` is given, shifts horizontally toward `caret_x - 16`
-	/// clamped inside `[composer.x, composer.right() - width]`.
-	pub(super) fn beside(
-		layer: gfx::Size,
-		composer: gfx::Rect,
-		want: f32,
-		caret_x: Option<f32>,
-	) -> Self {
+	/// more.
+	pub(super) fn beside(layer: gfx::Size, composer: gfx::Rect, want: f32, width: f32) -> Self {
 		let (top, bottom) = (composer.y, composer.bottom());
 		let room = |span: f32| (span - 2.0 * RISE_GAP).max(0.0);
 		let (above, below, over) = (room(top), room(layer.h - bottom), room(bottom));
@@ -278,23 +335,38 @@ impl Rise {
 		} else {
 			at
 		};
-		let (default_x, edge, room) = match at {
+		let (x, edge, room) = match at {
 			Toward::Above => (composer.x, layer.h - top + RISE_GAP, above),
 			Toward::Below => (composer.x, bottom + RISE_GAP, below),
 			Toward::Over => (composer.x + RISE_GAP, layer.h - bottom + RISE_GAP, over),
 		};
-		let width = (composer.w * RISE_WIDTH)
-			.max(RISE_MIN_W)
-			.min(layer.w - 2.0 * RISE_GAP);
-		let x = match caret_x {
-			Some(cx) => {
-				let max_left = (composer.x + composer.w - width).max(composer.x);
-				(cx - 16.0).clamp(composer.x, max_left)
-			},
-			None => default_x,
-		};
 		let left = x.min(layer.w - RISE_GAP - width).max(RISE_GAP);
 		Self { left, width, edge, room, at }
+	}
+
+	/// Where a sheet `width` wide anchored at `caret` (its rect in a `layer`
+	/// that size, CSS px) goes when `want` px tall, as caret lists sit:
+	/// [`CARET_GAP`] under the caret's line while it fits there, else over the
+	/// line when that has more room; its left edge [`CARET_INSET`] left of the
+	/// caret.
+	pub(super) fn by_caret(layer: gfx::Size, caret: gfx::Rect, want: f32, width: f32) -> Self {
+		let mut anchor = caret;
+		anchor.x -= CARET_INSET;
+		let bounds = gfx::Rect::from_origin_size(gfx::Vec2::ZERO, layer);
+		let at = place(anchor, gfx::Size::new(width, want), bounds, CARET_GAP, RISE_GAP, Side::Below);
+		let (toward, edge) = match at.side {
+			Side::Below => (Toward::Below, at.y),
+			Side::Above => (Toward::Above, layer.h - (caret.y - CARET_GAP)),
+		};
+		Self { left: at.x, width, edge, room: at.max_h, at: toward }
+	}
+
+	/// A list sheet's width by a composer `composer_w` wide: [`RISE_WIDTH`] of
+	/// it, at least [`RISE_MIN_W`], within the layer's margins.
+	pub(super) fn width(layer: gfx::Size, composer_w: f32) -> f32 {
+		(composer_w * RISE_WIDTH)
+			.max(RISE_MIN_W)
+			.min(layer.w - 2.0 * RISE_GAP)
 	}
 }
 

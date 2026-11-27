@@ -171,11 +171,6 @@ pub fn mount<A: HasUi>(cx: &mut Cx<'_, A>, sheet: NodeId, before: NodeId, picker
 }
 
 impl Level {
-	/// Whether the level slider is currently active with steps.
-	pub fn is_active(&self) -> bool {
-		!self.steps.is_empty()
-	}
-
 	/// The last step's index (0 for one step).
 	const fn last(&self) -> usize {
 		self.steps.len().saturating_sub(1)

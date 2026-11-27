@@ -18,6 +18,11 @@ versions (`src/changelog.rs`).
 - **Program resume**: editors, coding agents and other tools that speak OSC 7577 (including omp and agent chats) tell Tern how to bring them back after a crash, reboot or restart, resuming in the right directory with their exact arguments
 - `wave` meter style for plugins (`style = "wave"`): bars that swing with a live voice or audio level
 - `tern ctl clawdi`: show, hide or move your desktop pet, change its size and shape, or play reactions and demos
+- `tiles` picker layout for plugins (`layout = "tiles"`): the items left to right, with the highlighted one's description under them
+
+#### omp & agent chats
+
+- **@ mentions**: typing `@` in omp's composer opens a strip of categories right at the prompt line (models, agents, sessions, git, PRs, issues, MCP, SSH); Tab or the arrows move along it, and typing narrows to the one you picked (needs the latest omp)
 
 #### Carly
 
