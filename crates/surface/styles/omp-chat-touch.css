@@ -34,7 +34,9 @@ html.tn-phone {
 	.sf-main > .sf-work-head {
 		min-height: var(--tp-row);
 	}
-	.sf-main :is(.sf-ansi-more, .sf-code-more, .sf-tool-more) {
+	/* a card's More only while it clamps: `display` here would bring back the empty one
+	   omp-tools.css hides under every other card */
+	.sf-main :is(.sf-ansi-more, .sf-code-more, :where(.sf-tool.clamped) > .sf-tool-more) {
 		display: flex;
 		width: 100%;
 		height: 40px;
