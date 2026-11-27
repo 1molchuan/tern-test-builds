@@ -312,11 +312,14 @@ async fn the_ends_carry_a_connection_on_one_direct_path() {
 	let at = free_port();
 	let (one, two) =
 		(Shim::start(at).await.expect("a shim"), Shim::start(at).await.expect("a shim"));
-	// The dialer hears back on `two` first (25 ms against 31), the acceptor,
-	// which validates each path once the dialer's first packet arrives, on
-	// `one` (32 ms against 45).
-	one.set_latencies(Duration::from_millis(1), Duration::from_millis(30));
-	two.set_latencies(Duration::from_millis(20), Duration::from_millis(5));
+	// The dialer hears back on `two` first (120 ms against 135), the
+	// acceptor, which validates each path once the dialer's first packet
+	// arrives, on `one` (140 ms against 235). Neither round trip is a fifth
+	// below the other, so no end would move on its own: ends that chose
+	// apart stay apart. The narrowest margin is 15 ms, wider than a loaded CI
+	// runner's jitter.
+	one.set_latencies(Duration::from_millis(5), Duration::from_millis(130));
+	two.set_latencies(Duration::from_millis(115), Duration::from_millis(5));
 	let b = node(&relay, at, Candidates::Fixed(vec![one.addr(), two.addr()]));
 	support::serve(b.listen(BENCH, ProtocolOpts::default()).expect("listen"));
 	let (_nowhere, sink) = nowhere();
