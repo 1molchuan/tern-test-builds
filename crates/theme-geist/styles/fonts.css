@@ -1,7 +1,14 @@
 @font-face {
 	font-family: 'Geist';
-	src: url('../../../../packages/ui/fonts/GeistVariable.woff2') format('woff2');
+	src: url('../../../packages/ui/fonts/GeistVariable.woff2') format('woff2');
 	font-weight: 100 900;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Geist';
+	src: url('../../../packages/ui/fonts/GeistItalicVariable.woff2') format('woff2');
+	font-weight: 100 900;
+	font-style: italic;
 	font-display: swap;
 }
 @font-face {

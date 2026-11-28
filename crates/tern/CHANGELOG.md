@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 - **Refined look**: a cleaner interface set in the system's sans-serif font
 - **Smoother motion**: panes, tabs, peek and Mission Control move naturally and pick up where they are when interrupted
 - Copying from an omp chat or Markdown view copies plain text; right-click › Copy as Markdown keeps the formatting
+- Italic text in the default UI font now uses Geist’s own italic face instead of slanted regular text
 
 #### omp & agent chats
 

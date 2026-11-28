@@ -49,26 +49,36 @@ pub const GEIST: ThemePack = ThemePack {
 };
 
 /// The faces of the `@font-face` families.
-const FACES: [FontFace; 4] = [
+const FACES: [FontFace; 5] = [
 	FontFace {
 		family: "Geist",
 		data:   include_bytes!("../fonts/GeistVariable.ttf"),
 		weight: (100.0, 900.0),
+		italic: false,
+	},
+	FontFace {
+		family: "Geist",
+		data:   include_bytes!("../fonts/GeistItalicVariable.ttf"),
+		weight: (100.0, 900.0),
+		italic: true,
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
 		data:   include_bytes!("../fonts/IoskeleyMonoTerm-Regular.ttf"),
 		weight: (400.0, 400.0),
+		italic: false,
 	},
 	FontFace {
 		family: "Ioskeley Mono Term",
 		data:   include_bytes!("../fonts/IoskeleyMonoTerm-Medium.ttf"),
 		weight: (500.0, 600.0),
+		italic: false,
 	},
 	FontFace {
 		family: "Excalifont",
 		data:   include_bytes!("../fonts/Excalifont-Regular.ttf"),
 		weight: (400.0, 400.0),
+		italic: false,
 	},
 ];
 
@@ -93,7 +103,10 @@ const FALLBACKS: &[FallbackFace] = &[];
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::css::parse_stylesheet;
+	use stencil_ui::{
+		css::parse_stylesheet,
+		text::{Family, FontSystem, TextStyle},
+	};
 
 	use super::GEIST;
 
@@ -102,6 +115,23 @@ mod tests {
 		for sheet in GEIST.tokens.iter().chain(GEIST.skins) {
 			let (_, errors) = parse_stylesheet(sheet.css, sheet.name);
 			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
+		}
+	}
+
+	#[test]
+	fn geist_uses_a_real_italic_face_at_regular_and_bold_weights() {
+		let mut fonts = FontSystem::new();
+		GEIST.register_fonts(&mut fonts).unwrap();
+		let mut style =
+			TextStyle { families: vec![Family::from_name("Geist")], ..TextStyle::default() };
+		for (weight, upright, italic) in
+			[(400.0, "Geist", "Geist Italic"), (700.0, "Geist Bold", "Geist Bold Italic")]
+		{
+			style.weight = weight;
+			style.italic = false;
+			assert_eq!(fonts.resolved_face(&style).as_deref(), Some(upright));
+			style.italic = true;
+			assert_eq!(fonts.resolved_face(&style).as_deref(), Some(italic));
 		}
 	}
 

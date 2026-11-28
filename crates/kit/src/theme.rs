@@ -66,8 +66,7 @@ impl Theme {
 	}
 }
 
-/// An `@font-face` a theme registers: `family` served for CSS weights
-/// `weight` from the font file `data`.
+/// An embedded face a theme registers for a CSS family, weight range and style.
 #[derive(Clone, Copy, Debug)]
 pub struct FontFace {
 	/// The CSS family name.
@@ -76,6 +75,8 @@ pub struct FontFace {
 	pub data:   &'static [u8],
 	/// The CSS weight range it serves, e.g. `(100., 900.)` for a variable face.
 	pub weight: (f32, f32),
+	/// Whether this face serves `font-style: italic`.
+	pub italic: bool,
 }
 
 /// A face the font cascade tries for what a run's families lack, on hosts
@@ -143,7 +144,7 @@ impl ThemePack {
 		let _span = tracing::debug_span!("register_fonts", faces = self.fonts.len()).entered();
 		for face in self.fonts {
 			fonts
-				.add_face_data(face.family, face.data, face.weight, false)
+				.add_face_data(face.family, face.data, face.weight, face.italic)
 				.inspect_err(
 					|e| tracing::warn!(family = face.family, error = %e, "cannot parse a font"),
 				)?;
