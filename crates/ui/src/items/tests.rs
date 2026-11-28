@@ -533,7 +533,9 @@ fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 			let el = d.item_element(c, i).expect("mounted");
 			shown_at(&d, s, el) + 24.0 > 0.0
 		});
-		assert!(shown.is_some_and(|i| shown_at(&d, s, rows[&i]) <= 0.0), "{step}");
+		let visible = d.visible_items(c);
+		assert!(shown.is_some_and(|i| visible.contains(&i) && shown_at(&d, s, rows[&i]) <= 0.0));
+		assert!(visible.len() <= 14, "the 300px viewport, not its lookahead: {visible:?}");
 	}
 	assert_eq!(d.wanted_items(c).end, len, "the end reaches the last item");
 }

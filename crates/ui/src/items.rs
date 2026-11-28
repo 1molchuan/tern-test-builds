@@ -240,6 +240,8 @@ pub struct Virtual {
 	/// The viewport's start below the items' origin as last checked: real
 	/// px and item px.
 	view:     (f32, f32),
+	/// Length of the unexpanded clip along the item axis, zero when clipped away.
+	view_len: f32,
 	/// The item kept mounted wherever the window is
 	/// ([`Document::pin_item`]; closure-driven containers).
 	pinned:   Option<usize>,
@@ -280,6 +282,7 @@ impl Virtual {
 			axis: 1,
 			scale: 1.0,
 			view: (0.0, 0.0),
+			view_len: 0.0,
 			pinned: None,
 			held: SmallVec::new(),
 			copied: false,
@@ -937,6 +940,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		};
 		let mapped_move = v.mapped() && v.view != (real, at);
 		v.view = (real, at);
+		v.view_len = if exact.is_empty() { 0.0 } else { view };
 		let mapped = v.mapped();
 		let items = |(from, to): (f32, f32)| {
 			let item = |y: f32| {
@@ -1208,6 +1212,16 @@ impl Document {
 			self.visibility.touch(container);
 		}
 		changed
+	}
+
+	/// Items reached by the clip itself, without the lookahead and retained
+	/// items in [`Self::wanted_items`]. A pulled container can mount these
+	/// first after a jump. Reads the last checked viewport without flushing.
+	pub fn visible_items(&self, container: NodeId) -> Range<usize> {
+		let Some(v) = self.virtuals.get(&container).filter(|v| v.view_len > 0.0) else {
+			return 0..0;
+		};
+		v.model.range(v.view.1, v.view.1 + v.view_len)
 	}
 
 	/// The items `container`'s clip viewport wants mounted, as of the last

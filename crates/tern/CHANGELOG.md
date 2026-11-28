@@ -15,21 +15,19 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Ask omp from the prompt**: a line starting with `?` asks omp (zsh, bash, fish, PowerShell, xonsh; in nushell, `?` at an empty prompt); it answers, asks back, or proposes a command that Enter puts on your next prompt
+- **Ask omp from the terminal**: a line starting with `?` asks omp
 - Place new blocks setting (Settings › General › Tabs and splits): new blocks open always to the right, always below, or where they fit
 - Plugins can leave Copy out of a context menu with `{ id = "copy", hidden = true }` in `actions.menu`; any menu item with `hidden = true` is left out
 
 ### Changed
 
-- **Refined look**: Tern's interface is set in the system's sans-serif font, with code and terminal output still monospaced. Corners are smooth continuous curves, and menus, pickers, dialogs and the palette float on clearer glass with a crisp edge and a softer, deeper shadow, no longer tinted by the accent. Small floating bars darken or lighten with what is under them
-- **Smoother motion**: panes, tabs, peek and Mission Control move on springs that continue from where they are when interrupted. Menus, dialogs, pickers and toasts animate out instead of vanishing, and switching between light and dark cross-fades
-- Clicking a tab switches to it at once; the tab strip only slides when you swipe
-- The bell's ripple and the old-tube power-off when a session closes are now off by default; turn them on in Settings › Appearance (Bell ripple, CRT power-off)
+- **Refined look**: Tern's interface is set in the system's sans-serif font.
+- **Smoother motion**: panes, tabs, peek and Mission Control move on springs that continue from where they are when interrupted.
 - Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
 
 #### omp & agent chats
 
-- **@ mention search bar**: `@` in omp's composer opens a search bar above it that takes what you type: files are suggested at once and typing searches everything; Tab before typing, or a click on a scope's bubble, narrows it to models, agents, sessions and the rest, the bar's outline taking that scope's color (needs the latest omp)
+- **@ mention search bar**: `@` in omp's composer opens a search bar above it that takes what you type
 
 #### iOS & Android
 
@@ -103,10 +101,6 @@ versions (`src/changelog.rs`).
 - Holding a message in an agent chat previews that message where it was, whole and scrollable, instead of the turn's opening lines or its thinking
 - Tern on Android no longer crashes at launch on Android 12 and older
 - Links open and Share works on Android instead of saying "not supported on this platform"
-
-### Removed
-
-- The Reduce motion setting (Settings › Appearance); Tern no longer changes its motion for the system's Reduce Motion, and a value you set before is ignored
 
 ## 0.9.37
 
