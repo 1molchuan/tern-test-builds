@@ -1338,25 +1338,20 @@ fn fill(
 			item.dk = Some(dk);
 		},
 	}
-	// One face, the focused leaf's, wearing the most pressing mark of all
-	// its tab's blocks, then how many blocks the tab holds: a symbol
-	// introduces the title, it never repeats.
-	let lead = row
-		.faces
-		.last()
-		.map(|lead| Card { mark: row.faces.iter().filter_map(|c| c.mark).min(), ..*lead });
 	match old {
 		Some(old) if !fresh && deck::same_icons(&old.faces, &row.faces) => {
-			deck::remark(ui, item.fc, lead.as_slice());
+			deck::remark(ui, item.fc, &row.faces);
 		},
 		_ => {
 			ui.clear_children(item.fc);
-			if let Some(lead) = &lead {
+			if let Some((lead, others)) = row.faces.split_last() {
+				// Faces further from the title pulse earlier (deck.css).
+				for (i, card) in others.iter().enumerate() {
+					let face = deck::face(ui, item.fc, card);
+					ui.style(face).var("--ahead", others.len() - i);
+				}
 				let face = deck::face(ui, item.fc, lead);
 				ui.add_class(face, "lead");
-				if row.faces.len() > 1 {
-					ui!(ui, item.fc => <span class="n">{row.faces.len().to_string()}</span>);
-				}
 			}
 		},
 	}

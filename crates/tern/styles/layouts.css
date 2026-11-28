@@ -531,23 +531,18 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 		display: none;
 		--dk: 16px;
 	}
-	/* where tabs are text alone, one icon (tabbar.rs faces): the focused
-	   block's, wearing the most pressing state of the tab's blocks, then how
-	   many blocks a split tab holds. The face is a monochrome symbol in the
-	   face's color, which a state recolors (deck.css --st) */
+	/* where tabs are text alone, one icon per block (tabbar.rs faces): the
+	   others quieter, then the focused one's, set beside the title it names.
+	   Every face is a monochrome symbol in the face's color, which a state
+	   recolors (deck.css --st) */
 	.fc {
 		display: flex;
 		align-items: center;
 		flex: none;
-		gap: 4px;
+		gap: 5px;
 		margin-right: -2px;
 		&:empty {
 			display: none;
-		}
-		> .n {
-			font: 500 var(--fs-cap, 11px) / 1 var(--sans);
-			font-variant-numeric: tabular-nums;
-			color: var(--t3);
 		}
 	}
 	/* a program's symbol is sized so its strokes stand as tall as a Nerd
