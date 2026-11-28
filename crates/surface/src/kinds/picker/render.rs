@@ -160,6 +160,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if !ps.at_composer && ps.placed.take().is_some() {
 		ui.remove_class(root, "at-composer");
 		ui.remove_class(root, "drop");
+		ui.remove_class(root, "moored");
 	}
 	// The search and scopes in a bar beside the sheet (`search: "bar"`),
 	// which only an anchored sheet has a side for.

@@ -166,6 +166,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			ui.flush();
 		}
 	}
+	// Placed and sized, an anchored sheet and its bar glide after the caret
+	// and their rows (`.moored`). Set only once this fit drew both, so the
+	// first placement lands at once instead of gliding in from where the
+	// unplaced sheet sat (the layer's edge).
+	ui.toggle_class(root, "moored", ps.placed.is_some());
 	if ps.reveal {
 		ps.reveal = false;
 		if let Some(i) = ps.selected_index() {

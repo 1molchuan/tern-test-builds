@@ -51,7 +51,7 @@
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
-//! [.at-composer][.drop][.sc-rail][.sq-bar][.sq-held][.filtering] >
+//! [.at-composer][.drop][.moored][.sc-rail][.sq-bar][.sq-held][.filtering] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
