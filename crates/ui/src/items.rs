@@ -240,7 +240,8 @@ pub struct Virtual {
 	/// The viewport's start below the items' origin as last checked: real
 	/// px and item px.
 	view:     (f32, f32),
-	/// Length of the unexpanded clip along the item axis, zero when clipped away.
+	/// Length of the unexpanded clip along the item axis, zero when clipped
+	/// away.
 	view_len: f32,
 	/// The item kept mounted wherever the window is
 	/// ([`Document::pin_item`]; closure-driven containers).

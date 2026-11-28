@@ -73,8 +73,9 @@ pub(super) async fn own_daemon() -> io::Result<AsyncClientStream> {
 	if let Some(dir) = socket.parent().filter(|d| !d.is_empty()) {
 		crate::daemon::transport::prepare_dir(dir)?;
 	}
-	// The remote service has no window. On macOS its new session daemon must outlive
-	// desktop logout too, not register or kickstart the app's graphical launch agent.
+	// The remote service has no window. On macOS its new session daemon must
+	// outlive desktop logout too, not register or kickstart the app's graphical
+	// launch agent.
 	crate::daemon::client::spawn_daemon(&std::env::current_exe()?, &socket)?;
 	let deadline = Instant::now() + STARTUP;
 	loop {

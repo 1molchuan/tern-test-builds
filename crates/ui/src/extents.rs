@@ -90,7 +90,11 @@ impl<K> Item<K> {
 	/// takes room; never below zero (an extent below minus a gap that has
 	/// since shrunk), so positions only grow.
 	fn span(&self, gap: f32) -> f64 {
-		let gap = if self.takes_room() { f64::from(gap) } else { 0.0 };
+		let gap = if self.takes_room() {
+			f64::from(gap)
+		} else {
+			0.0
+		};
 		(f64::from(self.extent()) + gap).max(0.0)
 	}
 }

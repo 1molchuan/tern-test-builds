@@ -1979,9 +1979,9 @@ struct Filling {
 	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
 	/// counts for: by the clock, a stopped timeline would never start
 	/// another. Blocks mounted in it wait for its update to measure them.
-	frame: Option<u64>,
+	frame:  Option<u64>,
 	/// Blocks it may still mount this frame.
-	left:  usize,
+	left:   usize,
 }
 
 /// `main`'s blocks as the items of its engine virtual container, kept in
