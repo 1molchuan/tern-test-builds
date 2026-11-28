@@ -43,7 +43,7 @@ impl View {
 				flow:     0.0,
 				spacing:  (0.0, 0.0),
 				paced:    false,
-				fill:     None,
+				fill:     Filling::default(),
 				back:     false,
 				aside:    false,
 				folds:    HashMap::default(),
@@ -98,8 +98,9 @@ impl View {
 	/// Has the view, while shown ([`Env::visible`]), fill an empty `main` a
 	/// few blocks a frame, transparent until its window is whole, then
 	/// fading in: the frame that first shows a long transcript costs a few
-	/// blocks, not its whole window. Hidden syncs (thumbnails, captures)
-	/// mount at once.
+	/// blocks, not its whole window. On later scroll jumps, visible blocks
+	/// mount at once and lookahead fills over subsequent frames. Hidden
+	/// syncs (thumbnails, captures) mount at once.
 	pub fn pace(&mut self, on: bool) {
 		self.st.borrow_mut().transcript.paced = on;
 	}
@@ -109,7 +110,7 @@ impl View {
 	/// paced view ([`View::pace`]) whose window no longer shares a block
 	/// with what it holds (output arrived meanwhile) fills it in as it does
 	/// a first one. A jump while shown (find, scrolling to the end) still
-	/// mounts at once.
+	/// shows its destination on the first frame.
 	pub fn returned(&mut self) {
 		self.st.borrow_mut().transcript.back = true;
 	}
@@ -522,7 +523,7 @@ impl View {
 		// What the tick steps a frame at a time (pending items, a paced
 		// fill, refits) may begin in this fit: it asks for that tick, on the
 		// document's repaint grid as the host paces it ([`Self::tick`]).
-		if ui.items_pending(st.regions[0]) || st.transcript.fill.is_some() || !st.refit.is_empty() {
+		if ui.items_pending(st.regions[0]) || st.transcript.fill.hidden || !st.refit.is_empty() {
 			let now = ui.now;
 			let policy = ui.frame_policy();
 			ui.wake_at(
@@ -683,7 +684,7 @@ impl View {
 		let st = &mut *guard;
 		let mut next: Option<f64> = reap(ui, st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
-		if ui.items_pending(st.regions[0]) || st.transcript.fill.is_some() || !st.refit.is_empty() {
+		if ui.items_pending(st.regions[0]) || st.transcript.fill.hidden || !st.refit.is_empty() {
 			due(now);
 		}
 		if let Some(t) = st.clocks.timers.tick(ui, now) {

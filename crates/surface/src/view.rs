@@ -63,7 +63,8 @@
 //! one frame. So does a view coming back into sight ([`View::returned`])
 //! whose window moved off everything it holds (output arrived while it was
 //! hidden). `main` stays transparent (`.sf-filling`) until the window holds
-//! every block it wants, then fades in ([`Filling`]).
+//! every block it wants, then fades in. A scroll jump in a shown transcript
+//! mounts what the clip shows immediately; only lookahead is paced.
 //!
 //! A sync whose document version and host inputs are as the last one left
 //! them, with nothing local waiting, does nothing.
@@ -1660,10 +1661,10 @@ pub struct Transcript {
 	flow:         f32,
 	/// `main`: resolved row gap and content top, in px.
 	spacing:      (f32, f32),
-	/// The host paces `main`'s first fill ([`View::pace`]).
+	/// The host paces transcript mounts ([`View::pace`]).
 	paced:        bool,
-	/// The paced first fill under way ([`Filling`]).
-	fill:         Option<Filling>,
+	/// Mount budget shared by all syncs and fits in a frame.
+	fill:         Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
 	/// of its next fit.
 	back:         bool,
@@ -1964,18 +1965,17 @@ const fn is_output(surface: &Surface) -> bool {
 	matches!(surface.mode(), SurfaceMode::Block | SurfaceMode::Flow)
 }
 
-/// Blocks a paced first fill ([`Filling`]) mounts per frame.
+/// Blocks per frame for a first fill or for lookahead beyond a shown window.
 const FILL_BLOCKS: usize = 3;
 /// How long `main` takes to fade in once a paced fill ends (ms).
 const FILL_FADE_MS: f64 = 140.0;
 
-/// A paced first fill of `main`'s window ([`View::pace`]): from nothing,
-/// [`FILL_BLOCKS`] blocks a frame, `main` transparent meanwhile
-/// (`.sf-filling`). Scroll anchoring holds the line in view by the item
-/// model, whichever blocks are mounted, so the window ends where mounting
-/// it at once would put it.
-#[derive(Clone, Copy, Debug)]
+/// A paced transcript's frame budget. Only a first fill hides the region;
+/// scrolling an already shown transcript never waits to draw the visible items.
+#[derive(Default)]
 struct Filling {
+	/// The region is hidden until its initial or returning window has filled.
+	hidden: bool,
 	/// The frame ([`stencil_ui::Document::frame_count`]) [`Self::left`]
 	/// counts for: by the clock, a stopped timeline would never start
 	/// another. Blocks mounted in it wait for its update to measure them.

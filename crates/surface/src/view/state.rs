@@ -211,7 +211,7 @@ impl State {
 	/// end ([`Filling`]). Windows that still want items and overlays fitted
 	/// on every pass always fit.
 	pub(super) fn quiet<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		self.transcript.fill.is_none()
+		!self.transcript.fill.hidden
 			&& self.refit.is_empty()
 			&& self.fit.due.is_empty()
 			&& self.dock_motion.arrivals.is_empty()

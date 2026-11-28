@@ -25,7 +25,7 @@ impl View {
 				.tracked
 				.iter()
 				.any(|&c| ui.contains(c) && ui.items_pending(c))
-			|| st.transcript.fill.is_some()
+			|| st.transcript.fill.hidden
 			|| !st.refit.is_empty()
 			|| (!st.fit.fitters.is_empty()
 				&& st.fit.layout != Some(st.regions.map(|el| ui.layout_revision(el)))

@@ -32,7 +32,7 @@ pub(super) fn sync_region<A: HasUi>(
 			}
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
-			cx.st.transcript.fill = None;
+			cx.st.transcript.fill = Filling::default();
 			cx.ui.remove_class(el, "sf-filling");
 			cx.ui.clear_items(el);
 		}
@@ -537,54 +537,67 @@ fn mount_block<A: HasUi>(cx: &mut Cx<'_, A>, id: &Arc<str>) -> Option<NodeId> {
 	Some(el)
 }
 
-/// The part of `wanted` (indices into `main`'s blocks) to mount now: all of
-/// it, unless a paced fill ([`Filling`]) runs or starts (a shown, paced
-/// view wanting more than [`FILL_BLOCKS`] blocks, whose `main` holds
-/// nothing, or none of them in the frame it came back into sight in,
-/// [`View::returned`]): then the blocks mounted so far within it (else its
-/// first), grown by what this frame may still mount, alternately after and
-/// before them.
+/// Mounts the visible interval immediately on scroll. Only growing the
+/// lookahead spends the remaining frame budget. A first or returning fill
+/// is hidden, so its visible blocks use the same budget as its lookahead.
 fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 	if !(cx.st.transcript.paced && cx.env.visible) {
 		return wanted;
 	}
 	let main = cx.st.regions[0];
 	let mounted = cx.ui.mounted_items(main);
-	let frame = Some(cx.ui.frame_count());
 	let held = mounted.start.max(wanted.start)..mounted.end.min(wanted.end);
-	let back = cx.st.transcript.back && held.is_empty();
-	let fill = match &mut cx.st.transcript.fill {
-		Some(fill) => fill,
-		None if (mounted.is_empty() || back) && wanted.len() > FILL_BLOCKS => {
-			tracing::debug!(sf = cx.st.sf, blocks = wanted.len(), "paced fill started");
-			cx.ui.add_class(main, "sf-filling");
-			cx.st
-				.transcript
-				.fill
-				.insert(Filling { frame: None, left: 0 })
-		},
-		None => return wanted,
-	};
+	let missing = wanted.len() - held.len();
+	if missing == 0 {
+		return wanted;
+	}
+	let fill = &mut cx.st.transcript.fill;
+	if !fill.hidden
+		&& (mounted.is_empty() || (cx.st.transcript.back && held.is_empty()))
+		&& wanted.len() > FILL_BLOCKS
+	{
+		tracing::debug!(sf = cx.st.sf, blocks = wanted.len(), "paced fill started");
+		cx.ui.add_class(main, "sf-filling");
+		fill.hidden = true;
+	}
+	let frame = Some(cx.ui.frame_count());
 	if fill.frame != frame {
 		fill.frame = frame;
 		fill.left = FILL_BLOCKS;
 	}
-	let (mut lo, mut hi) = if held.is_empty() {
-		(wanted.start, wanted.start)
-	} else {
-		(held.start, held.end)
-	};
-	while fill.left > 0 && (lo > wanted.start || hi < wanted.end) {
-		if hi < wanted.end {
-			hi += 1;
+	if missing <= fill.left {
+		fill.left -= missing;
+		return wanted;
+	}
+	let mut window = held.clone();
+	if !fill.hidden {
+		let visible = cx.ui.visible_items(main);
+		let visible = visible.start.max(wanted.start)..visible.end.min(wanted.end);
+		if !visible.is_empty() {
+			// Keep the mounted overlap too: a provisional layout must not
+			// tear down blocks the final layout may put back in sight.
+			window = if held.is_empty() {
+				visible
+			} else {
+				held.start.min(visible.start)..held.end.max(visible.end)
+			};
+			fill.left = fill.left.saturating_sub(window.len() - held.len());
+		}
+	}
+	if window.is_empty() {
+		window = wanted.start..wanted.start;
+	}
+	while fill.left > 0 && window != wanted {
+		if window.end < wanted.end {
+			window.end += 1;
 			fill.left -= 1;
 		}
-		if fill.left > 0 && lo > wanted.start {
-			lo -= 1;
+		if fill.left > 0 && window.start > wanted.start {
+			window.start -= 1;
 			fill.left -= 1;
 		}
 	}
-	lo..hi
+	window
 }
 
 /// Ends the paced first fill ([`Filling`]) once `main` holds every block
@@ -593,15 +606,16 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 /// when a hidden sync completed it).
 pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let main = cx.st.regions[0];
-	let Some(fill) = cx.st.transcript.fill else {
+	let fill = &mut cx.st.transcript.fill;
+	if !fill.hidden {
 		return;
-	};
+	}
 	let mounting =
 		cx.env.visible && fill.frame == Some(cx.ui.frame_count()) && fill.left < FILL_BLOCKS;
 	if mounting || cx.ui.items_pending(main) {
 		return;
 	}
-	cx.st.transcript.fill = None;
+	fill.hidden = false;
 	tracing::debug!(sf = cx.st.sf, blocks = cx.ui.mounted_items(main).len(), "paced fill ended");
 	cx.ui.remove_class(main, "sf-filling");
 	if !cx.env.visible {

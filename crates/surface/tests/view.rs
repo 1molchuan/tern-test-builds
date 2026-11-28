@@ -3179,8 +3179,8 @@ fn a_paced_fill_ends_while_the_timeline_stands_still() {
 
 /// A paced view shown again ([`View::returned`]) whose window output moved
 /// off everything it held fills that window in a few blocks a frame,
-/// unseen, ending where an unpaced view shows it; a jump while shown still
-/// mounts at once.
+/// unseen, ending where an unpaced view shows it. A jump while shown draws
+/// the same destination immediately without mounting the whole lookahead.
 #[test]
 fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 	let block =
@@ -3209,18 +3209,25 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 			})
 			.collect()
 	};
-	// Shown, a jump to the end mounts the window there at once; hidden,
+	// Shown, a jump to the end draws its visible blocks at once; hidden,
 	// 400 more blocks arrive; shown again, the host takes the view to the
 	// new end in the fit it comes back in (Tern's grid holds the end).
 	let jump_and_return = |pane: &mut Pane| {
 		pane.scroll_end();
 		let main = pane.region();
-		for _ in 0..2 {
+		pane.now += 8.0;
+		pane.sync();
+		let jumped = (shown(pane), pane.app.ui.mounted_items(main).len());
+		assert!(jumped.0.iter().any(|(text, _)| text == "block 399"), "jump reached the end");
+		assert!(!pane.app.ui.has_class(main, "sf-filling"), "scrolling never hides the chat");
+		for _ in 0..20 {
+			if !pane.app.ui.items_pending(main) {
+				break;
+			}
 			pane.now += 8.0;
 			pane.sync();
-			assert!(!pane.app.ui.has_class(main, "sf-filling"), "a jump while shown mounts at once");
 		}
-		assert!(!pane.app.ui.items_pending(main), "the jump's window mounted");
+		assert!(!pane.app.ui.items_pending(main), "the jump's lookahead filled");
 		pane.hide(true);
 		let ops: Vec<Value> = (400..800)
 			.map(|i| json!(["add", format!("t{i}"), "main", null, block(i)]))
@@ -3230,15 +3237,18 @@ fn a_returning_view_fills_a_window_it_holds_nothing_of_a_few_blocks_a_frame() {
 		pane.sync();
 		pane.scroll_end();
 		pane.view.returned();
+		jumped
 	};
 	let mut whole = open(false);
-	jump_and_return(&mut whole);
+	let (visible, eager) = jump_and_return(&mut whole);
 	whole.now = 4000.0;
 	whole.sync();
 	let want = shown(&whole);
 	assert!(want.iter().any(|(text, _)| text == "block 799"), "the new end: {want:?}");
 	let mut paced = open(true);
-	jump_and_return(&mut paced);
+	let (jumped, on_jump) = jump_and_return(&mut paced);
+	assert_eq!(jumped, visible, "the first frame shows the same blocks at the same positions");
+	assert!(on_jump < eager, "the jump mounted {on_jump} blocks; the full window holds {eager}");
 	let main = paced.region();
 	let mut frames = 0;
 	loop {
