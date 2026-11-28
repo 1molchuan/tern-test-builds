@@ -58,6 +58,26 @@ fn shape_rrect_sample(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, exponent: f32
 	return vec3f(0.0, side.y, edge.y);
 }
 
+// A set's outline: the band `width` px wide just inside the contour
+// (`width` zero: the interior, unchanged). Its distance is to the nearer of
+// the contour and the band's inner edge, where the normal turns to face out
+// of the band, into the interior.
+fn shape_outline(sample: vec3f, width: f32) -> vec3f {
+	if width <= 0.0 {
+		return sample;
+	}
+	// A smooth union's blended distance grows slower than a px per px where
+	// its shapes' normals oppose (a neck's flanks). The blended normal's
+	// length is that slope: dividing by it keeps the band as wide there as
+	// along a lone shape.
+	let d = sample.z / max(length(sample.xy), 0.1);
+	let inner = -(d + width);
+	if inner > d {
+		return vec3f(-sample.xy, inner);
+	}
+	return vec3f(sample.xy, d);
+}
+
 // Polynomial smooth-min (Inigo Quilez). Its gradient blends input gradients;
 // using the analytic normals above approximates that gradient for noncircular
 // corners. No raster map or four extra SDF evaluations is needed for a lens.

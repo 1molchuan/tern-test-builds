@@ -56,6 +56,8 @@ fn complete_authoring_surface_is_typed() {
 			"shape-union(8px, round-rect(0 0 80% 60px / 12px / 4), round-rect(60% 20px 40% 60px / \
 			 20px))",
 		),
+		(shape::stroke_property(), "1.5px"),
+		(shape::stroke_property(), "none"),
 		(props::progress(), "calc(1 / 2)"),
 		(props::time(), "calc(1s + 250ms)"),
 		(P::Filter, "analytic-lens(12px, 2px 3px 4px, 1px) ripple(50% 50%, 8px, 12, 2, 120)"),
@@ -86,6 +88,8 @@ fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
 		(shape::property(), "shape-union(0px)"),
 		(shape::property(), "shape-union(0px, round-rect(0 0 -2px 20px / 4px))"),
 		(shape::property(), "shape-union(0px, round-rect(0 0 20px 20px / 4px / 9))"),
+		(shape::stroke_property(), "-1px"),
+		(shape::stroke_property(), "2"),
 		(props::progress(), "1e99"),
 		(props::progress(), "calc(2s)"),
 		(props::progress(), "calc(1 / 0)"),

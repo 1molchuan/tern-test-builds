@@ -6,6 +6,18 @@
 //! and backdrop and shapes its `analytic-lens()` refraction. Geometry is
 //! relative to the border box (length-percentages, `calc()` included).
 //! Registered as a layer shape ([`stencil_ui::register_layer_shape`]).
+//!
+//! `-stencil-shape-stroke: none | <length>` turns the shape into its
+//! outline: the element then shows in the band that wide just inside the
+//! union's contour, necks and fillets included, and nowhere else. A ring
+//! around a liquid body is a second element with the body's shape, a
+//! stroke and the ring's color as its background.
+//!
+//! ```css
+//! .body, .ring { -stencil-shape: shape-union(12px, round-rect(0 0 60% 100% / 50%),
+//!                                                   round-rect(55% 0 45% 100% / 50%)); }
+//! .ring { -stencil-shape-stroke: 1.5px; background: var(--accent); }
+//! ```
 
 use std::{
 	fmt::{self, Display, Formatter},
@@ -110,15 +122,47 @@ pub fn property() -> Property {
 	*PROPERTY
 }
 
-/// Registers `-stencil-shape` and the layer shape it describes.
+/// `-stencil-shape-stroke`.
+static STROKE: LazyLock<Property> = LazyLock::new(|| {
+	css::register_property(PropertyDesc {
+		name:         "-stencil-shape-stroke",
+		syntax:       Syntax::Native { parse: parse_stroke, interpolate: None },
+		initial:      "none",
+		inherited:    false,
+		animatable:   true,
+		invalidation: Invalidation::Paint,
+	})
+});
+
+/// `-stencil-shape-stroke`: `none` ([`Keyword::None`], the shape's
+/// interior) or the width ([`Value::Length`]) of the outline the shape
+/// becomes.
+pub fn stroke_property() -> Property {
+	*STROKE
+}
+
+/// Registers `-stencil-shape`, `-stencil-shape-stroke` and the layer shape
+/// they describe.
 pub(crate) fn register() {
 	LazyLock::force(&PROPERTY);
+	LazyLock::force(&STROKE);
 	stencil_ui::register_layer_shape(LayerShape {
 		has:    |style| union(style).is_some(),
 		shape:  |style, size| shape(style, size.w, size.h),
 		bounds: |style, size| bounds(style, size.w, size.h),
-		same:   |a, b| a.get(property()) == b.get(property()),
+		same:   |a, b| {
+			a.get(property()) == b.get(property())
+				&& a.get(stroke_property()) == b.get(stroke_property())
+		},
 	});
+}
+
+/// Parses `none` or a nonnegative length.
+fn parse_stroke(input: &mut Parser<'_>) -> PResult<Value> {
+	if grammar::none(input) {
+		return Ok(Value::Keyword(Keyword::None));
+	}
+	Ok(Value::Length(grammar::positive_length(input, false)?))
 }
 
 /// Parses `none` or `shape-union(…)`.
@@ -189,7 +233,11 @@ fn shape(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::ShapeSet> {
 			}
 		})
 		.collect();
-	Some(gfx::ShapeSet::new(shapes, union.smoothness.resolve(&cx)))
+	let set = gfx::ShapeSet::new(shapes, union.smoothness.resolve(&cx));
+	Some(match style.get(stroke_property()) {
+		Value::Length(width) => set.stroked(width.resolve(&cx)),
+		_ => set,
+	})
 }
 
 /// Shape extent including smooth-union bulge, without allocating geometry.

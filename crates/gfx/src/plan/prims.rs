@@ -509,7 +509,10 @@ impl Canvas {
 		} else {
 			0.0
 		};
-		let base = self.push_data(&[[0.0, smoothness, 0.0, 0.0]]);
+		// A positive third field is an outline's width; `drawn` yields no
+		// shape for one that is not.
+		let stroke = shape.stroke.map_or(0.0, |w| w.clamp(0.0, 1.0e9));
+		let base = self.push_data(&[[0.0, smoothness, stroke, 0.0]]);
 		let mut count = 0;
 		for s in shape.drawn() {
 			let (r0, r1) = radii4(&s.radii.clamped(&s.rect));

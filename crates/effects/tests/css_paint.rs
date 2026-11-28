@@ -44,6 +44,51 @@ fn changed(a: &gfx::Image, b: &gfx::Image) -> usize {
 }
 
 #[test]
+fn shape_stroke_paints_the_band_inside_the_union_contour_and_its_neck() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// Two 40px discs 4px apart: a 16px smooth union joins them with a neck.
+	let mut doc = document(
+		r"
+		.goo { position:absolute; left:10px; top:10px; width:84px; height:40px; background:black;
+			-stencil-shape:shape-union(16px, round-rect(0 0 40px 40px / 20px),
+				round-rect(44px 0 40px 40px / 20px)) }
+		.goo.ring { -stencil-shape-stroke:3px }
+		.goo.none { -stencil-shape-stroke:0px }
+		",
+		104.0,
+		60.0,
+	);
+	let root = doc.root();
+	let goo = element(&mut doc, root, "goo");
+	let filled = frame(&mut doc, &gpu, &mut renderer, 104, 60);
+	doc.add_class(goo, "ring");
+	let ring = frame(&mut doc, &gpu, &mut renderer, 104, 60);
+	let dark = |image: &gfx::Image, x: u32, y: u32| image.pixel(x, y).0[0] < 128;
+	// A disc's center and the neck's middle are interior: filled, then hollow.
+	for (x, y) in [(30, 30), (52, 30)] {
+		assert!(dark(&filled, x, y), "interior at {x},{y}");
+		assert!(!dark(&ring, x, y), "hollow at {x},{y}");
+	}
+	// The band is as wide across the neck's flank, where the union's blended
+	// distance is shallow, as across a disc's own edge.
+	let flank = (0..30).filter(|&x| dark(&ring, x, 30)).count();
+	let neck = (0..30).filter(|&y| dark(&ring, 52, y)).count();
+	assert!((2..=4).contains(&flank), "a 3px band on the disc: {flank}");
+	assert!((2..=4).contains(&neck), "a 3px band on the neck: {neck}");
+	// The neck's band starts where the neck does, well under the discs' tops.
+	let top = |image: &gfx::Image| (0..30).find(|&y| dark(image, 52, y));
+	assert!(top(&filled).is_some_and(|y| y > 16));
+	assert_eq!(top(&ring), top(&filled));
+	// An outline without width shows nothing.
+	doc.add_class(goo, "none");
+	let none = frame(&mut doc, &gpu, &mut renderer, 104, 60);
+	assert!(none.pixels.iter().all(|p| p.0[0] == 255));
+}
+
+#[test]
 fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;

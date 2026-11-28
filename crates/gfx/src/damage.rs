@@ -169,6 +169,7 @@ impl Feed for Tile {
 impl Feed for ShapeSet {
 	fn feed(&self, h: &mut ContentHasher) {
 		self.smoothness.feed(h);
+		self.stroke.feed(h);
 		h.write_usize(self.shapes.len());
 		for shape in self.shapes.iter() {
 			shape.rect.feed(h);

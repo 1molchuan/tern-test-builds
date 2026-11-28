@@ -185,6 +185,11 @@ pub struct Shape {
 /// A smooth union evaluates every shape at every pixel, so a set draws,
 /// clips and bounds with its first 64 valid shapes only; later ones are
 /// ignored.
+///
+/// A [`stroked`](Self::stroked) set is the union's outline: wherever the
+/// set fills, clips, shapes a layer or refracts, it covers the band just
+/// inside the contour instead of the interior, so the outline follows every
+/// neck and fillet the smooth union forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeSet {
 	/// Retained shapes; empty and nonfinite rectangles, and every shape
@@ -192,20 +197,40 @@ pub struct ShapeSet {
 	pub shapes:     Arc<[Shape]>,
 	/// Smooth-min blend width in local px; zero is an ordinary union.
 	pub smoothness: f32,
+	/// Width in local px of the band kept inside the contour; `None` keeps
+	/// the interior. A width that is not positive keeps nothing.
+	pub stroke:     Option<f32>,
 }
 
 impl ShapeSet {
 	/// Retains shapes without copying their shared storage.
 	pub fn new(shapes: impl Into<Arc<[Shape]>>, smoothness: f32) -> Self {
-		Self { shapes: shapes.into(), smoothness }
+		Self { shapes: shapes.into(), smoothness, stroke: None }
 	}
 
-	/// The shapes that draw: the first [`MAX_SHAPES`] valid ones.
+	/// The set as its outline: the band `width` local px wide just inside
+	/// the contour.
+	///
+	/// # Example
+	///
+	/// ```ignore
+	/// // A 1.5px ring around two merging capsules.
+	/// scene.fill_shape(&ShapeSet::new(capsules, 12.0).stroked(1.5), &paint);
+	/// ```
+	#[must_use]
+	pub const fn stroked(mut self, width: f32) -> Self {
+		self.stroke = Some(width);
+		self
+	}
+
+	/// The shapes that draw: the first [`MAX_SHAPES`] valid ones, none for
+	/// an outline without width.
 	pub(crate) fn drawn(&self) -> impl Iterator<Item = &Shape> {
+		let band = self.stroke.is_none_or(|w| w > 0.0);
 		self
 			.shapes
 			.iter()
-			.filter(|s| s.valid())
+			.filter(move |s| band && s.valid())
 			.take(MAX_SHAPES as usize)
 	}
 

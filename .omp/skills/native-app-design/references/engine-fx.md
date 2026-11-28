@@ -10,7 +10,7 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 
 | Family | Implemented authoring surface |
 |---|---|
-| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap |
+| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap. `-stencil-shape-stroke: <length>` makes the element the union's outline |
 | Facing boxes with concave joins | `-stencil-bridge: bridge(--name side radius reach)` on the host and `-stencil-bridge-name: --name` on each partner |
 | P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
 | P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`, `flux(<heat>, <color>, <color>)` (streaming energy that heats to fire; loop `-stencil-time` 0s→60s); field clock via `-stencil-time` |
@@ -47,7 +47,7 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
 }
 ```
 
-`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Use zero strengths rather than removing the filter when interpolating materialization.
+`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. `-stencil-shape-stroke: none | <length>` keeps only the band that wide just inside the union's contour (necks and fillets included, the same width everywhere), so a ring around a liquid body is a second element with the body's `-stencil-shape`, a stroke and the ring's paint as its background; animate both shapes with the same keyframes. `0` shows nothing; `none` ↔ a length is discrete. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Use zero strengths rather than removing the filter when interpolating materialization.
 
 ### Facing boxes
 

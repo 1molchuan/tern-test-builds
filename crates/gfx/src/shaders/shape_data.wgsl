@@ -1,7 +1,8 @@
 // Shared storage-buffer ShapeSet decoder. `data` is declared by the caller.
-// Header = count, smoothness; each shape = rect, TL/TR radii, BR/BL radii,
-// exponent. Work scales with this set's retained shape count, which the CPU
-// keeps within MAX_SHAPES, omitting invalid/empty geometry.
+// Header = count, smoothness, outline width (zero: the interior); each shape
+// = rect, TL/TR radii, BR/BL radii, exponent. Work scales with this set's
+// retained shape count, which the CPU keeps within MAX_SHAPES, omitting
+// invalid/empty geometry.
 fn shape_sample(base: u32, p: vec2f) -> vec3f {
 	let header = data[base];
 	let count = min(u32(header.x), MAX_SHAPES);
@@ -18,12 +19,12 @@ fn shape_sample(base: u32, p: vec2f) -> vec3f {
 			let sample = shape_rrect_sample(p, data[index], data[index + 1u], data[index + 2u], data[index + 3u].x);
 			result = shape_smooth_union(result, sample, smoothness);
 		}
-		return result;
+	} else {
+		for (var i = 1u; i < count; i++) {
+			let index = base + 1u + i * 4u;
+			let sample = shape_rrect_sample(p, data[index], data[index + 1u], data[index + 2u], data[index + 3u].x);
+			result = shape_smooth_union(result, sample, smoothness);
+		}
 	}
-	for (var i = 1u; i < count; i++) {
-		let index = base + 1u + i * 4u;
-		let sample = shape_rrect_sample(p, data[index], data[index + 1u], data[index + 2u], data[index + 3u].x);
-		result = shape_smooth_union(result, sample, smoothness);
-	}
-	return result;
+	return shape_outline(result, header.z);
 }
