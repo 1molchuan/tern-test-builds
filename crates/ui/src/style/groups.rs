@@ -166,6 +166,7 @@ const GROUPS: &[&[Property]] = {
 			P::ScrollPaddingBottom,
 			P::ScrollPaddingLeft,
 			P::TouchAction,
+			P::StencilHold,
 			P::ScrollBehavior,
 			P::OverflowAnchor,
 			P::ContentVisibility,

@@ -165,6 +165,7 @@ impl Act {
 			ui.on(b, EventKind::Click, move |app: &mut Tern, _| f(app));
 		}
 		if let Some(f) = self.hold {
+			ui.add_class(b, "bp-hold");
 			ui.on(b, EventKind::PointerDown, move |app: &mut Tern, ev| {
 				if ev.button == PointerButton::Secondary {
 					ev.prevent();

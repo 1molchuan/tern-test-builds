@@ -50,10 +50,8 @@ use crate::{
 	view::{self, Cx, Output, State},
 };
 
-/// Height of a menu row (px; `.sf-hold-row`).
-const ROW: f32 = 46.0;
-/// The preview's tallest (px; `.sf-hold-lift`).
-const LIFT: f32 = 168.0;
+/// Room kept between the menu's card and the pane's edges (px).
+const MARGIN: f32 = 12.0;
 
 /// A long press waiting for the document: the ids of the nodes under the
 /// finger, innermost first, and the element it landed on.
@@ -151,17 +149,68 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some(el) = cx.st.nodes.get(&target).map(|m| m.el) else {
 		return false;
 	};
-	open(cx, el, &lift, head.as_deref(), rows, foot.as_deref());
+	let src = held_block(cx.ui, press.el);
+	open(cx, el, src, &lift, head.as_deref(), rows, foot.as_deref());
 	true
 }
 
 /// The held node's id, its preview, head, rows and foot.
 type Menu = (String, Lift, Option<String>, Vec<Row>, Option<String>);
 
-/// The preview: its text and how it reads.
+/// The preview: copies of the held thing's blocks, and how it reads.
 struct Lift {
-	text:  String,
-	class: Option<&'static str>,
+	blocks: Vec<Block>,
+	class:  Option<&'static str>,
+}
+
+impl Lift {
+	/// A preview of one block of `text`.
+	fn one(text: String, class: Option<&'static str>) -> Self {
+		Self { blocks: vec![Block { text, look: Look::Prose, src: None }], class }
+	}
+
+	/// Its text whole, as Select text… shows it.
+	fn text(&self) -> String {
+		let mut out = String::new();
+		for (i, b) in self.blocks.iter().enumerate() {
+			if i > 0 {
+				let item = b.look == Look::Item && self.blocks[i - 1].look == Look::Item;
+				out.push_str(if item { "\n" } else { "\n\n" });
+			}
+			out.push_str(b.text.trim_end());
+		}
+		out
+	}
+}
+
+/// One block of the preview (`div.sf-hold-b`).
+struct Block {
+	text: String,
+	look: Look,
+	/// The transcript's element it copies, to line the preview up with the
+	/// held block ([`held_block`]).
+	src:  Option<NodeId>,
+}
+
+/// How a [`Block`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+	Prose,
+	Head,
+	Item,
+	Code,
+}
+
+impl Look {
+	/// Its class beside `sf-hold-b`.
+	const fn class(self) -> Option<&'static str> {
+		match self {
+			Self::Prose => None,
+			Self::Head => Some("head"),
+			Self::Item => Some("item"),
+			Self::Code => Some("code"),
+		}
+	}
 }
 
 /// Whether a long press on the nodes `ids` (innermost first) is the hold
@@ -207,7 +256,7 @@ fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu>
 					}),
 				),
 			];
-			let lift = Lift { text: code, class: Some("mono") };
+			let lift = Lift::one(code, Some("mono"));
 			let head = (!lang.is_empty()).then_some(lang);
 			return Some((id.clone(), lift, head, rows, None));
 		}
@@ -215,11 +264,11 @@ fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu>
 			return Some(tool(cx, doc, node));
 		}
 		if let Some(chat @ (Chat::Prompt | Chat::Reply)) = part::chat(node) {
-			return Some(turn(doc, node, chat == Chat::Prompt));
+			return Some(turn(cx, doc, node, chat == Chat::Prompt));
 		}
 		let rows = hold_rows(node);
 		if !rows.is_empty() {
-			let lift = Lift { text: view::copy_text(doc, node), class: None };
+			let lift = Lift::one(view::copy_text(doc, node), None);
 			return Some((id.clone(), lift, None, rows, None));
 		}
 	}
@@ -308,8 +357,113 @@ fn row(icon: Icon, label: &str, value: Option<String>, choice: Choice) -> Row {
 	Row { icon, label: label.to_owned(), value, choice }
 }
 
-/// A prompt's or reply's menu.
-fn turn(doc: &Document, node: &Node, user: bool) -> Menu {
+/// The preview blocks of markdown text `node`: copies of the blocks its
+/// element `el` draws (the children of its `div.md` chunks, a list item
+/// each), so they read as drawn and the held one is found ([`held_block`]);
+/// while it draws nothing, its paragraphs with markdown's marks dropped.
+fn md_blocks<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, node: &Node, out: &mut Vec<Block>) {
+	let chunks: Vec<NodeId> = el.map_or_default(|el| {
+		ui.children(el)
+			.iter()
+			.copied()
+			.filter(|&c| ui.has_class(c, "md"))
+			.collect()
+	});
+	if chunks.iter().all(|&md| ui.children(md).is_empty()) {
+		let paras = plain(node.text());
+		out.extend(
+			paras
+				.split("\n\n")
+				.map(str::trim)
+				.filter(|p| !p.is_empty())
+				.map(|p| Block { text: p.to_owned(), look: Look::Prose, src: None }),
+		);
+		return;
+	}
+	let mut push = |text: String, look, src| {
+		if !text.trim().is_empty() {
+			out.push(Block { text, look, src: Some(src) });
+		}
+	};
+	for &b in chunks.iter().flat_map(|&md| ui.children(md)) {
+		match ui.node(b).tag() {
+			Some(list @ (Tag::Ul | Tag::Ol)) => {
+				let items = ui
+					.children(b)
+					.iter()
+					.copied()
+					.filter(|&li| ui.node(li).tag() == Some(Tag::Li));
+				for (i, li) in items.enumerate() {
+					let mark = if list == Tag::Ol {
+						format!("{}.", i + 1)
+					} else {
+						"•".to_owned()
+					};
+					push(format!("{mark} {}", ui.text_content(li).trim()), Look::Item, li);
+				}
+			},
+			Some(Tag::Hr) => {},
+			Some(Tag::H1 | Tag::H2 | Tag::H3 | Tag::H4) => {
+				push(ui.text_content(b).trim().to_owned(), Look::Head, b);
+			},
+			Some(Tag::Table) => {
+				let mut rows = Vec::new();
+				table_rows(ui, b, &mut rows);
+				push(rows.join("\n"), Look::Prose, b);
+			},
+			_ if ui.has_class(b, "code") => {
+				let pre = ui
+					.children(b)
+					.iter()
+					.copied()
+					.find(|&n| ui.node(n).tag() == Some(Tag::Pre));
+				push(ui.text_content(pre.unwrap_or(b)).trim_end().to_owned(), Look::Code, b);
+			},
+			_ => push(ui.text_content(b).trim().to_owned(), Look::Prose, b),
+		}
+	}
+}
+
+/// The rows of table `el` (`tr` anywhere under it), their cells two spaces
+/// apart.
+fn table_rows<A: 'static>(ui: &Ui<A>, el: NodeId, out: &mut Vec<String>) {
+	for &n in ui.children(el) {
+		if ui.node(n).tag() == Some(Tag::Tr) {
+			let cells: Vec<String> = ui
+				.children(n)
+				.iter()
+				.map(|&c| ui.text_content(c).trim().to_owned())
+				.collect();
+			out.push(cells.join("  "));
+		} else {
+			table_rows(ui, n, out);
+		}
+	}
+}
+
+/// The block of a markdown text that `el` is in, as [`md_blocks`] copies
+/// it: the `div.md` child holding it, or the list item.
+fn held_block<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<NodeId> {
+	// The two elements under the one visited, innermost last.
+	let mut below = [None, None];
+	for n in ui.inclusive_ancestors(el) {
+		if ui.has_class(n, "md") {
+			let block = below[0]?;
+			let list = matches!(ui.node(block).tag(), Some(Tag::Ul | Tag::Ol));
+			return Some(if list {
+				below[1].unwrap_or(block)
+			} else {
+				block
+			});
+		}
+		below = [Some(n), below[0]];
+	}
+	None
+}
+
+/// A prompt's or reply's menu. Its preview is the turn's markdown text, its
+/// thoughts left out.
+fn turn<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let (n, of) = turn_number(doc, node);
 	// The turn's own list for a long press, else (an omp before it) its
 	// hover toolbar's icons.
@@ -317,8 +471,11 @@ fn turn(doc: &Document, node: &Node, user: bool) -> Menu {
 	let toolbar = rows.is_empty();
 	let mut time = None;
 	let mut usage = None;
-	let mut text = String::new();
+	let mut mds = Vec::new();
 	walk(doc, node, &mut |n| {
+		if view::is_thought(n) {
+			return false;
+		}
 		let p = Props(n.props());
 		let role = p.str("role").unwrap_or_default();
 		if role == "omp.user.time" {
@@ -355,10 +512,7 @@ fn turn(doc: &Document, node: &Node, user: bool) -> Menu {
 			return false;
 		}
 		if n.kind() == Kind::Md {
-			if !text.is_empty() {
-				text.push_str("\n\n");
-			}
-			text.push_str(n.text());
+			mds.push(n);
 			return false;
 		}
 		// Into the toolbars too: their icons are the rows (above).
@@ -370,7 +524,12 @@ fn turn(doc: &Document, node: &Node, user: bool) -> Menu {
 		head.push_str(" · ");
 		head.push_str(time.trim());
 	}
-	let lift = Lift { text: plain(&text), class: user.then_some("user") };
+	let mut blocks = Vec::new();
+	for md in mds {
+		let el = cx.st.nodes.get(md.id()).map(|m| m.el);
+		md_blocks(cx.ui, el, md, &mut blocks);
+	}
+	let lift = Lift { blocks, class: user.then_some("user") };
 	(node.id().to_owned(), lift, Some(head), rows, usage)
 }
 
@@ -463,10 +622,8 @@ fn tool<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node) -> Menu {
 		rows.push(row(Icon::Chev, label, None, Choice::Toggle(node.id().to_owned())));
 	}
 	let title = p.str("title").unwrap_or_default();
-	let lift = Lift {
-		text:  format!("{title}  {}", command.as_deref().unwrap_or(&target)),
-		class: Some("mono"),
-	};
+	let lift =
+		Lift::one(format!("{title}  {}", command.as_deref().unwrap_or(&target)), Some("mono"));
 	(node.id().to_owned(), lift, None, rows, None)
 }
 
@@ -494,10 +651,14 @@ fn walk<'d>(doc: &'d Document, node: &'d Node, f: &mut impl FnMut(&'d Node) -> b
 	}
 }
 
-/// Draws the menu over the held element `held`.
+/// Draws the menu over the held element `held`, lifting the preview in
+/// place: its top where `held` shows, the copy of the block the finger was on
+/// (`src`, [`held_block`]) where that block was, the rest of a long text a
+/// scroll away.
 fn open<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	held: NodeId,
+	src: Option<NodeId>,
 	lift: &Lift,
 	head: Option<&str>,
 	rows: Vec<Row>,
@@ -520,7 +681,17 @@ fn open<A: HasUi>(
 	if let Some(class) = lift.class {
 		ui.add_class(preview, class);
 	}
-	ui.append_text(preview, lift.text.trim());
+	let mut copy = None;
+	for b in &lift.blocks {
+		let e = el(ui, preview, Tag::Div, "sf-hold-b");
+		if let Some(class) = b.look.class() {
+			ui.add_class(e, class);
+		}
+		ui.append_text(e, b.text.trim_end());
+		if b.src.is_some() && b.src == src {
+			copy = Some(e);
+		}
+	}
 	let menu = el(ui, card, Tag::Div, "sf-hold-menu");
 	ui.set_attr(menu, "role", "menu".to_owned());
 	let n = rows.len();
@@ -550,15 +721,41 @@ fn open<A: HasUi>(
 		let f = el(ui, menu, Tag::Div, "sf-hold-foot");
 		ui.append_text(f, foot);
 	}
-	// Where the held thing is, kept on the pane: lifted in place, the menu under
-	// it.
-	let rows_h = f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * ROW;
-	let tall = 24.0 + at.h.min(LIFT) + 16.0 + rows_h + foot.map_or(0.0, |_| 56.0);
-	let top = (at.y - pane.y - 24.0).min(pane.h - tall - 12.0).max(12.0);
-	ui.set_style(
-		card,
-		InlineStyle::new().with(Property::Top, Length::Px(top / cx.st.zoom.max(0.01))),
-	);
+	// The card keeps to the pane's margins, the preview giving way to the head
+	// and menu (it scrolls); measured once laid out, it moves to where the held
+	// thing shows, kept on the pane.
+	let zoom = cx.st.zoom.max(0.01);
+	let margin = MARGIN * zoom;
+	let place = |top: f32| {
+		InlineStyle::new()
+			.with(Property::Top, Length::Px(top / zoom))
+			.with(Property::MaxHeight, Length::Px((pane.h - 2.0 * margin) / zoom))
+	};
+	ui.set_style(card, place(margin));
+	ui.flush();
+	let tall = ui.box_size(card).h;
+	let lift_y = ui.offset_in(preview, card).y;
+	let top = (at.y.max(pane.y) - pane.y - lift_y)
+		.min(pane.h - margin - tall)
+		.max(margin);
+	ui.set_style(card, place(top));
+	if let (Some(src), Some(copy)) = (src, copy) {
+		// Where the block was, moved up as far as it takes to show whole.
+		let shown = ui.client_size(preview).h;
+		let want = (ui.rect_now(src).y - (pane.y + top + lift_y))
+			.min(shown - ui.box_size(copy).h)
+			.max(0.0);
+		let room = ui.scroll_size(preview).h - shown;
+		let y = (ui.offset_in(copy, preview).y - want).clamp(0.0, room.max(0.0));
+		ui.set_scroll(preview, 0.0, y);
+	}
+	// A hold in the menu is no hold on what lies under it.
+	ui.on(root, EventKind::PointerDown, |_: &mut A, ev| {
+		if ev.button == PointerButton::Secondary {
+			ev.prevent();
+			ev.stop();
+		}
+	});
 	let rc = cx.rc.clone();
 	ui.on(scrim, EventKind::Click, move |app: &mut A, ev| {
 		let Ok(mut st) = rc.try_borrow_mut() else {
@@ -567,13 +764,8 @@ fn open<A: HasUi>(
 		ev.stop();
 		close(&mut st, app.ui());
 	});
-	cx.st.chrome.hold = Some(Hold {
-		root,
-		choices,
-		card,
-		text: lift.text.clone(),
-		rc: std::rc::Rc::downgrade(cx.rc),
-	});
+	cx.st.chrome.hold =
+		Some(Hold { root, choices, card, text: lift.text(), rc: std::rc::Rc::downgrade(cx.rc) });
 	cx.st.out.push(Output::Haptic(Haptic::Medium));
 }
 

@@ -978,3 +978,8 @@ html.tn-phone {
 		}
 	}
 }
+
+/* a long press lifts a row's card or a fallback's menu (picker_phone.rs): the row presses in */
+html.tn-phone .sf-picker.ph :is(.pk-row[data-pk='row']:not(.off), .pg-fb) {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+}

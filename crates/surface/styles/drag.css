@@ -59,3 +59,7 @@
 		}
 	}
 }
+/* a finger's long press lifts the child: it presses in first */
+html.tn-phone .sf-drag-item {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+}

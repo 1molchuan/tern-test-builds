@@ -94,7 +94,7 @@ pub fn perform<A: HasUi>(app: &mut A, request: &ActionRequest) -> bool {
 		Action::ShowContextMenu => {
 			let rect = doc.rect_now(target);
 			let center = rect.center();
-			context_menu(app, target, center, Pointer::MOUSE)
+			context_menu(app, target, center, Pointer::MOUSE).ran
 		},
 		Action::Increment if !disabled && a11y::adjustable(doc, target) => {
 			let up = if a11y::horizontal(doc, target) {
@@ -220,14 +220,13 @@ fn click<A: HasUi>(app: &mut A, target: NodeId) {
 /// `ShowContextMenu` action and a touch's long press. A text field's own
 /// context menu, unless a handler prevented the press, is the system edit
 /// menu ([`field_menu`]), as is a press inside the focused input's host
-/// text (a composer the app edits itself, [`super::HostText`]). Returns
-/// whether a handler ran.
+/// text (a composer the app edits itself, [`super::HostText`]).
 pub(super) fn context_menu<A: HasUi>(
 	app: &mut A,
 	target: NodeId,
 	pos: gfx::Vec2,
 	pointer: Pointer,
-) -> bool {
+) -> MenuPress {
 	let press = |kind| {
 		let mut event = Event::new(kind, target);
 		event.x = pos.x;
@@ -241,13 +240,14 @@ pub(super) fn context_menu<A: HasUi>(
 	let mut up = press(EventKind::PointerUp);
 	let ran = dispatch(app, &mut down);
 	let ran = dispatch(app, &mut up) || ran;
+	let menu = MenuPress { ran, taken: down.is_stopped() || down.is_prevented() };
 	let doc: &mut Document = app.ui();
 	let focused = doc
 		.inclusive_ancestors(target)
 		.find(|&n| field::is_field(doc, n))
 		.filter(|&n| doc.focused() == Some(n) && !disabled(doc, n));
 	if down.is_prevented() {
-		return ran;
+		return menu;
 	}
 	if let Some(node) = focused {
 		let rect = doc
@@ -258,7 +258,17 @@ pub(super) fn context_menu<A: HasUi>(
 	} else if let Some(node) = super::touch::host_frame(doc, pos) {
 		super::handles::show_menu(doc, super::handles::Owner::Host(node));
 	}
-	ran
+	menu
+}
+
+/// What a [`context_menu`] press came to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MenuPress {
+	/// A handler ran.
+	pub ran:   bool,
+	/// A handler took the press (stopped or prevented its `PointerDown`), as
+	/// one opening its menu does.
+	pub taken: bool,
 }
 
 /// Asks the host for the edit menu of focused text field `node`, pointing

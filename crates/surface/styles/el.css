@@ -206,3 +206,10 @@ button:where(.sf-el[aria-disabled='true']) {
 	background-color: var(--l1);
 	transition: none;
 }
+/* a node a long press opens a menu for (acts.rs `.sf-holds`) presses in under the finger */
+html.tn-phone .sf-holds {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+	&:is(.sf-button, button) {
+		-stencil-hold: var(--tp-hold, 0.96);
+	}
+}

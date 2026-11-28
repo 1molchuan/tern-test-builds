@@ -382,7 +382,12 @@ html.tn-phone {
 		.kg-chips {
 			gap: 6px;
 		}
+		/* a commit row's hold lifts its peek; a working tree's opens nothing */
+		.kg-row:not(.wip) {
+			-stencil-hold: var(--tp-hold-wide);
+		}
 		.kg-chip {
+			-stencil-hold: var(--tp-hold);
 			height: 22px;
 			padding: 0 8px;
 			border-radius: 999px;
@@ -566,6 +571,14 @@ html.tn-phone {
 		background: var(--gp-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		overflow: hidden;
+	}
+	/* hold: its mode menu */
+	.gp-pull {
+		-stencil-hold: var(--tp-hold);
+	}
+	/* the rows a long press opens actions on (pages.rs) */
+	:is(.gp-brow, .gp-stash, .gp-tag) {
+		-stencil-hold: var(--tp-hold-wide);
 	}
 	.gp-row {
 		position: relative;

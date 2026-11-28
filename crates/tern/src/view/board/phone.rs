@@ -501,8 +501,8 @@ pub(super) fn press(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 	let card = ops::card_of(app, id, ev.target);
 	if secondary(ev) {
 		close_open(app, id);
-		if card.is_some() {
-			// the lift
+		// the lift, or the lane header's menu
+		if card.is_some() || app.ui.closest(ev.target, ".bd-lh").is_some() {
 			touch::haptic(app, Haptic::Medium);
 		}
 		ops::press_card(app, id, ev);

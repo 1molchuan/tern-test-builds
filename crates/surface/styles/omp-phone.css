@@ -792,3 +792,8 @@ html.tn-phone {
 		animation: ph-fade 0.15s linear;
 	}
 }
+
+/* a file row of the @ strip holds for its peek (mention_phone.rs .ph-file) */
+html.tn-phone .sf-item.ph-file {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+}

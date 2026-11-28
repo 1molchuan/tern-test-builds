@@ -841,6 +841,7 @@ fn plan<A: HasUi>(
 			continue;
 		}
 		inner.hooked.push(el);
+		cx.ui.add_class(el, "pp-holds");
 		let r = Rc::clone(rc);
 		cx.on(el, EventKind::PointerDown, move |st, ui, ev| {
 			if ev.button != PointerButton::Secondary {
@@ -1056,6 +1057,9 @@ fn usage<A: HasUi>(
 		.and_then(|h| button_for(doc, h, "refresh"))
 		.map(|n| n.id().to_owned());
 	pull_top(cx.ui, p.body, inner.refresh.is_some());
+	if let Some(ht) = cx.ui.parent(p.title) {
+		cx.ui.toggle_class(ht, "pp-holds", inner.refresh.is_some());
+	}
 	// "Updated … ago" (or the refresh under way) moves under the title.
 	let checked = head
 		.and_then(|h| doc.children(h).find(|n| leaf(n.id()) == "checked"))

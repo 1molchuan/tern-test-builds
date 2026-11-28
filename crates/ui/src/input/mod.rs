@@ -55,7 +55,8 @@
 //! pans the nearest scroll container (canceling the press) with
 //! rubber-band overscroll, momentum and spring back after the finger lifts
 //! (the host's [`crate::InputTuning`]), a long press opens the context
-//! menu (a secondary press, no click)
+//! menu (a secondary press, no click; an element declaring `-stencil-hold`
+//! presses in under the finger meanwhile, [`hold`])
 //! or, on selectable text, selects the word and offers Copy when it lifts,
 //! and two fingers pinch and rotate; where the host asks for them
 //! ([`crate::HostCaps::selection_handles`]), a selection made after a
@@ -95,6 +96,7 @@ mod focus;
 mod gesture;
 pub(crate) mod glyphs;
 pub(crate) mod handles;
+mod hold;
 mod host_text;
 mod keys;
 mod kinetic;
@@ -1065,6 +1067,8 @@ pub struct InputState {
 	two_fingers: bool,
 	/// Touch contacts and what they are doing.
 	touch: touch::TouchState,
+	/// The press-in of the element a held touch is on.
+	hold: hold::Hold,
 	/// The selection's endpoints in tree order.
 	ordered: Option<(TextPos, TextPos)>,
 	/// The text caret is not painted (screenshots).
@@ -1575,6 +1579,7 @@ pub(crate) fn run_due<A: HasUi>(app: &mut A) -> bool {
 		.is_some_and(|due| due <= doc.now)
 	{
 		ran |= touch::long_press(app);
+		hold::sync(app.ui());
 	}
 	dispatch::flush_pending(app) || ran
 }
@@ -1995,6 +2000,7 @@ fn handle<A: HasUi>(app: &mut A, event: InputEvent, hit_test: HitTest<'_>) -> bo
 fn finish<A: HasUi>(app: &mut A, handled: bool) -> bool {
 	dispatch::flush_pending(app);
 	let doc: &mut Document = app.ui();
+	hold::sync(doc);
 	doc.input.time = None;
 	doc.input.predicted.clear();
 	if std::mem::take(&mut doc.input.reveal) {

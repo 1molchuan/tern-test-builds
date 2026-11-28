@@ -473,6 +473,7 @@ properties! {
 		ScrollPaddingBottom => "scroll-padding-bottom", "auto", false, false, None;
 		ScrollPaddingLeft => "scroll-padding-left", "auto", false, false, None;
 		TouchAction => "touch-action", "auto", false, false, None;
+		StencilHold => "-stencil-hold", "auto", false, false, None;
 		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
 		OverflowAnchor => "overflow-anchor", "auto", false, false, None;
 		ContentVisibility => "content-visibility", "visible", false, false, Layout;
@@ -1121,6 +1122,21 @@ fn grid_tracks(input: &mut Parser<'_>) -> PResult<Value> {
 	values::track_list(input).map(Value::GridTracks)
 }
 
+/// Parses `-stencil-hold`: the positive scale a finger held on the element
+/// presses it to by the time its long press fires (stencil-ui's touch input
+/// animates `scale` toward it); `auto` leaves the hold to an ancestor's,
+/// `none` holds nothing here or above.
+fn hold(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Auto, K::None])) {
+		return Ok(Value::Keyword(k));
+	}
+	let n = values::number(input)?;
+	if !n.is_finite() || n <= 0.0 {
+		return invalid("-stencil-hold must be a positive number");
+	}
+	Ok(Value::Number(n))
+}
+
 /// Parses `touch-action`.
 fn touch_action(input: &mut Parser<'_>) -> PResult<Value> {
 	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Auto, K::None, K::Manipulation])) {
@@ -1380,6 +1396,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ScrollbarColor => scrollbar_color(input),
 		P::OverscrollBehaviorX | P::OverscrollBehaviorY => kw(input, &[K::Auto, K::Contain, K::None]),
 		P::TouchAction => touch_action(input),
+		P::StencilHold => hold(input),
 		P::Content => content(input),
 		P::Stroke | P::Fill => paint(input),
 		P::StrokeWidth | P::StrokeDashoffset => values::length(input, true).map(Value::Length),

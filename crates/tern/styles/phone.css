@@ -293,11 +293,16 @@ html.tn-phone {
 			transition: none;
 		}
 	}
+	/* New (hold: Carly) and the bell (hold: Attention) */
+	:is(.ph-add, .tn-ib-badge) {
+		-stencil-hold: var(--tp-hold);
+	}
 	/* Back, in the menu button's place in a child page (phone_nav.rs): the
 	   level above, named; a hold lists every level and the drawer */
 	/* at most about a quarter of the bar, so the title keeps its room: a
 	   long level name ellipsizes */
 	.ph-back {
+		-stencil-hold: var(--tp-hold);
 		flex: none;
 		display: inline-flex;
 		align-items: center;
@@ -395,6 +400,7 @@ html.tn-phone {
 	   the pane count): at least ~12 characters beside Back and the bell, ⋯
 	   and + on a 390pt screen */
 	.ph-head {
+		-stencil-hold: var(--tp-hold-wide);
 		flex: 1 1 auto;
 		min-width: 120px;
 		min-height: 44px;
@@ -1026,6 +1032,7 @@ html.tn-phone {
 	   title, what it runs or where it is, its status chip; the active one
 	   marked on its leading edge */
 	.dw-tab {
+		-stencil-hold: var(--tp-hold-wide);
 		position: relative;
 		flex: none;
 		display: flex;
@@ -1184,6 +1191,7 @@ html.tn-phone {
 		padding: 2px 12px 8px;
 	}
 	.dw-tcard {
+		-stencil-hold: var(--tp-hold-wide);
 		position: relative;
 		display: flex;
 		flex-direction: column;

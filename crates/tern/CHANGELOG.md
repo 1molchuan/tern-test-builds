@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- Touch and hold presses in under your finger and springs back with a tap of haptics as its menu opens, on tabs, rows, cards, chat bubbles and buttons alike
 - The key row on phones shows all four arrow keys at a prompt too, in place of `|` and `~`
 
 ### Fixed
@@ -91,6 +92,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- Holding a message in an agent chat previews that message where it was, whole and scrollable, instead of the turn's opening lines or its thinking
 - Tern on Android no longer crashes at launch on Android 12 and older
 - Links open and Share works on Android instead of saying "not supported on this platform"
 

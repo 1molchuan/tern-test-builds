@@ -999,3 +999,11 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 		}
 	}
 }
+
+/* holds (panels_phone.rs .pp-holds): the title while it refreshes, plan review's sections */
+html.tn-phone .sf-overlay.ph .pp-holds {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+	&.pp-ht {
+		-stencil-hold: var(--tp-hold, 0.96);
+	}
+}

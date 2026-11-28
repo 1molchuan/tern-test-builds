@@ -1231,8 +1231,8 @@ fn phone_row(
 						// menu).
 						ev.prevent();
 						ev.stop();
+						touch::haptic(app, Haptic::Medium);
 						if list.wip() {
-							touch::haptic(app, Haptic::Medium);
 							super::sheets::file(app, sheet, &list, &p);
 						} else if let Some(origin) = sheet.origin(app) {
 							menus::file(app, &origin, &p, scope.clone(), ev.x, ev.y);

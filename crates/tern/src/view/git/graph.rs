@@ -54,7 +54,11 @@ use stencil_ui::{
 };
 
 use super::{Origin, commit_row, fmt, menus, menus::RefTarget, ref_label, refdrag};
-use crate::view::{Tern, stage::Stage};
+use crate::view::{
+	Tern,
+	stage::Stage,
+	touch::{self, Haptic},
+};
 
 /// Row height (px).
 const ROW_H: f32 = 24.0;
@@ -1562,6 +1566,7 @@ fn wire_chip(app: &mut Tern, id: u64, el: NodeId, chip: &Chip, commit: &str) {
 		{
 			ev.prevent();
 			ev.stop();
+			touch::haptic(app, Haptic::Medium);
 			chip_menu(app, id, &c, ev.x, ev.y);
 		}
 	});

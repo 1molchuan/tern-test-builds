@@ -6,7 +6,10 @@
    selected row keeps its accent under the tint), so give a pressable
    element no background transition of its own. `.tp-btn` adds the .97 dip
    for compact buttons; rows, cards and anything wider than ~240px only
-   tint. */
+   tint. Whatever a touch-and-hold opens something on declares
+   `-stencil-hold: var(--tp-hold)` (or `--tp-hold-wide`): the engine presses
+   it in over the long press and pops it back to its own `scale` as the
+   menu opens (stencil-ui `input/hold.rs`). */
 
 html.tn-phone {
 	/* a row, a two-line row, a control's least side (Apple's 44pt) */
@@ -20,6 +23,10 @@ html.tn-phone {
 	--tp-gap: 12px;
 	/* the press tint */
 	--tp-tint: var(--l1);
+	/* how far a hold presses in by the time its menu opens: compact controls
+	   (with the .97 dip of `.tp-btn` on top), then rows, cards and turns */
+	--tp-hold: 0.96;
+	--tp-hold-wide: 0.97;
 
 	.tp-press {
 		background-image: linear-gradient(transparent, transparent);

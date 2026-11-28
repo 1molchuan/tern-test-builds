@@ -69,6 +69,7 @@ html.tn-phone {
 			padding-bottom: 96px;
 		}
 		.bd-lh {
+			-stencil-hold: var(--tp-hold-wide);
 			min-height: var(--tp-row);
 			padding: 0 8px 0 16px;
 			font-size: var(--tp-text);
@@ -86,6 +87,7 @@ html.tn-phone {
 
 		/* ---------- cards */
 		.bd-card {
+			-stencil-hold: var(--tp-hold-wide);
 			position: relative;
 			min-height: var(--tp-row-lg);
 			overflow: hidden;

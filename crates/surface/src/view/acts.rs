@@ -254,6 +254,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 	else {
 		cx.st.pointer.actions.remove(&id);
 		cx.ui.remove_class(m.el, "sf-act");
+		cx.ui.remove_class(m.el, "sf-holds");
 		return;
 	};
 	let mut actions = Actions {
@@ -277,6 +278,9 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		"sf-act",
 		!button && (actions.click.is_some() || actions.dblclick.is_some()),
 	);
+	// A long press opens its menu (or the phone's hold menu): it presses in.
+	let holds = !actions.menu.is_empty() || !parse_menu(a.arr("hold")).is_empty();
+	cx.ui.toggle_class(m.el, "sf-holds", holds);
 	cx.st.pointer.actions.insert(id.clone(), actions);
 	if m.handlers {
 		return;
@@ -326,6 +330,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 			actions.menu.clone()
 		};
 		ev.stop();
+		st.out.push(Output::Haptic(crate::Haptic::Medium));
 		st.out.push(Output::Menu {
 			node: menu_id.clone(),
 			item: None,

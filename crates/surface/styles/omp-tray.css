@@ -1259,3 +1259,7 @@
 .sf-region.sf-dock:has(.sf-tray-strip:focus) .sf-col[data-role^='omp.editor'] .sf-caret {
 	visibility: hidden;
 }
+/* a card with a menu presses in under a finger's long press */
+html.tn-phone .sf-tray-card.sf-tray-holds {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+}

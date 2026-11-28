@@ -35,7 +35,10 @@ use stencil_ui::{
 };
 
 use super::{NotebookView, model::Run, sheets};
-use crate::view::{Tern, menus};
+use crate::view::{
+	Tern, menus,
+	touch::{self, Haptic},
+};
 
 /// The longest value summary a cell shows (the full text is its title).
 const SUMMARY_CHARS: usize = 160;
@@ -498,6 +501,7 @@ fn row_press(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	touch::haptic(app, Haptic::Medium);
 	row_menu(app, id, name, value, ev.x, ev.y);
 }
 

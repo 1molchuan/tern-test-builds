@@ -793,3 +793,7 @@
 		transition: none !important;
 	}
 }
+/* a row with a menu (.sf-tbl-menu) presses in under a finger's long press */
+html.tn-phone .sf-tbl-body > .sf-tbl-row.sf-tbl-menu:not(.dis) {
+	-stencil-hold: var(--tp-hold-wide, 0.97);
+}

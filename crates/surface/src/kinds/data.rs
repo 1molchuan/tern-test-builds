@@ -1088,6 +1088,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
 				drawn.menu = menu.map(str::to_owned).collect();
 			}
+			ui.toggle_class(drawn.el, "sf-tbl-menu", !drawn.menu.is_empty());
 			for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
 				draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
 			}
@@ -1717,6 +1718,7 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 			return;
 		};
 		ev.stop();
+		st.out.push(Output::Haptic(crate::Haptic::Medium));
 		st.out.push(Output::Menu {
 			node: id.clone(),
 			item: Some(item),

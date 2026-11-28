@@ -178,6 +178,10 @@ html.tn-phone {
 	#tn-ph-top.ph-editing .ph-tools {
 		display: none;
 	}
+	/* hold: Revert to saved */
+	.fp-undo {
+		-stencil-hold: var(--tp-hold);
+	}
 	.fp-tools {
 		display: inline-flex;
 		align-items: center;

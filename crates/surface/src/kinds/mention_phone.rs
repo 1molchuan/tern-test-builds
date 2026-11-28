@@ -178,6 +178,12 @@ impl Parts {
 			let dir = back.as_ref().map_or("", |b| b.dir.as_str());
 			file_rows(doc, node, dir, &mut rows);
 		}
+		// The file rows hold for a peek.
+		for (id, _) in &rows {
+			if let Some(el) = cx.st.nodes.get(id).map(|m| m.el) {
+				cx.ui.add_class(el, "ph-file");
+			}
+		}
 		{
 			let mut shared = self.shared.borrow_mut();
 			shared.back = back;

@@ -81,6 +81,7 @@ use super::{
 	deck::{self, Card, Deck},
 	keymap, menus, palette, panedrag,
 	tabdrag::{self, List},
+	touch::{self, Haptic},
 };
 use crate::{limits::Limits, session::TabColor, settings::Layout};
 
@@ -544,6 +545,7 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		// The document's press handler would close the menu as a press
 		// outside it.
 		ev.stop();
+		touch::haptic(app, Haptic::Medium);
 		menus::tab_menu(app, None, ev.x, ev.y);
 	}
 }

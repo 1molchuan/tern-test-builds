@@ -20,7 +20,9 @@
 //!   `PointerDown` + `PointerUp` at the press target (the assistive
 //!   `ShowContextMenu` path); in a text field no handler prevented it on, the
 //!   host's edit menu ([`crate::Document::show_edit_menu`]). `:active` stays
-//!   until the finger lifts, which clicks nothing.
+//!   until the finger lifts, which clicks nothing. Meanwhile an element
+//!   declaring `-stencil-hold` presses in under the finger and pops back as a
+//!   handler takes the long press ([`super::hold`]).
 //! - Held so over selectable text (where a mouse press would start a
 //!   selection), the press selects the word there instead of opening the
 //!   context menu; the finger's moves extend the selection by words, and its
@@ -739,8 +741,9 @@ pub(super) fn cancel<A: HasUi>(app: &mut A, id: u32) -> bool {
 /// The held press's long-press time came: selects the word under it when it
 /// is over selectable text (or, where touch selects there, in a field or
 /// the focused input's host text), else opens the context menu with a
-/// secondary press at the press target; `:active` stays, the lift clicks
-/// nothing. Returns whether a handler ran or text was selected.
+/// secondary press at the press target ([`super::hold::fired`] hears
+/// whether a handler took it); `:active` stays, the lift clicks nothing.
+/// Returns whether a handler ran or text was selected.
 pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 	let doc: &mut Document = app.ui();
 	doc.input.touch.long_due = None;
@@ -807,7 +810,9 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 		doc.input.touch.select = Some(Owner::Text);
 		return true;
 	}
-	assist::context_menu(app, press.target, press.pos, press.pointer)
+	let menu = assist::context_menu(app, press.target, press.pos, press.pointer);
+	super::hold::fired(app.ui(), menu.taken);
+	menu.ran
 }
 
 /// A finger whose long press (or double tap) made selection `owner` lifted
@@ -824,5 +829,5 @@ fn offer_menu<A: HasUi>(app: &mut A, owner: Owner, target: NodeId, p: PointerInp
 	if doc.host.caps.edit_menus {
 		return handles::show_menu(doc, owner);
 	}
-	doc.contains(target) && assist::context_menu(app, target, p.pos, p.pointer)
+	doc.contains(target) && assist::context_menu(app, target, p.pos, p.pointer).ran
 }

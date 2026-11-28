@@ -270,6 +270,10 @@ html.tn-phone {
 				display: flex;
 			}
 		}
+		/* a file row's long press: its sheet or menu (changes/files.rs) */
+		.ki-row.kp-row:not(.ki-folder) {
+			-stencil-hold: var(--tp-hold-wide);
+		}
 		.ki-folder.kp-row {
 			gap: 10px;
 			.fchev {

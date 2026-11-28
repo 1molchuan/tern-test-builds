@@ -5204,6 +5204,104 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	assert_eq!(app.log, ["down", "move", "up"]);
 }
 
+/// The scale `node`'s animations give it now (1 without one).
+fn animated_scale(app: &App, node: NodeId) -> f32 {
+	let overlay = app.ui.node(node).anim.overlay();
+	match overlay
+		.iter()
+		.find(|(p, _)| *p == crate::css::Property::Scale)
+	{
+		None => 1.0,
+		Some((_, crate::css::Value::Transforms(list))) => match list.as_slice() {
+			[] => 1.0,
+			[crate::css::TransformFn::Scale(x, ..)] => *x,
+			other => panic!("unexpected scale {other:?}"),
+		},
+		Some((_, other)) => panic!("unexpected scale {other:?}"),
+	}
+}
+
+/// The highest [`animated_scale`] of `node` sampled every 10 ms from `from`
+/// for a second.
+fn peak_scale(app: &mut App, node: NodeId, from: f64) -> f32 {
+	(1..=100)
+		.map(|i| {
+			app.ui.update(from + f64::from(i) * 10.0);
+			animated_scale(app, node)
+		})
+		.fold(0.0, f32::max)
+}
+
+/// A finger held on an element declaring `-stencil-hold` presses it in
+/// toward the declared scale over the long press; a handler taking the long
+/// press pops it back past rest, and a finger lifting first lets it go
+/// without overshoot.
+#[test]
+fn a_held_touch_presses_in_its_hold_and_lets_go() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("hold.css", "button{ -stencil-hold: .9 }");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	app.ui
+		.on(button, EventKind::PointerDown, |_: &mut App, event: &mut Event| {
+			if event.button == PointerButton::Secondary {
+				event.stop();
+			}
+		});
+	app.ui.update(0.0);
+	let long = tuning().long_press_ms;
+
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	app.ui.update(long / 2.0);
+	let half = animated_scale(&app, button);
+	assert!(half > 0.9 && half < 1.0, "pressing in: {half}");
+	app.ui.update(long);
+	crate::run_callbacks(&mut app);
+	assert!((animated_scale(&app, button) - 0.9).abs() < 1e-3, "at depth as it fires");
+	let peak = peak_scale(&mut app, button, long);
+	assert!(peak > 1.0, "the taken long press pops back past rest: {peak}");
+	assert_eq!(animated_scale(&app, button), 1.0, "at rest once it settles");
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(button));
+
+	let at = long + 2000.0;
+	app.ui.update(at);
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	app.ui.update(at + long / 2.0);
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(button));
+	let peak = peak_scale(&mut app, button, at + long / 2.0);
+	assert!(peak <= 1.0, "a lift lets go without overshoot: {peak}");
+	assert_eq!(animated_scale(&app, button), 1.0);
+}
+
+/// An element taller than the scroller showing it presses in about the
+/// middle of its part on screen, so what is under the finger stays there.
+#[test]
+fn a_hold_taller_than_its_scroller_presses_in_about_the_part_showing() {
+	let mut app = app();
+	let sheet = "html,body{margin:0}.s{width:100px;height:100px;overflow:auto}.t{height:1000px;\
+	             -stencil-hold:.9}";
+	let errors = app.ui.add_sheet("tall.css", sheet);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let s = el(&mut app, body, Tag::Div);
+	let t = el(&mut app, s, Tag::Div);
+	app.ui.add_class(s, "s");
+	app.ui.add_class(t, "t");
+	app.ui.update(0.0);
+	app.ui.set_scroll(s, 0.0, 900.0);
+	app.ui.update(0.0);
+
+	send(&mut app, touch_down(1, 50.0, 50.0), Some(t));
+	app.ui.update(tuning().long_press_ms - 1.0);
+	let r = app.ui.rect_now(t);
+	assert!(r.h < 950.0, "pressed in: {r:?}");
+	// The middle of the part showing (950px down the element) is where it was.
+	let middle = r.y + 950.0 * r.h / 1000.0;
+	assert!((middle - 50.0).abs() < 0.5, "the part showing stays put: {middle}");
+	send(&mut app, touch_up(1, 50.0, 50.0), Some(t));
+}
+
 /// A finger held on selectable text selects the word under it instead of
 /// opening the context menu, its moves extend the selection by words, and
 /// its lift offers Copy: the host's edit menu beside the selection, or,

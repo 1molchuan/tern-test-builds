@@ -70,6 +70,10 @@ html.tn-phone {
 	.bp-gap {
 		flex: 1;
 	}
+	/* an action with a long press (Run's options) */
+	.bp-hold {
+		-stencil-hold: var(--tp-hold);
+	}
 	/* a quiet action: an icon and a word, 44px tall */
 	.bp-act {
 		display: inline-flex;

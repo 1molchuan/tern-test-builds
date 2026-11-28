@@ -1169,6 +1169,7 @@ html.tn-phone .fb {
 		align-items: center;
 	}
 	.fb-back {
+		-stencil-hold: var(--tp-hold);
 		display: flex;
 		align-items: center;
 		gap: 2px;
@@ -1458,6 +1459,7 @@ html.tn-phone .fb {
 		display: none;
 	}
 	.fb-row {
+		-stencil-hold: var(--tp-hold-wide);
 		/* the row's inset, its icon and the gap after it: the separator and a rename's message start at the name */
 		--fb-in: 16px;
 		--fb-ic: 28px;

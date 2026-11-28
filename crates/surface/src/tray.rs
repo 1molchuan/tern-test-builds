@@ -707,6 +707,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let t = m.state::<Tray>();
 	for c in &drawn {
 		ui.add_class(c.el, "sf-tray-card");
+		// The done card has no menu to hold for.
+		ui.toggle_class(c.el, "sf-tray-holds", c.r#ref != "done");
 		ui.set_attr(c.el, "role", "option");
 		ui.set_attr(c.el, "id", card_dom_id(&c.id));
 		mark_status(ui, c.el, c);
@@ -1133,6 +1135,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			};
 			ev.stop();
 			ev.keep_focus();
+			st.out.push(Output::Haptic(crate::Haptic::Medium));
 			st.out.push(Output::Menu {
 				node: key.clone(),
 				item: None,

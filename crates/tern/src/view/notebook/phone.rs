@@ -505,6 +505,7 @@ fn add_menu(app: &mut Tern, id: u64) {
 /// A long press on Run: the other runs.
 fn run_menu(app: &mut Tern, id: u64) {
 	let anchor = pill_button(app, id, "run");
+	touch::haptic(app, Haptic::Medium);
 	let run = move |chord: Chord| {
 		move |app: &mut Tern| {
 			chord_in(app, id, chord);

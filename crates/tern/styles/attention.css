@@ -545,6 +545,7 @@ html.tn-phone {
 		}
 	}
 	.at-face {
+		-stencil-hold: var(--tp-hold-wide);
 		position: relative;
 		z-index: 1;
 		display: flex;
@@ -1040,6 +1041,7 @@ html.tn-phone {
 		}
 	}
 	.tn-bn-card {
+		-stencil-hold: var(--tp-hold-wide);
 		min-height: 64px;
 		padding: 12px 14px 12px 12px;
 		border-radius: 26px;

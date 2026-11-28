@@ -95,7 +95,12 @@ html.tn-phone {
 		max-width: none;
 		padding: 0 16px;
 	}
+	/* the Variables sheet's rows: a long press opens Copy / Inspect */
+	.nb-vars-row {
+		-stencil-hold: var(--tp-hold-wide);
+	}
 	.nb-cell {
+		-stencil-hold: var(--tp-hold-wide);
 		padding: 0;
 		border-radius: 12px;
 		background: none;

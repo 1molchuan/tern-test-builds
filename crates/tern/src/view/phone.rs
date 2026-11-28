@@ -1356,7 +1356,6 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	});
 	ui.on(root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.button == PointerButton::Secondary {
-			touch::haptic(app, Haptic::Medium);
 			tabbar::tab_press(app, index, ev);
 		}
 	});
@@ -1430,7 +1429,6 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	);
 	ui.on(c.root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.button == PointerButton::Secondary {
-			touch::haptic(app, Haptic::Medium);
 			tabbar::tab_press(app, index, ev);
 		}
 	});

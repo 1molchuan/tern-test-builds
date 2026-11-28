@@ -47,6 +47,25 @@ html.tn-phone {
 	.sf-main .sf-ansi-more.tail {
 		margin: 0 0 2px;
 	}
+	/* what a long press opens the hold menu for (hold.rs) presses in under the finger: a reply,
+	   a tool card, a markdown text's code block; command blocks keep the host's menu */
+	.sf-main :is([data-chat-part='reply'], .sf-tool, .sf-md .md .code) {
+		-stencil-hold: var(--tp-hold-wide, 0.97);
+	}
+	/* a prompt is its bubble, as in Messages: the row beside it takes no touch, and the bubble
+	   alone presses in */
+	.sf-main [data-chat-part='prompt'] {
+		-stencil-hold: auto;
+		pointer-events: none;
+		> .sf-card-body {
+			-stencil-hold: var(--tp-hold-wide, 0.97);
+			pointer-events: auto;
+		}
+	}
+	/* a command block's hold is the host's menu: its reply stays put */
+	.sf-main .sf-block {
+		-stencil-hold: none;
+	}
 	/* no hover, so no hover actions: the hold menu carries them */
 	.sf-main :is(.sf-tool-copy, .sf-tool-acts) {
 		display: none;
@@ -140,17 +159,22 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		animation: sfHoldLift 0.5s var(--out);
+		animation: sfHoldLift 0.5s spring(0.4s, 0.3);
 	}
 	.sf-hold-head {
+		flex: none;
 		align-self: flex-end;
 		font: 400 12px/16px var(--mono);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
+	/* the held text whole: it gives way to the head and menu (the card's max-height, hold.rs)
+	   and scrolls */
 	.sf-hold-lift {
-		max-height: 168px;
-		overflow: hidden;
+		flex: 0 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: 10px 16px;
 		border-radius: 20px;
 		font: 400 15px/22px var(--sans);
@@ -161,7 +185,21 @@ html.tn-phone {
 			0 18px 50px -12px rgb(0 0 0 / 45%);
 		white-space: pre-wrap;
 		transform: scale(1.015);
-		mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
+		.sf-hold-b + .sf-hold-b {
+			margin-top: 10px;
+		}
+		.sf-hold-b.item + .sf-hold-b.item {
+			margin-top: 4px;
+		}
+		.sf-hold-b.head {
+			font-weight: 550;
+		}
+		.sf-hold-b.code {
+			padding: 8px 10px;
+			border-radius: 10px;
+			background: var(--code-bg, var(--l1));
+			font: 400 13px/19px var(--mono);
+		}
 		&.user {
 			align-self: flex-end;
 			max-width: 88%;
@@ -172,6 +210,7 @@ html.tn-phone {
 		}
 	}
 	.sf-hold-menu {
+		flex: none;
 		align-self: flex-end;
 		width: min(100%, 300px);
 		overflow: hidden;
@@ -529,7 +568,8 @@ html.tn-phone body > .toast.sf-toast-act {
 }
 @keyframes sfHoldLift {
 	from {
-		transform: scale(0.985);
+		/* from the depth the press left the held node at */
+		transform: scale(0.97);
 	}
 }
 @keyframes sfHoldMenu {
