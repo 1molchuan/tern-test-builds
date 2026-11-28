@@ -10,7 +10,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use stencil_color::{Rgb8, Rgba8};
 use stencil_hash::HashMap;
 use stencil_ui::{
-	Handle, NodeId, PaintCx, Painted, Tag, Ui,
+	ComputedStyle, Handle, NodeId, PaintCx, Painted, Tag, Ui,
 	css::{Property, Value},
 	gfx,
 };
@@ -137,11 +137,7 @@ impl Painted for IconPainted {
 			return;
 		}
 		let stroke_width = match self.style {
-			IconStyle::Stroke => cx
-				.style
-				.px_opt(Property::StrokeWidth, 0.0)
-				.or_else(|| cx.style.number(Property::StrokeWidth))
-				.unwrap_or(1.0),
+			IconStyle::Stroke => stroke_width(cx.style),
 			IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
 		};
 		let (tint, gradient) = match self.style {
@@ -160,6 +156,23 @@ impl Painted for IconPainted {
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
 		None
 	}
+}
+
+/// A stroke icon's `stroke-width` in viewBox units. The `<svg>` element is
+/// a CSS box, so its computed lengths carry its `zoom`; the viewBox → box
+/// mapping scales the drawing by that zoom already (the box is zoomed), so
+/// the width is taken back to user units here, as SVG content's own lengths
+/// are (`stroke-width: 1.45` under `zoom: 2` strokes 2 × 1.45 css px per
+/// unit of box scale, not 4 ×).
+fn stroke_width(style: &ComputedStyle) -> f32 {
+	let width = match style.get(Property::StrokeWidth) {
+		// A bare number is user units already.
+		Value::Number(n) => *n,
+		_ => style
+			.px_opt(Property::StrokeWidth, 0.0)
+			.map_or(1.0, |w| w / style.zoom()),
+	};
+	width.max(0.0)
 }
 
 /// The source to parse for `icon`: its file with `currentColor` as `current`
@@ -333,6 +346,24 @@ mod tests {
 		assert!(mask.iter().any(|px| px.a() == 0));
 		assert!(mask.iter().all(|px| px.rgb() == Rgb8::BLACK));
 		assert!(Icon::Check.mask([0, 16]).is_empty());
+	}
+
+	#[test]
+	fn the_stroke_width_is_in_view_box_units_under_zoom() {
+		use stencil_ui::{
+			ComputedStyle,
+			css::{Length, Property, Value},
+		};
+		let mut style = ComputedStyle::initial();
+		style.set(Property::StrokeWidth, Value::Length(Length::Px(1.45)));
+		assert_eq!(super::stroke_width(&style), 1.45);
+		// `stroke-width: 1.45` under `zoom: 2` computes to 2.9px on the
+		// zoomed `<svg>`; the zoomed box scales the drawing once already.
+		style.set(Property::Zoom, Value::Number(2.0));
+		style.set(Property::StrokeWidth, Value::Length(Length::Px(2.9)));
+		assert_eq!(super::stroke_width(&style), 1.45);
+		style.set(Property::StrokeWidth, Value::Number(1.45));
+		assert_eq!(super::stroke_width(&style), 1.45);
 	}
 
 	#[test]
