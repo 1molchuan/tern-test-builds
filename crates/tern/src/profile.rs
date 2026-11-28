@@ -177,7 +177,8 @@ pub fn font_family(typed: &str) -> String {
 	font_list(typed, FONT_FAMILY)
 }
 
-/// The UI font setting's fallback: the system interface face on macOS, Geist elsewhere.
+/// The UI font setting's fallback: the system interface face on macOS, Geist
+/// elsewhere.
 pub const SANS_FAMILY: &str = if cfg!(target_os = "macos") {
 	"system-ui, \"Geist\", sans-serif"
 } else {

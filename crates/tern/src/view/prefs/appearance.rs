@@ -151,9 +151,13 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"UI font",
-		"The interface's family, or several in preference order. Leave empty for the default. \
-		 The size applies to tabs, menus, blocks and settings.",
-		if cfg!(target_os = "macos") { "system-ui" } else { "Geist" },
+		"The interface's family, or several in preference order. Leave empty for the default. The \
+		 size applies to tabs, menus, blocks and settings.",
+		if cfg!(target_os = "macos") {
+			"system-ui"
+		} else {
+			"Geist"
+		},
 		|s| s.ui_font.clone(),
 		|s, v| s.ui_font = v,
 	);
