@@ -144,7 +144,7 @@
 }
 [data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
 	position: absolute;
-	top: -16px;
+	top: -2px;
 	font: 400 11px/14px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
