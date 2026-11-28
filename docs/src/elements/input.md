@@ -1009,9 +1009,8 @@ The common props work too: `title`, `aria` (the combobox's name), `key`,
 | either, `search = true` | Open: `field` turns into the search line inside its accent ring; `quiet` keeps its pill | `quiet`: the search line heads the menu on an `--l1` pill | More than a dozen options, or options from a search |
 
 The menu pops in with kit's `popIn` (.22s); a press scales the trigger to
-98.5% at once; hover and selection tints fade over .12–.15s. Under Tern's
-reduced motion (`.sf-still`) or the system's, the menu appears without
-motion and the caret stops blinking.
+98.5% at once; hover and selection tints fade over .12–.15s. Under reduced
+motion the menu fades in without the pop and the caret stops blinking.
 
 **Children:** none (ignored).
 
@@ -2106,8 +2105,8 @@ props and `w`/`min`/`max`). Text props take spans, so a hint can carry a
 | `row` | A grid: label (`500 13px`) over the note at the left, the control at the right and centred, 24px between, at least 52px tall with 10px above and below; an `--l1` hairline above every `row` field that follows another; text fields 180px wide | Settings, preferences, toggles |
 | `grid` | A right-aligned label column (`400 13px`, `--t2`, `labelWidth`) 14px before the control (28px row), the note 4px under the control | Dialogs and dense forms with several fields |
 
-An `error` or `warning` appears with a short fade and drop (.22 s, none
-under reduced motion); the ring follows the control's own transition.
+An `error` or `warning` appears with a short fade and drop (.22 s; the fade
+alone under reduced motion); the ring follows the control's own transition.
 While the control has the keys (an `input` or `editor` that is `focused`) or
 is open (a `select`, a `date`), the ring firms to the full tone and gains a
 3px halo, in place of the accent focus ring.

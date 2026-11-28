@@ -274,21 +274,3 @@
 		margin-top: 13px;
 	}
 }
-
-/* reduced motion: Tern's setting (.sf-still) and the system's */
-.sf-still .sf-slider {
-	.sf-slider-fill,
-	.sf-slider-thumb,
-	.sf-slider-bubble {
-		transition: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-slider {
-		.sf-slider-fill,
-		.sf-slider-thumb,
-		.sf-slider-bubble {
-			transition: none;
-		}
-	}
-}

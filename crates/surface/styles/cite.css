@@ -264,17 +264,9 @@
 	}
 }
 
-.sf-still .sf-cite :is(.n, .pill, .run),
-.sf-still .sf-cite-list :is(.src, .url),
 .sf-paused .sf-cite :is(.n, .pill, .run),
 .sf-paused .sf-cite-list :is(.src, .url) {
 	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-cite :is(.n, .pill, .run),
-	.sf-cite-list :is(.src, .url) {
-		transition: none;
-	}
 }
 
 /* a Markdown footnote reference (`[^n]`, kinds/md.rs): a small raised number chip, quiet ink on a faint pill */

@@ -360,8 +360,11 @@ Tern runs all motion and honors Reduce Motion two ways:
 - `@media (prefers-reduced-motion: reduce)`, which Tern supports.
 
 `.sf-paused` (a hidden pane) and `.sf-covered` (a sheet over the pane) pause
-animations without resetting them. If you add your own animation, stop it
-under `.sf-still` and pause it under `.sf-paused`.
+animations without resetting them. If you add your own endless animation,
+stop it under `.sf-still` and pause it under `.sf-paused`. Transitions and
+one-off animations need nothing from you: under Reduce Motion the engine
+holds what moves and shortens fades
+([Transitions and animations](css.md#transitions-and-animations)).
 
 Write endless animations with ordinary easing; Tern paces them. Motion
 (transforms, positions, sizes, background positions) runs at the display's

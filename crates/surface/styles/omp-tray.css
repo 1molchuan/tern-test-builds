@@ -1244,18 +1244,10 @@
 	animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.sf-col.sf-tray,
-	.sf-col.sf-tray .sf-tray-peek {
-		transition: none;
-	}
 	.sf-col.sf-tray [data-role='omp.tray.dot'],
 	.sf-col.sf-tray [data-role='omp.tray.ev']::before,
-	.sf-tray-dots > .sf-tray-pip,
-	.sf-tray-float {
+	.sf-tray-dots > .sf-tray-pip {
 		animation: none;
-	}
-	.sf-col.sf-tray .sf-tray-cards {
-		transition: none;
 	}
 }
 /* the keyboard is in the tray: the composer reads as not focused, no caret */

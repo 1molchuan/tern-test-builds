@@ -367,8 +367,8 @@ defined, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
 alpha (0.04 dark, 0.05 light). The approval card's ring and tint, the strip
 and the chip's dot read `--warn`. Colors are Tern's semantic token colors
 (see [CSS Variables](../styles/variables.md)). The spinner, bar and head
-motion, the approval panel's entrance and the chip's pulse stop under reduced
-motion and in still views (`.sf-still`).
+motion and the chip's pulse stop under reduced motion and in still views
+(`.sf-still`); the approval panel then fades in without its drop.
 
 ```lua
 local ui = tern.ui
@@ -956,8 +956,8 @@ the host's open, or reuse what you do for `activate`).
 | Foot | `.sf-st-foot` (inner, may change) |
 
 Variables: `--st-row` on the node is the height of a `mono` line and of a
-library-fold row (24px). The folds and the `split` code pane animate in; that stops
-under reduced motion and in still views (`.sf-still`).
+library-fold row (24px). The folds and the `split` code pane animate in: a fade
+in place under reduced motion.
 
 ## `checklist`
 
@@ -1054,8 +1054,9 @@ folds and the reminder disclosure are local and send nothing.
 | HUD | `.sf-ck-pill` with `.t`, `.n`; `.sf-ck-pop` (inner, may change) |
 | Reminder | `.sf-ck-rh` with `.ic`, `.t`, `.n`, `.sf-chev` (inner, may change) |
 
-The ring's fill is a `stroke-dasharray` set inline. The pop, strike, popover and
-active-dot motion stop under reduced motion and in still views.
+The ring's fill is a `stroke-dasharray` set inline. Under reduced motion the pop,
+the strike and the popover are short fades in place, the ring fills at once and
+the active dot stops pulsing.
 
 ```lua
 local ui = tern.ui
@@ -1560,7 +1561,8 @@ with `aria-valuenow`; a list question is a `group` named by its prompt.
 | A `list` question | `.q-q` (`.open`, `.done`), `.q-num`, `.q-ok`, `.q-sum` (inner, may change) |
 | Foot | `.q-foot`, `.q-fill`; the buttons are `.sf-button`s (inner, may change) |
 
-The choices' transitions stop under reduced motion and in still views (`.sf-still`).
+The choices' transitions last 150 ms at most under reduced motion and are off in
+a hidden pane (`.sf-paused`).
 
 ## `block`
 

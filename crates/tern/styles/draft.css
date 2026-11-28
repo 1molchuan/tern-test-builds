@@ -174,8 +174,3 @@
 		scale: 0.97;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tn-draft-peek {
-		animation: none;
-	}
-}

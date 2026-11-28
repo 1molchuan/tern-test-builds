@@ -995,9 +995,6 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 }
 @media (prefers-reduced-motion: reduce) {
 	html.tn-phone .sf-overlay.ph {
-		:is(.pp-menu, .pp-glyph, .sf-mt-fill, [data-role='omp.login.done'] > .sf-icon) {
-			animation: none;
-		}
 		.pp-menu {
 			animation: ph-fade 0.15s linear;
 		}

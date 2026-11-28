@@ -161,7 +161,6 @@ body.tn-perf-on #banners.tn-bn-stack {
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.tn-perf,
 	.tn-perf-notice {
 		animation: none;
 	}

@@ -312,8 +312,7 @@
 	}
 }
 
-/* ---------- reduced motion */
-.sf-still .sf-nav,
+/* ---------- a hidden pane: nothing eases or arrives */
 .sf-paused .sf-nav {
 	.sf-nav-item,
 	.sf-nav-chev,
@@ -324,19 +323,5 @@
 	}
 	.sf-nav-pop {
 		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-nav {
-		.sf-nav-item,
-		.sf-nav-chev,
-		.sf-nav-ink,
-		.sf-nav-entry,
-		.sf-nav-tile {
-			transition: none;
-		}
-		.sf-nav-pop {
-			animation: none;
-		}
 	}
 }

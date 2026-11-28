@@ -364,10 +364,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.sf-carousel .sf-carousel-track {
 		--sf-carousel-pull: 0;
-		transition: none;
 	}
 }
 .sf-still .sf-carousel .sf-carousel-track {
 	--sf-carousel-pull: 0;
-	transition: none;
 }

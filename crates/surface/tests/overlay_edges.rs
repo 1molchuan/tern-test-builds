@@ -11,7 +11,7 @@ use crate::support::Pane;
 /// text and an `acts` row as children), drawn without arrivals.
 fn overlay(props: Value) -> Pane {
 	let mut pane = Pane::new();
-	pane.still = true;
+	pane.reduce_motion();
 	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
 	["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": props, "c": [
 		{"id": "x", "k": "button", "p": {"text": "Close"}},

@@ -1821,11 +1821,6 @@ html.tn-phone .gp-norepo {
 		:is(.gp-stack, .gp-menu, .gp-confirm .gp-sheet, .gb.gp .gp-page) {
 			animation: gpFade 0.15s var(--out);
 		}
-		.gp-seg .gp-thumb,
-		.gp-unfold,
-		.gb.gp.gp-ranging .kg-row {
-			transition: none;
-		}
 		.gb.gp .kg-row.gp-lift {
 			transform: none;
 		}

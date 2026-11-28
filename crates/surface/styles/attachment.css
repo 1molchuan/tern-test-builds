@@ -143,9 +143,6 @@
 			background: var(--att-bar);
 			clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 999px);
 			transition: clip-path var(--spring, spring(500ms, 0));
-			@media (prefers-reduced-motion: reduce) {
-				transition: none;
-			}
 		}
 		&.indeterminate > i {
 			clip-path: none;
@@ -435,10 +432,5 @@
 		animation: none;
 		width: 100%;
 		opacity: 0.5;
-	}
-	.sf-attachment,
-	.sf-attachment .att-act,
-	.sf-attachment .att-bar > i {
-		transition: none;
 	}
 }

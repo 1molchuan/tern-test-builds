@@ -1235,7 +1235,6 @@
 	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']),
 	.sf-chat-reader.sf-main > .sf-card[data-role='omp.welcome'] > .sf-card-body {
 		animation: none;
-		transition: none;
 	}
 }
 
@@ -2673,11 +2672,7 @@
 /* the keys are the program's here, so a choice the pointer is not on was made with them: it
    lands without travel */
 .sf-chat-reader .sf-prefs .pf-seg:not(:hover) > button,
-.sf-chat-reader .sf-prefs .pf-seg:not(:hover) > button::before,
-.sf-still.sf-chat-reader .sf-prefs .pf-seg > button,
-.sf-still.sf-chat-reader .sf-prefs .pf-seg > button::before,
-.sf-still .sf-chat-reader .sf-prefs .pf-seg > button,
-.sf-still .sf-chat-reader .sf-prefs .pf-seg > button::before {
+.sf-chat-reader .sf-prefs .pf-seg:not(:hover) > button::before {
 	transition: none;
 }
 .sf-chat-reader .sf-prefs .pf-chip {
@@ -2852,7 +2847,6 @@
 /* the aurora rests where the draft winds it */
 .sf-still.sf-chat-reader .sf-col[data-role^='omp.editor']::before {
 	animation: none;
-	transition: none;
 }
 /* the system setting alone (no .sf-still): what leaves the dock goes at once, no ghost */
 @media (prefers-reduced-motion: reduce) {

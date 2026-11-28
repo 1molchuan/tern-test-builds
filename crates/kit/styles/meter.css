@@ -25,8 +25,3 @@
 	clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 999px);
 	transition: clip-path var(--spring, spring(500ms, 0));
 }
-@media (prefers-reduced-motion: reduce) {
-	.kit-meter-fill {
-		transition: none;
-	}
-}

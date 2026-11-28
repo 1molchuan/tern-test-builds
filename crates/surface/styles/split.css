@@ -300,23 +300,11 @@
 	}
 }
 
-.sf-still .sf-split,
 .sf-paused .sf-split {
 	.sf-split-handle,
 	.sf-split-grip,
 	.sf-split-dot,
 	.sf-split-tip {
 		transition: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.sf-split {
-		.sf-split-handle,
-		.sf-split-grip,
-		.sf-split-dot,
-		.sf-split-tip {
-			transition: none;
-		}
 	}
 }

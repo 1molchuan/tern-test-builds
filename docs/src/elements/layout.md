@@ -652,7 +652,7 @@ panes), `aria-valuenow` (the share of the pane before it, in percent), `aria-val
 and `aria-label="Resize panes"`; its grip and tip are `aria-hidden`.
 
 **Motion:** the grip fades and scales in on hover (0.22s `--out`), the divider and dots tint (0.15s `--ease`), the
-tip fades (0.14s). Off under reduced motion, `.sf-still` and `.sf-paused`.
+tip fades (0.14s). Under reduced motion nothing scales; all of it is off in a hidden pane (`.sf-paused`).
 
 **Styling:**
 
@@ -830,7 +830,7 @@ Three looks, picked by `variant`:
 - `drop`: a dashed zone with the icon in a raised tile, title, line and actions; a button's `keys` draw its keycap
   hint. `over = true` lights it up in the accent while the program sees a drag over it.
 
-Everything arrives with a short fade (none under reduced motion).
+Everything arrives with a short fade.
 
 **Build it:** `tern.ui.node("empty", { icon = …, title = …, text = … }, { button })` (no dedicated builder).
 

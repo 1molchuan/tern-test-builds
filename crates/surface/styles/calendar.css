@@ -441,8 +441,16 @@
 	}
 }
 
-/* ---------- reduced motion */
+/* ---------- reduced motion: a pressed day does not sink; in a hidden pane nothing eases or arrives */
 .sf-still,
+.sf-paused {
+	.sf-calendar,
+	.sf-date {
+		.sf-cal-day:active .n {
+			transform: none;
+		}
+	}
+}
 .sf-paused {
 	.sf-calendar,
 	.sf-date {
@@ -453,9 +461,6 @@
 		.sf-cal-day .n {
 			transition: none;
 		}
-		.sf-cal-day:active .n {
-			transform: none;
-		}
 		.sf-date-pop {
 			animation: none;
 		}
@@ -464,18 +469,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.sf-calendar,
 	.sf-date {
-		.sf-cal-step,
-		.sf-cal-preset,
-		.sf-date-box,
-		.sf-date-ic,
-		.sf-cal-day .n {
-			transition: none;
-		}
 		.sf-cal-day:active .n {
 			transform: none;
-		}
-		.sf-date-pop {
-			animation: none;
 		}
 	}
 }

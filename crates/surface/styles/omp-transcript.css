@@ -93,10 +93,6 @@
 .sf-main > .sf-folded {
 	display: none;
 }
-.sf-still.sf-main > .sf-work-head .sf-chev,
-.sf-still .sf-main > .sf-work-head .sf-chev {
-	transition: none;
-}
 
 /* ---------- hover footers: a finished turn's usage under the answer
    (`⧉ · 12.4s · 19K tok · $0.02 this turn`, selectable like any meta value) and a user
@@ -1388,16 +1384,5 @@
 	}
 	[data-role='omp.welcome.logo'] .trace {
 		stroke-opacity: 0;
-	}
-	.sf-section[data-role^='omp.thinking'] > .sf-section-head .sf-chev,
-	.sf-main > .sf-work-head .sf-chev {
-		transition: none;
-	}
-	/* the hover footers still linger, without the fade */
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']),
-	[data-role='omp.assistant']:hover > [data-role='omp.turn.usage'],
-	.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
-		transition-duration: 0s;
 	}
 }

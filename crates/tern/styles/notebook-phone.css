@@ -610,10 +610,6 @@ html.tn-phone {
 		.bp-go[data-key='interrupt']::before {
 			animation: none;
 		}
-		.nb-cells.reordering .nb-cell:not(.lifted),
-		.nb-cell.nb-lift {
-			transition: none;
-		}
 		.nb-cell.lifted,
 		.nb-cell.nb-lift {
 			scale: none;

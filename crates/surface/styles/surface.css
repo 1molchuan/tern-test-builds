@@ -1244,9 +1244,6 @@ mark.sf-mark {
 	right: 0;
 	clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 999px);
 	transition: clip-path var(--spring, spring(500ms, 0));
-	@media (prefers-reduced-motion: reduce) {
-		transition: none;
-	}
 }
 .sf-progress:not([data-tone]) .fill,
 .sf-progress[data-tone='neutral'] .fill {
@@ -1421,9 +1418,6 @@ mark.sf-mark {
 }
 .sf-covered .sf-spindle {
 	--sf-spindle: still;
-}
-.sf-still .sf-eff * {
-	transition: none;
 }
 .sf-still .sf-fx-shimmer {
 	background: none;

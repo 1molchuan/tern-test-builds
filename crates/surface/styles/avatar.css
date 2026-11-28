@@ -216,15 +216,8 @@
 	}
 }
 
-.sf-still .sf-avatars,
 .sf-paused .sf-avatars {
 	.av-face {
-		transition: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.sf-avatars .av-face {
 		transition: none;
 	}
 }

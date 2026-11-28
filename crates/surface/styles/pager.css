@@ -289,13 +289,3 @@
 		margin-left: -2px;
 	}
 }
-
-/* reduced motion: Tern's setting (.sf-still) and the system's */
-.sf-still .sf-pager * {
-	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-pager * {
-		transition: none;
-	}
-}

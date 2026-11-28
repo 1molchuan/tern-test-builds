@@ -381,17 +381,6 @@
 	}
 }
 
-.sf-still .sf-menu-pop,
 .sf-paused .sf-menu-pop {
 	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-menu-pop {
-		animation: none;
-	}
-	.sf-menu-pop .sf-menu-check,
-	.sf-menu-pop .sf-menu-dot,
-	.sf-menu .sf-menu-caret {
-		transition: none;
-	}
 }

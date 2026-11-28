@@ -238,13 +238,3 @@
 		transform: translateY(-3px);
 	}
 }
-
-/* reduced motion: Tern's setting (.sf-still) and the system's */
-.sf-still .sf-field:is(.bad, .warn) > .sf-field-note {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-field:is(.bad, .warn) > .sf-field-note {
-		animation: none;
-	}
-}

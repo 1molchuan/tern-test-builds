@@ -47,7 +47,7 @@ Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 | --- | --- | --- |
 | `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; a skeleton shows its plain blocks; the Spindle mark holds its rest frame; a wave meter stops swinging |
 | `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
-| `@media (prefers-reduced-motion: reduce)` | The system setting is on | The same as `.sf-still` (Tern's base sheet also zeroes every animation and transition duration) |
+| `@media (prefers-reduced-motion: reduce)` | With `.sf-still`: Tern turns both on together | The same; the engine also holds what moves and shortens fades for every sheet ([Transitions and animations](../styles/css.md#transitions-and-animations)) |
 
 Some things are not CSS, so Tern also reads Reduce Motion while it renders. A `meter` or `effort` then draws its
 value at once, without the first-show sweep.
@@ -61,9 +61,9 @@ What each kind shows under reduced motion:
 | `skeleton` | `shimmer` and `pulse` show plain soft blocks, no band and no breathing; `wire` is still anyway |
 | `elapsed` | Keeps ticking (it is text, not motion) |
 | `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
-| `progress` | Determinate: the fill moves at once under the system setting (it zeroes the transition); under `.sf-still` alone it still eases over 0.3 s. Indeterminate: a full-width fill at 35% opacity |
-| `meter` | No first-show grow; later bar and ring values jump instead of easing (`transition: none`). Block cells still fade over 0.3 s unless the system setting is on. A wave holds still at its level's height |
-| `chart` | Heatmap columns, bars, lines, areas, dots, legends and donut segments appear at once (no `omp-cell`/`omp-bar`/`sf-chart-*` arrival); hover dots and lines show without easing |
+| `progress` | Determinate: the fill moves at once. Indeterminate: a full-width fill at 35% opacity |
+| `meter` | No first-show grow; later bar and ring values jump instead of easing. Block cells fade in 150 ms at most. A wave holds still at its level's height |
+| `chart` | Heatmap columns, bars, lines, areas, dots, legends and donut segments appear at once (no `omp-cell`/`omp-bar`/`sf-chart-*` arrival); hover dots and lines fade in 150 ms at most |
 | `effort` | No sweep or cross-fade; at `max` the fire shows but doesn't flicker |
 
 Under a sheet (for example a modal picker), Tern adds `.sf-covered`. Every animation under it holds its frame until

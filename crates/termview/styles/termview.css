@@ -196,12 +196,6 @@
 		transition: none;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tv-dock,
-	.tv-block {
-		transition: none;
-	}
-}
 .tv-layer {
 	position: absolute;
 	inset: 0;
@@ -881,10 +875,6 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	.tv .tv-step.scrolled {
 		transform: none;
 		transition: opacity 0.15s var(--ease);
-	}
-	.tv-step-btn .lbl.roll-a,
-	.tv-step-btn .lbl.roll-b {
-		animation: none;
 	}
 	.tv-chip:active .tv-chip-pill {
 		transform: none;

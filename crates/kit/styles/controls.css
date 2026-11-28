@@ -1226,19 +1226,13 @@ button.cp-sw:hover {
 		}
 	}
 
-	/* ---------- reduced motion: the menu lands at once, the caret holds */
-	.sf-still & .sf-select-menu,
+	/* ---------- reduced motion: the caret holds */
 	.sf-still & .sf-select-caret {
 		animation: none;
-	}
-	.sf-still & .sf-select-btn,
-	.sf-still & .sf-select-opt {
-		transition: none;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.kit-controlled-select {
-		.sf-select-menu,
 		.sf-select-caret {
 			animation: none;
 		}

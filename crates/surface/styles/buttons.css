@@ -295,11 +295,3 @@
 		}
 	}
 }
-.sf-still .sf-buttons > :is(.sf-button, .sf-menu > .sf-menu-trigger) {
-	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-buttons > :is(.sf-button, .sf-menu > .sf-menu-trigger) {
-		transition: none;
-	}
-}

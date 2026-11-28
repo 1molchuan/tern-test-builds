@@ -1007,11 +1007,6 @@ html.tn-phone {
 		.sf-eff-menu {
 			animation: ph-fade 0.15s linear;
 		}
-		.sf-picker.ph > .pk-sheet,
-		.pg-row,
-		.pg-sw > i {
-			transition: none;
-		}
 	}
 }
 

@@ -524,13 +524,7 @@
 		margin: 0;
 	}
 }
-.sf-still :is(.sf-input, .sf-editor) :is(.sf-in-ic, .sf-in-x, .sf-in-seg, .sf-in-stepb) {
-	transition: none;
-}
 @media (prefers-reduced-motion: reduce) {
-	:is(.sf-input, .sf-editor) :is(.sf-in-ic, .sf-in-x, .sf-in-seg, .sf-in-stepb) {
-		transition: none;
-	}
 	:is(.sf-input, .sf-editor) .sf-in-x:active {
 		transform: none;
 	}
@@ -1031,8 +1025,8 @@
 		}
 	}
 }
-/* docked cards slide in from their edge (zero specificity past the card's own class, so
-   `.sf-still` and reduced motion still stop them) */
+/* docked cards slide in from their edge (zero specificity past the card's own class, so any
+   rule that names the card outranks them) */
 :where(.sf-overlay.at-side.side-right) > .sf-ov-card {
 	animation: sf-sheet-r 0.32s var(--out);
 }
@@ -1125,9 +1119,6 @@
 [data-theme='dark'] .sf-hovercard {
 	box-shadow: var(--pop-shadow);
 }
-.sf-still .sf-hovercard {
-	animation: none;
-}
 @keyframes sf-pop {
 	from {
 		opacity: 0;
@@ -1140,7 +1131,7 @@
 	}
 }
 
-/* ---------- reduced motion, a hidden pane, or a pane not typed in: a steady caret, no arrivals */
+/* ---------- reduced motion, a hidden pane, or a pane not typed in: a steady caret */
 .sf-still .sf-editor.focused .sf-caret,
 .sf-still .sf-input.focused .sf-caret,
 .sf-paused .sf-editor.focused .sf-caret,
@@ -1148,16 +1139,11 @@
 .sf-unfocused .sf-editor.focused .sf-caret,
 .sf-unfocused .sf-input.focused .sf-caret,
 .sf-blurred .sf-editor.focused .sf-caret,
-.sf-blurred .sf-input.focused .sf-caret,
-.sf-still .sf-ov-card,
-.sf-still .sf-ov-dim {
+.sf-blurred .sf-input.focused .sf-caret {
 	animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.sf-caret,
-	.sf-ov-card,
-	.sf-hovercard,
-	.sf-ov-dim {
+	.sf-caret {
 		animation: none !important;
 	}
 }

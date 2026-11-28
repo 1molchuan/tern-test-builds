@@ -5100,25 +5100,17 @@ html.inactive {
 	display: none;
 }
 .sf-still .sf-col[data-role^='omp.overlay.'],
-.sf-still .sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 .sf-still .sf-chart .wk,
 .sf-still .sf-chart .b,
 .sf-still .sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
 	animation: none;
 }
-.sf-still .sf-chart :is(.pd, .vl, .sg, .lr) {
-	transition: none;
-}
 @media (prefers-reduced-motion: reduce) {
 	.sf-col[data-role^='omp.overlay.'],
-	.sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 	.sf-chart .wk,
 	.sf-chart .b,
 	.sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
 		animation: none !important;
-	}
-	.sf-chart :is(.pd, .vl, .sg, .lr) {
-		transition: none !important;
 	}
 	.sf-overlay[data-role='omp.overlay.fireworks']::before {
 		display: none;

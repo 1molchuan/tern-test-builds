@@ -415,12 +415,6 @@
 	}
 }
 
-.sf-still .sf-questions *,
 .sf-paused .sf-questions * {
 	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-questions * {
-		transition: none;
-	}
 }

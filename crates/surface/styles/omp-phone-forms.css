@@ -850,7 +850,6 @@ html.tn-phone {
 	html.tn-phone {
 		.sf-prefs > .pf.ph.sheet,
 		.pf.ph .pf-editor.on {
-			transition: none;
 			animation: ph-fade 0.15s linear;
 		}
 		.sf-col[data-role='omp.hook-input.field'].ph-shake .sf-input {

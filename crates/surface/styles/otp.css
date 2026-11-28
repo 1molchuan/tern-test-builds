@@ -340,29 +340,17 @@
 }
 
 /* ---------- reduced motion (Tern's .sf-still and the system's), a paused or unfocused pane:
-   a steady caret, no shake, characters land without rising */
+   a steady caret, no shake */
 .sf-still .sf-otp .sf-otp-caret,
 .sf-paused .sf-otp .sf-otp-caret,
 .sf-unfocused .sf-otp .sf-otp-caret,
 .sf-blurred .sf-otp .sf-otp-caret,
-.sf-still .sf-otp .sf-otp-row,
-.sf-still .sf-otp .sf-otp-ch,
-.sf-still .sf-otp .sf-otp-dot {
+.sf-still .sf-otp .sf-otp-row {
 	animation: none;
-}
-.sf-still .sf-otp .sf-otp-cell,
-.sf-still .sf-otp .sf-otp-group {
-	transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
 	.sf-otp .sf-otp-caret,
-	.sf-otp .sf-otp-row,
-	.sf-otp .sf-otp-ch,
-	.sf-otp .sf-otp-dot {
+	.sf-otp .sf-otp-row {
 		animation: none !important;
-	}
-	.sf-otp .sf-otp-cell,
-	.sf-otp .sf-otp-group {
-		transition: none;
 	}
 }

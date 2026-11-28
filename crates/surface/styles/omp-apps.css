@@ -1007,13 +1007,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.sf-row[data-role='omp.app.confirm'],
 	[data-role^='omp.setup.'],
 	.sf-text[data-role='omp.app.live.dot'] {
 		animation: none;
-	}
-	:is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn'],
-	.sf-row[data-role='omp.app.git.acts'] {
-		transition: none;
 	}
 }

@@ -214,7 +214,7 @@
 }
 /* the list arrives where it sits, out of the composer edge the bar grows from: a popover's
    arrival (sf-pop, input.css), never travel across the pane. Zero specificity past the sheet's
-   own class, so `.sf-still` and reduced motion stop it */
+   own class, so any rule that names the sheet outranks it */
 :where(.sf-picker.sz-md.sq-bar.at-composer) .pk-sheet {
 	animation: pk-rise 0.22s var(--out);
 }
@@ -2664,42 +2664,21 @@
 	height: 46px;
 }
 
-/* ---------- reduced motion: instant state changes */
-.sf-still .pk-sheet,
-.sf-still .pk-dim,
-.sf-still .pk-sbar,
-.sf-still .pk-sbar > *,
-.sf-still .pk-sb-pill > *,
-.sf-still .pk-row,
-.sf-still .pk-meter > i,
-.sf-still .pk-confirm {
-	animation: none;
-}
-.sf-still .pk-selbar,
-.sf-still .pk-chev .ico {
-	transition: none;
-}
+/* ---------- reduced motion: a phone sheet (picker_phone.rs) comes and goes at once; the
+   skeleton, the search caret and the dots hold */
+.sf-still .sf-picker.ph > .pk-sheet,
+.sf-still .sf-picker.ph > .pk-dim,
 .sf-still .pk-sk .b,
 .sf-still .pk-search .caret,
 .sf-still .pk-dot {
 	animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.pk-sheet,
-	.pk-dim,
-	.pk-sbar,
-	.pk-sbar > *,
-	.pk-sb-pill > *,
-	.pk-row,
-	.pk-meter > i,
-	.pk-confirm,
+	.sf-picker.ph > .pk-sheet,
+	.sf-picker.ph > .pk-dim,
 	.pk-sk .b,
 	.pk-dot {
 		animation: none !important;
-	}
-	.pk-selbar,
-	.pk-chev .ico {
-		transition: none !important;
 	}
 }
 

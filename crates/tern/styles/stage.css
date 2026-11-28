@@ -828,7 +828,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		animation: none;
 	}
 	.tn-rec {
-		animation: none;
 		.tn-rec-dot {
 			animation: none;
 		}

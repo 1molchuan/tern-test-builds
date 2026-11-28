@@ -72,10 +72,6 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.sf-still .sf-prefs.sf-window,
-.sf-still .sf-prefs.sf-window > .pf {
-	animation: none;
-}
 @keyframes sfPfDim {
 	from {
 		opacity: 0;

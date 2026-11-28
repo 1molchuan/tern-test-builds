@@ -607,26 +607,8 @@
 		transform: none;
 	}
 }
-.sf-still .sf-tbl-bar,
 .sf-paused .sf-tbl-bar {
 	animation: none;
-}
-.sf-still .sf-tbl-hw,
-.sf-still .sf-tbl-sort,
-.sf-still .sf-tbl-sort .ico,
-.sf-still .sf-tbl-h.sortable {
-	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-tbl-bar {
-		animation: none;
-	}
-	.sf-tbl-hw,
-	.sf-tbl-sort,
-	.sf-tbl-sort .ico,
-	.sf-tbl-h.sortable {
-		transition: none !important;
-	}
 }
 
 /* ---------- tree: rows at the surface line height, 14px per level, guides, turning chevrons */
@@ -777,27 +759,6 @@
 
 /* dark: hairlines and chips are token-driven; the fallback marker sits on a darker chip */
 
-/* reduced motion: Tern's setting (.sf-still) and the system's */
-.sf-still .sf-tree-kids,
-.sf-still .sf-tree-kids > div,
-.sf-still .sf-tree-tw .ico,
-.sf-still .sf-ansi-more .ico,
-.sf-still .sf-code-more .ico,
-.sf-still .sf-tree-row,
-.sf-still .sf-tbl-body > .sf-tbl-row {
-	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-tree-kids,
-	.sf-tree-kids > div,
-	.sf-tree-tw .ico,
-	.sf-ansi-more .ico,
-	.sf-code-more .ico,
-	.sf-tree-row,
-	.sf-tbl-body > .sf-tbl-row {
-		transition: none !important;
-	}
-}
 /* a row with a menu (.sf-tbl-menu) presses in under a finger's long press */
 html.tn-phone .sf-tbl-body > .sf-tbl-row.sf-tbl-menu:not(.dis) {
 	-stencil-hold: var(--tp-hold-wide, 0.97);

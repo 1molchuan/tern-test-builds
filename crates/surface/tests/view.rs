@@ -437,7 +437,7 @@ fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		pane.still = true;
+		pane.reduce_motion();
 		pane.thoughts = true;
 		pane.frame(two_thoughts("omp.thinking.live"));
 		// omp sends a thought open while it streams, unless its thinking is
@@ -490,7 +490,7 @@ fn expanded_thoughts_leave_a_thought_omp_hides_folded() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		pane.still = true;
+		pane.reduce_motion();
 		pane.thoughts = true;
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
@@ -5345,7 +5345,7 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 fn a_settings_window_reveals_a_focused_section_below_its_pinned_heading() {
 	let mut pane = Pane::new();
 	pane.window_settings = true;
-	pane.still = true;
+	pane.reduce_motion();
 	// Room for the window's labeled page column (`.pf.sheet.wide`), whose
 	// heading sticks.
 	pane.app.ui.set_viewport(1200.0, 700.0, 1.0);

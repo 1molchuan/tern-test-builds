@@ -1945,47 +1945,18 @@
 	color: var(--t4);
 }
 
-/* ---------- reduced motion: no droplet, no rainbow drift, no rises */
+/* ---------- reduced motion: no droplet, no rainbow drift */
 .sf-still .sf-col[data-role^='omp.editor'],
-.sf-still [data-role='omp.queue.item'],
-.sf-still [data-role='omp.hud.pill'],
-.sf-still [data-role='omp.composer.focus'],
-.sf-still .sf-editor .sf-fx-shimmer,
-.sf-still .sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+.sf-still .sf-editor .sf-fx-shimmer {
 	animation: none;
-}
-.sf-still .sf-mt-fill,
-.sf-still .sf-mt-part,
-.sf-still .sf-mt-ring .arc,
-.sf-still .sf-mt-mark > svg {
-	transition: none;
 }
 .sf-still [data-role='omp.composer.context'] .sf-mt-track::after {
 	display: none;
 }
-/* the fold jumps: no glide on the composer, its rows, its bar or the bar's children */
-.sf-still .sf-col[data-role^='omp.editor'],
-.sf-still .sf-col[data-role^='omp.editor'] > *,
-.sf-still .sf-row[data-role='omp.composer.bar'],
-.sf-still .sf-row[data-role='omp.composer.bar'] > *,
-.sf-still .sf-row[data-role='omp.composer.bar']::before,
-.sf-still .sf-caption,
-.sf-still.sf-dock > .sf-col:not([data-role]) {
-	transition: none !important;
-}
 @media (prefers-reduced-motion: reduce) {
 	.sf-col[data-role^='omp.editor'],
-	[data-role='omp.queue.item'],
-	[data-role='omp.hud.pill'],
-	.sf-editor .sf-fx-shimmer,
-	.sf-overlay[data-role='omp.autocomplete'] .sf-ov-card {
+	.sf-editor .sf-fx-shimmer {
 		animation: none !important;
-	}
-	.sf-mt-fill,
-	.sf-mt-part,
-	.sf-mt-ring .arc,
-	.sf-mt-mark > svg {
-		transition: none !important;
 	}
 	[data-role='omp.composer.context'] .sf-mt-track::after {
 		display: none;
@@ -2277,10 +2248,6 @@
 		[data-role='omp.hud.todo'] .sf-ck-pill :is(.t, .n),
 		.sf-was {
 			-stencil-text-effect: none;
-		}
-		[data-role='omp.hud.todo'] .sf-ck-pill .sf-ring .fl {
-			transition: none;
-			animation: none;
 		}
 	}
 	[data-role='omp.composer.rate'] {

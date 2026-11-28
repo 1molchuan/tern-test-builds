@@ -513,7 +513,7 @@ with an `inset 2px 0 0 var(--accent)` bar at its leading edge (on the row, so it
 selectable row is `--l1`. Picked rows are the accent at 8% (14% in dark); `--sf-sel` overrides both tints. `bar` adds
 `inset 2px 0 0 var(--accent)` on a picked row. The checkbox column is a fixed 30px track before the data columns, so
 priorities hide data columns only. The selection bar sits under a `var(--l2)` hairline in `500 12px` sans, and
-arrives with a short fade (none under reduced motion).
+arrives with a short fade.
 
 ```lua
 local ui = tern.ui
@@ -792,9 +792,8 @@ any node.
 | Children group | `.sf-tree-kids > div` (inner; its `::before` draws the guide) |
 
 Rows are `var(--sf-lh) + 6px` tall with a 5px radius and a `var(--l1)` hover; the chevron is `--t4`, the icon `--t3`,
-guides `--l2`. In windowed mode guides are a repeating gradient on `.sf-tree-row::before`. The fold, the chevron
-turn and the row hover transitions stop under Tern's reduced-motion setting (`.sf-still`) and
-`prefers-reduced-motion`.
+guides `--l2`. In windowed mode guides are a repeating gradient on `.sf-tree-row::before`. Under reduced motion the
+fold and the chevron's turn apply at once; the row hover still fades.
 
 ```lua
 local ui = tern.ui

@@ -129,12 +129,6 @@
 	bottom: calc(100% + 10px);
 }
 
-.sf-still .sf-menubar .sf-mb-title,
 .sf-paused .sf-menubar .sf-mb-title {
 	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-menubar .sf-mb-title {
-		transition: none;
-	}
 }

@@ -410,26 +410,14 @@
 
 /* ---------- reduced motion: Tern's setting and the system's */
 .sf-still .sf-trace {
-	.sf-trace-spin,
-	.sf-trace-fold,
-	.sf-trace-body,
-	.sf-trace-in,
-	.sf-chev,
-	.sf-trace-src {
+	.sf-trace-spin {
 		animation: none;
-		transition: none;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.sf-trace {
-		.sf-trace-spin,
-		.sf-trace-fold,
-		.sf-trace-body,
-		.sf-trace-in,
-		.sf-chev,
-		.sf-trace-src {
+		.sf-trace-spin {
 			animation: none !important;
-			transition: none !important;
 		}
 	}
 }

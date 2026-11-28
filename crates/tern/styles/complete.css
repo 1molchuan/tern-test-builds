@@ -329,8 +329,5 @@ html.tn-phone {
 				animation: cmpFadeOut 0.2s var(--out) forwards;
 			}
 		}
-		#cmp.rise :is(.cmpl-row, .cmpl-group) {
-			animation: none;
-		}
 	}
 }

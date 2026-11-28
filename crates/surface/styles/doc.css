@@ -281,9 +281,4 @@
 	.sf-doc-caret.on {
 		animation: none;
 	}
-	.sf-doc-card,
-	.sf-doc-hl,
-	.sf-doc-del {
-		transition: none;
-	}
 }

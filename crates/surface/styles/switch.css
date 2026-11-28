@@ -187,23 +187,11 @@
 	}
 }
 
-.sf-still .sf-switch,
 .sf-paused .sf-switch {
 	.sf-switch-track,
 	.sf-switch-knob,
 	.sf-switch-thumb,
 	.sf-switch-opt {
 		transition: none;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.sf-switch {
-		.sf-switch-track,
-		.sf-switch-knob,
-		.sf-switch-thumb,
-		.sf-switch-opt {
-			transition: none;
-		}
 	}
 }

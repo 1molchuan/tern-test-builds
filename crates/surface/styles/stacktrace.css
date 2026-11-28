@@ -370,20 +370,9 @@
 	}
 }
 
-:where(.sf-still, .sf-paused) .sf-stacktrace {
+:where(.sf-paused) .sf-stacktrace {
 	.sf-st-pane,
 	.sf-st-fold.open .sf-st-fold-body {
 		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-stacktrace {
-		.sf-st-pane,
-		.sf-st-fold.open .sf-st-fold-body {
-			animation: none;
-		}
-		.sf-chev {
-			transition: none;
-		}
 	}
 }

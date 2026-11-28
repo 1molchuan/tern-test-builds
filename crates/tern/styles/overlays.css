@@ -805,12 +805,6 @@ html:not(.tn-phone) div.tn-find {
 	color: var(--t3);
 	overflow-wrap: anywhere;
 }
-@media (prefers-reduced-motion: reduce) {
-	.tn-lb,
-	.tn-lb-frame {
-		animation: none;
-	}
-}
 
 /* ---------- image annotator (annotate.rs): the picture alone on a dark scrim, as large as the
    window lets it, a compact glass bar of tools floating over it; under menus (95) and toasts.
@@ -1001,12 +995,6 @@ html.tn-touch .tn-an {
 	);
 	&[hidden] {
 		display: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.tn-an,
-	.tn-an-bar {
-		animation: none;
 	}
 }
 

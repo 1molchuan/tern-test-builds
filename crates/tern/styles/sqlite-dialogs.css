@@ -307,9 +307,6 @@
 	background: var(--accent);
 	clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 3px);
 	transition: clip-path var(--spring, spring(500ms, 0));
-	@media (prefers-reduced-motion: reduce) {
-		transition: none;
-	}
 	.sq-job.unknown & {
 		clip-path: none;
 		width: 30% !important;

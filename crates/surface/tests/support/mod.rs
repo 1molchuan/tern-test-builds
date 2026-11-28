@@ -242,6 +242,13 @@ impl Pane {
 			.collect()
 	}
 
+	/// Reduces motion as Tern does: the surface's flag (`.sf-still`) and the
+	/// document's, whose engine holds the travel no sheet stops.
+	pub fn reduce_motion(&mut self) {
+		self.still = true;
+		self.app.ui.set_reduced_motion(true);
+	}
+
 	/// Syncs and fits the live surface (else the newest, closed); returns
 	/// whether the DOM changed.
 	pub fn sync(&mut self) -> bool {

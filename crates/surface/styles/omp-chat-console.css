@@ -207,16 +207,10 @@
 		visibility: visible;
 	}
 }
-.sf-chat-console.sf-still .sf-section[data-role^='omp.thinking'],
 .sf-chat-console.sf-still .sf-section[data-role^='omp.thinking'] > .sf-section-body {
-	transition: none;
 	animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.sf-chat-console .sf-section[data-role^='omp.thinking'],
-	.sf-chat-console .sf-section[data-role^='omp.thinking'] > .sf-section-body {
-		transition: none;
-	}
 	.sf-chat-console .sf-section[data-role^='omp.thinking'].collapsed > .sf-section-body {
 		animation: none;
 	}

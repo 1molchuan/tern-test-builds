@@ -521,7 +521,6 @@ html.tn-phone {
 	}
 	/* a sheet at rest needs nothing under the dim to move */
 	.sf-still .sf-overlay.ph > .sf-ov-card {
-		transition: none;
 		animation: ph-fade 0.15s linear;
 	}
 
@@ -806,7 +805,6 @@ html.tn-phone {
 }
 @media (prefers-reduced-motion: reduce) {
 	html.tn-phone .sf-overlay.ph > .sf-ov-card {
-		transition: none;
 		animation: ph-fade 0.15s linear;
 	}
 }

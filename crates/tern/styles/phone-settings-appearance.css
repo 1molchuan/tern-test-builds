@@ -302,13 +302,9 @@ html.tn-phone {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	/* the peek fades in, no growth; the check appears */
+	/* the peek fades in, no growth */
 	html.tn-phone.ph-ap-peek #tn-ph-win {
-		transition: none;
 		animation: phApFade 0.15s var(--out);
-	}
-	html.tn-phone .ph-ap-r.on > .ico {
-		animation: none;
 	}
 }
 
