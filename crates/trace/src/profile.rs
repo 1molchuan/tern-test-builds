@@ -123,7 +123,10 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let sampler = crate::sample::start()
 		.inspect_err(|e| tracing::warn!(error = %e, "the profile records no stack samples"))
 		.ok();
-	let spawned = Builder::new("stencil-profile", Qos::Background)
+	// Utility, not background: under a busy machine (a build) a background
+	// writer starves, its marks and stacks pile up and a stopped profile
+	// takes minutes to finish.
+	let spawned = Builder::new("stencil-profile", Qos::Utility)
 		.spawn(move || write_until_stopped(generation, sampler));
 	match spawned {
 		Ok(writer) => {
