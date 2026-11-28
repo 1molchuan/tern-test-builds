@@ -195,7 +195,13 @@
 		width: var(--pk-w, min(820px, calc(100% - 16px)));
 		height: 34px;
 		pointer-events: none;
+		/* it pops out of the caret's corner, as the sheet sits by it; its parts fade in, never
+		   the bar: opacity (or a filter) on it would isolate the face from the backdrop it shows */
 		transform-origin: 16px 100%;
+		animation: pk-sb-in 0.34s var(--out) both;
+		> * {
+			animation: pk-sb-fade 0.34s var(--out) backwards;
+		}
 	}
 	&.drop .pk-sbar {
 		top: var(--pk-edge, 8px);
@@ -206,16 +212,9 @@
 		transition: translate 0.08s var(--ease);
 	}
 }
-/* the bar pops out of its corner by the composer; its parts fade in, never the bar: opacity (or a
-   filter) on it would isolate the face from the backdrop it shows. The list arrives where it sits,
-   out of the edge the bar grows from: a popover's arrival (sf-pop, input.css), never travel
-   across the pane. Zero specificity past their own classes, so `.sf-still` stops them */
-:where(.sf-picker.sz-md.sq-bar.at-composer) .pk-sbar {
-	animation: pk-sb-in 0.34s var(--out) both;
-	> * {
-		animation: pk-sb-fade 0.34s var(--out) backwards;
-	}
-}
+/* the list arrives where it sits, out of the composer edge the bar grows from: a popover's
+   arrival (sf-pop, input.css), never travel across the pane. Zero specificity past the sheet's
+   own class, so `.sf-still` and reduced motion stop it */
 :where(.sf-picker.sz-md.sq-bar.at-composer) .pk-sheet {
 	animation: pk-rise 0.22s var(--out);
 }
@@ -370,11 +369,11 @@
 }
 /* the pill's face dissolves to the new scope's with the neck (bar.rs alternates the class so each change runs):
    eased out and done by ~120ms; the count waits until the pill has covered the incoming bubble. Typed text
-   (`.pk-search`) never fades: what is typed shows at once. `:where` leaves `.sf-still` the stronger */
-:where(.pk-sb-pill.face-a) > :not(.pk-search, .pk-sb-lead) {
+   (`.pk-search`) never fades: what is typed shows at once */
+.pk-sb-pill.face-a > :not(.pk-search, .pk-sb-lead) {
 	animation: pk-sb-face-a 0.12s var(--out) both;
 }
-:where(.pk-sb-pill.face-b) > :not(.pk-search, .pk-sb-lead) {
+.pk-sb-pill.face-b > :not(.pk-search, .pk-sb-lead) {
 	animation: pk-sb-face-b 0.12s var(--out) both;
 }
 .pk-sb-pill.face-a > .pk-sb-n,
@@ -2743,10 +2742,10 @@
 		flex: 1;
 	}
 }
-:where(.pk-sb-hot.face-a) > .pk-sb-n {
+.pk-sb-hot.face-a > .pk-sb-n {
 	animation: pk-sb-face-a 0.12s var(--out) 0.09s both;
 }
-:where(.pk-sb-hot.face-b) > .pk-sb-n {
+.pk-sb-hot.face-b > .pk-sb-n {
 	animation: pk-sb-face-b 0.12s var(--out) 0.09s both;
 }
 .pk-sbar:is(.plain, :not(.scoped)) .pk-sb-hot {
