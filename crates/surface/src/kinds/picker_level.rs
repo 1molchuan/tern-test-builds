@@ -206,7 +206,7 @@ impl Level {
 			at as f32 / self.last() as f32
 		};
 		let pct = f * 100.0;
-		ui.style(self.fill).var("--v", f);
+		ui.style(self.fill).set(P::Width, Length::Percent(pct));
 		ui.style(self.glow).set(P::Width, Length::Percent(pct));
 		let (id, name) = self
 			.steps

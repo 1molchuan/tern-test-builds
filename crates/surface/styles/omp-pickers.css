@@ -1336,9 +1336,7 @@
 		height: 24px;
 		--pk-lv-r: 12px;
 	}
-	.pk-lv-fill {
-		--pk-lv-min: 24px;
-	}
+	.pk-lv-fill,
 	.pk-lv-glow {
 		min-width: 24px;
 	}
@@ -2251,7 +2249,7 @@
 }
 .pk-lv-l {
 	flex: none;
-	font: 13px var(--sans);
+	font: 12.5px var(--sans);
 	color: var(--t2);
 	/* an icon in place of the label (`icon`) */
 	&.ic {
@@ -2268,29 +2266,68 @@
 	flex: 1;
 	height: 26px;
 	border-radius: 999px;
-	background: var(--l2);
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l1);
 	cursor: ew-resize;
 }
-/* calm: an accent fill to the level on a neutral track; no texture, no glow (used tens of times a day) */
-.pk-lv-fill {
+.pk-lv-fill,
+.pk-lv-glow {
 	position: absolute;
-	inset: 0;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	min-width: 26px;
 	border-radius: 999px;
-	background: var(--accent-fill);
-	/* full width, revealed to --v (never under --pk-lv-min) so the level moves without layout */
-	clip-path: inset(
-		0 min(calc((1 - var(--v, 0)) * 100%), calc(100% - var(--pk-lv-min, 26px))) 0 0 round 999px
-	);
-	transition: clip-path var(--spring, spring(500ms, 0));
-	@media (prefers-reduced-motion: reduce) {
-		transition: none;
+	transition: width 0.26s var(--out);
+}
+/* the fill's colors per heat: one hue, fire-tinted at the top; a bright rim on top */
+.pk-lv-fill {
+	overflow: hidden;
+	background: flux(0, rgb(128 128 140 / 45%), rgb(128 128 140 / 60%));
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
+	-stencil-time: 0s;
+	.pk-level[data-heat='1'] & {
+		background: flux(0.2, #0a6fae, #168bd0);
 	}
-	.pk-level[data-heat='0'] & {
-		background: var(--l3);
+	.pk-level[data-heat='2'] & {
+		background: flux(0.4, #2f5fe6, #4a8cff);
+	}
+	.pk-level[data-heat='3'] & {
+		background: flux(0.6, #5546e8, #9268f7);
+	}
+	.pk-level[data-heat='4'] & {
+		background: flux(0.8, #8d34d4, #e8418f);
+	}
+	.pk-level[data-heat='5'] & {
+		background: flux(1, #f0441a, #ffc24a);
+	}
+	.pk-level:not([data-heat='0']) & {
+		animation: pk-lv-clock 60s linear infinite;
 	}
 }
+/* the glow under the fill, breathing from heat 3, flickering at 5 */
 .pk-lv-glow {
-	display: none;
+	opacity: 0;
+	.pk-level[data-heat='3'] & {
+		opacity: 1;
+		/* shadow-lint: allow the heat glow is the level's light, not a shadow */
+		box-shadow: 0 0 10px rgb(146 104 247 / 45%);
+		animation: pk-lv-breathe 2.4s var(--ease) infinite alternate;
+	}
+	.pk-level[data-heat='4'] & {
+		opacity: 1;
+		/* shadow-lint: allow the heat glow is the level's light, not a shadow */
+		box-shadow: 0 0 14px 1px rgb(232 65 143 / 55%);
+		animation: pk-lv-breathe 1.4s var(--ease) infinite alternate;
+	}
+	.pk-level[data-heat='5'] & {
+		opacity: 1;
+		/* shadow-lint: allow the heat glow is the level's light, not a shadow */
+		box-shadow:
+			0 0 18px 2px rgb(255 160 60 / 65%),
+			0 0 6px rgb(240 68 26 / 80%);
+		animation: pk-lv-flicker 0.32s steps(2) infinite alternate;
+	}
 }
 /* the steps: dots along the foot where the fill's end lands on each */
 .pk-lv-ticks {
@@ -2314,7 +2351,8 @@
 		display: none;
 	}
 }
-/* the value in a neutral glass pill in the middle: the composer's thinking ring and the level's name */
+/* the value in a glass chip in the middle: the composer's thinking ring (kinds/effort.rs, drawn white here, gold
+   flames at the top) and the name in mono lowercase, morphing from the last one */
 .pk-lv-chip {
 	position: absolute;
 	left: 50%;
@@ -2325,12 +2363,12 @@
 	height: 18px;
 	padding: 0 9px 0 5px;
 	border-radius: 999px;
-	background: var(--pop-glass);
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
+	background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
 	box-shadow:
-		0 0 0 0.5px var(--pop-edge),
-		0 1px 2px rgb(0 0 0 / 8%);
+		inset 0 0 0 1px rgb(255 255 255 / 18%),
+		inset 0 1px 0 rgb(255 255 255 / 10%);
+	-webkit-backdrop-filter: blur(6px);
+	backdrop-filter: blur(6px);
 	transform: translate(-50%, -50%);
 	pointer-events: none;
 	white-space: nowrap;
@@ -2339,19 +2377,21 @@
 		height: 12px;
 	}
 	.sf-eff .track {
-		stroke: var(--l3);
+		stroke: rgb(255 255 255 / 28%);
 	}
 	.sf-eff .arc {
-		stroke: var(--t1) !important;
+		stroke: #fff !important;
 	}
 }
 /* the note after the value (`detail`): the switcher's highlighted provider */
 .pk-lv-note {
 	margin-left: -2px;
-	font: 12px/1 var(--sans);
-	color: var(--t3);
+	font: 11.5px/1 var(--sans);
+	color: rgb(255 255 255 / 60%);
 }
-/* the name and the note share a baseline, each a box the chip's height with its text centered */
+/* the name (mono) and the note (sans) share a baseline whatever the fonts, each a box the chip's height with its text
+   centered, which centers the band from ascender to baseline in the pill. The chip stays 18px snug too: shorter, an
+   i's dot meets the rim */
 .pk-lv-name,
 .pk-lv-note {
 	display: inline-flex;
@@ -2360,12 +2400,53 @@
 	height: 100%;
 }
 .pk-lv-name {
-	font: 500 12px/1 var(--sans);
-	color: var(--t1);
+	font: 500 11.5px/1 var(--tv-font, var(--mono));
+	letter-spacing: 0;
+	text-transform: lowercase;
+	color: #fff;
 	-stencil-text-effect: morph;
 	-stencil-text-duration: 280ms;
 	-stencil-text-offset: 0 6px;
 	-stencil-text-blur: 3px;
+}
+@keyframes pk-lv-clock {
+	from {
+		-stencil-time: 0s;
+	}
+	to {
+		-stencil-time: 60s;
+	}
+}
+@keyframes pk-lv-breathe {
+	from {
+		opacity: 0.45;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes pk-lv-flicker {
+	from {
+		opacity: 0.7;
+	}
+	to {
+		opacity: 1;
+	}
+}
+/* still: the heat shows in color and glow alone */
+.sf-still .pk-level {
+	.pk-lv-fill,
+	.pk-lv-glow {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.pk-level {
+		.pk-lv-fill,
+		.pk-lv-glow {
+			animation: none;
+		}
+	}
 }
 
 /* ---------- strip (role assignment) */

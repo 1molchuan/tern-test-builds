@@ -2314,9 +2314,3 @@ html.tn-phone [data-role='omp.composer.context'] .sf-mt-track {
 html.tn-phone .sf-col[data-role^='omp.editor'] .sf-text.sf-act {
 	font-size: max(11px, 1em);
 }
-
-/* omp's hues stay out of the bar's chrome: the effort ring is ink (the max level keeps its fire, which
-   the blaze draws over it) */
-[data-role^='omp.composer.'] .sf-effort:not([data-level='max']) .sf-eff .arc {
-	stroke: var(--t2) !important;
-}
