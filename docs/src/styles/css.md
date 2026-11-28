@@ -945,7 +945,8 @@ Under Reduce Motion (`prefers-reduced-motion: reduce`) the engine makes motion g
 of yours:
 
 - A transition of a travel property (`transform`, `translate`, `scale`, `rotate`, `top`/`right`/`bottom`/`left`,
-  `width`/`height` and their `min-`/`max-` limits, margins, paddings, `clip-path`, `background-position`,
+  `width`/`height` and their `min-`/`max-` limits, margins, paddings, `flex-basis`, `gap`, `grid-template-rows` and
+  `grid-template-columns`, `clip-path`, `background-position`, `stroke-dasharray`, `stroke-dashoffset`,
   `-stencil-shape`) does not run: the new value applies at once.
 - A `@keyframes` animation (and a Rust `animate()` one) holds each travel property on the keyframe it rests on: where
   a finite animation ends, where an endless one starts.
@@ -995,4 +996,5 @@ scoped sheet:
   work.
 - No `conic-gradient()`; `cursor` takes no `url()`; `clip-path` takes only `inset()`.
 - `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.
-- Transitions and animations don't skip themselves under reduced motion; add the media query.
+- An endless animation keeps running under reduced motion; stop it with the media query. The engine already reduces
+  transitions and one-off animations ([Transitions and animations](#transitions-and-animations)).

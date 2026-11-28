@@ -683,9 +683,11 @@ pub const REDUCED_MS: f64 = 150.0;
 /// Whether animating `property` makes something travel: move, turn, scale,
 /// resize, or shift what it shows (`transform` and the individual transform
 /// properties, the insets, sizes and their limits, margins and paddings,
-/// `clip-path`, `background-position`, `scroll-padding-*` and the registered
-/// `-stencil-shape`). Under reduced motion these jump to where the motion
-/// ends ([`reduce_tracks`]); fades of everything else still run.
+/// `flex-basis`, the gaps and the grid's track lists, `clip-path`,
+/// `background-position`, `scroll-padding-*`, a stroke's dashes (a ring or
+/// a line drawing itself) and the registered `-stencil-shape`). Under
+/// reduced motion these jump to where the motion ends ([`reduce_tracks`]);
+/// fades of everything else still run.
 pub fn travel(property: Property) -> bool {
 	use Property as P;
 	if property.is_registered() {
@@ -715,12 +717,19 @@ pub fn travel(property: Property) -> bool {
 			| P::PaddingRight
 			| P::PaddingBottom
 			| P::PaddingLeft
+			| P::FlexBasis
+			| P::RowGap
+			| P::ColumnGap
+			| P::GridTemplateColumns
+			| P::GridTemplateRows
 			| P::ClipPath
 			| P::BackgroundPosition
 			| P::ScrollPaddingTop
 			| P::ScrollPaddingRight
 			| P::ScrollPaddingBottom
 			| P::ScrollPaddingLeft
+			| P::StrokeDasharray
+			| P::StrokeDashoffset
 	)
 }
 

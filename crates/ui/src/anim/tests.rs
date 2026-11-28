@@ -1264,6 +1264,28 @@ fn reduced_motion_jumps_travel_transitions_and_shortens_fades() {
 }
 
 #[test]
+fn reduced_motion_jumps_folds_gaps_and_drawn_strokes_that_ease_otherwise() {
+	for (property, from, to) in [
+		(P::GridTemplateRows, "0fr", "1fr"),
+		(P::GridTemplateColumns, "0fr", "1fr"),
+		(P::RowGap, "0px", "8px"),
+		(P::ColumnGap, "0px", "8px"),
+		(P::FlexBasis, "0px", "40px"),
+		(P::StrokeDasharray, "0 100", "60 100"),
+		(P::StrokeDashoffset, "8px", "0px"),
+	] {
+		for reduced in [false, true] {
+			let mut h = Harness::new("");
+			h.doc.reduced_motion = reduced;
+			let t = "all 1s linear";
+			h.restyle(style(&[(P::Transition, t), (property, from)]));
+			h.restyle(style(&[(P::Transition, t), (property, to)]));
+			assert_eq!(h.value(property).is_none(), reduced, "{from} to {to}, reduced {reduced}");
+		}
+	}
+}
+
+#[test]
 fn reduced_motion_holds_keyframe_travel_where_it_rests() {
 	let mut h = Harness::new(
 		"@keyframes pop { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; \

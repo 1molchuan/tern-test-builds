@@ -26,8 +26,9 @@
 //! never gone, with no per-sheet rules needed:
 //! - a CSS transition of a travel property (`transform`, `translate`, `scale`,
 //!   `rotate`, the insets, sizes and their limits, margins, paddings,
-//!   `clip-path`, `background-position`, `-stencil-shape`: `effect::travel`)
-//!   does not start: the new value applies at once;
+//!   `flex-basis`, gaps, grid track lists, `clip-path`, `background-position`,
+//!   a stroke's dashes, `-stencil-shape`: `effect::travel`) does not start: the
+//!   new value applies at once;
 //! - a `@keyframes` or [`Document::animate`] effect holds each travel track on
 //!   the keyframe it rests on (where a finite one ends, where an endless one
 //!   starts);
