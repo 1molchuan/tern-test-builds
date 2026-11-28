@@ -1283,14 +1283,15 @@ const ORANGE: f64 = 55.0;
 const ORANGE_REACH: f64 = 15.0;
 
 /// The `--live` color: the first of `candidates` (the theme's [`orange`],
-/// then its other hues) whose hue keeps clear of every `taken` color by its
-/// angle (the accent, `--bad`, and `--ok` by more: any green reads as
-/// done), so a running tab never reads as one that needs the user, finished
-/// or failed; the first candidate when none does.
+/// then its other hues) that reads as a color ([`LIVE_CHROMA`]) and whose
+/// hue keeps clear of every `taken` color by its angle (the accent, `--bad`,
+/// `--warn`, and `--ok` by more: any green reads as done), so a running tab
+/// never reads as one that needs the user, finished, failed or warned; the
+/// first candidate when none does.
 fn live(candidates: &[Rgb8], taken: &[(Rgb8, f64)]) -> Rgb8 {
 	let clear = |c: Rgb8| {
 		let Oklch([_, chroma, hue]) = c.to_oklch();
-		chroma >= 0.05
+		chroma >= LIVE_CHROMA
 			&& taken.iter().all(|&(t, gap)| {
 				let Oklch([_, tc, th]) = t.to_oklch();
 				tc < 0.05 || hue_gap(hue, th) >= gap
@@ -1302,6 +1303,11 @@ fn live(candidates: &[Rgb8], taken: &[(Rgb8, f64)]) -> Rgb8 {
 		.find(|&c| clear(c))
 		.unwrap_or(candidates[0])
 }
+
+/// The least Oklch chroma a `--live` candidate needs: a paler one (a blend
+/// of a pink red and a cream yellow) reads as a tinted gray, not as work
+/// running.
+const LIVE_CHROMA: f64 = 0.1;
 
 /// The theme's orange, the hue ANSI lacks: the palette color nearest it
 /// (catppuccin's peach, nord's aurora orange), else the theme's own `red`
@@ -1500,15 +1506,14 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let mut ansi = json.ansi().unwrap_or_else(|| {
 		grow_ansi(json, background, foreground, [status[1], status[0], status[2]], dim)
 	});
-	// Every color programs write text in reads; black on dark and white on
-	// light are the background's own family, left for fills.
+	// Every color programs write text in reads as text must (4.5:1, Apple's
+	// Sufficient Contrast); black on dark and white on light are the
+	// background's own family, left for fills.
 	for (i, c) in ansi.iter_mut().enumerate() {
-		let floor = match (dark, i) {
-			(true, 0) | (false, 7 | 15) => continue,
-			(true, 7 | 15) | (false, 0) => 4.5,
-			_ => 3.0,
-		};
-		*c = readable(*c, floor);
+		if matches!((dark, i), (true, 0) | (false, 7 | 15)) {
+			continue;
+		}
+		*c = readable(*c, 4.5);
 	}
 
 	let chrome = Chrome {
@@ -1533,7 +1538,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 				ansi[4],
 				ansi[6],
 			],
-			&[(accent, 15.0), (status[1], 15.0), (status[0], 40.0)],
+			&[(accent, 15.0), (status[1], 15.0), (status[2], 15.0), (status[0], 40.0)],
 		),
 	};
 	let variant = Variant {
@@ -1549,10 +1554,11 @@ fn derive(json: &Json) -> (bool, Variant) {
 	(dark, variant)
 }
 
-/// Whether omp text token `token` is meant to read quietly (comments,
-/// hairlines, separators): it keeps 3:1, not 4.5:1.
-fn quiet(token: &str) -> bool {
-	matches!(token, "muted" | "dim" | "thinkingOff" | "syntaxComment" | "mdHr")
+/// Whether omp token `token` draws hairlines and separators, not text: it
+/// keeps 3:1 (a mark's minimum), where text keeps 4.5:1, quiet text
+/// (`muted`, `dim`, comments) included.
+fn hairline(token: &str) -> bool {
+	token == "mdHr"
 		|| token.starts_with("border")
 		|| token.ends_with("Border")
 		|| token.ends_with("Sep")
@@ -1564,7 +1570,7 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 	std::array::from_fn(|i| {
 		let (token, _) = OMP_TOKENS[i];
 		let color = json.color(token).filter(|_| !is_fill(token))?;
-		let min = if quiet(token) { 3.0 } else { 4.5 };
+		let min = if hairline(token) { 3.0 } else { 4.5 };
 		Some(
 			grounds
 				.iter()
@@ -2033,14 +2039,17 @@ mod tests {
 		assert_eq!(v.chrome.page, Rgb8::from_u32(0x01_04_09));
 		assert_eq!(v.foreground, Rgb8::from_u32(0xc9_d1_d9));
 		assert_eq!(v.ansi[6], Rgb8::from_u32(0x39_c5_cf));
-		// Solarized's bright black is its background's family: lifted until
-		// it reads.
+		// Solarized's text is its terminal section's own.
 		let solarized = themes
 			.get(themes.position("dark-solarized").expect("solarized"))
 			.expect("theme");
-		let v = solarized.variant;
-		assert!(v.ansi[8].contrast(v.background) >= 3.0);
-		assert_eq!(v.foreground, Rgb8::from_u32(0x83_94_96));
+		let bundle: Value = serde_json::from_str(BUNDLE).expect("bundle");
+		let file: Json =
+			serde_json::from_value(bundle["themes"]["dark-solarized"].clone()).expect("theme json");
+		let own = file
+			.terminal(file.terminal.foreground.as_ref())
+			.expect("foreground");
+		assert_eq!(solarized.variant.foreground, own);
 	}
 
 	#[test]
@@ -2225,6 +2234,13 @@ mod tests {
 			live(r##""accent":"#fe8019","borderAccent":"#8ec07c""##),
 			Rgb8::from_u32(0xd7_5f_d7)
 		);
+		// An orange warning keeps it too: running work never looks warned.
+		let warned = json(
+			r##"{"colors":{"error":"#ff5f5f","success":"#5fd75f","warning":"#fe8019",
+			"accent":"#00d7ff","borderAccent":"#5f87ff","text":""},
+			"export":{"pageBg":"#101014"}}"##,
+		);
+		assert_eq!(derive(&warned).1.chrome.live, Rgb8::from_u32(0x5f_87_ff));
 	}
 
 	#[test]
@@ -2282,13 +2298,11 @@ mod tests {
 			for (i, &color) in v.ansi.iter().enumerate() {
 				// Black on dark and white on light are the background's own
 				// family: programs use them for fills, not text.
-				let floor = match (t.dark, i) {
-					(true, 0) | (false, 7 | 15) => continue,
-					(true, 7 | 15) | (false, 0) => 4.5,
-					_ => 3.0,
-				};
+				if matches!((t.dark, i), (true, 0) | (false, 7 | 15)) {
+					continue;
+				}
 				let ratio = color.contrast(v.background);
-				assert!(ratio >= floor, "{}: ansi {i} {color} {ratio:.2} < {floor}", t.name);
+				assert!(ratio >= 4.5, "{}: ansi {i} {color} {ratio:.2}", t.name);
 			}
 		}
 	}

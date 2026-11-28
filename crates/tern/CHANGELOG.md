@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 - **Refined look**: Tern's interface is set in the system's sans-serif font.
 - **Smoother motion**: panes, tabs, peek and Mission Control move on springs that continue from where they are when interrupted.
+- **Retuned themes**: every built-in theme now meets Apple's contrast guidelines across the app, light and dark, with clear, lively colors in place of dull greens, olives and grays; running work no longer takes a theme's warning color
 - Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
 
 #### omp & agent chats

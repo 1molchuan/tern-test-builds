@@ -83,44 +83,66 @@ html.tn-themed {
 	--lift-shadow:
 		0 0 0 0.5px var(--pop-edge), 0 1px 2px rgb(0 0 0/6%), 0 6px 16px -4px rgb(0 0 0/10%);
 	/* status text: the hue at a lightness that reads at 4.5:1 or more on the terminal and the page
-	   of any theme (dots, bars and tints keep the base hue) */
+	   of any theme, its chroma kept up to Apple's system colors' (dots, bars and tints keep the
+	   base hue) */
 	--ok-ink: light-dark(
-		oklch(from var(--ok) min(l, 0.5) min(c, 0.15) h),
-		oklch(from var(--ok) max(l, 0.74) min(c, 0.14) h)
+		oklch(from var(--ok) min(l, 0.5) min(c, 0.2) h),
+		oklch(from var(--ok) max(l, 0.74) min(c, 0.2) h)
 	);
 	--warn-ink: light-dark(
-		oklch(from var(--warn) min(l, 0.5) min(c, 0.15) h),
-		oklch(from var(--warn) max(l, 0.74) min(c, 0.14) h)
+		oklch(from var(--warn) min(l, 0.5) min(c, 0.2) h),
+		oklch(from var(--warn) max(l, 0.74) min(c, 0.2) h)
 	);
 	--bad-ink: light-dark(
-		oklch(from var(--bad) min(l, 0.5) min(c, 0.15) h),
-		oklch(from var(--bad) max(l, 0.74) min(c, 0.14) h)
+		oklch(from var(--bad) min(l, 0.5) min(c, 0.2) h),
+		oklch(from var(--bad) max(l, 0.74) min(c, 0.2) h)
 	);
 	/* data colors (charts, conditional formats, tags, flame boxes, lanes): the theme's own hues
 	   (its ANSI colors, then hues between them) at one lightness and chroma per appearance, so no
-	   series outshouts another; tints are their 16% washes */
-	--data-0: light-dark(oklch(from var(--ansi4) 0.55 0.12 h), oklch(from var(--ansi4) 0.68 0.1 h));
-	--data-1: light-dark(oklch(from var(--ansi2) 0.55 0.12 h), oklch(from var(--ansi2) 0.68 0.1 h));
+	   series outshouts another, saturated enough to read as color; tints are their 16% washes */
+	--data-0: light-dark(oklch(from var(--ansi4) 0.55 0.15 h), oklch(from var(--ansi4) 0.68 0.14 h));
+	--data-1: light-dark(oklch(from var(--ansi2) 0.55 0.15 h), oklch(from var(--ansi2) 0.68 0.14 h));
 	--data-2: light-dark(
-		oklch(from var(--ansi1) 0.55 0.12 calc(h + 30)),
-		oklch(from var(--ansi1) 0.68 0.1 calc(h + 30))
+		oklch(from var(--ansi1) 0.55 0.15 calc(h + 30)),
+		oklch(from var(--ansi1) 0.68 0.14 calc(h + 30))
 	);
-	--data-3: light-dark(oklch(from var(--ansi5) 0.55 0.12 h), oklch(from var(--ansi5) 0.68 0.1 h));
-	--data-4: light-dark(oklch(from var(--ansi6) 0.55 0.12 h), oklch(from var(--ansi6) 0.68 0.1 h));
-	--data-5: light-dark(oklch(from var(--ansi1) 0.55 0.12 h), oklch(from var(--ansi1) 0.68 0.1 h));
-	--data-6: light-dark(oklch(from var(--ansi3) 0.55 0.12 h), oklch(from var(--ansi3) 0.68 0.1 h));
+	--data-3: light-dark(oklch(from var(--ansi5) 0.55 0.15 h), oklch(from var(--ansi5) 0.68 0.14 h));
+	--data-4: light-dark(oklch(from var(--ansi6) 0.55 0.15 h), oklch(from var(--ansi6) 0.68 0.14 h));
+	--data-5: light-dark(oklch(from var(--ansi1) 0.55 0.15 h), oklch(from var(--ansi1) 0.68 0.14 h));
+	--data-6: light-dark(oklch(from var(--ansi3) 0.55 0.15 h), oklch(from var(--ansi3) 0.68 0.14 h));
 	--data-7: light-dark(
-		oklch(from var(--ansi4) 0.55 0.12 calc(h + 40)),
-		oklch(from var(--ansi4) 0.68 0.1 calc(h + 40))
+		oklch(from var(--ansi4) 0.55 0.15 calc(h + 40)),
+		oklch(from var(--ansi4) 0.68 0.14 calc(h + 40))
 	);
 	--data-8: light-dark(
-		oklch(from var(--ansi2) 0.55 0.12 calc(h + 30)),
-		oklch(from var(--ansi2) 0.68 0.1 calc(h + 30))
+		oklch(from var(--ansi2) 0.55 0.15 calc(h + 30)),
+		oklch(from var(--ansi2) 0.68 0.14 calc(h + 30))
 	);
 	--data-9: light-dark(
-		oklch(from var(--ansi4) 0.55 0.12 calc(h - 30)),
-		oklch(from var(--ansi4) 0.68 0.1 calc(h - 30))
+		oklch(from var(--ansi4) 0.55 0.15 calc(h - 30)),
+		oklch(from var(--ansi4) 0.68 0.14 calc(h - 30))
 	);
+	/* code views (files, Markdown, notebooks, diffs) in the theme's syntax colors, as its omp
+	   chats show them; the highlighter's in-between categories follow the nearest of them */
+	--tk-comment: var(--omp-syntaxComment, var(--t3));
+	--tk-doc: var(--omp-syntaxComment, var(--t3));
+	--tk-keyword: var(--omp-syntaxKeyword, var(--accent-ink));
+	--tk-function: var(--omp-syntaxFunction, var(--accent-ink));
+	--tk-macro: var(--omp-syntaxFunction, var(--accent-ink));
+	--tk-variable: var(--omp-syntaxVariable, var(--t1));
+	--tk-property: var(--omp-syntaxVariable, var(--t1));
+	--tk-string: var(--omp-syntaxString, var(--ok-ink));
+	--tk-escape: var(--omp-syntaxString, var(--ok-ink));
+	--tk-number: var(--omp-syntaxNumber, var(--warn-ink));
+	--tk-constant: var(--omp-syntaxNumber, var(--warn-ink));
+	--tk-type: var(--omp-syntaxType, var(--accent-ink));
+	--tk-tag: var(--omp-syntaxKeyword, var(--accent-ink));
+	--tk-heading: var(--omp-mdHeading, var(--accent-ink));
+	--tk-link: var(--omp-mdLink, var(--accent-ink));
+	--tk-operator: var(--omp-syntaxOperator, var(--t2));
+	--tk-punct: var(--omp-syntaxPunctuation, var(--t2));
+	--tk-inserted: var(--omp-toolDiffAdded, var(--ok-ink));
+	--tk-deleted: var(--omp-toolDiffRemoved, var(--bad-ink));
 	--data-tint-0: rgb(from var(--data-0) r g b/16%);
 	--data-tint-1: rgb(from var(--data-1) r g b/16%);
 	--data-tint-2: rgb(from var(--data-2) r g b/16%);

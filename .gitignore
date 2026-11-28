@@ -73,3 +73,10 @@ apps/auth/auth
 company/brand/ad/
 
 apps/live/live
+
+research/verb-bench/harness/measurements.duckdb
+
+research/sketch2svg/jev/.cache/
+research/sketch2svg/jev/results/
+
+crates/tern/target/
