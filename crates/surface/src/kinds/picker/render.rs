@@ -13,11 +13,24 @@ fn changed(drawn: &mut HashMap<&'static str, Value>, key: &'static str, v: &Valu
 	true
 }
 
-/// Stops the rows' `elapsed` timers as the picker's element goes.
-pub fn unmount(st: &mut State, m: &Mounted) {
+/// The range (UTF-16 offsets) of the anchor editor's text the query is
+/// typed as (`anchor.query`: `[from, to]`).
+fn anchor_query(anchor: Option<&Value>) -> Option<(usize, usize)> {
+	let range = anchor?.as_object()?.get("query")?.as_array()?;
+	let at = |i: usize| usize::try_from(range.get(i)?.as_u64()?).ok();
+	let (from, to) = (at(0)?, at(1)?);
+	(from <= to).then_some((from, to))
+}
+
+/// Stops the rows' `elapsed` timers as the picker's element goes, and
+/// gives its anchor editor the text its bar showed back.
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &Mounted) {
 	let Some(ps) = m.get::<PickerState>() else {
 		return;
 	};
+	if ps.elides {
+		view::elide(ui, st, None);
+	}
 	for (k, row) in ps.rows.iter().enumerate() {
 		stop_timers(&mut st.clocks.timers, &ps.id, ps.first + k, row.timed);
 	}
@@ -157,6 +170,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.homed = false;
 		ps.drawn.remove("bar");
 	}
+	// The bar is where the query is typed (`anchor.query`): its anchor
+	// editor leaves that part of its text, and its caret, to the pill.
+	let elided = ps
+		.anchor_caret
+		.clone()
+		.filter(|_| barred)
+		.zip(anchor_query(anchor));
+	if elided.is_some() || ps.elides {
+		ps.elides = elided.is_some();
+		ui.toggle_class(root, "sq-held", ps.elides);
+		view::elide(ui, cx.st, elided);
+	}
 	let focus = p.str("focus").unwrap_or("list");
 	for f in ["list", "scopes", "tabs", "strip", "preview"] {
 		ui.toggle_class(dom.sheet, &format!("f-{f}"), f == focus);
@@ -262,6 +287,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		if fresh {
 			bar.draw(ui, p.arr("scopes"), p.str("scope"));
 		}
+		bar.type_in(ps.filtering);
 	}
 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
@@ -492,7 +518,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ui.insert_before(head, dom.search, Some(dom.count));
 			ui.insert_before(head, dom.hacts, Some(dom.esc));
 		}
-		if let Some(bar) = ps.bar.as_ref().filter(|_| ps.barred) {
+		if ps.barred
+			&& let Some(bar) = ps.bar.as_mut()
+		{
 			bar.adopt(ui, dom.search);
 		}
 	}

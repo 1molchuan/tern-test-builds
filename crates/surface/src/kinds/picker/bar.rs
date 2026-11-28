@@ -1,7 +1,10 @@
 //! The scope bar (`search: "bar"`): the search as a pill of its own beside
 //! an anchored sheet, on its anchor's side, and the scopes after it as round
 //! buttons, every scope but the active one, starting with the one after it.
-//! The active scope's icon leads the pill and its hue rings it.
+//! The active scope's icon leads the pill and its hue rings it. While a
+//! query is typed the pill is the text field: it takes the whole bar and
+//! the bubbles wait inside it, as the scopes are picked before typing; a
+//! query longer than the pill keeps its end in sight.
 //!
 //! The pill and the bubbles are one liquid body: a `-stencil-shape` smooth
 //! union the fit lays out (the pill takes the room the bubbles leave; the
@@ -118,8 +121,9 @@ impl Rest {
 	/// Where the body rests in a bar `w` by `d` px with `n` scopes, `active`
 	/// one of them: the bubbles after the pill in the scopes' order from the
 	/// one after the active scope, wrapping, as many as leave the pill
-	/// [`PILL_MIN`]; the pill takes the room they leave.
-	fn of(n: usize, active: Option<usize>, w: f64, d: f64) -> Self {
+	/// [`PILL_MIN`]; the pill takes the room they leave. While a query is
+	/// typed (`typing`) that is all of it: no bubble shows.
+	fn of(n: usize, active: Option<usize>, w: f64, d: f64, typing: bool) -> Self {
 		let order: Vec<usize> = match active {
 			Some(a) => (1..n).map(|k| (a + k) % n).collect(),
 			None => (0..n).collect(),
@@ -131,7 +135,7 @@ impl Rest {
 			reason = "a small nonnegative count"
 		)]
 		let room = ((w - PILL_MIN) / slot).floor().max(0.0) as usize;
-		let shown = order.len().min(room);
+		let shown = if typing { 0 } else { order.len().min(room) };
 		#[expect(clippy::cast_precision_loss, reason = "a small count")]
 		let pill = (w - shown as f64 * slot).max(0.0);
 		let mut blobs = vec![(pill - d / 2.0, false); n];
@@ -180,8 +184,9 @@ struct Goal {
 /// its place, the bubbles down the row [`FOLLOW_S`] after one another. One
 /// with more than [`FAR`] slots to go does not cross the row: bound for the
 /// row it is moved under the bubble before its place (inside the pill's end,
-/// for the first) and buds from there; bound for the pill it shrinks away
-/// where it is.
+/// for the first) and buds from there, or, where the pill lies over its
+/// place (drawing back from a typed query), buds at its place as the pill
+/// uncovers it; bound for the pill it shrinks away where it is.
 fn plan(body: &mut Body, to: &Rest) -> Vec<Goal> {
 	let slot = to.d + GAP;
 	let far = |from: f64, x: f64| (from - x).abs() > FAR * slot;
@@ -202,7 +207,9 @@ fn plan(body: &mut Body, to: &Rest) -> Vec<Goal> {
 	for (i, &j) in row.iter().enumerate() {
 		let x = to.blobs[j].0;
 		if far(body.blobs[j].x.x, x) {
+			let covered = x + to.d / 2.0 <= body.pill.x;
 			let from = match i.checked_sub(1) {
+				_ if covered => x,
 				Some(before) => body.blobs[row[before]].x.x,
 				None => body.pill.x - to.d / 2.0,
 			};
@@ -234,9 +241,13 @@ pub(super) struct Bar {
 	lead:    NodeId,
 	/// The active scope's count, at the pill's end.
 	count:   NodeId,
+	/// The picker's search line, once the pill took it in ([`Bar::adopt`]).
+	search:  Option<NodeId>,
 	row:     NodeId,
 	scopes:  Vec<Scope>,
 	active:  Option<usize>,
+	/// A query is typed: the pill takes the whole bar ([`Bar::type_in`]).
+	typing:  bool,
 	/// `-stencil-shape`, where the app registered it.
 	shape:   Option<P>,
 	/// What the last fit laid out.
@@ -279,9 +290,11 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		pill,
 		lead,
 		count,
+		search: None,
 		row,
 		scopes: Vec::new(),
 		active: None,
+		typing: false,
 		shape,
 		rest: None,
 		settled: Body::default(),
@@ -311,8 +324,17 @@ impl Bar {
 
 	/// Puts the picker's search line `search` in the pill, between its lead
 	/// and its count.
-	pub(super) fn adopt<A: 'static>(&self, ui: &mut Ui<A>, search: NodeId) {
+	pub(super) fn adopt<A: 'static>(&mut self, ui: &mut Ui<A>, search: NodeId) {
 		ui.insert_before(self.pill, search, Some(self.count));
+		self.search = Some(search);
+	}
+
+	/// Whether a query is typed (`typing`): the pill then takes the whole
+	/// bar, the bubbles flowing into it, and gives it back when the query
+	/// empties.
+	pub(super) const fn type_in(&mut self, typing: bool) {
+		self.moved |= typing != self.typing;
+		self.typing = typing;
 	}
 
 	/// Draws `scopes` and the `active` one: a button per scope (its icon,
@@ -611,7 +633,12 @@ pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
 	if w <= 0.0 || d <= 0.0 {
 		return;
 	}
-	let rest = Rest::of(bar.scopes.len(), bar.active, w, d);
+	// A query longer than the pill shows its end, where it is typed.
+	if let Some(search) = bar.search {
+		let over = ui.scroll_size(search).w - ui.client_size(search).w;
+		ui.set_scroll(search, over.max(0.0), 0.0);
+	}
+	let rest = Rest::of(bar.scopes.len(), bar.active, w, d, bar.typing);
 	let moved = std::mem::take(&mut bar.moved);
 	if !moved && bar.rest.as_ref() == Some(&rest) {
 		return;
@@ -707,8 +734,8 @@ mod tests {
 
 	#[test]
 	fn the_row_starts_after_the_active_scope_and_wraps() {
-		assert_eq!(row(&Rest::of(5, None, 600.0, D)), [0, 1, 2, 3, 4]);
-		let rest = Rest::of(5, Some(2), 600.0, D);
+		assert_eq!(row(&Rest::of(5, None, 600.0, D, false)), [0, 1, 2, 3, 4]);
+		let rest = Rest::of(5, Some(2), 600.0, D, false);
 		assert_eq!(row(&rest), [3, 4, 0, 1]);
 		// The active scope waits inside the pill's end, and the pill takes
 		// the room its bubble gave up.
@@ -720,20 +747,20 @@ mod tests {
 	#[test]
 	fn bubbles_that_would_starve_the_pill_are_cut_from_the_rows_end() {
 		// Nine bubbles want 360px beside a pill of at least 132.
-		let rest = Rest::of(9, None, 400.0, D);
+		let rest = Rest::of(9, None, 400.0, D, false);
 		assert_eq!(row(&rest), [0, 1, 2, 3, 4, 5]);
 		assert_eq!(rest.pill, 400.0 - 6.0 * SLOT);
 		// However few fit, the scope after the active one leads them.
-		assert_eq!(row(&Rest::of(9, Some(7), 220.0, D)), [8, 0]);
-		let none = Rest::of(9, Some(7), 150.0, D);
+		assert_eq!(row(&Rest::of(9, Some(7), 220.0, D, false)), [8, 0]);
+		let none = Rest::of(9, Some(7), 150.0, D, false);
 		assert!(row(&none).is_empty());
 		assert_eq!(none.pill, 150.0);
 	}
 
 	#[test]
 	fn the_next_scope_flows_into_the_pill_and_the_old_one_buds_off_the_rows_end() {
-		let from = Rest::of(4, Some(0), 600.0, D);
-		let to = Rest::of(4, Some(1), 600.0, D);
+		let from = Rest::of(4, Some(0), 600.0, D, false);
+		let to = Rest::of(4, Some(1), 600.0, D, false);
 		let mut body = from.body();
 		let goals = plan(&mut body, &to);
 		// The pill's neighbour slides into its end from where it is.
@@ -756,8 +783,8 @@ mod tests {
 	fn a_scope_far_down_the_row_goes_where_it_is_as_the_old_one_leaves_the_pill() {
 		// Back a scope: the row's last bubble becomes active, three slots
 		// from the pill.
-		let from = Rest::of(4, Some(1), 600.0, D);
-		let to = Rest::of(4, Some(0), 600.0, D);
+		let from = Rest::of(4, Some(1), 600.0, D, false);
+		let to = Rest::of(4, Some(0), 600.0, D, false);
 		let mut body = from.body();
 		let goals = plan(&mut body, &to);
 		assert_eq!((goals[0].x, goals[0].s), (from.blobs[0].0, 0.0));
@@ -769,7 +796,7 @@ mod tests {
 
 	#[test]
 	fn an_opening_bar_pours_its_bubbles_out_of_the_pills_end() {
-		let to = Rest::of(4, None, 600.0, D);
+		let to = Rest::of(4, None, 600.0, D, false);
 		let mut body = to.folded();
 		let goals = plan(&mut body, &to);
 		let end = to.pill - D / 2.0;
@@ -778,5 +805,29 @@ mod tests {
 			assert_eq!((goal.x, goal.s), (to.blobs[j].0, 1.0));
 		}
 		assert!(goals.is_sorted_by(|a, b| a.delay < b.delay));
+	}
+
+	#[test]
+	fn a_typed_query_takes_the_whole_bar_and_gives_the_bubbles_back_in_place() {
+		let scopes = Rest::of(4, Some(1), 600.0, D, false);
+		let typed = Rest::of(4, Some(1), 600.0, D, true);
+		assert!(row(&typed).is_empty());
+		assert_eq!(typed.pill, 600.0);
+		// Typing: the pill reaches over the row. A bubble far from its new
+		// end goes where it is; the ones by the end slide under it.
+		let mut body = scopes.body();
+		let goals = plan(&mut body, &typed);
+		let end = 600.0 - D / 2.0;
+		assert_eq!((goals[2].x, goals[2].s), (scopes.blobs[2].0, 0.0));
+		assert_eq!((goals[3].x, goals[3].s), (end, PARKED));
+		assert_eq!((goals[0].x, goals[0].s), (end, PARKED));
+		// The query emptied: the pill lies over the places it gives back, so
+		// a bubble far from the end buds at its own as the pill uncovers it.
+		let mut body = typed.body();
+		let goals = plan(&mut body, &scopes);
+		assert_eq!((body.blobs[2].x.x, body.blobs[2].s.x), (scopes.blobs[2].0, PARKED));
+		assert_eq!((goals[2].x, goals[2].s), (scopes.blobs[2].0, 1.0));
+		assert_eq!(body.blobs[3].x.x, end, "the last ones slide out of the pill's end");
+		assert_eq!((goals[3].x, goals[3].s), (scopes.blobs[3].0, 1.0));
 	}
 }

@@ -468,6 +468,36 @@ fn attachments(doc: &Document, col: &Node) -> Vec<Attachment> {
 		.collect()
 }
 
+/// Has the editor `want` names leave that range of its text (UTF-16
+/// offsets), and its caret, out of its drawing, and the editor that did
+/// until now draw its whole text again (`None`: no editor elides).
+///
+/// A picker asks while its search bar shows that text
+/// ([`kinds::picker`]'s `anchor.query`); [`Editing::elided`] keeps the
+/// range for the editor's next frames.
+pub fn elide<A: 'static>(ui: &mut Ui<A>, st: &mut State, want: Option<(String, (usize, usize))>) {
+	if st.editing.elided == want {
+		return;
+	}
+	let was = std::mem::replace(&mut st.editing.elided, want);
+	let now = st.editing.elided.clone();
+	// The editor that elided and the one that does now; one that stays is
+	// asked twice, the second time for nothing.
+	for id in was.into_iter().chain(now.clone()).map(|(id, _)| id) {
+		let range = now
+			.as_ref()
+			.filter(|(editor, _)| *editor == id)
+			.map(|&(_, range)| range);
+		if let Some(m) = st.nodes.get_mut(&id)
+			&& matches!(m.kind, Kind::Editor | Kind::Input)
+			&& kinds::editor::elide(ui, m, range)
+		{
+			st.refit.push(id);
+			st.dirty = true;
+		}
+	}
+}
+
 /// The dock composer's editor (node id and mounted state): the focused
 /// editor when it is one, else the first drawn in the composer.
 pub(super) fn composer_editor<'s, A: 'static>(

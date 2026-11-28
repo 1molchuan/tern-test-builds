@@ -29,7 +29,10 @@
 //! it sits by that editor's caret line (the fit places both, [`Rise`]);
 //! `scopeStyle: "rail"` draws the scopes as an icon rail. `search: "bar"`
 //! takes the search and the scopes out of an anchored sheet into a bar
-//! between it and its anchor ([`bar`]).
+//! between it and its anchor ([`bar`]). With `anchor: {caret, query}` the
+//! bar is where the query is typed: `query` is the range of that editor's
+//! text it stands for, which the editor then leaves, with its caret, out of
+//! its drawing ([`view::elide`], `.sq-held`), and the pill draws the caret.
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -48,7 +51,7 @@
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
-//! [.at-composer][.drop][.sc-rail][.sq-bar][.filtering] >
+//! [.at-composer][.drop][.sc-rail][.sq-bar][.sq-held][.filtering] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
@@ -116,6 +119,10 @@ const RISE_GAP: f32 = 8.0;
 /// composer's width, and the least it takes (px).
 const RISE_WIDTH: f32 = 2.0 / 3.0;
 const RISE_MIN_W: f32 = 520.0;
+/// The widest a sheet with a scope bar gets (px): it is as wide as the
+/// composer up to here, so the bar's pill is a text field's length and both
+/// line up with the field they complete.
+const BAR_MAX_W: f32 = 820.0;
 /// The tallest a sheet rising from the composer gets (px), as
 /// `omp-pickers.css` caps it.
 const RISE_MAX_H: f32 = 380.0;
@@ -859,6 +866,9 @@ struct PickerState {
 	barred:       bool,
 	/// The scope bar, once a `search: "bar"` built it.
 	bar:          Option<bar::Bar>,
+	/// Its anchor editor leaves the query's range out of its drawing for
+	/// the bar (`anchor.query`, [`view::elide`]).
+	elides:       bool,
 }
 
 /// What each tile of a `tiles` picker shows, tightest last: its label, its

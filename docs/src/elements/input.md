@@ -278,6 +278,7 @@ the input method's caret inside it; the commit reaches you as typed text.
 | Height capped (`maxLines`) | `.sf-editor.capped` |
 | Never wraps (`nowrap`) | `.sf-editor.nowrap` |
 | A native selection showing | `.sf-editor.selecting` (in a block, only with the `edit` feature) |
+| A picker's scope bar shows part of the text (its `anchor.query`, see [Lists](lists.md)) | `.sf-editor.elides`; the runs it leaves out `.sf-ed-elided` (inner, may change) |
 | Vim mode | `.sf-editor[data-mode='normal']` |
 | Scroller | `.sf-ed-scroll` (inner, may change) |
 | Text flow | `.sf-ed-text` (inner, may change) |

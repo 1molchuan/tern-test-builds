@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **@ mention scopes**: `@` in omp's composer suggests files at once and searches everything as you type; Tab before typing, or a click on a scope's bubble, narrows it to models, agents, sessions and the rest, the search bar taking that scope's color (needs the latest omp)
+- **@ mention search bar**: `@` in omp's composer opens a search bar above it that takes what you type: files are suggested at once and typing searches everything; Tab before typing, or a click on a scope's bubble, narrows it to models, agents, sessions and the rest, the bar's outline taking that scope's color (needs the latest omp)
 
 #### iOS & Android
 

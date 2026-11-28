@@ -12041,6 +12041,122 @@ fn scope_bar_holds_the_search_and_rows_the_scopes_after_the_active_one() {
 }
 
 #[test]
+fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
+	/// The picker node: its search as `search`, the query `query` typed as
+	/// offsets 9.. of the editor's text.
+	fn picker(search: &str, query: &str) -> Value {
+		json!({"id": "pk", "k": "picker", "p": {
+			"modal": false,
+			"size": "md",
+			"search": search,
+			"anchor": {"caret": "ed", "query": [9, 9 + query.len()]},
+			"query": query,
+			"placeholder": "Search",
+			"scopes": [
+				{"id": "files", "label": "Files", "icon": "file"},
+				{"id": "models", "label": "Models", "icon": "cpu"},
+			],
+			"items": [{"id": "a", "label": "main.rs"}],
+			"selected": "a",
+		}})
+	}
+	/// The text the editor leaves out of its drawing, and whether any of it
+	/// is laid out.
+	fn elided(pane: &Pane) -> (String, bool) {
+		let spans = all(pane, ".sf-ed-elided");
+		let text = spans.iter().map(|&s| pane.app.ui.text_content(s)).collect();
+		(text, spans.iter().any(|&s| pane.shown(s)))
+	}
+	/// Whether the editor's caret is hidden.
+	fn caret_hidden(pane: &Pane) -> bool {
+		let caret = all(pane, ".sf-editor .sf-caret")[0];
+		pane
+			.app
+			.ui
+			.node(caret)
+			.style()
+			.computed
+			.is(Property::Visibility, Keyword::Hidden)
+	}
+	/// The scope bubbles shown.
+	fn bubbles(pane: &Pane) -> usize {
+		all(pane, ".pk-sb")
+			.into_iter()
+			.filter(|&b| !pane.app.ui.has_class(b, "off"))
+			.count()
+	}
+	/// Lets the bar's flow run out.
+	fn settle(pane: &mut Pane) {
+		pane.sync();
+		pane.now += 2000.0;
+		pane.app.ui.update(pane.now);
+	}
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "look at @ma now", "cursor": 11}},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [picker("bar", "ma")]}],
+		["focus", "ed"],
+	]));
+	settle(&mut pane);
+	// The query is the pill's, with the caret; the editor's text is whole,
+	// so every offset holds, but the query's part of it is laid out nowhere.
+	assert_eq!(elided(&pane), ("ma".to_owned(), false));
+	assert_eq!(only_text(&pane, ".sf-ed-text"), "look at @ma now");
+	assert!(caret_hidden(&pane));
+	assert_eq!(only_text(&pane, ".pk-sb-pill"), "ma");
+	let caret = all(&pane, ".pk-sb-pill .caret")[0];
+	assert!(pane.shown(caret), "the pill draws the caret");
+	// While a query is typed the pill is the whole bar.
+	assert_eq!(bubbles(&pane), 0);
+	let (pill, bar) = (all(&pane, ".pk-sb-pill")[0], all(&pane, ".pk-sbar")[0]);
+	let (pill, bar) = (pane.app.ui.rect(pill), pane.app.ui.rect(bar));
+	assert!((pill.w - bar.w).abs() < 0.5, "pill {pill:?} in bar {bar:?}");
+
+	// Typed on: the range follows.
+	pane.frame(json!([
+		["set", "ed", {"text": "look at @main now", "cursor": 13}],
+		["set", "pk", {"query": "main", "anchor": {"caret": "ed", "query": [9, 13]}}],
+	]));
+	pane.sync();
+	assert_eq!(elided(&pane), ("main".to_owned(), false));
+	assert_eq!(only_text(&pane, ".pk-sb-pill"), "main");
+
+	// The query emptied: nothing is left out but the caret, which stays the
+	// pill's, and the scopes are back.
+	pane.frame(json!([
+		["set", "ed", {"text": "look at @ now", "cursor": 9}],
+		["set", "pk", {"query": "", "anchor": {"caret": "ed", "query": [9, 9]}}],
+	]));
+	settle(&mut pane);
+	assert_eq!(elided(&pane), (String::new(), false));
+	assert!(caret_hidden(&pane));
+	assert_eq!(bubbles(&pane), 2);
+
+	// The picker gone, the editor draws its text and its caret again.
+	pane.frame(json!([
+		["set", "ed", {"text": "look at @ma now", "cursor": 11}],
+		["set", "pk", {"query": "ma", "anchor": {"caret": "ed", "query": [9, 11]}}],
+	]));
+	pane.sync();
+	assert_eq!(elided(&pane).0, "ma");
+	pane.frame(json!([["del", "pk"]]));
+	pane.sync();
+	assert_eq!(elided(&pane), (String::new(), false));
+	assert!(!caret_hidden(&pane));
+
+	// A search in the sheet's head shows the query beside the editor's: the
+	// editor keeps its own.
+	pane.frame(json!([["add", "pk", "layer", null, picker("head", "ma")]]));
+	pane.sync();
+	assert_eq!(elided(&pane), (String::new(), false));
+	assert!(!caret_hidden(&pane));
+}
+
+#[test]
 fn tiles_light_the_selected_item_and_leave_the_arrows_to_the_program() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

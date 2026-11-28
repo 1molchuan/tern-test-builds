@@ -1345,7 +1345,8 @@ selectable list in your own layout use [`list`](#list).
   column, but a bar between the sheet and what it is anchored to, under a
   sheet that rises and over one that drops. A caret `anchor` places them as
   `"composer"` does, beside your composer and on its left edge, so the bar
-  keeps its place while the draft's text and caret move. The bar is the
+  keeps its place while the draft's text and caret move; sheet and bar are
+  as wide as the composer (520px at least, 820px at most). The bar is the
   search as a pill (`.pk-sb-pill`: your `query`, else the `placeholder`; an
   inline picker draws no caret there, its editor has one) and, after it, a
   round button
@@ -1356,12 +1357,25 @@ selectable list in your own layout use [`list`](#list).
   for the scope's `data-icon`). The buttons start with the scope after the
   active one and wrap, so the first is always the next scope; those that
   leave the pill less than 132px are cut from the row's end. While a
-  `query` filters the rows the buttons recede. Pill and buttons are one
+  `query` is typed the pill is the whole bar and no button shows: scopes are
+  picked before typing. Pill and buttons are one
   liquid body: when `scope` changes, the new scope's button flows into the
   pill, the rest close up and the old scope buds off the row's end, and a
-  change in the middle of that flow carries on from where it is. A Tern that
+  change in the middle of that flow carries on from where it is; a typed
+  query draws the buttons into the pill, and an emptied one gives them
+  back. A Tern that
   predates `"bar"` draws the search in the head and the scopes as its scope
   menu. Without an `anchor`, and on a phone, it is `"head"`.
+  - **Typing into the bar.** With `anchor = { caret = id, query = { from, to } }`
+    the bar is where the query is typed (`.sq-held`): `from` and `to` are
+    UTF-16 offsets into that editor's `text`, the part of it the `query`
+    stands for (omp: what follows the `@`, up to the caret). The editor
+    leaves that part and its caret out of its drawing, the pill draws the
+    query with the caret after it, and a query longer than the pill shows
+    its end. The text and the keys stay yours: send the range with every
+    frame that changes the text, and the editor draws it all again when the
+    picker closes or the range goes. Only a bar takes it: with any other
+    `search`, and on a phone, the editor shows its text whole.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
   button (`.narrow`) whose menu sends the same `scope` action (a `rail`
   stays), and the subtitle hides. A side preview moves below the list under 980px
@@ -1413,7 +1427,7 @@ builder.
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
-| `anchor` | `"composer"` \| `{ caret = string }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above) |
+| `anchor` | `"composer"` \| `{ caret = string, query = { number, number } }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above). `query` (optional) is the part of that editor's `text`, as UTF-16 offsets `{ from, to }`, the picker's `query` is typed as: a scope bar shows it in the editor's place (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
@@ -1576,7 +1590,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Backdrop, sheet | `.pk-dim`, `.pk-sheet`, `.pk-sheet.f-<focus>` (inner, may change) |
 | Head | `.pk-head`, `.pk-ic`, `.pk-title .t`, `.pk-title .sub`, `.pk-search .q/.ph/.caret`, `.pk-count`, `.pk-esc`, `.pk-scopebtn` (inner, may change) |
 | Scopes | `.pk-scopes`, `.pk-scope`, `.pk-scope.on`, `.pk-scope.dis`, `.pk-sgh`, `.pk-ssep`, `.pk-lock` (inner, may change) |
-| Scope bar | `.sq-bar`, `.pk-sbar`, `.pk-sbar.scoped`, `.pk-sbar[data-icon=…]` (the active scope's), `.pk-sb-pill`, `.pk-sb-lead`, `.pk-sb-n`, `.pk-sb`, `.pk-sb[data-icon=…]`, `.pk-sb.off` (in the pill, or cut), the body's layers `.pk-sb-body` `.pk-sb-rim` `.pk-sb-ring`; `.filtering` on the node while a `query` filters (inner, may change) |
+| Scope bar | `.sq-bar`, `.sq-held` (the bar shows its anchor editor's `query` range), `.pk-sbar`, `.pk-sbar.scoped`, `.pk-sbar[data-icon=…]` (the active scope's), `.pk-sb-pill`, `.pk-sb-lead`, `.pk-sb-n`, `.pk-sb`, `.pk-sb[data-icon=…]`, `.pk-sb.off` (in the pill, or cut), the body's layers `.pk-sb-body` `.pk-sb-rim` `.pk-sb-ring`; `.filtering` on the node while a `query` filters (inner, may change) |
 | Tabs | `.pk-tabs.seg` / `.pk-tabs.chips`, `.pk-tab`, `.pk-tab.on`, `.pk-tab .n` (inner, may change) |
 | Rows | `.pk-row`, `.pk-row.sel`, `.pk-row.cur`, `.pk-row.off`, `.pk-row.grp`, `.pk-row[data-v=…]`, `.pk-row[data-tone=…]`, `.pk-row[data-node=…]`, `.pk-row.arr-a/.arr-b` (arriving) (inner, may change) |
 | Row parts | `.pk-lead`, `.pk-mark`, `.pk-mark.logo` (an icon mark), `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |

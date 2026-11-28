@@ -260,7 +260,7 @@ pub(super) struct Rise {
 	/// Its left edge: the composer's ([`RISE_GAP`] in from it when covering
 	/// it) or [`CARET_INSET`] left of the caret, inside the layer's margins.
 	pub(super) left:  f32,
-	/// Its width: [`RISE_WIDTH`] of the composer's, at least [`RISE_MIN_W`],
+	/// Its width ([`Rise::width`]; with a scope bar [`Rise::bar_width`]),
 	/// within the layer.
 	pub(super) width: f32,
 	/// Its bottom edge's distance from the layer's bottom (over the
@@ -294,8 +294,9 @@ impl Rise {
 	/// Where the sheet goes when `want` px tall, `width` wide (else as wide as
 	/// [`Rise::width`] makes it): by `caret` while one is drawn
 	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]). A
-	/// sheet with a scope bar (`barred`) is always beside the composer: the
-	/// bar keeps its place as the draft's token and the caret move.
+	/// sheet with a scope bar (`barred`) is always beside the composer, and
+	/// as wide ([`Rise::bar_width`]): the bar keeps its place as the draft's
+	/// token and the caret move.
 	fn of<A: 'static>(
 		ui: &Ui<A>,
 		st: &State,
@@ -325,7 +326,13 @@ impl Rise {
 		};
 		let composer = local(cr);
 		let width = width
-			.unwrap_or_else(|| Self::width(size, composer.w))
+			.unwrap_or_else(|| {
+				if barred {
+					Self::bar_width(size, composer.w)
+				} else {
+					Self::width(size, composer.w)
+				}
+			})
 			.min(size.w - 2.0 * RISE_GAP);
 		match caret.filter(|_| !barred) {
 			Some(k) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
@@ -383,6 +390,15 @@ impl Rise {
 	pub(super) fn width(layer: gfx::Size, composer_w: f32) -> f32 {
 		(composer_w * RISE_WIDTH)
 			.max(RISE_MIN_W)
+			.min(layer.w - 2.0 * RISE_GAP)
+	}
+
+	/// The width of a sheet with a scope bar by a composer `composer_w`
+	/// wide: the composer's, at least [`RISE_MIN_W`] and at most
+	/// [`BAR_MAX_W`], within the layer's margins.
+	pub(super) fn bar_width(layer: gfx::Size, composer_w: f32) -> f32 {
+		composer_w
+			.clamp(RISE_MIN_W, BAR_MAX_W)
 			.min(layer.w - 2.0 * RISE_GAP)
 	}
 }

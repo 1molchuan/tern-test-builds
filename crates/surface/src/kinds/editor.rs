@@ -84,6 +84,12 @@
 //! changes, or until the prop clears when it went ahead of a key (which may
 //! consume it: Enter sends the draft).
 //!
+//! A picker whose search is a bar beside the field ([`super::picker`]'s
+//! `anchor.query`) shows part of the text in the field's place: the field
+//! leaves that range out of its drawing ([`elide`]: its runs in
+//! `span.sf-ed-elided`, laid out nowhere) and its caret with it
+//! (`.elides`). The text, the caret and every offset stay the program's.
+//!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
 //! program as an `edit` event replacing the word ([`replace`]).
@@ -347,6 +353,9 @@ struct Drawn {
 	gutter:      Vec<Vec<Span>>,
 	/// Per-line end-of-line virtual text, drawn at the end of each line.
 	virt:        Vec<Vec<Span>>,
+	/// The part of the text (bytes) a picker's search bar shows in the
+	/// field's place ([`elide`]).
+	elided:      Option<Range<usize>>,
 }
 
 /// One line of an editor's code text.
@@ -975,7 +984,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	mark_draft(ui, el, text, &ahead);
 	let (cursor, anchor) = ed.selection();
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
+	let elided = cx
+		.st
+		.editing
+		.elided
+		.as_ref()
+		.filter(|(id, _)| id == node.id())
+		.map(|&(_, range)| range);
+	ui.toggle_class(el, "elides", elided.is_some());
 	let next = Drawn {
+		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
 		text: shown.into_owned(),
 		ghost: if secret {
@@ -1058,6 +1076,36 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 	d.preedit = shown;
 	draw(ui, flow, caret, d);
 	true
+}
+
+/// Leaves `range` (UTF-16 offsets) of editor `m`'s text, and its caret, out
+/// of its drawing (`None`: draws them again).
+///
+/// True when the text it draws changed. A picker's search bar shows them
+/// instead ([`view::elide`]); the editor's next frames keep the range
+/// through [`Editing::elided`](view::Editing::elided).
+pub fn elide<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, range: Option<(usize, usize)>) -> bool {
+	let el = m.el;
+	ui.toggle_class(el, "elides", range.is_some());
+	let ed = m.state::<Ed>();
+	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
+		return false;
+	};
+	let elided = range.and_then(|range| elided_bytes(&d.text, range));
+	if d.elided == elided {
+		return false;
+	}
+	d.elided = elided;
+	ed.geom = None;
+	draw(ui, flow, caret, d);
+	true
+}
+
+/// The bytes of `text` the UTF-16 range `range` covers, within the text;
+/// `None` when it covers none.
+fn elided_bytes(text: &str, (from, to): (usize, usize)) -> Option<Range<usize>> {
+	let (from, to) = (utf16_to_byte(text, from), utf16_to_byte(text, to));
+	(from < to).then_some(from..to)
 }
 
 /// Whether editor `m` is a `secret` field (its text a password, drawn as
@@ -2634,7 +2682,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 			Piece::Text { range, s, fx, selected } => {
 				// Preserve contiguous text runs when there are no line decorations.
 				if !lined {
-					draw_text(ui, flow, d, range.clone(), s, fx, *selected);
+					draw_run(ui, flow, d, range.clone(), s, fx, *selected);
 					continue;
 				}
 				let mut at = range.start;
@@ -2646,7 +2694,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 					let nl = d.text[at..range.end].find('\n').map(|i| at + i);
 					let end = nl.unwrap_or(range.end);
 					if end > at {
-						draw_text(ui, flow, d, at..end, s, fx, *selected);
+						draw_run(ui, flow, d, at..end, s, fx, *selected);
 					}
 					if nl.is_some() {
 						draw_virt(ui, flow, d, line);
@@ -2679,6 +2727,39 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 		ui.add_class(eol, "sf-ed-eol");
 		ui.set_attr(eol, "aria-hidden", "true");
 		ui.append(flow, eol);
+	}
+}
+
+/// Draws one run `range` of the text ([`draw_text`]), the part of it a
+/// picker's search bar shows ([`elide`]) inside a `span.sf-ed-elided`: in
+/// the text, so every offset holds, and laid out nowhere.
+fn draw_run<A: 'static>(
+	ui: &mut Ui<A>,
+	flow: NodeId,
+	d: &Drawn,
+	range: Range<usize>,
+	s: &str,
+	fx: &str,
+	selected: bool,
+) {
+	let Some(elided) = d
+		.elided
+		.as_ref()
+		.map(|e| e.start.max(range.start)..e.end.min(range.end))
+		.filter(|e| e.start < e.end)
+	else {
+		draw_text(ui, flow, d, range, s, fx, selected);
+		return;
+	};
+	if range.start < elided.start {
+		draw_text(ui, flow, d, range.start..elided.start, s, fx, selected);
+	}
+	let away = ui.create(Tag::Span);
+	ui.add_class(away, "sf-ed-elided");
+	ui.append(flow, away);
+	draw_text(ui, away, d, elided.clone(), s, fx, selected);
+	if elided.end < range.end {
+		draw_text(ui, flow, d, elided.end..range.end, s, fx, selected);
 	}
 }
 

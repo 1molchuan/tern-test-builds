@@ -1710,6 +1710,10 @@ pub struct Editing {
 	/// The editor whose caret and selection the host's text interaction
 	/// draws ([`View::host_text`]).
 	hosted:      Option<String>,
+	/// The editor and the range of its text (UTF-16 offsets) a picker's
+	/// search bar shows in its place ([`elide`]): the editor leaves it and
+	/// its caret out of its drawing.
+	pub elided:  Option<(String, (usize, usize))>,
 }
 
 /// Pointer actions: each node's `actions` prop, and the actions waiting

@@ -271,9 +271,14 @@
 		letter-spacing: -0.003em;
 	}
 }
-/* an inline picker's caret is its editor's */
-.sf-picker.pk-inline .pk-sb-pill .pk-search .caret {
+/* an inline picker's caret is its editor's, until the bar is where the query is typed
+   (`anchor.query`, `.sq-held`): the pill then draws the caret, and a query longer than it keeps
+   its width for bar.rs to scroll its end into sight */
+.sf-picker.pk-inline:not(.sq-held) .pk-sb-pill .pk-search .caret {
 	display: none;
+}
+.sf-picker.sq-held .pk-sb-pill .pk-search .q {
+	flex: none;
 }
 .pk-sb-lead {
 	flex: none;
@@ -333,7 +338,7 @@
 	pointer-events: none;
 	transition: opacity 0.15s var(--ease);
 }
-/* while a query filters the rows the scopes recede; they still take a click */
+/* a typed query takes the whole bar (bar.rs): the scopes dim as the pill draws them in */
 .sf-picker.filtering .pk-sb-row {
 	opacity: 0.5;
 }

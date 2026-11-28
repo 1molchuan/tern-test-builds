@@ -197,6 +197,16 @@
 .sf-input.hosted .sf-ed-sel {
 	background: none;
 }
+/* a picker's search bar shows part of the text in the field's place (kinds/editor.rs `elide`):
+   those runs are laid out nowhere, and the caret is the bar's */
+.sf-ed-elided {
+	display: none;
+}
+.sf-editor.elides .sf-caret,
+.sf-input.elides .sf-caret {
+	visibility: hidden;
+	animation: none;
+}
 @keyframes sf-blink {
 	0%,
 	48% {

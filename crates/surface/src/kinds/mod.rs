@@ -354,7 +354,7 @@ pub fn unmount<A: 'static>(
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),
 		Kind::Web => web::unmount(ui, st, id, m),
-		Kind::Picker => picker::unmount(st, m),
+		Kind::Picker => picker::unmount(ui, st, m),
 		Kind::Attachment => attachment::unmount(ui, st, m),
 		Kind::Carousel => carousel::unmount(ui, st, m),
 		Kind::Avatar | Kind::Avatars => avatar::unmount(ui, st, id, m),
