@@ -36,6 +36,7 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::{Builder, Qos};
+use stencil_trace::profile::Stopping;
 use stencil_ui::{
 	Component, ImageKey, NodeId, PaintCx, Painted, TimerId,
 	gfx::{self, ImageData, ImageFormat},
@@ -89,7 +90,7 @@ struct Perf {
 }
 
 /// A profile this window started. It stops when dropped, its trace file
-/// deleted, unless [`Profile::stop`] finished it first.
+/// deleted, unless [`Profile::stop`] stopped it first.
 struct Profile(Option<PathBuf>);
 
 impl Profile {
@@ -98,9 +99,9 @@ impl Profile {
 		stencil_trace::profile::start(None).map(|path| Self(Some(path)))
 	}
 
-	/// Stops it: the finished trace file, `None` when something else
-	/// stopped it first (the control protocol's `trace stop`).
-	fn stop(mut self) -> Option<PathBuf> {
+	/// Stops it, its writer finishing the trace file; `None` when something
+	/// else stopped it first (the control protocol's `trace stop`).
+	fn stop(mut self) -> Option<Stopping> {
 		let path = self.0.take()?;
 		stop_if_recording(&path)
 	}
@@ -108,18 +109,17 @@ impl Profile {
 
 impl Drop for Profile {
 	fn drop(&mut self) {
-		if let Some(path) = self.0.take().and_then(|path| stop_if_recording(&path)) {
-			let _ = std::fs::remove_file(path);
+		if let Some(stopping) = self.0.take().and_then(|path| stop_if_recording(&path)) {
+			stopping.discard();
 		}
 	}
 }
 
-/// Stops the profile recording into `path` (none other): its trace file.
-fn stop_if_recording(path: &PathBuf) -> Option<PathBuf> {
+/// Stops the profile recording into `path` (none other).
+fn stop_if_recording(path: &PathBuf) -> Option<Stopping> {
 	(stencil_trace::profile::recording().as_ref() == Some(path))
 		.then(stencil_trace::profile::stop)
 		.flatten()
-		.map(|recorded| recorded.path)
 }
 
 /// The Report issue or feature request… dialog.
@@ -298,7 +298,7 @@ fn finish(app: &mut Tern) {
 		);
 		return;
 	};
-	tracing::info!(trace = %trace.display(), secs = took.as_secs_f64(), "profiling finished");
+	tracing::info!(trace = %trace.path().display(), secs = took.as_secs_f64(), "profiling finished");
 	app.ui.add_class(pill, "filing");
 	let saying = if report::sends() {
 		"Sending report…"
@@ -306,13 +306,14 @@ fn finish(app: &mut Tern) {
 		"Saving report…"
 	};
 	app.ui.set_text(label, saying);
-	file(app, Draft {
+	let draft = Draft {
 		kind: Kind::Performance,
 		message: String::new(),
-		trace: Some((trace, took)),
+		trace: None,
 		screenshot: None,
 		facts,
-	});
+	};
+	file(app, draft, Some((trace, took)));
 	app.render();
 }
 
@@ -589,7 +590,7 @@ fn submit(app: &mut Tern) {
 		shot.image
 	});
 	let facts = facts(app);
-	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts });
+	file(app, Draft { kind: dialog.kind, message, trace: None, screenshot, facts }, None);
 	app.render();
 }
 
@@ -607,13 +608,14 @@ fn closed(app: &mut Tern) {
 	app.render();
 }
 
-/// Files `draft` on a worker; [`poll`] says where it went. A session that
-/// leaves no files behind (headless) files nothing.
-fn file(app: &mut Tern, draft: Draft) {
+/// Files `draft` on a worker, with `profile`'s trace (and how long it
+/// recorded) once its writer has finished it; [`poll`] says where it went.
+/// A session that leaves no files behind (headless) files nothing.
+fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>) {
 	let kind = draft.kind;
 	if app.session.ephemeral() {
-		if let Some((trace, _)) = &draft.trace {
-			let _ = std::fs::remove_file(trace);
+		if let Some((trace, _)) = profile {
+			trace.discard();
 		}
 		filed(app, kind, Filed::Lost(String::from("This session keeps no files")));
 		return;
@@ -622,6 +624,7 @@ fn file(app: &mut Tern, draft: Draft) {
 	let (tx, rx) = flume::bounded(1);
 	let wake = app.source_wake(Source::Reports);
 	let spawned = Builder::new("tern-report", Qos::Utility).spawn(move || {
+		draft.trace = profile.and_then(|(trace, took)| Some((trace.wait()?.path, took)));
 		let filed = report::file(draft, || access.and_then(|a| a.token(report::TOKEN_WAIT).ok()));
 		if tx.send((kind, filed)).is_ok() {
 			wake.wake();

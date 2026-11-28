@@ -5,9 +5,10 @@
 //! recorder see what its directives allow (by default every span and event
 //! of our targets, `stencil_*` and the app's, with the app's extra
 //! directives, [`Config::with_profile`](crate::Config::with_profile));
-//! [`stop`] closes it. `STENCIL_TRACE` starts one at
-//! [`init`](crate::init), the control protocol's `trace start` and
-//! `trace stop` around an interaction.
+//! [`stop`] ends the recording at once and leaves the file to its writer,
+//! which finishes it on its own thread ([`Stopping`]): stopping never waits
+//! for the writer. `STENCIL_TRACE` starts one at [`init`](crate::init), the
+//! control protocol's `trace start` and `trace stop` around an interaction.
 //!
 //! While nothing records, the recorder's filter declines every callsite, so
 //! spans cost what they cost without it. While recording, entering or leaving
@@ -33,7 +34,7 @@ use std::{
 		Arc, LazyLock,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread,
+	thread::{self, JoinHandle},
 	time::{Duration, Instant},
 };
 
@@ -63,7 +64,7 @@ const KEEP: usize = 10;
 /// How often the writer turns marks into JSON.
 const INTERVAL: Duration = Duration::from_millis(100);
 
-/// What a stopped profile wrote.
+/// What a finished profile wrote ([`Stopping::wait`]).
 #[derive(Clone, Debug)]
 pub struct Recorded {
 	/// The trace file.
@@ -83,8 +84,8 @@ pub struct Recorded {
 ///
 /// # Errors
 /// [`init`](crate::init) has not run, there is no log directory, the
-/// directives do not parse, a profile is already recording, or the file
-/// cannot be created.
+/// directives do not parse, a profile is already recording, the last one's
+/// writer is still finishing its file, or the file cannot be created.
 pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let home = HOME
 		.get()
@@ -97,44 +98,94 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let filter = directives
 		.parse::<Targets>()
 		.map_err(|e| format!("{directives:?}: {e}"))?;
-	let mut capture = CAPTURE.lock();
-	if let Some(open) = capture.as_ref() {
+	let mut open = OPEN.lock();
+	if let Some(open) = open.as_ref() {
 		return Err(format!("already recording to {}", open.path.display()));
+	}
+	let finishing = || String::from("the last profile is still being written");
+	let mut capture = CAPTURE.try_lock().ok_or_else(finishing)?;
+	if capture.is_some() {
+		return Err(finishing());
 	}
 	fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	prune(dir);
 	let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
 	let path = dir.join(format!("{}-{stamp}-{}.trace.json", home.role, std::process::id()));
 	let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-	let open = Capture::create(path.clone(), &home.role, generation)
+	let created = Capture::create(path.clone(), &home.role, generation)
 		.map_err(|e| format!("{}: {e}", path.display()))?;
-	*capture = Some(open);
+	*capture = Some(created);
 	drop(capture);
 	let dependencies = dependency_level(&filter, &home.ours);
 	set_filter(Some(filter));
 	crate::native::set_profile_dependencies(Some(dependencies));
 	RECORDING.store(generation, Ordering::Relaxed);
+	let sampler = crate::sample::start()
+		.inspect_err(|e| tracing::warn!(error = %e, "the profile records no stack samples"))
+		.ok();
 	let spawned = Builder::new("stencil-profile", Qos::Background)
-		.spawn(move || write_until_stopped(generation));
-	if let Err(e) = spawned {
-		stop();
-		return Err(format!("no writer thread: {e}"));
+		.spawn(move || write_until_stopped(generation, sampler));
+	match spawned {
+		Ok(writer) => {
+			*open = Some(Open { path: path.clone(), generation, writer });
+			Ok(path)
+		},
+		Err(e) => {
+			end_recording();
+			let capture = CAPTURE.lock().take();
+			if let Some(capture) = capture {
+				capture.finish();
+			}
+			Err(format!("no writer thread: {e}"))
+		},
 	}
-	match crate::sample::start() {
-		Ok(sampler) => *SAMPLER.lock() = Some(sampler),
-		Err(e) => tracing::warn!(error = %e, "the profile records no stack samples"),
-	}
-	Ok(path)
 }
 
-/// Stops the recording profile and finishes its file (`None` when none
-/// records).
-pub fn stop() -> Option<Recorded> {
+/// Stops the recording profile (`None` when none records): nothing more is
+/// recorded, and its writer finishes the file on its own thread.
+pub fn stop() -> Option<Stopping> {
+	let Open { path, writer, .. } = OPEN.lock().take()?;
 	end_recording();
-	set_filter(None);
-	crate::native::set_profile_dependencies(None);
-	let capture = CAPTURE.lock().take()?;
-	Some(capture.finish())
+	writer.thread().unpark();
+	Some(Stopping { path, writer })
+}
+
+/// A stopped profile whose file its writer is finishing ([`stop`]).
+#[derive(Debug)]
+pub struct Stopping {
+	/// The trace file.
+	path:   PathBuf,
+	/// The writer, which returns the finished file.
+	writer: JoinHandle<Option<Recorded>>,
+}
+
+impl Stopping {
+	/// The trace file being finished.
+	pub fn path(&self) -> &Path {
+		&self.path
+	}
+
+	/// Whether the writer is done: [`Stopping::wait`] returns at once.
+	pub fn done(&self) -> bool {
+		self.writer.is_finished()
+	}
+
+	/// Waits for the finished file; `None` when the writer did not finish
+	/// it (the process finished it as it exited, or the writer panicked).
+	pub fn wait(self) -> Option<Recorded> {
+		self.writer.join().ok().flatten()
+	}
+
+	/// Deletes the file without waiting for it. The writer finishes it
+	/// unseen: Unix keeps an open file that is removed until it is closed,
+	/// as Windows does with the files std opens (shared for deletion).
+	pub fn discard(self) {
+		if let Err(e) = fs::remove_file(&self.path)
+			&& e.kind() != io::ErrorKind::NotFound
+		{
+			tracing::debug!(path = %self.path.display(), error = %e, "cannot remove a profile");
+		}
+	}
 }
 
 /// Whether a profile records: windows time their GPU work for its counter
@@ -159,17 +210,16 @@ pub fn counter(track: &'static str, series: &'static str, value: f64) {
 	}
 }
 
-/// Marks the profile stopped and stops its sampler, whose last stacks the
-/// writer then takes.
+/// Marks the profile stopped and has the recorder see nothing again.
 fn end_recording() {
 	RECORDING.store(0, Ordering::Relaxed);
-	let sampler = SAMPLER.lock().take();
-	drop(sampler);
+	set_filter(None);
+	crate::native::set_profile_dependencies(None);
 }
 
 /// The file the recording profile writes to.
 pub fn recording() -> Option<PathBuf> {
-	CAPTURE.lock().as_ref().map(|c| c.path.clone())
+	OPEN.lock().as_ref().map(|open| open.path.clone())
 }
 
 /// Writes the recording profile's marks so far (the file stays open).
@@ -182,9 +232,10 @@ pub(crate) fn flush() {
 }
 
 /// Finishes the recording profile's file as the process exits, leaving the
-/// filters alone.
+/// filters alone; waits for a writer finishing a stopped one.
 pub(crate) fn close() {
-	end_recording();
+	OPEN.lock().take();
+	RECORDING.store(0, Ordering::Relaxed);
 	let capture = CAPTURE.lock().take();
 	if let Some(capture) = capture {
 		capture.finish();
@@ -202,15 +253,27 @@ where
 /// What the recorder sees (`None`: nothing).
 static FILTER: RwLock<Option<Targets>> = RwLock::new(None);
 
-/// The open profile.
+/// The recording profile: its file and writer, while it records. Never
+/// held for long, unlike [`CAPTURE`].
+static OPEN: Mutex<Option<Open>> = Mutex::new(None);
+
+/// A recording profile ([`OPEN`]).
+struct Open {
+	/// Its trace file.
+	path:       PathBuf,
+	/// Which profile it is ([`GENERATION`]).
+	generation: u64,
+	/// Its writer thread.
+	writer:     JoinHandle<Option<Recorded>>,
+}
+
+/// The open profile's file: its writer holds it while draining and
+/// finishing it, so only the writer, [`flush`] and [`close`] wait for it.
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 
 /// The recording profile's [`GENERATION`], 0 while none records
 /// ([`number`]).
 static RECORDING: AtomicU64 = AtomicU64::new(0);
-
-/// The recording profile's sampler, when the system allows one.
-static SAMPLER: Mutex<Option<crate::sample::Running>> = Mutex::new(None);
 
 /// Counts profiles, so a writer thread outliving its profile stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -779,35 +842,47 @@ impl Capture {
 
 /// The writer thread of profile `generation`: drains every [`INTERVAL`]
 /// until that profile stops, stopping it when its file fails or passes
-/// [`LIMIT`].
-fn write_until_stopped(generation: u64) {
+/// [`LIMIT`]; then stops `sampler` and finishes the file, returning it
+/// (`None` when [`close`] finished it first).
+fn write_until_stopped(
+	generation: u64,
+	sampler: Option<crate::sample::Running>,
+) -> Option<Recorded> {
 	crate::sample::quiet(crate::sample::current_tid());
 	loop {
-		thread::sleep(INTERVAL);
+		// [`stop`] wakes it early.
+		thread::park_timeout(INTERVAL);
+		if RECORDING.load(Ordering::Relaxed) != generation {
+			break;
+		}
 		let mut capture = CAPTURE.lock();
-		let Some(open) = capture.as_mut().filter(|c| c.generation == generation) else {
-			return;
-		};
+		let open = capture.as_mut().filter(|c| c.generation == generation)?;
 		let failed = open.drain().err();
 		if failed.is_none() && open.bytes < LIMIT {
 			continue;
 		}
-		let open = capture.take();
+		let path = open.path.clone();
 		drop(capture);
-		end_recording();
-		set_filter(None);
-		crate::native::set_profile_dependencies(None);
-		if let Some(open) = open {
-			let path = open.path.clone();
-			open.finish();
-			if let Some(e) = failed {
-				tracing::warn!(path = %path.display(), error = %e, "profile stopped");
-			} else {
-				tracing::warn!(path = %path.display(), "profile stopped at 1 GiB");
-			}
+		// Unless [`stop`] just took it.
+		if OPEN
+			.lock()
+			.take_if(|open| open.generation == generation)
+			.is_some()
+		{
+			end_recording();
 		}
-		return;
+		if let Some(e) = failed {
+			tracing::warn!(path = %path.display(), error = %e, "profile stopped");
+		} else {
+			tracing::warn!(path = %path.display(), "profile stopped at 1 GiB");
+		}
+		break;
 	}
+	// The sampler's last stacks, then the file, under the lock: [`close`]
+	// waits for it.
+	drop(sampler);
+	let mut capture = CAPTURE.lock();
+	Some(capture.take_if(|c| c.generation == generation)?.finish())
 }
 
 /// Appends `values` to `out`, comma-separated.
@@ -896,13 +971,21 @@ mod tests {
 				.expect("join");
 			// Filtered out by the directives.
 			tracing::trace!(target: "elsewhere", "not recorded");
-			let recorded = stop().expect("recording");
-			assert_eq!(recorded.path, path);
+			// The writer busy with the file: stopping does not wait for it.
+			let busy = CAPTURE.lock();
+			let stopping = stop().expect("recording");
+			assert_eq!(stopping.path(), path);
 			assert!(stop().is_none());
 			assert!(!active());
+			assert_eq!(recording(), None);
+			assert!(!stopping.done(), "the writer waits for the file");
+			assert!(start(None).is_err(), "the last profile is still being written");
 			// Stopped: nothing more is recorded.
 			let _late = tracing::trace_span!("late").entered();
 			counter("frame", "gpu_ms", 9.0);
+			drop(busy);
+			let recorded = stopping.wait().expect("finished");
+			assert_eq!(recorded.path, path);
 			(path, spinner)
 		});
 		let (path, spinner) = path;

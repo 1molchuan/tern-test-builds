@@ -71,6 +71,7 @@ use stencil_platform::{
 	self as platform, EditCommand, Event, Host, Pointer, PointerButton, Proxy, Size, Vec2,
 };
 use stencil_thread::{Builder, Later, Qos, Wake};
+use stencil_trace::profile::Stopping;
 use stencil_window::{
 	Channel, ChannelHooks, ChannelWindow, MAIN,
 	grammar::{Grammar as _, Token, tokenize},
@@ -81,7 +82,7 @@ use crate::{
 	Awaiting, Harness, Settle,
 	capture::{Caret, capture},
 	commands::{Commands, Owner},
-	control::{self, Control, Endpoint, Listener, PerfCmd, Request},
+	control::{self, Control, Endpoint, Listener, PerfCmd, Request, TraceCmd},
 	dump,
 	scenario::{self, ClickButton, ClickTarget, Op, World as _},
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
@@ -385,6 +386,9 @@ enum Wait {
 	/// The reply the extension whose command set is named so leaves for
 	/// later ([`Extension::reply`](stencil_window::Extension::reply)).
 	Reply(&'static str),
+	/// A stopped profile's writer finishing its file (`trace stop`): the
+	/// reply is the finished file ([`control::stopped_json`]).
+	Trace(Stopping),
 	/// A gesture's remaining events, the first due at host time `at` (s).
 	Play {
 		/// The events and the frames each waits after the previous one.
@@ -720,6 +724,11 @@ fn settle(window: &mut dyn ChannelWindow, host: &mut Host, mut busy: Busy) -> Op
 			Wait::Done(ref done, then) if holds(window, done) => {
 				busy.wait = Wait::Until(now + then / 1000.0);
 			},
+			Wait::Trace(ref stopping) if stopping.done() => {
+				if let Wait::Trace(stopping) = std::mem::replace(&mut busy.wait, Wait::Until(now)) {
+					busy.result = control::stopped_json(stopping.wait());
+				}
+			},
 			Wait::Reply(set) => {
 				if let Some(result) = window.reply(host, set) {
 					let _ = busy.reply.send(control::reply(result));
@@ -869,6 +878,10 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 		Control::Resize(size) => {
 			host.set_content_size(size);
 			now(Ok(None))
+		},
+		Control::Trace(TraceCmd::Stop) => match control::stop_trace() {
+			Ok(stopping) => (Ok(None), Some(Wait::Trace(stopping))),
+			Err(error) => now(Err(error)),
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
 		Control::Quit if cfg!(not(hosts)) => now(Err("quit: a phone app does not quit".to_owned())),

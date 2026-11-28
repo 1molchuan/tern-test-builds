@@ -46,6 +46,7 @@ use std::{
 
 use serde_json::{Map, Value, json};
 use stencil_thread::{Builder, Qos, Wake};
+use stencil_trace::profile::{self, Recorded, Stopping};
 use stencil_ui::a11y::accesskit::{Action, Affine, AriaCurrent, Live, Node, NodeId, Role, Toggled};
 
 use crate::scenario;
@@ -677,20 +678,34 @@ impl Control {
 	}
 }
 
-/// Runs a `trace` command: `{"recording": PATH|null}` for the status,
-/// `{"path"}` once a profile starts, `{"path", "events", "bytes"}` once it
-/// stops.
+/// Runs a `trace` command, waiting for a stopped profile's file.
+///
+/// `{"recording": PATH|null}` for the status, `{"path"}` once a profile
+/// starts, [`stopped_json`] once it stops and its writer has finished the
+/// file. A window's control channel replies once it is finished instead
+/// ([`stop_trace`]).
 pub fn trace_json(cmd: &TraceCmd) -> Result<Option<Value>, String> {
-	use stencil_trace::profile;
 	match cmd {
 		TraceCmd::Status => Ok(Some(json!({ "recording": profile::recording() }))),
 		TraceCmd::Start(directives) => profile::start(directives.as_deref())
 			.map(|path| Some(json!({ "path": path })))
 			.map_err(|why| format!("trace: {why}")),
-		TraceCmd::Stop => profile::stop()
-			.map(|done| Some(json!({ "path": done.path, "events": done.events, "bytes": done.bytes })))
-			.ok_or_else(|| "trace: no profile is recording (`trace start`)".to_owned()),
+		TraceCmd::Stop => stopped_json(stop_trace()?.wait()),
 	}
+}
+
+/// `trace stop`: stops the recording profile, whose writer finishes the
+/// file on its own thread.
+pub fn stop_trace() -> Result<Stopping, String> {
+	profile::stop().ok_or_else(|| "trace: no profile is recording (`trace start`)".to_owned())
+}
+
+/// `trace stop`'s reply once the profile's writer is done:
+/// `{"path", "events", "bytes"}` of the finished file.
+pub fn stopped_json(done: Option<Recorded>) -> Result<Option<Value>, String> {
+	done
+		.map(|done| Some(json!({ "path": done.path, "events": done.events, "bytes": done.bytes })))
+		.ok_or_else(|| "trace: the profile was not finished".to_owned())
 }
 
 /// The last frame's compositing layers of `doc` in paint order (depth,

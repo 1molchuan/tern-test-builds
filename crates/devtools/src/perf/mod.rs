@@ -13,7 +13,7 @@ pub mod view;
 
 use std::{collections::VecDeque, path::PathBuf};
 
-use stencil_trace::profile;
+use stencil_trace::profile::{self, Stopping};
 
 use crate::{agent::Cx, link::Tab, target::FrameStats};
 
@@ -423,6 +423,8 @@ pub struct State {
 	monitor:   [VecDeque<f32>; 6],
 	/// The panel showed at the last publish.
 	shown:     bool,
+	/// The stopped Perfetto trace, until its writer has finished the file.
+	stopping:  Option<Stopping>,
 }
 
 /// Applies `request`.
@@ -454,13 +456,14 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 			model.summary = None;
 			live(state, cx, model);
 		},
-		Request::Trace(on) => trace(model, on),
+		Request::Trace(on) => trace(state, model, on),
 	}
 	cx.bump(&mut model.version);
 }
 
-/// Starts or stops the Perfetto trace.
-fn trace(model: &mut Model, on: bool) {
+/// Starts or stops the Perfetto trace; a stopped one shows once its writer
+/// has finished the file ([`finish_trace`]).
+fn trace(state: &mut State, model: &mut Model, on: bool) {
 	let trace = &mut model.trace;
 	trace.error = None;
 	if on {
@@ -471,13 +474,29 @@ fn trace(model: &mut Model, on: bool) {
 	} else {
 		trace.recording = None;
 		match profile::stop() {
-			Some(done) => {
-				trace.saved =
-					Some(Saved { path: done.path, events: done.events, bytes: done.bytes });
+			Some(stopping) => {
+				trace.saved = None;
+				state.stopping = Some(stopping);
 			},
 			None => trace.error = Some("no trace is recording".to_owned()),
 		}
 	}
+}
+
+/// Shows the stopped trace once its writer has finished the file; whether
+/// it did since the last call.
+fn finish_trace(state: &mut State, model: &mut Model) -> bool {
+	if !state.stopping.as_ref().is_some_and(Stopping::done) {
+		return false;
+	}
+	match state.stopping.take().and_then(Stopping::wait) {
+		Some(done) => {
+			model.trace.saved =
+				Some(Saved { path: done.path, events: done.events, bytes: done.bytes });
+		},
+		None => model.trace.error = Some("the trace was not finished".to_owned()),
+	}
+	true
 }
 
 /// Brings `model` up to date while the panel shows: the monitor every
@@ -490,7 +509,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 	let opened = !state.shown;
 	state.shown = true;
-	let mut changed = false;
+	let mut changed = finish_trace(state, model);
 	let recording = profile::recording();
 	if recording != model.trace.recording {
 		model.trace.recording = recording;

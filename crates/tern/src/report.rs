@@ -95,8 +95,8 @@ pub struct Draft {
 	pub kind:       Kind,
 	/// The user's words (none in a performance report).
 	pub message:    String,
-	/// The profile recorded for it (the trace file
-	/// [`stencil_trace::profile::stop`] finished) and how long it recorded.
+	/// The profile recorded for it (its finished trace file,
+	/// [`stencil_trace::profile::Stopping::wait`]) and how long it recorded.
 	pub trace:      Option<(PathBuf, Duration)>,
 	/// The window as it showed.
 	pub screenshot: Option<stencil_image::Bitmap>,
