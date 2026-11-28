@@ -652,8 +652,8 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 			.expect("selector")[0];
 		p.app.ui.rect(track).y
 	};
-	// On the composer the line lies inside its glass, just under the top rim.
-	let under_rim = |line_top: f32, edge: f32| (0.5..=3.0).contains(&(line_top - edge));
+	// On the composer the line rides its top rim, just clear of the glass.
+	let on_rim = |line_top: f32, edge: f32| (-2.0..=0.0).contains(&(line_top - edge));
 	let tray = p.el("tray").expect("tray drawn");
 	let composer = p.el("n").expect("composer drawn");
 	let (top, line_top) = (p.app.ui.rect(tray).y, line(&mut p));
@@ -667,13 +667,13 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 	// The line keeps to the cards' top while they fold.
 	later(&mut p, 400.0);
 	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
-	assert!(under_rim(line_top, edge), "dots: under the composer's rim: {line_top} vs {edge}");
+	assert!(on_rim(line_top, edge), "dots: on the composer's rim: {line_top} vs {edge}");
 	room(&mut p, 400.0);
 	p.frame(json!([["set", "tray", {"hidden": true}]]));
 	p.sync();
 	p.sync();
 	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
-	assert!(under_rim(line_top, edge), "back under the composer's rim: {line_top} vs {edge}");
+	assert!(on_rim(line_top, edge), "back on the composer's rim: {line_top} vs {edge}");
 }
 
 /// Shows omp's viewing header in the composer for `agent`, the levels
