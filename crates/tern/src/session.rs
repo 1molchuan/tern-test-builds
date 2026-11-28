@@ -3636,12 +3636,6 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Moves automatic contrast correction to its next choice and saves it.
-	pub fn cycle_contrast(&mut self) {
-		self.settings.contrast = self.settings.contrast.next();
-		self.save_settings();
-	}
-
 	/// Switches the window chrome and saves it.
 	pub fn set_layout(&mut self, layout: Layout) {
 		self.settings.layout = layout;

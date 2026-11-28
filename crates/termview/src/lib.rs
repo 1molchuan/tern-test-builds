@@ -74,9 +74,8 @@
 //! in the same frame.
 //!
 //! Hosts tune the look through custom properties on an ancestor:
-//! `--tv-contrast` (a WCAG ratio) turns on automatic contrast correction
-//! ([`contrast`]), and `--tv-sel-a`/`--tv-sel-b` tint the selection with a
-//! vertical gradient between them instead of the flat `--tv-sel`.
+//! `--tv-sel-a`/`--tv-sel-b` tint the selection with a vertical gradient
+//! between them ([`contrast::selection_tint`]) instead of the flat `--tv-sel`.
 //!
 //! The app owns the grids and terminals and implements [`TermHost`] so the
 //! grid's handlers can reach them by id:

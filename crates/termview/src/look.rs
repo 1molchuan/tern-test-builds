@@ -145,10 +145,10 @@ const LINK: usize = 25;
 
 /// The theme's colors, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
-/// host's optional contrast minimum (`--tv-contrast`) and selection
-/// gradient (`--tv-sel-a`, `--tv-sel-b`). Kept across paints: [`Inks::sync`]
-/// skips a style whose custom properties and scheme it read last and
-/// re-parses only properties whose text or scheme changed.
+/// host's optional selection gradient (`--tv-sel-a`, `--tv-sel-b`). Kept
+/// across paints: [`Inks::sync`] skips a style whose custom properties and
+/// scheme it read last and re-parses only properties whose text or scheme
+/// changed.
 #[derive(Default)]
 pub struct Inks {
 	/// The custom property map and color scheme last synced from; holding
@@ -165,8 +165,6 @@ pub struct Inks {
 	pub hit:      Rgba,
 	/// The host's link underlines (`--tv-link`, [`crate::Grid::set_links`]).
 	pub link:     Rgba,
-	/// The WCAG ratio text is corrected to, when set above 1.
-	pub contrast: Option<f64>,
 	/// The selection's top and bottom colors, when both are set.
 	pub sel_grad: Option<(Rgb8, Rgb8)>,
 }
@@ -186,10 +184,6 @@ impl Inks {
 			return;
 		}
 		self.read = Some((Rc::clone(&style.vars), scheme));
-		self.contrast = style
-			.var("--tv-contrast")
-			.and_then(|v| v.trim().parse::<f64>().ok())
-			.filter(|&min| min > 1.0);
 		let mut changed = false;
 		for (var, name) in self.vars.iter_mut().zip(VARS) {
 			changed |= var.sync(style, name);

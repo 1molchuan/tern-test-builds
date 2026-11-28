@@ -24,8 +24,7 @@
 //! updates), Agents (the default agent and where it opens; desktop: native
 //! chats and custom ACP agents; [`agents`]), Appearance (the theme
 //! gallery with live preview, appearance, fonts, font size, line height,
-//! snapping text to pixels, contrast correction,
-//! interface style;
+//! snapping text to pixels, interface style;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,
 //! its style and shape pickers with rendered samples ([`prompt`]) and its
 //! segment designer ([`segments`]), the built-in profile), Lenses (a

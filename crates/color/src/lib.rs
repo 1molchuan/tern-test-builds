@@ -14,7 +14,7 @@
 //! - The sRGB transfer curve on bare channels ([`srgb_to_linear`],
 //!   [`linear_to_srgb`]).
 //! - Notations: [`css`] (named colors, `color-mix()` spaces and interpolation),
-//!   replies and gamut mapping, and its LAB approximation) and [`xcolor`]
+//!   replies, CSS Color 4 gamut mapping, and its LAB approximation) and [`xcolor`]
 //!   (LaTeX `\color` specifications).
 //!
 //! # Example

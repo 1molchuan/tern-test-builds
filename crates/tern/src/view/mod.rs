@@ -1571,7 +1571,6 @@ impl Tern {
 				.set_preferences(stencil_ui::Preferences { dark: scheme, ..preferences });
 			turned = true;
 		}
-		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
 		if self.tint != Some(variant) || self.overlay != sheet {
 			self.tint = Some(variant);
 			theme_picker::tint(self, &variant, sheet.as_deref());

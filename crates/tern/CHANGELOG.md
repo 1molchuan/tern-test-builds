@@ -47,6 +47,7 @@ versions (`src/changelog.rs`).
 - `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
 - Clawdi shows its thinking dots while an omp session works without subagents
 - bash: Tab after a history search (Ctrl+R) keeps the command it found instead of clearing the line
+- `oklch(…)` and `lab(…)` colors no longer turn grays far too light, or vivid colors into a brighter color of a different hue
 - Focus tab list no longer loses focus as soon as a program in a pane finishes
 - Browser blocks no longer look blurred while another pane has focus
 - The mouse wheel and trackpad scroll a zoomed browser block again

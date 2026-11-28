@@ -2,7 +2,7 @@
 //! `#rrrrggggbbbb`, `rgb:`, `rgbi:`, `oklch()`, `lab()`, the wide-gamut forms
 //! approximation that palette generation interpolates in.
 //!
-//! differs from the CSS definitions elsewhere in this crate.
+//! differs from the CSS definitions elsewhere in this crate, except the
 
 use crate::{ColorSpace, LinearSrgb, Oklab, Oklch, Rgb8, Srgb, linear_to_srgb, srgb_to_linear};
 
@@ -228,7 +228,7 @@ fn parse_oklch(spec: &str) -> Option<Rgb8> {
 	let lightness = scaled_float(fields.next()?, 100.0)?;
 	let chroma = scaled_float(fields.next()?, 100.0)?;
 	let hue = scaled_float(fields.next()?, 100.0)?;
-	Some(rgb_from_unit(gamut_map(Oklch([lightness.clamp(0.0, 1.0), chroma.max(0.0), hue % 360.0]))))
+	Some(oklch_to_rgb8(Oklch([lightness, chroma, hue])))
 }
 
 /// `lab(L a b)`, with `,` or spaces between the fields and an optional `%` on
@@ -239,22 +239,13 @@ fn parse_lab(spec: &str) -> Option<Rgb8> {
 	let lightness = scaled_float(fields.next()?, 1.0)?;
 	let a = scaled_float(fields.next()?, 1.0)?;
 	let b = scaled_float(fields.next()?, 1.0)?;
-	Some(rgb_from_unit(gamut_map(lab_to_oklch([lightness.clamp(0.0, 100.0), a, b]))))
+	Some(oklch_to_rgb8(lab_to_oklch([lightness.clamp(0.0, 100.0), a, b])))
 }
 
-/// An `Oklch` color as sRGB bytes, gamut-mapped as [`parse`] maps
-/// `oklch(…)` (backs [`Rgb8::from_oklch`]), except that grays convert
-/// it were linear light (Oklab gray is `L³`), which only `oklch()` in a
-/// kitty config keeps, for parity.
-pub(crate) fn oklch_to_rgb8(Oklch([lightness, chroma, hue]): Oklch) -> Rgb8 {
-	if chroma < ACHROMATIC {
-		return rgb_from_unit(oklch_to_srgb(lightness.clamp(0.0, 1.0), 0.0, 0.0));
-	}
-	rgb_from_unit(gamut_map(Oklch([
-		lightness.clamp(0.0, 1.0),
-		chroma.max(0.0),
-		hue.rem_euclid(360.0),
-	])))
+/// An `Oklch` color as sRGB bytes, gamut-mapped by [`gamut_map`] (backs
+/// [`Rgb8::from_oklch`] and the `oklch(…)` and `lab(…)` forms of [`parse`]).
+pub(crate) fn oklch_to_rgb8(color: Oklch) -> Rgb8 {
+	rgb_from_unit(gamut_map(color))
 }
 
 /// An sRGB color in `0..=1` as bytes.
@@ -275,7 +266,10 @@ const ACHROMATIC: f64 = 0.00001;
 
 /// Convert an `OKLCH` color to sRGB, reducing the chroma until the result fits
 /// in the sRGB gamut (the CSS Color 4 gamut-mapping algorithm).
-fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
+///
+/// Lightness at or past either end is black or white; non-finite components
+/// are black; chroma below [`ACHROMATIC`] (negative included) is gray.
+fn gamut_map(color @ Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
 	/// Perceptually just-noticeable deltaEOK.
 	const JND: f64 = 0.02;
 	/// Chroma precision of the search.
@@ -287,9 +281,9 @@ fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
 		return Srgb([1.0; 3]);
 	}
 	if chroma < ACHROMATIC {
-		return Srgb([linear_to_srgb(lightness); 3]);
+		return clip(Oklch([lightness, 0.0, 0.0]).to());
 	}
-	let original = oklch_to_srgb(lightness, chroma, hue);
+	let original = color.to();
 	if in_gamut(original) {
 		return original;
 	}
@@ -302,7 +296,7 @@ fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
 			break;
 		}
 		let middle = high.midpoint(low);
-		let candidate = oklch_to_srgb(lightness, middle, hue);
+		let candidate = Oklch([lightness, middle, hue]).to();
 		if in_gamut(candidate) {
 			low = middle;
 			continue;
@@ -314,7 +308,7 @@ fn gamut_map(Oklch([lightness, chroma, hue]): Oklch) -> Srgb {
 			high = middle;
 		}
 	}
-	clip(oklch_to_srgb(lightness, low, hue))
+	clip(Oklch([lightness, low, hue]).to())
 }
 
 /// Whether every channel of an sRGB color is inside `0..=1`.
@@ -337,16 +331,7 @@ fn oklab_distance(Oklab(left): Oklab, Oklab(right): Oklab) -> f64 {
 		.sqrt()
 }
 
-/// `OKLCH` to sRGB, with linear light clipped to `0..=1` before encoding.
-fn oklch_to_srgb(lightness: f64, chroma: f64, hue: f64) -> Srgb {
-	let LinearSrgb(rgb) = Oklch([lightness, chroma, hue]).to();
-	LinearSrgb(rgb.map(|c| c.clamp(0.0, 1.0))).into()
-}
-
-/// negative linear sRGB channels clipped to zero on the way.
 ///
-/// white, so grays stay achromatic and take kitty's gray path in
-/// [`gamut_map`].
 fn lab_to_oklch([lightness, a, b]: [f64; 3]) -> Oklch {
 	let y = (lightness + 16.0) / 116.0;
 	let x = 0.95047 * lab_inverse(a / 500.0 + y);
@@ -357,7 +342,7 @@ fn lab_to_oklch([lightness, a, b]: [f64; 3]) -> Oklch {
 		-0.9692660 * x + 1.8760108 * y + 0.0415560 * z,
 		0.0556434 * x - 0.2040259 * y + 1.0572252 * z,
 	];
-	LinearSrgb(rgb.map(|c| c.max(0.0))).to()
+	LinearSrgb(rgb).to()
 }
 
 /// CIE LAB's `f⁻¹`.
@@ -428,7 +413,7 @@ mod tests {
 	}
 
 	#[test]
-	fn wide_gamut_colors_match_kitty() {
+	fn wide_gamut_colors_follow_css_color_4() {
 		assert_eq!(parse("oklch(0.5,0.1,180)"), Some(rgb(0x007565)));
 		assert_eq!(parse("oklch(0.5 0.1 180)"), Some(rgb(0x007565)));
 		assert_eq!(parse("oklcH(0.7 0.15 140) # comment"), Some(rgb(0x68b457)));
@@ -436,14 +421,15 @@ mod tests {
 		assert_eq!(parse("oklch(50% 0.1 180)"), Some(rgb(0x007565)));
 		assert_eq!(parse("oklch(0 0 0)"), Some(rgb(0x000000)));
 		assert_eq!(parse("oklch(1 0 0)"), Some(rgb(0xffffff)));
-		assert_eq!(parse("oklch(0.5 0 180)"), Some(rgb(0xbcbcbc)));
-		assert_eq!(parse("oklch(0.25 0 90)"), Some(rgb(0x898989)));
+		// Gray lightness is Oklab's, cubed into linear light.
+		assert_eq!(parse("oklch(0.5 0 180)"), Some(rgb(0x636363)));
+		assert_eq!(parse("oklch(0.25 0 90)"), Some(rgb(0x222222)));
 		assert_eq!(parse("lab(70 50 -30)"), Some(rgb(0xea88e2)));
-		assert_eq!(parse("lab(50,0,0)"), Some(rgb(0xc7c7c7)));
+		assert_eq!(parse("lab(50,0,0)"), Some(rgb(0x777777)));
 		assert_eq!(parse("lab(100,0,0)"), Some(rgb(0xffffff)));
 		assert_eq!(parse("lab(0,0,0)"), Some(rgb(0x000000)));
-		// Out-of-gamut colors are mapped, never clipped to nonsense.
-		assert_eq!(parse("oklch(0.7 0.35 25)"), Some(rgb(0xff0000)));
+		// Out of gamut, chroma is reduced: clipping per channel gives #ff0000.
+		assert_eq!(parse("oklch(0.7 0.35 25)"), Some(rgb(0xff5655)));
 		for spec in ["oklch()", "oklch(0.5)", "oklch(0.5 0.1)", "oklch(a b c)", "oklch(0.5 0.1 180"] {
 			assert_eq!(parse(spec), None, "{spec}");
 		}

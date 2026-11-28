@@ -7,8 +7,7 @@
 //!
 //! [`tint`] applies a theme variant: its tokens go on the root element, at
 //! once (a deliberate change cross-fades the whole window from a capture,
-//! [`Tern::show_theme`]). [`contrast`] switches automatic contrast
-//! correction on the grids.
+//! [`Tern::show_theme`]).
 
 use stencil_color::Rgba;
 use stencil_kit::{
@@ -21,9 +20,6 @@ use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, SheetOrigin, css::P
 
 use super::{Tern, palette};
 use crate::themes::Variant;
-
-/// The WCAG ratio automatic contrast correction brings program text to.
-const CONTRAST_MIN: &str = "4.5";
 
 /// The mounted picker and its state.
 #[derive(Default)]
@@ -53,8 +49,6 @@ pub struct ThemePicker {
 	preview:    Option<usize>,
 	/// The appearance (dark) whose choice the rows were drawn for.
 	drawn:      Option<bool>,
-	/// Whether automatic contrast correction is on (as last set).
-	contrast:   Option<bool>,
 	/// The catalog generation caught up with ([`catalog`]).
 	generation: u64,
 }
@@ -269,21 +263,6 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 		if let Some(index) = app.theme_picker.preview {
 			highlight(app, index);
 		}
-	}
-}
-
-/// Turns automatic contrast correction on or off on the grids
-/// (`--tv-contrast` on the root element).
-pub fn contrast(app: &mut Tern, on: bool) {
-	if app.theme_picker.contrast == Some(on) {
-		return;
-	}
-	app.theme_picker.contrast = Some(on);
-	let root = app.ui.root();
-	if on {
-		app.ui.style(root).var("--tv-contrast", CONTRAST_MIN);
-	} else {
-		app.ui.style(root).clear_var("--tv-contrast");
 	}
 }
 

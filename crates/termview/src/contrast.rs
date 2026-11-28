@@ -1,24 +1,18 @@
-//! Automatic contrast correction and the gradient selection tint.
+//! Text relit to a minimum contrast, and the gradient selection tint.
 //!
 //! [`correct`] relights a text color that reads too faintly on its
-//! background (a TUI designed for dark backgrounds on a light theme): in
-//! Oklch it walks the lightness away from the background while turning the
-//! hue towards the nearest of the theme's own colors, and stops at the
-//! first step that passes the WCAG ratio. [`Corrector`] caches the answer
-//! per (text, background) pair for one set of theme colors, so a frame
-//! pays a hash lookup per run.
+//! background (a past prompt bar's text on its faded block, a theme's chrome
+//! tiers): in Oklch it walks the lightness away from the background and
+//! stops at the first step that passes the WCAG ratio.
 //!
 //! [`selection_tint`] samples the theme's two wash colors at a height and
 //! relights the blend for the background, so selections carry the wash's
 //! gradient down the window.
 
-use stencil_hash::HashMap;
 use stencil_ui::color::{Oklch, Rgb8};
 
 /// Steps of the lightness walk.
 const STEPS: u32 = 24;
-/// Chroma below which a color counts as gray (no hue to turn).
-const GRAY: f64 = 0.03;
 
 /// Whether `bg` is dark: text on it contrasts more with white than black.
 fn is_dark(bg: Rgb8) -> bool {
@@ -32,43 +26,17 @@ fn toward(from: f64, to: f64, t: f64) -> f64 {
 	d.mul_add(t, from).rem_euclid(360.0)
 }
 
-/// The chromatic color of `anchors` nearest `color` in Oklch (lightness,
-/// chroma and hue together), if any.
-fn nearest(color: Oklch, anchors: &[Rgb8]) -> Option<Oklch> {
-	let Oklch([l, c, h]) = color;
-	anchors
-		.iter()
-		.map(|a| a.to_oklch())
-		.filter(|a| a.0[1] >= GRAY)
-		.map(|a| {
-			let Oklch([al, ac, ah]) = a;
-			let dh = ((ah - h + 540.0).rem_euclid(360.0) - 180.0).to_radians();
-			// Oklab distance, with the hue difference as an arc on the mean
-			// chroma.
-			let arc = c.midpoint(ac) * dh;
-			((al - l).powi(2) + (ac - c).powi(2) + arc.powi(2), a)
-		})
-		.min_by(|x, y| x.0.total_cmp(&y.0))
-		.map(|(_, a)| a)
-}
-
 /// `fg` made to read on `bg` with at least `min` WCAG contrast.
 ///
 /// Unchanged when it already does; otherwise lighter on a dark background
-/// (darker on a light one), its hue turned towards the nearest chromatic
-/// color of `anchors` (the theme's ANSI colors), in the fewest steps
-/// that pass.
-pub fn correct(fg: Rgb8, bg: Rgb8, anchors: &[Rgb8], min: f64) -> Rgb8 {
+/// (darker on a light one) at its own hue and chroma, in the fewest steps
+/// that pass; white (black) when no step does.
+pub fn correct(fg: Rgb8, bg: Rgb8, min: f64) -> Rgb8 {
 	if fg.contrast(bg) >= min {
 		return fg;
 	}
 	let dark = is_dark(bg);
-	let start = fg.to_oklch();
-	let Oklch([l, c, h]) = start;
-	let target = (c >= GRAY)
-		.then(|| nearest(start, anchors))
-		.flatten()
-		.map(|a| a.0[2]);
+	let Oklch([l, c, h]) = fg.to_oklch();
 	for step in 1..=STEPS {
 		let t = f64::from(step) / f64::from(STEPS);
 		let lightness = if dark {
@@ -76,52 +44,12 @@ pub fn correct(fg: Rgb8, bg: Rgb8, anchors: &[Rgb8], min: f64) -> Rgb8 {
 		} else {
 			l * (1.0 - t)
 		};
-		// The hue settles on the anchor's in the first half of the walk.
-		let hue = target.map_or(h, |th| toward(h, th, (2.0 * t).min(1.0)));
-		let candidate = Rgb8::from_oklch(Oklch([lightness, c, hue]));
+		let candidate = Rgb8::from_oklch(Oklch([lightness, c, h]));
 		if candidate.contrast(bg) >= min {
 			return candidate;
 		}
 	}
 	if dark { Rgb8::WHITE } else { Rgb8::BLACK }
-}
-
-/// Cached [`correct`] answers for one theme: cleared when the minimum,
-/// the background or the anchors change.
-#[derive(Default)]
-pub struct Corrector {
-	/// The minimum ratio, the grid background and the anchors the cache
-	/// holds answers for.
-	key:  Option<(u64, Rgb8, Vec<Rgb8>)>,
-	/// (text, background) → corrected text.
-	memo: HashMap<(Rgb8, Rgb8), Rgb8>,
-}
-
-impl Corrector {
-	/// Keeps the cache when `min`, `bg` and `anchors` are the ones it was
-	/// filled for, else empties it.
-	pub fn prepare(&mut self, min: f64, bg: Rgb8, anchors: &[Rgb8]) {
-		let same = self
-			.key
-			.as_ref()
-			.is_some_and(|(m, b, a)| *m == min.to_bits() && *b == bg && a == anchors);
-		if !same {
-			self.key = Some((min.to_bits(), bg, anchors.to_vec()));
-			self.memo.clear();
-		}
-	}
-
-	/// [`correct`] of `fg` on `bg`, from the cache when seen before.
-	pub fn get(&mut self, fg: Rgb8, bg: Rgb8) -> Rgb8 {
-		let Some((min, _, anchors)) = &self.key else {
-			return fg;
-		};
-		let (min, anchors) = (f64::from_bits(*min), anchors.as_slice());
-		*self
-			.memo
-			.entry((fg, bg))
-			.or_insert_with(|| correct(fg, bg, anchors, min))
-	}
 }
 
 /// The selection color at height `t` (0 top – 1 bottom of the window).
@@ -151,7 +79,7 @@ mod tests {
 	use super::*;
 
 	/// A light theme's ANSI colors (red, green, yellow, blue, magenta, cyan).
-	const ANCHORS: [Rgb8; 6] = [
+	const ANSI: [Rgb8; 6] = [
 		Rgb8::from_u32(0xcf3a3f),
 		Rgb8::from_u32(0x1d8a5a),
 		Rgb8::from_u32(0xa86a00),
@@ -171,47 +99,21 @@ mod tests {
 		// btop's pale yellow and lsd's light cyan, made for black.
 		for fg in [Rgb8::from_u32(0xffff87), Rgb8::from_u32(0x87d7ff), Rgb8::from_u32(0xdddddd)] {
 			assert!(fg.contrast(PAPER) < 4.5);
-			let fixed = correct(fg, PAPER, &ANCHORS, 4.5);
+			let fixed = correct(fg, PAPER, 4.5);
 			assert!(fixed.contrast(PAPER) >= 4.5, "{fg} → {fixed}: {:.2}", fixed.contrast(PAPER));
 		}
 		// Dark text meant for paper, shown on black, gets lighter.
 		let black = Rgb8::from_u32(0x000000);
-		let fixed = correct(Rgb8::from_u32(0x303050), black, &ANCHORS, 4.5);
+		let fixed = correct(Rgb8::from_u32(0x303050), black, 4.5);
 		assert!(fixed.contrast(black) >= 4.5);
 	}
 
 	#[test]
 	fn a_passing_pair_is_untouched() {
-		for fg in ANCHORS {
-			assert_eq!(correct(fg, PAPER, &ANCHORS, 3.0), fg);
+		for fg in ANSI {
+			assert_eq!(correct(fg, PAPER, 3.0), fg);
 		}
-		assert_eq!(correct(Rgb8::BLACK, PAPER, &ANCHORS, 4.5), Rgb8::BLACK);
-	}
-
-	#[test]
-	fn the_corrected_hue_lands_near_a_theme_color() {
-		// A washed-out teal ends on the theme's cyan family.
-		let fg = Rgb8::from_u32(0x8fe3d4);
-		let fixed = correct(fg, PAPER, &ANCHORS, 4.5).to_oklch().0[2];
-		let nearest = ANCHORS
-			.iter()
-			.map(|a| hue_gap(a.to_oklch().0[2], fixed))
-			.fold(f64::MAX, f64::min);
-		assert!(nearest < 15.0, "hue {fixed:.0} is {nearest:.0}° from every theme color");
-		// Grays stay gray.
-		let gray = correct(Rgb8::from_u32(0xcccccc), PAPER, &ANCHORS, 4.5).to_oklch();
-		assert!(gray.0[1] < GRAY);
-	}
-
-	#[test]
-	fn the_cache_answers_again_and_resets_with_the_theme() {
-		let mut c = Corrector::default();
-		assert_eq!(c.get(Rgb8::WHITE, PAPER), Rgb8::WHITE, "unprepared: untouched");
-		c.prepare(4.5, PAPER, &ANCHORS);
-		let first = c.get(Rgb8::from_u32(0xffff87), PAPER);
-		assert_eq!(c.get(Rgb8::from_u32(0xffff87), PAPER), first);
-		c.prepare(1.0, PAPER, &ANCHORS);
-		assert_eq!(c.get(Rgb8::from_u32(0xffff87), PAPER), Rgb8::from_u32(0xffff87));
+		assert_eq!(correct(Rgb8::BLACK, PAPER, 4.5), Rgb8::BLACK);
 	}
 
 	#[test]

@@ -795,12 +795,6 @@ define_commands! {
 		label: "Copy on select",
 		icon: Icon::Copy,
 	}],
-	/// Cycle automatic contrast correction: light themes, always, off.
-	Contrast => [{
-		id: "contrast",
-		label: "Automatic contrast correction",
-		icon: Icon::Sliders,
-	}],
 	/// Let programs (omp) draw native surfaces, or keep them to cells.
 	NativeSurfaces => [{
 		id: "native_surfaces",
@@ -2443,7 +2437,6 @@ impl Command {
 			},
 			Self::Appearance(appearance) => s.set_appearance(appearance),
 			Self::CopyOnSelect => s.toggle_copy_on_select(),
-			Self::Contrast => s.cycle_contrast(),
 			Self::NativeSurfaces => s.toggle_native_surfaces(),
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),

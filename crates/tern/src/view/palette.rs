@@ -1084,7 +1084,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			} else {
 				"Off"
 			}),
-			Command::Contrast => s.settings.contrast.label().to_owned(),
 			Command::NativeSurfaces => String::from(if s.settings.native_surfaces {
 				"On"
 			} else {

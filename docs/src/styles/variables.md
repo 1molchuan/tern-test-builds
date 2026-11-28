@@ -251,7 +251,6 @@ look like the terminal grid.
 | `--tv-m2` | Current match highlight (mark group 2). | accent at 26% / 34% | follows the theme's `--accent` | stable |
 | `--tv-m3` | Mark group 3. | `--live` at 24% / 32% | follows the theme's `--live` | stable |
 | `--ansi0` … `--ansi15` | The 16 ANSI colors: 0–7 normal (black, red, green, yellow, blue, magenta, cyan, white), 8–15 bright. | Tern's own palette (`--ansi1` is `#cf3a3f` / `#ff6166`) | set from the theme | stable |
-| `--tv-contrast` | Minimum WCAG ratio for automatic text contrast correction. | not defined | set by the "minimum contrast" option | internal |
 
 The ANSI colors are the theme's real palette. To make a plugin color match what a shell program would
 print in "red", use `var(--ansi1)`.

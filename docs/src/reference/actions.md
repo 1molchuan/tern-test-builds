@@ -230,7 +230,6 @@ Every command can be overridden. The override is consulted at the top of the com
 | `appearance:light` | Light appearance | | | |
 | `appearance:dark` | Dark appearance | | | |
 | `copy_on_select` | Copy on select | | | |
-| `contrast` | Automatic contrast correction | | | |
 | `native_surfaces` | Native program surfaces | | | |
 | `surface_headings:auto` | Markdown headings: Automatic | | | |
 | `surface_headings:annotated` | Markdown headings: Annotated | | | |

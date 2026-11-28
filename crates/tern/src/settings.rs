@@ -36,9 +36,7 @@ use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
-pub use theme::{
-	ComposerText, Contrast, CursorSettings, Density, DiffLayout, Headings, Material, ThemePref,
-};
+pub use theme::{ComposerText, CursorSettings, Density, DiffLayout, Headings, Material, ThemePref};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -411,8 +409,6 @@ pub struct Settings {
 	/// A session closes once it has no tabs or parked blocks left (Settings
 	/// › Sessions › Closing; [`crate::session::Session::close_empty_spaces`]).
 	pub close_empty_sessions:    bool,
-	/// When low-contrast text colors are corrected.
-	pub contrast:                Contrast,
 	/// Window chrome.
 	pub layout:                  Layout,
 	/// Tiles' tab switches slide on a carousel (`view/stage.rs` `Slide`);
@@ -1044,7 +1040,6 @@ impl Default for Settings {
 			paste:                   PasteSettings::default(),
 			confirm_close:           ConfirmClose::default(),
 			close_empty_sessions:    false,
-			contrast:                Contrast::default(),
 			layout:                  Layout::default(),
 			tab_slide:               true,
 			font_size:               DEFAULT_FONT,

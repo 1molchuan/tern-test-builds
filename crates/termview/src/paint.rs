@@ -20,10 +20,8 @@
 //! Bold, italic and bold-italic runs shape with the families the host names
 //! in `--tv-font-bold`, `--tv-font-italic` and `--tv-font-bold-italic`
 //! ([`Faces`]), else with the grid's own family; a change drops the shaping.
-//! With `--tv-contrast` set, text colors too faint for their cell's
-//! background are corrected ([`crate::contrast`], cached per pair); with
-//! `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at its
-//! height in the window.
+//! With `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at
+//! its height in the window ([`selection_tint`]).
 
 use std::cell::OnceCell;
 
@@ -42,7 +40,7 @@ use stencil_ui::{
 
 use crate::{
 	Metrics, blocks, boxdraw, branch,
-	contrast::{Corrector, selection_tint},
+	contrast::selection_tint,
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
 	powerline,
@@ -86,8 +84,6 @@ pub struct Frame {
 	pub bold_bright: bool,
 	/// Blinking (SGR 5) text is in its hidden phase.
 	pub blink_off:   bool,
-	/// Contrast corrections for the current theme.
-	pub corrector:   Corrector,
 	/// The theme's colors as last painted.
 	inks:            Inks,
 	/// The bold, italic and bold-italic families as last painted.
@@ -249,8 +245,6 @@ struct Shaped {
 	sizes:   Vec<f32>,
 	/// The cells drawn as sprites instead of glyphs ([`strokes`]), by byte.
 	strokes: Vec<Stroke>,
-	/// The text is only powerline separators and blanks ([`joins`]).
-	joins:   bool,
 	/// The glyph instances last drawn, pinned to their cells.
 	glyphs:  Vec<gfx::GlyphInstance>,
 	/// Bits of the run's left edge and raster scale, the coverage mask and
@@ -290,16 +284,7 @@ impl Shaped {
 			let room = Room { text: &run.text, starts, pitch, tolerance, after };
 			fit(fonts, line, &room, &mut sizes);
 		}
-		Self {
-			para,
-			shifts,
-			sizes,
-			strokes: found,
-			joins: joins(&run.text),
-			glyphs: Vec::new(),
-			keyed: None,
-			lifted: None,
-		}
+		Self { para, shifts, sizes, strokes: found, glyphs: Vec::new(), keyed: None, lifted: None }
 	}
 }
 
@@ -482,7 +467,6 @@ impl Row {
 	}
 
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
-	/// Powerline separators get runs of their own ([`joins`]).
 	pub fn set(&mut self, runs: Vec<Run>) -> bool {
 		let moved = !self.plates.strips.is_empty();
 		self.plates = Plates::default();
@@ -498,9 +482,6 @@ impl Row {
 	/// [`Row::set`] keeping the plates.
 	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
 		self.source = None;
-		if runs.iter().any(|run| run.text.chars().any(separator)) {
-			runs = runs.into_iter().flat_map(split_joins).collect();
-		}
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
 				blank_placeholders(run);
@@ -650,7 +631,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		palette,
 		bold_bright,
 		blink_off,
-		corrector,
 		inks,
 		faces,
 		scratch: Scratch { looks, starts },
@@ -664,12 +644,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), Vec2::new(ox, oy));
 	let hit = *hit;
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
-	if let Some(min) = inks.contrast {
-		// The chromatic ANSI colors, normal and bright.
-		let anchors: [Rgb8; 12] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14]
-			.map(|i| inks.tone(crate::look::Tone::Ansi(i)).to_rgba8().rgb());
-		corrector.prepare(min, grid_bg, &anchors);
-	}
 	let window_h = cx.doc.viewport.h.max(1.0);
 	for (r, row) in rows.iter_mut().enumerate() {
 		let Some(runs) = &row.runs else {
@@ -804,19 +778,9 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				},
 				_ => None,
 			};
-			let cell_bg = match look.back {
-				None => Some(grid_bg),
-				Some(Back::Tone(tone)) => Some(inks.tone(tone).to_rgba8().rgb()),
-				Some(Back::Selected | Back::Mark(_)) => None,
-			};
 			if let Some(block) = past_block {
-				let fixed = crate::contrast::correct(fg.to_rgba8().rgb(), block, &[], PAST_CONTRAST);
+				let fixed = crate::contrast::correct(fg.to_rgba8().rgb(), block, PAST_CONTRAST);
 				fg = Rgba::from(fixed);
-			} else if let (Some(_), Some(bg)) = (inks.contrast, cell_bg)
-				&& !shaped.joins
-			{
-				let fixed = corrector.get(fg.to_rgba8().rgb(), bg);
-				fg = Rgba::from(fixed).with_alpha(fg.a());
 			}
 			if look.attrs.contains(Attrs::DIM) && past_block.is_none() {
 				fg = fg.fade(DIM);
@@ -1245,45 +1209,6 @@ fn blank_placeholders(run: &mut Run) {
 	run.clusters = clusters;
 }
 
-/// Whether `c` is a powerline separator (U+E0B0–U+E0D7: the solid and thin
-/// arrows, curves and slants between prompt segments).
-fn separator(c: char) -> bool {
-	('\u{e0b0}'..='\u{e0d7}').contains(&c)
-}
-
-/// Whether `text` is only powerline separators and blanks: shapes drawn in
-/// the color of the neighboring segment's background, which contrast
-/// correction would pull away from it.
-fn joins(text: &str) -> bool {
-	text.chars().any(separator) && text.chars().all(|c| c == ' ' || separator(c))
-}
-
-/// `run` split where powerline separators start and end (a separator and
-/// the segment text after it often share a pen), so [`joins`] sees the
-/// separators alone. Runs of mixed widths, clusters or multicell text stay
-/// whole.
-fn split_joins(run: Run) -> Vec<Run> {
-	let mixed = run.text.chars().any(separator) && !run.text.chars().all(separator);
-	let Some(w) =
-		char_cols(&run).filter(|_| mixed && run.multicell.is_none() && run.clusters.is_empty())
-	else {
-		return vec![run];
-	};
-	let mut out: Vec<Run> = Vec::new();
-	let mut col = run.col;
-	for c in run.text.chars() {
-		match out.last_mut() {
-			Some(last) if last.text.chars().next_back().map(separator) == Some(separator(c)) => {
-				last.text.push(c);
-				last.cols += w;
-			},
-			_ => out.push(Run { text: c.to_string(), col, cols: w, ..run.clone() }),
-		}
-		col += w;
-	}
-	out
-}
-
 /// Draws an underline of `style` across `width` px from (`x`, `y`), `t` px
 /// thick.
 fn underline(
@@ -1673,34 +1598,5 @@ mod tests {
 		shape(&mut frame);
 		frame.sync_faces(&ui.node(rows).style().computed, 1);
 		assert_eq!(shaped(&frame), 0);
-	}
-
-	#[test]
-	fn a_separator_sharing_a_pen_with_text_gets_a_run_of_its_own() {
-		let run = Run {
-			text:      "\u{e0b0} ~/w \u{e0b1}\u{e0b1}x".to_owned(),
-			clusters:  Vec::new(),
-			pen:       Pen::default(),
-			link:      0,
-			mark:      0,
-			selected:  false,
-			col:       3,
-			cols:      9,
-			multicell: None,
-		};
-		let mut row = Row::default();
-		row.set(vec![run]);
-		let parts: Vec<(&str, u16, u16, bool)> = row
-			.runs
-			.iter()
-			.flatten()
-			.map(|r| (r.text.as_str(), r.col, r.cols, joins(&r.text)))
-			.collect();
-		assert_eq!(parts, [
-			("\u{e0b0}", 3, 1, true),
-			(" ~/w ", 4, 5, false),
-			("\u{e0b1}\u{e0b1}", 9, 2, true),
-			("x", 11, 1, false),
-		]);
 	}
 }

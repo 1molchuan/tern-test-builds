@@ -74,6 +74,12 @@ pub const DEFAULT_LIGHT: &str = "light";
 /// omp's built-in themes, vendored by `tools/tern/omp-themes.ts`.
 const BUNDLE: &str = include_str!("../themes/omp.json");
 
+/// Names a bundle in `themes/omp.json`'s format that replaces the vendored
+/// built-ins: the theme gallery (`tools/tern/theme-gallery.py`) previews
+/// edited themes without a rebuild. A file that does not read or parse
+/// leaves the vendored ones.
+pub const BUNDLE_ENV: &str = "TERN_THEMES";
+
 /// omp's settings files in its agent directory, the first present one read
 /// (`MAIN_CONFIG_FILENAMES`).
 const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
@@ -1065,6 +1071,32 @@ fn stamp(dirs: &Dirs) -> Stamp {
 	files
 }
 
+/// `tern themes`: every built-in theme's resolved colors as one JSON array
+/// on standard output (`name`, `dark`, and `tokens`: the custom properties
+/// the view sets, `--omp-*` included), for the theme gallery's contrast
+/// audit.
+pub fn main() -> std::process::ExitCode {
+	let themes: Vec<Value> = BUILTIN
+		.iter()
+		.map(|t| {
+			let tokens: serde_json::Map<String, Value> = t
+				.variant
+				.tokens()
+				.into_iter()
+				.map(|(name, color)| (name.to_owned(), Value::String(color)))
+				.chain(
+					t.variant
+						.omp_tokens()
+						.filter_map(|(name, color)| Some((name, Value::String(color?)))),
+				)
+				.collect();
+			serde_json::json!({ "name": t.name, "dark": t.dark, "tokens": tokens })
+		})
+		.collect();
+	stencil_trace::outln!("{}", Value::Array(themes));
+	std::process::ExitCode::SUCCESS
+}
+
 /// The parsed built-in themes, by name.
 static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
 	/// `themes/omp.json`.
@@ -1073,8 +1105,17 @@ static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
 		/// Theme files by name.
 		themes: BTreeMap<String, Json>,
 	}
-	let bundle: Bundle = serde_json::from_str(BUNDLE)
-		.unwrap_or_else(|e| unreachable!("themes/omp.json is generated and parses: {e}"));
+	let replaced = std::env::var_os(BUNDLE_ENV).and_then(|path| {
+		std::fs::read_to_string(&path)
+			.map_err(|e| e.to_string())
+			.and_then(|text| serde_json::from_str::<Bundle>(&text).map_err(|e| e.to_string()))
+			.inspect_err(|e| tracing::warn!(path = %path.display(), "{BUNDLE_ENV}: {e}"))
+			.ok()
+	});
+	let bundle = replaced.unwrap_or_else(|| {
+		serde_json::from_str(BUNDLE)
+			.unwrap_or_else(|e| unreachable!("themes/omp.json is generated and parses: {e}"))
+	});
 	bundle
 		.themes
 		.into_iter()
@@ -1308,7 +1349,7 @@ fn tame(c: Rgb8) -> Rgb8 {
 fn above(candidate: Rgb8, below: Rgb8, surfaces: &[Rgb8]) -> Rgb8 {
 	let stronger = surfaces.iter().fold(candidate, |ink, &on| {
 		let ceiling = Rgb8::BLACK.contrast(on).max(Rgb8::WHITE.contrast(on));
-		correct(ink, on, &[], (below.contrast(on) + 0.35).min(ceiling))
+		correct(ink, on, (below.contrast(on) + 0.35).min(ceiling))
 	});
 	if surfaces
 		.iter()
@@ -1400,12 +1441,12 @@ fn derive(json: &Json) -> (bool, Variant) {
 		.terminal(term.foreground.as_ref())
 		.or_else(|| token("text"))
 		.unwrap_or_else(|| lch(if dark { 0.92 } else { 0.28 }, (bg_c * 0.5).min(0.012), bg_h));
-	let foreground = correct(text, background, &[], 4.5);
+	let foreground = correct(text, background, 4.5);
 	let page = json
 		.terminal(term.chrome.as_ref())
 		.unwrap_or_else(|| relit(background, if dark { -0.045 } else { -0.035 }));
-	let ink = correct(correct(text, page, &[], 7.0), background, &[], 7.0);
-	let readable = |c: Rgb8, min: f64| correct(c, background, &[], min);
+	let ink = correct(correct(text, page, 7.0), background, 7.0);
+	let readable = |c: Rgb8, min: f64| correct(c, background, min);
 	let accent_raw = token("accent")
 		.or_else(|| token("borderAccent"))
 		.unwrap_or(foreground);
@@ -1443,7 +1484,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let legible = |c: Rgb8| {
 		[background, page, pop]
 			.into_iter()
-			.fold(c, |c, on| correct(c, on, &[], 4.5))
+			.fold(c, |c, on| correct(c, on, 4.5))
 	};
 	let muted = token("muted").map_or_else(|| mix(ink, background, 0.5), tame);
 	let dim = token("dim").map_or_else(|| mix(ink, background, 0.7), tame);
@@ -1480,7 +1521,7 @@ fn derive(json: &Json) -> (bool, Variant) {
 		tones,
 		accent,
 		accent_ink: readable(accent, 4.5),
-		accent_fill: correct(accent, Rgb8::WHITE, &[], 4.5),
+		accent_fill: correct(accent, Rgb8::WHITE, 4.5),
 		grad: [readable(second, 3.0), accent],
 		wash: [accent, second],
 		status,
@@ -1527,7 +1568,7 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 		Some(
 			grounds
 				.iter()
-				.fold(color, |c, &on| correct(c, on, &[], min)),
+				.fold(color, |c, &on| correct(c, on, min)),
 		)
 	})
 }
@@ -1571,7 +1612,7 @@ fn grow_ansi(
 			})
 			.unwrap_or_else(|| lch(base_l, base_c, hue))
 	})
-	.map(|c| correct(c, background, &[], 3.0));
+	.map(|c| correct(c, background, 3.0));
 	let mut ansi = [Rgb8::BLACK; 16];
 	for (i, &c) in normal.iter().enumerate() {
 		ansi[i + 1] = c;
@@ -1624,7 +1665,7 @@ impl Variant {
 		);
 		let mut out = vec![
 			("--live", c.live.to_string()),
-			("--live-fill", correct(c.live, Rgb8::WHITE, &[], 4.5).to_string()),
+			("--live-fill", correct(c.live, Rgb8::WHITE, 4.5).to_string()),
 			("--tn-page", c.page.to_string()),
 			("--tn-pop", c.pop.to_string()),
 			("--tn-sel", self.selection.to_string()),
@@ -1646,8 +1687,8 @@ impl Variant {
 			("--tn-grad-face", grad_face),
 			("--ok", ok.to_string()),
 			("--bad", bad.to_string()),
-			("--ok-fill", correct(ok, Rgb8::WHITE, &[], 4.5).to_string()),
-			("--bad-fill", correct(bad, Rgb8::WHITE, &[], 4.5).to_string()),
+			("--ok-fill", correct(ok, Rgb8::WHITE, 4.5).to_string()),
+			("--bad-fill", correct(bad, Rgb8::WHITE, 4.5).to_string()),
 			("--warn", warn.to_string()),
 			("--tv-bg", self.background.to_string()),
 			("--tv-fg", self.foreground.to_string()),
@@ -2103,7 +2144,7 @@ mod tests {
 				("--bad-fill", v.chrome.status[1]),
 				("--live-fill", v.chrome.live),
 			] {
-				let fill = correct(tone, Rgb8::WHITE, &[], 4.5);
+				let fill = correct(tone, Rgb8::WHITE, 4.5);
 				assert_eq!(tokens.iter().find(|(name, _)| *name == token).unwrap().1, fill.to_string(),);
 				assert!(fill.contrast(Rgb8::WHITE) >= 4.5, "{}: {token}", theme.name);
 			}

@@ -1,6 +1,6 @@
 //! Appearance preferences: the color scheme, the window's material and
-//! density, contrast correction, motion, the text cursor and how program
-//! surfaces read (headings, diffs, the composer).
+//! density, motion, the text cursor and how program surfaces read
+//! (headings, diffs, the composer).
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
@@ -254,48 +254,6 @@ impl ComposerText {
 		match self {
 			Self::Plain => Self::Markdown,
 			Self::Markdown => Self::Plain,
-		}
-	}
-}
-
-/// Automatic contrast correction: programs' text colors that read too
-/// faintly on their background are relit until they pass WCAG AA.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Contrast {
-	/// On light themes, where TUIs designed for dark backgrounds wash out.
-	#[default]
-	Light,
-	/// On every theme.
-	Always,
-	/// Never: colors as the program sent them.
-	Off,
-}
-
-impl Contrast {
-	/// The next choice in the palette's cycle: light → always → off.
-	pub const fn next(self) -> Self {
-		match self {
-			Self::Light => Self::Always,
-			Self::Always => Self::Off,
-			Self::Off => Self::Light,
-		}
-	}
-
-	/// Label for the palette.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Light => "Light themes",
-			Self::Always => "Always",
-			Self::Off => "Off",
-		}
-	}
-
-	/// Whether correction applies with a dark or light theme.
-	pub const fn applies(self, dark: bool) -> bool {
-		match self {
-			Self::Light => !dark,
-			Self::Always => true,
-			Self::Off => false,
 		}
 	}
 }

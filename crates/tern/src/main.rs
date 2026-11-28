@@ -249,6 +249,7 @@ fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		Some("whoami") => stencil_tern::daemon::whoami(),
+		Some("themes") => stencil_tern::themes::main(),
 		#[cfg(all(unix, hosts))]
 		Some("ssh") => stencil_tern::ssh::main(),
 		#[cfg(hosts)]
@@ -365,7 +366,10 @@ fn trace(command: Option<&str>) {
 		Some(stencil_tern::crash::COMMAND) => {
 			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
 		},
-		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
+		Some(command)
+			if matches!(command, "whoami" | "themes")
+				|| stencil_tern::daemon::cli::handles(command) =>
+		{
 			init(config("tern").without_file());
 		},
 		_ => {},
@@ -481,6 +485,7 @@ fn is_command_line(command: &str) -> bool {
 			| "remote"
 			| "web"
 			| "whoami"
+			| "themes"
 			| "cloud"
 			| "acp"
 			| "ask"

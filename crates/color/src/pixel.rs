@@ -259,9 +259,8 @@ mod tests {
 		for gray in [0x161616, 0x808080, 0xfafafa].map(Rgb8::from_u32) {
 			assert_eq!(Rgb8::from_oklch(gray.to_oklch()), gray);
 		}
-		// Out-of-gamut chroma is reduced, not clipped per channel.
-		let wide = Rgb8::from_oklch(crate::Oklch([0.7, 0.4, 150.0]));
-		assert!(wide.g() > wide.r() && wide.g() > wide.b());
+		// Out-of-gamut chroma is reduced, not clipped per channel (#00d600).
+		assert_eq!(Rgb8::from_oklch(crate::Oklch([0.7, 0.4, 150.0])), Rgb8::from_u32(0x00c248));
 	}
 
 	#[test]

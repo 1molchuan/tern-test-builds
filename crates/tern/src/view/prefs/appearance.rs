@@ -63,10 +63,10 @@ use super::{
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
-		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material,
-		PaneHeaders, PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
-		WEIGHT_RANGE, WelcomeIntro,
+		ComposerText, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
+		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material, PaneHeaders,
+		PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
+		WelcomeIntro,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -181,15 +181,6 @@ pub fn build(app: &mut Tern) {
 	if cfg!(target_os = "macos") {
 		thicken(app, sec);
 	}
-	segmented(
-		app,
-		sec,
-		"Contrast correction",
-		"Relights program text that reads too faintly on its background, to WCAG AA.",
-		&[(Contrast::Light, "Light themes"), (Contrast::Always, "Always"), (Contrast::Off, "Off")],
-		|s| s.contrast,
-		|s, v| s.contrast = v,
-	);
 	switch(
 		app,
 		sec,
