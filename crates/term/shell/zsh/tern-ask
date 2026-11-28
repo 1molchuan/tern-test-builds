@@ -1,0 +1,77 @@
+# A line that starts with `?` asks omp instead of running (`tern ask`, see
+# crates/tern/src/ask.rs). Sourced by kitty-integration when the pane names
+# Tern's executable (TERN_EXE).
+#
+# Enter on such a line keeps it on screen as typed, in PREDISPLAY, and hands
+# zsh an empty line: nothing parses, globs or runs, and it goes to history as
+# typed. The next precmd (_ksi_precmd) then asks omp as the command the line
+# stands for, between the marks of a command's start and end, so the
+# exchange is that command's output and the prompt after it comes as after
+# any command. A command the user takes from the answer comes back on fd 3
+# and becomes the next prompt's line (`print -z`). The line keeps the status
+# the last command left, as an empty one would; omp hears that command and
+# its status.
+#
+# Enter is taken over at the first prompt, once the user's startup files have
+# bound it (zsh-autosuggestions, zsh-syntax-highlighting): every other line
+# goes to the accept-line it had.
+
+[[ -o interactive && -n ${TERN_EXE-} ]] || 'builtin' 'return' 0
+
+# Aliases are off until the end of this file, so that none of the user's
+# rewrites it as zsh reads it, and then as they were.
+'builtin' 'typeset' -g _tern_ask_aliases=${options[aliases]}
+'builtin' 'setopt' no_aliases
+
+# The last command that ran, which a question may be about.
+'builtin' 'typeset' -g _tern_ask_last=''
+
+# Enter: a `?` line is held for the next precmd; any other goes on.
+_tern_ask_accept() {
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
+	if [[ $BUFFER != [[:space:]]#'?'* ]]; then
+		'builtin' 'zle' _tern_ask_orig -- "$@"
+		'builtin' 'return'
+	fi
+	'builtin' 'typeset' -g _tern_ask_line=$BUFFER
+	'builtin' 'print' -rs -- "$BUFFER"
+	PREDISPLAY+=$BUFFER
+	BUFFER=''
+	POSTDISPLAY=''
+	region_highlight=()
+	'builtin' 'zle' .accept-line
+}
+
+# Asks omp the held line as the command it stands for; $1 is the status the
+# last command left. Returns tern ask's status, the command's.
+_tern_ask() {
+	'builtin' 'local' line=$_tern_ask_line cmd
+	'builtin' 'unset' _tern_ask_line
+	_ksi_preexec "$line"
+	'builtin' 'local' -a args
+	args=(ask --shell zsh --status "$1" --out /dev/fd/3)
+	[[ -z $_tern_ask_last ]] || args+=(--last "$_tern_ask_last")
+	cmd=$(command "$TERN_EXE" "${args[@]}" -- "${line#*\?}" 3>&1 1>/dev/tty 2>&1)
+	'builtin' 'local' -i ret=$?
+	[[ -z $cmd ]] || 'builtin' 'print' -rz -- "$cmd"
+	'builtin' 'return' ret
+}
+
+_tern_ask_preexec() {
+	'builtin' 'typeset' -g _tern_ask_last=$1
+}
+
+# Takes over Enter at the first prompt, once the startup files have bound it.
+_tern_ask_install() {
+	'builtin' 'emulate' -L zsh -o no_aliases
+	precmd_functions=(${precmd_functions:#_tern_ask_install})
+	'builtin' 'unfunction' _tern_ask_install
+	'builtin' 'zle' -A accept-line _tern_ask_orig
+	'builtin' 'zle' -N accept-line _tern_ask_accept
+}
+
+'builtin' 'typeset' -ga precmd_functions preexec_functions
+precmd_functions=(${precmd_functions:#_tern_ask_install} _tern_ask_install)
+preexec_functions=(${preexec_functions:#_tern_ask_preexec} _tern_ask_preexec)
+options[aliases]=$_tern_ask_aliases
+'builtin' 'unset' _tern_ask_aliases

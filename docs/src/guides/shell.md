@@ -41,7 +41,31 @@ Every integrated shell reports, besides the marks:
 
 It also wraps `ssh` to carry Tern's terminfo entry to the host, and, while
 agent CLIs open as ACP chats, `claude`, `codex` and `copilot`. `tern`'s own
-command line completes through the Tern that started the shell.
+command line completes through the Tern that started the shell. In zsh, a
+line that starts with `?` asks omp ([below](#asking-omp-with-)).
+
+### Asking omp with `?`
+
+In zsh, a line that starts with `?` is a question for omp rather than a
+command: `? find the biggest files here`, `? why did that fail`. Enter
+leaves the line on screen as you typed it and runs nothing; the answer
+comes as that line's output, in the pane:
+
+- omp's thoughts stream in italics, then fold to *Thought for 1.2s*;
+- a question omp needs answered shows in bold, with a field for your
+  answer under it;
+- an answer shows in bold, and that's the end of it;
+- a command omp proposes shows in a card with what it does. Enter (or
+  **Use**) puts it on your next prompt in place of the `?` line, to run or
+  edit; type what to change instead and Enter, and omp proposes again.
+  Escape leaves without it.
+
+`?` alone asks for the question in the pane. omp sees the directory, the
+shell, and the last command you ran with its exit status; it may read and
+search files there, but runs nothing. It uses the `@smol` model with low
+thinking: set `TERN_ASK_MODEL` and `TERN_ASK_THINKING` to change them. The
+same exchange is `tern ask QUESTION` in any shell, which prints a command
+you take rather than placing it on the prompt.
 
 ### nushell
 

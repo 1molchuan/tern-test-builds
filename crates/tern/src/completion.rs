@@ -462,6 +462,24 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd {
 		flags: &[
+			valued("--model", "with this model", Arg::Text),
+			valued(
+				"--thinking",
+				"at this thinking level",
+				Arg::Words(&[
+					("off", "no thinking"),
+					("minimal", "the least"),
+					("low", "a little (the default)"),
+					("medium", "some"),
+					("high", "a lot"),
+				]),
+			),
+		],
+		rest: Some(Arg::Text),
+		..cmd("ask", "ask omp a question in this pane (what a ? line runs)")
+	},
+	Cmd {
+		flags: &[
 			valued("--socket", "listen on this socket", Arg::Path),
 			flag("--login", "start it in the background unless it runs"),
 		],

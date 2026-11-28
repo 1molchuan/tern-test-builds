@@ -29,6 +29,7 @@ authors = ["Stencil Labs, Inc."]
 stencil-acp = { path = "crates/acp" }
 stencil-acpchat = { path = "crates/acpchat" }
 stencil-app = { path = "crates/app" }
+stencil-ask = { path = "crates/ask" }
 stencil-board = { path = "crates/board" }
 stencil-cache = { path = "crates/cache" }
 stencil-hash = { path = "crates/hash" }

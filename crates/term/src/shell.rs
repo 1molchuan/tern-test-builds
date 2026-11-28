@@ -198,6 +198,7 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/native-prompt-icons", ZSH_NATIVE_PROMPT_ICONS),
 	("zsh/native-prompt-segments", ZSH_NATIVE_PROMPT_SEGMENTS),
 	("zsh/tern-complete", include_str!("../shell/zsh/tern-complete")),
+	("zsh/tern-ask", include_str!("../shell/zsh/tern-ask")),
 	("bash/kitty.bash", BASH),
 	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
 	// Read by kitty.bash when the flags ask for a preset's native prompt.
@@ -1623,6 +1624,56 @@ mod tests {
 		);
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn zsh_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("zsh-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		// A stand-in for `tern ask`: it records its arguments and hands back
+		// a command through `--out`, as the real one does once one is taken.
+		let stub = home.join("tern");
+		let asked = home.join("asked");
+		fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && \
+				 printf 'echo TAKEN_$((6*7))' > \"$2\"; shift; done\n",
+				asked.display()
+			),
+		)
+		.expect("write stub");
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+		}
+		fs::write(home.join(".zshenv"), format!("export TERN_EXE='{}'\n", stub.display()))
+			.expect("write .zshenv");
+		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
+		// The question has a quote and a glob: zsh must parse and run none of
+		// it. Enter on the next prompt runs the command handed back.
+		let input = "false\n? what's in *.rs\n\nfc -ln 1 | sed 's/^/H:/'\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		let args = fs::read_to_string(&asked).unwrap_or_default();
+		assert_eq!(
+			args, "ask|--shell|zsh|--status|1|--out|/dev/fd/3|--last|false|--| what's in *.rs|",
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline=\\?\\ what\\'s\\ in\\ \\*.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(!output.contains("unmatched"), "zsh parsed the question:\n{output:?}");
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
 	}
 

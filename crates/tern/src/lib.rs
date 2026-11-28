@@ -51,6 +51,8 @@
 pub mod account;
 #[cfg(desktop)]
 pub mod acp;
+#[cfg(desktop)]
+pub mod ask;
 #[cfg(native)]
 pub mod activity;
 #[cfg(desktop)]

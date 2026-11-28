@@ -7441,6 +7441,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-ask"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "serde_json",
+ "stencil-thread",
+ "tern-sdk",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "stencil-board"
 version = "0.1.0"
 dependencies = [
@@ -8758,6 +8770,7 @@ dependencies = [
  "smallvec",
  "stencil-acp",
  "stencil-acpchat",
+ "stencil-ask",
  "stencil-board",
  "stencil-canvas",
  "stencil-carly",

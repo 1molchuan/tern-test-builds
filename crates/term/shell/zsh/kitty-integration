@@ -16,7 +16,8 @@
 # host (see ../ssh/ssh.sh), unless the user's own .zshenv defined one.
 #
 # `tern`'s command line completes through the Tern that started the shell,
-# which names itself in TERN_EXE (see _ksi_tern).
+# which names itself in TERN_EXE (see _ksi_tern), and a line that starts with
+# `?` asks omp through it (see tern-ask).
 #
 # The marks that belong to the prompt are put into PS1 and PS2, and are put
 # there again before every prompt: zsh reads its startup files after this, and
@@ -367,6 +368,8 @@ _ksi_precmd() {
 	'builtin' 'local' -i code=$?
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
+	# A `?` line asks omp now, as the command it stands for (see tern-ask).
+	(( ! ${+_tern_ask_line} )) || { _tern_ask $code; code=$? }
 	[[ -z ${_ksi_path_prepend-} ]] || _ksi_path_first
 	# `tern` completes through _ksi_tern once compinit has run (at any prompt:
 	# a plugin manager may run it late, or again), unless something else
@@ -498,6 +501,9 @@ if [[ -n ${TERN_ACP-} ]]; then
 	'builtin' 'unset' '_ksi_cli'
 fi
 
+# A line that starts with `?` asks omp: see tern-ask, next to this file.
+[[ -z ${TERN_EXE-} || ! -r "${${(%):-%x}:A:h}/tern-ask" ]] ||
+	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-ask"
 # Tab opens Tern's native completion list: see tern-complete, next to this file.
 [[ ${TERN_COMPLETE-} != 1 || ! -r "${${(%):-%x}:A:h}/tern-complete" ]] ||
 	'builtin' 'source' '--' "${${(%):-%x}:A:h}/tern-complete"

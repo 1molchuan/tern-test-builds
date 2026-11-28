@@ -256,6 +256,8 @@ fn main() -> ExitCode {
 		#[cfg(hosts)]
 		Some("acp") => stencil_tern::acp::main(),
 		#[cfg(hosts)]
+		Some("ask") => stencil_tern::ask::main(),
+		#[cfg(hosts)]
 		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(hosts)]
 		Some("__complete") => stencil_tern::completion::main(),
@@ -328,8 +330,9 @@ fn main() -> ExitCode {
 /// The daemon logs to `tern-daemon.log`, `tern remote serve` and
 /// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
 /// operator's lines, which they print themselves, included), the PAM helper
-/// `tern remote login` to `tern-login.log`, `tern acp` (whose chat owns the
-/// terminal) to `tern-acp.log` alone, the tray helper `tern tray` to
+/// `tern remote login` to `tern-login.log`, `tern acp` and `tern ask` (whose
+/// chat and answer own the terminal) to `tern-acp.log` and `tern-ask.log`
+/// alone, the tray helper `tern tray` to
 /// `tern-tray.log`, `tern sandbox` (a pane's launcher)
 /// nowhere; the other remote tools and the
 /// scripting commands to standard error only. The window and the runtime's
@@ -349,8 +352,10 @@ fn trace(command: Option<&str>) {
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		Some(stencil_tern::tray::COMMAND) => init(config(stencil_tern::tray::LOG)),
 		Some("cloud" | "ssh") => init(config("tern").without_file()),
-		// The chat owns the terminal: its diagnostics go to the file only.
+		// The chat (an answer) owns the terminal: its diagnostics go to the
+		// file only.
 		Some("acp") => init(config("tern-acp").without_stderr()),
+		Some("ask") => init(config("tern-ask").without_stderr()),
 		// A pane's sandbox launcher prints only its own messages on the pane;
 		// its siblings of every pane would share one log file.
 		Some("sandbox") => {},
@@ -478,6 +483,7 @@ fn is_command_line(command: &str) -> bool {
 			| "whoami"
 			| "cloud"
 			| "acp"
+			| "ask"
 			| "sandbox"
 			| "tray"
 			| "shot"
