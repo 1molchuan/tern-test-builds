@@ -182,7 +182,7 @@ Use the plain colors for text, icons, rings and tints (`rgb(from var(--ok) r g b
 | `--r-ctl` | Radius for controls (buttons, fields). | `8px` | stable |
 | `--r-card` | Radius for cards. | `12px` | stable |
 | `--r-panel` | Radius for panels and sheets. | `16px` | stable |
-| `--sans` | UI font stack. | `'Geist', -apple-system, 'SF Pro Text', system-ui, sans-serif` | stable |
+| `--sans` | UI font stack (Settings › Appearance › UI font). | macOS: `system-ui, 'Geist', sans-serif`; elsewhere: `'Geist', -apple-system, 'SF Pro Text', system-ui, sans-serif` | stable |
 | `--mono` | Monospace stack. | `'Ioskeley Mono Term', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, monospace` | stable |
 | `--hand` | Handwritten stack. | `'Excalifont', 'Bradley Hand', 'Segoe Print', cursive` | stable |
 | `--ease` | General easing. | `cubic-bezier(0.2, 0.7, 0.2, 1)` | stable |

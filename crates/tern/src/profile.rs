@@ -177,9 +177,12 @@ pub fn font_family(typed: &str) -> String {
 	font_list(typed, FONT_FAMILY)
 }
 
-/// The kit's built-in interface face (`--sans`, `stencil-kit`'s
-/// `theme.css`): the UI Font setting's fallback.
-pub const SANS_FAMILY: &str = "\"Geist\", -apple-system, \"SF Pro Text\", system-ui, sans-serif";
+/// The UI font setting's fallback: the system interface face on macOS, Geist elsewhere.
+pub const SANS_FAMILY: &str = if cfg!(target_os = "macos") {
+	"system-ui, \"Geist\", sans-serif"
+} else {
+	"\"Geist\", -apple-system, \"SF Pro Text\", system-ui, sans-serif"
+};
 
 /// The kit's built-in monospace face (`--mono`, `theme.css`): the Code font
 /// setting's fallback.
