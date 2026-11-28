@@ -54,7 +54,7 @@
 		flex: none;
 		margin-left: auto;
 		padding-left: 8px;
-		font: 12px/1 var(--tv-font, var(--mono));
+		font: 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
@@ -240,8 +240,8 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font-family: var(--tv-font, var(--mono));
-		font-size: 12.5px;
+		font-family: var(--sans);
+		font-size: 13px;
 		color: var(--t2);
 	}
 	.sf-trace-detail {

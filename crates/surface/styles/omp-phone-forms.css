@@ -20,16 +20,16 @@ html.tn-phone {
 	.sf-prefs > .pf.ph.sheet {
 		position: relative;
 		overflow: hidden;
-		border-radius: var(--ph-sheet-r, 40px) var(--ph-sheet-r, 40px) 0 0;
+		border-radius: var(--ph-sheet-r);
 		background-color: var(--panel);
 		box-shadow:
-			0 0 0 1px var(--l2),
-			0 -18px 50px -18px rgba(0, 0, 0, 0.5),
+			0 0 0 0.5px var(--pop-edge),
+			0 -16px 48px -16px rgba(0, 0, 0, 0.45),
 			inset 0 1px 0 var(--glass-hi);
 		transform: translateY(var(--ph-dy, 0px));
-		transition: transform 0.5s var(--ph-spring, spring(500ms, 0.15));
+		transition: transform 0.5s var(--ph-spring);
 		&.on {
-			animation: ph-rise 0.5s var(--ph-spring, spring(500ms, 0.15));
+			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.ph-held {
 			transition: none;
@@ -48,11 +48,11 @@ html.tn-phone {
 			top: 6px;
 			left: 50%;
 			z-index: 12;
-			width: 36px;
-			height: 5px;
+			width: var(--ph-grab-w);
+			height: var(--ph-grab-h);
 			margin-left: -18px;
 			border-radius: 999px;
-			background: var(--l4);
+			background: var(--ph-grab-bg);
 		}
 		/* the head: the title and Done */
 		.pf-nav {
@@ -105,23 +105,26 @@ html.tn-phone {
 			&:is(.ph-on, .has-field) {
 				display: flex;
 			}
-			:is(.q, .pf-field) {
+			& :is(.q, .pf-field) {
 				font-size: 15px;
 			}
 		}
-		/* the pages: labelled chips that scroll sideways, fading at the edge */
-		.pf-groups {
+		/* the pages: labelled chips that scroll sideways, fading at the edge
+		   (scoped under .pf-nav to outrank the kit's sheet strip) */
+		.pf-nav .pf-groups {
 			flex-direction: row;
 			flex-wrap: nowrap;
 			align-items: center;
 			gap: 8px;
 			height: auto;
+			align-self: stretch;
+			margin: 0;
 			padding: 2px 16px 12px;
 			overflow-x: auto;
 			scrollbar-width: none;
 			mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
 		}
-		.pf-group {
+		.pf-nav .pf-groups .pf-group {
 			flex: none;
 			&:not(:first-child) {
 				margin-left: 0;
@@ -134,11 +137,12 @@ html.tn-phone {
 		.nav-head {
 			display: none;
 		}
-		.pf-items {
+		.pf-nav .pf-items {
 			flex-direction: row;
 			gap: 8px;
 		}
-		.pf-nav .nav-row {
+		.pf-nav .pf-groups .pf-group .pf-items > .nav-row {
+			flex: none;
 			width: auto;
 			height: 40px;
 			gap: 6px;
@@ -150,9 +154,11 @@ html.tn-phone {
 			> .ico {
 				display: none;
 			}
+			/* the label sizes the chip (a page with no icon is its label) */
 			> .lbl,
 			.pf-txt {
-				display: flex;
+				display: block;
+				flex: none;
 				font: 500 15px/1 var(--sans);
 			}
 			.pf-sub,
@@ -306,7 +312,7 @@ html.tn-phone {
 			white-space: normal;
 			overflow-wrap: anywhere;
 			text-align: right;
-			font: 13.5px/1.35 var(--tv-font, var(--mono));
+			font: 13px/1.35 var(--sans);
 			color: var(--accent);
 			background-color: transparent;
 			box-shadow: none;
@@ -327,14 +333,14 @@ html.tn-phone {
 			padding: 0;
 			border: 0;
 			background-color: transparent;
-			font: 13.5px/1.3 var(--sans);
+			font: 13px/1.3 var(--sans);
 			color: var(--t3);
 			.ph-more-v {
 				min-width: 0;
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
-				font-family: var(--tv-font, var(--mono));
+				font-family: var(--sans);
 			}
 			.ph-more-n {
 				flex: none;
@@ -500,8 +506,8 @@ html.tn-phone {
 		padding: 0 0 calc(var(--tn-home) * 0.4);
 		border-radius: 28px 28px 0 0;
 		box-shadow:
-			0 0 0 1px var(--l2),
-			0 -18px 40px -20px rgba(0, 0, 0, 0.55),
+			0 0 0 0.5px var(--pop-edge),
+			0 -12px 36px -12px rgba(0, 0, 0, 0.5),
 			inset 0 1px 0 var(--glass-hi);
 		> .sf-col[data-role='omp.hook-input.head'] {
 			gap: 6px;
@@ -525,7 +531,8 @@ html.tn-phone {
 			border-radius: 999px;
 			background-color: rgb(from var(--accent) r g b / 14%);
 			.sf-elapsed {
-				font: 13px/1 var(--tv-font, var(--mono));
+				font: 13px/1 var(--sans);
+				font-variant-numeric: tabular-nums;
 				color: var(--accent);
 			}
 		}
@@ -638,7 +645,7 @@ html.tn-phone {
 		margin: 0;
 		border-radius: 28px 28px 0 0;
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			inset 0 1px 0 var(--glass-hi);
 	}
 	.sf-prefs .pf-editor > .sf-col .sf-col[data-role='omp.overlay.hook-editor'] {
@@ -674,7 +681,7 @@ html.tn-phone {
 			color: var(--t1);
 		}
 		.sf-text[data-role='omp.hook-editor.detail'] {
-			font: 13px/1.45 var(--tv-font, var(--mono));
+			font: 13px/1.45 var(--sans);
 		}
 		&.ph-files .sf-text[data-role='omp.hook-editor.detail'] {
 			display: none;
@@ -697,7 +704,7 @@ html.tn-phone {
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
-			font: 13px/1.3 var(--tv-font, var(--mono));
+			font: 13px/1.3 var(--sans);
 			color: var(--t2);
 		}
 		.ph-staged-tg {
@@ -710,7 +717,7 @@ html.tn-phone {
 			border: 0;
 			border-radius: 10px;
 			background-color: transparent;
-			font: 13px/1 var(--tv-font, var(--mono));
+			font: 13px/1 var(--sans);
 			color: var(--accent);
 			.ico {
 				width: 12px;
@@ -727,7 +734,7 @@ html.tn-phone {
 			padding: 0 0 10px;
 			white-space: pre-line;
 			overflow-wrap: anywhere;
-			font: 12.5px/1.5 var(--tv-font, var(--mono));
+			font: 13px/1.5 var(--sans);
 			color: var(--t3);
 		}
 		&.ph-open .ph-staged-all {
@@ -738,7 +745,7 @@ html.tn-phone {
 			order: 2;
 			align-self: flex-end;
 			padding: 10px 20px 0;
-			font: 12.5px/1 var(--tv-font, var(--mono));
+			font: 13px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t4);
 			&.warn {
@@ -784,7 +791,7 @@ html.tn-phone {
 			border: 0;
 			border-radius: 12px;
 			background-color: var(--l1);
-			font: 13.5px/1 var(--tv-font, var(--mono));
+			font: 13px/1 var(--sans);
 			color: var(--t1);
 		}
 		/* the actions are the head: Cancel left, Submit right; Open in editor gone */

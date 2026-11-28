@@ -10,6 +10,14 @@
 	display: block;
 	min-width: 0;
 
+	/* a frame narrower than the column (`.fit`): the node is as wide as the frame, so the
+	   caption's Visit ends at the frame's edge, not the column's */
+	&:has(> .sf-web-box.fit) {
+		display: grid;
+		grid-template-columns: minmax(0, auto);
+		justify-content: start;
+	}
+
 	& .sf-web-box {
 		position: relative;
 		display: block;
@@ -133,6 +141,8 @@
 	}
 
 	& .sf-web-cap {
+		/* adds nothing to the frame's width; stretches across it */
+		contain: inline-size;
 		display: flex;
 		align-items: baseline;
 		gap: 6px;
@@ -169,6 +179,10 @@
 	& .sf-web-err {
 		flex: 0 1 auto;
 		color: var(--bad);
+	}
+	/* the card in the frame already says why: the caption doesn't say it again */
+	&.failed:not(.still) .sf-web-cap .sf-web-err {
+		display: none;
 	}
 	& .sf-web-visit {
 		flex: none;

@@ -1,8 +1,8 @@
 # Designing Views
 
 Tern's own views (omp's sessions, the git block, settings, the pickers)
-share one look: a calm desktop app drawn with Geist precision. Sans text for
-people and mono for machine strings, quiet grays, hairlines instead of
+share one look: a calm desktop app drawn with Geist precision. Geist for
+interface text, identifiers in tabular figures, mono only for code, quiet grays, hairlines instead of
 borders, color only where it means something, one primary action on screen,
 and every state designed. The kinds in [Elements](../elements/index.md) draw
 that look for you. A view built from them, following the rules on this page,
@@ -15,16 +15,16 @@ Luau equivalent; the Rust, Python and Go SDKs name the same props, and each
 SDK ships a `dashboard` example that puts every recipe below together.
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.light.png" srcset="../figures/guides-design-dashboard.light.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, mono versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.dark.png" srcset="../figures/guides-design-dashboard.dark.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, mono versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.light.png" srcset="../figures/guides-design-dashboard.light.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, tabular versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/guides-design-dashboard.dark.png" srcset="../figures/guides-design-dashboard.dark.png 2x" alt="A Deploys page in sans text: a head row with the title Deploys, the muted meta prod · eu-west-1 · updated 2 min ago, Canary running and Connected badges and a Refresh button with an R keycap; a flat strip of four stats (Services 6, Error rate 0.42% in amber, p95 latency 182 ms, Awaiting promotion 2 in violet) divided by hairlines; underline tabs Services 6, Deploys 41, Alerts 2 and Config; under them a muted note and a segmented All / Needs attention filter over a full-width table of six services with status dots, colored state words, tabular versions, latencies and error rates and sparklines, the canary search selected; beside the table a card for search with a gradient Promote button with a P keycap in its head, key/value facts and small Logs, Restart and red-tinted Roll back buttons; a key legend along the bottom">
 <figcaption>A page, not a pile of cards: head row, stats strip, tabs, and a table beside the selected service's card. No stylesheet.</figcaption>
 </figure>
 
 ## The rules
 
 1. **Open apps in sans.** `font: "sans"` on the surface (or the block)
-   draws text in the UI face; machine strings stay mono through span
-   tokens and column flags. ([Typography](#typography))
+   draws text in the UI face; identifiers keep tabular figures through span
+   tokens and column flags, and only code draws mono. ([Typography](#typography))
 2. **Build a page, not a pile of cards.** A head row, a stats strip, tabs
    between views, and in each view its table at full width beside the
    selected item's card. Cards hold one object each; never a table, a
@@ -158,7 +158,7 @@ dock         key legend (and a confirm strip while one is open)
 
 ## Typography
 
-**Sans for people, mono for machine strings.** A program's surface draws in
+**Sans for the interface, mono for code.** A program's surface draws in
 the terminal's mono face by default, which suits output that lives among
 shell output. An app (a `screen` surface, a session, a dashboard, a form)
 opens in the UI face instead:
@@ -176,12 +176,12 @@ tern.block.define("deploys", {
 ```
 
 In a sans surface ([`font`](../protocol/surfaces.md#open-and-close)) text is
-13px Geist, and what a person would copy stays mono:
+13px Geist, identifiers included; only code and terminal output draw mono:
 
-- span tokens `mono`, `num`, `path`, `code` and `key` draw in mono at 12.5px:
-  ids, hashes, versions, sizes, times, `+12 −3`;
-- a table column with `mono: true` draws its cells in mono;
-- `code`, `diff`, `ansi`, `json`, `kbd`, `editor` and `input` stay mono.
+- span tokens `mono`, `num`, `path` and `key` stay in Geist, `mono` and `num`
+  with tabular figures: ids, hashes, versions, sizes, times, `+12 −3`;
+- a table column with `mono: true` draws its cells with tabular figures;
+- the `code` token and `code`, `diff`, `ansi`, `json`, `editor` and `input` draw mono.
 
 **The page's name** takes the `title` token: Geist 15px a weight step up,
 for the head row only. Headings inside the page are a card's `head` or a
@@ -238,7 +238,7 @@ Two tiers, as in macOS:
 | Tier | Where | Controls | Text |
 | --- | --- | --- | --- |
 | Chrome | The head row, toolbars, the dock, forms, dialogs, confirm strips | `md` buttons (28px), segmented tabs (28px) | 13px |
-| Content | Tables, lists, trees, rows, a detail card | `sm` buttons (22px), badges (18px), dots, sparklines | 12.5–13px, mono at 12.5px |
+| Content | Tables, lists, trees, rows, a detail card | `sm` buttons (22px), badges (18px), dots, sparklines | 12.5–13px, code mono at 12.5px |
 
 - Space with `gap` (`xs` 2px, `sm` 6px, `md` 10px, `lg` 16px), never
   margins. `main` already spaces its top-level nodes 16px apart: the head
@@ -1203,7 +1203,7 @@ tiles, units and the rest in `sub`.
 
 **Mono everywhere.** The surface opened without `font`, so labels, heads and
 prose read like terminal output. After: `font: "sans"`, and `mono: true` or
-the `mono` token on what is a machine string.
+the `mono` token (tabular figures) on what is an identifier.
 
 **Hand-made colors.** `.ok`, `.warn`, `.bad` and `.acc` classes over
 `--sf-c-*` variables. After: the `success`, `warning`, `error` and `accent`
@@ -1217,7 +1217,7 @@ After: nothing; Tern shows the hand on everything clickable.
 Before you ship a view, check:
 
 - [ ] An app opens with `font: "sans"`; ids, versions, paths, sizes and times
-      are mono (`mono` column, `mono`/`path` tokens); numbers in `kv` and
+      take tabular figures (`mono` column, `mono`/`path` tokens); numbers in `kv` and
       text take `mono`, not `num`.
 - [ ] The page reads from the top: a head row (the name in the `title`
       token, muted meta, badges and global controls at the right), then at

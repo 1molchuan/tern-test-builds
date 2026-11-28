@@ -71,7 +71,7 @@
 		border-radius: 999px;
 		background: var(--chip-bg);
 		color: var(--t2);
-		font: 500 10.5px/17px var(--tv-font, var(--mono));
+		font: 500 11px/17px var(--sans);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
 	}
@@ -112,12 +112,9 @@
 		padding: 5px;
 		border-radius: var(--r-card);
 		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 16px 40px -14px rgba(0, 0, 0, 0.28),
-			0 2px 6px -2px rgba(0, 0, 0, 0.08);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		animation: sf-nav-pop 0.2s var(--out);
 		transform-origin: 24px 0;
 	}
@@ -164,7 +161,7 @@
 			margin-left: auto;
 			padding-left: 16px;
 			color: var(--t3);
-			font: 400 11.5px/1 var(--tv-font, var(--mono));
+			font: 400 12px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 		}
 	}
@@ -257,8 +254,9 @@
 }
 [data-theme='dark'] .sf-nav[data-variant='pills'] .sf-nav-item.on {
 	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
+		0 0 0 0.5px var(--pop-edge),
+		0 1px 2px rgb(0 0 0 / 30%);
+	-stencil-rim: var(--rim);
 }
 
 /* ---------- links: text over a hairline, an accent underline sliding to the active link */

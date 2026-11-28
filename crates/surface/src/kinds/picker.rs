@@ -142,7 +142,8 @@ const LABEL_MIN: f32 = 260.0;
 /// than [`LABEL_MIN`] ([`PickerState::lines`]): past it the columns stay
 /// and tags that do not fit drop.
 const LABEL_MAX: f32 = 400.0;
-/// Width (px) of one cell of a fact's 12px mono text.
+/// Width (px) a fact's 12px sans text takes per cell: a tabular figure's
+/// advance, which bounds its letters too.
 const FACT_CH: f32 = 7.3;
 /// Widest (px) a `text` column grows to fit its values.
 const TEXT_MAX: f32 = 320.0;
@@ -512,8 +513,19 @@ impl Item {
 			.str("icon")
 			.and_then(icons::named)
 			.or_else(|| p.str("role").and_then(icons::for_role));
+		// omp names a model's provider twice (`meta: "anthropic"`, `right:
+		// "Anthropic"`): the row shows it once.
+		let label_text = text::plain(&p.text("label"));
 		let facts = p.obj("facts").map_or_default(|f| {
+			let right = f.str("right");
 			f.0.iter()
+				.filter(|(k, v)| {
+					k.as_str() != "meta"
+						|| v.as_str().is_none_or(|m| {
+							!right.is_some_and(|r| r.eq_ignore_ascii_case(m))
+								&& !label_text.eq_ignore_ascii_case(m)
+						})
+				})
 				.map(|(k, v)| {
 					(
 						k.clone(),
@@ -529,7 +541,7 @@ impl Item {
 			.filter_map(|b| {
 				let b = Props(b.as_object()?);
 				Some((
-					b.str("text")?.to_owned(),
+					sentence_case(b.str("text")?),
 					tone(b.get("tone")),
 					b.str("title").map(str::to_owned),
 				))
@@ -548,9 +560,10 @@ impl Item {
 				})
 			})
 			.collect();
+		let (label, detail) = sentence_label(p.text("label"), p.text("detail"));
 		Some((id, Self {
-			label: p.text("label"),
-			detail: p.text("detail"),
+			label,
+			detail,
 			icon,
 			mark: mark(p.get("mark")),
 			dot: tone(p.get("dot")),
@@ -572,6 +585,39 @@ impl Item {
 	fn fact(&self, col: &str) -> Option<&Fact> {
 		self.facts.iter().find(|(k, _)| k == col).map(|(_, v)| v)
 	}
+}
+
+/// An ALL CAPS id label (`DEFAULT`) in sentence case: when the detail
+/// repeats it (`Default`), the detail becomes the label and the row says
+/// it once; otherwise the label alone reads `Default`. Same length, so
+/// match ranges hold.
+fn sentence_label(label: Vec<Span>, detail: Vec<Span>) -> (Vec<Span>, Vec<Span>) {
+	let l = text::plain(&label);
+	if sentence_case(&l) == l {
+		return (label, detail);
+	}
+	if text::plain(&detail).eq_ignore_ascii_case(&l) {
+		return (detail, Vec::new());
+	}
+	(vec![Span::plain(&sentence_case(&l))], detail)
+}
+
+/// An ALL CAPS word (`TASK`, `DEFAULT`) in sentence case (`Task`); other
+/// text as it is.
+fn sentence_case(s: &str) -> String {
+	let caps = s.chars().count() >= 4
+		&& s.chars().any(|c| c.is_ascii_uppercase())
+		&& s
+			.chars()
+			.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
+	if !caps {
+		return s.to_owned();
+	}
+	let mut out = s.to_ascii_lowercase();
+	if let Some(first) = out.get_mut(..1) {
+		first.make_ascii_uppercase();
+	}
+	out
 }
 
 /// One shown row: an item or a group header.
@@ -1329,11 +1375,12 @@ fn marks_in(marks: &[Range<usize>], win: Range<usize>) -> Vec<Range<usize>> {
 /// A plain span (no token, effect or link).
 fn plain(t: &str) -> Span {
 	Span {
-		t:    t.to_owned(),
-		s:    String::new(),
-		fx:   String::new(),
-		href: None,
-		cite: Vec::new(),
+		t:     t.to_owned(),
+		s:     String::new(),
+		fx:    String::new(),
+		href:  None,
+		title: None,
+		cite:  Vec::new(),
 	}
 }
 
@@ -1487,6 +1534,13 @@ fn draw_entry<A: 'static>(
 		.or(item.title.as_deref());
 	set_attr_opt(ui, e, "title", title);
 
+	// A nested row outside a tree (a role's fallbacks): indented under its
+	// parent with a guide.
+	if cx.layout != Layout::Tree && item.depth > 0 {
+		ui.set_attr(e, "data-depth", item.depth.min(3).to_string());
+	} else {
+		ui.remove_attr(e, "data-depth");
+	}
 	// Tree guides and disclosure.
 	if cx.layout == Layout::Tree {
 		let guides = el(ui, e, Tag::Span, "pk-guides");
@@ -1539,7 +1593,9 @@ fn draw_entry<A: 'static>(
 	let txt = el(ui, e, Tag::Div, "pk-txt");
 	let l1 = el(ui, txt, Tag::Div, "pk-l1");
 	let label = el(ui, l1, Tag::Span, "pk-label");
-	ui.toggle_class(label, "mono", item.mono);
+	// omp's `mono` marks names and ids: interface text stays sans, with tabular
+	// figures
+	ui.toggle_class(label, "tabular", item.mono);
 	let hits = cx.hits.get(id).unwrap_or(&item.hits);
 	let marks = utf16_to_chars(&text::plain(&item.label), hits);
 	match path_split(item) {

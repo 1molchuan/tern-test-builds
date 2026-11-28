@@ -108,12 +108,12 @@
 		border: 0;
 		border-radius: 999px;
 		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(12px) saturate(160%);
-		backdrop-filter: blur(12px) saturate(160%);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			0 4px 12px -4px rgb(0 0 0 / 22%);
-		font: 500 11.5px/1 var(--sans);
+		font: 500 12px/1 var(--sans);
 		letter-spacing: -0.003em;
 		white-space: nowrap;
 		color: var(--t2);
@@ -130,7 +130,7 @@
 
 		& .n {
 			margin-right: 3.5px;
-			font: 500 11px/1 var(--tv-font, var(--mono));
+			font: 500 12px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t1);
 		}
@@ -180,11 +180,11 @@
 		border: 0;
 		border-radius: 999px;
 		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(12px) saturate(160%);
-		backdrop-filter: blur(12px) saturate(160%);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
 			0 0 0 1px rgb(from var(--accent) r g b / 40%),
-			0 6px 18px -6px rgb(from var(--accent) r g b / 38%),
+			0 1px 2px rgb(0 0 0 / 14%),
 			0 1px 2px rgb(0 0 0 / 8%);
 		font: 500 12px/1 var(--sans);
 		letter-spacing: -0.003em;
@@ -208,7 +208,7 @@
 		}
 		& .n {
 			margin-right: 3.5px;
-			font: 600 11.5px/1 var(--tv-font, var(--mono));
+			font: 600 12px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 		}
 		&.bare {
@@ -217,8 +217,8 @@
 			padding: 0;
 			color: var(--t2);
 			box-shadow:
-				0 0 0 1px var(--l3),
-				0 6px 16px -6px rgb(0 0 0 / 28%);
+				0 0 0 0.5px var(--pop-edge),
+				0 6px 16px -5px rgb(0 0 0 / 26%);
 			& .n,
 			& .w {
 				display: none;

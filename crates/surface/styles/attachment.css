@@ -56,7 +56,7 @@
 		min-width: 0;
 		overflow: hidden;
 		color: var(--t3);
-		font: 11.5px/16px var(--tv-font, var(--mono));
+		font: 12px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		text-overflow: ellipsis;
@@ -76,7 +76,7 @@
 		align-items: center;
 		justify-content: center;
 		color: var(--tc);
-		font: 600 10.5px/1 var(--tv-font, var(--mono));
+		font: 600 11px/1 var(--sans);
 		letter-spacing: 0.02em;
 		.ico {
 			width: 16px;
@@ -138,13 +138,17 @@
 		background: rgb(from var(--att-bar) r g b / 14%);
 		> i {
 			display: block;
-			width: 0;
 			height: 100%;
 			border-radius: inherit;
 			background: var(--att-bar);
-			transition: width 0.32s var(--ease);
+			clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 999px);
+			transition: clip-path var(--spring, spring(500ms, 0));
+			@media (prefers-reduced-motion: reduce) {
+				transition: none;
+			}
 		}
 		&.indeterminate > i {
+			clip-path: none;
 			width: 34%;
 			animation: att-sweep 1.4s var(--ease) infinite;
 		}
@@ -186,7 +190,7 @@
 		background: var(--card);
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			0 1px 2px -1px rgb(from var(--t1) r g b / 8%);
+			0 1px 2px rgb(0 0 0 / 6%);
 
 		.att-tile {
 			position: relative;
@@ -282,7 +286,7 @@
 		.att-name {
 			max-width: 76px;
 			color: var(--t2);
-			font: 11.5px/15px var(--tv-font, var(--mono));
+			font: 12px/15px var(--sans);
 			text-align: center;
 		}
 		.att-x {
@@ -295,8 +299,8 @@
 			background: var(--pop-bg, var(--card));
 			color: var(--t2);
 			box-shadow:
-				0 0 0 1px var(--l3),
-				0 1px 3px rgb(from var(--t1) r g b / 16%);
+				0 0 0 0.5px var(--pop-edge),
+				0 1px 3px rgb(0 0 0 / 16%);
 			opacity: 0;
 			transform: scale(0.8);
 			transition:
@@ -382,7 +386,7 @@
 			}
 		}
 		.att-name {
-			font: 12.5px/16px var(--tv-font, var(--mono));
+			font: 13px/16px var(--sans);
 			color: var(--t1);
 		}
 		.att-act {

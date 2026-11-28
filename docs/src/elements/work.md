@@ -263,7 +263,7 @@ ui.node("tool", {
 | --- | --- | --- | --- |
 | `name` | string | `""` | Tool name; picks the icon by the `omp.tool.<name>` role table (`bash`/`shell` terminal, `read` doc, `edit` pen, `write` file-plus, `grep`/`glob`/`search` search, `find` sparkle, `ls` folder, `web`/`fetch`/`browser` globe, `todo` list-checks, `task` users, `eval` code, `python`, `lsp` braces, `proc` activity, …). Any other name gets the plug icon. |
 | `title` | text | `""` | The verb ("Deploy", "Query"). Also the head's accessible name, with the target and status. Not a tooltip here. |
-| `target` | text | none | The primary argument, mono. |
+| `target` | text | none | The primary argument. |
 | `targetKind` | `"command"` \| `"path"` \| `"pattern"` \| `"query"` \| `"text"` | `"text"` | How a string `target` is drawn (table above). Also set as `data-tk` on the node and as a class on `.sf-tool-target`. |
 | `href` | string | none | Link of the tool: ⌘-click opens it; shown in the target's tooltip. |
 | `meta` | array of text | `[]` | Short facts after the target. |
@@ -563,7 +563,7 @@ end
 ## `trace`
 
 An agent's steps as data: each line is one step (a status-tinted icon, a title, a
-mono target such as a command or path, an optional detail line, its time and the
+target such as a command or path, an optional detail line, its time and the
 sources it read), and any line can open in place to show what it produced. Reach for
 it for an agent's trace or chain of thought, a reasoning block with its sources, a
 queue of jobs; use [`tool`](#tool) for one tool call with a body of its own,
@@ -690,7 +690,7 @@ A line:
 | `id` | string | its index | Identity: keys its content child, its open state and the `toggle` event's `item`. |
 | `icon` | string (icon name) | none | Its glyph (`clock`, `terminal`, `globe`, `search`, …), tinted by status. |
 | `title` | text (spans) | none | The step in words; shimmers while `running`. |
-| `target` | text | none | What it acted on, in mono (command, path, query); ellipsized, full text as tooltip. |
+| `target` | text | none | What it acted on (command, path, query); ellipsized, full text as tooltip. |
 | `detail` | text | none | A dim line under the row. |
 | `status` | `"pending"` \| `"running"` \| `"done"` \| `"error"` | `"pending"` | Class `st-<status>`, glyph, timer. |
 | `age` | number (ms) | none | Elapsed when sent; live timer while `running`. |
@@ -1111,7 +1111,7 @@ message keeps its own distance from the one before (12px, 2px when `continued`).
 
 | Variant | Look | Reach for it for |
 | --- | --- | --- |
-| `auto` | End side: an accent-tinted bubble (13% light, 24% dark) at the right, at most 78% of the width or 560px, radius 18 with a 6px tail corner. Start side: plain body across the width under a 20px avatar, the name (weight 550) and the time in mono `--t3` | Agent chats: the user asks, the agent answers in prose, code and tool cards |
+| `auto` | End side: an accent-tinted bubble (13% light, 24% dark) at the right, at most 78% of the width or 560px, radius 18 with a 6px tail corner. Start side: plain body across the width under a 20px avatar, the name (weight 550) and the time in tabular `--t3` | Agent chats: the user asks, the agent answers in prose, code and tool cards |
 | `bubble` | Bubbles on both sides: the end side accent-tinted at the right, the start side a soft gray (`--t1` at 6.5%/8.5%) beside a 28px avatar with the name above; reactions under the bubble; continued bubbles tighten their corner on their side | Messengers, support chats, anything phone-like |
 | `flat` | Rows from the left: a 32px avatar, the name and the time, the body under them; the row shades (`--sf-shade`) under the pointer; continued rows show their time in the gutter on hover; actions float in a small `--pop-bg` toolbar at the row's top right | Team threads, comments, review discussions |
 
@@ -1150,7 +1150,7 @@ act sends `action { act }`. Without an `icon` an act draws its usual one (`copy`
 `retry`/`regenerate`/`refresh` ↻, `edit`, `share`, `rewind`, anything else `more`
 ⋯); without a `title` the tooltip is the act, capitalized.
 
-**Status.** `status` is a short line under the message in quiet mono ("Read 14:03",
+**Status.** `status` is a short line under the message in quiet tabular figures ("Read 14:03",
 "Delivered", "Edited"). `pending = true` shimmers it and, on the end side, dims the
 bubble: the message is still on its way.
 
@@ -1221,13 +1221,13 @@ end
 | `variant` | `"auto"` \| `"bubble"` \| `"flat"` | `"auto"` | The look (table above). Unknown values read as `auto`. |
 | `side` | `"start"` \| `"end"` | `"start"` | `end` is the local user: the right side and the accent bubble in `auto` and `bubble`. |
 | `author` | string | none | The name in the header. |
-| `time` | string | none | The time in the header, mono (`"14:02"`, `"Yesterday"`); on an end-side `auto`/`bubble` message it shows in the footer when there is no `status`; in a continued `flat` row it shows in the gutter on hover. |
+| `time` | string | none | The time in the header (`"14:02"`, `"Yesterday"`); on an end-side `auto`/`bubble` message it shows in the footer when there is no `status`; in a continued `flat` row it shows in the gutter on hover. |
 | `avatar` | string | none | The id of the child drawn in the avatar slot (an `avatar` node, or an `icon` or `image`). A missing id draws no avatar and leaves the child in the body. |
 | `continued` | boolean | `false` | Same author as the message before: no header, no avatar, 2px from it. |
 | `reactions` | array of `{ text, count?, on? }` | `[]` | Reaction chips: `text` an emoji or glyph (its identity; entries without one are skipped), `count` (integer ≥ 0, default 0; hidden at 0) how many reacted with the local user, `on` (boolean, default `false`) the local user reacted. |
 | `actions` | array of `{ act, icon?, title? }` | `[]` | Icon buttons shown on hover: `act` the action a click runs (entries without one are skipped), `icon` any Tern icon name (else the act's own, see Actions), `title` the tooltip and accessible name (else the act, capitalized). |
 | `reveal` | `"hover"` \| `"always"` | `"hover"` | When the actions show; `always` keeps them up (the latest answer). |
-| `status` | string | none | A quiet mono line under the message ("Read 14:03", "Delivered"). |
+| `status` | string | none | A quiet line under the message ("Read 14:03", "Delivered"). |
 | `pending` | boolean | `false` | Still on its way: the status shimmers and an end-side bubble dims. |
 | `key` | string | node id | Identity among siblings; reaction flips are remembered by this key under the same parent. |
 

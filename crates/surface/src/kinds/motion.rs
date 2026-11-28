@@ -43,10 +43,7 @@ use stencil_term::{
 	surface::part::{self, Chat},
 };
 use stencil_ui::{
-	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
-	color::Rgba,
-	css::{Length, Property},
-	gfx,
+	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui, color::Rgba, css::Property, gfx,
 };
 
 use crate::{
@@ -706,9 +703,7 @@ fn progress<A: HasUi>(ui: &mut Ui<A>, p: Props<'_>, m: &mut Mounted) {
 	if let Some(v) = p.num("value") {
 		let pct = (v.clamp(0.0, 1.0) * 100.0).round();
 		ui.remove_class(el, "indeterminate");
-		#[expect(clippy::cast_possible_truncation, reason = "a whole percentage")]
-		let width = Length::Percent(pct as f32);
-		ui.style(fill).set(Property::Width, width);
+		ui.style(fill).var("--v", pct / 100.0);
 		ui.set_attr(el, "aria-valuenow", format!("{pct}"));
 	} else {
 		ui.add_class(el, "indeterminate");

@@ -134,66 +134,140 @@
 }
 .sf-block
 	.sf-t-mark:is(.sf-t-accent, .sf-t-success, .sf-t-warning, .sf-t-error, .sf-t-info, .sf-t-muted) {
+	display: inline-block;
+	height: calc(var(--sf-lh, 17px) - 3px);
+	line-height: calc(var(--sf-lh, 17px) - 3px);
+	border-radius: 4px;
 	color: var(--sf-chip);
 	/* a light page washes a tint out: its chips take a step more of their color, fill and rim */
-	background: light-dark(rgb(from var(--sf-chip) r g b/18%), rgb(from var(--sf-chip) r g b/14%));
+	background: light-dark(rgb(from var(--sf-chip) r g b/14%), rgb(from var(--sf-chip) r g b/12%));
 	box-shadow: 0 0 0 1px
-		light-dark(rgb(from var(--sf-chip) r g b/38%), rgb(from var(--sf-chip) r g b/24%));
+		light-dark(rgb(from var(--sf-chip) r g b/24%), rgb(from var(--sf-chip) r g b/18%));
+}
+/* git status: the change's letter as a tiny tinted pill before its path,
+   16px wide with air on its sides and an 8px gap to the path */
+.sf-block[data-role^='lens.git'] .sf-item-label > .sf-t-mark:first-child {
+	min-width: 16px;
+	margin-right: 8px;
+	padding: 0 4px;
+	box-sizing: border-box;
+	text-align: center;
+	font: 550 11px/calc(var(--sf-lh, 17px) - 3px) var(--sans);
+	background: rgb(from var(--sf-chip) r g b/10%);
+	box-shadow: 0 0 0 1px rgb(from var(--sf-chip) r g b/22%);
+}
+.sf-block[data-role^='lens.git'] .sf-item-label > .sf-t-mark.sf-t-muted:first-child {
+	color: var(--t3);
 }
 
-/* a lens's toned cards (a compiler's diagnostics) keep their depth in both
-   themes: the tone's rim reads on a light page as it does on a dark one, over
-   a contact shadow */
+/* a lens's toned cards (a compiler's diagnostics): no colored ring. A
+   neutral hairline and contact shadow, a 6% tint of the tone; the tone
+   itself is carried by the head's leading icon and word. One tone carrier
+   per block: a failed block's rail stays quiet when its cards are toned */
 .sf-block-body .sf-card[data-tone]:not([data-tone='neutral']):not(.selected) {
+	background: color-mix(in srgb, var(--tc) 6%, var(--card));
 	box-shadow:
-		inset 0 0 0 1px light-dark(rgb(from var(--tc) r g b/32%), rgb(from var(--tc) r g b/20%)),
+		0 0 0 1px var(--l1),
 		0 1px 2px light-dark(rgb(0 0 0/5%), rgb(0 0 0/28%));
 }
+.sf-block.failed:has(.sf-card[data-tone='error'])::before {
+	background: var(--l1);
+}
+/* the snippet inside a toned card sits flat: no box ring of its own */
+.sf-block-body .sf-card[data-tone] .sf-code {
+	box-shadow: none;
+}
+/* an error code (E0308) is a fact, not a success */
+.sf-block-body .sf-card .sf-t-code {
+	color: var(--t2);
+	background: var(--chip-bg);
+}
+/* structural heads are chrome: the UI face at 550, whatever the region's */
+.sf-block-body :is(.sf-section-head, .sf-card-head) .sf-head {
+	font: 550 13px/16px var(--sans);
+	letter-spacing: -0.003em;
+	-stencil-font-thicken: none;
+	.sf-t-strong {
+		font-weight: 550;
+	}
+}
+/* a commit card is program output, one face throughout: its head (SHA and
+   subject) keeps the region's face like its author/date lines and message,
+   the subject at 500, the SHA a quiet --t3 fact */
+.sf-block[data-role^='lens.git'] .sf-card-head .sf-head {
+	font-family: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
+	.sf-t-strong {
+		font-weight: 500;
+	}
+	> .sf-t-warning:first-child {
+		color: var(--t3);
+		font-weight: 400;
+	}
+}
+/* data ink: a lens's numbers and table cells are --t1/--t2/--t3, never syntax colors */
+.sf-block-body .sf-t-num {
+	color: var(--t2);
+}
+/* lens tables read as Finder lists: no rule under every row, hover tint stays.
+   The rows' air is in the line box, not padding, so a text selection across
+   rows fills them contiguously (no stripe between lines) */
+.sf-block-body .sf-tbl-c {
+	box-shadow: none;
+	padding-top: 0;
+	padding-bottom: 0;
+	line-height: calc(var(--sf-lh, 17px) + 6px);
+}
+/* meters stay a compact column, not a pane-wide track */
+.sf-block-body .sf-tbl-c.meter > .sf-meter {
+	max-width: 120px;
+}
 
-/* toolbar: arrives over the output's top-right corner when the pointer or
-   the keyboard's focus does (.18s, 2px down into place) and leaves as a
-   fade at half that, or sticks 6px under the top of what shows of a block
-   taller than the pane, kept inside the block. In flow for `sticky` but
-   taking no room: it starts on the padding edge, may end on the bottom one,
-   and the body moves up under it. It floats, so it takes the host's
-   floating material and shadow step where the host names one (--pop-glass,
-   --pop-filter, --pop-shadow), its own quiet glass otherwise. Its controls
-   fill it a pixel in, 20px and more to press */
+/* toolbar: regular floating glass (--pop-glass, its 30px blur, the rim and
+   shadow ladder) seated at the right end of the command's own prompt row,
+   which is empty, so it never covers the output it acts on. 18px, ending a
+   pixel above the block, so it never straddles the row and the output. It
+   arrives when the pointer or the keyboard's focus does (.18s, 2px down
+   into place) and leaves as a fade at half that. Its controls fill it a
+   pixel in */
 .sf-block-bar {
-	position: sticky;
-	top: 6px;
-	align-self: flex-end;
-	margin: -1px 0;
+	position: absolute;
+	right: 0;
+	top: -19px;
 	z-index: 2;
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	height: 24px;
-	padding: 0 1px 0 8px;
-	border-radius: 8px;
-	font: 500 11.5px/1 var(--sans);
+	gap: 3px;
+	height: 18px;
+	padding: 0 1px 0 7px;
+	border-radius: 7px;
+	font: 500 12px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 	white-space: nowrap;
 	user-select: none;
 	-webkit-user-select: none;
 	background: var(--pop-glass, var(--pop-bg, var(--panel)));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	--sf-bar-shadow: 0 0 0 1px var(--l2), inset 0 1px 0 var(--glass-hi, transparent);
-	box-shadow: var(--pop-shadow, var(--sf-bar-shadow));
+	-webkit-backdrop-filter: var(--pop-filter, blur(30px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(30px) saturate(180%));
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	opacity: 0;
 	transform: translateY(-2px);
-	pointer-events: none;
+	/* hidden, it still answers the pointer on its own spot (the prompt
+	   row's empty right end, outside the block's hover box), so a pointer
+	   arriving along the command's row summons it */
+	pointer-events: auto;
 	/* leaving: a plain fade, back at its start once it is gone */
 	transition:
 		opacity 0.09s var(--ease),
 		transform 0s 0.09s;
 }
-.sf-block-bar + .sf-block-body {
-	margin-top: -22px;
-}
 .sf-block:hover > .sf-block-bar,
+.sf-block-bar:hover,
 .sf-block-bar:focus-within {
 	opacity: 1;
 	transform: none;
@@ -210,7 +284,8 @@
 	max-width: 220px;
 	padding-right: 4px;
 	overflow: hidden;
-	font: 11px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 /* the failed status as a pill (`✕ 101 · 1.4s · ⋯`): a touch host's sheet
@@ -240,15 +315,15 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 1px;
-	height: 22px;
+	height: 16px;
 	padding: 1px;
-	border-radius: 7px;
+	border-radius: 6px;
 	background: var(--l1);
 }
 /* both answer on the press: in at once, out over .15s, the release over .3s */
 .sf-block-opt {
-	height: 20px;
-	padding: 0 7px;
+	height: 14px;
+	padding: 0 6px;
 	border-radius: 6px;
 	font: inherit;
 	color: var(--t3);
@@ -274,9 +349,9 @@
 .sf-block-copy {
 	display: grid;
 	place-items: center;
-	width: 22px;
-	height: 22px;
-	border-radius: 7px;
+	width: 16px;
+	height: 16px;
+	border-radius: 5px;
 	color: var(--t3);
 	transition:
 		background 0.15s var(--ease),
@@ -294,8 +369,8 @@
 		transform 0.3s var(--out);
 }
 .sf-block-copy .ico {
-	width: 13px;
-	height: 13px;
+	width: 12px;
+	height: 12px;
 }
 .sf-block-opt:active,
 .sf-block-copy:active {
@@ -327,7 +402,7 @@
 	gap: 8px;
 	height: var(--sf-lh);
 	margin-top: 2px;
-	font: 11px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 	user-select: none;
@@ -336,5 +411,17 @@
 .sf-block-foot > .sf-badge {
 	height: 16px;
 	padding: 0 6px;
-	font-size: 10.5px;
+	font-size: 11px;
+}
+
+/* a diagnostic's `:line:col` in its card head: a quiet fact of its own, a
+   link only on hover */
+.sf-block-body .sf-t-loc,
+.sf-block-body .sf-t-loc.sf-link {
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+.sf-block-body .sf-t-loc.sf-link:hover {
+	color: var(--t1);
 }

@@ -103,11 +103,12 @@ live surface of each mode per screen buffer.
   Its three region elements get class `sf-sans`: text is `13px/18px` Geist
   (`--sans`), zoomed with the interface, and the region's line (`--sf-lh`,
   `"lines"` extents, list rows, table rows) is 18px rather than the terminal's.
-  Machine strings stay mono: the span tokens `mono`, `code`, `num`, `path` and
-  `key` draw in the terminal face at 12.5px, as does a table column with
-  `mono`, and the kinds that show machine text (`code`, `diff`, `ansi`,
-  `rows`, `editor`, `input`, `json`, `kbd`, `math`, and fenced code in `md`)
-  keep the terminal face, size and line. Everything else (`text`, `md` prose,
+  Only code stays mono: the `code` span token and Markdown inline code draw in
+  the terminal face at 12.5px, and the kinds that show code or output (`code`,
+  `diff`, `ansi`, `rows`, `editor`, `input`, `json`, `math`, and fenced code in
+  `md`) keep the terminal face, size and line. Identifiers (the `mono`, `num`
+  and `path` span tokens, a table column with `mono`) keep the text's face with
+  tabular figures, and keys draw as sans keycaps. Everything else (`text`, `md` prose,
   card and section heads, `kv`, lists, tabs, badges, tables, trees) follows
   the region. An adopting `o` takes the `font` it carries.
 

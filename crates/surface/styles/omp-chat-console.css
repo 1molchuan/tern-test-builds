@@ -433,7 +433,7 @@
 	color: var(--t4);
 }
 .sf-chat-console .sf-tool-act {
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 	border-radius: 4px;
 }
 
@@ -502,14 +502,14 @@
 	height: var(--sf-lh);
 	margin: 0 0 0 -8px;
 	font:
-		11.5px/1 var(--tv-font, var(--mono)),
+		12px/1 var(--tv-font, var(--mono)),
 		monospace;
 }
 .sf-chat-console .sf-tool .sf-row[data-role='omp.run.foot'] {
 	min-height: var(--sf-lh);
 	gap: var(--sf-cw);
 	font:
-		11.5px/1 var(--tv-font, var(--mono)),
+		12px/1 var(--tv-font, var(--mono)),
 		monospace;
 }
 .sf-chat-console .sf-tool-body .sf-md .md {
@@ -731,6 +731,11 @@
 	position: absolute;
 	left: 0;
 	top: 0;
+	/* a glyph, not the house dot: none of its box */
+	width: auto;
+	height: auto;
+	border-radius: 0;
+	background: none;
 	color: var(--omp-mdListBullet, var(--t4));
 }
 .sf-chat-console .sf-md .md li li {
@@ -796,7 +801,7 @@
 	height: var(--sf-lh);
 	padding: 0 6px;
 	border-radius: 4px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 	opacity: 0;
 	transition: opacity 0.15s var(--ease);
 }
@@ -809,7 +814,7 @@
 	height: var(--sf-lh);
 	padding: 0 6px;
 	border-radius: 4px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 	opacity: 0;
 	transition: opacity 0.15s var(--ease);
 }
@@ -840,7 +845,7 @@
 }
 .sf-chat-console .sf-md .md .code-out-foot {
 	height: var(--sf-lh);
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 }
 .sf-chat-console .sf-md .md .code pre {
 	margin-left: calc(0.5 * var(--sf-cw));
@@ -880,7 +885,7 @@
 	height: var(--sf-lh);
 	padding: 0 6px;
 	border-radius: 4px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 }
 .sf-chat-console .sf-md .md .mfig-body,
 .sf-chat-console .sf-md .md .mfig-src {
@@ -1231,7 +1236,7 @@
 	box-shadow:
 		inset 0 0 0 1px rgb(from var(--accent) r g b/70%),
 		0 0 0 3px rgb(from var(--accent) r g b/12%),
-		0 6px 22px -6px rgb(from var(--accent) r g b/40%);
+		0 1px 2px rgb(0 0 0 / 14%);
 }
 /* the context hairline runs along the box's top edge on its measure, clear of its corners, not across the pane */
 .sf-chat-console .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {

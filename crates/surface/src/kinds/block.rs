@@ -215,6 +215,10 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let bar = ui.create(Tag::Div);
 	ui.add_class(bar, "sf-block-bar");
+	// A floating bar on the prompt row: its tips open above it, never over
+	// the output it acts on.
+	ui.set_attr(bar, "data-tip-clear", "bar");
+	ui.set_attr(bar, "data-tip-side", "above");
 	ui.append(el, bar);
 	let lens = ui.create(Tag::Span);
 	ui.add_class(lens, "sf-block-lens");

@@ -26,12 +26,15 @@
 	cursor: grabbing;
 	opacity: 0.97;
 	/* in the air it is opaque paper, under the one shadow of what floats */
-	box-shadow: var(--pop-shadow, 0 8px 24px rgb(0 0 0/16%), 0 0 0 1px var(--l2));
+	box-shadow: var(--pop-shadow);
 	transition: none;
 }
 /* what draws no face of its own gets the card's, kinds' own faces win */
 :where(.sf-drag-item.sf-lifted) {
-	background: light-dark(var(--tv-bg, #fff), color-mix(in srgb, var(--tv-bg, #111), var(--t1) 14%));
+	background: light-dark(
+		var(--tv-bg, #fff),
+		color-mix(in srgb, var(--tv-bg, #111), var(--t1) 14%)
+	);
 	border-radius: var(--r-ctl);
 }
 .sf-drag-slot {

@@ -49,7 +49,7 @@ pub const OMP_TOKENS: &[(&str, &str)] = &[
 	("customMessageText", ""),
 	("customMessageBg", ""),
 	("mdCode", "code"),
-	("mdCodeBlock", "mono"),
+	("mdCodeBlock", "code"),
 	("mdCodeBlockBorder", "muted"),
 	("mdHeading", "strong"),
 	("mdHr", "muted"),

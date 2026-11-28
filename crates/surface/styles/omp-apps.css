@@ -1,7 +1,7 @@
 /* omp's full-screen apps: git, ps/top, the
    cleanse board, autoresearch and the live call panel. Role styles only,
    over the kinds' own look, in the git block's vocabulary: a docked changes sheet
-   with Tree metrics (24px rows, tinted status pills, mono counts), the kit
+   with Tree metrics (24px rows, tinted status pills, tabular counts), the kit
    mode segmented control, quiet text buttons, and the form docked in a sheet.
    Buttons and action bars are the panels' `omp.btn`/`omp.actions`
    (omp-panels.css). The button roles match omp's `button` nodes and the rows and icons older omp
@@ -36,7 +36,7 @@
 	height: 24px;
 	padding: 0 10px;
 	border-radius: 7px;
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	color: var(--t3);
 	transition:
 		color 0.2s var(--ease),
@@ -62,8 +62,9 @@
 	.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
 	.sf-tab.on {
 	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
+		0 0 0 0.5px var(--pop-edge),
+		0 1px 2px rgb(0 0 0 / 30%);
+	-stencil-rim: var(--rim);
 }
 /* icon buttons (kit .icon-btn): 26px, quiet until hovered; `.set` = a toggle that is on (a
    tint, no ring) */
@@ -154,7 +155,7 @@
 	letter-spacing: -0.005em;
 }
 [data-role='omp.app.fresh'] {
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -221,12 +222,12 @@
 }
 [data-role='omp.app.git.path'] {
 	min-width: 0;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t1);
 }
 [data-role='omp.app.git.stat'] {
 	flex: none;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 }
 .sf-row[data-role='omp.app.git.tools'] {
@@ -323,7 +324,7 @@
 	height: 12px;
 }
 [data-role='omp.app.git.count'] {
-	font: 500 11px/1 var(--tv-font, var(--mono));
+	font: 500 12px/1 var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -350,7 +351,7 @@
 	gap: 7px;
 	padding: 0 6px 0 10px;
 	border-radius: 6px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 }
 .sf-list[data-role='omp.app.git.files'] .sf-item.sel {
@@ -392,7 +393,7 @@
 	padding-left: 122px;
 }
 .sf-item[data-role^='omp.app.git.file'] .sf-item-value {
-	font: 500 11px/1 var(--tv-font, var(--mono));
+	font: 500 12px/1 var(--sans);
 	color: var(--t4);
 }
 .sf-item[data-role^='omp.app.git.file'] .sf-item-hint .kbd {
@@ -400,7 +401,7 @@
 	height: 16px;
 	padding: 0 4px;
 	border-radius: 4px;
-	font: 600 10.5px/16px var(--tv-font, var(--mono));
+	font: 600 11px/16px var(--sans);
 	color: var(--tc);
 	background: rgb(from var(--tc) r g b/12%);
 	box-shadow: none;
@@ -485,7 +486,7 @@
 	height: 28px;
 	padding: 0 10px 0 8px;
 	border-radius: 8px;
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	color: var(--t2);
 	transition:
 		background-color 0.15s var(--ease),
@@ -529,7 +530,7 @@
 	color: var(--t1);
 }
 [data-role='omp.app.git.message'] {
-	font: 12.5px/1.5 var(--sans);
+	font: 13px/1.5 var(--sans);
 	color: var(--t2);
 }
 .sf-row[data-role='omp.app.git.author'] {
@@ -576,7 +577,7 @@
 	font-size: 12px;
 }
 .sf-list[data-role='omp.ps.processes'] .sf-item-value {
-	font-size: 11.5px;
+	font-size: 12px;
 }
 [data-role='omp.ps.info'] {
 	flex: 1 1 0;
@@ -706,7 +707,7 @@
 	}
 }
 [data-role='omp.setup.brand.name'] {
-	font: 600 15px/1 var(--tv-font, var(--mono));
+	font: 600 15px/1 var(--sans);
 	letter-spacing: -0.035em;
 	color: var(--t1);
 }
@@ -754,7 +755,7 @@
 	[data-role='omp.setup.step.disc'] {
 		color: #fff;
 		background: var(--accent-fill);
-		box-shadow: 0 2px 6px -2px rgb(from var(--accent) r g b/60%);
+		box-shadow: 0 2px 6px -2px rgb(0 0 0 / 30%);
 	}
 }
 .sf-row[data-role='omp.setup.step'][data-tone='success'] {
@@ -885,7 +886,7 @@
 .sf-row[data-role='omp.setup.hint'] {
 	flex: none;
 	gap: 6px;
-	font: 12.5px/16px var(--sans);
+	font: 13px/16px var(--sans);
 	color: var(--t3);
 	animation: omp-setup-fade 0.5s var(--ease) 1s both;
 }
@@ -920,7 +921,7 @@
 }
 [data-role='omp.setup.outro.status'] {
 	margin-top: 20px;
-	font: 12.5px/16px var(--sans);
+	font: 13px/16px var(--sans);
 	color: var(--t3);
 }
 .sf-progress[data-role='omp.setup.outro.progress'] {
@@ -967,7 +968,7 @@
 .sf-card[data-role='omp.app.live']
 	.sf-row[data-role='omp.actions']
 	> :is(.sf-spinner, [data-role='omp.app.live.phase']) {
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	letter-spacing: -0.003em;
 	text-transform: capitalize;
 }

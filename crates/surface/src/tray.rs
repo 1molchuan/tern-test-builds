@@ -43,8 +43,7 @@
 //! cards keep their names whole by their first line's other parts
 //! ([`Squeeze`], decided for the whole row by the cards' width): under
 //! [`BRIEF_W`] the clock shows one unit (`2h`, [`Format::Brief`] on every
-//! card's `omp.tray.time`, [`clocks`]), under [`BARE_W`] the tool count
-//! also drops its gear (`.bare`); only then does the name truncate.
+//! card's `omp.tray.time`, [`clocks`]); only then does the name truncate.
 //!
 //! Selection: one card, `aria-selected` (a tint, no bar: the box's top edge
 //! is the context line's). At
@@ -209,13 +208,11 @@ const HEAD: &str = "omp.hud.activity";
 /// `2h 10m`): a 12-character name (77px in the card's face) beside a
 /// 7-cell clock and a three-digit count with its gear needs 210.
 pub const BRIEF_W: f32 = 216.0;
-/// Under this card width the tool count also drops its gear (`/236`): the
-/// same name beside a 3-cell clock needs 183 with the gear.
-pub const BARE_W: f32 = 188.0;
 
-/// The narrowest card (CSS px): four share a 720px column beside the MAIN
-/// bar.
-pub const MIN_CARD: f32 = 172.0;
+/// The narrowest card (CSS px): a name and a status line both read, so
+/// three share a 640px column beside the MAIN bar. A card that narrow keeps
+/// its tool gear and gives up only its clock's second unit.
+pub const MIN_CARD: f32 = 200.0;
 /// The widest lone card (CSS px).
 pub const LONE: f32 = 360.0;
 /// Under this row width (CSS px) a page holds one card.
@@ -269,8 +266,8 @@ const FLOAT_GRACE_MS: f64 = 280.0;
 pub const MAX_DOTS: usize = 8;
 
 /// How much a full-tier card's first line gives up so the name shows whole
-/// ([`size`], by the cards' width): the clock first, then the gear, only
-/// then does the name truncate.
+/// ([`size`], by the cards' width): the clock first, only then does the
+/// name truncate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Squeeze {
 	/// The clock as omp sent it (`2h 10m`) and the count with its gear.
@@ -278,16 +275,12 @@ enum Squeeze {
 	Roomy,
 	/// The clock in one unit (`2h/236` and the gear).
 	Brief,
-	/// One unit and the count alone (`2h/236`, `.bare`).
-	Bare,
 }
 
 impl Squeeze {
 	/// What a card `cw` CSS px wide gives up.
 	fn of(cw: f32) -> Self {
-		if cw < BARE_W {
-			Self::Bare
-		} else if cw < BRIEF_W {
+		if cw < BRIEF_W {
 			Self::Brief
 		} else {
 			Self::Roomy
@@ -2117,6 +2110,9 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 			c.status.as_str()
 		};
 		ui.set_attr(el, "aria-label", format!("{}, {state}", c.name));
+		// Its hover opens the floating card, which names it: an empty
+		// `title` keeps the label from doubling as a second tooltip.
+		ui.set_attr(el, "title", "");
 	}
 	t.hidden = total - wanted;
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
@@ -2264,10 +2260,7 @@ fn size<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	} else {
 		Squeeze::Roomy
 	};
-	if squeeze != t.squeeze {
-		t.squeeze = squeeze;
-		ui.toggle_class(root, "bare", squeeze == Squeeze::Bare);
-	}
+	t.squeeze = squeeze;
 	if (t.per, t.over, t.cw) == (per, over, cw) {
 		return;
 	}

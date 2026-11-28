@@ -196,7 +196,7 @@ To show a notice from a handler without keeping a node, use `cx:toast` (see
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The message |
-| `sub` | string | `""` | A mono detail after it: first line only, at most 120 characters, hidden when empty |
+| `sub` | string | `""` | A detail after it: first line only, at most 120 characters, hidden when empty |
 | `tone` | string | success | `error` → error toast (warn icon, `--bad` ring, `role="alert"`); `info` or `accent` → info toast (info icon, accent); anything else → success (check icon) |
 | `ttl` | number (ms) | none | Take it down after this many ms (truncated; negative is ignored). It can only shorten the stay; past 2.2 s / 5.2 s the toast is already gone |
 | `action` | string | none | An action name (`name=value` allowed): one button after the text, and the toast stays 6 s |
@@ -214,7 +214,7 @@ button is clicked; none otherwise.
 <div class="sf sf-toast" data-id="main.saved" data-tone="error" aria-hidden="true"></div>
 <!-- what shows, under <body> -->
 <div class="toast err" role="alert" aria-live="assertive">
-	<svg class="ico" aria-hidden="true">…</svg><span>Save failed</span><span class="mono">disk full</span>
+	<svg class="ico" aria-hidden="true">…</svg><span>Save failed</span><span class="toast-sub">disk full</span>
 </div>
 ```
 
@@ -249,8 +249,8 @@ With `state.notice = "Save failed"`, `state.failed = true` and
 of the window:
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-toast.light.png" srcset="../figures/elements-chrome-toast.light.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a mono detail disk full: /Users/me/notes, in a glass notice with a red ring">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-toast.dark.png" srcset="../figures/elements-chrome-toast.dark.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a mono detail disk full: /Users/me/notes, in a glass notice with a red ring">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-toast.light.png" srcset="../figures/elements-chrome-toast.light.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a detail disk full: /Users/me/notes, in a glass notice with a red ring">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-toast.dark.png" srcset="../figures/elements-chrome-toast.dark.png 2x" alt="An error toast at the bottom center of the window: a warning icon, Save failed, and a detail disk full: /Users/me/notes, in a glass notice with a red ring">
 </figure>
 
 ## `overlay`
@@ -598,8 +598,8 @@ function Layer({ s }: { s: State }) {
 </figure>
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.light.png" srcset="../figures/elements-chrome-overlay-sheet-left.light.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with mono counts, beside the deployment list, which stays undimmed">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.dark.png" srcset="../figures/elements-chrome-overlay-sheet-left.dark.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with mono counts, beside the deployment list, which stays undimmed">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.light.png" srcset="../figures/elements-chrome-overlay-sheet-left.light.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with counts, beside the deployment list, which stays undimmed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-chrome-overlay-sheet-left.dark.png" srcset="../figures/elements-chrome-overlay-sheet-left.dark.png 2x" alt="A narrow glass sheet docked to the left edge, titled Services with a list icon and a close button, listing four services with counts, beside the deployment list, which stays undimmed">
 <figcaption><code>side: "left"</code>, <code>size: "sm"</code>, not modal: the view beside it keeps the pointer.</figcaption>
 </figure>
 

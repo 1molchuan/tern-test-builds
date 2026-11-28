@@ -123,7 +123,7 @@
 		white-space: nowrap;
 	}
 	.sf-st-loc {
-		font-family: var(--tv-font, var(--mono));
+		font-family: var(--sans);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
@@ -243,7 +243,7 @@
 		.sf-st-at {
 			flex: none;
 			max-width: 60%;
-			font-family: var(--tv-font, var(--mono));
+			font-family: var(--sans);
 			font-size: 12px;
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);

@@ -413,7 +413,7 @@ local state is kept per node), `tone` and the flex props.
 | `id` | `string` | required | What the `action` event sends as `act` |
 | `label` | `string` | from `id` | The row's text |
 | `icon` | `string` | none | A leading icon |
-| `keys` | `string` \| `{ string }` | none | Shortcut keys, drawn as mono glyphs at the right (`{"cmd","shift","C"}` → ⌘⇧C). Only shown: your program binds them |
+| `keys` | `string` \| `{ string }` | none | Shortcut keys, drawn as keycap glyphs at the right (`{"cmd","shift","C"}` → ⌘⇧C). Only shown: your program binds them |
 | `detail` | `string` | none | A second line under the label; the row draws as a rich row (icon in a tile) |
 | `checked` | `boolean` | none | Makes the row a check row (`menuitemcheckbox`) showing a check while `true` |
 | `radio` | `string` | none | Makes the row a radio row of this group (`menuitemradio`): a dot while `checked`; choosing it turns the group's others off |
@@ -817,7 +817,7 @@ Two looks:
 - `variant = "pills"` (the default): the items sit in a small well, the
   active one raised on a card face, like the segmented tabs. An item with
   sub-items shows a chevron and opens a compact menu under it (the
-  [`menu`](#menu) kind's rows: icon, label, a muted mono detail on the right).
+  [`menu`](#menu) kind's rows: icon, label, a muted detail on the right).
   It sizes to its items; put it in a toolbar row or a page's head.
 - `variant = "links"`: text links over a hairline, an accent underline under
   the active one that slides to the next active link. An item with
@@ -884,7 +884,7 @@ ui.node("nav", {
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `items` | `{ {id: string, label?: string, icon?: string, count?: string \| number, items?: { {id: string, label?: string, detail?: string \| number, icon?: string} }} }` | `{}` | The items in order. Entries without an `id` are skipped; `label` defaults to the `id`. `icon` is a Tern icon name (as the [`icon`](data.md#icon) kind). `count` shows as a small mono pill after the label (accent-tinted on the active item). An item with a non-empty `items` has sub-items: it shows a chevron and opens a menu instead of being picked. A sub-item's `detail` is a muted right-aligned note in the `pills` menu and the description line in the `links` panel; its `icon` leads the menu row, or fills the panel entry's tile |
+| `items` | `{ {id: string, label?: string, icon?: string, count?: string \| number, items?: { {id: string, label?: string, detail?: string \| number, icon?: string} }} }` | `{}` | The items in order. Entries without an `id` are skipped; `label` defaults to the `id`. `icon` is a Tern icon name (as the [`icon`](data.md#icon) kind). `count` shows as a small tabular pill after the label (accent-tinted on the active item). An item with a non-empty `items` has sub-items: it shows a chevron and opens a menu instead of being picked. A sub-item's `detail` is a muted right-aligned note in the `pills` menu and the description line in the `links` panel; its `icon` leads the menu row, or fills the panel entry's tile |
 | `active` | `string` | none | `id` of the active item or sub-item. A sub-item's id marks its parent item active too |
 | `open` | `string` | none | `id` of the item (with sub-items) whose menu or panel shows. Other values show none |
 | `variant` | `"pills"` \| `"links"` | `"pills"` | The look; other values read as `"pills"` |
@@ -950,7 +950,7 @@ Items use `--sans` at `500 13px`, inactive in `--t3`, hover and active in
 `--t1`. Pills: 26px tall in a 3px-padded well on `--l1` with 11px corners;
 the active pill on `--card` (`--raise` in dark) with a soft shadow. Links:
 36px tall over an `--l2` hairline; the 2px `--accent` underline slides in
-0.28s. Counts are mono 10.5px pills on `--chip-bg`, accent-tinted when
+0.28s. Counts are tabular 10.5px pills on `--chip-bg`, accent-tinted when
 active. The panel is a `--pop-bg` glass card with `--r-card` corners, entries
 236px wide in two columns with 32px icon tiles that turn accent on hover.
 Transitions and the open animation are off under `.sf-still`, `.sf-paused`
@@ -969,7 +969,7 @@ Two looks:
 - `variant = "chevron"` (the default): sans crumbs with an optional leading
   icon and chevrons between them. The hovered crumb sits on a soft pill; the
   last crumb, the current place, is in full ink.
-- `variant = "path"`: a mono path in the style of Tern's pane captions, `/`
+- `variant = "path"`: a path in the style of Tern's pane captions, `/`
   between dim parents and a strong leaf. Icons are not drawn. Use it when the
   steps are a file path, a key path or a URL.
 
@@ -1024,8 +1024,8 @@ ui.node("breadcrumb", {
 </figure>
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-breadcrumb-collapsed.light.png" srcset="../figures/elements-lists-breadcrumb-collapsed.light.png 2x" alt="The mono path work / … / src; under it acme › … › clusters › prod-eu, the … chip tinted and a menu under it listing infra (highlighted) and k8s with folder icons">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-breadcrumb-collapsed.dark.png" srcset="../figures/elements-lists-breadcrumb-collapsed.dark.png 2x" alt="The mono path work / … / src; under it acme › … › clusters › prod-eu, the … chip tinted and a menu under it listing infra (highlighted) and k8s with folder icons">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-breadcrumb-collapsed.light.png" srcset="../figures/elements-lists-breadcrumb-collapsed.light.png 2x" alt="The path work / … / src; under it acme › … › clusters › prod-eu, the … chip tinted and a menu under it listing infra (highlighted) and k8s with folder icons">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-breadcrumb-collapsed.dark.png" srcset="../figures/elements-lists-breadcrumb-collapsed.dark.png 2x" alt="The path work / … / src; under it acme › … › clusters › prod-eu, the … chip tinted and a menu under it listing infra (highlighted) and k8s with folder icons">
 <figcaption>A <code>path</code> folded by <code>max = 2</code>, and <code>max = 3</code> with the fold's menu <code>open</code>.</figcaption>
 </figure>
 
@@ -1048,7 +1048,7 @@ ui.node("breadcrumb", {
 | Variant | Look |
 | --- | --- |
 | `chevron` | Sans 13px crumbs, 24px tall, optional 14px icons, `›` chevrons; a soft pill on hover; the current crumb in full ink at weight 500 |
-| `path` | Mono 12.5px, `/` between parents in `--t3` and the leaf in `--t1` at weight 550; no icons; a fainter hover pill |
+| `path` | Geist 12.5px, `/` between parents in `--t3` and the leaf in `--t1` at weight 550; no icons; a fainter hover pill |
 
 **Events:**
 
@@ -1112,7 +1112,7 @@ it whenever a view shows a slice of something bigger: `range` (the default)
 is the compact table foot, `pages` lets people jump to a page, and `more`
 closes a list that grows as the user asks for more (a log, a feed, commits).
 
-- **`range`**: "12–24 of 312" in mono, the counts strong and the words dim,
+- **`range`**: "12–24 of 312" in tabular figures, the counts strong and the words dim,
   then ‹ › joined in one 28px capsule. Laid out full width (a `col` or the
   region's `main`) the arrows sit at the right edge; in a `row` it is as wide
   as its content. Each arrow is disabled at its bound.
@@ -1207,8 +1207,8 @@ ui.node("col", { key = "log" }, {
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-pager.light.png" srcset="../figures/elements-lists-pager.light.png 2x" alt="Three pagers: 13–24 of 312 rows in mono at the left with a joined previous and next capsule at the right; numbered pages 1 2 3 4 5 … 26 between bare arrows with 3 in an accent-tinted pill; and a three-row deployments table closed by a centered Show 50 more pill in accent with 262 left dimmed beside it">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-pager.dark.png" srcset="../figures/elements-lists-pager.dark.png 2x" alt="Three pagers: 13–24 of 312 rows in mono at the left with a joined previous and next capsule at the right; numbered pages 1 2 3 4 5 … 26 between bare arrows with 3 in an accent-tinted pill; and a three-row deployments table closed by a centered Show 50 more pill in accent with 262 left dimmed beside it">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-lists-pager.light.png" srcset="../figures/elements-lists-pager.light.png 2x" alt="Three pagers: 13–24 of 312 rows in tabular figures at the left with a joined previous and next capsule at the right; numbered pages 1 2 3 4 5 … 26 between bare arrows with 3 in an accent-tinted pill; and a three-row deployments table closed by a centered Show 50 more pill in accent with 262 left dimmed beside it">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-lists-pager.dark.png" srcset="../figures/elements-lists-pager.dark.png 2x" alt="Three pagers: 13–24 of 312 rows in tabular figures at the left with a joined previous and next capsule at the right; numbered pages 1 2 3 4 5 … 26 between bare arrows with 3 in an accent-tinted pill; and a three-row deployments table closed by a centered Show 50 more pill in accent with 262 left dimmed beside it">
 <figcaption>The three looks: <code>range</code> (default), <code>pages</code> and <code>more</code> closing a table.</figcaption>
 </figure>
 
@@ -1250,7 +1250,7 @@ The [common props](index.md#props-every-node-takes) apply (`key`, `aria`,
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `range` | "12–24 of 312" (mono, tabular) and ‹ › joined in one capsule | A table's or list's foot; the default |
+| `range` | "12–24 of 312" (tabular figures) and ‹ › joined in one capsule | A table's or list's foot; the default |
 | `pages` | ‹ 1 2 [3] 4 5 … 26 ›, the current page an accent-tinted pill, a stable seven-slot window | When people jump to a page (search results, a docs index) |
 | `more` | "Show 50 more · 262 left", centered and quiet; "All 312 shown" at the end | A list that grows on demand (logs, feeds, history) |
 
@@ -1282,7 +1282,7 @@ the current one `aria-current="page"`; gaps are hidden. The more row is a
 | Page pills | `.sf-pager-list`, `.sf-pager-pg`, `.sf-pager-pg.on`, `.sf-pager-pg.gap`, `.sf-pager-pg.busy` |
 | The more row | `.sf-pager-more` (`.busy`), `.sf-pager-ic`, `.sf-pager-left`, `.sf-pager-done` |
 
-Words are `--sans` and numbers `--mono` with tabular figures in any region.
+Words are `--sans` and numbers too, with tabular figures, in any region.
 Arrows and pills are 28px with `--r-ctl` corners; hover adds `--l1`, a
 press scales down at once and settles back. The current pill is
 `--accent-ink` on a 13% `--accent` tint with a 24% ring; disabled arrows
@@ -1461,7 +1461,7 @@ builder.
 | `role` | `string` | Picks the lead icon from a role name when `icon` is unset |
 | `mark` | `{text, seed?, icon?}` | An avatar: the `icon` when Tern has it (`provider:<id>` for a model provider's logo, see [Icon names](data.md#icon-names)), else the initials (first two non-space chars of `text`) on a gradient from `seed` (default `text`); wins over `icon` |
 | `dot` | tone name | A status dot as the lead when there is no mark or icon, else a corner dot (not in `tree`). Not drawn in `timeline`. In `tree`, `"accent"` lights the depth guides |
-| `mono` | `boolean` | Monospace label |
+| `mono` | `boolean` | Identifier label: tabular figures, a path split into dir and name |
 | `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter; in an `elapsed` column a number is milliseconds so far, a timer the terminal runs on from the item's arrival (`12.3s`, `2m12s`, `1h5m`, `3d2h`) |
 | `badges` | `{ {text, tone?, title?} }` | Up to 3 badges after the label, then a `+N` badge whose tooltip lists the rest |
 | `chips` | `{ {text, on?, auto?, dot?} }` | Role chips after the badges; `dot` is a span token naming the dot's color |
@@ -1493,7 +1493,7 @@ builder.
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in mono lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
+| `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
 | `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?, head?, icon?} }` | The action bar; `label` defaults to `id`. With no bar actions the bar hides. A `head` action is instead a 26px icon-only button in the head before its `esc` (`icon`, else the label's initial), label and keys as its tooltip; it is never the escape action. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include

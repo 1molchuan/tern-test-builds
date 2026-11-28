@@ -49,7 +49,7 @@
 	border: 0;
 	border-radius: 6px;
 	background: transparent;
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 	user-select: none;
@@ -159,9 +159,13 @@
 	min-width: 0;
 	white-space: nowrap;
 }
+/* `value · Key value`: the dot centred between the pairs (6px each side) */
+.sf-kv.inline > .sf-kv-item:not(.first) {
+	margin-left: 6px;
+}
 .sf-kv.inline .sf-kv-sep {
 	display: inline;
-	padding: 0 8px 0 2px;
+	padding: 0;
 	color: var(--t4);
 }
 .sf-kv.inline > .sf-kv-item.first > .sf-kv-sep {
@@ -220,7 +224,7 @@
 .sf-tbl-h {
 	height: 24px;
 	line-height: 24px;
-	font: 500 11.5px/24px var(--sans);
+	font: 500 12px/24px var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 	box-shadow: inset 0 -1px 0 var(--l2);
@@ -255,11 +259,12 @@
 .sf-tbl-h.ta-end {
 	font-variant-numeric: tabular-nums;
 }
-/* a `mono` column: machine strings in the mono face (a mono region's cells already are); the line
-   height stays the row's */
-.sf-sans .sf-tbl-c.mono {
-	font-family: var(--tv-font, var(--mono));
-	font-size: 12.5px;
+/* a `mono` column: identifiers in the text's face with tabular figures, never the theme's `.mono`
+   face (a terminal-grid region's cells are mono already) */
+.sf-tbl-c.mono {
+	font-family: inherit;
+	letter-spacing: inherit;
+	font-variant-numeric: tabular-nums;
 }
 /* rows: a selectable table's rows tint on hover and press, landing and leaving with the pointer
    (no fade: one would trail the selection down the rows behind the arrow keys); the selected row
@@ -541,7 +546,7 @@
 .sf-table.multi .sf-tbl-row:not(.dis):hover .sf-tbl-c.c-check .cbx.on .cbx-box {
 	box-shadow:
 		inset 0 0 0 1px rgba(0, 0, 0, 0.08),
-		0 1px 2px rgb(from var(--accent) r g b/30%);
+		0 1px 2px rgb(0 0 0 / 14%);
 }
 .sf-tbl-row.dis .sf-tbl-c.c-check .cbx {
 	opacity: 0.45;

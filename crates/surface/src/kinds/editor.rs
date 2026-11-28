@@ -1027,8 +1027,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	if ed.shown != mode {
 		if let Some(label) = &mode {
-			ui.set_text(chip, label);
-			ui.set_attr(chip, "data-mode", label.to_ascii_lowercase());
+			// omp says NORMAL / VISUAL; the chip reads it in sentence case.
+			let lower = label.to_ascii_lowercase();
+			let mut shown = lower.clone();
+			if let Some(first) = shown.get_mut(..1) {
+				first.make_ascii_uppercase();
+			}
+			ui.set_text(chip, &shown);
+			ui.set_attr(chip, "data-mode", lower);
 			ui.set_attr(chip, "title", format!("Mode: {label}"));
 			// The caret's shape follows the mode (block in normal, beam in
 			// insert).
@@ -2796,11 +2802,12 @@ fn draw_text<A: 'static>(
 		};
 		for (part, token) in tokenize(stretch, &d.syntax) {
 			let span = Span {
-				t:    d.text[part].to_owned(),
-				s:    s.to_owned(),
-				fx:   fx.to_owned(),
-				href: None,
-				cite: Vec::new(),
+				t:     d.text[part].to_owned(),
+				s:     s.to_owned(),
+				fx:    fx.to_owned(),
+				href:  None,
+				title: None,
+				cite:  Vec::new(),
 			};
 			let into = match token {
 				Some(token) => {

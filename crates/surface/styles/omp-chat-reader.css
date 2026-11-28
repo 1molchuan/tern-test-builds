@@ -2,10 +2,10 @@
    conversation to read. Every rule is scoped to .sf-chat-reader, the class
    the view puts on the regions, and restyles the DOM the omp-*.css role
    sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
-   Prose, code and tables in Geist on an 880px measure (--rd-measure) centered in the pane,
+   Prose, code and tables in Geist on a 680px measure (--rd-measure) centered in the pane,
    blocks 20px apart; the user's turn a right-hand bubble; tools, thoughts and reads as quiet
    rows (no rings) with source cards and file pills; code as a headed card;
-   the composer a 736px glass card (--rd-composer) with its toolbar under the text and the
+   the composer a glass card on the same column (--rd-composer) with its toolbar under the text and the
    status line a quiet mono footer under it. */
 
 /* ---------- hairlines of what sits in the page (fences, runs, wells, cards, pills, the composer):
@@ -16,18 +16,30 @@
 }
 
 /* ---------- widths (Tern's Chat width): --rd-measure is the transcript's reading column;
-   --rd-composer the composer's glass, 144px inside the measure so the text runs wider than the
-   box it's typed in (the dock's rows keep 8px inside that) */
+   --rd-composer the composer's glass, on the same column as the prose and the user bubble */
 .sf-chat-reader {
-	--rd-measure: 880px;
-	--rd-composer: calc(var(--rd-measure) - 144px);
+	--rd-measure: 680px;
+	--rd-composer: var(--rd-measure);
+	/* omp's terminal Markdown palette never colors Geist prose: headings, bullets and inline code are ink
+	   (omp hues stay for code syntax, diff signs and status tones) */
+	--omp-mdHeading: var(--t1);
+	--omp-mdListBullet: var(--t3);
+	--omp-mdCode: var(--t1);
 }
 .sf-chat-reader.sf-width-wide {
-	--rd-measure: 1000px;
+	--rd-measure: 820px;
 }
+/* full: code and tables take the column; prose stays capped at 760 */
 .sf-chat-reader.sf-width-full {
 	--rd-measure: 100%;
-	--rd-composer: max(calc(100% - 144px), 736px);
+	--rd-composer: min(100%, 760px);
+}
+.sf-chat-reader.sf-width-full
+	[data-role^='omp.assistant']
+	> .sf-md
+	.md
+	:is(p, ul, ol, h1, h2, h3, h4, blockquote) {
+	max-width: 760px;
 }
 
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
@@ -92,7 +104,7 @@
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 
-/* ---------- assistant prose: Geist 14/1.65, the size prose takes in every pane
+/* ---------- assistant prose: Geist 14/20, the size prose takes in every pane
    (the spine, a notebook's Markdown, a Markdown file) */
 .sf-chat-reader [data-role='omp.assistant'],
 .sf-chat-reader [data-role='omp.assistant.rewound'] {
@@ -100,43 +112,76 @@
 	padding: 0;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md {
-	gap: 12px;
-	font: 14px/1.65 var(--sans);
+	gap: 10px;
+	font: 14px/20px var(--sans);
 	letter-spacing: -0.006em;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md {
 	font: inherit;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md p {
-	margin: 0 0 12px;
+	margin: 0 0 10px;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md strong {
 	font-weight: 600;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md :not(pre) > code {
-	font: 12.5px/1 var(--tv-font, var(--mono));
-	padding: 2px 6px;
-	border-radius: 6px;
+	font: 13px/1 var(--tv-font, var(--mono));
+	padding: 1px 5px;
+	border-radius: 5px;
 	background: var(--l2);
 	box-shadow: none;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
+	color: var(--accent-ink);
 	text-decoration: none;
-	box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+	box-shadow: none;
 	transition: box-shadow 0.15s var(--ease);
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a:hover {
 	box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/70%);
 	transition-duration: 0s;
 }
-/* lists: real bullets, 6px apart, nested ones hollow and a step quieter */
+/* lists: the house bullet (a 4px --t3 dot on the first line, 16px of hang), drawn here so it holds
+   whatever the shared prose sheet does; nested ones hollow and a step quieter; numbers hang in 22px */
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md :is(ul, ol) {
-	margin: 0 0 12px;
+	margin: 0 0 10px;
 	padding-left: 22px;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md li {
-	margin: 0 0 6px;
-	padding-left: 4px;
+	margin: 0 0 4px;
+	padding-left: 0;
+}
+.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md ul:not(.tasks) {
+	padding-left: 0;
+	> li {
+		position: relative;
+		padding-left: 16px;
+		&::marker {
+			color: transparent;
+		}
+		&::before {
+			content: '';
+			position: absolute;
+			left: 4px;
+			top: 8px;
+			width: 4px;
+			height: 4px;
+			border-radius: 50%;
+			background: var(--t3);
+			box-shadow: none;
+		}
+	}
+}
+.sf-chat-reader
+	[data-role^='omp.assistant']
+	> .sf-md
+	.md
+	ul:not(.tasks)
+	ul:not(.tasks)
+	> li::before {
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--t3);
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md li:last-child {
 	margin-bottom: 0;
@@ -196,7 +241,7 @@
 	> .sf-md
 	.md
 	:is(h1, h2, h3, h4)::before {
-	font: 400 12.5px/1 var(--tv-font, var(--mono));
+	font: 400 13px/1 var(--tv-font, var(--mono));
 	letter-spacing: 0;
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md > :is(h1, h2, h3, h4):first-child {
@@ -342,8 +387,8 @@
 .sf-chat-reader .sf-row[data-role^='omp.notice.'] > .sf-icon {
 	margin-top: 3px;
 }
-.sf-chat-reader .sf-row[data-role^='omp.notice.'] :is(.sf-t-path, .sf-t-mono, .sf-t-code) {
-	font: 12.5px/1 var(--tv-font, var(--mono));
+.sf-chat-reader .sf-row[data-role^='omp.notice.'] .sf-t-code {
+	font: 13px/1 var(--tv-font, var(--mono));
 	letter-spacing: 0;
 }
 .sf-chat-reader .sf-section[data-role^='omp.notice.'] > .sf-section-head,
@@ -352,7 +397,7 @@
 .sf-chat-reader .sf-section[data-role='omp.assistant.recovered'] > .sf-section-head,
 .sf-chat-reader [data-role='omp.assistant.abort'] {
 	font-family: var(--sans);
-	font-size: 12.5px;
+	font-size: 13px;
 	letter-spacing: -0.003em;
 }
 
@@ -389,8 +434,9 @@
 	letter-spacing: -0.003em;
 }
 .sf-chat-reader .sf-tool-target {
-	font-size: 12.5px;
-	color: var(--t1);
+	font-size: 13px;
+	/* the intent a step under the verb: the head's hierarchy */
+	color: var(--t2);
 }
 .sf-chat-reader .sf-tool-target:is(.query, .text) {
 	font: 13px/1.3 var(--sans);
@@ -410,7 +456,7 @@
 	order: 3;
 }
 .sf-chat-reader :is(.sf-tool-meta, .sf-tool-time) {
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
@@ -460,7 +506,7 @@
 .sf-chat-reader .sf-tool-body > .sf-md,
 .sf-chat-reader .sf-tool-body .sf-md[data-role='omp.tool.edit.change'] {
 	gap: 6px;
-	font: 12.5px/1.55 var(--sans);
+	font: 13px/1.55 var(--sans);
 	color: var(--t3);
 }
 .sf-chat-reader .sf-tool-body > .sf-md .md,
@@ -487,7 +533,7 @@
 }
 .sf-chat-reader .sf-tool-body > .sf-md .md :not(pre) > code,
 .sf-chat-reader .sf-tool-body .sf-md[data-role='omp.tool.edit.change'] .md :not(pre) > code {
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--tv-font, var(--mono));
 	padding: 1px 4px;
 	border-radius: 4px;
 	background: var(--l1);
@@ -629,7 +675,7 @@
 	white-space: pre;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font: 11.5px/15px var(--tv-font, var(--mono));
+	font: 12px/15px var(--sans);
 	color: var(--t3);
 }
 .sf-chat-reader .sf-row[data-role='omp.tool.source'] > :nth-child(2) {
@@ -639,7 +685,7 @@
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
 	overflow: hidden;
-	font: 500 12.5px/17px var(--sans);
+	font: 500 13px/17px var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
 }
@@ -674,7 +720,7 @@
 	height: 24px;
 	padding: 0 10px;
 	border-radius: 999px;
-	font: 12px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	background: var(--code-bg);
 	box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
 	transition:
@@ -750,14 +796,15 @@
 .sf-chat-reader .sf-row:is([data-role='omp.working'], [data-role='omp.hint.retry']) {
 	height: 26px;
 	padding: 0 2px;
-	font: 12.5px/1 var(--sans);
+	font: 13px/1 var(--sans);
 	color: var(--t3);
 }
 .sf-chat-reader [data-role='omp.working'] :is(.sf-shimmer, [data-role='omp.working.label']) {
-	font: 12.5px/26px var(--sans);
+	font: 13px/26px var(--sans);
 }
 .sf-chat-reader [data-role='omp.working'] .sf-elapsed {
-	font: 11.5px/26px var(--tv-font, var(--mono));
+	font: 12px/26px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 /* the turn's clock has one home here, the working row: while it shows, the status line's omp
@@ -869,8 +916,17 @@
 	}
 	&.open::after {
 		opacity: 1;
-		animation: rd-burst 1.03s linear both;
+		/* the burst ends on nothing: its last frame fades out, never a residue of its wave */
+		animation:
+			rd-burst 1.03s linear both,
+			rd-gone 0.15s linear 0.9s forwards;
 	}
+}
+/* the band belongs to omp's lockup: under any other empty card (a plugin chat's) the pane rests
+   clean once the burst is through */
+.sf-chat-reader .sf-card:not([data-role='omp.welcome']) > .sf-slot.open::before {
+	opacity: 0;
+	animation: none;
 }
 .sf-chat-reader:is(.sf-blurred, .sf-unfocused, .sf-paused) .sf-slot.open::before {
 	animation-play-state: running, paused;
@@ -949,6 +1005,11 @@
 }
 @keyframes rd-fade-in {
 	from {
+		opacity: 0;
+	}
+}
+@keyframes rd-gone {
+	to {
 		opacity: 0;
 	}
 }
@@ -1064,33 +1125,29 @@
 			0 0;
 	}
 }
-/* the aurora: while the chat is empty, omp's colors glow under the composer, lighting the
-   foot of the glass and the horizon below it (its ::before in place of the specular: a conic
-   gradient, blurred). They sweep once around as the chat opens, then wind up with the draft:
-   each character the editor draws (`--sf-chars`, kinds/editor.rs) turns them 6° on, each one
-   deleted turns them back, easing there. Nothing moves while nothing is typed. */
+/* the aurora: as the empty chat opens, omp's colors bloom once under the composer and fade to
+   none within 0.9s; at rest the glass carries no hue (apple-craft §5) */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
-	--rd-wind: calc(var(--sf-chars, 0) * 6deg);
 	&::before {
 		inset: auto 10% -18px;
 		height: 44px;
-		background: conic-gradient(from var(--rd-wind), var(--rd-aurora));
+		background: conic-gradient(from 0deg, var(--rd-aurora));
 		filter: blur(26px);
-		opacity: 0.32;
-		animation: rd-aurora 3s cubic-bezier(0.3, 0.2, 0.2, 1) 0.2s backwards;
-		transition: background-image 0.45s var(--out);
+		opacity: 0;
+		animation: rd-aurora 0.9s var(--out) 0.1s backwards;
 	}
 }
-[data-theme='dark'] .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before {
-	opacity: 0.45;
+/* under a sheet the bloom is over, not held mid-glow (surface.css pauses what is covered) */
+.sf-covered .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before,
+.sf-chat-reader.sf-dock.sf-fresh.sf-covered .sf-col[data-role^='omp.editor']::before {
+	animation: none;
 }
-/* one turn up to where the draft has wound them */
 @keyframes rd-aurora {
 	from {
-		background-image: conic-gradient(from calc(var(--rd-wind) - 1turn), var(--rd-aurora));
+		opacity: 0.3;
 	}
 	to {
-		background-image: conic-gradient(from var(--rd-wind), var(--rd-aurora));
+		opacity: 0;
 	}
 }
 /* the empty chat's composer: three lines tall; it settles to the docked size as it glides down.
@@ -1197,7 +1254,6 @@
 	padding: 14px 12px 10px 18px;
 	gap: 8px;
 	border-radius: 22px;
-	--composer-ring: var(--rd-ring, var(--l2));
 	animation-name: omp-reader-droplet;
 	/* omp-composer.css's, and the empty chat's corners (above) easing back as the composer docks */
 	transition:
@@ -1281,7 +1337,7 @@
 	border-radius: 999px;
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t2);
 	white-space: pre;
@@ -1393,7 +1449,7 @@
 }
 .sf-chat-reader .sf-row[data-role='omp.composer.bar'] > .sf-attach::after {
 	content: '\200b';
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	line-height: var(--sf-attach-line);
 }
 .sf-chat-reader.sf-folded .sf-attach {
@@ -1415,23 +1471,24 @@
 }
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] {
 	height: 28px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	color: var(--t4);
 }
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] .sf-seg {
 	color: var(--t4);
 }
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] .sf-seg-t {
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 }
 .sf-chat-reader .sf-place,
 .sf-chat-reader .sf-tags {
 	height: 28px;
-	font-size: 11.5px;
+	font-size: 12px;
 }
 .sf-chat-reader [data-role='omp.composer.usage'] {
 	padding: 0 6px 0 4px;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
 }
 .sf-chat-reader .sf-meter[data-role='omp.composer.context'] {
 	left: 22px;
@@ -1500,7 +1557,7 @@
 }
 .sf-chat-reader .sf-caption {
 	left: 8px;
-	font-size: 12.5px;
+	font-size: 13px;
 	letter-spacing: -0.006em;
 }
 .sf-chat-reader.sf-folded .sf-row[data-role='omp.composer.bar'] {
@@ -1555,7 +1612,7 @@
    button changing its glyph, no bounce. A button arriving with no ghost beside it (first
    paint, the bar unfolding) just stands there */
 .sf-chat-reader :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) {
-	--sf-exit: 240ms;
+	--sf-exit: 250ms;
 }
 .sf-chat-reader :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) * {
 	--sf-exit: 0s;
@@ -1569,35 +1626,32 @@
 	margin: 0;
 	translate: 0 -50%;
 	pointer-events: none;
-	animation: omp-swap-out 120ms var(--ease) both;
+	animation: omp-swap-out 90ms var(--ease) both;
 }
 .sf-chat-reader
 	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
 	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost) {
-	animation: omp-swap-in 240ms var(--out) backwards;
+	/* a symbol replace: the old glyph is gone before the new one grows in, never both at once */
+	animation: omp-swap-in 160ms spring(160ms, 0.15) 90ms backwards;
 }
 @keyframes omp-swap-out {
 	from {
 		opacity: 1;
 		scale: 1;
-		filter: blur(0px);
 	}
 	to {
 		opacity: 0;
-		scale: 0.6;
-		filter: blur(4px);
+		scale: 0.8;
 	}
 }
 @keyframes omp-swap-in {
 	from {
 		opacity: 0;
-		scale: 0.6;
-		filter: blur(4px);
+		scale: 0.8;
 	}
 	to {
 		opacity: 1;
 		scale: 1;
-		filter: blur(0px);
 	}
 }
 /* a queued message that is sent leaves for the transcript, not the way a dismissed thing
@@ -1665,7 +1719,7 @@
 	padding: 0;
 	background: none;
 	box-shadow: none;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	color: var(--t4);
 }
 .sf-chat-reader .sf-status[data-role='omp.status'] .sf-st-row {
@@ -1697,9 +1751,8 @@
 	color: var(--t1);
 }
 .sf-chat-reader .sf-status[data-role='omp.status'] .sf-seg-t {
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	font-weight: 400;
-	letter-spacing: 0;
 }
 .sf-chat-reader .sf-status[data-role='omp.status'] .sf-seg-ic {
 	color: var(--t4);
@@ -1724,8 +1777,8 @@
 			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
 		),
 		var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
 }
 /* popovers (menus, completions, hover cards): the host's popover glass where it names one
    (--pop-glass, --pop-filter, --pop-shadow), the composer's card otherwise */
@@ -1750,50 +1803,26 @@
 /* shadows: dock panels keep the composer's frame; popovers and the modal sheets (the prefs editor
    here; pickers take theirs in omp-pickers.css, dimmed panels below) take the host's ladder */
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 16px 40px -20px rgba(0, 0, 0, 0.2),
-		inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 }
 [data-theme='dark'] .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 60px -24px rgba(0, 0, 0, 0.8),
-		inset 0 1px 0 rgba(255, 255, 255, 0.08);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 }
 .sf-chat-reader .sf-ov-card,
 .sf-chat-reader .sf-prefs .pf-menu {
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 16px 40px -20px rgba(0, 0, 0, 0.2),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	box-shadow: var(--pop-shadow);
 }
 [data-theme='dark'] .sf-chat-reader .sf-ov-card,
 [data-theme='dark'] .sf-chat-reader .sf-prefs .pf-menu {
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		0 24px 60px -24px rgba(0, 0, 0, 0.8),
-		inset 0 1px 0 rgba(255, 255, 255, 0.08)
-	);
+	box-shadow: var(--pop-shadow);
 }
 .sf-chat-reader .sf-prefs .pf-editor > .sf-col {
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		0 16px 40px -20px rgba(0, 0, 0, 0.2),
-		inset 0 1px 0 var(--glass-hi)
-	);
+	box-shadow: var(--modal-shadow);
 }
 [data-theme='dark'] .sf-chat-reader .sf-prefs .pf-editor > .sf-col {
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		0 24px 60px -24px rgba(0, 0, 0, 0.8),
-		inset 0 1px 0 rgba(255, 255, 255, 0.08)
-	);
+	box-shadow: var(--modal-shadow);
 }
 .sf-chat-reader .sf-ov-card {
 	border-radius: 18px;
@@ -1803,21 +1832,10 @@
 	--ov-x: 20px;
 	--ov-end: 18px;
 	.sf-ov-card {
-		box-shadow: var(
-			--modal-shadow,
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi),
-			0 32px 90px -24px rgba(0, 0, 0, 0.36),
-			0 2px 8px -2px rgba(0, 0, 0, 0.06)
-		);
+		box-shadow: var(--modal-shadow);
 	}
 	[data-theme='dark'] & .sf-ov-card {
-		box-shadow: var(
-			--modal-shadow,
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 rgba(255, 255, 255, 0.08),
-			0 36px 100px -20px rgba(0, 0, 0, 0.8)
-		);
+		box-shadow: var(--modal-shadow);
 	}
 }
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
@@ -1861,7 +1879,7 @@
 .sf-chat-reader .sf-tabs {
 	gap: 2px;
 	box-shadow: none;
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 }
 .sf-chat-reader .sf-tab {
 	height: 28px;
@@ -1883,7 +1901,7 @@
 	height: 30px;
 	padding: 0 12px;
 	border-radius: 999px;
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	color: var(--t2);
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -1896,18 +1914,18 @@
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn']:active {
 	transform: scale(0.97);
 }
+/* the one primary style (the pickers' too): the accent fill, white ink */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 	padding: 0 14px;
-	color: light-dark(#fff, #0b0b0c);
-	background: var(--t1);
-	box-shadow: none;
-	/* the hover's brightness eases back out from a filter of the same shape */
-	filter: brightness(1);
+	color: #fff;
+	background: var(--accent-fill);
+	box-shadow:
+		inset 0 1px 0 rgb(255 255 255 / 18%),
+		0 1px 2px rgb(0 0 0 / 14%);
 }
-/* the hover lifts the face itself, so it answers the pointer whatever face a host's theme gives it */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
-	filter: brightness(1.08);
-	background: var(--t2);
+	color: #fff;
+	background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 10%);
 }
 /* danger: its ink on its own tint, the pickers' Kill */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] {
@@ -1974,7 +1992,7 @@
 	height: 32px;
 	padding: 0 10px;
 	border-radius: 10px;
-	font-size: 13.5px;
+	font-size: 14px;
 }
 .sf-chat-reader .pk-scope.nav-row.on {
 	color: var(--t1);
@@ -1986,7 +2004,7 @@
 }
 .sf-chat-reader .pk-sgh {
 	padding: 0 10px;
-	font-size: 12.5px;
+	font-size: 13px;
 }
 /* tabs: a ringed pill track (≤ 4) or loose pills */
 .sf-chat-reader .pk-tabs {
@@ -2002,7 +2020,7 @@
 	height: 28px;
 	padding: 0 11px;
 	border-radius: 999px;
-	font-size: 12.5px;
+	font-size: 13px;
 }
 .sf-chat-reader .pk-tabs.seg .pk-tab {
 	height: 26px;
@@ -2037,14 +2055,14 @@
 .sf-chat-reader .pk-row.sel:hover {
 	background: none;
 }
-.sf-chat-reader .pk-label:not(.mono) {
-	font-size: 13.5px;
+.sf-chat-reader .pk-label {
+	font-size: 14px;
 }
 .sf-chat-reader .pk-detail {
 	font-size: 13px;
 }
 .sf-chat-reader .pk-gl {
-	font-size: 12.5px;
+	font-size: 13px;
 }
 .sf-chat-reader .pk-cur {
 	color: var(--ok);
@@ -2055,7 +2073,7 @@
 	border-radius: 999px;
 }
 .sf-chat-reader .pk-fact {
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 }
 .sf-chat-reader .pk-fact:is(.f-dim, .f-time) {
@@ -2160,7 +2178,7 @@
 	height: 28px;
 	padding: 0 11px;
 	border-radius: 999px;
-	font-size: 12.5px;
+	font-size: 13px;
 }
 .sf-chat-reader .pk-schip.on {
 	color: var(--t1);
@@ -2298,7 +2316,7 @@
 .sf-chat-reader
 	.sf-list[data-role='omp.ask.options']
 	.sf-item:is([data-tone='accent'], [data-tone='success'])::before {
-	background: radial-gradient(circle, light-dark(#fff, #0b0b0c) 0 2.5px, var(--t1) 3px);
+	background: radial-gradient(circle, #fff 0 2.5px, var(--accent-fill) 3px);
 }
 .sf-chat-reader
 	.sf-list[data-role='omp.ask.options']
@@ -2306,10 +2324,10 @@
 		[data-tone='accent'],
 		[data-tone='success']
 	)::before {
-	background: var(--t1);
+	background: var(--accent-fill);
 }
 .sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item[data-tone] .sf-item-ic {
-	color: light-dark(#fff, #0b0b0c);
+	color: #fff;
 }
 .sf-chat-reader .sf-list[data-role='omp.ask.options'] .sf-item-value {
 	color: var(--t2);
@@ -2336,12 +2354,10 @@
 		box-shadow: none;
 	}
 }
-/* the newer dock: Approve ▾ the ink pill (its options part a step apart by a hairline of the page),
+/* the newer dock: Approve ▾ the accent pill (its options part a step apart by a hairline of the page),
    the model a ringed pill like the composer's */
 .sf-chat-reader .sf-buttons[data-role='omp.plan.approve'] {
-	--a1: var(--t1);
-	--a2: var(--t1);
-	--grad-ink: light-dark(#fff, #0b0b0c);
+	--grad-ink: #fff;
 	--sf-grad-face: linear-gradient(transparent, transparent);
 	background: none;
 	box-shadow: none;
@@ -2351,7 +2367,7 @@
 		gap: 6px;
 		padding: 0 10px 0 12px;
 		border-radius: 999px;
-		font: 500 12.5px/1 var(--sans);
+		font: 500 13px/1 var(--sans);
 		background: none;
 		box-shadow: inset 0 0 0 1px var(--l2);
 		&:hover {
@@ -2378,8 +2394,8 @@
 	box-shadow: inset 0 0 0 1.5px var(--t3);
 }
 .sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item:first-child {
-	color: light-dark(#fff, #0b0b0c);
-	background: var(--t1);
+	color: #fff;
+	background: var(--accent-fill);
 	box-shadow: none;
 }
 .sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item:first-child.sel {
@@ -2413,7 +2429,7 @@
 }
 /* hotkeys and session info: Geist labels, rounder keycaps */
 .sf-chat-reader [data-role='omp.hotkeys.group'] > .sf-section-head {
-	font: 500 12.5px/1.3 var(--sans);
+	font: 500 13px/1.3 var(--sans);
 }
 .sf-chat-reader .sf-table[data-role='omp.hotkeys.table'] .sf-tbl-c:not(:first-child) {
 	font-size: 13px;
@@ -2494,15 +2510,14 @@
 	border-bottom-color: var(--l1);
 }
 .sf-chat-reader .sf-prefs .pf-eyebrow {
-	font: 11.5px/1 var(--tv-font, var(--mono));
-	letter-spacing: 0;
+	font: 12px/1 var(--sans);
 }
 .sf-chat-reader .sf-prefs .pf-title {
 	font-size: 26px;
 	letter-spacing: -0.024em;
 }
 .sf-chat-reader .sf-prefs .pf-lead {
-	font-size: 14.5px;
+	font-size: 15px;
 	line-height: 1.6;
 }
 .sf-chat-reader .sf-prefs .pf-sec-t {
@@ -2562,8 +2577,8 @@
 	box-shadow: none;
 }
 .sf-chat-reader .sf-prefs .btn.accent {
-	color: light-dark(#fff, #0b0b0c);
-	background: var(--t1);
+	color: #fff;
+	background: var(--accent-fill);
 	box-shadow: none;
 }
 .sf-chat-reader .sf-prefs .pf-in,
@@ -2896,4 +2911,21 @@
 /* ---------- a chain of thoughts (omp-transcript.css): a follower's message closes the main gap */
 .sf-chat-reader.sf-main > .sf-thought-tail {
 	margin-top: calc(-1 * var(--rd-gap));
+}
+
+/* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): real glass over the
+   intro, the house float recipe; its seated composer's text, footer and the card's text share one column */
+.sf-chat-reader .sf-card:not([data-role^='omp.']):has(> .sf-slot) {
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	-stencil-rim: var(--rim);
+	box-shadow: var(--pop-shadow);
+}
+.sf-chat-reader.sf-dock > .sf-col:not([data-role]) > .sf-editor {
+	padding-inline: 12px;
+	font-family: var(--sans);
+}
+.sf-chat-reader.sf-dock > .sf-col:not([data-role]):has(> .sf-editor) > .sf-row {
+	padding-inline: 12px;
 }

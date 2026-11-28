@@ -27,13 +27,16 @@ fn var_ms<A: 'static>(ui: &Ui<A>, el: NodeId, name: &str) -> Option<f64> {
 }
 
 /// How long dropped `el` leaves for ([`Ghost`]): its `--sf-exit` when it is
-/// laid out in the dock of a view in sight ([`Host::visible`]).
+/// laid out in the dock or the layer (a sheet such as a phone picker) of a
+/// view in sight ([`Host::visible`]).
 pub(super) fn exit_ms<A: 'static>(ui: &Ui<A>, st: &State, el: NodeId) -> Option<f64> {
 	if !st.host.visible || !ui.contains(el) || !ui.node(el).layout().has_box {
 		return None;
 	}
 	let ms = var_ms(ui, el, "--sf-exit")?;
-	ui.ancestors(el).any(|a| a == st.regions[1]).then_some(ms)
+	ui.ancestors(el)
+		.any(|a| a == st.regions[1] || a == st.regions[2])
+		.then_some(ms)
 }
 
 /// Turns dropped node `id`'s element `el` into a [`Ghost`] leaving over

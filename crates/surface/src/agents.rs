@@ -228,7 +228,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if let Some(el) = seg.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el) {
 		cx.ui.toggle_class(el, "ag-seg", phone);
 	}
-	// The composer's hold lists the agents ([`list`]); else it is the field's menu.
+	// The composer's hold lists the agents ([`list`]); else it is the field's
+	// menu.
 	if let Some(el) = composer.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el) {
 		cx.ui.toggle_class(el, "ag-hold", lists);
 	}

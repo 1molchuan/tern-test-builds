@@ -2,7 +2,7 @@
 //! a code block, a tool's diff (always unified) or a tool's output, edge to
 //! edge over the chat (`layer`), wrapped by default.
 //!
-//! Its head names the file (dim directory, strong name) over a mono line
+//! Its head names the file (dim directory, strong name) over a meta line
 //! (`+4 −2 · unified diff`, `rust · 42 lines`) beside a Wrap toggle; the
 //! body numbers the lines (a diff's old number on a removed line, the new
 //! one otherwise). A bar in the thumb zone offers Find, Run (a shell code

@@ -1,7 +1,7 @@
 //! `trace` (`docs/src/elements/work.md`): an agent's steps as data: a
 //! trace, a chain of thought, a reasoning block with its sources, a queue.
 //!
-//! Each of `lines` is one step (icon, title, mono target, detail, status,
+//! Each of `lines` is one step (icon, title, target, detail, status,
 //! time, sources). A child whose `key` (else id) is a line's `id` is that
 //! line's expanded content: the kind places it under the line, shown while
 //! the line is open. Other children are the body: the prose of a `card`,

@@ -75,7 +75,9 @@
    lies along the tray's top edge, inside its corners, instead of the composer's top edge, which
    the tray covers. The dock says how far up and in; the line follows each frame of the tray's
    height change. Its share and window labels sit in the 12px clear band over the tray */
-.sf-region.sf-dock.sf-tray-ctx .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {
+.sf-region.sf-dock.sf-tray-ctx
+	.sf-col[data-role^='omp.editor']
+	> .sf-meter[data-role='omp.composer.context'] {
 	top: calc(-12px - var(--sf-tray-lift, 0px));
 	left: var(--sf-tray-ctx-l, 22px);
 	right: var(--sf-tray-ctx-r, 22px);
@@ -95,7 +97,7 @@
 	overflow: hidden;
 	background-color: var(--sf-tray-face);
 	box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
-	font: 12.5px/16px var(--sans);
+	font: 13px/16px var(--sans);
 	color: var(--t1);
 	user-select: none;
 	/* cards coming in (dots → cards) open upward from the composer as the cards row grows from 0
@@ -234,7 +236,7 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font: 11px/16px var(--tv-font, var(--mono));
+		font: 12px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -254,7 +256,7 @@
 		align-items: baseline;
 		gap: 7px;
 		min-width: 0;
-		font: 11.5px/17px var(--tv-font, var(--mono));
+		font: 12px/17px var(--sans);
 		color: var(--t3);
 		&::before {
 			content: '✓';
@@ -272,7 +274,7 @@
 			color: var(--t1);
 			&::before {
 				content: '●';
-				font-size: 8px;
+				font-size: 10px;
 				color: var(--accent);
 				animation: sf-tray-breathe 2.4s ease-in-out infinite;
 			}
@@ -293,7 +295,7 @@
 		[data-role='omp.tray.time'] {
 			flex: none;
 			margin-left: 0;
-			font-size: 11.5px;
+			font-size: 12px;
 			line-height: 17px;
 			color: var(--t4);
 		}
@@ -309,7 +311,7 @@
 	}
 	.sf-tray-peek [data-role='omp.tray.out'] {
 		line-height: 17px;
-		font-size: 11.5px;
+		font-size: 12px;
 	}
 
 	/* ---------- the cards row */
@@ -362,15 +364,16 @@
 		border-radius: 0;
 		background: none;
 		box-shadow: inset -1px 0 0 var(--l1);
-		font: 600 9px/1 var(--sans);
-		letter-spacing: 0.14em;
-		text-transform: uppercase;
-		/* on the main session it only says where you are: fainter than any text beside it */
-		color: rgb(from var(--t4) r g b / 55%);
+		font: 500 11px/1 var(--sans);
+		/* on the main session the lane is just a hairline; the label shows only as the way back */
+		color: var(--t3);
 		cursor: default;
 		transition:
 			background-color 0.12s var(--ease),
 			color 0.12s var(--ease);
+		&:not(.live) .sf-tray-main-label {
+			visibility: hidden;
+		}
 		.sf-tray-main-label {
 			display: block;
 			white-space: nowrap;
@@ -404,7 +407,13 @@
 		mask-image: linear-gradient(90deg, black calc(100% - 36px), transparent);
 	}
 	&.more-l.more-r .sf-tray-strip {
-		mask-image: linear-gradient(90deg, transparent, black 36px, black calc(100% - 36px), transparent);
+		mask-image: linear-gradient(
+			90deg,
+			transparent,
+			black 36px,
+			black calc(100% - 36px),
+			transparent
+		);
 	}
 	&.free .sf-tray-strip {
 		scroll-snap-type: none;
@@ -537,7 +546,9 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font: 550 12.5px/16px var(--sans);
+		/* identifiers: keep both ends */
+		-stencil-ellipsis-at: middle;
+		font: 550 13px/16px var(--sans);
 		letter-spacing: -0.006em;
 		color: var(--t1);
 	}
@@ -550,7 +561,8 @@
 		padding: 0 4px;
 		border-radius: 8px;
 		box-shadow: none;
-		font: 500 10px/1 var(--tv-font, var(--mono));
+		font: 500 10px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b / 14%);
 	}
@@ -558,7 +570,7 @@
 	[data-role='omp.tray.id'] {
 		flex: none;
 		margin-left: auto;
-		font: 11px/16px var(--tv-font, var(--mono));
+		font: 12px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -575,7 +587,7 @@
 	.sf-row[data-role='omp.tray.tools'] {
 		flex: none;
 		gap: 2px;
-		font: 11px/16px var(--tv-font, var(--mono));
+		font: 12px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t3);
@@ -593,16 +605,6 @@
 			color: var(--t4);
 		}
 	}
-	/* the narrowest cards (tray.rs `Squeeze`): the count gives up its gear and the line two px a
-	   gap before the name truncates */
-	&.bare .sf-tray-strip {
-		.sf-row[data-role='omp.tray.head'] {
-			--sf-tray-head-gap: 5px;
-		}
-		.sf-row[data-role='omp.tray.tools'] > .sf-icon {
-			display: none;
-		}
-	}
 	.sf-row[data-role='omp.tray.head'] > [data-role='omp.tray.time'] + [data-role='omp.tray.tools'] {
 		margin-left: calc(-1 * var(--sf-tray-head-gap));
 	}
@@ -617,7 +619,7 @@
 		font: 12px/17px var(--sans);
 		color: var(--t2);
 		.sf-t-dim {
-			font: 11px/17px var(--tv-font, var(--mono));
+			font: 12px/17px var(--sans);
 			color: var(--t3);
 		}
 		&[data-tone='error'] {
@@ -633,7 +635,7 @@
 		flex: none;
 		gap: 8px;
 		min-width: 0;
-		font: 11px/15px var(--tv-font, var(--mono));
+		font: 12px/15px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -684,7 +686,7 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font: 11px/15px var(--tv-font, var(--mono));
+		font: 12px/15px var(--sans);
 		color: var(--t3);
 	}
 	[data-role='omp.tray.out'] {
@@ -714,10 +716,9 @@
 		border-radius: 50%;
 		color: var(--t2);
 		background: var(--pop-bg);
-		backdrop-filter: blur(12px);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 2px 6px -1px var(--l3);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		opacity: 0;
 		pointer-events: none;
 		transition: opacity 0.15s var(--ease);
@@ -851,10 +852,10 @@
 		font-size: 12px;
 		white-space: nowrap;
 		background: var(--pop-bg);
-		backdrop-filter: blur(16px);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
-			0 0 0 1px var(--l2),
-			0 4px 12px -4px var(--l4);
+			0 0 0 0.5px var(--pop-edge),
+			0 4px 12px -4px rgb(0 0 0 / 18%);
 		pointer-events: none;
 		opacity: 0;
 		transition: opacity 0.12s var(--ease);
@@ -876,7 +877,7 @@
 		}
 		.sf-tray-tip-index {
 			flex: none;
-			font: 11px/1 var(--tv-font, var(--mono));
+			font: 12px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
@@ -903,7 +904,7 @@
 		padding: 0 7px;
 		border-radius: var(--r-chip);
 		box-shadow: inset 0 0 0 1px var(--l2);
-		font: 600 10.5px/20px var(--sans);
+		font: 600 11px/20px var(--sans);
 		letter-spacing: 0.02em;
 		text-transform: none;
 		.sf-tray-main-label {
@@ -999,7 +1000,7 @@
 	position: absolute;
 	right: 12px;
 	top: 0;
-	font: 11px/28px var(--tv-font, var(--mono));
+	font: 12px/28px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 	pointer-events: none;
@@ -1029,7 +1030,9 @@
 	}
 }
 /* the viewed agent's card says what the composer's viewing header would (tray.rs `mark`) */
-.sf-region.sf-dock.sf-tray-viewed .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
+.sf-region.sf-dock.sf-tray-viewed
+	.sf-col[data-role^='omp.editor']
+	> [data-role='omp.composer.focus'] {
 	display: none;
 }
 /* the dots open the status row, whatever else it shows (tray.rs `sync_dots`): they never move as
@@ -1069,7 +1072,9 @@
 		}
 		/* the dot whose card floats, and the keyboard's */
 		&.on {
-			box-shadow: 0 0 0 2px var(--sf-face, var(--page)), 0 0 0 3.5px var(--sf-tray-st);
+			box-shadow:
+				0 0 0 2px var(--sf-face, var(--page)),
+				0 0 0 3.5px var(--sf-tray-st);
 			animation: none;
 		}
 		&.on[data-status='queued'] {
@@ -1089,7 +1094,7 @@
 		padding: 0 5px;
 		border: 0;
 		border-radius: 999px;
-		font: 500 10px/14px var(--tv-font, var(--mono));
+		font: 500 10px/14px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		background: var(--l1);
@@ -1129,15 +1134,13 @@
 	border-radius: 14px;
 	color: var(--t1);
 	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		var(--pop-shadow, 0 18px 50px -18px rgb(0 0 0 / 35%));
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	animation: sf-tray-fade 0.18s var(--out);
 	.sf-tray-hint {
 		order: 1;
 		margin-top: 6px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t4);
 	}
 }
@@ -1212,7 +1215,7 @@
 			order: 1;
 			flex: none;
 			margin-left: auto;
-			font: 11px/16px var(--tv-font, var(--mono));
+			font: 12px/16px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
@@ -1220,7 +1223,7 @@
 	> [data-role='omp.tray.done.more'] {
 		flex: none;
 		padding: 4px 6px 0;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t4);
 	}
 }

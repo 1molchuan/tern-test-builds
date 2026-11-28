@@ -98,7 +98,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `menu` | [Lists, Menus and Navigation](lists.md#menu) | `node` | none | A button that opens a dropdown of commands: icons, keys, checks, radio groups, submenus, rich two-line rows |
 | `menubar` | [Lists, Menus and Navigation](lists.md#menubar) | `node` | none | A row of menu titles, each opening a menu below it: a quiet strip or a floating glass pill |
 | `nav` | [Lists, Menus and Navigation](lists.md#nav) | `node` | none | Navigation pills or links; items with sub-items open a menu or a rich panel |
-| `breadcrumb` | [Lists, Menus and Navigation](lists.md#breadcrumb) | `node` | none | The trail from a root to the current place: chevron crumbs with icons, or a mono path; a long middle folds into a "…" menu |
+| `breadcrumb` | [Lists, Menus and Navigation](lists.md#breadcrumb) | `node` | none | The trail from a root to the current place: chevron crumbs with icons, or a path; a long middle folds into a "…" menu |
 | `pager` | [Lists, Menus and Navigation](lists.md#pager) | `node` | none | Pagination: a range with arrows, numbered pages or a show-more row |
 | `spinner` | [Progress and Motion](motion.md#spinner) | `node` | none | An activity indicator |
 | `shimmer` | [Progress and Motion](motion.md#shimmer) | `node` | none | A shimmering label |

@@ -121,9 +121,40 @@
 	padding: 0 0.3em;
 	border-radius: 4px;
 }
+.sf-md .md :not(pre) > code {
+	/* a token stays whole on its line: an atomic box, moved to the next line whole; only one
+	   longer than the line wraps, inside its own box */
+	display: inline-block;
+	max-width: 100%;
+	vertical-align: baseline;
+}
 .sf-md .md pre code {
 	padding: 0;
 	border-radius: 0;
+}
+/* the Reader and Spine chat styles draw omp's mono regions in the interface face: the family only
+   (the region keeps the size and line the view measures by); code, output and the spinner's
+   frames keep the terminal's, at the least specificity so the role sheets' looks win */
+.sf-region:is(.sf-chat-reader, .sf-chat-spine) {
+	font-family: var(--sans);
+}
+:where(.sf-chat-reader, .sf-chat-spine)
+	:is(
+		.sf-code,
+		.sf-diff,
+		.sf-shell,
+		.sf-ansi,
+		.sf-rows,
+		.sf-editor,
+		.sf-input,
+		.sf-json,
+		.sf-math,
+		.sf-spin,
+		.sf-t-code
+	),
+:where(.sf-chat-reader, .sf-chat-spine) .md pre,
+:where(.sf-chat-reader, .sf-chat-spine) .sf-md .md code {
+	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
 }
 /* a file path in prose or a whole code span (md.rs): the tool head's file badge — directory and
    position quiet, name strong — opening the file at its line like any link */
@@ -328,7 +359,7 @@
 	align-items: center;
 	gap: 8px;
 	height: 26px;
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	color: var(--t3);
 	user-select: none;
 	-webkit-user-select: none;
@@ -359,7 +390,7 @@
 }
 .sf-md .md .code-out-time {
 	flex: none;
-	font: 11.5px/1 var(--tv-font, var(--mono));
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
@@ -526,8 +557,7 @@
 	height: 26px;
 	padding: 0 10px;
 	border-bottom: 1px solid var(--l1);
-	font: 500 11.5px/1 var(--tv-font, var(--mono));
-	letter-spacing: 0;
+	font: 500 12px/1 var(--sans);
 	color: var(--t1);
 	white-space: nowrap;
 	user-select: none;
@@ -922,7 +952,7 @@
 	width: var(--sv-tools-w);
 	padding-left: 6px;
 	height: var(--sf-lh);
-	font: 500 10.5px/1 var(--sans);
+	font: 500 11px/1 var(--sans);
 	letter-spacing: 0.01em;
 }
 .sf-shell-toolbar,
@@ -1108,7 +1138,7 @@
 }
 .sf-shell-pane-title {
 	height: var(--sf-lh);
-	font: 500 10.5px/1 var(--sans);
+	font: 500 11px/1 var(--sans);
 	line-height: var(--sf-lh);
 	color: var(--t4);
 }

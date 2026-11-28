@@ -39,7 +39,7 @@
 
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{EventKind, HasUi, Key, NodeId, PointerButton, Tag, Ui, css::Length};
 
 use crate::{
 	icons,
@@ -115,6 +115,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Col | Kind::Row => {
 			if pass.props {
 				flex(cx.ui, m.el, p);
+			}
+			// The composer bar's chips (model, effort…) act on a press without
+			// taking the prompt's focus: its caret stays, as on a toolbar.
+			if pass.first
+				&& p
+					.str("role")
+					.is_some_and(|r| r.starts_with("omp.composer."))
+			{
+				cx.on(m.el, EventKind::PointerDown, |_: &mut State, _ui, ev| {
+					if ev.button == PointerButton::Primary {
+						ev.keep_focus();
+					}
+				});
 			}
 		},
 		Kind::Card | Kind::Section => fold(cx, node, m, pass),

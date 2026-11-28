@@ -18,21 +18,33 @@
 //! follows the neck between them, and its hue wipes in from that neck. A
 //! scope changed mid-flight retargets the springs where they are.
 //!
+//! The body is glass: its face is the backdrop toned by a color matrix
+//! (`omp-pickers.css`), not paint, so nothing may lie under it but the page.
+//! Its shadow is cast by a filled copy of the union (`.pk-sb-cast`) inside a
+//! layer clipped to a wide band outside the contour (`.pk-sb-shade`), which
+//! keeps the shadow and drops the fill, as `box-shadow` paints only outside
+//! its box; its contact line is a 1px band outside the contour
+//! (`.pk-sb-edge`). Both follow the necks with the rest.
+//!
 //! Without `-stencil-shape` (no `stencil_effects::Effects` in the app) the
 //! parts are plain boxes (`.plain`) that switch at once.
 //!
 //! DOM: `div.pk-sbar[.plain][.scoped][data-icon] > [span.pk-sb-body,
-//! span.pk-sb-rim, span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
+//! span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge, span.pk-sb-rim,
+//! span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
 //! [button.pk-sb-lead, div.pk-search, span.pk-sb-n],
-//! div.pk-sb-row(role=tablist) > button.pk-sb[.off](role=tab)…]`.
+//! div.pk-sb-pill.pk-sb-hot(aria-hidden) > [span.pk-sb-lead, span.pk-sb-gap,
+//! span.pk-sb-n], div.pk-sb-row(role=tablist) >
+//! button.pk-sb[.off](role=tab)…]`.
 
 use std::fmt::Write as _;
 
-use stencil_kit::motion::{Frame, Spring, px, timing};
+use stencil_kit::motion::{Frame, Spring, clip_frame, px, timing};
 use stencil_ui::{
 	VarValue,
 	anim::{AnimId, Fill, KeyframeSpec},
 	css::{TimingFunction, physics::SpringParams},
+	gfx::Rect,
 };
 
 use super::*;
@@ -232,15 +244,23 @@ struct Motion {
 /// The scope bar's parts and motion ([`PickerState::bar`]).
 pub(super) struct Bar {
 	root:    NodeId,
-	/// The liquid body's fill, its hairline rim and the active scope's ring.
-	body:    NodeId,
-	rim:     NodeId,
+	/// The layers wearing the whole body's union: its face, its shadow's
+	/// clip and caster, its contact line and its rim.
+	whole:   [NodeId; 5],
+	/// The active scope's ring: the pill and the incoming bubble.
 	ring:    NodeId,
 	pill:    NodeId,
 	/// The pill's leading icon: the active scope's, else the search glyph.
 	lead:    NodeId,
 	/// The active scope's count, at the pill's end.
 	count:   NodeId,
+	/// The pill's active face (`aria-hidden`, laid over the pill): the
+	/// active scope's icon and count in its hue, revealed by the ring's
+	/// moving hue as the scope changes ([`Bar::flow`]) rather than faded.
+	hot:     NodeId,
+	/// The hot face's icon and count.
+	hot_ic:  NodeId,
+	hot_n:   NodeId,
 	/// The picker's search line, once the pill took it in ([`Bar::adopt`]).
 	search:  Option<NodeId>,
 	row:     NodeId,
@@ -272,11 +292,21 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		e
 	};
 	let body = layer(ui, "pk-sb-body");
+	let shade = layer(ui, "pk-sb-shade");
+	let cast = el(ui, shade, Tag::Span, "pk-sb-cast");
+	let edge = layer(ui, "pk-sb-edge");
 	let rim = layer(ui, "pk-sb-rim");
 	let ring = layer(ui, "pk-sb-ring");
 	let pill = el(ui, bar, Tag::Div, "pk-sb-pill");
 	let lead = el(ui, pill, Tag::Button, "pk-sb-lead");
 	let count = el(ui, pill, Tag::Span, "pk-sb-n");
+	// The active face over the pill: the same box and parts, the search's
+	// room a spacer.
+	let hot = el(ui, bar, Tag::Div, "pk-sb-pill pk-sb-hot");
+	ui.set_attr(hot, "aria-hidden", "true");
+	let hot_ic = el(ui, hot, Tag::Span, "pk-sb-lead");
+	el(ui, hot, Tag::Span, "pk-sb-gap");
+	let hot_n = el(ui, hot, Tag::Span, "pk-sb-n");
 	let row = el(ui, bar, Tag::Div, "pk-sb-row");
 	ui.set_attr(row, "role", "tablist");
 	ui.set_attr(row, "aria-label", "Scopes");
@@ -284,12 +314,14 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 	ui.toggle_class(bar, "plain", shape.is_none());
 	Bar {
 		root: bar,
-		body,
-		rim,
+		whole: [body, shade, cast, edge, rim],
 		ring,
 		pill,
 		lead,
 		count,
+		hot,
+		hot_ic,
+		hot_n,
 		search: None,
 		row,
 		scopes: Vec::new(),
@@ -399,6 +431,9 @@ impl Bar {
 			self.face = !self.face;
 			ui.toggle_class(self.pill, "face-a", self.face);
 			ui.toggle_class(self.pill, "face-b", !self.face);
+			// The hot face's count waits for the absorbed bubble's glyph too.
+			ui.toggle_class(self.hot, "face-a", self.face);
+			ui.toggle_class(self.hot, "face-b", !self.face);
 		}
 		let cur = at.map(|i| &self.scopes[i]);
 		ui.toggle_class(self.root, "scoped", cur.is_some());
@@ -414,7 +449,9 @@ impl Bar {
 		let count = cur.and_then(|s| s.count).map_or_default(thousands);
 		if ui.text_content(self.count) != count {
 			ui.set_text(self.count, &count);
+			ui.set_text(self.hot_n, &count);
 		}
+		chips::set_icon(ui, self.hot_ic, cur.and_then(|s| s.icon));
 		for (i, scope) in self.scopes.iter().enumerate() {
 			let on = Some(i) == at;
 			ui.set_attr(scope.button, "aria-selected", if on { "true" } else { "false" });
@@ -485,10 +522,11 @@ impl Bar {
 	}
 
 	/// Writes the resting look of `rest`: the pill's width, each button's
-	/// place (`.off` while its scope waits in the pill), and the body's,
-	/// rim's and ring's shapes.
+	/// place (`.off` while its scope waits in the pill), and the body's
+	/// layers' and the ring's shapes.
 	fn place<A: 'static>(&self, ui: &mut Ui<A>, rest: &Rest) {
 		ui.style(self.pill).text(P::Width, &px(rest.pill));
+		ui.style(self.hot).text(P::Width, &px(rest.pill));
 		for (scope, &(x, shown)) in self.scopes.iter().zip(&rest.blobs) {
 			let b = scope.button;
 			ui.style(b)
@@ -501,8 +539,9 @@ impl Bar {
 		let Some(shape) = self.shape else { return };
 		let body = rest.body();
 		let whole = union(rest.d, 0.0, body.pill.x, body.blobs.iter());
-		ui.style(self.body).text(shape, &whole);
-		ui.style(self.rim).text(shape, &whole);
+		for layer in self.whole {
+			ui.style(layer).text(shape, &whole);
+		}
 		ui.style(self.ring)
 			.text(shape, &union(rest.d, 0.0, body.pill.x, self.ringed(&body)));
 	}
@@ -552,6 +591,10 @@ impl Bar {
 
 		let mut whole = Vec::with_capacity(bodies.len());
 		let mut ring = Vec::with_capacity(bodies.len());
+		let mut hot = Vec::with_capacity(bodies.len());
+		// The hot face's box at rest (placed before the flow) and its corner.
+		#[expect(clippy::cast_possible_truncation, reason = "px on a bar")]
+		let (face, round) = (Rect::new(0.0, 0.0, to.pill as f32, to.d as f32), (to.d / 2.0) as f32);
 		let mut buttons: Vec<Vec<KeyframeSpec>> = vec![Vec::with_capacity(bodies.len()); goals.len()];
 		#[expect(clippy::cast_precision_loss, reason = "a keyframe index")]
 		for (i, body) in bodies.iter().enumerate() {
@@ -577,6 +620,10 @@ impl Bar {
 				let old = start * (1.0 - over) - FEATHER * over;
 				let new = old + FEATHER;
 				let end = (start + (to.w + FEATHER - start) * cover).max(new);
+				// The active face shows where the new hue lies.
+				#[expect(clippy::cast_possible_truncation, reason = "px on a bar")]
+				let shown = Rect::new(new as f32, 0.0, (end - new).max(0.0) as f32, to.d as f32);
+				hot.push(clip_frame(face, shown, round).into());
 				frame = frame.set(P::BackgroundColor, "transparent").set(
 					P::BackgroundImage,
 					format!(
@@ -606,16 +653,19 @@ impl Bar {
 		#[expect(clippy::cast_precision_loss, reason = "a keyframe count")]
 		let ms = (bodies.len() - 1) as f64 * dt * 1000.0;
 		let run = || timing(ms, TimingFunction::Linear, Fill::None);
-		let shaped = |css: &[String]| -> Vec<KeyframeSpec> {
-			css.iter()
-				.map(|css| Frame::new().set(shape, css.as_str()).into())
-				.collect()
-		};
-		let mut anims = vec![
-			ui.animate(self.body, shaped(&whole), run()),
-			ui.animate(self.rim, shaped(&whole), run()),
-			ui.animate(self.ring, ring, run()),
-		];
+		let whole: Vec<KeyframeSpec> = whole
+			.iter()
+			.map(|css| Frame::new().set(shape, css.as_str()).into())
+			.collect();
+		let mut anims: Vec<AnimId> = self
+			.whole
+			.iter()
+			.map(|&layer| ui.animate(layer, whole.clone(), run()))
+			.collect();
+		anims.push(ui.animate(self.ring, ring, run()));
+		if !hot.is_empty() {
+			anims.push(ui.animate(self.hot, hot, run()));
+		}
 		for (scope, frames) in self.scopes.iter().zip(buttons) {
 			anims.push(ui.animate(scope.button, frames, run()));
 		}

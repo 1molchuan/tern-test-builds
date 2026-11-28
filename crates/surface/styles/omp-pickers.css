@@ -53,53 +53,17 @@
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
+	/* over text or detail the host's shadow deepens (Tern: its `*-busy` shadows) */
+	-stencil-backdrop-sense: auto;
 	/* the host's modal shadow where it names one (Tern: the palette's, one ladder for all that
 	   floats); the kit palette's lift otherwise */
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 32px 90px -24px rgba(0, 0, 0, 0.36),
-		0 2px 8px -2px rgba(0, 0, 0, 0.06)
-	);
+	box-shadow: var(--modal-shadow);
+	/* the edge light, above the content: white only, top-weighted (dark: 6% top, 3% sides) */
+	-stencil-rim: var(--rim);
 	transform-origin: 50% 0;
 }
-[data-theme='dark'] .pk-sheet {
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 36px 100px -20px rgba(0, 0, 0, 0.8)
-	);
-}
-/* rim: the edge catches light, the host's where it names one (Tern: the accent's) */
-.pk-sheet::after {
-	content: '';
-	position: absolute;
-	inset: 0;
-	border-radius: inherit;
-	padding: 1px;
-	pointer-events: none;
-	z-index: 30;
-	background: linear-gradient(
-		180deg,
-		var(--modal-rim, rgba(255, 255, 255, 0.95)),
-		var(--l1) 140px,
-		var(--l1)
-	);
-	-webkit-mask:
-		linear-gradient(#000 0 0) content-box,
-		linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask-composite: exclude;
-}
-[data-theme='dark'] .pk-sheet::after {
-	background: linear-gradient(
-		180deg,
-		var(--modal-rim, rgba(255, 255, 255, 0.18)),
-		rgba(255, 255, 255, 0.06) 120px,
-		rgba(255, 255, 255, 0.04)
-	);
+.pk-sheet:-stencil-backdrop-busy {
+	box-shadow: var(--modal-shadow-busy, var(--modal-shadow));
 }
 /* A definite height: the list flexes between head and footer and scrolls
    inside it (an auto-height sheet capped by max-height let rows run under
@@ -124,7 +88,9 @@
    4px over it, its left edge 16px left of the caret */
 .sf-picker.sz-md.at-composer .pk-sheet {
 	position: absolute;
-	left: var(--pk-left, 8px);
+	left: 0;
+	/* where the caret puts it, moved as a transform (no relayout per keystroke) */
+	translate: var(--pk-left, 8px) 0;
 	bottom: var(--pk-edge, 8px);
 	width: var(--pk-w, min(820px, calc(100% - 16px)));
 	max-width: none;
@@ -139,24 +105,13 @@
 }
 .sf-picker.pk-inline.at-composer .pk-sheet {
 	border-radius: 12px;
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 16px 44px -12px rgba(0, 0, 0, 0.28),
-		0 2px 6px -1px rgba(0, 0, 0, 0.08)
-	);
+	box-shadow: var(--pop-shadow);
 	transition:
-		left 0.08s var(--ease),
+		translate 0.08s var(--ease),
 		height 0.1s var(--ease);
 }
-[data-theme='dark'] .sf-picker.pk-inline.at-composer .pk-sheet {
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 18px 48px -12px rgba(0, 0, 0, 0.72)
-	);
+.sf-picker.pk-inline.at-composer .pk-sheet:-stencil-backdrop-busy {
+	box-shadow: var(--pop-shadow-busy, var(--pop-shadow));
 }
 .sf-picker.sq-none:not(.ph) .pk-head {
 	display: none;
@@ -164,16 +119,54 @@
 /* ---------- the scope bar (`search: "bar"`, picker/bar.rs): the search is a pill of its own
    between an anchored sheet and its anchor (under a sheet that rises, over one that drops), and the
    scopes follow it as round buttons, every one but the active scope, whose icon leads the pill and
-   whose hue (`--pk-c`) rings it. Pill and bubbles are one liquid body: three layers share a
-   `-stencil-shape` union bar.rs lays out and flows on springs (its fill on the sheet's material, a
-   hairline rim, the ring), with the pill's content and the buttons over them. Nothing here sets a
-   box for pill or bubble: bar.rs places them in the bar's height, 6px apart */
+   whose hue (`--pk-c`) rings it. Pill and bubbles are one liquid body: its layers share a
+   `-stencil-shape` union bar.rs lays out and flows on springs (the glass face, its shadow, its
+   contact line, a rim of light, the ring), with the pill's content and the buttons over them.
+   Nothing here sets a box for pill or bubble: bar.rs places them in the bar's height, 6px apart */
 .pk-sbar {
 	/* the active scope's hue, and that hue as the body wears it: the pill's ring and icon (a host
 	   whose body is far from the page's color retunes `--pk-ring`) */
 	--pk-c: var(--accent);
 	--pk-ring: var(--pk-c);
+	/* the glass is the house small glass (theme.css `--glass-tone`, `--glass-veil`: the backdrop
+	   itself, barely blurred and toned, under a thin veil), bent along a band at the edge (.pk-sb-body) */
+	/* vibrant ink: the labels and symbols on the glass take the backdrop's hue (the sensed mean,
+	   `--backdrop-color`) at a fixed lightness, a little of its chroma, so they belong to the
+	   material over any backdrop. On the light face Oklab .32 is relative luminance ~.033: 4.8:1
+	   on the darkest it gets (.35, over black), more over anything lighter; the secondary tier
+	   (counts, the search glyph) keeps 3:1 there and 4.5:1 over the light backdrops it is for.
+	   The dark face (white maps to .42) stays below relative luminance ~.15, where the light ink
+	   (Oklab .95) keeps 4.5:1 over the brightest backdrop */
+	--pk-sb-ink: light-dark(
+		oklch(from var(--backdrop-color, var(--t1)) 0.32 min(c * 0.4, 0.05) h),
+		oklch(from var(--backdrop-color, var(--t1)) 0.95 min(c * 0.4, 0.03) h)
+	);
+	--pk-sb-ink2: light-dark(
+		oklch(from var(--backdrop-color, var(--t1)) 0.46 min(c * 0.4, 0.05) h),
+		oklch(from var(--backdrop-color, var(--t1)) 0.86 min(c * 0.4, 0.03) h)
+	);
+	/* the rim's light: top, sides, bottom */
+	--pk-sb-hi: light-dark(rgb(255 255 255/60%), rgb(255 255 255/18%));
+	--pk-sb-hi-side: light-dark(rgb(255 255 255/20%), rgb(255 255 255/5%));
+	--pk-sb-hi-low: light-dark(rgb(255 255 255/50%), rgb(255 255 255/12%));
+	/* small glass flips with what is under it, both ways, as Apple's does (menus and sheets, too
+	   big for it, never flip): the bar senses its backdrop and its scheme follows, the face, ink
+	   and pill (theme.css) with it: dark over a dark one (a terminal, a dark page), light over a
+	   light one in the dark theme */
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	--t4: var(--glass-t4);
+	--l1: var(--glass-l1);
+	--l2: var(--glass-l2);
 	display: none;
+}
+.pk-sbar:-stencil-backdrop-dark {
+	color-scheme: dark;
+}
+:where([data-theme='dark']) .pk-sbar:-stencil-backdrop-light {
+	color-scheme: light;
 }
 .sf-picker.sq-bar :is(.pk-head, .pk-scopes, .pk-scopebtn) {
 	display: none;
@@ -192,15 +185,21 @@
 	.pk-sbar {
 		display: block;
 		position: absolute;
-		left: var(--pk-left, 8px);
+		left: 0;
+		/* where the caret puts it, moved as a transform (no relayout per keystroke) */
+		translate: var(--pk-left, 8px) 0;
 		bottom: var(--pk-edge, 8px);
 		width: var(--pk-w, min(820px, calc(100% - 16px)));
 		height: 34px;
 		pointer-events: none;
-		/* it pops out of the caret's corner, as the sheet sits by it */
+		/* it pops out of the caret's corner, as the sheet sits by it; its parts fade in, never
+		   the bar: opacity (or a filter) on it would isolate the face from the backdrop it shows */
 		transform-origin: 16px 100%;
 		animation: pk-sb-in 0.34s var(--out) both;
-		transition: left 0.08s var(--ease);
+		transition: translate 0.08s var(--ease);
+		> * {
+			animation: pk-sb-fade 0.34s var(--out) backwards;
+		}
 	}
 	&.drop .pk-sbar {
 		top: var(--pk-edge, 8px);
@@ -210,30 +209,62 @@
 }
 @keyframes pk-sb-in {
 	from {
-		opacity: 0;
 		transform: scale(0.6);
 	}
 }
+@keyframes pk-sb-fade {
+	from {
+		opacity: 0;
+	}
+}
 .pk-sb-body,
+.pk-sb-shade,
+.pk-sb-cast,
+.pk-sb-edge,
 .pk-sb-rim,
 .pk-sb-ring {
 	position: absolute;
 	inset: 0;
 	pointer-events: none;
 }
+/* the face: Apple's inner refraction band is a quarter of the short side (8.5px at 34px), one
+   strength for every channel, as Apple's glass has no chromatic aberration */
 .pk-sb-body {
-	background: var(--modal-bg);
-	-webkit-backdrop-filter: var(--modal-filter);
-	backdrop-filter: var(--modal-filter);
+	background: var(--glass-veil);
+	-webkit-backdrop-filter: var(--glass-tone) analytic-lens(8.5px, -6px -6px -6px);
+	backdrop-filter: var(--glass-tone) analytic-lens(8.5px, -6px -6px -6px);
 }
-/* the body's edge catches light as the sheet's does; the ring lies over it on the pill, so the
-   pill never wears two outlines */
+/* the shadow: the caster is the union filled, the shade around it keeps only what lies outside
+   the contour (a band past the shadow's reach), so nothing darkens the face: black, a tight core
+   under the contact line and a drop pushed down, gone within ~10px as Apple's */
+.pk-sb-shade {
+	-stencil-shape-stroke: 20px outside;
+}
+.pk-sb-cast {
+	background: #000;
+	filter: drop-shadow(0 1px 1.5px light-dark(rgb(0 0 0/10%), rgb(0 0 0/40%)))
+		drop-shadow(0 3px 8px light-dark(rgb(0 0 0/12%), rgb(0 0 0/45%)));
+}
+/* over text or detail the shadow deepens, so the glass still lifts off what it covers */
+.pk-sbar:-stencil-backdrop-busy .pk-sb-cast {
+	filter: drop-shadow(0 1px 1.5px light-dark(rgb(0 0 0/15%), rgb(0 0 0/50%)))
+		drop-shadow(0 3px 8px light-dark(rgb(0 0 0/22%), rgb(0 0 0/55%)));
+}
+/* the contact line: a 1px band just outside the contour, the shadow ladder's edge */
+.pk-sb-edge {
+	-stencil-shape-stroke: 1px outside;
+	background: var(--pop-edge, var(--l3));
+}
+/* the edge catches light: one device pixel inside the contour (Apple's highlight is 1px at any
+   scale), a few steps over the face at the top and nearly as bright at the bottom, faint down the
+   sides; the ring lies over it on the pill, so the pill never wears two outlines */
 .pk-sb-rim {
-	-stencil-shape-stroke: 1px;
+	-stencil-shape-stroke: 0.5px;
 	background: linear-gradient(
 		180deg,
-		var(--modal-rim, light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18))),
-		light-dark(var(--l2), rgba(255, 255, 255, 0.06))
+		var(--pk-sb-hi),
+		var(--pk-sb-hi-side) 50%,
+		var(--pk-sb-hi-low)
 	);
 }
 /* in the scope's hue while one is active: it arrives on bar.rs's wipe, and fades when the scope
@@ -290,7 +321,7 @@
 	border: 0;
 	border-radius: 50%;
 	background: none;
-	color: var(--t3);
+	color: var(--pk-sb-ink2);
 	pointer-events: none;
 	transition: background-color 0.15s var(--ease);
 	.ico {
@@ -298,7 +329,8 @@
 		height: 15px;
 	}
 }
-.pk-sbar.scoped .pk-sb-lead {
+/* the pill's own lead (a button), not the hot face's copy laid over it, which stays inert */
+.pk-sbar.scoped button.pk-sb-lead {
 	color: var(--pk-ring);
 	pointer-events: auto;
 	&:hover {
@@ -311,16 +343,23 @@
 }
 .pk-sb-n {
 	flex: none;
-	font: 11px/1 var(--mono);
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
-	color: var(--t3);
+	color: var(--pk-sb-ink2);
 }
-/* the pill's face dissolves to the new scope's; bar.rs alternates the class so each change runs */
-.pk-sb-pill.face-a > * {
-	animation: pk-sb-face-a 0.23s linear both;
+/* the pill's face dissolves to the new scope's with the neck (bar.rs alternates the class so each change runs):
+   eased out and done by ~120ms; the count waits until the pill has covered the incoming bubble. Typed text
+   (`.pk-search`) never fades: what is typed shows at once */
+.pk-sb-pill.face-a > :not(.pk-search, .pk-sb-lead) {
+	animation: pk-sb-face-a 0.12s var(--out) both;
 }
-.pk-sb-pill.face-b > * {
-	animation: pk-sb-face-b 0.23s linear both;
+.pk-sb-pill.face-b > :not(.pk-search, .pk-sb-lead) {
+	animation: pk-sb-face-b 0.12s var(--out) both;
+}
+.pk-sb-pill.face-a > .pk-sb-n,
+.pk-sb-pill.face-b > .pk-sb-n {
+	/* the count comes in only once the absorbed bubble's glyph is out (old out, then new in) */
+	animation-delay: 0.09s;
 }
 @keyframes pk-sb-face-a {
 	from {
@@ -343,7 +382,8 @@
 	opacity: 0.5;
 }
 .pk-sb {
-	/* its scope's hue, and as its icon wears it */
+	/* its scope's hue, which the ring wears once the scope is active; the bubble's icon is ink:
+	   color on the bar says which scope is active and nothing else */
 	--pk-c: var(--t2);
 	--pk-ring: var(--pk-c);
 	position: absolute;
@@ -356,7 +396,7 @@
 	border: 0;
 	border-radius: 50%;
 	background: none;
-	color: var(--pk-ring);
+	color: var(--pk-sb-ink);
 	pointer-events: auto;
 	transition:
 		opacity 0.12s var(--ease),
@@ -364,8 +404,6 @@
 	.ico {
 		width: 15px;
 		height: 15px;
-		opacity: 0.82;
-		transition: opacity 0.15s var(--ease);
 	}
 	.pk-sb-l {
 		font-size: 12px;
@@ -379,10 +417,6 @@
 	&:hover {
 		background: var(--l1);
 		transition-duration: 0.12s, 0s;
-		.ico {
-			opacity: 1;
-			transition-duration: 0s;
-		}
 	}
 	&:active {
 		background: var(--l2);
@@ -395,13 +429,13 @@
 }
 /* without `-stencil-shape` the parts are plain boxes */
 .pk-sbar.plain {
-	:is(.pk-sb-body, .pk-sb-rim, .pk-sb-ring) {
+	:is(.pk-sb-body, .pk-sb-shade, .pk-sb-edge, .pk-sb-rim, .pk-sb-ring) {
 		display: none;
 	}
 	:is(.pk-sb-pill, .pk-sb) {
 		border-radius: 999px;
-		background: var(--modal-bg);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		background: rgb(from var(--pop-bg) r g b/92%);
+		box-shadow: inset 0 1px 0 var(--glass-hi);
 	}
 	&.scoped .pk-sb-pill {
 		box-shadow: inset 0 0 0 1.5px var(--pk-ring);
@@ -490,10 +524,11 @@
 }
 .pk-cell-s {
 	display: none;
-	font: 500 12px/1 var(--mono);
+	font: 500 12px/1 var(--sans);
 }
 .pk-cell-n {
-	font: 11px/1 var(--mono);
+	font: 12px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
 .sf-picker.tf-short .pk-cell-l,
@@ -517,12 +552,12 @@
 	gap: 8px;
 	height: 34px;
 	padding: 0 16px 2px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 	white-space: nowrap;
 	.k {
 		flex: none;
-		font: 600 12px/1 var(--mono);
+		font: 600 12px/1 var(--sans);
 		color: var(--pk-c);
 	}
 	.d {
@@ -630,7 +665,7 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 }
 .sf-picker.sz-md .pk-title .sub {
@@ -690,7 +725,7 @@
 .pk-count {
 	flex: none;
 	margin-left: auto;
-	font: 11.5px var(--tv-font, var(--mono));
+	font: 12px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -720,7 +755,7 @@
 .pk-esc .kbd {
 	height: 20px;
 	min-width: 28px;
-	font-size: 10.5px;
+	font-size: 11px;
 	color: var(--t3);
 }
 /* head actions (`head: true`): bare 26px icon buttons before the esc keycap, the label and keys as tooltip; a pressed
@@ -791,7 +826,7 @@
 	border-radius: 8px;
 	background: var(--l1);
 	color: var(--t2);
-	font: 500 12.5px var(--sans);
+	font: 500 13px var(--sans);
 	max-width: 160px;
 	transition:
 		background-color 0.15s var(--ease),
@@ -932,7 +967,7 @@
 	text-overflow: ellipsis;
 }
 .pk-scope .meta {
-	font: 11.5px var(--tv-font, var(--mono));
+	font: 12px var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 	gap: 6px;
@@ -1064,10 +1099,8 @@
 	width: 18px;
 	height: 18px;
 	border-radius: 5px;
-	font: 600 10px/1 var(--sans);
-	letter-spacing: 0.01em;
+	font: 600 11px/1 var(--sans);
 	color: #fff;
-	text-transform: uppercase;
 	box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
 }
 .pk-mark.none {
@@ -1139,7 +1172,7 @@
 	border: 0;
 	border-radius: 7px;
 	background: none;
-	font: 500 12.5px var(--sans);
+	font: 500 13px var(--sans);
 	color: var(--t3);
 	white-space: nowrap;
 	/* the tint lands with the pointer and eases out behind it; a press tints a step deeper */
@@ -1158,7 +1191,7 @@
 	background: var(--l2);
 }
 .pk-tab .n {
-	font: 11px var(--tv-font, var(--mono));
+	font: 12px var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -1303,7 +1336,9 @@
 		height: 24px;
 		--pk-lv-r: 12px;
 	}
-	.pk-lv-fill,
+	.pk-lv-fill {
+		--pk-lv-min: 24px;
+	}
 	.pk-lv-glow {
 		min-width: 24px;
 	}
@@ -1357,7 +1392,7 @@
 	bottom: 25%;
 	width: 2px;
 	border-radius: 2px;
-	background: var(--grad);
+	background: var(--accent-fill);
 }
 /* positioned so the rows paint over the sliding selection bar */
 .pk-row {
@@ -1430,7 +1465,8 @@
 }
 .pk-gc {
 	flex: none;
-	font: 11px/1 var(--tv-font, var(--mono));
+	font: 11px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -1444,8 +1480,8 @@
 	padding: 0 18px 7px 20px;
 	/* the sheet's glass shows through; the rows scrolling under it are frosted */
 	background: none;
-	-webkit-backdrop-filter: blur(14px);
-	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
 	box-shadow: 0 1px 0 var(--l1);
 }
 .sf-picker.sz-screen .pk-sticky {
@@ -1536,7 +1572,8 @@
 	color: var(--t1);
 }
 .pk-label.mono {
-	font: 12.5px var(--tv-font, var(--mono));
+	font: 13px var(--sans);
+	font-variant-numeric: tabular-nums;
 	letter-spacing: 0;
 }
 .pk-label .sf-t-dim {
@@ -1573,7 +1610,7 @@
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 }
 /* inline, the detail drops out whole when under 40px is left: its text wraps
@@ -1688,7 +1725,8 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	text-align: right;
-	font: 12px var(--tv-font, var(--mono));
+	font: 12px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	font-variant-numeric: tabular-nums;
 }
@@ -1754,7 +1792,7 @@
 	align-items: flex-end;
 }
 .sf-picker.lay-cards .pk-label {
-	font-size: 13.5px;
+	font-size: 14px;
 	font-weight: 500;
 	letter-spacing: -0.006em;
 }
@@ -1772,7 +1810,7 @@
 	gap: 3px;
 }
 .sf-picker.lay-cards .pk-fact {
-	font-size: 11.5px;
+	font-size: 12px;
 }
 .sf-picker.lay-cards .pk-lead {
 	width: 22px;
@@ -1782,7 +1820,7 @@
 	width: 22px;
 	height: 22px;
 	border-radius: 6px;
-	font-size: 10.5px;
+	font-size: 11px;
 }
 .sf-picker.lay-cards .pk-mark.logo svg {
 	width: 20px !important;
@@ -1857,11 +1895,12 @@
 }
 .sf-picker.lay-timeline .pk-row[data-node='assistant'] .pk-label,
 .sf-picker.lay-timeline .pk-row[data-node='tool'] .pk-label {
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 }
 .sf-picker.lay-timeline .pk-row[data-node='tool'] .pk-label {
-	font-family: var(--tv-font, var(--mono));
+	font-family: var(--sans);
+	font-variant-numeric: tabular-nums;
 	font-size: 12px;
 }
 
@@ -1916,7 +1955,7 @@
 	width: 6px;
 }
 .sf-picker.lay-tree .pk-label {
-	font-size: 12.5px;
+	font-size: 13px;
 }
 
 /* ---------- confirm strip (replaces the selected row) */
@@ -2019,7 +2058,7 @@
 	text-align: center;
 }
 .pk-empty .t {
-	font-size: 13.5px;
+	font-size: 14px;
 	color: var(--t3);
 }
 .pk-err {
@@ -2042,7 +2081,7 @@
 	height: 18px;
 }
 .pk-err .msg {
-	font: 12.5px/1.5 var(--tv-font, var(--mono));
+	font: 13px/1.5 var(--tv-font, var(--mono));
 	color: var(--t2);
 	white-space: pre-wrap;
 	user-select: text;
@@ -2079,7 +2118,7 @@
 }
 .pk-pv-empty {
 	margin: auto;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t4);
 }
 .pk-pv-slot {
@@ -2087,7 +2126,7 @@
 	flex-direction: column;
 	gap: 12px;
 	min-width: 0;
-	font: 12.5px/1.5 var(--sans);
+	font: 13px/1.5 var(--sans);
 	user-select: text;
 	-webkit-user-select: text;
 }
@@ -2102,19 +2141,20 @@
 .pk-pv-slot .sf-kv {
 	column-gap: 16px;
 	row-gap: 5px;
-	font-size: 12.5px;
+	font-size: 13px;
 }
 .pk-pv-slot .sf-kv-k {
 	font-family: var(--sans);
 	color: var(--t3);
 }
 .pk-pv-slot .sf-kv-v {
-	font-family: var(--tv-font, var(--mono));
+	font-family: var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t1);
 	text-align: right;
 }
 .pk-pv-slot .sf-md {
-	font-family: var(--tv-font, var(--mono));
+	font-family: var(--sans);
 	font-size: var(--sf-fs, 12px);
 	line-height: var(--sf-lh, 17px);
 }
@@ -2175,11 +2215,11 @@
 	bottom: 8px;
 	width: 2px;
 	border-radius: 2px;
-	background: var(--grad);
+	background: var(--accent-fill);
 }
 /* rewind: the drop warning above the turn */
 .pk-pv-slot [data-role='omp.rewind.drop'] {
-	font: 500 12.5px var(--sans);
+	font: 500 13px var(--sans);
 	color: var(--warn);
 }
 .pk-sheet.f-preview .pk-pv {
@@ -2211,7 +2251,7 @@
 }
 .pk-lv-l {
 	flex: none;
-	font: 12.5px var(--sans);
+	font: 13px var(--sans);
 	color: var(--t2);
 	/* an icon in place of the label (`icon`) */
 	&.ic {
@@ -2228,65 +2268,29 @@
 	flex: 1;
 	height: 26px;
 	border-radius: 999px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	background: var(--l2);
 	cursor: ew-resize;
 }
-.pk-lv-fill,
-.pk-lv-glow {
-	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: 0;
-	min-width: 26px;
-	border-radius: 999px;
-	transition: width 0.26s var(--out);
-}
-/* the fill's colors per heat: one hue, fire-tinted at the top; a bright rim on top */
+/* calm: an accent fill to the level on a neutral track; no texture, no glow (used tens of times a day) */
 .pk-lv-fill {
-	overflow: hidden;
-	background: flux(0, rgb(128 128 140 / 45%), rgb(128 128 140 / 60%));
-	box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
-	-stencil-time: 0s;
-	.pk-level[data-heat='1'] & {
-		background: flux(0.2, #0a6fae, #168bd0);
+	position: absolute;
+	inset: 0;
+	border-radius: 999px;
+	background: var(--accent-fill);
+	/* full width, revealed to --v (never under --pk-lv-min) so the level moves without layout */
+	clip-path: inset(
+		0 min(calc((1 - var(--v, 0)) * 100%), calc(100% - var(--pk-lv-min, 26px))) 0 0 round 999px
+	);
+	transition: clip-path var(--spring, spring(500ms, 0));
+	@media (prefers-reduced-motion: reduce) {
+		transition: none;
 	}
-	.pk-level[data-heat='2'] & {
-		background: flux(0.4, #2f5fe6, #4a8cff);
-	}
-	.pk-level[data-heat='3'] & {
-		background: flux(0.6, #5546e8, #9268f7);
-	}
-	.pk-level[data-heat='4'] & {
-		background: flux(0.8, #8d34d4, #e8418f);
-	}
-	.pk-level[data-heat='5'] & {
-		background: flux(1, #f0441a, #ffc24a);
-	}
-	.pk-level:not([data-heat='0']) & {
-		animation: pk-lv-clock 60s linear infinite;
+	.pk-level[data-heat='0'] & {
+		background: var(--l3);
 	}
 }
-/* the glow under the fill, breathing from heat 3, flickering at 5 */
 .pk-lv-glow {
-	opacity: 0;
-	.pk-level[data-heat='3'] & {
-		opacity: 1;
-		box-shadow: 0 0 10px rgb(146 104 247 / 45%);
-		animation: pk-lv-breathe 2.4s var(--ease) infinite alternate;
-	}
-	.pk-level[data-heat='4'] & {
-		opacity: 1;
-		box-shadow: 0 0 14px 1px rgb(232 65 143 / 55%);
-		animation: pk-lv-breathe 1.4s var(--ease) infinite alternate;
-	}
-	.pk-level[data-heat='5'] & {
-		opacity: 1;
-		box-shadow:
-			0 0 18px 2px rgb(255 160 60 / 65%),
-			0 0 6px rgb(240 68 26 / 80%);
-		animation: pk-lv-flicker 0.32s steps(2) infinite alternate;
-	}
+	display: none;
 }
 /* the steps: dots along the foot where the fill's end lands on each */
 .pk-lv-ticks {
@@ -2310,8 +2314,7 @@
 		display: none;
 	}
 }
-/* the value in a glass chip in the middle: the composer's thinking ring (kinds/effort.rs, drawn white here, gold
-   flames at the top) and the name in mono lowercase, morphing from the last one */
+/* the value in a neutral glass pill in the middle: the composer's thinking ring and the level's name */
 .pk-lv-chip {
 	position: absolute;
 	left: 50%;
@@ -2322,12 +2325,12 @@
 	height: 18px;
 	padding: 0 9px 0 5px;
 	border-radius: 999px;
-	background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
 	box-shadow:
-		inset 0 0 0 1px rgb(255 255 255 / 18%),
-		inset 0 1px 0 rgb(255 255 255 / 10%);
-	-webkit-backdrop-filter: blur(6px);
-	backdrop-filter: blur(6px);
+		0 0 0 0.5px var(--pop-edge),
+		0 1px 2px rgb(0 0 0 / 8%);
 	transform: translate(-50%, -50%);
 	pointer-events: none;
 	white-space: nowrap;
@@ -2336,21 +2339,19 @@
 		height: 12px;
 	}
 	.sf-eff .track {
-		stroke: rgb(255 255 255 / 28%);
+		stroke: var(--l3);
 	}
 	.sf-eff .arc {
-		stroke: #fff !important;
+		stroke: var(--t1) !important;
 	}
 }
 /* the note after the value (`detail`): the switcher's highlighted provider */
 .pk-lv-note {
 	margin-left: -2px;
-	font: 11.5px/1 var(--sans);
-	color: rgb(255 255 255 / 60%);
+	font: 12px/1 var(--sans);
+	color: var(--t3);
 }
-/* the name (mono) and the note (sans) share a baseline whatever the fonts, each a box the chip's height with its text
-   centered, which centers the band from ascender to baseline in the pill. The chip stays 18px snug too: shorter, an
-   i's dot meets the rim */
+/* the name and the note share a baseline, each a box the chip's height with its text centered */
 .pk-lv-name,
 .pk-lv-note {
 	display: inline-flex;
@@ -2359,53 +2360,12 @@
 	height: 100%;
 }
 .pk-lv-name {
-	font: 500 11.5px/1 var(--tv-font, var(--mono));
-	letter-spacing: 0;
-	text-transform: lowercase;
-	color: #fff;
+	font: 500 12px/1 var(--sans);
+	color: var(--t1);
 	-stencil-text-effect: morph;
 	-stencil-text-duration: 280ms;
 	-stencil-text-offset: 0 6px;
 	-stencil-text-blur: 3px;
-}
-@keyframes pk-lv-clock {
-	from {
-		-stencil-time: 0s;
-	}
-	to {
-		-stencil-time: 60s;
-	}
-}
-@keyframes pk-lv-breathe {
-	from {
-		opacity: 0.45;
-	}
-	to {
-		opacity: 1;
-	}
-}
-@keyframes pk-lv-flicker {
-	from {
-		opacity: 0.7;
-	}
-	to {
-		opacity: 1;
-	}
-}
-/* still: the heat shows in color and glow alone */
-.sf-still .pk-level {
-	.pk-lv-fill,
-	.pk-lv-glow {
-		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.pk-level {
-		.pk-lv-fill,
-		.pk-lv-glow {
-			animation: none;
-		}
-	}
 }
 
 /* ---------- strip (role assignment) */
@@ -2424,12 +2384,14 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 }
-.pk-strip-l .sf-t-code,
-.pk-strip-l .sf-t-mono {
+.pk-strip-l .sf-t-code {
 	font-family: var(--tv-font, var(--mono));
+	color: var(--t1);
+}
+.pk-strip-l .sf-t-mono {
 	color: var(--t1);
 }
 .pk-strip-chips {
@@ -2506,7 +2468,7 @@
 	border: 0;
 	border-radius: 7px;
 	background: none;
-	font: 500 12.5px var(--sans);
+	font: 500 13px var(--sans);
 	color: var(--t2);
 	white-space: nowrap;
 	/* the panels' button (omp-panels.css omp.btn): the tint lands with the pointer and eases out
@@ -2605,6 +2567,7 @@
 .sf-still .pk-sheet,
 .sf-still .pk-dim,
 .sf-still .pk-sbar,
+.sf-still .pk-sbar > *,
 .sf-still .pk-sb-pill > *,
 .sf-still .pk-row,
 .sf-still .pk-meter > i,
@@ -2624,6 +2587,7 @@
 	.pk-sheet,
 	.pk-dim,
 	.pk-sbar,
+	.pk-sbar > *,
 	.pk-sb-pill > *,
 	.pk-row,
 	.pk-meter > i,
@@ -2636,4 +2600,53 @@
 	.pk-chev .ico {
 		transition: none !important;
 	}
+}
+
+/* omp's `mono` names and ids (picker.rs): sans, tabular figures */
+.pk-label.tabular {
+	font-variant-numeric: tabular-nums;
+}
+
+/* a nested row outside a tree (a role's fallback chain): 20px in under its parent, on a 1px guide */
+.sf-picker [data-pk][data-depth] {
+	position: relative;
+	padding-left: calc(var(--pk-row-x, 12px) + 20px * var(--pk-depth, 1));
+	&::before {
+		content: '';
+		position: absolute;
+		left: calc(var(--pk-row-x, 12px) + 8px);
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		background: var(--l2);
+	}
+}
+.sf-picker [data-pk][data-depth='2'] {
+	--pk-depth: 2;
+}
+.sf-picker [data-pk][data-depth='3'] {
+	--pk-depth: 3;
+}
+
+/* the pill's active face (bar.rs `hot`): the active scope's icon and count in its hue, laid over the pill and
+   revealed by the ring's moving hue (a clip-path per flow frame), so the face changes with the fill */
+.pk-sb-hot {
+	pointer-events: none;
+	background: none;
+	.pk-sb-lead,
+	.pk-sb-n {
+		color: var(--pk-c);
+	}
+	.pk-sb-gap {
+		flex: 1;
+	}
+}
+.pk-sb-hot.face-a > .pk-sb-n {
+	animation: pk-sb-face-a 0.12s var(--out) 0.09s both;
+}
+.pk-sb-hot.face-b > .pk-sb-n {
+	animation: pk-sb-face-b 0.12s var(--out) 0.09s both;
+}
+.pk-sbar:is(.plain, :not(.scoped)) .pk-sb-hot {
+	display: none;
 }

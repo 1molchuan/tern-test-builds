@@ -80,12 +80,10 @@
 		padding: 0 5px;
 		border-radius: 999px;
 		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 12px 32px -14px rgba(0, 0, 0, 0.28),
-			inset 0 1px 0 var(--glass-hi, transparent);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		/* the app's mark on an accent-tinted disc */
 		.sf-mb-mark {
 			width: 30px;

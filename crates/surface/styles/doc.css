@@ -69,17 +69,14 @@
 .sf-doc.narrow .sf-doc-card {
 	position: static;
 	background: light-dark(var(--card, #fff), var(--raise, var(--bg)));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 12px 32px -12px rgb(0 0 0 / 35%);
+	box-shadow: var(--pop-shadow);
 	&:not(.active, .orphan) {
 		display: none;
 	}
 	&.active {
 		box-shadow:
 			inset 2px 0 0 var(--sf-doc-ink),
-			inset 0 0 0 1px var(--l3),
-			0 12px 32px -12px rgb(0 0 0 / 35%);
+			var(--pop-shadow);
 	}
 }
 /* The tints behind the quoted text; the caret and selection over it. */
@@ -127,8 +124,16 @@
 		animation: sf-doc-blink 1.06s steps(2) infinite;
 	}
 }
-.sf-doc.editing .sf-doc-text {
-	box-shadow: -10px 0 0 -8px rgb(from var(--accent) r g b/45%);
+/* editing: a 2px bar down the text's left edge */
+.sf-doc.editing .sf-doc-text::before {
+	content: '';
+	position: absolute;
+	top: 8px;
+	bottom: 8px;
+	left: -2px;
+	width: 2px;
+	background: rgb(from var(--accent) r g b/45%);
+	pointer-events: none;
 }
 @keyframes sf-doc-blink {
 	0%,
@@ -165,7 +170,7 @@
 	gap: 6px;
 	padding: 8px 10px;
 	border-radius: 10px;
-	font: 12.5px/1.45 var(--sans);
+	font: 13px/1.45 var(--sans);
 	color: var(--t1);
 	background: var(--pop-bg, var(--bg));
 	box-shadow:
@@ -180,7 +185,7 @@
 		box-shadow:
 			inset 2px 0 0 var(--sf-doc-ink),
 			inset 0 0 0 1px var(--l3),
-			0 6px 18px -8px rgb(0 0 0 / 28%);
+			0 6px 18px -6px rgb(0 0 0 / 24%);
 	}
 	&.orphan {
 		opacity: 0.6;
@@ -252,10 +257,8 @@
 	padding: 3px;
 	border-radius: 999px;
 	background: var(--glass-bg, var(--pop-bg, var(--bg)));
-	backdrop-filter: blur(16px) saturate(1.6);
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 8px 24px -10px rgb(0 0 0 / 35%);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	&.on {
 		display: flex;
 	}
@@ -266,7 +269,7 @@
 	padding: 0 12px;
 	border: none;
 	border-radius: 999px;
-	font: 500 12.5px/26px var(--sans);
+	font: 500 13px/26px var(--sans);
 	color: var(--t1);
 	background: transparent;
 	cursor: pointer;

@@ -6,10 +6,9 @@
 //!   color, or the image's thumbnail), the name, a meta line ("PDF · 2.4 MB")
 //!   and action icons;
 //! - `tile`: a 68px thumbnail (the image `blob`, else the type icon and
-//!   extension) with the name under it (mono, cut in the middle) and a corner ×
-//!   on hover;
-//! - `pill`: a compact inline pill (type icon, mono name, ×) for composer
-//!   trays.
+//!   extension) with the name under it (cut in the middle) and a corner × on
+//!   hover;
+//! - `pill`: a compact inline pill (type icon, name, ×) for composer trays.
 //!
 //! `state` `uploading`/`processing` shimmers the name and draws a progress
 //! line (`progress` 0–1; none: indeterminate); `error` rings it red, shows
@@ -30,10 +29,7 @@
 
 use serde_json::Value;
 use stencil_term::Node;
-use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
-	css::{Length, Property as P},
-};
+use stencil_ui::{EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui};
 
 use crate::{
 	icons,
@@ -499,9 +495,7 @@ fn patch_progress<A: 'static>(ui: &mut Ui<A>, s: &Drawn, look: &Look) {
 	if let Some(fill) = s.fill {
 		let bar = ui.parent(fill);
 		if let Some(v) = s.progress {
-			#[expect(clippy::cast_possible_truncation, reason = "a CSS percentage")]
-			let pct = (v * 100.0) as f32;
-			ui.set_style(fill, InlineStyle::new().with(P::Width, Length::Percent(pct)));
+			ui.style(fill).var("--v", v.clamp(0.0, 1.0));
 			if let Some(bar) = bar {
 				ui.remove_class(bar, "indeterminate");
 				#[expect(clippy::cast_possible_truncation, reason = "a percentage")]

@@ -6,7 +6,7 @@
 //! on a phone. Its parts are built once and carry `sf-deco` where they sit in
 //! a slot, which placement leaves alone:
 //!
-//! - Every panel: the head's title and mono subtitle (`div.pp-ht`), a leading
+//! - Every panel: the head's title and subtitle (`div.pp-ht`), a leading
 //!   capsule (`button.pp-lead`: `‹ Jobs`, Cancel), and a footer (`div.pp-bar`)
 //!   with one white pill (`button.pp-go`), at most one quiet action
 //!   (`button.pp-quiet`) or a ⋯ circle (`button.pp-more`) opening a menu
@@ -17,9 +17,9 @@
 //!   offers Add note (omp's section note: the section selected, then `a`) and
 //!   Copy; Approve and execute is the pill, the other exits and Copy plan sit
 //!   behind ⋯; Later (Escape, which keeps the plan pending) ends the head.
-//! - Jobs: the list alone at first, each row a status glyph, its label, a mono
-//!   meta line and a chevron; a row pushes its detail (`.pp-push` on the
-//!   overlay), `‹ Jobs` pops it, and a running job's Cancel job is the footer.
+//! - Jobs: the list alone at first, each row a status glyph, its label, a meta
+//!   line and a chevron; a row pushes its detail (`.pp-push` on the overlay),
+//!   `‹ Jobs` pops it, and a running job's Cancel job is the footer.
 //! - Usage: "Updated … ago" moves under the title; pulling the content down
 //!   from its top (`div.pp-pull`, [`pull_to_refresh`]) or holding the title
 //!   refreshes, beside omp's own Refresh; a provider row opens Details at its
@@ -693,7 +693,7 @@ fn exit_row(label: &str, act: Act) -> Row {
 	Row { label, detail, icon, act }
 }
 
-/// The plan prompt (`Plan mode — next step`) as the head's mono subtitle.
+/// The plan prompt (`Plan mode — next step`) as the head's subtitle.
 fn plan_sub(prompt: &str) -> String {
 	prompt.replace(" — ", " · ").to_lowercase()
 }

@@ -41,9 +41,13 @@ impl Pane {
 		out
 	}
 
-	/// Whether select `s` shows its menu.
+	/// Whether select `s` shows its menu (a menu playing its exit, `.closing`,
+	/// is already closed).
 	fn open(&self) -> bool {
-		let open = !self.parts("s", "sf-select-menu").is_empty();
+		let open = self
+			.parts("s", "sf-select-menu")
+			.into_iter()
+			.any(|m| !self.app.ui.has_class(m, "closing"));
 		let btn = self.parts("s", "sf-select-btn")[0];
 		let expanded = self
 			.app

@@ -123,12 +123,10 @@
 	.sf-carousel-count {
 		position: absolute;
 		background: rgb(from var(--pop-bg) r g b / 82%);
-		-webkit-backdrop-filter: blur(14px) saturate(170%);
-		backdrop-filter: blur(14px) saturate(170%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 4px 14px -6px rgb(0 0 0 / 30%),
-			inset 0 1px 0 var(--glass-hi);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		color: var(--t1);
 	}
 	.sf-carousel-arrow {
@@ -186,7 +184,7 @@
 		height: 22px;
 		padding: 0 9px;
 		border-radius: 999px;
-		font: 500 11.5px/22px var(--tv-font, var(--mono));
+		font: 500 12px/22px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		pointer-events: none;

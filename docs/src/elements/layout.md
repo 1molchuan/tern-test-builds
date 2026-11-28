@@ -930,11 +930,11 @@ looks, picked by `variant`:
 
 - `line` (default): the hairline divider, with an optional `icon` before the label and an optional `time` after it
   (`Checkpoint 3 · 14:02`), centered between the two hairlines.
-- `note`: a left-aligned row in muted text: icon, label, and `time` at the right edge in mono. With an `end` child
+- `note`: a left-aligned row in muted text: icon, label, and `time` at the right edge in tabular figures. With an `end` child
   (a Restore button) it becomes a framed checkpoint row: a card-tinted rounded row with a hairline ring, the label in
   `--t1`, the icon in the accent (or the tone's color), the control at the right.
 - `pin`: a pill on a transcript rail: a 1.5px vertical rail runs through the row at the left (consecutive pins and
-  rows join into one rail), and the pill sits on it with the icon, the label (medium weight) and the `time` in mono,
+  rows join into one rail), and the pill sits on it with the icon, the label (medium weight) and the `time` in tabular figures,
   tinted by the accent or the `tone`. The `end` child sits beside the pill.
 
 Reach for `line` to separate groups (days, sections), `note` for events that sit in the flow of a transcript, and
@@ -951,7 +951,7 @@ and a click on it is the button's own event.
 | `variant` | `"line"` \| `"note"` \| `"pin"` | `"line"` | The look (below). An unknown value draws `line`. Adds class `v-note` / `v-pin` |
 | `label` | spans or string | none | The label; span style tokens apply (`muted` for a detail like `12 files`) |
 | `icon` | icon name | none | An icon before the label ([icon names](data.md#icon-names): `history`, `user`, `warn`). An unknown name draws none |
-| `time` | string | none | A time or short stamp: after the label as ` · 14:02` (`line`), at the right edge in mono (`note`), inside the pill in mono (`pin`) |
+| `time` | string | none | A time or short stamp: after the label as ` · 14:02` (`line`), at the right edge (`note`), inside the pill (`pin`) |
 | `tone` | tone name | none | Colors the icon (`line`, `note`) or tints the whole pill (`pin`); the common `data-tone` |
 | `end` | a child's id | none | That child is drawn at the end: after the label (`line`), at the right of a framed row (`note`), beside the pill (`pin`) |
 

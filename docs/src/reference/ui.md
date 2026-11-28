@@ -327,7 +327,7 @@ draws and the events selectable rows, button cells and row menus send.
 | `priority` | `0` | Columns with the lowest priority hide first when the table is narrow (an integer) |
 | `grow` | `0` | Share of the spare width this column takes |
 | `truncate` | `"end"` | Where a cell that doesn't fit is cut: `"end"` keeps the start (`abcd…`), `"start"` keeps the end (`…wxyz`), `"middle"` keeps both ends (paths drop directories first). Other values raise ``unknown truncate "<v>" (end\|start\|middle)`` |
-| `mono` | `false` | Cells in the mono face in a sans region (ids, versions, sizes, times) |
+| `mono` | `false` | Cells as identifiers, tabular figures in the region's face (ids, versions, sizes, times) |
 
 Output: `{k = "table", p = {cols = {{id, head, align, truncate, priority,
 grow, mono}, …}, rows = {{id = "r0", cells = {[colId] = cell}}, …},

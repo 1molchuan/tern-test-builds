@@ -172,11 +172,12 @@ pub fn split_marks(spans: &[Span], marks: &[Range<usize>]) -> Vec<(bool, Vec<Spa
 	let mut out: Vec<(bool, Vec<Span>)> = Vec::new();
 	let mut push = |marked: bool, span: &Span, bytes: Range<usize>| {
 		let piece = Span {
-			t:    span.t[bytes].to_owned(),
-			s:    span.s.clone(),
-			fx:   span.fx.clone(),
-			href: span.href.clone(),
-			cite: Vec::new(),
+			t:     span.t[bytes].to_owned(),
+			s:     span.s.clone(),
+			fx:    span.fx.clone(),
+			href:  span.href.clone(),
+			title: span.title.clone(),
+			cite:  Vec::new(),
 		};
 		match out.last_mut() {
 			Some((m, run)) if *m == marked => run.push(piece),

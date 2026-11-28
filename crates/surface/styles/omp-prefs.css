@@ -58,13 +58,7 @@
 		-webkit-backdrop-filter: var(--modal-filter);
 		backdrop-filter: var(--modal-filter);
 		/* the host's modal shadow, as the pickers' sheet */
-		box-shadow: var(
-			--modal-shadow,
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi),
-			0 32px 90px -24px rgba(0, 0, 0, 0.36),
-			0 2px 8px -2px rgba(0, 0, 0, 0.06)
-		);
+		box-shadow: var(--modal-shadow);
 		animation: sfPfIn 0.22s var(--out);
 	}
 }
@@ -257,7 +251,7 @@
 	--ov-y: 16px;
 	--ov-end: 16px;
 	--ov-face: transparent;
-	--ov-frost: blur(14px);
+	--ov-frost: var(--pop-filter);
 	gap: 12px;
 	width: min(620px, 100%);
 	max-height: 100%;
@@ -271,10 +265,8 @@
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	animation: popIn 0.22s var(--out);
 	/* a card inside (plugin value editors, titled fields) is the sheet itself: no second frame;
 	   its head is the sheet's head, full-bleed over a hairline */
@@ -324,8 +316,8 @@
 		top: 9px;
 		bottom: 9px;
 	}
-	:is(.sf-t-code, .sf-t-mono, .sf-t-num, .sf-t-path) {
-		font: 12.5px var(--tv-font, var(--mono));
+	.sf-t-code {
+		font: 13px var(--tv-font, var(--mono));
 	}
 	/* the row that ends the editor — its actions, or its key legend — is the sheet's footer */
 	> .sf-col > .sf-row:is([data-role='omp.actions'], [data-role='omp.overlay.hints']):last-child,
@@ -337,7 +329,7 @@
 		margin: 4px calc(0px - var(--ov-x)) calc(0px - var(--ov-end));
 		padding: 10px var(--ov-x);
 		border-radius: 0 0 var(--ov-r) var(--ov-r);
-		background: var(--ov-face);
+		background: rgb(from var(--pop-face) r g b / 90%);
 		-webkit-backdrop-filter: var(--ov-frost);
 		backdrop-filter: var(--ov-frost);
 		box-shadow: inset 0 1px 0 var(--l1);

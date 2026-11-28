@@ -98,9 +98,8 @@
 	}
 	& .sf-msg-time {
 		flex: none;
-		font: 11.5px/1 var(--tv-font, var(--mono));
+		font: 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0;
 		color: var(--t3);
 	}
 
@@ -171,9 +170,8 @@
 		line-height: 1;
 	}
 	& .sf-msg-count {
-		font: 11.5px/1 var(--tv-font, var(--mono));
+		font: 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0;
 	}
 
 	/* ---------- footer: the hover actions, then the status in quiet mono */
@@ -244,9 +242,8 @@
 		}
 	}
 	& .sf-msg-status {
-		font: 11px/1.3 var(--tv-font, var(--mono));
+		font: 12px/1.3 var(--sans);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0;
 		white-space: nowrap;
 		color: var(--t3);
 	}
@@ -365,9 +362,8 @@
 			position: absolute;
 			top: 2px;
 			right: 0;
-			font: 10.5px/18px var(--tv-font, var(--mono));
+			font: 11px/18px var(--sans);
 			font-variant-numeric: tabular-nums;
-			letter-spacing: 0;
 			color: var(--t4);
 			opacity: 0;
 			transition: opacity 0.12s var(--ease);
@@ -394,7 +390,7 @@
 			border-radius: var(--r-ctl);
 			background: var(--pop-bg);
 			box-shadow:
-				0 0 0 1px var(--l2),
+				0 0 0 0.5px var(--pop-edge),
 				0 4px 14px -4px rgba(0, 0, 0, 0.18);
 			transition-delay: 0s;
 		}

@@ -442,7 +442,7 @@ struct Col {
 	priority: f64,
 	/// Share of spare width.
 	grow:     f64,
-	/// Cells in the mono face (`mono`; a mono region's cells already are).
+	/// Identifier cells: tabular figures in the text's face (`mono`).
 	mono:     bool,
 	/// A click on its head sorts by it (`sortable`).
 	sortable: bool,

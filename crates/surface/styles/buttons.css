@@ -64,7 +64,7 @@
 		background: var(--chip-bg, var(--l1));
 		box-shadow:
 			inset 0 0 0 1px var(--l2),
-			0 1px 2px -1px rgb(from var(--t1) r g b / 8%);
+			0 1px 2px rgb(0 0 0 / 6%);
 
 		& > .sf-button {
 			border-radius: 0;
@@ -108,8 +108,8 @@
 			color: var(--t3);
 		}
 		& > .sf-button[data-variant='primary'] {
-			color: var(--grad-ink);
-			background: var(--sf-seg-face), var(--grad, var(--accent-fill));
+			color: #fff;
+			background: var(--sf-seg-face), var(--accent-fill);
 		}
 		& > .sf-button[data-variant='primary'] + .sf-button,
 		& > .sf-button + .sf-button[data-variant='primary'] {
@@ -154,12 +154,12 @@
 				linear-gradient(100deg, var(--a1, var(--accent-fill)), var(--a2, var(--accent-fill)));
 		}
 		& > .sf-button[data-variant='primary']:last-child:not(:first-child) {
-			color: var(--grad-ink);
+			color: #fff;
 			background: var(--sf-seg-face), var(--a2, var(--accent-fill));
 		}
 		& > .sf-button[data-variant='primary']:hover {
 			background-color: transparent;
-			color: var(--grad-ink);
+			color: #fff;
 		}
 		& > .sf-button[data-variant='primary']:hover:first-child {
 			background:
@@ -215,7 +215,7 @@
 		}
 		/* a primary pair: the trigger holds the gradient's end, as a primary last `button` */
 		& > .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
-			color: var(--grad-ink);
+			color: #fff;
 			background: var(--sf-seg-face), var(--a2, var(--accent-fill));
 			box-shadow: inset 1px 0 0 rgb(from var(--grad-ink, #fff) r g b / 28%);
 			&:hover {
@@ -229,7 +229,7 @@
 			}
 		}
 		& > .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
-			color: var(--grad-ink);
+			color: #fff;
 			background:
 				linear-gradient(rgb(0 0 0 / 14%), rgb(0 0 0 / 14%)), var(--sf-seg-face),
 				var(--a2, var(--accent-fill));
@@ -274,8 +274,8 @@
 			background: rgb(from var(--bad) r g b / 12%);
 		}
 		& > .sf-button[data-variant='primary'] {
-			color: var(--grad-ink);
-			background: var(--sf-seg-face), var(--grad, var(--accent-fill));
+			color: #fff;
+			background: var(--sf-seg-face), var(--accent-fill);
 		}
 		& > .sf-button.disabled,
 		& > .sf-button.disabled:hover {

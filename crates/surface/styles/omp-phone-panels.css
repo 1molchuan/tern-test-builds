@@ -76,7 +76,7 @@ html.tn-phone
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		font: 12.5px/17px var(--tv-font, var(--mono));
+		font: 13px/17px var(--sans);
 		color: var(--t3);
 		/* usage's "Updated 25s ago", moved here, reads as the mono phrase */
 		> .sf-row {
@@ -199,10 +199,10 @@ html.tn-phone
 		border-radius: 22px;
 		background: light-dark(#fff, #2a2d35);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			0 24px 60px -12px rgba(0, 0, 0, 0.6);
 		transform-origin: 24px 100%;
-		animation: pp-grow 0.5s var(--ph-spring);
+		animation: pp-grow 0.8s var(--ph-spring);
 		&.at-foot {
 			bottom: calc(
 				var(--pp-bar-top) + var(--pp-go) + var(--pp-bar-end) + 2px + var(--tn-home, 0px)
@@ -282,7 +282,8 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 		}
 	}
 	.pp-chip-n {
-		font: 12px/1 var(--tv-font, var(--mono));
+		font: 12px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--ink-pen, var(--warn));
 	}
 	/* the plan scrolls as one column in the body; a long press opens its menu, not a selection */
@@ -375,7 +376,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 		border-radius: 22px;
 		background: light-dark(#fff, #2a2d35);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			0 24px 60px -12px rgba(0, 0, 0, 0.6);
 		.sf-menu-item.rich {
 			min-height: 56px;
@@ -384,7 +385,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 			font-size: 16px;
 		}
 		.sf-menu-detail {
-			font-size: 13.5px;
+			font-size: 13px;
 		}
 	}
 	/* the plan as a `doc` grows with the column: the body scrolls it, so the doc's comment strip
@@ -504,7 +505,8 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
 			font: 16px/21px var(--sans);
 			color: var(--t1);
 			.sf-t-mono {
-				font: 15px/21px var(--tv-font, var(--mono));
+				font: 15px/21px var(--sans);
+				font-variant-numeric: tabular-nums;
 			}
 		}
 		> .pp-meta {
@@ -514,7 +516,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
-			font: 13px/17px var(--tv-font, var(--mono));
+			font: 13px/17px var(--sans);
 			color: var(--t3);
 			font-variant-numeric: tabular-nums;
 		}
@@ -644,7 +646,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.jobs'] {
 	}
 	:is(.sf-ansi[data-role='omp.jobs.output'], .sf-text[data-role='omp.jobs.nooutput']) {
 		border-radius: 16px;
-		font-size: 13.5px;
+		font-size: 13px;
 	}
 	.sf-col[data-role='omp.jobs.empty'] {
 		padding: 40px 16px 48px;
@@ -820,7 +822,8 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.usage'] {
 		> :is([data-role='omp.usage.pct'], [data-role='omp.usage.amount']) {
 			grid-column: 2;
 			grid-row: 1;
-			font: 15px/21px var(--tv-font, var(--mono));
+			font: 15px/21px var(--sans);
+			font-variant-numeric: tabular-nums;
 		}
 		> :is(.sf-meter, .sf-progress) {
 			grid-column: 1 / span 2;
@@ -870,7 +873,8 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 		box-shadow: inset 0 0 0 1px var(--l1);
 		.sf-t-mono,
 		&.sf-text {
-			font: 500 38px/112px var(--tv-font, var(--mono));
+			font: 500 38px/112px var(--sans);
+			font-variant-numeric: tabular-nums;
 			letter-spacing: 0.16em;
 		}
 		> .sf-icon {
@@ -908,7 +912,7 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 		}
 	}
 	[data-role='omp.login.url'] .sf-t-mono {
-		font-size: 14.5px;
+		font-size: 15px;
 	}
 	[data-role='omp.login.shortcut'] {
 		margin-top: -4px;

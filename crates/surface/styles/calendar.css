@@ -29,7 +29,7 @@
 		margin-bottom: 2px;
 	}
 	.sf-cal-title {
-		font: 550 13.5px/18px var(--sans);
+		font: 550 14px/18px var(--sans);
 		letter-spacing: -0.01em;
 		color: var(--t1);
 		white-space: nowrap;
@@ -86,7 +86,7 @@
 	}
 	.sf-cal-wd {
 		height: 22px;
-		font: 500 11.5px/22px var(--sans);
+		font: 500 12px/22px var(--sans);
 		text-align: center;
 		color: var(--t3);
 	}
@@ -109,7 +109,7 @@
 			width: var(--cal-n);
 			height: var(--cal-n);
 			border-radius: 999px;
-			font: 400 12.5px/1 var(--tv-font, var(--mono));
+			font: 400 13px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t1);
 			transition:
@@ -200,7 +200,7 @@
 			color: #fff;
 			font-weight: 600;
 			box-shadow:
-				0 1px 2px rgb(from var(--accent-fill) r g b / 35%),
+				0 1px 2px rgb(0 0 0 / 14%),
 				inset 0 1px 0 rgba(255, 255, 255, 0.18);
 		}
 		&.sel .dot,
@@ -255,8 +255,7 @@
 		.sf-cal-title {
 			height: 26px;
 			padding: 0 2px;
-			font: 500 14px/26px var(--tv-font, var(--mono));
-			letter-spacing: 0;
+			font: 500 14px/26px var(--sans);
 			font-variant-numeric: tabular-nums;
 		}
 		.sf-cal-wds {
@@ -382,7 +381,7 @@
 	.sf-date-val {
 		flex: 1;
 		min-width: 0;
-		font: 400 12.5px/18px var(--tv-font, var(--mono));
+		font: 400 13px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		text-align: left;
 		white-space: nowrap;
@@ -425,12 +424,9 @@
 		padding: 8px 8px 10px;
 		border-radius: var(--r-card);
 		background: var(--pop-bg);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.3),
-			0 4px 12px -4px rgba(0, 0, 0, 0.12),
-			inset 0 1px 0 var(--glass-hi);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		transform-origin: 24px 0;
 		animation: sf-date-in 0.22s var(--out);
 	}

@@ -1403,7 +1403,7 @@ pub struct State {
 	/// Region text lines are [`Self::line_css`].
 	pub line:             f32,
 	/// The regions are sans (`o` `font:"sans"`, class `sf-sans`): base text
-	/// in the UI face on [`SANS_LINE`] lines, machine kinds still mono.
+	/// in the UI face on [`SANS_LINE`] lines, code kinds still mono.
 	pub sans:             bool,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
@@ -2076,7 +2076,7 @@ pub struct Cx<'a, A: 'static> {
 /// leaves it where it is, nothing looks it up by id, and [`View::tick`]
 /// removes it once its time is up.
 ///
-/// CSS decides which dock nodes leave this way, by custom properties
+/// CSS decides which dock and layer nodes leave this way, by custom properties
 /// (times; unset or zero: none):
 /// - `--sf-exit`: how long the exit takes. The element gets `.sf-ghost`, whose
 ///   rules play it, and `inert` and `aria-hidden` (no input, focus or

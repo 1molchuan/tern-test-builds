@@ -721,9 +721,19 @@ fn part_of_a_list_item_copies_only_that_part() {
 	let item = all(&pane, ".md li")[1];
 	let r = pane.app.ui.rect(item);
 	let y = r.center().y;
+	// The item's text, past its marker and the hang the theme gives it.
+	let text = pane
+		.app
+		.ui
+		.children(item)
+		.iter()
+		.copied()
+		.find(|&c| pane.app.ui.node(c).pseudo.is_none())
+		.expect("item text");
+	let x = pane.app.ui.rect(text).x;
 	// From inside the item's first word to its end: not the marker, not
 	// the first item.
-	drag_select(&mut pane, Vec2::new(r.x + 10.0, y), Vec2::new(r.max().x - 0.5, y));
+	drag_select(&mut pane, Vec2::new(x + 7.0, y), Vec2::new(r.max().x - 0.5, y));
 	let copied = stencil_ui::input::selection_text(&pane.app.ui);
 	assert!(copied.ends_with("item here"), "{copied:?}");
 	assert!(
@@ -2946,7 +2956,10 @@ fn media_slots_take_a_default_height_fill_a_sized_column_and_obey_max() {
 	assert!(line > 10.0, "a line is {line}px");
 	assert!((h("flow") - 20.0 * line).abs() < 1.0, "default {}", h("flow"));
 	assert!((h("fill") - 40.0 * line).abs() < 1.0, "filled {}", h("fill"));
-	assert!(pane.app.ui.rect_now(pane.el("flow").expect("drawn")).w > 700.0, "full width");
+	// Full width: the whole reading column (Reader's 680px measure in the
+	// 800px pane), not the picture's own.
+	let w = pane.app.ui.rect_now(pane.el("flow").expect("drawn")).w;
+	assert!((w - 680.0).abs() < 0.5, "full width {w}");
 }
 
 #[test]
@@ -4084,11 +4097,15 @@ fn selecting_an_open_tools_command_keeps_it_open_and_a_click_still_folds() {
 		json!({"ev": "toggle", "id": "t", "key": "call-1", "collapsed": true, "sf": "s1"})
 	)]);
 	pane.sync();
-	// Copy command copies the raw command line and leaves the fold alone.
+	// One copy control: the head's own Copy action, the Copy command icon
+	// stepping aside for it (a head without actions keeps the icon:
+	// `a_command_prop_feeds_copy_command`).
 	let copy = pane.child(head, "sf-tool-copy");
-	assert!(!pane.app.ui.has_class(copy, "sf-hidden"), "a command offers Copy command");
-	pane.click(copy);
-	assert_eq!(pane.view.take(), [Output::Copy { text: cmd, node: Some("t".into()) }]);
+	let acts = pane.child(head, "sf-tool-acts");
+	assert!(!pane.app.ui.has_class(acts, "sf-hidden"));
+	assert_eq!(pane.app.ui.text_content(acts), "Copy");
+	let r = pane.app.ui.rect(copy);
+	assert!(r.w == 0.0 && r.h == 0.0, "the Copy command icon steps aside: {r:?}");
 	assert!(pane.app.ui.has_class(tool, "collapsed"));
 }
 
@@ -4518,14 +4535,15 @@ fn moving_the_caret_through_a_word_leaves_the_lines_where_they_wrap() {
 #[test]
 fn arrows_move_between_the_lines_the_text_is_drawn_on() {
 	// The program wraps its draft at its own cell width; ↑/↓ must follow
-	// where the text wraps here. At 350px the first line wraps before
-	// "layout" and the second before "jumps".
+	// where the text wraps here. A bare docked editor draws as the composer's
+	// sans glass card (omp-composer.css): in a 332px window the first line
+	// wraps before "new layout" and the second before "jumps".
 	let text = "resizing up|down feels rather _meh_ in the new layout\nspecifically, it goes down \
 	            a bit, then it jumps (goes back up)\nwhereas resizing left<-> right is super \
 	            smooth\ncan you fix this";
 	let at = |s: &str| text.find(s).expect("in the text");
 	let mut pane = Pane::new();
-	pane.app.ui.set_viewport(350.0, 600.0, 1.0);
+	pane.app.ui.set_viewport(332.0, 600.0, 1.0);
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 			{"id": "ed", "k": "editor", "p": {"text": text, "cursor": 0}},
@@ -5465,7 +5483,7 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 	let mut pane = Pane::new();
 	// A line soft-wrapping over several rows, its last one short; the caret
 	// ends the longer line after it.
-	let long = format!("{}end", "wrapping words ".repeat(27));
+	let long = format!("{}end", "wrapping words ".repeat(24));
 	let text =
 		format!("one\n{long}\nand a last line that runs on well past the end of the row above");
 	let n = text.encode_utf16().count();
@@ -6278,6 +6296,11 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 				.then_some(nid)
 		})
 		.expect("raw button");
+	// The toolbar sits on the command's prompt row, over the block's top:
+	// the pointer brings it up on the block, then goes to it.
+	let at = pane.app.ui.rect(block).center();
+	pane.move_to(at);
+	pane.app.ui.update(0.0);
 	let r = pane.app.ui.rect(raw);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
@@ -6346,6 +6369,10 @@ fn native_command_output_off_shows_blocks_raw_but_keeps_a_pick() {
 			.then_some(nid)
 		})
 		.expect("b's Native button");
+	// The pointer brings b's toolbar up on b, then goes to it.
+	let at = pane.app.ui.rect(b).center();
+	pane.move_to(at);
+	pane.app.ui.update(0.0);
 	let r = pane.app.ui.rect(native);
 	Ui::handle_input(&mut pane.app, InputEvent::PointerMove {
 		x:       r.x + 4.0,
@@ -12107,7 +12134,7 @@ fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	assert_eq!(elided(&pane), ("ma".to_owned(), false));
 	assert_eq!(only_text(&pane, ".sf-ed-text"), "look at @ma now");
 	assert!(caret_hidden(&pane));
-	assert_eq!(only_text(&pane, ".pk-sb-pill"), "ma");
+	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "ma");
 	let caret = all(&pane, ".pk-sb-pill .caret")[0];
 	assert!(pane.shown(caret), "the pill draws the caret");
 	// While a query is typed the pill is the whole bar.
@@ -12123,7 +12150,7 @@ fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	]));
 	pane.sync();
 	assert_eq!(elided(&pane), ("main".to_owned(), false));
-	assert_eq!(only_text(&pane, ".pk-sb-pill"), "main");
+	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "main");
 
 	// The query emptied: nothing is left out but the caret, which stays the
 	// pill's, and the scopes are back.

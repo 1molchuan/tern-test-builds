@@ -103,7 +103,7 @@ html.tn-phone {
 	}
 	.sf-rw-at {
 		flex: none;
-		font: 13px/1 var(--mono);
+		font: 13px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		white-space: nowrap;
@@ -216,7 +216,8 @@ html.tn-phone {
 		}
 		.sf-rw-pill-n {
 			flex: none;
-			font: 13px/1 var(--mono);
+			font: 13px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.sf-rw-pill-label {

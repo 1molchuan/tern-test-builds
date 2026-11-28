@@ -925,7 +925,7 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 	}
 }
 
-/// A mono machine string: dim directory, strong leaf.
+/// An identifier (`mono`): dim directory, strong leaf.
 fn path_label<A: 'static>(ui: &mut Ui<A>, parent: NodeId, s: &str) {
 	let l = el(ui, parent, Tag::Div, "pk-label mono path");
 	match s.rfind('/') {

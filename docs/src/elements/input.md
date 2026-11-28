@@ -545,9 +545,9 @@ while the field is idle and empty (it says how to reach the field, so it
 leaves once the field has the keys or text). `clear: true`
 draws a filled circled × at the end while the field has text and is not
 `readonly`; a click sends `action` `clear`, and your program empties `text`.
-`unit` is a mono word after the text (`bytes`, `ms`, `MB`).
+`unit` is a word after the text (`bytes`, `ms`, `MB`).
 
-**Attached to the ring.** `prefix` and `suffix` are mono wells in a faint
+**Attached to the ring.** `prefix` and `suffix` are wells in a faint
 tint, run to the ring and parted from the text by a hairline: the fixed part
 of a value, not part of `text`. `stepper: true` attaches a ⌃⌄ segment at the
 end; its halves send `action` `inc` and `dec`, and your program sets the new
@@ -672,9 +672,9 @@ The same in TSX (TypeScript SDK):
 | `keys` | string \| string[] (key names) | none | One keycap for the chord at the end while the field is idle and empty (`["cmd","f"]` draws ⌘F) |
 | `mono` | boolean | `false` | In a sans region, a `field` keeps the terminal's mono face for its text (a URL, a token) |
 | `clear` | boolean | `false` | A circled × at the end while the text is not empty and the field not `readonly`; sends `action` `clear` |
-| `prefix` | string | none | A mono well before the text, attached to the ring |
-| `suffix` | string | none | A mono well after the text, attached to the ring |
-| `unit` | string | none | A mono unit after the text, inside the field |
+| `prefix` | string | none | A well before the text, attached to the ring |
+| `suffix` | string | none | A well after the text, attached to the ring |
+| `unit` | string | none | A unit after the text, inside the field |
 | `stepper` | boolean | `false` | An attached ⌃⌄ segment; sends `action` `inc` / `dec`; dimmed and inert while `readonly` |
 | `secret` | boolean | `false` | Draws a `•` per UTF-16 unit of `text`, with an attached eye that reveals it locally |
 | `reveal` | boolean | `false` | A secret's shown state; a change wins over the eye |
@@ -781,7 +781,7 @@ stretches (`align-self: flex-start`).
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `cells` | Separate 34×40 tiles on `--card` with an `--l2` hairline ring (`--l3` once filled), 18px mono digits, a dash between groups; the active cell gets a 1.5px accent ring and a 3px accent halo | The default: sign-in codes, PINs |
+| `cells` | Separate 34×40 tiles on `--card` with an `--l2` hairline ring (`--l3` once filled), 18px tabular digits, a dash between groups; the active cell gets a 1.5px accent ring and a 3px accent halo | The default: sign-in codes, PINs |
 | `joined` | Each group one field (`--card`, `--l3` ring) split by `--l2` hairlines into 38×38 cells; the active cell is tinted with the accent | Dense forms and sheets, where six tiles read too loud |
 | `underline` | No boxes: digits over 2px rules (`--l3`, `--t4` filled, accent active), the hint below | Quiet flows, onboarding, a code on its own page |
 
@@ -857,7 +857,7 @@ Clear `state` as soon as the user types again.
 | Hint | `.sf-otp-hint` |
 
 Cells draw their ring as `box-shadow` (the joined look on `.sf-otp-group`),
-digits in `500 18px` mono with tabular numbers in every region, mono or
+digits in `500 18px` Geist with tabular numbers in every region, mono or
 sans. A masked cell's label says "filled" instead of the character.
 
 ```lua
@@ -915,7 +915,7 @@ Two looks, by `variant`, and a behaviour prop:
 
 - **`field`** (the default) is a 30px card button with a hairline ring, the
   value and a chevron, for forms and settings. Its menu checks the current
-  option and draws each option's `detail` in muted mono at the right.
+  option and draws each option's `detail` muted, in tabular figures, at the right.
 - **`quiet`** has no ring: the value (after a muted `label`, "Model  Sonnet
   4.5") on a pill that shows on hover and while open, for panel heads and
   bars. Its menu tints the current option in the accent instead of checking
@@ -927,7 +927,7 @@ Two looks, by `variant`, and a behaviour prop:
   `filter`, and `group` names draw section headers.
 
 The select keeps `align-self: flex-start` in a `col` and draws in Tern's UI
-face (Geist) in every region, mono or sans; details and the count are mono.
+face (Geist) in every region, mono or sans; details and the count use tabular figures.
 The menu hangs 4px under the trigger, inside the node, so a card or row
 around it does not clip it; once laid out it opens over the trigger instead
 when the pane has more room above and the menu does not fit below, and lines
@@ -992,7 +992,7 @@ model:
 | --- | --- | --- | --- |
 | `value` | string | required | What `value`, `active` and `change` carry. An entry without one is skipped |
 | `label` | string | `value` | What the option and, when current, the trigger show |
-| `detail` | string | none | Muted mono text at the option's right (`default`, `200k`, `$3 / $15`) |
+| `detail` | string | none | Muted text at the option's right (`default`, `200k`, `$3 / $15`) |
 | `icon` | icon name | none | A leading icon from [Tern's set](data.md#icon-names) (`provider:anthropic` for a provider's logo); the current option's also leads the trigger |
 | `group` | string | none | Section header drawn over the first option of each run of options with the same group |
 | `disabled` | boolean | `false` | Drawn faint and never picked |
@@ -1004,7 +1004,7 @@ The common props work too: `title`, `aria` (the combobox's name), `key`,
 
 | `variant` | Trigger | Menu | Use |
 | --- | --- | --- | --- |
-| `field` | Kit's `.sel-btn`: `--card` (dark `--raise`) with an `--l2` hairline ring; hover rings `--l3`; open, a 55% accent ring and a 3px accent halo | Glass `.pop.sel-menu`: an accent check before the current option, mono details | Forms, settings, dialogs |
+| `field` | Kit's `.sel-btn`: `--card` (dark `--raise`) with an `--l2` hairline ring; hover rings `--l3`; open, a 55% accent ring and a 3px accent halo | Glass `.pop.sel-menu`: an accent check before the current option, muted details | Forms, settings, dialogs |
 | `quiet` | No fill, no ring, the value at weight 500 after a `--t3` label; hover `--l1`, open and pressed `--l2` | The current option in `--accent-ink` on a 10% accent tint, no check column | Panel heads, bars, toolbars |
 | either, `search = true` | Open: `field` turns into the search line inside its accent ring; `quiet` keeps its pill | `quiet`: the search line heads the menu on an `--l1` pill | More than a dozen options, or options from a search |
 
@@ -1304,7 +1304,7 @@ The same in TSX:
 | Variant | Look | For |
 | --- | --- | --- |
 | `month` (default) | Title, ‹ ›, weekday letters, a 7-column grid of round days | Picking a day or a range when the month is the view |
-| `week` | Presets column; a mono range title, seven days as rounded squares, the range tinted | A report or log window in a short pane |
+| `week` | Presets column; a tabular range title, seven days as rounded squares, the range tinted | A report or log window in a short pane |
 
 **Children:** none (ignored).
 
@@ -1358,7 +1358,7 @@ still draws and steps months, but picks nothing and sends nothing.
 | Presets (`week`) | `.sf-cal-presets`, `.sf-cal-preset` (`.on` active) |
 | The note | `.sf-cal-note` |
 
-Days are `12.5px` mono with tabular figures in every region; titles,
+Days are `12.5px` Geist with tabular figures in every region; titles,
 weekday letters and presets are sans. Month days are 34 × 32px cells with
 28px discs; week days 36 × 40px with rounded squares. The custom
 properties `--cal-w`, `--cal-h`, `--cal-n` (cell width, height, disc) and
@@ -1366,7 +1366,7 @@ properties `--cal-w`, `--cal-h`, `--cal-n` (cell width, height, disc) and
 
 ## `date`
 
-A date field: the value in mono ("Oct 30, 2026") and a calendar glyph. A
+A date field: the value in tabular figures ("Oct 30, 2026") and a calendar glyph. A
 click opens a month calendar in a popover under the field; picking a day
 (or a range's second end) sends `change` and closes it, and a click outside
 closes it too. Reach for it in forms and settings, where a full calendar
@@ -1450,7 +1450,7 @@ The field is 30px tall, at least 184px wide, an `--l1` well like an
 A value dragged along a track, or a range with two thumbs. Use it for a
 number the user sets by feel rather than types: an opacity, a font size, a
 model's temperature, a latency window. The value shows beside the track in
-mono, formatted the way you say (`72%`, `13 px`, `200 ms – 1.2 s`).
+tabular figures, formatted the way you say (`72%`, `13 px`, `200 ms – 1.2 s`).
 
 Two looks. `default` is the kit's slider, the one Tern's own settings use: a
 thin neutral track filled to a white thumb, the label at the left and the
@@ -1490,8 +1490,8 @@ what the label and value leave (at least 96px).
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `default` | One row: the label in `--t2`, a 4px `--l2` track filled in `--t3` to a 14px white thumb, the value right in `12px` mono `--t2` (`--t3` at the minimum). Hover deepens the fill to `--t2` | Settings, a column of related values, anything beside other controls |
-| `accent` | The label (`--t1`) and value over the track; the fill is `--accent`, the 16px thumb a `--card` disc in a 2.5px accent ring; ticks in `--l4` under the track and the end values in `11.5px` mono `--t3` under them; hovering or dragging raises an inverted bubble with the value over the thumb | The one value a view or step is about: a model's temperature, a budget, a window |
+| `default` | One row: the label in `--t2`, a 4px `--l2` track filled in `--t3` to a 14px white thumb, the value right in `12px` tabular `--t2` (`--t3` at the minimum). Hover deepens the fill to `--t2` | Settings, a column of related values, anything beside other controls |
+| `accent` | The label (`--t1`) and value over the track; the fill is `--accent`, the 16px thumb a `--card` disc in a 2.5px accent ring; ticks in `--l4` under the track and the end values in `11.5px` tabular `--t3` under them; hovering or dragging raises an inverted bubble with the value over the thumb | The one value a view or step is about: a model's temperature, a budget, a window |
 
 A held thumb swells a little (to 114%, 112% in `accent`) and follows the
 pointer one to one; a click glides the thumb and fill there over .14 s. The
@@ -1555,7 +1555,7 @@ and set `value`; show the keys with a key legend.
 | Bubble / end values | `.sf-slider-bubble`, `.sf-slider-ends` (`accent` only; inner, may change) |
 
 The label draws in the region's face (sans in an app, mono in the default
-region); the value, ends and bubble are always mono with tabular digits.
+region); the value, ends and bubble are always Geist with tabular digits.
 
 ```lua
 local ui = tern.ui

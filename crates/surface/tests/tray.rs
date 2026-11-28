@@ -652,6 +652,8 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 			.expect("selector")[0];
 		p.app.ui.rect(track).y
 	};
+	// On the composer the line lies inside its glass, just under the top rim.
+	let under_rim = |line_top: f32, edge: f32| (0.5..=3.0).contains(&(line_top - edge));
 	let tray = p.el("tray").expect("tray drawn");
 	let composer = p.el("n").expect("composer drawn");
 	let (top, line_top) = (p.app.ui.rect(tray).y, line(&mut p));
@@ -665,13 +667,13 @@ fn the_context_line_tops_the_tray_while_it_shows_and_is_back_on_the_composer_aft
 	// The line keeps to the cards' top while they fold.
 	later(&mut p, 400.0);
 	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
-	assert!((line_top - edge).abs() <= 1.0, "dots: on the composer's edge: {line_top} vs {edge}");
+	assert!(under_rim(line_top, edge), "dots: under the composer's rim: {line_top} vs {edge}");
 	room(&mut p, 400.0);
 	p.frame(json!([["set", "tray", {"hidden": true}]]));
 	p.sync();
 	p.sync();
 	let (edge, line_top) = (p.app.ui.rect(composer).y, line(&mut p));
-	assert!((line_top - edge).abs() <= 1.0, "back on the composer's edge: {line_top} vs {edge}");
+	assert!(under_rim(line_top, edge), "back under the composer's rim: {line_top} vs {edge}");
 }
 
 /// Shows omp's viewing header in the composer for `agent`, the levels
@@ -1088,7 +1090,7 @@ fn timed_pane(n: usize, width: f32) -> Pane {
 }
 
 #[test]
-fn narrow_cards_give_up_their_clocks_second_unit_and_the_gear_before_the_name() {
+fn narrow_cards_give_up_their_clocks_second_unit_before_the_name() {
 	// Two cards share 720px; beside the 20px MAIN bar three a page, each at
 	// the narrowest.
 	let mut wide = timed_pane(2, 720.0);
@@ -1103,7 +1105,10 @@ fn narrow_cards_give_up_their_clocks_second_unit_and_the_gear_before_the_name() 
 	let card = width(&mut tight, "t0");
 	assert!((card - tray::MIN_CARD).abs() < 0.5, "at the narrowest: {card}");
 	assert_eq!(text(&tight, "t0.time"), "47m", "one unit");
-	assert_eq!(width(&mut tight, "t0.tools.ic"), 0.0, "the gear gives way too");
+	assert!(
+		width(&mut tight, "t0.tools.ic") > 0.0,
+		"the narrowest card still has room for the gear"
+	);
 	let (whole, shown) = (width(&mut wide, "t0.name"), width(&mut tight, "t0.name"));
 	assert!(shown >= whole - 0.5, "the 12-character name whole: {shown} of {whole}");
 	tight.now += 60_000.0;
@@ -1222,7 +1227,10 @@ fn the_cards_share_the_row_beside_the_main_bar() {
 	assert!((row.x - (bar.x + bar.w)).abs() < 0.5, "the cards after the bar: {bar:?} {row:?}");
 	let a = p.el("a").expect("card a");
 	let card = p.app.ui.rect(a).w;
-	assert!((4.0 * card - row.w).abs() < 1.0, "four cards share the row: {card} of {}", row.w);
+	// As many cards as are at least MIN_CARD wide (three of the four here).
+	let per = (row.w / tray::MIN_CARD).floor();
+	assert_eq!(per, 3.0, "a row of {}", row.w);
+	assert!((per * card - row.w).abs() < 1.0, "{per} cards share the row: {card} of {}", row.w);
 }
 
 /// Presses `key` with Shift at the focused element and syncs; returns what
@@ -1407,13 +1415,14 @@ fn switching_agents_from_the_row_keeps_the_keyboard_there() {
 	key(&mut p, Key::Left);
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 	assert_eq!(selected(&p).as_deref(), Some("a"));
-	// A click on a card without a look opens it and takes the keyboard too.
-	no_look(&mut p, "d");
+	// A click on a card without a look opens it and takes the keyboard too
+	// (one on the page shown: three cards share the row).
+	no_look(&mut p, "b");
 	key(&mut p, Key::Tab);
 	assert_ne!(p.app.ui.focused(), Some(strip(&p)), "Tab goes to the composer");
-	assert_eq!(click(&mut p, "d"), [act("tray.open", "d")]);
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
-	assert_eq!(selected(&p).as_deref(), Some("d"));
+	assert_eq!(selected(&p).as_deref(), Some("b"));
 }
 
 #[test]

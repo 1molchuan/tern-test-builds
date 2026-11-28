@@ -226,7 +226,7 @@
 	margin-top: 1px;
 	padding: 0 7px;
 	border-radius: 999px;
-	font: 500 10.5px/1 var(--sans);
+	font: 500 11px/1 var(--sans);
 	letter-spacing: -0.003em;
 	white-space: nowrap;
 	color: var(--t3);
@@ -307,9 +307,8 @@
 	}
 	.sf-in-unit {
 		flex: none;
-		font: 12px var(--tv-font, var(--mono));
+		font: 12px var(--sans);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0;
 		white-space: nowrap;
 		color: var(--t3);
 	}
@@ -363,8 +362,7 @@
 		display: flex;
 		align-items: center;
 		padding: 0 10px;
-		font: 12px var(--tv-font, var(--mono));
-		letter-spacing: 0;
+		font: 12px var(--sans);
 		white-space: nowrap;
 		color: var(--t3);
 		background: var(--l1);
@@ -392,7 +390,7 @@
 		min-width: 30px;
 		padding: 0 10px;
 		border: none;
-		font: 500 12.5px/1 var(--sans);
+		font: 500 13px/1 var(--sans);
 		letter-spacing: -0.003em;
 		white-space: nowrap;
 		color: var(--t2);
@@ -638,7 +636,7 @@
 	padding: 0 6px;
 	overflow: hidden;
 	white-space: nowrap;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 	background: var(--sf-status-bg, var(--page));
 	box-shadow: inset 0 1px 0 var(--l1);
@@ -785,13 +783,9 @@
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
 	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 24px 64px -18px rgba(0, 0, 0, 0.32),
-		0 2px 6px -2px rgba(0, 0, 0, 0.06)
-	);
+	box-shadow: var(--pop-shadow);
+	/* knows what it floats over (:-stencil-backdrop-busy / -dark), for a host's adaptive shadow */
+	-stencil-backdrop-sense: auto;
 	color: var(--tv-fg, var(--t1));
 	pointer-events: auto;
 	transform-origin: 50% 0;
@@ -805,33 +799,18 @@
 	backdrop-filter: var(--modal-filter);
 }
 [data-theme='dark'] .sf-ov-card {
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 28px 72px -16px rgba(0, 0, 0, 0.78)
-	);
+	box-shadow: var(--pop-shadow);
 }
 /* and the modal's shadow, one step up the same ladder; after the twin above and no heavier than
    it, so a chat style's own frame still comes first */
 :where(.sf-overlay.modal) > .sf-ov-card {
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 24px 64px -18px rgba(0, 0, 0, 0.32),
-		0 2px 6px -2px rgba(0, 0, 0, 0.06)
-	);
+	box-shadow: var(--modal-shadow);
 }
 [data-theme='dark'] :where(.sf-overlay.modal) > .sf-ov-card {
-	box-shadow: var(
-		--modal-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 28px 72px -16px rgba(0, 0, 0, 0.78)
-	);
+	box-shadow: var(--modal-shadow);
 }
-/* rim: the edge catches light */
+/* rim: the edge catches light, brightest along the top and faint down the sides, always lighter
+   than the glass (the pickers' sheet rim) */
 .sf-ov-card::after {
 	content: '';
 	position: absolute;
@@ -840,20 +819,17 @@
 	padding: 1px;
 	pointer-events: none;
 	z-index: 20;
-	background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), var(--l1) 140px, var(--l1));
+	background: linear-gradient(
+		180deg,
+		light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18)),
+		light-dark(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06)) 140px,
+		light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.04))
+	);
 	-webkit-mask:
 		linear-gradient(#000 0 0) content-box,
 		linear-gradient(#000 0 0);
 	-webkit-mask-composite: xor;
 	mask-composite: exclude;
-}
-[data-theme='dark'] .sf-ov-card::after {
-	background: linear-gradient(
-		180deg,
-		rgba(255, 255, 255, 0.18),
-		rgba(255, 255, 255, 0.06) 120px,
-		rgba(255, 255, 255, 0.04)
-	);
 }
 .sf-overlay.sz-sm .sf-ov-card {
 	width: 320px;
@@ -1016,19 +992,19 @@
 			box-shadow:
 				-1px 0 0 var(--l2),
 				inset 1px 0 0 var(--glass-hi),
-				-24px 0 56px -32px rgba(0, 0, 0, 0.2);
+				-20px 0 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&.side-left > .sf-ov-card {
 			box-shadow:
 				1px 0 0 var(--l2),
 				inset -1px 0 0 var(--glass-hi),
-				24px 0 56px -32px rgba(0, 0, 0, 0.2);
+				20px 0 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&.side-bottom > .sf-ov-card {
 			box-shadow:
 				0 -1px 0 var(--l2),
 				inset 0 1px 0 var(--glass-hi),
-				0 -20px 56px -32px rgba(0, 0, 0, 0.2);
+				0 -20px 56px -18px rgba(0, 0, 0, 0.16);
 		}
 		&:is(.side-left, .side-right) > .sf-ov-card::after {
 			content: none;
@@ -1038,13 +1014,13 @@
 				box-shadow:
 					-1px 0 0 var(--l2),
 					inset 1px 0 0 var(--glass-hi),
-					-32px 0 72px -28px rgba(0, 0, 0, 0.72);
+					-24px 0 72px -24px rgba(0, 0, 0, 0.72);
 			}
 			&.side-left > .sf-ov-card {
 				box-shadow:
 					1px 0 0 var(--l2),
 					inset -1px 0 0 var(--glass-hi),
-					32px 0 72px -28px rgba(0, 0, 0, 0.72);
+					24px 0 72px -24px rgba(0, 0, 0, 0.72);
 			}
 			&.side-bottom > .sf-ov-card {
 				box-shadow:
@@ -1127,13 +1103,7 @@
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
 	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 14px 36px -12px rgba(0, 0, 0, 0.28),
-		0 2px 6px -2px rgba(0, 0, 0, 0.06)
-	);
+	box-shadow: var(--pop-shadow);
 	color: var(--tv-fg, var(--t1));
 	font: 12px/1.35 var(--sans);
 	pointer-events: auto;
@@ -1153,12 +1123,7 @@
 	}
 }
 [data-theme='dark'] .sf-hovercard {
-	box-shadow: var(
-		--pop-shadow,
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 18px 44px -12px rgba(0, 0, 0, 0.72)
-	);
+	box-shadow: var(--pop-shadow);
 }
 .sf-still .sf-hovercard {
 	animation: none;

@@ -23,16 +23,24 @@ html.tn-phone {
 			max-height: 88%;
 			margin: 0;
 			padding-top: 14px;
-			border-radius: var(--ph-sheet-r, 40px);
+			border-radius: var(--ph-sheet-r);
 			transform: translateY(var(--ph-dy, 0px));
 			transform-origin: 50% 100%;
-			transition: transform 0.5s var(--ph-spring, ease);
-			animation: ph-rise 0.5s var(--ph-spring, ease);
+			background: var(--ph-sheet-bg);
+			-webkit-backdrop-filter: var(--ph-sheet-filter);
+			backdrop-filter: var(--ph-sheet-filter);
+			box-shadow: var(--ph-sheet-shadow);
+			-stencil-rim: var(--rim);
+			/* a detent change carries the corners with it (no pop) */
+			transition:
+				transform 0.5s var(--ph-spring),
+				border-radius 0.5s var(--ph-spring);
+			animation: ph-rise 0.8s var(--ph-spring);
 		}
 		&.sz-md > .pk-sheet {
 			height: min(var(--pk-fit, 540px), 88%);
 			margin: 0;
-			border-radius: var(--ph-sheet-r, 40px);
+			border-radius: var(--ph-sheet-r);
 		}
 		&.ph-held > .pk-sheet {
 			transition: none;
@@ -46,7 +54,7 @@ html.tn-phone {
 				max-height: 56%;
 				box-shadow: var(
 					--pop-shadow,
-					0 0 0 1px var(--l2),
+					0 0 0 0.5px var(--pop-edge),
 					inset 0 1px 0 var(--glass-hi),
 					0 14px 36px -10px rgba(0, 0, 0, 0.32)
 				);
@@ -64,7 +72,7 @@ html.tn-phone {
 				height: auto;
 				max-height: none;
 				padding-bottom: var(--tn-home, 0px);
-				border-radius: var(--ph-sheet-r, 40px) var(--ph-sheet-r, 40px) 0 0;
+				border-radius: var(--ph-sheet-r);
 			}
 		}
 		&.sz-screen > .pk-sheet {
@@ -75,22 +83,42 @@ html.tn-phone {
 			top: 6px;
 			left: 50%;
 			z-index: 31;
-			width: 36px;
-			height: 5px;
+			width: var(--ph-grab-w);
+			height: var(--ph-grab-h);
 			margin-left: -18px;
 			border-radius: 999px;
-			background: var(--l4);
+			background: var(--ph-grab-bg);
 			touch-action: none;
 		}
 
-		/* head: centered title over a mono subtitle, Done right */
+		/* head: the title centered on the sheet over its subtitle, Done right
+		   (absolute: its ~76 + its 12 inset + a 12 gap kept clear on both sides) */
 		.pk-head {
 			position: relative;
 			height: 54px;
-			padding: 0 12px 0 20px;
+			padding: 0 100px;
 			justify-content: center;
 			box-shadow: none;
 			touch-action: none;
+			/* a search in the head: the title leads, the search takes the rest
+			   up to Done */
+			&:has(> .pk-search:not(.sf-hidden)) {
+				justify-content: flex-start;
+				gap: 12px;
+				padding-left: 20px;
+				> .pk-title {
+					flex: 0 1 auto;
+					min-width: 0;
+					max-width: 45%;
+					align-items: flex-start;
+					text-align: left;
+				}
+				> .pk-search {
+					flex: 1 1 0;
+					min-width: 0;
+					margin: 0;
+				}
+			}
 		}
 		.pk-ic,
 		.pk-count,
@@ -105,13 +133,17 @@ html.tn-phone {
 		}
 		.pk-title {
 			flex: none;
-			max-width: calc(100% - 160px);
+			max-width: 100%;
 			flex-direction: column;
 			align-items: center;
 			text-align: center;
 			gap: 1px;
 			.t {
-				font: 600 17px/1.2 var(--sans);
+				max-width: 100%;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+				font: 600 17px/22px var(--sans);
 				letter-spacing: -0.02em;
 			}
 			.sub {
@@ -119,7 +151,7 @@ html.tn-phone {
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
-				font: 12px/1.3 var(--tv-font, var(--mono));
+				font: 12px/1.3 var(--sans);
 				color: var(--t3);
 			}
 		}
@@ -265,7 +297,8 @@ html.tn-phone {
 				font: 500 15px/1 var(--sans);
 				background-color: transparent;
 				.n {
-					font: 12px/1 var(--tv-font, var(--mono));
+					font: 12px/1 var(--sans);
+					font-variant-numeric: tabular-nums;
 				}
 				&.on {
 					background-color: rgb(from var(--accent) r g b / 22%);
@@ -312,9 +345,6 @@ html.tn-phone {
 		}
 		.pk-label {
 			font-size: 16px;
-			&.mono {
-				font-size: 15px;
-			}
 		}
 		.pk-l2 {
 			display: flex;
@@ -323,7 +353,7 @@ html.tn-phone {
 			min-width: 0;
 			height: 22px;
 			overflow: hidden;
-			font: 13px/1 var(--tv-font, var(--mono));
+			font: 13px/1 var(--sans);
 			color: var(--t3);
 			.pk-tags {
 				flex: none;
@@ -368,7 +398,7 @@ html.tn-phone {
 			height: 22px;
 			padding: 0 8px;
 			border-radius: 999px;
-			font-size: 12.5px;
+			font-size: 13px;
 		}
 		/* the current row: tinted pill with a green check */
 		&.has-cur .pk-cur {
@@ -386,7 +416,8 @@ html.tn-phone {
 			min-width: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
-			font: 15px/1 var(--tv-font, var(--mono));
+			font: 15px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t2);
 			.auto {
 				color: var(--t4);
@@ -422,8 +453,8 @@ html.tn-phone {
 				}
 				&.primary {
 					padding: 0 24px;
-					background-color: var(--t1);
-					color: var(--bg, #000);
+					background-color: var(--tp-primary-bg);
+					color: var(--tp-primary-fg);
 				}
 			}
 		}
@@ -492,9 +523,11 @@ html.tn-phone {
 			border: 0;
 			border-radius: 999px;
 			background-color: transparent;
-			font: 14px/1 var(--tv-font, var(--mono));
+			font: 14px/1 var(--sans);
 			color: var(--t2);
-			transition: background-color 0.2s, color 0.2s;
+			transition:
+				background-color 0.2s,
+				color 0.2s;
 			&.on {
 				background-color: rgb(from var(--accent) r g b / 25%);
 				color: var(--accent);
@@ -529,7 +562,7 @@ html.tn-phone {
 			border-radius: 28px;
 			background: var(--pop-bg, var(--modal-bg));
 			box-shadow:
-				0 0 0 1px var(--l2),
+				0 0 0 0.5px var(--pop-edge),
 				0 24px 60px -16px rgb(0 0 0 / 70%);
 		}
 		.pk-pcard {
@@ -575,7 +608,8 @@ html.tn-phone {
 				gap: 6px;
 				min-width: 0;
 				overflow: hidden;
-				font: 15px/1.2 var(--tv-font, var(--mono));
+				font: 15px/1.2 var(--sans);
+				font-variant-numeric: tabular-nums;
 				color: var(--t1);
 			}
 			.u,
@@ -691,7 +725,7 @@ html.tn-phone {
 				overflow: hidden;
 				text-overflow: ellipsis;
 				white-space: nowrap;
-				font: 12px/1.3 var(--tv-font, var(--mono));
+				font: 12px/1.3 var(--sans);
 				color: var(--t3);
 			}
 		}
@@ -744,7 +778,8 @@ html.tn-phone {
 		.pg-n {
 			flex: none;
 			width: 14px;
-			font: 14px/1 var(--tv-font, var(--mono));
+			font: 14px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.pg-txt {
@@ -765,7 +800,8 @@ html.tn-phone {
 			flex: 1;
 		}
 		.pg-val {
-			font: 15px/1 var(--tv-font, var(--mono));
+			font: 15px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.pg-grip {
@@ -827,7 +863,7 @@ html.tn-phone {
 			border-radius: 999px;
 			background: var(--pop-bg, var(--modal-bg));
 			box-shadow:
-				0 0 0 1px var(--l2),
+				0 0 0 0.5px var(--pop-edge),
 				0 16px 40px -12px rgb(0 0 0 / 70%);
 			font-size: 16px;
 			white-space: nowrap;
@@ -884,7 +920,7 @@ html.tn-phone {
 		-webkit-backdrop-filter: var(--modal-filter);
 		backdrop-filter: var(--modal-filter);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			0 20px 50px -12px rgb(0 0 0 / 70%);
 		transform-origin: 20% 100%;
 		animation: pk-grow 0.5s spring(500ms, 0.15);
@@ -896,7 +932,7 @@ html.tn-phone {
 		height: 44px;
 		padding: 0 14px;
 		border-radius: 16px;
-		font: 15px/1 var(--tv-font, var(--mono));
+		font: 15px/1 var(--sans);
 		color: var(--t1);
 		> i {
 			flex: none;
@@ -982,4 +1018,32 @@ html.tn-phone {
 /* a long press lifts a row's card or a fallback's menu (picker_phone.rs): the row presses in */
 html.tn-phone .sf-picker.ph :is(.pk-row[data-pk='row']:not(.off), .pg-fb) {
 	-stencil-hold: var(--tp-hold-wide, 0.97);
+}
+
+/* the exit (view.rs `Ghost`, which keeps a dropped layer node for its `--sf-exit`): the sheet sinks back the
+   way it rose on the sheets' spring while the dim lifts; the picker's own parts declare none */
+html.tn-phone .sf-picker.ph {
+	--sf-exit: 280ms;
+	* {
+		--sf-exit: 0s;
+	}
+}
+html.tn-phone .sf-picker.ph.sf-ghost {
+	pointer-events: none;
+	> .pk-sheet {
+		animation: ph-sink 280ms var(--ph-spring) both;
+	}
+	> .pk-dim {
+		animation: ph-dim-out 200ms var(--ease) both;
+	}
+}
+@keyframes ph-sink {
+	to {
+		transform: translateY(calc(100% + 16px));
+	}
+}
+@keyframes ph-dim-out {
+	to {
+		opacity: 0;
+	}
 }

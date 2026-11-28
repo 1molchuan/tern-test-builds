@@ -93,9 +93,8 @@
 		background: hsl(var(--av-h) 70% 55% / 18%);
 		color: light-dark(hsl(var(--av-h) 62% 36%), hsl(var(--av-h) 78% 76%));
 		text-transform: none;
-		font-family: var(--tv-font, var(--mono));
+		font-family: var(--sans);
 		font-weight: 600;
-		letter-spacing: 0;
 		box-shadow: inset 0 0 0 1px hsl(var(--av-h) 60% 50% / 14%);
 	}
 	&.square.blank .av-face {

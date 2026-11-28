@@ -179,8 +179,7 @@
 
 	/* ---------- path: mono, `/` between dim parents, a strong leaf */
 	&[data-variant='path'] {
-		font: 400 12.5px/18px var(--tv-font, var(--mono));
-		letter-spacing: 0;
+		font: 400 13px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 
 		.bc-sep {

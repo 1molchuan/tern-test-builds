@@ -1,8 +1,8 @@
 //! Pagers (`docs/src/elements/lists.md`): `pager`, the control under a
 //! paged list or table, in three looks picked by `variant`:
 //!
-//! - `range` (default): "12–24 of 312" in mono with ‹ › steps joined in one
-//!   capsule, each disabled at its bound;
+//! - `range` (default): "12–24 of 312" in tabular figures with ‹ › steps joined
+//!   in one capsule, each disabled at its bound;
 //! - `pages`: ‹ 1 2 [3] 4 5 … 26 › with the current page an accent-tinted pill.
 //!   Past seven pages the window is always seven slots (first and last page,
 //!   the current one with its neighbors, gaps), so the strip never changes

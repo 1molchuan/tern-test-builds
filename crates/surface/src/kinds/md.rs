@@ -207,7 +207,7 @@ pub(crate) fn mount_view<A: HasUi>(
 	let Content { source, streaming, math, marks, definitions, state: st, images, code_icons } =
 		content;
 	let mut view = MarkdownView::<A>::default()
-		.source(source)
+		.source(footnote_marks(source).into_owned())
 		.breaks(true)
 		.math(math)
 		.code_icons(code_icons)
@@ -216,11 +216,18 @@ pub(crate) fn mount_view<A: HasUi>(
 		.fences(true)
 		.sources(true)
 		.on_prose(move |ui, el, prose| {
-			let spans = marked(prose, &marks.borrow());
-			if ui.closest(el, "a,.ilink").is_some() {
-				text::append(ui, el, &spans);
-			} else {
-				text::append(ui, el, &with_files(spans));
+			let linked = ui.closest(el, "a,.ilink").is_some();
+			for (run, note) in footnote_runs(prose) {
+				if let Some(n) = note {
+					footnote_ref(ui, el, n);
+					continue;
+				}
+				let spans = marked(run, &marks.borrow());
+				if linked {
+					text::append(ui, el, &spans);
+				} else {
+					text::append(ui, el, &with_files(spans));
+				}
 			}
 		})
 		.on_code_span(|ui, el, code| match code_file(code) {
@@ -641,7 +648,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 			view.set_math(s.math);
 			view.set_code_icons(s.code.icons);
 			view.set_definitions(Rc::clone(&s.defs));
-			view.set_source(cx.ui, &chunk.src);
+			view.set_source(cx.ui, &footnote_marks(&chunk.src));
 			chunk.dirty = false;
 			chunk.live = live;
 		}
@@ -841,6 +848,68 @@ pub fn marked(prose: &str, marks: &[Span]) -> Vec<Span> {
 	out
 }
 
+/// Stands in for a Markdown footnote reference's `[^` in the source the
+/// view parses (a private-use char, the same 3 bytes as `[^` plus `]`, so
+/// source offsets hold); the prose hook draws it as a citation chip.
+const FOOTNOTE: char = '\u{E000}';
+
+/// `src` with each footnote reference `[^n]` (1–3 digits) written as
+/// [`FOOTNOTE`] and `n`, which the parser keeps as one text run.
+fn footnote_marks(src: &str) -> Cow<'_, str> {
+	if !src.contains("[^") {
+		return Cow::Borrowed(src);
+	}
+	let mut out = String::with_capacity(src.len());
+	let mut rest = src;
+	while let Some(at) = rest.find("[^") {
+		out.push_str(&rest[..at]);
+		let tail = &rest[at + 2..];
+		let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+		if (1..=3).contains(&digits) && tail.as_bytes().get(digits) == Some(&b']') {
+			out.push(FOOTNOTE);
+			out.push_str(&tail[..digits]);
+			rest = &tail[digits + 1..];
+		} else {
+			out.push_str("[^");
+			rest = tail;
+		}
+	}
+	out.push_str(rest);
+	Cow::Owned(out)
+}
+
+/// `prose` split into plain runs and footnote numbers ([`footnote_marks`]).
+fn footnote_runs(prose: &str) -> Vec<(&str, Option<&str>)> {
+	if !prose.contains(FOOTNOTE) {
+		return vec![(prose, None)];
+	}
+	let mut out = Vec::new();
+	let mut rest = prose;
+	while let Some(at) = rest.find(FOOTNOTE) {
+		if at > 0 {
+			out.push((&rest[..at], None));
+		}
+		let tail = &rest[at + FOOTNOTE.len_utf8()..];
+		let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+		out.push(("", Some(&tail[..digits])));
+		rest = &tail[digits..];
+	}
+	if !rest.is_empty() {
+		out.push((rest, None));
+	}
+	out
+}
+
+/// Draws footnote `n` as a superscript citation chip (`span.sf-fnref`,
+/// cite.css) with its number.
+fn footnote_ref<A: 'static>(ui: &mut Ui<A>, parent: NodeId, n: &str) {
+	let el = ui.create(Tag::Span);
+	ui.add_class(el, "sf-fnref");
+	ui.set_attr(el, "title", format!("Source {n}"));
+	ui.append_text(el, n);
+	ui.append(parent, el);
+}
+
 /// Whether `text` may hold a path [`pathlink::names_file`] takes: one has an
 /// extension and a separator or a position. Spares reading the characters
 /// of prose that has neither.
@@ -915,11 +984,12 @@ fn file_span(chars: &[char], found: &Found) -> Span {
 		}
 	}
 	Span {
-		t:    chars[found.span.clone()].iter().collect(),
-		s:    String::from("path"),
-		fx:   String::new(),
-		href: Some(href),
-		cite: Vec::new(),
+		t:     chars[found.span.clone()].iter().collect(),
+		s:     String::from("path"),
+		fx:    String::new(),
+		href:  Some(href),
+		title: None,
+		cite:  Vec::new(),
 	}
 }
 

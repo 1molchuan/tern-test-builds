@@ -45,7 +45,7 @@
 		width: 34px;
 		height: 40px;
 		border-radius: var(--r-ctl);
-		font: 500 18px/1 var(--tv-font, var(--mono));
+		font: 500 18px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 		cursor: text;

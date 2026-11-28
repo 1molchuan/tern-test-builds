@@ -1,7 +1,7 @@
 //! Chrome kinds (`docs/src/elements/chrome.md`): the `status` strip with
 //! its `seg`ments, and `toast` notices.
 //!
-//! **Status.** A 24px strip (kit status bar look: `--t3` labels, mono
+//! **Status.** A 24px strip (kit status bar look: `--t3` labels, tabular
 //! values, a hairline top and the page fill unless `transparent`). It owns
 //! its children: segments go to the left group or, with `side:"right"`, the
 //! right one. When the strip is too narrow, [`fit`] drops segments by
@@ -375,9 +375,15 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		});
 		if t.lifted != bottom {
 			t.lifted = bottom;
-			let style = bottom.map_or_else(InlineStyle::new, |b| {
-				InlineStyle::new().with_var("--toast-bottom", Length::Px(b))
-			});
+			// It keeps to the dock as the dock moves, at once: kit's glide
+			// of `bottom` (raised over a modal sheet) would show a new
+			// notice over the composer and leave it there while the
+			// composer grows.
+			let style = InlineStyle::new().with_text(Property::TransitionProperty, "none");
+			let style = match bottom {
+				Some(b) => style.with_var("--toast-bottom", Length::Px(b)),
+				None => style,
+			};
 			ui.set_style(el, style);
 			moved = true;
 		}

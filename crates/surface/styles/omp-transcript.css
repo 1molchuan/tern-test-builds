@@ -117,9 +117,8 @@
 	z-index: 1;
 	flex: none;
 	padding-top: 5px;
-	font: 11px/1.3 var(--tv-font, var(--mono));
+	font: 12px/1.3 var(--sans);
 	font-variant-numeric: tabular-nums;
-	letter-spacing: 0;
 	color: var(--t4);
 	opacity: 0;
 	/* the way out: a plain fade, half the arrival, after the linger */
@@ -487,7 +486,7 @@
 	font: 550 13px/1.3 var(--sans);
 }
 [data-role='omp.error.code'] {
-	font-family: var(--tv-font, var(--mono));
+	font-family: var(--sans);
 }
 .sf-card[data-role='omp.error'] > .sf-card-body {
 	padding: 0 12px 10px 38px;
@@ -642,7 +641,7 @@
 	height: 22px;
 	padding: 0 10px;
 	border-radius: 999px;
-	font-size: 11.5px;
+	font-size: 12px;
 	background: var(--chip-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	order: 1;
@@ -694,8 +693,11 @@
    several notes each row hangs its own severity icon in that column, the text on the head's. */
 .sf-card[data-role='omp.advisor'] {
 	--r-card: 6px;
-	background: rgb(from var(--tc) r g b/7%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/30%);
+	/* neutral card; the severity is the leading icon and a 2px bar */
+	background: var(--sf-card-bg);
+	box-shadow:
+		inset 2px 0 0 var(--tc),
+		inset 0 0 0 1px var(--l1);
 }
 .sf-card[data-role='omp.advisor'][data-tone='neutral'] {
 	background: var(--sf-tint-neutral, var(--sf-card-bg));
@@ -712,7 +714,7 @@
 	letter-spacing: -0.003em;
 }
 [data-role='omp.advisor.note'] {
-	font: 13.5px/1.55 var(--sans);
+	font: 14px/20px var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
 }
@@ -761,12 +763,12 @@
 	margin: -6px -14px;
 	padding: 6px 14px;
 	border-radius: 10px;
-	-webkit-backdrop-filter: blur(14px);
-	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
 }
 .sf-text[data-role='omp.btw.note.tag'] {
 	flex: none;
-	font: 600 11px/20px var(--tv-font, var(--mono));
+	font: 600 12px/20px var(--sans);
 	letter-spacing: 0.02em;
 }
 .sf-md:is([data-role='omp.btw.note.question'], [data-role='omp.btw.followup']) {
@@ -788,7 +790,7 @@
 	gap: 6px;
 	> .sf-md:not([data-role]) .md,
 	> .sf-col > .sf-md .md {
-		font: 13.5px/1.6 var(--sans);
+		font: 14px/1.6 var(--sans);
 		color: var(--t2);
 		& p {
 			margin: 0 0 8px;
@@ -816,7 +818,7 @@
 	font: 12px/1.4 var(--sans);
 }
 .sf-text[data-role='omp.btw.error'] {
-	font: 12.5px/1.5 var(--sans);
+	font: 13px/1.5 var(--sans);
 }
 /* copy and ×: in the head's corner, shown while the note is hovered */
 .sf-row[data-role='omp.btw.note.tools'] {
@@ -881,7 +883,7 @@
 		font: 13px/1.3 var(--sans);
 	}
 	> .sf-text .sf-t-accent {
-		font: 600 11px/1 var(--tv-font, var(--mono));
+		font: 600 12px/1 var(--sans);
 		letter-spacing: 0.02em;
 	}
 }
@@ -912,7 +914,7 @@
 	gap: 8px;
 }
 .sf-text[data-role='omp.ask.card.tag'] {
-	font: 600 11px/20px var(--tv-font, var(--mono));
+	font: 600 12px/20px var(--sans);
 	letter-spacing: 0.02em;
 }
 .sf-text[data-role='omp.ask.card.progress'] {
@@ -946,7 +948,9 @@
 		margin-top: -4px;
 	}
 }
-.sf-col[data-role='omp.ask.card'] .sf-col[data-role='omp.ask.open'] .sf-list[data-role='omp.ask.options'] {
+.sf-col[data-role='omp.ask.card']
+	.sf-col[data-role='omp.ask.open']
+	.sf-list[data-role='omp.ask.options'] {
 	margin: 0 -6px;
 }
 .sf-text[data-role='omp.ask.legend'] {
@@ -986,7 +990,7 @@
 .sf-text[data-role='omp.ask.fold.question'] {
 	flex: 1 1 auto;
 	min-width: 0;
-	font: 500 13.5px/20px var(--sans);
+	font: 500 14px/20px var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t2);
 }
@@ -1009,11 +1013,12 @@
 	gap: 6px;
 	padding: 2px 0;
 }
-.sf-row[data-role='omp.ask.pills'] > .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
+.sf-row[data-role='omp.ask.pills']
+	> .sf-button:is([data-role='omp.ask.pill'], [data-role='omp.ask.pill.more']) {
 	height: 24px;
 	padding: 0 10px;
 	border-radius: 999px;
-	font: 500 12.5px/1 var(--sans);
+	font: 500 13px/1 var(--sans);
 	color: var(--t2);
 	background: transparent;
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -1041,18 +1046,18 @@
 .sf-text[data-role='omp.ask.fold.note'] {
 	min-width: 0;
 	flex: 0 1 auto;
-	font: 12.5px/24px var(--sans);
+	font: 13px/24px var(--sans);
 	color: var(--t3);
 	.sf-t-em {
 		font-style: normal;
 	}
 }
 .sf-col[data-role='omp.ask.fold'] > .sf-text[data-role='omp.ask.error'] {
-	font: 12.5px/17px var(--sans);
+	font: 13px/17px var(--sans);
 	color: var(--bad);
 }
 .sf-text[data-role='omp.ask.skip'] {
-	font: 500 12.5px/18px var(--sans);
+	font: 500 13px/18px var(--sans);
 }
 /* the footer: full-bleed under a hairline */
 .sf-col[data-role='omp.ask.card'] > .sf-row[data-role='omp.actions'] {
@@ -1063,7 +1068,7 @@
 	[data-role='omp.ask.summary'] {
 		flex: 1 1 0;
 		min-width: 0;
-		font: 12.5px/20px var(--sans);
+		font: 13px/20px var(--sans);
 	}
 }
 
@@ -1130,12 +1135,12 @@
 	animation: omp-welcome-slide 0.6s var(--out) 0.25s both;
 }
 [data-role='omp.welcome.wordmark'] {
-	font: 600 40px/0.9 var(--tv-font, var(--mono));
+	font: 600 40px/0.9 var(--sans);
 	letter-spacing: -0.045em;
 	color: var(--t1);
 }
 [data-role='omp.welcome.version'] {
-	font: 11px/1.2 var(--tv-font, var(--mono));
+	font: 12px/1.2 var(--sans);
 	color: var(--t4);
 }
 /* The tip fades in once the mark settles and out a few seconds later; its line
@@ -1145,7 +1150,7 @@
 	width: 100%;
 	max-width: 560px;
 	margin-top: 12px;
-	font: 12.5px/1.45 var(--sans);
+	font: 13px/1.45 var(--sans);
 	color: var(--t3);
 	animation: omp-welcome-tip 9s var(--ease) both;
 }

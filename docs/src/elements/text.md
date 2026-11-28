@@ -112,6 +112,7 @@ A span is a table; a plain string in a span list is an unstyled span.
 | `t` | string | The text. An empty `t` draws nothing |
 | `s` | string | Space-separated style tokens (below). Absent or `""` is plain. Unknown tokens draw no class (but see program tokens) |
 | `href` | string | Makes the span a link (below) |
+| `title` | string | A tooltip on the span. A link's own title (its address) wins over it |
 | `fx` | `"shimmer"` \| `"pulse"` \| `"none"` | An effect. `shimmer` sweeps a highlight across the characters; `pulse` fades the span in and out. Anything else is none |
 | `cite` | source table, or a list of them | The sources this run cites (see [Citations](#citations)); the marker follows the run. A cited span with an empty `t` draws the marker alone |
 
@@ -137,7 +138,7 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `pending` | The `pending` tone's color (`--live`), for a word that waits on someone, beside a pending dot or badge |
 | `title` | A page's title in its head row: `550 15px/1.3` sans (Geist), tracked in by `-0.014em`, in `--t1` |
 | `code` | An inline code chip: `--sf-c-code` on `--chip-bg`, a hairline ring, rounded |
-| `mono` | Tabular figures (`font-variant-numeric: tabular-nums`); in a sans region, also the mono face |
+| `mono` | An identifier (an id, hash, version, size, time): tabular figures (`font-variant-numeric: tabular-nums`) in the text's face |
 | `path` | A file path: `--sf-c-path`. A span with a `/` splits into `span.dir` (the directory, through the last `/`, in `--sf-c-muted`) and the file name. `truncate = "middle"` shortens it by directories |
 | `key` | A keycap: padded, on `--l1`, in `--sf-c-key`. A key id with no spaces (`ctrl+r`, `shift+enter`, `f5`) draws as its platform keycap (`⌃R`) with the id as the tooltip |
 | `link` | Link color (`--sf-c-link`) without making it a link; use `href` for a real link |
@@ -149,9 +150,10 @@ Each semantic token draws as class `.sf-t-<token>` on the span:
 | `icon` | A Nerd Font glyph at icon metrics (1.2em wide, the Nerd-patched mono face, `aria-hidden`). When the next non-empty span does not start with whitespace, it also gets `.gap` (a small right margin) |
 | `hide` | Not drawn (`display: none`), still in the text |
 
-In a region of a surface opened with [`font: "sans"`](../protocol/surfaces.md#open-and-close), `mono`, `code`,
-`num`, `path` and `key` spans (and Markdown inline code) draw in the terminal's mono face at 12.5px: the way to keep
-ids, versions, sizes, times and paths mono among sans text. A `title` span draws in the sans face whatever the region.
+In a region of a surface opened with [`font: "sans"`](../protocol/surfaces.md#open-and-close), `code` spans (and
+Markdown inline code) draw in the terminal's mono face at 12.5px: code stays mono among sans text. `mono`, `num`,
+`path` and `key` spans keep the sans face (`mono` and `num` with tabular figures). A `title` span draws in the sans
+face whatever the region.
 
 You can combine tokens: `"strong error"`, `"muted path"`. A token appears once even if two tokens map to it.
 A `key` span whose text has spaces or is not a `+`-joined id (`Esc to cancel`) draws its text as is.
@@ -184,7 +186,7 @@ tokens already.
 | `bashMode`, `statusLineDirty`, `statusLineGitDirty`, `thinkingHigh` | `warning` |
 | `pythonMode`, `statusLineContext`, `statusLineSubagents`, `syntaxKeyword`, `syntaxType`, `thinkingLow` | `info` |
 | `mdCode` | `code` |
-| `mdCodeBlock` | `mono` |
+| `mdCodeBlock` | `code` |
 | `mdHeading`, `toolTitle` | `strong` |
 | `mdLink` | `link` |
 | `statusLinePath` | `path` |

@@ -130,16 +130,16 @@
 	flex: none;
 	font: 550 13px/1 var(--sans);
 	letter-spacing: -0.006em;
-	color: var(--omp-toolTitle, var(--t1));
+	color: var(--t1);
 }
 .sf-tool-target {
 	flex: 0 1 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-family: var(--tv-font, var(--mono)), monospace;
-	font-size: 12.5px;
-	color: var(--t1);
+	font-family: var(--sans);
+	font-size: 13px;
+	color: var(--t2);
 }
 .sf-tool:not(.collapsed) .sf-tool-target.command {
 	white-space: pre-wrap;
@@ -184,7 +184,7 @@
 }
 .sf-tool-meta {
 	flex: none;
-	font-family: var(--tv-font, var(--mono)), monospace;
+	font-family: var(--sans);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
@@ -209,14 +209,12 @@
 }
 .sf-tool-exit {
 	align-self: center;
-	font-family: var(--tv-font, var(--mono)), monospace;
+	font-family: var(--sans);
 	font-variant-numeric: tabular-nums;
 }
 .sf-tool-time {
 	flex: none;
-	font:
-		12px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	transition: color 0.3s var(--ease);
@@ -315,6 +313,10 @@
 .sf-tool-copy:focus-visible {
 	opacity: 1;
 }
+/* one copy control: where the head carries its own actions (Copy among them), the icon steps aside */
+.sf-tool-head:has(> .sf-tool-acts:not(.sf-hidden)) > .sf-tool-copy {
+	display: none;
+}
 .sf-tool-copy:hover {
 	color: var(--t1);
 	background: var(--l1);
@@ -346,7 +348,7 @@
 	height: 22px;
 	padding: 0 8px;
 	border-radius: 6px;
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	color: var(--t2);
 	background: var(--chip-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -433,9 +435,7 @@
 	padding: 0 6px;
 	border-radius: 6px;
 	align-self: flex-start;
-	font:
-		12px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1 var(--sans);
 	color: var(--t3);
 	transition:
 		background-color 0.15s var(--ease),
@@ -447,7 +447,8 @@
 }
 .sf-tool.clamped.tail > .sf-tool-more {
 	order: -1;
-	margin: -4px 0 0 8px;
+	align-self: flex-end;
+	margin: 2px 8px 2px 0;
 }
 .sf-tool.clamped.tail > .sf-tool-head {
 	order: -2;
@@ -533,7 +534,7 @@
 	padding: 2px 0 0;
 }
 .sf-tool-body .sf-tool-title {
-	font-size: 12.5px;
+	font-size: 13px;
 }
 .sf-tool-body .sf-section > .sf-section-head {
 	font: 12px/1.4 var(--sans);
@@ -648,7 +649,7 @@
 	box-shadow:
 		inset 0 1px 0 var(--l1),
 		inset 0 -1px 0 var(--l1);
-	font-family: var(--tv-font, var(--mono)), monospace;
+	font-family: var(--sans);
 }
 .sf-tool-body .sf-dsep::after {
 	display: none;
@@ -798,8 +799,9 @@
 	> .sf-code-more {
 	display: none;
 }
-/* in Reader and Spine it rides the hairline it folds at, centered: the command's on the one under
-   it, the output's on the one over it. The console draws no hairlines; a phone keeps its bars */
+/* in Reader and Spine it sits inside the section it folds, at its end, clear of the hairline: the
+   command's at its bottom right, the output's on its top fade at the right. The console draws no
+   hairlines; a phone keeps its bars */
 html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [data-role='omp.run'] {
 	> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
 	> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
@@ -816,17 +818,19 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more,
 	> .sf-ansi > .sf-ansi-more.tail {
 		position: absolute;
-		left: 50%;
-		translate: -50% 0;
+		right: 8px;
+		left: auto;
 		z-index: 1;
 		height: 20px;
 		margin: 0;
 		border-radius: 6px;
 		background: var(--run-bg, var(--code-bg));
 		box-shadow: inset 0 0 0 1px var(--run-ring, var(--l2));
-		&:is(:hover, :active) {
-			background: var(--run-bg, var(--code-bg));
-			box-shadow: inset 0 0 0 1px var(--l3);
+		&:hover {
+			background: linear-gradient(var(--l1), var(--l1)), var(--run-bg, var(--code-bg));
+		}
+		&:active {
+			background: linear-gradient(var(--l2), var(--l2)), var(--run-bg, var(--code-bg));
 		}
 		&:focus-visible {
 			box-shadow:
@@ -835,10 +839,10 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		}
 	}
 	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more {
-		bottom: -10px;
+		bottom: 6px;
 	}
 	> .sf-ansi > .sf-ansi-more.tail {
-		top: -10px;
+		top: 6px;
 		.ico {
 			transform: none;
 		}
@@ -872,7 +876,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	gap: 8px;
 	min-width: 0;
 	min-height: 20px;
-	font: 500 11.5px/1.3 var(--sans);
+	font: 500 12px/1.3 var(--sans);
 	color: var(--t3);
 	user-select: none;
 	-webkit-user-select: none;
@@ -885,7 +889,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	> .sf-text:first-child {
 		flex: 0 2 auto;
 		font:
-			11.5px/1.3 var(--tv-font, var(--mono)),
+			12px/1.3 var(--tv-font, var(--mono)),
 			monospace;
 		color: var(--omp-toolOutput, var(--t2));
 	}
@@ -902,7 +906,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		padding: 0 6px;
 		margin-right: -6px;
 		border-radius: 5px;
-		font: 500 11.5px/1 var(--sans);
+		font: 500 12px/1 var(--sans);
 	}
 }
 .sf-tool [data-role='omp.run'] > .sf-row[data-role='omp.tool.bash.step'] {
@@ -915,9 +919,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 }
 .sf-tool [data-role='omp.run'] > [data-role='omp.run.status'] {
 	gap: 0;
-	font:
-		11.5px/1.5 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1.5 var(--sans);
 	color: var(--t3);
 }
 /* a status line's preview (text a helper such as tool.read returned; expanded cells only): a framed
@@ -945,7 +947,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	min-height: 28px;
 	padding-top: 0;
 	padding-bottom: 0;
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	color: var(--t3);
 	user-select: none;
 	-webkit-user-select: none;
@@ -1012,9 +1014,8 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 }
 .sf-tool [data-role='omp.run.time'] {
 	flex: none;
-	font:
-		11.5px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
 .sf-tool [data-role='omp.run.facts'] {
@@ -1107,9 +1108,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 .sf-ck-pill .n,
 .sf-ck-rh .n {
 	flex: none;
-	font:
-		12px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
@@ -1237,9 +1236,9 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	background: var(--pop-bg);
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
-		0 4px 14px -8px rgba(0, 0, 0, 0.3);
-	backdrop-filter: blur(24px) saturate(180%);
-	font: 12.5px/1 var(--sans);
+		0 2px 6px -2px rgba(0, 0, 0, 0.22);
+	backdrop-filter: var(--pop-filter);
+	font: 13px/1 var(--sans);
 	color: var(--t1);
 }
 .sf-ck-pill {
@@ -1252,7 +1251,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 .sf-ck-pill:hover {
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
-		0 4px 14px -8px rgba(0, 0, 0, 0.3);
+		0 2px 6px -2px rgba(0, 0, 0, 0.22);
 	transition:
 		background-color 0s,
 		box-shadow 0s,
@@ -1281,10 +1280,8 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	padding: 12px 14px;
 	border-radius: var(--r-card);
 	background: var(--pop-bg);
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 18px 48px -18px rgba(0, 0, 0, 0.45);
-	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow: var(--pop-shadow);
+	backdrop-filter: var(--pop-filter);
 	animation: sf-ck-sheet 0.32s var(--out) both;
 	z-index: 5;
 }
@@ -1402,9 +1399,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 }
 .sf-agent-name {
 	flex: none;
-	font:
-		550 13px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 550 13px/1 var(--sans);
 	color: var(--t1);
 }
 .sf-agent-task {
@@ -1425,9 +1420,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	display: inline-flex;
 	align-items: center;
 	gap: 10px;
-	font:
-		12px/1 var(--tv-font, var(--mono)),
-		monospace;
+	font: 12px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	white-space: nowrap;
@@ -1527,7 +1520,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 }
 .sf-agent-now .tn {
 	flex: none;
-	font-family: var(--tv-font, var(--mono)), monospace;
+	font-family: var(--sans);
 }
 .sf-agent-now .intent {
 	min-width: 0;
@@ -1538,7 +1531,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 .sf-agent-now .time {
 	flex: none;
 	margin-left: auto;
-	font-family: var(--tv-font, var(--mono)), monospace;
+	font-family: var(--sans);
 	font-variant-numeric: tabular-nums;
 }
 .sf-agent-now .retry {
@@ -1596,7 +1589,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	background: rgb(from var(--warn) r g b/5%);
 	box-shadow:
 		inset 0 0 0 1px rgb(from var(--warn) r g b/45%),
-		0 8px 24px -16px rgb(from var(--warn) r g b/60%);
+		0 4px 12px -4px rgb(0 0 0 / 12%);
 }
 .sf-tool.card.st-ask:not(.ask-card) {
 	background: transparent;
@@ -1615,7 +1608,7 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	height: 20px;
 	padding: 0 8px;
 	border-radius: var(--r-chip);
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	white-space: nowrap;
 }
 .sf-tool-askchip {

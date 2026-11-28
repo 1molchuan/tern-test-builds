@@ -197,7 +197,7 @@ A grid of rows under named columns, with a small sans header and hairlines betwe
 so a row whose cells change patches in place and the others stay mounted. With `selectable` the rows are pickable,
 as in a native app's table; headers can sort, and with `multi` the user picks several rows to act on at once; cells
 can hold text with a status dot or icon, a badge, a small button, a sparkline or a meter. Cells draw in the region's
-font: sans in a [`font: "sans"`](../protocol/surfaces.md#open-and-close) region, except columns marked `mono`.
+font: sans in a [`font: "sans"`](../protocol/surfaces.md#open-and-close) region (columns marked `mono` add tabular figures).
 
 **Column sizing.** Tern measures each column's natural width: its widest cell (in cells of the cell font, a wide
 character such as Chinese, Japanese or Korean counting two; a meter or spark cell counts as 8, a button cell as its
@@ -312,7 +312,7 @@ picking several rows take the node form.
 | `truncate` | `"end"` \| `"start"` \| `"middle"` | `"end"` | Where a cell that doesn't fit is cut |
 | `priority` | number | `0` | Lower hides first when the table is too narrow. Give the `grow` column the highest, numbers next, sparklines and secondary columns the lowest |
 | `grow` | number | `0` | Share of the spare width; `0` or less never grows. Give it to one column, the main text one: on a number, spark, badge or button column the spare width only leaves a gap. In a grid (rows × like columns) give every value column `1` and the row-label column none |
-| `mono` | boolean | `false` | For ids, hashes, versions, sizes, times: in a sans region the cells draw in the mono face at 12.5px (a mono region already is). Every `"end"` column uses tabular figures either way |
+| `mono` | boolean | `false` | For ids, hashes, versions, sizes, times: the cells draw as identifiers, tabular figures in the region's face. Every `"end"` column uses tabular figures either way |
 | `sortable` | boolean | `false` | Its header takes clicks and sends `action` `sort` |
 
 `Row` fields:
@@ -498,7 +498,7 @@ A `multi` table with a sorted column:
 | Picked row | `.sf-tbl-row.picked` (`[aria-selected='true']`) (inner) |
 | Checkbox column | `.sf-tbl-h.c-check`, `.sf-tbl-c.c-check`; the box is kit's `.cbx` (`.on`, `.mixed`) (inner) |
 | Selection bar | `.sf-tbl-bar` (`.sf-hidden` with no picks): `.sf-tbl-count`, `.sf-tbl-sep`, `.sf-tbl-hint`, `.sf-tbl-acts .sf-button`, `.sf-tbl-clear` (inner, may change) |
-| Mono column cells | `.sf-tbl-c.mono` (inner) |
+| `mono` column cells | `.sf-tbl-c.mono` (inner) |
 | Text cell | `.sf-tbl-c.c-text`: its dot `.sf-tbl-dot[data-tone]` or icon `.sf-tbl-ic[data-tone]`, then its text `.sf-tbl-t` (inner, may change) |
 | Badge, button, spark cell | `.sf-tbl-c.c-badge .sf-badge`, `.sf-tbl-c.c-btn .sf-button`, `.sf-tbl-c.c-spark .sf-chart` (inner, may change) |
 | Empty line | `.sf-tbl-empty` (inner, may change; `.sf-hidden` while there are rows) |
@@ -615,9 +615,9 @@ end
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.light.png" srcset="../figures/elements-data-table-rows.light.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.dark.png" srcset="../figures/elements-data-table-rows.dark.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, mono versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
-<figcaption>Dot, badge, mono, spark and button cells, with <code>selected</code> on a waiting row (its button the view's one primary) and a <code>disabled</code> row.</figcaption>
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.light.png" srcset="../figures/elements-data-table-rows.light.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-rows.dark.png" srcset="../figures/elements-data-table-rows.dark.png 2x" alt="A sans table of five services: names after green, amber, two violet and a red dot, state badges, versions and right-aligned latencies, sparklines, and small Promote buttons on the two waiting rows; the selected one has an accent tint, a bar at its left edge and a gradient Promote button with a P keycap, the other a plain one, and the down row is dimmed">
+<figcaption>Dot, badge, identifier, spark and button cells, with <code>selected</code> on a waiting row (its button the view's one primary) and a <code>disabled</code> row.</figcaption>
 </figure>
 
 A table of services the user sorts and restarts or deletes several at a time. The program keeps the sort and the
@@ -695,8 +695,8 @@ The same in TSX (TypeScript SDK):
 ```
 
 <figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.light.png" srcset="../figures/elements-data-table-sort.light.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned mono ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.dark.png" srcset="../figures/elements-data-table-sort.dark.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned mono ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
+<img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.light.png" srcset="../figures/elements-data-table-sort.light.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
+<img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-data-table-sort.dark.png" srcset="../figures/elements-data-table-sort.dark.png 2x" alt="A sans table of four services sorted by Service, descending, with an accent arrow pointing down beside the header: a checkbox column whose header box shows a dash, billing and web checked and tinted in the accent, status dots and words, right-aligned ages; below the rows a bar reading 2 selected, a Restart button with an icon, a red Delete button and, at the right, Clear with an esc keycap">
 <figcaption><code>variant = "check"</code>: two of four rows picked, so the header box is mixed; the selection bar carries the <code>bar</code> actions.</figcaption>
 </figure>
 
@@ -974,7 +974,7 @@ Rows without a spoken name are read as their keycap. The glyphs are the same on 
 | The node | `.sf-kbd` |
 | One keycap | `.sf-kbd .kbd` (Tern's shared keycap class; also used in list hints) |
 
-A keycap is 18px tall and at least 18px wide, `500 10.5px` mono in `--t2` on `--l1` with a `--l2` ring.
+A keycap is 18px tall and at least 18px wide, `500 10.5px` sans in `--t2` on `--l1` with a `--l2` ring.
 
 ```lua
 local ui = tern.ui
@@ -1119,7 +1119,7 @@ and the tooltip. For several people at once, use [`avatars`](#avatars).
 | `variant` | Look | Use |
 | --- | --- | --- |
 | `circle` | White initials on a 135° two-hue gradient; a logo or icon on a quiet `--chip-bg` well | People and providers |
-| `square` | A squircle (radius 30% of the side) tinted with the seed's hue at 18%, initials in mono in that hue's ink | Bots, orgs, repositories, services |
+| `square` | A squircle (radius 30% of the side) tinted with the seed's hue at 18%, initials in that hue's ink | Bots, orgs, repositories, services |
 
 **Children:** none (ignored).
 
@@ -1443,7 +1443,7 @@ for screen readers ("Slide 2: screenshot-2.png").
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `peek` | The current slide at 84% of the width with the next one peeking in at half strength (it brightens on hover and comes in on a click; on the last slide the previous one peeks in from the left instead); a glass pill with `2 / 5` in mono over the slide's top right; under it a caption row: the title in `--t2`, then 22px previous/next buttons | The default: pictures in a chat, a log or a report, where the peek says there is more |
+| `peek` | The current slide at 84% of the width with the next one peeking in at half strength (it brightens on hover and comes in on a click; on the last slide the previous one peeks in from the left instead); a glass pill with `2 / 5` in tabular figures over the slide's top right; under it a caption row: the title in `--t2`, then 22px previous/next buttons | The default: pictures in a chat, a log or a report, where the peek says there is more |
 | `arrows` | The slide at full width; 30px round glass arrow buttons over its left and right edges (the one at an end fades out without `loop`); a slide that is not a picture keeps its content clear of them; page dots centered under it, the current one a wider pill | A gallery the user steps through; few slides |
 | `strip` | The slide at full width; a row of 44px thumbnails under it (sharing the width, up to 104px each), the others dimmed, the current one ringed in `--accent`; a non-image slide's tile shows a document icon | Many pictures, where seeing what comes next matters: render passes, frames, pages |
 
@@ -1521,7 +1521,7 @@ Every variant has every part; the variant's rules show its own (`data-variant`).
 | Filmstrip and thumbnails (`strip`) | `.sf-carousel-strip`, `.sf-carousel-thumb` (`.on`; `.sf-thumb-ready` once the picture shows) |
 | Slide height, slide width, gap | `--sf-carousel-h`, `--sf-carousel-w` (`84%` in `peek`, else `100%`), `--sf-carousel-gap` |
 
-The caption draws in the region's face (sans in an app, mono in the default region); the counter is always mono with
+The caption draws in the region's face (sans in an app, mono in the default region); the counter is always sans with
 tabular digits.
 
 ```lua
@@ -1787,12 +1787,12 @@ busy). For a file you want to show rather than name, use [`media`](#media) or an
 Three looks, by `variant`:
 
 - **`chip`** (default) for files in messages and lists: a 36px type tile (the extension on a tint of the family
-  color, or the image's thumbnail), the name over a mono meta line ("PDF · 2.4 MB", or your `meta`), and bare action
+  color, or the image's thumbnail), the name over a meta line ("PDF · 2.4 MB", or your `meta`), and bare action
   icons at the end.
 - **`tile`** for image-heavy trays and galleries: a 68px thumbnail (the image, else the family icon and extension)
-  with the name under it in mono, cut in the middle so the extension stays (`homep…back.pdf`). The corner × shows on
+  with the name under it, cut in the middle so the extension stays (`homep…back.pdf`). The corner × shows on
   hover (always on an error); a failed tile offers retry on hover. A tile has no room for other `actions`.
-- **`pill`** for a composer's tray: a 28px capsule with the family icon, the mono name (cut in the middle) and ×.
+- **`pill`** for a composer's tray: a 28px capsule with the family icon, the name (cut in the middle) and ×.
 
 A click on an action button sends `action` with its `act`; `remove` also fades the attachment out at once, so the
 tray answers before your program does (it shows again if you change its `state` instead of removing it). A click
@@ -1824,7 +1824,7 @@ body is not clickable.
 | --- | --- | --- |
 | `chip` | Type tile, name, meta line, action icons | Files in messages, lists and cards |
 | `tile` | 68px thumbnail, name under it, corner × | Image trays and galleries |
-| `pill` | 28px capsule: icon, mono name, × | A composer's attachment tray |
+| `pill` | 28px capsule: icon, name, × | A composer's attachment tray |
 
 **Children:** none (ignored).
 

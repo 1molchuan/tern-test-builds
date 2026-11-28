@@ -10,7 +10,7 @@
 //! shown while its `li.bc-fold` is `.open`.
 //!
 //! `chevron` (default) draws sans crumbs with an optional leading icon,
-//! chevrons between them and a hover pill; `path` draws a mono path, `/`
+//! chevrons between them and a hover pill; `path` draws a path, `/`
 //! between dim parents and a strong leaf (no icons). The last crumb is where
 //! the user is: strong, `aria-current="page"`, and inert. With `max`, a trail
 //! longer than `max` crumbs keeps the first and the last `max - 1` (only the
