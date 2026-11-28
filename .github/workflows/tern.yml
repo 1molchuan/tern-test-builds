@@ -5,7 +5,7 @@ name: Tern
 # `tern-v<version>` is pushed (tools/build/release.sh), and publishes the
 # packages as one build to build.stencil.so (tools/build/upload.sh), where
 # granted Stencil accounts download them. Run by hand on a branch it builds
-# without publishing; on main that also refreshes the build cache releases
+# without publishing; tags and main runs save the build cache releases
 # start from. The binaries carry $GITHUB_SHA (package-tern.sh): installed
 # Tern updates itself to the newest build of another commit from the
 # portable archives (.zip, .tar.gz); people install from the installers: a
@@ -18,9 +18,9 @@ name: Tern
 # build's `web` file, which build.stencil.so serves to `tern web serve`'s
 # pages. Nothing is published, to build.stencil.so or TestFlight, unless the
 # commit passes the CI gate (.github/workflows/ci.yml: formatting, clippy and
-# tests), which the `ci` job runs beside the builds. Every build job but
-# `testflight` runs on Linux: macOS, Windows and Android builds are
-# cross-compiled, signed, notarized and packaged there.
+# tests), which main's run or the `ci` job runs beside the builds. Every
+# build job but `testflight` runs on Linux: macOS, Windows and Android
+# builds are cross-compiled, signed, notarized and packaged there.
 # x86_64 Linux jobs run on vmon runners (`vmon-small`: the base `ci` image;
 # `vmon-large/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
 # bakes the toolchains, SDKs, Docker images and a pre-built checkout at the
@@ -38,6 +38,11 @@ on:
 
 permissions:
    contents: read
+
+env:
+   # Whether the jobs save their build caches (the build job's "Restore the
+   # build cache" says who reads them).
+   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/tern-v') }}
 
 # A newer run of the same ref waits for the running one instead of
 # cancelling it: a cancelled build saves no cache.
@@ -71,11 +76,34 @@ jobs:
                  echo "publish=false" >>"$GITHUB_OUTPUT"
               fi
               echo "version=$version" >>"$GITHUB_OUTPUT"
-   # The gate of every push to main, for this commit: `publish` and
-   # `testflight` wait for it; the builds run beside it, so a passing release
-   # costs no extra time.
+   # The CI gate for this commit: `publish` and `testflight-upload` wait for
+   # it; the builds run beside it, so a passing release costs no extra time.
+   # release.sh and retag push main with the tag, so main's own ci.yml run
+   # usually gates this commit already: `main-ci` waits for its verdict
+   # (tools/build/await-ci.py), and `ci` runs the gate here only when main
+   # has no run on the commit or its run was cancelled.
+   main-ci:
+      name: Wait for main's CI
+      runs-on: vmon-small
+      permissions:
+         actions: read
+         contents: read
+      outputs:
+         passed: ${{ steps.wait.outputs.passed }}
+      steps:
+         - uses: actions/checkout@v4
+           with:
+              sparse-checkout: tools/build/await-ci.py
+              sparse-checkout-cone-mode: false
+         - id: wait
+           env:
+              GH_TOKEN: ${{ github.token }}
+           run: tools/build/await-ci.py
+
    ci:
       name: CI
+      needs: main-ci
+      if: needs.main-ci.outputs.passed != 'true'
       uses: ./.github/workflows/ci.yml
 
 
@@ -146,11 +174,11 @@ jobs:
            run: wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
 
          - name: Record the cache's source tree
-           if: github.ref == 'refs/heads/main'
+           if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -234,9 +262,11 @@ jobs:
          # checkouts, so a build recompiles only the crates changed since.
          # glibc legs keep theirs, Cargo home included, in their container's
          # target/almalinux (package-tern.sh).
-         # GitHub scopes caches to their ref and lets every ref read the
-         # default branch's, so only main runs save one; a tag's would serve
-         # that tag alone.
+         # Main runs and release tags save one (SAVE_CACHE). A ref reads its
+         # own caches, then main's; vmon gives every tag run one shared scope,
+         # so a release starts from the newest cache any earlier release saved.
+         # Blacksmith legs do too only with its per-branch cache isolation
+         # off (Blacksmith dashboard settings).
          - name: Restore the build cache
            uses: actions/cache/restore@v4
            with:
@@ -345,16 +375,16 @@ jobs:
          # or cancelled build keeps the restored record: what changed since
          # still counts as changed.
          - name: Record the cache's source tree
-           if: github.ref == 'refs/heads/main'
+           if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
 
          # Saved on main even when the build fails or is cancelled.
          - name: Own the container build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/almalinux/cargo/env') != ''
+           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/almalinux/cargo/env') != ''
            run: sudo chown -R "$(id -u):$(id -g)" target/almalinux
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
+           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json', 'target/almalinux/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -385,8 +415,12 @@ jobs:
 
    publish:
       name: Publish to build.stencil.so
-      if: needs.version.outputs.publish == 'true'
-      needs: [version, build, ci]
+      # `ci` is skipped when main's run gated the commit.
+      if: >-
+         ${{ !cancelled() && needs.version.outputs.publish == 'true'
+         && needs.build.result == 'success' && needs.main-ci.result == 'success'
+         && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success') }}
+      needs: [version, build, main-ci, ci]
       runs-on: vmon-small
       permissions:
          contents: read
@@ -550,11 +584,11 @@ jobs:
            run: tools/ios/testflight.sh "${{ needs.version.outputs.version }}" dist
 
          - name: Record the cache's source tree
-           if: github.ref == 'refs/heads/main'
+           if: env.SAVE_CACHE == 'true'
            run: tools/build/cache-mtimes.py record
 
          - name: Save the build cache
-           if: always() && github.ref == 'refs/heads/main' && hashFiles('target/.rustc_info.json') != ''
+           if: always() && env.SAVE_CACHE == 'true' && hashFiles('target/.rustc_info.json') != ''
            uses: actions/cache/save@v4
            with:
               path: |
@@ -591,8 +625,12 @@ jobs:
    # files (tools/ios/testflight.sh --upload does the same in one job).
    testflight-upload:
       name: Upload to TestFlight
-      if: needs.version.outputs.publish == 'true'
-      needs: [version, testflight, ci]
+      # As `publish`.
+      if: >-
+         ${{ !cancelled() && needs.version.outputs.publish == 'true'
+         && needs.testflight.result == 'success' && needs.main-ci.result == 'success'
+         && (needs.main-ci.outputs.passed == 'true' || needs.ci.result == 'success') }}
+      needs: [version, testflight, main-ci, ci]
       runs-on: blacksmith-12vcpu-macos-26
       steps:
          - uses: actions/download-artifact@v4

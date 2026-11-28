@@ -7,7 +7,9 @@ name: CI
 # formatting, lints or tests fail. Installed Terns update themselves to each
 # published build, so a broken one would reach every user.
 #
-# - `linux`: `just fmt-check`, `just clippy` and `just test` (nextest's `ci`
+# - `fmt`: `just fmt-check` on its own runner, so a formatting slip fails
+#   in a minute instead of after `linux` restores its build cache.
+# - `linux`: `just clippy` and `just test` (nextest's `ci`
 #   profile, then the doctests) on a vmon runner of the stencil-ci image
 #   (tools/ci/vmon/stencil_ci_template.py; its pre-built checkout is kept
 #   with `clean: false`).
@@ -33,9 +35,10 @@ name: CI
 # Clippy runs at the workspace's lint levels, as `just clippy` does: denied
 # lints and compile errors fail the gate, warnings do not.
 #
-# Build caches follow tern.yml's: each job restores the newest target
+# Build caches work like tern.yml's: each job restores the newest target
 # directory a main run saved and the source mtimes recorded with it
-# (tools/build/cache-mtimes.py); only main saves one.
+# (tools/build/cache-mtimes.py). Only main saves one here: a release tag
+# gates on main's run (tern.yml's `main-ci`) rather than running its own.
 on:
    push:
       branches: [main]
@@ -65,8 +68,28 @@ env:
    NEXTEST_PROFILE: ci
 
 jobs:
+   fmt:
+      name: Formatting
+      runs-on: vmon-large/from=stencil-ci
+      steps:
+         # Over stencil-ci's pre-built checkout, whose toolchain has rustfmt.
+         - uses: actions/checkout@v4
+           with:
+              clean: false
+
+         - name: Install Rust
+           run: rustup toolchain install
+
+         - name: Install just
+           uses: taiki-e/install-action@v2
+           with:
+              tool: just
+
+         - name: Check formatting
+           run: just fmt-check
+
    linux:
-      name: Linux (fmt, clippy, tests)
+      name: Linux (clippy, tests)
       runs-on: vmon-large/from=stencil-ci
       steps:
          # Over stencil-ci's pre-built checkout, keeping its target/.
@@ -117,9 +140,6 @@ jobs:
 
          - name: Restore unchanged files' mtimes
            run: tools/build/cache-mtimes.py apply
-
-         - name: Check formatting
-           run: just fmt-check
 
          - name: Clippy
            run: just clippy
