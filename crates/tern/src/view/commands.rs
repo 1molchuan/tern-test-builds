@@ -3046,8 +3046,8 @@ fn open_config(app: &mut Tern) {
 #[cfg(native)]
 const STATE_SNAPSHOT: &str = "tern-state.json";
 
-/// Open logs and app state: writes the log's buffered lines out and a
-/// snapshot of what Tern shows (`Tern::state`, the control protocol's
+/// Open logs and app state: has the log's buffered lines written out, writes
+/// a snapshot of what Tern shows (`Tern::state`, the control protocol's
 /// `state`) with the folders Tern keeps its files in to `tern-state.json`
 /// in the log folder, then opens the folder in Files and the snapshot in a
 /// preview block. The snapshot holds the running command line and the
@@ -3067,7 +3067,7 @@ fn open_logs(app: &mut Tern) {
 		);
 		return;
 	};
-	stencil_trace::flush();
+	stencil_trace::flush_soon();
 	let shown = |dir: Option<std::path::PathBuf>| dir.map(|d| d.display().to_string());
 	let snapshot = serde_json::json!({
 		"written": jiff::Zoned::now().to_string(),

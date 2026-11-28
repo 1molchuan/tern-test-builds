@@ -32,7 +32,7 @@ use std::{
 	path::{Path, PathBuf},
 	sync::{
 		Arc, LazyLock,
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	thread::{self, JoinHandle},
 	time::{Duration, Instant},
@@ -222,6 +222,15 @@ pub fn recording() -> Option<PathBuf> {
 	OPEN.lock().as_ref().map(|open| open.path.clone())
 }
 
+/// Has the recording profile's writer write its marks so far out now (the
+/// file stays open), without waiting for it.
+pub(crate) fn flush_soon() {
+	if let Some(open) = OPEN.lock().as_ref() {
+		FLUSH.store(true, Ordering::Relaxed);
+		open.writer.thread().unpark();
+	}
+}
+
 /// Writes the recording profile's marks so far (the file stays open).
 pub(crate) fn flush() {
 	let mut capture = CAPTURE.lock();
@@ -274,6 +283,10 @@ static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
 /// The recording profile's [`GENERATION`], 0 while none records
 /// ([`number`]).
 static RECORDING: AtomicU64 = AtomicU64::new(0);
+
+/// Asks the writer to write its file's buffer out after its next drain
+/// ([`flush_soon`]).
+static FLUSH: AtomicBool = AtomicBool::new(false);
 
 /// Counts profiles, so a writer thread outliving its profile stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -850,14 +863,17 @@ fn write_until_stopped(
 ) -> Option<Recorded> {
 	crate::sample::quiet(crate::sample::current_tid());
 	loop {
-		// [`stop`] wakes it early.
+		// [`stop`] and [`flush_soon`] wake it early.
 		thread::park_timeout(INTERVAL);
 		if RECORDING.load(Ordering::Relaxed) != generation {
 			break;
 		}
 		let mut capture = CAPTURE.lock();
 		let open = capture.as_mut().filter(|c| c.generation == generation)?;
-		let failed = open.drain().err();
+		let mut failed = open.drain().err();
+		if failed.is_none() && FLUSH.swap(false, Ordering::Relaxed) {
+			failed = open.out.flush().err();
+		}
 		if failed.is_none() && open.bytes < LIMIT {
 			continue;
 		}
@@ -971,6 +987,13 @@ mod tests {
 				.expect("join");
 			// Filtered out by the directives.
 			tracing::trace!(target: "elsewhere", "not recorded");
+			// Asked to, the writer writes its buffer out; nobody waits for it.
+			flush_soon();
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while fs::metadata(&path).map_or(0, |meta| meta.len()) == 0 {
+				assert!(Instant::now() < deadline, "the writer did not write the file out");
+				thread::sleep(Duration::from_millis(5));
+			}
 			// The writer busy with the file: stopping does not wait for it.
 			let busy = CAPTURE.lock();
 			let stopping = stop().expect("recording");

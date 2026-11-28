@@ -704,10 +704,10 @@ impl Perf {
 		let marks = launch();
 		if !LOGGED.swap(true, Ordering::Relaxed) {
 			tracing::info!(ms = %marks, "startup");
-			// On disk now, whatever the process does next: a launch that took
-			// long is the one someone looks into.
+			// On disk shortly, whatever the process does next: a launch that
+			// took long is the one someone looks into.
 			#[cfg(native)]
-			stencil_trace::flush();
+			stencil_trace::flush_soon();
 		}
 		if self.every > 0 {
 			stencil_trace::errln!("startup {marks}");

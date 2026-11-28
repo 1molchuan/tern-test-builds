@@ -21,8 +21,9 @@
 //!   A line is formatted on the thread that logs it into memory; a background
 //!   thread writes it (at once for warnings and errors, within a second
 //!   otherwise), and [`flush`] does on demand: the panic hook and process exit
-//!   call it. The file moves to `<role>.1.log` at 16 MiB (`<role>.2.log` is the
-//!   oldest kept). Each line carries local time and the process id.
+//!   call it ([`flush_soon`] asks the thread without waiting). The file moves
+//!   to `<role>.1.log` at 16 MiB (`<role>.2.log` is the oldest kept). Each line
+//!   carries local time and the process id.
 //! - **Standard error**: warnings and errors. A command's own output for the
 //!   person running it (a server's per-connection lines among them) stays
 //!   [`errln!`], with an `info!` of the same line for the file.
@@ -293,14 +294,27 @@ pub fn log_dir() -> Option<&'static std::path::Path> {
 }
 
 /// Writes what the log file and a recording profile hold in memory, from
-/// the calling thread.
+/// the calling thread, waiting for their writer threads' writes under way.
 ///
 /// For a process about to end without running `atexit` handlers
-/// (`std::process::exit` on Windows, `abort`). A no-op before [`init`].
+/// (`std::process::exit` on Windows, `abort`); a running one asks with
+/// [`flush_soon`]. A no-op before [`init`].
 #[cfg(native)]
 pub fn flush() {
 	profile::flush();
 	file::flush();
+}
+
+/// Has the log file's and a recording profile's writer threads write what
+/// they hold now, without waiting for them.
+///
+/// For a running process that wants its lines on disk soon (a slow
+/// launch's, the logs someone is about to open), even on its UI thread. A
+/// no-op before [`init`].
+#[cfg(native)]
+pub fn flush_soon() {
+	profile::flush_soon();
+	file::flush_soon();
 }
 
 /// The target prefixes `config` counts as its own: [`FRAMEWORK`] and the

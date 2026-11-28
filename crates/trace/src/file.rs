@@ -89,6 +89,15 @@ pub fn flush() {
 	}
 }
 
+/// Wakes the writer for the buffered lines, without waiting for it.
+pub fn flush_soon() {
+	let Some(shared) = LOG.get() else { return };
+	let pending = !shared.pending.lock().bytes.is_empty();
+	if pending {
+		shared.wake.notify_one();
+	}
+}
+
 impl Shared {
 	/// The writer thread: writes what is buffered every [`INTERVAL`], or as
 	/// soon as a warning, an error or [`WAKE`] bytes arrive.
