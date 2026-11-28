@@ -1340,6 +1340,28 @@ selectable list in your own layout use [`list`](#list).
   one's. A click on a tile sends `select`, as on a row. While an inline
   (`modal = false`) tiles picker is open, ←/→ in the editor are your keys,
   as ↑/↓ are for any inline picker.
+- **Scope bar.** `search = "bar"` (`.sq-bar`) on a sheet with an `anchor`
+  takes the search and the scopes out of the sheet: no head row and no scope
+  column, but a bar between the sheet and what it is anchored to, under a
+  sheet that rises and over one that drops. A caret `anchor` places them as
+  `"composer"` does, beside your composer and on its left edge, so the bar
+  keeps its place while the draft's text and caret move. The bar is the
+  search as a pill (`.pk-sb-pill`: your `query`, else the `placeholder`; an
+  inline picker draws no caret there, its editor has one) and, after it, a
+  round button
+  per scope (`.pk-sb`: its `icon`, else its label's initial, its `dot`, its
+  label and `count` as tooltip). The active `scope` is not among them: its
+  icon leads the pill in place of the search glyph, its `count` ends it and
+  its hue rings it (`--pk-c`, the accent unless your stylesheet sets one
+  for the scope's `data-icon`). The buttons start with the scope after the
+  active one and wrap, so the first is always the next scope; those that
+  leave the pill less than 132px are cut from the row's end. While a
+  `query` filters the rows the buttons recede. Pill and buttons are one
+  liquid body: when `scope` changes, the new scope's button flows into the
+  pill, the rest close up and the old scope buds off the row's end, and a
+  change in the middle of that flow carries on from where it is. A Tern that
+  predates `"bar"` draws the search in the head and the scopes as its scope
+  menu. Without an `anchor`, and on a phone, it is `"head"`.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
   button (`.narrow`) whose menu sends the same `scope` action (a `rail`
   stays), and the subtitle hides. A side preview moves below the list under 980px
@@ -1393,7 +1415,7 @@ builder.
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
 | `anchor` | `"composer"` \| `{ caret = string }` | none | `"composer"` raises an `md` sheet out of your composer; `{ caret = id }` sits it by that editor's caret line (above) |
 | `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.92 (CSS `zoom`, text included). Ignored on a phone |
-| `search` | `"head"` \| `"list"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. Ignored on a phone |
+| `search` | `"head"` \| `"list"` \| `"bar"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. `"bar"` (`.sq-bar`) puts the search and the scopes in a bar beside an anchored sheet (above). Ignored on a phone |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |
@@ -1478,7 +1500,8 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 | --- | --- |
 | Click a row | `{ev = "select", id, item}` |
 | Click the selected row, click the row clicked last, or double-click a row | `{ev = "activate", id, item}` (once per double-click; never for a disabled row) |
-| Click a scope, or pick one in the narrow scope menu | `{ev = "action", id, act = "scope", value = <scope id>}` |
+| Click a scope, pick one in the narrow scope menu, or click a scope bar's button | `{ev = "action", id, act = "scope", value = <scope id>}` |
+| Click the active scope's icon in a scope bar's pill | The same `scope` action with the active scope's id: clear the scope, or keep it |
 | Click a tab | `{ev = "action", id, act = "tab", value = <tab id>}` |
 | Click a strip chip | `{ev = "action", id, act = "strip", value = <chip id>}` |
 | Release the `level` slider on another step | `{ev = "action", id, act = "level", value = <step id>}` |
@@ -1553,6 +1576,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Backdrop, sheet | `.pk-dim`, `.pk-sheet`, `.pk-sheet.f-<focus>` (inner, may change) |
 | Head | `.pk-head`, `.pk-ic`, `.pk-title .t`, `.pk-title .sub`, `.pk-search .q/.ph/.caret`, `.pk-count`, `.pk-esc`, `.pk-scopebtn` (inner, may change) |
 | Scopes | `.pk-scopes`, `.pk-scope`, `.pk-scope.on`, `.pk-scope.dis`, `.pk-sgh`, `.pk-ssep`, `.pk-lock` (inner, may change) |
+| Scope bar | `.sq-bar`, `.pk-sbar`, `.pk-sbar.scoped`, `.pk-sbar[data-icon=…]` (the active scope's), `.pk-sb-pill`, `.pk-sb-lead`, `.pk-sb-n`, `.pk-sb`, `.pk-sb[data-icon=…]`, `.pk-sb.off` (in the pill, or cut), the body's layers `.pk-sb-body` `.pk-sb-rim` `.pk-sb-ring`; `.filtering` on the node while a `query` filters (inner, may change) |
 | Tabs | `.pk-tabs.seg` / `.pk-tabs.chips`, `.pk-tab`, `.pk-tab.on`, `.pk-tab .n` (inner, may change) |
 | Rows | `.pk-row`, `.pk-row.sel`, `.pk-row.cur`, `.pk-row.off`, `.pk-row.grp`, `.pk-row[data-v=…]`, `.pk-row[data-tone=…]`, `.pk-row[data-node=…]`, `.pk-row.arr-a/.arr-b` (arriving) (inner, may change) |
 | Row parts | `.pk-lead`, `.pk-mark`, `.pk-mark.logo` (an icon mark), `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |

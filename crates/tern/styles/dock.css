@@ -53,6 +53,11 @@ html.lay-dock {
 	--tn-dock: calc(54px * var(--tn-zoom, 1) + var(--tn-dock-foot));
 	--toast-bottom: calc(var(--tn-dock) / var(--tn-zoom, 1) + 4px);
 
+	/* a scope bar's hues on ink: a light theme's are too dark to read there */
+	&:not([data-theme='dark']) .tn-pane :is(.pk-sbar, .pk-sb) {
+		--pk-ring: color-mix(in oklab, var(--pk-c), var(--dock-fg) 45%);
+	}
+
 	/* ---------- ink */
 	#tabbar .tb-in,
 	#tabbar .tb-tools,
@@ -66,6 +71,7 @@ html.lay-dock {
 	#wg-gallery,
 	.tn-stage > .pf,
 	.tn-pane .pk-sheet,
+	.tn-pane .pk-sbar,
 	.tn-pane .sf-ov-card,
 	.tn-pane .sf-prefs.sf-window > .pf,
 	body > .pop,

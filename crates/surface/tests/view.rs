@@ -11950,6 +11950,97 @@ fn modeless_picker_does_not_cover_main_or_hijack_select_all() {
 }
 
 #[test]
+fn scope_bar_holds_the_search_and_rows_the_scopes_after_the_active_one() {
+	fn value(pane: &Pane, el: NodeId) -> Option<String> {
+		pane
+			.app
+			.ui
+			.attr(el, "data-v")
+			.and_then(|v| v.text())
+			.map(|v| v.into_owned())
+	}
+	/// The scopes shown as bubbles, left to right.
+	fn row(pane: &mut Pane) -> Vec<String> {
+		let mut shown: Vec<(f32, NodeId)> = Vec::new();
+		for b in all(pane, ".pk-sb") {
+			if !pane.app.ui.has_class(b, "off") {
+				shown.push((pane.app.ui.rect(b).x, b));
+			}
+		}
+		shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+		shown.iter().filter_map(|&(_, b)| value(pane, b)).collect()
+	}
+	/// Lets the bar's opening or flow run out.
+	fn settle(pane: &mut Pane) {
+		pane.sync();
+		pane.now += 2000.0;
+		pane.app.ui.update(pane.now);
+	}
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "@", "cursor": 1}},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "pk", "k": "picker", "p": {
+				"modal": false,
+				"size": "md",
+				"search": "bar",
+				"anchor": {"caret": "ed"},
+				"query": "",
+				"placeholder": "Search",
+				"scopes": [
+					{"id": "files", "label": "Files", "icon": "file", "count": 78},
+					{"id": "models", "label": "Models", "icon": "cpu"},
+					{"id": "agents", "label": "Agents", "icon": "users", "count": 2},
+				],
+				"items": [{"id": "a", "label": "main.rs"}],
+				"selected": "a",
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	settle(&mut pane);
+	assert_eq!(row(&mut pane), ["files", "models", "agents"], "unscoped: every scope, in order");
+	let pill = all(&pane, ".pk-sb-pill")[0];
+	let first = all(&pane, ".pk-sb")[0];
+	let (bar, sheet) = (all(&pane, ".pk-sbar")[0], all(&pane, ".pk-sheet")[0]);
+	let composer = pane.el("composer").expect("the composer");
+	let ui = &mut pane.app.ui;
+	assert!(ui.rect(pill).right() <= ui.rect(first).x, "the pill leads the bubbles");
+	assert_eq!(ui.text_content(pill), "Search", "the pill is the search: its placeholder");
+	// The bar stands between the sheet and the composer it is anchored by.
+	let (bar, sheet, composer) = (ui.rect(bar), ui.rect(sheet), ui.rect(composer));
+	assert!(bar.h > 0.0 && sheet.h > 0.0);
+	let under = sheet.bottom() <= bar.y && bar.bottom() <= composer.y;
+	let over = composer.bottom() <= bar.y && bar.bottom() <= sheet.y;
+	assert!(under || over, "sheet {sheet:?}, bar {bar:?}, composer {composer:?}");
+
+	// A scope picked: its icon leads the pill, its count ends it, and the
+	// row starts with the scope after it, wrapping.
+	pane.frame(json!([["set", "pk", {"scope": "agents", "placeholder": "Agents"}]]));
+	settle(&mut pane);
+	assert_eq!(row(&mut pane), ["files", "models"]);
+	let lead = all(&pane, ".pk-sb-lead")[0];
+	assert_eq!(value(&pane, lead).as_deref(), Some("agents"));
+	assert_eq!(pane.app.ui.text_content(pill), "Agents2");
+
+	// A bubble asks for its scope; the pill's icon gives the active one up.
+	let files = all(&pane, ".pk-sb")[0];
+	pane.click(files);
+	pane.click(lead);
+	let asked: Vec<Value> = pane
+		.events()
+		.into_iter()
+		.filter(|ev| ev["ev"] == "action" && ev["act"] == "scope")
+		.map(|ev| ev["value"].clone())
+		.collect();
+	assert_eq!(asked, [json!("files"), json!("agents")]);
+}
+
+#[test]
 fn tiles_light_the_selected_item_and_leave_the_arrows_to_the_program() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

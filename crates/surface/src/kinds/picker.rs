@@ -10,7 +10,8 @@
 //! Keys stay the program's. The pointer sends:
 //! - row click `select {item}`, a click on the selected (or just clicked) row
 //!   `activate {item}`;
-//! - scope/tab/strip chip `action {act:"scope"|"tab"|"strip", value}`, and the
+//! - scope/tab/strip chip `action {act:"scope"|"tab"|"strip", value}` (a scope
+//!   bar's buttons too, and its pill's icon for the active scope), and the
 //!   `level` slider's step `action {act:"level", value}`
 //!   ([`super::picker_level`]);
 //! - action bar button, head `esc` and confirm buttons `action {act:id}` (the
@@ -26,7 +27,9 @@
 //! sheet with `anchor: "composer"` rises from the program's composer, drops
 //! under it, or covers it when neither side has room; with `anchor: {caret}`
 //! it sits by that editor's caret line (the fit places both, [`Rise`]);
-//! `scopeStyle: "rail"` draws the scopes as an icon rail.
+//! `scopeStyle: "rail"` draws the scopes as an icon rail. `search: "bar"`
+//! takes the search and the scopes out of an anchored sheet into a bar
+//! between it and its anchor ([`bar`]).
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -45,7 +48,7 @@
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
-//! [.at-composer][.drop][.sc-rail] >
+//! [.at-composer][.drop][.sc-rail][.sq-bar][.filtering] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
@@ -55,7 +58,8 @@
 //! div.pk-confirm, div.pk-row…]], div.pk-tiles(role=listbox) >
 //! div.pk-cell[.sel][.hot]…, div.pk-tdesc, div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-level,
-//! div.pk-bar]]`.
+//! div.pk-bar]]`; with `search: "bar"` a `div.pk-sbar` follows the sheet
+//! ([`bar`]).
 //!
 //! On a phone the sheet is a phone sheet ([`super::picker_phone`]: `.ph`,
 //! a grabber first in `pk-sheet`, rows at touch heights, a tap applies).
@@ -850,6 +854,11 @@ struct PickerState {
 	face_need:    [f32; 2],
 	/// The tile under the pointer: it lights and its line shows.
 	hot:          Option<String>,
+	/// The search and the scopes sit in a bar beside the anchored sheet
+	/// (`search: "bar"`).
+	barred:       bool,
+	/// The scope bar, once a `search: "bar"` built it.
+	bar:          Option<bar::Bar>,
 }
 
 /// What each tile of a `tiles` picker shows, tightest last: its label, its
@@ -1697,7 +1706,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		}
 	});
 	let id = pid.clone();
-	cx.on(sheet, EventKind::PointerDown, move |st: &mut State, _ui, e: &mut Event| {
+	// A modeless picker leaves the keys where they are: a press on its sheet
+	// or its scope bar keeps the editor's focus.
+	cx.on(root, EventKind::PointerDown, move |st: &mut State, _ui, e: &mut Event| {
 		if picker_state(st, &id).is_some_and(|ps| ps.modeless) {
 			e.keep_focus();
 		}
@@ -1882,6 +1893,7 @@ fn click<A: 'static>(
 	}
 }
 
+mod bar;
 mod fit;
 mod render;
 #[cfg(test)]

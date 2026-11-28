@@ -640,6 +640,15 @@ html.lay-studio {
 		margin-left: 4px;
 		padding: 0 14px;
 	}
+	/* a scope bar's pill is the search's pill already */
+	.sf-picker .pk-sb-pill .pk-search {
+		height: auto;
+		margin: 0;
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		font-size: 13px;
+	}
 	.pk-count {
 		margin-left: 4px;
 	}

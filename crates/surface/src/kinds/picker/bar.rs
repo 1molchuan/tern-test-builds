@@ -1,0 +1,779 @@
+//! The scope bar (`search: "bar"`): the search as a pill of its own beside
+//! an anchored sheet, on its anchor's side, and the scopes after it as round
+//! buttons, every scope but the active one, starting with the one after it.
+//! The active scope's icon leads the pill and its hue rings it.
+//!
+//! The pill and the bubbles are one liquid body: a `-stencil-shape` smooth
+//! union the fit lays out (the pill takes the room the bubbles leave; the
+//! bubbles that do not fit are cut from the row's end) and moves on springs
+//! when the scope changes ([`Bar::flow`]). The bubble of the scope that
+//! became active flows into the pill's end, the others close up, and the
+//! scope it replaced buds off the row's end. A bubble with farther to go
+//! than its neighbour's place does not cross the others: it goes where it
+//! is and buds where it lands. The ring is the outline
+//! (`-stencil-shape-stroke`) of the pill and the incoming bubble, so it
+//! follows the neck between them, and its hue wipes in from that neck. A
+//! scope changed mid-flight retargets the springs where they are.
+//!
+//! Without `-stencil-shape` (no `stencil_effects::Effects` in the app) the
+//! parts are plain boxes (`.plain`) that switch at once.
+//!
+//! DOM: `div.pk-sbar[.plain][.scoped][data-icon] > [span.pk-sb-body,
+//! span.pk-sb-rim, span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
+//! [button.pk-sb-lead, div.pk-search, span.pk-sb-n],
+//! div.pk-sb-row(role=tablist) > button.pk-sb[.off](role=tab)…]`.
+
+use std::fmt::Write as _;
+
+use stencil_kit::motion::{Frame, Spring, px, timing};
+use stencil_ui::{
+	VarValue,
+	anim::{AnimId, Fill, KeyframeSpec},
+	css::{TimingFunction, physics::SpringParams},
+};
+
+use super::*;
+
+/// The bar's height (px), a bubble's diameter, and the gap between it and
+/// the sheet, as `omp-pickers.css` sizes them (`--pk-sbar`).
+pub(super) const HEIGHT: f32 = 34.0;
+pub(super) const SHEET_GAP: f32 = 6.0;
+/// Gap (px) between the pill and the first bubble and between bubbles.
+const GAP: f64 = 6.0;
+/// The least width (px) the pill keeps: bubbles that would take more are
+/// cut from the row's end.
+const PILL_MIN: f64 = 132.0;
+/// The size (a share of a bubble) of a blob waiting inside the pill's end:
+/// the active scope's and the cut ones'. Small enough to lie more than the
+/// body's smoothness inside the pill's edge, which then never swells
+/// around it.
+const PARKED: f64 = 0.45;
+/// The body's smoothness in full flow, as a share of a bubble's diameter:
+/// bubbles a [`GAP`] apart keep their shape, one closing in necks.
+const GOO: f64 = 0.24;
+/// How long (s) a blob flowing into the pill keeps its size: it goes in
+/// whole, the pill swelling over it, rather than as a shrinking tip.
+const GULP_S: f64 = 0.09;
+/// Slots a blob slides at most; farther, it buds where it lands instead.
+const FAR: f64 = 1.5;
+/// How much later (s) each bubble down the row follows the one before it.
+const FOLLOW_S: f64 = 0.016;
+/// The flow's spring: its perceptual duration (s) and the bubbles' bounce.
+const FLOW_S: f64 = 0.4;
+const BOUNCE: f64 = 0.15;
+/// Keyframes per second of a flow, and the longest one sampled (s).
+const SAMPLE_HZ: f64 = 60.0;
+const MAX_S: f64 = 1.6;
+/// How long (s) the ring's new hue takes from the neck to the pill's far
+/// end, how long to cover the incoming bubble, and how soft its front is
+/// (px).
+const WIPE_S: f64 = 0.3;
+const COVER_S: f64 = 0.12;
+const FEATHER: f64 = 28.0;
+
+/// One scope's button on the bar.
+struct Scope {
+	id:     String,
+	button: NodeId,
+	/// Its drawn icon, which leads the pill while the scope is active.
+	icon:   Option<Icon>,
+	/// Its count, which the pill says while the scope is active.
+	count:  Option<u64>,
+	/// Its plain label.
+	label:  String,
+	/// Its tooltip: the label and the count.
+	tip:    String,
+	/// Its entry as drawn: an equal one is not drawn again.
+	drawn:  Option<serde_json::Map<String, Value>>,
+}
+
+/// A scope's blob in the liquid body: its center along the bar (px) and
+/// its size as a share of a bubble's.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Blob {
+	x: Spring,
+	s: Spring,
+}
+
+/// The body in motion: the pill's width (px) and every scope's blob.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Body {
+	pill:  Spring,
+	blobs: Vec<Blob>,
+}
+
+/// Where the body rests in a bar `w` wide and `d` tall (px).
+#[derive(Clone, Debug, PartialEq)]
+struct Rest {
+	w:     f64,
+	d:     f64,
+	/// The pill's width.
+	pill:  f64,
+	/// Each scope's center and whether it shows as a bubble; the others
+	/// wait inside the pill's end.
+	blobs: Vec<(f64, bool)>,
+}
+
+impl Rest {
+	/// Where the body rests in a bar `w` by `d` px with `n` scopes, `active`
+	/// one of them: the bubbles after the pill in the scopes' order from the
+	/// one after the active scope, wrapping, as many as leave the pill
+	/// [`PILL_MIN`]; the pill takes the room they leave.
+	fn of(n: usize, active: Option<usize>, w: f64, d: f64) -> Self {
+		let order: Vec<usize> = match active {
+			Some(a) => (1..n).map(|k| (a + k) % n).collect(),
+			None => (0..n).collect(),
+		};
+		let slot = d + GAP;
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "a small nonnegative count"
+		)]
+		let room = ((w - PILL_MIN) / slot).floor().max(0.0) as usize;
+		let shown = order.len().min(room);
+		#[expect(clippy::cast_precision_loss, reason = "a small count")]
+		let pill = (w - shown as f64 * slot).max(0.0);
+		let mut blobs = vec![(pill - d / 2.0, false); n];
+		for (i, &j) in order.iter().take(shown).enumerate() {
+			#[expect(clippy::cast_precision_loss, reason = "a small index")]
+			let x = pill + GAP + i as f64 * slot + d / 2.0;
+			blobs[j] = (x, true);
+		}
+		Self { w, d, pill, blobs }
+	}
+
+	/// The body settled here.
+	fn body(&self) -> Body {
+		Body {
+			pill:  Spring::at(self.pill),
+			blobs: self
+				.blobs
+				.iter()
+				.map(|&(x, shown)| Blob {
+					x: Spring::at(x),
+					s: Spring::at(if shown { 1.0 } else { PARKED }),
+				})
+				.collect(),
+		}
+	}
+
+	/// The body before it opens: every blob inside the pill's end.
+	fn folded(&self) -> Body {
+		let end = Blob { x: Spring::at(self.pill - self.d / 2.0), s: Spring::at(PARKED) };
+		Body { pill: Spring::at(self.pill), blobs: vec![end; self.blobs.len()] }
+	}
+}
+
+/// Where a blob is bound in a flow: its center and size there, and how long
+/// (s) it waits before it sets off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Goal {
+	x:      f64,
+	s:      f64,
+	delay:  f64,
+	/// How much longer (s) its size waits than its center.
+	linger: f64,
+}
+
+/// Plans the flow of `body` to `to`: each blob's [`Goal`]. A blob slides to
+/// its place, the bubbles down the row [`FOLLOW_S`] after one another. One
+/// with more than [`FAR`] slots to go does not cross the row: bound for the
+/// row it is moved under the bubble before its place (inside the pill's end,
+/// for the first) and buds from there; bound for the pill it shrinks away
+/// where it is.
+fn plan(body: &mut Body, to: &Rest) -> Vec<Goal> {
+	let slot = to.d + GAP;
+	let far = |from: f64, x: f64| (from - x).abs() > FAR * slot;
+	let mut goals: Vec<Goal> = body
+		.blobs
+		.iter()
+		.zip(&to.blobs)
+		.map(|(b, &(x, _))| {
+			if far(b.x.x, x) {
+				Goal { x: b.x.x, s: 0.0, delay: 0.0, linger: 0.0 }
+			} else {
+				Goal { x, s: PARKED, delay: 0.0, linger: GULP_S }
+			}
+		})
+		.collect();
+	let mut row: Vec<usize> = (0..to.blobs.len()).filter(|&j| to.blobs[j].1).collect();
+	row.sort_by(|&a, &b| to.blobs[a].0.total_cmp(&to.blobs[b].0));
+	for (i, &j) in row.iter().enumerate() {
+		let x = to.blobs[j].0;
+		if far(body.blobs[j].x.x, x) {
+			let from = match i.checked_sub(1) {
+				Some(before) => body.blobs[row[before]].x.x,
+				None => body.pill.x - to.d / 2.0,
+			};
+			body.blobs[j] = Blob { x: Spring::at(from), s: Spring::at(PARKED) };
+		}
+		#[expect(clippy::cast_precision_loss, reason = "a small index")]
+		let delay = FOLLOW_S * (i + 1) as f64;
+		goals[j] = Goal { x, s: 1.0, delay, linger: 0.0 };
+	}
+	goals
+}
+
+/// A flow under way: its animations and the body at each keyframe, which a
+/// scope changed mid-flight starts from.
+struct Motion {
+	anims:  Vec<AnimId>,
+	bodies: Vec<Body>,
+}
+
+/// The scope bar's parts and motion ([`PickerState::bar`]).
+pub(super) struct Bar {
+	root:    NodeId,
+	/// The liquid body's fill, its hairline rim and the active scope's ring.
+	body:    NodeId,
+	rim:     NodeId,
+	ring:    NodeId,
+	pill:    NodeId,
+	/// The pill's leading icon: the active scope's, else the search glyph.
+	lead:    NodeId,
+	/// The active scope's count, at the pill's end.
+	count:   NodeId,
+	row:     NodeId,
+	scopes:  Vec<Scope>,
+	active:  Option<usize>,
+	/// `-stencil-shape`, where the app registered it.
+	shape:   Option<P>,
+	/// What the last fit laid out.
+	rest:    Option<Rest>,
+	/// The body as it settled last (while no [`Motion`] runs: as it is).
+	settled: Body,
+	/// The scopes or the active one changed since the last fit.
+	moved:   bool,
+	motion:  Option<Motion>,
+	/// Which of the pill face's two dissolves ran last.
+	face:    bool,
+	/// Where the bar was last put ([`Bar::moor`]).
+	moored:  Option<Rise>,
+}
+
+/// Builds the bar's fixed parts under picker element `root`.
+pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
+	let bar = el(ui, root, Tag::Div, "pk-sbar");
+	let layer = |ui: &mut Ui<A>, class: &str| {
+		let e = el(ui, bar, Tag::Span, class);
+		ui.set_attr(e, "aria-hidden", "true");
+		e
+	};
+	let body = layer(ui, "pk-sb-body");
+	let rim = layer(ui, "pk-sb-rim");
+	let ring = layer(ui, "pk-sb-ring");
+	let pill = el(ui, bar, Tag::Div, "pk-sb-pill");
+	let lead = el(ui, pill, Tag::Button, "pk-sb-lead");
+	let count = el(ui, pill, Tag::Span, "pk-sb-n");
+	let row = el(ui, bar, Tag::Div, "pk-sb-row");
+	ui.set_attr(row, "role", "tablist");
+	ui.set_attr(row, "aria-label", "Scopes");
+	let shape = P::from_name("-stencil-shape");
+	ui.toggle_class(bar, "plain", shape.is_none());
+	Bar {
+		root: bar,
+		body,
+		rim,
+		ring,
+		pill,
+		lead,
+		count,
+		row,
+		scopes: Vec::new(),
+		active: None,
+		shape,
+		rest: None,
+		settled: Body::default(),
+		moved: false,
+		motion: None,
+		face: false,
+		moored: None,
+	}
+}
+
+impl Bar {
+	/// Puts the bar by the sheet's rise `rise`: at its left edge, as wide,
+	/// on the edge the sheet then clears. True when that moved it.
+	pub(super) fn moor<A: 'static>(&mut self, ui: &mut Ui<A>, rise: Option<Rise>) -> bool {
+		if rise == self.moored {
+			return false;
+		}
+		self.moored = rise;
+		if let Some(r) = rise {
+			ui.style(self.root)
+				.var("--pk-left", Length::Px(r.left))
+				.var("--pk-w", Length::Px(r.width))
+				.var("--pk-edge", Length::Px(r.edge));
+		}
+		true
+	}
+
+	/// Puts the picker's search line `search` in the pill, between its lead
+	/// and its count.
+	pub(super) fn adopt<A: 'static>(&self, ui: &mut Ui<A>, search: NodeId) {
+		ui.insert_before(self.pill, search, Some(self.count));
+	}
+
+	/// Draws `scopes` and the `active` one: a button per scope (its icon,
+	/// else its label's initial; its `dot`; its label and count as tooltip),
+	/// the active one's icon and count in the pill, its hue on the bar.
+	pub(super) fn draw<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		scopes: &[Value],
+		active: Option<&str>,
+	) {
+		let scopes: Vec<Props<'_>> = scopes
+			.iter()
+			.filter_map(|s| s.as_object().map(Props))
+			.filter(|s| s.str("id").is_some())
+			.collect();
+		let ids = scopes.iter().filter_map(|s| s.str("id"));
+		if !ids.eq(self.scopes.iter().map(|s| s.id.as_str())) {
+			self.rebuild(ui, &scopes);
+		}
+		for (scope, s) in self.scopes.iter_mut().zip(&scopes) {
+			if scope.drawn.as_ref() == Some(s.0) {
+				continue;
+			}
+			scope.drawn = Some(s.0.clone());
+			let label = text::plain(&s.text("label"));
+			let icon = s.str("icon").and_then(icons::named);
+			let count = s.count("count").map(|n| n as u64);
+			let b = scope.button;
+			ui.clear_children(b);
+			match icon {
+				Some(icon) => {
+					chips::append_icon(ui, b, icon);
+				},
+				None => {
+					text_el(ui, b, "pk-sb-l", &label.chars().take(1).collect::<String>());
+				},
+			}
+			if let Some(dot) = tone(s.get("dot")) {
+				let d = el(ui, b, Tag::Span, "pk-dot");
+				ui.set_attr(d, "data-tone", dot);
+			}
+			set_attr_opt(ui, b, "data-icon", icon.map(Icon::name));
+			ui.set_attr(b, "aria-label", label.clone());
+			let n = count.map_or_default(|n| format!("  {}", thousands(n)));
+			let tip = format!("{label}{n}");
+			ui.set_attr(b, "title", tip.clone());
+			(scope.icon, scope.count, scope.label, scope.tip) = (icon, count, label, tip);
+		}
+		let at = active.and_then(|a| self.scopes.iter().position(|s| s.id == a));
+		if at != self.active {
+			// The ring's new hue wipes over the one it had.
+			let was = self
+				.active
+				.and_then(|_| ui.node(self.root).style().computed.var_value("--pk-ring"))
+				.map(|v| v.into_owned());
+			ui.style(self.ring)
+				.var("--pk-was", VarValue::Text(was.as_deref().unwrap_or("transparent")));
+			self.active = at;
+			self.moved = true;
+			// The pill's face dissolves to the new scope's.
+			self.face = !self.face;
+			ui.toggle_class(self.pill, "face-a", self.face);
+			ui.toggle_class(self.pill, "face-b", !self.face);
+		}
+		let cur = at.map(|i| &self.scopes[i]);
+		ui.toggle_class(self.root, "scoped", cur.is_some());
+		set_attr_opt(ui, self.root, "data-icon", cur.and_then(|s| s.icon).map(Icon::name));
+		chips::set_icon(ui, self.lead, Some(cur.and_then(|s| s.icon).unwrap_or(Icon::Search)));
+		// The lead gives the active scope up, as its bubble took it.
+		set_attr_opt(ui, self.lead, "data-pk", cur.map(|_| "scope"));
+		set_attr_opt(ui, self.lead, "data-v", cur.map(|s| s.id.as_str()));
+		set_attr_opt(ui, self.lead, "aria-label", cur.map(|s| s.label.as_str()));
+		set_attr_opt(ui, self.lead, "aria-pressed", cur.map(|_| "true"));
+		set_attr_opt(ui, self.lead, "aria-hidden", cur.is_none().then_some("true"));
+		set_attr_opt(ui, self.lead, "title", cur.map(|s| s.tip.as_str()));
+		let count = cur.and_then(|s| s.count).map_or_default(thousands);
+		if ui.text_content(self.count) != count {
+			ui.set_text(self.count, &count);
+		}
+		for (i, scope) in self.scopes.iter().enumerate() {
+			let on = Some(i) == at;
+			ui.set_attr(scope.button, "aria-selected", if on { "true" } else { "false" });
+		}
+	}
+
+	/// Replaces the buttons with one per entry of `scopes`. A scope that
+	/// stays keeps its blob where it is; a new one starts inside the pill's
+	/// end.
+	fn rebuild<A: 'static>(&mut self, ui: &mut Ui<A>, scopes: &[Props<'_>]) {
+		let body = self.now(ui);
+		self.stop(ui);
+		let d = self.rest.as_ref().map_or_else(|| f64::from(HEIGHT), |r| r.d);
+		let end = Blob { x: Spring::at(body.pill.x - d / 2.0), s: Spring::at(PARKED) };
+		let active = self.active.map(|i| self.scopes[i].id.clone());
+		let old = std::mem::take(&mut self.scopes);
+		ui.clear_children(self.row);
+		let mut blobs = Vec::with_capacity(scopes.len());
+		for s in scopes {
+			let id = s.str("id").unwrap_or_default();
+			let b = el(ui, self.row, Tag::Button, "pk-sb off");
+			ui.set_attr(b, "role", "tab");
+			ui.set_attr(b, "data-pk", "scope");
+			ui.set_attr(b, "data-v", id.to_owned());
+			let was = old.iter().position(|o| o.id == id);
+			blobs.push(was.and_then(|i| body.blobs.get(i)).copied().unwrap_or(end));
+			self.scopes.push(Scope {
+				id:     id.to_owned(),
+				button: b,
+				icon:   None,
+				count:  None,
+				label:  String::new(),
+				tip:    String::new(),
+				drawn:  None,
+			});
+		}
+		self.active = active.and_then(|a| self.scopes.iter().position(|s| s.id == a));
+		self.settled = Body { pill: body.pill, blobs };
+		self.moved = true;
+	}
+
+	/// The body as it is now: mid-flight at the running flow's keyframe,
+	/// else settled.
+	fn now<A: 'static>(&self, ui: &Ui<A>) -> Body {
+		let flying = self.motion.as_ref().and_then(|m| {
+			let ms = ui.anim_current_time(*m.anims.first()?)?;
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				reason = "a keyframe index"
+			)]
+			let at = (ms.max(0.0) / 1000.0 * SAMPLE_HZ) as usize;
+			m.bodies
+				.get(at.min(m.bodies.len().saturating_sub(1)))
+				.cloned()
+		});
+		flying.unwrap_or_else(|| self.settled.clone())
+	}
+
+	/// Ends the running flow where it is.
+	fn stop<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for anim in self.motion.take().into_iter().flat_map(|m| m.anims) {
+			ui.anim_cancel(anim);
+		}
+	}
+
+	/// Writes the resting look of `rest`: the pill's width, each button's
+	/// place (`.off` while its scope waits in the pill), and the body's,
+	/// rim's and ring's shapes.
+	fn place<A: 'static>(&self, ui: &mut Ui<A>, rest: &Rest) {
+		ui.style(self.pill).text(P::Width, &px(rest.pill));
+		for (scope, &(x, shown)) in self.scopes.iter().zip(&rest.blobs) {
+			let b = scope.button;
+			ui.style(b)
+				.text(P::Width, &px(rest.d))
+				.text(P::Left, &px(x - rest.d / 2.0));
+			ui.toggle_class(b, "off", !shown);
+			set_attr_opt(ui, b, "aria-hidden", (!shown).then_some("true"));
+			set_attr_opt(ui, b, "tabindex", (!shown).then_some("-1"));
+		}
+		let Some(shape) = self.shape else { return };
+		let body = rest.body();
+		let whole = union(rest.d, 0.0, body.pill.x, body.blobs.iter());
+		ui.style(self.body).text(shape, &whole);
+		ui.style(self.rim).text(shape, &whole);
+		ui.style(self.ring)
+			.text(shape, &union(rest.d, 0.0, body.pill.x, self.ringed(&body)));
+	}
+
+	/// The blob the ring runs around with the pill: the active scope's.
+	fn ringed<'a>(&self, body: &'a Body) -> impl Iterator<Item = &'a Blob> + use<'a> {
+		// Without one the pill stands in twice: the shape keeps its topology.
+		self.active.and_then(|a| body.blobs.get(a)).into_iter()
+	}
+
+	/// Flows the body from where it is to `to` on springs ([`plan`]), as
+	/// keyframes of the shapes and the buttons.
+	fn flow<A: 'static>(&mut self, ui: &mut Ui<A>, to: &Rest) {
+		let Some(shape) = self.shape else { return };
+		let mut body = self.now(ui);
+		self.stop(ui);
+		body
+			.blobs
+			.resize(to.blobs.len(), to.folded().blobs.first().copied().unwrap_or_default());
+		let goals = plan(&mut body, to);
+
+		let lively = SpringParams::from_duration(FLOW_S, BOUNCE);
+		let calm = SpringParams::from_duration(FLOW_S, 0.0);
+		let dt = 1.0 / SAMPLE_HZ;
+		let start = body.pill.x;
+		let mut bodies = Vec::new();
+		let mut t = 0.0_f64;
+		while t < MAX_S && !(t > 0.1 && at_rest(&body, to.pill, &goals, t)) {
+			bodies.push(body.clone());
+			body.pill.step(to.pill, calm.k, calm.c, dt);
+			for (b, goal) in body.blobs.iter_mut().zip(&goals) {
+				let since = t + dt - goal.delay;
+				b.x.step(goal.x, lively.k, lively.c, since.clamp(0.0, dt));
+				b.s.step(goal.s, calm.k, calm.c, (since - goal.linger).clamp(0.0, dt));
+			}
+			t += dt;
+		}
+		// The last keyframe is the goals themselves; the resting look
+		// ([`Bar::place`]) takes over as the animations end.
+		bodies.push(Body {
+			pill:  Spring::at(to.pill),
+			blobs: goals
+				.iter()
+				.map(|goal| Blob { x: Spring::at(goal.x), s: Spring::at(goal.s) })
+				.collect(),
+		});
+
+		let mut whole = Vec::with_capacity(bodies.len());
+		let mut ring = Vec::with_capacity(bodies.len());
+		let mut buttons: Vec<Vec<KeyframeSpec>> = vec![Vec::with_capacity(bodies.len()); goals.len()];
+		#[expect(clippy::cast_precision_loss, reason = "a keyframe index")]
+		for (i, body) in bodies.iter().enumerate() {
+			let t = i as f64 * dt;
+			// The body is liquid for as long as something has a way to go.
+			let astir = body
+				.blobs
+				.iter()
+				.zip(&goals)
+				.map(|(b, goal)| {
+					((b.x.x - goal.x).abs() / (to.d / 2.0)).max((b.s.x - goal.s).abs() * 2.0)
+				})
+				.fold((body.pill.x - to.pill).abs() / (to.d / 2.0), f64::max)
+				.min(1.0);
+			let k = GOO * to.d * (1.0 - (1.0 - astir).powi(2));
+			whole.push(union(to.d, k, body.pill.x, body.blobs.iter()));
+			let mut frame = Frame::new().set(shape, union(to.d, k, body.pill.x, self.ringed(body)));
+			if self.active.is_some() {
+				// The new hue spreads from where the pill ended: left over
+				// the pill's old one, right over the incoming bubble.
+				let over = ease((t - dt) / WIPE_S);
+				let cover = ease(t / COVER_S);
+				let old = start * (1.0 - over) - FEATHER * over;
+				let new = old + FEATHER;
+				let end = (start + (to.w + FEATHER - start) * cover).max(new);
+				frame = frame.set(P::BackgroundColor, "transparent").set(
+					P::BackgroundImage,
+					format!(
+						"linear-gradient(90deg, var(--pk-was, transparent) {}, var(--pk-ring) {}, \
+						 var(--pk-ring) {}, transparent {})",
+						px(old),
+						px(new),
+						px(end),
+						px(end + FEATHER),
+					),
+				);
+			}
+			ring.push(frame.into());
+			for ((frames, b), &(x, _)) in buttons.iter_mut().zip(&body.blobs).zip(&to.blobs) {
+				// A button shows as far as its blob has cleared the pill and
+				// grown: none flies over the pill's face or its neighbour's.
+				let clear = ((b.x.x - body.pill.x) / (GAP + to.d / 2.0)).clamp(0.0, 1.0);
+				let grown = ((b.s.x - PARKED) / (1.0 - PARKED)).clamp(0.0, 1.0);
+				frames.push(
+					Frame::new()
+						.set(P::Transform, travel(b.x.x - x, b.s.x))
+						.set(P::Opacity, format!("{:.3}", clear * grown))
+						.into(),
+				);
+			}
+		}
+		#[expect(clippy::cast_precision_loss, reason = "a keyframe count")]
+		let ms = (bodies.len() - 1) as f64 * dt * 1000.0;
+		let run = || timing(ms, TimingFunction::Linear, Fill::None);
+		let shaped = |css: &[String]| -> Vec<KeyframeSpec> {
+			css.iter()
+				.map(|css| Frame::new().set(shape, css.as_str()).into())
+				.collect()
+		};
+		let mut anims = vec![
+			ui.animate(self.body, shaped(&whole), run()),
+			ui.animate(self.rim, shaped(&whole), run()),
+			ui.animate(self.ring, ring, run()),
+		];
+		for (scope, frames) in self.scopes.iter().zip(buttons) {
+			anims.push(ui.animate(scope.button, frames, run()));
+		}
+		self.motion = Some(Motion { anims, bodies });
+	}
+}
+
+/// Lays bar `bar` out in its box (`zoom`: the region's) and moves its body
+/// there: flowing when it opens and when the scopes or the active one
+/// changed, at once when only its box did, under reduced motion and
+/// `.sf-still`.
+pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
+	let size = ui.box_size(bar.root);
+	let (w, d) = (f64::from(size.w / zoom), f64::from(size.h / zoom));
+	if w <= 0.0 || d <= 0.0 {
+		return;
+	}
+	let rest = Rest::of(bar.scopes.len(), bar.active, w, d);
+	let moved = std::mem::take(&mut bar.moved);
+	if !moved && bar.rest.as_ref() == Some(&rest) {
+		return;
+	}
+	let opens = bar.rest.is_none();
+	let resized = bar
+		.rest
+		.as_ref()
+		.is_some_and(|r| (r.w - w).abs() > 0.01 || (r.d - d).abs() > 0.01);
+	let still = resized
+		|| !(opens || moved)
+		|| ui.reduced_motion
+		|| ui.ancestors(bar.root).any(|a| ui.has_class(a, "sf-still"));
+	bar.place(ui, &rest);
+	if opens {
+		bar.settled = rest.folded();
+	}
+	if still {
+		bar.stop(ui);
+	} else {
+		bar.flow(ui, &rest);
+	}
+	bar.settled = rest.body();
+	bar.rest = Some(rest);
+}
+
+/// Whether `body` is where `goals` and the pill's width `pill` put it, and
+/// every delayed blob has set off (`t` s in).
+fn at_rest(body: &Body, pill: f64, goals: &[Goal], t: f64) -> bool {
+	let calm = |s: Spring, to: f64, slack: f64| (s.x - to).abs() < slack && s.v.abs() < slack * 40.0;
+	calm(body.pill, pill, 0.05)
+		&& body.blobs.iter().zip(goals).all(|(b, goal)| {
+			t >= goal.delay + goal.linger && calm(b.x, goal.x, 0.05) && calm(b.s, goal.s, 0.002)
+		})
+}
+
+/// Smoothstep of `t` clamped to 0–1.
+fn ease(t: f64) -> f64 {
+	let t = t.clamp(0.0, 1.0);
+	t * t * (3.0 - 2.0 * t)
+}
+
+/// The `-stencil-shape` of a body in a bar `d` px tall: the pill `pill` px
+/// wide from the bar's start and each of `blobs`, in a union `k` px smooth,
+/// their corners the sheet's `--pk-sb-r` (capsules and discs without one).
+fn union<'a>(d: f64, k: f64, pill: f64, blobs: impl Iterator<Item = &'a Blob>) -> String {
+	let mut css = format!(
+		"shape-union({}, round-rect(0px 0px {} 100% / var(--pk-sb-r, 50%))",
+		px(k),
+		px(pill.max(0.0))
+	);
+	let mut any = false;
+	let blob = |css: &mut String, x: f64, size: f64| {
+		_ = write!(
+			css,
+			", round-rect({} {} {} {} / var(--pk-sb-r, 50%))",
+			px(x - size / 2.0),
+			px((d - size) / 2.0),
+			px(size),
+			px(size)
+		);
+	};
+	for b in blobs {
+		any = true;
+		blob(&mut css, b.x.x, d * b.s.x.clamp(0.0, 1.25));
+	}
+	if !any {
+		blob(&mut css, pill - d / 2.0, d * PARKED);
+	}
+	css.push(')');
+	css
+}
+
+/// The `transform` of a button whose blob is `dx` px from where the button
+/// rests, `scale` of its size.
+fn travel(dx: f64, scale: f64) -> String {
+	format!("translateX({}) scale({:.3})", px(dx), scale.clamp(0.0, 1.25))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const D: f64 = 34.0;
+	const SLOT: f64 = D + GAP;
+
+	/// The scopes shown as bubbles in `rest`, left to right.
+	fn row(rest: &Rest) -> Vec<usize> {
+		let mut shown: Vec<usize> = (0..rest.blobs.len()).filter(|&j| rest.blobs[j].1).collect();
+		shown.sort_by(|&a, &b| rest.blobs[a].0.total_cmp(&rest.blobs[b].0));
+		shown
+	}
+
+	#[test]
+	fn the_row_starts_after_the_active_scope_and_wraps() {
+		assert_eq!(row(&Rest::of(5, None, 600.0, D)), [0, 1, 2, 3, 4]);
+		let rest = Rest::of(5, Some(2), 600.0, D);
+		assert_eq!(row(&rest), [3, 4, 0, 1]);
+		// The active scope waits inside the pill's end, and the pill takes
+		// the room its bubble gave up.
+		assert_eq!(rest.blobs[2], (rest.pill - D / 2.0, false));
+		assert_eq!(rest.pill, 600.0 - 4.0 * SLOT);
+		assert_eq!(rest.blobs[3].0, rest.pill + GAP + D / 2.0);
+	}
+
+	#[test]
+	fn bubbles_that_would_starve_the_pill_are_cut_from_the_rows_end() {
+		// Nine bubbles want 360px beside a pill of at least 132.
+		let rest = Rest::of(9, None, 400.0, D);
+		assert_eq!(row(&rest), [0, 1, 2, 3, 4, 5]);
+		assert_eq!(rest.pill, 400.0 - 6.0 * SLOT);
+		// However few fit, the scope after the active one leads them.
+		assert_eq!(row(&Rest::of(9, Some(7), 220.0, D)), [8, 0]);
+		let none = Rest::of(9, Some(7), 150.0, D);
+		assert!(row(&none).is_empty());
+		assert_eq!(none.pill, 150.0);
+	}
+
+	#[test]
+	fn the_next_scope_flows_into_the_pill_and_the_old_one_buds_off_the_rows_end() {
+		let from = Rest::of(4, Some(0), 600.0, D);
+		let to = Rest::of(4, Some(1), 600.0, D);
+		let mut body = from.body();
+		let goals = plan(&mut body, &to);
+		// The pill's neighbour slides into its end from where it is.
+		assert_eq!(body.blobs[1].x.x, from.blobs[1].0);
+		assert_eq!((goals[1].x, goals[1].s, goals[1].delay), (to.pill - D / 2.0, PARKED, 0.0));
+		// The rest close up a slot each, one after another.
+		for j in [2, 3] {
+			assert_eq!(body.blobs[j].x.x, from.blobs[j].0);
+			assert_eq!((goals[j].x, goals[j].s), (from.blobs[j].0 - SLOT, 1.0));
+		}
+		assert!(0.0 < goals[2].delay && goals[2].delay < goals[3].delay);
+		// The old scope does not cross the row from the pill: it buds from
+		// under the last bubble, which is leaving the place it is bound for.
+		assert_eq!((body.blobs[0].x.x, body.blobs[0].s.x), (from.blobs[3].0, PARKED));
+		assert_eq!((goals[0].x, goals[0].s), (from.blobs[3].0, 1.0));
+		assert!(goals[0].delay > goals[3].delay);
+	}
+
+	#[test]
+	fn a_scope_far_down_the_row_goes_where_it_is_as_the_old_one_leaves_the_pill() {
+		// Back a scope: the row's last bubble becomes active, three slots
+		// from the pill.
+		let from = Rest::of(4, Some(1), 600.0, D);
+		let to = Rest::of(4, Some(0), 600.0, D);
+		let mut body = from.body();
+		let goals = plan(&mut body, &to);
+		assert_eq!((goals[0].x, goals[0].s), (from.blobs[0].0, 0.0));
+		// The scope it replaces is one slot from its place: it slides out
+		// of the pill's end.
+		assert_eq!(body.blobs[1], from.body().blobs[1]);
+		assert_eq!((goals[1].x, goals[1].s), (to.pill + GAP + D / 2.0, 1.0));
+	}
+
+	#[test]
+	fn an_opening_bar_pours_its_bubbles_out_of_the_pills_end() {
+		let to = Rest::of(4, None, 600.0, D);
+		let mut body = to.folded();
+		let goals = plan(&mut body, &to);
+		let end = to.pill - D / 2.0;
+		for (j, (blob, goal)) in body.blobs.iter().zip(&goals).enumerate() {
+			assert_eq!((blob.x.x, blob.s.x), (end, PARKED), "bubble {j} starts in the pill");
+			assert_eq!((goal.x, goal.s), (to.blobs[j].0, 1.0));
+		}
+		assert!(goals.is_sorted_by(|a, b| a.delay < b.delay));
+	}
+}

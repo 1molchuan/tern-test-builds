@@ -148,6 +148,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.remove_class(root, "at-composer");
 		ui.remove_class(root, "drop");
 	}
+	// The search and scopes in a bar beside the sheet (`search: "bar"`),
+	// which only an anchored sheet has a side for.
+	let barred = p.str("search") == Some("bar") && ps.at_composer;
+	if barred != ps.barred {
+		ps.barred = barred;
+		ui.toggle_class(root, "sq-bar", barred);
+		ps.homed = false;
+		ps.drawn.remove("bar");
+	}
 	let focus = p.str("focus").unwrap_or("list");
 	for f in ["list", "scopes", "tabs", "strip", "preview"] {
 		ui.toggle_class(dom.sheet, &format!("f-{f}"), f == focus);
@@ -210,6 +219,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.clear_children(dom.search);
 		let q = query.unwrap_or("");
 		ps.filtering = !q.is_empty();
+		ui.toggle_class(root, "filtering", ps.filtering);
 		ps.query = query.map(|q| (q.to_owned(), p.count("cursor")));
 		ps.all = false;
 		if q.is_empty() {
@@ -244,6 +254,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(root, "sc-rail", rail);
 	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
 		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
+	}
+
+	if ps.barred {
+		let fresh = changed(&mut ps.drawn, "bar", &json!([get("scopes"), get("scope")]));
+		let bar = ps.bar.get_or_insert_with(|| bar::build(ui, root));
+		if fresh {
+			bar.draw(ui, p.arr("scopes"), p.str("scope"));
+		}
 	}
 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
@@ -473,6 +491,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ui.insert_before(head, dom.icon, first);
 			ui.insert_before(head, dom.search, Some(dom.count));
 			ui.insert_before(head, dom.hacts, Some(dom.esc));
+		}
+		if let Some(bar) = ps.bar.as_ref().filter(|_| ps.barred) {
+			bar.adopt(ui, dom.search);
 		}
 	}
 

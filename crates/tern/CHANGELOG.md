@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
 
+#### omp & agent chats
+
+- **@ mention scopes**: `@` in omp's composer suggests files at once and searches everything as you type; Tab before typing, or a click on a scope's bubble, narrows it to models, agents, sessions and the rest, the search bar taking that scope's color (needs the latest omp)
+
 #### iOS & Android
 
 - The key row on phones shows all four arrow keys at a prompt too, in place of `|` and `~`

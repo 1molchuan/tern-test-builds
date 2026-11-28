@@ -176,6 +176,10 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 		.mdl {
 			outline: 1px solid var(--t2);
 		}
+		/* the scope bar's body is outlined by its rim */
+		.pk-sb-rim {
+			background: var(--t2);
+		}
 		.tn-find,
 		#cmp,
 		.tn-ib,

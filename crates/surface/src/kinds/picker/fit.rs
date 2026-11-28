@@ -43,10 +43,16 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		} else {
 			RISE_MAX_H
 		};
+		// The scope bar stands between the sheet and its anchor.
+		let want = if ps.barred {
+			want + bar::HEIGHT + bar::SHEET_GAP
+		} else {
+			want
+		};
 		// Tiles are as wide as they need (CSS); a list takes the width the
 		// rise gives it.
 		let tiles_w = (ps.layout == Layout::Tiles).then(|| ui.box_size(dom.sheet).w / zoom);
-		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w));
+		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w, ps.barred));
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
@@ -58,6 +64,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			}
 			ps.placed = placed;
 			ui.flush();
+		}
+		if ps.barred
+			&& let Some(bar) = &mut ps.bar
+		{
+			if bar.moor(ui, placed) {
+				ui.flush();
+			}
+			bar::fit(ui, bar, zoom);
 		}
 	}
 	// Widths in the region's CSS px, like the constants.
@@ -279,7 +293,9 @@ pub(super) enum Toward {
 impl Rise {
 	/// Where the sheet goes when `want` px tall, `width` wide (else as wide as
 	/// [`Rise::width`] makes it): by `caret` while one is drawn
-	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]).
+	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]). A
+	/// sheet with a scope bar (`barred`) is always beside the composer: the
+	/// bar keeps its place as the draft's token and the caret move.
 	fn of<A: 'static>(
 		ui: &Ui<A>,
 		st: &State,
@@ -287,6 +303,7 @@ impl Rise {
 		caret: Option<NodeId>,
 		want: f32,
 		width: Option<f32>,
+		barred: bool,
 	) -> Self {
 		let layer = st.regions[2];
 		let (lr, mut cr) = (ui.rect_now(layer), ui.rect_now(composer));
@@ -310,7 +327,7 @@ impl Rise {
 		let width = width
 			.unwrap_or_else(|| Self::width(size, composer.w))
 			.min(size.w - 2.0 * RISE_GAP);
-		match caret {
+		match caret.filter(|_| !barred) {
 			Some(k) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
 			None => Self::beside(size, composer, want, width),
 		}

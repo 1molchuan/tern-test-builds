@@ -1743,6 +1743,21 @@
 .sf-chat-console .sf-ov-card::after {
 	background: var(--l3);
 }
+/* the scope bar: the same hairline boxes, the pill and each scope a cell */
+.sf-chat-console .pk-sbar {
+	--pk-sb-r: 6px;
+}
+.sf-chat-console .pk-sb-body {
+	background: var(--cn-pane);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+.sf-chat-console .pk-sb-rim {
+	background: var(--l3);
+}
+.sf-chat-console :is(.pk-sb, .pk-sb-lead) {
+	border-radius: 6px;
+}
 .sf-chat-console .sf-picker.sz-screen .pk-sheet {
 	border-radius: 0;
 	background: none;

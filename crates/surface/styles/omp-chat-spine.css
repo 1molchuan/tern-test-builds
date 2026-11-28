@@ -1749,6 +1749,15 @@
 	content: none;
 	display: none;
 }
+/* the scope bar on the panel's paper, its rim the sheet's hairline */
+.sf-chat-spine .pk-sb-body {
+	background: var(--sp-panel);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+.sf-chat-spine .pk-sb-rim {
+	background: var(--l2);
+}
 .sf-chat-spine .sf-picker.sz-md .pk-sheet {
 	border-radius: 10px;
 }

@@ -1,0 +1,52 @@
+# omp's `@` palette with its scope bar (`search: "bar"`): the search is a pill between the list and the composer, the
+# scopes round bubbles after it, pill and bubbles one liquid body. Opening (160 ms in): the bubbles pour out of the
+# pill's end. Bare `@`: file predictions, the pill neutral, every scope a bubble. First ⇥ (Files): the pill reaches
+# over the first bubble and takes it in, its ring arriving in the scope's hue from that end (60 ms in). Second ⇥
+# (Models): the Models bubble necks into the pill, the ring following the neck and its hue wiping over the old one,
+# the row closing up and Files budding off its end (50, 110, 200 ms in). Then Agents at rest, and the scope given up
+# for a typed query: every category in the list, the bubbles receding. Under Reduce Motion a scope far down the row
+# (SSH) is there at once; last, a pane too narrow for every bubble cuts them from the row's end.
+ready
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" until 1
+wait 900
+freeze-anims
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 1 until 2
+motion-at 160
+shot omp-mention-bar-open-160
+thaw
+wait 900
+shot omp-mention-bar
+freeze-anims
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 2 until 3
+motion-at 60
+shot omp-mention-bar-first-60
+thaw
+wait 900
+shot omp-mention-bar-files
+freeze-anims
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 3 until 4
+motion-at 50
+shot omp-mention-bar-flow-50
+motion-at 110
+shot omp-mention-bar-flow-110
+motion-at 200
+shot omp-mention-bar-flow-200
+thaw
+wait 900
+shot omp-mention-bar-models
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 4 until 5
+wait 900
+shot omp-mention-bar-agents
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 5 until 6
+wait 900
+shot omp-mention-bar-typed
+reduce-motion on
+freeze-anims
+surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 6 until 7
+motion-at 0
+shot omp-mention-bar-still
+thaw
+reduce-motion off
+size 440 700
+wait 600
+shot omp-mention-bar-narrow

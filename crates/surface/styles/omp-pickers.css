@@ -161,6 +161,247 @@
 .sf-picker.sq-none:not(.ph) .pk-head {
 	display: none;
 }
+/* ---------- the scope bar (`search: "bar"`, picker/bar.rs): the search is a pill of its own
+   between an anchored sheet and its anchor (under a sheet that rises, over one that drops), and the
+   scopes follow it as round buttons, every one but the active scope, whose icon leads the pill and
+   whose hue (`--pk-c`) rings it. Pill and bubbles are one liquid body: three layers share a
+   `-stencil-shape` union bar.rs lays out and flows on springs (its fill on the sheet's material, a
+   hairline rim, the ring), with the pill's content and the buttons over them. Nothing here sets a
+   box for pill or bubble: bar.rs places them in the bar's height, 6px apart */
+.pk-sbar {
+	/* the active scope's hue, and that hue as the body wears it: the pill's ring and icon (a host
+	   whose body is far from the page's color retunes `--pk-ring`) */
+	--pk-c: var(--accent);
+	--pk-ring: var(--pk-c);
+	display: none;
+}
+.sf-picker.sq-bar :is(.pk-head, .pk-scopes, .pk-scopebtn) {
+	display: none;
+}
+.sf-picker.sz-md.sq-bar.at-composer {
+	/* the bar's height and its gap to the sheet (bar.rs HEIGHT, SHEET_GAP) */
+	--pk-sbar: 40px;
+	.pk-sheet {
+		bottom: calc(var(--pk-edge, 8px) + var(--pk-sbar));
+		height: min(380px, calc(var(--pk-room, 380px) - var(--pk-sbar)), var(--pk-fit, 380px));
+	}
+	&.drop .pk-sheet {
+		top: calc(var(--pk-edge, 8px) + var(--pk-sbar));
+		bottom: auto;
+	}
+	.pk-sbar {
+		display: block;
+		position: absolute;
+		left: var(--pk-left, 8px);
+		bottom: var(--pk-edge, 8px);
+		width: var(--pk-w, min(820px, calc(100% - 16px)));
+		height: 34px;
+		pointer-events: none;
+		/* it pops out of the caret's corner, as the sheet sits by it */
+		transform-origin: 16px 100%;
+		animation: pk-sb-in 0.34s var(--out) both;
+		transition: left 0.08s var(--ease);
+	}
+	&.drop .pk-sbar {
+		top: var(--pk-edge, 8px);
+		bottom: auto;
+		transform-origin: 16px 0;
+	}
+}
+@keyframes pk-sb-in {
+	from {
+		opacity: 0;
+		transform: scale(0.6);
+	}
+}
+.pk-sb-body,
+.pk-sb-rim,
+.pk-sb-ring {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+.pk-sb-body {
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
+}
+/* the body's edge catches light as the sheet's does; the ring lies over it on the pill, so the
+   pill never wears two outlines */
+.pk-sb-rim {
+	-stencil-shape-stroke: 1px;
+	background: linear-gradient(
+		180deg,
+		var(--modal-rim, light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.18))),
+		light-dark(var(--l2), rgba(255, 255, 255, 0.06))
+	);
+}
+/* in the scope's hue while one is active: it arrives on bar.rs's wipe, and fades when the scope
+   is given up */
+.pk-sb-ring {
+	-stencil-shape-stroke: 1.5px;
+	background: var(--pk-ring);
+	opacity: 0;
+	transition: opacity 0.18s var(--ease);
+}
+.pk-sbar.scoped .pk-sb-ring {
+	opacity: 1;
+	transition-duration: 0s;
+}
+.pk-sb-pill {
+	box-sizing: border-box;
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	padding: 0 13px 0 5px;
+	pointer-events: auto;
+	.pk-search {
+		flex: 1;
+		min-width: 0;
+		height: auto;
+		margin: 0;
+		padding: 0;
+		box-shadow: none;
+		font-size: 13px;
+		letter-spacing: -0.003em;
+	}
+}
+/* an inline picker's caret is its editor's */
+.sf-picker.pk-inline .pk-sb-pill .pk-search .caret {
+	display: none;
+}
+.pk-sb-lead {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: none;
+	color: var(--t3);
+	pointer-events: none;
+	transition: background-color 0.15s var(--ease);
+	.ico {
+		width: 15px;
+		height: 15px;
+	}
+}
+.pk-sbar.scoped .pk-sb-lead {
+	color: var(--pk-ring);
+	pointer-events: auto;
+	&:hover {
+		background: var(--l1);
+		transition-duration: 0s;
+	}
+	&:active {
+		background: var(--l2);
+	}
+}
+.pk-sb-n {
+	flex: none;
+	font: 11px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+}
+/* the pill's face dissolves to the new scope's; bar.rs alternates the class so each change runs */
+.pk-sb-pill.face-a > * {
+	animation: pk-sb-face-a 0.23s linear both;
+}
+.pk-sb-pill.face-b > * {
+	animation: pk-sb-face-b 0.23s linear both;
+}
+@keyframes pk-sb-face-a {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes pk-sb-face-b {
+	from {
+		opacity: 0;
+	}
+}
+.pk-sb-row {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	transition: opacity 0.15s var(--ease);
+}
+/* while a query filters the rows the scopes recede; they still take a click */
+.sf-picker.filtering .pk-sb-row {
+	opacity: 0.5;
+}
+.pk-sb {
+	/* its scope's hue, and as its icon wears it */
+	--pk-c: var(--t2);
+	--pk-ring: var(--pk-c);
+	position: absolute;
+	left: 0;
+	top: 0;
+	height: 100%;
+	display: grid;
+	place-items: center;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: none;
+	color: var(--pk-ring);
+	pointer-events: auto;
+	transition:
+		opacity 0.12s var(--ease),
+		background-color 0.15s var(--ease);
+	.ico {
+		width: 15px;
+		height: 15px;
+		opacity: 0.82;
+		transition: opacity 0.15s var(--ease);
+	}
+	.pk-sb-l {
+		font-size: 12px;
+		font-weight: 550;
+	}
+	.pk-dot {
+		position: absolute;
+		top: 5px;
+		right: 5px;
+	}
+	&:hover {
+		background: var(--l1);
+		transition-duration: 0.12s, 0s;
+		.ico {
+			opacity: 1;
+			transition-duration: 0s;
+		}
+	}
+	&:active {
+		background: var(--l2);
+	}
+	/* its scope is in the pill, or the row had no room for it */
+	&.off {
+		opacity: 0;
+		pointer-events: none;
+	}
+}
+/* without `-stencil-shape` the parts are plain boxes */
+.pk-sbar.plain {
+	:is(.pk-sb-body, .pk-sb-rim, .pk-sb-ring) {
+		display: none;
+	}
+	:is(.pk-sb-pill, .pk-sb) {
+		border-radius: 999px;
+		background: var(--modal-bg);
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	&.scoped .pk-sb-pill {
+		box-shadow: inset 0 0 0 1.5px var(--pk-ring);
+	}
+}
 /* ---------- tiles (`layout: "tiles"`): the items left to right in a sheet as wide as they are, each
    its icon and label; picker.rs's fit swaps the labels for the short names (.tf-short), then drops
    both for the icons alone (.tf-icon) while the tiles overflow. The lit tile (`selected`), or the
@@ -285,8 +526,9 @@
 		text-overflow: ellipsis;
 	}
 }
-/* omp's mention categories, each tile and its line in the hue the terminal draws that category in */
-.sf-picker[data-role='omp.mention-picker'] :is(.pk-cell, .pk-tdesc) {
+/* omp's mention categories, each tile and its line, and each scope on the bar, in the hue the
+   terminal draws that category in */
+.sf-picker[data-role='omp.mention-picker'] :is(.pk-cell, .pk-tdesc, .pk-sbar, .pk-sb) {
 	&[data-icon='file'] {
 		--pk-c: var(--omp-statusLinePath, var(--sf-c-path));
 	}
@@ -1138,8 +1380,8 @@
 	opacity: 0.5;
 }
 /* a changed row set (a tab, a scope, a live update) dissolves in place: one short fade for the
-   whole set, no rise and no stagger (picker.rs still sets a per-row delay). While a query is
-   typed the rows just show: what the keyboard starts never animates */
+   whole set, no rise and no stagger (picker.rs still sets a per-row delay). Under a query
+   (`.filtering`) the rows just show: results keep up with the typing */
 .pk-row.arr-a {
 	animation: pk-arrive-a 0.1s var(--ease) both;
 	animation-delay: 0s !important;
@@ -1148,7 +1390,7 @@
 	animation: pk-arrive-b 0.1s var(--ease) both;
 	animation-delay: 0s !important;
 }
-.sf-picker:not(.no-query) .pk-row:is(.arr-a, .arr-b) {
+.sf-picker.filtering .pk-row:is(.arr-a, .arr-b) {
 	animation: none;
 }
 @keyframes pk-arrive-a {
@@ -2357,6 +2599,8 @@
 /* ---------- reduced motion: instant state changes */
 .sf-still .pk-sheet,
 .sf-still .pk-dim,
+.sf-still .pk-sbar,
+.sf-still .pk-sb-pill > *,
 .sf-still .pk-row,
 .sf-still .pk-meter > i,
 .sf-still .pk-confirm {
@@ -2374,6 +2618,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.pk-sheet,
 	.pk-dim,
+	.pk-sbar,
+	.pk-sb-pill > *,
 	.pk-row,
 	.pk-meter > i,
 	.pk-confirm,
