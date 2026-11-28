@@ -27,6 +27,7 @@ tracing.workspace = true
 stencil-cfg.workspace = true
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 png.workspace = true
 serde_json.workspace = true
 # The gallery's content page (`examples/gallery.rs`).

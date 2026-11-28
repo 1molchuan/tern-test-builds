@@ -21,8 +21,7 @@ const COLS: u16 = 100;
 /// The recording's grid.
 const ROWS: u16 = 30;
 /// Where the live viewer's mock server finds it.
-const OUT: &str =
-	concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/live/ui/mock/fixtures/tern.ompcast");
+const OUT: &str = "../../apps/live/ui/mock/fixtures/tern.ompcast";
 /// The shell's prompt, marked as a shell integration marks it (OSC 133:
 /// prompt start, input start).
 const PROMPT: &str =
@@ -80,7 +79,7 @@ fn tsp(verb: &str, body: &Value) -> String {
 fn main() -> ExitCode {
 	let out = std::env::args()
 		.nth(1)
-		.map_or_else(|| PathBuf::from(OUT), PathBuf::from);
+		.map_or_else(|| stencil_checkout::crate_dir!().join(OUT), PathBuf::from);
 	let mut clip = Clip { lines: Vec::new() };
 
 	// The pane as recording started: a shell at its prompt.

@@ -136,21 +136,12 @@ fn protocol() {
 
 /// Embeds the Windows icon resource; nothing on other targets.
 fn icon() {
-	let icon = "assets/icon/tern.ico";
-	println!("cargo::rerun-if-changed={icon}");
+	println!("cargo::rerun-if-changed=assets/icon/tern.ico");
+	println!("cargo::rerun-if-changed=tern.rc");
 	if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
 		return;
 	}
-	let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-	let path = manifest.join(icon);
-	// A resource script string: backslashes (Windows paths) escaped.
-	let quoted = path
-		.to_str()
-		.expect("a UTF-8 icon path")
-		.replace('\\', "\\\\");
-	let script = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("tern.rc");
-	fs::write(&script, format!("1 ICON \"{quoted}\"\n")).expect("writing tern.rc");
-	match embed_resource::compile_for(&script, ["tern"], embed_resource::NONE) {
+	match embed_resource::compile_for("tern.rc", ["tern"], embed_resource::NONE) {
 		CompilationResult::Ok => {},
 		result => println!("cargo::warning=tern.exe is built without its icon ({result})"),
 	}

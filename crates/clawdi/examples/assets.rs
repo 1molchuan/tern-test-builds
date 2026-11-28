@@ -117,7 +117,7 @@ fn main() -> Result<()> {
 }
 
 fn assets_dir() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("assets")
+	stencil_checkout::crate_dir!().join("assets")
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {

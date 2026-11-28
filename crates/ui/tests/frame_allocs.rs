@@ -111,7 +111,7 @@ impl Painted for Gutter {
 #[test]
 fn steady_scroll_frames_allocate_nothing() {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fonts = Path::new("../text/tests/fixtures");
 	doc.fonts
 		.add_face(
 			"Ioskeley Mono Term",

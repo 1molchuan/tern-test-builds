@@ -655,7 +655,7 @@ mod bench {
 		Ok(match kind {
 			Kind::Omp => {
 				let name = OMP[n % OMP.len()];
-				let corpus = Path::new(env!("CARGO_MANIFEST_DIR"))
+				let corpus = stencil_checkout::crate_dir!()
 					.join("bench/omp")
 					.join(format!("{name}.jsonl"));
 				let recording = std::fs::read_to_string(&corpus)

@@ -1,14 +1,14 @@
 //! Every mermaid source the web prototype can render lays out in both themes
 //! and rasterizes.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use stencil_diagram::{Fonts, Parsed, Theme, render};
 use stencil_math::Size;
 
 fn fixtures() -> Vec<(String, String)> {
-	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-	let mut out: Vec<(String, String)> = std::fs::read_dir(&dir)
+	let dir = Path::new("tests/fixtures");
+	let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
 		.expect("fixtures dir is readable")
 		.map(|entry| entry.expect("fixture entry").path())
 		.filter(|path| path.extension().is_some_and(|ext| ext == "mmd"))
@@ -26,15 +26,15 @@ fn fixtures() -> Vec<(String, String)> {
 	out
 }
 
-fn fonts_dir() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures")
+fn fonts_dir() -> &'static Path {
+	Path::new("../text/tests/fixtures")
 }
 
 #[test]
 fn every_fixture_renders_and_rasterizes_in_both_themes() {
 	let fixtures = fixtures();
 	assert!(!fixtures.is_empty(), "no fixtures found");
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let mut failures = Vec::new();
 	for (name, source) in &fixtures {
 		for theme in Theme::ALL {
@@ -79,7 +79,7 @@ fn every_fixture_renders_and_rasterizes_in_both_themes() {
 
 #[test]
 fn rasters_on_a_background_are_opaque_in_the_theme_background() {
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	for theme in Theme::ALL {
 		let diagram = render("graph LR\n  A --> B", theme, &fonts).expect("renders");
 		let parsed = Parsed::new(&diagram, &fonts).expect("parses");
@@ -99,7 +99,7 @@ fn rasters_on_a_background_are_opaque_in_the_theme_background() {
 
 #[test]
 fn standalone_svgs_draw_their_labels_without_fonts() {
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let diagram = render("graph LR\n  Alpha --> Beta", Theme::Dark, &fonts).expect("renders");
 	let parsed = Parsed::new(&diagram, &fonts).expect("parses");
 	let svg = parsed.to_svg(Theme::Dark.background());
@@ -116,11 +116,9 @@ fn standalone_svgs_draw_their_labels_without_fonts() {
 
 #[test]
 fn dark_theme_restyles_the_accent_class_and_links() {
-	let source = std::fs::read_to_string(
-		Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/review-auth-flow-excerpt.mmd"),
-	)
-	.expect("review fixture");
-	let fonts = Fonts::load(&fonts_dir());
+	let source = std::fs::read_to_string("tests/fixtures/review-auth-flow-excerpt.mmd")
+		.expect("review fixture");
+	let fonts = Fonts::load(fonts_dir());
 	let light = render(&source, Theme::Light, &fonts).expect("light render");
 	let dark = render(&source, Theme::Dark, &fonts).expect("dark render");
 	assert!(light.svg.contains("#eef3ff"), "light keeps the page's accent fill");
@@ -157,7 +155,7 @@ const CHROME_VIEW_BOXES: &[(&str, f32, f32)] = &[
 #[test]
 fn layout_matches_chrome_view_boxes() {
 	let sources: std::collections::HashMap<String, String> = fixtures().into_iter().collect();
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let mut mismatches = Vec::new();
 	for &(name, width, height) in CHROME_VIEW_BOXES {
 		let source = sources
@@ -189,7 +187,7 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 	{
 		return;
 	}
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let diagram = |label: &str| {
 		render(&format!("flowchart LR\n  A[{label}]"), Theme::Light, &fonts).expect("renders")
 	};
@@ -219,7 +217,7 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 /// they had keyword-free ids, under their own names and in their order.
 #[test]
 fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let keywords = pixels(
 		&fonts,
 		"sequenceDiagram
@@ -257,7 +255,7 @@ fn pixels(fonts: &Fonts, source: &str) -> (u32, u32, Vec<stencil_color::PremulRg
 /// before another message still separates the two.
 #[test]
 fn sequence_text_with_semicolons_and_wrapped_lines_draws_whole() {
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let lenient = pixels(
 		&fonts,
 		"sequenceDiagram
@@ -284,7 +282,7 @@ fn sequence_text_with_semicolons_and_wrapped_lines_draws_whole() {
 /// with spaces; they draw as their quoted and joined forms.
 #[test]
 fn flowchart_labels_with_reserved_characters_draw_quoted() {
-	let fonts = Fonts::load(&fonts_dir());
+	let fonts = Fonts::load(fonts_dir());
 	let lenient = pixels(
 		&fonts,
 		"flowchart LR
@@ -310,12 +308,9 @@ fn flowchart_labels_with_reserved_characters_draw_quoted() {
 /// labels measured at `12.5px` with the page's letter spacing.
 #[test]
 fn node_boxes_match_chrome() {
-	let source = std::fs::read_to_string(
-		Path::new(env!("CARGO_MANIFEST_DIR"))
-			.join("tests/fixtures/doc-auth-architecture-login-flow.mmd"),
-	)
-	.expect("doc fixture");
-	let diagram = render(&source, Theme::Light, &Fonts::load(&fonts_dir())).expect("renders");
+	let source = std::fs::read_to_string("tests/fixtures/doc-auth-architecture-login-flow.mmd")
+		.expect("doc fixture");
+	let diagram = render(&source, Theme::Light, &Fonts::load(fonts_dir())).expect("renders");
 	for (id, chrome) in
 		[("-login-", [197.98, 94.81, 181.69, 38.75]), ("-session-", [433.04, 181.63, 114.59, 38.75])]
 	{

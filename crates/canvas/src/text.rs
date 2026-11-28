@@ -320,7 +320,7 @@ mod tests {
 	/// A font system with the repository's Geist, Ioskeley Mono and
 	/// Excalifont.
 	fn fonts() -> FontSystem {
-		let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+		let dir = Path::new("../text/tests/fixtures");
 		let mut fonts = FontSystem::new();
 		for (family, file, weight) in [
 			("Geist", "GeistVariable.ttf", (100.0, 900.0)),

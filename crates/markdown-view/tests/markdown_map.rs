@@ -51,7 +51,7 @@ fn q(ui: &Ui<App>, selector: &str) -> Vec<NodeId> {
 
 /// Every fixture source.
 fn sources() -> Vec<(String, String)> {
-	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../markdown/tests/fixtures");
+	let dir = PathBuf::from("../markdown/tests/fixtures");
 	let mut out: Vec<_> = fs::read_dir(dir)
 		.expect("fixtures dir")
 		.map(|e| e.expect("dir entry").path())

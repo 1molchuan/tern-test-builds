@@ -32,6 +32,7 @@ tracing.workspace = true
 usvg.workspace = true
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 # The standalone example app (`examples/canvas_app.rs`).
 stencil-chrome.workspace = true
 stencil-devtools.workspace = true

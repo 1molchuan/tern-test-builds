@@ -40,7 +40,7 @@
 //! frame counts. Output is one JSON object per scenario per line:
 //! `{"name","iters","median_ms","p90_ms","min_ms"}`.
 
-use std::{cell::Cell, fmt::Write as _, hint::black_box, path::Path, rc::Rc, time::Instant};
+use std::{cell::Cell, fmt::Write as _, hint::black_box, rc::Rc, time::Instant};
 
 use stencil_ui::{Document, NodeId, PaintCx, Painted, Tag, color::Rgba, gfx};
 
@@ -136,7 +136,7 @@ fn now(k: usize) -> f64 {
 /// scale 2.
 fn document(css: &str) -> Document {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fonts = stencil_checkout::crate_dir!().join("../text/tests/fixtures");
 	for (family, file, weight) in [
 		("Geist", "GeistVariable.ttf", (100.0, 900.0)),
 		("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),

@@ -17,8 +17,8 @@ use stencil_ui::{Document, NodeId, Tag, css::Property, gfx};
 /// Device px per CSS px.
 const SCALE: f32 = 2.0;
 
-fn fonts_dir() -> std::path::PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures")
+fn fonts_dir() -> &'static Path {
+	Path::new("../text/tests/fixtures")
 }
 
 fn tag(name: &str) -> Tag {
@@ -155,8 +155,8 @@ fn check(
 	let (mut doc, _) = document(svg);
 	let image = ours(gpu, &mut doc, w, h, now);
 	let refr = reference(refsvg, w, h);
-	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
-	std::fs::create_dir_all(&out).unwrap();
+	let out = Path::new("../../target/svg-tests");
+	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
 		&out.join(format!("{name}-ours.png")),
 		image.width,
@@ -414,8 +414,8 @@ fn dashoffset_keyframes_advance_with_time() {
 		.replace("animation:flow 1.6s linear infinite", "stroke-dashoffset:138.464")
 		.replace("stroke-dasharray:.2 .8", "stroke-dasharray:36.924 147.694")
 		.replace("@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}", "");
-	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
-	std::fs::create_dir_all(&out).unwrap();
+	let out = Path::new("../../target/svg-tests");
+	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
 		&out.join("keyframes-ours.png"),
 		image.width,
@@ -546,7 +546,8 @@ fn glow_blur_scales_with_ctm_under_group_opacity() {
 		inner.replace("style=\"filter:blur(6px)\"", "filter=\"url(#b)\"")
 	);
 	let refr = reference(&refsvg, 200, 120);
-	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/svg-tests");
+	let out = Path::new("../../target/svg-tests");
+	std::fs::create_dir_all(out).unwrap();
 	stencil_image::write_png(
 		&out.join("glowscale-ours.png"),
 		image.width,

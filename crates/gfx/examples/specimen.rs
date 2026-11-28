@@ -1,8 +1,6 @@
 //! Headless specimen of every primitive and effect the page's CSS needs,
 //! written to `target/gfx-specimen.png` (1200x800 logical px at scale 2).
 
-use std::path::PathBuf;
-
 use stencil_color::{Rgb8, Rgba};
 use stencil_gfx::{
 	Dash, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, ImageData, ImageFormat, Layer, LineStyle,
@@ -275,7 +273,7 @@ fn main() {
 	let mut scene = Scene::new();
 	build(&mut scene, icon);
 	let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 2400, 1600, 2.0, Rgba::WHITE);
-	let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/gfx-specimen.png");
+	let path = stencil_checkout::crate_dir!().join("../../target/gfx-specimen.png");
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir).expect("target dir");
 	}

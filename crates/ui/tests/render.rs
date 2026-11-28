@@ -33,7 +33,7 @@ fn renders_page_components() {
 		return;
 	};
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fonts = Path::new("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
@@ -86,8 +86,9 @@ fn renders_page_components() {
 	let mut renderer = gfx::Renderer::new(&gpu);
 	let scene = doc.scene(&gpu, &mut renderer).clone();
 	let image = renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 1200, 800, 2.0, Rgba::WHITE);
-	let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-render.png");
-	stencil_image::write_png(&out, image.width, image.height, &image.pixels).unwrap();
+	let out = Path::new("../../target/ui-render.png");
+	std::fs::create_dir_all(out.parent().expect("render output directory")).unwrap();
+	stencil_image::write_png(out, image.width, image.height, &image.pixels).unwrap();
 
 	let r = doc.rect(accent);
 	assert!(r.w > 40.0 && r.h > 30.0, "accent button laid out: {r:?}");
@@ -108,7 +109,7 @@ fn renders_page_components() {
 #[test]
 fn inline_hits_discard_obsolete_anonymous_paragraphs() {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fonts = Path::new("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();
@@ -183,7 +184,7 @@ fn nested_transforms_compose_with_origins() {
 #[test]
 fn wrapped_inline_client_rect_unions_fragments() {
 	let mut doc = Document::new();
-	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fonts = Path::new("../text/tests/fixtures");
 	doc.fonts
 		.add_face("Geist", &fonts.join("GeistVariable.ttf"), (100.0, 900.0), false)
 		.unwrap();

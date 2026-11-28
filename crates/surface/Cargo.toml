@@ -42,6 +42,7 @@ xutf.workspace = true
 stencil-cfg.workspace = true
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 sha2.workspace = true
 stencil-effects.workspace = true
 # surface-render: the model fences chat fixtures hold.

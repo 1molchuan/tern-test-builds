@@ -918,8 +918,7 @@ mod tests {
 		std::fs::create_dir_all(&dir).expect("temporary font folder");
 		assert_eq!(register_font_folder(&dir.join("missing")), 0);
 		assert_eq!(register_font_folder(&dir), 0);
-		let fixture =
-			Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web/DejaVuSans-Fallback.ttf");
+		let fixture = Path::new("tests/fixtures/web/DejaVuSans-Fallback.ttf");
 		std::fs::copy(fixture, dir.join("DejaVuSans-Fallback.ttf")).expect("copy the fixture");
 		std::fs::write(dir.join("README.txt"), "not a font").expect("write a non-font file");
 		let before = installed_generation();

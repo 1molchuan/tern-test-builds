@@ -36,6 +36,7 @@ stencil-hash = { path = "crates/hash" }
 stencil-canvas = { path = "crates/canvas" }
 stencil-carly = { path = "crates/carly" }
 stencil-cfg = { path = "crates/cfg" }
+stencil-checkout = { path = "crates/checkout" }
 stencil-chrome = { path = "crates/chrome" }
 stencil-clawdi = { path = "crates/clawdi" }
 stencil-code = { path = "crates/code" }

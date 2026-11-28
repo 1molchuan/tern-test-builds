@@ -71,6 +71,8 @@ feature-unification = "workspace"
 # ~/.cargo/config.toml [profile.dev] cannot override the workspace decision.
 # Pinned here, mirrored in Cargo.toml.
 [profile.dev]
+# Downstream cache keys depend on crate metadata. Remap it as well as objects.
+trim-paths = "all"
 opt-level = 1
 debug = false
 rustflags = ["-Clto=off"]
@@ -80,6 +82,7 @@ opt-level = 3
 debug = false
 rustflags = []
 [profile.release]
+trim-paths = "all"
 debug = false
 split-debuginfo = "off"
 [profile.release.package."*"]

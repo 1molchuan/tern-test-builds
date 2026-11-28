@@ -70,7 +70,7 @@ fn geist(width: f32, height: f32) -> Document {
 	doc.fonts
 		.add_face(
 			"Geist",
-			&Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures/GeistVariable.ttf"),
+			Path::new("../text/tests/fixtures/GeistVariable.ttf"),
 			(100.0, 900.0),
 			false,
 		)

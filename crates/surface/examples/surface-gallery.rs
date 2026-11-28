@@ -8,7 +8,7 @@
 
 use std::{
 	fmt::Write as _,
-	path::{Path, PathBuf},
+	path::Path,
 };
 
 use serde_json::{Value, json};
@@ -60,7 +60,8 @@ body{margin:0;background:var(--page);display:flex;align-items:flex-start}
 fn main() {
 	let gpu = gfx::Gpu::new().expect("a GPU");
 	let mut renderer = gfx::Renderer::new(&gpu);
-	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	let out = stencil_checkout::crate_dir!().join("../../target");
+	std::fs::create_dir_all(&out).expect("target directory");
 	let mut screen = Screen::with_config(120, 40, Config { surfaces: true, ..Config::default() });
 	screen.set_surface_clock(1_000);
 	feed(&mut screen);

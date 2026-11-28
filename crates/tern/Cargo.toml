@@ -232,6 +232,7 @@ cloud = []
 luau-jit = ["stencil-plugins/luau-jit"]
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 tempfile.workspace = true
 
 # A Stencil relay on loopback for the remoting tests

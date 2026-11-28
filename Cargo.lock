@@ -7477,6 +7477,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "smallvec",
+ "stencil-checkout",
  "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
@@ -7530,6 +7531,10 @@ name = "stencil-cfg"
 version = "0.1.0"
 
 [[package]]
+name = "stencil-checkout"
+version = "0.1.0"
+
+[[package]]
 name = "stencil-chrome"
 version = "0.1.0"
 dependencies = [
@@ -7563,6 +7568,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "stencil-checkout",
  "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
@@ -7702,6 +7708,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "skrifa",
+ "stencil-checkout",
  "stencil-color",
  "stencil-hash",
  "stencil-image",
@@ -7881,6 +7888,7 @@ dependencies = [
  "resvg",
  "smallvec",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-color",
  "stencil-hash",
  "stencil-image",
@@ -7940,6 +7948,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-image",
  "stencil-math",
  "stencil-platform",
@@ -8068,6 +8077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-diagram-view",
  "stencil-hash",
  "stencil-highlight",
@@ -8606,6 +8616,7 @@ dependencies = [
  "sha2 0.11.1",
  "stencil-cache",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-diagram-view",
  "stencil-diff",
  "stencil-effects",
@@ -8775,6 +8786,7 @@ dependencies = [
  "stencil-canvas",
  "stencil-carly",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-chrome",
  "stencil-clawdi",
  "stencil-code",
@@ -8877,6 +8889,7 @@ dependencies = [
  "base64 0.23.1",
  "serde_json",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-color",
  "stencil-effects",
  "stencil-image",
@@ -9033,6 +9046,7 @@ dependencies = [
  "slotmap",
  "smallvec",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-color",
  "stencil-css",
  "stencil-encoding",

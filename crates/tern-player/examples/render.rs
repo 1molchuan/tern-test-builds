@@ -26,8 +26,7 @@ use stencil_ui::{HasUi, gfx, headless};
 use stencil_window::Doc;
 
 /// The fixture `examples/fixture.rs` writes.
-const CLIP: &str =
-	concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/live/ui/mock/fixtures/tern.ompcast");
+const CLIP: &str = "../../apps/live/ui/mock/fixtures/tern.ompcast";
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
 /// Frames run before each shot (16 ms apart): the views fill in, motion
@@ -192,7 +191,7 @@ fn shoot(
 }
 
 fn main() -> ExitCode {
-	let mut clip_path = PathBuf::from(CLIP);
+	let mut clip_path = None;
 	let mut out = PathBuf::from("target/tern-player/render");
 	let mut dark = true;
 	let mut width = 900.0_f32;
@@ -200,7 +199,7 @@ fn main() -> ExitCode {
 	let mut args = std::env::args().skip(1);
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
-			"--clip" => clip_path = args.next().map(PathBuf::from).unwrap_or(clip_path),
+			"--clip" => clip_path = args.next().map(PathBuf::from).or(clip_path),
 			"--out" => out = args.next().map(PathBuf::from).unwrap_or(out),
 			"--light" => dark = false,
 			"--width" => width = args.next().and_then(|w| w.parse().ok()).unwrap_or(width),
@@ -213,6 +212,7 @@ fn main() -> ExitCode {
 			},
 		}
 	}
+	let clip_path = clip_path.unwrap_or_else(|| stencil_checkout::crate_dir!().join(CLIP));
 	let clip = match std::fs::read_to_string(&clip_path)
 		.map_err(|e| e.to_string())
 		.and_then(|text| parse(&text))

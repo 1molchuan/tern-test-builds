@@ -1,11 +1,9 @@
 //! [`Harness`]: what an app tells the harness beyond its [`App`]: world
 //! commands, help, goldens, shots and headless companions.
 
-use std::{
-	path::{Path, PathBuf},
-	time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
+use stencil_checkout::SourceCrate;
 use stencil_window::{App, Pane, WindowOptions};
 
 use crate::{Help, control, scenario::World};
@@ -34,44 +32,6 @@ pub fn fixture_root(developer: Option<SourceCrate>) -> std::io::Result<PathBuf> 
 				 explicit path",
 			)
 		})
-}
-
-/// An app crate a developer build locates in its checkout at run time, so
-/// the compiled code embeds no checkout path and is reusable from a build
-/// cache across checkouts. [`fixture_root!`](crate::fixture_root!) builds it.
-#[derive(Clone, Copy, Debug)]
-pub struct SourceCrate {
-	/// The crate's package name (`CARGO_PKG_NAME`).
-	pub package: &'static str,
-	/// One of its source files as rustc saw it (`file!()`): relative to the
-	/// workspace root for workspace members.
-	pub source:  &'static str,
-}
-
-impl SourceCrate {
-	/// The crate directory: `CARGO_MANIFEST_DIR` when cargo or nextest runs
-	/// this package; otherwise the nearest directory with a `Cargo.toml` above
-	/// [`Self::source`], under the first ancestor of the executable or the
-	/// working directory that holds it.
-	fn dir(self) -> Option<PathBuf> {
-		if std::env::var_os("CARGO_PKG_NAME").is_some_and(|name| name == self.package)
-			&& let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR")
-		{
-			return Some(PathBuf::from(dir));
-		}
-		let starts = [std::env::current_exe(), std::env::current_dir()];
-		let source = starts
-			.iter()
-			.flatten()
-			.flat_map(|start| start.ancestors())
-			.map(|root| root.join(self.source))
-			.find(|file| file.is_file())?;
-		source
-			.ancestors()
-			.skip(1)
-			.find(|dir| dir.join("Cargo.toml").is_file())
-			.map(Path::to_path_buf)
-	}
 }
 
 /// Resolves fixtures relative to the calling app's crate directory.
@@ -258,36 +218,5 @@ pub trait Harness: App {
 	/// Documents headless sessions run next to this one.
 	fn companions(&mut self) -> Vec<Companion> {
 		Vec::new()
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use std::path::PathBuf;
-
-	use super::SourceCrate;
-
-	/// The crate directory cargo and nextest name for this test process.
-	fn manifest_dir() -> PathBuf {
-		PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
-	}
-
-	#[test]
-	fn the_running_package_takes_cargo_s_manifest_dir_without_a_search() {
-		let running = SourceCrate { package: env!("CARGO_PKG_NAME"), source: "no/such/file.rs" };
-		assert_eq!(running.dir(), Some(manifest_dir()));
-	}
-
-	#[test]
-	fn another_package_is_the_nearest_manifest_above_its_source() {
-		let other = SourceCrate { package: "another-app", source: file!() };
-		let found = other.dir().expect("the source is in this checkout");
-		assert_eq!(found.canonicalize().ok(), manifest_dir().canonicalize().ok());
-	}
-
-	#[test]
-	fn a_source_outside_every_ancestor_is_no_crate() {
-		let other = SourceCrate { package: "another-app", source: "no/such/file.rs" };
-		assert_eq!(other.dir(), None);
 	}
 }

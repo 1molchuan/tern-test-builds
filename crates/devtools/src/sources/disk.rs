@@ -1,9 +1,8 @@
 //! Finds a stylesheet's source file on disk.
 //!
-//! Under the git root above a starting directory (the process's current
-//! directory), it is the one file named like the sheet whose content equals
-//! the sheet's original text. Runs on a worker thread ([`Finder`]); the
-//! answer arrives over a channel and wakes the devtools window.
+//! Under the checkout root above a starting directory, it is the one file
+//! named like the sheet whose content equals the sheet's original text. Runs
+//! on a worker thread ([`Finder`]); the answer wakes the devtools window.
 
 use std::{
 	fs,
@@ -35,11 +34,13 @@ impl Default for Finder {
 
 impl Finder {
 	/// Starts looking up sheet `name` with original text `text`, from the
-	/// process's current directory; `wake` runs once it answered.
+	/// crate selected by Cargo, or the working directory; `wake` runs once
+	/// it answered.
 	pub fn find(&self, name: String, text: std::rc::Rc<str>, wake: Wake) {
 		let tx = self.tx.clone();
 		let text = text.to_string();
-		let start = std::env::current_dir().unwrap_or_default();
+		let start = std::env::var_os("CARGO_MANIFEST_DIR")
+			.map_or_else(|| std::env::current_dir().unwrap_or_default(), PathBuf::from);
 		// A dedicated thread: the walk blocks on the disk. The user asked
 		// for the source.
 		let spawned = Builder::new("devtools-sources-find", Qos::User).spawn(move || {
@@ -64,12 +65,12 @@ impl Finder {
 	}
 }
 
-/// The repository root above `start` (the nearest directory holding
-/// `.git`), else `start` itself.
+/// The nearest checkout root above `start`, or `start` itself. Cargo's
+/// workspace lockfile survives lightweight checkouts with no Git metadata.
 pub fn root(start: &Path) -> PathBuf {
 	start
 		.ancestors()
-		.find(|dir| dir.join(".git").exists())
+		.find(|dir| dir.join(".git").exists() || dir.join("Cargo.lock").is_file())
 		.unwrap_or(start)
 		.to_path_buf()
 }

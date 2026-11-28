@@ -28,7 +28,7 @@ fn first_show(rest: bool) -> (bool, usize) {
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1440.0, 900.0, 1.0);
 	app.session.new_tab();
-	let resume = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/omp/01-resume.jsonl");
+	let resume = "bench/omp/01-resume.jsonl";
 	let bytes = super::super::surface::recorded(&std::fs::read_to_string(resume).unwrap());
 	let pane = app.session.focus_id().expect("a pane");
 	app.session

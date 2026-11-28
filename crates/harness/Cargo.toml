@@ -15,6 +15,7 @@ reduce-transparency = ["stencil-window/reduce-transparency", "stencil-ui/reduce-
 dev-fixtures = []
 
 [dependencies]
+stencil-checkout.workspace = true
 bytemuck.workspace = true
 flume.workspace = true
 jiff.workspace = true

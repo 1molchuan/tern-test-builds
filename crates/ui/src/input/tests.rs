@@ -1963,7 +1963,7 @@ fn tab_moves_focus_in_tree_order() {
 /// stay fixed-pitch everywhere.
 fn textarea_app(css: &str) -> (App, NodeId) {
 	let mut app = app();
-	let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+	let fixtures = std::path::Path::new("../text/tests/fixtures");
 	app.ui
 		.fonts
 		.add_face(

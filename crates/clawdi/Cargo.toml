@@ -57,6 +57,7 @@ default = ["devtools"]
 devtools = ["dep:stencil-devtools"]
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 indexmap.workspace = true
 tempfile.workspace = true
 

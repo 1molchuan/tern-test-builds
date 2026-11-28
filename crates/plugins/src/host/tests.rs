@@ -12,7 +12,7 @@ use stencil_term::{Config, Screen, SurfaceId};
 use super::*;
 
 fn fixtures() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+	Path::new("fixtures").to_path_buf()
 }
 
 fn runtime(plugins: &Path, data: &Path) -> Runtime {

@@ -340,6 +340,16 @@ fn later_sheets_win_ties_wherever_their_rules_sit() {
 }
 
 #[test]
+fn compiled_sheet_reload_uses_the_workspace_path_not_the_build_checkout() {
+	let sheet = crate::sheet!("example.css", "ua.css");
+	if cfg!(any(stencil_shipping, feature = "strip-css")) {
+		assert_eq!(sheet.file(), None);
+	} else {
+		assert_eq!(sheet.file().as_deref(), Some(Path::new("crates/ui/src/style/ua.css")));
+	}
+}
+
+#[test]
 fn reload_swaps_changed_files_in_place_and_keeps_unreadable_ones() {
 	let mut doc = Document::new();
 	doc.load_sheet("first.css", ".a{color:rgb(1,0,0)}", "first.css".into());

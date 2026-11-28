@@ -24,9 +24,7 @@ const ICON_OPEN: &str = r#"<path d="M6 3.25h6.75V10M12.5 3.5l-9 9"/>"#;
 
 /// The fixture directory.
 fn fixtures() -> PathBuf {
-	PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.join("tests")
-		.join("fixtures")
+	PathBuf::from("tests/fixtures")
 }
 
 /// A string field of a fixture object.

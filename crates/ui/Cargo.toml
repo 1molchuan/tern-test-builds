@@ -50,6 +50,7 @@ web-time.workspace = true
 stencil-cfg.workspace = true
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 accesskit_consumer.workspace = true
 resvg.workspace = true
 stencil-image.workspace = true

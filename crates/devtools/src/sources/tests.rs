@@ -175,6 +175,10 @@ fn disk_lookup_picks_the_unique_identical_file() {
 	let start = root.join("start/deep");
 	assert_eq!(disk::find(&start, "app.css", APP), Some(root.join("a/styles/app.css")));
 
+	fs::remove_dir(root.join(".git")).unwrap();
+	fs::write(root.join("Cargo.lock"), "").unwrap();
+	assert_eq!(disk::find(&start, "app.css", APP), Some(root.join("a/styles/app.css")));
+
 	fs::write(root.join("start/app.css"), APP).unwrap();
 	assert_eq!(disk::find(&start, "app.css", APP), None, "two identical files: ambiguous");
 	assert_eq!(disk::find(&start, "other.css", APP), None);

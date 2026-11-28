@@ -9,7 +9,7 @@ use stencil_text::{
 	layout_around, shape,
 };
 
-const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+const FONTS: &str = "tests/fixtures";
 
 fn fonts() -> FontSystem {
 	let mut fonts = FontSystem::new();

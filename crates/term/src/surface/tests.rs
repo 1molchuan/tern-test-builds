@@ -230,8 +230,8 @@ fn run_fixture(path: &Path) -> Vec<String> {
 
 #[test]
 fn conformance_fixtures_match_the_reference_applier() {
-	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tsp");
-	let mut paths: Vec<_> = std::fs::read_dir(&dir)
+	let dir = Path::new("tests/fixtures/tsp");
+	let mut paths: Vec<_> = std::fs::read_dir(dir)
 		.expect("fixture dir")
 		.map(|e| e.expect("entry").path())
 		.filter(|p| p.extension().is_some_and(|e| e == "json"))

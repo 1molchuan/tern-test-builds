@@ -12,7 +12,8 @@
 //!
 //! ```ignore
 //! // build.rs
-//! stencil_icons_build::extend(&[std::path::Path::new("svg")], "Icon");
+//! use std::path::Path;
+//! stencil_icons_build::extend(Path::new("../icons/svg"), &[Path::new("svg")], "Icon");
 //! // lib.rs
 //! include!(concat!(env!("OUT_DIR"), "/Icon.rs"));
 //! ```
@@ -26,9 +27,6 @@ use std::{
 
 use stencil_math::Size;
 
-/// stencil-icons' glyph directory, whose names [`extend`] sets include.
-pub const FRAMEWORK_SVG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../icons/svg");
-
 /// One icon file.
 struct Entry {
 	/// Kebab-case name (the file stem, `<i:name/>` in markup).
@@ -41,6 +39,8 @@ struct Entry {
 
 /// What an own file says about painting it.
 struct Read {
+	/// The SVG itself, emitted into the generated set.
+	source: String,
 	/// The `viewBox` width and height.
 	size:  Size,
 	/// The `IconStyle` variant.
@@ -71,9 +71,10 @@ pub fn generate(svg_dirs: &[&Path], enum_name: &str, default: &str) {
 
 /// Writes `$OUT_DIR/<enum_name>.rs` for the crate to `include!`.
 ///
-/// The generated `pub enum <enum_name>` has one variant per icon of
-/// `stencil_icons::Icon` (drawn from stencil-icons' statics, not embedded
-/// again) and per `*.svg` in `svg_dirs` (embedded).
+/// The generated `pub enum <enum_name>` has one variant per icon in
+/// `framework_svg` (the directory stencil-icons builds from; its icons are
+/// drawn from stencil-icons' statics, not embedded again) and per `*.svg` in
+/// `svg_dirs` (embedded). Relative directories start at the calling crate.
 ///
 /// It converts `From<stencil_icons::Icon>` and its `Default`
 /// is `stencil_icons::Icon::default()`. An app's set: one `Icon` for markup.
@@ -81,8 +82,8 @@ pub fn generate(svg_dirs: &[&Path], enum_name: &str, default: &str) {
 /// # Panics
 ///
 /// As [`generate`]; also when one of the app's names is stencil-icons'.
-pub fn extend(svg_dirs: &[&Path], enum_name: &str) {
-	let base = entries(&[Path::new(FRAMEWORK_SVG)]);
+pub fn extend(framework_svg: &Path, svg_dirs: &[&Path], enum_name: &str) {
+	let base = entries(&[framework_svg]);
 	let own = entries(svg_dirs);
 	for e in &own {
 		assert!(
@@ -198,14 +199,13 @@ fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 		own.len()
 	);
 	for e in own {
-		let Read { size: Size { w, h }, style } = read(&e.path);
+		let Read { source, size: Size { w, h }, style } = read(&e.path);
 		let _ = writeln!(
 			s,
 			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: \
-			 include_str!({:?}),\n\t\tsize:   ::stencil_icons::Size::new({w:?}, {h:?}),\n\t\tstyle:  \
+			 {source:?},\n\t\tsize:   ::stencil_icons::Size::new({w:?}, {h:?}),\n\t\tstyle:  \
 			 ::stencil_icons::IconStyle::{style},\n\t}},",
-			e.name,
-			e.path.display().to_string()
+			e.name
 		);
 	}
 	s.push_str("];\n\n");
@@ -232,11 +232,8 @@ fn write(enum_name: &str, source: &str) {
 fn entries(dirs: &[&Path]) -> Vec<Entry> {
 	let mut entries = Vec::new();
 	for dir in dirs {
-		let dir = dir
-			.canonicalize()
-			.unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
 		println!("cargo:rerun-if-changed={}", dir.display());
-		for item in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+		for item in fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
 			let path = item.expect("readable svg dir entry").path();
 			if path.extension().is_some_and(|ext| ext == "svg") {
 				entries.push(entry(path));
@@ -315,7 +312,7 @@ fn read(path: &Path) -> Read {
 	} else {
 		"Fill"
 	};
-	Read { size: Size { w, h }, style }
+	Read { source, size: Size { w, h }, style }
 }
 
 /// Whether `source` paints a color of its own: a `fill`, `stroke`,
@@ -352,7 +349,17 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-	use super::{attr, entry, own_paint};
+	use super::{attr, data, entry, own_paint};
+
+	#[test]
+	fn generated_data_embeds_svg_text_not_the_build_input_path() {
+		let path = std::path::absolute("../icons/svg/file.svg").unwrap();
+		let svg = std::fs::read_to_string(&path).unwrap();
+		let mut generated = String::new();
+		data(&mut generated, "Icon", &[entry(path.clone())]);
+		assert!(generated.contains(&format!("{svg:?}")));
+		assert!(!generated.contains(path.to_str().unwrap()));
+	}
 
 	#[test]
 	fn names_become_camel_case_variants() {

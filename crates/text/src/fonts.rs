@@ -1829,7 +1829,7 @@ mod tests {
 
 	/// The repository's test fonts.
 	fn font_dir() -> &'static std::path::Path {
-		std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
+		std::path::Path::new("tests/fixtures")
 	}
 
 	#[test]
@@ -1958,7 +1958,7 @@ mod tests {
 
 	#[test]
 	fn unsynthesized_families_decide_italic_per_glyph() {
-		let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"));
+		let dir = std::path::Path::new("tests/fixtures");
 		let mut fonts = FontSystem::new();
 		// Face 0 upright only; face 1 Geist standing in for a real italic
 		// face; face 2 the grid's upright-only family.

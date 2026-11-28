@@ -233,7 +233,8 @@ fn main() {
 	// A bad command line fails before any work.
 	LazyLock::force(&CSS_DIR);
 	let gpu = gfx::Gpu::new().expect("a GPU");
-	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	let out = stencil_checkout::crate_dir!().join("../../target");
+	std::fs::create_dir_all(&out).expect("target directory");
 	content(&gpu, &mut gfx::Renderer::new(&gpu), &out);
 	features(&gpu, &mut gfx::Renderer::new(&gpu), &out);
 	grid_demo::run(&gpu, &out);

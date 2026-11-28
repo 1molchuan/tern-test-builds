@@ -1491,8 +1491,7 @@ mod tests {
 	/// Medium), Excalifont (one upright face) and the Nerd Fonts symbols for
 	/// private-use characters, as Tern registers them.
 	fn fonts() -> FontSystem {
-		let dir =
-			std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../text/tests/fixtures"));
+		let dir = std::path::Path::new("../text/tests/fixtures");
 		let mut fonts = FontSystem::new();
 		for (family, file, weight) in [
 			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),

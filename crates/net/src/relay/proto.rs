@@ -586,10 +586,7 @@ mod tests {
 	}
 
 	/// The wire vectors the relay (`apps/relay`, Go) checks too.
-	const VECTORS: &str = include_str!(concat!(
-		env!("CARGO_MANIFEST_DIR"),
-		"/../../apps/relay/testdata/node-frames.txt"
-	));
+	const VECTORS: &str = include_str!("../../../../apps/relay/testdata/node-frames.txt");
 
 	/// `frame` as the vectors write it.
 	fn describe(frame: &Frame<'_>) -> String {

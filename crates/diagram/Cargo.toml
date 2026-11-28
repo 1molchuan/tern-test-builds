@@ -30,6 +30,7 @@ usvg.workspace = true
 xutf.workspace = true
 
 [dev-dependencies]
+stencil-checkout.workspace = true
 stencil-image.workspace = true
 
 [lints]

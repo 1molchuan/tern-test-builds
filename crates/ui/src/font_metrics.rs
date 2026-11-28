@@ -95,7 +95,7 @@ mod tests {
 	#[test]
 	fn ch_is_the_laid_out_advance_of_zero_in_the_computed_font() {
 		let mut doc = Document::new();
-		let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../text/tests/fixtures");
+		let fonts = Path::new("../text/tests/fixtures");
 		doc.fonts
 			.add_face(
 				"Ioskeley Mono Term",

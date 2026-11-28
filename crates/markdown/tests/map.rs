@@ -53,9 +53,7 @@ const CORPUS: &[&str] = &[
 
 /// Every fixture's source and options.
 fn fixtures() -> Vec<(String, String, Options)> {
-	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.join("tests")
-		.join("fixtures");
+	let dir = PathBuf::from("tests/fixtures");
 	let mut out: Vec<_> = fs::read_dir(dir)
 		.expect("fixtures dir")
 		.map(|e| e.expect("dir entry").path())

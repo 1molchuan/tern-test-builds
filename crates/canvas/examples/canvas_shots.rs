@@ -9,7 +9,7 @@
 
 mod common;
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use stencil_canvas::{
 	doc::Doc,
@@ -22,7 +22,8 @@ use stencil_math::{DAffine2, DRect, DVec2};
 use crate::common::{Harness, Rng, arrow, geo, ink as ink_kind, picture, place, scribble, text};
 
 fn main() {
-	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+	let out = stencil_checkout::crate_dir!().join("../../target");
+	std::fs::create_dir_all(&out).expect("target directory");
 	for (look, name) in [(Look::Clean, "clean"), (Look::Sketch, "sketch")] {
 		for dark in [false, true] {
 			let (doc, overlay) = board(look);

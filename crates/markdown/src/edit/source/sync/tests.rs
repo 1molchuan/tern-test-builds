@@ -35,9 +35,7 @@ impl Rng {
 
 /// The fixture sources (one per distinct `src`).
 fn fixtures() -> Vec<(String, String)> {
-	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-		.join("tests")
-		.join("fixtures");
+	let dir = PathBuf::from("tests/fixtures");
 	let mut names: Vec<PathBuf> = fs::read_dir(&dir)
 		.expect("fixtures dir")
 		.map(|e| e.expect("fixture entry").path())

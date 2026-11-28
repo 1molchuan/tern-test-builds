@@ -304,7 +304,7 @@ fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
 
 #[test]
 fn markdown_dom_matches_page_html() {
-	let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../markdown/tests/fixtures");
+	let dir = PathBuf::from("../markdown/tests/fixtures");
 	let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
 		.expect("markdown fixtures")
 		.map(|e| e.expect("dir entry").path())

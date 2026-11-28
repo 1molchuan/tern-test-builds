@@ -46,7 +46,7 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 	let plugins = tmp.path().join("plugins");
 	let installed = plugins.join("terraform");
 	fs::create_dir_all(&installed).unwrap();
-	let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sdk/plugins/examples/terraform");
+	let example = Path::new("../../sdk/plugins/examples/terraform");
 	for name in ["plugin.toml", "host.luau", "terraform.css"] {
 		fs::copy(example.join(name), installed.join(name)).unwrap();
 	}
