@@ -201,12 +201,16 @@ const SCRIPTS: &[(&str, &str)] = &[
 	("zsh/tern-ask", include_str!("../shell/zsh/tern-ask")),
 	("bash/kitty.bash", BASH),
 	("bash/tern-complete.bash", include_str!("../shell/bash/tern-complete.bash")),
+	("bash/tern-ask.bash", include_str!("../shell/bash/tern-ask.bash")),
 	// Read by kitty.bash when the flags ask for a preset's native prompt.
 	("bash/native-prompt.bash", include_str!("../shell/bash/native-prompt.bash")),
 	("fish/vendor_conf.d/kitty-shell-integration.fish", FISH),
 	// Outside vendor_conf.d, which fish would read on its own: the integration
 	// reads it at the first prompt, when the pane asks for native completion.
 	("fish/tern-complete.fish", include_str!("../shell/fish/tern-complete.fish")),
+	// Outside vendor_conf.d too: the integration reads it when the pane names
+	// Tern's executable.
+	("fish/tern-ask.fish", include_str!("../shell/fish/tern-ask.fish")),
 	// Outside vendor_conf.d too: the integration reads it when the pane asks
 	// for a native prompt preset.
 	("fish/native-prompt.fish", include_str!("../shell/fish/native-prompt.fish")),
@@ -934,8 +938,9 @@ mod tests {
 
 	/// Runs `shell` with `initial` like [`run_shell`], but as a terminal would
 	/// have to: `PSReadLine` and `prompt_toolkit` (xonsh) ask where the cursor
-	/// is and drop what was typed before their first prompt, so each line is
-	/// typed once a prompt has ended and every cursor query is answered.
+	/// is and drop what was typed before their first prompt, and fish waits
+	/// on its device attributes query, so each line is typed once a prompt
+	/// has ended and every cursor and device attributes query is answered.
 	fn run_prompted(
 		shell: &str,
 		initial: &[&str],
@@ -974,7 +979,7 @@ mod tests {
 			.expect("start the reader");
 		let mut out = Vec::new();
 		let mut lines = lines.iter();
-		let (mut queries, mut prompts) = (0, 0);
+		let (mut queries, mut answered, mut prompts) = (0, 0, 0);
 		let deadline = std::time::Instant::now() + Duration::from_secs(60);
 		loop {
 			let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -995,6 +1000,11 @@ mod tests {
 				writer.write_all(b"\x1b[1;1R").expect("answer");
 			}
 			queries = asked;
+			let attributes = text.matches("\x1b[0c").count();
+			for _ in answered..attributes {
+				writer.write_all(b"\x1b[?62;22c").expect("answer");
+			}
+			answered = attributes;
 			let ended = text.matches(ready).count();
 			for _ in prompts..ended {
 				if let Some(line) = lines.next() {
@@ -1636,24 +1646,7 @@ mod tests {
 		install(&integration).expect("install");
 		let home = scratch("zsh-ask-home");
 		fs::create_dir_all(&home).expect("create home");
-		// A stand-in for `tern ask`: it records its arguments and hands back
-		// a command through `--out`, as the real one does once one is taken.
-		let stub = home.join("tern");
-		let asked = home.join("asked");
-		fs::write(
-			&stub,
-			format!(
-				"#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = --out ] && \
-				 printf 'echo TAKEN_$((6*7))' > \"$2\"; shift; done\n",
-				asked.display()
-			),
-		)
-		.expect("write stub");
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::PermissionsExt as _;
-			fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
-		}
+		let stub = ask_stub(&home, "echo TAKEN_$((6*7))");
 		fs::write(home.join(".zshenv"), format!("export TERN_EXE='{}'\n", stub.display()))
 			.expect("write .zshenv");
 		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
@@ -1661,9 +1654,9 @@ mod tests {
 		// it. Enter on the next prompt runs the command handed back.
 		let input = "false\n? what's in *.rs\n\nfc -ln 1 | sed 's/^/H:/'\nexit\n";
 		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
-		let args = fs::read_to_string(&asked).unwrap_or_default();
 		assert_eq!(
-			args, "ask|--shell|zsh|--status|1|--out|/dev/fd/3|--last|false|--| what's in *.rs|",
+			asked(&home),
+			[["ask", "--shell", "zsh", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
 			"{output:?}"
 		);
 		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
@@ -1673,6 +1666,251 @@ mod tests {
 		);
 		assert!(!output.contains("unmatched"), "zsh parsed the question:\n{output:?}");
 		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// A stand-in for `tern ask` in `home` (`home/tern`, for `TERN_EXE`): it
+	/// logs its arguments for [`asked`] and, as the real one does once the
+	/// user takes a command, writes `taken` to its `--out` file.
+	fn ask_stub(home: &Path, taken: &str) -> PathBuf {
+		let stub = home.join("tern");
+		fs::write(
+			&stub,
+			format!(
+				"#!/bin/sh\n{{ printf '%s|' \"$@\"; echo; }} >> '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" \
+				 = --out ] && printf '%s' '{taken}' > \"$2\"; shift; done\n",
+				home.join("asked").display()
+			),
+		)
+		.expect("write stub");
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod stub");
+		}
+		stub
+	}
+
+	/// The arguments of each run of the stub of [`ask_stub`] in `home`, but
+	/// `--out` and its file, a temporary one.
+	fn asked(home: &Path) -> Vec<Vec<String>> {
+		let text = fs::read_to_string(home.join("asked")).unwrap_or_default();
+		text
+			.lines()
+			.map(|line| {
+				let mut args: Vec<String> = line.split('|').map(str::to_owned).collect();
+				args.pop();
+				if let Some(at) = args.iter().position(|arg| arg == "--out") {
+					args.drain(at..(at + 2).min(args.len()));
+				}
+				args
+			})
+			.collect()
+	}
+
+	/// Whether `bash` takes a key's command editing the line readline holds
+	/// and expands `${PS1@P}`: 4.4 or later (macOS's /bin/bash is 3.2).
+	fn bash_asks(bash: &str) -> bool {
+		std::process::Command::new(bash)
+			.args(["-c", "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 ))"])
+			.status()
+			.is_ok_and(|status| status.success())
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn bash_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(bash) = which("bash").filter(|bash| bash_asks(bash)) else {
+			return;
+		};
+		let integration = scratch("bash-ask");
+		install(&integration).expect("install");
+		let home = scratch("bash-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "echo TAKEN_$((6*7))");
+		fs::write(home.join(".bashrc"), format!("export TERN_EXE='{}'\n", stub.display()))
+			.expect("write .bashrc");
+		let input = "false\n? what's in *.rs\n\nhistory | sed 's/^ *[0-9]* */H:/'\nexit\n";
+		let output = run_shell(&bash, &[], &home, &home, &integration, input, "enabled");
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "bash", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline=\\?\\ what\\'s\\ in\\ \\*.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn fish_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("fish-ask");
+		install(&integration).expect("install");
+		let home = scratch("fish-ask-home");
+		// Named to be read before the integration's own snippet.
+		fs::create_dir_all(home.join(".config/fish/conf.d")).expect("create");
+		let stub = ask_stub(&home, "echo TAKEN_(math 6 \\* 7)");
+		fs::write(
+			home.join(".config/fish/conf.d/00-tern.fish"),
+			format!("set -gx TERN_EXE '{}'\n", stub.display()),
+		)
+		.expect("write conf.d");
+		// The Enter that runs the command handed back is typed with the
+		// question: no prompt mark comes between them.
+		let lines = ["false", "? what's in *.rs\r", "for h in $history; echo H:$h; end", "exit"];
+		let output = run_prompted(&fish, &[], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "fish", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		assert!(output.contains("H:? what's in *.rs\r\n"), "history lost the line:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn nu_asks_tern_at_a_question_mark_on_an_empty_prompt() {
+		let Some(nu) = which("nu") else {
+			return;
+		};
+		let integration = scratch("nu-ask");
+		install(&integration).expect("install");
+		let home = scratch("nu-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "print $\"TAKEN_(6 * 7)\"");
+		for config in [".config/nushell", "Library/Application Support/nushell"] {
+			let config = home.join(config);
+			fs::create_dir_all(&config).expect("create");
+			fs::write(config.join("env.nu"), "").expect("write env.nu");
+			fs::write(
+				config.join("config.nu"),
+				format!("$env.config.show_banner = false\n$env.TERN_EXE = '{}'\n", stub.display()),
+			)
+			.expect("write config.nu");
+		}
+		// `?` mid-line is typed; at an empty prompt it asks, and Enter runs the
+		// command handed back. nu drops what was typed while it handled the
+		// `?`, so each `?` ends what is typed at once and an Enter follows at
+		// the next prompt.
+		let lines = ["print a?", "", "^false", "?", "", "exit"];
+		let output = run_prompted_at(&nu, &["-l"], &home, &home, &integration, &lines, "\x1b[?2004h");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=print%20a%3F\x07"),
+			"`?` in a line was not typed:\n{output:?}"
+		);
+		assert_eq!(
+			asked(&home),
+			[["ask", "--shell", "nushell", "--status", "1", "--last", "^false", "--", ""]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F\x07"),
+			"the question is not marked as a command:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn powershell_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(pwsh) = which("pwsh") else {
+			return;
+		};
+		let integration = scratch("pwsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("pwsh-ask-home");
+		let profile = home.join(".config/powershell");
+		fs::create_dir_all(&profile).expect("create");
+		let stub = ask_stub(&home, "\"TAKEN_$(6*7)\"");
+		fs::write(
+			profile.join("Microsoft.PowerShell_profile.ps1"),
+			format!("$env:TERN_EXE = '{}'\n", stub.display()),
+		)
+		.expect("write");
+		let lines = ["false", "? what's in *.rs", "", "exit"];
+		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[[
+				"ask",
+				"--shell",
+				"powershell",
+				"--status",
+				"1",
+				"--last",
+				"false",
+				"--",
+				" what's in *.rs"
+			]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn xonsh_asks_tern_for_a_question_line_and_puts_the_answer_on_the_next_prompt() {
+		let Some(xonsh) = which("xonsh") else {
+			return;
+		};
+		let integration = scratch("xonsh-ask");
+		install(&integration).expect("install");
+		let home = scratch("xonsh-ask-home");
+		fs::create_dir_all(&home).expect("create home");
+		let stub = ask_stub(&home, "print(f\"TAKEN_{6*7}\")");
+		fs::write(
+			home.join(".xonshrc"),
+			format!("$TERN_EXE = '{}'\n$PROMPT = 'OK> '\n", stub.display()),
+		)
+		.expect("write .xonshrc");
+		// A question ending in a colon would otherwise open a block.
+		let lines = ["false", "? what's in *.rs:", "", "exit"];
+		let output = run_prompted(&xonsh, &["-l"], &home, &home, &integration, &lines);
+		assert_eq!(
+			asked(&home),
+			[[
+				"ask",
+				"--shell",
+				"xonsh",
+				"--status",
+				"1",
+				"--last",
+				"false",
+				"--",
+				" what's in *.rs:"
+			]],
+			"{output:?}"
+		);
+		assert!(output.contains("TAKEN_42"), "the command taken did not run:\n{output:?}");
+		assert!(
+			output.contains("\x1b]133;C;cmdline_url=%3F%20what%27s%20in%20%2A.rs%3A\x07"),
+			"the line is not marked as the command it stands for:\n{output:?}"
+		);
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
 	}

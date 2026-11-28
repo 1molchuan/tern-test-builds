@@ -1,10 +1,11 @@
 //! `tern ask [--model M] [--thinking LEVEL] [QUESTION…]`: asks omp at the
 //! shell prompt, in the pane it runs in ([`stencil_ask`]).
 //!
-//! The shell integration runs it for a line that starts with `?`
-//! (`crates/term/shell/zsh/tern-ask`), adding what the prompt knows:
-//! `--shell`, `--last` (the last command), `--status` (its exit status) and
-//! `--out FILE`, where a command the user takes goes for the next prompt.
+//! The shell integration runs it for a line that starts with `?` (in
+//! nushell, for `?` at an empty prompt; `crates/term/shell`), adding what the
+//! prompt knows: `--shell`, `--last` (the last command), `--status` (its exit
+//! status) and `--out FILE`, where a command the user takes goes for the next
+//! prompt.
 //! The model and thinking level are `--model` and `--thinking`, else
 //! `TERN_ASK_MODEL` and `TERN_ASK_THINKING`, else `@smol` and `low`.
 //!

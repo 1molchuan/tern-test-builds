@@ -141,16 +141,15 @@ fn step(step: &Step) -> ui::Tool<Msg> {
 /// A proposal: its sentence for a head, the command for a body, and Use or
 /// the verdict at the head's end.
 fn proposal(proposal: &Proposal, shell: Option<&str>) -> ui::Card<Msg> {
+	let mut code = ui::code(proposal.command.as_str()).key("code").wrap(true);
+	if let Some(grammar) = grammar(shell) {
+		code = code.lang(grammar);
+	}
 	let card = ui::card()
 		.role("ask.proposal")
 		.icon("terminal")
 		.head(proposal.why.as_str())
-		.child(
-			ui::code(proposal.command.as_str())
-				.key("code")
-				.lang(shell.unwrap_or("sh"))
-				.wrap(true),
-		);
+		.child(code);
 	let verdict = |text: &str, tone: &str| ui::badge(text).key("end").tone(tone);
 	match proposal.state {
 		Verdict::Open => card.selected(true).end(
@@ -164,6 +163,17 @@ fn proposal(proposal: &Proposal, shell: Option<&str>) -> ui::Card<Msg> {
 		Verdict::Used => card.tone("success").end(verdict("Used", "success")),
 		Verdict::Revised => card.tone("muted").end(verdict("Revised", "muted")),
 		Verdict::Dismissed => card.tone("muted").end(verdict("Dismissed", "muted")),
+	}
+}
+
+/// The grammar a command for `shell` (`tern ask --shell`) is highlighted in:
+/// sh's for the POSIX-like shells, none for nushell, which has none here.
+fn grammar(shell: Option<&str>) -> Option<&'static str> {
+	match shell {
+		Some("powershell") => Some("powershell"),
+		Some("xonsh") => Some("python"),
+		Some("nushell") => None,
+		_ => Some("sh"),
 	}
 }
 

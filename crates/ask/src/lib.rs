@@ -1,10 +1,11 @@
 //! `tern ask`: a question at the shell prompt, answered by omp in the pane.
 //!
-//! Tern's zsh integration runs it for a line that starts with `?`
-//! (`crates/term/shell/zsh/tern-ask`), as the command that line stands for:
-//! the rest of the line is the question ([`Request::question`]), and a
-//! command the user takes from the answer becomes the next prompt's line
-//! (written to [`Request::out`], which the shell reads).
+//! Tern's shell integration runs it for a line that starts with `?`
+//! (`crates/term/shell`), as the command that line stands for: the rest of
+//! the line is the question ([`Request::question`]), and a command the user
+//! takes from the answer becomes the next prompt's line (written to
+//! [`Request::out`], which the shell reads). An empty question (nushell's
+//! `?` at an empty prompt) is asked for in the pane.
 //!
 //! omp runs in RPC mode (`omp`) on a fast model ([`MODEL`] with [`THINKING`]
 //! thinking unless the request says otherwise), with read-only file tools and

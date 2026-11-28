@@ -38,7 +38,8 @@
 # `tern`'s command line completes through the Tern that started the shell,
 # which names itself in TERN_EXE: the integration wraps nu's external
 # completer (`$env.config.completions.external.completer`), handing every
-# other command to the one the user set.
+# other command to the one the user set; and `?` at an empty prompt asks omp
+# through it (a key binding: see below).
 #
 # Needs nushell 0.103 or later.
 #
@@ -175,6 +176,11 @@ do --env {
 		hinted: []
 		# One-time file holding OSC 7577 resume argv lines.
 		resume_file: $resume_file
+		# The last command line run, which a question may be about.
+		last: ""
+		# What `?` at an empty prompt runs (below), when Tern's executable is
+		# known.
+		ask: null
 	}
 
 	# Takes the prompt variables: one that isn't the integration's was set
@@ -410,11 +416,16 @@ do --env {
 		if $cursor { do $emit "\e[5 q" }
 	}
 
+	# The command a `?` runs at an empty prompt (below). nu runs the hooks
+	# around it as around a command line: it is not one.
+	let ask_command = "do $env.__tern.ask"
+
 	# Last of the hooks before a command line runs, right before its output.
 	let execute = {||
 		let line = (commandline)
-		if ($line | str trim | is-empty) { return }
+		if ($line | str trim | is-empty) or $line == $ask_command { return }
 		$env.__tern.ran = true
+		$env.__tern.last = $line
 		if $marks {
 			do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
 		}
@@ -500,6 +511,45 @@ do --env {
 			{|token, place, buffer| do $complete {token: $token, place: $place, buffer: $buffer} }
 		} else {
 			{|spans| do $complete {token: null, place: {command: $spans}, buffer: null} }
+		}
+
+		# `?` at an empty prompt asks omp (`tern ask`, see crates/tern/src/ask.rs),
+		# which asks for the question in the pane; anywhere else it is typed. The
+		# exchange is output under the prompt, between the marks of a command's
+		# start and end, and a command the user takes from the answer becomes
+		# the line of the prompt nu draws after it. omp hears the last command
+		# and the status it left. nu checks Enter's line for unclosed quotes
+		# before any hook sees it, so a `?` typed ahead of a question (`? what's
+		# this`) could not reach one.
+		$env.__tern.ask = {||
+			if not ((commandline) | str trim | is-empty) {
+				commandline edit --insert "?"
+				return
+			}
+			let status = ($env.LAST_EXIT_CODE? | default 0)
+			let out = (mktemp -t tern-ask.XXXXXX)
+			mut args = [ask --shell nushell --status $status --out $out]
+			if ($env.__tern.last | is-not-empty) { $args = ($args | append [--last $env.__tern.last]) }
+			if $marks { do $emit "\e]133;C;cmdline_url=%3F\a" }
+			try { ^$tern_exe ...$args -- "" } catch { }
+			let code = ($env.LAST_EXIT_CODE? | default 0)
+			if $marks { do $emit $"\e]133;D;($code)\a" }
+			let taken = (try { open --raw $out | decode utf-8 } catch { "" })
+			rm -f $out
+			commandline edit --replace $taken
+		}
+		let keys = ($env.config.keybindings? | default [])
+		if not ($keys | any {|key| ($key.keycode? | default "") == "char_?" }) {
+			# Shifted where the keyboard protocol reports Shift.
+			$env.config.keybindings = ($keys | append ([none shift] | each {|modifier|
+				{
+					name: tern_ask
+					modifier: $modifier
+					keycode: "char_?"
+					mode: [emacs vi_insert]
+					event: {send: executehostcommand, cmd: $ask_command}
+				}
+			}))
 		}
 	}
 }

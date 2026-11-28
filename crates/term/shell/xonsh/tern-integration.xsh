@@ -19,7 +19,8 @@
 # carries the terminal's terminfo entry to the host (see ../ssh/ssh.sh),
 # unless the user's run control files define one; Windows has no sh to run it.
 # `tern`'s command line completes through the Tern that started the shell,
-# which names itself in TERN_EXE.
+# which names itself in TERN_EXE, and a line that starts with `?` asks omp
+# through it.
 #
 # readline needs the prompt's end mark in $PROMPT, where it is only while the
 # prompt is up: xonsh exports every variable set, and a zsh started from xonsh
@@ -280,10 +281,19 @@ def _ksi_setup(rc_file, ctx):
 				hooked.append(app)
 			drawn[:] = [True]
 
+	# The `?` lines run as calls (below), each source to its line; and the last
+	# other command line, which a question may be about.
+	asked = {}
+	last = [""]
+
 	@events.on_precommand
 	def _ksi_precommand(cmd="", **_):
 		_ksi_unmark_prompt()
 		line = str(cmd).rstrip("\n")
+		if line in asked:
+			line = asked[line]
+		else:
+			last[0] = line
 		if marks:
 			emit(command_mark(line))
 		for name, value in hints(line):
@@ -316,6 +326,76 @@ def _ksi_setup(rc_file, ctx):
 		for cli in ("claude", "codex", "copilot"):
 			if cli not in XSH.aliases:
 				XSH.aliases[cli] = [tern, "acp", f"--typed={cli}"]
+
+	# A line that starts with `?` asks omp instead of running (`tern ask`, see
+	# crates/tern/src/ask.rs): xonsh runs it as a call of `_tern_ask`, which the
+	# marks report as the line typed, so the exchange is its output, and a
+	# command the user takes from the answer is the next prompt's line
+	# ($XONSH_PROMPT_NEXT_CMD with prompt_toolkit; readline types a queued line
+	# that has no newline). Enter takes such a line whatever it ends with. omp
+	# hears the last command and the status it left.
+	ask_exe = str(env.get("TERN_EXE", ""))
+	if ask_exe:
+		import tempfile
+
+		def question(text):
+			text = text.strip("\n")
+			return text.lstrip().startswith("?") and "\n" not in text
+
+		def ask(line):
+			fd, out = tempfile.mkstemp(prefix="tern-ask.")
+			os.close(fd)
+			status = env.get("LAST_RETURN_CODE", 0) or 0
+			args = [ask_exe, "ask", "--shell", "xonsh", "--status", str(status), "--out", out]
+			if last[0]:
+				args += ["--last", last[0]]
+			args += ["--", line.lstrip()[1:]]
+			try:
+				ret = subprocess.call(args)
+			except OSError:
+				ret = 127
+			try:
+				with open(out, encoding="utf-8") as handle:
+					taken = handle.read()
+			except OSError:
+				taken = ""
+			try:
+				os.unlink(out)
+			except OSError:
+				pass
+			if taken:
+				shell = getattr(XSH.shell, "shell", None)
+				if hasattr(shell, "cmdqueue"):
+					shell.cmdqueue.append(taken.rstrip("\n"))
+				else:
+					env["XONSH_PROMPT_NEXT_CMD"] = taken
+			if XSH.history is not None:
+				XSH.history.last_cmd_rtn = ret
+
+		XSH.ctx["_tern_ask"] = ask
+
+		# Also asked whether Enter's line is complete: the answer is the same.
+		@events.on_transform_command
+		def _ksi_ask_transform(cmd, **_):
+			line = str(cmd).rstrip("\n")
+			if not question(line):
+				return cmd
+			src = "_tern_ask(%r)" % line
+			asked[src] = line
+			return src + "\n"
+
+		@events.on_ptk_create
+		def _ksi_ask_keys(bindings, **_):
+			from prompt_toolkit.application.current import get_app
+			from prompt_toolkit.filters import Condition
+			from prompt_toolkit.keys import Keys
+
+			typed = Condition(lambda: question(get_app().current_buffer.text))
+
+			@bindings.add(Keys.ControlJ, filter=typed)
+			@bindings.add(Keys.ControlM, filter=typed)
+			def _ksi_ask_enter(event):
+				event.current_buffer.validate_and_handle()
 
 	# `tern`'s command line completes through the Tern that started this
 	# shell: `$TERN_EXE __complete WORD…` (protocol:

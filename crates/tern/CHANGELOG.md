@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Ask omp from the prompt**: in zsh, a line starting with `?` asks omp; it answers, asks back, or proposes a command that Enter puts on your next prompt
+- **Ask omp from the prompt**: a line starting with `?` asks omp (zsh, bash, fish, PowerShell, xonsh; in nushell, `?` at an empty prompt); it answers, asks back, or proposes a command that Enter puts on your next prompt
 - Place new blocks setting (Settings › General › Tabs and splits): new blocks open always to the right, always below, or where they fit
 - Plugins can leave Copy out of a context menu with `{ id = "copy", hidden = true }` in `actions.menu`; any menu item with `hidden = true` is left out
 

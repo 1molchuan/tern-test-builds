@@ -21,7 +21,8 @@
 #
 # `tern`'s command line completes through the Tern that started the shell,
 # which names itself in TERN_EXE: see ../vendor_completions.d/tern.fish, which
-# fish found on XDG_DATA_DIRS as it started.
+# fish found on XDG_DATA_DIRS as it started. A line that starts with `?` asks
+# omp through it: see ../tern-ask.fish.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the prompt drawn
@@ -332,5 +333,7 @@ if test -n "$npp_style"; and not contains -- no-prompt-mark $npp_flags
 	source (status dirname)/../native-prompt.fish "$npp_style" "$npp_columns" "$npp_env" "$npp_file"
 end
 
+# A line that starts with `?` asks omp: see ../tern-ask.fish.
+test -n "$TERN_EXE"; and source (status dirname)/../tern-ask.fish
 # Tab opens Tern's native completion list: see ../tern-complete.fish.
 test "$TERN_COMPLETE" = 1; and source (status dirname)/../tern-complete.fish

@@ -41,13 +41,14 @@ Every integrated shell reports, besides the marks:
 
 It also wraps `ssh` to carry Tern's terminfo entry to the host, and, while
 agent CLIs open as ACP chats, `claude`, `codex` and `copilot`. `tern`'s own
-command line completes through the Tern that started the shell. In zsh, a
-line that starts with `?` asks omp ([below](#asking-omp-with-)).
+command line completes through the Tern that started the shell. A line
+that starts with `?` asks omp ([below](#asking-omp-with-)).
 
 ### Asking omp with `?`
 
-In zsh, a line that starts with `?` is a question for omp rather than a
-command: `? find the biggest files here`, `? why did that fail`. Enter
+In zsh, bash (4.4 or later), fish, PowerShell and xonsh, a line that
+starts with `?` is a question for omp rather than a command:
+`? find the biggest files here`, `? why did that fail`. Enter
 leaves the line on screen as you typed it and runs nothing; the answer
 comes as that line's output, in the pane:
 
@@ -60,7 +61,9 @@ comes as that line's output, in the pane:
   edit; type what to change instead and Enter, and omp proposes again.
   Escape leaves without it.
 
-`?` alone asks for the question in the pane. omp sees the directory, the
+`?` alone asks for the question in the pane. In nushell, `?` at an empty
+prompt does that; elsewhere in a line it types a `?`. cmd has no line
+editor to take the `?` from. omp sees the directory, the
 shell, and the last command you ran with its exit status; it may read and
 search files there, but runs nothing. It uses the `@smol` model with low
 thinking: set `TERN_ASK_MODEL` and `TERN_ASK_THINKING` to change them. The

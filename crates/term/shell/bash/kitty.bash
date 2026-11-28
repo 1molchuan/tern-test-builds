@@ -20,7 +20,8 @@
 # host (see ../ssh/ssh.sh), unless the startup files defined one.
 #
 # `tern`'s command line completes through the Tern that started the shell,
-# which names itself in TERN_EXE (see _ksi_tern).
+# which names itself in TERN_EXE (see _ksi_tern), and a line that starts with
+# `?` asks omp through it (see tern-ask.bash).
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> (with the width of a
@@ -781,6 +782,9 @@ if [[ -n ${TERN_EXE-} ]] && ! builtin complete -p tern > /dev/null 2>&1; then
 	builtin complete -F _ksi_tern tern
 fi
 
+# A line that starts with `?` asks omp: see tern-ask.bash, next to this file.
+[[ -z ${TERN_EXE-} || ! -r ${BASH_SOURCE[0]%/*}/tern-ask.bash ]] ||
+	builtin source "${BASH_SOURCE[0]%/*}/tern-ask.bash"
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this
 # file. It edits the line readline holds, which a key's command can from bash 4
 # on: an older bash (macOS's is 3.2) keeps its own completion.

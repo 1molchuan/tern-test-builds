@@ -28,7 +28,8 @@
 # entry (TERMINFO unset, the entry gone from it).
 #
 # `tern`'s command line completes through the Tern that started the session,
-# which names itself in TERN_EXE.
+# which names itself in TERN_EXE, and a line that starts with `?` asks omp
+# through it.
 #
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the shell report
@@ -245,6 +246,83 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 			} catch {}
 		}
 		$line
+	}
+}
+
+# A line that starts with `?` asks omp instead of running (`tern ask`, see
+# crates/tern/src/ask.rs). Enter on it runs nothing: the line stays on screen
+# as typed and goes to history, the exchange follows as its output, between
+# the marks of a command's start and end, and PSReadLine draws a new prompt
+# under it whose line is the command the user took from the answer, if any.
+# omp hears the last command and the status it left. Enter is taken over only
+# while it runs AcceptLine or ValidateAndAcceptLine, which any other line
+# still goes to.
+function global:__ksi_ask([string] $line) {
+	Set-StrictMode -Off
+	$readline = [Microsoft.PowerShell.PSConsoleReadLine]
+	$readline::AddToHistory($line)
+	$readline::SetCursorPosition($line.Length)
+	$last = (Get-History -Count 1).CommandLine
+	$out = [System.IO.Path]::GetTempFileName()
+	$head = "`r`n"
+	if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
+	[Console]::Write($head + (__ksi_title $line))
+	$argv = @('ask', '--shell', 'powershell', '--status', "$($global:__ksi.status)", '--out', $out)
+	if ($last) { $argv += @('--last', $last) }
+	$argv += @('--', ($line -replace '^\s*\?', ''))
+	# Not `&`: from a key handler, PowerShell would collect its output and the
+	# terminal would never reach it.
+	$start = [System.Diagnostics.ProcessStartInfo]::new($env:TERN_EXE)
+	$start.UseShellExecute = $false
+	if ($null -ne $start.ArgumentList) {
+		foreach ($arg in $argv) { $start.ArgumentList.Add($arg) }
+	} else {
+		# .NET Framework (Windows PowerShell) takes one command line.
+		$start.Arguments = ($argv | ForEach-Object {
+			'"' + ($_ -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+		}) -join ' '
+	}
+	$code = 1
+	try {
+		$process = [System.Diagnostics.Process]::Start($start)
+		$process.WaitForExit()
+		$code = $process.ExitCode
+	} catch {}
+	$tail = ''
+	if ($global:__ksi.marks) { $tail += __ksi_osc "133;D;$code" }
+	$tail += __ksi_title $executionContext.SessionState.Path.CurrentLocation.Path
+	# The native prompt's next bar: the one the `?` line showed stays there.
+	if ($global:__npp) {
+		$status = $global:__ksi.status
+		$global:__ksi.status = $code
+		$tail += __npp_state $false $null
+		$global:__ksi.status = $status
+	}
+	[Console]::Write($tail)
+	$taken = ''
+	try { $taken = [System.IO.File]::ReadAllText($out) } catch {}
+	Remove-Item -LiteralPath $out -ErrorAction Ignore
+	$readline::InvokePrompt($null, [Console]::CursorTop)
+	$readline::Replace(0, $line.Length, $taken)
+}
+
+if ($env:TERN_EXE -and (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue)) {
+	$global:__ksi.accept = (Get-PSReadLineKeyHandler -Chord Enter -ErrorAction Ignore | Select-Object -First 1).Function
+	if ($global:__ksi.accept -in 'AcceptLine', 'ValidateAndAcceptLine') {
+		Set-PSReadLineKeyHandler -Chord Enter -BriefDescription TernAsk `
+			-Description 'Asks omp a line that starts with ?, accepts any other' -ScriptBlock {
+			param($key, $arg)
+			$line = $null
+			$cursor = $null
+			[Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref] $line, [ref] $cursor)
+			if ($line -match '^\s*\?') {
+				__ksi_ask $line
+			} elseif ($global:__ksi.accept -eq 'ValidateAndAcceptLine') {
+				[Microsoft.PowerShell.PSConsoleReadLine]::ValidateAndAcceptLine($key, $arg)
+			} else {
+				[Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine($key, $arg)
+			}
+		}
 	}
 }
 
