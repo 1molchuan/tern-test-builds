@@ -1,9 +1,0 @@
-# An Android phone: the phone shell over the gesture bar, with Reduce Transparency on as Tern for
-# Android always has it (opaque sheets, bars and menus, no backdrop blur). Needs a build with the
-# `reduce-transparency` feature; every scenario plays it first, after its leading `size` commands:
-#
-#   cargo run -p stencil-tern --features reduce-transparency -- audit --size 390x844@3 \
-#     --prelude crates/tern/audit/android.txt [SCENARIO…]
-phone
-home-indicator 34
-reduce-transparency on

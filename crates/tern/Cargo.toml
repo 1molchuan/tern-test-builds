@@ -233,12 +233,6 @@ cloud = []
 # (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
 # interpret plugins and skip compiling it.
 luau-jit = ["stencil-plugins/luau-jit"]
-# Android's look on any target, to shoot it: the scenario command
-# `reduce-transparency on|off` and the `prefers-reduced-transparency` rules
-# it turns on (`styles/themes.css`), e.g. with `audit/android.txt` as the
-# prelude. Android builds always have it (above); desktop ones leave it out,
-# so the system's setting never turns their glass opaque.
-reduce-transparency = ["stencil-window/reduce-transparency", "stencil-harness/reduce-transparency"]
 
 [dev-dependencies]
 tempfile.workspace = true
