@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Scrolling through long omp chats with lots of tool calls is smoother
+- With Fold tool calls on, every tool call of an omp answer folds under its one "Worked for …" row, instead of some staying outside it or starting a second row
 - omp's composer bar keeps the session cost and the folder in a narrow pane; its other facts make room first
 - In an omp pane you aren't typing in, the session cost no longer sits above the chat's name and the microphone in the folded composer
 - omp no longer slows to one update every 5 seconds after its window was covered, minimized or moved to another Space

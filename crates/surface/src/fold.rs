@@ -2,7 +2,8 @@
 //!
 //! Consecutive `main` blocks that are the agent's work — tool calls and
 //! thinking-only replies, with the notes that follow a tool (chat part
-//! `note`, omp's Spotlight notices and usage lines) — under one
+//! `note`, omp's Spotlight notices and usage lines) and the empty replies of
+//! requests that only called tools — under one
 //! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
 //! answer reads as a conversation. The duration sums the blocks' `took` (a
 //! tool's, or a thought's on its thinking section), none when no block has
@@ -85,8 +86,9 @@ enum What {
 	Tool(String),
 	/// This many thoughts.
 	Thoughts(usize),
-	/// A note on the block before it (a Spotlight notice, a usage line): it
-	/// goes with its run, adding nothing to the label or the count.
+	/// A note on the block before it (a Spotlight notice, a usage line) or a
+	/// reply holding nothing ([`empty_reply`]): it goes with its run, adding
+	/// nothing to the label or the count.
 	Note,
 }
 
@@ -271,7 +273,9 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut cur: Vec<(String, Work)> = Vec::new();
 	for (i, id) in kids.iter().enumerate() {
 		let node = doc.get(id);
-		let note = || node.is_some_and(|n| part::chat(n) == Some(Chat::Note) || usage(doc, n));
+		let note = || {
+			node.is_some_and(|n| part::chat(n) == Some(Chat::Note) || usage(doc, n) || empty_reply(n))
+		};
 		match node.and_then(|n| work(doc, n)) {
 			Some(w) => cur.push(((**id).to_owned(), w)),
 			None if !cur.is_empty() && note() => {
@@ -295,6 +299,13 @@ fn usage(doc: &Document, block: &Node) -> bool {
 			.children(block)
 			.next()
 			.is_some_and(|row| Props(row.props()).str("role") == Some("omp.usage.turn"))
+}
+
+/// Whether `block` is a reply holding nothing: omp sends one for every
+/// request, and a request that only called tools leaves it empty between
+/// their cards. It shows nothing, so it must not split the run around it.
+fn empty_reply(block: &Node) -> bool {
+	part::chat(block) == Some(Chat::Reply) && block.children().is_empty()
 }
 
 /// Ends the run in `cur`, keeping it when it has two work blocks or more

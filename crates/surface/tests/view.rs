@@ -11225,6 +11225,38 @@ fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	}
 }
 
+#[test]
+fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let reply = |id: &str, kids: Value| json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": kids});
+	let tool = |id: &str| json!({"id": id, "k": "tool", "p": {"role": "omp.tool.bash", "title": "Bash", "status": "done"}});
+	let thought = json!([{"id": "r0.k0", "k": "section", "p": {"role": "omp.thinking",
+		"head": "r0.k0/head", "collapsible": true, "collapsed": true}, "c": [
+		{"id": "r0.k0/head", "k": "text", "p": {"text": "Thought"}},
+		{"id": "r0.k0/body", "k": "md", "p": {"text": "Reasoning."}},
+	]}]);
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		reply("r0", thought),
+		tool("t0"),
+		reply("r1", json!([])),
+		tool("t1"),
+		reply("r2", json!([])),
+		tool("t2"),
+		reply("a", json!([{"id": "a.md", "k": "md", "p": {"text": "Because."}}])),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "an empty reply splits no run");
+	let label = pane.child_text(heads[0], "sf-work-label");
+	assert_eq!(label, "Worked · Bash ×3 · 1 thought", "empty replies add nothing");
+	let ui = &pane.app.ui;
+	for id in ["r0", "t0", "r1", "t1", "r2", "t2"] {
+		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} folds with its run");
+	}
+	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
+}
+
 /// A pane drawing `code` node `src`: `n` numbered lines with `props` over
 /// them.
 fn code_pane(n: usize, props: &Value) -> Pane {
