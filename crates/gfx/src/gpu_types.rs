@@ -30,6 +30,22 @@ pub mod kind {
 	pub const GLYPH_COLOR_EFFECT: u32 = 9;
 	/// Binned retained path fill or expanded stroke.
 	pub const PATH: u32 = 10;
+
+	/// The bits of [`Prim::kind`](super::Prim::kind) naming the kind. The
+	/// bits above carry the corner exponent of the prim's `rect`/`r0`/`r1`
+	/// ([`corners`]) for the kinds that draw a rounded rect (`RRECT`,
+	/// `SHADOW`, `IMAGE`); zero there is round.
+	pub const BITS: u32 = 0xffff;
+
+	/// Fixed-point steps per unit of the exponent above 2 in the high bits.
+	const EXPONENT_STEPS: f32 = 8192.0;
+
+	/// `kind` with the drawn corner exponent `n` (2..=8) in its high bits;
+	/// `prim_exponent` in `prim.wgsl` reads it back.
+	pub fn corners(kind: u32, n: f32) -> u32 {
+		let code = ((n - 2.0).clamp(0.0, 6.0) * EXPONENT_STEPS).round() as u32;
+		kind | (code << 16)
+	}
 }
 
 /// Filter pass modes understood by `fs_filter`.
@@ -59,6 +75,12 @@ pub mod fmode {
 	/// A registered filter's pass ([`crate::Filter::Custom`]), drawn by its
 	/// own pipeline; `fs_filter` has no case for it.
 	pub const CUSTOM: u32 = 19;
+	/// Backdrop statistics of a source region into two texels of a sense row
+	/// ([`crate::sense`]).
+	pub const SENSE: u32 = 20;
+	/// Vibrant ink ([`crate::Vibrancy`]): the source's alpha times the
+	/// biased backdrop read from the auxiliary texture.
+	pub const VIBRANT: u32 = 21;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte
@@ -97,7 +119,8 @@ pub struct Prim {
 	pub p1:    [f32; 4],
 	/// Solid color.
 	pub color: PremulRgba,
-	/// One of [`kind`].
+	/// One of [`kind`], with the corner exponent in the high bits for the
+	/// rounded-rect kinds ([`kind::corners`]).
 	pub kind:  u32,
 	/// Data index of a gradient, or [`NONE`] for `color`.
 	pub paint: u32,
@@ -121,7 +144,8 @@ pub struct Comp {
 	pub src:    Rect,
 	/// Coverage shape (local); `w <= 0` means none.
 	pub shape:  Rect,
-	/// Shape radii tl.xy, tr.xy (or a shape-set sample index and clip).
+	/// Shape radii tl.xy, tr.xy, round (or a shape-set sample index and
+	/// clip: superellipse corners take that form).
 	pub sr0:    [f32; 4],
 	/// Shape radii br.xy, bl.xy.
 	pub sr1:    [f32; 4],

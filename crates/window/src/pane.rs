@@ -46,6 +46,9 @@ pub trait Pane {
 	fn render_options(&mut self) -> RenderOptions;
 	/// Document time (ms) of the earliest pending timer.
 	fn next_timer_due(&mut self) -> Option<f64>;
+	/// Document time (ms) of the earliest app or input deadline, leaving out
+	/// motion samples ([`Ui::next_app_timer_due`]).
+	fn next_app_timer_due(&mut self) -> Option<f64>;
 	/// [`Doc::menus`].
 	fn menus(&mut self) -> Option<&mut Menus>;
 	/// [`Doc::menu_action`].
@@ -125,6 +128,10 @@ impl<D: Doc> Pane for D {
 
 	fn next_timer_due(&mut self) -> Option<f64> {
 		self.ui().next_timer_due()
+	}
+
+	fn next_app_timer_due(&mut self) -> Option<f64> {
+		self.ui().next_app_timer_due()
 	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {

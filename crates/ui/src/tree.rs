@@ -338,14 +338,22 @@ impl From<usize> for AttrValue {
 	}
 }
 
-/// Interaction state flags that `:hover`, `:active`, `:focus`, `:focus-visible`
-/// and `:focus-within` match against. Maintained by [`crate::input`].
+/// State flags that `:hover`, `:active`, `:focus`, `:focus-visible` and
+/// `:focus-within` match against, maintained by [`crate::input`], and
+/// `:-stencil-backdrop-dark` / `-light` / `-busy`, maintained by
+/// [`crate::sense`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElementState(u8);
 
 impl ElementState {
 	/// Primary button is pressed on the element or a descendant.
 	pub const ACTIVE: Self = Self(1 << 1);
+	/// The element senses its backdrop and finds it busy (text or detail).
+	pub const BACKDROP_BUSY: Self = Self(1 << 6);
+	/// The element senses its backdrop and finds it dark.
+	pub const BACKDROP_DARK: Self = Self(1 << 5);
+	/// The element senses its backdrop and finds it light.
+	pub const BACKDROP_LIGHT: Self = Self(1 << 7);
 	/// The element has keyboard focus.
 	pub const FOCUS: Self = Self(1 << 2);
 	/// Focus should show a ring (keyboard-initiated focus, or any focused text
@@ -816,6 +824,9 @@ pub struct Document {
 	pub now: f64,
 	/// Frames advanced so far ([`Document::frame_count`]).
 	pub(crate) frames: u64,
+	/// Backdrop sensing: where sensing layers' statistics arrive
+	/// ([`crate::sense`]).
+	pub(crate) senses: crate::sense::Senses,
 	/// The earliest frame explicitly requested, by the app or the engine.
 	pub(crate) wake: Option<f64>,
 	/// Those requests that may need app work, each until its time comes: an
@@ -926,6 +937,7 @@ impl Document {
 			host: crate::HostConfig::default(),
 			now: 0.0,
 			frames: 0,
+			senses: crate::sense::Senses::default(),
 			wake: None,
 			app_wakes: SmallVec::new(),
 			occluded: false,
@@ -1850,6 +1862,7 @@ impl Document {
 		self.paint.invalidate_promotion();
 		self.visibility_moved(id);
 		crate::anchor::scrolled(self, id);
+		crate::anim::scroll_timeline::scrolled(self);
 		self.input.moved_inside(id);
 		let nodes = self.nodes.len();
 		self.a11y.record(id, a11y::Change::Geometry, nodes);

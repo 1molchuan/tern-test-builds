@@ -14,6 +14,7 @@ impl<A: Harness> Session<A> {
 	pub(super) fn input(&mut self, event: InputEvent) -> bool {
 		self.poll_wakes();
 		self.clock.input_at = self.clock.now;
+		self.clock.trigger = self.clock.doc_now;
 		self.docs[self.target].slot.frame_state.invalidate();
 		self.apply_pace();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
@@ -181,6 +182,7 @@ impl<A: Harness> Session<A> {
 	/// Renders the target and writes `<name><suffix>.png` plus its layout
 	/// dump.
 	pub(super) fn shot(&mut self, name: &str) -> Result<Value, String> {
+		self.settle_motion();
 		self.frame();
 		let start = Instant::now();
 		let now = self.clock.now;

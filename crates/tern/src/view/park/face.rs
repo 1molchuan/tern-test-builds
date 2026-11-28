@@ -196,7 +196,8 @@ fn cover(face: &Cover, scene: &mut gfx::Scene, rect: gfx::Rect) {
 	let x = rect.x - left_shown(size, face.left, rect.w / k) * k;
 	let y = rect.y - top_shown(size, end, rect.h / k) * k;
 	scene.push_clip(rect, gfx::Radii::ZERO);
-	scene.fragment(gfx::Rect::from_origin_size(Vec2::new(x, y), size * k), &face.fragment);
+	let at = Vec2::new(x, y) + face.fragment.origin * k;
+	scene.fragment(gfx::Rect::from_origin_size(at, size * k), &face.fragment);
 	scene.pop_clip();
 }
 

@@ -409,6 +409,7 @@ impl Document {
 	pub fn advance_frame(&mut self, now_ms: f64) -> bool {
 		self.frames += 1;
 		self.set_time(now_ms);
+		crate::sense::update(self);
 		crate::paint::wake_due(self);
 		anim::tick(self);
 		crate::extension::tick(self);
@@ -544,14 +545,24 @@ impl Document {
 				}
 				crate::anchor::adjust(self);
 			}
+			// Scroll-driven animations follow the scroll positions and the
+			// scroll ranges as laid out; what they moved restyles this round.
+			let linked = anim::scroll_timeline::sync(self) && self.styles.dirty;
 			if !self.visibility.pending() {
-				break;
+				if !linked {
+					break;
+				}
+				if round + 1 == FLUSH_ROUNDS {
+					let now = self.now;
+					self.wake_at(now);
+				}
+				continue;
 			}
 			let changed = crate::visibility::check(self);
 			// Recording a measured extent can move a keyed anchor without
 			// changing padding or requiring another layout.
 			crate::anchor::adjust(self);
-			if !changed && !self.visibility.pending() {
+			if !changed && !linked && !self.anim.scroll_due && !self.visibility.pending() {
 				break;
 			}
 			if round + 1 == FLUSH_ROUNDS {
@@ -567,7 +578,7 @@ impl Document {
 	/// A pending relevance or window check ([`crate::visibility`]) does not
 	/// count: positions read now are current, and the next flush checks.
 	pub const fn needs_flush(&self) -> bool {
-		self.styles.dirty || self.layout.dirty
+		self.styles.dirty || self.layout.dirty || self.anim.scroll_due
 	}
 
 	/// Completed display-list builds; content preparers use this to defer

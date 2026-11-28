@@ -5,6 +5,7 @@ use super::*;
 impl<A: Harness> Session<A> {
 	/// Runs a world command and its settle.
 	pub(super) fn world(&mut self, world: &A::World) -> Result<(), ExecError> {
+		self.clock.trigger = self.clock.doc_now;
 		loop {
 			// Counted as input: the UI actions these hooks stand for are.
 			let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
@@ -180,7 +181,7 @@ impl<A: Harness> Session<A> {
 			{
 				next = next.min(due);
 			}
-			if !self.clock.frozen {
+			if !self.clock.frozen || self.clock.holding {
 				self.clock.doc_now += next - self.clock.now;
 			}
 			self.clock.now = next;
@@ -238,6 +239,173 @@ impl<A: Harness> Session<A> {
 				return more;
 			}
 		}
+	}
+
+	/// Advances the app clock, the document clocks and their timers by `ms`
+	/// under the stopped timeline (`advance`, `motion-at`): the app ticks and
+	/// its timers fire as time passes while every document's style motion
+	/// holds still ([`Self::doc_time`]).
+	pub(super) fn advance_held(&mut self, ms: f64) -> bool {
+		self.clock.holding = true;
+		let more = self.advance(ms);
+		self.clock.holding = false;
+		more
+	}
+
+	/// Before a `shot` while the timeline runs: lets the motion under way
+	/// finish, as a wait for background work lets the work finish. Virtual
+	/// time advances a display frame at a time (at least one, as a window
+	/// draws after input) while any of these holds:
+	/// - a document has a finite CSS transition or CSS or WAAPI animation
+	///   ([`stencil_ui::Document::finishing_motion`]: kit `glide`, the
+	///   `.closing` exits of `motion::leave`) that ends within [`SETTLE_MS`] of
+	///   the shot; one under way at the shot that ends later (a hint fading in
+	///   after seconds) is shot as it stands;
+	/// - an app timer comes due within [`SETTLE_TIMER_MS`] after the motion
+	///   waited for ends, or after the settle began: the timer ending an exit. A
+	///   periodic timer re-arming later is not chased;
+	/// - the main document's tick asks for more frames (the app's own motion),
+	///   an element extension is in motion (an island morph:
+	///   [`stencil_ui::Document::extension_motion`]) or a painter asked for the
+	///   next frame in the last paint ([`stencil_ui::PaintCx::request_frame`]: a
+	///   figure's pen), for at most [`SETTLE_TICK_MS`]; an endless one (a
+	///   spinner asking every frame) costs that bound.
+	///
+	/// Each settle frame paints and renders the documents that need it, as
+	/// a window's frames do: motion that starts from what a frame drew (an
+	/// island budding out of the composer it stands on) starts then, not at
+	/// the shot.
+	///
+	/// Endless animations don't hold it. Motion that starts while it settles
+	/// and runs past [`SETTLE_MS`] (one effect starting another) is warned of
+	/// and shot as it stands. A stopped timeline (`freeze-anims`,
+	/// `motion-at`) shoots the exact frame it holds.
+	pub(super) fn settle_motion(&mut self) {
+		if self.clock.frozen || (self.target == 0 && self.clock.main.frozen()) {
+			return;
+		}
+		let mut settle = Settling {
+			deadlines: (0..self.docs.len())
+				.map(|i| self.time_of(i) + SETTLE_MS)
+				.collect(),
+			ends:      (0..self.docs.len()).map(|i| self.time_of(i)).collect(),
+			long:      Vec::new(),
+			first:     true,
+		};
+		let start = self.clock.now;
+		self.paint_shown();
+		self.advance(FRAME_MS);
+		loop {
+			self.paint_shown();
+			let waited = self.clock.now - start;
+			let moving = self.motion_under_way(&mut settle);
+			let busy = !moving.motion.is_empty()
+				|| moving.timer
+				|| (moving.ticking && waited < SETTLE_TICK_MS);
+			if !busy || waited >= SETTLE_MS {
+				tracing::debug!(
+					waited_ms = waited,
+					ticking = %moving.why.join(", "),
+					timer = moving.timer,
+					"shot: settled"
+				);
+				if !moving.late.is_empty() {
+					tracing::warn!(
+						waited_ms = waited,
+						moving = %moving.late.join(", "),
+						"shot: motion did not settle; shot as it stands"
+					);
+				}
+				return;
+			}
+			self.advance(FRAME_MS);
+		}
+	}
+
+	/// Paints and renders (offscreen, nothing read back) every shown
+	/// document that needs it, as a window's frame draws it, for
+	/// [`Self::settle_motion`]: what a frame's paint or render feeds back
+	/// (a backdrop sense restyling, a bridge host appearing) lands while it
+	/// settles, as in a window, not only once the shot renders.
+	fn paint_shown(&mut self) {
+		for i in 0..self.docs.len() {
+			if self.docs[i].parked {
+				continue;
+			}
+			let (pane, slot, gpu) = self.parts(i);
+			if !pane.doc().needs_paint() {
+				continue;
+			}
+			let Viewport { width, height, scale } = slot.viewport;
+			let (w, h) = ((width * scale).round() as u32, (height * scale).round() as u32);
+			let clear = stencil_window::clear_color(pane.background(), slot.transparent);
+			slot.renderer.set_options(gpu, &pane.render_options());
+			let (scene, glyphs) = pane.doc().frame(gpu, &mut slot.renderer);
+			slot
+				.renderer
+				.render_offscreen(gpu, scene, glyphs, w, h, scale, clear);
+		}
+	}
+
+	/// What keeps [`Self::settle_motion`] going.
+	fn motion_under_way(&mut self, settle: &mut Settling) -> Moving {
+		let mut moving = Moving { ticking: self.pacing.ticking, ..Moving::default() };
+		if moving.ticking {
+			moving.why.push("the app's tick");
+		}
+		let first = std::mem::take(&mut settle.first);
+		for i in 0..self.docs.len() {
+			if self.docs[i].parked {
+				continue;
+			}
+			let now = self.time_of(i);
+			if settle.ends.len() <= i {
+				// Opened while settling.
+				settle.ends.resize(i + 1, now);
+				settle.deadlines.resize(i + 1, now + SETTLE_MS);
+			}
+			let pane = self.pane(i);
+			let doc = pane.doc();
+			// An element extension in motion, or a painter that asked for the
+			// next frame in the paint just drawn (a pen drawing a figure on).
+			if doc.extension_motion() {
+				moving.ticking = true;
+				moving.why.push("an element extension");
+			}
+			if doc.paint().animating {
+				moving.ticking = true;
+				moving.why.push("a painter");
+			}
+			for (node, end) in doc.finishing_motion() {
+				let name = || format!("{} ({:.0} ms left)", dump::paths(doc, node).0, end - now);
+				if end <= settle.deadlines[i] {
+					settle.ends[i] = settle.ends[i].max(end);
+					moving.motion.push(name());
+				} else if first {
+					settle.long.push((i, node));
+				} else if !settle.long.contains(&(i, node)) {
+					moving.late.push(name());
+				}
+			}
+			moving.timer |= pane
+				.next_app_timer_due()
+				.is_some_and(|due| due > now && due <= settle.ends[i] + SETTLE_TIMER_MS);
+		}
+		moving
+	}
+
+	/// [`Self::time_of`] document `i` for its next update. While the clock
+	/// moves under the stopped timeline ([`Clock::holding`]) the document
+	/// first holds its running effects where they are over the step
+	/// ([`stencil_ui::Document::hold_animations`]).
+	fn doc_time(&mut self, i: usize) -> f64 {
+		let now = self.time_of(i);
+		if self.clock.holding {
+			let doc = self.pane(i).doc();
+			let step = now - doc.now;
+			doc.hold_animations(step);
+		}
+		now
 	}
 
 	/// Holds virtual time still after a frame while work its coming due
@@ -364,9 +532,13 @@ impl<A: Harness> Session<A> {
 				i += 1;
 				continue;
 			}
-			let now = self.time_of(i);
+			let now = self.doc_time(i);
 			let tick = display.then(|| self.tick_pane(i, now));
-			ticking |= tick.as_ref().is_some_and(|tick| tick.ticking);
+			let asked = tick.as_ref().is_some_and(|tick| tick.ticking);
+			if display && i == 0 {
+				self.pacing.ticking = asked;
+			}
+			ticking |= asked;
 			more |= self.update_pane(i, now, false, tick);
 			// What the extensions serve (the devtools agent's requests and
 			// overlay) applies before the frame shows.
@@ -395,11 +567,11 @@ impl<A: Harness> Session<A> {
 			if self.docs[i].parked {
 				continue;
 			}
-			let now = self.time_of(i);
+			let now = self.doc_time(i);
 			let tick = self.tick_pane(i, now);
 			self.update_pane(i, now, false, Some(tick));
 		}
-		let main_now = self.time_of(0);
+		let main_now = self.doc_time(0);
 		let timer_due = self.app.next_timer_due().is_some_and(|due| due <= main_now);
 		let draw = self.pacing.wants || timer_due;
 		// Thread CPU clock minus the input's share, so the difference at the
@@ -416,6 +588,7 @@ impl<A: Harness> Session<A> {
 		let span = tracing::trace_span!("tick").entered();
 		let tick = self.tick_pane(0, main_now);
 		let ticking = tick.ticking;
+		self.pacing.ticking = ticking;
 		drop(span);
 		sample.tick = ms_since(start);
 		let start = Instant::now();
@@ -484,4 +657,34 @@ impl<A: Harness> Session<A> {
 			perf.record(sample, &gpu, None, more);
 		}
 	}
+}
+
+/// [`Session::settle_motion`]'s state, per document.
+struct Settling {
+	/// Motion ending past this document time is not waited for.
+	deadlines: Vec<f64>,
+	/// The latest end of the motion waited for (the settle's start at
+	/// first): a timer due shortly after it ends that motion.
+	ends:      Vec<f64>,
+	/// Motion under way at the shot that ends past its deadline, shot as it
+	/// stands without a warning.
+	long:      Vec<(usize, NodeId)>,
+	/// No look taken yet.
+	first:     bool,
+}
+
+/// What [`Session::motion_under_way`] found.
+#[derive(Default)]
+struct Moving {
+	/// Finite motion waited for.
+	motion:  Vec<String>,
+	/// Finite motion that started while settling and ends past its deadline.
+	late:    Vec<String>,
+	/// An app timer comes due shortly after the motion waited for.
+	timer:   bool,
+	/// The main document's tick asks for frames, an element extension is in
+	/// motion, or a painter asked for the next frame.
+	ticking: bool,
+	/// Which of those (for the log).
+	why:     Vec<&'static str>,
 }

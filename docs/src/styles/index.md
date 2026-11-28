@@ -197,7 +197,7 @@ Sheets can read them; don't set them.
 | Class | Meaning |
 | --- | --- |
 | `.sf-region` | Any of the three regions. Sets the terminal font, size and line height and a neutral `--tc`. |
-| `.sf-sans` | The surface opened with `font: "sans"`: the UI face (`13px/18px` Geist), machine strings in mono ([Surfaces](../protocol/surfaces.md#open-and-close)). |
+| `.sf-sans` | The surface opened with `font: "sans"`: the UI face (`13px/18px` Geist), identifiers in tabular figures, code in mono ([Surfaces](../protocol/surfaces.md#open-and-close)). |
 | `.sf-main` / `.sf-dock` / `.sf-layer` | Which region. |
 | `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Inline and screen surfaces (omp sessions, plugin blocks); flow output and lens blocks take none. See [Chat skins](#chat-skins). |
 | `.sf-still` | Reduce Motion is on: loops stop, shimmers go plain, indeterminate bars hold still. |
@@ -286,7 +286,7 @@ Unknown tokens are dropped.
 | `error` | `.sf-t-error` | `color: var(--sf-c-error)` |
 | `info` | `.sf-t-info` | `color: var(--sf-c-info)` |
 | `code` | `.sf-t-code` | `color: var(--sf-c-code)` (the text color), on a chip background with a hairline ring |
-| `mono` | `.sf-t-mono` | Tabular figures (views already use the terminal's monospace face) |
+| `mono` | `.sf-t-mono` | Tabular figures in the text's face |
 | `path` | `.sf-t-path` | `color: var(--sf-c-path)`; a `.dir` part inside is muted |
 | `key` | `.sf-t-key` | `color: var(--sf-c-key)`, keycap look |
 | `link` | `.sf-t-link` | `color: var(--sf-c-link)` |

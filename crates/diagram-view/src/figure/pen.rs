@@ -86,6 +86,15 @@ impl Pen {
 		self.at(now);
 	}
 
+	/// Draws every shape it has whole at once: a capture shows the drawing
+	/// as it settles. Returns whether any was still to draw.
+	pub const fn finish(&mut self) -> bool {
+		let left = self.drawn < self.known;
+		self.drawn = self.known;
+		self.stroke = None;
+		left
+	}
+
 	/// How far the drawing is drawn at `now`; `None` once every shape it has
 	/// is whole (nothing left to animate).
 	pub fn at(&mut self, now: f64) -> Option<SvgReveal> {

@@ -39,8 +39,9 @@ use crate::{
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
-		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
+		Sampling, Scene, Shadow, ShapeSet, Stop, StrokeAlign, Tile, Vibrancy,
 	},
+	sense::Ticket,
 	slots::{SlotId, Slots},
 };
 

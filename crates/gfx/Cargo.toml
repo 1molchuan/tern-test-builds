@@ -32,6 +32,7 @@ objc2-quartz-core.workspace = true
 # naga translates the WGSL shaders for every API but the browser's, which
 # takes WGSL as it is (`gpu::shader`); each target adds its API's writer.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flume.workspace = true
 naga.workspace = true
 pollster.workspace = true
 stencil-thread.workspace = true

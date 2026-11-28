@@ -37,8 +37,8 @@ use crate::{
 	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
 	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
 	MediaQuery, Nth, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
-	RadialSize, RepeatStyle, Scheme, Selector, Shadow, StepPosition, Syntax, TextFit,
-	TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
+	RadialSize, RepeatStyle, Scheme, ScrollAxis, Scroller, Selector, Shadow, StepPosition, Syntax,
+	TextFit, Timeline, TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -653,6 +653,48 @@ impl Display for ContentItem {
 	}
 }
 
+/// `auto`, `none`, a `<dashed-ident>` or `scroll()`.
+impl Display for Timeline {
+	/// `scroll()` omits its default `nearest` and `block`.
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Auto => f.write_str("auto"),
+			Self::None => f.write_str("none"),
+			Self::Named(name) => write!(f, "{}", Ident(name)),
+			Self::Scroll(scroller, axis) => {
+				let scroller = match scroller {
+					Scroller::Nearest => None,
+					Scroller::Root => Some("root"),
+					Scroller::Itself => Some("self"),
+				};
+				let axis = match axis {
+					ScrollAxis::Block => None,
+					ScrollAxis::Inline => Some("inline"),
+					ScrollAxis::X => Some("x"),
+					ScrollAxis::Y => Some("y"),
+				};
+				let words: Vec<&str> = scroller.into_iter().chain(axis).collect();
+				write!(f, "scroll({})", words.join(" "))
+			},
+		}
+	}
+}
+
+/// One `animation-range` entry: `normal`, the start alone (its end
+/// `normal`), or both edges.
+struct Range<'a>(&'a [Option<Length>; 2]);
+
+impl Display for Range<'_> {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		match self.0 {
+			[None, None] => f.write_str("normal"),
+			[Some(start), None] => write!(f, "{start}"),
+			[None, Some(end)] => write!(f, "normal {end}"),
+			[Some(start), Some(end)] => write!(f, "{start} {end}"),
+		}
+	}
+}
+
 /// `all`, `none`, a property name or the unknown identifier.
 impl Display for TransitionTarget {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -729,6 +771,12 @@ impl Property {
 					| Self::Overflow
 					| Self::OverscrollBehavior
 					| Self::ContainIntrinsicSize
+					| Self::MarginInline
+					| Self::MarginBlock
+					| Self::PaddingInline
+					| Self::PaddingBlock
+					| Self::InsetInline
+					| Self::InsetBlock
 			);
 			let count = match values {
 				[a, b] if pair && a == b => 1,
@@ -831,6 +879,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 		Value::Wide(w) => write!(f, "{w}"),
 		Value::Keyword(k) => write!(f, "{k}"),
 		Value::Length(l) => write!(f, "{l}"),
+		Value::Number(n) if property == Some(P::CornerShape) => write!(f, "superellipse({n})"),
 		Value::Number(n) => write_number(*n, property, f),
 		Value::Integer(i) => match property {
 			Some(P::ZIndex | P::Order | P::LineClamp) | None => write!(f, "{i}"),
@@ -852,6 +901,7 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 			let sep = match property {
 				Some(
 					P::TextDecorationLine
+					| P::Contain
 					| P::TouchAction
 					| P::ColorScheme
 					| P::FontVariantNumeric
@@ -892,6 +942,16 @@ fn write_value(value: &Value, property: Option<Property>, f: &mut Formatter<'_>)
 					f.write_str(", ")?;
 				}
 				write!(f, "{}", IterationCount(*n))?;
+			}
+			Ok(())
+		},
+		Value::Timelines(list) => write!(f, "{}", Sep(list, ", ")),
+		Value::Ranges(list) => {
+			for (i, range) in list.iter().enumerate() {
+				if i > 0 {
+					f.write_str(", ")?;
+				}
+				write!(f, "{}", Range(range))?;
 			}
 			Ok(())
 		},
@@ -1105,6 +1165,9 @@ impl Display for PseudoClass {
 			Self::Root => f.write_str(":root"),
 			Self::Empty => f.write_str(":empty"),
 			Self::Checked => f.write_str(":checked"),
+			Self::BackdropDark => f.write_str(":-stencil-backdrop-dark"),
+			Self::BackdropLight => f.write_str(":-stencil-backdrop-light"),
+			Self::BackdropBusy => f.write_str(":-stencil-backdrop-busy"),
 			Self::Disabled => f.write_str(":disabled"),
 			Self::Not(list) => write!(f, ":not({})", Sep(list, ", ")),
 			Self::Is(list) => write!(f, ":is({})", Sep(list, ", ")),
@@ -1435,6 +1498,26 @@ mod tests {
 		]);
 		all(Property::MaskPosition, &["center"]);
 		all(Property::BorderTopLeftRadius, &["10px", "10px 20%", "50%"]);
+		all(Property::CornerShape, &[
+			"round",
+			"squircle",
+			"continuous",
+			"superellipse(3)",
+			"superellipse(1.5)",
+			"superellipse(-1)",
+		]);
+		for bad in ["superellipse()", "superellipse(2px)", "bevel", "round round", "2"] {
+			assert!(parse_value(Property::CornerShape, bad).is_err(), "{bad}");
+		}
+		all(Property::StencilRim, &[
+			"none",
+			"linear-gradient(180deg, #ffffff, rgb(255 255 255 / 0.3) 140px, rgb(255 255 255 / 0.55))",
+		]);
+		assert!(parse_value(Property::StencilRim, "none, none").is_err());
+		all(Property::StencilRimWidth, &["hairline", "1px", "0.5px"]);
+		for bad in ["50%", "-1px", "thin"] {
+			assert!(parse_value(Property::StencilRimWidth, bad).is_err(), "{bad}");
+		}
 	}
 
 	#[test]
@@ -1506,6 +1589,30 @@ mod tests {
 	}
 
 	#[test]
+	fn scroll_driven_animation_values() {
+		all(Property::AnimationTimeline, &[
+			"auto",
+			"none, --pane",
+			"scroll()",
+			"scroll(root)",
+			"scroll(self x)",
+			"scroll(inline), auto",
+		]);
+		assert_eq!(round_trip(Property::AnimationTimeline, "scroll(block nearest)"), "scroll()");
+		assert_eq!(round_trip(Property::AnimationTimeline, "scroll(y root)"), "scroll(root y)");
+		all(Property::AnimationRange, &["normal", "0px 64px", "10%", "normal 2em, 0px 50%"]);
+		assert_eq!(round_trip(Property::AnimationRange, "8px normal"), "8px");
+		all(Property::ScrollTimelineName, &["none", "--pane", "--a, --b"]);
+		all(Property::ScrollTimelineAxis, &["block", "x, inline"]);
+		all(Property::TimelineScope, &["none", "all", "--pane"]);
+		for bad in ["scroll(root self)", "scroll(x y)", "pane", "--a --b"] {
+			assert!(parse_value(Property::AnimationTimeline, bad).is_err(), "{bad}");
+		}
+		assert!(parse_value(Property::ScrollTimelineName, "pane").is_err());
+		assert!(parse_value(Property::AnimationRange, "0px 1px 2px").is_err());
+	}
+
+	#[test]
 	fn keyword_lists() {
 		all(Property::BackgroundClip, &["border-box, text", "padding-box"]);
 		all(Property::BackgroundOrigin, &["content-box, border-box"]);
@@ -1516,6 +1623,16 @@ mod tests {
 		all(Property::AnimationFillMode, &["both, forwards"]);
 		all(Property::AnimationPlayState, &["paused, running"]);
 		all(Property::TextDecorationLine, &["underline line-through", "none", "overline"]);
+		all(Property::Contain, &[
+			"none",
+			"strict",
+			"content",
+			"inline-size",
+			"size layout paint",
+			"style paint",
+		]);
+		assert!(parse_value(Property::Contain, "size inline-size").is_err());
+		assert!(parse_value(Property::Contain, "paint paint").is_err());
 		all(Property::TouchAction, &["pan-x pan-y", "manipulation", "pinch-zoom"]);
 		all(Property::ColorScheme, &["light dark", "normal", "dark"]);
 		all(Property::FontVariantNumeric, &["tabular-nums slashed-zero", "normal"]);
@@ -1556,6 +1673,44 @@ mod tests {
 			Some(vec![(y, kw(contain))])
 		);
 		assert_eq!(expanded(Property::OverscrollBehaviorBlock, "contain none"), None);
+		// Logical box sides: horizontal-tb, ltr.
+		let px = |v| Value::Length(Length::Px(v));
+		let (l, r) = (Property::PaddingLeft, Property::PaddingRight);
+		assert_eq!(
+			expanded(Property::PaddingInline, "18px"),
+			Some(vec![(l, px(18.0)), (r, px(18.0))])
+		);
+		assert_eq!(
+			expanded(Property::InsetBlock, "1px 2px"),
+			Some(vec![(Property::Top, px(1.0)), (Property::Bottom, px(2.0))])
+		);
+		assert_eq!(
+			expanded(Property::MarginInlineEnd, "auto"),
+			Some(vec![(Property::MarginRight, kw(auto))])
+		);
+		assert_eq!(
+			expanded(Property::PaddingBlockStart, "4px"),
+			Some(vec![(Property::PaddingTop, px(4.0))])
+		);
+		assert_eq!(expanded(Property::PaddingInline, "1px 2px 3px"), None);
+		assert_eq!(expanded(Property::PaddingInline, "-1px"), None);
+		assert!(parse_value(Property::PaddingLeft, "-1px").is_err());
+		assert!(parse_value(Property::OutlineOffset, "-1px").is_ok());
+		all(Property::WordSpacing, &["normal", "2px", "-0.5em"]);
+		assert!(parse_value(Property::WordSpacing, "auto").is_err());
+		for (p, text) in [
+			(Property::PaddingInline, "18px"),
+			(Property::MarginBlock, "1px auto"),
+			(Property::InsetInline, "auto 0px"),
+		] {
+			let values: Vec<Value> = expanded(p, text)
+				.unwrap()
+				.into_iter()
+				.map(|(_, v)| v)
+				.collect();
+			let refs: Vec<&Value> = values.iter().collect();
+			assert_eq!(p.shorthand_css(&refs).to_string(), text);
+		}
 		// Serialized as Chrome serializes it: one keyword when both axes agree.
 		let text = |a, b| {
 			Property::OverscrollBehavior
@@ -1831,7 +1986,28 @@ mod tests {
 			"caret(400ms, 0s, 0s)",
 		]);
 		all(Property::StencilTextSnap, &["pixel"]);
+		all(Property::StencilEllipsisAt, &["end", "middle", "path"]);
 		all(Property::StencilFontThicken, &["none", "0", "120", "255"]);
+		all(Property::StencilVibrancy, &["none", "primary", "secondary", "tertiary"]);
+	}
+
+	#[test]
+	fn text_and_field_values() {
+		all(Property::TextDecorationSkipInk, &["auto", "none"]);
+		all(Property::FieldSizing, &["fixed", "content"]);
+		all(Property::FontVariantEmoji, &["normal", "text", "emoji", "unicode"]);
+		all(Property::TextWrap, &["balance"]);
+		all(Property::OverflowWrap, &["anywhere"]);
+		for (property, bad) in [
+			(Property::StencilEllipsisAt, "start"),
+			(Property::StencilEllipsisAt, "middle path"),
+			(Property::TextDecorationSkipInk, "all"),
+			(Property::FieldSizing, "auto"),
+			(Property::FontVariantEmoji, "color"),
+			(Property::FontVariantEmoji, "text emoji"),
+		] {
+			assert!(parse_value(property, bad).is_err(), "{bad} parsed");
+		}
 	}
 
 	#[test]

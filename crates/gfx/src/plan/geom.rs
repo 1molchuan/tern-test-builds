@@ -1,6 +1,9 @@
 //! Geometry, scale and texel helpers plus fragment layout queries.
 
+use std::cell::Cell;
+
 use super::*;
+use crate::scene::drawn_exponent;
 
 pub(super) const fn radii4(r: &Radii) -> ([f32; 4], [f32; 4]) {
 	([r.tl.x, r.tl.y, r.tr.x, r.tr.y], [r.br.x, r.br.y, r.bl.x, r.bl.y])
@@ -51,22 +54,29 @@ pub(super) fn intersect_rounded(a: (Rect, Radii), b: (Rect, Radii)) -> (Rect, Ra
 		let ey = (y - r.y).abs() < EPS || (y - r.bottom()).abs() < EPS;
 		ex && ey
 	};
+	// One exponent serves every corner: the larger of the inputs that keep
+	// a rounded corner (in practice both share the page's corner shape).
+	let exponent = Cell::new(2.0_f32);
 	let corner = |x: f32, y: f32, ca: Vec2, cb: Vec2| {
 		let mut out = Vec2::ZERO;
-		for (r, c) in [(&ra, ca), (&rb, cb)] {
+		for (r, c, n) in [(&ra, ca, qa.exponent), (&rb, cb, qb.exponent)] {
 			if owns(r, x, y) {
 				out = out.max(c);
+				if c.x > 0.0 && c.y > 0.0 {
+					exponent.set(exponent.get().max(drawn_exponent(n)));
+				}
 			}
 		}
 		out
 	};
 	let radii = Radii {
-		tl: corner(rect.x, rect.y, qa.tl, qb.tl),
-		tr: corner(rect.right(), rect.y, qa.tr, qb.tr),
-		br: corner(rect.right(), rect.bottom(), qa.br, qb.br),
-		bl: corner(rect.x, rect.bottom(), qa.bl, qb.bl),
+		tl:       corner(rect.x, rect.y, qa.tl, qb.tl),
+		tr:       corner(rect.right(), rect.y, qa.tr, qb.tr),
+		br:       corner(rect.right(), rect.bottom(), qa.br, qb.br),
+		bl:       corner(rect.x, rect.bottom(), qa.bl, qb.bl),
+		exponent: 2.0,
 	};
-	(rect, radii.clamped(&rect))
+	(rect, radii.with_exponent(exponent.get()).clamped(&rect))
 }
 
 /// `color` under a group opacity of `alpha`.
@@ -507,7 +517,7 @@ pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
 				layer.raster_offset.feed(&mut h);
 				layer.raster_hold.feed(&mut h);
 				layer.filters.as_slice().feed(&mut h);
-				layer.backdrop.is_empty().feed(&mut h);
+				(!layer.reads_backdrop()).feed(&mut h);
 				layer.slot.hash(&mut h);
 			},
 			Cmd::PopLayer => h.write_u8(2),

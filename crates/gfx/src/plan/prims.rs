@@ -337,7 +337,7 @@ impl Canvas {
 		if surf.alpha < 1.0 {
 			// A folded layer's opacity (`Self::folded` admits only what
 			// scales with these): an image's own, else the solid color.
-			if p.kind == kind::IMAGE {
+			if p.kind & kind::BITS == kind::IMAGE {
 				p.p0[0] *= surf.alpha;
 			} else {
 				p.color = faded(p.color, surf.alpha);
@@ -345,7 +345,7 @@ impl Canvas {
 		}
 		let (kept, _) = kept_clips(&surf.clips, &Span::of(&p.quad));
 		p.clip = clip_index(&surf.clips, kept);
-		let pipe = match p.kind {
+		let pipe = match p.kind & kind::BITS {
 			kind::RRECT if p.paint == NONE && p.p0 == [0.0; 4] => Some(Pipe::Solid),
 			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] == 0.0 => Some(Pipe::Image),
 			_ => None,
@@ -361,7 +361,7 @@ impl Canvas {
 			p.quad = p.rect;
 			pipe
 		} else {
-			match self.prim_pipe(p.kind, clips_pathless(&surf.clips, kept), p.paint) {
+			match self.prim_pipe(p.kind & kind::BITS, clips_pathless(&surf.clips, kept), p.paint) {
 				Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
 				pipe => pipe,
 			}
@@ -406,7 +406,12 @@ impl Canvas {
 			None => (rect, radii.clamped(&rect)),
 		};
 		let (a, b) = radii4(&radii);
-		let data = self.push_data(&[rect.to_array(), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
+		let data = self.push_data(&[rect.to_array(), a, b, [
+			0.0,
+			surf.clip_f(),
+			0.0,
+			radii.drawn_exponent(),
+		]]);
 		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
 		let pathless = clips_pathless(&surf.clips, surf.clips.len());
 		let pad = self.clip_pad(surf);
@@ -509,24 +514,39 @@ impl Canvas {
 		} else {
 			0.0
 		};
-		// A positive third field is an outline's width; `drawn` yields no
-		// shape for one that is not.
-		let stroke = shape.stroke.map_or(0.0, |w| w.clamp(0.0, 1.0e9));
+		// A nonzero third field is an outline's width, negative for a band
+		// outside the contour; `drawn` yields no shape for one that is not
+		// positive.
+		let stroke = shape.stroke.map_or(0.0, |w| {
+			let w = w.clamp(0.0, 1.0e9);
+			match shape.align {
+				StrokeAlign::Inside => w,
+				StrokeAlign::Outside => -w,
+			}
+		});
 		let base = self.push_data(&[[0.0, smoothness, stroke, 0.0]]);
 		let mut count = 0;
 		for s in shape.drawn() {
-			let (r0, r1) = radii4(&s.radii.clamped(&s.rect));
-			let exponent = if s.exponent.is_finite() {
-				s.exponent.clamp(2.0, 8.0)
-			} else {
-				2.0
-			};
-			let rect = s.rect + shift;
-			self.push_data(&[rect.to_array(), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
+			self.push_shape_row(s.rect + shift, s.radii, s.exponent);
 			count += 1;
 		}
 		self.bufs.data[base as usize][0] = count as f32;
 		base
+	}
+
+	/// Pushes the record of a one-shape, unblended set of `rect`/`radii`
+	/// (their own exponent): what [`Self::push_shape`] writes for it.
+	pub(super) fn push_rrect_shape(&mut self, rect: Rect, radii: Radii) -> u32 {
+		let base = self.push_data(&[[1.0, 0.0, 0.0, 0.0]]);
+		self.push_shape_row(rect, radii, radii.exponent);
+		base
+	}
+
+	/// One shape's rows of a shape record.
+	fn push_shape_row(&mut self, rect: Rect, radii: Radii, exponent: f32) {
+		let (r0, r1) = radii4(&radii.clamped(&rect));
+		let exponent = crate::scene::drawn_exponent(exponent);
+		self.push_data(&[rect.to_array(), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
 	}
 
 	pub(super) fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
@@ -841,7 +861,7 @@ impl Canvas {
 		}
 		let radii = radii.clamped(&rect);
 		let (r0, r1) = radii4(&radii);
-		let mut p = prim(kind::RRECT);
+		let mut p = prim(kind::corners(kind::RRECT, radii.drawn_exponent()));
 		p.quad = quad;
 		p.rect = rect;
 		p.r0 = r0;
@@ -884,7 +904,7 @@ impl Canvas {
 		let extra = self.push_data(&colors.map(|c| faded(c.clamp().premultiply(), surf.alpha).0));
 		let radii = radii.clamped(&rect);
 		let (r0, r1) = radii4(&radii);
-		let mut p = prim(kind::RRECT);
+		let mut p = prim(kind::corners(kind::RRECT, radii.drawn_exponent()));
 		p.quad = quad;
 		p.rect = rect;
 		p.r0 = r0;
@@ -927,12 +947,12 @@ impl Canvas {
 		let (s0, s1) = radii4(&shape_radii);
 		let (b0, b1) = radii4(&box_radii);
 		let extra = self.push_data(&[b0, b1]);
-		let mut p = prim(kind::SHADOW);
+		let mut p = prim(kind::corners(kind::SHADOW, shape_radii.drawn_exponent()));
 		p.quad = quad;
 		p.rect = shape;
 		p.r0 = s0;
 		p.r1 = s1;
-		p.p0 = [sigma, flag(s.inset), 0.0, 0.0];
+		p.p0 = [sigma, flag(s.inset), box_radii.drawn_exponent(), 0.0];
 		p.p1 = rect.to_array();
 		p.color = s.color.clamp().premultiply();
 		p.extra = extra;

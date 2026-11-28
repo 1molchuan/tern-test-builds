@@ -1,5 +1,6 @@
 // Shared storage-buffer ShapeSet decoder. `data` is declared by the caller.
-// Header = count, smoothness, outline width (zero: the interior); each shape
+// Header = count, smoothness, outline width (zero: the interior; negative:
+// a band outside the contour); each shape
 // = rect, TL/TR radii, BR/BL radii, exponent. Work scales with this set's
 // retained shape count, which the CPU keeps within MAX_SHAPES, omitting
 // invalid/empty geometry.

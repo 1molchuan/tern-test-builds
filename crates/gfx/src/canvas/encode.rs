@@ -13,11 +13,28 @@ impl Canvas {
 	pub(crate) fn upload(&mut self, sh: &Shared) -> bool {
 		self.stage(sh);
 		self.stream.uploaded = sh.frame;
+		// Two texels per sense request, read back once the plan's passes ran.
+		let senses = u32::try_from(self.bufs.senses.len()).unwrap_or(u32::MAX / 2);
+		self.targets.sense = (senses > 0)
+			.then(|| crate::renderer::create_target(&self.device, &sh.pipes, 2 * senses, 1));
 		self.stream.held
+	}
+
+	/// The sense row this plan's passes write and its requests
+	/// ([`crate::sense`]), for the reader once they are submitted. Call
+	/// after [`Self::encode`]; `None` when the plan senses nothing or was not
+	/// uploaded (its requests then deliver nothing when the next plan
+	/// starts).
+	pub(crate) fn take_senses(&mut self) -> Option<crate::sense::SenseBatch> {
+		let target = self.targets.sense.take()?;
+		let tickets = std::mem::take(&mut self.bufs.senses);
+		Some(crate::sense::SenseBatch { texture: target.texture, tickets })
 	}
 
 	/// Invalidates retained pixels and rasters predicted by an unencoded plan.
 	pub(crate) fn abandon_plan(&mut self, frame: u64) {
+		self.bufs.senses.clear();
+		self.targets.sense = None;
 		self.stream.held = false;
 		self
 			.stream
@@ -242,6 +259,8 @@ impl Canvas {
 		};
 		// What the passes that change a pixel read: such a plan was uploaded.
 		let frame = self.stream.frame_data.as_ref();
+		// The sense row is cleared by its first draws and kept by the later.
+		let mut sensed = false;
 		for (i, op) in ops.iter().enumerate() {
 			let frame = match op {
 				Op::Pass { target, clear, draws, .. }
@@ -370,7 +389,16 @@ impl Canvas {
 						debug_assert!(false, "planned extract renders into unresolved target {target:?}");
 						continue;
 					}
-					let mut pass = self.begin_cleared(env, commands, *target, *extent, stamp);
+					let mut pass = if *target == Tex::Sense && std::mem::replace(&mut sensed, true) {
+						let mut pass = commands.pass(&PassDesc {
+							stamp: stamp.take(),
+							..PassDesc::new("stencil sense", self.texture_of(env, *target), Load::Load)
+						});
+						pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
+						pass
+					} else {
+						self.begin_cleared(env, commands, *target, *extent, stamp)
+					};
 					passes += 1;
 					pass.pipeline(&base.filter);
 					pass.bind(1, self.bind_of(env, *src), &[]);

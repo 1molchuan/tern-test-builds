@@ -33,7 +33,7 @@ fn fragment(version: u64, id: FragmentId) -> Arc<Fragment> {
 	if version > 1 {
 		fill(&mut scene, Rect::new(0.0, 24.0, 8.0, 6.0), Rgba::WHITE);
 	}
-	Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), scene })
+	Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), origin: Vec2::ZERO, scene })
 }
 
 fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimings {
@@ -223,7 +223,8 @@ fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 	for i in 0..4 {
 		let mut scene = Scene::new();
 		dots(&mut scene, Vec2::ZERO);
-		let frag = Arc::new(Fragment { id: FragmentId::next(), version: 1, size, scene });
+		let frag =
+			Arc::new(Fragment { id: FragmentId::next(), version: 1, size, origin: Vec2::ZERO, scene });
 		referenced.fragment(at(i), &frag);
 		let r = at(i);
 		inline.push_clip(r, Radii::ZERO);
@@ -265,6 +266,7 @@ fn serial_fragment_canvases_share_one_recorder() {
 		id:      FragmentId::next(),
 		version: 1,
 		size:    Size::new(40.0, 30.0),
+		origin:  Vec2::ZERO,
 		scene:   outer,
 	});
 	let mut scene = Scene::new();
@@ -289,8 +291,13 @@ fn views_kept_while_rendering_match_a_fresh_listing() {
 		let mut outer = Scene::new();
 		content(&mut outer);
 		outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(version, ids[0]));
-		let outer =
-			Arc::new(Fragment { id: ids[1], version, size: Size::new(40.0, 30.0), scene: outer });
+		let outer = Arc::new(Fragment {
+			id: ids[1],
+			version,
+			size: Size::new(40.0, 30.0),
+			origin: Vec2::ZERO,
+			scene: outer,
+		});
 		let mut scene = Scene::new();
 		scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, ids[2]));
 		scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
@@ -341,6 +348,7 @@ fn schedules_reuse_allocations_without_leaking_frames() {
 		id:      FragmentId::next(),
 		version: 1,
 		size:    Size::new(40.0, 30.0),
+		origin:  Vec2::ZERO,
 		scene:   outer,
 	});
 	let mut nested = Scene::new();
@@ -489,7 +497,7 @@ fn a_raster_held_through_a_zoom_settles_on_the_next_frame() {
 fn recording(size: Size, record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
 	let mut scene = Scene::new();
 	record(&mut scene);
-	Arc::new(Fragment { id: FragmentId::next(), version: 1, size, scene })
+	Arc::new(Fragment { id: FragmentId::next(), version: 1, size, origin: Vec2::ZERO, scene })
 }
 
 /// The pieces of `scene` in a 100 x 100 px frame at `scale` and the
@@ -726,7 +734,7 @@ fn fragments_that_drew_nothing_are_not_composited() {
 		if version == 2 {
 			fill(&mut scene, Rect::new(4.0, 4.0, 16.0, 16.0), Rgba::WHITE);
 		}
-		Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), scene })
+		Arc::new(Fragment { id, version, size: Size::new(40.0, 30.0), origin: Vec2::ZERO, scene })
 	};
 	let scene_of = |version: Option<u64>| {
 		let mut scene = Scene::new();
@@ -1248,8 +1256,13 @@ fn images_rewritten_in_place_damage_unchanged_recordings() {
 	let mut content = Scene::new();
 	let at = Rect::new(4.0, 4.0, 16.0, 16.0);
 	content.image(at, Radii::ZERO, image, 1.0, crate::Sampling::Nearest);
-	let recording =
-		Arc::new(Fragment { id, version: 1, size: Size::new(40.0, 30.0), scene: content });
+	let recording = Arc::new(Fragment {
+		id,
+		version: 1,
+		size: Size::new(40.0, 30.0),
+		origin: Vec2::ZERO,
+		scene: content,
+	});
 	let mut scene = Scene::new();
 	scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
@@ -1286,7 +1299,13 @@ fn parents_replan_only_when_children_show_something_new() {
 	// draws.
 	let kid = |version: u64, look: u64| {
 		let scene = fragment(look, child).scene.clone();
-		Arc::new(Fragment { id: child, version, size: Size::new(40.0, 30.0), scene })
+		Arc::new(Fragment {
+			id: child,
+			version,
+			size: Size::new(40.0, 30.0),
+			origin: Vec2::ZERO,
+			scene,
+		})
 	};
 	let first = kid(1, 1);
 	let mut inner = Scene::new();
@@ -1299,6 +1318,7 @@ fn parents_replan_only_when_children_show_something_new() {
 		id:      parent,
 		version: 1,
 		size:    Size::new(60.0, 40.0),
+		origin:  Vec2::ZERO,
 		scene:   inner,
 	});
 	// The window draws the parent and, below it, the child's newest
@@ -1331,6 +1351,7 @@ fn parents_replan_only_when_children_show_something_new() {
 		id:      parent,
 		version: 1,
 		size:    Size::new(60.0, 40.0),
+		origin:  Vec2::ZERO,
 		scene:   inner,
 	});
 	let window = |newest: &Arc<Fragment>| {
@@ -1359,7 +1380,13 @@ fn waiting_parents_replay_their_plan_like_a_fresh_one() {
 		let mut scene = Scene::new();
 		content(&mut scene);
 		fill(&mut scene, Rect::new(0.0, 24.0, 8.0, 6.0), Rgba::new(shade, shade, shade, 1.0));
-		Arc::new(Fragment { id: child, version, size: Size::new(40.0, 30.0), scene })
+		Arc::new(Fragment {
+			id: child,
+			version,
+			size: Size::new(40.0, 30.0),
+			origin: Vec2::ZERO,
+			scene,
+		})
 	};
 	let first = kid(1, 1.0);
 	let mut inner = Scene::new();
@@ -1370,6 +1397,7 @@ fn waiting_parents_replay_their_plan_like_a_fresh_one() {
 		id:      parent,
 		version: 1,
 		size:    Size::new(60.0, 40.0),
+		origin:  Vec2::ZERO,
 		scene:   inner,
 	});
 	let window = |newest: &Arc<Fragment>| {
@@ -1413,7 +1441,13 @@ fn slot_opacity_ticks_replay_the_plan_compositing_the_layer() {
 	inner.push_layer(layer);
 	content(&mut inner);
 	inner.pop_layer();
-	let recording = Arc::new(Fragment { id, version: 1, size: Size::new(48.0, 40.0), scene: inner });
+	let recording = Arc::new(Fragment {
+		id,
+		version: 1,
+		size: Size::new(48.0, 40.0),
+		origin: Vec2::ZERO,
+		scene: inner,
+	});
 	let mut scene = Scene::new();
 	scene.fragment(Rect::new(8.0, 8.0, 48.0, 40.0), &recording);
 	let value = |opacity| crate::SlotValue { opacity: Some(opacity), transform: None };
@@ -1461,7 +1495,7 @@ fn rerecorded_fragments_plan_only_what_their_damage_reaches() {
 				&Paint::Solid(Rgba::WHITE),
 			);
 		}
-		Arc::new(Fragment { id, version, size: Size::new(1024.0, 128.0), scene })
+		Arc::new(Fragment { id, version, size: Size::new(1024.0, 128.0), origin: Vec2::ZERO, scene })
 	};
 	let window = |frag: &Arc<Fragment>| {
 		let mut scene = Scene::new();
@@ -1701,7 +1735,7 @@ fn tall_fragments_raster_only_a_window_around_what_shows() {
 	let id = FragmentId::next();
 	let mut recording = Scene::new();
 	stripes(&mut recording, Vec2::ZERO);
-	let frag = Arc::new(Fragment { id, version: 1, size, scene: recording });
+	let frag = Arc::new(Fragment { id, version: 1, size, origin: Vec2::ZERO, scene: recording });
 	let rect = |y: f32| Rect::from_origin_size(Vec2::new(10.0, -y), size);
 	let referenced = |y: f32| {
 		let mut scene = Scene::new();
@@ -1778,7 +1812,13 @@ fn slot_values_replan_canvases_without_new_versions() {
 	inner.push_layer(layer);
 	content(&mut inner);
 	inner.pop_layer();
-	let recording = Arc::new(Fragment { id, version: 1, size: Size::new(40.0, 30.0), scene: inner });
+	let recording = Arc::new(Fragment {
+		id,
+		version: 1,
+		size: Size::new(40.0, 30.0),
+		origin: Vec2::ZERO,
+		scene: inner,
+	});
 	let mut scene = Scene::new();
 	scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &recording);
 	assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
@@ -1810,6 +1850,7 @@ fn nested_fragment_slots_invalidate_window_visibility() {
 		id:      FragmentId::next(),
 		version: 1,
 		size:    Size::new(40.0, 30.0),
+		origin:  Vec2::ZERO,
 		scene:   inner,
 	});
 	let mut root = Scene::new();

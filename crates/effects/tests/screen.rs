@@ -66,8 +66,25 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 		return;
 	};
 	let mut renderer = gfx::Renderer::new(&gpu);
-	let faded = play(&mut app(false), ScreenTransition::Fade, &gpu, &mut renderer);
-	assert_eq!(faded, ScreenTransition::Fade);
+	let faded = play(&mut app(false), ScreenTransition::FADE, &gpu, &mut renderer);
+	assert_eq!(faded, ScreenTransition::FADE);
+	// The old frame eases out and is gone by 60% of the run.
+	assert_eq!(screen::fade_weight(0.0), 1.0);
+	assert!(screen::fade_weight(0.3) < 0.5 && screen::fade_weight(0.3) > 0.0);
+	assert_eq!(screen::fade_weight(screen::FADE_GONE), 0.0);
+	assert_eq!(screen::fade_weight(0.9), 0.0);
+	// A theme retint's cross-fade keeps its own duration; reduced motion
+	// shortens it to a short fade, never zero.
+	let retint = ScreenTransition::Fade(400.0);
+	assert_eq!(play(&mut app(false), retint, &gpu, &mut renderer), retint);
+	assert_eq!(
+		play(&mut app(true), retint, &gpu, &mut renderer),
+		ScreenTransition::Fade(screen::REDUCED_FADE_MS)
+	);
+	assert_eq!(
+		play(&mut app(true), ScreenTransition::Fade(100.0), &gpu, &mut renderer),
+		ScreenTransition::Fade(100.0)
+	);
 	let kind = renderer.register_filter(&gpu, gfx::FilterDesc {
 		label:   "effect test copy",
 		wgsl:    COPY.into(),
@@ -81,7 +98,10 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 		params: |t, seed| SmallVec::from_slice(&[[t, seed as f32, 0.0, 0.0]]),
 	});
 	assert_eq!(play(&mut app(false), wipe, &gpu, &mut renderer), wipe);
-	assert_eq!(play(&mut app(true), wipe, &gpu, &mut renderer), ScreenTransition::Fade);
+	assert_eq!(
+		play(&mut app(true), wipe, &gpu, &mut renderer),
+		ScreenTransition::Fade(screen::REDUCED_FADE_MS)
+	);
 }
 
 /// A filter that leaves its input as it is.

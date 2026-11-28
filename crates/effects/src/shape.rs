@@ -7,16 +7,34 @@
 //! relative to the border box (length-percentages, `calc()` included).
 //! Registered as a layer shape ([`stencil_ui::register_layer_shape`]).
 //!
-//! `-stencil-shape-stroke: none | <length>` turns the shape into its
-//! outline: the element then shows in the band that wide just inside the
-//! union's contour, necks and fillets included, and nowhere else. A ring
-//! around a liquid body is a second element with the body's shape, a
-//! stroke and the ring's color as its background.
+//! A smoothness under 2px ([`gfx::ShapeSet::MIN_BLEND`]), `0px` included,
+//! still rounds the crease where two contours cross at an angle: the blend
+//! grows from none where they meet tangent (a shape unioned with an equal
+//! one is exactly that shape, so a fill at rest stays its box) to 2px where
+//! they cross at ~20° or more. Two shapes a pixel apart in height or offset
+//! (a liquid fill's ends mid-spring) then join with a fillet instead of a
+//! stepped notch, and callers never need a least smoothness of their own.
+//! Contours facing each other across a gap or a neck keep the smoothness
+//! given, so a hard union never bridges a gap.
+//!
+//! `-stencil-shape-stroke: none | <length> [inside | outside]?` turns the
+//! shape into its outline: the element then shows in the band that wide
+//! along the union's contour, necks and fillets included, and nowhere else.
+//! `inside` (the default, omitted when serialized) keeps the band just
+//! inside the contour; `outside` keeps it just outside, where the element
+//! paints past its border box by the band's width (its background's
+//! painting area, ink and layer bounds grow to cover the band; gradients
+//! position over that grown box). A ring around a liquid body is a second
+//! element with the body's shape, a stroke and the ring's color as its
+//! background; an outside one is the contact line Apple draws around glass.
+//! Two strokes of the same alignment interpolate their widths; across
+//! alignments the value flips discretely.
 //!
 //! ```css
-//! .body, .ring { -stencil-shape: shape-union(12px, round-rect(0 0 60% 100% / 50%),
-//!                                                   round-rect(55% 0 45% 100% / 50%)); }
+//! .body, .ring, .edge { -stencil-shape: shape-union(12px, round-rect(0 0 60% 100% / 50%),
+//!                                                          round-rect(55% 0 45% 100% / 50%)); }
 //! .ring { -stencil-shape-stroke: 1.5px; background: var(--accent); }
+//! .edge { -stencil-shape-stroke: 1px outside; background: var(--pop-edge); }
 //! ```
 
 use std::{
@@ -53,6 +71,38 @@ pub struct ShapeUnion {
 	pub smoothness: Length,
 	/// Shapes in author order; no small fixed limit.
 	pub shapes:     Vec<RoundRect>,
+}
+
+/// A `-stencil-shape-stroke` band: its width and the side of the contour
+/// it lies on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeStroke {
+	/// Band width.
+	pub width: Length,
+	/// The side of the contour the band lies on.
+	pub align: gfx::StrokeAlign,
+}
+
+/// `<length>`, then `outside` when the band lies outside the contour.
+impl Display for ShapeStroke {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		write!(f, "{}", self.width)?;
+		if self.align == gfx::StrokeAlign::Outside {
+			f.write_str(" outside")?;
+		}
+		Ok(())
+	}
+}
+
+impl Native for ShapeStroke {
+	fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
+		(self.align == other.align)
+			.then(|| Self { width: lerp_length(&self.width, &other.width, t), align: self.align })
+	}
+
+	fn absolutize(&mut self, cx: &mut dyn Absolutize) {
+		cx.length(&mut self.width);
+	}
 }
 
 /// `round-rect(x y width height / radius [/ exponent])`; the default
@@ -135,8 +185,7 @@ static STROKE: LazyLock<Property> = LazyLock::new(|| {
 });
 
 /// `-stencil-shape-stroke`: `none` ([`Keyword::None`], the shape's
-/// interior) or the width ([`Value::Length`]) of the outline the shape
-/// becomes.
+/// interior) or the [`ShapeStroke`] band the shape becomes.
 pub fn stroke_property() -> Property {
 	*STROKE
 }
@@ -157,12 +206,27 @@ pub(crate) fn register() {
 	});
 }
 
-/// Parses `none` or a nonnegative length.
+/// Parses `none` or a nonnegative length, then `inside` or `outside`.
 fn parse_stroke(input: &mut Parser<'_>) -> PResult<Value> {
 	if grammar::none(input) {
 		return Ok(Value::Keyword(Keyword::None));
 	}
-	Ok(Value::Length(grammar::positive_length(input, false)?))
+	let width = grammar::positive_length(input, false)?;
+	let align = if input
+		.try_parse(|i| i.expect_ident_matching("outside"))
+		.is_ok()
+	{
+		gfx::StrokeAlign::Outside
+	} else {
+		let _ = input.try_parse(|i| i.expect_ident_matching("inside"));
+		gfx::StrokeAlign::Inside
+	};
+	Ok(Value::Native(NativeValue::new(ShapeStroke { width, align })))
+}
+
+/// `style`'s stroke band, if it has one.
+fn stroke(style: &ComputedStyle) -> Option<&ShapeStroke> {
+	style.get(stroke_property()).native()
 }
 
 /// Parses `none` or `shape-union(…)`.
@@ -234,13 +298,14 @@ fn shape(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::ShapeSet> {
 		})
 		.collect();
 	let set = gfx::ShapeSet::new(shapes, union.smoothness.resolve(&cx));
-	Some(match style.get(stroke_property()) {
-		Value::Length(width) => set.stroked(width.resolve(&cx)),
-		_ => set,
+	Some(match stroke(style) {
+		Some(s) => set.stroked(s.width.resolve(&cx), s.align),
+		None => set,
 	})
 }
 
-/// Shape extent including smooth-union bulge, without allocating geometry.
+/// Shape extent including smooth-union bulge and an outside band, without
+/// allocating geometry.
 fn bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
 	let union = union(style)?;
 	let mut bounds: Option<gfx::Rect> = None;
@@ -252,9 +317,11 @@ fn bounds(style: &ComputedStyle, w: f32, h: f32) -> Option<gfx::Rect> {
 			count += 1;
 		}
 	}
-	let smoothness = union
-		.smoothness
-		.resolve(&style.length_context(w.min(h)))
+	let cx = style.length_context(w.min(h));
+	let smoothness = union.smoothness.resolve(&cx).max(gfx::ShapeSet::MIN_BLEND);
+	let outset = stroke(style)
+		.filter(|s| s.align == gfx::StrokeAlign::Outside)
+		.map_or(0.0, |s| s.width.resolve(&cx))
 		.max(0.0);
-	bounds.map(|b| b.outset(count.saturating_sub(1) as f32 * smoothness * 0.25))
+	bounds.map(|b| b.outset(count.saturating_sub(1) as f32 * smoothness * 0.25 + outset))
 }

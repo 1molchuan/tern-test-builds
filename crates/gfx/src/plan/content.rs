@@ -445,8 +445,9 @@ impl Canvas {
 		if rect.is_empty() || opacity <= 0.0 || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (r0, r1) = radii4(&radii.clamped(&rect));
-		let mut p = prim(kind::IMAGE);
+		let radii = radii.clamped(&rect);
+		let (r0, r1) = radii4(&radii);
+		let mut p = prim(kind::corners(kind::IMAGE, radii.drawn_exponent()));
 		p.quad = quad;
 		p.rect = rect;
 		p.r0 = r0;
@@ -631,7 +632,7 @@ impl Canvas {
 		at: usize,
 		most: usize,
 	) -> Option<Vec2> {
-		let plain = layer.backdrop.is_empty()
+		let plain = !layer.reads_backdrop()
 			&& layer.mask.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& !self.damage.hashes.backdrop_below[at]

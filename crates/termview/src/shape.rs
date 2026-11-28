@@ -657,10 +657,11 @@ pub fn prims(
 					(radius(first), radius(last))
 				};
 				let radii = gfx::Radii {
-					tl: gfx::Vec2::splat(left),
-					bl: gfx::Vec2::splat(left),
-					tr: gfx::Vec2::splat(right),
-					br: gfx::Vec2::splat(right),
+					tl:       gfx::Vec2::splat(left),
+					bl:       gfx::Vec2::splat(left),
+					tr:       gfx::Vec2::splat(right),
+					br:       gfx::Vec2::splat(right),
+					exponent: 2.0,
 				};
 				let rect = gfx::Rect::new(x0, y0, width, y1 - y0);
 				out.push(Prim::Rect { rect, radii, color: color(bg) });

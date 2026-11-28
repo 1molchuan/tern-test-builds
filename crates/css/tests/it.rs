@@ -13,4 +13,6 @@ mod native;
 mod nesting;
 mod page;
 mod registry;
+mod sense;
 mod typed;
+mod vibrancy;

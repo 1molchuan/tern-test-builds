@@ -47,9 +47,30 @@ pub(super) fn resolve(
 	vars: &Vars,
 	scheme: Scheme,
 ) -> Option<Expanded> {
+	resolve_picking(property, raw, vars, scheme).0
+}
+
+/// [`resolve`], and whether the substituted text held a `light-dark()` it
+/// picked a branch of: the result then depends on `scheme`
+/// ([`super::ComputedStyle::reads_scheme`]).
+pub(super) fn resolve_picking(
+	property: Property,
+	raw: &str,
+	vars: &Vars,
+	scheme: Scheme,
+) -> (Option<Expanded>, bool) {
 	let lookup = |name: &str| vars.get(name).map(|v| &**v);
-	let substituted = css::substitute_vars(raw, &lookup)?;
+	let Some(substituted) = css::substitute_vars(raw, &lookup) else {
+		return (None, false);
+	};
 	let text = css::pick_light_dark(&substituted, scheme);
+	// Picking drops at least the `light-dark(` of each call it picks.
+	let picked = text.len() != substituted.len();
+	(parse_memoized(property, &text), picked)
+}
+
+/// Parses substituted, picked text `text` of `property`, memoized.
+fn parse_memoized(property: Property, text: &str) -> Option<Expanded> {
 	let registrations = css::registrations();
 	MEMO.with_borrow_mut(|memo| {
 		if memo.registrations != registrations {
@@ -57,16 +78,10 @@ pub(super) fn resolve(
 			memo.len = 0;
 			memo.registrations = registrations;
 		}
-		if let Some(hit) = memo
-			.parsed
-			.get(&property)
-			.and_then(|texts| texts.get(&*text))
-		{
+		if let Some(hit) = memo.parsed.get(&property).and_then(|texts| texts.get(text)) {
 			return hit.clone();
 		}
-		let parsed = css::parse_expanded(property, &text)
-			.ok()
-			.map(Expanded::from);
+		let parsed = css::parse_expanded(property, text).ok().map(Expanded::from);
 		if memo.len >= CAPACITY {
 			memo.parsed.clear();
 			memo.len = 0;

@@ -32,10 +32,11 @@ fn band(y: f32, exponent: f32, count: u8) -> Vec<Shape> {
 			Shape {
 				rect: Rect::new(x, y + f32::from(i % 3) * 10.0, 180.0, 160.0),
 				radii: Radii {
-					tl: Vec2::new(r, r),
-					tr: Vec2::new(r * 1.5, r),
-					br: Vec2::new(r, r * 0.8),
-					bl: Vec2::new(r * 0.6, r * 0.6),
+					tl:       Vec2::new(r, r),
+					tr:       Vec2::new(r * 1.5, r),
+					br:       Vec2::new(r, r * 0.8),
+					bl:       Vec2::new(r * 0.6, r * 0.6),
+					exponent: 2.0,
 				},
 				exponent,
 			}

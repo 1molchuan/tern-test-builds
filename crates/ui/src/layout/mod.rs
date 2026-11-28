@@ -525,6 +525,19 @@ impl Document {
 		self.nodes[node].layout.data.visible
 	}
 
+	/// Whether the last frame painted `node` itself:
+	/// [`rendered`](Self::rendered) (so not below `display: none` or a
+	/// `[hidden]` element) and its computed `visibility` is `visible` (not
+	/// `hidden` or `collapse`). A `visibility: hidden` element keeps its box and
+	/// space but paints and hit-tests nothing of its own.
+	pub fn visible(&self, node: NodeId) -> bool {
+		self.rendered(node)
+			&& self.nodes[node]
+				.style
+				.computed
+				.is(crate::css::Property::Visibility, crate::css::Keyword::Visible)
+	}
+
 	/// Whether layout-dependent callbacks can read real content geometry,
 	/// rather than a skipped placeholder or an element outside the render tree.
 	pub fn layout_ready(&self, node: NodeId) -> bool {

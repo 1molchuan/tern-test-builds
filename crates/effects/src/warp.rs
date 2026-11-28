@@ -62,26 +62,28 @@ impl Native for SnapshotWarp {
 /// `snapshot-warp()`.
 static WARP: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
-		name:    "snapshot-warp",
-		parse:   parse_warp,
-		to_gfx:  warp_to_gfx,
-		active:  Some(warp_active),
-		spatial: true,
-		reach:   Some(warp_reach),
-		escapes: true,
+		name:     "snapshot-warp",
+		parse:    parse_warp,
+		identity: Some(warp_identity),
+		to_gfx:   warp_to_gfx,
+		active:   Some(warp_active),
+		spatial:  true,
+		reach:    Some(warp_reach),
+		escapes:  true,
 	})
 });
 
 /// `dissolve()`.
 static DISSOLVE: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
-		name:    "dissolve",
-		parse:   parse_dissolve,
-		to_gfx:  dissolve_to_gfx,
-		active:  Some(dissolve_active),
-		spatial: true,
-		reach:   None,
-		escapes: false,
+		name:     "dissolve",
+		parse:    parse_dissolve,
+		identity: Some(dissolve_identity),
+		to_gfx:   dissolve_to_gfx,
+		active:   Some(dissolve_active),
+		spatial:  true,
+		reach:    None,
+		escapes:  false,
 	})
 });
 
@@ -102,6 +104,12 @@ fn parse_warp(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		0.35
 	};
 	Ok(vec![Value::Native(NativeValue::new(SnapshotWarp { progress, target, curvature }))])
+}
+
+/// The other side's warp not yet begun.
+fn warp_identity(other: &[Value]) -> Option<Vec<Value>> {
+	let warp = warp(other)?;
+	Some(vec![Value::Native(NativeValue::new(SnapshotWarp { progress: 0.0, ..warp.clone() }))])
 }
 
 /// The warp `args` hold.
@@ -182,6 +190,12 @@ fn parse_dissolve(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		0
 	};
 	Ok(vec![Value::Native(NativeValue::new(Dissolve { progress, seed }))])
+}
+
+/// The other side's dissolve (its seed kept) not yet begun.
+fn dissolve_identity(other: &[Value]) -> Option<Vec<Value>> {
+	let &Dissolve { seed, .. } = dissolve(other)?;
+	Some(vec![Value::Native(NativeValue::new(Dissolve { progress: 0.0, seed }))])
 }
 
 /// The dissolve `args` hold.

@@ -21,8 +21,8 @@ use parking_lot::Mutex;
 use crate::{
 	ComputedStyle, Document, NodeId, PaintCx,
 	css::{
-		self, FilterFnId, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs, Property,
-		Value,
+		self, FilterFnId, FilterIdentity, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId,
+		ParseArgs, Property, Value,
 	},
 	gfx, text as txt,
 };
@@ -54,22 +54,26 @@ pub type PaintSource = fn(&mut PaintCx<'_>, &[Value]);
 pub struct FilterFnDesc {
 	/// The CSS name (lowercase): `filter` and `backdrop-filter` accept
 	/// `name(…)`.
-	pub name:    &'static str,
+	pub name:     &'static str,
 	/// Reads its arguments ([`css::register_filter_fn`]).
-	pub parse:   ParseArgs,
+	pub parse:    ParseArgs,
+	/// The arguments at which it changes nothing, given the other side's,
+	/// so `none` and shorter lists ramp to it in transitions and keyframes
+	/// ([`FilterIdentity`]); `None`: such pairs animate discretely.
+	pub identity: Option<FilterIdentity>,
 	/// What it draws.
-	pub to_gfx:  FilterToGfx,
+	pub to_gfx:   FilterToGfx,
 	/// Whether it changes anything; `None`: always.
-	pub active:  Option<FilterActive>,
+	pub active:   Option<FilterActive>,
 	/// Whether, when active, it works in the element's border-box space
 	/// (its geometry relative to the box): the element's layer then draws in
 	/// local coordinates, as a transformed one does.
-	pub spatial: bool,
+	pub spatial:  bool,
 	/// How far its output reaches past its input; `None`: not past it.
-	pub reach:   Option<FilterReach>,
+	pub reach:    Option<FilterReach>,
 	/// Whether its output can land anywhere relative to the box, so paint
 	/// culling keeps no bound on the element's ink.
-	pub escapes: bool,
+	pub escapes:  bool,
 }
 
 /// The paint half of a registered filter function.
@@ -306,8 +310,8 @@ static SHAPE_REGISTER: Mutex<()> = Mutex::new(());
 /// # Panics
 /// As [`css::register_filter_fn`].
 pub fn register_filter_fn(desc: FilterFnDesc) -> FilterFnId {
-	let FilterFnDesc { name, parse, to_gfx, active, spatial, reach, escapes } = desc;
-	let id = css::register_filter_fn(name, parse);
+	let FilterFnDesc { name, parse, identity, to_gfx, active, spatial, reach, escapes } = desc;
+	let id = css::register_filter_fn(name, parse, identity);
 	if FILTERS[id.index()]
 		.set(FilterPaint { to_gfx, active, spatial, reach, escapes })
 		.is_err()

@@ -472,7 +472,12 @@ struct Lab {
 	wake:     Wake,
 	/// The last `work` worker answered.
 	answered: Arc<AtomicBool>,
+	/// The timer a click sets ([`LAB_TIMER_MS`] later) fired.
+	timed:    bool,
 }
+
+/// How long after a click [`Lab`]'s timer fires (ms of document time).
+const LAB_TIMER_MS: f64 = 150.0;
 
 impl Lab {
 	/// The fading box's opacity.
@@ -674,9 +679,19 @@ impl App for Lab {
 			lab.clicks += 1;
 			let fade = lab.fade;
 			lab.ui.add_class(fade, "on");
+			lab.ui
+				.after(LAB_TIMER_MS, |lab: &mut Self| lab.timed = true);
 		});
 		let answered = Arc::default();
-		Ok(Self { ui, clicks: 0, fade, resized: Vec::new(), wake: Wake::Noop, answered })
+		Ok(Self {
+			ui,
+			clicks: 0,
+			fade,
+			resized: Vec::new(),
+			wake: Wake::Noop,
+			answered,
+			timed: false,
+		})
 	}
 
 	fn extensions<D: Doc>() -> Extensions<D> {
@@ -794,6 +809,68 @@ fn the_timeline_rate_slows_transitions() {
 	let (normal, slow) = (opacity_after(1.0), opacity_after(0.25));
 	assert!((0.3..0.5).contains(&normal), "400 of 1000 ms at full speed: {normal}");
 	assert!((0.05..0.15).contains(&slow), "100 of 1000 ms at a quarter: {slow}");
+}
+
+#[test]
+fn advance_runs_the_app_clock_while_style_motion_holds() {
+	let out = tempfile::tempdir().expect("a temp dir");
+	let mut session = lab(out.path());
+	let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+	run(&mut session, "freeze-anims");
+	run(&mut session, "click .go");
+	let opacity = session.app.opacity();
+	run(&mut session, "wait 300");
+	assert!(!session.app.timed, "a stopped timeline fires no timers");
+	run(&mut session, "advance 100");
+	assert!(!session.app.timed, "100 of {LAB_TIMER_MS} ms");
+	run(&mut session, "advance 100");
+	assert!(session.app.timed, "the app's timer fired once its time came");
+	assert_eq!(session.app.opacity(), opacity, "the fade held where it stood");
+	assert!(session.clock.frozen, "the timeline stays stopped");
+}
+
+#[test]
+fn motion_at_brings_the_app_clock_to_the_frame() {
+	let out = tempfile::tempdir().expect("a temp dir");
+	let mut session = lab(out.path());
+	let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+	run(&mut session, "freeze-anims");
+	run(&mut session, "click .go");
+	let clicked = session.clock.doc_now;
+	run(&mut session, "motion-at 100");
+	assert!(!session.app.timed, "100 ms after the click");
+	let fade = session.app.opacity();
+	assert!((0.05..0.15).contains(&fade), "the fade 100 of 1000 ms in: {fade}");
+	run(&mut session, "motion-at 400");
+	assert!(session.app.timed, "the app's timer fired on the way");
+	let fade = session.app.opacity();
+	assert!((0.35..0.45).contains(&fade), "the fade 400 of 1000 ms in: {fade}");
+	let ran = session.clock.doc_now - clicked;
+	assert!((399.9..=400.0 + 2.0 * FRAME_MS).contains(&ran), "the clocks ran {ran} ms");
+	// Back in the run: the fade goes back, the app's clock stays.
+	run(&mut session, "motion-at 100");
+	let fade = session.app.opacity();
+	assert!((0.05..0.15).contains(&fade), "the fade back at 100 ms: {fade}");
+	assert!(session.clock.doc_now - clicked >= 399.9, "the clocks only move forward");
+}
+
+#[test]
+fn a_shot_lets_motion_finish_unless_the_timeline_stands_still() {
+	let out = tempfile::tempdir().expect("a temp dir");
+	let mut session = lab(out.path());
+	let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+	run(&mut session, "click .go");
+	run(&mut session, "shot settled");
+	assert_eq!(session.app.opacity(), 1.0, "the fade finished before the shot");
+	assert!(session.app.timed, "and the timer due during it fired");
+
+	let mut session = lab(out.path());
+	run(&mut session, "freeze-anims");
+	run(&mut session, "click .go");
+	run(&mut session, "motion-at 300");
+	let held = session.app.opacity();
+	run(&mut session, "shot held");
+	assert_eq!(session.app.opacity(), held, "a stopped timeline shoots the frame it holds");
 }
 
 #[test]

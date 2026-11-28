@@ -206,11 +206,12 @@ pub(super) fn cached_shape(
 	let shape = registered
 		.and_then(|r| (r.shape)(style, gfx::Size::new(w, h)))
 		.unwrap_or_else(|| {
+			let radii = convert::radii(style, w, h);
 			gfx::ShapeSet::new(
 				vec![gfx::Shape {
-					rect:     gfx::Rect::new(0.0, 0.0, w, h),
-					radii:    convert::radii(style, w, h),
-					exponent: 2.0,
+					rect: gfx::Rect::new(0.0, 0.0, w, h),
+					radii,
+					exponent: radii.exponent,
 				}],
 				0.0,
 			)

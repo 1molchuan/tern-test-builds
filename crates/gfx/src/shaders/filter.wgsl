@@ -316,7 +316,67 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		case 8u: {
 			return fp.v[0];
 		}
+		// SENSE: v0 = (region origin.xy, region size.xy) in the source,
+		// v1.x = the request's first texel in the sense row.
+		case 20u: {
+			return sense(q.x == i32(fp.v[1].x));
+		}
+		// VIBRANT: the source's alpha (ink coverage) times the backdrop under
+		// each texel plus v4.x per channel, clamped, on unpremultiplied
+		// values. v0 = the backdrop device px step per source texel along x
+		// (xy) and y (zw), v1.xy = the backdrop device px of texel 0's center,
+		// v2.xy = backdrop device px to aux texel, v3 = the aux texels of the
+		// read region (lo.xy, hi.xy), which reads clamp to.
+		case 21u: {
+			let ink = textureLoad(src, q, 0).a;
+			if ink <= 0.0 {
+				return vec4f(0.0);
+			}
+			let d = fp.v[1].xy + fp.v[0].xy * f32(q.x) + fp.v[0].zw * f32(q.y);
+			let t = clamp(vec2i(floor(d + fp.v[2].xy)), vec2i(fp.v[3].xy), vec2i(fp.v[3].zw));
+			let under = unpremul(textureLoad(aux, t, 0)).rgb;
+			return vec4f(clamp(under + vec3f(fp.v[4].x), vec3f(0.0), vec3f(1.0)) * ink, ink);
+		}
 		default: {}
 	}
 	return vec4f(0.0);
+}
+
+fn srgb_to_linear(c: vec3f) -> vec3f {
+	return select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045));
+}
+
+// Backdrop statistics (`crate::sense`) of the region `fp.v[0]` of the
+// source: the texels at the centers of a grid of at most 32 x 32 cells over
+// it, each over the frame's opaque background `fp.v[2].rgb` (what lies
+// behind where the source, a backdrop root's content so far, is
+// transparent). The first texel holds the mean color (sRGB-encoded) and
+// alpha 1; the second the standard deviation and the mean of relative
+// luminance (linear light).
+fn sense(first: bool) -> vec4f {
+	let origin = fp.v[0].xy;
+	let size = max(fp.v[0].zw, vec2f(1.0));
+	let n = vec2u(min(size, vec2f(32.0)));
+	let cell = size / vec2f(n);
+	let under = fp.v[2].rgb;
+	var color = vec3f(0.0);
+	var y = 0.0;
+	var y2 = 0.0;
+	for (var j = 0u; j < n.y; j++) {
+		for (var i = 0u; i < n.x; i++) {
+			let at = origin + floor((vec2f(f32(i), f32(j)) + 0.5) * cell);
+			let c = textureLoad(src, vec2i(at), 0);
+			let rgb = clamp(c.rgb + under * (1.0 - c.a), vec3f(0.0), vec3f(1.0));
+			let l = dot(srgb_to_linear(rgb), vec3f(0.2126, 0.7152, 0.0722));
+			color += rgb;
+			y += l;
+			y2 += l * l;
+		}
+	}
+	let count = f32(n.x * n.y);
+	if first {
+		return vec4f(color / count, 1.0);
+	}
+	let mean = y / count;
+	return vec4f(sqrt(max(y2 / count - mean * mean, 0.0)), mean, 0.0, 1.0);
 }

@@ -6,6 +6,17 @@ struct VOut {
 	@location(1) @interpolate(flat) idx: u32,
 };
 
+// `Prim::kind`'s low bits name the kind; for the kinds drawing a rounded
+// rect (0, 1, 4) the high bits hold its corner exponent above 2 in 1/8192
+// steps (`gpu_types::kind::corners`).
+fn prim_kind(pr: Prim) -> u32 {
+	return pr.kind & 0xffffu;
+}
+
+fn prim_exponent(pr: Prim) -> f32 {
+	return 2.0 + f32(pr.kind >> 16u) / 8192.0;
+}
+
 fn quad_corner(v: u32) -> vec2f {
 	return vec2f(f32(v & 1u), f32(v >> 1u));
 }
@@ -32,6 +43,7 @@ struct FillOut {
 	@location(3) @interpolate(flat) r1: vec4f,
 	@location(4) @interpolate(flat) color: vec4f,
 	@location(5) @interpolate(flat) clip: u32,
+	@location(6) @interpolate(flat) e: f32,
 };
 
 @vertex
@@ -47,6 +59,7 @@ fn vs_fill(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Fi
 	o.r1 = pr.r1;
 	o.color = pr.color;
 	o.clip = pr.clip;
+	o.e = prim_exponent(pr);
 	return o;
 }
 
@@ -141,7 +154,7 @@ fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
 	}
 	let along = at.y - round(at.y / per) * per;
 	if style > 1.5 {
-		let across = rrect_sd(p, pr.rect, pr.r0, pr.r1) + w * 0.5;
+		let across = rrect_sd(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr)) + w * 0.5;
 		return edge_cov((length(vec2f(along, across)) - w * 0.5) * g.scale);
 	}
 	return ring * edge_cov((abs(along) - per * 0.25) * g.scale);
@@ -150,7 +163,8 @@ fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
 // Fill (p0 == 0), uniform ring or per-side border (p0 = widths t r b l,
 // p1 = styles t r b l: 0 solid, 1 dashed, 2 dotted).
 fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
-	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1);
+	let e = prim_exponent(pr);
+	let outer = rrect_cov(p, pr.rect, pr.r0, pr.r1, e);
 	if outer <= 0.0 {
 		return shaded_color(vec4f(0.0));
 	}
@@ -161,9 +175,12 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	let ir = vec4f(pr.rect.x + w.w, pr.rect.y + w.x, pr.rect.z - w.y - w.w, pr.rect.w - w.x - w.z);
 	var inner = 0.0;
 	if ir.z > 0.0 && ir.w > 0.0 {
-		let i0 = max(pr.r0 - vec4f(w.w, w.x, w.y, w.x), vec4f(0.0));
-		let i1 = max(pr.r1 - vec4f(w.y, w.z, w.w, w.z), vec4f(0.0));
-		inner = rrect_cov(p, ir, i0, i1);
+		// Superellipse corners shrink by the widths times `apex_scale`, as
+		// `Radii::inset` does, keeping the border's width around the curve.
+		let k = apex_scale(e);
+		let i0 = max(pr.r0 - vec4f(w.w, w.x, w.y, w.x) * k, vec4f(0.0));
+		let i1 = max(pr.r1 - vec4f(w.y, w.z, w.w, w.z) * k, vec4f(0.0));
+		inner = rrect_cov(p, ir, i0, i1, e);
 	}
 	var cov = outer * (1.0 - inner);
 	if cov <= 0.0 {
@@ -207,7 +224,7 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 // The horizontal term of a quadrature step centered at height `ym`: the
 // blurred extent between the corner-adjusted sides, `phi_left`/`phi_right`
 // being the straight sides' terms.
-fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32, phi_left: f32, phi_right: f32) -> f32 {
+fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32, phi_left: f32, phi_right: f32) -> f32 {
 	let top = rect.y;
 	let bottom = rect.y + rect.w;
 	let left = rect.x;
@@ -220,22 +237,22 @@ fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32, phi
 	var hl = phi_left;
 	if tl.y > 0.0 && ym < top + tl.y {
 		let k = (top + tl.y - ym) / tl.y;
-		xl = left + tl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		xl = left + tl.x * (1.0 - superellipse_arc(vec4f(k), e).x);
 		hl = phi(px - xl, sigma);
 	} else if bl.y > 0.0 && ym > bottom - bl.y {
 		let k = (ym - bottom + bl.y) / bl.y;
-		xl = left + bl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		xl = left + bl.x * (1.0 - superellipse_arc(vec4f(k), e).x);
 		hl = phi(px - xl, sigma);
 	}
 	var xr = right;
 	var hr = phi_right;
 	if tr.y > 0.0 && ym < top + tr.y {
 		let k = (top + tr.y - ym) / tr.y;
-		xr = right - tr.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		xr = right - tr.x * (1.0 - superellipse_arc(vec4f(k), e).x);
 		hr = phi(px - xr, sigma);
 	} else if br.y > 0.0 && ym > bottom - br.y {
 		let k = (ym - bottom + br.y) / br.y;
-		xr = right - br.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		xr = right - br.x * (1.0 - superellipse_arc(vec4f(k), e).x);
 		hr = phi(px - xr, sigma);
 	}
 	return select(0.0, hl - hr, xr > xl);
@@ -243,7 +260,7 @@ fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32, phi
 
 // Gaussian-blurred rounded rect: exact erf across x, 16-step erf-weighted
 // quadrature down y with the corner-adjusted horizontal extent per step.
-fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32 {
+fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, sigma: f32) -> f32 {
 	if rect.z <= 0.0 || rect.w <= 0.0 {
 		return 0.0;
 	}
@@ -266,7 +283,10 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32
 	let left_gap = p.x - rect.x - reach;
 	let right_gap = (rect.x + rect.z) - reach - p.x;
 	let q = clamp(vec4f(left_gap, right_gap, right_gap, left_gap) / max(rx, vec4f(1e-6)), vec4f(0.0), vec4f(1.0));
-	let band = ry * (vec4f(1.0) - sqrt(q * (vec4f(2.0) - q)));
+	// The rows where the curve lies more than `gap` in from the side: a
+	// corner of exponent e lies 1 - (1 - k^e)^(1/e) radii in at row k (0 at
+	// its straight end, 1 at its corner), past q from k = (1 - (1-q)^e)^(1/e).
+	let band = ry * (vec4f(1.0) - superellipse_arc(vec4f(1.0) - q, e));
 	let left_on = band.x > 0.0 || band.w > 0.0;
 	let right_on = band.y > 0.0 || band.z > 0.0;
 	let c0 = vec4f(select(vec2f(0.0), r0.xy, left_on), select(vec2f(0.0), r0.zw, right_on));
@@ -295,19 +315,20 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32
 		end = max(end + 1u, select(0u, n_bot, end == n_top));
 		let y1 = lo + dy * f32(end);
 		let next = phi(y1 - p.y, sigma);
-		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, sigma, phi_left, phi_right);
+		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, e, sigma, phi_left, phi_right);
 		prev = next;
 	}
 	return clamp(sum, 0.0, 1.0);
 }
 
 // Outer shadows are clipped to outside the box, inset shadows to inside.
-// rect/r0/r1 = shadow shape, p1 = box rect, data[extra..extra+2] = box radii,
-// p0 = (sigma, inset).
+// rect/r0/r1 = shadow shape (its corner exponent in `kind`), p1 = box rect,
+// data[extra..extra+2] = box radii, p0 = (sigma, inset, box corner exponent).
 fn shade_shadow(pr: Prim, p: vec2f) -> vec4f {
 	let sigma = pr.p0.x;
 	let inset = pr.p0.y > 0.5;
-	let box_cov = rrect_cov(p, pr.p1, data[pr.extra], data[pr.extra + 1u]);
+	let e = prim_exponent(pr);
+	let box_cov = rrect_cov(p, pr.p1, data[pr.extra], data[pr.extra + 1u], pr.p0.z);
 	if (inset && box_cov <= 0.0) || (!inset && box_cov >= 1.0) {
 		return vec4f(0.0);
 	}
@@ -316,10 +337,10 @@ fn shade_shadow(pr: Prim, p: vec2f) -> vec4f {
 		if pr.rect.z <= 0.0 || pr.rect.w <= 0.0 {
 			shape = 0.0;
 		} else {
-			shape = rrect_cov(p, pr.rect, pr.r0, pr.r1);
+			shape = rrect_cov(p, pr.rect, pr.r0, pr.r1, e);
 		}
 	} else {
-		shape = blurred_rrect(p, pr.rect, pr.r0, pr.r1, sigma);
+		shape = blurred_rrect(p, pr.rect, pr.r0, pr.r1, e, sigma);
 	}
 	if inset {
 		return pr.color * (box_cov * (1.0 - shape));
@@ -562,7 +583,7 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		}
 	}
 	var s = shaded_color(vec4f(0.0));
-	switch pr.kind {
+	switch prim_kind(pr) {
 		case 0u: {
 			s = shade_rrect(pr, p);
 		}
@@ -592,13 +613,13 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			if pr.p0.y > 0.5 {
 				c = vec4f(c.r);
 			}
-			s = shaded_color(c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1)));
+			s = shaded_color(c * (pr.p0.x * rrect_cov(p, pr.rect, pr.r0, pr.r1, prim_exponent(pr))));
 		}
 		case 5u: {
 			let uv = pr.p1.xy + (pixel_center(p) - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
 			let c = textureSampleLevel(tex, lin, uv, 0.0);
 			let a = select(c.r, c.a, pr.p0.y > 0.5);
-			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0));
+			let inside = rrect_cov(p, pr.rect, vec4f(0.0), vec4f(0.0), 2.0);
 			s = shaded_fill(a * inside);
 		}
 		case 6u: {
@@ -684,5 +705,5 @@ fn fs_fill(in: FillOut) -> @location(0) vec4f {
 			discard;
 		}
 	}
-	return in.color * rrect_cov(in.p, in.rect, in.r0, in.r1) * clip;
+	return in.color * rrect_cov(in.p, in.rect, in.r0, in.r1, in.e) * clip;
 }

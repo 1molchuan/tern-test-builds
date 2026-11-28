@@ -94,6 +94,19 @@ impl FontSystem {
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
+		if !(size > 0.0) {
+			// A 0px font (`font-size: 0` hiding a label) is 0 wide. CoreText
+			// reads size 0 as "keep the font's own size" (12pt), so shape at
+			// 1px for the glyphs and clusters, and take every advance away.
+			let start = out.len();
+			self.shape(font, 1.0, flags, text, out);
+			for glyph in &mut out[start..] {
+				glyph.advance = 0.0;
+				glyph.x_offset = 0.0;
+				glyph.y_offset = 0.0;
+			}
+			return;
+		}
 		let hash = {
 			let mut hasher = stencil_hash::hasher();
 			text.hash(&mut hasher);

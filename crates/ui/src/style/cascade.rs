@@ -14,7 +14,7 @@ use super::{
 	ComputedStyle, InlineStyle, Longhands, Vars, for_each_longhand,
 	groups::{Values, ValuesDraft},
 	has_longhand, initial_style,
-	resolve::{Expanded, resolve},
+	resolve::{Expanded, resolve_picking},
 	sheet::{Matched, SheetOrigin},
 };
 use crate::{
@@ -367,6 +367,8 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	// longhands (`None`: invalid at computed-value time).
 	let mut resolved: SmallVec<[Option<Option<Expanded>>; 4]> =
 		SmallVec::from_elem(None, declared.unresolved.len());
+	// Whether a declared value picked a `light-dark()` branch.
+	let mut reads_scheme = false;
 	// `light-dark()` anywhere on the element picks by its own `color-scheme`,
 	// so that computes first (inherited unless declared; `initial` is light).
 	let scheme = match declared.slots[Property::ColorScheme.index()] {
@@ -376,7 +378,9 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		Slot::None | Slot::Wide(_) | Slot::Inline => parent.scheme(),
 		Slot::Unresolved(k) => {
 			let (property, raw) = declared.unresolved[usize::from(k)];
-			resolve_kept(property, raw, &vars, parent.scheme())
+			let (list, picked) = resolve_kept(property, raw, &vars, parent.scheme());
+			reads_scheme |= picked;
+			list
 				.and_then(|list| {
 					list
 						.iter()
@@ -427,7 +431,9 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					let k = usize::from(k);
 					let list = resolved[k].get_or_insert_with(|| {
 						let (property, raw) = declared.unresolved[k];
-						resolve_kept(property, raw, &vars, scheme)
+						let (list, picked) = resolve_kept(property, raw, &vars, scheme);
+						reads_scheme |= picked;
+						list
 					});
 					match list
 						.as_deref()
@@ -544,7 +550,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		values.set(Property::Display, Value::Keyword(blockified(k)));
 	}
 	let values = values.finish(input.old_values);
-	ComputedStyle { values, vars, reads_viewport: units.read_viewport }
+	ComputedStyle { values, vars, reads_viewport: units.read_viewport, reads_scheme }
 }
 
 /// Whether [`absolutize`] leaves `value` as it is under any units: it holds
@@ -565,6 +571,7 @@ const fn unitless(value: &Value) -> bool {
 			| Value::TransitionProperties(_)
 			| Value::AnimationNames(_)
 			| Value::IterationCounts(_)
+			| Value::Timelines(_)
 			| Value::Ident(_)
 	)
 }
@@ -580,6 +587,8 @@ struct Resolution {
 	raw:      Box<str>,
 	/// What it resolved to.
 	expanded: Option<Expanded>,
+	/// Whether it picked a `light-dark()` branch.
+	picked:   bool,
 }
 
 /// The property, whether the scheme is dark, and the addresses of the custom
@@ -613,13 +622,14 @@ thread_local! {
 /// values in `vars` (a map is never changed once shared), the scheme and
 /// the registered longhands and functions. An entry is used only for the
 /// same `vars` allocation and equal text, and all go when something
-/// registers.
+/// registers. Also returns whether it picked a `light-dark()` branch
+/// ([`resolve_picking`]).
 fn resolve_kept(
 	property: Property,
 	raw: &str,
 	vars: &Rc<Vars>,
 	scheme: Scheme,
-) -> Option<Expanded> {
+) -> (Option<Expanded>, bool) {
 	let dark = scheme == Scheme::Dark;
 	let key = (property, dark, Rc::as_ptr(vars).addr(), raw.as_ptr().addr(), raw.len());
 	let registrations = css::registrations();
@@ -632,24 +642,25 @@ fn resolve_kept(
 			.entries
 			.get(&key)
 			.filter(|hit| std::ptr::eq(hit.vars.as_ptr(), Rc::as_ptr(vars)) && *hit.raw == *raw)
-			.map(|hit| hit.expanded.clone())
+			.map(|hit| (hit.expanded.clone(), hit.picked))
 	});
-	if let Some(expanded) = kept {
-		return expanded;
+	if let Some(kept) = kept {
+		return kept;
 	}
-	let expanded = resolve(property, raw, vars, scheme);
+	let (expanded, picked) = resolve_picking(property, raw, vars, scheme);
 	RESOLVED.with_borrow_mut(|memo| {
 		if memo.entries.len() >= RESOLUTIONS {
 			memo.entries.clear();
 		}
 		let resolution = Resolution {
-			vars:     Rc::downgrade(vars),
-			raw:      raw.into(),
+			vars: Rc::downgrade(vars),
+			raw: raw.into(),
 			expanded: expanded.clone(),
+			picked,
 		};
 		memo.entries.insert(key, resolution);
 	});
-	expanded
+	(expanded, picked)
 }
 
 /// Border and outline styles with the width that computes to 0 under them
@@ -889,6 +900,11 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 		Value::Images(list) => Rc::make_mut(list)
 			.iter_mut()
 			.for_each(|image| self::image(image, cx)),
+		Value::Ranges(list) => Rc::make_mut(list)
+			.iter_mut()
+			.flatten()
+			.flatten()
+			.for_each(|l| length(l, cx)),
 		_ => {},
 	}
 }

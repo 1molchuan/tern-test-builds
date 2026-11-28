@@ -17,26 +17,186 @@ use stencil_hash::HashSet;
 
 use crate::{Insets, Rect, Size, Vec2, limits::MAX_SHAPES};
 
-/// Per-corner elliptical radii `[rx, ry]`, CSS `border-radius` order.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+/// Per-corner elliptical radii `[rx, ry]`, CSS `border-radius` order, and
+/// the corners' superellipse exponent.
+///
+/// Exponent 2 draws elliptical (circular) corners. A larger exponent `n`
+/// draws each corner as the superellipse `|x/rx|^n + |y/ry|^n = 1` filling
+/// the same `rx`×`ry` corner box: squarer, the curve meeting the straight
+/// edges with curvature rising from zero. Every rounded path (fills,
+/// borders, box shadows, outlines, clips, layer and backdrop shapes, images)
+/// draws it; rendering clamps it to 2..=8 and draws a nonfinite one round
+/// ([`Self::drawn_exponent`]). One exponent serves all four corners.
+/// [`Self::continuous`] turns CSS radii into Apple's continuous corners.
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Radii {
 	/// Top-left corner.
-	pub tl: Vec2,
+	pub tl:       Vec2,
 	/// Top-right corner.
-	pub tr: Vec2,
+	pub tr:       Vec2,
 	/// Bottom-right corner.
-	pub br: Vec2,
+	pub br:       Vec2,
 	/// Bottom-left corner.
-	pub bl: Vec2,
+	pub bl:       Vec2,
+	/// Corner superellipse exponent; 2 is round.
+	pub exponent: f32,
+}
+
+impl Default for Radii {
+	fn default() -> Self {
+		Self::ZERO
+	}
+}
+
+/// How far into a 45° line from the corner a superellipse corner of
+/// exponent `n` reaches, as a fraction of its radius: the point
+/// `u = v = 2^(-1/n)` of `u^n + v^n = 1` lies `1 - 2^(-1/n)` radii from
+/// each edge (`1 - √½ ≈ 0.293` for a circle).
+fn apex_depth(n: f32) -> f32 {
+	1.0 - (-1.0 / n).exp2()
+}
+
+/// `apex_depth(2)`: a circular corner's 45° point, in radii from each edge.
+const CIRCLE_APEX: f32 = 1.0 - std::f32::consts::FRAC_1_SQRT_2;
+
+/// How far along each edge Apple's continuous corner of radius `r` starts
+/// to curve, in `r`: iOS's three-Bézier corner leaves the straight edge
+/// 1.528665 r from the corner.
+const CONTINUOUS_SPREAD: f32 = 1.528_665;
+
+/// Shader-ready exponent: 2..=8, nonfinite as 2 (`Shape` and `Radii` alike).
+pub const fn drawn_exponent(n: f32) -> f32 {
+	if n.is_finite() {
+		n.clamp(2.0, 8.0)
+	} else {
+		2.0
+	}
+}
+
+/// The radius scale `s` at which a superellipse corner of exponent `n`
+/// passes through the 45° point of a circular corner of radius 1:
+/// `s · apex_depth(n) = apex_depth(2)`. 1 for circles, growing with `n`
+/// (≈1.53 at 3.26, ≈3.53 at 8).
+fn apex_scale(n: f32) -> f32 {
+	let n = drawn_exponent(n);
+	if n <= 2.0 {
+		1.0
+	} else {
+		CIRCLE_APEX / apex_depth(n)
+	}
+}
+
+/// The inverse of [`apex_scale`]: the exponent whose corner, `s` times a
+/// circular corner's radius, keeps that circle's 45° point:
+/// `n = -1 / log2(1 - apex_depth(2) / s)`. 2 for `s <= 1`.
+fn apex_exponent(s: f32) -> f32 {
+	if s.is_nan() || s <= 1.0 {
+		return 2.0;
+	}
+	-1.0 / (1.0 - CIRCLE_APEX / s).log2()
 }
 
 impl Radii {
 	/// Square corners.
-	pub const ZERO: Self = Self { tl: Vec2::ZERO, tr: Vec2::ZERO, br: Vec2::ZERO, bl: Vec2::ZERO };
+	pub const ZERO: Self = Self {
+		tl:       Vec2::ZERO,
+		tr:       Vec2::ZERO,
+		br:       Vec2::ZERO,
+		bl:       Vec2::ZERO,
+		exponent: 2.0,
+	};
 
 	/// The same circular radius on every corner.
 	pub const fn all(r: f32) -> Self {
-		Self { tl: Vec2::splat(r), tr: Vec2::splat(r), br: Vec2::splat(r), bl: Vec2::splat(r) }
+		Self {
+			tl:       Vec2::splat(r),
+			tr:       Vec2::splat(r),
+			br:       Vec2::splat(r),
+			bl:       Vec2::splat(r),
+			exponent: 2.0,
+		}
+	}
+
+	/// These radii with superellipse exponent `n` (2 is round).
+	#[must_use]
+	pub const fn with_exponent(mut self, n: f32) -> Self {
+		self.exponent = n;
+		self
+	}
+
+	/// The exponent the corners draw with: [`Self::exponent`] clamped to
+	/// 2..=8, nonfinite as 2.
+	pub const fn drawn_exponent(&self) -> f32 {
+		drawn_exponent(self.exponent)
+	}
+
+	/// The radius scale that keeps these corners' 45° points where circular
+	/// corners of the same radii put theirs (1 for round corners). Offsets
+	/// ([`Self::inset`], [`Self::spread`]) scale their distances by it, so
+	/// an inset corner's 45° point lies the inset's width inside the outer
+	/// one's, as a circle's does: a border keeps its width around the curve.
+	pub fn apex_scale(&self) -> f32 {
+		apex_scale(self.exponent)
+	}
+
+	/// Round radii through the same 45° points: what geometry that traces
+	/// corners as elliptical arcs ([`crate::BoxBridge`]) follows. A
+	/// continuous corner strays at most ≈2.3% of its round radius from it.
+	#[must_use]
+	pub fn round_equivalent(&self) -> Self {
+		let s = self.apex_scale();
+		Self {
+			tl:       self.tl / s,
+			tr:       self.tr / s,
+			br:       self.br / s,
+			bl:       self.bl / s,
+			exponent: 2.0,
+		}
+	}
+
+	/// Apple's continuous corners for these radii on a box of `size`; the
+	/// radii are expected CSS-clamped to it ([`Self::clamped`]).
+	///
+	/// A continuous corner of radius `r` passes through the 45° point of a
+	/// circular corner of radius `r`, but leaves each straight edge
+	/// 1.528665 r from the corner instead of at `r`, so its curvature rises
+	/// from zero instead of jumping to `1/r` (the "kink" a circular corner
+	/// shows on a large radius). We draw it as one superellipse of radius
+	/// `R = s·r` whose exponent puts its 45° point on the circle's:
+	/// `R·(1 - 2^(-1/n)) = r·(1 - √½)`, i.e. `n = -1 / log2(1 - (1 - √½)/s)`;
+	/// at `s = 1.528665`, `n ≈ 3.26`.
+	///
+	/// `R` may not pass half the box: adjacent corners would overlap, and a
+	/// pill would lose its straight run. So `s` shrinks to fit,
+	/// `s = min(1.528665, (w/2)/rx, (h/2)/ry)`, and the exponent from the
+	/// same equation falls toward 2 with it, keeping the 45° point: a radius
+	/// that reaches half the box (a capsule) gets `s = 1, n = 2`, so a
+	/// capsule stays a capsule. The shaders take one exponent per box, so
+	/// all corners take the smallest of theirs and each is rescaled by
+	/// [`Self::apex_scale`] of it: every corner keeps its own 45° point, and
+	/// the smaller exponent never pushes a radius past its limit. Square
+	/// corners stay square.
+	#[must_use]
+	pub fn continuous(&self, size: Size) -> Self {
+		let half = Vec2::new(size.w.max(0.0), size.h.max(0.0)) * 0.5;
+		let rounded = |c: Vec2| c.x > 0.0 && c.y > 0.0;
+		let n = [self.tl, self.tr, self.br, self.bl]
+			.into_iter()
+			.filter(|&c| rounded(c))
+			.map(|c| apex_exponent(CONTINUOUS_SPREAD.min(half.x / c.x).min(half.y / c.y)))
+			.fold(f32::INFINITY, f32::min);
+		if !n.is_finite() {
+			return self.with_exponent(2.0);
+		}
+		let s = apex_scale(n);
+		let scale = |c: Vec2| if rounded(c) { c * s } else { c };
+		Self {
+			tl:       scale(self.tl),
+			tr:       scale(self.tr),
+			br:       scale(self.br),
+			bl:       scale(self.bl),
+			exponent: n,
+		}
 	}
 
 	/// True when every corner is square.
@@ -60,24 +220,36 @@ impl Radii {
 			}
 		}
 		let s = |v: Vec2| v * f;
-		Self { tl: s(tl), tr: s(tr), br: s(br), bl: s(bl) }
+		Self {
+			tl:       s(tl),
+			tr:       s(tr),
+			br:       s(br),
+			bl:       s(bl),
+			exponent: self.exponent,
+		}
 	}
 
 	/// Radii of the shape inset by per-side widths `[t, r, b, l]` (inner
-	/// border edge), clamped at zero.
+	/// border edge), clamped at zero. Superellipse corners shrink by the
+	/// widths times [`Self::apex_scale`].
 	pub fn inset(&self, widths: Insets) -> Self {
+		let k = self.apex_scale();
 		let Insets { top: t, right: r, bottom: b, left: l } = widths;
+		let (t, r, b, l) = (t * k, r * k, b * k, l * k);
 		Self {
-			tl: (self.tl - Vec2::new(l, t)).max(Vec2::ZERO),
-			tr: (self.tr - Vec2::new(r, t)).max(Vec2::ZERO),
-			br: (self.br - Vec2::new(r, b)).max(Vec2::ZERO),
-			bl: (self.bl - Vec2::new(l, b)).max(Vec2::ZERO),
+			tl:       (self.tl - Vec2::new(l, t)).max(Vec2::ZERO),
+			tr:       (self.tr - Vec2::new(r, t)).max(Vec2::ZERO),
+			br:       (self.br - Vec2::new(r, b)).max(Vec2::ZERO),
+			bl:       (self.bl - Vec2::new(l, b)).max(Vec2::ZERO),
+			exponent: self.exponent,
 		}
 	}
 
 	/// Radii of a shadow shape spread by `s` px (CSS Backgrounds 3 §7.1.1):
-	/// growing keeps sharp corners sharp, shrinking subtracts.
+	/// growing keeps sharp corners sharp, shrinking subtracts. Superellipse
+	/// corners move by `s` times [`Self::apex_scale`].
 	pub fn spread(&self, s: f32) -> Self {
+		let s = s * self.apex_scale();
 		let adj = |r: f32| {
 			if s >= 0.0 {
 				if r >= s || s == 0.0 {
@@ -91,7 +263,13 @@ impl Radii {
 			}
 		};
 		let c = |v: Vec2| v.map(adj);
-		Self { tl: c(self.tl), tr: c(self.tr), br: c(self.br), bl: c(self.bl) }
+		Self {
+			tl:       c(self.tl),
+			tr:       c(self.tr),
+			br:       c(self.br),
+			bl:       c(self.bl),
+			exponent: self.exponent,
+		}
 	}
 }
 
@@ -174,7 +352,7 @@ pub struct ConicGradient {
 pub struct Shape {
 	/// Geometry in the current coordinate space.
 	pub rect:     Rect,
-	/// Per-corner elliptical radii.
+	/// Per-corner elliptical radii (their own exponent is ignored).
 	pub radii:    Radii,
 	/// Corner superellipse exponent, clamped to 2..=8.
 	pub exponent: f32,
@@ -187,9 +365,10 @@ pub struct Shape {
 /// ignored.
 ///
 /// A [`stroked`](Self::stroked) set is the union's outline: wherever the
-/// set fills, clips, shapes a layer or refracts, it covers the band just
-/// inside the contour instead of the interior, so the outline follows every
-/// neck and fillet the smooth union forms.
+/// set fills, clips, shapes a layer or refracts, it covers a band along the
+/// contour instead of the interior, just inside it or just outside it
+/// ([`StrokeAlign`]), so the outline follows every neck and fillet the
+/// smooth union forms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeSet {
 	/// Retained shapes; empty and nonfinite rectangles, and every shape
@@ -197,30 +376,65 @@ pub struct ShapeSet {
 	pub shapes:     Arc<[Shape]>,
 	/// Smooth-min blend width in local px; zero is an ordinary union.
 	pub smoothness: f32,
-	/// Width in local px of the band kept inside the contour; `None` keeps
+	/// Width in local px of the band kept along the contour; `None` keeps
 	/// the interior. A width that is not positive keeps nothing.
 	pub stroke:     Option<f32>,
+	/// The side of the contour the [`Self::stroke`] band lies on.
+	pub align:      StrokeAlign,
+}
+
+/// The side of a [`ShapeSet`]'s contour its outline band lies on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StrokeAlign {
+	/// Just inside the contour: the band stays within the union.
+	#[default]
+	Inside,
+	/// Just outside the contour: the band hugs the union from outside,
+	/// following its necks and fillets, and the set's bounds grow by its
+	/// width.
+	Outside,
 }
 
 impl ShapeSet {
+	/// Least smoothness, in local px, of the union where two shapes'
+	/// contours cross at an angle; `SHAPE_MIN_BLEND` in `shape_math.wgsl`
+	/// mirrors it. Below it the union still rounds that crease, more the
+	/// wider the angle (from none where the contours meet tangent, so a
+	/// shape unioned with itself stays exact, to all of it from ~20°), so a
+	/// hard union of two shapes a pixel apart in height or offset shows no
+	/// stepped notch. Contours facing each other across a gap or a neck keep
+	/// the smoothness given. [`Self::bounds`] counts the bulge it may add.
+	pub const MIN_BLEND: f32 = 2.0;
+
 	/// Retains shapes without copying their shared storage.
 	pub fn new(shapes: impl Into<Arc<[Shape]>>, smoothness: f32) -> Self {
-		Self { shapes: shapes.into(), smoothness, stroke: None }
+		Self { shapes: shapes.into(), smoothness, stroke: None, align: StrokeAlign::Inside }
 	}
 
 	/// The set as its outline: the band `width` local px wide just inside
-	/// the contour.
+	/// or just outside the contour.
 	///
 	/// # Example
 	///
 	/// ```ignore
-	/// // A 1.5px ring around two merging capsules.
-	/// scene.fill_shape(&ShapeSet::new(capsules, 12.0).stroked(1.5), &paint);
+	/// // A 1.5px ring inside two merging capsules, a 1px line around them.
+	/// scene.fill_shape(&ShapeSet::new(capsules, 12.0).stroked(1.5, StrokeAlign::Inside), &paint);
+	/// scene.fill_shape(&ShapeSet::new(capsules, 12.0).stroked(1.0, StrokeAlign::Outside), &edge);
 	/// ```
 	#[must_use]
-	pub const fn stroked(mut self, width: f32) -> Self {
+	pub const fn stroked(mut self, width: f32, align: StrokeAlign) -> Self {
 		self.stroke = Some(width);
+		self.align = align;
 		self
+	}
+
+	/// How far the set reaches past its shapes' contour: an outside band's
+	/// width, else zero.
+	pub const fn outset(&self) -> f32 {
+		match (self.stroke, self.align) {
+			(Some(width), StrokeAlign::Outside) if width.is_finite() => width.max(0.0),
+			_ => 0.0,
+		}
 	}
 
 	/// The shapes that draw: the first [`MAX_SHAPES`] valid ones, none for
@@ -234,7 +448,8 @@ impl ShapeSet {
 			.take(MAX_SHAPES as usize)
 	}
 
-	/// Conservative local bounds, including every smooth-min bulge.
+	/// Conservative local bounds, including every smooth-min bulge and an
+	/// outside band.
 	pub fn bounds(&self) -> Rect {
 		let mut bounds: Option<Rect> = None;
 		let mut count = 0;
@@ -243,11 +458,11 @@ impl ShapeSet {
 			count += 1;
 		}
 		let smoothness = if self.smoothness.is_finite() {
-			self.smoothness.max(0.0)
+			self.smoothness.max(Self::MIN_BLEND)
 		} else {
-			0.0
+			Self::MIN_BLEND
 		};
-		bounds.map_or_default(|b| b.outset(smoothness * 0.25 * (count - 1) as f32))
+		bounds.map_or_default(|b| b.outset(smoothness * 0.25 * (count - 1) as f32 + self.outset()))
 	}
 }
 
@@ -612,6 +827,54 @@ pub enum BlendMode {
 	Plus,
 }
 
+/// Backdrop-aware ink, Apple's `vibrantColorMatrix`.
+///
+/// The layer's content
+/// keeps only its alpha (glyph and icon coverage times the ink's alpha), and
+/// its color comes from what lies under it, `clamp(backdrop + bias)` per
+/// channel on unpremultiplied values. The bias darkens toward black in a
+/// light appearance (primary −1, keeping a trace of the backdrop's hue only
+/// through a translucent ink) and lightens toward white in a dark one.
+///
+/// The backdrop is what a backdrop filter of the layer would read (the
+/// parent's pixels so far, composed through see-through layers up to the
+/// backdrop root). Inside a layer with a backdrop filter (the glass) that
+/// root's raster starts with its own filtered backdrop, so the ink reads the
+/// processed face the glass shows rather than the glass's fill alone.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Vibrancy {
+	/// How strongly the ink departs from the backdrop.
+	pub level: VibrancyLevel,
+	/// The dark appearance: the ink lightens toward white.
+	pub dark:  bool,
+}
+
+/// [`Vibrancy`] tiers (`-stencil-vibrancy: primary | secondary | tertiary`).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum VibrancyLevel {
+	/// Labels: near black (light) or near white (dark).
+	Primary,
+	/// Secondary labels and symbols.
+	Secondary,
+	/// Tertiary labels, placeholders.
+	Tertiary,
+}
+
+impl Vibrancy {
+	/// The bias added to every color channel of the backdrop: light −1.0,
+	/// −0.55, −0.3; dark +0.95, +0.55, +0.3 (primary, secondary, tertiary).
+	pub const fn bias(self) -> f32 {
+		match (self.level, self.dark) {
+			(VibrancyLevel::Primary, false) => -1.0,
+			(VibrancyLevel::Secondary, false) => -0.55,
+			(VibrancyLevel::Tertiary, false) => -0.3,
+			(VibrancyLevel::Primary, true) => 0.95,
+			(VibrancyLevel::Secondary, true) => 0.55,
+			(VibrancyLevel::Tertiary, true) => 0.3,
+		}
+	}
+}
+
 /// Gradient alpha mask for a layer (`mask-image: *-gradient(...)`), geometry
 /// relative to the layer bounds' top-left.
 #[derive(Clone, Debug, PartialEq)]
@@ -699,6 +962,16 @@ pub struct Layer {
 	/// The value slot whose values replace opacity and transform when
 	/// compositing ([`crate::SlotId`]).
 	pub slot:           Option<crate::SlotId>,
+	/// Sense the backdrop: statistics of what lies under the layer, read
+	/// where a backdrop filter would read it (its `backdrop_shape`'s bounds,
+	/// else its `shape`'s, else its bounds) and delivered to the request's
+	/// sink a frame or two later ([`crate::Sense`]). Sensed again only when
+	/// that backdrop changes. Needs no backdrop filter.
+	pub sense:          Option<crate::Sense>,
+	/// Composite the content as backdrop-aware ink ([`Vibrancy`]) instead of
+	/// in its own colors. Read over the layer's bounds; where nothing can be
+	/// read (the bounds miss the parent), the content composites as it is.
+	pub vibrancy:       Option<Vibrancy>,
 }
 
 impl Layer {
@@ -719,7 +992,15 @@ impl Layer {
 			raster_offset: None,
 			raster_hold: false,
 			slot: None,
+			sense: None,
+			vibrancy: None,
 		}
+	}
+
+	/// Whether the layer reads what lies under it: a backdrop filter, vibrant
+	/// ink, or a backdrop sense where senses are read back (off the web).
+	pub(crate) fn reads_backdrop(&self) -> bool {
+		!self.backdrop.is_empty() || self.vibrancy.is_some() || (cfg!(native) && self.sense.is_some())
 	}
 }
 
@@ -751,6 +1032,11 @@ pub struct Fragment {
 	pub version: u64,
 	/// Logical size; the recording is clipped to `[0, 0, size[0], size[1]]`.
 	pub size:    Size,
+	/// Where the recording's top-left lies in the space of what it records
+	/// (a retained element's border box): negative where that content
+	/// paints above or left of it (overflowing children, shadows). Drawing
+	/// the fragment at `place + origin` puts the content at `place`.
+	pub origin:  Vec2,
 	/// The recording, in fragment-local logical px (origin = top-left).
 	pub scene:   Scene,
 }
@@ -772,11 +1058,12 @@ impl PaintRef {
 	}
 }
 
-/// Ordinary boxes need only one radius. Preserve even signed zero and NaN
-/// payloads when deciding whether all eight components can share a value.
+/// Ordinary boxes need only one radius (and their exponent). Preserve even
+/// signed zero and NaN payloads when deciding whether all eight components
+/// can share a value.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Corners {
-	All(f32),
+	All(f32, f32),
 	Full(u32),
 }
 
@@ -784,7 +1071,7 @@ impl Corners {
 	#[inline]
 	pub(crate) fn get(self, scene: &Scene) -> Radii {
 		match self {
-			Self::All(r) => Radii::all(r),
+			Self::All(r, exponent) => Radii::all(r).with_exponent(exponent),
 			Self::Full(id) => *scene.data.corners(id),
 		}
 	}
@@ -1136,9 +1423,9 @@ impl Cmd {
 			Self::PopLayer
 				| Self::PushClip(..)
 				| Self::PopClip
-				| Self::Fill { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
-				| Self::Ring { radii: Corners::All(_), paint: PaintRef::Solid(_), .. }
-				| Self::Image { radii: Corners::All(_), .. }
+				| Self::Fill { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
+				| Self::Ring { radii: Corners::All(..), paint: PaintRef::Solid(_), .. }
+				| Self::Image { radii: Corners::All(..), .. }
 				| Self::Mask { paint: PaintRef::Solid(_), .. }
 		)
 	}
@@ -1540,7 +1827,7 @@ impl Scene {
 			.into_iter()
 			.all(|c| c.to_bits() == v)
 		{
-			Corners::All(r.tl.x)
+			Corners::All(r.tl.x, r.exponent)
 		} else {
 			Corners::Full(store(&mut self.data.write().corners, r))
 		}
@@ -1924,7 +2211,11 @@ mod shape_tests {
 		}
 		let bounds = set.bounds();
 		assert!(bounds.x <= distance && bounds.right() >= 10.0 - distance);
-		assert_eq!(ShapeSet::new(vec![shape; 16], 0.0).bounds(), shape.rect);
+		// Below the least blend, a crossing may still bulge by its quarter.
+		assert_eq!(
+			ShapeSet::new(vec![shape; 16], 0.0).bounds(),
+			shape.rect.outset(ShapeSet::MIN_BLEND * 0.25 * 15.0)
+		);
 	}
 }
 
@@ -1985,7 +2276,13 @@ mod index_tests {
 	}
 
 	fn fragment(scene: Scene) -> Arc<Fragment> {
-		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: Size::new(8.0, 8.0), scene })
+		Arc::new(Fragment {
+			id: FragmentId::next(),
+			version: 1,
+			size: Size::new(8.0, 8.0),
+			origin: Vec2::ZERO,
+			scene,
+		})
 	}
 
 	const fn displaced(map: u64) -> Filter {
@@ -2193,5 +2490,52 @@ mod index_tests {
 		assert_eq!(scene.slots_to_last_fragment(), [a]);
 		scene.clear();
 		assert_eq!(scene.own_slots().count(), 0);
+	}
+}
+
+#[cfg(test)]
+mod radii_tests {
+	use super::*;
+
+	/// The 45° point's distance from each edge, in px.
+	fn apex(radius: f32, n: f32) -> f32 {
+		radius * apex_depth(n)
+	}
+
+	#[test]
+	fn continuous_keeps_the_circular_apex_and_spreads_the_curve() {
+		let r = 10.0;
+		let c = Radii::all(r).continuous(Size::new(200.0, 100.0));
+		assert!((c.exponent - 3.2588).abs() < 1e-3, "{}", c.exponent);
+		assert!((c.tl.x - r * CONTINUOUS_SPREAD).abs() < 1e-3, "{:?}", c.tl);
+		assert!((apex(c.tl.x, c.exponent) - apex(r, 2.0)).abs() < 1e-4);
+		// A border's inner edge is the continuous corner of the inner radius.
+		let inner = c.inset(Insets::new(2.0, 2.0, 2.0, 2.0));
+		let expect = Radii::all(r - 2.0).continuous(Size::new(196.0, 96.0));
+		assert!((inner.tl.x - expect.tl.x).abs() < 1e-3, "{inner:?} {expect:?}");
+		// Square corners stay square; only the rounded ones spread.
+		let mixed = Radii { tl: Vec2::ZERO, ..Radii::all(r) }.continuous(Size::new(200.0, 100.0));
+		assert_eq!(mixed.tl, Vec2::ZERO);
+		assert!((mixed.br.x - c.br.x).abs() < 1e-6);
+	}
+
+	#[test]
+	fn continuous_eases_to_a_capsule_at_half_the_box() {
+		let size = Size::new(120.0, 40.0);
+		let capsule = Radii::all(20.0).continuous(size);
+		assert_eq!(capsule.exponent, 2.0);
+		assert_eq!(capsule.tl, Vec2::splat(20.0));
+		// Between, the radius stops at half the box and the exponent falls
+		// toward 2, still through the circle's 45° point.
+		let near = Radii::all(16.0).continuous(size);
+		assert!(near.exponent > 2.0 && near.exponent < 3.2588, "{}", near.exponent);
+		assert!(near.tl.x <= 20.0 + 1e-4, "{:?}", near.tl);
+		assert!((apex(near.tl.x, near.exponent) - apex(16.0, 2.0)).abs() < 1e-4);
+		// A smaller corner shares the box's exponent and keeps its own apex.
+		let mut mixed = Radii::all(16.0);
+		mixed.br = Vec2::splat(4.0);
+		let mixed = mixed.continuous(size);
+		assert_eq!(mixed.exponent, near.exponent);
+		assert!((apex(mixed.br.x, mixed.exponent) - apex(4.0, 2.0)).abs() < 1e-4);
 	}
 }

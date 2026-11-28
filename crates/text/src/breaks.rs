@@ -104,7 +104,10 @@ pub fn process(
 /// `LazyLineBreakIterator` for `word-break: normal`: a break after every run
 /// of spaces, Blink's fast pair table for Latin-1 (with its ASCII tailoring,
 /// e.g. no break after `/` or before `/`), and UAX #14 (ICU's role) for the
-/// rest.
+/// rest. Where Blink's table breaks around hyphens against UAX #14, UAX #14
+/// wins: never before a `-` (LB21), nor after a word-initial `-` before a
+/// letter (`LB20a`), nor between `-` and a digit unless the hyphen follows an
+/// alphanumeric (LB25's minus sign, with Blink's `ABCD-1234` tailoring).
 pub fn opportunities(text: &str, mut mark: impl FnMut(usize, Break)) {
 	let mut uax = unicode_linebreak::linebreaks(text).peekable();
 	let (mut last, mut last_last) = (None::<char>, None::<char>);
@@ -164,7 +167,17 @@ fn pair_break(
 	if a < 0x21 || b < 0x21 {
 		return Break::None;
 	}
+	// UAX #14 LB21 (`× HY`): never before a hyphen-minus, so `--x`, `a--b`
+	// and `x-` keep their hyphens with what precedes them (Blink's table
+	// breaks between two of them: `var(-` / `-out)`).
+	if ch == '-' {
+		return Break::None;
+	}
 	if last == '-' {
+		// LB20a: nor after a word-initial hyphen before a letter (`-x`).
+		if last_last.is_none_or(breakable_space) && ch.is_alphabetic() {
+			return Break::None;
+		}
 		if b > 0x7f {
 			return from_uax(uax);
 		}
@@ -220,4 +233,39 @@ fn isolated_pair(a: char, b: char) -> bool {
 		return false;
 	};
 	unicode_linebreak::linebreaks(pair).any(|(pos, _)| pos == first)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{Break, opportunities};
+
+	/// Byte offsets `text` may break before.
+	fn breaks(text: &str) -> Vec<usize> {
+		let mut at = Vec::new();
+		opportunities(text, |offset, brk| {
+			if brk == Break::Allowed {
+				at.push(offset);
+			}
+		});
+		at
+	}
+
+	#[test]
+	fn hyphens_follow_uax14() {
+		// LB21: never before a hyphen; a break may follow the last one.
+		assert_eq!(breaks("var(--ease-out)"), [6, 11]);
+		assert_eq!(breaks("a--b"), [3]);
+		assert_eq!(breaks("x-"), Vec::<usize>::new());
+		// LB20a: a word-initial hyphen stays with its word.
+		assert_eq!(breaks("-x"), Vec::<usize>::new());
+		assert_eq!(breaks("a -x"), [2]);
+		// LB25: a minus sign stays with its number; Blink breaks
+		// `ABCD-1234` after the hyphen.
+		assert_eq!(breaks("-1"), Vec::<usize>::new());
+		assert_eq!(breaks("a -1"), [2]);
+		assert_eq!(breaks("ABCD-1234"), [5]);
+		// Spaces still break; a break may follow `--` (only a single
+		// word-initial hyphen glues to its letter).
+		assert_eq!(breaks("--a --b"), [2, 4, 6]);
+	}
 }

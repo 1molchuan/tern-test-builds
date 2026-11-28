@@ -73,8 +73,10 @@ fn shapes_past_the_cap_neither_draw_nor_bound() {
 		.map(|i| square((i % 12) as f32 * 8.0 + 2.0, (i / 12) as f32 * 8.0 + 2.0))
 		.chain((0..6).map(|i| square(i as f32 * 8.0 + 2.0, 58.0)))
 		.collect();
-	let set = ShapeSet::new(shapes, 0.0);
-	assert_eq!(set.bounds(), Rect::new(2.0, 2.0, 92.0, 44.0));
+	let set = ShapeSet::new(shapes.clone(), 0.0);
+	// The cap's shapes alone bound it (their grid and the least blend's
+	// bulge), the rest adding nothing.
+	assert_eq!(set.bounds(), ShapeSet::new(shapes[..64].to_vec(), 0.0).bounds());
 	let mut scene = Scene::new();
 	scene.fill_shape(&set, &Paint::Solid(Rgba::WHITE));
 	let image = draw(&gpu, &mut renderer, &scene);

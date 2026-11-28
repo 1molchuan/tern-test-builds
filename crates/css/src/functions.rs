@@ -29,6 +29,17 @@ use crate::values::{PResult, Value};
 /// (`name(a b c)`), which the grammar must read.
 pub type ParseArgs = fn(&mut Parser<'_>) -> PResult<Vec<Value>>;
 
+/// A registered filter function's identity.
+///
+/// The arguments at which it leaves its input unchanged, given the
+/// arguments of the same function on the other side of an interpolation
+/// (whose parameters that do not scale the effect, such as a mask or a
+/// seed, it keeps). Filter lists of unequal
+/// length interpolate the missing entries from this identity (Filter
+/// Effects 1 §"Interpolation of Filters"); `None` from the hook, or no hook,
+/// animates the pair discretely.
+pub type FilterIdentity = fn(&[Value]) -> Option<Vec<Value>>;
+
 /// How many functions of each kind can register: each kind's table (here
 /// and in hosts, such as `stencil_ui`'s paint halves) is a static array of
 /// this many rows, indexed by `u16` ids.
@@ -89,6 +100,13 @@ impl FilterFnId {
 	pub fn name(self) -> &'static str {
 		FILTERS.get(self.index()).name
 	}
+
+	/// The identity arguments for `other` (arguments of this function), as
+	/// its [`FilterIdentity`] makes them; `None` without one.
+	#[must_use]
+	pub fn identity(self, other: &[Value]) -> Option<Vec<Value>> {
+		FILTERS.get(self.index()).identity?(other)
+	}
 }
 
 impl ImageFnId {
@@ -122,8 +140,10 @@ impl PaintSourceId {
 /// A registered function's table row.
 #[derive(Clone, Copy)]
 struct Entry {
-	name:  &'static str,
-	parse: ParseArgs,
+	name:     &'static str,
+	parse:    ParseArgs,
+	/// Filter functions only: [`FilterIdentity`].
+	identity: Option<FilterIdentity>,
 }
 
 /// One kind's registered functions in registration order, append-only (see
@@ -199,18 +219,24 @@ fn check(kind: &str, name: &str, builtin: &[&str], taken: usize, exists: bool) {
 /// Registers a filter function for `filter` and `backdrop-filter`.
 ///
 /// `name(…)`, its arguments read by `parse`, becomes
-/// [`FilterFn::Registered`](crate::FilterFn). Apps and plugins call this
-/// before parsing the sheets that use it.
+/// [`FilterFn::Registered`](crate::FilterFn). `identity` fills it in when
+/// a filter list it is missing from interpolates with one holding it
+/// ([`FilterIdentity`]). Apps and plugins call this before parsing the
+/// sheets that use it.
 ///
 /// # Panics
 /// On a name that is built in, taken or not lowercase, and when all
 /// [`MAX_REGISTERED_FUNCTIONS`] ids are taken.
-pub fn register_filter_fn(name: &'static str, parse: ParseArgs) -> FilterFnId {
+pub fn register_filter_fn(
+	name: &'static str,
+	parse: ParseArgs,
+	identity: Option<FilterIdentity>,
+) -> FilterFnId {
 	let _register = REGISTER.lock();
 	let exists = FILTERS.rows().any(|e| e.name == name);
 	let taken = FILTERS.count.load(Ordering::Relaxed);
 	check("filter function", name, BUILTIN_FILTERS, taken, exists);
-	FilterFnId(FILTERS.push(Entry { name, parse }))
+	FilterFnId(FILTERS.push(Entry { name, parse, identity }))
 }
 
 /// Registers an image function.
@@ -227,7 +253,7 @@ pub fn register_image_fn(name: &'static str, parse: ParseArgs) -> ImageFnId {
 	let exists = IMAGES.rows().any(|e| e.name == name);
 	let taken = IMAGES.count.load(Ordering::Relaxed);
 	check("image function", name, BUILTIN_IMAGES, taken, exists);
-	ImageFnId(IMAGES.push(Entry { name, parse }))
+	ImageFnId(IMAGES.push(Entry { name, parse, identity: None }))
 }
 
 /// Registers a paint source's name.

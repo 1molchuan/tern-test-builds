@@ -13,7 +13,8 @@
 //! A scroll container's overlay scrollbar paints over everything it
 //! scrolls, as in browsers: after its in-flow descendants, or, when it is
 //! no stacking context, right after the last of its positioned and stacked
-//! descendants that paint later (`z-index` ≥ 0).
+//! descendants that paint later (`z-index` ≥ 0). A box's `-stencil-rim`
+//! paints there too, under its scrollbar ([`Item::Over`]).
 //!
 //! Items point into a geometry arena. [`Plan::build`] records every
 //! geometry computation and its inputs, so [`Plan::replay`] can redo only
@@ -140,10 +141,10 @@ pub enum Item {
 		/// color instead of a layer of its own ([`folds`]).
 		fold: bool,
 	},
-	/// Overlay scrollbar of a scroll container, over everything it scrolls
-	/// (see the module docs).
-	Scrollbar {
-		/// The scroll container.
+	/// What paints over a box's descendants (see the module docs): its
+	/// `-stencil-rim`, then its overlay scrollbar when it scrolls.
+	Over {
+		/// The box (rimmed or a scroll container).
 		node: NodeId,
 		/// Geometry of the container's own box.
 		geo:  u32,
@@ -330,12 +331,12 @@ impl Sig {
 	}
 }
 
-/// A positioned box, stacking context or scrollbar a walk deferred to its
+/// A positioned box, stacking context or rim/scrollbar a walk deferred to its
 /// context's lists, in walk (tree) order: what copying a box's part
 /// re-lists.
 #[derive(Clone, Copy, Debug)]
 struct Esc {
-	/// The box, context root or scroll container.
+	/// The box, context root, or rimmed box or scroll container.
 	node: NodeId,
 	/// Its `z-index` among the lists ([`Entry::z`]).
 	z:    i32,
@@ -350,8 +351,8 @@ enum Deferred {
 	Context,
 	/// A positioned `z-index: auto` box ([`Entry::Positioned`]).
 	Positioned,
-	/// A scroll container's overlay scrollbar ([`Entry::Scrollbar`]).
-	Scrollbar,
+	/// A box's rim and overlay scrollbar ([`Entry::Over`]).
+	Over,
 }
 
 /// The arena entries a node's walk fills ([`NONE`] for those it never
@@ -485,17 +486,17 @@ enum Entry {
 	/// Unchanged positioned `z-index: auto` box `node`, whose `len` items
 	/// the last order holds from `from`: emitted from there.
 	Reused { node: NodeId, from: u32, len: u32 },
-	/// The overlay scrollbar of scroll container `node` (geometry `geo`, no
+	/// The rim and overlay scrollbar of box `node` (geometry `geo`, no
 	/// stacking context), listed right after its last descendant entry of
 	/// `z-index` ≥ 0, at the highest `z` among them.
-	Scrollbar { node: NodeId, geo: u32, z: i32 },
+	Over { node: NodeId, geo: u32, z: i32 },
 }
 
 impl Entry {
 	/// Where it sorts among its list (`0` for a positioned box).
 	const fn z(&self) -> i32 {
 		match *self {
-			Self::Context { z, .. } | Self::Scrollbar { z, .. } => z,
+			Self::Context { z, .. } | Self::Over { z, .. } => z,
 			Self::Positioned { .. } | Self::Reused { .. } => 0,
 		}
 	}
@@ -996,13 +997,13 @@ pub fn box_children(doc: &Document, node: NodeId) -> &[NodeId] {
 
 /// Whether box `n`, whose style looks like `look`, may show an overlay
 /// scrollbar: it scrolls along an axis and its scrollbars are not hidden.
-const fn scrollable(n: &Node, look: &Look) -> bool {
+pub(super) const fn scrollable(n: &Node, look: &Look) -> bool {
 	!n.style.hide_scrollbar && !look.no_scrollbar() && look.scrolls()
 }
 
 /// Whether the overlay scrollbar item of scrollable box `n` is needed: it
 /// overflows along an axis it scrolls.
-fn wants_scrollbar(n: &Node, look: &Look) -> bool {
+pub(super) fn wants_scrollbar(n: &Node, look: &Look) -> bool {
 	let [sx, sy] = look.scroll();
 	let l = &n.layout;
 	let cw = l.width - l.border.horizontal();
@@ -1361,7 +1362,7 @@ impl Plan {
 						Item::Box { node: na, geo: ga, run: ra, fold: fa },
 						Item::Box { node: nb, geo: gb, run: rb, fold: fb },
 					) => na == nb && ra == rb && fa == fb && geo(&mut iso, self, other, ga, gb),
-					(Item::Scrollbar { node: na, geo: ga }, Item::Scrollbar { node: nb, geo: gb }) => {
+					(Item::Over { node: na, geo: ga }, Item::Over { node: nb, geo: gb }) => {
 						na == nb && geo(&mut iso, self, other, ga, gb)
 					},
 					_ => false,
@@ -2139,8 +2140,8 @@ impl Plan {
 		self.emit(doc, &mut lists.zero);
 		self.emit(doc, &mut lists.pos);
 		self.lists.push(lists);
-		if self.scrollbar(node, n, &look) {
-			self.items.push(Item::Scrollbar { node, geo });
+		if self.over(node, n, &look) {
+			self.items.push(Item::Over { node, geo });
 		}
 		if layered {
 			self.items.push(Item::Pop);
@@ -2154,8 +2155,15 @@ impl Plan {
 		self.recs.insert(node, rec);
 	}
 
+	/// Whether box `node` (`n`, looking like `look`) takes an [`Item::Over`]:
+	/// it has a rim or shows an overlay scrollbar.
+	fn over(&mut self, node: NodeId, n: &Node, look: &Look) -> bool {
+		// Always ask, so the scrollbar decision is recorded.
+		self.scrollbar(node, n, look) || look.rim()
+	}
+
 	/// Whether box `node` (`n`, looking like `look`) shows an overlay
-	/// scrollbar item, recording the decision for [`Plan::replay`] when it
+	/// scrollbar, recording the decision for [`Plan::replay`] when it
 	/// depends on its overflow.
 	fn scrollbar(&mut self, node: NodeId, n: &Node, look: &Look) -> bool {
 		if !scrollable(n, look) {
@@ -2182,7 +2190,7 @@ impl Plan {
 						.items
 						.extend_from_slice(&self.old_items[from as usize..(from + len) as usize]);
 				},
-				Entry::Scrollbar { node, geo, .. } => self.items.push(Item::Scrollbar { node, geo }),
+				Entry::Over { node, geo, .. } => self.items.push(Item::Over { node, geo }),
 			}
 		}
 	}
@@ -2196,7 +2204,7 @@ impl Plan {
 		}
 	}
 
-	/// Paints the overlay scrollbar of box `node` (geometry `geo`, no
+	/// Paints the rim and overlay scrollbar of box `node` (geometry `geo`, no
 	/// stacking context), whose walk deferred the entries from `from` on:
 	/// right after the last of them that paints over its in-flow content
 	/// (`z-index` ≥ 0), or else at the end of its run in `target`.
@@ -2210,12 +2218,10 @@ impl Plan {
 			// Stable sorting keeps it after the entries of the same `z` listed
 			// before it, its descendants among them.
 			Some(z) => {
-				self
-					.escapes
-					.push(Esc { node, z, kind: Deferred::Scrollbar });
-				lists.list(z, Entry::Scrollbar { node, geo, z });
+				self.escapes.push(Esc { node, z, kind: Deferred::Over });
+				lists.list(z, Entry::Over { node, geo, z });
 			},
-			None => Self::target(lists, target).push(Item::Scrollbar { node, geo }),
+			None => Self::target(lists, target).push(Item::Over { node, geo }),
 		}
 	}
 
@@ -2225,7 +2231,7 @@ impl Plan {
 			Target::Flow => &mut lists.flow,
 			Target::Positioned(i) => match &mut lists.zero[i] {
 				Entry::Positioned { items, .. } => items,
-				Entry::Context { .. } | Entry::Scrollbar { .. } | Entry::Reused { .. } => {
+				Entry::Context { .. } | Entry::Over { .. } | Entry::Reused { .. } => {
 					unreachable!("a positioned target names a walked positioned entry")
 				},
 			},
@@ -2342,7 +2348,7 @@ impl Plan {
 		for &c in box_children(doc, node) {
 			self.collect(doc, c, geo, clip, lists, target, children);
 		}
-		if self.scrollbar(node, n, &look) {
+		if self.over(node, n, &look) {
 			self.bar(lists, target, node, geo, inner);
 		}
 		let items = Self::target(lists, target);
@@ -2421,7 +2427,7 @@ impl Plan {
 			let (node, geo, z) = (esc.node, rec.slots.place, esc.z);
 			match esc.kind {
 				Deferred::Context => lists.list(z, Entry::Context { node, geo, z, reuse: true }),
-				Deferred::Scrollbar => lists.list(z, Entry::Scrollbar { node, geo, z }),
+				Deferred::Over => lists.list(z, Entry::Over { node, geo, z }),
 				Deferred::Positioned => {
 					let from = items + rec.items;
 					lists.zero.push(Entry::Reused { node, from, len: rec.len });
@@ -2841,7 +2847,7 @@ mod tests {
 			crate::paint::plan(doc)
 				.items
 				.iter()
-				.any(|item| matches!(item, Item::Scrollbar { node, .. } if *node == port))
+				.any(|item| matches!(item, Item::Over { node, .. } if *node == port))
 		};
 		assert!(!shown(&doc));
 
@@ -2956,7 +2962,7 @@ mod tests {
 				.iter()
 				.position(|item| match *item {
 					Item::Box { node: n, .. } => !bar && n == node,
-					Item::Scrollbar { node: n, .. } => bar && n == node,
+					Item::Over { node: n, .. } => bar && n == node,
 					_ => false,
 				})
 				.expect("it paints")

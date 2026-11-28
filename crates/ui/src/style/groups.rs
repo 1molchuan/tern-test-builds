@@ -87,6 +87,7 @@ const GROUPS: &[&[Property]] = {
 			P::UserSelect,
 			P::MixBlendMode,
 			P::Isolation,
+			P::Contain,
 			P::ObjectFit,
 		],
 		&[
@@ -113,6 +114,9 @@ const GROUPS: &[&[Property]] = {
 			P::BorderTopRightRadius,
 			P::BorderBottomRightRadius,
 			P::BorderBottomLeftRadius,
+			P::CornerShape,
+			P::StencilRim,
+			P::StencilRimWidth,
 		],
 		&[P::BoxShadow, P::Filter, P::BackdropFilter, P::ClipPath, P::WillChange],
 		&[
@@ -139,6 +143,7 @@ const GROUPS: &[&[Property]] = {
 			P::TextDecorationStyle,
 			P::TextDecorationColor,
 			P::TextOverflow,
+			P::StencilEllipsisAt,
 			P::LineClamp,
 		],
 		&[
@@ -156,6 +161,11 @@ const GROUPS: &[&[Property]] = {
 			P::AnimationDirection,
 			P::AnimationFillMode,
 			P::AnimationPlayState,
+			P::AnimationTimeline,
+			P::AnimationRange,
+			P::ScrollTimelineName,
+			P::ScrollTimelineAxis,
+			P::TimelineScope,
 		],
 		&[
 			P::ScrollbarWidth,
@@ -167,6 +177,7 @@ const GROUPS: &[&[Property]] = {
 			P::ScrollPaddingLeft,
 			P::TouchAction,
 			P::StencilHold,
+			P::StencilBackdropSense,
 			P::ScrollBehavior,
 			P::OverflowAnchor,
 			P::ContentVisibility,
@@ -178,7 +189,16 @@ const GROUPS: &[&[Property]] = {
 			P::AppRegion,
 		],
 		&[P::OutlineWidth, P::OutlineStyle, P::OutlineColor, P::OutlineOffset],
-		&[P::Content, P::StopColor, P::StopOpacity, P::Rx, P::Ry, P::All, P::StencilTableShrink],
+		&[
+			P::Content,
+			P::StopColor,
+			P::StopOpacity,
+			P::Rx,
+			P::Ry,
+			P::All,
+			P::StencilTableShrink,
+			P::FieldSizing,
+		],
 		// Inherited.
 		&[
 			P::Zoom,
@@ -188,7 +208,9 @@ const GROUPS: &[&[Property]] = {
 			P::FontStyle,
 			P::LineHeight,
 			P::LetterSpacing,
+			P::WordSpacing,
 			P::FontVariantNumeric,
+			P::FontVariantEmoji,
 			P::WebkitFontSmoothing,
 			P::StencilTextSnap,
 			P::StencilFontThicken,
@@ -200,6 +222,7 @@ const GROUPS: &[&[Property]] = {
 			P::AccentColor,
 			P::ScrollbarColor,
 			P::StencilCaretAnimation,
+			P::StencilVibrancy,
 		],
 		&[P::Cursor, P::PointerEvents, P::Visibility, P::ImageRendering],
 		&[
@@ -212,6 +235,7 @@ const GROUPS: &[&[Property]] = {
 			P::TextTransform,
 			P::TabSize,
 			P::BorderCollapse,
+			P::TextDecorationSkipInk,
 		],
 		&[P::ListStyleType, P::ListStylePosition, P::ListStyleImage],
 		&[

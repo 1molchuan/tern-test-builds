@@ -203,6 +203,12 @@ keywords! {
 	Thin => "thin",
 	Medium => "medium",
 	Thick => "thick",
+	// -stencil-rim-width
+	Hairline => "hairline",
+	// -stencil-vibrancy
+	Primary => "primary",
+	Secondary => "secondary",
+	Tertiary => "tertiary",
 	Manipulation => "manipulation",
 	PanX => "pan-x",
 	PanY => "pan-y",
@@ -210,6 +216,9 @@ keywords! {
 	// SVG strokes
 	Butt => "butt",
 	Round => "round",
+	// corner-shape (`round` above)
+	Squircle => "squircle",
+	Continuous => "continuous",
 	Miter => "miter",
 	Bevel => "bevel",
 	// blending
@@ -255,6 +264,13 @@ keywords! {
 	Uppercase => "uppercase",
 	Lowercase => "lowercase",
 	Capitalize => "capitalize",
+	// contain (with `none`, `content`)
+	Strict => "strict",
+	Size => "size",
+	InlineSize => "inline-size",
+	Layout => "layout",
+	Style => "style",
+	Paint => "paint",
 	// isolation / app-region
 	Isolate => "isolate",
 	Drag => "drag",
@@ -271,6 +287,11 @@ keywords! {
 	SubpixelAntialiased => "subpixel-antialiased",
 	// -stencil-text-snap
 	Pixel => "pixel",
+	// -stencil-ellipsis-at (with `end`, `middle`)
+	Path => "path",
+	// font-variant-emoji (with `normal`, `text`)
+	Emoji => "emoji",
+	Unicode => "unicode",
 	// -stencil-table-shrink
 	Widest => "widest",
 	// pointer-events: only the wheel stops at the element

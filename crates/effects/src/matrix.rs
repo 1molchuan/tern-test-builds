@@ -49,6 +49,7 @@ static ID: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
 		name: "color-matrix",
 		parse,
+		identity: Some(identity),
 		to_gfx,
 		active: Some(active),
 		spatial: false,
@@ -71,6 +72,12 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		}
 	}
 	Ok(vec![Value::Native(NativeValue::new(ColorMatrix(rows)))])
+}
+
+/// The identity matrix, which `none` and shorter lists ramp from.
+#[expect(clippy::unnecessary_wraps, reason = "the `FilterIdentity` hook's signature")]
+fn identity(_: &[Value]) -> Option<Vec<Value>> {
+	Some(vec![Value::Native(NativeValue::new(ColorMatrix(IDENTITY)))])
 }
 
 /// The matrix `args` hold, unless it is the identity.

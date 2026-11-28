@@ -22,6 +22,26 @@
 //! the machine saves power. Finite effects answering input run at the
 //! display's rate.
 //!
+//! Under reduced motion ([`Document::reduced_motion`]) motion is gentler,
+//! never gone, with no per-sheet rules needed:
+//! - a CSS transition of a travel property (`transform`, `translate`, `scale`,
+//!   `rotate`, the insets, sizes and their limits, margins, paddings,
+//!   `clip-path`, `background-position`, `-stencil-shape`: `effect::travel`)
+//!   does not start: the new value applies at once;
+//! - a `@keyframes` or [`Document::animate`] effect holds each travel track on
+//!   the keyframe it rests on (where a finite one ends, where an endless one
+//!   starts);
+//! - everything else (opacity, colors, filters and `backdrop-filter`, shadows,
+//!   custom properties) still animates, a finite run capped at 150 ms (endless
+//!   ones keep their pace), and springs lose their bounce.
+//!
+//! Scroll-driven animations (`animation-timeline` other than `auto`) follow
+//! the user's own scrolling and are left as they are, and so are
+//! [`Document::animate_exact`] animations, whose callers chose their
+//! reduced form themselves. Effects already running when the setting turns
+//! on finish as they started; CSS ones take the reduced form at their next
+//! style change.
+//!
 //! Every effect, whatever started it, has an [`AnimId`]:
 //! [`Document::animations`] lists them and the `anim_*` controls
 //! ([`Document::anim_pause`], [`Document::anim_control_all`]…) take any of
@@ -39,6 +59,7 @@ mod effect;
 mod events;
 mod inspect;
 mod keyframes;
+pub(crate) mod scroll_timeline;
 pub(crate) mod slots;
 #[cfg(test)]
 mod tests;
@@ -295,6 +316,12 @@ pub struct NodeAnim {
 	/// Timeline times `[from, until)` over which its last [`refresh`] found
 	/// every running effect holding still: [`tick`] skips it in between.
 	still:        DVec2,
+	/// Listed in [`AnimState::linked`]: some effect runs on a scroll
+	/// timeline.
+	linked:       bool,
+	/// Listed in [`AnimState::named`]: the element names scroll timelines
+	/// (`scroll-timeline-name`).
+	named:        bool,
 }
 
 impl NodeAnim {
@@ -421,6 +448,19 @@ pub struct AnimState {
 	delays:                 HashMap<NodeId, f64>,
 	/// Ended and canceled CSS effects awaiting their events.
 	pub(crate) motion:      Motion,
+	/// Nodes with effects on scroll timelines, which
+	/// [`scroll_timeline::sync`] moves to their scroll positions.
+	linked:                 Vec<NodeId>,
+	/// Elements naming scroll timelines (`scroll-timeline-name`), in the
+	/// order they were first styled so.
+	named:                  Vec<NodeId>,
+	/// A scroll position changed since the last [`scroll_timeline::sync`]
+	/// while effects run on scroll timelines: the next frame flushes to move
+	/// them ([`Document::needs_flush`]).
+	pub(crate) scroll_due:  bool,
+	/// Scroll positions the document doesn't own, `(offset, max)` per
+	/// element ([`Document::set_timeline_scroll`]).
+	sources:                HashMap<NodeId, (crate::gfx::Vec2, crate::gfx::Vec2)>,
 }
 
 impl AnimState {
@@ -570,6 +610,58 @@ impl Document {
 		self.flush();
 	}
 
+	/// The elements with a finite effect still under way (CSS transitions,
+	/// finite CSS and WAAPI animations, delays included; one waiting to start
+	/// counts), each with the document time its last such effect ends: what
+	/// a driver lets finish before it shoots a document at rest. Endless
+	/// animations (spinners, shimmers) are left out, as are paused ones,
+	/// element extensions and registered painters.
+	pub fn finishing_motion(&self) -> impl Iterator<Item = (NodeId, f64)> + '_ {
+		let now = self.now;
+		self.anim.running.iter().filter_map(move |&node| {
+			let n = self.nodes.get(node)?;
+			let end = n
+				.anim
+				.effects
+				.iter()
+				.filter(|e| e.running())
+				.filter_map(|e| {
+					let total = e.timing.end_time();
+					// Held (waiting to start): its local time stands at `hold`.
+					let end = e.hold.map_or(e.start + total, |local| now + total - local);
+					(total.is_finite() && end > now).then_some(end)
+				})
+				.reduce(f64::max)?;
+			Some((node, end))
+		})
+	}
+
+	/// Keeps every running effect (CSS transitions and animations, WAAPI
+	/// animations) where it is while the document clock moves `ms` on: each
+	/// one's start moves `ms` later, so its local time stays put. Drivers call
+	/// it before [`Self::set_time`] moves the clock `ms` under a stopped
+	/// timeline (the scenario's `advance MS` and `motion-at MS`), so the app's
+	/// clock and timers ([`crate::Ui::after`]) run while style motion stands
+	/// still. Element extensions and registered painters run on with the
+	/// clock ([`Self::seek_animations`] puts them back).
+	pub fn hold_animations(&mut self, ms: f64) {
+		if ms <= 0.0 {
+			return;
+		}
+		for &node in &self.anim.running {
+			if let Some(n) = self.nodes.get_mut(node) {
+				for effect in n
+					.anim
+					.effects
+					.iter_mut()
+					.filter(|e| e.running() && e.hold.is_none())
+				{
+					effect.start += ms;
+				}
+			}
+		}
+	}
+
 	/// Whether a running effect's value changes from one frame to the next:
 	/// the document then needs a frame on every refresh. Effects holding
 	/// still ask for a frame at their next change instead
@@ -580,6 +672,14 @@ impl Document {
 	pub fn animating(&self) -> bool {
 		self.anim.next_change().is_some_and(|at| at <= self.now)
 			|| (self.extensions_due().is_none() && crate::extension::active(self))
+	}
+
+	/// Whether an element extension is in motion
+	/// ([`crate::ElementExtension::active`]: an island morph, a screen
+	/// effect), whatever the pace: drivers settling a document before a shot
+	/// let it play out.
+	pub fn extension_motion(&self) -> bool {
+		crate::extension::active(self)
 	}
 
 	/// When an element extension in motion next steps: the next tick of the
@@ -657,17 +757,23 @@ pub(crate) fn style_changed(
 	old: Option<&ComputedStyle>,
 	new: &ComputedStyle,
 ) {
+	scroll_timeline::restyled(doc, node, new);
 	let styles = &doc.styles;
-	restyled(&mut doc.nodes, &mut doc.anim, doc.now, node, old, new, |name| styles.keyframes(name));
+	let reduced = doc.reduced_motion;
+	restyled(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, old, new, |name| {
+		styles.keyframes(name)
+	});
 }
 
 /// [`style_changed`] over split document borrows with an explicit
 /// `@keyframes` lookup: the first style change after a re-insertion has no
 /// before-change style.
+#[allow(clippy::too_many_arguments, reason = "split borrows of the document")]
 fn restyled<'k>(
 	nodes: &mut Nodes,
 	state: &mut AnimState,
 	now: f64,
+	reduced: bool,
 	node: NodeId,
 	old: Option<&ComputedStyle>,
 	new: &ComputedStyle,
@@ -676,7 +782,7 @@ fn restyled<'k>(
 	let fresh = nodes
 		.get_mut(node)
 		.is_some_and(|n| std::mem::take(&mut n.anim.fresh));
-	update(nodes, state, now, node, old.filter(|_| !fresh), new, lookup)
+	update(nodes, state, now, reduced, node, old.filter(|_| !fresh), new, lookup)
 }
 
 /// Called when `root` is disconnected from its parent (DOM removal, or the
@@ -785,9 +891,11 @@ fn reinserted(doc: &mut Document) {
 				continue;
 			}
 			let styles = &doc.styles;
-			let changed = update(&mut doc.nodes, &mut doc.anim, now, id, None, &base, |name| {
-				styles.keyframes(name)
-			});
+			let reduced = doc.reduced_motion;
+			let changed =
+				update(&mut doc.nodes, &mut doc.anim, now, reduced, id, None, &base, |name| {
+					styles.keyframes(name)
+				});
 			if changed {
 				doc.mark_animated(id);
 			}
@@ -801,11 +909,14 @@ fn reinserted(doc: &mut Document) {
 }
 
 /// Starts, retargets and cancels the node's CSS effects for a base style
-/// change `old` → `new`; returns whether the overlay changed.
+/// change `old` → `new` (in reduced motion's form when `reduced`: the
+/// [module](self) docs); returns whether the overlay changed.
+#[allow(clippy::too_many_arguments, reason = "split borrows of the document")]
 fn update<'k>(
 	nodes: &mut Nodes,
 	state: &mut AnimState,
 	now: f64,
+	reduced: bool,
 	node: NodeId,
 	old: Option<&ComputedStyle>,
 	new: &ComputedStyle,
@@ -850,7 +961,7 @@ fn update<'k>(
 		let old = old.filter(|o| !was_hidden && !o.is(Property::Display, Keyword::None));
 		if let Some(old) = old {
 			let ids = &mut state.next_id;
-			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings);
+			transition::update(anim, ids, &mut state.motion, node, now, old, new, &settings, reduced);
 		}
 		keyframes::update(
 			anim,
@@ -862,9 +973,14 @@ fn update<'k>(
 			delay,
 			state.policy,
 			state.reversible,
+			reduced,
 			lookup,
 		);
 		anim.effects.sort_by_key(Effect::order);
+		if !anim.linked && anim.effects.iter().any(|e| e.scroll.is_some()) {
+			anim.linked = true;
+			state.linked.push(node);
+		}
 	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
 		// animations survive, as in browsers.
@@ -887,7 +1003,8 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 			continue;
 		};
 		let styles = &doc.styles;
-		if update(&mut doc.nodes, &mut doc.anim, now, node, None, &base, |name| {
+		let reduced = doc.reduced_motion;
+		if update(&mut doc.nodes, &mut doc.anim, now, reduced, node, None, &base, |name| {
 			styles.keyframes(name)
 		}) {
 			doc.mark_animated(node);
@@ -951,6 +1068,15 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
+	if anim.linked {
+		state.linked.retain(|&n| n != node);
+	}
+	if anim.named {
+		state.named.retain(|&n| n != node);
+	}
+	if !state.sources.is_empty() {
+		state.sources.remove(&node);
+	}
 	state.value_slots.forget(node);
 	state.below_hidden.remove(&node);
 	if !state.delays.is_empty() {
@@ -1102,7 +1228,10 @@ fn ancestors(nodes: &Nodes, delays: &HashMap<NodeId, f64>, node: NodeId) -> (boo
 pub(crate) fn retime(doc: &mut Document, node: NodeId) {
 	let base = Rc::clone(&doc.nodes[node].style.base);
 	let styles = &doc.styles;
-	update(&mut doc.nodes, &mut doc.anim, doc.now, node, None, &base, |name| styles.keyframes(name));
+	let reduced = doc.reduced_motion;
+	update(&mut doc.nodes, &mut doc.anim, doc.now, reduced, node, None, &base, |name| {
+		styles.keyframes(name)
+	});
 }
 
 /// Whether element `node` has CSS animations, which a change of an

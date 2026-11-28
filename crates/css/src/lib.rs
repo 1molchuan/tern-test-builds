@@ -42,7 +42,7 @@ pub use cssparser::Parser;
 
 pub use crate::{
 	functions::{
-		FilterFnId, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
+		FilterFnId, FilterIdentity, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
 		register_filter_fn, register_image_fn, register_paint_name,
 	},
 	interpolate::{
@@ -70,8 +70,8 @@ pub use crate::{
 		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ConicGradient, ContentItem, CssWide, FilterFn,
 		FitMode, FitTarget, FontFamily, GenericFamily, GridLine, Image, InsetRect, Length,
 		LengthContext, LinearDirection, LinearGradient, PResult, Position, RadialGradient,
-		RadialShape, RadialSize, RepeatStyle, Shadow, TextFit, TrackSize, TransformFn,
-		TransitionTarget, Unit, Value, invalid,
+		RadialShape, RadialSize, RepeatStyle, ScrollAxis, Scroller, Shadow, TextFit, Timeline,
+		TrackSize, TransformFn, TransitionTarget, Unit, Value, invalid,
 	},
 };
 

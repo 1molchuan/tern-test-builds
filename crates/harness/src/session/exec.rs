@@ -217,6 +217,13 @@ impl<A: Harness> Session<A> {
 				self.clock.frozen = true;
 				self.apply_pace();
 				self.poll_wakes();
+				// The app's own motion (driven from its tick on the document
+				// clock) and its timers reach `ms` past what set them off; the
+				// clock only moves forward.
+				let ahead = self.clock.trigger + ms - self.clock.doc_now;
+				if ahead > 0.0 {
+					self.advance_held(ahead);
+				}
 				for i in 0..self.docs.len() {
 					if self.docs[i].parked {
 						continue;
@@ -225,6 +232,12 @@ impl<A: Harness> Session<A> {
 				}
 				self.pacing.wants = true;
 				self.frame();
+			},
+			Op::Advance(ms) => {
+				self.clock.frozen = true;
+				self.apply_pace();
+				self.poll_wakes();
+				self.advance_held(*ms);
 			},
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Record(cmd) => return self.record(cmd),

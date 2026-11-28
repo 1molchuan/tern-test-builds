@@ -246,9 +246,9 @@ pub struct Emitter<'a> {
 enum Holds {
 	/// The context's subtree, painted inline.
 	Subtree,
-	/// A fragment root's recording over its border box, and what the root
-	/// paints around it itself ([`own_ink`]): nothing a change inside the
-	/// root moves.
+	/// A fragment root's recording over its border box and the ink its
+	/// subtree paints past it ([`overflow_window`]), and what the root paints
+	/// around it itself ([`own_ink`]).
 	Recording,
 }
 
@@ -465,7 +465,7 @@ impl<'a> Emitter<'a> {
 					{
 						continue;
 					},
-					Item::Scrollbar { node, .. }
+					Item::Over { node, .. }
 						if !self.doc.inclusive_ancestors(node).any(|n| n == root) =>
 					{
 						continue;
@@ -559,11 +559,11 @@ impl<'a> Emitter<'a> {
 						self.paint_box(node, geo.origin, view, Part::Whole);
 					}
 				},
-				Item::Scrollbar { node, geo } => {
+				Item::Over { node, geo } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
-					self.scrollbar(node, geo.origin);
+					self.over(node, geo.origin);
 				},
 			}
 		}
@@ -679,7 +679,7 @@ impl<'a> Emitter<'a> {
 			drop(lists);
 			self.counts.chunks_reused += 1;
 			if let Some(index) = tail.map(|offset| range.start + offset) {
-				let (Item::Box { geo, .. } | Item::Scrollbar { geo, .. }) = plan.items[index] else {
+				let (Item::Box { geo, .. } | Item::Over { geo, .. }) = plan.items[index] else {
 					unreachable!("a plain run's tail is a box or scrollbar");
 				};
 				self.sync_clips(plan, plan.geos[geo as usize].clip, false);
@@ -968,6 +968,7 @@ impl<'a> Emitter<'a> {
 			size: gfx::Size::new(n.layout.width, n.layout.height),
 			windowed: false,
 			window: None,
+			full: overflow_window(self.doc, node, self.device),
 			style: Rc::clone(&n.style.computed),
 			layer: None,
 		})
@@ -1150,6 +1151,10 @@ impl<'a> Emitter<'a> {
 		};
 		let n = self.doc.node(node);
 		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+		// What a recording of the whole subtree covers: the border box and
+		// the ink its subtree paints past it, so a fragment draws what the
+		// subtree painted inline would.
+		let overflow = overflow_window(self.doc, node, self.device);
 		let (seen, covered) = {
 			let fragments = self.doc.paint.fragments.borrow();
 			let state = &fragments[&node];
@@ -1170,6 +1175,7 @@ impl<'a> Emitter<'a> {
 			whole
 		};
 		let want = seen.map(|v| if covered { v } else { v.intersect(&ink) });
+		let full = if want.is_none() { overflow } else { whole };
 		let held = {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
@@ -1179,21 +1185,22 @@ impl<'a> Emitter<'a> {
 			let same_scale = state.scale == self.device;
 			let current = !state.stale && same_scale;
 			// The window the last recording holds, while it covers what must
-			// show; a recording of the whole border box covers it there.
+			// show; a recording of the whole subtree covers it there, while
+			// its ink overflows the border box as it did then.
 			let held_window = state.window.filter(|window| {
 				same_scale && want.is_some_and(|w| w.is_empty() || within(&w, window))
 			});
-			let whole_box =
-				state.window.is_none() && want.is_none_or(|w| w.is_empty() || within(&w, &whole));
+			let whole_box = state.window.is_none()
+				&& state.full == full
+				&& want.is_none_or(|w| w.is_empty() || within(&w, &whole));
 			match state.last.take() {
 				Some(last)
-					if current
-						&& (held_window.is_some() || (whole_box && last.size == whole.size())) =>
+					if current && (held_window.is_some() || (whole_box && last.size == full.size())) =>
 				{
 					state.last = Some(Arc::clone(&last));
 					// Kept only while recording build after build.
 					state.spare = None;
-					let at = held_window.map_or(gfx::Vec2::ZERO, |window| window.origin());
+					let at = held_window.map_or_else(|| full.origin(), |window| window.origin());
 					Ok((last, at))
 				},
 				last => {
@@ -1227,7 +1234,7 @@ impl<'a> Emitter<'a> {
 				}
 			})
 		});
-		let window = recorded_window.unwrap_or(whole);
+		let window = recorded_window.unwrap_or(full);
 		let size = window.size();
 		// The last recording's buffers, unless something still holds it (the
 		// renderer, until it draws the next); then the spare's, the one before
@@ -1305,7 +1312,8 @@ impl<'a> Emitter<'a> {
 				images.push((image, self.renderer.image_version(image)));
 			}
 		}
-		let fragment = Arc::new(gfx::Fragment { id, version, size, scene: recording });
+		let fragment =
+			Arc::new(gfx::Fragment { id, version, size, origin: window.origin(), scene: recording });
 		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
 			state.last = Some(Arc::clone(&fragment));
 			state.spare = spare;
@@ -1314,10 +1322,14 @@ impl<'a> Emitter<'a> {
 			state.stale = false;
 			state.images = images;
 			state.window = recorded_window;
+			state.full = full;
 			// A kept recording can draw the new version through its older
 			// reference, but only if its canvas still lands in the same box.
 			if state.barrier.as_ref().is_some_and(|p| {
-				p.windowed == state.windowed && p.window == recorded_window && p.size == whole.size()
+				p.windowed == state.windowed
+					&& p.window == recorded_window
+					&& p.size == whole.size()
+					&& p.full == overflow
 			}) {
 				self.renderer.publish_fragment(&fragment);
 			}
@@ -1507,7 +1519,7 @@ impl<'a> Emitter<'a> {
 		} else {
 			let ink = match holds {
 				Holds::Subtree => source_ink(doc, node),
-				Holds::Recording => own_ink(n),
+				Holds::Recording => own_ink(n).union(&overflow_window(doc, node, self.device)),
 			};
 			ink.translate(local[0], local[1])
 		};
@@ -1555,7 +1567,10 @@ impl<'a> Emitter<'a> {
 				&mut layer.backdrop,
 			);
 		}
-		if !layer.backdrop.is_empty() {
+		// A sensing element reads where its backdrop filter would (or its
+		// border box), hidden or not: what lies behind it is still there.
+		layer.sense = crate::sense::request(doc, node, style);
+		if !layer.backdrop.is_empty() || layer.sense.is_some() {
 			layer.backdrop_shape = Some((border, convert::radii(style, w, h)));
 		}
 		// `clip-path` clips the whole element: content (also clipped through the
@@ -1832,11 +1847,30 @@ impl<'a> Emitter<'a> {
 				self.wakes.push((node, at));
 			}
 		}
+		// Vibrant ink: the text and icons as one layer reading the glass
+		// under them ([`super::vibrancy`]).
+		let vibrant = if svg || has_inline {
+			super::vibrancy::of(doc, node, style)
+		} else {
+			None
+		};
+		if let Some(vibrancy) = vibrant {
+			let mut layer = gfx::Layer::new(self.vibrant_bounds(node, origin, svg));
+			layer.vibrancy = Some(vibrancy);
+			// On the texel grid of the layer around it, so glyphs land as
+			// they would without it.
+			layer.raster_scale = Some(self.scale);
+			layer.raster_offset = Some(self.offset);
+			self.scene.push_layer(layer);
+		}
 		if svg {
 			super::svg::paint(self, node, &g);
 		}
 		if has_inline {
 			text::paint_inline(self, node, origin, &g, inner);
+		}
+		if vibrant.is_some() {
+			self.scene.pop_layer();
 		}
 		if clipped {
 			self.scene.pop_clip();
@@ -1844,6 +1878,28 @@ impl<'a> Emitter<'a> {
 		if outline {
 			paint_outline(self, style, &g);
 		}
+	}
+
+	/// Where `node`'s text and icons (with its box at `origin`) may draw: its
+	/// border box, its paragraphs and, for an `<svg>`, its shapes, grown by
+	/// the culling margin for glyph overhang. Bounds its vibrant ink layer.
+	fn vibrant_bounds(&self, node: NodeId, origin: Vec2, svg: bool) -> gfx::Rect {
+		let n = self.doc.node(node);
+		let l = &n.layout;
+		let mut r = gfx::Rect::new(0.0, 0.0, l.width, l.height);
+		for inline in l.inline.iter().chain(&l.anonymous) {
+			let p = &inline.paragraph;
+			let w = p
+				.lines
+				.iter()
+				.map(|line| line.width)
+				.fold(p.width, f32::max);
+			r = r.union(&gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height)));
+		}
+		if svg && let Some(ink) = super::svg::ink(self.doc, node) {
+			r = r.union(&ink);
+		}
+		r.outset(self.slack()).translate(origin[0], origin[1])
 	}
 
 	/// Paints box `node` whose opacity folds into its paint
@@ -1909,6 +1965,20 @@ impl<'a> Emitter<'a> {
 	/// Paints the overlay scrollbar thumbs of a scroll container: fully while
 	/// the pointer holds its scrollbar ([`crate::input::InputState::bar`]),
 	/// else for a while after its last scroll, fading out.
+	/// Paints what goes over box `node`'s descendants ([`Item::Over`]): its
+	/// rim, then its overlay scrollbar.
+	fn over(&mut self, node: NodeId, origin: Vec2) {
+		let n = self.doc.node(node);
+		let look = Look::of_node(n);
+		if look.rim() && !look.hidden() && !self.outside_capture(node) {
+			let g = BoxGeom::of(self.doc, node, origin, self.snap);
+			paint_rim(self, &n.style.computed, &g);
+		}
+		if super::order::scrollable(n, &look) && super::order::wants_scrollbar(n, &look) {
+			self.scrollbar(node, origin);
+		}
+	}
+
 	fn scrollbar(&mut self, node: NodeId, origin: Vec2) {
 		let doc = self.doc;
 		let n = doc.node(node);
@@ -2130,6 +2200,26 @@ pub(super) fn outside(ink: &gfx::Rect, view: &gfx::Rect) -> bool {
 	ink.right() < view.x || view.right() < ink.x || ink.bottom() < view.y || view.bottom() < ink.y
 }
 
+/// The part of fragment root `node`'s border-box space a recording of its
+/// whole subtree covers: its border box, grown by the ink its subtree paints
+/// past it ([`inner_ink`]: overflowing children and generated content, their
+/// shadows, outlines and filters, cut where the root's `overflow` clips; not
+/// the root's own outer shadows and outline, which the recording around it
+/// paints), on the device grid at `scale`. A retained fragment is an
+/// optimization: it must show what painting the subtree inline would. The
+/// overflow is bounded to a viewport's size past each edge, so ink placed
+/// far away (an offscreen menu) never allocates a huge canvas.
+fn overflow_window(doc: &Document, node: NodeId, scale: f32) -> gfx::Rect {
+	let n = doc.node(node);
+	let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+	let ink = inner_ink(doc, node);
+	if within(&ink, &whole) {
+		return whole;
+	}
+	let reach = doc.viewport.w.max(doc.viewport.h);
+	on_grid(ink.intersect(&whole.outset(reach)).union(&whole), scale)
+}
+
 /// Whether `r` lies within `outer`.
 fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
 	r.x >= outer.x && r.y >= outer.y && r.right() <= outer.right() && r.bottom() <= outer.bottom()
@@ -2181,7 +2271,9 @@ fn paint_outer_shadows(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) 
 
 /// Paints the decorations of `style` over `g` inside its border box:
 /// background (unless `background` is false, see [`paint_decorations`]),
-/// inset shadows and borders.
+/// inset shadows and borders. A layer shape whose band lies outside its
+/// contour ([`gfx::ShapeSet::outset`]) paints the background over the
+/// shape's whole extent, past the border box, so the band shows there.
 fn paint_inner_decorations(
 	e: &mut Emitter<'_>,
 	node: NodeId,
@@ -2194,7 +2286,15 @@ fn paint_inner_decorations(
 		if background::is_ring_mask(style) {
 			background::paint_ring(e, style, g);
 		} else {
-			background::paint_background(e, node, style, g);
+			let l = &e.doc.node(node).layout;
+			let bled = super::filters::layer_shape(e.doc, node, style, l.width, l.height)
+				.filter(|shape| shape.outset() > 0.0)
+				.map(|shape| BoxGeom {
+					border: g.border.union(&(shape.bounds() + g.border.origin())),
+					radii: gfx::Radii::ZERO,
+					..*g
+				});
+			background::paint_background(e, node, style, bled.as_ref().unwrap_or(g));
 		}
 	}
 	if shadows.iter().any(|s| s.inset) {
@@ -2257,6 +2357,23 @@ const fn line_style(k: Option<Keyword>) -> gfx::LineStyle {
 	}
 }
 
+/// Paints the `-stencil-rim` of `style` in the band just inside `g`'s border
+/// edge (see [`convert`]'s module docs): the image laid out over the border
+/// box, the band's inner edge the border edge inset by the rim width.
+fn paint_rim(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
+	let Some(image) = convert::rim_image(style) else {
+		return;
+	};
+	let width = convert::rim_width(style, e.scale);
+	if width <= 0.0 || g.border.w <= 0.0 || g.border.h <= 0.0 {
+		return;
+	}
+	let Some(paint) = background::gradient_paint(image, g.border.w, g.border.h, style) else {
+		return;
+	};
+	e.scene.ring(g.border, g.radii, width, &paint);
+}
+
 /// The outline's outer edge distance from the border box (`outline-offset`
 /// plus `outline-width`) and its width and color; `None` when no outline
 /// paints (`outline-width` computes to 0 for `none` / `hidden`).
@@ -2283,9 +2400,12 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 	if rect.w <= 0.0 || rect.h <= 0.0 {
 		return;
 	}
+	// Superellipse corners move by the outset times their apex scale, so the
+	// outline keeps its distance around the curve (`gfx::Radii::spread`).
+	let grow_by = outset * g.radii.apex_scale();
 	let grow = |r: gfx::Vec2| {
 		if r.x > 0.0 && r.y > 0.0 {
-			(r + outset).max(gfx::Vec2::ZERO)
+			(r + grow_by).max(gfx::Vec2::ZERO)
 		} else {
 			gfx::Vec2::ZERO
 		}
@@ -2295,6 +2415,7 @@ fn paint_outline(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
 		tr: grow(g.radii.tr),
 		br: grow(g.radii.br),
 		bl: grow(g.radii.bl),
+		..g.radii
 	}
 	.clamped(&rect);
 	let line = line_style(style.keyword(Property::OutlineStyle));
@@ -2350,9 +2471,8 @@ fn decorated_extent(n: &Node) -> gfx::Rect {
 
 /// What box `n` paints of its own in and around its border box, in
 /// border-box space: the box, its outer shadows and outline and its layer
-/// shape. A fragment root's recording lies within its border box, so this
-/// bounds the layer around it whatever its subtree paints
-/// ([`Holds::Recording`]).
+/// shape. With [`overflow_window`] it bounds the layer around a fragment
+/// root's recording ([`Holds::Recording`]).
 fn own_ink(n: &Node) -> gfx::Rect {
 	let l = &n.layout;
 	let own = decorated_extent(n).union(&gfx::Rect::new(0.0, 0.0, l.width, l.height));
@@ -2522,6 +2642,34 @@ mod tests {
 		fn ui(&mut self) -> &mut Ui<Self> {
 			&mut self.ui
 		}
+	}
+
+	/// `contain: paint` clips descendants like `overflow: clip`: a child
+	/// overflowing it neither widens its recording window nor takes hits
+	/// past its padding box.
+	#[test]
+	fn paint_containment_clips_overflowing_children() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0}.c{position:absolute;left:0;top:0;width:100px;height:100px}
+			.p{contain:paint}.big{width:300px;height:300px}",
+		);
+		let body = doc.body();
+		let c = doc.create(Tag::Div);
+		doc.add_class(c, "c");
+		doc.append(body, c);
+		let big = doc.create(Tag::Div);
+		doc.add_class(big, "big");
+		doc.append(c, big);
+		doc.update(0.0);
+		assert_eq!(super::super::hit::hit_test(&doc, 200.0, 50.0), Some(big), "visible overflow");
+		assert!(super::overflow_window(&doc, c, 1.0).w > 100.0);
+		doc.add_class(c, "p");
+		doc.update(0.0);
+		assert_ne!(super::super::hit::hit_test(&doc, 200.0, 50.0), Some(big), "clipped");
+		assert_eq!(super::super::hit::hit_test(&doc, 50.0, 50.0), Some(big));
+		assert_eq!(super::overflow_window(&doc, c, 1.0), gfx::Rect::new(0.0, 0.0, 100.0, 100.0));
 	}
 
 	#[test]
@@ -3628,5 +3776,195 @@ mod tests {
 			let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
 			same(&ours, &theirs, what);
 		}
+	}
+
+	/// A `-stencil-rim` paints over the element's children: its band shows
+	/// over a child's opaque background, which shows inside it, and the
+	/// band follows the rounded corner.
+	#[test]
+	fn rims_paint_above_children() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.card{position:absolute;left:10px;top:10px;width:60px;height:40px;border-radius:12px;
+				overflow:hidden;-stencil-rim:linear-gradient(#ff0000, #ff0000);-stencil-rim-width:3px}
+			.child{height:40px;background:#0000ff}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(100.0, 100.0, 1.0);
+		let card = doc.create(Tag::Div);
+		doc.add_class(card, "card");
+		let body = doc.body();
+		doc.append(body, card);
+		let child = doc.create(Tag::Div);
+		doc.add_class(child, "child");
+		doc.append(card, child);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let image = render(&mut doc, &gpu, &mut renderer);
+		// Gradients dither by under a level.
+		let is = |x: u32, y: u32, [r, g, b]: [u8; 3], what: &str| {
+			let Rgba8(p) = image.pixels[(y * image.width + x) as usize];
+			let near = p[..3]
+				.iter()
+				.zip([r, g, b])
+				.all(|(&p, q)| p.abs_diff(q) <= 2);
+			assert!(near, "{what}: {p:?} at ({x}, {y})");
+		};
+		let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+		is(11, 30, red, "the left band, over the child");
+		is(40, 11, red, "the top band, over the child");
+		is(40, 48, red, "the bottom band, over the child");
+		is(40, 30, blue, "the child inside the band");
+		// Past the band's inner edge at the rounded corner, still inside the
+		// box: the corner's band is curved, not the square one.
+		is(17, 17, blue, "the band follows the corner");
+		is(10, 10, [255, 255, 255], "outside the corner");
+	}
+
+	/// A fragment root draws what its subtree painted inline would: a
+	/// generated band hanging below it (`top: 100%`), a child's shadow
+	/// spilling past its edges and its own outer shadow, at a device scale
+	/// that isn't whole. Its overflow follows the band as it grows. Where the
+	/// root clips (`overflow: hidden`), the recording clips too.
+	#[test]
+	fn a_fragment_root_draws_its_overflow_as_painted_inline() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		const CSS: &str = "html,body{margin:0;background:#fff}
+			.bar{position:absolute;left:20px;top:10px;width:120px;height:40px;background:#00f;
+				box-shadow:0 2px 8px #0008}
+			.bar::after{content:'';position:absolute;left:0;right:0;top:100%;height:16px;
+				background:linear-gradient(#f00,#f000)}
+			.bar.tall::after{height:30px}
+			.bar.clip{overflow:hidden}
+			.chip{position:absolute;left:-10px;top:-6px;width:30px;height:20px;background:#0c0;
+				box-shadow:0 0 6px 3px #e0e}";
+		// A canvas composites blurs and gradients a rounding step apart from
+		// painting them in place; overflow left out would differ wholly.
+		let alike = |a: &gfx::Image, b: &gfx::Image, what: &str| {
+			assert_eq!((a.width, a.height), (b.width, b.height), "{what}");
+			let off = a
+				.pixels
+				.iter()
+				.zip(&b.pixels)
+				.filter(|(p, q)| p.0.iter().zip(q.0).any(|(&x, y)| x.abs_diff(y) > 1))
+				.count();
+			assert_eq!(off, 0, "{what}: {off} pixels differ by more than a rounding step");
+		};
+		let page = |retained: bool, classes: &[&str]| {
+			let mut renderer = gfx::Renderer::new(&gpu);
+			let mut doc = Document::new();
+			assert!(doc.add_sheet("t.css", CSS).is_empty());
+			doc.set_viewport(200.0, 120.0, 1.5);
+			let body = doc.body();
+			let bar = doc.create(Tag::Div);
+			doc.add_class(bar, "bar");
+			doc.append(body, bar);
+			let chip = doc.create(Tag::Div);
+			doc.add_class(chip, "chip");
+			doc.append(bar, chip);
+			if retained {
+				doc.set_retention(bar, Retention::FRAGMENT);
+			}
+			doc.update(0.0);
+			doc.scene(&gpu, &mut renderer);
+			for class in classes {
+				doc.add_class(bar, class);
+			}
+			doc.update(16.0);
+			doc.scene(&gpu, &mut renderer);
+			let image = render(&mut doc, &gpu, &mut renderer);
+			(image, doc, bar)
+		};
+		let (inline, ..) = page(false, &[]);
+		let (retained, doc, bar) = page(true, &[]);
+		alike(&inline, &retained, "band, child shadow and own shadow");
+		let full = doc.paint.fragments.borrow()[&bar].full;
+		assert!(full.x < 0.0 && full.y < 0.0, "the chip's shadow spills up and left: {full:?}");
+		assert!(full.bottom() >= 56.0, "the band hangs 16px below the 40px box: {full:?}");
+		// Band pixels below the box (device px at 1.5x): red, not the page.
+		let at = |image: &gfx::Image, x: f32, y: f32| {
+			let (x, y) = ((x * 1.5) as u32, (y * 1.5) as u32);
+			format!("{:?}", image.pixels[(y * image.width + x) as usize])
+		};
+		assert_ne!(at(&retained, 80.0, 52.0), at(&retained, 80.0, 100.0), "the band shows");
+
+		let (inline, ..) = page(false, &["tall"]);
+		let (retained, ..) = page(true, &["tall"]);
+		alike(&inline, &retained, "the overflow follows the band as it grows");
+
+		let (inline, ..) = page(false, &["clip"]);
+		let (retained, doc, bar) = page(true, &["clip"]);
+		alike(&inline, &retained, "clipped where the root clips");
+		let n = doc.node(bar);
+		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
+		assert_eq!(doc.paint.fragments.borrow()[&bar].full, whole, "no overflow past a clip");
+	}
+
+	/// A retained strip inside a retained page, its pill animating back
+	/// from below the strip: frozen mid-way the strip's recording covers
+	/// the pill hanging past its box; once the motion ends there is no
+	/// overflow, so the page's kept recording, which drew the strip's larger
+	/// canvas, records again. The last frame shows the pill where it rests,
+	/// as a page painted afresh does.
+	#[test]
+	fn a_retained_child_whose_overflow_ends_repaints_the_recording_around_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		const CSS: &str = "html,body{margin:0;background:#fff}
+			.page{position:absolute;inset:0}
+			.strip{position:absolute;left:10px;top:10px;width:120px;height:30px;background:#ddd}
+			.pill{position:absolute;left:10px;top:5px;width:40px;height:20px;background:#00f;
+				transition:transform 200ms linear,opacity 200ms linear}
+			.pill.fly{transform:translateY(40px);opacity:.5}";
+		let page = |fly_then_land: bool| {
+			let mut renderer = gfx::Renderer::new(&gpu);
+			let mut doc = Document::new();
+			assert!(doc.add_sheet("t.css", CSS).is_empty());
+			doc.set_viewport(160.0, 100.0, 2.0);
+			let body = doc.body();
+			let outer = doc.create(Tag::Div);
+			doc.add_class(outer, "page");
+			doc.append(body, outer);
+			let strip = doc.create(Tag::Div);
+			doc.add_class(strip, "strip");
+			doc.append(outer, strip);
+			let pill = doc.create(Tag::Div);
+			doc.add_class(pill, "pill");
+			doc.append(strip, pill);
+			doc.set_retention(outer, Retention::FRAGMENT);
+			doc.set_retention(strip, Retention::FRAGMENT);
+			if fly_then_land {
+				doc.add_class(pill, "fly");
+			}
+			doc.update(0.0);
+			doc.scene(&gpu, &mut renderer);
+			doc.update(16.0);
+			doc.scene(&gpu, &mut renderer);
+			if fly_then_land {
+				// Lands, the timeline stopped just after: still below.
+				doc.remove_class(pill, "fly");
+				for _ in 0..3 {
+					doc.update(32.0);
+					doc.scene(&gpu, &mut renderer);
+				}
+				// The timeline runs on past the motion's end.
+				for t in [100.0, 400.0, 416.0] {
+					doc.update(t);
+					doc.scene(&gpu, &mut renderer);
+				}
+			}
+			render(&mut doc, &gpu, &mut renderer)
+		};
+		same(&page(false), &page(true), "the pill rests in the strip");
 	}
 }

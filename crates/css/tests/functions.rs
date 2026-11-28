@@ -25,6 +25,12 @@ fn glow(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	Ok(vec![color, Value::Length(radius)])
 }
 
+/// `test-glow`'s identity: the other side's color at radius zero.
+#[allow(clippy::unnecessary_wraps, reason = "registered identities share a fallible callback type")]
+fn glow_identity(other: &[Value]) -> Option<Vec<Value>> {
+	Some(vec![other.first()?.clone(), Value::Length(Length::ZERO)])
+}
+
 /// `test-dots(<number>)`.
 fn dots(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	Ok(vec![Value::Number(grammar::number(input)?)])
@@ -36,12 +42,12 @@ fn value(property: Property, css: &str) -> Value {
 
 #[test]
 fn registered_functions_parse_serialize_and_interpolate() {
-	let glow_id = register_filter_fn("test-glow", glow);
+	let glow_id = register_filter_fn("test-glow", glow, Some(glow_identity));
 	let dots_id = register_image_fn("test-dots", dots);
 	let rings = register_paint_name("test-rings");
 	for (name, builtin) in [("test-glow", false), ("blur", true)] {
 		let duplicate = catch_unwind(AssertUnwindSafe(|| {
-			register_filter_fn(name, glow);
+			register_filter_fn(name, glow, None);
 		}));
 		assert!(duplicate.is_err(), "{name} (built in: {builtin}) registers twice");
 	}
@@ -81,6 +87,30 @@ fn registered_functions_parse_serialize_and_interpolate() {
 	let current = value(Property::Filter, "test-glow(currentColor 10px)");
 	assert_eq!(interpolate(&a, &current, 0.5), None);
 
+	// Missing from one list: ramps from its identity, built-ins too.
+	let none = value(Property::Filter, "none");
+	let full = value(Property::Filter, "blur(4px) test-glow(red 10px)");
+	let Some(Value::Filters(mid)) = interpolate(&none, &full, 0.5) else {
+		panic!("none ramps to a registered function with an identity")
+	};
+	assert_eq!(mid[0], FilterFn::Blur(Length::Px(2.0)));
+	let FilterFn::Registered { id, args } = &mid[1] else {
+		panic!("{mid:?}")
+	};
+	assert_eq!(*id, glow_id);
+	assert_eq!(&args[..], [
+		Value::Color(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		Value::Length(Length::Px(5.0))
+	]);
+	let Some(Value::Filters(back)) = interpolate(&full, &value(Property::Filter, "blur(0)"), 0.75)
+	else {
+		panic!("a shorter list ramps out to the identity")
+	};
+	assert_eq!(back[0], FilterFn::Blur(Length::Px(1.0)));
+	assert!(
+		matches!(&back[1], FilterFn::Registered { args, .. } if args[1] == Value::Length(Length::Px(2.5)))
+	);
+
 	let Value::Images(images) =
 		value(Property::BackgroundImage, "test-dots(3), paint(test-rings, 2px, 0.5, red, \"x\")")
 	else {
@@ -119,7 +149,10 @@ fn functions_registered_after_a_parse_resolve_in_later_parses() {
 	assert!(parse_value(Property::BackgroundImage, "test-late-dots(1)").is_err());
 	assert!(parse_value(Property::BackgroundImage, "paint(test-late-rings)").is_err());
 
-	let glow_id = register_filter_fn("test-late-glow", glow);
+	let glow_id = register_filter_fn("test-late-glow", glow, None);
+	// No identity: `none` against it switches discretely.
+	let none = value(Property::Filter, "none");
+	assert_eq!(interpolate(&none, &value(Property::Filter, "test-late-glow(red)"), 0.5), None);
 	let dots_id = register_image_fn("test-late-dots", dots);
 	let rings = register_paint_name("test-late-rings");
 	let Value::Filters(filters) = value(Property::Filter, "test-late-glow(red)") else {

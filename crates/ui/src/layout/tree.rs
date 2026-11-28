@@ -234,6 +234,11 @@ pub(super) struct FieldText {
 	/// Width the paragraph wraps at (`None`: unwrapped, an `<input>` or a
 	/// textarea whose `white-space` keeps lines whole).
 	pub wrap:      Option<f32>,
+	/// Width an `<input>`'s line was cut to with an ellipsis
+	/// ([`Tree::field_cut`]); `None` when it may scroll.
+	pub cut:       Option<f32>,
+	/// The content's width uncut (what `field-sizing: content` fits).
+	pub natural:   f32,
 }
 
 /// Tag bit for anonymous box ids (slotmap versions never reach it).
@@ -410,6 +415,9 @@ impl Tree<'_> {
 				height: inputs.known_dimensions.height.map(|h| h.max(pb.height)),
 			};
 		}
+		if let Ref::Node(n) = decode(id) {
+			inputs = self.size_contained(n, inputs);
+		}
 		let mut bfc = bfc;
 		let floats_reach = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
 		let cached = if floats_reach {
@@ -445,6 +453,50 @@ impl Tree<'_> {
 			self.asked(n, &asked, output);
 		}
 		output
+	}
+
+	/// `inputs` for box `n` under size containment (`contain: size` or
+	/// `inline-size`): in a contained axis its content-based size is that of
+	/// an empty box (its `contain-intrinsic-*` size, padding and border,
+	/// under its sizing properties), imposed as a known size so its contents
+	/// lay out inside it. The inline axis is contained where it would be
+	/// sized from content alone (a min-/max-content request); the block axis
+	/// whenever it is not imposed.
+	fn size_contained(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
+		let node = &self.doc.nodes[n];
+		if node.layout.data.kind == Kind::Skipped {
+			return inputs;
+		}
+		let cs = &node.style.computed;
+		let block = cs.contains(K::Size);
+		let inline = block || cs.contains(K::InlineSize);
+		let inline = inline
+			&& inputs.known_dimensions.width.is_none()
+			&& !matches!(inputs.available_space.width, AvailableSpace::Definite(_));
+		let block = block && inputs.known_dimensions.height.is_none();
+		if !inline && !block {
+			return inputs;
+		}
+		let natural = intrinsic_size(self.doc, n);
+		let style = node.layout.data.style.clone();
+		let viewport = self.doc.viewport;
+		let calcs = &self.doc.layout.calcs;
+		let empty = engine::leaf::layout(
+			LayoutInput { run_mode: RunMode::ComputeSize, ..inputs },
+			&style,
+			|c, basis| convert::resolve_calc(calcs.get(c), basis, viewport),
+			|known, _| Size {
+				width:  known.width.unwrap_or(natural.w),
+				height: known.height.unwrap_or(natural.h),
+			},
+		);
+		if inline {
+			inputs.known_dimensions.width = Some(empty.size.width);
+		}
+		if block {
+			inputs.known_dimensions.height = Some(empty.size.height);
+		}
+		inputs
 	}
 
 	/// Whether `id`'s layout may read the height of its percentage basis
@@ -768,21 +820,9 @@ impl Tree<'_> {
 			inputs,
 			&style,
 			|c, basis| convert::resolve_calc(calcs.get(c), basis, viewport),
-			|known, _available| {
+			|known, available| {
 				let natural = match kind {
-					Kind::Input => {
-						// A textarea is `TEXTAREA_ROWS` lines tall whatever its
-						// content (which scrolls); an input fits its one line.
-						let height = if self.doc.nodes[n].tag() == Some(Tag::Textarea) {
-							self.line_height(n) * TEXTAREA_ROWS
-						} else {
-							self.input_paragraph(n, None)
-						};
-						let width = self.doc.nodes[n]
-							.intrinsic
-							.map_or(DEFAULT_INPUT_WIDTH, |s| s.w);
-						gfx::Size::new(width * zoom, height)
-					},
+					Kind::Input => self.field_size(n, available.width, zoom),
 					Kind::Leaf => {
 						let node = &self.doc.nodes[n];
 						let fallback = if node.tag() == Some(Tag::Img) {
@@ -902,6 +942,56 @@ impl Tree<'_> {
 		}))
 	}
 
+	/// Natural content-box size of text field `n` (`<input>`, `<textarea>`)
+	/// whose content box has `available` width, at zoom `zoom`.
+	///
+	/// `field-sizing: fixed` (initial): an input is [`DEFAULT_INPUT_WIDTH`]
+	/// wide and fits its one line; a textarea is `TEXTAREA_ROWS` lines tall
+	/// whatever its content (which scrolls).
+	///
+	/// `field-sizing: content`: the field fits its text (its placeholder
+	/// while empty) plus the caret. An input is as wide as its line; a
+	/// textarea wraps at the available width (unless its `white-space` keeps
+	/// lines whole) and is as tall as its lines, as wide as the widest. CSS
+	/// `width`/`height` still win, and `min-*`/`max-*` clamp what this
+	/// gives: a composer grows a line at a time between its min and max
+	/// heights, then scrolls. The lines are counted here, at the width layout
+	/// gives the field, so a preset value is never counted at a width the
+	/// field does not have yet.
+	fn field_size(&mut self, n: NodeId, available: AvailableSpace, zoom: f32) -> gfx::Size {
+		let node = &self.doc.nodes[n];
+		let textarea = node.tag() == Some(Tag::Textarea);
+		let content = node.style.computed.is(P::FieldSizing, K::Content);
+		let fixed_width = node.intrinsic.map_or(DEFAULT_INPUT_WIDTH, |s| s.w) * zoom;
+		if !content {
+			let height = if textarea {
+				self.line_height(n) * TEXTAREA_ROWS
+			} else {
+				self.input_paragraph(n, None)
+			};
+			return gfx::Size::new(fixed_width, height);
+		}
+		let wraps = textarea
+			&& matches!(
+				style::white_space(&node.style.computed),
+				text::WhiteSpace::Normal | text::WhiteSpace::PreWrap
+			);
+		let wrap = match available {
+			_ if !wraps => None,
+			AvailableSpace::Definite(width) => Some(width.max(0.0)),
+			AvailableSpace::MinContent => Some(0.0),
+			AvailableSpace::MaxContent => None,
+		};
+		let height = self.input_paragraph(n, wrap);
+		let width = self.doc.nodes[n]
+			.layout
+			.data
+			.input
+			.as_ref()
+			.map_or(0.0, |field| field.natural);
+		gfx::Size::new(quantize(width + FIELD_CARET_ROOM * zoom), height)
+	}
+
 	/// Height of one line of `n`'s font (resolved `line-height`, at
 	/// `LayoutUnit` precision like the paragraph strut).
 	pub(super) fn line_height(&mut self, n: NodeId) -> f32 {
@@ -923,6 +1013,30 @@ impl Tree<'_> {
 		{
 			return field.line;
 		}
+		self.lay_field(n, wrap, None)
+	}
+
+	/// The width an `<input>`'s line is cut to with an ellipsis: its content
+	/// width while `text-overflow: ellipsis` applies and the field is not
+	/// focused (a focused field scrolls to its caret instead); `None`
+	/// otherwise.
+	fn field_cut(&self, n: NodeId) -> Option<f32> {
+		let node = &self.doc.nodes[n];
+		if node.tag() == Some(Tag::Textarea)
+			|| !node.style.computed.is(P::TextOverflow, K::Ellipsis)
+			|| self.doc.focused() == Some(n)
+		{
+			return None;
+		}
+		let nl = &node.layout;
+		Some((nl.width - nl.border.horizontal() - nl.padding.horizontal()).max(0.0))
+	}
+
+	/// Lays out text field `n`'s content ([`Self::input_paragraph`]) wrapping
+	/// at `wrap`; with `cut`, a line wider than `cut` ends in an ellipsis
+	/// there (`text-overflow: ellipsis`, placed by `-stencil-ellipsis-at`).
+	/// Stores the result and returns its height.
+	fn lay_field(&mut self, n: NodeId, wrap: Option<f32>, cut: Option<f32>) -> f32 {
 		let node = &self.doc.nodes[n];
 		let field = node.input.field();
 		let mut masked = None;
@@ -971,7 +1085,17 @@ impl Tree<'_> {
 		style::set_direction(&mut para, &node.style.computed, direction, &content);
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&style), span: 0 }];
-		let mut paragraph = text::layout(&mut self.doc.fonts, &items, wrap, &para);
+		let shaped = text::shape(&mut self.doc.fonts, &items, &para);
+		let mut paragraph = text::layout_shaped(&mut self.doc.fonts, &shaped, &items, wrap, &para);
+		let natural = paragraph.width;
+		if let Some(limit) = cut
+			&& natural > limit + 1.0 / 64.0
+		{
+			// Only an overflowing line is laid out at the field's width: an
+			// input's line otherwise ignores `text-align` as before.
+			para.ellipsis = true;
+			paragraph = text::layout_shaped(&mut self.doc.fonts, &shaped, &items, Some(limit), &para);
+		}
 		if let Some(offsets) = masked {
 			let (unit, last) = (crate::a11y::text::MASK.len_utf8(), offsets.len() - 1);
 			paragraph.map_offsets(0, |at| offsets[(at / unit).min(last)]);
@@ -981,7 +1105,7 @@ impl Tree<'_> {
 		} else {
 			paragraph.height
 		};
-		self.doc.nodes[n].layout.data.input = Some(FieldText { paragraph, line, wrap });
+		self.doc.nodes[n].layout.data.input = Some(FieldText { paragraph, line, wrap, cut, natural });
 		line
 	}
 
@@ -1490,6 +1614,19 @@ impl Tree<'_> {
 			let nl = &node.layout;
 			let width = nl.width - nl.border.horizontal() - nl.padding.horizontal();
 			self.input_paragraph(n, wraps.then_some(width.max(0.0)));
+		} else {
+			// An unfocused input under `text-overflow: ellipsis` shows its
+			// line cut at its width; a focused one scrolls it whole.
+			let cut = self.field_cut(n);
+			let current = self.doc.nodes[n]
+				.layout
+				.data
+				.input
+				.as_ref()
+				.map(|field| field.cut);
+			if current != Some(cut) {
+				self.lay_field(n, None, cut);
+			}
 		}
 		let nl = &self.doc.nodes[n].layout;
 		let Some(field) = &nl.data.input else {
@@ -1794,6 +1931,10 @@ const DEFAULT_INPUT_WIDTH: f32 = 150.0;
 /// Lines of text a textarea without CSS height shows (Chrome's `rows=2`).
 const TEXTAREA_ROWS: f32 = 2.0;
 
+/// Room a content-sized field (`field-sizing: content`) keeps past its
+/// text for the caret at its end, in CSS px (the caret's width).
+const FIELD_CARET_ROOM: f32 = 1.0;
+
 impl LayoutTree for Tree<'_> {
 	fn children(&self, id: engine::NodeId) -> &[engine::NodeId] {
 		match decode(id) {
@@ -2003,11 +2144,14 @@ fn positioned_in_inline(
 }
 
 /// Whether `n` is the containing block of its absolutely positioned
-/// descendants: positioned or transformed.
+/// descendants: positioned, transformed, or under `contain: layout` or
+/// `paint`.
 fn establishes_containing_block(doc: &Document, n: NodeId) -> bool {
 	let cs = &doc.nodes[n].style.computed;
 	!cs.is(P::Position, K::Static)
 		|| matches!(cs.get(P::Transform), Value::Transforms(list) if !list.is_empty())
+		|| cs.contains(K::Layout)
+		|| cs.contains(K::Paint)
 }
 
 /// Whether a run consists only of collapsible white space.

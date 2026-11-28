@@ -142,9 +142,21 @@ pub(crate) const fn layer() -> RingLayer {
 /// Puts every event it sees into the ring.
 pub(crate) struct RingLayer;
 
+/// Targets the ring leaves out: the developer harness drives the app from
+/// outside (shots, `serve`, control endpoints), so its diagnostics are the
+/// command line's, not the app's own log, and a shot of the Console never
+/// shows them.
+const LEFT_OUT: &[&str] = &["stencil_harness"];
+
 impl<S: Subscriber> Layer<S> for RingLayer {
 	fn on_event(&self, event: &Event<'_>, _cx: Context<'_, S>) {
 		let meta = event.metadata();
+		if LEFT_OUT
+			.iter()
+			.any(|target| meta.target().starts_with(target))
+		{
+			return;
+		}
 		let mut fields = Fields::default();
 		event.record(&mut fields);
 		let record = Record {
@@ -255,6 +267,22 @@ mod tests {
 		assert_eq!(r.message, "sheet x failed");
 		assert_eq!(r.fields, [("path", "a.css".to_owned()), ("count", "3".to_owned())]);
 		assert!(r.seq > before);
+	}
+
+	#[test]
+	fn the_harness_log_stays_out_of_the_ring() {
+		let subscriber = tracing_subscriber::registry().with(layer());
+		let before = last();
+		tracing::subscriber::with_default(subscriber, || {
+			tracing::warn!(target: "stencil_harness::session::frames", "harness_ring_probe");
+			tracing::warn!(target: "ring_test_kept", "harness_ring_probe");
+		});
+		let mine: Vec<_> = recent(before)
+			.into_iter()
+			.filter(|r| r.message == "harness_ring_probe")
+			.map(|r| r.target)
+			.collect();
+		assert_eq!(mine, ["ring_test_kept"]);
 	}
 
 	#[test]

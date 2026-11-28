@@ -350,12 +350,15 @@ pub(super) enum Filing {
 
 /// The state flags selectors test, in the order of
 /// [`AncestorDeps::descendant_states`] and [`AncestorDeps::state_compounds`].
-pub(super) const STATES: [ElementState; 5] = [
+pub(super) const STATES: [ElementState; 8] = [
 	ElementState::HOVER,
 	ElementState::ACTIVE,
 	ElementState::FOCUS,
 	ElementState::FOCUS_VISIBLE,
 	ElementState::FOCUS_WITHIN,
+	ElementState::BACKDROP_DARK,
+	ElementState::BACKDROP_LIGHT,
+	ElementState::BACKDROP_BUSY,
 ];
 
 /// The index of `state` in [`STATES`].
@@ -872,7 +875,7 @@ pub(super) struct HasChange {
 /// the anchors it can affect; a shared bit only admits extra anchors.
 #[derive(Debug, Default)]
 struct HasStates {
-	by_flag: [Vec<(Relaxed, u32)>; 5],
+	by_flag: [Vec<(Relaxed, u32)>; STATES.len()],
 	next:    u32,
 }
 
@@ -1030,7 +1033,7 @@ pub(super) struct AncestorDeps {
 	/// Descendant invalidation entries by attribute name (`id` included).
 	descendant_attrs:    HashMap<Atom, Vec<DescendantEntry>>,
 	/// Descendant invalidation entries by state flag ([`STATES`] order).
-	descendant_states:   [Vec<DescendantEntry>; 5],
+	descendant_states:   [Vec<DescendantEntry>; STATES.len()],
 	/// Descendant invalidation entries of ancestor compounds holding a
 	/// `:has()` ([`Feature::Has`]).
 	descendant_has:      Vec<DescendantEntry>,
@@ -1064,7 +1067,7 @@ pub(super) struct AncestorDeps {
 	/// Per state flag, the relaxed compounds testing it outside `:has()`
 	/// arguments. These need a style mark on the element whose flag flipped;
 	/// an argument needs one on its anchors instead.
-	state_compounds:     [RelaxedSet; 5],
+	state_compounds:     [RelaxedSet; STATES.len()],
 	/// Attribute names any selector tests, on any compound (`id` included):
 	/// changing another attribute of an SVG element cannot change what it
 	/// matches, so [`super::attr_changed`] skips the re-match.
@@ -1099,7 +1102,7 @@ pub(super) struct AncestorDeps {
 	sibling_states:      ElementState,
 	/// The compounds that test each flag on a sibling. A hovered pane is
 	/// not a different sibling just because `.cy-pill:hover + …` exists.
-	sibling_state_tests: [RelaxedSet; 5],
+	sibling_state_tests: [RelaxedSet; STATES.len()],
 }
 
 impl AncestorDeps {
@@ -2395,6 +2398,9 @@ impl CompiledPseudo {
 			PseudoClass::Focus => Self::State(ElementState::FOCUS),
 			PseudoClass::FocusVisible => Self::State(ElementState::FOCUS_VISIBLE),
 			PseudoClass::FocusWithin => Self::State(ElementState::FOCUS_WITHIN),
+			PseudoClass::BackdropDark => Self::State(ElementState::BACKDROP_DARK),
+			PseudoClass::BackdropLight => Self::State(ElementState::BACKDROP_LIGHT),
+			PseudoClass::BackdropBusy => Self::State(ElementState::BACKDROP_BUSY),
 			PseudoClass::FirstChild => Self::FirstChild,
 			PseudoClass::LastChild => Self::LastChild,
 			PseudoClass::OnlyChild => Self::OnlyChild,

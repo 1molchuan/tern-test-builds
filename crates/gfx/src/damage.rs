@@ -141,6 +141,7 @@ impl Feed for Insets {
 impl Feed for Radii {
 	fn feed(&self, h: &mut ContentHasher) {
 		[self.tl, self.tr, self.br, self.bl].feed(h);
+		self.exponent.feed(h);
 	}
 }
 
@@ -170,6 +171,7 @@ impl Feed for ShapeSet {
 	fn feed(&self, h: &mut ContentHasher) {
 		self.smoothness.feed(h);
 		self.stroke.feed(h);
+		h.write_u8(self.align as u8);
 		h.write_usize(self.shapes.len());
 		for shape in self.shapes.iter() {
 			shape.rect.feed(h);
@@ -516,6 +518,8 @@ fn composite_with_opacity(layer: &Layer, opacity: f32, images: &HashMap<u64, Ima
 	layer.mask.feed(&mut h);
 	layer.shape.feed(&mut h);
 	h.write_u64(filters_hash(&layer.backdrop, images));
+	layer.sense.as_ref().map(|s| s.id).feed(&mut h);
+	layer.vibrancy.map(crate::Vibrancy::bias).feed(&mut h);
 	let o = Origin::of(layer);
 	layer
 		.backdrop_shape
@@ -600,6 +604,9 @@ pub struct SceneHashes {
 	pub end:            Vec<usize>,
 	/// Per `PushLayer`: a descendant (not the layer itself) has a backdrop.
 	pub backdrop_below: Vec<bool>,
+	/// Per `PushLayer`: a descendant (not the layer itself) is vibrant ink
+	/// ([`Layer::vibrancy`]).
+	pub vibrant_below:  Vec<bool>,
 	/// Some layer of the scene has a backdrop.
 	pub backdrops:      bool,
 	/// [`Scene::stamp`] of the scene `kept` was computed from (0: none yet).
@@ -611,7 +618,8 @@ pub struct SceneHashes {
 	/// Indices of that scene's fragment references ([`Cmd::Fragment`]),
 	/// ascending.
 	refs:               Vec<u32>,
-	/// (Push index, subtree hasher, backdrop count at push, local origin.)
+	/// (Push index, subtree hasher, backdrop and vibrant counts at push, local
+	/// origin.)
 	open:               OpenLayers,
 	/// Indices of `Cmd::PushLayer` commands from the previous pass, reset on the
 	/// next.
@@ -621,7 +629,7 @@ pub struct SceneHashes {
 /// [`SceneHashes`]'s scratch stack of open layers;
 /// `ContentHasher` has no `Debug`, so it prints its depth.
 #[derive(Default)]
-struct OpenLayers(Vec<(usize, ContentHasher, usize, Origin)>);
+struct OpenLayers(Vec<(usize, ContentHasher, (usize, usize), Origin)>);
 
 impl std::fmt::Debug for OpenLayers {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -666,11 +674,17 @@ impl SceneHashes {
 		} else {
 			self.backdrop_below.truncate(n);
 		}
+		if self.vibrant_below.len() < n {
+			self.vibrant_below.resize(n, false);
+		} else {
+			self.vibrant_below.truncate(n);
+		}
 		for &at in &self.layers {
 			if at < n {
 				self.layer[at] = 0;
 				self.end[at] = n;
 				self.backdrop_below[at] = false;
+				self.vibrant_below[at] = false;
 			}
 		}
 		self.layers.clear();
@@ -678,9 +692,10 @@ impl SceneHashes {
 			self.refs.clear();
 			self.refs.extend(scene.fragment_commands());
 		}
-		// Number of backdrop layers seen so far. Comparing at push/pop
-		// marks descendants without walking every open ancestor.
+		// Number of backdrop (and vibrant) layers seen so far. Comparing at
+		// push/pop marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
+		let mut vibrant = 0usize;
 		let open = &mut self.open.0;
 		open.clear();
 		let mut origin = Origin::CANVAS;
@@ -690,9 +705,10 @@ impl SceneHashes {
 					let layer = scene.data.layer(*layer);
 					let mut h = hasher();
 					raster_params(layer, images, &mut h);
-					backdrops += usize::from(!layer.backdrop.is_empty());
+					backdrops += usize::from(layer.reads_backdrop());
+					vibrant += usize::from(layer.vibrancy.is_some());
 					origin = Origin::of(layer);
-					open.push((i, h, backdrops, origin));
+					open.push((i, h, (backdrops, vibrant), origin));
 					self.layers.push(i);
 					*cmd_out = 0;
 					continue;
@@ -704,7 +720,8 @@ impl SceneHashes {
 					};
 					origin = open.last().map_or(Origin::CANVAS, |o| o.3);
 					self.end[at] = i + 1;
-					self.backdrop_below[at] = backdrops != before;
+					self.backdrop_below[at] = backdrops != before.0;
+					self.vibrant_below[at] = vibrant != before.1;
 					let content = h.finish();
 					self.layer[at] = content;
 					let Cmd::PushLayer(layer) = &scene.cmds[at] else {
@@ -733,7 +750,8 @@ impl SceneHashes {
 		}
 		// Unbalanced pushes: close them like the planner does (at the end).
 		while let Some((at, h, before, _)) = open.pop() {
-			self.backdrop_below[at] = backdrops != before;
+			self.backdrop_below[at] = backdrops != before.0;
+			self.vibrant_below[at] = vibrant != before.1;
 			self.end[at] = n;
 			self.layer[at] = h.finish();
 		}
@@ -1734,7 +1752,7 @@ mod tests {
 		use crate::scene::Fragment;
 		let fragment = || {
 			let (id, scene) = (FragmentId::next(), Scene::new());
-			Arc::new(Fragment { id, version: 1, size: Size::new(8.0, 8.0), scene })
+			Arc::new(Fragment { id, version: 1, size: Size::new(8.0, 8.0), origin: Vec2::ZERO, scene })
 		};
 		let (inside, nested, outside) = (fragment(), fragment(), fragment());
 		let at = Rect::new(0.0, 0.0, 8.0, 8.0);

@@ -180,6 +180,7 @@ fn crop_blur(mask: ImageId) -> Scene {
 		id:      FragmentId::next(),
 		version: 1,
 		size:    Size::new(1280.0, 800.0),
+		origin:  Vec2::ZERO,
 		scene:   fragment_scene,
 	});
 	let mut scene = Scene::new();

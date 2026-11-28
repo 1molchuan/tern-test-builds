@@ -314,8 +314,10 @@ impl Surface {
 	}
 
 	/// Resizes the swapchain; a zero dimension leaves it unconfigured (frames
-	/// are skipped until a real size arrives).
+	/// are skipped until a real size arrives). The pipelines frames draw into
+	/// its format with start building off this thread ([`Gpu::warm`]).
 	pub fn configure(&mut self, gpu: &Gpu, width_px: u32, height_px: u32) {
+		gpu.warm_drawable(self.config.format);
 		let max = gpu.device.caps().max_texture_size;
 		self.config.size = [width_px.min(max), height_px.min(max)];
 		if self.config.size.contains(&0) {

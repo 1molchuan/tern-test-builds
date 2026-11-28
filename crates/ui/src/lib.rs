@@ -97,6 +97,7 @@ pub mod retention;
 #[cfg(feature = "capture")]
 pub mod screenshot;
 mod scroll_glide;
+pub mod sense;
 pub mod snapshot;
 mod state;
 pub mod style;

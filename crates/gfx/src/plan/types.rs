@@ -460,6 +460,13 @@ pub(super) struct BackdropJob {
 	pub(super) draws:      Option<Vec<Draw>>,
 	/// Lens placement (displacement filters).
 	pub(super) space:      DispSpace,
+	/// The layer's backdrop sense request, reduced where the batch runs.
+	pub(super) sense:      Option<Ticket>,
+	/// Vibrant ink reading the result: the `fmode::VIBRANT` pass and the
+	/// index of its parameters in `bufs.fparams`, whose backdrop placement
+	/// (`v2`, `v3`) is filled in once the batch is packed; the pass runs
+	/// right after the batch's.
+	pub(super) vibrant:    Option<(usize, Op)>,
 }
 
 /// Backdrop jobs sharing one filter chain, filtered together in one atlas.
@@ -470,6 +477,9 @@ pub(super) struct BackdropGroup {
 	pub(super) filters: Vec<Filter>,
 	/// Id of the atlas the results land in (`Tex::Backdrop`).
 	pub(super) atlas:   u64,
+	/// The results are read as they are (vibrant ink): with no filter the
+	/// regions are still extracted into the atlas, not only sensed.
+	pub(super) keep:    bool,
 	/// Slot alignment and guard band, texels ([`slot_spacing`]).
 	pub(super) align:   u32,
 	pub(super) guard:   u32,
@@ -523,6 +533,7 @@ pub(super) fn see_through(layer: &Layer) -> bool {
 		&& layer.backdrop.is_empty()
 		&& layer.mask.is_none()
 		&& layer.blend == BlendMode::Normal
+		&& layer.vibrancy.is_none()
 }
 
 /// One level of a surface's clip stack: the rounded rect covering the chain
@@ -658,7 +669,7 @@ impl Surf {
 		let (kept, _) = kept_clips(&self.clips, &Span::of(&rect));
 		self.clips[..kept]
 			.iter()
-			.all(|clip| clip.pathless && clip.radii == Radii::ZERO && self.pixel_aligned(clip.rect))
+			.all(|clip| clip.pathless && clip.radii.is_zero() && self.pixel_aligned(clip.rect))
 	}
 
 	/// Logical rect that can still receive pixels (bounds ∩ clip).

@@ -73,6 +73,7 @@ impl<A> Default for Callbacks<A> {
 impl<A: 'static> Ui<A> {
 	/// Installs the driver's wake for callbacks that wait for worker results.
 	pub fn set_work_wake(&mut self, wake: Wake) {
+		self.doc.senses.set_wake(wake.clone());
 		if let Wake::Later(later) = &self.callbacks.wake {
 			later.set(wake);
 		} else {

@@ -385,6 +385,11 @@ pub struct ControllerIvars {
 	under_home: Cell<bool>,
 	/// How far the home indicator's area reaches up into the app's view.
 	home:       Cell<CGFloat>,
+	/// The app's view runs under the status bar (the app keeps its content
+	/// below it, [`StencilViewController::status_bar`]).
+	under_top:  Cell<bool>,
+	/// How far the status bar's area reaches down into the app's view.
+	top:        Cell<CGFloat>,
 	/// The root view's background (what shows around the app's view).
 	background: Cell<stencil_color::Rgba>,
 	/// The title the app last gave its window: the scene's, also of one that
@@ -484,6 +489,8 @@ impl StencilViewController {
 			keyboard: Cell::new(0.0),
 			under_home: Cell::new(false),
 			home: Cell::new(0.0),
+			under_top: Cell::new(false),
+			top: Cell::new(0.0),
 			background: Cell::new(background),
 			title: RefCell::new(title),
 		});
@@ -564,8 +571,23 @@ impl StencilViewController {
 		self.ivars().home.get()
 	}
 
-	/// Puts the app's view inside the safe area (down to the screen's foot
-	/// when it runs under the home indicator) and above the keyboard.
+	/// Lets the app's view run under the status bar, up to the screen's top
+	/// edge, or keeps it below.
+	pub(crate) fn set_under_status_bar(&self, under: bool) {
+		if self.ivars().under_top.replace(under) != under {
+			self.lay_out();
+		}
+	}
+
+	/// How far the status bar's area reaches down into the app's view, in
+	/// points: its safe-area inset while the view runs under it, else 0.
+	pub(crate) fn status_bar(&self) -> f64 {
+		self.ivars().top.get()
+	}
+
+	/// Puts the app's view inside the safe area (up to the screen's top edge
+	/// when it runs under the status bar, down to its foot when it runs under
+	/// the home indicator) and above the keyboard.
 	fn lay_out(&self) {
 		let root = self.root();
 		let bounds = uikit::bounds(&root);
@@ -585,11 +607,17 @@ impl StencilViewController {
 			(insets.bottom.max(keyboard), 0.0)
 		};
 		self.ivars().home.set(home);
+		let (top, status) = if self.ivars().under_top.get() {
+			(0.0, insets.top)
+		} else {
+			(insets.top, 0.0)
+		};
+		self.ivars().top.set(status);
 		let frame = uikit::rect(
 			insets.left,
-			insets.top,
+			top,
 			(bounds.size.width - insets.left - insets.right).max(0.0),
-			(bounds.size.height - insets.top - bottom).max(0.0),
+			(bounds.size.height - top - bottom).max(0.0),
 		);
 		uikit::set_frame(&self.ivars().stencil, frame);
 	}

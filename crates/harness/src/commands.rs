@@ -136,8 +136,24 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 	),
 	Form::text("freeze-anims", "", "stop the document timeline (no timers fire)"),
 	Form::text("thaw", "", "undo `freeze-anims`"),
-	Form::text("motion-at", "MS", "stop the timeline with every running animation MS into its run"),
-	Form::text("shot", "NAME", "capture the target document: NAME.png and its layout JSON"),
+	Form::text(
+		"motion-at",
+		"MS",
+		"stop the timeline with every running animation MS into its run; headless, the app clock \
+		 and timers first move to MS past the last input (style motion held)",
+	),
+	Form::text(
+		"advance",
+		"MS",
+		"stop the timeline, then move the app clock and its timers MS on while style motion holds \
+		 still (headless)",
+	),
+	Form::text(
+		"shot",
+		"NAME",
+		"capture the target document: NAME.png and its layout JSON; a running timeline first lets \
+		 finite motion ending within 2 s finish",
+	),
 	Form::text(
 		"record",
 		"start NAME [fps N] [speed X] | speed X | stop",

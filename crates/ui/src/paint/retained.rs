@@ -124,9 +124,13 @@ impl Entry {
 		self.phase = phase;
 		self.stale = false;
 		self.spare = spare;
-		self
-			.last
-			.insert(Arc::new(gfx::Fragment { id: self.id, version: self.recorded, size, scene }))
+		self.last.insert(Arc::new(gfx::Fragment {
+			id: self.id,
+			version: self.recorded,
+			size,
+			origin: gfx::Vec2::ZERO,
+			scene,
+		}))
 	}
 }
 

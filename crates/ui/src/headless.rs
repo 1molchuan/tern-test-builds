@@ -46,6 +46,10 @@ pub enum Phase {
 	/// After the first scene build: the scene builds again while any settler
 	/// returns `true` (diagram and figure drawings).
 	Scene,
+	/// After a render: the document updates, builds its scene and renders
+	/// again while any settler returns `true` (backdrop statistics the GPU
+	/// read back from that render, [`crate::sense`]).
+	Render,
 }
 
 /// A snapshot of the registry, so invoking a settler needs no lock.

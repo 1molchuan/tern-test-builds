@@ -75,7 +75,7 @@
 		filter: none;
 	}
 	40% {
-		filter: drop-shadow(0 0 6px rgb(from var(--accent) r g b/55%));
+		filter: drop-shadow(0 4px 10px rgb(0 0 0/22%));
 	}
 }
 .mmd svg {

@@ -36,6 +36,7 @@ impl Plugin for Monochrome {
 			stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
 				name: "monochrome",
 				parse,
+				identity: None,
 				to_gfx,
 				active: None,
 				spatial: false,

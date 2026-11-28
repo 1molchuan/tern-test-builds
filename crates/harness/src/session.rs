@@ -140,6 +140,18 @@ pub const MOVE_STEPS: u32 = 4;
 /// How long a wait for background work blocks for a result before it draws
 /// a frame anyway (virtual time standing still).
 const WORK_POLL: Duration = Duration::from_millis(20);
+/// The most virtual time a `shot` lets motion under way take to finish
+/// ([`Session::settle_motion`]), in ms.
+const SETTLE_MS: f64 = 2000.0;
+/// An app timer due this soon (ms) after the motion a shot waits for ends
+/// still belongs to it: the timer ending a kit exit comes due as its fade
+/// ends.
+const SETTLE_TIMER_MS: f64 = 50.0;
+/// The most a shot waits (ms) for the app's tick to stop asking for frames
+/// while no finite style motion runs: long enough for its own motion (peek,
+/// park, Mission Control), bounded for a tick that never idles (a
+/// connecting spinner).
+const SETTLE_TICK_MS: f64 = 600.0;
 
 /// Viewport size in CSS px and device scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -321,6 +333,14 @@ struct Clock {
 	doc_now:  f64,
 	/// `freeze-anims` is in effect.
 	frozen:   bool,
+	/// The clock moves under the stopped timeline (`advance`, `motion-at`):
+	/// [`Clock::doc_now`] runs, app timers fire and the app ticks, while
+	/// every document holds its style motion still
+	/// ([`stencil_ui::Document::hold_animations`]).
+	holding:  bool,
+	/// [`Clock::doc_now`] of the last input or world command, which starts
+	/// the app's own motion: `motion-at MS` moves the clock to `MS` past it.
+	trigger:  f64,
 	/// [`Clock::now`] of the last input: for
 	/// [`stencil_window::INPUT_HOLD_MS`] after it the documents run their
 	/// motion every frame, as a window's do
@@ -361,6 +381,9 @@ struct Pacing {
 	idle_at:   Option<Instant>,
 	/// The last idle frame animated.
 	idle_more: bool,
+	/// The main document's tick asked for another frame on the last display
+	/// frame (the app's own motion under way: [`Session::settle_motion`]).
+	ticking:   bool,
 }
 
 /// Timing of frames and shots, and the video being filmed.
@@ -482,6 +505,9 @@ impl<A: Harness> Session<A> {
 		let options =
 			stencil_window::gpu_options(gfx::GpuChoice::default()).map_err(|e| e.to_string())?;
 		let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
+		// Pipelines the first renderer builds next anyway, plus the drawable
+		// copies a first scroll needs, built off this thread (`Gpu::warm`).
+		gpu.warm();
 		let launch = platform::split_launch(args);
 		let cwd = std::env::current_dir().unwrap_or_default();
 		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);
@@ -520,6 +546,8 @@ impl<A: Harness> Session<A> {
 				now:      0.0,
 				doc_now:  0.0,
 				frozen:   false,
+				holding:  false,
+				trigger:  0.0,
 				input_at: f64::NEG_INFINITY,
 				main:     DocClock::default(),
 				frames:   0,
@@ -531,6 +559,7 @@ impl<A: Harness> Session<A> {
 				input_cpu: 0.0,
 				idle_at:   None,
 				idle_more: false,
+				ticking:   false,
 			},
 			profile: Profile::default(),
 			scene: Scene {
@@ -556,14 +585,45 @@ impl<A: Harness> Session<A> {
 		Ok(())
 	}
 
-	/// Makes every scenario this session runs read its app document's style
-	/// sheets again before it plays, each compiled sheet's file looked up
-	/// from `dir` and its parents as `css reload DIR` does on a control
-	/// endpoint: CSS edited after the build is shot without a rebuild
-	/// (`<app> shot --css`). Sheets with no file there keep their compiled
-	/// text, as do documents opened later (`DevTools`).
+	/// Makes every scenario this session runs read the style sheets of the
+	/// app's documents (its own and its companions') again before it plays
+	/// ([`Self::reload_sheets`]), each compiled sheet's file looked up from
+	/// `dir` and its parents as `css reload DIR` does on a control endpoint:
+	/// CSS edited after the build is shot without a rebuild (`<app> shot
+	/// --css`, `<app> serve --css`). Sheets with no file there keep their
+	/// compiled text, as do documents opened later (`DevTools`).
 	pub fn set_sheets(&mut self, dir: PathBuf) {
 		self.scene.sheets = Some(dir);
+	}
+
+	/// Reads the style sheets of every document the app opened (its own and
+	/// its companions', parked ones included) again from
+	/// [`Self::set_sheets`]'s directory, reporting parse errors: before each
+	/// scenario of `shot --css`, and as `serve --css` starts.
+	pub fn reload_sheets(&mut self) {
+		let Some(dir) = self.scene.sheets.clone() else {
+			return;
+		};
+		let mut read = 0;
+		for i in 0..self.docs.len() {
+			let reloads = control::reload_sheets(self.pane(i).doc(), &dir);
+			for reload in &reloads {
+				let Ok(errors) = &reload.outcome else {
+					continue;
+				};
+				read += 1;
+				for error in errors {
+					errln!(
+						"  css: {}:{}:{}: {}",
+						reload.file.display(),
+						error.line,
+						error.column,
+						error.message
+					);
+				}
+			}
+		}
+		outln!("  css: {read} sheet(s) read again from {}", dir.display());
 	}
 
 	/// Wires the documents to the wake channel and adopts the app's
@@ -746,6 +806,7 @@ impl<A: Harness> Session<A> {
 		self.clock.now = 0.0;
 		self.clock.doc_now = 0.0;
 		self.clock.frozen = false;
+		self.clock.trigger = 0.0;
 		self.profile.shot_costs = false;
 		self.clock.input_at = f64::NEG_INFINITY;
 		self.clock.main = DocClock::default();

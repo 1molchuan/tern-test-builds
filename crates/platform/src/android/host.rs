@@ -368,6 +368,14 @@ impl Host {
 		0.0
 	}
 
+	/// No-op: the window starts below the status bar.
+	pub const fn set_under_status_bar(&mut self, _under: bool) {}
+
+	/// Always 0: see [`Self::set_under_status_bar`].
+	pub const fn status_bar(&self) -> f64 {
+		0.0
+	}
+
 	/// The first Android clipboard item's coerced text. An empty string is
 	/// distinct from an absent clip; unavailable or denied reads return
 	/// `None`, as does an item that is only a copied picture.

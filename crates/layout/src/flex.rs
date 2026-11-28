@@ -220,6 +220,13 @@ struct AlgoConstants {
 	/// cross size or the cross available space): a size fit to definite space
 	/// is definite (<https://www.w3.org/TR/css-sizing-3/#definite>).
 	cross_axis_available_space_is_definite: bool,
+	/// Whether a row's unknown width is fit to definite available space
+	/// (fit-content, as a non-stretched item of a column, an absolute box or a
+	/// float): the resolved width is then definite for the items like a known
+	/// one (<https://www.w3.org/TR/css-sizing-3/#definite>), so a wrapping
+	/// item breaks its lines at its flexed width when the container is measured
+	/// as it does when the container is laid out at that width.
+	main_size_fits_definite_space: bool,
 
 	/// The container's border-box size, once determined.
 	container_size:       Size<f32>,
@@ -668,6 +675,9 @@ fn compute_constants(
 		known_main_size_is_definite,
 		has_definite_main_size,
 		cross_axis_available_space_is_definite,
+		main_size_fits_definite_space: is_row
+			&& known_dimensions.main(dir).is_none()
+			&& available_space.main(dir).is_definite(),
 		container_size: Size::ZERO,
 		inner_container_size: Size::ZERO,
 	}
@@ -1216,7 +1226,9 @@ fn collect_flex_lines<'a>(
 /// container lays it out with its used sizes.
 fn item_known_dimension_definiteness(constants: &AlgoConstants, item: &FlexItem) -> Size<bool> {
 	let dir = constants.dir;
-	let main_is_definite = constants.has_definite_main_size || item.flex_basis_is_definite;
+	let main_is_definite = constants.has_definite_main_size
+		|| item.flex_basis_is_definite
+		|| constants.main_size_fits_definite_space;
 
 	// An item's cross size is definite if it is stretched (it stretches to the
 	// flex line, whose size is known by the time the item's final layout is
@@ -1235,13 +1247,20 @@ fn item_known_dimension_definiteness(constants: &AlgoConstants, item: &FlexItem)
 }
 
 /// An item's outer length in a definite or wrapping min-content container main
-/// size: its flex base size floored by its min size and its padding and border,
-/// plus margins. Margins apply after the padding-border floor, so a negative
-/// margin pulls the outer length below the padding instead of being dropped.
+/// size: its flex base size clamped by its max size floored by its min size,
+/// then floored by its padding and border, plus margins. Margins apply after
+/// the padding-border floor, so a negative margin pulls the outer length below
+/// the padding instead of being dropped.
+///
+/// The max clamp matters for a content-sized item whose content overflows it:
+/// a `max-height` scroller's flex base size is its whole content height (the
+/// base size ignores min/max), but an auto-height column contributes only the
+/// clamped size (<https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions>).
 fn item_main_length(child: &FlexItem, dir: FlexDirection) -> f32 {
 	let padding_border_sum = (child.padding + child.border).main_axis_sum(dir);
 	child
 		.flex_basis
+		.maybe_min(child.max_size.main(dir))
 		.maybe_max(child.min_size.main(dir))
 		.max(padding_border_sum)
 		+ child.margin.main_axis_sum(dir)
@@ -1277,8 +1296,26 @@ fn determine_container_main_size(
 					.max_by(f32::total_cmp)
 					.unwrap_or(0.0);
 				let size = longest_line_length + main_content_box_inset;
+				// The available space is the content box's; the size is the
+				// border box's.
+				let available = main_axis_available_space + main_content_box_inset;
 				if lines.len() > 1 {
-					size.max(main_axis_available_space)
+					size.max(available)
+				} else if constants.is_row && size > available + 1.0 / 64.0 {
+					// An automatic width in definite space is fit-content:
+					// min(max-content, max(min-content, available))
+					// (<https://www.w3.org/TR/css-sizing-3/#fit-content-size>). The
+					// line sums max-content flex base sizes, so past the space the
+					// container takes the space, or its min-content size when that
+					// is wider; its items then shrink into it, as in a stretched
+					// block's width.
+					let min_content = intrinsic_main_size(
+						tree,
+						available_space.with_main(dir, AvailableSpace::MinContent),
+						lines,
+						constants,
+					) + main_content_box_inset;
+					min_content.max(available).min(size)
 				} else {
 					size
 				}
@@ -1378,10 +1415,18 @@ fn intrinsic_main_size(
 				},
 				(min, _, max) if max <= min => min + margin_sum,
 
-				// Else compute the min- or -max content size and apply the full
-				// formula for computing the min- or max- content contribution
-				_ if item.is_scroll_container() => item.flex_basis + margin_sum,
+				// A scroll container contributes its flex base size unmeasured,
+				// still clamped by its max main size floored by its min main
+				// size: its content overflows into the scrollport instead of
+				// growing the container (a virtual list's base size is its whole
+				// item model).
+				_ if item.is_scroll_container() => {
+					item.flex_basis.min(max_main_size).max(min_main_size) + margin_sum
+				},
 
+				// Else compute the min- or -max content size and apply the full
+				// formula for computing the min- or max- content contribution.
+				//
 				// A definite preferred main size is the content contribution (an
 				// inherent-size measure of the item would return it), floored by
 				// the item's main-axis padding and border, so measuring the item

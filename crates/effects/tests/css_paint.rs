@@ -89,6 +89,114 @@ fn shape_stroke_paints_the_band_inside_the_union_contour_and_its_neck() {
 }
 
 #[test]
+fn hard_union_rounds_a_crossing_but_keeps_equal_shapes_and_gaps_exact() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// `step`: two 20px capsule ends a pixel apart in height, unioned hard.
+	// The left one's right arc falls through the right one's top (y 1) at
+	// x ≈ 54.4, crossing it at ~26°: a hard union leaves the pixel at local
+	// (54, 0) uncovered (both contours ~.5px below its center).
+	// `same`: one rounded rect unioned with itself. `gap`: two squares 1px
+	// apart, their facing sides parallel.
+	let mut doc = document(
+		r"
+		.u { position:absolute; left:10px; top:10px; width:100px; height:21px; background:black }
+		.step { -stencil-shape:shape-union(0px, round-rect(0 0 60px 20px / 10px),
+			round-rect(40px 1px 60px 20px / 10px)) }
+		.one { -stencil-shape:shape-union(0px, round-rect(0 0 60px 20px / 10px)) }
+		.same { -stencil-shape:shape-union(0px, round-rect(0 0 60px 20px / 10px),
+			round-rect(0 0 60px 20px / 10px)) }
+		.gap { -stencil-shape:shape-union(0px, round-rect(0 0 20px 20px / 0px),
+			round-rect(21px 0 20px 20px / 0px)) }
+		",
+		120.0,
+		40.0,
+	);
+	let root = doc.root();
+	let u = element(&mut doc, root, "u");
+	doc.add_class(u, "step");
+	let step = frame(&mut doc, &gpu, &mut renderer, 120, 40);
+	let red = |image: &gfx::Image, x: u32, y: u32| image.pixel(x, y).0[0];
+	// The crossing gets a fillet: its pixel is about half covered.
+	assert!(red(&step, 64, 10) < 200, "crease pixel {}", red(&step, 64, 10));
+	// Away from the crossing both tops stay where they were.
+	assert!(red(&step, 30, 10) < 64 && red(&step, 30, 9) > 240);
+	assert!(red(&step, 80, 11) < 64 && red(&step, 80, 10) > 240);
+	doc.remove_class(u, "step");
+	doc.add_class(u, "one");
+	let one = frame(&mut doc, &gpu, &mut renderer, 120, 40);
+	doc.remove_class(u, "one");
+	doc.add_class(u, "same");
+	let same = frame(&mut doc, &gpu, &mut renderer, 120, 40);
+	// Contours meeting tangent keep a hard union: a shape unioned with
+	// itself is that shape.
+	let off = one
+		.pixels
+		.iter()
+		.zip(&same.pixels)
+		.flat_map(|(a, b)| a.0.iter().zip(&b.0).map(|(a, b)| a.abs_diff(*b)))
+		.max();
+	assert!(off.is_some_and(|d| d <= 1), "a shape unioned with itself moved by {off:?}");
+	doc.remove_class(u, "same");
+	doc.add_class(u, "gap");
+	let gap = frame(&mut doc, &gpu, &mut renderer, 120, 40);
+	// Facing sides across a gap keep it open.
+	assert!(red(&gap, 30, 20) > 240, "gap column {}", red(&gap, 30, 20));
+	assert!(red(&gap, 29, 20) < 64 && red(&gap, 31, 20) < 64);
+}
+
+#[test]
+fn outside_shape_stroke_hugs_the_union_past_the_border_box() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// The discs of the inside-stroke test, filling their box edge to edge.
+	let mut doc = document(
+		r"
+		.goo { position:absolute; left:10px; top:10px; width:84px; height:40px; background:black;
+			-stencil-shape:shape-union(16px, round-rect(0 0 40px 40px / 20px),
+				round-rect(44px 0 40px 40px / 20px)) }
+		.goo.edge { -stencil-shape-stroke:2px outside }
+		",
+		104.0,
+		60.0,
+	);
+	let root = doc.root();
+	let goo = element(&mut doc, root, "goo");
+	let filled = frame(&mut doc, &gpu, &mut renderer, 104, 60);
+	doc.add_class(goo, "edge");
+	let edge = frame(&mut doc, &gpu, &mut renderer, 104, 60);
+	let dark = |image: &gfx::Image, x: u32, y: u32| image.pixel(x, y).0[0] < 128;
+	// Interior (a disc's center, the neck's middle) is left out.
+	for (x, y) in [(30, 30), (52, 30)] {
+		assert!(dark(&filled, x, y), "interior at {x},{y}");
+		assert!(!dark(&edge, x, y), "hollow at {x},{y}");
+	}
+	// Past the border box (x, y < 10) the band shows, 2px wide, ending at
+	// the contour: the box clips nothing of it.
+	let above: Vec<_> = (0..30).filter(|&y| dark(&edge, 30, y)).collect();
+	let left: Vec<_> = (0..30).filter(|&x| dark(&edge, x, 30)).collect();
+	assert_eq!(above, [8, 9], "the band above the disc");
+	assert_eq!(left, [8, 9], "the band left of the disc");
+	// Over the neck the band sits just above where the fill starts.
+	let top = (0..30)
+		.find(|&y| dark(&filled, 52, y))
+		.expect("the neck fills");
+	let neck: Vec<_> = (0..30).filter(|&y| dark(&edge, 52, y)).collect();
+	assert!(top > 16, "the neck dips under the discs' tops: {top}");
+	assert!(
+		(1..=3).contains(&neck.len())
+			&& neck
+				.last()
+				.is_some_and(|&y| y + 1 >= top - 1 && y < top + 1),
+		"a 2px band just above the neck at {top}: {neck:?}"
+	);
+}
+
+#[test]
 fn css_bridge_follows_and_releases_a_partner_in_another_fragment() {
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;

@@ -1163,6 +1163,11 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			None
 		})),
 		Op::Shot(name) => done(shot(window, name)),
+		Op::Advance(_) => done(Err(
+			"advance: headless only (a window's app clock is the wall clock; `wait` moves it with \
+			 the timeline)"
+				.to_owned(),
+		)),
 		Op::Record(_) => done(Err(
 			"record: headless only (`shot` and `serve` film on their virtual clock); film a window \
 			 with the system's screen recording"

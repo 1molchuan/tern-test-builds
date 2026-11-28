@@ -2,7 +2,42 @@
 
 use super::*;
 
+/// What a layer reads its backdrop for ([`Canvas::plan_backdrop`]).
+pub(super) enum Read {
+	/// Its backdrop filters' result, composited under its content (and its
+	/// sense request).
+	Composite,
+	/// The same, for glass seeding its raster with that result
+	/// ([`Canvas::plan_seed`]): only the punch lands in the parent.
+	Seed,
+	/// Vibrant ink ([`Layer::vibrancy`]): the region kept for the ink's
+	/// `fmode::VIBRANT` pass (its parameters' index in `bufs.fparams` and the
+	/// pass, whose `aux` becomes the result's atlas). Nothing composites.
+	Vibrant(usize, Op),
+}
+
+/// A backdrop read planned: its result key and where the result lies.
+pub(super) struct Planned {
+	pub(super) key:        u64,
+	/// Parent device px of the result's texel 0.
+	pub(super) tex_origin: Vec2,
+}
+
+/// Glass's raster seed ([`Canvas::plan_seed`]): its filtered backdrop drawn
+/// as the first thing in its raster, in the layer's local px.
+pub(super) struct Seed {
+	/// The draw, its transform and clip to be set by the raster's surface.
+	pub(super) comp: Comp,
+	/// The backdrop atlas it samples.
+	pub(super) tex:  Tex,
+	/// The backdrop's result key: the seed's item hash.
+	pub(super) key:  u64,
+}
+
 impl Canvas {
+	/// Plans `layer` reading what lies under `shape` (local px, mapped by
+	/// `m` into `parent`), for `purpose`. `None` where nothing is read: the
+	/// shape misses the parent, or only a sense request (or none) is left.
 	pub(super) fn plan_backdrop(
 		&mut self,
 		cx: &Cx<'_>,
@@ -13,26 +48,25 @@ impl Canvas {
 		shape: Rect,
 		radii: Radii,
 		opacity: f32,
-	) {
+		purpose: Read,
+	) -> Option<Planned> {
 		let scale = parent.scale;
 		if shape.is_empty() {
-			return;
+			return None;
 		}
 		let m = *m;
 		let mut bb: Option<Rect> = None;
 		for c in shape.corners() {
 			let h = m * c.extend(0.0).extend(1.0);
 			if h.w <= 1e-6 {
-				return;
+				return None;
 			}
 			let p = Rect::from_origin_size(h.project().truncate(), Size::ZERO);
 			bb = Some(bb.map_or(p, |b| b.union(&p)));
 		}
-		let Some(bb) = bb else {
-			return;
-		};
+		let bb = bb?;
 		if !bb.outset(1.0).intersects(&parent.visible()) {
-			return;
+			return None;
 		}
 		let pb = bb.intersect(&parent.bounds);
 		let rx0 = ((pb.x - parent.origin[0]) * scale).floor().max(0.0);
@@ -44,7 +78,7 @@ impl Canvas {
 			.ceil()
 			.min(parent.extent[1] as f32);
 		if rx1 <= rx0 || ry1 <= ry0 {
-			return;
+			return None;
 		}
 		let (rw, rh) = ((rx1 - rx0) as u32, (ry1 - ry0) as u32);
 		let margin = (filter_margin(&layer.backdrop) * scale * transform_scale(&m, &shape))
@@ -62,12 +96,32 @@ impl Canvas {
 			rw as f32 / scale,
 			rh as f32 / scale,
 		);
-		// Everything the filtered result depends on: the filter chain, where it
-		// lands, and every item drawn so far under the region in each surface
-		// the backdrop sees (up to its backdrop root).
+		let (seed, mut ink) = match purpose {
+			Read::Composite => (false, None),
+			Read::Seed => (true, None),
+			Read::Vibrant(params, pass) => (false, Some((params, pass))),
+		};
+		let vibrant = ink.is_some();
+		// A layer with no backdrop filter reads its backdrop only to sense it
+		// (no filter chain, no composite), unless it is vibrant ink, which
+		// reads it as it is. Senses are read back only off the web.
+		let sense = layer.sense.as_ref().filter(|_| cfg!(native));
+		let sense_only = layer.backdrop.is_empty() && !vibrant;
+		if sense_only && sense.is_none() {
+			return None;
+		}
+		// Everything the result depends on: the filter chain, the request,
+		// where it lands, and every item drawn so far under the region in each
+		// surface the backdrop sees (up to its backdrop root).
 		let (root, maps) = self.chain_maps();
 		let mut h = stencil_hash::hasher();
 		filters_hash(&layer.backdrop, &sh.images).feed(&mut h);
+		if let Some(s) = sense {
+			s.id.feed(&mut h);
+			sh.sense_under.feed(&mut h);
+		}
+		// A kept read and a sensed one are different results.
+		vibrant.feed(&mut h);
 		(shape, radii).feed(&mut h);
 		layer.shape.feed(&mut h);
 		(m, layer.clip).feed(&mut h);
@@ -114,7 +168,7 @@ impl Canvas {
 				.iter()
 				.any(|f| matches!(f, Filter::Displacement { .. } | Filter::Custom { .. }))
 				&& cell[0].max(cell[1]) <= sh.max_dim / 2;
-			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
+			let sig = shares.then(|| mix(hash_of(&layer.backdrop[..]), u64::from(vibrant)));
 			// Something drawn since the batch began shows through this region:
 			// its passes must run later than the batch's.
 			if parent
@@ -138,9 +192,7 @@ impl Canvas {
 					groups: Vec::new(),
 				});
 			}
-			let Some(batch) = parent.batch.as_mut() else {
-				return;
-			};
+			let batch = parent.batch.as_mut()?;
 			let at = if let Some(at) = batch
 				.groups
 				.iter()
@@ -154,6 +206,7 @@ impl Canvas {
 					sig,
 					filters: layer.backdrop.clone(),
 					atlas,
+					keep: vibrant,
 					align,
 					guard,
 					area: 0,
@@ -170,9 +223,17 @@ impl Canvas {
 				ext: [tw, th],
 				tex_origin: Vec2::from(tex_origin),
 				// The punch and composite pushed below.
-				comps: [self.bufs.comps.len(), self.bufs.comps.len() + 1],
+				comps: if sense_only || vibrant {
+					[usize::MAX; 2]
+				} else if seed {
+					[self.bufs.comps.len(), usize::MAX]
+				} else {
+					[self.bufs.comps.len(), self.bufs.comps.len() + 1]
+				},
 				draws,
 				space,
+				sense: sense.map(Ticket::new),
+				vibrant: ink.take(),
 			});
 			// Reading the persistent frame needs it redrawn there first.
 			if let Some(r) = root_read {
@@ -180,6 +241,22 @@ impl Canvas {
 			}
 			(group.atlas, None)
 		};
+		let planned = Planned { key, tex_origin: Vec2::from(tex_origin) };
+		if sense_only {
+			return None;
+		}
+		if vibrant {
+			// A result kept from an earlier frame: the ink's pass can run as
+			// soon as the ink's raster is drawn.
+			if let (Some((params, mut pass)), Some(origin)) = (ink, job.1) {
+				if let Op::Filter { aux, .. } = &mut pass {
+					*aux = Tex::Backdrop(job.0);
+				}
+				self.place_vibrant(params, origin, planned.tex_origin, margin, [rw, rh]);
+				self.bufs.ops.push(pass);
+			}
+			return Some(planned);
+		}
 		let out = Tex::Backdrop(job.0);
 		// The layer's clip (CSS `clip-path`) clips the filtered backdrop too;
 		// the filter itself (lens map placement) still spans the full shape.
@@ -192,13 +269,19 @@ impl Canvas {
 		if let Some(set) = &layer.shape {
 			let index = self.push_shape(set, Vec2::splat(0.0));
 			let local_clip = if let Some((r, radii)) = layer.clip {
-				let (a, b) = radii4(&radii.clamped(&r));
-				self.push_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
+				let radii = radii.clamped(&r);
+				let (a, b) = radii4(&radii);
+				self.push_data(&[r.to_array(), a, b, [0.0, -1.0, 0.0, radii.drawn_exponent()]]) as f32
 			} else {
 				-1.0
 			};
 			coverage.w = -1.0;
 			sr0 = [index as f32, local_clip, 0.0, 0.0];
+		} else if !radii.is_zero() && radii.drawn_exponent() > 2.0 {
+			// `Comp` has no room for an exponent: superellipse corners take
+			// the one-shape `ShapeSet` path.
+			coverage.w = -1.0;
+			sr0 = [self.push_rrect_shape(shape, radii) as f32, -1.0, 0.0, 0.0];
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin());
@@ -225,7 +308,10 @@ impl Canvas {
 		// `composite.wgsl`); over an opaque result it clears nothing.
 		let punch = Comp { params: [opacity, 3.0, parent.clip_f(), mask_kind], ..comp };
 		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
-		self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
+		// Seeding glass draws the result into its own raster instead.
+		if !seed {
+			self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
+		}
 		if job.1.is_none()
 			&& let Some(batch) = parent.batch.as_mut()
 			&& let Some(bounds) = parent.pending
@@ -234,6 +320,86 @@ impl Canvas {
 		}
 		let how = composite_params(layer, &sh.images);
 		self.finish_item(sh, parent, mix(key, how));
+		Some(planned)
+	}
+
+	/// Plans glass `layer` (a backdrop filter, no filter, vibrant ink
+	/// inside), its raster drawn at `scale` texels per local px, for its
+	/// raster to start with its filtered backdrop: the backdrop's punch lands
+	/// in `parent` and the result is computed now (the parent's pending
+	/// batch flushed), for the raster to draw it ([`Seed`]) where the
+	/// parent's composite would have lain under it. Over an opaque parent,
+	/// or a translucent one at full opacity, the pixels are the same; the ink
+	/// inside reads that face as its backdrop. `None` (nothing planned) when
+	/// `m` rotates, skews, flips or projects, or the shape misses the parent:
+	/// the layer then plans as any other.
+	pub(super) fn plan_seed(
+		&mut self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		parent: &mut Surf,
+		layer: &Layer,
+		m: &Mat4,
+		(shape, radii): (Rect, Radii),
+		opacity: f32,
+		scale: f32,
+	) -> Option<Seed> {
+		let (sx, sy, tx, ty) = axis_aligned(m).filter(|&(sx, sy, ..)| sx > 0.0 && sy > 0.0)?;
+		let planned =
+			self.plan_backdrop(cx, sh, parent, layer, m, shape, radii, opacity, Read::Seed)?;
+		self.flush_backdrops(cx.device, sh, parent);
+		let entry = self.caches.backdrops.get(&planned.key)?;
+		let (src, texel) = self.backdrop_src(entry.atlas, entry.origin, planned.tex_origin);
+		let tex = Tex::Backdrop(entry.atlas);
+		// `src` is in the parent's device px, where local px `p` lands at
+		// `p·s + b`.
+		let s = Vec2::new(sx, sy) * parent.scale;
+		let b = (Vec2::new(tx, ty) - parent.origin) * parent.scale;
+		let src = Rect::new((src.x - b.x) / s.x, (src.y - b.y) / s.y, src.w / s.x, src.h / s.y);
+		// The layer's clip and shape clip the raster's surface already.
+		let radii = radii.clamped(&shape);
+		let (mut sr0, sr1) = radii4(&radii);
+		let mut coverage = shape;
+		if layer.shape.is_some() {
+			coverage = Rect::ZERO;
+			sr0 = [0.0; 4];
+		} else if !radii.is_zero() && radii.drawn_exponent() > 2.0 {
+			coverage.w = -1.0;
+			sr0 = [self.push_rrect_shape(shape, radii) as f32, -1.0, 0.0, 0.0];
+		}
+		let (mask_kind, mask_geo, mask_base, mask_n) = self.push_mask(None, Vec2::ZERO);
+		let comp = Comp {
+			m: Mat4::IDENTITY,
+			quad: shape.outset(1.5 / scale),
+			src,
+			shape: coverage,
+			sr0,
+			sr1,
+			mask: mask_geo,
+			params: [1.0, 0.0, -1.0, mask_kind],
+			extra: [texel.x, texel.y, mask_base, mask_n],
+		};
+		Some(Seed { comp, tex, key: planned.key })
+	}
+
+	/// Points vibrant ink's pass parameters `params` (index in
+	/// `bufs.fparams`) at its backdrop: a result whose texel 0 (parent device
+	/// px `tex_origin`) lies at texel `slot` of its atlas, its region `size`
+	/// texels inside a `margin`.
+	fn place_vibrant(
+		&mut self,
+		params: usize,
+		slot: [u32; 2],
+		tex_origin: Vec2,
+		margin: u32,
+		size: [u32; 2],
+	) {
+		if let Some(p) = self.bufs.fparams.get_mut(params) {
+			let lo = [slot[0] + margin, slot[1] + margin];
+			let hi = [lo[0] + size[0].max(1) - 1, lo[1] + size[1].max(1) - 1];
+			p.v[2] = [slot[0] as f32 - tex_origin.x, slot[1] as f32 - tex_origin.y, 0.0, 0.0];
+			p.v[3] = [lo[0] as f32, lo[1] as f32, hi[0] as f32, hi[1] as f32];
+		}
 	}
 
 	/// Composite `src` rect and texel scale (`Comp::src`, `Comp::extra.xy`)
@@ -289,7 +455,7 @@ impl Canvas {
 		let scale = surf.scale;
 		let mut ops = Vec::new();
 		for group in batch.groups {
-			let BackdropGroup { filters, atlas, align, guard, mut jobs, .. } = group;
+			let BackdropGroup { filters, atlas, align, guard, keep, mut jobs, .. } = group;
 			let cells: Vec<[u32; 2]> = jobs
 				.iter()
 				.map(|j| {
@@ -338,26 +504,60 @@ impl Canvas {
 			} else {
 				None
 			};
-			let tmp = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
-			let mut extract = Vec::with_capacity(jobs.len());
-			for ((j, slot), (cell, size)) in jobs.iter().zip(&slots).zip(cell_at.iter().zip(&cells)) {
-				let from = if see_through {
+			let src = source.unwrap_or(surf.target);
+			// Where a job's region lies in `src`.
+			let from = |j: &BackdropJob, slot: &[u32; 2]| {
+				if see_through {
 					[slot[0] + j.margin, slot[1] + j.margin]
 				} else {
 					[j.region[0], j.region[1]]
+				}
+			};
+			// A sensing job's request reduces its region as the extraction
+			// reads it, before any filter, into two texels of the plan's
+			// sense row ([`crate::sense`]).
+			let mut sense = Vec::new();
+			for (j, slot) in jobs.iter_mut().zip(&slots) {
+				let Some(ticket) = j.sense.take() else {
+					continue;
 				};
+				let at = from(j, slot);
+				let texel = 2 * self.bufs.senses.len() as u32;
+				self.bufs.senses.push(ticket);
+				let mut p = FParams::new(fmode::SENSE);
+				p.v[0] = [at[0] as f32, at[1] as f32, j.region[2] as f32, j.region[3] as f32];
+				p.v[1] = [texel as f32, 0.0, 0.0, 0.0];
+				let [r, g, b] = sh.sense_under;
+				p.v[2] = [r, g, b, 1.0];
+				sense.push((self.push_fparams(p), [texel, 0, 2, 1]));
+			}
+			if let Some(&(_, [last, ..])) = sense.last() {
+				ops.push(Op::Extract { target: Tex::Sense, extent: [last + 2, 1], src, slots: sense });
+			}
+			if filters.is_empty() && !keep {
+				// Only sensed: nothing to filter or composite. The entries say
+				// the backdrop under each region was sensed as it is.
+				for j in &jobs {
+					self.caches.backdrops.insert(j.key, BackdropEntry {
+						atlas,
+						origin: [0, 0],
+						created: frame,
+						used: frame,
+					});
+				}
+				continue;
+			}
+			let tmp = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+			let mut extract = Vec::with_capacity(jobs.len());
+			for ((j, slot), (cell, size)) in jobs.iter().zip(&slots).zip(cell_at.iter().zip(&cells)) {
+				let from = from(j, slot);
 				let mut p = FParams::new(fmode::EXTRACT);
 				p.v[0] = [from[0] as f32, from[1] as f32, j.region[2] as f32, j.region[3] as f32];
 				p.v[1] = [j.margin as f32, slot[0] as f32, slot[1] as f32, 0.0];
 				p.v[2] = [j.ext[0] as f32, j.ext[1] as f32, 0.0, 0.0];
 				extract.push((self.push_fparams(p), [cell[0], cell[1], size[0], size[1]]));
 			}
-			ops.push(Op::Extract {
-				target: tmp,
-				extent: ext,
-				src:    source.unwrap_or(surf.target),
-				slots:  extract,
-			});
+			ops.push(Op::Extract { target: tmp, extent: ext, src, slots: extract });
 			// Only a group of one can hold a displacement (placed per layer).
 			let space = &mut jobs[0].space;
 			space.tex_origin -= Vec2::new(slots[0][0] as f32, slots[0][1] as f32);
@@ -396,6 +596,17 @@ impl Canvas {
 						c.extra[0] = texel.x;
 						c.extra[1] = texel.y;
 					}
+				}
+			}
+			// Vibrant ink's passes read the results right away.
+			for (j, slot) in jobs.iter_mut().zip(&slots) {
+				if let Some((params, mut pass)) = j.vibrant.take() {
+					if let Op::Filter { aux, .. } = &mut pass {
+						*aux = Tex::Backdrop(atlas);
+					}
+					let size = [j.region[2], j.region[3]];
+					self.place_vibrant(params, *slot, j.tex_origin, j.margin, size);
+					ops.push(pass);
 				}
 			}
 		}

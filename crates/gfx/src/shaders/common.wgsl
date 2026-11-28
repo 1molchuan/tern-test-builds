@@ -77,8 +77,9 @@ fn ellipse_sd(p: vec2f, r: vec2f) -> f32 {
 	return k0 * (k0 - 1.0) / k1;
 }
 
-// Signed distance (logical px) to a rect with per-corner elliptical radii.
-fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
+// Signed distance (logical px) to a rect with per-corner elliptical radii,
+// its corners superellipses of exponent `n` (2 or less: elliptical).
+fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, n: f32) -> f32 {
 	let h = rect.zw * 0.5;
 	let q = p - rect.xy - h;
 	var r: vec2f;
@@ -90,6 +91,9 @@ fn rrect_sd(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
 	let a = abs(q);
 	let d = a - h + r;
 	if d.x > 0.0 && d.y > 0.0 && r.x > 0.0 && r.y > 0.0 {
+		if n > 2.0 {
+			return superellipse_corner(d, r, n).z;
+		}
 		return ellipse_sd(d, r);
 	}
 	let e = a - h;
@@ -105,8 +109,8 @@ fn edge_cov(d: f32) -> f32 {
 }
 
 // Anti-aliased coverage of a rounded rect at device resolution.
-fn rrect_cov(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f) -> f32 {
-	return edge_cov(rrect_sd(p, rect, r0, r1) * g.scale);
+fn rrect_cov(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, e: f32) -> f32 {
+	return edge_cov(rrect_sd(p, rect, r0, r1, e) * g.scale);
 }
 
 // Abramowitz-Stegun 7.1.26, max abs error ~1.5e-7.
@@ -252,7 +256,8 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	return coverage / 16.0;
 }
 
-// Mixed rounded-rect/ShapeSet clip chain, innermost first. Parents are
+// Mixed rounded-rect/ShapeSet clip chain, innermost first. A rounded
+// rect's record row is (kind, parent, index, corner exponent). Parents are
 // earlier records: a link that does not point back, or a chain past
 // MAX_CLIP_DEPTH, ends the walk, whatever the data holds.
 fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
@@ -269,7 +274,7 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 		} else if SHAPE_CLIPS && record.x > 0.5 {
 			current = edge_cov(shape_sample(u32(record.z), p).z * scale);
 		} else {
-			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]) * scale);
+			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u], record.w) * scale);
 		}
 		coverage = min(coverage, current);
 		if coverage <= 0.0 || !(record.y >= 0.0) || u32(record.y) >= cursor {

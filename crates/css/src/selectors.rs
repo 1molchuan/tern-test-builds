@@ -139,6 +139,17 @@ pub enum PseudoClass {
 	Checked,
 	/// `:disabled`: the element carries a `disabled` attribute.
 	Disabled,
+	/// `:-stencil-backdrop-dark`: an element sensing its backdrop
+	/// (`-stencil-backdrop-sense: auto`) lies over a dark one (stencil-ui's
+	/// `sense` module).
+	BackdropDark,
+	/// `:-stencil-backdrop-light`: an element sensing its backdrop lies over
+	/// a light one; before its first reading neither this nor
+	/// `:-stencil-backdrop-dark` matches (stencil-ui's `sense` module).
+	BackdropLight,
+	/// `:-stencil-backdrop-busy`: an element sensing its backdrop lies over
+	/// a busy one, text or detail (stencil-ui's `sense` module).
+	BackdropBusy,
 	/// `:not(<complex-selector>#)`: none of the listed selectors.
 	Not(Vec<Selector>),
 	/// `:is(<complex-selector>#)`: any of the listed selectors, each matched
@@ -737,6 +748,9 @@ fn compound(
 							"empty" => PseudoClass::Empty,
 							"checked" => PseudoClass::Checked,
 							"disabled" => PseudoClass::Disabled,
+							"-stencil-backdrop-dark" => PseudoClass::BackdropDark,
+							"-stencil-backdrop-light" => PseudoClass::BackdropLight,
+							"-stencil-backdrop-busy" => PseudoClass::BackdropBusy,
 							_ => return invalid(format!("unsupported pseudo-class `:{lower}`")),
 						});
 					},

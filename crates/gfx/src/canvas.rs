@@ -719,6 +719,9 @@ pub struct PlanBuffers {
 	pub(crate) node_passes:       Vec<crate::node::NodePass>,
 	/// Glyph lookups of this plan that found no atlas room.
 	pub(crate) missing:           u64,
+	/// Backdrop sense requests of this plan, in the order of their texels in
+	/// its sense row (`Tex::Sense`).
+	pub(crate) senses:            Vec<crate::sense::Ticket>,
 }
 
 impl PlanBuffers {
@@ -741,18 +744,22 @@ pub struct TargetPool {
 	/// Frame targets replaced this frame: a parent may still sample one
 	/// through what this canvas published before, so they reach the
 	/// recycler only once the frame ends ([`Canvas::end_frame`]).
-	retired:         Vec<Target>,
+	retired:          Vec<Target>,
 	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
 	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
-	pub(crate) pool: Vec<Option<Target>>,
+	pub(crate) pool:  Vec<Option<Target>>,
 	/// Multisampled stand-ins of pass targets (MSAA on).
-	shadows:         Vec<Shadow>,
+	shadows:          Vec<Shadow>,
 	/// Indices into `shadows`, grouped by `[w, h]` in ascending index order.
-	shadow_index:    HashMap<[u32; 2], SmallVec<[usize; 2]>>,
+	shadow_index:     HashMap<[u32; 2], SmallVec<[usize; 2]>>,
 	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
-	msaa_ops:        Vec<Option<Msaa>>,
+	msaa_ops:         Vec<Option<Msaa>>,
 	/// Filter params copying a target into its shadow.
-	copy_params:     u32,
+	copy_params:      u32,
+	/// This plan's sense row (`Tex::Sense`), made at its upload when it
+	/// senses and handed to the reader with its requests after encoding
+	/// ([`Canvas::take_senses`]).
+	pub(crate) sense: Option<Target>,
 }
 
 /// Caches that outlive a plan: rasters, backdrop results, path tiles and
@@ -1051,6 +1058,7 @@ impl Canvas {
 				#[cfg(feature = "custom-gpu")]
 				node_passes: Vec::new(),
 				missing: 0,
+				senses: Vec::new(),
 			},
 			targets: TargetPool {
 				retired:      Vec::new(),
@@ -1059,6 +1067,7 @@ impl Canvas {
 				shadow_index: HashMap::default(),
 				msaa_ops:     Vec::new(),
 				copy_params:  0,
+				sense:        None,
 			},
 			caches: LayerCaches {
 				path_tiles:       crate::path::TileCache::default(),

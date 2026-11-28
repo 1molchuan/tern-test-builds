@@ -38,6 +38,7 @@ impl Harness {
 			&mut self.doc.nodes,
 			&mut self.doc.anim,
 			self.doc.now,
+			self.doc.reduced_motion,
 			self.node,
 			old,
 			&new,
@@ -1141,4 +1142,309 @@ fn a_kept_finished_transition_is_listed_and_replays() {
 
 	doc.anim_retain_finished(false);
 	assert!(doc.animations().is_empty());
+}
+
+#[test]
+fn scroll_timeline_progress_maps_the_range_onto_the_active_interval() {
+	use super::scroll_timeline::{progress, span};
+	assert_eq!(progress(0.0, 0.0, 100.0), 0.0);
+	assert_eq!(progress(25.0, 0.0, 100.0), 0.25);
+	assert_eq!(progress(150.0, 100.0, 300.0), 0.25, "offsets count from the range's start");
+	assert_eq!(progress(-10.0, 0.0, 100.0), -0.1, "before the range");
+	assert_eq!(progress(300.0, 0.0, 100.0), 3.0, "past the range");
+	assert_eq!(progress(4.0, 8.0, 8.0), f64::NEG_INFINITY, "an empty range: before its start");
+	assert_eq!(progress(8.0, 8.0, 8.0), f64::INFINITY, "an empty range: at it, after");
+	let timing =
+		|duration, delay, iterations| Timing { duration, delay, iterations, ..Timing::default() };
+	assert_eq!(span(&timing(1000.0, 0.0, 1.0)), 1000.0);
+	assert_eq!(span(&timing(1000.0, 500.0, 2.0)), 2500.0, "delay and iterations included");
+	assert_eq!(span(&timing(400.0, 0.0, f64::INFINITY)), 400.0, "endless: the first iteration");
+}
+
+/// A 100px scroller of `content`px content named `--pane` and scoped on
+/// `<body>`, a bar beside it fading in over its first 100px of scroll, and
+/// `extra` rules; laid out at 0 ms. Returns the document, the scroller,
+/// its content and the bar.
+fn scroll_doc(content: u32, extra: &str) -> (Document, NodeId, NodeId, NodeId) {
+	let sheet = format!(
+		"html,body{{margin:0}}body{{timeline-scope:--pane}}.s{{height:100px;overflow-y:auto;\
+		 scroll-timeline-name:--pane}}.c{{height:{content}px}}@keyframes \
+		 edge{{from{{opacity:0}}to{{opacity:1}}}}.bar{{height:10px;animation:edge linear \
+		 both;animation-timeline:--pane;animation-range:0 100px}}{extra}"
+	);
+	let (mut doc, nodes) = doc_with(&sheet, &["bar", "s"]);
+	let [bar, s] = nodes[..] else { unreachable!() };
+	let c = doc.create(Tag::Div);
+	doc.add_class(c, "c");
+	doc.append(s, c);
+	doc.update(0.0);
+	(doc, s, c, bar)
+}
+
+#[test]
+fn a_named_scroll_timeline_drives_an_animation_through_its_scope_without_frames() {
+	let (mut doc, s, _, bar) = scroll_doc(400, "");
+	assert_eq!(computed_opacity(&doc, bar), Some(0.0), "at rest: the range's start");
+	assert!(!doc.animating(), "a scroll timeline needs no frames");
+
+	doc.scroll_to(s, 0.0, 50.0, crate::ScrollBehavior::Instant);
+	doc.update(16.0);
+	assert_close(computed_opacity(&doc, bar), 0.5);
+	assert!(!doc.animating(), "the scroll moved it within this frame, asking for no other");
+
+	doc.scroll_to(s, 0.0, 300.0, crate::ScrollBehavior::Instant);
+	doc.update(32.0);
+	assert_eq!(computed_opacity(&doc, bar), Some(1.0), "past the range: filled forwards");
+
+	doc.update(5000.0);
+	assert_eq!(computed_opacity(&doc, bar), Some(1.0), "time alone moves nothing");
+	doc.scroll_to(s, 0.0, 25.0, crate::ScrollBehavior::Instant);
+	doc.update(5016.0);
+	assert_close(computed_opacity(&doc, bar), 0.25);
+}
+
+#[test]
+fn a_scroll_timeline_with_nothing_to_scroll_is_inactive() {
+	let (doc, _, _, bar) = scroll_doc(50, "");
+	assert_eq!(computed_opacity(&doc, bar), Some(1.0), "no effect: the base opacity");
+}
+
+#[test]
+fn a_hidden_name_or_a_name_out_of_scope_is_inactive() {
+	let (doc, _, _, bar) = scroll_doc(400, "body{timeline-scope:none}");
+	assert_eq!(computed_opacity(&doc, bar), Some(1.0), "a sibling's name is out of reach");
+}
+
+#[test]
+fn anonymous_scroll_timelines_follow_the_nearest_scroller_or_their_own() {
+	let (mut doc, s, c, _) = scroll_doc(
+		400,
+		".c{animation:edge linear both;animation-timeline:scroll()}.s{animation:edge linear \
+		 both;animation-timeline:scroll(self block);animation-range:50% 100%}",
+	);
+	assert_eq!(computed_opacity(&doc, c), Some(0.0));
+	assert_eq!(computed_opacity(&doc, s), Some(0.0));
+	doc.scroll_to(s, 0.0, 150.0, crate::ScrollBehavior::Instant);
+	doc.update(16.0);
+	assert_close(computed_opacity(&doc, c), 0.5);
+	assert_eq!(computed_opacity(&doc, s), Some(0.0), "at the start of its range");
+	doc.scroll_to(s, 0.0, 225.0, crate::ScrollBehavior::Instant);
+	doc.update(32.0);
+	assert_close(computed_opacity(&doc, c), 0.75);
+	assert_close(computed_opacity(&doc, s), 0.5);
+}
+
+#[test]
+fn switching_a_scroll_driven_animation_to_the_document_timeline_runs_on_from_the_scroll() {
+	let (mut doc, s, _, bar) =
+		scroll_doc(400, ".bar.timed{animation-timeline:auto;animation-duration:1000ms}");
+	doc.scroll_to(s, 0.0, 50.0, crate::ScrollBehavior::Instant);
+	doc.update(16.0);
+	assert_close(computed_opacity(&doc, bar), 0.5);
+	doc.add_class(bar, "timed");
+	assert!(doc.update(32.0), "back on time, it runs");
+	assert_close(computed_opacity(&doc, bar), 0.5);
+	doc.update(282.0);
+	assert_close(computed_opacity(&doc, bar), 0.75);
+}
+
+#[test]
+fn reduced_motion_jumps_travel_transitions_and_shortens_fades() {
+	let mut h = Harness::new("");
+	h.doc.reduced_motion = true;
+	let t = "transform 1s linear, opacity 1s linear";
+	h.restyle(style(&[(P::Transition, t), (P::Transform, "none"), (P::Opacity, "0")]));
+	h.restyle(style(&[(P::Transition, t), (P::Transform, "translateX(40px)"), (P::Opacity, "1")]));
+	assert_eq!(h.value(P::Transform), None, "the transform applies at once");
+	assert_eq!(h.opacity(), Some(0.0), "the fade still runs");
+	assert!(h.at(75.0));
+	assert_close(h.opacity(), 0.5);
+	assert!(!h.at(150.0), "a reduced fade lasts at most 150 ms");
+	assert_eq!(h.opacity(), None);
+}
+
+#[test]
+fn reduced_motion_holds_keyframe_travel_where_it_rests() {
+	let mut h = Harness::new(
+		"@keyframes pop { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; \
+		 transform: translateY(2px) } }",
+	);
+	h.doc.reduced_motion = true;
+	h.restyle(style(&[(P::Animation, "pop 1s linear both")]));
+	let end = css::parse_value(P::Transform, "translateY(2px)").expect("valid");
+	assert_eq!(h.value(P::Transform), Some(end.clone()), "no travel: the end at once");
+	assert_eq!(h.opacity(), Some(0.0));
+	h.at(75.0);
+	assert_close(h.opacity(), 0.5);
+	assert_eq!(h.value(P::Transform), Some(end));
+	assert!(!h.at(150.0));
+	assert_close(h.opacity(), 1.0);
+}
+
+#[test]
+fn reduced_motion_reduces_animate_but_not_animate_exact() {
+	let mut h = Harness::new("");
+	h.doc.reduced_motion = true;
+	let frames = || {
+		vec![opacity_frame(None, "0"), KeyframeSpec {
+			offset: None,
+			easing: None,
+			props:  vec![(P::Opacity, "1".to_owned()), (P::Translate, "100px".to_owned())],
+		}]
+	};
+	let timing = Timing { duration: 1000.0, fill: Fill::Both, ..Timing::default() };
+	let reduced = h.animate(frames(), timing);
+	assert_eq!(h.doc.anim_duration(reduced), Some(150.0));
+	let exact = h.doc.animate_exact(h.node, frames(), timing);
+	assert_eq!(h.doc.anim_duration(exact), Some(1000.0), "the caller chose its own form");
+	let mut springy =
+		Timing { easing: TimingFunction::Spring { duration: 0.5, bounce: 0.3 }, ..Timing::default() };
+	super::effect::reduce_timing(&mut springy);
+	assert_eq!(springy.easing, TimingFunction::Spring { duration: 0.5, bounce: 0.0 });
+}
+
+#[test]
+fn reduced_motion_leaves_scroll_driven_animations_alone() {
+	#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces")]
+	let sheet = "html,body{margin:0}body{timeline-scope:--pane}.s{height:100px;overflow-y:auto;\
+	             scroll-timeline-name:--pane}.c{height:400px}@keyframes \
+	             slide{from{opacity:0;translate:100px}to{opacity:1;translate:0px}}.bar{height:10px;\
+	             animation:slide linear both;animation-timeline:--pane;animation-range:0 100px}";
+	let (mut doc, nodes) = doc_with(sheet, &["bar", "s"]);
+	let [bar, s] = nodes[..] else { unreachable!() };
+	doc.reduced_motion = true;
+	let c = doc.create(Tag::Div);
+	doc.add_class(c, "c");
+	doc.append(s, c);
+	doc.update(0.0);
+	let effect = &doc.nodes[bar].anim.effects[0];
+	assert!(effect.scroll.is_some() && !effect.reduced, "scroll-driven: as authored");
+	assert!(
+		effect
+			.tracks
+			.iter()
+			.all(|t| t.frames.len() == 2 && t.frames[0].value != t.frames[1].value)
+	);
+	doc.scroll_to(s, 0.0, 50.0, crate::ScrollBehavior::Instant);
+	doc.update(16.0);
+	assert_close(computed_opacity(&doc, bar), 0.5);
+}
+
+/// A `div` with `id` and `class` (either may be empty) appended to `parent`.
+fn phone_el(doc: &mut Document, parent: NodeId, id: Option<&'static str>, class: &str) -> NodeId {
+	let node = doc.create(Tag::Div);
+	if let Some(id) = id {
+		doc.set_attr(node, "id", id);
+	}
+	if !class.is_empty() {
+		doc.add_class(node, class);
+	}
+	doc.append(parent, node);
+	node
+}
+
+/// The phone shell's scroll edge: the window card scopes `--ph-edge`, its
+/// top bar's `::after` fades in over the first 24px of the focused pane's
+/// scroller, which alone names the timeline (a pane that isn't focused, and
+/// scrollers nested in the named one, don't). Returns the document, the
+/// focused scroller, the nested one and the top bar.
+fn phone_doc() -> (Document, NodeId, NodeId, NodeId) {
+	let mut doc = Document::new();
+	#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces")]
+	let errors = doc.add_sheet(
+		"phone.css",
+		"html,body{margin:0}#win{timeline-scope:--ph-edge}#top{height:52px}#top::after{content:'';\
+		 display:block;height:16px;opacity:0;animation:phEdge linear \
+		 both;animation-timeline:--ph-edge;animation-range:0px 24px}@keyframes \
+		 phEdge{from{opacity:0}to{opacity:1}}.scroll{height:200px;overflow-y:auto}.tall{height:\
+		 800px}.inner{height:60px}#panel .pane.on .scroll:not(.scroll \
+		 .scroll){scroll-timeline-name:--ph-edge}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = doc.body();
+	let win = phone_el(&mut doc, body, Some("win"), "");
+	let top = phone_el(&mut doc, win, Some("top"), "");
+	let panel = phone_el(&mut doc, win, Some("panel"), "");
+	let mut scrollers = Vec::new();
+	for class in ["pane", "pane on"] {
+		let pane = phone_el(&mut doc, panel, None, "");
+		for c in class.split(' ') {
+			doc.add_class(pane, c);
+		}
+		let s = phone_el(&mut doc, pane, None, "scroll");
+		let tall = phone_el(&mut doc, s, None, "tall");
+		let inner = phone_el(&mut doc, tall, None, "scroll");
+		phone_el(&mut doc, inner, None, "inner");
+		phone_el(&mut doc, inner, None, "tall");
+		scrollers.push((s, inner));
+	}
+	doc.update(0.0);
+	let (s, inner) = scrollers[1];
+	(doc, s, inner, top)
+}
+
+/// The opacity the top bar's `::after` computes to.
+fn edge_opacity(doc: &Document, top: NodeId) -> Option<f32> {
+	let after = doc
+		.node(top)
+		.children
+		.iter()
+		.copied()
+		.find(|&c| doc.node(c).pseudo.is_some())
+		.expect("the ::after");
+	computed_opacity(doc, after)
+}
+
+#[test]
+fn the_phone_top_bar_edge_follows_the_focused_pane_through_the_window_scope() {
+	let (mut doc, s, inner, top) = phone_doc();
+	assert_eq!(edge_opacity(&doc, top), Some(0.0), "at rest the edge is hidden");
+
+	// A host skips the flush of a frame with no style or layout work: a
+	// scroll alone must make one, or the edge never follows.
+	doc.update(16.0);
+	assert!(!doc.needs_flush());
+	doc.scroll_to(s, 0.0, 12.0, crate::ScrollBehavior::Instant);
+	assert!(doc.needs_flush(), "a scroll under a scroll timeline is flush work");
+	doc.update(32.0);
+	assert_close(edge_opacity(&doc, top), 0.5);
+	assert!(!doc.needs_flush());
+
+	doc.scroll_to(s, 0.0, 100.0, crate::ScrollBehavior::Instant);
+	doc.update(48.0);
+	assert_eq!(edge_opacity(&doc, top), Some(1.0));
+
+	doc.scroll_to(inner, 0.0, 300.0, crate::ScrollBehavior::Instant);
+	doc.scroll_to(s, 0.0, 6.0, crate::ScrollBehavior::Instant);
+	doc.update(64.0);
+	assert_close(edge_opacity(&doc, top), 0.25);
+}
+
+#[test]
+fn two_names_in_one_scope_make_the_phone_edge_inactive() {
+	let (mut doc, s, _, top) = phone_doc();
+	let errors = doc.add_sheet("collide.css", ".scroll .scroll{scroll-timeline-name:--ph-edge}");
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.scroll_to(s, 0.0, 100.0, crate::ScrollBehavior::Instant);
+	doc.update(16.0);
+	assert_eq!(edge_opacity(&doc, top), Some(0.0), "ambiguous: inactive, the base opacity shows");
+}
+
+#[test]
+fn a_view_scrolling_by_itself_drives_a_timeline_through_its_reported_position() {
+	let (mut doc, s, _, top) = phone_doc();
+	// The terminal grid's root: no overflow of its own, its scrollback is
+	// the grid's.
+	let errors = doc.add_sheet("tv.css", ".scroll{overflow:visible;height:auto}");
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.update(16.0);
+	assert_eq!(edge_opacity(&doc, top), Some(0.0), "not a scroll container: inactive");
+	let v = crate::gfx::Vec2::new;
+	doc.set_timeline_scroll(s, Some((v(0.0, 18.0), v(0.0, 400.0))));
+	assert!(doc.needs_flush());
+	doc.update(32.0);
+	assert_close(edge_opacity(&doc, top), 0.75);
+	doc.set_timeline_scroll(s, Some((v(0.0, 0.0), v(0.0, 0.0))));
+	doc.update(48.0);
+	assert_eq!(edge_opacity(&doc, top), Some(0.0), "nothing to scroll back to: inactive");
 }

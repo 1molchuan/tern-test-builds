@@ -54,12 +54,23 @@ pub struct Frame {
 	fragment: Arc<gfx::Fragment>,
 	view_box: ViewBox,
 	outline:  Rgb8,
+	/// What the recording draws, logical px in the fragment (empty when it
+	/// draws nothing).
+	ink:      gfx::Rect,
 }
 
 impl Frame {
 	/// The recorded size, logical px.
 	pub fn size(&self) -> Size {
 		self.fragment.size
+	}
+
+	/// The box of what the frame draws, logical px in the frame, its sticker
+	/// outline (one pose unit around the silhouette, [`Self::draw`])
+	/// included: a conservative bound from the drawn paths' points.
+	pub fn ink(&self) -> gfx::Rect {
+		let unit = self.fragment.size.w / self.view_box.width.max(f64::EPSILON) as f32;
+		self.ink.outset(unit)
 	}
 
 	/// The pose rectangle the frame covers, in pose units.
@@ -277,6 +288,7 @@ impl Compositor {
 		let _span = tracing::trace_span!("clawdi_record", pose = state.pose.name()).entered();
 		let pose = self.library.pose(state.pose.name());
 		let mut scene = gfx::Scene::new();
+		let mut ink = None;
 		Recorder {
 			library: &self.library,
 			mappings: &self.mappings,
@@ -287,14 +299,22 @@ impl Compositor {
 			colors: Colors::new(&state.pattern, state),
 			paths,
 			scene: &mut scene,
+			ink: &mut ink,
 		}
 		.draw_pose(size);
 		let outline =
 			parse_hex_rgb(&state.pattern.resolved_outline_color()).unwrap_or(Rgb8([255, 255, 255]));
 		Frame {
-			fragment: Arc::new(gfx::Fragment { id: canvas, version, size, scene }),
+			fragment: Arc::new(gfx::Fragment {
+				id: canvas,
+				version,
+				size,
+				origin: gfx::Vec2::ZERO,
+				scene,
+			}),
 			view_box: pose.view_box_rect(),
 			outline,
+			ink: ink.unwrap_or_default(),
 		}
 	}
 }
@@ -702,6 +722,8 @@ struct Recorder<'a> {
 	colors:            Colors,
 	paths:             &'a mut GeometryCache,
 	scene:             &'a mut gfx::Scene,
+	/// The union of what was drawn so far, frame px ([`Frame::ink`]).
+	ink:               &'a mut Option<gfx::Rect>,
 }
 
 impl Recorder<'_> {
@@ -811,7 +833,22 @@ impl Recorder<'_> {
 				.is_some_and(|(morph, geometry)| morph.is_body_rect(&geometry))
 	}
 
+	/// Adds `bounds` (path units, `outset` around it) mapped by `ctm` to the
+	/// frame's ink.
+	fn mark(&mut self, bounds: gfx::Rect, outset: f32, ctm: Transform) {
+		let b = bounds.outset(outset);
+		let corners = [(b.x, b.y), (b.x + b.w, b.y), (b.x, b.y + b.h), (b.x + b.w, b.y + b.h)];
+		let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+		for (x, y) in corners {
+			let (px, py) = (ctm.sx * x + ctm.kx * y + ctm.tx, ctm.ky * x + ctm.sy * y + ctm.ty);
+			(x0, y0, x1, y1) = (x0.min(px), y0.min(py), x1.max(px), y1.max(py));
+		}
+		let mapped = gfx::Rect::new(x0, y0, x1 - x0, y1 - y0);
+		*self.ink = Some(self.ink.map_or(mapped, |ink| ink.union(&mapped)));
+	}
+
 	fn fill(&mut self, path: &gfx::Path, color: Rgb8, ctm: Transform) {
+		self.mark(path.bounds(), 0.0, ctm);
 		self
 			.scene
 			.fill_path(path, FillRule::NonZero, affine(ctm), &solid(color));
@@ -836,6 +873,7 @@ impl Recorder<'_> {
 			miter_limit: 10.0,
 			dash: None,
 		};
+		self.mark(path.bounds(), width / 2.0, ctm);
 		self
 			.scene
 			.stroke_path(path, &stroke, affine(ctm), &solid(color));
@@ -962,12 +1000,17 @@ impl Recorder<'_> {
 			self.paths.spots.insert(key, cached);
 		}
 		let transform = affine(ctm);
+		let mut drawn = Vec::new();
 		for run in &self.paths.spots[&key].runs {
 			if let Some(path) = &run.path {
 				self
 					.scene
 					.fill_path(path, FillRule::NonZero, transform, &solid(run.color));
+				drawn.push(path.bounds());
 			}
+		}
+		for bounds in drawn {
+			self.mark(bounds, 0.0, ctm);
 		}
 	}
 

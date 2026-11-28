@@ -309,7 +309,15 @@ pub fn contains_rounded(r: &gfx::Rect, radii: &gfx::Radii, x: f32, y: f32) -> bo
 	if !r.contains(p) {
 		return false;
 	}
-	let inside = |c: Vec2, radius: gfx::Vec2| ((p - c) / radius).length_squared() <= 1.0;
+	let e = radii.drawn_exponent();
+	let inside = |c: Vec2, radius: gfx::Vec2| {
+		let u = ((p - c) / radius).abs();
+		if e <= 2.0 {
+			u.length_squared() <= 1.0
+		} else {
+			u.x.powf(e) + u.y.powf(e) <= 1.0
+		}
+	};
 	let (tlx, tly) = (radii.tl.x, radii.tl.y);
 	let (trx, try_) = (radii.tr.x, radii.tr.y);
 	let (brx, bry) = (radii.br.x, radii.br.y);
@@ -476,11 +484,17 @@ pub fn clip_path(
 		let (rx, ry) = &inset.radii[i];
 		gfx::Vec2::new(rx.resolve(&cw), ry.resolve(&ch))
 	};
-	let radii = gfx::Radii { tl: corner(0), tr: corner(1), br: corner(2), bl: corner(3) };
+	let radii = gfx::Radii {
+		tl:       corner(0),
+		tr:       corner(1),
+		br:       corner(2),
+		bl:       corner(3),
+		exponent: 2.0,
+	};
 	let radii = if radii.is_zero() {
 		gfx::Radii::ZERO
 	} else {
-		radii.clamped(&rect)
+		super::convert::corner_shape(style, radii.clamped(&rect), rect.size())
 	};
 	Some((rect, radii))
 }

@@ -177,6 +177,7 @@ fn one_glyph_batch_spans_fragments_and_root_without_changing_pixels() {
 		id:      FragmentId::next(),
 		version: 1,
 		size:    Size::new(288.0, 24.0),
+		origin:  stencil_math::Vec2::ZERO,
 		scene:   recording,
 	});
 	let mut scene = Scene::new();

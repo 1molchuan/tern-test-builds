@@ -244,7 +244,7 @@ impl Target {
 		// Keep the resting content inside the window even on a short display.
 		let gap = (10.0 * zoom).min((dock.y - layout.h).max(0.0));
 		let bottom = layout.bottom().min(dock.y - gap);
-		let radius = paint::radii(s, size.w, size.h).tl.x * base.x;
+		let radius = paint::radii(s, size.w, size.h).round_equivalent().tl.x * base.x;
 		let pose = Pose {
 			body: Vec4::new(layout.center().x, bottom, layout.w, layout.h),
 			join: Vec4::new(anchor, anchor, (1.5 * width).clamp(44.0 * zoom, 72.0 * zoom), radius),
@@ -493,6 +493,6 @@ impl ElementExtension for Island {
 			return None;
 		}
 		let r = Vec2::splat(l.pose.radius()) / scale;
-		Some(Radii { tl: r, tr: r, br: r, bl: r })
+		Some(Radii { tl: r, tr: r, br: r, bl: r, exponent: 2.0 })
 	}
 }

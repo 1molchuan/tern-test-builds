@@ -120,7 +120,7 @@ impl CaretShape {
 			Self::Block => gfx::Radii::all(2.0),
 			Self::Soft => {
 				let r = gfx::Vec2::new(b.w * 0.4, b.h * 0.25);
-				gfx::Radii { tl: r, tr: r, br: r, bl: r }
+				gfx::Radii { tl: r, tr: r, br: r, bl: r, exponent: 2.0 }
 			},
 			Self::Bar | Self::Underline => gfx::Radii::all(1.0),
 		};
@@ -472,61 +472,45 @@ impl Jump {
 	}
 }
 
-/// `cursor_warp`: the box's corners each slide from the old box to the new
-/// one, those leading the move fastest, so it stretches and catches up;
-/// it fades toward the old box (the shader's `FADE_ENABLED`).
+/// `cursor_warp`, smoothed into one tapered quad: the edge of the box facing
+/// the move leads (it lands almost at once), the trailing edge follows it
+/// along the way, narrowing as it goes, so the trail is a single convex
+/// sweep with no elbow on a diagonal; opaque at the caret, clear where it
+/// left (the shader's `FADE_ENABLED`).
 fn warp(previous: Rect, current: Rect, t: f32) -> Option<Shape> {
 	const DURATION: f32 = 0.2;
-	/// 0: the corners move together; 1: the leading ones jump at once.
+	/// 0: both edges move together; 1: the leading one jumps at once.
 	const TRAIL_SIZE: f32 = 0.8;
-	/// The trail's width across the box's width.
-	const THICKNESS_X: f32 = 0.9;
+	/// The trail's width across the box's extent.
+	const THICKNESS: f32 = 0.9;
+	/// The trailing edge's width against the leading one's at the start.
+	const TAPER: f32 = 0.6;
 	let (from, to) = (center(previous), center(current));
-	if from.distance(to) <= 1.5 * current.h || t >= DURATION - 0.001 {
+	let length = from.distance(to);
+	if length <= 1.5 * current.h || t >= DURATION - 0.001 {
 		return None;
 	}
+	let dir = (to - from) / length;
+	let across = dir.perp();
+	// Half the box's extent along the move and across it.
+	let along = |r: Rect| (dir.x * r.w).abs() * 0.5 + (dir.y * r.h).abs() * 0.5;
+	let wide = |r: Rect| (across.x * r.w).abs() * 0.5 + (across.y * r.h).abs() * 0.5;
 	let lead = DURATION * (1.0 - TRAIL_SIZE);
-	let side = f32::midpoint(lead, DURATION);
-	let s = (to - from).map(sign);
-	let duration = |dot: f32| {
-		if dot >= 0.5 {
-			lead
-		} else if dot >= -0.5 {
-			side
-		} else {
-			DURATION
-		}
-	};
-	// Top-left, top-right, bottom-right, bottom-left, as directions (y down).
-	let dirs =
-		[Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
-	let dots = dirs.map(|d| d.dot(s));
-	let mut durations = dots.map(duration);
-	// The edge moving across keeps its two corners together.
-	if s.x > 0.0 {
-		let rail = duration(f32::midpoint(dots[1], dots[2]));
-		durations[1] = rail;
-		durations[2] = rail;
-	} else if s.x < 0.0 {
-		let rail = duration(f32::midpoint(dots[0], dots[3]));
-		durations[0] = rail;
-		durations[3] = rail;
-	}
-	let corners = |r: Rect| {
-		let (cx, half) = (r.center().x, r.w * 0.5 * THICKNESS_X);
-		let (left, right) = (cx - half, cx + half);
-		[
-			Vec2::new(left, r.y),
-			Vec2::new(right, r.y),
-			Vec2::new(right, r.bottom()),
-			Vec2::new(left, r.bottom()),
-		]
-	};
-	let (old, new) = (corners(previous), corners(current));
-	let mut quad = [Vec2::ZERO; 4];
-	for (i, corner) in quad.iter_mut().enumerate() {
-		*corner = old[i].lerp(new[i], ease_out_circ((t / durations[i]).clamp(0.0, 1.0)));
-	}
+	let head_from = from + dir * along(previous);
+	let head_to = to + dir * along(current);
+	let tail_from = from - dir * along(previous);
+	let tail_to = to - dir * along(current);
+	let head = head_from.lerp(head_to, ease_out_circ((t / lead).clamp(0.0, 1.0)));
+	let p = ease_out_circ((t / DURATION).clamp(0.0, 1.0));
+	let tail = tail_from.lerp(tail_to, p);
+	let head_half = wide(current) * THICKNESS;
+	let tail_half = head_half * (TAPER + (1.0 - TAPER) * p);
+	let quad = [
+		tail - across * tail_half,
+		head - across * head_half,
+		head + across * head_half,
+		tail + across * tail_half,
+	];
 	// Opaque where it reached, clear where it left.
 	let way = to - from;
 	let span = way.length_squared();
@@ -715,11 +699,6 @@ fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
 	a.lerp(&b, t)
 }
 
-/// GLSL's `sign`: 0 for 0.
-fn sign(v: f32) -> f32 {
-	if v == 0.0 { 0.0 } else { v.signum() }
-}
-
 fn ease_out_cubic(x: f32) -> f32 {
 	1.0 - (1.0 - x).powi(3)
 }
@@ -884,7 +863,7 @@ mod tests {
 	}
 
 	#[test]
-	fn warp_leads_with_the_corners_facing_the_move_and_fades_behind() {
+	fn warp_is_one_tapered_sweep_led_by_the_edge_facing_the_move() {
 		let right = moved(block(0.0, 5.0), block(40.0, 5.0));
 		let [Shape::Quad { corners, alpha, .. }] = shapes(&right, 36.0, Trail::Warp, Pulse::Off)[..]
 		else {
@@ -896,6 +875,17 @@ mod tests {
 		assert!((corners[1].x - corners[2].x).abs() < 1e-3, "the right rail moves as one");
 		assert!(corners[0].x < target.x - 100.0);
 		assert!(alpha[0] < 0.7 && alpha[1] > 0.95, "clear behind, opaque ahead: {alpha:?}");
+		let tail = (corners[3] - corners[0]).length();
+		let head = (corners[2] - corners[1]).length();
+		assert!(tail < head, "tapers toward where it left");
+		// A diagonal jump: one convex quad (every turn the same way), no elbow.
+		let diagonal = moved(block(2.0, 1.0), block(30.0, 12.0));
+		let [Shape::Quad { corners: c, .. }] = shapes(&diagonal, 40.0, Trail::Warp, Pulse::Off)[..]
+		else {
+			panic!("one quad");
+		};
+		let turn = |i: usize| (c[(i + 1) % 4] - c[i]).perp_dot(c[(i + 2) % 4] - c[(i + 1) % 4]);
+		assert!((0..4).all(|i| turn(i) >= 0.0) || (0..4).all(|i| turn(i) <= 0.0), "convex: {c:?}");
 	}
 
 	#[test]

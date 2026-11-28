@@ -1,17 +1,72 @@
 //! CSS Animations 1: `animation-*` lists → running `@keyframes` effects.
+//!
+//! Under reduced motion an animation on the document timeline takes reduced
+//! motion's form ([`Effect::reduce`]): its travel holds the keyframe it rests
+//! on, a finite run lasts at most [`super::effect::REDUCED_MS`], springs
+//! lose their bounce. Scroll-driven animations (`animation-timeline` other
+//! than `auto`) follow the user's own scrolling and are left as they are.
 
 use std::rc::Rc;
 
 use super::{
 	FramePolicy, Motion, NodeAnim,
-	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
+	effect::{
+		Effect, Frame, Kind, ScrollLink, Track, close_track, keyframe_property, push_frame,
+		reduce_timing, resolve,
+	},
 	next_id,
 	timing::{Direction, Fill, Timing, secs_to_ms},
 };
 use crate::{
 	ComputedStyle, NodeId,
-	css::{DeclValue, Keyframes, Keyword, Property, TimingFunction, Value},
+	css::{DeclValue, Keyframes, Keyword, Length, Property, Timeline, TimingFunction, Value},
 };
+
+/// The iteration duration (ms) a scroll-driven animation with no duration
+/// (`0s`) runs over: scroll progress maps onto the active interval
+/// proportionally, so any length gives the same result.
+pub const SCROLL_SPAN_MS: f64 = 1000.0;
+
+/// The scroll link `animation-timeline` entry `timeline` with
+/// `animation-range` entry `range` gives an animation; `None` for `auto`
+/// (the document timeline).
+fn scroll_link(
+	timeline: Option<&Timeline>,
+	range: Option<&[Option<Length>; 2]>,
+) -> Option<ScrollLink> {
+	match timeline {
+		None | Some(Timeline::Auto) => None,
+		Some(timeline) => Some(ScrollLink {
+			timeline: timeline.clone(),
+			range:    range.cloned().unwrap_or_default(),
+			local:    None,
+		}),
+	}
+}
+
+/// Gives `effect` the scroll `link` (or the document timeline for `None`).
+/// A changed timeline or range keeps the effect's last scroll time until
+/// [`super::scroll_timeline::sync`] moves it; leaving a scroll timeline, the
+/// effect runs on from where the scroll had it.
+fn relink(effect: &mut Effect, link: Option<ScrollLink>, now: f64) {
+	let Some(new) = link else {
+		if let Some(old) = effect.scroll.take() {
+			effect.seek(now, old.local.unwrap_or(0.0));
+		}
+		return;
+	};
+	if let Some(old) = effect.scroll.as_deref_mut() {
+		old.timeline = new.timeline;
+		old.range = new.range;
+	} else {
+		effect.scroll = Some(Box::new(new));
+	}
+}
+
+/// `list[i]`, repeating the list to cover `i`; `None` for an empty list.
+fn nth<T>(list: &[T], i: usize) -> Option<&T> {
+	(!list.is_empty()).then(|| &list[i % list.len()])
+}
 
 /// `list[i]`, repeating the list to cover `i`.
 fn cycle<T: Clone>(list: &[T], i: usize, default: T) -> T {
@@ -59,7 +114,8 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// ones continue: [`FramePolicy::beat`]), and dropped names are canceled.
 /// `delay` (ms), an ancestor's [`crate::Document::retime_subtree`] delay,
 /// replaces every entry of `animation-delay`. Dropped running animations
-/// are recorded in `motion` as canceled on `node`.
+/// are recorded in `motion` as canceled on `node`. `reduced`: the document
+/// prefers reduced motion (see the [module](self) docs).
 #[allow(clippy::too_many_arguments, reason = "split borrows of the animation state")]
 pub fn update<'k>(
 	anim: &mut NodeAnim,
@@ -71,6 +127,7 @@ pub fn update<'k>(
 	delay: Option<f64>,
 	policy: FramePolicy,
 	reversible: &[&str],
+	reduced: bool,
 	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
 ) {
 	let names = list!(new, AnimationName, AnimationNames);
@@ -88,6 +145,8 @@ pub fn update<'k>(
 	let directions = list!(new, AnimationDirection, Keywords);
 	let fills = list!(new, AnimationFillMode, Keywords);
 	let states = list!(new, AnimationPlayState, Keywords);
+	let timelines = list!(new, AnimationTimeline, Timelines);
+	let ranges = list!(new, AnimationRange, Ranges);
 
 	let mut previous: Vec<_> = anim
 		.effects
@@ -102,8 +161,15 @@ pub fn update<'k>(
 			.iter()
 			.filter(|n| n.as_deref() == Some(name.as_str()))
 			.count();
-		let timing = Timing {
-			duration:   secs_to_ms(cycle(durations, position, 0.0)),
+		let link = scroll_link(nth(timelines, position), nth(ranges, position));
+		let duration = secs_to_ms(cycle(durations, position, 0.0));
+		let reduce = reduced && link.is_none();
+		let mut timing = Timing {
+			duration:   if link.is_some() && duration <= 0.0 {
+				SCROLL_SPAN_MS
+			} else {
+				duration
+			},
 			delay:      delay.unwrap_or_else(|| secs_to_ms(cycle(delays, position, 0.0))),
 			easing:     TimingFunction::Linear,
 			fill:       match cycle(fills, position, Keyword::None) {
@@ -120,6 +186,9 @@ pub fn update<'k>(
 				_ => Direction::Normal,
 			},
 		};
+		if reduce {
+			reduce_timing(&mut timing);
+		}
 		let easing = cycle(easings, position, TimingFunction::EASE);
 		let paused = cycle(states, position, Keyword::Running) == Keyword::Paused;
 
@@ -135,13 +204,17 @@ pub fn update<'k>(
 			let stale_vars = vars
 				.as_ref()
 				.is_some_and(|v| !Rc::ptr_eq(v, &new.vars) && **v != *new.vars);
-			if (*old_easing != easing || stale_vars)
+			// Reduced tracks hold the keyframe the timing rests on: rebuilt when
+			// either changes.
+			let reform = effect.reduced != reduce || (reduce && effect.timing != timing);
+			if (*old_easing != easing || stale_vars || reform)
 				&& let Some(kf) = keyframes(name)
 			{
 				let (tracks, uses_vars) = tracks(kf, new, easing);
 				*old_easing = easing;
 				*vars = uses_vars.then(|| Rc::clone(&new.vars));
 				effect.tracks = tracks;
+				effect.reduced = false;
 			}
 			// A finished animation's frozen time is the old timing's end: retimed,
 			// it goes back to the timeline (held there while paused), else a
@@ -165,6 +238,9 @@ pub fn update<'k>(
 					effect.hold = effect.paused.then_some(now - effect.start);
 				}
 			}
+			if reduce && !effect.reduced {
+				effect.reduce();
+			}
 			// The API's play state wins over `animation-play-state`.
 			if !effect.controlled {
 				if paused {
@@ -174,6 +250,7 @@ pub fn update<'k>(
 					effect.start = on_beat(effect.start, &effect.timing, policy);
 				}
 			}
+			relink(&mut effect, link, now);
 			anim.effects.push(effect);
 		} else if let Some(kf) = keyframes(name) {
 			let (tracks, uses_vars) = tracks(kf, new, easing);
@@ -186,7 +263,13 @@ pub fn update<'k>(
 			};
 			let start = on_beat(now, &timing, policy);
 			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
-			if timing.direction == Direction::Reverse
+			if reduce {
+				effect.reduce();
+			}
+			let scrolls = link.is_some();
+			effect.scroll = link.map(Box::new);
+			if !scrolls
+				&& timing.direction == Direction::Reverse
 				&& one_pass(timing)
 				&& reversible.contains(&name.as_str())
 			{

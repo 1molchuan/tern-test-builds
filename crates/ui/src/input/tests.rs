@@ -4780,6 +4780,54 @@ fn a_pan_whose_scroller_the_cancel_rerendered_pans_nothing() {
 	assert_eq!(app.log, ["down", "up", "click"]);
 }
 
+/// A sheet that starts following the finger on a move within the slop (its
+/// own, smaller one) takes the touch from the row pressed under it, as a pan
+/// would: the row lets go of `:active`, no long press, no click.
+#[test]
+fn a_move_handler_capturing_the_touch_lets_go_of_the_press() {
+	let mut app = app();
+	let body = app.ui.body();
+	let sheet = el(&mut app, body, Tag::Div);
+	let row = el(&mut app, sheet, Tag::Button);
+	log_presses(&mut app, row);
+	app.ui
+		.on(sheet, EventKind::PointerMove, |app: &mut App, event: &mut Event| {
+			if event.y >= 11.0 {
+				app.ui.set_pointer_capture(event.current);
+			}
+		});
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
+	send(&mut app, touch_move(1, 5.0, 7.0), Some(row));
+	assert!(state(&app, row, ElementState::ACTIVE), "a move nobody took keeps the press");
+	send(&mut app, touch_move(1, 5.0, 11.0), Some(row));
+	assert!(!state(&app, row, ElementState::ACTIVE), "the sheet took the touch");
+	assert_eq!(app.ui.next_timer_due(), None, "no long press");
+	send(&mut app, touch_move(1, 5.0, 12.0), Some(row));
+	send(&mut app, touch_up(1, 5.0, 12.0), Some(row));
+	assert_eq!(app.log, ["down", "move", "move"], "later events go to the sheet; no click");
+	assert!(!state(&app, row, ElementState::ACTIVE));
+}
+
+#[test]
+fn a_press_past_the_slop_lets_go_of_active_unless_kept_from_its_start() {
+	let mut app = app();
+	let body = app.ui.body();
+	let button = el(&mut app, body, Tag::Button);
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
+	assert!(!state(&app, button, ElementState::ACTIVE), "nothing pans, nothing will click");
+	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
+
+	// A control that runs its own drag from the press keeps its pressed look.
+	app.ui
+		.on(button, EventKind::PointerDown, |_: &mut App, event: &mut Event| event.prevent());
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	send(&mut app, touch_move(1, 5.0, 30.0), Some(button));
+	assert!(state(&app, button, ElementState::ACTIVE), "kept from its start");
+	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
+	assert!(!state(&app, button, ElementState::ACTIVE));
+}
+
 /// Hosts bring the software keyboard up on a tap: a finger's tap reports
 /// itself, its pan does not.
 #[test]
@@ -5987,4 +6035,66 @@ fn motion_ends_dispatch_only_with_listeners() {
 	app.ui.update(530.0);
 	Ui::dispatch_pending(&mut app);
 	assert_eq!(app.log[3..], ["animationcancel false spin"]);
+}
+
+/// The runs of input `input`'s published line: whether it ends in an
+/// ellipsis (a run without source text) and its width.
+fn shown_line(app: &App, input: NodeId) -> (bool, f32) {
+	let para = &app
+		.ui
+		.node(input)
+		.layout
+		.inline
+		.as_ref()
+		.expect("laid out")
+		.paragraph;
+	let line = &para.lines[0];
+	let ellipsis = line
+		.runs
+		.last()
+		.is_some_and(|run| run.text_range.is_empty() && !run.glyphs.is_empty());
+	(ellipsis, line.width)
+}
+
+#[test]
+#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
+fn an_unfocused_input_ends_in_an_ellipsis_and_a_focused_one_scrolls() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"t.css",
+		"html,body{margin:0}input{width:80px;padding:0;border:0;font:14px/20px \
+		 sans-serif;text-overflow:ellipsis}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let input = el(&mut app, body, Tag::Input);
+	app.ui
+		.set_input_value(input, "a value much too long for an eighty pixel field");
+	app.ui.update(0.0);
+	let (ellipsis, width) = shown_line(&app, input);
+	assert!(ellipsis, "unfocused: the line ends in …");
+	assert!(width <= 80.0 + 0.01, "cut to the field: {width}");
+	assert_eq!(app.ui.node(input).input.scroll_x, 0.0);
+
+	app.ui.focus(input);
+	app.ui.update(16.0);
+	let (ellipsis, width) = shown_line(&app, input);
+	assert!(!ellipsis, "focused: the whole value");
+	assert!(width > 80.0, "it overflows: {width}");
+	assert!(app.ui.node(input).input.scroll_x > 0.0, "scrolled to the caret at the end");
+
+	app.ui.blur();
+	app.ui.update(32.0);
+	assert!(shown_line(&app, input).0, "cut again once it loses focus");
+	assert_eq!(app.ui.node(input).input.scroll_x, 0.0);
+
+	// A value that fits shows whole, and `clip` never cuts.
+	app.ui.set_input_value(input, "short");
+	app.ui.update(48.0);
+	assert!(!shown_line(&app, input).0);
+	app.ui
+		.set_input_value(input, "a value much too long for an eighty pixel field");
+	app.ui.set_style(input, "text-overflow:clip");
+	app.ui.update(64.0);
+	assert!(!shown_line(&app, input).0, "clip: no ellipsis");
 }

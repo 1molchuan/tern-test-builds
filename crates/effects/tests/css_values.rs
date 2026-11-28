@@ -57,6 +57,8 @@ fn complete_authoring_surface_is_typed() {
 			 20px))",
 		),
 		(shape::stroke_property(), "1.5px"),
+		(shape::stroke_property(), "1.5px inside"),
+		(shape::stroke_property(), "1px outside"),
 		(shape::stroke_property(), "none"),
 		(props::progress(), "calc(1 / 2)"),
 		(props::time(), "calc(1s + 250ms)"),
@@ -90,6 +92,10 @@ fn invalid_units_ranges_topologies_and_nonfinite_values_fail() {
 		(shape::property(), "shape-union(0px, round-rect(0 0 20px 20px / 4px / 9))"),
 		(shape::stroke_property(), "-1px"),
 		(shape::stroke_property(), "2"),
+		(shape::stroke_property(), "outside"),
+		(shape::stroke_property(), "1px outside inside"),
+		(shape::stroke_property(), "-1px outside"),
+		(shape::stroke_property(), "1px center"),
 		(props::progress(), "1e99"),
 		(props::progress(), "calc(2s)"),
 		(props::progress(), "calc(1 / 0)"),
@@ -143,6 +149,14 @@ fn serialization_round_trips() {
 	] {
 		round_trip(shape::property(), css);
 	}
+	for css in ["1.5px", "1px outside", "calc(1px + 1em) outside", "none"] {
+		round_trip(shape::stroke_property(), css);
+	}
+	assert_eq!(
+		value(shape::stroke_property(), "2px inside"),
+		value(shape::stroke_property(), "2px"),
+		"inside is the default"
+	);
 	round_trip(props::progress(), "0.25");
 	round_trip(props::time(), "1.5s");
 	round_trip(props::time(), "-2s");
@@ -242,7 +256,17 @@ fn filter_parameters_interpolate_in_list_order() {
 		interpolate(&value(P::Filter, "dissolve(0,1)"), &value(P::Filter, "dissolve(1,2)"), 0.5)
 			.is_none()
 	);
-	assert!(interpolate(&a, &value(P::Filter, "snapshot-warp(1, 0 0 10px 10px)"), 0.5).is_none());
+	// A shorter list pads with the missing functions' identities: the
+	// dissolve ramps out to not begun, its seed kept.
+	let Value::Filters(end) =
+		interpolate(&a, &value(P::Filter, "snapshot-warp(1, 0 0 10px 10px)"), 1.0)
+			.expect("ramps out")
+	else {
+		panic!()
+	};
+	assert_eq!(end.len(), 3);
+	let dissolve: &Dissolve = filter_arg(&end[1]);
+	assert!(dissolve.progress == 0.0 && dissolve.seed == 7);
 }
 
 #[test]
@@ -295,6 +319,62 @@ fn shape_lens_matrix_and_mask_components_animate() {
 	let ColorMatrix(rows) = filter_arg(&filters[0]);
 	assert_eq!(rows[0][0], 0.5);
 	assert_eq!(rows[3][4], 0.5);
+}
+
+#[test]
+fn house_filters_ramp_from_their_identity() {
+	// `none` → a material with a color matrix and a lens: every function
+	// ramps in from its identity.
+	let none = value(P::BackdropFilter, "none");
+	let glass = value(
+		P::BackdropFilter,
+		"blur(30px) color-matrix(0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0) analytic-lens(8px, 4px \
+		 2px 0px, 2px)",
+	);
+	let Value::Filters(mid) = interpolate(&none, &glass, 0.5).expect("ramps") else {
+		panic!()
+	};
+	assert_eq!(mid[0], FilterFn::Blur(Length::Px(15.0)));
+	let ColorMatrix(rows) = filter_arg(&mid[1]);
+	assert_eq!(rows[0], [0.5, 0.0, 0.0, 0.0, 0.5]);
+	assert_eq!(rows[3], [0.0, 0.0, 0.0, 1.0, 0.0]);
+	let lens: &AnalyticLens = filter_arg(&mid[2]);
+	assert_eq!(lens.band, Length::Px(8.0), "the band is kept");
+	assert_eq!(lens.strength, [Length::Px(2.0), Length::Px(1.0), Length::Px(0.0)]);
+	assert_eq!(lens.pre_blur, Length::Px(1.0));
+
+	// A shorter list ramps out to the identity at the far end.
+	let Value::Filters(end) =
+		interpolate(&glass, &value(P::BackdropFilter, "blur(0)"), 1.0).expect("ramps out")
+	else {
+		panic!()
+	};
+	let ColorMatrix(rows) = filter_arg(&end[1]);
+	assert_eq!(rows[1], [0.0, 1.0, 0.0, 0.0, 0.0]);
+
+	// The variable blur keeps its mask; ripple, warp and dissolve their
+	// non-scaling parameters.
+	let a = value(
+		P::Filter,
+		"variable-blur(8px, linear-gradient(black, transparent)) ripple(10px 20px, 6px, 2, 1, 30) \
+		 snapshot-warp(1, 0 0 10px 20px, -1) dissolve(1, 7)",
+	);
+	let Value::Filters(mid) = interpolate(&value(P::Filter, "none"), &a, 0.5).expect("ramps") else {
+		panic!()
+	};
+	let FilterFn::Registered { args, .. } = &mid[0] else {
+		panic!()
+	};
+	let [Value::Length(sigma), Value::Images(_)] = &args[..] else {
+		panic!("{args:?}")
+	};
+	assert_eq!(*sigma, Length::Px(4.0));
+	let ripple: &Ripple = filter_arg(&mid[1]);
+	assert!(ripple.amplitude == Length::Px(3.0) && ripple.speed == 30.0);
+	let warp: &SnapshotWarp = filter_arg(&mid[2]);
+	assert!(warp.progress == 0.5 && warp.curvature == -1.0);
+	let dissolve: &Dissolve = filter_arg(&mid[3]);
+	assert!(dissolve.progress == 0.5 && dissolve.seed == 7);
 }
 
 #[test]

@@ -72,7 +72,7 @@ fn fragment(
 ) -> Arc<Fragment> {
 	let mut scene = Scene::new();
 	record(&mut scene);
-	Arc::new(Fragment { id, version, size, scene })
+	Arc::new(Fragment { id, version, size, origin: Vec2::ZERO, scene })
 }
 
 /// A card fragment tinted `tint`, with glyphs when `text`.

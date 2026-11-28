@@ -23,8 +23,9 @@ use std::rc::Rc;
 use std::{
 	borrow::Cow,
 	collections::VecDeque,
+	hash::Hash,
 	ops::Range,
-	sync::{Arc, Weak},
+	sync::{Arc, OnceLock, Weak},
 };
 
 use parking_lot::Mutex;
@@ -127,6 +128,9 @@ pub enum Tex {
 	/// The persistent frame of a fragment's canvas (planned before the
 	/// canvases that composite it).
 	Fragment(FragmentId),
+	/// The planning canvas's sense row: backdrop statistics read back after
+	/// the frame ([`crate::sense`]).
+	Sense,
 }
 
 /// Which pipeline a draw uses.
@@ -436,6 +440,75 @@ pub struct Pipelines {
 	/// [`FilterKind::slot`].
 	filters:                  Vec<gpu::Pipeline>,
 	pub(crate) sampler:       gpu::Sampler,
+	/// Where [`Self::blit`], [`Self::blit_over`] and
+	/// [`Self::prepare_drawable`] find what they build: shared by every
+	/// renderer on the device and filled ahead by [`Self::warm`].
+	warm:                     Arc<Warm>,
+}
+
+/// A pipeline, or the pipelines of a [`Raster`], built once by whichever
+/// needs it first: the warm-up ([`Pipelines::warm`]) or a frame. A frame
+/// that finds the warm-up building it waits for that build rather than
+/// compiling it again.
+type Built<V> = Arc<OnceLock<V>>;
+
+/// What window frames build for their drawable's format as they first draw
+/// into it ([`Pipelines::blit`], [`Pipelines::blit_over`],
+/// [`Pipelines::prepare_drawable`]).
+#[derive(Debug, Default)]
+struct Warm {
+	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
+	/// count and whether they blend over.
+	copies:  Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
+	/// Pipelines drawing straight into a drawable, by format and sample
+	/// count.
+	rasters: Mutex<HashMap<(Format, u32), Built<Raster>>>,
+}
+
+/// The slot of `key`, empty when new.
+fn slot<K: Eq + Hash, V>(slots: &Mutex<HashMap<K, Built<V>>>, key: K) -> Built<V> {
+	Arc::clone(slots.lock().entry(key).or_default())
+}
+
+/// The slot of `key` when it is new: nothing built it or is building it.
+#[cfg(native)]
+fn claim<K: Eq + Hash, V>(slots: &Mutex<HashMap<K, Built<V>>>, key: K) -> Option<Built<V>> {
+	match slots.lock().entry(key) {
+		std::collections::hash_map::Entry::Occupied(_) => None,
+		std::collections::hash_map::Entry::Vacant(vacant) => {
+			Some(Arc::clone(vacant.insert(Arc::default())))
+		},
+	}
+}
+
+/// The copy of the filter shader (`module`, `layout`) into a
+/// `samples`-sample `format` target, replacing what it holds or (`over`)
+/// blended over it.
+fn copy_pipeline(
+	device: &gpu::Device,
+	layout: &gpu::Layout,
+	module: &gpu::Shader,
+	format: Format,
+	over: bool,
+	samples: u32,
+) -> gpu::Pipeline {
+	let spec = Spec {
+		label: if over {
+			"stencil blit over"
+		} else {
+			"stencil blit"
+		},
+		layout,
+		module,
+		vs: "vs_full",
+		fs: "fs_copy",
+		format,
+		blend: over.then_some(Blend::OVER),
+		topology: Topology::Triangles,
+		samples,
+		pathless: false,
+	};
+	device.pipeline(&spec.desc())
 }
 
 /// Handle to [`Shared`]: `Arc` where planning threads share it, `Rc` on
@@ -495,6 +568,11 @@ pub struct Shared {
 	pub(crate) split:           bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
 	pub(crate) recycler:        Recycler,
+	/// The frame's background, opaque (its clear color over black): what a
+	/// sensing layer's statistics take to lie behind where its backdrop root
+	/// (an isolating layer, a fragment canvas) left the backdrop transparent
+	/// ([`crate::sense`]).
+	pub(crate) sense_under:     [f32; 3],
 }
 
 /// A side render's canvas, reused by later side renders of its size.
@@ -898,6 +976,7 @@ impl Pipelines {
 			blit_over: HashMap::default(),
 			filters: Vec::new(),
 			sampler,
+			warm: Arc::default(),
 		};
 		// An iOS layer takes BGRA only, and its window frames draw straight
 		// into it: built here, beside the boot (`Gpu::warm`), not by the
@@ -981,10 +1060,65 @@ impl Pipelines {
 	fn prepare_drawable(&mut self, device: &gpu::Device, format: Format, samples: u32) {
 		if self.raster(format, samples).is_none() {
 			let p = (&self.main_layout, &self.filter_layout, &self.filter_module);
-			self
-				.drawables
-				.push(Raster::new(device, p.0, p.1, p.2, format, samples));
+			let mut raster = slot(&self.warm.rasters, (format, samples))
+				.get_or_init(|| Raster::new(device, p.0, p.1, p.2, format, samples))
+				.clone();
+			// Paint kinds registered since the warm-up built it.
+			raster.sync_paints(device, &self.main_layout);
+			self.drawables.push(raster);
 		}
+	}
+
+	/// Builds what window frames build as they first draw into a drawable
+	/// of one of `formats`, on a pool thread, unless something built it or
+	/// is building it: the copies into it ([`Self::blit`],
+	/// [`Self::blit_over`]) and, with `rasters`, the pipelines drawing
+	/// straight into it ([`Self::prepare_drawable`]), single-sampled. Not
+	/// where the API builds one pipeline at a time
+	/// ([`Caps::parallel_pipelines`]): the warm-up would hold up the frame's
+	/// own work there instead of overlapping it.
+	pub(crate) fn warm(&self, device: &gpu::Device, formats: &[Format], rasters: bool) {
+		#[cfg(native)]
+		{
+			if !device.caps().parallel_pipelines {
+				return;
+			}
+			let copies: Vec<_> = formats
+				.iter()
+				.flat_map(|&format| [(format, false), (format, true)])
+				.filter_map(|(format, over)| {
+					claim(&self.warm.copies, (format, 1, over)).map(|slot| (slot, format, over))
+				})
+				.collect();
+			// A drawable of the passes' format draws with their pipelines.
+			let drawables: Vec<_> = formats
+				.iter()
+				.filter(|&&format| rasters && format != TARGET_FORMAT)
+				.filter_map(|&format| claim(&self.warm.rasters, (format, 1)).map(|slot| (slot, format)))
+				.collect();
+			if copies.is_empty() && drawables.is_empty() {
+				return;
+			}
+			let device = device.clone();
+			let (main, filter) = (self.main_layout.clone(), self.filter_layout.clone());
+			let module = self.filter_module.clone();
+			stencil_thread::pool(stencil_thread::Qos::Utility).spawn(move || {
+				let _span = tracing::debug_span!(
+					"warm_pipelines",
+					copies = copies.len(),
+					rasters = drawables.len()
+				)
+				.entered();
+				for (slot, format, over) in copies {
+					slot.get_or_init(|| copy_pipeline(&device, &filter, &module, format, over, 1));
+				}
+				for (slot, format) in drawables {
+					slot.get_or_init(|| Raster::new(&device, &main, &filter, &module, format, 1));
+				}
+			});
+		}
+		#[cfg(not(native))]
+		let _ = (self, device, formats, rasters);
 	}
 
 	/// The pipelines [`Self::prepare_drawable`] built for a drawable of
@@ -996,31 +1130,13 @@ impl Pipelines {
 	}
 
 	/// The copy of the filter shader into a `samples`-sample `format`
-	/// target, replacing what it holds or (`blend`) over it.
-	fn copy(
-		&self,
-		device: &gpu::Device,
-		format: Format,
-		blend: Option<Blend>,
-		samples: u32,
-	) -> gpu::Pipeline {
-		let spec = Spec {
-			label: if blend.is_some() {
-				"stencil blit over"
-			} else {
-				"stencil blit"
-			},
-			layout: &self.filter_layout,
-			module: &self.filter_module,
-			vs: "vs_full",
-			fs: "fs_copy",
-			format,
-			blend,
-			topology: Topology::Triangles,
-			samples,
-			pathless: false,
-		};
-		device.pipeline(&spec.desc())
+	/// target, replacing what it holds or (`over`) blended over it: the
+	/// warm-up's ([`Self::warm`]), else built now.
+	fn copy(&self, device: &gpu::Device, format: Format, over: bool, samples: u32) -> gpu::Pipeline {
+		let (layout, module) = (&self.filter_layout, &self.filter_module);
+		slot(&self.warm.copies, (format, samples, over))
+			.get_or_init(|| copy_pipeline(device, layout, module, format, over, samples))
+			.clone()
 	}
 
 	/// Builds the pipeline copying a fragment canvas (premultiplied) 1:1
@@ -1028,7 +1144,7 @@ impl Pipelines {
 	/// use.
 	fn blit_over(&mut self, device: &gpu::Device, format: Format, samples: u32) {
 		if !self.blit_over.contains_key(&(format, samples)) {
-			let pipeline = self.copy(device, format, Some(Blend::OVER), samples);
+			let pipeline = self.copy(device, format, true, samples);
 			self.blit_over.insert((format, samples), pipeline);
 		}
 	}
@@ -1037,7 +1153,7 @@ impl Pipelines {
 	/// of `format`, on first use.
 	fn blit(&mut self, device: &gpu::Device, format: Format) {
 		if !self.blit.contains_key(&format) {
-			let pipeline = self.copy(device, format, None, 1);
+			let pipeline = self.copy(device, format, false, 1);
 			self.blit.insert(format, pipeline);
 		}
 	}
@@ -1362,6 +1478,8 @@ fn plan_into(
 	let shared = shared_mut(sh);
 	shared.begin_frame();
 	shared.path_store.begin_frame(&gpu.device);
+	let [r, g, b, _] = clear.clamp().premultiply().0;
+	shared.sense_under = [r, g, b];
 	// Kinds another renderer registered since this one's last frame.
 	shared_mut(sh).pipes.sync_custom(&gpu.device);
 	let scale = sane_scale(scale);
@@ -1682,6 +1800,7 @@ impl Renderer {
 		}
 		let sh = Shared {
 			recycler: Recycler::default(),
+			sense_under: [0.0; 3],
 			pipes,
 			atlas,
 			dummy,
@@ -2619,7 +2738,9 @@ impl Renderer {
 				pipes.blit_over(&gpu.device, format, samples);
 			}
 			let env = Env { sh: &self.sh, frags: &views };
-			self.root.encode(env, &mut commands, &mut writes)
+			let own = self.root.encode(env, &mut commands, &mut writes);
+			rendered.senses.extend(self.root.take_senses());
+			own
 		};
 		// Trustworthy presentation damage: only when the final pass copies the
 		// retained root canvas alone (no direct-to-drawable pass and no hoisted
@@ -2950,6 +3071,7 @@ impl Renderer {
 		}
 		let env = Env { sh: &self.sh, frags: &views };
 		let own = canvas.encode(env, &mut commands, &mut None);
+		rendered.senses.extend(canvas.take_senses());
 		canvas.timings.passes = rendered.passes + own.passes;
 		canvas.timings.draws = rendered.draws + own.draws;
 		Some((commands, i, rendered))
@@ -3234,6 +3356,7 @@ mod tests {
 			id:      FragmentId::next(),
 			version: 1,
 			size:    crate::Size::new(32.0, 32.0),
+			origin:  crate::Vec2::ZERO,
 			scene:   frag_scene,
 		});
 		let mut with_piece = scene.clone();

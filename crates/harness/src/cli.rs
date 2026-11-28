@@ -7,7 +7,8 @@
 //! <app> shot [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--flat] [--css DIR] [ARGS]
 //! <app> audit [SCENARIO…] [--out DIR] [--size WxH[@S]] [--scale S] [--theme light|dark|both] [--prelude FILE] [--jobs N] [ARGS]
 //!                                               the touch audit of every shot (crate::touch)
-//! <app> serve [--control EP] [--out DIR] [ARGS] a headless session on a control endpoint
+//! <app> serve [--control EP] [--out DIR] [--css DIR] [ARGS]
+//!                                               a headless session on a control endpoint
 //! <app> ctl [--control EP] COMMAND…             one command to `serve` or a window
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
 //! <app> register | unregister                   URL schemes and file types for this user
@@ -439,7 +440,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 // Not inlined into `run`, as `shot`.
 #[inline(never)]
 fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
-	let opts = parse::<A>(joined_opens(args), &["--control", "--out"])?;
+	let opts = parse::<A>(joined_opens(args), &["--control", "--out", "--css"])?;
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
 	let endpoint = opts.control.unwrap_or_else(|| Endpoint::socket(A::NAME));
@@ -454,6 +455,10 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let viewport = session::Viewport::of(&A::window(), 2.0);
 	if let Err(err) = session.open("serve", out, viewport, false, "") {
 		return Ok(fail::<A>(err));
+	}
+	if let Some(dir) = opts.css {
+		session.set_sheets(dir);
+		session.reload_sheets();
 	}
 	if std::env::var_os("STENCIL_PERF").is_some() {
 		session.set_perf(true);

@@ -159,7 +159,10 @@ impl Still {
 			let Size { w, h } = fragment.size;
 			scene
 				.push_clip(Rect::from_origin_size(at, place.size() * Size::from(k)), gfx::Radii::ZERO);
-			scene.fragment(Rect::from_origin_size(at, Size::new(w, h) * Size::from(k)), fragment);
+			scene.fragment(
+				Rect::from_origin_size(at + fragment.origin * k, Size::new(w, h) * Size::from(k)),
+				fragment,
+			);
 			scene.pop_clip();
 		}
 	}
@@ -354,6 +357,7 @@ pub fn keep(fragment: &gfx::Fragment) -> Arc<gfx::Fragment> {
 		id:      gfx::FragmentId::next(),
 		version: 1,
 		size:    fragment.size,
+		origin:  fragment.origin,
 		scene:   fragment.scene.clone(),
 	})
 }
@@ -365,8 +369,9 @@ struct NativeThumb(Arc<gfx::Fragment>);
 impl Painted for NativeThumb {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let Size { w, h } = self.0.size;
+		let o = self.0.origin;
 		cx.scene
-			.fragment(gfx::Rect::new(cx.origin[0], cx.origin[1], w, h), &self.0);
+			.fragment(gfx::Rect::new(cx.origin[0] + o.x, cx.origin[1] + o.y, w, h), &self.0);
 	}
 
 	/// The recording keeps its own size, which may exceed the box.

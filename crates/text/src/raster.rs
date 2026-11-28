@@ -192,6 +192,79 @@ impl FontSystem {
 		self.inks.insert((font, glyph), ink);
 		ink
 	}
+
+	/// Where glyph `glyph` of font instance `font` puts ink between `top`
+	/// and `bottom`, ems below the baseline (y down): the horizontal extent
+	/// `(left, right)` in ems from its pen origin, `None` without ink in that
+	/// band. An underline that skips ink (`text-decoration-skip-ink: auto`)
+	/// leaves a glyph's extent across its band out. Measured row by row on
+	/// the glyph drawn at [`INK_PX`] (a 64th of an em), cached per glyph.
+	pub fn ink_across(
+		&mut self,
+		font: u32,
+		glyph: u16,
+		top: f32,
+		bottom: f32,
+	) -> Option<(f32, f32)> {
+		if !self.ink_rows.contains_key(&(font, glyph)) {
+			let sized = self.sized_font(font, INK_PX);
+			let key = GlyphKey::new(sized, glyph, 0, GlyphMask::Antialiased);
+			let rows = self
+				.rasterize(key)
+				.map_or_else(InkRows::default, |bitmap| InkRows::of(&bitmap));
+			self.ink_rows.insert((font, glyph), rows);
+		}
+		self.ink_rows[&(font, glyph)].across(top, bottom)
+	}
+}
+
+/// A glyph's ink row by row ([`FontSystem::ink_across`]): each row's inked
+/// extent, in ems from the pen origin.
+#[derive(Debug, Default)]
+pub struct InkRows {
+	/// Rows above the baseline before the first one (the bitmap's `top`).
+	top:  i32,
+	/// Each row's `(left, right)` in ems; `left > right` for a row without
+	/// ink.
+	rows: Vec<(f32, f32)>,
+}
+
+impl InkRows {
+	/// The ink rows of `bitmap`, drawn at [`INK_PX`].
+	fn of(bitmap: &GlyphBitmap) -> Self {
+		let (w, h) = (bitmap.width as usize, bitmap.height as usize);
+		let stride = if bitmap.color { 4 } else { 1 };
+		let left = bitmap.left as f32;
+		let rows = (0..h)
+			.map(|y| {
+				let inked = |x: &usize| {
+					let at = (y * w + x) * stride + stride - 1;
+					bitmap.data.get(at).copied().unwrap_or(0) >= INK_ALPHA
+				};
+				match ((0..w).find(inked), (0..w).rev().find(inked)) {
+					(Some(x0), Some(x1)) => {
+						((left + x0 as f32) / INK_PX, (left + x1 as f32 + 1.0) / INK_PX)
+					},
+					_ => (f32::INFINITY, f32::NEG_INFINITY),
+				}
+			})
+			.collect();
+		Self { top: bitmap.top, rows }
+	}
+
+	/// The inked extent of the rows between `top` and `bottom` (ems below
+	/// the baseline); `None` without ink there.
+	fn across(&self, top: f32, bottom: f32) -> Option<(f32, f32)> {
+		// Row `r` spans `[r - self.top, r + 1 - self.top]` px below the baseline.
+		let first = ((top * INK_PX).floor() as i32 + self.top).max(0);
+		let last = ((bottom * INK_PX).ceil() as i32 + self.top).min(self.rows.len() as i32);
+		let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
+		for &(left, right) in self.rows.get(first as usize..last.max(first) as usize)? {
+			x0 = x0.min(left);
+			x1 = x1.max(right);
+		}
+		(x0 < x1).then_some((x0, x1))
+	}
 }
 
 /// The box around `bitmap`'s inked pixels (coverage from [`INK_ALPHA`] on),

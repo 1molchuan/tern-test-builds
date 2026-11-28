@@ -247,10 +247,11 @@ fn build(scene: &mut Scene, icon: stencil_gfx::ImageId) {
 	scene.fill(
 		Rect::new(60.0, 640.0, 520.0, 100.0),
 		Radii {
-			tl: Vec2::new(24.0, 24.0),
-			tr: Vec2::new(60.0, 30.0),
-			br: Vec2::new(12.0, 12.0),
-			bl: Vec2::new(0.0, 0.0),
+			tl:       Vec2::new(24.0, 24.0),
+			tr:       Vec2::new(60.0, 30.0),
+			br:       Vec2::new(12.0, 12.0),
+			bl:       Vec2::new(0.0, 0.0),
+			exponent: 2.0,
 		},
 		&Paint::Linear(LinearGradient {
 			start:     Vec2::new(0.0, 0.0),

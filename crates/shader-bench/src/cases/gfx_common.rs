@@ -35,7 +35,13 @@ fn color(i: u32) -> Rgba {
 }
 
 const fn elliptic(a: f32, b: f32) -> Radii {
-	Radii { tl: Vec2::new(a, b), tr: Vec2::new(b, a), br: Vec2::new(a, a), bl: Vec2::new(b, b) }
+	Radii {
+		tl:       Vec2::new(a, b),
+		tr:       Vec2::new(b, a),
+		br:       Vec2::new(a, a),
+		bl:       Vec2::new(b, b),
+		exponent: 2.0,
+	}
 }
 
 /// Overlapping rounded fills with elliptical and circular corners under a

@@ -20,8 +20,14 @@
 //! fading opacity, which makes the pair an exact crossfade. Both clip to the
 //! document's rounded viewport ([`Document::window_corners`]).
 //!
-//! Under `prefers-reduced-motion` every effect plays as
-//! [`ScreenTransition::Fade`].
+//! Under `prefers-reduced-motion` every effect plays as a
+//! [`ScreenTransition::Fade`] of at most [`REDUCED_FADE_MS`].
+//!
+//! A whole-window cross-fade (a theme retint: one image fade instead of
+//! per-node transitions) is
+//! `play_then(ui, ScreenTransition::Fade(ms), |app| /* swap the tokens */)`:
+//! the capture holds the old theme, `then` applies the new one, and the old
+//! frame dissolves into the live document over `ms`.
 //!
 //! This remains a whole-viewport operation. For independently retained
 //! subtree pixels, use [`stencil_ui::snapshot`] instead ([`crate::snapshot`]
@@ -35,23 +41,57 @@ use stencil_ui::{
 	register_extension,
 };
 
+/// Share of a [`ScreenTransition::Fade`]'s run by which the old frame is
+/// gone, so it never sits over the incoming content for the tail.
+pub const FADE_GONE: f32 = 0.6;
+
+/// The old frame's weight in a [`ScreenTransition::Fade`] at progress `t`:
+/// an ease-out from 1 to 0 at [`FADE_GONE`], the new frame's weight its
+/// complement.
+#[must_use]
+pub fn fade_weight(t: f32) -> f32 {
+	let left = 1.0 - (t / FADE_GONE).clamp(0.0, 1.0);
+	left * left
+}
+
+/// The longest a screen transition plays under `prefers-reduced-motion`
+/// (as a [`ScreenTransition::Fade`]), in ms.
+pub const REDUCED_FADE_MS: f64 = 150.0;
+
 /// A screen transition.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScreenTransition {
-	/// The old frame fades out over the new one.
-	#[default]
-	Fade,
+	/// The old frame cross-fades into the live document over this many ms
+	/// of document time (exactly, translucent windows included), gone by
+	/// [`FADE_GONE`] of the run ([`fade_weight`]).
+	Fade(f64),
 	/// The old frame goes through an app's registered filter.
 	Filter(FilterTransition),
 }
 
 impl ScreenTransition {
-	/// How long it plays, in ms of document time.
+	/// The default cross-fade.
+	pub const FADE: Self = Self::Fade(260.0);
+
+	/// How long it plays, in ms of document time (never negative).
 	pub const fn duration(self) -> f64 {
-		match self {
-			Self::Fade => 260.0,
+		let ms = match self {
+			Self::Fade(ms) => ms,
 			Self::Filter(filter) => filter.duration,
-		}
+		};
+		if ms.is_finite() && ms > 0.0 { ms } else { 0.0 }
+	}
+
+	/// What plays under `prefers-reduced-motion`: a fade of at most
+	/// [`REDUCED_FADE_MS`].
+	pub const fn reduced(self) -> Self {
+		Self::Fade(self.duration().min(REDUCED_FADE_MS))
+	}
+}
+
+impl Default for ScreenTransition {
+	fn default() -> Self {
+		Self::FADE
 	}
 }
 
@@ -110,8 +150,8 @@ pub fn capture_pending(doc: &Document) -> bool {
 	screen(doc).is_some_and(|screen| screen.pending.is_some())
 }
 
-/// The playing effect (as played: [`ScreenTransition::Fade`] under reduced
-/// motion) and its progress from 0 to 1.
+/// The playing effect (as played: [`ScreenTransition::reduced`] under
+/// reduced motion) and its progress from 0 to 1.
 pub fn playing(doc: &Document) -> Option<(ScreenTransition, f32)> {
 	screen(doc)?
 		.playing
@@ -239,7 +279,7 @@ impl Screen {
 		let image = renderer.retire_image_on_drop(image);
 		self.plays = self.plays.wrapping_add(1);
 		let effect = if doc.reduced_motion {
-			ScreenTransition::Fade
+			effect.reduced()
 		} else {
 			effect
 		};
@@ -266,7 +306,12 @@ fn finish(
 
 /// Share of `playing`'s duration elapsed at `now`.
 fn progress(playing: &Playing, now: f64) -> f32 {
-	((now - playing.start) / playing.effect.duration()).clamp(0.0, 1.0) as f32
+	let duration = playing.effect.duration();
+	if duration > 0.0 {
+		((now - playing.start) / duration).clamp(0.0, 1.0) as f32
+	} else {
+		1.0
+	}
 }
 
 /// The knockout and the captured frame over the whole `viewport` at
@@ -278,7 +323,7 @@ fn compose(scene: &mut gfx::Scene, playing: &Playing, t: f32, gfx::Size { w, h }
 			let params = (filter.params)(t, playing.seed);
 			(vec![gfx::Filter::Custom { kind: filter.kind, params, aux: None, shape: None }], 1.0)
 		},
-		ScreenTransition::Fade => (Vec::new(), 1.0 - t),
+		ScreenTransition::Fade(_) => (Vec::new(), fade_weight(t)),
 	};
 	let mut knockout = gfx::Layer::new(bounds);
 	knockout.filters.clone_from(&filters);

@@ -23,7 +23,8 @@ const TREE_LIMIT: usize = 4000;
 /// Longest text a `tree` element carries (chars).
 const TEXT_LIMIT: usize = 200;
 
-/// One element with a class attribute (`dumpDom` in `tools/ref/capture.ts`).
+/// One element with a class attribute (`dumpDom` in `tools/ref/capture.ts`),
+/// or inside a Markdown view ([`elements`]).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Element {
@@ -320,37 +321,54 @@ fn element(doc: &Document, node: NodeId, path: String, nth: String) -> Element {
 	}
 }
 
-/// Every element with a class under `<body>`, in document order. Flushes
-/// style and layout first.
+/// The class of a Markdown view's root (`stencil_markdown_view`'s
+/// `<div class="md">`): the prose inside it (headings, paragraphs, list
+/// items, code, links, emphasis) is classless markup the dump lists too.
+const MARKDOWN_ROOT: &str = "md";
+
+/// Every element with a class under `<body>`, and every element inside a
+/// Markdown view ([`MARKDOWN_ROOT`]), in document order.
+///
+/// The Markdown elements let prose metrics (heading sizes, code chips, link
+/// colors, measure) be asserted. Flushes style and layout first.
 pub fn elements(doc: &mut Document) -> Vec<Element> {
 	doc.resolve_styles(doc.body());
 	doc.flush();
 	let doc = &*doc;
 	let mut out = Vec::new();
-	let mut stack: Vec<(NodeId, String, String)> = Vec::new();
-	let push_children =
-		|stack: &mut Vec<(NodeId, String, String)>, parent: NodeId, cp: &str, np: &str| {
-			let children: Vec<NodeId> = element_children(doc, parent).collect();
-			for &child in children.iter().rev() {
-				let seg = segment(doc, child);
-				let nth = nth_segment(doc, child);
-				let cp = if cp.is_empty() {
-					seg
-				} else {
-					format!("{cp}>{seg}")
-				};
-				let np = if np.is_empty() {
-					nth
-				} else {
-					format!("{np}>{nth}")
-				};
-				stack.push((child, cp, np));
-			}
-		};
-	push_children(&mut stack, doc.body(), "", "");
-	while let Some((node, cp, np)) = stack.pop() {
-		push_children(&mut stack, node, &cp, &np);
-		if !doc.node(node).classes.is_empty() {
+	// Each element with its class path, nth path and whether it sits in a
+	// Markdown view.
+	let mut stack: Vec<(NodeId, String, String, bool)> = Vec::new();
+	// Not interned: no Markdown view in this document.
+	let markdown_root = stencil_ui::Atom::lookup(MARKDOWN_ROOT);
+	let push_children = |stack: &mut Vec<(NodeId, String, String, bool)>,
+	                     parent: NodeId,
+	                     cp: &str,
+	                     np: &str,
+	                     prose: bool| {
+		let children: Vec<NodeId> = element_children(doc, parent).collect();
+		for &child in children.iter().rev() {
+			let seg = segment(doc, child);
+			let nth = nth_segment(doc, child);
+			let cp = if cp.is_empty() {
+				seg
+			} else {
+				format!("{cp}>{seg}")
+			};
+			let np = if np.is_empty() {
+				nth
+			} else {
+				format!("{np}>{nth}")
+			};
+			stack.push((child, cp, np, prose));
+		}
+	};
+	push_children(&mut stack, doc.body(), "", "", false);
+	while let Some((node, cp, np, prose)) = stack.pop() {
+		let classes = &doc.node(node).classes;
+		let markdown = prose || markdown_root.is_some_and(|root| classes.contains(&root));
+		push_children(&mut stack, node, &cp, &np, markdown);
+		if prose || !classes.is_empty() {
 			out.push(element(doc, node, cp, np));
 		}
 	}
@@ -627,4 +645,33 @@ fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
 pub fn focused_json(doc: &Document) -> Json {
 	doc.focused()
 		.map_or(Json::Null, |node| json!(segment(doc, node)))
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Tag, Ui};
+
+	use super::*;
+
+	#[test]
+	fn a_markdown_views_classless_prose_is_dumped() {
+		let mut ui = Ui::<()>::new();
+		ui.set_viewport(400.0, 300.0, 1.0);
+		let body = ui.body();
+		let md = ui.create(Tag::Div);
+		ui.add_class(md, "md");
+		ui.append(body, md);
+		let heading = ui.create(Tag::H2);
+		ui.append(md, heading);
+		let link = ui.create(Tag::A);
+		ui.append_text(link, "Docs");
+		ui.append(heading, link);
+		let plain = ui.create(Tag::Div);
+		ui.append(body, plain);
+		let span = ui.create(Tag::Span);
+		ui.append_text(span, "chrome");
+		ui.append(plain, span);
+		let paths: Vec<String> = elements(&mut ui).into_iter().map(|e| e.path).collect();
+		assert_eq!(paths, ["div.md", "div.md>h2", "div.md>h2>a"]);
+	}
 }

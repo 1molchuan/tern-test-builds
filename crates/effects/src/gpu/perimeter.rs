@@ -83,10 +83,11 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 		.translate(record.offset.x, record.offset.y)
 		.translate(o.x, o.y);
 	let radii = gfx::Radii {
-		tl: gfx::Vec2::new(head[4], head[5]),
-		tr: gfx::Vec2::new(head[6], head[7]),
-		br: gfx::Vec2::new(head[8], head[9]),
-		bl: gfx::Vec2::new(head[10], head[11]),
+		tl:       gfx::Vec2::new(head[4], head[5]),
+		tr:       gfx::Vec2::new(head[6], head[7]),
+		br:       gfx::Vec2::new(head[8], head[9]),
+		bl:       gfx::Vec2::new(head[10], head[11]),
+		exponent: 2.0,
 	}
 	.clamped(&rect);
 	let [tile, meta] = record.tile_rows();

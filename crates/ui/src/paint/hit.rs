@@ -308,7 +308,7 @@ fn collect_visits(plan: &Plan, from: usize, to: usize, out: &mut Vec<Visit>) {
 				out.push(Visit::Run(at));
 				at += 1 + run as usize;
 			},
-			Item::Pop | Item::Scrollbar { .. } => {
+			Item::Pop | Item::Over { .. } => {
 				at += 1;
 			},
 		}

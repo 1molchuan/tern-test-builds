@@ -28,7 +28,12 @@ use std::{any::Any, borrow::Cow, fmt, ops::Range};
 use stencil_textbuf::segment;
 
 use super::{Drag, EditCommand, EventKind, FieldState, Preedit, Unit, dispatch::queue, spelling};
-use crate::{Document, NodeId, Tag, css::HighlightName, gfx, paint, text::Paragraph};
+use crate::{
+	Document, NodeId, Tag,
+	css::{HighlightName, Keyword, Property},
+	gfx, paint,
+	text::Paragraph,
+};
 
 /// A range of a text field's value painted in a custom highlight
 /// ([`FieldBehavior::highlights`]).
@@ -895,6 +900,7 @@ pub(super) fn focused(doc: &mut Document, node: NodeId) {
 	doc.node_mut(node).input.field_mut().caret_epoch = doc.now;
 	doc.input.reveal = true;
 	doc.mark_paint(node);
+	relayout_cut(doc, node);
 	spelling::focused(doc, node);
 }
 
@@ -911,7 +917,23 @@ pub(super) fn blurred(doc: &mut Document, node: NodeId) {
 		doc.mark_layout(node);
 	}
 	doc.mark_paint(node);
+	relayout_cut(doc, node);
 	spelling::blurred(doc, node);
+}
+
+/// An input under `text-overflow: ellipsis` lays its line out again as it
+/// gains or loses focus: cut at its width with an ellipsis while unfocused,
+/// whole (scrolling to the caret) while focused.
+fn relayout_cut(doc: &mut Document, node: NodeId) {
+	if !is_textarea(doc, node)
+		&& doc
+			.node(node)
+			.style
+			.computed
+			.is(Property::TextOverflow, Keyword::Ellipsis)
+	{
+		doc.mark_layout(node);
+	}
 }
 
 /// Keeps the caret of focused field `node` inside its content box and

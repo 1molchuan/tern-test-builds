@@ -63,17 +63,48 @@
 //!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target,
 //!   which name roles as in `key` combos ([`crate::synth::parse_combo`]):
 //!   `meta` is Ctrl on PCs, `ctrl` the Windows/Super key.
+//! - `shot <name>`: captures the target document. While the timeline runs it
+//!   first lets the motion under way finish, as waits let background work
+//!   finish: virtual time advances a frame at a time (at least one) while a
+//!   document has a finite CSS transition or CSS/WAAPI animation that ends
+//!   within 2 s
+//!   ([`Document::finishing_motion`](stencil_ui::Document::finishing_motion):
+//!   kit `glide`, `.closing` exits), while an app timer comes due within 50 ms
+//!   after that motion ends (the timer ending an exit; a periodic one re-arming
+//!   later is not chased), and for up to 600 ms while the app's tick asks for
+//!   frames (Rust-ticked motion), an element extension moves (an island morph)
+//!   or a painter asks for the next frame (a figure's pen). Each of those
+//!   frames paints and renders, as a window's does, so motion a drawn frame
+//!   sets off starts then. Endless animations, and motion under way that ends
+//!   later than 2 s (a hint fading in after seconds), are shot as they stand;
+//!   motion starting meanwhile and running past 2 s is warned of. Under a
+//!   stopped timeline (`freeze-anims`, `motion-at`) it shoots the exact frame
+//!   held: freeze to shoot mid-motion.
 //! - `freeze-anims`: stops the document timeline; while it stands still,
 //!   animations sample every frame.
 //! - `motion-at <ms>`: stops the document timeline like `freeze-anims` and puts
 //!   every running animation (CSS transitions and animations, WAAPI animations,
 //!   a playing screen effect) `ms` into its own run
 //!   ([`Document::seek_animations`](stencil_ui::Document::seek_animations)), so
-//!   the next `shot` shows that frame of each motion under way. Stopped time
-//!   fires no timers, so an app's end-of-motion timer never runs; put a
-//!   `freeze-anims` before the trigger when a command in between (a world
+//!   the next `shot` shows that frame of each motion under way. The app's own
+//!   motion, which its tick drives from the document clock (`ui.now`: Tern's
+//!   peek, Mission Control, park hand), follows: headless, the app and document
+//!   clocks first move to `ms` past the last input or world command, frame by
+//!   frame, its timers ([`Ui::after`](stencil_ui::Ui::after)) firing as they
+//!   come due, while style motion holds still
+//!   ([`Document::hold_animations`](stencil_ui::Document::hold_animations)).
+//!   The clocks only move forward: a smaller `ms` after a larger one for the
+//!   same trigger puts the style motion back but leaves the app's where it is.
+//!   Put a `freeze-anims` before the trigger when a command in between (a world
 //!   command's settle after its shell prompt) would otherwise let the motion
-//!   finish first.
+//!   finish first. A live window seeks the style motion alone: its app clock is
+//!   the wall clock.
+//! - `advance <ms>`: stops the document timeline like `freeze-anims`, then
+//!   moves the app and document clocks `ms` on, frame by frame: the app ticks,
+//!   its timers fire and delayed states arrive (a skeleton shown after 120 ms,
+//!   a busy indicator after 300 ms), while CSS transitions and animations and
+//!   WAAPI animations stay where they stood (element extensions and registered
+//!   painters run with the clock). Headless only.
 //! - `record start NAME [fps N] [speed X]`, `record speed X`, `record stop`:
 //!   films the target document into `NAME.mp4` beside the shots (headless only;
 //!   `ffmpeg` encodes it): a frame every `X × 1000 / N` ms of app time
@@ -434,8 +465,11 @@ pub enum Op {
 	/// `thaw`: resume the stopped document timeline.
 	Thaw,
 	/// `motion-at <ms>`: stop the document timeline and put every running
-	/// animation `ms` into its run.
+	/// animation `ms` into its run, the app's own motion with it.
 	MotionAt(f64),
+	/// `advance <ms>`: stop the document timeline and move the app clock and
+	/// its timers `ms` on while style motion holds still.
+	Advance(f64),
 	/// `shot <name>`: capture `<name>.png` + `<name>.layout.json`.
 	Shot(String),
 	/// `record start|speed|stop`: film the target document (headless).
@@ -577,6 +611,7 @@ impl Op {
 			Self::FreezeAnims => "freeze-anims",
 			Self::Thaw => "thaw",
 			Self::MotionAt(_) => "motion-at",
+			Self::Advance(_) => "advance",
 			Self::Shot(_) => "shot",
 			Self::Record(_) => "record",
 			Self::Target(_) => "target",
@@ -763,6 +798,14 @@ impl Op {
 				}
 				Self::MotionAt(ms)
 			},
+			"advance" => {
+				a.arity(1)?;
+				let ms = a.num(0, "ms")?;
+				if ms < 0.0 {
+					return Err("advance: ms must not be negative".to_owned());
+				}
+				Self::Advance(ms)
+			},
 			"shot" => Self::Shot(file_stem("shot", a.text()?)?),
 			"record" => Self::Record(parse_record(a)?),
 			"target" => Self::Target(a.text()?),
@@ -806,7 +849,7 @@ impl fmt::Display for Op {
 				Ok(())
 			},
 			Self::FreezeAnims | Self::Thaw | Self::MenuClose | Self::EstimateFrameCosts => Ok(()),
-			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
+			Self::Wait(ms) | Self::MotionAt(ms) | Self::Advance(ms) => write!(f, " {ms}"),
 			Self::Record(Record::Start { name, fps, speed }) => {
 				write!(f, " start {name}")?;
 				if *fps != RECORD_FPS {

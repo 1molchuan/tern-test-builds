@@ -73,6 +73,122 @@ fn flex_row_gap_grow_and_ellipsis() {
 }
 
 #[test]
+fn ellipsis_at_path_keeps_the_leaf_and_middle_keeps_both_ends() {
+	let mut d = doc(
+		".p{width:180px;font:14px/20px \
+		 sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.\
+		 path{-stencil-ellipsis-at:path}.mid{-stencil-ellipsis-at:middle}",
+	);
+	let body = d.body();
+	let source = "/Users/can/Projects/stencil/crates/tern/src/view/routes/users.ts";
+	let path = el(&mut d, body, Tag::Div, "p path");
+	d.append_text(path, source);
+	let mid = el(&mut d, body, Tag::Div, "p mid");
+	d.append_text(mid, source);
+	let end = el(&mut d, body, Tag::Div, "p");
+	d.append_text(end, source);
+	d.flush();
+	// The line's runs in visual order, the ellipsis as `…`.
+	let shown = |node: NodeId| {
+		let line = &d
+			.node(node)
+			.layout
+			.inline
+			.as_ref()
+			.expect("an IFC")
+			.paragraph
+			.lines[0];
+		assert!(line.width <= 180.0 + 0.01, "fits the box: {}", line.width);
+		line
+			.runs
+			.iter()
+			.map(|run| {
+				if run.text_range.is_empty() {
+					"\u{2026}"
+				} else {
+					&source[run.text_range.clone()]
+				}
+			})
+			.collect::<String>()
+	};
+	let cut = shown(path);
+	assert!(cut.contains("\u{2026}/") && cut.ends_with("/users.ts"), "{cut}");
+	let cut = shown(mid);
+	let (head, tail) = cut.split_once('\u{2026}').expect("a middle ellipsis");
+	assert!(source.starts_with(head) && source.ends_with(tail) && !tail.is_empty(), "{cut}");
+	assert!(shown(end).ends_with('\u{2026}'), "end stays the default");
+}
+
+/// A collapsed rail hides its labels with `font-size: 0`: they take no
+/// width and lay out no glyphs to paint.
+#[test]
+fn font_size_zero_labels_take_no_room_and_lay_out_no_glyphs() {
+	let mut d = doc(
+		".rail{display:flex;font:14px/20px \
+		 sans-serif}.item{display:flex;align-items:center}.ico{width:16px;height:16px;flex:none}.\
+		 lbl{font-size:0}",
+	);
+	let body = d.body();
+	let rail = el(&mut d, body, Tag::Div, "rail");
+	let item = el(&mut d, rail, Tag::Div, "item");
+	el(&mut d, item, Tag::Div, "ico");
+	let lbl = el(&mut d, item, Tag::Span, "lbl");
+	d.append_text(lbl, "Projects");
+	d.flush();
+	assert_eq!(rect(&d, item).w, 16.0, "the label adds no width");
+	let para = &d
+		.node(lbl)
+		.layout
+		.inline
+		.as_ref()
+		.expect("the label's paragraph")
+		.paragraph;
+	assert_eq!(para.width, 0.0);
+	assert!(
+		para
+			.lines
+			.iter()
+			.flat_map(|line| &line.runs)
+			.all(|run| run.glyphs.is_empty())
+	);
+}
+
+/// `white-space: nowrap` on an inline element keeps it on one line inside
+/// a wrapping paragraph: a `<code>` command moves whole to the next line.
+#[test]
+fn a_nowrap_inline_moves_whole_to_the_next_line() {
+	let mut d = doc(".p{width:150px;font:14px/20px sans-serif}.code{white-space:nowrap}");
+	let body = d.body();
+	let p = el(&mut d, body, Tag::Div, "p");
+	d.append_text(p, "Then run ");
+	let code = el(&mut d, p, Tag::Span, "code");
+	d.append_text(code, "tern remote serve --port 7700");
+	d.append_text(p, " on it.");
+	d.flush();
+	let ifc = d.node(p).layout.inline.as_ref().expect("the paragraph");
+	let span = ifc
+		.spans
+		.iter()
+		.position(|&s| s == code || d.node(s).parent == Some(code));
+	let span = span.expect("the code span is in the paragraph") as u32;
+	let lines: Vec<usize> = ifc
+		.paragraph
+		.lines
+		.iter()
+		.enumerate()
+		.filter(|(_, line)| {
+			line
+				.runs
+				.iter()
+				.any(|run| run.span == span && !run.glyphs.is_empty())
+		})
+		.map(|(index, _)| index)
+		.collect();
+	assert_eq!(lines.len(), 1, "the command is on one line: {lines:?}");
+	assert!(lines[0] > 0, "it moved below \"Then run\"");
+}
+
+#[test]
 fn flex_order_is_stable_across_flattened_children_and_anonymous_runs() {
 	let mut d = doc(concat!(
 		".flow{display:flex;flex-direction:column;font:14px/20px sans-serif}",
@@ -545,6 +661,98 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 		Vec2::new(0.0, 0.0),
 		"the offset is clamped when content shrinks"
 	);
+}
+
+#[test]
+fn field_sizing_content_grows_a_textarea_a_line_at_a_time_between_min_and_max() {
+	let mut d = doc(
+		"textarea{font-size:15px;line-height:20px;padding:0;border:0;width:50px;field-sizing:\
+		 content;min-height:20px;max-height:60px}",
+	);
+	let body = d.body();
+	let area = el(&mut d, body, Tag::Textarea, "");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 20.0, "empty: one line, the min height");
+	// Each 4-letter word fits the 50px content box alone, two do not.
+	d.set_input_value(area, "aaaa bbbb");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 40.0, "two wrapped lines");
+	d.set_input_value(area, "aaaa bbbb cccc");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 60.0, "three lines reach the max");
+	d.set_input_value(area, "aaaa bbbb cccc dddd eeee");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 60.0, "the max height holds");
+	assert_eq!(d.max_scroll(area), Vec2::new(0.0, 40.0), "the rest scrolls");
+	d.set_input_value(area, "x");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 20.0, "it shrinks back with its text");
+
+	d.style(area).text(P::FieldSizing, "fixed");
+	d.flush();
+	assert_eq!(d.node(area).layout.height, 40.0, "fixed: two rows whatever the text");
+}
+
+/// A content-sized composer whose draft is set before its first layout
+/// counts its lines at the width the row gives it, not at a default width:
+/// one line of text, one line tall (`AuditApps` P0-2).
+#[test]
+fn field_sizing_content_counts_a_preset_draft_at_the_laid_out_width() {
+	let mut d = doc(
+		".bar{display:flex;align-items:center;width:600px;height:58px}textarea{flex:1;min-width:0;\
+		 font-size:15px;line-height:20px;padding:0;border:0;field-sizing:content;max-height:160px}",
+	);
+	let body = d.body();
+	let bar = el(&mut d, body, Tag::Div, "bar");
+	let area = el(&mut d, bar, Tag::Textarea, "");
+	// Wider than a 150px default field, narrower than the bar.
+	d.set_input_value(area, "Summarize the open review threads for me please");
+	d.flush();
+	let r = rect(&d, area);
+	assert_eq!(r.w, 600.0, "the field takes the row");
+	assert_eq!(r.h, 20.0, "one line at its own width");
+	assert_eq!(r.y, 19.0, "centered in the 58px bar");
+	let para = &d
+		.node(area)
+		.layout
+		.inline
+		.as_ref()
+		.expect("a paragraph")
+		.paragraph;
+	assert_eq!(para.lines.len(), 1);
+}
+
+#[test]
+fn field_sizing_content_fits_an_input_to_its_text() {
+	let mut d = doc("input{font-size:15px;padding:0;border:0;field-sizing:content;min-width:8px}");
+	let body = d.body();
+	let input = el(&mut d, body, Tag::Input, "");
+	d.flush();
+	assert_eq!(d.node(input).layout.width, 8.0, "empty: the min width");
+	d.set_input_value(input, "ab");
+	d.flush();
+	let short = d.node(input).layout.width;
+	d.set_input_value(input, "abcdefgh");
+	d.flush();
+	let long = d.node(input).layout.width;
+	assert!(short > 8.0 && long > short * 2.0, "{short} {long}");
+	let text = d
+		.node(input)
+		.layout
+		.inline
+		.as_ref()
+		.unwrap()
+		.paragraph
+		.width;
+	assert!((long - (text + 1.0)).abs() < 1.0 / 32.0, "the text and the caret: {long} {text}");
+	d.set_input_value(input, "");
+	d.set_attr(input, "placeholder", "Search files");
+	d.flush();
+	assert!(d.node(input).layout.width > short, "the placeholder sizes an empty field");
+
+	d.style(input).text(P::FieldSizing, "fixed");
+	d.flush();
+	assert_eq!(d.node(input).layout.width, 150.0, "fixed: the default width");
 }
 
 #[test]
@@ -1787,6 +1995,31 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 }
 
 #[test]
+fn visible_reads_computed_visibility_and_rendering() {
+	let mut d = doc(
+		".box{width:20px;height:20px}.off{visibility:hidden}.on{visibility:visible}.gone{display:\
+		 none}",
+	);
+	let body = d.body();
+	let shown = el(&mut d, body, Tag::Div, "box");
+	let off = el(&mut d, body, Tag::Div, "box off");
+	let inside = el(&mut d, off, Tag::Div, "box");
+	let back = el(&mut d, off, Tag::Div, "box on");
+	let gone = el(&mut d, body, Tag::Div, "box gone");
+	let hidden = el(&mut d, body, Tag::Div, "box");
+	let under_hidden = el(&mut d, hidden, Tag::Div, "box");
+	d.set_attr(hidden, "hidden", "");
+	d.flush();
+	assert!(d.visible(shown));
+	assert!(!d.visible(off), "visibility: hidden");
+	assert!(d.rendered(off), "keeps its box");
+	assert!(!d.visible(inside), "inherits hidden");
+	assert!(d.visible(back), "a descendant may show again");
+	assert!(!d.visible(gone), "display: none");
+	assert!(!d.visible(under_hidden), "below [hidden]");
+}
+
+#[test]
 fn layout_revisions_follow_subtree_geometry_not_layout_passes() {
 	let mut d = doc(
 		".holder{width:200px;height:100px}.child{width:50px;height:20px}.child.wide{width:80px}.\
@@ -2269,4 +2502,138 @@ fn a_float_in_a_table_cell_sits_at_the_cells_right() {
 	assert_eq!(float.y, cell.y);
 	assert_eq!(lines_of(&d, text).len(), 1, "the title stays beside it");
 	assert_eq!(cell.h, 20.0);
+}
+
+/// Settings' stacked picker row: a column whose items keep their width
+/// (`align-items: flex-start`) holds a control row (`.pf-ctl`) holding a
+/// wrapping picker (`.tn-psh`, `width: 100%`). The control row's width is
+/// fit-content in the column's width, and the picker wraps at it, so the
+/// control row is as tall as all the picker's lines, not its first.
+#[test]
+fn a_wrapping_row_in_a_fit_content_flex_item_sizes_it_by_all_its_lines() {
+	let mut d = doc(concat!(
+		".r{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:600px;padding:\
+		 13px 16px 14px}.l{height:20px}",
+		".c{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px;min-height:28px}",
+		".p{display:flex;flex-wrap:wrap;gap:6px;width:100%}",
+		".o{flex:1 1 260px;min-width:0;height:60px}.o>i{display:block;width:220px;height:10px}",
+	));
+	let body = d.body();
+	let r = el(&mut d, body, Tag::Div, "r");
+	el(&mut d, r, Tag::Div, "l");
+	let c = el(&mut d, r, Tag::Div, "c");
+	let p = el(&mut d, c, Tag::Div, "p");
+	let opts: Vec<_> = (0..4)
+		.map(|_| {
+			let o = el(&mut d, p, Tag::Div, "o");
+			el(&mut d, o, Tag::I, "");
+			o
+		})
+		.collect();
+	d.flush();
+	assert_eq!(
+		rect(&d, c),
+		gfx::Rect::new(16.0, 45.0, 568.0, 126.0),
+		"fit to the column, all lines"
+	);
+	assert_eq!(rect(&d, p), rect(&d, c));
+	assert_eq!(rect(&d, opts[2]), gfx::Rect::new(16.0, 111.0, 281.0, 60.0), "two to a line");
+	assert_eq!(rect(&d, r).h, 13.0 + 20.0 + 12.0 + 126.0 + 14.0);
+}
+
+/// A fit-content wrapping row with padding (an item of a column that keeps
+/// its items' widths) takes the whole space once it wraps: its border box,
+/// not its content box, fills the space.
+#[test]
+fn a_wrapped_fit_content_row_fills_the_space_with_its_border_box() {
+	let mut d = doc(
+		".r{display:flex;flex-direction:column;align-items:flex-start;width:600px}.w{display:flex;\
+		 flex-wrap:wrap;padding:0 10px}.i{width:200px;height:10px;flex:none}",
+	);
+	let body = d.body();
+	let r = el(&mut d, body, Tag::Div, "r");
+	let w = el(&mut d, r, Tag::Div, "w");
+	for _ in 0..5 {
+		el(&mut d, w, Tag::Div, "i");
+	}
+	d.flush();
+	assert_eq!(rect(&d, w), gfx::Rect::new(0.0, 0.0, 600.0, 30.0), "two to a line in 580");
+}
+
+/// The dock palette: a bottom-anchored card, a column of a head, a list
+/// scrolling at its `max-height` and a foot. Only the list's clamped height
+/// counts toward the card's, however long its content: a flex item's
+/// contribution is its flex base size clamped by its max main size.
+#[test]
+fn a_max_height_scroller_contributes_its_clamped_height_to_an_auto_height_column() {
+	let mut d = doc(concat!(
+		".c{position:absolute;bottom:0;width:400px;display:flex;flex-direction:column;overflow:\
+		 hidden}.h{height:30px;flex:none}.f{height:34px;flex:none}",
+		".l{flex:0 1 auto;min-height:0;max-height:420px;overflow-y:auto;padding:6px 8px 8px}",
+		".t{height:5000px}.c.flow{position:static}",
+		".row{position:absolute;top:0;display:flex;align-items:flex-start;height:600px}",
+	));
+	let body = d.body();
+	let card = |d: &mut Document| {
+		let c = el(d, body, Tag::Div, "c");
+		el(d, c, Tag::Div, "h");
+		let l = el(d, c, Tag::Div, "l");
+		el(d, c, Tag::Div, "f");
+		(c, l)
+	};
+	let (plain, plain_list) = card(&mut d);
+	el(&mut d, plain_list, Tag::Div, "t");
+	let (virt, virt_list) = card(&mut d);
+	d.set_uniform_items(virt_list, 180, 44.0);
+	// In flow the column's height is its max-content size: the scroller
+	// contributes its clamped flex base size there too.
+	let (flow, flow_list) = card(&mut d);
+	d.add_class(flow, "flow");
+	d.set_uniform_items(flow_list, 180, 44.0);
+	// As an item of a row that keeps its items' heights, the column is sized
+	// against definite space: the same contribution.
+	let row = el(&mut d, body, Tag::Div, "row");
+	d.append(row, flow);
+	d.flush();
+	for (c, l) in [(plain, plain_list), (virt, virt_list)] {
+		assert_eq!(rect(&d, c), gfx::Rect::new(0.0, 600.0 - 484.0, 400.0, 484.0));
+		assert_eq!(rect(&d, l), gfx::Rect::new(0.0, 600.0 - 454.0, 400.0, 420.0));
+	}
+	assert_eq!(rect(&d, flow), gfx::Rect::new(0.0, 0.0, 400.0, 484.0));
+	assert_eq!(rect(&d, flow_list), gfx::Rect::new(0.0, 30.0, 400.0, 420.0));
+}
+
+/// `contain: inline-size` sizes a box's inline axis as if empty: its long
+/// text adds nothing to a shrink-to-fit parent's width, and lays out inside
+/// the width the box gets.
+#[test]
+fn inline_size_containment_contributes_no_content_width() {
+	let mut d = doc(
+		".p{display:inline-block}.w{width:30px;height:10px}.c{contain:inline-size;padding:0 \
+		 2px;white-space:nowrap}.f{float:left}",
+	);
+	let body = d.body();
+	let p = el(&mut d, body, Tag::Div, "p");
+	el(&mut d, p, Tag::Div, "w");
+	let c = el(&mut d, p, Tag::Div, "c");
+	d.append_text(c, "a caption far wider than the thirty pixels beside it");
+	let f = el(&mut d, body, Tag::Div, "f c");
+	d.append_text(f, "floated caption");
+	d.flush();
+	assert_eq!(rect(&d, p).w, 30.0, "only the sized sibling counts");
+	assert_eq!(rect(&d, c).w, 30.0, "the contained box stretches to its parent");
+	assert!(rect(&d, c).h > 0.0, "its block size still follows content");
+	assert_eq!(rect(&d, f).w, 4.0, "a contained float shrinks to its padding");
+}
+
+/// `contain: size` also sizes the block axis as if empty.
+#[test]
+fn size_containment_ignores_content_height() {
+	let mut d = doc(".c{contain:size;padding:3px}.t{height:50px}");
+	let body = d.body();
+	let c = el(&mut d, body, Tag::Div, "c");
+	el(&mut d, c, Tag::Div, "t");
+	d.flush();
+	assert_eq!(rect(&d, c).h, 6.0);
+	assert_eq!(rect(&d, c).w, 800.0);
 }

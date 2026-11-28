@@ -47,7 +47,7 @@ impl BoxBridge {
 		}
 		let vertical = axis == BridgeAxis::Vertical;
 		let [(a, ar), (b, br)] = [first, second].map(|(r, radii)| {
-			let radii = radii.clamped(&r);
+			let radii = radii.clamped(&r).round_equivalent();
 			if vertical {
 				(r, [radii.bl, radii.br, radii.tl, radii.tr])
 			} else {
@@ -292,7 +292,13 @@ mod tests {
 	#[test]
 	fn a_small_offset_meets_an_elliptical_corner_without_a_bulge() {
 		let corner = Vec2::new(18.0, 12.0);
-		let radii = Radii { tl: corner, tr: corner, br: corner, bl: corner };
+		let radii = Radii {
+			tl:       corner,
+			tr:       corner,
+			br:       corner,
+			bl:       corner,
+			exponent: 2.0,
+		};
 		let a = (Rect::new(4.0, 0.0, 92.0, 40.0), radii);
 		let b = (Rect::new(0.0, 44.0, 100.0, 40.0), radii);
 		let bridge = BoxBridge::new(a, b, BridgeAxis::Vertical, 16.0, 8.0).unwrap();

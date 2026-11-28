@@ -35,10 +35,11 @@ fn radii_for(i: u32, base: f32) -> Radii {
 		0 => Radii::all(base),
 		1 => Radii::ZERO,
 		2 => Radii {
-			tl: Vec2::new(base, base * 0.5),
-			tr: Vec2::new(base * 0.3, base),
-			br: Vec2::ZERO,
-			bl: Vec2::new(base, base),
+			tl:       Vec2::new(base, base * 0.5),
+			tr:       Vec2::new(base * 0.3, base),
+			br:       Vec2::ZERO,
+			bl:       Vec2::new(base, base),
+			exponent: 2.0,
 		},
 		_ => Radii::all(base * 3.0),
 	}

@@ -656,6 +656,9 @@ pub struct Rendered {
 	pub(crate) stamped:       bool,
 	/// A canvas could not write all of its frame streams.
 	pub(crate) upload_failed: bool,
+	/// The sense rows these canvases and the frame's own wrote, read back
+	/// once [`Self::submit`] submitted them ([`crate::sense`]).
+	pub(crate) senses:        Vec<crate::sense::SenseBatch>,
 }
 
 /// Where the serial recorders of a frame encode their passes.
@@ -698,9 +701,15 @@ impl Rendered {
 		commands: gpu::Commands,
 		present: Option<gpu::Drawable>,
 	) {
-		let Self { closed, open, .. } = self;
+		let Self { closed, open, senses, .. } = self;
 		let _span = tracing::trace_span!("submit_passes", present = present.is_some()).entered();
 		device.submit(closed.into_iter().chain(open).chain([commands]), present);
+		#[cfg(native)]
+		if !senses.is_empty() {
+			crate::sense::read_back(device, senses);
+		}
+		#[cfg(wasm)]
+		drop(senses);
 	}
 
 	/// The recorder the frame's own canvas records into after the fragment

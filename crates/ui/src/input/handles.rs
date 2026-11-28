@@ -283,7 +283,7 @@ fn shape(look: SelectionHandles, end: End, start: bool) -> Option<Shape> {
 			Some(Shape {
 				bar:    None,
 				body:   gfx::Rect::new(left, bottom, DROP * 2.0, DROP * 2.0),
-				radii:  gfx::Radii { tl, tr, br: round, bl: round },
+				radii:  gfx::Radii { tl, tr, br: round, bl: round, exponent: 2.0 },
 				target: gfx::Rect::new(cx - TARGET * 0.5, cy - TARGET * 0.5, TARGET, TARGET),
 			})
 		},

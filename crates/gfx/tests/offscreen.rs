@@ -475,10 +475,11 @@ fn outline_strips_match_full_quads_at_edges_and_seams() {
 	let draw = |s: &mut Scene| {
 		let rect = Rect::new(9.25, 10.5, 84.5, 54.75);
 		let radii = Radii {
-			tl: Vec2::new(18.0, 8.0),
-			tr: Vec2::new(5.0, 12.0),
-			br: Vec2::new(16.0, 6.0),
-			bl: Vec2::new(2.0, 15.0),
+			tl:       Vec2::new(18.0, 8.0),
+			tr:       Vec2::new(5.0, 12.0),
+			br:       Vec2::new(16.0, 6.0),
+			bl:       Vec2::new(2.0, 15.0),
+			exponent: 2.0,
 		};
 		let shadow = Shadow {
 			offset: Vec2::new(5.5, -3.25),

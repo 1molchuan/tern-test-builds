@@ -1,4 +1,6 @@
-//! The power-off: the window's last frame switches off like a CRT.
+//! The power-off: the window's last frame fades out, shrinking a touch and
+//! softening into a blur ([`quiet`]), or, with the CRT power-off setting on,
+//! switches off like a CRT.
 //!
 //! It plays when the session showing closes or the daemon goes away. The
 //! picture collapses about the middle into a band that washes out to white
@@ -42,7 +44,8 @@ use super::Tern;
 /// follow-up renders).
 pub fn hold(app: &mut Tern) -> bool {
 	if std::mem::take(&mut app.session.power_off) {
-		screen::play_then(&mut app.ui, effect(), Tern::render);
+		let played = chosen(app);
+		screen::play_then(&mut app.ui, played, Tern::render);
 	}
 	screen::capture_pending(&app.ui)
 }
@@ -59,9 +62,9 @@ pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	app.session.close_space(space);
 	app.render();
 	let played = if app.ui.reduced_motion {
-		ScreenTransition::Fade
+		chosen(app).reduced()
 	} else {
-		effect()
+		chosen(app)
 	};
 	Settle::After(played.duration() * f64::from(progress.0) / 1000.0)
 }
@@ -79,6 +82,45 @@ pub const DOT: f32 = 0.65;
 /// How dark the window around the beam gets: enough for the line to glow
 /// over a light theme.
 const DIM: f32 = 0.85;
+
+/// The power-off the settings ask for: the CRT when it is turned on, else
+/// the quiet exit.
+fn chosen(app: &Tern) -> ScreenTransition {
+	if app.session.settings.crt_power_off {
+		effect()
+	} else {
+		quiet()
+	}
+}
+
+/// How long the quiet exit plays, in ms of document time.
+pub const QUIET_DURATION: f64 = 220.0;
+
+/// The quiet exit's final blur sigma, logical px.
+pub const QUIET_BLUR: f32 = 4.0;
+
+/// The default exit: the last frame shrinks to 98% about its middle and
+/// blurs toward [`QUIET_BLUR`] as it fades, on `--out`, through the same
+/// filter with no wash, halo or dim.
+pub fn quiet() -> ScreenTransition {
+	ScreenTransition::Filter(FilterTransition {
+		kind:     filter(),
+		duration: QUIET_DURATION,
+		params:   quiet_params,
+	})
+}
+
+/// The params of [`quiet`] at `progress`.
+fn quiet_params(progress: f32, _seed: u32) -> SmallVec<[[f32; 4]; 4]> {
+	let t = progress.clamp(0.0, 1.0);
+	// `--out`, close to a cubic ease-out; the old frame is gone by 60% of
+	// the run, so it never sits over what comes in.
+	let e = 1.0 - (1.0 - t).powi(3);
+	let size = 1.0 - 0.02 * e;
+	let alpha = (1.0 - (t / 0.6).min(1.0)).powi(2);
+	Beam { width: size, height: size, white: 0.0, alpha, glow: 0.0, dim: 0.0, blur: QUIET_BLUR * e }
+		.params()
+}
 
 /// The power-off as a screen transition.
 pub fn effect() -> ScreenTransition {
@@ -122,6 +164,9 @@ pub struct Beam {
 	pub glow:   f32,
 	/// Opacity of the black laid over the window around the picture, 0–1.
 	pub dim:    f32,
+	/// Gaussian blur sigma of the picture, logical px (the quiet exit's;
+	/// the CRT keeps it sharp).
+	pub blur:   f32,
 }
 
 impl Beam {
@@ -142,10 +187,19 @@ impl Beam {
 				alpha: 1.0,
 				glow: smoothstep(0.6, 1.0, u),
 				dim: DIM * (1.0 - height),
+				blur: 0.0,
 			}
 		} else if t < DOT {
 			let u = (t - LINE) / (DOT - LINE);
-			Self { width: settle(u), height: 0.0, white: 1.0, alpha: 1.0, glow: 1.0, dim: DIM }
+			Self {
+				width:  settle(u),
+				height: 0.0,
+				white:  1.0,
+				alpha:  1.0,
+				glow:   1.0,
+				dim:    DIM,
+				blur:   0.0,
+			}
 		} else {
 			let u = (t - DOT) / (1.0 - DOT);
 			let fade = (1.0 - u) * (1.0 - u);
@@ -156,13 +210,16 @@ impl Beam {
 				alpha:  fade,
 				glow:   fade,
 				dim:    DIM * fade,
+				blur:   0.0,
 			}
 		}
 	}
 
 	/// [`filter`]'s params drawing this beam (`power_off.wgsl` reads them).
 	pub fn params(self) -> SmallVec<[[f32; 4]; 4]> {
-		smallvec![[self.width, self.height, self.white, self.alpha], [self.glow, self.dim, 0.0, 0.0]]
+		smallvec![[self.width, self.height, self.white, self.alpha], [
+			self.glow, self.dim, self.blur, 0.0
+		]]
 	}
 }
 
@@ -227,8 +284,15 @@ mod tests {
 
 	#[test]
 	fn starts_as_the_captured_frame_and_ends_with_nothing_left() {
-		let whole =
-			Beam { width: 1.0, height: 1.0, white: 0.0, alpha: 1.0, glow: 0.0, dim: 0.0 };
+		let whole = Beam {
+			width:  1.0,
+			height: 1.0,
+			white:  0.0,
+			alpha:  1.0,
+			glow:   0.0,
+			dim:    0.0,
+			blur:   0.0,
+		};
 		assert_eq!(Beam::at(0.0), whole);
 		let end = Beam::at(1.0);
 		assert_eq!((end.alpha, end.glow, end.dim), (0.0, 0.0, 0.0), "{end:?}");
@@ -244,6 +308,15 @@ mod tests {
 		assert_eq!((line.width, line.height, line.white), (1.0, 0.0, 1.0));
 		let dot = Beam::at(DOT);
 		assert_eq!((dot.width, dot.height, dot.alpha), (0.0, 0.0, 1.0));
+	}
+
+	#[test]
+	fn the_quiet_exit_blurs_in_as_it_fades_and_the_crt_stays_sharp() {
+		let at = |t: f32| quiet_params(t, 0)[1][2];
+		assert_eq!(at(0.0), 0.0, "starts sharp");
+		assert!((at(1.0) - QUIET_BLUR).abs() < 1e-4, "ends at the full blur");
+		assert!(at(0.3) > 0.0 && at(0.3) < at(0.6), "ramps up");
+		assert!(timeline().all(|(_, b)| b.blur == 0.0), "the CRT never blurs");
 	}
 
 	#[test]

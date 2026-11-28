@@ -474,6 +474,12 @@ impl Fragments {
 			drop(views);
 			self.republish(&level);
 		}
+		// The fragment canvases' sense rows go out with their passes.
+		for id in &out.planned {
+			if let Some(f) = self.map.get_mut(id) {
+				out.senses.extend(f.canvas.take_senses());
+			}
+		}
 		out.views = Some(self.views.clone());
 		out
 	}

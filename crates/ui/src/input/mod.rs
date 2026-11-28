@@ -103,7 +103,7 @@ mod kinetic;
 mod momentum;
 mod pointer;
 mod region;
-mod scroll;
+pub(crate) mod scroll;
 mod scrollbar;
 mod select;
 mod shortcut;

@@ -384,6 +384,11 @@ pub struct ComputedStyle {
 	/// computed length): a resize re-cascades the element
 	/// ([`viewport_changed`]).
 	pub reads_viewport: bool,
+	/// Some declared value picked a `light-dark()` branch (directly or
+	/// through `var()`): it computes differently under the other color
+	/// scheme. An element without one takes an inherited `color-scheme`
+	/// change as a copy instead of a cascade ([`spares`]).
+	pub reads_scheme:   bool,
 }
 
 impl Default for ComputedStyle {
@@ -404,6 +409,7 @@ fn initial_now() -> Rc<ComputedStyle> {
 		values:         Values::from_fn(groups::initial_value),
 		vars:           Rc::default(),
 		reads_viewport: false,
+		reads_scheme:   false,
 	})
 }
 
@@ -442,7 +448,7 @@ impl ComputedStyle {
 
 	/// This style with the inherited longhands in `changed` taken from
 	/// `parent`'s: what an element declaring none of them computes after
-	/// its parent's changed ([`adopts`]); `None` when it has them already.
+	/// its parent's changed ([`spares`]); `None` when it has them already.
 	fn adopting(&self, parent: &Self, changed: &Longhands) -> Option<Self> {
 		let mut out: Option<Self> = None;
 		for_each_longhand(changed, |p| {
@@ -476,6 +482,21 @@ impl ComputedStyle {
 	/// Whether the value is keyword `k`.
 	pub fn is(&self, p: Property, k: Keyword) -> bool {
 		self.keyword(p) == Some(k)
+	}
+
+	/// Whether `contain` turns on containment type `k` (`size`,
+	/// `inline-size`, `layout`, `style` or `paint`), `strict` and `content`
+	/// expanded; `size` implies `inline-size`.
+	pub fn contains(&self, k: Keyword) -> bool {
+		use Keyword as K;
+		match self.get(Property::Contain) {
+			Value::Keyword(K::Strict) => true,
+			Value::Keyword(K::Content) => matches!(k, K::Layout | K::Style | K::Paint),
+			Value::Keywords(list) => {
+				list.contains(&k) || (k == K::InlineSize && list.contains(&K::Size))
+			},
+			_ => false,
+		}
 	}
 
 	/// The color scheme the element's `light-dark()` colors took (its
@@ -623,9 +644,9 @@ impl VarColor {
 	}
 }
 
-/// Cache key of `::selection` styles: the matched rules and the custom
-/// properties in scope.
-type SelectionKey = (SmallVec<[usize; 2]>, usize);
+/// Cache key of `::selection` styles: the matched rules, the custom
+/// properties in scope and whether the host's scheme is dark.
+type SelectionKey = (SmallVec<[usize; 2]>, usize, bool);
 
 /// Smallest `::selection` cache size that sweeps entries whose vars went.
 const SELECTION_PRUNE_MIN: usize = 64;
@@ -855,7 +876,7 @@ struct Pass {
 	/// The parent's inheritance-relevant values changed.
 	recascade:      bool,
 	/// With `recascade`, the parent's changed longhands when a child whose
-	/// own declarations do not read them keeps its style ([`keeps_style`]).
+	/// own declarations do not read them keeps its style ([`spares`]).
 	prune:          Option<Longhands>,
 	/// The parent's custom properties that changed: a child keeping its
 	/// values takes the new ones ([`revar`]).
@@ -948,11 +969,20 @@ fn for_each_longhand(set: &Longhands, mut f: impl FnMut(Property)) {
 
 /// Inherited longhands whose computed value, undeclared, is the parent's,
 /// and that no other value's computation reads: a parent's change of these
-/// alone reaches children declaring none of them as a copy ([`adopts`]).
-/// They are the ones toggled at runtime on whole subtrees (a disabled
-/// panel, a passive card, a grab cursor).
-const INDEPENDENT: [Property; 3] =
-	[Property::Cursor, Property::PointerEvents, Property::Visibility];
+/// reaches children declaring none of them as a copy ([`spares`]). They are
+/// the ones toggled at runtime on whole subtrees (a disabled panel, a
+/// passive card, a grab cursor) and the ones a theme flip changes on the
+/// root: `color` (`currentcolor` stays a keyword in every other computed
+/// value; only `color: currentcolor` reads the parent's, and that declares
+/// `color`) and `color-scheme` (read by `light-dark()`, so adoptable only
+/// where nothing picked one: [`ComputedStyle::reads_scheme`]).
+const ADOPTABLE: [Property; 5] = [
+	Property::Cursor,
+	Property::PointerEvents,
+	Property::Visibility,
+	Property::Color,
+	Property::ColorScheme,
+];
 
 /// What a restyle of one node changed.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1895,6 +1925,7 @@ const PRESENTATION: &[(&str, Property)] = &[
 	("font-weight", Property::FontWeight),
 	("font-style", Property::FontStyle),
 	("letter-spacing", Property::LetterSpacing),
+	("word-spacing", Property::WordSpacing),
 	("filter", Property::Filter),
 	("pointer-events", Property::PointerEvents),
 	("cursor", Property::Cursor),
@@ -2340,24 +2371,25 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			|| cascade_dirty
 			|| flags.contains(Dirty::STYLE));
 	// A change of the parent's inherited values leaves alone a child whose
-	// own declarations do not read the changed ones. When only custom
-	// properties changed (`changed` all zeros), no longhand changed, so
-	// `keeps_style` trivially holds without walking the element's declarations.
-	let keep = pass.recascade
-		&& clean
-		&& pass
-			.prune
-			.is_some_and(|changed| changed == [0; WORDS] || keeps_style(doc, node, &changed));
-	// A child declaring none of the changed ones, all independent, takes
-	// them over as they are ([`adopts`]).
-	let adopt = pass.recascade
-		&& clean
-		&& !keep
-		&& pass.vars.is_empty()
-		&& pass
-			.prune
-			.is_some_and(|changed| adopts(doc, node, &changed));
-	let recascade = pass.recascade && !keep && !adopt;
+	// own declarations do not read the changed ones, and copies over the
+	// changed ones it only inherits ([`spares`]). When only custom
+	// properties changed (`changed` all zeros), no longhand changed, so it
+	// is spared without walking the element's declarations.
+	let spared = if pass.recascade && clean {
+		pass.prune.and_then(|changed| {
+			if changed == [0; WORDS] {
+				Some([0; WORDS])
+			} else {
+				spares(doc, node, &changed)
+			}
+		})
+	} else {
+		None
+	};
+	let keep = spared.is_some();
+	// The changed inherited longhands it takes over as they are.
+	let adopt = spared.filter(|adopted| *adopted != [0; WORDS]);
+	let recascade = pass.recascade && !keep;
 	// A kept style still takes the parent's changed custom properties.
 	let revar = keep && !pass.vars.is_empty();
 	if !(pass.force
@@ -2366,7 +2398,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		|| resibling_below
 		|| subject
 		|| recascade
-		|| adopt
+		|| adopt.is_some()
 		|| revar
 		|| style_dirty
 		|| animated
@@ -2510,9 +2542,11 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			}
 		}
 	}
-	if adopt && let (Some(changed), Some(parent)) = (pass.prune, parent) {
+	// After `revar` (which took the new custom properties), unless a
+	// declaration reads a changed one.
+	if !need_cascade && let (Some(adopted), Some(parent)) = (adopt, parent) {
 		let old = Rc::clone(&doc.nodes[node].style.base);
-		if let Some(new) = old.adopting(&doc.nodes[parent].style.computed, &changed) {
+		if let Some(new) = old.adopting(&doc.nodes[parent].style.computed, &adopted) {
 			base_changed = true;
 			let new = Rc::new(new);
 			anim::style_changed(doc, node, Some(&old), &new);
@@ -3322,6 +3356,7 @@ pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) {
 			}
 		});
 		effective.reads_viewport = base.reads_viewport;
+		effective.reads_scheme = base.reads_scheme;
 		cascade::apply_overlay(effective, n.anim.overlay(), doc.viewport);
 	}
 	for c in texts {
@@ -3546,7 +3581,7 @@ pub(crate) fn paint_only_animation(doc: &Document, node: NodeId) -> bool {
 /// values or the custom properties `vars` changed); and the changed
 /// longhands, unless `font-size` or `font-weight` changed: children's
 /// cascades read those beyond inheriting them (`em`, `bolder`), so no child
-/// may keep its style ([`keeps_style`]). A child keeping its style under
+/// may keep its style ([`spares`]). A child keeping its style under
 /// changed custom properties takes the new ones ([`revar`]). A `display`
 /// change (blockification) spares the children that declare only displays
 /// blockification keeps. When only the animation overlay changed,
@@ -3581,81 +3616,35 @@ fn diff(
 	(invalidation, inherit, prunable.then_some(changed))
 }
 
-/// Whether styled element `node`, its selector matches current, takes its
-/// parent's change in the `changed` longhands over as is
-/// ([`ComputedStyle::adopting`]) instead of running the cascade: every
-/// changed inherited longhand is [`INDEPENDENT`], `display` (which
-/// blockifies children) did not change, and the element's own declarations
-/// (element rules, inline style, presentational hints) set none of the
-/// changed longhands, not even through a shorthand, `all`, `inherit` or a
-/// `var()`: a changed longhand it does not declare only reaches it by
-/// inheritance.
-fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
-	let mut independent = true;
-	for_each_longhand(changed, |p| {
-		independent &= p != Property::Display && (!p.inherited() || INDEPENDENT.contains(&p));
-	});
-	if !independent {
-		return false;
-	}
-	let n = &doc.nodes[node];
-	let inline = n.inline.as_deref();
-	if inline.is_some_and(|i| i.slotted().any(|p| has_longhand(changed, p))) {
-		return false;
-	}
-	let hints = presentational_hints(n);
-	let declarations = n
-		.style
-		.cache
-		.matched
-		.iter()
-		.filter(|m| m.pseudo.is_none())
-		.flat_map(|m| m.rule.declarations().iter())
-		.chain(inline.map_or_default(InlineStyle::rest))
-		.chain(&hints);
-	for d in declarations {
-		let p = d.property;
-		match &d.value {
-			DeclValue::Custom { .. } => {},
-			_ if p == Property::All => return false,
-			_ => {
-				let longhands = if p.is_shorthand() {
-					p.longhands()
-				} else {
-					std::slice::from_ref(&p)
-				};
-				if longhands.iter().any(|&l| has_longhand(changed, l)) {
-					return false;
-				}
-			},
-		}
-	}
-	true
-}
-
-/// Whether styled element `node`, its selector matches current, computes the
-/// same style again after its parent's computed style changed in the
-/// `changed` longhands only (`font-size` and `font-weight` unchanged; changed
-/// custom properties are [`revar`]'s to check).
+/// Whether styled element `node`, its selector matches current, computes its
+/// style again without a cascade after its parent's computed style changed
+/// in the `changed` longhands only (`font-size` and `font-weight` unchanged;
+/// changed custom properties are [`revar`]'s to check): `Some` with the
+/// changed inherited longhands it takes over from the parent as they are
+/// ([`ComputedStyle::adopting`]; none: it keeps its values), `None` when a
+/// cascade is due.
 ///
-/// Its own declarations (element rules, inline style, presentational hints)
-/// must set every changed inherited longhand, and all of their declarations
-/// of changed longhands must not read the parent: no `inherit`, no `unset`
-/// of an inherited longhand, no `color: currentcolor`, no `all`, and no
-/// `var()` that substitutes to one of those or fails (`unset`). Then
-/// whichever declaration wins the cascade computes independently of the
-/// parent (`em` reads the element's own, unchanged font size; `var()` its
-/// own custom properties). The parent's `display` changing
-/// (whether its children are blockified flex or grid items) spares an
-/// element that declares `display`, only values blockification keeps
-/// (`block`, `flex`, `grid`, `none`, …).
-fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
+/// Each changed longhand is either declared or adopted:
+/// - Declared: the element's own declarations (element rules, inline style,
+///   presentational hints) set it, and none of their declarations of it reads
+///   the parent: no `inherit`, no `unset` of an inherited longhand, no `color:
+///   currentcolor`, no `all`, and no `var()` that substitutes to one of those
+///   or fails (`unset`). Then whichever declaration wins the cascade computes
+///   independently of the parent (`em` reads the element's own, unchanged font
+///   size; `var()` its own custom properties). The parent's `display` changing
+///   (whether its children are blockified flex or grid items) spares an element
+///   that declares `display`, only values blockification keeps (`block`,
+///   `flex`, `grid`, `none`, …).
+/// - Adopted: an inherited longhand in [`ADOPTABLE`] the element does not
+///   declare reaches it only by inheritance, and no other value's computation
+///   reads it, so it is a copy of the parent's. `color-scheme` is read by
+///   `light-dark()`: it is adoptable only by an element none of whose values
+///   picked one ([`ComputedStyle::reads_scheme`]), so a theme flip restyles the
+///   elements whose colors follow the scheme, not every element below the root.
+///
+/// A changed reset longhand the element does not declare does not reach it.
+fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands> {
 	let n = &doc.nodes[node];
-	// Any `light-dark()`, declared or reached through `var()`, follows the
-	// inherited scheme.
-	if has_longhand(changed, Property::ColorScheme) {
-		return false;
-	}
 	let hints = presentational_hints(n);
 	let vars = &n.style.base.vars;
 	let mut declared: Longhands = [0; WORDS];
@@ -3681,7 +3670,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 	if let Some(inline) = inline {
 		for p in inline.slotted().filter(|&p| has_longhand(changed, p)) {
 			if !record(p, inline.value(p).as_ref()) {
-				return false;
+				return None;
 			}
 		}
 	}
@@ -3698,7 +3687,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		let p = d.property;
 		match &d.value {
 			DeclValue::Custom { .. } => {},
-			_ if p == Property::All => return false,
+			_ if p == Property::All => return None,
 			DeclValue::Unresolved(raw) => {
 				let longhands = if p.is_shorthand() {
 					p.longhands()
@@ -3716,36 +3705,42 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 						.find(|(q, _)| *q == l)
 						.map(|(_, v)| v);
 					if !record(l, value) {
-						return false;
+						return None;
 					}
 				}
 			},
 			DeclValue::Value(_) if p.is_shorthand() || !has_longhand(changed, p) => {},
 			DeclValue::Value(value) => {
 				if !record(p, Some(value)) {
-					return false;
+					return None;
 				}
 			},
 		}
 	}
-	// Every changed inherited longhand is declared, and `display` if it
-	// changed (undeclared, its initial `inline` is blockified).
-	changed
-		.iter()
-		.zip(&declared)
-		.enumerate()
-		.all(|(word, (&c, &d))| {
-			let mut missing = c & !d;
-			while missing != 0 {
-				let bit = missing.trailing_zeros() as usize;
-				let p = Property::from_index(word * 64 + bit);
-				if p.inherited() || p == Property::Display {
-					return false;
-				}
-				missing &= missing - 1;
+	// Every changed inherited longhand is declared or adoptable, and
+	// `display` declared if it changed (undeclared, its initial `inline` is
+	// blockified).
+	let mut adopted: Longhands = [0; WORDS];
+	for (word, (&c, &d)) in changed.iter().zip(&declared).enumerate() {
+		let mut missing = c & !d;
+		while missing != 0 {
+			let bit = missing.trailing_zeros() as usize;
+			let p = Property::from_index(word * 64 + bit);
+			// Any `light-dark()`, declared or reached through `var()`, follows
+			// the inherited scheme.
+			if p == Property::Display
+				|| (p.inherited() && !ADOPTABLE.contains(&p))
+				|| (p == Property::ColorScheme && n.style.base.reads_scheme)
+			{
+				return None;
 			}
-			true
-		})
+			if p.inherited() {
+				adopted[word] |= 1 << bit;
+			}
+			missing &= missing - 1;
+		}
+	}
+	Some(adopted)
 }
 
 /// Whether children of a box with this style are flex or grid items.
@@ -3767,7 +3762,7 @@ enum Revar {
 }
 
 /// Element `node`'s kept values (its parent's change spared them,
-/// [`keeps_style`]) under the parent's changed custom properties `parent`:
+/// [`spares`]) under the parent's changed custom properties `parent`:
 /// recomputes only its own variables, then checks that none of its
 /// declarations (pseudo-elements' included) reads a changed one.
 fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
@@ -3829,8 +3824,12 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 	if reads {
 		return Revar::Cascade;
 	}
-	let style =
-		ComputedStyle { values: base.values.clone(), vars, reads_viewport: base.reads_viewport };
+	let style = ComputedStyle {
+		values: base.values.clone(),
+		vars,
+		reads_viewport: base.reads_viewport,
+		reads_scheme: base.reads_scheme,
+	};
 	Revar::Swapped(Box::new(style), changed)
 }
 
@@ -3971,14 +3970,18 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 				.map(|m| Rc::as_ptr(&m.rule).addr())
 				.collect(),
 			Rc::as_ptr(&host.vars).addr(),
+			host.scheme() == css::Scheme::Dark,
 		);
 		let cached = styles
 			.selection_cache
 			.get(&key)
 			.map(|(_, style)| Rc::clone(style));
 		cached.or_else(|| {
+			// The originating element's vars and `color-scheme`, so
+			// `light-dark()` picks by the host's used scheme.
 			let mut parent = (*styles.initial).clone();
 			parent.vars = Rc::clone(&host.vars);
+			parent.set(Property::ColorScheme, host.get(Property::ColorScheme).clone());
 			let mut style = run(PseudoElement::Selection, &parent, false, None);
 			let sets_color = selection_rules
 				.iter()
@@ -4223,6 +4226,7 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 		),
 		unsynthesized: 0,
 		letter_spacing: style.px_opt(Property::LetterSpacing, 0.0).unwrap_or(0.0),
+		word_spacing: style.px_opt(Property::WordSpacing, 0.0).unwrap_or(0.0),
 		tabular_nums,
 		line_height,
 		transform: match style.keyword(Property::TextTransform) {
@@ -4230,6 +4234,13 @@ pub fn text_style(style: &ComputedStyle) -> text::TextStyle {
 			Some(Keyword::Lowercase) => text::TextTransform::Lowercase,
 			Some(Keyword::Capitalize) => text::TextTransform::Capitalize,
 			_ => text::TextTransform::None,
+		},
+		nowrap: matches!(white_space(style), text::WhiteSpace::NoWrap | text::WhiteSpace::Pre),
+		emoji: match style.keyword(Property::FontVariantEmoji) {
+			Some(Keyword::Text) => text::EmojiVariant::Text,
+			Some(Keyword::Emoji) => text::EmojiVariant::Emoji,
+			Some(Keyword::Unicode) => text::EmojiVariant::Unicode,
+			_ => text::EmojiVariant::Normal,
 		},
 	}
 }
@@ -4341,9 +4352,12 @@ pub fn white_space(style: &ComputedStyle) -> text::WhiteSpace {
 /// Paragraph settings of a block container.
 ///
 /// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
-/// `text-overflow`, `line-clamp`, `text-align`, `tab-size` and `text-fit`.
-/// `ellipsis` mirrors `text-overflow: ellipsis`; layout applies it only
-/// where it is effective (overflow clipped, no wrapping).
+/// `text-overflow`, `-stencil-ellipsis-at`, `line-clamp`, `text-align`,
+/// `tab-size` and `text-fit`. `ellipsis` mirrors `text-overflow: ellipsis`;
+/// layout applies it only where it is effective (overflow clipped, no
+/// wrapping). `-stencil-ellipsis-at: end | middle | path` (initial `end`,
+/// not inherited) says where it cuts: after the start, between both ends,
+/// or between `/` / `\` path segments keeping the leaf ([`text::EllipsisAt`]).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 	let break_anywhere =
 		matches!(style.keyword(Property::OverflowWrap), Some(Keyword::BreakWord | Keyword::Anywhere))
@@ -4370,6 +4384,11 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		},
 		break_anywhere,
 		ellipsis: style.is(Property::TextOverflow, Keyword::Ellipsis),
+		ellipsis_at: match style.keyword(Property::StencilEllipsisAt) {
+			Some(Keyword::Middle) => text::EllipsisAt::Middle,
+			Some(Keyword::Path) => text::EllipsisAt::Path,
+			_ => text::EllipsisAt::End,
+		},
 		line_clamp: match style.get(Property::LineClamp) {
 			Value::Integer(n) => u32::try_from(*n).ok(),
 			_ => None,

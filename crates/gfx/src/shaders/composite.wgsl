@@ -115,7 +115,7 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	// composite), so clipped layers take the general path there.
 	if mode == 0u && c.shape.z == 0.0 && c.params.w < 0.5 && (!SHAPE_CLIPS || c.params.z < 0.0) {
 		let color = textureSampleLevel(tex, lin, (lp - c.src.xy) / c.src.zw * c.extra.xy, 0.0);
-		var cov = edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0)) / px);
+		var cov = edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0), 2.0) / px);
 		if !SHAPE_CLIPS && c.params.z >= 0.0 {
 			cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 		}
@@ -130,7 +130,7 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	// one, not zero. The raster footprint includes fractional geometry-edge
 	// texels; reusing geometric bounds here would leave unmasked fringes.
 	// Source edge coverage and composite coverage are distinct.
-	let source_cov = select(edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0)) / px), 1.0, backdrop);
+	let source_cov = select(edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0), 2.0) / px), 1.0, backdrop);
 	var cov = select(source_cov, 1.0, mode == 2u);
 	if SHAPE_CLIPS && c.shape.z < 0.0 {
 		cov *= edge_cov(shape_sample(u32(c.sr0.x), ep).z / px);
@@ -138,7 +138,7 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 			cov *= clip_cov_at_scale(u32(c.sr0.y), ep, 1.0 / px);
 		}
 	} else if c.shape.z > 0.0 {
-		cov *= edge_cov(rrect_sd(ep, c.shape, c.sr0, c.sr1) / px);
+		cov *= edge_cov(rrect_sd(ep, c.shape, c.sr0, c.sr1, 2.0) / px);
 	}
 	if c.params.z >= 0.0 {
 		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);

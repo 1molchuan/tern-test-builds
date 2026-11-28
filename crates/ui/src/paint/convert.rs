@@ -1,5 +1,49 @@
 //! Conversions from computed CSS values to [`gfx`] primitives: colors, corner
 //! radii, shadows, filters, blend modes and overflow/visibility predicates.
+//!
+//! `corner-shape: round | squircle | continuous | superellipse(<number>)`
+//! (not inherited, initial `round`, discrete; one shape for all four
+//! corners) sets the curve of every rounded corner of a box ([`radii`]): its
+//! background, border, box shadows, outline, overflow clip, backdrop-filter
+//! clip and hit testing all follow it. `superellipse(K)` draws the CSS
+//! Borders 4 superellipse of exponent `2^K` within each corner's radii (K
+//! below 1 draws `round`; the renderer caps the exponent at 8, K = 3);
+//! `squircle` is `superellipse(2)`. `continuous` is Apple's continuous
+//! corner for the given radius: the same 45° point as a circular corner, its
+//! curvature spread along ≈1.53 r of each edge ([`gfx::Radii::continuous`]),
+//! easing back to `round` as the radius nears half the box, so a capsule
+//! stays a capsule. Borders, outlines and spread shadows offset such a
+//! corner keeping its 45° point the offset away ([`gfx::Radii::inset`]).
+//!
+//! `clip-path: inset(… round …)` corners take the element's `corner-shape`
+//! too ([`corner_shape`]).
+//!
+//! ```css
+//! *, *::before, *::after { corner-shape: continuous; }
+//! .badge { border-radius: 6px; corner-shape: superellipse(2.5); }
+//! ```
+//!
+//! `-stencil-rim: none | <image>` with `-stencil-rim-width: hairline |
+//! <length>` (neither inherited; initial `none` and `hairline`, exactly one
+//! device pixel at the raster scale) paints the image in the band just
+//! inside the border edge, as wide as the rim width, above everything the
+//! element paints: its background, border and content, its in-flow
+//! children and the positioned descendants it orders over its content, as
+//! its overlay scrollbar does ([`super::order`]). The band follows
+//! `border-radius` and `corner-shape` (its inner edge is the border edge
+//! inset like a border's, [`gfx::Radii::inset`]); the image is laid out
+//! against the border box, so a vertical gradient lights the top edge,
+//! fades down the sides and catches the bottom. It paints with the element's
+//! opacity, transform and clips, never takes a hit, and paints nothing for
+//! `visibility: hidden`. Gradients and registered image functions paint;
+//! `url()` images do not. It is the edge light of floating glass:
+//!
+//! ```css
+//! .popover {
+//!   -stencil-rim: linear-gradient(180deg, white, rgb(255 255 255 / 30%) 140px,
+//!                                  rgb(255 255 255 / 55%));
+//! }
+//! ```
 
 use stencil_color::{Rgb8, Rgba};
 use stencil_math::Vec2;
@@ -43,8 +87,11 @@ fn average_colors(colors: impl Iterator<Item = Rgba>) -> Rgba {
 }
 
 /// Border radii of a `w`×`h` border box: percentages resolve against the box
-/// size (horizontal against the width, vertical against the height) and the
-/// result is clamped so adjacent corners never overlap.
+/// size (horizontal against the width, vertical against the height), the
+/// result is clamped so adjacent corners never overlap, then shaped by
+/// `corner-shape`.
+///
+/// See the module docs for `corner-shape`.
 pub fn radii(style: &ComputedStyle, w: f32, h: f32) -> gfx::Radii {
 	let cw = style.length_context(w);
 	let ch = style.length_context(h);
@@ -54,15 +101,45 @@ pub fn radii(style: &ComputedStyle, w: f32, h: f32) -> gfx::Radii {
 		_ => gfx::Vec2::ZERO,
 	};
 	let radii = gfx::Radii {
-		tl: corner(Property::BorderTopLeftRadius),
-		tr: corner(Property::BorderTopRightRadius),
-		br: corner(Property::BorderBottomRightRadius),
-		bl: corner(Property::BorderBottomLeftRadius),
+		tl:       corner(Property::BorderTopLeftRadius),
+		tr:       corner(Property::BorderTopRightRadius),
+		br:       corner(Property::BorderBottomRightRadius),
+		bl:       corner(Property::BorderBottomLeftRadius),
+		exponent: 2.0,
 	};
 	if radii.is_zero() {
 		return gfx::Radii::ZERO;
 	}
-	radii.clamped(&gfx::Rect::new(0.0, 0.0, w, h))
+	let radii = radii.clamped(&gfx::Rect::new(0.0, 0.0, w, h));
+	corner_shape(style, radii, gfx::Size::new(w, h))
+}
+
+/// `radii`, CSS-clamped to a box of `size`, shaped by `style`'s
+/// `corner-shape` (see the module docs).
+pub fn corner_shape(style: &ComputedStyle, radii: gfx::Radii, size: gfx::Size) -> gfx::Radii {
+	match style.get(Property::CornerShape) {
+		Value::Keyword(Keyword::Continuous) => radii.continuous(size),
+		Value::Keyword(Keyword::Squircle) => radii.with_exponent(4.0),
+		Value::Number(k) if *k > 1.0 => radii.with_exponent(k.exp2()),
+		_ => radii.with_exponent(2.0),
+	}
+}
+
+/// The `-stencil-rim` image of `style`, unless `none` (see the module docs).
+pub fn rim_image(style: &ComputedStyle) -> Option<&css::Image> {
+	match style.get(Property::StencilRim) {
+		Value::Images(list) => list.first().filter(|i| **i != css::Image::None),
+		_ => None,
+	}
+}
+
+/// The `-stencil-rim-width` of `style` in CSS px at `scale` texels per CSS
+/// px: `hairline` is one texel.
+pub fn rim_width(style: &ComputedStyle, scale: f32) -> f32 {
+	match style.get(Property::StencilRimWidth) {
+		Value::Length(l) => l.resolve(&style.length_context(0.0)).max(0.0),
+		_ => 1.0 / scale.max(f32::MIN_POSITIVE),
+	}
 }
 
 /// A `box-shadow` entry in px (`currentcolor` resolved against `style`).
@@ -281,9 +358,13 @@ const fn scrolls(k: Option<Keyword>) -> bool {
 	matches!(k, Some(Keyword::Auto | Keyword::Scroll))
 }
 
-/// Overflow clipping per axis `[x, y]`.
+/// Overflow clipping per axis `[x, y]`: `overflow` or `contain: paint`.
 pub fn overflow_clip(style: &ComputedStyle) -> [bool; 2] {
-	[clips(style.keyword(Property::OverflowX)), clips(style.keyword(Property::OverflowY))]
+	let paint = style.contains(Keyword::Paint);
+	[
+		paint || clips(style.keyword(Property::OverflowX)),
+		paint || clips(style.keyword(Property::OverflowY)),
+	]
 }
 
 /// Scrollable axes `[x, y]`.

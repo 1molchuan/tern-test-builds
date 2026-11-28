@@ -366,6 +366,19 @@ impl Figures {
 		}
 	}
 
+	/// [`settle_figures`]: waits for every drawing asked for and draws each
+	/// figure's shapes whole; whether any landed or any pen was drawing.
+	fn settle(&mut self) -> bool {
+		let landed = self.receive(true);
+		let mut drew = false;
+		for state in self.states.values() {
+			if let Some(pen) = state.borrow_mut().pen.as_mut() {
+				drew |= pen.finish();
+			}
+		}
+		landed || drew
+	}
+
 	/// Asks the worker for drawing `key`; `false` when it is gone.
 	fn send(&mut self, key: u64, source: Arc<str>, palette: Palette) -> bool {
 		if !self.pending.insert(key) {
@@ -386,11 +399,17 @@ impl Figures {
 	}
 }
 
-/// Blocks until every figure drawing requested so far is prepared. Returns
-/// whether any was pending: painting again then shows them (hosts call this
-/// before capturing a frame so every figure is in it).
+/// Blocks until every figure drawing requested so far is prepared, and draws
+/// every figure's shapes whole (its pen done).
+///
+/// A capture shows each figure as it settles, whatever frames painted it
+/// before (a headless settle paints as a window does, so a pen can be
+/// mid-shape, though a capture's time stands still). Returns whether any
+/// drawing was pending or any pen still drawing: painting again then shows
+/// them (hosts call this before capturing a frame so every figure is in it,
+/// whole).
 pub fn settle_figures() -> bool {
-	FIGURES.with_borrow_mut(|f| f.receive(true))
+	FIGURES.with_borrow_mut(Figures::settle)
 }
 
 /// Hash of `value` (figure keys).
@@ -799,5 +818,32 @@ mod tests {
 			pixels("Nowhere Sans, monospace") == pixels("monospace"),
 			"a later family still wins"
 		);
+	}
+
+	/// A streamed figure painted by frames before a capture (a headless
+	/// settle) can be mid-shape when the capture's time stands still: the
+	/// capture's settle draws it whole, and asks for one more paint only
+	/// while something changed.
+	#[test]
+	fn a_capture_settle_draws_a_streamed_figure_whole() {
+		const BARS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 10"><rect width="5" height="10"/><rect x="10" width="5" height="6"/><rect x="20" width="5" height="3"/></svg>"#;
+		let mut f = Figures::new();
+		let (mut st, key) = finished(BARS);
+		let palette = Palette::default();
+		st.partial = true;
+		st.pen = Some(Pen::new());
+		st.built = 0.0;
+		st.paints = [100.0, 90.0];
+		request(&mut st, &mut f, palette, 100.0);
+		assert!(f.receive(true));
+		request(&mut st, &mut f, palette, 100.0);
+		assert!(st.shown.as_ref().is_some_and(|(k, _)| *k == key));
+		let pen = st.pen.as_mut().expect("streamed");
+		assert!(pen.at(100.0).is_some(), "the shapes that landed draw on from the last paint");
+		let st = Rc::new(RefCell::new(st));
+		f.states.insert((NodeId::default(), 0), Rc::clone(&st));
+		assert!(f.settle(), "a pen was drawing: paint again");
+		assert_eq!(st.borrow_mut().pen.as_mut().and_then(|p| p.at(100.0)), None, "whole");
+		assert!(!f.settle(), "nothing more to show");
 	}
 }

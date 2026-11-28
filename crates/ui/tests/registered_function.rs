@@ -115,9 +115,10 @@ fn functions_and_kinds_registered_after_a_document_exists_paint_in_later_sheets(
 	assert_eq!(before.pixel(10, 10), Rgba8([0, 0, 255, 255]));
 
 	register_filter_fn(FilterFnDesc {
-		name:    "test-late-invert",
-		parse:   no_args,
-		to_gfx:  |_, _, out| {
+		name:     "test-late-invert",
+		parse:    no_args,
+		identity: None,
+		to_gfx:   |_, _, out| {
 			out.push(gfx::Filter::Custom {
 				kind:   *LATE_INVERT,
 				params: Vec::new().into(),
@@ -125,10 +126,10 @@ fn functions_and_kinds_registered_after_a_document_exists_paint_in_later_sheets(
 				shape:  None,
 			});
 		},
-		active:  None,
-		spatial: false,
-		reach:   None,
-		escapes: false,
+		active:   None,
+		spatial:  false,
+		reach:    None,
+		escapes:  false,
 	});
 	register_paint_source("test-late-red", |cx, _| {
 		cx.scene.fill(
@@ -244,13 +245,14 @@ fn layer_shapes_registered_after_a_document_exists_clip_in_registration_order() 
 #[test]
 fn registered_filters_convert_and_paint_sources_run_only_where_used() {
 	register_filter_fn(FilterFnDesc {
-		name:    "test-fade",
-		parse:   fade,
-		to_gfx:  fade_filter,
-		active:  None,
-		spatial: false,
-		reach:   None,
-		escapes: false,
+		name:     "test-fade",
+		parse:    fade,
+		identity: None,
+		to_gfx:   fade_filter,
+		active:   None,
+		spatial:  false,
+		reach:    None,
+		escapes:  false,
 	});
 	register_paint_source("test-red", red);
 	let Ok(gpu) = gfx::Gpu::new() else {

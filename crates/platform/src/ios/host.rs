@@ -301,6 +301,23 @@ impl Host {
 		self.controller.home_indicator()
 	}
 
+	/// Lets the view run under the status bar, up to the screen's top edge
+	/// (`false`, the default: it starts below). Running under it, the app
+	/// keeps its content out of the top [`Self::status_bar`] points; what it
+	/// paints there (a page background, a card that shrinks with the rest of
+	/// the view) shows behind the status bar instead of
+	/// [`Self::set_background`]'s color. Cheap when unchanged.
+	pub fn set_under_status_bar(&mut self, under: bool) {
+		self.controller.set_under_status_bar(under);
+	}
+
+	/// How far the status bar's area reaches down into the view, in points:
+	/// its safe-area inset while the view runs under it
+	/// ([`Self::set_under_status_bar`]), else 0.
+	pub fn status_bar(&self) -> f64 {
+		self.controller.status_bar()
+	}
+
 	/// Plain text on the general pasteboard.
 	pub fn clipboard_text(&self) -> Option<String> {
 		clipboard::text()

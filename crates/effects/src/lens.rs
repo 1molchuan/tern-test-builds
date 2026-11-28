@@ -63,6 +63,7 @@ static ID: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
 		name: "analytic-lens",
 		parse,
+		identity: Some(identity),
 		to_gfx,
 		active: Some(active),
 		spatial: true,
@@ -87,6 +88,17 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		Length::ZERO
 	};
 	Ok(vec![Value::Native(NativeValue::new(AnalyticLens { band, strength, pre_blur }))])
+}
+
+/// The other side's lens with no refraction and no pre-blur (its band
+/// kept).
+fn identity(other: &[Value]) -> Option<Vec<Value>> {
+	let lens = lens(other)?;
+	Some(vec![Value::Native(NativeValue::new(AnalyticLens {
+		band:     lens.band.clone(),
+		strength: [Length::ZERO, Length::ZERO, Length::ZERO],
+		pre_blur: Length::ZERO,
+	}))])
 }
 
 /// The lens `args` hold.

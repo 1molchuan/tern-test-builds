@@ -258,6 +258,13 @@ impl Path {
 		)
 	}
 
+	/// The box of the path's points, curve control points included: a
+	/// conservative bound of what a fill covers, in path units.
+	pub fn bounds(&self) -> Rect {
+		let b = self.0.path.bounds();
+		Rect::new(b.x(), b.y(), b.width(), b.height())
+	}
+
 	/// Selects smooth edge coverage (the default) or a hard winding test.
 	/// Curve geometry and its preparation cache remain shared.
 	pub const fn with_antialias(mut self, antialias: bool) -> Self {

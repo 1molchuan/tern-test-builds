@@ -78,26 +78,7 @@ pub fn run_file_observed<A: Harness>(
 			src: String::new(),
 			message,
 		})?;
-	if let Some(dir) = session.scene.sheets.clone() {
-		let reloads = control::reload_sheets(session.target().doc(), &dir);
-		let mut read = 0;
-		for reload in &reloads {
-			let Ok(errors) = &reload.outcome else {
-				continue;
-			};
-			read += 1;
-			for error in errors {
-				errln!(
-					"  css: {}:{}:{}: {}",
-					reload.file.display(),
-					error.line,
-					error.column,
-					error.message
-				);
-			}
-		}
-		outln!("  css: {read} sheet(s) read again from {}", dir.display());
-	}
+	session.reload_sheets();
 	let prelude = std::mem::take(&mut session.scene.prelude);
 	let mut failed = None;
 	for step in &prelude {

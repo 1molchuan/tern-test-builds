@@ -862,6 +862,72 @@ pub enum TransitionTarget {
 	Unknown(String),
 }
 
+/// One `animation-timeline` entry (Scroll-driven Animations 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Timeline {
+	/// `auto`: the document's timeline (time drives the animation).
+	Auto,
+	/// `none`: no timeline; the animation is inactive.
+	None,
+	/// `<dashed-ident>`: the scroll progress timeline an element declares
+	/// with `scroll-timeline-name` (visible to its descendants, and through
+	/// `timeline-scope` to an ancestor's subtree).
+	Named(String),
+	/// `scroll([<scroller>] [<axis>])`: an anonymous scroll progress
+	/// timeline.
+	Scroll(Scroller, ScrollAxis),
+}
+
+/// The scroll container of a `scroll()` timeline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Scroller {
+	/// `nearest`: the nearest ancestor scroll container.
+	#[default]
+	Nearest,
+	/// `root`: the document's root scroller.
+	Root,
+	/// `self`: the element itself.
+	Itself,
+}
+
+/// The axis a scroll progress timeline follows. The engine lays out
+/// horizontal writing only, where block is y and inline is x.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScrollAxis {
+	/// `block`.
+	#[default]
+	Block,
+	/// `inline`.
+	Inline,
+	/// `x`.
+	X,
+	/// `y`.
+	Y,
+}
+
+impl ScrollAxis {
+	/// The axis as an index into `[x, y]` vectors.
+	#[must_use]
+	pub const fn index(self) -> usize {
+		match self {
+			Self::Block | Self::Y => 1,
+			Self::Inline | Self::X => 0,
+		}
+	}
+
+	/// The axis a `scroll-timeline-axis` keyword names.
+	#[must_use]
+	pub const fn from_keyword(keyword: Keyword) -> Option<Self> {
+		match keyword {
+			Keyword::Block => Some(Self::Block),
+			Keyword::Inline => Some(Self::Inline),
+			Keyword::X => Some(Self::X),
+			Keyword::Y => Some(Self::Y),
+			_ => None,
+		}
+	}
+}
+
 /// A typed property value.
 ///
 /// The list payloads that appear in initial values (`Images` … `FontFamilies`)
@@ -925,6 +991,11 @@ pub enum Value {
 	AnimationNames(Rc<[Option<String>]>),
 	/// `animation-iteration-count` (`infinite` is `f32::INFINITY`).
 	IterationCounts(Rc<[f32]>),
+	/// `animation-timeline`.
+	Timelines(Rc<[Timeline]>),
+	/// `animation-range`: each entry's start and end scroll offsets
+	/// (`None` is `normal`: the scroll range's start or end).
+	Ranges(Rc<[[Option<Length>; 2]]>),
 	/// Grid track list.
 	GridTracks(Vec<TrackSize>),
 	/// A `grid-column` / `grid-row` placement: the start and end `<grid-line>`.
@@ -2619,10 +2690,10 @@ fn track_breadth(input: &mut Parser<'_>) -> PResult<TrackSize> {
 
 /// Parses a `<length-percentage>` that is not negative (a `calc()` is not
 /// checked).
-fn non_negative_length(input: &mut Parser<'_>) -> PResult<Length> {
+pub fn non_negative_length(input: &mut Parser<'_>) -> PResult<Length> {
 	let length = length(input, false)?;
 	if length.split().is_some_and(|(_, n)| n < 0.0) {
-		return invalid("a track size cannot be negative");
+		return invalid("length cannot be negative");
 	}
 	Ok(length)
 }

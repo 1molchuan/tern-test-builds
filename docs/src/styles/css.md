@@ -394,6 +394,7 @@ comma-separated list.
 | `visibility` | `visible` `hidden` `collapse` | `visible` | yes | no |
 | `zoom` | `normal` \| `<number>` \| `<percentage>` (≥ 0; `0` = `normal`) | `1` | yes | no |
 | `content-visibility` | `visible` `auto` `hidden` | `visible` | no | no |
+| `contain` | `none` \| `strict` \| `content` \| any of `size`/`inline-size` (one), `layout`, `style`, `paint` | `none` | no | no |
 | `contain-intrinsic-width` | `none` \| `<length>` \| `auto <length>` \| `auto none` | `none` | no | no |
 | `contain-intrinsic-height` | same as `contain-intrinsic-width` | `none` | no | no |
 
@@ -513,15 +514,18 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `text-decoration-line` | `none` \| any of `underline` `overline` `line-through` | `none` | no | no |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | `solid` | no | no |
 | `text-decoration-color` | `<color>` | `currentcolor` | no | yes |
+| `text-decoration-skip-ink` | `auto` `none` (`auto`: underlines break where glyph ink crosses them, descenders kept clear) | `auto` | yes | no |
 | `text-overflow` | `clip` `ellipsis` | `clip` | no | no |
+| `-stencil-ellipsis-at` | `end` `middle` `path` (where `text-overflow: ellipsis` cuts a line: after its start, between both ends, or between `/` and `\` path segments keeping the last one whole when it fits; `line-clamp` always cuts at the end) | `end` | no | no |
 | `line-clamp` | `none` \| `<integer>` ≥ 1 | `none` | no | no |
 | `white-space` | `normal` `nowrap` `pre` `pre-wrap` `pre-line` `break-spaces` | `normal` | yes | no |
 | `word-break` | `normal` `break-all` `keep-all` `break-word` | `normal` | yes | no |
 | `overflow-wrap` | `normal` `break-word` `anywhere` | `normal` | yes | no |
-| `text-wrap` | `wrap` `nowrap` `balance` `pretty` `stable` | `wrap` | yes | no |
+| `text-wrap` | `wrap` `nowrap` `balance` `pretty` `stable` (`balance` evens out up to six lines; under `overflow-wrap: anywhere` it also splits one long token evenly) | `wrap` | yes | no |
 | `text-fit` | (`none` `grow` `shrink`) [`consistent` \| `per-line` \| `per-line-all`]? `<percentage>`? (CSS Text 5: after wrapping, each line's text scales to fill the line box; the percentage caps growth or floors shrinking) | `none` | yes | no |
 | `text-transform` | `none` `uppercase` `lowercase` `capitalize` | `none` | yes | no |
 | `font-variant-numeric` | `normal` \| any of `tabular-nums` `proportional-nums` `lining-nums` `oldstyle-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero` | `normal` | yes | no |
+| `font-variant-emoji` | `normal` `text` `emoji` `unicode` (the presentation of emoji characters without a variation selector: `text` draws them as monochrome glyphs in `color`, preferring a face without color glyphs, as if VS15 followed; `emoji` draws them in color, as if VS16 followed, except ASCII digits, `#` and `*`; `normal` and `unicode` follow each character's Unicode default; VS15/VS16 in the text always win) | `normal` | yes | no |
 | `-webkit-font-smoothing` | `auto` `none` `antialiased` `subpixel-antialiased` | `auto` | yes | no |
 | `-stencil-text-snap` | `none` `pixel` | `none` | yes | no |
 | `-stencil-font-thicken` | `none` \| `<integer>` 0–255 (macOS: CoreGraphics font smoothing thickens strokes by that strength, 0 the lightest; over `-webkit-font-smoothing`) | `none` | yes | no |
@@ -532,6 +536,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `list-style-image` | `<image>` | `none` | yes | no |
 | `content` | `normal` `none` \| sequence of `<string>` and `attr(<name>)` | `normal` | no | no |
 | `caret-color` | `auto` \| `<color>` | `auto` | yes | yes |
+| `field-sizing` | `fixed` `content` (`content`: a text input is as wide as its text, a textarea as tall as its wrapped lines, between `min-*` and `max-*` sizes; the placeholder sizes an empty field) | `fixed` | no | no |
 | `accent-color` | `auto` \| `<color>` | `auto` | yes | yes |
 
 ### Interaction and scrolling
@@ -572,6 +577,35 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `animation-direction` | (`normal` `reverse` `alternate` `alternate-reverse`)# | `normal` | no | no |
 | `animation-fill-mode` | (`none` `forwards` `backwards` `both`)# | `none` | no | no |
 | `animation-play-state` | (`running` `paused`)# | `running` | no | no |
+| `animation-timeline` | (`auto` \| `none` \| `<dashed-ident>` \| `scroll(` [`nearest` \| `root` \| `self`] [`block` \| `inline` \| `x` \| `y`] `)`)# | `auto` | no | no |
+| `animation-range` | (`normal` \| `<length-percentage>` [`normal` \| `<length-percentage>`])#: scroll offsets of progress 0 and 1 | `normal` | no | no |
+| `scroll-timeline-name` | `none` \| `<dashed-ident>#` | `none` | no | no |
+| `scroll-timeline-axis` | (`block` `inline` `x` `y`)# | `block` | no | no |
+| `timeline-scope` | `none` \| `all` \| `<dashed-ident>#` | `none` | no | no |
+
+Scroll-driven animations: an animation whose `animation-timeline` isn't `auto` follows a scroll position instead of time.
+`scroll-timeline-name: --x` on a scroll container names a timeline for it and its descendants; `timeline-scope: --x`
+on an ancestor shares the one a rendered descendant names with that ancestor's whole subtree (two such descendants:
+inactive). `scroll()` follows the nearest ancestor scroll container, the root's (`<html>`, else `<body>`) or the
+element's own. `animation-range` maps scroll offsets onto progress 0 and 1 (`normal`: the scroll range's ends;
+percentages of the scroll range); progress covers the whole active interval, delay included, and `0s` durations run
+over it all. Outside the range `animation-fill-mode` decides what shows, so give these animations `both`. A timeline
+whose source has nothing to scroll on its axis, or isn't a rendered scroll container, is inactive: the animation
+applies nothing. Time never moves them, so they cost no frames while nothing scrolls, fire no `animationend`, and
+`animation-play-state: paused` holds them where the scroll had them. The `animation` shorthand neither sets nor resets
+`animation-timeline` and `animation-range`. No view timelines (`view()`, named ranges). A view that scrolls by
+itself rather than through an element's scroll offset (a terminal grid's scrollback) reports its position with
+`Document::set_timeline_scroll`; that element then counts as a scroll container (Tern's grids report on `.tv`).
+
+```css
+.bar::after {
+	animation: edge linear both;
+	animation-timeline: --pane;
+	animation-range: 0 24px;
+}
+.pane { overflow-y: auto; scroll-timeline-name: --pane; }
+.shell { timeline-scope: --pane; }
+```
 
 ### SVG painting
 
@@ -635,13 +669,14 @@ Longhands you leave out reset to their initial value.
 
 Properties prefixed `-stencil-` drive native effects that CSS has no word for. They are Tern's engine features, not
 web standards; Tern's own sheets use only `-stencil-time` and `-stencil-particles` today. All but
-`-stencil-caret-animation` come from the `stencil-effects` crate: an app lists its plugin first in
+`-stencil-caret-animation` and `-stencil-vibrancy` come from the `stencil-effects` crate: an app lists its plugin first in
 `#[app(plugins = [stencil_effects::Effects, ..])]`, which registers it before the first stylesheet parses, and
 without it sheets drop them as unknown properties.
 
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |
 | `-stencil-caret-animation` | `auto` `blink` `breathe` `steady` \| `caret(<on>, <off>, <fade>)` (times) | `auto` | yes | yes | Text caret blink in editable fields. Reduced motion forces `steady`. |
+| `-stencil-vibrancy` | `none` `primary` `secondary` `tertiary` | `none` | yes | no | Text and inline SVG icons on glass take their color from it: the glass's processed backdrop under each pixel plus a bias, clamped (light −1, −0.55, −0.3; dark +0.95, +0.55, +0.3, by level), with only the ink's alpha kept. Glass is the element itself or an ancestor with a `backdrop-filter`; dark when its used `color-scheme` is dark or it matches `:-stencil-backdrop-dark`. The element holding the inline content decides for all of it. With no glass, under Reduce Transparency or under Increase Contrast, the ink keeps its own `color`. |
 | `-stencil-shape` | `none` \| `shape-union(<smoothness>, round-rect(<x> <y> <w> <h> / <radius> [/ <exponent 2–8>])#)` | `none` | no | yes | Paints the background as a smooth union of rounded rectangles. |
 | `-stencil-progress` | `<number>` | `1` | no | yes | Drives `reveal` (0 hidden, 1 shown). Animate it with `@keyframes`. |
 | `-stencil-time` | `<time>` | `0s` | no | yes | A clock for particles and other native effects; animate it with `@keyframes`. |
@@ -695,8 +730,8 @@ let level = stencil_css::register_property(stencil_css::PropertyDesc {
 ### Registered functions
 
 An app adds CSS functions the same way, at any time before parsing the sheets that use them (a taken or built-in name
-panics): a filter function with `stencil_ui::register_filter_fn(FilterFnDesc { name, parse, to_gfx, active, spatial,
-reach, escapes })`, an image function with `stencil_ui::register_image_fn(name, parse, to_gfx)` and a paint source with
+panics): a filter function with `stencil_ui::register_filter_fn(FilterFnDesc { name, parse, identity, to_gfx, active,
+spatial, reach, escapes })`, an image function with `stencil_ui::register_image_fn(name, parse, to_gfx)` and a paint source with
 `stencil_ui::register_paint_source(name, paint)`. `parse` reads the function's arguments into values (they print back
 space-separated, `name(a b c)`; a `css::Native` value prints as its own type does). A filter's `to_gfx` pushes the
 `gfx::Filter`s an element's layer applies, given a `FilterCx` (the element, its size, layer bounds and scale, its layer
@@ -707,7 +742,9 @@ whether it can land anywhere. An image function's `to_gfx` gives the `gfx::Paint
 `stencil-effects`); several may register, and a style takes the first whose `has` accepts it. A paint source draws
 `background-image: paint(name[, <arg>]*)` itself, its arguments numbers, lengths, colors, strings or URLs: it runs only
 for boxes that use it, given the image's tile in `PaintCx::content`, clipped to the layer's painting area. A registered
-function interpolates argument by argument when both ends are the same function with as many arguments, else discretely.
+function interpolates argument by argument when both ends are the same function with as many arguments, else discretely;
+its `identity` (given the other end's arguments, the arguments at which it changes nothing) lets a filter list without it
+ramp to it.
 
 An element extension (`stencil_ui::register_extension`, at any time; documents created afterwards instantiate it, up to
 64 per process) is a native feature module that owns registered longhands: the document calls it when an element's style
@@ -754,6 +791,13 @@ hold an element scrolled into view or focused by script. Meanwhile the box keeps
 `-height` give it (`auto` remembers its size from when it was last laid out), its contents keep their last styles,
 and Tab passes them by. `hidden` skips its contents always. Give long lists of blocks
 `content-visibility: auto; contain-intrinsic-height: auto 200px` so only what shows costs layout.
+
+`contain: inline-size` sizes a box's width as if it were empty wherever its width comes from its content (a
+shrink-to-fit parent, a float, a flex basis): it contributes only its padding, border and `contain-intrinsic-width`, and
+its contents lay out inside the width it gets. Use it on a box whose text must never widen its container. `size` does the
+same for the height too. `paint` clips descendants to the padding box like `overflow: clip`; `paint` and `layout` make
+the box a stacking context and the containing block of absolutely positioned descendants. `style` is accepted and has
+no effect. `content` is `layout style paint`; `strict` is `size layout style paint`.
 
 Scroll containers keep what you read in place when content above it changes size (scroll anchoring): once scrolled
 away from the top, the box at the top of the scrollport stays where it is. `overflow-anchor: none` turns this off for a
@@ -890,8 +934,30 @@ Animations interpolate the "Animates: yes" properties (lengths, colors, numbers,
 Keyword properties (`display`, `visibility`, `position`, …) and custom properties switch discretely; so does a pair
 of values that cannot interpolate.
 
-Your transitions and animations do not turn themselves off. Respect the user's setting with
-`@media (prefers-reduced-motion: reduce) { … }`. The caret already does.
+`filter` and `backdrop-filter` lists interpolate function by function when they match by position; the shorter list
+(`none` is empty) is padded with the identity of the longer one's functions (`blur(0)`, `saturate(1)`,
+`brightness(1)`, the identity `color-matrix()`, an `analytic-lens()` with no refraction, …), so
+`backdrop-filter: none` → `blur(30px) saturate(180%)` ramps the material. Lists that differ in kind at some position,
+or hold `url()` or a registered function without an identity, switch discretely. Background colors interpolate with
+their alpha in premultiplied sRGB, so a glass face can arrive from `transparent` at `opacity: 1`.
+
+Under Reduce Motion (`prefers-reduced-motion: reduce`) the engine makes motion gentler for every sheet, with no rules
+of yours:
+
+- A transition of a travel property (`transform`, `translate`, `scale`, `rotate`, `top`/`right`/`bottom`/`left`,
+  `width`/`height` and their `min-`/`max-` limits, margins, paddings, `clip-path`, `background-position`,
+  `-stencil-shape`) does not run: the new value applies at once.
+- A `@keyframes` animation (and a Rust `animate()` one) holds each travel property on the keyframe it rests on: where
+  a finite animation ends, where an endless one starts.
+- Everything else (opacity, colors, `filter` and `backdrop-filter`, shadows, custom properties) still animates. A
+  finite transition or animation then lasts at most 150ms, and `spring()` easings lose their bounce. Endless
+  animations keep their pace.
+- Scroll-driven animations (`animation-timeline` other than `auto`) follow the user's own scrolling and are left as
+  authored.
+
+Use `@media (prefers-reduced-motion: reduce) { … }` only for what the engine cannot know, such as stopping a looping
+pulse. The caret already does. Rust code that picks its own reduced form calls `Document::animate_exact`, which plays
+its keyframes as given.
 
 ## Scoped sheets
 

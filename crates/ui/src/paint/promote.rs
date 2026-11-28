@@ -615,8 +615,8 @@ fn qualifies(doc: &Document, t: NodeId, moves: bool) -> bool {
 }
 
 /// Whether nothing under `t` escapes its stacking order or blends with what
-/// is behind it: no z-ordered positioned box, blend mode or backdrop filter
-/// (at most [`SUBTREE_LIMIT`] elements are looked at).
+/// is behind it: no z-ordered positioned box, blend mode, backdrop filter or
+/// backdrop sense (at most [`SUBTREE_LIMIT`] elements are looked at).
 fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
 	let mut stack: SmallVec<[NodeId; 16]> = doc.children(t).iter().copied().collect();
 	let mut seen = 0;
@@ -637,6 +637,7 @@ fn quiet_subtree(doc: &Document, t: NodeId) -> bool {
 		if (look.positioned() && look.z_set())
 			|| convert::blend(style) != gfx::BlendMode::Normal
 			|| convert::has_filters(style, Property::BackdropFilter)
+			|| crate::sense::senses(style)
 		{
 			return false;
 		}

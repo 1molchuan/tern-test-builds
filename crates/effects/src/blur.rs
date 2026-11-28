@@ -32,6 +32,7 @@ static ID: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
 		name: "variable-blur",
 		parse,
+		identity: Some(identity),
 		to_gfx,
 		active: Some(active),
 		spatial: true,
@@ -54,6 +55,12 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		return invalid("variable-blur requires a gradient or URL mask");
 	}
 	Ok(vec![Value::Length(sigma), Value::Images(Rc::from([mask]))])
+}
+
+/// The other side's mask at sigma zero.
+fn identity(other: &[Value]) -> Option<Vec<Value>> {
+	let (_, mask) = blur(other)?;
+	Some(vec![Value::Length(Length::ZERO), Value::Images(Rc::from([mask.clone()]))])
 }
 
 /// The sigma and mask `args` hold.

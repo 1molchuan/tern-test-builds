@@ -2256,7 +2256,7 @@ impl Tern {
 			"pip_commits": self.pip.commits(),
 			"screen_effect": stencil_effects::screen::playing(&self.ui).map(|(effect, progress)| {
 				let effect = match effect {
-					ScreenTransition::Fade => "fade",
+					ScreenTransition::Fade(_) => "fade",
 					ScreenTransition::Filter(f) if f.kind == super::power_off::filter() => "power-off",
 					ScreenTransition::Filter(_) => "filter",
 				};

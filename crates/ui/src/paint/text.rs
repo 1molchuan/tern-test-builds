@@ -1,6 +1,8 @@
 //! Inline content: inline element decorations (backgrounds, inset shadows,
 //! borders per fragment), `::selection` highlights, glyph runs with
-//! `color` / `background-clip: text`, text decorations, and text-field
+//! `color` / `background-clip: text`, text decorations (underlines skip
+//! descender ink under `text-decoration-skip-ink: auto`, the initial value,
+//! and run straight through under `none`; inherited), and text-field
 //! highlights (a field behavior's ranges, in their `::highlight()`), spelling
 //! marks (in `::spelling-error`),
 //! carets and IME underlines. Paragraphs, decoration fragments and glyph runs
@@ -144,10 +146,6 @@ struct Emit {
 	/// [`SpanInfo::pad`]) snapped to, in the scene, when its glyphs' y were
 	/// baked.
 	top:    f32,
-	/// Its left edge relative to the paragraph's origin.
-	run_x:  f32,
-	/// Its advance width.
-	width:  f32,
 }
 
 /// Raster and vertical snapping parameters a [`Replay`] is valid for.
@@ -298,7 +296,8 @@ impl ParagraphPaint {
 			} else {
 				e.scene.glyphs(out, paint);
 			}
-			line_decorations(e, info, dx + emit.run_x, emit.width, emit.top + info.pad);
+			let run = layout_run(inline, line_runs, emit.line, at);
+			line_decorations(e, info, run, dx, emit.top + info.pad);
 		}
 		replay.dy = dy;
 		true
@@ -469,6 +468,8 @@ struct SpanInfo {
 	hidden:     bool,
 	/// Underline color, if underlined.
 	underline:  Option<Rgba>,
+	/// `text-decoration-skip-ink: auto`: the underline skips descenders.
+	skip_ink:   bool,
 	/// Line-through color, if struck.
 	strike:     Option<Rgba>,
 	/// Metrics of the span's primary font when underlined or struck.
@@ -824,8 +825,6 @@ fn paragraph(
 						joined,
 						line: li as u32,
 						top,
-						run_x: run.x,
-						width: run.width,
 					});
 					let box_ = gfx::Rect::new(run.x, line.y, run.width, line.height);
 					ink = Some(ink.map_or(box_, |i| i.union(&box_)));
@@ -837,7 +836,7 @@ fn paragraph(
 				}
 				joined = true;
 			}
-			if line_decorations(e, info, dx + run.x, run.width, base) {
+			if line_decorations(e, info, run, dx, base) {
 				joined = false;
 			}
 		}
@@ -855,20 +854,64 @@ fn paragraph(
 	}
 }
 
-/// Paints the underline and line-through of a glyph run of the span `info`
-/// describes, from scene `x` across `width` with its baseline at `base`;
-/// whether the span has either.
-fn line_decorations(e: &mut Emitter<'_>, info: &SpanInfo, x: f32, width: f32, base: f32) -> bool {
+/// Glyph run `at` (of all the paragraph's runs, in line order) of line
+/// `line` of `inline`, `line_runs` the index of each line's first run.
+fn layout_run<'a>(
+	inline: &'a layout::InlineLayout,
+	line_runs: &[u32],
+	line: u32,
+	at: usize,
+) -> &'a text::GlyphRun {
+	let line = line as usize;
+	&inline.paragraph.lines[line].runs[at - line_runs[line] as usize]
+}
+
+/// Paints the underline and line-through of glyph `run` of the span `info`
+/// describes, the paragraph's left edge at scene `dx` and the baseline at
+/// `base`; whether the span has either. Under `text-decoration-skip-ink:
+/// auto` the underline leaves gaps where glyph ink crosses it, a thickness
+/// of clearance either side ([`underline_gaps`]).
+fn line_decorations(
+	e: &mut Emitter<'_>,
+	info: &SpanInfo,
+	run: &text::GlyphRun,
+	dx: f32,
+	base: f32,
+) -> bool {
 	if info.underline.is_none() && info.strike.is_none() {
 		return false;
 	}
 	let scale = e.scale;
 	let metrics = &info.metrics;
 	let thickness = emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
+	let (x, width) = (dx + run.x, run.width);
 	if let Some(color) = info.underline {
 		let y = e.snap_y(base + metrics.underline_offset);
-		let r = gfx::Rect::new(x, y, width, thickness);
-		e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+		let paint = gfx::Paint::Solid(color);
+		if info.skip_ink {
+			let (top, bottom) = (y - base, y - base + thickness);
+			let mut from = x;
+			for (gap_start, gap_end) in underline_gaps(e.fonts, run, dx, top, bottom, thickness) {
+				if gap_start > from {
+					e.scene.fill(
+						gfx::Rect::new(from, y, gap_start - from, thickness),
+						gfx::Radii::ZERO,
+						&paint,
+					);
+				}
+				from = from.max(gap_end);
+			}
+			if x + width > from {
+				e.scene.fill(
+					gfx::Rect::new(from, y, x + width - from, thickness),
+					gfx::Radii::ZERO,
+					&paint,
+				);
+			}
+		} else {
+			e.scene
+				.fill(gfx::Rect::new(x, y, width, thickness), gfx::Radii::ZERO, &paint);
+		}
 	}
 	if let Some(color) = info.strike {
 		let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
@@ -876,6 +919,40 @@ fn line_decorations(e: &mut Emitter<'_>, info: &SpanInfo, x: f32, width: f32, ba
 		e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
 	}
 	true
+}
+
+/// Where an underline from `top` to `bottom` (px below the baseline) skips
+/// the ink of `run`'s glyphs (`text-decoration-skip-ink: auto`): each
+/// glyph's ink across the band, widened by `clearance` either side, in
+/// scene x (the paragraph's left edge at `dx`), sorted and merged.
+fn underline_gaps(
+	fonts: &mut text::FontSystem,
+	run: &text::GlyphRun,
+	dx: f32,
+	top: f32,
+	bottom: f32,
+	clearance: f32,
+) -> SmallVec<[(f32, f32); 8]> {
+	let mut gaps: SmallVec<[(f32, f32); 8]> = SmallVec::new();
+	if run.size <= 0.0 {
+		return gaps;
+	}
+	for glyph in &run.glyphs {
+		let (band_top, band_bottom) = ((top - glyph.y) / run.size, (bottom - glyph.y) / run.size);
+		if let Some((left, right)) = fonts.ink_across(run.font, glyph.glyph, band_top, band_bottom) {
+			let pen = dx + glyph.x;
+			gaps.push((pen + left * run.size - clearance, pen + right * run.size + clearance));
+		}
+	}
+	gaps.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+	let mut merged: SmallVec<[(f32, f32); 8]> = SmallVec::new();
+	for (start, end) in gaps {
+		match merged.last_mut() {
+			Some(last) if start <= last.1 => last.1 = last.1.max(end),
+			_ => merged.push((start, end)),
+		}
+	}
+	merged
 }
 
 /// The highlighted ranges of a text field
@@ -1205,6 +1282,7 @@ fn resolve(
 		text_snap: style::text_snap(own),
 		hidden: convert::hidden(own),
 		underline: underline.map(dim),
+		skip_ink: own.keyword(Property::TextDecorationSkipInk) != Some(Keyword::None),
 		strike: strike.map(dim),
 		metrics,
 		pad: pad.unwrap_or(0.0),
@@ -1577,6 +1655,52 @@ mod tests {
 			kept = doc.fragment(pane).expect("recorded again");
 			doc.paint_counts = Default::default();
 		}
+	}
+
+	/// `text-decoration-skip-ink: auto` (initial) breaks an underline where
+	/// descenders cross it; `none` draws it through in one piece.
+	#[test]
+	fn underlines_skip_descender_ink_unless_told_not_to() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(240.0, 40.0, 1.0);
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:20px/30px sans-serif;color:black}
+			.u{text-decoration:underline #00f}
+			.through{text-decoration-skip-ink:none}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let para = doc.create(Tag::Div);
+		doc.add_class(para, "u");
+		doc.append(doc.body(), para);
+		doc.append_text(para, "gypsy jumpy");
+		doc.flush();
+		let blue = doc
+			.node(para)
+			.style
+			.computed
+			.color(Property::TextDecorationColor);
+		let blue = format!("{:?}", gfx::Paint::Solid(blue));
+		let mut pieces = |doc: &mut Document, now: f64| {
+			doc.update(now);
+			doc.scene(&gpu, &mut renderer);
+			format!("{:?}", doc.paint.scene).matches(&blue).count()
+		};
+		let skipping = pieces(&mut doc, 0.0);
+		assert!(skipping > 2, "the underline breaks around g, y, p and j: {skipping} pieces");
+		doc.add_class(para, "through");
+		assert_eq!(pieces(&mut doc, 16.0), 1, "skip-ink: none draws one line");
+		assert_eq!(
+			doc.node(para)
+				.style
+				.computed
+				.keyword(Property::TextDecorationSkipInk),
+			Some(Keyword::None)
+		);
 	}
 
 	/// A hit test rebuilding a paragraph's bounds before the next paint

@@ -1165,7 +1165,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
 					let (w, h) = (GIT_LANE + 2.0, 6.0);
 					let r = gfx::Vec2::splat(h * 0.5);
-					let radii = gfx::Radii { tl: gfx::Vec2::ZERO, tr: r, br: r, bl: gfx::Vec2::ZERO };
+					let radii = gfx::Radii {
+						tl:       gfx::Vec2::ZERO,
+						tr:       r,
+						br:       r,
+						bl:       gfx::Vec2::ZERO,
+						exponent: 2.0,
+					};
 					cx.scene
 						.fill(gfx::Rect::new(x, y - h * 0.5, w, h), radii, &c);
 				},

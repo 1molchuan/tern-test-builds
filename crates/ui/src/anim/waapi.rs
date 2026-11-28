@@ -21,16 +21,48 @@ impl Document {
 	/// animate from/to the underlying value. Property text is parsed with the
 	/// node's custom properties, and shorthands expand. Composites above CSS
 	/// transitions and animations and above earlier `animate()` calls.
+	///
+	/// Under reduced motion ([`Document::reduced_motion`]) it plays in reduced
+	/// motion's form, as CSS animations do: travel holds the keyframe the
+	/// effect rests on, a finite run lasts at most 150 ms, springs lose their
+	/// bounce ([`super`]). Callers that already chose their reduced-motion
+	/// form use [`Self::animate_exact`].
 	pub fn animate(&mut self, node: NodeId, keyframes: Vec<KeyframeSpec>, timing: Timing) -> AnimId {
+		let reduce = self.reduced_motion;
+		self.start_waapi(node, keyframes, timing, reduce)
+	}
+
+	/// [`Self::animate`] played exactly as given, reduced motion or not: for
+	/// callers that check [`Document::reduced_motion`] and pick their own
+	/// reduced form (kit motion's short fades, a spring settled at once).
+	pub fn animate_exact(
+		&mut self,
+		node: NodeId,
+		keyframes: Vec<KeyframeSpec>,
+		timing: Timing,
+	) -> AnimId {
+		self.start_waapi(node, keyframes, timing, false)
+	}
+
+	/// Starts a WAAPI animation, in reduced motion's form when `reduce`.
+	fn start_waapi(
+		&mut self,
+		node: NodeId,
+		keyframes: Vec<KeyframeSpec>,
+		timing: Timing,
+		reduce: bool,
+	) -> AnimId {
 		crate::style::resolve_deferred(self, node);
 		let id = AnimId(next_id(&mut self.anim.next_id));
 		let Some(n) = self.nodes.get_mut(node) else {
 			return id;
 		};
 		let tracks = tracks(keyframes, &n.style.base);
-		n.anim
-			.effects
-			.push(Effect::new(id.0, Kind::Waapi, timing, tracks, self.now));
+		let mut effect = Effect::new(id.0, Kind::Waapi, timing, tracks, self.now);
+		if reduce {
+			effect.reduce();
+		}
+		n.anim.effects.push(effect);
 		self.anim.waapi.insert(id, node);
 		self.anim_sweep_ids();
 		self.anim_refresh(node);

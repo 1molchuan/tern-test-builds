@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
 	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, Tag,
-	css::{Keyword, Length, Property, PseudoElement, Value},
+	css::{Keyword, Length, Property, PseudoElement, Scheme, Value},
 	retention::{Recording, Styling},
 	text,
 };
@@ -477,6 +477,27 @@ fn inheritance_absolutizes_em() {
 	let s = style(&mut doc, inner);
 	assert_eq!(px(&s, Property::FontSize), 14.0);
 	assert_eq!(px(&s, Property::LineHeight), 21.0);
+}
+
+#[test]
+fn logical_sides_cascade_with_physical() {
+	let mut doc = doc_with(
+		".a{padding-inline:18px;padding-left:3px;margin-block:1px 2px;inset-inline-end:4px}
+		 .b{padding-right:3px;padding-inline:5px 6px;margin-top:9px;margin-block-start:7px}",
+	);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	let b = el(&mut doc, body, Tag::Div, "b");
+	let s = style(&mut doc, a);
+	assert_eq!(px(&s, Property::PaddingLeft), 3.0, "later physical wins");
+	assert_eq!(px(&s, Property::PaddingRight), 18.0);
+	assert_eq!(px(&s, Property::MarginTop), 1.0);
+	assert_eq!(px(&s, Property::MarginBottom), 2.0);
+	assert_eq!(px(&s, Property::Right), 4.0, "inline-end is right in ltr");
+	let s = style(&mut doc, b);
+	assert_eq!(px(&s, Property::PaddingLeft), 5.0);
+	assert_eq!(px(&s, Property::PaddingRight), 6.0, "later logical wins");
+	assert_eq!(px(&s, Property::MarginTop), 7.0);
 }
 
 #[test]
@@ -1106,6 +1127,44 @@ fn selection_styles_follow_vars_without_retaining_old_ones() {
 	restyle(&mut doc);
 	assert_eq!(selection(&doc, row), [255, 0, 0, 22]);
 	assert_eq!(selection(&doc, item), [255, 0, 0, 22]);
+}
+
+#[test]
+fn pseudo_elements_pick_light_dark_by_the_originating_scheme() {
+	let mut doc = doc_with(
+		".dark{color-scheme:dark} :root{--sel:light-dark(red,blue)}
+		 ::selection{background:light-dark(red,blue)} .v::selection{background:var(--sel)}
+		 li::marker{color:light-dark(red,blue)} p::before{content:'x';color:light-dark(red,blue)}",
+	);
+	let body = doc.body();
+	let dark = el(&mut doc, body, Tag::Div, "dark");
+	let light = el(&mut doc, body, Tag::Div, "");
+	let via_var = el(&mut doc, dark, Tag::Div, "v");
+	let ul = el(&mut doc, dark, Tag::Ul, "");
+	let li = el(&mut doc, ul, Tag::Li, "");
+	let p = el(&mut doc, dark, Tag::P, "");
+	restyle(&mut doc);
+	let selection = |doc: &Document, node: NodeId| {
+		rgba(
+			doc.node(node)
+				.style
+				.selection
+				.as_ref()
+				.unwrap()
+				.color(Property::BackgroundColor),
+		)
+	};
+	assert_eq!(selection(&doc, dark), [0, 0, 255, 100], "dark host paints the dark branch");
+	assert_eq!(selection(&doc, light), [255, 0, 0, 100]);
+	assert_eq!(selection(&doc, via_var), [0, 0, 255, 100], "through var()");
+	let marker = generated(&doc, li, PseudoElement::Marker).unwrap();
+	assert_eq!(rgba(doc.node(marker).style.computed.color(Property::Color)), [0, 0, 255, 100]);
+	let before = generated(&doc, p, PseudoElement::Before).unwrap();
+	assert_eq!(rgba(doc.node(before).style.computed.color(Property::Color)), [0, 0, 255, 100]);
+	// A scheme flip on the host re-picks (the cache keys by scheme).
+	doc.toggle_class(dark, "dark", false);
+	restyle(&mut doc);
+	assert_eq!(selection(&doc, dark), [255, 0, 0, 100]);
 }
 
 #[test]
@@ -1955,8 +2014,8 @@ fn an_inherited_change_skips_children_that_set_the_value_themselves() {
 	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "on"));
 	assert_eq!(
 		restyled,
-		[p, plain, plain_kid, inh, cur, un, vcur, vbad, wi],
-		"not own, var, inline or em"
+		[p, inh, cur, un, vcur, vbad, wi],
+		"not own, var, inline or em; plain children copy the color over"
 	);
 	for (n, want) in [(own, 9), (own_kid, 9), (plain, 2), (plain_kid, 2), (inh, 2), (cur, 2)] {
 		assert_eq!(color(&mut doc, n), want);
@@ -2007,7 +2066,8 @@ fn an_independent_inherited_change_reaches_children_without_a_cascade() {
 	let kw = |doc: &mut Document, n: NodeId, prop: Property| style(doc, n).keyword(prop);
 
 	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "glance"));
-	assert_eq!(restyled, [p, btn, inh, all], "the rest take the values over");
+	// `.btn` keeps its own cursor and takes `pointer-events` over.
+	assert_eq!(restyled, [p, inh, all], "the rest take the values over");
 	for n in [plain, deep, btn, btn_kid, inh, all] {
 		assert_eq!(kw(&mut doc, n, Property::PointerEvents), Some(Keyword::None), "{n:?}");
 	}
@@ -2020,12 +2080,50 @@ fn an_independent_inherited_change_reaches_children_without_a_cascade() {
 	assert_eq!(kw(&mut doc, deep, Property::Cursor), Some(Keyword::Auto));
 	assert_eq!(kw(&mut doc, btn_kid, Property::PointerEvents), Some(Keyword::Auto));
 
-	// A dependent inherited value (`color`: `currentcolor` reads it) changed
-	// too: the children cascade.
+	// `color` is copied too (`currentcolor` stays a keyword elsewhere); a
+	// reset value (`width`) does not reach children that do not declare it.
 	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "ink"));
-	assert!(restyled.contains(&deep), "{restyled:?}");
+	assert!(!restyled.contains(&deep), "{restyled:?}");
 	assert_eq!(kw(&mut doc, deep, Property::Cursor), Some(Keyword::Move));
 	assert_eq!(rgba(style(&mut doc, deep).color(Property::Color))[..3], [1, 2, 3]);
+}
+
+#[test]
+fn a_scheme_flip_cascades_only_the_elements_that_pick_light_dark() {
+	let mut doc = doc_with(
+		":root{color-scheme:light;--ink:light-dark(#010101,#fefefe);--gap:3px;color:var(--ink)}
+		 [data-theme=dark]{color-scheme:dark}
+		 .card{padding:var(--gap);background:light-dark(#0a0a0a,#f0f0f0)}
+		 .tok{border-top:1px solid var(--ink)}
+		 .cur{color:currentcolor}",
+	);
+	let body = doc.body();
+	let plain = el(&mut doc, body, Tag::Div, "");
+	let span = el(&mut doc, plain, Tag::Span, "");
+	let card = el(&mut doc, plain, Tag::Div, "card");
+	let tok = el(&mut doc, card, Tag::Div, "tok");
+	let under = el(&mut doc, tok, Tag::Span, "");
+	let cur = el(&mut doc, card, Tag::Div, "cur");
+
+	let root = doc.root();
+	let restyled = restyled_by(&mut doc, |doc| doc.set_attr(root, "data-theme", "dark"));
+	assert!(restyled.contains(&card) && restyled.contains(&tok), "{restyled:?}");
+	for n in [body, plain, span, under] {
+		assert!(!restyled.contains(&n), "{n:?} takes the scheme and color over: {restyled:?}");
+	}
+	assert!(restyled.contains(&cur), "`color: currentcolor` reads the parent's");
+	for n in [body, span, under, cur] {
+		let s = style(&mut doc, n);
+		assert_eq!(s.scheme(), Scheme::Dark, "{n:?}");
+		assert_eq!(rgba(s.color(Property::Color))[..3], [0xfe, 0xfe, 0xfe], "{n:?}");
+	}
+	assert_eq!(rgba(style(&mut doc, card).color(Property::BackgroundColor))[..3], [0xf0; 3]);
+	assert_eq!(rgba(style(&mut doc, tok).color(Property::BorderTopColor))[..3], [0xfe; 3]);
+
+	doc.set_attr(root, "data-theme", "light");
+	assert_eq!(style(&mut doc, under).scheme(), Scheme::Light);
+	assert_eq!(rgba(style(&mut doc, under).color(Property::Color))[..3], [1, 1, 1]);
+	assert_eq!(rgba(style(&mut doc, tok).color(Property::BorderTopColor))[..3], [1, 1, 1]);
 }
 
 #[test]
@@ -3012,6 +3110,42 @@ fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
 	doc.remove_class(pane, "off");
 	restyle(&mut doc);
 	assert_eq!(doc.node(leaf).style.computed.number(Property::Opacity), Some(0.8));
+}
+
+#[test]
+fn text_and_field_properties_cascade_with_their_inheritance() {
+	let mut doc =
+		doc_with(".p{text-decoration-skip-ink:none;-stencil-ellipsis-at:path;field-sizing:content}");
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "p");
+	let child = el(&mut doc, p, Tag::Textarea, "");
+	let s = style(&mut doc, body);
+	assert!(s.is(Property::TextDecorationSkipInk, Keyword::Auto), "initial auto");
+	assert!(s.is(Property::StencilEllipsisAt, Keyword::End), "initial end");
+	assert!(s.is(Property::FieldSizing, Keyword::Fixed), "initial fixed");
+	let s = style(&mut doc, p);
+	assert!(s.is(Property::StencilEllipsisAt, Keyword::Path));
+	assert_eq!(super::paragraph_style(&s).ellipsis_at, crate::text::EllipsisAt::Path);
+	let s = style(&mut doc, child);
+	assert!(s.is(Property::TextDecorationSkipInk, Keyword::None), "skip-ink inherits");
+	assert!(s.is(Property::StencilEllipsisAt, Keyword::End), "ellipsis-at does not");
+	assert!(s.is(Property::FieldSizing, Keyword::Fixed), "field-sizing does not");
+}
+
+#[test]
+fn font_variant_emoji_inherits_into_the_text_style() {
+	let mut doc = doc_with(".t{font-variant-emoji:text} .e{font-variant-emoji:emoji}");
+	let body = doc.body();
+	let t = el(&mut doc, body, Tag::Div, "t");
+	let child = el(&mut doc, t, Tag::Span, "");
+	let e = el(&mut doc, t, Tag::Span, "e");
+	assert!(style(&mut doc, body).is(Property::FontVariantEmoji, Keyword::Normal), "initial");
+	let s = style(&mut doc, child);
+	assert!(s.is(Property::FontVariantEmoji, Keyword::Text), "inherited");
+	assert_eq!(super::text_style(&s).emoji, crate::text::EmojiVariant::Text);
+	let s = style(&mut doc, e);
+	assert_eq!(super::text_style(&s).emoji, crate::text::EmojiVariant::Emoji);
+	assert_eq!(super::text_style(&style(&mut doc, body)).emoji, crate::text::EmojiVariant::Normal);
 }
 
 #[test]

@@ -130,7 +130,7 @@ pub fn dev<A: Harness>(color: bool) -> String {
 			"{name} audit [SCENARIO...] [--out DIR] [--size WxH[@S]] [--scale S] [--theme \
 			 light|dark|both] [--prelude FILE] [--jobs N] [ARGS]"
 		),
-		format!("{name} serve [--control EP] [--out DIR] [ARGS]"),
+		format!("{name} serve [--control EP] [--out DIR] [--css DIR] [ARGS]"),
 		format!("{name} ctl [--control EP] COMMAND..."),
 		format!("{name} ctl [--control EP] --file SCENARIO"),
 		format!("{name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]"),
@@ -139,8 +139,9 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		"render scenarios offscreen: a PNG and its layout JSON per `shot` command, into \
 		 DIR/<scenario>/ (--flat: DIR itself). SCENARIO is a .txt file, a directory of them or a \
 		 goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` \
-		 names); --css DIR reads the app document's style sheets again before each scenario, each \
-		 file looked up from DIR and its parents (CSS edited since the build, as `css reload DIR`)"
+		 names); --css DIR reads the style sheets of the app's documents (companions included) \
+		 again before each scenario, each file looked up from DIR and its parents (CSS edited since \
+		 the build, as `css reload DIR`)"
 	);
 	let bundle = format!(
 		"write DIR/{}.app around this executable, versioned V (defaults: target/bundle, the \
@@ -159,7 +160,8 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		 sessions (default: the cores, at most 8) play side by side on threads of this process. \
 		 Each shot gets <shot>.touch.png outlining its findings and <shot>.touch.json; DIR (default \
 		 target/audit/<app>) gets touch.json and the ranked summary touch.txt",
-		"a headless session on a control endpoint, until `quit`",
+		"a headless session on a control endpoint, until `quit`; --css DIR reads the style sheets \
+		 again from DIR as it starts, as shot does",
 		"send one command to `serve` or a window",
 		"send a scenario's commands, paced by the replies",
 		&bundle,
@@ -197,6 +199,18 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		 (default 60 fps at speed 1, real time; speed 20 is a time-lapse, 0.25 slow motion). \
 		 `record speed X` changes the pace, `record stop` (or the scenario's end) finishes the \
 		 file. A served session leaves its quiet time between commands out.",
+	);
+	w.out.push('\n');
+	w.paragraph(
+		"Time: `shot` waits, while the timeline runs, for finite CSS/WAAPI motion that ends within \
+		 2 s, the timers ending exits and (up to 600 ms) the app's ticked motion; endless \
+		 animations and later-ending motion are shot as they stand. `wait MS` moves the app clock \
+		 and the document timeline together. `freeze-anims` stops the timeline (style motion, the \
+		 app's tick motion and its timers stand still). `motion-at MS` holds every CSS and WAAPI \
+		 animation and screen effect MS into its run; headless, the app's own motion and timers \
+		 first move to MS past the last input or world command (forward only). `advance MS` moves \
+		 the app clock and its timers on with style motion held still: delayed states (skeletons, \
+		 busy indicators) arrive. `record` films every kind of motion at its real pace.",
 	);
 	for (owner, set) in Commands::of::<A>().sets() {
 		let forms: Vec<(String, &str)> = Form::lines(set.forms)

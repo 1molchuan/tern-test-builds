@@ -377,6 +377,12 @@ pub struct Settings {
 	pub scrollbar:               Scrollbar,
 	/// Whether motion is reduced: following the system, always, or never.
 	pub reduce_motion:           ReduceMotion,
+	/// A bell also ripples the terminal out of its cursor (off: the edge
+	/// flash alone).
+	pub bell_ripple:             bool,
+	/// Closing the window's session switches it off like a CRT (off: a
+	/// short fade).
+	pub crt_power_off:           bool,
 	/// Which click opens a link.
 	pub link_click:              LinkClick,
 	/// Where web links open.
@@ -486,7 +492,7 @@ pub struct Settings {
 	/// The interface's font families as typed (Settings › Appearance › UI
 	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
-	/// The monospace text outside the grid (blocks and chrome: `--mono`;
+	/// The monospace text outside the grid (code in blocks: `--mono`;
 	/// editors: `--code-font`) as typed (Settings › Appearance › Code
 	/// font); empty uses the built-in face, and editors follow the Font.
 	pub code_font:               String,
@@ -1029,6 +1035,8 @@ impl Default for Settings {
 			pointer_shape:           PointerShape::default(),
 			scrollbar:               Scrollbar::default(),
 			reduce_motion:           ReduceMotion::System,
+			bell_ripple:             false,
+			crt_power_off:           false,
 			link_click:              LinkClick::default(),
 			link_target:             LinkTarget::default(),
 			browser_data:            BrowserData::default(),

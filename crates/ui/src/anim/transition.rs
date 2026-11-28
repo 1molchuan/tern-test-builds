@@ -1,9 +1,14 @@
 //! CSS Transitions 1 §3 (with Blink's reversing shortening): starting,
 //! retargeting and canceling transitions on a style change.
+//!
+//! Under reduced motion a change of a travel property
+//! ([`super::effect::travel`]) starts no transition (its new value applies
+//! at once, and one already running toward an older value is canceled), and
+//! the others run at most [`super::effect::REDUCED_MS`] without bounce.
 
 use super::{
 	Motion, NodeAnim,
-	effect::{Effect, Kind},
+	effect::{Effect, Kind, reduce_timing, travel},
 	next_id,
 	timing::secs_to_ms,
 };
@@ -113,7 +118,8 @@ impl Seen {
 }
 
 /// Applies a style change `old` → `new` to `node`'s transitions, recording
-/// the ones it completes or cancels in `motion`.
+/// the ones it completes or cancels in `motion`; `reduced`: the document
+/// prefers reduced motion (see the [module](self) docs).
 #[allow(clippy::too_many_arguments, reason = "split borrows of the animation state")]
 pub fn update(
 	anim: &mut NodeAnim,
@@ -124,7 +130,14 @@ pub fn update(
 	old: &ComputedStyle,
 	new: &ComputedStyle,
 	settings: &Settings<'_>,
+	reduced: bool,
 ) {
+	let reduce = |mut effect: Effect| {
+		if reduced {
+			reduce_timing(&mut effect.timing);
+		}
+		effect
+	};
 	// Completed transitions no longer count as running.
 	anim.effects.retain(|e| {
 		let keep = !matches!(e.kind, Kind::Transition { .. }) || e.local(now) < e.timing.end_time();
@@ -160,6 +173,7 @@ pub fn update(
 			.current_value(now)
 			.unwrap_or_else(|| old.get(property).clone());
 		if current == *after
+			|| (reduced && travel(property))
 			|| !transitionable(property, &current, after)
 			|| duration.max(0.0) + delay <= 0.0
 		{
@@ -167,7 +181,7 @@ pub fn update(
 			motion.canceled(node, &gone);
 			continue;
 		}
-		let replacement = if reversing_start == after {
+		let replacement = reduce(if reversing_start == after {
 			let output = effect.progress(now).unwrap_or(0.0);
 			let factor = (output * shortening + (1.0 - shortening))
 				.abs()
@@ -193,7 +207,7 @@ pub fn update(
 				1.0,
 				(duration, delay, easing),
 			)
-		};
+		});
 		let replaced = std::mem::replace(&mut anim.effects[i], replacement);
 		motion.canceled(node, &replaced);
 		i += 1;
@@ -211,10 +225,13 @@ pub fn update(
 		let Some((duration, delay, easing)) = settings.matching(p) else {
 			return;
 		};
-		if duration.max(0.0) + delay <= 0.0 || !transitionable(p, before, after) {
+		if duration.max(0.0) + delay <= 0.0
+			|| (reduced && travel(p))
+			|| !transitionable(p, before, after)
+		{
 			return;
 		}
-		anim.effects.push(Effect::transition(
+		anim.effects.push(reduce(Effect::transition(
 			next_id(counter),
 			now,
 			p,
@@ -223,7 +240,7 @@ pub fn update(
 			before.clone(),
 			1.0,
 			(duration, delay, easing),
-		));
+		)));
 	};
 	for target in settings.targets {
 		match target {

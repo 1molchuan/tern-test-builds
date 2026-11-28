@@ -68,7 +68,21 @@ pub fn capture(
 	let (scale, gfx::Size { w, h }) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
 	let (scene, glyphs) = doc.frame(gpu, renderer);
-	let first = renderer.render_to_image(gpu, scene, &mut *glyphs, px(w), px(h), scale, clear);
+	let mut first = renderer.render_to_image(gpu, scene, &mut *glyphs, px(w), px(h), scale, clear);
+	// What the GPU read back from that render (backdrop senses) restyles the
+	// document: update, paint and render again until a render brings nothing
+	// new.
+	for _ in 0..RENDER_ROUNDS {
+		if !settle(Phase::Render) {
+			break;
+		}
+		let now = pane.doc().now;
+		pane.update(now);
+		let (scene, glyphs) = pane.doc().frame(gpu, renderer);
+		first = renderer.render_to_image(gpu, scene, &mut *glyphs, px(w), px(h), scale, clear);
+	}
+	let doc = pane.doc();
+	let (scene, glyphs) = doc.frame(gpu, renderer);
 	// Glyphs the atlas had no room for draw in the next frame, which makes
 	// room, and fragment canvases held at a coarse raster scale draw at the
 	// exact one; the window renders that frame at once.
@@ -82,6 +96,10 @@ pub fn capture(
 	}
 	image
 }
+
+/// Most renders [`capture`] adds for [`Phase::Render`] settlers (a backdrop
+/// sense restyling what it senses: one normally does).
+const RENDER_ROUNDS: usize = 3;
 
 /// Most tick rounds [`capture`] spends on [`Phase::Tick`] settlers (tracked
 /// highlighting: one normally does; a viewport lexed while it moved takes a

@@ -12,9 +12,13 @@
 //!   rubber-bands), after a `PointerCancel` of the press — unless the document
 //!   kept the press (a prevented `PointerDown` or `PointerMove`, or
 //!   [`crate::Document::set_pointer_capture`]) or nothing scrolls there; then
-//!   the moves go on as pointer moves and the lift clicks nothing. The pan runs
-//!   through the trackpad scroll machinery (snap settles) with rubber-band
-//!   overscroll, momentum and spring back ([`super::momentum`]).
+//!   the moves go on as pointer moves and the lift clicks nothing (`:active`
+//!   lets go then, unless the document kept the press from its start). A
+//!   handler capturing the pointer or denying the click on a move (a drag of
+//!   its own starting, within the slop or past it) takes the touch the same
+//!   way: `:active` and the hold's press-in let go, no long press, no click.
+//!   The pan runs through the trackpad scroll machinery (snap settles) with
+//!   rubber-band overscroll, momentum and spring back ([`super::momentum`]).
 //! - Held within the slop for [`crate::InputTuning::long_press_ms`], a press
 //!   the document did not claim opens the context menu: a secondary
 //!   `PointerDown` + `PointerUp` at the press target (the assistive
@@ -479,7 +483,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 			let start = *start;
 			let moved = start - p.pos;
 			if moved.length() <= slop {
-				return pointer::moved(app, hit, p);
+				return press_move(app, hit, p);
 			}
 			doc.input.touch.long_due = None;
 			let press = doc
@@ -491,12 +495,17 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 				.filter(|_| !kept)
 				.and_then(|press| pan_target(doc, press.target, moved));
 			let Some(node) = node else {
-				// The document keeps the press: plain moves, no tap.
+				// The document keeps the press: plain moves, no tap. Past the
+				// slop it activates nothing, so it lets go of `:active`, unless
+				// a handler took it from its start (a drag it runs and styles).
 				doc.input.touch.mode = Mode::Held { id };
 				if let Some(press) = &mut doc.input.press {
 					press.no_click = true;
 				}
-				return pointer::moved(app, hit, p);
+				if !kept {
+					super::set_chain(doc, super::ChainKind::Active, None);
+				}
+				return press_move(app, hit, p);
 			};
 			pointer::cancel(app, id);
 			let doc: &mut Document = app.ui();
@@ -508,7 +517,7 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 			doc.input.touch.mode = Mode::Pan(pan);
 			true
 		},
-		Mode::Held { id: holding } if *holding == id => pointer::moved(app, hit, p),
+		Mode::Held { id: holding } if *holding == id => press_move(app, hit, p),
 		Mode::Pan(pan) if pan.id == id => {
 			let mut pan = pan.clone();
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
@@ -531,6 +540,42 @@ pub(super) fn moved<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput)
 		},
 		_ => false,
 	}
+}
+
+/// Whether a handler captured the press of finger `id`
+/// ([`Document::set_pointer_capture`]), and whether its click is denied
+/// ([`Document::deny_click`], a move past the slop); `None` without that
+/// press.
+fn taken(doc: &Document, id: u32) -> Option<(bool, bool)> {
+	doc.input
+		.press
+		.filter(|press| press.pointer.id == id)
+		.map(|press| (press.explicit, press.no_click))
+}
+
+/// Dispatches the pressing finger's move as a pointer move. A handler that
+/// takes the press with it — captures the pointer or denies the click, as a
+/// drag of its own starts (a sheet or a row following the finger) — takes
+/// the touch as a pan does: the press lets go of `:active` (and the hold's
+/// press-in), opens no context menu, and its lift clicks nothing.
+fn press_move<A: HasUi>(app: &mut A, hit: Option<NodeId>, p: PointerInput) -> bool {
+	let id = p.pointer.id;
+	let before = taken(app.ui(), id);
+	let ran = pointer::moved(app, hit, p);
+	let doc: &mut Document = app.ui();
+	if let (Some((captured, denied)), Some((capturing, denying))) = (before, taken(doc, id))
+		&& ((capturing && !captured) || (denying && !denied))
+	{
+		super::set_chain(doc, super::ChainKind::Active, None);
+		doc.input.touch.long_due = None;
+		if matches!(doc.input.touch.mode, Mode::Press { id: pressing, .. } if pressing == id) {
+			doc.input.touch.mode = Mode::Held { id };
+		}
+		if let Some(press) = &mut doc.input.press {
+			press.no_click = true;
+		}
+	}
+	ran
 }
 
 /// Whether finger `id` is the one pressing (`Press` or `Held`).

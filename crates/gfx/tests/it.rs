@@ -15,4 +15,5 @@ mod native_effects;
 #[cfg(feature = "custom-gpu")]
 mod node;
 mod offscreen;
+mod sense;
 mod svg;

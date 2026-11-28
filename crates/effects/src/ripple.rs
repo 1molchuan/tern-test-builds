@@ -66,6 +66,7 @@ static ID: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
 		name: "ripple",
 		parse,
+		identity: Some(identity),
 		to_gfx,
 		active: Some(active),
 		spatial: true,
@@ -91,6 +92,12 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	i.expect_comma()?;
 	let speed = grammar::nonnegative(i)?;
 	Ok(vec![Value::Native(NativeValue::new(Ripple { center, amplitude, frequency, decay, speed }))])
+}
+
+/// The other side's ripple at zero amplitude.
+fn identity(other: &[Value]) -> Option<Vec<Value>> {
+	let ripple = ripple(other)?;
+	Some(vec![Value::Native(NativeValue::new(Ripple { amplitude: Length::ZERO, ..ripple.clone() }))])
 }
 
 /// The ripple `args` hold.

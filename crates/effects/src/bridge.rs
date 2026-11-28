@@ -400,7 +400,7 @@ fn partner_box(doc: &Document, id: NodeId, radius: Option<f32>) -> Option<(Rect,
 	} else {
 		let r = paint::radii(style, l.width, l.height);
 		let scale = Vec2::new(sx, sy);
-		Radii { tl: r.tl * scale, tr: r.tr * scale, br: r.br * scale, bl: r.bl * scale }
+		Radii { tl: r.tl * scale, tr: r.tr * scale, br: r.br * scale, bl: r.bl * scale, ..r }
 	};
 	Some((Rect::from_origin_size(origin, gfx::Size::new(l.width * sx, l.height * sy)), radii, alpha))
 }

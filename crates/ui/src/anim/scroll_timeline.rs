@@ -1,0 +1,282 @@
+//! Scroll-driven animations (Scroll-driven Animations 1): CSS animations
+//! whose `animation-timeline` is a scroll progress timeline run at the local
+//! time their source's scroll position gives them, not with time.
+//!
+//! - `scroll-timeline-name: --x` on a scroll container names a timeline that
+//!   follows its scroll position along `scroll-timeline-axis` (`block`
+//!   default), visible to the element and its descendants. `timeline-scope:
+//!   --x` (or `all`) on an ancestor lets every element of that ancestor's
+//!   subtree see the one a rendered descendant names; with several there, the
+//!   name is inactive, as in CSS. An element's own or an ancestor's name wins
+//!   over a scope further up.
+//! - `scroll([nearest | root | self] [block | inline | x | y])` follows the
+//!   nearest ancestor scroll container, the root's (`<html>`, else `<body>`) or
+//!   the element's own.
+//! - `animation-range` sets the scroll offsets of progress 0 and 1 (`normal`:
+//!   the scroll range's ends; percentages of the scroll range).
+//!
+//! Progress maps onto the effect's whole active interval, delay included;
+//! an animation without a duration (`0s`) runs over
+//! [`super::keyframes::SCROLL_SPAN_MS`]. Outside the range the effect is
+//! before or after its active interval, so `animation-fill-mode` decides
+//! what shows (`both` holds the ends). A timeline whose source is not a
+//! rendered scroll container, or has nothing to scroll along its axis, is
+//! inactive: the effect applies nothing. `animation-play-state: paused`
+//! holds the effect where the scroll had it.
+//!
+//! Time never advances these effects ([`super::effect::Effect::running`] is
+//! false), so they ask for no frames and fire no `animationend`: a scroll
+//! position changing while any runs makes the next frame flush
+//! ([`scrolled`]), [`sync`] moves them after each layout of a flush, and the
+//! flush restyles what moved in the same frame. Shots are deterministic: the
+//! scroll position alone sets them.
+//!
+//! A view that scrolls by itself rather than through an element's scroll
+//! offset (a terminal grid's scrollback) reports its position on an element
+//! ([`Document::set_timeline_scroll`]); that element then is a scroll
+//! container to timelines, at that position.
+
+use super::{effect::ScrollLink, refresh, slots, timing::Timing};
+use crate::{
+	ComputedStyle, Document, NodeId,
+	css::{Keyword, LengthContext, Property, ScrollAxis, Scroller, Timeline, Value},
+};
+
+/// Notes whether element `node`'s new base `style` names scroll timelines
+/// (`scroll-timeline-name`), so [`named_source`] finds it.
+pub(super) fn restyled(doc: &mut Document, node: NodeId, style: &ComputedStyle) {
+	let names = !style.is(Property::ScrollTimelineName, Keyword::None);
+	let Some(n) = doc.nodes.get_mut(node) else {
+		return;
+	};
+	if n.anim.named == names {
+		return;
+	}
+	n.anim.named = names;
+	if names {
+		doc.anim.named.push(node);
+	} else {
+		doc.anim.named.retain(|&n| n != node);
+	}
+}
+
+/// A scroll position changed: while effects run on scroll timelines, the
+/// next frame flushes to move them.
+pub const fn scrolled(doc: &mut Document) {
+	if !doc.anim.linked.is_empty() {
+		doc.anim.scroll_due = true;
+	}
+}
+
+impl Document {
+	/// Reports the scroll position of a view that scrolls by itself, not
+	/// through an element's scroll offset (a terminal grid's scrollback,
+	/// a canvas), on `node`: `(offset, max)` in CSS px per `[x, y]` axis
+	/// (`max` 0 on an axis with nothing to scroll). Scroll timelines
+	/// (`scroll-timeline-name` on `node`, `scroll()` below it) then follow
+	/// it as they follow a scroll container's offset. `None` gives `node`
+	/// back its own scroll offset. Cheap when unchanged; call it whenever
+	/// the view moves or its content grows.
+	pub fn set_timeline_scroll(
+		&mut self,
+		node: NodeId,
+		scroll: Option<(crate::gfx::Vec2, crate::gfx::Vec2)>,
+	) {
+		if !self.contains(node) {
+			return;
+		}
+		let old = match scroll {
+			Some(position) => self.anim.sources.insert(node, position),
+			None => self.anim.sources.remove(&node),
+		};
+		if old != scroll {
+			scrolled(self);
+		}
+	}
+}
+
+/// Moves every scroll-driven effect to the local time its timeline's scroll
+/// position gives it, refreshing the overlays that changed (a paint-only
+/// change repaints in place, others mark the node for restyle). Returns
+/// whether any overlay changed. Reads current layout: the flush calls it
+/// after each layout.
+pub fn sync(doc: &mut Document) -> bool {
+	doc.anim.scroll_due = false;
+	if doc.anim.linked.is_empty() {
+		return false;
+	}
+	let now = doc.now;
+	let mut changed = false;
+	let mut moved: Vec<(usize, Option<f64>)> = Vec::new();
+	let mut linked = std::mem::take(&mut doc.anim.linked);
+	linked.retain(|&node| {
+		let Some(n) = doc.nodes.get(node) else {
+			return false;
+		};
+		moved.clear();
+		let mut any = false;
+		for (i, effect) in n.anim.effects.iter().enumerate() {
+			let Some(link) = effect.scroll.as_deref() else {
+				continue;
+			};
+			any = true;
+			if effect.paused || effect.canceled {
+				continue;
+			}
+			let local = local_time(doc, node, link, &effect.timing);
+			if local != link.local {
+				moved.push((i, local));
+			}
+		}
+		if !any {
+			doc.nodes[node].anim.linked = false;
+			return false;
+		}
+		if moved.is_empty() {
+			return true;
+		}
+		let anim = &mut doc.nodes[node].anim;
+		for &(i, local) in &moved {
+			if let Some(link) = anim.effects[i].scroll.as_deref_mut() {
+				link.local = local;
+			}
+		}
+		let result = refresh(&mut doc.nodes, &mut doc.anim, now, node, None);
+		changed |= result.changed;
+		slots::refreshed(doc, node, result);
+		true
+	});
+	linked.append(&mut doc.anim.linked);
+	doc.anim.linked = linked;
+	changed
+}
+
+/// The local time (ms) `link`'s scroll position gives an effect with
+/// `timing` on element `node`; `None` while its timeline is inactive.
+fn local_time(doc: &Document, node: NodeId, link: &ScrollLink, timing: &Timing) -> Option<f64> {
+	let (source, axis) = source(doc, node, &link.timeline)?;
+	let (offset, max) = doc.anim.sources.get(&source).map_or_else(
+		|| (doc.node(source).scroll[axis], doc.max_scroll(source)[axis]),
+		|(offset, max)| (offset[axis], max[axis]),
+	);
+	if max <= 0.0 {
+		return None;
+	}
+	let cx = LengthContext { percent_base: max, ..LengthContext::default() };
+	let start = link.range[0].as_ref().map_or(0.0, |l| l.resolve(&cx));
+	let end = link.range[1].as_ref().map_or(max, |l| l.resolve(&cx));
+	Some(progress(offset, start, end) * span(timing))
+}
+
+/// Timeline progress at scroll `offset` through the range `start..end`: 0
+/// at its start, 1 at its end, beyond them outside it. An empty (or
+/// inverted) range puts offsets before its start before it and the rest
+/// after it.
+pub fn progress(offset: f32, start: f32, end: f32) -> f64 {
+	let (offset, start, end) = (f64::from(offset), f64::from(start), f64::from(end));
+	if end > start {
+		(offset - start) / (end - start)
+	} else if offset < start {
+		f64::NEG_INFINITY
+	} else {
+		f64::INFINITY
+	}
+}
+
+/// The local time (ms) progress 1 maps to: the end of the active interval,
+/// or of the first iteration when the interval is endless or empty.
+pub fn span(timing: &Timing) -> f64 {
+	let end = timing.end_time();
+	if end.is_finite() && end > 0.0 {
+		end
+	} else {
+		timing.duration.max(0.0)
+	}
+}
+
+/// The scroll container `timeline` follows for element `node`, with the
+/// axis (index into `[x, y]`); `None` while it has no rendered scroll
+/// container.
+fn source(doc: &Document, node: NodeId, timeline: &Timeline) -> Option<(NodeId, usize)> {
+	let (source, axis) = match timeline {
+		Timeline::Auto | Timeline::None => return None,
+		Timeline::Named(name) => named_source(doc, node, name)?,
+		Timeline::Scroll(scroller, axis) => {
+			let source = match scroller {
+				Scroller::Nearest => doc
+					.inclusive_ancestors(node)
+					.skip(1)
+					.find(|&n| scrolls(doc, n))?,
+				Scroller::Root => {
+					let root = doc.root();
+					if scrolls(doc, root) { root } else { doc.body() }
+				},
+				Scroller::Itself => node,
+			};
+			(source, axis.index())
+		},
+	};
+	scrolls(doc, source).then_some((source, axis))
+}
+
+/// The element whose `scroll-timeline-name` declares `name` as element
+/// `node` sees it, with the axis it declares: `node` or its nearest
+/// ancestor naming it, unless an ancestor below that one scopes the name
+/// (`timeline-scope`): then the one rendered element of the scoping
+/// ancestor's subtree naming it (none with several).
+fn named_source(doc: &Document, node: NodeId, name: &str) -> Option<(NodeId, usize)> {
+	for at in doc.inclusive_ancestors(node) {
+		if let Some(axis) = names(doc, at, name) {
+			return Some((at, axis));
+		}
+		if scopes(doc, at, name) {
+			let mut found = doc
+				.anim
+				.named
+				.iter()
+				.copied()
+				.filter(|&c| {
+					c != at
+						&& doc.contains(c)
+						&& doc.node(c).layout.has_box
+						&& doc.inclusive_ancestors(c).any(|a| a == at)
+				})
+				.filter_map(|c| Some((c, names(doc, c, name)?)));
+			let first = found.next()?;
+			return found.next().is_none().then_some(first);
+		}
+	}
+	None
+}
+
+/// The axis (index into `[x, y]`) of the scroll timeline `name` that
+/// `node` declares, if it does.
+fn names(doc: &Document, node: NodeId, name: &str) -> Option<usize> {
+	let style = &doc.node(node).style.computed;
+	let Value::Idents(list) = style.get(Property::ScrollTimelineName) else {
+		return None;
+	};
+	let i = list.iter().position(|n| n == name)?;
+	let axis = match style.get(Property::ScrollTimelineAxis) {
+		Value::Keywords(axes) if !axes.is_empty() => ScrollAxis::from_keyword(axes[i % axes.len()]),
+		_ => None,
+	};
+	Some(axis.unwrap_or_default().index())
+}
+
+/// Whether `node`'s `timeline-scope` hoists the timeline `name` from its
+/// subtree.
+fn scopes(doc: &Document, node: NodeId, name: &str) -> bool {
+	match doc.node(node).style.computed.get(Property::TimelineScope) {
+		Value::Keyword(Keyword::All) => true,
+		Value::Idents(list) => list.iter().any(|n| n == name),
+		_ => false,
+	}
+}
+
+/// Whether `node` is a scroll container a timeline can follow: rendered,
+/// with `overflow` other than `visible`/`clip` on an axis, or reporting a
+/// scroll position of its own ([`Document::set_timeline_scroll`]).
+fn scrolls(doc: &Document, node: NodeId) -> bool {
+	doc.anim.sources.contains_key(&node) || crate::input::scroll::programmatic_scroller(doc, node)
+}

@@ -58,6 +58,7 @@ impl Look {
 	const OUTLINE: u32 = 1 << 19;
 	const PERSPECTIVE: u32 = 1 << 16;
 	const POSITIONED: u32 = 1 << 7;
+	const RIM: u32 = 1 << 21;
 	const ROUNDED: u32 = 1 << 20;
 	const SCROLL_X: u32 = 1 << 12;
 	const SCROLL_Y: u32 = 1 << 13;
@@ -199,6 +200,13 @@ impl Look {
 		self.has(Self::ROUNDED)
 	}
 
+	/// Paints a `-stencil-rim` over its content ([`convert::rim`]): the
+	/// paint order gives it an item after its descendants.
+	#[inline]
+	pub const fn rim(self) -> bool {
+		self.has(Self::RIM)
+	}
+
 	/// Applies a held value-slot decision across animated samples.
 	#[inline]
 	pub(super) const fn set_slotted(&mut self, force_transform: bool) {
@@ -237,18 +245,24 @@ impl Look {
 			|| transform
 			|| !convert::filter_list(style, Property::Filter).is_empty()
 			|| !convert::filter_list(style, Property::BackdropFilter).is_empty()
+			|| crate::sense::senses(style)
 			|| mask
 			|| shape
 			|| style
 				.keyword(Property::MixBlendMode)
 				.is_some_and(|k| k != Keyword::Normal)
 			|| style.is(Property::Isolation, Keyword::Isolate)
+			|| style.contains(Keyword::Paint)
+			|| style.contains(Keyword::Layout)
 			|| composites
 			|| convert::will_change(style, &["filter"])
 			|| clip_path
 			|| perspective;
 		let filters = convert::has_filters(style, Property::Filter);
-		let backdrop = convert::has_filters(style, Property::BackdropFilter);
+		// A sensing element reads its backdrop as a layer, like a backdrop
+		// filter ([`crate::sense`]).
+		let backdrop =
+			convert::has_filters(style, Property::BackdropFilter) || crate::sense::senses(style);
 		let blend = convert::blend(style) != gfx::BlendMode::Normal;
 		let ring_mask = background::is_ring_mask(style);
 		let layer =
@@ -257,11 +271,12 @@ impl Look {
 		let extensions = crate::extension::Extensions::painting(style);
 		let outline_info = super::emit::outline(style);
 		let outline = outline_info.is_some();
+		let rim = convert::rim_image(style).is_some();
 		let shadows = convert::shadows(style);
 		let has_border = bordered(style);
 		let fadable = translucent
 			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
-			&& !(local_space || extensions != 0 || outline)
+			&& !(local_space || extensions != 0 || outline || rim)
 			&& shadows.is_empty()
 			&& !super::has_background_image(style)
 			&& !background::clips_to_text(style)
@@ -340,6 +355,9 @@ impl Look {
 		}
 		if rounded(style) {
 			flags |= Self::ROUNDED;
+		}
+		if rim {
+			flags |= Self::RIM;
 		}
 		Self {
 			flags,

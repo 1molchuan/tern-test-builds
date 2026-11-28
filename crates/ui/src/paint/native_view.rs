@@ -314,8 +314,7 @@ fn scale(plan: &Plan, at: usize) -> f32 {
 /// The intersection of the clips item `at` paints inside (ancestors'
 /// overflow), in viewport CSS px; `None` when nothing clips it.
 fn clip(plan: &Plan, at: usize) -> Option<gfx::Rect> {
-	let (Item::Box { geo, .. } | Item::Push { geo, .. } | Item::Scrollbar { geo, .. }) =
-		plan.items[at]
+	let (Item::Box { geo, .. } | Item::Push { geo, .. } | Item::Over { geo, .. }) = plan.items[at]
 	else {
 		return None;
 	};
@@ -345,10 +344,12 @@ fn overlaps(a: &gfx::Rect, b: &gfx::Rect) -> bool {
 
 /// `node`'s corner radii (top-left, top-right, bottom-right, bottom-left)
 /// in its own box, CSS order (top, right, bottom, left): the smaller of
-/// each corner's two radii.
+/// each corner's two radii. Native layers round circularly: superellipse
+/// corners take the round radii through their 45° points.
 fn radius(doc: &Document, node: NodeId) -> Corners {
 	let n = doc.node(node);
-	let radii = convert::radii(&n.style.computed, n.layout.width, n.layout.height);
+	let radii =
+		convert::radii(&n.style.computed, n.layout.width, n.layout.height).round_equivalent();
 	if radii.is_zero() {
 		return Corners::ZERO;
 	}

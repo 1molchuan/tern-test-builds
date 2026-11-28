@@ -4,9 +4,9 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_text::{
-	BoxAlign, Direction, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem, GlyphMask,
-	InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle, TextTransform,
-	WhiteSpace, Wrap, layout, layout_shaped, shape,
+	BoxAlign, Direction, EllipsisAt, EmojiVariant, Family, Fit, FitLines, FitMode, FontSmoothing,
+	FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle,
+	TextTransform, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
@@ -127,6 +127,188 @@ fn ellipsis_truncates_to_fit() {
 	assert!(last.x + last.width <= 120.0 + 1e-3);
 }
 
+/// The text a line of `items[0]` shows, the ellipsis as `…`, in visual
+/// order.
+fn shown(source: &str, paragraph: &Paragraph) -> String {
+	let line = &paragraph.lines[0];
+	let mut runs: Vec<_> = line.runs.iter().collect();
+	runs.sort_by(|a, b| a.x.total_cmp(&b.x));
+	runs
+		.iter()
+		.map(|run| {
+			if run.text_range.is_empty() {
+				"\u{2026}"
+			} else {
+				&source[run.text_range.clone()]
+			}
+		})
+		.collect()
+}
+
+/// `text` one line long, cut at `at` to fit `width`.
+fn cut(fonts: &mut FontSystem, text_: &str, width: f32, at: EllipsisAt) -> Paragraph {
+	let para = ParagraphStyle {
+		white_space: WhiteSpace::NoWrap,
+		ellipsis: true,
+		ellipsis_at: at,
+		..ParagraphStyle::default()
+	};
+	layout(fonts, &text(text_, &sans(14.0)), Some(width), &para)
+}
+
+#[test]
+fn middle_ellipsis_keeps_both_ends_within_the_width() {
+	let mut fonts = fonts();
+	let name = "quarterly-report-final-draft-reviewed-v12.pdf";
+	let paragraph = cut(&mut fonts, name, 160.0, EllipsisAt::Middle);
+	assert_eq!(paragraph.lines.len(), 1);
+	let line = &paragraph.lines[0];
+	assert!(line.width <= 160.0 + 1e-3, "width {}", line.width);
+	let seen = shown(name, &paragraph);
+	let (head, tail) = seen
+		.split_once('\u{2026}')
+		.expect("an ellipsis in the middle");
+	assert!(name.starts_with(head) && !head.is_empty(), "{seen}");
+	assert!(
+		name.ends_with(tail)
+			&& std::path::Path::new(tail)
+				.extension()
+				.is_some_and(|e| e.eq_ignore_ascii_case("pdf")),
+		"{seen}"
+	);
+	// Runs do not overlap and stay in order: the tail follows the ellipsis.
+	let mut runs: Vec<_> = line.runs.iter().collect();
+	runs.sort_by(|a, b| a.x.total_cmp(&b.x));
+	for [a, b] in runs.array_windows() {
+		assert!(a.x + a.width <= b.x + 1e-3, "{} + {} > {}", a.x, a.width, b.x);
+	}
+	// Caret stops skip what was cut and sit where the glyphs are.
+	let tail_run = runs.last().unwrap();
+	assert!((tail_run.glyphs[0].x - tail_run.x).abs() < 1e-3);
+	// Text that fits is left whole.
+	let whole = cut(&mut fonts, "notes.md", 160.0, EllipsisAt::Middle);
+	assert_eq!(shown("notes.md", &whole), "notes.md");
+}
+
+#[test]
+fn path_ellipsis_cuts_whole_segments_and_keeps_the_leaf() {
+	let mut fonts = fonts();
+	let path = "/Users/can/Projects/stencil/crates/tern/src/view/routes/users.ts";
+	let paragraph = cut(&mut fonts, path, 200.0, EllipsisAt::Path);
+	let line = &paragraph.lines[0];
+	assert!(line.width <= 200.0 + 1e-3, "width {}", line.width);
+	let seen = shown(path, &paragraph);
+	let (head, tail) = seen.split_once('\u{2026}').expect("an ellipsis");
+	assert!(tail.ends_with("/users.ts"), "the leaf stays whole: {seen}");
+	assert!(tail.starts_with('/'), "the tail starts at a separator: {seen}");
+	assert!(head.is_empty() || head.ends_with('/'), "the head ends after one: {seen}");
+	assert!(path.starts_with(head) && path.ends_with(tail), "{seen}");
+	// Windows separators cut the same way.
+	let windows = r"C:\Users\can\Projects\stencil\crates\tern\src\view\users.ts";
+	let shown_windows = shown(windows, &cut(&mut fonts, windows, 160.0, EllipsisAt::Path));
+	assert!(shown_windows.ends_with(r"\users.ts"), "{shown_windows}");
+	// A leaf too wide for the line cuts in the middle of it instead.
+	let long = "src/an-extraordinarily-long-generated-file-name-from-a-build-step.rs";
+	let shown_long = shown(long, &cut(&mut fonts, long, 120.0, EllipsisAt::Path));
+	assert!(
+		shown_long.contains('\u{2026}')
+			&& std::path::Path::new(&shown_long)
+				.extension()
+				.is_some_and(|e| e.eq_ignore_ascii_case("rs")),
+		"{shown_long}"
+	);
+	// The end cut is still the default.
+	let end = cut(&mut fonts, path, 200.0, EllipsisAt::End);
+	assert!(shown(path, &end).ends_with('\u{2026}'));
+}
+
+#[test]
+fn balance_splits_a_long_token_under_overflow_wrap_anywhere() {
+	let mut fonts = fonts();
+	// A host key fingerprint: one unbreakable token.
+	let fingerprint = "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8";
+	let style = mono(13.0);
+	let greedy = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let balanced = ParagraphStyle { wrap: Wrap::Balance, ..greedy.clone() };
+	let items = text(fingerprint, &style);
+	let full = layout(&mut fonts, &items, None, &greedy).width;
+	// A little wider than half the token: greedy fills the first line and
+	// leaves a short second one.
+	let width = (full * 0.6).ceil();
+	let greedy = layout(&mut fonts, &items, Some(width), &greedy);
+	let balanced = layout(&mut fonts, &items, Some(width), &balanced);
+	assert_eq!(greedy.lines.len(), 2);
+	assert_eq!(balanced.lines.len(), 2, "balance keeps the line count");
+	let spread = |p: &Paragraph| (p.lines[0].width - p.lines[1].width).abs();
+	assert!(spread(&greedy) > full * 0.15, "greedy is uneven: {}", spread(&greedy));
+	// Monospace halves differ by at most one cell.
+	assert!(spread(&balanced) <= full / fingerprint.len() as f32 + 1e-3, "{}", spread(&balanced));
+}
+
+#[test]
+fn a_zero_font_size_takes_no_room_and_paints_nothing() {
+	let mut fonts = fonts();
+	let zero = TextStyle { line_height: LineHeight::Normal, ..sans(0.0) };
+	let paragraph = layout(&mut fonts, &text("Projects", &zero), None, &ParagraphStyle::default());
+	assert_eq!(paragraph.width, 0.0, "no advances");
+	assert_eq!(paragraph.max_content, 0.0);
+	assert_eq!(paragraph.height, 0.0, "line-height: normal of a 0px font is 0");
+	assert!(
+		paragraph
+			.lines
+			.iter()
+			.flat_map(|line| &line.runs)
+			.all(|run| run.glyphs.is_empty())
+	);
+	// A fixed line height still holds its line.
+	let tall = TextStyle { line_height: LineHeight::Px(20.0), ..zero.clone() };
+	let paragraph = layout(&mut fonts, &text("Projects", &tall), None, &ParagraphStyle::default());
+	assert_eq!((paragraph.width, paragraph.height), (0.0, 20.0));
+	// Beside visible text it adds nothing.
+	let items =
+		[InlineItem::Text { text: "Files".into(), style: sans(14.0), span: 0 }, InlineItem::Text {
+			text:  " and more".into(),
+			style: zero,
+			span:  1,
+		}];
+	let mixed = layout(&mut fonts, &items, None, &ParagraphStyle::default());
+	let alone = layout(&mut fonts, &items[..1], None, &ParagraphStyle::default());
+	assert_eq!(mixed.width, alone.width);
+}
+
+#[test]
+fn a_nowrap_run_moves_whole_to_the_next_line() {
+	let mut fonts = fonts();
+	let code = TextStyle { nowrap: true, ..sans(14.0) };
+	let items = [
+		InlineItem::Text { text: "Run ".into(), style: sans(14.0), span: 0 },
+		InlineItem::Text { text: "tern remote serve".into(), style: code, span: 1 },
+		InlineItem::Text { text: " on the host.".into(), style: sans(14.0), span: 2 },
+	];
+	let command = layout(&mut fonts, &items[1..2], None, &ParagraphStyle::default()).width;
+	let run = layout(&mut fonts, &items[..1], None, &ParagraphStyle::default()).width;
+	// Room for "Run tern" but not the whole command after "Run ".
+	let width = run + command * 0.6;
+	let paragraph = layout(&mut fonts, &items, Some(width), &ParagraphStyle::default());
+	assert_eq!(lines_of(&paragraph, 1).len(), 1, "the command stays on one line");
+	assert_eq!(lines_of(&paragraph, 0), [0], "it leaves \"Run\" behind");
+	assert_eq!(lines_of(&paragraph, 1), [1], "and starts the next line");
+	let min = layout(&mut fonts, &items, Some(0.0), &ParagraphStyle::default()).min_content;
+	assert!(min >= command - 0.5, "min-content keeps the command whole: {min} < {command}");
+	// `overflow-wrap: anywhere` does not split it either.
+	let anywhere = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let narrow = layout(&mut fonts, &items, Some(command * 0.5), &anywhere);
+	assert_eq!(lines_of(&narrow, 1).len(), 1, "anywhere leaves nowrap text whole");
+	// Without `nowrap` the command breaks at its spaces.
+	let plain = [items[0].clone(), InlineItem::Text {
+		text:  "tern remote serve".into(),
+		style: sans(14.0),
+		span:  1,
+	}];
+	let wrapped = layout(&mut fonts, &plain, Some(width), &ParagraphStyle::default());
+	assert_eq!(lines_of(&wrapped, 1), [0, 1]);
+}
+
 #[test]
 fn balance_keeps_line_count_and_narrows() {
 	let mut fonts = fonts();
@@ -235,6 +417,40 @@ fn variation_selectors_pick_emoji_or_text_faces_through_the_platform_cascade() {
 			assert_eq!(bitmap.color, color, "{string:?}: {run:?}");
 		}
 	}
+}
+
+/// `font-variant-emoji` picks the presentation of emoji characters the text
+/// gives no variation selector: `text` draws ⚡ in a face without color
+/// glyphs (a monochrome glyph in the text color), `emoji` draws ☀ in color;
+/// VS15 / VS16 in the text still win.
+#[cfg(any(coretext, dwrite))]
+#[test]
+fn font_variant_emoji_picks_the_presentation_unless_a_selector_does() {
+	let mut fonts = fonts();
+	for (string, variant, color) in [
+		("\u{26A1}", EmojiVariant::Normal, true),
+		("\u{26A1}", EmojiVariant::Text, false),
+		("\u{26A1}", EmojiVariant::Unicode, true),
+		("\u{26A1}\u{FE0F}", EmojiVariant::Text, true),
+		("\u{2600}", EmojiVariant::Normal, false),
+		("\u{2600}", EmojiVariant::Emoji, true),
+		("\u{2600}\u{FE0E}", EmojiVariant::Emoji, false),
+	] {
+		let style = TextStyle { emoji: variant, ..sans(14.0) };
+		let paragraph = layout(&mut fonts, &text(string, &style), None, &ParagraphStyle::default());
+		let run = &paragraph.lines[0].runs[0];
+		assert!(run.glyphs.iter().all(|glyph| glyph.glyph != 0), "{string:?} {variant:?}: {run:?}");
+		let glyphs =
+			paragraph.run_glyphs(&mut fonts, run, GlyphMask::Antialiased, TextSnap::None, 2.0);
+		let (key, _) = glyphs.key(&run.glyphs[0], 0.0);
+		let bitmap = fonts.rasterize(key).expect("raster");
+		assert_eq!(bitmap.color, color, "{string:?} {variant:?}");
+	}
+	// Letters and digits never turn into emoji.
+	let style = TextStyle { emoji: EmojiVariant::Emoji, ..sans(14.0) };
+	let plain = layout(&mut fonts, &text("a1", &style), None, &ParagraphStyle::default());
+	let default = layout(&mut fonts, &text("a1", &sans(14.0)), None, &ParagraphStyle::default());
+	assert_eq!(plain.lines[0].runs[0].font, default.lines[0].runs[0].font);
 }
 
 #[test]
@@ -697,6 +913,28 @@ fn letter_spacing_disables_contextual_ligatures() {
 	assert_eq!(glyphs(&mut fonts, "===", -0.065), [equals; 3]);
 }
 
+#[test]
+fn word_spacing_widens_each_word_separator() {
+	let mut fonts = fonts();
+	let para = ParagraphStyle::default();
+	let width = |fonts: &mut FontSystem, s: &str, spacing: f32| {
+		let style = TextStyle { word_spacing: spacing, ..mono(13.0) };
+		layout(fonts, &text(s, &style), None, &para).lines[0].width
+	};
+	let plain = width(&mut fonts, "a b\u{A0}c", 0.0);
+	assert!((width(&mut fonts, "a b\u{A0}c", 5.0) - plain - 10.0).abs() < 1e-3);
+	assert_eq!(width(&mut fonts, "abc", 5.0), width(&mut fonts, "abc", 0.0));
+	// Wrapping measures the spacing: fits without it, wraps with it.
+	let fit = width(&mut fonts, "aa bb cc", 0.0) + 5.0;
+	let style = |spacing| TextStyle { word_spacing: spacing, ..mono(13.0) };
+	let lines = |fonts: &mut FontSystem, spacing| {
+		let p = layout(fonts, &text("aa bb cc", &style(spacing)), Some(fit), &para);
+		p.lines.len()
+	};
+	assert_eq!(lines(&mut fonts, 0.0), 1);
+	assert_eq!(lines(&mut fonts, 20.0), 2);
+}
+
 /// Chrome 148's lines for `text` in Geist at `width` (`-webkit` page styles).
 fn line_texts(
 	fonts: &mut FontSystem,
@@ -766,6 +1004,19 @@ fn balance_matches_chrome_break_points() {
 		"bucket TTL 90 s; answer whether",
 		"/token/refresh shares the login bucket.",
 	]);
+}
+
+#[test]
+fn a_narrow_box_never_breaks_inside_a_double_hyphen() {
+	let mut fonts = fonts();
+	let source = "transition: opacity var(--ease-out) var(--dur-fast)";
+	for width in [20.0, 40.0, 60.0, 80.0, 120.0] {
+		let lines = line_texts(&mut fonts, source, mono(12.0), width, Wrap::Normal);
+		for [a, b] in lines.array_windows() {
+			assert!(!(a.ends_with('-') && b.starts_with('-')), "{width}: {lines:?}");
+			assert!(!b.starts_with('-'), "no line starts with a hyphen: {width}: {lines:?}");
+		}
+	}
 }
 
 #[test]

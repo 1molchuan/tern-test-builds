@@ -399,6 +399,7 @@ fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
 			id: FragmentId::next(),
 			version: 1,
 			size: crate::Size::new(100.0, 100.0),
+			origin: crate::Vec2::ZERO,
 			scene,
 		})
 	};

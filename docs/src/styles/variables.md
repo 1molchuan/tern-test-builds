@@ -193,7 +193,7 @@ Use the plain colors for text, icons, rings and tints (`rgb(from var(--ok) r g b
 A surface region sets its own font. Its `font-family` is `var(--tv-font, var(--mono))` and its size is
 `--sf-fs`, so in a mono view, `--sans` is for text you deliberately set apart from the terminal face. A region of a
 surface opened with `font: "sans"` (class `sf-sans`, see [Surfaces](../protocol/surfaces.md#open-and-close)) is
-`400 13px/18px var(--sans)` instead, with machine strings in `--mono`; there, set a font only on what you
+`400 13px/18px var(--sans)` instead, with identifiers in tabular figures and only code in `--mono`; there, set a font only on what you
 deliberately set apart from the UI face.
 
 Under `prefers-reduced-motion: reduce`, the kit sets every animation and transition duration to `0s`. Easing

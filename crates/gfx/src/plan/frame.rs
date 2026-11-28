@@ -57,6 +57,8 @@ impl Canvas {
 		self.bufs.globals.clear();
 		self.bufs.fparams.clear();
 		self.bufs.ops.clear();
+		self.bufs.senses.clear();
+		self.targets.sense = None;
 		let root = Tex::Frame;
 		let c = clear.clamp().premultiply();
 		self.frame.frame_dims = view.frame_dims(sh.max_dim);

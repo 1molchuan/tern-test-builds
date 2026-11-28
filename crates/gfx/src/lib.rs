@@ -89,6 +89,7 @@ mod raster;
 mod renderer;
 mod scene;
 mod scope;
+mod sense;
 mod shader_patch;
 mod slots;
 mod surface;
@@ -120,9 +121,10 @@ pub use scene::{
 	BlendMode, ConicGradient, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
 	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient,
 	Mask, Mesh, MeshVertex, Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet,
-	Stop, Tile,
+	Stop, StrokeAlign, Tile, Vibrancy, VibrancyLevel,
 };
 pub use scope::ErrorScope;
+pub use sense::{BackdropStats, Sense, SenseSink, Sensed};
 pub use shader_patch::patch_wgsl;
 #[cfg(feature = "shader-patch")]
 pub use shader_patch::{ShaderPatch, set_shader_patch};
@@ -810,11 +812,24 @@ pub fn is_software(kind: gpu::AdapterKind, name: &str) -> bool {
 impl Gpu {
 	/// Builds the built-in render pipelines ahead of the first renderer: the
 	/// thread that opened the device calls it, so a window's first renderer
-	/// does not compile them on the main thread.
+	/// does not compile them on the main thread. Then starts building, on a
+	/// pool thread, the copies a frame draws into an 8-bit drawable with (its
+	/// retained canvas, and the fragments composited over it as a scroll or
+	/// a hoisted view first does), which frames would otherwise compile as
+	/// they first need them.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
-		if pipelines.is_none() {
-			*pipelines = Some(renderer::Pipelines::new(&self.device));
+		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
+	}
+
+	/// Starts building what frames into a drawable of `format` build as they
+	/// first draw ([`Self::warm`]'s copies, and the pipelines drawing straight
+	/// into it, which macOS frames never do: `Renderer::render_surface`), on
+	/// a pool thread, once the device's pipelines are built.
+	pub(crate) fn warm_drawable(&self, format: gpu::Format) {
+		if let Some(pipes) = &*self.pipelines.lock() {
+			pipes.warm(&self.device, &[format], !cfg!(target_os = "macos"));
 		}
 	}
 

@@ -68,6 +68,7 @@ pub(crate) mod scrollbar;
 pub(crate) mod svg;
 mod svg_image;
 pub(crate) mod text;
+pub(crate) mod vibrancy;
 
 use std::{
 	cell::{Cell, OnceCell, Ref, RefCell},
@@ -747,9 +748,13 @@ struct Fragmented {
 	/// Records only a window of it around what shows
 	/// ([`Recording::Windowed`]).
 	windowed: bool,
-	/// The part of its border-box space `last` holds, or `None` for the
-	/// whole border box.
+	/// The part of its border-box space `last` holds, or `None` for its
+	/// whole subtree (`full`).
 	window:   Option<gfx::Rect>,
+	/// The part of its border-box space a recording of its whole subtree
+	/// held when `last` was one: its border box and the ink overflowing it
+	/// (`emit::overflow_window`).
+	full:     gfx::Rect,
 	/// The shown part of a windowed root, in its border-box space, as
 	/// clipped by the recording that draws it.
 	seen:     Option<gfx::Rect>,
@@ -776,6 +781,7 @@ impl Fragmented {
 			used: 0,
 			windowed: false,
 			window: None,
+			full: gfx::Rect::ZERO,
 			seen: None,
 		}
 	}
@@ -812,6 +818,7 @@ const fn inside_only(property: Property) -> bool {
 			| P::StopColor
 			| P::StopOpacity
 			| P::StencilCaretAnimation
+			| P::StencilVibrancy
 	)
 }
 
@@ -834,6 +841,11 @@ const fn draws_nothing(property: Property) -> bool {
 			| P::AnimationDirection
 			| P::AnimationFillMode
 			| P::AnimationPlayState
+			| P::AnimationTimeline
+			| P::AnimationRange
+			| P::ScrollTimelineName
+			| P::ScrollTimelineAxis
+			| P::TimelineScope
 	)
 }
 
@@ -871,6 +883,9 @@ struct Placement {
 	windowed: bool,
 	/// The reference's window in border-box space, if clipped.
 	window:   Option<gfx::Rect>,
+	/// What a recording of its whole subtree covers in border-box space:
+	/// its border box and the ink overflowing it (`emit::overflow_window`).
+	full:     gfx::Rect,
 	/// Its computed style.
 	style:    Rc<ComputedStyle>,
 	/// The layer its recording composites in, as derived before its raster
@@ -888,6 +903,7 @@ impl Placement {
 			&& self.size == other.size
 			&& self.windowed == other.windowed
 			&& self.window == other.window
+			&& self.full == other.full
 			&& self.layer == other.layer
 			&& (Rc::ptr_eq(&self.style, &other.style) || outside_alike(&self.style, &other.style))
 	}
@@ -1651,10 +1667,12 @@ fn ink_misses_window(doc: &Document, b: NodeId, w: NodeId, win: gfx::Rect) -> bo
 /// Marks stale the fragment recordings repainted node `id` shows in, in
 /// build `frame`: its own when it is a fragment root whose `content`
 /// changed, and those of the roots above it up to the first barrier
-/// ([`Fragmented::barrier`]), which records the change alone. A barrier
-/// root repainted itself goes no further but is listed in
-/// [`PaintState::barriers`]: whether the recording around it changes too
-/// depends on where it is drawn, known once the paint order is up to date.
+/// ([`Fragmented::barrier`]), which records the change alone. The walk stops
+/// at a barrier root, repainted itself or reached from inside, and lists it
+/// in [`PaintState::barriers`]: whether the recording around it changes too
+/// depends on where it is drawn and on the ink its subtree spills past its
+/// border box (`emit::overflow_window`), known once the paint order is up
+/// to date.
 /// A `display: none` box above `id` ends the walk too: nothing under it
 /// paints, so no recording around it shows the change, and showing it again
 /// repaints that box itself (its own recording, when it is a root, is marked
@@ -1686,7 +1704,10 @@ fn stale_from(
 				state.stale = true;
 			}
 			if state.barrier.is_some() {
-				if node == id {
+				// A change inside can move the ink the root's recording
+				// covers past its border box, so where the recording around
+				// it draws it: that one is checked too.
+				if !barriers.contains(&node) {
 					barriers.push(node);
 				}
 				return;

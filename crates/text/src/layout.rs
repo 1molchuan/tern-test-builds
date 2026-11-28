@@ -1,6 +1,8 @@
 //! Inline formatting: white-space processing, per-character font matching,
-//! shaping, UAX #14 line breaking, Blink line boxes, alignment, ellipsis,
-//! `text-wrap: balance`, intrinsic sizes, UAX #9 bidirectional reordering,
+//! shaping, UAX #14 line breaking, Blink line boxes, alignment, ellipsis
+//! at the end, in the middle or between path segments ([`EllipsisAt`]),
+//! `text-wrap: balance` (long tokens too under `overflow-wrap: anywhere`),
+//! intrinsic sizes, UAX #9 bidirectional reordering,
 //! hit testing, carets and selections.
 //!
 //! Lines break in logical order. A paragraph with bidi content
@@ -54,6 +56,23 @@ pub enum Wrap {
 	Balance,
 }
 
+/// Where `text-overflow: ellipsis` cuts an overflowing line
+/// (`-stencil-ellipsis-at`), measured with the shaped glyphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EllipsisAt {
+	/// `end`: the line keeps its start, the ellipsis ends it.
+	#[default]
+	End,
+	/// `middle`: the line keeps both ends, about half the room each, the
+	/// ellipsis between them (file names, commands).
+	Middle,
+	/// `path`: cuts whole segments between `/` or `\` separators out of the
+	/// middle, keeping the leaf (the last segment) whole when it fits beside
+	/// the ellipsis, then the segments nearest either end alternately; a
+	/// leaf too wide, or text without separators, cuts as `middle`.
+	Path,
+}
+
 /// CSS `text-align`, physical (callers map `start` / `end` by direction).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Align {
@@ -90,6 +109,9 @@ pub struct ParagraphStyle {
 	pub break_anywhere: bool,
 	/// `text-overflow: ellipsis`: truncate overflowing lines with "…".
 	pub ellipsis:       bool,
+	/// `-stencil-ellipsis-at`: where [`Self::ellipsis`] cuts a line. Lines
+	/// with bidi content and `line-clamp`'s last line always cut at the end.
+	pub ellipsis_at:    EllipsisAt,
 	/// `line-clamp`: keep at most this many lines, the last ending in "…"
 	/// when lines were cut.
 	pub line_clamp:     Option<u32>,
@@ -165,6 +187,7 @@ impl Default for ParagraphStyle {
 			wrap:           Wrap::Normal,
 			break_anywhere: false,
 			ellipsis:       false,
+			ellipsis_at:    EllipsisAt::End,
 			line_clamp:     None,
 			align:          Align::Left,
 			tab_size:       8.0,
@@ -284,6 +307,18 @@ pub struct GlyphRun {
 	pub width:      f32,
 	/// Byte range in the span's source text.
 	pub text_range: Range<usize>,
+}
+
+impl GlyphRun {
+	/// Drops the glyphs of a run whose font size is 0 (`font-size: 0`): it
+	/// keeps its text range and caret stops but paints nothing. Rasterizers
+	/// read size 0 as the font's own size (CoreText's 12pt), so a 0px run
+	/// must reach none of them.
+	fn drop_invisible(&mut self) {
+		if self.size.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+			self.glyphs.clear();
+		}
+	}
 }
 
 /// A positioned glyph.
@@ -496,6 +531,8 @@ struct ItemInfo {
 	line_height: LineHeight,
 	/// Line-relative alignment (boxes).
 	align:       BoxAlign,
+	/// The text's own `white-space` never soft-wraps ([`TextStyle::nowrap`]).
+	nowrap:      bool,
 }
 
 impl ItemInfo {
@@ -779,12 +816,15 @@ impl Prepared {
 						text: true,
 						size: style.size,
 						line_height: style.line_height,
+						nowrap: style.nowrap,
 						..ItemInfo::default()
 					};
 					if text[ranges[index].clone()].contains('\t') {
 						let mut shaped = Vec::new();
 						fonts.shape(primary, style.size, shape_flags(style), " ", &mut shaped);
-						info.space = shaped.iter().map(|g| g.advance).sum::<f32>() + style.letter_spacing;
+						info.space = shaped.iter().map(|g| g.advance).sum::<f32>()
+							+ style.letter_spacing
+							+ style.word_spacing;
 						info.tab = info.space * para.tab_size;
 					}
 					info
@@ -926,8 +966,42 @@ impl Prepared {
 			first_text,
 			level: level.map(|base| base.number()),
 		};
+		prepared.keep_nowrap_whole();
 		prepared.shape_items(fonts, items, &text, &item_clusters);
 		prepared
+	}
+
+	/// Whether the boundary before cluster `at` lies inside text that keeps
+	/// to one line ([`TextStyle::nowrap`]): the visible clusters either side
+	/// of it (inline edges skipped) are both such text.
+	fn inside_nowrap(&self, at: usize) -> bool {
+		let nowrap = |cluster: &Cluster| {
+			matches!(cluster.kind, Kind::Text | Kind::Space | Kind::Tab)
+				&& self.items[cluster.item as usize].nowrap
+		};
+		let edge = |cluster: &&Cluster| matches!(cluster.kind, Kind::EdgeStart | Kind::EdgeEnd);
+		let before = self.clusters[..at.min(self.clusters.len())]
+			.iter()
+			.rev()
+			.find(|c| !edge(c));
+		let after = self
+			.clusters
+			.get(at..)
+			.and_then(|rest| rest.iter().find(|c| !edge(c)));
+		before.is_some_and(nowrap) && after.is_some_and(nowrap)
+	}
+
+	/// Takes away the soft wrap opportunities inside text that keeps to one
+	/// line ([`Self::inside_nowrap`]); forced breaks stay.
+	fn keep_nowrap_whole(&mut self) {
+		if !self.items.iter().any(|item| item.nowrap) {
+			return;
+		}
+		for index in 0..self.clusters.len() {
+			if self.clusters[index].brk == Break::Allowed && self.inside_nowrap(index + 1) {
+				self.clusters[index].brk = Break::None;
+			}
+		}
 	}
 
 	/// Font matching per grapheme and shaping of each same-font run.
@@ -952,7 +1026,7 @@ impl Prepared {
 			let mut last: Option<(Resolved, u32)> = None;
 			for cluster in &self.clusters[range.clone()] {
 				let grapheme = &text[cluster.start as usize..cluster.end as usize];
-				let found = fonts.face_for_cluster(&chain, grapheme, style.italic);
+				let found = fonts.face_for_cluster(&chain, grapheme, style.italic, style.emoji);
 				let font = match last {
 					Some((face, font)) if face == found => font,
 					_ => {
@@ -1012,6 +1086,14 @@ impl Prepared {
 				for cluster in &mut self.clusters[k..end] {
 					cluster.run = run;
 					cluster.width += style.letter_spacing;
+					if style.word_spacing != 0.0
+						&& text[cluster.start as usize..]
+							.chars()
+							.next()
+							.is_some_and(word_separator)
+					{
+						cluster.width += style.word_spacing;
+					}
 				}
 				k = end;
 			}
@@ -1218,7 +1300,8 @@ impl Prepared {
 				if let Some(at) = last_break {
 					return at;
 				}
-				if break_anywhere {
+				// `overflow-wrap` breaks only text allowed to wrap.
+				if break_anywhere && !self.inside_nowrap(index) {
 					return self.glued_break(start, index);
 				}
 			}
@@ -1528,7 +1611,7 @@ impl Prepared {
 		// `break_anywhere`: the current grapheme with its glued edges, and the
 		// start edges waiting for the next grapheme.
 		let (mut unit, mut lead) = (0.0f32, 0.0f32);
-		for cluster in &self.clusters {
+		for (index, cluster) in self.clusters.iter().enumerate() {
 			if cluster.kind == Kind::Newline {
 				min = min.max(segment).max(unit).max(lead);
 				(segment, pending, unit, lead) = (0.0, 0.0, 0.0, 0.0);
@@ -1549,6 +1632,11 @@ impl Prepared {
 					Kind::EdgeStart => lead += advance,
 					Kind::EdgeEnd => unit += advance,
 					_ if self.hangs(cluster) => {},
+					// Text that keeps to one line is one unbreakable piece.
+					_ if self.inside_nowrap(index) => {
+						unit += lead + advance;
+						lead = 0.0;
+					},
 					_ => {
 						min = min.max(unit);
 						unit = lead + advance;
@@ -1578,20 +1666,37 @@ impl Prepared {
 	/// `ParagraphLineBreaker::AttemptParagraphBalancing` (bisecting the
 	/// available width) when scoring is not applicable. Paragraphs of more than
 	/// six greedy lines, or with overflowing lines, stay greedy.
+	///
+	/// Under `break_anywhere` (`overflow-wrap: anywhere | break-word`,
+	/// `word-break: break-all`) a greedy line that ended inside a word (a
+	/// long unbreakable token: a key fingerprint, a hash) makes breaks
+	/// inside words acceptable, so the token balances too. Scoring only
+	/// weighs the text's own break opportunities, so such a paragraph goes
+	/// straight to bisection, which re-breaks it anywhere. Prose whose greedy
+	/// lines all end at opportunities balances as without `break_anywhere`.
 	fn balance(&self, width: f32, break_anywhere: bool, lines: &mut Vec<Range<usize>>) {
 		let forced = self.clusters.iter().any(|c| c.kind == Kind::Newline);
 		let count = lines
 			.iter()
 			.position(|line| self.clusters[line.end - 1].kind == Kind::Newline)
 			.map_or(lines.len(), |i| i + 1);
-		if !(2..=MAX_BALANCED_LINES).contains(&count) || !self.clean(&lines[..count], width) {
+		if !(2..=MAX_BALANCED_LINES).contains(&count) {
+			return;
+		}
+		// Whether greedy breaking split a word: then breaks inside words are
+		// what balancing may move; else it keeps to the text's opportunities.
+		let inside_words = break_anywhere && !self.clean(&lines[..count], width, false);
+		if !self.clean(&lines[..count], width, inside_words) {
 			return;
 		}
 		let segment = 0..lines[count - 1].end;
 		let tabs = self.clusters[segment.clone()]
 			.iter()
 			.any(|c| c.kind == Kind::Tab);
-		if !tabs && let Some(balanced) = self.score_balance(segment, count, width) {
+		if !tabs
+			&& !inside_words
+			&& let Some(balanced) = self.score_balance(segment, count, width)
+		{
 			lines.splice(..count, balanced);
 			return;
 		}
@@ -1599,20 +1704,22 @@ impl Prepared {
 		if forced {
 			return;
 		}
-		if let Some(width) = self.bisect_balance(width, break_anywhere, lines) {
+		if let Some(width) = self.bisect_balance(width, break_anywhere, inside_words, lines) {
 			lines.clear();
 			self.break_lines(Some(width), break_anywhere, lines);
 		}
 	}
 
 	/// Whether greedy `lines` neither overflow `width` nor break outside a break
-	/// opportunity (Blink disables balancing for both).
-	fn clean(&self, lines: &[Range<usize>], width: f32) -> bool {
+	/// opportunity (Blink disables balancing for both); `break_anywhere` makes
+	/// every grapheme boundary an opportunity.
+	fn clean(&self, lines: &[Range<usize>], width: f32, break_anywhere: bool) -> bool {
 		let mut xs = Vec::new();
 		let last = lines.len() - 1;
 		lines.iter().enumerate().all(|(index, line)| {
 			let end = &self.clusters[line.end - 1];
-			let at_opportunity = index == last
+			let at_opportunity = break_anywhere
+				|| index == last
 				|| line.end == self.clusters.len()
 				|| end.brk != Break::None
 				|| end.kind == Kind::Newline;
@@ -1752,6 +1859,7 @@ impl Prepared {
 		&self,
 		width: f32,
 		break_anywhere: bool,
+		inside_words: bool,
 		lines: &[Range<usize>],
 	) -> Option<f32> {
 		let count = lines.len();
@@ -1769,7 +1877,7 @@ impl Prepared {
 			let at = middle as f32 / 64.0;
 			trial.clear();
 			self.break_lines(Some(at), break_anywhere, &mut trial);
-			if trial.len() <= count && self.clean(&trial, at) {
+			if trial.len() <= count && self.clean(&trial, at, inside_words) {
 				upper = middle;
 			} else {
 				lower = middle;
@@ -1782,7 +1890,7 @@ impl Prepared {
 	fn ellipsis(fonts: &mut FontSystem, style: &TextStyle) -> (u32, Vec<ShapedGlyph>, f32) {
 		let mut chain = Vec::new();
 		fonts.resolve_chain(style, &mut chain);
-		let found = fonts.face_for_cluster(&chain, "\u{2026}", style.italic);
+		let found = fonts.face_for_cluster(&chain, "\u{2026}", style.italic, style.emoji);
 		let font = fonts.instance(found.face, found.weight, found.synthetic, style.size);
 		let mut glyphs = Vec::new();
 		fonts.shape(font, style.size, shape_flags(style), ELLIPSIS, &mut glyphs);
@@ -1801,6 +1909,24 @@ impl Prepared {
 		xs: &[f32],
 		limit: f32,
 	) -> Option<(usize, Ellipsis)> {
+		let mark = self.mark(fonts, items, range)?;
+		let mut cut = range.start;
+		while cut < drawn_end && xs[cut - range.start + 1] <= limit - mark.width + EPSILON {
+			cut += 1;
+		}
+		let x = xs[cut - range.start];
+		let cluster = self.clusters.get(cut).map_or_default(|c| c.orig.0);
+		Some((cut, mark.place(x, cluster)))
+	}
+
+	/// The ellipsis a line of clusters `range` ends or is cut with: U+2026
+	/// shaped in the style of the line's first text, else the paragraph's.
+	fn mark(
+		&self,
+		fonts: &mut FontSystem,
+		items: &[InlineItem],
+		range: &Range<usize>,
+	) -> Option<Mark> {
 		let item = self
 			.clusters
 			.get(range.start)
@@ -1811,32 +1937,114 @@ impl Prepared {
 			return None;
 		};
 		let (font, glyphs, width) = Self::ellipsis(fonts, style);
-		let mut cut = range.start;
-		while cut < drawn_end && xs[cut - range.start + 1] <= limit - width + EPSILON {
-			cut += 1;
+		Some(Mark { item, span: *span, font, size: style.size, glyphs, width })
+	}
+
+	/// Cuts the middle out of a line of clusters `range` (drawn up to
+	/// `drawn_end`, positions `xs`) so it fits `limit` with an ellipsis in the
+	/// gap ([`EllipsisAt::Middle`] and [`EllipsisAt::Path`]). Returns the end
+	/// of the kept head, the start of the kept tail and the ellipsis placed
+	/// after the head; the tail moves left to follow it. `None` when not even
+	/// the ellipsis fits, or the line has no text to take its style from.
+	fn cut_middle(
+		&self,
+		fonts: &mut FontSystem,
+		items: &[InlineItem],
+		range: &Range<usize>,
+		drawn_end: usize,
+		xs: &[f32],
+		limit: f32,
+		at: EllipsisAt,
+	) -> Option<(usize, usize, Ellipsis)> {
+		let mark = self.mark(fonts, items, range)?;
+		let room = limit - mark.width + EPSILON;
+		if room < 0.0 {
+			return None;
 		}
-		let x = xs[cut - range.start];
-		let cluster = self.clusters.get(cut).map_or_default(|c| c.orig.0);
-		let mut pen = x;
-		let glyphs = glyphs
-			.iter()
-			.map(|g| {
-				let placed =
-					PlacedGlyph { glyph: g.glyph, x: pen + g.x_offset, y: g.y_offset, cluster };
-				pen += g.advance;
-				placed
+		let lo = range.start;
+		let hi = drawn_end;
+		// Width of clusters `a..b` of the line.
+		let w = |a: usize, b: usize| xs[b - lo] - xs[a - lo];
+		let (head, tail) = (at == EllipsisAt::Path)
+			.then(|| self.cut_path(items, lo, hi, room, &w))
+			.flatten()
+			.unwrap_or_else(|| {
+				// About half the room each; what the head leaves, the tail
+				// takes, and what the tail leaves goes back to the head.
+				let mut head = lo;
+				while head < hi && w(lo, head + 1) <= room * 0.5 {
+					head += 1;
+				}
+				let mut tail = hi;
+				while tail > head && w(lo, head) + w(tail - 1, hi) <= room {
+					tail -= 1;
+				}
+				while head < tail && w(lo, head + 1) + w(tail, hi) <= room {
+					head += 1;
+				}
+				(head, tail)
+			});
+		let x = xs[head - lo];
+		let cluster = self.clusters.get(head).map_or_default(|c| c.orig.0);
+		Some((head, tail, mark.place(x, cluster)))
+	}
+
+	/// [`EllipsisAt::Path`]'s cut of clusters `lo..hi` into `room` (widths
+	/// `w`): the head ends after a separator, the tail starts at one, the
+	/// leaf stays whole and segments are kept from either end alternately.
+	/// `None` when there is no separator or the leaf does not fit.
+	fn cut_path(
+		&self,
+		items: &[InlineItem],
+		lo: usize,
+		hi: usize,
+		room: f32,
+		w: &impl Fn(usize, usize) -> f32,
+	) -> Option<(usize, usize)> {
+		let separators: Vec<usize> = (lo..hi)
+			.filter(|&index| {
+				let cluster = &self.clusters[index];
+				cluster.kind == Kind::Text
+					&& matches!(
+						&items[cluster.item as usize],
+						InlineItem::Text { text, .. }
+							if matches!(
+								text.get(cluster.orig.0 as usize..cluster.orig.1 as usize),
+								Some("/" | "\\")
+							)
+					)
 			})
 			.collect();
-		let run = GlyphRun {
-			span: *span,
-			font,
-			size: style.size,
-			glyphs,
-			x,
-			width,
-			text_range: cluster as usize..cluster as usize,
-		};
-		Some((cut, Ellipsis { run, item }))
+		let &last = separators.last()?;
+		// The leaf with its separator ("…/leaf"), else bare ("…leaf").
+		let mut tail = [last, last + 1]
+			.into_iter()
+			.find(|&start| w(start, hi) <= room)?;
+		let mut head = lo;
+		// Head ends (just past a separator) and tail starts (a separator)
+		// still to try, nearest the ends first.
+		let leaf = tail;
+		let mut ends = separators.iter().map(|&s| s + 1);
+		let mut starts = separators.iter().rev().copied().filter(move |&s| s < leaf);
+		let (mut head_done, mut tail_done) = (false, false);
+		let mut head_turn = true;
+		while !(head_done && tail_done) {
+			if head_turn && !head_done {
+				match ends.next() {
+					Some(end) if end <= tail && w(lo, end) + w(tail, hi) <= room => head = end,
+					_ => head_done = true,
+				}
+			} else if !head_turn && !tail_done {
+				match starts.next() {
+					Some(start) if start >= head && w(lo, head) + w(start, hi) <= room => {
+						tail = start;
+					},
+					_ => tail_done = true,
+				}
+			}
+			head_turn = !head_turn;
+		}
+		Some((head, tail))
 	}
 
 	/// Positions lines into a [`Paragraph`] of `intrinsic` (min-content,
@@ -1893,7 +2101,29 @@ impl Prepared {
 					drawn_end -= 1;
 				}
 			}
-			let ellipsis = if (overflows || clamp_end)
+			// Clusters `head..tail` cut out of the line's middle, and how far
+			// the tail moves left to follow the ellipsis.
+			let mut gap: Option<(usize, usize, f32)> = None;
+			let ellipsis = if overflows
+				&& !clamp_end
+				&& para.ellipsis_at != EllipsisAt::End
+				&& self.level.is_none()
+				&& let Some((head, tail, found)) = self.cut_middle(
+					fonts,
+					items,
+					range,
+					drawn_end,
+					&xs,
+					limit.unwrap_or(f32::INFINITY),
+					para.ellipsis_at,
+				)
+				&& head < tail
+			{
+				let shift = found.run.x + found.run.width - xs[tail - range.start];
+				width = xs[drawn_end - range.start] + shift;
+				gap = Some((head, tail, shift));
+				Some(found)
+			} else if (overflows || clamp_end)
 				&& let Some((cut, found)) =
 					self.truncate(fonts, items, range, drawn_end, &xs, limit.unwrap_or(f32::INFINITY))
 			{
@@ -1902,6 +2132,12 @@ impl Prepared {
 				Some(found)
 			} else {
 				None
+			};
+			// How far cluster `index` of the line moves, `None` when cut.
+			let moved = |index: usize| match gap {
+				Some((head, tail, _)) if (head..tail).contains(&index) => None,
+				Some((_, tail, shift)) if index >= tail => Some(shift),
+				_ => Some(0.0),
 			};
 
 			let (above, below) = self.extent(
@@ -1941,7 +2177,11 @@ impl Prepared {
 				continue;
 			}
 			for (index, cluster) in self.clusters[range.start..drawn_end].iter().enumerate() {
-				// A float is no inline content: no caret stops at it.
+				// A float is no inline content: no caret stops at it; a
+				// cluster cut out of the middle has none either.
+				let Some(shift) = moved(range.start + index) else {
+					continue;
+				};
 				if cluster.kind == Kind::Float {
 					continue;
 				}
@@ -1956,8 +2196,8 @@ impl Prepared {
 					span: info.span,
 					start: cluster.orig.0,
 					end: cluster.orig.1,
-					x0: xs[index],
-					x1: xs[index + 1],
+					x0: xs[index] + shift,
+					x1: xs[index + 1] + shift,
 					top,
 					bottom,
 					newline: false,
@@ -1967,7 +2207,7 @@ impl Prepared {
 			if newline {
 				let cluster = &self.clusters[content_end];
 				let info = &self.items[cluster.item as usize];
-				let at = xs[drawn_end - range.start];
+				let at = xs[drawn_end - range.start] + moved(drawn_end).unwrap_or(0.0);
 				paragraph.stops.push(Stop {
 					span:    info.span,
 					start:   cluster.orig.0,
@@ -1986,9 +2226,18 @@ impl Prepared {
 
 			let mut index = range.start;
 			while index < drawn_end {
+				let Some(shift) = moved(index) else {
+					// Cut out: the line goes on after the gap.
+					index = gap.map_or(index + 1, |(_, tail, _)| tail);
+					continue;
+				};
+				// A run stops where the middle is cut.
+				let stop = gap
+					.filter(|&(head, ..)| index < head)
+					.map_or(drawn_end, |(head, ..)| head);
 				let cluster = &self.clusters[index];
 				let info = &self.items[cluster.item as usize];
-				let x0 = xs[index - range.start];
+				let x0 = xs[index - range.start] + shift;
 				if cluster.kind == Kind::Box {
 					line
 						.boxes
@@ -2006,9 +2255,9 @@ impl Prepared {
 					text_range: cluster.orig.0 as usize..cluster.orig.1 as usize,
 					..GlyphRun::default()
 				};
-				while index < drawn_end && self.clusters[index].run == cluster.run {
+				while index < stop && self.clusters[index].run == cluster.run {
 					let current = &self.clusters[index];
-					let at = xs[index - range.start];
+					let at = xs[index - range.start] + shift;
 					let (first, last) = (current.glyphs.0 as usize, current.glyphs.1 as usize);
 					run.glyphs
 						.extend(self.glyphs[first..last].iter().map(|glyph| PlacedGlyph {
@@ -2018,13 +2267,22 @@ impl Prepared {
 							cluster: current.orig.0,
 						}));
 					run.text_range.end = current.orig.1 as usize;
-					run.width = xs[index - range.start + 1] - x0;
+					run.width = xs[index - range.start + 1] + shift - x0;
 					index += 1;
 				}
+				run.drop_invisible();
 				line.runs.push(run);
 			}
 			if let Some(found) = ellipsis {
-				line.runs.push(found.run);
+				// Runs stay in visual order: a middle ellipsis goes between the
+				// head's runs and the tail's.
+				let at = line
+					.runs
+					.iter()
+					.position(|run| run.x >= found.run.x + found.run.width - EPSILON)
+					.filter(|_| gap.is_some())
+					.unwrap_or(line.runs.len());
+				line.runs.insert(at, found.run);
 			}
 			y += line.height;
 			paragraph.width = paragraph.width.max(line.width);
@@ -2217,6 +2475,7 @@ impl Prepared {
 				run.width = at + advance(index) - run.x;
 				visual += 1;
 			}
+			run.drop_invisible();
 			line.runs.push(run);
 		}
 		if let Some(mut run) = ellipsis {
@@ -2267,12 +2526,64 @@ fn assign_levels(clusters: &mut [Cluster], text: &str, base: Level) {
 	}
 }
 
+/// U+2026 shaped for a line's truncation, not placed yet.
+struct Mark {
+	/// Item whose style it uses.
+	item:   usize,
+	/// That item's span.
+	span:   u32,
+	/// Font instance.
+	font:   u32,
+	/// Font size.
+	size:   f32,
+	/// Shaped glyphs.
+	glyphs: Vec<ShapedGlyph>,
+	/// Advance width.
+	width:  f32,
+}
+
+impl Mark {
+	/// The ellipsis run placed at `x`, standing at source offset `cluster`.
+	fn place(self, x: f32, cluster: u32) -> Ellipsis {
+		let mut pen = x;
+		let glyphs = self
+			.glyphs
+			.iter()
+			.map(|g| {
+				let placed =
+					PlacedGlyph { glyph: g.glyph, x: pen + g.x_offset, y: g.y_offset, cluster };
+				pen += g.advance;
+				placed
+			})
+			.collect();
+		let mut run = GlyphRun {
+			span: self.span,
+			font: self.font,
+			size: self.size,
+			glyphs,
+			x,
+			width: self.width,
+			text_range: cluster as usize..cluster as usize,
+		};
+		run.drop_invisible();
+		Ellipsis { run, item: self.item }
+	}
+}
+
 /// A truncation ellipsis placed on a line.
 struct Ellipsis {
 	/// The ellipsis glyph run.
 	run:  GlyphRun,
 	/// Item whose style it uses.
 	item: usize,
+}
+
+/// CSS word-separator characters (css-text-3 `word-spacing`).
+const fn word_separator(c: char) -> bool {
+	matches!(
+		c,
+		'\u{20}' | '\u{A0}' | '\u{1361}' | '\u{10100}' | '\u{10101}' | '\u{1039F}' | '\u{1091F}'
+	)
 }
 
 /// Shaping feature flags for `style`.

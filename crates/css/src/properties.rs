@@ -14,7 +14,8 @@ use crate::{
 	registry::Syntax,
 	values::{
 		self, BgRepeat, BgSize, ContentItem, CssWide, GridLine, Image, InsetRect, Length, PResult,
-		Position, RepeatStyle, TrackSize, TransitionTarget, Value, invalid, unexpected,
+		Position, RepeatStyle, ScrollAxis, Scroller, Timeline, TrackSize, TransitionTarget, Value,
+		invalid, unexpected,
 	},
 };
 
@@ -388,6 +389,9 @@ properties! {
 		BorderTopRightRadius => "border-top-right-radius", "0", false, true, Paint;
 		BorderBottomRightRadius => "border-bottom-right-radius", "0", false, true, Paint;
 		BorderBottomLeftRadius => "border-bottom-left-radius", "0", false, true, Paint;
+		CornerShape => "corner-shape", "round", false, false, Paint;
+		StencilRim => "-stencil-rim", "none", false, false, Paint;
+		StencilRimWidth => "-stencil-rim-width", "hairline", false, false, Paint;
 		BorderCollapse => "border-collapse", "separate", true, false, Layout;
 		StencilTableShrink => "-stencil-table-shrink", "auto", false, false, Layout;
 		BoxShadow => "box-shadow", "none", false, true, Paint;
@@ -412,6 +416,7 @@ properties! {
 		MaskMode => "mask-mode", "match-source", false, false, Paint;
 		MixBlendMode => "mix-blend-mode", "normal", false, false, Composite;
 		Isolation => "isolation", "auto", false, false, Paint;
+		Contain => "contain", "none", false, false, Layout;
 		ClipPath => "clip-path", "none", false, true, Paint;
 		ObjectFit => "object-fit", "fill", false, false, Paint;
 		ImageRendering => "image-rendering", "auto", true, false, Paint;
@@ -424,11 +429,20 @@ properties! {
 		FontStyle => "font-style", "normal", true, false, Layout;
 		LineHeight => "line-height", "normal", true, true, Layout;
 		LetterSpacing => "letter-spacing", "normal", true, true, Layout;
+		WordSpacing => "word-spacing", "normal", true, true, Layout;
 		TextAlign => "text-align", "start", true, false, Layout;
 		TextDecorationLine => "text-decoration-line", "none", false, false, Paint;
 		TextDecorationStyle => "text-decoration-style", "solid", false, false, Paint;
 		TextDecorationColor => "text-decoration-color", "currentcolor", false, true, Paint;
+		// `auto | none`: whether underlines break around descender ink.
+		TextDecorationSkipInk => "text-decoration-skip-ink", "auto", true, false, Paint;
 		TextOverflow => "text-overflow", "clip", false, false, Layout;
+		// `end | middle | path`: where `text-overflow: ellipsis` cuts a line
+		// (`stencil_text::EllipsisAt`).
+		StencilEllipsisAt => "-stencil-ellipsis-at", "end", false, false, Layout;
+		// `fixed | content`: whether a text field's natural size follows its
+		// text (`stencil_ui` layout's `field_size`).
+		FieldSizing => "field-sizing", "fixed", false, false, Layout;
 		LineClamp => "line-clamp", "none", false, false, Layout;
 		WhiteSpace => "white-space", "normal", true, false, Layout;
 		WordBreak => "word-break", "normal", true, false, Layout;
@@ -437,6 +451,9 @@ properties! {
 		TextFit => "text-fit", "none", true, false, Layout;
 		TextTransform => "text-transform", "none", true, false, Layout;
 		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
+		// `normal | text | emoji | unicode` (css-fonts-4 §6.13): the default
+		// presentation of emoji characters (`stencil_text::EmojiVariant`).
+		FontVariantEmoji => "font-variant-emoji", "normal", true, false, Layout;
 		WebkitFontSmoothing => "-webkit-font-smoothing", "auto", true, false, Paint;
 		StencilTextSnap => "-stencil-text-snap", "none", true, false, Paint;
 		StencilFontThicken => "-stencil-font-thicken", "none", true, false, Paint;
@@ -461,6 +478,11 @@ properties! {
 		AnimationDirection => "animation-direction", "normal", false, false, None;
 		AnimationFillMode => "animation-fill-mode", "none", false, false, None;
 		AnimationPlayState => "animation-play-state", "running", false, false, None;
+		AnimationTimeline => "animation-timeline", "auto", false, false, None;
+		AnimationRange => "animation-range", "normal", false, false, None;
+		ScrollTimelineName => "scroll-timeline-name", "none", false, false, None;
+		ScrollTimelineAxis => "scroll-timeline-axis", "block", false, false, None;
+		TimelineScope => "timeline-scope", "none", false, false, None;
 		WillChange => "will-change", "auto", false, false, Composite;
 		CaretColor => "caret-color", "auto", true, true, Paint;
 		AccentColor => "accent-color", "auto", true, true, Paint;
@@ -474,6 +496,8 @@ properties! {
 		ScrollPaddingLeft => "scroll-padding-left", "auto", false, false, None;
 		TouchAction => "touch-action", "auto", false, false, None;
 		StencilHold => "-stencil-hold", "auto", false, false, None;
+		StencilBackdropSense => "-stencil-backdrop-sense", "none", false, false, Paint;
+		StencilVibrancy => "-stencil-vibrancy", "none", true, false, Paint;
 		ScrollBehavior => "scroll-behavior", "auto", false, false, None;
 		OverflowAnchor => "overflow-anchor", "auto", false, false, None;
 		ContentVisibility => "content-visibility", "visible", false, false, Layout;
@@ -542,6 +566,29 @@ properties! {
 		ContainIntrinsicSize => "contain-intrinsic-size", [ContainIntrinsicWidth, ContainIntrinsicHeight];
 		ContainIntrinsicInlineSize => "contain-intrinsic-inline-size", [ContainIntrinsicWidth];
 		ContainIntrinsicBlockSize => "contain-intrinsic-block-size", [ContainIntrinsicHeight];
+		// Logical box sides, mapped for `writing-mode: horizontal-tb` and
+		// `direction: ltr` (the engine has no `direction`): inline start/end
+		// are left/right, block start/end are top/bottom. They expand at parse
+		// time, so a later physical declaration overrides an earlier logical
+		// one and vice versa.
+		MarginInline => "margin-inline", [MarginLeft, MarginRight];
+		MarginBlock => "margin-block", [MarginTop, MarginBottom];
+		MarginInlineStart => "margin-inline-start", [MarginLeft];
+		MarginInlineEnd => "margin-inline-end", [MarginRight];
+		MarginBlockStart => "margin-block-start", [MarginTop];
+		MarginBlockEnd => "margin-block-end", [MarginBottom];
+		PaddingInline => "padding-inline", [PaddingLeft, PaddingRight];
+		PaddingBlock => "padding-block", [PaddingTop, PaddingBottom];
+		PaddingInlineStart => "padding-inline-start", [PaddingLeft];
+		PaddingInlineEnd => "padding-inline-end", [PaddingRight];
+		PaddingBlockStart => "padding-block-start", [PaddingTop];
+		PaddingBlockEnd => "padding-block-end", [PaddingBottom];
+		InsetInline => "inset-inline", [Left, Right];
+		InsetBlock => "inset-block", [Top, Bottom];
+		InsetInlineStart => "inset-inline-start", [Left];
+		InsetInlineEnd => "inset-inline-end", [Right];
+		InsetBlockStart => "inset-block-start", [Top];
+		InsetBlockEnd => "inset-block-end", [Bottom];
 		Transition => "transition", [TransitionProperty, TransitionDuration, TransitionTimingFunction, TransitionDelay];
 		Animation => "animation", [
 			AnimationName, AnimationDuration, AnimationTimingFunction, AnimationDelay, AnimationIterationCount,
@@ -818,6 +865,22 @@ fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
 	Ok(Value::Keywords(list.into()))
 }
 
+/// Parses `contain`: `none | strict | content | [size || inline-size ||
+/// layout || style || paint]`, `size` and `inline-size` exclusive.
+fn contain(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::None, K::Strict, K::Content])) {
+		return Ok(Value::Keyword(k));
+	}
+	let set = kw_set(input, K::None, &[K::Size, K::InlineSize, K::Layout, K::Style, K::Paint])?;
+	if let Value::Keywords(list) = &set
+		&& list.contains(&K::Size)
+		&& list.contains(&K::InlineSize)
+	{
+		return invalid("`size` and `inline-size` are exclusive");
+	}
+	Ok(set)
+}
+
 /// Parses `text-fit`: `[none | grow | shrink] [consistent | per-line |
 /// per-line-all]? <percentage>?`, in that order (CSS Text 5).
 fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
@@ -952,6 +1015,74 @@ fn animation_name(input: &mut Parser<'_>) -> PResult<Option<String>> {
 	}
 }
 
+/// Parses an `animation-timeline` entry: `auto | none | <dashed-ident> |
+/// scroll([nearest | root | self] || [block | inline | x | y])`.
+fn timeline(input: &mut Parser<'_>) -> PResult<Timeline> {
+	if input
+		.try_parse(|i| i.expect_function_matching("scroll"))
+		.is_ok()
+	{
+		return input.parse_nested_block(|i| {
+			let mut scroller = None;
+			let mut axis = None;
+			while !i.is_exhausted() {
+				let name = values::ident_lower(i)?;
+				match name.as_str() {
+					"nearest" if scroller.is_none() => scroller = Some(Scroller::Nearest),
+					"root" if scroller.is_none() => scroller = Some(Scroller::Root),
+					"self" if scroller.is_none() => scroller = Some(Scroller::Itself),
+					"block" if axis.is_none() => axis = Some(ScrollAxis::Block),
+					"inline" if axis.is_none() => axis = Some(ScrollAxis::Inline),
+					"x" if axis.is_none() => axis = Some(ScrollAxis::X),
+					"y" if axis.is_none() => axis = Some(ScrollAxis::Y),
+					_ => return invalid(format!("unexpected `{name}` in scroll()")),
+				}
+			}
+			Ok(Timeline::Scroll(scroller.unwrap_or_default(), axis.unwrap_or_default()))
+		});
+	}
+	let token = input.next()?.clone();
+	match token {
+		Token::Ident(name) if name.starts_with("--") => Ok(Timeline::Named(name.to_string())),
+		Token::Ident(name) if name.eq_ignore_ascii_case("auto") => Ok(Timeline::Auto),
+		Token::Ident(name) if name.eq_ignore_ascii_case("none") => Ok(Timeline::None),
+		t => unexpected(&t),
+	}
+}
+
+/// Parses an `animation-range` entry: `normal`, one `<length-percentage>`
+/// (the start; the end stays `normal`) or two edges, each `normal` or a
+/// `<length-percentage>` scroll offset (percentages of the scroll range).
+fn animation_range(input: &mut Parser<'_>) -> PResult<[Option<Length>; 2]> {
+	let edge = |i: &mut Parser<'_>| -> PResult<Option<Length>> {
+		if i.try_parse(|i| i.expect_ident_matching("normal")).is_ok() {
+			Ok(None)
+		} else {
+			values::length(i, false).map(Some)
+		}
+	};
+	let start = edge(input)?;
+	let end = input.try_parse(edge).unwrap_or(None);
+	Ok([start, end])
+}
+
+/// Parses one of the keywords `alone`, or a comma-separated list of
+/// `<dashed-ident>`s (case-sensitive) into [`Value::Idents`].
+fn dashed_idents_or(input: &mut Parser<'_>, alone: &[K]) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, alone)) {
+		return Ok(Value::Keyword(k));
+	}
+	input
+		.parse_comma_separated(|i| {
+			let token = i.next()?.clone();
+			match token {
+				Token::Ident(name) if name.starts_with("--") => Ok(name.to_string()),
+				t => unexpected(&t),
+			}
+		})
+		.map(Value::Idents)
+}
+
 /// Parses an iteration count (`infinite` is `f32::INFINITY`).
 fn iteration_count(input: &mut Parser<'_>) -> PResult<f32> {
 	if input
@@ -1073,8 +1204,8 @@ fn list_style_type(input: &mut Parser<'_>) -> PResult<Value> {
 	kw(input, &[K::None, K::Disc, K::Circle, K::Square, K::Decimal])
 }
 
-/// Parses `list-style-image`.
-fn list_style_image(input: &mut Parser<'_>) -> PResult<Value> {
+/// Parses one `<image>` or `none` (`list-style-image`, `-stencil-rim`).
+fn one_image(input: &mut Parser<'_>) -> PResult<Value> {
 	values::image(input).map(|i| Value::Images([i].into()))
 }
 
@@ -1085,6 +1216,31 @@ fn radius(input: &mut Parser<'_>) -> PResult<Value> {
 		.try_parse(|i| values::length(i, false))
 		.unwrap_or_else(|_| h.clone());
 	Ok(Value::Radius(h, v))
+}
+
+/// Parses `-stencil-rim-width: hairline | <length>` (non-negative, no
+/// percentages).
+fn rim_width(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Hairline])) {
+		return Ok(Value::Keyword(k));
+	}
+	let l = values::length(input, false)?;
+	match l {
+		Length::Percent(_) => invalid("`-stencil-rim-width` cannot be a percentage"),
+		Length::Px(px) if px < 0.0 => invalid("`-stencil-rim-width` cannot be negative"),
+		l => Ok(Value::Length(l)),
+	}
+}
+
+/// Parses `corner-shape: round | squircle | continuous |
+/// superellipse(<number>)` (one shape for all four corners). The keywords stay
+/// keywords; `superellipse(K)` is [`Value::Number`] `K` (exponent `2^K`).
+fn corner_shape(input: &mut Parser<'_>) -> PResult<Value> {
+	if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::Round, K::Squircle, K::Continuous])) {
+		return Ok(Value::Keyword(k));
+	}
+	input.expect_function_matching("superellipse")?;
+	input.parse_nested_block(|i| values::number(i).map(Value::Number))
 }
 
 /// Parses `grid-column` / `grid-row`: `<grid-line> [ / <grid-line> ]?`.
@@ -1203,9 +1359,10 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::MarginTop | P::MarginRight | P::MarginBottom | P::MarginLeft => {
 			length_or(input, &[K::Auto], false)
 		},
-		P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft | P::OutlineOffset => {
-			values::length(input, false).map(Value::Length)
+		P::PaddingTop | P::PaddingRight | P::PaddingBottom | P::PaddingLeft => {
+			values::non_negative_length(input).map(Value::Length)
 		},
+		P::OutlineOffset => values::length(input, false).map(Value::Length),
 		P::ScrollPaddingTop
 		| P::ScrollPaddingRight
 		| P::ScrollPaddingBottom
@@ -1284,6 +1441,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::BorderTopRightRadius
 		| P::BorderBottomRightRadius
 		| P::BorderBottomLeftRadius => radius(input),
+		P::CornerShape => corner_shape(input),
+		P::StencilRimWidth => rim_width(input),
 		P::BorderCollapse => kw(input, &[K::Collapse, K::Separate]),
 		P::StencilTableShrink => kw(input, &[K::Auto, K::Widest]),
 		P::BoxShadow => values::shadows(input).map(Value::Shadows),
@@ -1304,13 +1463,16 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::FontWeight => font_weight(input),
 		P::FontStyle => kw(input, &[K::Normal, K::Italic, K::Oblique]),
 		P::LineHeight => line_height(input),
-		P::LetterSpacing => length_or(input, &[K::Normal], false),
+		P::LetterSpacing | P::WordSpacing => length_or(input, &[K::Normal], false),
 		P::TextAlign => {
 			kw(input, &[K::Left, K::Right, K::Center, K::Justify, K::Start, K::End, K::MatchParent])
 		},
 		P::TextDecorationLine => kw_set(input, K::None, &[K::Underline, K::Overline, K::LineThrough]),
 		P::TextDecorationStyle => kw(input, &[K::Solid, K::Double, K::Dotted, K::Dashed, K::Wavy]),
 		P::TextOverflow => kw(input, &[K::Clip, K::Ellipsis]),
+		P::TextDecorationSkipInk => kw(input, &[K::Auto, K::None]),
+		P::StencilEllipsisAt => kw(input, &[K::End, K::Middle, K::Path]),
+		P::FieldSizing => kw(input, &[K::Fixed, K::Content]),
 		P::LineClamp => {
 			if let Ok(k) = input.try_parse(|i| values::keyword(i, &[K::None])) {
 				return Ok(Value::Keyword(k));
@@ -1329,6 +1491,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::TextFit => text_fit(input),
 		P::TextTransform => kw(input, &[K::None, K::Uppercase, K::Lowercase, K::Capitalize]),
 		P::Isolation => kw(input, &[K::Auto, K::Isolate]),
+		P::Contain => contain(input),
 		P::ObjectFit => kw(input, &[K::Fill, K::Contain, K::Cover, K::None, K::ScaleDown]),
 		P::ImageRendering => {
 			kw(input, &[K::Auto, K::Smooth, K::HighQuality, K::Pixelated, K::CrispEdges])
@@ -1342,6 +1505,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ContentVisibility => kw(input, &[K::Visible, K::Auto, K::Hidden]),
 		P::ContainIntrinsicWidth | P::ContainIntrinsicHeight => intrinsic(input),
 		P::FontVariantNumeric => kw_set(input, K::Normal, NUMERIC),
+		P::FontVariantEmoji => kw(input, &[K::Normal, K::Text, K::Emoji, K::Unicode]),
 		P::WebkitFontSmoothing => {
 			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
 		},
@@ -1366,7 +1530,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::VerticalAlign => vertical_align(input),
 		P::ListStyleType => list_style_type(input),
 		P::ListStylePosition => kw(input, &[K::Inside, K::Outside]),
-		P::ListStyleImage => list_style_image(input),
+		P::ListStyleImage | P::StencilRim => one_image(input),
 		P::Cursor => kw(input, CURSOR),
 		P::PointerEvents => kw(input, &[K::Auto, K::None, K::All, K::Visible, K::StencilWheel]),
 		P::UserSelect => kw(input, &[K::Auto, K::None, K::Text, K::All, K::Contain]),
@@ -1391,12 +1555,23 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		},
 		P::AnimationFillMode => kw_list(input, &[K::None, K::Forwards, K::Backwards, K::Both]),
 		P::AnimationPlayState => kw_list(input, &[K::Running, K::Paused]),
+		P::AnimationTimeline => input
+			.parse_comma_separated(timeline)
+			.map(|list| Value::Timelines(list.into())),
+		P::AnimationRange => input
+			.parse_comma_separated(animation_range)
+			.map(|list| Value::Ranges(list.into())),
+		P::ScrollTimelineName => dashed_idents_or(input, &[K::None]),
+		P::ScrollTimelineAxis => kw_list(input, &[K::Block, K::Inline, K::X, K::Y]),
+		P::TimelineScope => dashed_idents_or(input, &[K::None, K::All]),
 		P::WillChange => will_change(input),
 		P::ScrollbarWidth => kw(input, &[K::Auto, K::Thin, K::None]),
 		P::ScrollbarColor => scrollbar_color(input),
 		P::OverscrollBehaviorX | P::OverscrollBehaviorY => kw(input, &[K::Auto, K::Contain, K::None]),
 		P::TouchAction => touch_action(input),
 		P::StencilHold => hold(input),
+		P::StencilBackdropSense => kw(input, &[K::None, K::Auto]),
+		P::StencilVibrancy => kw(input, &[K::None, K::Primary, K::Secondary, K::Tertiary]),
 		P::Content => content(input),
 		P::Stroke | P::Fill => paint(input),
 		P::StrokeWidth | P::StrokeDashoffset => values::length(input, true).map(Value::Length),
@@ -1455,9 +1630,11 @@ impl Property {
 			| Self::Perspective
 			| Self::FontSize
 			| Self::LetterSpacing
+			| Self::WordSpacing
 			| Self::StrokeWidth
 			| Self::StrokeDashoffset
-			| Self::VerticalAlign => Value::Length(Length::Px(n)),
+			| Self::VerticalAlign
+			| Self::StencilRimWidth => Value::Length(Length::Px(n)),
 			Self::BorderTopLeftRadius
 			| Self::BorderTopRightRadius
 			| Self::BorderBottomRightRadius
@@ -1477,7 +1654,8 @@ impl Property {
 			| Self::Zoom
 			| Self::LineHeight
 			| Self::FontWeight
-			| Self::TabSize => Value::Number(n),
+			| Self::TabSize
+			| Self::CornerShape => Value::Number(n),
 			_ => match self.syntax()? {
 				Syntax::Number | Syntax::Angle => Value::Number(n),
 				Syntax::Length | Syntax::LengthPercentage => Value::Length(Length::Px(n)),
@@ -2420,8 +2598,31 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::Font => font(input),
 			P::Flex => flex(input),
 			P::FlexFlow => flex_flow(input),
-			P::Gap | P::PlaceItems | P::PlaceContent | P::Overflow | P::OverscrollBehavior => {
-				pair(shorthand, input)
+			P::Gap
+			| P::PlaceItems
+			| P::PlaceContent
+			| P::Overflow
+			| P::OverscrollBehavior
+			| P::MarginInline
+			| P::MarginBlock
+			| P::PaddingInline
+			| P::PaddingBlock
+			| P::InsetInline
+			| P::InsetBlock => pair(shorthand, input),
+			P::MarginInlineStart
+			| P::MarginInlineEnd
+			| P::MarginBlockStart
+			| P::MarginBlockEnd
+			| P::PaddingInlineStart
+			| P::PaddingInlineEnd
+			| P::PaddingBlockStart
+			| P::PaddingBlockEnd
+			| P::InsetInlineStart
+			| P::InsetInlineEnd
+			| P::InsetBlockStart
+			| P::InsetBlockEnd => {
+				let long = shorthand.longhands()[0];
+				Ok(vec![(long, longhand(long, input)?)])
 			},
 			P::ContainIntrinsicSize => intrinsic_pair(input),
 			P::ContainIntrinsicInlineSize => {

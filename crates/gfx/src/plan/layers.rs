@@ -1,6 +1,12 @@
 //! Layers, caches, fragments and band rasters.
 
-use super::*;
+use super::{
+	effects::{Read, Seed},
+	*,
+};
+
+/// Mixed into a seeded raster's backdrop key for the seed's item hash.
+const SEED_ITEM: u64 = 0x5eed_0f6c_a55e_ed00;
 
 impl Canvas {
 	/// Plans `layer`, the command before `cursor`, into `parent`; `top`
@@ -73,14 +79,22 @@ impl Canvas {
 			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
 			return;
 		}
-		let backdrop = if layer.backdrop.is_empty() {
-			None
-		} else {
+		// A layer that only senses its backdrop reads it over its bounds when
+		// it names no shape.
+		let backdrop = if layer.reads_backdrop() {
 			layer
 				.shape
 				.as_ref()
 				.map(|s| (s.bounds(), Radii::ZERO))
 				.or(layer.backdrop_shape)
+				.or_else(|| {
+					layer
+						.backdrop
+						.is_empty()
+						.then_some((layer.bounds, Radii::ZERO))
+				})
+		} else {
+			None
 		};
 		// Minified far below 1 texel per pixel: box-filter down so bilinear
 		// compositing does not alias.
@@ -89,6 +103,19 @@ impl Canvas {
 		// A see-through layer's raster depends on its ancestors' content (the
 		// backdrops inside read it), so it is never cached.
 		let through = see_through(layer) && self.damage.hashes.backdrop_below[at];
+		// Glass holding vibrant ink starts its raster with its own filtered
+		// backdrop ([`Self::plan_seed`]), the face the ink reads. Like a
+		// see-through layer's, that raster depends on what lies under it: it
+		// is never cached, and its passes run among the parent's (after the
+		// backdrop's).
+		let seed: Option<Seed> = backdrop
+			.filter(|_| {
+				!layer.backdrop.is_empty()
+					&& layer.filters.is_empty()
+					&& self.damage.hashes.vibrant_below[at]
+			})
+			.and_then(|b| self.plan_seed(cx, sh, parent, layer, &m, b, opacity, scale));
+		let inline = through || seed.is_some();
 		// The layer's content hash is relative to its anchor: the raster is
 		// keyed by it and the anchor's phase on the texel grid, and placed
 		// by the texel the anchor falls in, so a layer moved by whole texels
@@ -110,7 +137,7 @@ impl Canvas {
 			.hashes
 			.layer_showing(cx.scene, at, |id| cx.frags.get(id).map_or(0, |p| p.generation));
 		let key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
-		let hit = !through
+		let hit = !inline
 			&& self.caches.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
@@ -153,7 +180,7 @@ impl Canvas {
 			// A key already rendered or sampled this frame (the same content on
 			// two layers) keeps its raster: replacing it would retarget every
 			// planned reference to `Tex::Cache(key)`.
-			let cacheable = !through && self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
+			let cacheable = !inline && self.caches.cache.get(&key).is_none_or(|e| e.used < frame);
 			// Cached rasters cover more than is visible so small pans and
 			// scrolls keep hitting.
 			let rect = if cacheable {
@@ -173,8 +200,8 @@ impl Canvas {
 			};
 			// A see-through layer's passes run inside the parent's pass stream
 			// (after the parent's content so far), so backdrops inside can read
-			// the ancestors' content.
-			let saved = through.then(|| {
+			// the ancestors' content; a seeded one's, after its backdrop.
+			let saved = inline.then(|| {
 				self.surfaces.hold += 1;
 				std::mem::take(&mut self.bufs.ops)
 			});
@@ -214,6 +241,15 @@ impl Canvas {
 			if let Some(shape) = &layer.shape {
 				self.push_shape_clip(&mut surf, shape);
 			}
+			if let Some(seed) = &seed {
+				let comp = Comp {
+					m: Mat4::from_translation((-base).extend(0.0)),
+					params: [1.0, 0.0, surf.clip_f(), seed.comp.params[3]],
+					..seed.comp
+				};
+				self.push_comp(&mut surf, comp, Pipe::Comp(BlendMode::Normal), seed.tex);
+				self.finish_item(sh, &mut surf, mix(seed.key, SEED_ITEM));
+			}
 			self.plan_cmds(cx, sh, cursor, &mut surf, false);
 			self.flush_backdrops(cx.device, sh, &mut surf);
 			// A culled or backdrop-only foreground would just clear its
@@ -239,8 +275,12 @@ impl Canvas {
 				} else {
 					self.release(target);
 				}
-				if let Some((shape, radii)) = backdrop {
-					self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
+				// Vibrant ink with nothing drawn shows nothing.
+				if let Some((shape, radii)) =
+					backdrop.filter(|_| seed.is_none() && layer.vibrancy.is_none())
+				{
+					let read = Read::Composite;
+					self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity, read);
 				}
 				return;
 			}
@@ -265,22 +305,21 @@ impl Canvas {
 			if filtered != target {
 				self.release(target);
 			}
-			let (small, ext) =
-				self.minify(sh, cx.device, filtered, [w, h], factor, &mut ops, !through);
+			let (small, ext) = self.minify(sh, cx.device, filtered, [w, h], factor, &mut ops, !inline);
 			let out = if cacheable && small != Tex::Cache(key) {
 				// The last pass writes the cache entry directly when it can.
 				self.insert_cache(sh, cx.device, key, rel, scale, Vec2::new(fx, fy), factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
 				}
-				if !through {
+				if !inline {
 					self.release(small);
 				}
 				Tex::Cache(key)
 			} else {
 				small
 			};
-			if through {
+			if inline {
 				parent.segs.push(Seg::Ops(ops));
 			} else {
 				self.bufs.ops.extend(ops);
@@ -314,12 +353,36 @@ impl Canvas {
 		let base = rebase(origin);
 		let near = Rect::from_origin_size(origin - base, src.size());
 		let near_used = Rect { w: uw as f32 * factor / scale, h: uh as f32 * factor / scale, ..near };
-		if let Some((shape, radii)) = backdrop {
-			self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
-		}
+		// Vibrant ink composites its pass over the backdrop instead of its
+		// raster: where nothing is read, the raster as it is.
+		let mut ink = None;
+		let shown = match (layer.vibrancy, backdrop) {
+			(Some(vibrancy), Some((shape, radii))) => {
+				let step = factor / scale;
+				let raster = (out, [uw, uh]);
+				let (params, target, pass) =
+					self.vibrant_pass(sh, cx.device, parent, &m, raster, origin, step, vibrancy);
+				let read = Read::Vibrant(params, pass);
+				if let Some(planned) =
+					self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity, read)
+				{
+					ink = Some(planned.key);
+					target
+				} else {
+					self.release(target);
+					out
+				}
+			},
+			(None, Some((shape, radii))) if seed.is_none() => {
+				let read = Read::Composite;
+				self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity, read);
+				out
+			},
+			_ => out,
+		};
 		let (mask_kind, mask_geo, mask_base, mask_n) =
 			self.push_mask(layer.mask.as_ref(), layer.bounds.origin() - base);
-		let dims = self.dims_of(out);
+		let dims = self.dims_of(shown);
 		let comp_at = self.bufs.comps.len();
 		let comp = Comp {
 			m:      m * Mat4::from_translation(base.extend(0.0)),
@@ -335,10 +398,16 @@ impl Canvas {
 			params: [opacity, if destination_in { 2.0 } else { 0.0 }, parent.clip_f(), mask_kind],
 			extra:  [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, mask_base, mask_n],
 		};
-		self.push_comp(parent, comp, Pipe::Comp(layer.blend), out);
-		// A see-through layer's raster is produced among the parent's
-		// segments, after any pending backdrop batch.
-		if through
+		self.push_comp(parent, comp, Pipe::Comp(layer.blend), shown);
+		// The ink's pixels change with its backdrop.
+		if let Some(read) = ink {
+			let bounds = parent.pending;
+			self.finish_item(sh, parent, mix(read, composite_params(layer, &sh.images)));
+			parent.pending = bounds;
+		}
+		// A see-through (or seeded) layer's raster is produced among the
+		// parent's segments, after any pending backdrop batch.
+		if inline
 			&& let Some(batch) = parent.batch.as_mut()
 			&& let Some(bounds) = parent.pending
 		{
@@ -360,7 +429,7 @@ impl Canvas {
 		}
 		// A slotted layer composited at the top level: a replay patches its
 		// opacity ([`Replay`]).
-		let site = top && parent.depth == 0 && !through && layer.slot.is_some();
+		let site = top && parent.depth == 0 && !inline && layer.slot.is_some();
 		let first = self.surfaces.items[parent.depth].len();
 		let inside = self.replay.hashes.len();
 		// Alpha-biased filters and destination-in affect transparent pixels
@@ -933,6 +1002,43 @@ impl Canvas {
 		};
 		self.bufs.ops.extend(ops);
 		BandRaster { tex: out, read, key, shows: content }
+	}
+
+	/// Vibrant ink's pass ([`Read::Vibrant`]) over its raster `src` (`ext`
+	/// texels, texel 0 at local px `origin`, `step` local px per texel),
+	/// composited by `m` into `parent`: the index of its parameters in
+	/// `bufs.fparams`, its target, and the pass (`aux` set once the backdrop's
+	/// atlas is known, the parameters' backdrop placement once its slot is).
+	fn vibrant_pass(
+		&mut self,
+		sh: &Shared,
+		device: &gpu::Device,
+		parent: &Surf,
+		m: &Mat4,
+		(src, ext): (Tex, [u32; 2]),
+		origin: Vec2,
+		step: f32,
+		vibrancy: Vibrancy,
+	) -> (usize, Tex, Op) {
+		let target = Tex::Pool(self.acquire(sh, device, ext[0], ext[1]));
+		// Parent device px of local px `p`; affine across the raster (a
+		// projective `m` is followed at texel 0's neighbours).
+		let dev = |p: Vec2| {
+			let h = *m * p.extend(0.0).extend(1.0);
+			(h.project().truncate() - parent.origin) * parent.scale
+		};
+		let c0 = origin + Vec2::splat(0.5 * step);
+		let d0 = dev(c0);
+		let dx = dev(c0 + Vec2::new(step, 0.0)) - d0;
+		let dy = dev(c0 + Vec2::new(0.0, step)) - d0;
+		let mut p = FParams::new(fmode::VIBRANT);
+		p.v[0] = [dx.x, dx.y, dy.x, dy.y];
+		p.v[1] = [d0.x, d0.y, 0.0, 0.0];
+		p.v[4] = [vibrancy.bias(), 0.0, 0.0, 0.0];
+		let index = self.bufs.fparams.len();
+		let params = self.push_fparams(p);
+		let pass = Op::Filter { target, extent: ext, params, src, aux: Tex::Dummy, kind: None };
+		(index, target, pass)
 	}
 
 	/// The backdrop root's chain index and, per surface from it up to the top

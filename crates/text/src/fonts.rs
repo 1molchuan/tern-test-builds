@@ -138,12 +138,41 @@ pub struct TextStyle {
 	pub unsynthesized:  usize,
 	/// `letter-spacing` in CSS px, added after every grapheme cluster.
 	pub letter_spacing: f32,
+	/// `word-spacing` in CSS px, added after every word-separator character.
+	pub word_spacing:   f32,
 	/// `font-variant-numeric: tabular-nums`.
 	pub tabular_nums:   bool,
 	/// `line-height`.
 	pub line_height:    LineHeight,
 	/// `text-transform`.
 	pub transform:      TextTransform,
+	/// The run's own `white-space` keeps it on one line (`nowrap`, `pre`, or
+	/// `text-wrap: nowrap`) inside a paragraph that wraps: no soft wrap
+	/// opportunity between two of its characters, nor at the edge between it
+	/// and another such run (a `<code>` command moves whole to the next
+	/// line). The paragraph's own `white-space` still collapses its spaces.
+	pub nowrap:         bool,
+	/// `font-variant-emoji`: the presentation emoji characters take unless a
+	/// variation selector in the text picks one.
+	pub emoji:          EmojiVariant,
+}
+
+/// CSS `font-variant-emoji` (css-fonts-4 §6.13): how emoji characters
+/// present when the text gives no variation selector. VS15 / VS16 (and an
+/// emoji modifier) in the text always win.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EmojiVariant {
+	/// `normal`: each character's Unicode default (`Emoji_Presentation`).
+	#[default]
+	Normal,
+	/// `text`: monochrome text glyphs in `color`, as if VS15 followed every
+	/// emoji character: fallback prefers a face without color glyphs.
+	Text,
+	/// `emoji`: color glyphs, as if VS16 followed every emoji character
+	/// outside ASCII (digits, `#` and `*` stay text).
+	Emoji,
+	/// `unicode`: the Unicode default presentation, as `normal` here.
+	Unicode,
 }
 
 impl Default for TextStyle {
@@ -155,9 +184,12 @@ impl Default for TextStyle {
 			italic:         false,
 			unsynthesized:  0,
 			letter_spacing: 0.0,
+			word_spacing:   0.0,
 			tabular_nums:   false,
 			line_height:    LineHeight::Normal,
 			transform:      TextTransform::None,
+			nowrap:         false,
+			emoji:          EmojiVariant::Normal,
 		}
 	}
 }
@@ -352,28 +384,62 @@ pub enum Presentation {
 }
 
 impl Presentation {
-	/// Presentation of the grapheme `cluster`: the first variation selector
-	/// decides (VS15 text, VS16 emoji, including VS16 inside ZWJ and keycap
-	/// sequences), as does an emoji modifier; otherwise the base character's
-	/// `Emoji_Presentation` default.
-	pub(crate) fn of(cluster: &str) -> Self {
+	/// Presentation of the grapheme `cluster` and whether text must refuse
+	/// color glyphs: the first variation selector decides (VS15 text, VS16
+	/// emoji, including VS16 inside ZWJ and keycap sequences), as does an
+	/// emoji modifier; otherwise `variant` (`font-variant-emoji`) for an
+	/// emoji character, else the base character's `Emoji_Presentation`
+	/// default. Text refuses color glyphs when VS15 or `text` asked for it.
+	pub(crate) fn of(cluster: &str, variant: EmojiVariant) -> (Self, bool) {
 		let mut chars = cluster.chars();
 		let Some(base) = chars.next() else {
-			return Self::Text;
+			return (Self::Text, false);
 		};
 		for ch in chars {
 			match ch {
-				'\u{FE0E}' => return Self::Text,
-				'\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => return Self::Emoji,
+				'\u{FE0E}' => return (Self::Text, true),
+				'\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => return (Self::Emoji, false),
 				_ => {},
 			}
 		}
-		if emoji_presentation(base) {
-			Self::Emoji
-		} else {
-			Self::Text
+		match variant {
+			EmojiVariant::Text if emoji_capable(base) => (Self::Text, true),
+			EmojiVariant::Emoji if emoji_capable(base) && !base.is_ascii() => (Self::Emoji, false),
+			_ if emoji_presentation(base) => (Self::Emoji, false),
+			_ => (Self::Text, false),
 		}
 	}
+}
+
+/// Whether `ch` may present as emoji (UTS #51 `Emoji`), by the blocks that
+/// hold every such character: the keycap bases, `©`, `®`, the arrows,
+/// technical, geometric, miscellaneous symbols and dingbats, and the emoji
+/// planes. A superset of the property inside those blocks: a character no
+/// color face maps keeps its text face in fallback.
+pub const fn emoji_capable(ch: char) -> bool {
+	matches!(
+		ch as u32,
+		0x23 | 0x2A
+			| 0x30..=0x39
+			| 0xA9
+			| 0xAE
+			| 0x203C
+			| 0x2049
+			| 0x2122
+			| 0x2139
+			| 0x2194..=0x21AA
+			| 0x231A..=0x23FF
+			| 0x24C2
+			| 0x25AA..=0x25FE
+			| 0x2600..=0x27BF
+			| 0x2934..=0x2935
+			| 0x2B05..=0x2B55
+			| 0x3030
+			| 0x303D
+			| 0x3297
+			| 0x3299
+			| 0x1F000..=0x1FAFF
+	) || emoji_presentation(ch)
 }
 
 /// Whether `ch` defaults to emoji presentation: the Unicode 17
@@ -679,6 +745,8 @@ pub struct FontSystem {
 	metrics:                  HashMap<(u32, u32), FontMetrics>,
 	/// (instance, glyph) → its ink in ems ([`FontSystem::ink`]).
 	pub(crate) inks:          HashMap<(u32, u16), Option<Rect>>,
+	/// (instance, glyph) → its ink row by row ([`FontSystem::ink_across`]).
+	pub(crate) ink_rows:      HashMap<(u32, u16), crate::raster::InkRows>,
 	/// Shaping results and reusable buffers.
 	pub(crate) shaping:       ShapeCache,
 	/// The registration calls that succeeded, in order
@@ -724,6 +792,7 @@ impl FontSystem {
 			sized_ids: HashMap::default(),
 			metrics: HashMap::default(),
 			inks: HashMap::default(),
+			ink_rows: HashMap::default(),
 			shaping: ShapeCache::default(),
 			registrations: Vec::new(),
 			#[cfg(feature = "svg")]
@@ -926,7 +995,7 @@ impl FontSystem {
 		self.resolve_chain(style, &mut chain);
 		let mut utf8 = [0; char::MAX_LEN_UTF8];
 		let id = self
-			.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic)
+			.face_for_cluster(&chain, ch.encode_utf8(&mut utf8), style.italic, style.emoji)
 			.face;
 		let face = &mut self.faces[id as usize];
 		(face.glyph(ch) != 0).then_some((id, &*face))
@@ -1023,6 +1092,10 @@ impl FontSystem {
 
 	/// Metrics of font instance `font` at `size` CSS px.
 	pub(crate) fn font_metrics(&mut self, font: u32, size: f32) -> FontMetrics {
+		if size.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+			// A 0px font takes no room: `line-height: normal` is 0 tall.
+			return FontMetrics::default();
+		}
 		let key = (font, size.to_bits());
 		if let Some(metrics) = self.metrics.get(&key) {
 			return *metrics;
@@ -1164,15 +1237,16 @@ impl FontSystem {
 		chain: &[Resolved],
 		cluster: &str,
 		italic: bool,
+		variant: EmojiVariant,
 	) -> Resolved {
 		let primary = chain[0];
 		let Some(ch) = cluster.chars().next() else {
 			return primary;
 		};
-		let presentation = Presentation::of(cluster);
+		let (presentation, strict) = Presentation::of(cluster, variant);
 		let mut best: Option<(Resolved, u8)> = None;
 		for &found in chain {
-			let Some(score) = self.suitability(found.face, cluster, presentation) else {
+			let Some(score) = self.suitability(found.face, cluster, presentation, strict) else {
 				continue;
 			};
 			if score == 3 {
@@ -1191,7 +1265,7 @@ impl FontSystem {
 			return found;
 		}
 		if let Some(face) = self.fallback(primary.face, ch, presentation)
-			&& self.suitability(face, cluster, presentation) > best.map(|(_, score)| score)
+			&& self.suitability(face, cluster, presentation, strict) > best.map(|(_, score)| score)
 		{
 			let synthetic = italic && !self.faces[face as usize].italic;
 			return Resolved { face, synthetic, weight: primary.weight };
@@ -1201,25 +1275,27 @@ impl FontSystem {
 
 	/// How well `face` suits `cluster` in `presentation`: none when it lacks
 	/// the base character, else 2 when its glyphs suit that presentation
-	/// (color for emoji, outlines for VS15 text, any for other text) plus 1
-	/// when it maps every other character that is not default-ignorable.
+	/// (color for emoji, outlines for `strict` text, any for other text)
+	/// plus 1 when it maps every other character that is not
+	/// default-ignorable.
 	fn suitability(
 		&mut self,
 		face: FaceId,
 		cluster: &str,
 		presentation: Presentation,
+		strict: bool,
 	) -> Option<u8> {
 		let face = &mut self.faces[face as usize];
 		let mut chars = cluster.chars();
 		if face.glyph(chars.next()?) == 0 {
 			return None;
 		}
-		// Emoji needs color glyphs. Text refuses them only when VS15 asks: a
-		// named color font keeps its letters and text-default symbols, as in
-		// CSS family matching.
+		// Emoji needs color glyphs. Text refuses them only when VS15 or
+		// `font-variant-emoji: text` asks: a named color font keeps its letters
+		// and text-default symbols, as in CSS family matching.
 		let matches = match presentation {
 			Presentation::Emoji => face.color,
-			Presentation::Text => !face.color || !cluster.contains('\u{FE0E}'),
+			Presentation::Text => !face.color || !strict,
 		};
 		let covers = chars
 			.filter(|&ch| !ignorable(ch))

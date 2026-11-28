@@ -218,8 +218,10 @@ fn lerp_dashes(a: &[Length], b: &[Length], t: f32) -> Vec<Length> {
 		.collect()
 }
 
-/// The identity filter of the same kind as `f`.
-const fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
+/// The identity filter of the same kind as `f` (a registered function's
+/// from its [`crate::FilterIdentity`]); `None` for `url()` and registered
+/// functions without one.
+fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 	Some(match f {
 		FilterFn::Blur(_) => FilterFn::Blur(Length::ZERO),
 		FilterFn::Brightness(_) => FilterFn::Brightness(1.0),
@@ -231,7 +233,10 @@ const fn filter_identity(f: &FilterFn) -> Option<FilterFn> {
 		FilterFn::Saturate(_) => FilterFn::Saturate(1.0),
 		FilterFn::Sepia(_) => FilterFn::Sepia(0.0),
 		FilterFn::DropShadow(_) => FilterFn::DropShadow(Shadow::transparent(false)),
-		FilterFn::Url(_) | FilterFn::Registered { .. } => return None,
+		FilterFn::Registered { id, args } => {
+			FilterFn::Registered { id: *id, args: id.identity(args)?.into() }
+		},
+		FilterFn::Url(_) => return None,
 	})
 }
 
@@ -266,8 +271,11 @@ pub fn lerp_args(a: &[Value], b: &[Value], t: f32) -> Option<std::rc::Rc<[Value]
 	a.iter().zip(b).map(|(a, b)| interpolate(a, b, t)).collect()
 }
 
-/// Interpolates filter lists; missing entries are the identity of the other
-/// side's function.
+/// Interpolates filter lists (Filter Effects 1 §"Interpolation of Filters"):
+/// functions pair up by position and must match by kind; the shorter list
+/// (`none` is empty) is padded with the identity of the longer one's
+/// functions. Any mismatch or a function without an identity animates the
+/// whole list discretely.
 fn lerp_filters(a: &[FilterFn], b: &[FilterFn], t: f32) -> Option<Vec<FilterFn>> {
 	let n = a.len().max(b.len());
 	(0..n)

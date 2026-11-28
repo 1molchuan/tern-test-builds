@@ -68,7 +68,7 @@ struct Contact {
 
 impl Contact {
 	fn new((rect, radii): (Rect, Radii), x: f32, span: f32, edge: f32, top: bool) -> Option<Self> {
-		let r = radii.clamped(&rect);
+		let r = radii.clamped(&rect).round_equivalent();
 		let back = if top {
 			edge + 1.0_f32.min((rect.bottom() - edge) * 0.25)
 		} else {
