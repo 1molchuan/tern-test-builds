@@ -1579,6 +1579,8 @@
 		.sf-row[data-role='omp.composer.model'],
 		.sf-row[data-role='omp.composer.effort']
 	),
+.sf-chat-reader.sf-folded .sf-row[data-role='omp.composer.dictation'],
+.sf-chat-reader.sf-folded :is(.sf-place, .sf-tags),
 .sf-chat-reader.sf-folded [data-role='omp.composer.stop'],
 .sf-chat-reader.sf-folded [data-role='omp.composer.send'] .kbd,
 .sf-chat-reader.sf-folded .sf-status[data-role='omp.composer.extras'] {

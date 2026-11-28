@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's composer bar keeps the session cost and the folder in a narrow pane; its other facts make room first
+- In an omp pane you aren't typing in, the session cost no longer sits above the chat's name and the microphone in the folded composer
 - omp no longer slows to one update every 5 seconds after its window was covered, minimized or moved to another Space
 - The "Copied" chip no longer hides behind omp's overlays, such as plan review, Agents and Context
 - Double-clicking a plan in plan review edits it instead of selecting a word and copying it
