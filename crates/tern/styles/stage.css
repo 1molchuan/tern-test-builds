@@ -137,9 +137,7 @@
 	.tn-pane.multi & {
 		cursor: grab;
 	}
-	/* flush panes: a 1px brand line along the focused one's top edge, square as the pane is; a
-	   card's focus is its edge (style.css) */
-	html:not(.lay-tiles, .dense-islands) .tn-stage .tn-pane.headed.multi:is(.on, .was) &::before {
+	.tn-stage .tn-pane.headed.multi:is(.on, .was) &::before {
 		content: '';
 		position: absolute;
 		left: 0;
@@ -309,12 +307,8 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 /* the focused pane of a split without headers: a 1px line along its body's top edge, as a header's stripe; the veil
-   alone hardly shows over a task-manager block and not at all over a browser block's page. Flush panes alone: a
-   card's focus is its edge (style.css) */
-html:not(.lay-tiles, .dense-islands)
-	.tn-stage
-	.tn-pane.multi:is(.on, .was):not(.headed)
-	.tn-body::before {
+   alone hardly shows over a task-manager block and not at all over a browser block's page */
+.tn-stage .tn-pane.multi:is(.on, .was):not(.headed) .tn-body::before {
 	content: '';
 	position: absolute;
 	left: 0;

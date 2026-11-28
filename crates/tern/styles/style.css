@@ -10,11 +10,11 @@
 
 /* ---------- cards (tiles, islands; studio's islands add their fill, studio.css): every pane is
    one card around its header and its grid (::before), its corners the window's less its inset
-   (--tn-card-r, themes.css), so they run concentric with the window's. At rest the card wears the
-   static card's hairline and contact shadow; the focused pane of a split wears the accent on that
-   same edge, which follows the corners, and focus moving hands it over in a cross-fade. A headed
-   pane's header is the card's top: the card's fill and corners (the header is zoomed, so its
-   corners are divided by the zoom), the body squared under it. */
+   (--tn-card-r, themes.css), so they run concentric with the window's. The card wears the static
+   card's hairline and contact shadow; the focused pane of a split is marked by the stripe along
+   its top (stage.css), which its corners clip. A headed pane's header is the card's top: the
+   card's fill and corners (the header is zoomed, so its corners are divided by the zoom), the
+   body squared under it. */
 html.lay-tiles {
 	--tn-card-in: var(--tn-tile-gap);
 }
@@ -25,7 +25,6 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 	/* the card's hairline is stronger in the dark, where a faint line is what parts a card from the
 	   gutter at all (a shadow hardly shows on near-black) */
 	--tn-card-edge: 0 0 0 1px light-dark(var(--l1), var(--l3)), 0 1px 2px rgb(0 0 0/6%);
-	--tn-focus-ring: 0 0 0 1px rgb(from var(--accent) r g b/55%), 0 1px 2px rgb(0 0 0/6%);
 	&::before {
 		content: '';
 		position: absolute;
@@ -34,9 +33,6 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 		pointer-events: none;
 		box-shadow: var(--tn-card-edge);
 		transition: box-shadow 0.26s var(--out);
-	}
-	&.multi.on::before {
-		box-shadow: var(--tn-focus-ring);
 	}
 	/* the pane the user moved rides over the rest, lifted (stage.css .flying) */
 	&.flying::before {
@@ -53,13 +49,6 @@ html:is(.lay-tiles, .dense-islands) .tn-stage .tn-pane:not(.pip, .glimpse) {
 			border-radius: 0 0 var(--tn-card-r) var(--tn-card-r);
 		}
 	}
-}
-
-/* while a pane is dragged the drop zone is the one accent edge (tabs.css .tn-drop) */
-html.tn-dragging:is(.lay-tiles, .dense-islands)
-	.tn-stage
-	.tn-pane.multi.on:not(.pip, .glimpse)::before {
-	box-shadow: var(--tn-card-edge);
 }
 
 /* ---------- cards (tiles, islands): the gap between two is their divider.
