@@ -94,7 +94,10 @@
 	.tn-pk-item {
 		height: 40px;
 	}
+	/* the palette's lead column (overlays.css .tn-pl-item), sized for a tab's Deck icon */
 	.ck-ic {
+		width: 26px;
+		height: 26px;
 		> .ico {
 			width: 14px;
 			height: 14px;

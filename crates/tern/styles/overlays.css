@@ -134,9 +134,15 @@
 	height: 40px;
 	gap: 11px;
 	padding: 0 10px 0 8px;
-	.ck-ic > .ico {
-		width: 14px;
-		height: 14px;
+	/* one lead column the app icons and avatars fill and glyphs center in (the theme's 16px glyph
+	   slot would let a tile spill down into the label), so every row's text starts in line */
+	.ck-ic {
+		width: 26px;
+		height: 26px;
+		> .ico {
+			width: 14px;
+			height: 14px;
+		}
 	}
 	&[aria-selected='true'] .ck-ic {
 		color: var(--t1);
