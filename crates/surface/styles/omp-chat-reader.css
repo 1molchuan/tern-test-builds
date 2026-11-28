@@ -1508,8 +1508,10 @@
 	background: var(--l2);
 	box-shadow: none;
 }
+/* the glyphs cut from the ink disc take the page's color at full alpha: a glass window's
+   page is see-through and would leave them a faint tint of the disc */
 .sf-chat-reader [data-role='omp.composer.send']:hover .kbd {
-	color: var(--page);
+	color: rgb(from var(--page) r g b/1);
 	background: var(--t1);
 }
 /* Stop: a 32px ink disc holding a small square, the label only in its tooltip */
@@ -1535,7 +1537,7 @@
 	width: 10px;
 	height: 10px;
 	border-radius: 2px;
-	background: var(--page);
+	background: rgb(from var(--page) r g b/1);
 }
 .sf-chat-reader [data-role='omp.composer.stop']:hover {
 	background: var(--t2);

@@ -70,6 +70,7 @@ versions (`src/changelog.rs`).
 - A `/btw` note taller than the pane keeps its title, copy and × at the top while you scroll
 - The `/` command list shows commands' full descriptions instead of cutting them off
 - Reopening Tern or reconnecting a phone no longer replays old notices from agent chats
+- The composer's stop button shows its square clearly in a see-through window instead of a faint smudge
 
 #### Plugins
 
