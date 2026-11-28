@@ -43,7 +43,10 @@
 //! A headless session's programs ([`pane`]) run in its private home
 //! ([`crate::home`]): `HOME`, `TMPDIR`, `ZDOTDIR` and the XDG base
 //! directories are there. The login shell asked for its `PATH` is not one
-//! of them: the process asks it once, in the user's home.
+//! of them: the process asks it once, in the user's home. An interactive
+//! login shell there starts from that `PATH`, since the home has none of
+//! the user's startup files to build it: a shot's prompt finds the user's
+//! toolchains (`rustc`, `cargo`) as a window's does.
 
 #[cfg(windows)]
 use std::sync::OnceLock;
@@ -317,6 +320,13 @@ pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, Strin
 	if let Some(home) = crate::home::current() {
 		let mut env = env.to_vec();
 		home.apply(&mut env);
+		// The private home holds none of the user's startup files, where an
+		// interactive login shell's PATH gets the user's toolchains (rustup's
+		// cargo, Homebrew): its shell starts from the PATH the user's login
+		// shell builds ([`shell_path`]) instead of a fresh login's.
+		if prompt && let Some(path) = shell_path() {
+			set(&mut env, "PATH", path.to_owned());
+		}
 		return Some(Cow::Owned(env));
 	}
 	Some(Cow::Borrowed(env))

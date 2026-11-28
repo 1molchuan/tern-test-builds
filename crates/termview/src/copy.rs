@@ -1,16 +1,18 @@
 //! Selecting all and copying, with the copy feedback: flashes over what was
 //! copied and the "Copied" chip.
 
+use stencil_ui::input::TextPos;
+
 use super::*;
 
 impl Grid {
-	/// Flashes the selected cells and raises the "Copied" chip from the
-	/// selection's first row, starting this frame.
+	/// Flashes the selected cells and shows the "Copied" chip at the
+	/// selection's trailing end, starting this frame.
 	fn flash_copied<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let Some(m) = self.sizing.metrics else {
 			return;
 		};
-		let spans: Vec<(usize, u16, u16)> = ui
+		let spans: Vec<(usize, u16, u16, u16)> = ui
 			.painted::<Cells>(self.drawn.rows_el)
 			.iter()
 			.flat_map(|cells| cells.frame.rows.iter().enumerate())
@@ -22,33 +24,62 @@ impl Grid {
 					.filter(|x| x.selected)
 					.map(|x| x.col + x.cols)
 					.max()?;
-				Some((r, from, to))
+				// Where the row's text ends (trailing blanks aside), so the
+				// chip lands after it, not on it.
+				let text_end = runs
+					.iter()
+					.filter(|x| !x.text.trim_end().is_empty())
+					.map(|x| {
+						let blanks = x.text.len() - x.text.trim_end().len();
+						(x.col + x.cols).saturating_sub(u16::try_from(blanks).unwrap_or(u16::MAX))
+					})
+					.max()
+					.unwrap_or(0);
+				Some((r, from, to, text_end))
 			})
 			.collect();
 		let rects: Vec<gfx::Rect> = spans
 			.iter()
-			.map(|&(r, from, to)| {
+			.map(|&(r, from, to, _)| {
 				let top = u16::try_from(r).map_or_default(|r| self.row_top(ui, r));
 				gfx::Rect::new(f32::from(from) * m.w, top, f32::from(to - from) * m.w, m.h)
 			})
 			.collect();
-		let top_row = spans.first().is_some_and(|&(first, ..)| first == 0);
-		self.show_copied(ui, &rects, top_row);
+		let text_end = spans.last().map(|&(.., end)| f32::from(end) * m.w);
+		self.show_copied(ui, &rects, text_end);
 	}
 
 	/// Flashes the document selection's text inside surface blocks and
-	/// raises the "Copied" chip from its first line, starting this frame.
+	/// shows the "Copied" chip at its trailing end, starting this frame.
 	/// Text selected in a surface overlay (a sheet in the layer) gets both
 	/// over the overlays, as a surface's `copy` action does.
 	fn flash_selection<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let host = ui.rect(self.flash.flashes);
-		let rects: Vec<gfx::Rect> = stencil_ui::input::selection_rects(ui)
+		// The selected text itself, run by run (not the highlight's blank
+		// line ends and empty lines); the highlight where the selection is
+		// not the document's own.
+		let lit = stencil_ui::input::selection_rects(ui);
+		let runs = match ui.input().selection() {
+			// Each run kept only within the highlight, which is exactly
+			// what is selected (the range's characters can include text
+			// the selection skips: hidden or unselectable nodes).
+			Some(sel) => text_runs(ui, sel.anchor, sel.focus)
+				.into_iter()
+				.filter_map(|run| {
+					lit.iter()
+						.map(|l| run.intersect(l))
+						.filter(|r| r.w > 0.5 && r.h > 0.5)
+						.max_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+				})
+				.collect(),
+			None => lit,
+		};
+		let rects: Vec<gfx::Rect> = runs
 			.into_iter()
 			.map(|r| r.translate(-host.x, -host.y))
 			.filter(|r| r.bottom() > 0.0 && r.y < host.h && r.w > 0.0)
 			.collect();
-		let top_edge = rects.first().is_some_and(|r| r.y < CHIP_ROOM);
-		self.show_copied(ui, &rects, top_edge);
+		self.show_copied(ui, &rects, None);
 		let layer = self.surfaces.layer;
 		let in_layer = ui
 			.input()
@@ -62,7 +93,7 @@ impl Grid {
 	}
 
 	/// Flashes `rect` (viewport px: the node a surface's `copy` action
-	/// copied) and raises the "Copied" chip from it, starting this frame.
+	/// copied) and shows the "Copied" chip at its end, starting this frame.
 	/// Both draw over the surface's overlays (`.over`), since the node may
 	/// sit in a sheet; nothing shows when the node is out of sight.
 	pub fn flash_copied_at<A: 'static>(&mut self, ui: &mut Ui<A>, rect: gfx::Rect) {
@@ -73,21 +104,30 @@ impl Grid {
 		}
 		let host = ui.rect(self.flash.flashes);
 		let local = shown.translate(-host.x, -host.y);
-		self.show_copied(ui, &[local], shown.y - pane.y < CHIP_ROOM);
+		self.show_copied(ui, &[local], Some(local.right()));
 		for node in [self.flash.chip, self.flash.flashes] {
 			ui.add_class(node, "over");
 		}
 	}
 
 	/// Shows the copy feedback over `rects` (grid-local px): a flash per
-	/// rectangle and the chip above the first, or below it when `below`
-	/// (the selection starts at the top edge), at the grid's level under
-	/// the surface's overlays ([`Grid::flash_copied_at`] lifts them).
-	fn show_copied<A: 'static>(&mut self, ui: &mut Ui<A>, rects: &[gfx::Rect], below: bool) {
+	/// rectangle and the chip, which never covers text. It takes the first
+	/// free spot of: 8px past the last line's end (past `text_end`, where
+	/// that row's text ends in px, when known), 6px above the first line
+	/// right-aligned to it, 6px below the last line, the last line's right
+	/// edge in the pane; above the first line when none is free. At the
+	/// grid's level under the surface's overlays ([`Grid::flash_copied_at`]
+	/// lifts them).
+	fn show_copied<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		rects: &[gfx::Rect],
+		text_end: Option<f32>,
+	) {
 		ui.clear_children(self.flash.flashes);
-		let Some(&first) = rects.first() else {
+		if rects.is_empty() {
 			return;
-		};
+		}
 		let host = self.flash.flashes;
 		for r in rects {
 			let flash = ui!(ui, host => <div class="tv-flash"/>).root;
@@ -100,14 +140,77 @@ impl Grid {
 					.with(P::Height, r.h),
 			);
 		}
-		let top = if below {
-			first.bottom() + 4.0
-		} else {
-			first.y - CHIP_ROOM
+		// The selection's extent whatever order the rects come in: its top
+		// line, its bottom line (the rightmost rect on it).
+		let top_y = rects.iter().map(|r| r.y).fold(f32::MAX, f32::min);
+		let bottom = rects.iter().map(|r| r.bottom()).fold(f32::MIN, f32::max);
+		let last = rects
+			.iter()
+			.filter(|r| r.bottom() >= bottom - 0.5)
+			.copied()
+			.max_by(|a, b| a.right().total_cmp(&b.right()))
+			.unwrap_or(rects[rects.len() - 1]);
+		let first_right = rects
+			.iter()
+			.filter(|r| r.y <= top_y + 0.5)
+			.map(|r| r.right())
+			.fold(0.0, f32::max);
+		// The box the chip must stay in: the flash host where it shows in
+		// the pane (host-local px).
+		let origin = ui.rect(host);
+		let seen = origin
+			.intersect(&ui.rect(self.root))
+			.translate(-origin.x, -origin.y);
+		// The terminal cursor, where it shows: the chip keeps off it too.
+		let cursor = (!ui.has_class(self.cursor.el, "gone"))
+			.then(|| ui.rect(self.cursor.el).translate(-origin.x, -origin.y))
+			.filter(|r| r.w > 0.0);
+		let on_row = last.y + (last.h - CHIP_H) * 0.5;
+		let above = ((first_right - CHIP_ROOM).max(0.0), top_y - CHIP_H - 6.0);
+		let candidates = [
+			(
+				last
+					.right()
+					.max(text_end.unwrap_or(0.0))
+					// past the cursor where it stands on that row
+					.max(
+						cursor
+							.filter(|c| c.y < last.bottom() && c.bottom() > last.y)
+							.map_or(0.0, |c| c.right()),
+					)
+					+ 8.0,
+				on_row,
+			),
+			above,
+			((last.right() - CHIP_ROOM).max(0.0), bottom + 6.0),
+			(seen.right() - CHIP_ROOM, on_row),
+		];
+		let inside = |x: f32, y: f32| {
+			x >= seen.x && y >= seen.y && x + CHIP_ROOM <= seen.right() && y + CHIP_H <= seen.bottom()
 		};
-		ui.set_style(self.flash.chip, InlineStyle::new().with(P::Left, first.x).with(P::Top, top));
+		let (left, top) = candidates
+			.into_iter()
+			.find(|&(x, y)| {
+				// Its core: the chip may stand a few px into the line
+				// boxes around a row, where no glyph ink reaches.
+				let chip = gfx::Rect::new(x, y + 4.0, CHIP_ROOM, CHIP_H - 8.0);
+				inside(x, y)
+					&& !rects.iter().any(|r| r.intersects(&chip))
+					&& !cursor.is_some_and(|c| c.intersects(&chip))
+					&& self.cells_free(ui, chip)
+					&& text_free(ui, chip.translate(origin.x, origin.y))
+			})
+			// None free: above the first line, kept in sight.
+			.unwrap_or_else(|| {
+				(
+					above
+						.0
+						.clamp(seen.x, (seen.right() - CHIP_ROOM).max(seen.x)),
+					above.1.clamp(seen.y, (seen.bottom() - CHIP_H).max(seen.y)),
+				)
+			});
+		ui.set_style(self.flash.chip, InlineStyle::new().with(P::Left, left).with(P::Top, top));
 		self.flash.copy_odd = !self.flash.copy_odd;
-		ui.toggle_class(self.flash.chip, "below", below);
 		for node in [self.flash.chip, self.flash.flashes] {
 			ui.toggle_class(node, "a", self.flash.copy_odd);
 			ui.toggle_class(node, "b", !self.flash.copy_odd);
@@ -149,4 +252,109 @@ impl Grid {
 		self.flash_selection(ui);
 		true
 	}
+}
+
+impl Grid {
+	/// Whether no painted cell text lies under `chip` (grid-local px).
+	fn cells_free<A: 'static>(&self, ui: &Ui<A>, chip: gfx::Rect) -> bool {
+		let Some(m) = self.sizing.metrics else {
+			return true;
+		};
+		let Some(cells) = ui.painted::<Cells>(self.drawn.rows_el) else {
+			return true;
+		};
+		let frame = &cells.frame;
+		frame.rows.iter().enumerate().all(|(r, row)| {
+			#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
+			let top = frame.tops.get(r).copied().unwrap_or(r as f32 * m.h);
+			if top >= chip.bottom() || top + m.h <= chip.y {
+				return true;
+			}
+			row.runs.as_deref().unwrap_or_default().iter().all(|run| {
+				let lead = run.text.len() - run.text.trim_start().len();
+				let trail = run.text.len() - run.text.trim_end().len();
+				if lead == run.text.len() {
+					return true;
+				}
+				let cols = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+				let x0 = f32::from(run.col.saturating_add(cols(lead))) * m.w;
+				let x1 = f32::from((run.col + run.cols).saturating_sub(cols(trail))) * m.w;
+				x1 <= chip.x || x0 >= chip.right()
+			})
+		})
+	}
+}
+
+/// Whether no laid-out document text lies under `chip` (viewport px): the
+/// text nearest each probe down its right edge ends left of it, or on
+/// another line.
+fn text_free<A: 'static>(ui: &Ui<A>, chip: gfx::Rect) -> bool {
+	[chip.y + 3.0, chip.y + chip.h * 0.5, chip.bottom() - 3.0]
+		.into_iter()
+		.all(|y| {
+			let Some(caret) = ui
+				.text_position_at(gfx::Vec2::new(chip.right(), y))
+				.and_then(|pos| ui.caret_rect(pos))
+			else {
+				return true;
+			};
+			caret.y >= chip.bottom() || caret.bottom() <= chip.y || caret.x <= chip.x + 0.5
+		})
+}
+
+/// Whether viewport point `at` lies inside every clipping (`overflow` not
+/// `visible`) ancestor of `node`, as last laid out.
+fn unclipped<A: 'static>(ui: &mut Ui<A>, node: NodeId, at: gfx::Vec2) -> bool {
+	let clippers: Vec<NodeId> = ui
+		.ancestors(node)
+		.filter(|&el| {
+			let style = &ui.node(el).style().computed;
+			[P::OverflowX, P::OverflowY]
+				.into_iter()
+				.any(|p| !matches!(style.keyword(p), None | Some(stencil_ui::css::Keyword::Visible)))
+		})
+		.collect();
+	clippers.into_iter().all(|el| {
+		let r = ui.rect(el);
+		at.x >= r.x && at.x <= r.right() && at.y >= r.y && at.y <= r.bottom()
+	})
+}
+
+/// The viewport rects (CSS px) of the text between `a` and `b` that shows,
+/// a rect per run of characters on a line, blanks at a run's ends left out:
+/// what a copy flashes, without the highlight's blank line ends or empty
+/// lines. A run whose first character its clipping ancestors cut away
+/// (text laid out in a collapsed card's body) is left out.
+fn text_runs<A: 'static>(ui: &mut Ui<A>, a: TextPos, b: TextPos) -> Vec<gfx::Rect> {
+	// Runs: rect up to the last non-blank character, how far the characters
+	// (blanks included) reach, and the first character's node and rect.
+	let mut runs: Vec<(gfx::Rect, f32, NodeId, gfx::Rect)> = Vec::new();
+	let mut text: Option<(NodeId, String)> = None;
+	for (node, range, rect) in ui.char_rects(a, b) {
+		if text.as_ref().is_none_or(|(n, _)| *n != node) {
+			text = Some((node, ui.text_content(node)));
+		}
+		let blank = text
+			.as_ref()
+			.and_then(|(_, t)| t.get(range))
+			.is_none_or(|c| c.trim().is_empty());
+		match runs.last_mut() {
+			Some((run, reach, ..)) if (rect.y - run.y).abs() < 0.5 && rect.x <= *reach + 1.0 => {
+				*reach = reach.max(rect.right());
+				if !blank {
+					run.w = rect.right() - run.x;
+				}
+			},
+			// A blank starts no run.
+			_ if blank => {},
+			_ => runs.push((rect, rect.right(), node, rect)),
+		}
+	}
+	runs
+		.into_iter()
+		.filter(|&(_, _, node, first)| {
+			unclipped(ui, node, gfx::Vec2::new(first.x + first.w * 0.5, first.y + first.h * 0.5))
+		})
+		.map(|(run, ..)| run)
+		.collect()
 }

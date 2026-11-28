@@ -921,7 +921,7 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 		c.push(build::kv(kv));
 	}
 	if let Some((path, tree)) = cgroup {
-		let head = vec![build::span("CGroup ", "muted"), build::span(path, "mono")];
+		let head = vec![build::span("CGroup ", "muted"), build::span(path, "")];
 		c.push(build::section(head, vec![build::tree(cgroup_tree(&tree))]));
 	}
 	let logs: Vec<&OutputLine> = lines[i..]
@@ -1012,7 +1012,7 @@ fn systemctl_units(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option
 		}
 		let desc = words.collect::<Vec<_>>().join(" ");
 		rows.push(vec![
-			vec![build::span(unit, "mono")],
+			vec![build::span(unit, "")],
 			vec![build::span(load, span_tone(state_tone(load)))],
 			vec![build::span(active, span_tone(state_tone(active)))],
 			vec![build::span(sub, span_tone(state_tone(sub)))],
@@ -1051,7 +1051,7 @@ fn systemctl_files(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option
 		}
 		let preset = words.next().unwrap_or("");
 		rows.push(vec![
-			vec![build::span(unit, "mono")],
+			vec![build::span(unit, "")],
 			vec![build::span(state, span_tone(state_tone(state)))],
 			vec![build::span(preset, "muted")],
 		]);

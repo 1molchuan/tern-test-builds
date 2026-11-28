@@ -542,7 +542,7 @@ impl Cell {
 		}
 		match self {
 			Self::Name => vec![span(cell, "strong")],
-			Self::Id => vec![span(cell, "muted mono")],
+			Self::Id => vec![span(cell, "muted")],
 			Self::Status => status_spans(cell),
 			Self::Ports => chips(cell.split(',')),
 			Self::Size => match amount(cell) {
@@ -1333,7 +1333,7 @@ impl Step {
 			detail.push(span(d.as_str(), "muted"));
 		}
 		Item {
-			label: vec![span(self.label.as_str(), if internal { "muted mono" } else { "mono" })],
+			label: vec![span(self.label.as_str(), if internal { "muted" } else { "" })],
 			detail,
 			value: self
 				.took
@@ -1735,7 +1735,7 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		.steps
 		.iter()
 		.filter(|s| s.state == State::Running && s.progress.is_some())
-		.map(|s| build::progress(s.progress, vec![span(s.label.as_str(), "mono")]))
+		.map(|s| build::progress(s.progress, vec![span(s.label.as_str(), "")]))
 		.chain(b.layers.iter().map(|l| {
 			let (tone, _) = l.tone(None);
 			let value = if l.state == State::Done {
@@ -1743,7 +1743,7 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 			} else {
 				l.progress.or(Some(0.0))
 			};
-			let mut label = vec![span(l.id.as_str(), "mono muted")];
+			let mut label = vec![span(l.id.as_str(), "muted")];
 			if let Some(d) = &l.detail {
 				label.extend([span(" ", ""), span(d.as_str(), tone)]);
 			}
@@ -1762,7 +1762,7 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		out.push(build::kv(
 			b.summary
 				.into_iter()
-				.map(|(k, v)| (vec![span(k, "")], vec![span(v, "mono")]))
+				.map(|(k, v)| (vec![span(k, "")], vec![span(v, "")]))
 				.collect(),
 		));
 	}
@@ -2086,7 +2086,7 @@ fn plan(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 			}
 			let mut kids = vec![build::row(badge_row)];
 			kids.extend(attr_nodes(&c.body));
-			build::card(vec![span(c.address, "strong mono")], kids)
+			build::card(vec![span(c.address, "strong")], kids)
 				.prop("variant", "bare")
 				.tone(tone)
 				.key(c.address)
@@ -2119,10 +2119,10 @@ fn plan(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 				};
 				let mut detail = vec![span(word, &style(tone, "strong"))];
 				if let Some(id) = o.id {
-					detail.extend([span(" ", ""), span(id, "muted mono")]);
+					detail.extend([span(" ", ""), span(id, "muted")]);
 				}
 				Item {
-					label: vec![span(o.address, "mono")],
+					label: vec![span(o.address, "")],
 					detail,
 					value: o.took.iter().map(|t| span(*t, "muted num")).collect(),
 					tone: Some(tone),

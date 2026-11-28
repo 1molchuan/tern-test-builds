@@ -56,9 +56,14 @@ const MARK_RADIUS: f32 = 2.0;
 /// How far a shaped bar's divider lines are off their background
 /// ([`shape::rule`]) unless `--tv-pb-rule` says.
 const RULE_MIX: f32 = 0.3;
-/// How much of its colors a past prompt's shaped bar keeps over the grid's
-/// background unless `--tv-pb-past` says.
-const PAST_MIX: f32 = 0.55;
+/// How much of its colors a past prompt's shaped bar's blocks keep over the
+/// grid's background unless `--tv-pb-past` says. Only the blocks fade: their
+/// text is clamped to [`PAST_CONTRAST`] on the faded block.
+const PAST_MIX: f32 = 0.25;
+/// The text on the find's current match (`--tv-hit`, a solid yellow).
+const HIT_INK: Rgb8 = Rgb8([29, 29, 31]);
+/// The least WCAG contrast a past bar's block text keeps on its faded block.
+const PAST_CONTRAST: f64 = 4.5;
 
 /// The cell rows a grid, a mini terminal or a prompt sample shows, painted
 /// as the element's [`Painted`] content and updated by its owner through
@@ -93,6 +98,11 @@ pub struct Frame {
 	scratch:         Scratch,
 	/// The emphasized search hit on screen: (row, column, columns).
 	pub hit:         Option<(u16, u16, u16)>,
+	/// The host's link underlines on screen: (row, column, columns), one
+	/// per row a link covers ([`crate::Grid::set_links`]).
+	pub links:       Vec<(u16, u16, u16)>,
+	/// Scratch: a row's skip-ink gaps (px), kept so paints allocate nothing.
+	gaps:            Vec<(f32, f32)>,
 	/// Kitty graphics placements, in stacking order.
 	pub pictures:    Vec<Picture>,
 	/// The row in `rows` holding an IME composition, drawn over the cursor
@@ -645,8 +655,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		faces,
 		scratch: Scratch { looks, starts },
 		hit,
+		links,
 		pictures,
 		composed,
+		gaps,
 		..
 	} = frame;
 	draw_pictures(cx, pictures.iter().filter(|p| p.below), Vec2::new(ox, oy));
@@ -681,19 +693,19 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		looks.clear();
 		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
 		let plates = &row.plates;
+		let var = |name: &str, or: f32| {
+			style
+				.var(name)
+				.and_then(|v| v.trim().parse::<f32>().ok())
+				.map_or(or, |v| v.clamp(0.0, 1.0))
+		};
+		let keep = if plates.past && !plates.strips.is_empty() {
+			var("--tv-pb-past", PAST_MIX)
+		} else {
+			1.0
+		};
 		if !plates.strips.is_empty() {
-			let var = |name: &str, or: f32| {
-				style
-					.var(name)
-					.and_then(|v| v.trim().parse::<f32>().ok())
-					.map_or(or, |v| v.clamp(0.0, 1.0))
-			};
 			let mix = var("--tv-pb-rule", RULE_MIX);
-			let keep = if plates.past {
-				var("--tv-pb-past", PAST_MIX)
-			} else {
-				1.0
-			};
 			let bg = inks.tone(Tone::Bg);
 			let color =
 				|c: stencil_term::Color| shape::mix(bg, inks.tone(Tone::of(c, false, palette)), keep);
@@ -713,7 +725,18 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			// Edges on device pixels: neighboring fills meet without a seam.
 			let (x0, x1) =
 				(snap(ox + f32::from(run.col) * m.w), snap(ox + f32::from(run.col + run.cols) * m.w));
-			let (y0, y1) = (snap(top), snap(top + m.h));
+			// A selection fills line boxes contiguously, as macOS does: it
+			// reaches down to the next row's top across the few pixels a
+			// row's placement leaves (never across a prompt bar's gap).
+			let bottom = match back {
+				Back::Selected => frame_tops
+					.get(r + 1)
+					.map(|&next| oy + next)
+					.filter(|&next| next > top + m.h && next <= top + m.h + 3.0)
+					.unwrap_or(top + m.h),
+				_ => top + m.h,
+			};
+			let (y0, y1) = (snap(top), snap(bottom));
 			let rect = gfx::Rect::new(x0, y0, x1 - x0, y1 - y0);
 			let radii = match back {
 				Back::Mark(_) => gfx::Radii::all(MARK_RADIUS),
@@ -767,19 +790,44 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			let left = ox + f32::from(run.col) * m.w;
 			let baseline = snap(top + line.baseline);
 			let mut fg = inks.tone(look.fg);
+			// A past bar's block text: its full ink, clamped to read on the
+			// faded block (never faded toward the background itself).
+			let past_block = match look.back {
+				Some(Back::Tone(tone))
+					if keep < 1.0 && plates.strips.iter().any(|s| s.covers(run.col)) =>
+				{
+					Some(
+						shape::mix(inks.tone(Tone::Bg), inks.tone(tone), keep)
+							.to_rgba8()
+							.rgb(),
+					)
+				},
+				_ => None,
+			};
 			let cell_bg = match look.back {
 				None => Some(grid_bg),
 				Some(Back::Tone(tone)) => Some(inks.tone(tone).to_rgba8().rgb()),
 				Some(Back::Selected | Back::Mark(_)) => None,
 			};
-			if let (Some(_), Some(bg)) = (inks.contrast, cell_bg)
+			if let Some(block) = past_block {
+				let fixed = crate::contrast::correct(fg.to_rgba8().rgb(), block, &[], PAST_CONTRAST);
+				fg = Rgba::from(fixed);
+			} else if let (Some(_), Some(bg)) = (inks.contrast, cell_bg)
 				&& !shaped.joins
 			{
 				let fixed = corrector.get(fg.to_rgba8().rgb(), bg);
 				fg = Rgba::from(fixed).with_alpha(fg.a());
 			}
-			if look.attrs.contains(Attrs::DIM) {
+			if look.attrs.contains(Attrs::DIM) && past_block.is_none() {
 				fg = fg.fade(DIM);
+			}
+			// The find's current match is a solid yellow plate: its text
+			// reads in dark ink in both themes, as Apple's find indicator.
+			// (Marks split runs at a match's edges, so a run is in or out.)
+			if hit.is_some_and(|(hr, c, n)| {
+				usize::from(hr) == r && run.col >= c && run.col + run.cols <= c + n
+			}) {
+				fg = Rgba::from(HIT_INK);
 			}
 			let hidden =
 				look.attrs.contains(Attrs::HIDDEN) || (*blink_off && look.attrs.contains(Attrs::BLINK));
@@ -873,12 +921,112 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			}
 			let color = look.ul_color.map_or(fg, |tone| inks.tone(tone));
 			let y = snap(baseline + metrics.underline_offset);
+			// A straight or double underline skips descenders (CSS skip-ink
+			// `auto`): cut around each glyph's ink in the lines' band, one
+			// line thickness clear of it, at the glyphs' pinned places.
+			let lines: &[f32] = match look.underline {
+				Underline::Straight => &[0.0],
+				Underline::Double => &[0.0, 2.0],
+				_ => &[],
+			};
+			if !lines.is_empty() && !hidden && !shaped.para.lines.is_empty() {
+				gaps.clear();
+				let reach = lines.last().copied().unwrap_or(0.0).mul_add(t, t);
+				ink_gaps(cx.fonts, shaped, left, (y - baseline, y + reach - baseline), t, gaps);
+				let paint = gfx::Paint::Solid(color);
+				for &k in lines {
+					skip_ink_line(cx, (left, left + width), k.mul_add(t, y), t, gaps, &paint);
+				}
+				continue;
+			}
 			underline(cx, look.underline, left, y, width, t, color);
+		}
+		// The host's link underlines on this row (a ⌘-hovered path), in
+		// `--tv-link`, skipping descenders as the DOM's `skip-ink: auto`.
+		for &(_, col, cols) in links.iter().filter(|l| usize::from(l.0) == r) {
+			let metrics = cx.fonts.metrics(&faces.style(base(), Attrs::EMPTY));
+			let t = snap(metrics.underline_thickness.max(1.0 / scale)).max(1.0 / scale);
+			let (x0, x1) = (ox + f32::from(col) * m.w, ox + f32::from(col + cols) * m.w);
+			let Some(baseline) = shapes
+				.iter()
+				.find_map(|s| s.para.lines.first())
+				.map(|line| snap(top + line.baseline))
+			else {
+				continue;
+			};
+			let y = snap(baseline + metrics.underline_offset);
+			gaps.clear();
+			for (run, shaped) in runs.iter().zip(shapes.iter()) {
+				if run.col + run.cols <= col || run.col >= col + cols {
+					continue;
+				}
+				let left = ox + f32::from(run.col) * m.w;
+				ink_gaps(cx.fonts, shaped, left, (y - baseline, y + t - baseline), t, gaps);
+			}
+			skip_ink_line(cx, (x0, x1), y, t, gaps, &gfx::Paint::Solid(inks.link));
 		}
 	}
 	draw_pictures(cx, pictures.iter().filter(|p| !p.below), Vec2::new(ox, oy));
 	if frame.clip_h.is_some() {
 		cx.scene.pop_clip();
+	}
+}
+
+/// Adds to `gaps` the x-extents (px) of `shaped`'s glyph ink, drawn from
+/// `left`, inside the band `band` (px below the baseline, top and bottom),
+/// each widened by `clearance` on both sides: where an underline through the
+/// band breaks (CSS `text-decoration-skip-ink: auto`).
+fn ink_gaps(
+	fonts: &mut text::FontSystem,
+	shaped: &Shaped,
+	left: f32,
+	band: (f32, f32),
+	clearance: f32,
+	gaps: &mut Vec<(f32, f32)>,
+) {
+	let Some(line) = shaped.para.lines.first() else {
+		return;
+	};
+	let mut shift = shaped.shifts.iter().copied();
+	for grun in &line.runs {
+		for g in &grun.glyphs {
+			let pen = left + g.x + shift.next().unwrap_or(0.0);
+			if grun.size <= 0.0 {
+				continue;
+			}
+			let (top, bottom) = ((band.0 - g.y) / grun.size, (band.1 - g.y) / grun.size);
+			if let Some((l, r)) = fonts.ink_across(grun.font, g.glyph, top, bottom) {
+				gaps.push((pen + l * grun.size - clearance, pen + r * grun.size + clearance));
+			}
+		}
+	}
+}
+
+/// Fills a `t` px line at `y` across `span` (x from, to) except where
+/// `gaps` cut it ([`ink_gaps`]; sorted here).
+fn skip_ink_line(
+	cx: &mut PaintCx<'_>,
+	span: (f32, f32),
+	y: f32,
+	t: f32,
+	gaps: &mut [(f32, f32)],
+	paint: &gfx::Paint,
+) {
+	gaps.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+	let (mut x, end) = span;
+	for &(a, b) in &*gaps {
+		if a > x {
+			let to = a.min(end);
+			if to > x {
+				cx.scene
+					.fill(gfx::Rect::new(x, y, to - x, t), gfx::Radii::ZERO, paint);
+			}
+		}
+		x = x.max(b);
+	}
+	if end > x {
+		cx.scene
+			.fill(gfx::Rect::new(x, y, end - x, t), gfx::Radii::ZERO, paint);
 	}
 }
 

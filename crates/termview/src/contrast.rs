@@ -134,13 +134,15 @@ pub fn selection_tint(a: Rgb8, b: Rgb8, t: f64, bg: Rgb8) -> Rgb8 {
 	let t = t.clamp(0.0, 1.0);
 	let hue = toward(ha, hb, t);
 	// Pastel on paper, deep on black: both well inside sRGB, so the hue
-	// survives gamut mapping.
-	let (lightness, cap) = if is_dark(bg) {
-		(0.4, 0.1)
+	// survives gamut mapping. On paper the tint is a clear step off the page
+	// (macOS's selection reads at a glance), and a grayish wash still gets
+	// enough color to read as a selection, not a gray band.
+	let (lightness, cap, floor): (f64, f64, f64) = if is_dark(bg) {
+		(0.4, 0.1, 0.0)
 	} else {
-		(0.87, 0.075)
+		(0.83, 0.11, 0.045)
 	};
-	let chroma = (cb - ca).mul_add(t, ca).min(cap);
+	let chroma = (cb - ca).mul_add(t, ca).clamp(floor, cap.max(floor));
 	Rgb8::from_oklch(Oklch([lightness, chroma, hue]))
 }
 

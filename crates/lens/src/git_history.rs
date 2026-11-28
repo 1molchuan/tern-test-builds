@@ -51,7 +51,7 @@ const MAX_CARDS: usize = 200;
 const MAX_MESSAGES: usize = 1000;
 
 /// Style of an object name: git's yellow.
-const SHA: &str = "mono warning";
+const SHA: &str = "warning";
 
 /// Characters `--graph` draws its lanes with.
 const LANES: &[char] = &['*', '|', '/', '\\', '_', '-', '.', ' '];
@@ -997,18 +997,21 @@ fn commit_cards(log: &LogView<'_>, cwd: Option<&Path>, now: i64, inline: bool) -
 	if !pre.trim().is_empty() {
 		nodes.push(build::text(vec![span(pre.trim_end(), "muted")]).prop("wrap", true));
 	}
-	nodes.extend(
-		log.commits()
-			.take(cap)
-			.map(|c| commit_card(c, log.remotes, log.extra, cwd, now, inline)),
-	);
+	let mut author: Option<&str> = None;
+	nodes.extend(log.commits().take(cap).map(|c| {
+		// An author repeated from the card above goes without saying.
+		let same = author == Some(c.author.as_str());
+		author = Some(c.author.as_str());
+		commit_card(c, log.remotes, log.extra, cwd, now, inline, same)
+	}));
 	if total > cap {
 		nodes.push(build::overflow(total - cap));
 	}
 	Some(build::col(nodes))
 }
 
-/// One commit as a bare card, its kv on one line when `inline`.
+/// One commit as a bare card, its kv on one line when `inline`, without its
+/// author when `same_author` (the card above has the same one).
 fn commit_card(
 	commit: &Commit,
 	remotes: &HashSet<String>,
@@ -1016,27 +1019,32 @@ fn commit_card(
 	cwd: Option<&Path>,
 	now: i64,
 	inline: bool,
+	same_author: bool,
 ) -> Node {
 	let mut head =
 		vec![span(short(&commit.sha), SHA), span(" ", ""), span(commit.subject(), "strong")];
 	head.extend(chips(&commit.refs, remotes, extra));
 	let mut meta = Vec::new();
-	if !commit.author.is_empty() {
+	if !commit.author.is_empty() && !same_author {
 		meta.push((vec![span("Author", "")], vec![span(commit.author.clone(), "")]));
 	}
 	if !commit.date.is_empty() {
-		let mut date = vec![span(commit.date.clone(), "")];
+		// The relative age; the absolute date is its tooltip.
 		let ago = when(&commit.date, now);
-		if ago != commit.date {
-			date.push(span(format!("  {ago}"), "muted"));
-		}
+		let date = if ago == commit.date {
+			vec![span(commit.date.clone(), "")]
+		} else {
+			let mut rel = span(ago, "");
+			rel["title"] = serde_json::Value::String(commit.date.clone());
+			vec![rel]
+		};
 		meta.push((vec![span("Date", "")], date));
 	}
 	if !commit.merge.is_empty() {
 		let parents = commit
 			.merge
 			.iter()
-			.flat_map(|p| [span(p.clone(), "mono"), span(" ", "")])
+			.flat_map(|p| [span(p.clone(), ""), span(" ", "")])
 			.collect();
 		meta.push((vec![span("Merge", "")], parents));
 	}
@@ -1149,7 +1157,7 @@ fn name_status(line: &str, cwd: Option<&Path>) -> Option<Item> {
 	};
 	Some(Item {
 		label: vec![path_span(path, cwd)],
-		value: vec![span(letter.to_string(), &format!("mono {tone}"))],
+		value: vec![span(letter.to_string(), tone)],
 		..Item::default()
 	})
 }
@@ -1322,12 +1330,7 @@ fn reflog_rows(
 			} else {
 				vec![span(e.action.as_str(), &format!("mark {}", e.tone()))]
 			};
-			vec![
-				vec![span(e.sha.as_str(), SHA)],
-				vec![span(e.selector.as_str(), "mono")],
-				action,
-				message,
-			]
+			vec![vec![span(e.sha.as_str(), SHA)], vec![span(e.selector.as_str(), "")], action, message]
 		})
 		.collect();
 	Some(with_overflow(build::table(cols, rows), total))
@@ -1348,7 +1351,7 @@ fn stash_item(line: &str) -> Option<Item> {
 		let mut detail = vec![span(format!("WIP on {branch}"), "muted")];
 		if !sha.is_empty() {
 			detail.push(span(" · ", "muted"));
-			detail.push(span(sha, "mono muted"));
+			detail.push(span(sha, "muted"));
 		}
 		(subject, detail)
 	} else if let Some(rest) = rest.strip_prefix("On ") {
@@ -1360,7 +1363,7 @@ fn stash_item(line: &str) -> Option<Item> {
 	Some(Item {
 		label: vec![span(label, "")],
 		detail,
-		value: vec![span(selector, "mono muted")],
+		value: vec![span(selector, "muted")],
 		..Item::default()
 	})
 }
@@ -1463,7 +1466,7 @@ fn blame_rows(committed: &[OwnedBlameLine], tail: &[OwnedBlameLine], now: i64) -
 				} else {
 					short(&b.sha).to_owned()
 				};
-				let commit = vec![span(sha, "mono muted"), span(" ", ""), span(b.author.as_str(), "")];
+				let commit = vec![span(sha, "muted"), span(" ", ""), span(b.author.as_str(), "")];
 				let age = match epoch(&b.date) {
 					Some(t) => span(ago(now, t, Format::COMPACT), age_tone(now - t)),
 					None => span(b.date.as_str(), "muted"),
@@ -1812,6 +1815,7 @@ mod tests {
 		let meta = testing::find(cards[0], "kv")[0];
 		assert_eq!(meta["p"]["layout"], "inline", "a log's author and date share a line");
 		let meta = meta.to_string();
+		// The absolute date shows, or is the relative age's tooltip.
 		assert!(meta.contains("can1357 <me@can.ac>") && meta.contains("Sep 30"), "{meta}");
 		let body = body(cards[0]).expect("a body");
 		assert!(body.starts_with("- Introduced a `client-errors` channel"), "{body}");

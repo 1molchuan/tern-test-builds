@@ -276,7 +276,7 @@ pub struct Col {
 	pub grow:     f32,
 	/// Where cells that don't fit are cut.
 	pub truncate: Truncate,
-	/// Cells in the mono face (machine strings in a sans surface).
+	/// Cells in the mono face (code in a sans surface).
 	pub mono:     bool,
 }
 
@@ -769,10 +769,20 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 			_ => String::new(),
 		};
 		let url = absolute(p, cwd).and_then(|abs| file_url(&abs, d.line, d.col));
+		// Under its file's section the location joins the head, its own
+		// quiet span after the message (`--t3`), never a line of its own.
 		let spans = match (grouped, url) {
 			(true, _) if place.is_empty() => Vec::new(),
-			(true, Some(url)) => vec![link(place, url, "muted")],
-			(true, None) => vec![span(place, "muted")],
+			(true, Some(url)) => {
+				head.push(span("  ", ""));
+				head.push(link(place, url, "muted loc"));
+				Vec::new()
+			},
+			(true, None) => {
+				head.push(span("  ", ""));
+				head.push(span(place, "muted loc"));
+				Vec::new()
+			},
 			(false, Some(url)) => vec![link(p.clone(), url, "path"), span(place, "muted")],
 			(false, None) => vec![span(p.clone(), "path"), span(place, "muted")],
 		};

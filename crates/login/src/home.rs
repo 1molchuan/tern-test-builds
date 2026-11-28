@@ -13,7 +13,9 @@
 //! removes it. `ZDOTDIR` and the XDG base directories this process may have
 //! point inside it too. It holds only startup files that keep no history,
 //! each shell's integration (`crates/term/shell`) loading as before: zsh's
-//! `.zshrc` and bash's `.bash_profile` and `.bashrc` unset `HISTFILE`, fish's
+//! `.zshrc` and bash's `.bash_profile` and `.bashrc` unset `HISTFILE` (and
+//! the `.zshrc` and `.bashrc` set a prompt that names only the directory, the
+//! same on every machine), fish's
 //! `config.fish` turns on private mode, PowerShell's profile saves no
 //! history, xonsh's `rc.xsh` keeps it in memory (the `dummy` backend), and
 //! nushell's are empty (present, so none offers to write defaults); its
@@ -33,11 +35,14 @@ use std::{
 
 use parking_lot::Mutex;
 
-/// The startup files a home holds, relative to it, and their text.
+/// The startup files a home holds, relative to it, and their text. zsh's
+/// and bash's prompts name only the directory: the system's defaults
+/// (macOS's `/etc/zshrc`) name the user and the machine, which would differ
+/// from one machine's shots to the next.
 const FILES: [(&str, &str); 8] = [
-	(".zshrc", "unset HISTFILE\n"),
+	(".zshrc", "unset HISTFILE\nPS1='%1~ %# '\n"),
 	(".bash_profile", "unset HISTFILE\n"),
-	(".bashrc", "unset HISTFILE\n"),
+	(".bashrc", "unset HISTFILE\nPS1='\\W \\$ '\n"),
 	(".config/fish/config.fish", "set -g fish_private_mode 1\n"),
 	(".config/nushell/env.nu", ""),
 	(".config/nushell/config.nu", ""),

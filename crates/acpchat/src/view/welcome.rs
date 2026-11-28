@@ -35,7 +35,7 @@ pub fn node(key: &str, cx: &Context<'_>) -> Node<Msg> {
 	);
 	if !cx.version.is_empty() {
 		mark = mark.child(
-			ui::text(Span::new(cx.version).style("dim mono"))
+			ui::text(Span::new(cx.version).style("dim"))
 				.key("version")
 				.role("omp.welcome.version")
 				.wrap("none"),

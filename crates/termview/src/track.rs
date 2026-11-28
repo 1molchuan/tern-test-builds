@@ -103,6 +103,21 @@ impl Grid {
 		let total = self.view.layout.total();
 		let shown = total > self.view.view_h && !screen.alt_screen();
 		ui.toggle_class(self.track.bar, "has", shown);
+		// The grid scrolls by itself: its root (`.tv`) reports the view to
+		// scroll timelines as a scroll container's offset would (a phone top
+		// bar's edge fades in as output scrolls under it). Nothing to scroll
+		// back to (the alternate screen, content shorter than the view): the
+		// timeline is inactive.
+		let max = if shown {
+			(total - self.view.view_h).max(0.0) as f32
+		} else {
+			0.0
+		};
+		let offset = (self.view.scroll as f32).clamp(0.0, max);
+		ui.set_timeline_scroll(
+			self.root,
+			Some((gfx::Vec2::new(0.0, offset), gfx::Vec2::new(0.0, max))),
+		);
 		if !shown {
 			self.track.tick_at.clear();
 			overview::set_view(ui, self.track.bar, 0.0, 0.0, 0.0);

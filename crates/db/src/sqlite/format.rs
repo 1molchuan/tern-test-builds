@@ -486,23 +486,35 @@ pub fn add_to(formats: &mut Vec<CondFormat>, format: CondFormat, escape: Option<
 	}
 }
 
-/// The colors DB4S hands out in turn to new conditional formats and plot
-/// graphs on dark themes (`Palette::nextSerialColor(true)`).
-pub const SERIAL_DARK: [&str; 12] = [
-	"#004586", "#ff420e", "#ffd320", "#579d1c", "#7e0021", "#83caff", "#314004", "#aecf00",
-	"#4b1f6f", "#ff950e", "#c5000b", "#0084d1",
+/// The data palette's solid colors (theme-geist's light `--data-0…9`: oklch
+/// 55% .12), for plot series and anything drawn as a mark.
+pub const DATA: [&str; 10] = [
+	"#3d73b6", "#ac5346", "#33854a", "#9a6500", "#825ea9", "#00858d", "#a4517b", "#767700",
+	"#6568b6", "#00876d",
 ];
 
-/// The colors DB4S hands out in turn to new conditional formats on light
-/// themes.
-pub const SERIAL_LIGHT: [&str; 12] = [
-	"#ffff00", "#00ffff", "#00ff00", "#ff00ff", "#c0c0c0", "#f5f5dc", "#add8e6", "#40e0d0",
-	"#00fa9a", "#87cefa", "#ffe4b5", "#ffc0cb",
+/// The data palette's tints over the light grid.
+///
+/// `--data-tint-N`: the hue at 16% over white, the backgrounds new
+/// conditional formats get in light. Calm enough that the grid's regular text
+/// stays readable on them.
+pub const TINT_LIGHT: [&str; 10] = [
+	"#e0e9f3", "#f2e3e1", "#deebe2", "#efe6d6", "#ebe5f1", "#d6eced", "#f0e3ea", "#e9e9d6",
+	"#e6e7f3", "#d6ece8",
 ];
 
-/// The `n`th serial color (wrapping), for the theme's darkness.
+/// The data palette's tints over the dark grid (the dark `--data-N`,
+/// oklch 68% .10, at 16% over the near-black ground).
+pub const TINT_DARK: [&str; 10] = [
+	"#1a212b", "#291d1b", "#19241b", "#271f15", "#231e29", "#112425", "#281d22", "#212215",
+	"#1f202a", "#142420",
+];
+
+/// The `n`th format background (wrapping), for the theme's darkness.
+/// Formats keep the hex they were created with, so a `.sqbpro` written
+/// from them stays readable by DB4S.
 pub const fn serial_color(n: usize, dark: bool) -> &'static str {
-	let palette = if dark { &SERIAL_DARK } else { &SERIAL_LIGHT };
+	let palette = if dark { &TINT_DARK } else { &TINT_LIGHT };
 	palette[n % palette.len()]
 }
 

@@ -16,7 +16,12 @@
 //! [`WrapMode`] allows (Scintilla's `SC_WRAP_*`: after whitespace, also
 //! between word and punctuation characters, or at any character); a run
 //! wider than the row breaks at the cell. Continuation rows are indented to
-//! the line's indentation plus two cells (at most half the row).
+//! the line's indentation plus two cells (at most a quarter of the row, and
+//! never leaving a continuation fewer than [`MIN_TEXT`] cells, so a narrow
+//! view keeps its columns for whole words).
+//!
+//! The one monospace wrap of the app: the code view and the git diff
+//! (`stencil_tern`'s diff body) both break lines here.
 
 use super::cells::{Clusters, advance, is_blank};
 
@@ -51,6 +56,10 @@ fn is_word(cluster: &str) -> bool {
 		.next()
 		.is_some_and(|c| c.is_alphanumeric() || c == '_' || !c.is_ascii())
 }
+
+/// The fewest cells a continuation row keeps for text: below that its
+/// hanging indent goes (a narrow view breaks words otherwise).
+const MIN_TEXT: u32 = 12;
 
 /// Target lines per chunk; chunks split at twice and merge below half.
 const CHUNK: usize = 1024;
@@ -474,8 +483,8 @@ pub fn rows(
 	{
 		return 1;
 	}
-	// Continuation indent: the line's indentation plus two cells, at most
-	// half the row.
+	// Continuation indent: the line's indentation plus two cells, at most a
+	// quarter of the row and never below MIN_TEXT cells of text.
 	let mut indent_cols = 0;
 	for (_, cluster) in Clusters::from(line, 0) {
 		if !is_blank(cluster) {
@@ -487,7 +496,11 @@ pub fn rows(
 		.then(|| value_col(line, tab))
 		.flatten()
 		.filter(|&c| c <= width / 2)
-		.unwrap_or_else(|| (indent_cols + 2).min(width / 2));
+		.unwrap_or_else(|| {
+			(indent_cols + 2)
+				.min(width / 4)
+				.min(width.saturating_sub(MIN_TEXT))
+		});
 	let mut count = 1;
 	// The current row: its start column, its indent and its available width.
 	let mut row_col = 0u32;
@@ -660,7 +673,8 @@ mod tests {
 		// "title: " is 7 cells: continuations start under the value.
 		assert_eq!(hung("title: Field notes about things", 16), [0, 7, 7, 7]);
 		// Not a property (no `: `, or the key is quoted): the usual indent.
-		assert_eq!(hung("a very long line of words here", 12), [0, 2, 2]);
+		assert_eq!(hung("a very long line of words here", 12), [0, 0, 0]);
+		assert_eq!(hung("a very long line of words here", 16), [0, 2]);
 		assert_eq!(hung("\"k: x\": value value value value", 16)[1], 2);
 		// A value column past half the row falls back too.
 		assert_eq!(hung("a_really_long_key: v w x y z", 20)[1], 2);
@@ -669,14 +683,18 @@ mod tests {
 	#[test]
 	fn wraps_after_blanks_and_indents_continuations() {
 		assert_eq!(starts("short", 10), [(0, 0, 0)]);
-		// "aaa bbb ccc" at 8: "aaa bbb " / "ccc".
-		assert_eq!(starts("aaa bbb ccc", 8), [(0, 0, 0), (8, 8, 2)]);
-		// Indented line: continuation at indent + 2.
-		assert_eq!(starts("    aaaa bbbb cccc", 12), [(0, 0, 0), (9, 9, 6), (14, 14, 6)]);
+		// "aaa bbb ccc" at 8: "aaa bbb " / "ccc", no indent in so narrow a
+		// row.
+		assert_eq!(starts("aaa bbb ccc", 8), [(0, 0, 0), (8, 8, 0)]);
+		// Indented line: continuation at indent + 2, capped at a quarter of
+		// the row and at the cells past MIN_TEXT.
+		assert_eq!(starts("    aaaa bbbb cccc", 12), [(0, 0, 0), (9, 9, 0)]);
+		assert_eq!(starts("    aaaa bbbb cccc dddd", 16), [(0, 0, 0), (14, 14, 4)]);
+		assert_eq!(starts("    aaaa bbbb cccc dddd eeee", 40), [(0, 0, 0)]);
 		// A word wider than the row breaks at the cell.
-		assert_eq!(starts("abcdefghij", 4), [(0, 0, 0), (4, 4, 2), (6, 6, 2), (8, 8, 2)]);
+		assert_eq!(starts("abcdefghij", 4), [(0, 0, 0), (4, 4, 0), (8, 8, 0)]);
 		// A wide character never straddles the edge.
-		assert_eq!(starts("ab中", 3), [(0, 0, 0), (2, 2, 1)]);
+		assert_eq!(starts("ab中", 3), [(0, 0, 0), (2, 2, 0)]);
 	}
 
 	#[test]
@@ -687,9 +705,9 @@ mod tests {
 		assert_eq!(byte(WrapMode::Never), [0]);
 		// Whitespace: only after blanks ("select " / "a.bcd, " / "efgh").
 		assert_eq!(byte(WrapMode::Whitespace), [0, 7, 14]);
-		// Word: also at word/punctuation changes ("select a." / "bcd, " /
-		// "efgh").
-		assert_eq!(byte(WrapMode::Word), [0, 9, 14]);
+		// Word: also at word/punctuation changes ("select a." / "bcd, efgh").
+		// Under MIN_TEXT cells continuations take no indent.
+		assert_eq!(byte(WrapMode::Word), [0, 9]);
 		// Character: at the cell, blanks included ("select a.b" / "cd, efgh").
 		assert_eq!(byte(WrapMode::Character), [0, 10]);
 	}
@@ -698,16 +716,16 @@ mod tests {
 	fn character_mode_breaks_inside_words_and_blanks() {
 		// Character breaks at cell 8 even mid-word or on a blank; whitespace
 		// lets the blank hang and breaks before "b".
-		assert_eq!(starts_in("aaa bbbbbccc", 8, WrapMode::Character)[1], (8, 8, 2));
-		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Character)[1], (8, 8, 2));
-		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Whitespace)[1], (9, 9, 2));
+		assert_eq!(starts_in("aaa bbbbbccc", 8, WrapMode::Character)[1], (8, 8, 0));
+		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Character)[1], (8, 8, 0));
+		assert_eq!(starts_in("aaaaaaa  b", 8, WrapMode::Whitespace)[1], (9, 9, 0));
 	}
 
 	#[test]
 	fn overlong_runs_fall_back_to_the_cell() {
 		// No opportunity in "abcdefghij": every mode breaks at the cell.
 		for mode in [WrapMode::Word, WrapMode::Whitespace, WrapMode::Character] {
-			assert_eq!(starts_in("abcdefghij", 4, mode)[1], (4, 4, 2));
+			assert_eq!(starts_in("abcdefghij", 4, mode)[1], (4, 4, 0));
 		}
 	}
 }

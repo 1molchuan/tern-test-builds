@@ -436,12 +436,15 @@ fn df(lines: &[OutputLine], _: Option<i32>, ctx: &Ctx) -> Option<Node> {
 			};
 			let i = (1..w.len()).find(|&i| fits(i))?;
 			let (fs_end, fs_last) = w[i - 1];
+			let pseudo = pseudo_fs(&line[..fs_end + fs_last.len()], w[i].1);
 			let mut row: Vec<Cell> = vec![vec![span(&line[..fs_end + fs_last.len()], "muted")].into()];
 			for (k, name) in mids.iter().enumerate() {
 				let cell = w[i + k].1;
 				row.push(df_cell(name, cell, block, si).into());
 				if used == Some(k) {
 					row.push(match cell.trim_end_matches('%').parse::<f64>() {
+						// A pseudo filesystem is full by design: no warning.
+						Ok(v) if pseudo => build::meter_cell(v / 100.0, None),
 						Ok(v) => build::meter_cell(v / 100.0, Some((0.8, 0.9))),
 						Err(_) => Vec::new().into(),
 					});
@@ -479,6 +482,17 @@ fn df(lines: &[OutputLine], _: Option<i32>, ctx: &Ctx) -> Option<Node> {
 		cols.insert(k + 2, Col { priority: 1, ..Col::new("meter", "") });
 	}
 	Some(capped(build::table(cols, rows), body.len()))
+}
+
+/// Whether a `df` row is a virtual filesystem (`devfs`, autofs's `map …`,
+/// `proc`, …) or one with no capacity (its size cell `size` is zero), whose
+/// 100% use is by design, not pressure.
+fn pseudo_fs(fs: &str, size: &str) -> bool {
+	const VIRTUAL: [&str; 9] =
+		["devfs", "proc", "sysfs", "devtmpfs", "udev", "none", "cgroup", "cgroup2", "efivarfs"];
+	fs.starts_with("map ")
+		|| VIRTUAL.contains(&fs)
+		|| size.trim_end_matches(|c: char| c.is_ascii_alphabetic()) == "0"
 }
 
 /// Bytes per block of a `1K-blocks` / `512-blocks` / `1024-blocks` header.
@@ -741,8 +755,8 @@ fn sockets(lines: &[OutputLine], _: Option<i32>, ctx: &Ctx) -> Option<Node> {
 			let tone = state_tone(&s.state);
 			let mut row = vec![
 				vec![span(&s.proto, "muted")],
-				vec![span(&s.local, "mono")],
-				vec![span(&s.remote, "mono")],
+				vec![span(&s.local, "")],
+				vec![span(&s.remote, "")],
 				vec![span(&s.state, if tone == "neutral" { "" } else { tone })],
 			];
 			if procs {

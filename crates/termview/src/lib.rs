@@ -291,9 +291,11 @@ const THIN: f32 = 2.0;
 const BAR_HOLD_MS: f64 = 900.0;
 /// How long the copy flash and chip show (ms).
 const COPIED_MS: f64 = 950.0;
-/// The room the "Copied" chip takes above what it rises from (px); what
-/// starts closer to the top edge raises it below instead.
-const CHIP_ROOM: f32 = 26.0;
+/// The width the "Copied" chip is given room for (px): a selection whose
+/// row ends closer to the right edge puts it above the selection.
+const CHIP_ROOM: f32 = 84.0;
+/// The "Copied" chip's height (px, `.tv-copied`).
+const CHIP_H: f32 = 22.0;
 /// How long the grid's size must hold before a shell at its prompt is told
 /// it ([`Grid::fit`]; ms).
 const PROMPT_HOLD_MS: f64 = 100.0;
@@ -981,6 +983,8 @@ struct Drawn {
 	mirrors:  Vec<NodeId>,
 	/// The emphasized search hit: (range row, column, columns).
 	hit:      Option<(i64, u16, u16)>,
+	/// The hit `.tv-hitpulse` last popped in for.
+	pulsed:   Option<(i64, u16, u16)>,
 	/// The native prompt bars over their rows.
 	bars:     prompt::Bars,
 	/// The shown kitty graphics frames on the GPU.
@@ -1192,6 +1196,8 @@ struct Flash {
 	flashes:  NodeId,
 	/// `.tv-copied`, the chip a copy raises.
 	chip:     NodeId,
+	/// `.tv-hitpulse`, the find's current match popping in as it moves.
+	pulse:    NodeId,
 	/// Document time the copy feedback ends (0: none).
 	copied:   f64,
 	/// The copy animation's phase (alternates so each copy restarts it).
@@ -1468,6 +1474,7 @@ impl Grid {
 					<div ref=blocks class="tv-blocks"/>
 					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
 					<span ref=chip class="tv-copied" aria-hidden="true"><i:check/>"Copied"</span>
+					<div ref=pulse class="tv-hitpulse" aria-hidden="true"/>
 					<div ref=fx class="tv-fx" aria-hidden="true"/>
 					<div ref=cursor class="tv-cursor gone"/>
 					<textarea ref=input class="tv-input" aria-label="Terminal input" spellcheck="false"
@@ -1475,7 +1482,7 @@ impl Grid {
 						on:keydown={move |app: &mut A, ev| keydown(app, id, ev)}
 						on:input={move |app: &mut A, ev| input(app, id, ev)}/>
 				</div>
-				<button ref=pill class="tv-back" title="Back to the live screen"
+				<button ref=pill class="tv-back" aria-label="Back to the live screen"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, ev| {
 						if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
@@ -1575,7 +1582,7 @@ impl Grid {
 			pill: Pill { el: r.pill, back: r.back, turn: r.turn, ..Pill::default() },
 			mouse: Mouse::default(),
 			fingers: Fingers::default(),
-			flash: Flash { flashes: r.flashes, chip: r.chip, ..Flash::default() },
+			flash: Flash { flashes: r.flashes, chip: r.chip, pulse: r.pulse, ..Flash::default() },
 		};
 		grid.set_options(ui, Options::default());
 		grid

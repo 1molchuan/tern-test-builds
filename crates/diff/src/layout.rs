@@ -479,20 +479,18 @@ pub fn annotate(layout: &Layout, seg: &[u32], inserts: &[Insert]) -> (Layout, Ve
 	(Layout { vis, first }, segs)
 }
 
-/// Word wrap of `layout` on a fixed-width grid.
+/// Wrap of `layout`.
 ///
-/// Every visual row repeats once per `cols`-character segment of its text
-/// (`width` of each row), with each repeat's segment index. `cols` is
-/// clamped to a minimum of eight columns.
-pub fn wrap(layout: &Layout, cols: usize, width: impl Fn(Vis) -> usize) -> (Layout, Vec<u32>) {
-	let cols = cols.max(8);
+/// Every visual row repeats once per row its text wraps
+/// into (`rows` of each, at least one; the caller breaks the text, e.g. at
+/// words with `stencil_code::wrap::rows`), with each repeat's segment index.
+pub fn wrap(layout: &Layout, rows: impl Fn(Vis) -> usize) -> (Layout, Vec<u32>) {
 	let mut vis = Vec::with_capacity(layout.vis.len());
 	let mut seg = Vec::with_capacity(layout.vis.len());
 	let mut moved = Vec::with_capacity(layout.vis.len());
 	for &v in &layout.vis {
 		moved.push(vis.len());
-		let n = width(v).div_ceil(cols).max(1);
-		for s in 0..n {
+		for s in 0..rows(v).max(1) {
 			vis.push(v);
 			seg.push(u32::try_from(s).unwrap_or(u32::MAX));
 		}

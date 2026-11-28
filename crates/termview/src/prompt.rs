@@ -162,7 +162,11 @@ pub fn shaped_runs(bar: &ShapedBar, cols: u16, past: bool) -> (Vec<Run>, Plates)
 	row.limit = usize::from(cols);
 	row.col = row.col.max(start);
 	strips.extend(row.side(right, true, caps));
-	row.put(&bar.suffix);
+	// A frame's closing corner with nothing on the right and no rule to
+	// reach it would float alone at the edge: it goes with the right side.
+	if !right.is_empty() || bar.gap.is_some() {
+		row.put(&bar.suffix);
+	}
 	(row.runs, Plates { strips, form, past })
 }
 
@@ -614,15 +618,17 @@ fn failed(segment: &Segment) -> bool {
 	segment.tone == Some(Tone::Error) || segment.spans.iter().any(|s| s.is("error"))
 }
 
-/// The glyph a git count token puts before its number (powerlevel10k's).
+/// The glyph a git count token puts before its number: the pane header's
+/// vocabulary (place.css), so a bar and the header read the same.
 fn glyph(span: &Span) -> &'static str {
 	[
-		("ahead", "⇡"),
-		("behind", "⇣"),
+		("ahead", "↑"),
+		("behind", "↓"),
 		("stash", "*"),
-		("conflicted", "~"),
+		("conflicted", "!"),
 		("staged", "+"),
-		("modified", "!"),
+		// modified: a 5px dot drawn by the sheet (`.s-modified::before`), a
+		// glyph's disc would outweigh the digit
 		("untracked", "?"),
 		("commit", "@"),
 		("tag", "#"),
@@ -949,24 +955,16 @@ impl Slot {
 	}
 
 	/// Measures the built element (laid out in `.measure`) at `cell` px
-	/// cells.
+	/// cells. The chips are set in the proportional UI face, so each
+	/// shortened directory is laid out and measured, not counted in cells.
 	fn measure<A: 'static>(&mut self, ui: &mut Ui<A>, cell: f32) {
 		self.plan = None;
 		let (Some(&l), Some(&r)) = (ui.children(self.el).first(), ui.children(self.el).last()) else {
 			return;
 		};
-		ui.remove_class(self.el, "measure");
 		self.cell = Some(cell);
-		let full = ui.box_size(l).w;
-		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
-		let chars =
-			|cut: usize| -> usize { shorten(&spans, cut).iter().map(|t| t.chars().count()).sum() };
-		let whole = chars(0);
-		#[expect(clippy::cast_precision_loss, reason = "a directory's length")]
-		let left = (0..=components(&spans).len())
-			.map(|cut| full - (whole - chars(cut)) as f32 * cell)
-			.collect();
 		let BarLook::Native { right, .. } = &self.bar.bar.look else {
+			ui.remove_class(self.el, "measure");
 			return;
 		};
 		let widths: Vec<(f32, u8)> = self
@@ -982,6 +980,20 @@ impl Slot {
 		} else {
 			0.0
 		};
+		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
+		let mut left = Vec::with_capacity(components(&spans).len() + 1);
+		left.push(ui.box_size(l).w);
+		for cut in 1..=components(&spans).len() {
+			for ((span, node), text) in self.dir.iter().zip(shorten(&spans, cut)) {
+				if span.is("path") {
+					ui.set_text(*node, &text);
+				}
+			}
+			ui.flush();
+			left.push(ui.box_size(l).w);
+		}
+		// `place` writes the planned directory back.
+		ui.remove_class(self.el, "measure");
 		self.fit = Some(Measure { left, right: widths, gap, space: SPACE_CELLS * cell });
 	}
 
@@ -1271,7 +1283,7 @@ fn chip<A: 'static>(
 		for token in span.style.split_ascii_whitespace() {
 			ui.add_class(node, &format!("s-{token}"));
 		}
-		// git's parts read as words: `main ⇡1 !2`.
+		// git's parts read as words: `main ↑1 •2`.
 		ui.toggle_class(node, "sp", vcs && !first);
 		first = false;
 		ui.append_text(node, &format!("{}{}", glyph(span), span.text));

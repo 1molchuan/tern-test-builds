@@ -597,9 +597,32 @@ fn capped(items: Vec<Item>) -> Vec<Node> {
 	c
 }
 
-/// Branch head, notes, then one section per non-empty area. A row names its
-/// change only when the section's title doesn't already (every Untracked row
-/// is untracked).
+/// The tiny tinted letter a status row leads with (`M` modified, `A` added,
+/// `D` deleted, `?` untracked, …), beside its path instead of a word across
+/// the pane; a conflict's `U` (its kind follows the path).
+fn status_pill(change: (&'static str, &'static str), key: &str) -> Span {
+	let letter = match change.0 {
+		_ if key == "untracked" => "?",
+		_ if key == "ignored" => "!",
+		"added" => "A",
+		"deleted" => "D",
+		"renamed" => "R",
+		"copied" => "C",
+		"typechange" => "T",
+		"modified" => "M",
+		_ => "U",
+	};
+	let tone = if key == "untracked" || key == "ignored" {
+		"muted"
+	} else {
+		change.1
+	};
+	build::span(letter, &format!("mark status {tone}"))
+}
+
+/// Branch head, notes, then one section per non-empty area. A row leads
+/// with its change's letter ([`status_pill`]); a conflict names its kind
+/// after the path.
 fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 	let mut c: Vec<Node> = head_row(&s.head).into_iter().collect();
 	if !s.notes.is_empty() {
@@ -617,17 +640,15 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 		let items = entries
 			.iter()
 			.map(|e| Item {
-				label: path_label(&e.path, e.from.as_deref(), cwd),
+				label: std::iter::once(status_pill(e.change, key))
+					.chain(path_label(&e.path, e.from.as_deref(), cwd))
+					.collect(),
 				detail: e
 					.note
 					.iter()
 					.map(|n| build::span(n.as_str(), "muted"))
+					.chain((e.change.1 == "error").then(|| build::span(e.change.0, "error")))
 					.collect(),
-				value: if e.change.0 == *key {
-					Vec::new()
-				} else {
-					vec![build::span(e.change.0, e.change.1)]
-				},
 				..Item::default()
 			})
 			.collect();
@@ -1091,7 +1112,7 @@ fn branch_item(marker: &str, t: &str) -> Item {
 			item.value.push(build::span(" gone", "error"));
 		}
 	}
-	item.detail.push(build::span(sha, "mono muted"));
+	item.detail.push(build::span(sha, "muted"));
 	if !subject.is_empty() {
 		item.detail.push(build::span(" ", ""));
 		item.detail.push(build::span(subject, ""));
@@ -1130,12 +1151,12 @@ fn tag(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 	(!items.is_empty()).then(|| build::col(capped(items)))
 }
 
-/// A URL as a link when it is a web address, else plain mono text.
+/// A URL as a link when it is a web address, else plain text.
 fn url_span(url: &str) -> Span {
 	if url.starts_with("https://") || url.starts_with("http://") {
 		build::link(url, url, "")
 	} else {
-		build::span(url, "mono")
+		build::span(url, "")
 	}
 }
 
@@ -1397,7 +1418,7 @@ fn transfer(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 				};
 				vec![
 					vec![build::span(state, tone)],
-					vec![build::span(change, "mono muted")],
+					vec![build::span(change, "muted")],
 					vec![build::span(r.from.as_str(), "")],
 					vec![build::span(r.to.as_str(), "strong")],
 					vec![build::span(r.reason.as_str(), if r.flag == '!' { "error" } else { "muted" })],
@@ -1561,7 +1582,17 @@ mod tests {
 		find(node, "list")
 			.iter()
 			.flat_map(|l| l["c"].as_array().cloned().unwrap_or_default())
-			.map(|i| spans_text(&i["p"]["label"]))
+			.map(|i| {
+				// A status row's leading letter pill is not part of its name.
+				let label: Vec<Value> = i["p"]["label"]
+					.as_array()
+					.into_iter()
+					.flatten()
+					.filter(|s| !s["s"].as_str().is_some_and(|s| s.contains("status")))
+					.cloned()
+					.collect();
+				spans_text(&Value::Array(label))
+			})
 			.collect()
 	}
 
@@ -1623,8 +1654,8 @@ mod tests {
 		assert_eq!(labels(section_of(&v, "unstaged")), ["docs/notes.md", "src/main.rs"]);
 		assert_eq!(labels(section_of(&v, "untracked")), ["build/", "scratch.log"]);
 		let rename = find(staged, "item").into_iter().nth(2).unwrap();
-		assert_eq!(spans_text(&rename["p"]["value"]), "renamed");
-		assert_eq!(rename["p"]["label"][2]["href"], "file:///tmp/renamed.txt");
+		assert_eq!(rename["p"]["label"][0]["t"], "R");
+		assert_eq!(rename["p"]["label"][3]["href"], "file:///tmp/renamed.txt");
 		assert!(
 			find(&v, "text")
 				.iter()
@@ -1668,7 +1699,8 @@ mod tests {
 		assert_eq!(labels(section_of(&v, "unstaged")), ["docs/notes.md", "src/main.rs"]);
 		assert_eq!(labels(section_of(&v, "untracked")), ["build/", "scratch.log"]);
 		let conflict = find(section_of(&v, "conflicts"), "item")[0];
-		assert_eq!(spans_text(&conflict["p"]["value"]), "both modified");
+		assert_eq!(conflict["p"]["label"][0]["t"], "U");
+		assert_eq!(spans_text(&conflict["p"]["detail"]), "both modified");
 	}
 
 	#[test]

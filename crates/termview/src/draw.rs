@@ -403,6 +403,7 @@ impl Grid {
 		if rehit {
 			self.repaint(ui);
 		}
+		self.sync_pulse(ui, shown, rehit);
 		if self.fingers.inline.is_some() {
 			inline::sync(self, ui, term.screen(), m);
 		}
@@ -459,6 +460,56 @@ impl Grid {
 	) {
 		self.drawn.hit = hit;
 		self.draw(ui, term);
+	}
+
+	/// Keeps `.tv-hitpulse` over the find's current match (visible `hit`):
+	/// a new match pops in (`.on`, restarted by alternating `.a`/`.b`, as the
+	/// copy feedback does), a scrolled one only follows.
+	fn sync_pulse<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(u16, u16, u16)>, moved: bool) {
+		let pulse = self.flash.pulse;
+		let Some(m) = self.sizing.metrics else { return };
+		let Some((row, col, cols)) = hit else {
+			ui.remove_class(pulse, "on");
+			return;
+		};
+		let top = self.row_top(ui, row);
+		ui.set_style(
+			pulse,
+			InlineStyle::new()
+				.with(P::Left, f32::from(col) * m.w)
+				.with(P::Top, top)
+				.with(P::Width, f32::from(cols) * m.w)
+				.with(P::Height, m.h),
+		);
+		if moved && self.drawn.hit != self.drawn.pulsed {
+			self.drawn.pulsed = self.drawn.hit;
+			self.flash.copy_odd = !self.flash.copy_odd;
+			ui.toggle_class(pulse, "a", self.flash.copy_odd);
+			ui.toggle_class(pulse, "b", !self.flash.copy_odd);
+		}
+		ui.add_class(pulse, "on");
+	}
+
+	/// Underlines the host's link over visible `cells` (row, column,
+	/// columns: one per row the link covers) in `--tv-link`, the line
+	/// breaking around descenders as the DOM's `text-decoration-skip-ink:
+	/// auto` does; empty takes it away. The host places it again when the
+	/// view scrolls or the screen changes under it.
+	pub fn set_links<A: 'static>(&mut self, ui: &mut Ui<A>, cells: &[(u16, u16, u16)]) {
+		let changed = ui
+			.painted_mut::<Cells>(self.drawn.rows_el)
+			.is_some_and(|mut painted| {
+				let links = &mut painted.frame.links;
+				if links.as_slice() == cells {
+					return false;
+				}
+				links.clear();
+				links.extend_from_slice(cells);
+				true
+			});
+		if changed {
+			self.repaint(ui);
+		}
 	}
 
 	/// The viewport rectangle of the emphasized search hit while it is on

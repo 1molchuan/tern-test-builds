@@ -264,7 +264,7 @@ fn bar(ask: &Ask, key: &str, left: Node<Msg>) -> ui::Row<Msg> {
 	if let Some(model) = &ask.model {
 		let name = model.rsplit('/').next().unwrap_or(model);
 		row = row.child(
-			ui::text(Span::new(name).style("dim mono"))
+			ui::text(Span::new(name).style("dim"))
 				.key("model")
 				.truncate("start"),
 		);

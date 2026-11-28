@@ -101,8 +101,9 @@ pub fn look(run: &Run, palette: &Palette, bold_bright: bool) -> Look {
 
 /// The color properties [`Inks`] reads, in [`Inks::vars`] order: the
 /// foreground, background, selection, search marks 1–3, ANSI 0–15, the
-/// find's current match and the selection gradient's ends.
-const VARS: [&str; 25] = [
+/// find's current match, the selection gradient's ends and the host's link
+/// underline.
+const VARS: [&str; 26] = [
 	"--tv-fg",
 	"--tv-bg",
 	"--tv-sel",
@@ -128,6 +129,7 @@ const VARS: [&str; 25] = [
 	"--tv-hit",
 	"--tv-sel-a",
 	"--tv-sel-b",
+	"--tv-link",
 ];
 
 /// Index in [`VARS`] of `--tv-m1`.
@@ -138,6 +140,8 @@ const ANSI: usize = 6;
 const HIT: usize = 22;
 /// Index in [`VARS`] of `--tv-sel-a`.
 const SEL_A: usize = 23;
+/// Index in [`VARS`] of `--tv-link`.
+const LINK: usize = 25;
 
 /// The theme's colors, from the grid element's custom properties
 /// (`--tv-fg`, `--tv-bg`, `--tv-sel`, `--tv-m1…3`, `--ansi0…15`), and the
@@ -159,6 +163,8 @@ pub struct Inks {
 	ansi:         [Rgba; 16],
 	/// The find's current match (`--tv-hit`).
 	pub hit:      Rgba,
+	/// The host's link underlines (`--tv-link`, [`crate::Grid::set_links`]).
+	pub link:     Rgba,
 	/// The WCAG ratio text is corrected to, when set above 1.
 	pub contrast: Option<f64>,
 	/// The selection's top and bottom colors, when both are set.
@@ -199,6 +205,7 @@ impl Inks {
 		self.marks = std::array::from_fn(|i| vars[MARKS + i].get(clear));
 		self.ansi = std::array::from_fn(|i| vars[ANSI + i].get(self.fg));
 		self.hit = vars[HIT].get(Rgba::new(0.96, 0.69, 0.24, 0.85));
+		self.link = vars[LINK].get(self.fg);
 		self.sel_grad = vars[SEL_A]
 			.color()
 			.zip(vars[SEL_A + 1].color())

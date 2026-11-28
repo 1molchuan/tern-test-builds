@@ -943,7 +943,7 @@ mod tests {
 		let lua = lua();
 		let src = "ui.table({
 			{id = 'name', head = 'Name', grow = 1},
-			{id = 'sha', head = 'Commit', mono = true},
+			{id = 'sha', head = 'Commit'},
 			{id = 'go', head = ''},
 		}, {
 			{id = 'a', cells = {
@@ -960,7 +960,7 @@ mod tests {
 		}, {selectable = true, selected = 'a', empty = 'Nothing'})";
 		let cols = vec![
 			Col { grow: 1.0, ..Col::new("name", "Name") },
-			Col { mono: true, ..Col::new("sha", "Commit") },
+			Col::new("sha", "Commit"),
 			Col::new("go", ""),
 		];
 		let rows = vec![

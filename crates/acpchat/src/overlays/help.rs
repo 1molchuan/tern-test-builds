@@ -111,7 +111,7 @@ impl Overlay for Help {
 					.map(|(i, (name, text))| {
 						json!({
 							"id": i.to_string(),
-							"cells": {"keys": [{"s": "mono", "t": format!("/{name}")}], "action": [{"t": text}]},
+							"cells": {"keys": [{"s": "", "t": format!("/{name}")}], "action": [{"t": text}]},
 						})
 					})
 					.collect();

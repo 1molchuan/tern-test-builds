@@ -145,7 +145,7 @@ fn user_node(user: &User, index: usize, key: &str) -> Node<Msg> {
 	{
 		let at = at.to_zoned(TimeZone::system());
 		tools = tools.child(ui::text("·").key("dot")).child(
-			ui::text(Span::new(at.strftime("%I:%M %p").to_string()).style("dim mono"))
+			ui::text(Span::new(at.strftime("%I:%M %p").to_string()).style("dim"))
 				.key("time")
 				.role("omp.user.time")
 				.title(at.strftime("%-m/%-d/%Y, %-I:%M:%S %p").to_string()),
@@ -587,7 +587,7 @@ fn error_card(
 		.child(head);
 	if !message.is_empty() {
 		card = card.child(
-			ui::text(Span::new(message).style("mono"))
+			ui::text(Span::new(message).style(""))
 				.key("message")
 				.role("omp.error.message")
 				.wrap("word"),

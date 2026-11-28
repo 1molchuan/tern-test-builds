@@ -634,7 +634,7 @@ fn pip_list(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 					match head {
 						_ if cell.is_empty() => Vec::new(),
 						"Package" => vec![span(cell, "strong")],
-						"Version" => vec![span(cell, "mono")],
+						"Version" => vec![span(cell, "")],
 						"Latest" => vec![span(cell, "accent")],
 						h if h.contains("ocation") => vec![build::path(cell, ctx.cwd.as_deref())],
 						_ => vec![span(cell, "")],
@@ -665,7 +665,7 @@ fn pip_freeze(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 				return Some(vec![vec![span(name, "strong")], vec![span(url, "path")]]);
 			}
 			let (name, version) = t.split_once("===").or_else(|| t.split_once("=="))?;
-			Some(vec![vec![span(name, "strong")], vec![span(version, "mono")]])
+			Some(vec![vec![span(name, "strong")], vec![span(version, "")]])
 		})
 		.collect();
 	if rows.is_empty() {
@@ -709,7 +709,7 @@ fn pip_show(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 						_ if v.is_empty() => vec![span("—", "muted")],
 						"Location" | "Editable project location" => vec![build::path(v.clone(), cwd)],
 						"Home-page" if v.contains("://") => vec![build::link(v.clone(), v.clone(), "")],
-						"Version" => vec![span(v.clone(), "mono")],
+						"Version" => vec![span(v.clone(), "")],
 						_ => vec![span(v.clone(), "")],
 					};
 					(vec![span(k.clone(), "")], value)
@@ -907,7 +907,7 @@ fn install(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<Node
 			Change::Reinstalled { name, version } => Item {
 				label: vec![span(name.clone(), "strong")],
 				detail: vec![span("reinstalled", "muted")],
-				value: vec![span(version.clone(), "mono")],
+				value: vec![span(version.clone(), "")],
 				tone: Some("info"),
 				..Item::default()
 			},

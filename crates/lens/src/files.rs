@@ -206,13 +206,13 @@ enum Kind {
 
 impl Kind {
 	/// The named icon and the Nerd Font glyph (for table cells) of a `name` of
-	/// this kind.
+	/// this kind: outline glyphs throughout (`-o`), as the icon set draws.
 	fn icon(self, name: &str) -> (&'static str, char) {
 		match self {
-			Self::Dir => ("folder", '\u{f07b}'),
+			Self::Dir => ("folder", '\u{f114}'),
 			Self::Link => ("link", '\u{f0c1}'),
 			Self::Exec => ("terminal", '\u{f120}'),
-			Self::Special => ("file", '\u{f15b}'),
+			Self::Special => ("file", '\u{f016}'),
 			Self::File => {
 				let ext = name
 					.rsplit_once('.')
@@ -236,8 +236,8 @@ impl Kind {
 					"bin" | "exe" | "so" | "dylib" | "dll" | "a" | "o" | "wasm" => {
 						("binary", '\u{f471}')
 					},
-					"txt" | "log" => ("doc", '\u{f15c}'),
-					_ => ("file", '\u{f15b}'),
+					"txt" | "log" => ("doc", '\u{f0f6}'),
+					_ => ("file", '\u{f016}'),
 				}
 			},
 		}
@@ -1272,7 +1272,7 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 				row.push(
 					m.mode
 						.iter()
-						.map(|d| span(d.as_str(), "mono muted"))
+						.map(|d| span(d.as_str(), "muted"))
 						.collect::<Vec<_>>()
 						.into(),
 				);
@@ -1293,10 +1293,10 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 /// branch toned by its state (`+` dirty, `|` clean).
 fn git_spans(m: &long::Meta) -> Vec<Span> {
 	let tone = |c: char| match c {
-		'N' | 'A' | '?' => "mono success",
-		'M' | 'R' | 'T' => "mono warning",
-		'D' | 'U' | '!' => "mono error",
-		_ => "mono muted",
+		'N' | 'A' | '?' => "success",
+		'M' | 'R' | 'T' => "warning",
+		'D' | 'U' | '!' => "error",
+		_ => "muted",
 	};
 	let mut out: Vec<Span> = m
 		.git
@@ -2858,7 +2858,7 @@ mod tests {
 		assert_eq!(rows[0]["cells"]["bar"], json!([]), "directories get no meter");
 		assert_ne!(column(&node, "modified")[big], "Sep 30 00:53", "dates read relative to now");
 		assert!(column(&node, "mode")[big].starts_with("-rw-r--r--"));
-		assert_eq!(rows[big]["cells"]["mode"][0]["s"], "mono muted");
+		assert_eq!(rows[big]["cells"]["mode"][0]["s"], "muted");
 
 		let node = run("gls -la --color=always", include_str!("../tests/fixtures/files/gls_la.txt"))
 			.expect("view");

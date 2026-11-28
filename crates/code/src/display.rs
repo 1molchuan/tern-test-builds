@@ -1573,20 +1573,21 @@ mod tests {
 
 	#[test]
 	fn wrapped_rows_map_both_ways() {
-		let text = rope("aaa bbb ccc ddd\nx\n");
+		let text = rope("aaaaaaa bbbbbbb ccccccc ddddddd\nx\n");
 		let mut map = DisplayMap::new(0..text.len_lines(), 4);
-		map.set_wrap(Some(8), WrapMode::Whitespace);
-		// "aaa bbb " / "ccc " / "ddd": continuation rows have 8 − 2 cells.
+		map.set_wrap(Some(16), WrapMode::Whitespace);
+		// "aaaaaaa bbbbbbb " / "ccccccc " / "ddddddd": continuation rows have
+		// 16 − 2 cells.
 		assert_eq!(map.measure(&text, 0), 2);
 		assert_eq!(map.rows(), 5);
 		assert_eq!(map.line_of(1), (0, 1));
 		assert_eq!(map.line_of(2), (0, 2));
 		assert_eq!(map.line_of(3), (1, 0));
-		// "ccc" starts row 1 at display column 2 (the continuation indent).
-		assert_eq!(map.point(&text, 8), (0, 1, 2));
-		assert_eq!(map.hit(&text, 1, 2.0), 8);
+		// "ccccccc" starts row 1 at display column 2 (the continuation indent).
+		assert_eq!(map.point(&text, 16), (0, 1, 2));
+		assert_eq!(map.hit(&text, 1, 2.0), 16);
 		// Past the end of row 0 stays on row 0 (before the break).
-		assert!(map.hit(&text, 0, 40.0) < 8);
+		assert!(map.hit(&text, 0, 80.0) < 16);
 	}
 
 	#[test]

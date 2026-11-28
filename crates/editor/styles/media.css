@@ -21,6 +21,8 @@
 	/* the checkerboard under transparent pixels (paint.rs); an app whose
 	   surfaces are see-through gives it opaque squares */
 	--ed-check-a: var(--l1);
+	/* the pixel grid at high zoom: a step stronger in dark, where --l2 vanishes on the stage */
+	--ed-grid: light-dark(var(--l2), var(--l3));
 	--ed-check-b: var(--l2);
 	&.pan,
 	&.space {
@@ -29,10 +31,10 @@
 	&.dragging {
 		cursor: grabbing;
 	}
+	/* no ring of its own: the pane's focus mark already says where keys go */
 	&:focus-visible {
-		box-shadow:
-			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+		outline: none;
+		box-shadow: none;
 	}
 }
 
@@ -80,8 +82,8 @@
 	height: 24px;
 	padding: 0 10px;
 	border-radius: 999px;
-	font: 11.5px var(--mono);
-	color: var(--warn);
+	font: 12px var(--sans);
+	color: var(--warn-ink);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -152,7 +154,7 @@
 	min-width: 68px;
 	padding: 0 4px;
 	text-align: center;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 }
@@ -176,7 +178,7 @@
 	min-width: 64px;
 	padding: 0 5px 0 8px;
 	border-radius: var(--r-ctl);
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	transition:
@@ -260,7 +262,7 @@
 	}
 	dd {
 		margin: 0;
-		font: 12px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t1);
 		user-select: text;
 		overflow-wrap: anywhere;
@@ -304,10 +306,10 @@
 	&.dragging {
 		cursor: grabbing;
 	}
+	/* no ring of its own: the pane's focus mark already says where keys go */
 	&:focus-visible {
-		box-shadow:
-			inset 0 0 0 1px var(--accent),
-			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+		outline: none;
+		box-shadow: none;
 	}
 }
 .ed[data-mode='hex'] .ed-mdl,
@@ -397,7 +399,7 @@
 .ed-mdl-mn {
 	flex: none;
 	max-width: 55%;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t1);
 	white-space: nowrap;
 	overflow: hidden;
@@ -408,14 +410,14 @@
 	flex: 1;
 	min-width: 0;
 	text-align: right;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	.missing &,
 	.ed-mdl-miss & {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 }
 .ed-mdl-miss .ed-mdl-mn {

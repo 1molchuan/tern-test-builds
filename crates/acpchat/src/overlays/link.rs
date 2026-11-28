@@ -89,7 +89,7 @@ impl Link {
 					.role("omp.login.step")
 					.child(ui::text(lead.trim_end()).key("lead").wrap("word"))
 					.child(
-						ui::text(ui::span(code).style("mono"))
+						ui::text(ui::span(code).style(""))
 							.key("value")
 							.role("omp.login.code")
 							.title("Copy code")
@@ -156,7 +156,7 @@ impl Overlay for Link {
 					.child(button("copyLink", "copy", "Copy the sign-in link", "Copy link")),
 			)
 			.child(
-				ui::text(ui::span(url).style("dim mono").href(url))
+				ui::text(ui::span(url).style("dim").href(url))
 					.key("url")
 					.role("omp.login.url")
 					.truncate("middle")

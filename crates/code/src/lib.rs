@@ -124,7 +124,7 @@ mod tests;
 mod tick;
 mod touch;
 pub mod work;
-mod wrap;
+pub mod wrap;
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 

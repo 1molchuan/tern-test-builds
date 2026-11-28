@@ -53,25 +53,19 @@ pub fn hunk_rows(doc: &DiffDoc, header: usize) -> std::ops::Range<usize> {
 	start..end
 }
 
-/// Characters of `text` (the wrap unit: tab-expanded monospace cells).
-fn chars(text: &str) -> usize {
-	text.chars().count()
-}
-
-/// The characters visual row `v` of `doc` shows (the longer side of a
-/// split pair; hunk headers and gaps never wrap). Revealed context is not
-/// in `doc`: its sides' text is measured by the caller.
-pub fn vis_width(doc: &DiffDoc, v: Vis) -> usize {
-	let len = |l: &Option<Line>| l.as_ref().map_or_default(|l| chars(&l.text));
+/// Rows visual row `v` of `doc` wraps into at `cols` cells ([`wrap_rows`];
+/// a pair, its taller side's).
+pub fn vis_rows(doc: &DiffDoc, v: Vis, cols: usize) -> usize {
+	let rows = |l: &Option<Line>| l.as_ref().map_or(1, |l| wrap_rows(&l.text, cols));
 	match v {
-		Vis::Line { row, side: Side::Old } => len(&doc.rows[row].old),
-		Vis::Line { row, .. } => len(&doc.rows[row].new),
-		Vis::Pair { row } => len(&doc.rows[row].old).max(len(&doc.rows[row].new)),
+		Vis::Line { row, side: Side::Old } => rows(&doc.rows[row].old),
+		Vis::Line { row, .. } => rows(&doc.rows[row].new),
+		Vis::Pair { row } => rows(&doc.rows[row].old).max(rows(&doc.rows[row].new)),
 		Vis::Hunk { .. }
 		| Vis::File { .. }
 		| Vis::Gap { .. }
 		| Vis::Ctx { .. }
-		| Vis::Note { .. } => 0,
+		| Vis::Note { .. } => 1,
 	}
 }
 
@@ -130,16 +124,34 @@ pub fn unfold(doc: &DiffDoc, layout: &Layout, regions: &[Region], reveal: &Revea
 	layout::unfold(layout, regions, reveal, doc.hunks.len())
 }
 
-/// The byte range of segment `seg` (`cols` characters each) of `text`.
-pub fn segment(text: &str, cols: usize, seg: usize) -> std::ops::Range<usize> {
-	let cols = cols.max(8);
-	let byte = |nth: usize| {
-		text
-			.char_indices()
-			.nth(nth)
-			.map_or(text.len(), |(at, _)| at)
-	};
-	byte(seg * cols)..byte((seg + 1) * cols)
+/// Tab stops in a diff's text (the code view's default).
+const TAB: u32 = 4;
+
+/// Rows `text` wraps into at `cols` cells: the code view's word wrap
+/// ([`stencil_code::wrap::rows`]), so both views of a line break alike.
+pub fn wrap_rows(text: &str, cols: usize) -> usize {
+	let cols = u32::try_from(cols.max(8)).unwrap_or(u32::MAX);
+	stencil_code::wrap::rows(text, cols, TAB, false, stencil_code::WrapMode::Whitespace, |_| {})
+		as usize
+}
+
+/// The byte range of `text` its wrapped row `seg` shows at `cols` cells
+/// ([`wrap_rows`]), and that row's hanging indent in cells (0 on the first
+/// row); an empty range at the end past its last row.
+pub fn segment(text: &str, cols: usize, seg: usize) -> (std::ops::Range<usize>, u32) {
+	let cols = u32::try_from(cols.max(8)).unwrap_or(u32::MAX);
+	let mut start = None;
+	let mut end = text.len();
+	let mut i = 0;
+	stencil_code::wrap::rows(text, cols, TAB, false, stencil_code::WrapMode::Whitespace, |r| {
+		if i == seg {
+			start = Some((r.byte as usize, r.indent));
+		} else if i == seg + 1 {
+			end = r.byte as usize;
+		}
+		i += 1;
+	});
+	start.map_or((text.len()..text.len(), 0), |(at, indent)| (at..end, indent))
 }
 
 /// The text a picked row copies as: the new side for additions, changes
@@ -360,21 +372,28 @@ mod tests {
 	#[test]
 	fn wrapping_repeats_rows_per_segment_and_keeps_seeks() {
 		let base = unified(&doc());
-		// The removed half of row 2 is 20 characters: three 8-column segments.
-		let width = |v: Vis| {
+		// The removed half of row 2 wraps to three rows at 8 columns; every
+		// other line fits in one.
+		let rows = |v: Vis| {
 			if v == (Vis::Line { row: 2, side: Side::Old }) {
-				20
+				3
 			} else {
 				1
 			}
 		};
-		let (layout, seg) = wrap(&base, 8, width);
+		let (layout, seg) = wrap(&base, rows);
 		assert_eq!(layout.len(), base.len() + 2);
 		assert_eq!(seg, [0, 0, 0, 1, 2, 0, 0, 0, 0]);
 		assert_eq!(layout.first, vec![0, 1, 2, 5, 7, 8]);
-		assert_eq!(segment("abcdefghijkl", 8, 1), 8..12);
-		assert_eq!(segment("äöüäöüäöüx", 8, 1), 16..19);
-		assert_eq!(segment("short", 8, 1), 5..5);
+		// Breaks after a blank, never inside a word; a word wider than the
+		// row breaks at the cell. Continuations hang two cells in, but never
+		// leave fewer than the code view's 12 cells of text.
+		assert_eq!(segment("alpha beta gamma", 12, 0), (0..11, 0));
+		assert_eq!(segment("alpha beta gamma", 12, 1), (11..16, 0));
+		assert_eq!(segment("alpha beta gamma delta", 16, 1), (17..22, 2));
+		assert_eq!(wrap_rows("alpha beta gamma", 12), 2);
+		assert_eq!(segment("abcdefghijkl", 8, 1).0, 8..12);
+		assert_eq!(segment("short", 8, 1), (5..5, 0));
 	}
 
 	/// A doc of `hunks` hunks, each `(old_start, old_lines, new_start,

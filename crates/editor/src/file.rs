@@ -163,7 +163,7 @@ pub enum Load {
 pub struct Failure {
 	/// What went wrong.
 	pub kind:   FailureKind,
-	/// The system's own message (mono in the card).
+	/// The system's own message (the card's detail line).
 	pub detail: String,
 }
 
@@ -1388,7 +1388,7 @@ struct Fitting {
 	seen:   Option<(f32, usize)>,
 	/// The step applied.
 	step:   fit::Step,
-	/// The facts' length (mono cells).
+	/// The facts' length (cells).
 	facts:  usize,
 	/// The folder crumbs shown.
 	trail:  fit::Trail,
@@ -1466,7 +1466,7 @@ fn mode_title(base: &str, keys: &str) -> String {
 	}
 }
 
-/// How many monospace cells `text` takes (wide characters take two).
+/// How many cells `text` takes (wide characters take two).
 fn cells(text: &str) -> usize {
 	xutf::width_str(text)
 }
@@ -1620,11 +1620,17 @@ const fn mode_label(mode: Mode) -> &'static str {
 	}
 }
 
-/// A failure card's title and its buttons (label, action, quiet).
-fn failure_text(failure: &Failure) -> (String, Vec<(&'static str, FileAction, bool)>) {
+/// A failure card's title and its buttons (label, action, quiet), for the
+/// file at `path`.
+fn failure_text(failure: &Failure, path: &str) -> (String, Vec<(&'static str, FileAction, bool)>) {
 	match failure.kind {
+		// Says it once: the name in the title, the full path under it; the
+		// view closes as any other (Esc in a peek, ⌘W in a block).
 		FailureKind::NotFound => {
-			(String::from("File not found"), vec![("Close", FileAction::Close, true)])
+			let name = std::path::Path::new(path)
+				.file_name()
+				.map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+			(format!("No file at {name}"), Vec::new())
 		},
 		FailureKind::Denied => (String::from("Permission denied"), vec![
 			("Try again", FileAction::Retry, false),

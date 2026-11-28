@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use stencil_kit::rail::{self, Mark, Tone};
-use stencil_ui::Ui;
+use stencil_ui::{Ui, gfx::Vec2};
 
 use crate::{BAR_HOLD_MS, CodeView, Document, Jump, Layout, MarksKey, TICKS, git};
 
@@ -18,6 +18,12 @@ impl CodeView {
 		let total = self.total();
 		let view = f64::from(self.text.size[1]);
 		ui.toggle_class(self.nodes.bar, "has", total > view);
+		// The view scrolls by itself: its root (`.ed-code`) reports its position
+		// to scroll timelines as a scroll container's offset would (a phone top
+		// bar's edge fades in as code scrolls under it).
+		let max = self.max_offset() as f32;
+		let offset = (self.offset() as f32).clamp(0.0, max);
+		ui.set_timeline_scroll(self.nodes.root, Some((Vec2::new(0.0, offset), Vec2::new(0.0, max))));
 		rail::set_view(ui, self.nodes.bar, view, total, self.offset());
 		if self.rail.marks_key != Some(self.marks_now(doc)) {
 			self.sync_marks(ui, doc);

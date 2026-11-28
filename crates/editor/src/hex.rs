@@ -166,9 +166,8 @@ pub fn format_row(
 			None => out.push_str("   "),
 		}
 	}
-	let bar = out.len() as u32;
-	out.push_str(" |");
-	spans.push((ink::DIM, bar + 1, bar + 2));
+	// The ASCII column sits apart by blank cells, not hexdump's pipes.
+	out.push_str("  ");
 	let mut dim_from: Option<u32> = None;
 	for &b in chunk {
 		let at = out.len() as u32;
@@ -186,8 +185,7 @@ pub fn format_row(
 	if let Some(from) = dim_from {
 		spans.push((ink::DIM, from, at));
 	}
-	out.push('|');
-	spans.push((ink::DIM, at, at + 1));
+	out.push(' ');
 	// Spans must be in order for the painter.
 	spans.sort_unstable_by_key(|s| s.1);
 }
@@ -717,7 +715,7 @@ impl HexView {
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
 		let probe = "0".repeat(PROBE);
 		let r = ui!(ui, parent =>
-			<div class="ed-code ed-hex" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Hex view">
+			<div class="ed-code ed-hex railed" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Hex view">
 				<div ref=text class="ed-text" aria-hidden="true"/>
 				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
 				<div ref=bar class="ed-sbar" aria-hidden="true"/>
@@ -1977,14 +1975,14 @@ mod tests {
 		format_row(&bytes[..16], 0, cols, &mut s, &mut spans);
 		assert_eq!(
 			s,
-			"00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 00 00 00  |Hello world.....|"
+			"00000000  48 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 00 00 00   Hello world..... "
 		);
 		assert_eq!(s.len() as u32, cols.width());
 		format_row(&bytes[16..], 16, cols, &mut s, &mut spans);
 		// A short last row keeps the ASCII gutter aligned.
 		assert!(s.starts_with("00000010  74 61 69 6c "));
-		assert_eq!(s.find('|'), Some(cols.ascii(0) as usize - 1));
-		assert!(s.ends_with("|tail|"));
+		assert_eq!(s.find("tail"), Some(cols.ascii(0) as usize));
+		assert!(s.ends_with(" tail "));
 		assert!(spans.is_sorted_by(|a, b| a.1 <= b.1));
 	}
 

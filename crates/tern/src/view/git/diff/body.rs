@@ -1102,10 +1102,10 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey, comments: &[Comment]) {
 	let Show::Diff(doc) = show else {
 		return;
 	};
-	let (layout, seg) = layout::wrap(&base, cols, |v| match b.ctx_text(v) {
-		Some([old, new]) if key.split => old.chars().count().max(new.chars().count()),
-		Some([_, new]) => new.chars().count(),
-		None => model::vis_width(doc, v),
+	let (layout, seg) = layout::wrap(&base, |v| match b.ctx_text(v) {
+		Some([old, new]) if key.split => model::wrap_rows(old, cols).max(model::wrap_rows(new, cols)),
+		Some([_, new]) => model::wrap_rows(new, cols),
+		None => model::vis_rows(doc, v, cols),
 	});
 	b.layout = layout;
 	b.seg = seg;
@@ -1182,10 +1182,23 @@ fn note_cols(b: &Body, width: u32, split: bool) -> usize {
 
 impl Body {
 	/// The byte range of `text` visual row `idx` shows (all of it without
-	/// wrap).
-	fn span(&self, text: &str, idx: usize) -> std::ops::Range<usize> {
+	/// wrap); a wrapped row's hanging indent goes on `cell` (`--kd-hang`,
+	/// cells).
+	fn span(
+		&self,
+		ui: &mut Ui<Tern>,
+		cell: NodeId,
+		text: &str,
+		idx: usize,
+	) -> std::ops::Range<usize> {
 		match self.seg.get(idx) {
-			Some(&seg) if self.cols > 0 => model::segment(text, self.cols, seg as usize),
+			Some(&seg) if self.cols > 0 => {
+				let (range, indent) = model::segment(text, self.cols, seg as usize);
+				if indent > 0 {
+					ui.style(cell).var("--kd-hang", indent);
+				}
+				range
+			},
 			_ => 0..text.len(),
 		}
 	}
@@ -1884,7 +1897,7 @@ fn ctx_code(
 		.cloned()
 		.unwrap_or_default();
 	let line = Line { no, text: text.to_owned(), mark: None, raw: None };
-	let span = b.span(&line.text, slot.idx);
+	let span = b.span(ui, cell, &line.text, slot.idx);
 	let t = code(ui, cell, &line, span, &tokens, None, "", b.kx);
 	slot.texts.push(t);
 	slot.cells.push(cell);
@@ -1988,7 +2001,7 @@ fn unified_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, side: S
 	.cell;
 	let tokens = diff_tokens(b, &doc, row, side != Side::Old);
 	let mark = line.mark.filter(|_| r.kind == RowKind::Changed);
-	let span = b.span(&line.text, slot.idx);
+	let span = b.span(ui, c, &line.text, slot.idx);
 	let t = code(ui, c, line, span, &tokens, mark, query, b.kx);
 	slot.texts.push(t);
 	slot.cells.push(c);
@@ -2030,7 +2043,7 @@ fn split_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, row: usize, query: &s
 		.cell;
 		let tokens = diff_tokens(b, &doc, row, new);
 		let mark = line.mark.filter(|_| r.kind == RowKind::Changed);
-		let span = b.span(&line.text, slot.idx);
+		let span = b.span(ui, c, &line.text, slot.idx);
 		let t = code(ui, c, line, span, &tokens, mark, query, b.kx);
 		slot.texts.push(t);
 		slot.cells.push(c);
@@ -2066,7 +2079,7 @@ fn file_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, line: usize) {
 		.cloned()
 		.unwrap_or_default();
 	let l = Line { no: line as u32 + 1, text, mark: None, raw: None };
-	let span = b.span(&l.text, slot.idx);
+	let span = b.span(ui, c, &l.text, slot.idx);
 	let t = code(ui, c, &l, span, &tokens, None, "", b.kx);
 	slot.texts.push(t);
 	slot.cells.push(c);

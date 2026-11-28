@@ -13,11 +13,12 @@
 
 use stencil_ui::{NodeId, Ui};
 
-/// The mono face's advance (Ioskeley Mono, em): the facts are mono, so
-/// their width follows from their length without a layout.
-const MONO_ADV: f32 = 0.5968;
-/// A cell of the facts (11px, `.ed-facts` in `file.css`).
-const FACT_CELL: f32 = 11.0 * MONO_ADV;
+/// Geist's tabular digit advance (em): the facts set in sans with
+/// `tabular-nums`, and what changes their length is mostly digits (`Ln 9`
+/// → `Ln 10`), so a length change converts to width without a layout.
+const DIGIT_ADV: f32 = 0.6;
+/// A cell of the facts (11.5px, `.ed-facts` in `file.css`).
+const FACT_CELL: f32 = 11.5 * DIGIT_ADV;
 /// Rounding the measured widths may cost (px): a part this much too wide
 /// still fits.
 const SLACK: f32 = 0.5;
@@ -84,7 +85,7 @@ pub struct Widths {
 	pub gap:     f32,
 	/// The facts, as measured.
 	pub facts:   f32,
-	/// The facts' length (mono cells) when measured.
+	/// The facts' length (cells) when measured.
 	pub cells:   usize,
 	/// Back and forward.
 	pub nav:     f32,

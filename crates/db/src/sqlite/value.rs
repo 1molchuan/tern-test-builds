@@ -91,6 +91,17 @@ impl Value {
 		}
 	}
 
+	/// The value as a grid shows it: like [`Value::text`], but a real in
+	/// SQLite's own text form (`%!.15g`), so `0.1 + 2.18` reads `2.28`
+	/// rather than `2.2800000000000002`. Editors keep [`Value::text`]'s
+	/// full precision.
+	pub fn display_text(&self) -> std::borrow::Cow<'_, str> {
+		match self {
+			Self::Real(f) => std::borrow::Cow::Owned(real_display(*f)),
+			other => other.text(),
+		}
+	}
+
 	/// The value's bytes: text and blobs as stored, numbers as their text.
 	pub fn bytes(&self) -> std::borrow::Cow<'_, [u8]> {
 		use std::borrow::Cow;
@@ -170,6 +181,16 @@ pub fn real_text(f: f64) -> String {
 	} else {
 		format!("{f}")
 	}
+}
+
+/// A float rounded to 15 significant digits, as SQLite converts a real to
+/// text (`%!.15g`), then printed like [`real_text`].
+pub fn real_display(f: f64) -> String {
+	if !f.is_finite() {
+		return real_text(f);
+	}
+	let rounded = format!("{f:.14e}").parse::<f64>().unwrap_or(f);
+	real_text(rounded)
 }
 
 impl fmt::Display for Value {

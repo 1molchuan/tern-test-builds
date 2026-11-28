@@ -21,7 +21,7 @@ use crate::{
 	theme::Theme,
 };
 
-/// Resize handles' edge (CSS px).
+/// Resize handles' diameter (CSS px).
 pub const HANDLE: f64 = 9.0;
 /// Round resize handles' diameter (CSS px), drawn for touch
 /// ([`super::Frame::dots`]); a finger reaches them from [`DOT_HIT`].
@@ -529,20 +529,13 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 					.stroke(&pts, WRAP_BAR_WIDTH, &gfx::Paint::Solid(c.accent), None, true);
 				continue;
 			}
-			let (edge, radius) = if cx.dots {
-				(TOUCH_DOT, (TOUCH_DOT * 0.5) as f32)
-			} else {
-				(HANDLE, 1.5)
-			};
-			let h = edge * 0.5;
-			let rect = gfx::Rect::from_origin_size(
-				(p - DVec2::splat(h)).as_vec2(),
-				gfx::Size::splat(edge as f32),
-			);
-			cx.scene
-				.fill(rect, gfx::Radii::all(radius), &gfx::Paint::Solid(c.handle));
-			cx.scene
-				.ring(rect, gfx::Radii::all(radius), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
+			// Round white knobs (Freeform, Keynote): a soft contact shadow,
+			// the face, and a hairline edge.
+			let edge = if cx.dots { TOUCH_DOT } else { HANDLE };
+			let r = edge * 0.5;
+			cx.disc(p + DVec2::new(0.0, 0.5), r + 1.0, Rgba::new(0.0, 0.0, 0.0, 0.14));
+			cx.disc(p, r, c.handle);
+			cx.ring(p, r - 0.25, 0.5, Rgba::new(0.0, 0.0, 0.0, 0.28));
 		}
 	}
 	if shown.rotate && !degenerate {

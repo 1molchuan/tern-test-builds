@@ -79,7 +79,7 @@ impl Painted for StagePainted {
 		let tokens = &mut self.tokens;
 		tokens[0].sync(cx.style, "--ed-check-a");
 		tokens[1].sync(cx.style, "--ed-check-b");
-		tokens[2].sync(cx.style, "--l2");
+		tokens[2].sync(cx.style, "--ed-grid");
 		let lines = Lines {
 			check: [tokens[0].get(Rgba::TRANSPARENT), tokens[1].get(Rgba::TRANSPARENT)],
 			grid:  tokens[2].get(Rgba::TRANSPARENT),
@@ -89,7 +89,7 @@ impl Painted for StagePainted {
 }
 
 /// The colors the checkerboard (`--ed-check-a`, `--ed-check-b`) and the
-/// pixel grid (`--l2`) are drawn in.
+/// pixel grid (`--ed-grid`) are drawn in.
 #[derive(Clone, Copy)]
 struct Lines {
 	check: [Rgba; 2],
@@ -213,7 +213,7 @@ fn fill_check(data: &mut [u8], side: u32, square: u32, a: PremulRgba8, b: Premul
 	}
 }
 
-/// The pixel grid over the shown part: one device px lines in `--l2`
+/// The pixel grid over the shown part: one device px lines in `--ed-grid`
 /// (`color`) at every image pixel boundary.
 fn grid(
 	cx: &mut PaintCx<'_>,

@@ -34,7 +34,7 @@ pub(crate) const FEATURES: [&str; 3] = ["edit", "undo", "send"];
 pub(crate) const MODES: [&str; 2] = ["screen", "inline"];
 
 /// Faces a block type's surface may open in (`def.font`, the `o` `font`):
-/// `sans` sets people's text in the UI face, machine strings stay mono.
+/// `mono` sets the surface in the terminal face, `sans` in the UI face.
 pub(crate) const FONTS: [&str; 2] = ["mono", "sans"];
 
 /// States a block may report with `cx:status` (OSC 7501 `state`).

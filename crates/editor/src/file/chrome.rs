@@ -396,7 +396,7 @@ impl FileView {
 			return;
 		};
 		let id = self.id;
-		let label = format!("Show {}", mode_label(next));
+		let label = format!("Show {}", mode_label(next).to_lowercase());
 		let title = mode_title(&label, keys);
 		let r = ui!(ui, self.head.mode_t =>
 			<button class="icon-btn" title={title} aria-label={label}
@@ -441,15 +441,22 @@ impl FileView {
 			},
 			Load::Failed(failure) => {
 				self.disk.opening = None;
-				let (title, action) = failure_text(failure);
+				let (title, action) = failure_text(failure, &status.path);
+				// Not found: the title names the file and the location (or the
+				// peek's header) names where, abbreviated; the raw canonical path
+				// would only repeat it as a debug string.
+				let detail = (failure.kind != FailureKind::NotFound).then(|| failure.detail.clone());
 				let r = ui!(ui, self.frame.card =>
 					<div class="ed-err" role="alert">
 						<span class="ed-err-ic"><i:warn/></span>
 						<div class="ed-err-t">{title}</div>
-						<div class="ed-err-s">{failure.detail.clone()}</div>
 						<div ref=row class="ed-err-row"/>
 					</div>
 				);
+				if let Some(detail) = detail {
+					let sub = ui!(ui, r.root => <div class="ed-err-s">{detail}</div>).root;
+					ui.insert_before(r.root, sub, Some(r.row));
+				}
 				for (label, action, quiet) in action {
 					// A phone opens elsewhere through the share sheet, and has no
 					// Finder to reveal in.
@@ -521,12 +528,12 @@ impl FileView {
 				format!("{}. Open it in another app, or read its bytes.", reason.trim_end_matches('.'))
 			},
 			Some(reason) if !reason.is_empty() => {
-				format!("{}. Plays in the default app.", reason.trim_end_matches('.'))
+				format!("{}. Opens in the default app.", reason.trim_end_matches('.'))
 			},
 			_ if self.touch.on => {
 				String::from("Tern can't draw this. Open it in another app, or read its bytes.")
 			},
-			_ if self.kind == Kind::External => String::from("Plays in the default app."),
+			_ if self.kind == Kind::External => String::from("Opens in the default app."),
 			_ => String::from("No preview for this format."),
 		};
 		if self.touch.on {
@@ -628,11 +635,12 @@ impl FileView {
 						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>"Close"</button>
 					</div>
 				);
-				if dirty {
-					ui!(ui, r.keep =>
-						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>"Save to recreate"<Kbds keys={&["⌘", "S"]}/></button>
-					);
-				}
+				// Always offered (quiet while the buffer is clean): the text it
+				// holds can be written back either way.
+				let b = ui!(ui, r.keep =>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>"Recreate"<Kbds keys={&["⌘", "S"]}/></button>
+				).root;
+				ui.toggle_class(b, "quiet", !dirty);
 			},
 		}
 	}

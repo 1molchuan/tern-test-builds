@@ -14,8 +14,7 @@
 	overflow: hidden;
 	isolation: isolate;
 	--canvas-accent: var(--accent);
-	--cv-glass-shadow: 0 0 0 1px var(--l2), 0 16px 40px -18px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+	--cv-glass-shadow: var(--pop-shadow), inset 0 1px 0 var(--glass-hi);
 
 	/* The painter: raw pointers (no touch panning or long-press menus). */
 	.cv-surface {
@@ -206,7 +205,7 @@
 		height: 28px;
 		padding: 0 4px;
 		border-radius: 8px;
-		font: 500 12px/1 var(--mono);
+		font: 500 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		&:hover {
@@ -424,7 +423,7 @@
 		min-width: 22px;
 		height: 24px;
 		border-radius: 6px;
-		font: 500 11.5px/1 var(--mono);
+		font: 500 11.5px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		.ico {
@@ -509,7 +508,8 @@
 			position: absolute;
 			inset: -40px;
 			color: var(--cv-pal-band);
-			filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.14)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+			filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.14))
+				drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
 		}
 
 		/* The band's hit area (`band_line`): an invisible stroke as wide as

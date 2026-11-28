@@ -295,7 +295,7 @@
 	   at a fixed height (model::fence::HEIGHT) from the first streamed byte to the end. Unlit
 	   materials take --m3d-base: a light clay on dark pages, a mid gray on light ones */
 	.m3d-facts {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 		opacity: 0.8;
 		font-variant-numeric: tabular-nums;
