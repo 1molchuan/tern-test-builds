@@ -78,7 +78,7 @@
 	position: absolute;
 	left: 16px;
 	right: 16px;
-	top: -9px;
+	top: -13px;
 	z-index: 3;
 	display: block;
 	height: 14px;
@@ -395,7 +395,7 @@
 	box-sizing: border-box;
 	align-self: center;
 	width: calc(100% - 24px);
-	max-width: var(--rd-composer, 680px);
+	max-width: var(--rd-composer, 736px);
 	min-height: 44px;
 	margin: 0 auto 8px;
 	padding: 12px 16px;
