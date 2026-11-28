@@ -636,7 +636,7 @@ fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 	Contents::Listed { count, title, recent, note }
 }
 
-/// How long ago `then` was at `now`, in a few mono characters: `now`,
+/// How long ago `then` was at `now`, in a few characters: `now`,
 /// `4m`, `3h`, `2d`, `5w`, `3mo`, `2y`.
 fn age(now: Timestamp, then: Timestamp) -> String {
 	let secs = now.as_second().saturating_sub(then.as_second()).max(0);

@@ -128,7 +128,7 @@
 	flex: none;
 	white-space: nowrap;
 	margin-right: 4px;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -286,7 +286,7 @@
 }
 .bd-ln {
 	flex: none;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -435,7 +435,7 @@
 	align-items: flex-start;
 	gap: 8px;
 	padding: 8px 10px 8px 8px;
-	border-radius: 9px;
+	border-radius: 6px;
 	background: var(--bd-card);
 	box-shadow:
 		0 0 0 1px var(--bd-ring),
@@ -604,7 +604,7 @@
 }
 .bd-due,
 .bd-subs {
-	font: 11px/1 var(--mono);
+	font: 11px/1 var(--sans);
 	font-variant-numeric: tabular-nums;
 }
 .bd-due {
@@ -629,40 +629,10 @@
 	color: var(--t3);
 	background: none;
 }
+/* tags are neutral chips: hashed hues made a rainbow that meant nothing */
 .bd-tag {
-	--h: #6b7280;
-	color: light-dark(
-		color-mix(in srgb, var(--h) 82%, var(--t1)),
-		color-mix(in srgb, var(--h) 62%, #fff)
-	);
-	background: light-dark(
-		color-mix(in srgb, var(--h) 13%, transparent),
-		color-mix(in srgb, var(--h) 20%, transparent)
-	);
-	&.t0 {
-		--h: #3d6fff;
-	}
-	&.t1 {
-		--h: #8e5cf7;
-	}
-	&.t2 {
-		--h: #e5487f;
-	}
-	&.t3 {
-		--h: #e8752d;
-	}
-	&.t4 {
-		--h: #b98a00;
-	}
-	&.t5 {
-		--h: #2fae74;
-	}
-	&.t6 {
-		--h: #159c9c;
-	}
-	&.t7 {
-		--h: #6b7280;
-	}
+	color: var(--t2);
+	background: var(--chip-bg);
 }
 
 /* ---------- the list: sections of rows in one column */
@@ -1050,8 +1020,7 @@
 	position: absolute;
 	left: 0;
 	top: 0;
-	rotate: 1.5deg;
-	opacity: 0.97;
+	scale: 1.02;
 	cursor: grabbing;
 	/* in the air it is opaque paper in both themes (the dark card's face is a tint, which would
 	   show the slot through it) under the one shadow of what floats */
@@ -1065,7 +1034,7 @@
 }
 .bd-slot {
 	flex: none;
-	border-radius: 9px;
+	border-radius: 6px;
 	background: rgb(from var(--accent) r g b/7%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/32%);
 }
@@ -1108,7 +1077,7 @@
 	padding: 6px 10px;
 	border-radius: 8px;
 	overflow-wrap: anywhere;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t2);
 	background: var(--l1);
 	user-select: text;
@@ -1139,7 +1108,7 @@
 }
 .bd-skel-card {
 	height: 44px;
-	border-radius: 9px;
+	border-radius: 6px;
 	background: var(--l1);
 	animation: bdShimmer 1.6s var(--ease) infinite;
 }

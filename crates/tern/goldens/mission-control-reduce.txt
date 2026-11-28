@@ -1,6 +1,7 @@
 # Mission Control with Reduce Motion: the grid and the way back to the peek
-# land at rest. The timeline stays frozen; `motion-at 1` after each trigger
-# only ends the reduced-motion sheet's 0.01 ms CSS transitions.
+# land at rest. The timeline stays frozen; `motion-at 200` after each trigger
+# ends Reduce Motion's short fades (150 ms at most), so the shot is the state
+# they land in.
 reduce-motion on
 ready
 # A project and a site of their own, committed at a fixed date (so with fixed hashes) and
@@ -26,12 +27,12 @@ peek mission
 peek close
 freeze-anims
 peek mission
-motion-at 1
+motion-at 200
 shot mission-control-reduce
 key ArrowDown
-motion-at 1
+motion-at 200
 shot mission-control-reduce-select
 # Three fingers moving up go straight back to the peek.
 swipe up 640 400 to 0.3
-motion-at 1
+motion-at 200
 shot mission-control-reduce-back

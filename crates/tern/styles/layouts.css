@@ -29,15 +29,27 @@
 /* ---------- shared */
 html {
 	--tn-home: 0px;
+	/* how far the iOS status bar reaches down into the window (window px, window.rs
+	   set_status_bar): non-zero only while the phone shell runs under it */
+	--tn-top: 0px;
 	--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
 	/* the pane cards of tiles and of islands (style.css, studio.css): the
-	   room each side of a card (two cards are twice it apart) and its
-	   corners, in window px at the zoom, as the frame around them; inside a
-	   zoomed element (a pane header) the card's corners are the bare px */
+	   room each side of a card (two cards are twice it apart), in window px
+	   at the zoom, as the frame around them. --tn-inset is how far a card's
+	   edge sits inside the window's: its corners (--tn-card-r, themes.css)
+	   are the window's less it, concentric with the window; inside a zoomed
+	   element (a pane header) they are divided by the zoom */
 	--tn-tile-gap: calc(3px * var(--tn-zoom, 1));
-	--tn-tile-r: calc(11px * var(--tn-zoom, 1));
 	--tn-island-gap: calc(4px * var(--tn-zoom, 1));
-	--tn-island-r: calc(12px * var(--tn-zoom, 1));
+	&.lay-tiles {
+		--tn-inset: calc(2 * var(--tn-tile-gap));
+	}
+	&.dense-islands {
+		--tn-inset: calc(2 * var(--tn-island-gap));
+	}
+	&.lay-tiles.dense-islands {
+		--tn-inset: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
+	}
 }
 
 #tabbar,
@@ -87,6 +99,9 @@ html.lay-studio {
 	overflow-x: auto;
 	scrollbar-width: none;
 	html:not(.lay-rail) & {
+		/* the open tab scrolled into view (tabbar.rs follow) stops clear of the fades */
+		scroll-padding-left: 36px;
+		scroll-padding-right: 36px;
 		&.more-start {
 			mask-image: linear-gradient(90deg, transparent, #000 36px);
 		}
@@ -493,7 +508,8 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	min-width: 0;
 	padding: 0 11px;
 	border-radius: 8px;
-	font-size: 12.5px;
+	font-size: var(--fs-chrome, 13px);
+	letter-spacing: -0.003em;
 	white-space: nowrap;
 	transition:
 		background-color 0.15s var(--ease),
@@ -503,29 +519,35 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 			background-color 0s,
 			color 0s;
 	}
+	color: var(--tt-ink);
 	&:active:not(.on) {
 		background-color: var(--l2);
 	}
 	&.on {
-		color: var(--t1);
+		color: var(--tt-ink-on);
 		background: var(--tt-on);
 	}
 	> .tn-dk {
 		display: none;
 		--dk: 16px;
 	}
-	/* where tabs are text alone, one icon per block (tabbar.rs faces): the
-	   others quieter, then the focused one's, set beside the title it names.
-	   Every face is a monochrome symbol in the face's color, which a state
-	   recolors (deck.css --st) */
+	/* where tabs are text alone, one icon (tabbar.rs faces): the focused
+	   block's, wearing the most pressing state of the tab's blocks, then how
+	   many blocks a split tab holds. The face is a monochrome symbol in the
+	   face's color, which a state recolors (deck.css --st) */
 	.fc {
 		display: flex;
 		align-items: center;
 		flex: none;
-		gap: 5px;
+		gap: 4px;
 		margin-right: -2px;
 		&:empty {
 			display: none;
+		}
+		> .n {
+			font: 500 var(--fs-cap, 11px) / 1 var(--sans);
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
 		}
 	}
 	/* a program's symbol is sized so its strokes stand as tall as a Nerd
@@ -572,13 +594,22 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
    -stencil-shape: the tab it leaves stretching toward the new one), its
    .tb-fill layers the old tab's fill and the new one's (data-tc, tabs.css)
    crossfading. The tabs' own fill hides meanwhile and comes back without a
-   fade, but for the ring the liquid shape can't trace, which fades in; a
-   closed tab's button fades out at its last place */
+   fade: the pill casts the open tab's hairline and contact shadow off its
+   liquid shape (drop-shadow traces it), so the edge holds through the
+   flight and the ring lands as it was; a closed tab's button fades out at
+   its last place */
 .tb-tabs {
 	position: relative;
 	z-index: 0;
-	/* the open tab's fill: its own and the one gliding to it, alike */
-	--tt-on: light-dark(rgb(from var(--ink) r g b/12%), var(--l2));
+	/* the open tab's fill: its own and the one gliding to it, alike. Light:
+	   a lifted card (the page most of the way to white, a hairline and a
+	   contact shadow on the tab itself, below), far from the pointer's ink
+	   tint; dark: a lighter step of the ink */
+	--tt-on: light-dark(color-mix(in oklab, var(--tn-page, var(--page)), white 80%), var(--l2));
+	/* a tab's label ink at rest and open (the gliding fill mixes the two frame by frame on the
+	   tabs it covers: tabbar.rs); layouts set their own */
+	--tt-ink: var(--t3);
+	--tt-ink-on: var(--t1);
 }
 .tb-pill {
 	position: absolute;
@@ -586,6 +617,9 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	display: none;
 	pointer-events: none;
 	border-radius: 8px;
+	/* the open tab's edge in light (its hairline and contact shadow, html.lay-tiles/.lay-float .tt.on); none in dark */
+	filter: drop-shadow(0 0 0.5px light-dark(rgb(0 0 0/24%), transparent))
+		drop-shadow(0 1px 2px light-dark(rgb(0 0 0/7%), transparent));
 	html.lay-float &,
 	html.lay-tiles &,
 	html.lay-studio & {
@@ -606,10 +640,11 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	}
 }
 html.lay-float,
-html.lay-tiles,
-html.lay-studio {
+html.lay-tiles {
 	#tabbar .tt.on {
-		transition: box-shadow 0.12s var(--ease);
+		box-shadow:
+			inset 0 0 0 1px light-dark(var(--l2), transparent),
+			0 1px 2px light-dark(rgb(0 0 0/7%), transparent);
 	}
 }
 /* …and one rhythm along the strip. A tab keeps the room its close button
@@ -665,6 +700,10 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
    through to them */
 html.tn-widgets {
 	--tn-wg-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
+	/* a toast (zoomed: its own px) lands 12px clear of the bar's strip, not on it */
+	--toast-bottom: calc(
+		26px + (var(--tn-wg-lift) + var(--tn-wg-gutter, 0px)) / var(--tn-zoom, 1) + 12px
+	);
 	.tn-stage {
 		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-wg-lift));
 	}
@@ -678,7 +717,7 @@ html.tn-widgets {
 		display: flex;
 		align-items: center;
 		padding: 0 16px calc(var(--tn-wg-lift) / var(--tn-zoom, 1));
-		font: 11.5px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t4);
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
@@ -722,14 +761,15 @@ html.lay-rail {
 		padding: 10px 0;
 		overflow-y: auto;
 		scrollbar-width: none;
+		--tt-ink: var(--t2);
 	}
 	.tt {
 		flex: none;
 		height: 46px;
 		padding: 0 12px;
 		gap: 10px;
-		border-radius: 10px 0 0 10px;
-		color: var(--t2);
+		margin-right: 10px;
+		border-radius: 10px;
 		> .tn-dk {
 			display: inline-block;
 			--dk: 20px;
@@ -763,64 +803,30 @@ html.lay-rail {
 			display: block;
 			overflow: hidden;
 			text-overflow: ellipsis;
-			font: 11px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t3);
 		}
+		/* the shortcut: a plain glyph string in meta ink, as the rows' below */
 		.hint {
 			display: inline;
 			margin-left: 7px;
-			font: 11px var(--mono);
-			color: var(--t4);
+			font: var(--fs-meta, 12px) var(--sans);
+			letter-spacing: 0.02em;
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
 		}
-		/* the flares that join the active tab to the terminal sit on every
-		   tab and show with its fill, so a tab picked by a click
-		   cross-tints into place (100ms) as one shape */
-		&::before,
-		&::after {
-			content: '';
-			position: absolute;
-			right: 0;
-			width: 10px;
-			height: 10px;
-			pointer-events: none;
-			opacity: 0;
-			transition: opacity 0.15s var(--ease);
-		}
-		&::before {
-			top: -10px;
-			background: radial-gradient(circle at 0 0, transparent 9.5px, var(--panel) 10px);
-		}
-		&::after {
-			bottom: -10px;
-			background: radial-gradient(circle at 0 100%, transparent 9.5px, var(--panel) 10px);
-		}
-		/* dark: the terminal's own color, so tab and terminal are one shape.
-		   Light's page and terminal share a color and that fill would not
-		   show: there it is the lifted card float's and tiles' tabs are (the
-		   page most of the way to white, the theme's tint in its hairline,
-		   a contact shadow), open on the side it meets the terminal */
+		/* the open tab is a selected card of the column, its own corners all round: the same lifted
+		   card the strips' open tab is (--tt-on, a hairline, a contact shadow in the light) */
 		&.on {
-			color: var(--t1);
-			--tt-face: color-mix(in oklab, var(--tn-page, var(--page)), white 80%);
-			--tt-line: var(--l2);
-			background: light-dark(var(--tt-face), var(--panel));
+			background: var(--tt-on);
 			box-shadow:
-				inset -1px 0 0 light-dark(var(--tt-face), transparent),
-				inset 0 0 0 1px light-dark(var(--tt-line), transparent),
+				inset 0 0 0 1px var(--l2),
 				0 1px 2px light-dark(rgb(0 0 0/7%), transparent);
 			transition:
 				background-color 0.1s var(--ease),
 				box-shadow 0.1s var(--ease),
 				color 0.1s var(--ease);
-			&::before,
-			&::after {
-				opacity: 1;
-				transition: opacity 0.1s var(--ease);
-			}
 		}
-	}
-	&:where(.tn-themed) .tt.on {
-		--tt-line: rgb(from var(--tv-sel-a) r g b/22%);
 	}
 	.tb-sp {
 		display: none;
@@ -834,7 +840,7 @@ html.lay-rail {
 		gap: 9px;
 		margin: 2px 10px 0 0;
 		padding: 0 12px;
-		font-size: 12.5px;
+		font-size: 13px;
 		.ico {
 			width: 14px;
 			height: 14px;
@@ -847,28 +853,21 @@ html.lay-rail {
 		.kbds {
 			display: inline-flex;
 		}
-		/* the shortcuts are the app's keycaps at rest: the cap's soft face
-		   without its rim, so the label leads; under the pointer they are
-		   the keycap every other surface draws */
-		.kbd {
-			height: 17px;
-			min-width: 17px;
-			padding: 0 4px;
-			font-size: 10px;
-			color: var(--t3);
-			box-shadow: none;
-			transition:
-				color 0.15s var(--ease),
-				box-shadow 0.15s var(--ease);
+		/* the shortcuts are one glyph string (⌃⌘E) in meta ink, as the
+		   tabs' above them: one grammar down the column, the label leading */
+		.kbds {
+			gap: 0;
+			letter-spacing: 0.02em;
 		}
-		&:hover .kbd {
-			color: var(--t2);
-			box-shadow:
-				inset 0 0 0 1px var(--l2),
-				inset 0 -1px 0 var(--l1);
-			transition:
-				color 0s,
-				box-shadow 0s;
+		.kbd {
+			height: auto;
+			min-width: 0;
+			padding: 0;
+			font: var(--fs-meta, 12px) var(--sans);
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
+			background: none;
+			box-shadow: none;
 		}
 	}
 	#tabbar .tb-add {
@@ -908,10 +907,16 @@ html.lay-float {
 		height: var(--tb-in-h);
 		padding: 0 4px;
 		border-radius: calc(var(--tb-in-h) / 2);
-		background: var(--pop-bg);
+		background: var(--pop-glass);
 		-webkit-backdrop-filter: var(--pop-filter);
 		backdrop-filter: var(--pop-filter);
-		box-shadow: var(--pop-shadow);
+		/* small glass: the ladder, plus the contact line its top edge lacks (the drop pushes the
+		   shadow down, so above the pill the edge alone would read): a crisp device pixel of
+		   black along the top, fading into the hairline down the sides */
+		box-shadow:
+			0 -0.5px 0 0.5px light-dark(rgb(0 0 0/9%), rgb(0 0 0/40%)),
+			var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		transition:
 			opacity 0.3s var(--ease),
 			transform 0.3s var(--out);
@@ -1058,7 +1063,7 @@ html.lay-tiles {
 	}
 	.tn-body {
 		overflow: hidden;
-		border-radius: var(--tn-tile-r);
+		border-radius: var(--tn-card-r);
 		background: var(--panel);
 	}
 }

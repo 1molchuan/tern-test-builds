@@ -229,7 +229,7 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 				<i:folder/>
 			</div>
 			<div ref=pop class="pp-pop">
-				<div ref=here class="pp-here mono"/>
+				<div ref=here class="pp-here"/>
 				<div ref=list class="pp-list"/>
 			</div>
 		</div>
@@ -237,7 +237,6 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 	let field = TextField::default()
 		.value(opts.value)
 		.placeholder(opts.placeholder)
-		.mono(true)
 		.mount(ui, r.field);
 	ui.on(field.input, EventKind::Input, input);
 	ui.on(field.input, EventKind::KeyDown, keydown);

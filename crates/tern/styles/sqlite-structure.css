@@ -97,17 +97,17 @@
 
 /* the structure font (Settings › Databases, DB4S db/fontsize) scales rows */
 .sq-st-list {
-	font-size: var(--sq-st-fs, 13px);
+	font-size: var(--sq-st-fs, 12px);
 }
 .sq-st-row {
 	height: auto;
-	min-height: calc(var(--sq-st-fs, 13px) + 15px);
+	min-height: calc(var(--sq-st-fs, 12px) + 12px);
 }
 .sq-st-list .sq-st-c.mono {
-	font-size: calc(var(--sq-st-fs, 13px) - 1.5px);
+	font-size: calc(var(--sq-st-fs, 12px) - 1px);
 }
 .sq-st-sec {
-	font-size: calc(var(--sq-st-fs, 13px) - 1px);
+	font-size: calc(var(--sq-st-fs, 12px) - 1px);
 }
 /* sections fold from their heads */
 .sq-st-sec {
@@ -198,7 +198,7 @@
 	padding: 0 6px;
 	height: 17px;
 	border-radius: 999px;
-	font: 500 10.5px/17px var(--mono);
+	font: 500 10.5px/17px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	background: var(--l1);
@@ -435,7 +435,7 @@
 	max-width: 100%;
 	padding: 8px 10px;
 	border-radius: 8px;
-	font: 11.5px/1.5 var(--mono);
+	font: 11.5px/1.5 var(--sans);
 	color: var(--bad);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

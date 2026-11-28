@@ -255,7 +255,7 @@ html.tn-phone {
 	}
 	.tn-pp-m {
 		overflow: hidden;
-		font: 13px/18px var(--mono);
+		font: 13px/18px var(--sans);
 		color: var(--t3);
 		text-overflow: ellipsis;
 		white-space: nowrap;

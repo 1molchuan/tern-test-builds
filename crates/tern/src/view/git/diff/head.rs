@@ -686,13 +686,13 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 	if let Some(staged) = k.staged.filter(|_| k.lines > 0) {
 		if staged {
 			ui!(ui, r.acts =>
-				<button class="btn sm accent" title={format!("Unstage {lines}")}
+				<button class="btn sm" title={format!("Unstage {lines}")}
 					on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Unstage)}><i:minus/>"Unstage lines"</button>
 			);
 		} else {
 			ui!(ui, r.acts =>
 				<span class="kd-w">
-					<button class="btn sm accent" title={format!("Stage {lines}")}
+					<button class="btn sm" title={format!("Stage {lines}")}
 						on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Stage)}><i:plus/>"Stage lines"</button>
 					<button class="btn sm quiet kd-bad" title={format!("Discard {lines} from the working tree")}
 						on:click={move |app: &mut Tern, _| dialog::open(app, &origin, dialog::Form::DiscardRows)}><i:revert/>"Discard"</button>

@@ -2,7 +2,7 @@
    built from the phone sheet's blocks (phone-sheet.css).
 
    Terminal Actions (.ta-acts): three quick tiles, the four keys the key row
-   leaves out as a strip of compact mono keys, then two groups of rows.
+   leaves out as a strip of compact keys, then two groups of rows.
 
    History (.ta-hist): a search field and a This folder | Everywhere switch
    over day-headed rows of commands, mono, each with its exit mark and age.
@@ -32,7 +32,7 @@ html.tn-phone {
 		border-radius: 14px;
 		background-color: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
-		font: 400 14px/18px var(--mono);
+		font: 400 14px/18px var(--sans);
 		color: var(--t2);
 		.ta-glyph {
 			color: var(--t3);
@@ -98,10 +98,6 @@ html.tn-phone {
 			background-image 0.3s var(--out),
 			color 0.3s var(--ease),
 			box-shadow 0.3s var(--ease);
-		&:first-child {
-			font-family: var(--mono);
-			font-weight: 400;
-		}
 		&[aria-selected='true'] {
 			background-color: rgb(from var(--accent-fill) r g b / 22%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
@@ -195,7 +191,7 @@ html.tn-phone {
 		flex: none;
 		align-items: center;
 		gap: 4px;
-		font: 400 13px/18px var(--mono);
+		font: 400 13px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		> .ico {
 			width: 14px;
@@ -216,7 +212,7 @@ html.tn-phone {
 	.ta-hage {
 		flex: none;
 		min-width: 34px;
-		font: 400 13px/18px var(--mono);
+		font: 400 13px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		text-align: right;

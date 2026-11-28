@@ -47,7 +47,7 @@ use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Prop
 
 use super::{Tern, account, commands::Command, palette, picture::Picture, sessions};
 use crate::{
-	daemon::identity::{Identity, Method},
+	daemon::identity::Identity,
 	session::hosts::{self, Host, HostId, HostState},
 };
 
@@ -843,7 +843,11 @@ fn render_popover(app: &mut Tern) {
 		here:     others(app, id),
 	};
 	let line = next.named.then(|| {
-		let mut line = next.state.describe();
+		// A failure's reason stands once, in the error box under the head.
+		let mut line = match &next.state {
+			HostState::Failed(error) if !error.is_empty() => String::from("Disconnected"),
+			state => state.describe(),
+		};
 		if let Some(ms) = host_rtt(app, id).filter(|_| next.state == HostState::Connected) {
 			line = format!("{line} · {ms} ms");
 		}
@@ -893,7 +897,7 @@ fn render_popover(app: &mut Tern) {
 	}
 	#[cfg(native)]
 	if state.retryable() {
-		action(ui, acts, Icon::Rewind, "Retry", &[], move |app| {
+		action(ui, acts, Icon::Refresh, "Retry", &[], move |app| {
 			app.session.retry_host(id);
 			app.render();
 		});
@@ -980,50 +984,12 @@ fn render_host(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, host: &Card, line: &
 				};
 				ui.append_text(r.rest, &format!("{from}→ {}@{}", hop.user, hop.host));
 			}
-			let whoami = ui!(ui, card =>
-				<div class="tn-hp-whoami" title="What `tern whoami` prints in its panes"/>
-			)
-			.root;
-			whoami_facts(ui, whoami, chain);
 		},
 		None => {
 			ui!(ui, card => <div class="tn-hp-none">"Known once connected"</div>);
 		},
 	}
 	text
-}
-
-/// Fills `host` with what `tern whoami` prints for `chain` ([`Identity`]'s
-/// `Display`), a span per fact: who, how, from where, as whom, and the arrow
-/// to the next hop. The line then breaks between facts and never inside one
-/// (`.tn-hp-whoami > span`).
-fn whoami_facts(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, chain: &Identity) {
-	let mut facts: Vec<String> = Vec::new();
-	for (nth, hop) in chain.hops.iter().enumerate() {
-		if nth > 0 {
-			facts.push(String::from("→"));
-		}
-		match hop.method {
-			Method::Local => facts.push(hop.to_string()),
-			method => facts.extend([
-				hop.principal.clone(),
-				format!("via {method}"),
-				format!("from {}", hop.from),
-				format!("as {}@{}", hop.user, hop.host),
-			]),
-		}
-	}
-	debug_assert_eq!(
-		facts.join(" "),
-		chain.to_string(),
-		"the facts spell what `tern whoami` prints"
-	);
-	for (nth, fact) in facts.into_iter().enumerate() {
-		if nth > 0 {
-			ui.append_text(host, " ");
-		}
-		ui!(ui, host => <span>{fact}</span>);
-	}
 }
 
 /// One popover action row: icon, label, keycaps; returns the row.
@@ -1400,7 +1366,6 @@ fn mount_dialog(app: &mut Tern, title: &str) {
 			false
 		})
 		.body(move |ui, body| {
-			let add = Command::AddRemoteHost.keys();
 			let r = ui!(ui, body =>
 			<div ref=card class="tn-hd" on:keydown={dialog_key}>
 				<div ref=address class="tn-hd-step">
@@ -1408,7 +1373,7 @@ fn mount_dialog(app: &mut Tern, title: &str) {
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
 						<div>
 							<div class="tn-hd-t">"Add remote host"</div>
-							<div class="tn-hd-s">"A machine you can ssh into, which Tern sets up, or one running " <code>"tern remote serve"</code> "."</div>
+							<div class="tn-hd-s">"A machine you can ssh into, which Tern sets up, or one running " <code>"tern remote serve"</code> "."</div>
 						</div>
 					</div>
 					<div ref=host_row class="tn-hd-field-slot"/>
@@ -1419,7 +1384,6 @@ fn mount_dialog(app: &mut Tern, title: &str) {
 					<div ref=ssh_list class="tn-hd-peers ssh" role="listbox" aria-label="Hosts in your SSH config" hidden/>
 					<div ref=error class="tn-hd-err" hidden/>
 					<div class="tn-hd-foot">
-						<span class="tn-hd-keys"><Kbds keys={&add}/></span>
 						<button ref=scan class="btn sm quiet" on:click={|app: &mut Tern, _| scan_code(app)}><i:scan-qr/>"Scan code"</button>
 						<span class="grow"/>
 						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
@@ -1432,11 +1396,12 @@ fn mount_dialog(app: &mut Tern, title: &str) {
 						<span class="tn-hd-ic warn" aria-hidden="true"><i:key/></span>
 						<div>
 							<div ref=vtitle class="tn-hd-t"/>
-							<div class="tn-hd-s">"First connection. Compare this fingerprint with the one " <code>"tern remote serve"</code> " printed on that machine. Tern remembers it and refuses a different key later."</div>
+							<div class="tn-hd-s">"First connection. Compare this fingerprint with the one " <code>"tern remote serve"</code> " printed on that machine. Tern remembers it and refuses a different key later."</div>
 						</div>
 					</div>
 					<div ref=print class="tn-hd-print"/>
 					<div class="tn-hd-foot">
+						<button class="btn sm quiet" title="Copy the fingerprint" on:click={|app: &mut Tern, _| copy_print(app)}><i:copy/>"Copy"</button>
 						<span class="grow"/>
 						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
 						<button class="btn sm" on:click={|app: &mut Tern, _| trust(app)}>"Trust and connect"<Kbd key="↵"/></button>
@@ -1525,7 +1490,7 @@ fn mount_sheet(app: &mut Tern, title: &str) {
 						<span class="tn-hd-ic warn" aria-hidden="true"><i:key/></span>
 						<div>
 							<div ref=vtitle class="tn-hd-t"/>
-							<div class="tn-hd-s">"First connection. Compare it with the one " <code>"tern remote serve"</code> " printed there. Tern remembers it and refuses a different key later."</div>
+							<div class="tn-hd-s">"First connection. Compare it with the one " <code>"tern remote serve"</code> " printed there. Tern remembers it and refuses a different key later."</div>
 						</div>
 					</div>
 					<div class="tn-hs-fp">
@@ -2367,7 +2332,18 @@ fn sync_dialog(app: &mut Tern) {
 				}
 			} else {
 				ui.set_text(vtitle, &format!("Verify {name}’s host key"));
-				ui.set_text(print, &fingerprint);
+				// In 4-character groups, so it wraps between groups and balances
+				// over even lines.
+				let algorithm = fingerprint
+					.split_once(':')
+					.map_or("", |(algorithm, _)| algorithm);
+				let groups = fingerprint_blocks(&fingerprint).join(" ");
+				ui.set_attr(print, "aria-label", fingerprint.clone());
+				if algorithm.is_empty() {
+					ui.set_text(print, &groups);
+				} else {
+					ui.set_text(print, &format!("{algorithm}: {groups}"));
+				}
 			}
 		},
 		Some(HostState::Failed(message)) => {

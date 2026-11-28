@@ -38,9 +38,9 @@
 	}
 
 	.wg-memory-bar {
-		display: flex;
+		position: relative;
 		flex: none;
-		gap: 1px;
+		--seg-gap: 1px;
 		width: 44px;
 		height: 6px;
 		overflow: hidden;
@@ -48,9 +48,13 @@
 		background: var(--l2);
 	}
 	.wg-memory-seg {
-		flex: none;
-		height: 100%;
-		transition: width 0.4s var(--out);
+		position: absolute;
+		inset: 0;
+		clip-path: inset(0 calc((1 - var(--b, 0)) * 100% + min(var(--seg-gap), (1 - var(--b, 0)) * 1000 * var(--seg-gap))) 0 calc(var(--a, 0) * 100%));
+		transition: clip-path var(--spring, spring(500ms, 0));
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+		}
 		&.nil {
 			display: none;
 		}

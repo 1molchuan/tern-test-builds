@@ -22,7 +22,9 @@
 
 html.tn-phone {
 	/* the top bar; the drawer's width, as far as the window slides aside */
-	--ph-top: 52px;
+	/* the bar, and the status bar over it once the window runs to the
+	   screen's top (--tn-top, iOS) */
+	--ph-top: calc(52px + var(--tn-top, 0px));
 	--ph-dw: min(320px, 84vw);
 	/* a chat's folded composer, a 48px pill, keeps the screen's corner
 	   radius less its own off the window's sides and foot (about 62pt on an
@@ -31,6 +33,32 @@ html.tn-phone {
 	--ph-island: min(38px, calc(var(--tn-home) + 8px));
 	/* the one opaque face a chat's composer and the list risen out of it share (below) */
 	--ph-rise: light-dark(var(--card), var(--raise));
+	/* one floating foot bar (block pill, git, lightbox, canvas, files,
+	   Carly): concentric with the screen, the island off its sides and foot.
+	   Small glass (theme.css `--glass-veil`, `--glass-tone`: what scrolls
+	   under it, barely blurred and toned, under a thin veil). Each bar senses
+	   its backdrop and flips with it both ways, as Apple's small glass does:
+	   its `color-scheme` picks the light-dark() tone, veil and glass inks */
+	--ph-bar-inset: var(--ph-island);
+	/* its offset from the foot of a block that already stops above the home
+	   indicator (the board, git), so it lands where the screen's island is */
+	--ph-bar-foot: max(0px, calc(var(--ph-bar-inset) - var(--tn-home)));
+	--ph-bar-h: 56px;
+	--ph-bar-r: 28px;
+	--ph-bar-bg: var(--glass-veil);
+	--ph-bar-filter: var(--glass-tone);
+	--ph-bar-shadow: var(--pop-shadow);
+	/* one bottom sheet: the screen's corner (~55pt) less its 8pt inset, a
+	   centered title, the smooth spring; a 36x5 grabber tops it */
+	--ph-sheet-inset: 8px;
+	--ph-sheet-r: 47px;
+	--ph-sheet-bg: var(--modal-bg);
+	--ph-sheet-filter: var(--modal-filter);
+	--ph-sheet-shadow: var(--modal-shadow);
+	--ph-spring: spring(500ms, 0);
+	--ph-grab-w: 36px;
+	--ph-grab-h: 5px;
+	--ph-grab-bg: light-dark(rgb(0 0 0/18%), rgb(255 255 255/22%));
 
 	#tabbar,
 	#sidebar,
@@ -199,6 +227,7 @@ html.tn-phone {
 			visibility: hidden;
 		}
 	}
+	/* exit-lint: allow its exit is the island closing back into the composer (.closing below), never a fade */
 	body > .pop.ph-risen {
 		-stencil-bridge-name: --ph-composer;
 		-stencil-island: open var(--ph-anchor, 50%) 44px 410ms;
@@ -232,6 +261,7 @@ html.tn-phone {
 			min-height: var(--tp-row);
 			border-radius: 18px;
 			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
 		}
 		.mi.rich {
 			height: auto;
@@ -258,8 +288,73 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		padding: 0 4px 0 6px;
-		background: var(--page);
+		padding: var(--tn-top, 0px) 4px 0 6px;
+		/* the pane's own surface (never darker than it), with iOS's
+		   scroll-edge effect: a soft band under the bar fades in as content
+		   scrolls under it (the scroller names --ph-edge below) */
+		background: var(--panel);
+		&::after {
+			content: '';
+			position: absolute;
+			left: 0;
+			right: 0;
+			top: 100%;
+			height: 16px;
+			pointer-events: none;
+			background: linear-gradient(light-dark(rgb(0 0 0/6%), rgb(0 0 0/35%)), transparent);
+			opacity: 0;
+			animation: phEdge linear both;
+			animation-timeline: --ph-edge;
+			animation-range: 0px 24px;
+		}
+	}
+	#tn-ph-win {
+		timeline-scope: --ph-edge;
+	}
+	/* only the shown focused pane's outermost scroller feeds the bar's edge
+	   (other tabs' panes keep .on with .off; nested scrollers would name it
+	   twice), so the timeline is never ambiguous. A terminal or chat scrolls
+	   in its grid, which reports its scrollback on .tv */
+	#panel
+		.tn-pane.on:not(.off)
+		:is(
+			.tn-body > .tv,
+			.sf-scroll-view,
+			.pf-scroll,
+			.ft-body,
+			.fb-body,
+			.ed-code,
+			.kg-scroll
+		):not(:is(.tv, .sf-scroll-view, .pf-scroll, .ft-body, .fb-body, .ed-code, .kg-scroll) *) {
+		scroll-timeline-name: --ph-edge;
+		scroll-timeline-axis: block;
+	}
+	/* the board keeps its section chips under the bar: its lanes' edge shows
+	   under the chips, not under the bar */
+	.tn-board.phone {
+		timeline-scope: --ph-board;
+		&.list .bd-lanes {
+			scroll-timeline-name: --ph-board;
+			scroll-timeline-axis: block;
+		}
+		.bd-ph-chips {
+			position: relative;
+			z-index: 2;
+			&::after {
+				content: '';
+				position: absolute;
+				left: 0;
+				right: 0;
+				top: 100%;
+				height: 16px;
+				pointer-events: none;
+				background: linear-gradient(light-dark(rgb(0 0 0/6%), rgb(0 0 0/35%)), transparent);
+				opacity: 0;
+				animation: phEdge linear both;
+				animation-timeline: --ph-board;
+				animation-range: 0px 24px;
+			}
+		}
 	}
 	/* the menu button wears the active tab's Deck icon (the glyph while
 	   there is no tab) */
@@ -312,8 +407,8 @@ html.tn-phone {
 		margin-right: 2px;
 		padding: 0 12px 0 4px;
 		border-radius: 999px;
-		font: 500 15px/20px var(--sans);
-		letter-spacing: -0.012em;
+		font: 400 var(--tp-title)/var(--tp-title-lh) var(--sans);
+		letter-spacing: -0.02em;
 		color: var(--accent-ink);
 		transition:
 			background 0.3s var(--ease),
@@ -348,7 +443,7 @@ html.tn-phone {
 	#panel:is(.ph-popping, .ph-settle) {
 		background: var(--panel);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			-18px 0 48px -10px rgba(0, 0, 0, 0.55);
 	}
 	#panel.ph-settle {
@@ -418,10 +513,9 @@ html.tn-phone {
 		height: 18px;
 		padding: 0 6px;
 		border-radius: 6px;
-		font: 500 11.5px/18px var(--mono);
+		font: 500 var(--tp-meta)/18px var(--sans);
 		font-variant-numeric: tabular-nums;
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b / 12%);
+		color: var(--t3);
 		&[hidden] {
 			display: none;
 		}
@@ -434,10 +528,10 @@ html.tn-phone {
 		align-items: center;
 		gap: 0 4px;
 		max-width: 100%;
-		height: 20px;
+		height: var(--tp-title-lh);
 		overflow: hidden;
-		font: 550 15px/20px var(--sans);
-		letter-spacing: -0.014em;
+		font: 550 var(--tp-title)/var(--tp-title-lh) var(--sans);
+		letter-spacing: -0.02em;
 		color: var(--t1);
 		> .ico {
 			flex: none;
@@ -461,7 +555,7 @@ html.tn-phone {
 		max-width: 100%;
 		min-width: 0;
 		overflow: hidden;
-		font: 12px/16px var(--mono);
+		font: var(--tp-meta)/16px var(--sans);
 		color: var(--t3);
 		white-space: nowrap;
 	}
@@ -583,6 +677,7 @@ html.tn-phone {
 		background: var(--page);
 		/* a third of the way in, it follows the window out (phone.rs DEPTH) */
 		transform: translateX(calc(var(--ph-dw) * -0.3));
+		padding-top: var(--tn-top, 0px);
 		touch-action: pan-y;
 		outline: none;
 		transition: transform 0.42s var(--out);
@@ -606,7 +701,7 @@ html.tn-phone {
 		transform: translateX(var(--ph-dw)) scale(0.9);
 		border-radius: 36px;
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			-18px 0 48px -10px rgba(0, 0, 0, 0.55);
 	}
 	/* a finger moves them (inline, phone.rs): no easing behind it */
@@ -621,7 +716,7 @@ html.tn-phone {
 			display: none;
 		}
 		#panel {
-			top: 0;
+			top: var(--tn-top, 0px);
 		}
 	}
 	#tn-ph-edge.ph-hello {
@@ -668,7 +763,7 @@ html.tn-phone {
 		color: #fff;
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-			0 6px 16px -6px rgba(0, 0, 0, 0.45);
+			0 4px 12px -4px rgba(0, 0, 0, 0.35);
 		&.has-img {
 			color: transparent;
 		}
@@ -707,7 +802,7 @@ html.tn-phone {
 		gap: 8px;
 		min-width: 0;
 		max-width: 100%;
-		font: 12.5px/17px var(--mono);
+		font: 13px/17px var(--sans);
 		color: var(--t3);
 		&:empty {
 			display: none;
@@ -748,7 +843,7 @@ html.tn-phone {
 		height: 24px;
 		padding: 0 9px;
 		border-radius: 999px;
-		font: 500 12px/24px var(--mono);
+		font: 500 12px/24px var(--sans);
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b / 12%);
 		&[hidden] {
@@ -931,7 +1026,7 @@ html.tn-phone {
 		height: 24px;
 		padding: 0 7px;
 		border-radius: 999px;
-		font: 550 13px/24px var(--mono);
+		font: 550 13px/24px var(--sans);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
 		color: #fff;
@@ -947,7 +1042,7 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 		padding-bottom: 6px;
-		&.folded .dw-sn::after {
+		&.folded .dw-sn .dw-chev {
 			transform: rotate(-90deg);
 		}
 	}
@@ -976,19 +1071,19 @@ html.tn-phone {
 			white-space: nowrap;
 		}
 		.meta {
-			font: 12px var(--mono);
+			font: 12px var(--sans);
 			color: var(--t4);
 			font-variant-numeric: tabular-nums;
 		}
-		&::after {
-			content: '';
-			width: 6px;
-			height: 6px;
-			margin-left: 2px;
-			border-right: 1.5px solid var(--t4);
-			border-bottom: 1.5px solid var(--t4);
-			transform: rotate(45deg) translate(-2px, -2px);
+		.dw-chev {
+			display: inline-flex;
+			color: var(--t4);
 			transition: transform 0.3s spring(500ms, 0.15);
+			.ico {
+				width: 12px;
+				height: 12px;
+				stroke-width: 1.45;
+			}
 		}
 	}
 	.dw-lock {
@@ -1084,16 +1179,17 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-size: 15px;
-		font-weight: 500;
-		letter-spacing: -0.006em;
+		font-size: var(--tp-text);
+		line-height: var(--tp-text-lh);
+		font-weight: 400;
+		letter-spacing: -0.02em;
 		color: var(--t1);
 	}
 	.dw-sub {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 12px/16px var(--mono);
+		font: var(--tp-meta)/var(--tp-meta-lh) var(--sans);
 		color: var(--t3);
 		&:empty {
 			display: none;
@@ -1108,7 +1204,7 @@ html.tn-phone {
 		height: 22px;
 		padding: 0 8px;
 		border-radius: 999px;
-		font: 500 12px/22px var(--mono);
+		font: 500 12px/22px var(--sans);
 		white-space: nowrap;
 		--tc: var(--t3);
 		color: var(--tc);
@@ -1239,7 +1335,8 @@ html.tn-phone {
 		height: 20px;
 		padding: 0 6px;
 		border-radius: 999px;
-		font: 500 11px/20px var(--mono);
+		font: 500 11px/20px var(--sans);
+		font-variant-numeric: tabular-nums;
 		text-align: center;
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b / 16%);
@@ -1290,9 +1387,10 @@ html.tn-phone {
 		gap: 16px;
 		min-height: 48px;
 		padding: 0 20px;
-		font-size: 16px;
-		font-weight: 500;
-		letter-spacing: -0.006em;
+		font-size: var(--tp-text);
+		line-height: var(--tp-text-lh);
+		font-weight: 400;
+		letter-spacing: -0.02em;
 		color: var(--t1);
 		text-align: left;
 		/* in a tab's icon box, so every row's text lines up */
@@ -1312,9 +1410,13 @@ html.tn-phone {
 		.dw-tx .lbl {
 			flex: none;
 		}
+		/* the Files row's place: cut in the middle, the folder kept */
+		&.dw-files .dw-sub {
+			-stencil-ellipsis-at: path;
+		}
 		.meta {
 			flex: none;
-			font: 12.5px var(--mono);
+			font: 13px var(--sans);
 			color: var(--t3);
 			font-variant-numeric: tabular-nums;
 		}
@@ -1435,7 +1537,8 @@ html.tn-phone {
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		padding: 10px 14px 14px 12px;
+		/* clear of the home indicator */
+		padding: 10px 14px max(14px, calc(var(--tn-home) + 8px)) 12px;
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 	.dw-theme {
@@ -1457,7 +1560,7 @@ html.tn-phone {
 		}
 	}
 	.dw-ver {
-		font: 11.5px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t4);
 	}
 
@@ -1504,9 +1607,42 @@ html.tn-phone {
 	}
 
 	/* ---------- settings: the kit's stack over the whole window */
+	/* settings sits outside the window card: its own head takes the same
+	   scroll edge from a pushed page's scroller (the root list scrolls its
+	   head away with it) */
+	body > .pf.sheet {
+		timeline-scope: --tn-pf-doc;
+		> .pf-scroll {
+			scroll-timeline-name: --tn-pf-doc;
+			scroll-timeline-axis: block;
+		}
+		> .pf-nav {
+			position: relative;
+			z-index: 1;
+			&::after {
+				content: '';
+				position: absolute;
+				left: 0;
+				right: 0;
+				top: 100%;
+				height: 16px;
+				pointer-events: none;
+				background: linear-gradient(light-dark(rgb(0 0 0/6%), rgb(0 0 0/35%)), transparent);
+				opacity: 0;
+				animation: phEdge linear both;
+				animation-timeline: --tn-pf-doc;
+				animation-range: 0px 24px;
+			}
+		}
+	}
+	/* the desktop footer (version, settings.json) has no place on a phone */
+	body > .pf.sheet .tn-pf-foot {
+		display: none;
+	}
 	body > .pf.sheet {
 		position: fixed;
 		inset: 0;
+		padding-top: var(--tn-top, 0px);
 		z-index: 85;
 		background: var(--page);
 		box-shadow: none;
@@ -1527,6 +1663,7 @@ html.tn-phone {
 		.mi {
 			min-height: var(--tp-row);
 			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
 		}
 	}
 
@@ -1540,10 +1677,25 @@ html.tn-phone {
 		width: auto;
 		zoom: 1;
 		transform: none;
-		border-radius: 22px;
-		animation: phSheetUp 0.32s var(--out);
+		border-radius: calc(var(--ph-sheet-r) - 8px);
+		background: var(--ph-sheet-bg);
+		backdrop-filter: var(--ph-sheet-filter);
+		box-shadow: var(--ph-sheet-shadow);
+		-stencil-rim: var(--rim);
+		animation: phSheetUp 0.8s var(--ph-spring);
 		.ck-foot {
 			display: none;
+		}
+		.ck-item {
+			min-height: var(--tp-row);
+		}
+		.ck-label {
+			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
+		}
+		.tn-pl-acts .icon-btn {
+			width: var(--tp-ctl);
+			height: var(--tp-ctl);
 		}
 	}
 	.tn-pl-list {
@@ -1559,7 +1711,7 @@ html.tn-phone {
 	.tn-pl-scope {
 		height: 36px;
 		padding: 0 14px;
-		font-size: 14px;
+		font-size: var(--tp-sub);
 	}
 
 	/* ---------- toasts (the kit's, under <body>): they drop in under the
@@ -1568,7 +1720,7 @@ html.tn-phone {
 	body > .toast {
 		top: calc(var(--ph-top) + 8px);
 		bottom: auto;
-		&:not(.swap) {
+		&:not(.swap, .closing) {
 			animation-name: phToastIn;
 		}
 	}
@@ -1576,7 +1728,7 @@ html.tn-phone {
 /* the keyboard is up: the terminal keeps the rows */
 @media (max-height: 520px) {
 	html.tn-phone {
-		--ph-top: 44px;
+		--ph-top: calc(44px + var(--tn-top, 0px));
 		.ph-sub {
 			display: none;
 		}
@@ -1684,7 +1836,7 @@ html.tn-phone {
 		background: var(--accent-fill);
 		box-shadow:
 			inset 0 1px 0 rgba(255, 255, 255, 0.25),
-			0 12px 30px -12px rgb(from var(--accent-fill) r g b/70%);
+			0 10px 30px -10px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
 		.ico {
 			width: 32px;
 			height: 32px;
@@ -1742,7 +1894,8 @@ html.tn-phone {
 		height: 24px;
 		margin-top: -1px;
 		border-radius: 999px;
-		font: 550 13px/1 var(--mono);
+		font: 550 13px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/14%);
 	}
@@ -1891,7 +2044,7 @@ html.tn-phone {
 			font-weight: 550;
 			color: #0b0b0d;
 			background: #f2f3f5;
-			box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.5);
+			box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.4);
 			.ico {
 				width: 19px;
 				height: 19px;
@@ -1912,7 +2065,8 @@ html.tn-phone {
 	}
 	.hl-nav {
 		position: static;
-		height: var(--ph-top);
+		/* the bar's own height: the window already starts under the status bar */
+		height: calc(var(--ph-top) - var(--tn-top, 0px));
 		padding: 0 6px;
 	}
 
@@ -1923,6 +2077,7 @@ html.tn-phone {
 		z-index: 80;
 		display: flex;
 		flex-direction: column;
+		padding-top: var(--tn-top, 0px);
 		background: var(--page);
 		outline: none;
 		&[hidden] {
@@ -1937,7 +2092,7 @@ html.tn-phone {
 		display: flex;
 		justify-content: flex-end;
 		align-items: center;
-		height: var(--ph-top);
+		height: calc(var(--ph-top) - var(--tn-top, 0px));
 		padding: 0 6px;
 	}
 	.hp-gear {
@@ -2056,7 +2211,7 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 12.5px/17px var(--mono);
+		font: 13px/17px var(--sans);
 		color: var(--t3);
 	}
 	.hp-st {
@@ -2111,7 +2266,7 @@ html.tn-phone {
 		background: var(--pop-bg);
 		backdrop-filter: blur(24px) saturate(180%);
 		box-shadow:
-			0 0 0 1px var(--l2),
+			0 0 0 0.5px var(--pop-edge),
 			0 18px 50px -12px rgba(0, 0, 0, 0.5),
 			inset 0 1px 0 var(--glass-hi);
 		touch-action: none;
@@ -2255,7 +2410,7 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 13px/18px var(--mono);
+		font: 13px/18px var(--sans);
 	}
 	.pn-seg {
 		flex: none;
@@ -2337,7 +2492,7 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 12px/16px var(--mono);
+		font: 12px/16px var(--sans);
 		color: var(--t3);
 		&[hidden] {
 			display: none;
@@ -2394,5 +2549,14 @@ html.tn-phone {
 	from {
 		opacity: 0;
 		scale: 0.9;
+	}
+}
+
+@keyframes phEdge {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
 	}
 }

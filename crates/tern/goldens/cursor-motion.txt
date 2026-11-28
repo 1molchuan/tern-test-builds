@@ -16,8 +16,12 @@ shot cursor-motion-prefs
 prefs close
 surface-play "goldens/fixtures/cursor-motion.jsonl" paced
 wait 440
+freeze-anims
 shot cursor-motion-warp-40
+thaw
 wait 260
 shot cursor-motion-warp-rest
 wait 260
+freeze-anims
 shot cursor-motion-ripple-60
+thaw

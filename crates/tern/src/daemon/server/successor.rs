@@ -245,8 +245,13 @@ impl Reaper {
 			libc::sigfillset(&raw mut all);
 			libc::pthread_sigmask(libc::SIG_UNBLOCK, &raw const all, std::ptr::null_mut());
 			let size = libc::c_int::try_from(room * entry).unwrap_or(libc::c_int::MAX);
-			let filled =
-				libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), size);
+			let filled = libc::proc_pidinfo(
+				libc::getpid(),
+				libc::PROC_PIDLISTFDS,
+				0,
+				fds.as_mut_ptr().cast(),
+				size,
+			);
 			let filled = usize::try_from(filled).unwrap_or(0) / entry;
 			if filled > 0 && filled < room {
 				fds.set_len(filled);

@@ -91,9 +91,8 @@
 		display: grid;
 		place-items: center;
 		flex: none;
-		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/9%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/16%);
+		color: var(--t2);
+		background: var(--l1);
 		.ico {
 			width: 13px;
 			height: 13px;
@@ -104,7 +103,7 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font-size: 12.5px;
+		font-size: 13px;
 		.dir {
 			color: var(--t3);
 		}
@@ -117,7 +116,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 4px;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 		white-space: nowrap;
 		min-width: 0;
@@ -137,7 +136,8 @@
 	.kd-stat {
 		display: inline-flex;
 		gap: 6px;
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		padding: 3px 6px;
 		border-radius: 5px;
 		background: var(--l1);
@@ -150,11 +150,11 @@
 			display: block;
 		}
 		.a {
-			color: var(--ok);
+			color: var(--ok-ink);
 			font-weight: 500;
 		}
 		.d {
-			color: var(--bad);
+			color: var(--bad-ink);
 			font-weight: 500;
 		}
 	}
@@ -265,7 +265,7 @@
 	.kd-hn {
 		min-width: 28px;
 		text-align: center;
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 	}
@@ -331,7 +331,7 @@
 		flex: 1;
 		min-width: 0;
 		margin-left: 4px;
-		font-size: 12.5px;
+		font-size: 13px;
 		color: var(--t1);
 		cursor: text;
 		&::placeholder {
@@ -339,13 +339,14 @@
 		}
 	}
 	.kd-n {
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		white-space: nowrap;
 		margin-right: 4px;
 	}
 	&.miss .kd-n {
-		color: var(--bad);
+		color: var(--bad-ink);
 		font-family: var(--sans);
 	}
 	.icon-btn {
@@ -396,22 +397,24 @@
 			color: var(--t2);
 		}
 		.pm {
-			font: 600 11.5px/1 var(--mono);
+			font: 600 12px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 		}
 		&.o .pm {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.n .pm {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&.o {
 			box-shadow: inset -1px 0 0 var(--l1);
 		}
 		.ct {
-			font: 10.5px var(--mono);
+			font: 11px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			.chg {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 		&.u {
@@ -505,7 +508,8 @@
 		padding-right: calc(10px * var(--tn-zoom, 1));
 		text-align: right;
 		color: var(--t4);
-		font-size: 0.92em;
+		/* a step under the code, in whole pixels (0.92em computed fractions) */
+		font-size: calc(var(--kd-fs, 13px) - 1px);
 		user-select: none;
 		font-variant-numeric: tabular-nums;
 	}
@@ -537,40 +541,47 @@
 }
 
 .gb-surface {
+	/* tints mix in OKLCH from the status hues at a fixed chroma (a muted theme token still reads as
+	   green / red, not gray); the word marks sit one tier above the row */
+	--kd-add: oklch(from var(--ok) l max(c, 0.14) h);
+	--kd-del: oklch(from var(--bad) l max(c, 0.15) h);
+	/* mixed in OKLab (no hue arc) over the surface with most of its own tint taken out, so a
+	   blue-cast dark terminal theme can't pull adds to teal or deletes to purple */
+	--kd-base: light-dark(var(--tv-bg), oklch(from var(--tv-bg) l calc(c * 0.3) h));
 	.kd-r.add,
 	.kd-h.add {
-		background: light-dark(rgb(from var(--ok) r g b/7.5%), rgb(from var(--ok) r g b/7%));
+		background: color-mix(in oklab, var(--kd-add) light-dark(14%, 16%), var(--kd-base));
 	}
 	.kd-r.add .kd-g,
 	.kd-h.add .kd-g {
-		background: light-dark(rgb(from var(--ok) r g b/9%), rgb(from var(--ok) r g b/8%));
-		color: var(--diff-add-gutter);
+		background: color-mix(in oklab, var(--kd-add) light-dark(18%, 20%), var(--kd-base));
+		color: var(--ok-ink);
 	}
 	.kd-r.add .kd-pm,
 	.kd-h.add .kd-pm {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	.kd-r.del,
 	.kd-h.del {
-		background: light-dark(rgb(from var(--bad) r g b/6.5%), rgb(from var(--bad) r g b/7%));
+		background: color-mix(in oklab, var(--kd-del) light-dark(12%, 15%), var(--kd-base));
 	}
 	.kd-r.del .kd-g,
 	.kd-h.del .kd-g {
-		background: light-dark(rgb(from var(--bad) r g b/8.5%), rgb(from var(--bad) r g b/8%));
-		color: var(--diff-del-gutter);
+		background: color-mix(in oklab, var(--kd-del) light-dark(16%, 19%), var(--kd-base));
+		color: var(--bad-ink);
 	}
 	.kd-r.del .kd-pm,
 	.kd-h.del .kd-pm {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	.kd-r.add .mk,
 	.kd-h.add .mk {
-		background: rgb(from var(--ok) r g b/26%);
+		background: color-mix(in oklab, var(--kd-add) light-dark(30%, 26%), var(--kd-base));
 		border-radius: 3px;
 	}
 	.kd-r.del .mk,
 	.kd-h.del .mk {
-		background: light-dark(rgb(from var(--bad) r g b/22%), rgb(from var(--bad) r g b/25%));
+		background: color-mix(in oklab, var(--kd-del) light-dark(27%, 26%), var(--kd-base));
 		border-radius: 3px;
 	}
 }
@@ -606,7 +617,7 @@
 		align-items: center;
 		gap: calc(10px * var(--tn-zoom, 1));
 		padding: 0 calc(10px * var(--tn-zoom, 1)) 0 calc(12px * var(--tn-zoom, 1));
-		font-size: 0.92em;
+		font-size: calc(var(--kd-fs, 13px) - 1px);
 		color: var(--t3);
 		background: rgb(from var(--accent) r g b/4.5%);
 		box-shadow:
@@ -692,7 +703,7 @@
 .gb-surface {
 	.kd-r.gp {
 		align-items: center;
-		font-size: 0.92em;
+		font-size: calc(var(--kd-fs, 13px) - 1px);
 		color: var(--t3);
 		background: light-dark(rgb(from var(--t1) r g b/3%), rgb(from var(--t1) r g b/4%));
 		transition: background-color 0.15s var(--ease);
@@ -769,7 +780,7 @@
 				background: var(--ok);
 			}
 			.kd-g {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 		&.chg {
@@ -865,7 +876,7 @@
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
 		0 1px 2px var(--black-alpha-04),
-		0 24px 60px -30px var(--diff-card-shadow);
+		0 16px 40px -12px var(--diff-card-shadow);
 	animation: kdCard 0.4s var(--out);
 	[data-theme='dark'] & {
 		box-shadow:
@@ -896,7 +907,7 @@
 		}
 	}
 	.kd-card-t {
-		font-size: 13.5px;
+		font-size: 14px;
 		font-weight: 550;
 		color: var(--t1);
 	}
@@ -910,7 +921,7 @@
 			margin-top: 8px;
 		}
 		&.err .kd-card-ic {
-			color: var(--bad);
+			color: var(--bad-ink);
 			background: rgb(from var(--bad) r g b/10%);
 			box-shadow: 0 0 0 6px rgb(from var(--bad) r g b/5%);
 		}
@@ -922,7 +933,7 @@
 		overflow: auto;
 		white-space: pre-wrap;
 		text-align: left;
-		font: 11px/1.5 var(--mono);
+		font: 11px/1.5 var(--sans);
 		color: var(--t2);
 		padding: 8px 10px;
 		border-radius: 8px;
@@ -1108,7 +1119,7 @@
 		flex-direction: column;
 		gap: 2px;
 		.s {
-			font-size: 12.5px;
+			font-size: 13px;
 			color: var(--t1);
 			white-space: nowrap;
 			overflow: hidden;
@@ -1131,7 +1142,7 @@
 	}
 	.kd-hr-sha {
 		flex: none;
-		font: 10.5px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 		align-self: flex-start;
 		margin-top: 8px;
@@ -1213,7 +1224,8 @@
 		font-size: 12px;
 		color: var(--t3);
 		b {
-			font: 600 12px var(--mono);
+			font: 600 12px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t1);
 			margin-right: 2px;
 		}
@@ -1236,10 +1248,10 @@
 			}
 		}
 		.kd-bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&:hover {
 				background: rgb(from var(--bad) r g b/8%);
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 		.icon-btn {
@@ -1296,13 +1308,13 @@
 		margin-left: -4px;
 	}
 	.kd-kind {
-		font: 550 10.5px/1 var(--sans);
+		font: 550 11px/1 var(--sans);
 		letter-spacing: 0.02em;
 		color: var(--t2);
 	}
 	/* Hunk discard button, wrapped continuation rows */
 	.kd-hb.bad {
-		color: var(--bad);
+		color: var(--bad-ink);
 		background: rgb(from var(--bad) r g b/7%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/20%);
 		&:hover {
@@ -1313,6 +1325,11 @@
 	.kd-r.wc .kd-g,
 	.kd-r.wc .kd-pm {
 		color: transparent;
+	}
+	/* a wrapped line's continuation hangs under its indent (body.rs span: --kd-hang cells, the code
+	   view's word wrap) */
+	.kd-r.wc .kd-c {
+		padding-left: calc(var(--kd-hang, 0) * 1ch);
 	}
 	/* Media: old / new previews and cards */
 	.kd-media {
@@ -1351,12 +1368,13 @@
 		height: 30px;
 		padding: 0 10px;
 		flex: none;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 550;
 		color: var(--t2);
 		box-shadow: inset 0 -1px 0 var(--l1);
 		.pm {
-			font: 600 12px/1 var(--mono);
+			font: 600 12px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 		}
 		.lb {
 			flex: 1;
@@ -1384,10 +1402,10 @@
 	}
 	.kd-mcol {
 		&.o .pm {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.n .pm {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	.kd-mbox {
@@ -1421,21 +1439,17 @@
 		padding: 16px;
 		text-align: center;
 		.t {
-			font-size: 12.5px;
+			font-size: 13px;
 			font-weight: 550;
 			color: var(--t1);
 		}
 		.s {
-			font-size: 11.5px;
+			font-size: 12px;
 			line-height: 1.5;
 			color: var(--t3);
-			&.mono {
-				font-family: var(--mono);
-				font-size: 11px;
-			}
 		}
 		&.warn .kd-card-ic {
-			color: var(--warn);
+			color: var(--warn-ink);
 			background: rgb(from var(--warn) r g b/10%);
 			box-shadow: 0 0 0 6px rgb(from var(--warn) r g b/5%);
 		}
@@ -1455,11 +1469,8 @@
 		gap: 6px;
 		min-height: 14px;
 		padding: 0 10px 9px;
-		font-size: 10.5px;
+		font-size: 11px;
 		color: var(--t3);
-		.mono {
-			font-family: var(--mono);
-		}
 		.sep {
 			color: var(--t4);
 		}
@@ -1521,7 +1532,10 @@
 	.kd-r.cm {
 		&,
 		.kd-h {
-			background: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/13%));
+			background: light-dark(
+				rgb(from var(--accent) r g b/10%),
+				rgb(from var(--accent) r g b/13%)
+			);
 		}
 		&::before {
 			content: '';
@@ -1593,7 +1607,7 @@
 		gap: calc(7px * var(--tn-zoom, 1));
 		flex: 1;
 		min-width: 0;
-		font: 500 calc(11.5px * var(--tn-zoom, 1)) / 1 var(--sans);
+		font: 500 calc(12px * var(--tn-zoom, 1)) / 1 var(--sans);
 		color: var(--t2);
 		user-select: none;
 		.spacer {
@@ -1618,8 +1632,8 @@
 	.kd-no {
 		padding: calc(2px * var(--tn-zoom, 1)) calc(5px * var(--tn-zoom, 1));
 		border-radius: calc(4px * var(--tn-zoom, 1));
-		font-size: calc(10.5px * var(--tn-zoom, 1));
-		color: var(--warn);
+		font-size: calc(11px * var(--tn-zoom, 1));
+		color: var(--warn-ink);
 		background: rgb(from var(--warn) r g b/12%);
 	}
 	.kd-nb {
@@ -1646,7 +1660,7 @@
 				color 0s;
 		}
 		&.bad:hover {
-			color: var(--bad);
+			color: var(--bad-ink);
 			background: rgb(from var(--bad) r g b/8%);
 		}
 	}
@@ -1708,7 +1722,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-size: 11px;
 		color: var(--t3);
 	}

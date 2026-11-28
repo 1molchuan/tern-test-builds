@@ -1,5 +1,5 @@
 # General › Start folder on an iPhone (settings-02): a text row like Shell, at a finger's size, its
-# value in mono (empty: ~, home) and a chevron; a tap pushes its editor, the field focused and
+# value in Geist (empty: ~, home) and a chevron; a tap pushes its editor, the field focused and
 # under it the folders in the one typed so far, narrowing as it is typed; picking one sets it.
 size 390 844 3
 phone

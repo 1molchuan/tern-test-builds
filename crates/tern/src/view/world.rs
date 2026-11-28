@@ -235,6 +235,11 @@ pub enum World {
 	/// foot (0: none, or the keyboard is up).
 	#[op("home-indicator {points}")]
 	HomeIndicator(u16),
+	/// Has the status bar reach this many points down into the window, as
+	/// an iPhone's or iPad's does under a window running to the screen's top
+	/// edge (0: none).
+	#[op("status-bar {points}")]
+	StatusBar(u16),
 	/// Sets the window glass to that opacity (%), translucent in shots for a
 	/// desktop to show through.
 	///
@@ -733,6 +738,11 @@ impl scenario::World for World {
 			Self::Decorations(controls) => super::csd::force(app, *controls),
 			Self::HomeIndicator(points) => {
 				super::window::set_home_indicator(app, f64::from(*points));
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::StatusBar(points) => {
+				super::window::set_status_bar(app, f64::from(*points));
 				app.render();
 				return Ok(Settle::After(SETTLED_MS));
 			},

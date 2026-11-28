@@ -52,19 +52,19 @@
 	}
 	.wg-git-n {
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&::before {
 				content: '!';
 			}
 		}
 		&.mod {
-			color: var(--warn);
+			color: var(--warn-ink);
 			&::before {
 				content: '●';
 			}
 		}
 		&.stg {
-			color: var(--ok);
+			color: var(--ok-ink);
 			&::before {
 				content: '+';
 			}
@@ -154,9 +154,10 @@
 
 	/* ---------- changes */
 	.wg-git-split {
-		display: inline-flex;
+		display: inline-block;
+		position: relative;
 		flex: none;
-		gap: 1px;
+		--seg-gap: 1px;
 		width: 32px;
 		height: 5px;
 		overflow: hidden;
@@ -167,9 +168,13 @@
 		}
 	}
 	.wg-git-seg {
-		flex: none;
-		height: 100%;
-		transition: width 0.4s var(--out);
+		position: absolute;
+		inset: 0;
+		clip-path: inset(0 calc((1 - var(--b, 0)) * 100% + min(var(--seg-gap), (1 - var(--b, 0)) * 1000 * var(--seg-gap))) 0 calc(var(--a, 0) * 100%));
+		transition: clip-path var(--spring, spring(500ms, 0));
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+		}
 		&.bad {
 			background: var(--bad);
 		}

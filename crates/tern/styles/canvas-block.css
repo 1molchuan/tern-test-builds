@@ -70,7 +70,7 @@
 		padding: 6px 10px;
 		border-radius: 8px;
 		overflow-wrap: anywhere;
-		font: 12px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t2);
 		background: var(--l1);
 		user-select: text;

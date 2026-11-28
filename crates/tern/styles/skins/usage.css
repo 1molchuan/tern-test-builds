@@ -97,7 +97,10 @@
 		height: 100%;
 		border-radius: 999px;
 		background: var(--u);
-		transition: width 0.4s var(--out);
+		width: 100%;
+		/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+		clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+		transition: clip-path 0.4s spring(400ms, 0);
 	}
 
 	/* ---------- bar: the pooled window with a tick per account */
@@ -116,23 +119,39 @@
 		bottom: 0;
 		border-radius: 999px;
 		background: rgb(from var(--u) r g b / 45%);
-		transition: width 0.4s var(--out);
+		width: 100%;
+		/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+		clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+		transition: clip-path 0.4s spring(400ms, 0);
 	}
+	/* an account's mark, riding the bar by transform (no layout): a
+	   pool-wide box whose right end draws the mark, slid left by the unspent
+	   share (--v, 0–1) */
 	.wg-usage-tick {
 		position: absolute;
 		top: -3px;
-		width: 2px;
+		left: 0;
+		width: 100%;
 		height: 10px;
-		margin-left: -1px;
-		border-radius: 1px;
-		background: var(--t2);
-		transition: left 0.4s var(--out);
+		pointer-events: none;
+		--tick: var(--t2);
+		translate: calc((var(--v, 0) - 1) * 100%) 0;
+		transition: translate 0.4s spring(400ms, 0);
+		&::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			right: -1px;
+			width: 2px;
+			height: 100%;
+			border-radius: 1px;
+			background: var(--tick);
+		}
 		&[data-level='warn'] {
-			background: var(--warn);
+			--tick: var(--warn);
 		}
 		&[data-level='bad'] {
-			margin-left: -2px;
-			background: var(--bad);
+			--tick: var(--bad);
 		}
 	}
 

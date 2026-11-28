@@ -73,10 +73,13 @@
 	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6)
 		brightness(0.94);
 	backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
-	box-shadow:
-		0 0 0 0.5px rgba(0, 0, 0, 0.1),
-		0 1px 2px rgba(0, 0, 0, 0.05),
-		0 10px 28px -10px rgba(0, 0, 0, 0.22);
+	box-shadow: var(--pop-shadow);
+	/* the rim: light caught along the top edge and, fainter, the bottom one, above the content */
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 	pointer-events: auto;
 	user-select: none;
 	animation: tnBnIn 0.52s var(--out);
@@ -91,36 +94,11 @@
 		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5)
 			brightness(0.7);
 		backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
-		box-shadow:
-			0 0 0 1px rgba(0, 0, 0, 0.6),
-			0 12px 30px -10px rgba(0, 0, 0, 0.6);
-	}
-	/* the rim: light caught along the top edge and, fainter, the bottom
-	   one; nearly clear down the sides */
-	&::before {
-		content: '';
-		position: absolute;
-		inset: 0;
-		z-index: 1;
-		border-radius: inherit;
-		padding: 1px;
-		pointer-events: none;
-		background: linear-gradient(
-			light-dark(#fff, rgba(255, 255, 255, 0.36)),
-			light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08)) 30%,
-			light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.08)) 70%,
-			light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.26))
-		);
-		-webkit-mask:
-			linear-gradient(#000 0 0) content-box,
-			linear-gradient(#000 0 0);
-		-webkit-mask-composite: xor;
-		mask-composite: exclude;
 	}
 	@media (prefers-contrast: more) {
 		box-shadow:
 			0 0 0 1px var(--t2),
-			0 10px 28px -10px rgba(0, 0, 0, 0.22);
+			var(--pop-shadow);
 	}
 	/* a swipe or drag holds it: it follows the hand without easing */
 	&.held {
@@ -160,6 +138,7 @@
 @keyframes tnBnOut {
 	to {
 		opacity: 0;
+		filter: blur(2px);
 	}
 }
 
@@ -263,14 +242,10 @@
 	line-height: 17px;
 	letter-spacing: -0.003em;
 	color: var(--t1);
-	&.mono {
-		font: 12px/17px var(--mono);
-		letter-spacing: 0;
-	}
 	/* a machine line in parts (inbox.rs machine_line) keeps to one line:
 	   its longest part (the command, a path) gives way, the facts beside
 	   it (`exit 1`, `1m 24s`) stay whole */
-	&.mono:has(> span) {
+	&:has(> span) {
 		display: flex;
 		white-space: pre;
 		> span {
@@ -300,9 +275,8 @@
 	background: light-dark(rgba(255, 255, 255, 0.62), rgb(from var(--pop-bg) r g b/70%));
 	-webkit-backdrop-filter: blur(16px) saturate(1.8);
 	backdrop-filter: blur(16px) saturate(1.8);
-	box-shadow:
-		0 1px 4px light-dark(rgba(20, 24, 60, 0.22), rgba(0, 0, 0, 0.6)),
-		inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.14));
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	opacity: 0;
 	transform: scale(0.8);
 	transition:

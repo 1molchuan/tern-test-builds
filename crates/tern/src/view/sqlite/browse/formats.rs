@@ -23,7 +23,7 @@ use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_db::sqlite::{
-	Value,
+	Class, Value,
 	format::{self, Align, CondFormat},
 	ops::{Engine, Op, Reply, Ticket},
 	project::BrowseSettings,
@@ -429,17 +429,38 @@ pub fn clear(settings: &mut BrowseSettings, columns: &[usize], cells: &[(usize, 
 
 /// A new format for the filter text `filter` of a column (DB4S
 /// `addCondFormatFromFilter`): the regular text color, the next serial
-/// background for the theme, the grid font, left-aligned.
-pub fn from_filter(filter: &str, defaults: &Defaults, serial: usize) -> CondFormat {
+/// background for the theme, the grid font, aligned `align` (the column's
+/// natural alignment, [`natural_align`], so a formatted number stays
+/// right-aligned beside the unformatted ones).
+pub fn from_filter(filter: &str, defaults: &Defaults, serial: usize, align: Align) -> CondFormat {
 	CondFormat {
 		filter: filter.to_owned(),
 		fg: defaults.fg.clone(),
 		bg: format::serial_color(serial, defaults.dark).to_owned(),
 		font: defaults.font.clone(),
 		size: defaults.size,
-		align: Align::Left,
+		align,
 		..CondFormat::default()
 	}
+}
+
+/// How grid column `col` of `tab` aligns unformatted: right for numbers
+/// (by the column's affinity, else its first loaded value), left otherwise.
+pub fn natural_align(tab: &super::Tab, col: usize) -> Align {
+	let model = &tab.model;
+	let numeric = col
+		.checked_sub(model.offset())
+		.and_then(|c| model.affinity(c))
+		.map_or_else(
+			|| {
+				model
+					.row(0)
+					.and_then(|v| v.get(col))
+					.is_some_and(|v| matches!(v, Value::Integer(_) | Value::Real(_)))
+			},
+			|class| matches!(class, Class::Integer | Class::Real),
+		);
+	if numeric { Align::Right } else { Align::Left }
 }
 
 /// The grid's own look new formats start from (DB4S's settings and
@@ -948,8 +969,8 @@ mod tests {
 	fn regex_conditions_match_like_sqlite_regexp_and_invalid_ones_never() {
 		let mut s = BrowseSettings::default();
 		s.cond_formats.insert(1, vec![
-			from_filter("/^ab+c$/", &defaults(), 0),
-			from_filter("/(/", &defaults(), 1),
+			from_filter("/^ab+c$/", &defaults(), 0, Align::Left),
+			from_filter("/(/", &defaults(), 1, Align::Left),
 		]);
 		let styles = Styles::new(&s, None);
 		assert!(
@@ -970,7 +991,7 @@ mod tests {
 
 		let mut s = BrowseSettings::default();
 		s.cond_formats
-			.insert(1, vec![from_filter(">0", &defaults(), 0)]);
+			.insert(1, vec![from_filter(">0", &defaults(), 0, Align::Left)]);
 		let mut styles = Styles::new(&s, None);
 		// Past 2^53: Rust can't compare it exactly, SQLite can.
 		let big = Value::Integer(9_007_199_254_740_993);

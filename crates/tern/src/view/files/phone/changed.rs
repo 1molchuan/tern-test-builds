@@ -4,7 +4,7 @@
 //!
 //! Each section's title carries its count and Stage All / Unstage All. Rows
 //! are the folder's row anatomy with the file's folder (below the shown one)
-//! and `+13 −4` on the mono line. Swipe right stages (Unstage on the Staged
+//! and `+13 −4` on the fact line. Swipe right stages (Unstage on the Staged
 //! side); swipe left shows Discard (asks, files-browse-13) and More (the
 //! long-press menu: Stage, Discard…, Show Diff, Open, Copy Path). A tap
 //! opens the file's diff in a git block (the git slices' page). While
@@ -227,7 +227,7 @@ fn row(app: &mut Tern, group: NodeId, prefix: &str, f: &WorkingFile, staged: boo
 	app.ui.add_class(node, "fb-row");
 	app.ui.append(group, node);
 	rows::paint(&mut app.ui, node, &e, None);
-	// The mono line: the file's folder under the shown one, its lines.
+	// The fact line: the file's folder under the shown one, its lines.
 	let ui = &mut app.ui;
 	if let Some(sb) = ui.query_all(".fb-sb").ok().and_then(|all| {
 		all.into_iter()

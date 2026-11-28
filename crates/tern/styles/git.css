@@ -68,6 +68,7 @@
 		border-radius: 5px;
 		background: var(--gb-thumb);
 		box-shadow: var(--gb-thumb-shadow);
+		transform: translateX(var(--seg-x, 0%));
 		transition: transform 0.4s spring(400ms, 0.15);
 	}
 }
@@ -78,7 +79,7 @@
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 	/* the kit's small buttons, at the block's density */
 	.btn.sm {
@@ -161,7 +162,87 @@
 	}
 }
 
-/* loading, not a repository */
+/* loading: skeleton rows at the graph's 24px rhythm under the toolbar (shown after 120ms so a quick
+   read never flashes them; the path sits in the toolbar's row) */
+.gb.loading {
+	.gb-main {
+		visibility: hidden;
+	}
+	.gb-tools > * {
+		visibility: hidden;
+	}
+	.gb-state {
+		display: block;
+		top: 34px;
+		padding-top: 4px;
+		place-items: initial;
+	}
+}
+.gb-skel-path {
+	position: absolute;
+	top: -34px;
+	left: 12px;
+	right: 12px;
+	height: 34px;
+	display: flex;
+	align-items: center;
+	font-size: 12px;
+	color: var(--t3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	-stencil-ellipsis-at: path;
+}
+.gb-skel {
+	height: 24px;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 0 14px;
+	opacity: 0;
+	animation: gbSkIn 0.2s 0.12s var(--ease) forwards;
+	.sk-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		flex: none;
+		background: var(--l3);
+	}
+	.sk-bar {
+		width: 2px;
+		height: 14px;
+		flex: none;
+		margin-left: 18px;
+		border-radius: 1px;
+		background: var(--l2);
+	}
+	.sk-l,
+	.sk-dot {
+		background: linear-gradient(90deg, var(--l2), var(--l3), var(--l2));
+		background-size: 200% 100%;
+		animation: gbSk 1.6s linear infinite;
+	}
+	.sk-l {
+		height: 9px;
+		border-radius: 5px;
+		width: var(--w, 50%);
+	}
+}
+@keyframes gbSkIn {
+	to {
+		opacity: 1;
+	}
+}
+@keyframes gbSk {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+
+/* not a repository */
 .gb-state {
 	display: none;
 	position: absolute;
@@ -186,12 +267,12 @@
 	text-align: center;
 }
 .gb-card-t {
-	font-size: 13.5px;
+	font-size: 14px;
 	font-weight: 550;
 	color: var(--t1);
 }
 .gb-card-s {
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	overflow-wrap: anywhere;
 }

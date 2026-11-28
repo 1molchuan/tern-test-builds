@@ -289,7 +289,7 @@ pub fn focus(app: &mut Tern, id: u64) -> bool {
 	}
 }
 
-/// Mounts an eyebrow into `head`: `icon` and the `label` with its mono
+/// Mounts an eyebrow into `head`: `icon` and the `label` with its
 /// `tag`, then an actions group (returned, for the caller's buttons). The
 /// Changes tab's header is one too.
 pub fn eyebrow(ui: &mut Ui<Tern>, head: NodeId, icon: Icon, label: &str, tag: &str) -> NodeId {

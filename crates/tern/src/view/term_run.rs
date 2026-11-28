@@ -142,8 +142,8 @@ pub struct Confirm {
 pub enum Words {
 	/// Prose, in the chrome's face.
 	Prose(String),
-	/// A machine string, in the terminal's face.
-	Mono(String),
+	/// A machine string, set apart from the prose in tone.
+	Machine(String),
 }
 
 impl Confirm {
@@ -170,8 +170,8 @@ impl Confirm {
 
 	/// Goes on with a machine string of the message.
 	#[must_use]
-	pub fn mono(mut self, text: impl Into<String>) -> Self {
-		self.message.push(Words::Mono(text.into()));
+	pub fn machine(mut self, text: impl Into<String>) -> Self {
+		self.message.push(Words::Machine(text.into()));
 		self
 	}
 }
@@ -209,7 +209,7 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 			Words::Prose(text) => {
 				ui.append_text(s.msg, &text);
 			},
-			Words::Mono(text) => {
+			Words::Machine(text) => {
 				ui!(ui, s.msg => <span class="ta-cf-mono">{text.as_str()}</span>);
 			},
 		}
@@ -309,7 +309,7 @@ pub fn confirm_clear(app: &mut Tern, id: u64) {
 		},
 	)
 	.prose("Removes ")
-	.mono(grouped(lines))
+	.machine(grouped(lines))
 	.prose(format!(" {}", plural(lines, "line", "lines")));
 	if blocks > 0 {
 		c = c.prose(format!(
@@ -320,7 +320,7 @@ pub fn confirm_clear(app: &mut Tern, id: u64) {
 	}
 	c = c
 		.prose(format!(" from {shell} in "))
-		.mono(dir)
+		.machine(dir)
 		.prose(". Running programs keep running.");
 	confirm(app, c);
 }
@@ -729,9 +729,9 @@ fn ask_kill(app: &mut Tern, id: u64, front: Front) {
 		kill(app, id, group);
 	})
 	.prose("Ends ")
-	.mono(name)
+	.machine(name)
 	.prose(" (pid ")
-	.mono(pid.to_string())
+	.machine(pid.to_string())
 	.prose(") and everything it started at once. It can't save or clean up.");
 	confirm(app, c);
 }

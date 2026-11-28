@@ -357,8 +357,8 @@ fn mount(
 		let row = ui!(ui, r.root =>
 			<div class="sq-lt-row sq-ar-row" role="row">
 				<span ref=name class="sq-ar-name" role="rowheader"/>
-				<span ref=ty class="sq-ar-type mono">{column.ty.clone()}</span>
-				<input ref=value class="sq-in mono sq-ar-v" spellcheck="false" autocomplete="off"
+				<span ref=ty class="sq-ar-type">{column.ty.clone()}</span>
+				<input ref=value class="sq-in sq-ar-v" spellcheck="false" autocomplete="off"
 					aria-label={format!("Value of {}", column.name)}
 					on:input={move |app: &mut Tern, ev: &mut Event| {
 						let text = app.ui.input_value(ev.current).to_owned();

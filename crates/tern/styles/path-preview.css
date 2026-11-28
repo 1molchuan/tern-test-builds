@@ -5,8 +5,8 @@
    one brightens it to a solid line at once, and it dims back over .3s.
 
    Preview: holding a link blurs and dims the screen (.25s) and lifts a
-   card out of the link's rect (the spring is Rust's): the path or URL in
-   mono (dim directories, strong leaf, dim position), then a path's lines
+   card out of the link's rect (the spring is Rust's): the path or URL
+   (dim directories, strong leaf, dim position), then a path's lines
    around its line, numbered, the line tinted. Under it a glass menu whose
    44px rows unfold 30ms apart. It fades out over .16s. Reduced motion
    keeps the fades and drops the travel. */
@@ -74,7 +74,7 @@ html.tn-phone .tn-marks {
 	height: 44px;
 	padding: 0 14px;
 	box-shadow: inset 0 -1px 0 var(--l1);
-	font: 13.5px/16px var(--mono);
+	font: 13.5px/16px var(--sans);
 	white-space: nowrap;
 }
 

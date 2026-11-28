@@ -326,6 +326,10 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 		touch::haptic(app, feel);
 		let ui = &mut app.ui;
 		ui.toggle_class(press.row, "full", full);
+		// The outer action's fill springs over the strip (files.css
+		// `.fb-act.outer`).
+		ui.style(press.row)
+			.var("--v", if full { 1.0f32 } else { 0.0 });
 	}
 	press.full = full;
 	press.dx = at;
@@ -494,6 +498,7 @@ fn settle(app: &mut Tern, row: NodeId, at: f32) {
 	let ui = &mut app.ui;
 	ui.remove_class(row, "swiping");
 	ui.remove_class(row, "full");
+	ui.style(row).var("--v", 0.0f32);
 	ui.add_class(s, "settle");
 	if at == 0.0 {
 		ui.style(s).clear(P::Transform);

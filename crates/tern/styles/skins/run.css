@@ -129,7 +129,10 @@
 		bottom: 0;
 		border-radius: 999px;
 		background: var(--live);
-		transition: width 0.4s var(--out);
+		width: 100%;
+		/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+		clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+		transition: clip-path 0.4s spring(400ms, 0);
 	}
 
 	/* History: a success is the quiet ink, what went wrong carries color */

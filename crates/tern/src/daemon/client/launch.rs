@@ -102,9 +102,9 @@ pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 pub(in crate::daemon) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	#[cfg(target_os = "macos")]
 	if agent_serves(exe, socket)
-		&& !stencil_platform::agent_process(&crate::daemon::AGENT)
-			.is_ok_and(|running| running.is_some_and(|pid| crate::daemon::server::reaping(socket, pid)))
-	{
+		&& !stencil_platform::agent_process(&crate::daemon::AGENT).is_ok_and(|running| {
+			running.is_some_and(|pid| crate::daemon::server::reaping(socket, pid))
+		}) {
 		match stencil_platform::start_agent(&crate::daemon::AGENT) {
 			Ok(()) => return Ok(()),
 			Err(error @ AgentError::Unavailable) => {

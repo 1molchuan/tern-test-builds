@@ -303,27 +303,20 @@ struct Placed {
 	cols:    u16,
 }
 
-/// One row's stretch of a link's underline: where it sits in the pane body
-/// (px) and how wide it is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Seg {
-	/// Its left and top in the body (px).
-	at:    Vec2,
-	/// Its width (px).
-	width: f32,
-}
-
-/// The underline on screen.
+/// The underline on screen: the grid draws it under the link's cells
+/// ([`Grid::set_links`]), breaking around descenders.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Shown {
+	/// Its pane.
+	pane:  u64,
 	/// Its pane's `.tn-body`.
-	body: NodeId,
-	/// The underline.
-	line: NodeId,
-	/// The underline's stretch on each row of the path (body's px).
-	segs: [Seg; MAX_ROWS as usize],
-	/// Segments in use.
-	n:    u8,
+	body:  NodeId,
+	/// The pane's link layer (the hand-pointer state).
+	line:  NodeId,
+	/// The link's cells on each row it covers: (row, column, columns).
+	cells: [(u16, u16, u16); MAX_ROWS as usize],
+	/// Rows in use.
+	n:     u8,
 }
 
 /// Whether `mods` hold the link modifier (the grid's own for URLs): the
@@ -530,35 +523,30 @@ pub(super) fn open_path(
 /// exists (asking the worker when unknown); hides it otherwise.
 fn update(app: &mut Tern) {
 	let shown = find(app).and_then(|over| {
-		let Tern { ui, stage, links, session, files, .. } = app;
+		let Tern { stage, links, session, files, .. } = app;
 		match links.exists.get(links.target.host, &links.target.path) {
 			Some(Kind::File | Kind::Dir) => {
-				let grid = stage.grid(over.pane)?;
+				stage.grid(over.pane)?;
 				let t = &links.target;
 				let key = t.key?;
 				let width = u32::from(key.width);
-				let b = ui.rect(over.body);
 				let mut shown = Shown {
-					body: over.body,
-					line: over.line,
-					segs: [Seg { at: Vec2::ZERO, width: 0.0 }; MAX_ROWS as usize],
-					n:    0,
+					pane:  over.pane,
+					body:  over.body,
+					line:  over.line,
+					cells: [(0, 0, 0); MAX_ROWS as usize],
+					n:     0,
 				};
 				// One segment per row the path covers.
 				let mut at = t.start;
 				while at < t.end {
 					let (row, col) = (at / width, at % width);
 					let stop = t.end.min((row + 1) * width);
-					let r = grid.cell_rect(
-						ui,
+					shown.cells[usize::from(shown.n)] = (
 						key.row + u16::try_from(row).ok()?,
 						u16::try_from(col).ok()?,
 						u16::try_from(stop - at).ok()?,
-					)?;
-					shown.segs[usize::from(shown.n)] = Seg {
-						at:    (r.origin() - b.origin()) + Vec2::Y * (r.h * (1.0 - UNDERLINE_LIFT)),
-						width: r.w,
-					};
+					);
 					shown.n += 1;
 					at = stop;
 				}
@@ -586,7 +574,7 @@ fn update(app: &mut Tern) {
 /// Marks an in-app file target with its underline and native arrow, or
 /// takes the mark away. URLs retain the grid's own link pointer.
 fn show(app: &mut Tern, shown: Option<Shown>) {
-	let ui = &mut app.ui;
+	let Tern { ui, stage, .. } = app;
 	if let Some(old) = app.links.shown
 		&& shown.is_none_or(|s| s.line != old.line)
 		&& ui.contains(old.line)
@@ -594,28 +582,16 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 		ui.remove_class(old.line, "on");
 		ui.remove_class(old.body, "link");
 		ui.remove_attr(old.body, "title");
+		if let Some(grid) = stage.grid_mut(old.pane) {
+			grid.set_links(ui, &[]);
+		}
 	}
 	if let Some(s) = shown
 		&& app.links.shown != shown
 	{
-		// A segment per row the path covers; spares from a longer path hide.
-		while ui.children(s.line).len() < usize::from(s.n) {
-			ui!(ui, s.line => <span/>);
-		}
-		for k in 0..ui.children(s.line).len() {
-			let seg = ui.children(s.line)[k];
-			if k < usize::from(s.n) {
-				let Seg { at, width } = s.segs[k];
-				ui.set_style(
-					seg,
-					InlineStyle::new()
-						.with(P::Left, at.x)
-						.with(P::Top, at.y)
-						.with(P::Width, width),
-				);
-			} else {
-				ui.set_style(seg, "display:none");
-			}
+		// The grid underlines each row the path covers.
+		if let Some(grid) = stage.grid_mut(s.pane) {
+			grid.set_links(ui, &s.cells[..usize::from(s.n)]);
 		}
 		ui.add_class(s.line, "on");
 		ui.add_class(s.body, "link");

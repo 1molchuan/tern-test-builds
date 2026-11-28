@@ -182,7 +182,7 @@ impl Act {
 pub struct Capsule {
 	/// The change it names ("Salt Drift (Live)", "2 pragmas").
 	pub text:   String,
-	/// A mono line under it (`name · tracks · 1 unsaved`), shown when there
+	/// A line under it (`name · tracks · 1 unsaved`), shown when there
 	/// is no error.
 	pub sub:    Option<String>,
 	/// SQLite's message after a failed commit: the error tone.
@@ -208,7 +208,7 @@ impl Capsule {
 		}
 	}
 
-	/// The mono line under the text.
+	/// The line under the text.
 	#[expect(
 		clippy::should_implement_trait,
 		reason = "a builder setter for the sub line, not subtraction"

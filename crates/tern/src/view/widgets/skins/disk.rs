@@ -183,7 +183,7 @@ fn percent(share: f64) -> String {
 
 /// A fill's inline width for `share`.
 fn width(share: f64) -> String {
-	format!("width: {:.1}%", share * 100.0)
+	format!("--v: {:.3}", share.clamp(0.0, 1.0))
 }
 
 /// An SVG number, short.

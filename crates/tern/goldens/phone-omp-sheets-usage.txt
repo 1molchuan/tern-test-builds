@@ -1,4 +1,4 @@
-# Usage on an iPhone (omp-sheets-10): a large sheet, "Usage" over the mono "updated 25s ago"
+# Usage on an iPhone (omp-sheets-10): a large sheet, "Usage" over the "updated 25s ago"
 # (moved out of the toolbar, so nothing overlaps Refresh), the 40pt Overview | Details segmented
 # control with a quiet Refresh, four figures as 2×2 tiles that wrap instead of cutting ("$71.29",
 # no spark), then Quotas: each provider's name, accounts and banked resets on one line with a

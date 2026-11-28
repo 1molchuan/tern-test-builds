@@ -11,14 +11,26 @@
    it in over the long press and pops it back to its own `scale` as the
    menu opens (stencil-ui `input/hold.rs`). */
 
-html.tn-phone {
+html:is(.tn-phone, .tn-touch) {
 	/* a row, a two-line row, a control's least side (Apple's 44pt) */
 	--tp-row: 44px;
 	--tp-row-lg: 56px;
 	--tp-ctl: 44px;
-	/* a row's text and the meta line under it */
-	--tp-text: 15px;
+	/* iOS's type ladder: the bar's title, body (a row's label), a row's
+	   value or second line, footnote, caption; nothing under 11 */
+	--tp-title: 17px;
+	--tp-title-lh: 22px;
+	--tp-text: 17px;
+	--tp-text-lh: 22px;
+	--tp-sub: 15px;
+	--tp-sub-lh: 20px;
 	--tp-meta: 13px;
+	--tp-meta-lh: 18px;
+	--tp-cap: 12px;
+	--tp-cap-lh: 16px;
+	/* the one primary action per view: the accent fill, white ink */
+	--tp-primary-bg: var(--accent-fill);
+	--tp-primary-fg: #fff;
 	/* between neighbouring touch targets, and a row's parts */
 	--tp-gap: 12px;
 	/* the press tint */
@@ -49,4 +61,159 @@ html.tn-phone {
 	html.tn-phone .tp-press.tp-btn:active {
 		transform: none;
 	}
+}
+
+/* ---------- the kit's desktop components on a touch screen (html.tn-touch:
+   phone and tablet): rows a finger takes at iOS sizes, no keycaps, no
+   scrollbars. One layer here rather than per surface. */
+html.tn-touch {
+	/* shortcuts mean nothing without a keyboard */
+	.kbd,
+	.kbds {
+		display: none;
+	}
+	* {
+		scrollbar-width: none;
+	}
+	/* buttons: 44pt targets */
+	.btn {
+		min-height: 44px;
+		padding-inline: 18px;
+		border-radius: 999px;
+		font-size: 15px;
+	}
+	/* menus and popovers: iOS context menu rows */
+	body > .pop {
+		zoom: 1;
+		.mi {
+			min-height: 44px;
+			gap: 12px;
+			padding-inline: 16px;
+			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
+			letter-spacing: -0.02em;
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
+		.mi-detail {
+			font-size: 13px;
+			line-height: 18px;
+		}
+		.mi-sec {
+			min-height: 28px;
+			font-size: 13px;
+		}
+	}
+	/* the palette: list rows */
+	.cmdk {
+		/* the row's icon slot: a 20pt glyph, or a tab's 28pt Deck icon */
+		.ck-ic {
+			width: 28px;
+			height: 28px;
+			&.deck .tn-dk {
+				--dk: 28px;
+			}
+		}
+		.ck-item {
+			min-height: 44px;
+			gap: 12px;
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
+		.ck-label {
+			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
+			letter-spacing: -0.02em;
+		}
+		.ck-group {
+			font-size: 13px;
+		}
+		.ck-foot {
+			display: none;
+		}
+		.icon-btn {
+			width: 44px;
+			height: 44px;
+		}
+	}
+	/* switches a thumb flips */
+	.pf-sw {
+		min-height: 31px;
+	}
+}
+/* the tablet's tab bar (no phone shell): 44pt hit areas, drawn a little
+   smaller; the key row a centered group of caps, not stretched */
+html.tn-touch:not(.tn-phone) {
+	#tabbar .tb-in {
+		height: auto;
+		min-height: 48px;
+	}
+	#tabbar :is(.tb-row, .tb-tools .icon-btn) {
+		width: 44px;
+		height: 44px;
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+	}
+	/* rail's column draws them as labeled rows: as wide as the column, 44pt tall */
+	&.lay-rail.tabs-h #tabbar .tb-row {
+		width: auto;
+		height: auto;
+		min-height: 44px;
+	}
+	/* tabs: 36pt chips in the 48pt bar (a finger takes the bar's height),
+	   a 28pt close */
+	#tabbar :is(.tt.kit-tab, .tn-session-tab) {
+		height: 36px;
+		min-height: 36px;
+	}
+	/* the close: 36pt drawn, a 44pt hit box */
+	#tabbar .tt .tn-tx {
+		position: relative;
+		width: 36px;
+		height: 36px;
+		margin-right: -10px;
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -4px;
+		}
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
+	}
+	#tn-ph-keys {
+		grid-template-columns: repeat(8, 52px);
+		justify-content: center;
+	}
+}
+/* the phone's floor: no text under 11 */
+html.tn-phone :is(.sf-mt-lbl, .sf-mt-total, .pk-mark, .sf-text.sf-act) {
+	font-size: 11px;
+}
+/* settings rows on the phone: iOS subtitle rows (a regular 17/22 title,
+   a 13/18 subtitle under it) */
+html.tn-phone .pf.sheet.stack .pf-nav .nav-row {
+	.lbl {
+		font-size: var(--tp-text);
+		line-height: var(--tp-text-lh);
+		font-weight: 400;
+		letter-spacing: -0.02em;
+	}
+	.pf-sub {
+		font-size: var(--tp-meta);
+		line-height: var(--tp-meta-lh);
+	}
+}
+/* names, paths and values in chrome are sans (code and terminal output
+   keep mono) */
+html.tn-touch :is(.pf-val, .pf-crumb, .pf-in, .nm, .tn-ct-last, .dlg-in, .toast > span).mono {
+	font-family: var(--sans);
+	font-variant-numeric: tabular-nums;
 }

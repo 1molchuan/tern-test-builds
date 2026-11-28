@@ -12,7 +12,8 @@
 	display: none;
 	flex-direction: column;
 	min-height: 0;
-	background: light-dark(var(--raise), #0d0d0f);
+	/* one tier off the surface it docks to, same hue (terminal themes carry through) */
+	background: color-mix(in oklab, var(--tv-bg), light-dark(black, white) 3%);
 	box-shadow: inset 1px 0 0 var(--l2);
 	html.glass & {
 		background: light-dark(rgba(24, 26, 44, 0.03), rgba(255, 255, 255, 0.025));
@@ -87,7 +88,7 @@
 		font-size: 12px;
 	}
 	.gr-n {
-		font: 500 10.5px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		padding: 2px 4px;
 		border-radius: 4px;
@@ -162,7 +163,7 @@
 		white-space: nowrap;
 	}
 	.gr-src-l {
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 	}
 	.gr-src-d {
@@ -190,7 +191,7 @@
 		align-items: center;
 		gap: 5px;
 		margin-top: 6px;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		.ico {
@@ -199,9 +200,9 @@
 			color: var(--t4);
 		}
 		&.all {
-			color: var(--ok);
+			color: var(--ok-ink);
 			.ico {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 	}
@@ -234,7 +235,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
-		font: 500 10.5px var(--mono);
+		font: 500 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--accent-ink);
 		.ico {
@@ -250,7 +251,7 @@
 		gap: 6px 14px;
 		padding: 10px 12px 12px;
 		box-shadow: inset 0 1px 0 var(--l1);
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 	}
 	.gr-caps {
@@ -301,7 +302,7 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--t2);
 		white-space: nowrap;
@@ -315,7 +316,7 @@
 			color: var(--t1);
 		}
 		.tag {
-			font: 11px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t3);
 			padding: 2px 5px;
 			border-radius: 5px;
@@ -346,11 +347,16 @@
 			height: 14px;
 		}
 	}
+	/* ink at rest; --live only while it works */
 	.ki-ai-btn {
 		.ico {
-			color: var(--live);
+			color: var(--t3);
+		}
+		&:hover .ico {
+			color: var(--t1);
 		}
 		&.busy .ico {
+			color: var(--live);
 			opacity: 0.35;
 		}
 		.ki-spin {
@@ -414,9 +420,6 @@
 	}
 	.grow {
 		flex: 1;
-	}
-	.mono {
-		font-family: var(--mono);
 	}
 }
 
@@ -496,7 +499,7 @@
 		height: 20px;
 		padding: 0 7px 0 5px;
 		border-radius: 5px;
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		color: var(--t2);
 		background: var(--chip-bg);
 		max-width: 100%;
@@ -512,18 +515,21 @@
 			flex: none;
 		}
 		&.head {
-			color: var(--accent-ink);
+			color: var(--t1);
 			background: rgb(from var(--accent) r g b/10%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
 		}
+		&.head .ico {
+			color: var(--accent-ink);
+		}
 		&.branch .ico {
-			color: var(--lane-2);
+			color: light-dark(oklch(from var(--lane-2) min(l, 0.55) c h), var(--lane-2));
 		}
 		&.remote .ico {
 			color: var(--t3);
 		}
 		&.tag .ico {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&.worktree {
 			color: var(--live);
@@ -535,8 +541,8 @@
 		align-items: center;
 		gap: 6px;
 		margin-top: 6px;
-		font-size: 11.5px;
-		color: var(--ink-pen);
+		font-size: 12px;
+		color: var(--warn-ink);
 		.ico {
 			width: 12px;
 			height: 12px;
@@ -548,10 +554,10 @@
 		margin-bottom: 10px;
 	}
 	.btn.danger {
-		color: var(--bad);
+		color: var(--bad-ink);
 		&:hover {
 			background: rgb(from var(--bad) r g b/8%);
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.ki-bodybox {
@@ -564,7 +570,7 @@
 		overflow-x: hidden;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		font: 11.5px/1.6 var(--mono);
+		font: 12px/1.6 var(--sans);
 		color: var(--t2);
 		padding: 8px 10px;
 		border-radius: 8px;
@@ -583,7 +589,7 @@
 		display: none;
 		height: 20px;
 		padding: 0 2px;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--accent-ink);
 		transition: color 0.15s var(--ease);
@@ -646,7 +652,7 @@
 			min-width: 0;
 			white-space: nowrap;
 			b {
-				font-size: 12.5px;
+				font-size: 13px;
 				font-weight: 550;
 				color: var(--t1);
 				overflow: hidden;
@@ -656,7 +662,7 @@
 			}
 		}
 		.em {
-			font-size: 11.5px;
+			font-size: 12px;
 			color: var(--t3);
 			overflow: hidden;
 			text-overflow: ellipsis;
@@ -665,7 +671,7 @@
 		}
 		.when {
 			margin-top: 1px;
-			font: 11px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t3);
 			white-space: nowrap;
 			overflow: hidden;
@@ -677,7 +683,7 @@
 		align-items: center;
 		gap: 6px;
 		margin: 8px 0 0 38px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 		white-space: nowrap;
 		min-width: 0;
@@ -735,8 +741,9 @@
 		height: 20px;
 		padding: 0 6px 0 5px;
 		border-radius: 5px;
-		font: 500 11px/1 var(--mono);
-		color: var(--accent-ink);
+		font: 500 11px/1 var(--sans);
+		/* ink text on the accent tint: accent-ink at 11px misses 4.5:1 on the raised sheet */
+		color: var(--t1);
 		background: rgb(from var(--accent) r g b/8%);
 		transition:
 			background-color 0.15s var(--ease),
@@ -772,7 +779,7 @@
 			gap: 7px;
 			font-size: 12px;
 			font-weight: 550;
-			color: var(--warn);
+			color: var(--warn-ink);
 			.ico {
 				width: 13px;
 				height: 13px;
@@ -781,16 +788,16 @@
 		ul {
 			margin: 6px 0 0;
 			padding-left: 20px;
-			font: 11px/1.7 var(--mono);
+			font: 11px/1.7 var(--sans);
 			color: var(--t2);
 		}
 		li::marker {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		.sub {
 			margin-top: 4px;
 			padding-left: 20px;
-			font-size: 11.5px;
+			font-size: 12px;
 			color: var(--t2);
 		}
 	}
@@ -808,7 +815,7 @@
 		background: light-dark(var(--card), rgba(255, 255, 255, 0.035));
 		box-shadow:
 			0 0 0 1px rgb(from var(--live) r g b/22%),
-			0 10px 30px -18px rgb(from var(--live) r g b/45%);
+			0 8px 24px -8px rgb(from var(--live) r g b/30%);
 		overflow: hidden;
 	}
 	.ki-ai-head {
@@ -842,7 +849,7 @@
 		padding: 8px 10px 10px;
 	}
 	.ki-ai .md {
-		font-size: 12.5px;
+		font-size: 13px;
 		line-height: 1.55;
 		color: var(--t2);
 		p {
@@ -865,7 +872,7 @@
 			margin: 0 0 3px;
 		}
 		code {
-			font-size: 0.84em;
+			font-size: 11px;
 		}
 		pre {
 			font-size: 11px;
@@ -912,7 +919,7 @@
 .gb-inspector {
 	.ki-ai-msg {
 		.sum {
-			font-size: 12.5px;
+			font-size: 13px;
 			font-weight: 550;
 			line-height: 1.4;
 			color: var(--t1);
@@ -921,7 +928,7 @@
 			margin: 6px 0 0;
 			white-space: pre-wrap;
 			overflow-wrap: anywhere;
-			font: 11.5px/1.6 var(--mono);
+			font: 12px/1.6 var(--sans);
 			color: var(--t2);
 			max-height: 220px;
 			overflow-y: auto;
@@ -947,7 +954,7 @@
 		gap: 7px;
 		font-size: 12px;
 		line-height: 1.5;
-		color: var(--bad);
+		color: var(--bad-ink);
 		overflow-wrap: anywhere;
 		.ico {
 			width: 13px;
@@ -976,12 +983,12 @@
 	}
 	.ki-ftitle,
 	.ki-gtitle {
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 550;
 		color: var(--t1);
 	}
 	.ki-fn {
-		font: 500 10.5px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		color: var(--t3);
 		padding: 3px 5px;
 		border-radius: 4px;
@@ -996,11 +1003,11 @@
 	.ki-counts {
 		display: flex;
 		flex-wrap: wrap;
-		/* sans labels beside mono numbers: one baseline */
+		/* labels beside their numbers: one baseline */
 		align-items: baseline;
 		gap: 4px 6px;
 		margin-top: 4px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 		.sep {
 			color: var(--t4);
@@ -1008,24 +1015,25 @@
 	}
 	.ki-kind {
 		b {
-			font: 500 11.5px var(--mono);
+			font: 500 12px var(--sans);
+			font-variant-numeric: tabular-nums;
 		}
 		&.modified b {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&.added b,
 		&.untracked b {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&.deleted b {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.renamed b,
 		&.copied b {
 			color: var(--accent-ink);
 		}
 		&.conflicted b {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&.typechange b {
 			color: var(--live);
@@ -1061,13 +1069,13 @@
 		display: inline-flex;
 		gap: 6px;
 		/* the size, gap and figures of the rows' own counts under it, so the columns line up */
-		font: 500 10.5px var(--mono);
+		font: 500 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		.a {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		.d {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 }
@@ -1091,7 +1099,7 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--t3);
 		transition:
@@ -1147,7 +1155,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-weight: 500;
 	color: var(--t2);
 	transition:
@@ -1234,7 +1242,7 @@
 		/* the trailing counts end on the section's own (its 12px padding less the list's margin) */
 		padding: 0 6px 0 10px;
 		border-radius: 6px;
-		font-size: 12.5px;
+		font-size: 13px;
 		color: var(--t1);
 		cursor: default;
 		white-space: nowrap;
@@ -1283,7 +1291,7 @@
 			}
 		}
 		&.conflict .ki-name {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 	.ki-list {
@@ -1305,20 +1313,20 @@
 		flex: none;
 		display: grid;
 		place-items: center;
-		font: 600 10px/1 var(--mono);
+		font: 600 10px/1 var(--sans);
 		color: var(--t3);
 		background: var(--l1);
 		&.modified {
-			color: var(--warn);
+			color: var(--warn-ink);
 			background: rgb(from var(--warn) r g b/12%);
 		}
 		&.added,
 		&.untracked {
-			color: var(--ok);
+			color: var(--ok-ink);
 			background: rgb(from var(--ok) r g b/12%);
 		}
 		&.deleted {
-			color: var(--bad);
+			color: var(--bad-ink);
 			background: rgb(from var(--bad) r g b/11%);
 		}
 		&.renamed,
@@ -1382,13 +1390,13 @@
 		flex: none;
 		display: inline-flex;
 		gap: 6px;
-		font: 500 10.5px var(--mono);
+		font: 500 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		.a {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		.d {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.bin {
 			color: var(--t4);
@@ -1424,7 +1432,7 @@
 	}
 	.ki-count {
 		margin-left: auto;
-		font: 10.5px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 		font-weight: 400;
@@ -1499,7 +1507,7 @@
 			justify-content: center;
 			color: var(--t3);
 			&:hover {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 	}
@@ -1515,13 +1523,13 @@
 		align-items: center;
 		gap: 7px;
 		margin-top: 4px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
-		.mono {
+		/* the range's span of SHAs */
+		> span:first-child {
 			color: var(--t2);
-			font-size: 11px;
 		}
 		.dot {
 			color: var(--t4);
@@ -1568,7 +1576,7 @@
 			color: var(--t1);
 		}
 		.h {
-			font: 10.5px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t3);
 			flex: none;
 		}
@@ -1608,7 +1616,7 @@
 		.btn.sm {
 			height: 22px;
 			padding: 0 8px;
-			font-size: 11.5px;
+			font-size: 12px;
 			gap: 5px;
 			border-radius: 6px;
 			.ico {
@@ -1641,7 +1649,7 @@
 			border-radius: 50%;
 			display: grid;
 			place-items: center;
-			color: var(--ok);
+			color: var(--ok-ink);
 			background: radial-gradient(
 				circle,
 				rgb(from var(--ok) r g b/12%),
@@ -1658,7 +1666,7 @@
 		}
 		.t {
 			margin-top: 14px;
-			font-size: 13.5px;
+			font-size: 14px;
 			font-weight: 550;
 			letter-spacing: -0.01em;
 			color: var(--t1);
@@ -1742,7 +1750,7 @@
 	}
 	.ki-count72 {
 		flex: none;
-		font: 500 10.5px/34px var(--mono);
+		font: 500 11px/34px var(--sans);
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
 		pointer-events: none;
@@ -1750,7 +1758,7 @@
 			display: none;
 		}
 		&.warn {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.ki-cm-note {
@@ -1771,11 +1779,11 @@
 			gap: 6px;
 			line-height: 1.4;
 			&.warn {
-				color: var(--warn);
+				color: var(--warn-ink);
 			}
 		}
 		&.err {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.ico {
 			width: 12px;
@@ -1937,7 +1945,7 @@
 /* AI staging: the Unstaged header's action and the progress / outcome banner */
 .ki-wip {
 	.ki-aistage .ico {
-		color: var(--accent);
+		color: var(--t2);
 	}
 	.ki-ai {
 		display: flex;
@@ -1988,7 +1996,7 @@
 		}
 		.sub {
 			margin-top: 2px;
-			font-size: 11.5px;
+			font-size: 12px;
 			line-height: 1.4;
 			color: var(--t2);
 		}
@@ -2003,14 +2011,14 @@
 			background: rgb(from var(--ok) r g b/6%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/22%);
 			.ki-ai-ic {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 		&.err {
 			background: rgb(from var(--bad) r g b/6%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
 			.ki-ai-ic {
-				color: var(--bad);
+				color: var(--bad-ink);
 			}
 		}
 	}

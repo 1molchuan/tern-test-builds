@@ -1,4 +1,4 @@
-# Chat actions on an iPhone, the image viewer: a tap on the first of the two screenshots a read tool returned opens it full screen: ‹ Chat, its name over a mono `1 of 2 · PNG · 1170 × 2532`, round ‹ › at the sides and the glass bar of Fit (pressed), 100%, Copy and Share… (no Diagram | Source: a picture has no source). › steps to the second (`2 of 2`); a finger pulling the fitted picture down moves it 1:1 as the page fades and the chrome steps aside; let go there, it settles back; pulled further and let go, the viewer closes onto the chat.
+# Chat actions on an iPhone, the image viewer: a tap on the first of the two screenshots a read tool returned opens it full screen: ‹ Chat, its name over a `1 of 2 · PNG · 1170 × 2532`, round ‹ › at the sides and the glass bar of Fit (pressed), 100%, Copy and Share… (no Diagram | Source: a picture has no source). › steps to the second (`2 of 2`); a finger pulling the fitted picture down moves it 1:1 as the page fades and the chrome steps aside; let go there, it settles back; pulled further and let go, the viewer closes onto the chat.
 size 390 844 3
 phone
 home-indicator 34

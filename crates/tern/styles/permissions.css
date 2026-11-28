@@ -34,9 +34,7 @@
 		letter-spacing: -0.003em;
 		color: var(--t1);
 		background: var(--card);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 1px 2px rgb(0 0 0/6%);
+		box-shadow: var(--card-shadow);
 		cursor: grab;
 		transition:
 			box-shadow 0.15s var(--ease),
@@ -52,9 +50,7 @@
 			}
 		}
 		&:hover {
-			box-shadow:
-				0 0 0 1px var(--l3),
-				0 3px 8px -2px rgb(0 0 0/12%);
+			box-shadow: var(--lift-shadow);
 			transition:
 				box-shadow 0s,
 				transform 0.3s var(--out);
@@ -80,8 +76,10 @@
 		display: flex;
 		flex-direction: column;
 	}
+	/* a fixed actions column, so every row's text wraps to one measure */
 	.tn-perm-row {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 150px;
 		align-items: flex-start;
 		gap: 16px;
 		padding: 12px 0;
@@ -116,20 +114,23 @@
 	}
 	.tn-perm-why {
 		margin: 0;
-		font-size: 12.5px;
+		font-size: 13px;
 		line-height: 18px;
 		letter-spacing: -0.003em;
 		color: var(--t2);
+		text-wrap: balance;
 	}
 	.tn-perm-how {
 		margin: 0;
+		text-wrap: balance;
 		font-size: 12px;
 		line-height: 17px;
 		color: var(--t3);
 	}
 	.tn-perm-acts {
-		flex: none;
 		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		align-items: center;
 		gap: 6px;
 	}
@@ -150,11 +151,11 @@
 		font-size: 11px;
 		font-weight: 500;
 		white-space: nowrap;
-		color: var(--tc);
-		background: rgb(from var(--tc) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
+		color: var(--warn-ink, var(--tc));
+		background: rgb(from var(--tc) r g b/12%);
 		&.on {
 			--tc: var(--ok);
+			color: var(--ok-ink, var(--tc));
 		}
 	}
 	.tn-perm-dot {

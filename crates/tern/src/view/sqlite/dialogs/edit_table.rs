@@ -1017,7 +1017,6 @@ fn mount_body(
 	let name_row = form::row(ui, left, "Name");
 	let name = Component::mount(
 		TextField::<Tern>::default()
-			.mono(true)
 			.value(model.table.name.clone())
 			.placeholder("table name")
 			.on_input(move |app: &mut Tern, v: &str| set_table_name(app, id, v)),
@@ -1091,7 +1090,6 @@ fn mount_body(
 		Select::<Tern, String>::default()
 			.options(conflicts)
 			.value(current)
-			.mono(true)
 			.on_change(move |app: &mut Tern, c: &String| {
 				let c = Conflict::parse(c);
 				update(app, id, move |d| d.model.set_conflict(c));
@@ -1335,7 +1333,6 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 							.collect(),
 					)
 					.value(strict_type(&f.ty))
-					.mono(true)
 					.sm(true)
 					.on_change(move |app: &mut Tern, t: &String| set_text(app, id, i, Text::Type, t)),
 				ui,
@@ -1350,7 +1347,6 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 				Combo::<Tern>::default()
 					.value(f.ty.clone())
 					.suggestions(types)
-					.mono(true)
 					.sm(true)
 					.placeholder("none")
 					.on_change(move |app: &mut Tern, t: &str| set_text(app, id, i, Text::Type, t)),
@@ -1399,7 +1395,6 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			Select::<Tern, String>::default()
 				.options(options)
 				.value(current)
-				.mono(true)
 				.sm(true)
 				.on_change(move |app: &mut Tern, c: &String| set_text(app, id, i, Text::Collation, c)),
 			ui,
@@ -1434,7 +1429,7 @@ fn text_input(
 ) {
 	let key = format!("f{i}.{what:?}");
 	let input = ui!(ui, row =>
-		<input class="sq-in mono" data-k={key} spellcheck="false" autocomplete="off"
+		<input class="sq-in" data-k={key} spellcheck="false" autocomplete="off"
 			placeholder={placeholder.to_owned()} aria-label={format!("{what:?}")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) {
@@ -1451,6 +1446,7 @@ fn text_input(
 			on:focus={move |app: &mut Tern, _| select_quiet(app, id, i)}/>
 	)
 	.root;
+	ui.toggle_class(input, "mono", matches!(what, Text::Default | Text::Check));
 	ui.set_input_value(input, value);
 }
 
@@ -1618,7 +1614,7 @@ fn columns_pick(
 /// A constraint's name input.
 fn name_input(ui: &mut Ui<Tern>, id: u64, row: NodeId, ci: usize, name: &str, key: String) {
 	let input = ui!(ui, row =>
-		<input class="sq-in mono" data-k={key} spellcheck="false" placeholder="unnamed" aria-label="Constraint name"
+		<input class="sq-in" data-k={key} spellcheck="false" placeholder="unnamed" aria-label="Constraint name"
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) {
 					let v = app.ui.input_value(ev.current).to_owned();

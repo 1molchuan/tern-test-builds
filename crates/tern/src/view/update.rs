@@ -448,7 +448,7 @@ pub fn section(app: &mut Tern) {
 		app,
 		sec,
 		&format!("Tern {}", crate::this_build()),
-		"New builds come from build.stencil.so. Restart to Update installs one at once.",
+		"New builds come from build.stencil.so. Restart to update installs one at once.",
 	);
 	let ui = &mut app.ui;
 	let button =
@@ -458,8 +458,8 @@ pub fn section(app: &mut Tern) {
 		sec,
 		"Update automatically",
 		"Check every hour, download new builds in the background and install them when you quit. \
-		 Off, Tern checks only when you choose Check for Updates, and a downloaded build installs \
-		 only when you choose Restart to Update.",
+		 Off, Tern checks only when you choose Check for updates, and a downloaded build installs \
+		 only when you choose Restart to update.",
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
 	);
@@ -506,12 +506,37 @@ fn sync_rows(app: &mut Tern) {
 	ui.toggle_class(line, "warn", tone == "warn");
 	Component::<Tern>::mount(icon, ui, line);
 	ui!(ui, line => <span class="tn-up-say">{words}</span>);
+	// A download or its preparation shows its progress as a meter; while the
+	// updater works, the button itself is the busy indicator.
+	// The busy label names the operation under way.
+	let (progress, busy) = match &app.desktop.update.status {
+		Some(Status::Downloading { received: done, total, .. }) => {
+			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
+			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
+			(fraction, Some("Downloading…"))
+		},
+		Some(Status::Preparing { done, total, .. }) => {
+			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
+			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
+			(fraction, Some("Preparing…"))
+		},
+		Some(Status::Checking) => (None, Some("Checking…")),
+		_ => (None, None),
+	};
+	if let Some(fraction) = progress {
+		let _ = Component::<Tern>::mount(stencil_kit::Meter::new("Download", fraction), ui, line);
+	}
 	let (icon, label) = if restart {
-		(Icon::Download, "Restart to Update")
+		(Icon::Download, "Restart to update")
+	} else if let Some(label) = busy {
+		(Icon::Fetch, label)
 	} else {
-		(Icon::Fetch, "Check for Updates")
+		(Icon::Fetch, "Check for updates")
 	};
 	ui.clear_children(button);
+	let busy = busy.is_some() && !restart;
+	ui.toggle_class(button, "busy", busy);
+	ui.set_attr(button, "disabled", busy);
 	Component::<Tern>::mount(icon, ui, button);
 	ui.append_text(button, label);
 	app.desktop.update.rows = Some(Rows { line, button, shown: Some(key) });

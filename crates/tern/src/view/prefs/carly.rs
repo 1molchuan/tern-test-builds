@@ -181,7 +181,7 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 				}}</span>
 			</div>
 			<div class="tn-ct-meta">{line}</div>
-			<div ref=last class="tn-ct-meta mono"/>
+			<div ref=last class="tn-ct-meta"/>
 			<div ref=acts class="tn-ct-acts"/>
 			<div ref=details/>
 		</li>
@@ -254,7 +254,7 @@ fn phone_card(app: &mut Tern, list: NodeId, row: &TaskRow, line: &str, expanded:
 						app.render();
 					}}><i class="knob"/></button>
 			</div>
-			<div ref=last class="tn-ct-last mono"/>
+			<div ref=last class="tn-ct-last"/>
 			<div class="tn-ct-acts">
 				<button class="tn-ct-run tp-press tp-btn" title="Run this task now"
 					on:click={move |app: &mut Tern, _| {

@@ -29,10 +29,8 @@ html.tn-phone {
 			border: 0;
 			background: var(--modal-bg);
 			backdrop-filter: var(--modal-filter);
-			box-shadow:
-				0 0 0 1px var(--l2),
-				0 12px 32px -10px rgba(0, 0, 0, 0.45),
-				inset 0 1px 0 var(--glass-hi);
+			box-shadow: var(--ph-bar-shadow);
+			-stencil-rim: var(--rim);
 			/* the desktop's location, history, facts and ⋯ */
 			.ed-nav,
 			.ed-loc,
@@ -91,7 +89,7 @@ html.tn-phone {
 			height: 32px;
 			padding: 0 12px;
 			border-radius: 16px;
-			font: 500 13px/1 var(--mono);
+			font: 500 13px/1 var(--sans);
 		}
 		/* the mode switch: words, a thumb's height */
 		.mode-seg {
@@ -196,13 +194,15 @@ html.tn-phone {
 				color: var(--t4);
 			}
 		}
+		/* iOS's bar Done: the bold accent word, a 44pt target, no fill */
 		.fp-done {
-			height: 36px;
-			padding: 0 16px;
-			border-radius: 18px;
-			font: 550 15px/1 var(--sans);
-			color: #0b0b0d;
-			background-color: #f4f4f5;
+			height: var(--tp-ctl);
+			padding: 0 10px;
+			border-radius: 22px;
+			font: 600 var(--tp-title)/var(--tp-title-lh) var(--sans);
+			letter-spacing: -0.02em;
+			color: var(--accent-ink);
+			background-color: transparent;
 		}
 		[hidden] {
 			display: none;
@@ -211,13 +211,13 @@ html.tn-phone {
 	/* the title's line: the save state's tone */
 	#tn-ph-top .ph-sub {
 		&[data-tone='warn'] {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		&[data-tone='ok'] {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&[data-tone='bad'] {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 
@@ -235,7 +235,8 @@ html.tn-phone {
 			background-color: var(--l1);
 		}
 		.fp-jump-h {
-			font: 500 15px/1 var(--mono);
+			font: 500 15px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.fp-jump-in {
@@ -262,7 +263,7 @@ html.tn-phone {
 			height: 36px;
 			padding: 0 12px;
 			border-radius: 10px;
-			font: 500 13px/1 var(--mono);
+			font: 500 13px/1 var(--sans);
 			color: var(--t2);
 			background-color: var(--l1);
 			.ico {
@@ -274,7 +275,7 @@ html.tn-phone {
 			.fp-sym-k {
 				width: 52px;
 				flex: none;
-				font: 400 12px/1 var(--mono);
+				font: 400 12px/1 var(--sans);
 				color: var(--t3);
 			}
 			.ps-val {

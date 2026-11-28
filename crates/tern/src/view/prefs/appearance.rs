@@ -112,12 +112,14 @@ pub fn build(app: &mut Tern) {
 	let sec = if phone {
 		phone_head(app)
 	} else {
+		// Light, dark or the system's sits with the themes; the fonts and the
+		// text's rendering follow under Text (as on the phone), so no heading
+		// repeats the page's.
 		let sec = section(app, "Theme");
+		appearance(app, sec);
 		gallery(app, sec);
 		follow(app, sec);
-		let sec = section(app, "Appearance");
-		appearance(app, sec);
-		sec
+		section(app, "Text")
 	};
 	font(app, sec);
 	stepper(
@@ -139,7 +141,7 @@ pub fn build(app: &mut Tern) {
 		app,
 		sec,
 		"Code font",
-		"Monospace text outside the grid: editors, blocks and labels. Empty: editors follow Font, \
+		"Monospace text outside the grid: editors and code in blocks. Empty: editors follow Font, \
 		 the rest use the built-in Ioskeley Mono Term.",
 		"Ioskeley Mono Term",
 		|s| s.code_font.clone(),
@@ -197,6 +199,23 @@ pub fn build(app: &mut Tern) {
 		&[(ReduceMotion::System, "System"), (ReduceMotion::On, "On"), (ReduceMotion::Off, "Off")],
 		|s| s.reduce_motion,
 		|s, v| s.reduce_motion = v,
+	);
+	switch(
+		app,
+		sec,
+		"Bell ripple",
+		"A bell also sends a ripple through the terminal from its cursor. Off, the pane's edge \
+		 flashes.",
+		|s| s.bell_ripple,
+		|s, v| s.bell_ripple = v,
+	);
+	switch(
+		app,
+		sec,
+		"CRT power-off",
+		"Closing the window's session switches it off like an old tube. Off, it fades.",
+		|s| s.crt_power_off,
+		|s, v| s.crt_power_off = v,
 	);
 
 	cursor(app, phone);
@@ -334,9 +353,9 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 		app,
 		sec,
 		"Slide between tabs",
-		"In Tiles, tabs sit side by side on an endless strip: switching slides the next one in from \
-		 the side it lies on, past the last tab back to the first. Off, tabs swap at once. Respects \
-		 Reduce Motion.",
+		"In Tiles, tabs sit side by side on an endless strip: a three-finger swipe slides the next \
+		 one in from the side it lies on, past the last tab back to the first. Clicks and keys \
+		 always switch at once. Off, swipes swap at once too. Respects Reduce Motion.",
 		|s| s.tab_slide,
 		|s, v| s.tab_slide = v,
 	);
@@ -1190,8 +1209,15 @@ fn show(app: &mut Tern, index: Option<usize>, fade: bool) {
 	for (tile, i) in tiles(app) {
 		let sel = Some(i) == index;
 		app.ui.toggle_class(tile, "sel", sel);
+		// A tile out of view scrolls to the gallery's top edge, so the rows
+		// shown are whole ones; aligned at the bottom, a sliver of the row
+		// above stayed at the top edge.
 		if sel {
-			app.ui.scroll_into_view(tile, ScrollBlock::Nearest);
+			let (r, grid) = (app.ui.rect(tile), app.ui.parent(tile).map(|g| app.ui.rect(g)));
+			let shown = grid.is_some_and(|g| r.y >= g.y && r.y + r.h <= g.y + g.h);
+			if !shown {
+				app.ui.scroll_into_view(tile, ScrollBlock::Start);
+			}
 		}
 	}
 	app.show_theme(fade);
@@ -1370,7 +1396,13 @@ fn segment_icons(app: &mut Tern, ctl: NodeId) {
 		return;
 	};
 	ui.add_class(seg, "ph-ap-seg");
-	for (i, button) in ui.children(seg).to_vec().into_iter().enumerate() {
+	let buttons: Vec<NodeId> = ui
+		.children(seg)
+		.iter()
+		.copied()
+		.filter(|&child| !ui.has_class(child, "mthumb"))
+		.collect();
+	for (i, button) in buttons.into_iter().enumerate() {
 		let icon = match i {
 			0 => ui!(ui, button => <i:monitor/>).root,
 			1 => ui!(ui, button => <i:sun/>).root,
@@ -1866,7 +1898,6 @@ mod tests {
 			.take(3)
 			.collect();
 		assert!(sweep.len() > 1, "tiles of the window's appearance show");
-		let root = app.ui.root();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		for (tile, index) in sweep {
 			app.wakes.screens_stale = true;
@@ -1877,7 +1908,11 @@ mod tests {
 			let variant = app.session.themes.get(index).map(|t| t.variant);
 			assert_eq!(app.tint, variant, "the window shows the tile's colors");
 			assert!(app.wakes.screens_stale, "the preview rendered no view");
-			assert!(!app.ui.has_class(root, "tn-retint"), "the sweep fades nothing");
+			assert!(
+				!stencil_effects::screen::capture_pending(&app.ui)
+					&& stencil_effects::screen::playing(&app.ui).is_none(),
+				"the sweep fades nothing"
+			);
 		}
 	}
 

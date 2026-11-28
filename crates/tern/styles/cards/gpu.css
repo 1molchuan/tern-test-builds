@@ -5,7 +5,7 @@
    .wgc-gpu-stats   the hero's average and peak
    .wgc-gpu-chart   the load's last samples, gridded, with its time axis
    .wgc-gpu-facts   memory, renderer, driver rows (.wgc-gpu-cpu warns)
-   .wgc-gpu-apps    the apps using it: name, a share bar, mono percent
+   .wgc-gpu-apps    the apps using it: name, a share bar, tabular percent
    .wgc-gpu-off     a part with nothing to show */
 
 .wgc[data-widget='gpu'] {

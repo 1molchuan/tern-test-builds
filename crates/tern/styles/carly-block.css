@@ -30,7 +30,7 @@
 	--cb-measure: min(76%, 560px);
 	/* The contact card's and the field's heights: the transcript's ends
 	   clear them. */
-	--cb-top: 100px;
+	--cb-top: 116px;
 	--cb-bottom: 70px;
 	position: relative;
 	flex: 1;
@@ -65,40 +65,25 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding: 10px 0 24px;
+		padding: 10px 0 30px;
 		pointer-events: none;
 
-		/* The scroll edge, two layers ending 12px under the tag (half the
-		   card's foot): what passes under the card blurs, and sinks into
-		   the page down to the last line of her tag, so no line reads
-		   through her name. Both run out to nothing at that edge. The blur
-		   lets go first, its mask most of the way down by the tag's foot,
-		   where the page color still covers: a bubble crossing the edge
-		   comes out crisp and never wears a halo of its own color. Page
-		   color and a blur of the page: over the bare page (the transcript
-		   at its top) they show nothing. */
-		&::before,
-		&::after {
+		/* Messages' top band: one full-width glass strip over the
+		   transcript's top, her orb and name centered in it. What passes
+		   under it blurs past recognition (30px) and sinks into the page,
+		   and the strip fades out over its last 40%, so a bubble leaving it
+		   comes out crisp. Over the bare page (the transcript at its top)
+		   it shows nothing. */
+		&::before {
 			content: '';
 			position: absolute;
-			inset: 0 0 12px;
+			inset: 0;
 			z-index: -1;
-		}
-
-		&::before {
-			-webkit-backdrop-filter: blur(8px);
-			backdrop-filter: blur(8px);
-			-webkit-mask-image: linear-gradient(to bottom, #000 72%, rgb(0 0 0/30%) 88%, transparent);
-			mask-image: linear-gradient(to bottom, #000 72%, rgb(0 0 0/30%) 88%, transparent);
-		}
-
-		&::after {
-			background: linear-gradient(
-				to bottom,
-				var(--tv-bg) 45%,
-				rgb(from var(--tv-bg) r g b/80%) 82%,
-				rgb(from var(--tv-bg) r g b/0%)
-			);
+			background: rgb(from var(--tv-bg) r g b/86%);
+			-webkit-backdrop-filter: blur(30px) saturate(180%);
+			backdrop-filter: blur(30px) saturate(180%);
+			-webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent);
+			mask-image: linear-gradient(to bottom, #000 80%, transparent);
 		}
 	}
 
@@ -115,7 +100,7 @@
 			radial-gradient(circle, rgb(139, 92, 246), rgb(88, 64, 196));
 		box-shadow:
 			inset 0 0 0 1px light-dark(rgba(24, 26, 44, 0.1), var(--white-alpha-16)),
-			0 6px 16px -6px rgba(80, 60, 200, 0.55);
+			0 4px 12px -4px rgb(0 0 0/22%);
 
 		/* Her glyph's orbits, slow. */
 		.cy-blob {
@@ -142,30 +127,13 @@
 		}
 	}
 
+	/* Her name and line, set in the band itself: no card of their own. */
 	.cb-tag {
 		position: relative;
-		isolation: isolate;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		padding: 9px 14px 6px;
-		border-radius: 14px;
-		background: light-dark(var(--white-alpha-5), var(--white-alpha-08));
-		-webkit-backdrop-filter: analytic-lens(10px, -8px -9px -11px, 1.5px) saturate(1.6)
-			brightness(1.04);
-		backdrop-filter: analytic-lens(10px, -8px -9px -11px, 1.5px) saturate(1.6) brightness(1.04);
-		box-shadow:
-			0 1px 1px var(--carly-glass-shadow),
-			0 10px 24px -12px rgba(20, 24, 60, 0.3);
-
-		[data-theme='dark'] & {
-			-webkit-backdrop-filter: analytic-lens(10px, -8px -9px -11px, 1.5px) saturate(1.3)
-				brightness(0.92);
-			backdrop-filter: analytic-lens(10px, -8px -9px -11px, 1.5px) saturate(1.3) brightness(0.92);
-			box-shadow:
-				0 1px 1px var(--black-alpha-4),
-				0 12px 28px -14px rgba(0, 0, 0, 0.7);
-		}
+		padding: 9px 14px 0;
 	}
 
 	.cb-name {
@@ -183,7 +151,6 @@
 	}
 
 	/* The edge of glass catches the light: a top-lit ring and a sheen. */
-	.cb-tag,
 	.cb-field {
 		&::before {
 			content: '';
@@ -688,8 +655,7 @@
 		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
 		box-shadow: inset 0 0 0 1px
 			light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
-		font: 11.5px/1.45 var(--mono);
-		letter-spacing: 0;
+		font: 11.5px/1.45 var(--sans);
 		color: var(--bad);
 		overflow-wrap: anywhere;
 		user-select: text;
@@ -844,7 +810,8 @@
 		box-shadow:
 			0 0 0 1px var(--cb-line),
 			0 1px 1px var(--carly-glass-shadow),
-			0 12px 30px -14px rgba(20, 24, 60, 0.34);
+			0 6px 16px rgb(0 0 0/10%),
+			0 24px 56px -18px rgb(0 0 0/22%);
 		transition: box-shadow 0.15s var(--ease);
 
 		[data-theme='dark'] & {
@@ -854,7 +821,8 @@
 			box-shadow:
 				0 0 0 1px var(--cb-line),
 				0 1px 1px var(--black-alpha-4),
-				0 14px 32px -14px var(--black-alpha-75);
+				0 6px 16px var(--black-alpha-25),
+				0 24px 56px -18px rgb(0 0 0/60%);
 		}
 
 		&:focus-within {
@@ -882,7 +850,10 @@
 	.cb-input {
 		flex: 1;
 		min-width: 0;
-		height: calc(var(--cb-lines, 1) * 20px);
+		/* one line, growing to eight before it scrolls */
+		field-sizing: content;
+		min-height: 20px;
+		max-height: 160px;
 		margin: 0;
 		padding: 0;
 		border: 0;
@@ -1120,7 +1091,6 @@
 		display: none;
 	}
 }
-
 
 @keyframes cbDot {
 	0%,

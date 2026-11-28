@@ -1,5 +1,5 @@
 # A nested subagent on an iPhone (LedgerScan, which CreditAudit spawned, done): Back names the parent
-# in mono (`‹ CreditAudit`), the title pill says `idle` and its model, and the folded composer says who
+# in Geist (`‹ CreditAudit`), the title pill says `idle` and its model, and the folded composer says who
 # a message goes to (`Message LedgerScan`), nothing over it. Two levels down, holding the composer
 # lists Main first, one tap back to the main session, then the agents to jump to.
 size 390 844 3

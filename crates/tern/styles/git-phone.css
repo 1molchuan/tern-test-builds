@@ -13,8 +13,8 @@ html.tn-phone {
 	--kp-bg: var(--tv-bg);
 	--kp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 33, 41, 0.86));
 	--kp-face: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
-	--kp-white: light-dark(#111113, #f2f3f6);
-	--kp-white-ink: light-dark(#fff, #0b0c10);
+	--kp-white: var(--tp-primary-bg);
+	--kp-white-ink: var(--tp-primary-fg);
 
 	/* ---------- pages: Changes (the inspector) over the history, the diff over both */
 	.gb-center {
@@ -166,12 +166,12 @@ html.tn-phone {
 		}
 		.ki-counts {
 			margin-top: 6px;
-			font-size: 12.5px;
+			font-size: 13px;
 			.ki-kind b {
-				font-size: 12.5px;
+				font-size: 13px;
 			}
 			.ki-lines {
-				font-size: 12.5px;
+				font-size: 13px;
 			}
 		}
 		.ki-none {
@@ -251,15 +251,16 @@ html.tn-phone {
 				min-width: 0;
 				overflow: hidden;
 				text-overflow: ellipsis;
-				font-size: 12.5px;
+				font-size: 13px;
 			}
 			.ki-stat {
 				margin-left: auto;
 				flex: none;
-				font: 500 12.5px var(--mono);
+				font: 500 13px var(--sans);
+				font-variant-numeric: tabular-nums;
 			}
 			.kp-dir {
-				font: 400 12.5px/16px var(--mono);
+				font: 400 13px/16px var(--sans);
 				color: var(--t3);
 				white-space: nowrap;
 				overflow: hidden;
@@ -292,12 +293,12 @@ html.tn-phone {
 			}
 			.ki-name {
 				flex: 1;
-				font-family: var(--mono);
 				font-size: 14px;
 			}
 			.ki-count {
 				flex: none;
-				font: 400 12.5px var(--mono);
+				font: 400 13px var(--sans);
+				font-variant-numeric: tabular-nums;
 				color: var(--t3);
 			}
 		}
@@ -322,7 +323,7 @@ html.tn-phone {
 				}
 			}
 			&.un .kp-sc {
-				color: var(--ok);
+				color: var(--ok-ink);
 				background: rgb(from var(--ok) r g b/12%);
 				box-shadow: inset 0 0 0 1.5px rgb(from var(--ok) r g b/45%);
 			}
@@ -389,7 +390,7 @@ html.tn-phone {
 			display: grid;
 			place-items: center;
 			border-radius: 32px;
-			color: var(--ok);
+			color: var(--ok-ink);
 			background: rgb(from var(--ok) r g b/10%);
 			box-shadow: 0 0 0 8px rgb(from var(--ok) r g b/5%);
 			.ico {
@@ -449,7 +450,7 @@ html.tn-phone {
 		font: 500 15px/1 var(--sans);
 		color: var(--t2);
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 	}
 
@@ -497,7 +498,7 @@ html.tn-phone {
 			}
 			.ki-cm-note {
 				padding: 0 14px 6px;
-				font-size: 12.5px;
+				font-size: 13px;
 			}
 			.ki-cm-act {
 				flex-wrap: nowrap;
@@ -578,11 +579,12 @@ html.tn-phone {
 			justify-content: space-between;
 			gap: 12px;
 			padding: 0 18px 6px;
-			font: 400 11.5px/14px var(--mono);
+			font: 400 12px/14px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			white-space: nowrap;
 			.st.on {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 			.am {
 				overflow: hidden;
@@ -591,7 +593,7 @@ html.tn-phone {
 					color: var(--accent-ink);
 				}
 				&.warn {
-					color: var(--warn);
+					color: var(--warn-ink);
 				}
 			}
 		}
@@ -721,7 +723,8 @@ html.tn-phone {
 		.kp-dstat {
 			display: inline-flex;
 			gap: 6px;
-			font: 500 13px var(--mono);
+			font: 500 13px var(--sans);
+			font-variant-numeric: tabular-nums;
 		}
 		.kp-vbtn {
 			flex: none;
@@ -760,7 +763,7 @@ html.tn-phone {
 			background: color-mix(in oklab, var(--kp-bg), var(--accent) 7%);
 			box-shadow:
 				inset 0 -1px 0 rgb(from var(--accent) r g b/18%),
-				0 8px 16px -10px rgba(0, 0, 0, 0.5);
+				0 4px 12px -4px rgba(0, 0, 0, 0.3);
 			.kd-hh {
 				flex: none;
 				font: 400 12px/1 var(--mono);
@@ -795,7 +798,7 @@ html.tn-phone {
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
 			&.bad {
 				padding: 0 10px;
-				color: var(--bad);
+				color: var(--bad-ink);
 				background-color: transparent;
 				box-shadow: none;
 			}
@@ -845,9 +848,9 @@ html.tn-phone {
 
 		/* the thumb bar: change stepping and the white Stage file pill, or the pick's bar */
 		.kd-foot {
-			left: 12px;
-			right: 12px;
-			bottom: max(10px, calc(var(--tn-home) - 6px));
+			left: var(--ph-bar-inset);
+			right: var(--ph-bar-inset);
+			bottom: var(--ph-bar-foot);
 			transform: none;
 			display: flex;
 		}
@@ -857,16 +860,15 @@ html.tn-phone {
 			display: flex;
 			align-items: center;
 			gap: 2px;
-			height: 60px;
-			padding: 0 8px;
-			border-radius: 30px;
-			background: var(--kp-glass);
-			-webkit-backdrop-filter: blur(24px) saturate(180%);
-			backdrop-filter: blur(24px) saturate(180%);
-			box-shadow:
-				inset 0 0 0 1px var(--l2),
-				inset 0 1px 0 var(--glass-hi),
-				0 18px 50px -12px rgba(0, 0, 0, 0.7);
+			height: var(--ph-bar-h);
+			padding: 0 6px;
+			border-radius: var(--ph-bar-r);
+			/* the phone's one floating bar (phone.css --ph-bar-*) */
+			background: var(--ph-bar-bg);
+			-webkit-backdrop-filter: var(--ph-bar-filter);
+			backdrop-filter: var(--ph-bar-filter);
+			box-shadow: var(--ph-bar-shadow);
+			-stencil-rim: var(--rim);
 			.spacer {
 				flex: 1;
 			}
@@ -893,7 +895,7 @@ html.tn-phone {
 		.kp-hn {
 			min-width: 36px;
 			text-align: center;
-			font: 500 13px/1 var(--mono);
+			font: 500 13px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t2);
 		}
@@ -928,19 +930,20 @@ html.tn-phone {
 				color: var(--t1);
 			}
 			.kp-peek-p {
-				font: 400 12.5px/16px var(--mono);
+				font: 400 13px/16px var(--sans);
 				color: var(--t3);
 				overflow-wrap: anywhere;
 			}
 			.kp-peek-st {
 				display: flex;
 				gap: 6px;
-				font: 500 12.5px/18px var(--mono);
+				font: 500 13px/18px var(--sans);
+				font-variant-numeric: tabular-nums;
 				.a {
-					color: var(--ok);
+					color: var(--ok-ink);
 				}
 				.d {
-					color: var(--bad);
+					color: var(--bad-ink);
 				}
 			}
 			/* the first hunk: its header, then its lines, one row each */
@@ -979,14 +982,14 @@ html.tn-phone {
 					color: var(--t1);
 					background: rgb(from var(--ok) r g b/10%);
 					.sg {
-						color: var(--ok);
+						color: var(--ok-ink);
 					}
 				}
 				&.del {
 					color: var(--t1);
 					background: rgb(from var(--bad) r g b/10%);
 					.sg {
-						color: var(--bad);
+						color: var(--bad-ink);
 					}
 				}
 				&.more {
@@ -1055,7 +1058,7 @@ html.tn-phone {
 				height: 34px;
 				padding: 0 10px;
 				border-radius: 17px;
-				font-size: 13.5px;
+				font-size: 14px;
 			}
 			.mthumb {
 				border-radius: 17px;
@@ -1078,10 +1081,6 @@ html.tn-phone {
 			.ps-lbl {
 				color: var(--accent-ink);
 			}
-		}
-		.ps-row .ps-val {
-			font-family: var(--mono);
-			font-size: 12.5px;
 		}
 		.kp-fs-none {
 			padding: 24px;

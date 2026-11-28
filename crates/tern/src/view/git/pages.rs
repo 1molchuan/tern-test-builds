@@ -312,7 +312,7 @@ fn mount(app: &mut Tern, id: u64) {
 				on:click={move |app: &mut Tern, _| start_range(app, id, None)}>"Select"</button>
 			<div ref=rhead class="gp-rhead" hidden>
 				<b class="gp-rn"/>
-				<span class="gp-rspan mono"/>
+				<span class="gp-rspan"/>
 				<button class="gp-cancel tp-press tp-btn"
 					on:click={move |app: &mut Tern, _| end_range(app, id)}>"Cancel"</button>
 			</div>
@@ -493,6 +493,10 @@ fn bar_model(app: &Tern, id: u64) -> Option<Bar> {
 	})
 }
 
+/// How long range mode's slide-in lasts (ms; git-repo-phone.css
+/// `gpRangeIn`).
+const RANGE_IN_MS: f64 = 500.0;
+
 /// Syncs git block `id`'s header and bar.
 fn sync_bar(app: &mut Tern, id: u64) {
 	let Some(next) = bar_model(app, id) else {
@@ -509,7 +513,18 @@ fn sync_bar(app: &mut Tern, id: u64) {
 	if let Some(root) = root {
 		ui.toggle_class(root, "gp-refs-on", next.tab == Tab::Refs);
 		ui.toggle_class(root, "gp-paged", next.paged);
+		let entering = next.range.is_some() && !ui.has_class(root, "gp-ranging");
 		ui.toggle_class(root, "gp-ranging", next.range.is_some());
+		// Range mode slides the rows' content in once (git-repo-phone.css
+		// `.gp-range-in`); rows mounted afterwards don't replay it.
+		if entering {
+			ui.add_class(root, "gp-range-in");
+			ui.after(RANGE_IN_MS, move |app: &mut Tern| {
+				if app.ui.contains(root) {
+					app.ui.remove_class(root, "gp-range-in");
+				}
+			});
+		}
 	}
 	ui.toggle_class(n.seg, "refs", next.tab == Tab::Refs);
 	for tab in ui.children(n.seg).to_vec() {
@@ -1091,7 +1106,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 				<button class="gp-row gp-dir tp-press" aria-expanded={if *folded { "false" } else { "true" }}>
 					<span class="gp-tw"><i:chev/></span>
 					<span class="gp-ri"><i:folder/></span>
-					<span class="gp-nm mono">{prefix.clone()}</span>
+					<span class="gp-nm">{prefix.clone()}</span>
 					<span class="gp-n">{n.to_string()}</span>
 				</button>
 			)
@@ -1104,8 +1119,8 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 				<button class="gp-row gp-brow tp-press">
 					<span ref=ic class="gp-ri"/>
 					<span class="gp-two">
-						<span ref=nm class="gp-nm mono"/>
-						<span ref=sub class="gp-sub mono"/>
+						<span ref=nm class="gp-nm"/>
+						<span ref=sub class="gp-sub"/>
 					</span>
 				</button>
 			);
@@ -1134,7 +1149,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 					}
 					let _ = write!(t, "↓{}", ab.1);
 				}
-				ui!(ui, r.root => <span class="gp-ab mono">{t}</span>);
+				ui!(ui, r.root => <span class="gp-ab">{t}</span>);
 			}
 			ui!(ui, r.root => <span class="gp-chev"><i:chev-r/></span>);
 			let b = BranchRef::local(name);
@@ -1147,7 +1162,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 					<span class="gp-ri ok"><i:stash/></span>
 					<span class="gp-two">
 						<span class="gp-nm">{message.clone()}</span>
-						<span class="gp-sub mono">{if on.is_empty() { format!("stash@{{{index}}}") } else { format!("stash@{{{index}}} · on {on}") }}</span>
+						<span class="gp-sub">{if on.is_empty() { format!("stash@{{{index}}}") } else { format!("stash@{{{index}}} · on {on}") }}</span>
 					</span>
 					<button ref=pop class="gp-mini tp-press tp-btn" title="Apply and drop this stash">"Pop"</button>
 					<span class="gp-chev"><i:chev-r/></span>
@@ -1177,8 +1192,8 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 		RefRow::Tag { name, target, date, newest } => {
 			let r = ui!(ui, card =>
 				<button class="gp-row gp-tag tp-press">
-					<span ref=chip class="gp-chip tg mono"><i:tag/>{name.clone()}</span>
-					<span ref=sub class="gp-sub mono"/>
+					<span ref=chip class="gp-chip tg"><i:tag/>{name.clone()}</span>
+					<span ref=sub class="gp-sub"/>
 					<span class="gp-chev"><i:chev-r/></span>
 				</button>
 			);
@@ -1206,8 +1221,8 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			let key = format!("open:{name}");
 			let r = ui!(ui, card =>
 				<button class="gp-row gp-remote tp-press" aria-expanded={if *folded { "false" } else { "true" }}>
-					<span class="gp-chip rm mono"><i:globe/>{name.clone()}</span>
-					<span class="gp-sub mono">{format!("{} · {}", short_url(url), fmt::count(*branches, "branch", "branches"))}</span>
+					<span class="gp-chip rm"><i:globe/>{name.clone()}</span>
+					<span class="gp-sub">{format!("{} · {}", short_url(url), fmt::count(*branches, "branch", "branches"))}</span>
 					<span class="gp-tw"><i:chev/></span>
 				</button>
 			);
@@ -1219,8 +1234,8 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 				<button class="gp-row gp-brow nested tp-press">
 					<span class="gp-ri"><i:globe/></span>
 					<span class="gp-two">
-						<span ref=nm class="gp-nm mono"/>
-						<span class="gp-sub mono">{short(target).to_owned()}</span>
+						<span ref=nm class="gp-nm"/>
+						<span class="gp-sub">{short(target).to_owned()}</span>
 					</span>
 					<span class="gp-chev"><i:chev-r/></span>
 				</button>
@@ -1243,7 +1258,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 					<span class="gp-ri">{icon}</span>
 					<span class="gp-two">
 						<span class="gp-nm">{name.clone()}</span>
-						<span class="gp-sub mono">{path.clone()}</span>
+						<span class="gp-sub">{path.clone()}</span>
 					</span>
 				</div>
 			);
@@ -1441,10 +1456,10 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	let r = ui!(ui, page =>
 		<div class="gp-pbody">
 			<div class="gp-chips">
-				<span class="gp-chip br mono"><i:branch/>{full.clone()}</span>
+				<span class="gp-chip br"><i:branch/>{full.clone()}</span>
 				<span class="gp-chip st">{state_chip}</span>
 			</div>
-			<h1 ref=title class="gp-title mono"/>
+			<h1 ref=title class="gp-title"/>
 			<p ref=lead class="gp-lead"/>
 			<div ref=lists/>
 		</div>
@@ -1452,8 +1467,7 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	leaf_name(ui, r.title, &full);
 	if let Some(base) = &m.base {
 		ui!(ui, r.lead => <span>"Branched from "</span>);
-		let b =
-			ui!(ui, r.lead => <button class="gp-shalink mono">{short(base).to_owned()}</button>).root;
+		let b = ui!(ui, r.lead => <button class="gp-shalink">{short(base).to_owned()}</button>).root;
 		let to = base.clone();
 		ui.on(b, EventKind::Click, move |app: &mut Tern, _| push_commit(app, id, &to));
 	}
@@ -1473,7 +1487,7 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 				<span class="gp-ri"><i:layers/></span>
 				<span class="gp-two">
 					<span class="gp-nm">"Show in History"</span>
-					<span class="gp-sub mono">{m.tip.as_deref().map_or_default(|t| format!("tip {}", short(t)))}</span>
+					<span class="gp-sub">{m.tip.as_deref().map_or_default(|t| format!("tip {}", short(t)))}</span>
 				</span>
 				<span class="gp-chev"><i:chev-r/></span>
 			</button>
@@ -1556,7 +1570,7 @@ pub fn commit_row(app: &mut Tern, id: u64, parent: NodeId, c: &Commit) -> NodeId
 			<span ref=av class="gp-av"/>
 			<span class="gp-two">
 				<span class="gp-nm">{c.subject.clone()}</span>
-				<span class="gp-sub mono">{format!("{} · {} · {}", short(&c.id), c.author, fmt::short_date(c.time, now))}</span>
+				<span class="gp-sub">{format!("{} · {} · {}", short(&c.id), c.author, fmt::short_date(c.time, now))}</span>
 			</span>
 			<span class="gp-chev"><i:chev-r/></span>
 		</button>
@@ -1719,7 +1733,7 @@ fn mount_act(app: &mut Tern, g: NodeId, a: Act) {
 	stencil_kit::decorative_icon(ui, a.icon, el);
 	ui!(ui, el => <span class="lb">{a.label.clone()}</span>);
 	if let Some(note) = &a.note {
-		ui!(ui, el => <span class="nt mono">{note.clone()}</span>);
+		ui!(ui, el => <span class="nt">{note.clone()}</span>);
 	}
 	ui.toggle_class(el, "bad", a.bad);
 	if let Some(why) = &a.off {
@@ -2145,18 +2159,18 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 	for l in &lines {
 		let row = ui!(ui, r.scope =>
 			<div class="gp-sl">
-				<span class="gp-st mono">{l.letter}</span>
-				<span class="mono p">{l.path.clone()}</span>
+				<span class="gp-st">{l.letter}</span>
+				<span class="p">{l.path.clone()}</span>
 			</div>
 		)
 		.root;
 		ui.toggle_class(row, l.letter, true);
 		if let Some((a, d)) = l.stat {
 			if a > 0 {
-				ui!(ui, row => <span class="mono add">{format!("+{a}")}</span>);
+				ui!(ui, row => <span class="add">{format!("+{a}")}</span>);
 			}
 			if d > 0 {
-				ui!(ui, row => <span class="mono del">{format!("−{d}")}</span>);
+				ui!(ui, row => <span class="del">{format!("−{d}")}</span>);
 			}
 		}
 		if let Some(note) = l.note {
@@ -2481,8 +2495,8 @@ fn fill_switcher(
 			let row = ui!(ui, list =>
 				<button class="gp-bsrow tp-press" role="option" aria-selected="false">
 					<span class="gp-ri"/>
-					<span ref=nm class="gp-nm mono"/>
-					<span class="gp-sub mono">{note}</span>
+					<span ref=nm class="gp-nm"/>
+					<span class="gp-sub">{note}</span>
 				</button>
 			);
 			let icon = ui.children(row.root)[0];
@@ -2737,7 +2751,7 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 			ui!(ui, parts.page =>
 				<div class="gp-empty">
 					<span class="gp-ering"><i:branch/></span>
-					<p class="gp-etext"><span class="mono">{shown}</span>" isn’t tracked by git yet. Start tracking it, or clone a project."</p>
+					<p class="gp-etext"><span>{shown}</span>" isn’t tracked by git yet. Start tracking it, or clone a project."</p>
 				</div>
 			);
 			let o = origin.clone();

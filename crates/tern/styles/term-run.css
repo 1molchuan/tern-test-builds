@@ -56,8 +56,8 @@ html.tn-phone {
 	.ta-primary {
 		margin-left: auto;
 		padding: 0 22px;
-		color: var(--panel);
-		background-color: var(--t1);
+		color: var(--tp-primary-fg);
+		background-color: var(--tp-primary-bg);
 		font-weight: 600;
 		--tp-tint: rgba(0, 0, 0, 0.12);
 		transition:
@@ -166,7 +166,7 @@ html.tn-phone {
 		}
 		.ta-sig-k {
 			flex: 1;
-			font: 400 13px/1 var(--mono);
+			font: 400 13px/1 var(--sans);
 			color: var(--t3);
 		}
 		.ico {
@@ -228,9 +228,8 @@ html.tn-phone {
 		background-color: var(--pop-bg);
 		-webkit-backdrop-filter: blur(30px) saturate(180%);
 		backdrop-filter: blur(30px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 	}
 	.ta-cf-card {
 		overflow: hidden;
@@ -251,7 +250,6 @@ html.tn-phone {
 		font: 400 var(--tp-meta) / 18px var(--sans);
 		color: var(--t3);
 		.ta-cf-mono {
-			font-family: var(--mono);
 			color: var(--t2);
 		}
 	}
@@ -297,7 +295,7 @@ html.tn-phone {
 		align-items: center;
 		gap: 12px;
 		height: 22px;
-		font: 400 13px/1 var(--mono);
+		font: 400 13px/1 var(--sans);
 		color: var(--t3);
 		animation: taFade 0.3s var(--out);
 		&::before,
@@ -363,7 +361,7 @@ html.tn-phone {
 		height: 26px;
 		padding: 0 10px;
 		border-radius: 999px;
-		font: 400 13px/1 var(--mono);
+		font: 400 13px/1 var(--sans);
 		color: var(--t2);
 		background: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -378,7 +376,8 @@ html.tn-phone {
 		}
 	}
 	.ta-exit-time {
-		font: 400 13px/1 var(--mono);
+		font: 400 13px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
 	.ta-exit-row {

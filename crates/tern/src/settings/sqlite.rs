@@ -216,9 +216,9 @@ pub struct SqliteSettings {
 	/// The type new fields get in Edit Table.
 	pub default_field_type: String,
 	/// The structure's font size (pt). Every SQLite text size is points
-	/// read at 96 dpi (10pt: 13.3px, beside the 13px default font size)
-	/// and is the size at the default font size: the block follows the
-	/// font size beyond it.
+	/// read at 96 dpi and is the size at the default font size: the block
+	/// follows the font size beyond it. The tree defaults to 9pt (12px),
+	/// a source list's density, a step under the chrome.
 	pub structure_font:     u8,
 	/// A read-only database refreshes when its file changes on disk.
 	pub watch_read_only:    bool,
@@ -431,7 +431,7 @@ impl Default for SqliteSettings {
 			prefetch:           50_000,
 			rows_limit:         10_000_000,
 			default_field_type: String::from("INTEGER"),
-			structure_font:     10,
+			structure_font:     9,
 			watch_read_only:    false,
 			startup_sql:        String::new(),
 			dont_ask_collation: false,

@@ -1696,7 +1696,7 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 						</div>
 					</div>
 					<div class="fl-card-t"><span class="fl-live" aria-hidden="true"/>{format!("Profiling {process}")}</div>
-					<div ref=sub class="fl-card-s mono"/>
+					<div ref=sub class="fl-card-s"/>
 					<div ref=acts class="fl-card-acts"/>
 				</div>
 			);

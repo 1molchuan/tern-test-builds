@@ -10,10 +10,10 @@ ready
 files page src
 click .fb-ib
 wait 300
-click 270 288
+click .pop .mi:last-child
 wait 300
-click 200 228
-click 200 284
+click .fb-rows > .fb-row:nth-child(2)
+click .fb-rows > .fb-row:nth-child(3)
 click .fb-sa:nth-child(4)
 wait 700
 shot phone-files-browse-move

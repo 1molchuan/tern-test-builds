@@ -66,11 +66,20 @@
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::{DotState, StatusDot};
+use stencil_kit::{
+	DotState, StatusDot,
+	motion::{
+		Frame, SAMPLE_HZ,
+		fling::{self, SpringParams},
+		timing,
+	},
+};
+use stencil_math::DVec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, ImageKey, Key, NodeId, PointerButton, Retention,
-	css::{Property as P, TransformFn},
+	anim::{AnimId, Fill},
+	css::{Property as P, TimingFunction, TransformFn},
 	ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
@@ -117,6 +126,13 @@ const SLOP: f32 = 10.0;
 /// How long the drawer takes to slide (ms; the transitions in `phone.css`):
 /// a closed one hides from assistive tech once it is out of sight.
 const SLIDE_MS: f64 = 420.0;
+/// A released drawer's spring: smooth (no overshoot), `UIKit`'s .5 s
+/// response ([`settle`]).
+const SETTLE_RESPONSE: f64 = 0.5;
+/// The damping ratio of a hard fling open: a little bounce (.3).
+const FLING_ZETA: f64 = 0.7;
+/// Faster than this (drawer widths per second) a fling open is hard.
+const HARD_FLING: f64 = 4.0;
 
 /// The phone shell: whether it shows, its mounted parts and the drawer's
 /// state (a field of the app).
@@ -147,6 +163,12 @@ pub struct Phone {
 	prev:              Option<NodeId>,
 	/// A drag moving the drawer.
 	drag:              Option<Drag>,
+	/// The springs a released drag settles the drawer, scrim and card on
+	/// ([`settle`]).
+	settling:          Vec<AnimId>,
+	/// How long the settling springs run (ms), so a closing drawer hides
+	/// only once it landed.
+	settle_ms:         f64,
 	/// A press on the open drawer or the scrim that may become a drag.
 	press:             Option<stencil_math::Vec2>,
 	/// `#tn-ph-win`: the window as one card over the drawer (the top bar,
@@ -454,7 +476,7 @@ pub fn mount(app: &mut Tern) {
 	)
 	.root;
 	let d = ui!(ui, body =>
-		<aside id="tn-drawer" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1"
+		<aside id="tn-drawer" role="dialog" aria-modal="false" aria-label="Menu" tabindex="-1"
 			aria-hidden="true" hidden on:keydown={drawer_key}
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
 			on:pointercancel={cancel}>
@@ -654,6 +676,11 @@ pub const fn deck_icon(app: &Tern) -> NodeId {
 /// with a class on [`top_bar`] while they show.
 pub const fn page_tools(app: &Tern) -> NodeId {
 	app.phone_ui.bar.bar.page
+}
+
+/// Whether the welcome (connect a host) covers the panes.
+pub const fn greets(app: &Tern) -> bool {
+	app.phone_ui.bar.greets
 }
 
 /// Whether the phone shell shows.
@@ -1651,6 +1678,7 @@ pub fn close(app: &mut Tern) {
 fn set_open(app: &mut Tern, open: bool) {
 	app.phone_ui.bar.open = open;
 	app.phone_ui.bar.seq = app.phone_ui.bar.seq.wrapping_add(1);
+	stop_settling(app);
 	let (win, d, menu) = (app.phone_ui.bar.win, app.phone_ui.bar.drawer, app.phone_ui.bar.bar.menu);
 	let ui = &mut app.ui;
 	// Only these four surfaces change. An ancestor state on <html> makes
@@ -1660,6 +1688,10 @@ fn set_open(app: &mut Tern, open: bool) {
 	}
 	ui.set_attr(menu, "aria-expanded", if open { "true" } else { "false" });
 	ui.set_attr(d.root, "aria-hidden", if open { "false" } else { "true" });
+	// Modal only while open: closed, it keeps its box under the window card,
+	// and a standing `aria-modal` read as an open sheet over the whole screen
+	// (kit toasts hold while one covers their spot).
+	ui.set_attr(d.root, "aria-modal", if open { "true" } else { "false" });
 	if open {
 		ui.remove_attr(d.root, "hidden");
 		return;
@@ -1671,12 +1703,14 @@ fn set_open(app: &mut Tern, open: bool) {
 		ui.blur();
 	}
 	let seq = app.phone_ui.bar.seq;
-	app.ui.after(SLIDE_MS, move |app: &mut Tern| {
-		if app.phone_ui.bar.seq == seq && !app.phone_ui.bar.open && app.phone_ui.bar.drag.is_none() {
-			let root = app.phone_ui.bar.drawer.root;
-			app.ui.set_attr(root, "hidden", true);
-		}
-	});
+	app.ui
+		.after(SLIDE_MS.max(app.phone_ui.bar.settle_ms), move |app: &mut Tern| {
+			if app.phone_ui.bar.seq == seq && !app.phone_ui.bar.open && app.phone_ui.bar.drag.is_none()
+			{
+				let root = app.phone_ui.bar.drawer.root;
+				app.ui.set_attr(root, "hidden", true);
+			}
+		});
 }
 
 /// Whether `node` is `root` or inside it.
@@ -1776,6 +1810,7 @@ fn press_move(app: &mut Tern, ev: &mut Event) {
 
 /// Starts a drag at `from` (how far out the drawer is).
 fn begin(app: &mut Tern, from: f32, ev: &Event) {
+	stop_settling(app);
 	sync_drawer(app);
 	let root = app.phone_ui.bar.drawer.root;
 	app.ui.remove_attr(root, "hidden");
@@ -1811,21 +1846,130 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 }
 
 /// The pointer let go: a drag settles open or closed (by speed past
-/// [`FLING`], else by how far out it is), with a light impact when it
-/// changed; a press that never dragged is forgotten (a tap on the scrim
-/// closes on its click).
+/// [`FLING`], else by how far out it is) on a spring carrying the finger's
+/// velocity ([`settle`]), with a light impact when it changed; a press that
+/// never dragged is forgotten (a tap on the scrim closes on its click).
 fn release(app: &mut Tern, _: &mut Event) {
 	app.phone_ui.bar.press = None;
 	let Some(drag) = app.phone_ui.bar.drag else {
 		return;
 	};
-	end_drag(app);
-	match (drag.settles_open(FLING), app.phone_ui.bar.open) {
+	let open = drag.settles_open(FLING);
+	let changed = open != app.phone_ui.bar.open;
+	settle(app, &drag, open);
+	if changed {
+		touch::haptic(app, Haptic::Light);
+	}
+}
+
+/// Lands a released `drag` open or closed on a spring from where the finger
+/// left the drawer, at the finger's speed: smooth, a little bounce on a hard
+/// fling open (WWDC18 *Designing Fluid Interfaces*). The parts keep
+/// `.ph-drag` (no CSS transition) while the spring runs, then rest on the
+/// open state's own styles. Reduced motion takes the CSS slide.
+fn settle(app: &mut Tern, drag: &Drag, open_it: bool) {
+	let to = if open_it { 1.0 } else { 0.0 };
+	let x0 = f64::from(drag.at) - to;
+	let width = drag.width.max(1.0);
+	let v0 = f64::from(drag.speed()) * 1000.0 / f64::from(width);
+	let still = x0.abs() < 1e-3 && v0.abs() < 1e-2;
+	let springy = !app.ui.reduced_motion && !still;
+	let zeta = if open_it && v0 > HARD_FLING {
+		FLING_ZETA
+	} else {
+		1.0
+	};
+	let spring = SpringParams::from_response(SETTLE_RESPONSE, zeta);
+	let mut runs: [(Vec<_>, f64); 3] = Default::default();
+	if springy {
+		for (part, run) in runs.iter_mut().enumerate() {
+			*run = fling::spring_frames_from(
+				spring,
+				DVec2::new(x0, 0.0),
+				DVec2::new(v0, 0.0),
+				SAMPLE_HZ,
+				|o| {
+					#[expect(clippy::cast_possible_truncation, reason = "a drawer's progress")]
+					let at = (to + o.x) as f32;
+					drawer_frame(part, at, width)
+				},
+			);
+		}
+	}
+	let ms = runs[0].1;
+	app.phone_ui.bar.settle_ms = ms;
+	app.phone_ui.bar.drag = None;
+	for node in moving(app) {
+		app.ui
+			.style(node)
+			.clear(P::Transform)
+			.clear(P::Opacity)
+			.clear(P::BorderRadius);
+	}
+	match (open_it, app.phone_ui.bar.open) {
 		(true, false) => open(app),
 		(false, true) => close(app),
-		_ => return,
+		// Slid back without changing: a closed drawer hides once it lands.
+		(false, false) => set_open(app, false),
+		(true, true) => stop_settling(app),
 	}
-	touch::haptic(app, Haptic::Light);
+	app.phone_ui.bar.settle_ms = 0.0;
+	if !springy {
+		for node in moving(app) {
+			app.ui.remove_class(node, "ph-drag");
+		}
+		return;
+	}
+	let nodes = moving(app);
+	for (node, (keys, ms)) in nodes.into_iter().zip(runs) {
+		app.ui.add_class(node, "ph-drag");
+		let anim = app
+			.ui
+			.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::Backwards));
+		app.phone_ui.bar.settling.push(anim);
+	}
+	let seq = app.phone_ui.bar.seq;
+	app.ui.after(ms, move |app: &mut Tern| {
+		if app.phone_ui.bar.seq == seq && app.phone_ui.bar.drag.is_none() {
+			stop_settling(app);
+		}
+	});
+}
+
+/// One frame of a settling spring for part `part` of [`moving`] with the
+/// drawer `at` of the way out (`width` px wide): the drawer from a little
+/// behind, the scrim's shade, the window's card sliding off as it shrinks
+/// and rounds (as [`follow_drag`] places them).
+fn drawer_frame(part: usize, at: f32, width: f32) -> Frame {
+	match part {
+		0 => {
+			Frame::new().set(P::Transform, format!("translateX({:.2}px)", (at - 1.0) * width * DEPTH))
+		},
+		1 => Frame::new().set(P::Opacity, format!("{:.3}", at.clamp(0.0, 1.0))),
+		_ => {
+			let scale = 1.0 - SHRINK * at;
+			Frame::new()
+				.set(P::Transform, format!("translateX({:.2}px) scale({scale:.4})", at * width))
+				.set(P::BorderRadius, format!("{:.1}px", ROUND * at.max(0.0)))
+		},
+	}
+}
+
+/// Stops a settling spring: the parts rest on the open state's styles and
+/// take their CSS transitions again.
+fn stop_settling(app: &mut Tern) {
+	let runs = std::mem::take(&mut app.phone_ui.bar.settling);
+	if runs.is_empty() {
+		return;
+	}
+	for anim in runs {
+		app.ui.anim_cancel(anim);
+	}
+	if app.phone_ui.bar.drag.is_none() {
+		for node in moving(app) {
+			app.ui.remove_class(node, "ph-drag");
+		}
+	}
 }
 
 /// The system took the pointer: keep the state from before the drag, never

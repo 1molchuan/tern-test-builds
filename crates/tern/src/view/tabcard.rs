@@ -32,7 +32,7 @@ use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, NodeId, TimerId, Ui,
-	css::{Length, Property},
+	css::Property,
 	gfx::Rect,
 	input::HoverWatch,
 	placement::{Side, place},
@@ -471,8 +471,7 @@ fn figure(ui: &mut Ui<Tern>, row: NodeId, icon: Icon, text: String, share: Optio
 		</span>
 	);
 	let share = share.unwrap_or(0.0).clamp(0.0, 1.0);
-	ui.style(r.fill)
-		.set(Property::Width, Length::Percent(share * 100.0));
+	ui.style(r.fill).var("--v", share);
 	if share >= LEVELS.1 {
 		ui.set_attr(r.root, "data-level", "bad");
 	} else if share >= LEVELS.0 {

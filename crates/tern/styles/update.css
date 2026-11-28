@@ -60,7 +60,7 @@
 		inset: 0;
 		border-radius: inherit;
 		pointer-events: none;
-		opacity: 0.45;
+		opacity: 0.2;
 		background-image: color-field(
 			anchor(rgb(from var(--accent) r g b/36%), 10% 50%, 72px, 14% 20%, 0.9 0.7, 0 0),
 			anchor(rgb(from var(--live) r g b/22%), 58% 50%, 64px, 16% 25%, 0.7 1, 1.5 2),
@@ -68,7 +68,7 @@
 		);
 		-stencil-time: 1.6s;
 		html.inactive & {
-			opacity: 0.2;
+			opacity: 0.12;
 		}
 	}
 	&.arrive {
@@ -101,7 +101,7 @@
 		opacity: 0.9;
 	}
 	100% {
-		opacity: 0.45;
+		opacity: 0.2;
 		-stencil-time: 1.6s;
 	}
 }
@@ -169,4 +169,16 @@ html.tn-update {
 .tn-up-line .tn-up-say {
 	min-width: 0;
 	user-select: text;
+}
+
+/* a download's progress: a slim meter after the words; the button is the busy indicator meanwhile */
+.tn-up-line .kit-meter {
+	flex: 0 1 120px;
+	min-width: 60px;
+	margin-left: auto;
+}
+.pf-ctl .btn.busy {
+	opacity: 1;
+	color: var(--t3);
+	cursor: progress;
 }

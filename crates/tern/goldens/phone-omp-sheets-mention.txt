@@ -1,5 +1,5 @@
 # omp-sheets-05 on an iPhone: @ suggests files in the same full-width strip over the composer,
-# folders first (as omp sends them), each file's folder under its name in mono. Then crates/tern/ stepped
+# folders first (as omp sends them), each file's folder under its name in Geist. Then crates/tern/ stepped
 # into: the crumb `‹ tern/` leads back up; a long press on build.rs peeks at its first lines (a tap
 # puts the card down). Then a file picked: omp's reference is one token in the
 # text (⌫ at its end deletes it whole).

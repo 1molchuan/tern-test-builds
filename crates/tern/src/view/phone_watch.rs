@@ -44,7 +44,7 @@ const HEAD: f32 = 30.0;
 const MARGIN: f32 = 12.0;
 /// What a tucked card leaves in sight (px).
 const TAB: f32 = 20.0;
-/// The top bar's height (px; `--ph-top` in `phone.css`).
+/// The top bar's height (px; `--ph-top` in `phone.css`) before it is laid out.
 const TOP: f32 = 52.0;
 /// Room kept at the foot for a chat's composer or the key row (px).
 const FOOT: f32 = 132.0;
@@ -488,7 +488,10 @@ fn refresh(app: &mut Tern) {
 
 /// Where the card rests (px, its top left): its corner, or its side's edge
 /// when tucked.
-fn rest(app: &Tern) -> Vec2 {
+fn rest(app: &mut Tern) -> Vec2 {
+	// Under the top bar as laid out (it grows by the status bar, `--tn-top`).
+	let top_bar = super::phone::top_bar(app);
+	let bar = app.ui.rect(top_bar);
 	let w = &app.phone_ui.bar.watch;
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let x = match (w.corner.left(), w.tucked) {
@@ -497,7 +500,7 @@ fn rest(app: &Tern) -> Vec2 {
 		(true, true) => TAB - SIZE.w,
 		(false, true) => vw - TAB,
 	};
-	let top = TOP + MARGIN;
+	let top = if bar.h > 0.0 { bar.y + bar.h } else { TOP } + MARGIN;
 	let y = if w.corner.top() {
 		top
 	} else {

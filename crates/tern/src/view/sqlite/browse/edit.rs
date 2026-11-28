@@ -963,7 +963,8 @@ pub fn filter_items(id: u64, p: Pos) -> Vec<MenuItem<Tern>> {
 		MenuItem::submenu(
 			"Use in Filter Expression",
 			CellFilter::ALL[1..].iter().map(|&f| item(f)).collect(),
-		),
+		)
+		.lead(stencil_tern_icons::Icon::Sliders),
 		MenuItem::new("Edit Conditional Formats…")
 			.lead(stencil_tern_icons::Icon::Palette)
 			.on_click(move |app: &mut Tern| super::condformats::open(app, id, p.col)),

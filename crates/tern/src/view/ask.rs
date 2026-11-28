@@ -787,7 +787,14 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		let pane = app.session.focus_id().expect("a pane");
-		let questions = |app: &Tern| app.ui.query_all(".mdl").expect("selector").len();
+		// A dialog still drawn for its exit (`--leave-modal`) asks nothing.
+		let questions = |app: &Tern| {
+			let layers = app.ui.query_all(".mdl-layer").expect("selector");
+			layers
+				.into_iter()
+				.filter(|&l| !stencil_kit::motion::leaving(&app.ui, l))
+				.count()
+		};
 		let press = |app: &mut Tern, key, primary| {
 			let mods = stencil_ui::Modifiers { primary, ..Default::default() };
 			let event = stencil_ui::InputEvent::KeyDown {

@@ -155,8 +155,8 @@ html.tabs-h .tn-vt-ghosts {
 }
 .tn-vt-none {
 	padding: 2px 10px 8px 30px;
-	font-size: 12.5px;
-	color: var(--t4);
+	font-size: 13px;
+	color: var(--t3);
 }
 .tn-vt-find {
 	flex: none;
@@ -188,7 +188,7 @@ html.tabs-h .tn-vt-ghosts {
 		flex: 1;
 		min-width: 0;
 		height: 100%;
-		font-size: 12.5px;
+		font-size: 13px;
 		color: var(--t1);
 		cursor: text;
 		&::placeholder {
@@ -280,20 +280,23 @@ html:is(.lay-rail, .lay-float).tabs-v {
 	.tn-peers {
 		margin: 0 2px 0 0;
 	}
+	/* the session's name leads the head: it keeps room for a word (50px) before the icons
+	   beside it crowd it, and gives way with an ellipsis past that */
 	.tn-session-tab {
 		flex: 1 1 auto;
 		width: auto;
-		min-width: 28px;
+		min-width: auto;
 		height: 28px;
 		margin: 0;
-		padding: 0 8px;
+		padding: 0 6px;
 		.nm {
-			min-width: 0;
+			flex: 1 1 auto;
+			min-width: 50px;
 		}
 	}
 	#tabbar .tb-row {
 		flex: none;
-		width: 28px;
+		width: 24px;
 		height: 28px;
 		margin: 0;
 		padding: 0;
@@ -399,8 +402,9 @@ html.tabs-v.tabs-auto {
 		-webkit-backdrop-filter: var(--pop-filter);
 		backdrop-filter: var(--pop-filter);
 		box-shadow:
-			1px 0 0 var(--l2),
-			18px 0 50px -18px rgba(0, 0, 0, 0.45);
+			0 0 0 0.5px var(--pop-edge),
+			2px 0 4px light-dark(rgb(0 0 0/6%), rgb(0 0 0/30%)),
+			18px 0 48px -16px light-dark(rgb(0 0 0/22%), rgb(0 0 0/55%));
 		> * {
 			opacity: 1;
 		}
@@ -501,11 +505,10 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 		top: 6px;
 		right: 6px;
 		bottom: 6px;
-		border-radius: 12px;
+		/* concentric with the card it lies in (--tn-card-r, themes.css) */
+		border-radius: max(4px, calc(var(--tn-card-r) - 6px));
 		background: rgb(from var(--accent) r g b/16%);
-		box-shadow:
-			inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%),
-			0 0 0 4px rgb(from var(--accent) r g b/8%);
+		box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%);
 		animation: dropIn 0.22s var(--out);
 	}
 	&.swap::before {
@@ -539,7 +542,9 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 	font-weight: 500;
 	color: #fff;
 	background: var(--accent-fill);
-	box-shadow: 0 6px 18px -6px rgb(from var(--accent) r g b/70%);
+	box-shadow:
+		0 1px 2px rgb(0 0 0/14%),
+		0 4px 12px -2px rgb(0 0 0/16%);
 }
 
 /* window controls the app draws in place of a system title bar (Linux,
@@ -692,10 +697,6 @@ html.csd-tl body {
 	.tn-nums & {
 		display: inline-flex;
 		flex: none;
-		height: 17px;
-		min-width: 17px;
-		padding: 0 4px;
-		font-size: 10px;
 	}
 }
 .tn-nums .tn-num + .mk,
@@ -746,11 +747,12 @@ html.csd-tl body {
 		display: block;
 	}
 }
+/* the open tab of a color: its fill takes the color (its dot names it); its edge stays the
+   layout's, never the color's (an edge's color is state) */
 html.lay-float .tt.on[data-tc],
 html.lay-tiles .tt.on[data-tc],
 html.lay-studio .tt.on[data-tc] {
 	background: rgb(from var(--tc) r g b/18%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/28%);
 }
 #tabbar .tb-fill[data-tc] {
 	background: rgb(from var(--tc) r g b/18%);
@@ -985,7 +987,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 /* the tab menu's Send to cloud (menus.rs send_row): an unlabeled row of
    three size tiles in the spirit of System Settings' resolution picker — a
    rack of server units filling up Small → Large, the vCPUs and memory in
-   mono. The size Send would pick (.rec) takes the accent tint and ring; a
+   tabular figures. The size Send would pick (.rec) takes the accent tint and ring; a
    press sends. The tiles fill the width the other rows set, never widen it. */
 .tn-szs {
 	display: grid;
@@ -1082,12 +1084,12 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	background: rgb(from var(--accent) r g b/22%);
 }
 .tn-sz-c {
-	font: 12px/1.2 var(--mono);
+	font: 12px/1.2 var(--sans);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
 .tn-sz-m {
-	font: 10.5px/1.2 var(--mono);
+	font: 11px/1.2 var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	white-space: nowrap;

@@ -16,7 +16,8 @@
 
 /* ---------- the desktop's bar, wherever Tern shows one (a terminal's, a
    notebook's, a Git block's, a file's; SQLite's lies flat in its own strip):
-   stencil_code's bar (editor.css) on the menus' material and shadow step
+   stencil_code's bar (editor.css): small glass (theme.css `--glass-tone`,
+   `--glass-veil`; it flips with the grid both ways there) on the menus' shadow step
    (themes.css). ⌘F opens it, so it is there on the frame of the key. Its
    field holds the keys from the start, so it wears an accent hairline and no
    glow; the toggles and ↑ ↓ ✕ answer on the press (in at once, out over
@@ -24,11 +25,17 @@
    editor.css and nothing else: the phone's rules below, the touch editor's
    and SQLite's still win. */
 div.find-bar {
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter);
-	backdrop-filter: var(--pop-filter);
+	/* chrome over the grid: the UI face, never the terminal's */
+	font-family: var(--sans);
+	background: var(--glass-veil);
+	-webkit-backdrop-filter: var(--glass-tone);
+	backdrop-filter: var(--glass-tone);
 	box-shadow: var(--pop-shadow);
 	animation: none;
+	.find-in,
+	.find-search input {
+		font-family: var(--sans);
+	}
 	.find-search {
 		transition: box-shadow 0.15s var(--ease);
 		&:focus-within {
@@ -150,7 +157,7 @@ html.tn-phone {
 				display: none;
 			}
 			.find-in {
-				font: var(--tp-text) var(--mono);
+				font: var(--tp-text) var(--sans);
 			}
 		}
 		.find-count {
@@ -159,7 +166,8 @@ html.tn-phone {
 			justify-self: end;
 			min-width: 0;
 			padding: 0 16px 0 0;
-			font: var(--tp-meta) var(--mono);
+			font: var(--tp-meta) var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			pointer-events: none;
 		}

@@ -1,15 +1,15 @@
 //! Computers and hosts on the phone (Settings › Computers and hosts).
 //!
 //! - **The list** ([`build`] without a host): Your computer (this machine, when
-//!   it runs sessions), Remote hosts (a status dot, the identity in mono or why
-//!   it failed, Verify on a host whose key waits; a tap pushes its page, a long
+//!   it runs sessions), Remote hosts (a status dot, the identity or why it
+//!   failed, Verify on a host whose key waits; a tap pushes its page, a long
 //!   press opens Disconnect / Forget…), saved hosts not connected with Connect,
 //!   the hosts your hosts' machines saved and share (From your hosts, with
 //!   Connect), the Connection notices switch, the hosts in `~/.ssh/config` not
 //!   set up with Set up, and a thumb-zone bar: Scan code and the white Add host
 //!   pill (the phone's Add host sheet, [`crate::view::hosts`]).
 //! - **A host's page** (`app.prefs.host`, the kit's subpage): its connection in
-//!   a status card (the whole error, mono and selectable, with Copy error), a
+//!   a status card (the whole error, selectable, with Copy error), a
 //!   reconnecting link's countdown to its next try, Retry now (both at the
 //!   screen's foot), who you are there, who else is attached, New session on
 //!   it, Switch host…, Update Tern when offered, its Notices switch (off: it
@@ -77,25 +77,22 @@ impl Item {
 		})
 	}
 
-	/// The line under its name, and whether it reads in mono: why it
-	/// failed, what it waits on, else who acts there (or its address).
-	fn line(&self) -> (String, bool) {
+	/// The line under its name: why it failed, what it waits on, else who
+	/// acts there (or its address).
+	fn line(&self) -> String {
 		match &self.state {
 			HostState::Failed(_) if self.changed.is_some() => {
-				(String::from("Its key changed · check it before trusting it"), false)
+				String::from("Its key changed · check it before trusting it")
 			},
 			HostState::Failed(error) | HostState::Reconnecting { error, .. } if !error.is_empty() => {
-				(sentence(error), false)
+				sentence(error)
 			},
-			HostState::Verify(_) => (String::from("New key · check it before connecting"), false),
-			HostState::Connected => (
-				self
-					.identity
-					.clone()
-					.unwrap_or_else(|| self.address.clone()),
-				true,
-			),
-			state => (state.describe(), false),
+			HostState::Verify(_) => String::from("New key · check it before connecting"),
+			HostState::Connected => self
+				.identity
+				.clone()
+				.unwrap_or_else(|| self.address.clone()),
+			state => state.describe(),
 		}
 	}
 }
@@ -234,7 +231,7 @@ fn list(app: &mut Tern) {
 /// opens its menu.
 fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 	let id = item.id;
-	let (line, mono) = item.line();
+	let line = item.line();
 	let verify = matches!(item.state, HostState::Verify(_));
 	let label = format!("{}, {}", item.name, item.state.describe());
 	let ui = &mut app.ui;
@@ -254,7 +251,6 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 		ui!(ui, r.head => <span class="tn-hr-tag">{THIS_MACHINE_LABEL}</span>);
 	}
 	crate::view::hosts::set_dot(ui, r.dot, &item.state);
-	ui.toggle_class(r.line, "mono", mono);
 	if verify {
 		ui!(ui, r.root =>
 			<button class="tn-hr-verify tp-press tp-btn" on:click={move |app: &mut Tern, ev: &mut Event| {
@@ -351,7 +347,7 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-hr-who">
 					<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
-					<div class="tn-hr-s mono">{address.clone()}</div>
+					<div class="tn-hr-s">{address.clone()}</div>
 				</div>
 				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 					if let Err(error) = app.session.add_host(&address) {
@@ -454,7 +450,7 @@ fn page(app: &mut Tern, item: &Item) {
 	if let Some(identity) = &item.identity {
 		let rows = section(app, "Signed in as");
 		let ui = &mut app.ui;
-		ui!(ui, rows => <div class="pf-row tn-hp-who mono">{identity.clone()}</div>);
+		ui!(ui, rows => <div class="pf-row tn-hp-who">{identity.clone()}</div>);
 	}
 	let here = hostview::attached_here(app, id);
 	if !here.is_empty() {
@@ -470,7 +466,7 @@ fn page(app: &mut Tern, item: &Item) {
 					<span class="tn-hp-av" aria-hidden="true">{initial}</span>
 					<div class="tn-hr-who">
 						<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
-						<div class="tn-hr-s mono">{chain}</div>
+						<div class="tn-hr-s">{chain}</div>
 					</div>
 					<span class="tn-hp-since">{since}</span>
 				</div>
@@ -577,8 +573,8 @@ fn page(app: &mut Tern, item: &Item) {
 	}
 }
 
-/// The status card: dot, the connection in words, the whole error (mono,
-/// selectable) with Copy error, and what it is doing about it; returns its
+/// The status card: dot, the connection in words, the whole error
+/// (selectable) with Copy error, and what it is doing about it; returns its
 /// section's rows.
 fn status(app: &mut Tern, item: &Item) -> NodeId {
 	let (title, error, meta) = match &item.state {
@@ -612,7 +608,7 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 	);
 	crate::view::hosts::set_dot(ui, r.dot, &item.state);
 	if let Some(error) = &error {
-		ui!(ui, r.root => <div class="tn-hp-err mono">{error.clone()}</div>);
+		ui!(ui, r.root => <div class="tn-hp-err">{error.clone()}</div>);
 	}
 	if let Some(meta) = meta {
 		let m =

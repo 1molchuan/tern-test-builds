@@ -509,7 +509,7 @@ impl Network {
 		for (iface, ip) in &link.others {
 			ui!(ui, p.conn =>
 				<div class="wgc-row">
-					<span class="wgc-k">"Also on "<span class="wgc-network-mono">{iface.clone()}</span></span>
+					<span class="wgc-k">"Also on "<span class="wgc-network-also">{iface.clone()}</span></span>
 					<span class="wgc-v">{ip.to_string()}</span>
 				</div>
 			);

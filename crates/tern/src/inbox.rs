@@ -74,8 +74,8 @@ pub fn phrase(alert: Alert) -> String {
 /// line is the detail, else what happened in words (a detail that is empty
 /// or would only repeat the label, as a program that said it finished
 /// without a message and a bell record the pane's label). With it comes
-/// whether it is a machine string (a command, a title) set in mono rather
-/// than prose (a phrase, a program's message).
+/// whether it is a machine string (a command, a title), laid out in parts,
+/// rather than prose (a phrase, a program's message).
 pub fn line(alert: Alert, label: &str, detail: &str) -> (String, bool) {
 	if detail.is_empty() || detail == label {
 		(phrase(alert), false)

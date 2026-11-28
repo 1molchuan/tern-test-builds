@@ -9,5 +9,5 @@ ready
 remote peer-join studio alice@github
 remote peer-join tablet ana@github
 shot presence
-remote popover devbox
+click .tn-host-tab
 shot presence-popover

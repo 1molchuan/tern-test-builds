@@ -82,6 +82,7 @@ pub(super) fn group(ui: &mut Ui<Tern>, parent: NodeId, layout: GroupLayout<'_>) 
 						<button ref=select class="dw-sn" aria-current={if current { "true" } else { "false" }}>
 							<span class="lbl">{name.to_owned()}</span>
 							<span class="meta">{count.to_string()}</span>
+							<span class="dw-chev" aria-hidden="true"><i:chev/></span>
 						</button>
 						<button ref=add class="icon-btn dw-sadd" aria-label={format!("New tab in {name}")}
 							title={format!("New tab in {name}")}><i:plus/></button>

@@ -1337,6 +1337,26 @@ fn gradient_label(stops: [Rgb8; 2]) -> (Rgb8, Option<Rgb8>) {
 	}
 }
 
+/// Where a dark theme's chrome accent or status ink turns neon (Oklch): both
+/// lighter than [`CALM_L`] and more chromatic than [`CALM_C`] (#00ff88 is
+/// 0.88 / 0.23). Apple's dark system colors sit at the edge (green #30D158,
+/// 0.76 / 0.21).
+const CALM_L: f64 = 0.8;
+/// See [`CALM_L`].
+const CALM_C: f64 = 0.2;
+
+/// `c` as a chrome accent or status ink: on a dark theme, a neon color is
+/// brought down to [`CALM_L`] and [`CALM_C`] in its own hue; any other
+/// color, and every light theme's, is the theme's own. Terminal colors keep
+/// the theme's palette.
+fn calm(c: Rgb8, dark: bool) -> Rgb8 {
+	let Oklch([l, ch, h]) = c.to_oklch();
+	if !dark || l <= CALM_L || ch <= CALM_C {
+		return c;
+	}
+	lch(CALM_L, CALM_C, h)
+}
+
 /// `c` with its Oklch lightness moved by `dl`.
 fn relit(c: Rgb8, dl: f64) -> Rgb8 {
 	let Oklch([l, ch, h]) = c.to_oklch();
@@ -1389,13 +1409,13 @@ fn derive(json: &Json) -> (bool, Variant) {
 	let accent_raw = token("accent")
 		.or_else(|| token("borderAccent"))
 		.unwrap_or(foreground);
-	let accent = readable(accent_raw, 3.0);
+	let accent = readable(calm(accent_raw, dark), 3.0);
 	let second = token("borderAccent")
 		.or_else(|| token("border"))
 		.filter(|&c| c != accent_raw)
 		.unwrap_or(accent_raw);
 	let status = ["success", "error", "warning"]
-		.map(|name| token(name).map_or(foreground, |c| readable(c, 3.0)));
+		.map(|name| token(name).map_or(foreground, |c| readable(calm(c, dark), 3.0)));
 	// omp's export card when it is a surface of the background's family (a
 	// card far from it, like light-poimandres' slate blue, is an export
 	// accent, not a lift): its lift, in the background's own hue. A card's

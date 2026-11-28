@@ -1,7 +1,7 @@
 /* The Network widget's card (view/widgets/cards/network.rs), over the
    shared frame in widget-cards.css. Classes: `.wgc-network-*`.
 
-   .wgc-network-link     the header's link: its name and mono interface
+   .wgc-network-link     the header's link: its name and interface
    .wgc-network-heroes   download and upload, side by side
    .wgc-network-graph    the mirrored graph: received above the axis, sent
                          below, its scale in the corner
@@ -21,7 +21,7 @@
 		color: var(--t3);
 	}
 	.wgc-network-if {
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		color: var(--t4);
 		&.none {
 			display: none;
@@ -89,7 +89,7 @@
 		position: absolute;
 		top: -1px;
 		left: 0;
-		font: 10.5px/12px var(--mono);
+		font: 10.5px/12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
@@ -125,8 +125,7 @@
 			display: none;
 		}
 	}
-	.wgc-network-mono {
-		font: 11.5px var(--mono);
+	.wgc-network-also {
 		color: var(--t2);
 	}
 	.wgc-network-off .wgc-k {

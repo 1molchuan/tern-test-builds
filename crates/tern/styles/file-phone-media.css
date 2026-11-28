@@ -75,7 +75,7 @@ html.tn-phone {
 			min-width: 76px;
 			padding: 0 12px;
 			border-radius: 16px;
-			font: 500 13px/1 var(--mono);
+			font: 500 13px/1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--accent-ink);
 			background-color: rgb(from var(--accent) r g b/12%);
@@ -120,12 +120,13 @@ html.tn-phone {
 			translate: -50% 0;
 			padding: 7px 14px;
 			border-radius: 16px;
-			font: 500 14px/18px var(--mono);
+			font: 500 14px/18px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t1);
 			background: var(--modal-bg);
 			backdrop-filter: var(--modal-filter);
-			box-shadow: 0 0 0 1px var(--l2);
+			box-shadow: var(--pop-shadow);
+			-stencil-rim: var(--rim);
 			pointer-events: none;
 			opacity: 0;
 			transition: opacity 0.3s var(--ease);
@@ -159,7 +160,7 @@ html.tn-phone {
 		}
 		.fo-stat-v {
 			overflow: hidden;
-			font: 500 16px/20px var(--mono);
+			font: 500 16px/20px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t1);
 			text-overflow: ellipsis;
@@ -179,9 +180,6 @@ html.tn-phone {
 		}
 		.fo-mat {
 			gap: 12px;
-			.ps-lbl {
-				font-family: var(--mono);
-			}
 			& + .fo-mat::before {
 				left: 42px;
 			}

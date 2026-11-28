@@ -45,7 +45,9 @@
 //! parts on a long way, and draws back into one pill there, turning from
 //! the old tab's fill into the new one's as its leading end goes (their
 //! color labels crossfade; the tabs' own fill hides meanwhile,
-//! `.tb-tabs.flying`). A new tab's contents drift
+//! `.tb-tabs.flying`), and each label it passes takes the open tab's ink
+//! as its leading end covers it, frame for frame, the close button of the
+//! tab it leaves and reaches with it ([`ink`]). A new tab's contents drift
 //! in from the right as they fade in ([`ARRIVE_MS`]); a closed tab's last
 //! frame fades out in place
 //! ([`LEAVE_MS`]) while its neighbors close the gap. Another session's
@@ -60,8 +62,8 @@ use std::collections::HashMap;
 use stencil_kit::{
 	Kbd, Kbds,
 	motion::{
-		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, px, spring_frames, timing,
-		translate,
+		FlipMotion, FlipSpace, Frame, OUT, SAMPLE_HZ, Spring, flip_keyed, frames, px, spring_frames,
+		timing, translate,
 	},
 };
 use stencil_math::{DRect, DVec4, Vec2};
@@ -97,17 +99,24 @@ const TRAIL_SPRING: (f64, f64) = (289.0, 34.0);
 /// How long the fill's trailing end holds before it follows (ms).
 const TRAIL_DELAY_MS: f64 = 40.0;
 /// How much the fill's trailing end narrows and flattens at full stretch
-/// (fractions of its width and height): the tail.
-const TAIL: (f64, f64) = (0.35, 0.3);
+/// (fractions of its width and height): the tail. A drop that parts on a
+/// long way stays under 60 % of a tab, so it never reads as a second
+/// selected tab.
+const TAIL: (f64, f64) = (0.45, 0.35);
+/// The least smoothness of the fill's union while its ends are apart (px).
+const SMOOTH_MIN: f64 = 6.0;
 /// How far the fill's trailing end may fall behind its leading one: the
-/// gap between them, in smoothnesses (past ½ the two drops part).
-const REACH: f64 = 0.75;
+/// gap between them, in smoothnesses (past ½ the two drops would part, and
+/// a distant switch would read as two selected tabs): it necks, never parts.
+const REACH: f64 = 0.4;
 /// How long a new tab's contents take to come in (ms; opaque at 60 %).
 const ARRIVE_MS: f64 = 250.0;
 /// How far right of its place a new tab's contents start (px).
 const ARRIVE_DX: f64 = 12.0;
-/// How long a closed tab's last frame takes to fade out (ms).
-const LEAVE_MS: f64 = 160.0;
+/// How long a closed tab's last frame takes to fade out (ms): gone before
+/// the fill gliding to its neighbor reaches it, so no ghost of its label
+/// shows inside the fill.
+const LEAVE_MS: f64 = 80.0;
 /// Another session's tabs: the old contents fade out (ms), the strip rests
 /// empty (ms), the new contents fade in (ms).
 const SWAP_OUT_MS: f64 = 80.0;
@@ -1139,7 +1148,16 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			&& to.rect.w > 0.0
 		{
 			let mut motion = Motion::default();
-			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to);
+			let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map_or(0, |r| r.id);
+			let shown: &Tern = app;
+			let tabs: Vec<(u64, NodeId, Rect)> = shown
+				.tabbar
+				.items
+				.iter()
+				.map(|item| (item.id, item.root, placed_last(shown, item.root)))
+				.collect();
+			let labels = labels(&shown.ui, (active(before), active(rows)), tabs);
+			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to, &labels);
 			motion.timer = Some(app.ui.after(ms, end_motion));
 			app.tabbar.motion = Some(motion);
 			if !super::stage::lagging(app) {
@@ -1320,20 +1338,25 @@ fn fill(
 			item.dk = Some(dk);
 		},
 	}
+	// One face, the focused leaf's, wearing the most pressing mark of all
+	// its tab's blocks, then how many blocks the tab holds: a symbol
+	// introduces the title, it never repeats.
+	let lead = row
+		.faces
+		.last()
+		.map(|lead| Card { mark: row.faces.iter().filter_map(|c| c.mark).min(), ..*lead });
 	match old {
 		Some(old) if !fresh && deck::same_icons(&old.faces, &row.faces) => {
-			deck::remark(ui, item.fc, &row.faces);
+			deck::remark(ui, item.fc, lead.as_slice());
 		},
 		_ => {
 			ui.clear_children(item.fc);
-			if let Some((lead, others)) = row.faces.split_last() {
-				// Faces further from the title pulse earlier (deck.css).
-				for (i, card) in others.iter().enumerate() {
-					let face = deck::face(ui, item.fc, card);
-					ui.style(face).var("--ahead", others.len() - i);
-				}
+			if let Some(lead) = &lead {
 				let face = deck::face(ui, item.fc, lead);
 				ui.add_class(face, "lead");
+				if row.faces.len() > 1 {
+					ui!(ui, item.fc => <span class="n">{row.faces.len().to_string()}</span>);
+				}
 			}
 		},
 	}
@@ -1377,7 +1400,7 @@ enum Pill {
 }
 
 /// How the window draws the active tab's fill: a pill that glides, unless
-/// the tab joins the panel (rail).
+/// rail, whose column marks the open tab as a card in place.
 fn pill(app: &Tern) -> Option<Pill> {
 	match super::shell::layout(app) {
 		Some(Layout::Rail) => None,
@@ -1409,6 +1432,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		ARRIVE_MS.max(LEAVE_MS)
 	};
 	let mut active = None;
+	let mut shown = Vec::new();
 	let (leaving, active_was) = flip_keyed(
 		app,
 		FlipSpace::Measured(&mut placed),
@@ -1431,6 +1455,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			if let Some(row) = on.filter(|row| row.id == tab.key) {
 				active = Some((row.id, Spot { rect: tab.to, color: row.color }));
 			}
+			shown.push((tab.key, tab.node, tab.to));
 			if tab.from.is_some() {
 				if let Some((anim, ms)) = tab.travel {
 					motion.anims.push(anim);
@@ -1479,7 +1504,8 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 		&& let Some(pill) = pill
 		&& (old != new || from.rect != to.rect)
 	{
-		span = span.max(glide(ui, host, pill, &mut motion, from, to));
+		let labels = labels(ui, (old, new), shown);
+		span = span.max(glide(ui, host, pill, &mut motion, from, to, &labels));
 		old != new
 	} else {
 		false
@@ -1506,6 +1532,7 @@ fn glide(
 	motion: &mut Motion,
 	from: Spot,
 	to: Spot,
+	labels: &[Label],
 ) -> f64 {
 	let (a, b) = (from.rect, to.rect);
 	let over = a.union(&b);
@@ -1523,11 +1550,11 @@ fn glide(
 		Pill::Capsule => f64::from(b.h) / 2.0,
 		Pill::Rounded => 8.0,
 	};
-	let (keys, ms) = liquid_frames(over, (a, b), radius);
-	motion
-		.anims
-		.push(ui.animate(pill, keys, timing(ms, TimingFunction::Linear, Fill::Forwards)));
+	let (keys, leads, ms) = liquid_frames(over, (a, b), radius);
+	let t = timing(ms, TimingFunction::Linear, Fill::Forwards);
+	motion.anims.push(ui.animate(pill, keys, t));
 	motion.nodes.push(pill);
+	ink(ui, motion, (a, b), &leads, labels, t);
 	// The new tab's fill comes in over the old one's as that goes (one
 	// layer, still, when their colors match).
 	let fades = from.color != to.color;
@@ -1553,29 +1580,127 @@ fn glide(
 	span
 }
 
-/// The liquid fill's 60 Hz keyframes from tab box `from` to `to` in a
-/// `.tb-pill` laid out at `over` with corners `radius` (px), and their
-/// duration (ms): its leading end on [`TAB_SPRING`], its trailing end on
+/// A tab's label as the gliding fill passes over it ([`glide`], [`ink`]):
+/// its button, its close button, its box (strip content coordinates,
+/// [`placed`]), and whether the fill sets off from it or lands on it.
+#[derive(Clone, Copy, Debug)]
+struct Label {
+	/// `.tt`.
+	root:  NodeId,
+	/// Its `.tn-tx`.
+	close: Option<NodeId>,
+	/// Its box.
+	rect:  Rect,
+	/// The tab the fill leaves or reaches (its close button follows too).
+	end:   bool,
+}
+
+/// The labels of `tabs` (id, button, box) the fill from tab `ends.0` to
+/// tab `ends.1` may pass over.
+fn labels(
+	ui: &stencil_ui::Ui<Tern>,
+	ends: (u64, u64),
+	tabs: impl IntoIterator<Item = (u64, NodeId, Rect)>,
+) -> Vec<Label> {
+	tabs
+		.into_iter()
+		.map(|(id, root, rect)| Label {
+			root,
+			close: ui
+				.children(root)
+				.iter()
+				.copied()
+				.find(|&c| ui.has_class(c, "tn-tx")),
+			rect,
+			end: id == ends.0 || id == ends.1,
+		})
+		.collect()
+}
+
+/// Turns each of `labels` to the open tab's ink as the fill's leading end
+/// (`leads`: how far along from tab box `from` to `to`, per keyframe of
+/// timing `t`) covers it and back as it leaves, frame for frame with the
+/// fill; the close buttons of the tabs it leaves and reaches show as much
+/// as they are covered. Tabs it never covers are left alone. The class
+/// switch underneath lands with the motion's end (`.flying` holds the
+/// tabs' own transitions).
+fn ink(
+	ui: &mut stencil_ui::Ui<Tern>,
+	motion: &mut Motion,
+	(from, to): (Rect, Rect),
+	leads: &[f64],
+	labels: &[Label],
+	t: stencil_ui::anim::Timing,
+) {
+	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
+	let cover = |x: f64, r: Rect| {
+		let l = DRect::from((a + (b - a) * x).to_array());
+		let r = r.as_drect();
+		let ix = (l.x + l.w).min(r.x + r.w) - l.x.max(r.x);
+		let iy = (l.y + l.h).min(r.y + r.h) - l.y.max(r.y);
+		if r.w <= 0.0 || r.h <= 0.0 {
+			0.0
+		} else {
+			(ix.max(0.0) * iy.max(0.0) / (r.w * r.h)).clamp(0.0, 1.0)
+		}
+	};
+	for label in labels {
+		let covers: Vec<f64> = leads.iter().map(|&x| cover(x, label.rect)).collect();
+		if !label.end && covers.iter().all(|&c| c <= 0.0) {
+			continue;
+		}
+		let color = frames(covers.iter().map(|c| {
+			Frame::new().set(
+				Property::Color,
+				format!(
+					"color-mix(in oklab, var(--tt-ink, var(--t2)), var(--tt-ink-on, var(--t1)) {:.1}%)",
+					c * 100.0
+				),
+			)
+		}));
+		motion.anims.push(ui.animate(label.root, color, t));
+		if let (true, Some(close)) = (label.end, label.close) {
+			let shown = frames(
+				covers
+					.iter()
+					.map(|c| Frame::new().set(Property::Opacity, format!("{c:.3}"))),
+			);
+			motion.anims.push(ui.animate(close, shown, t));
+		}
+	}
+}
+
+/// The liquid fill's keyframes (one per 120 Hz frame) from tab box `from`
+/// to `to` in a `.tb-pill` laid out at `over` with corners `radius` (px),
+/// where its leading end is along the way at each, and their duration
+/// (ms): its leading end on [`TAB_SPRING`], its trailing end on
 /// [`TRAIL_SPRING`] after [`TRAIL_DELAY_MS`], sampled until both settle
 /// (at most 2.4 s); the last frame is exactly `to`.
-fn liquid_frames(over: Rect, (from, to): (Rect, Rect), radius: f64) -> (Vec<KeyframeSpec>, f64) {
-	const DT: f64 = 1.0 / 60.0;
+fn liquid_frames(
+	over: Rect,
+	(from, to): (Rect, Rect),
+	radius: f64,
+) -> (Vec<KeyframeSpec>, Vec<f64>, f64) {
+	const DT: f64 = 1.0 / SAMPLE_HZ;
 	let settled = |s: Spring| (s.x - 1.0).abs() < 0.0015 && s.v.abs() < 0.02;
 	let (mut lead, mut trail) = (Spring::default(), Spring::default());
 	let mut keys = Vec::new();
+	let mut leads = Vec::new();
 	let mut t = 0.0_f64;
 	loop {
 		if t > 2.4 || (t > 0.12 && settled(lead) && settled(trail)) {
 			keys.push(liquid(over, (from, to), (1.0, 1.0), radius).into());
+			leads.push(1.0);
 			break;
 		}
 		keys.push(liquid(over, (from, to), (lead.x, trail.x), radius).into());
+		leads.push(lead.x);
 		lead.step(1.0, TAB_SPRING.0, TAB_SPRING.1, DT);
 		let held = (t + DT - TRAIL_DELAY_MS / 1000.0).clamp(0.0, DT);
 		trail.step(1.0, TRAIL_SPRING.0, TRAIL_SPRING.1, held);
 		t += DT;
 	}
-	(keys, (t * 1000.0).max(16.0))
+	(keys, leads, (t * 1000.0).max(16.0))
 }
 
 /// The liquid fill's frame with its leading end `lead` and its trailing
@@ -1586,7 +1711,7 @@ fn liquid_frames(over: Rect, (from, to): (Rect, Rect), radius: f64) -> (Vec<Keyf
 /// end's [`TAIL`] (in full a tab's width apart) grow with how far apart
 /// the ends are, the trailing end held within [`REACH`] of the leading
 /// one, so the fill is exactly the tab at rest, one stretched body on a
-/// short way and a body that necks and just parts on a long one.
+/// short way and a body that necks (never parting) on a long one.
 fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radius: f64) -> Frame {
 	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
 	let origin = over.as_drect().origin();
@@ -1596,7 +1721,11 @@ fn liquid(over: Rect, (from, to): (Rect, Rect), (lead, trail): (f64, f64), radiu
 	let d = lead_box.center() - trail_box.center();
 	let apart = d.length();
 	let stretch = (apart / f64::from(from.w.min(to.w))).min(1.0);
-	let smooth = (2.0 * stretch).min(1.0) * f64::from(to.h) / 2.0;
+	// Never sharper than SMOOTH_MIN once the ends part by a couple of px:
+	// two rectangles a pixel off each other in a near-sharp union show a
+	// step where they meet. Exactly one tab at rest (k 0).
+	let smooth =
+		((2.0 * stretch).min(1.0) * f64::from(to.h) / 2.0).max(SMOOTH_MIN * (apart / 2.0).min(1.0));
 	let (nw, nh) = (trail_box.w * (1.0 - TAIL.0 * stretch), trail_box.h * (1.0 - TAIL.1 * stretch));
 	let reach = f64::midpoint(lead_box.w, nw) + REACH * smooth;
 	let pull = if apart > reach {

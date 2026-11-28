@@ -79,7 +79,8 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 		.kind(stencil_kit::AvatarKind::Disc)
 		.class(format!("av-img {class}"))
 		.title(format!("{name} <{email}>"))
-		.seed(if key.is_empty() { name } else { &key })
+		// No per-person hue: the face is neutral (git-graph.css `.av-img`),
+		// so a lane's ring is the one color a graph row carries.
 		.mount_with_picture(ui, parent, |ui, root| {
 			ui.set_painted(root, Disc { images: Rc::clone(&avatars.images), email: key.clone() });
 		});

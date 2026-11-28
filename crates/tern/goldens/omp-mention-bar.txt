@@ -56,7 +56,8 @@ wait 900
 reduce-motion on
 freeze-anims
 surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 7 until 8
-motion-at 0
+# reduced motion: the swap is short fades; show it done
+motion-at 150
 shot omp-mention-bar-still
 thaw
 reduce-motion off

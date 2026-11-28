@@ -540,7 +540,6 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 	let row = form::row(ui, rows, "Name");
 	let field = Component::mount(
 		TextField::<Tern>::default()
-			.mono(true)
 			.spellcheck(false)
 			.value(alias)
 			.on_input(move |app: &mut Tern, _| attach_changed(app, id)),

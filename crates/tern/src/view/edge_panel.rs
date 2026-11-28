@@ -66,18 +66,23 @@ impl Drag {
 
 	/// Settles in the direction of a fling, otherwise at the nearest endpoint.
 	pub fn settles_open(&self, fling: f32) -> bool {
+		let speed = self.speed();
+		if speed.abs() > fling {
+			speed > 0.0
+		} else {
+			self.at >= 0.5
+		}
+	}
+
+	/// The pointer's recent speed, px per ms (outward positive).
+	pub fn speed(&self) -> f32 {
 		let moves = &self.recent[..self.len];
-		let speed = if let (Some(&(x0, t0)), Some(&(x1, t1))) = (moves.first(), moves.last()) {
+		if let (Some(&(x0, t0)), Some(&(x1, t1))) = (moves.first(), moves.last()) {
 			#[expect(clippy::cast_possible_truncation, reason = "a drag's milliseconds")]
 			let dt = (t1 - t0) as f32;
 			if dt < 1.0 { 0.0 } else { (x1 - x0) / dt }
 		} else {
 			0.0
-		};
-		if speed.abs() > fling {
-			speed > 0.0
-		} else {
-			self.at >= 0.5
 		}
 	}
 

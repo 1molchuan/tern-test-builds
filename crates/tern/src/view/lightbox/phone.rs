@@ -3,7 +3,7 @@
 //!
 //! - The top bar: `‹ Chat` (closes it, as Esc and Android's Back do), the title
 //!   (a diagram's kind, a figure's label, the image's name, a model's `obj ·
-//!   <its first comment>`) over a mono line (`1 of 2 · vector`, `PNG · 1170 ×
+//!   <its first comment>`) over a sub-line (`1 of 2 · vector`, `PNG · 1170 ×
 //!   2532`, `24 triangles · 18 vertices`) and, for a figure, a 44pt `Diagram |
 //!   Source` switch: Source cross-fades to the fence's highlighted source (a
 //!   mermaid source that does not draw opens there).
@@ -62,7 +62,7 @@ const COPIED_MS: f64 = 1200.0;
 pub(super) struct Chrome {
 	/// It shows a 3D model.
 	model:    bool,
-	/// The mono line under the title (`.tn-lb-sub`).
+	/// The line under the title (`.tn-lb-sub`).
 	sub:      NodeId,
 	/// What the sub-line says now.
 	sub_text: String,
@@ -257,7 +257,7 @@ pub(super) fn shown(app: &mut Tern) {
 	ch.sub_text = text;
 }
 
-/// The mono line under a picture's title: its place among several, else its
+/// The line under a picture's title: its place among several, else its
 /// fence's language; then what it is once known (`vector`, `PNG · 1170 ×
 /// 2532`).
 fn sub_line(shots: &[super::Shot], at: usize, view: Option<&ImageView>) -> String {

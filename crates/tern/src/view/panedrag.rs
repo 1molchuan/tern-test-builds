@@ -149,6 +149,9 @@ impl PaneDrag {
 	}
 }
 
+/// How far below a pane's top edge (viewport px) the pointer shows its grip.
+const GRIP_REACH: f32 = 24.0;
+
 /// Mounts the overlay into the stage and the document-level listeners.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
@@ -185,6 +188,16 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 				super::menus::grip_menu(app, pane, ev.current);
 			}}><i:grip/></button>
 	);
+	// The grip shows once the pointer comes near the pane's top edge
+	// (`.near-top`, stage.css), not wherever it is in the pane.
+	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+		let top = app.ui.rect_now(root).y;
+		app.ui
+			.toggle_class(root, "near-top", ev.y - top <= GRIP_REACH);
+	});
+	ui.on(root, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
+		app.ui.remove_class(root, "near-top");
+	});
 	for kind in [EventKind::DragEnter, EventKind::DragOver] {
 		ui.on_capture(root, kind, move |app: &mut Tern, ev: &mut Event| {
 			over_pane(app, pane, root, ev);

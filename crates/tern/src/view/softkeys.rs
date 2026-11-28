@@ -366,7 +366,10 @@ pub fn key_row(app: &Tern) -> bool {
 	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
 		return false;
 	};
-	(grid.focused(&app.ui) || completing(app)) && app.ui.children(grid.cover()).is_empty()
+	// The welcome (no host yet) covers the panes: no terminal takes keys.
+	!super::phone::greets(app)
+		&& (grid.focused(&app.ui) || completing(app))
+		&& app.ui.children(grid.cover()).is_empty()
 }
 
 /// Whether the completion sheet (`super::complete`) holds focus.

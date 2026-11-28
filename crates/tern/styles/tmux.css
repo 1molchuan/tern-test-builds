@@ -140,7 +140,7 @@
 }
 /* tmux's other window flags (Z zoomed, M marked, …), quiet */
 .tn-tmux-fl {
-	font: 10.5px var(--mono);
+	font: 10.5px var(--sans);
 	color: var(--t4);
 	&.none {
 		display: none;

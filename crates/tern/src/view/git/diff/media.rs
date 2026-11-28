@@ -305,7 +305,7 @@ fn side(
 		let drawn = matches!(content, Content::Picture(_) | Content::Model(_) | Content::External(_));
 		ui.toggle_class(r.frame, "img", drawn);
 		view.show(ui, content, &at.path, waker);
-		let px = ui!(ui, r.meta => <span class="kd-px mono" aria-live="polite"/>).root;
+		let px = ui!(ui, r.meta => <span class="kd-px" aria-live="polite"/>).root;
 		let mut viewer = Viewer {
 			view,
 			frame: r.frame,
@@ -407,14 +407,6 @@ fn side(
 				})
 				.mount(ui, r.frame);
 			ui.add_class(card.root, "lfs");
-			if let Some(body) = ui
-				.children(card.root)
-				.iter()
-				.copied()
-				.find(|&n| ui.has_class(n, "s"))
-			{
-				ui.add_class(body, "mono");
-			}
 			if let Some(origin) = origin {
 				ui!(ui, card.actions =>
 					<button class="btn sm" title="git lfs pull"
@@ -434,7 +426,7 @@ fn parts(ui: &mut Ui<Tern>, meta: NodeId, parts: &[String]) {
 		if i > 0 {
 			ui!(ui, meta => <span class="sep">"·"</span>);
 		}
-		ui!(ui, meta => <span class="mono">{part.clone()}</span>);
+		ui!(ui, meta => <span>{part.clone()}</span>);
 	}
 }
 
@@ -460,7 +452,7 @@ fn facts_line(ui: &mut Ui<Tern>, viewer: &mut Viewer) {
 	if now != viewer.facts {
 		ui.clear_children(viewer.meta);
 		parts(ui, viewer.meta, &now);
-		viewer.px = ui!(ui, viewer.meta => <span class="kd-px mono" aria-live="polite"/>).root;
+		viewer.px = ui!(ui, viewer.meta => <span class="kd-px" aria-live="polite"/>).root;
 		viewer.facts = now;
 	}
 	let readout = match &facts {

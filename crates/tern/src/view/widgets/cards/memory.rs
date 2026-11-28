@@ -26,11 +26,7 @@ use std::collections::HashMap;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::{MemoryParts, Pressure, Proc, Vitals};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
 use super::{super::draw::SPAN, Card, glyph_into};
 use crate::{
@@ -358,13 +354,17 @@ fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
 		}
 	}
 	if old.is_none_or(|o| o.keys != now.keys) {
+		// Each segment spans the bar and shows only [--a, --b] (clip), so
+		// shares move without relayout.
+		let mut at = 0.0_f32;
 		for (i, (&seg, &[entry, swatch, label, value])) in p.segs.iter().zip(&p.keys).enumerate() {
 			match now.keys.get(i) {
 				Some(k) if k.part != "free" => {
 					ui.remove_attr(seg, "hidden");
 					ui.set_attr(seg, "data-part", k.part);
-					let pct = f32::from(k.share) / 10.0;
-					ui.style(seg).set(Property::Width, Length::Percent(pct));
+					let end = (at + f32::from(k.share) / 1000.0).min(1.0);
+					ui.style(seg).var("--a", at).var("--b", end);
+					at = end;
 				},
 				_ => ui.set_attr(seg, "hidden", ""),
 			}
@@ -417,8 +417,7 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 				);
 				ui.set_text(value, &app.value);
 				let pct = f32::from(app.share) / 10.0;
-				ui.style(fill)
-					.set(Property::Width, Length::Percent(pct.max(4.0)));
+				ui.style(fill).var("--v", pct.max(4.0) / 100.0);
 				let procs = if app.count == 1 {
 					"process"
 				} else {

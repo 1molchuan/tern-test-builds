@@ -196,7 +196,6 @@ const fn pattern_error(_pattern: &str) -> Option<String> {
 fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str) -> FieldHandle {
 	let field = TextField::<Tern>::default()
 		.sm(true)
-		.mono(true)
 		.placeholder("Filter")
 		.label(format!("Filter {name}"))
 		.on_input(move |app: &mut Tern, text: &str| delay(app, id, col, text))

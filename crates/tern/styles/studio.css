@@ -87,6 +87,7 @@ html.lay-studio {
 		align-self: stretch;
 		gap: 0;
 		padding: 0 6px;
+		--tt-ink: var(--t2);
 	}
 	.tb-sp,
 	.tb-tools {
@@ -138,17 +139,20 @@ html.lay-studio .tn-session-tab {
 }
 
 html.lay-studio {
+	/* a pill keeps room for its icon and a title that still names it (about a dozen letters);
+	   past that the strip scrolls rather than squeezing titles to a letter or two. Its icon and
+	   title sit centered in a wide pill (Safari's), the close button at its end */
 	.tt {
 		flex: 1 1 0;
-		min-width: 84px;
+		min-width: 128px;
 		max-width: 400px;
 		height: 28px;
 		padding: 0 12px 0 8px;
-		gap: 9px;
+		gap: 8px;
 		border-radius: 999px;
-		color: var(--t2);
 		> .tn-dk {
 			display: inline-block;
+			margin-left: auto;
 			--dk: 18px;
 		}
 		.tx {
@@ -180,7 +184,7 @@ html.lay-studio {
 	}
 	.tt.on,
 	.tb-fill {
-		color: var(--t1);
+		color: var(--tt-ink-on);
 		background: var(--l2);
 		box-shadow:
 			inset 0 0 0 1px var(--l1),
@@ -188,6 +192,8 @@ html.lay-studio {
 	}
 	.tb-pill {
 		border-radius: 999px;
+		/* the open tab's ring, traced off the liquid shape in flight */
+		filter: drop-shadow(0 0 0.5px var(--l1));
 	}
 	/* the ring would trace the fill's box, not the pill's liquid shape */
 	.tb-fill {
@@ -321,8 +327,9 @@ html.lay-studio.dense-compact .tn-head {
 }
 
 /* ---------- islands: every pane a rounded card on the tint, 8px apart;
-   the card is one shape behind the header and the grid (::before), so
-   they read as one surface with one hairline */
+   the card is one shape behind the header and the grid (style.css's
+   ::before, which studio fills), so they read as one surface with one
+   hairline; corners and edge are every card's (style.css) */
 html.lay-studio.dense-islands {
 	.tn-stage {
 		top: calc(var(--tn-bar) - var(--tn-island-gap));
@@ -339,31 +346,12 @@ html.lay-studio.dense-islands {
 	.tn-pane {
 		padding: var(--tn-island-gap);
 		&::before {
-			content: '';
-			position: absolute;
-			inset: var(--tn-island-gap);
-			border-radius: var(--tn-island-r);
-			pointer-events: none;
 			background: var(--panel);
-			box-shadow:
-				0 0 0 1px var(--l1),
-				0 16px 36px -24px rgba(0, 0, 0, 0.45);
 		}
 	}
-	&[data-theme='dark'] .tn-pane::before {
-		box-shadow: 0 0 0 1px var(--l2);
-	}
-	.tn-pane.headed .tn-head {
-		border-radius: 12px 12px 0 0;
+	.tn-stage .tn-pane.headed .tn-head {
 		background: none;
 		box-shadow: none;
-	}
-	.tn-body {
-		overflow: hidden;
-		border-radius: var(--tn-island-r);
-	}
-	.tn-pane.headed .tn-body {
-		border-radius: 0 0 var(--tn-island-r) var(--tn-island-r);
 	}
 }
 
@@ -380,6 +368,11 @@ html.lay-studio.tabs-v {
 	}
 	.tb-add {
 		margin-left: auto;
+	}
+	/* the head reads as a title bar does: the session and its tools, then the account at the end */
+	#tabbar .tn-peers {
+		order: 2;
+		margin-left: 2px;
 	}
 	#panel {
 		left: 0;
@@ -576,8 +569,9 @@ html.lay-studio {
 	.tp-blk.sel:hover {
 		box-shadow:
 			0 0 0 1px var(--l3),
-			0 0 0 4px rgb(from var(--tv-sel-a) r g b/18%),
-			0 10px 26px -14px rgba(0, 0, 0, 0.4);
+			0 0 0 4px
+				light-dark(rgb(from var(--tv-sel-a) r g b/18%), rgb(from var(--tv-sel-a) r g b/9%)),
+			var(--tp-drop);
 	}
 	/* inputs: soft pills */
 	.tn-rename-in {
@@ -624,7 +618,7 @@ html.lay-studio {
 		padding: 0 12px 0 16px;
 	}
 	.pk-title .t {
-		font-size: 13.5px;
+		font-size: 14px;
 		letter-spacing: -0.006em;
 	}
 	.pk-search {

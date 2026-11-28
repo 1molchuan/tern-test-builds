@@ -25,9 +25,8 @@
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 30px 80px -20px light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.8));
+	box-shadow: var(--modal-shadow);
+	-stencil-rim: var(--rim);
 	animation: phSheetUp 0.32s var(--out);
 	zoom: 1;
 	.tn-sc-view {

@@ -18,9 +18,8 @@
 //! [`stencil_git::graph::Row`]: a line between lanes runs horizontally at
 //! the node's height and turns into the other lane's vertical with a
 //! rounded corner; dots, hollow merge rings, avatars at the start of an
-//! author's run, an accent halo on `HEAD` and a dashed ring on unpushed
-//! commits; behind the node a faint band of its lane color runs to the
-//! column's edge, where the message cell's lane bar closes it.
+//! author's run, a halo of its lane's color on `HEAD` and a hairline ring on
+//! unpushed commits; the message cell opens with the lane's bar.
 //!
 //! Keyboard: the history scroller is the block's focus home (one Tab stop,
 //! `role="grid"`). J/K ↓/↑ and Space are the window's git keys; on the
@@ -155,10 +154,6 @@ const LANES_DARK: [Rgb8; 10] = [
 	Rgb8::from_u32(0x9d_86ff),
 	Rgb8::from_u32(0xd9_9a62),
 ];
-/// `--accent` in the light theme.
-const ACCENT_LIGHT: Rgb8 = Rgb8::from_u32(0x3d_6fff);
-/// `--accent` in the dark theme.
-const ACCENT_DARK: Rgb8 = Rgb8::from_u32(0x4f_86ff);
 
 /// Lane color `i` (cycling the palette) for the light or dark theme, as
 /// the lane painter and the `--lane-N` custom properties use it.
@@ -241,14 +236,19 @@ struct Slot {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RowState {
 	/// Selected.
-	sel:  bool,
+	sel:    bool,
+	/// Selected, as the rows above and below are (a contiguous run draws
+	/// one plate).
+	run:    (bool, bool),
+	/// The selection's anchor (the keyboard ring's row).
+	anchor: bool,
 	/// A search hit.
-	hit:  bool,
+	hit:    bool,
 	/// The current search hit.
-	cur:  bool,
+	cur:    bool,
 	/// In the phone's range span: whether it is its newest and its oldest
 	/// row.
-	pick: Option<(bool, bool)>,
+	pick:   Option<(bool, bool)>,
 }
 
 /// What the rows show; a change refills every row.
@@ -1238,6 +1238,10 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 	let g = &mut view.graph;
 	// The selected working tree: `Some(None)` the block's own, `Some(root)`
 	// a linked one's.
+	let anchor = match &repo.sel {
+		Selection::Commits { anchor, .. } => Some(anchor.as_str()),
+		_ => None,
+	};
 	let (ids, tree): (HashSet<&str>, Option<Option<&Path>>) = match &repo.sel {
 		Selection::Commits { ids, .. } => (ids.iter().map(String::as_str).collect(), None),
 		Selection::Wip => (HashSet::default(), Some(None)),
@@ -1256,20 +1260,30 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 				.as_ref()
 				.and_then(|m| m.wips.get(item))
 				.is_some_and(|w| tree == Some(w.linked.as_deref()));
-			RowState { sel, hit: false, cur: false, pick: None }
+			RowState { sel, run: (false, false), anchor: sel, hit: false, cur: false, pick: None }
 		} else {
 			let row = item - wips;
 			let id = snap.commits.get(row).map_or_default(|c| c.id.as_str());
 			let at = picks.iter().position(|p| p == id);
+			let sel = ids.contains(id);
+			let selected = |at: Option<usize>| {
+				at.and_then(|at| snap.commits.get(at))
+					.is_some_and(|c| ids.contains(c.id.as_str()))
+			};
 			RowState {
-				sel:  ids.contains(id),
-				hit:  hits.binary_search(&row).is_ok(),
-				cur:  cur == Some(row),
+				sel,
+				run: (sel && selected(row.checked_sub(1)), sel && selected(row.checked_add(1))),
+				anchor: sel && anchor == Some(id),
+				hit: hits.binary_search(&row).is_ok(),
+				cur: cur == Some(row),
 				pick: at.map(|i| (i == 0, i + 1 == picks.len())),
 			}
 		};
 		if state != slot.state {
 			ui.toggle_class(slot.root, "sel", state.sel);
+			ui.toggle_class(slot.root, "sel-up", state.run.0);
+			ui.toggle_class(slot.root, "sel-down", state.run.1);
+			ui.toggle_class(slot.root, "anchor", state.anchor);
 			ui.toggle_class(slot.root, "hit", state.hit);
 			ui.toggle_class(slot.root, "cur", state.cur);
 			ui.toggle_class(slot.root, "gp-pick", state.pick.is_some());
@@ -1939,9 +1953,9 @@ struct Node {
 	color: u8,
 	/// How it draws.
 	kind:  NodeKind,
-	/// The checked-out commit (accent halo).
+	/// The checked-out commit (a halo in its lane's color).
 	head:  bool,
-	/// Unpushed (dashed ring).
+	/// Unpushed (a hairline ring).
 	local: bool,
 }
 
@@ -2144,37 +2158,19 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 	// two lines on the phone.
 	let h = rect.h;
 	let at = |lane: u16, y: Y| [x0 + lane_x(lane) * z, band_y(y, top, h)];
-	let accent = Rgba::from(if dark { ACCENT_DARK } else { ACCENT_LIGHT });
 	let scene = &mut *cx.scene;
 	scene.push_clip(gfx::Rect::new(rect.x, rect.y - 1.0, rect.w, rect.h + 2.0), gfx::Radii::ZERO);
 	let node = paint.node;
 	let center = node.map(|n| at(n.lane, Y::Mid));
 	let clearance = node.map_or_default(|n| n.kind.clearance() * z);
-	// A commit's band: a faint strip of its lane color from the node to the
-	// column's edge (the message cell's `.kg-bar` closes it).
-	if let (Some(n), Some(c)) = (node, center)
-		&& n.kind != NodeKind::Wip
-		&& !phone
-	{
-		let color = lane_color(n.color, dark);
-		let (y, h) = (top + BAND_INSET * z, h - 2.0 * BAND_INSET * z);
-		let right = rect.x + rect.w;
-		let band = gfx::Paint::Solid(color.fade(if dark { 0.08 } else { 0.07 }));
-		// From the center, or a merge ring's inner rim so its hole is tinted
-		// whole.
-		let left = if n.kind == NodeKind::Merge {
-			c[0] - (DOT_R - RING_W) * z
-		} else {
-			c[0]
-		};
-		scene.fill(gfx::Rect::new(left, y, (right - left).max(0.0), h), gfx::Radii::ZERO, &band);
-	}
-	// Accent halo behind the checked-out commit.
+	// A halo of its own lane's color behind the checked-out commit (the
+	// row's one hue).
 	if let (Some(n), Some(c)) = (node, center)
 		&& n.head
 	{
 		let r = (n.kind.rim() + 2.5) * z;
-		disc(scene, gfx::Vec2::from(c), r, accent.fade(if dark { 0.26 } else { 0.16 }));
+		let color = lane_color(n.color, dark);
+		disc(scene, gfx::Vec2::from(c), r, color.fade(if dark { 0.26 } else { 0.16 }));
 	}
 	// Faint connector from the chips to the node.
 	if let (true, false, Some(n), Some(c)) = (paint.refs, phone, node, center) {
@@ -2257,18 +2253,12 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 			},
 		}
 		if n.head && n.kind != NodeKind::Avatar {
-			circle(scene, gfx::Vec2::from(c), (n.kind.rim() + 2.5) * z, z, accent.fade(0.55), None);
+			circle(scene, gfx::Vec2::from(c), (n.kind.rim() + 2.5) * z, z, color.fade(0.55), None);
 		}
-		if n.local {
-			let dash = gfx::Dash { pattern: vec![2.0 * z, 2.0 * z], offset: 0.0 };
-			circle(
-				scene,
-				gfx::Vec2::from(c),
-				(n.kind.rim() + 2.0) * z,
-				1.2 * z,
-				color.fade(0.85),
-				Some(dash),
-			);
+		// Not pushed yet: a solid hairline ring offset 2px (a dashed one
+		// aliases at this size).
+		if n.local && !n.head {
+			circle(scene, gfx::Vec2::from(c), (n.kind.rim() + 2.0) * z, z, color.fade(0.45), None);
 		}
 	}
 	scene.pop_clip();

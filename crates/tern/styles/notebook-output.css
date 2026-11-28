@@ -1,6 +1,6 @@
 /* Notebook outputs (view/notebook/output.rs): one .nbo per code cell, a row per
    output — the prompt column (--nb-prompt, shared with the input prompt; Out[n]:
-   in mono --t3) and the body. Text outputs are mono at --nbo-lh, ANSI colors
+   in --t3) and the body. Text outputs are mono at --nbo-lh, ANSI colors
    from termview's --ansiN; stderr and errors sit on a faint --bad wash. Rich
    HTML maps onto native DOM (.nbo-html), images paint into img.nbo-img, JSON is
    a tree (.nbo-json), interactive pages are web views (.nbo-web). Documented
@@ -42,7 +42,7 @@
 	padding: 5px 12px 0 0;
 	text-align: right;
 	white-space: nowrap;
-	font-family: var(--mono);
+	font-family: var(--sans);
 	font-size: 12px;
 	line-height: var(--nbo-lh);
 	font-variant-numeric: tabular-nums;
@@ -55,7 +55,25 @@
 	padding: calc(4px * var(--nb-zoom, 1)) calc(var(--nb-code-x, 10px) * var(--nb-zoom, 1));
 	overflow-x: auto;
 	overflow-y: hidden;
-	.nbo-row.stderr &,
+	/* stderr is a log, not a failure (tqdm, warnings): a quiet well with a
+	   --warn leading bar; only an error wears --bad */
+	.nbo-row.stderr & {
+		position: relative;
+		background: var(--l1);
+		border-radius: 6px;
+		margin: 1px 0;
+		/* a straight bar inside the well, clear of its rounded corners */
+		&::before {
+			content: '';
+			position: absolute;
+			top: 4px;
+			bottom: 4px;
+			left: 0;
+			width: 2px;
+			border-radius: 1px;
+			background: var(--warn);
+		}
+	}
 	.nbo-row.error & {
 		background: rgb(from var(--bad) r g b/8%);
 		border-radius: 6px;
@@ -157,7 +175,7 @@
 		color: var(--t3);
 	}
 	.meta {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-size: 11.5px;
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
@@ -302,9 +320,11 @@
 		border: 0;
 		background: var(--l2);
 	}
+	code {
+		font-family: var(--mono);
+	}
 	code,
 	kbd {
-		font-family: var(--mono);
 		font-size: 12px;
 		padding: 1px 4px;
 		border-radius: 4px;
@@ -381,7 +401,7 @@
 	vertical-align: bottom;
 }
 
-/* tables: hairlines, mono numbers right-aligned, no zebra; pandas' dataframe class is .df */
+/* tables: hairlines, tabular numbers right-aligned, no zebra; pandas' dataframe class is .df */
 .nbo-table {
 	max-width: 100%;
 	margin: 2px 0 8px;
@@ -418,7 +438,7 @@
 	td.num,
 	th.num {
 		text-align: right;
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-size: 12px;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
@@ -429,7 +449,7 @@
 			text-align: right;
 		}
 		tbody th {
-			font-family: var(--mono);
+			font-family: var(--sans);
 			font-size: 12px;
 		}
 	}

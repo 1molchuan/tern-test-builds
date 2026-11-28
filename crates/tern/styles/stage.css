@@ -67,6 +67,23 @@
 	&.leaving {
 		pointer-events: none;
 	}
+	/* in flight (view/stage.rs start_motion): an opaque face over whatever it passes, so text never crosses
+	   text; the card (::before, where the layout draws one) and the bare header and body alike. The pane
+	   the user moved rides over the rest, lifted. Both land without a fade: the motion ends at rest. */
+	&.moving {
+		&::before,
+		> .tn-head,
+		> .tn-body {
+			background-color: var(--tv-bg);
+		}
+	}
+	/* the lift is the card's shadow where the layout draws one (style.css), else the pane's own */
+	&.flying {
+		z-index: 3;
+		html:not(.lay-tiles, .dense-islands) & {
+			box-shadow: var(--lift-shadow);
+		}
+	}
 }
 /* A view's panic boundary can cover any pane body without replacing its content. */
 .tn-crash-cover {
@@ -85,7 +102,7 @@
 	align-items: center;
 	gap: 8px;
 	padding: 0 5px 0 12px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 	cursor: default;
 	box-shadow: inset 0 -1px 0 var(--l1);
@@ -120,7 +137,9 @@
 	.tn-pane.multi & {
 		cursor: grab;
 	}
-	.tn-stage .tn-pane.headed.multi:is(.on, .was) &::before {
+	/* flush panes: a 1px brand line along the focused one's top edge, square as the pane is; a
+	   card's focus is its edge (style.css) */
+	html:not(.lay-tiles, .dense-islands) .tn-stage .tn-pane.headed.multi:is(.on, .was) &::before {
 		content: '';
 		position: absolute;
 		left: 0;
@@ -150,8 +169,8 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 .tn-cwd {
-	font: 11.5px var(--mono);
-	color: var(--t4);
+	font: 12px var(--sans);
+	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -162,16 +181,26 @@ html.tn-w-git .tn-head .tn-git {
 	flex: 1;
 	min-width: 4px;
 }
+/* the grid's size: there while a divider is dragged (.sizing, stage.rs drag_start), the status
+   bar's size widget otherwise */
 .tn-size {
-	font: 11px var(--mono);
-	color: var(--t4);
+	font: 11px var(--sans);
+	color: var(--t3);
 	flex: none;
 	font-variant-numeric: tabular-nums;
+	opacity: 0;
+	transition: opacity 0.15s var(--ease);
+	.tn-stage.sizing & {
+		opacity: 1;
+	}
 }
 .tn-st {
 	display: inline-flex;
 	align-items: center;
 	flex: none;
+	&:empty {
+		display: none;
+	}
 }
 .tn-hb {
 	width: 24px;
@@ -222,7 +251,8 @@ html.tn-w-git .tn-head .tn-git {
 	display: flex;
 }
 
-/* ⌘ over a path in terminal output (termlinks): an accent underline under the path (a segment per row it wraps over), a hand pointer */
+/* ⌘ over a path in terminal output (termlinks): the grid draws the accent underline under the path's cells
+   (Grid::set_links, --tv-link, breaking around descenders); this layer only marks the state */
 .tn-link {
 	position: absolute;
 	inset: 0;
@@ -231,12 +261,6 @@ html.tn-w-git .tn-head .tn-git {
 	pointer-events: none;
 	&.on {
 		display: block;
-	}
-	> span {
-		position: absolute;
-		height: 1px;
-		border-radius: 1px;
-		background: var(--accent);
 	}
 }
 .tn-body.link .tv {
@@ -285,8 +309,12 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 /* the focused pane of a split without headers: a 1px line along its body's top edge, as a header's stripe; the veil
-   alone hardly shows over a task-manager block and not at all over a browser block's page */
-.tn-stage .tn-pane.multi:is(.on, .was):not(.headed) .tn-body::before {
+   alone hardly shows over a task-manager block and not at all over a browser block's page. Flush panes alone: a
+   card's focus is its edge (style.css) */
+html:not(.lay-tiles, .dense-islands)
+	.tn-stage
+	.tn-pane.multi:is(.on, .was):not(.headed)
+	.tn-body::before {
 	content: '';
 	position: absolute;
 	left: 0;
@@ -343,9 +371,10 @@ html.tn-w-git .tn-head .tn-git {
 	}
 }
 
-/* bell: a soft --ink-pen edge flash; a terminal also ripples out of its cursor's cell (stage.rs `ripple` writes the
-   center as --tn-rx/--tn-ry and takes it away with the class). Files dropped onto a terminal ripple it once from the
-   drop, smaller. Reduced motion keeps the flash, standing still. */
+/* bell: a soft --ink-pen edge flash; with the bell ripple setting on (`bell_ripple`, off by default) a terminal also
+   ripples out of its cursor's cell (stage.rs `ripple` writes the center as --tn-rx/--tn-ry and takes it away with the
+   class). Files dropped onto a terminal ripple it once from the drop, smaller. Reduced motion keeps the flash,
+   standing still. */
 .tn-pane.bell .tn-body::after {
 	content: '';
 	position: absolute;
@@ -641,9 +670,9 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		color-mix(in oklab, var(--bad), white 30%)
 	);
 	--tn-glow-stops:
-		var(--bad) 0%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 20%, var(--tn-rec-hi) 42%,
-		color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 64%, rgb(from var(--bad) r g b/50%) 84%,
-		var(--bad) 100%;
+		var(--bad) 0%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 20%,
+		var(--tn-rec-hi) 42%, color-mix(in oklch, var(--bad) 60%, var(--tn-rec-hi)) 64%,
+		rgb(from var(--bad) r g b/50%) 84%, var(--bad) 100%;
 	opacity: 1;
 	visibility: visible;
 	animation: none;
@@ -666,7 +695,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 }
 
 /* a recorded pane's control (view/record.rs `Pill`): a glass pill in the body's top-right corner on the floating
-   material, as the lock chip (left of it while that shows): a red dot that breathes, the length in mono, then Pause or
+   material, as the lock chip (left of it while that shows): a red dot that breathes, the length in tabular figures, then Pause or
    Resume and Stop as bare round buttons. Paused, full ("Limit reached") or uploading, the dot stands (gray, --warn) or
    turns --accent and the note says so. It pops in on --out; only the pill takes the pointer. */
 .tn-rec-host {
@@ -711,7 +740,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	.tn-rec-time {
 		min-width: 4ch;
 		margin-right: 4px;
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
 	.tn-rec-note {
@@ -861,14 +890,15 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
-/* Secure Keyboard Entry (view/secure.rs): a lock chip in the focused pane's top-right corner while it is on.
-   Light runs round its edge, --accent into --warn and back, as a crisp ring over a blurred band the chip
-   clips, so it reads at a glance over any output; it pops in on --out. Only the chip takes the pointer (its tooltip;
-   a click opens Settings › Keyboard), never the terminal around it. The light runs only while the chip shows. */
+/* Secure Keyboard Entry (view/secure.rs): a lock chip in the focused pane's top-right corner while it is on:
+   a calm neutral chip, its lock in --warn. A persistent state gets no ambient motion: light sweeps round
+   its edge once as it arrives (a crisp ring, no bloom) and then it rests. Only the chip takes the pointer (its
+   tooltip; a click opens Settings › Keyboard), never the terminal around it. */
 .tn-secure {
+	/* one hue: the lock's --warn, a light that brightens and fades along the sweep */
 	--tn-secure-stops:
-		var(--accent) 0%, color-mix(in oklch, var(--accent) 55%, var(--warn)) 30%, var(--warn) 50%,
-		color-mix(in oklch, var(--accent) 55%, var(--warn)) 70%, var(--accent) 100%;
+		rgb(from var(--warn) r g b/0%) 0%, rgb(from var(--warn) r g b/55%) 35%, var(--warn) 50%,
+		rgb(from var(--warn) r g b/55%) 65%, rgb(from var(--warn) r g b/0%) 100%;
 	position: absolute;
 	top: 10px;
 	right: 12px;
@@ -896,17 +926,16 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		opacity 0.2s var(--ease),
 		transform 0.2s var(--ease),
 		visibility 0s 0.2s;
+	-stencil-rim: var(--rim);
 	.ico {
 		position: relative;
 		width: 16px;
 		height: 16px;
+		color: var(--warn);
 	}
-	.tn-secure-bloom {
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		filter: blur(4px) saturate(160%);
-		opacity: 0.55;
+	.tn-secure-bloom,
+	.tn-secure-band {
+		display: none;
 	}
 	:is(.tn-secure-ring, .tn-secure-band) {
 		position: absolute;
@@ -918,7 +947,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 			linear-gradient(#000 0 0);
 		-webkit-mask-composite: xor;
 		mask-composite: exclude;
-		animation: tnSecure 2.4s linear infinite paused;
+		opacity: 0;
 	}
 	.tn-secure-ring {
 		padding: 1.5px;
@@ -934,16 +963,20 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		transition:
 			opacity 0.2s var(--ease),
 			transform 0.45s var(--out);
-		:is(.tn-secure-ring, .tn-secure-band) {
-			animation-play-state: running;
+		.tn-secure-ring {
+			animation: tnSecure 1.2s var(--ease) 0.15s;
 		}
 	}
 }
-[data-theme='dark'] .tn-secure .tn-secure-bloom {
-	opacity: 0.8;
-}
 @keyframes tnSecure {
+	from {
+		opacity: 1;
+	}
+	80% {
+		opacity: 1;
+	}
 	to {
+		opacity: 0;
 		background-image: perimeter-gradient(10px, 1, var(--tn-secure-stops));
 	}
 }
@@ -1020,7 +1053,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	height: 28px;
 	padding: 0 12px 0 11px;
 	border-radius: 999px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 	white-space: nowrap;
 	pointer-events: auto;
@@ -1071,8 +1104,9 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		display: flex;
 	}
 }
+/* the ended pane keeps its output legible: it explains the exit */
 .tn-pane.ended .tv {
-	opacity: 0.3;
+	opacity: 0.7;
 	transition: opacity 0.3s var(--ease);
 }
 .tn-card {
@@ -1089,6 +1123,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	animation: tnRise 0.32s var(--out);
 }
 @keyframes tnRise {
@@ -1113,13 +1148,13 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 .tn-card-t {
-	font-size: 14.5px;
+	font-size: 15px;
 	font-weight: 550;
 	letter-spacing: -0.012em;
 	color: var(--t1);
 }
 .tn-card-s {
-	font: 12px/1.45 var(--mono);
+	font: 12px/1.45 var(--sans);
 	color: var(--t3);
 	text-align: center;
 	overflow-wrap: anywhere;
@@ -1129,18 +1164,12 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	gap: 8px;
 	margin-top: 10px;
 }
-/* the card's and the empty state's buttons answer the pointer and the keyboard as the kit's do (base.css) */
-.btn.sm {
-	.kbd {
-		height: 17px;
-		min-width: 17px;
-		padding: 0 4px;
-		font-size: 10.5px;
-	}
-	.kbds {
-		margin-right: -4px;
-		margin-left: 2px;
-	}
+/* the card's and the empty state's buttons answer the pointer and the
+   keyboard as the kit's do (base.css): its in-button keys set tight (`⌘W`) */
+.btn.sm .kbds {
+	gap: 1px;
+	margin-left: 4px;
+	color: var(--t3);
 }
 
 /* ---------- file blocks: a block like any other. The file's toolbar
@@ -1197,6 +1226,14 @@ html.tn-themed .ed-img-stage {
 .tn-pane .kit-web-bar,
 .tn-pane .kit-web-prog {
 	zoom: var(--tn-zoom, 1);
+}
+/* a browser block is a pane like a terminal: its surface is the terminal's, beside terminals */
+.tn-pane .kit-web {
+	background: var(--tv-bg);
+	/* the page area before a page paints is that surface too, not a gray well */
+	.kit-web-page {
+		background: transparent;
+	}
 }
 
 /* the file's chrome follows the font size (view/zoom.rs) as the text does; the code and hex text take the size
@@ -1328,7 +1365,7 @@ html.tn-themed .ed-img-stage {
 		margin-left: -17px;
 		color: var(--t1);
 		background: var(--pop-bg);
-		box-shadow: 0 0 0 1px var(--l2);
+		box-shadow: var(--lift-shadow);
 		.ico {
 			width: 14px;
 			height: 14px;
@@ -1345,7 +1382,8 @@ html.tn-themed .ed-img-stage {
 	.tn-pane.headed & {
 		display: none;
 	}
-	.tn-stage .tn-pane:hover &,
+	/* the pointer near the pane's top edge (.near-top, panedrag.rs) shows it */
+	.tn-stage .tn-pane.near-top &,
 	html.tn-dragging .tn-pane.lifted & {
 		opacity: 1;
 	}
@@ -1369,9 +1407,11 @@ html.tn-themed .ed-img-stage {
 			opacity 0.15s var(--ease),
 			color 0.15s var(--ease);
 	}
-	.tn-stage .tn-pane:hover & {
+	/* it comes once the pointer rests near the edge (120ms), so a pointer crossing the pane leaves
+	   it be; it leaves at once */
+	.tn-stage .tn-pane.near-top & {
 		transition:
-			opacity 0s,
+			opacity 0.15s var(--ease) 120ms,
 			color 0.15s var(--ease);
 	}
 	.tn-stage .tn-pane &:hover {
@@ -1456,6 +1496,22 @@ html.tn-themed .ed-img-stage {
 	color: var(--t3);
 	margin-bottom: 14px;
 }
+/* the empty stage's one action: a 32px capsule, the routine primary (the accent's fill under white
+   ink, never the brand gradient); it outranks themes.css's gradient faces */
+.tn-stage .tn-empty.kit-empty .btn.accent:not(.sent) {
+	height: var(--ctl-h-lg, 32px);
+	padding: 0 16px;
+	border: 0;
+	border-radius: 999px;
+	font-weight: 550;
+	color: #fff;
+	background: var(--accent-fill);
+	.kbd {
+		color: #fff;
+		background: rgb(255 255 255/18%);
+		box-shadow: inset 0 0 0 1px rgb(255 255 255/24%);
+	}
+}
 .btn.accent {
 	.kbds {
 		margin-left: 4px;
@@ -1464,7 +1520,7 @@ html.tn-themed .ed-img-stage {
 	.kbd {
 		height: 18px;
 		min-width: 18px;
-		font-size: 10.5px;
+		font-size: 11px;
 		/* the button's ink (--grad-ink, black or white per theme) on a wash of
 		   its opposite, which lifts the cap off the face and only adds contrast;
 		   the ring is the ink's */
@@ -1491,8 +1547,8 @@ html.tn-themed .ed-img-stage {
 	height: 28px;
 	padding: 0 4px 0 10px;
 	flex: none;
-	font-size: 11.5px;
-	font-weight: 550;
+	font: 550 12px/1 var(--sans);
+	letter-spacing: -0.003em;
 	color: var(--t2);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	.icon-btn {
@@ -1512,7 +1568,7 @@ html.tn-themed .ed-img-stage {
 	display: none;
 	padding: 2px 5px;
 	border-radius: 4px;
-	font: 500 10.5px/1 var(--mono);
+	font: 500 11px/1 var(--sans);
 	color: var(--t2);
 	background: var(--l1);
 	&.on {

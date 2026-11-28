@@ -25,9 +25,6 @@ use crate::{
 	view::{Tern, keymap::BoardChord},
 };
 
-/// Tag chip tones (`.bd-tag.t0`…; board.css tunes each per theme).
-const TONES: u64 = 8;
-
 /// What a lane without a heading (the cards above the file's first `##`)
 /// is called.
 pub(super) const UNTITLED: &str = "Tasks";
@@ -212,8 +209,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 							<input ref=sh_title class="bd-sh-title" type="text" spellcheck="true" aria-label="Title"
 								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}/>
 							<textarea ref=sh_ptitle class="bd-ph-title" rows="1" spellcheck="true" aria-label="Title"
-								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}
-								on:input={move |app: &mut Tern, ev| phone::grow_title(&mut app.ui, ev.current)}/>
+								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}/>
 						</div>
 						<div ref=sh_chips class="bd-sh-chips"/>
 						<div ref=sh_subs_l class="bd-ph-label"/>
@@ -889,7 +885,6 @@ fn chip(
 fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, today: Date) {
 	for tag in tags {
 		let node = chip(ui, parent, "bd-tag", None, tag);
-		ui.add_class(node, &format!("t{}", tone(tag)));
 		ui.set_attr(node, "title", format!("#{tag}"));
 	}
 	if let Some(due) = due {
@@ -901,12 +896,6 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 		ui.toggle_class(node, "soon", (1..=2).contains(&days));
 		ui.set_attr(node, "title", format!("Due {due}"));
 	}
-}
-
-/// The tone a tag's chip takes: the same for the same tag everywhere.
-pub(super) fn tone(tag: &str) -> u64 {
-	// FNV-1a over the lowercase name: stable across runs and builds.
-	stencil_hash::fnv1a_64(tag.to_lowercase().as_bytes()) % TONES
 }
 
 /// Days since 1970-01-01 (proleptic Gregorian; Howard Hinnant's
@@ -999,7 +988,6 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 	}
 	if view.phone {
 		phone::fill_page(ui, view, card.id, &lane, today);
-		phone::grow_title(ui, field);
 		view.sheet.shown = Some(key);
 		return;
 	}

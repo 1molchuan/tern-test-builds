@@ -391,12 +391,13 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 				<button ref=stop class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Interrupt)}><i:stop/></button>
 				<button ref=restart class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::Restart)}><i:repeat/></button>
 				<button ref=again class="icon-btn nb-hb nb-x" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::RestartRunAll)}><i:fast-forward/></button>
-				<span ref=kind class="nb-kind"/>
 				<span class="nb-div"/>
+				<span ref=kind class="nb-kind"/>
 				<button ref=chip class="nb-chip" aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev| kernel::chip_menu(app, id, ev)}>
 					<span class="nb-chip-dot"/><span ref=label/>
 				</button>
+				<span class="nb-div nb-x"/>
 				<button ref=contents class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Contents)}><i:list/></button>
 				<button ref=props class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"

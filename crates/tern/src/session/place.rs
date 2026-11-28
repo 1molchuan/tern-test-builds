@@ -6,7 +6,9 @@
 //!   worktree's directory unless it is the branch's name
 //!   (`stencil/fix-scroll`), then any subdirectory;
 //! - under a scratch root (`/tmp`, `/var/tmp`, the system's temporary
-//!   directory, `~/tmp`): the path below it, marked by a trash icon;
+//!   directory, `~/tmp`): the path below it, under a plain folder (a trash
+//!   glyph in a status bar reads as a delete button; the tooltip's whole path
+//!   says where it is);
 //! - under a projects root (`~/Projects`, `~/repos`, `/work`): the path below
 //!   it;
 //! - anywhere else: the path with the home directory as `~`.
@@ -32,8 +34,8 @@ pub struct Place {
 	pub label: String,
 	/// The whole path, `~`-abbreviated: the tooltip.
 	pub path:  String,
-	/// What kind of directory it is: a folder, a scratch directory
-	/// ([`Icon::Trash`]) or a linked worktree ([`Icon::Tree`]).
+	/// What kind of directory it is: a folder (scratch directories
+	/// too) or a linked worktree ([`Icon::Tree`]).
 	pub icon:  Icon,
 }
 
@@ -89,7 +91,7 @@ impl Place {
 		};
 		if let Some(rest) = scratch {
 			let label = below(rest).unwrap_or_else(|| path.clone());
-			return Self { label, path, icon: Icon::Trash };
+			return Self { label, path, icon: Icon::Folder };
 		}
 		let label = dir
 			.strip_prefix(PROJECTS)
@@ -220,8 +222,8 @@ mod tests {
 	}
 
 	#[test]
-	fn scratch_roots_drop_away_behind_a_trash_icon() {
-		let trash = |s: &str| (s.to_owned(), Icon::Trash);
+	fn scratch_roots_drop_away_behind_a_plain_folder() {
+		let trash = |s: &str| (s.to_owned(), Icon::Folder);
 		assert_eq!(plain("/tmp/scratch-1"), trash("scratch-1"));
 		assert_eq!(plain("/var/tmp/x/logs"), trash("x/logs"));
 		assert_eq!(plain("/Users/me/tmp/try"), trash("try"));

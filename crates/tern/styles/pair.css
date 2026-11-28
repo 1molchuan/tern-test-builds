@@ -29,7 +29,7 @@
 		background: #fff;
 		box-shadow:
 			0 0 0 1px var(--l2),
-			0 10px 28px -14px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.9));
+			0 8px 24px -8px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.7));
 	}
 	.tn-pq-qr {
 		width: 100%;
@@ -112,7 +112,7 @@
 		}
 	}
 	.tn-pq-left {
-		font: 12px var(--mono);
+		font: 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		white-space: nowrap;

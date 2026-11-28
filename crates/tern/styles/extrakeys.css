@@ -2,8 +2,8 @@
    software keyboard while a terminal or a chat's composer has the keys,
    the pane stopping above them, in the phone shell's card or, with the
    shell off (a phone on its side, a tablet), at the window's foot. Each cap
-   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase mono like
-   the grid; at a prompt a dim History clock marks ↑, fading .2s away in a
+   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase sans; at
+   a prompt a dim History clock marks ↑, fading .2s away in a
    full-screen program or a chat (#tn-ph-keys.ek-full). A cap tints the
    frame a finger lands (.tp-press) and fades in .2s, with no dip, like the
    keyboard's own keys.
@@ -84,7 +84,7 @@ html.tn-touch {
 		border-radius: 8px;
 		background-color: var(--l1);
 		color: var(--t1);
-		font: 500 15px/1 var(--mono);
+		font: 500 15px/1 var(--sans);
 		&.tp-press {
 			transition:
 				background-image 0.2s var(--out),
@@ -118,7 +118,7 @@ html.tn-touch {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		font: 500 11px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		color: var(--t4);
 		transition: opacity 0.2s var(--ease);
 		svg {
@@ -137,7 +137,7 @@ html.tn-touch {
 		opacity: 0;
 	}
 	.ek-cc {
-		font: 500 14px/1 var(--mono);
+		font: 500 14px/1 var(--sans);
 		color: var(--t1);
 	}
 	.ek-cn {

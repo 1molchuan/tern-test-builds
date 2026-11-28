@@ -70,7 +70,7 @@
 		color: var(--t1);
 	}
 	.wgc-load-span {
-		font: 400 11px var(--mono);
+		font: 400 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
@@ -92,7 +92,8 @@
 	.wgc-load-fl {
 		position: absolute;
 		right: 0;
-		font: 10.5px/12px var(--mono);
+		font: 10.5px/12px var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
 
@@ -116,13 +117,13 @@
 		color: var(--t3);
 	}
 	.wgc-load-an {
-		font: 500 15px/18px var(--mono);
+		font: 500 15px/18px var(--sans);
 		font-variant-numeric: tabular-nums;
 		letter-spacing: -0.02em;
 		color: var(--t1);
 	}
 	.wgc-load-ap {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}

@@ -5,20 +5,25 @@
    .wgc-usage-when                 how old the report is
    .wgc-usage-refresh(.busy)       refresh, spinning while omp answers
    .wgc-usage-pool > .wgc-usage-win  a pooled window: name · reset · share,
-     .wgc-usage-track > .wgc-usage-fill + .wgc-usage-tick (one per account)
+     .wgc-usage-track > .wgc-usage-fill + .wgc-usage-tick (pooled: the share of the account
+       that resets first)
    .wgc-usage-accts > .wgc-usage-acct  an account: .wgc-usage-who, then a
      .wgc-usage-cell per window (`.bind`: the one that stops it first)
    .wgc-usage-others > .wgc-usage-other  an account without a window
-   `data-level` ok/warn/bad on windows, cells and ticks sets `--u`. */
+   `data-level` ok/warn/bad on windows and cells sets `--u`. */
 
 .wgc[data-widget^='usage:'] {
 	width: 352px;
+	/* --u tints fills and cells; --u-ink is the same tone as readable text */
 	--u: var(--t2);
+	--u-ink: var(--t1);
 	[data-level='warn'] {
 		--u: var(--warn);
+		--u-ink: var(--warn-ink);
 	}
 	[data-level='bad'] {
 		--u: var(--bad);
+		--u-ink: var(--bad-ink);
 	}
 
 	.wgc-ico svg {
@@ -69,7 +74,7 @@
 	}
 	.wgc-usage-wr,
 	.wgc-usage-wa {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 		&.none {
@@ -86,13 +91,13 @@
 	.wgc-usage-wp {
 		min-width: 34px;
 		text-align: right;
-		font: 500 12px var(--mono);
+		font: 500 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 	}
 	[data-level='warn'] > .wgc-usage-wl .wgc-usage-wp,
 	[data-level='bad'] > .wgc-usage-wl .wgc-usage-wp {
-		color: var(--u);
+		color: var(--u-ink);
 	}
 	.wgc-usage-track {
 		position: relative;
@@ -108,24 +113,33 @@
 		bottom: 0;
 		border-radius: 999px;
 		background: rgb(from var(--u) r g b / 45%);
-		transition: width 0.4s var(--out);
+		width: 100%;
+		/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+		clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+		transition: clip-path 0.4s spring(400ms, 0);
 	}
+	/* the one mark, quiet (the fill carries the level). It rides the bar by
+	   transform: a track-wide box whose right end draws the mark, slid left by
+	   the unspent share (--v, 0–1), so it moves without layout and never
+	   overflows the card to the right. */
 	.wgc-usage-tick {
 		position: absolute;
 		top: -3px;
-		width: 2px;
+		left: 0;
+		width: 100%;
 		height: 10px;
-		margin-left: -1px;
-		border-radius: 1px;
-		background: var(--t1);
-		box-shadow: 0 0 0 1px var(--pop-bg);
-		transition: left 0.4s var(--out);
-		&[data-level='warn'] {
-			background: var(--warn);
-		}
-		&[data-level='bad'] {
-			margin-left: -2px;
-			background: var(--bad);
+		pointer-events: none;
+		translate: calc((var(--v, 0) - 1) * 100%) 0;
+		transition: translate 0.4s spring(400ms, 0);
+		&::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			right: -1px;
+			width: 2px;
+			height: 100%;
+			border-radius: 1px;
+			background: var(--t3);
 		}
 	}
 
@@ -170,23 +184,22 @@
 		display: flex;
 		flex-direction: column;
 		box-sizing: border-box;
-		width: 64px;
+		width: 68px;
 		padding: 3px 6px 2px;
 		border-radius: 6px;
+		/* the binding window: a tint, no outline; its figure stays ink */
 		&.bind {
-			background: rgb(from var(--u) r g b / 7%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--u) r g b / 12%);
+			background: rgb(from var(--u) r g b / 8%);
 		}
 		&.bind[data-level='warn'],
 		&.bind[data-level='bad'] {
-			background: rgb(from var(--u) r g b / 10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--u) r g b / 22%);
+			background: rgb(from var(--u) r g b / 12%);
 		}
 		&.none {
 			align-items: center;
 			justify-content: center;
 			align-self: stretch;
-			font: 11px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t4);
 		}
 		.wgc-meter {
@@ -198,6 +211,7 @@
 		display: flex;
 		align-items: baseline;
 		justify-content: space-between;
+		gap: 4px;
 		line-height: 14px;
 		white-space: nowrap;
 	}
@@ -206,16 +220,16 @@
 		color: var(--t3);
 	}
 	.wgc-usage-cp {
-		font: 500 11.5px var(--mono);
+		font: 500 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 	}
-	[data-level='warn'] > .wgc-usage-cl .wgc-usage-cp,
-	[data-level='bad'] > .wgc-usage-cl .wgc-usage-cp {
-		color: var(--u);
+	:not(.bind)[data-level='warn'] > .wgc-usage-cl .wgc-usage-cp,
+	:not(.bind)[data-level='bad'] > .wgc-usage-cl .wgc-usage-cp {
+		color: var(--u-ink);
 	}
 	.wgc-usage-cr {
-		font: 10.5px/13px var(--mono);
+		font: 11px/13px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t3);
@@ -249,7 +263,7 @@
 		white-space: nowrap;
 		color: var(--t3);
 		&[data-tone='warn'] {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 
@@ -279,12 +293,12 @@
 		gap: 6px;
 	}
 	.wgc-usage-why {
-		font: 11px/15px var(--mono);
+		font: 11px/15px var(--sans);
 		color: var(--t2);
 		user-select: text;
 	}
 	.wgc-usage-failed {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 

@@ -180,7 +180,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		<div class="tn-ph">
 			<span ref=dot/>
 			<div class="tn-ph-who">
-				<div class="t"><span class="nm">{name.clone()}</span><span class="mono dim">{where_}</span></div>
+				<div class="t"><span class="nm">{name.clone()}</span><span class="dim">{where_}</span></div>
 				<div ref=sub class="s"/>
 			</div>
 			<div ref=acts class="tn-ph-acts"/>
@@ -322,7 +322,7 @@ fn shared(app: &mut Tern) {
 			<div class="tn-ph off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
-					<div class="t"><span class="nm">{offer.name.clone()}</span><span class="mono dim">{offer.address.clone()}</span></div>
+					<div class="t"><span class="nm">{offer.name.clone()}</span><span class="dim">{offer.address.clone()}</span></div>
 					<div class="s">{format!("Saved on {from}")}</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>
@@ -398,7 +398,7 @@ fn saved(app: &mut Tern, list: NodeId) {
 			<div class="tn-ph off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
-					<div class="t"><span class="nm">{name.clone()}</span><span class="mono dim">{address.clone()}</span></div>
+					<div class="t"><span class="nm">{name.clone()}</span><span class="dim">{address.clone()}</span></div>
 					<div class="s">"Saved, not connected"</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>
@@ -580,7 +580,7 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	};
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
-		<input class="pf-in mono" type="password" placeholder={placeholder.to_owned()} autocomplete="off"
+		<input class="pf-in" type="password" placeholder={placeholder.to_owned()} autocomplete="off"
 			spellcheck="false" aria-label="API key" title="API key  ↵"
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key != Some(Key::Enter) {
@@ -722,8 +722,8 @@ fn known(app: &mut Tern) {
 		let path = path.clone();
 		let row = list.row(ui, "tn-pk");
 		ui!(ui, row => <i:key/>);
-		ui!(ui, row => <span class="mono tn-pk-host">{authority}</span>);
-		ui!(ui, row => <span class="mono tn-pk-fp" title={fingerprint.clone()}>{fingerprint}</span>);
+		ui!(ui, row => <span class="tn-pk-host">{authority}</span>);
+		ui!(ui, row => <span class="tn-pk-fp" title={fingerprint.clone()}>{fingerprint}</span>);
 		stencil_kit::prefs::EditableList::action(
 			ui,
 			row,

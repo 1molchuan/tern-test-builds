@@ -111,6 +111,10 @@ html.tn-phone {
 		transform: none;
 		animation: none;
 	}
+	/* offline, the banner says so: no full-width red line under the bar */
+	#tn-ph-top.lk-bad .lk-fill {
+		display: none;
+	}
 
 	/* the pill under the top bar: the host, the try, Retry */
 	.lk-pill {
@@ -125,13 +129,11 @@ html.tn-phone {
 		height: 52px;
 		padding: 0 4px 0 14px;
 		border-radius: 26px;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px rgb(from var(--warn) r g b/28%),
-			0 16px 40px -14px rgba(0, 0, 0, 0.6),
-			inset 0 1px 0 var(--glass-hi);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		animation: lkDrop 0.5s var(--out);
 		&[hidden] {
 			display: none;
@@ -162,7 +164,7 @@ html.tn-phone {
 		white-space: nowrap;
 	}
 	.lk-meta {
-		font: 400 12.5px/16px var(--mono);
+		font: 400 13px/16px var(--sans);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
@@ -189,13 +191,11 @@ html.tn-phone {
 		right: 8px;
 		padding: 12px 12px 12px 12px;
 		border-radius: 26px;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l3),
-			0 20px 50px -14px rgba(0, 0, 0, 0.75),
-			inset 0 1px 0 var(--glass-hi);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		transition: transform 0.32s var(--out);
 		animation: lkDrop 0.5s var(--out);
 		&[hidden] {
@@ -265,7 +265,7 @@ html.tn-phone {
 	}
 	.lk-fail-ago {
 		margin-left: auto;
-		font: 400 12px/1 var(--mono);
+		font: 400 12px/1 var(--sans);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
@@ -298,7 +298,8 @@ html.tn-phone {
 		height: 36px;
 		padding: 0 14px;
 		border-radius: 18px;
-		font: 400 12.5px/1 var(--mono);
+		font: 400 13px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--warn);
 		white-space: nowrap;
 		background-color: color-mix(in oklab, var(--pop-bg), var(--warn) 10%);
@@ -375,7 +376,14 @@ html.tn-phone {
 		height: 1px;
 		pointer-events: none;
 		opacity: 0;
-		background: linear-gradient(90deg, transparent, var(--ok) 40%, #fff 50%, var(--ok) 60%, transparent);
+		background: linear-gradient(
+			90deg,
+			transparent,
+			var(--ok) 40%,
+			#fff 50%,
+			var(--ok) 60%,
+			transparent
+		);
 		&.on {
 			animation: atGlint 0.6s var(--ease) forwards;
 		}
@@ -394,9 +402,7 @@ html.tn-phone {
 			margin-bottom: 14px;
 			border-radius: 32px;
 			background: rgb(from var(--accent) r g b/8%);
-			box-shadow:
-				inset 0 0 0 1px rgb(from var(--accent) r g b/30%),
-				0 0 40px rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
 			&::after {
 				content: '';
 				position: absolute;
@@ -424,7 +430,7 @@ html.tn-phone {
 			color: #fff;
 			box-shadow:
 				inset 0 1px 0 rgba(255, 255, 255, 0.25),
-				0 12px 30px -12px rgba(0, 0, 0, 0.6);
+				0 10px 30px -10px rgba(0, 0, 0, 0.45);
 		}
 	}
 	.lk-facts {
@@ -441,7 +447,7 @@ html.tn-phone {
 			display: flex;
 			align-items: baseline;
 			gap: 12px;
-			font: 400 13px/18px var(--mono);
+			font: 400 13px/18px var(--sans);
 			&[hidden] {
 				display: none;
 			}
@@ -521,7 +527,8 @@ html.tn-phone {
 		align-items: baseline;
 		gap: 6px;
 		.at-n {
-			font: 400 12.5px/1 var(--mono);
+			font: 400 13px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 	}
@@ -607,7 +614,7 @@ html.tn-phone {
 	.at-ago {
 		margin-left: auto;
 		padding-left: 8px;
-		font: 400 12px/1 var(--mono);
+		font: 400 12px/1 var(--sans);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
@@ -617,9 +624,6 @@ html.tn-phone {
 		color: var(--t2);
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		&.mono {
-			font: 400 13px/18px var(--mono);
-		}
 	}
 	.at-lane {
 		position: absolute;
@@ -754,12 +758,12 @@ html.tn-phone {
 	}
 	.at-task-w {
 		margin-left: 6px;
-		font: 400 12px/1 var(--mono);
+		font: 400 12px/1 var(--sans);
 		color: var(--t3);
 	}
 	.at-task-s {
 		overflow: hidden;
-		font: 400 12.5px/17px var(--mono);
+		font: 400 13px/17px var(--sans);
 		color: var(--t3);
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -790,7 +794,7 @@ html.tn-phone {
 		height: 24px;
 		padding: 0 9px;
 		border-radius: 12px;
-		font: 500 12px/24px var(--mono);
+		font: 500 12px/24px var(--sans);
 		white-space: nowrap;
 		--tc: var(--t2);
 		color: var(--tc);
@@ -814,9 +818,6 @@ html.tn-phone {
 		font: 400 15px/22px var(--sans);
 		color: var(--t1);
 		user-select: text;
-		&.mono {
-			font: 400 13px/19px var(--mono);
-		}
 	}
 	.at-code {
 		margin: 0 12px;
@@ -950,10 +951,8 @@ html.tn-phone {
 		.cy-steps-head {
 			min-height: 44px;
 		}
-		/* the field's line centered in the pill */
+		/* the field's line centered in the pill (carly.css centers its 20px box) */
 		.cy-input {
-			padding-top: 14px;
-			padding-bottom: 14px;
 			line-height: 20px;
 		}
 		.cy-card {
@@ -990,7 +989,7 @@ html.tn-phone {
 		}
 	}
 
-	/* the bell's count, readable at a glance (≥ 12px, mono) */
+	/* the bell's count, readable at a glance (≥ 12px, tabular) */
 	.tn-ib-pip {
 		min-width: 18px;
 		height: 18px;
@@ -1079,7 +1078,8 @@ html.tn-phone {
 }
 @keyframes lkDrop {
 	from {
-		opacity: 0;
+		background-color: transparent;
+		backdrop-filter: blur(0) saturate(100%);
 		transform: translateY(-12px);
 	}
 }

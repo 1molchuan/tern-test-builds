@@ -50,7 +50,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			let el = El::span("wg-clock-day").kids([
 				clock(&format!("{h:02}"), m, None),
 				El::span("wg-clock-track")
-					.kid(El::span("wg-clock-gone").style(format!("width: {:.1}%", share * 100.0))),
+					.kid(El::span("wg-clock-gone").style(format!("--v: {share:.4}"))),
 			]);
 			let title = format!("{time} · {date} · {:.0}% of the day gone", share * 100.0);
 			(vec![el], title)

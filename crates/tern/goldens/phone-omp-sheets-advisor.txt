@@ -1,5 +1,5 @@
 # /advisor configure on an iPhone: the Advisors settings as a full-width large sheet (no side dock):
-# the advisors as chips (Reviewer current), Enabled as a switch, the model as the row's mono value
+# the advisors as chips (Reviewer current), Enabled as a switch, the model as the row's value
 # with a chevron (the whole row opens it), Review mode as an inline segmented control, Review interval
 # as an inline − 2 + stepper, the tools as a summary (read, grep, glob, lsp · 4 of 12 ›) that opens
 # omp's tools page, and a footer with Save changes as the one white pill beside a quiet Delete this

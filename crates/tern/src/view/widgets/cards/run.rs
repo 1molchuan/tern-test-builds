@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use stencil_kit::{DotState, StatusDot};
 use stencil_term::ProgressState;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, NodeId, Ui, css::Property, ui};
+use stencil_ui::{Component, Event, EventKind, NodeId, Ui, ui};
 
 use super::{Card, Plain, Tern};
 use crate::{
@@ -551,8 +551,7 @@ fn progress_into(ui: &mut Ui<Tern>, p: &Parts, progress: Option<(ProgressState, 
 	} else {
 		f32::from(pct.min(100))
 	};
-	ui.style(p.fill)
-		.set(Property::Width, stencil_ui::css::Length::Percent(width));
+	ui.style(p.fill).var("--v", width / 100.0);
 }
 
 /// Fills the earlier commands' list with `earlier` (hidden when there are

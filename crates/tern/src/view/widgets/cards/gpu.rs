@@ -24,11 +24,7 @@ use std::{collections::HashMap, fmt::Write as _};
 
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
 use super::{super::draw::SPAN, Card, Cx, Tern};
 use crate::{
@@ -584,8 +580,7 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 		);
 		#[expect(clippy::cast_precision_loss, reason = "tenths of a percent")]
 		let pct = app.tenths as f32 / 10.0;
-		ui.style(r.fill)
-			.set(Property::Width, Length::Percent(pct.clamp(0.0, 100.0)));
+		ui.style(r.fill).var("--v", pct.clamp(0.0, 100.0) / 100.0);
 		if app.me {
 			ui.add_class(r.root, "wgc-gpu-mine");
 			ui!(ui, r.name => <span class="wgc-gpu-me">"this app"</span>);

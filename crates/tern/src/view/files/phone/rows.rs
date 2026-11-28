@@ -1,4 +1,4 @@
-//! The folder's rows: 56px, the name over one mono fact, a status letter
+//! The folder's rows: 56px, the name over one fact, a status letter
 //! chip, a chevron on folders (files-browse-03).
 //!
 //! ```text
@@ -61,7 +61,7 @@ pub struct Entry {
 	pub on:      bool,
 }
 
-/// What a row's mono line says.
+/// What a row's fact line says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fact {
 	/// Nothing known.
@@ -513,7 +513,7 @@ pub(super) fn name(ui: &mut Ui<Tern>, parent: NodeId, name: &str, dir: bool) -> 
 	n
 }
 
-/// The mono fact line.
+/// The fact line.
 pub(super) fn fact(ui: &mut Ui<Tern>, sb: NodeId, fact: &Fact) {
 	match fact {
 		Fact::None => {},

@@ -783,7 +783,7 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 	let body = ui!(ui, page => <div class="sqq-et-body"/>).root;
 	ui!(ui, body => <h3 class="sqq-gt">"Name"</h3>);
 	let name = ui!(ui, body =>
-		<input class="sqq-field mono" type="text" aria-label="Column name" autocapitalize="off"
+		<input class="sqq-field" type="text" aria-label="Column name" autocapitalize="off"
 			data-key="column-name"
 			on:blur={move |app: &mut Tern, ev: &mut Event| {
 				let v = app.ui.input_value(ev.current).trim().to_owned();
@@ -802,7 +802,7 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 		let on = t.eq_ignore_ascii_case(&f.ty);
 		let v = t.clone();
 		ui!(ui, chips =>
-			<button class="sqq-tchip mono tp-press" class:on={on} type="button" role="radio"
+			<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
 				aria-checked={if on { "true" } else { "false" }} data-key={format!("type-{}", t.to_lowercase())}
 				on:click={move |app: &mut Tern, _| {
 					touch::haptic(app, Haptic::Selection);
@@ -859,7 +859,7 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 		<button class="sqq-row tp-press" type="button" data-key="fk"
 			on:click={move |app: &mut Tern, _| ph(app, id, |d| d.ph.fk = true)}>
 			<span class="sqq-col-l">
-				<span class="sqq-row-l mono">{target}</span>
+				<span class="sqq-row-l">{target}</span>
 				<span class="sqq-row-s mono">{clauses}</span>
 			</span>
 			<span class="sqq-chev" aria-hidden="true"><i:chev-r/></span>
@@ -949,7 +949,7 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 			let on = *c == cur_col;
 			let (t2, c2, cl) = (cur_table.clone(), c.clone(), clauses.clone());
 			ui!(ui, chips =>
-				<button class="sqq-tchip mono tp-press" class:on={on} type="button" role="radio"
+				<button class="sqq-tchip tp-press" class:on={on} type="button" role="radio"
 					aria-checked={if on { "true" } else { "false" }}
 					on:click={move |app: &mut Tern, _| set(app, Some((t2.clone(), c2.clone(), cl.clone())))}>{c.clone()}</button>
 			);

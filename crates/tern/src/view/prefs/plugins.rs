@@ -207,7 +207,7 @@ fn install_row(app: &mut Tern, sec: NodeId) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, ctl =>
 		<div class="pf-btns">
-			<input ref=input class="pf-in mono tn-pf-in" placeholder="~/src/plugin or github.com/…"
+			<input ref=input class="pf-in tn-pf-in" placeholder="~/src/plugin or github.com/…"
 				autocomplete="off" spellcheck="false" aria-label="Plugin to install"
 				on:input={|app: &mut Tern, ev: &mut Event| {
 					app.prefs.install.source = app.ui.input_value(ev.current).to_owned();

@@ -1,6 +1,6 @@
 /* Report performance issue (view/report.rs): while Tern profiles itself, a glass pill in the window's top-right
    corner under the layout's bar, where the notification banners sit (they move down under it while it shows): a red
-   dot that breathes, Profiling and the seconds left in mono, then Finish now and Cancel as bare round buttons, as a
+   dot that breathes, Profiling and the seconds left in tabular figures, then Finish now and Cancel as bare round buttons, as a
    recorded pane's pill (stage.css `.tn-rec`, whose keyframes it shares). Filing, the dot turns --accent and quickens,
    the label says Sending… and the time and buttons go. Sizes follow the font size (zoom). */
 .tn-perf {
@@ -40,7 +40,7 @@
 	.tn-perf-time {
 		min-width: 4ch;
 		margin-right: 4px;
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
 	.tn-perf-btn {

@@ -35,7 +35,8 @@ html.tn-phone {
 			color: var(--t1);
 		}
 		.fl-ph-s {
-			font: 400 12px/16px var(--mono);
+			font: 400 12px/16px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.fl-ph-fit {
@@ -132,7 +133,7 @@ html.tn-phone {
 			}
 		}
 		.fl-ph-sym {
-			font: 500 15px/20px var(--mono);
+			font: 500 15px/20px var(--sans);
 			color: var(--fl-app);
 			overflow-wrap: anywhere;
 			user-select: text;
@@ -143,7 +144,8 @@ html.tn-phone {
 			justify-content: space-between;
 			gap: 12px;
 			margin-top: 4px;
-			font: 400 var(--tp-meta, 13px) / 18px var(--mono);
+			font: 400 var(--tp-meta, 13px) / 18px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.fl-ph-from {

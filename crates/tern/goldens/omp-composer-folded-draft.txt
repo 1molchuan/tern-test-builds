@@ -1,6 +1,6 @@
 # A folded composer holding an unsent draft (tiles layout, two panes; the omp pane on the left
 # loses focus to the split): the bar keeps its one row, and after the session's name a pen and
-# the draft on one dim mono line say what still waits to be sent. Then the same fold in Spine and
+# the draft on one dim line say what still waits to be sent. Then the same fold in Spine and
 # Console (the name keeps its lead segment, the draft follows it).
 ready
 layout tiles

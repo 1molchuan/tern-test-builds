@@ -9,7 +9,7 @@
 //! ([`pair::restart_replaced_service`]). Then it mints an offer and shows
 //! its link ([`Link`]) as a QR code: dark modules on a white card with a
 //! quiet zone in both themes (phones read no inverted codes), drawn by a
-//! painter on whole device pixels. Under it the host's name and a mono
+//! painter on whole device pixels. Under it the host's name and a
 //! countdown to the code's expiry; New code replaces it (the old one is
 //! withdrawn), Close or Esc withdraws it. Every second while it shows, the
 //! sheet looks at the offers file: once the phone used the code, the sheet

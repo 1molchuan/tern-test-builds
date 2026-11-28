@@ -2,10 +2,10 @@
 //! ([`super::focused_root`]) at once, as a dense digest.
 //!
 //! Under the filter (`/` while the tab has focus, matching across every
-//! kind, chips too), each kind is a section (kit `NavGroup`: label, mono
+//! kind, chips too), each kind is a section (kit `NavGroup`: label,
 //! count, hover action; a click on its title folds it, persisted per kind;
 //! a filter unfolds the sections with hits): branches as a folder tree of
-//! 24px rows (the checked-out one bold with a check, ahead/behind in mono),
+//! 24px rows (the checked-out one bold with a check, ahead/behind beside it),
 //! remotes as one row per remote with its branches beneath in a sub-list
 //! capped at 5½ rows that scrolls inside behind a fade, tags and stashes as
 //! chip clouds (the newest tag tinted), worktrees (linked ones, then the
@@ -305,7 +305,7 @@ enum Item {
 enum Meta {
 	/// Nothing.
 	None,
-	/// Plain mono text.
+	/// Plain text.
 	Text(String),
 	/// Ahead / behind counts.
 	AheadBehind(u32, u32),

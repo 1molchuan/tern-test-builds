@@ -65,8 +65,6 @@ struct Row {
 	tag:   Option<&'static str>,
 	/// What it does, waits on or finished; else where it works.
 	line:  String,
-	/// The line is a machine string (a directory), set in mono.
-	mono:  bool,
 	/// How long it has been at it, or how long ago it stopped; progress
 	/// first when its program reports one (`45% · 4m`).
 	at:    String,
@@ -345,7 +343,6 @@ fn fill(ui: &mut Ui<Tern>, drawn: &mut Drawn, row: &Row) {
 	ui.set_text(drawn.tag, row.tag.unwrap_or_default());
 	ui.toggle_class(drawn.tag, "none", row.tag.is_none());
 	ui.set_text(drawn.line, &row.line);
-	ui.toggle_class(drawn.line, "mono", row.mono);
 	ui.set_text(drawn.at, &row.at);
 	ui.set_text(drawn.place, &row.place);
 	let mut label = format!("{}, {}", row.title, row.group.heading().to_lowercase());
@@ -412,14 +409,14 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 			Blocker::Auth => "Sign-in",
 		});
 	let said = |fallback: &str| msg.clone().unwrap_or_else(|| fallback.to_owned());
-	let (line, mono) = match group {
-		Group::Waiting => (said(if tag.is_some() { "" } else { "Waiting for you" }), false),
-		Group::Failed => (msg.clone().unwrap_or_else(|| failed(p)), false),
-		Group::Done => (said("Finished"), false),
+	let line = match group {
+		Group::Waiting => said(if tag.is_some() { "" } else { "Waiting for you" }),
+		Group::Failed => msg.clone().unwrap_or_else(|| failed(p)),
+		Group::Done => said("Finished"),
 		Group::Working | Group::Idle => match (&msg, p.exited) {
-			(Some(msg), None) if group == Group::Working => (msg.clone(), false),
-			(_, Some(status)) => (format!("Exited with {status}"), false),
-			_ => (s.place(p).label, true),
+			(Some(msg), None) if group == Group::Working => msg.clone(),
+			(_, Some(status)) => format!("Exited with {status}"),
+			_ => s.place(p).label,
 		},
 	};
 	let progress = record
@@ -431,7 +428,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 		.flatten()
 		.collect::<Vec<_>>()
 		.join(" · ");
-	Row { pane: p.id, group, tile, title, tag, line, mono, at, place: place(s, p, here) }
+	Row { pane: p.id, group, tile, title, tag, line, at, place: place(s, p, here) }
 }
 
 /// What a failed agent pane's line says without a message from its

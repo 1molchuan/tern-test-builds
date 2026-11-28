@@ -11,7 +11,7 @@
    .wgc-cpu-top               the busiest processes: .wgc-cpu-pr rows (icon
                               .wgc-cpu-pi, name .wgc-cpu-pn, arguments
                               .wgc-cpu-pa, share .wgc-v), .wgc-cpu-note
-   .wgc-cpu-up                the foot's uptime (a .wgc-hint, mono) before
+   .wgc-cpu-up                the foot's uptime (a .wgc-hint, tabular) before
                               its task-manager .wgc-btn */
 
 .wgc[data-widget='cpu'] {
@@ -65,7 +65,7 @@
 		margin: 0 4px 0 10px;
 	}
 	.wgc-cpu-sv {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 	}
@@ -136,7 +136,7 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		color: var(--t3);
@@ -149,7 +149,7 @@
 	}
 
 	.wgc-cpu-up {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
 }

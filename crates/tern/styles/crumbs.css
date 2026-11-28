@@ -67,7 +67,7 @@
 			padding: 0;
 			background: none;
 			border: 0;
-			font: 12.5px var(--mono);
+			font: 13px var(--sans);
 			color: var(--t1);
 			&::placeholder {
 				font-family: var(--sans);
@@ -93,11 +93,17 @@
 		align-items: center;
 		gap: var(--crumbs-gap);
 		height: 24px;
+		/* the house selection: an inset rounded plate, 5px in from the glass as menu items */
+		margin: 0 5px;
+		border-radius: var(--row-r);
 		padding-right: 10px;
-		font-size: 12.5px;
+		font-size: 13px;
 		color: var(--t2);
 		white-space: nowrap;
 		cursor: default;
+		&:hover {
+			background: var(--row-hover);
+		}
 		.tw {
 			flex: none;
 			display: grid;
@@ -138,9 +144,8 @@
 			font-weight: 550;
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b/10%);
+			background: var(--row-cur);
 			color: var(--t1);
-			box-shadow: inset 2px 0 0 var(--accent);
 			.ic {
 				color: var(--accent-ink);
 			}

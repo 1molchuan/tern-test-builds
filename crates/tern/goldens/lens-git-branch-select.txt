@@ -9,9 +9,11 @@ move 60 83
 down
 move 292 83
 up
+freeze-anims
 copy
-wait 120
+motion-at 150
 shot lens-git-branch-select
+thaw
 wait 1500
 dblclick 80 98
 shot lens-git-branch-select-word

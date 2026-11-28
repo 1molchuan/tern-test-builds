@@ -77,10 +77,12 @@
 		display: none;
 	}
 }
+/* the folder gives way first; the name keeps both ends when it cuts */
 .sq-name {
 	flex: 0 1 auto;
 	min-width: 0;
 	overflow: hidden;
+	-stencil-ellipsis-at: middle;
 	text-overflow: ellipsis;
 	color: var(--t1);
 	font-weight: 500;
@@ -296,6 +298,10 @@
 .sq-bar.narrow {
 	.sq-dir,
 	.sq-write .lbl {
+		display: none;
+	}
+	/* too tight for the name to read: drop it (the tab names the file), never a bare "…" */
+	&.tight .sq-loc {
 		display: none;
 	}
 	.sq-modes button {
@@ -521,11 +527,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	line-height: 1.45;
 	color: var(--t3);
 	overflow-wrap: anywhere;
-	&.mono {
-		font: 11.5px/1.45 var(--mono);
-		color: var(--t4);
-		user-select: text;
-	}
+	user-select: text;
 }
 .sq-card .btn {
 	margin-top: 8px;
@@ -535,7 +537,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	margin: 4px 0 0;
 	padding: 8px 10px;
 	border-radius: 8px;
-	font: 11.5px/1.5 var(--mono);
+	font: 11.5px/1.5 var(--sans);
 	color: var(--bad);
 	text-align: left;
 	white-space: pre-wrap;
@@ -660,7 +662,7 @@ html:not(.tn-phone) .tn-sql .fld {
 }
 .sq-st-schema {
 	padding: 10px 12px 2px;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t4);
 }
 .sq-st-sec {
@@ -673,7 +675,7 @@ html:not(.tn-phone) .tn-sql .fld {
 	font: 500 12px var(--sans);
 	color: var(--t2);
 	.n {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
 	}

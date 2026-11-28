@@ -256,6 +256,9 @@ html.tn-phone {
 			box-shadow: none;
 			font: 600 24px / 30px var(--sans);
 			color: var(--t1);
+			/* grows with its wrapped lines (the padding makes a line a 44px target) */
+			field-sizing: content;
+			min-height: 30px;
 			overflow: hidden;
 			&:focus,
 			&:focus-visible {

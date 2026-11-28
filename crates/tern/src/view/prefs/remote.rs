@@ -184,7 +184,7 @@ fn mark(app: &mut Tern, ctl: NodeId, key: &str, side: Side) -> At {
 	if side.host() && side.viewer() {
 		let key = key.to_owned();
 		let seg = ui!(ui, lbl =>
-			<div class="tn-at pf-seg" role="radiogroup" aria-label="Applies at"/>
+			<div class="tn-at pf-seg sm" role="radiogroup" aria-label="Applies at"/>
 		)
 		.root;
 		for (choice, name) in [(At::Host, "At host"), (At::Client, "At client")] {
@@ -199,6 +199,7 @@ fn mark(app: &mut Tern, ctl: NodeId, key: &str, side: Side) -> At {
 					}}>{name}</button>
 			);
 		}
+		stencil_kit::slide_thumb(ui, seg);
 	} else {
 		let name = if at == At::Host {
 			"At host"

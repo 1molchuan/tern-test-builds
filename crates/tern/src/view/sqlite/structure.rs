@@ -444,10 +444,9 @@ impl Listing {
 			return;
 		}
 		self.font = pt;
-		let px = f32::from(pt.clamp(6, 32)) * 4.0 / 3.0;
-		// Tenths of a px, as the list's text has always been sized.
-		ui.style(self.list)
-			.var("--sq-st-fs", Length::Px((px * 10.0).round() / 10.0));
+		// Whole px: text never sits at a fraction (10pt reads 13px).
+		let px = (f32::from(pt.clamp(6, 32)) * 4.0 / 3.0).round();
+		ui.style(self.list).var("--sq-st-fs", Length::Px(px));
 	}
 
 	/// The current row.
@@ -1211,7 +1210,7 @@ fn row(
 			<div class="sq-st-row field" role="treeitem"
 				on:pointerdown={move |app: &mut Tern, ev| press(app, id, sheet, &k, ev)}>
 				<span class="sq-st-c name"><span ref=mark class="sq-st-mk"/><span class="sq-st-n">{name.clone()}</span></span>
-				<span class="sq-st-c type mono">{ty.clone()}</span>
+				<span class="sq-st-c type">{ty.clone()}</span>
 				<span class="sq-st-c sql mono">{sql.clone()}</span>
 			</div>
 		);
@@ -1955,7 +1954,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 				}),
 		);
 		items.push(
-			item("Copy name", None, Some(Chord::CopyName))
+			item("Copy name", Some(Icon::Tag), Some(Chord::CopyName))
 				.on_click(move |app: &mut Tern| copy_names(app, id, sheet)),
 		);
 	}
@@ -1969,9 +1968,13 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 					dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![o.clone()]);
 				}),
 		);
-		items.push(MenuItem::new("Export as JSON file…").on_click(move |app: &mut Tern| {
-			dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid.clone()]);
-		}));
+		items.push(
+			MenuItem::new("Export as JSON file…")
+				.lead(Icon::Download)
+				.on_click(move |app: &mut Tern| {
+					dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid.clone()]);
+				}),
+		);
 	}
 	if sheet {
 		if !items.is_empty() {
@@ -1983,7 +1986,10 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 					.on_click(move |app: &mut Tern| copy_drop(app, id, true)),
 			);
 		}
-		items.push(MenuItem::submenu("Clipboard and drop options", tools::drop_items(app)));
+		items.push(
+			MenuItem::submenu("Clipboard and drop options", tools::drop_items(app))
+				.lead(Icon::Sliders),
+		);
 	}
 	items
 }

@@ -46,13 +46,13 @@
 		height: 24px;
 		gap: 6px;
 		padding: 0 6px 0 10px;
-		font-size: 11.5px;
+		font-size: 12px;
 		font-weight: 500;
 		color: var(--t3);
 		.n {
 			order: 1;
 			margin-left: 0;
-			font: 10.5px var(--mono);
+			font: 11px var(--sans);
 			color: var(--t4);
 			font-variant-numeric: tabular-nums;
 		}
@@ -109,14 +109,14 @@
 	gap: 7px;
 	padding: 0 8px 0 10px;
 	border-radius: 6px;
-	font-size: 12.5px;
+	font-size: 13px;
 	.ico {
 		width: 13px;
 		height: 13px;
 		flex: none;
 	}
 	.meta {
-		font-size: 10.5px;
+		font-size: 11px;
 	}
 	.lbl .dim {
 		color: var(--t4);
@@ -127,7 +127,7 @@
 			font-weight: 550;
 		}
 		> .ico {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	&.folder {
@@ -170,7 +170,7 @@
 		}
 		.gone {
 			display: inline;
-			color: var(--bad);
+			color: var(--bad-ink);
 			font-family: var(--sans);
 		}
 	}
@@ -216,7 +216,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	font: 500 11px/1 var(--mono);
+	font: 500 11px/1 var(--sans);
 	color: var(--t2);
 	background: var(--chip-bg);
 	transition:
@@ -253,7 +253,7 @@
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/26%);
 	}
 	&.st {
-		font: 400 11.5px/1 var(--sans);
+		font: 400 12px/1 var(--sans);
 	}
 }
 
@@ -271,7 +271,7 @@
 	flex: none;
 	.sc-title {
 		margin: 0;
-		color: var(--warn);
+		color: var(--warn-ink);
 		.ico {
 			width: 13px;
 			height: 13px;
@@ -280,7 +280,7 @@
 	ul {
 		margin: 0;
 		padding-left: 16px;
-		font: 11.5px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t2);
 	}
 	.row {
@@ -306,7 +306,7 @@
 		gap: 7px;
 		height: 22px;
 		min-width: 0;
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 		color: var(--t1);
 		.ico {
@@ -323,21 +323,21 @@
 		white-space: nowrap;
 	}
 	.r1.detached .nm {
-		font: 500 12px var(--mono);
-		color: var(--warn);
+		font: 500 12px var(--sans);
+		color: var(--warn-ink);
 	}
 	.ab {
 		margin-left: auto;
 		flex: none;
 		display: inline-flex;
 		gap: 7px;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 		font-variant-numeric: tabular-nums;
 	}
 	.r2 {
 		padding-left: 20px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
@@ -349,7 +349,7 @@
 		gap: 7px;
 		height: 20px;
 		padding-left: 20px;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t2);
 		white-space: nowrap;
 		.lbl {

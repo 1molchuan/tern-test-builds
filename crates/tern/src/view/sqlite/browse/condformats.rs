@@ -232,7 +232,6 @@ fn row(
 	paint_sample(ui, r.sample, f);
 	let cond = stencil_kit::TextField::<Tern>::default()
 		.sm(true)
-		.mono(true)
 		.value(f.filter.clone())
 		.placeholder("Any value")
 		.label("Condition")
@@ -360,9 +359,14 @@ pub fn press(app: &mut Tern, id: u64, primary: bool) {
 /// background (DB4S `addNewItem`), at the end.
 fn add(app: &mut Tern, id: u64) {
 	let d = defaults(app);
+	let align = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| Some((super::tab(v)?, v.browse.columns.condfmt.as_ref()?.col)))
+		.map_or(Align::Left, |(tab, col)| fmt::natural_align(tab, col));
 	edit(app, id, |e| {
 		let serial = e.formats.len();
-		e.formats.push(fmt::from_filter("", &d, serial));
+		e.formats.push(fmt::from_filter("", &d, serial, align));
 	});
 	render(app, id);
 }
@@ -477,11 +481,11 @@ fn save(app: &mut Tern, id: u64) {
 pub fn add_from_filter(app: &mut Tern, id: u64, col: usize, filter: &str) {
 	let d = defaults(app);
 	let escape = super::escape(&app.session.settings.sqlite);
-	let Some(table) = app
+	let Some((table, align)) = app
 		.stage
 		.sqlite(id)
 		.and_then(super::tab)
-		.map(|t| t.table.clone())
+		.map(|t| (t.table.clone(), fmt::natural_align(t, col)))
 	else {
 		return;
 	};
@@ -490,7 +494,7 @@ pub fn add_from_filter(app: &mut Tern, id: u64, col: usize, filter: &str) {
 		let serial = fmt::serial_count(s);
 		format::add_to(
 			s.cond_formats.entry(col).or_default(),
-			fmt::from_filter(filter, &d, serial),
+			fmt::from_filter(filter, &d, serial, align),
 			escape,
 		);
 	});

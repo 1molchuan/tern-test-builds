@@ -29,7 +29,7 @@
 		max-width: 280px;
 		padding: 0 12px 0 10px;
 		border-radius: 999px;
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 		letter-spacing: -0.003em;
 		color: var(--t2);
@@ -91,6 +91,21 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	/* the tab coming in, its last still a stage's width beside the stage and moving with it (inline transform),
+	   cropped to the stage's box: the room the stage leaves shows the tab, never an empty page */
+	.tsw-room {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
+	}
+	.tsw-still {
+		position: absolute;
+		inset: 0;
+	}
+	/* positioned after the room, so it paints over the still */
+	.tsw-room + .tsw-chip {
+		position: relative;
 	}
 }
 

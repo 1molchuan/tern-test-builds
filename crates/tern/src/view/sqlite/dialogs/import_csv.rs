@@ -963,7 +963,6 @@ fn build(
 	let name_row = form::row(ui, rows, "Table name");
 	let name_field = Component::mount(
 		TextField::<Tern>::default()
-			.mono(true)
 			.label("Table name")
 			.value(name)
 			.on_input(move |app: &mut Tern, v: &str| set_name(app, id, v)),
@@ -994,7 +993,6 @@ fn build(
 	let enc_select = Component::mount(enc_select, ui, row.control);
 	let enc_other = Component::mount(
 		Combo::<Tern>::default()
-			.mono(true)
 			.label("Other encoding")
 			.placeholder("windows-1252")
 			.value(encoding.1)
@@ -1142,7 +1140,6 @@ fn char_controls(
 	);
 	let other = Component::mount(
 		TextField::<Tern>::default()
-			.mono(true)
 			.label(format!("{label}: character"))
 			.placeholder("char")
 			.value(setting.other.clone())
@@ -1187,7 +1184,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 		<div class="sq-lt-row sq-ic-file" role="listitem" on:pointerdown={move |app: &mut Tern, _| choose(app, id, i)}>
 			<span ref=check class="c"/>
 			<span class="sq-ic-fname" title={full}><span class="dim">{dir}</span><span class="leaf">{e.label.clone()}</span></span>
-			<input ref=table class="sq-in mono" spellcheck="false" aria-label="Table name"
+			<input ref=table class="sq-in" spellcheck="false" aria-label="Table name"
 				on:input={move |app: &mut Tern, ev| {
 					let v = app.ui.input_value(ev.target).to_owned();
 					set_file_table(app, id, i, &v);
@@ -1505,7 +1502,7 @@ fn preview(app: &mut Tern, id: u64) {
 	});
 }
 
-/// The card's arrival animation (kit `mdlIn`), in ms.
+/// The card's arrival animation (kit `glassIn` and `mdlMove`), in ms.
 const ARRIVAL_MS: f64 = 360.0;
 
 /// Fits the preview's columns to their contents again.

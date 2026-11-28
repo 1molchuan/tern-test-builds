@@ -193,7 +193,7 @@ pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 		<div class="sq-x-res" aria-label="Results">
 			<div class="sq-x-res-head">
 				<span class="sq-x-res-t">"Results"</span>
-				<span ref=count class="sq-x-count mono"/>
+				<span ref=count class="sq-x-count"/>
 				<span class="sq-sp"/>
 				<button ref=save class="btn sm quiet sq-x-save" title="Save the results"
 					on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/>"Save results"<i:chev/></button>
@@ -259,7 +259,7 @@ impl GridModel for Fixed<'_> {
 		match value {
 			Value::Null => Cell::new(self.display.null_text.clone(), CellKind::Absent),
 			Value::Blob(_) => Cell::new(self.display.blob_text.clone(), CellKind::Binary),
-			Value::Integer(_) | Value::Real(_) => Cell::new(value.text(), CellKind::Number),
+			Value::Integer(_) | Value::Real(_) => Cell::new(value.display_text(), CellKind::Number),
 			v => Cell::new(
 				crate::view::sqlite::browse::model::truncated(v.text(), self.display.symbol_limit),
 				CellKind::Plain,
@@ -634,7 +634,6 @@ fn view_name_dialog(app: &mut Tern, id: u64, name: String, error: Option<&str>) 
 			let h = stencil_kit::TextField::<Tern>::default()
 				.value(name.clone())
 				.placeholder("View name")
-				.mono(true)
 				.spellcheck(false)
 				.mount(ui, body);
 			field.set(Some(h));

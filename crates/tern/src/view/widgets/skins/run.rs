@@ -227,7 +227,7 @@ fn command(state: &State, snap: bool) -> Vec<El> {
 			.text(took),
 		El::span("wg-run-prog")
 			.class_if("none", progress.is_none())
-			.kid(El::span("wg-run-pfill").style(format!("width: {pct}%"))),
+			.kid(El::span("wg-run-pfill").style(format!("--v: {}", f32::from(pct) / 100.0))),
 	]
 }
 

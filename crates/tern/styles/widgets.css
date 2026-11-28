@@ -1,7 +1,7 @@
 /* The widget bar's widgets (view/widgets; layouts.css places #widgetbar),
    its editor and the copy a drag lifts.
 
-   A widget is a `.wg[data-widget][data-style]`: text in the bar's mono
+   A widget is a `.wg[data-widget][data-style]`: text in the bar's sans
    (`.wg-v`), the meters with their icon (`.wg-ico`) and gauge (a bar,
    `.wg-bar > .wg-fill`; a ring, `svg.wg-ring`; a graph, `svg.wg-graph`),
    tinted by `data-level` (`warn`, `bad`) as they fill and by `data-tone`
@@ -44,23 +44,23 @@
 	&[data-widget='size'],
 	&[data-widget='clock'],
 	&[data-widget='load'] {
-		color: var(--t4);
+		color: var(--t3);
 	}
 	&[data-tone='accent'] {
 		color: var(--accent);
 	}
 	&[data-tone='muted'] {
-		color: var(--t4);
+		color: var(--t3);
 	}
 	&[data-tone='ok'] {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	&[data-tone='warn'] {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	&[data-tone='error'],
 	&[data-tone='bad'] {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	/* a widget a click acts on (or shows the card of) lifts its ink on the
 	   bar's --l1 plate, 3px around it (shadows: nothing moves), and dips on
@@ -181,10 +181,12 @@
 	left: 0;
 	top: 0;
 	bottom: 0;
-	width: 0;
 	border-radius: 999px;
 	background: var(--wg-fill);
-	transition: width 0.4s var(--out);
+	width: 100%;
+	/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+	clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+	transition: clip-path 0.4s spring(400ms, 0);
 }
 .wg-ring {
 	flex: none;
@@ -221,10 +223,10 @@
 	color: var(--t3);
 	transition: color 0.24s var(--ease);
 	&.ok {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	&.bad {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	.sdot {
 		background: var(--live);
@@ -284,17 +286,17 @@
 		color: var(--accent);
 	}
 	&[data-tone='muted'] {
-		color: var(--t4);
+		color: var(--t3);
 	}
 	&[data-tone='ok'] {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	&[data-tone='warn'] {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 	&[data-tone='error'],
 	&[data-tone='bad'] {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 	&.on:hover {
 		color: var(--t1);
@@ -367,7 +369,7 @@ html.tn-widgets #widgetbar.editing {
 .wg-empty {
 	flex: 1;
 	text-align: center;
-	color: var(--t4);
+	color: var(--t3);
 	font-family: var(--sans);
 	&[hidden] {
 		display: none;
@@ -565,10 +567,10 @@ html.tn-widgets #widgetbar.editing {
 	padding: 0 8px;
 	overflow: hidden;
 	border-radius: 7px;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
-	color: var(--t4);
+	color: var(--t3);
 	background: var(--panel);
 	.wg {
 		max-width: 100%;
@@ -613,7 +615,7 @@ html.tn-widgets #widgetbar.editing {
 	> .wg {
 		zoom: var(--tn-zoom, 1);
 		padding: 0 6px;
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t2);

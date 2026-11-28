@@ -33,13 +33,13 @@
 		color: var(--t3);
 	}
 	.wgc-disk-n {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 	}
 
 	.wgc-disk-peak {
-		font: 400 11px var(--mono);
+		font: 400 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
@@ -152,7 +152,7 @@
 		color: var(--t2);
 	}
 	.wgc-disk-path {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		color: var(--t2);
 	}
 }

@@ -48,7 +48,7 @@
 //!   to a name without one and asks (a second ↵) before replacing an existing
 //!   file. Closing the picker any other way answers `None`.
 //!
-//! Paths are mono: the parent dim, the name strong. The kit listbox owns
+//! Paths show the parent dim, the name strong. The kit listbox owns
 //! navigation and activation; a popover layer owns outside dismissal and
 //! Escape.
 
@@ -396,6 +396,7 @@ pub fn mount(app: &mut Tern) {
 	let row_content = Rc::clone(&content);
 	let empty_content = Rc::clone(&content);
 	let listbox = Listbox::new(Vec::new())
+		.virtual_rows()
 		.class("ck-list")
 		.row_class("tn-pk-item")
 		.input(r.input)
@@ -1099,7 +1100,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	render(app);
 }
 
-/// Writes directory `dir` as a mono path: the host (remote panes) and the
+/// Writes directory `dir` as a path: the host (remote panes) and the
 /// parent dim, the name strong.
 fn fill_path(ui: &mut Ui<Tern>, line: NodeId, host: &str, dir: &Path) {
 	ui.clear_children(line);

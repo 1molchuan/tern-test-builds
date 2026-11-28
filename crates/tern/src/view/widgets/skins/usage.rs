@@ -104,7 +104,7 @@ fn accounts(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 		.kids(ticks.into_iter().map(|(used, spent)| {
 			El::span("wg-usage-tick")
 				.attr("data-level", if spent { "bad" } else { level(used) })
-				.style(format!("left: {:.1}%", used.clamp(0.0, 1.0) * 100.0))
+				.style(format!("--v: {:.3}", used.clamp(0.0, 1.0)))
 		}));
 	vec![pool, figure(p, w, cx)]
 }
@@ -193,7 +193,7 @@ fn pct(used: f32) -> String {
 
 /// A fill's inline width for a share.
 fn width(used: f32) -> String {
-	format!("width: {:.1}%", used.clamp(0.0, 1.0) * 100.0)
+	format!("--v: {:.3}", used.clamp(0.0, 1.0))
 }
 
 #[cfg(test)]

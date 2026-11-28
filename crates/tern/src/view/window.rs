@@ -210,6 +210,25 @@ pub fn set_home_indicator(app: &mut Tern, points: f64) {
 		.var("--tn-home", format!("{points}px").as_str());
 }
 
+/// Tells the page how far the status bar reaches down into the window.
+///
+/// In points (0 with none, and outside the phone shell, whose window alone
+/// runs up to the screen's top edge), as `--tn-top` on `<html>`: under the
+/// status bar the page paints that strip (it moves and shrinks with what
+/// holds it, as the phone drawer's card does) and keeps its content below
+/// it (`phone.css`). The iOS app reports its host's `status_bar` each
+/// frame; `status-bar` stands in for it.
+pub fn set_status_bar(app: &mut Tern, points: f64) {
+	if app.status_bar == points {
+		return;
+	}
+	app.status_bar = points;
+	let html = app.ui.root();
+	app.ui
+		.style(html)
+		.var("--tn-top", format!("{points}px").as_str());
+}
+
 /// Whether this platform attaches a desktop menu bar to `app`:
 ///
 /// - **macOS**: full native menu bar always shown.
@@ -938,7 +957,10 @@ impl Doc for Tern {
 
 	/// Tern's theme and motion settings pick over the system's. Only the
 	/// system appearance and motion feed the views, so only their changes
-	/// re-render; the others reach the document's media queries alone.
+	/// re-render; the others reach the document's media queries alone. The
+	/// color scheme stays the document's: the render applies the wanted one
+	/// with the theme's tokens, in one pass behind its cross-fade
+	/// (`Tern::apply_theme`).
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		if (self.dark, self.system_motion) != (system.dark, system.reduce_motion) {
 			self.dark = system.dark;
@@ -946,7 +968,7 @@ impl Doc for Tern {
 			self.render();
 		}
 		Preferences {
-			dark: self.dark_slot(),
+			dark: self.ui.preferences().dark,
 			reduce_motion: self
 				.session
 				.settings
@@ -1139,8 +1161,8 @@ impl Doc for Tern {
 		super::widgets::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
-		let peek = peek::tick(self, now_ms);
-		let park = super::park::tick(self, now_ms);
+		let peek = peek::tick(self);
+		let park = super::park::tick(self);
 		let git = super::git::tick(self, now_ms);
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		let quick = super::quick::tick(self, now_ms);
@@ -1391,11 +1413,15 @@ impl Tern {
 				return;
 			}
 			// The window runs to the screen's foot, under the home indicator,
-			// its content keeping out of its reach.
+			// its content keeping out of its reach; the phone shell's runs up
+			// to its top edge too, under the status bar, so the strip there is
+			// the window card's (it shrinks with the card as the drawer opens).
 			#[cfg(not(hosts))]
 			{
 				host.set_under_home_indicator(true);
 				set_home_indicator(self, host.home_indicator());
+				host.set_under_status_bar(super::phone::on(self));
+				set_status_bar(self, host.status_bar());
 			}
 			let lights =
 				tabbar::titlebar_height(super::shell::chrome(self), super::zoom::factor(self));

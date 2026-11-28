@@ -413,7 +413,6 @@ pub(super) fn open_fk(
 	let mut t_select = Select::<Tern, String>::default()
 		.options(table_options)
 		.placeholder("None")
-		.mono(true)
 		.on_change(move |app: &mut Tern, t: &String| fk_table(app, id, t));
 	if !table.is_empty() {
 		t_select = t_select.value(table.clone());
@@ -424,7 +423,6 @@ pub(super) fn open_fk(
 		Select::<Tern, String>::default()
 			.options(column_options(&tables, &table))
 			.value(column.clone())
-			.mono(true)
 			.on_change(move |app: &mut Tern, c: &String| {
 				if let Some(Popover::Fk(p)) = app
 					.stage

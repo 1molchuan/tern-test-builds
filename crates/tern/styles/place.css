@@ -1,20 +1,21 @@
 /* Where a pane is (view/place.rs): its directory as a dim parent path and a
-   strong leaf, then the git part (branch icon, branch, counts tinted by what
-   they mean, upstream distance), all mono. In the pane headers
+   strong leaf, then the git part (branch icon, branch, counts in the ink of
+   what they mean, upstream distance), all in the sans; readable text is
+   --t3 at the faintest, status counts their --*-ink. In the pane headers
    (stage.rs; studio.css adjusts the studio header) and the status line
    (tabbar.rs). */
 
 /* ---------- the directory: dim parents, strong leaf */
 .tn-cwd {
 	.dim {
-		color: var(--t4);
+		color: var(--t3);
 	}
 	.leaf {
-		color: var(--t3);
+		color: var(--t2);
 	}
 }
 .tn-pane.on .tn-cwd .leaf {
-	color: var(--t2);
+	color: var(--t1);
 }
 
 /* ---------- the git part */
@@ -26,17 +27,16 @@
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
-	/* the mono's own line box, as the directory's and the size's beside it: a line of 1 set the branch a pixel
+	/* its own line box, as the directory's and the size's beside it: a line of 1 set the branch a pixel
 	   above the title's and the status line's baseline */
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	font-variant-numeric: tabular-nums;
-	letter-spacing: 0;
 	color: var(--t3);
 	.ico {
 		flex: none;
 		width: 12px;
 		height: 12px;
-		color: var(--t4);
+		color: var(--t3);
 	}
 	.br {
 		min-width: 0;
@@ -62,13 +62,21 @@
 	}
 	.n {
 		&.mod {
-			color: var(--warn);
+			color: var(--warn-ink);
+			/* a 5px dot: a ● glyph's disc outweighs the digit */
 			&::before {
-				content: '●';
+				content: '';
+				display: inline-block;
+				width: 5px;
+				height: 5px;
+				margin: 0 3px 1px 0;
+				border-radius: 50%;
+				background: currentColor;
+				vertical-align: middle;
 			}
 		}
 		&.stg {
-			color: var(--ok);
+			color: var(--ok-ink);
 			&::before {
 				content: '+';
 			}
@@ -80,7 +88,7 @@
 			}
 		}
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 			&::before {
 				content: '!';
 			}
@@ -100,7 +108,7 @@
 		content: '›';
 		flex: none;
 		margin-right: 1px;
-		color: var(--t4);
+		color: var(--t3);
 	}
 }
 

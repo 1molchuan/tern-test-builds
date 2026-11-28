@@ -17,34 +17,37 @@
 //!
 //! **Motion.** When the active tab's arrangement changes (a split, a closed
 //! pane, a moved or swapped pane, zoom, evening out; not a divider drag,
-//! which follows the pointer) every pane glides from its old place to its
-//! new one on `--out` (no overshoot): a split or a
-//! close in [`SPLIT_MS`] (the new pane slides in from the split's edge
-//! while its neighbor gives way), a move, swap or drop in [`MOVE_MS`],
-//! zoom in [`ZOOM_MS`] (the siblings pushed off the edges, clipped, never
-//! scaled). A pane that grows or only moves is laid out at its new place at
-//! once and uncovered on `transform` and `clip-path`
-//! ([`stencil_kit::motion::reveal`]; its grid resizes once, up front); one
-//! that shrinks animates its box itself, so its grid reflows frame by
-//! frame as it gives way, as under a divider drag; a new pane rides in
-//! pinned to its moving edge; a closed pane's last frame slides out toward
-//! the edge its neighbor takes over. The dividers travel with the panes
-//! after them. When the Files pane hides, the panes grow into its room as
-//! into a closed neighbor's ([`grow_from`]). Reduced motion rearranges at
-//! once.
+//! which follows the pointer) every pane glides from where it shows to its
+//! new place on [`pane_spring`] (smooth, no overshoot): a new pane slides in
+//! from the split's edge while its neighbor gives way, moved, swapped or
+//! dropped panes trade places, zoom pushes the siblings off the edges
+//! (clipped, never scaled). Every pane is shown as a moving rectangle on
+//! `transform` and `clip-path` ([`stencil_kit::motion::glide`]) while its
+//! box stays laid out at the larger of its old and new sizes, so its grid
+//! never reflows on the way: a pane that grows resizes once as the motion
+//! starts, one that shrinks once as it lands. A new pane rides in pinned to
+//! its moving edge; a closed pane's last frame slides out toward the edge
+//! its neighbor takes over. The dividers travel with the panes after them.
+//! A pane in flight wears an opaque face (`.moving`), and the one the user
+//! moved rides above the others with the lift shadow (`.flying`), so no
+//! text ever crosses text. A change during a motion retargets it: every
+//! pane glides on from where it shows, at the speed it had. When the Files
+//! pane hides, the panes grow into its room as into a closed neighbor's
+//! ([`grow_from`]). Reduced motion lands at once under a short fade.
 //!
 //! **Switching tabs.** When a press selects another tab, the stage keeps
 //! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
 //! fill is on its way before the frame that shows the new tab's panes, which
 //! can take a while; the fill holds still over that frame and runs on after.
-//! In Tiles (unless Settings › Appearance › Slide between tabs is off) the
-//! tabs sit side by side on an endless carousel ([`Slide`]):
-//! the tab leaving slides out one side as the new one comes in from the
-//! other, a stage width behind it. The way follows the tabs' order, or the
-//! step a command or swipe took ([`head`]; wrapping, past the last tab the
-//! first comes in from the right). A switch during a slide picks up where
-//! its tab stood, as a swipe's release picks up where the fingers left the
-//! stage ([`carry`]). The tab leaving keeps its look and its last frame.
+//! A click or a key shows the new tab at once: a whole page never slides
+//! for a press. A swipe in Tiles (unless Settings › Appearance › Slide
+//! between tabs is off) hands its release to an endless carousel
+//! ([`Slide`], [`carry`]): the tab leaving slides on out from where the
+//! fingers left it as the new one comes in from the other side, a stage
+//! width behind it. The way follows the step the swipe took ([`head`];
+//! wrapping, past the last tab the first comes in from the right). A swipe
+//! during a slide picks up where its tab stood, at the speed it had. The
+//! tab leaving keeps its look and its last frame.
 //! A tab on the carousel is the stage and the Files pane's room beside it:
 //! the pane slides out with the tab leaving and back into its room once
 //! the carousel settles ([`super::files::depart`]).
@@ -66,7 +69,7 @@ use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
-	motion::{Frame, OUT, Pin, SAMPLE_HZ, flip, frames, reveal, timing, translate},
+	motion::{Frame, Glide, Pin, SAMPLE_HZ, frames, glide, presented, timing, translate},
 };
 use stencil_math::{Size, Vec2};
 use stencil_term::{ProgressState, Terminal};
@@ -74,7 +77,7 @@ use stencil_termview::{Cell, Grid, GridMenu, Options};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, NodeId, Retention, TimerId,
-	anim::{AnimId, Fill, Timing},
+	anim::{AnimId, Fill},
 	css::{InsetRect, Length, Property, TimingFunction, Value},
 	gfx,
 	retention::{Recording, Styling},
@@ -94,6 +97,8 @@ use crate::{
 /// How long a bell marks a pane (ms): its terminal's ripple (stage.css
 /// `tnRipBell`), the shorter edge flash inside it.
 const BELL_MS: f64 = 1100.0;
+/// A bell's edge flash alone (`tnBell`, stage.css), in ms.
+const FLASH_MS: f64 = 500.0;
 
 /// How long files dropped onto a terminal ripple it (ms, stage.css
 /// `tnRipDrop`).
@@ -109,30 +114,18 @@ const HANDOFF_MS: f64 = 260.0;
 /// The classes of a focus handoff ([`hand_off_focus`]).
 const HANDOFF: [&str; 4] = ["was", "go-l", "go-r", "go-c"];
 
-/// How long a split or a closed pane takes to settle (ms).
-pub const SPLIT_MS: f64 = 180.0;
-/// How long moved, swapped or dropped panes take to reach their new slots
-/// (ms).
-pub const MOVE_MS: f64 = 250.0;
-/// How long zooming a pane in or out takes (ms).
-pub const ZOOM_MS: f64 = 310.0;
-
-/// How long a tab switch slides on the carousel (ms, [`Slide`]).
-const SLIDE_MS: f64 = 500.0;
-/// How many times the way left halves over a slide ([`slide_ease`]).
-const SLIDE_HALVINGS: f64 = 10.0;
-
-/// How far along a slide is at `t` (fractions of [`SLIDE_MS`]): an
-/// exponential ease-out, the way left halving every tenth of the slide
-/// (fast off the mark, settling without an end), scaled to land at 1.
-fn slide_ease(t: f64) -> f64 {
-	let left = |t: f64| (-SLIDE_HALVINGS * t).exp2();
-	(1.0 - left(t.clamp(0.0, 1.0))) / (1.0 - left(1.0))
+/// The spring every pane rearrangement, zoom and carousel slide rides: a
+/// heavy object's smooth spring (response .42 s, no bounce), retargeted
+/// from where things show.
+fn pane_spring() -> Glide {
+	Glide::heavy()
 }
 
 /// How long the stage keeps showing the tab it showed once the tab strip's
-/// fill sets off toward another (ms, [`Lag`]): a quarter of the fill's way.
-const LAG_MS: f64 = 40.0;
+/// fill sets off toward another (ms, [`Lag`]): two 120 Hz frames, enough for
+/// the fill to be visibly on its way, short enough that a click shows its
+/// tab about as soon as a key does.
+const LAG_MS: f64 = 16.0;
 
 /// How long the stage rests after a warm-up before the next (ms,
 /// [`Warming`]): the window takes input and draws between them.
@@ -174,6 +167,10 @@ struct Motion {
 	anims:  Vec<AnimId>,
 	/// Closed panes' last frames, sliding out.
 	ghosts: Vec<NodeId>,
+	/// The panes gliding (a change under way retargets them).
+	moving: Vec<u64>,
+	/// The pane roots wearing `.moving` (and `.flying`) until it lands.
+	faces:  Vec<NodeId>,
 	/// The end.
 	timer:  Option<TimerId>,
 	/// A tab switch sliding: `held` are the tab leaving.
@@ -183,9 +180,10 @@ struct Motion {
 /// A tab switch on the carousel (Tiles, [`slide_way`]): the tab leaving
 /// travels from `from` to `to` (px off its place along the stage, `to` a
 /// tab away: the stage's width and the Files pane's room) as the new one
-/// comes in beside it, a tab behind, to its place. The tab leaving stays
-/// laid out (`Motion::held`) as it last showed: its classes, its grids'
-/// last frames, the Files pane.
+/// comes in beside it, a tab behind, to its place, both on
+/// [`pane_spring`] from velocity `v`. The tab leaving stays laid out
+/// (`Motion::held`) as it last showed: its classes, its grids' last
+/// frames, the Files pane.
 #[derive(Clone, Copy, Debug)]
 struct Slide {
 	/// When it began (document ms).
@@ -194,13 +192,20 @@ struct Slide {
 	from:  f32,
 	/// Where it ends.
 	to:    f32,
+	/// How fast the tabs set off (px/s).
+	v:     f64,
 }
 
 impl Slide {
-	/// Where the tab coming in stands at `now` (px off its place).
-	fn at(self, now: f64) -> f32 {
-		let eased = slide_ease((now - self.start) / SLIDE_MS);
-		(self.from - self.to) * (1.0 - eased as f32)
+	/// Where the tab coming in stands at `now` (px off its place) and how
+	/// fast it moves (px/s): what a switch during the slide picks up.
+	fn at(self, now: f64) -> (f32, f64) {
+		let t = ((now - self.start) / 1000.0).max(0.0);
+		let (x, v) = pane_spring()
+			.spring
+			.eval(f64::from(self.from - self.to), self.v, t);
+		#[expect(clippy::cast_possible_truncation, reason = "px")]
+		(x as f32, v)
 	}
 }
 
@@ -289,32 +294,41 @@ impl Look {
 /// Panes with their [`Path`]s.
 type Paths = Vec<(u64, Path)>;
 
-/// How one pane moves: from which rectangle to which, and how its box
-/// gets there.
+/// How one pane moves: from which rectangle to which (fractions of the
+/// stage), shown on `transform` and `clip-path` ([`glide`]) while its box
+/// stays laid out at `layout`, its content kept to the `pin` edges.
 #[derive(Clone, Copy, Debug)]
 struct Path {
-	/// Where it starts (fractions).
-	from: Rect,
+	/// Where it starts (where it shows, once a motion under way moves it).
+	from:   Rect,
 	/// Where it ends.
-	to:   Rect,
-	/// How its box follows.
-	how:  How,
+	to:     Rect,
+	/// Where the box is laid out meanwhile.
+	layout: Rect,
+	/// The edges its content keeps to.
+	pin:    (Pin, Pin),
+	/// `layout` covers `from` and `to` ([`Path::kept`]), so it follows a
+	/// `from` taken from where the pane shows ([`present`]).
+	fit:    bool,
 }
 
-/// How a pane's box follows its [`Path`].
-#[derive(Clone, Copy, Debug)]
-enum How {
-	/// The box itself travels ([`travel`]): its grid reflows on the way.
-	Live,
-	/// The box stays laid out at `layout` while the rectangle is shown on
-	/// `transform` and `clip-path` ([`reveal`]), its content kept to the
-	/// `pin` edges.
-	Reveal {
-		/// Where the box is laid out meanwhile.
-		layout: Rect,
-		/// The edges its content keeps to.
-		pin:    (Pin, Pin),
-	},
+impl Path {
+	/// A pane laid out at `layout` shown from `from` to `to`, content kept
+	/// to the `pin` edges: a new pane riding in, a closed one sliding out, a
+	/// zoomed pane's sibling pushed off an edge.
+	const fn reveal(from: Rect, to: Rect, layout: Rect, pin: (Pin, Pin)) -> Self {
+		Self { from, to, layout, pin, fit: false }
+	}
+
+	/// A pane already on the stage going from `from` to `to`: laid out at
+	/// its new place, at the larger of the two sizes along each axis, its
+	/// content riding the moving top-left corner (terminal text is anchored
+	/// there). Its grid resizes at most once on the way out (growing) and
+	/// once as it lands (shrinking), never on the way.
+	const fn kept(from: Rect, to: Rect) -> Self {
+		let layout = Rect { w: from.w.max(to.w), h: from.h.max(to.h), ..to };
+		Self { from, to, layout, pin: (Pin::Start, Pin::Start), fit: true }
+	}
 }
 
 /// What a pane's header shows.
@@ -1804,9 +1818,10 @@ pub(super) fn lag(app: &mut Tern) {
 	app.ui.wake_at(due);
 }
 
-/// Whether tab switches slide on the carousel ([`Slide`]): Tiles, Slide
-/// between tabs on (Settings › Appearance), motion not reduced. The tab
-/// swipe hands its release over to it ([`carry`]).
+/// Whether a swipe's tab switch slides on the carousel ([`Slide`]): Tiles,
+/// Slide between tabs on (Settings › Appearance), motion not reduced. The
+/// tab swipe hands its release over to it ([`carry`]); clicks and keys
+/// never slide.
 pub(super) fn slides(app: &Tern) -> bool {
 	app.session.settings.tab_slide
 		&& !app.ui.reduced_motion
@@ -1820,21 +1835,25 @@ pub(super) const fn head(app: &mut Tern, step: isize) {
 	app.stage.heading.step = Some(step);
 }
 
-/// The next tab switch's slide starts with the tab leaving `x` px off its
-/// place (where a swipe's fingers left the stage), not at rest.
+/// The next tab switch is a swipe's: it slides on the carousel, the tab
+/// leaving starting `x` px off its place (where the fingers left the
+/// stage).
 pub(super) const fn carry(app: &mut Tern, x: f32) {
 	app.stage.heading.from = Some(x);
 }
 
 /// Which way the switch from `old` to `new` slides on the carousel: 1 when
-/// the new tab comes in from the right (the next one, or `step`'s way),
-/// -1 from the left; `None` when it shows at once. It does in other
-/// layouts, under reduced motion, with the overview up or a divider held,
-/// when the tab leaving closed, and when either tab floats a picture in
-/// picture, a glimpse or holds a browser page (a native view that a
-/// transform does not move).
-fn slide_way(app: &Tern, old: &Laid, new: &Laid, step: Option<isize>) -> Option<f32> {
-	if !slides(app)
+/// the new tab comes in from the right (the next one, or the step's way),
+/// -1 from the left; `None` when it shows at once. Only a swipe's switch
+/// slides (`heading.from`, [`carry`]); none does in other layouts, under
+/// reduced motion, with the overview up or a divider held, when the tab
+/// leaving closed, and when either tab floats a picture in picture, a
+/// glimpse or holds a browser page (a native view that a transform does
+/// not move).
+fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32> {
+	let step = heading.step;
+	if heading.from.is_none()
+		|| !slides(app)
 		|| app.stage.drag.is_some()
 		|| super::peek::is_open(app)
 		|| super::peek::zooming(app)
@@ -1858,6 +1877,38 @@ fn slide_way(app: &Tern, old: &Laid, new: &Laid, step: Option<isize>) -> Option<
 	let at = |tab: u64| app.session.tabs.iter().position(|t| t.id == tab);
 	let ahead = step.map_or_else(|| at(new.tab) > at(old.tab), |step| step > 0);
 	Some(if ahead { 1.0 } else { -1.0 })
+}
+
+/// Under reduced motion, a switch to another tab (a click, a key, a
+/// command) dissolves the window's frame into the new tab, as the peek and
+/// a swipe do, rather than swapping in one frame: the stage keeps showing
+/// the tab it showed ([`Lag`], until the capture is taken), the window's
+/// next paint is captured, and the new tab shows under a short cross-fade
+/// from it ([`stencil_effects::screen::play_then`]).
+fn dissolve_switch(app: &mut Tern) {
+	if !app.ui.reduced_motion
+		|| app.stage.lag.is_some()
+		|| super::peek::is_open(app)
+		|| stencil_effects::screen::capture_pending(&app.ui)
+		|| stencil_effects::screen::playing(&app.ui).is_some()
+	{
+		return;
+	}
+	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab()) else {
+		return;
+	};
+	if now.id == was || app.session.tab_by_id(was).is_none() {
+		return;
+	}
+	app.stage.lag = Some(Lag { tab: was, due: f64::INFINITY });
+	stencil_effects::screen::play_then(
+		&mut app.ui,
+		stencil_effects::screen::ScreenTransition::Fade(stencil_effects::screen::REDUCED_FADE_MS),
+		|app: &mut Tern| {
+			app.stage.lag = None;
+			app.render();
+		},
+	);
 }
 
 /// Whether the stage lags a tab switch ([`Lag`]).
@@ -2102,12 +2153,15 @@ fn typed_in(app: &Tern, focus: Option<u64>) -> Option<u64> {
 /// session, and gives the focused pane keyboard focus.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_sync").entered();
+	// The bell's ripple is opt-in; by default a bell is the edge flash.
+	let bell_ripple = app.session.settings.bell_ripple;
 	let heading = std::mem::take(&mut app.stage.heading);
 	sync_face(app);
 	app.session.fit(floor(app));
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
+	dissolve_switch(app);
 	let tab = shown(app).cloned();
 	// The phone shell shows a split tab a pane at a time: the focused one,
 	// as a zoom would (its drawer lists the others). The session hears it:
@@ -2129,11 +2183,13 @@ pub fn sync(app: &mut Tern) {
 			.map(|d| (d.split, d.axis, d.at(t.root.ratio(d.split).unwrap_or(0.5))))
 			.collect(),
 	});
-	// A new arrangement: the one under way lands at once, and the change
-	// animates when it rearranges the same tab.
-	let mut paths: Vec<(u64, Path)> = Vec::new();
-	let mut exits: Vec<(u64, Path)> = Vec::new();
-	let mut ms = MOVE_MS;
+	// A new arrangement animates when it rearranges the same tab: a
+	// rearrangement under way retargets (every pane glides on from where it
+	// shows); anything else lands the one under way at once.
+	let mut paths: Paths = Vec::new();
+	let mut exits: Paths = Vec::new();
+	let mut flying = None;
+	let mut rearranged = false;
 	let mut slid = false;
 	if laid != app.stage.laid {
 		// A slide under way hands the next its tab where it stands (and
@@ -2144,7 +2200,18 @@ pub fn sync(app: &mut Tern) {
 			.as_ref()
 			.and_then(|m| m.slide)
 			.map(|s| s.at(app.ui.now));
-		end_motion(app);
+		let same_tab = app.stage.drag.is_none()
+			&& matches!((&app.stage.laid, &laid), (Some(old), Some(new)) if old.tab == new.tab);
+		let retained = if same_tab && app.stage.motion.as_ref().is_some_and(|m| m.slide.is_none()) {
+			let mut motion = app.stage.motion.take();
+			if let Some(timer) = motion.as_mut().and_then(|m| m.timer.take()) {
+				app.ui.cancel_timer(timer);
+			}
+			motion
+		} else {
+			end_motion(app);
+			None
+		};
 		let before = app.stage.laid.take();
 		// A tab leaving the stage keeps the frame it last showed as its
 		// thumbnail: its panes paint once more, out of sight (`.still`).
@@ -2154,9 +2221,7 @@ pub fn sync(app: &mut Tern) {
 			super::thumbs::take(app, old.tab, &old.panes);
 		}
 		if let (Some(old), Some(new)) = (&before, &laid)
-			&& old.tab == new.tab
-			&& app.stage.drag.is_none()
-			&& !app.ui.reduced_motion
+			&& same_tab
 		{
 			// Zooming: the zoomed pane's place in the split, and which way.
 			let zoom = (old.zoomed != new.zoomed)
@@ -2171,40 +2236,60 @@ pub fn sync(app: &mut Tern) {
 				})
 				.flatten();
 			(paths, exits) = plan(&old.panes, &new.panes, &alive, zoom);
+			// Panes still gliding from the motion under way glide on to
+			// their places from where they show ([`present`]); a pane closed
+			// on the way slides out of the box it is laid out in.
+			if let Some(motion) = &retained {
+				for &(id, to) in &new.panes {
+					if motion.moving.contains(&id) && !paths.iter().any(|(p, _)| *p == id) {
+						paths.push((id, Path::kept(to, to)));
+					}
+				}
+				for (id, p) in &mut exits {
+					if let Some(&(_, at)) = motion.held.iter().find(|(h, _)| h == id) {
+						p.layout = at;
+					}
+				}
+			}
 			paths.retain(|(id, _)| !docked.contains(id));
-			ms = if old.zoomed != new.zoomed {
-				ZOOM_MS
-			} else if old.panes.len() != new.panes.len() {
-				SPLIT_MS
-			} else {
-				MOVE_MS
-			};
+			// A moved, swapped or dropped pane (the focused one) travels
+			// over its neighbors.
+			if old.zoomed == new.zoomed && old.panes.len() == new.panes.len() {
+				flying = tab
+					.as_ref()
+					.map(|t| t.focus)
+					.filter(|f| paths.iter().any(|(id, _)| id == f));
+			}
 		} else if let (Some(old), Some(new)) = (&before, &laid)
 			&& old.tab != new.tab
-			&& let Some(sign) = slide_way(app, old, new, heading.step)
+			&& let Some(sign) = slide_way(app, old, new, heading)
 		{
 			let w = app.ui.box_size(app.stage.root).w;
 			if w > 0.0 {
-				let from = heading.from.or(carried).unwrap_or(0.0);
+				let (from, v) = heading
+					.from
+					.map(|x| (x, 0.0))
+					.or(carried)
+					.unwrap_or((0.0, 0.0));
 				let to = -sign * (w + super::files::room(app));
-				let slide = Slide { start: app.ui.now, from, to };
+				let slide = Slide { start: app.ui.now, from, to, v };
 				app.stage.motion =
 					Some(Motion { held: old.panes.clone(), slide: Some(slide), ..Motion::default() });
 				slid = true;
 			}
 		}
 		app.stage.laid.clone_from(&laid);
-		if !paths.is_empty() || !exits.is_empty() {
-			app.stage.motion = Some(Motion {
-				held: paths
-					.iter()
-					.filter_map(|(id, p)| match p.how {
-						How::Reveal { layout, .. } if layout != p.to => Some((*id, layout)),
-						_ => None,
-					})
-					.collect(),
-				..Motion::default()
-			});
+		present(app, &mut paths);
+		present(app, &mut exits);
+		rearranged = !paths.is_empty() || !exits.is_empty() || retained.is_some();
+		if rearranged {
+			let mut motion = retained.unwrap_or_default();
+			motion.held = paths
+				.iter()
+				.filter(|(_, p)| p.layout != p.to)
+				.map(|&(id, p)| (id, p.layout))
+				.collect();
+			app.stage.motion = Some(motion);
 		}
 	}
 	let alive_set: HashSet<u64> = alive.iter().copied().collect();
@@ -2308,6 +2393,8 @@ pub fn sync(app: &mut Tern) {
 		let glimpsed = glimpse == Some(me);
 		let placed =
 			move |list: &[(u64, Rect)]| list.iter().find(|(id, _)| *id == me).map(|(_, r)| *r);
+		// Where a pane in flight lands; `None` for one not in flight.
+		let mut lands = None;
 		let rect = if glimpsed {
 			Some(super::glimpse::RECT)
 		} else if floating {
@@ -2315,7 +2402,9 @@ pub fn sync(app: &mut Tern) {
 		} else if peeked == Some(me) {
 			Some(crate::layout::FULL)
 		} else {
-			placed(&rects).or_else(|| placed(&held))
+			// A pane in flight stays laid out where its motion holds it.
+			lands = placed(&held).and_then(|_| placed(&rects));
+			placed(&held).or_else(|| placed(&rects))
 		};
 		// The pane warming up lays out at its place in its own tab, out of
 		// sight, wearing that tab's look.
@@ -2396,8 +2485,10 @@ pub fn sync(app: &mut Tern) {
 			ui.toggle_class(view.root, "multi", worn.multi && !glimpsed);
 			ui.toggle_class(view.root, "lone", worn.lone && !glimpsed);
 			// It reaches the stage's foot: the dock layout runs its wash on
-			// down under the dock (`dock.css`).
-			ui.toggle_class(view.root, "foot", r.y + r.h > 1.0 - 1e-3);
+			// down under the dock (`dock.css`). Where it lands counts, not
+			// the box a motion holds it in (as tall as it was and will be).
+			let lands = lands.unwrap_or(r);
+			ui.toggle_class(view.root, "foot", lands.y + lands.h > 1.0 - 1e-3);
 		}
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
@@ -2481,7 +2572,7 @@ pub fn sync(app: &mut Tern) {
 				.and_then(|t| t.screen().cursor())
 				.and_then(|(row, col)| view.body.grid()?.cell_rect(ui, row, col, 1))
 				.map(|c| c.center());
-			ripple(ui, view, Ripple::Bell, cursor);
+			ripple(ui, view, Ripple::Bell, cursor, bell_ripple);
 		}
 		// A recording's red edge (over the agent's glow) and its control.
 		super::record::sync_pane(ui, view.root, &mut view.rec, me, session, recorder);
@@ -2499,9 +2590,11 @@ pub fn sync(app: &mut Tern) {
 	for (root, id) in unfloated {
 		super::pip::unfloat(app, root, id);
 	}
-	if !paths.is_empty() || !ghosts.is_empty() {
-		start_motion(app, &paths, &exits, &ghosts, ms);
-	}
+	let ms = if rearranged || !ghosts.is_empty() {
+		start_motion(app, &paths, &exits, &ghosts, pane_spring(), flying)
+	} else {
+		0.0
+	};
 	if slid {
 		start_slide(app);
 	} else if app.stage.motion.as_ref().is_none_or(|m| m.slide.is_none()) {
@@ -2580,11 +2673,9 @@ fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]
 /// edges as it grows (drawn from where they are, at their own size) and
 /// come back the same way.
 ///
-/// A pane's content keeps to its moving top-left corner (terminal text
-/// is anchored there). One that only grows or moves is laid out at its new
-/// place at once, so its grid resizes once, when the motion starts; one
-/// that shrinks along either axis travels
-/// [`How::Live`], its grid following its box frame by frame.
+/// A pane that stays keeps its content to its moving top-left corner
+/// (terminal text is anchored there), laid out to cover both its places
+/// ([`Path::kept`]): its grid never reflows on the way.
 fn plan(
 	old: &[(u64, Rect)],
 	new: &[(u64, Rect)],
@@ -2636,7 +2727,7 @@ fn plan(
 			let facing = |before: bool| if before { Pin::End } else { Pin::Start };
 			let pin = (facing(s.x + s.w <= f.x + EDGE_EPS), facing(s.y + s.h <= f.y + EDGE_EPS));
 			let (from, to) = if zooming_in { (s, away) } else { (away, s) };
-			paths.push((id, Path { from, to, how: How::Reveal { layout: s, pin } }));
+			paths.push((id, Path::reveal(from, to, s, pin)));
 		}
 	}
 	for &(id, to) in new {
@@ -2647,13 +2738,7 @@ fn plan(
 			if same(from, to) {
 				continue;
 			}
-			let shrinks = from.w > to.w + EDGE_EPS || from.h > to.h + EDGE_EPS;
-			let how = if shrinks {
-				How::Live
-			} else {
-				How::Reveal { layout: to, pin: (Pin::Start, Pin::Start) }
-			};
-			Path { from, to, how }
+			Path::kept(from, to)
 		} else {
 			// A new pane rides in from the edge of the pane it split.
 			let source = old
@@ -2664,7 +2749,7 @@ fn plan(
 			let Some((from, pin)) = source else {
 				continue;
 			};
-			Path { from, to, how: How::Reveal { layout: to, pin } }
+			Path::reveal(from, to, to, pin)
 		};
 		paths.push((id, path));
 	}
@@ -2681,56 +2766,67 @@ fn plan(
 			.filter(|&r| inside(from, r))
 			.find_map(|r| edge(from, r));
 		if let Some((to, pin)) = exit {
-			exits.push((id, Path { from, to, how: How::Reveal { layout: from, pin } }));
+			exits.push((id, Path::reveal(from, to, from, pin)));
 		}
 	}
 	(paths, exits)
 }
 
-/// Starts a rearrangement taking `ms`: every pane on its [`Path`], the
-/// closed panes' `ghosts` sliding out and the dividers traveling with the
-/// panes after them; [`end_motion`] when it ends.
+/// Starts (or retargets) a rearrangement on `spring`: every pane on its
+/// [`Path`], the closed panes' `ghosts` sliding out and the dividers
+/// traveling with the panes after them, `flying` (the pane moved) over the
+/// rest; [`end_motion`] when the last lands. Returns how long that takes
+/// (ms).
 fn start_motion(
 	app: &mut Tern,
 	paths: &[(u64, Path)],
 	exits: &[(u64, Path)],
 	ghosts: &[(u64, NodeId)],
-	ms: f64,
-) {
+	spring: Glide,
+	flying: Option<u64>,
+) -> f64 {
+	// The stage's own box, as last laid out: a rearrangement doesn't change
+	// it, so the key's frame lays the panes out once, in its own pass,
+	// rather than here as well (a grow from the Files pane's room measured
+	// the stage already, [`grow_from`]).
 	let (w, h) = {
-		app.ui.flush();
 		let size = app.ui.box_size(app.stage.root);
 		(size.w, size.h)
 	};
 	if w <= 0.0 || h <= 0.0 {
 		end_motion(app);
-		return;
+		return 0.0;
 	}
 	let px =
 		|r: Rect| Rect::from_origin_size(r.origin() * Vec2::new(w, h), r.size() * Size::new(w, h));
-	let t = timing(ms, OUT, Fill::Forwards);
-	let go = |ui: &mut stencil_ui::Ui<Tern>, root: NodeId, p: &Path| match p.how {
-		How::Live => travel(ui, root, p.from, p.to, t),
-		How::Reveal { layout, pin } => {
-			reveal(ui, root, px(layout), px(p.from), px(p.to), pin, 0.0, t)
-		},
+	let go = |ui: &mut stencil_ui::Ui<Tern>, root: NodeId, p: &Path| {
+		glide(ui, root, px(p.layout), px(p.from), px(p.to), spring.pin(p.pin.0, p.pin.1))
 	};
 	let mut anims = Vec::new();
+	let mut span = 0.0_f64;
+	let mut faces = Vec::new();
 	for (id, p) in paths {
 		if let Some(root) = app.stage.pane_root(*id) {
-			anims.push(go(&mut app.ui, root, p));
+			let (anim, ms) = go(&mut app.ui, root, p);
+			anims.push(anim);
+			span = span.max(ms);
+			faces.push(root);
 		}
 	}
 	let mut gone = Vec::new();
 	for &(id, root) in ghosts {
 		if let Some((_, p)) = exits.iter().find(|(e, _)| *e == id) {
 			app.ui.add_class(root, "leaving");
-			anims.push(go(&mut app.ui, root, p));
+			let (anim, ms) = go(&mut app.ui, root, p);
+			anims.push(anim);
+			span = span.max(ms);
 			gone.push(root);
+			faces.push(root);
 		}
 	}
 	// A divider sits on the leading edge of the pane after it: it starts
-	// where that pane's rectangle starts.
+	// where that pane's rectangle shows. One still traveling from a motion
+	// under way glides on from where it shows.
 	let laid = app.stage.laid.clone().unwrap_or_default();
 	for &(split, axis, at) in &laid.dividers {
 		let Some(&(_, node)) = app.stage.dividers.iter().find(|(s, _)| *s == split) else {
@@ -2740,27 +2836,79 @@ fn start_motion(
 			Axis::Row => (p.to.x - at).abs() < EDGE_EPS,
 			Axis::Column => (p.to.y - at).abs() < EDGE_EPS,
 		});
-		let Some((_, p)) = after else {
+		if after.is_none() && presented(&app.ui, node).is_none() {
 			continue;
-		};
-		let (dx, dy) = match axis {
-			Axis::Row => ((p.from.x - at) * w, 0.0),
-			Axis::Column => (0.0, (p.from.y - at) * h),
-		};
-		let to = gfx::Rect::new(0.0, 0.0, 1.0, 1.0);
-		let from = gfx::Rect::new(dx, dy, 1.0, 1.0);
-		if let Some(anim) = flip(&mut app.ui, node, from, to, 1.0, t) {
-			anims.push(anim);
 		}
+		// Its place along the stage in stage px (one space for every glide
+		// of it), at a unit size: it only travels.
+		let place = |along: f32| match axis {
+			Axis::Row => Rect::new(along * w, 0.0, 1.0, 1.0),
+			Axis::Column => Rect::new(0.0, along * h, 1.0, 1.0),
+		};
+		let to = place(at);
+		let from = after.map_or(to, |(_, p)| {
+			place(match axis {
+				Axis::Row => p.from.x,
+				Axis::Column => p.from.y,
+			})
+		});
+		let (anim, ms) = glide(&mut app.ui, node, to, from, to, spring);
+		anims.push(anim);
+		span = span.max(ms);
 	}
-	let timer = app.ui.after(ms, |app: &mut Tern| {
+	let timer = app.ui.after(span, |app: &mut Tern| {
 		end_motion(app);
 		app.render();
 	});
+	// The panes in flight wear an opaque face, the moved one rides above
+	// the rest lifted (stage.css `.moving`, `.flying`); a retargeted
+	// motion's panes that no longer move put theirs down.
+	let lifted = flying.and_then(|id| app.stage.pane_root(id));
+	let was = std::mem::replace(&mut app.stage.motion.get_or_insert_default().faces, faces.clone());
+	for root in was.into_iter().filter(|r| !faces.contains(r)) {
+		if app.ui.contains(root) {
+			app.ui.remove_class(root, "moving");
+			app.ui.remove_class(root, "flying");
+		}
+	}
+	for &root in &faces {
+		app.ui.add_class(root, "moving");
+		app.ui.toggle_class(root, "flying", Some(root) == lifted);
+	}
 	let motion = app.stage.motion.get_or_insert_default();
-	motion.anims = anims;
-	motion.ghosts = gone;
+	motion.anims.extend(anims);
+	motion.ghosts.extend(gone);
+	motion.moving = paths.iter().map(|&(id, _)| id).collect();
 	motion.timer = Some(timer);
+	span
+}
+
+/// Takes each of `paths`' `from` from where its pane shows now, while a
+/// motion under way moves it ([`presented`], stage px into fractions):
+/// a change during a motion carries on from there, at the speed it had
+/// (which [`glide`] keeps). A path whose box covers both its places
+/// ([`Path::kept`]) is laid out to cover where it shows instead.
+fn present(app: &Tern, paths: &mut Paths) {
+	let size = app.ui.box_size(app.stage.root);
+	if size.w <= 0.0 || size.h <= 0.0 {
+		return;
+	}
+	for (id, p) in paths.iter_mut() {
+		let Some(shown) = app
+			.stage
+			.pane_root(*id)
+			.and_then(|root| presented(&app.ui, root))
+		else {
+			continue;
+		};
+		let r = shown.rect;
+		let from = Rect::new(r.x / size.w, r.y / size.h, r.w / size.w, r.h / size.h);
+		*p = if p.fit {
+			Path::kept(from, p.to)
+		} else {
+			Path { from, ..*p }
+		};
+	}
 }
 
 /// Starts the tab switch's [`Slide`] that [`sync`] set up: the tab leaving
@@ -2789,26 +2937,32 @@ fn start_slide(app: &mut Tern) {
 			.map_or_default(|l| l.panes.as_slice()),
 	);
 	let files = super::files::depart(app);
-	// The exponential, sampled a keyframe per 120 Hz frame and played
-	// linearly ([`slide_ease`]).
-	let samples = (SLIDE_MS / 1000.0 * SAMPLE_HZ).ceil() as usize;
-	let curve: Vec<f32> = (0..=samples)
-		.map(|i| slide_ease(i as f64 / samples as f64) as f32)
+	// The tab coming in on the panes' spring from where it stands and how
+	// fast it moved (a switch during a slide), a keyframe per 120 Hz frame
+	// played linearly; the tab leaving keeps a tab ahead of it.
+	let spring = pane_spring().spring;
+	let (x0, v0) = (f64::from(slide.from - slide.to), slide.v);
+	let settle = spring.settle_time(x0, v0, SAMPLE_HZ);
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "≤ 2 s of frames")]
+	let samples = (settle * SAMPLE_HZ).ceil().max(1.0) as usize;
+	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
+	let curve: Vec<f64> = (0..samples)
+		.map(|i| spring.eval(x0, v0, i as f64 / SAMPLE_HZ).0)
+		.chain([0.0])
 		.collect();
-	let t = timing(SLIDE_MS, TimingFunction::Linear, Fill::Both);
-	let go = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, from: f32, to: f32| {
-		let at = |p: &f32| {
-			let x = from + (to - from) * p;
-			Frame::new().set(Property::Transform, translate(f64::from(x), 0.0))
-		};
+	#[expect(clippy::cast_precision_loss, reason = "small frame counts")]
+	let ms = samples as f64 / SAMPLE_HZ * 1000.0;
+	let t = timing(ms, TimingFunction::Linear, Fill::Both);
+	let go = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, base: f32| {
+		let at = |x: &f64| Frame::new().set(Property::Transform, translate(f64::from(base) + x, 0.0));
 		ui.animate(node, frames(curve.iter().map(at)), t)
 	};
 	let mut anims = Vec::with_capacity(leaving.len() + coming.len());
 	for node in leaving.into_iter().chain(files) {
-		anims.push(go(&mut app.ui, node, slide.from, slide.to));
+		anims.push(go(&mut app.ui, node, slide.to));
 	}
 	for node in coming {
-		anims.push(go(&mut app.ui, node, slide.from - slide.to, 0.0));
+		anims.push(go(&mut app.ui, node, 0.0));
 	}
 	let clip = InsetRect {
 		top:    Length::ZERO,
@@ -2820,7 +2974,7 @@ fn start_slide(app: &mut Tern) {
 	app.ui
 		.style(app.stage.root)
 		.set(Property::ClipPath, Value::ClipInset(Box::new(clip)));
-	let timer = app.ui.after(SLIDE_MS, |app: &mut Tern| {
+	let timer = app.ui.after(ms, |app: &mut Tern| {
 		end_motion(app);
 		super::files::land(app);
 		app.render();
@@ -2856,27 +3010,10 @@ pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	let paths: Paths = laid
 		.panes
 		.iter()
-		.map(|&(id, to)| {
-			let how = How::Reveal { layout: to, pin: (Pin::Start, Pin::Start) };
-			(id, Path { from: before(to), to, how })
-		})
+		.map(|&(id, to)| (id, Path::kept(before(to), to)))
 		.collect();
-	start_motion(app, &paths, &[], &[], ms);
-}
-
-/// Moves `node`'s box itself from `from` to `to` (fractions of the stage,
-/// as `left`/`top`/`width`/`height` percentages): it is laid out anew every
-/// frame, so the grid inside follows its size ([`tick`] fits it).
-fn travel(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, from: Rect, to: Rect, t: Timing) -> AnimId {
-	let frame = |r: Rect| {
-		let pct = |v: f32| format!("{}%", v * 100.0);
-		Frame::new()
-			.set(Property::Left, pct(r.x))
-			.set(Property::Top, pct(r.y))
-			.set(Property::Width, pct(r.w))
-			.set(Property::Height, pct(r.h))
-	};
-	ui.animate(node, frames([frame(from), frame(to)]), t)
+	// On a spring as long as the Files pane's slide, so their edges meet.
+	start_motion(app, &paths, &[], &[], Glide::new(ms / 1000.0, 0.0), None);
 }
 
 /// What sets a pane's ripple off ([`ripple`]).
@@ -2911,8 +3048,15 @@ impl Ripple {
 /// middle) for `kind`, restarting one under way; a bell also flashes the
 /// pane's edge, the whole of it in a pane with no grid. The center goes in
 /// as `--tn-rx`/`--tn-ry` on `.tn-body`; one timer takes class and center
-/// away.
-fn ripple(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, kind: Ripple, at: Option<Vec2>) {
+/// away. `distort` off (a bell without the ripple setting): the flash
+/// alone.
+fn ripple(
+	ui: &mut stencil_ui::Ui<Tern>,
+	view: &mut PaneView,
+	kind: Ripple,
+	at: Option<Vec2>,
+	distort: bool,
+) {
 	if let Some(timer) = view.ripple.take() {
 		ui.cancel_timer(timer);
 		end_ripple(ui, view);
@@ -2922,7 +3066,7 @@ fn ripple(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, kind: Ripple, at: 
 	if kind == Ripple::Bell {
 		ui.add_class(view.root, "bell");
 	}
-	if view.body.grid().is_some() {
+	if distort && view.body.grid().is_some() {
 		let b = ui.rect(view.inner);
 		let at = at.unwrap_or(b.center());
 		ui.style(view.inner)
@@ -2931,7 +3075,8 @@ fn ripple(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, kind: Ripple, at: 
 		ui.add_class(view.inner, kind.class());
 	}
 	let id = view.id;
-	view.ripple = Some(ui.after(kind.ms(), move |app: &mut Tern| {
+	let ms = if distort { kind.ms() } else { FLASH_MS };
+	view.ripple = Some(ui.after(ms, move |app: &mut Tern| {
 		let Tern { ui, stage, .. } = app;
 		if let Some(view) = stage.pane_mut(id) {
 			view.ripple = None;
@@ -2983,7 +3128,7 @@ fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Tern { ui, stage, .. } = app;
 	if let Some(view) = stage.pane_mut(id) {
-		ripple(ui, view, Ripple::Drop, Some(Vec2::new(x, y)));
+		ripple(ui, view, Ripple::Drop, Some(Vec2::new(x, y)), true);
 	}
 }
 
@@ -2998,6 +3143,12 @@ pub fn end_motion(app: &mut Tern) {
 	}
 	for anim in motion.anims {
 		app.ui.anim_cancel(anim);
+	}
+	for root in motion.faces {
+		if app.ui.contains(root) {
+			app.ui.remove_class(root, "moving");
+			app.ui.remove_class(root, "flying");
+		}
 	}
 	for ghost in motion.ghosts {
 		app.ui.remove(ghost);
@@ -3120,6 +3271,8 @@ fn drag_start(app: &mut Tern, split: u64, ev: &mut Event) {
 	ev.stop();
 	app.ui.set_pointer_capture(ev.current);
 	app.ui.add_class(ev.current, "dragging");
+	// `.sizing`: the panes' grid sizes show while it drags (stage.css).
+	app.ui.add_class(app.stage.root, "sizing");
 	app.stage.drag = Some(Drag { split, axis: d.axis, area: d.area, to: None });
 }
 
@@ -3161,6 +3314,7 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 	drag_apply(app);
 	if app.stage.drag.take().is_some() {
 		app.ui.remove_class(ev.current, "dragging");
+		app.ui.remove_class(app.stage.root, "sizing");
 		app.render();
 	}
 }
@@ -3435,7 +3589,9 @@ fn sync_card(
 			view.shown = Some(card);
 			return;
 		},
-		Card::Exited(status, cwd) => (format!("Shell exited with {status}"), cwd.clone(), "Restart"),
+		Card::Exited(status, cwd) => {
+			(format!("Shell exited with code {status}"), cwd.clone(), "Restart")
+		},
 		Card::Error(error, block) => (
 			format!("Could not start the {}", if *block { "block" } else { "shell" }),
 			error.clone(),
@@ -3449,7 +3605,7 @@ fn sync_card(
 			<div class="tn-card-s">{detail}</div>
 			<div class="tn-card-row">
 				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry(id); app.render(); }}>
-					<i:rewind/>{retry}<Kbds keys={&["↵"]}/>
+					<i:refresh/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
 				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}>
 					"Close"<Kbds keys={&Command::ClosePane.keys()}/>

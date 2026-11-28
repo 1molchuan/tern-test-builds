@@ -468,7 +468,7 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 				<span ref=provider class="ce-provider">{choice.label().to_owned()}</span>
 				<span ref=chip_slot/>
 			</div>
-			<p ref=failure class="ce-fail mono" hidden/>
+			<p ref=failure class="ce-fail" hidden/>
 			<p ref=github class="ce-hint warn" hidden>
 				<i:warn/><span>"Install the Stencil GitHub App so the cloud can fetch this repo"</span>
 			</p>
@@ -763,7 +763,6 @@ fn build_editor(app: &mut Tern) {
 	let mut row = form::row(ui, rows, "Directory");
 	row.set_help(ui, Some("Where the checkout lands on the machine: absolute, or ~/ for its home"));
 	let dir = TextField::<Tern>::default()
-		.mono(true)
 		.label("Directory on the machine")
 		.placeholder("~/project")
 		.value(draft.dir.clone())
@@ -855,7 +854,7 @@ fn build_editor(app: &mut Tern) {
 		(draft.notes.as_str(), Text::Notes),
 	);
 	let parent = ui.parent(notes).unwrap_or(form_node);
-	let count = ui!(ui, parent => <span class="ce-count mono" aria-live="polite"/>).root;
+	let count = ui!(ui, parent => <span class="ce-count" aria-live="polite"/>).root;
 
 	open.editor = Some(Editor { dir, size_row, setup, notes, count, env, rows: Vec::new() });
 	render_rows(app, None);
@@ -922,7 +921,6 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 		let n = i + 1;
 		let line = ui!(ui, editor.env => <div class="ce-env-row"/>).root;
 		let name = TextField::<Tern>::default()
-			.mono(true)
 			.sm(true)
 			.label(format!("Variable {n} name"))
 			.placeholder("NAME")
@@ -937,7 +935,6 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 			.mount(ui, line);
 		ui.add_class(name.root, "ce-key");
 		let val = TextField::<Tern>::default()
-			.mono(true)
 			.sm(true)
 			.label(format!("Variable {n} value"))
 			.placeholder("value")

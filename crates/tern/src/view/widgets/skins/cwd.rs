@@ -11,8 +11,8 @@
 //! - **Repository** (`repo`): inside a git checkout, the repository and where
 //!   in it the pane is (`stencil › crates/tern`); elsewhere, the place.
 //! - **Folder** (`leaf`): the icon and the folder's name alone, the narrowest.
-//! - **Full path** (`path`): the whole `~`-abbreviated path in mono, folded in
-//!   the middle past three parents (`~/…/crates/tern/src`).
+//! - **Full path** (`path`): the whole `~`-abbreviated path, folded in the
+//!   middle past three parents (`~/…/crates/tern/src`).
 //!
 //! A pane on another machine leads with that machine's name in a small tag.
 //! Each style keeps one shape of elements whatever the folder (parts it

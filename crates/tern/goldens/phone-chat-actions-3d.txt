@@ -1,4 +1,4 @@
-# Chat actions on an iPhone, the 3D viewer: in the transcript a model figure takes no finger (a drag over it scrolls the chat; its Reset glyph goes); a tap on the PLY octahedron opens it full screen: ‹ Chat, `ply · <its first comment>` centered over a mono `N triangles · N vertices`, the hint chip `Drag to turn · pinch to zoom` (the first two times), and a glass bar of Reset, Spin, Source and Copy. A drag turns the model; Spin starts the turntable (pressed); Reset flies the camera home and stops it; Source shows the fence's highlighted source.
+# Chat actions on an iPhone, the 3D viewer: in the transcript a model figure takes no finger (a drag over it scrolls the chat; its Reset glyph goes); a tap on the PLY octahedron opens it full screen: ‹ Chat, `ply · <its first comment>` centered over a `N triangles · N vertices`, the hint chip `Drag to turn · pinch to zoom` (the first two times), and a glass bar of Reset, Spin, Source and Copy. A drag turns the model; Spin starts the turntable (pressed); Reset flies the camera home and stops it; Source shows the fence's highlighted source.
 size 390 844 3
 phone
 home-indicator 34

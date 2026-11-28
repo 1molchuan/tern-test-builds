@@ -115,6 +115,10 @@ use crate::{
 /// font size) the header drops its labels (`narrow`).
 const NARROW: f32 = 720.0;
 
+/// Below this width the header drops the file name too (`tight`): it
+/// would show a few letters or a bare ellipsis, and the tab names it.
+const TIGHT: f32 = 680.0;
+
 /// The window's side of every SQLite block: the wake new connections
 /// report through and how many native dialogs wait for answers.
 #[derive(Default)]
@@ -1880,7 +1884,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, phase: 
 				<div class="sq-card">
 					<span class="sq-ring"><i:database/></span>
 					<div class="sq-card-t">{name}</div>
-					<div class="sq-card-s mono">{path}</div>
+					<div class="sq-card-s">{path}</div>
 					<button class="btn accent" on:click={move |app: &mut Tern, _| reopen(app, id)}>
 						<i:open/>"Open database"
 					</button>
@@ -1937,6 +1941,7 @@ fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 	}
 	view.width = width;
 	ui.toggle_class(view.bar, "narrow", width < NARROW);
+	ui.toggle_class(view.bar, "tight", width < TIGHT);
 	ui.toggle_class(view.root, "narrow", width < NARROW);
 }
 

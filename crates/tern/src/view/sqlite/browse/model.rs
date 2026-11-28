@@ -660,7 +660,7 @@ impl QueryModel {
 				} else {
 					CellKind::Plain
 				};
-				Cell::new(truncated(v.text(), display.symbol_limit), kind)
+				Cell::new(truncated(v.display_text(), display.symbol_limit), kind)
 			},
 		}
 	}

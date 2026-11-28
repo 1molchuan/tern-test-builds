@@ -72,7 +72,7 @@ pub struct Toast {
 	pub level: ToastLevel,
 	/// Headline.
 	pub text:  String,
-	/// Detail (mono).
+	/// Detail.
 	pub sub:   String,
 	/// The pane it is about: clicking the toast focuses it.
 	pub pane:  Option<u64>,

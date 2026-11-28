@@ -296,10 +296,10 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 			aria-haspopup="menu" on:click={more_menu}><i:more/></button>
 	)
 	.root;
-	let start = ui.children(parts.head).first().copied();
-	ui.insert_before(parts.head, clear, start);
-	ui.insert_before(parts.head, chat, Some(parts.done));
-	ui.insert_before(parts.head, more, Some(parts.done));
+	let first = ui.children(parts.start).first().copied();
+	ui.insert_before(parts.start, clear, first);
+	ui.insert_before(parts.end, chat, Some(parts.done));
+	ui.insert_before(parts.end, more, Some(parts.done));
 	let list = ui!(ui, parts.page => <div class="at-list"/>).root;
 	let d = ui!(ui, parts.foot =>
 		<div class="at-dock">
@@ -577,7 +577,7 @@ fn empty(app: &mut Tern, list: NodeId, want: &List) {
 fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
 	let row = &item.row;
 	let (kind, tone) = look(row.alert);
-	let (line, mono) = row.line();
+	let (line, _) = row.line();
 	let label = item
 		.face
 		.as_ref()
@@ -612,7 +612,6 @@ fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
 	let badge = ui!(ui, r.icon => <span class="tn-bn-k"/>).root;
 	ui.add_class(badge, tone);
 	Component::<Tern>::mount(kind, ui, badge);
-	ui.toggle_class(r.det, "mono", mono);
 	ui.set_text(r.ses, &item.session);
 	let mut meta = String::new();
 	if row.count > 1 {
@@ -1062,9 +1061,8 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 	}
 	// The program's own words, whole (a waiting agent's question, a message).
 	if command.is_none() {
-		let (line, mono) = row.line();
-		let m = ui!(ui, page => <p class="at-msg">{line}</p>).root;
-		ui.toggle_class(m, "mono", mono);
+		let (line, _) = row.line();
+		ui!(ui, page => <p class="at-msg">{line}</p>);
 	}
 	if let Some(command) = &command {
 		phone_sheet::section(ui, page, "Command");

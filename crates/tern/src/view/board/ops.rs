@@ -1091,7 +1091,6 @@ pub(super) fn sheet_title_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			view.touch();
 			if phone {
 				app.ui.set_input_value(field, &phone::title_text(&text));
-				phone::grow_title(&mut app.ui, field);
 			} else {
 				app.ui.set_input_value(field, &text);
 			}

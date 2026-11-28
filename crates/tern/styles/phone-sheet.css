@@ -6,15 +6,19 @@
 
    Building blocks: .ps-section headings over .ps-group cards of .ps-row rows
    (44px, .lg 56px: icon, label, value, chevron or switch; .bad destructive),
-   .ps-tiles quick tiles, .ps-step steppers, .ps-foot with one white
+   .ps-tiles quick tiles, .ps-step steppers, .ps-foot with one accent
    .ps-primary pill. Then the pane & tab sheet's own parts (phone_actions.rs)
    and the Undo toast over the key row or composer. */
 
 html.tn-phone {
-	--ps-in: 8px;
+	--ps-in: var(--ph-sheet-inset);
 	/* the sheet's foot corners run concentric with the screen's (its ~62pt
 	   corner less the inset) */
-	--ps-r: max(28px, calc(var(--ph-island) + 10px));
+	--ps-r: var(--ph-sheet-r);
+	/* the foot's inset: its pill lands on the floating bar's island (38pt off
+	   the screen's sides and foot, clear of the home indicator), concentric
+	   with the screen like every foot bar */
+	--ps-foot-pad: max(12px, calc(var(--ph-bar-inset) - var(--ps-in)));
 	--ps-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
 
 	.ps-scrim {
@@ -40,14 +44,12 @@ html.tn-phone {
 		flex-direction: column;
 		overflow: hidden;
 		zoom: 1;
-		border-radius: 28px 28px var(--ps-r) var(--ps-r);
-		background: var(--modal-bg);
-		-webkit-backdrop-filter: var(--modal-filter);
-		backdrop-filter: var(--modal-filter);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi),
-			0 -12px 50px -16px rgba(0, 0, 0, 0.4);
+		border-radius: var(--ps-r);
+		background: var(--ph-sheet-bg);
+		-webkit-backdrop-filter: var(--ph-sheet-filter);
+		backdrop-filter: var(--ph-sheet-filter);
+		box-shadow: var(--ph-sheet-shadow);
+		-stencil-rim: var(--rim);
 		outline: none;
 		touch-action: none;
 		&.ps-out {
@@ -64,18 +66,36 @@ html.tn-phone {
 		padding-top: 7px;
 	}
 	.ps-grabber {
-		width: 36px;
-		height: 5px;
+		width: var(--ph-grab-w);
+		height: var(--ph-grab-h);
 		border-radius: 3px;
-		background: var(--l4);
+		background: var(--ph-grab-bg);
 	}
+	/* the header: a leading slot, the title, a trailing slot. The two side
+	   columns share what the title leaves equally (never less than their
+	   buttons), so the title stays centered on the sheet whether Cancel, Done,
+	   both or neither show; a long title ellipsizes between them (HIG) */
 	.ps-head {
 		flex: none;
+		display: grid;
+		grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+		align-items: center;
+		column-gap: 10px;
+		min-height: 52px;
+		/* symmetric, so the middle column is the sheet's middle */
+		padding: 0 12px 8px;
+	}
+	.ps-side {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		min-height: 52px;
-		padding: 0 10px 8px 16px;
+		min-width: 0;
+	}
+	.ps-start {
+		justify-content: flex-start;
+	}
+	.ps-end {
+		justify-content: flex-end;
 	}
 	.ps-lead {
 		flex: none;
@@ -98,11 +118,13 @@ html.tn-phone {
 		display: none;
 	}
 	.ps-titles {
-		flex: 1;
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+		align-items: center;
 		gap: 1px;
+		/* HIG: the title centered between Cancel and Done */
+		text-align: center;
 	}
 	.ps-title {
 		margin: 0;
@@ -115,7 +137,7 @@ html.tn-phone {
 	}
 	.ps-sub {
 		overflow: hidden;
-		font: 12px/16px var(--mono);
+		font: var(--tp-meta)/16px var(--sans);
 		color: var(--t3);
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -132,7 +154,8 @@ html.tn-phone {
 		height: 44px;
 		padding: 0 14px;
 		border-radius: 999px;
-		font: 400 16px/20px var(--sans);
+		font: 400 var(--tp-text)/var(--tp-text-lh) var(--sans);
+		letter-spacing: -0.02em;
 		color: var(--t1);
 		transition:
 			background 0.3s var(--ease),
@@ -152,17 +175,19 @@ html.tn-phone {
 		box-shadow: inset 0 0 0 1px var(--l1);
 	}
 	.ps-cancel {
-		margin-left: -8px;
+		margin-left: -4px;
 	}
 	.ps-back {
 		gap: 2px;
 		max-width: 40%;
-		margin-left: -10px;
+		margin-left: -6px;
 		padding: 0 10px 0 4px;
+		/* one Back everywhere: the top bar's (accent, body size) */
+		color: var(--accent-ink);
 		.ico {
 			flex: none;
-			width: 18px;
-			height: 18px;
+			width: 22px;
+			height: 22px;
 			/* the chevron points down; Back points left */
 			transform: rotate(90deg);
 		}
@@ -191,7 +216,7 @@ html.tn-phone {
 		touch-action: none;
 	}
 	.ps-sheet.has-foot .ps-body {
-		padding-bottom: calc(max(12px, var(--tn-home) * 0.5) + 74px);
+		padding-bottom: calc(var(--ps-foot-pad) + 74px);
 	}
 	.ps-page[hidden] {
 		display: none;
@@ -228,10 +253,10 @@ html.tn-phone {
 		padding: 0 14px 0 16px;
 		border-radius: 0;
 		font-family: var(--sans);
-		font-size: var(--tp-text, 15px);
+		font-size: var(--tp-text);
 		font-weight: 400;
-		line-height: 20px;
-		letter-spacing: -0.003em;
+		line-height: var(--tp-text-lh);
+		letter-spacing: -0.02em;
 		color: var(--t1);
 		text-align: left;
 		transition: background 0.3s var(--ease);
@@ -278,8 +303,8 @@ html.tn-phone {
 		flex: none;
 		max-width: 45%;
 		overflow: hidden;
-		font-family: var(--mono);
-		font-size: var(--tp-meta, 13px);
+		font-family: var(--sans);
+		font-size: var(--tp-sub);
 		line-height: 18px;
 		color: var(--t3);
 		text-overflow: ellipsis;
@@ -370,7 +395,7 @@ html.tn-phone {
 	.ps-tm {
 		max-width: 100%;
 		overflow: hidden;
-		font: 11px/14px var(--mono);
+		font: 11px/14px var(--sans);
 		color: var(--t3);
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -410,7 +435,7 @@ html.tn-phone {
 	.ps-step-v {
 		min-width: 44px;
 		padding: 0 4px;
-		font: 14px/36px var(--mono);
+		font: 14px/36px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		text-align: center;
@@ -426,7 +451,7 @@ html.tn-phone {
 		right: 0;
 		bottom: 0;
 		display: flex;
-		padding: 12px 16px max(12px, calc(var(--tn-home) * 0.5));
+		padding: 12px var(--ps-foot-pad) var(--ps-foot-pad);
 		&[hidden] {
 			display: none;
 		}
@@ -435,8 +460,8 @@ html.tn-phone {
 		flex: 1;
 		height: 50px;
 		border-radius: 999px;
-		background: light-dark(#111113, #fff);
-		color: light-dark(#fff, #0a0a0b);
+		background: var(--tp-primary-bg);
+		color: var(--tp-primary-fg);
 		font: 600 16px/20px var(--sans);
 		text-align: center;
 		transition: transform 0.3s spring(200ms, 0.3);
@@ -535,7 +560,7 @@ html.tn-phone {
 		max-width: calc(100vw - 24px);
 		padding: 4px 4px 4px 16px;
 		border-radius: 26px;
-		&:not(.swap) {
+		&:not(.swap, .closing) {
 			animation: psToastUp 0.5s var(--out);
 		}
 		> span:not(.mono) {
@@ -572,5 +597,13 @@ html.tn-phone {
 	from {
 		opacity: 0;
 		transform: translate(-50%, 14px);
+	}
+}
+/* Carly docked in a sheet's foot (attention.rs): the foot's own padding
+   insets her pill; the floating bar's island margin would inset it twice */
+html.tn-phone .ps-foot #carly.tn-carly .cy-pill {
+	margin: 0;
+	.cy-input {
+		text-overflow: ellipsis;
 	}
 }

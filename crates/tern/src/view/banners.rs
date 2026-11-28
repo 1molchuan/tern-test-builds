@@ -497,7 +497,7 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	let card = b.card();
 	let Note { icon, title, sub, body, .. } = b.data;
 	let row = &want.row;
-	let (line, mono) = row.line();
+	let (line, machine) = row.line();
 	let (kind, tone) = inbox::look(row.alert);
 	// The icon wears the session's glyph (`🧪 FLAKY: …`): the title leaves it
 	// out.
@@ -514,12 +514,11 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	Component::<Tern>::mount(kind, ui, badge);
 	ui.set_text(title, &label);
 	ui.set_text(sub, &want.session);
-	if mono {
+	if machine {
 		inbox::machine_line(ui, body, &line);
 	} else {
 		ui.set_text(body, &line);
 	}
-	ui.toggle_class(body, "mono", mono);
 	ui.set_attr(card, "aria-label", format!("{label}: {line}"));
 	if let Some(b) = app.banners.stack.get_mut(slot) {
 		b.data.shown = Some(want);

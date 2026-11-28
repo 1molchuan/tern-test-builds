@@ -42,6 +42,7 @@ html.tn-phone {
 				min-height: var(--tp-ctl);
 				border-radius: 9px;
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 				color: var(--t2);
 				background-color: transparent;
 				&.on {
@@ -63,6 +64,7 @@ html.tn-phone {
 				min-height: var(--tp-ctl);
 				padding: 0 6px;
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 				color: var(--accent);
 				background-color: transparent;
 			}
@@ -70,6 +72,7 @@ html.tn-phone {
 		.tn-sd-find .fld {
 			min-height: var(--tp-ctl);
 			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
 		}
 		.tn-sd-to,
 		.tn-sd-sh {
@@ -121,7 +124,7 @@ html.tn-phone {
 				border-radius: 12px;
 				background-color: var(--card);
 				box-shadow:
-					0 0 0 1px var(--l2),
+					0 0 0 0.5px var(--pop-edge),
 					0 10px 24px rgb(0 0 0/30%);
 				transition: scale 0.35s var(--out);
 			}
@@ -130,7 +133,7 @@ html.tn-phone {
 			}
 			.t {
 				font-size: var(--tp-text);
-				line-height: 20px;
+				line-height: var(--tp-text-lh);
 				.id {
 					margin-left: 6px;
 					font-size: var(--tp-meta);
@@ -176,6 +179,7 @@ html.tn-phone {
 				padding: 0 14px;
 				border-radius: 999px;
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 				color: var(--accent);
 				background-color: rgb(from var(--accent) r g b/12%);
 				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
@@ -251,6 +255,7 @@ html.tn-phone {
 				padding: 0 16px;
 				border-radius: 999px;
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 				color: var(--t2);
 				background-color: var(--l1);
 				box-shadow: inset 0 0 0 1px var(--l2);
@@ -312,7 +317,7 @@ html.tn-phone {
 			width: 40px;
 			height: 40px;
 			border-radius: 10px;
-			font: 500 14px/1 var(--mono);
+			font: 500 14px/1 var(--sans);
 			font-style: normal;
 			color: var(--t1);
 			background: var(--well);
@@ -328,6 +333,7 @@ html.tn-phone {
 			min-width: 0;
 			.t {
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 				color: var(--t1);
 			}
 			.d {
@@ -353,6 +359,7 @@ html.tn-phone {
 			align-items: center;
 			gap: 12px;
 			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
 			color: var(--t2);
 			.pf-db-cl {
 				width: 96px;
@@ -367,6 +374,7 @@ html.tn-phone {
 				flex: 1;
 				min-height: var(--tp-ctl);
 				font-size: var(--tp-text);
+				line-height: var(--tp-text-lh);
 			}
 		}
 	}

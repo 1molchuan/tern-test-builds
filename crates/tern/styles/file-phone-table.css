@@ -53,7 +53,8 @@ html.tn-phone {
 		}
 		.tb-find-n {
 			flex: none;
-			font: var(--tp-meta, 13px) / 16px var(--mono);
+			font: var(--tp-meta, 13px) / 16px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			&:empty {
 				display: none;
@@ -98,7 +99,7 @@ html.tn-phone {
 			box-shadow:
 				inset -1px 0 0 var(--l2),
 				inset 0 -1px 0 var(--l2);
-			font: 500 var(--tp-meta, 13px) / 1 var(--mono);
+			font: 500 var(--tp-meta, 13px) / 1 var(--sans);
 			color: var(--t3);
 		}
 		.tb-h {
@@ -163,7 +164,7 @@ html.tn-phone {
 			box-shadow:
 				inset -1px 0 0 var(--l2),
 				inset 0 -1px 0 var(--l1);
-			font: var(--tp-meta, 13px) / 1 var(--mono);
+			font: var(--tp-meta, 13px) / 1 var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
@@ -253,9 +254,11 @@ html.tn-phone {
 		color: var(--t3);
 	}
 	.fo-field-in {
-		min-height: 24px;
+		/* grows with its lines, one to six, then scrolls; the foot pads under them */
+		field-sizing: content;
+		min-height: 20px;
+		max-height: 120px;
 		padding: 0 0 12px;
-		/* the lines' height (record.rs `grow`) plus the foot */
 		box-sizing: content-box;
 		border: 0;
 		background: none;

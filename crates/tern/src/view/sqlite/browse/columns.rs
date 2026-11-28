@@ -693,7 +693,6 @@ fn ask_view(app: &mut Tern, id: u64) {
 		let rows = form::section(ui, body, None);
 		let row = form::row(ui, rows, "View name");
 		let field = TextField::<Tern>::default()
-			.mono(true)
 			.label("View name")
 			.mount(ui, row.control);
 		ui.set_attr(field.input, "spellcheck", "false");
@@ -806,7 +805,6 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 		let rows = form::section(ui, body, None);
 		let row = form::row(ui, rows, "Encoding");
 		let combo = Combo::<Tern>::default()
-			.mono(true)
 			.label("Encoding")
 			.placeholder("Database encoding")
 			.value(current)

@@ -31,7 +31,7 @@
 	background: var(--accent-fill);
 	color: #fff;
 	pointer-events: none;
-	font: 550 10px/15px var(--mono);
+	font: 550 10px/15px var(--sans);
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 	overflow: hidden;
@@ -81,22 +81,36 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	max-width: calc(100vw - 16px);
 	display: flex;
 	flex-direction: column;
-	border-radius: 14px;
+	border-radius: 12px;
 	overflow: hidden;
-	/* the house floating material (themes.css), as the menus */
+	/* the house floating material (themes.css), as the menus: glass, rim above the rows, the shadow ladder;
+	   it arrives by ramping the material, its content a beat later, and leaves with the popovers' exit */
+	--leave: var(--leave-pop);
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
 	animation: tnIbIn 0.26s var(--out);
 	transform-origin: 100% 0;
 	zoom: var(--tn-zoom, 1);
+	> * {
+		animation: tnFaceIn 0.16s var(--out) 0.04s backwards;
+	}
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
+	&.closing {
+		animation: tnPopOut var(--leave) var(--ease) both;
+	}
 }
 /* it grows out of the bell, from the corner that hangs on it (inbox.rs
    place measures its layout box, not this) */
 @keyframes tnIbIn {
 	from {
-		opacity: 0;
+		background-color: transparent;
+		backdrop-filter: blur(0) saturate(100%);
 		transform: translateY(-4px) scale(0.97);
 	}
 }
@@ -111,13 +125,13 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 .tn-ib-t {
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 550;
 	letter-spacing: -0.01em;
 	color: var(--t1);
 }
 .tn-ib-n {
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 	-stencil-text-effect: numeric;
@@ -132,7 +146,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	height: 24px;
 	padding: 0 8px;
 	border-radius: 7px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 	transition:
 		background 0.15s var(--ease),
@@ -151,9 +165,8 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
 	}
-	&[disabled] {
-		opacity: 0.4;
-		pointer-events: none;
+	&[hidden] {
+		display: none;
 	}
 }
 
@@ -178,11 +191,11 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	gap: 6px;
 	height: 26px;
 	padding: 0 8px;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
 	.n {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
 	}
@@ -198,7 +211,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	gap: 9px;
 	height: 34px;
 	padding: 0 6px 0 8px;
-	border-radius: 9px;
+	border-radius: var(--row-r, 6px);
 	font-size: 13px;
 	color: var(--t2);
 	.tn-ib-list.arrive & {
@@ -220,21 +233,15 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	}
 	&:active,
 	&[aria-selected='true']:active {
-		background: var(--l2);
+		background: var(--row-press, rgb(from var(--accent) r g b/18%));
 	}
+	/* the house plate: accent while the list has the keys, gray otherwise */
 	&[aria-selected='true'] {
-		background: var(--l1);
+		background: var(--row-cur-idle, var(--l2));
 		color: var(--t1);
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 9px;
-			bottom: 9px;
-			width: 2px;
-			border-radius: 2px;
-			background: var(--grad);
-		}
+	}
+	.tn-ib-list:focus-within &[aria-selected='true'] {
+		background: var(--row-cur);
 	}
 }
 .tn-ib-ic {
@@ -279,16 +286,12 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
-	&.mono {
-		font: 11.5px var(--mono);
-		letter-spacing: 0;
-	}
 	/* a machine line in parts (inbox.rs machine_line): cut short, its
 	   longest part (the command, a path) gives way and the facts beside it
 	   (`exit 1`, `1m 24s`) stay whole */
-	&.mono:has(> span) {
+	&:has(> span) {
 		display: flex;
 		white-space: pre;
 		> span {
@@ -310,7 +313,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
@@ -383,7 +386,7 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 }
 .tn-ib-empty-s {
 	max-width: 280px;
-	font-size: 12.5px;
+	font-size: 13px;
 	line-height: 1.45;
 	color: var(--t3);
 	text-wrap: balance;

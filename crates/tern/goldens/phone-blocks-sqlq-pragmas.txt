@@ -1,4 +1,4 @@
-# SQLite Pragmas page on an iPhone (blocks-09): the settings stack (label, pragma in mono,
+# SQLite Pragmas page on an iPhone (blocks-09): the settings stack (label, pragma in Geist,
 # value trailing, explanation full width), two changes waiting in the change capsule with
 # Reset and Save.
 size 390 844 3

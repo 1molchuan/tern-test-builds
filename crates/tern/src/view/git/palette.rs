@@ -118,7 +118,7 @@ pub enum Hint {
 	/// A view's own fixed chord, spelled as keybinds spell it
 	/// (`cmd+enter`).
 	Chord(&'static str),
-	/// Dim mono text (`current`, `3d ago`).
+	/// Dim text (`current`, `3d ago`).
 	Text(String),
 }
 
@@ -267,7 +267,7 @@ pub struct Item {
 	pub group:    Group,
 	/// Fuzzy-matched, highlighted label.
 	pub label:    String,
-	/// Secondary mono text, matched when the label is not.
+	/// Secondary text, matched when the label is not.
 	pub sub:      Option<String>,
 	/// Extra words matched last (synonyms, the git command name).
 	pub keywords: &'static str,

@@ -1,5 +1,5 @@
 # Plan review on an iPhone (omp-sheets-06): a large sheet with Later in the head and "Plan" over
-# the mono "plan mode · next step"; section chips (Context · Changes ✎1 · Tests · Risks ✎1) under
+# the "plan mode · next step"; section chips (Context · Changes ✎1 · Tests · Risks ✎1) under
 # it, the chip of the section being read tinted; the plan as one Reader column topped by its own
 # heading, its notes as orange callouts; no Contents rail, no Copy / Edit in $EDITOR tools and no
 # keycap hints. The footer is a ⋯ circle and the white "Approve and execute" pill. Then ⋯ open:

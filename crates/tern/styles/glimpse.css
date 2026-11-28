@@ -27,7 +27,8 @@
 	}
 }
 
-/* The shared rim stays inside a floating pane during crops and morphs. */
+/* The shared rim stays inside a floating pane during crops and morphs: the floats' light, above
+   the content along the corners; the ladder's hairline is the dark outside */
 .tn-stage .tn-float-card:is(.pip, .glimpse)::after {
 	content: '';
 	position: absolute;
@@ -35,9 +36,7 @@
 	z-index: 11;
 	border-radius: inherit;
 	pointer-events: none;
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi);
+	-stencil-rim: var(--rim);
 }
 
 .tn-stage .tn-pane.glimpse {
@@ -53,25 +52,26 @@
 		-webkit-backdrop-filter: var(--modal-filter);
 		backdrop-filter: var(--modal-filter);
 	}
-	/* dragged by its header: see-through and a little smaller, so the blocks
-	   under it and the drop overlay (above it) show where it lands, leaning
-	   after the pointer (view/glimpse.rs writes the translate; the transition
-	   smooths each step into a pull, and eases it back once let go) */
+	/* dragged by its header: a little smaller and under the drop overlay
+	   (.tn-drop, z 30), which draws crisp on top of it where it will land,
+	   leaning after the pointer (view/glimpse.rs writes the translate; the
+	   transition smooths each step into a pull, and eases it back once let
+	   go). Its glass is dense and blurred long, so the blocks under it lend
+	   color, never shapes; its own text steps back */
 	transition: transform 0.32s var(--out);
 	&.lifted {
-		/* over the drop overlay (.tn-drop, z 30): the zone glows through the glass */
-		z-index: 31;
-		scale: 0.97;
+		scale: 0.92;
 		pointer-events: none;
-		/* frosted glass: the blocks under it blur through, its own text fades back */
-		background: rgb(from var(--tv-bg) r g b/42%);
-		backdrop-filter: blur(18px) saturate(1.4);
+		background: rgb(from var(--tv-bg) r g b/86%);
+		-webkit-backdrop-filter: blur(30px) saturate(180%);
+		backdrop-filter: blur(30px) saturate(180%);
+		box-shadow: var(--modal-shadow-busy);
 		transition:
 			background 0.15s var(--ease),
 			scale 0.18s var(--out),
 			transform 0.14s var(--out);
 		.tn-body {
-			opacity: 0.35;
+			opacity: 0.8;
 			background: transparent;
 			transition: opacity 0.15s var(--ease);
 		}
@@ -143,7 +143,7 @@ html.dense-islands .tn-stage .tn-pane.glimpse::before {
 	justify-content: center;
 	/* the hint's key is a keycap between its two runs of text */
 	gap: 5px;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 	box-shadow: inset 0 1px 0 var(--l1);
 	zoom: var(--tn-zoom, 1);
@@ -152,7 +152,7 @@ html.dense-islands .tn-stage .tn-pane.glimpse::before {
 		min-width: 16px;
 		padding: 0 4px;
 		border-radius: 4px;
-		font-size: 10px;
+		font-size: var(--fs-cap, 11px);
 	}
 }
 

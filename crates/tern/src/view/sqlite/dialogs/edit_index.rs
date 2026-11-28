@@ -374,7 +374,6 @@ fn mount(
 		.collect();
 	let mut select = Select::<Tern, ObjectId>::default()
 		.label("Table")
-		.mono(true)
 		.placeholder(if tables.is_empty() {
 			"No tables yet"
 		} else {
@@ -390,7 +389,6 @@ fn mount(
 	let name_row = form::row(ui, rows, "Name");
 	let name = Component::mount(
 		TextField::<Tern>::default()
-			.mono(true)
 			.label("Index name")
 			.placeholder("tracks_by_name")
 			.value(draft.name.clone())
@@ -435,7 +433,7 @@ fn mount(
 			<div class="sq-ei-side">
 				<div class="sq-tools sq-ei-cap">
 					<span class="sq-ei-cap-t">"Table columns"</span>
-					<span ref=avail_n class="sq-ei-cap-n mono"/>
+					<span ref=avail_n class="sq-ei-cap-n"/>
 				</div>
 				<div ref=avail class="sq-lt sq-ei-list" role="listbox" aria-label="Table columns" tabindex="0"
 					style="--sq-cols:minmax(0,1fr) minmax(0,.8fr)"
@@ -452,7 +450,7 @@ fn mount(
 			<div class="sq-ei-side wide">
 				<div ref=index_tools class="sq-tools sq-ei-cap" aria-label="Index columns">
 					<span class="sq-ei-cap-t">"Index columns"</span>
-					<span ref=cols_n class="sq-ei-cap-n mono"/>
+					<span ref=cols_n class="sq-ei-cap-n"/>
 					<span class="sq-sp"/>
 					<button class="icon-btn" aria-label="Add expression column" title="Add expression column"
 						on:click={move |app: &mut Tern, _| add_expr(app, id)}><i:braces/></button>
@@ -555,8 +553,8 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 			<div class="sq-lt-row" role="option" aria-selected="false"
 				on:pointerdown={move |app: &mut Tern, _| pick(app, id, List::Avail, i)}
 				on:dblclick={move |app: &mut Tern, _| add_picked(app, id, Some(i))}>
-				<span class="sq-ei-name mono">{field.name.clone()}</span>
-				<span class="sq-ei-type mono">{field.ty.clone()}</span>
+				<span class="sq-ei-name">{field.name.clone()}</span>
+				<span class="sq-ei-type">{field.ty.clone()}</span>
 			</div>
 		);
 		ui.set_attr(r.root, "title", format!("{} · double-click to add", field.name));
@@ -588,7 +586,7 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 					}
 					remove_picked(app, id, Some(i));
 				}}>
-				<span class="c sq-ei-n mono">{(i + 1).to_string()}</span>
+				<span class="c sq-ei-n">{(i + 1).to_string()}</span>
 				<div ref=cell class="sq-ei-cell"/>
 				<div ref=order class="sq-ei-order"/>
 			</div>
@@ -610,11 +608,11 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 			ui.add_class(r.root, "expr");
 			Some(e.root)
 		} else {
-			ui!(ui, r.cell => <span class="sq-ei-name mono">{column.name_or_expr.clone()}</span>);
+			ui!(ui, r.cell => <span class="sq-ei-name">{column.name_or_expr.clone()}</span>);
 			None
 		};
 		if let Some(collate) = &column.collate {
-			ui!(ui, r.cell => <span class="sq-ei-coll mono">{format!("COLLATE {collate}")}</span>);
+			ui!(ui, r.cell => <span class="sq-ei-coll">{format!("COLLATE {collate}")}</span>);
 		}
 		let options = vec![
 			SelectOption::new(None, "Default").detail("no keyword"),
@@ -624,7 +622,6 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 		Component::mount(
 			Select::<Tern, Option<Order>>::default()
 				.sm(true)
-				.mono(true)
 				.label(format!("Order of row {}", i + 1))
 				.options(options)
 				.value(column.order)

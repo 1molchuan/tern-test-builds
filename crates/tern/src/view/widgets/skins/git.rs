@@ -96,15 +96,21 @@ fn pill(s: &Summary) -> Vec<El> {
 fn changes(s: &Summary) -> Vec<El> {
 	let values = values(s);
 	let total: u32 = values.iter().sum();
+	// Each segment spans the split and shows only [--a, --b] (clip), so shares
+	// move without relayout.
+	let mut at = 0.0_f64;
 	let segs = KINDS.into_iter().zip(values).map(|(kind, n)| {
 		let share = if total == 0 {
 			0.0
 		} else {
-			f64::from(n) / f64::from(total) * 100.0
+			f64::from(n) / f64::from(total)
 		};
-		El::span(format!("wg-git-seg {kind}"))
+		let end = (at + share).min(1.0);
+		let el = El::span(format!("wg-git-seg {kind}"))
 			.class_if("z", n == 0)
-			.style(format!("width: {share:.1}%"))
+			.style(format!("--a: {at:.4}; --b: {end:.4}"));
+		at = end;
+		el
 	});
 	let mut els = vec![
 		lead(s),

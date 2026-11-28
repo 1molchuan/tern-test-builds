@@ -7,8 +7,8 @@
 //!   the widget's own.
 //! - Pooled: each window (`5h`, `7d`, a meter such as `Fable`) with its time to
 //!   the next reset and the share of every account's limit spent, its bar
-//!   carrying one tick per account at that account's own share, so the spread
-//!   shows at a glance.
+//!   carrying one quiet mark: the share of the account that resets first, what
+//!   the pool gets back next.
 //! - Accounts (two or more): one row per account, its email's local part over
 //!   its `@domain`, then a cell per window: label, share (tinted as it fills,
 //!   red when spent), a thin meter and the time to its reset; the cell that
@@ -25,11 +25,7 @@ use std::fmt::Write as _;
 
 use jiff::Timestamp;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
 use super::{Card, Cx, Glyph, Tern, glyph_into};
 use crate::{
@@ -113,8 +109,9 @@ struct Win {
 	used:   f32,
 	/// `data-level`.
 	level:  &'static str,
-	/// Each account's own share, for its tick.
-	ticks:  Vec<(f32, &'static str)>,
+	/// The share of the account that resets first (pooled windows only),
+	/// for the bar's one mark.
+	mark:   Option<f32>,
 	/// The tooltip.
 	title:  String,
 }
@@ -172,11 +169,11 @@ enum Shape {
 	Loading,
 	/// [`Body::Empty`], whole.
 	Empty(String, Option<String>),
-	/// [`Body::Usage`]: its heading, each window's name and tick count,
+	/// [`Body::Usage`]: its heading, each window's name and whether it has a mark,
 	/// each account's name and cell labels, the other accounts whole.
 	Usage {
 		heading:  String,
-		windows:  Vec<(String, usize)>,
+		windows:  Vec<(String, bool)>,
 		accounts: Vec<(String, String, Vec<Option<String>>)>,
 		others:   Vec<Other>,
 	},
@@ -193,7 +190,7 @@ impl Body {
 				windows:  u
 					.windows
 					.iter()
-					.map(|w| (w.name.clone(), w.ticks.len()))
+					.map(|w| (w.name.clone(), w.mark.is_some()))
 					.collect(),
 				accounts: u
 					.accounts
@@ -242,7 +239,7 @@ struct WinParts {
 	amount: NodeId,
 	pct:    NodeId,
 	fill:   NodeId,
-	ticks:  Vec<NodeId>,
+	mark:   Option<NodeId>,
 }
 
 /// An account's row.
@@ -359,14 +356,15 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				.iter()
 				.filter_map(|a| a.cells.get(i)?.as_ref())
 				.collect();
-			let ticks = if many {
-				cells
-					.iter()
-					.map(|c| (c.used, level(c.used, c.exhausted)))
-					.collect()
-			} else {
-				Vec::new()
-			};
+			let mark = many
+				.then(|| {
+					cells
+						.iter()
+						.filter(|c| c.resets.is_some())
+						.min_by_key(|c| c.resets)
+						.map(|c| c.used)
+				})
+				.flatten();
 			let amount = single
 				.and_then(|a| a.cells.get(i)?.as_ref()?.amount.as_ref())
 				.map_or_default(amount);
@@ -388,7 +386,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				pct: pct(w.used, w.used >= 1.0),
 				used: w.used,
 				level: level(w.used, false),
-				ticks,
+				mark,
 				title,
 			}
 		})
@@ -689,18 +687,16 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 						</div>
 					</div>
 				);
-				let ticks = w
-					.ticks
-					.iter()
-					.map(|_| ui!(ui, r.track => <span class="wgc-usage-tick"/>).root)
-					.collect();
+				let mark = w
+					.mark
+					.map(|_| ui!(ui, r.track => <span class="wgc-usage-tick"/>).root);
 				parts.windows.push(WinParts {
 					root: r.root,
 					reset: r.reset,
 					amount: r.amount,
 					pct: r.pct,
 					fill: r.fill,
-					ticks,
+					mark,
 				});
 			}
 			if !u.accounts.is_empty() {
@@ -776,12 +772,9 @@ fn fill(ui: &mut Ui<Tern>, parts: &Parts, u: &Usage) {
 		ui.set_text(p.amount, &w.amount);
 		ui.toggle_class(p.amount, "none", w.amount.is_empty());
 		ui.set_text(p.pct, &w.pct);
-		ui.style(p.fill)
-			.set(Property::Width, Length::Percent(w.used * 100.0));
-		for (&(at, level), &tick) in w.ticks.iter().zip(&p.ticks) {
-			ui.style(tick)
-				.set(Property::Left, Length::Percent(at.clamp(0.0, 1.0) * 100.0));
-			ui.set_attr(tick, "data-level", level);
+		ui.style(p.fill).var("--v", w.used.clamp(0.0, 1.0));
+		if let (Some(at), Some(tick)) = (w.mark, p.mark) {
+			ui.style(tick).var("--v", at.clamp(0.0, 1.0));
 		}
 	}
 	for (a, p) in u.accounts.iter().zip(&parts.rows) {
@@ -794,8 +787,7 @@ fn fill(ui: &mut Ui<Tern>, parts: &Parts, u: &Usage) {
 			ui.toggle_class(k.root, "bind", c.bind);
 			ui.set_text(k.pct, &c.pct);
 			ui.set_text(k.reset, &c.reset);
-			ui.style(k.fill)
-				.set(Property::Width, Length::Percent(c.used * 100.0));
+			ui.style(k.fill).var("--v", c.used.clamp(0.0, 1.0));
 		}
 	}
 }

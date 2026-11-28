@@ -9,7 +9,10 @@
 	background: var(--modal-dim);
 	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
-	animation: dlgFade 0.18s var(--ease);
+	/* the exit (`:root .closing`, kit motion::leave) must win over this id rule */
+	&:not(.closing) {
+		animation: dlgFade 0.18s var(--ease);
+	}
 }
 @keyframes dlgFade {
 	from {
@@ -73,11 +76,11 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 12px 16px 2px;
+	padding: 16px 20px 4px;
 }
 .dlg-text {
 	margin: 0;
-	font-size: 12.5px;
+	font-size: 13px;
 	line-height: 1.55;
 	color: var(--t2);
 }
@@ -101,26 +104,23 @@
 }
 .dlg-count {
 	margin-left: auto;
-	font-size: 10.5px;
+	font-size: 11px;
 	font-weight: 400;
 	color: var(--t4);
 	&.over {
-		color: var(--warn);
+		color: var(--warn-ink);
 	}
 }
 .dlg-in {
-	height: 30px;
+	height: var(--ctl-h);
 	padding: 0 10px;
 	border: 0;
 	border-radius: 8px;
 	background: light-dark(var(--well), rgba(255, 255, 255, 0.045));
 	box-shadow: inset 0 0 0 1px var(--l2);
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t1);
 	transition: box-shadow 0.15s var(--ease);
-	&.mono {
-		font-size: 12px;
-	}
 	&::placeholder {
 		color: var(--t4);
 	}
@@ -129,16 +129,16 @@
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 		transition: box-shadow 0s;
 	}
+	/* multi-line: the frame keeps the padding; the kit grows the input by rows (TextArea::min_rows) */
 	&.fld-area {
 		height: auto;
-		padding: 0;
+		padding: 7px 10px;
 	}
 }
 .dlg-area {
 	font-family: var(--sans);
-	height: 100px;
-	padding: 7px 10px;
-	line-height: 1.55;
+	padding: 0;
+	line-height: 20px;
 }
 
 .dlg-seg {
@@ -201,7 +201,7 @@
 	border-radius: 8px;
 	overflow: hidden;
 	white-space: nowrap;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/7%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
@@ -234,8 +234,8 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	margin-top: 14px;
-	padding: 10px 12px 10px 16px;
+	margin-top: 16px;
+	padding: 12px 20px;
 	border-top: 1px solid var(--l1);
 }
 .dlg-foot .btn.sm {
@@ -247,6 +247,18 @@
 .dlg-go {
 	min-width: 76px;
 	justify-content: center;
+	/* the default button: the one tinted action of the form */
+	&:not(.dim):not(.bad) {
+		background: var(--accent-fill);
+		color: #fff;
+		--btn-shadow: none;
+		&:hover {
+			background: color-mix(in oklab, var(--accent-fill), white 12%);
+		}
+		&:active {
+			background: color-mix(in oklab, var(--accent-fill), black 10%);
+		}
+	}
 }
 /* the primary while the form cannot be submitted reads disabled: dimmed as before and, here, on no
    face, in a hairline with no lift and no hover (a press still answers, with the reason). The
@@ -270,7 +282,7 @@
 	display: flex;
 	align-items: center;
 	gap: 7px;
-	height: 30px;
+	height: var(--ctl-h);
 	padding: 0 6px 0 9px;
 	border-radius: 8px;
 	background: light-dark(var(--well), rgba(255, 255, 255, 0.045));
@@ -297,7 +309,7 @@
 		all: unset;
 		flex: 1;
 		min-width: 0;
-		font: 12px var(--mono);
+		font: 12px var(--sans);
 		color: var(--t1);
 		cursor: text;
 		&::placeholder {
@@ -313,8 +325,8 @@
 	padding: 0 6px;
 	flex: none;
 	border-radius: 999px;
-	font: 500 10.5px/1 var(--mono);
-	color: var(--ok);
+	font: 500 11px/1 var(--sans);
+	color: var(--ok-ink);
 	background: rgb(from var(--ok) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/20%);
 	.ico {
@@ -326,7 +338,7 @@
 	}
 }
 .pp.repo .pp-field > .ico {
-	color: var(--ok);
+	color: var(--ok-ink);
 }
 
 .pp.inline .pp-pop {
@@ -344,7 +356,7 @@
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	font-size: 10.5px;
+	font-size: 11px;
 	color: var(--t3);
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
@@ -353,7 +365,7 @@
 	overflow-y: auto;
 	padding: 4px;
 	.pp.inline & {
-		height: 196px;
+		max-height: 196px;
 	}
 }
 .pp-completion.cmpl {
@@ -381,7 +393,7 @@
 		color: var(--t3);
 	}
 	.repo .ck-ic .ico {
-		color: var(--ok);
+		color: var(--ok-ink);
 	}
 	.ck-label {
 		flex: 1;
@@ -395,8 +407,8 @@
 	.ck-sub {
 		padding: 3px 5px;
 		border-radius: 4px;
-		font: 500 10px/1 var(--mono);
-		color: var(--ok);
+		font: 500 10px/1 var(--sans);
+		color: var(--ok-ink);
 		background: rgb(from var(--ok) r g b/10%);
 	}
 }
@@ -407,7 +419,7 @@
 	height: 26px;
 	padding: 0 7px 0 8px;
 	border-radius: 6px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 	&:hover {
 		background: var(--l1);
@@ -438,8 +450,8 @@
 	.tag {
 		padding: 3px 5px;
 		border-radius: 4px;
-		font: 500 10px/1 var(--mono);
-		color: var(--ok);
+		font: 500 10px/1 var(--sans);
+		color: var(--ok-ink);
 		background: rgb(from var(--ok) r g b/10%);
 	}
 }
@@ -483,5 +495,28 @@
 	scrollbar-width: none;
 	.mi .sub {
 		padding-left: 18px;
+	}
+}
+
+/* validation: Tern's own words in sans, under the field they are about (dialog.rs revalidate), the
+   field's frame ringed --bad (even while focused); the kit banner stays for forms without fields */
+.dlg-err {
+	margin-top: -1px;
+	font-size: var(--fs-meta, 12px);
+	line-height: 16px;
+	color: var(--bad-ink);
+}
+#dlg .dlg-in.bad,
+#dlg .dlg-in.bad:focus-within {
+	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+}
+#dlg .mdl-err {
+	margin: 2px 20px 0;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	color: var(--bad-ink);
+	.mono {
+		font-family: var(--sans);
 	}
 }

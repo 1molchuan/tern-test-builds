@@ -553,7 +553,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						app.files.arrived.push((block, key, Err(error.to_string())));
 					},
 					Fetching::Profile(block) => {
-						crate::view::profiler::unread(app, block, ticket, &error)
+						crate::view::profiler::unread(app, block, ticket, &error);
 					},
 					#[cfg(desktop)]
 					Fetching::Download(job) => crate::view::transfer::unread(app, job, ticket, &error),

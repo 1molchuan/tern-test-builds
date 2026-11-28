@@ -952,12 +952,12 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	}
 	if matches!(head.state, HostState::Failed(_)) {
 		ui!(ui, root =>
-			<button class="tn-vt-host-retry" title={format!("Reconnect to {}", head.name)}
+			<button class="tn-vt-host-retry" title={format!("Reconnect to {}", head.name)} aria-label="Retry"
 				on:click={move |app: &mut Tern, _| {
 					#[cfg(native)]
 					app.session.retry_host(host);
 					app.render();
-				}}>"Retry"</button>
+				}}><i:refresh/></button>
 		);
 	}
 }

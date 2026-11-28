@@ -41,7 +41,7 @@
 		overflow: hidden;
 		padding: 0 7px;
 		border-radius: 999px;
-		font: 11px/18px var(--mono);
+		font: 11px/18px var(--sans);
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		color: var(--t2);
@@ -65,7 +65,7 @@
 		flex-wrap: wrap;
 		align-items: baseline;
 		padding: 0 12px 10px 46px;
-		font: 11.5px/18px var(--mono);
+		font: 11.5px/18px var(--sans);
 		color: var(--t3);
 	}
 	.wgc-cwd-seg {
@@ -109,7 +109,7 @@
 		padding-bottom: 6px;
 	}
 	.wgc-cwd-count {
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		font-weight: 400;
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
@@ -161,13 +161,13 @@
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
 	.wgc-cwd-age {
 		flex: none;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}

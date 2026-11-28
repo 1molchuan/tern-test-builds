@@ -50,7 +50,7 @@
 	padding: 0 10px 0 9px;
 	margin-right: 6px;
 	border-radius: 8px;
-	font: 500 12px/1 var(--mono);
+	font: 500 12px/1 var(--sans);
 	color: var(--t2);
 	white-space: nowrap;
 	transition:
@@ -155,7 +155,7 @@
 	flex: none;
 	display: inline-grid;
 	place-items: center;
-	font: 600 10.5px/1 var(--sans);
+	font: 600 11px/1 var(--sans);
 	color: #fff;
 	background: var(--accent-fill);
 	box-shadow: 0 0 0 2px var(--panel);
@@ -196,7 +196,7 @@
 	border-radius: 999px;
 	display: inline-grid;
 	place-items: center;
-	font: 600 10.5px/1 var(--sans);
+	font: 600 11px/1 var(--sans);
 	color: var(--t2);
 	background: var(--l2);
 	box-shadow: 0 0 0 2px var(--panel);
@@ -225,7 +225,7 @@ html.lay-rail.tabs-h .tn-peers {
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		text-align: left;
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 500;
 	}
 }
@@ -280,27 +280,42 @@ html.lay-rail.tabs-h .tn-peers {
 	max-width: calc(100vw - 16px);
 	display: flex;
 	flex-direction: column;
-	border-radius: 14px;
+	border-radius: 12px;
 	overflow: hidden;
 	/* the house floating material (themes.css), as the menus have it: its
-	   glass, blur, rim and shadow ladder, which go opaque with more contrast */
+	   glass, blur, rim and shadow ladder, which go opaque with more contrast.
+	   It arrives by ramping its material (the card stays opaque, its content
+	   fades in a beat later) and leaves with the popovers' exit */
+	--leave: var(--leave-pop);
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
 	animation: tnHpIn 0.28s spring(280ms, 0);
 	transform-origin: 0 0;
 	zoom: var(--tn-zoom, 1);
+	> * {
+		animation: tnFaceIn 0.16s var(--out) 0.04s backwards;
+	}
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
+	&.closing:not(.docked) {
+		animation: tnPopOut var(--leave) var(--ease) both;
+	}
 }
 @keyframes tnHpIn {
 	from {
-		opacity: 0;
+		background-color: transparent;
+		backdrop-filter: blur(0) saturate(100%);
 		transform: scale(0.97) translateY(-4px);
 	}
 }
 @media (prefers-reduced-motion: reduce) {
 	.tn-hp {
-		animation: none;
+		animation: tnFaceIn 0.15s linear;
 	}
 }
 @media (prefers-contrast: more) {
@@ -336,7 +351,7 @@ html.lay-rail.tabs-h .tn-peers {
 	gap: 3px;
 }
 .tn-hp-name {
-	font: 550 14px/1.2 var(--mono);
+	font: 550 14px/1.2 var(--sans);
 	letter-spacing: -0.01em;
 	color: var(--t1);
 }
@@ -360,7 +375,7 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hp-sec {
 	padding: 10px 14px 4px;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
 }
@@ -380,11 +395,11 @@ html.lay-rail.tabs-h .tn-peers {
 	min-height: 26px;
 	padding: 0 6px;
 	border-radius: 7px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 }
 .tn-hp-who {
-	font: 500 12.5px var(--mono);
+	font: 500 13px var(--sans);
 	color: var(--t1);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -403,36 +418,18 @@ html.lay-rail.tabs-h .tn-peers {
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
 }
 .tn-hp-where {
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-/* What `tern whoami` prints, a fact to a span (hosts.rs `whoami`: who, how,
-   from where, as whom). A fact is one piece: the line breaks between facts,
-   as evenly as they allow, never inside one; only a fact wider than the
-   box (a key's fingerprint) wraps in itself. */
-.tn-hp-whoami {
-	margin: 4px 14px 10px;
-	padding: 7px 9px;
-	border-radius: 8px;
-	background: var(--well);
-	font: 11.5px/1.45 var(--mono);
-	color: var(--t2);
-	text-wrap: balance;
-	user-select: text;
-	box-shadow: inset 0 0 0 1px var(--l1);
-	> span {
-		display: inline-block;
-		max-width: 100%;
-		overflow-wrap: anywhere;
-		vertical-align: top;
-	}
+.tn-hp-chain {
+	margin-bottom: 8px;
 }
 .tn-hp-none {
 	padding: 2px 14px 10px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t4);
 }
 .tn-hp-peers {
@@ -463,7 +460,7 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hp-since {
 	flex: none;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -471,12 +468,10 @@ html.lay-rail.tabs-h .tn-peers {
 	margin: 0 14px 8px;
 	padding: 7px 9px;
 	border-radius: 8px;
-	font: 11.5px/1.45 var(--mono);
-	color: var(--bad);
+	font: 12px/1.45 var(--sans);
+	color: var(--bad-ink, var(--bad));
 	user-select: text;
 	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
-	box-shadow: inset 0 0 0 1px
-		light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
 }
 .tn-hp-acts {
 	display: flex;
@@ -544,7 +539,7 @@ html.lay-rail.tabs-h .tn-peers {
 			min-width: 18px;
 			height: 18px;
 			padding: 0 4px;
-			font-size: 10.5px;
+			font-size: 11px;
 			color: var(--t3);
 		}
 	}
@@ -632,13 +627,12 @@ html.lay-rail.tabs-h .tn-peers {
 	display: grid;
 	place-items: center;
 	flex: none;
-	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+	/* neutral; only a warning icon carries color */
+	color: var(--t2);
+	background: var(--l1);
 	&.warn {
-		color: var(--warn);
-		background: rgb(from var(--warn) r g b/10%);
-		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/24%);
+		color: var(--warn-ink, var(--warn));
+		background: rgb(from var(--warn) r g b/12%);
 	}
 	.ico {
 		width: 17px;
@@ -653,12 +647,13 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hd-s {
 	margin-top: 3px;
-	font-size: 12.5px;
+	font-size: 13px;
 	line-height: 1.45;
 	color: var(--t3);
 	code {
-		font: 11.5px var(--mono);
+		font: 12px var(--mono);
 		color: var(--t2);
+		white-space: nowrap;
 		padding: 1px 4px;
 		border-radius: 4px;
 		background: var(--l1);
@@ -667,7 +662,7 @@ html.lay-rail.tabs-h .tn-peers {
 .tn-hd-l {
 	width: 58px;
 	flex: none;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t3);
 }
 .tn-hd-dev {
@@ -678,7 +673,7 @@ html.lay-rail.tabs-h .tn-peers {
 .tn-hd-key {
 	flex: 1;
 	min-width: 0;
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t2);
 	white-space: nowrap;
 	overflow: hidden;
@@ -686,7 +681,7 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hd-sec {
 	margin-top: 4px;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
 }
@@ -726,11 +721,11 @@ html.lay-rail.tabs-h .tn-peers {
 		flex: none;
 	}
 	.nm {
-		font: 500 12.5px var(--mono);
+		font: 500 13px var(--sans);
 	}
 	.sub {
 		margin-left: auto;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
@@ -765,14 +760,14 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hd-none {
 	padding: 6px 8px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t4);
 }
 .tn-hd-err {
 	overflow-wrap: anywhere;
 	padding: 7px 9px;
 	border-radius: 8px;
-	font: 11.5px/1.45 var(--mono);
+	font: 12px/1.45 var(--sans);
 	color: var(--bad);
 	user-select: text;
 	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
@@ -782,15 +777,19 @@ html.lay-rail.tabs-h .tn-peers {
 		display: none;
 	}
 }
+/* the key in 4-character groups (hosts.rs): lines break between groups and
+   balance, so no character is left alone on a line */
 .tn-hd-print {
 	padding: 12px 14px;
 	border-radius: 10px;
 	background: var(--well);
-	box-shadow: inset 0 0 0 1px var(--l2);
-	font: 500 13px/1.5 var(--mono);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	font: 500 13px/20px var(--mono);
 	color: var(--t1);
-	letter-spacing: 0.01em;
-	word-break: break-all;
+	letter-spacing: 0;
+	word-spacing: 2px;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
 	user-select: text;
 }
 /* hosts in ~/.ssh/config: five rows and a half, then the list scrolls */
@@ -854,7 +853,7 @@ html.lay-rail.tabs-h .tn-peers {
 		color: var(--t3);
 	}
 	.nt {
-		font: 11.5px/16px var(--mono);
+		font: 12px/16px var(--sans);
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
@@ -937,12 +936,6 @@ html.lay-rail.tabs-h .tn-peers {
 		display: none;
 	}
 }
-.tn-hd-keys {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	color: var(--t4);
-}
 .btn.busy {
 	color: var(--t3);
 	pointer-events: none;
@@ -969,7 +962,11 @@ html.lay-rail.tabs-h .tn-peers {
 		margin-top: 0;
 	}
 }
+/* the name never gives way: the state shortens instead, and a failure is
+   its red dot (the reason in the name's title) */
 .tn-vt-host-name {
+	flex: none;
+	max-width: 100%;
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -977,7 +974,7 @@ html.lay-rail.tabs-h .tn-peers {
 	height: 24px;
 	padding: 0 6px;
 	border-radius: 6px;
-	font: 550 12.5px/1 var(--mono);
+	font: 550 13px/1 var(--sans);
 	color: var(--t1);
 	transition: background 0.15s var(--ease);
 	&:hover,
@@ -1003,7 +1000,7 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-vt-host-st {
 	min-width: 0;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
@@ -1042,34 +1039,39 @@ html.lay-rail.tabs-h .tn-peers {
 		color: var(--t2);
 	}
 	.tn-vt-host-st {
-		color: var(--bad);
+		display: none;
 	}
 }
 .tn-vt-host-retry {
 	margin-left: auto;
 	flex: none;
+	display: grid;
+	place-items: center;
+	width: 22px;
 	height: 22px;
-	padding: 0 8px;
+	padding: 0;
 	border-radius: 6px;
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--t1);
-	background: light-dark(var(--card), var(--raise));
-	box-shadow: inset 0 0 0 1px var(--l2);
+	color: var(--t2);
+	background: none;
 	transition:
-		box-shadow 0.15s var(--ease),
+		background-color 0.15s var(--ease),
 		transform 0.3s var(--out);
+	.ico {
+		width: 13px;
+		height: 13px;
+	}
 	&:hover {
-		box-shadow: inset 0 0 0 1px var(--l3);
+		color: var(--t1);
+		background: var(--l1);
 		transition:
-			box-shadow 0s,
+			background-color 0s,
 			transform 0.3s var(--out);
 	}
 	&:active {
-		box-shadow: inset 0 0 0 1px var(--l4);
+		background: var(--l2);
 		transform: scale(0.97);
 		transition:
-			box-shadow 0s,
+			background-color 0s,
 			transform 0.1s var(--out);
 	}
 	/* its own hairline would hide the keyboard's ring */

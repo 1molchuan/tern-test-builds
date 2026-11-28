@@ -24,10 +24,14 @@ type "// edited\n"
 file select 619 762
 wait 200
 shot file-send-agent-select
-click 457 449 right
+# Right-click inside the selection (line 25 of the file block, top right): the code view's menu
+# offers the command; its shortcut opens the picker, so no menu row is clicked by position.
+click 730 259 right
 wait 300
 shot file-send-agent-menu
-click 563 270
+key Escape
+wait 200
+key Meta+Alt+l
 wait 300
 shot file-send-agent-picker
 key Enter

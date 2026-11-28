@@ -110,11 +110,9 @@ pub struct Feed<'a> {
 	pub seq:     u64,
 }
 
-/// Series colors handed out in turn (DB4S `nextSerialColor`).
-pub const PALETTE: [&str; 10] = [
-	"#3b6cff", "#f2994a", "#27ae60", "#eb5757", "#9b51e0", "#00a3bf", "#e2b93b", "#e0569b",
-	"#5c6bc0", "#8d6e63",
-];
+/// Series colors handed out in turn (DB4S `nextSerialColor`): the data
+/// palette.
+pub const PALETTE: [&str; 10] = stencil_db::sqlite::format::DATA;
 
 /// DB4S's warning when a step or impulse style meets unsorted X.
 const CURVES: &str = "There are curves in this plot and the selected line style can only be \
@@ -1019,8 +1017,8 @@ fn draw(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 				<span class="sq-pl-rd">
 					<i class="sq-pl-dot" style={InlineStyle::new().with_var("--c", &s.color)}/>
 					<b>{s.name.clone()}</b>
-					<span class="mono">{format!("{x_text}, {y_text}")}</span>
-					<span class="sq-pl-rn mono">{format!("row {model_row}")}</span>
+					<span>{format!("{x_text}, {y_text}")}</span>
+					<span class="sq-pl-rn">{format!("row {model_row}")}</span>
 				</span>
 			);
 			// Measure it where it may take the chart's width (its CSS caps

@@ -1,6 +1,6 @@
 # Holding a path on the phone (terminal-actions-09): the screen blurs and dims and the path lifts into
 # a card grown from its own underline (`phone-terminal-actions-links-path-lift`, 120ms in): the path
-# in mono, its directories dim, its leaf strong, `:120:4` dim, over the seven lines around line 120,
+# in Geist, its directories dim, its leaf strong, `:120:4` dim, over the seven lines around line 120,
 # numbered, line 120 tinted. Under it the menu: Open at 120:4, Insert path at prompt, Copy path,
 # then Show in Files and Share…. A tap outside or Esc fades it away.
 size 390 844 3

@@ -1,7 +1,7 @@
 /* The Plugin segments widget's card (view/widgets/cards/status.rs), over the
    shared frame in widget-cards.css. Classes: `.wgc-status-*`.
 
-   .wgc-status-m        a mono word in the head's line (program, directory)
+   .wgc-status-m        a quieter word in the head's line (program, directory)
    .wgc-status-group    one plugin's section: .wgc-status-who heading, rows
    .wgc-status-seg      a segment: tone tile · text · (.run) command, keys, ›
    .wgc-status-quiet    the plugins that said nothing, folded into one line */
@@ -15,8 +15,6 @@
 		text-overflow: ellipsis;
 	}
 	.wgc-status-m {
-		font-family: var(--mono);
-		font-size: 11px;
 		color: var(--t2);
 	}
 

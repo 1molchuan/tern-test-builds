@@ -37,11 +37,7 @@ use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Event, EventKind, NodeId, Ui,
-	css::{Length, Property as P},
-	ui,
-};
+use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::SqliteView;
@@ -458,7 +454,7 @@ fn job(
 		<div class="sq-job" role="status" aria-live="polite">
 			<span ref=label class="sq-job-t">{title.to_owned()}</span>
 			<div class="sq-job-bar" role="progressbar" aria-label={title.to_owned()}><div ref=fill class="sq-job-fill"/></div>
-			<span ref=count class="sq-job-n mono"/>
+			<span ref=count class="sq-job-n"/>
 			<button ref=stop class="btn sm ghost sq-job-stop">"Stop"</button>
 		</div>
 	);
@@ -539,8 +535,8 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 		if p != job.shown {
 			job.shown = p;
 			let ui = &mut app.ui;
-			ui.style(job.fill)
-				.set(P::Width, Length::Percent((p / 10) as f32));
+			#[expect(clippy::cast_precision_loss, reason = "a permille")]
+			ui.style(job.fill).var("--v", p as f64 / 1000.0);
 			ui.toggle_class(job.strip, "unknown", total.is_none());
 			let text = if total.is_some() {
 				format!("{}%", p / 10)

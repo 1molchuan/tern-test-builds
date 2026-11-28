@@ -182,7 +182,7 @@ fn folder(app: &mut Tern, sec: NodeId) {
 		dir.clone()
 	};
 	ui!(ui, ctl =>
-		<span class="mono pf-db-path" class:dim={dir.is_empty()} title={shown.clone()}>{shown}</span>
+		<span class="pf-db-path" class:dim={dir.is_empty()} title={shown.clone()}>{shown}</span>
 	);
 	if !dir.is_empty() {
 		ui!(ui, ctl =>
@@ -250,7 +250,7 @@ fn file_types(app: &mut Tern) {
 								kit::save_soon(app, At::Client);
 							}
 						}}/>
-					<input ref=patterns class="pf-in mono" placeholder="*.db *.sqlite" autocomplete="off" spellcheck="false"
+					<input ref=patterns class="pf-in" placeholder="*.db *.sqlite" autocomplete="off" spellcheck="false"
 						aria-label="Patterns"
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
@@ -750,7 +750,7 @@ fn extensions(app: &mut Tern) {
 	for (i, path) in paths.into_iter().enumerate() {
 		let row = list.row(ui, "");
 		ui!(ui, row => <i:puzzle/>);
-		ui!(ui, row => <span class="mono" title={path.clone()}>{path}</span>);
+		ui!(ui, row => <span title={path.clone()}>{path}</span>);
 		kit::EditableList::action(ui, row, Icon::X, "Remove", "Remove", move |app: &mut Tern| {
 			let paths = &mut app.session.settings.sqlite.extensions;
 			if i < paths.len() {
@@ -879,7 +879,7 @@ fn number(
 	let ctl = row(app, sec, label, hint);
 	let ui = &mut app.ui;
 	let input = ui!(ui, ctl =>
-		<input class="pf-in mono pf-db-num" autocomplete="off" spellcheck="false"
+		<input class="pf-in pf-db-num" autocomplete="off" spellcheck="false"
 			aria-label={label.to_owned()} title={format!("{min}–{max}")}
 			on:input={move |app: &mut Tern, ev: &mut Event| {
 				let typed = app.ui.input_value(ev.current).trim().replace([' ', '_', ','], "");
@@ -945,7 +945,7 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2
 					<span class="t">{label.to_owned()}</span>
 					<span class="d">{about}</span>
 				</span>
-				<span ref=hex class="hex mono"/>
+				<span ref=hex class="hex"/>
 				<i:chev-r/>
 			</button>
 			<div ref=ed class="pf-db-ced" role="group" aria-label={format!("{label} colors")}/>
@@ -994,7 +994,7 @@ fn color(
 	let r = ui!(ui, parent =>
 		<span class="pf-db-color">
 			<i ref=swatch class="pf-db-sw" aria-hidden="true"/>
-			<input ref=input class="pf-in mono" placeholder={placeholder.to_owned()} autocomplete="off"
+			<input ref=input class="pf-in" placeholder={placeholder.to_owned()} autocomplete="off"
 				spellcheck="false" aria-label={label.to_owned()}/>
 		</span>
 	);

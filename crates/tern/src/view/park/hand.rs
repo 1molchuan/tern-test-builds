@@ -81,8 +81,12 @@ const FLIGHT_MS: f64 = 320.0;
 const STAGGER_MS: f64 = 40.0;
 /// The most the cards' delays add up to (ms): a big deck deals faster.
 const DEAL_MS: f64 = 360.0;
-/// The hand's exit (ms).
-const LEAVE_MS: f64 = 210.0;
+/// The hand's exit (ms): a sheet's (`--leave-sheet`), about half its
+/// arrival.
+const LEAVE_MS: f64 = 180.0;
+/// How far into a deal the preview starts rising in (ms, `park.css`
+/// `.pk-look`).
+const LOOK_IN_MS: f64 = 120.0;
 /// The part of its flight a card turns over in.
 const TURN: (f32, f32) = (0.35, 0.95);
 /// Time for the last card’s meters to fill (ms).
@@ -93,9 +97,9 @@ const REFRESH_MS: f64 = 1000.0;
 const BOXES: usize = 24;
 /// Where a card not in the pile rises from: this far under its place.
 const RISE: f32 = 80.0;
-/// The advance of a char of the cards' type (px, `park.css`: 11 px mono),
-/// a little wide so a line that may not fit wraps.
-const CHAR: f32 = 6.7;
+/// The average advance of a char of the cards' type (px, `park.css`: 11 px
+/// sans), a little wide so a line that may not fit wraps.
+const CHAR: f32 = 6.2;
 /// The column width (px) under which cards keep to what matters most: no
 /// time by the name, the context as its share alone.
 const NARROW: f32 = 150.0;
@@ -514,6 +518,22 @@ fn start(app: &mut Tern, deal: bool) {
 	let root = hand.root;
 	app.ui.toggle_class(root, "deal", deal && open);
 	app.ui.remove_class(root, "at-rest");
+	if deal && open {
+		// The preview rises in with the cards rather than popping in once
+		// the last has landed.
+		if let Some(timer) = app.park.hand.look_due.take() {
+			app.ui.cancel_timer(timer);
+		}
+		let timer = app.ui.after(LOOK_IN_MS, |app: &mut Tern| {
+			app.park.hand.look_due = None;
+			let hand = &app.park.hand;
+			if hand.open {
+				let target = hand.over.or(hand.selected);
+				look(app, target);
+			}
+		});
+		app.park.hand.look_due = Some(timer);
+	}
 	tick(app, now);
 }
 
@@ -1357,13 +1377,14 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 	app.park.hand.look_due = Some(timer);
 }
 
-/// Shows pane `pane`'s preview, or with none (and while the hand moves or
-/// is on its way down) hides it. [`face::refresh_preview`] queues a capture
-/// if its contents changed.
+/// Shows pane `pane`'s preview, or with none (and while the hand is on its
+/// way down) hides it; while it deals the preview comes in with the cards,
+/// at the place its card lands ([`LOOK_IN_MS`]). [`face::refresh_preview`]
+/// queues a capture if its contents changed.
 fn look(app: &mut Tern, pane: Option<u64>) {
 	let hand = &mut app.park.hand;
 	let before = hand.looking;
-	hand.looking = pane.filter(|_| hand.open && !hand.moving);
+	hand.looking = pane.filter(|_| hand.open);
 	if let Some(selected) = hand.looking.filter(|p| Some(*p) != before) {
 		face::selected_preview(app, selected);
 	} else {

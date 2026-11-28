@@ -510,7 +510,7 @@ fn custom_list(app: &mut Tern) {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit(app, i, |a| a.name = v);
 						}}/>
-					<input ref=id class="pf-in mono" placeholder="Id" autocomplete="off" spellcheck="false"
+					<input ref=id class="pf-in" placeholder="Id" autocomplete="off" spellcheck="false"
 						aria-label="Id"
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
@@ -658,7 +658,7 @@ fn mcp_list(app: &mut Tern) {
 			},
 			McpTransport::Http { url, .. } | McpTransport::Sse { url, .. } => {
 				let input = ui!(ui, fields =>
-					<input class="pf-in mono" placeholder="https://…" autocomplete="off" spellcheck="false"
+					<input class="pf-in" placeholder="https://…" autocomplete="off" spellcheck="false"
 						aria-label="URL"
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();

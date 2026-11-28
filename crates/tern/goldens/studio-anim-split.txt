@@ -1,13 +1,13 @@
 # Studio motion, a split held half-way: the new pane rides in from the right edge pinned to
-# its moving left edge while the old pane gives way, its box shrinking with it (its grid
-# reflows frame by frame); the divider travels with the new pane and the tab's
-# Deck icon gains a card. `motion-at 21`: 21 ms into the 180 ms `--out` settle, half-way there;
-# `wait 8` ticks one frame on the frozen timeline so the grid fits the shrunk box.
+# its moving left edge while the old pane gives way, cropped (its box and grid keep their
+# size until it lands: nothing reflows); the divider travels with the new pane and the tab's
+# Deck icon gains a card. `motion-at 120`: about half-way along the panes' smooth spring
+# (.42 s, no bounce); `wait 8` ticks one frame on the frozen timeline.
 ready
 layout studio
 run "git log --oneline -12 --color=always"
 freeze-anims
 split right
-motion-at 21
+motion-at 120
 wait 8
 shot studio-anim-split-50

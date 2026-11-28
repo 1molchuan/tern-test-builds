@@ -292,7 +292,7 @@ impl Obj {
 	}
 }
 
-/// One object's row: its tile, name, mono detail and count; a table's
+/// One object's row: its tile, name, detail and count; a table's
 /// swipe actions lie under it.
 fn object_row(
 	ui: &mut Ui<Tern>,

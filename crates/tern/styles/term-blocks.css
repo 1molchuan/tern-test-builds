@@ -7,9 +7,17 @@
    folds, the prompt stepper) are termview's (`.tv.touch`, termview.css). */
 
 html.tn-phone {
-	--sf-block-bar-h: 36px;
+	--sf-block-bar-h: 22px;
 	.sf-block-bar {
+		/* in flow at the top of the block, right-aligned: a phone's prompt
+		   row is too narrow to share with the command, and touch has no hover
+		   to summon it, so it takes its own row and covers neither the
+		   command nor the output */
+		position: relative;
 		top: 0;
+		right: auto;
+		align-self: flex-end;
+		margin: 2px 0 6px;
 		gap: 2px;
 		height: var(--sf-block-bar-h);
 		margin: 0;
@@ -21,9 +29,6 @@ html.tn-phone {
 		transform: none;
 		pointer-events: auto;
 	}
-	.sf-block-bar + .sf-block-body {
-		margin-top: calc(-1 * var(--sf-block-bar-h));
-	}
 	.sf-block-lens {
 		display: none;
 	}
@@ -33,7 +38,7 @@ html.tn-phone {
 		--sf-block-opt-w: 62px;
 		position: relative;
 		gap: 0;
-		height: 30px;
+		height: 20px;
 		padding: 2px;
 		border-radius: 999px;
 		background: var(--l1);
@@ -43,7 +48,7 @@ html.tn-phone {
 			left: 2px;
 			top: 2px;
 			width: var(--sf-block-opt-w);
-			height: 26px;
+			height: 16px;
 			border-radius: 999px;
 			background: rgb(from var(--accent) r g b/18%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
@@ -61,7 +66,7 @@ html.tn-phone {
 		justify-content: center;
 		width: var(--sf-block-opt-w);
 		height: 44px;
-		margin: -9px 0;
+		margin: -14px 0;
 		padding: 0;
 		font-size: 13px;
 		text-align: center;
@@ -78,7 +83,7 @@ html.tn-phone {
 	.sf-block-copy {
 		width: 44px;
 		height: 44px;
-		margin: -4px 0;
+		margin: -11px 0;
 		border-radius: 999px;
 		color: var(--t2);
 		transition: background-color 0.3s var(--out);
@@ -92,15 +97,15 @@ html.tn-phone {
 		}
 	}
 
-	/* a failed lens command: its status in the header, mono numbers */
+	/* a failed lens command: its status in the header, tabular numbers */
 	.sf-block-fail:not(.sf-hidden) {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		height: 30px;
-		padding: 0 12px;
+		height: 20px;
+		padding: 0 10px;
 		border-radius: 999px;
-		font: 500 12px/1 var(--tv-font, var(--mono));
+		font: 500 12px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--bad);

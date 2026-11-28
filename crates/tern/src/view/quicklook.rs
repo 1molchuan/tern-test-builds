@@ -368,6 +368,28 @@ pub fn browser(app: &mut Tern) -> Option<BrowserMut<'_, Tern>> {
 	Some(BrowserMut { ui, view })
 }
 
+/// `file`'s path as the header shows it: the home directory as `~`, matched
+/// also in its canonical form (a resolved link lands under `/private/var`
+/// while `$HOME` reads `/var`).
+fn shown_path(file: &FileRef) -> String {
+	if file.host != crate::session::hosts::LOCAL {
+		return file.path.to_string_lossy().into_owned();
+	}
+	let home = crate::session::home_dir();
+	let tilde = |home: &std::path::Path| {
+		file.path.strip_prefix(home).ok().map(|rest| {
+			if rest.as_os_str().is_empty() {
+				String::from("~")
+			} else {
+				format!("~/{}", rest.display())
+			}
+		})
+	};
+	tilde(&home)
+		.or_else(|| std::fs::canonicalize(&home).ok().and_then(|h| tilde(&h)))
+		.unwrap_or_else(|| file.path.to_string_lossy().into_owned())
+}
+
 /// Force click on `target` in file block `owner`, whose text sits at
 /// viewport box `at`: opens the peek (replacing any); false for what has
 /// nothing to peek at (a link within the document).
@@ -398,7 +420,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	let n = app.quicklook.seq;
 	let (icon, dir, name, at_text, kind) = match &target {
 		Target::File(file, line, col) => {
-			let path = file.path.to_string_lossy();
+			let path = shown_path(file);
 			let (dir, name) = path.rsplit_once('/').map_or_else(
 				|| (String::new(), path.to_string()),
 				|(d, n)| (format!("{d}/"), n.to_owned()),

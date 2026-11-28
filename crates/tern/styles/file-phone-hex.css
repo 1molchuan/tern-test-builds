@@ -112,9 +112,6 @@ html.tn-phone {
 			height: 14px;
 		}
 	}
-	.ed-hx-mn {
-		font-family: var(--mono);
-	}
 	.ed-hx-opening {
 		overflow: hidden;
 	}
@@ -129,10 +126,8 @@ html.tn-phone {
 		border-radius: 16px;
 		background: var(--modal-bg);
 		backdrop-filter: var(--modal-filter);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 12px 30px -8px rgba(0, 0, 0, 0.6),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		&[hidden] {
 			display: none;
 		}

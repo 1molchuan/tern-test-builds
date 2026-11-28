@@ -48,9 +48,6 @@ use crate::view::{Tern, read::Caps};
 /// The class of a Carly block's field ([`super::attach`] pastes into it).
 pub const INPUT: &str = "cb-input";
 
-/// Lines the field grows to before it scrolls.
-const MAX_LINES: usize = 8;
-
 /// Exchanges further apart than this get a time between them.
 const GAP: SignedDuration = SignedDuration::from_mins(15);
 
@@ -445,11 +442,6 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 	}
 	let text = ui.input_value(view.input);
 	let typed = !text.trim().is_empty();
-	let lines = ui
-		.field_metrics(view.input)
-		.map_or(1, |m| m.lines)
-		.min(MAX_LINES);
-	ui.style(view.input).var("--cb-lines", lines);
 	let dictation = carly.dictation.phase(view.input).map(str::to_owned);
 	let chrome = Chrome {
 		past: carly.past.clone(),

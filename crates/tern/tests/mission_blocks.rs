@@ -58,6 +58,9 @@ fn picking_a_block_opens_its_tab_focused_on_it() {
 	assert_eq!(split, 2, "the zoomed tab shows both its blocks: {blocks:?}");
 
 	run(&mut session, "click \".tp-tab[aria-label=split] .tp-blk:first-child\"");
+	// Under reduced motion the window cross-fades into the opened tab: the
+	// change lands once the fade has captured the frame before it.
+	run(&mut session, "wait 200");
 	let s = &session.app().session;
 	let tab = s.tab().expect("an active tab");
 	assert_eq!(tab.name.as_deref(), Some("split"), "its tab opens");

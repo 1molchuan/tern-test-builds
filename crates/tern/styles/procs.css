@@ -65,7 +65,8 @@
 .pr-mx {
 	flex: 0 1 auto;
 	min-width: 0;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -79,7 +80,7 @@
    (`98 GB of 128 GB`, units that change) snaps. */
 .pr-mv {
 	flex: none;
-	font: 500 12px var(--mono);
+	font: 500 12px var(--sans);
 	color: var(--t1);
 	font-variant-numeric: tabular-nums;
 	min-width: 30px;
@@ -127,10 +128,14 @@
 		left: 0;
 		top: 0;
 		bottom: 0;
-		width: 0;
+		right: 0;
 		border-radius: 3px;
 		background: var(--accent);
-		transition: width 0.4s var(--ease);
+		clip-path: inset(0 calc((1 - var(--v, 0)) * 100%) 0 0 round 3px);
+		transition: clip-path var(--spring, spring(500ms, 0));
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+		}
 	}
 }
 .pr-m.memory.high .pr-bar > .kit-meter-fill {
@@ -177,7 +182,7 @@ html:not(.tn-phone) .pr-m {
 .pr-sum {
 	flex: 0 1 auto;
 	min-width: 0;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
@@ -203,7 +208,8 @@ html:not(.tn-phone) .pr-m {
 }
 .pr-speed {
 	flex: none;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
 .pr-pause {
@@ -322,7 +328,7 @@ html:not(.tn-phone) .pr-m {
 	margin-left: 7px;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t4);
 }
 .pr-ic {
@@ -362,7 +368,7 @@ html:not(.tn-phone) .pr-m {
 	}
 }
 
-/* cells (and their headers): fixed widths, numbers right-aligned in mono */
+/* cells (and their headers): fixed widths, numbers right-aligned, tabular */
 .pr-c {
 	position: relative;
 	flex: none;
@@ -370,7 +376,7 @@ html:not(.tn-phone) .pr-m {
 	white-space: nowrap;
 	text-overflow: ellipsis;
 	text-align: right;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	&.user {
@@ -526,7 +532,7 @@ html:not(.tn-phone) .pr-m {
 }
 .pr-count {
 	flex: none;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 	-stencil-text-effect: numeric;
@@ -586,7 +592,7 @@ html:not(.tn-phone) .pr-m {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	color: var(--t3);
 }
 .pr-fcmd {
@@ -594,7 +600,7 @@ html:not(.tn-phone) .pr-m {
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	color: var(--t2);
 	user-select: text;
 }

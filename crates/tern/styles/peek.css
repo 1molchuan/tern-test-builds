@@ -19,10 +19,28 @@
 	display: none;
 	outline: none;
 	pointer-events: none;
-	/* a thumbnail's shadow at rest, lifted under the pointer and pressed */
-	--tp-drop: 0 8px 22px -14px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.85));
-	--tp-lift: 0 12px 28px -14px light-dark(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.9));
-	--tp-press: 0 3px 10px -8px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.85));
+	/* a thumbnail's shadow at rest, lifted under the pointer and pressed: its edge (the hairline,
+	   neutral whatever the tab's color, which its dot names), a contact shadow and a drop that
+	   reaches past the sides; the pointer changes only the drop. One radius for every thumbnail,
+	   a window's in miniature */
+	--tp-r: 10px;
+	--tp-edge:
+		0 0 0 0.5px light-dark(rgb(0 0 0/12%), rgb(0 0 0/60%)),
+		0 0 0 1px light-dark(transparent, var(--l2));
+	--tp-drop:
+		var(--tp-edge), 0 1px 2px rgb(0 0 0/6%),
+		0 6px 16px -4px light-dark(rgb(0 0 0/10%), rgb(0 0 0/40%));
+	--tp-lift:
+		var(--tp-edge), 0 1px 2px rgb(0 0 0/6%),
+		0 12px 28px -8px light-dark(rgb(0 0 0/16%), rgb(0 0 0/55%));
+	--tp-press:
+		var(--tp-edge), 0 1px 2px rgb(0 0 0/8%),
+		0 3px 8px -2px light-dark(rgb(0 0 0/10%), rgb(0 0 0/40%));
+	/* the selection's ring and its halo, half as strong in the dark, where a tint around a card
+	   reads as a glow */
+	--tp-sel:
+		0 0 0 1px var(--accent),
+		0 0 0 4px light-dark(rgb(from var(--accent) r g b/18%), rgb(from var(--accent) r g b/9%));
 	&.open,
 	&.zoom {
 		display: block;
@@ -102,7 +120,7 @@
 	gap: 8px;
 	height: 34px;
 	margin: 0;
-	font-size: 13.5px;
+	font-size: 14px;
 	font-weight: 550;
 	letter-spacing: -0.01em;
 	color: var(--t1);
@@ -126,14 +144,14 @@
 	background: rgb(from var(--accent) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
 }
-/* the host the session runs on (peek.rs sync_machines): mono like the
+/* the host the session runs on (peek.rs sync_machines): like the
    host button, its connection dot before it */
 .tp-gm {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
 	min-width: 0;
-	font: 500 12px/1 var(--mono);
+	font: 500 12px/1 var(--sans);
 	color: var(--t2);
 	white-space: nowrap;
 	&.off {
@@ -146,7 +164,7 @@
 }
 .tp-gk {
 	margin-left: auto;
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -162,9 +180,6 @@
 .tp-tab {
 	flex: none;
 	width: var(--tp-grid-w);
-	&[data-tc] {
-		--tp-rim: rgb(from var(--tc) r g b/65%);
-	}
 }
 .tp-tv {
 	position: relative;
@@ -175,13 +190,13 @@
 	gap: 7px;
 	height: 30px;
 	padding: 0 2px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 	zoom: var(--tn-zoom, 1);
 }
 .tp-ck {
 	flex: none;
-	font: 11.5px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -193,42 +208,24 @@
 	flex-direction: column;
 	overflow: hidden;
 	cursor: default;
-	border-radius: 8px;
+	border-radius: var(--tp-r);
 	background: var(--tv-bg);
-	box-shadow:
-		0 0 0 1px var(--tp-rim, var(--l2)),
-		var(--tp-drop);
-	/* the pointer's lift is a second hairline over the rim, on its own
-	   property: it eases away after the pointer, while the ring (the
-	   shadow, which the arrows move) lands and leaves at once */
-	outline: 1px solid transparent;
-	transition: outline-color 0.15s var(--ease);
+	/* the pointer lifts it (the drop eases away after the pointer); the selection's ring, which
+	   the arrows move, lands and leaves at once */
+	box-shadow: var(--tp-drop);
+	transition: box-shadow 0.15s var(--ease);
 	&:hover {
-		outline-color: var(--l2);
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l2)),
-			var(--tp-lift);
-		transition: outline-color 0s;
-	}
-	&.alert {
-		box-shadow:
-			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
-			var(--tp-drop);
+		box-shadow: var(--tp-lift);
+		transition: box-shadow 0s;
 	}
 	&:active {
-		outline-color: var(--l3);
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l2)),
-			var(--tp-press);
+		box-shadow: var(--tp-press);
 	}
 	&.sel,
 	&.sel:hover,
 	&.sel:active {
-		outline-color: transparent;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%),
-			var(--tp-drop);
+		box-shadow: var(--tp-sel), var(--tp-drop);
+		transition: none;
 	}
 }
 .tp-bh {
@@ -238,7 +235,7 @@
 	gap: 6px;
 	height: 22px;
 	padding: 0 7px;
-	font-size: 11.5px;
+	font-size: 12px;
 	position: relative;
 	/* the block's own name is its window chrome: the caption under the tab
 	   is the name to read, so the two never compete */
@@ -282,48 +279,56 @@
 	display: flex;
 	flex-direction: column;
 	cursor: default;
-	border-radius: 11px;
-	&[data-tc] {
-		--tp-rim: rgb(from var(--tc) r g b/65%);
-	}
+	border-radius: var(--tp-r);
 }
 .tp-thumb {
 	position: relative;
 	overflow: hidden;
-	border-radius: 9px;
+	border-radius: var(--tp-r);
 	background: var(--tv-bg);
-	box-shadow:
-		0 0 0 1px var(--tp-rim, var(--l2)),
-		var(--tp-drop);
-	/* the pointer's lift and the ring, on separate properties as .tp-blk's */
-	outline: 1px solid transparent;
-	transition: outline-color 0.15s var(--ease);
+	/* lifted and pressed as .tp-blk */
+	box-shadow: var(--tp-drop);
+	transition: box-shadow 0.15s var(--ease);
 	.tp-card:hover & {
-		outline-color: var(--l2);
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l2)),
-			var(--tp-lift);
-		transition: outline-color 0s;
-	}
-	.tp-card.alert & {
-		box-shadow:
-			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
-			var(--tp-drop);
+		box-shadow: var(--tp-lift);
+		transition: box-shadow 0s;
 	}
 	.tp-card:active & {
-		outline-color: var(--l3);
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l2)),
-			var(--tp-press);
+		box-shadow: var(--tp-press);
 	}
 	.tp-card.sel &,
 	.tp-card.sel:hover &,
 	.tp-card.sel:active & {
-		outline-color: transparent;
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/18%),
-			var(--tp-drop);
+		box-shadow: var(--tp-sel), var(--tp-drop);
+		transition: none;
+	}
+}
+
+/* a tab or block that needs you: a dot in the --ink-pen at the end of its caption, breathing, not a
+   ring around its picture (an edge's color is the selection's) */
+.tp-card.alert .tp-label::after,
+.tp-blk.alert .tp-bh::before {
+	content: '';
+	flex: none;
+	order: 10;
+	width: 7px;
+	height: 7px;
+	border-radius: 999px;
+	background: var(--ink-pen);
+	animation: tpAlert 1.6s ease-in-out infinite alternate;
+}
+@keyframes tpAlert {
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.35;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tp-card.alert .tp-label::after,
+	.tp-blk.alert .tp-bh::before {
+		animation: none;
 	}
 }
 
@@ -387,10 +392,9 @@
 		height: var(--tp-head);
 		background: var(--l1);
 	}
-	&.on::before {
-		height: calc(12px * var(--tn-zoom, 1));
-		background: var(--grad);
-		opacity: 0.85;
+	/* the focused one, as the stage's cards: its edge in the accent, never a bar */
+	&.on {
+		box-shadow: inset 0 0 0 4px rgb(from var(--accent) r g b/55%);
 	}
 }
 
@@ -401,7 +405,7 @@
 	gap: 7px;
 	height: 30px;
 	padding: 0 2px;
-	font-size: 12.5px;
+	font-size: 13px;
 	color: var(--t2);
 	zoom: var(--tn-zoom, 1);
 	.tp-card:hover & {

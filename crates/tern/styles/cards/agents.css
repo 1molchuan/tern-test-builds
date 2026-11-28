@@ -80,7 +80,7 @@
 		background: var(--ag);
 	}
 	.wgc-agents-n {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 	}
@@ -98,7 +98,7 @@
 		}
 	}
 	.wgc-agents-shn {
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 		font-weight: 400;
 		color: var(--t4);
@@ -166,7 +166,7 @@
 	}
 	.wgc-agents-at {
 		flex: none;
-		font: 11.5px var(--mono);
+		font: 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t3);
@@ -194,9 +194,6 @@
 		overflow: hidden;
 		white-space: nowrap;
 		text-overflow: ellipsis;
-		&.mono {
-			font: 11px var(--mono);
-		}
 	}
 	.wgc-agents-where {
 		flex: none;

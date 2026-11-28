@@ -21,7 +21,7 @@
 //!                    the search field and Cancel, the refs filter)
 //! ```
 //!
-//! Rows are 56px ([`rows`]): the name, one mono fact under it (`+18 −6`,
+//! Rows are 56px ([`rows`]): the name, one fact under it (`+18 −6`,
 //! items, `5 changed`, `ignored`), a status letter chip; the file open in the
 //! tab wears the selection. Swipes and the long press are in [`gesture`], the
 //! menus, sheets and file operations in [`acts`], the Changed scope in

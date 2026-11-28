@@ -532,8 +532,8 @@ fn fill(ui: &mut Ui<Tern>, meta: NodeId, p: &Parts, r: &Ready, trend: Trend) {
 	for (&(col, num, bar, pct), load) in p.avgs.iter().zip(r.load) {
 		let s = share(load);
 		ui.set_text(num, &figure(load));
-		ui.style(bar)
-			.set(Property::Width, Length::Percent((s.min(1.0) * 100.0) as f32));
+		#[expect(clippy::cast_possible_truncation, reason = "a share to draw")]
+		ui.style(bar).var("--v", s.min(1.0) as f32);
 		ui.set_text(pct, &format!("{:.0}%", s * 100.0));
 		set_level(ui, col, level(s));
 	}

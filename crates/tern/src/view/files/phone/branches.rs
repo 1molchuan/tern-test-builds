@@ -119,7 +119,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 			let slide = ui!(ui, node => <div class="fb-slide"/>).root;
 			ui!(ui, slide => <span class="fb-ic" aria-hidden="true"><i:globe/></span>);
 			let tx = ui!(ui, slide => <span class="fb-tx"/>).root;
-			ui!(ui, tx => <span class="fb-n mono">{remote.clone()}</span>);
+			ui!(ui, tx => <span class="fb-n">{remote.clone()}</span>);
 			ui!(ui, tx => <span class="fb-sb">{sub}</span>);
 			ui!(ui, slide => <span class="fb-tr"><span class="fb-chev" aria-hidden="true"><i:chev-r/></span></span>);
 			ui.set_attr(node, "aria-label", format!("{remote}, {} branches", mine.len()));
@@ -261,7 +261,7 @@ fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
 		ui!(ui, ic => <i:branch/>);
 	}
 	let tx = ui!(ui, slide => <span class="fb-tx"/>).root;
-	let n = ui!(ui, tx => <span class="fb-n mono"/>).root;
+	let n = ui!(ui, tx => <span class="fb-n"/>).root;
 	if !prefix.is_empty() {
 		ui!(ui, n => <span class="dim">{prefix}</span>);
 	}

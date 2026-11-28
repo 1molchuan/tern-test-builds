@@ -211,8 +211,7 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 		None => short(&c.id).to_owned(),
 	};
 	let ui = &mut app.ui;
-	let h =
-		ui!(ui, head => <div class="gp-chead"><span class="gp-ctag mono">{tag}</span></div>).root;
+	let h = ui!(ui, head => <div class="gp-chead"><span class="gp-ctag">{tag}</span></div>).root;
 	if c.stash.is_none() && c.commit.is_some() {
 		for (label, icon, delta) in
 			[("Newer commit", Icon::ChevUp, -1), ("Older commit", Icon::Chev, 1)]
@@ -430,7 +429,7 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 		<section class="ki-sec gp-kv">
 			<button ref=sha class="gp-kvr tp-press" aria-label="Copy SHA">
 				<span class="k">"SHA"</span>
-				<span class="v mono">{d.id.clone()}</span>
+				<span class="v">{d.id.clone()}</span>
 				<span ref=glyph class="gp-kvi"><i:copy/></span>
 			</button>
 		</section>
@@ -471,7 +470,7 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 			<button class="gp-kvr tp-press" title={format!("Open {p}")}
 				on:click={move |app: &mut Tern, _| git::pages::push_commit(app, id, &to)}>
 				<span class="k">{key}</span>
-				<span class="v"><b class="mono">{short(p).to_owned()}</b>{subject}</span>
+				<span class="v"><b>{short(p).to_owned()}</b>{subject}</span>
 				<span class="gp-kvi"><i:chev-r/></span>
 			</button>
 		);
@@ -697,7 +696,7 @@ fn mount_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, stash: 
 		<section class="ki-sec ki-meta">
 			<div class="ki-kv">
 				<span class="k">"SHA"</span>
-				<span class="v mono sha">{d.id.clone()}</span>
+				<span class="v sha">{d.id.clone()}</span>
 				<button class="ki-mini" title="Copy SHA" aria-label="Copy SHA"
 					on:click={move |app: &mut Tern, _| menus::copy(app, &sha)}><i:copy/></button>
 			</div>
@@ -926,7 +925,7 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 		<section class="ki-sec ki-msg ki-range">
 			<h2 class="ki-subject">{format!("{n} commits selected")}</h2>
 			<div class="ki-range-meta">
-				<span class="mono">{span.clone()}</span>
+				<span>{span.clone()}</span>
 				<span class="dot">"·"</span>
 				<span>{fmt::count(authors.len(), "author", "authors")}</span>
 				<span class="dot">"·"</span>

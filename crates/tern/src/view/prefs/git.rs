@@ -405,7 +405,7 @@ fn profiles(app: &mut Tern) {
 				<span ref=av class="gp-prof-ic av">{stencil_kit::initials(&profile.identity.name)}</span>
 				<span class="who">
 					<span class="t">{profile.name.clone()}</span>
-					<span class="s mono">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
+					<span class="s">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
 				</span>
 				<span class="icon-btn del" title="Delete profile  ⌫" aria-hidden="true"
 					on:click={move |app: &mut Tern, ev: &mut Event| {
@@ -427,7 +427,7 @@ fn profiles(app: &mut Tern) {
 			<div class="gp-add-grid">
 				<label class="gp-fld"><span>"Profile"</span><input ref=name class="pf-in" placeholder="Work" autocomplete="off" spellcheck="false"/></label>
 				<label class="gp-fld"><span>"Author name"</span><input ref=author class="pf-in" placeholder="Ada Lovelace" autocomplete="off" spellcheck="false"/></label>
-				<label class="gp-fld"><span>"Email"</span><input ref=email class="pf-in mono" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
+				<label class="gp-fld"><span>"Email"</span><input ref=email class="pf-in" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
 			</div>
 			<div ref=foot class="gp-add-foot">
 				<span ref=error class="gp-err"/>
@@ -788,13 +788,13 @@ fn repository(app: &mut Tern) {
 		Some((name, None)) => {
 			ui!(ui, sec =>
 				<div class="pf-status loading"><i class="gp-spin"/><span>"Reading repository settings…"</span>
-					<span class="mono dim">{name.clone()}</span></div>
+					<span class="dim">{name.clone()}</span></div>
 			);
 		},
 		Some((name, Some(_))) => {
 			ui!(ui, sec =>
 				<div class="pf-status ok"><i:check/><span>"The focused repository"</span>
-					<span class="mono dim">{name.clone()}</span></div>
+					<span class="dim">{name.clone()}</span></div>
 			);
 		},
 	}
@@ -815,12 +815,12 @@ fn gitflow(app: &mut Tern, prefs: Option<&RepoPrefs>) {
 	if let Some(flow) = &current {
 		ui!(ui, sec =>
 			<div class="pf-status ok"><i:check/><span>"Initialized in this repository"</span>
-				<span class="mono dim">{format!("{} · {}", flow.main, flow.develop)}</span></div>
+				<span class="dim">{format!("{} · {}", flow.main, flow.develop)}</span></div>
 		);
 		let grid = ui!(ui, sec => <dl class="pf-dl"/>).root;
 		for (k, v) in flow_rows(flow) {
 			ui!(ui, grid => <dt>{k}</dt>);
-			ui!(ui, grid => <dd class="mono">{v}</dd>);
+			ui!(ui, grid => <dd>{v}</dd>);
 		}
 	} else if prefs.is_some() {
 		ui!(ui, sec => <div class="pf-status"><i:info/><span>"git-flow is not set up here yet"</span></div>);
@@ -922,7 +922,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 		let label = format!("Stop tracking {pattern}");
 		let row = list.row(ui, "");
 		ui!(ui, row => <i:database/>);
-		ui!(ui, row => <span class="mono">{pattern.clone()}</span>);
+		ui!(ui, row => <span>{pattern.clone()}</span>);
 		kit::EditableList::action(
 			ui,
 			row,
@@ -934,7 +934,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 	}
 	let r = ui!(ui, sec =>
 		<div class="pf-inline">
-			<input ref=input class="pf-in mono" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
+			<input ref=input class="pf-in" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
 		</div>
 	);
 	let input = r.input;
@@ -989,7 +989,6 @@ fn sparse(app: &mut Tern, sparse: Option<&str>) {
 		ui,
 		r.slot,
 	);
-	ui.add_class(area.input, "mono");
 	ui.set_attr(r.off, "disabled", sparse.is_none());
 	let area = area.input;
 	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| {

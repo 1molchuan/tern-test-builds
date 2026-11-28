@@ -120,14 +120,20 @@ fn icon() -> El {
 /// The breakdown bar: four segments (one per part, an empty one folded
 /// away) over the track, which is free memory.
 fn bar(m: &Memory) -> El {
+	// Each segment spans the track and shows only [--a, --b] (clip), so
+	// shares move without relayout.
+	let mut at = 0.0_f32;
 	El::span("wg-memory-bar")
 		.attr("aria-hidden", "true")
 		.kids(m.segments().into_iter().map(|(part, bytes)| {
-			let pct = share(bytes, m.total) * 100.0;
-			El::span("wg-memory-seg")
-				.class_if("nil", pct < 0.5)
+			let part_share = share(bytes, m.total);
+			let end = (at + part_share).min(1.0);
+			let el = El::span("wg-memory-seg")
+				.class_if("nil", part_share < 0.005)
 				.attr("data-part", part)
-				.style(format!("width: {pct:.1}%"))
+				.style(format!("--a: {at:.4}; --b: {end:.4}"));
+			at = end;
+			el
 		}))
 }
 

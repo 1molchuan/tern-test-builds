@@ -835,7 +835,6 @@ pub(super) fn title_focus(app: &mut Tern, id: u64) {
 	};
 	app.ui.add_class(field, "src");
 	app.ui.set_input_value(field, &text);
-	grow_title(&mut app.ui, field);
 }
 
 /// The card page's title let the keys go: what was typed is kept, and it
@@ -850,16 +849,6 @@ pub(super) fn title_blur(app: &mut Tern, id: u64) {
 	};
 	app.ui.remove_class(field, "src");
 	app.ui.set_input_value(field, &text);
-	grow_title(&mut app.ui, field);
-}
-
-/// Sizes the card page's title field `field` to its wrapped lines (its
-/// content box: the padding makes a line a 44 px target).
-pub(super) fn grow_title(ui: &mut Ui<Tern>, field: NodeId) {
-	if let Some(m) = ui.field_metrics(field) {
-		ui.style(field)
-			.set(Property::Height, m.lines as f32 * m.line_height);
-	}
 }
 
 // ------------------------------------------------------------- card menu
@@ -1238,7 +1227,6 @@ pub(super) fn fill_page(
 				<span ref=t class="t"/>
 			</button>
 		);
-		ui.add_class(r.root, &format!("t{}", render::tone(tag)));
 		ui.set_text(r.t, &format!("#{tag}"));
 	}
 	ui!(ui, chips =>

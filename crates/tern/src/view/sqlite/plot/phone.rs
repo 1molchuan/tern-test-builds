@@ -220,7 +220,7 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 	let xb = ui!(ui, c =>
 		<button class="sqq-pchip x tp-press" type="button" data-key="x" aria-haspopup="menu"
 			aria-label={format!("X axis: {x_label}")}>
-			<span class="sqq-pchip-k">"X"</span><span class="mono">{x_label}</span><i:chev/>
+			<span class="sqq-pchip-k">"X"</span><span>{x_label}</span><i:chev/>
 		</button>
 	)
 	.root;
@@ -245,7 +245,7 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 		let b = ui!(ui, c =>
 			<button class="sqq-pchip tp-press" class:on={on.is_some()} type="button" role="switch"
 				aria-checked={if on.is_some() { "true" } else { "false" }} data-key={format!("y-{name}")}>
-				<i class="sqq-pchip-dot" aria-hidden="true"/><span class="mono">{name.clone()}</span>
+				<i class="sqq-pchip-dot" aria-hidden="true"/><span>{name.clone()}</span>
 			</button>
 		)
 		.root;
@@ -434,7 +434,7 @@ fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
 			<div class="sqq-pl-row" class:held={held}>
 				<span class="sqq-pl-lb">{label.clone()}</span>
 				<span ref=track class="sqq-pl-tr"/>
-				<span class="sqq-pl-v mono">{data.series.first().map_or_default(|s| chart::format_number(s.y[r], true, [0.0, m1]))}</span>
+				<span class="sqq-pl-v">{data.series.first().map_or_default(|s| chart::format_number(s.y[r], true, [0.0, m1]))}</span>
 			</div>
 		);
 		let mut start = 0.0;
@@ -484,14 +484,14 @@ fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
 		Some(r) => {
 			ui.remove_attr(rd, "hidden");
 			let model = plot.rows.get(r).copied().unwrap_or(r) + 1;
-			ui!(ui, rd => <div class="sqq-pl-rt"><b>{data.labels[r].clone()}</b><span class="mono">{format!(" · row {model}")}</span></div>);
+			ui!(ui, rd => <div class="sqq-pl-rt"><b>{data.labels[r].clone()}</b><span>{format!(" · row {model}")}</span></div>);
 			let line = data
 				.series
 				.iter()
 				.map(|s| format!("{} {}", s.name, chart::format_number(s.y[r], true, [0.0, m1])))
 				.collect::<Vec<_>>()
 				.join(" · ");
-			ui!(ui, rd => <div class="sqq-pl-rv mono">{line}</div>);
+			ui!(ui, rd => <div class="sqq-pl-rv">{line}</div>);
 			ui.style(rd).var("--row", &format!("{r}"));
 		},
 		None => ui.set_attr(rd, "hidden", ""),

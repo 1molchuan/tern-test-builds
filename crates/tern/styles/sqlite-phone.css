@@ -45,7 +45,7 @@ html.tn-phone {
 		animation: sqpPush 0.5s var(--out) both;
 	}
 
-	/* ---- page header: title over a mono line, at most two icons */
+	/* ---- page header: title over a meta line, at most two icons */
 	.sqp-head {
 		flex: none;
 		display: grid;
@@ -75,7 +75,7 @@ html.tn-phone {
 		text-overflow: ellipsis;
 	}
 	.sqp-hs {
-		font: 400 12px/15px var(--mono);
+		font: 400 12px/15px var(--sans);
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
@@ -143,7 +143,8 @@ html.tn-phone {
 		font: 500 13px/16px var(--sans);
 		color: var(--t3);
 		.n {
-			font: 400 12px/1 var(--mono);
+			font: 400 12px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t4);
 		}
 		&.row {
@@ -204,7 +205,7 @@ html.tn-phone {
 	}
 	.sqp-name {
 		display: block;
-		font: 450 15px/21px var(--mono);
+		font: 450 15px/21px var(--sans);
 		color: var(--t1);
 		white-space: nowrap;
 		overflow: hidden;
@@ -215,14 +216,14 @@ html.tn-phone {
 	}
 	.sqp-meta {
 		display: block;
-		font: 400 12.5px/17px var(--mono);
+		font: 400 13px/18px var(--sans);
 		color: var(--t3);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
 	.sqp-count {
-		font: 400 14px/1 var(--mono);
+		font: 400 14px/1 var(--sans);
 		color: var(--t2);
 		font-variant-numeric: tabular-nums;
 	}
@@ -298,7 +299,8 @@ html.tn-phone {
 			height: 16px;
 		}
 		.n {
-			font: 400 12px/1 var(--mono);
+			font: 400 12px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		&.on {
@@ -311,9 +313,7 @@ html.tn-phone {
 	.sqp-chip-b {
 		height: 34px;
 		color: inherit;
-		&.mono {
-			font: 400 13px/1 var(--mono);
-		}
+		font: 400 13px/1 var(--sans);
 	}
 	.sqp-chip-x {
 		width: 34px;
@@ -332,13 +332,14 @@ html.tn-phone {
 		.gr-c {
 			padding: 0 12px;
 			&.num {
-				font: 14px/1.3 var(--mono);
+				font: 14px/1.3 var(--sans);
+				font-variant-numeric: tabular-nums;
 				color: var(--t2);
 			}
 		}
 		.gr-h {
 			padding: 0 12px;
-			font: 500 13px/1 var(--mono);
+			font: 500 13px/1 var(--sans);
 			color: var(--t3);
 		}
 		.gr-scroll {
@@ -369,12 +370,13 @@ html.tn-phone {
 		min-width: 44px;
 		padding: 0 10px;
 		border-radius: 16px;
-		font: 500 12px/1 var(--mono);
+		font: 500 12px/1 var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 		background-color: rgb(40 44 54/92%);
 		box-shadow:
 			0 0 0 1px var(--l2),
-			0 8px 20px -8px rgb(0 0 0/60%);
+			0 6px 18px -6px rgb(0 0 0/50%);
 		touch-action: none;
 		&.off {
 			display: none;
@@ -413,7 +415,7 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		font: 400 13px/16px var(--mono);
+		font: 400 13px/16px var(--sans);
 		color: var(--t3);
 	}
 	.sqp-mark {
@@ -432,7 +434,7 @@ html.tn-phone {
 	.sqp-pk {
 		padding: 2px 6px;
 		border-radius: 8px;
-		font: 400 11px/1 var(--mono);
+		font: 400 11px/1 var(--sans);
 		color: var(--t2);
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
@@ -450,15 +452,13 @@ html.tn-phone {
 		min-width: 0;
 		margin-top: 2px;
 		font: 400 17px/24px var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		&.mono {
-			font: 400 16px/24px var(--mono);
-		}
 		&.null {
-			font: italic 400 14px/24px var(--mono);
+			font: italic 400 14px/24px var(--sans);
 			color: var(--t4);
 		}
 		.warn & {
@@ -480,7 +480,7 @@ html.tn-phone {
 	.sqp-err {
 		display: none;
 		margin: 12px 20px;
-		font: 400 13px/18px var(--mono);
+		font: 400 13px/18px var(--sans);
 		color: var(--bad);
 		&.on {
 			display: block;
@@ -522,7 +522,7 @@ html.tn-phone {
 		}
 		.sq-ce-foot {
 			padding: 8px 4px 0;
-			font: 400 12.5px/16px var(--mono);
+			font: 400 12.5px/16px var(--sans);
 			color: var(--t3);
 		}
 	}
@@ -573,7 +573,7 @@ html.tn-phone {
 		height: 36px;
 		padding: 0 14px;
 		border-radius: 18px;
-		font: 400 14px/1 var(--mono);
+		font: 400 14px/1 var(--sans);
 		color: var(--t2);
 		background-color: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -589,7 +589,7 @@ html.tn-phone {
 		button {
 			height: 40px;
 			padding: 0;
-			font: 400 15px/1 var(--mono);
+			font: 400 15px/1 var(--sans);
 		}
 	}
 	.sqp-vhead {
@@ -599,7 +599,7 @@ html.tn-phone {
 		padding-right: 16px;
 	}
 	.sqp-vty {
-		font: 400 12px/1 var(--mono);
+		font: 400 12px/1 var(--sans);
 		color: var(--t3);
 	}
 	.sqp-vin {

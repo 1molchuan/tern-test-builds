@@ -1,4 +1,4 @@
-# Go to directory (⇧⌘G): the focused pane's directory and its children, mono paths with the parent
+# Go to directory (⇧⌘G): the focused pane's directory and its children, paths with the parent
 # dim; `/` descends; typing fuzzy-matches across the tree under it. Insert path (⌥⌘P) shares the
 # browser, lists files too and opens under the cursor.
 ready

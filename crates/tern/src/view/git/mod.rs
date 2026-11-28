@@ -629,15 +629,28 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	ui.toggle_class(root, "insp-open", inspector);
 	ui.toggle_class(root, "surface-open", surface);
 	ui.style(root).var("--insp", Length::Px(width));
-	let card = match (&view.failed, repo) {
-		(Some(error), _) => Some((CANNOT_OPEN, error.clone())),
-		(None, Some(r)) if !r.ready => Some(("Reading the repository…", fmt::root(&view.root))),
-		(None, None) => Some(("Opening the repository…", fmt::root(&view.root))),
-		_ => None,
-	};
+	// Reading: skeleton rows at the graph's rhythm under the toolbar (the
+	// path in the toolbar's place), not a bare message on a blank pane.
+	let loading = view.failed.is_none() && repo.is_none_or(|r| !r.ready);
+	let card = view
+		.failed
+		.as_ref()
+		.map(|error| (CANNOT_OPEN, error.clone()));
 	ui.toggle_class(root, "stated", card.is_some());
+	ui.toggle_class(root, "loading", loading);
 	ui.clear_children(state);
-	if let Some((title, sub)) = card {
+	if loading {
+		let path = fmt::root(&view.root);
+		ui!(ui, state => <div class="gb-skel-path">{path}</div>);
+		// Irregular subject widths, as commit subjects are.
+		for w in [62.0, 48.0, 71.0, 35.0, 58.0, 44.0, 66.0, 27.0, 53.0, 69.0, 40.0, 57.0] {
+			let row = ui!(ui, state =>
+				<div class="gb-skel"><span class="sk-dot"/><span class="sk-bar"/><span class="sk-l"/></div>
+			)
+			.root;
+			ui.style(row).var("--w", Length::Percent(w));
+		}
+	} else if let Some((title, sub)) = card {
 		Empty::default()
 			.title(title)
 			.body(sub)

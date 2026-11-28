@@ -459,8 +459,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 			run(app, id, chord);
 		});
 	let pager = stencil_kit::grid::table::footer_with(ui, r.root, pager);
-	ui.add_class(pager.label, "mono");
-	ui.add_class(pager.stats, "mono");
 	for (node, chord) in [
 		(r.refresh, Chord::Refresh),
 		(r.add_tab, Chord::NewTab),
@@ -486,7 +484,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 	let goto = TextField::<Tern>::default()
 		.placeholder("Go to row")
 		.sm(true)
-		.mono(true)
 		.on_commit(move |app: &mut Tern, text: &str| goto_text(app, id, text))
 		.mount(ui, pager.goto);
 	ui.set_attr(goto.input, "aria-label", "Go to row");
@@ -1478,7 +1475,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			ui.add_class(empty.root, "sq-br-error");
 			ui!(ui, empty.actions =>
 				<div>
-					<pre class="sq-br-msg mono">{error}</pre>
+					<pre class="sq-br-msg">{error}</pre>
 					<div class="sq-empty-s">"Check the filters and display formats, then refresh (F5)."</div>
 				</div>
 			);
@@ -1917,15 +1914,15 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 			.on_click(move |app: &mut Tern| open_cell(app, id, p.row, p.col)),
 		MenuItem::separator(),
 		chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), !can),
-		chord_item(id, Chord::Cut, None, !can),
+		chord_item(id, Chord::Cut, Some(Icon::Scissors), !can),
 		MenuItem::new("Copy")
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| {
 				copy_as(app, id, clipboard::Copy::Plain);
 			}),
-		chord_item(id, Chord::CopyHeaders, None, false),
-		chord_item(id, Chord::CopySql, None, false),
+		chord_item(id, Chord::CopyHeaders, Some(Icon::Table), false),
+		chord_item(id, Chord::CopySql, Some(Icon::Code), false),
 		MenuItem::new("Paste")
 			.lead(Icon::Clipboard)
 			.sub(crate::view::menus::glyphs("⌘V"))

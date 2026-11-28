@@ -433,6 +433,7 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 		return;
 	};
 	ui.set_text(p.meta, &k.name);
+	ui.set_attr(p.meta, "title", k.name.clone());
 	ui.set_text(p.num, &grouped(k.lines as u64));
 	ui.set_text(p.unit, if k.lines == 1 { "line" } else { "lines" });
 	let full = k.lines >= k.limit;
@@ -443,8 +444,7 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	};
 	ui.set_text(p.cap, &cap);
 	let share = (k.lines as f32 / k.limit.max(1) as f32).min(1.0);
-	ui.style(p.fill)
-		.set(Property::Width, Length::Percent(share * 100.0));
+	ui.style(p.fill).var("--v", share);
 	if full {
 		ui.set_attr(p.meter, "data-level", "warn");
 	} else {

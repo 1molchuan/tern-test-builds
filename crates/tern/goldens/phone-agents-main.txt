@@ -1,5 +1,5 @@
 # omp's subagents from the main chat on an iPhone: the Task card lists the two agents it spawned as
-# finger rows (status glyph, mono name, an unread chip, what each is doing now) with a chevron, a tap
+# finger rows (status glyph, name, an unread chip, what each is doing now) with a chevron, a tap
 # entering that agent's chat. The folded composer carries the turn where the session's name was (the
 # Spindle, its time, what omp is doing); nothing floats over it. Holding the composer lists the
 # session's agents on a menu rising out of it as one body, a neck where the finger held: running

@@ -1,7 +1,7 @@
-# Tab peek with Reduce Motion: the strip jumps open and shut with no slide.
-# The timeline stays frozen; `motion-at 1` after each trigger only ends the
-# reduced-motion sheet's 0.01 ms CSS transitions, so a real slide would still
-# show its first frame.
+# Tab peek with Reduce Motion: the window dissolves into the strip and back
+# (a cross-fade from its last frame, 150 ms), with no slide. The timeline stays
+# frozen; `motion-at 200` after each trigger ends the fade, so a real slide would
+# still show mid-travel.
 reduce-motion on
 ready
 run "ls -G"
@@ -24,21 +24,21 @@ peek close
 freeze-anims
 # ⌃⌥↓: already fully open.
 key ctrl+alt+ArrowDown
-motion-at 1
+motion-at 200
 shot peek-reduce
 key ArrowRight
-motion-at 1
+motion-at 200
 shot peek-reduce-select
 # Esc: already fully shut.
 key Escape
-motion-at 1
+motion-at 200
 shot peek-reduce-closed
 # A swipe past the threshold opens it outright.
 swipe down 640 20 to 0.25
-motion-at 1
+motion-at 200
 shot peek-reduce-swipe
 # Held half way: the strip does not follow the fingers (the release decides).
 key Escape
 swipe down 640 20 to 0.3 hold
-motion-at 1
+motion-at 200
 shot peek-reduce-held

@@ -472,6 +472,9 @@ pub struct Tern {
 	/// How far the home indicator reaches up into the window (points), as
 	/// `--tn-home` on `<html>` ([`window::set_home_indicator`]).
 	pub home_indicator: f64,
+	/// How far the status bar reaches down into the window (points), as
+	/// `--tn-top` on `<html>` ([`window::set_status_bar`]).
+	pub status_bar:     f64,
 	/// The panes.
 	pub stage:          stage::Stage,
 	/// The ⌘K palette.
@@ -926,6 +929,7 @@ impl Tern {
 			lights: None,
 			backdrop: None,
 			home_indicator: 0.0,
+			status_bar: 0.0,
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),
@@ -1493,20 +1497,62 @@ impl Tern {
 	/// Shows the theme a preview picked ([`theme_picker::shown`]) without
 	/// re-rendering the views, which draw from the appearance: only a
 	/// preview that turns it renders them all ([`Self::render`]). With
-	/// `fade` (and motion allowed), the chrome cross-fades to the new
-	/// colors.
+	/// `fade`, the whole window cross-fades to it ([`Self::apply_theme`]).
 	pub fn show_theme(&mut self, fade: bool) {
 		if self.apply_theme(fade) {
 			self.render();
 		}
 	}
 
+	/// Whether the shown theme ([`theme_picker::shown`]) differs from the
+	/// colors or the appearance the window wears.
+	fn theme_differs(&mut self) -> bool {
+		theme_picker::catalog(self);
+		let shown = theme_picker::shown(self);
+		self.session.themes.get(shown).is_some_and(|chosen| {
+			let theme = if chosen.dark {
+				Theme::Dark
+			} else {
+				Theme::Light
+			};
+			self.tint != Some(chosen.variant)
+				|| self.overlay != chosen.sheet
+				|| theme != self.theme
+				|| Theme::current(&self.ui) != theme
+				|| self.ui.preferences().dark != self.dark_slot()
+		})
+	}
+
 	/// Sets `data-theme` to the shown theme's own appearance (the picker's
 	/// preview, else the preferences gallery's, else the choice for the
 	/// wanted appearance), and re-tints the window and the programs when
-	/// the shown colors changed, cross-fading with `fade` once tinted.
-	/// True when the appearance turned.
+	/// the shown colors changed. True when the appearance turned.
+	///
+	/// The document's color scheme (`prefers-color-scheme`, `light-dark()`)
+	/// follows the wanted appearance here, with the theme's tokens, rather
+	/// than when the system's changes (the window's `preferences` keeps the
+	/// scheme the document has): scheme, `data-theme` and tokens
+	/// land in one pass, so a flip restyles each element once and the
+	/// cross-fade's capture shows the old appearance whole.
+	///
+	/// With `fade`, once tinted, nothing changes in this frame: the window's
+	/// next paint is captured and the change lands after it, the whole
+	/// window (chrome and content alike) cross-fading from that capture
+	/// ([`stencil_effects::screen::play_then`]; a short fade under reduced
+	/// motion). No element transitions its colors: a flip restyles once.
 	fn apply_theme(&mut self, fade: bool) -> bool {
+		if fade && self.tint.is_some() && self.theme_differs() {
+			// One capture covers every change asked for before it lands:
+			// the change applies whatever the shown theme is by then.
+			if !stencil_effects::screen::capture_pending(&self.ui) {
+				stencil_effects::screen::play_then(
+					&mut self.ui,
+					stencil_effects::screen::ScreenTransition::FADE,
+					|app: &mut Self| app.show_theme(false),
+				);
+			}
+			return false;
+		}
 		theme_picker::catalog(self);
 		let shown = theme_picker::shown(self);
 		let Some(chosen) = self.session.themes.get(shown) else {
@@ -1521,17 +1567,24 @@ impl Tern {
 				Theme::Light
 			},
 		);
-		let turned = theme != self.theme || Theme::current(&self.ui) != theme;
+		let mut turned = theme != self.theme || Theme::current(&self.ui) != theme;
 		if turned {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
 			git::theme_changed(self);
 		}
+		let scheme = self.dark_slot();
+		if self.ui.preferences().dark != scheme {
+			let preferences = self.ui.preferences();
+			self
+				.ui
+				.set_preferences(stencil_ui::Preferences { dark: scheme, ..preferences });
+			turned = true;
+		}
 		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
 		if self.tint != Some(variant) || self.overlay != sheet {
-			let fade = fade && self.tint.is_some();
 			self.tint = Some(variant);
-			theme_picker::tint(self, &variant, sheet.as_deref(), fade);
+			theme_picker::tint(self, &variant, sheet.as_deref());
 			self.overlay = sheet;
 			self.session.set_colors(crate::profile::theme(&variant));
 		}

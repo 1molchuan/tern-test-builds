@@ -178,7 +178,7 @@ fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, rest: &[u64], quote:
 			on:click={|app: &mut Tern, _| switch(app)}>"Switch"<i:arrow-diag/></button>
 	)
 	.root;
-	ui.insert_before(parts.head, switch, Some(parts.done));
+	ui.insert_before(parts.end, switch, Some(parts.done));
 	let tabs = ui!(ui, parts.page =>
 		<div class="pe-tabs" role="tablist" aria-label="Panes"/>
 	)

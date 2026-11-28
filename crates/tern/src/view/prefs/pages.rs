@@ -32,12 +32,11 @@ fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
 fn shell_hint() -> String {
 	let program = profile::shell();
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-	let fallback = if name.is_empty() {
+	if name.is_empty() {
 		String::from("Empty runs your login shell.")
 	} else {
 		format!("Empty runs your login shell ({name}).")
-	};
-	format!("What new blocks on {} run, as a login shell. {fallback}", hosts::THIS_MACHINE)
+	}
 }
 
 /// The Browser section: the website data store new browser blocks start
@@ -91,7 +90,7 @@ fn browser(app: &mut Tern) {
 /// (macOS and Linux), the Files pane, saving and (desktop) the system
 /// integration and updates.
 pub fn general(app: &mut Tern) {
-	let sec = section(app, "Shell");
+	let sec = section(app, "Tabs and splits");
 	text(
 		app,
 		sec,
@@ -101,20 +100,14 @@ pub fn general(app: &mut Tern) {
 		|s| s.shell.clone(),
 		|s, v| s.shell = v,
 	);
-
-	let sec = section(app, "Tabs and splits");
 	segmented(
 		app,
 		sec,
 		"New tabs and splits open",
 		&format!(
-			"What {}, {} and {} start; Ask every time lists the block types to choose from. {} \
-			 always opens a shell block, {} an agent block.",
+			"What {} and {} start.",
 			key(Command::NewTab, "cmd+t"),
-			key(Command::SplitRight, "cmd+d"),
-			key(Command::SplitDown, "cmd+shift+d"),
-			key(Command::NewShellBlock, "cmd+shift+t"),
-			key(Command::NewAgentBlock, "cmd+shift+a")
+			key(Command::SplitRight, "cmd+d")
 		),
 		&[
 			(NewBlocks::Shell, "Shell"),
@@ -128,14 +121,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Place new blocks",
-		&format!(
-			"Where blocks opened beside the focused one go: {}, files, browsers and agents. Where \
-			 they fit fills the tab side by side first, then in rows. {} and {} always split right \
-			 and down.",
-			key(Command::NewShellBlock, "cmd+shift+t"),
-			key(Command::SplitRight, "cmd+d"),
-			key(Command::SplitDown, "cmd+shift+d")
-		),
+		"Where blocks opened beside the focused one go.",
 		&[(SplitDir::Auto, "Where they fit"), (SplitDir::Right, "Right"), (SplitDir::Below, "Below")],
 		|s| s.new_splits,
 		|s, v| s.new_splits = v,
@@ -144,7 +130,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"New tabs start in",
-		"Splits always start in the directory of the block they split.",
+		"Splits start in the directory of the block they split.",
 		&[(TabDir::Focused, "Current directory"), (TabDir::Home, "Start folder")],
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
@@ -155,9 +141,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"At the edge of a tab",
-		"What moving focus further towards a tab's edge does. Next tab goes to the previous or next \
-		 tab (← and → with tabs along the top, ↑ and ↓ with side tabs) and stops at the first and \
-		 last; Wrap around loops to the block on the opposite edge.",
+		"What moving focus past a tab's edge does.",
 		&[(FocusEdge::Stop, "Stay"), (FocusEdge::Tab, "Next tab"), (FocusEdge::Wrap, "Wrap around")],
 		|s| s.focus_edge,
 		|s, v| s.focus_edge = v,
@@ -166,7 +150,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Move focus left into Files",
-		"Moving focus left from a block along the left edge focuses the Files pane while it shows.",
+		"From a block on the left edge, while Files shows.",
 		|s| s.focus_enters_files,
 		|s, v| s.focus_enters_files = v,
 	);
@@ -185,8 +169,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Middle-click paste",
-		"A middle click pastes the text last selected in any app. Desktop follows its middle-click \
-		 paste setting.",
+		"Pastes the text last selected in any app.",
 		&[
 			(settings::MiddlePaste::Desktop, "Desktop"),
 			(settings::MiddlePaste::On, "On"),
@@ -202,11 +185,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Open links with",
-		&format!(
-			"Links in terminal output and program views. {command_click} always opens one; with \
-			 Click, a drag still selects and programs that use the mouse, such as vim and tmux, keep \
-			 plain clicks."
-		),
+		&format!("{command_click} always opens a link; a drag still selects."),
 		&[(LinkClick::Click, "Click"), (LinkClick::Command, &command_click)],
 		|s| s.link_click,
 		|s, v| s.link_click = v,
@@ -215,10 +194,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Open web links in",
-		&format!(
-			"{} with the click opens the other one. File links always open in Tern.",
-			modifier(|m| &mut m.alt)
-		),
+		&format!("{} with the click opens the other one.", modifier(|m| &mut m.alt)),
 		&[(LinkTarget::Tern, "Tern"), (LinkTarget::Browser, "Default browser")],
 		|s| s.link_target,
 		|s, v| s.link_target = v,
@@ -232,10 +208,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Show hidden files",
-		&format!(
-			"Dotfiles show in the Files pane ({} there). .git and .DS_Store never do.",
-			chord_label("cmd+shift+.")
-		),
+		&format!("Dotfiles show in Files ({} there).", chord_label("cmd+shift+.")),
 		|s| s.file_tree.hidden,
 		|s, v| s.file_tree.hidden = v,
 	);
@@ -252,7 +225,7 @@ pub fn general(app: &mut Tern) {
 		sec,
 		"Search ignored files",
 		&format!(
-			"The filter ({} in Files) also looks inside ignored folders such as node_modules.",
+			"The filter ({}) also looks inside node_modules and the like.",
 			key(Command::Find, "cmd+f")
 		),
 		|s| s.file_tree.search_ignored,
@@ -262,7 +235,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Compact folders",
-		"A folder holding only one folder shows as one row: crates / tern / src.",
+		"A lone subfolder joins its parent's row: crates / tern / src.",
 		|s| s.file_tree.compact,
 		|s, v| s.file_tree.compact = v,
 	);
@@ -270,7 +243,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Reveal the active file",
-		"Files follows the editor block you work in, except inside ignored folders.",
+		"Files follows the editor block you work in.",
 		|s| s.file_tree.reveal,
 		|s, v| s.file_tree.reveal = v,
 	);
@@ -278,8 +251,7 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		"Open on click",
-		"A click on a file shows it over your blocks until you click elsewhere (else double-click \
-		 or Space).",
+		"A click previews a file; otherwise double-click or Space.",
 		|s| s.file_tree.preview_click,
 		|s, v| s.file_tree.preview_click = v,
 	);
@@ -290,8 +262,7 @@ pub fn general(app: &mut Tern) {
 		sec,
 		"Auto-save",
 		&format!(
-			"File blocks save without {}. Unsaved text survives quitting either way, and a file \
-			 changed on disk is never saved over.",
+			"File blocks save without {}; never over a changed file.",
 			key(Command::Save, "cmd+s")
 		),
 		&[
@@ -339,11 +310,8 @@ pub fn general(app: &mut Tern) {
 fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
-	let hint = format!(
-		"Where new windows and sessions on {} start, and new tabs with no directory to inherit; a \
-		 remote host's tabs start in its own. Empty, or a folder that is gone, starts at home.",
-		hosts::THIS_MACHINE
-	);
+	let hint =
+		format!("Where new windows and sessions on {} start; empty is home.", hosts::THIS_MACHINE);
 	if app.prefs.kit.stacked() {
 		text(
 			app,
@@ -761,7 +729,7 @@ pub fn terminal(app: &mut Tern) {
 	let dl = ui!(ui, sec => <dl class="pf-dl tn-pf-facts"/>).root;
 	for (k, v) in facts {
 		ui!(ui, dl => <dt>{k}</dt>);
-		ui!(ui, dl => <dd class="mono">{v}</dd>);
+		ui!(ui, dl => <dd>{v}</dd>);
 	}
 }
 
@@ -1327,7 +1295,7 @@ fn hung_gpus(app: &mut Tern, sec: NodeId) {
 	);
 }
 
-/// A stacked row showing `text` in mono, selectable, with a Copy button.
+/// A stacked row showing `text`, selectable, with a Copy button.
 fn value(app: &mut Tern, sec: NodeId, label: &str, hint: &str, text: &str) {
 	let ctl = row(app, sec, label, hint);
 	stack(app, ctl);
@@ -1335,7 +1303,7 @@ fn value(app: &mut Tern, sec: NodeId, label: &str, hint: &str, text: &str) {
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="tn-pf-val">
-			<span class="mono" title={text.to_owned()}>{text.to_owned()}</span>
+			<span title={text.to_owned()}>{text.to_owned()}</span>
 			<button class="icon-btn" title={name.clone()} aria-label={name}
 				on:click={move |app: &mut Tern, _| copy(app, &copied)}><i:copy/></button>
 		</div>

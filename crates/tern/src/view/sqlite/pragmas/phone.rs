@@ -1,8 +1,8 @@
 //! The Pragmas page on the phone (`styles/sqlite-phone-query.css`): a
 //! settings stack over the desktop form, which hides.
 //!
-//! Each group is a heading over rows: the label in words with the pragma in
-//! mono under it, the value at the trailing edge, the explanation at full
+//! Each group is a heading over rows: the label in words with the pragma's
+//! name under it, the value at the trailing edge, the explanation at full
 //! width under the row. A yes/no pragma is a switch; a choice shows its
 //! value and a chevron that pushes a picker page (checkmark rows, a
 //! selection tick); a number edits inline on the number pad, the whole row

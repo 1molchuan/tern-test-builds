@@ -6,9 +6,9 @@
    .tbc-pane               a block: its app icon (.tn-dk) · label (.tbc-label) · the shortcut
                            on the first when the tab has no name
    .tbc-load               what its processes use, one .tbc-fig each for CPU and memory:
-     .tbc-fig              icon (.tbc-ico) · value (.tbc-v) · gauge (.tbc-g > .tbc-gf), its
-                           gradient calm to hot along the whole gauge, so the fuller it is the
-                           hotter its end; `data-level` warn/bad tints the icon */
+     .tbc-fig              icon (.tbc-ico) · value (.tbc-v) · gauge (.tbc-g > .tbc-gf), a
+                           full-width fill scaled to its share (--v, tabcard.rs) on a spring;
+                           `data-level` warn/bad tints the icon and the fill */
 
 body > .tbc {
 	zoom: var(--tn-zoom, 1);
@@ -74,7 +74,7 @@ body > .tbc {
 		height: 16px;
 		padding: 0 4px;
 		border-radius: 4px;
-		font-size: 10.5px;
+		font-size: 11px;
 	}
 }
 
@@ -113,7 +113,7 @@ body > .tbc {
 }
 .tbc-v {
 	min-width: 44px;
-	font: 500 11.5px/16px var(--mono);
+	font: 500 12px/16px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t1);
 }
@@ -128,18 +128,18 @@ body > .tbc {
 }
 .tbc-gf {
 	position: absolute;
-	left: 0;
-	top: 0;
-	bottom: 0;
+	inset: 0;
 	border-radius: 999px;
-	/* sized to the whole gauge: a short fill shows only its calm start */
-	background: linear-gradient(
-		90deg,
-		var(--ok),
-		light-dark(#d4a900, #ffd426) 45%,
-		var(--warn) 70%,
-		var(--bad)
-	);
-	background-size: 44px 100%;
-	transition: width 0.4s var(--out);
+	background: var(--ok);
+	transform: scaleX(var(--v, 0));
+	transform-origin: left;
+	transition:
+		transform 0.4s spring(400ms, 0),
+		background-color 0.4s var(--out);
+	.tbc-fig[data-level='warn'] & {
+		background: var(--warn);
+	}
+	.tbc-fig[data-level='bad'] & {
+		background: var(--bad);
+	}
 }

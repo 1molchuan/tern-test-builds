@@ -13,14 +13,22 @@ shot host-material-arriving
 motion-at 280
 shot host-material
 key Escape
+thaw
+wait 250
+freeze-anims
 reduce-motion on
 remote popover devbox
-motion-at 1
+motion-at 200
 shot host-material-reduced-motion
 key Escape
+thaw
+wait 250
+freeze-anims
 increase-contrast on
 remote popover devbox
-motion-at 1
+motion-at 280
 shot host-material-contrast
 key Escape
+thaw
+wait 250
 shot host-material-restored

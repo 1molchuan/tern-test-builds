@@ -7,7 +7,7 @@
 //! client): in the phone shell's card, and in the window's own body where
 //! the shell is off (a phone on its side, a tablet), as the keyboard covers
 //! the foot there too ([`place_row`]). Eight caps, each 47pt wide in a 48pt
-//! bar, labelled in lowercase mono like the grid:
+//! bar, labelled in lowercase:
 //!
 //! - Everywhere: `esc tab ctrl alt ← ↓ ↑ →`. The arrows edit a command line as
 //!   much as they move in a full-screen program (the alternate screen), so all

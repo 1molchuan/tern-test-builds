@@ -215,6 +215,9 @@ pub struct TreeView {
 	shown:        Option<RowsKey>,
 	/// The state card shown.
 	card:         Option<(u8, String)>,
+	/// Document time (ms) the loading card went up; a skeleton that showed
+	/// stays at least [`SKELETON_HOLD_MS`] ([`sync_card`]).
+	loading_at:   Option<f64>,
 	/// The stage's `margin-left` set (px) and whether overlaid.
 	width:        Option<(u16, bool)>,
 	/// Shown (the stage narrows or widens at once: [`sync_width`]).
@@ -1008,11 +1011,20 @@ fn sync_head(app: &mut Tern) {
 	let key = {
 		let files = &app.session.files;
 		let Some(root) = files.root() else {
+			let pending = files.resolving_dir().map(|d| {
+				d.file_name()
+					.map_or_else(|| d.display().to_string(), |n| n.to_string_lossy().into_owned())
+			});
+			// "No folder" (dim, files.css) until a root shows; the folder's
+			// name while its project is on its way.
+			let name = app.tree.name;
+			app.ui
+				.set_text(name, pending.as_deref().unwrap_or("No folder"));
+			app.ui.toggle_class(name, "none", pending.is_none());
 			if app.tree.head.is_some() {
 				app.tree.head = None;
 				let t = &app.tree;
-				let (name, foot, git, meta, host) = (t.name, t.foot, t.git, t.meta, t.host);
-				app.ui.set_text(name, "No folder");
+				let (foot, git, meta, host) = (t.foot, t.git, t.meta, t.host);
 				app.ui.set_attr(app.tree.body, "aria-label", "Files");
 				git.sync(&mut app.ui, None);
 				app.ui.set_text(meta, "");
@@ -1057,6 +1069,7 @@ fn sync_head(app: &mut Tern) {
 	// ellipsis, the tail stays whole; `title` holds all of it.
 	let tail = name_tail(&key.name);
 	ui.toggle_class(name, "mid", tail.is_some());
+	ui.remove_class(name, "none");
 	if let Some(at) = tail {
 		ui.clear_children(name);
 		for (class, part) in [("h", &key.name[..at]), ("t", &key.name[at..])] {
@@ -1284,9 +1297,15 @@ fn rows_key(app: &Tern) -> Option<RowsKey> {
 	})
 }
 
+/// The least time (ms) skeleton rows stay once they show.
+const SKELETON_HOLD_MS: f64 = 300.0;
+
 /// The state card over the body: loading skeleton, empty, nothing to
 /// follow, no match.
 fn sync_card(app: &mut Tern) {
+	/// The skeleton rows' delay (files.css `.ft-skel`), so a quick listing
+	/// never flashes them.
+	const SKELETON_DELAY_MS: f64 = 120.0;
 	/// Card kinds.
 	const NONE: u8 = 0;
 	const LOADING: u8 = 1;
@@ -1295,6 +1314,9 @@ fn sync_card(app: &mut Tern) {
 	const NO_MATCH: u8 = 4;
 	let files = &app.session.files;
 	let card = match files.root() {
+		// A folder is chosen and its project is on its way: loading, not
+		// "No folder".
+		None if files.resolving_dir().is_some() => (LOADING, String::new()),
 		None => (NOTHING, String::new()),
 		// The pane slides away from it on the Files tab ([`unreadable`]);
 		// the git tabs cover the card.
@@ -1311,18 +1333,37 @@ fn sync_card(app: &mut Tern) {
 		Some(r) if r.flat.is_empty() && !r.filtering() => (EMPTY, String::new()),
 		Some(_) => (NONE, String::new()),
 	};
+	let now = app.ui.now;
+	let was_loading = app.tree.card.as_ref().is_some_and(|c| c.0 == LOADING);
+	if was_loading && card.0 != LOADING {
+		// A skeleton that has shown stays long enough to read as a state,
+		// not a flicker; a sync after the hold swaps it.
+		let shown = app
+			.tree
+			.loading_at
+			.map_or(f64::MAX, |at| now - at - SKELETON_DELAY_MS);
+		if shown > 0.0 && shown < SKELETON_HOLD_MS {
+			app.ui.after(SKELETON_HOLD_MS - shown, |app: &mut Tern| {
+				sync_card(app);
+				app.render();
+			});
+			return;
+		}
+	}
 	if app.tree.card.as_ref() == Some(&card) {
 		return;
 	}
+	app.tree.loading_at = (card.0 == LOADING).then_some(now);
 	let state = app.tree.state;
 	let ui = &mut app.ui;
 	ui.clear_children(state);
 	ui.toggle_class(state, "on", card.0 != NONE);
 	match card.0 {
 		LOADING => {
-			for i in 0..6 {
+			// Irregular widths, as names are (an even ramp reads generated).
+			for w in [46.0, 62.0, 38.0, 55.0, 70.0, 42.0] {
 				let row = ui!(ui, state => <div class="ft-skel"><span class="sk-ic"/><span class="sk-l"/></div>).root;
-				ui.style(row).var("--i", i);
+				ui.style(row).var("--w", Length::Percent(w));
 			}
 		},
 		EMPTY => {

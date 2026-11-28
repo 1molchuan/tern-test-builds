@@ -78,7 +78,7 @@ html.tn-phone {
 		border-radius: 999px;
 		background-color: var(--ps-face);
 		box-shadow: inset 0 0 0 1px var(--l1);
-		font: 500 14px/18px var(--mono);
+		font: 500 14px/18px var(--sans);
 		color: var(--t2);
 		&.on {
 			background-color: rgb(from var(--accent) r g b / 14%);
@@ -125,7 +125,7 @@ html.tn-phone {
 			flex-direction: column;
 		}
 		&.has-foot .ps-body {
-			padding-bottom: calc(max(12px, var(--tn-home) * 0.5) + 66px);
+			padding-bottom: calc(var(--ps-foot-pad) + 66px);
 		}
 		.ps-page {
 			flex: 1;

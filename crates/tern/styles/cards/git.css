@@ -1,7 +1,7 @@
 /* The Branch widget's card (view/widgets/cards/git.rs), over the
    shared frame in widget-cards.css. Classes: `.wgc-git-*`.
 
-   head      branch (mono) · repository › upstream · copy
+   head      branch · repository › upstream · copy
    sync      what to push and pull, up to date, or not published
    op        a rebase or merge git stopped in (warn; bad with conflicts)
    changes   one bar split by kind in the git part's colors, its legend
@@ -20,9 +20,7 @@
 		}
 	}
 	.wgc-git-br {
-		font-family: var(--mono);
 		font-size: 13px;
-		letter-spacing: 0;
 		&.det {
 			color: var(--t2);
 		}
@@ -42,7 +40,7 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 		&::before {
 			content: '›';
@@ -96,7 +94,7 @@
 		}
 	}
 	.wgc-git-ab-n {
-		font: 550 11.5px var(--mono);
+		font: 550 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 	}
@@ -146,30 +144,33 @@
 	}
 	.wgc-git-op-hint {
 		margin-top: 2px;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 	}
 
 	/* ---------- changes */
 	.wgc-git-total {
-		font: 400 11.5px var(--mono);
+		font: 400 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
 	.wgc-git-bar {
-		display: flex;
-		gap: 2px;
+		position: relative;
+		--seg-gap: 2px;
 		height: 4px;
 		margin: 6px 0 4px;
 		overflow: hidden;
 		border-radius: 999px;
 	}
 	.wgc-git-seg {
-		flex: none;
-		min-width: 4px;
-		height: 100%;
-		border-radius: 1px;
-		transition: width 0.4s var(--out);
+		/* spans the bar; shows [--a, --b] less the gap after it, so shares move without layout */
+		position: absolute;
+		inset: 0;
+		clip-path: inset(0 calc((1 - var(--b, 0)) * 100% + min(var(--seg-gap), (1 - var(--b, 0)) * 1000 * var(--seg-gap))) 0 calc(var(--a, 0) * 100%));
+		transition: clip-path var(--spring, spring(500ms, 0));
+		@media (prefers-reduced-motion: reduce) {
+			transition: none;
+		}
 		&.bad {
 			background: var(--bad);
 		}
@@ -181,12 +182,6 @@
 		}
 		&.new {
 			background: var(--l4);
-		}
-		&:first-child {
-			border-radius: 999px 1px 1px 999px;
-		}
-		&:last-child {
-			border-radius: 1px 999px 999px 1px;
 		}
 	}
 	.wgc-git-legend {
@@ -227,7 +222,7 @@
 		}
 	}
 	.wgc-git-n {
-		font: 550 11.5px var(--mono);
+		font: 550 11.5px var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
 	.wgc-git-what {
@@ -299,7 +294,8 @@
 		border-radius: 999px;
 	}
 	.wgc-git-sha {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
 	.wgc-git-subj {
@@ -309,7 +305,7 @@
 		color: var(--t2);
 	}
 	.wgc-git-age {
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}

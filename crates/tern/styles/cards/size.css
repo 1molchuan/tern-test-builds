@@ -70,7 +70,7 @@
 		position: absolute;
 		right: 5px;
 		bottom: 3px;
-		font: 10.5px/14px var(--mono);
+		font: 10.5px/14px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -142,7 +142,7 @@
 	}
 	.wgc-size-pt {
 		min-width: 38px;
-		font: 11.5px/22px var(--mono);
+		font: 11.5px/22px var(--sans);
 		font-variant-numeric: tabular-nums;
 		text-align: center;
 		color: var(--t1);

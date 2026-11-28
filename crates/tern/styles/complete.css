@@ -26,6 +26,11 @@
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 	&[hidden] {
 		display: none;
 	}
@@ -39,7 +44,7 @@
 	height: 30px;
 	padding: 0 10px;
 	border-bottom: 1px solid var(--l1);
-	font: 12.5px var(--mono);
+	font: 13px var(--mono);
 	.ico {
 		flex: none;
 		width: 13px;
@@ -65,7 +70,7 @@
 .tn-cmp-n {
 	flex: none;
 	margin-left: auto;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 	/* the filter's changes roll the count */
@@ -94,15 +99,32 @@
 		min-height: 0;
 		max-height: 320px;
 	}
+	/* the shell's words are what goes on the command line */
+	.cmpl-w {
+		font-family: var(--mono);
+	}
 	.ck-sub {
 		font: 12px var(--sans);
 		color: var(--t3);
 	}
+	/* a row's lead is a bare glyph, not a carded tile */
+	.cmpl-ic {
+		height: 16px;
+		background: none;
+		box-shadow: none;
+		border-radius: 0;
+	}
+	/* the current row is the house plate, no leading bar */
+	[aria-selected='true'] {
+		background: var(--row-cur);
+		&::before {
+			display: none;
+		}
+	}
 	mark {
-		background: rgb(from var(--accent) r g b/16%);
+		background: none;
 		color: var(--accent-ink);
 		font-weight: inherit;
-		border-radius: 3px;
 	}
 }
 .tn-cmp-empty {
@@ -139,9 +161,8 @@ html.tn-phone {
 		max-width: none;
 		border-radius: 22px 22px 0 0;
 		box-shadow:
-			0 0 0 1px var(--l2),
-			0 -18px 40px -18px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.6)),
-			inset 0 1px 0 var(--glass-hi);
+			0 0 0 0.5px var(--pop-edge),
+			0 -12px 36px -12px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5));
 		animation: cmpRise 0.5s spring(500ms, 0);
 		transform-origin: 50% 100%;
 		&.out {
@@ -185,7 +206,8 @@ html.tn-phone {
 	}
 	.tn-cmp-n {
 		margin-left: 2px;
-		font: 13px var(--mono);
+		font: 13px var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
 	.tn-cmp-dot {

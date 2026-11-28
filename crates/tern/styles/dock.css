@@ -47,6 +47,17 @@ html.lay-dock {
 		--tn-bar: 0px;
 	}
 	--dock-ink: #000;
+	/* the capsule and what it opens float in both themes: the ink keeps its face, light catches
+	   its edge (a rim above the content, brightest along the top, back at the foot) and it casts
+	   the same black shadow over a light page as over a dark one */
+	--dock-rim: linear-gradient(
+		180deg,
+		rgb(255 255 255/14%),
+		rgb(255 255 255/4%) 40%,
+		rgb(255 255 255/7%)
+	);
+	--dock-shadow:
+		0 0 0 0.5px rgb(0 0 0/40%), 0 1px 2px rgb(0 0 0/18%), 0 8px 24px -8px rgb(0 0 0/32%);
 	--dock-fg: oklch(from var(--tv-fg) 95% calc(c * 0.5) h);
 	--dock-w: min(960px, calc(100vw / var(--tn-zoom, 1) - 48px));
 	--tn-dock-foot: max(calc(12px * var(--tn-zoom, 1)), var(--tn-home-clear));
@@ -104,13 +115,14 @@ html.lay-dock {
 		--pop-bg: var(--panel);
 		--pop-glass: var(--panel);
 		--pop-filter: none;
-		--pop-shadow:
-			inset 0 1px 0 rgb(from var(--dock-fg) r g b/8%), 0 2px 5px rgb(0 0 0/24%),
-			0 14px 30px -8px rgb(0 0 0/42%);
+		--pop-shadow: var(--dock-shadow);
+		--pop-shadow-busy: var(--dock-shadow);
 		--modal-bg: var(--panel);
 		--modal-filter: none;
-		--modal-shadow: var(--pop-shadow);
-		--modal-rim: transparent;
+		--modal-shadow: var(--dock-shadow);
+		--modal-shadow-busy: var(--dock-shadow);
+		--rim: var(--dock-rim);
+		--modal-rim: rgb(255 255 255/14%);
 		/* a bar pinned in an ink sheet is ink: frosting it would blur the pane's light in at its corners */
 		--ov-face: var(--panel);
 		--ov-frost: none;
@@ -132,14 +144,13 @@ html.lay-dock {
 	.tn-pane.foot .sf-overlay:not(.at-caret, .at-node, .at-side, .at-top) > .sf-ov-card,
 	.tn-pane.foot .sf-prefs.sf-window > .pf {
 		--panel: var(--dock-ink);
-		--pop-shadow: none;
-		--modal-shadow: none;
 		--ov-face: var(--dock-ink);
 		background: var(--dock-ink);
 		border-color: transparent;
 		-webkit-backdrop-filter: none;
 		backdrop-filter: none;
-		box-shadow: none;
+		box-shadow: var(--dock-shadow);
+		-stencil-rim: var(--dock-rim);
 		outline: none;
 		@media (prefers-contrast: more) {
 			/* Strengthen the content and its selection, not the perimeter. */
@@ -217,6 +228,7 @@ html.lay-dock {
 		flex: 0 1 auto;
 		align-self: stretch;
 		--tt-on: var(--accent-fill);
+		--tt-ink-on: #fff;
 	}
 	.tt {
 		flex: none;
@@ -234,9 +246,11 @@ html.lay-dock {
 	/* the active tab is the accent's fill under white, which glides between tabs (tabbar.rs glide) */
 	.tb-pill {
 		display: block;
+		/* the accent fill on the dock's ink needs no edge */
+		filter: none;
 	}
 	#tabbar .tt.on {
-		color: #fff;
+		color: var(--tt-ink-on);
 		transition: box-shadow 0.12s var(--ease);
 	}
 	.tt.on[data-tc],
@@ -447,6 +461,7 @@ html.lay-dock {
 		}
 	}
 	/* The face changes inside an opaque moving shell; never fade the shell. */
+	/* exit-lint: allow the shell's exit is the island closing into the dock (.closing below), never a fade */
 	#pick:not(.anchored),
 	.tn-pane.foot .sf-prefs.sf-window {
 		animation: none;
@@ -462,14 +477,18 @@ html.lay-dock {
 	#pick:not(.anchored) > .cmdk,
 	#thm > .cmdk {
 		-stencil-bridge-name: --dock;
+		/* seated on the dock, never past the window's top. A block, not a flex column: a flex item's
+		   basis would count the virtual list's whole scroll height, the card growing with every row */
 		top: auto;
 		bottom: calc(var(--tn-dock-foot) / var(--tn-zoom, 1) + 44px);
 		left: 0;
 		right: 0;
 		margin: 0 auto;
-		display: flex;
-		flex-direction: column;
+		display: block;
 		overflow: hidden;
+		max-height: calc(
+			100vh / var(--tn-zoom, 1) - var(--tn-dock-foot) / var(--tn-zoom, 1) - 44px - 24px
+		);
 		border-radius: 22px;
 		transform: none;
 		--dock-control-width: calc(var(--dock-cmd-w) / var(--tn-zoom, 1));

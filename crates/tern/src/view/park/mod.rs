@@ -280,8 +280,12 @@ pub fn close_now(app: &mut Tern) {
 
 /// Advances the hand's motion and the pile's turning cards; returns whether
 /// frames are needed.
-pub fn tick(app: &mut Tern, now: f64) -> bool {
+pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("park_tick").entered();
+	// Document time, which the hand's runs and the pile's turns start on:
+	// the app clock runs apart from it once the timeline was frozen or
+	// slowed.
+	let now = app.ui.now;
 	let turning = app.park.turning && {
 		let Tern { ui, park, .. } = app;
 		park.turning = pile::show_turns(ui, &park.pile, now);
@@ -678,7 +682,7 @@ mod tests {
 		for frame in 1..=90_u32 {
 			let now = 3000.0 + 16.0 * f64::from(frame);
 			app.ui.update(now);
-			tick(&mut app, now);
+			tick(&mut app);
 			Ui::update_hover(&mut app);
 			let hovered = app.ui.query_all(".pk-card:hover").expect("parses");
 			assert_eq!(hovered, [card], "the pointed card at {now} ms");
@@ -916,17 +920,21 @@ mod tests {
 		};
 		assert_eq!(landed(&app), [false; 3]);
 		// A flight takes 320 ms; each card sets off 40 ms after the one before.
-		assert!(tick(&mut app, start + 330.0));
+		app.ui.update(start + 330.0);
+		assert!(tick(&mut app));
 		assert_eq!(landed(&app), [true, false, false]);
 		assert!(!app.ui.has_class(hand, "at-rest"));
-		assert!(!tick(&mut app, start + 410.0), "dealt: no more frames");
+		app.ui.update(start + 410.0);
+		assert!(!tick(&mut app), "dealt: no more frames");
 		assert_eq!(landed(&app), [true; 3]);
 		assert!(app.ui.has_class(hand, "at-rest"), "all cards have landed");
-		app.ui.update(start + 410.0);
 		press(&mut app, Key::Escape);
 		assert!(app.park.is_open(), "on its way down");
-		assert!(tick(&mut app, start + 500.0));
-		assert!(!tick(&mut app, start + 630.0));
+		// Back in the pile in 180 ms.
+		app.ui.update(start + 500.0);
+		assert!(tick(&mut app));
+		app.ui.update(start + 630.0);
+		assert!(!tick(&mut app));
 		assert!(!app.park.is_open());
 		assert!(hand_cards(&app).is_empty(), "the cards are back in the pile");
 	}

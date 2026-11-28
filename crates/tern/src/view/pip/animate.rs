@@ -519,9 +519,11 @@ pub(super) fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 	app.ui.anim_defer_start(anim);
 }
 
-/// Dock: the pane, now a split pane, is shown growing from where it
-/// floated into its split rectangle (laid out there at once), flattening
-/// as it goes.
+/// Dock: the pane, now a split pane laid out at its split size at once, is
+/// shown scaled down into where it floated and grows into its split
+/// rectangle, cropped to the card's aspect from its top left (where its
+/// content starts), its corners squaring as it lands. What docks is the
+/// pane's own content all the way: never an empty box.
 pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let Some(root) = app.stage.pane_root(b.pane) else {
 		return;
@@ -540,30 +542,31 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 		return;
 	}
 	let to = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
-	let pin = (
-		if b.corner.right() {
-			Pin::End
-		} else {
-			Pin::Start
-		},
-		if b.corner.bottom() {
-			Pin::End
-		} else {
-			Pin::Start
-		},
+	if to.w <= 0.0 || to.h <= 0.0 {
+		return;
+	}
+	let radius = var_px(&app.ui, app.stage.root(), "--pip-r").unwrap_or(12.0);
+	app.ui.style(root).set(
+		Property::TransformOrigin,
+		Value::Position(Position { x: Length::ZERO, y: Length::ZERO }),
 	);
-	let t0 = rest_tilt(b);
 	let (keys, ms) = stencil_kit::motion::spring_frames(STACK.k, STACK.c, |x, _, _| {
 		let v = lerp_rect(from, to, x);
-		let (offset, stencil_math::DInsets { top, right, bottom, left }) =
-			reveal_geometry(to, v, pin);
-		#[expect(clippy::cast_possible_truncation, reason = "degrees")]
+		// Scaled to cover the card, the rest cropped off its right and
+		// bottom (in the pane's own, unscaled px).
+		let scale = (v.w / to.w).max(v.h / to.h).max(0.01);
+		let crop = Size::new((to.w - v.w / scale).max(0.0), (to.h - v.h / scale).max(0.0));
+		let d = v.origin() - to.origin();
+		#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
 		let k = (1.0 - x) as f32;
 		Frame::new()
-			.set(Property::Transform, transform_of(offset, (t0.0 * k, t0.1 * k), None))
+			.set(
+				Property::Transform,
+				format!("translate({:.2}px,{:.2}px) scale({scale:.4})", d.x, d.y),
+			)
 			.set(
 				Property::ClipPath,
-				format!("inset({top:.2}px {right:.2}px {bottom:.2}px {left:.2}px)"),
+				format!("inset(0 {:.2}px {:.2}px 0 round {:.2}px)", crop.w, crop.h, radius * k / scale),
 			)
 	});
 	let anim = app
@@ -573,6 +576,11 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	freeze(app, b.pane, true);
 	let pane = b.pane;
 	app.ui.on_finish(anim, move |app: &mut Tern| {
+		if let Some(root) = app.stage.pane_root(pane) {
+			app.ui
+				.style(root)
+				.set(Property::TransformOrigin, Value::Position(Position::center()));
+		}
 		freeze(app, pane, false);
 		app.render();
 	});

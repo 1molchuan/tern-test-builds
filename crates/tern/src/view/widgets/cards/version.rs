@@ -60,8 +60,8 @@ impl Update {
 	/// The command it runs, its icon and its label.
 	const fn parts(self) -> (&'static str, Icon, &'static str) {
 		match self {
-			Self::Check => ("check_for_updates", Icon::Fetch, "Check for Updates"),
-			Self::Restart => ("restart_to_update", Icon::Download, "Restart to Update"),
+			Self::Check => ("check_for_updates", Icon::Fetch, "Check for updates"),
+			Self::Restart => ("restart_to_update", Icon::Download, "Restart to update"),
 		}
 	}
 }

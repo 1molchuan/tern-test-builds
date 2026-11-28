@@ -359,8 +359,7 @@ fn meter_into(
 	match p.gauge {
 		Gauge::None => {},
 		Gauge::Bar(fill) => {
-			let pct = value.unwrap_or(0.0) * 100.0;
-			ui.style(fill).set(Property::Width, Length::Percent(pct));
+			ui.style(fill).var("--v", value.unwrap_or(0.0));
 		},
 		Gauge::Ring(arc) => {
 			let v = value.unwrap_or(0.0);

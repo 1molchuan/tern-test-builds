@@ -58,7 +58,7 @@ pub fn db_label(app: &Tern, id: u64) -> String {
 		.map_or_else(|| String::from(MEMORY_TITLE), |n| n.to_string_lossy().into_owned())
 }
 
-/// A page's header (`.sqq-head`): its title, a mono line under it, and at
+/// A page's header (`.sqq-head`): its title, a line under it, and at
 /// most two icon buttons at its end.
 #[derive(Clone, Copy, Debug)]
 pub struct Head {

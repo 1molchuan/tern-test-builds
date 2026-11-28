@@ -34,11 +34,7 @@ use std::{collections::VecDeque, path::PathBuf};
 use parking_lot::Mutex;
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	AttrValue, Event, EventKind, NodeId, Ui,
-	css::{Length, Property},
-	ui,
-};
+use stencil_ui::{AttrValue, Event, EventKind, NodeId, Ui, ui};
 
 use super::{Card, Cx, Tern};
 use crate::view::procs::units;
@@ -503,7 +499,7 @@ impl Parts {
 				ui.set_text(self.unit, &format!("{unit} free"));
 				let share = share(m.used, m.total);
 				ui.set_text(self.cap, &format!("{:.0}% used", share * 100.0));
-				ui.style(self.fill).set(Property::Width, percent(share));
+				ui.style(self.fill).var("--v", fill_share(share));
 				level(ui, self.meter, share);
 				ui.set_text(self.used, &units::size(m.used));
 				ui.set_text(self.total, &units::size(m.total));
@@ -599,7 +595,7 @@ fn row(ui: &mut Ui<Tern>, list: NodeId, v: &Volume) {
 		ui.set_text(r.tag, tag);
 		ui.set_attr(r.tag, "hidden", false);
 	}
-	ui.style(r.fill).set(Property::Width, percent(share));
+	ui.style(r.fill).var("--v", fill_share(share));
 	// A read-only volume (an image) is full by design, never a worry.
 	if !v.read_only {
 		level(ui, r.meter, share);
@@ -622,11 +618,11 @@ fn level(ui: &mut Ui<Tern>, meter: NodeId, share: f64) {
 	}
 }
 
-/// A gauge's fill width for `share` (0–1).
-fn percent(share: f64) -> Length {
-	#[expect(clippy::cast_possible_truncation, reason = "a width to draw")]
-	let pct = (share * 100.0) as f32;
-	Length::Percent(pct)
+/// A gauge's fill share (`--v`, 0–1) for `share`.
+const fn fill_share(share: f64) -> f32 {
+	#[expect(clippy::cast_possible_truncation, reason = "a share to draw")]
+	let v = share as f32;
+	v
 }
 
 /// `part` of `whole`, 0–1.

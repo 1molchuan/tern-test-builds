@@ -61,7 +61,7 @@
 		background: linear-gradient(135deg, var(--a1), var(--a2));
 		box-shadow:
 			inset 0 1px 0 var(--white-alpha-4),
-			0 12px 28px -10px rgb(from var(--a2) r g b/60%);
+			0 10px 28px -9px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
 	}
 }
 .tn-signin-mark {
@@ -131,7 +131,7 @@
 	padding: 8px 10px;
 	border-radius: 9px;
 	text-align: left;
-	font: 11.5px/1.5 var(--mono);
+	font: 11.5px/1.5 var(--sans);
 	color: var(--bad);
 	user-select: text;
 	word-break: break-word;
@@ -216,7 +216,7 @@
 	font-size: 11.5px;
 	color: var(--t4);
 	.host {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		color: var(--t3);
 	}
 }

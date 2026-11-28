@@ -235,7 +235,7 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 				<span class="sq-log-t">"SQL Log"</span>
 				<span ref=modes/>
 				<span class="sq-sp"/>
-				<span ref=count class="sq-log-n mono"/>
+				<span ref=count class="sq-log-n"/>
 				<button class="icon-btn sq-hb" aria-label="Find in the log" title="Find in the log  ⌘F"
 					on:click={move |app: &mut Tern, _| {
 						find(app, id);

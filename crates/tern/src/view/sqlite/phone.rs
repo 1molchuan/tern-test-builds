@@ -11,7 +11,7 @@
 //! The phone shell draws Back (`‹ sample.db`) from [`phone_crumbs`] and
 //! goes up through [`phone_pop`]; the SQL, plot, schema and pragmas pages
 //! are [`super::phone_query`]'s and answer first. Each page draws its own
-//! header (title, a mono line, at most two trailing icons) and its action
+//! header (title, a line under it, at most two trailing icons) and its action
 //! pill ([`crate::view::block_pill`]): ⋯ · New · **Run SQL** on the
 //! database page, Find · Plot · **+ Record** on the table page, Duplicate ·
 //! Filter like this · Delete on the row page (Insert on a new record's).

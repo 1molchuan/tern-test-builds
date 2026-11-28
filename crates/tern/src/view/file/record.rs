@@ -28,10 +28,6 @@ use crate::{
 
 /// The cross-fade as ↑ ↓ step rows (ms).
 const STEP_MS: f64 = 200.0;
-/// A field's line height (px; `file-phone-table.css`).
-const LINE: f32 = 20.0;
-/// The most lines a field grows to before it scrolls.
-const LINES: usize = 6;
 
 /// Shows file block `id` (a CSV or TSV file) as its table: the phone's
 /// Table mode, which its kind does not list (the desktop puts a SQLite
@@ -163,7 +159,6 @@ pub(super) fn open(app: &mut Tern, id: u64, record: usize) {
 					<span class="fo-field-l">{name.as_str()}</span>
 					<textarea ref=input class="fo-field-in" rows="1" spellcheck="false"
 						aria-label={name.clone()}
-						on:input={move |app: &mut Tern, ev| grow(&mut app.ui, ev.current, None)}
 						on:blur={move |app: &mut Tern, _| commit(app, &blur, Some(c))}/>
 				</label>
 			);
@@ -171,24 +166,12 @@ pub(super) fn open(app: &mut Tern, id: u64, record: usize) {
 			if read_only {
 				ui.set_attr(r.input, "readonly", true);
 			}
-			grow(ui, r.input, Some(value.as_str()));
 			fields.push(r.input);
 		}
 		let steps = [up, down];
 		paint_steps(ui, steps, s.at, s.of);
 		*st.borrow_mut() = Some(Rec { id, record, fields, page: parts.page, steps });
 	});
-}
-
-/// Sizes field `node` to its lines (`value`: before it laid out, its
-/// text's), up to [`LINES`].
-fn grow(ui: &mut Ui<Tern>, node: NodeId, value: Option<&str>) {
-	let lines = match value {
-		Some(v) => xutf::lines_str(v, xutf::LineEnds::Lf).count(),
-		None => ui.field_metrics(node).map_or(1, |m| m.lines),
-	};
-	ui.style(node)
-		.set(P::Height, lines.clamp(1, LINES) as f32 * LINE);
 }
 
 /// ↑ and ↓ go dim at the ends of the rows.
@@ -248,7 +231,6 @@ fn step(app: &mut Tern, st: &Rc<RefCell<Option<Rec>>>, down: bool) {
 		let Tern { ui, stage, .. } = app;
 		for (node, value) in fields.iter().zip(&s.values) {
 			ui.set_input_value(*node, value);
-			grow(ui, *node, Some(value.as_str()));
 		}
 		paint_steps(ui, steps, s.at, s.of);
 		let sheet = ui.ancestors(page).find(|&a| ui.has_class(a, "ps-sheet"));

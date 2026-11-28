@@ -16,11 +16,15 @@
 //! people start it) follow the fingers through the levels ([`position`]:
 //! one level per [`LEVEL_PROGRESS`] of swipe progress) and settle on
 //! release ([`settle`]); moving up goes back. ⌃⌥↓ toggles the peek, ⌃⌥↑
-//! Mission Control (palette: “Peek at tabs”, “Mission Control”). Held
-//! gestures follow a spring; keyboard arrivals ease on `--out`; reduced
-//! motion jumps. Arrows move the selection to the nearest card that way
-//! ([`nearest`]). ⏎ or a click opens it: a strip card its tab, a Mission
-//! Control block its session and tab with that block focused. The stage
+//! Mission Control (palette: “Peek at tabs”, “Mission Control”). Released
+//! gestures settle on a spring from the fingers' speed; keyboard arrivals
+//! ride a smooth one ([`ARRIVE`], going back on the quicker [`LEAVE`]),
+//! retargeted from where the view stands and how fast it moves, so a key
+//! pressed mid-way turns it around without a jump; every motion runs on
+//! the document clock and stops ticking once it rests. Reduced motion lands
+//! at once under a short fade. Arrows move the selection to the nearest card
+//! that way ([`nearest`]). ⏎ or a click opens it: a strip card its tab, a
+//! Mission Control block its session and tab with that block focused. The stage
 //! zooms from the card into place (FLIP: it starts with the card's tab or
 //! block on the card's rect and eases to its own). Esc closes. With
 //! [`crate::settings::CrossSessionClick::Stay`] a click on another
@@ -45,7 +49,10 @@
 //! Control blocks carry their own tile, title and state. A zoomed tab shows
 //! all its blocks; those its image lacks show their tile until drawn.
 
-use stencil_kit::{ListboxQuery, Selection, list_jump, motion::Spring};
+use stencil_kit::{
+	ListboxQuery, Selection, list_jump,
+	motion::{Spring, fling::SpringParams},
+};
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
@@ -68,8 +75,16 @@ pub const COMMIT_LEVEL: f32 = 0.35;
 const STIFFNESS: f64 = 320.0;
 /// Spring damping (a hair under critical: a whisper of overshoot).
 const DAMPING: f64 = 33.0;
-/// Keyboard arrivals and the zoom into a card (ms), on `--out`.
+/// The zoom into a card (ms), on `--out`.
 const ARRIVE_MS: f64 = 420.0;
+/// Keyboard arrivals (deeper): a heavy surface's smooth spring, response
+/// .4 s, no bounce.
+const ARRIVE: (f64, f64) = (0.4, 0.0);
+/// Going back toward the terminal: about half the arrival.
+const LEAVE: (f64, f64) = (0.24, 0.0);
+/// Reduced motion: the overlay (or the terminal it gives back) fades in
+/// over this long (ms) instead of traveling.
+const REDUCED_FADE_MS: f64 = 150.0;
 /// `--out`.
 const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0);
 /// Inset of the strip and the grid from the panel's edges (px).
@@ -320,19 +335,15 @@ enum Motion {
 	Still,
 	/// Following the fingers.
 	Held,
-	/// Springing to the level's position.
+	/// Springing to the level's position: a released gesture's spring, or
+	/// a key's ([`ARRIVE`], [`LEAVE`]).
 	Spring {
 		/// Position and velocity.
 		spring: Spring,
 		/// Document time of the last step (ms).
 		last:   f64,
-	},
-	/// Easing on `--out` from `from` to the level's position.
-	Ease {
-		/// Where it started.
-		from:  f32,
-		/// Document time it started (ms).
-		start: f64,
+		/// Its stiffness and damping.
+		params: SpringParams,
 	},
 	/// The stage zooming from a card's rect (relative to the panel: x, y,
 	/// w, h) to its own, the overlay fading.
@@ -662,8 +673,30 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 // ------------------------------------------------------------ transitions
 
 /// Opens `to` (or back to it) from wherever the view is; `spring`: settle
-/// on the spring (a released gesture) instead of the `--out` ease.
+/// on the released gesture's spring instead of a key's ([`ARRIVE`],
+/// [`LEAVE`]). Under reduced motion the window's last frame dissolves into
+/// the new level ([`dissolve`]).
 pub fn go(app: &mut Tern, to: Level, spring: bool) {
+	if app.ui.reduced_motion && app.peek.level != to {
+		dissolve(app, move |app| shift(app, to, spring));
+	} else {
+		shift(app, to, spring);
+	}
+}
+
+/// Fewer and gentler: the window as it shows now cross-fades into what
+/// `change` makes of it ([`stencil_effects::screen::play_then`] over
+/// [`REDUCED_FADE_MS`]), so nothing travels and nothing fades through blank.
+fn dissolve(app: &mut Tern, change: impl FnOnce(&mut Tern) + 'static) {
+	stencil_effects::screen::play_then(
+		&mut app.ui,
+		stencil_effects::screen::ScreenTransition::Fade(REDUCED_FADE_MS),
+		change,
+	);
+}
+
+/// [`go`] in this frame.
+fn shift(app: &mut Tern, to: Level, spring: bool) {
 	let from = app.peek.level;
 	if from == Level::Closed && to != Level::Closed {
 		open_views(app);
@@ -678,17 +711,28 @@ pub fn go(app: &mut Tern, to: Level, spring: bool) {
 		app.ui.focus(app.peek.root);
 	}
 	let now = app.ui.now;
-	app.peek.motion = if app.ui.reduced_motion {
+	let reduced = app.ui.reduced_motion;
+	app.peek.motion = if reduced {
 		app.peek.pos = to.at();
 		Motion::Still
-	} else if spring {
+	} else {
+		// From where the view stands, at the speed it moves: a key pressed
+		// during a motion turns it around without a jump.
 		let v = match app.peek.motion {
 			Motion::Spring { spring, .. } => spring.v,
 			_ => 0.0,
 		};
-		Motion::Spring { spring: Spring { x: f64::from(app.peek.pos), v }, last: now }
-	} else {
-		Motion::Ease { from: app.peek.pos, start: now }
+		let params = if spring {
+			SpringParams { k: STIFFNESS, c: DAMPING }
+		} else {
+			let (d, bounce) = if to.at() < app.peek.pos {
+				LEAVE
+			} else {
+				ARRIVE
+			};
+			SpringParams::from_duration(d, bounce)
+		};
+		Motion::Spring { spring: Spring { x: f64::from(app.peek.pos), v }, last: now, params }
 	};
 	apply(app);
 	if to == Level::Closed && app.peek.pos == 0.0 {
@@ -722,7 +766,7 @@ pub fn toggle_mission(app: &mut Tern) {
 
 /// Opens `level` at rest, without motion (scenarios).
 pub fn show(app: &mut Tern, level: Level) {
-	go(app, level, false);
+	shift(app, level, false);
 	app.peek.pos = level.at();
 	app.peek.motion = Motion::Still;
 	apply(app);
@@ -734,6 +778,13 @@ pub fn show(app: &mut Tern, level: Level) {
 /// Activates tab `index` from its strip card's `thumb`: the stage zooms
 /// from the thumbnail into its own rect while the overlay fades.
 fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
+	if app.ui.reduced_motion {
+		dissolve(app, move |app| {
+			app.session.select_tab(index);
+			zoom_in(app, Rect::default(), crate::layout::FULL);
+		});
+		return;
+	}
 	let card = app.ui.rect(thumb);
 	app.session.select_tab(index);
 	zoom_in(app, card, crate::layout::FULL);
@@ -746,6 +797,13 @@ fn open_block(app: &mut Tern, at: usize) {
 	let Some((pane, thumb)) = app.peek.blocks.get(at).map(|b| (b.pane, b.thumb)) else {
 		return;
 	};
+	if app.ui.reduced_motion {
+		dissolve(app, move |app| {
+			app.session.focus(pane);
+			zoom_in(app, Rect::default(), crate::layout::FULL);
+		});
+		return;
+	}
 	let card = app.ui.rect(thumb);
 	app.session.focus(pane);
 	let stage = app.peek.geometry.stage;
@@ -1684,8 +1742,11 @@ fn mark_selected(app: &mut Tern) {
 // ---------------------------------------------------------------- motion
 
 /// Advances the motion; returns whether frames are needed.
-pub fn tick(app: &mut Tern, now: f64) -> bool {
+pub fn tick(app: &mut Tern) -> bool {
 	let _span = tracing::trace_span!("peek_tick").entered();
+	// Document time, which every motion here started on: the app clock
+	// runs apart from it once the timeline was frozen or slowed.
+	let now = app.ui.now;
 	let target = app.peek.level.at();
 	match app.peek.motion {
 		Motion::Still => {
@@ -1693,30 +1754,33 @@ pub fn tick(app: &mut Tern, now: f64) -> bool {
 			return false;
 		},
 		Motion::Held => return false,
-		Motion::Spring { mut spring, last } => {
+		Motion::Spring { mut spring, last, params } => {
 			spring.step(
 				f64::from(target),
-				STIFFNESS,
-				DAMPING,
+				params.k,
+				params.c,
 				((now - last) / 1000.0).clamp(0.0, 0.05),
 			);
 			#[expect(clippy::cast_possible_truncation, reason = "a position in 0..=2")]
 			let x = spring.x as f32;
-			let rest = (spring.x - f64::from(target)).abs() < 0.002 && spring.v.abs() < 0.02;
+			// At rest once the stage is within a pixel of its place and all
+			// but still (a level is the strip's height up to the peek, the
+			// stage's beyond): the spring's last pixel lands in one frame
+			// rather than ticking a dozen more for what no eye follows.
+			let g = app.peek.geometry;
+			let px = f64::from(if spring.x > 1.0 || target > 1.0 {
+				g.stage.h
+			} else {
+				g.push
+			})
+			.max(1.0);
+			let rest = (spring.x - f64::from(target)).abs() * px < 1.0 && spring.v.abs() * px < 30.0;
 			app.peek.pos = if rest { target } else { x.clamp(-0.1, 2.1) };
 			app.peek.motion = if rest {
 				Motion::Still
 			} else {
-				Motion::Spring { spring, last: now }
+				Motion::Spring { spring, last: now, params }
 			};
-		},
-		Motion::Ease { from, start } => {
-			#[expect(clippy::cast_possible_truncation, reason = "a fraction")]
-			let t = ((now - start) / ARRIVE_MS).clamp(0.0, 1.0) as f32;
-			app.peek.pos = from + (target - from) * OUT.evaluate(t);
-			if t >= 1.0 {
-				app.peek.motion = Motion::Still;
-			}
 		},
 		Motion::Zoom { start, .. } => {
 			if now - start >= ARRIVE_MS {
@@ -1780,16 +1844,24 @@ fn apply(app: &mut Tern) {
 		.set(P::Transform, TransformFn::translate_y(y))
 		.set(P::Opacity, 1.0 - deep * 0.5);
 	let strip_y = (peek - 1.0) * g.push - deep * 24.0;
+	// The strip comes in a beat after the stage sets off (its first sixth
+	// of the way, ~40 ms of an arrival), so the cards resolve over room
+	// already made rather than with it.
+	let shown = ((peek - 1.0 / 6.0) * 1.2).clamp(0.0, 1.0);
+	// Strip and grid hand over rather than share the moment: the strip is
+	// gone by a third of the way to Mission Control, the grid comes in from
+	// there, rising 12 px into place as it resolves.
 	ui.style(strip)
 		.set(P::Transform, TransformFn::translate_y(strip_y))
-		.set(P::Opacity, (peek - deep * 1.6).clamp(0.0, 1.0));
-	let scale = 0.94 + 0.06 * deep;
+		.set(P::Opacity, (shown - deep / 0.35).clamp(0.0, 1.0));
+	let grid = ((deep - 0.3) / 0.5).clamp(0.0, 1.0);
+	let scale = 0.97 + 0.03 * grid;
 	ui.style(mc)
 		.set(P::Transform, vec![
-			TransformFn::translate_y((1.0 - deep) * -28.0),
+			TransformFn::translate_y((1.0 - grid) * 12.0),
 			TransformFn::scale(scale),
 		])
-		.set(P::Opacity, (deep * 1.4 - 0.2).clamp(0.0, 1.0));
+		.set(P::Opacity, grid);
 }
 
 /// The overlay's state for `state`.

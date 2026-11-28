@@ -1,8 +1,7 @@
 /* Pictures in picture (view/pip.rs): a block floating over its owner as an
-   opaque card: hairline ring and rim from the glass tokens, a long soft
-   shadow (a glow in dark), a 24px head strip, a slight perspective turn to
-   face the owner's center, outer edges nearer (the transform is written by
-   pip.rs). Glance cards are passive (the card is the handle); focused ones are ordinary
+   opaque card on the modal shadow ladder (a 0.5px edge, contact, near and
+   drop) with the rim's light on top, and a 24px head strip. It stays flat
+   (pip.rs writes only its offset). Glance cards are passive (the card is the handle); focused ones are ordinary
    blocks moved by their strip. Per-layout lengths: --pip-inset (from the
    frame edge), --pip-r (radius), --pip-head-top (an owner header the frame
    starts below: its px at the font size's zoom, at least --pip-head-min window
@@ -39,21 +38,14 @@
 	background: var(--tv-bg);
 	overflow: hidden;
 	cursor: grab;
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.35);
+	box-shadow: var(--modal-shadow);
+	-stencil-rim: var(--rim);
 	transition:
 		box-shadow 0.12s var(--ease),
 		opacity 0.15s var(--ease),
 		scale 0.18s var(--out);
 	html.glass & {
 		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-bg);
-	}
-	[data-theme='dark'] & {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 0 0 1px rgba(0, 0, 0, 0.6),
-			0 18px 50px -12px rgba(0, 0, 0, 0.55);
 	}
 	&.pip-focus {
 		cursor: default;
@@ -70,14 +62,8 @@
 	}
 	&.pip-dragging {
 		cursor: grabbing;
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 28px 70px -14px rgba(0, 0, 0, 0.45);
-		[data-theme='dark'] & {
-			box-shadow:
-				0 0 0 1px var(--l2),
-				0 28px 70px -14px rgba(0, 0, 0, 0.6);
-		}
+		/* lifted: the drop steps up one size */
+		box-shadow: var(--modal-shadow-busy);
 	}
 	&.pip-armed {
 		scale: 0.92;
@@ -104,9 +90,7 @@
 		}
 	}
 	&.pip-expanded {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 10px 30px -10px rgba(0, 0, 0, 0.3);
+		box-shadow: var(--modal-shadow);
 	}
 	.tn-veil,
 	.tn-grip {
@@ -138,7 +122,9 @@ html.dense-islands .tn-stage .tn-pane.pip::before {
 		&:not(.pip-peek, .pip-see, .pip-dodge, .pip-guest) .tn-body {
 			pointer-events: -stencil-wheel;
 		}
-		.kit-web-bar {
+		/* a glance card shows no loading stub: the page arrives in place */
+		.kit-web-bar,
+		.kit-web-prog {
 			display: none;
 		}
 	}
@@ -158,11 +144,12 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	height: var(--pip-strip);
 	gap: var(--hp-gap);
 	padding: 0 3px 0 9px;
-	font-size: 11.5px;
+	font-size: 11px;
 	color: var(--t3);
 	cursor: inherit;
 	box-shadow: inset 0 -1px 0 var(--l1);
-	background: none;
+	/* a header, not more body: a faint wash under the card's rim light */
+	background: light-dark(rgb(0 0 0/4%), rgb(255 255 255/4%));
 	border-radius: 0;
 	transition: opacity 0.3s var(--ease);
 	/* the buttons' hover plate (layouts.css) travels this strip's pitch: a button and the gap to the next */
@@ -182,12 +169,12 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 			}
 		}
 		.tn-title {
-			font-size: 11.5px;
+			font-size: 12px;
 			font-weight: 500;
 			color: var(--t2);
 		}
 		.tn-cwd {
-			font-size: 10.5px;
+			font-size: 11px;
 		}
 		.tn-size,
 		.tn-git,
@@ -382,10 +369,8 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
 	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 8px 24px -8px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	transition:
 		color 0.15s var(--ease),
 		background 0.15s var(--ease);
@@ -414,8 +399,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 		box-shadow:
 			0 0 0 1px var(--accent),
 			0 0 0 4px rgb(from var(--accent) r g b/18%),
-			0 8px 24px -8px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+			0 8px 24px -8px rgba(0, 0, 0, 0.3);
 	}
 	.ico {
 		width: 10px;
@@ -449,16 +433,14 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	justify-content: center;
 	padding: 0 7px;
 	border-radius: 999px;
-	font: 10.5px var(--mono);
+	font: 11px var(--sans);
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	background: light-dark(rgb(from var(--pop-bg) r g b/58%), rgb(from var(--pop-bg) r g b/66%));
 	-webkit-backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
 	backdrop-filter: analytic-lens(6px, -5px -6px -7px) blur(4px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 6px 16px -6px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	transition:
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
@@ -479,8 +461,7 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 		box-shadow:
 			0 0 0 1px var(--accent),
 			0 0 0 4px rgb(from var(--accent) r g b/18%),
-			0 6px 16px -6px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+			var(--pop-shadow);
 	}
 }
 .tn-drop.float {
@@ -512,17 +493,16 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	z-index: 2;
 	border-radius: 6px;
 	background: var(--tv-bg);
-	box-shadow:
-		0 0 0 2px var(--l2),
-		0 10px 30px -8px rgba(0, 0, 0, 0.4);
+	box-shadow: var(--lift-shadow);
 }
 
 /* ---------- tunables: how far a glance card turns to face its owner, and
-   how far more it leans toward the pointer over it (at its edges) */
+   how far more it leans toward the pointer over it (at its edges). Flat:
+   a PiP's depth is its shadow, not a 3D turn. */
 .tn-stage {
-	--pip-tilt-y: 9deg;
-	--pip-tilt-x: 3.5deg;
-	--pip-lean: 6deg;
+	--pip-tilt-y: 0deg;
+	--pip-tilt-x: 0deg;
+	--pip-lean: 0deg;
 }
 
 /* a browser PiP's page keeps its layout size (the size it had as a split,

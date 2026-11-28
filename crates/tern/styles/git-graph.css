@@ -58,7 +58,7 @@
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
-	font-size: 12.5px;
+	font-size: 13px;
 	--kg-refs: 180px;
 	--kg-lanes: 60px;
 	--kg-msg: 420px;
@@ -106,7 +106,7 @@
 		padding: 0;
 		border: 0;
 		background: transparent;
-		font: 12.5px var(--sans);
+		font: 13px var(--sans);
 		color: var(--t1);
 		outline: none;
 		&::placeholder {
@@ -117,11 +117,12 @@
 .kg-count {
 	flex: none;
 	padding: 0 6px;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	white-space: nowrap;
 	&.none {
-		color: var(--bad);
+		color: var(--bad-ink);
 	}
 }
 .kg-search .icon-btn {
@@ -151,11 +152,11 @@
 	.kg.scrolled & {
 		box-shadow:
 			inset 0 -1px 0 var(--l2),
-			0 8px 16px -14px rgba(20, 24, 40, 0.35);
+			0 4px 12px -4px rgba(0, 0, 0, 0.12);
 		[data-theme='dark'] & {
 			box-shadow:
 				inset 0 -1px 0 var(--l2),
-				0 8px 18px -12px rgba(0, 0, 0, 0.9);
+				0 4px 12px -4px rgba(0, 0, 0, 0.5);
 		}
 	}
 }
@@ -265,10 +266,13 @@
 	&:focus-visible {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
 	}
-	/* the selected row's ring is the keyboard's (the Files tree's cursor ring); a click leaves the
-	   tint and the bar */
-	&:focus-visible .kg-row.sel {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	/* the selection plate takes the accent while the graph holds focus; the keyboard's ring is the
+	   plate's own edge (the house recipe, as the Files tree) */
+	&:focus-within .kg-row.sel::before {
+		background: var(--row-cur);
+	}
+	&:focus-visible .kg-row.sel.anchor::before {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
 	}
 }
 .kg-rows {
@@ -281,43 +285,50 @@
 	display: flex;
 	align-items: stretch;
 	color: var(--t1);
-	/* commits and the working tree alike: the hover tint lands on the pointer's frame and eases off,
-	   a press tints deeper (its slot is the image layer) and lets go slowly */
-	background-image: linear-gradient(transparent, transparent);
-	transition:
-		background-color 0.15s var(--ease),
-		background-image 0.3s var(--out);
-	&:hover {
-		background-color: var(--l1);
-		transition:
-			background-color 0s,
-			background-image 0.3s var(--out);
-	}
-	&:active {
-		background-image: linear-gradient(var(--l1), var(--l1));
-		transition:
-			background-color 0s,
-			background-image 0s;
-	}
-	/* search hits and the selection sit on a layer of their own (under the cells), so they change on
-	   the frame as j / k or a query moves them instead of fading with the hover tint */
-	&.hit::before,
-	&.sel::before {
+	/* commits and the working tree alike: one inset rounded plate on a layer of its own (under the
+	   cells) carries hover, search hits and the selection, so j / k or a query moves them on the frame */
+	&::before {
 		content: '';
 		position: absolute;
-		inset: 0;
+		inset: 1px 6px;
+		border-radius: var(--row-r);
 		pointer-events: none;
+		background: transparent;
+	}
+	&:hover::before {
+		background: var(--row-hover);
+	}
+	&:active::before {
+		background: var(--l2);
+	}
+	&.hit::before {
 		background: rgb(from var(--tg) r g b/8%);
 	}
 	&.sel::before {
-		background: light-dark(rgb(from var(--accent) r g b/8.5%), rgb(from var(--accent) r g b/14%));
-		box-shadow: inset 2px 0 0 var(--accent);
+		background: var(--row-cur-idle);
+	}
+	/* a contiguous range is one plate (graph.rs sel-up / sel-down) */
+	&.sel-up::before {
+		top: 0;
+		border-top-left-radius: 0;
+		border-top-right-radius: 0;
+	}
+	&.sel-down::before {
+		bottom: 0;
+		border-bottom-left-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	/* the keyboard cursor's ring shows only while keys drive the graph, and never doubles the
+	   selection plate */
+	.kg-scroll:not(:focus-visible) &.cur::after,
+	&.sel.cur::after {
+		display: none;
 	}
 	&.cur::after {
 		content: '';
 		position: absolute;
-		inset: 1px 1px 1px 2px;
-		border-radius: 4px;
+		inset: 1px 6px;
+		border-radius: var(--row-r);
 		pointer-events: none;
 		box-shadow: inset 0 0 0 1px rgb(from var(--tg) r g b/60%);
 	}
@@ -402,7 +413,7 @@
 	}
 	&.kg-sha {
 		padding: 0 12px 0 10px;
-		font: 11px var(--mono);
+		font: 11px var(--sans);
 		color: var(--t3);
 	}
 }
@@ -429,9 +440,6 @@
 		0 0 0 var(--kg-av-ring) var(--av-ring),
 		0 0 0 var(--kg-av-ring) rgb(from var(--av-ring) r g b/0%);
 	transition: box-shadow 0.15s var(--ease);
-	&.head {
-		--av-ring: var(--accent);
-	}
 	/* its row under the pointer: the ring gains a halo, at once */
 	.kg-row:hover & {
 		box-shadow:
@@ -495,11 +503,13 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
+	/* the glyph is the lane's hue at a lightness that holds 3:1 on the light pane (an orange or
+	   purple lane is too pale as drawn); the tint and ring keep the base hue */
 	> .ico {
 		width: 11px;
 		height: 11px;
 		flex: none;
-		color: var(--lc);
+		color: light-dark(oklch(from var(--lc) min(l, 0.55) c h), var(--lc));
 		stroke-width: 2;
 	}
 	.rb {
@@ -511,7 +521,7 @@
 		padding-left: 5px;
 		color: var(--t3);
 		box-shadow: inset 1px 0 0 rgb(from var(--lc) r g b/30%);
-		font: 500 10px/1 var(--mono);
+		font: 500 10px/1 var(--sans);
 		.ico {
 			width: 10px;
 			height: 10px;
@@ -521,17 +531,14 @@
 			padding-left: 0;
 		}
 	}
+	/* HEAD in its own lane's color, solid (not the accent): the row's one hue */
 	&.head {
 		color: #fff;
-		background: var(--accent-fill);
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.2),
-			0 1px 3px rgb(from var(--accent) r g b/35%);
+		background: var(--lc);
+		box-shadow: none;
 		&:hover {
-			background: var(--accent-fill);
-			box-shadow:
-				inset 0 1px 0 rgba(255, 255, 255, 0.2),
-				0 2px 8px rgb(from var(--accent) r g b/45%);
+			background: color-mix(in oklab, var(--lc), black 8%);
+			box-shadow: none;
 		}
 		> .ico {
 			color: #fff;
@@ -561,8 +568,9 @@
 			background: rgb(from var(--tg) r g b/17%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--tg) r g b/46%);
 		}
+		/* the glyph in the tag tone's ink (≥3:1); the tint and ring keep --tg */
 		> .ico {
-			color: var(--tg);
+			color: var(--warn-ink);
 		}
 	}
 	&.wt {
@@ -586,7 +594,7 @@
 	}
 	&.more {
 		padding: 0 6px;
-		font: 500 10.5px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		color: var(--t2);
 		background: var(--chip-bg);
 		box-shadow: inset 0 0 0 1px var(--l2);
@@ -636,21 +644,21 @@
 		height: 16px;
 		padding: 0 6px;
 		border-radius: 999px;
-		font: 500 10.5px/1 var(--sans);
+		font: 500 11px/1 var(--sans);
 		white-space: nowrap;
 	}
 }
 .cnt {
 	&.st {
-		color: var(--ok);
+		color: var(--ok-ink);
 		background: light-dark(rgb(from var(--ok) r g b/10%), rgb(from var(--ok) r g b/12%));
 	}
 	&.un {
-		color: var(--warn);
+		color: var(--warn-ink);
 		background: light-dark(rgb(from var(--warn) r g b/10%), rgb(from var(--warn) r g b/12%));
 	}
 	&.cf {
-		color: var(--bad);
+		color: var(--bad-ink);
 		background: light-dark(rgb(from var(--bad) r g b/10%), rgb(from var(--bad) r g b/12%));
 	}
 	&.wt {
@@ -672,7 +680,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--t3);
 	&.end {
 		color: var(--t4);
@@ -818,8 +826,13 @@
 	place-items: center;
 	font: 600 10px/1 var(--sans);
 	letter-spacing: 0.02em;
-	color: #fff;
-	box-shadow: 0 0 0 1.5px var(--card);
+	/* neutral faces (avatar.rs mounts no per-person hue): color in the graph means lanes alone */
+	color: var(--t1);
+	/* a control-tier face with a hairline, so a disc reads as an object on the dark sheet too */
+	background: light-dark(var(--l2), var(--ctl-bg));
+	box-shadow:
+		inset 0 0 0 1px var(--l2),
+		0 0 0 1.5px var(--card);
 	overflow: hidden;
 	&.has-img {
 		color: transparent;
@@ -848,7 +861,7 @@
 	height: 24px;
 	padding: 0 10px;
 	border-radius: 999px;
-	font: 500 11.5px/1 var(--sans);
+	font: 500 12px/1 var(--sans);
 	color: var(--accent-ink);
 	background: var(--pop-glass);
 	-webkit-backdrop-filter: var(--pop-filter);
@@ -916,7 +929,7 @@
 	flex-direction: column;
 	gap: 1px;
 	.nm {
-		font-size: 12.5px;
+		font-size: 13px;
 		font-weight: 550;
 		color: var(--t1);
 		overflow: hidden;
@@ -935,7 +948,7 @@
 	flex: none;
 	align-self: flex-start;
 	padding-top: 2px;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
@@ -997,8 +1010,9 @@
 	&.tg {
 		background: rgb(from var(--tg) r g b/10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--tg) r g b/30%);
+		/* the glyph in the tag tone's ink (≥3:1); the tint and ring keep --tg */
 		> .ico {
-			color: var(--tg);
+			color: var(--warn-ink);
 		}
 	}
 	&.wt {
@@ -1021,7 +1035,7 @@
 .kpk-sha {
 	flex: 1;
 	min-width: 0;
-	font: 11px var(--mono);
+	font: 11px var(--sans);
 	color: var(--t3);
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1035,7 +1049,7 @@
 	border-radius: 999px;
 	display: inline-flex;
 	align-items: center;
-	font-size: 10.5px;
+	font-size: 11px;
 	font-weight: 500;
 	color: var(--ink-pen);
 	background: rgb(from var(--ink-pen) r g b/10%);
@@ -1060,6 +1074,7 @@
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);
 	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
 	opacity: 0;
 	transition:
 		opacity 0.2s var(--ease),
@@ -1091,8 +1106,7 @@
 	color: var(--accent-ink);
 	box-shadow:
 		0 0 0 1px rgb(from var(--accent) r g b/40%),
-		0 12px 30px -10px rgb(from var(--accent) r g b/40%),
-		inset 0 1px 0 var(--glass-hi);
+		var(--pop-shadow);
 }
 .gb.gb-swiping {
 	.gb-center {
@@ -1204,15 +1218,14 @@ html.glass .gb {
 			text-overflow: ellipsis;
 		}
 		&.detached .nm {
-			font-family: var(--mono);
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 		.ab {
 			flex: none;
 			margin-left: 3px;
 			display: inline-flex;
 			gap: 6px;
-			font: 10.5px var(--mono);
+			font: 11px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			b {
@@ -1258,7 +1271,7 @@ html.glass .gb {
 		display: inline-flex;
 		align-items: center;
 		gap: 3px;
-		font: 500 10.5px/1 var(--mono);
+		font: 500 11px/1 var(--sans);
 		font-variant-numeric: tabular-nums;
 		.n {
 			color: var(--accent-ink);

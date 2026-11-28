@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use stencil_db::sqlite::{
-	Class, ObjectId, Value, ident,
+	ObjectId, Value, ident,
 	ops::{Op, Reply, Ticket},
 	schema::Affinity,
 };
@@ -279,7 +279,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		if !marks.is_empty() {
 			ui!(ui, r.lbl => <span class="sqp-ftype">{marks.join(" · ")}</span>);
 		}
-		let numeric = matches!(meta.affinity, Some(Class::Integer | Class::Real));
 		let (text, null) = match &value {
 			None if level.new => (String::from("default"), true),
 			None => (String::from("…"), true),
@@ -288,7 +287,6 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			Some(v) => (v.text().chars().take(400).collect(), false),
 		};
 		ui.set_text(r.val, &text);
-		ui.toggle_class(r.val, "mono", numeric);
 		ui.toggle_class(r.val, "null", null);
 		ui.toggle_class(r.root, "warn", pending);
 		if let Some((ref_table, ref_col)) = meta.fk.clone().filter(|_| !level.new && !null)

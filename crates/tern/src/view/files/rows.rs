@@ -212,12 +212,16 @@ impl Bit {
 	const LOADING: u32 = 1 << 5;
 	const MATCH: u32 = 1 << 14;
 	const ON: u32 = 1;
+	/// Selected, as the row below is.
+	const ON_DOWN: u32 = 1 << 18;
+	/// Selected, as the row above is: the selection runs on as one plate.
+	const ON_UP: u32 = 1 << 17;
 	const OPEN: u32 = 1 << 3;
 	const OPEN_FILE: u32 = 1 << 11;
 }
 
 /// Classes toggled per bit.
-const CLASSES: [(u32, &str); 16] = [
+const CLASSES: [(u32, &str); 18] = [
 	(Bit::ON, "on"),
 	(Bit::CURSOR, "cursor"),
 	(Bit::DIR, "dir"),
@@ -234,6 +238,8 @@ const CLASSES: [(u32, &str); 16] = [
 	(Bit::CUR, "cur"),
 	(Bit::MATCH, "hit"),
 	(Bit::DENIED, "denied"),
+	(Bit::ON_UP, "on-up"),
+	(Bit::ON_DOWN, "on-down"),
 ];
 
 /// What a slot shows now, compared before writing.
@@ -401,7 +407,14 @@ impl Fill<'_> {
 				bits |= b;
 			}
 		};
-		set(Bit::ON, self.sel.contains(&tail));
+		let on = self.sel.contains(&tail);
+		let on_at = |at: Option<usize>| {
+			at.and_then(|at| self.flat.get(at))
+				.is_some_and(|n| self.sel.contains(&n.tail))
+		};
+		set(Bit::ON, on);
+		set(Bit::ON_UP, on && on_at(row.checked_sub(1)));
+		set(Bit::ON_DOWN, on && on_at(row.checked_add(1)));
 		set(Bit::CURSOR, self.sel.cursor() == Some(&tail));
 		set(Bit::DIR, dir);
 		set(Bit::OPEN, dir && tree.is_open(tail));

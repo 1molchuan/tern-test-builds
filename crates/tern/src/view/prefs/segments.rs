@@ -454,7 +454,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		let label = format!("{} segments", each.label());
 		let c = ui!(ui, r.cols =>
 			<div class="tn-sd-side" data-side={each.key()}>
-				<div class="tn-sd-sh"><span>{each.label()}</span><span ref=n class="n mono"/></div>
+				<div class="tn-sd-sh"><span>{each.label()}</span><span ref=n class="n"/></div>
 				<div ref=list class="tn-sd-list" role="listbox" aria-label={label}
 					data-side={each.key()} on:keydown={list_key} on:pointerdown={press}
 					on:pointermove={follow} on:pointerup={release}/>
@@ -471,6 +471,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 			</button>
 		);
 	}
+	stencil_kit::slide_thumb(ui, r.to);
 	focus::roving(ui, r.to, Axis::Row);
 	let tabs = if on_phone {
 		phone_top(ui, r.root, r.pv, r.cols, side)
@@ -602,7 +603,7 @@ fn fill_catalog(app: &mut Tern) {
 					on:click={move |app: &mut Tern, _| toggle(app, name)}>
 					<span ref=gl class="gl" aria-hidden="true"/>
 					<span class="tx">
-						<span class="t">{seg.title()}<span class="nm mono">{name}</span></span>
+						<span class="t">{seg.title()}<span class="nm">{name}</span></span>
 						<span class="a">{seg.about()}</span>
 					</span>
 					<span class="at"/>
@@ -779,7 +780,7 @@ fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
 			<span ref=gl class="gl" aria-hidden="true"/>
 			<span class="tx">
 				<span class="t">{title.clone()}</span>
-				<span class="v mono">{sample_text(name)}</span>
+				<span class="v">{sample_text(name)}</span>
 			</span>
 			<button class="mv" tabindex="-1" aria-label={format!("Move {title} to the {} side", side.other().label().to_lowercase())}
 				title={other}
@@ -823,7 +824,7 @@ fn phone_item(
 			tabindex="-1" aria-label={title.clone()} aria-expanded={bar.to_string()}
 			data-name={name.to_owned()} data-at={at.to_string()} on:click={tap_item}>
 			<span class="tx">
-				<span class="t">{title.clone()}<span class="id mono">{name.to_owned()}</span></span>
+				<span class="t">{title.clone()}<span class="id">{name.to_owned()}</span></span>
 				<span class="d">{about}</span>
 			</span>
 			<span class="hd" aria-hidden="true"><i:align-justify/></span>
@@ -1111,9 +1112,13 @@ fn choose_side(app: &mut Tern, side: Side, button: NodeId) {
 	let ui = &mut app.ui;
 	if let Some(group) = ui.parent(button) {
 		for b in ui.children(group).to_vec() {
+			if ui.has_class(b, "mthumb") {
+				continue;
+			}
 			ui.toggle_class(b, "on", b == button);
 			ui.set_attr(b, "aria-checked", (b == button).to_string());
 		}
+		stencil_kit::slide_thumb(ui, group);
 	}
 }
 

@@ -31,11 +31,7 @@ use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	EventKind, NodeId, Ui,
-	css::{Length, Property as P},
-	ui,
-};
+use stencil_ui::{EventKind, NodeId, Ui, ui};
 
 use super::{Card, Cx, Tern, glyph_into};
 use crate::{gitinfo::Summary, view::widgets::draw::Glyph};
@@ -567,6 +563,9 @@ fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
 		1 => String::from("1 path"),
 		t => format!("{t} paths"),
 	});
+	// Each segment spans the bar and shows only [--a, --b] (clip), so shares
+	// move without relayout.
+	let mut at = 0.0_f32;
 	for (i, &count) in v.counts.iter().enumerate() {
 		let (item, num) = n.legend[i];
 		ui.set_attr(item, "hidden", count == 0);
@@ -574,8 +573,10 @@ fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
 		if count > 0 {
 			ui.set_text(num, &count.to_string());
 			#[expect(clippy::cast_precision_loss, reason = "path counts")]
-			let share = count as f32 / total as f32 * 100.0;
-			ui.style(n.segs[i]).set(P::Width, Length::Percent(share));
+			let share = count as f32 / total as f32;
+			let end = (at + share).min(1.0);
+			ui.style(n.segs[i]).var("--a", at).var("--b", end);
+			at = end;
 		}
 	}
 	// The commits.

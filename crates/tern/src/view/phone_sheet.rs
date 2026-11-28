@@ -183,17 +183,22 @@ impl Spec {
 #[derive(Clone, Copy, Debug)]
 pub struct Parts {
 	/// `.ps-sheet`.
-	pub root: NodeId,
-	/// `.ps-head`, for buttons of the sheet's own around its title.
-	pub head: NodeId,
+	pub root:  NodeId,
+	/// `.ps-start`, the header's leading slot (Cancel, Back, the lead): a
+	/// sheet's own leading buttons go first in it.
+	pub start: NodeId,
+	/// `.ps-end`, the header's trailing slot: a sheet's own trailing
+	/// buttons go before Done in it. The title stays centered between the
+	/// two slots however wide either is.
+	pub end:   NodeId,
 	/// `.ps-lead`, before the title: an icon (it hides while empty).
-	pub lead: NodeId,
-	/// Done, the header's last child (hidden for a Cancel sheet).
-	pub done: NodeId,
+	pub lead:  NodeId,
+	/// Done, the trailing slot's last child (hidden for a Cancel sheet).
+	pub done:  NodeId,
 	/// The first page (`.ps-page`), in the scrolling body.
-	pub page: NodeId,
+	pub page:  NodeId,
 	/// `.ps-foot`, for one [`primary`] pill (it shows once filled).
-	pub foot: NodeId,
+	pub foot:  NodeId,
 }
 
 /// The open sheet, if any (a field of the app).
@@ -396,22 +401,26 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 			tabindex="-1" on:keydown={key} on:pointerdown={down} on:pointermove={moved}
 			on:pointerup={up} on:pointercancel={cancelled}>
 			<div class="ps-grab" aria-hidden="true"><span class="ps-grabber"/></div>
-			<header ref=head class="ps-head">
-				<button ref=cancel class="ps-cancel" type="button" hidden
-					on:click={|app: &mut Tern, _| close(app)}>"Cancel"</button>
-				<button ref=back class="ps-back" type="button" hidden
-					on:click={|app: &mut Tern, _| {
-						pop(app);
-					}}>
-					<i:chev/><span ref=back_t class="ps-back-t"/>
-				</button>
-				<span ref=lead class="ps-lead" aria-hidden="true"/>
+			<header class="ps-head">
+				<span ref=start class="ps-side ps-start">
+					<button ref=cancel class="ps-cancel" type="button" hidden
+						on:click={|app: &mut Tern, _| close(app)}>"Cancel"</button>
+					<button ref=back class="ps-back" type="button" hidden
+						on:click={|app: &mut Tern, _| {
+							pop(app);
+						}}>
+						<i:chev/><span ref=back_t class="ps-back-t"/>
+					</button>
+					<span ref=lead class="ps-lead" aria-hidden="true"/>
+				</span>
 				<span class="ps-titles">
 					<h2 ref=title id="ps-title" class="ps-title"/>
 					<span ref=sub class="ps-sub" hidden/>
 				</span>
-				<button ref=done class="ps-done" type="button"
-					on:click={|app: &mut Tern, _| close(app)}>"Done"</button>
+				<span ref=end class="ps-side ps-end">
+					<button ref=done class="ps-done" type="button"
+						on:click={|app: &mut Tern, _| close(app)}>"Done"</button>
+				</span>
 			</header>
 			<div ref=scroller class="ps-body" on:wheel={wheel}>
 				<div ref=page class="ps-page"/>
@@ -424,8 +433,15 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	}
 	ui.set_attr(r.done, "hidden", dismiss == Dismiss::Cancel);
 	stencil_kit::focus::contain(ui, r.root);
-	let parts =
-		Parts { root: r.root, head: r.head, lead: r.lead, done: r.done, page: r.page, foot: r.foot };
+	let parts = Parts {
+		root:  r.root,
+		start: r.start,
+		end:   r.end,
+		lead:  r.lead,
+		done:  r.done,
+		page:  r.page,
+		foot:  r.foot,
+	};
 	let head =
 		Head { cancel: r.cancel, back: r.back, back_t: r.back_t, title: r.title, sub: r.sub };
 	let o = Open {
@@ -1074,7 +1090,7 @@ pub struct Row {
 	label:    String,
 	/// Its icon.
 	icon:     Option<Icon>,
-	/// Its value, mono at its end.
+	/// Its value, at its end.
 	value:    Option<String>,
 	/// Its trailing part.
 	trail:    Trail,
@@ -1234,7 +1250,7 @@ pub fn tiles(ui: &mut Ui<Tern>, parent: NodeId) -> NodeId {
 	ui!(ui, parent => <div class="ps-tiles"/>).root
 }
 
-/// A quick tile (`.ps-tile`): icon, label, and a mono line under it.
+/// A quick tile (`.ps-tile`): icon, label, and a line under it.
 #[derive(Default)]
 pub struct Tile {
 	/// Its label.

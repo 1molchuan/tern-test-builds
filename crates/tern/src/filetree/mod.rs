@@ -282,7 +282,7 @@ pub enum Effect {
 	Toast {
 		/// Headline.
 		text:  String,
-		/// Mono detail.
+		/// Detail.
 		sub:   String,
 		/// An error.
 		error: bool,
@@ -412,6 +412,16 @@ impl Files {
 	/// The shown root.
 	pub fn root(&self) -> Option<&Root> {
 		self.roots.first()
+	}
+
+	/// The folder being resolved into a root, before any root shows (its
+	/// project lookup is on its way): the view shows it loading, not empty.
+	pub fn resolving_dir(&self) -> Option<&Path> {
+		if self.root().is_some() {
+			return None;
+		}
+		let (host, dir) = self.following.as_ref()?;
+		self.resolving.contains_key(host).then_some(dir.as_path())
 	}
 
 	/// The shown root, mutably.
@@ -1549,6 +1559,12 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 		.map(|(p, e)| format!("{} — {e}", shown(p)))
 		.or_else(|| outcome.done.first().map(shown))
 		.unwrap_or_default();
+	// A detail the title already says (its file's name) is dropped.
+	let sub = if !error && !sub.is_empty() && text.contains(&sub) {
+		String::new()
+	} else {
+		sub
+	};
 	effects.push(Effect::Toast {
 		text,
 		sub,

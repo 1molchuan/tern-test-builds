@@ -5,10 +5,10 @@
 //! it as the theme of the current appearance, Esc (or a press outside) restores
 //! the theme it opened on.
 //!
-//! [`tint`] applies a theme variant: its tokens go on the root element and
-//! `html.tn-retint` cross-fades the chrome for a moment (instant under
-//! reduced motion). [`contrast`] switches automatic contrast correction on
-//! the grids.
+//! [`tint`] applies a theme variant: its tokens go on the root element, at
+//! once (a deliberate change cross-fades the whole window from a capture,
+//! [`Tern::show_theme`]). [`contrast`] switches automatic contrast
+//! correction on the grids.
 
 use stencil_color::Rgba;
 use stencil_kit::{
@@ -17,16 +17,10 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
-use stencil_ui::{
-	Component, Event, InlineStyle, Key, NodeId, SheetOrigin, TimerId, css::Property as P, ui,
-};
+use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, SheetOrigin, css::Property as P, ui};
 
 use super::{Tern, palette};
 use crate::themes::Variant;
-
-/// How long `html.tn-retint` keeps the chrome's color transitions on (ms),
-/// a little longer than the `.4s` they run.
-const RETINT_MS: f64 = 480.0;
 
 /// The WCAG ratio automatic contrast correction brings program text to.
 const CONTRAST_MIN: &str = "4.5";
@@ -57,8 +51,6 @@ pub struct ThemePicker {
 	popover:    Option<AttachedPopover>,
 	/// The theme shown while open (the selected row's).
 	preview:    Option<usize>,
-	/// The chrome cross-fade's end.
-	fade:       Option<TimerId>,
 	/// The appearance (dark) whose choice the rows were drawn for.
 	drawn:      Option<bool>,
 	/// Whether automatic contrast correction is on (as last set).
@@ -249,23 +241,9 @@ const OVERLAY: &str = "user-theme.css";
 /// Its tokens go on the root element, and a CSS theme's `sheet` is laid over
 /// them (every declaration `!important`; its errors were logged when the
 /// catalog read the file), replaced only when it differs from the one shown
-/// ([`Tern::overlay`]). With `fade` (and motion allowed), the chrome
-/// cross-fades.
-pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) {
+/// ([`Tern::overlay`]). Nothing transitions: the change lands at once.
+pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>) {
 	let root = app.ui.root();
-	if let Some(timer) = app.theme_picker.fade.take() {
-		app.ui.cancel_timer(timer);
-	}
-	let fade = fade && !app.ui.reduced_motion;
-	app.ui.toggle_class(root, "tn-retint", fade);
-	if fade {
-		let timer = app.ui.after(RETINT_MS, |app: &mut Tern| {
-			app.theme_picker.fade = None;
-			let root = app.ui.root();
-			app.ui.remove_class(root, "tn-retint");
-		});
-		app.theme_picker.fade = Some(timer);
-	}
 	for (name, value) in variant.tokens() {
 		app.ui.style(root).var(name, &value);
 	}

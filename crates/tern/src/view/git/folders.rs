@@ -123,7 +123,7 @@ fn render(app: &mut Tern, entries: Option<Vec<Entry>>, note: Option<String>) {
 	let (page, dir) = (f.page, f.dir.clone());
 	let ui = &mut app.ui;
 	ui.clear_children(page);
-	ui!(ui, page => <div class="gp-fhere mono"><i:folder-open/><span>{dir.clone()}</span></div>);
+	ui!(ui, page => <div class="gp-fhere"><i:folder-open/><span>{dir.clone()}</span></div>);
 	let group = phone_sheet::group(ui, page, "Folders");
 	if let Some(up) = parent(&dir) {
 		Row::new("Enclosing folder")

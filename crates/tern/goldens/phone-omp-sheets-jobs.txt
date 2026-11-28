@@ -1,7 +1,7 @@
 # Background jobs on an iPhone (omp-sheets-09, "like the agent hub"): "Jobs" over "2 running · 2
 # recent" with Done; the list alone, each row a status glyph (a spinning violet arc while running,
 # a green check when done, a red cross when failed), its label (what the job is for, else its
-# command in mono, one line), a mono meta line (kind · id · time) and a chevron. A tap on the
+# command in Geist, one line), a meta line (kind · id · time) and a chevron. A tap on the
 # benchmark pushes its page in the sheet: "‹ Jobs" back, "Job" over its id, the status pill and
 # runtime, what it is for over its caption, the command's shell visualization, Directory / PID as
 # rows, the output header following the newest pass's log (run-3.log menu, path and size,

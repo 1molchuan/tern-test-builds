@@ -11,15 +11,14 @@ surface-play "goldens/fixtures/omp-run.jsonl" until 3
 wait 300
 scroll 10
 wait 300
-touch down 1 200 215
+touch down 1 200 318
 wait 700
-touch up 1 200 215
+touch up 1 200 318
 wait 400
 click ".sf-hold-row:nth-child(2)"
 wait 600
 shot phone-chat-actions-page-run
-touch down 2 205 772
-touch up 2 205 772
+click ".sf-page-bar > .sf-page-btn:nth-child(2)"
 wait 1000
 wait 1000
 wait 1000

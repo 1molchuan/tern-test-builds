@@ -162,9 +162,9 @@ fn restart(app: &mut Tern, name: &str, running: Option<&str>) {
 			Command::Restart.run(app);
 		})
 		.prose("Ends ")
-		.mono(line.to_owned())
+		.machine(line.to_owned())
 		.prose(", which is still running, and starts a fresh ")
-		.mono(name.to_owned())
+		.machine(name.to_owned())
 		.prose(". The scrollback stays.");
 	term_run::confirm(app, ask);
 }

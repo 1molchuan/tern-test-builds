@@ -220,7 +220,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 		let (c1, c2, t) = (column.clone(), column.clone(), text.clone());
 		let r = ui!(ui, host =>
 			<span class="sqp-chip on" data-key="filter-on">
-				<button ref=body class="sqp-chip-b mono" type="button"
+				<button ref=body class="sqp-chip-b" type="button"
 					on:click={move |app: &mut Tern, _| {
 						let col = column_of(app, id, &c1);
 						super::sheets::open_filter(app, id, col, Some(t.clone()));
@@ -241,7 +241,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 		let flip = column.clone();
 		ui!(ui, host =>
 			<span class="sqp-chip on" data-key="sort">
-				<button class="sqp-chip-b mono" type="button"
+				<button class="sqp-chip-b" type="button"
 					on:click={move |app: &mut Tern, _| {
 						if let Some(col) = column_of(app, id, &flip) {
 							header_tap(app, id, col);

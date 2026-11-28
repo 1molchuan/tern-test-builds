@@ -397,7 +397,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 					<div ref=err class="sq-pr-err">
 						<span class="sq-ring bad"><i:warn/></span>
 						<div class="sq-empty-t">"Couldn't read the pragmas"</div>
-						<div ref=err_msg class="sq-err-msg mono"/>
+						<div ref=err_msg class="sq-err-msg"/>
 						<button class="btn sm" on:click={move |app: &mut Tern, _| refresh(app, id)}>"Try again"</button>
 					</div>
 					<div ref=form class="sq-pr-form"/>
@@ -489,7 +489,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 	let r = ui!(ui, list =>
 		<div class="sq-pr-row">
 			<div class="sq-pr-l">
-				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{p.label}</span><span class="sq-pr-n mono">{p.name}</span></div>
+				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{p.label}</span><span class="sq-pr-n">{p.name}</span></div>
 				<div class="sq-pr-help">{p.help}</div>
 			</div>
 			<div ref=ctl class="sq-pr-c"/>

@@ -11,11 +11,11 @@
    under html.tn-phone. */
 
 html.tn-phone {
-	--gp-bar: 56px;
+	--gp-bar: var(--ph-bar-h, 56px);
 	--gp-glass: light-dark(rgba(250, 250, 252, 0.82), rgba(30, 31, 36, 0.78));
 	--gp-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
-	--gp-prim: light-dark(#111113, #f4f4f6);
-	--gp-prim-ink: light-dark(#fff, #0a0a0b);
+	--gp-prim: var(--tp-primary-bg);
+	--gp-prim-ink: var(--tp-primary-fg);
 
 	.gb.gp {
 		position: relative;
@@ -94,7 +94,7 @@ html.tn-phone {
 			padding: 0 6px;
 			border-radius: 999px;
 			background: var(--l2);
-			font: 500 12px/20px var(--mono);
+			font: 500 12px/20px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t2);
 		}
@@ -153,23 +153,47 @@ html.tn-phone {
 	:is(.gp-bar, .gp-rbar, .gp-pill) {
 		position: absolute;
 		z-index: 6;
-		left: 12px;
-		right: 12px;
-		bottom: calc(var(--tn-home, 0px) * 0.5 + 6px);
+		/* the house floating foot bar (phone.css --ph-bar-*), concentric with the screen */
+		left: var(--ph-bar-inset);
+		right: var(--ph-bar-inset);
+		bottom: var(--ph-bar-foot);
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		height: var(--gp-bar);
+		height: var(--ph-bar-h);
 		padding: 6px;
-		border-radius: 999px;
-		background: var(--gp-glass);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.35),
-			inset 0 1px 0 var(--glass-hi);
+		border-radius: var(--ph-bar-r);
+		background: var(--ph-bar-bg);
+		-webkit-backdrop-filter: var(--ph-bar-filter);
+		backdrop-filter: var(--ph-bar-filter);
+		box-shadow: var(--ph-bar-shadow);
+		-stencil-rim: var(--rim);
 		animation: gpBarIn 0.45s var(--out);
+		/* small glass flips with its backdrop both ways (phone.css --ph-bar-*) */
+		-stencil-backdrop-sense: auto;
+		--t1: var(--glass-t1);
+		--t2: var(--glass-t2);
+		--t3: var(--glass-t3);
+		--t4: var(--glass-t4);
+		--l1: var(--glass-l1);
+		--l2: var(--glass-l2);
+		/* vibrant words and symbols on the thin button faces; the filled primary, the ahead
+		   count and a detached head keep their own colors */
+		-stencil-vibrancy: primary;
+		.gp-b:is(.primary, .gp-prim, .gp-view),
+		.gp-branch .ab,
+		.gp-branch.detached .nm {
+			-stencil-vibrancy: none;
+		}
+		.gp-push:not(.primary) {
+			-stencil-vibrancy: secondary;
+		}
+		&:-stencil-backdrop-dark {
+			color-scheme: dark;
+		}
+		&:-stencil-backdrop-light:where([data-theme='dark'] *) {
+			color-scheme: light;
+		}
 		&[hidden] {
 			display: none;
 		}
@@ -202,7 +226,7 @@ html.tn-phone {
 			padding: 0 6px;
 			border-radius: 999px;
 			background: var(--l2);
-			font: 600 13px/22px var(--mono);
+			font: 600 13px/22px var(--sans);
 			font-variant-numeric: tabular-nums;
 			text-align: center;
 		}
@@ -234,18 +258,18 @@ html.tn-phone {
 			min-width: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
-			font: 500 15px/20px var(--mono);
+			font: 500 15px/20px var(--sans);
 		}
 		/* Push carries the ahead count; the pill keeps the name's room */
 		.ab {
 			display: none;
 			margin-left: auto;
-			font: 500 13px/20px var(--mono);
+			font: 500 13px/20px var(--sans);
 			color: var(--accent-ink, var(--accent));
 			font-variant-numeric: tabular-nums;
 		}
 		&.detached .nm {
-			color: var(--warn);
+			color: var(--warn-ink);
 		}
 	}
 	.gp-push:not(.primary) {
@@ -254,6 +278,30 @@ html.tn-phone {
 	.gp-more {
 		padding: 0;
 		width: 44px;
+	}
+	/* the sync bar on the 314pt island: the branch pill takes what's left
+	   (its name ellipsizes), Pull is a 44pt circle (its word stays its
+	   accessible name), Push keeps its word and count */
+	.gp-bar {
+		gap: 4px;
+		.gp-branch {
+			flex: 1 1 auto;
+			min-width: 0;
+			gap: 5px;
+			padding: 0 12px;
+		}
+		.gp-pull {
+			width: 44px;
+			padding: 0;
+			.lb {
+				position: absolute;
+				width: 1px;
+				height: 1px;
+				overflow: hidden;
+				clip-path: inset(50%);
+				white-space: nowrap;
+			}
+		}
 	}
 	.gp-rbar {
 		.gp-copy {
@@ -295,7 +343,10 @@ html.tn-phone {
 		.kg-row {
 			height: var(--kg-phone-row);
 			display: grid;
-			grid-template-columns: calc(var(--kg-lanes) * var(--kg-phone-lanes)) auto auto minmax(0, 1fr) auto;
+			grid-template-columns: calc(var(--kg-lanes) * var(--kg-phone-lanes)) auto auto minmax(
+					0,
+					1fr
+				) auto;
 			grid-template-rows: 32px 30px;
 			padding-right: 16px;
 			column-gap: 0;
@@ -337,7 +388,7 @@ html.tn-phone {
 			align-items: flex-end;
 			width: auto;
 			padding: 0 0 3px;
-			font: 13px/20px var(--mono);
+			font: 13px/20px var(--sans);
 			font-variant-numeric: tabular-nums;
 		}
 		.kg-c.kg-refs {
@@ -357,7 +408,7 @@ html.tn-phone {
 			align-items: flex-start;
 			width: auto;
 			padding: 6px 0 0;
-			font: 13px/18px var(--mono);
+			font: 13px/18px var(--sans);
 		}
 		.kg.no-author .kg-c.kg-author,
 		.kg-c.kg-author {
@@ -391,7 +442,7 @@ html.tn-phone {
 			height: 22px;
 			padding: 0 8px;
 			border-radius: 999px;
-			font: 500 13px/22px var(--mono);
+			font: 500 13px/22px var(--sans);
 		}
 		/* the working tree: its name over its counts, a chevron at its end */
 		.kg-row.wip {
@@ -427,10 +478,19 @@ html.tn-phone {
 	}
 
 	/* ---------- range mode: checks take the left edge, the lanes slide right */
+	/* the padding snaps (no layout animates); entering, the rows' content slides from where it was
+	   and the check circles fade in, once (pages.rs adds .gp-range-in for 500ms) */
+	.gb.gp.gp-range-in .kg-row {
+		> * {
+			animation: gpRangeIn 0.5s spring(500ms, 0) both;
+		}
+		&::before {
+			animation: gpRangeCheck 0.3s var(--ease) both;
+		}
+	}
 	.gb.gp.gp-ranging {
 		.kg-row {
 			padding-left: 40px;
-			transition: padding-left 0.5s spring(500ms, 0);
 			&::before {
 				content: '';
 				position: absolute;
@@ -446,7 +506,10 @@ html.tn-phone {
 				opacity: 0.4;
 			}
 			&.gp-pick {
-				background: light-dark(rgb(from var(--accent) r g b/9%), rgb(from var(--accent) r g b/15%));
+				background: light-dark(
+					rgb(from var(--accent) r g b/9%),
+					rgb(from var(--accent) r g b/15%)
+				);
 				&::before {
 					content: '✓';
 					box-shadow: none;
@@ -539,7 +602,8 @@ html.tn-phone {
 			padding: 0 7px;
 			border-radius: 999px;
 			background: var(--l2);
-			font: 500 12px/22px var(--mono);
+			font: 500 12px/22px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t2);
 			text-align: center;
 		}
@@ -603,10 +667,13 @@ html.tn-phone {
 			}
 		}
 		&.cur {
-			background-color: light-dark(rgb(from var(--accent) r g b/7%), rgb(from var(--accent) r g b/12%));
+			background-color: light-dark(
+				rgb(from var(--accent) r g b/7%),
+				rgb(from var(--accent) r g b/12%)
+			);
 			box-shadow: inset 3px 0 0 var(--accent);
 			.gp-ri {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 		&.gp-remote.folded .gp-tw svg {
@@ -625,7 +692,7 @@ html.tn-phone {
 			height: 17px;
 		}
 		&.ok {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 	}
 	.gp-two {
@@ -641,9 +708,6 @@ html.tn-phone {
 		white-space: nowrap;
 		font: 500 16px/22px var(--sans);
 		color: var(--t1);
-		&.mono {
-			font: 15px/22px var(--mono);
-		}
 		.dim {
 			color: var(--t3);
 		}
@@ -652,7 +716,7 @@ html.tn-phone {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 13px/18px var(--mono);
+		font: 13px/18px var(--sans);
 		color: var(--t3);
 	}
 	.gp-row > .gp-sub {
@@ -679,7 +743,8 @@ html.tn-phone {
 		padding: 0 7px;
 		border-radius: 999px;
 		background: var(--l2);
-		font: 500 12px/22px var(--mono);
+		font: 500 12px/22px var(--sans);
+		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 		text-align: center;
 	}
@@ -714,9 +779,6 @@ html.tn-phone {
 		box-shadow: inset 0 0 0 1px var(--l2);
 		font: 500 14px/26px var(--sans);
 		color: var(--t2);
-		&.mono {
-			font: 14px/26px var(--mono);
-		}
 		svg {
 			width: 13px;
 			height: 13px;
@@ -759,7 +821,7 @@ html.tn-phone {
 	}
 	.gp-title {
 		margin: 14px 0 4px;
-		font: 500 26px/32px var(--mono);
+		font: 500 26px/32px var(--sans);
 		letter-spacing: -0.02em;
 		color: var(--t1);
 		overflow-wrap: anywhere;
@@ -776,7 +838,7 @@ html.tn-phone {
 		display: inline-block;
 		padding: 6px 2px;
 		margin: -6px 0;
-		font: 15px/22px var(--mono);
+		font: 15px/22px var(--sans);
 		color: var(--accent-ink, var(--accent));
 	}
 	.gp-psec {
@@ -790,7 +852,8 @@ html.tn-phone {
 		font: 500 14px/20px var(--sans);
 		color: var(--t3);
 		.gp-n {
-			font: 13px/20px var(--mono);
+			font: 13px/20px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t4);
 		}
 	}
@@ -805,7 +868,9 @@ html.tn-phone {
 		--gp-av: 32px;
 		/* the hairline starts past the avatar and the gap */
 		& + .gp-prow {
-			box-shadow: inset calc(var(--gp-av) + 12px) 0 0 var(--tv-bg), inset 0 1px 0 var(--l1);
+			box-shadow:
+				inset calc(var(--gp-av) + 12px) 0 0 var(--tv-bg),
+				inset 0 1px 0 var(--l1);
 		}
 	}
 	.gp-av {
@@ -890,10 +955,8 @@ html.tn-phone {
 		background: var(--modal-bg, var(--pop-bg));
 		-webkit-backdrop-filter: blur(24px) saturate(180%);
 		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.45),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		overflow: hidden;
 		animation: gpBud 0.42s spring(500ms, 0.15) 40ms both;
 	}
@@ -932,7 +995,7 @@ html.tn-phone {
 		}
 		&.bad,
 		&.bad > svg {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		&[disabled] {
 			opacity: 0.4;
@@ -963,10 +1026,8 @@ html.tn-phone {
 		background: var(--modal-bg, var(--pop-bg));
 		-webkit-backdrop-filter: blur(24px) saturate(180%);
 		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.45),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		.kpk-head {
 			display: flex;
 			align-items: center;
@@ -987,13 +1048,14 @@ html.tn-phone {
 				color: var(--t1);
 			}
 			.em {
-				font: 13px/18px var(--mono);
+				font: 13px/18px var(--sans);
 				color: var(--t3);
 			}
 		}
 		.kpk-date {
 			align-self: flex-start;
-			font: 13px/18px var(--mono);
+			font: 13px/18px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
 		.kpk-subj {
@@ -1038,7 +1100,7 @@ html.tn-phone {
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
-			font: 13px/18px var(--mono);
+			font: 13px/18px var(--sans);
 			color: var(--t3);
 		}
 		.gp-copy-sha {
@@ -1073,9 +1135,8 @@ html.tn-phone {
 		background: var(--modal-bg, var(--pop-bg));
 		-webkit-backdrop-filter: blur(24px) saturate(180%);
 		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
+		-stencil-rim: var(--rim);
 		overflow: hidden;
 	}
 	.gp-cq {
@@ -1115,24 +1176,24 @@ html.tn-phone {
 			height: 22px;
 			border-radius: 6px;
 			background: rgb(from var(--warn) r g b/14%);
-			color: var(--warn);
+			color: var(--warn-ink);
 			font-size: 12px;
 			line-height: 22px;
 			text-align: center;
 		}
 		&.A .gp-st {
 			background: rgb(from var(--ok) r g b/14%);
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		&.D .gp-st {
 			background: rgb(from var(--bad) r g b/14%);
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.add {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		.del {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.nt {
 			color: var(--t3);
@@ -1147,7 +1208,7 @@ html.tn-phone {
 		color: var(--t1);
 		box-shadow: inset 0 1px 0 var(--l2);
 		&.bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 			font-weight: 550;
 		}
 	}
@@ -1176,7 +1237,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 		padding: 0 6px 0 16px;
 		.gp-ctag {
 			flex: 1;
-			font: 500 16px/20px var(--mono);
+			font: 500 16px/20px var(--sans);
 			color: var(--t1);
 		}
 	}
@@ -1289,7 +1350,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 				height: 16px;
 			}
 			&.done {
-				color: var(--ok);
+				color: var(--ok-ink);
 			}
 		}
 	}
@@ -1334,7 +1395,7 @@ html.tn-phone .gb-inspector .ki.gp-ki {
 			background-color: var(--gp-prim);
 		}
 		.gp-b.gp-bad {
-			color: var(--bad);
+			color: var(--bad-ink);
 		}
 		.gp-b.gp-dots {
 			flex: none;
@@ -1377,7 +1438,8 @@ html.tn-phone {
 		font: 500 14px/20px var(--sans);
 		color: var(--t3);
 		.gp-n {
-			font: 13px/20px var(--mono);
+			font: 13px/20px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t4);
 		}
 	}
@@ -1397,7 +1459,7 @@ html.tn-phone {
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
 		}
 		&.cur .gp-ri {
-			color: var(--ok);
+			color: var(--ok-ink);
 		}
 		.gp-nm {
 			flex: 1;
@@ -1660,7 +1722,8 @@ html.tn-phone {
 		& + .gp-frow {
 			box-shadow: inset 0 1px 0 var(--l1);
 		}
-		.mono {
+		/* the start point */
+		&:not(.gp-fsw) > span {
 			color: var(--t2);
 		}
 	}
@@ -1701,7 +1764,8 @@ html.tn-phone .gp-norepo {
 		font: 15px/22px var(--sans);
 		color: var(--t2);
 		text-wrap: balance;
-		.mono {
+		/* the folder */
+		span {
 			color: var(--t1);
 		}
 	}
@@ -1770,4 +1834,13 @@ html.tn-phone .gp-norepo {
 		}
 	}
 }
-
+@keyframes gpRangeIn {
+	from {
+		translate: -40px 0;
+	}
+}
+@keyframes gpRangeCheck {
+	from {
+		opacity: 0;
+	}
+}

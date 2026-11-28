@@ -462,7 +462,7 @@ impl Picker {
 	) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="sq-ex-pick">
-				<div ref=head class="sq-ex-pick-head"><span ref=count class="sq-ex-pick-n mono"/></div>
+				<div ref=head class="sq-ex-pick-head"><span ref=count class="sq-ex-pick-n"/></div>
 				<div ref=list class="sq-ex-pick-list" role="group" aria-label={label.to_owned()}/>
 			</div>
 		);
@@ -955,7 +955,6 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		Component::mount(
 			TextField::<Tern>::default()
 				.sm(true)
-				.mono(true)
 				.label(label)
 				.placeholder(placeholder)
 				.value(text)

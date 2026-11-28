@@ -71,7 +71,8 @@ pub fn sha_menu(app: &mut Tern, pane: u64, x: f32, y: f32) -> bool {
 }
 
 /// The SHA under viewport (`x`, `y`): the text of a git lens block's object
-/// name span (git's yellow, `sf-t-mono sf-t-warning`) when it is one.
+/// name span (git's yellow, `sf-t-warning`; the lens draws it in sans with
+/// tabular figures) when it is one.
 fn sha_at(app: &Tern, x: f32, y: f32) -> Option<String> {
 	let ui = &app.ui;
 	let hit = ui.hit_test(x, y)?;
@@ -80,7 +81,7 @@ fn sha_at(app: &Tern, x: f32, y: f32) -> Option<String> {
 	if !role.starts_with("lens.git") {
 		return None;
 	}
-	let el = ui.closest(hit, ".sf-t-mono.sf-t-warning")?;
+	let el = ui.closest(hit, ".sf-t-warning")?;
 	let text = ui.text_content(el);
 	let sha = text.trim();
 	is_sha(sha).then(|| sha.to_owned())

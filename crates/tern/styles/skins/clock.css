@@ -16,7 +16,7 @@
 
 .wg[data-widget='clock'] {
 	gap: 6px;
-	font: 11.5px var(--mono);
+	font: 11.5px var(--sans);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 
@@ -95,7 +95,10 @@
 		height: 100%;
 		border-radius: 999px;
 		background: var(--t4);
-		transition: width 0.4s var(--out);
+		width: 100%;
+		/* a meter reveals by clip (paint only, no relayout); --v is its share, 0–1 */
+		clip-path: inset(0 calc(100% - var(--v, 0) * 100%) 0 0 round 999px);
+		transition: clip-path 0.4s spring(400ms, 0);
 	}
 
 	/* hovered or open: the bar lifts the widget's ink to --t1 */

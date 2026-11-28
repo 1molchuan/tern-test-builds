@@ -165,7 +165,7 @@ fn build(app: &mut Tern) {
 		let label = knob.label();
 		let s = ui!(ui, root =>
 			<div class="tn-op-knob" class:blur={knob == Knob::Blur}>
-				<div class="tn-op-label"><span class="nm">{label}</span><span ref=value class="v mono"/></div>
+				<div class="tn-op-label"><span class="nm">{label}</span><span ref=value class="v"/></div>
 				<div class="tn-op-row">
 					<i class="tn-op-end lo" aria-hidden="true"/>
 					<div ref=track class="tn-op-track" role="slider" tabindex="0" aria-label={label}

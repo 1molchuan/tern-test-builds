@@ -18,9 +18,7 @@ html.tn-phone {
 		border-radius: 18px;
 		background: var(--tv-bg);
 		color: var(--tv-fg);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 12px 30px -16px rgba(0, 0, 0, 0.5);
+		box-shadow: var(--pop-shadow);
 	}
 	.ph-ap-bar {
 		display: flex;
@@ -96,7 +94,7 @@ html.tn-phone {
 			padding: 1px 5px;
 			border-radius: 5px;
 			background: var(--code-bg);
-			font: 12.5px var(--mono);
+			font: 13px var(--mono);
 		}
 		.ok {
 			color: var(--ok);
@@ -124,7 +122,7 @@ html.tn-phone {
 			padding: 3px 8px;
 			border-radius: 999px;
 			background: var(--l1);
-			font: 12px var(--mono);
+			font: 12px var(--sans);
 			color: var(--t2);
 		}
 		.send {
@@ -143,7 +141,7 @@ html.tn-phone {
 		color: var(--t3);
 	}
 	.ph-ap-name {
-		font-family: var(--mono);
+		font-family: var(--sans);
 		overflow-wrap: anywhere;
 		text-align: right;
 	}
@@ -242,7 +240,7 @@ html.tn-phone {
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.ph-ap-fg {
-		font: 600 11px/1 var(--mono);
+		font: 600 11px/1 var(--sans);
 	}
 	.ph-ap-dots {
 		display: flex;
@@ -285,7 +283,7 @@ html.tn-phone {
 			border-radius: 40px;
 			pointer-events: none;
 			box-shadow:
-				0 0 0 1px var(--l2),
+				0 0 0 0.5px var(--pop-edge),
 				0 30px 80px -20px rgba(0, 0, 0, 0.6);
 			transition:
 				transform 0.5s spring(500ms, 0.15),
@@ -298,6 +296,7 @@ html.tn-phone {
 		.mi {
 			min-height: var(--tp-row);
 			font-size: var(--tp-text);
+			line-height: var(--tp-text-lh);
 		}
 	}
 }
