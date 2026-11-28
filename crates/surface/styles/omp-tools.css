@@ -799,9 +799,8 @@
 	> .sf-code-more {
 	display: none;
 }
-/* in Reader and Spine it sits inside the section it folds, at its end, clear of the hairline: the
-   command's at its bottom right, the output's on its top fade at the right. The console draws no
-   hairlines; a phone keeps its bars */
+/* in Reader and Spine it rides the hairline it folds at, centered: the command's on the one under
+   it, the output's on the one over it. The console draws no hairlines; a phone keeps its bars */
 html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [data-role='omp.run'] {
 	> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
 	> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
@@ -818,8 +817,8 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more,
 	> .sf-ansi > .sf-ansi-more.tail {
 		position: absolute;
-		right: 8px;
-		left: auto;
+		left: 50%;
+		translate: -50% 0;
 		z-index: 1;
 		height: 20px;
 		margin: 0;
@@ -839,10 +838,10 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 		}
 	}
 	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more {
-		bottom: 6px;
+		bottom: -10px;
 	}
 	> .sf-ansi > .sf-ansi-more.tail {
-		top: 6px;
+		top: -10px;
 		.ico {
 			transform: none;
 		}
