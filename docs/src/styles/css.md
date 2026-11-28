@@ -676,7 +676,7 @@ without it sheets drop them as unknown properties.
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |
 | `-stencil-caret-animation` | `auto` `blink` `breathe` `steady` \| `caret(<on>, <off>, <fade>)` (times) | `auto` | yes | yes | Text caret blink in editable fields. |
-| `-stencil-vibrancy` | `none` `primary` `secondary` `tertiary` | `none` | yes | no | Text and inline SVG icons on glass take their color from it: the glass's processed backdrop under each pixel plus a bias, clamped (light −1, −0.55, −0.3; dark +0.95, +0.55, +0.3, by level), with only the ink's alpha kept. Glass is the element itself or an ancestor with a `backdrop-filter`; dark when its used `color-scheme` is dark or it matches `:-stencil-backdrop-dark`. The element holding the inline content decides for all of it. With no glass, under Reduce Transparency or under Increase Contrast, the ink keeps its own `color`. |
+| `-stencil-vibrancy` | `none` `primary` `secondary` `tertiary` | `none` | yes | no | Text and inline SVG icons on glass take their color from it: the glass's processed backdrop under each pixel plus a bias, clamped (light −1, −0.55, −0.3; dark +0.95, +0.55, +0.3, by level), with only the ink's alpha kept. Glass is the element itself or an ancestor with a `backdrop-filter`; dark when its used `color-scheme` is dark or it matches `:-stencil-backdrop-dark`. The element holding the inline content decides for all of it. With no glass or under Increase Contrast, the ink keeps its own `color`. |
 | `-stencil-shape` | `none` \| `shape-union(<smoothness>, round-rect(<x> <y> <w> <h> / <radius> [/ <exponent 2–8>])#)` | `none` | no | yes | Paints the background as a smooth union of rounded rectangles. |
 | `-stencil-progress` | `<number>` | `1` | no | yes | Drives `reveal` (0 hidden, 1 shown). Animate it with `@keyframes`. |
 | `-stencil-time` | `<time>` | `0s` | no | yes | A clock for particles and other native effects; animate it with `@keyframes`. |
@@ -893,8 +893,8 @@ with their parents. Anything else is an error that drops the block: `min-width`,
 (`width < 600px`), `prefers-color-scheme`, `orientation`, `hover`, `not`, `or`, comma lists and media types such as
 `print`. For light and dark, use `light-dark()` or the theme variables ([CSS variables](variables.md)).
 
-Tern does not honor the system's Reduce Motion setting: `@media (prefers-reduced-motion: reduce)` parses and never
-matches.
+Tern does not honor the system's Reduce Motion or Reduce Transparency settings:
+`@media (prefers-reduced-motion: reduce)` parses and never matches.
 
 ### `@layer`
 

@@ -5059,16 +5059,6 @@
 	}
 }
 
-/* Reduce Transparency (Android always): no blur frosts what scrolls under a pinned footer, so it
-   paints the card's face (a chat style's own face, more specific, stays) */
-@media (prefers-reduced-transparency: reduce) {
-	.sf-overlay[data-role^='omp.overlay.'] {
-		--ov-face: var(--pop-glass, var(--pop-bg));
-	}
-	.sf-overlay[data-role^='omp.overlay.']:where(.modal) {
-		--ov-face: var(--modal-bg);
-	}
-}
 @media (prefers-contrast: more) {
 	.sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 	.sf-col[data-role^='omp.overlay.'],

@@ -60,11 +60,8 @@ Use the current analytic refraction declaration from `crates/app/styles/glass.cs
 ```
 For a true joined bud/merge, pair it with `-stencil-shape: shape-union(...)` rather than resizing a displacement map. `engine-fx.md` gives the complete grammar, including living `color-field`, perimeter rims and snapshot capture/removal. Keep the rim (`-stencil-rim`, or `-stencil-shape-stroke` on the union) and separate content timing; ordinary box reveals can still use kit motion helpers.
 
-Every glass surface needs opaque and contrast variants. Kit routes the real preferences and supplies shared fallbacks; add product-specific treatment when overriding its materials. Gallery fallback pattern:
+Every glass surface needs a contrast variant. Kit routes Increase Contrast and supplies shared fallbacks; add product-specific treatment when overriding its materials. The apps do not honor Reduce Transparency: write no opaque variants. Fallback pattern:
 ```css
-@media (prefers-reduced-transparency: reduce) {
-  .glass.refract { backdrop-filter: none; background: var(--raise); }
-}
 @media (prefers-contrast: more) {
   .glass { border: 1px solid var(--t2); }
 }

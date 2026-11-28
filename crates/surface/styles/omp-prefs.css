@@ -333,13 +333,6 @@
 	}
 }
 
-/* Reduce Transparency (Android always): no blur frosts what scrolls under the pinned footer, so
-   it paints the sheet's face (a chat style's own face, more specific, stays) */
-@media (prefers-reduced-transparency: reduce) {
-	.sf-prefs .pf-editor > .sf-col {
-		--ov-face: var(--modal-bg);
-	}
-}
 /* a picker sheet is its own frame */
 .sf-prefs .pf-editor > .sf-picker {
 	width: min(720px, 100%);

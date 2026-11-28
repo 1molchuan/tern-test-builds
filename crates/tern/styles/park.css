@@ -788,21 +788,6 @@
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	.pk-away {
-		background: var(--panel);
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
-	.pk-hc.up .pk-c,
-	.pk-look {
-		background: var(--pop-bg);
-	}
-	.pk-look.on {
-		opacity: 1;
-	}
-}
-
 /* its face: name and time, the line under them, the plan, the block, the
    trail and the foot; each row a fixed height (view/park/hand.rs `height`
    adds them up) */

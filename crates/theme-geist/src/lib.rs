@@ -28,8 +28,7 @@ pub const SIDEBAR: Sheet = sheet!("sidebar.css", "../styles/sidebar.css");
 pub const DOC: Sheet = sheet!("doc.css", "../styles/doc.css");
 /// The command palette (`#pal`, `.cmdk`).
 pub const PALETTE: Sheet = sheet!("palette.css", "../styles/palette.css");
-/// The tokens under reduced transparency and more contrast; transparency
-/// applies only with the `reduce-transparency` feature.
+/// Glass arrivals and transient exits, and the tokens under more contrast.
 pub const MOTION: Sheet = sheet!("motion.css", "../styles/motion.css");
 
 /// Geist Glass.

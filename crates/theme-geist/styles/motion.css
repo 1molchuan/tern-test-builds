@@ -1,21 +1,3 @@
-/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops backdrop blur. The transparency block applies only with the reduce-transparency feature. */
-@media (prefers-reduced-transparency: reduce) {
-	:root {
-		--page: light-dark(#efefec, #08080a) !important;
-		--panel: light-dark(#fbfbfa, #0f0f12) !important;
-		--pop-glass: var(--pop-face) !important;
-		/* small glass loses its blur with every other (kit's base.css): its veil goes opaque */
-		--glass-veil: var(--pop-face) !important;
-		--modal-bg: var(--pop-face) !important;
-		--xp-bg: light-dark(#fcfcfb, #1d1d21) !important;
-		--topbar-bg: var(--page) !important;
-		--tile-a: light-dark(#fff, #1e1e22) !important;
-		--tile-b: light-dark(#fafbfe, #141417) !important;
-		--sheet-a: var(--card) !important;
-		--sheet-b: var(--card) !important;
-	}
-}
-
 /* glass arrives by ramping its material, not by fading the card: the card stays at opacity 1 while
    its face, frost and shadow build from nothing, and its content fades in over the first part of
    that (faceIn, on the card's children). Surfaces pair it with their own travel (cmdkMove,

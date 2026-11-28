@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 
 - Touch and hold presses in under your finger and springs back with a tap of haptics as its menu opens, on tabs, rows, cards, chat bubbles and buttons alike
 - The key row on phones shows all four arrow keys at a prompt too, in place of `|` and `~`
+- Bars, sheets and the chat composer are frosted on Android again instead of opaque
 
 ### Fixed
 

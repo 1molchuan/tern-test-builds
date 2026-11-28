@@ -780,13 +780,3 @@ body > .pop.closing {
 .kit-scroll-fade {
 	mask-image: linear-gradient(transparent, #000 18px, #000 calc(100% - 18px), transparent);
 }
-
-/* reduced transparency drops every backdrop blur (themes swap their translucent tokens); the block applies only with
-   the reduce-transparency feature */
-@media (prefers-reduced-transparency: reduce) {
-	*,
-	*::before,
-	*::after {
-		backdrop-filter: none !important;
-	}
-}

@@ -203,27 +203,6 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 	--modal-shadow: var(--modal-shadow-busy);
 }
 
-/* Reduce Transparency, on Android always (its host reports it: Cargo.toml): kit's base.css drops
-   every backdrop blur, so the glass goes opaque on the theme's own colors, or sheets, menus and
-   bars would show what scrolls under them unblurred. Geist's motion.css forces its own opaque
-   page, panel and popover with !important on :root; html.tn-themed outranks it, so the theme
-   keeps its colors */
-@media (prefers-reduced-transparency: reduce) {
-	html.tn-themed {
-		--page: var(--tn-page) !important;
-		--panel: var(--tv-bg) !important;
-		--pop-bg: var(--tn-pop) !important;
-		--pop-glass: var(--tn-pop);
-		--glass-veil: var(--tn-pop);
-		--modal-bg: var(--tn-pop);
-		&,
-		&[data-theme='dark'] {
-			--modal-filter: none;
-			--pop-filter: none;
-			--glass-tone: none;
-		}
-	}
-}
 @media (prefers-contrast: more) {
 	html.tn-themed {
 		--modal-bg: var(--tn-pop);

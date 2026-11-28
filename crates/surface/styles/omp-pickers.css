@@ -1507,13 +1507,6 @@
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
-/* Reduce Transparency (Android always): no blur frosts the rows under it, so it paints the
-   sheet's face (a full screen's panel and a chat style's own face, more specific, stay) */
-@media (prefers-reduced-transparency: reduce) {
-	.pk-sticky {
-		background: var(--modal-bg);
-	}
-}
 
 /* lead: icon, mark, dot */
 .pk-lead {
