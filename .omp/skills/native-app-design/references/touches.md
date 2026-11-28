@@ -218,11 +218,12 @@ Use `-stencil-text-effect: reveal|morph|numeric` for shaped-cluster motion witho
 
 | Frequency | Motion |
 |---|---|
-| 100+ a day (shortcuts, ⌘K open, j/k, typing) | none; keyboard-initiated changes never animate, except a short directional cue of where focus went (Tern's pane focus line) |
-| tens a day (hover, row selection, tab switch) | instant, or ≤100 ms tint |
+| 100+ a day (typing, j/k through a list, results filtering under a query) | none: what is typed shows at once and nothing waits on motion |
+| tens a day (hover, row selection, tab or scope switch) | instant, a ≤100 ms tint, or a selection that flows to its new place on an interruptible spring |
 | occasional (sheets, popovers, toasts, morphs) | the standard choreography above |
 | rare / first time (welcome, first push, finished review) | delight allowed, once |
 
+- **The input device never sets the budget.** A key and a click that do the same thing move the same way: frequency and latency decide, not whether a hand was on the keyboard. Motion that shows where something went (a focus line, a selection fill, a scope handing over) matters most when no pointer led the eye there. What keys do need is that motion never holds them up: it retargets mid-flight and no input waits for it to end.
 - **Polish order:** latency, then continuity (springs, velocity, interruption), then correct exits, then press states, then material response. Celebrations come last. Delight is "the sum of the consideration", not confetti. ([WWDC26 250](https://developer.apple.com/videos/play/wwdc2026/250/))
 - **Per view:** one materializing surface at a time, one looping indicator, one hero glass, one scroll-edge effect per pane.
 - **Expert speed skips novice UI:** a quick ⌃Tab or tab-MRU tap commits without showing the switcher, which appears only if the modifier is held ~150–200 ms `~`. A warm tooltip shows with no delay *and* no entrance animation. Don't put double-click on anything whose single click must feel instant.
