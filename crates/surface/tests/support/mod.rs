@@ -44,8 +44,6 @@ pub struct Pane {
 	pub cell:            Size,
 	/// Animation clock in milliseconds.
 	pub now:             f64,
-	/// The surface's reduced-motion preference.
-	pub still:           bool,
 	/// Thoughts stay open (Tern's "Expand thoughts").
 	pub thoughts:        bool,
 	/// Code without its own `wrap` wraps (Tern's "Wrap code").
@@ -138,7 +136,6 @@ impl Pane {
 			chat: Chat::Reader,
 			cell: Size::new(7.2, 17.0),
 			now: 0.0,
-			still: false,
 			thoughts: false,
 			wrap: false,
 			focused: true,
@@ -242,13 +239,6 @@ impl Pane {
 			.collect()
 	}
 
-	/// Reduces motion as Tern does: the surface's flag (`.sf-still`) and the
-	/// document's, whose engine holds the travel no sheet stops.
-	pub fn reduce_motion(&mut self) {
-		self.still = true;
-		self.app.ui.set_reduced_motion(true);
-	}
-
 	/// Syncs and fits the live surface (else the newest, closed); returns
 	/// whether the DOM changed.
 	pub fn sync(&mut self) -> bool {
@@ -260,7 +250,6 @@ impl Pane {
 		let env = Env {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
-			reduce_motion:     self.still,
 			// The sheets' own size: no zoom, so their px are window px.
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,

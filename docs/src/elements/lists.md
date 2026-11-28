@@ -243,8 +243,7 @@ Keys (arrows, Enter) are not handled by the list: they reach your block's
 Empty icon, value and hint parts carry `.sf-hidden`. The icon takes `--tc`,
 the tone color, when `data-tone` is set (`--t3` for `neutral`, `--accent-ink`
 on a selected row without a tone). The detail and value are `--t3`, a
-disabled row `--t4`. Under reduced motion the hover and selection tints
-fade in 150 ms at most.
+disabled row `--t4`.
 
 ```lua
 local ui = tern.ui
@@ -434,8 +433,7 @@ check while on.
 | rows with `detail` | The icon in a 32px tile (24px in `dense`), a medium-weight label over a muted line | Few weighty choices that need a sentence each |
 
 The menu fades and scales in from its trigger (`--out`, .2 s); marks pop in
-as they turn on. Under reduced motion the menu fades in without the scale
-and the marks show at once; a hidden pane (`.sf-paused`) plays none of it.
+as they turn on. A hidden pane (`.sf-paused`) plays none of it.
 
 **Children:** none (ignored).
 
@@ -688,8 +686,7 @@ title is on `--l2`. The pill is `--pop-bg` frosted glass with an `--l2` ring
 and a soft shadow, its 30px titles capsules; the open title is
 `--accent-ink` on the accent at 12%. Every menu is drawn and only the open
 one shows (`display: none` otherwise), 7px under the strip (10px under the
-pill), with the popover's arrival animation: a fade in place under reduced
-motion. A hidden pane (`.sf-paused`) plays neither it nor the transitions.
+pill), with the popover's arrival animation. A hidden pane (`.sf-paused`) plays neither it nor the transitions.
 
 ## `tabs`
 
@@ -746,8 +743,7 @@ item = <tab id>}`. `item` is the tab's `id` from `items`, not a node id.
 | Segmented strip | `.sf-tabs.seg` |
 
 The strip uses `--sans` at 12px; inactive tabs are `--t3`, hover adds `--l1`,
-the active underline is `--accent`, the hairline `--l2`. Under reduced motion
-the tints fade in 150 ms at most.
+the active underline is `--accent`, the hairline `--l2`.
 
 The segmented strip is 28px tall with 2px padding and 9px corners, on
 `--l1` with an `--l1` hairline ring. Each tab is 24px tall, `padding: 0 10px`,
@@ -953,8 +949,7 @@ the active pill on `--card` (`--raise` in dark) with a soft shadow. Links:
 0.28s. Counts are tabular 10.5px pills on `--chip-bg`, accent-tinted when
 active. The panel is a `--pop-bg` glass card with `--r-card` corners, entries
 236px wide in two columns with 32px icon tiles that turn accent on hover.
-Under reduced motion the panel fades in without the scale and the tints fade
-in 150 ms at most; a hidden pane (`.sf-paused`) plays none of it.
+A hidden pane (`.sf-paused`) plays none of its motion.
 
 ## `breadcrumb`
 
@@ -1101,8 +1096,8 @@ ones inside the menu once you send `open = true`), and on Enter navigate to
 Crumbs are `--t3`, the current one `--t1`; separators `--t4`. The hover pill
 and the cursor are `--l2` (`--l1` in `path`) with `--r-chip` corners and a
 0.97 press. The "…" chip is 28×22 on `--l1`, `--l2` while hovered or open.
-Labels cap at 220px. The press scale is off under reduced motion, and the
-transitions too in a hidden pane (`.sf-paused`).
+Labels cap at 220px. The press scale and the transitions are off in a hidden
+pane (`.sf-paused`).
 
 ## `pager`
 
@@ -1287,7 +1282,7 @@ Arrows and pills are 28px with `--r-ctl` corners; hover adds `--l1`, a
 press scales down at once and settles back. The current pill is
 `--accent-ink` on a 13% `--accent` tint with a 24% ring; disabled arrows
 are `--t4`. The more pill is `--accent-ink`, tinted 10% `--accent` on
-hover. Under reduced motion the tints fade in 150 ms at most.
+hover.
 
 ## `picker`
 
@@ -1407,8 +1402,7 @@ selectable list in your own layout use [`list`](#list).
   answer ⏎ and esc without drawing them. Omp's Console chat style draws the
   keys again as the TUI's key legend.
 - **Motion.** The sheet animates in, changed rows stagger in (up to 8 rows,
-  24ms apart), bar facts grow from zero on first show. Under reduced motion
-  a phone sheet lands at once, rows fade in place and bar facts show whole.
+  24ms apart), bar facts grow from zero on first show.
 
 **Build it:** `tern.ui.node("picker", props, preview_children)`. No dedicated
 builder.
@@ -1493,7 +1487,7 @@ builder.
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
+| `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
 | `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?, head?, icon?} }` | The action bar; `label` defaults to `id`. With no bar actions the bar hides. A `head` action is instead a 26px icon-only button in the head before its `esc` (`icon`, else the label's initial), label and keys as its tooltip; it is never the escape action. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include

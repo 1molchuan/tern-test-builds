@@ -4,9 +4,8 @@
 //! The node's element covers the layer and lets the pointer through; inside
 //! it an optional dim backdrop (`modal`: dims what is under it and takes the
 //! pointer) and the glass card (the design system's glass recipe with rim
-//! light, arriving with `popIn`; still under reduced motion). The card holds
-//! an optional title row (`head` spans) and the body, the slot the view
-//! draws the children into.
+//! light, arriving with `popIn`). The card holds an optional title row
+//! (`head` spans) and the body, the slot the view draws the children into.
 //!
 //! `anchor` places the card: `center` (default), `top` and `bottom` by CSS;
 //! `{node, side}` beside that node's element and `{caret}` at an editor's

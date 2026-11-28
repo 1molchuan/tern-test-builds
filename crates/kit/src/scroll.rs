@@ -155,20 +155,17 @@ impl Pan {
 
 	/// The finger lifted at `time`: the flick it leaves on `doc`'s clock
 	/// when it panned and still moved faster than `doc`'s
-	/// [`InputTuning::fling_min`](stencil_ui::InputTuning::fling_min), unless
-	/// motion is reduced.
+	/// [`InputTuning::fling_min`](stencil_ui::InputTuning::fling_min).
 	#[must_use]
 	pub fn lift(&self, doc: &Document, time: f64) -> Option<Flick> {
 		let tuning = &doc.host_config().tuning;
 		let fast = self.speed.length() >= f64::from(tuning.fling_min);
-		(self.panned && fast && time - self.last <= FLICK_REST_MS && !doc.reduced_motion).then_some(
-			Flick {
-				speed: self.speed,
-				last:  doc.now,
-				decay: f64::from(tuning.fling_decay),
-				stop:  f64::from(tuning.fling_stop),
-			},
-		)
+		(self.panned && fast && time - self.last <= FLICK_REST_MS).then_some(Flick {
+			speed: self.speed,
+			last:  doc.now,
+			decay: f64::from(tuning.fling_decay),
+			stop:  f64::from(tuning.fling_stop),
+		})
 	}
 }
 
@@ -207,11 +204,10 @@ impl Flick {
 }
 
 /// Whether views of `doc` rubber-band past their ends: the document allows
-/// it ([`HostPrefs::rubber_band`](stencil_ui::HostPrefs::rubber_band)) and
-/// motion is not reduced.
+/// it ([`HostPrefs::rubber_band`](stencil_ui::HostPrefs::rubber_band)).
 #[must_use]
 pub const fn bounces(doc: &Document) -> bool {
-	doc.host_config().prefs.rubber_band && !doc.reduced_motion
+	doc.host_config().prefs.rubber_band
 }
 
 #[cfg(test)]

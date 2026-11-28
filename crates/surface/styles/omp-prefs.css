@@ -200,9 +200,6 @@
 		opacity: 0;
 	}
 }
-.sf-still .sf-prefs .pf-caret {
-	animation: none;
-}
 
 /* status-line preview: the real status strip on a well */
 .sf-prefs .pf-preview {

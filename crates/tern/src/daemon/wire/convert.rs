@@ -375,20 +375,10 @@ impl TryFrom<pb::Theme> for Theme {
 
 impl From<SurfaceEnv> for pb::SurfaceEnv {
 	fn from(env: SurfaceEnv) -> Self {
-		let SurfaceEnv {
-			enabled,
-			dark,
-			reduce_motion,
-			hour12,
-			lenses,
-			complete,
-			fold_lines,
-			no_tray,
-		} = env;
+		let SurfaceEnv { enabled, dark, hour12, lenses, complete, fold_lines, no_tray } = env;
 		Self {
 			enabled,
 			dark,
-			reduce_motion,
 			lenses,
 			complete,
 			hour12,
@@ -405,7 +395,6 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 		let pb::SurfaceEnv {
 			enabled,
 			dark,
-			reduce_motion,
 			lenses,
 			complete,
 			hour12,
@@ -419,7 +408,7 @@ impl From<pb::SurfaceEnv> for SurfaceEnv {
 			// An older window sends no length: the default one.
 			NonZeroU32::new(fold_lines).or(NonZeroU32::new(profile::FOLD_OUTPUT_LINES))
 		};
-		Self { enabled, dark, reduce_motion, hour12, lenses, complete, fold_lines, no_tray }
+		Self { enabled, dark, hour12, lenses, complete, fold_lines, no_tray }
 	}
 }
 

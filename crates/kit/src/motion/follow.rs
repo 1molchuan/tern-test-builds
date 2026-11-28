@@ -91,8 +91,7 @@ impl Follow {
 	/// Drives a node's transform from document time (ms), requesting another
 	/// document wake while moving. Call again from the app's tick with its
 	/// current target. Owns only `transform`, never layout or other styles.
-	/// Reduced motion immediately adopts the target and clears velocity and
-	/// deformation. Removed nodes neither update styles nor request wakeups.
+	/// Removed nodes neither update styles nor request wakeups.
 	pub fn apply<A>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -108,14 +107,9 @@ impl Follow {
 			.last
 			.map_or_default(|last| ((now - last) / 1000.0).max(0.0));
 		self.last = Some(now);
-		if ui.reduced_motion {
-			self.state.snap(target);
-			self.tracker.reset();
-		} else {
-			self.tracker.add(now, target.x, target.y);
-			let velocity = self.tracker.velocity(now);
-			self.advance(target, velocity, dt);
-		}
+		self.tracker.add(now, target.x, target.y);
+		let velocity = self.tracker.velocity(now);
+		self.advance(target, velocity, dt);
 		let moving = !self.state.is_settled(target);
 		if moving {
 			ui.wake_at(now + 1000.0 / 120.0);
@@ -188,18 +182,5 @@ mod tests {
 		assert_eq!(squash.scale(DVec2::ZERO), DVec2::ONE);
 		assert_eq!(squash.scale(DVec2::new(0.0, 10000.0)), DVec2::new(1.15, 0.85));
 		assert_eq!(squash.scale(DVec2::new(10000.0, 0.0)), DVec2::new(0.85, 1.15));
-	}
-
-	#[test]
-	fn reduced_motion_reaches_target_without_residual_squash() {
-		let mut ui = Ui::<()>::new();
-		let node = ui.create(stencil_ui::Tag::Div);
-		let mut follow = Follow::new(FollowParams::default(), DVec2::ZERO);
-		follow.advance(DVec2::new(100.0, 0.0), DVec2::ZERO, 0.03);
-		ui.reduced_motion = true;
-		let s = follow.apply(&mut ui, node, DVec2::new(75.0, 15.0), SquashStretch::new(0.001));
-		assert_eq!(s.position, DVec2::new(75.0, 15.0));
-		assert_eq!(s.velocity, DVec2::ZERO);
-		assert_eq!(s.scale, DVec2::ONE);
 	}
 }

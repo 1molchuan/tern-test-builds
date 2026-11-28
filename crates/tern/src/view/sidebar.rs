@@ -16,8 +16,7 @@
 //! ⌥⌫ ends them sooner, so typing one leaves the column in), the host
 //! popover or a menu. Rail and studio, whose top bar is the column's head,
 //! keep a slim drag band at the top (`#tn-band`) for the window's traffic
-//! lights while it hides. The slide is CSS (`tabs.css`), so reduced motion
-//! makes it instant.
+//! lights while it hides. The slide is CSS (`tabs.css`).
 //!
 //! **Hide and show** ([`toggle`]: ⌘B, the palette's and the View menu's
 //! Hide/Show Sidebar): hiding turns auto-hide on and showing turns it off,

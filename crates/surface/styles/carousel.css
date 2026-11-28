@@ -359,13 +359,3 @@
 		}
 	}
 }
-
-/* reduced motion: the track cuts to the slide and does not follow the fingers */
-@media (prefers-reduced-motion: reduce) {
-	.sf-carousel .sf-carousel-track {
-		--sf-carousel-pull: 0;
-	}
-}
-.sf-still .sf-carousel .sf-carousel-track {
-	--sf-carousel-pull: 0;
-}

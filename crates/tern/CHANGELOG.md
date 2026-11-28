@@ -24,7 +24,6 @@ versions (`src/changelog.rs`).
 - **Refined look**: Tern's interface is set in the system's sans-serif font, with code and terminal output still monospaced. Corners are smooth continuous curves, and menus, pickers, dialogs and the palette float on clearer glass with a crisp edge and a softer, deeper shadow, no longer tinted by the accent. Small floating bars darken or lighten with what is under them
 - **Smoother motion**: panes, tabs, peek and Mission Control move on springs that continue from where they are when interrupted. Menus, dialogs, pickers and toasts animate out instead of vanishing, and switching between light and dark cross-fades
 - Clicking a tab switches to it at once; the tab strip only slides when you swipe
-- With Reduce Motion on, Tern fades between states instead of cutting or sliding
 - The bell's ripple and the old-tube power-off when a session closes are now off by default; turn them on in Settings › Appearance (Bell ripple, CRT power-off)
 - Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
 
@@ -102,6 +101,10 @@ versions (`src/changelog.rs`).
 - Holding a message in an agent chat previews that message where it was, whole and scrollable, instead of the turn's opening lines or its thinking
 - Tern on Android no longer crashes at launch on Android 12 and older
 - Links open and Share works on Android instead of saying "not supported on this platform"
+
+### Removed
+
+- The Reduce motion setting (Settings › Appearance); Tern no longer changes its motion for the system's Reduce Motion, and a value you set before is ignored
 
 ## 0.9.37
 

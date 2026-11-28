@@ -293,8 +293,8 @@ The same in TSX, as footnotes with the sources list:
 `fx = "shimmer"` sweeps one band of light across the span, as the [`shimmer`](motion.md#shimmer) kind does
 (`--sh-lo`, `--sh-hi`, `--sh-mid` set the three colors, defaulting to `--t3`, `--t1`, `--t2`). `fx = "pulse"`
 adds `.sf-fx-pulse` (opacity 1 → 0.45 → 1 over 1.6s). Both carry `.sf-fx-<fx>` and keep the document clock's
-phase across redraws. Under reduced motion (`.sf-still`) and while the pane is hidden (`.sf-paused`) they stop;
-a still shimmer shows its text in its own color.
+phase across redraws. While the pane is hidden (`.sf-paused`) they stop;
+a stopped shimmer shows its text in its own color.
 
 **Children:** none (ignored).
 
@@ -405,7 +405,7 @@ written; copied as HTML it is an `img` keeping its size.
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The Markdown source |
-| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out. Text that arrives while the pane shows the node types out at a steady pace (feature `pace`): 30 steps a second, each at least three characters and an eighth of what waits, so a burst catches up within about a second. A link's destination, a formula and a table row appear whole. It shows whole once `stream` turns off, under Reduce Motion, and when the node first draws with a restored screen |
+| `stream` | bool | `false` | The source is still arriving: the last block is provisional (`.streaming`), it may be an unclosed fence or list. Its last element draws at 86% opacity, and a trailing paragraph, heading or list item ends in a pulsing accent caret. A mermaid fence left open shows as code until it closes or `stream` turns off, so a half-written diagram is never laid out. Text that arrives while the pane shows the node types out at a steady pace (feature `pace`): 30 steps a second, each at least three characters and an eighth of what waits, so a burst catches up within about a second. A link's destination, a formula and a table row appear whole. It shows whole once `stream` turns off and when the node first draws with a restored screen |
 | `marks` | `Spans` | none | Spans drawn in place of their literal text wherever it occurs in prose. At each point the earliest match wins, the longest on a tie. omp uses it for chips, skills and mentions in a sent prompt |
 | `cwd` | string | the pane's | The folder a shell code block's Run runs in: `~` is the home, a relative path is under the pane's folder. Run reports a path that is no folder there (`Couldn't start: no folder …`) |
 | `run` | bool | `true` | `false`: shell code blocks offer no Run (text the program does not trust) |
@@ -641,8 +641,7 @@ In a card's field: Enter saves, ⇧Enter is a new line, Esc cancels.
 | The Comment bubble | `.sf-doc-bubble`, `.sf-doc-bubble.on`, `.sf-doc-bubble-comment` |
 
 Variables: `--sf-doc-ink` (the tint, `--ink-pen` else `--warn`), `--sf-doc-margin` (the margin's width, 240 px).
-Everything inside the node is inner and may change. Under Reduce Motion the caret does not blink and cards move
-without easing.
+Everything inside the node is inner and may change.
 
 ```lua
 local ui = tern.ui
@@ -912,7 +911,7 @@ Even a command that starts and ends between producer frames gets a trailer.
 Repainting or patching a row does not restart it. Explicit seek/reset epochs
 rebase trails; historical mounts do not animate ancient completions. Once the
 last final trail expires, a settled transcript returns to ordinary readable
-brightness. Reduced motion skips decay and keeps static active/inactive styling.
+brightness.
 Replay remains host-owned; this local visual decay never delays execution.
 
 **Variable notes.** Render only `row.annotations`, beside each scoped variable's
@@ -1041,11 +1040,11 @@ Producer preferences remain canonical; no local fake playback.
 `crates/term/tests/fixtures/tsp/shell.json` covers Raw/Pseudo, compact header,
 explicit replay inspector, split/hover, setter movement/rewind, uncompiled gaps,
 and fast completion/patch/settle/reset trails. Render light/dark at 360px and
-960px, with reduced motion too. Verify a single header line, no event counter,
+960px. Verify a single header line, no event counter,
 normal code click/drag copy, explicit chip/note and inspector-gutter activation,
 and no duplicated source LF spacing. Trail scenarios use UI clock offsets
-0/200/300/499/500ms: a patch must not restart decay, and historical mounts,
-reduced motion and explicit seeks must not replay ancient trails.
+0/200/300/499/500ms: a patch must not restart decay, and historical mounts
+and explicit seeks must not replay ancient trails.
 
 ## `diff`
 

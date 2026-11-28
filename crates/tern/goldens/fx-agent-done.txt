@@ -2,7 +2,6 @@
 # edge closes like an activity ring in --ok, holds and breathes out; its icon in the tab trades the
 # working pip for an --ok one that stays until the pane is seen. Under the glow (Carly's prompt) the
 # ring takes over from it once focus leaves; a turn ending in the focused pane only fades its glow.
-# Reduced motion leaves only the pip.
 ready
 split right
 feed "goldens/fixtures/prompt-native.txt"
@@ -33,9 +32,3 @@ surface-play "goldens/fixtures/agent-turn.jsonl" paced
 wait 800
 motion-at 400
 shot fx-agent-done-in-sight
-thaw
-reduce-motion on
-surface-play "goldens/fixtures/agent-turn.jsonl" paced
-key Meta+]
-wait 800
-shot fx-agent-done-reduced

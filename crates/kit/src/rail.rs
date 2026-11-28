@@ -491,12 +491,7 @@ impl Painted for Rail {
 			return;
 		}
 		let colors = Colors::of(cx.style);
-		// Reduce Motion: every look is reached at once.
-		let now = if cx.doc.reduced_motion {
-			f64::INFINITY
-		} else {
-			cx.now
-		};
+		let now = cx.now;
 		let scale = cx.scale.max(1.0);
 		let snap = |v: f32| (v * scale).round() / scale;
 		let solid = gfx::Paint::Solid;

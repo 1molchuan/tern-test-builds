@@ -421,16 +421,3 @@
 		transform: translateX(300%);
 	}
 }
-
-.sf-still .sf-attachment .att-bar.indeterminate > i {
-	animation: none;
-	width: 100%;
-	opacity: 0.5;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-attachment .att-bar.indeterminate > i {
-		animation: none;
-		width: 100%;
-		opacity: 0.5;
-	}
-}

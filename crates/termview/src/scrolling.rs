@@ -61,10 +61,10 @@ impl Grid {
 
 	/// Back to the live end as a finger's tap on the back pill goes: a
 	/// chat's view eases there (the wheel's glide, following output that
-	/// arrives on the way) unless motion is reduced or smooth scrolling is
-	/// off; elsewhere it jumps ([`Grid::scroll_to_end`]).
+	/// arrives on the way) unless smooth scrolling is off; elsewhere it
+	/// jumps ([`Grid::scroll_to_end`]).
 	pub fn glide_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
-		if !self.view.layout.segmented() || !self.options.smooth_scroll || ui.reduced_motion {
+		if !self.view.layout.segmented() || !self.options.smooth_scroll {
 			self.scroll_to_end(ui, term);
 			return;
 		}
@@ -227,8 +227,7 @@ impl Grid {
 	}
 
 	/// Glides the view to mark `index` of surface `key`'s block (a tick
-	/// pressed), or with `reply` to the reply after it, or jumps there
-	/// under Reduce Motion.
+	/// pressed), or with `reply` to the reply after it.
 	pub(super) fn glide_to<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -241,7 +240,7 @@ impl Grid {
 		let Some(to) = self.mark_scroll(key, index, reply) else {
 			return;
 		};
-		if ui.reduced_motion || !self.view.layout.segmented() || (to - self.view.scroll).abs() < 1.0 {
+		if !self.view.layout.segmented() || (to - self.view.scroll).abs() < 1.0 {
 			self.scroll_to(ui, term, to);
 			return;
 		}
@@ -322,7 +321,7 @@ impl Grid {
 			self.scrolling.motion.clear();
 			return;
 		}
-		let animate = self.options.smooth_scroll && !ui.reduced_motion;
+		let animate = self.options.smooth_scroll;
 		let end = self.tail();
 		if self.scrolling.wheel_end {
 			// Wheeled to the end: the end output moved on since is the goal,

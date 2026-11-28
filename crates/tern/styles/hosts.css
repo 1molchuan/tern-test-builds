@@ -259,12 +259,6 @@ html.lay-rail.tabs-h .tn-peers {
 			0 0 0 3px rgb(from var(--accent) r g b/14%);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tt.tn-pc,
-	.tt.tn-pc.odd {
-		animation: none;
-	}
-}
 
 /* ---------- popover */
 .tn-hp-back {
@@ -311,11 +305,6 @@ html.lay-rail.tabs-h .tn-peers {
 		background-color: transparent;
 		backdrop-filter: blur(0) saturate(100%);
 		transform: scale(0.97) translateY(-4px);
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.tn-hp {
-		animation: tnFaceIn 0.15s linear;
 	}
 }
 @media (prefers-contrast: more) {

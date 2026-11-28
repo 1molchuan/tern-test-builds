@@ -2223,19 +2223,6 @@
 		background-color: rgb(from var(--accent) r g b/18%);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.pf.sheet.stack .pf-doc {
-		&.pf-push,
-		&.pf-pop {
-			animation: pfFade 0.15s linear;
-		}
-	}
-}
-@keyframes pfFade {
-	from {
-		opacity: 0;
-	}
-}
 @keyframes pfPush {
 	from {
 		opacity: 0;

@@ -2084,11 +2084,6 @@ html.tn-phone {
 		backdrop-filter: blur(10px);
 		animation: fbFade 0.3s var(--out);
 	}
-	.fb-lift.reduce .fb-lift-scrim {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-		background: rgb(0 0 0 / 50%);
-	}
 	.fb-lift-pv {
 		position: relative;
 		flex: none;

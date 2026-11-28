@@ -83,11 +83,7 @@ fn canvas(code: &str) -> (Tern, u64) {
 
 	use crate::view::carly::{lua, tools::Outcome};
 
-	let settings = Settings {
-		shell: String::from("/bin/sh"),
-		reduce_motion: crate::settings::ReduceMotion::On,
-		..Settings::default()
-	};
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);

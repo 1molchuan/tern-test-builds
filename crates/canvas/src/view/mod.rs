@@ -1011,7 +1011,7 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let at = (Vec2::new(ev.x, ev.y) - origin).as_dvec2();
 	// Scrolling as the user likes it elsewhere in the window.
 	let scrolling = Scrolling {
-		smooth:  ui.host_config().prefs.smooth_scroll && !ui.reduced_motion,
+		smooth:  ui.host_config().prefs.smooth_scroll,
 		elastic: ui.host_config().prefs.rubber_band,
 	};
 	{

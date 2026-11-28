@@ -279,28 +279,6 @@ fn a_selection_holding_the_block_drags_all_its_blocks() {
 }
 
 #[test]
-fn reduced_motion_lands_at_once() {
-	let mut app = app(SIX);
-	app.ui.reduced_motion = true;
-	let mut clock = Clock(16.0);
-	let els = blocks(&mut app);
-	let before: Vec<Rect> = els.iter().map(|(el, _)| rect(&mut app, *el)).collect();
-	let p0 = pos_of(&mut app, 0);
-	let Vec2 { x: gx, y: gy } = grip_of(&mut app, &mut clock, p0);
-	pointer(&mut app, "down", gx, gy);
-	let mid = |r: Rect| r.y + r.h / 2.0;
-	let target = gy + f32::midpoint(mid(before[1]), mid(before[2])) - mid(before[0]);
-	let y = target;
-	pointer(&mut app, "move", gx, y);
-	frame(&mut app, clock.0);
-	// No easing: the gap is open on the same frame.
-	assert_eq!(shown_order(&mut app, &els)[..3], ["P1 one", "P2 two", "P0 zero"]);
-	pointer(&mut app, "up", gx, y);
-	assert!(app.md().chrome.handle.settle.is_none(), "nothing to settle");
-	assert_eq!(app.text(), "P1 one\n\nP2 two\n\nP0 zero\n\nP3 three\n\nP4 four\n\nP5 five\n");
-}
-
-#[test]
 fn the_grip_opens_the_block_menu_inside_the_pane() {
 	let mut app = app(SIX);
 	let mut clock = Clock(16.0);

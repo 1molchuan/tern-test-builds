@@ -331,7 +331,7 @@ Stencil adds native filter functions:
 | Function | Effect |
 | --- | --- |
 | `analytic-lens(<band>, <r> <g> <b> [, <pre-blur>])` | Refraction along the element's shape (its `-stencil-shape` when set) over an edge band `<band>` wide; `<r> <g> <b>` are signed per-channel displacement lengths, `<pre-blur>` a blur applied first. |
-| `ripple(<x> <y>, <amplitude>, <frequency>, <decay>, <speed>)` | A ripple from `<x> <y>`, driven by `-stencil-time` (none at 0): displacement length, angular frequency, exponential decay, wavefront speed in px/s. Off under reduced motion. |
+| `ripple(<x> <y>, <amplitude>, <frequency>, <decay>, <speed>)` | A ripple from `<x> <y>`, driven by `-stencil-time` (none at 0): displacement length, angular frequency, exponential decay, wavefront speed in px/s. |
 | `color-matrix(<20 numbers>)` | Four rows of five: an affine RGBA color matrix. |
 | `variable-blur(<sigma>, <image>)` | Blur up to `<sigma>`, scaled by the alpha of a gradient (or `url()`) mask over the box. |
 | `snapshot-warp(<progress>, <x> <y> <w> <h> [, <curvature>])` | Warps the element toward the target rectangle as `<progress>` goes 0→1 (curvature default 0.35). |
@@ -675,7 +675,7 @@ without it sheets drop them as unknown properties.
 
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |
-| `-stencil-caret-animation` | `auto` `blink` `breathe` `steady` \| `caret(<on>, <off>, <fade>)` (times) | `auto` | yes | yes | Text caret blink in editable fields. Reduced motion forces `steady`. |
+| `-stencil-caret-animation` | `auto` `blink` `breathe` `steady` \| `caret(<on>, <off>, <fade>)` (times) | `auto` | yes | yes | Text caret blink in editable fields. |
 | `-stencil-vibrancy` | `none` `primary` `secondary` `tertiary` | `none` | yes | no | Text and inline SVG icons on glass take their color from it: the glass's processed backdrop under each pixel plus a bias, clamped (light −1, −0.55, −0.3; dark +0.95, +0.55, +0.3, by level), with only the ink's alpha kept. Glass is the element itself or an ancestor with a `backdrop-filter`; dark when its used `color-scheme` is dark or it matches `:-stencil-backdrop-dark`. The element holding the inline content decides for all of it. With no glass, under Reduce Transparency or under Increase Contrast, the ink keeps its own `color`. |
 | `-stencil-shape` | `none` \| `shape-union(<smoothness>, round-rect(<x> <y> <w> <h> / <radius> [/ <exponent 2–8>])#)` | `none` | no | yes | Paints the background as a smooth union of rounded rectangles. |
 | `-stencil-progress` | `<number>` | `1` | no | yes | Drives `reveal` (0 hidden, 1 shown). Animate it with `@keyframes`. |
@@ -878,7 +878,7 @@ A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()
 ### `@media`
 
 ```css
-@media (max-width: 720px) and (prefers-reduced-motion: reduce) { … }
+@media (max-width: 720px) and (prefers-contrast: more) { … }
 ```
 
 | Feature | Values |
@@ -892,6 +892,9 @@ Features join with `and`; the words `screen`, `all` and `only` are allowed and i
 with their parents. Anything else is an error that drops the block: `min-width`, `min-height`, range syntax
 (`width < 600px`), `prefers-color-scheme`, `orientation`, `hover`, `not`, `or`, comma lists and media types such as
 `print`. For light and dark, use `light-dark()` or the theme variables ([CSS variables](variables.md)).
+
+Tern does not honor the system's Reduce Motion setting: `@media (prefers-reduced-motion: reduce)` parses and never
+matches.
 
 ### `@layer`
 
@@ -941,25 +944,6 @@ of values that cannot interpolate.
 or hold `url()` or a registered function without an identity, switch discretely. Background colors interpolate with
 their alpha in premultiplied sRGB, so a glass face can arrive from `transparent` at `opacity: 1`.
 
-Under Reduce Motion (`prefers-reduced-motion: reduce`) the engine makes motion gentler for every sheet, with no rules
-of yours:
-
-- A transition of a travel property (`transform`, `translate`, `scale`, `rotate`, `top`/`right`/`bottom`/`left`,
-  `width`/`height` and their `min-`/`max-` limits, margins, paddings, `flex-basis`, `gap`, `grid-template-rows` and
-  `grid-template-columns`, `clip-path`, `background-position`, `stroke-dasharray`, `stroke-dashoffset`,
-  `-stencil-shape`) does not run: the new value applies at once.
-- A `@keyframes` animation (and a Rust `animate()` one) holds each travel property on the keyframe it rests on: where
-  a finite animation ends, where an endless one starts.
-- Everything else (opacity, colors, `filter` and `backdrop-filter`, shadows, custom properties) still animates. A
-  finite transition or animation then lasts at most 150ms, and `spring()` easings lose their bounce. Endless
-  animations keep their pace.
-- Scroll-driven animations (`animation-timeline` other than `auto`) follow the user's own scrolling and are left as
-  authored.
-
-Use `@media (prefers-reduced-motion: reduce) { … }` only for what the engine cannot know, such as stopping a looping
-pulse. The caret already does. Rust code that picks its own reduced form calls `Document::animate_exact`, which plays
-its keyframes as given.
-
 ## Scoped sheets
 
 Sheets that a TSP program ships with its surface are confined to that surface. Plugin sheets are not scoped. In a
@@ -996,5 +980,3 @@ scoped sheet:
   work.
 - No `conic-gradient()`; `cursor` takes no `url()`; `clip-path` takes only `inset()`.
 - `::-webkit-scrollbar` only hides the scrollbar; `::selection` only takes colors.
-- An endless animation keeps running under reduced motion; stop it with the media query. The engine already reduces
-  transitions and one-off animations ([Transitions and animations](#transitions-and-animations)).

@@ -18,8 +18,8 @@
 //!   stays until the next lands, and one that does not parse is skipped. Its
 //!   box comes from the root tag ([`root_size`]), complete before any content,
 //!   so the layout holds still. The shapes each drawing adds are drawn on one
-//!   after another at the stream's pace ([`pen`]); a figure first seen
-//!   finished, or any under reduced motion, shows whole at once.
+//!   after another at the stream's pace ([`pen`]); a figure first seen finished
+//!   shows whole at once.
 //! - A figure's state outlives the DOM rebuilt on each append: it is kept per
 //!   markdown view root and fence position.
 //! - No answer leaves a figure blank for good: a drawing still in preparation
@@ -537,10 +537,7 @@ impl Painted for FigurePaint {
 			cx.request_frame_at(due);
 		}
 		let State { shown, pen, flying, .. } = &mut *st;
-		let reveal = pen
-			.as_mut()
-			.filter(|_| !cx.doc.reduced_motion)
-			.and_then(|pen| pen.at(cx.now));
+		let reveal = pen.as_mut().and_then(|pen| pen.at(cx.now));
 		if flying.is_some() || reveal.is_some() {
 			cx.request_frame();
 		}

@@ -1012,8 +1012,7 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 }
 
 /// Runs `change`, then glides the cards of block `id` it moved (`only`:
-/// just that one) from where they were (none under reduced motion);
-/// returns what `change` returns.
+/// just that one) from where they were; returns what `change` returns.
 pub(super) fn glide<R>(
 	app: &mut Tern,
 	id: u64,
@@ -1072,8 +1071,7 @@ impl Flight {
 }
 
 /// Runs `change`, then has the cards of block `id` that `flight` carries
-/// travel from where they were to where `change` left them on its spring;
-/// none under reduced motion.
+/// travel from where they were to where `change` left them on its spring.
 pub(super) fn fly(app: &mut Tern, id: u64, flight: Flight, change: impl FnOnce(&mut Tern)) {
 	let Some(root) = app.stage.board(id).map(|v| v.root) else {
 		change(app);

@@ -37,8 +37,7 @@ use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
 pub use theme::{
-	ComposerText, Contrast, CursorSettings, Density, DiffLayout, Headings, Material, ReduceMotion,
-	ThemePref,
+	ComposerText, Contrast, CursorSettings, Density, DiffLayout, Headings, Material, ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -355,8 +354,8 @@ pub struct Settings {
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
 	pub middle_paste:            MiddlePaste,
-	/// Eased mouse-wheel steps in terminals, editors and lists; off or under
-	/// reduced motion, scrolling is immediate and terminals use whole rows.
+	/// Eased mouse-wheel steps in terminals, editors and lists; off,
+	/// scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool,
 	/// Scrolling rubber-bands past the ends (terminal grids, file blocks,
 	/// editors, lists); off, it stops dead there.
@@ -375,8 +374,6 @@ pub struct Settings {
 	pub pointer_shape:           PointerShape,
 	/// When terminals show their scrollbar: while scrolling, always or never.
 	pub scrollbar:               Scrollbar,
-	/// Whether motion is reduced: following the system, always, or never.
-	pub reduce_motion:           ReduceMotion,
 	/// A bell also ripples the terminal out of its cursor (off: the edge
 	/// flash alone).
 	pub bell_ripple:             bool,
@@ -1034,7 +1031,6 @@ impl Default for Settings {
 			cursor:                  CursorSettings::default(),
 			pointer_shape:           PointerShape::default(),
 			scrollbar:               Scrollbar::default(),
-			reduce_motion:           ReduceMotion::System,
 			bell_ripple:             false,
 			crt_power_off:           false,
 			link_click:              LinkClick::default(),

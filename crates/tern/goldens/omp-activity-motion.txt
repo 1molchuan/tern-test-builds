@@ -1,4 +1,4 @@
-# Activity line motion (Reader): idle with the plan's todo; a turn starting, held 60 ms and 200 ms in (the spinner pops first, then the timer and the hairline, then the intent resolves from blur in place; the todo holds still; tok/s fades into the bar); the timer's changed digit rolling up; a new intent blur-replacing the old, 20 ms in (the old resolving away) and 60 ms in (the new resolving in); the todo advancing, 25 ms and 80 ms in (its item blur-replacing, 3/4 rolling, the ring filling on a spring); the turn ending 30 ms in (the working row fading with a little blur and scale, the todo in place), then at rest; the plan going: the line fading 30 ms in, then, its fade over and its room given up in one step, the transcript gliding down 60 ms in (on transforms alone; held by thawing until the exit's timer fires), then gone; a turn without a plan: the line gliding open 150 ms in, then at rest; that turn ending under reduced motion: the line goes at once, no ghost or glide.
+# Activity line motion (Reader): idle with the plan's todo; a turn starting, held 60 ms and 200 ms in (the spinner pops first, then the timer and the hairline, then the intent resolves from blur in place; the todo holds still; tok/s fades into the bar); the timer's changed digit rolling up; a new intent blur-replacing the old, 20 ms in (the old resolving away) and 60 ms in (the new resolving in); the todo advancing, 25 ms and 80 ms in (its item blur-replacing, 3/4 rolling, the ring filling on a spring); the turn ending 30 ms in (the working row fading with a little blur and scale, the todo in place), then at rest; the plan going: the line fading 30 ms in, then, its fade over and its room given up in one step, the transcript gliding down 60 ms in (on transforms alone; held by thawing until the exit's timer fires), then gone; a turn without a plan: the line gliding open 150 ms in, then at rest.
 ready
 surface-play "goldens/fixtures/omp-activity-motion.jsonl" until 1
 wait 700
@@ -56,7 +56,3 @@ shot omp-activity-motion-open-150
 thaw
 wait 700
 shot omp-activity-motion-open
-reduce-motion on
-freeze-anims
-surface-play "goldens/fixtures/omp-activity-motion.jsonl" from 7 until 8
-shot omp-activity-motion-reduced

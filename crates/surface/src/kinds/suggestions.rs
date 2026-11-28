@@ -7,7 +7,7 @@
 //! `cards` (a two-column grid of
 //! small cards, the text over a muted `detail`). A click sends `activate`
 //! with the item id; the program sends the text. Items arrive staggered and
-//! lift under the pointer, neither under reduced motion.
+//! lift under the pointer.
 //!
 //! DOM: `div.sf-suggestions(role=list)[data-variant] >
 //! div.sf-sug(role=listitem; data-item, --i) > span.sf-sug-ic (svg) +

@@ -532,8 +532,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 }
 
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
-/// until now: all of it, unless it streams in a shown pane without Reduce
-/// Motion and types out ([`Typing`]).
+/// until now: all of it, unless it streams in a shown pane and types out
+/// ([`Typing`]).
 fn typed<A: HasUi>(
 	cx: &mut Cx<'_, A>,
 	node: &Node,
@@ -544,7 +544,7 @@ fn typed<A: HasUi>(
 	pass: Pass,
 ) -> usize {
 	let id = node.id();
-	if !stream || cx.env.reduce_motion || !cx.env.visible {
+	if !stream || !cx.env.visible {
 		cx.st.clocks.typing.remove(id);
 		return source.len();
 	}

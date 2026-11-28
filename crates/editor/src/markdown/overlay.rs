@@ -6,7 +6,7 @@
 //!
 //! The caret takes the host's caret style ([`MarkdownEditor::set_cursor`]):
 //! its shape (a block or underline as wide as the character after it), its
-//! blink, and, while the editor has focus and motion is not reduced, a
+//! blink, and, while the editor has focus, a
 //! glide to each new place with `stencil_kit::caret`'s trails and pulses
 //! drawn under it, all in the column's px. A gap cursor (between blocks
 //! where no text is) is a short horizontal line; a selected node gets a
@@ -354,9 +354,9 @@ fn next_width<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, caret: gfx::Rect) -> 
 }
 
 /// The caret style as it applies now: still (no glide or effects) unless
-/// the editor has focus and motion is not reduced.
+/// the editor has focus.
 fn caret_style<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> CursorStyle {
-	if ui.focused() == Some(ed.editor.root()) && !ui.reduced_motion {
+	if ui.focused() == Some(ed.editor.root()) {
 		ed.cursor
 	} else {
 		ed.cursor.still()
@@ -364,8 +364,8 @@ fn caret_style<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> CursorStyle {
 }
 
 /// Feeds the caret's glide and effects its cell `caret` (column px; `None`:
-/// no caret shows): a new place it glides to while the editor has focus
-/// and motion is not reduced, else (or its head unchanged since the last
+/// no caret shows): a new place it glides to while the editor has focus,
+/// else (or its head unchanged since the last
 /// place: a re-layout) it jumps there.
 fn follow_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, caret: Option<gfx::Rect>) {
 	let Some(cell) = caret else {
@@ -424,7 +424,6 @@ pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) {
 	let blinking = focused
 		&& ed.editor.editable()
 		&& (sel.cursor().is_some() || sel.is_gap())
-		&& !ui.reduced_motion
 		&& ed.cursor.blink;
 	let (hidden, wake) = stencil_code::cursor::blink(ed.cursor, blinking, ed.epoch, now);
 	if let Some(at) = wake {

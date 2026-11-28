@@ -1002,13 +1002,3 @@
 		transform: scale(0.85);
 	}
 }
-.sf-still .sf-text[data-role='omp.app.live.dot'] {
-	animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-role^='omp.setup.'],
-	.sf-text[data-role='omp.app.live.dot'] {
-		animation: none;
-	}
-}

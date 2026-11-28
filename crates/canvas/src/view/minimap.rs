@@ -5,8 +5,8 @@
 //! layout hides it. Hosts keep the choice ([`CanvasEvent::Minimap`],
 //! [`super::CanvasView::set_minimap`]).
 //!
-//! A press outside the view's rectangle glides the view there (a jump under
-//! reduced motion) and a drag from it keeps the view's center under the
+//! A press outside the view's rectangle glides the view there and a drag
+//! from it keeps the view's center under the
 //! pointer; a press inside grabs the rectangle and a drag moves it with the
 //! pointer. Either way the view's center stays within half a view of the
 //! content (tldraw's bounds). The fit holds still from the press until the
@@ -327,7 +327,6 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			ev.keep_focus();
 			inner.sync_size(ui);
 			let size = DVec2::from(ui.box_size(node).as_dsize());
-			let reduced = ui.reduced_motion;
 			let mut st = inner.state.borrow_mut();
 			let st = &mut *st;
 			let view = st.editor.camera().visible(st.editor.view());
@@ -339,7 +338,7 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			let (grab, glide) = press(map, content, view, at);
 			st.minimap.drag = Some(Drag { id: ev.pointer.id, map, grab, from: at, moved: false });
 			if let Some(center) = glide {
-				st.editor.center_on(center, reduced, ev.time);
+				st.editor.center_on(center, false, ev.time);
 			}
 		},
 		EventKind::PointerMove => {

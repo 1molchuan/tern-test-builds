@@ -57,12 +57,6 @@ html:is(.tn-phone, .tn-touch) {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .tp-press.tp-btn:active {
-		transform: none;
-	}
-}
-
 /* ---------- the kit's desktop components on a touch screen (html.tn-touch:
    phone and tablet): rows a finger takes at iOS sizes, no keycaps, no
    scrollbars. One layer here rather than per surface. */

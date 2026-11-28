@@ -321,7 +321,7 @@ html.tn-w-git .tn-head .tn-git {
 /* focus handoff (stage.rs hand_off_focus): the stripe leaving (.was) drains toward the pane taking focus while
    that pane's fills in from the near side; go-l/go-r is the way focus moved sideways, go-c a move up or down (both
    stripes from their middles). Every focus move hands it off, keyboard ones too: the stripe travelling the way
-   focus went is what tells you where it landed, so it keeps its .26s (stage.rs HANDOFF_MS); Reduce Motion skips it */
+   focus went is what tells you where it landed, so it keeps its .26s (stage.rs HANDOFF_MS) */
 .tn-pane {
 	&.go-r > :is(.tn-head, .tn-body)::before {
 		transform-origin: 0 0;
@@ -366,8 +366,7 @@ html.tn-w-git .tn-head .tn-git {
 
 /* bell: a soft --ink-pen edge flash; with the bell ripple setting on (`bell_ripple`, off by default) a terminal also
    ripples out of its cursor's cell (stage.rs `ripple` writes the center as --tn-rx/--tn-ry and takes it away with the
-   class). Files dropped onto a terminal ripple it once from the drop, smaller. Reduced motion keeps the flash,
-   standing still. */
+   class). Files dropped onto a terminal ripple it once from the drop, smaller. */
 .tn-pane.bell .tn-body::after {
 	content: '';
 	position: absolute;
@@ -511,7 +510,7 @@ html.tn-w-git .tn-head .tn-git {
 
 /* a pane filling the stage (`Tab::zoomed`, stage.rs `zoomed`): a hairline of --accent rims its edge, and a soft comet of
    the same color laps it every 6s, so the zoom reads even where the pane's header is hidden. It fades in with the zoom
-   and stands still in an inactive window; reduced motion keeps the rim only. */
+   and stands still in an inactive window. */
 .tn-zoomring {
 	position: absolute;
 	inset: 0;
@@ -576,16 +575,11 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tn-zoomring::after {
-		display: none;
-	}
-}
 
 /* a program said it finished (session.rs `Pane::turns`, stage.rs `finish`) where the user wasn't looking (never the
    focused pane of the focused window): its edge closes like an activity ring, --ok light drawing round the body in .8s
    on --out behind a bright head, then the closed ring holds and breathes out by 1.5s (stage.rs `FINISH_MS`). Its icon
-   in the tab keeps an --ok pip until the pane is seen (deck.css `.tn-st`); reduced motion leaves only the pip. */
+   in the tab keeps an --ok pip until the pane is seen (deck.css `.tn-st`). */
 .tn-pane.finished .tn-glow {
 	--tn-done-tail: rgb(from var(--ok) r g b/55%);
 	--tn-done-head: color-mix(in oklab, var(--ok), white 35%);
@@ -630,18 +624,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	.tn-pane.bell .tn-body::after {
-		animation: none;
-	}
-	.tn-body:is(.rip-bell, .rip-drop) {
-		filter: none;
-		animation: none;
-	}
-	.tn-glow :is(.tn-glow-ring, .tn-glow-band) {
-		animation: none;
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-glow {
 		.tn-glow-bloom {
@@ -655,7 +637,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 
 /* a pane whose output is recorded (view/record.rs): the agent glow's edge light in red, --bad into a deeper (light) or
    brighter (dark) red and back, over an agent's glow and a finished turn's ring, so the pane reads as on air in every
-   window showing it; paused or full, the light dims and stands. Reduced motion keeps it still; more contrast drops the
+   window showing it; paused or full, the light dims and stands. More contrast drops the
    bloom as for the agent glow. The phone keeps its edge dark (attention.css) and shows the pill alone. */
 .tn-pane.recording .tn-glow {
 	--tn-rec-hi: light-dark(
@@ -823,16 +805,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		transform: none;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tn-pane.recording .tn-glow :is(.tn-glow-ring, .tn-glow-band) {
-		animation: none;
-	}
-	.tn-rec {
-		.tn-rec-dot {
-			animation: none;
-		}
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-rec {
 		box-shadow:
@@ -970,14 +942,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	to {
 		opacity: 0;
 		background-image: perimeter-gradient(10px, 1, var(--tn-secure-stops));
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.tn-secure {
-		transform: none;
-		:is(.tn-secure-ring, .tn-secure-band) {
-			animation: none;
-		}
 	}
 }
 @media (prefers-contrast: more) {

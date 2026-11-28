@@ -20,8 +20,8 @@
 //! ([`STAGGER_MS`]), column by column: each flies back up from its place in
 //! the pile and turns over as it lands ([`turn::draw`]); then the plans and
 //! trails fill in (`park.css`, under `.deal`). Putting the hand away flies them
-//! back together in half the time. Reduced motion, and scenarios opening it at
-//! rest, show it dealt.
+//! back together in half the time. Scenarios opening it at rest show it
+//! dealt.
 //!
 //! **Keys.** Every arrow moves the selection while there is another card
 //! that way round: ↓↑ go to the next and the previous card, down each
@@ -472,12 +472,11 @@ pub(super) fn mount(app: &mut Tern) {
 // ------------------------------------------------------------ opening
 
 /// Opens the hand on the first card at the left; `deal` flies the cards out of
-/// the pile, else it stands dealt at once (reduced motion, scenarios).
+/// the pile, else it stands dealt at once (scenarios).
 pub(super) fn open(app: &mut Tern, deal: bool) {
 	if peek::is_open(app) {
 		peek::show(app, peek::Level::Closed);
 	}
-	let deal = deal && !app.ui.reduced_motion;
 	let hand = &mut app.park.hand;
 	hand.open = true;
 	hand.dealt = false;
@@ -560,8 +559,7 @@ pub(super) fn close(app: &mut Tern) {
 	}
 	app.park.hand.open = false;
 	look(app, None);
-	let fly = !app.ui.reduced_motion;
-	start(app, fly);
+	start(app, true);
 	stage::focus_grid(app);
 }
 

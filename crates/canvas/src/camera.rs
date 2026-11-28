@@ -130,7 +130,7 @@ const STEPS: [f64; 10] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0, 16.0];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Scrolling {
 	/// Mouse-wheel notches glide in ([`WheelScroll`], as scroll containers'
-	/// do); off (or under reduced motion) each one lands at once.
+	/// do); off, each one lands at once.
 	pub smooth:  bool,
 	/// Drags, flings and trackpad scrolls stretch past the [`Room`]'s limits
 	/// and spring back; off, they stop there.

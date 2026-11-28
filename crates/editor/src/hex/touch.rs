@@ -8,7 +8,7 @@
 //! ```
 //!
 //! — runs of all-zero rows fold into one row a tap opens (a height
-//! spring, instant under reduced motion), and a tapped byte tints with
+//! spring), and a tapped byte tints with
 //! its ASCII cell and raises the inspector docked above the pill: the byte
 //! read as hex, char, u8, i8, u16 and u32 (little-endian), with Copy.
 //!
@@ -595,28 +595,21 @@ impl HexView {
 			}
 			if !was_open {
 				ui.set_attr(card, "hidden", false);
-				if ui.reduced_motion {
-					// A fade (the styles' transition) in place of the rise.
-					ui.remove_class(card, "on");
-					ui.flush();
-					ui.add_class(card, "on");
-				} else {
-					ui.add_class(card, "on");
-					if let Some(mut run) = t.card.run.take() {
-						run.cancel(ui);
-					}
-					t.card.run = Some(SpringAnimation::snappy().run(
-						ui,
-						card,
-						Fill::None,
-						|x, _, _| {
-							Keys::new()
-								.set(P::Transform, format!("translateY({:.2}px)", 24.0 * (1.0 - x)))
-								.set(P::Opacity, format!("{:.3}", x.clamp(0.0, 1.0)))
-						},
-						SpringCallbacks::default(),
-					));
+				ui.add_class(card, "on");
+				if let Some(mut run) = t.card.run.take() {
+					run.cancel(ui);
 				}
+				t.card.run = Some(SpringAnimation::snappy().run(
+					ui,
+					card,
+					Fill::None,
+					|x, _, _| {
+						Keys::new()
+							.set(P::Transform, format!("translateY({:.2}px)", 24.0 * (1.0 - x)))
+							.set(P::Opacity, format!("{:.3}", x.clamp(0.0, 1.0)))
+					},
+					SpringCallbacks::default(),
+				));
 			}
 		} else {
 			self.sel = (self.sel.1, self.sel.1);
@@ -922,12 +915,10 @@ fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			},
 			Hit::Fold(run) => {
 				t.open.insert(run.start);
-				if !ui.reduced_motion {
-					let now = ui.now;
-					t.now = now;
-					t.opening = Some((run, now));
-					ui.wake_at(now);
-				}
+				let now = ui.now;
+				t.now = now;
+				t.opening = Some((run, now));
+				ui.wake_at(now);
 				t.dirty = true;
 				view.touch_layout(ui);
 				false

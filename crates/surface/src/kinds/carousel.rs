@@ -17,8 +17,8 @@
 //! span.sf-carousel-nav > button.sf-carousel-step.prev/.next] +
 //! div.sf-carousel-dots > button.sf-carousel-dot* + div.sf-carousel-strip >
 //! button.sf-carousel-thumb*`. The variant's sheet shows its parts. The
-//! track slides by `--sf-carousel-i` (a transition, cut under reduced motion);
-//! `h` sets the slides' height (`--sf-carousel-h`).
+//! track slides by `--sf-carousel-i` (a transition); `h` sets the slides'
+//! height (`--sf-carousel-h`).
 //!
 //! Navigation is local and immediate: the arrows, the caption row's buttons,
 //! a dot, a thumbnail, a click on the peeking slide or a horizontal

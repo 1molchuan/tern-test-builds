@@ -464,7 +464,7 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 pub(super) fn land(app: &mut Tern) {
 	let shown = current(app).is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
 	sync(app);
-	let Some(badge) = current(app).filter(|_| !app.ui.reduced_motion) else {
+	let Some(badge) = current(app) else {
 		return;
 	};
 	let sway = TimingFunction::CubicBezier(0.37, 0.0, 0.63, 1.0);

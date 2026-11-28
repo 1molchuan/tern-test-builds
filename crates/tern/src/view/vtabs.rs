@@ -41,7 +41,7 @@
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
-//! one on `transform` and `opacity` (none under reduced motion).
+//! one on `transform` and `opacity`.
 //!
 //! The list re-lays out with motion: when filtering, folding or tabs
 //! coming and going change it,
@@ -531,12 +531,8 @@ enum Part {
 }
 
 /// Lifts the rows that go as the list changes to `next` onto the ghost
-/// layer, at their last places (`was`, viewport px), where they fade out;
-/// none under reduced motion.
+/// layer, at their last places (`was`, viewport px), where they fade out.
 fn lift(app: &mut Tern, next: &Shown, was: &HashMap<Part, Rect>) {
-	if app.ui.reduced_motion {
-		return;
-	}
 	let layer = app.vtabs.ghosts;
 	let origin = app.ui.rect(layer);
 	// The ghosts are placed in the layer's px, at the frame's zoom.
@@ -1027,9 +1023,6 @@ pub fn toggle(app: &mut Tern) {
 	let tabs = app.session.settings.tabs.toggled();
 	app.session.set_tab_orientation(tabs);
 	app.render();
-	if app.ui.reduced_motion {
-		return;
-	}
 	let mut delay = 0.0;
 	for (tab, node) in tab_nodes(app) {
 		let to = app.ui.rect(node);

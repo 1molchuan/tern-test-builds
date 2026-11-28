@@ -1,15 +1,6 @@
 /* Settings on the phone (html.tn-phone): the prompt segment editor (view/prefs/segments.rs),
    scheduled jobs (view/prefs/carly.rs) and database colors (view/prefs/databases.rs). */
 
-@keyframes tn-sd-flash {
-	from {
-		background-color: rgb(from var(--accent) r g b/22%);
-	}
-	to {
-		background-color: transparent;
-	}
-}
-
 html.tn-phone {
 	/* ---------- prompt segments: one column, the preview and the side choice pinned on top */
 	.tn-sd {
@@ -115,9 +106,6 @@ html.tn-phone {
 			}
 			&.open {
 				background-color: rgb(from var(--accent) r g b/9%);
-			}
-			&.flash {
-				animation: tn-sd-flash 0.15s linear;
 			}
 			&.lifted {
 				scale: 1.02;

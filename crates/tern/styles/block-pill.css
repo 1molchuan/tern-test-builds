@@ -213,18 +213,3 @@ html.tn-phone {
 		transform: none;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .bp-cap.bp-bud {
-		animation: bpFade 0.2s var(--ease) both;
-	}
-}
-
-@keyframes bpFade {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 1;
-	}
-}

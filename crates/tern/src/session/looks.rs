@@ -30,16 +30,15 @@ impl Session {
 		self.looks.surfaces
 	}
 
-	/// Follows the window's appearance and Reduce Motion for program
-	/// surfaces, with the surface settings: every screen (and the daemons')
-	/// answers `hello` with them, and programs with an open surface get
-	/// `theme`/`motion` events when they flip, and a `features` event when
-	/// the agents tray is turned on or off.
-	pub fn set_surface_view(&mut self, dark: bool, reduce_motion: bool) {
+	/// Follows the window's appearance for program surfaces, with the
+	/// surface settings: every screen (and the daemons') answers `hello`
+	/// with them, and programs with an open surface get a `theme` event
+	/// when the appearance flips, and a `features` event when the agents
+	/// tray is turned on or off.
+	pub fn set_surface_view(&mut self, dark: bool) {
 		let env = stencil_term::SurfaceEnv {
 			enabled: self.settings.native_surfaces,
 			dark,
-			reduce_motion,
 			hour12: self.looks.surfaces.hour12,
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
@@ -79,10 +78,6 @@ impl Session {
 				// Dropped by the screen unless a program listens.
 				if env.dark != was.dark {
 					screen.surface_event(&serde_json::json!({"ev": "theme", "dark": env.dark}));
-				}
-				if env.reduce_motion != was.reduce_motion {
-					screen
-						.surface_event(&serde_json::json!({"ev": "motion", "reduce": env.reduce_motion}));
 				}
 				if tells && env.no_tray != was.no_tray {
 					let features = screen.surface_features();

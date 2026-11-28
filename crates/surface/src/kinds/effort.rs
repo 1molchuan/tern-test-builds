@@ -7,8 +7,7 @@
 //! Any other level (`auto` before it resolves) is a dashed empty ring.
 //!
 //! Level changes sweep the arc and cross-fade the fire (CSS transitions);
-//! the first show sweeps from empty. Reduced motion, `.sf-still` and
-//! `.sf-paused` hold the fire still.
+//! the first show sweeps from empty. `.sf-paused` holds the fire still.
 //!
 //! DOM: `span.sf-effort[data-level](role=meter) > svg.sf-eff >
 //! [defs > linearGradient#fire, path.crown, circle.track, circle.arc,
@@ -157,7 +156,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if p.str("aria").is_none() {
 		cx.ui.set_attr(m.el, "aria-label", "Thinking effort");
 	}
-	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), cx.env.reduce_motion);
+	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), false);
 	if cx.env.phone {
 		// After layout the glyph sits in its chip: [`fit`] hooks the pull-down.
 		m.fit = Some(FitWhen::default());

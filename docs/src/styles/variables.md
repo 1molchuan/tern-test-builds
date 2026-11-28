@@ -196,9 +196,6 @@ surface opened with `font: "sans"` (class `sf-sans`, see [Surfaces](../protocol/
 `400 13px/18px var(--sans)` instead, with identifiers in tabular figures and only code in `--mono`; there, set a font only on what you
 deliberately set apart from the UI face.
 
-Under `prefers-reduced-motion: reduce`, the kit sets every animation and transition duration to `0s`. Easing
-variables keep their values.
-
 ## Syntax highlight tokens
 
 Defined on `:root` in `highlight.css`. Highlighted code (the `code`, `diff` and `md` kinds)
@@ -509,7 +506,7 @@ so you can read them in a rule for that kind. All are **internal**.
 | `--chart-c` | `chart` | The series color from its `token` (default `var(--accent)`). |
 | `--v`, `--x`, `--at` | `chart` bars and heatmap cells | A bar's height (0–1), a bar's or column's index, a month label's column. |
 | `--pf-room` | `prefs` menus | Room for an open menu, in px. |
-| `--sf-spindle` | spinners | `still` holds the spinner's resting frame. `.sf-still`, `.sf-paused`, `.sf-covered` and reduced motion set it. |
+| `--sf-spindle` | spinners | `still` holds the spinner's resting frame. `.sf-paused` and `.sf-covered` set it. |
 | `--spelling-error-color` | `.sf-t-typo` (read) | Color of the misspelling dots (fallback `#ff3b30`). |
 
 ## Examples

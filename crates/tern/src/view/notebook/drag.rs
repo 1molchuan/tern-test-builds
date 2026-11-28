@@ -12,8 +12,7 @@
 //! neighbours slide aside to open the slot it would land in (on snappy, the
 //! CSS transition of `.nb-cells.reordering`). On release the neighbours are
 //! already where the move puts them; the cell settles into its slot on
-//! smooth, with a light impact. Under reduced motion the phone drags as the
-//! desktop does (no lift, the line).
+//! smooth, with a light impact.
 
 use std::collections::HashMap;
 
@@ -95,7 +94,6 @@ pub fn down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 	ev.stop();
 	ev.prevent();
 	let on_phone = phone::on(app);
-	let slide = on_phone && !app.ui.reduced_motion;
 	let list_y = app.stage.notebook(id).map(|v| v.list);
 	let list_y = list_y.map_or(0.0, |list| app.ui.rect(list).y);
 	let Some(view) = app.stage.notebook_mut(id) else {
@@ -118,7 +116,7 @@ pub fn down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 		shift: ev.mods.shift,
 		pointer: Vec2::new(ev.x, ev.y),
 		scroll: AutoScroll::default(),
-		slide: slide.then(|| Slide {
+		slide: on_phone.then(|| Slide {
 			y0:      ev.y - list_y,
 			slots:   Vec::new(),
 			room:    0.0,

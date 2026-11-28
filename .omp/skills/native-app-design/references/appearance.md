@@ -64,7 +64,7 @@ Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and s
 
 ## 8. Switching
 
-- **Never animate a theme flip per node.** Either switch instantly or run the one deliberate whole-window snapshot cross-fade, `stencil_effects::screen::play_then(&mut ui, ScreenTransition::Fade(ms), |app| …)` (Tern 260 ms; the old frame is gone by 60%; reduced motion caps at 150 ms). Don't add root classes whose descendant rules flip on every theme change (`html.no-anim *`): they restyle every node twice. An inherited `color-scheme`/`color` change already restyles only the nodes whose values read `light-dark()`. This is Stencil policy; no OS Auto-switch delay was measured here.
+- **Never animate a theme flip per node.** Either switch instantly or run the one deliberate whole-window snapshot cross-fade, `stencil_effects::screen::play_then(&mut ui, ScreenTransition::Fade(ms), |app| …)` (Tern 260 ms; the old frame is gone by 60%). Don't add root classes whose descendant rules flip on every theme change (`html.no-anim *`): they restyle every node twice. An inherited `color-scheme`/`color` change already restyles only the nodes whose values read `light-dark()`. This is Stencil policy; no OS Auto-switch delay was measured here.
 - **Identical metrics in both themes:** no per-theme padding, size or blur-radius changes, so a switch never reflows.
 - **Follow the system.** The HIG warns against app-specific appearance settings. A content-creation surface may keep its authored colors inside dark chrome (the Pages model).
 

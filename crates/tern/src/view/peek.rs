@@ -21,9 +21,9 @@
 //! ride a smooth one ([`ARRIVE`], going back on the quicker [`LEAVE`]),
 //! retargeted from where the view stands and how fast it moves, so a key
 //! pressed mid-way turns it around without a jump; every motion runs on
-//! the document clock and stops ticking once it rests. Reduced motion lands
-//! at once under a short fade. Arrows move the selection to the nearest card
-//! that way ([`nearest`]). ⏎ or a click opens it: a strip card its tab, a
+//! the document clock and stops ticking once it rests. Arrows move the
+//! selection to the nearest card that way ([`nearest`]). ⏎ or a click
+//! opens it: a strip card its tab, a
 //! Mission Control block its session and tab with that block focused. The stage
 //! zooms from the card into place (FLIP: it starts with the card's tab or
 //! block on the card's rect and eases to its own). Esc closes. With
@@ -82,9 +82,6 @@ const ARRIVE_MS: f64 = 420.0;
 const ARRIVE: (f64, f64) = (0.4, 0.0);
 /// Going back toward the terminal: about half the arrival.
 const LEAVE: (f64, f64) = (0.24, 0.0);
-/// Reduced motion: the overlay (or the terminal it gives back) fades in
-/// over this long (ms) instead of traveling.
-const REDUCED_FADE_MS: f64 = 150.0;
 /// `--out`.
 const OUT: TimingFunction = TimingFunction::CubicBezier(0.16, 1.0, 0.3, 1.0);
 /// Inset of the strip and the grid from the panel's edges (px).
@@ -624,18 +621,12 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 			if level == Level::Closed {
 				open_views(app);
 			}
-			if !app.ui.reduced_motion {
-				app.peek.motion = Motion::Held;
-			}
+			app.peek.motion = Motion::Held;
 		},
 		ScrollPhase::Changed => {
 			let Some((from, way)) = app.peek.gesture else {
 				return;
 			};
-			// Reduced motion: no follow, the release decides.
-			if app.ui.reduced_motion {
-				return;
-			}
 			let pos = position(from, way, ev.progress);
 			app.peek.pos = pos;
 			app.peek.motion = Motion::Held;
@@ -674,29 +665,8 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 
 /// Opens `to` (or back to it) from wherever the view is; `spring`: settle
 /// on the released gesture's spring instead of a key's ([`ARRIVE`],
-/// [`LEAVE`]). Under reduced motion the window's last frame dissolves into
-/// the new level ([`dissolve`]).
+/// [`LEAVE`]).
 pub fn go(app: &mut Tern, to: Level, spring: bool) {
-	if app.ui.reduced_motion && app.peek.level != to {
-		dissolve(app, move |app| shift(app, to, spring));
-	} else {
-		shift(app, to, spring);
-	}
-}
-
-/// Fewer and gentler: the window as it shows now cross-fades into what
-/// `change` makes of it ([`stencil_effects::screen::play_then`] over
-/// [`REDUCED_FADE_MS`]), so nothing travels and nothing fades through blank.
-fn dissolve(app: &mut Tern, change: impl FnOnce(&mut Tern) + 'static) {
-	stencil_effects::screen::play_then(
-		&mut app.ui,
-		stencil_effects::screen::ScreenTransition::Fade(REDUCED_FADE_MS),
-		change,
-	);
-}
-
-/// [`go`] in this frame.
-fn shift(app: &mut Tern, to: Level, spring: bool) {
 	let from = app.peek.level;
 	if from == Level::Closed && to != Level::Closed {
 		open_views(app);
@@ -711,29 +681,24 @@ fn shift(app: &mut Tern, to: Level, spring: bool) {
 		app.ui.focus(app.peek.root);
 	}
 	let now = app.ui.now;
-	let reduced = app.ui.reduced_motion;
-	app.peek.motion = if reduced {
-		app.peek.pos = to.at();
-		Motion::Still
-	} else {
-		// From where the view stands, at the speed it moves: a key pressed
-		// during a motion turns it around without a jump.
-		let v = match app.peek.motion {
-			Motion::Spring { spring, .. } => spring.v,
-			_ => 0.0,
-		};
-		let params = if spring {
-			SpringParams { k: STIFFNESS, c: DAMPING }
-		} else {
-			let (d, bounce) = if to.at() < app.peek.pos {
-				LEAVE
-			} else {
-				ARRIVE
-			};
-			SpringParams::from_duration(d, bounce)
-		};
-		Motion::Spring { spring: Spring { x: f64::from(app.peek.pos), v }, last: now, params }
+	// From where the view stands, at the speed it moves: a key pressed
+	// during a motion turns it around without a jump.
+	let v = match app.peek.motion {
+		Motion::Spring { spring, .. } => spring.v,
+		_ => 0.0,
 	};
+	let params = if spring {
+		SpringParams { k: STIFFNESS, c: DAMPING }
+	} else {
+		let (d, bounce) = if to.at() < app.peek.pos {
+			LEAVE
+		} else {
+			ARRIVE
+		};
+		SpringParams::from_duration(d, bounce)
+	};
+	app.peek.motion =
+		Motion::Spring { spring: Spring { x: f64::from(app.peek.pos), v }, last: now, params };
 	apply(app);
 	if to == Level::Closed && app.peek.pos == 0.0 {
 		closed(app);
@@ -766,7 +731,7 @@ pub fn toggle_mission(app: &mut Tern) {
 
 /// Opens `level` at rest, without motion (scenarios).
 pub fn show(app: &mut Tern, level: Level) {
-	shift(app, level, false);
+	go(app, level, false);
 	app.peek.pos = level.at();
 	app.peek.motion = Motion::Still;
 	apply(app);
@@ -778,13 +743,6 @@ pub fn show(app: &mut Tern, level: Level) {
 /// Activates tab `index` from its strip card's `thumb`: the stage zooms
 /// from the thumbnail into its own rect while the overlay fades.
 fn activate(app: &mut Tern, index: usize, thumb: NodeId) {
-	if app.ui.reduced_motion {
-		dissolve(app, move |app| {
-			app.session.select_tab(index);
-			zoom_in(app, Rect::default(), crate::layout::FULL);
-		});
-		return;
-	}
 	let card = app.ui.rect(thumb);
 	app.session.select_tab(index);
 	zoom_in(app, card, crate::layout::FULL);
@@ -797,13 +755,6 @@ fn open_block(app: &mut Tern, at: usize) {
 	let Some((pane, thumb)) = app.peek.blocks.get(at).map(|b| (b.pane, b.thumb)) else {
 		return;
 	};
-	if app.ui.reduced_motion {
-		dissolve(app, move |app| {
-			app.session.focus(pane);
-			zoom_in(app, Rect::default(), crate::layout::FULL);
-		});
-		return;
-	}
 	let card = app.ui.rect(thumb);
 	app.session.focus(pane);
 	let stage = app.peek.geometry.stage;
@@ -833,7 +784,7 @@ fn zoom_in(app: &mut Tern, card: Rect, place: Rect) {
 	let panel = app.ui.rect(app.regions.panel);
 	app.peek.level = Level::Closed;
 	app.render();
-	if app.ui.reduced_motion || panel.w <= 0.0 || place.w <= 0.0 {
+	if panel.w <= 0.0 || place.w <= 0.0 {
 		app.peek.pos = 0.0;
 		app.peek.motion = Motion::Still;
 		apply(app);

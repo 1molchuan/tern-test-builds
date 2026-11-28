@@ -1271,15 +1271,6 @@
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	#carly.tn-carly {
-		.cy-sphere::before,
-		.cy-horizon {
-			animation: none;
-		}
-	}
-}
-
 /* On the phone her pill is the shared floating foot bar (phone.css `--ph-bar-*`), lifted clear of the home
    indicator. Its words and symbols are vibrant (the placeholder, a question she is working on and the
    resting microphone secondary); what has its own color (the recording microphone, the Siri ticks, the

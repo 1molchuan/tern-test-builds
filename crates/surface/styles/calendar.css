@@ -441,16 +441,7 @@
 	}
 }
 
-/* ---------- reduced motion: a pressed day does not sink; in a hidden pane nothing eases or arrives */
-.sf-still,
-.sf-paused {
-	.sf-calendar,
-	.sf-date {
-		.sf-cal-day:active .n {
-			transform: none;
-		}
-	}
-}
+/* ---------- a hidden pane: nothing eases or arrives, a pressed day does not sink */
 .sf-paused {
 	.sf-calendar,
 	.sf-date {
@@ -461,16 +452,11 @@
 		.sf-cal-day .n {
 			transition: none;
 		}
-		.sf-date-pop {
-			animation: none;
-		}
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-calendar,
-	.sf-date {
 		.sf-cal-day:active .n {
 			transform: none;
+		}
+		.sf-date-pop {
+			animation: none;
 		}
 	}
 }

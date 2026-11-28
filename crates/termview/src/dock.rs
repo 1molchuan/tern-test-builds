@@ -188,13 +188,13 @@ impl Grid {
 
 	/// Ends the blocks `docked.under` px under the dock's top edge, draws
 	/// the scroll edge on them (its rows easing to their new height, at once
-	/// for a first dock or under Reduce Motion), and places the scrollbar's
-	/// track and the back pill for dock `docked`.
+	/// for a first dock), and places the scrollbar's track and the back pill
+	/// for dock `docked`.
 	pub(super) fn dock_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
 		let Docked { h: dock, under, docking, .. } = docked;
 		let bottom = format!("calc({}px + var(--tv-py, 0px))", dock - under);
 		ui.style(self.surfaces.blocks_el).text(P::Bottom, &bottom);
-		let at_once = ui.reduced_motion || self.dock.docked.is_none();
+		let at_once = self.dock.docked.is_none();
 		self.dock.rise.toward(docked.rows(), ui.now, at_once);
 		self.edge_styles(ui, docked);
 		// The scrollbar's track ends above a flush dock; the empty value

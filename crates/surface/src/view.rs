@@ -357,9 +357,6 @@ pub struct Env<'a, A: 'static> {
 	pub surfaces:          &'a Surfaces,
 	/// Dark theme.
 	pub dark:              bool,
-	/// Reduce Motion (Tern's setting or the system's): static spinners and
-	/// no shimmer; timers still tick.
-	pub reduce_motion:     bool,
 	/// The terminal's font size (px): the text at `--sf-fs`, on the
 	/// terminal's cell.
 	pub font:              f32,
@@ -1452,7 +1449,7 @@ pub struct Host {
 	/// [`Env::visible`] at the last sync. Out of sight, a host lays the view
 	/// out only for a picture of it (a thumbnail, a parked pane's face), so
 	/// what comes to the dock or leaves it does so at once
-	/// ([`State::motionless`]).
+	/// ([`State::out_of_sight`]).
 	visible:            bool,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
 	pub(crate) listens: bool,
@@ -1852,11 +1849,10 @@ struct Drawn {
 	doc:     u64,
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
-	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
-	/// [`Env::window_focused`], [`Env::sized_headings`],
-	/// [`Env::fold_unfocused`], [`Env::attach`], [`Env::draft_editor`] and
-	/// [`Env::settings_window`].
-	flags:   [bool; 9],
+	/// [`Env::visible`], [`Env::focused`], [`Env::window_focused`],
+	/// [`Env::sized_headings`], [`Env::fold_unfocused`], [`Env::attach`],
+	/// [`Env::draft_editor`] and [`Env::settings_window`].
+	flags:   [bool; 8],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -1867,9 +1863,8 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 9] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 8] {
 		[
-			env.reduce_motion,
 			env.visible,
 			env.focused,
 			env.window_focused,
@@ -1896,7 +1891,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 9],
+			flags:   [false; 8],
 			caption: String::new(),
 			place:   Placed::default(),
 			tags:    Tagged::default(),

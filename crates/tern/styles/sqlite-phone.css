@@ -626,18 +626,3 @@ html.tn-phone {
 		opacity: 1;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .tn-sql .sqp-in {
-		animation: sqpFade 0.15s linear both;
-	}
-}
-
-@keyframes sqpFade {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 1;
-	}
-}

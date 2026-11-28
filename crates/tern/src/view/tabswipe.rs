@@ -14,16 +14,13 @@
 //! the stage out, switches through the keys' command and lets the tab
 //! arrive from the side the fingers pulled it in from; `Canceled` springs
 //! back. A swipe begun while the last one still slides out lands that one
-//! first, so quick swipes step a tab each. With reduced motion nothing
-//! follows: only the chip shows, and the window's last frame dissolves into
-//! the new tab ([`dissolve`]). A discrete three-finger swipe (a lone
-//! `Ended`) switches directly (in Tiles on the carousel, from rest). In Tiles
-//! the stage's carousel takes the switch over: on release the tab slides on
-//! out from where the fingers left it as the next comes in beside it
+//! first, so quick swipes step a tab each. A discrete three-finger swipe (a
+//! lone `Ended`) switches directly (in Tiles on the carousel, from rest). In
+//! Tiles the stage's carousel takes the switch over: on release the tab slides
+//! on out from where the fingers left it as the next comes in beside it
 //! ([`super::stage::carry`]), with no slide-out or arrival of its own. Two
 //! fingers stay a git block's back / forward.
 
-use stencil_effects::screen::{self, ScreenTransition};
 use stencil_kit::gesture::{SwipeFollow, SwipeReach, SwipeStep};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -127,15 +124,13 @@ impl Way {
 #[derive(Clone, Copy, Debug)]
 struct Swipe {
 	/// Where it goes.
-	way:    Way,
+	way:   Way,
 	/// The tab it began on: once another shows, the swipe switches nothing.
-	from:   u64,
-	/// The stage follows the fingers (not under reduced motion).
-	follow: bool,
+	from:  u64,
 	/// The stage moved with the fingers, so a cancel springs it back.
-	moved:  bool,
+	moved: bool,
 	/// How far it moved (px).
-	x:      f32,
+	x:     f32,
 }
 
 /// Mounts the chip into the panel and listens for swipes over the window
@@ -211,17 +206,13 @@ fn swipe(app: &mut Tern, ev: &mut Event) {
 			if ev.progress >= 1.0 && can(app, way) {
 				ev.prevent();
 				let from = app.session.tab().map_or_default(|t| t.id);
-				let s = Swipe { way, from, follow: false, moved: false, x: 0.0 };
-				if app.ui.reduced_motion {
-					dissolve(app, s);
-				} else {
-					// In Tiles the carousel brings the tab in, from rest.
-					if super::stage::slides(app) {
-						super::stage::carry(app, 0.0);
-					}
-					if switch(app, s) {
-						arrive(app, way);
-					}
+				let s = Swipe { way, from, moved: false, x: 0.0 };
+				// In Tiles the carousel brings the tab in, from rest.
+				if super::stage::slides(app) {
+					super::stage::carry(app, 0.0);
+				}
+				if switch(app, s) {
+					arrive(app, way);
 				}
 			}
 		},
@@ -259,9 +250,8 @@ fn begin(app: &mut Tern, way: Way) {
 	};
 	let icon = deck::Deck::of(s, tab);
 	let title = icon.beside(s.tab_title(tab));
-	let follow = !app.ui.reduced_motion;
 	// The tab coming in shows beside the stage as it follows the fingers.
-	let thumb = follow.then(|| app.thumbs.painter(tab.id)).flatten();
+	let thumb = app.thumbs.painter(tab.id);
 	let stage = app.stage.root();
 	clear_stage(app);
 	let (area, panel) = (app.ui.rect(stage), app.ui.rect(app.regions.panel));
@@ -293,7 +283,7 @@ fn begin(app: &mut Tern, way: Way) {
 	ui.style(chip).set(P::Opacity, 0.0);
 	app.tabswipe
 		.swipe
-		.claim(Swipe { way, from, follow, moved: false, x: 0.0 });
+		.claim(Swipe { way, from, moved: false, x: 0.0 });
 }
 
 /// Moves the stage and the chip as far as claimed swipe `s` reached.
@@ -310,17 +300,15 @@ fn follow(app: &mut Tern, s: Swipe, reach: SwipeReach) {
 		.set(P::Opacity, shown)
 		.set(P::Transform, TransformFn::translate_x(-sign * CHIP_PX * (1.0 - shown)));
 	ui.toggle_class(root, "ready", reach.commits);
-	if s.follow {
-		// Rubber-banded: the stage lags the fingers more as it goes.
-		let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
-		ui.style(stage)
-			.set(P::Transform, TransformFn::translate_x(x));
-		// The tab coming in rides a stage's width behind it.
-		let w = ui.box_size(root).w;
-		ui.style(still)
-			.set(P::Transform, TransformFn::translate_x(x - sign * w));
-		app.tabswipe.swipe.claim(Swipe { moved: true, x, ..s });
-	}
+	// Rubber-banded: the stage lags the fingers more as it goes.
+	let x = sign * FOLLOW_PX * p.mul_add(-0.35, 1.0) * p;
+	ui.style(stage)
+		.set(P::Transform, TransformFn::translate_x(x));
+	// The tab coming in rides a stage's width behind it.
+	let w = ui.box_size(root).w;
+	ui.style(still)
+		.set(P::Transform, TransformFn::translate_x(x - sign * w));
+	app.tabswipe.swipe.claim(Swipe { moved: true, x, ..s });
 }
 
 /// The fingers lifted swipe `s` past the threshold: slides the stage out,
@@ -328,10 +316,6 @@ fn follow(app: &mut Tern, s: Swipe, reach: SwipeReach) {
 /// slides on from where the fingers left the stage.
 fn commit(app: &mut Tern, s: Swipe) {
 	hide_chip(app);
-	if !s.follow {
-		dissolve(app, s);
-		return;
-	}
 	if super::stage::slides(app) {
 		clear_stage(app);
 		super::stage::carry(app, s.x);
@@ -378,20 +362,6 @@ fn land(app: &mut Tern) {
 	}
 }
 
-/// Switches for swipe `s` under reduced motion (nothing followed the
-/// fingers): the window's last frame dissolves into the new tab
-/// ([`stencil_effects::screen::play_then`], a short fade), never through
-/// blank.
-fn dissolve(app: &mut Tern, s: Swipe) {
-	screen::play_then(
-		&mut app.ui,
-		ScreenTransition::Fade(screen::REDUCED_FADE_MS),
-		move |app: &mut Tern| {
-			switch(app, s);
-		},
-	);
-}
-
 /// Runs swipe `s`'s command unless another tab than the one it began on
 /// shows by now; returns whether it ran.
 fn switch(app: &mut Tern, s: Swipe) -> bool {
@@ -403,10 +373,10 @@ fn switch(app: &mut Tern, s: Swipe) -> bool {
 }
 
 /// Lets the tab just shown arrive from the side `way` brings it in from
-/// (nothing with reduced motion, nor in Tiles, whose carousel brings it);
-/// [`arrived`] drops the class.
+/// (nothing in Tiles, whose carousel brings it); [`arrived`] drops the
+/// class.
 fn arrive(app: &mut Tern, way: Way) {
-	if app.ui.reduced_motion || super::stage::slides(app) {
+	if super::stage::slides(app) {
 		return;
 	}
 	let stage = app.stage.root();

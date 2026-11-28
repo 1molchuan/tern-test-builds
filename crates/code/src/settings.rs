@@ -83,7 +83,7 @@ impl CodeView {
 	}
 
 	/// Sets the host's caret style: its shape, blink, glide and the trails
-	/// and pulses the primary caret leaves (focused, motion not reduced).
+	/// and pulses the primary caret leaves (focused).
 	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
 		if style != self.carets.cursor {
 			self.carets.cursor = style;

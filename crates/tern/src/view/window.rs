@@ -955,27 +955,18 @@ impl Doc for Tern {
 		self.wakes.woken = Some(woken);
 	}
 
-	/// Tern's theme and motion settings pick over the system's. Only the
-	/// system appearance and motion feed the views, so only their changes
-	/// re-render; the others reach the document's media queries alone. The
-	/// color scheme stays the document's: the render applies the wanted one
-	/// with the theme's tokens, in one pass behind its cross-fade
+	/// Tern's theme setting picks over the system's, and its motion is never
+	/// reduced. Only the system appearance feeds the views, so only its
+	/// change re-renders; the others reach the document's media queries
+	/// alone. The color scheme stays the document's: the render applies the
+	/// wanted one with the theme's tokens, in one pass behind its cross-fade
 	/// (`Tern::apply_theme`).
 	fn preferences(&mut self, system: Preferences) -> Preferences {
-		if (self.dark, self.system_motion) != (system.dark, system.reduce_motion) {
+		if self.dark != system.dark {
 			self.dark = system.dark;
-			self.system_motion = system.reduce_motion;
 			self.render();
 		}
-		Preferences {
-			dark: self.ui.preferences().dark,
-			reduce_motion: self
-				.session
-				.settings
-				.reduce_motion
-				.applies(system.reduce_motion),
-			..system
-		}
+		Preferences { dark: self.ui.preferences().dark, reduce_motion: false, ..system }
 	}
 
 	/// Drains tagged wake producers and shared consumers without redrawing grids

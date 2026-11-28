@@ -713,26 +713,14 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 	assert_eq!(reply["cols"], 120);
 	assert_eq!(reply["cell"], json!({"w": 8, "h": 17}));
 	assert_eq!(reply["dark"], true);
-	assert_eq!(reply["reduceMotion"], false);
 	assert_eq!(reply["hour12"], true);
 	assert_eq!(reply["apc"], 65_536);
 	assert_eq!(reply["credits"], 2);
 	assert_eq!(
 		reply["features"],
 		json!([
-			"blobs",
-			"settle",
-			"adopt",
-			"dock",
-			"reduce-motion",
-			"aside",
-			"scroll",
-			"styles",
-			"flow",
-			"font",
-			"pace",
-			"tray",
-			"annotate"
+			"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace",
+			"tray", "annotate"
 		])
 	);
 	let kinds = reply["kinds"].as_array().expect("the kinds");

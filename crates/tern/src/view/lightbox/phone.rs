@@ -22,7 +22,7 @@
 //!
 //! Haptics: a selection tick on Diagram | Source, Fit, 100%, Spin and the
 //! model's Source; a light impact when a pinch reaches the end of the zoom
-//! range; a rigid one on Reset. Reduced motion: fades of 150 ms, no Spin.
+//! range; a rigid one on Reset.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -171,10 +171,6 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><span ref=copy>"Copy"</span></button>
 			</div>
 		);
-		// Reduced motion: the model doesn't turn on its own.
-		if ui.reduced_motion {
-			ui.set_attr(f.spin, "hidden", "");
-		}
 		chrome.copy = f.copy;
 		chrome.tools = Some((f.spin, f.src));
 		if hint {

@@ -227,8 +227,7 @@ impl Level {
 		} else {
 			RUNGS[heat.min(RUNGS.len() - 1)]
 		};
-		let still = ui.reduced_motion;
-		effort::paint(ui, self.ring, &mut self.glyph, rung, still);
+		effort::paint(ui, self.ring, &mut self.glyph, rung, false);
 		ui.set_attr(self.track, "aria-valuenow", at.to_string());
 		ui.set_attr(self.track, "aria-valuetext", name.to_owned());
 	}

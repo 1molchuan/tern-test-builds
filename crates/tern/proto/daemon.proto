@@ -154,8 +154,8 @@ message SurfaceEnv {
   bool enabled = 1;
   // The appearance is dark.
   bool dark = 2;
-  // Reduce Motion is on.
-  bool reduce_motion = 3;
+  // 3: the window's Reduce Motion flag, retired: windows no longer send it.
+  reserved 3;
   // Show recognized commands' output as native blocks.
   bool lenses = 4;
   // The window shows native completion: shells start with

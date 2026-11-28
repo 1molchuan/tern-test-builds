@@ -334,7 +334,7 @@ impl Camera {
 		self.pinch = None;
 	}
 
-	/// Jumps to `pose` (reduced motion, tests).
+	/// Jumps to `pose`.
 	pub const fn jump(&mut self, pose: Pose, fit: bool) {
 		self.stop();
 		self.pose = pose;
@@ -401,7 +401,7 @@ impl Camera {
 	/// positive turns toward the user and zooms out) zooms about `anchor`,
 	/// compounding from the zoom in flight so a quick spin adds up. Fit is a
 	/// detent: travel that would carry the zoom across it stops there.
-	pub fn wheel_zoom(&mut self, dy: f32, anchor: Vec2, instant: bool) {
+	pub fn wheel_zoom(&mut self, dy: f32, anchor: Vec2) {
 		let from = self.target_zoom();
 		let fit = self.fit_k() / self.unit;
 		let mut to = from * (-dy * NOTCH_ZOOM).exp();
@@ -414,22 +414,22 @@ impl Camera {
 		if self.flight.is_none() && (k / self.pose.k - 1.0).abs() <= EPS {
 			return;
 		}
-		self.zoom_to(to, anchor, instant);
+		self.zoom_to(to, anchor, false);
 	}
 
 	/// The toggle of smart magnify, double-click and `f`: from Fit (or any
 	/// zoom below 100%) to 100% at `anchor`; from 100% or above back to Fit.
 	/// An image already at 100% when fitted toggles with 200%.
-	pub fn toggle(&mut self, anchor: Vec2, instant: bool) {
+	pub fn toggle(&mut self, anchor: Vec2) {
 		let close = if self.fit_k() >= self.unit * (1.0 - EPS) {
 			2.0
 		} else {
 			1.0
 		};
 		if self.target_zoom() < close * (1.0 - EPS) {
-			self.zoom_to(close, anchor, instant);
+			self.zoom_to(close, anchor, false);
 		} else {
-			self.fit(instant);
+			self.fit(false);
 		}
 	}
 
@@ -568,15 +568,15 @@ impl Camera {
 
 	/// The drag ended with the pointer moving at `velocity` (CSS px/s):
 	/// flings on, or settles when past an edge.
-	pub fn drag_end(&mut self, velocity: Vec2, instant: bool) {
+	pub fn drag_end(&mut self, velocity: Vec2) {
 		if self.drag.take().is_none() {
 			return;
 		}
 		let inside = self.clamp_origin(self.pose.k, self.pose.origin);
 		let max = MAX_SPEED as f32;
 		let v = velocity.clamp(Vec2::splat(-max), Vec2::splat(max));
-		if inside != self.pose.origin || instant || v.length() < FLING_STOP * 4.0 {
-			self.settle_about(self.center(), instant);
+		if inside != self.pose.origin || v.length() < FLING_STOP * 4.0 {
+			self.settle_about(self.center(), false);
 			return;
 		}
 		// Axes where the image cannot move do not fling.
@@ -588,13 +588,13 @@ impl Camera {
 	}
 
 	/// Pans by `delta` CSS px at once, within bounds (arrow keys).
-	pub fn nudge(&mut self, delta: Vec2, instant: bool) {
+	pub fn nudge(&mut self, delta: Vec2) {
 		let base = self.flight.map_or(self.pose, |f| f.to);
 		let origin = self.clamp_origin(base.k, base.origin + delta);
 		if origin == base.origin {
 			return;
 		}
-		self.fly(Pose { k: base.k, origin }, false, instant);
+		self.fly(Pose { k: base.k, origin }, false, false);
 	}
 
 	/// The viewport's center.
@@ -604,13 +604,13 @@ impl Camera {
 
 	/// Advances flights, flings and the wheel settle to `now` (ms); true
 	/// while anything still moves.
-	pub fn tick(&mut self, now: f64, instant: bool) -> bool {
+	pub fn tick(&mut self, now: f64) -> bool {
 		if let Some(at) = self.wheel
 			&& self.pinch.is_none()
 			&& now - at >= SETTLE_MS
 		{
 			self.wheel = None;
-			self.settle_about(self.center(), instant);
+			self.settle_about(self.center(), false);
 		}
 		if let Some((mut v, at)) = self.fling {
 			let dt = at.map_or_default(|at| (now - at).max(0.0));
@@ -638,7 +638,7 @@ impl Camera {
 			}
 			if stopped {
 				self.fling = None;
-				self.settle_about(self.center(), instant);
+				self.settle_about(self.center(), false);
 			} else {
 				self.fling = Some((v, Some(now)));
 			}
@@ -748,6 +748,13 @@ mod tests {
 		c
 	}
 
+	/// Lands the flight under way at once.
+	fn land(c: &mut Camera) {
+		if let Some(f) = c.flight {
+			c.jump(f.to, f.fit);
+		}
+	}
+
 	fn close(a: f32, b: f32) -> bool {
 		(a - b).abs() < 1e-3 * a.abs().max(1.0)
 	}
@@ -820,24 +827,28 @@ mod tests {
 		let anchor = Vec2::new(210.0, 170.0);
 		let before = c.to_image(anchor);
 		// Two notches toward the screen: 22% each, about the pointer.
-		c.wheel_zoom(-40.0, anchor, true);
-		c.wheel_zoom(-40.0, anchor, true);
+		c.wheel_zoom(-40.0, anchor);
+		land(&mut c);
+		c.wheel_zoom(-40.0, anchor);
+		land(&mut c);
 		assert!(close(c.pose().k, fit * 0.4f32.exp()));
 		let after = c.to_image(anchor);
 		assert!(close(before.x, after.x) && close(before.y, after.y));
 		// Back past Fit stops on it; the next notch goes on below it.
-		c.wheel_zoom(200.0, anchor, true);
+		c.wheel_zoom(200.0, anchor);
+		land(&mut c);
 		assert!(c.is_fit() && close(c.pose().k, fit));
-		c.wheel_zoom(40.0, anchor, true);
+		c.wheel_zoom(40.0, anchor);
+		land(&mut c);
 		assert!(c.pose().k < fit);
 		// During a flight notches count from its landing.
 		c.fit(true);
-		c.wheel_zoom(-40.0, anchor, false);
-		c.wheel_zoom(-40.0, anchor, false);
+		c.wheel_zoom(-40.0, anchor);
+		c.wheel_zoom(-40.0, anchor);
 		assert!(close(c.target_zoom(), fit * 0.4f32.exp()));
 		// Past the top of the range the camera starts no flight.
 		c.zoom_to(MAX_ZOOM, anchor, true);
-		c.wheel_zoom(-40.0, anchor, false);
+		c.wheel_zoom(-40.0, anchor);
 		assert!(!c.moving());
 	}
 
@@ -852,7 +863,7 @@ mod tests {
 		assert!(c.zoom() > MAX_ZOOM && c.zoom() <= MAX_ZOOM * PINCH_STRETCH + EPS);
 		c.pinch_end(Vec2::new(250.0, 250.0), false);
 		let mut now = 0.0;
-		while c.tick(now, false) {
+		while c.tick(now) {
 			now += 8.0;
 			assert!(now < 3000.0, "the settle never lands");
 		}
@@ -881,10 +892,10 @@ mod tests {
 		}
 		assert!(c.pose().origin.y <= OVER_MAX + 1e-3);
 		// Nothing settles while events keep coming, then it springs back.
-		assert!(c.tick(60.0, false));
+		assert!(c.tick(60.0));
 		assert!(c.pose().origin.y > 0.0);
 		let mut now = 60.0;
-		while c.tick(now, false) {
+		while c.tick(now) {
 			now += 8.0;
 		}
 		assert!(now >= 49.0 + SETTLE_MS);
@@ -899,18 +910,18 @@ mod tests {
 		c.drag_to(Vec2::new(400.0, 100.0));
 		let x = c.pose().origin.x;
 		assert!(x > 0.0 && x < 300.0, "past the left edge the image lags: {x}");
-		c.drag_end(Vec2::ZERO, false);
+		c.drag_end(Vec2::ZERO);
 		let mut now = 0.0;
-		while c.tick(now, false) {
+		while c.tick(now) {
 			now += 8.0;
 		}
 		assert!(c.pose().origin.x.abs() < 1e-3);
 		// A fast throw coasts, stops at the far edge and lands inside.
 		c.drag_start(Vec2::new(100.0, 100.0));
 		c.drag_to(Vec2::new(90.0, 100.0));
-		c.drag_end(Vec2::new(-6000.0, 0.0), false);
+		c.drag_end(Vec2::new(-6000.0, 0.0));
 		let mut now = 0.0;
-		while c.tick(now, false) {
+		while c.tick(now) {
 			now += 8.0;
 			assert!(now < 10_000.0);
 		}
@@ -922,17 +933,21 @@ mod tests {
 		let mut c = cam(Size::new(4000.0, 3000.0), 1.0, Size::new(800.0, 600.0));
 		let at = Vec2::new(400.0, 300.0);
 		let target = c.to_image(at);
-		c.toggle(at, true);
+		c.toggle(at);
+		land(&mut c);
 		assert_eq!(c.zoom(), 1.0);
 		let after = c.to_image(at);
 		assert!(close(target.x, after.x) && close(target.y, after.y));
-		c.toggle(at, true);
+		c.toggle(at);
+		land(&mut c);
 		assert!(c.is_fit() && c.zoom() < 1.0);
 		// Already at 100% when fitted: toggles with 200%.
 		let mut c = cam(Size::new(100.0, 100.0), 1.0, Size::new(800.0, 600.0));
-		c.toggle(c.center(), true);
+		c.toggle(c.center());
+		land(&mut c);
 		assert_eq!(c.zoom(), 2.0);
-		c.toggle(c.center(), true);
+		c.toggle(c.center());
+		land(&mut c);
 		assert_eq!(c.zoom(), 1.0);
 		assert!(c.is_fit());
 	}
@@ -962,7 +977,7 @@ mod tests {
 			c.set_smooth(smooth);
 			c.zoom_to(1.0, c.center(), false);
 			let mut t = 0.0;
-			while c.tick(t, false) {
+			while c.tick(t) {
 				t += 16.0;
 			}
 			(t, c.zoom())
@@ -979,7 +994,7 @@ mod tests {
 		c.zoom_to(4.0, Vec2::new(100.0, 100.0), false);
 		let target = c.flight.unwrap().to;
 		let mut now = 0.0;
-		while c.tick(now, false) {
+		while c.tick(now) {
 			now += 1000.0 / 120.0;
 			assert!(now < 2000.0);
 		}

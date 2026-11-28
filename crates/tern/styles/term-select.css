@@ -2,7 +2,7 @@
    a glass pill in iOS's edit-menu shape hung from the selected rows' band
    (termview's .tv-tsel-anchor: above it, .below under it, .inside at its
    top), paged with ▸ / ◂. Pops in over .2s (.96→1 + fade); pages slide in
-   from their side; reduced motion fades. */
+   from their side. */
 html.tn-phone .ts-menu {
 	position: absolute;
 	left: 8px;
@@ -92,19 +92,5 @@ html.tn-phone .ts-menu {
 	from {
 		opacity: 0;
 		transform: translateX(-18px);
-	}
-}
-@keyframes tsFade {
-	from {
-		opacity: 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .ts-menu {
-		& .ts-pill,
-		&.paged .ts-page,
-		&.paged.back .ts-page {
-			animation: tsFade 0.15s linear both;
-		}
 	}
 }

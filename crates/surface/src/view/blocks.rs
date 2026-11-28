@@ -590,7 +590,7 @@ fn paced<A: HasUi>(cx: &mut Cx<'_, A>, wanted: Range<usize>) -> Range<usize> {
 /// Ends the paced first fill ([`Filling`]) once `main` holds every block
 /// its window wants and this frame mounted none for it (the measurements
 /// of the last it mounted may widen the window): `main` fades in (at once
-/// under reduced motion, or when a hidden sync completed it).
+/// when a hidden sync completed it).
 pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let main = cx.st.regions[0];
 	let Some(fill) = cx.st.transcript.fill else {
@@ -604,7 +604,7 @@ pub(super) fn end_fill<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.st.transcript.fill = None;
 	tracing::debug!(sf = cx.st.sf, blocks = cx.ui.mounted_items(main).len(), "paced fill ended");
 	cx.ui.remove_class(main, "sf-filling");
-	if !cx.env.visible || cx.ui.reduced_motion || cx.ui.has_class(main, "sf-still") {
+	if !cx.env.visible {
 		return;
 	}
 	cx.ui.animate(

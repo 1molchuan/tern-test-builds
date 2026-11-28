@@ -27,7 +27,7 @@
 //!   at gets no banner and no entry; the top bar's tab icon draws a check, one
 //!   glint runs along the bar's hairline and a success haptic plays (the
 //!   desktop's screen-edge glow reads as Siri on a phone, so it stays off
-//!   there). Reduced motion keeps the check and the haptic.
+//!   there).
 
 use std::{
 	cell::{Cell, RefCell},

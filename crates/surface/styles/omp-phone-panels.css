@@ -993,13 +993,6 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.login'] {
 		transform: scale(0.4);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .sf-overlay.ph {
-		.pp-menu {
-			animation: ph-fade 0.15s linear;
-		}
-	}
-}
 
 /* holds (panels_phone.rs .pp-holds): the title while it refreshes, plan review's sections */
 html.tn-phone .sf-overlay.ph .pp-holds {

@@ -9,7 +9,7 @@
      own width. Unmeasured, each shape sweeps alone (the fallbacks).
    - pulse: the same blocks breathing, 2 s.
    - wire: dashed hairline outlines, no fill, no motion.
-   Still (.sf-still, .sf-paused, reduced motion): the blocks without the band or the pulse. */
+   Still (.sf-paused): the blocks without the band or the pulse. */
 .sf-skeleton {
 	--sk-fill: rgb(from var(--sh-lo, var(--t3)) r g b / 20%);
 	--sk-mid: rgb(from var(--sh-mid, var(--t2)) r g b / 10%);
@@ -215,23 +215,13 @@
 	}
 }
 
-/* still: Tern's reduced motion (.sf-still), hidden copies (.sf-paused) and the system's */
-.sf-still .sf-skeleton,
+/* still: hidden copies (.sf-paused) */
 .sf-paused .sf-skeleton {
 	& .sk-b::after {
 		display: none;
 		animation: none;
 	}
 	& > .sk-in {
-		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-skeleton .sk-b::after {
-		display: none;
-		animation: none;
-	}
-	.sf-skeleton[data-variant] > .sk-in {
 		animation: none;
 	}
 }

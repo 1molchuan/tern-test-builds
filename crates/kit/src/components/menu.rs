@@ -24,7 +24,7 @@
 //! off the Escape stack, focus back; [`MenuHandle::is_open`] false, so
 //! another menu may open over it) while the chosen item blinks once
 //! ([`MENU_BLINK_MS`]) and the card fades ([`MENU_FADE_MS`]), on the
-//! document clock; under reduced motion it only fades. An action that closes
+//! document clock. An action that closes
 //! the menu it sits in ([`MenuHandle::close`]) gets the same exit.
 
 use std::{
@@ -651,24 +651,12 @@ impl MenuHandle {
 	/// Takes the menu away after a choice inside it: closed for the app at
 	/// once ([`MenuHandle::retire`]), drawn until the chosen `item` (if the
 	/// choice was one) has blinked ([`MENU_BLINK_MS`]) and the card has
-	/// faded ([`MENU_FADE_MS`]), then removed. Timed on the document clock;
-	/// with reduced motion only the exit fade plays.
+	/// faded ([`MENU_FADE_MS`]), then removed. Timed on the document clock.
 	fn leave<A: HasUi>(self, ui: &mut Ui<A>, item: Option<NodeId>) {
 		if !ui.contains(self.root) {
 			return;
 		}
 		ui.remove_class(self.root, "choosing");
-		if ui.reduced_motion {
-			// No blink: the plain exit fade (its action may have retired it).
-			self.retire(ui);
-			let root = self.root;
-			motion::leave_prepared(ui, root, move |ui| {
-				if ui.contains(root) {
-					ui.remove(root);
-				}
-			});
-			return;
-		}
 		self.retire(ui);
 		let exit = motion::exit(ui, self.root);
 		let root = self.root;

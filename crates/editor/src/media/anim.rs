@@ -253,16 +253,8 @@ pub struct Player {
 }
 
 impl Player {
-	/// A player of `bytes` (`count` frames, playing `plays` times); starts
-	/// paused on the first frame when `paused` (reduced motion).
-	pub fn new(
-		bytes: Arc<[u8]>,
-		format: Format,
-		size: [u32; 2],
-		count: u32,
-		plays: u32,
-		paused: bool,
-	) -> Self {
+	/// A player of `bytes` (`count` frames, playing `plays` times).
+	pub fn new(bytes: Arc<[u8]>, format: Format, size: [u32; 2], count: u32, plays: u32) -> Self {
 		Self {
 			bytes,
 			format,
@@ -276,7 +268,7 @@ impl Player {
 			idle: Some((None, 0)),
 			next: 0,
 			prep: None,
-			playing: !paused,
+			playing: true,
 			repeat: plays == 0,
 			due: None,
 			loops: 0,

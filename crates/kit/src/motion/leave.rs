@@ -2,9 +2,7 @@
 //! drawn that long once it closes, marked `.closing` (its exit animation's
 //! cue) and `inert` (hits pass through it, keys and assistive tech leave
 //! it), before whatever closed it takes it away. Without `--leave` it goes
-//! at once. Under reduced motion a surface with an exit still leaves, over
-//! [`REDUCED_FADE_MS`] (the stylesheet's reduced `.closing` is a plain
-//! fade): fewer and gentler, never a one-frame vanish.
+//! at once.
 //!
 //! ```css
 //! .sheet { --leave: var(--leave-sheet); }
@@ -19,16 +17,13 @@
 
 use stencil_ui::{Document, HasUi, NodeId, TimerId, Ui};
 
-use super::REDUCED_FADE_MS;
-
 /// The wait of a node leaving.
 struct Leaving(TimerId);
 
 /// How a timer reaches the document from the app ([`prepare_leave`]).
 struct Reach<A: 'static>(fn(&mut A) -> &mut Ui<A>);
 
-/// How long `node`'s exit lasts (ms): its `--leave` ([`REDUCED_FADE_MS`]
-/// under reduced motion); `None` without one.
+/// How long `node`'s exit lasts (ms): its `--leave`; `None` without one.
 pub fn exit(doc: &Document, node: NodeId) -> Option<f64> {
 	if !doc.contains(node) {
 		return None;
@@ -39,14 +34,7 @@ pub fn exit(doc: &Document, node: NodeId) -> Option<f64> {
 		Some(ms) => ms.trim().parse().ok()?,
 		None => value.strip_suffix('s')?.trim().parse::<f64>().ok()? * 1000.0,
 	};
-	if ms <= 0.0 {
-		return None;
-	}
-	Some(if doc.reduced_motion {
-		REDUCED_FADE_MS
-	} else {
-		ms
-	})
+	(ms > 0.0).then_some(ms)
 }
 
 /// Closes `node` with its exit ([`exit`]), then `done` takes it away (hides
@@ -189,17 +177,6 @@ mod tests {
 		let (mut app, sheet) = app("0s");
 		leave(&mut app.ui, sheet, move |ui| ui.remove(sheet));
 		assert!(!app.ui.contains(sheet));
-	}
-
-	/// Under reduced motion an exit is a short fade, not a vanish.
-	#[test]
-	fn reduced_motion_leaves_over_a_short_fade() {
-		let (mut app, sheet) = app("400ms");
-		app.ui.reduced_motion = true;
-		leave(&mut app.ui, sheet, move |ui| ui.remove(sheet));
-		assert!(app.ui.contains(sheet) && app.ui.has_class(sheet, "closing"));
-		at(&mut app, 160.0);
-		assert!(!app.ui.contains(sheet), "gone after the 150ms fade");
 	}
 
 	/// Generic code leaves a prepared node with its exit, an unprepared one

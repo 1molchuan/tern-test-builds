@@ -524,11 +524,6 @@
 		margin: 0;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	:is(.sf-input, .sf-editor) .sf-in-x:active {
-		transform: none;
-	}
-}
 
 /* ---------- the composer drawing its Markdown (.markdown, not kit's prose .md; kinds/editor/markdown.rs): every source byte stays
    in the text; syntax away from the caret hides, near it shows dim; a quote's `>` keeps its width and draws
@@ -1131,9 +1126,7 @@
 	}
 }
 
-/* ---------- reduced motion, a hidden pane, or a pane not typed in: a steady caret */
-.sf-still .sf-editor.focused .sf-caret,
-.sf-still .sf-input.focused .sf-caret,
+/* ---------- a hidden pane, or a pane not typed in: a steady caret */
 .sf-paused .sf-editor.focused .sf-caret,
 .sf-paused .sf-input.focused .sf-caret,
 .sf-unfocused .sf-editor.focused .sf-caret,
@@ -1141,9 +1134,4 @@
 .sf-blurred .sf-editor.focused .sf-caret,
 .sf-blurred .sf-input.focused .sf-caret {
 	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-caret {
-		animation: none !important;
-	}
 }

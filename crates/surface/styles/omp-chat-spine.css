@@ -3234,14 +3234,3 @@
 .sf-chat-spine .sf-prefs .pf.sheet:not(.wide) .pf-dot {
 	left: -12px;
 }
-
-/* ---------- reduced motion */
-.sf-still .sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-section::before,
-.sf-chat-spine.sf-still.sf-main > [data-role^='omp.assistant'] > .sf-section::before {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-section::before {
-		animation: none !important;
-	}
-}

@@ -218,11 +218,3 @@ html.tn-phone {
 		text-align: right;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .ta-hface {
-		transition:
-			background-image 0.3s var(--out),
-			transform 0.15s var(--ease);
-	}
-}

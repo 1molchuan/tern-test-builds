@@ -1,4 +1,4 @@
-/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops motion and backdrop blur. The transparency block applies only with the reduce-transparency feature. */
+/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops backdrop blur. The transparency block applies only with the reduce-transparency feature. */
 @media (prefers-reduced-transparency: reduce) {
 	:root {
 		--page: light-dark(#efefec, #08080a) !important;
@@ -57,22 +57,6 @@
 		backdrop-filter: blur(0px) saturate(100%);
 	}
 }
-/* reduced motion: fewer and gentler, not none. Arrivals lose their travel and become ~150ms fades */
-@media (prefers-reduced-motion: reduce) {
-	:root .pop,
-	:root .tooltip,
-	:root .toast,
-	:root .cmdk,
-	:root .mdl,
-	:root #pal:not(.closing),
-	:root .mdl-layer {
-		animation: fadeIn 0.15s var(--ease);
-	}
-	:root .closing {
-		animation: fadeIn 0.15s var(--ease) reverse both;
-	}
-}
-
 @media (prefers-contrast: more) {
 	:root {
 		--t1: light-dark(#000, #fff) !important;

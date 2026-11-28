@@ -1134,7 +1134,6 @@ pub fn sync(app: &mut Tern) {
 		1.0
 	};
 	let zoom = super::zoom::factor(app) * rows;
-	let reduced = app.ui.reduced_motion;
 	let ids: Vec<u64> = app.stage.profiler_views_ref().map(|v| v.id).collect();
 	let mut ticking = false;
 	for id in ids {
@@ -1171,9 +1170,8 @@ pub fn sync(app: &mut Tern) {
 		};
 		{
 			let mut flame = view.flame.borrow_mut();
-			if flame.zoom != zoom || flame.reduced != reduced {
+			if flame.zoom != zoom {
 				flame.zoom = zoom;
-				flame.reduced = reduced;
 				ui.mark_paint(view.canvas);
 			}
 		}

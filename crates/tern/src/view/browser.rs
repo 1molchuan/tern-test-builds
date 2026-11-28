@@ -35,7 +35,7 @@
 //! the page is read (the web view reports it scrolling down,
 //! [`WebEvent::Scrolled`], [`reading`]) the pill shrinks to a line holding
 //! the page's host, centered (`.bw-short`); scrolling up or a tap brings it
-//! back, and with reduced motion it never shrinks.
+//! back.
 //!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
@@ -539,10 +539,9 @@ pub fn focused(app: &Tern) -> bool {
 
 /// The phone: browser block `id`'s page scrolled down (`down`, being read)
 /// or back up. Reading shrinks the address pill to a line holding the
-/// page's host, centered; scrolling up brings it back. Reduced motion keeps
-/// it whole.
+/// page's host, centered; scrolling up brings it back.
 fn reading(app: &mut Tern, id: u64, down: bool) {
-	if !super::phone::on(app) || (down && app.ui.reduced_motion) {
+	if !super::phone::on(app) {
 		return;
 	}
 	if let Some(view) = app.stage.web(id) {

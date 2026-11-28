@@ -87,7 +87,7 @@ impl EditorHost for App {
 
 /// A mounted image block, 800 × 600 at 2× (the view's stage is smaller:
 /// the toolbar takes its row).
-fn app(kind: Kind, reduced: bool) -> App {
+fn app(kind: Kind) -> App {
 	let mut ui = Ui::<App>::new();
 	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.tokens);
 	stencil_kit::add_sheets(&mut ui, &[stencil_kit::sheets::BASE]);
@@ -95,7 +95,6 @@ fn app(kind: Kind, reduced: bool) -> App {
 	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(800.0, 600.0, 2.0);
-	ui.set_reduced_motion(reduced);
 	let body = ui.body();
 	let host = ui.create(stencil_ui::Tag::Div);
 	ui.set_style(host, "position:absolute;left:0;top:0;width:800px;height:600px;display:flex");
@@ -237,7 +236,7 @@ const NONE: Modifiers = Modifiers {
 
 #[test]
 fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	app.load(png(300, 200), "shot@2x.png");
 	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
 	let facts = app.image().facts();
@@ -314,10 +313,15 @@ fn hidden_until_released(app: &mut App, now: f64) -> f64 {
 	now
 }
 
+/// Whether the camera has come to rest.
+fn landed(app: &mut App) -> bool {
+	app.image().camera.as_ref().is_none_or(|c| !c.moving())
+}
+
 #[test]
 fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_readout() {
 	use crate::media::pyramid::EXACT_KEEP_BYTES;
-	let mut app = app(Kind::Image, true);
+	let mut app = app(Kind::Image);
 	// At 1× a fitted 1700 × 1300 picture needs level 1, not its pixels.
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let (w, h) = (1700, 1300);
@@ -338,13 +342,13 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 	// 100% needs level 0: decoded again, cut, sharp.
 	app.focus();
 	app.key(Key::Char('f'), NONE);
-	let now = app.until(now + 1.0, "level 0 again", |a| a.image().settled());
+	let now = app.until(now + 1.0, "level 0 again", |a| a.image().settled() && landed(a));
 	assert!((app.image().facts().zoom - 100.0).abs() < 0.01);
 	assert!(held(&mut app));
 	// A copy decodes them again and goes out when they land.
 	app.key(Key::Char('0'), META);
-	app.frame(now + 1.0);
-	let now = hidden_until_released(&mut app, now + 1.0);
+	let now = app.until(now + 1.0, "the fit", landed);
+	let now = hidden_until_released(&mut app, now);
 	app.frame(now + 1.0);
 	app.focus();
 	app.key(Key::Char('c'), META);
@@ -373,7 +377,7 @@ fn large_exact_pixels_leave_once_hidden_and_decode_again_for_zoom_copy_and_reado
 
 #[test]
 fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place() {
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	app.load(png(1600, 1200), "big.png");
 	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
 	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
@@ -402,7 +406,7 @@ fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place
 
 #[test]
 fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still_pan() {
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	app.load(png(1600, 1200), "big.png");
 	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
 	let stage = app.stage_at();
@@ -446,7 +450,7 @@ fn a_mouse_wheel_zooms_about_the_pointer_where_the_host_asks_and_trackpads_still
 
 #[test]
 fn a_gif_plays_within_the_ring_and_steps_frames() {
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	app.load(gif(16, 16, 30, 2), "spin.gif");
 	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	assert_eq!(app.image().facts().frame, Some((1, 30)));
@@ -489,21 +493,8 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 }
 
 #[test]
-fn reduced_motion_starts_an_animation_paused_on_its_first_frame() {
-	let mut app = app(Kind::Image, true);
-	app.load(gif(8, 8, 5, 2), "a.gif");
-	let now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
-	app.until(now, "a while", |_| true);
-	let now = now + 500.0;
-	app.frame(now);
-	assert_eq!(app.image().facts().frame, Some((1, 5)));
-	let root = app.image().root;
-	assert!(app.ui.has_class(root, "paused"));
-}
-
-#[test]
 fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
-	let mut app = app(Kind::Vector, false);
+	let mut app = app(Kind::Vector);
 	let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="#ff0000"/></svg>"##;
 	app.load(svg.as_bytes().to_vec(), "logo.svg");
 	let now = app.until(0.0, "the retained drawing", |a| {
@@ -594,7 +585,7 @@ fn an_svg_renders_and_follows_live_edits_keeping_the_last_good_drawing() {
 
 #[test]
 fn undecodable_bytes_fail_with_the_unsupported_card() {
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	let mut bytes = png(4, 4);
 	bytes.truncate(40);
 	app.load(bytes, "broken.png");
@@ -604,7 +595,7 @@ fn undecodable_bytes_fail_with_the_unsupported_card() {
 
 #[test]
 fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
-	let mut app = app(Kind::External, false);
+	let mut app = app(Kind::External);
 	let page = {
 		let App { ui, view, .. } = &mut app;
 		let ext = view.as_mut().expect("view").ensure_external(ui);
@@ -631,7 +622,7 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 
 #[test]
 fn a_click_into_the_external_page_activates_the_block() {
-	let mut app = app(Kind::External, false);
+	let mut app = app(Kind::External);
 	let page = {
 		let App { ui, view, .. } = &mut app;
 		let ext = view.as_mut().expect("view").ensure_external(ui);
@@ -687,7 +678,7 @@ fn perf() {
 		.flat_map(|p| p.split(':'))
 	{
 		let bytes = std::fs::read(path).expect("the JPEG");
-		let mut app = app(Kind::Image, false);
+		let mut app = app(Kind::Image);
 		let clock = Instant::now();
 		let ms = |c: Instant| c.elapsed().as_secs_f64() * 1000.0;
 		app.load(bytes, "photo.jpg");
@@ -741,7 +732,7 @@ fn perf() {
 		}
 		println!("pan at 100%: tick+layout {:.3} ms mean, {worst:.3} ms worst", total / 240.0);
 	}
-	let mut app = app(Kind::Image, false);
+	let mut app = app(Kind::Image);
 	app.load(gif(480, 270, 500, 2), "long.gif");
 	let mut now = app.until(0.0, "the first frame", |a| a.image().timings().visible.is_some());
 	let (mut shown, mut worst, mut total, mut max_ring) = (0, 0.0f64, 0.0, 0);

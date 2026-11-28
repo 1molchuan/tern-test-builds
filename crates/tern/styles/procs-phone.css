@@ -434,15 +434,6 @@ html.tn-phone {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .pr-pin.pr-in {
-		animation: prFade 0.15s var(--ease) both;
-	}
-	html.tn-phone .tn-procs .pr-row.pr-settle {
-		transition: transform 0.15s var(--ease);
-	}
-}
-
 @keyframes prFade {
 	from {
 		opacity: 0;

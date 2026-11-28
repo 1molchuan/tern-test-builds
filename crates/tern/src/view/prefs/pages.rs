@@ -557,8 +557,8 @@ pub fn terminal(app: &mut Tern) {
 		sec,
 		"Smooth scrolling",
 		"Ease mouse-wheel steps in terminals, files, lists and canvases. Off, scrolling is \
-		 immediate and terminals scroll by whole rows. Respects Reduce Motion; trackpads follow the \
-		 fingers directly and programs that handle the mouse keep their own scrolling.",
+		 immediate and terminals scroll by whole rows. Trackpads follow the fingers directly and \
+		 programs that handle the mouse keep their own scrolling.",
 		|s| s.smooth_scroll,
 		|s, v| s.smooth_scroll = v,
 	);

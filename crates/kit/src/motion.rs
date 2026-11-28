@@ -38,7 +38,7 @@ mod run;
 mod shape;
 
 pub use follow::{Follow, FollowParams, FollowSample, SquashStretch};
-pub use glide::{Glide, Presented, REDUCED_FADE_MS, clip_frame, clip_glide, glide, presented};
+pub use glide::{Glide, Presented, clip_frame, clip_glide, glide, presented};
 pub use leave::{exit, leave, leave_prepared, leaving, prepare_leave, stay};
 pub use replace::replace;
 pub use run::{SpringAnimation, SpringCallbacks, SpringRun};
@@ -136,17 +136,9 @@ pub fn spring_frames(
 	c: f64,
 	mut frame_at: impl FnMut(f64, f64, f64) -> Frame,
 ) -> (Vec<KeyframeSpec>, f64) {
-	let mut out = Vec::new();
-	let duration = sample_spring(k, c, |x, v, t| out.push(frame_at(x, v, t).into()));
-	(out, duration)
-}
-
-/// Visits the shared legacy spring curve without allocating. The final
-/// sample replaces the last physical sample, so stateful frame builders
-/// advance on the same timeline even when only the reduced-motion endpoint
-/// is retained.
-fn sample_spring(k: f64, c: f64, mut sample: impl FnMut(f64, f64, f64)) -> f64 {
 	const DT: f64 = 1.0 / SAMPLE_HZ;
+	let mut out = Vec::new();
+	let mut sample = |x: f64, v: f64, t: f64| out.push(frame_at(x, v, t).into());
 	let mut spring = Spring::default();
 	let mut t = 0.0_f64;
 	loop {
@@ -158,7 +150,7 @@ fn sample_spring(k: f64, c: f64, mut sample: impl FnMut(f64, f64, f64)) -> f64 {
 		spring.step(1.0, k, c, DT);
 		t += DT;
 	}
-	(t * 1000.0).max(16.0)
+	(out, (t * 1000.0).max(16.0))
 }
 
 /// Runs [`spring_frames`] on `node` as a linear WAAPI animation with `fill`
@@ -169,16 +161,10 @@ pub fn spring_animate<A>(
 	k: f64,
 	c: f64,
 	fill: Fill,
-	mut frame_at: impl FnMut(f64, f64, f64) -> Frame,
+	frame_at: impl FnMut(f64, f64, f64) -> Frame,
 ) -> AnimId {
-	let (frames, duration) = if ui.reduced_motion {
-		let mut last = Frame::new();
-		sample_spring(k, c, |x, v, t| last = frame_at(x, v, t));
-		(vec![last.into()], 0.0)
-	} else {
-		spring_frames(k, c, frame_at)
-	};
-	ui.animate_exact(node, frames, timing(duration, TimingFunction::Linear, fill))
+	let (frames, duration) = spring_frames(k, c, frame_at);
+	ui.animate(node, frames, timing(duration, TimingFunction::Linear, fill))
 }
 
 /// A rounded rectangle in CSS px: the droplet's shape (its box and corner
@@ -233,9 +219,6 @@ pub fn flip<A: 'static>(
 	if d.x.abs() < 0.5 && d.y.abs() < 0.5 && fade >= 1.0 {
 		return None;
 	}
-	if ui.reduced_motion {
-		return Some(flip_reduced(ui, node, from, to, f64::from(fade), timing.fill));
-	}
 	let keys = frames([
 		Frame::new()
 			.set(Property::Transform, translate(d.x, d.y))
@@ -244,30 +227,9 @@ pub fn flip<A: 'static>(
 			.set(Property::Transform, translate(0.0, 0.0))
 			.set(Property::Opacity, "1"),
 	]);
-	let anim = ui.animate_exact(node, keys, timing);
+	let anim = ui.animate(node, keys, timing);
 	glide::record(ui, node, anim, glide::Path::Eased { from, to, timing });
 	Some(anim)
-}
-
-/// Reduced motion's [`flip`]: in place at once, fading in from what stayed
-/// put over [`REDUCED_FADE_MS`].
-fn flip_reduced<A>(
-	ui: &mut Ui<A>,
-	node: NodeId,
-	from: Rect,
-	to: Rect,
-	fade: f64,
-	fill: Fill,
-) -> AnimId {
-	let frame = |r: Rect| {
-		let d = (r.origin() - to.origin()).as_dvec2();
-		Frame::new().set(Property::Transform, translate(d.x, d.y))
-	};
-	// A flip's box keeps its size: only where it stood counts.
-	let from = Rect::from_origin_size(from.origin(), to.size());
-	let anim = glide::reduced(ui, node, (from, to), fade, fill, frame);
-	glide::record(ui, node, anim, glide::Path::Still { to });
-	anim
 }
 
 /// FLIP around a change to keyed nodes in `container`, on `timing`'s
@@ -276,9 +238,9 @@ fn flip_reduced<A>(
 ///
 /// Measures every `(key, node)` that `nodes` lists, runs `change`, then has
 /// each node `nodes` lists afterwards whose key it listed before travel from
-/// its old place into its new one ([`flip`] on `timing`, no fade). Under
-/// reduced motion (or once `change` removed `container`) only `change`
-/// runs. Returns what `change` returns.
+/// its old place into its new one ([`flip`] on `timing`, no fade). Once
+/// `change` removed `container` only `change` runs. Returns what `change`
+/// returns.
 pub fn flip_children<A, K, I, R>(
 	app: &mut A,
 	container: NodeId,
@@ -333,8 +295,7 @@ pub enum FlipMotion {
 impl FlipMotion {
 	/// Has `node`, laid out at `to`, travel from `from` on `transform`
 	/// alone: the animation and how long it plays (ms). `None` when it didn't
-	/// move. Under reduced motion it lands at once and fades
-	/// ([`REDUCED_FADE_MS`]).
+	/// move.
 	pub fn play<A: 'static>(
 		self,
 		ui: &mut Ui<A>,
@@ -373,11 +334,9 @@ pub struct Flipped<K> {
 /// listed before travel from its old place into its new one on `motion`,
 /// handing every node it lists afterwards, in order and with its travel
 /// started, to `each` (to bring new ones in, follow the travel). Keys follow
-/// a node rebuilt or moved under another parent. Under reduced motion (or
-/// once `change` removed a [`FlipSpace::Container`]) nothing is measured or
-/// handed over: `change` sees no places (a list reordering under reduced
-/// motion changes in place; only a single [`flip`] fades). Returns what
-/// `change` returns.
+/// a node rebuilt or moved under another parent. Once `change` removed a
+/// [`FlipSpace::Container`] nothing more is measured or handed over.
+/// Returns what `change` returns.
 pub fn flip_keyed<A, K, I, R>(
 	app: &mut A,
 	mut space: FlipSpace<'_, A>,
@@ -391,9 +350,6 @@ where
 	K: Eq + Hash,
 	I: IntoIterator<Item = (K, NodeId)>,
 {
-	if app.ui().reduced_motion {
-		return change(app, &HashMap::new());
-	}
 	let (container, stay_hidden) = match space {
 		FlipSpace::Container { node, stay_hidden } => (Some(node), stay_hidden),
 		FlipSpace::Measured(_) => (None, false),
@@ -447,13 +403,10 @@ pub fn flip_spring<A: 'static>(
 	if d.x.abs() < 0.5 && d.y.abs() < 0.5 {
 		return None;
 	}
-	if ui.reduced_motion {
-		return Some((flip_reduced(ui, node, from, to, 1.0, fill), REDUCED_FADE_MS));
-	}
 	let (keys, ms) = spring_frames(k, c, |x, _, _| {
 		Frame::new().set(Property::Transform, translate(d.x * (1.0 - x), d.y * (1.0 - x)))
 	});
-	let anim = ui.animate_exact(node, keys, timing(ms, TimingFunction::Linear, fill));
+	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
 	glide::record(ui, node, anim, glide::Path::Unit { from, to, spring });
 	Some((anim, ms))
@@ -493,9 +446,7 @@ pub enum Pin {
 /// out over both places and its own radius: the crop is the pill.
 ///
 /// [`presented`] reads where it shows the node mid-flight, and a [`glide`]
-/// started over it turns from there. Under reduced motion the node shows
-/// `to` at once and fades in over [`REDUCED_FADE_MS`] (one collapsing to
-/// nothing fades out at `from`), never a jump.
+/// started over it turns from there.
 pub fn reveal<A: 'static>(
 	ui: &mut Ui<A>,
 	node: NodeId,
@@ -507,12 +458,7 @@ pub fn reveal<A: 'static>(
 	timing: Timing,
 ) -> AnimId {
 	let frame = |r: Rect| reveal_frame(layout, r, pin, radius);
-	if ui.reduced_motion {
-		let anim = glide::reduced(ui, node, (from, to), 1.0, timing.fill, frame);
-		glide::record(ui, node, anim, glide::Path::Still { to });
-		return anim;
-	}
-	let anim = ui.animate_exact(node, frames([frame(from), frame(to)]), timing);
+	let anim = ui.animate(node, frames([frame(from), frame(to)]), timing);
 	glide::record(ui, node, anim, glide::Path::Eased { from, to, timing });
 	anim
 }
@@ -522,8 +468,7 @@ pub fn reveal<A: 'static>(
 /// Stiffness `k`, damping `c`, sampled by [`spring_frames`], for a shape the
 /// eye follows as it settles: a tab's fill gliding to a new tab (critically
 /// damped, `c = 2√k`, lands without overshoot). Returns the animation and
-/// its duration in ms. Reduced motion is [`reveal`]'s fade
-/// ([`REDUCED_FADE_MS`]).
+/// its duration in ms.
 pub fn reveal_spring<A: 'static>(
 	ui: &mut Ui<A>,
 	node: NodeId,
@@ -535,15 +480,10 @@ pub fn reveal_spring<A: 'static>(
 	fill: Fill,
 ) -> (AnimId, f64) {
 	let frame = |r: Rect| reveal_frame(layout, r, pin, radius);
-	if ui.reduced_motion {
-		let anim = glide::reduced(ui, node, (from, to), 1.0, fill, frame);
-		glide::record(ui, node, anim, glide::Path::Still { to });
-		return (anim, REDUCED_FADE_MS);
-	}
 	#[expect(clippy::cast_possible_truncation, reason = "CSS px")]
 	let at = |x: f64| from.lerp(&to, x as f32);
 	let (keys, ms) = spring_frames(k, c, |x, _, _| frame(at(x)));
-	let anim = ui.animate_exact(node, keys, timing(ms, TimingFunction::Linear, fill));
+	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, fill));
 	let spring = fling::SpringParams { k, c };
 	glide::record(ui, node, anim, glide::Path::Unit { from, to, spring });
 	(anim, ms)
@@ -653,26 +593,6 @@ mod tests {
 		}
 		assert!(peak > 1.05, "peak {peak}");
 		assert!((s.x - 1.0).abs() < 0.01);
-	}
-
-	#[test]
-	fn reduced_spring_evaluates_the_final_clock_and_stateful_builder() {
-		let mut ui = Ui::<()>::new();
-		let node = ui.create(stencil_ui::Tag::Div);
-		ui.reduced_motion = true;
-		let mut secondary = Spring::default();
-		let mut previous = 0.0;
-		let mut final_position = 0.0;
-		let animation = spring_animate(&mut ui, node, 190.0, 15.5, Fill::Both, |x, _, t| {
-			secondary.step(1.0, 320.0, 22.0, t - previous);
-			previous = t;
-			final_position = x;
-			Frame::new().set(Property::Opacity, (t / 0.09).min(1.0).to_string())
-		});
-		assert_eq!(ui.anim_duration(animation), Some(0.0));
-		assert_eq!(final_position, 1.0);
-		assert!(previous > 0.09, "the final clock, not t=0, must drive dependent tracks");
-		assert!((secondary.x - 1.0).abs() < 0.0015);
 	}
 
 	#[test]

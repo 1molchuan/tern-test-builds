@@ -16,14 +16,6 @@ key Escape
 thaw
 wait 250
 freeze-anims
-reduce-motion on
-remote popover devbox
-motion-at 200
-shot host-material-reduced-motion
-key Escape
-thaw
-wait 250
-freeze-anims
 increase-contrast on
 remote popover devbox
 motion-at 280

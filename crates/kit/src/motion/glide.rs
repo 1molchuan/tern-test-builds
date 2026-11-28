@@ -33,13 +33,7 @@ use stencil_ui::{
 	gfx::Rect,
 };
 
-use super::{
-	Frame, OUT, Pin, SAMPLE_HZ, fling::SpringParams, frames, px, reveal_frame, timing, translate,
-};
-
-/// How long reduced motion's stand-in fade for a travel lasts (ms): travel,
-/// zoom and reveals become this fade, never a jump.
-pub const REDUCED_FADE_MS: f64 = 150.0;
+use super::{Frame, Pin, SAMPLE_HZ, fling::SpringParams, px, reveal_frame, timing, translate};
 
 /// How a [`glide`] moves: its spring, the edges its content keeps to, the
 /// crop's corner radius and the animation's fill.
@@ -158,11 +152,6 @@ pub(super) enum Path {
 		/// The spring.
 		spring: SpringParams,
 	},
-	/// Already at `to` (reduced motion: the stand-in fade plays in place).
-	Still {
-		/// Where it is.
-		to: Rect,
-	},
 }
 
 /// A rectangle as x, y, width, height.
@@ -182,7 +171,6 @@ impl Path {
 	fn at(&self, t: f64, end: f64) -> ([f64; 4], [f64; 4]) {
 		let mix = |a: [f64; 4], b: [f64; 4], e: f64| array::from_fn(|i| a[i] + (b[i] - a[i]) * e);
 		match self {
-			Self::Still { to } => (comps(*to), [0.0; 4]),
 			Self::Eased { from, to, timing } => {
 				let eased = |t: f64| {
 					if timing.duration <= 0.0 {
@@ -235,59 +223,6 @@ pub fn presented<A>(ui: &Ui<A>, node: NodeId) -> Option<Presented> {
 	let end = ui.anim_duration(shown.anim)?;
 	let (rect, velocity) = shown.path.at(t, end);
 	Some(Presented { rect: rect_of(rect), velocity })
-}
-
-/// The share of a box moving from `from` to `to` that stays where it was:
-/// their overlap over the larger of the two. Reduced motion's fade starts
-/// there, so a box that only grows barely fades and one that moves away
-/// fades in whole.
-pub(super) fn kept(from: Rect, to: Rect) -> f64 {
-	let area = |r: Rect| f64::from(r.w.max(0.0)) * f64::from(r.h.max(0.0));
-	let most = area(from).max(area(to));
-	if most <= 0.0 {
-		return 0.0;
-	}
-	(area(from.intersect(&to)) / most).clamp(0.0, 1.0)
-}
-
-/// Reduced motion's stand-in for a travel from `from` to `to`, `frame(r)`
-/// showing rectangle `r`: the node shows `to` at once and fades in from
-/// what stayed put ([`kept`], at most `fade`) over [`REDUCED_FADE_MS`]. A box
-/// collapsing to nothing (`to` has no area: a pane closing into an edge)
-/// stays at `from` and fades out instead. Returns the geometry animation
-/// (filling as `fill`); the fade-in is its own animation without fill.
-/// The least opacity a reduced-motion move starts from ([`reduced`]).
-const REDUCED_FLOOR: f64 = 0.4;
-
-pub(super) fn reduced<A>(
-	ui: &mut Ui<A>,
-	node: NodeId,
-	(from, to): (Rect, Rect),
-	fade: f64,
-	fill: Fill,
-	frame: impl Fn(Rect) -> Frame,
-) -> AnimId {
-	if to.w <= 0.0 || to.h <= 0.0 {
-		let keys =
-			frames([frame(from).set(Property::Opacity, "1"), frame(from).set(Property::Opacity, "0")]);
-		return ui.animate_exact(node, keys, timing(REDUCED_FADE_MS, OUT, fill));
-	}
-	let geometry = ui.animate_exact(
-		node,
-		frames([frame(to), frame(to)]),
-		timing(REDUCED_FADE_MS, TimingFunction::Linear, fill),
-	);
-	// Never from blank: a box that moved off its old place still starts
-	// from a faint presence, so the frame dissolves rather than blinks.
-	let start = kept(from, to).max(REDUCED_FLOOR).min(fade);
-	if start < 0.999 {
-		let keys = frames([
-			Frame::new().set(Property::Opacity, format!("{start:.3}")),
-			Frame::new().set(Property::Opacity, "1"),
-		]);
-		ui.animate_exact(node, keys, timing(REDUCED_FADE_MS, OUT, Fill::None));
-	}
-	geometry
 }
 
 /// [`super::reveal`]'s crop alone: `clip-path: inset(… round radius)`
@@ -344,8 +279,6 @@ enum Draw {
 /// no size velocity) draws `transform` alone, with no `clip-path`, so a
 /// moving pane's lift shadow is not cropped.
 ///
-/// Under reduced motion the node shows `to` at once and fades in over
-/// [`REDUCED_FADE_MS`] (a box collapsing to nothing fades out at `from`).
 /// Returns the animation and how long it plays (ms).
 pub fn glide<A: 'static>(
 	ui: &mut Ui<A>,
@@ -396,21 +329,16 @@ fn run<A: 'static>(
 		Draw::Reveal => reveal_frame(layout, r, glide.pin, glide.radius),
 		Draw::Crop => clip_frame(layout, r, glide.radius),
 	};
-	let (anim, ms, path) = if ui.reduced_motion {
-		let anim = reduced(ui, node, (start, to), 1.0, glide.fill, frame);
-		(anim, REDUCED_FADE_MS, Path::Still { to })
-	} else {
-		let (a, b) = (comps(start), comps(to));
-		let mut x0: [f64; 4] = array::from_fn(|i| a[i] - b[i]);
-		if slides {
-			x0[2..].fill(0.0);
-			v0[2..].fill(0.0);
-		}
-		let (keys, ms) =
-			edge_frames(glide.spring, x0, v0, |x| frame(rect_of(array::from_fn(|i| b[i] + x[i]))));
-		let anim = ui.animate_exact(node, keys, timing(ms, TimingFunction::Linear, glide.fill));
-		(anim, ms, Path::Edges { to, x0, v0, spring: glide.spring })
-	};
+	let (a, b) = (comps(start), comps(to));
+	let mut x0: [f64; 4] = array::from_fn(|i| a[i] - b[i]);
+	if slides {
+		x0[2..].fill(0.0);
+		v0[2..].fill(0.0);
+	}
+	let (keys, ms) =
+		edge_frames(glide.spring, x0, v0, |x| frame(rect_of(array::from_fn(|i| b[i] + x[i]))));
+	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, glide.fill));
+	let path = Path::Edges { to, x0, v0, spring: glide.spring };
 	if let Some(previous) = previous.filter(|&p| p != anim) {
 		ui.anim_cancel(previous);
 	}
@@ -498,27 +426,6 @@ mod tests {
 			Frame::new()
 		});
 		assert_eq!(last, Some([0.0; 4]));
-	}
-
-	/// Reduced motion lands at once and fades, never a zero-length jump.
-	#[test]
-	fn reduced_motion_is_a_short_fade() {
-		let (mut ui, pane) = node();
-		ui.reduced_motion = true;
-		let layout = Rect::new(0.0, 0.0, 400.0, 300.0);
-		let (anim, ms) =
-			glide(&mut ui, pane, layout, Rect::new(400.0, 0.0, 0.0, 300.0), layout, Glide::heavy());
-		assert_eq!(ms, REDUCED_FADE_MS);
-		assert_eq!(ui.anim_duration(anim), Some(REDUCED_FADE_MS));
-		assert_eq!(presented(&ui, pane).unwrap().rect, layout);
-	}
-
-	#[test]
-	fn kept_is_the_overlap_over_the_larger_box() {
-		let whole = Rect::new(0.0, 0.0, 400.0, 300.0);
-		assert_eq!(kept(Rect::new(0.0, 0.0, 200.0, 300.0), whole), 0.5);
-		assert_eq!(kept(Rect::new(500.0, 0.0, 400.0, 300.0), whole), 0.0);
-		assert_eq!(kept(whole, whole), 1.0);
 	}
 
 	#[test]

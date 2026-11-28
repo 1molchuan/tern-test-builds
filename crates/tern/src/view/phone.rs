@@ -1866,14 +1866,13 @@ fn release(app: &mut Tern, _: &mut Event) {
 /// left the drawer, at the finger's speed: smooth, a little bounce on a hard
 /// fling open (WWDC18 *Designing Fluid Interfaces*). The parts keep
 /// `.ph-drag` (no CSS transition) while the spring runs, then rest on the
-/// open state's own styles. Reduced motion takes the CSS slide.
+/// open state's own styles.
 fn settle(app: &mut Tern, drag: &Drag, open_it: bool) {
 	let to = if open_it { 1.0 } else { 0.0 };
 	let x0 = f64::from(drag.at) - to;
 	let width = drag.width.max(1.0);
 	let v0 = f64::from(drag.speed()) * 1000.0 / f64::from(width);
-	let still = x0.abs() < 1e-3 && v0.abs() < 1e-2;
-	let springy = !app.ui.reduced_motion && !still;
+	let springy = x0.abs() >= 1e-3 || v0.abs() >= 1e-2;
 	let zeta = if open_it && v0 > HARD_FLING {
 		FLING_ZETA
 	} else {

@@ -6,9 +6,9 @@
 # ⇥ (Models): the Models bubble necks into the pill, the ring following the neck and its hue wiping over the old one,
 # the row closing up and Files budding off its end (50, 110, 200 ms in). Then Agents at rest, and the scope given up
 # for a typed query: the pill reaches over the row and takes the whole bar (90 ms in, then at rest), every category in
-# the list. The query emptied: the pill draws back and the bubbles bud where it uncovers them (120 ms in). Under
-# Reduce Motion a scope far down the row (SSH) is there at once; last, a pane too narrow for every bubble cuts them
-# from the row's end, and a query longer than the pill there shows its end.
+# the list. The query emptied: the pill draws back and the bubbles bud where it uncovers them (120 ms in). Last,
+# with a scope far down the row (SSH), a pane too narrow for every bubble cuts them from the row's end, and a query
+# longer than the pill there shows its end.
 ready
 surface-play "goldens/fixtures/omp-mention-bar.jsonl" until 1
 wait 900
@@ -53,14 +53,8 @@ motion-at 120
 shot omp-mention-bar-emptied-120
 thaw
 wait 900
-reduce-motion on
-freeze-anims
 surface-play "goldens/fixtures/omp-mention-bar.jsonl" from 7 until 8
-# reduced motion: the swap is short fades; show it done
-motion-at 150
-shot omp-mention-bar-still
-thaw
-reduce-motion off
+wait 900
 size 440 700
 wait 600
 shot omp-mention-bar-narrow

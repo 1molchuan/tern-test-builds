@@ -10,11 +10,11 @@
 //! and take the color a span of their token draws in ([`tokens::fill_color`]).
 //! `label` reads the value, `total` the whole (a context window's `200K`).
 //! On first show the fill grows from zero (`meter-fill`, .6s); later values
-//! ease (.4s, CSS). Reduced motion draws the value at once. A block grid
-//! with `steps` is one row of that many cells (`data-steps`: the effort
-//! meter omp sends terminals without the `effort` kind, `▮▮▮▯`), else 10
-//! columns by the size's rows. A wave is a row of bars painted in its own
-//! fragment ([`Wave`]): they swing with the level on the document clock.
+//! ease (.4s, CSS). A block grid with `steps` is one row of that many cells
+//! (`data-steps`: the effort meter omp sends terminals without the `effort`
+//! kind, `▮▮▮▯`), else 10 columns by the size's rows. A wave is a row of bars
+//! painted in its own fragment ([`Wave`]): they swing with the level on the
+//! document clock.
 //!
 //! DOM: `div.sf-meter[data-style][data-size][data-level](role=meter) >
 //! [div.sf-mt-track[.gapped] > [div.sf-mt-rail], (div.sf-mt-fill |
@@ -248,7 +248,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		label: p.text("label"),
 		total: p.text("total"),
 	};
-	let still = cx.env.reduce_motion;
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	ui.set_attr(el, "role", "meter");
@@ -346,13 +345,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		st.drawn.as_ref().map(|d| d.parts.clone())
 	};
 	if prev.as_ref() != Some(&next.parts) || rebuild {
-		let grow = first && !still;
 		match next.style {
 			Style::Bar => {
-				fill_bar(ui, &st.fills, &next.parts, grow);
+				fill_bar(ui, &st.fills, &next.parts, first);
 				gap_fills(ui, &st.fills, &next.parts, &next.marks);
 			},
-			Style::Ring => fill_ring(ui, &st.fills, &next.parts, grow),
+			Style::Ring => fill_ring(ui, &st.fills, &next.parts, first),
 			Style::Blocks => fill_blocks(ui, &st.cells, &next.parts),
 			Style::Wave => {
 				if let Some(wave) = st.wave {
@@ -634,8 +632,8 @@ fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
 /// shimmer of the terminal's call spectrum, omp's `omp.app.live` look)
 /// under an envelope that tapers its ends; silence draws a row of dots and
 /// asks for no frames. The drawn level eases toward the sent one from when
-/// it arrived ([`Wave::at`]); `--sf-wave: still` (reduced motion, hidden or
-/// covered) holds the swing at rest and draws the level at once.
+/// it arrived ([`Wave::at`]); `--sf-wave: still` (hidden or covered) holds
+/// the swing at rest and draws the level at once.
 #[derive(Default)]
 struct Wave {
 	/// The level sent, 0–1.

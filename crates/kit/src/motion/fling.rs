@@ -186,7 +186,7 @@ pub use stencil_ui::css::physics::SpringParams;
 /// From offset `x0` (px, relative to its target) with velocity `v0` (px/s),
 /// at `hz` (the display rate), until both axes settle; `frame_at` builds each
 /// frame from the offset. The last frame is exactly the target (0, 0). Returns
-/// the frames and the duration in ms. Reduced motion should skip it.
+/// the frames and the duration in ms.
 pub fn spring_frames_from(
 	params: SpringParams,
 	x0: DVec2,

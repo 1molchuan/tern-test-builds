@@ -20,8 +20,8 @@
 //! counter-scaled so text keeps its size), and new keys fade in where they
 //! are. An update landing mid-run starts the next run from where the boxes
 //! show. Keys drawn twice in one container animate none of them (logged
-//! once per key). Reduced motion (or `.sf-still`) runs nothing, and neither
-//! does a view out of sight ([`State::motionless`]).
+//! once per key). A view out of sight runs nothing
+//! ([`State::out_of_sight`]).
 //!
 //! The document is current at once: ids, events, focus and the DOM are the
 //! new view's; only what is painted catches up.
@@ -145,11 +145,6 @@ pub fn forget(st: &mut State, id: &str) {
 	st.chrome.transitions.keys.remove(id);
 }
 
-/// Whether motion is off ([`State::motionless`]).
-fn still<A: 'static>(ui: &Ui<A>, st: &State) -> bool {
-	st.motionless(ui)
-}
-
 /// `r` in the px of a container whose border box is at `origin`.
 fn local(r: Rect, origin: Rect) -> Rect {
 	r - origin.origin()
@@ -168,7 +163,7 @@ fn sized<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Rect> {
 pub fn before<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let ui = &*cx.ui;
 	let version = cx.surface.doc().version();
-	let off = still(ui, cx.st);
+	let off = cx.st.out_of_sight();
 	let t = &mut cx.st.chrome.transitions;
 	if t.scopes.is_empty() || t.before.is_some() || t.version == version || off {
 		return;
@@ -228,7 +223,7 @@ fn container_of<'a>(doc: &Document, containers: &'a HashSet<String>, id: &str) -
 /// (see the module docs).
 pub fn collect<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.surface.doc();
-	let off = still(cx.ui, cx.st);
+	let off = cx.st.out_of_sight();
 	let t = &mut cx.st.chrome.transitions;
 	t.version = doc.version();
 	if t.containers.is_empty() && t.scopes.is_empty() && t.held.is_empty() && t.runs.is_empty() {
@@ -372,7 +367,7 @@ pub fn play<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let Some(before) = cx.st.chrome.transitions.before.take() else {
 		return;
 	};
-	if still(cx.ui, cx.st) {
+	if cx.st.out_of_sight() {
 		return;
 	}
 	// Window px into the regions' px, which transforms move by.

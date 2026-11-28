@@ -14,13 +14,12 @@
 //! ([`keep`]).
 //!
 //! A glimpse opened by a click on a Files pane row whose hover card showed
-//! grows out of the card's box ([`grow_from`], [`GROW_MS`]); under reduced
-//! motion it just appears.
+//! grows out of the card's box ([`grow_from`], [`GROW_MS`]).
 //!
 //! Dragged by its header it turns see-through (`.lifted`, glimpse.css) and
 //! leans after the pointer on a rubber band ([`PULL_GAIN`] of the travel at
 //! first, never past [`PULL_MAX`]), easing back when the drag ends without
-//! keeping it ([`release_pull`]); reduced motion keeps it still.
+//! keeping it ([`release_pull`]).
 
 use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_ui::{
@@ -92,7 +91,7 @@ fn pull(app: &mut Tern, ev: &mut Event) {
 	let Some(g) = app.session.glimpse() else {
 		return;
 	};
-	if app.pane_drag.dragging() != Some(Dragged::Pane(g.pane)) || app.ui.reduced_motion {
+	if app.pane_drag.dragging() != Some(Dragged::Pane(g.pane)) {
 		return;
 	}
 	let Some(root) = app.stage.pane_root(g.pane) else {
@@ -179,11 +178,8 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Plays glimpse view `root` growing out of viewport box `from` into its
-/// own box ([`GROW_MS`] on `--out`); nothing under reduced motion.
+/// own box ([`GROW_MS`] on `--out`).
 fn grow(app: &mut Tern, root: NodeId, from: gfx::Rect) {
-	if app.ui.reduced_motion {
-		return;
-	}
 	let to = app.ui.rect(root);
 	if to.w < 1.0 || to.h < 1.0 {
 		return;

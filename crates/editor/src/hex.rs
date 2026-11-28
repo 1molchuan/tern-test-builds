@@ -19,7 +19,7 @@
 //! offset (`0x1f00`, `1f00h`, `4096`).
 //!
 //! Discrete wheels glide through the shared [`WheelScroll`] spring when
-//! [`stencil_ui::HostPrefs::smooth_scroll`] is on and motion is not reduced.
+//! [`stencil_ui::HostPrefs::smooth_scroll`] is on.
 //! Vertical notches still travel three rows; horizontal travel keeps its
 //! pixel distance. Precise deltas are direct; navigation, replacement and
 //! scrollbar drags cancel pending wheel travel.
@@ -952,11 +952,11 @@ impl HexView {
 	}
 
 	/// Turns the jump that just centered byte `at` into a glide from offset
-	/// `from` on the document's smooth-scroll curve (Reduce Motion and a
-	/// jump in place stay where the jump put them).
+	/// `from` on the document's smooth-scroll curve (a jump in place stays
+	/// where the jump put it).
 	fn glide_from<A: 'static>(&mut self, ui: &mut Ui<A>, from: f64, at: usize) {
 		let to = self.offset;
-		if ui.reduced_motion || (to - from).abs() < 1.0 {
+		if (to - from).abs() < 1.0 {
 			return;
 		}
 		let now = ui.now;
@@ -983,7 +983,7 @@ impl HexView {
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
 	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
-		let animate = ui.host_config().prefs.smooth_scroll && !ui.reduced_motion;
+		let animate = ui.host_config().prefs.smooth_scroll;
 		let dx = self.wheel_x.step(now, animate);
 		let dy = self.wheel_y.step(now, animate);
 		if dx != 0.0 || dy != 0.0 {
@@ -1910,10 +1910,6 @@ mod tests {
 		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
 		host.prefs.smooth_scroll = true;
 		app.ui.set_host_config(host);
-		app.ui.set_reduced_motion(true);
-		wheel(&mut app, 20.0, 40.0, false);
-		assert!((app.view.as_ref().expect("mounted").offset - 2.0 * travel).abs() < 1e-9);
-		app.ui.set_reduced_motion(false);
 		wheel(&mut app, 80.0, 40.0, false);
 		wheel(&mut app, 7.0, 5.0, true);
 		let direct = app.view.as_ref().expect("mounted").offset;

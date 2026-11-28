@@ -6,7 +6,7 @@
 //! drop opens [`super::menus::drop_ref`] (merge, rebase, fast-forward).
 //! Releasing anywhere else, on a ref of another repository, Esc, the window
 //! losing focus, the host canceling the press and the ghost losing the
-//! pointer cancel: the ghost fades out (at once with reduced motion).
+//! pointer cancel: the ghost fades out.
 //!
 //! Only the press is handled on the source element. Moves and the release
 //! are followed at the document ([`install`]): Refs rows and graph chips
@@ -295,13 +295,8 @@ fn unhighlight(app: &mut Tern, over: Option<NodeId>) {
 	}
 }
 
-/// Removes a canceled drag's ghost after its fade (at once with reduced
-/// motion).
+/// Removes a canceled drag's ghost after its fade.
 fn fade_out(app: &mut Tern, ghost: NodeId) {
-	if app.ui.reduced_motion {
-		app.ui.remove(ghost);
-		return;
-	}
 	app.ui.add_class(ghost, "out");
 	app.ui.after(FADE_MS, move |app: &mut Tern| {
 		if app.ui.contains(ghost) {

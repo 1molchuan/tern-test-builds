@@ -789,8 +789,7 @@ impl ModelView {
 		}
 	}
 
-	/// Flies the camera home, as Reset view does (jumps under reduced
-	/// motion); the turntable stops.
+	/// Flies the camera home, as Reset view does; the turntable stops.
 	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
 		self.stage.reset(ui);
 	}
@@ -1988,8 +1987,7 @@ fn navigate<A: EditorHost>(app: &mut A, id: u64, value: &str) {
 	});
 }
 
-/// The pill's `⌂`: the camera flies home (a cut under reduced motion),
-/// ticking as it lands.
+/// The pill's `⌂`: the camera flies home, ticking as it lands.
 fn touch_home<A: EditorHost>(app: &mut A, id: u64) {
 	with(app, id, |ui, v| {
 		v.stage.reset(ui);

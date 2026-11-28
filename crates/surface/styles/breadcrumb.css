@@ -221,26 +221,15 @@
 	}
 }
 
-/* ---------- reduced motion: a pressed crumb does not sink; in a hidden pane nothing eases */
-.sf-still .sf-breadcrumb,
-.sf-paused .sf-breadcrumb {
-	.bc-crumb:active,
-	.bc-more:active {
-		transform: none;
-	}
-}
+/* ---------- a hidden pane: nothing eases, a pressed crumb does not sink */
 .sf-paused .sf-breadcrumb {
 	.bc-crumb,
 	.bc-ic,
 	.bc-more {
 		transition: none;
 	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-breadcrumb {
-		.bc-crumb:active,
-		.bc-more:active {
-			transform: none;
-		}
+	.bc-crumb:active,
+	.bc-more:active {
+		transform: none;
 	}
 }

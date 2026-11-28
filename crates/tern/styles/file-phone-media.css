@@ -196,18 +196,3 @@ html.tn-phone {
 		}
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .ed.touch {
-		.ed-img-info,
-		.ed-mdl-home,
-		.ed-zchip,
-		.ed-mdl-navchip,
-		.ed-ph-end > button.ed-ph-share,
-		.ed-ph-end > button.ed-ph-info {
-			&:active {
-				transform: none;
-			}
-		}
-	}
-}

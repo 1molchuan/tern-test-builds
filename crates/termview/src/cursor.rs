@@ -172,17 +172,15 @@ impl Grid {
 	}
 
 	/// Shows the cursor element at its box as of now: on its way while it
-	/// glides (never under reduced motion).
+	/// glides.
 	pub(super) fn place_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let Some(to) = self.cursor.travel.target() else {
 			return;
 		};
-		let ms = if ui.reduced_motion {
-			0
-		} else {
-			self.options.cursor.glide_ms
-		};
-		let at = self.cursor.travel.place(to, ui.now, ms);
+		let at = self
+			.cursor
+			.travel
+			.place(to, ui.now, self.options.cursor.glide_ms);
 		let mut style = InlineStyle::new()
 			.with(P::Left, at.x)
 			.with(P::Top, at.y)
@@ -196,12 +194,12 @@ impl Grid {
 
 	/// A frame of the cursor's and the composer caret's glides and of their
 	/// trails and pulses, which run only while the grid has focus in a
-	/// focused window and motion is not reduced; true while any goes on.
+	/// focused window; true while any goes on.
 	pub(super) fn step_cursor<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
 		if self.cursor.travel.gliding() {
 			self.place_cursor(ui);
 		}
-		let live = !ui.reduced_motion && self.cursor.window && self.focused(ui);
+		let live = self.cursor.window && self.focused(ui);
 		let still = |style: CursorStyle| if live { style } else { style.still() };
 		let row = self.sizing.metrics.map_or_default(|m| m.h);
 		let now = ui.now;

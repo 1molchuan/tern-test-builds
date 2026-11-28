@@ -654,33 +654,3 @@ html.lay-dock {
 		background: var(--dock-ink);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	html.lay-dock {
-		#pal.tn-pal > .cmdk,
-		#pick:not(.anchored) > .cmdk,
-		#thm > .cmdk,
-		.tn-ib,
-		.tn-hp.docked,
-		body > .pop.docked,
-		#pal.tn-pal.closing > .cmdk,
-		#pick.closing:not(.anchored) > .cmdk,
-		#thm.closing > .cmdk,
-		.tn-ib.closing,
-		.tn-hp.docked.closing,
-		body > .pop.docked.closing,
-		body > .pop.docked.closing.blinking,
-		.tn-stage > .pf.sheet.on,
-		.tn-stage > .pf.sheet.leaving,
-		.tn-pane.foot .sf-picker:not(.at-composer) > .pk-sheet,
-		.tn-pane.foot .sf-overlay:not(.at-caret, .at-node, .at-side, .at-top) > .sf-ov-card,
-		.tn-pane.foot .sf-prefs.sf-window > .pf {
-			animation: none;
-			> * {
-				animation: none;
-			}
-		}
-		.tn-stage > .pf.sheet.leaving {
-			display: none;
-		}
-	}
-}

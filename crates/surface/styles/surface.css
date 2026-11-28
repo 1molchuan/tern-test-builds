@@ -1376,29 +1376,16 @@ mark.sf-mark {
 	}
 }
 
-/* reduced motion (Tern's setting; the system one is kit's base.css plus these):
-   spinners hold their first frame, shimmer and pulses stop, timers still tick */
-.sf-still .sf-spin .strip,
-.sf-still .sf-dots > i,
-.sf-still .sf-orbit,
-.sf-still .sf-fx-shimmer,
-.sf-still .sf-fx-pulse,
-.sf-still .sf-chip .dot,
-.sf-still .sf-eff * {
-	animation: none;
-}
 /* Hidden copies hold every animation, including program rows and inline SVG
    gradient stops. Override program sheets and ordinary inline animation styles. */
 .sf-paused,
 .sf-paused * {
 	animation-play-state: paused !important;
 }
-.sf-still .sf-spindle,
 .sf-paused .sf-spindle {
 	--sf-spindle: still;
 }
 /* a wave meter (kinds/meter.rs) holds its swing and draws its level at once */
-.sf-still .sf-mt-wave,
 .sf-paused .sf-mt-wave,
 .sf-covered .sf-mt-wave {
 	--sf-wave: still;
@@ -1418,39 +1405,6 @@ mark.sf-mark {
 }
 .sf-covered .sf-spindle {
 	--sf-spindle: still;
-}
-.sf-still .sf-fx-shimmer {
-	background: none;
-}
-.sf-still .sf-progress.indeterminate .fill {
-	animation: none;
-	width: 100%;
-	opacity: 0.35;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-spin .strip,
-	.sf-dots > i,
-	.sf-orbit,
-	.sf-fx-shimmer,
-	.sf-fx-pulse,
-	.sf-chip .dot,
-	.sf-eff * {
-		animation: none !important;
-	}
-	.sf-spindle {
-		--sf-spindle: still;
-	}
-	.sf-mt-wave {
-		--sf-wave: still;
-	}
-	.sf-fx-shimmer {
-		background: none;
-	}
-	.sf-progress.indeterminate .fill {
-		animation: none !important;
-		width: 100%;
-		opacity: 0.35;
-	}
 }
 
 /* the host theme's omp tokens (--omp-*): syntax* color highlighted code and

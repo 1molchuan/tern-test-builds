@@ -33,8 +33,8 @@
 //! (`.tb-cmd`, shown there alone) opens the palette, which rises from where
 //! the dock stands, and the pane tools wait in a tray over it (`dock.css`).
 //!
-//! **Motion** (none under reduced motion). When
-//! tabs open, close or move, each tab that stays slides from where it shows
+//! **Motion.** When tabs open, close or move, each tab that stays slides
+//! from where it shows
 //! (a dragged tab: where it was let go)
 //! to its new place (FLIP on `transform`) and, where the active tab is a
 //! floating fill (float, tiles, studio), the fill flows from the tab
@@ -1112,9 +1112,7 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let pill = pill(app);
 	let from = if selected {
 		end_motion(app);
-		pill
-			.filter(|_| !app.ui.reduced_motion)
-			.and_then(|_| spot_last(app, before))
+		pill.and_then(|_| spot_last(app, before))
 	} else {
 		None
 	};
@@ -1193,9 +1191,7 @@ fn spot_last(app: &Tern, rows: &[TabRow]) -> Option<Spot> {
 /// ([`animate_tabs`]; the first showing just appears).
 fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 	end_motion(app);
-	if let Some(before) =
-		before.filter(|b| !app.ui.reduced_motion && !b.is_empty() && !rows.is_empty())
-	{
+	if let Some(before) = before.filter(|b| !b.is_empty() && !rows.is_empty()) {
 		animate_tabs(app, rows, before);
 	} else {
 		remount(app, rows, None, &HashMap::new());
@@ -1518,8 +1514,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 /// (`.flying`). Its `.tb-fill` layers wear the old tab's color label and
 /// the new one's ([`color`]) and crossfade on the leading end's spring, so
 /// it hands back exactly the new tab's fill. Records it in `motion` and
-/// returns how long it takes (ms). Never under reduced motion: the fill is
-/// on the new tab at once there.
+/// returns how long it takes (ms).
 fn glide(
 	ui: &mut stencil_ui::Ui<Tern>,
 	host: NodeId,

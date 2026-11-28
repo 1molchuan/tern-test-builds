@@ -189,7 +189,7 @@ Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, 
 @keyframes segIn{from{opacity:0;transform:translateX(-4px)}}      /* breadcrumbs */
 @keyframes inspIn{from{opacity:0;transform:translateX(14px)}}     /* docked sheets */
 ```
-Exits are kit's: transients close through `motion::leave` with `--leave-pop` 120ms / `--leave-modal` 140ms / `--leave-sheet` 180ms and the shared `:root .closing` (opacity → 0, `blur(2px)`, material ramping down). Symbol/label swaps use `motion::replace` (old out 90ms, new in snappy, never both); moving panes `motion::glide`; meters and fills a clip-path reveal on a spring, never `width`. Arrivals on selectors more specific than `.closing` need `:not(.closing)`. Reduce Motion is engine-level (travel dropped, fades capped at 150ms); no per-sheet overrides.
+Exits are kit's: transients close through `motion::leave` with `--leave-pop` 120ms / `--leave-modal` 140ms / `--leave-sheet` 180ms and the shared `:root .closing` (opacity → 0, `blur(2px)`, material ramping down). Symbol/label swaps use `motion::replace` (old out 90ms, new in snappy, never both); moving panes `motion::glide`; meters and fills a clip-path reveal on a spring, never `width`. Arrivals on selectors more specific than `.closing` need `:not(.closing)`. The apps do not honor Reduce Motion: write no reduced-motion rules.
 
 ## Resize grip (sheets, drawers)
 A 7px invisible hit strip on the edge; on hover/drag a 1px `rgb(from var(--accent) r g b/45%)` line; `set_pointer_capture` on press; persist the size on release; double-click resets.

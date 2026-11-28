@@ -265,7 +265,7 @@ go. The program hears nothing until the release, which sends one event:
 Every terminal → program message is an `e` event, `ESC _ tsp;e;{…} ESC \`
 (OSC 877 through a Windows ConPTY, see [Transport](transport.md#windows)). An
 event about one surface carries its id as `sf`: every event below but
-`theme`, `motion`, `features`, and a `gone` answering an `adopt`; an `error` has it when
+`theme`, `features`, and a `gone` answering an `adopt`; an `error` has it when
 the rejected message named a surface.
 
 | Event | Payload | When |
@@ -273,7 +273,6 @@ the rejected message named a surface.
 | `ack` | `s` | The highest frame applied *and drawn*; at most one per displayed frame. A pane not drawn (another tab, a window out of sight) acks each frame as it applies it ([Flow control](operations.md#flow-control)). |
 | `resize` | `cols`, `cell` (`{"w","h"}`), `visible` | The pane's live surface was first drawn, or the pane's width in columns or its cell size changed. A pane shown in several windows (another computer, a phone, a browser) has one width, that of the window the user worked in last, and only it is reported; the first one may then only come with a change, the `hello` reply's `cols` standing until then. Only needed for `rows` and ANSI-width decisions. |
 | `theme` | `dark` | The appearance switched. |
-| `motion` | `reduce` | Reduce Motion was toggled. |
 | `features` | `features` | The terminal's features changed (Tern drops `tray` when its Agents tray setting is turned off or a Tern too old to draw the tray attaches, and adds it back when that ends). The list replaces the `hello` reply's; describe again what depends on them. |
 | `visible` | `visible` | The pane was hidden (in another tab, or its window covered, minimized or on another Space, with no other window showing it) or shown again: pause expensive work. |
 | `checkout` | `shown` | The window reads this pane's checkout (its branch, what changed, its branch's pull request) and shows it in the pane's composer bar itself. Show the branch and changes from `shown` and read none of it yourself while it is `true`; read them again when it goes back. Sent when the pane's live surface is first drawn, and again when `shown` or the surface changes; absent from a window that shows no checkout. |
@@ -307,7 +306,7 @@ The algorithm, with a worked example, is in
 Whatever the terminal writes to the pty is typed text to a shell, so Tern
 sends only what a program reads:
 
-- Events Tern originates (`ack`, `resize`, `visible`, `checkout`, `theme`, `motion`,
+- Events Tern originates (`ack`, `resize`, `visible`, `checkout`, `theme`,
   `features`, pointer and view events) go out only while some surface of the pane is open,
   and an event that names a surface only while that surface is open.
 - A surface opened with `listen:false` never hears anything: no acks, events

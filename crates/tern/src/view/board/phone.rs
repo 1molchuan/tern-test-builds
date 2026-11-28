@@ -341,16 +341,12 @@ fn reveal_chip(app: &mut Tern, id: u64) {
 	} else {
 		return;
 	};
-	let how = if app.ui.reduced_motion {
-		ScrollBehavior::Instant
-	} else {
-		ScrollBehavior::Smooth
-	};
-	app.ui.scroll_to(row, target.max(0.0), 0.0, how);
+	app.ui
+		.scroll_to(row, target.max(0.0), 0.0, ScrollBehavior::Smooth);
 }
 
-/// A lane chip: scrolls lane `lane`'s section to the top (smooth; a jump
-/// under reduced motion) with a selection tick.
+/// A lane chip: scrolls lane `lane`'s section smoothly to the top with a
+/// selection tick.
 pub(super) fn jump(app: &mut Tern, id: u64, lane: usize) {
 	let Some((scroller, section)) = app
 		.stage
@@ -361,12 +357,8 @@ pub(super) fn jump(app: &mut Tern, id: u64, lane: usize) {
 	};
 	let top = app.ui.local_rect(section).y - app.ui.local_rect(scroller).y
 		+ app.ui.node(scroller).scroll[1];
-	let how = if app.ui.reduced_motion {
-		ScrollBehavior::Instant
-	} else {
-		ScrollBehavior::Smooth
-	};
-	app.ui.scroll_to(scroller, 0.0, top.max(0.0), how);
+	app.ui
+		.scroll_to(scroller, 0.0, top.max(0.0), ScrollBehavior::Smooth);
 	touch::haptic(app, Haptic::Selection);
 	if let Some(view) = app.stage.board_mut(id) {
 		view.ph.at = lane;
@@ -1164,8 +1156,8 @@ pub(super) fn crumbs(app: &Tern, id: u64) -> Vec<Crumb> {
 	vec![Crumb { label: name }]
 }
 
-/// Pops block `id`'s card page: it leaves to the right (a fade under
-/// reduced motion), the board as it was under it.
+/// Pops block `id`'s card page: it leaves to the right, the board as it
+/// was under it.
 pub(super) fn pop(app: &mut Tern, id: u64, levels: usize) {
 	if levels == 0 {
 		return;

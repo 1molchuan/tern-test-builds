@@ -146,9 +146,6 @@ html.tn-phone {
 			color: var(--accent);
 		}
 	}
-	.sf-still .sf-rw-thumb {
-		transition: transform 0.15s var(--ease);
-	}
 
 	/* the page: omp's caption over the picked turn wraps rather than running off the screen */
 	[data-role='omp.rewind.here'].sf-text {
@@ -234,18 +231,6 @@ html.tn-phone {
 			.sf-rw-pill-n {
 				color: var(--accent);
 			}
-		}
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .sf-rw-thumb {
-		transition: transform 0.15s var(--ease);
-	}
-	html.tn-phone .sf-row[data-role='omp.rewind.bar'] > [data-role='omp.actions'] > .sf-rw-primary {
-		&,
-		&:active {
-			transition: transform 0.15s var(--ease);
 		}
 	}
 }

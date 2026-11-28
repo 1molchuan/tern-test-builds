@@ -26,16 +26,9 @@ fn picking_a_block_opens_its_tab_focused_on_it() {
 		)
 		.expect("tern boots");
 	// Tab "split": two blocks, the right one focused and zoomed.
-	for line in [
-		"reduce-motion on",
-		"ready",
-		"rename \"one\"",
-		"tab new",
-		"rename \"split\"",
-		"split right",
-		"zoom",
-		"tab 1",
-	] {
+	for line in
+		["ready", "rename \"one\"", "tab new", "rename \"split\"", "split right", "zoom", "tab 1"]
+	{
 		run(&mut session, line);
 	}
 	let (left, right) = {
@@ -58,9 +51,8 @@ fn picking_a_block_opens_its_tab_focused_on_it() {
 	assert_eq!(split, 2, "the zoomed tab shows both its blocks: {blocks:?}");
 
 	run(&mut session, "click \".tp-tab[aria-label=split] .tp-blk:first-child\"");
-	// Under reduced motion the window cross-fades into the opened tab: the
-	// change lands once the fade has captured the frame before it.
-	run(&mut session, "wait 200");
+	// The stage zooms into the opened block (420 ms): let it land.
+	run(&mut session, "wait 500");
 	let s = &session.app().session;
 	let tab = s.tab().expect("an active tab");
 	assert_eq!(tab.name.as_deref(), Some("split"), "its tab opens");

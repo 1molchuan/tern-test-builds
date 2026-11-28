@@ -33,7 +33,7 @@
 //!
 //! On macOS it unrolls from its top edge and rolls back up (`quick.css`),
 //! the window's vibrancy clipped to the same shape (Reel's popup does the
-//! same); elsewhere, and with Reduce motion, it shows and hides at once.
+//! same); elsewhere it shows and hides at once.
 //!
 //! [`Settings::quick_hotkey`]: crate::settings::Settings::quick_hotkey
 //! [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
@@ -377,7 +377,7 @@ fn show(app: &mut Tern, host: &Host, style: QuickStyle) {
 		};
 		set_frame(quick_mut(app), host, frame);
 	}
-	if hidden && animates(app) {
+	if hidden && ANIMATES {
 		unroll(app, true);
 	}
 	let q = quick_mut(app);
@@ -397,7 +397,7 @@ fn hide(app: &mut Tern, host: &mut Host) {
 		return;
 	}
 	q.hiding = true;
-	if animates(app) {
+	if ANIMATES {
 		unroll(app, false);
 		app.render();
 	} else {
@@ -507,7 +507,6 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 	}
 	let (target, footed) = summon_content(app);
 	let layout = app.ui.layout_revision(app.stage.root());
-	let reduced = app.ui.reduced_motion;
 	let q = quick_mut(app);
 	q.target = target;
 	q.layout = layout;
@@ -519,7 +518,7 @@ pub fn tick(app: &mut Tern, now_ms: f64) -> bool {
 	let dt = q.eased.map_or(16.0, |then| (now_ms - then).max(0.0));
 	q.eased = Some(now_ms);
 	let gap = q.target - q.height;
-	if gap.abs() < 0.5 || reduced {
+	if gap.abs() < 0.5 {
 		q.height = q.target;
 		q.eased = None;
 		return false;
@@ -661,10 +660,8 @@ fn work_area(displays: &[Display], pointer: Option<Vec2>) -> Option<Rect> {
 }
 
 /// Whether the quick terminal unrolls and rolls up: on macOS, whose window
-/// vibrancy follows the shape, without Reduce motion.
-fn animates(app: &Tern) -> bool {
-	cfg!(target_os = "macos") && !app.ui.reduced_motion
-}
+/// vibrancy follows the shape.
+const ANIMATES: bool = cfg!(target_os = "macos");
 
 /// Starts unrolling the card from its top edge (`down`), or rolling it back
 /// up: the body's clip-path transition (`quick.css`).

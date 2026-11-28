@@ -1129,13 +1129,3 @@
 		transform: scale(0.6);
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	.tn-cy-block {
-		.cb-typing span,
-		.cb-avatar .cy-blob,
-		.cb-mic .cb-wave span {
-			animation: none;
-		}
-	}
-}

@@ -972,30 +972,6 @@
 	[data-role='omp.welcome.logo']::after {
 	animation-play-state: running, paused;
 }
-/* reduced motion: no burst; the band and the mark stand still */
-.sf-chat-reader.sf-still,
-.sf-still .sf-chat-reader {
-	.sf-slot.open::after {
-		opacity: 0;
-		animation: none;
-	}
-	.sf-slot.open::before,
-	&.sf-fresh [data-role='omp.welcome']:has(.sf-slot) [data-role='omp.welcome.logo']::after {
-		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-chat-reader {
-		.sf-slot.open::after {
-			opacity: 0;
-			animation: none;
-		}
-		.sf-slot.open::before,
-		&.sf-fresh [data-role='omp.welcome']:has(.sf-slot) [data-role='omp.welcome.logo']::after {
-			animation: none;
-		}
-	}
-}
 @keyframes rd-fade-in {
 	from {
 		opacity: 0;
@@ -1221,21 +1197,6 @@
 	padding-left: 22px;
 	padding-right: 22px;
 	transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	/* the composer takes its docked size at once */
-	.sf-chat-reader {
-		--rd-glide: 0s;
-	}
-	.sf-chat-reader .sf-slot,
-	.sf-chat-reader .sf-slot::before,
-	.sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before,
-	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::before,
-	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::after,
-	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']),
-	.sf-chat-reader.sf-main > .sf-card[data-role='omp.welcome'] > .sf-card-body {
-		animation: none;
-	}
 }
 
 .sf-chat-reader .sf-col[data-role^='omp.editor'] {
@@ -1675,37 +1636,6 @@
 		transform: translateY(-4px);
 		filter: blur(4px);
 	}
-}
-.sf-still.sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']),
-.sf-still .sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']) {
-	--sf-exit: 100ms;
-	--sf-glide-out: 0s;
-}
-.sf-still.sf-chat-reader
-	:is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']).sf-ghost,
-.sf-still
-	.sf-chat-reader
-	:is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']).sf-ghost {
-	animation: omp-act-fade-out 100ms var(--ease) both;
-}
-/* reduced motion: the two cross-fade, nothing scales or blurs */
-.sf-still.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost,
-.sf-still
-	.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']
-	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost {
-	animation: omp-act-fade-out 100ms var(--ease) both;
-}
-.sf-still.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
-	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost),
-.sf-still
-	.sf-chat-reader
-	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
-	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost) {
-	animation: omp-act-fade 150ms var(--ease) backwards;
 }
 
 /* status line: a centered mono footer, no pill chrome */
@@ -2839,29 +2769,6 @@
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 
-/* ---------- reduced motion */
-.sf-still .sf-chat-reader .sf-col[data-role^='omp.editor'],
-.sf-still.sf-chat-reader .sf-col[data-role^='omp.editor'] {
-	animation: none;
-}
-/* the aurora rests where the draft winds it */
-.sf-still.sf-chat-reader .sf-col[data-role^='omp.editor']::before {
-	animation: none;
-}
-/* the system setting alone (no .sf-still): what leaves the dock goes at once, no ghost */
-@media (prefers-reduced-motion: reduce) {
-	.sf-chat-reader
-		:is(
-			.sf-col[data-role='omp.queue'],
-			.sf-row[data-role='omp.queue.item'],
-			[data-role='omp.composer.send'],
-			[data-role='omp.composer.stop']
-		) {
-		--sf-exit: 0s !important;
-		--sf-glide-out: 0s !important;
-	}
-}
-
 /* ---------- the work fold (omp-transcript.css): the head on the measure in
    Geist; the run indented behind one guide, tighter than the conversation's rhythm */
 .sf-chat-reader.sf-main > .sf-work-head {
@@ -2887,15 +2794,6 @@
 	to {
 		opacity: 1;
 		filter: blur(0px);
-	}
-}
-.sf-still .sf-chat-reader.sf-main > .sf-work,
-.sf-chat-reader.sf-still.sf-main > .sf-work {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-chat-reader.sf-main > .sf-work {
-		animation: none;
 	}
 }
 

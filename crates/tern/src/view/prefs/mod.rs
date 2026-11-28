@@ -25,7 +25,6 @@
 //! chats and custom ACP agents; [`agents`]), Appearance (the theme
 //! gallery with live preview, appearance, fonts, font size, line height,
 //! snapping text to pixels, contrast correction,
-//! reduce motion,
 //! interface style;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,
 //! its style and shape pickers with rendered samples ([`prompt`]) and its

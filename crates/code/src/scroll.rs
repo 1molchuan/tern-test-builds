@@ -85,8 +85,8 @@ impl CodeView {
 	/// `from`: the view goes back there and glides to `at`'s centered place
 	/// on the document's smooth-scroll curve, finding it again every frame
 	/// as rows on the way are measured. The goto flash the jump lit holds
-	/// until the view lands. Reduce Motion, an inline view and a jump in
-	/// place stay where the jump put them.
+	/// until the view lands. An inline view and a jump in place stay where
+	/// the jump put them.
 	pub(crate) fn glide_from<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -95,7 +95,7 @@ impl CodeView {
 		at: usize,
 	) {
 		let to = self.offset();
-		if ui.reduced_motion || self.layout == Layout::Inline || (to - from).abs() < 1.0 {
+		if self.layout == Layout::Inline || (to - from).abs() < 1.0 {
 			return;
 		}
 		let now = ui.now;

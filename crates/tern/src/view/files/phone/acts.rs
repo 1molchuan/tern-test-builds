@@ -614,8 +614,7 @@ pub fn trash(app: &mut Tern, rels: Vec<Vec<u8>>, row: Option<NodeId>) {
 	for &r in &rows {
 		app.ui.add_class(r, "fb-fold");
 	}
-	let delay = if app.ui.reduced_motion { 150.0 } else { 250.0 };
-	app.ui.after(delay, move |app: &mut Tern| {
+	app.ui.after(250.0, move |app: &mut Tern| {
 		super::super::ops::trash_paths(app, host, paths);
 		for r in rows {
 			if app.ui.contains(r) {
@@ -843,9 +842,6 @@ pub fn lift(app: &mut Tern, row: NodeId, target: Target) {
 			<div ref=menu class="fb-menu" role="menu"/>
 		</div>
 	);
-	if app.ui.reduced_motion {
-		app.ui.add_class(r.root, "reduce");
-	}
 	app.tree.phone.lift = Some(Lift { root: r.root, target: target.clone(), menu: r.menu });
 	fill_menu(app, items);
 	preview(app, row, &target, r.pv);
@@ -1119,16 +1115,12 @@ fn dismiss_lift(app: &mut Tern) {
 		crate::view::quicklook::close(app);
 		let root = l.root;
 		let _ = l.target;
-		if app.ui.reduced_motion {
-			app.ui.remove(root);
-		} else {
-			app.ui.add_class(root, "leave");
-			app.ui.after(200.0, move |app: &mut Tern| {
-				if app.ui.contains(root) {
-					app.ui.remove(root);
-				}
-			});
-		}
+		app.ui.add_class(root, "leave");
+		app.ui.after(200.0, move |app: &mut Tern| {
+			if app.ui.contains(root) {
+				app.ui.remove(root);
+			}
+		});
 	}
 }
 

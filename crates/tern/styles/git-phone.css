@@ -1112,20 +1112,3 @@ html.tn-phone {
 		filter: blur(3px);
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.gb.insp-open .gb-inspector,
-		.gb.surface-open .gb-surface > .kd.enter {
-			animation: kpFade 0.15s var(--ease);
-		}
-		.ki .ki-row.kp-row.kp-settle {
-			transition: transform 0.15s var(--ease);
-		}
-	}
-}
-@keyframes kpFade {
-	from {
-		opacity: 0;
-	}
-}

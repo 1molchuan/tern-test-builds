@@ -101,9 +101,6 @@
 		transform: scale(0.92) rotate(6deg);
 	}
 }
-.sf-still [data-role='omp.tool.spotlight'] .sf-fx-pulse {
-	animation: none;
-}
 
 /* dock chrome (composer and its bar, working row, HUD): omp-composer.css */
 

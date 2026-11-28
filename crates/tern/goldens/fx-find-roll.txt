@@ -1,5 +1,5 @@
 # Find count roll: ↵ steps to an older match and only the current match's number rolls, down
-# (frozen ~90 ms in), then at rest. Typing the query rolls it too; reduced motion shows the final count.
+# (frozen ~90 ms in), then at rest. Typing the query rolls it too.
 ready
 run "for i in $(seq 1 40); do echo fix $i; done"
 find "fix"
@@ -11,7 +11,3 @@ motion-at 90
 shot fx-find-roll
 motion-at 400
 shot fx-find-roll-rest
-reduce-motion on
-key enter
-motion-at 90
-shot fx-find-roll-reduced

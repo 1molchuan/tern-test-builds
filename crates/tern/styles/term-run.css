@@ -2,7 +2,7 @@
    the Stop pill and its signal menu while a program runs, the confirm sheet
    destructive actions ask with, the exit line and recover bar of an ended
    pane, the crashed pane's bar. Springs: smooth (.5s, 0); exits take half
-   the entrance. Under reduced motion everything fades. */
+   the entrance. */
 
 html.tn-phone {
 	/* ---------- the bars at a pane's foot (exited, crashed): glass in the
@@ -420,22 +420,5 @@ html.tn-phone {
 @keyframes taFadeOut {
 	to {
 		opacity: 0;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.ta-bar,
-		.ta-cf-sheet,
-		.ta-sig {
-			animation-name: taFade;
-		}
-		.ta-exit {
-			animation: taFade 0.3s var(--out) 0.3s both;
-		}
-		.ta-primary:active,
-		.ta-stop-pill.tp-press.tp-btn:active {
-			transform: none;
-		}
 	}
 }

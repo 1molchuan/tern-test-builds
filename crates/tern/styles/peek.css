@@ -325,12 +325,6 @@
 		opacity: 0.35;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.tp-card.alert .tp-label::after,
-	.tp-blk.alert .tp-bh::before {
-		animation: none;
-	}
-}
 
 .tp-placeholder {
 	position: absolute;

@@ -335,9 +335,6 @@
 	-stencil-text-blur: 2px;
 	-stencil-text-duration: 180ms;
 }
-.sf-still .sf-md .md .code-head > .code-copy {
-	-stencil-text-effect: none;
-}
 .sf-md .md .code-head > .code-run .ico,
 .sf-md .md .code-out-clear .ico {
 	width: 12px;
@@ -405,14 +402,6 @@
 }
 .sf-md .md .code-out-clear.sf-hidden {
 	display: none;
-}
-.sf-still .sf-md .md .code-out-state::before {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-md .md .code-out-state::before {
-		animation: none;
-	}
 }
 /* mermaid figures: a fence-like --code-bg block instead of kit's page card (no dot grid, no 120px floor); wide diagrams scroll sideways */
 .sf-md .md .mfig {
@@ -496,7 +485,7 @@
 .sf-md .md.streaming > *:last-child {
 	opacity: 0.86;
 }
-/* streaming caret: a 2px accent bar after the last glyph, pulsing (still under reduced motion) */
+/* streaming caret: a 2px accent bar after the last glyph, pulsing */
 .sf-md .md.streaming > :is(p, h1, h2, h3, h4):last-child::after,
 .sf-md .md.streaming > :is(ul, ol):last-child > li:last-child > .li-t::after {
 	content: '';
@@ -508,11 +497,6 @@
 	border-radius: 1px;
 	background: var(--accent);
 	animation: sf-pulse 1.2s var(--ease) infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-md .md.streaming ::after {
-		animation: none;
-	}
 }
 
 /* ---------- math */
@@ -1064,8 +1048,7 @@
 .sf-shell-visual {
 	margin-top: var(--sv-off, 0px);
 }
-/* it glides after the playhead (never under reduced motion or .sf-still: shell.rs drops
-   sv-glide); the write head of a streaming command it keeps at once */
+/* it glides after the playhead; the write head of a streaming command it keeps at once */
 .sf-shell.sv-glide .sf-shell-panes > :is(.sf-shell-original, .sf-shell-visual) {
 	transition: margin-top 0.2s var(--out);
 }
@@ -1108,11 +1091,6 @@
 	border-radius: 1px;
 	background: var(--accent);
 	animation: sf-pulse 1.2s var(--ease) infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-shell.sv-stream .sf-shell-t::after {
-		animation: none;
-	}
 }
 /* its button (looks: data.css .sf-code-more) */
 .sf-shell > .sf-shell-more {
@@ -1240,14 +1218,6 @@
 .sf-shell .sf-shell-segment.sf-shell-trail {
 	animation: sf-shell-executed 500ms linear both;
 	animation-delay: var(--sv-trail-delay, 0ms);
-}
-.sf-still .sf-shell .sf-shell-trail {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-shell .sf-shell-trail {
-		animation: none;
-	}
 }
 .sf-shell-playhead {
 	color: var(--accent);

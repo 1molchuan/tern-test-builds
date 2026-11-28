@@ -407,17 +407,3 @@
 		}
 	}
 }
-
-/* ---------- reduced motion: Tern's setting and the system's */
-.sf-still .sf-trace {
-	.sf-trace-spin {
-		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-trace {
-		.sf-trace-spin {
-			animation: none !important;
-		}
-	}
-}

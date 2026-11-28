@@ -1734,15 +1734,9 @@ fn centred(t: &Tray, i: usize) -> usize {
 		.min(t.cards.len().saturating_sub(t.per))
 }
 
-/// Scrolls the row to `left` (window px), gliding unless motion is reduced.
+/// Glides the row to `left` (window px).
 fn scroll<A: 'static>(ui: &mut Ui<A>, strip: NodeId, left: f32) {
-	let still = ui.reduced_motion || ui.ancestors(strip).any(|a| ui.has_class(a, "sf-still"));
-	let how = if still {
-		ScrollBehavior::Instant
-	} else {
-		ScrollBehavior::Smooth
-	};
-	ui.scroll_to(strip, left, 0.0, how);
+	ui.scroll_to(strip, left, 0.0, ScrollBehavior::Smooth);
 }
 
 /// Pages the row by `k` cards in `dir`.

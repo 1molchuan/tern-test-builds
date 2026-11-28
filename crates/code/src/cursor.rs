@@ -62,8 +62,8 @@ pub fn fill_alpha(shape: Option<CaretShape>) -> f32 {
 /// The next change is the next ~30 Hz step while a smooth blink fades, or
 /// `None` once it holds. Idle
 /// [`CARET_BLINK_TIMEOUT_MS`] past `epoch` no off phase starts: it holds
-/// shown. It shows steady unless `live` (focused, motion not
-/// reduced) and `style` blinks; switching, it is shown for a phase, hidden
+/// shown. It shows steady unless `live` (focused) and `style` blinks;
+/// switching, it is shown for a phase, hidden
 /// for the next; fading, each off phase fades it out and each later on
 /// phase back in, as the terminal's cursor does.
 pub fn blink(style: CursorStyle, live: bool, epoch: f64, now: f64) -> (f32, Option<f64>) {

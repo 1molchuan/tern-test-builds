@@ -254,18 +254,3 @@ html.tn-touch {
 		transform: none;
 	}
 }
-
-/* reduced motion: the chords cross-fade at once; ctrl fills without
-   growing */
-@media (prefers-reduced-motion: reduce) {
-	html.tn-touch {
-		#tn-ph-keys .ek-k .ek-l,
-		#tn-ph-keys .ek-k .ek-c {
-			transition-delay: 0s;
-		}
-		.ek-ctl::before,
-		.ek-lock {
-			transform: none;
-		}
-	}
-}

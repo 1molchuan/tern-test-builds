@@ -391,7 +391,7 @@ impl MarkdownEditor {
 	}
 
 	/// Sets the host's caret style: the caret's shape, blink, glide and the
-	/// trails and pulses it leaves (focused, motion not reduced).
+	/// trails and pulses it leaves (focused).
 	pub fn set_cursor<A: 'static>(&mut self, ui: &mut Ui<A>, style: CursorStyle) {
 		if style == self.cursor {
 			return;
@@ -754,7 +754,7 @@ impl MarkdownEditor {
 
 	/// Scrolls so `anchor.offset` sits `anchor.y` below the viewport's top
 	/// (±0 px for a caret that has a position on screen), with the
-	/// toggle's 150 ms cross-fade (instant under reduced motion). A
+	/// toggle's 150 ms cross-fade. A
 	/// selection taken over is placed; without a range selection the caret
 	/// goes to the anchor.
 	pub fn set_anchor<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
@@ -766,11 +766,9 @@ impl MarkdownEditor {
 		}
 		let pos = self.editor.pos_of(at);
 		self.place(ui, pos, anchor.y);
-		if !ui.reduced_motion {
-			ui.remove_class(self.root, "mde-enter");
-			ui.add_class(self.root, "mde-enter");
-			self.fade = Some(ui.now);
-		}
+		ui.remove_class(self.root, "mde-enter");
+		ui.add_class(self.root, "mde-enter");
+		self.fade = Some(ui.now);
 		overlay::update(self, ui);
 		self.note_summary(doc);
 	}

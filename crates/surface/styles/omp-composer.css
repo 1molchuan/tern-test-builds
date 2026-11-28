@@ -192,8 +192,7 @@
 	color: var(--bad);
 }
 /* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
-   the accent, so it adds motion without adding color to a bar whose chips already carry the theme's
-   (hidden under reduced motion) */
+   the accent, so it adds motion without adding color to a bar whose chips already carry the theme's */
 .sf-col[data-role^='omp.editor'][data-tone='pending']
 	[data-role='omp.composer.context']
 	.sf-mt-track {
@@ -1945,24 +1944,6 @@
 	color: var(--t4);
 }
 
-/* ---------- reduced motion: no droplet, no rainbow drift */
-.sf-still .sf-col[data-role^='omp.editor'],
-.sf-still .sf-editor .sf-fx-shimmer {
-	animation: none;
-}
-.sf-still [data-role='omp.composer.context'] .sf-mt-track::after {
-	display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-col[data-role^='omp.editor'],
-	.sf-editor .sf-fx-shimmer {
-		animation: none !important;
-	}
-	[data-role='omp.composer.context'] .sf-mt-track::after {
-		display: none;
-	}
-}
-
 /* ---------- activity line motion. A turn's row arrives spinner first (a snappy pop), then
    the timer and the hairline, then the intent resolving from blur in place; the todo beside it
    holds still. A new intent or todo item blur-replaces the old (`--sf-swap`: view.rs
@@ -1972,8 +1953,7 @@
    half the entrance); when the whole line comes or goes its height changes in one step and the
    transcript above glides there on transforms alone (`--sf-glide-in`/`-out`: view.rs `Flip`, the line
    revealed upward with clip-path, smooth springs), so the pane lays out once. tok/s in the bar keeps the rate's
-   own easing and only fades in when it first shows. Reduced motion: fades of 150ms or less,
-   no blur, travel or scale, numbers land at once. */
+   own easing and only fades in when it first shows. */
 [data-role='omp.hud.activity'] {
 	--sf-exit: 110ms;
 	--sf-glide-in: 300ms;
@@ -2179,89 +2159,6 @@
 	}
 	to {
 		opacity: 1;
-	}
-}
-@keyframes omp-act-fade-a {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 1;
-	}
-}
-@keyframes omp-act-fade-b {
-	from {
-		opacity: 0;
-	}
-	to {
-		opacity: 1;
-	}
-}
-@keyframes omp-act-fade-out {
-	to {
-		opacity: 0;
-	}
-}
-/* reduced motion: plain fades, no glides, no text effects (a new text cross-fades) */
-.sf-still {
-	[data-role='omp.hud.activity'] {
-		--sf-exit: 100ms;
-		--sf-glide-in: 0s;
-		--sf-glide-out: 0s;
-		:is(
-			[data-role='omp.hud.status'],
-			[data-role='omp.working'],
-			[data-role='omp.hint.retry'],
-			[data-role='omp.hud.todo']
-		) {
-			--sf-exit: 100ms;
-		}
-		&.sf-ghost,
-		.sf-ghost {
-			animation: omp-act-fade-out 100ms var(--ease) both;
-		}
-		[data-role='omp.working'] > :is(.sf-spinner, .sf-meter, .sf-elapsed),
-		[data-role='omp.working.sep'],
-		[data-role='omp.hud.todo'] {
-			animation: omp-act-fade 150ms var(--ease) backwards;
-		}
-		[data-role='omp.working.label'] {
-			animation: omp-act-fade 150ms var(--ease) backwards;
-		}
-		[data-role='omp.working.label'],
-		[data-role='omp.hud.todo'] .sf-ck-pill .t {
-			--sf-swap: 100ms;
-		}
-		[data-role='omp.working.label'].sf-swap-a,
-		[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-a {
-			animation: omp-act-fade-a 150ms var(--ease) backwards;
-		}
-		[data-role='omp.working.label'].sf-swap-b,
-		[data-role='omp.hud.todo'] .sf-ck-pill .t.sf-swap-b {
-			animation: omp-act-fade-b 150ms var(--ease) backwards;
-		}
-		.sf-was {
-			animation: omp-act-fade-out 100ms var(--ease) both;
-		}
-		[data-role='omp.working.label'],
-		[data-role='omp.working'] > .sf-elapsed,
-		[data-role='omp.hud.todo'] .sf-ck-pill :is(.t, .n),
-		.sf-was {
-			-stencil-text-effect: none;
-		}
-	}
-	[data-role='omp.composer.rate'] {
-		animation-duration: 150ms;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	[data-role='omp.hud.activity'],
-	[data-role='omp.hud.activity'] * {
-		--sf-exit: 0s !important;
-		--sf-glide-in: 0s !important;
-		--sf-glide-out: 0s !important;
-		--sf-swap: 0s !important;
-		-stencil-text-effect: none !important;
 	}
 }
 

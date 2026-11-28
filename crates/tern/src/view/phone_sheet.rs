@@ -13,7 +13,7 @@
 //! [`DISMISS`] of its height below its lowest detent or was flicked down
 //! from there. Crossing a detent while dragging taps an impact haptic.
 //! Done, Cancel, the scrim and Esc (Android's Back) close it; the exit takes
-//! about half the entrance. Reduced motion fades instead of sliding.
+//! about half the entrance.
 //!
 //! A sheet pushes pages ([`push`]): the header's Back names the page under
 //! it, and Esc pops one before it closes. Its body is built from
@@ -33,9 +33,8 @@ use serde_json::{Value, json};
 use stencil_kit::{
 	ToastLevel,
 	motion::{
-		Frame, OUT, Spring, SpringAnimation, SpringCallbacks, SpringRun,
+		Frame, Spring, SpringAnimation, SpringCallbacks, SpringRun,
 		fling::{VelocityTracker, project, rubber_band},
-		frames, timing,
 	},
 };
 use stencil_tern_icons::Icon;
@@ -70,8 +69,6 @@ const FLICK: f32 = 1000.0;
 const OUT_PAD: f32 = 24.0;
 /// How long the exit spring takes (s): about half the entrance.
 const EXIT: f64 = 0.25;
-/// The reduced-motion fade (ms).
-const FADE_MS: f64 = 150.0;
 /// How far a pushed page slides in, as a share of the window's width.
 const PUSH: f32 = 0.3;
 /// Room left between an Undo toast and the key row or composer under it
@@ -479,9 +476,6 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	let nodes = (o.root, o.foot, o.scrim);
 	place(&mut app.ui, nodes, o.geom, o.at);
 	app.ui.focus(parts.root);
-	if app.ui.reduced_motion {
-		fade(&mut app.ui, [parts.root, scrim], true, None);
-	}
 	settle(app, Some(detent), 0.0);
 }
 
@@ -678,11 +672,8 @@ fn show_head(ui: &mut Ui<Tern>, o: &Open) {
 }
 
 /// Slides page `page` in from `share` of the window's width on a smooth
-/// spring, fading in (none under reduced motion).
+/// spring, fading in.
 fn slide(ui: &mut Ui<Tern>, page: NodeId, share: f32) {
-	if ui.reduced_motion {
-		return;
-	}
 	let from = f64::from(ui.viewport.w * share);
 	SpringAnimation::smooth().run(
 		ui,
@@ -753,8 +744,8 @@ fn settle(app: &mut Tern, to: Option<Detent>, v: f32) {
 
 /// Runs the springs moving the sheet (`nodes`) from `from` at `v` px/s to
 /// `to`, its final place written first so it stays once they end; `then`
-/// runs when the sheet's spring settles. None under reduced motion or with
-/// nothing to move (`then` runs at once).
+/// runs when the sheet's spring settles. None with nothing to move (`then`
+/// runs at once).
 fn spring(
 	ui: &mut Ui<Tern>,
 	nodes: (NodeId, NodeId, NodeId),
@@ -766,7 +757,7 @@ fn spring(
 	then: Option<Then>,
 ) -> Vec<SpringRun> {
 	place(ui, nodes, geom, to);
-	if ui.reduced_motion || (from - to).abs() < 0.5 {
+	if (from - to).abs() < 0.5 {
 		if let Some(then) = then {
 			ui.after(0.0, then);
 		}
@@ -802,22 +793,6 @@ fn spring(
 	vec![sheet, foot, scrim]
 }
 
-/// Fades `nodes` in (or out) over [`FADE_MS`], `then` running once done:
-/// reduced motion's entrance and exit.
-fn fade(ui: &mut Ui<Tern>, nodes: [NodeId; 2], fade_in: bool, then: Option<Then>) {
-	let (a, b) = if fade_in { ("0", "1") } else { ("1", "0") };
-	let mut first = None;
-	for node in nodes {
-		let keys = frames([Frame::new().set(P::Opacity, a), Frame::new().set(P::Opacity, b)]);
-		let fill = if fade_in { Fill::None } else { Fill::Forwards };
-		let id = ui.animate(node, keys, timing(FADE_MS, OUT, fill));
-		first.get_or_insert(id);
-	}
-	if let (Some(id), Some(then)) = (first, then) {
-		ui.on_finish(id, then);
-	}
-}
-
 /// Closes the open sheet moving `v` px/s: see [`close`].
 fn leave(app: &mut Tern, v: f32) {
 	let Some(mut o) = app.phone_ui.sheet.open.take() else {
@@ -845,13 +820,9 @@ fn leave(app: &mut Tern, v: f32) {
 			app.phone_ui.sheet.leaving = None;
 		}
 	});
-	if ui.reduced_motion {
-		fade(ui, [root, scrim], false, Some(gone));
-	} else {
-		let nodes = (root, o.foot, scrim);
-		let track = SpringAnimation::new(EXIT, 0.0);
-		spring(ui, nodes, o.geom, o.at, v, o.geom.out(), track, Some(gone));
-	}
+	let nodes = (root, o.foot, scrim);
+	let track = SpringAnimation::new(EXIT, 0.0);
+	spring(ui, nodes, o.geom, o.at, v, o.geom.out(), track, Some(gone));
 	finish(app, o);
 }
 

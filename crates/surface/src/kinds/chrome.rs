@@ -330,10 +330,9 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 		ui.toggle_class(shown, "sf-toast-act", has_button);
 	}
 	if let (Some(shown), Some(ttl)) = (shown, ttl) {
-		let still = cx.env.reduce_motion;
 		#[expect(clippy::cast_precision_loss, reason = "ttl in ms, far below 2^52")]
 		let ms = ttl as f64;
-		ui.after(ms, move |app: &mut A| take_down(app.ui(), shown, still));
+		ui.after(ms, move |app: &mut A| take_down(app.ui(), shown));
 	}
 	t.el = shown;
 	t.lifted = None;
@@ -408,13 +407,9 @@ pub fn prune<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document) {
 	});
 }
 
-/// Fades toast `el` out and removes it (at once with `still`).
-fn take_down<A: HasUi>(ui: &mut Ui<A>, el: NodeId, still: bool) {
+/// Fades toast `el` out and removes it.
+fn take_down<A: HasUi>(ui: &mut Ui<A>, el: NodeId) {
 	if !ui.contains(el) {
-		return;
-	}
-	if still {
-		ui.remove(el);
 		return;
 	}
 	let frames = vec![

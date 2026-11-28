@@ -58,20 +58,13 @@ impl Turn {
 	}
 
 	/// Turns it over to its back (`over`) or back to its face from where it
-	/// is at `now`; `jump` lands there at once (reduced motion, scenarios).
-	/// Returns whether it has somewhere new to go.
-	pub fn set(&mut self, over: bool, now: f64, jump: bool) -> bool {
-		if over == self.over && !jump {
+	/// is at `now`. Returns whether it has somewhere new to go.
+	pub fn set(&mut self, over: bool, now: f64) -> bool {
+		if over == self.over {
 			return false;
 		}
-		let from = if jump {
-			if over { 1.0 } else { 0.0 }
-		} else {
-			self.at(now)
-		};
-		let moved = over != self.over || from != self.from;
-		*self = Self { from, start: now, over };
-		moved
+		*self = Self { from: self.at(now), start: now, over };
+		true
 	}
 }
 
@@ -114,23 +107,14 @@ mod tests {
 	#[test]
 	fn a_turn_reverses_from_where_it_is() {
 		let mut turn = Turn::default();
-		assert!(turn.set(true, 0.0, false));
+		assert!(turn.set(true, 0.0));
 		let half = TURN_MS / 2.0;
 		assert!((turn.at(half) - 0.5).abs() < 1e-6);
 		// Picked away halfway: it turns back from there, taking half a turn.
-		assert!(turn.set(false, half, false));
+		assert!(turn.set(false, half));
 		assert!((turn.at(half) - 0.5).abs() < 1e-6);
 		assert_eq!(turn.at(half + half), 0.0);
 		// Asking again for where it is going changes nothing.
-		assert!(!turn.set(false, half + half, false));
-	}
-
-	#[test]
-	fn a_jump_lands_at_once() {
-		let mut turn = Turn::default();
-		assert!(turn.set(true, 0.0, true));
-		assert_eq!(turn.at(0.0), 1.0);
-		// Landing where it already rests has nowhere new to go.
-		assert!(!turn.set(true, 5.0, true));
+		assert!(!turn.set(false, half + half));
 	}
 }

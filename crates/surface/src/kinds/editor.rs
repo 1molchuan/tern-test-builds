@@ -25,8 +25,8 @@
 //! highlighter colored it; selected runs sit in `span.sf-ed-sel`;
 //! `span.sf-ed-eol` holds open the empty line a trailing `\n` ends the text on.
 //! The caret is one retained element ([`Mounted::caret`]): it blinks while the
-//! node has the document's focus (steady under reduced motion) and dims
-//! otherwise. It sits among the runs but draws over the text, out of its lines
+//! node has the document's focus and dims otherwise. It sits among the runs
+//! but draws over the text, out of its lines
 //! ([`place_caret`]): a box in a line is a place for the line to break, and
 //! a caret moved through a word would wrap the word at it.
 //! `editor` soft-wraps (`pre-wrap`) and with `maxLines` scrolls inside

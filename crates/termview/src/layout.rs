@@ -52,7 +52,7 @@ impl Grid {
 	pub(super) fn lay_out<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, m: Metrics) {
 		let screen = term.screen();
 		let was_pixels = self.view.pixels;
-		self.view.pixels = self.options.smooth_scroll && !ui.reduced_motion && !screen.alt_screen();
+		self.view.pixels = self.options.smooth_scroll && !screen.alt_screen();
 		if screen.alt_screen() {
 			self.scrolling.motion.clear();
 		}

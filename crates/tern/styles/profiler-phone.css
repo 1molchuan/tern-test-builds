@@ -201,15 +201,3 @@ html.tn-phone {
 		filter: none;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .tn-prof .fl-ph-read {
-		&.swap-a {
-			animation: flReadA 0.12s linear both;
-			filter: none;
-		}
-		&.swap-b {
-			animation: flReadB 0.12s linear both;
-		}
-	}
-}

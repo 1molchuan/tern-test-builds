@@ -591,15 +591,3 @@ html.tn-phone body > .toast.sf-toast-act {
 		opacity: 0;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone :is(.sf-hold, .sf-hold-card, .sf-hold-menu, .sf-page, .sf-page-find, .sf-pl.more) {
-		animation-duration: 0.15s;
-	}
-	html.tn-phone .sf-hold-lift {
-		transform: none;
-	}
-}
-html.tn-phone .sf-still :is(.sf-hold-card, .sf-hold-menu, .sf-page) {
-	animation: none;
-}

@@ -412,13 +412,3 @@
 		filter: blur(0px);
 	}
 }
-
-/* reduced motion: messages land in place, the pending status holds still */
-.sf-still .sf-message {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-message {
-		animation: none;
-	}
-}

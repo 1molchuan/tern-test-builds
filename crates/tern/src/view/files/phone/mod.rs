@@ -450,8 +450,7 @@ pub(super) fn push_over(app: &mut Tern, over: Over) {
 	push_in(app, body);
 }
 
-/// Plays a push's arrival on `node` (`fbPushIn`, `files.css`); reduced
-/// motion cross-fades.
+/// Plays a push's arrival on `node` (`fbPushIn`, `files.css`).
 fn push_in(app: &mut Tern, node: NodeId) {
 	if node == NodeId::default() {
 		return;

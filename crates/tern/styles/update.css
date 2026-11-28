@@ -113,18 +113,6 @@
 		-stencil-progress: 1;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	/* the field shows at rest and the words whole */
-	.tn-up.arrive {
-		.tn-up-fx {
-			animation: none;
-		}
-		.lbl {
-			-stencil-text-effect: none;
-			animation: none;
-		}
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-up .tn-up-fx {
 		display: none;

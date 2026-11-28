@@ -2353,14 +2353,13 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 	daemon.note(Note::Request(2, hello(wire::BLOB_LEVEL - 1)));
 	daemon.note(Note::Request(3, hello(wire::IMAGE_LEVEL - 1)));
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          false,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       false,
+		enabled:    true,
+		dark:       false,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
 	}));
 	heard(&new);
 	heard(&old);
@@ -2551,14 +2550,13 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 	let first = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello()));
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          false,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       false,
+		enabled:    true,
+		dark:       false,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
 	}));
 	heard(&first);
 	// A program starts a timer, then prints nothing more.
@@ -2639,14 +2637,13 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 	let first = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello(wire::VERSION)));
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          false,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       false,
+		enabled:    true,
+		dark:       false,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
 	}));
 	heard(&first);
 	// A surface holding more than a grid ever does (an omp chat).
@@ -3148,14 +3145,13 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 	p.term = Terminal::remote(screen, Typed(tx), &inbox);
 	let window = hello_at(&mut daemon, 1, wire::VERSION);
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          false,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       false,
+		enabled:    true,
+		dark:       false,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
 	}));
 	heard(&window);
 	// omp opens its session's surface: it listens.
@@ -3191,14 +3187,13 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 	assert!(told[0].iter().any(|f| f == "pace"), "only the tray goes: {told:?}");
 	// The window saying its settings again changes nothing while it is.
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          true,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       false,
+		enabled:    true,
+		dark:       true,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    false,
 	}));
 	assert!(!tray(&daemon));
 	assert!(features_told(&typed).is_empty());
@@ -3210,14 +3205,13 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 	assert!(told[0].iter().any(|f| f == "tray"), "{told:?}");
 	// The window turning the Agents tray off is told by the daemon.
 	daemon.note(Note::Request(1, Request::Surfaces {
-		enabled:       true,
-		dark:          true,
-		reduce_motion: false,
-		lenses:        false,
-		complete:      false,
-		hour12:        false,
-		fold_lines:    None,
-		no_tray:       true,
+		enabled:    true,
+		dark:       true,
+		lenses:     false,
+		complete:   false,
+		hour12:     false,
+		fold_lines: None,
+		no_tray:    true,
 	}));
 	assert!(!tray(&daemon));
 	let told = features_told(&typed);

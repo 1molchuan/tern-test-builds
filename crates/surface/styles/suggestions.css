@@ -192,14 +192,3 @@
 		opacity: 1;
 	}
 }
-
-.sf-still .sf-suggestions .sf-sug {
-	animation: none;
-	transform: none !important;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-suggestions .sf-sug {
-		animation: none;
-		transform: none !important;
-	}
-}

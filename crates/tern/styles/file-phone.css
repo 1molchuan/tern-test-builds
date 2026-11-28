@@ -288,9 +288,3 @@ html.tn-phone {
 		}
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .ed.touch .ed-ph-end > button:active {
-		transform: none;
-	}
-}

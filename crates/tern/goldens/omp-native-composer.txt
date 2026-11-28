@@ -5,8 +5,5 @@ ready
 freeze-anims
 surface-play "goldens/fixtures/omp-composer-working.jsonl" until 1
 shot omp-native-composer-initial
-reduce-motion on
 increase-contrast on
-# reduced motion turns arrivals into ~150ms fades: show them done
-motion-at 200
 shot omp-native-composer-accessible

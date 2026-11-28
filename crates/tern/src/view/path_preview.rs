@@ -19,8 +19,7 @@
 //! Tern and Open in browser for a web link, Copy link and Share…. A tap on
 //! the card opens it too.
 //!
-//! A tap outside, Esc or Android's Back dismisses it with a fade. Reduced
-//! motion keeps the dim and the fades, not the growth.
+//! A tap outside, Esc or Android's Back dismisses it with a fade.
 //!
 //! [`hold`] opens it for a link the phone marks under a long press
 //! ([`super::termlinks::held`]); [`link`] for the URL the pane menu's
@@ -373,7 +372,7 @@ fn open(app: &mut Tern, pane: u64, target: Target, from: Rect) {
 	});
 	let layer = layer.attach(ui, r.root);
 	// Out of the link's own rect, its content riding the growing top-left
-	// corner; reduced motion lands at once (the layer still fades in).
+	// corner.
 	let smooth = SpringParams::from_response(0.5, 1.0);
 	let _grow = reveal_spring(
 		ui,

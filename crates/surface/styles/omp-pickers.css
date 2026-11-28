@@ -2453,21 +2453,6 @@
 		opacity: 1;
 	}
 }
-/* still: the heat shows in color and glow alone */
-.sf-still .pk-level {
-	.pk-lv-fill,
-	.pk-lv-glow {
-		animation: none;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.pk-level {
-		.pk-lv-fill,
-		.pk-lv-glow {
-			animation: none;
-		}
-	}
-}
 
 /* ---------- strip (role assignment) */
 .pk-strip {
@@ -2662,24 +2647,6 @@
 }
 .sf-picker.sz-md .pk-bar {
 	height: 46px;
-}
-
-/* ---------- reduced motion: a phone sheet (picker_phone.rs) comes and goes at once; the
-   skeleton, the search caret and the dots hold */
-.sf-still .sf-picker.ph > .pk-sheet,
-.sf-still .sf-picker.ph > .pk-dim,
-.sf-still .pk-sk .b,
-.sf-still .pk-search .caret,
-.sf-still .pk-dot {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-picker.ph > .pk-sheet,
-	.sf-picker.ph > .pk-dim,
-	.pk-sk .b,
-	.pk-dot {
-		animation: none !important;
-	}
 }
 
 /* omp's `mono` names and ids (picker.rs): sans, tabular figures */

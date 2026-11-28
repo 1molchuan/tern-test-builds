@@ -57,8 +57,8 @@
 //!
 //! [`Options::smooth_scroll`] enables pixel scrolling: trackpads and touch
 //! follow their deltas directly, while discrete wheel steps ease over
-//! successive frames. Off, or under Reduce Motion, deltas add up to whole
-//! rows. A wheel with ⌥ held scrolls five times as far; the ends rubber-band
+//! successive frames. Off, deltas add up to whole rows. A wheel with ⌥
+//! held scrolls five times as far; the ends rubber-band
 //! under a trackpad, and an overlay scrollbar ([`Grid::bar`]: a
 //! [`stencil_kit::rail`] painting its thumb and ticks)
 //! appears while scrolling or when the pointer nears the right edge, then
@@ -588,9 +588,8 @@ pub struct Options {
 	/// Input methods (IME) compose in the grid's input; off, keys type what
 	/// the keyboard layout has on them ([`stencil_ui::Document::set_ime`]).
 	pub ime:            bool,
-	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
-	/// reduced (on by default). Precise trackpad and touch input follows
-	/// the pointer.
+	/// Scrolls by pixels and eases discrete wheel steps (on by default).
+	/// Precise trackpad and touch input follows the pointer.
 	pub smooth_scroll:  bool,
 	/// The cursor's shape ([`CursorStyle::shape_for`] over the program's
 	/// request and a block), blink, glide and effects.

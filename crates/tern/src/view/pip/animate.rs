@@ -6,9 +6,6 @@ use super::*;
 /// The pointer at viewport (`x`, `y`) moves over `PiP` `id` (not held): a calm
 /// glance card leans toward it.
 pub(super) fn aim(app: &mut Tern, id: u64, x: f32, y: f32) {
-	if app.ui.reduced_motion {
-		return;
-	}
 	let Some(p) = app
 		.pip
 		.laid
@@ -131,14 +128,9 @@ pub(super) fn fly(
 	catch(app, p.pane);
 	rest(app, root, p);
 	let x0 = (from.origin() - p.bx.origin()).as_dvec2();
-	// Nothing to travel, or no motion wanted: it rests now (and settles).
+	// Nothing to travel: it rests now (and settles).
 	if x0.x.abs() < 0.5 && x0.y.abs() < 0.5 && v.x.abs() < 1.0 && v.y.abs() < 1.0 {
 		lift(app, root, p.pane, 0.0);
-		return;
-	}
-	if app.ui.reduced_motion {
-		cross_fade(app, root);
-		lift(app, root, p.pane, FADE_MS);
 		return;
 	}
 	let (bx, frame, mode, peek) = (p.bx, p.frame, p.mode, peek_of(p.deck, p.corner.bottom()));
@@ -173,7 +165,7 @@ pub(super) fn ease(app: &mut Tern, root: NodeId, p: &Placed, from: gfx::Rect, ms
 	catch(app, p.pane);
 	rest(app, root, p);
 	let x0 = (from.origin() - p.bx.origin()).as_dvec2();
-	if app.ui.reduced_motion || (x0.x.abs() < 0.5 && x0.y.abs() < 0.5) {
+	if x0.x.abs() < 0.5 && x0.y.abs() < 0.5 {
 		return;
 	}
 	let t0 = if p.mode == Mode::Glance {
@@ -241,16 +233,6 @@ pub(super) fn settle(app: &mut Tern, root: NodeId, pane: u64) {
 	});
 }
 
-/// Reduced motion: the card is at its place at once, cross-faded in.
-pub(super) fn cross_fade(app: &mut Tern, root: NodeId) {
-	let keys = frames([
-		Frame::new().set(Property::Opacity, "0.35"),
-		Frame::new().set(Property::Opacity, "1"),
-	]);
-	app.ui
-		.animate(root, keys, timing(FADE_MS, TimingFunction::Linear, Fill::Backwards));
-}
-
 /// A card coming into sight: from its stash tab, out of a split (pop out),
 /// or faded in (new, or its owner shown again).
 pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
@@ -264,9 +246,6 @@ pub(super) fn arrive(app: &mut Tern, root: NodeId, p: &Placed) {
 		return;
 	}
 	rest(app, root, p);
-	if app.ui.reduced_motion {
-		return;
-	}
 	let keys = frames([
 		Frame::new()
 			.set(Property::Opacity, "0")
@@ -311,9 +290,6 @@ pub(super) fn leave(app: &mut Tern, b: &Placed, tabs: &[Stashed]) {
 		.map_or_default(|l| l.v);
 	app.pip.landing = None;
 	catch(app, b.pane);
-	if app.ui.reduced_motion {
-		return;
-	}
 	let (anim, ms) = if let Some(side) = stashed {
 		let to = off_edge(b, side);
 		let end = (to.origin() - b.bx.origin()).as_dvec2();
@@ -365,9 +341,6 @@ pub(super) fn morph_size(app: &mut Tern, root: NodeId, b: &Placed, p: &Placed) {
 		app.ui.anim_cancel(m.anim);
 	}
 	rest(app, root, p);
-	if app.ui.reduced_motion {
-		return;
-	}
 	let grows = p.bx.w >= b.bx.w && p.bx.h >= b.bx.h;
 	let layout = if grows { p.bx } else { b.bx };
 	let pin = (
@@ -441,7 +414,7 @@ pub(super) fn write_held(app: &mut Tern, root: NodeId, p: &Placed, hold: gfx::Re
 pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 	let (sw, sh) = (app.pip.stage.w, app.pip.stage.h);
 	let from = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
-	if app.ui.reduced_motion || from.w <= 0.0 || from.h <= 0.0 {
+	if from.w <= 0.0 || from.h <= 0.0 {
 		rest(app, root, p);
 		return;
 	}
@@ -505,7 +478,7 @@ pub(super) fn pop_out(app: &mut Tern, root: NodeId, p: &Placed, r: Rect) {
 /// Eases card `p`'s tilt in from flat (after a morph that showed it flat).
 pub(super) fn tilt_in(app: &mut Tern, root: NodeId, p: &Placed) {
 	rest(app, root, p);
-	if app.ui.reduced_motion || p.mode != Mode::Glance {
+	if p.mode != Mode::Glance {
 		return;
 	}
 	let keys = frames([
@@ -538,9 +511,6 @@ pub(super) fn dock_reveal(app: &mut Tern, b: &Placed) {
 	let Some(&(_, r)) = laid_rects(tab).iter().find(|(id, _)| *id == b.pane) else {
 		return;
 	};
-	if app.ui.reduced_motion {
-		return;
-	}
 	let to = gfx::Rect::new(r.x * sw, r.y * sh, r.w * sw, r.h * sh);
 	if to.w <= 0.0 || to.h <= 0.0 {
 		return;

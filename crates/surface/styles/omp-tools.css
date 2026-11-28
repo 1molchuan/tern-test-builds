@@ -1027,14 +1027,6 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	font-weight: 400;
 	color: var(--t4);
 }
-.sf-still .sf-tool [data-role='omp.run.state']::after {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-tool [data-role='omp.run.state']::after {
-		animation: none;
-	}
-}
 
 /* ---------- checklist */
 .sf-checklist {
@@ -1546,26 +1538,6 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	gap: 0;
 }
 
-/* ---------- reduced motion */
-.sf-still .sf-tool,
-.sf-still .sf-tool-bar,
-.sf-still .sf-tool-spin,
-.sf-still .sf-tool-head,
-.sf-still .sf-agent-g .live,
-.sf-still .sf-ck-g .dot {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-tool,
-	.sf-tool-bar,
-	.sf-tool-spin,
-	.sf-tool-head,
-	.sf-agent-g .live,
-	.sf-ck-g .dot {
-		animation: none !important;
-	}
-}
-
 /* ---------- tool: approval (status "ask", looks by `confirm`), resolved chips */
 .sf-tool.card.st-ask {
 	background: rgb(from var(--warn) r g b/5%);
@@ -1748,11 +1720,6 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	}
 }
 .sf-paused .sf-tool-ask,
-:is(.sf-still, .sf-paused) .sf-tool-askchip .dot {
+.sf-paused .sf-tool-askchip .dot {
 	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-tool-askchip .dot {
-		animation: none;
-	}
 }

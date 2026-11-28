@@ -193,7 +193,7 @@ pub struct Thumbs {
 	epoch:      u64,
 	geometry:   u64,
 	settings:   Option<Settings>,
-	appearance: Option<(bool, bool, u32)>,
+	appearance: Option<(bool, u32)>,
 	/// Bumped as the settings or the appearance change: stills taken
 	/// before look stale.
 	look:       u64,
@@ -424,7 +424,7 @@ fn native_stamp(app: &Tern, node: NodeId, hash: &mut stencil_hash::ContentHasher
 /// Structural invalidation and pruning, including while the overlay is closed;
 /// native content is stamped only while it is open ([`sync_native`]).
 pub fn sync(app: &mut Tern) {
-	let appearance = (app.session.surface_env().dark, app.ui.reduced_motion, app.ui.scale.to_bits());
+	let appearance = (app.session.surface_env().dark, app.ui.scale.to_bits());
 	if app.thumbs.settings.as_ref() != Some(&app.session.settings)
 		|| app.thumbs.appearance != Some(appearance)
 	{
@@ -968,7 +968,7 @@ pub fn fit(app: &mut Tern) {
 	if app
 		.thumbs
 		.appearance
-		.is_some_and(|a| a.2 != app.ui.scale.to_bits())
+		.is_some_and(|a| a.1 != app.ui.scale.to_bits())
 	{
 		sync(app);
 	}

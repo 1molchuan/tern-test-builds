@@ -20,8 +20,7 @@
 //! transaction (the blocks deleted and the same nodes inserted at the gap,
 //! so the view keeps their elements), then the blocks settle from where they
 //! were dropped into their place. Esc, the pointer leaving the pane or a
-//! cancelled press slide everything back. Under reduced motion nothing
-//! eases: the gap just opens and the blocks land at once.
+//! cancelled press slide everything back.
 //!
 //! **Block menu.** Turn into (every kind), Duplicate, Move up, Move down,
 //! Copy link to heading (headings), Delete: a kit menu placed beside the
@@ -868,15 +867,11 @@ fn cancel<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	hide(ed, ui);
 }
 
-/// The blocks `els` ease into place; under reduced motion they are there.
+/// The blocks `els` ease into place.
 fn settle<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Vec<NodeId>) {
 	let until = ui.now + SETTLE_MS;
 	ed.chrome.handle.settle = Some(Settle { until, els });
-	if ui.reduced_motion {
-		finish(ed, ui);
-	} else {
-		ui.wake_at(until);
-	}
+	ui.wake_at(until);
 }
 
 /// A settle is over: the blocks lose their transforms and classes.

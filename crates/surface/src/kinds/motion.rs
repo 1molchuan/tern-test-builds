@@ -2,10 +2,9 @@
 //! `spinner`, `shimmer`, `elapsed`, `progress` and `rate`.
 //!
 //! Spinners and shimmer are CSS keyframes on the document clock (the Spindle
-//! mark a painter on it); they stop under `.sf-still`, `.sf-paused` and
-//! `prefers-reduced-motion`, holding a still frame. `elapsed` and `rate`
-//! change text, so their clocks live in the view state and
-//! [`crate::View::tick`] redraws them.
+//! mark a painter on it); they stop under `.sf-paused`, holding a still
+//! frame. `elapsed` and `rate` change text, so their clocks live in the view
+//! state and [`crate::View::tick`] redraws them.
 //!
 //! DOM:
 //! - `span.sf-spinner[data-tone](role=img) > indicator + span.lbl`, the

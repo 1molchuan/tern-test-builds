@@ -355,12 +355,11 @@ impl Grid {
 	}
 
 	/// Glides the view to content y `to` as a smooth wheel step does, or
-	/// jumps there where the view scrolls by whole rows or motion is
-	/// reduced; `end`: `to` is the live end, which output arriving on the
-	/// way moves along.
+	/// jumps there where the view scrolls by whole rows; `end`: `to` is the
+	/// live end, which output arriving on the way moves along.
 	fn glide_view<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, to: f64, end: bool) {
 		let from = self.view.scroll;
-		if !self.view.pixels || ui.reduced_motion || (to - from).abs() < 1.0 {
+		if !self.view.pixels || (to - from).abs() < 1.0 {
 			if end {
 				self.scroll_to_end(ui, term);
 			} else {
@@ -463,7 +462,7 @@ fn step_prompt<A: TermHost>(app: &mut A, id: u64, delta: i32) {
 		};
 		let from = grid.view.scroll;
 		let moved = grid.scroll_to_prompt(ui, term, delta);
-		if moved && grid.view.pixels && !ui.reduced_motion {
+		if moved && grid.view.pixels {
 			// Back where it was, then on there smoothly.
 			let to = grid.view.scroll;
 			grid.scroll_to(ui, term, from);

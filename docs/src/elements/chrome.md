@@ -177,7 +177,7 @@ a time in the whole window, so a new one (yours or Tern's) replaces the one
 up, in place: a toast updated in quick succession changes its text without
 animating in again. It stays 2.2 s (success) or 5.2 s (info, error), or
 6 s with an `action`, then fades over 260 ms; `ttl` takes it down earlier
-(fading over 200 ms, at once under reduced motion). Removing the node removes
+(fading over 200 ms). Removing the node removes
 a toast still showing,
 scrolled out of the transcript or not, and a node added later under the same
 id is a new toast: it shows even with the same props.
@@ -264,8 +264,7 @@ The card has an optional title row (`head`, with an `icon`, muted `meta` and
 `end` controls, as a [`card`](layout.md#card)'s head has), a body that
 scrolls and holds the children, and an optional footer bar (`foot`) for the
 sheet's buttons. It arrives with a short pop (scale and fade, 220 ms), or a
-docked one slides in from its edge, and the backdrop fades in; under reduced
-motion the card fades in where it rests, without the pop or the slide.
+docked one slides in from its edge, and the backdrop fades in.
 
 Put overlays in your view's `layer`:
 
@@ -487,7 +486,7 @@ row and body take the sheet metrics.
 The card slides in from its edge (320 ms, `--out`); with `modal` the backdrop
 fades in under it, dims the view and takes the pointer. Without `modal` the
 rest of the layer lets the pointer through, so the view beside a sheet stays
-usable. Under reduced motion the card fades in at its edge instead of sliding.
+usable.
 
 `variant` picks the look:
 

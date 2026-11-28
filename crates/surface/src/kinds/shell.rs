@@ -211,7 +211,6 @@ struct Trails {
 	now:           f64,
 	clock_ns:      f64,
 	allow_new:     bool,
-	reduced:       bool,
 	root:          Option<NodeId>,
 	epoch:         Option<u64>,
 	replay:        bool,
@@ -293,7 +292,7 @@ struct Shell {
 	follow:       Follow,
 	/// The clamped window (last fit).
 	window:       Window,
-	/// The window may glide (not streaming, motion allowed; last props pass).
+	/// The window may glide (not streaming; last props pass).
 	glide:        bool,
 	/// The last fit clamped the command: a first placement never glides.
 	clamped:      bool,
@@ -1163,10 +1162,9 @@ fn execution_trail<A: HasUi>(
 	local: &Rc<RefCell<Local>>,
 ) {
 	let inherit = segment["node"].is_null() || execution_node(segment, row) == row["node"].as_str();
-	if trails.reduced
-		|| segment["active"]
-			.as_bool()
-			.unwrap_or_else(|| inherit && row["active"].as_bool().unwrap_or(false))
+	if segment["active"]
+		.as_bool()
+		.unwrap_or_else(|| inherit && row["active"].as_bool().unwrap_or(false))
 	{
 		return;
 	}
@@ -1794,19 +1792,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let replay = prefs.is_some_and(|prefs| prefs.get("cursor").is_some());
 	let playing = prefs.is_some_and(|prefs| prefs.flag("playing"));
 	let epoch = props.get("replayEpoch").and_then(Value::as_u64);
-	let reduced = cx.env.reduce_motion
-		|| cx.ui.reduced_motion
-		|| cx.ui.has_class(root, "sf-still")
-		|| cx
-			.ui
-			.ancestors(root)
-			.any(|el| cx.ui.has_class(el, "sf-still"));
 	let rebase = shell.trails.had_snapshot
 		&& (epoch != shell.trails.epoch
 			|| replay != shell.trails.replay
 			|| cursor < shell.trails.cursor
 			|| (epoch.is_none() && replay && !playing && cursor != shell.trails.cursor));
-	if rebase || (reduced && !shell.trails.reduced) {
+	if rebase {
 		shell.trails.anchors.clear();
 		let old = std::mem::take(&mut shell.local.borrow_mut().active_trails);
 		for span in old {
@@ -1814,25 +1805,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				cx.ui.remove_class(span, "sf-shell-trail");
 			}
 		}
-		if rebase && !reduced {
-			for row in shell.rows.values_mut() {
-				row.rebase = true;
-			}
+		for row in shell.rows.values_mut() {
+			row.rebase = true;
 		}
 	}
 	let stepped = replay && cursor > shell.trails.cursor && shell.trails.had_snapshot && !rebase;
-	shell.trails.allow_new = !reduced
-		&& (playing
-			|| (!rebase
-				&& ((!replay && props.flag("liveOrigin"))
-					|| (shell.trails.had_snapshot
-						&& (stepped
-							|| (!replay && (p.flag("executing") || shell.trails.was_executing)))))));
+	shell.trails.allow_new = playing
+		|| (!rebase
+			&& ((!replay && props.flag("liveOrigin"))
+				|| (shell.trails.had_snapshot
+					&& (stepped || (!replay && (p.flag("executing") || shell.trails.was_executing))))));
 	shell.trails.now = cx.env.now;
 	shell.trails.clock_ns = timeline
 		.and_then(|timeline| timeline.num("elapsedNs"))
 		.unwrap_or(0.0);
-	shell.trails.reduced = reduced;
 	shell.trails.root = Some(root);
 	shell.trails.epoch = epoch;
 	shell.trails.replay = replay;
@@ -1893,7 +1879,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Follow::Failure
 	};
 	// The window glides after the playhead; the write head it keeps at once.
-	shell.glide = !stream && !reduced;
+	shell.glide = !stream;
 	cx.ui
 		.toggle_class(root, "sv-no-color", layers.is_some_and(|layers| !layers.flag("color")));
 	cx.ui.set_attr(root, "data-view", view.to_owned());

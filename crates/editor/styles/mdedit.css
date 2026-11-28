@@ -400,8 +400,6 @@
 .mde-shifting.mde-snap .mde-landing {
 	transition: none;
 }
-/* reduced motion: the engine drops the travel, so the gap opens and the blocks land at once (handle.rs settles at
-   once); the landing's face still fades */
 /* The block menu and its Turn into menu: kit glass placed inside the pane;
    capped to the room there, the rows scroll inside the rounded glass. */
 .pop.mde-block-menu {

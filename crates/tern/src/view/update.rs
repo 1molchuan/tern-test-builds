@@ -73,8 +73,8 @@ pub struct View {
 /// How long a chrome pill's arrival runs (ms): its color field settles
 /// and its label resolves (`.arrive` in `update.css`, `cloud.css`). A
 /// timer rather than `animationend`: the label's reveal is a text effect,
-/// not a CSS animation, and the pill the layout hides (or one under
-/// reduced motion or transparency) runs no animation to end.
+/// not a CSS animation, and the pill the layout hides runs no animation to
+/// end.
 const ARRIVE_MS: f64 = 1600.0;
 
 /// The Updates section's live nodes.

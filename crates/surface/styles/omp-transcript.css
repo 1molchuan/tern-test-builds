@@ -1140,7 +1140,7 @@
 	color: var(--t4);
 }
 /* The tip fades in once the mark settles and out a few seconds later; its line
-   stays, so nothing below moves. Reduced motion keeps it. */
+   stays, so nothing below moves. */
 [data-role='omp.welcome.tip'] {
 	justify-content: center;
 	width: 100%;
@@ -1373,16 +1373,4 @@
 [data-role='omp.rewind.bar'] > .sf-input {
 	flex: 0 1 240px;
 	min-width: 120px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	[data-role='omp.welcome.logo'],
-	[data-role='omp.welcome.logo'] *,
-	[data-role^='omp.welcome.'],
-	.sf-main > * {
-		animation: none;
-	}
-	[data-role='omp.welcome.logo'] .trace {
-		stroke-opacity: 0;
-	}
 }

@@ -267,11 +267,6 @@ fn a_stream_arriving_as_the_view_watches_types_out_and_shows_whole_when_it_ends(
 	pane.sync();
 	assert_eq!(count(&pane, "more"), 60, "a finished stream shows whole");
 	assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None);
-	// Under Reduce Motion a stream shows as it arrives.
-	pane.still = true;
-	pane.frame(json!([["set", "m", {"stream": true}], ["text", "m", "append", " tail".repeat(40)]]));
-	pane.sync();
-	assert_eq!(count(&pane, "tail"), 40);
 }
 
 /// Two assistant messages that each hold one finished thought, as omp sends
@@ -360,7 +355,6 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 fn a_hovered_thought_copies_its_text_without_its_head() {
 	for expand in [false, true] {
 		let mut pane = Pane::new();
-		pane.still = true;
 		pane.thoughts = expand;
 		pane.frame(two_thoughts("omp.thinking"));
 		pane.sync();
@@ -437,13 +431,13 @@ fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		pane.reduce_motion();
 		pane.thoughts = true;
 		pane.frame(two_thoughts("omp.thinking.live"));
 		// omp sends a thought open while it streams, unless its thinking is
 		// hidden (`expanded_thoughts_leave_a_thought_omp_hides_folded`).
 		pane.frame(json!([["set", "b.k0", {"collapsed": false}]]));
 		pane.sync();
+		elapse(&mut pane, 1000.0);
 		let (done, live) =
 			(pane.el("a.k0").expect("finished thought"), pane.el("b.k0").expect("live thought"));
 		for (id, section) in [("a.k0", done), ("b.k0", live)] {
@@ -471,12 +465,14 @@ fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 		// Finished, it joins the chain and stays open, its message with it.
 		pane.frame(json!([["set", "b.k0", {"role": "omp.thinking", "collapsed": true}]]));
 		pane.sync();
+		elapse(&mut pane, 1000.0);
 		assert!(shown(&mut pane, "b.k0") > 0.0, "{chat:?}: a finished thought stays open");
 		let b = pane.el("b").expect("second thought's message");
 		assert!(pane.app.ui.rect(b).h > 0.0, "{chat:?}: the chain's message shows");
 		// Off, omp's word folds them again.
 		pane.thoughts = false;
 		pane.sync();
+		elapse(&mut pane, 1000.0);
 		let lead = pane.el("a.k0").expect("lead drawn");
 		assert_eq!(pane.shown_head(lead), "Thought for 3s", "{chat:?}: the lead heads the chain");
 		assert!(shown(&mut pane, "a.k0") < 0.1, "{chat:?}: the thought folds as omp says");
@@ -490,7 +486,6 @@ fn expanded_thoughts_leave_a_thought_omp_hides_folded() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
 		let mut pane = Pane::new();
 		pane.chat = chat;
-		pane.reduce_motion();
 		pane.thoughts = true;
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
@@ -502,6 +497,7 @@ fn expanded_thoughts_leave_a_thought_omp_hides_folded() {
 			]},
 		]}]]));
 		pane.sync();
+		elapse(&mut pane, 1000.0);
 		let section = pane.el("t").expect("thought drawn");
 		assert!(
 			pane.app.ui.has_class(section, "collapsed"),
@@ -744,84 +740,75 @@ fn part_of_a_list_item_copies_only_that_part() {
 
 #[test]
 fn console_thinking_stays_whole_then_folds_and_reopens() {
-	for (still, reduced) in [(false, false), (true, false), (false, true)] {
-		let mut pane = Pane::new();
-		pane.chat = Chat::Console;
-		pane.still = still;
-		pane.app.ui.reduced_motion = reduced;
-		let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
-		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
-			{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
-				"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
-				{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
-			]},
-		]}]]));
-		pane.sync();
-		let thought = pane.el("thought").expect("thought drawn");
-		let head = pane.app.ui.children(thought)[0];
-		let body = pane.app.ui.children(thought)[1];
-		let reason = pane.el("reason").expect("reason drawn");
-		pane.frame(json!([["text", "reason", "append", "The final streamed paragraph."]]));
-		pane.now = 400.0;
-		pane.sync();
-		let full = pane.app.ui.rect(body);
-		let content = pane.app.ui.rect(reason);
-		assert!(content.h > 4.0 * pane.cell.h, "the thought exceeds the old clamp");
-		assert!(
-			content.y >= full.y && content.y + content.h <= full.y + full.h + 0.1,
-			"the entire streamed thought fits inside its body"
-		);
-		pane.now = 500.0;
-		pane.frame(json!([
-			["set", "thought", {"role": "omp.thinking", "head": "Thought for 7s", "collapsed": true}],
-			["set", "reason", {"stream": null}],
-		]));
-		pane.sync();
-		if !still && !reduced {
-			pane.app.ui.update(540.0);
-			let folding = pane.app.ui.rect(body);
-			assert!(folding.h > 0.0 && folding.h < full.h, "completion folds rather than snaps");
-			assert!(
-				pane
-					.app
-					.ui
-					.node(body)
-					.style()
-					.computed
-					.is(Property::Visibility, Keyword::Visible),
-				"the thought keeps painting during its exit"
-			);
-		}
-		pane.app.ui.update(900.0);
-		assert!(pane.app.ui.rect(body).h < 0.1, "the completed thought leaves no body space");
-		assert!(
-			pane
-				.app
-				.ui
-				.node(body)
-				.style()
-				.computed
-				.is(Property::Visibility, Keyword::Hidden),
-			"collapsed content is hidden from focus and accessibility"
-		);
-		pane.now = 900.0;
-		pane.click(head);
-		pane.sync();
-		pane.app.ui.update(1300.0);
-		assert!(
-			(pane.app.ui.rect(body).h - full.h).abs() < 0.1,
-			"reopening restores the full thought"
-		);
-		assert!(
-			pane
-				.app
-				.ui
-				.node(body)
-				.style()
-				.computed
-				.is(Property::Visibility, Keyword::Visible)
-		);
-	}
+	let mut pane = Pane::new();
+	pane.chat = Chat::Console;
+	let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
+			"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
+			{"id": "reason", "k": "md", "p": {"text": text, "stream": true}},
+		]},
+	]}]]));
+	pane.sync();
+	let thought = pane.el("thought").expect("thought drawn");
+	let head = pane.app.ui.children(thought)[0];
+	let body = pane.app.ui.children(thought)[1];
+	let reason = pane.el("reason").expect("reason drawn");
+	pane.frame(json!([["text", "reason", "append", "The final streamed paragraph."]]));
+	pane.now = 400.0;
+	pane.sync();
+	let full = pane.app.ui.rect(body);
+	let content = pane.app.ui.rect(reason);
+	assert!(content.h > 4.0 * pane.cell.h, "the thought exceeds the old clamp");
+	assert!(
+		content.y >= full.y && content.y + content.h <= full.y + full.h + 0.1,
+		"the entire streamed thought fits inside its body"
+	);
+	pane.now = 500.0;
+	pane.frame(json!([
+		["set", "thought", {"role": "omp.thinking", "head": "Thought for 7s", "collapsed": true}],
+		["set", "reason", {"stream": null}],
+	]));
+	pane.sync();
+	pane.app.ui.update(540.0);
+	let folding = pane.app.ui.rect(body);
+	assert!(folding.h > 0.0 && folding.h < full.h, "completion folds rather than snaps");
+	assert!(
+		pane
+			.app
+			.ui
+			.node(body)
+			.style()
+			.computed
+			.is(Property::Visibility, Keyword::Visible),
+		"the thought keeps painting during its exit"
+	);
+	pane.app.ui.update(900.0);
+	assert!(pane.app.ui.rect(body).h < 0.1, "the completed thought leaves no body space");
+	assert!(
+		pane
+			.app
+			.ui
+			.node(body)
+			.style()
+			.computed
+			.is(Property::Visibility, Keyword::Hidden),
+		"collapsed content is hidden from focus and accessibility"
+	);
+	pane.now = 900.0;
+	pane.click(head);
+	pane.sync();
+	pane.app.ui.update(1300.0);
+	assert!((pane.app.ui.rect(body).h - full.h).abs() < 0.1, "reopening restores the full thought");
+	assert!(
+		pane
+			.app
+			.ui
+			.node(body)
+			.style()
+			.computed
+			.is(Property::Visibility, Keyword::Visible)
+	);
 }
 
 /// Real bytes sent through the protocol's blob verb, and the id (their
@@ -1914,7 +1901,7 @@ fn shell_playback_uses_active_leaf_dimming_and_the_same_500ms_completion_identit
 }
 
 #[test]
-fn shell_trails_skip_ancient_mounts_reduced_motion_and_explicit_seek_history() {
+fn shell_trails_skip_ancient_mounts_and_explicit_seek_history() {
 	let mut history = Pane::new();
 	history.main(&[
 		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(14),"replayEpoch":0}}),
@@ -1941,13 +1928,6 @@ fn shell_trails_skip_ancient_mounts_reduced_motion_and_explicit_seek_history() {
 		trails,
 		"identical completion snapshots do not restart/remount trails"
 	);
-	let mut still = Pane::new();
-	still.app.ui.reduced_motion = true;
-	still.main(&[
-		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(12),"replayEpoch":0}}),
-	]);
-	still.sync();
-	assert!(with_class(&still, "sf-shell-trail").is_empty());
 	let mut live = Pane::new();
 	live.main(&[
 		json!({"id":"cmd","k":"shell","p":{"presentation":shell_presentation(1),"replayEpoch":0}}),
@@ -3324,7 +3304,6 @@ fn a_thousand_block_transcript_mounts_a_screenful_and_scrolls_back_in_place() {
 #[test]
 fn the_message_read_stays_put_through_structural_edits() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane
 		.app
 		.ui
@@ -4133,69 +4112,59 @@ fn typing_in_the_dock_leaves_the_transcript_alone() {
 
 #[test]
 fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
-	for still in [false, true] {
-		let mut pane = Pane::new();
-		pane.still = still;
-		pane.frame(json!([
-			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-				{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
-					{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
-						{"id": "ed", "k": "editor", "p": {"text": "first\nsecond", "maxLines": 8}},
-					]},
-					{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
-						{"id": "model", "k": "text", "p": {"text": "Opus"}},
-					]},
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "first\nsecond", "maxLines": 8}},
 				]},
-			]}],
-			["focus", "ed"],
-		]));
-		pane.sync();
-		pane.now = 1000.0;
-		pane.app.ui.update(pane.now);
-		pane.sync();
-		let line = pane.el("line").expect("composer line");
-		let full = pane.app.ui.box_size(line).h;
-		assert!(full >= 34.0, "both draft lines fit while focused");
+				{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+					{"id": "model", "k": "text", "p": {"text": "Opus"}},
+				]},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	pane.now = 1000.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	let line = pane.el("line").expect("composer line");
+	let full = pane.app.ui.box_size(line).h;
+	assert!(full >= 34.0, "both draft lines fit while focused");
 
-		pane.focused = false;
-		pane.sync();
-		pane.now = 1120.0;
-		pane.app.ui.update(pane.now);
-		pane.sync();
-		let closing = pane.app.ui.box_size(line).h;
-		if still {
-			assert!(closing < 0.5, "reduced motion closes immediately");
-		} else {
-			assert!(closing > 0.0 && closing < full, "focus loss glides closed");
-		}
+	pane.focused = false;
+	pane.sync();
+	pane.now = 1120.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	let closing = pane.app.ui.box_size(line).h;
+	assert!(closing > 0.0 && closing < full, "focus loss glides closed");
 
-		pane.focused = true;
-		pane.sync();
-		let reversed = pane.app.ui.box_size(line).h;
-		if !still {
-			assert!((reversed - closing).abs() < 0.5, "reversal starts at the drawn height");
-		}
-		pane.now = 1600.0;
-		pane.app.ui.update(pane.now);
-		pane.sync();
-		assert!(
-			(pane.app.ui.box_size(line).h - full).abs() < 0.5,
-			"refocusing restores the entire draft"
-		);
-		pane.frame(json!([["set", "ed", {"text": "first\nsecond\nthird\nfourth"}]]));
-		pane.sync();
-		assert!(
-			pane.app.ui.box_size(line).h > full + 20.0,
-			"the landed animation does not cap later typing"
-		);
-	}
+	pane.focused = true;
+	pane.sync();
+	let reversed = pane.app.ui.box_size(line).h;
+	assert!((reversed - closing).abs() < 0.5, "reversal starts at the drawn height");
+	pane.now = 1600.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	assert!(
+		(pane.app.ui.box_size(line).h - full).abs() < 0.5,
+		"refocusing restores the entire draft"
+	);
+	pane.frame(json!([["set", "ed", {"text": "first\nsecond\nthird\nfourth"}]]));
+	pane.sync();
+	assert!(
+		pane.app.ui.box_size(line).h > full + 20.0,
+		"the landed animation does not cap later typing"
+	);
 }
 
 #[test]
 fn the_composer_grows_to_contain_wrapped_drafts() {
 	for in_row in [false, true] {
 		let mut pane = Pane::new();
-		pane.still = true;
 		let dock = pane.app.ui.children(pane.app.ui.body())[1];
 		pane
 			.app
@@ -4257,7 +4226,6 @@ fn the_composer_grows_to_contain_wrapped_drafts() {
 #[test]
 fn a_long_draft_scrolls_within_its_share_of_the_pane() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	let dock = pane.app.ui.children(pane.app.ui.body())[1];
 	let text = (1..=30)
 		.map(|i| format!("line {i}"))
@@ -4428,7 +4396,6 @@ fn a_draft_reads_its_attachments_from_the_chips_row() {
 #[test]
 fn the_expand_button_shows_once_the_draft_runs_past_a_line() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane.draft_editor = true;
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -5345,7 +5312,6 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 fn a_settings_window_reveals_a_focused_section_below_its_pinned_heading() {
 	let mut pane = Pane::new();
 	pane.window_settings = true;
-	pane.reduce_motion();
 	// Room for the window's labeled page column (`.pf.sheet.wide`), whose
 	// heading sticks.
 	pane.app.ui.set_viewport(1200.0, 700.0, 1.0);
@@ -5373,6 +5339,9 @@ fn a_settings_window_reveals_a_focused_section_below_its_pinned_heading() {
 	for _ in 0..3 {
 		pane.sync();
 	}
+	// Its arrival plays out before the page is measured.
+	pane.now += 1000.0;
+	pane.sync();
 	assert!(
 		pane
 			.app
@@ -6535,7 +6504,6 @@ fn sync_data_cold(pane: &mut Pane) {
 	let env = Env {
 		surfaces:          pane.screen.surfaces(),
 		dark:              false,
-		reduce_motion:     true,
 		font:              DESIGN_FONT,
 		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,
@@ -9849,9 +9817,8 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 }
 
 #[test]
-fn reduced_motion_keeps_a_plain_fade_and_a_node_without_an_exit_goes_at_once() {
+fn a_dock_node_without_an_exit_goes_at_once() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	let line = json!({"id": "act", "k": "row", "p": {"role": "omp.hud.activity"}, "c": [
 		{"id": "act.todo", "k": "text", "p": {"role": "omp.hud.todo", "text": "Plan"}},
 		{"id": "note", "k": "text", "p": {"text": "no exit"}},
@@ -9865,12 +9832,6 @@ fn reduced_motion_keeps_a_plain_fade_and_a_node_without_an_exit_goes_at_once() {
 	pane.frame(json!([["del", "note"]]));
 	pane.sync();
 	assert!(!pane.app.ui.contains(note), "an element without an exit goes at once");
-	let act = pane.el("act").expect("line drawn");
-	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
-	pane.sync();
-	assert!(pane.app.ui.has_class(act, "sf-ghost"), "a plain fade still plays");
-	elapse(&mut pane, 120.0);
-	assert!(!pane.app.ui.contains(act), "gone after the fade");
 }
 
 #[test]
@@ -10218,7 +10179,6 @@ fn markdown(pane: &mut Pane, text: &str) {
 #[test]
 fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane.app.ui.set_viewport(1000.0, 1200.0, 1.0);
 	let source = format!(
 		"```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 900\"><rect \
@@ -10269,7 +10229,6 @@ fn nested_windows_keep_their_geometry_through_remounts_and_resizes() {
 	// mounted is laid out once and must stay where it was however often the
 	// column is unmounted, mounted again or rewrapped.
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane
 		.app
 		.ui
@@ -10527,7 +10486,6 @@ fn a_fitter_observes_descendant_layout_becoming_available_while_offscreen() {
 	// box nor its exact visible interval changes when skipped contents gain
 	// layout, and its only explicit FitWhen trigger is region width.
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane.app.ui.set_lazy(true);
 	pane.app.ui.add_sheet(
 		"layout-observer.css",
@@ -10575,7 +10533,6 @@ fn a_fit_with_nothing_changed_does_no_work() {
 	// Fits of every trigger: a clamped code block (its box, width and rows
 	// window), an output preview (its visible part) and the composer's bar.
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane.frame(json!([
 		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 			{"id": "c", "k": "code", "p": {"text": rust_lines(20), "preview": {"lines": 6}}},
@@ -11069,7 +11026,6 @@ fn a_code_fold_row_hosts_its_folds_card_over_the_nodes_own() {
 #[test]
 fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	// The dock sits 200px down the pane (the layer region covers it from 0).
 	pane.app.ui.set_style(pane.host, "height:200px".to_owned());
 	let items: Vec<Value> = (0..40)

@@ -38,7 +38,7 @@
 //! stays glass. A change during a motion retargets it: every
 //! pane glides on from where it shows, at the speed it had. When the Files
 //! pane hides, the panes grow into its room as into a closed neighbor's
-//! ([`grow_from`]). Reduced motion lands at once under a short fade.
+//! ([`grow_from`]).
 //!
 //! **Switching tabs.** When a press selects another tab, the stage keeps
 //! showing the tab it showed for [`LAG_MS`] ([`Lag`]), so the tab strip's
@@ -75,7 +75,8 @@ use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
 	motion::{
-		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, timing, translate,
+		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, timing,
+		translate,
 	},
 };
 use stencil_math::{Size, Vec2};
@@ -224,24 +225,24 @@ struct Laid {
 struct Motion {
 	/// Panes leaving the arrangement (a zooming pane's siblings), laid out
 	/// at their old place until it ends.
-	held:   Vec<(u64, Rect)>,
+	held:    Vec<(u64, Rect)>,
 	/// The panes', ghosts' and dividers' animations.
-	anims:  Vec<AnimId>,
+	anims:   Vec<AnimId>,
 	/// Closed panes' last frames, sliding out.
-	ghosts: Vec<NodeId>,
+	ghosts:  Vec<NodeId>,
 	/// The panes gliding (a change under way retargets them).
-	moving: Vec<u64>,
+	moving:  Vec<u64>,
 	/// The pane roots riding lifted (`.flying`) until it lands: the one
 	/// moved, and one a motion it retargeted still carries.
-	lifted: Vec<NodeId>,
+	lifted:  Vec<NodeId>,
 	/// Panes shown as a moving rectangle, by id: their glide.
 	glides:  HashMap<u64, AnimId>,
 	/// Panes whose box itself travels, by id.
 	travels: HashMap<u64, Travel>,
 	/// The end.
-	timer:  Option<TimerId>,
+	timer:   Option<TimerId>,
 	/// A tab switch sliding: `held` are the tab leaving.
-	slide:  Option<Slide>,
+	slide:   Option<Slide>,
 }
 
 /// A tab switch on the carousel (Tiles, [`slide_way`]): the tab leaving
@@ -1868,17 +1869,17 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// A press selected the session's tab: the stage lags the switch ([`Lag`]);
-/// call before the render showing it. Not under reduced motion (nothing
-/// glides), when nothing showed yet, the tab shown is gone or still the
-/// session's, the tab peek zooms into the new tab itself, or either tab
-/// floats `PiP`s (they follow the session's tab). A lag already under way
-/// stands: the stage then shows whichever tab is current when it ends.
+/// call before the render showing it. Not when nothing showed yet, the tab
+/// shown is gone or still the session's, the tab peek zooms into the new
+/// tab itself, or either tab floats `PiP`s (they follow the session's tab).
+/// A lag already under way stands: the stage then shows whichever tab is
+/// current when it ends.
 ///
 /// Only presses lag: the keyboard focus goes to the new tab's pane at once,
 /// and a hidden text field takes no typed text, so keys typed right after
 /// a shortcut switched tabs would be lost.
 pub(super) fn lag(app: &mut Tern) {
-	if app.ui.reduced_motion || app.stage.lag.is_some() || super::peek::is_open(app) {
+	if app.stage.lag.is_some() || super::peek::is_open(app) {
 		return;
 	}
 	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab()) else {
@@ -1894,12 +1895,10 @@ pub(super) fn lag(app: &mut Tern) {
 }
 
 /// Whether a swipe's tab switch slides on the carousel ([`Slide`]): Tiles,
-/// Slide between tabs on (Settings › Appearance), motion not reduced. The
-/// tab swipe hands its release over to it ([`carry`]); clicks and keys
-/// never slide.
+/// Slide between tabs on (Settings › Appearance). The tab swipe hands its
+/// release over to it ([`carry`]); clicks and keys never slide.
 pub(super) fn slides(app: &Tern) -> bool {
 	app.session.settings.tab_slide
-		&& !app.ui.reduced_motion
 		&& super::shell::layout(app) == Some(crate::settings::Layout::Tiles)
 }
 
@@ -1920,11 +1919,10 @@ pub(super) const fn carry(app: &mut Tern, x: f32) {
 /// Which way the switch from `old` to `new` slides on the carousel: 1 when
 /// the new tab comes in from the right (the next one, or the step's way),
 /// -1 from the left; `None` when it shows at once. Only a swipe's switch
-/// slides (`heading.from`, [`carry`]); none does in other layouts, under
-/// reduced motion, with the overview up or a divider held, when the tab
-/// leaving closed, and when either tab floats a picture in picture, a
-/// glimpse or holds a browser page (a native view that a transform does
-/// not move).
+/// slides (`heading.from`, [`carry`]); none does in other layouts, with
+/// the overview up or a divider held, when the tab leaving closed, and
+/// when either tab floats a picture in picture, a glimpse or holds a
+/// browser page (a native view that a transform does not move).
 fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32> {
 	let step = heading.step;
 	if heading.from.is_none()
@@ -1952,38 +1950,6 @@ fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32
 	let at = |tab: u64| app.session.tabs.iter().position(|t| t.id == tab);
 	let ahead = step.map_or_else(|| at(new.tab) > at(old.tab), |step| step > 0);
 	Some(if ahead { 1.0 } else { -1.0 })
-}
-
-/// Under reduced motion, a switch to another tab (a click, a key, a
-/// command) dissolves the window's frame into the new tab, as the peek and
-/// a swipe do, rather than swapping in one frame: the stage keeps showing
-/// the tab it showed ([`Lag`], until the capture is taken), the window's
-/// next paint is captured, and the new tab shows under a short cross-fade
-/// from it ([`stencil_effects::screen::play_then`]).
-fn dissolve_switch(app: &mut Tern) {
-	if !app.ui.reduced_motion
-		|| app.stage.lag.is_some()
-		|| super::peek::is_open(app)
-		|| stencil_effects::screen::capture_pending(&app.ui)
-		|| stencil_effects::screen::playing(&app.ui).is_some()
-	{
-		return;
-	}
-	let (Some(was), Some(now)) = (app.stage.laid.as_ref().map(|l| l.tab), app.session.tab()) else {
-		return;
-	};
-	if now.id == was || app.session.tab_by_id(was).is_none() {
-		return;
-	}
-	app.stage.lag = Some(Lag { tab: was, due: f64::INFINITY });
-	stencil_effects::screen::play_then(
-		&mut app.ui,
-		stencil_effects::screen::ScreenTransition::Fade(stencil_effects::screen::REDUCED_FADE_MS),
-		|app: &mut Tern| {
-			app.stage.lag = None;
-			app.render();
-		},
-	);
 }
 
 /// Whether the stage lags a tab switch ([`Lag`]).
@@ -2236,7 +2202,6 @@ pub fn sync(app: &mut Tern) {
 	// The headers' git parts: read the directories now on screen.
 	app.session.watch_git();
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
-	dissolve_switch(app);
 	let tab = shown(app).cloned();
 	// The phone shell shows a split tab a pane at a time: the focused one,
 	// as a zoom would (its drawer lists the others). The session hears it:
@@ -2710,7 +2675,7 @@ fn hand_off_focus(app: &mut Tern, now: Option<(u64, u64)>, rects: &[(u64, Rect)]
 	let (Some((tab_was, from)), Some((tab, to))) = (was, now) else {
 		return;
 	};
-	if tab != tab_was || from == to || app.ui.reduced_motion {
+	if tab != tab_was || from == to {
 		return;
 	}
 	let at = |id: u64| rects.iter().find(|(p, _)| *p == id).map(|&(_, r)| r);
@@ -2906,7 +2871,11 @@ fn start_motion(
 		};
 		// What moved it before goes (sampled already, [`present`]): a
 		// travel's box, a glide's transform and crop.
-		let before = app.stage.motion.as_mut().map(|m| (m.travels.remove(id), m.glides.remove(id)));
+		let before = app
+			.stage
+			.motion
+			.as_mut()
+			.map(|m| (m.travels.remove(id), m.glides.remove(id)));
 		if let Some((was_travel, was_glide)) = before {
 			if let Some(t) = was_travel {
 				app.ui.anim_cancel(t.anim);
@@ -2918,12 +2887,10 @@ fn start_motion(
 			}
 		}
 		if p.shrinks() {
-			if !app.ui.reduced_motion {
-				let (t, ms) = travel(&mut app.ui, root, p, spring.spring, Size::new(w, h));
-				anims.push(t.anim);
-				span = span.max(ms);
-				travels.push((*id, t));
-			}
+			let (t, ms) = travel(&mut app.ui, root, p, spring.spring, Size::new(w, h));
+			anims.push(t.anim);
+			span = span.max(ms);
+			travels.push((*id, t));
 		} else {
 			let (anim, ms) = go(&mut app.ui, root, p);
 			anims.push(anim);
@@ -3023,10 +2990,12 @@ fn present(app: &Tern, motion: Option<&Motion>, paths: &mut Paths) {
 					let r = s.rect;
 					let (w, h) = (f64::from(size.w), f64::from(size.h));
 					let [vx, vy, vw, vh] = s.velocity;
-					(
-						Rect::new(r.x / size.w, r.y / size.h, r.w / size.w, r.h / size.h),
-						[vx / w, vy / h, vw / w, vh / h],
-					)
+					(Rect::new(r.x / size.w, r.y / size.h, r.w / size.w, r.h / size.h), [
+						vx / w,
+						vy / h,
+						vw / w,
+						vh / h,
+					])
 				}),
 		};
 		let Some((from, v)) = shown else {
@@ -3176,7 +3145,7 @@ pub fn grow_from(app: &mut Tern, was: gfx::Rect, ms: f64) {
 	let Some(laid) = &app.stage.laid else {
 		return;
 	};
-	if app.ui.reduced_motion || was == now || now.w <= 0.0 || now.h <= 0.0 {
+	if was == now || now.w <= 0.0 || now.h <= 0.0 {
 		return;
 	}
 	// Where each pane stood, in fractions of the stage now.

@@ -4,8 +4,7 @@
    the cells have the keys), or over the home indicator with the keyboard
    down: the field a pill with the tabular `3 of 14` inside it, 44pt ↑ and ↓,
    and Done. The pane stops above it (#panel.ph-finding), so the current
-   match is never under it. It swaps in over 220ms; reduced motion fades
-   over 150ms.
+   match is never under it. It swaps in over 220ms.
    Chrome: it keeps its size whatever the font size. The bar's own look is
    the kit's (stencil_code's editor.css); these are the phone's overrides. */
 
@@ -213,15 +212,5 @@ html.tn-phone {
 	from {
 		opacity: 0;
 		transform: translateY(12px);
-	}
-}
-@keyframes tnFindFade {
-	from {
-		opacity: 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .tn-find {
-		animation: tnFindFade 0.15s linear;
 	}
 }

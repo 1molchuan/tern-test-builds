@@ -228,11 +228,11 @@ fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) ->
 /// `<div class="tt-row">`. It sits last under
 /// `<body>`, `position:fixed` at the placed corner (`left`/`top`, written
 /// over the overlay's `zoom` when an app's sheet gives it one). It arrives
-/// with `popIn` (none with reduced motion) and, while warm, moves to the next
+/// with `popIn` and, while warm, moves to the next
 /// anchor in place; one shown again after a gap, still warm, is `.warm` and
 /// has no entrance, as it has no delay. Hidden, it leaves with the exit its
-/// stylesheet gives it (`--leave` and `.closing`, [`crate::motion::exit`];
-/// a fade even under reduced motion), then goes; one shown again while it
+/// stylesheet gives it (`--leave` and `.closing`, [`crate::motion::exit`]),
+/// then goes; one shown again while it
 /// leaves turns back at once. It is `aria-hidden` because the
 /// anchor already carries the text as its accessible description.
 #[derive(Debug, Default)]

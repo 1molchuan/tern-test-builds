@@ -616,7 +616,7 @@ impl Orbit {
 
 	/// Returns home: a flight from the view drawn now, starting at `now` ms
 	/// and taking longer the farther it goes ([`flight_ms`]), or a jump when
-	/// `instant` (reduced motion). Untouched once there.
+	/// `instant`. Untouched once there.
 	pub fn home(&mut self, now: f64, instant: bool) {
 		self.spin = None;
 		let from = self.shown;
@@ -640,7 +640,7 @@ impl Orbit {
 	}
 
 	/// Ends the motion at once: the view jumps to where input put the
-	/// camera, a flight lands. The stage calls it under reduced motion.
+	/// camera, a flight lands.
 	pub const fn settle(&mut self) {
 		if self.flight.take().is_some() {
 			self.touched = false;

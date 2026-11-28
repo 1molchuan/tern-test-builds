@@ -2,7 +2,7 @@
 //! rebuilt under another parent glides there from where it showed, the
 //! boxes it pushes glide too, an update mid-way starts from where they show,
 //! a key that leaves fades out where it was, and nothing moves without the
-//! opt-in, under reduced motion or for a key drawn twice.
+//! opt-in or for a key drawn twice.
 
 use serde_json::{Value, json};
 use stencil_ui::{NodeId, gfx::Rect};
@@ -124,7 +124,7 @@ fn a_key_that_leaves_fades_out_where_it_showed() {
 }
 
 #[test]
-fn nothing_moves_without_the_opt_in_under_reduced_motion_or_for_a_duplicate() {
+fn nothing_moves_without_the_opt_in_or_for_a_duplicate() {
 	let moved = |pane: &mut Pane| {
 		let at = shown(pane, "a-c7");
 		advance(pane, 250.0);
@@ -134,11 +134,6 @@ fn nothing_moves_without_the_opt_in_under_reduced_motion_or_for_a_duplicate() {
 	board(&mut plain, json!({}), &[card("w-c7", "c7"), card("w-c8", "c8")]);
 	flag(&mut plain);
 	assert!(!moved(&mut plain), "no transition");
-	let mut still = Pane::new();
-	still.still = true;
-	board(&mut still, json!({"transition": "layout"}), &[card("w-c7", "c7"), card("w-c8", "c8")]);
-	flag(&mut still);
-	assert!(!moved(&mut still), "reduced motion");
 	let mut twice = Pane::new();
 	board(&mut twice, json!({"transition": "layout"}), &[card("w-c7", "c7"), card("w-c8", "c7")]);
 	flag(&mut twice);

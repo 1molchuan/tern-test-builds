@@ -846,14 +846,3 @@ html.tn-phone {
 		transform: translateX(-8px);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.sf-prefs > .pf.ph.sheet,
-		.pf.ph .pf-editor.on {
-			animation: ph-fade 0.15s linear;
-		}
-		.sf-col[data-role='omp.hook-input.field'].ph-shake .sf-input {
-			animation: none;
-		}
-	}
-}

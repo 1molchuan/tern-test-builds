@@ -305,7 +305,7 @@ fn show(app: &mut Tern, key: u64, pinned: bool) {
 	ui.set_attr(root, "aria-expanded", "true");
 	ui.add_class(root, "open");
 	HoverWatch::<u64>::suppress_tooltip(ui, root, true);
-	if !warm && !ui.reduced_motion {
+	if !warm {
 		let rise = frames([
 			Frame::new()
 				.set(Property::Transform, translate(0.0, if top { -4.0 } else { 4.0 }))

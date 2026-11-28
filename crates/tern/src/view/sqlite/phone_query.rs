@@ -23,8 +23,7 @@
 //!
 //! The pages draw their own header ([`head`]): the shell's top bar shows
 //! Back named for the level above ([`crumbs`], [`pop`]). Each pushed page
-//! slides in from the right on a smooth spring ([`push_in`]; reduced
-//! motion cross-fades).
+//! slides in from the right on a smooth spring ([`push_in`]).
 
 use stencil_db::sqlite::ident::ObjectId;
 use stencil_kit::DialogHandle;
@@ -120,7 +119,7 @@ pub fn pushable(ui: &mut Ui<Tern>, page: NodeId) {
 }
 
 /// `page` arrives as a pushed page: from the right on a smooth spring
-/// (`.sqq-push`; reduced motion: a cross-fade).
+/// (`.sqq-push`).
 pub fn push_in(ui: &mut Ui<Tern>, page: NodeId) {
 	ui.add_class(page, "sqq-push");
 }

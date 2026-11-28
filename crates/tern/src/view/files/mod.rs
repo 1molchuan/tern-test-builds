@@ -860,11 +860,11 @@ fn sync_width(app: &mut Tern, open: bool) {
 		app.ui.remove_class(node, "leave");
 		app.ui.remove_attr(node, "inert");
 	}
-	if open && !was_open && !first && !app.ui.reduced_motion {
+	if open && !was_open && !first {
 		// Make room (or float over a narrow stage), then slide into it.
 		set(app);
 		slide_in(app, node);
-	} else if !open && was_open && !away && !app.ui.reduced_motion {
+	} else if !open && was_open && !away {
 		// Give the room back at once and ride out with the stage's edge as
 		// its panes grow into it. Hits pass through the leaving pane:
 		// `inert`, not `pointer-events`, which every element under it
@@ -1246,14 +1246,14 @@ pub fn sync_rows(app: &mut Tern, all: bool) {
 		.tree
 		.shown
 		.is_none_or(|s| s.flat != key.flat || s.root != key.root || s.filter != key.filter);
-	// Only the same rows changing move: not a root switch, the filter
-	// coming or going, or with reduced motion.
+	// Only the same rows changing move: not a root switch or the filter
+	// coming or going.
 	let same = app
 		.tree
 		.shown
 		.is_some_and(|s| s.root == key.root && s.filter == key.filter && key.filter.is_none());
 	// Nor a fold a key made: keys never animate.
-	app.tree.motion = (same && layout_changed && !app.tree.keyed && !app.ui.reduced_motion)
+	app.tree.motion = (same && layout_changed && !app.tree.keyed)
 		.then(|| rows::Motion::new(moved))
 		.flatten();
 	app.tree.shown = Some(key);

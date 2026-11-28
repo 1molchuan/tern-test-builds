@@ -106,7 +106,6 @@ impl CodeView {
 		self.sels = Selections::caret(at);
 		self.snap_selections(None);
 		self.carets.epoch = ui.now;
-		// A fade, not motion: it plays under reduced motion too.
 		self.rows.frame.borrow_mut().flash = Some((line, ui.now));
 		self.reveal(ui, doc, at, true);
 		self.work.a11y_due = ui.now + A11Y_MS;

@@ -163,7 +163,7 @@ capture to be ready. `park` fails without a focused pane, `park hand` and
 past 100 and `park size` outside 50 to 200; each
 waits for the cards' images to be captured. `power-off 0` still closes the
 session; the argument controls only the effect's timeline. Progress is rounded
-to thousandths, and reduced motion uses a fade instead of the power-off.
+to thousandths.
 
 While the window lacks focus (`window-focus off`), an `alert waiting` entry
 also posts a system notification with id `pane:<id>`, and so do

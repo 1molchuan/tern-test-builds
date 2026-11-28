@@ -12,8 +12,7 @@
 //! the document renders its last frame into a GPU texture and a filter pass
 //! Tern registers (`power_off.wgsl`) maps that texture into the beam every
 //! frame ([`stencil_effects::screen`]). It moves the exact pixels the window
-//! showed, glass and terminal output included, at any window size. Under
-//! reduced motion a crossfade plays instead.
+//! showed, glass and terminal output included, at any window size.
 //!
 //! The timeline lives here ([`Beam::at`]): each frame hands the shader the
 //! picture's size, wash and opacity, the halo's strength and the dim. The
@@ -53,20 +52,12 @@ pub fn hold(app: &mut Tern) -> bool {
 /// World command `power-off [progress]`: closes the current session through
 /// the real path and lets `progress` (0–1, default 1) of the power-off play,
 /// so a following `freeze-anims` holds it there.
-///
-/// Under Reduce Motion the engine plays a fade instead, so `progress` is of the
-/// fade's shorter run.
 #[cfg(native)]
 pub fn run(app: &mut Tern, progress: Progress) -> Settle<Tern> {
 	let space = app.session.space;
 	app.session.close_space(space);
 	app.render();
-	let played = if app.ui.reduced_motion {
-		chosen(app).reduced()
-	} else {
-		chosen(app)
-	};
-	Settle::After(played.duration() * f64::from(progress.0) / 1000.0)
+	Settle::After(chosen(app).duration() * f64::from(progress.0) / 1000.0)
 }
 
 /// How long the power-off plays, in ms of document time.

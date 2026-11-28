@@ -47,9 +47,7 @@ stderr and make the exit status 1.
 HTML input:
   <meta name="width" content="420">     page width; also "mode" (flow by
                                         default), "role" and "font" (sans or
-                                        mono) of the surface;
-                                        "motion" content="still" draws it
-                                        under reduced motion (.sf-still)
+                                        mono) of the surface
   <style>.ask { gap: 8px }</style>      a program sheet (`s`), confined to the
                                         surface; name="x" names it
   <style global>…</style>               a window-wide sheet, as a plugin's
@@ -142,9 +140,6 @@ struct Figure {
 	globals:  Vec<(String, String)>,
 	/// Page width (CSS px) from `<meta name="width">`.
 	width:    Option<u32>,
-	/// Tern's reduced motion (`.sf-still` on the regions) from
-	/// `<meta name="motion" content="still">`.
-	still:    bool,
 }
 
 fn main() -> ExitCode {
@@ -396,7 +391,6 @@ fn draw(
 	let env = Env {
 		surfaces,
 		dark: theme == Theme::Dark,
-		reduce_motion: figure.still,
 		font: FONT,
 		ui_font: FONT,
 		cell: CELL,
@@ -718,7 +712,6 @@ mod html {
 				Some("mode") => self.mode = Some(content),
 				Some("role") => self.role = Some(content),
 				Some("font") => self.font = Some(content),
-				Some("motion") => self.figure.still = content == "still",
 				other => return Err(format!("unknown <meta name={other:?}>")),
 			}
 			Ok(())

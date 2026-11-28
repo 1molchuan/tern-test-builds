@@ -381,8 +381,7 @@ fn hook<A: HasUi>(
 		}
 		let top = ui.node(view).scroll[1];
 		let page = ui.client_size(view).h * PAGE;
-		let how = behavior(ui, view);
-		ui.scroll_to(view, 0.0, top + page, how);
+		ui.scroll_to(view, 0.0, top + page, ScrollBehavior::Smooth);
 	});
 	let key = id.to_owned();
 	cx.on(jump, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -391,31 +390,16 @@ fn hook<A: HasUi>(
 		let Some(m) = st.nodes.get_mut(&key) else {
 			return;
 		};
-		let smooth = behavior(ui, view) == ScrollBehavior::Smooth;
 		let Some(s) = scroll_of(m) else {
 			return;
 		};
-		s.pin.follow = if smooth {
-			Follow::Jumping
-		} else {
-			Follow::Pinned
-		};
+		s.pin.follow = Follow::Jumping;
 		s.pin.glide = -1.0;
 		s.pin.seen.clear();
 		// Pinned again: the pill goes at once and [`refresh`] takes the
 		// view to the end (gliding there, following what arrives meanwhile).
 		refresh(ui, m, zoom);
 	});
-}
-
-/// Smooth, unless motion is reduced (Tern's setting or the system's).
-fn behavior<A: 'static>(ui: &Ui<A>, el: NodeId) -> ScrollBehavior {
-	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
-	if still {
-		ScrollBehavior::Instant
-	} else {
-		ScrollBehavior::Smooth
-	}
 }
 
 /// Scrolls so the thumb's grabbed point sits at `y` px down the track.

@@ -36,8 +36,8 @@
 //!   (those running an older Tern: `update`).
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
-//! a slow shimmer while reconnecting (a still tint and the attempt count
-//! under reduced motion), a `--bad` dot with Retry once it gave up.
+//! a slow shimmer while reconnecting, a `--bad` dot with Retry once it gave
+//! up.
 
 #[cfg(native)]
 use flume::Receiver;

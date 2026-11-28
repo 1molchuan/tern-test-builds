@@ -24,7 +24,7 @@
 //! ([`stencil_term::Terminal::set_visible`]).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
-//! hidden or shown (the appearance and Reduce Motion go out from
+//! hidden or shown (the appearance goes out from
 //! [`crate::session::Session::set_surface_view`]). A session daemon of
 //! the sight level tells `visible` itself, from what every window shows
 //! ([`stencil_term::Sight::FarEnd`]); a window going out of sight tells
@@ -187,8 +187,6 @@ pub struct Cx {
 	stage_tick:            Option<(u64, u64)>,
 	/// Dark appearance.
 	pub dark:              bool,
-	/// Reduce Motion.
-	pub reduce_motion:     bool,
 	/// Markdown headings scale by level (else annotated).
 	pub sized_headings:    bool,
 	/// Diffs without a program `mode` go side by side when wide.
@@ -254,7 +252,6 @@ impl Cx {
 		let mut cx = Self {
 			stage_tick: None,
 			dark: env.dark,
-			reduce_motion: env.reduce_motion,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
@@ -653,7 +650,6 @@ fn env<'a>(
 	Env {
 		surfaces,
 		dark: cx.dark,
-		reduce_motion: cx.reduce_motion,
 		font: cx.font,
 		ui_font: cx.ui_font,
 		cell,
@@ -1778,7 +1774,6 @@ impl Cx {
 		let mut hash = stencil_hash::hasher();
 		[
 			self.dark,
-			self.reduce_motion,
 			self.sized_headings,
 			self.split_diffs,
 			self.fold_work,

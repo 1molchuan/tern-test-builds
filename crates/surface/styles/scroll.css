@@ -267,21 +267,3 @@
 		opacity: 0;
 	}
 }
-
-/* reduced motion: Tern's setting (.sf-still) and the system's — the chip and pill fade in place */
-.sf-still .sf-scroll {
-	& > .sf-scroll-more,
-	& > .sf-scroll-dock > .sf-scroll-jump {
-		transform: none;
-		transition: opacity 120ms var(--ease);
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-scroll {
-		& > .sf-scroll-more,
-		& > .sf-scroll-dock > .sf-scroll-jump {
-			transform: none;
-			transition: opacity 120ms var(--ease);
-		}
-	}
-}

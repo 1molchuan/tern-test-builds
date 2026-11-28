@@ -675,8 +675,7 @@ impl Bar {
 
 /// Lays bar `bar` out in its box (`zoom`: the region's) and moves its body
 /// there: flowing when it opens and when the scopes or the active one
-/// changed, at once when only its box did, under reduced motion and
-/// `.sf-still`.
+/// changed, at once when only its box did.
 pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
 	let size = ui.box_size(bar.root);
 	let (w, d) = (f64::from(size.w / zoom), f64::from(size.h / zoom));
@@ -698,10 +697,7 @@ pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, bar: &mut Bar, zoom: f32) {
 		.rest
 		.as_ref()
 		.is_some_and(|r| (r.w - w).abs() > 0.01 || (r.d - d).abs() > 0.01);
-	let still = resized
-		|| !(opens || moved)
-		|| ui.reduced_motion
-		|| ui.ancestors(bar.root).any(|a| ui.has_class(a, "sf-still"));
+	let still = resized || !(opens || moved);
 	bar.place(ui, &rest);
 	if opens {
 		bar.settled = rest.folded();

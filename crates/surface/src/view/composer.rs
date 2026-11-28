@@ -197,7 +197,7 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 		cx.ui.anim_cancel(anim);
 	}
 	cx.ui.style(row).set(Property::MaxHeight, to);
-	if !cx.env.reduce_motion && (from - to).abs() > 0.5 {
+	if (from - to).abs() > 0.5 {
 		let anim = cx.ui.animate(
 			row,
 			frames([
@@ -243,7 +243,7 @@ pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if folded {
 		cx.st.composer.fold.unfold_end = None;
 		for &row in &rows {
-			if !cx.env.reduce_motion && !cx.ui.node(row).layout().has_box {
+			if !cx.ui.node(row).layout().has_box {
 				if !cx.st.composer.fold.due.contains(&row) {
 					cx.st.composer.fold.due.push(row);
 				}
@@ -256,43 +256,34 @@ pub(super) fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		}
 	} else if flipped {
 		for &row in &rows {
-			if cx.env.reduce_motion {
-				if let Some(anim) = cx.st.composer.fold.anims.remove(&row) {
-					cx.ui.anim_cancel(anim);
-				}
-				cx.ui.style(row).clear(Property::MaxHeight);
-			} else {
-				let h = cx
-					.st
-					.composer
-					.fold
-					.heights
-					.get(&row)
-					.copied()
-					.unwrap_or(cx.st.line + 4.0 * cx.st.zoom);
-				fold_row(cx, row, h);
+			let h = cx
+				.st
+				.composer
+				.fold
+				.heights
+				.get(&row)
+				.copied()
+				.unwrap_or(cx.st.line + 4.0 * cx.st.zoom);
+			fold_row(cx, row, h);
+		}
+		let end = cx.env.now + FOLD_MS;
+		cx.st.composer.fold.unfold_end = Some(end);
+		let rc = Rc::clone(cx.rc);
+		cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
+			let Ok(mut st) = rc.try_borrow_mut() else {
+				return;
+			};
+			if st.composer.fold.folded || st.composer.fold.unfold_end != Some(end) {
+				return;
 			}
-		}
-		if !cx.env.reduce_motion {
-			let end = cx.env.now + FOLD_MS;
-			cx.st.composer.fold.unfold_end = Some(end);
-			let rc = Rc::clone(cx.rc);
-			cx.ui.after(FOLD_MS + 40.0, move |app: &mut A| {
-				let Ok(mut st) = rc.try_borrow_mut() else {
-					return;
-				};
-				if st.composer.fold.folded || st.composer.fold.unfold_end != Some(end) {
-					return;
+			st.composer.fold.unfold_end = None;
+			let ui = app.ui();
+			for &row in &rows {
+				if ui.contains(row) {
+					ui.style(row).clear(Property::MaxHeight);
 				}
-				st.composer.fold.unfold_end = None;
-				let ui = app.ui();
-				for &row in &rows {
-					if ui.contains(row) {
-						ui.style(row).clear(Property::MaxHeight);
-					}
-				}
-			});
-		}
+			}
+		});
 	} else if cx
 		.st
 		.composer

@@ -603,16 +603,3 @@ html.tn-phone {
 		opacity: 0.35;
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.nb-pc-dot,
-		.bp-go[data-key='interrupt']::before {
-			animation: none;
-		}
-		.nb-cell.lifted,
-		.nb-cell.nb-lift {
-			scale: none;
-		}
-	}
-}

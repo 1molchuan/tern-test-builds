@@ -17,8 +17,7 @@
 //! (2 s, stepped on the 20 Hz beat): after layout, [`fit`] gives `div.sk-in`
 //! the run (`--sk-run`, its width plus a band) and band width (`--sk-band`),
 //! and each shape its offset in it (`--sk-x`), so every shape shows its slice
-//! of the same band. The sheet holds the shapes still under `.sf-still`,
-//! `.sf-paused` and `prefers-reduced-motion`.
+//! of the same band. The sheet holds the shapes still under `.sf-paused`.
 
 use std::hash::{Hash, Hasher};
 

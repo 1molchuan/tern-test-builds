@@ -8,11 +8,10 @@ use crate::{CodeView, Document, limits};
 impl CodeView {
 	/// Blinks the carets: solid right after a keystroke, then on the
 	/// terminal's period while focused, switching or fading as the caret
-	/// style says; steady under reduced motion or a style that does not
-	/// blink.
+	/// style says; steady under a style that does not blink.
 	pub(crate) fn blink<A: 'static>(&self, ui: &mut Ui<A>, now: f64) {
-		let live = self.carets.focused && !ui.reduced_motion;
-		let (hidden, wake) = crate::cursor::blink(self.carets.cursor, live, self.carets.epoch, now);
+		let (hidden, wake) =
+			crate::cursor::blink(self.carets.cursor, self.carets.focused, self.carets.epoch, now);
 		let mut frame = self.rows.frame.borrow_mut();
 		if frame.blink != hidden {
 			frame.blink = hidden;
@@ -24,7 +23,7 @@ impl CodeView {
 	}
 
 	/// A frame of the primary caret's glide and of its trails and pulses
-	/// (focused, motion not reduced): feeds
+	/// (focused): feeds
 	/// [`caret::Motion`](stencil_kit::caret::Motion) the caret's box as laid
 	/// out, hands the painter the box it shows at mid-glide and the effects'
 	/// shapes, and asks for the next frame while either goes on.
@@ -34,7 +33,7 @@ impl CodeView {
 		let Some(m) = self.font.metrics else {
 			return;
 		};
-		let style = if self.carets.focused && !ui.reduced_motion {
+		let style = if self.carets.focused {
 			self.carets.cursor
 		} else {
 			self.carets.cursor.still()

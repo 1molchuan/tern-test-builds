@@ -405,7 +405,7 @@ fn merge<A: HasUi>(cx: &mut Cx<'_, A>, model: NodeId, effort: &Node) -> bool {
 		Some(title) => ui.set_attr(m.el, "title", title.to_owned()),
 		None => ui.remove_attr(m.el, "title"),
 	}
-	effort::paint(ui, m.el, &mut m.glyph, level, cx.env.reduce_motion);
+	effort::paint(ui, m.el, &mut m.glyph, level, false);
 	ui.remove_class(m.el, "sf-cut");
 	effort.id().clone_into(&mut m.effort);
 	cx.st.composer.bar.merged = Some(m);

@@ -149,8 +149,8 @@
    typed prefix in accent, its meta on the right (never under the word),
    the groups headed as the shell names them; the selected row is a tinted
    pill. It rises out of the key row (smooth), its groups' rows 20ms apart
-   (--cmp-g) while it does (.rise), and sinks back (.out, .25s); reduced
-   motion fades. Chrome: it keeps its size whatever the font size. */
+   (--cmp-g) while it does (.rise), and sinks back (.out, .25s).
+   Chrome: it keeps its size whatever the font size. */
 html.tn-phone {
 	#cmp {
 		left: 0;
@@ -309,25 +309,5 @@ html.tn-phone {
 	from {
 		opacity: 0;
 		transform: translateY(8px);
-	}
-}
-@keyframes cmpFade {
-	from {
-		opacity: 0;
-	}
-}
-@keyframes cmpFadeOut {
-	to {
-		opacity: 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		#cmp {
-			animation: cmpFade 0.2s var(--out);
-			&.out {
-				animation: cmpFadeOut 0.2s var(--out) forwards;
-			}
-		}
 	}
 }

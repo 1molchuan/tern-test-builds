@@ -538,7 +538,6 @@ pub fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		if let Some(t) = touch.filter(|t| t.panned)
 			&& ev.time - t.last <= FLICK_REST_MS
 			&& t.speed.abs() >= ui.host_config().tuning.fling_min
-			&& !ui.reduced_motion
 		{
 			// Its steps are momentum: an end bounces it once.
 			let mut lift = ev.clone();

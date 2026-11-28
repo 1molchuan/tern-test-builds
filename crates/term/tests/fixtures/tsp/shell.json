@@ -1,5 +1,5 @@
 {
-	"about": "Raw↔Pseudo ONLY: the shell node is a run box's command segment (no frame/header/output of its own); one compact view switch plus menu trigger on the first code line; layers/split/Inspect in the menu; replay controls/output only with inspector, no event counter. Frames1–5 exercise Raw/Pseudo with annotations/split, 6 replay inspector, 7seek, 8color-off, 9settled, 10uncompiled, 11–12setter move/rewind, 13–16actual500ms trail/patch/settle/reset. Render light/dark at960/360px and reduced motion; preserve ordinary text selection and structural source line spacing.",
+	"about": "Raw↔Pseudo ONLY: the shell node is a run box's command segment (no frame/header/output of its own); one compact view switch plus menu trigger on the first code line; layers/split/Inspect in the menu; replay controls/output only with inspector, no event counter. Frames1–5 exercise Raw/Pseudo with annotations/split, 6 replay inspector, 7seek, 8color-off, 9settled, 10uncompiled, 11–12setter move/rewind, 13–16actual500ms trail/patch/settle/reset. Render light/dark at960/360px; preserve ordinary text selection and structural source line spacing.",
 	"steps": [
 		{
 			"frame": {

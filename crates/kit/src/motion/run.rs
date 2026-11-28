@@ -253,8 +253,6 @@ impl SpringRun {
 
 impl SpringAnimation {
 	/// Animates a scalar spring and attaches lifecycle-safe choreography.
-	/// Reduced motion installs the final frame immediately and dispatches both
-	/// callbacks (perceptual first) on the next normal callback pump.
 	///
 	/// ```ignore
 	/// use stencil_kit::motion::{Frame, SpringAnimation, SpringCallbacks};
@@ -272,14 +270,10 @@ impl SpringAnimation {
 		frame_at: impl FnMut(f64, f64, f64) -> Frame,
 		callbacks: SpringCallbacks<A>,
 	) -> SpringRun {
-		let seconds = if ui.reduced_motion {
-			0.0
-		} else {
-			self.settling_duration()
-		};
+		let seconds = self.settling_duration();
 		let keys = self.frames(seconds, frame_at);
 		let animation =
-			ui.animate_exact(node, keys, timing(seconds * 1000.0, TimingFunction::Linear, fill));
+			ui.animate(node, keys, timing(seconds * 1000.0, TimingFunction::Linear, fill));
 		attach(ui, node, vec![animation], self, seconds, callbacks)
 	}
 }
@@ -301,7 +295,7 @@ pub(super) fn attach<A: HasUi>(
 		if callbacks.borrow().perceptual.is_some() && seconds > track.duration {
 			// An empty effect is a document-time timer owned by the same node.
 			// It vanishes with that node, unlike Ui::after's app-owned timer.
-			let id = ui.animate_exact(
+			let id = ui.animate(
 				node,
 				Vec::new(),
 				timing(track.duration * 1000.0, TimingFunction::Linear, Fill::None),
@@ -455,18 +449,6 @@ mod tests {
 		assert!((after.v - before.v).abs() < 1e-12);
 		tick(&mut app, 3000.0);
 		assert!(app.events.is_empty(), "old milestones must not fire after retarget");
-	}
-
-	#[test]
-	fn reduced_motion_installs_final_state_and_defers_callbacks() {
-		let (mut app, node) = fixture();
-		app.ui.reduced_motion = true;
-		let run = SpringAnimation::bouncy().run(&mut app.ui, node, Fill::Both, frame, callbacks());
-		assert_eq!(run.duration_ms(), 0.0);
-		assert_eq!(run.sample(&app.ui), Spring::at(1.0));
-		assert!(app.events.is_empty());
-		run_callbacks(&mut app);
-		assert_eq!(app.events, ["perceptual", "settled"]);
 	}
 
 	#[test]

@@ -137,8 +137,8 @@ impl FlipGeometry {
 /// the source and 1 the destination; both corners and content are exact at
 /// either endpoint. The returned handle cancels the whole group and both
 /// callbacks. Author destination styles before calling, so cancellation
-/// reveals the correct final layout. Reduced motion installs only the final
-/// geometry. To interrupt with custom geometry, `SpringRun::sample` supplies
+/// reveals the correct final layout. To interrupt with custom geometry,
+/// `SpringRun::sample` supplies
 /// the current progress/velocity; use `FlipRect::geometry` with a retained
 /// track to preserve that state rather than restarting from rest.
 pub fn flip_morph_spring<A: HasUi>(
@@ -150,14 +150,10 @@ pub fn flip_morph_spring<A: HasUi>(
 	track: SpringAnimation,
 	callbacks: SpringCallbacks<A>,
 ) -> SpringRun {
-	let seconds = if ui.reduced_motion {
-		0.0
-	} else {
-		track.settling_duration()
-	};
+	let seconds = track.settling_duration();
 	let timing = timing(seconds * 1000.0, TimingFunction::Linear, Fill::Both);
 	let mut animations = Vec::with_capacity(content.len() + 1);
-	animations.push(ui.animate_exact(
+	animations.push(ui.animate(
 		node,
 		track.frames(seconds, |x, _, _| from.geometry(to, x).frame()),
 		timing,
@@ -165,9 +161,9 @@ pub fn flip_morph_spring<A: HasUi>(
 	if let Some((&last, others)) = content.split_last() {
 		let keys = track.frames(seconds, |x, _, _| from.geometry(to, x).content_frame());
 		for &child in others {
-			animations.push(ui.animate_exact(child, keys.clone(), timing));
+			animations.push(ui.animate(child, keys.clone(), timing));
 		}
-		animations.push(ui.animate_exact(last, keys, timing));
+		animations.push(ui.animate(last, keys, timing));
 	}
 	attach(ui, node, animations, track, seconds, callbacks)
 }

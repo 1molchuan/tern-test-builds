@@ -538,12 +538,11 @@ impl ImageView {
 	/// the smooth spring, the HUD showing the zoom until a second after it
 	/// lands.
 	fn chip<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let instant = ui.reduced_motion;
 		let Some(cam) = &mut self.camera else {
 			return;
 		};
 		cam.stop();
-		cam.toggle(cam.center(), instant);
+		cam.toggle(cam.center());
 		self.landing = Some(Landing::Chip);
 		self.hud_until = None;
 		if let Some(p) = self.touch_parts {
@@ -758,17 +757,16 @@ impl ImageView {
 
 	/// Zooms to `zoom` about `anchor` (stage px; the center when `None`).
 	pub fn zoom<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: Zoom, anchor: Option<Vec2>) {
-		let instant = ui.reduced_motion;
 		let dpr = ui.scale;
 		let Some(cam) = &mut self.camera else {
 			return;
 		};
 		let at = anchor.unwrap_or_else(|| cam.center());
 		match zoom {
-			Zoom::Fit => cam.fit(instant),
-			Zoom::Hundred => cam.zoom_to(1.0, at, instant),
-			Zoom::Actual => cam.zoom_to(1.0 / (dpr.max(0.1) * cam.unit()), at, instant),
-			Zoom::Percent(p) => cam.zoom_to(p / 100.0, at, instant),
+			Zoom::Fit => cam.fit(false),
+			Zoom::Hundred => cam.zoom_to(1.0, at, false),
+			Zoom::Actual => cam.zoom_to(1.0 / (dpr.max(0.1) * cam.unit()), at, false),
+			Zoom::Percent(p) => cam.zoom_to(p / 100.0, at, false),
 		}
 		ui.mark_paint(self.stage);
 	}
@@ -854,8 +852,7 @@ impl ImageView {
 		cam.set_view(size);
 		cam.set_elastic(ui.host_config().prefs.rubber_band);
 		cam.set_smooth(self.touch);
-		let reduced = ui.reduced_motion;
-		more |= cam.tick(now, reduced);
+		more |= cam.tick(now);
 		if !cam.moving()
 			&& let Some(landing) = self.landing.take()
 		{
@@ -1130,14 +1127,7 @@ impl ImageView {
 						continue;
 					};
 					self.release(ui);
-					let player = Player::new(
-						Arc::clone(&self.bytes),
-						format,
-						size,
-						frames,
-						plays,
-						ui.reduced_motion,
-					);
+					let player = Player::new(Arc::clone(&self.bytes), format, size, frames, plays);
 					let repeat = player.repeat;
 					self.content = Content::Anim(Box::new(player));
 					ui.add_class(self.root, "anim");
@@ -1414,9 +1404,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			true
 		},
 		Key::Char('f') if plain => with(app, id, |ui, v| {
-			let instant = ui.reduced_motion;
 			if let Some(cam) = &mut v.camera {
-				cam.toggle(cam.center(), instant);
+				cam.toggle(cam.center());
 				ui.mark_paint(v.stage);
 			}
 		})
@@ -1470,9 +1459,8 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// Pans the image by `delta` within bounds.
 fn nudge<A: 'static>(ui: &mut Ui<A>, v: &mut ImageView, delta: Vec2) {
-	let instant = ui.reduced_motion;
 	if let Some(cam) = &mut v.camera {
-		cam.nudge(delta, instant);
+		cam.nudge(delta);
 		ui.mark_paint(v.stage);
 	}
 }
@@ -1564,13 +1552,12 @@ fn moved<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 fn up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let (time, touch) = (ev.time, ev.pointer.kind == PointerType::Touch);
 	with(app, id, |ui, v| {
-		let instant = ui.reduced_motion;
 		ui.remove_class(v.stage, "dragging");
 		let velocity = v.velocity.velocity(time);
 		if let Some(cam) = &mut v.camera
 			&& cam.dragging()
 		{
-			cam.drag_end(velocity.as_vec2(), instant);
+			cam.drag_end(velocity.as_vec2());
 			if touch && velocity.length() < 50.0 && matches!(v.content, Content::Anim(_)) {
 				v.strip_until = Some(time + STRIP_MS);
 			}
@@ -1582,10 +1569,9 @@ fn up<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 /// The drag lost its capture: it ends where it is.
 fn lost<A: EditorHost>(app: &mut A, id: u64) {
 	with(app, id, |ui, v| {
-		let instant = ui.reduced_motion;
 		ui.remove_class(v.stage, "dragging");
 		if let Some(cam) = &mut v.camera {
-			cam.drag_end(Vec2::ZERO, instant);
+			cam.drag_end(Vec2::ZERO);
 		}
 	});
 }
@@ -1619,13 +1605,12 @@ fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	with(app, id, |ui, v| {
-		let instant = ui.reduced_motion;
 		let Some(at) = v.local(ui, x, y) else {
 			return;
 		};
 		if let Some(cam) = &mut v.camera {
 			cam.stop();
-			cam.toggle(at, instant);
+			cam.toggle(at);
 			if v.touch {
 				v.landing = Some(Landing::Tap);
 			}
@@ -1649,9 +1634,8 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			return None;
 		}
 		if notch && v.wheel_zoom {
-			let instant = ui.reduced_motion;
 			let at = v.local(ui, x, y)?;
-			v.camera.as_mut()?.wheel_zoom(delta.y, at, instant);
+			v.camera.as_mut()?.wheel_zoom(delta.y, at);
 		} else {
 			let cam = v.camera.as_mut()?;
 			if !cam.pannable() {
@@ -1673,7 +1657,6 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let (x, y, scale, phase) = (ev.x, ev.y, ev.scale, ev.phase);
 	ev.prevent();
 	with(app, id, |ui, v| {
-		let instant = ui.reduced_motion;
 		let Some(at) = v.local(ui, x, y) else {
 			return;
 		};
@@ -1685,7 +1668,7 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		};
 		let k = cam.pose().k;
 		match phase {
-			ScrollPhase::Ended | ScrollPhase::Canceled => cam.pinch_end(at, instant),
+			ScrollPhase::Ended | ScrollPhase::Canceled => cam.pinch_end(at, false),
 			ScrollPhase::None => {
 				cam.pinch(scale, at);
 				cam.pinch_end(at, true);

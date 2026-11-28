@@ -909,8 +909,7 @@ fn bar_action(app: &mut Tern, ev: &mut Event, up: Option<bool>) {
 	}
 }
 
-/// Slides item `at` from window top `from` to where it now sits (a spring;
-/// with reduced motion it lands at once and flashes).
+/// Slides item `at` from window top `from` to where it now sits (a spring).
 fn flip(app: &mut Tern, (side, at): (Side, usize), from: f32) {
 	let Some(list) = app.prefs.segments.lists[side.index()] else {
 		return;
@@ -920,10 +919,6 @@ fn flip(app: &mut Tern, (side, at): (Side, usize), from: f32) {
 	let Some(&item) = items(ui, list).get(at) else {
 		return;
 	};
-	if ui.reduced_motion {
-		ui.add_class(item, "flash");
-		return;
-	}
 	let dy = ui
 		.zoom_of(item)
 		.at_least(f32::EPSILON)

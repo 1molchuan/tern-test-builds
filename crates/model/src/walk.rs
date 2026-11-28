@@ -387,7 +387,7 @@ impl Rover {
 
 	/// Returns home: a flight starting at `now` ms, as long as the way is far
 	/// (the angle turned plus the log of the distance against the scene's
-	/// reach, [`flight_ms`]), or a jump when `instant` (reduced motion).
+	/// reach, [`flight_ms`]), or a jump when `instant`.
 	/// Untouched once there.
 	pub(super) fn home(&mut self, now: f64, instant: bool) {
 		self.fall = 0.0;

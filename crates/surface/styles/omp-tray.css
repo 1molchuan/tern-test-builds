@@ -1238,18 +1238,6 @@
 		opacity: 0.45;
 	}
 }
-.sf-still .sf-tray [data-role='omp.tray.dot'],
-.sf-still .sf-tray [data-role='omp.tray.ev']::before,
-.sf-still .sf-tray-dots > .sf-tray-pip {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-col.sf-tray [data-role='omp.tray.dot'],
-	.sf-col.sf-tray [data-role='omp.tray.ev']::before,
-	.sf-tray-dots > .sf-tray-pip {
-		animation: none;
-	}
-}
 /* the keyboard is in the tray: the composer reads as not focused, no caret */
 .sf-region.sf-dock:has(.sf-tray-strip:focus) .sf-col[data-role^='omp.editor'] .sf-caret {
 	visibility: hidden;

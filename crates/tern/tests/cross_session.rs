@@ -50,7 +50,6 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 		)
 		.expect("tern boots");
 	for line in [
-		"reduce-motion on",
 		"tabs vertical",
 		"session rename \"main\"",
 		"rename \"home\"",
@@ -77,13 +76,11 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 	run(&mut session, "session switch \"main\"");
 	run(&mut session, "peek mission");
 	run(&mut session, &format!("click {block}"));
-	// Opening a block cross-fades the window under reduced motion: it lands
-	// once the fade has captured the frame before it.
-	run(&mut session, "wait 200");
 	assert_eq!(current(&mut session), "main", "a block click stays");
 	assert_eq!(selected_tab(&mut session), "away", "the clicked block is selected");
 	run(&mut session, "key Enter");
-	run(&mut session, "wait 200");
+	// The stage zooms into the opened block (420 ms): let it land.
+	run(&mut session, "wait 500");
 	assert_eq!(current(&mut session), "side", "⏎ opens the selected block");
 
 	// Switch, the default: one press switches, in the list and in Mission
@@ -95,6 +92,6 @@ fn stay_keeps_the_session_for_single_presses_and_switch_switches() {
 	run(&mut session, "session switch \"main\"");
 	run(&mut session, "peek mission");
 	run(&mut session, &format!("click {block}"));
-	run(&mut session, "wait 200");
+	run(&mut session, "wait 500");
 	assert_eq!(current(&mut session), "side");
 }

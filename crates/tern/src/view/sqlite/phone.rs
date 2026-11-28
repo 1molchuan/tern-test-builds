@@ -373,7 +373,7 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>) {
 }
 
 /// `page` arrives as a pushed page: it slides in from the right on a
-/// smooth spring (`.sqp-in`; reduced motion cross-fades).
+/// smooth spring (`.sqp-in`).
 fn push_in(ui: &mut Ui<Tern>, page: NodeId) {
 	ui.add_class(page, "sqp-in");
 	ui.after(600.0, move |app: &mut Tern| app.ui.remove_class(page, "sqp-in"));

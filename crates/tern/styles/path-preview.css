@@ -8,8 +8,7 @@
    card out of the link's rect (the spring is Rust's): the path or URL
    (dim directories, strong leaf, dim position), then a path's lines
    around its line, numbered, the line tinted. Under it a glass menu whose
-   44px rows unfold 30ms apart. It fades out over .16s. Reduced motion
-   keeps the fades and drops the travel. */
+   44px rows unfold 30ms apart. It fades out over .16s. */
 
 html.tn-phone .tn-marks {
 	position: absolute;
@@ -224,12 +223,5 @@ html.tn-phone .tn-marks {
 	from {
 		opacity: 0;
 		transform: translateY(-6px);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.tpp-row {
-		animation-name: ppFade;
-		animation-delay: 0s;
 	}
 }

@@ -389,12 +389,6 @@ html.tn-phone {
 			}
 		}
 	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.tn-board.phone .bd-sheet {
-			animation: bdPhFade 0.2s linear both;
-		}
-	}
 }
 @keyframes bdPhPush {
 	from {
@@ -404,10 +398,5 @@ html.tn-phone {
 @keyframes bdPhLeave {
 	to {
 		transform: translateX(100%);
-	}
-}
-@keyframes bdPhFade {
-	from {
-		opacity: 0;
 	}
 }

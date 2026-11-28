@@ -190,18 +190,16 @@ pub fn edit(app: &mut Tern) {
 	let bar = app.widgets.bar;
 	let ui = &mut app.ui;
 	ui.add_class(bar, "editing");
-	if !ui.reduced_motion {
-		let rise = frames([
-			Frame::new()
-				.set(Property::Transform, translate(0.0, offset))
-				.set(Property::Opacity, "0"),
-			Frame::new()
-				.set(Property::Transform, translate(0.0, 0.0))
-				.set(Property::Opacity, "1"),
-		]);
-		ui.animate(g.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
-		ui.animate(scrim, fade(0.0, 1.0), timing(RISE_MS, motion::OUT, Fill::Backwards));
-	}
+	let rise = frames([
+		Frame::new()
+			.set(Property::Transform, translate(0.0, offset))
+			.set(Property::Opacity, "0"),
+		Frame::new()
+			.set(Property::Transform, translate(0.0, 0.0))
+			.set(Property::Opacity, "1"),
+	]);
+	ui.animate(g.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
+	ui.animate(scrim, fade(0.0, 1.0), timing(RISE_MS, motion::OUT, Fill::Backwards));
 	app.widgets.editor = Some(Editor {
 		scrim,
 		gallery: g.root,
@@ -246,10 +244,6 @@ pub fn done(app: &mut Tern) {
 	}
 	for node in [ed.gallery, ed.scrim] {
 		ui.set_attr(node, "inert", true);
-		if ui.reduced_motion {
-			ui.remove(node);
-			continue;
-		}
 		let keys = if node == ed.gallery {
 			frames([
 				Frame::new().set(Property::Opacity, "1"),
@@ -974,10 +968,6 @@ fn land(ui: &mut Ui<Tern>, root: NodeId, from: Rect) {
 /// Fades copy `ghost` out (shrinking to `scale`) and removes it.
 fn vanish(ui: &mut Ui<Tern>, ghost: NodeId, scale: f32) {
 	ui.set_attr(ghost, "inert", true);
-	if ui.reduced_motion {
-		ui.remove(ghost);
-		return;
-	}
 	let keys = frames([
 		Frame::new().set(Property::Opacity, "1"),
 		Frame::new()

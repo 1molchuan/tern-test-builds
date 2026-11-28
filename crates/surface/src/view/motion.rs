@@ -113,7 +113,7 @@ pub(super) fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 		st.dock_motion.flip = (flip.tries > 0).then_some(flip);
 		return st.dock_motion.flip.is_some();
 	}
-	if !st.motionless(ui) {
+	if !st.out_of_sight() {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing = TimingFunction::Spring { duration: (ms / 1000.0) as f32, bounce: 0.0 };
 		st.dock_motion.flip_anim = Some(ui.animate(
@@ -175,7 +175,7 @@ pub(super) fn glide_in<A: HasUi>(cx: &mut Cx<'_, A>) {
 			continue;
 		};
 		ms = Some(ms.map_or(glide, |m: f64| m.max(glide)));
-		if cx.st.motionless(ui) {
+		if cx.st.out_of_sight() {
 			continue;
 		}
 		let h = cx.st.css(ui.node(el).layout().height);
@@ -222,8 +222,7 @@ pub fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)
 		.filter(|z| *z > 0.0)
 		.unwrap_or(1.0);
 	let width = node.layout().width / zoom;
-	let still = ui.reduced_motion || ui.ancestors(el).any(|a| ui.has_class(a, "sf-still"));
-	if width > 0.0 && !still {
+	if width > 0.0 {
 		#[expect(clippy::cast_possible_truncation, reason = "a spring's duration in seconds")]
 		let easing =
 			TimingFunction::Spring { duration: (SWAP_GLIDE_MS / 1000.0) as f32, bounce: 0.0 };
@@ -257,13 +256,12 @@ pub fn swap_text<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Option<(NodeId, f64)
 }
 
 impl State {
-	/// Whether the view plays none of its own motion (the dock's reveals and
-	/// glides, layout transitions): motion is reduced (the system's, or the
-	/// host's `.sf-still`), or the view is out of sight ([`Env::visible`]),
-	/// where a host lays it out only for a picture of it and what arrived
-	/// shows as arrived.
-	pub(crate) fn motionless<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		ui.reduced_motion || ui.has_class(self.regions[0], "sf-still") || !self.host.visible
+	/// Whether the view is out of sight ([`Env::visible`]): a host lays it
+	/// out only for a picture of it, so it plays none of its own motion (the
+	/// dock's reveals and glides, layout transitions) and what arrived shows
+	/// as arrived.
+	pub(crate) const fn out_of_sight(&self) -> bool {
+		!self.host.visible
 	}
 
 	/// Keeps `el`, a part of a drawn node its CSS plays out (a label's old

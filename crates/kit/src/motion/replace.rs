@@ -82,8 +82,6 @@ fn arriving(ms: f64) -> (f64, f64) {
 /// while the old content is still going, the earlier swap runs at once
 /// (unseen) and `change` waits for the same exit; while new content
 /// arrives, that content goes out from its current scale and opacity.
-///
-/// Under reduced motion it is a plain cross-fade in sequence: no scale.
 pub fn replace<A: HasUi>(ui: &mut Ui<A>, node: NodeId, change: impl FnOnce(&mut Ui<A>) + 'static) {
 	if !ui.contains(node) {
 		change(ui);
@@ -105,14 +103,7 @@ pub fn replace<A: HasUi>(ui: &mut Ui<A>, node: NodeId, change: impl FnOnce(&mut 
 		},
 		None => (1.0, 1.0),
 	};
-	let reduced = ui.reduced_motion;
-	let scale = |s: f64| {
-		if reduced {
-			String::from("1")
-		} else {
-			format!("{s:.4}")
-		}
-	};
+	let scale = |s: f64| format!("{s:.4}");
 	let keys = frames([
 		Frame::new()
 			.set(Property::Opacity, format!("{:.3}", from.1))
@@ -122,7 +113,7 @@ pub fn replace<A: HasUi>(ui: &mut Ui<A>, node: NodeId, change: impl FnOnce(&mut 
 			.set(Property::Scale, scale(FROM_SCALE * from.0)),
 	]);
 	let ms = OUT_MS * from.1.max(0.3);
-	let anim = ui.animate_exact(node, keys, timing(ms, OUT, Fill::Forwards));
+	let anim = ui.animate(node, keys, timing(ms, OUT, Fill::Forwards));
 	let timer = ui.after(ms, move |app: &mut A| arrive(app.ui(), node));
 	ui.set_state(node, Replacing::<A> {
 		anim,
@@ -142,20 +133,15 @@ fn arrive<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
 	if !ui.contains(node) {
 		return;
 	}
-	let reduced = ui.reduced_motion;
 	let p = spring();
 	let (keys, ms) = spring_frames(p.k, p.c, |x, _, t| {
 		let fade = (t * 1000.0 / IN_FADE_MS).min(1.0);
-		let scale = if reduced {
-			1.0
-		} else {
-			FROM_SCALE + (1.0 - FROM_SCALE) * x
-		};
+		let scale = FROM_SCALE + (1.0 - FROM_SCALE) * x;
 		Frame::new()
 			.set(Property::Opacity, format!("{fade:.3}"))
 			.set(Property::Scale, format!("{scale:.4}"))
 	});
-	let anim = ui.animate_exact(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
+	let anim = ui.animate(node, keys, timing(ms, TimingFunction::Linear, Fill::None));
 	let start = ui.now;
 	ui.set_state(node, Replacing::<A> { anim, phase: Phase::In { start } });
 }

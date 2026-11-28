@@ -265,7 +265,7 @@ fn pick(app: &mut Tern, pane: u64) {
 	let Some(o) = app.phone_ui.peek.open.as_ref() else {
 		return;
 	};
-	// The pane cross-fades in (reduced motion keeps cross-fades).
+	// The pane cross-fades in.
 	let keys = frames([Frame::new().set(P::Opacity, "0"), Frame::new().set(P::Opacity, "1")]);
 	app.ui
 		.animate(o.frame, keys, timing(SWAP_MS, OUT, Fill::None));

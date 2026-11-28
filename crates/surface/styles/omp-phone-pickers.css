@@ -998,17 +998,6 @@ html.tn-phone {
 		opacity: 1;
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.sf-picker.ph > .pk-sheet,
-		.pk-page,
-		.pk-pcard,
-		.pk-pmenu,
-		.sf-eff-menu {
-			animation: ph-fade 0.15s linear;
-		}
-	}
-}
 
 /* a long press lifts a row's card or a fallback's menu (picker_phone.rs): the row presses in */
 html.tn-phone .sf-picker.ph :is(.pk-row[data-pk='row']:not(.off), .pg-fb) {

@@ -7,8 +7,7 @@
 //!   and Back still work.
 //! - **The title's second line says so** (`.ph-link` in the top bar's line
 //!   under the title): "reconnecting · 4s", counting up, over a warn hairline
-//!   under the bar that fills while it connects (a still line under reduced
-//!   motion).
+//!   under the bar that fills while it connects.
 //! - **A pill under the top bar** (`.lk-pill`) names the host and the try, and
 //!   offers Retry, which goes busy in place.
 //! - **Typing is held and counted** ([`crate::session::Session::held_keys`]): a

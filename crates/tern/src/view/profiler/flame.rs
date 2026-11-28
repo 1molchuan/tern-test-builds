@@ -145,8 +145,6 @@ pub struct Flame {
 	pub lit:      Option<Rc<Vec<bool>>>,
 	/// The font size over the default (`--tn-zoom`).
 	pub zoom:     f32,
-	/// Motion is reduced: zooms jump.
-	pub reduced:  bool,
 	/// The canvas's content size (window px), as laid out or last painted.
 	pub size:     Size,
 	/// Each frame's color.
@@ -171,7 +169,6 @@ impl Default for Flame {
 			selected: None,
 			lit:      None,
 			zoom:     1.0,
-			reduced:  false,
 			size:     Size::ZERO,
 			tones:    Vec::new(),
 			threads:  Vec::new(),
@@ -232,7 +229,7 @@ impl Flame {
 
 	/// Drops the profile.
 	pub fn clear(&mut self) {
-		*self = Self { zoom: self.zoom, reduced: self.reduced, ..Self::default() };
+		*self = Self { zoom: self.zoom, ..Self::default() };
 	}
 
 	/// A row's height (window px).
@@ -289,9 +286,8 @@ impl Flame {
 		true
 	}
 
-	/// Zooms to `node`'s width (gliding from document time `now` unless
-	/// motion is reduced) and makes it the focus; the rows scroll so it
-	/// shows.
+	/// Zooms to `node`'s width (gliding from document time `now`) and makes
+	/// it the focus; the rows scroll so it shows.
 	pub fn zoom_to(&mut self, node: u32, now: f64) {
 		let Some(tree) = &self.tree else {
 			return;
@@ -314,8 +310,7 @@ impl Flame {
 		self.focus = node;
 		self.advance(now);
 		self.span = to;
-		self.glide =
-			(!self.reduced && self.size.w > 0.0).then_some(Glide { from: self.shown, to, start: now });
+		self.glide = (self.size.w > 0.0).then_some(Glide { from: self.shown, to, start: now });
 		if self.glide.is_none() {
 			self.shown = to;
 		}

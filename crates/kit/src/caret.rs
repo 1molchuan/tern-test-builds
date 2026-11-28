@@ -205,8 +205,7 @@ impl Pulse {
 	}
 }
 
-/// How a caret looks and moves. Reduced motion stills it
-/// ([`CursorStyle::still`]).
+/// How a caret looks and moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorStyle {
 	/// Its shape; `None` keeps the host's own (a terminal's block, an
@@ -241,8 +240,8 @@ impl CursorStyle {
 		pulse:        Pulse::Off,
 	};
 
-	/// The same caret without its glide and effects: under reduced motion,
-	/// or where it does not have focus.
+	/// The same caret without its glide and effects: where it does not have
+	/// focus.
 	pub const fn still(self) -> Self {
 		Self { glide_ms: 0, trail: Trail::Off, pulse: Pulse::Off, ..self }
 	}

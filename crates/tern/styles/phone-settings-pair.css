@@ -298,14 +298,3 @@ html.tn-phone {
 		transform: translateY(0);
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
-		.tn-pp-aim.live {
-			animation: none;
-		}
-		.tn-pp-card {
-			animation: tnHdFade 0.2s var(--ease);
-		}
-	}
-}

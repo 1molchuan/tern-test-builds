@@ -8,10 +8,9 @@ use stencil_ui::{NodeId, gfx};
 use crate::support::Pane;
 
 /// A pane whose layer holds overlay `ov` with `props` (an `x` button, a
-/// text and an `acts` row as children), drawn without arrivals.
+/// text and an `acts` row as children), its arrival played out.
 fn overlay(props: Value) -> Pane {
 	let mut pane = Pane::new();
-	pane.reduce_motion();
 	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
 	["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": props, "c": [
 		{"id": "x", "k": "button", "p": {"text": "Close"}},
@@ -19,7 +18,14 @@ fn overlay(props: Value) -> Pane {
 		{"id": "acts", "k": "row", "c": [{"id": "ok", "k": "button", "p": {"text": "Apply"}}]},
 	]}]]));
 	pane.sync();
+	settle(&mut pane);
 	pane
+}
+
+/// Lets the card's arrival play out, so its box is where it rests.
+fn settle(pane: &mut Pane) {
+	pane.now += 1000.0;
+	pane.app.ui.update(pane.now);
 }
 
 /// The overlay's element.
@@ -90,6 +96,7 @@ fn dropping_the_side_returns_the_card_to_its_anchor() {
 	assert!(near(gaps(&mut pane).right, 0.0), "docked right");
 	pane.frame(json!([["set", "ov", {"side": null, "size": null}]]));
 	pane.sync();
+	settle(&mut pane);
 	assert!(has(&pane, "at-center") && !has(&pane, "at-side") && !has(&pane, "side-right"));
 	assert!(has(&pane, "sz-md"), "back to the anchor's size");
 	// Centered again: the fraction set on the card went with the side.

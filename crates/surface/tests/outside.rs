@@ -67,7 +67,6 @@ fn a_press_on_the_node_or_in_the_composer_keeps_it() {
 /// `pick` inside its card both have an `outside` action.
 fn modal() -> Pane {
 	let mut pane = pane();
-	pane.still = true;
 	pane.frame(json!([
 		["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
 		["add", "dlg", "layer", null, {"id": "dlg", "k": "overlay",

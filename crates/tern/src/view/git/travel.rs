@@ -8,10 +8,8 @@
 //! step changes follows them — the diff surface when one is open, else the
 //! inspector — and a glass chevron at the block's leading edge fades in
 //! with the progress. `Ended` slides the surface out, travels and lets the
-//! new state arrive from the other side; `Canceled` springs back. With
-//! reduced motion nothing follows: only the chevron shows and the step is
-//! instant. Three fingers (and discrete swipes) cycle tabs instead
-//! (`view::tabswipe`).
+//! new state arrive from the other side; `Canceled` springs back. Three
+//! fingers (and discrete swipes) cycle tabs instead (`view::tabswipe`).
 
 use stencil_git::repo::{Selection, Travel};
 use stencil_tern_icons::Icon;
@@ -44,8 +42,8 @@ pub struct TravelView {
 struct Swipe {
 	/// Where it goes.
 	way:    Travel,
-	/// The region following the fingers (none with reduced motion or when
-	/// nothing shows the current place).
+	/// The region following the fingers (none when nothing shows the
+	/// current place).
 	follow: Option<NodeId>,
 	/// The region moved with the fingers, so a cancel springs it back.
 	moved:  bool,
@@ -181,11 +179,7 @@ fn begin(app: &mut Tern, id: u64, way: Travel) {
 	if let Some(old) = take_swipe(app, id) {
 		settle(app, id, old);
 	}
-	let follow = if app.ui.reduced_motion {
-		None
-	} else {
-		current_region(app, id)
-	};
+	let follow = current_region(app, id);
 	let edge = state(app, id).edge;
 	let root = block_root(app, id);
 	let ui = &mut app.ui;
@@ -326,12 +320,8 @@ fn settle(app: &mut Tern, id: u64, s: Swipe) {
 }
 
 /// Slides git block `id`'s region showing the new place in from the side
-/// the step came from (nothing with reduced motion); [`arrived`] drops the
-/// class.
+/// the step came from; [`arrived`] drops the class.
 fn arrive(app: &mut Tern, id: u64, way: Travel) {
-	if app.ui.reduced_motion {
-		return;
-	}
 	let Some(node) = current_region(app, id) else {
 		return;
 	};

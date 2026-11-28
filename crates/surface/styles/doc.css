@@ -277,8 +277,3 @@
 		background: var(--l1);
 	}
 }
-@media (prefers-reduced-motion: reduce) {
-	.sf-doc-caret.on {
-		animation: none;
-	}
-}

@@ -14,10 +14,9 @@ fn kid(i: usize) -> Value {
 }
 
 /// A pane drawing `scroll` node `log` six lines tall with `props` over
-/// children `k0`…, `n` of them; `still` reduces motion (jumps are instant).
-fn pane(props: &Value, n: usize, still: bool) -> Pane {
+/// children `k0`…, `n` of them.
+fn pane(props: &Value, n: usize) -> Pane {
 	let mut pane = Pane::new();
-	pane.still = still;
 	let mut p = json!({"max": {"h": "6lines"}});
 	if let (Some(p), Some(extra)) = (p.as_object_mut(), props.as_object()) {
 		p.extend(extra.clone());
@@ -67,6 +66,15 @@ fn scroll_to(pane: &mut Pane, to: f32) {
 	pane.sync();
 }
 
+/// Lets the view's smooth scroll run to its end.
+fn glide(pane: &mut Pane) {
+	pane.app.ui.update(pane.now);
+	pane.now += 2000.0;
+	pane.app.ui.update(pane.now);
+	Ui::dispatch_pending(&mut pane.app);
+	pane.sync();
+}
+
 /// Appends children `from..to` to `log`.
 fn add(pane: &mut Pane, from: usize, to: usize) {
 	let ops: Vec<Value> = (from..to)
@@ -98,7 +106,7 @@ fn count(pane: &Pane, el: NodeId) -> String {
 
 #[test]
 fn a_stuck_view_opens_at_its_end_and_follows_streamed_text_and_new_children() {
-	let mut pane = pane(&json!({"stick": "end"}), 10, false);
+	let mut pane = pane(&json!({"stick": "end"}), 10);
 	let before = max(&pane);
 	assert!(before > 0.0, "ten two-line children overflow six lines");
 	assert!(at_end(&pane), "pinned to the end from the start");
@@ -115,7 +123,7 @@ fn a_stuck_view_opens_at_its_end_and_follows_streamed_text_and_new_children() {
 
 #[test]
 fn scrolling_up_unpins_and_the_pill_counts_children_not_seen() {
-	let mut pane = pane(&json!({"stick": "end"}), 10, false);
+	let mut pane = pane(&json!({"stick": "end"}), 10);
 	let old_max = max(&pane);
 	scroll_to(&mut pane, 0.0);
 	let pill = pill(&pane);
@@ -136,7 +144,7 @@ fn scrolling_up_unpins_and_the_pill_counts_children_not_seen() {
 
 #[test]
 fn scrolling_back_to_the_end_or_the_programs_end_scroll_pins_again() {
-	let mut pane = pane(&json!({"stick": "end"}), 10, false);
+	let mut pane = pane(&json!({"stick": "end"}), 10);
 	scroll_to(&mut pane, 0.0);
 	let end = max(&pane);
 	scroll_to(&mut pane, end);
@@ -157,7 +165,7 @@ fn scrolling_back_to_the_end_or_the_programs_end_scroll_pins_again() {
 
 #[test]
 fn the_pill_jumps_to_the_end_and_pins_again() {
-	let mut pane = pane(&json!({"stick": "end"}), 10, true);
+	let mut pane = pane(&json!({"stick": "end"}), 10);
 	scroll_to(&mut pane, 0.0);
 	add(&mut pane, 10, 12);
 	let pill = pill(&pane);
@@ -165,6 +173,7 @@ fn the_pill_jumps_to_the_end_and_pins_again() {
 	pane.click(pill);
 	Ui::dispatch_pending(&mut pane.app);
 	pane.sync();
+	glide(&mut pane);
 	assert!(at_end(&pane), "the pill jumps to the end");
 	assert!(!shown(&pane, pill), "and goes");
 	add(&mut pane, 12, 13);
@@ -173,7 +182,7 @@ fn the_pill_jumps_to_the_end_and_pins_again() {
 
 #[test]
 fn the_programs_pinned_wins_when_it_changes() {
-	let mut pane = pane(&json!({"stick": "end", "pinned": false}), 10, false);
+	let mut pane = pane(&json!({"stick": "end", "pinned": false}), 10);
 	assert!(top(&pane) < 1.0, "opened unpinned, at the top");
 	let pill = pill(&pane);
 	assert!(shown(&pane, pill));
@@ -194,7 +203,7 @@ fn the_programs_pinned_wins_when_it_changes() {
 
 #[test]
 fn the_fade_chip_counts_children_below_and_scrolls_a_page() {
-	let mut pane = pane(&json!({"variant": "fade", "noun": "line"}), 10, true);
+	let mut pane = pane(&json!({"variant": "fade", "noun": "line"}), 10);
 	let chip = chip(&pane);
 	assert!(shown(&pane, chip));
 	assert_eq!(count(&pane, chip), "7", "three of ten in view");
@@ -205,6 +214,7 @@ fn the_fade_chip_counts_children_below_and_scrolls_a_page() {
 	pane.click(chip);
 	Ui::dispatch_pending(&mut pane.app);
 	pane.sync();
+	glide(&mut pane);
 	assert!(top(&pane) > 0.0, "a click scrolls down");
 	assert!(top(&pane) < row(&pane) * 3.0, "by less than a view");
 	assert_eq!(count(&pane, chip), "4");
@@ -218,7 +228,7 @@ fn the_fade_chip_counts_children_below_and_scrolls_a_page() {
 
 #[test]
 fn short_content_scrolls_nothing_and_shows_nothing() {
-	let pane = pane(&json!({"variant": "fade", "stick": "end"}), 2, false);
+	let pane = pane(&json!({"variant": "fade", "stick": "end"}), 2);
 	assert!(max(&pane) < 0.5);
 	assert!(!pane.app.ui.has_class(log(&pane), "can"));
 	assert!(!shown(&pane, chip(&pane)));

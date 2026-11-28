@@ -47,11 +47,8 @@ const FOLD_NODES: usize = 40;
 
 /// A card folded into `node` under `parent`, `delta` px shorter: `node`
 /// fades in and the rows after it slide up into place on the smooth spring
-/// (.5, 0). Nothing moves under reduced motion.
+/// (.5, 0).
 pub(crate) fn fold_motion<A: 'static>(ui: &mut Ui<A>, parent: NodeId, node: NodeId, delta: f32) {
-	if ui.reduced_motion {
-		return;
-	}
 	let fade =
 		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]);
 	ui.animate(node, fade, timing(250.0, OUT, Fill::Backwards));

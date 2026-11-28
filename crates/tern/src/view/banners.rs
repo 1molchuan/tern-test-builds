@@ -530,9 +530,6 @@ fn nudge(app: &mut Tern, slot: NodeId) {
 	let Some(card) = banner(app, slot).filter(|b| !b.is_held()).map(Banner::card) else {
 		return;
 	};
-	if app.ui.reduced_motion {
-		return;
-	}
 	let keys = frames([1.0, 1.035, 1.0].map(|s| {
 		Frame::new()
 			.set(P::Transform, format!("scale({s})"))
@@ -619,18 +616,13 @@ impl BannerHost for Tern {
 /// Sends card `slot` into the bell: it gathers itself, leaning away, then
 /// is drawn into the badge, shrinking and fading as it arrives, while its
 /// slot closes; the badge takes its entries in when it lands. With no
-/// bell in sight it fades where it is; with reduced motion it lands at
-/// once.
+/// bell in sight it fades where it is.
 fn fly(app: &mut Tern, slot: NodeId) {
 	let Some(card) = banners::take_down(app, slot) else {
 		return;
 	};
 	if let Some(b) = app.banners.stack.get_mut(slot) {
 		b.data.flying = true;
-	}
-	if app.ui.reduced_motion {
-		land(app, slot);
-		return;
 	}
 	app.ui.add_class(card, "fly");
 	let bell = inbox::bell(app)

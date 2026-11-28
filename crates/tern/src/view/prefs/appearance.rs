@@ -65,8 +65,8 @@ use crate::{
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
 		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material,
-		PaneHeaders, PointerShape, ProgramSettings, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation,
-		ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		PaneHeaders, PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
+		WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -189,16 +189,6 @@ pub fn build(app: &mut Tern) {
 		&[(Contrast::Light, "Light themes"), (Contrast::Always, "Always"), (Contrast::Off, "Off")],
 		|s| s.contrast,
 		|s, v| s.contrast = v,
-	);
-	segmented(
-		app,
-		sec,
-		"Reduce motion",
-		"Stills animations, the effort fire and the running pulses; programs drop their own motion \
-		 too.",
-		&[(ReduceMotion::System, "System"), (ReduceMotion::On, "On"), (ReduceMotion::Off, "Off")],
-		|s| s.reduce_motion,
-		|s, v| s.reduce_motion = v,
 	);
 	switch(
 		app,
@@ -355,7 +345,7 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 		"Slide between tabs",
 		"In Tiles, tabs sit side by side on an endless strip: a three-finger swipe slides the next \
 		 one in from the side it lies on, past the last tab back to the first. Clicks and keys \
-		 always switch at once. Off, swipes swap at once too. Respects Reduce Motion.",
+		 always switch at once. Off, swipes swap at once too.",
 		|s| s.tab_slide,
 		|s, v| s.tab_slide = v,
 	);
@@ -634,9 +624,9 @@ fn programs(app: &mut Tern) {
 }
 
 /// The Cursor section: the caret's shape and blink, its glide, the trails
-/// and pulses it draws where it has focus (stilled under reduced motion),
-/// and where all of it applies: terminals, the chat composer, editors; then
-/// the mouse pointer over terminals (not on the phone, a finger's).
+/// and pulses it draws where it has focus, and where all of it applies:
+/// terminals, the chat composer, editors; then the mouse pointer over terminals
+/// (not on the phone, a finger's).
 fn cursor(app: &mut Tern, phone: bool) {
 	let sec = section(app, "Cursor");
 	let shapes: Vec<(Option<CaretShape>, &str)> = std::iter::once((None, "Auto"))

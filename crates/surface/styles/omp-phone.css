@@ -519,10 +519,6 @@ html.tn-phone {
 			font: 500 16px/1 var(--sans);
 		}
 	}
-	/* a sheet at rest needs nothing under the dim to move */
-	.sf-still .sf-overlay.ph > .sf-ov-card {
-		animation: ph-fade 0.15s linear;
-	}
 
 	/* ---------- the chat's own parts at finger size (no keys, no hover).
 	   Keycaps: a keycap that only names a key hides; one that is a button (Send) draws its icon
@@ -801,11 +797,6 @@ html.tn-phone {
 @keyframes ph-fade {
 	from {
 		opacity: 0;
-	}
-}
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone .sf-overlay.ph > .sf-ov-card {
-		animation: ph-fade 0.15s linear;
 	}
 }
 

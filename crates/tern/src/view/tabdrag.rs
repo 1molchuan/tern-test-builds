@@ -520,7 +520,7 @@ fn release(app: &mut Tern, p: &Press, spring: bool) {
 	let Some(held) = p.slots.get(p.from).copied() else {
 		return;
 	};
-	if !spring || app.ui.reduced_motion || !app.ui.contains(held.node) || held.shift.abs() < 0.5 {
+	if !spring || !app.ui.contains(held.node) || held.shift.abs() < 0.5 {
 		return;
 	}
 	let [dx, dy] = axis_vector(p.vertical, held.shift)

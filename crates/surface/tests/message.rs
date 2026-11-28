@@ -71,7 +71,6 @@ impl Pane {
 #[test]
 fn an_action_sends_its_act_and_copy_copies_the_body() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane.main(&[message(
 		"m",
 		json!({
@@ -107,7 +106,6 @@ fn an_action_sends_its_act_and_copy_copies_the_body() {
 #[test]
 fn a_reaction_flips_at_once_by_key_until_the_program_changes_it() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	let props = |on: bool, count: u32| {
 		json!({"key": "msg-1", "author": "Sarah", "variant": "bubble",
 			"reactions": [{"text": "♥", "count": count, "on": on}, {"text": "👍", "count": 1}]})
@@ -149,7 +147,6 @@ fn a_reaction_flips_at_once_by_key_until_the_program_changes_it() {
 #[test]
 fn a_message_of_a_quiet_surface_neither_flips_nor_sends() {
 	let mut pane = Pane::new();
-	pane.still = true;
 	pane
 		.screen
 		.feed(&apc("o", &json!({"id": "q", "mode": "inline", "listen": false})));

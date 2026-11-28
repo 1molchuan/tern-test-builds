@@ -1,9 +1,0 @@
-# Closing the session with Reduce Motion: the last frame fades out over the
-# empty panel instead of switching off, frozen at the same point as
-# power-off.txt.
-reduce-motion on
-ready
-run "git log --oneline --decorate --graph -12 --color=always"
-power-off 0.15
-freeze-anims
-shot power-off-reduce

@@ -150,7 +150,6 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		keymap: KeymapPreset::Tmux,
 		keymap_prefix: String::from("ctrl+a"),
 		agent_placement: AgentPlacement::ReplaceIfAlone,
-		reduce_motion: ReduceMotion::On,
 		pointer_shape: PointerShape::Arrow,
 		scrollbar: Scrollbar::Always,
 		..Settings::default()
@@ -165,7 +164,6 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	assert!(saved.contains(r#""msaa": "4x""#), "{saved}");
 	assert!(saved.contains(r#""keymap": "tmux""#), "{saved}");
 	assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
-	assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
 	assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
 	assert!(saved.contains(r#""scrollbar": "always""#), "{saved}");
 	assert_eq!(settings.prompt(), None);

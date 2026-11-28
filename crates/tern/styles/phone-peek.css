@@ -192,9 +192,3 @@ html.tn-phone {
 		}
 	}
 }
-
-@media (prefers-reduced-motion: reduce) {
-	html.tn-phone body > .toast.pe-ran .toast-act:active {
-		transform: none;
-	}
-}

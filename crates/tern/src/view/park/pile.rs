@@ -523,7 +523,7 @@ fn z(i: usize, n: usize, turn: Turn) -> i32 {
 /// The pointer comes onto (`on`) or leaves pane `pane`'s card: it rises
 /// over its neighbors and turns over to its back, or back to its face.
 fn hover(app: &mut Tern, pane: u64, on: bool) {
-	let (now, jump) = (app.ui.now, app.ui.reduced_motion);
+	let now = app.ui.now;
 	let Tern { ui, park, .. } = app;
 	let n = park.pile.cards.len();
 	let Some((i, card)) = park
@@ -535,7 +535,7 @@ fn hover(app: &mut Tern, pane: u64, on: bool) {
 	else {
 		return;
 	};
-	park.turning |= card.turn.set(on, now, jump);
+	park.turning |= card.turn.set(on, now);
 	stand(ui, card);
 	ui.style(card.node).set(P::ZIndex, z(i, n, card.turn));
 }

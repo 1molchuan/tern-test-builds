@@ -180,9 +180,9 @@ pub fn scroll_by<A: TermHost>(
 /// The scrollback's share of [`scroll_by`]: pixel scrolling with eased wheel
 /// steps when enabled, otherwise whole rows; ⌥ multiplies wheel travel by
 /// [`FAST_WHEEL`]. Pushing
-/// past either end under a trackpad or finger rubber-bands the cells
-/// (unless motion is reduced). Returns false for programs that take the
-/// wheel themselves (mouse tracking, the alternate screen).
+/// past either end under a trackpad or finger rubber-bands the cells.
+/// Returns false for programs that take the wheel themselves (mouse
+/// tracking, the alternate screen).
 fn wheel_scrollback<A: TermHost>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
@@ -209,7 +209,7 @@ fn wheel_scrollback<A: TermHost>(
 	} else {
 		dy
 	};
-	let smooth = grid.options.smooth_scroll && !ui.reduced_motion;
+	let smooth = grid.options.smooth_scroll;
 	if precise && dy != 0.0 {
 		grid.scrolling.motion.clear();
 	}

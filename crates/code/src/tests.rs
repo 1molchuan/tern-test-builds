@@ -175,10 +175,6 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	let mut host = *app.ui.host_config();
 	host.prefs.smooth_scroll = true;
 	app.ui.set_host_config(host);
-	app.ui.set_reduced_motion(true);
-	wheel(&mut app, 20.0, 40.0, false);
-	assert!((app.view.as_ref().expect("mounted").offset() - 2.0 * travel).abs() < 1e-4);
-	app.ui.set_reduced_motion(false);
 	wheel(&mut app, 80.0, 40.0, false);
 	wheel(&mut app, 7.0, 5.0, true);
 	let direct = app.view.as_ref().expect("mounted").offset();

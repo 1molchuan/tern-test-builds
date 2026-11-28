@@ -37,9 +37,7 @@
 //! monochrome()`, which Tern registers ([`super::monochrome`]), as a
 //! monochrome font would); a full-color tile wears the
 //! mark as a pip on its corner. A mark that changes on a mounted icon
-//! ([`remark`]) eases in; icons mounted again show theirs at rest. Reduced
-//! motion shows every state without the movement
-//! (`kit/styles/base.css`).
+//! ([`remark`]) eases in; icons mounted again show theirs at rest.
 
 use stencil_term::status::{Records, State};
 use stencil_tern_icons::Icon;

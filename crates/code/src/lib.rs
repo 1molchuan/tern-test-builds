@@ -50,7 +50,7 @@
 //! over the cell, or an underline) and blinks it on the terminal's period,
 //! switching or fading, or holds it steady. The primary caret glides to
 //! each new place and leaves `stencil_kit::caret`'s trails and pulses
-//! behind it while the view has focus and motion is not reduced: a
+//! behind it while the view has focus: a
 //! [`caret::Motion`] fed its box in text px (x from column 0, y from a
 //! visual row re-based near the caret, so scrolling moves nothing and
 //! `f32` stays exact), drawn by the painter under the carets. A lone caret
@@ -59,8 +59,8 @@
 //! once per text version and caret.
 //!
 //! **Wheel scrolling.** Discrete wheels glide through the shared
-//! [`WheelScroll`] spring when [`stencil_ui::HostPrefs::smooth_scroll`] is on
-//! and motion is not reduced. Vertical notches still travel three rows;
+//! [`WheelScroll`] spring when [`stencil_ui::HostPrefs::smooth_scroll`] is
+//! on. Vertical notches still travel three rows;
 //! horizontal travel keeps its pixel distance. Precise trackpad deltas are
 //! direct. Caret reveals, restored anchors and scrollbar drags cancel glides.
 //!

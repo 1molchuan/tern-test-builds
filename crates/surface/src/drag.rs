@@ -603,7 +603,7 @@ fn settle<A: 'static>(st: &mut State, ui: &mut Ui<A>, glides: bool) {
 
 /// Glides `el` from box `from` into where it is laid out now.
 fn glide<A: 'static>(st: &State, ui: &mut Ui<A>, el: NodeId, from: Rect) {
-	if st.motionless(ui) {
+	if st.out_of_sight() {
 		return;
 	}
 	let to = ui.rect(el);

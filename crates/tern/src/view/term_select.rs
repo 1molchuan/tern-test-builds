@@ -11,9 +11,8 @@
 //! the pane scrolls. It is paged: `Copy · Paste · Select Line · Select
 //! Block · ▸`, then `◂ · Quote · Find “…” · Share… · ⋯` (Quote with a
 //! docked composer, Share where the system shares). It pops in over .2s
-//! (.96→1 and a fade), pages slide, reduced motion fades; it hides while a
-//! handle is dragged and comes back when it is let go or the selection is
-//! tapped.
+//! (.96→1 and a fade), pages slide; it hides while a handle is dragged and
+//! comes back when it is let go or the selection is tapped.
 
 use serde_json::{Value, json};
 use stencil_platform::ShareData;

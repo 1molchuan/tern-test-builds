@@ -27,17 +27,9 @@ fn a_hop_through_a_tab_leaves_it_unread_and_a_stay_reads_it() {
 	session
 		.open("read-dwell", std::env::temp_dir().join("stencil-read-dwell"), viewport, false, "")
 		.expect("tern boots");
-	for line in [
-		"reduce-motion on",
-		"ready",
-		"alert bell",
-		"tab new",
-		"ready",
-		"alert bell",
-		"tab new",
-		"ready",
-		"wait 1100",
-	] {
+	for line in
+		["ready", "alert bell", "tab new", "ready", "alert bell", "tab new", "ready", "wait 1100"]
+	{
 		run(&mut session, line);
 	}
 	let bell = Some(Alert::Bell);

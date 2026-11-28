@@ -16,7 +16,7 @@
 //! stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 //! let mut view = View::mount(ui, Hosts { main, dock, layer });
 //! // every frame:
-//! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion,
+//! let env = Env { surfaces: screen.surfaces(), dark,
 //!     font: 13.0, ui_font: 13.0, cell: (7.8, 17.0), advance: 7.8, now: ui.now,
 //!     visible: true, sized_headings: false, split_diffs: false, tab_width: 3, fold_work: false,
 //!     expand_thoughts: false, wrap_code: true, chat: Chat::Reader, focused: true,

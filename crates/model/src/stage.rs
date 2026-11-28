@@ -6,7 +6,7 @@
 //! double tap) flies home. With focus: arrows orbit, ⇧ + arrows pan,
 //! `+`/`−` zoom, `0` or Home flies home. The view glides to where input puts
 //! the camera, and a flight home takes longer the farther it goes
-//! ([`Orbit`]); under reduced motion both jump.
+//! ([`Orbit`]).
 //!
 //! A live VRML scene ([`ModelStage::show_world`]) runs on the stage: it
 //! advances every frame on VRML time (ISO/IEC 14772-1 4.11), its bound
@@ -26,7 +26,7 @@
 //! (4.6.7) turns to a hand, an anchor's description its title, and a press
 //! there drags the sensor rather than the camera; PageUp/PageDown bind the
 //! previous/next described viewpoint; Home, `0` and a double-click return to
-//! the bound viewpoint (a jump under reduced motion).
+//! the bound viewpoint.
 //!
 //! The stage's state (camera, model, scene, base color) lives in a shared
 //! cell its painter and handlers capture, so a DOM rebuilt under it (a
@@ -442,11 +442,11 @@ impl State {
 		self.mode = mode;
 	}
 
-	/// Flies home (jumps when `instant`), whichever camera is on.
-	fn home(&mut self, now: f64, instant: bool) {
+	/// Flies home, whichever camera is on.
+	fn home(&mut self, now: f64) {
 		match self.mode.gait() {
-			Some(_) => self.rover.home(now, instant),
-			None => self.orbit.home(now, instant),
+			Some(_) => self.rover.home(now, false),
+			None => self.orbit.home(now, false),
 		}
 	}
 
@@ -707,13 +707,11 @@ impl ModelStage {
 			.map_or_default(|b| b.dropped)
 	}
 
-	/// Flies the camera home (jumps under reduced motion); the turntable
-	/// stops.
+	/// Flies the camera home; the turntable stops.
 	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
 		let mut st = self.state.borrow_mut();
 		st.spin = None;
-		let (now, instant) = (ui.now, ui.reduced_motion);
-		st.home(now, instant);
+		st.home(ui.now);
 		repaint(ui, &st);
 	}
 
@@ -991,10 +989,6 @@ impl Painted for StagePaint {
 		if st.built.is_none() || rect.w <= 0.0 || rect.h <= 0.0 {
 			return;
 		}
-		if cx.doc.reduced_motion {
-			// Input moves the view at once rather than easing it there.
-			st.orbit.settle();
-		}
 		let (moving, m) = step(&mut st, cx.now, rect.w / rect.h);
 		if moving {
 			cx.request_frame();
@@ -1215,13 +1209,9 @@ fn up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	ui.remove_class(ev.current, "dragging");
 	// The sensors see every release, whatever the press dragged.
 	point(ui, &mut st, ev, false, true);
-	match drag.grip {
-		Grip::Orbit if !ui.reduced_motion => {
-			let velocity = st.velocity.velocity(ev.time);
-			st.orbit.fling(velocity.as_vec2(), ev.time);
-		},
-		Grip::Orbit => st.orbit.release(),
-		_ => {},
+	if matches!(drag.grip, Grip::Orbit) {
+		let velocity = st.velocity.velocity(ev.time);
+		st.orbit.fling(velocity.as_vec2(), ev.time);
 	}
 	repaint(ui, &st);
 }
@@ -1268,7 +1258,7 @@ fn home<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 		return;
 	}
 	ev.prevent();
-	st.home(ev.time, ui.reduced_motion);
+	st.home(ev.time);
 	repaint(ui, &st);
 }
 
@@ -1366,7 +1356,7 @@ fn key<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			true
 		},
 		(Key::Char('0') | Key::Home, _) => {
-			st.home(ev.time, ui.reduced_motion);
+			st.home(ev.time);
 			true
 		},
 		(_, Navigate::None) => false,
@@ -1640,8 +1630,8 @@ mod tests {
 		assert_eq!(stage.bound_viewpoint(), Some(2));
 		assert!(near(eye(&stage), Vec3::new(5.0, 0.0, 10.0)), "jump FALSE keeps the view");
 		// Home is the bound viewpoint.
-		app.ui.reduced_motion = true;
 		stage.reset(&mut app.ui);
+		stage.state.borrow_mut().orbit.settle();
 		assert!(near(eye(&stage), Vec3::new(-5.0, 0.0, 10.0)), "{}", eye(&stage));
 		// PageUp binds the previous described one.
 		app.ui.focus(node);

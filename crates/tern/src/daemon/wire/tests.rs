@@ -197,24 +197,22 @@ fn every_message_round_trips_through_a_frame() {
 		Request::CancelList { id: 3 },
 		Request::Whoami { pane: 7 },
 		Request::Surfaces {
-			enabled:       true,
-			dark:          false,
-			reduce_motion: true,
-			lenses:        false,
-			complete:      true,
-			hour12:        false,
-			fold_lines:    None,
-			no_tray:       true,
+			enabled:    true,
+			dark:       false,
+			lenses:     false,
+			complete:   true,
+			hour12:     false,
+			fold_lines: None,
+			no_tray:    true,
 		},
 		Request::Surfaces {
-			enabled:       false,
-			dark:          true,
-			reduce_motion: false,
-			lenses:        true,
-			complete:      false,
-			hour12:        true,
-			fold_lines:    NonZeroU32::new(5_000),
-			no_tray:       false,
+			enabled:    false,
+			dark:       true,
+			lenses:     true,
+			complete:   false,
+			hour12:     true,
+			fold_lines: NonZeroU32::new(5_000),
+			no_tray:    false,
 		},
 		Request::SetKeepOpen { pane: 7, on: true },
 		Request::SetKeepOpen { pane: 7, on: false },
@@ -824,6 +822,27 @@ fn a_hello_written_by_hand_as_raw_protobuf_decodes() {
 			fresh:    false,
 		})
 	);
+}
+
+#[test]
+fn surfaces_keep_their_field_numbers_around_the_retired_one() {
+	// Field 13 (the surfaces message) as an older window writes it: enabled
+	// (field 1), dark (2), the retired field 3 set, lenses (4) and a fold
+	// length of 100 lines (8).
+	let older =
+		Bytes::from_static(&[0x6a, 0x0a, 0x08, 0x01, 0x10, 0x01, 0x18, 0x01, 0x20, 0x01, 0x40, 0x64]);
+	let surfaces = Request::Surfaces {
+		enabled:    true,
+		dark:       true,
+		lenses:     true,
+		complete:   false,
+		hour12:     false,
+		fold_lines: NonZeroU32::new(100),
+		no_tray:    false,
+	};
+	assert_eq!(Request::decode(older), Ok(surfaces.clone()));
+	// Written back, field 3 is left out and the others keep their numbers.
+	assert_eq!(surfaces.encode(), [0x6a, 0x08, 0x08, 0x01, 0x10, 0x01, 0x20, 0x01, 0x40, 0x64]);
 }
 
 #[test]
@@ -1595,10 +1614,11 @@ impl V7 {
 		}
 		e.theme(&state.theme);
 		e.opt(state.surfaces, |e, s| {
+			// Bit 2 is retired: an older daemon set it, and reading ignores it.
 			e.u8(
 				u8::from(s.enabled)
 					| u8::from(s.dark) << 1
-					| u8::from(s.reduce_motion) << 2
+					| 1 << 2
 					| u8::from(s.lenses) << 3
 					| u8::from(s.complete) << 4,
 			);

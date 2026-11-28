@@ -4066,14 +4066,6 @@
 		min-height: 0;
 	}
 }
-.sf-still .sf-overlay[data-role='omp.overlay.jobs'] .sf-text[data-role='omp.jobs.follow']::before {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-overlay[data-role='omp.overlay.jobs'] .sf-text[data-role='omp.jobs.follow']::before {
-		animation: none;
-	}
-}
 
 /* ---------- autoresearch: a research session at a glance. The goal as a sentence over one quiet
    setup line; the headline numbers (best, baseline, confidence, runs) between hairlines with the
@@ -5092,27 +5084,5 @@ html.inactive {
 	}
 	.pk-selbar {
 		background: var(--t3);
-	}
-}
-
-/* ---------- reduced motion */
-.sf-still .sf-overlay[data-role='omp.overlay.fireworks']::before {
-	display: none;
-}
-.sf-still .sf-col[data-role^='omp.overlay.'],
-.sf-still .sf-chart .wk,
-.sf-still .sf-chart .b,
-.sf-still .sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
-	animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-	.sf-col[data-role^='omp.overlay.'],
-	.sf-chart .wk,
-	.sf-chart .b,
-	.sf-chart :is(.lgi, .st, .fa, .end, .lv, .dv, .sg, .lr) {
-		animation: none !important;
-	}
-	.sf-overlay[data-role='omp.overlay.fireworks']::before {
-		display: none;
 	}
 }
