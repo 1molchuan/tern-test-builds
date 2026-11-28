@@ -10,7 +10,14 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 
 | Family | Implemented authoring surface |
 |---|---|
-| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap. `-stencil-shape-stroke: <length>` makes the element the union's outline |
+| P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap; crossings at ≥~20° get a minimum 2px blend (`gfx::ShapeSet::MIN_BLEND`), tangent shapes and facing gaps stay exact. `-stencil-shape-stroke: <length> [inside \| outside]` makes the element the union's outline (`outside`: a contact line beyond the contour) |
+| Continuous corners | `corner-shape: round \| squircle \| continuous \| superellipse(K)` (not inherited; theme-geist sets `continuous` on `*, *::before, *::after`). Fills, borders, box-shadows (inset too), outlines, clips, backdrops, images, hit testing, `clip-path: inset(… round …)`; one exponent per box |
+| Edge light above content | `-stencil-rim: none \| <image>` + `-stencil-rim-width: hairline \| <length>`; painted above children inside the border edge, follows radius and corner shape |
+| Backdrop sensing | `-stencil-backdrop-sense: none \| auto` → `:-stencil-backdrop-dark`, `:-stencil-backdrop-busy`, inherited `--backdrop-color` |
+| Material interpolation | `filter`/`backdrop-filter` lists interpolate pairwise with identity fill-in, house functions included (`color-matrix` → identity, `analytic-lens` → 0, `variable-blur` → σ 0, `ripple` → amplitude 0, `snapshot-warp`/`dissolve` → progress 0) |
+| Text fitting | `-stencil-ellipsis-at: end \| middle \| path`; `field-sizing: fixed \| content`; `text-decoration-skip-ink: auto \| none`; `text-wrap: balance` (also across broken long tokens) |
+| Scroll-driven animation | `scroll-timeline-name`, `scroll-timeline-axis`, `timeline-scope`, `animation-timeline: auto \| none \| <dashed-ident> \| scroll([nearest\|root\|self] \|\| [block\|inline\|x\|y])`, `animation-range: normal \| <lp> [normal \| <lp>]?` |
+| Whole-window cross-fade | Rust: `stencil_effects::screen::play_then(&mut ui, ScreenTransition::Fade(ms), \|app\| …)`; old frame gone by 60% (`FADE_GONE`); `ScreenTransition::reduced()` caps at 150ms |
 | Facing boxes with concave joins | `-stencil-bridge: bridge(--name side radius reach)` on the host and `-stencil-bridge-name: --name` on each partner |
 | P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
 | P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`, `flux(<heat>, <color>, <color>)` (streaming energy that heats to fire; loop `-stencil-time` 0s→60s); field clock via `-stencil-time` |
@@ -21,7 +28,7 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 | P8 Seeded particles | `-stencil-particles: particles(...)` with explicit clock; `stencil_kit::particles::{ParticleEmitter, poof, sparks, confetti}` for controlled emitters |
 | P9 Follow, squash, springs, shape-correct FLIP | `-stencil-follow`, `-stencil-follow-target`, `-stencil-squash`, `spring(duration, bounce)`; kit `motion::{Follow, SquashStretch, flip_morph_spring, SpringAnimation, SpringCallbacks}` |
 
-Ordinary CSS still handles fades, blur-replace, press light, shimmer, spinner rotation and SVG icon motion. Use `flip_spring` / `reveal_spring` for layout choreography. Do not replace a cheap static surface with a custom painter just because one is available.
+Ordinary CSS still handles fades, blur-replace, press light, shimmer, spinner rotation and SVG icon motion. Use `flip_spring` / `reveal_spring` for layout choreography, `motion::glide` for panes that retarget mid-flight, `motion::replace` for symbol/label swaps and `motion::clip_frame`/`clip_glide` for labels clipped to a moving fill. Do not replace a cheap static surface with a custom painter just because one is available.
 
 Shipped uses to copy from: the canvas app's prompt (`crates/app/styles/glass.css`: lens + finite field) and Tern (`crates/tern`): P1 liquid tab fill (`view/tabbar.rs` `liquid_frames`); P2 clear glass on the find bar, PiP chips and Carly's pill (`styles/overlays.css` `.tn-find`, `pip.css`, `carly.css`); P3 agent-working edge glow (`styles/stage.css` `.tn-glow`: masked perimeter rings, `steps()`-capped phase) and arrival washes (`update.css`, `kickoff.css`); P4 numeric counts (`view/place.rs` `GitPart`, `.tn-find-n`, `.tn-ib-pip`), status-line morph (`layouts.css` `.sl-run`) and pill reveals; P6 bell and drop ripples (`view/stage.rs` `ripple`, `stage.css` `.rip-bell`/`.rip-drop`).
 
@@ -38,7 +45,7 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
     round-rect(44% 18% 12% 16% / 10px));
   background: light-dark(rgb(83 143 235 / 50%), rgb(104 153 235 / 60%));
   backdrop-filter: analytic-lens(12px, 6px 7px 8px);
-  transition: -stencil-shape 650ms spring(400ms, .15);
+  transition: -stencil-shape 650ms spring(500ms, .15);
 }
 .glass-bud.open {
   -stencil-shape: shape-union(12px,
@@ -47,7 +54,20 @@ These declarations use the gallery's actual grammar; selectors are illustrative.
 }
 ```
 
-`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. `-stencil-shape-stroke: none | <length>` keeps only the band that wide just inside the union's contour (necks and fillets included, the same width everywhere), so a ring around a liquid body is a second element with the body's `-stencil-shape`, a stroke and the ring's paint as its background; animate both shapes with the same keyframes. `0` shows nothing; `none` ↔ a length is discrete. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Use zero strengths rather than removing the filter when interpolating materialization.
+`round-rect(x y width height / radius / exponent)` accepts exponent 2–8 (default 2). Smoothness is nonnegative. `-stencil-shape-stroke: none | <length> [inside | outside]` keeps only the band that wide just inside (default) or just outside the union's contour (necks and fillets included, the same width everywhere; `outside` is unclipped by the border box, paints only the background, and wants `pointer-events: none`), so a ring around a liquid body is a second element with the body's `-stencil-shape`, a stroke and the ring's paint as its background; animate both shapes with the same keyframes. `0` shows nothing; `none` ↔ a length is discrete. Lens grammar is `analytic-lens(positive-band, red-strength green-strength blue-strength [, nonnegative-pre-blur])`; strengths may be signed. Filter lists interpolate pairwise with identity fill-in, so `backdrop-filter: blur(0)` → `blur(30px) saturate(180%) analytic-lens(…)` materializes glass at opacity 1; zero strengths still work where a list must keep its shape.
+
+### Rim, corners, sensing, scroll timelines
+
+```css
+.float { -stencil-rim: var(--rim); -stencil-rim-width: hairline; -stencil-backdrop-sense: auto; }
+.float:-stencil-backdrop-busy { box-shadow: var(--pop-shadow-busy); }
+.pill:-stencil-backdrop-dark { color: white; }
+.dot { corner-shape: round; }                 /* only where a circle must stay circular */
+.tile { corner-shape: superellipse(2); }      /* n = 2^K; continuous is the house default */
+.bar { animation: edge linear both; animation-timeline: --body; animation-range: 0 24px; }
+```
+
+`continuous` matches Apple's continuous corner (a superellipse at 1.528665·r, exponent ≈3.26, the 45° point on the circle of radius r); capsules stay capsules; mixed radii share the smallest exponent; bridges, native-view layers and the island morph use the round-equivalent circle. The rim is laid out over the border box, not hit-testable, and paints only gradients/registered image functions. Sensing measures what the backdrop-filter would see (≤32×32 samples), 1–2 frames late, re-measured only when backdrop, box or transform change; deterministic in `shot`; never on WebGPU; the element becomes its own layer and stacking context. Scroll timelines: no `view()`, the `animation` shorthand doesn't reset the timeline longhands, no `animationend`, `motion-at` doesn't seek them.
 
 ### Facing boxes
 
