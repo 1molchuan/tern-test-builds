@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.38
+
 ### Added
 
 - **Ask omp from the terminal**: start a line with `?` to ask omp
