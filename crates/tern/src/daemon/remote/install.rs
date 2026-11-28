@@ -18,8 +18,10 @@
 //!   allows everyone by default.
 //! - **User** (`--user`, by any user, root included): a systemd user unit
 //!   (`~/.config/systemd/user`, started with the user's manager: at boot with
-//!   `loginctl enable-linger`) or a launch agent (`~/Library/LaunchAgents`)
-//!   running `tern remote serve --user`, its host key in Tern's config
+//!   `loginctl enable-linger`) or a background launch agent (`user/<uid>`,
+//!   started by `--start` over SSH or at graphical sign-in by a one-shot login
+//!   agent; `--at-boot` starts it now and from the user's crontab before any
+//!   login) running `tern remote serve --user`, its host key in Tern's config
 //!   directory (or `--state-dir`). It serves only this user, to the keys in
 //!   their own `authorized_keys`. On Linux without a systemd user manager
 //!   (another init system, such as dinit or runit), Connect from mobile
@@ -63,6 +65,7 @@ use std::{
 	fmt::Write as _,
 	io::{self, IsTerminal as _},
 	os::unix::fs::MetadataExt as _,
+	process::Output,
 };
 use std::{
 	fs,
@@ -84,6 +87,9 @@ use super::serve;
 #[cfg(target_os = "macos")]
 use crate::daemon::process::runs_replaced;
 
+#[cfg(target_os = "macos")]
+mod cron;
+
 /// The system's systemd unit.
 #[cfg(unix)]
 const UNIT: &str = include_str!("../../../dist/tern-remote.service");
@@ -93,8 +99,16 @@ const USER_UNIT: &str = include_str!("../../../dist/tern-remote-user.service");
 /// The launchd daemon or agent.
 #[cfg(unix)]
 const PLIST: &str = include_str!("../../../dist/so.stencil.tern.remote.plist");
+/// The graphical-login job that loads the user's background job, never another
+/// listener.
+#[cfg(unix)]
+const LOGIN_PLIST: &str = include_str!("../../../dist/so.stencil.tern.remote-login.plist");
+/// Without a session type launchd admits the job to Aqua only, not
+/// `user/<uid>`.
+#[cfg(unix)]
+const BACKGROUND: &str = "\t<key>LimitLoadToSessionType</key>\n\t<string>Background</string>\n";
 /// The [`PLIST`] entry that lets the service's sessions download cloud-only
-/// files they read; [`add_dataless`] adds it to a property list from before.
+/// files they read.
 #[cfg(unix)]
 const DATALESS: &str = "\t<key>MaterializeDatalessFiles</key>\n\t<true/>\n";
 /// `/etc/pam.d/tern` for macOS.
@@ -158,8 +172,12 @@ pub(super) const PROXY_VARS: [&str; 8] = [
 /// The usage line.
 const USAGE: &str = if cfg!(windows) {
 	"usage: tern remote install [--user] [--state-dir DIR]"
+} else if cfg!(target_os = "macos") {
+	"usage: tern remote install [--user [--start | --at-boot]] [--prefix DIR] [--state-dir DIR] \
+	 [--allow USER]..."
 } else {
-	"usage: tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow USER]..."
+	"usage: tern remote install [--user [--start]] [--prefix DIR] [--state-dir DIR] [--allow \
+	 USER]..."
 };
 /// What a user service run detached ([`start_detached`]) printed since it
 /// started, in Tern's state directory (where `tern remote setup` logs one).
@@ -196,8 +214,8 @@ struct Service<'a> {
 	allow: &'a [String],
 	/// The variables it runs with.
 	env:   &'a [(String, String)],
-	/// The user's home, for a user service.
-	home:  Option<&'a Path>,
+	/// The account's home and uid, for a user service.
+	user:  Option<(&'a Path, libc::uid_t)>,
 }
 
 /// Where a user's service is installed: [`SYSTEMD_UNIT`] in
@@ -283,18 +301,40 @@ fn stale(text: &str, exe: &Path) -> bool {
 	runs(text).is_none_or(|program| Path::new(&program) != exe)
 }
 
-/// Property list `text` with [`DATALESS`] added at the end of its
-/// dictionary; `None` when it sets `MaterializeDatalessFiles` either way, or
-/// is no property list (a systemd unit).
+/// Upgrades Tern's older plists without replacing the installed arguments,
+/// proxy or log paths.
 #[cfg(unix)]
-fn add_dataless(text: &str) -> Option<String> {
-	if text.contains("<key>MaterializeDatalessFiles</key>") {
+fn upgrade_plist(text: &str, user: bool) -> Option<String> {
+	let end = text.rfind("</dict>")?;
+	let dataless = !text.contains("<key>MaterializeDatalessFiles</key>");
+	let background = user && !text.contains("<key>LimitLoadToSessionType</key>");
+	if !dataless && !background {
 		return None;
 	}
-	let end = text.rfind("</dict>")?;
-	let mut out = String::with_capacity(text.len() + DATALESS.len());
-	out.push_str(&text[..end]);
-	out.push_str(DATALESS);
+	let mut out = String::with_capacity(
+		text.len()
+			+ usize::from(dataless) * DATALESS.len()
+			+ usize::from(background) * BACKGROUND.len(),
+	);
+	// The old template mentioned `--user` in its introductory XML comment.
+	// launchd tolerated the double hyphen, but strict plist readers reject the
+	// resulting file.
+	let dict = &text[..end];
+	if let Some((before, tail)) = dict.split_once("<!-- Tern's remote service:")
+		&& let Some((comment, body)) = tail.split_once("-->")
+		&& comment.contains("--")
+	{
+		out.push_str(before);
+		out.push_str(body);
+	} else {
+		out.push_str(dict);
+	}
+	if dataless {
+		out.push_str(DATALESS);
+	}
+	if background {
+		out.push_str(BACKGROUND);
+	}
 	out.push_str(&text[end..]);
 	Some(out)
 }
@@ -498,7 +538,7 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 	// Proxy URLs may carry credentials.
 	let mode = if restricted { 0o600 } else { 0o644 };
 	let mut out = Vec::new();
-	if service.home.is_none() {
+	if service.user.is_none() {
 		out.push(File {
 			path: service.state.join(policy::POLICY_FILE),
 			text: policy_text(service.allow),
@@ -512,19 +552,27 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 		out.push(File { path: Path::new("/").join(PAM_PATH), text: String::from(pam), mode: 0o644 });
 	}
 	if cfg!(target_os = "macos") {
-		let (path, log) = match service.home {
-			Some(home) => (user_service_path(home), home.join("Library/Logs/tern-remote.log")),
+		let (path, log) = match service.user {
+			Some((home, _)) => (user_service_path(home), home.join("Library/Logs/tern-remote.log")),
 			None => {
 				(Path::new("/").join(LAUNCHD_PLIST_PATH), PathBuf::from("/var/log/tern-remote.log"))
 			},
 		};
-		if service.home.is_some() {
+		let login = service.user.map(|(_, uid)| {
 			args.insert(0, String::from("--user"));
-		}
+			File {
+				path: path.with_file_name("so.stencil.tern.remote-login.plist"),
+				text: LOGIN_PLIST
+					.replace("@UID@", &uid.to_string())
+					.replace("@AGENT@", &xml_escape(&path.to_string_lossy())),
+				mode: 0o644,
+			}
+		});
 		out.push(File { path, text: plist(service, &args, &log), mode });
+		out.extend(login);
 	} else {
-		let (path, template) = match service.home {
-			Some(home) => (user_service_path(home), USER_UNIT),
+		let (path, template) = match service.user {
+			Some((home, _)) => (user_service_path(home), USER_UNIT),
 			None => (Path::new("/").join(SYSTEMD_UNIT_PATH), UNIT),
 		};
 		out.push(File { path, text: unit(template, service, &args), mode });
@@ -567,6 +615,14 @@ fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 		format!("\t<key>EnvironmentVariables</key>\n\t<dict>\n{vars}\t</dict>\n")
 	};
 	PLIST
+		.replace(
+			"@SESSION@\n",
+			if service.user.is_some() {
+				BACKGROUND
+			} else {
+				""
+			},
+		)
 		.replace("@TERN@", &xml_escape(&service.exe.to_string_lossy()))
 		.replace("@ARGS@\n", &args)
 		.replace("@ENV@\n", &env)
@@ -731,17 +787,48 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 	}
 }
 
+/// Upgrades an existing launchd plist without discarding local settings.
+/// The system service must also move if its executable isn't the root-only one
+/// anymore.
+#[cfg(unix)]
+fn refresh(file: &mut File, service: &Service<'_>) -> io::Result<bool> {
+	if !cfg!(target_os = "macos") && service.user.is_some() {
+		return Ok(false);
+	}
+	let old = match fs::read_to_string(&file.path) {
+		Ok(text) => text,
+		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+		Err(error) => return Err(error),
+	};
+	if service.user.is_none() && stale(&old, service.exe) {
+		tracing::info!(path = %file.path.display(), exe = %service.exe.display(), "updated system service program");
+	} else if cfg!(target_os = "macos")
+		&& let Some(text) = upgrade_plist(&old, service.user.is_some())
+	{
+		file.mode = fs::metadata(&file.path)?.mode() & 0o7777;
+		file.text = text;
+	} else {
+		return Ok(false);
+	}
+	replace(file)?;
+	Ok(true)
+}
+
 /// Parsed `tern remote install` arguments.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
 	/// `--user`.
-	user:   bool,
+	user:    bool,
+	/// `--start`: start this user's live service, never a staged or system one.
+	start:   bool,
+	/// `--at-boot`: also start the macOS user agent after an unattended reboot.
+	at_boot: bool,
 	/// `--prefix`.
-	prefix: Option<PathBuf>,
+	prefix:  Option<PathBuf>,
 	/// `--state-dir`.
-	state:  Option<PathBuf>,
+	state:   Option<PathBuf>,
 	/// `--allow`, in order.
-	allow:  Vec<String>,
+	allow:   Vec<String>,
 }
 
 /// Parses the arguments.
@@ -752,6 +839,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 		let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
 		match arg.as_str() {
 			"--user" => out.user = true,
+			"--start" if cfg!(unix) => out.start = true,
+			"--at-boot" if cfg!(target_os = "macos") => {
+				out.at_boot = true;
+				out.start = true;
+			},
 			"--prefix" => out.prefix = Some(PathBuf::from(value()?)),
 			"--state-dir" => {
 				let dir = PathBuf::from(value()?);
@@ -780,6 +872,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
 				 the registry, with no files to stage",
 			));
 		}
+	}
+	if out.start && (!out.user || out.prefix.is_some()) {
+		let flag = if out.at_boot { "--at-boot" } else { "--start" };
+		return Err(format!("{flag} needs --user and cannot start a staged (--prefix) service"));
 	}
 	if out.user && !out.allow.is_empty() {
 		return Err(String::from(if cfg!(windows) {
@@ -957,7 +1053,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		pass:  args.user || state != Path::new(serve::SYSTEM_STATE_DIR),
 		allow: &allow,
 		env:   &env,
-		home:  account.as_ref().map(|a| a.home.as_path()),
+		user:  account.as_ref().map(|a| (a.home.as_path(), a.uid)),
 	};
 	let service_file = match &account {
 		Some(account) => user_service_path(&account.home),
@@ -967,41 +1063,18 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	// the user's own, never a staged one.
 	let rewrites = system || (args.user && !staging);
 	let mut rewrote = false;
-	for file in files(&service, Path::new("/")) {
+	for mut file in files(&service, Path::new("/")) {
 		let path = under(&prefix, &file.path);
-		let old = if rewrites && file.path == service_file {
-			fs::read_to_string(&path).ok()
-		} else {
-			None
-		};
-		if system
-			&& let Some(old) = &old
-			&& stale(old, &exe)
-		{
-			if let Err(error) = replace(&file) {
-				return fail(&format!("{}: {error}", path.display()));
+		if rewrites && file.path == service_file {
+			match refresh(&mut file, &service) {
+				Ok(true) => {
+					stencil_trace::outln!("rewrote {}", path.display());
+					rewrote = true;
+					continue;
+				},
+				Ok(false) => {},
+				Err(error) => return fail(&format!("{}: {error}", path.display())),
 			}
-			let was = runs(old).unwrap_or_else(|| String::from("no tern"));
-			stencil_trace::outln!(
-				"rewrote {} (it ran {was}; it runs {} now)",
-				path.display(),
-				exe.display()
-			);
-			rewrote = true;
-			continue;
-		}
-		if let Some(text) = old.as_deref().and_then(add_dataless) {
-			// Its mode stays: one holding proxy credentials is its owner's alone.
-			let mode = fs::metadata(&path).map_or(file.mode, |m| m.mode() & 0o7777);
-			if let Err(error) = replace(&File { path: file.path, text, mode }) {
-				return fail(&format!("{}: {error}", path.display()));
-			}
-			stencil_trace::outln!(
-				"rewrote {} (its sessions download cloud-only files they read now)",
-				path.display()
-			);
-			rewrote = true;
-			continue;
 		}
 		match install(&prefix, &file) {
 			Ok(true) => stencil_trace::outln!("wrote {}", path.display()),
@@ -1017,18 +1090,39 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		stencil_trace::outln!("The service gets this shell's {} (for the relay).", names.join(", "));
 	}
 	if let Some(account) = &account {
-		user_next(account);
+		if args.start {
+			if let Err(why) = super::ensure_sharing_on() {
+				return fail(why);
+			}
+			if let Err(why) = start_user(account) {
+				return fail(&why);
+			}
+			stencil_trace::outln!("Started the service as {}.", account.name);
+			#[cfg(target_os = "macos")]
+			if args.at_boot {
+				if let Err(error) = cron::register() {
+					return fail(&format!(
+						"the service started, but unattended startup could not be confirmed: {error}"
+					));
+				}
+				stencil_trace::outln!(
+					"Installed a boot job in your crontab; no desktop login is needed."
+				);
+			}
+		} else {
+			user_next(account);
+		}
 	} else {
 		system_next(&under(&prefix, &access), existing, &allow);
 	}
-	if rewrote {
+	if rewrote && !args.start {
 		stencil_trace::outln!("Restart a running service for the change to apply:");
 		if let Some(account) = &account {
-			stencil_trace::outln!(
-				"  launchctl bootout gui/{uid}/{LAUNCHD_LABEL}; launchctl bootstrap gui/{uid} {}",
-				service_file.display(),
-				uid = account.uid
-			);
+			let (job, _) = match launchd_service(Some(account.uid)) {
+				Ok(state) => state,
+				Err(error) => return fail(&format!("launchctl print: {error}")),
+			};
+			stencil_trace::outln!("  launchctl bootout {job}; tern remote install --user --start");
 		} else if cfg!(target_os = "macos") {
 			stencil_trace::outln!(
 				"  sudo launchctl bootout system/{LAUNCHD_LABEL}; sudo launchctl bootstrap system \
@@ -1205,10 +1299,16 @@ pub(super) fn enable_user() -> Result<(), String> {
 		pass:  true,
 		allow: &[],
 		env:   &env,
-		home:  Some(&account.home),
+		user:  Some((&account.home, account.uid)),
 	};
 	let root = Path::new("/");
-	for file in files(&service, root) {
+	let service_file = user_service_path(&account.home);
+	for mut file in files(&service, root) {
+		if file.path == service_file
+			&& refresh(&mut file, &service).map_err(|e| format!("{}: {e}", file.path.display()))?
+		{
+			continue;
+		}
 		match install(root, &file) {
 			Ok(true) => tracing::info!(path = %file.path.display(), "remote service file written"),
 			Ok(false) => {},
@@ -1254,7 +1354,7 @@ fn start_user(account: &Account) -> Result<(), String> {
 			.output()
 			.map_err(|e| format!("{program}: {e}"))
 	};
-	let failed = |output: &std::process::Output, what: &str| {
+	let failed = |output: &Output, what: &str| {
 		let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
 		if said.is_empty() {
 			format!("{what} failed ({})", output.status)
@@ -1263,17 +1363,31 @@ fn start_user(account: &Account) -> Result<(), String> {
 		}
 	};
 	if cfg!(target_os = "macos") {
-		let domain = format!("gui/{}", account.uid);
+		// A home that has never had a desktop login may have no log directory
+		// yet.
+		let logs = account.home.join("Library/Logs");
+		fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+		let domain = format!("user/{}", account.uid);
+		let old = format!("gui/{}/{LAUNCHD_LABEL}", account.uid);
+		if succeeds("/bin/launchctl", &["print", &old]) {
+			// Leave only one listener when moving an older install out of Aqua.
+			let stopped = run("/bin/launchctl", &["bootout", &old])?;
+			if !stopped.status.success() {
+				return Err(failed(&stopped, "launchctl bootout"));
+			}
+		}
 		let plist = user_service_path(&account.home);
-		let plist = plist.to_string_lossy();
-		let plist: &str = &plist;
-		let loaded = run("launchctl", &["bootstrap", domain.as_str(), plist])?;
-		if !loaded.status.success() && !user_running() {
-			// Loaded already but stopped: start it again.
+		let loaded = run("/bin/launchctl", &["bootstrap", &domain, &plist.to_string_lossy()])?;
+		if !loaded.status.success() {
 			let job = format!("{domain}/{LAUNCHD_LABEL}");
-			let kicked = run("launchctl", &["kickstart", "-k", job.as_str()])?;
-			if !kicked.status.success() {
-				return Err(failed(&kicked, "launchctl kickstart"));
+			if !succeeds("/bin/launchctl", &["print", &job]) {
+				return Err(failed(&loaded, "launchctl bootstrap"));
+			}
+			// Already loaded (possibly by the login job). Without -k a running
+			// service stays up.
+			let started = run("/bin/launchctl", &["kickstart", &job])?;
+			if !started.status.success() {
+				return Err(failed(&started, "launchctl kickstart"));
 			}
 		}
 	} else if succeeds("systemctl", &["--user", "show-environment"]) {
@@ -1430,6 +1544,31 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
 		.is_ok_and(|s| s.success())
 }
 
+/// The launchd job and its `print` response: the system's when `uid` is absent,
+/// otherwise the user's background job. An installation not yet moved from Aqua
+/// is still manageable.
+#[cfg(unix)]
+pub(super) fn launchd_service(uid: Option<libc::uid_t>) -> io::Result<(String, Output)> {
+	let print = |job: String| {
+		let output = Command::new("/bin/launchctl")
+			.args(["print", &job])
+			.stdin(Stdio::null())
+			.output()?;
+		Ok((job, output))
+	};
+	let Some(uid) = uid else {
+		return print(format!("system/{LAUNCHD_LABEL}"));
+	};
+	let background = print(format!("user/{uid}/{LAUNCHD_LABEL}"))?;
+	if !background.1.status.success() {
+		let aqua = print(format!("gui/{uid}/{LAUNCHD_LABEL}"))?;
+		if aqua.1.status.success() {
+			return Ok(aqua);
+		}
+	}
+	Ok(background)
+}
+
 /// Whether this user's own service runs now, as its service manager says;
 /// on Linux, also one outside systemd ([`serving`]). Blocks.
 #[cfg(unix)]
@@ -1438,15 +1577,12 @@ pub(super) fn user_running() -> bool {
 		return false;
 	};
 	if cfg!(target_os = "macos") {
-		let job = format!("gui/{}/{LAUNCHD_LABEL}", account.uid);
-		Command::new("launchctl")
-			.args(["print", job.as_str()])
-			.stdin(Stdio::null())
-			.stderr(Stdio::null())
-			.output()
-			.is_ok_and(|out| {
-				out.status.success() && String::from_utf8_lossy(&out.stdout).contains("state = running")
-			})
+		launchd_service(Some(account.uid)).is_ok_and(|(_, out)| {
+			out.status.success()
+				&& String::from_utf8_lossy(&out.stdout)
+					.lines()
+					.any(|l| l == "\tstate = running")
+		})
 	} else {
 		succeeds("systemctl", &["--user", "is-active", "--quiet", SYSTEMD_UNIT])
 			|| serving(account.uid)
@@ -1523,23 +1659,20 @@ pub(super) fn restart_replaced_user() -> Result<bool, String> {
 /// says (`None`: none runs, or one outside systemd).
 #[cfg(unix)]
 fn user_pid(account: &Account) -> Option<u32> {
-	let (mut command, key) = if cfg!(target_os = "macos") {
-		let mut command = Command::new("launchctl");
-		command
-			.arg("print")
-			.arg(format!("gui/{}/{LAUNCHD_LABEL}", account.uid));
-		(command, "pid = ")
+	let (output, key) = if cfg!(target_os = "macos") {
+		(launchd_service(Some(account.uid)).ok()?.1, "pid = ")
 	} else {
-		let mut command = Command::new("systemctl");
-		command.args(["--user", "show", "-p", "MainPID", SYSTEMD_UNIT]);
-		(command, "MainPID=")
+		let output = Command::new("systemctl")
+			.args(["--user", "show", "-p", "MainPID", SYSTEMD_UNIT])
+			.stdin(Stdio::null())
+			.stderr(Stdio::null())
+			.output()
+			.ok()?;
+		(output, "MainPID=")
 	};
-	let output = command
-		.stdin(Stdio::null())
-		.stderr(Stdio::null())
-		.output()
-		.ok()
-		.filter(|out| out.status.success())?;
+	if !output.status.success() {
+		return None;
+	}
 	String::from_utf8_lossy(&output.stdout)
 		.lines()
 		.find_map(|line| line.trim().strip_prefix(key))
@@ -1604,10 +1737,9 @@ fn user_next(account: &Account) {
 	);
 	stencil_trace::outln!("Start it:");
 	if cfg!(target_os = "macos") {
+		stencil_trace::outln!("  tern remote install --user --start");
 		stencil_trace::outln!(
-			"  launchctl bootstrap gui/{} {}",
-			account.uid,
-			user_service_path(&account.home).display()
+			"Or start it now and at boot, without sudo:\n  tern remote install --user --at-boot"
 		);
 	} else {
 		stencil_trace::outln!(
@@ -1651,20 +1783,20 @@ mod tests {
 	#[test]
 	fn a_property_list_from_before_gains_materialize_dataless_files_and_keeps_the_rest() {
 		let current = plist(&system(&[], &[]), &[], Path::new("/var/log/tern-remote.log"));
-		assert_eq!(add_dataless(&current), None, "a new install has the key");
+		assert_eq!(upgrade_plist(&current, false), None, "a new install has the key");
 		let before = current.replace(DATALESS, "");
-		let added = add_dataless(&before).expect("an older plist lacks it");
+		let added = upgrade_plist(&before, false).expect("an older plist lacks it");
 		assert_eq!(added.matches("<key>MaterializeDatalessFiles</key>").count(), 1);
 		assert!(added.trim_end().ends_with("<true/>\n</dict>\n</plist>"), "{added}");
 		assert_eq!(runs(&added), runs(&before), "it runs the same program");
 		assert_eq!(installed_in(&added), installed_in(&before));
-		assert_eq!(add_dataless(&added), None, "a second install changes nothing");
+		assert_eq!(upgrade_plist(&added, false), None, "a second install changes nothing");
 		let off = current.replace(
 			"<key>MaterializeDatalessFiles</key>\n\t<true/>",
 			"<key>MaterializeDatalessFiles</key>\n\t<false/>",
 		);
-		assert_eq!(add_dataless(&off), None, "a choice to turn it off stays");
-		assert_eq!(add_dataless(UNIT), None, "a systemd unit is no property list");
+		assert_eq!(upgrade_plist(&off, false), None, "a choice to turn it off stays");
+		assert_eq!(upgrade_plist(UNIT, true), None, "a systemd unit is no property list");
 	}
 
 	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
@@ -1676,14 +1808,14 @@ mod tests {
 			pass: false,
 			allow,
 			env,
-			home: None,
+			user: None,
 		}
 	}
 
 	/// Whether `text` has no placeholder left.
 	#[cfg(unix)]
 	fn filled(text: &str) -> bool {
-		!["@TERN@", "@ARGS@", "@ENV@", "@LOG@"]
+		!["@TERN@", "@ARGS@", "@ENV@", "@LOG@", "@SESSION@", "@UID@", "@AGENT@"]
 			.iter()
 			.any(|p| text.contains(p))
 	}
@@ -1767,6 +1899,16 @@ mod tests {
 		assert_eq!(installed_in(&text), Installed { user: false, state_dir: Some(state) });
 		assert!(parse(&args(&["--state-dir", "relative"])).is_err(), "the unit needs a full path");
 		assert!(parse(&args(&["--user", "--allow", "alice"])).is_err(), "user mode serves only you");
+		assert!(parse(&args(&["--start"])).is_err(), "never start a system service");
+		assert!(parse(&args(&["--at-boot"])).is_err(), "never schedule a system service");
+		assert!(
+			parse(&args(&["--user", "--at-boot", "--prefix", "/tmp/stage"])).is_err(),
+			"never schedule a staged job"
+		);
+		assert!(
+			parse(&args(&["--user", "--start", "--prefix", "/tmp/stage"])).is_err(),
+			"never start a staged job"
+		);
 	}
 
 	#[cfg(unix)]
@@ -1803,13 +1945,14 @@ mod tests {
 			pass:  true,
 			allow: &[],
 			env:   &env,
-			home:  Some(home),
+			user:  Some((home, 501)),
 		};
 		let files = files(&service, Path::new("/"));
-		assert_eq!(files.len(), 1, "only the service: no PAM profile or system policy");
-		let file = &files[0];
-		assert_eq!(file.path, user_service_path(home));
-		assert!(file.path.starts_with(home));
+		assert!(files.iter().all(|f| f.path.starts_with(home)), "no PAM profile or system policy");
+		let file = files
+			.iter()
+			.find(|f| f.path == user_service_path(home))
+			.expect("user service");
 		assert_eq!(file.mode, 0o600, "proxy credentials stay private");
 		assert!(filled(&file.text));
 		assert_eq!(installed_in(&file.text), Installed {
@@ -1817,8 +1960,14 @@ mod tests {
 			state_dir: Some(PathBuf::from("/home/alice/.config/tern")),
 		});
 		if cfg!(target_os = "macos") {
-			assert!(file.text.contains("<string>--user</string>"));
-			assert!(file.text.contains("<key>HTTPS_PROXY</key>"));
+			// An installed Aqua job is moved without changing its key, command or
+			// proxy.
+			let old = file.text.replace(BACKGROUND, "");
+			let upgraded = upgrade_plist(&old, true).expect("older user agent");
+			assert!(upgraded.contains(BACKGROUND));
+			assert_eq!(installed_in(&upgraded), installed_in(&old));
+			assert_eq!(upgraded.replace(BACKGROUND, ""), old);
+			assert_eq!(upgrade_plist(&upgraded, true), None);
 		}
 		// The systemd user unit (what Linux installs), whatever this OS.
 		let text = unit(USER_UNIT, &service, &[

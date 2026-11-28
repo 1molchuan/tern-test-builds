@@ -487,12 +487,17 @@ pub fn main() -> ExitCode {
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
 				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
-				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
-				 [HOST]\n       tern remote trust HOST[:PORT] SHA256:…\n       tern remote setup \
-				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
+				 {start} [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote \
+				 update [HOST]\n       tern remote trust HOST[:PORT] SHA256:…\n       tern remote \
+				 setup [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
 				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
 				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover\n       \
-				 tern remote forget ADDRESS"
+				 tern remote forget ADDRESS",
+				start = if cfg!(target_os = "macos") {
+					"[--start | --at-boot]"
+				} else {
+					"[--start]"
+				}
 			);
 			ExitCode::from(2)
 		},

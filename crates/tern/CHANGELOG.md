@@ -79,6 +79,7 @@ versions (`src/changelog.rs`).
 
 #### Remote
 
+- Add remote host works without a Mac desktop login; `tern remote install --user --at-boot` keeps your host reachable after a reboot without `sudo`
 - In a WSL pane on a remote Windows host, file links open the file instead of an empty one in a folder that doesn't exist, and the Files pane shows the pane's folder
 
 #### macOS

@@ -19,6 +19,12 @@ tern remote setup [user@]HOST[:SSH-PORT]
 Tern then connects over UDP port 8376, or through Stencil's relay when that
 port can't be reached.
 
+On macOS, nobody needs to sign in at the desktop, and closing SSH or signing
+out of the desktop doesn't stop the service. Run **Add remote host…** again
+to move an older installation out of the desktop session; its host key stays
+the same. By default, a desktop sign-in or another SSH setup starts the
+per-user service after a reboot. For unattended startup, opt in below.
+
 ## Working with hosts
 
 | Command | Does |
@@ -37,6 +43,41 @@ Settings › Hosts lists the hosts you use, the ones in your SSH config, and
 the host keys Tern has pinned. **Connection notices** says when a host
 can't be reached or drops. Settings › Sessions › At launch › Reconnect to
 remote hosts attaches the hosts the last window used when Tern starts.
+
+## Starting an unattended Mac at boot
+
+To host **your own account** after a reboot *before any login*, run this on
+the Mac as yourself. Don't use `sudo`:
+
+```sh
+tern remote install --user --at-boot
+```
+
+It starts the same service now and adds an `@reboot` entry to your own
+crontab. Your host key and authorized clients stay the same. To stop
+starting it at boot, remove the Tern `@reboot` line with `crontab -e`.
+If this Mac doesn't allow your account to use cron, Tern reports the
+failure; the service still runs until reboot. No service can start while
+FileVault is waiting for the startup disk to be unlocked.
+
+### Serving several accounts
+
+Only the **system service** needs administrator installation: it logs clients
+in as different local users. To use it instead of the per-user host:
+
+```sh
+sudo tern remote install --allow "$(id -un)"
+sudo launchctl bootstrap system /Library/LaunchDaemons/so.stencil.tern.remote.plist
+```
+
+Both services listen on the same port. If you're switching from the per-user
+service, first move `so.stencil.tern.remote.plist` and, if present,
+`so.stencil.tern.remote-login.plist` out of `~/Library/LaunchAgents/`. Stop
+the loaded job with `launchctl bootout user/$(id -u)/so.stencil.tern.remote`
+(use `gui` instead of `user` for an older desktop-only install).
+
+The system service has its own access policy and host key. Verify its new
+fingerprint against `sudo tern remote host-key` when reconnecting.
 
 ## Serving this machine
 

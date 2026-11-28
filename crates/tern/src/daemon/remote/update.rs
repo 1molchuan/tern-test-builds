@@ -5,7 +5,7 @@
 //! Run from the installation the service runs: as root for the system
 //! service (`sudo tern remote update`), as the user for theirs, root's own
 //! included (`tern remote update`, restarting it through their systemd
-//! manager or launchd's `gui/<uid>` domain). Builds are for accounts with
+//! manager or launchd's per-user domain). Builds are for accounts with
 //! Tern access, and a server rarely has a browser, so it signs in with a
 //! device code ([`account::device_code`]): the link it prints opens
 //! anywhere, and once the code is confirmed there it goes on with an access
@@ -44,7 +44,7 @@ use stencil_sys::user::Account;
 #[cfg(windows)]
 use super::install;
 #[cfg(unix)]
-use super::install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path};
+use super::install::{SYSTEMD_UNIT, launchd_service, user_service_path};
 use super::proto::Build;
 use crate::{
 	account::{self, TokenError},
@@ -234,7 +234,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 /// The service manager could not be asked.
 #[cfg(unix)]
 fn running(user: bool) -> Result<bool, String> {
-	status(manager(user, &["is-active", "--quiet"], &["print"]).stderr(Stdio::null()))
+	if cfg!(target_os = "macos") {
+		return launchd_service(user.then(stencil_sys::user::uid))
+			.map(|(_, out)| out.status.success())
+			.map_err(|e| format!("launchctl print: {e}"));
+	}
+	status(systemctl(user, &["is-active", "--quiet"]).stderr(Stdio::null()))
 }
 
 /// Whether the user's own service runs, as its pipe says (Windows has no
@@ -272,35 +277,28 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 /// standard error).
 #[cfg(unix)]
 pub(super) fn restart(user: bool) -> Result<(), String> {
-	let mut command = manager(user, &["restart"], &["kickstart", "-k"]);
+	let mut command = if cfg!(target_os = "macos") {
+		let (job, _) = launchd_service(user.then(stencil_sys::user::uid))
+			.map_err(|e| format!("launchctl print: {e}"))?;
+		let mut command = Command::new("/bin/launchctl");
+		command.args(["kickstart", "-k", &job]);
+		command
+	} else {
+		systemctl(user, &["restart"])
+	};
 	status(&mut command)?.ok_or_else(|| format!("{} failed", command.get_program().display()))
 }
 
-/// The service manager's command about the service: `systemctl
-/// <systemctl…> tern-remote.service`, on macOS `launchctl <launchctl…>
-/// system/so.stencil.tern.remote`; for the `user`'s own, `systemctl --user`
-/// and launchd's `gui/<uid>` domain.
+/// The systemd command about the service, through the user's manager for their
+/// own unit.
 #[cfg(unix)]
-fn manager(user: bool, systemctl: &[&str], launchctl: &[&str]) -> Command {
-	if cfg!(target_os = "macos") {
-		let domain = if user {
-			format!("gui/{}", stencil_sys::user::uid())
-		} else {
-			String::from("system")
-		};
-		let mut command = Command::new("/bin/launchctl");
-		command
-			.args(launchctl)
-			.arg(format!("{domain}/{LAUNCHD_LABEL}"));
-		command
-	} else {
-		let mut command = Command::new("systemctl");
-		if user {
-			command.arg("--user");
-		}
-		command.args(systemctl).arg(SYSTEMD_UNIT);
-		command
+fn systemctl(user: bool, args: &[&str]) -> Command {
+	let mut command = Command::new("systemctl");
+	if user {
+		command.arg("--user");
 	}
+	command.args(args).arg(SYSTEMD_UNIT);
+	command
 }
 
 /// Runs `command` without input or output: whether it succeeded.

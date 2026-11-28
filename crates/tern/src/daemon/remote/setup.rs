@@ -31,8 +31,10 @@
 //!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
 //!    `tern remote install --user` and systemd (lingering, so the service
 //!    outlives the login; a login over `ssh` without a logind session reaches
-//!    the lingering manager at `/run/user/<uid>`) or launchd start one; with
-//!    neither, `tern remote serve --user` runs detached until the next reboot.
+//!    the lingering manager at `/run/user/<uid>`) or launchd start one. On
+//!    macOS `--start` moves an older login agent to the user's background
+//!    domain, so logging out of the desktop doesn't stop it. With neither
+//!    manager, `tern remote serve --user` runs detached until the next reboot.
 //!    Logged in as root, that is root's own service, serving root alone. A
 //!    system service holds the port, so then nothing is started. On Windows the
 //!    key goes into `%USERPROFILE%\.ssh\authorized_keys`, and `tern remote
@@ -134,9 +136,11 @@ const USAGE: &str = "usage: tern remote setup [user@]HOST[:SSH-PORT]";
 /// counts (`@tern`, `@version`) only when it answers `--version` within 5 s
 /// (an old build opens a window instead) and has `tern remote host-key` and
 /// `tern remote install --user` (as root, `tern remote host-key --user` too:
-/// a Tern that serves root its own service); the first other one found is
-/// `@stale`. It looks on `PATH`, in `~/.local/bin`, `/usr/local/bin`, then
-/// (macOS) in `/Applications/Tern.app` and `~/Applications/Tern.app`.
+/// a Tern that serves root its own service). A Mac needing its background
+/// job installed must also support `remote install --user --start`. The first
+/// other one found is `@stale`. It looks on `PATH`, in `~/.local/bin`,
+/// `/usr/local/bin`, then (macOS) in `/Applications/Tern.app` and
+/// `~/Applications/Tern.app`.
 const INSPECT: &str = r#"set -u
 bounded() {
 	if command -v timeout >/dev/null 2>&1; then
@@ -157,7 +161,7 @@ capable() {
 		usage='^usage: tern remote host-key'
 	fi
 	bounded "$1" remote host-key --setup-probe 2>&1 | grep -q "$usage" \
-		&& bounded "$1" remote install --setup-probe 2>&1 | grep -q -- '--user'
+		&& bounded "$1" remote install --setup-probe 2>&1 | grep -q -- "$install_option"
 }
 main() {
 	os=$(uname -s 2>/dev/null)
@@ -173,6 +177,40 @@ main() {
 	fi
 	echo "@libc=$libc"
 	echo "@user=$(id -un 2>/dev/null)"
+	service=none
+	if [ "$os" = Darwin ]; then
+		if [ -e /Library/LaunchDaemons/so.stencil.tern.remote.plist ]; then
+			service=system
+		elif launchctl print "user/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1; then
+			service=user
+		elif launchctl print "gui/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1; then
+			service=gui
+		fi
+	elif command -v systemctl >/dev/null 2>&1; then
+		# Without a logind session (some ssh setups) only a lingering user
+		# manager answers, and only at its runtime directory.
+		if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+			export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+		fi
+		if systemctl is-active --quiet tern-remote.service 2>/dev/null; then
+			service=system
+		elif systemctl --user is-active --quiet tern-remote.service 2>/dev/null; then
+			service=user
+		fi
+		if systemctl --user show-environment >/dev/null 2>&1; then
+			echo "@systemd=1"
+		elif [ -d /run/systemd/system ] && command -v loginctl >/dev/null 2>&1; then
+			echo "@logind=1"
+		fi
+	fi
+	if [ "$service" = none ] && pgrep -u "$(id -u)" -f 'remote serve' >/dev/null 2>&1; then
+		service=process
+	fi
+	echo "@service=$service"
+	install_option=--user
+	if [ "$os" = Darwin ] && { [ "$service" = none ] || [ "$service" = gui ]; }; then
+		install_option=--start
+	fi
 	seen=
 	stale=
 	# macOS: also the app as its disk image installs it, then as setup does.
@@ -198,35 +236,6 @@ main() {
 	if [ -n "$stale" ]; then
 		echo "@stale=$stale"
 	fi
-	service=none
-	if [ "$os" = Darwin ]; then
-		if [ -e /Library/LaunchDaemons/so.stencil.tern.remote.plist ]; then
-			service=system
-		elif launchctl print "gui/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1 \
-			|| launchctl print "user/$(id -u)/so.stencil.tern.remote" >/dev/null 2>&1; then
-			service=user
-		fi
-	elif command -v systemctl >/dev/null 2>&1; then
-		# Without a logind session (some ssh setups) only a lingering user
-		# manager answers, and only at its runtime directory.
-		if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
-			export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-		fi
-		if systemctl is-active --quiet tern-remote.service 2>/dev/null; then
-			service=system
-		elif systemctl --user is-active --quiet tern-remote.service 2>/dev/null; then
-			service=user
-		fi
-		if systemctl --user show-environment >/dev/null 2>&1; then
-			echo "@systemd=1"
-		elif [ -d /run/systemd/system ] && command -v loginctl >/dev/null 2>&1; then
-			echo "@logind=1"
-		fi
-	fi
-	if [ "$service" = none ] && pgrep -u "$(id -u)" -f 'remote serve' >/dev/null 2>&1; then
-		service=process
-	fi
-	echo "@service=$service"
 	if command -v loginctl >/dev/null 2>&1; then
 		echo "@linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)"
 	fi
@@ -380,8 +389,12 @@ main() {
 	echo "@started=$start"
 	case $start in
 	systemd | launchd)
-		out=$("$tern" remote install --user 2>&1) \
-			|| fail "tern remote install --user failed: $(printf '%s\n' "$out" | tail -n 1)"
+		set -- --user
+		if [ "$start" = launchd ]; then
+			set -- --user --start
+		fi
+		out=$("$tern" remote install "$@" 2>&1) \
+			|| fail "tern remote install $* failed: $(printf '%s\n' "$out" | tail -n 1)"
 		printf '%s\n' "$out" | sed -n 's/^WARNING: /@warning=/p'
 		;;
 	esac
@@ -394,11 +407,10 @@ main() {
 			loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || echo "@linger=refused"
 		fi
 		;;
-	launchd)
-		agent="$HOME/Library/LaunchAgents/so.stencil.tern.remote.plist"
-		uid=$(id -u)
-		launchctl bootstrap "gui/$uid" "$agent" 2>/dev/null \
-			|| launchctl bootstrap "user/$uid" "$agent" || fail "launchctl couldn't load $agent"
+	system)
+		if [ "$(uname -s)" = Darwin ] && ! launchctl print system/so.stencil.tern.remote >/dev/null 2>&1; then
+			fail "The system service is installed but not loaded: on the Mac run sudo launchctl bootstrap system /Library/LaunchDaemons/so.stencil.tern.remote.plist"
+		fi
 		;;
 	detached)
 		logs="$HOME/.local/state/tern"
@@ -1196,6 +1208,8 @@ enum Running {
 	/// The user's own (systemd user unit, launch agent, Windows' user
 	/// service).
 	User,
+	/// An older macOS agent that stops when the desktop session ends.
+	Gui,
 	/// A `tern remote serve` of the user's outside any service manager.
 	Process,
 }
@@ -1268,6 +1282,7 @@ impl Report {
 					out.service = match value.as_str() {
 						"system" => Running::System,
 						"user" => Running::User,
+						"gui" => Running::Gui,
 						"process" => Running::Process,
 						_ => Running::None,
 					};
@@ -1349,6 +1364,7 @@ impl Start {
 			Running::System => Self::System,
 			Running::User | Running::Process => Self::Running,
 			Running::None if report.windows() => Self::Windows,
+			Running::Gui => Self::Launchd,
 			Running::None if report.os == "Darwin" => Self::Launchd,
 			Running::None if report.systemd || report.logind => Self::Systemd,
 			Running::None => Self::Detached,
@@ -1921,7 +1937,12 @@ impl<'a> Ssh<'a> {
 					format!("{host} runs Tern's system service: its access.toml says who may log in")
 				},
 			},
-			Start::Systemd | Start::Launchd => format!("Started Tern's service on {host}"),
+			Start::Systemd => format!("Started Tern's service on {host}"),
+			Start::Launchd => format!(
+				"Started Tern's service on {host} without a desktop login. To start it after an \
+				 unattended reboot, run `tern remote install --user --at-boot` on the Mac, without \
+				 sudo."
+			),
 			Start::Detached => format!(
 				"Started `tern remote serve --user` on {host}; with no service manager there, it \
 				 won't start again after a reboot"
@@ -2518,6 +2539,8 @@ mod tests {
 		assert_eq!(Start::plan(&report("@os=Linux\n@service=none\n@systemd=1\n")), Start::Systemd);
 		assert_eq!(Start::plan(&report("@os=Linux\n@service=none\n@logind=1\n")), Start::Systemd);
 		assert_eq!(Start::plan(&report("@os=Darwin\n@service=none\n")), Start::Launchd);
+		assert_eq!(Start::plan(&report("@os=Darwin\n@service=gui\n")), Start::Launchd);
+		assert_eq!(Start::plan(&report("@os=Darwin\n@service=user\n")), Start::Running);
 		assert_eq!(Start::plan(&report("@os=Linux\n@service=system\n@systemd=1\n")), Start::System);
 	}
 

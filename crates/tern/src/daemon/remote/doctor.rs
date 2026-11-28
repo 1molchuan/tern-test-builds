@@ -736,7 +736,7 @@ mod host {
 	use crate::daemon::remote::{DEFAULT_PORT, access, install, serve};
 	#[cfg(unix)]
 	use crate::daemon::remote::{
-		install::{LAUNCHD_LABEL, SYSTEMD_UNIT},
+		install::{SYSTEMD_UNIT, launchd_service},
 		serve::{Authorized, Refusal, Verdict},
 	};
 
@@ -1263,28 +1263,21 @@ mod host {
 		if service.unit.is_none() {
 			return service;
 		}
-		let (mut command, state_key, pid_key, separator) = if cfg!(target_os = "macos") {
-			let domain = if user {
-				format!("gui/{}", me.uid)
-			} else {
-				String::from("system")
-			};
-			let mut command = Command::new("/bin/launchctl");
-			command
-				.arg("print")
-				.arg(format!("{domain}/{LAUNCHD_LABEL}"));
-			(command, "state", "pid", " = ")
+		let (output, state_key, pid_key, separator) = if cfg!(target_os = "macos") {
+			(launchd_service(user.then_some(me.uid)).map(|(_, out)| out), "state", "pid", " = ")
 		} else {
 			let mut command = Command::new("systemctl");
 			if user {
 				command.arg("--user");
 			}
-			command
-				.args(["show", "-p", "ActiveState", "-p", "MainPID"])
-				.arg(SYSTEMD_UNIT);
-			(command, "ActiveState", "MainPID", "=")
+			let output = command
+				.args(["show", "-p", "ActiveState", "-p", "MainPID", SYSTEMD_UNIT])
+				.stdin(Stdio::null())
+				.stderr(Stdio::null())
+				.output();
+			(output, "ActiveState", "MainPID", "=")
 		};
-		let Ok(output) = command.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+		let Ok(output) = output else {
 			return service;
 		};
 		for line in String::from_utf8_lossy(&output.stdout).lines() {
@@ -1344,7 +1337,7 @@ mod host {
 				 --predicate 'process == \"tern\"' --last 10m`",
 				unit.display()
 			),
-			(true, true) => format!("launchctl bootstrap gui/$(id -u) {}", unit.display()),
+			(true, true) => String::from("tern remote install --user --start"),
 			(false, false) => format!(
 				"sudo systemctl enable --now {SYSTEMD_UNIT}; why it stopped: sudo journalctl -u \
 				 {SYSTEMD_UNIT} -n 50"
