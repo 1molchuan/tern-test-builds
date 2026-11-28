@@ -67,19 +67,18 @@
 	&.leaving {
 		pointer-events: none;
 	}
-	/* in flight (view/stage.rs start_motion): an opaque face over whatever it passes, so text never crosses
-	   text; the card (::before, where the layout draws one) and the bare header and body alike. The pane
-	   the user moved rides over the rest, lifted. Both land without a fade: the motion ends at rest. */
-	&.moving {
+	/* the pane the user moved (view/stage.rs start_motion) rides over the panes it crosses, lifted, on an
+	   opaque face so text never crosses text: the card (::before, where the layout draws one) and the bare
+	   header and body alike. The lift is the card's shadow where the layout draws one (style.css), else the
+	   pane's own. It lands without a fade: the motion ends at rest. The other panes in flight keep an edge
+	   with their neighbors' and their glass. */
+	&.flying {
+		z-index: 3;
 		&::before,
 		> .tn-head,
 		> .tn-body {
 			background-color: var(--tv-bg);
 		}
-	}
-	/* the lift is the card's shadow where the layout draws one (style.css), else the pane's own */
-	&.flying {
-		z-index: 3;
 		html:not(.lay-tiles, .dense-islands) & {
 			box-shadow: var(--lift-shadow);
 		}

@@ -32,9 +32,10 @@
 //! frame changes nothing. A new pane rides in pinned to its moving edge; a
 //! closed pane's last frame slides out toward the edge its neighbor takes
 //! over. The dividers travel with the panes after them.
-//! A pane in flight wears an opaque face (`.moving`), and the one the user
-//! moved rides above the others with the lift shadow (`.flying`), so no
-//! text ever crosses text. A change during a motion retargets it: every
+//! The pane the user moved, the one that crosses others, rides above them
+//! with the lift shadow on an opaque face (`.flying`), so no text ever
+//! crosses text; every other pane keeps an edge with its neighbors' and
+//! stays glass. A change during a motion retargets it: every
 //! pane glides on from where it shows, at the speed it had. When the Files
 //! pane hides, the panes grow into its room as into a closed neighbor's
 //! ([`grow_from`]). Reduced motion lands at once under a short fade.
@@ -230,8 +231,9 @@ struct Motion {
 	ghosts: Vec<NodeId>,
 	/// The panes gliding (a change under way retargets them).
 	moving: Vec<u64>,
-	/// The pane roots wearing `.moving` (and `.flying`) until it lands.
-	faces:  Vec<NodeId>,
+	/// The pane roots riding lifted (`.flying`) until it lands: the one
+	/// moved, and one a motion it retargeted still carries.
+	lifted: Vec<NodeId>,
 	/// Panes shown as a moving rectangle, by id: their glide.
 	glides:  HashMap<u64, AnimId>,
 	/// Panes whose box itself travels, by id.
@@ -2886,7 +2888,16 @@ fn start_motion(
 	};
 	let mut anims = Vec::new();
 	let mut span = 0.0_f64;
-	let mut faces = Vec::new();
+	// Only the pane moved crosses others: it rides above them lifted, as
+	// does one the motion this retargets still carries. Every other path
+	// keeps an edge with its neighbors' (a split, a close, zoom).
+	let raised = flying.and_then(|id| app.stage.pane_root(id));
+	let was = app
+		.stage
+		.motion
+		.as_mut()
+		.map_or_default(|m| std::mem::take(&mut m.lifted));
+	let mut lifted = Vec::new();
 	let mut glides = Vec::new();
 	let mut travels = Vec::new();
 	for (id, p) in paths {
@@ -2919,7 +2930,9 @@ fn start_motion(
 			span = span.max(ms);
 			glides.push((*id, anim));
 		}
-		faces.push(root);
+		if Some(root) == raised || was.contains(&root) {
+			lifted.push(root);
+		}
 	}
 	let mut gone = Vec::new();
 	for &(id, root) in ghosts {
@@ -2929,7 +2942,6 @@ fn start_motion(
 			anims.push(anim);
 			span = span.max(ms);
 			gone.push(root);
-			faces.push(root);
 		}
 	}
 	// A divider sits on the leading edge of the pane after it: it starts
@@ -2968,22 +2980,17 @@ fn start_motion(
 		end_motion(app);
 		app.render();
 	});
-	// The panes in flight wear an opaque face, the moved one rides above
-	// the rest lifted (stage.css `.moving`, `.flying`); a retargeted
-	// motion's panes that no longer move put theirs down.
-	let lifted = flying.and_then(|id| app.stage.pane_root(id));
-	let was = std::mem::replace(&mut app.stage.motion.get_or_insert_default().faces, faces.clone());
-	for root in was.into_iter().filter(|r| !faces.contains(r)) {
+	// A retargeted motion's lifted pane that no longer moves comes down.
+	for &root in was.iter().filter(|r| !lifted.contains(r)) {
 		if app.ui.contains(root) {
-			app.ui.remove_class(root, "moving");
 			app.ui.remove_class(root, "flying");
 		}
 	}
-	for &root in &faces {
-		app.ui.add_class(root, "moving");
-		app.ui.toggle_class(root, "flying", Some(root) == lifted);
+	for &root in &lifted {
+		app.ui.add_class(root, "flying");
 	}
 	let motion = app.stage.motion.get_or_insert_default();
+	motion.lifted = lifted;
 	motion.anims.extend(anims);
 	motion.glides.extend(glides);
 	motion.travels.extend(travels);
@@ -3314,9 +3321,8 @@ pub fn end_motion(app: &mut Tern) {
 	for anim in motion.anims {
 		app.ui.anim_cancel(anim);
 	}
-	for root in motion.faces {
+	for root in motion.lifted {
 		if app.ui.contains(root) {
-			app.ui.remove_class(root, "moving");
 			app.ui.remove_class(root, "flying");
 		}
 	}
