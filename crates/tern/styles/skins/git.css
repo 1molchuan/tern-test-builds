@@ -132,7 +132,7 @@
 			--wg-git-dot: var(--bad);
 		}
 		&.mod {
-			--wg-git-dot: var(--warn);
+			--wg-git-dot: var(--warn-mark, var(--warn));
 		}
 		&.stg {
 			--wg-git-dot: var(--ok);
@@ -176,7 +176,7 @@
 			background: var(--bad);
 		}
 		&.mod {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&.stg {
 			background: var(--ok);

@@ -175,7 +175,7 @@
 			background: var(--ok);
 		}
 		&.mod {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&.new {
 			background: var(--l4);

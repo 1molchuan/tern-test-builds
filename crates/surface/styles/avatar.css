@@ -118,7 +118,7 @@
 		background: var(--ok);
 	}
 	.av-dot[data-tone='warning'] {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 	.av-dot[data-tone='error'] {
 		background: var(--bad);

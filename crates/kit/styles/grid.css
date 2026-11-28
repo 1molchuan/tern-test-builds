@@ -145,7 +145,7 @@
 	}
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/7%);
+		background: var(--row-cur);
 	}
 }
 .gr-hl {
@@ -250,7 +250,7 @@
 	}
 	&.on {
 		color: var(--accent-ink);
-		background: rgb(from var(--accent) r g b/8%);
+		background: var(--row-cur);
 	}
 }
 .gr-c {
@@ -351,7 +351,7 @@
 
 /* selection: a tint and the current cell's ring over the cell (above forced backgrounds) */
 .gr-c {
-	&.on::after,
+	&.on::before,
 	&.cur::after,
 	&.drop::after {
 		content: '';
@@ -362,10 +362,15 @@
 		bottom: 0;
 		pointer-events: none;
 	}
-	&.on::after {
+	/* Keep an opaque selection below cell text; the focus and drop rings stay above it. */
+	&.on {
+		isolation: isolate;
+	}
+	&.on::before {
+		z-index: -1;
 		background: var(--row-cur-idle);
 	}
-	.gr.focused &.on::after {
+	.gr.focused &.on::before {
 		background: var(--row-cur);
 	}
 	&.cur::after {

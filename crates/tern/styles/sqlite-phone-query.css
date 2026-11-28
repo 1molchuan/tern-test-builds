@@ -961,7 +961,7 @@ html.tn-phone {
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
-		background-color: var(--warn);
+		background-color: var(--warn-mark, var(--warn));
 	}
 	.sqq-pr-row.changed .sqq-pr-dot {
 		display: inline-block;

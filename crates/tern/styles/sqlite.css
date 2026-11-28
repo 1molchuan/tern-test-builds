@@ -242,7 +242,7 @@
 }
 .sq-tg.on {
 	color: var(--accent-ink);
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--row-cur);
 }
 .sq-write {
 	height: 24px;
@@ -694,10 +694,10 @@ html:not(.tn-phone) .tn-sql .fld {
 		background: var(--l1);
 	}
 	&.sel {
-		background: rgb(from var(--accent) r g b/9%);
+		background: var(--row-cur-idle);
 		box-shadow: inset 2px 0 0 var(--accent);
 		.sq-st-list:focus & {
-			background: rgb(from var(--accent) r g b/12%);
+			background: var(--row-cur);
 		}
 	}
 }

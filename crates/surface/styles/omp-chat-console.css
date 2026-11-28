@@ -29,7 +29,7 @@
 	--cn-pane: var(--tn-pop, var(--console-pane));
 	--cn-box: light-dark(var(--white-alpha-5), var(--white-alpha-02));
 	--cn-strip: light-dark(var(--black-alpha-03), var(--black-alpha-25));
-	--cn-sel: linear-gradient(90deg, rgb(from var(--accent) r g b/7%), transparent 70%);
+	--cn-sel: var(--row-cur);
 	--cn-lead: repeating-linear-gradient(90deg, var(--l3) 0 1px, transparent 1px 5px);
 }
 
@@ -2769,7 +2769,7 @@
 }
 .sf-chat-console .pk-tabs .pk-tab.on,
 [data-theme] .sf-chat-console .pk-tabs.seg .pk-tab.on {
-	background: rgb(from var(--accent) r g b/16%);
+	background: var(--row-cur);
 	box-shadow: inset -1px 0 0 var(--l1);
 	font-weight: 500;
 	color: var(--accent-ink);
@@ -3247,7 +3247,7 @@
 	color: var(--accent-ink);
 }
 .sf-chat-console .pk-btn.on {
-	background: rgb(from var(--accent) r g b/10%);
+	background: var(--row-cur);
 	color: var(--accent-ink);
 }
 .sf-chat-console .pk-btn.danger {

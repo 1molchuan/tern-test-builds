@@ -805,7 +805,7 @@
 					height: 3px;
 					margin-left: -3.5px;
 					border-radius: 1.5px;
-					background: var(--warn);
+					background: var(--warn-mark, var(--warn));
 				}
 			}
 			&.sel.viewed::after {

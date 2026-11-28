@@ -384,7 +384,7 @@
 		padding: 0;
 	}
 	.cmpl-row.sel {
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--row-cur);
 		color: var(--t1);
 	}
 	.ck-ic .ico {
@@ -426,7 +426,7 @@
 		color: var(--t1);
 	}
 	&.on {
-		background: rgb(from var(--accent) r g b/10%);
+		background: var(--row-cur);
 		color: var(--t1);
 	}
 	/* a folder's chevron, the row's only icon of its own (the lead icon is the completion's, above) */

@@ -124,6 +124,7 @@
    color marks what the keys act on; a matched letter is accent ink, never a weight or a box */
 .tn-cmdk .ck-item[aria-selected='true'] {
 	background: var(--row-cur);
+	box-shadow: inset 2px 0 0 var(--accent);
 }
 .tn-cmdk mark {
 	background: none;

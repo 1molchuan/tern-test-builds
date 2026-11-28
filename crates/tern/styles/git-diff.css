@@ -642,7 +642,7 @@
 			min-width: 0;
 		}
 		&.cur {
-			background: rgb(from var(--accent) r g b/9%);
+			background: var(--row-cur);
 			box-shadow:
 				inset 3px 0 0 var(--accent),
 				inset 0 1px 0 var(--l1),
@@ -800,14 +800,11 @@
 	.kd-r.pk {
 		&,
 		.kd-h {
-			background: light-dark(
-				rgb(from var(--accent) r g b/13%),
-				rgb(from var(--accent) r g b/16%)
-			);
+			background: var(--row-cur);
 		}
 		.kd-g {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/14%);
+			background: var(--row-cur);
 		}
 		&::before {
 			content: '';
@@ -1293,9 +1290,9 @@
 		}
 		&.on {
 			color: var(--accent-ink);
-			background-color: rgb(from var(--accent) r g b/10%);
+			background-color: var(--row-cur);
 			&:hover {
-				background-color: rgb(from var(--accent) r g b/16%);
+				background-color: color-mix(in oklab, var(--row-cur), var(--ink) 6%);
 			}
 		}
 		b {

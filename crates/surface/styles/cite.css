@@ -89,7 +89,7 @@
 		background: var(--ok);
 	}
 	.dot[data-c='2'] {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 	.dot[data-c='3'] {
 		background: var(--live);
@@ -173,7 +173,7 @@
 		box-shadow: 0 0 0 3px rgb(from var(--ok) r g b / 16%);
 	}
 	.dot[data-c='2'] {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 		box-shadow: 0 0 0 3px rgb(from var(--warn) r g b / 16%);
 	}
 	.dot[data-c='3'] {

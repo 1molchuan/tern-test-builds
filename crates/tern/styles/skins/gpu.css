@@ -36,7 +36,7 @@
 		background: var(--wg-fill);
 		transition: height 0.3s var(--out);
 		&.hot {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&.max {
 			background: var(--bad);

@@ -25,7 +25,7 @@
 		animation: tnHdot 1.6s var(--ease) infinite;
 	}
 	&.wait {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 	&.failed {
 		background: var(--bad);

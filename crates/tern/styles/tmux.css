@@ -130,7 +130,7 @@
 		background: var(--t4);
 	}
 	&.bell:not(.on)::before {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 }
 .tn-tmux-lbl {

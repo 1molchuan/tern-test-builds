@@ -817,7 +817,7 @@
 		color: var(--accent);
 	}
 	&:active::before {
-		background-color: rgb(from var(--accent) r g b/20%);
+		background-color: color-mix(in oklab, var(--row-cur), var(--ink) 6%);
 	}
 }
 /* drop targets: the row tints and wears a ring drawn inside it, as the keyboard's (clear of the pane's edges); the

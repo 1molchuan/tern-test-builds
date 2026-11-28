@@ -71,7 +71,7 @@
 			left: 0;
 			width: 2px;
 			border-radius: 1px;
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 	}
 	.nbo-row.error & {

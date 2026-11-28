@@ -131,42 +131,44 @@ pub struct Variant {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chrome {
 	/// `--page`: behind the sidebar and tab bar.
-	pub page:        Rgb8,
+	pub page:           Rgb8,
 	/// `--card`: lifted rows and buttons.
-	pub card:        Rgb8,
+	pub card:           Rgb8,
 	/// `--raise`: recessed fills.
-	pub raise:       Rgb8,
+	pub raise:          Rgb8,
 	/// `--code-bg` and `--tbl-head`: code blocks, source cards and table
 	/// heads, a step off the background.
-	pub code:        Rgb8,
+	pub code:           Rgb8,
 	/// Popovers, the palette and the picker (`--pop-bg`): in the dark the
 	/// background lifted [`POP_LIFT`] in its own hue, since a theme's
 	/// card may be another hue (a slate card over near-black reads as a
 	/// light-blue palette); in the light the card.
-	pub pop:         Rgb8,
+	pub pop:            Rgb8,
+	/// The selected row behind chrome text, independent of the focus accent.
+	pub selection_face: Rgb8,
 	/// `--t1`: primary chrome text; the `--l*` lines derive from it.
-	pub ink:         Rgb8,
+	pub ink:            Rgb8,
 	/// `--t2`, `--t3`, `--t4`: secondary, meta (omp's `muted`) and dim
 	/// (omp's `dim`) text.
-	pub tones:       [Rgb8; 3],
+	pub tones:          [Rgb8; 3],
 	/// `--accent`: selection, focus, primary.
-	pub accent:      Rgb8,
+	pub accent:         Rgb8,
 	/// `--accent-ink`: accent-colored text.
-	pub accent_ink:  Rgb8,
+	pub accent_ink:     Rgb8,
 	/// `--accent-fill`: the accent under white text and glyphs (badges,
 	/// checked boxes, the current ref), darkened until white reads on it.
-	pub accent_fill: Rgb8,
+	pub accent_fill:    Rgb8,
 	/// `--a1`, `--a2`: the brand gradient's two stops.
-	pub grad:        [Rgb8; 2],
+	pub grad:           [Rgb8; 2],
 	/// The theme's two hues (accent, then its second): studio's tinted
 	/// pills, the selection gradient and the screenshot backdrop.
-	pub wash:        [Rgb8; 2],
+	pub wash:           [Rgb8; 2],
 	/// `--ok`, `--bad`, `--warn`: omp's `success`, `error` and `warning`.
-	pub status:      [Rgb8; 3],
+	pub status:         [Rgb8; 3],
 	/// `--live`: running work (live tab dots, a turn's composer ring, tool
 	/// spinners), apart from the accent, which marks what needs the user
 	/// ([`live`]).
-	pub live:        Rgb8,
+	pub live:           Rgb8,
 }
 
 /// A theme of the catalog.
@@ -1282,32 +1284,57 @@ const ORANGE: f64 = 55.0;
 /// orange: narrow enough that its red and yellow are not.
 const ORANGE_REACH: f64 = 15.0;
 
-/// The `--live` color: the first of `candidates` (the theme's [`orange`],
-/// then its other hues) that reads as a color ([`LIVE_CHROMA`]) and whose
-/// hue keeps clear of every `taken` color by its angle (the accent, `--bad`,
-/// `--warn`, and `--ok` by more: any green reads as done), so a running tab
-/// never reads as one that needs the user, finished, failed or warned; the
-/// first candidate when none does.
-fn live(candidates: &[Rgb8], taken: &[(Rgb8, f64)]) -> Rgb8 {
-	let clear = |c: Rgb8| {
-		let Oklch([_, chroma, hue]) = c.to_oklch();
-		chroma >= LIVE_CHROMA
-			&& taken.iter().all(|&(t, gap)| {
-				let Oklch([_, tc, th]) = t.to_oklch();
-				tc < 0.05 || hue_gap(hue, th) >= gap
+/// Readable activity ink: the theme's orange when unoccupied, else a cool
+/// information hue distinct from focus, failure, warning and success.
+fn live(orange: Rgb8, blue: Rgb8, cyan: Rgb8, taken: [Rgb8; 4], bg: Rgb8) -> Rgb8 {
+	let taken = taken.map(|c| c.to_oklch());
+	let clearance = |h| {
+		taken
+			.iter()
+			.zip([15.0, 15.0, 15.0, 40.0])
+			.fold(180.0_f64, |gap, (t, min)| {
+				if t.0[1] < 0.05 {
+					gap
+				} else {
+					gap.min(hue_gap(h, t.0[2]) - min)
+				}
 			})
 	};
-	candidates
-		.iter()
-		.copied()
-		.find(|&c| clear(c))
-		.unwrap_or(candidates[0])
+	// A warm accent or warning can occupy the whole orange band. In that case
+	// use the theme's cool information hue, never its magenta/error family.
+	for c in [orange, blue, cyan] {
+		let c = correct(c, bg, 4.5);
+		let lch = c.to_oklch();
+		let hue = lch.0[2];
+		if ((30.0..=85.0).contains(&hue) || (185.0..=280.0).contains(&hue))
+			&& lch.0[1] >= 0.07
+			&& clearance(hue) >= 0.0
+		{
+			return c;
+		}
+	}
+	// Monochrome schemes and palettes whose blue is actually violet need a
+	// separate activity color. Pick the cool hue furthest from the occupied
+	// roles, then fit only its lightness to the surface.
+	let h = (185..=275)
+		.step_by(5)
+		.map(f64::from)
+		.max_by(|&a, &b| clearance(a).total_cmp(&clearance(b)))
+		.expect("nonempty hue range");
+	correct(
+		lch(
+			if bg.relative_luminance() < 0.179 {
+				0.76
+			} else {
+				0.52
+			},
+			0.13,
+			h,
+		),
+		bg,
+		4.5,
+	)
 }
-
-/// The least Oklch chroma a `--live` candidate needs: a paler one (a blend
-/// of a pink red and a cream yellow) reads as a tinted gray, not as work
-/// running.
-const LIVE_CHROMA: f64 = 0.1;
 
 /// The theme's orange, the hue ANSI lacks: the palette color nearest it
 /// (catppuccin's peach, nord's aurora orange), else the theme's own `red`
@@ -1343,6 +1370,35 @@ fn hue_gap(a: f64, b: f64) -> f64 {
 /// The most chroma a chrome text tier keeps (Oklch): gruvbox's warm grays
 /// pass, a saturated purple turns into a tinted gray.
 const TIER_CHROMA: f64 = 0.03;
+
+/// The theme's selected-row surface, eased toward the panel only when ink
+/// stops reading on it. Without an authored surface, use a neutral lift.
+fn selection_face(authored: Option<Rgb8>, bg: Rgb8, inks: [Rgb8; 4]) -> Rgb8 {
+	let face = authored
+		.filter(|&c| c.contrast(bg) >= 1.12)
+		.unwrap_or_else(|| mix(bg, inks[0], 0.14));
+	let reads = |on| inks.iter().all(|&c| c.contrast(on) >= 4.5);
+	if reads(face) {
+		return face;
+	}
+	(1..16)
+		.map(|i| mix(face, bg, f64::from(i) / 16.0))
+		.find(|&c| reads(c))
+		.unwrap_or(bg)
+}
+
+/// Graphics need 3:1, not the 4.5:1 required of text. On paper, reclaim
+/// lightness and in-gamut chroma for small colored marks without changing
+/// the theme's hue or making naturally soft palettes neon.
+fn graphic_ink(color: Rgb8, on: Rgb8, dark: bool) -> Rgb8 {
+	let candidate = if dark {
+		color
+	} else {
+		let Oklch([l, c, h]) = color.to_oklch();
+		lch((l + 0.13).min(0.83), (c * 1.25).min(0.21), h)
+	};
+	correct(candidate, on, 3.0)
+}
 
 /// `c` with its chroma capped at [`TIER_CHROMA`].
 fn tame(c: Rgb8) -> Rgb8 {
@@ -1516,29 +1572,30 @@ fn derive(json: &Json) -> (bool, Variant) {
 		*c = readable(*c, 4.5);
 	}
 
+	let accent_ink = readable(accent, 4.5);
 	let chrome = Chrome {
 		page,
 		card,
 		raise: mix(background, ink, 0.07),
 		code: mix(background, ink, if dark { 0.035 } else { 0.025 }),
 		pop,
+		selection_face: selection_face(token("selectedBg"), background, [
+			chrome_ink, secondary, meta, accent_ink,
+		]),
 		ink: chrome_ink,
 		tones,
 		accent,
-		accent_ink: readable(accent, 4.5),
+		accent_ink,
 		accent_fill: correct(accent, Rgb8::WHITE, 4.5),
 		grad: [readable(second, 3.0), accent],
 		wash: [accent, second],
 		status,
 		live: live(
-			&[
-				readable(orange(&json.palette(), ansi[1], ansi[3]), 3.0),
-				readable(second, 3.0),
-				ansi[5],
-				ansi[4],
-				ansi[6],
-			],
-			&[(accent, 15.0), (status[1], 15.0), (status[2], 15.0), (status[0], 40.0)],
+			orange(&json.palette(), ansi[1], ansi[3]),
+			ansi[4],
+			ansi[6],
+			[accent, status[1], status[2], status[0]],
+			background,
 		),
 	};
 	let variant = Variant {
@@ -1571,11 +1628,7 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 		let (token, _) = OMP_TOKENS[i];
 		let color = json.color(token).filter(|_| !is_fill(token))?;
 		let min = if hairline(token) { 3.0 } else { 4.5 };
-		Some(
-			grounds
-				.iter()
-				.fold(color, |c, &on| correct(c, on, min)),
-		)
+		Some(grounds.iter().fold(color, |c, &on| correct(c, on, min)))
 	})
 }
 
@@ -1664,6 +1717,13 @@ impl Variant {
 		let c = &self.chrome;
 		let [t2, t3, t4] = c.tones;
 		let [ok, bad, warn] = c.status;
+		let dark = self.background.to_oklch().0[0] < 0.6;
+		// The closest surface to the mark in luminance is its contrast limit.
+		let (ground, _) = [self.background, c.page, c.pop, c.card]
+			.map(|on| (on, on.relative_luminance()))
+			.into_iter()
+			.reduce(|a, b| if (a.1 < b.1) == dark { b } else { a })
+			.expect("four surfaces");
 		let (grad_ink, grad_face) = gradient_label(c.grad);
 		let grad_face = grad_face.map_or_else(
 			|| String::from("linear-gradient(transparent, transparent)"),
@@ -1675,6 +1735,10 @@ impl Variant {
 			("--tn-page", c.page.to_string()),
 			("--tn-pop", c.pop.to_string()),
 			("--tn-sel", self.selection.to_string()),
+			("--tn-selection-face", c.selection_face.to_string()),
+			("--warn-mark", graphic_ink(warn, ground, dark).to_string()),
+			("--tn-yellow-mark", graphic_ink(self.ansi[3], ground, dark).to_string()),
+			("--tn-cyan-mark", graphic_ink(self.ansi[6], ground, dark).to_string()),
 			("--card", c.card.to_string()),
 			("--raise", c.raise.to_string()),
 			("--code-bg", c.code.to_string()),
@@ -2109,11 +2173,22 @@ mod tests {
 			assert!(accent_ink >= 4.5, "{label}: accent ink {accent_ink:.2}");
 			let accent = v.chrome.accent.contrast(bg);
 			assert!(accent >= 3.0, "{label}: accent {accent:.2}");
+			let activity = v.chrome.live;
+			assert!(activity.contrast(bg) >= 4.5, "{label}: activity text {activity}");
+			assert!(
+				!(285.0..350.0).contains(&activity.to_oklch().0[2]),
+				"{label}: activity fell back to magenta"
+			);
 			let cursor = v.cursor.contrast(v.cursor_text);
 			assert!(cursor >= 4.5, "{label}: text under the cursor {cursor:.2}");
 			let fill = v.chrome.accent_fill.contrast(Rgb8::WHITE);
 			assert!(fill >= 4.5, "{label}: white on the accent fill {fill:.2}");
-			for (surface, on) in [("panel", bg), ("page", v.chrome.page), ("popover", v.chrome.pop)] {
+			for (surface, on) in [
+				("panel", bg),
+				("page", v.chrome.page),
+				("popover", v.chrome.pop),
+				("selected row", v.chrome.selection_face),
+			] {
 				for (tier, tone) in [("secondary", v.chrome.tones[0]), ("meta", v.chrome.tones[1])] {
 					let ratio = tone.contrast(on);
 					assert!(ratio >= 4.5, "{label}: {tier} text on the {surface} {ratio:.2}");
@@ -2224,23 +2299,20 @@ mod tests {
 		// None: the theme's red and yellow blended.
 		let blend = live(r##""accent":"#00d7ff""##);
 		assert!((40.0..70.0).contains(&blend.to_oklch().0[2]), "{blend}");
-		// An orange accent gives way to the theme's second hue...
-		assert_eq!(
-			live(r##""accent":"#fe8019","borderAccent":"#5f87ff""##),
-			Rgb8::from_u32(0x5f_87_ff)
-		);
-		// ...or, when that is done's green, its magenta.
-		assert_eq!(
-			live(r##""accent":"#fe8019","borderAccent":"#8ec07c""##),
-			Rgb8::from_u32(0xd7_5f_d7)
-		);
+		// When the accent occupies orange, the running dot reads cool even in
+		// a scheme whose other accent is magenta or green.
+		for second in ["#d75fd7", "#8ec07c"] {
+			let run = live(&format!(r##""accent":"#fe8019","borderAccent":"{second}""##));
+			assert!((185.0..=280.0).contains(&run.to_oklch().0[2]));
+		}
 		// An orange warning keeps it too: running work never looks warned.
 		let warned = json(
 			r##"{"colors":{"error":"#ff5f5f","success":"#5fd75f","warning":"#fe8019",
 			"accent":"#00d7ff","borderAccent":"#5f87ff","text":""},
 			"export":{"pageBg":"#101014"}}"##,
 		);
-		assert_eq!(derive(&warned).1.chrome.live, Rgb8::from_u32(0x5f_87_ff));
+		let (_, v) = derive(&warned);
+		assert!(hue_gap(v.chrome.live.to_oklch().0[2], v.chrome.status[2].to_oklch().0[2]) >= 15.0);
 	}
 
 	#[test]

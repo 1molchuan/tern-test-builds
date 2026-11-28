@@ -129,7 +129,7 @@ html.tn-phone {
 			animation: paFill 0.6s var(--out) both;
 		}
 		&.warn > i {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 	}
 	.pa-warn {

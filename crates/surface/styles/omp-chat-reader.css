@@ -1785,7 +1785,7 @@
 /* ---------- selection: a soft rounded fill, no accent edge; lists everywhere */
 .sf-chat-reader .sf-item.sel,
 .sf-chat-reader .sf-list .sf-item.sel:hover {
-	background-color: var(--l2);
+	background-color: var(--row-cur);
 	box-shadow: none;
 }
 .sf-chat-reader .sf-item.sel:not([data-tone]) .sf-item-ic {
@@ -1922,7 +1922,7 @@
 }
 .sf-chat-reader .pk-scope.nav-row.on {
 	color: var(--t1);
-	background: var(--l2);
+	background: var(--row-cur);
 	box-shadow: none;
 }
 .sf-chat-reader .pk-sheet.f-scopes .pk-scope.nav-row.on {
@@ -1954,7 +1954,7 @@
 .sf-chat-reader .pk-tabs.chips .pk-tab.on,
 .sf-chat-reader .pk-tabs.seg .pk-tab.on {
 	color: var(--t1);
-	background: var(--l2);
+	background: var(--row-cur);
 	box-shadow: none;
 }
 .sf-chat-reader .pk-tabs.chips .pk-tab.on .n {
@@ -1969,7 +1969,7 @@
 	margin: 0 10px;
 }
 .sf-chat-reader .pk-selbar {
-	background: rgb(from var(--accent) r g b/12%);
+	background: var(--row-cur);
 }
 .sf-chat-reader .pk-selbar::before {
 	display: none;

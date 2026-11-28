@@ -39,7 +39,7 @@
 	scrollbar-width: none;
 	--wgc-fill: var(--t2);
 	[data-level='warn'] {
-		--wgc-fill: var(--warn);
+		--wgc-fill: var(--warn-mark, var(--warn));
 	}
 	[data-level='bad'] {
 		--wgc-fill: var(--bad);

@@ -322,7 +322,7 @@
 			background: var(--ok);
 		}
 		&[data-hue='2'] .dot {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&[data-hue='3'] .dot {
 			background: var(--live);

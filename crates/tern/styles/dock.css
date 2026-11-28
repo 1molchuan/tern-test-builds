@@ -90,6 +90,8 @@ html.lay-dock {
 	body > .tooltip,
 	body > .toast {
 		color-scheme: dark;
+		--row-cur: var(--l3);
+
 		--ink: var(--dock-fg);
 		--ink2: rgb(from var(--dock-fg) r g b/66%);
 		--ink3: rgb(from var(--dock-fg) r g b/44%);

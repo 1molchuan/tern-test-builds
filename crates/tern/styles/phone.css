@@ -829,7 +829,7 @@ html.tn-phone {
 			background: var(--ok);
 		}
 		&[data-tone='wait']::before {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&[data-tone='bad'] {
 			color: var(--bad);

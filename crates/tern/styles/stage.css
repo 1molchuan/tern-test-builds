@@ -765,7 +765,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		box-shadow: none;
 	}
 	&.full .tn-rec-dot {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 		box-shadow: 0 0 0 3px rgb(from var(--warn) r g b/18%);
 	}
 	&.uploading {
@@ -839,7 +839,7 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		background: var(--bad);
 	}
 	&.paused {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 	&.ind {
 		animation: tnInd 1.3s var(--ease) infinite;

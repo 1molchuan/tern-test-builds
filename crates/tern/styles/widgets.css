@@ -161,7 +161,7 @@
 .wg {
 	--wg-fill: var(--t2);
 	&[data-level='warn'] {
-		--wg-fill: var(--warn);
+		--wg-fill: var(--warn-mark, var(--warn));
 	}
 	&[data-level='bad'] {
 		--wg-fill: var(--bad);

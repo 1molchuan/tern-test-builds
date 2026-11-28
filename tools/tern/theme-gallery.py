@@ -21,7 +21,8 @@ the theme of its `name`, or joins them. Style sheets are read from the checkout 
 
 The audit (OUT/THEME.txt, and printed) checks the colors Tern resolves for the theme (`tern
 themes`) against Apple's Sufficient Contrast criteria: 4.5:1 for text, 3:1 for marks. It names
-every color the theme authored that Tern had to relight to read, and lists the theme's hues in
+the authored omp text/fill pairs separately from Tern's relit colors, checks normal/bright ANSI
+distinction in light themes, reports the colors Tern relights, and lists the theme's hues in
 Oklch with Apple's dark or light system colors beside them, to spot dull or washed-out ones.
 
     tools/tern/theme-gallery.py titanium dark-nord
@@ -67,6 +68,7 @@ PANELS = [
 	("omp-unfocused", "omp-composer-folded"),
 	("omp-agent-hub", "omp-panel-agent-hub"),
 	("ansi", None),
+	("omp-authored-pairs", None),
 	("terminal-tiles", "layout-tiles"),
 	("lens-git-status", "lens-git-status"),
 	("git-review", "git-review"),
@@ -83,10 +85,11 @@ PANELS = [
 ]
 
 
-def scenario(panel: str, golden: str | None, theme: str, appearance: str) -> str:
+def scenario(panel: str, golden: str | None, theme: str, appearance: str, authored: dict) -> str:
 	"""The panel's scenario: the golden's steps to its first shot, the theme set after `ready`."""
 	if golden is None:
-		steps = ["size 1100 560", "ready", f'run "{ANSI_RUN}"', "wait 300", "shot x"]
+		command = omp_preview(authored) if panel == "omp-authored-pairs" else ANSI_RUN
+		steps = ["size 1100 760", "ready", f'run "{command}"', "wait 300", "shot x"]
 	else:
 		steps = []
 		for line in (GOLDENS / f"{golden}.txt").read_text().splitlines():
@@ -133,7 +136,7 @@ def contrast(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
 	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
 
 
-def oklch(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+def oklab(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
 	r, g, b = (to_linear(x / 255) for x in rgb)
 	l_ = math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
 	m_ = math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
@@ -141,7 +144,12 @@ def oklch(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
 	L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
 	a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
 	bb = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
-	return L, math.hypot(a, bb), math.degrees(math.atan2(bb, a)) % 360
+	return L, a, bb
+
+
+def oklch(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+	L, a, b = oklab(rgb)
+	return L, math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
 
 
 def over(fg: tuple[int, int, int], bg: tuple[int, int, int], alpha: float) -> tuple[int, int, int]:
@@ -237,6 +245,68 @@ def xterm256(i: int) -> tuple[int, int, int]:
 	return (8 + (i - 232) * 10,) * 3
 
 
+# pi's messages/user and summary render Markdown including highlighted code. The
+# composer uses default ink; tools/write highlights code only outside its error branch.
+# tools/default, edit and code-cell tint their cards. Ask and composer pickers use
+# selectedBg; status/top fills the segment text from ui/status/segments, not its separators.
+SYNTAX = tuple("syntax" + s for s in "Comment Function Keyword Number Operator Punctuation String Type Variable".split())
+MARKDOWN = tuple("md" + s for s in "Code CodeBlock Heading Link LinkUrl ListBullet Quote".split()) + SYNTAX
+TOOL = ("terminal.foreground", "accent", "dim", "muted", "toolOutput", "toolTitle")
+OMP_SURFACES = {
+	"userMessageBg": ("terminal.foreground", "userMessageText", "accent", "dim", "muted") + MARKDOWN,
+	"customMessageBg": ("customMessageText", "customMessageLabel") + MARKDOWN,
+	"toolPendingBg": TOOL + ("toolDiffAdded", "toolDiffRemoved") + SYNTAX,
+	"toolSuccessBg": TOOL + ("success", "warning", "toolDiffAdded", "toolDiffRemoved") + MARKDOWN,
+	"toolErrorBg": TOOL + ("error",) + SYNTAX,
+	# annotation-review-frame: selected plain diff rows, highlighted context / text rows,
+	# and the file list's note count. Highlighted +/- rows have a different, blended fill.
+	"selectedBg": ("terminal.foreground", "accent", "dim", "muted", "warning",
+		"toolDiffContext", "toolDiffAdded", "toolDiffRemoved") + SYNTAX,
+	"statusLineBg": ("accent", "muted", "dim", "warning", "error", "success", "thinkingHigh") + tuple(
+		"statusLine" + s for s in "Context Cost Dirty GitClean GitDirty Model Output Path Spend Staged Subagents Untracked".split()
+	),
+}
+
+
+def omp_pairs(theme: dict):
+	"""Yield (ink role, fill role, ink RGB, fill RGB) for the authored truecolor TUI."""
+	colors, term = theme["colors"], theme["terminal"]
+	default_fg = resolve(theme, term["foreground"])
+	for bg_role, fg_roles in OMP_SURFACES.items():
+		bg = resolve(theme, colors.get(bg_role)) or resolve(theme, term["background"])
+		for fg_role in fg_roles:
+			fg = default_fg if fg_role == "terminal.foreground" else resolve(theme, colors.get(fg_role))
+			if fg is None and fg_role == "userMessageText":
+				# bubbleMarkdown calls fgResolved: the fallback uses luma, not WCAG luminance.
+				status = resolve(theme, colors.get("statusLineBg"))
+				light = status and sum(c * w for c, w in zip(status, (.2126, .7152, .0722))) > 127.5
+				fg = hex_rgb("#000000" if light else "#e5e5e7")
+			yield fg_role, bg_role, fg or default_fg, bg
+
+
+def omp_preview(theme: dict) -> str:
+	"""Representative authored pairs, rendered by Tern's terminal, not an omp session."""
+	samples = {
+		"userMessageBg": ("userMessageText", "mdLink", "syntaxKeyword"),
+		"customMessageBg": ("customMessageLabel", "customMessageText", "mdCode"),
+		"toolPendingBg": ("accent", "dim", "syntaxComment"),
+		"toolSuccessBg": ("success", "toolOutput", "toolDiffAdded"),
+		"toolErrorBg": ("error", "toolTitle", "terminal.foreground"),
+		"selectedBg": ("accent", "muted", "terminal.foreground"),
+		"statusLineBg": ("statusLineModel", "statusLinePath", "statusLineContext"),
+	}
+	pairs = {(bg, fg): (ink, fill) for fg, bg, ink, fill in omp_pairs(theme)}
+	rows = ["omp authored TUI pairs | truecolor samples, not an omp session", ""]
+	for bg, labels in samples.items():
+		row = f"{bg:18} "
+		for label in labels:
+			ink, fill = pairs[bg, label]
+			sgr = ";".join(map(str, (48, 2, *fill, 38, 2, *ink)))
+			row += rf"\\033[{sgr}m {label:<20} \\033[0m"
+		rows.extend([row, ""])
+	return "clear; printf '" + r"\\n".join(rows) + r"\\n'"
+
+
 def audit(name: str, dark: bool, tokens: dict[str, str], authored: dict) -> tuple[list[str], int]:
 	"""The audit's lines for one theme and its count of failures."""
 	t = {k: hex_rgb(v) for k, v in tokens.items() if v.startswith("#")}
@@ -260,25 +330,35 @@ def audit(name: str, dark: bool, tokens: dict[str, str], authored: dict) -> tupl
 		_, c, h = oklch(t["--tn-sel"])
 		selection = from_oklch(0.83, max(0.045, min(c, 0.11)), h)
 	need("selected terminal text", t["--tv-fg"], selection, 4.5, "selection")
-	for on_label, on in [("panel", bg), ("page", page), ("popover", pop)]:
+	for on_label, on in [("panel", bg), ("page", page), ("popover", pop), ("selected row", t["--tn-selection-face"])]:
 		for tier in ["--t1", "--t2", "--t3"]:
 			need(f"chrome text {tier}", t[tier], on, 4.5, on_label)
 	need("accent text --accent-ink", t["--accent-ink"], bg, 4.5)
+	need("accent text --accent-ink", t["--accent-ink"], t["--tn-selection-face"], 4.5, "selected row")
 	need("white on --accent-fill", (255, 255, 255), t["--accent-fill"], 4.5, "accent fill")
 	# The app's style sheets set these as text colors too, not only on dots and fills.
 	for ink in ["--accent", "--ok", "--bad", "--warn", "--live"]:
 		need(f"{ink} {tokens[ink]}", t[ink], bg, 4.5)
 	need("cursor --tv-cur", t["--tv-cur"], bg, 3.0)
-	for key, rgb in t.items():
-		if key.startswith("--omp-"):
-			token = key.removeprefix("--omp-")
-			need(f"omp {token} {tokens[key]}", rgb, bg, 3.0 if token in OMP_MARKS else 4.5)
+	for label, on in [("panel", bg), ("page", page), ("popover", pop), ("card", t["--card"])]:
+		for mark in ("--warn-mark", "--tn-cyan-mark", "--tn-yellow-mark"):
+			need(f"graphic {mark}", t[mark], on, 3.0, label)
+	for fg_role, bg_role, fg, fill in omp_pairs(authored):
+		need(f"authored omp {fg_role} {fmt(fg)}", fg, fill, 4.5, f"{bg_role} {fmt(fill)}")
 
 	lines = [f"{name} ({'dark' if dark else 'light'})"]
 	lines.append(f"Apple contrast: {len(fails)} failing" + (":" if fails else ""))
 	lines += fails
+	if not dark:
+		distances = [(math.dist(oklab(t[f"--ansi{i}"]), oklab(t[f"--ansi{i + 8}"])), i) for i in range(1, 7)]
+		bad = [(delta, i) for delta, i in distances if delta < 0.06]
+		lines.append(f"Light ANSI pairs: {len(bad)} failing (OKLab ΔE ≥ 0.06)")
+		if bad:
+			delta, i = min(bad)
+			lines.append(f"  worst: {ANSI_NAMES[i]} / {ANSI_NAMES[i + 8]} ΔE {delta:.4f}")
+		fails.extend(ANSI_NAMES[i] for _, i in bad)
 
-	# Authored colors Tern relit to read: the theme's own value fails where it draws.
+	# A difference from Tern's value need not imply the authored native pair fails.
 	relit = []
 	term_ansi = (authored.get("terminal") or {}).get("ansi") or []
 	for i, value in enumerate(term_ansi):
@@ -290,7 +370,7 @@ def audit(name: str, dark: bool, tokens: dict[str, str], authored: dict) -> tupl
 		shown = t.get(f"--omp-{key}")
 		if own and shown and own != shown and key not in OMP_MARKS:
 			relit.append(f"  omp {key}: {fmt(own)} → {tokens[f'--omp-{key}']}")
-	lines.append(f"Relit by Tern (the authored color fails): {len(relit)}" + (":" if relit else ""))
+	lines.append(f"Relit by Tern: {len(relit)}" + (":" if relit else ""))
 	lines += relit
 
 	# Hues against Apple's system colors of the appearance: L lightness, C chroma.
@@ -335,19 +415,19 @@ def shoot(binary: Path, env, scenarios: list[Path], out: Path, appearance: str, 
 	return f"exit status {run.returncode}\n{run.stdout[-800:]}{run.stderr[-1600:]}"
 
 
-def sheet(theme: str, panels: list[str], shots: Path, width: int) -> Path | None:
-	"""The panels' shots in a grid, each under its name, as shots/../THEME.png; `None` when no
-	panel rendered."""
+def shot_path(shots: Path, panel: str, appearance: str) -> Path:
+	suffix = "-dark" if appearance == "dark" else ""
+	return shots / panel / f"{panel}{suffix}.png"
+
+
+def sheet(theme: str, panels: list[str], shots: Path, width: int, appearance: str) -> Path:
+	"""Join exactly the expected shots, each under its panel name."""
 	cols, label = 4, 22
 	tiles = []
 	for panel in panels:
-		found = sorted((shots / panel).glob("*.png"))
-		if not found:
-			continue
-		im = Image.open(found[0]).convert("RGB")
+		with Image.open(shot_path(shots, panel, appearance)) as image:
+			im = image.convert("RGB")
 		tiles.append((panel, im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)))
-	if not tiles:
-		return None
 	rows = [tiles[i : i + cols] for i in range(0, len(tiles), cols)]
 	heights = [max(im.height for _, im in row) + label for row in rows]
 	canvas = Image.new("RGB", (cols * width, sum(heights)), (128, 128, 128))
@@ -389,6 +469,7 @@ def main() -> int:
 def run(ap: argparse.ArgumentParser, args: argparse.Namespace, tmp: Path) -> int:
 	"""The gallery and audits of `args`, its scratch files (bundle, scenarios) in `tmp`."""
 	env = dict(os.environ)
+	env.pop("TERN_THEMES", None)
 	if args.vendored:
 		bundle = json.loads((TERN_DIR / "themes" / "omp.json").read_text())
 	else:
@@ -416,7 +497,13 @@ def run(ap: argparse.ArgumentParser, args: argparse.Namespace, tmp: Path) -> int
 	failing = 0
 	for name in names:
 		theme = resolved[name]
-		lines, fails = audit(name, theme["dark"], theme["tokens"], bundle_themes.get(name, {}))
+		authored = bundle_themes[name]
+		# Standalone omp themes need not specify the terminal defaults they run under.
+		authored["terminal"] = {
+			"foreground": theme["tokens"]["--tv-fg"], "background": theme["tokens"]["--tv-bg"],
+			**(authored.get("terminal") or {}),
+		}
+		lines, fails = audit(name, theme["dark"], theme["tokens"], authored)
 		failing += fails > 0
 		(args.out / f"{name}.txt").write_text("\n".join(lines) + "\n")
 		print("\n".join(lines), end="\n\n")
@@ -424,6 +511,8 @@ def run(ap: argparse.ArgumentParser, args: argparse.Namespace, tmp: Path) -> int
 		return 1 if failing else 0
 
 	panels = [p for p in PANELS if not args.only or p[0] in args.only.split(",")]
+	if args.only and (unknown_panels := set(args.only.split(",")) - {p for p, _ in PANELS}):
+		ap.error(f"unknown panels: {', '.join(sorted(unknown_panels))}")
 	jobs = []
 	for name in names:
 		appearance = "dark" if resolved[name]["dark"] else "light"
@@ -431,19 +520,27 @@ def run(ap: argparse.ArgumentParser, args: argparse.Namespace, tmp: Path) -> int
 		for panel, golden in panels:
 			path = tmp / name / f"{panel}.txt"
 			path.parent.mkdir(parents=True, exist_ok=True)
-			path.write_text(scenario(panel, golden, name, appearance))
+			shot_path(shots, panel, appearance).unlink(missing_ok=True)
+			path.write_text(scenario(panel, golden, name, appearance, bundle_themes[name]))
 			jobs.append((appearance, shots, path))
+	failed = set()
 	with ThreadPoolExecutor(args.jobs) as pool:
 		errors = pool.map(lambda j: (j[2], shoot(args.bin, env, [j[2]], j[1], j[0], args.scale)), jobs)
 		for path, error in errors:
 			if error:
+				failed.add(path.parent.name)
 				print(f"{path.parent.name}/{path.stem} failed:\n{error}", file=sys.stderr)
-	missing = 0
 	for name in names:
-		path = sheet(name, [p for p, _ in panels], args.out / name, args.width)
-		missing += path is None
-		print(path or f"{name}: no panel rendered", file=sys.stdout if path else sys.stderr)
-	return 1 if missing else 0
+		if name not in failed:
+			try:
+				print(sheet(name, [p for p, _ in panels], args.out / name, args.width,
+					"dark" if resolved[name]["dark"] else "light"))
+				continue
+			except OSError as error:
+				print(f"{name}: {error}", file=sys.stderr)
+				failed.add(name)
+		(args.out / f"{name}.png").unlink(missing_ok=True)
+	return 1 if failed or failing else 0
 
 
 if __name__ == "__main__":

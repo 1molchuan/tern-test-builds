@@ -15,6 +15,8 @@ html {
 
 /* ---------- tokens from the channels */
 html.tn-themed {
+	--row-cur: var(--tn-selection-face, var(--l2));
+
 	--page: var(--tn-page);
 	--panel: var(--tv-bg);
 	--l1: rgb(from var(--ink) r g b/6%);
@@ -107,9 +109,9 @@ html.tn-themed {
 		oklch(from var(--ansi1) 0.68 0.14 calc(h + 30))
 	);
 	--data-3: light-dark(oklch(from var(--ansi5) 0.55 0.15 h), oklch(from var(--ansi5) 0.68 0.14 h));
-	--data-4: light-dark(oklch(from var(--ansi6) 0.55 0.15 h), oklch(from var(--ansi6) 0.68 0.14 h));
+	--data-4: light-dark(var(--tn-cyan-mark), oklch(from var(--ansi6) 0.68 0.14 h));
 	--data-5: light-dark(oklch(from var(--ansi1) 0.55 0.15 h), oklch(from var(--ansi1) 0.68 0.14 h));
-	--data-6: light-dark(oklch(from var(--ansi3) 0.55 0.15 h), oklch(from var(--ansi3) 0.68 0.14 h));
+	--data-6: light-dark(var(--tn-yellow-mark), oklch(from var(--ansi3) 0.68 0.14 h));
 	--data-7: light-dark(
 		oklch(from var(--ansi4) 0.55 0.15 calc(h + 40)),
 		oklch(from var(--ansi4) 0.68 0.14 calc(h + 40))
@@ -211,11 +213,7 @@ html.tn-themed {
 html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 	color: var(--t1);
 	border-color: transparent;
-	background: var(--l2);
-	background-image: linear-gradient(
-		rgb(from var(--tv-sel-a) r g b/16%),
-		rgb(from var(--tv-sel-a) r g b/16%)
-	);
+	background: var(--row-cur);
 }
 
 /* a floating surface that senses its backdrop casts the busy step of the ladder while what lies

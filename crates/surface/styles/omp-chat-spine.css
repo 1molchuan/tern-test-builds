@@ -1276,7 +1276,7 @@
 	background: var(--accent);
 }
 .sf-chat-spine .sf-seg[data-role='omp.status.context_pct'] .sf-meter[data-level='warn']::before {
-	background: var(--warn);
+	background: var(--warn-mark, var(--warn));
 }
 .sf-chat-spine .sf-seg[data-role='omp.status.context_pct'] .sf-meter[data-level='bad']::before {
 	background: var(--bad);
@@ -1437,7 +1437,7 @@
 [data-theme='dark'] .sf-chat-spine .sf-item.sel,
 [data-theme='dark'] .sf-chat-spine .sf-list .sf-item.sel:hover {
 	color: var(--t1);
-	background-color: var(--l1);
+	background-color: var(--row-cur);
 	box-shadow: none;
 }
 .sf-chat-spine .sf-item.sel:not([data-tone]) .sf-item-ic {
@@ -1830,7 +1830,7 @@
 .sf-chat-spine .pk-scope.nav-row.on,
 [data-theme='dark'] .sf-chat-spine .pk-scope.nav-row.on {
 	color: var(--t1);
-	background: var(--l1);
+	background: var(--row-cur);
 	box-shadow: none;
 }
 .sf-chat-spine .pk-scope .ico {
@@ -1919,7 +1919,7 @@
 /* rows: --l1 selection, t1 text, no gradient edge */
 .sf-chat-spine .pk-selbar {
 	border-radius: 7px;
-	background: var(--l1);
+	background: var(--row-cur);
 }
 .sf-chat-spine .pk-selbar::before {
 	content: none;

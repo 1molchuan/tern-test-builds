@@ -136,7 +136,7 @@
 	}
 }
 .pr-m.memory.high .pr-bar > .kit-meter-fill {
-	background: var(--warn);
+	background: var(--warn-mark, var(--warn));
 }
 /* no history to trace yet (.still, with the share in --p): the CPU and GPU cards show where they
    stand as memory's bar does, so the row is three of one thing; the trace takes the foot once two

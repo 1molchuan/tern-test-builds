@@ -137,7 +137,7 @@ body > .tbc {
 		transform 0.4s spring(400ms, 0),
 		background-color 0.4s var(--out);
 	.tbc-fig[data-level='warn'] & {
-		background: var(--warn);
+		background: var(--warn-mark, var(--warn));
 	}
 	.tbc-fig[data-level='bad'] & {
 		background: var(--bad);

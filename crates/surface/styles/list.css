@@ -59,10 +59,7 @@
 }
 .sf-item.sel,
 .sf-list .sf-item.sel:hover {
-	background-color: var(
-		--sf-sel,
-		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%))
-	);
+	background-color: var(--sf-sel, var(--row-cur));
 	box-shadow: inset 2px 0 0 var(--accent);
 }
 .sf-item.off {
@@ -142,7 +139,7 @@
 }
 .sf-ov-card .sf-item.sel,
 .sf-ov-card .sf-list .sf-item.sel:hover {
-	background-color: var(--l2);
+	background-color: var(--row-cur);
 	box-shadow: none;
 }
 .sf-ov-card .sf-list .sf-item.sel::after {

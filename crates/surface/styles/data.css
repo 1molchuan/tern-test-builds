@@ -286,10 +286,7 @@
 }
 .sf-tbl-body > .sf-tbl-row.sel,
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row.sel:hover {
-	background-color: var(
-		--sf-sel,
-		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%))
-	);
+	background-color: var(--sf-sel, var(--row-cur));
 	box-shadow: inset 2px 0 0 var(--accent);
 }
 .sf-tbl-row.dis {
@@ -504,10 +501,7 @@
 }
 .sf-tbl-body > .sf-tbl-row.picked,
 .sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):hover {
-	background-color: var(
-		--sf-sel,
-		light-dark(rgb(from var(--accent) r g b/8%), rgb(from var(--accent) r g b/14%))
-	);
+	background-color: var(--sf-sel, var(--row-cur));
 }
 .sf-table.multi .sf-tbl-body > .sf-tbl-row.picked:not(.dis):active {
 	background-color: light-dark(

@@ -461,7 +461,7 @@
 	opacity: 0.5;
 }
 .sf-col[data-role^='omp.editor'] .sf-editor[data-mode='visual'] .sf-caret {
-	background: var(--warn);
+	background: var(--warn-mark, var(--warn));
 }
 .sf-col[data-role^='omp.editor'] .sf-editor.focused[data-mode='normal'] .sf-caret,
 .sf-col[data-role^='omp.editor'] .sf-editor.focused[data-mode='visual'] .sf-caret {

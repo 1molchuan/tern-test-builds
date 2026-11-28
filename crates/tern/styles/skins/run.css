@@ -148,7 +148,7 @@
 			fill: var(--l2);
 		}
 		&.warn {
-			fill: var(--warn);
+			fill: var(--warn-mark, var(--warn));
 		}
 		&.bad {
 			fill: var(--bad);

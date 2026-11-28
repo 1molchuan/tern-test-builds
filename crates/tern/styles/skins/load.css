@@ -44,7 +44,7 @@
 		border-radius: 1px;
 		background: var(--l2);
 		&[data-level='warn'] > .wg-load-bf {
-			background: var(--warn);
+			background: var(--warn-mark, var(--warn));
 		}
 		&[data-level='bad'] > .wg-load-bf {
 			background: var(--bad);
