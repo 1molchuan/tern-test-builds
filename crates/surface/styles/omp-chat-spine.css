@@ -17,8 +17,8 @@
 /* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Chat width:
    Standard here, .sf-width-wide and .sf-width-full on the regions widen both) */
 .sf-chat-spine {
-	--sp-col: 840px;
-	--sp-measure: 680px;
+	--sp-col: 920px;
+	--sp-measure: 760px;
 	/* omp's Markdown hues stay out of the prose (code syntax, diff signs, status tones only) */
 	--omp-mdHeading: var(--t1);
 	--omp-mdListBullet: var(--t3);
@@ -26,11 +26,11 @@
 }
 .sf-chat-spine.sf-width-wide {
 	--sp-col: 1240px;
-	--sp-measure: 820px;
+	--sp-measure: 1080px;
 }
 .sf-chat-spine.sf-width-full {
 	--sp-col: 100%;
-	--sp-measure: 760px;
+	--sp-measure: none;
 }
 .sf-chat-spine.sf-main {
 	--sp-node: var(--tv-bg, var(--panel));
@@ -297,7 +297,7 @@
 	animation: sf-pulse 1.6s var(--ease) infinite;
 }
 
-/* ---------- prose: Geist 14/20 on a 680px measure */
+/* ---------- prose: Geist 14/20 on a 760px measure */
 .sf-chat-spine.sf-main .sf-md {
 	gap: 10px;
 }

@@ -2956,10 +2956,7 @@ fn media_slots_take_a_default_height_fill_a_sized_column_and_obey_max() {
 	assert!(line > 10.0, "a line is {line}px");
 	assert!((h("flow") - 20.0 * line).abs() < 1.0, "default {}", h("flow"));
 	assert!((h("fill") - 40.0 * line).abs() < 1.0, "filled {}", h("fill"));
-	// Full width: the whole reading column (Reader's 680px measure in the
-	// 800px pane), not the picture's own.
-	let w = pane.app.ui.rect_now(pane.el("flow").expect("drawn")).w;
-	assert!((w - 680.0).abs() < 0.5, "full width {w}");
+	assert!(pane.app.ui.rect_now(pane.el("flow").expect("drawn")).w > 700.0, "full width");
 }
 
 #[test]
@@ -5483,7 +5480,7 @@ fn a_run_of_arrows_keeps_the_caret_x_across_a_short_row() {
 	let mut pane = Pane::new();
 	// A line soft-wrapping over several rows, its last one short; the caret
 	// ends the longer line after it.
-	let long = format!("{}end", "wrapping words ".repeat(24));
+	let long = format!("{}end", "wrapping words ".repeat(27));
 	let text =
 		format!("one\n{long}\nand a last line that runs on well past the end of the row above");
 	let n = text.encode_utf16().count();

@@ -2,10 +2,10 @@
    conversation to read. Every rule is scoped to .sf-chat-reader, the class
    the view puts on the regions, and restyles the DOM the omp-*.css role
    sheets draw. Design reference: research/explorations/omp-chat/2-reader.html.
-   Prose, code and tables in Geist on a 680px measure (--rd-measure) centered in the pane,
+   Prose, code and tables in Geist on an 880px measure (--rd-measure) centered in the pane,
    blocks 20px apart; the user's turn a right-hand bubble; tools, thoughts and reads as quiet
    rows (no rings) with source cards and file pills; code as a headed card;
-   the composer a glass card on the same column (--rd-composer) with its toolbar under the text and the
+   the composer a 736px glass card (--rd-composer) with its toolbar under the text and the
    status line a quiet mono footer under it. */
 
 /* ---------- hairlines of what sits in the page (fences, runs, wells, cards, pills, the composer):
@@ -16,10 +16,11 @@
 }
 
 /* ---------- widths (Tern's Chat width): --rd-measure is the transcript's reading column;
-   --rd-composer the composer's glass, on the same column as the prose and the user bubble */
+   --rd-composer the composer's glass, 144px inside the measure so the text runs wider than the
+   box it's typed in (the dock's rows keep 8px inside that) */
 .sf-chat-reader {
-	--rd-measure: 680px;
-	--rd-composer: var(--rd-measure);
+	--rd-measure: 880px;
+	--rd-composer: calc(var(--rd-measure) - 144px);
 	/* omp's terminal Markdown palette never colors Geist prose: headings, bullets and inline code are ink
 	   (omp hues stay for code syntax, diff signs and status tones) */
 	--omp-mdHeading: var(--t1);
@@ -27,19 +28,11 @@
 	--omp-mdCode: var(--t1);
 }
 .sf-chat-reader.sf-width-wide {
-	--rd-measure: 820px;
+	--rd-measure: 1000px;
 }
-/* full: code and tables take the column; prose stays capped at 760 */
 .sf-chat-reader.sf-width-full {
 	--rd-measure: 100%;
-	--rd-composer: min(100%, 760px);
-}
-.sf-chat-reader.sf-width-full
-	[data-role^='omp.assistant']
-	> .sf-md
-	.md
-	:is(p, ul, ol, h1, h2, h3, h4, blockquote) {
-	max-width: 760px;
+	--rd-composer: max(calc(100% - 144px), 736px);
 }
 
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
