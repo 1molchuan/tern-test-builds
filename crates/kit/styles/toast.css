@@ -3,13 +3,9 @@
 	&.info .ico {
 		color: var(--accent);
 	}
+	/* the level colors the icon only; the glass edge stays neutral */
 	&.err .ico {
 		color: var(--bad);
-	}
-	&.err {
-		box-shadow:
-			0 0 0 1px light-dark(rgb(from var(--bad) r g b/35%), rgb(from var(--bad) r g b/40%)),
-			0 18px 40px -14px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6));
 	}
 }
 /* sized to its text: one 40px line while the title and its detail fit side by side, to 560px or the
@@ -34,7 +30,7 @@
 		left: 12px;
 		top: 12px;
 	}
-	.mono {
+	.toast-sub {
 		flex: 0 1000 auto;
 		min-width: 0;
 		max-width: 520px;
@@ -52,23 +48,21 @@
 	   a hair narrower than its text wraps its last word */
 	&:has(> .toast-act) {
 		flex-wrap: nowrap;
-		.mono {
+		.toast-sub {
 			flex: 1 1 0;
 		}
 	}
 	/* replacing a toast still up (toast.rs show): it changes in place */
-	&.swap {
+	&.swap:not(.closing) {
 		animation: none;
 	}
-	/* toast_click: the whole toast is the target; its rim firms at once under the pointer and
-	   eases back */
+	/* toast_click: the whole toast is the target; it lifts at once under the pointer and eases
+	   back */
 	&.click {
 		transition: box-shadow 0.15s var(--ease);
 		&:hover {
 			transition: box-shadow 0s;
-			box-shadow:
-				0 0 0 1px var(--l3),
-				0 18px 40px -14px rgba(0, 0, 0, 0.3);
+			box-shadow: var(--pop-shadow-busy);
 		}
 	}
 	/* toast_action: one action button (Undo ⌘Z) */
@@ -82,10 +76,10 @@
 		border: 0;
 		border-radius: 8px;
 		background: var(--l1);
-		color: var(--accent);
+		color: var(--accent-ink);
 		font: inherit;
-		font-size: 12.5px;
-		font-weight: 600;
+		font-size: var(--fs-meta);
+		font-weight: 500;
 		transition:
 			background 0.15s var(--ease),
 			transform 0.3s var(--out);
@@ -108,7 +102,7 @@
 		}
 		kbd {
 			font: inherit;
-			font-size: 11.5px;
+			font-size: var(--fs-cap);
 			font-weight: 500;
 			color: var(--t3);
 		}
@@ -131,15 +125,14 @@
 		> span {
 			grid-column: 2;
 		}
-		> span:not(.mono) {
+		> span:not(.toast-sub) {
 			font-weight: 500;
 			text-wrap: balance;
 		}
-		.mono {
+		.toast-sub {
 			max-width: none;
 			overflow: visible;
 			white-space: normal;
-			font-family: inherit;
 			font-size: 13px;
 			line-height: 18px;
 			color: var(--t2);
@@ -150,4 +143,10 @@
 			margin: 6px 0 0;
 		}
 	}
+}
+/* held while a modal sheet too tall to clear covers where it would land (toast.rs clear_sheet): it
+   shows, with its arrival, once the sheet leaves */
+.toast.held:not(.closing) {
+	visibility: hidden;
+	animation: none;
 }

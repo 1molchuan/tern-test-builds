@@ -196,34 +196,23 @@ pub struct PopoverHandle {
 }
 
 impl PopoverHandle {
-	/// Removes the overlay and restores its opener when focus remains inside.
+	/// Closes the overlay (no-op once closed or leaving): off the Escape
+	/// stack and the light dismissal at once, drawn (inert) for the exit its
+	/// stylesheet gives it ([`crate::motion::leave`], `--leave`), then
+	/// removed; removed at once without one. Focus still inside goes back
+	/// to its opener.
 	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
-		if !ui.contains(self.layer) {
+		if !ui.contains(self.layer) || crate::motion::leaving(ui, self.root) {
 			return;
 		}
 		let inside = self.holds_focus(ui);
 		ui.end_light_dismiss(self.root);
 		unregister_layer(ui, self.layer);
-		ui.remove(self.layer);
-		if inside && let Some(node) = self.restore.filter(|&node| ui.contains(node)) {
-			ui.focus(node);
-		}
-	}
-
-	/// Closes the overlay as [`PopoverHandle::close`] does, but one its
-	/// stylesheet gives an exit leaves with it ([`crate::motion::leave`]):
-	/// closed for the app at once, removed when the exit ends.
-	pub fn dismiss<A: HasUi>(self, ui: &mut Ui<A>) {
-		if !ui.contains(self.layer) || crate::motion::exit(ui, self.root).is_none() {
-			self.close(ui);
-			return;
-		}
-		let inside = self.holds_focus(ui);
-		ui.end_light_dismiss(self.root);
-		unregister_layer(ui, self.layer);
-		ui.set_attr(self.layer, "inert", true);
 		let layer = self.layer;
-		crate::motion::leave(ui, self.root, move |ui| {
+		if crate::motion::exit(ui, self.root).is_some() {
+			ui.set_attr(layer, "inert", true);
+		}
+		crate::motion::leave_prepared(ui, self.root, move |ui| {
 			if ui.contains(layer) {
 				ui.remove(layer);
 			}
@@ -344,15 +333,16 @@ impl<A: HasUi> Popover<A> {
 			.then(|| ui.focused())
 			.flatten();
 		let handle = PopoverHandle { root, layer, restore, prefer: self.prefer };
+		crate::motion::prepare_leave(ui, root);
 		if let Some(content) = self.content {
 			content(ui, root);
 		}
 		handle.reposition(ui, self.anchor);
 		let close: Callback<A> = Rc::new(move |app: &mut A| {
-			if !app.ui().contains(layer) {
+			if !app.ui().contains(layer) || crate::motion::leaving(app.ui(), root) {
 				return;
 			}
-			handle.dismiss(app.ui());
+			handle.close(app.ui());
 			if let Some(callback) = &self.on_close {
 				callback(app);
 			}

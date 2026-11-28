@@ -1,42 +1,90 @@
 //! Exits the stylesheet gives: a surface whose `--leave` is a time stays
 //! drawn that long once it closes, marked `.closing` (its exit animation's
 //! cue) and `inert` (hits pass through it, keys and assistive tech leave
-//! it), before whatever closed it takes it away. Without `--leave`, or
-//! under reduced motion, it goes at once.
+//! it), before whatever closed it takes it away. Without `--leave` it goes
+//! at once. Under reduced motion a surface with an exit still leaves, over
+//! [`REDUCED_FADE_MS`] (the stylesheet's reduced `.closing` is a plain
+//! fade): fewer and gentler, never a one-frame vanish.
 //!
 //! ```css
-//! .sheet { --leave: 240ms; }
+//! .sheet { --leave: var(--leave-sheet); }
 //! .sheet.closing { animation: sheetOut var(--leave) linear both; }
 //! ```
 //!
-//! Menus, popovers and the palette close through [`leave`]; an app's own
-//! surfaces call it where they hide or remove themselves, and [`stay`]
-//! where they open.
+//! Kit menus, popovers, dialogs, select lists and the palette close through
+//! [`leave`]; an app's own surfaces call it where they hide or remove
+//! themselves, and [`stay`] where they open. Code generic over `A: 'static`
+//! (a handle's `close`) leaves with [`leave_prepared`], once whoever mounted
+//! the surface (knowing `A: HasUi`) called [`prepare_leave`] on it.
 
-use stencil_ui::{HasUi, NodeId, TimerId, Ui};
+use stencil_ui::{Document, HasUi, NodeId, TimerId, Ui};
+
+use super::REDUCED_FADE_MS;
 
 /// The wait of a node leaving.
 struct Leaving(TimerId);
 
-/// How long `node`'s exit lasts (ms): its `--leave`; `None` without one or
-/// under reduced motion.
-pub fn exit<A>(ui: &Ui<A>, node: NodeId) -> Option<f64> {
-	if ui.reduced_motion || !ui.contains(node) {
+/// How a timer reaches the document from the app ([`prepare_leave`]).
+struct Reach<A: 'static>(fn(&mut A) -> &mut Ui<A>);
+
+/// How long `node`'s exit lasts (ms): its `--leave` ([`REDUCED_FADE_MS`]
+/// under reduced motion); `None` without one.
+pub fn exit(doc: &Document, node: NodeId) -> Option<f64> {
+	if !doc.contains(node) {
 		return None;
 	}
-	let value = ui.node(node).style().computed.var_value("--leave")?;
+	let value = doc.node(node).style().computed.var_value("--leave")?;
 	let value = value.trim();
 	let ms = match value.strip_suffix("ms") {
 		Some(ms) => ms.trim().parse().ok()?,
 		None => value.strip_suffix('s')?.trim().parse::<f64>().ok()? * 1000.0,
 	};
-	(ms > 0.0).then_some(ms)
+	if ms <= 0.0 {
+		return None;
+	}
+	Some(if doc.reduced_motion {
+		REDUCED_FADE_MS
+	} else {
+		ms
+	})
 }
 
 /// Closes `node` with its exit ([`exit`]), then `done` takes it away (hides
 /// or removes it); `done` runs at once without one. Focus in `node` leaves
 /// it. Leaving again restarts the wait; [`stay`] cancels it.
 pub fn leave<A: HasUi>(ui: &mut Ui<A>, node: NodeId, done: impl FnOnce(&mut Ui<A>) + 'static) {
+	start(ui, node, A::ui, done);
+}
+
+/// Lets [`leave_prepared`] give `node` its exit from code that knows only
+/// `A: 'static`. Kit menus, popovers, dialogs and select lists call it as
+/// they mount.
+pub fn prepare_leave<A: HasUi>(ui: &mut Ui<A>, node: NodeId) {
+	ui.set_state(node, Reach::<A>(A::ui));
+}
+
+/// [`leave`] for a node [`prepare_leave`] prepared; `done` runs at once
+/// for one it did not.
+pub fn leave_prepared<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	done: impl FnOnce(&mut Ui<A>) + 'static,
+) {
+	if let Some(reach) = ui.state::<Reach<A>>(node).map(|r| r.0) {
+		start(ui, node, reach, done);
+	} else {
+		stay(ui, node);
+		done(ui);
+	}
+}
+
+/// [`leave`], the timer reaching the document through `reach`.
+fn start<A: 'static>(
+	ui: &mut Ui<A>,
+	node: NodeId,
+	reach: fn(&mut A) -> &mut Ui<A>,
+	done: impl FnOnce(&mut Ui<A>) + 'static,
+) {
 	stay(ui, node);
 	let Some(ms) = exit(ui, node) else {
 		done(ui);
@@ -51,7 +99,7 @@ pub fn leave<A: HasUi>(ui: &mut Ui<A>, node: NodeId, done: impl FnOnce(&mut Ui<A
 	ui.add_class(node, "closing");
 	ui.set_attr(node, "inert", true);
 	let timer = ui.after(ms, move |app: &mut A| {
-		let ui = app.ui();
+		let ui = reach(app);
 		if ui.take_state::<Leaving>(node).is_some() {
 			ui.remove_class(node, "closing");
 			ui.remove_attr(node, "inert");
@@ -72,15 +120,15 @@ pub fn stay<A>(ui: &mut Ui<A>, node: NodeId) {
 }
 
 /// Whether `node` is leaving ([`leave`]).
-pub fn leaving<A>(ui: &Ui<A>, node: NodeId) -> bool {
-	ui.state::<Leaving>(node).is_some()
+pub fn leaving(doc: &Document, node: NodeId) -> bool {
+	doc.state::<Leaving>(node).is_some()
 }
 
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{HasUi, Tag, Ui};
 
-	use super::{leave, leaving, stay};
+	use super::{leave, leave_prepared, leaving, prepare_leave, stay};
 
 	struct App {
 		ui: Ui<Self>,
@@ -135,20 +183,40 @@ mod tests {
 		assert!(app.ui.contains(sheet), "the cancelled exit takes nothing away");
 	}
 
-	/// Without an exit, or under reduced motion, the node goes at once.
+	/// Without an exit the node goes at once.
 	#[test]
-	fn no_exit_or_reduced_motion_goes_at_once() {
+	fn no_exit_goes_at_once() {
 		let (mut app, sheet) = app("0s");
-		leave(&mut app.ui, sheet, move |ui| ui.remove(sheet));
-		assert!(!app.ui.contains(sheet));
-		let (mut app, sheet) = app_reduced();
 		leave(&mut app.ui, sheet, move |ui| ui.remove(sheet));
 		assert!(!app.ui.contains(sheet));
 	}
 
-	fn app_reduced() -> (App, stencil_ui::NodeId) {
-		let (mut app, sheet) = app("200ms");
+	/// Under reduced motion an exit is a short fade, not a vanish.
+	#[test]
+	fn reduced_motion_leaves_over_a_short_fade() {
+		let (mut app, sheet) = app("400ms");
 		app.ui.reduced_motion = true;
-		(app, sheet)
+		leave(&mut app.ui, sheet, move |ui| ui.remove(sheet));
+		assert!(app.ui.contains(sheet) && app.ui.has_class(sheet, "closing"));
+		at(&mut app, 160.0);
+		assert!(!app.ui.contains(sheet), "gone after the 150ms fade");
+	}
+
+	/// Generic code leaves a prepared node with its exit, an unprepared one
+	/// at once.
+	#[test]
+	fn prepared_nodes_leave_from_generic_code() {
+		fn close<A: 'static>(ui: &mut Ui<A>, node: stencil_ui::NodeId) {
+			leave_prepared(ui, node, move |ui| ui.remove(node));
+		}
+		let (mut app, sheet) = app("200ms");
+		close(&mut app.ui, sheet);
+		assert!(!app.ui.contains(sheet), "not prepared: at once");
+		let (mut app, sheet) = self::app("200ms");
+		prepare_leave(&mut app.ui, sheet);
+		close(&mut app.ui, sheet);
+		assert!(app.ui.contains(sheet) && leaving(&app.ui, sheet));
+		at(&mut app, 210.0);
+		assert!(!app.ui.contains(sheet));
 	}
 }

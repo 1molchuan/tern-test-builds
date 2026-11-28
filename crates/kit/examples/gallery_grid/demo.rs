@@ -292,6 +292,7 @@ pub fn run(gpu: &gfx::Gpu, out: &Path) {
 			assert!(errors.is_empty(), "{errors:?}");
 			#[expect(clippy::cast_precision_loss, reason = "small viewport sizes")]
 			app.ui.set_viewport(SIZE.0 as f32, SIZE.1 as f32, SCALE);
+			crate::restyle(&mut app.ui);
 			theme.apply(&mut app.ui);
 			build(&mut app, shot);
 			let path = out.join(format!("kit-gallery-{name}-{}.png", theme.name()));

@@ -5,7 +5,7 @@ use std::{marker::PhantomData, rc::Rc};
 use stencil_icons::AnyIcon;
 use stencil_textbuf::fuzzy::{self, Match};
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, Modifiers, NodeId, ScrollBlock, Tag, Ui,
+	Component, Event, EventKind, Handle, HasUi, Items, Key, Modifiers, NodeId, ScrollBlock, Tag, Ui,
 };
 
 use super::Kbd;
@@ -94,6 +94,19 @@ pub fn render_listbox_row<A: 'static>(
 	hits: &[usize],
 	style: &ListboxRowStyle<'_>,
 ) -> ListboxRowNodes {
+	let nodes = build_listbox_row(ui, row, hits, style);
+	ui.append(parent, nodes.root);
+	nodes
+}
+
+/// Builds one accessible option, detached ([`render_listbox_row`] appends
+/// it; a virtual list's engine places it).
+fn build_listbox_row<A: 'static>(
+	ui: &mut Ui<A>,
+	row: &ListboxRow,
+	hits: &[usize],
+	style: &ListboxRowStyle<'_>,
+) -> ListboxRowNodes {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, "ck-item");
 	if !style.class.is_empty() {
@@ -140,7 +153,6 @@ pub fn render_listbox_row<A: 'static>(
 		ui.append_text(check, "✓");
 		ui.append(node, check);
 	}
-	ui.append(parent, node);
 	ListboxRowNodes { root: node, lead, label, detail }
 }
 
@@ -242,6 +254,8 @@ type Slot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId)>;
 type RowSlot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, usize)>;
 /// Group decoration mounted after the group heading's text.
 pub type ListboxGroupSlot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
+/// Decorates an option as it mounts, with the app: its node and source row.
+pub type ListboxDecorate<A> = Rc<dyn Fn(&mut A, NodeId, usize)>;
 
 /// A reusable listbox. Attach an external input with [`Listbox::field`] or
 /// drive its handle.
@@ -254,11 +268,14 @@ pub struct Listbox<A: 'static> {
 	field:             Option<NodeId>,
 	row_slot:          Option<RowSlot<A>>,
 	group_slot:        Option<ListboxGroupSlot<A>>,
+	decorate:          Option<ListboxDecorate<A>>,
 	input:             Option<NodeId>,
 	keep_focus:        bool,
 	class:             String,
 	row_class:         String,
 	initial_selection: bool,
+	fade_edges:        bool,
+	virtual_rows:      bool,
 }
 
 impl<A: 'static> Default for Listbox<A> {
@@ -272,11 +289,14 @@ impl<A: 'static> Default for Listbox<A> {
 			field:             None,
 			row_slot:          None,
 			group_slot:        None,
+			decorate:          None,
 			input:             None,
 			keep_focus:        false,
 			class:             String::new(),
 			row_class:         String::new(),
 			initial_selection: true,
+			fade_edges:        false,
+			virtual_rows:      false,
 		}
 	}
 }
@@ -361,6 +381,14 @@ impl<A: 'static> Listbox<A> {
 		self
 	}
 
+	/// Fades the list's top and bottom edges (`.kit-scroll-fade`), for a
+	/// list whose rows scroll under chrome or a floating bar.
+	#[must_use]
+	pub const fn fade_edges(mut self) -> Self {
+		self.fade_edges = true;
+		self
+	}
+
 	/// Adds a class to every option.
 	#[must_use]
 	pub fn row_class(mut self, class: impl Into<String>) -> Self {
@@ -374,13 +402,56 @@ impl<A: 'static> Listbox<A> {
 		self.initial_selection = selected;
 		self
 	}
+
+	/// Mounts only the options and headings near the list's scrollport (the
+	/// list root is the engine's virtual container and scrolls itself): a
+	/// long list opens and refilters at the cost of what shows, not of every
+	/// match. Options mount on the next [`stencil_ui::settle_items`] (each
+	/// frame's callbacks; [`PaletteHandle`](super::PaletteHandle) settles at
+	/// once); the highlighted one stays mounted wherever it is.
+	#[must_use]
+	pub const fn virtual_rows(mut self) -> Self {
+		self.virtual_rows = true;
+		self
+	}
+
+	/// Decorates each option with the app as it mounts (`node`, source row).
+	/// Virtual lists only ([`Self::virtual_rows`]): an eager list mounts its
+	/// options while filtering, without the app.
+	#[must_use]
+	pub fn decorate(mut self, f: impl Fn(&mut A, NodeId, usize) + 'static) -> Self {
+		self.decorate = Some(Rc::new(f));
+		self
+	}
 }
+
+/// One entry of a listbox's displayed sequence (a virtual list's item).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+	/// The heading of group `groups[i]`.
+	Head(usize),
+	/// The option at display position `i`.
+	Row(usize),
+}
+
+/// What a virtual list estimates a heading and an option at (CSS px) until
+/// it has laid one out.
+const ESTIMATE: [f32; 2] = [32.0, 36.0];
 
 struct State<A: 'static> {
 	rows:              Rc<Vec<ListboxRow>>,
+	/// Each displayed option's source row, by position.
 	shown:             Vec<usize>,
-	nodes:             Vec<NodeId>,
-	groups:            Vec<(String, NodeId)>,
+	/// Each displayed option's matched characters.
+	hits:              Vec<Vec<usize>>,
+	/// Headings and options in display order.
+	entries:           Vec<Entry>,
+	/// Each displayed option's entry.
+	entry_of:          Vec<usize>,
+	/// Each displayed option's element while mounted.
+	nodes:             Vec<Option<NodeId>>,
+	/// Each group's label and heading element while mounted.
+	groups:            Vec<(String, Option<NodeId>)>,
 	selected:          Option<usize>,
 	matcher:           Option<ListboxMatcher>,
 	activate:          Option<OnActivate<A>>,
@@ -388,9 +459,50 @@ struct State<A: 'static> {
 	empty:             Option<Slot<A>>,
 	row_slot:          Option<RowSlot<A>>,
 	group_slot:        Option<ListboxGroupSlot<A>>,
+	decorate:          Option<ListboxDecorate<A>>,
 	keep_focus:        bool,
 	row_class:         String,
 	initial_selection: bool,
+	virtual_rows:      bool,
+	/// The window px a virtual list last laid out a heading and an option
+	/// at: what entries it has not shown yet are estimated at.
+	extents:           [Option<f32>; 2],
+}
+
+/// Distinct keys of a virtual list's entries, so an entry listed again
+/// keeps its measured extent: a heading by its label, an option by what it
+/// shows.
+fn entry_keys(
+	rows: &[ListboxRow],
+	shown: &[usize],
+	groups: &[(String, Option<NodeId>)],
+	entries: &[Entry],
+) -> Vec<u64> {
+	let mut seen = stencil_hash::HashSet::<u64>::default();
+	entries
+		.iter()
+		.map(|entry| {
+			let mut key = match *entry {
+				Entry::Head(g) => stencil_hash::hash((0u8, &groups[g].0)),
+				Entry::Row(p) => {
+					let row = &rows[shown[p]];
+					stencil_hash::hash((
+						1u8,
+						&row.group,
+						&row.label,
+						&row.detail,
+						&row.keys,
+						row.danger,
+						row.selected,
+					))
+				},
+			};
+			while !seen.insert(key) {
+				key = key.wrapping_add(0x9e37_79b9_7f4a_7c15);
+			}
+			key
+		})
+		.collect()
 }
 
 /// Handle to a mounted listbox and its per-node state.
@@ -434,66 +546,85 @@ impl<A: HasUi> ListboxHandle<A> {
 		};
 		matches.retain(|(i, _)| *i < s.rows.len());
 		let rows = Rc::clone(&s.rows);
-		let (empty, row_slot, group_slot, keep, row_class, selected) = (
-			s.empty.clone(),
-			s.row_slot.clone(),
-			s.group_slot.clone(),
-			s.keep_focus,
-			s.row_class.clone(),
-			if matches.is_empty() {
-				None
-			} else {
-				s.selected
-					.map(|i| i.min(matches.len() - 1))
-					.or(if s.initial_selection { Some(0) } else { None })
-			},
-		);
-		ui.clear_children(self.root);
-		let mut nodes = Vec::new();
-		let mut groups = Vec::new();
-		let mut group = String::new();
-		for (position, (index, m)) in matches.iter().enumerate() {
+		let (empty, virtual_rows) = (s.empty.clone(), s.virtual_rows);
+		let selected = if matches.is_empty() {
+			None
+		} else {
+			s.selected
+				.map(|i| i.min(matches.len() - 1))
+				.or(if s.initial_selection { Some(0) } else { None })
+		};
+		// Headings and options in display order: a heading leads each run of
+		// a nonempty group.
+		let mut entries = Vec::with_capacity(matches.len() + 8);
+		let mut entry_of = Vec::with_capacity(matches.len());
+		let mut groups: Vec<(String, Option<NodeId>)> = Vec::new();
+		let mut group = "";
+		for (position, (index, _)) in matches.iter().enumerate() {
 			let row = &rows[*index];
 			if row.group != group {
-				group.clone_from(&row.group);
+				group = &row.group;
 				if !group.is_empty() {
-					let head = ui.create(Tag::Div);
-					ui.add_class(head, "ck-group");
-					ui.append_text(head, &group);
-					ui.append(self.root, head);
-					if let Some(slot) = &group_slot {
-						slot(ui, head, &group);
-					}
-					groups.push((group.clone(), head));
+					entries.push(Entry::Head(groups.len()));
+					groups.push((row.group.clone(), None));
 				}
 			}
-			let style = ListboxRowStyle {
-				class: &row_class,
-				active: selected == Some(position),
-				..ListboxRowStyle::default()
-			};
-			let node =
-				render_listbox_row(ui, self.root, row, row.marks.as_deref().unwrap_or(&m.hits), &style)
-					.root;
-			ui.set_attr(node, "id", format!("listbox-{:?}-option-{index}", self.root));
-			if let Some(slot) = &row_slot {
-				slot(ui, node, *index);
-			}
-			if keep {
-				ui.on(node, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
-			}
-			let handle = self;
-			ui.on(node, EventKind::PointerMove, move |app: &mut A, _| {
-				handle.select(app, Some(position), ListboxReveal::None);
-			});
-			ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-				ev.stop();
-				handle.select(app, Some(position), ListboxReveal::None);
-				handle.activate(app, &Activation { mods: ev.mods, via: ActivationVia::Pointer });
-			});
-			nodes.push(node);
+			entry_of.push(entries.len());
+			entries.push(Entry::Row(position));
 		}
-		if nodes.is_empty() {
+		let shown: Vec<usize> = matches.iter().map(|(i, _)| *i).collect();
+		let hits = matches.into_iter().map(|(_, m)| m.hits).collect();
+		let positions = shown.len();
+		let count = entries.len();
+		let pinned = selected.map(|p| entry_of[p]);
+		if virtual_rows {
+			self.remember_extents(ui);
+			// The mounted entries go; the new ones mount afresh.
+			ui.set_mounted_items(self.root, 0, &[]);
+		}
+		ui.clear_children(self.root);
+		let keyed = virtual_rows && count > 0;
+		let keys = if keyed {
+			entry_keys(&rows, &shown, &groups, &entries)
+		} else {
+			Vec::new()
+		};
+		let estimates: Vec<f32> = if keyed {
+			let zoom = ui.zoom_of(self.root);
+			let extents = ui
+				.state::<State<A>>(self.root)
+				.map_or([None; 2], |s| s.extents);
+			let px = [0, 1].map(|k| extents[k].unwrap_or_else(|| zoom.window(ESTIMATE[k])));
+			entries
+				.iter()
+				.map(|e| px[usize::from(matches!(e, Entry::Row(_)))])
+				.collect()
+		} else {
+			Vec::new()
+		};
+		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+			s.shown = shown;
+			s.hits = hits;
+			s.entries = entries;
+			s.entry_of = entry_of;
+			s.nodes = vec![None; positions];
+			s.groups = groups;
+			s.selected = selected;
+		}
+		if keyed {
+			ui.sync_items(self.root, keys.iter().map(|&key| (key, 0)), |i, _| estimates[i]);
+			ui.pin_item(self.root, pinned);
+		} else if virtual_rows {
+			if ui.items_revision(self.root).is_some() {
+				ui.clear_items(self.root);
+			}
+		} else {
+			for entry in 0..count {
+				let node = self.build(ui, entry);
+				ui.append(self.root, node);
+			}
+		}
+		if positions == 0 {
 			if let Some(empty) = empty {
 				empty(ui, self.root);
 			} else {
@@ -503,14 +634,118 @@ impl<A: HasUi> ListboxHandle<A> {
 				ui.append(self.root, el);
 			}
 		}
-		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
-			s.shown = matches.into_iter().map(|(i, _)| i).collect();
-			s.nodes = nodes;
-			s.groups = groups;
-			s.selected = selected;
-		}
 		self.sync_active(ui);
 		ui.clamp_scroll(self.root);
+	}
+
+	/// Builds entry `entry`'s element (detached), its option selected or not,
+	/// and records it.
+	fn build(self, ui: &mut Ui<A>, entry: usize) -> NodeId {
+		let Some(s) = ui.state::<State<A>>(self.root) else {
+			return ui.create(Tag::Div);
+		};
+		match s.entries.get(entry).copied() {
+			Some(Entry::Head(g)) => {
+				let label = s.groups[g].0.clone();
+				let slot = s.group_slot.clone();
+				let head = ui.create(Tag::Div);
+				ui.add_class(head, "ck-group");
+				ui.append_text(head, &label);
+				if let Some(slot) = slot {
+					slot(ui, head, &label);
+				}
+				if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+					s.groups[g].1 = Some(head);
+				}
+				head
+			},
+			Some(Entry::Row(position)) => {
+				let index = s.shown[position];
+				let rows = Rc::clone(&s.rows);
+				let hits = s.hits[position].clone();
+				let (row_slot, keep, row_class, active) = (
+					s.row_slot.clone(),
+					s.keep_focus,
+					s.row_class.clone(),
+					s.selected == Some(position),
+				);
+				let row = &rows[index];
+				let style = ListboxRowStyle { class: &row_class, active, ..ListboxRowStyle::default() };
+				let node =
+					build_listbox_row(ui, row, row.marks.as_deref().unwrap_or(&hits), &style).root;
+				ui.set_attr(node, "id", format!("listbox-{:?}-option-{index}", self.root));
+				if let Some(slot) = &row_slot {
+					slot(ui, node, index);
+				}
+				if keep {
+					ui.on(node, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
+				}
+				let handle = self;
+				ui.on(node, EventKind::PointerMove, move |app: &mut A, _| {
+					handle.select(app, Some(position), ListboxReveal::None);
+				});
+				ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+					ev.stop();
+					handle.select(app, Some(position), ListboxReveal::None);
+					handle.activate(app, &Activation { mods: ev.mods, via: ActivationVia::Pointer });
+				});
+				if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+					s.nodes[position] = Some(node);
+				}
+				node
+			},
+			None => ui.create(Tag::Div),
+		}
+	}
+
+	/// Mounts a virtual list's entry `entry`, decorating an option with the
+	/// app ([`Listbox::decorate`]).
+	fn mount_entry(self, app: &mut A, entry: usize) -> NodeId {
+		let node = self.build(app.ui(), entry);
+		let decorate =
+			app.ui()
+				.state::<State<A>>(self.root)
+				.and_then(|s| match s.entries.get(entry) {
+					Some(&Entry::Row(position)) => Some((s.decorate.clone()?, s.shown[position])),
+					_ => None,
+				});
+		if let Some((decorate, index)) = decorate {
+			decorate(app, node, index);
+		}
+		node
+	}
+
+	/// Releases a virtual list's entry `entry`, element `node`.
+	fn unmount_entry(self, ui: &mut Ui<A>, entry: usize, node: NodeId) {
+		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+			match s.entries.get(entry).copied() {
+				Some(Entry::Row(p)) if s.nodes[p] == Some(node) => s.nodes[p] = None,
+				Some(Entry::Head(g)) if s.groups[g].1 == Some(node) => s.groups[g].1 = None,
+				_ => {},
+			}
+		}
+		ui.remove(node);
+	}
+
+	/// Keeps the extents a virtual list laid its mounted heading and option
+	/// out at, for the entries it lists next.
+	fn remember_extents(self, ui: &mut Ui<A>) {
+		let Some(s) = ui.state::<State<A>>(self.root) else {
+			return;
+		};
+		let mut extents = s.extents;
+		for i in ui.mounted_items(self.root) {
+			let Some(entry) = s.entries.get(i) else {
+				continue;
+			};
+			let extent = ui.item_extent(self.root, i);
+			if extent.epoch != 0 {
+				extents[usize::from(matches!(entry, Entry::Row(_)))] = Some(extent.px);
+			}
+		}
+		if let Some(s) = ui.state_mut::<State<A>>(self.root) {
+			s.extents = extents;
+		}
 	}
 
 	/// Clears the highlight before a fresh filtering operation.
@@ -526,21 +761,27 @@ impl<A: HasUi> ListboxHandle<A> {
 		ui.state::<State<A>>(self.root).and_then(|s| s.selected)
 	}
 
-	/// Returns each visible source index and its mounted option node.
+	/// Returns each displayed source index whose option is mounted, and its
+	/// node (a virtual list mounts those near its scrollport and the
+	/// highlighted one).
 	pub fn shown_nodes(self, ui: &Ui<A>) -> Vec<(usize, NodeId)> {
 		ui.state::<State<A>>(self.root).map_or_else(Vec::new, |s| {
 			s.shown
 				.iter()
-				.copied()
-				.zip(s.nodes.iter().copied())
+				.zip(&s.nodes)
+				.filter_map(|(&index, node)| Some((index, (*node)?)))
 				.collect()
 		})
 	}
 
-	/// Returns each rendered group label and its heading node.
+	/// Returns each mounted group label and its heading node.
 	pub fn group_nodes(self, ui: &Ui<A>) -> Vec<(String, NodeId)> {
-		ui.state::<State<A>>(self.root)
-			.map_or_else(Vec::new, |s| s.groups.clone())
+		ui.state::<State<A>>(self.root).map_or_else(Vec::new, |s| {
+			s.groups
+				.iter()
+				.filter_map(|(label, node)| Some((label.clone(), (*node)?)))
+				.collect()
+		})
 	}
 
 	/// Returns the highlighted row's original source index.
@@ -575,13 +816,15 @@ impl<A: HasUi> ListboxHandle<A> {
 		let Some(s) = ui.state_mut::<State<A>>(self.root) else {
 			return;
 		};
-		let selected = selected.filter(|&i| i < s.nodes.len());
+		let selected = selected.filter(|&i| i < s.shown.len());
 		let old = std::mem::replace(&mut s.selected, selected);
-		let (old_node, node, index, callback) = (
-			old.and_then(|i| s.nodes.get(i)).copied(),
-			selected.and_then(|i| s.nodes.get(i)).copied(),
+		let (old_node, node, index, callback, entry, virtual_rows) = (
+			old.and_then(|i| s.nodes.get(i).copied().flatten()),
+			selected.and_then(|i| s.nodes.get(i).copied().flatten()),
 			selected.and_then(|i| s.shown.get(i)).copied(),
 			s.select.clone(),
+			selected.and_then(|i| s.entry_of.get(i)).copied(),
+			s.virtual_rows,
 		);
 		if let Some(n) = old_node {
 			ui.remove_class(n, "sel");
@@ -590,8 +833,18 @@ impl<A: HasUi> ListboxHandle<A> {
 		if let Some(n) = node {
 			ui.add_class(n, "sel");
 			ui.set_attr(n, "aria-selected", "true");
-			if reveal == ListboxReveal::Nearest {
+			if reveal == ListboxReveal::Nearest && !virtual_rows {
 				ui.scroll_into_view(n, ScrollBlock::Nearest);
+			}
+		}
+		if virtual_rows {
+			// The highlighted option stays mounted (it is the input's active
+			// descendant) and mounts selected when it was not.
+			ui.pin_item(self.root, entry);
+			if reveal == ListboxReveal::Nearest
+				&& let Some(entry) = entry
+			{
+				ui.reveal_item(self.root, entry, ScrollBlock::Nearest);
 			}
 		}
 		self.sync_active(ui);
@@ -683,27 +936,44 @@ impl<A: HasUi> Component<A> for Listbox<A> {
 			ui.set_attr(input, "aria-controls", id);
 			ui.set_attr(input, "aria-expanded", "true");
 		}
+		ui.toggle_class(root, "kit-scroll-fade", self.fade_edges);
 		if !self.class.is_empty() {
 			ui.add_class(root, &self.class);
 		}
 		ui.append(parent, root);
+		debug_assert!(self.virtual_rows || self.decorate.is_none(), "decorate needs virtual_rows");
+		let virtual_rows = self.virtual_rows;
 		ui.set_state(root, State {
-			rows:              Rc::new(self.rows),
-			shown:             Vec::new(),
-			nodes:             Vec::new(),
-			groups:            Vec::new(),
-			selected:          None,
-			matcher:           self.matcher,
-			activate:          self.on_activate,
-			select:            self.on_select,
-			empty:             self.empty,
-			row_slot:          self.row_slot,
-			group_slot:        self.group_slot,
-			keep_focus:        self.keep_focus,
-			row_class:         self.row_class,
+			rows: Rc::new(self.rows),
+			shown: Vec::new(),
+			hits: Vec::new(),
+			entries: Vec::new(),
+			entry_of: Vec::new(),
+			nodes: Vec::new(),
+			groups: Vec::new(),
+			selected: None,
+			matcher: self.matcher,
+			activate: self.on_activate,
+			select: self.on_select,
+			empty: self.empty,
+			row_slot: self.row_slot,
+			group_slot: self.group_slot,
+			decorate: self.decorate,
+			keep_focus: self.keep_focus,
+			row_class: self.row_class,
 			initial_selection: self.initial_selection,
+			virtual_rows,
+			extents: [None; 2],
 		});
 		let handle = ListboxHandle { root, input, marker: PhantomData };
+		if virtual_rows {
+			ui.set_items(root, Items {
+				mount:   Box::new(move |app: &mut A, entry| handle.mount_entry(app, entry)),
+				unmount: Box::new(move |app: &mut A, entry, node| {
+					handle.unmount_entry(app.ui(), entry, node);
+				}),
+			});
+		}
 		handle.filter(ui, "");
 		if let Some(field) = field {
 			ui.on(field, EventKind::Input, move |app: &mut A, _| {

@@ -111,51 +111,52 @@ type RowSlot<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, usize)>;
 type KeyHandler<A> = Rc<dyn Fn(&mut A, &mut Event) -> bool>;
 /// Updates the footer status node with the visible result count.
 pub type PaletteStatus<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, usize)>;
-/// Decorates a freshly rendered list using application state.
-pub type PaletteAfterRelist<A> = Rc<dyn Fn(&mut A, ListboxHandle<A>)>;
+/// Decorates an option with application state as it mounts: its node and
+/// source row.
+pub type PaletteDecorate<A> = Rc<dyn Fn(&mut A, NodeId, usize)>;
 
 /// Configures a hidden `#pal` layer and its `.cmdk` card.
 pub struct Palette<A: 'static> {
-	source:       Rc<dyn PaletteSource<A>>,
-	placeholder:  String,
-	label:        String,
-	top:          Option<Slot<A>>,
-	lead:         Option<Slot<A>>,
-	foot:         Option<Slot<A>>,
-	empty:        Option<Empty<A>>,
-	row_slot:     Option<RowSlot<A>>,
-	group_slot:   Option<ListboxGroupSlot<A>>,
-	on_key:       Option<KeyHandler<A>>,
-	matcher:      Option<ListboxMatcher>,
-	on_close:     Option<PaletteAction<A>>,
-	status:       Option<PaletteStatus<A>>,
-	on_input:     Option<PaletteAction<A>>,
-	after_relist: Option<PaletteAfterRelist<A>>,
-	row_class:    String,
-	on_dismiss:   Option<PaletteAction<A>>,
+	source:      Rc<dyn PaletteSource<A>>,
+	placeholder: String,
+	label:       String,
+	top:         Option<Slot<A>>,
+	lead:        Option<Slot<A>>,
+	foot:        Option<Slot<A>>,
+	empty:       Option<Empty<A>>,
+	row_slot:    Option<RowSlot<A>>,
+	group_slot:  Option<ListboxGroupSlot<A>>,
+	on_key:      Option<KeyHandler<A>>,
+	matcher:     Option<ListboxMatcher>,
+	on_close:    Option<PaletteAction<A>>,
+	status:      Option<PaletteStatus<A>>,
+	on_input:    Option<PaletteAction<A>>,
+	decorate:    Option<PaletteDecorate<A>>,
+	row_class:   String,
+	on_dismiss:  Option<PaletteAction<A>>,
 }
 
 impl<A: 'static> Palette<A> {
 	/// Creates a palette driven by `source`.
 	pub fn new(source: impl PaletteSource<A>) -> Self {
 		Self {
-			source:       Rc::new(source),
-			placeholder:  String::new(),
-			label:        "Command palette".into(),
-			top:          None,
-			lead:         None,
-			foot:         None,
-			empty:        None,
-			row_slot:     None,
-			group_slot:   None,
-			on_key:       None,
-			matcher:      None,
-			on_close:     None,
-			status:       None,
-			on_input:     None,
-			after_relist: None,
-			row_class:    String::new(),
-			on_dismiss:   None,
+			source:      Rc::new(source),
+			placeholder: String::new(),
+			label:       "Command palette".into(),
+			top:         None,
+			lead:        None,
+			foot:        None,
+			empty:       None,
+			row_slot:    None,
+			group_slot:  None,
+			on_key:      None,
+			matcher:     None,
+			on_close:    None,
+			status:      None,
+			on_input:    None,
+			decorate:    None,
+			row_class:   String::new(),
+			on_dismiss:  None,
 		}
 	}
 
@@ -252,10 +253,12 @@ impl<A: 'static> Palette<A> {
 		self
 	}
 
-	/// Runs after rows are rendered so the app can decorate them.
+	/// Decorates each option with the app as it mounts (`node`, source
+	/// row): the list mounts the options near its scrollport, so this runs
+	/// for those, and for others as they scroll in.
 	#[must_use]
-	pub fn after_relist(mut self, f: impl Fn(&mut A, ListboxHandle<A>) + 'static) -> Self {
-		self.after_relist = Some(Rc::new(f));
+	pub fn decorate(mut self, f: impl Fn(&mut A, NodeId, usize) + 'static) -> Self {
+		self.decorate = Some(Rc::new(f));
 		self
 	}
 
@@ -279,15 +282,14 @@ impl<A: 'static> Palette<A> {
 }
 
 struct State<A: 'static> {
-	source:       Rc<dyn PaletteSource<A>>,
-	actions:      Vec<(PaletteRun<A>, PaletteAfter)>,
-	restore:      Option<NodeId>,
-	list:         ListboxHandle<A>,
-	on_close:     Option<PaletteAction<A>>,
-	on_dismiss:   Option<PaletteAction<A>>,
-	status:       Option<(NodeId, PaletteStatus<A>)>,
-	on_input:     Option<PaletteAction<A>>,
-	after_relist: Option<PaletteAfterRelist<A>>,
+	source:     Rc<dyn PaletteSource<A>>,
+	actions:    Vec<(PaletteRun<A>, PaletteAfter)>,
+	restore:    Option<NodeId>,
+	list:       ListboxHandle<A>,
+	on_close:   Option<PaletteAction<A>>,
+	on_dismiss: Option<PaletteAction<A>>,
+	status:     Option<(NodeId, PaletteStatus<A>)>,
+	on_input:   Option<PaletteAction<A>>,
 }
 
 /// Mounted palette nodes and operations.
@@ -437,15 +439,13 @@ impl<A: HasUi> PaletteHandle<A> {
 		s.actions = actions;
 		let list = s.list;
 		let status = s.status.clone();
-		let after_relist = s.after_relist.clone();
 		list.set_rows(ui, list_rows, &query);
 		if let Some((node, status)) = status {
 			let count = list.len(ui);
 			status(ui, node, count);
 		}
-		if let Some(after_relist) = after_relist {
-			after_relist(app, list);
-		}
+		// The options near the scrollport mount now, not a frame later.
+		stencil_ui::settle_items(app);
 	}
 
 	/// The underlying listbox, for custom navigation or styling.
@@ -489,6 +489,7 @@ impl<A: HasUi> Component<A> for Palette<A> {
 		}
 		let source = self.source.clone();
 		let mut list = Listbox::new(Vec::new())
+			.virtual_rows()
 			.class("ck-list")
 			.row_class(self.row_class)
 			.input(input)
@@ -591,6 +592,9 @@ impl<A: HasUi> Component<A> for Palette<A> {
 		if let Some(slot) = self.group_slot {
 			list = list.group_slot(move |ui, node, group| slot(ui, node, group));
 		}
+		if let Some(decorate) = self.decorate {
+			list = list.decorate(move |app, node, index| decorate(app, node, index));
+		}
 		let list = list.mount(ui, card);
 		ui.set_attr(input, "aria-expanded", "false");
 		ui.remove_attr(input, "aria-activedescendant");
@@ -615,7 +619,6 @@ impl<A: HasUi> Component<A> for Palette<A> {
 			on_dismiss: self.on_dismiss,
 			status,
 			on_input: self.on_input,
-			after_relist: self.after_relist,
 		});
 		let handle = PaletteHandle { root, input, card, foot, marker: PhantomData };
 		ui.on(root, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {

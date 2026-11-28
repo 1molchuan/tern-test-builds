@@ -776,7 +776,7 @@ fn draw_row<A: 'static>(
 	if warning.is_some() {
 		prefs::row_warning(ui, t, |ui, node| append_icon(ui, node, Icon::Warn));
 	}
-	marked(ui, t, r.str("label").unwrap_or(id), terms);
+	marked(ui, t, &sentence_case(r.str("label").unwrap_or(id)), terms);
 	if let Some(w) = warning {
 		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Warning);
 		ui.append_text(h, w);
@@ -928,7 +928,7 @@ fn choice<A: 'static>(
 			options: &opts,
 			segmented: segmented(c.str("style"), &labels),
 			highlight,
-			mono: c.flag("mono"),
+			tabular: c.flag("mono"),
 		},
 		|ui, node, icon| {
 			append_icon(ui, node, match icon {
@@ -1323,9 +1323,13 @@ fn on_click<A: 'static>(
 		"seg" => {
 			if let Some(seg) = ui.parent(el) {
 				for b in ui.children(seg).to_vec() {
+					if ui.has_class(b, "mthumb") {
+						continue;
+					}
 					ui.toggle_class(b, "on", b == el);
 					ui.set_attr(b, "aria-checked", (b == el).to_string());
 				}
+				stencil_kit::slide_thumb(ui, seg);
 			}
 			st.dirty = true;
 			json!({ "ev": "change", "id": id, "item": row, "value": v })
@@ -1601,4 +1605,28 @@ mod tests {
 		let t = terms("them THEME");
 		assert_eq!(matches("Dark theme · Theme", &t), vec![(5, 10), (14, 19)]);
 	}
+}
+
+/// A Title Case label (`Dark Theme`, `Color-Blind Mode`) in sentence case
+/// (`Dark theme`, `Color-blind mode`): every word after the first that is a
+/// capital then lower case letters is lowered; acronyms (`MCP`), camel-case
+/// names (`OpenAI`) and the first word stay. Same length, so search marks
+/// hold.
+fn sentence_case(label: &str) -> String {
+	let mut out = String::with_capacity(label.len());
+	let mut first = true;
+	for (i, word) in label.split_inclusive([' ', '-']).enumerate() {
+		let body = word.trim_end_matches([' ', '-']);
+		let mut chars = body.chars();
+		let titled = chars.next().is_some_and(|c| c.is_ascii_uppercase())
+			&& body.len() > 1
+			&& chars.all(|c| c.is_ascii_lowercase());
+		if i > 0 && !first && titled {
+			out.push_str(&word.to_ascii_lowercase());
+		} else {
+			out.push_str(word);
+		}
+		first = first && body.is_empty();
+	}
+	out
 }

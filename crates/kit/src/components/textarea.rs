@@ -45,8 +45,6 @@ type HistoryCallback<A> = Rc<dyn Fn(&mut A, HistoryDirection, &str) -> Option<St
 type HighlightCallback = Rc<dyn Fn(&str) -> Vec<FieldHighlight>>;
 
 struct AreaState {
-	min:       usize,
-	max:       usize,
 	highlight: Option<HighlightCallback>,
 }
 
@@ -111,6 +109,15 @@ impl<A: 'static> TextArea<A> {
 	#[must_use]
 	pub fn min_rows(mut self, rows: usize) -> Self {
 		self.min_rows = rows.max(1);
+		self
+	}
+
+	/// Fixes the field at `rows` visible rows (`--fld-rows`): it neither
+	/// grows nor shrinks with its text, and scrolls past them.
+	#[must_use]
+	pub fn rows(mut self, rows: usize) -> Self {
+		self.min_rows = rows.max(1);
+		self.max_rows = self.min_rows;
 		self
 	}
 
@@ -207,14 +214,9 @@ impl TextAreaHandle {
 		let Some(state) = ui.state::<AreaState>(self.root) else {
 			return;
 		};
-		let (min, max, highlight) = (state.min, state.max, state.highlight.clone());
-		if let Some(f) = highlight {
+		if let Some(f) = state.highlight.clone() {
 			Atoms::decorate(ui, self.input, f(value));
 		}
-		let rows = ui
-			.field_metrics(self.input)
-			.map_or(min, |m| m.lines.clamp(min, max));
-		ui.style(self.input).var("--fld-rows", rows);
 	}
 
 	/// Gives the field keyboard focus.
@@ -273,15 +275,18 @@ impl<A: HasUi> Component<A> for TextArea<A> {
 		let handle = TextAreaHandle { root, input, leading, prefix, suffix, bottom };
 		let min = self.min_rows;
 		let max = self.max_rows.max(min);
-		ui.set_state(root, AreaState { min, max, highlight: self.highlight.clone() });
-		ui.style(input).var("--fld-rows", min);
+		ui.set_state(root, AreaState { highlight: self.highlight.clone() });
+		// The field sizes to its text between the two (`field-sizing: content`,
+		// controls.css); equal ones fix it (`--fld-rows`, a caller's CSS knob).
+		if min == max {
+			ui.style(input).var("--fld-rows", min);
+		} else {
+			ui.style(input).var("--fld-min-rows", min);
+			ui.style(input).var("--fld-max-rows", max);
+		}
 		if let Some(f) = &self.highlight {
 			Atoms::decorate(ui, input, f(&self.value));
 		}
-		let rows = ui
-			.field_metrics(input)
-			.map_or(min, |m| m.lines.clamp(min, max));
-		ui.style(input).var("--fld-rows", rows);
 		let on_input = self.on_input.clone();
 		let highlight = self.highlight.clone();
 		ui.on(input, EventKind::Input, move |app: &mut A, _| {
@@ -290,10 +295,6 @@ impl<A: HasUi> Component<A> for TextArea<A> {
 			if let Some(f) = &highlight {
 				Atoms::decorate(ui, input, f(&value));
 			}
-			let rows = ui
-				.field_metrics(input)
-				.map_or(min, |m| m.lines.clamp(min, max));
-			ui.style(input).var("--fld-rows", rows);
 			if let Some(f) = &on_input {
 				f(app, &value);
 			}

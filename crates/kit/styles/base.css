@@ -1,27 +1,38 @@
 /* the widgets' base skins (Button, IconButton, Kbd/Kbds, Segmented, Menu, NavGroup/NavRow, Badge, StatusDot) and the accessibility media policy, in the theme's tokens; kit adds it after a theme's tokens and before its skins, which carry the theme's deltas */
 
-/* segmented (Segmented, .seg.mode-seg): a sliding thumb under equal segments (--n). A segment's ink answers the pointer at
-   once and eases back; a press tints it on the pointerdown frame (a segment never dips: the thumb is what moves) */
-.seg.mode-seg {
+/* segmented (Segmented, .seg.mode-seg): a sliding thumb under segments sized to their labels. The thumb shares the chosen
+   segment's grid cell (--seg-i, set by Segmented / slide_thumb, which glide it from cell to cell). A segment's ink
+   answers the pointer at once and eases back; a press tints it on the pointerdown frame (a segment never dips: the thumb
+   is what moves) */
+.seg.mode-seg,
+.pf-seg {
 	position: relative;
 	display: grid;
-	grid-template-columns: repeat(var(--n), 1fr);
-	height: 30px;
+	grid-auto-columns: auto;
+	grid-template-rows: 100%;
+	height: var(--ctl-h);
 	padding: 2px;
-	border-radius: 9px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	border-radius: 999px;
+	/* the track: a quiet well in light, a fill lighter than its surface in dark (the thumb a step lighter again) */
+	background: light-dark(var(--l1), var(--ctl-bg));
 	margin-right: 10px;
 	flex: none;
 }
-.mode-seg {
+.mode-seg,
+.pf-seg {
 	button {
 		position: relative;
 		z-index: 1;
+		grid-row: 1;
+		/* the label centered in its segment, however wide the row stretches it */
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		text-align: center;
-		height: 26px;
+		white-space: nowrap;
+		height: calc(var(--ctl-h) - 4px);
 		padding: 0 12px;
-		border-radius: 7px;
+		border-radius: 999px;
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--t3);
@@ -54,39 +65,80 @@
 			}
 		}
 	}
-	.mthumb {
-		position: absolute;
-		top: 2px;
-		bottom: 2px;
-		left: 2px;
-		width: calc((100% - 4px) / var(--n));
-		border-radius: 7px;
-		background: light-dark(var(--card), var(--raise));
-		box-shadow:
-			0 1px 2px rgba(0, 0, 0, 0.08),
-			0 0 0 1px var(--l1);
-		transition: transform 0.4s spring(0.4s, 0.15);
+	/* every segment in its own column of the one row; the thumb in the chosen one's */
+	> button:nth-of-type(1) {
+		grid-column: 1;
 	}
-	/* chosen with the arrow keys: no travel */
-	&:has(> button:focus-visible) .mthumb {
-		transition: none;
+	> button:nth-of-type(2) {
+		grid-column: 2;
+	}
+	> button:nth-of-type(3) {
+		grid-column: 3;
+	}
+	> button:nth-of-type(4) {
+		grid-column: 4;
+	}
+	> button:nth-of-type(5) {
+		grid-column: 5;
+	}
+	> button:nth-of-type(6) {
+		grid-column: 6;
+	}
+	> button:nth-of-type(7) {
+		grid-column: 7;
+	}
+	> button:nth-of-type(8) {
+		grid-column: 8;
+	}
+	.mthumb {
+		position: relative;
+		z-index: 0;
+		grid-row: 1;
+		grid-column: var(--seg-i, 1);
+		border-radius: 999px;
+		/* the raised plate: white in light, a lighter step over the track in dark, by the scheme alone (a
+		   small glass that flips to light in the dark theme still gets a white plate, never the dark card) */
+		background: light-dark(#fff, rgb(255 255 255/14%));
+		box-shadow:
+			0 0 0 0.5px light-dark(rgb(0 0 0/8%), transparent),
+			0 1px 2px light-dark(rgb(0 0 0/8%), rgb(0 0 0/30%));
+	}
+	/* a group still without its thumb (a host that never called slide_thumb): the chosen segment wears the fill */
+	&:not(:has(> .mthumb)) button.on {
+		background: light-dark(#fff, rgb(255 255 255/14%));
+		box-shadow: 0 1px 2px light-dark(rgb(0 0 0/8%), rgb(0 0 0/30%));
 	}
 }
-[data-theme='dark'] .mode-seg .mthumb {
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
+/* stretched across a row (a stacked settings row, a dialog's tabs): the spare width shared out, labels never crowded */
+.pf-row.stack .pf-seg,
+.mdl .seg.mode-seg {
+	grid-auto-columns: minmax(max-content, 1fr);
+}
+/* a small segmented control (Segmented::small): the dense tier */
+.seg.mode-seg.sm,
+.pf-seg.sm {
+	height: var(--ctl-h-sm);
+	border-radius: 6px;
+	button {
+		height: calc(var(--ctl-h-sm) - 4px);
+		padding: 0 9px;
+		border-radius: 4px;
+		font-size: 12px;
+	}
+	.mthumb {
+		border-radius: 4px;
+	}
 }
 /* keycaps (Kbd, Kbds) */
 .kbd {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-width: 20px;
-	height: 20px;
-	padding: 0 5px;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 4px;
 	border-radius: 5px;
-	font: 500 11px/1 var(--mono);
+	font: 500 var(--fs-cap)/1 var(--sans);
 	color: var(--t2);
 	background: var(--l1);
 	box-shadow:
@@ -97,10 +149,18 @@
 	display: inline-flex;
 	gap: 3px;
 }
+/* a chord as one glyph string (Kbds::plain): menus and dense rows, where text does the rest */
+.kbds.plain {
+	gap: 0;
+	font: 400 var(--fs-chrome)/var(--lh-chrome) var(--sans);
+	letter-spacing: 0.02em;
+	color: var(--t3);
+	white-space: nowrap;
+}
 .kbd-then {
 	display: inline-flex;
 	align-items: center;
-	font: 500 11px/1 var(--mono);
+	font: 500 var(--fs-cap)/1 var(--sans);
 	color: var(--t4);
 }
 /* buttons (Button: .sm, .quiet, .on, .accent; IconButton). One feel for both: the hover lands with the pointer and eases
@@ -123,31 +183,37 @@
 	}
 	&:active {
 		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
+		transition: none;
 	}
 }
 /* a button's own shadow is --btn-shadow (its hairline --btn-line), so the theme's focus ring stacks over it instead of
-   being replaced by it: a variant or an app's skin sets the variable, never box-shadow */
+   being replaced by it: a variant or an app's skin sets the variable, never box-shadow. Tiers: regular 28px capsule,
+   .sm 24px rounded rect, .lg 32px capsule (the one hero action). The fill is --ctl-bg (lighter than its surface in
+   dark); hover and press tint it */
 .btn {
-	height: 32px;
+	height: var(--ctl-h);
 	padding: 0 12px;
-	border-radius: 8px;
+	border-radius: 999px;
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
-	font-size: 13.5px;
+	gap: 6px;
+	font-size: var(--fs-chrome);
 	font-weight: 500;
 	color: var(--t1);
-	background: light-dark(var(--card), var(--raise));
+	background: var(--ctl-bg);
 	--btn-line: var(--l2);
 	--btn-shadow: inset 0 0 0 1px var(--btn-line), 0 1px 2px rgba(0, 0, 0, 0.05);
 	box-shadow: var(--btn-shadow);
 	white-space: nowrap;
 	[data-theme='dark'] & {
-		--btn-shadow: inset 0 0 0 1px var(--btn-line), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+		--btn-line: rgb(255 255 255/6%);
+		--btn-shadow: inset 0 0 0 1px var(--btn-line), 0 1px 2px rgba(0, 0, 0, 0.2);
 	}
 	&:hover {
-		--btn-line: var(--l3);
+		background: var(--ctl-bg-hover);
+	}
+	&:active {
+		background: var(--ctl-bg-press);
 	}
 	&:focus-visible {
 		box-shadow:
@@ -158,13 +224,19 @@
 }
 .btn {
 	&.sm {
-		height: 28px;
-		padding: 0 10px;
-		font-size: 12.5px;
+		height: var(--ctl-h-sm);
+		padding: 0 9px;
+		border-radius: 6px;
+		font-size: 12px;
+		gap: 5px;
 		.ico {
 			width: 14px;
 			height: 14px;
 		}
+	}
+	&.lg {
+		height: var(--ctl-h-lg);
+		padding: 0 16px;
 	}
 	&.quiet {
 		background: transparent;
@@ -174,16 +246,32 @@
 			background: var(--l1);
 			color: var(--t1);
 		}
+		&:active {
+			background: var(--l2);
+		}
 	}
 	&.on {
 		background: rgb(from var(--accent) r g b/10%);
 		color: var(--accent-ink);
 		--btn-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
+		&:hover {
+			background: rgb(from var(--accent) r g b/14%);
+		}
+		&:active {
+			background: rgb(from var(--accent) r g b/20%);
+		}
 	}
 	&.accent {
 		color: var(--grad-ink);
 		background: var(--grad);
 		--btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+		/* the accent face darkens a step under the pointer and two on a press (a scrim over the gradient) */
+		&:hover {
+			background: linear-gradient(rgb(0 0 0/6%), rgb(0 0 0/6%)), var(--grad);
+		}
+		&:active {
+			background: linear-gradient(rgb(0 0 0/12%), rgb(0 0 0/12%)), var(--grad);
+		}
 		.kbd {
 			opacity: 0.65;
 		}
@@ -195,7 +283,7 @@
 		height: auto;
 		padding: 0;
 		border-radius: 0;
-		font: 500 11.5px/1 var(--sans);
+		font: 500 12px/1 var(--sans);
 		color: inherit;
 		opacity: 0.5;
 		background: none;
@@ -203,15 +291,18 @@
 	}
 }
 .icon-btn {
-	width: 28px;
-	height: 28px;
+	width: var(--ctl-h-sm);
+	height: var(--ctl-h-sm);
 	display: grid;
 	place-items: center;
-	border-radius: 8px;
+	border-radius: 6px;
 	color: var(--t2);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+	}
+	&:active {
+		background: var(--l2);
 	}
 }
 /* popovers (.pop: Menu, Select, ColorPicker) and menu rows (.mi, .mi-row, .sep) */
@@ -219,21 +310,35 @@
 	position: fixed;
 	z-index: 95;
 	min-width: 220px;
-	padding: 6px;
+	padding: var(--menu-pad);
 	border-radius: 12px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
-	animation: popIn 0.22s var(--out);
-	transform-origin: 0 0;
+	/* the floating material: glass face, the rim above content, the float shadow (heavier over a busy backdrop) */
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	-stencil-rim: var(--rim);
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
+	--leave: var(--leave-pop);
+	/* the material ramps in (glassIn, motion.css) while the card grows from its anchor */
+	animation:
+		glassIn 0.22s var(--out),
+		popMove 0.22s var(--out);
+	/* grows from its anchor: the popover layer sets --pop-origin to the side and alignment it opened from */
+	transform-origin: var(--pop-origin, 0 0);
 }
+/* the plain card arrival other sheets still name (omp prefs) */
 @keyframes popIn {
 	from {
 		opacity: 0;
+		transform: scale(0.97) translateY(-3px);
+	}
+}
+@keyframes popMove {
+	from {
 		transform: scale(0.97) translateY(-3px);
 	}
 }
@@ -241,9 +346,9 @@
    out for half a blink and comes back, then the card fades in half its entrance, a plain fade. Esc and input outside
    it remove it at once. `body >` outranks a menu class that drops the entrance (a context menu's `animation: none`) */
 body > .pop.closing {
-	animation: popOut 0.11s var(--ease) both;
+	animation: popOut var(--leave-pop) var(--ease) both;
 	&.chose {
-		animation: popOut 0.11s var(--ease) 0.1s both;
+		animation: popOut var(--leave-pop) var(--ease) 0.1s both;
 	}
 	.mi.chosen {
 		animation: miBlink 0.05s steps(1);
@@ -252,6 +357,7 @@ body > .pop.closing {
 @keyframes popOut {
 	to {
 		opacity: 0;
+		filter: blur(2px);
 	}
 }
 @keyframes miBlink {
@@ -263,54 +369,74 @@ body > .pop.closing {
 	.mi {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 6px;
 		width: 100%;
-		height: 34px;
-		padding: 0 10px;
-		border-radius: 8px;
-		font-size: 13.5px;
+		height: var(--menu-row);
+		padding: 0 9px;
+		border-radius: var(--row-r);
+		font-size: var(--fs-chrome);
+		line-height: var(--lh-chrome);
 		color: var(--t1);
+		white-space: nowrap;
 		&:hover {
-			background: var(--l1);
+			background: var(--row-hover);
+		}
+		/* one leading slot: a check, an icon or an avatar all center in 20px, so labels share one column */
+		> .mi-ck,
+		> .mi-lead {
+			width: 20px;
+			height: 20px;
+			flex: none;
+			display: grid;
+			place-items: center;
+			margin-left: -4px;
+		}
+		> .mi-lead > :is(.ico, svg) {
+			width: 16px;
+			height: 16px;
+		}
+		> .ico,
+		> svg {
+			width: 16px;
+			height: 16px;
+			flex: none;
+			margin: 0 2px 0 -2px;
 		}
 		.sub {
 			margin-left: auto;
-			font: 12px var(--mono);
+			font: var(--fs-meta) var(--sans);
 			color: var(--t3);
 		}
-		/* a row's shortcut is keycaps (Kbds, drawn from MenuData.keys or a host's own chord) at menu scale, beside
-		   any note still written as text; they firm up with the row's highlight */
+		/* a row's shortcut is one plain glyph string (Kbds::plain) in --t3, beside any note still written as text; a
+		   host's boxed caps flatten to the same string */
 		> .sub {
 			display: inline-flex;
 			align-items: center;
 			gap: 8px;
-			padding-left: 14px;
+			padding-left: 20px;
 			.kbds {
-				gap: 2px;
-				margin-right: -3px;
+				gap: 0;
 			}
 			.kbd {
-				min-width: 18px;
-				height: 18px;
-				padding: 0 4px;
-				font-size: 10.5px;
+				min-width: 0;
+				height: auto;
+				padding: 0;
+				border-radius: 0;
+				background: none;
+				box-shadow: none;
+				font: 400 var(--fs-chrome)/var(--lh-chrome) var(--sans);
 				color: var(--t3);
 			}
 		}
-		&:hover > .sub .kbd,
-		&.sel > .sub .kbd {
-			color: var(--t2);
-			background: light-dark(var(--card), var(--l2));
-		}
 		.ico {
-			color: var(--t3);
+			color: var(--t2);
 		}
 	}
 	.mi.rich {
 		height: auto;
-		min-height: 46px;
-		padding-top: 6px;
-		padding-bottom: 6px;
+		min-height: 40px;
+		padding-top: 4px;
+		padding-bottom: 4px;
 	}
 	.mi-text {
 		display: flex;
@@ -319,16 +445,17 @@ body > .pop.closing {
 		min-width: 0;
 	}
 	.mi-detail {
-		font-size: 12px;
+		font-size: var(--fs-meta);
+		line-height: 16px;
 		color: var(--t3);
 	}
 	.mi-row {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		height: 34px;
-		padding: 0 10px;
-		font-size: 13.5px;
+		gap: 6px;
+		height: var(--menu-row);
+		padding: 0 9px;
+		font-size: var(--fs-chrome);
 		color: var(--t1);
 		.sub {
 			display: flex;
@@ -349,10 +476,11 @@ body > .pop.closing {
 			}
 		}
 	}
+	/* an 11px block, inset to the labels' column */
 	.sep {
 		height: 1px;
-		background: var(--l1);
-		margin: 5px 4px;
+		background: var(--l2);
+		margin: 5px 9px;
 	}
 }
 /* navigation (NavGroup: head, count, action, collapsing items; NavRow) */
@@ -366,7 +494,7 @@ body > .pop.closing {
 	align-items: center;
 	gap: 6px;
 	padding: 0 10px;
-	font-size: 12.5px;
+	font-size: var(--fs-meta);
 	font-weight: 500;
 	color: var(--t3);
 	width: 100%;
@@ -379,8 +507,10 @@ body > .pop.closing {
 	.chev {
 		width: 12px;
 		height: 12px;
-		transition: transform 0.3s var(--out);
-		opacity: 0;
+		transition:
+			transform 0.3s var(--out),
+			opacity 0.15s var(--ease);
+		opacity: 0.6;
 	}
 }
 .nav-group {
@@ -395,18 +525,22 @@ body > .pop.closing {
 .nav-head {
 	.n {
 		margin-left: auto;
-		font: 11.5px var(--mono);
-		color: var(--t4);
+		font: var(--fs-meta) var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
 	}
+	/* the action fades in beside the count (which keeps its place) while the group is hovered */
 	.act {
 		width: 22px;
 		height: 22px;
 		margin: 0 -6px 0 auto;
 		border-radius: 6px;
-		display: none;
+		display: grid;
 		place-items: center;
 		color: var(--t3);
+		opacity: 0;
 		transition:
+			opacity 0.15s var(--ease),
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
 			transform 0.3s var(--out);
@@ -416,8 +550,12 @@ body > .pop.closing {
 		}
 	}
 }
-.nav-group:hover .nav-head .act {
-	display: grid;
+.nav-head .n + .act {
+	margin-left: 4px;
+}
+.nav-group:hover .nav-head .act,
+.nav-head .act:focus-visible {
+	opacity: 1;
 }
 .nav-head .act {
 	&:hover {
@@ -430,11 +568,8 @@ body > .pop.closing {
 	}
 	&:active {
 		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
+		transition: none;
 	}
-}
-.nav-group:hover .nav-head .n {
-	display: none;
 }
 .nav-items {
 	display: grid;
@@ -463,7 +598,8 @@ body > .pop.closing {
 	padding: 0 8px 0 10px;
 	border-radius: 8px;
 	color: var(--t2);
-	font-size: 14px;
+	font-size: var(--fs-chrome);
+	line-height: var(--lh-chrome);
 	position: relative;
 	transition:
 		background-color 0.15s var(--ease),
@@ -494,7 +630,7 @@ body > .pop.closing {
 	}
 	&:active {
 		background: var(--l2);
-		transition: transform 0.1s var(--out);
+		transition: none;
 	}
 	&.on {
 		background: light-dark(var(--card), rgba(255, 255, 255, 0.08));
@@ -517,11 +653,12 @@ body > .pop.closing {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
-		font: 11.5px var(--mono);
-		color: var(--t4);
+		font: var(--fs-meta) var(--sans);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
 		flex: none;
 		&.status {
-			font: 12px var(--sans);
+			font: var(--fs-meta) var(--sans);
 			color: var(--t3);
 		}
 	}
@@ -573,7 +710,7 @@ body > .pop.closing {
 }
 /* a row arriving (NavRowHandle::arrive) and an icon bumping (NavRowHandle::bump) */
 .nav-row.arrive {
-	animation: rowIn 0.7s var(--out) both;
+	animation: rowIn 0.45s var(--out) both;
 }
 @keyframes rowIn {
 	0% {
@@ -602,7 +739,7 @@ body > .pop.closing {
 		rgb(from var(--accent) r g b/16%),
 		rgb(from var(--accent) r g b/0%)
 	);
-	animation: rowGlow 1.8s 0.3s var(--ease) both;
+	animation: rowGlow 0.9s 0.15s var(--ease) both;
 	pointer-events: none;
 }
 @keyframes rowGlow {
@@ -638,17 +775,24 @@ body > .pop.closing {
 	-stencil-rail-hover: var(--t1);
 }
 
-/* accessibility, whatever the theme: reduced motion stops every animation and transition,
-   reduced transparency every backdrop blur (themes swap their translucent tokens);
-   the transparency block applies only with the reduce-transparency feature */
+/* accessibility, whatever the theme: under reduced motion the engine drops travel itself (a transform, inset or size
+   change lands at once, arrivals hold their resting place and fade over at most 150ms); here looping motion stops;
+   reduced transparency drops every backdrop blur (themes swap their translucent tokens); the transparency block
+   applies only with the reduce-transparency feature */
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,
 	*::after {
-		animation-duration: 0s !important;
 		animation-iteration-count: 1 !important;
-		transition-duration: 0s !important;
 	}
+	.sdot.live::after {
+		animation: none;
+	}
+}
+/* a scroll container whose content passes under chrome or a floating bar: its top and bottom edges fade
+   (Scroll::fade_edges adds it) */
+.kit-scroll-fade {
+	mask-image: linear-gradient(transparent, #000 18px, #000 calc(100% - 18px), transparent);
 }
 
 @media (prefers-reduced-transparency: reduce) {

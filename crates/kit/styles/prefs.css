@@ -46,9 +46,7 @@
 	place-items: center;
 	color: var(--grad-ink);
 	background: var(--grad);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.35),
-		0 4px 12px -4px rgba(59, 108, 255, 0.6);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 	.ico {
 		width: 14px;
 		height: 14px;
@@ -67,7 +65,7 @@
 .pf-nav {
 	.nav-row {
 		height: 30px;
-		font-size: 13.5px;
+		font-size: 13px;
 		.ico {
 			width: 15px;
 			height: 15px;
@@ -88,7 +86,6 @@
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
-			font-family: var(--sans);
 		}
 	}
 }
@@ -101,10 +98,10 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	height: 30px;
+	height: var(--ctl-h);
 	margin: -6px 0 -2px;
 	padding: 0 10px;
-	border-radius: 8px;
+	border-radius: 999px;
 	color: var(--t3);
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -140,7 +137,7 @@
 
 /* Preference editors use the shared multiline field with the page's mono text. */
 .pf .fld-area-input.mono {
-	font-size: 12.5px;
+	font-size: 12px;
 }
 
 /* document */
@@ -183,7 +180,7 @@
 	border-bottom: 1px solid var(--l1);
 }
 .pf-eyebrow {
-	font-size: 11.5px;
+	font-size: 12px;
 	letter-spacing: 0.02em;
 	color: var(--accent-ink);
 	margin-bottom: 10px;
@@ -209,7 +206,7 @@
 }
 .pf-sec-t {
 	margin: 0 0 8px 2px;
-	font-size: 12.5px;
+	font-size: 12px;
 	font-weight: 500;
 	letter-spacing: 0;
 	color: var(--t3);
@@ -222,39 +219,78 @@
 		0 0 0 1px var(--l2),
 		0 1px 2px rgba(0, 0, 0, 0.03);
 }
+/* a row: the title (and one line of help) on the left, the control on the title's line (28px controls centered on
+   its 20px line box) */
 .pf-row {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 24px;
-	min-height: 58px;
-	padding: 11px 16px;
+	min-height: 38px;
+	padding: 9px 16px;
 }
+/* separators inset to the labels' edge */
 .pf-rows > *:not(:first-child) {
-	box-shadow: inset 0 1px 0 var(--l1);
+	background-image: linear-gradient(var(--l1), var(--l1));
+	background-size: calc(100% - 16px) 1px;
+	background-position: 16px 0;
+	background-repeat: no-repeat;
 }
 .pf-lbl {
 	flex: 1;
 	min-width: 0;
-	overflow-wrap: anywhere;
 	.t {
-		font-size: 13.5px;
+		font-size: var(--fs-chrome);
+		line-height: 20px;
 		font-weight: 500;
 		color: var(--t1);
+		overflow-wrap: anywhere;
 	}
+	/* help: the hint's first clause, wrapped (never cut); the rest is the section's footnote and the row's tooltip */
 	.h {
-		margin-top: 2px;
-		font-size: 12.5px;
-		line-height: 1.45;
+		margin-top: 0;
+		font-size: var(--fs-meta);
+		line-height: 16px;
 		color: var(--t3);
+		max-width: 60ch;
+		text-wrap: pretty;
 	}
 }
 .pf-ctl {
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 60%;
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	margin-top: calc((20px - var(--ctl-h)) / 2);
+	min-height: var(--ctl-h);
 	&.wide {
 		width: 300px;
+	}
+	/* a field never overflows its row */
+	> .fld,
+	> .pf-in {
+		min-width: 0;
+		max-width: 100%;
+	}
+}
+/* the footnote under a section's rows: the help past each row's first line */
+.pf-fn {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px 16px 0;
+	font-size: var(--fs-meta);
+	line-height: 16px;
+	color: var(--t3);
+	max-width: 66ch;
+	p {
+		margin: 0;
+	}
+	/* each paragraph names its row */
+	.pf-fn-row {
+		color: var(--t2);
+		font-weight: 500;
 	}
 }
 .pf-ctl .btn[disabled],
@@ -274,9 +310,21 @@
 		align-items: stretch;
 		gap: 12px;
 		padding: 13px 16px 14px;
-		.pf-ctl {
-			flex: none;
+		/* a block, so what it holds (a picker grid, a field) spans the row; as a flex row its
+		   items would shrink to their content */
+		> .pf-ctl {
+			display: block;
+			width: 100%;
+			min-height: 0;
+			margin-top: 0;
+			max-width: none;
+		}
+		/* several controls (a text and background pair): side by side across the row, wrapping when narrow */
+		> .pf-ctl:has(> :nth-child(2)) {
+			display: flex;
 			flex-wrap: wrap;
+			align-items: center;
+			gap: 8px 12px;
 		}
 	}
 	&.pf-key {
@@ -388,7 +436,7 @@
 	}
 	.pf-rec {
 		display: none;
-		font-size: 11.5px;
+		font-size: 12px;
 		white-space: nowrap;
 	}
 	.pf-row:hover &,
@@ -437,17 +485,25 @@
 /* text fields */
 .pf-in {
 	width: 260px;
-	height: 32px;
+	height: var(--ctl-h);
 	padding: 0 10px;
 	border: 0;
-	border-radius: 8px;
+	/* a text field is a rounded rect (only search fields are capsules) */
+	border-radius: 7px;
+	text-overflow: ellipsis;
+	&:focus {
+		text-overflow: clip;
+	}
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	font-size: 13px;
 	color: var(--t1);
 	transition: box-shadow 0.15s;
 	&.mono {
-		font-size: 12.5px;
+		font-size: 12px;
+	}
+	&.num {
+		font-variant-numeric: tabular-nums;
 	}
 	&::placeholder {
 		color: var(--t4);
@@ -467,15 +523,13 @@
 	border-radius: 9px;
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
-	font-size: 12.5px;
+	font-size: 12px;
 	line-height: 1.6;
 	color: var(--t1);
 	transition: box-shadow 0.15s;
 }
 
-/* switch: the knob slides on `left`, not a transform, so both ends snap to
-   whole px like the track under a fractional zoom (a transformed box snaps
-   from its unrounded translation and loses its inset on the right) */
+/* switch: the knob travels on a transform (spring) and swells with a scale from its leading edge while held */
 .pf-sw {
 	position: relative;
 	width: 36px;
@@ -498,22 +552,22 @@
 			0 1px 3px rgba(0, 0, 0, 0.25),
 			0 0 0 0.5px rgba(0, 0, 0, 0.06);
 		/* a click lands on a snappy spring; the swell follows the press */
-		transition:
-			left 0.35s spring(0.35s, 0.15),
-			width 0.2s var(--out);
+		transform-origin: left center;
+		transition: transform 500ms spring(500ms, 0.15);
 	}
-	/* held: the knob swells toward its travel (from the far end when on) */
+	/* held: the knob swells toward its travel (from its leading edge; from the far end when on) */
 	&:active .knob {
-		width: 22px;
+		transform: scaleX(1.22);
 	}
 	&.on {
 		background: var(--accent-fill);
 		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04);
 		.knob {
-			left: 16px;
+			transform: translateX(14px);
+			transform-origin: right center;
 		}
 		&:active .knob {
-			left: 12px;
+			transform: translateX(14px) scaleX(1.22);
 		}
 	}
 	/* the track's own hairline would replace the theme's focus ring */
@@ -528,16 +582,16 @@
 .pf-step {
 	display: flex;
 	align-items: center;
-	height: 32px;
-	border-radius: 9px;
+	height: var(--ctl-h);
+	border-radius: 999px;
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	button {
 		width: 30px;
-		height: 32px;
+		height: var(--ctl-h);
 		display: grid;
 		place-items: center;
-		border-radius: 9px;
+		border-radius: 999px;
 		color: var(--t3);
 		transition:
 			color 0.15s var(--ease),
@@ -554,7 +608,7 @@
 		&:active {
 			background: var(--l2);
 			transform: scale(0.97);
-			transition: transform 0.1s var(--out);
+			transition: none;
 		}
 		.ico {
 			width: 14px;
@@ -564,7 +618,8 @@
 	.v {
 		min-width: 92px;
 		text-align: center;
-		font-size: 12.5px;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 	}
 }
@@ -577,58 +632,19 @@
 	min-width: 28px;
 }
 
-/* segmented */
-.pf-seg {
-	display: flex;
-	padding: 2px;
-	border-radius: 9px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
+/* segmented: the kit's one segmented control (.seg.mode-seg with its sliding .mthumb, slide_thumb); .pf-seg only
+   lays it out in a row */
+.pf-seg.mode-seg {
+	margin-right: 0;
 	button {
-		height: 28px;
-		padding: 0 12px;
-		text-align: center;
-		border-radius: 7px;
-		font-size: 12.5px;
-		font-weight: 500;
 		white-space: nowrap;
-		color: var(--t3);
-		transition:
-			color 0.2s,
-			background 0.2s,
-			box-shadow 0.2s;
-		&:hover {
-			color: var(--t2);
-			transition:
-				color 0s,
-				background 0.2s,
-				box-shadow 0.2s;
-		}
-		&.on {
-			color: var(--t1);
-			background: light-dark(var(--card), var(--raise));
-			box-shadow:
-				0 1px 2px rgba(0, 0, 0, 0.08),
-				0 0 0 1px var(--l1);
-		}
 	}
 }
-[data-theme='dark'] .pf-seg button.on {
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
-}
-/* the chosen segment is the group's Tab stop: its plate's shadow would replace the theme's focus ring */
-.pf-seg button.on:focus-visible {
-	box-shadow:
-		0 0 0 1px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/18%);
+.mthumb.none {
+	display: none;
 }
 .pf-row.stack .pf-seg {
 	flex: 1;
-	button {
-		flex: 1 1 0;
-	}
 }
 
 /* status lines, definition lists, item lists */
@@ -658,7 +674,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font-size: 11.5px;
+		font-size: 12px;
 		color: var(--t4);
 	}
 	code {
@@ -693,7 +709,7 @@
 	gap: 6px 16px;
 	margin: 0;
 	padding: 0 16px 14px 42px;
-	font-size: 12.5px;
+	font-size: 12px;
 	dt {
 		color: var(--t3);
 	}
@@ -715,7 +731,7 @@
 	height: 36px;
 	padding: 0 6px 0 12px;
 	border-radius: 8px;
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--t1);
 	transition: background 0.15s;
 	&:hover {
@@ -754,7 +770,7 @@
 }
 .pf-empty {
 	padding: 14px 12px;
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--t3);
 }
 .pf-inline {
@@ -868,7 +884,7 @@
 		color: var(--t1);
 	}
 	.s {
-		font-size: 12.5px;
+		font-size: 12px;
 		color: var(--t3);
 	}
 }
@@ -982,8 +998,8 @@
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		&.mono {
-			font-size: 12px;
+		&.num {
+			font-variant-numeric: tabular-nums;
 		}
 	}
 	.ico {
@@ -1032,6 +1048,9 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		&.num {
+			font-variant-numeric: tabular-nums;
+		}
 	}
 	.d {
 		font-size: 12px;
@@ -1052,7 +1071,7 @@
 	gap: 6px;
 	padding: 0 11px;
 	border-radius: 999px;
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--t2);
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -1125,7 +1144,8 @@
 	.n {
 		width: 18px;
 		text-align: right;
-		font-size: 11.5px;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 	}
 	&.on .n {
@@ -1154,14 +1174,11 @@
 		width: 14px;
 		height: 14px;
 	}
-	&:active .knob {
-		width: 17px;
-	}
 	&.on .knob {
-		left: 14px;
+		transform: translateX(12px);
 	}
 	&.on:active .knob {
-		left: 11px;
+		transform: translateX(12px) scaleX(1.22);
 	}
 }
 
@@ -1317,7 +1334,8 @@
 			border-radius: 999px;
 			text-align: center;
 			line-height: 14px;
-			font: 500 10px/1 var(--mono);
+			font: 500 10px/1 var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: #fff;
 			background: var(--accent-fill);
 			box-shadow: 0 0 0 2px var(--panel);
@@ -1382,7 +1400,7 @@
 		letter-spacing: -0.014em;
 	}
 	.pf-lead {
-		font-size: 12.5px;
+		font-size: 12px;
 		line-height: 1.5;
 	}
 	.pf-sec {
@@ -1527,7 +1545,8 @@
 			height: auto;
 			padding: 0;
 			border-radius: 0;
-			font: 11px var(--mono);
+			font: 12px var(--sans);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			background: none;
 			box-shadow: none;
@@ -1542,6 +1561,11 @@
 		margin: 0 auto;
 		padding: 0 32px 64px;
 	}
+	/* a tile or row scrolled to (the selected theme, a landed-on row) stops under the pinned header,
+	   never half beneath it: the header is 52px (14 + 28 + 10), plus 8 of air */
+	.pf-scroll {
+		scroll-padding-top: 60px;
+	}
 	.pf-head {
 		position: sticky;
 		top: 0;
@@ -1549,9 +1573,13 @@
 		margin: 0 -32px;
 		padding: 14px 32px 10px;
 		border-bottom: 0;
-		-webkit-backdrop-filter: blur(14px);
-		backdrop-filter: blur(14px);
-		mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
+		/* the sheet's own face, no paint of its own: what scrolls under it is blurred to a smudge (a plain
+		   blur, so over the face alone it matches the face exactly), the blur fading out at its bottom
+		   edge, a scroll edge rather than a bar */
+		background: transparent;
+		-webkit-backdrop-filter: blur(20px);
+		backdrop-filter: blur(20px);
+		mask-image: linear-gradient(#000 calc(100% - 12px), transparent);
 		& + * {
 			margin-top: 10px;
 		}
@@ -1664,7 +1692,7 @@
 		letter-spacing: -0.02em;
 	}
 	.pf-lead {
-		font-size: 13.5px;
+		font-size: 13px;
 		line-height: 1.5;
 		color: var(--t3);
 	}
@@ -1941,7 +1969,7 @@
 		height: 24px;
 		padding: 0 10px;
 		border-radius: 999px;
-		font-size: 12.5px;
+		font-size: 12px;
 		color: var(--warn);
 		background: rgb(from var(--warn) r g b/12%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/28%);
@@ -2019,7 +2047,7 @@
 		flex-direction: column;
 		gap: 6px;
 		padding: 8px 6px 0;
-		font-size: 12.5px;
+		font-size: 12px;
 		line-height: 17px;
 		color: var(--t3);
 		p {
@@ -2038,18 +2066,15 @@
 			left: 2px;
 			width: 27px;
 			height: 27px;
-			transition:
-				left 0.5s spring(0.5s, 0.15),
-				width 0.2s var(--out);
 		}
 		&.on .knob {
-			left: 22px;
-		}
-		&:active .knob {
-			width: 31px;
+			transform: translateX(20px);
 		}
 		&.on:active .knob {
-			left: 18px;
+			transform: translateX(20px) scaleX(1.15);
+		}
+		&:active .knob {
+			transform: scaleX(1.15);
 		}
 	}
 	/* a few choices: a full-width 44px segment */
@@ -2060,6 +2085,9 @@
 			height: 40px;
 			border-radius: 10px;
 			font-size: 14px;
+		}
+		.mthumb {
+			border-radius: 10px;
 		}
 	}
 	/* many choices: the value and a chevron, a menu under it */
@@ -2107,6 +2135,7 @@
 		border-radius: 8px;
 		text-align: center;
 		font-size: 15px;
+		font-variant-numeric: tabular-nums;
 		color: var(--t1);
 		background: var(--l1);
 	}

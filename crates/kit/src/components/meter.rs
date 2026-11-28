@@ -6,7 +6,7 @@
 use std::{f64::consts::TAU, fmt::Write as _};
 
 use stencil_math::{DVec2, Vec2};
-use stencil_ui::{Component, Handle, IntoChild, NodeId, Tag, Ui, css::Property};
+use stencil_ui::{Component, Handle, IntoChild, NodeId, Tag, Ui};
 
 /// A meter's visual size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -599,7 +599,8 @@ pub fn paths(pts: &[Option<DVec2>], w: f64, h: f64, base: f64) -> (String, Strin
 /// A simple bar meter, with an accessible name and a value in 0–1.
 ///
 /// Its DOM is `div.kit-meter[role=meter] > div.kit-meter-fill`. The kit
-/// stylesheet supplies its skin; the fill width tracks the current value.
+/// stylesheet supplies its skin; the fill is revealed by a clip set from `--v`
+/// (0–1), so value changes never relayout.
 #[derive(Clone, Debug)]
 pub struct Meter {
 	value: f64,
@@ -648,8 +649,7 @@ impl MeterHandle {
 			0.0
 		};
 		ui.set_attr(self.root, "aria-valuenow", format!("{}", value * 100.0));
-		ui.style(self.fill)
-			.text(Property::Width, &format!("{}%", value * 100.0));
+		ui.style(self.fill).var("--v", value);
 	}
 }
 

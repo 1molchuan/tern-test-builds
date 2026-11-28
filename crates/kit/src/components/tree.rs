@@ -1,7 +1,7 @@
 //! Docked tree (`.tree`, `styles/tree.css`): the "docked tree" sidebar shape.
 //! 24px rows indented 14px per level, 1px indent guides per ancestor level,
 //! disclosure chevrons that rotate while children fold in and out, section
-//! nodes, dimmed empty sections, mono meta on the right, and the accent tint +
+//! nodes, dimmed empty sections, meta on the right, and the accent tint +
 //! 2px leading bar for the selection. [`TreePane`] docks one flush inside
 //! `#panel` (with `html.side-docked` dropping the page sidebar).
 //!
@@ -464,7 +464,7 @@ impl TreeItem {
 		self
 	}
 
-	/// Sets the mono meta.
+	/// Sets the meta (a count, a size) on the right.
 	#[must_use]
 	pub fn meta(mut self, meta: impl Into<String>) -> Self {
 		self.meta = meta.into();

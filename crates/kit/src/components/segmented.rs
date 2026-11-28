@@ -8,8 +8,11 @@ use std::rc::Rc;
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{
 	Component, EventKind, Handle, HasUi, NodeId, Tag, Ui,
-	css::{Length, Property as P, TransformFn},
+	anim::Fill,
+	css::{Length, Property as P, TimingFunction},
 };
+
+use crate::motion::{self, Frame};
 
 /// Change callback.
 type OnChange<A> = Rc<dyn Fn(&mut A, &str)>;
@@ -128,10 +131,7 @@ impl SegmentedHandle {
 			ui.toggle_class(button, "on", on);
 			ui.set_attr(button, "aria-checked", if on { "true" } else { "false" });
 			if on {
-				ui.style(self.thumb).set(
-					P::Transform,
-					TransformFn::translate_x(Length::Percent((i - 1) as f32 * 100.0)),
-				);
+				place_thumb(ui, self.thumb, i - 1);
 			}
 		}
 		crate::focus::rove(ui, self.root);
@@ -148,6 +148,84 @@ impl SegmentedHandle {
 					.map(|v| v.into_owned())
 			})
 	}
+}
+
+/// Gives a hand-built radio group `seg` the [`Segmented`] look.
+///
+/// `seg` holds buttons with `.on` on the chosen one, as the prefs'
+/// `.pf-seg` rows build it. The look: `.seg.mode-seg`, `--n` and a sliding
+/// `.mthumb` (appended last, so a caller's walk over the buttons by index still
+/// starts at them), moved to the `.on` button. Call it after building the group
+/// and after every change of `.on`; with no `.on` button the thumb hides.
+pub fn slide_thumb<A: 'static>(ui: &mut Ui<A>, seg: NodeId) {
+	ui.add_class(seg, "seg");
+	ui.add_class(seg, "mode-seg");
+	let thumb = if let Some(thumb) = ui
+		.children(seg)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "mthumb"))
+	{
+		thumb
+	} else {
+		let thumb = ui.create(Tag::I);
+		ui.add_class(thumb, "mthumb");
+		ui.set_attr(thumb, "aria-hidden", "true");
+		ui.append(seg, thumb);
+		thumb
+	};
+	let buttons: Vec<NodeId> = ui
+		.children(seg)
+		.iter()
+		.copied()
+		.filter(|&n| n != thumb)
+		.collect();
+	ui.style(seg).var("--n", buttons.len());
+	let at = buttons.iter().position(|&b| ui.has_class(b, "on"));
+	ui.toggle_class(thumb, "none", at.is_none());
+	if let Some(at) = at {
+		place_thumb(ui, thumb, at);
+	}
+}
+
+/// Puts `thumb` in segment `at`'s grid cell (`--seg-i`, base.css), so it
+/// takes that segment's own width (segments are sized to their labels).
+/// Once it stood in another, it travels there from where it is drawn now,
+/// its width following on the same spring, so a choice made mid-flight
+/// turns from wherever the thumb is. `--seg-x` (`at` segments, as a
+/// percentage of the thumb) serves a host skin that positions the thumb
+/// itself (absolute, a `1/--n` width, a control without `.mode-seg`):
+/// `transform: translateX(var(--seg-x))`, on its own transition.
+fn place_thumb<A: 'static>(ui: &mut Ui<A>, thumb: NodeId, at: usize) {
+	let grid = ui
+		.parent(thumb)
+		.is_some_and(|seg| ui.has_class(seg, "mode-seg") || ui.has_class(seg, "pf-seg"));
+	let from = (grid && ui.has_class(thumb, "placed")).then(|| ui.rect(thumb));
+	#[expect(clippy::cast_precision_loss, reason = "a handful of segments")]
+	let x = Length::Percent(at as f32 * 100.0);
+	ui.style(thumb).var("--seg-i", at + 1).var("--seg-x", x);
+	ui.add_class(thumb, "placed");
+	let Some(from) = from else {
+		return;
+	};
+	let to = ui.rect(thumb);
+	if (from.x - to.x).abs() < 0.5 && (from.w - to.w).abs() < 0.5 {
+		return;
+	}
+	// Rects are in window px; the thumb's transform and width in its own.
+	let zoom = f64::from(ui.current_zoom(thumb).max(f32::EPSILON));
+	let (dx, from_w, to_w) =
+		(f64::from(from.x - to.x) / zoom, f64::from(from.w) / zoom, f64::from(to.w) / zoom);
+	let keys = motion::frames([
+		Frame::new()
+			.set(P::Transform, motion::translate(dx, 0.0))
+			.set(P::Width, motion::px(from_w)),
+		Frame::new()
+			.set(P::Transform, motion::translate(0.0, 0.0))
+			.set(P::Width, motion::px(to_w)),
+	]);
+	let spring = TimingFunction::Spring { duration: 0.5, bounce: 0.15 };
+	ui.animate(thumb, keys, motion::timing(500.0, spring, Fill::None));
 }
 
 impl<A: HasUi> Component<A> for Segmented<A> {

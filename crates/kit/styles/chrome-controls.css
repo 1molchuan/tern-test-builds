@@ -80,7 +80,7 @@ button.kit-crumb,
 	}
 	&:active {
 		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
+		transition: none;
 	}
 }
 .kit-pager {

@@ -43,15 +43,17 @@
 .tile:active {
 	transform: scale(0.97);
 }
-/* the accent button glows in its gradient's far stop (--a2), whatever theme sets it; a sent one settles on the card.
-   Its shadows go in --btn-shadow (kit's base.css), so the focus ring stacks over the glow */
+/* the accent button lifts on a black shadow (never a colored glow); a sent one settles on the card.
+   Its shadows go in --btn-shadow (kit's base.css), so the focus ring stacks over them */
 .btn {
 	&.accent {
 		--btn-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 18px -6px rgb(from var(--a2) r g b/55%);
+			inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgb(0 0 0/12%),
+			0 4px 10px -3px rgb(0 0 0/18%);
 		&:hover {
 			--btn-shadow:
-				inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 22px -6px rgb(from var(--a2) r g b/70%);
+				inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgb(0 0 0/14%),
+				0 6px 14px -4px rgb(0 0 0/24%);
 		}
 		&.sent {
 			background: var(--card);

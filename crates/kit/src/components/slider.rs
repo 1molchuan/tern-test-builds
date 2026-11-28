@@ -165,7 +165,9 @@ fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, i: usize) {
 	} else {
 		fraction(i, max) * 100.0
 	};
-	ui.style(fill).set(P::Width, Length::Percent(pct));
+	// A full-width fill scaled from its leading edge: a value change never
+	// re-lays-out (`.sld-fill`, controls.css).
+	ui.style(fill).var("--v", pct / 100.0);
 	ui.style(thumb).set(P::Left, Length::Percent(pct));
 	ui.set_text(label, &text);
 	ui.set_attr(track, "aria-valuenow", i.to_string());
@@ -445,7 +447,9 @@ fn continuous_show<A: 'static>(ui: &mut Ui<A>, root: NodeId, value: f64) {
 	};
 	let (track, fill, thumb, text, min) = (s.track, s.fill, s.thumb, s.text, s.min);
 	let pct = (fraction * 100.0) as f32;
-	ui.style(fill).set(P::Width, Length::Percent(pct));
+	// A full-width fill scaled from its leading edge: a value change never
+	// re-lays-out (`.sld-fill`, controls.css).
+	ui.style(fill).var("--v", pct / 100.0);
 	ui.style(thumb).set(P::Left, Length::Percent(pct));
 	ui.set_text(text, &value.to_string());
 	ui.set_attr(track, "aria-valuenow", value.to_string());

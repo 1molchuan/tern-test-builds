@@ -27,7 +27,7 @@ pub struct SelectOption<T> {
 	pub label:    String,
 	/// Leading icon.
 	pub icon:     Option<AnyIcon>,
-	/// Trailing detail in the menu (mono, dim): a keycap, a count.
+	/// Trailing detail in the menu (dim): a keycap, a count.
 	pub detail:   Option<String>,
 	/// Shown but not choosable.
 	pub disabled: bool,
@@ -86,7 +86,7 @@ pub struct Select<A: 'static, T: 'static> {
 	label:       Option<String>,
 	/// Compact (26px) variant for toolbars.
 	sm:          bool,
-	/// Mono labels (types, encodings, identifiers).
+	/// Mono labels, for code (SQL types, expressions).
 	mono:        bool,
 	/// Starts disabled.
 	disabled:    bool,
@@ -1013,8 +1013,14 @@ impl<A: HasUi> ControlledSelect<A> {
 		if !open {
 			if let Some(menu) = inner.menu.take()
 				&& ui.contains(menu)
+				&& !crate::motion::leaving(ui, menu)
 			{
-				ui.remove(menu);
+				ui.end_light_dismiss(menu);
+				crate::motion::leave(ui, menu, move |ui| {
+					if ui.contains(menu) {
+						ui.remove(menu);
+					}
+				});
 			}
 			return;
 		}
@@ -1263,9 +1269,12 @@ fn close_list<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	if let Some(list) = list {
 		super::popover::unregister_layer(ui, list.root);
 		ui.end_light_dismiss(list.root);
-		if ui.contains(list.root) {
-			ui.remove(list.root);
-		}
+		let list = list.root;
+		crate::motion::leave_prepared(ui, list, move |ui| {
+			if ui.contains(list) {
+				ui.remove(list);
+			}
+		});
 	}
 	ui.set_attr(field.input, "aria-expanded", "false");
 	ui.remove_attr(field.input, "aria-controls");
@@ -1321,6 +1330,7 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, mode: Suggestions) {
 			})
 			.on_activate(move |app: &mut A, index, _| pick(app, root, *index))
 			.mount(ui, body);
+		crate::motion::prepare_leave(ui, list.root);
 		ui.add_class(list.root, "pop");
 		if ui.has_class(field.root, "mono") {
 			ui.add_class(list.root, "mono");

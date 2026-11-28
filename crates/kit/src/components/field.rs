@@ -145,7 +145,7 @@ struct Look {
 	placeholder: String,
 	/// Accessible name (fields in form rows are named by their label).
 	label:       Option<String>,
-	/// Mono text (identifiers, SQL, numbers).
+	/// Mono text, for code (SQL, expressions).
 	mono:        bool,
 	/// Compact (26px) for toolbars and grid filter rows.
 	sm:          bool,
@@ -237,7 +237,7 @@ macro_rules! look_setters {
 			self
 		}
 
-		/// Mono text, for identifiers, SQL and numbers.
+		/// Mono text, for code (SQL, expressions).
 		#[must_use]
 		pub const fn mono(mut self, mono: bool) -> Self {
 			self.look.mono = mono;
@@ -637,7 +637,7 @@ pub struct NumberField<A: 'static, M = IntegerNumber> {
 impl<A: 'static> Default for NumberField<A> {
 	fn default() -> Self {
 		Self {
-			look:      Look { mono: true, value: "0".into(), ..Look::default() },
+			look:      Look { value: "0".into(), ..Look::default() },
 			range:     NumberRange::default(),
 			unit:      None,
 			on_change: None,
@@ -659,7 +659,6 @@ impl<A: 'static> NumberField<A> {
 	) -> NumberField<A, FloatNumber> {
 		NumberField {
 			look:      Look {
-				mono: true,
 				value: format!("{value:.precision$}", precision = range.precision),
 				..Look::default()
 			},

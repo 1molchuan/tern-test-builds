@@ -778,7 +778,6 @@ impl<A: HasUi> ColorPicker<A> {
 			super::TextField::<A>::default()
 				.label("Hex color")
 				.placeholder("#rrggbb")
-				.mono(true)
 				.sm(true)
 				.value(current.clone().unwrap_or_default()),
 			ui,
@@ -953,7 +952,7 @@ fn arrow(rows: &[Vec<NodeId>], at: (usize, usize), key: Key) -> Option<(usize, u
 /// Pick-or-clear callback of a [`ColorWell`].
 type OnChange<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
 
-/// A button showing a color (swatch + mono hex, or the none label) that
+/// A button showing a color (swatch + hex, or the none label) that
 /// opens a [`ColorPicker`] under itself; picks update it and the recent
 /// colors it keeps.
 #[derive(Props)]

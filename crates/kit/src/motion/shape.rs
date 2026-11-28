@@ -157,7 +157,7 @@ pub fn flip_morph_spring<A: HasUi>(
 	};
 	let timing = timing(seconds * 1000.0, TimingFunction::Linear, Fill::Both);
 	let mut animations = Vec::with_capacity(content.len() + 1);
-	animations.push(ui.animate(
+	animations.push(ui.animate_exact(
 		node,
 		track.frames(seconds, |x, _, _| from.geometry(to, x).frame()),
 		timing,
@@ -165,9 +165,9 @@ pub fn flip_morph_spring<A: HasUi>(
 	if let Some((&last, others)) = content.split_last() {
 		let keys = track.frames(seconds, |x, _, _| from.geometry(to, x).content_frame());
 		for &child in others {
-			animations.push(ui.animate(child, keys.clone(), timing));
+			animations.push(ui.animate_exact(child, keys.clone(), timing));
 		}
-		animations.push(ui.animate(last, keys, timing));
+		animations.push(ui.animate_exact(last, keys, timing));
 	}
 	attach(ui, node, animations, track, seconds, callbacks)
 }

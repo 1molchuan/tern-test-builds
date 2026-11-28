@@ -10,9 +10,13 @@
 	background: var(--modal-dim);
 }
 .kit-popover {
+	--leave: var(--leave-pop);
 	position: fixed;
 	pointer-events: auto;
 	overflow-y: auto;
+	/* the edge light of whatever card a host draws here (its face and shadow are the host's) */
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
 }
 /* a popover opened from the keyboard puts focus on its card or its first row. Neither takes the theme's ring, which is
    for standalone controls: the card is not a control, and inside a list the current row is a tint, as in a menu

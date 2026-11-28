@@ -318,23 +318,31 @@ pub struct DialogHandle {
 }
 
 impl DialogHandle {
-	/// Whether the dialog is still mounted.
+	/// Whether the dialog is open: mounted and not leaving.
 	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.contains(self.layer)
+		ui.contains(self.layer) && !crate::motion::leaving(ui, self.layer)
 	}
 
-	/// Removes the dialog (no-op when closed) and gives focus back to where
-	/// it was when it opened (unless focus moved out of the dialog). Runs
-	/// no callback: the app closing it knows.
+	/// Closes the dialog (no-op once closed or leaving): off the Escape
+	/// stack at once, drawn (inert) for the exit its stylesheet gives the
+	/// layer ([`crate::motion::leave`], `--leave`), then removed; removed at
+	/// once without one. Focus goes back to where it was when it opened
+	/// (unless focus moved out of the dialog). Runs no callback: the app
+	/// closing it knows.
 	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
-		if !ui.contains(self.layer) {
+		if !self.is_open(ui) {
 			return;
 		}
 		let inside = ui
 			.focused()
 			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|a| a == self.layer));
 		super::popover::unregister_layer(ui, self.layer);
-		ui.remove(self.layer);
+		let layer = self.layer;
+		crate::motion::leave_prepared(ui, layer, move |ui| {
+			if ui.contains(layer) {
+				ui.remove(layer);
+			}
+		});
 		tracing::debug!("dialog closed");
 		if inside && let Some(r) = self.restore.filter(|&r| ui.contains(r)) {
 			ui.focus(r);
@@ -432,6 +440,7 @@ impl<A: HasUi> Dialog<A> {
 		tracing::debug!(title = %self.title, "dialog opened");
 		let restore = ui.focused();
 		let layer = div(ui, scope, "mdl-layer");
+		crate::motion::prepare_leave(ui, layer);
 		ui.toggle_class(layer, "alert", self.alert);
 		let card = div(ui, layer, "mdl");
 		let shape = if self.alert {

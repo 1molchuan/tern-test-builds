@@ -6,14 +6,13 @@
 	background: var(--modal-dim);
 	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
-	animation: fadeIn 0.18s var(--ease);
+	&:not(.closing) {
+		animation: fadeIn 0.18s var(--ease);
+	}
+	/* Esc fades the dim and the card together (motion.css `.closing`) */
+	--leave: var(--leave-modal);
 	&[hidden] {
 		display: none;
-	}
-}
-@keyframes fadeIn {
-	from {
-		opacity: 0;
 	}
 }
 .cmdk {
@@ -27,22 +26,18 @@
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		inset 0 1px 0 var(--glass-hi),
-		0 40px 100px -24px rgba(0, 0, 0, 0.45),
-		0 0 120px -40px rgb(from var(--accent) r g b/35%);
-	animation: cmdkIn 0.28s var(--out);
-	[data-theme='dark'] & {
-		box-shadow:
-			0 0 0 1px var(--l3),
-			inset 0 1px 0 var(--glass-hi),
-			0 24px 60px -20px rgba(0, 0, 0, 0.65);
+	box-shadow: var(--modal-shadow);
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
+	animation:
+		glassIn 0.28s var(--out),
+		cmdkMove 0.28s var(--out);
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--modal-shadow-busy);
 	}
 }
-@keyframes cmdkIn {
+@keyframes cmdkMove {
 	from {
-		opacity: 0;
 		transform: translateX(-50%) scale(0.97);
 	}
 }
@@ -85,36 +80,27 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	height: 42px;
+	height: 36px;
 	padding: 0 10px;
-	border-radius: 9px;
+	/* concentric with the card: 16 outer − 8 list inset */
+	border-radius: 8px;
 	color: var(--t2);
-	font-size: 14px;
+	font: 400 var(--fs-chrome) / var(--lh-chrome) var(--sans);
 	position: relative;
+	/* the one selection plate (theme.css --row-cur) */
 	&[aria-selected='true'] {
-		background: var(--l1);
+		background: var(--row-cur);
 		color: var(--t1);
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 11px;
-			bottom: 11px;
-			width: 2px;
-			border-radius: 2px;
-			background: var(--grad);
-		}
 	}
 }
-.ck-ic {
-	width: 26px;
-	height: 26px;
-	border-radius: 7px;
+/* the palette's own leads: a bare 16px glyph, no tile. Scoped: kit listboxes (completion, pickers)
+   reuse the class for their leads */
+.cmdk .ck-ic {
+	width: 16px;
+	height: 16px;
 	display: grid;
 	place-items: center;
 	color: var(--t2);
-	background: var(--card);
-	box-shadow: inset 0 0 0 1px var(--l2);
 	flex: none;
 	&[hidden] {
 		display: none;
@@ -133,13 +119,13 @@
 	}
 }
 .ck-sub {
-	color: var(--t4);
+	color: var(--t3);
 	margin-left: 8px;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 }
 .ck-hint {
-	font: 12px var(--mono);
-	color: var(--t4);
+	font: 12px var(--sans);
+	color: var(--t3);
 }
 .ck-empty {
 	padding: 36px 16px;
@@ -153,7 +139,7 @@
 	height: 42px;
 	padding: 0 16px;
 	border-top: 1px solid var(--l1);
-	font-size: 12.5px;
+	font-size: var(--fs-meta);
 	color: var(--t3);
 	span {
 		display: inline-flex;
@@ -169,6 +155,8 @@
 	left: 50%;
 	/* a host lifts it over its own chrome (stencil-surface's dock) */
 	bottom: var(--toast-bottom, 28px);
+	/* raised over a modal sheet and lowered after it (toast.rs clear_sheet): it glides, never jumps */
+	transition: bottom 0.35s var(--out);
 	z-index: 99;
 	transform: translateX(-50%);
 	display: flex;
@@ -177,26 +165,31 @@
 	height: 40px;
 	padding: 0 16px 0 12px;
 	border-radius: 12px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 40px -14px rgba(0, 0, 0, 0.3);
-	font-size: 13.5px;
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	-stencil-rim: var(--rim);
+	-stencil-backdrop-sense: auto;
+	font-size: var(--fs-chrome);
 	color: var(--t1);
-	animation: toastIn 0.4s var(--out);
+	--leave: var(--leave-pop);
+	animation:
+		glassIn 0.4s var(--out),
+		toastMove 0.4s var(--out);
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 	.ico {
 		color: var(--ok);
 	}
-	.mono {
+	.toast-sub {
 		font-size: 12px;
 		color: var(--t3);
 	}
 }
-@keyframes toastIn {
+@keyframes toastMove {
 	from {
-		opacity: 0;
 		transform: translate(-50%, 10px);
 	}
 }

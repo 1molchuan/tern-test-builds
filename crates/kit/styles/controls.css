@@ -3,22 +3,23 @@
 /* menus: the keyboard (and pointer) highlight is .sel; focus moves with it, so the ring stays off */
 .pop {
 	&:focus-visible {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+		box-shadow: var(--pop-shadow);
 	}
+	/* the one selection recipe: an inset plate (--row-r), accent-tinted while the menu holds focus (it does while
+	   open); an open submenu's row rests on the idle plate */
 	.mi {
 		&:focus-visible {
 			box-shadow: none;
 		}
-		&.sel,
+		&.sel {
+			background: var(--row-cur);
+		}
 		&.open {
-			background: var(--l1);
+			background: var(--row-cur-idle);
 		}
 		/* the highlight lands and leaves with the pointer; a press tints a step deeper on its frame */
 		&:active {
-			background: var(--l2);
+			background: rgb(from var(--accent) r g b/22%);
 		}
 		&.dis {
 			color: var(--t4);
@@ -46,14 +47,10 @@
 			}
 		}
 	}
+	/* the leading check: the 20px leading slot (base.css), in the row's ink */
 	.mi-ck {
-		width: 14px;
-		height: 14px;
-		flex: none;
-		display: grid;
-		place-items: center;
-		margin-right: -3px;
-		color: var(--accent-ink);
+		height: 16px;
+		color: inherit;
 	}
 	.mi {
 		.mi-ck .ico {
@@ -61,9 +58,6 @@
 			height: 13px;
 			stroke-width: 1.9;
 			color: inherit;
-		}
-		.mi-blank {
-			visibility: hidden;
 		}
 	}
 	.mi-arrow {
@@ -92,10 +86,10 @@
 		}
 	}
 	.mi-sec {
-		padding: 8px 10px 3px;
-		font-size: 11.5px;
+		padding: 8px 9px 3px;
+		font-size: var(--fs-meta);
 		font-weight: 500;
-		line-height: 1.4;
+		line-height: 16px;
 		color: var(--t3);
 		cursor: default;
 		&:first-child {
@@ -122,18 +116,18 @@
    eases back; a press tints it on the pointerdown frame and never dips (its menu hangs from it), and it stays ringed
    while the menu is open. Its shadow is --sel-shadow, so the theme's focus ring stacks over it */
 .sel-btn {
-	height: 30px;
+	height: var(--ctl-h);
 	max-width: 100%;
 	min-width: 0;
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
-	padding: 0 7px 0 10px;
-	border-radius: 8px;
-	font-size: 13px;
+	gap: 6px;
+	padding: 0 8px 0 12px;
+	border-radius: 999px;
+	font-size: var(--fs-chrome);
 	color: var(--t1);
 	white-space: nowrap;
-	background: light-dark(var(--card), var(--raise));
+	background: var(--ctl-bg);
 	--sel-line: var(--l2);
 	--sel-shadow: inset 0 0 0 1px var(--sel-line), 0 1px 2px rgba(0, 0, 0, 0.04);
 	box-shadow: var(--sel-shadow);
@@ -141,16 +135,17 @@
 		box-shadow 0.15s var(--ease),
 		background-color 0.15s var(--ease);
 	[data-theme='dark'] & {
-		--sel-shadow: inset 0 0 0 1px var(--sel-line), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+		--sel-line: rgb(255 255 255/6%);
+		--sel-shadow: inset 0 0 0 1px var(--sel-line), 0 1px 2px rgba(0, 0, 0, 0.2);
 	}
 	&:hover {
-		--sel-line: var(--l3);
+		background: var(--ctl-bg-hover);
 		transition:
 			box-shadow 0s,
 			background-color 0s;
 	}
 	&:active {
-		background: light-dark(var(--well), var(--l2));
+		background: var(--ctl-bg-press);
 		transition: none;
 	}
 	&:focus-visible {
@@ -201,12 +196,12 @@
 }
 .sel-btn {
 	&.sm {
-		height: 26px;
+		height: var(--ctl-h-sm);
 		padding: 0 5px 0 8px;
-		border-radius: 7px;
-		font-size: 12.5px;
+		border-radius: 6px;
+		font-size: 12px;
 		&.mono .v {
-			font-size: 11.5px;
+			font-size: 12px;
 		}
 	}
 	&.dis {
@@ -224,10 +219,7 @@
 	max-height: 360px;
 	overflow-y: auto;
 	scrollbar-width: thin;
-	padding: 4px;
 	.mi {
-		height: 30px;
-		font-size: 13px;
 		white-space: nowrap;
 	}
 	&.mono .mi {
@@ -259,7 +251,7 @@
 	display: grid;
 	place-items: center;
 	border-radius: 4px;
-	background: light-dark(var(--card), rgba(255, 255, 255, 0.04));
+	background: var(--ctl-bg);
 	box-shadow:
 		inset 0 0 0 1px var(--l4),
 		0 1px 1px rgba(0, 0, 0, 0.04);
@@ -310,7 +302,7 @@
 		background: var(--accent-fill);
 		box-shadow:
 			inset 0 0 0 1px rgba(0, 0, 0, 0.08),
-			0 1px 2px rgb(from var(--accent) r g b/30%);
+			0 1px 2px rgb(0 0 0/14%);
 	}
 	&.on:active .cbx-box,
 	&.mixed:active .cbx-box {
@@ -337,7 +329,7 @@
 	}
 }
 
-/* slider: a thin bar filled to a white knob, the step's text beside it in mono; the knob swells a little while held and
+/* slider: a thin bar filled to a white knob, the step's text beside it in tabular figures; the knob swells a little while held and
    carries the focus ring */
 .sld {
 	display: inline-flex;
@@ -367,9 +359,12 @@
 		left: 0;
 		top: 0;
 		bottom: 0;
+		right: 0;
 		border-radius: 999px;
 		background: var(--t3);
-		transition: width 0.14s var(--ease);
+		transform: scaleX(var(--v, 0));
+		transform-origin: left center;
+		transition: transform 400ms spring(400ms, 0);
 	}
 	.sld-thumb {
 		position: absolute;
@@ -404,9 +399,8 @@
 	}
 	.sld-v {
 		min-width: 38px;
-		font: 12px var(--mono);
+		font: 12px var(--sans);
 		font-variant-numeric: tabular-nums;
-		letter-spacing: 0;
 		text-align: right;
 		color: var(--t2);
 	}
@@ -425,10 +419,11 @@
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	height: 30px;
+	height: var(--ctl-h);
 	min-width: 0;
 	padding: 0 8px 0 10px;
-	border-radius: 8px;
+	/* a text field is a rounded rect; a search field (.search) is the capsule */
+	border-radius: 7px;
 	color: var(--t3);
 	cursor: text;
 	background: light-dark(var(--well), rgba(255, 255, 255, 0.045));
@@ -461,12 +456,17 @@
 	background: transparent;
 	font-size: 13px;
 	color: var(--t1);
+	/* a value wider than the field ends in an ellipsis at rest; focused, it scrolls under the caret */
+	text-overflow: ellipsis;
+	&:focus {
+		text-overflow: clip;
+	}
 	&::placeholder {
 		color: var(--t4);
 	}
 	.fld.mono & {
 		font-family: var(--mono);
-		font-size: 12.5px;
+		font-size: 12px;
 		letter-spacing: 0;
 	}
 }
@@ -477,12 +477,12 @@
 		flex: none;
 	}
 	&.sm {
-		height: 26px;
+		height: var(--ctl-h-sm);
 		gap: 5px;
 		padding: 0 6px 0 8px;
-		border-radius: 7px;
+		border-radius: 6px;
 		.fld-in {
-			font-size: 12.5px;
+			font-size: 12px;
 		}
 		&.mono .fld-in {
 			font-size: 12px;
@@ -518,7 +518,7 @@
 	}
 	&:active {
 		transform: scale(0.97);
-		transition: transform 0.1s var(--out);
+		transition: transform 0s;
 	}
 	.ico {
 		width: 10px;
@@ -534,6 +534,14 @@
 		flex: none;
 		margin-right: -3px;
 	}
+	&.search {
+		border-radius: 999px;
+		padding-left: 12px;
+	}
+	&.search.sm {
+		border-radius: 999px;
+		padding-left: 9px;
+	}
 	&.search.has-text .fld-kbd,
 	&.search:focus-within .fld-kbd {
 		display: none;
@@ -546,7 +554,8 @@
 /* Multiline fields keep adornments and the toolbar inside the frame. */
 .fld.fld-area {
 	height: auto;
-	padding: 8px 10px;
+	padding: 4px 10px;
+	border-radius: 8px;
 	display: flex;
 	flex-direction: column;
 	align-items: stretch;
@@ -558,8 +567,12 @@
 	min-width: 0;
 	gap: 6px;
 }
+/* the text sizes the field (field-sizing: content) between --fld-min-rows and --fld-max-rows (TextArea::min_rows /
+   max_rows); --fld-rows (TextArea::rows, or a caller's CSS on the frame) fixes it */
 .fld-area .fld-area-input {
-	height: calc(var(--fld-rows, 1) * 20px);
+	field-sizing: content;
+	min-height: calc(var(--fld-rows, var(--fld-min-rows, 1)) * 20px);
+	max-height: calc(var(--fld-rows, var(--fld-max-rows, 8)) * 20px);
 	line-height: 20px;
 	overflow-y: auto;
 	scrollbar-width: thin;
@@ -580,13 +593,13 @@
 .fld-status {
 	flex: none;
 	color: var(--t3);
-	font: 12px var(--mono);
+	font: var(--fs-meta) var(--sans);
 	font-variant-numeric: tabular-nums;
 }
 
 .fld-unit {
 	flex: none;
-	font: 12px var(--mono);
+	font: 12px var(--sans);
 	color: var(--t3);
 }
 .fld-step {
@@ -662,11 +675,8 @@
 	max-height: 240px;
 	overflow-y: auto;
 	scrollbar-width: thin;
-	padding: 4px;
 	z-index: 96;
 	.mi {
-		height: 28px;
-		font-size: 13px;
 		white-space: nowrap;
 		cursor: default;
 	}
@@ -674,9 +684,6 @@
 		font-family: var(--mono);
 		font-size: 12px;
 		letter-spacing: 0;
-	}
-	.mi.sel {
-		background: rgb(from var(--accent) r g b/12%);
 	}
 }
 
@@ -701,7 +708,7 @@
 	height: 28px;
 	padding: 0 8px 0 4px;
 	border-radius: 7px;
-	font-size: 12.5px;
+	font-size: 12px;
 	color: var(--t2);
 	cursor: default;
 	transition:
@@ -776,7 +783,7 @@ button.cp-sw:hover {
 }
 .cp-sec {
 	margin: 2px 0 -3px 1px;
-	font-size: 11.5px;
+	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
 }
@@ -882,8 +889,8 @@ button.cp-sw:hover {
 	gap: 8px;
 	padding: 0 7px 0 6px;
 	border-radius: 8px;
-	font: 12px var(--mono);
-	letter-spacing: 0;
+	font: 12px var(--sans);
+	font-variant-numeric: tabular-nums;
 	color: var(--t1);
 	white-space: nowrap;
 	background: light-dark(var(--card), var(--raise));
@@ -915,7 +922,7 @@ button.cp-sw:hover {
 	}
 	&.empty .v {
 		font-family: var(--sans);
-		font-size: 12.5px;
+		font-size: 12px;
 		color: var(--t3);
 	}
 	.cp-sw {
@@ -1046,8 +1053,7 @@ button.cp-sw:hover {
 		flex: none;
 		margin-left: auto;
 		padding-left: 10px;
-		font: 11.5px var(--tv-font, var(--mono));
-		letter-spacing: 0;
+		font: 12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
 	}
@@ -1168,8 +1174,7 @@ button.cp-sw:hover {
 		}
 		.sub {
 			padding-left: 18px;
-			font: 12px var(--tv-font, var(--mono));
-			letter-spacing: 0;
+			font: 12px var(--sans);
 			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 		}
@@ -1182,14 +1187,14 @@ button.cp-sw:hover {
 	}
 	.sf-select-empty {
 		padding: 7px 10px;
-		font-size: 12.5px;
+		font-size: 12px;
 		color: var(--t3);
 	}
 	&[data-size='sm'] .sf-select-opt {
 		height: 26px;
-		font-size: 12.5px;
+		font-size: 12px;
 		.sub {
-			font-size: 11.5px;
+			font-size: 12px;
 		}
 	}
 	/* quiet: the current option is the accent's, no check column */

@@ -13,7 +13,9 @@
 		cursor: default;
 		&:hover {
 			background: var(--dt-hover, var(--l1));
-			.dt-json-act { opacity: 1; }
+			.dt-json-act {
+				opacity: 1;
+			}
 		}
 	}
 	.dt-tw {
@@ -31,20 +33,38 @@
 			border-bottom: 3.5px solid transparent;
 			transition: transform 0.12s var(--ease);
 		}
-		&.kids.open::before { transform: rotate(90deg); }
+		&.kids.open::before {
+			transform: rotate(90deg);
+		}
 	}
-	.dt-json-key { color: var(--dt-prop, var(--t1)); }
-	.dt-json-colon { margin-left: calc(-1 * var(--dt-json-gap)); color: var(--t3); }
+	.dt-json-key {
+		color: var(--dt-prop, var(--t1));
+	}
+	.dt-json-colon {
+		margin-left: calc(-1 * var(--dt-json-gap));
+		color: var(--t3);
+	}
 	.dt-json-val {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
-		&.str { color: var(--dt-str, var(--t1)); }
-		&.num { color: var(--dt-num, var(--t1)); }
-		&.bool, &.null { color: var(--dt-value, var(--t1)); }
-		&.obj { color: var(--t2); }
+		&.str {
+			color: var(--dt-str, var(--t1));
+		}
+		&.num {
+			color: var(--dt-num, var(--t1));
+		}
+		&.bool,
+		&.null {
+			color: var(--dt-value, var(--t1));
+		}
+		&.obj {
+			color: var(--t2);
+		}
 	}
-	.dt-fill { flex: 1 1 auto; }
+	.dt-fill {
+		flex: 1 1 auto;
+	}
 	.dt-json-act {
 		flex: none;
 		height: 16px;
@@ -54,9 +74,12 @@
 		border-radius: 4px;
 		background: var(--l1);
 		color: var(--t3);
-		font: 500 10.5px/16px var(--mono);
+		font: 500 11px/16px var(--sans);
 		opacity: 0;
-		&:hover { background: var(--l2); color: var(--t1); }
+		&:hover {
+			background: var(--l2);
+			color: var(--t1);
+		}
 	}
 	.dt-json-more {
 		border: 0;

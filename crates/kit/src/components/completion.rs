@@ -191,7 +191,6 @@ impl<A: 'static> Completion<A> {
 				&ListboxRowStyle { class: "cmpl-row", lead_class: "cmpl-ic", active: i == 0 },
 			);
 			ui.add_class(n.label, "cmpl-w");
-			ui.add_class(n.label, "mono");
 			let id = format!("{list_id}-option-{i}");
 			ui.set_attr(n.root, "id", id.clone());
 			let pick = Rc::clone(&pick);

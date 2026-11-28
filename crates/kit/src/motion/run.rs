@@ -279,7 +279,7 @@ impl SpringAnimation {
 		};
 		let keys = self.frames(seconds, frame_at);
 		let animation =
-			ui.animate(node, keys, timing(seconds * 1000.0, TimingFunction::Linear, fill));
+			ui.animate_exact(node, keys, timing(seconds * 1000.0, TimingFunction::Linear, fill));
 		attach(ui, node, vec![animation], self, seconds, callbacks)
 	}
 }
@@ -301,7 +301,7 @@ pub(super) fn attach<A: HasUi>(
 		if callbacks.borrow().perceptual.is_some() && seconds > track.duration {
 			// An empty effect is a document-time timer owned by the same node.
 			// It vanishes with that node, unlike Ui::after's app-owned timer.
-			let id = ui.animate(
+			let id = ui.animate_exact(
 				node,
 				Vec::new(),
 				timing(track.duration * 1000.0, TimingFunction::Linear, Fill::None),

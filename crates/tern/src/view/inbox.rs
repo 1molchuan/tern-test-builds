@@ -10,7 +10,7 @@
 //! keeps a second badge at the column's foot ([`foot_badge`]) and shows that
 //! one. The popover groups entries by
 //! session (the current one first), one line each: kind icon · tab (and
-//! pane) · mono detail, then a repeat count and, outside headless runs, how
+//! pane) · detail, then a repeat count and, outside headless runs, how
 //! long ago. ↑↓ (j/k) select, ↵ jumps to the pane (switching tab and
 //! session; staying there clears its entries), ⌫ dismisses one, ⌘⌫ clears all,
 //! Esc or input outside it closes it. Nothing is modal: the terminal keeps
@@ -121,7 +121,7 @@ impl Row {
 		})
 	}
 
-	/// The line beside the label and whether it is set in mono
+	/// The line beside the label and whether it is a machine string
 	/// ([`crate::inbox::line`]).
 	pub(super) fn line(&self) -> (String, bool) {
 		line(self.alert, &self.label, &self.detail)
@@ -329,7 +329,7 @@ pub fn open(app: &mut Tern) {
 /// Closes the popover and gives the keyboard back to what had it before.
 pub fn close(app: &mut Tern) {
 	if let Some(popover) = app.inbox.popover.take() {
-		popover.dismiss(&mut app.ui);
+		popover.close(&mut app.ui);
 		closed(app);
 	}
 }
@@ -571,7 +571,8 @@ fn list(app: &mut Tern, groups: &[Group]) {
 	if arrive {
 		ui.clear_glyph_effects(count);
 	}
-	ui.set_attr(clear, "disabled", total == 0);
+	// Nothing to clear: no button, rather than a disabled one.
+	ui.set_attr(clear, "hidden", total == 0);
 	app.inbox.rows.clear();
 	if total == 0 {
 		Component::mount(
@@ -623,7 +624,7 @@ fn list(app: &mut Tern, groups: &[Group]) {
 fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	let (icon, tone) = look(row.alert);
 	let what = phrase(row.alert);
-	let (detail, mono) = row.line();
+	let (detail, machine) = row.line();
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="tn-ib-row" role="option" aria-selected="false">
@@ -636,12 +637,11 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	);
 	ui.add_class(r.ic, tone);
 	Component::<Tern>::mount(icon, ui, r.ic);
-	if mono {
+	if machine {
 		machine_line(ui, r.det, &detail);
 	} else {
 		ui.set_text(r.det, &detail);
 	}
-	ui.toggle_class(r.det, "mono", mono);
 	ui.style(r.root).var("--i", index.min(12));
 	if row.count > 1 {
 		ui!(ui, r.meta => <span class="tn-ib-x-n" title="Times since you looked">{format!("×{}", row.count)}</span>);

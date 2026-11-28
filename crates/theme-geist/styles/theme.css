@@ -36,7 +36,7 @@
 	/* Diff gutter and search marks retain their tuned contrast in each theme. */
 	--diff-add-gutter: light-dark(rgba(31, 130, 86, 0.75), rgb(from var(--ok) r g b/60%));
 	--diff-del-gutter: light-dark(rgba(190, 50, 55, 0.7), rgb(from var(--bad) r g b/60%));
-	--diff-card-shadow: rgba(24, 30, 70, 0.3);
+	--diff-card-shadow: rgba(0, 0, 0, 0.27);
 	--diff-rail-bg: light-dark(var(--raise), #0d0d0f);
 	--diff-find: light-dark(rgba(250, 204, 21, 0.35), rgba(250, 204, 21, 0.25));
 	--diff-find-current: light-dark(rgba(249, 160, 20, 0.75), rgba(250, 190, 40, 0.85));
@@ -46,7 +46,7 @@
 	--carly-pink: #ff4f9a;
 	--carly-violet: #7b5cff;
 	--carly-blue: #4f8cff;
-	--carly-glass-shadow: rgba(20, 30, 60, 0.06);
+	--carly-glass-shadow: rgba(0, 0, 0, 0.054);
 	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
 	--console-pane: light-dark(#fcfcfa, #232327);
 	--composer-specular: rgba(255, 255, 255, 0.55);
@@ -91,6 +91,146 @@
 	--hand: 'Excalifont', 'Bradley Hand', 'Segoe Print', cursive;
 	--ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 	--out: cubic-bezier(0.16, 1, 0.3, 1);
+	/* retargetable state (pills, thumbs, fills, meters): smooth, or snappy for thumbs and toggles */
+	--spring: spring(500ms, 0);
+	--spring-snap: spring(500ms, 0.15);
+	/* exits: a plain fade (motion.css `.closing`), about half the entrance */
+	--leave-pop: 120ms;
+	--leave-modal: 140ms;
+	--leave-sheet: 180ms;
+	/* type: chrome 13/16, meta 12/16, reading copy 14/20 (≤ ~66ch), caps 11; no half-px sizes */
+	--fs-chrome: 13px;
+	--lh-chrome: 16px;
+	--fs-meta: 12px;
+	--lh-meta: 16px;
+	--fs-copy: 14px;
+	--lh-copy: 20px;
+	--fs-cap: 11px;
+	/* controls: dense 24 (r6), regular 28 capsule, the one hero action 32 capsule; dark fills sit
+	   lighter than their surface, never sunken */
+	--ctl-h-sm: 24px;
+	--ctl-h: 28px;
+	--ctl-h-lg: 32px;
+	--ctl-r-sm: 6px;
+	--ctl-r: 999px;
+	--ctl-bg: light-dark(var(--card), rgb(255 255 255/7%));
+	--ctl-bg-hover: light-dark(color-mix(in oklab, var(--card), black 4%), rgb(255 255 255/10%));
+	--ctl-bg-press: light-dark(color-mix(in oklab, var(--card), black 8%), rgb(255 255 255/14%));
+	/* selection: one inset rounded plate everywhere (menus, lists, completion, trees) */
+	--row-r: 6px;
+	--row-hover: var(--l1);
+	--row-cur: light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+	--row-cur-idle: var(--l2);
+	--row-focus: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+	/* menus and keycaps */
+	--menu-row: 24px;
+	--menu-pad: 5px;
+	--menu-sep: 11px;
+	--kbd-row: 18px;
+	--kbd-tip: 16px;
+	/* status text (≥ 4.5:1 on its surface); dots, bars and tints keep the base hue */
+	--ok-ink: light-dark(#15784b, #3ecf8e);
+	--warn-ink: light-dark(#9a5a00, #f5a524);
+	--bad-ink: light-dark(#c4262e, #ff7b7f);
+	/* data colors: charts, conditional formats, tags, lanes */
+	--data-0: light-dark(oklch(55% 0.12 255), oklch(68% 0.1 255));
+	--data-1: light-dark(oklch(55% 0.12 30), oklch(68% 0.1 30));
+	--data-2: light-dark(oklch(55% 0.12 150), oklch(68% 0.1 150));
+	--data-3: light-dark(oklch(55% 0.12 75), oklch(68% 0.1 75));
+	--data-4: light-dark(oklch(55% 0.12 305), oklch(68% 0.1 305));
+	--data-5: light-dark(oklch(55% 0.12 200), oklch(68% 0.1 200));
+	--data-6: light-dark(oklch(55% 0.12 350), oklch(68% 0.1 350));
+	--data-7: light-dark(oklch(55% 0.12 110), oklch(68% 0.1 110));
+	--data-8: light-dark(oklch(55% 0.12 280), oklch(68% 0.1 280));
+	--data-9: light-dark(oklch(55% 0.12 175), oklch(68% 0.1 175));
+	--data-tint-0: rgb(from var(--data-0) r g b/16%);
+	--data-tint-1: rgb(from var(--data-1) r g b/16%);
+	--data-tint-2: rgb(from var(--data-2) r g b/16%);
+	--data-tint-3: rgb(from var(--data-3) r g b/16%);
+	--data-tint-4: rgb(from var(--data-4) r g b/16%);
+	--data-tint-5: rgb(from var(--data-5) r g b/16%);
+	--data-tint-6: rgb(from var(--data-6) r g b/16%);
+	--data-tint-7: rgb(from var(--data-7) r g b/16%);
+	--data-tint-8: rgb(from var(--data-8) r g b/16%);
+	--data-tint-9: rgb(from var(--data-9) r g b/16%);
+	--win-r: 16px;
+	/* floating glass: everything that floats uses these and nothing else. The light face carries
+	   ~3% ink so the white rim reads; the rim (`-stencil-rim`) carries the light, shadows are black */
+	--pop-face: light-dark(#f5f5f6, #232327);
+	--pop-glass: light-dark(
+		rgb(from var(--pop-face) r g b/86%),
+		rgb(from var(--pop-face) r g b/88%)
+	);
+	--pop-filter: blur(30px) saturate(180%);
+	/* small glass (short side up to ~64px: the scope bar, a folded composer, the phone's foot bars,
+	   a terminal's chips, find bars, tooltips) wears Apple's small Liquid Glass face instead: the
+	   backdrop itself, barely blurred (radius 5), through a face tone, under a thin veil. Larger
+	   glass (menus, sheets, the palette, dialogs) keeps the painted `--pop-glass`, as Apple's larger
+	   glass is more opaque. The light tone is Apple's (black .40, white .96, saturation 1.2) lifted
+	   a little to match its measured face, 241 over a 211 wallpaper: Rec. 709 saturation 1.4, then
+	   out = .56 + .40 * in: white lands at Apple's .96 (245; 247 under the veil), so the white rim
+	   reads +4…6 above it, and the page never goes gray. The dark
+	   tone is Apple's (saturation 1.3, black .08, white 1.125) scaled to its small-glass luminance
+	   cap (.6): a matrix only scales, so white maps to .42 and black keeps its .08 (out = .08 +
+	   .34 * in, the hue kept where a per-channel clamp would gray bright colors), dark enough
+	   that light ink keeps 4.5:1 over the brightest backdrop. Tone, veil and inks are all
+	   light-dark(), picked by the element's `color-scheme`, so small glass flips with what lies
+	   under it, both ways, as Apple's does (large glass never flips), by its scheme alone: it
+	   senses its backdrop (`-stencil-backdrop-sense: auto`), takes `color-scheme: dark` under
+	   `:-stencil-backdrop-dark` and `color-scheme: light` under
+	   `[data-theme='dark'] X:-stencil-backdrop-light`, and sets `--t1`…`--t4`, `--l1`, `--l2`
+	   to the `--glass-t*`/`--glass-l*` inks below, so a theme whose ink is one fixed color (Tern's)
+	   flips too; the dark inks are brighter than the dark theme's, for the brightest backdrop
+	   under the dark face */
+	/* the blur: Apple's radius 5 on a half-resolution capture, so 10px here: text under small
+	   glass reads as smudges, never as letters */
+	--glass-tone: light-dark(
+		blur(10px)
+			color-matrix(
+				0.52598 -0.11444 -0.01155 0 0.56 -0.03402 0.44556 -0.01155 0 0.56 -0.03402 -0.11444
+					0.54845 0 0.56 0 0 0 1 0
+			),
+		blur(10px)
+			color-matrix(
+				0.42031 -0.07295 -0.00736 0 0.08 -0.02169 0.36905 -0.00736 0 0.08 -0.02169 -0.07295
+					0.43464 0 0.08 0 0 0 1 0
+			)
+	);
+	/* dark: a faint white, so small glass reads a step lighter (+4…6 L) than the page under it */
+	--glass-veil: light-dark(rgb(255 255 255/22%), rgb(255 255 255/2%));
+	--glass-t1: light-dark(oklch(0.24 0 0), oklch(0.96 0 0));
+	--glass-t2: light-dark(oklch(0.4 0 0), oklch(0.86 0 0));
+	--glass-t3: light-dark(oklch(0.48 0 0), oklch(0.78 0 0));
+	--glass-t4: light-dark(oklch(0.56 0 0), oklch(0.7 0 0));
+	--glass-l1: light-dark(rgb(0 0 0/6%), rgb(255 255 255/10%));
+	--glass-l2: light-dark(rgb(0 0 0/10%), rgb(255 255 255/16%));
+	--rim: linear-gradient(
+		180deg,
+		light-dark(rgb(255 255 255/95%), rgb(255 255 255/4%)),
+		light-dark(rgb(255 255 255/30%), rgb(255 255 255/2.5%)) 140px,
+		light-dark(rgb(255 255 255/55%), rgb(255 255 255/3%))
+	);
+	--modal-rim: light-dark(rgb(255 255 255/95%), rgb(255 255 255/4%));
+	--pop-edge: light-dark(rgb(0 0 0/17%), rgb(0 0 0/60%));
+	--pop-shadow:
+		0 0 0 0.5px var(--pop-edge), 0 1px 2px light-dark(rgb(0 0 0/1.5%), rgb(0 0 0/35%)),
+		0 3px 8px light-dark(rgb(0 0 0/2.5%), rgb(0 0 0/30%)),
+		0 8px 21px -7px light-dark(rgb(0 0 0/9%), rgb(0 0 0/55%));
+	--pop-shadow-busy:
+		0 0 0 0.5px var(--pop-edge), 0 1px 2.5px light-dark(rgb(0 0 0/2.4%), rgb(0 0 0/56%)),
+		0 3px 10px light-dark(rgb(0 0 0/4%), rgb(0 0 0/48%)),
+		0 8px 26.25px -7px light-dark(rgb(0 0 0/14.4%), rgb(0 0 0/88%));
+	--modal-shadow:
+		0 0 0 0.5px var(--pop-edge), 0 1px 3px light-dark(rgb(0 0 0/1%), rgb(0 0 0/40%)),
+		0 4px 10px light-dark(rgb(0 0 0/2%), rgb(0 0 0/35%)),
+		0 10px 24px -8px light-dark(rgb(0 0 0/11%), rgb(0 0 0/60%));
+	--modal-shadow-busy:
+		0 0 0 0.5px var(--pop-edge), 0 1px 3.75px light-dark(rgb(0 0 0/1.6%), rgb(0 0 0/64%)),
+		0 4px 12.5px light-dark(rgb(0 0 0/3.2%), rgb(0 0 0/56%)),
+		0 10px 30px -8px light-dark(rgb(0 0 0/17.6%), rgb(0 0 0/96%));
+	--card-shadow: 0 0 0 1px var(--l1), 0 1px 2px rgb(0 0 0/6%);
+	--lift-shadow:
+		0 0 0 0.5px var(--pop-edge), 0 1px 2px rgb(0 0 0/6%), 0 6px 16px -4px rgb(0 0 0/10%);
 	/* materials */
 	--topbar-bg: light-dark(rgba(239, 239, 236, 0.72), rgba(0, 0, 0, 0.56));
 	--sheet-a: light-dark(rgba(255, 255, 255, 0.82), var(--card));
@@ -99,18 +239,18 @@
 		170deg,
 		rgba(255, 255, 255, 1),
 		rgba(255, 255, 255, 0.2) 30%,
-		rgba(210, 220, 240, 0.25) 70%,
+		rgba(255, 255, 255, 0.3) 70%,
 		rgba(255, 255, 255, 0.8)
 	);
 	--sheet-in: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.6);
 	--sheet-drop:
-		0 1px 2px rgba(20, 30, 60, 0.05), 0 26px 60px -26px rgba(30, 42, 90, 0.26),
-		0 70px 120px -50px rgba(30, 42, 90, 0.2);
+		0 1px 2px rgba(0, 0, 0, 0.045), 0 26px 60px -20px rgba(0, 0, 0, 0.2),
+		0 70px 120px -40px rgba(0, 0, 0, 0.13);
 	--fog: light-dark(#f3f4f7, #0f0f12);
 	--well: light-dark(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.035));
 	--well-line: light-dark(rgba(27, 28, 48, 0.065), rgba(255, 255, 255, 0.075));
 	--chip-bg: light-dark(rgba(27, 28, 48, 0.055), rgba(255, 255, 255, 0.07));
-	--pop-bg: light-dark(rgba(255, 255, 255, 0.82), rgba(35, 35, 39, 0.98));
+	--pop-bg: var(--pop-glass);
 	--glass-hi: light-dark(#fff, rgba(255, 255, 255, 0.05));
 	--rail: light-dark(rgb(96, 120, 178), rgb(110, 150, 255));
 	--cv-base: light-dark(#f7f7f5, #0f0f12);
@@ -129,9 +269,9 @@
 	--grid-dot: light-dark(rgba(40, 50, 90, 0.1), rgba(255, 255, 255, 0.065));
 	--dim: light-dark(rgba(244, 244, 241, 0.5), rgba(0, 0, 0, 0.55));
 	/* modals (the palette and pickers, dialogs) and the dim over what they cover: the popover's
-	   frost here, flat in the dark; an app may retune them (Tern's tinted glass, themes.css) */
-	--modal-bg: var(--pop-bg);
-	--modal-filter: blur(32px) saturate(190%);
+	   glass at modal density; an app may retune them (Tern's glass, themes.css) */
+	--modal-bg: light-dark(rgb(from var(--pop-face) r g b/82%), rgb(from var(--pop-face) r g b/66%));
+	--modal-filter: blur(30px) saturate(180%);
 	--modal-dim: var(--dim);
 	--modal-dim-filter: blur(3px);
 	--xp-bg: light-dark(rgba(252, 252, 251, 0.9), rgba(18, 18, 21, 0.86));
@@ -151,8 +291,9 @@
 	/* flat: floating surfaces are opaque and edged by hairlines; depth is lightness, not blur or glow */
 	--sheet-rim: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09));
 	--sheet-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-	--sheet-drop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 40px -18px rgba(0, 0, 0, 0.7);
-	--modal-filter: none;
+	--sheet-drop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 40px -13px rgba(0, 0, 0, 0.6);
+	--pop-filter: blur(30px) saturate(160%) brightness(0.85);
+	--modal-filter: blur(30px) saturate(160%) brightness(0.85);
 	/* depth in the dark comes from lighter surfaces and hairlines: no colored glow behind the canvas */
 	--cv-glow: none;
 }
@@ -180,6 +321,10 @@ html.glass {
 *::before,
 *::after {
 	box-sizing: border-box;
+	/* Apple's continuous corners: a radius keeps its circular 45° point but
+	   eases into the edges, so large radii lose the arc's kink; capsules stay
+	   capsules. */
+	corner-shape: continuous;
 }
 /* Geist's native scrollbars are compact unless a component overrides them. */
 * {
@@ -200,7 +345,7 @@ html {
 	-webkit-user-select: none;
 }
 body {
-	font: 400 14px/1.5 var(--sans);
+	font: 400 var(--fs-chrome) / var(--lh-chrome) var(--sans);
 	color: var(--t1);
 	background: var(--page);
 	-webkit-font-smoothing: antialiased;

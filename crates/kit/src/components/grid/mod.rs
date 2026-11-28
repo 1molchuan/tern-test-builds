@@ -124,7 +124,7 @@ pub enum CellKind {
 	/// Text, left-aligned.
 	#[default]
 	Plain,
-	/// A number: right-aligned, mono, tabular figures.
+	/// A number: right-aligned, tabular figures.
 	Number,
 	/// No value (the model's null or missing marker): italic, dim.
 	Absent,

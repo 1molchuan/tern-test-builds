@@ -3,38 +3,35 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	height: 26px;
+	height: 24px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: var(--row-r);
 	color: var(--t2);
 	cursor: default;
+	/* the one selection recipe: an inset plate, accent-tinted (the keys drive this list while it is open) */
 	&[aria-selected='true'] {
-		background: rgb(from var(--accent) r g b/12%);
+		background: var(--row-cur);
 		color: var(--t1);
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 6px;
-			bottom: 6px;
-			width: 2px;
-			border-radius: 2px;
-			background: var(--accent);
-		}
 	}
 }
+/* a bare glyph lead: no tile, no fill, no ring (whatever a palette's .ck-ic draws) */
 .cmpl-ic {
 	flex: none;
 	display: grid;
 	place-items: center;
 	width: 16px;
+	height: 16px;
+	padding: 0;
+	background: none;
+	box-shadow: none;
+	border-radius: 0;
 	color: var(--t3);
 	.ico {
 		width: 14px;
 		height: 14px;
 	}
 	.cmpl-row[aria-selected='true'] & {
-		color: var(--accent-ink);
+		color: var(--t2);
 	}
 }
 .cmpl-w {
@@ -43,7 +40,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: pre;
-	font: 12.5px var(--mono);
+	font: 13px var(--sans);
 	color: var(--t1);
 	.dim {
 		color: var(--t3);
@@ -57,12 +54,12 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font: 11.5px var(--mono);
-	color: var(--t4);
+	font: var(--fs-meta) var(--sans);
+	color: var(--t3);
 }
 .cmpl-group {
 	padding: 7px 8px 3px;
-	font-size: 11.5px;
+	font-size: var(--fs-meta);
 	color: var(--t3);
 }
 .cmpl-more {
@@ -79,30 +76,31 @@
 	max-width: calc(100vw - 16px);
 	display: flex;
 	flex-direction: column;
-	border-radius: var(--r-card);
+	border-radius: 12px;
 	overflow: hidden;
-	/* an app that names a floating material (--pop-glass, --pop-filter, --pop-shadow: Tern's
-	   themes.css) floats the list on it, as its menus; the kit's own otherwise. Typing opens the
-	   list and moves it, so it is there on the frame of the key: no arrival */
-	background: var(--pop-glass, var(--pop-bg));
-	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
-	--cmpl-shadow:
-		0 0 0 1px var(--l2), 0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
-		inset 0 1px 0 var(--glass-hi);
-	box-shadow: var(--pop-shadow, var(--cmpl-shadow));
+	/* the floating material, as menus. Typing opens the list and moves it, so it is there on the frame of the key:
+	   no arrival */
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	-stencil-rim: var(--rim);
+	box-shadow: var(--pop-shadow);
+	-stencil-backdrop-sense: auto;
+	&:-stencil-backdrop-busy {
+		box-shadow: var(--pop-shadow-busy);
+	}
 }
 .cmpl-list {
 	max-height: 236px;
 	overflow: auto;
-	padding: 4px;
+	padding: var(--menu-pad);
 	scrollbar-width: thin;
 }
 .cmpl {
 	mark {
 		background: none;
 		color: var(--accent-ink);
-		font-weight: 550;
+		font-weight: inherit;
 	}
 }
 .cmpl-doc {
@@ -111,8 +109,8 @@
 	overflow: auto;
 	padding: 7px 12px 9px;
 	border-top: 1px solid var(--l1);
-	font-size: 12px;
-	line-height: 1.45;
+	font-size: var(--fs-meta);
+	line-height: 16px;
 	color: var(--t2);
 	scrollbar-width: thin;
 	white-space: pre-wrap;

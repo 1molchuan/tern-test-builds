@@ -38,13 +38,17 @@ impl<A: 'static> Component<A> for Kbd {
 
 /// A key chord: `<span class="kbds"><span class="kbd">⌘</span>…</span>`,
 /// or a sequence of them, [`Kbds::THEN`] between chords
-/// (`<span class="kbd-then">›</span>`).
+/// (`<span class="kbd-then">›</span>`). [`Kbds::plain`] draws it as one
+/// glyph string instead (`<span class="kbds plain">⇧⌘C</span>`), the way
+/// menus and dense rows show shortcuts.
 #[derive(Clone, Debug, Default)]
 pub struct Kbds {
 	/// The keys in order.
 	keys:         Vec<String>,
 	/// Whether keys are names rather than a sequence with separators.
 	literal_then: bool,
+	/// Whether the chord is one plain glyph string rather than caps.
+	plain:        bool,
 }
 
 /// Translates a key name to its macOS keycap glyph.
@@ -145,9 +149,43 @@ impl Kbds {
 		self
 	}
 
+	/// Draws the chord as one plain glyph string (`.kbds.plain`, `⇧⌘C`)
+	/// rather than boxed caps; a sequence's chords stand a space apart.
+	#[must_use]
+	pub const fn plain(mut self) -> Self {
+		self.plain = true;
+		self
+	}
+
+	/// The plain glyph string of the keys: modifier glyphs run into the key
+	/// (`⇧⌘C`), named keys join with `+` (`Ctrl+Shift+T`), a space between
+	/// a sequence's chords.
+	fn plain_text(&self) -> String {
+		let mut text = String::new();
+		let mut joined = false;
+		for key in &self.keys {
+			if !self.literal_then && key == Self::THEN {
+				text.push(' ');
+				joined = false;
+				continue;
+			}
+			if joined && !text.ends_with(['⌃', '⌥', '⇧', '⌘']) {
+				text.push('+');
+			}
+			text.push_str(key);
+			joined = true;
+		}
+		text
+	}
+
 	/// Mounts keycaps into an existing chord container.
 	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> NodeId {
 		ui.add_class(root, "kbds");
+		if self.plain {
+			ui.add_class(root, "plain");
+			ui.append_text(root, &self.plain_text());
+			return root;
+		}
 		for key in self.keys {
 			if !self.literal_then && key == Self::THEN {
 				let then = ui.create(Tag::Span);
@@ -186,6 +224,15 @@ mod tests {
 		assert_eq!(written_caps("Ctrl++"), ["Ctrl", "+"]);
 		assert_eq!(written_caps("esc"), ["esc"]);
 		assert!(written_caps("").is_empty());
+	}
+
+	#[test]
+	fn a_plain_chord_runs_glyphs_together_and_joins_names() {
+		let plain = |caps: &[&str]| Kbds::default().keys(caps).plain().plain_text();
+		assert_eq!(plain(&written_caps("⇧⌘C")), "⇧⌘C");
+		assert_eq!(plain(&written_caps("Ctrl+Shift+T")), "Ctrl+Shift+T");
+		assert_eq!(plain(&written_caps("⌃B %")), "⌃B %");
+		assert_eq!(plain(&written_caps("Ctrl++")), "Ctrl++");
 	}
 
 	#[test]

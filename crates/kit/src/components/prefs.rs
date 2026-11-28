@@ -1274,7 +1274,12 @@ fn activate<A: PrefsApp>(app: &mut A, stop: NodeId) {
 	let click = if let Some(sw) = find(ui, stop, "pf-sw") {
 		Some(sw)
 	} else if let Some(seg) = find(ui, stop, "pf-seg") {
-		let options: Vec<NodeId> = ui.children(seg).to_vec();
+		let options: Vec<NodeId> = ui
+			.children(seg)
+			.iter()
+			.copied()
+			.filter(|&o| !ui.has_class(o, "mthumb"))
+			.collect();
 		let at = options.iter().position(|&o| ui.has_class(o, "on"));
 		at.map_or_else(|| options.first(), |i| options.get((i + 1) % options.len()))
 			.copied()
@@ -1514,7 +1519,7 @@ fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let ui = app.ui();
 	ui!(ui, doc =>
 		<header class="pf-head">
-			<div class="pf-eyebrow mono">{format!("{index:02} · {}", page.title())}</div>
+			<div class="pf-eyebrow">{format!("{index:02} · {}", page.title())}</div>
 			<h1 class="pf-title">{page.headline()}</h1>
 			<p class="pf-lead">{page.lead()}</p>
 		</header>
@@ -1531,7 +1536,7 @@ fn results<A: PrefsApp>(app: &mut A) {
 	let ui = app.ui();
 	let head = ui!(ui, doc =>
 		<header class="pf-head pf-found">
-			<div ref=eyebrow class="pf-eyebrow mono"/>
+			<div ref=eyebrow class="pf-eyebrow"/>
 			<h1 ref=title class="pf-title"/>
 		</header>
 	);
@@ -1565,7 +1570,7 @@ fn results<A: PrefsApp>(app: &mut A) {
 					.find(|&n| ui.has_class(n, "pf-sec-t"))
 					.map_or_default(|t| ui.text_content(t));
 				let crumb = ui!(ui, sec =>
-					<button class="pf-crumb mono" title={format!("Open {} at {name}", page.title())}
+					<button class="pf-crumb" title={format!("Open {} at {name}", page.title())}
 						on:click={move |app: &mut A, _| show_at(app, page, &q)}>
 						<span class="p">{page.title()}</span><span class="s">" › "</span>{name}<i:chev-r/>
 					</button>
@@ -1680,6 +1685,22 @@ fn filter<A: 'static>(ui: &mut stencil_ui::Ui<A>, doc: NodeId, terms: &[String])
 			}
 			if whole {
 				hits = hits.max(1);
+			}
+			// A footnote's paragraphs show with their rows, the note
+			// with any of them.
+			if let Some(note) = ui
+				.children(sec)
+				.iter()
+				.copied()
+				.find(|&n| ui.has_class(n, "pf-fn"))
+			{
+				let mut any = false;
+				for para in ui.children(note).to_vec() {
+					let shown = whole || matches(&search_text(ui, para), terms);
+					ui.set_attr(para, "hidden", !shown);
+					any |= shown;
+				}
+				ui.set_attr(note, "hidden", !any);
 			}
 			ui.set_attr(sec, "hidden", hits == 0);
 			kept += hits;
@@ -1811,14 +1832,12 @@ pub fn section<A: PrefsApp>(app: &mut A, title: &str) -> NodeId {
 pub fn row<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -> NodeId {
 	let q = format!("{label} {hint}").to_lowercase();
 	let stacked = app.prefs().stacked;
-	let (sub, rest) = if stacked {
-		split_hint(hint)
-	} else {
-		(hint, "")
-	};
+	// One line of help under the title (its first sentence, the full hint
+	// the row's tooltip); the rest goes to the section's footnote.
+	let (sub, rest) = split_hint(hint);
 	let ui = app.ui();
 	let r = ui!(ui, sec =>
-		<div class="pf-row" data-q={q} tabindex="-1">
+		<div class="pf-row" data-q={q.clone()} tabindex="-1">
 			<div class="pf-lbl">
 				<div class="t">{label.to_owned()}</div>
 				if !sub.is_empty() { <div class="h">{sub.to_owned()}</div> }
@@ -1826,17 +1845,18 @@ pub fn row<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -> No
 			<div ref=ctl class="pf-ctl"/>
 		</div>
 	);
+	if !rest.is_empty() {
+		ui.set_attr(r.root, "title", hint.trim().to_owned());
+		footnote(ui, sec, label, &q, rest);
+	}
 	if stacked {
-		if !rest.is_empty() {
-			footnote(ui, sec, rest);
-		}
 		ui.on(r.root, EventKind::Click, tap_row::<A>);
 	}
 	r.ctl
 }
 
-/// A hint's first sentence and the rest (either may be empty): a stacked
-/// row's subtitle and its footnote.
+/// A hint's first sentence and the rest (either may be empty): a row's
+/// help line and its section's footnote.
 fn split_hint(hint: &str) -> (&str, &str) {
 	let hint = hint.trim();
 	let bytes = hint.as_bytes();
@@ -1854,7 +1874,11 @@ fn split_hint(hint: &str) -> (&str, &str) {
 
 /// Adds `text` to the footnote under the rows `rows` (`.pf-fn`, made the
 /// first time).
-fn footnote<A: 'static>(ui: &mut Ui<A>, rows: NodeId, text: &str) {
+///
+/// Each paragraph leads with its row's `label` (`.pf-fn-row`, `--t2`), so
+/// it reads on its own, and carries the row's search text `q`: search shows
+/// it with its row only ([`filter`]).
+fn footnote<A: 'static>(ui: &mut Ui<A>, rows: NodeId, label: &str, q: &str, text: &str) {
 	let Some(sec) = ui.parent(rows) else {
 		return;
 	};
@@ -1867,7 +1891,9 @@ fn footnote<A: 'static>(ui: &mut Ui<A>, rows: NodeId, text: &str) {
 		Some(note) => note,
 		None => ui!(ui, sec => <div class="pf-fn"/>).root,
 	};
-	ui!(ui, note => <p>{text.to_owned()}</p>);
+	ui!(ui, note =>
+		<p data-q={q.to_owned()}><span class="pf-fn-row">{label.to_owned()}</span>{format!(": {text}")}</p>
+	);
 }
 
 /// A tap on a stacked row: off its controls, a row holding a switch flips
@@ -1958,7 +1984,6 @@ pub fn page_heading<A: 'static>(
 	ui.append(parent, head);
 	let overline = ui.create(Tag::Div);
 	ui.add_class(overline, "pf-eyebrow");
-	ui.add_class(overline, "mono");
 	ui.append_text(overline, eyebrow);
 	ui.append(head, overline);
 	let heading = ui.create(Tag::H1);
@@ -2221,8 +2246,8 @@ pub struct ChoiceData<'a> {
 	pub segmented: bool,
 	/// The highlighted option while the menu is open.
 	pub highlight: Option<&'a str>,
-	/// Render values in monospace.
-	pub mono:      bool,
+	/// Identifier values (a model, a size): tabular figures in the UI face.
+	pub tabular:   bool,
 }
 
 /// Mounts a controlled choice with host-provided icon and action hooks.
@@ -2257,6 +2282,7 @@ pub fn choice_frame<'a, A: 'static>(
 			ui.append_text(button, option.label);
 			target(ui, button, ChoiceTarget::Segment(option.value));
 		}
+		super::slide_thumb(ui, group);
 		return;
 	}
 	let wrap = part(ui, parent, Tag::Div, "pf-pop");
@@ -2264,7 +2290,7 @@ pub fn choice_frame<'a, A: 'static>(
 	ui.toggle_class(button, "on", data.highlight.is_some());
 	ui.set_attr(button, "aria-haspopup", "menu");
 	ui.set_attr(button, "aria-expanded", data.highlight.is_some().to_string());
-	let value = part(ui, button, Tag::Span, if data.mono { "v mono" } else { "v" });
+	let value = part(ui, button, Tag::Span, if data.tabular { "v num" } else { "v" });
 	ui.append_text(
 		value,
 		data
@@ -2293,7 +2319,7 @@ pub fn choice_frame<'a, A: 'static>(
 			icon(ui, check, ChoiceIcon::Check);
 		}
 		let label = part(ui, item, Tag::Span, "pf-ml");
-		let title = part(ui, label, Tag::Span, if data.mono { "t mono" } else { "t" });
+		let title = part(ui, label, Tag::Span, if data.tabular { "t num" } else { "t" });
 		ui.append_text(title, option.label);
 		if let Some(detail) = option.detail {
 			let description = part(ui, label, Tag::Span, "d");
@@ -2368,7 +2394,7 @@ pub fn multi_frame<'a, A: 'static>(
 		let grip = part(ui, item, Tag::Span, "pf-grip");
 		ui.set_attr(grip, "title", "Drag to reorder");
 		icon(ui, grip, MultiIcon::Grip);
-		let number = part(ui, item, Tag::Span, "n mono");
+		let number = part(ui, item, Tag::Span, "n");
 		ui.append_text(
 			number,
 			&if on {
@@ -2423,7 +2449,6 @@ pub fn stepper_frame<A: 'static>(
 		if first {
 			let text = ui.create(Tag::Span);
 			ui.add_class(text, "v");
-			ui.add_class(text, "mono");
 			ui.append_text(text, value);
 			ui.append(stepper, text);
 		}
@@ -2435,12 +2460,12 @@ pub fn text_frame<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	label: &str,
-	mono: bool,
+	tabular: bool,
 	editing: bool,
 ) -> NodeId {
 	let field = ui.create(Tag::Div);
 	ui.add_class(field, "pf-in");
-	ui.toggle_class(field, "mono", mono);
+	ui.toggle_class(field, "num", tabular);
 	ui.toggle_class(field, "editing", editing);
 	ui.set_attr(field, "role", "textbox");
 	ui.set_attr(field, "aria-label", label.to_owned());
@@ -2720,7 +2745,7 @@ pub fn stepper_input<A: PrefsApp>(
 	let r = ui!(ui, parent =>
 		<div class="pf-step">
 			<button ref=minus aria-label={less.clone()} title={less}><i:minus/></button>
-			<span ref=value class="v mono">{steps.label(v)}</span>
+			<span ref=value class="v">{steps.label(v)}</span>
 			<button ref=plus aria-label={more.clone()} title={more}><i:plus/></button>
 		</div>
 	);
@@ -2828,7 +2853,7 @@ fn type_step<A: PrefsApp>(
 		.and_then(|v| v.text().map(|t| t.into_owned()))
 		.unwrap_or_default();
 	let input = ui!(ui, root =>
-		<input class="pf-step-in mono" inputmode="numeric" autocomplete="off" spellcheck="false"
+		<input class="pf-step-in" inputmode="numeric" autocomplete="off" spellcheck="false"
 			aria-label={named}/>
 	)
 	.root;
@@ -2913,7 +2938,7 @@ pub fn text<A: PrefsApp>(
 	ctl
 }
 
-/// A stacked text row: its value in mono (a path's folders dim, its leaf
+/// A stacked text row: its value (a path's folders dim, its leaf
 /// strong; the placeholder dim while empty) and a chevron; a tap anywhere
 /// on it pushes its editor ([`editor`]).
 fn link_row<A: PrefsApp>(
@@ -2936,7 +2961,7 @@ fn link_row<A: PrefsApp>(
 	};
 	let ui = app.ui();
 	ui!(ui, ctl =>
-		<span class="pf-val mono" class:empty={value.is_empty()} title={value.clone()}>
+		<span class="pf-val" class:empty={value.is_empty()} title={value.clone()}>
 			<span class="dim">{dir.to_owned()}</span>{leaf.to_owned()}
 		</span>
 	);
@@ -2992,7 +3017,7 @@ fn editor<A: PrefsApp>(app: &mut A) {
 		<section class="pf-sec pf-edit">
 			<div class="pf-rows">
 				<div class="pf-row stack">
-					<input ref=input class="pf-in mono" placeholder={placeholder} autocomplete="off"
+					<input ref=input class="pf-in" placeholder={placeholder} autocomplete="off"
 						spellcheck="false" aria-label={label.clone()}
 						on:input={move |app: &mut A, ev: &mut Event| {
 							let v = app.ui().input_value(ev.current).to_owned();
@@ -3059,7 +3084,7 @@ fn suggestions<A: PrefsApp>(app: &mut A, value: &str) {
 					save(app, place);
 					back(app);
 				}}>
-				<span class="mono">{s}</span>
+				<span>{s}</span>
 				if on { <span class="pf-chk" aria-hidden="true"><i:check/></span> }
 			</button>
 		);
@@ -3078,7 +3103,7 @@ pub fn text_input<A: PrefsApp>(
 	let value = get(app.settings(place));
 	let ui = app.ui();
 	let input = ui!(ui, parent =>
-		<input class="pf-in mono" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
+		<input class="pf-in" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
 			on:input={move |app: &mut A, ev: &mut Event| {
 				let v = app.ui().input_value(ev.current).to_owned();
 				set(app.settings(place), v);
@@ -3133,9 +3158,13 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 					let was = ui.has_class(ev.current, "on");
 					if let Some(seg) = ui.closest(ev.current, ".pf-seg") {
 						for b in ui.children(seg).to_vec() {
+							if ui.has_class(b, "mthumb") {
+								continue;
+							}
 							ui.toggle_class(b, "on", b == ev.current);
 							ui.set_attr(b, "aria-checked", (b == ev.current).to_string());
 						}
+						super::slide_thumb(ui, seg);
 					}
 					if !was {
 						app.feel(Feel::Tick);
@@ -3145,6 +3174,7 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 				}}>{name.to_owned()}</button>
 		);
 	}
+	super::slide_thumb(ui, seg);
 	focus::roving(ui, seg, Axis::Row);
 	ctl
 }

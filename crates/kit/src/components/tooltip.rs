@@ -16,8 +16,11 @@
 //! attribute `data-tip-side="above"|"below"` on the anchor or an ancestor
 //! makes it prefer that side (it still flips when the side overflows and the
 //! other does not): controls over a native web view keep their tooltips off
-//! the page. A `data-tip-clear` ancestor (a floating tool bar) is kept clear
-//! as a whole: its buttons' tooltips sit beyond the bar's rim, not on it.
+//! the page. A control inside a floating container (a `data-tip-clear`
+//! ancestor such as a floating tool bar or a composer, or a `.pop`)
+//! keeps the container clear as a whole: its tooltip sits above the
+//! container's top edge when there is room, else below its bottom one,
+//! aligned to the control and clamped to the window.
 //!
 //! A native web view draws above everything the document draws, so the
 //! tooltip cuts through any page it lands on (a native-view hole,
@@ -141,18 +144,28 @@ enum Side {
 
 impl Side {
 	/// The side `anchor` or its nearest ancestor with `data-tip-side` asks
-	/// for; below without one.
-	fn of(doc: &Document, anchor: NodeId) -> Self {
+	/// for; without one, above a floating container the anchor sits in
+	/// (`in_bar`: the tip goes outside it, over its top edge, when there is
+	/// room) and below otherwise.
+	fn of(doc: &Document, anchor: NodeId, in_bar: bool) -> Self {
 		let asked = doc
 			.inclusive_ancestors(anchor)
 			.find_map(|node| doc.attr(node, "data-tip-side"))
 			.and_then(stencil_ui::AttrValue::text);
 		match asked.as_deref() {
 			Some("above") => Self::Above,
+			Some("below") => Self::Below,
+			_ if in_bar => Self::Above,
 			_ => Self::Below,
 		}
 	}
 }
+
+/// What marks a floating container whose controls' tooltips open outside
+/// it: an explicit `data-tip-clear` (a floating tool bar, a composer) or a
+/// kit popover. A toolbar pinned to an edge is not one: its tips stay by
+/// the button.
+const FLOATING: &str = "[data-tip-clear], .pop";
 
 /// `anchor` stretched over `bar`'s height, so a tooltip placed beside it
 /// clears the bar.
@@ -167,13 +180,25 @@ fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
 /// when that side overflows and the other fits; centered on a small anchor or
 /// else on the pointer; clamped inside the window. Returns the top-left
 /// corner and whether it sits above.
-fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2) -> (Vec2, bool) {
+///
+/// `banded`: the rect is a floating container's band ([`band`]); the tip
+/// clears all of it, so neither the tall-anchor rule (at the pointer) nor
+/// the cursor's room applies.
+fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2, banded: bool) -> (Vec2, bool) {
 	let gfx::Rect { x, y, w, h } = tip.rect;
 	let (px, py) = (tip.pointer.x, tip.pointer.y);
 	let tw = size.x;
 	let (vw, vh) = (viewport.x, viewport.y);
-	let (top, bottom) = if h > TALL { (py, py) } else { (y, y + h) };
-	let (top, bottom) = (top.min(py), bottom.max(py + CURSOR));
+	let (top, bottom) = if h > TALL && !banded {
+		(py, py)
+	} else {
+		(y, y + h)
+	};
+	let (top, bottom) = if banded {
+		(top, bottom)
+	} else {
+		(top.min(py), bottom.max(py + CURSOR))
+	};
 	let cx = if w > WIDE { px } else { x + w / 2.0 };
 	let anchor = gfx::Rect::new(cx - tw / 2.0, top, 0.0, bottom - top);
 	let prefer = match side {
@@ -205,7 +230,10 @@ fn place(tip: &Tooltip, side: Side, size: Vec2, viewport: Vec2) -> (Vec2, bool) 
 /// over the overlay's `zoom` when an app's sheet gives it one). It arrives
 /// with `popIn` (none with reduced motion) and, while warm, moves to the next
 /// anchor in place; one shown again after a gap, still warm, is `.warm` and
-/// has no entrance, as it has no delay. It is `aria-hidden` because the
+/// has no entrance, as it has no delay. Hidden, it leaves with the exit its
+/// stylesheet gives it (`--leave` and `.closing`, [`crate::motion::exit`];
+/// a fade even under reduced motion), then goes; one shown again while it
+/// leaves turns back at once. It is `aria-hidden` because the
 /// anchor already carries the text as its accessible description.
 #[derive(Debug, Default)]
 pub struct TooltipLayer {
@@ -217,6 +245,9 @@ pub struct TooltipLayer {
 	/// ([`InputState::tooltip_warm`](stencil_ui::input::InputState::tooltip_warm))
 	/// when it last showed nothing: whether the next tooltip comes at once.
 	warm:  bool,
+	/// When the overlay, hidden and leaving (`.closing`), goes (document
+	/// ms).
+	gone:  Option<f64>,
 }
 
 impl TooltipLayer {
@@ -224,6 +255,22 @@ impl TooltipLayer {
 	/// and places, or removes it. Returns whether the document changed (the
 	/// driver draws another frame).
 	pub fn sync(&mut self, doc: &mut Document) -> bool {
+		if let Some(gone) = self.gone
+			&& doc.input().tooltip().is_none()
+		{
+			self.warm = doc.input().tooltip_warm(doc.now);
+			let node = self.node.filter(|&n| doc.contains(n));
+			if node.is_some() && doc.now < gone {
+				// Draw the exit's frames until it ends.
+				return true;
+			}
+			self.gone = None;
+			if let Some(node) = node {
+				doc.remove(node);
+			}
+			self.node = None;
+			return true;
+		}
 		let tip = doc.input().tooltip();
 		if tip.is_none() {
 			self.warm = doc.input().tooltip_warm(doc.now);
@@ -242,14 +289,25 @@ impl TooltipLayer {
 	/// Draws `tip` (removes the overlay for `None`); returns true.
 	fn show(&mut self, doc: &mut Document, tip: Option<Tooltip>) -> bool {
 		let Some(tip) = tip else {
-			if let Some(node) = self.node.take()
-				&& doc.contains(node)
-			{
-				doc.remove(node);
-			}
 			self.shown = None;
+			let Some(node) = self.node.filter(|&n| doc.contains(n)) else {
+				self.node = None;
+				return true;
+			};
+			if let Some(ms) = crate::motion::exit(doc, node) {
+				doc.add_class(node, "closing");
+				self.gone = Some(doc.now + ms);
+				return true;
+			}
+			doc.remove(node);
+			self.node = None;
 			return true;
 		};
+		if self.gone.take().is_some()
+			&& let Some(node) = self.node.filter(|&n| doc.contains(n))
+		{
+			doc.remove_class(node, "closing");
+		}
 		let live = self.node.filter(|&n| doc.contains(n) && doc.is_attached(n));
 		let node = if let Some(node) = live {
 			for child in doc.children(node).to_vec() {
@@ -269,15 +327,18 @@ impl TooltipLayer {
 		doc.flush();
 		let layout = doc.node(node).layout();
 		let size = Vec2::new(layout.width, layout.height);
-		let side = Side::of(doc, tip.anchor);
+		// A control inside a floating container: the tip clears the whole
+		// container (above it when there is room, else below), aligned to
+		// the control and clamped to the window by `place`.
 		let bar = doc
-			.inclusive_ancestors(tip.anchor)
-			.find(|&n| doc.attr(n, "data-tip-clear").is_some());
+			.closest(tip.anchor, FLOATING)
+			.filter(|&bar| bar != tip.anchor);
+		let side = Side::of(doc, tip.anchor, bar.is_some());
 		let mut at = tip.clone();
 		if let Some(bar) = bar {
 			at.rect = band(tip.rect, doc.rect(bar));
 		}
-		let (Vec2 { x, y }, above) = place(&at, side, size, Vec2::from(doc.viewport));
+		let (Vec2 { x, y }, above) = place(&at, side, size, Vec2::from(doc.viewport), bar.is_some());
 		// Placed in window px; an app's sheet may zoom the overlay, which
 		// multiplies the px written into its style.
 		let zoom = doc.current_zoom(node);
@@ -378,15 +439,25 @@ mod tests {
 	fn placement_flips_at_the_bottom_and_clamps_to_the_window() {
 		let viewport = Vec2::new(800.0, 600.0);
 		let button = gfx::Rect { x: 100.0, y: 14.0, w: 28.0, h: 28.0 };
-		let (Vec2 { x, y }, above) =
-			place(&tip(button, Vec2::new(114.0, 28.0)), Side::Below, Vec2::new(80.0, 24.0), viewport);
+		let (Vec2 { x, y }, above) = place(
+			&tip(button, Vec2::new(114.0, 28.0)),
+			Side::Below,
+			Vec2::new(80.0, 24.0),
+			viewport,
+			false,
+		);
 		assert!(!above);
 		assert_eq!(x, 74.0, "centered on the anchor");
 		assert!(y >= 28.0 + CURSOR, "clear of the cursor");
 
 		let low = gfx::Rect { x: 760.0, y: 570.0, w: 28.0, h: 24.0 };
-		let (Vec2 { x, y }, above) =
-			place(&tip(low, Vec2::new(774.0, 582.0)), Side::Below, Vec2::new(120.0, 24.0), viewport);
+		let (Vec2 { x, y }, above) = place(
+			&tip(low, Vec2::new(774.0, 582.0)),
+			Side::Below,
+			Vec2::new(120.0, 24.0),
+			viewport,
+			false,
+		);
 		assert!(above, "no room below");
 		assert_eq!(y, 570.0 - GAP - 24.0);
 		assert_eq!(x, 800.0 - EDGE - 120.0, "clamped to the right edge");
@@ -400,6 +471,7 @@ mod tests {
 			Side::Below,
 			Vec2::new(100.0, 24.0),
 			Vec2::new(800.0, 600.0),
+			false,
 		);
 		assert!(!above);
 		assert_eq!(x, 250.0);
@@ -407,17 +479,40 @@ mod tests {
 	}
 
 	#[test]
+	fn a_banded_tip_clears_its_whole_container() {
+		// A chip in an 88px composer, pointer in its middle: the tip sits
+		// over the composer's top edge, not at the pointer inside it.
+		let viewport = Vec2::new(800.0, 800.0);
+		let chip = gfx::Rect { x: 300.0, y: 700.0, w: 60.0, h: 24.0 };
+		let bar = gfx::Rect { x: 100.0, y: 656.0, w: 600.0, h: 88.0 };
+		let at = tip(band(chip, bar), Vec2::new(330.0, 712.0));
+		let (Vec2 { y, .. }, above) = place(&at, Side::Above, Vec2::new(80.0, 24.0), viewport, true);
+		assert!(above);
+		assert_eq!(y, 656.0 - GAP - 24.0);
+	}
+
+	#[test]
 	fn a_preferred_side_holds_until_it_overflows() {
 		let viewport = Vec2::new(800.0, 600.0);
 		let strip = gfx::Rect { x: 400.0, y: 300.0, w: 28.0, h: 28.0 };
-		let (Vec2 { y, .. }, above) =
-			place(&tip(strip, Vec2::new(414.0, 314.0)), Side::Above, Vec2::new(80.0, 24.0), viewport);
+		let (Vec2 { y, .. }, above) = place(
+			&tip(strip, Vec2::new(414.0, 314.0)),
+			Side::Above,
+			Vec2::new(80.0, 24.0),
+			viewport,
+			false,
+		);
 		assert!(above, "room on both sides: the preferred one");
 		assert_eq!(y, 300.0 - GAP - 24.0);
 
 		let top = gfx::Rect { x: 400.0, y: 10.0, w: 28.0, h: 28.0 };
-		let (Vec2 { y, .. }, above) =
-			place(&tip(top, Vec2::new(414.0, 24.0)), Side::Above, Vec2::new(80.0, 24.0), viewport);
+		let (Vec2 { y, .. }, above) = place(
+			&tip(top, Vec2::new(414.0, 24.0)),
+			Side::Above,
+			Vec2::new(80.0, 24.0),
+			viewport,
+			false,
+		);
 		assert!(!above, "no room above: flips below");
 		assert!(y >= 24.0 + CURSOR);
 	}
@@ -432,6 +527,7 @@ mod tests {
 			Side::Below,
 			Vec2::new(80.0, 24.0),
 			viewport,
+			true,
 		);
 		assert!(above, "no room under the bar");
 		assert_eq!(y, 536.0 - GAP - 24.0, "beyond the bar's rim");
@@ -445,11 +541,11 @@ mod tests {
 		let button = doc.create(Tag::Button);
 		doc.append(doc.body(), strip);
 		doc.append(strip, button);
-		assert_eq!(Side::of(&doc, button), Side::Below);
+		assert_eq!(Side::of(&doc, button, false), Side::Below);
 		doc.set_attr(strip, "data-tip-side", "above");
-		assert_eq!(Side::of(&doc, button), Side::Above);
+		assert_eq!(Side::of(&doc, button, false), Side::Above);
 		doc.set_attr(button, "data-tip-side", "below");
-		assert_eq!(Side::of(&doc, button), Side::Below, "the anchor's own wins");
+		assert_eq!(Side::of(&doc, button, false), Side::Below, "the anchor's own wins");
 	}
 
 	#[test]

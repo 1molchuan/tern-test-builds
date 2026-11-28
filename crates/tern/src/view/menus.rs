@@ -333,7 +333,7 @@ pub fn close(app: &mut Tern) -> bool {
 	app.menus.invoker = None;
 	if let Some(menu) = app.menus.open.take() {
 		closed = menu.is_open(&app.ui);
-		menu.dismiss(&mut app.ui);
+		menu.close(&mut app.ui);
 	}
 	if let Some((root, _)) = app.menus.rename.take() {
 		app.menus.target = Renaming::None;
@@ -400,7 +400,7 @@ pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> Fragment<Tern> {
 	Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
 		if !caps.is_empty() {
 			let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
-			ui!(ui, slot => <Kbds keys={&caps}/>);
+			let _ = Component::mount(Kbds::default().keys(&caps).plain(), ui, slot);
 		}
 	})
 }
@@ -563,6 +563,38 @@ fn open_pane_menu(
 	if app.session.pane(id).and_then(|p| p.file()).is_some() {
 		super::file::menu(app, id, x, y, &stencil_code::MenuContext::Block);
 		return;
+	}
+	// A press in a text field gets the text field's menu (guesses, Cut, Copy,
+	// Paste, Select All), never the pane's: a native input or textarea the
+	// system way, a program's editor or composer through its own.
+	if let Some(p) = press.as_ref()
+		&& let Some(hit) = app.ui.hit_test(p.x, p.y)
+	{
+		let native = app.ui.inclusive_ancestors(hit).find(|&n| {
+			app.ui
+				.node(n)
+				.tag()
+				.is_some_and(stencil_ui::Tag::is_text_field)
+		});
+		if let Some(field) = native
+			&& stencil_spelling::text_field_menu(app, field, p.x, p.y)
+		{
+			return;
+		}
+		let editor = app
+			.ui
+			.inclusive_ancestors(hit)
+			.any(|n| app.ui.has_class(n, "sf-ed-scroll"));
+		// The right-click focuses the field first, as AppKit's does, so its rows
+		// act there; should the grid still not hold the keys, the pane menu
+		// shows.
+		if editor {
+			super::stage::focus_grid(app);
+			if super::composer::focused_grid(app) == Some(id) {
+				field_menu(app, id, p.x, p.y);
+				return;
+			}
+		}
 	}
 	// On the phone a press on a shell's content opens the Terminal Actions
 	// sheet instead (a link's preview aside).

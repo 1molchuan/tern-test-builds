@@ -17,13 +17,14 @@
 //! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
 //! moving out of it.
 //!
-//! Leaving: Esc and input or focus outside remove the menu at once, or after
-//! the exit its stylesheet gives it ([`crate::motion::leave`]). A
+//! Leaving: Esc, input or focus outside and [`MenuHandle::close`] remove the
+//! menu after the exit its stylesheet gives it ([`crate::motion::leave`],
+//! `--leave`), or at once without one. A
 //! choice inside it runs first, then the menu is closed for the app (inert,
 //! off the Escape stack, focus back; [`MenuHandle::is_open`] false, so
 //! another menu may open over it) while the chosen item blinks once
 //! ([`MENU_BLINK_MS`]) and the card fades ([`MENU_FADE_MS`]), on the
-//! document clock; reduced motion removes it at once. An action that closes
+//! document clock; under reduced motion it only fades. An action that closes
 //! the menu it sits in ([`MenuHandle::close`]) gets the same exit.
 
 use std::{
@@ -224,8 +225,9 @@ pub const SUBMENU_DELAY_MS: f64 = 150.0;
 /// back for the second), ms of document time.
 pub const MENU_BLINK_MS: f64 = 100.0;
 /// How long a menu fades after a choice (`.pop.closing`, `popOut` in
-/// base.css): half its entrance, ms of document time.
-pub const MENU_FADE_MS: f64 = 110.0;
+/// base.css, for the theme's `--leave-pop`): about half its entrance, ms of
+/// document time. A menu's own `--leave` overrides it.
+pub const MENU_FADE_MS: f64 = 120.0;
 
 /// Gap kept between a menu and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -360,10 +362,10 @@ impl<A: 'static> MenuItem<A> {
 		self
 	}
 
-	/// Sets the trailing content to the keycaps ([`Kbds`]) of a shortcut
-	/// `written` as one label (`⇧⌘C`, `Ctrl+Shift+T`, `⌃B %`:
-	/// [`written_caps`](super::written_caps)); an empty one leaves the slot
-	/// as it is.
+	/// Sets the trailing content to the shortcut ([`Kbds::plain`]: one glyph
+	/// string in secondary ink) `written` as one label (`⇧⌘C`, `Ctrl+Shift+T`,
+	/// `⌃B %`: [`written_caps`](super::written_caps)); an empty one leaves the
+	/// slot as it is.
 	#[must_use]
 	pub fn keys(self, written: &str) -> Self {
 		let caps: Vec<String> = super::written_caps(written)
@@ -375,7 +377,7 @@ impl<A: 'static> MenuItem<A> {
 		}
 		self.sub(Fragment::new(move |ui: &mut Ui<A>, slot: NodeId| {
 			let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
-			Component::<A>::mount(Kbds::default().keys(&caps), ui, slot);
+			Component::<A>::mount(Kbds::default().keys(&caps).plain(), ui, slot);
 		}))
 	}
 
@@ -574,9 +576,11 @@ impl Handle for MenuHandle {
 }
 
 impl MenuHandle {
-	/// Removes the menu at once (no-op when already removed), also one
-	/// still fading after a choice. Focus still inside it (or nowhere) goes
-	/// back to where it was when the menu opened.
+	/// Closes the menu (no-op when already removed): closed for the app at
+	/// once (inert, off the Escape stack, focus back to where it was when
+	/// the menu opened if it was inside), drawn for the exit its stylesheet
+	/// gives it ([`motion::leave`]), then removed; removed at once without
+	/// one. One still leaving goes at once.
 	///
 	/// Called by the action of the item being chosen in it (`.choosing`: an
 	/// app's command closing its chrome before it runs), it closes the menu
@@ -590,6 +594,16 @@ impl MenuHandle {
 			self.retire(ui);
 			return;
 		}
+		if self.is_open(ui) && motion::exit(ui, self.root).is_some() {
+			self.retire(ui);
+			let root = self.root;
+			motion::leave_prepared(ui, root, move |ui| {
+				if ui.contains(root) {
+					ui.remove(root);
+				}
+			});
+			return;
+		}
 		let inside = self.holds_focus(ui);
 		super::popover::unregister_layer(ui, self.root);
 		ui.end_light_dismiss(self.root);
@@ -597,23 +611,6 @@ impl MenuHandle {
 		if inside && let Some(restore) = self.restore.filter(|&r| ui.contains(r)) {
 			ui.focus(restore);
 		}
-	}
-
-	/// Closes the menu as [`MenuHandle::close`] does, but one its
-	/// stylesheet gives an exit leaves with it ([`motion::leave`]): closed
-	/// for the app at once, removed when the exit ends. Esc and input or
-	/// focus outside dismiss it.
-	pub fn dismiss<A: HasUi>(self, ui: &mut Ui<A>) {
-		if !self.is_open(ui)
-			|| ui.has_class(self.root, "choosing")
-			|| motion::exit(ui, self.root).is_none()
-		{
-			self.close(ui);
-			return;
-		}
-		self.retire(ui);
-		let root = self.root;
-		motion::leave(ui, root, move |ui| ui.remove(root));
 	}
 
 	/// Whether the menu is open: mounted and not fading out after a choice
@@ -655,14 +652,21 @@ impl MenuHandle {
 	/// once ([`MenuHandle::retire`]), drawn until the chosen `item` (if the
 	/// choice was one) has blinked ([`MENU_BLINK_MS`]) and the card has
 	/// faded ([`MENU_FADE_MS`]), then removed. Timed on the document clock;
-	/// removed at once with reduced motion.
+	/// with reduced motion only the exit fade plays.
 	fn leave<A: HasUi>(self, ui: &mut Ui<A>, item: Option<NodeId>) {
 		if !ui.contains(self.root) {
 			return;
 		}
 		ui.remove_class(self.root, "choosing");
 		if ui.reduced_motion {
-			self.close(ui);
+			// No blink: the plain exit fade (its action may have retired it).
+			self.retire(ui);
+			let root = self.root;
+			motion::leave_prepared(ui, root, move |ui| {
+				if ui.contains(root) {
+					ui.remove(root);
+				}
+			});
 			return;
 		}
 		self.retire(ui);
@@ -850,6 +854,7 @@ impl<A: HasUi> Menu<A> {
 		let invoker = self.invoker;
 		let root = ui.create(Tag::Div);
 		let handle = MenuHandle { root, restore };
+		motion::prepare_leave(ui, root);
 		ui.add_class(root, "pop");
 		if let Some(class) = &self.class {
 			for c in class.split_whitespace() {
@@ -1069,11 +1074,18 @@ fn build<A: HasUi>(
 					super::decorative_glyph(ui, |g| g.check, mark);
 				}
 			}
-			if item_row && leads && lead.is_none() {
-				let blank = super::decorative_glyph(ui, |g| g.check, row);
-				ui.add_class(blank, "mi-blank");
-			}
-			if let Some(lead) = lead {
+			// One 20px leading slot (`.mi-lead`) whatever it holds (an icon,
+			// an avatar, nothing beside rows that have one), so every label
+			// starts on one column.
+			if item_row && (lead.is_some() || leads) {
+				let slot = ui.create(Tag::Span);
+				ui.add_class(slot, "mi-lead");
+				ui.set_attr(slot, "aria-hidden", "true");
+				ui.append(row, slot);
+				if let Some(lead) = lead {
+					lead.mount_child(ui, slot);
+				}
+			} else if let Some(lead) = lead {
 				let before = ui.children(row).len();
 				lead.mount_child(ui, row);
 				let lead: Vec<NodeId> = ui.children(row)[before..].to_vec();
@@ -1551,7 +1563,7 @@ fn close_all<A: HasUi>(app: &mut A, top: &Top<A>, exit: Exit) {
 		return;
 	}
 	match exit {
-		Exit::Dismissed => top.handle.dismiss(ui),
+		Exit::Dismissed => top.handle.close(ui),
 		Exit::Chose(item) => top.handle.leave(ui, item),
 	}
 	if let Some(f) = &top.on_close {
@@ -1896,11 +1908,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_written_shortcut_becomes_keycaps() {
+	fn a_written_shortcut_becomes_a_plain_glyph_string() {
 		let (app, _, handle) = open(Menu::default().item(item("Copy").keys("⇧⌘C")));
-		let caps = app.ui.query_all(".mi > .sub .kbd").expect("parses");
-		let caps: Vec<String> = caps.iter().map(|&n| app.ui.text_content(n)).collect();
-		assert_eq!(caps, ["⇧", "⌘", "C"]);
+		let keys = app.ui.query_all(".mi > .sub .kbds.plain").expect("parses");
+		let keys: Vec<String> = keys.iter().map(|&n| app.ui.text_content(n)).collect();
+		assert_eq!(keys, ["⇧⌘C"]);
 		assert!(handle.is_open(&app.ui));
 	}
 

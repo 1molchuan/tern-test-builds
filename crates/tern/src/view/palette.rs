@@ -313,6 +313,8 @@ pub struct Palette {
 	/// The plugins' rows whose `available` check passed at the last
 	/// listing ([`crate::plugins::palette_commands`]).
 	plugin_rows:       Vec<crate::plugins::Command>,
+	/// The versions ([`versions`]) `plugin_rows` were checked at.
+	plugins_at:        Option<(u64, u64)>,
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
 	plugin_blocks:     std::cell::RefCell<Vec<String>>,
@@ -504,7 +506,7 @@ pub fn mount(app: &mut Tern) {
 			let opener = app.palette.handle.and_then(|handle| handle.opener(&app.ui));
 			super::stage::return_focus(app, opener);
 		})
-		.after_relist(decorate)
+		.decorate(decorate)
 		.mount(ui, body);
 	*input.borrow_mut() = handle.input;
 	ui.add_class(handle.root, "tn-pal");
@@ -564,6 +566,21 @@ pub fn toggle_scope(app: &mut Tern, scope: Scope) {
 
 /// Lists `scope` (the query stays).
 pub fn set_scope(app: &mut Tern, scope: Scope) {
+	let input = app.palette.input;
+	let tab_focused = app
+		.ui
+		.focused()
+		.is_some_and(|node| app.palette.scopes.contains(&node));
+	take_scope(app, scope);
+	relist(app);
+	if !tab_focused {
+		app.ui.focus(input);
+	}
+}
+
+/// Makes `scope` the one listed, its tab, placeholder and hint, without
+/// listing it.
+fn take_scope(app: &mut Tern, scope: Scope) {
 	if scope == Scope::Files && app.palette.scope != Scope::Files {
 		start_walk(app);
 	}
@@ -575,10 +592,6 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 		app.palette.empty_note.replace(None);
 	}
 	let input = app.palette.input;
-	let tab_focused = app
-		.ui
-		.focused()
-		.is_some_and(|node| app.palette.scopes.contains(&node));
 	app.ui.set_attr(input, "placeholder", scope.placeholder());
 	let repo = in_repo(app);
 	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
@@ -591,10 +604,6 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 		app.ui.set_attr(tab, "hidden", !s.shown(repo));
 	}
 	set_hint(app, scope);
-	relist(app);
-	if !tab_focused {
-		app.ui.focus(input);
-	}
 }
 
 /// Fills the footer's hint for `scope`: in Sessions, the chord that opens
@@ -633,14 +642,25 @@ pub fn open(app: &mut Tern) {
 	app.hosts.pick = super::hosts::Pick::default();
 	super::git::palette::prepare(app);
 	app.palette.plugin_rows = crate::plugins::palette_commands(app);
-	if let Some(handle) = app.palette.handle {
-		if was_open {
-			handle.set_query(app, "");
-		} else {
-			handle.open(app);
-		}
+	app.palette.plugins_at = Some(versions(app));
+	let Some(handle) = app.palette.handle else {
+		return;
+	};
+	if was_open {
+		handle.set_query(app, "");
+		set_scope(app, Scope::All);
+		return;
 	}
-	set_scope(app, Scope::All);
+	// Opening lists once, in All, from the top with the first row selected
+	// (the kit's open lists the source; its rows mount there).
+	take_scope(app, Scope::All);
+	if let Some(list) = handle.list(&app.ui) {
+		list.clear_selection(&mut app.ui);
+	}
+	app.ui.set_scroll(app.palette.list, 0.0, 0.0);
+	app.palette.shown = versions(app);
+	app.palette.stale = false;
+	handle.open(app);
 }
 
 /// Closes the palette; focus returns to the focused pane.
@@ -696,13 +716,26 @@ fn typed(app: &mut Tern) {
 	if app.palette.scope == Scope::Search {
 		start_search(app);
 	}
-	app.palette.plugin_rows = if matches!(app.palette.scope, Scope::All | Scope::Commands) {
-		crate::plugins::palette_commands(app)
-	} else {
-		Vec::new()
-	};
+	sync_plugin_rows(app);
 	app.palette.shown = versions(app);
 	app.palette.stale = false;
+}
+
+/// Lists the plugins' rows in the scopes showing them. Their `available`
+/// checks (plugin calls) run again only when the session or a repository
+/// changed since they last ran (opening runs them anew), not on every
+/// keystroke.
+fn sync_plugin_rows(app: &mut Tern) {
+	if !matches!(app.palette.scope, Scope::All | Scope::Commands) {
+		app.palette.plugin_rows = Vec::new();
+		app.palette.plugins_at = None;
+		return;
+	}
+	let now = versions(app);
+	if app.palette.plugins_at != Some(now) {
+		app.palette.plugin_rows = crate::plugins::palette_commands(app);
+		app.palette.plugins_at = Some(now);
+	}
 }
 
 /// The query (automation state).
@@ -1262,8 +1295,9 @@ fn relist(app: &mut Tern) {
 	if let Some(list) = app.palette.handle.and_then(|handle| handle.list(&app.ui)) {
 		list.clear_selection(&mut app.ui);
 	}
-	render(app);
+	// From the top before the rows near the scrollport mount.
 	app.ui.set_scroll(app.palette.list, 0.0, 0.0);
+	render(app);
 }
 
 /// Produces pre-ranked rows, including query-dependent file and git results.
@@ -1429,6 +1463,7 @@ pub fn prepare(app: &mut Tern) {
 	app.hosts.pick = super::hosts::Pick::default();
 	super::git::palette::prepare(app);
 	app.palette.plugin_rows = crate::plugins::palette_commands(app);
+	app.palette.plugins_at = Some(versions(app));
 }
 
 /// What `query` finds in `scope` for the phone's search pill: the
@@ -1468,11 +1503,7 @@ pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
 
 /// Refreshes the source without changing the scroll position.
 fn render(app: &mut Tern) {
-	app.palette.plugin_rows = if matches!(app.palette.scope, Scope::All | Scope::Commands) {
-		crate::plugins::palette_commands(app)
-	} else {
-		Vec::new()
-	};
+	sync_plugin_rows(app);
 	app.palette.shown = versions(app);
 	app.palette.stale = false;
 	if let Some(handle) = app.palette.handle {
@@ -1480,48 +1511,46 @@ fn render(app: &mut Tern) {
 	}
 }
 
-/// Adds application-specific decorations to the kit's rendered rows and groups.
-fn decorate(app: &mut Tern, list: stencil_kit::ListboxHandle<Tern>) {
-	let shown = list.shown_nodes(&app.ui);
-	let source = app.palette.source_rows.borrow().clone();
-	for (index, root) in shown {
-		let Some((action, label)) = source.get(index) else {
-			continue;
-		};
-		let children = app.ui.children(root);
-		let label_node = children
-			.iter()
-			.copied()
-			.find(|&node| app.ui.has_class(node, "ck-label"));
-		let sub = children
-			.iter()
-			.copied()
-			.find(|&node| app.ui.has_class(node, "ck-sub"));
-		if let (Some(label_node), Some(sub)) = (label_node, sub) {
-			app.ui.append(label_node, sub);
-		}
-		match *action {
-			Action::Pane(id) => {
-				let Some(pane) = app.session.pane(id) else {
-					continue;
-				};
-				let Some(ic) = app.ui.children(root).first().copied() else {
-					continue;
-				};
-				app.ui.clear_children(ic);
-				app.ui.add_class(ic, "deck");
-				super::deck::mount(&mut app.ui, ic, &super::deck::Deck::pane(&app.session, pane), None);
-				if pane.signals.alert.is_some()
-					&& let Some(label) = app.ui.children(root).get(1).copied()
-				{
-					ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label="Needs attention" title="Needs attention"/>);
-				}
-			},
-			Action::Git(n) => super::git::palette::decorate(app, root, n),
-			Action::Space(id) => space_buttons(app, root, id, label),
-			Action::Host(id) => host_buttons(app, root, id, label),
-			_ => {},
-		}
+/// Adds application-specific decorations to the kit's row `root` for
+/// source row `index` as it mounts (the list mounts the rows near its
+/// scrollport, and others as they scroll in).
+fn decorate(app: &mut Tern, root: NodeId, index: usize) {
+	let Some((action, label)) = app.palette.source_rows.borrow().get(index).cloned() else {
+		return;
+	};
+	let children = app.ui.children(root);
+	let label_node = children
+		.iter()
+		.copied()
+		.find(|&node| app.ui.has_class(node, "ck-label"));
+	let sub = children
+		.iter()
+		.copied()
+		.find(|&node| app.ui.has_class(node, "ck-sub"));
+	if let (Some(label_node), Some(sub)) = (label_node, sub) {
+		app.ui.append(label_node, sub);
+	}
+	match action {
+		Action::Pane(id) => {
+			let Some(pane) = app.session.pane(id) else {
+				return;
+			};
+			let Some(ic) = app.ui.children(root).first().copied() else {
+				return;
+			};
+			app.ui.clear_children(ic);
+			app.ui.add_class(ic, "deck");
+			super::deck::mount(&mut app.ui, ic, &super::deck::Deck::pane(&app.session, pane), None);
+			if pane.signals.alert.is_some()
+				&& let Some(label) = app.ui.children(root).get(1).copied()
+			{
+				ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label="Needs attention" title="Needs attention"/>);
+			}
+		},
+		Action::Git(n) => super::git::palette::decorate(app, root, n),
+		Action::Space(id) => space_buttons(app, root, id, &label),
+		Action::Host(id) => host_buttons(app, root, id, &label),
+		_ => {},
 	}
 }
 

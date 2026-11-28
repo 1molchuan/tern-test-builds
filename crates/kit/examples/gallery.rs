@@ -24,9 +24,15 @@
 //!   open; scrolled far →
 //!   `target/kit-gallery-grid[-edit|-scrolled]-<theme>.png`.
 //!
-//! `cargo run -p stencil-kit --example gallery`.
+//! `cargo run -p stencil-kit --example gallery [-- --css DIR]`: `--css DIR`
+//! reads every compiled style sheet again before each shot, its file looked
+//! up from `DIR` and its parents (`--css .` from the workspace shows the
+//! working tree's CSS without a rebuild, as `<app> shot --css` does).
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::LazyLock,
+};
 
 use stencil_diagram_view::{DiagramFit, DiagramView};
 use stencil_icons::Icon;
@@ -143,6 +149,59 @@ next line, and inline <kbd>html</kbd> stays literal.
 /// stand-in diff stage.
 const SHAPE_CSS: &str = include_str!("gallery-shapes.css");
 
+/// `--css DIR`: where the documents read their compiled style sheets again
+/// from before each shot ([`restyle`]).
+static CSS_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(css_arg);
+
+/// Reads `doc`'s compiled style sheets again from [`CSS_DIR`] when given,
+/// each sheet's workspace-relative file looked up from it and its parents,
+/// and prints parse errors and sheets it could not read.
+fn restyle(doc: &mut stencil_ui::Document) {
+	let Some(dir) = &*CSS_DIR else {
+		return;
+	};
+	let reloads = doc.reload_sheets(|file| {
+		let found = dir
+			.ancestors()
+			.map(|at| at.join(file))
+			.find(|path| path.is_file())
+			.ok_or_else(|| format!("not found from {}", dir.display()))?;
+		std::fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
+	});
+	for reload in reloads {
+		match reload.outcome {
+			Ok(errors) => {
+				for error in errors {
+					eprintln!(
+						"css: {}:{}:{}: {}",
+						reload.file.display(),
+						error.line,
+						error.column,
+						error.message
+					);
+				}
+			},
+			Err(err) => eprintln!("css: {}: {err}", reload.name),
+		}
+	}
+}
+
+/// The command line's `--css DIR` ([`CSS_DIR`]), made absolute.
+fn css_arg() -> Option<PathBuf> {
+	let mut dir = None;
+	let mut args = std::env::args().skip(1);
+	while let Some(arg) = args.next() {
+		match arg.as_str() {
+			"--css" => {
+				let given = args.next().expect("usage: gallery [--css DIR]");
+				dir = Some(std::path::absolute(&given).expect("--css: an absolute path"));
+			},
+			other => panic!("unknown argument {other:?} (usage: gallery [--css DIR])"),
+		}
+	}
+	dir
+}
+
 /// The gallery app.
 struct App {
 	/// Its UI.
@@ -171,6 +230,8 @@ const SHAPES: &[Shape] = &[
 ];
 
 fn main() {
+	// A bad command line fails before any work.
+	LazyLock::force(&CSS_DIR);
 	let gpu = gfx::Gpu::new().expect("a GPU");
 	let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
 	content(&gpu, &mut gfx::Renderer::new(&gpu), &out);
@@ -331,6 +392,7 @@ fn shoot(
 	now: f64,
 	path: &Path,
 ) {
+	restyle(&mut app.ui);
 	theme.apply(&mut app.ui);
 	if stencil_highlight::settle() {
 		app.ui.update(now);
