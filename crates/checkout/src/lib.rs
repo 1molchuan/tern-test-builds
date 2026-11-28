@@ -28,9 +28,14 @@ impl SourceCrate {
 				return Some(dir);
 			}
 		}
-		env::current_dir().ok().and_then(|cwd| self.dir_from(&cwd)).or_else(|| {
-			env::current_exe().ok().and_then(|exe| self.dir_from(exe.parent()?))
-		})
+		env::current_dir()
+			.ok()
+			.and_then(|cwd| self.dir_from(&cwd))
+			.or_else(|| {
+				env::current_exe()
+					.ok()
+					.and_then(|exe| self.dir_from(exe.parent()?))
+			})
 	}
 
 	fn dir_from(self, start: &Path) -> Option<PathBuf> {
@@ -49,7 +54,8 @@ impl SourceCrate {
 /// Finds the calling example's crate directory at run time.
 ///
 /// # Panics
-/// When neither Cargo nor the working directory nor the executable identifies the crate.
+/// When neither Cargo nor the working directory nor the executable identifies
+/// the crate.
 #[macro_export]
 macro_rules! crate_dir {
 	() => {
@@ -76,7 +82,11 @@ mod tests {
 		let manifest = env::current_dir().unwrap();
 		let source = SourceCrate { package: "another-crate", source: file!() };
 		assert_eq!(
-			source.dir_from(&manifest.join("src")).unwrap().canonicalize().unwrap(),
+			source
+				.dir_from(&manifest.join("src"))
+				.unwrap()
+				.canonicalize()
+				.unwrap(),
 			manifest.canonicalize().unwrap()
 		);
 		assert_eq!(SourceCrate { source: "no/such/file.rs", ..source }.dir_from(&manifest), None);

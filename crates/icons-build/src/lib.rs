@@ -42,9 +42,9 @@ struct Read {
 	/// The SVG itself, emitted into the generated set.
 	source: String,
 	/// The `viewBox` width and height.
-	size:  Size,
+	size:   Size,
 	/// The `IconStyle` variant.
-	style: &'static str,
+	style:  &'static str,
 }
 
 /// Writes `$OUT_DIR/<enum_name>.rs`: `pub enum <enum_name>` with one variant
@@ -202,8 +202,8 @@ fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 		let Read { source, size: Size { w, h }, style } = read(&e.path);
 		let _ = writeln!(
 			s,
-			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: \
-			 {source:?},\n\t\tsize:   ::stencil_icons::Size::new({w:?}, {h:?}),\n\t\tstyle:  \
+			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: {source:?},\n\t\tsize:   \
+			 ::stencil_icons::Size::new({w:?}, {h:?}),\n\t\tstyle:  \
 			 ::stencil_icons::IconStyle::{style},\n\t}},",
 			e.name
 		);

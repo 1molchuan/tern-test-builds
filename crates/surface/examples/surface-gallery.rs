@@ -6,10 +6,7 @@
 //!
 //! `cargo run -p stencil-surface --example surface-gallery`.
 
-use std::{
-	fmt::Write as _,
-	path::Path,
-};
+use std::{fmt::Write as _, path::Path};
 
 use serde_json::{Value, json};
 use sha2::Digest as _;
