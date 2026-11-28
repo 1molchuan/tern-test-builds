@@ -186,6 +186,8 @@ mod tests {
 
 	/// The page's Geist.
 	const GEIST: &[u8] = include_bytes!("../../theme-geist/fonts/GeistVariable.ttf");
+	/// The page's Geist Italic.
+	const GEIST_ITALIC: &[u8] = include_bytes!("../../theme-geist/fonts/GeistItalicVariable.ttf");
 	/// The page's regular Ioskeley Mono.
 	const MONO: &[u8] = include_bytes!("../../theme-geist/fonts/IoskeleyMonoTerm-Regular.ttf");
 	/// The page's medium Ioskeley Mono (it serves bold).
@@ -237,8 +239,8 @@ mod tests {
 		assert_eq!(bytes(&bold), MONO_BOLD, "the heavier face serves bold");
 		assert_eq!(bold.variations, [(*b"wght", BOLD)]);
 		let italic = face(&fonts, &[FontFamily::Named(String::from("Geist"))], false, true, 'A');
-		assert_eq!(bytes(&italic), GEIST);
-		assert!(italic.oblique, "Geist has no italic face: its upright one slants");
+		assert_eq!(bytes(&italic), GEIST_ITALIC, "Geist's italic face serves italic");
+		assert!(!italic.oblique, "a true italic face is not slanted again");
 		assert_eq!(italic.variations, [(*b"wght", PLAIN)]);
 	}
 
