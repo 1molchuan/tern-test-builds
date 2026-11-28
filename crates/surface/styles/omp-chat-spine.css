@@ -260,6 +260,10 @@
 .sf-chat-spine.sf-main > .sf-thought-tail {
 	margin-top: calc(-1 * var(--sp-gap));
 }
+/* omp's usage line (omp-transcript.css): its block takes back the main gap */
+.sf-chat-spine.sf-main > .sf-col:has(> [data-role='omp.usage.turn']) {
+	margin-top: calc(-1 * var(--sp-gap));
+}
 /* Expand thoughts (omp-transcript.css): a finished thought has no head row, so its dot centers
    on the first line */
 .sf-chat-spine.sf-thoughts-open.sf-main
@@ -1278,9 +1282,10 @@
 	background: var(--bad);
 }
 
-/* the hover footers (a finished turn's usage, a message's actions) fit the 18px gap above the
-   next disc */
-.sf-chat-spine :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+/* the hover footers (a finished turn's usage, a message's actions, omp's usage line) fit the
+   18px gap above the next disc */
+.sf-chat-spine
+	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) {
 	padding-top: 3px;
 	font-size: 12px;
 }
@@ -2355,9 +2360,6 @@
 	border-radius: 8px;
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
-}
-.sf-chat-spine [data-role='omp.usage.turn'] {
-	font-size: 12px;
 }
 /* context and jobs frames in the transcript: frameless rows on the rail, like tools */
 .sf-chat-spine.sf-main > .sf-card:is([data-role='omp.context'], [data-role='omp.jobs']),

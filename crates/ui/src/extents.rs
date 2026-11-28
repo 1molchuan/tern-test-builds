@@ -87,14 +87,11 @@ impl<K> Item<K> {
 	}
 
 	/// What it adds to the sums: its extent, and the gap after it when it
-	/// takes room.
+	/// takes room; never below zero (an extent below minus a gap that has
+	/// since shrunk), so positions only grow.
 	fn span(&self, gap: f32) -> f64 {
-		f64::from(self.extent())
-			+ if self.takes_room() {
-				f64::from(gap)
-			} else {
-				0.0
-			}
+		let gap = if self.takes_room() { f64::from(gap) } else { 0.0 };
+		(f64::from(self.extent()) + gap).max(0.0)
 	}
 }
 
@@ -440,7 +437,9 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// Records item `key` as laid out `px` tall (`after` of which follows
 	/// its box) under the current content and constraint; true when its
-	/// extent moved by half a pixel or more.
+	/// extent moved by half a pixel or more. A negative margin pulling what
+	/// follows up over the item takes `px` below zero, down to minus the
+	/// gap: there the item takes no room, the gap after it included.
 	pub fn record<Q>(&mut self, key: &Q, px: f32, after: f32) -> bool
 	where
 		K: Borrow<Q>,
@@ -458,7 +457,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		let Some(item) = self.items.get(index) else {
 			return false;
 		};
-		let px = px.max(0.0);
+		let px = px.max(-self.gap);
 		let moved = (item.extent() - px).abs() >= 0.5;
 		let measure = Measure { px, after, epoch, stamp: item.stamp, boxed: true };
 		self.update(index, |item| item.measure = Some(measure));
@@ -722,6 +721,23 @@ mod tests {
 		assert_eq!(list.total(), 42.0);
 		list.record(&1, 20.0, 0.0);
 		assert_eq!(list.top(2), 34.0, "shown again, it takes its room and gap");
+	}
+
+	#[test]
+	fn an_item_pulled_up_by_its_margin_takes_back_its_gap() {
+		let mut list = Extents::default();
+		list.sync((0..3).map(|k| (k, 0)), |_, _| 0.0);
+		list.set_gap(20.0);
+		list.record(&0, 30.0, 0.0);
+		// No height, a top margin of minus the gap: a footer hung over the gap.
+		list.record(&1, -20.0, 0.0);
+		list.record(&2, 40.0, 0.0);
+		assert_eq!(list.top(2), 50.0, "what follows sits one gap under the first");
+		assert_eq!(list.total(), 90.0);
+		list.record(&2, -20.0, 0.0);
+		assert_eq!(list.total(), 30.0, "trailing, they end where the first does");
+		list.record(&1, -50.0, 0.0);
+		assert_eq!(list.top(2), 50.0, "none takes back more than its gap");
 	}
 
 	#[test]

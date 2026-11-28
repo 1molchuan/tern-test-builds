@@ -106,7 +106,15 @@
 [data-role='omp.assistant'] {
 	position: relative;
 }
-:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+/* omp's usage line for a request (`18:02 · Δ 6.2s · in 18K · out 640 · ttft 0.9s · 52.1 tok/s`)
+   is a block of its own after the request's last block, and the footer of that block. Its block
+   takes back the gap before it and lays out no height, so the line hangs from the bottom of the
+   block it measures; each chat sheet takes back its own gap */
+.sf-main > .sf-col:has(> [data-role='omp.usage.turn']) {
+	position: relative;
+	margin-top: calc(0px - var(--sf-block-gap));
+}
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) {
 	position: absolute;
 	top: 100%;
 	left: 0;
@@ -120,11 +128,13 @@
 	/* the way out: a plain fade, half the arrival, after the linger */
 	transition: opacity 0.1s var(--ease) 0.5s;
 }
-:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > * {
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) > * {
 	pointer-events: none;
 }
 [data-role='omp.assistant']:hover > [data-role='omp.turn.usage'],
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
+.sf-main > .sf:hover + .sf-col > [data-role='omp.usage.turn'],
+[data-role='omp.usage.turn']:hover,
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
 	opacity: 1;
 	transition: opacity 0.18s var(--out);
@@ -134,6 +144,8 @@
    focus moves through (the window's root included) would test all its children */
 [data-role='omp.assistant']:hover > [data-role='omp.turn.usage'] > *,
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
+.sf-main > .sf:hover + .sf-col > [data-role='omp.usage.turn'] > *,
+[data-role='omp.usage.turn']:hover > *,
 [data-role='omp.turn.usage']:focus-within > *,
 [data-role='omp.user.tools']:focus-within > * {
 	pointer-events: auto;
@@ -154,12 +166,16 @@
 	width: 12px;
 	height: 12px;
 }
-:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) .sf-text,
+:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn'])
+	.sf-text,
 .sf-text[data-role='omp.turn.usage'] {
 	white-space: pre;
 	color: inherit;
 }
-[data-role='omp.turn.usage'] .sf-text,
+[data-role='omp.usage.turn'] .sf-rate {
+	color: inherit;
+}
+:is([data-role='omp.turn.usage'], [data-role='omp.usage.turn']) .sf-text,
 .sf-text[data-role='omp.turn.usage'] {
 	user-select: text;
 }

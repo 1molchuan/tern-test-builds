@@ -1586,15 +1586,6 @@
 		--cell: 7px;
 	}
 }
-[data-role='omp.usage.turn'] {
-	min-height: 20px;
-	font: 12px/20px var(--sans);
-	color: var(--t4);
-	font-variant-numeric: tabular-nums;
-	white-space: pre;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
 
 /* ---------- agent hub preview */
 [data-role='omp.hub.title'] {

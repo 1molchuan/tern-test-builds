@@ -1,8 +1,8 @@
 //! The work fold ([`Env::fold_work`]).
 //!
-//! Consecutive `main` blocks that are the
-//! agent's work — tool calls and thinking-only replies, with the notes that
-//! follow a tool (chat part `note`, omp's Spotlight notices) — under one
+//! Consecutive `main` blocks that are the agent's work — tool calls and
+//! thinking-only replies, with the notes that follow a tool (chat part
+//! `note`, omp's Spotlight notices and usage lines) — under one
 //! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
 //! answer reads as a conversation. The duration sums the blocks' `took` (a
 //! tool's, or a thought's on its thinking section), none when no block has
@@ -85,8 +85,8 @@ enum What {
 	Tool(String),
 	/// This many thoughts.
 	Thoughts(usize),
-	/// A note on the block before it (a Spotlight notice): it goes with its
-	/// run, adding nothing to the label or the count.
+	/// A note on the block before it (a Spotlight notice, a usage line): it
+	/// goes with its run, adding nothing to the label or the count.
 	Note,
 }
 
@@ -271,7 +271,7 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut cur: Vec<(String, Work)> = Vec::new();
 	for (i, id) in kids.iter().enumerate() {
 		let node = doc.get(id);
-		let note = || node.is_some_and(|n| part::chat(n) == Some(Chat::Note));
+		let note = || node.is_some_and(|n| part::chat(n) == Some(Chat::Note) || usage(doc, n));
 		match node.and_then(|n| work(doc, n)) {
 			Some(w) => cur.push(((**id).to_owned(), w)),
 			None if !cur.is_empty() && note() => {
@@ -284,6 +284,17 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 		}
 	}
 	out
+}
+
+/// Whether `block` is omp's usage line for the request before it: a `col`
+/// holding its `omp.usage.turn` row, which the chat sheets hang under the
+/// block before it as a hover footer.
+fn usage(doc: &Document, block: &Node) -> bool {
+	block.kind() == Kind::Col
+		&& doc
+			.children(block)
+			.next()
+			.is_some_and(|row| Props(row.props()).str("role") == Some("omp.usage.turn"))
 }
 
 /// Ends the run in `cur`, keeping it when it has two work blocks or more

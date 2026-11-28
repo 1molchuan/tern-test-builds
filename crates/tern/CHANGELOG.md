@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **@ mention search bar**: `@` in omp's composer opens a search bar above it that takes what you type
+- omp's per-request usage lines (time, tokens, ttft, tok/s) show when you hover the block above them instead of taking a row each, and no longer break up folded tool calls
 
 #### iOS & Android
 
