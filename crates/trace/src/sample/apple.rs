@@ -373,7 +373,266 @@ fn walk(regs: &Regs, (low, high): (usize, usize), frames: &mut [usize; MAX_DEPTH
 	depth
 }
 
-/// [`super::symbol`] for Apple systems.
+/// [`super::symbol`] for Apple systems: the executable's code by its own
+/// symbol table ([`executable`]), other modules' by `dladdr`.
 pub(super) fn symbol(address: usize) -> Option<Symbol> {
-	super::dladdr_symbol(address)
+	executable::symbol(address).or_else(|| super::dladdr_symbol(address))
+}
+
+/// The executable's own symbol table, sorted once. `dladdr` scans an
+/// image's whole table for every address it names: a development build's
+/// hundreds of thousands of symbols make that milliseconds an address, and
+/// a profile's frames took the writer minutes to name, holding the profile
+/// (and the window stopping it) meanwhile.
+mod executable {
+	use std::{
+		ffi::{CStr, c_char},
+		sync::LazyLock,
+	};
+
+	use crate::sample::{Symbol, module_name};
+
+	unsafe extern "C" {
+		/// The Mach-O header of loaded image `index` (0: the executable).
+		fn _dyld_get_image_header(index: u32) -> *const u8;
+		/// The path of loaded image `index`.
+		fn _dyld_get_image_name(index: u32) -> *const c_char;
+	}
+
+	/// `MH_MAGIC_64`.
+	const MAGIC: u32 = 0xfeed_facf;
+	/// `MH_EXECUTE`.
+	const EXECUTE: u32 = 0x2;
+	/// The size of a `mach_header_64`.
+	const HEADER_SIZE: usize = 32;
+	/// `LC_SEGMENT_64`.
+	const SEGMENT: u32 = 0x19;
+	/// `LC_SYMTAB`.
+	const SYMTAB: u32 = 0x2;
+	/// `N_STAB`: a debugger entry.
+	const STAB: u8 = 0xe0;
+	/// `N_TYPE`.
+	const TYPE: u8 = 0x0e;
+	/// `N_SECT`: defined in a section.
+	const SECT: u8 = 0x0e;
+	/// The size of an `nlist_64`.
+	const NLIST_SIZE: usize = 16;
+
+	/// A segment's link-time extent and where it lies in the file.
+	struct Segment {
+		vmaddr:   usize,
+		vmsize:   usize,
+		fileoff:  usize,
+		filesize: usize,
+	}
+
+	/// A symbol of the table.
+	struct Function {
+		/// Its offset in the executable.
+		offset: u32,
+		/// Its name's offset in the string table.
+		name:   u32,
+	}
+
+	/// The executable's symbols in its code.
+	struct Table {
+		/// By offset.
+		functions: Vec<Function>,
+		/// The string table, mapped while the process runs.
+		names:     &'static [u8],
+	}
+
+	/// The loaded executable.
+	struct Executable {
+		/// Where it is loaded (its header).
+		base:   usize,
+		/// Its `__TEXT` segment's size: its code lies in `base..base + text`.
+		text:   usize,
+		/// Its file name.
+		module: String,
+		/// Its symbols; `None` in a shipped build, which has none.
+		table:  Option<Table>,
+	}
+
+	/// The executable, read at the first address asked for.
+	static EXECUTABLE: LazyLock<Option<Executable>> = LazyLock::new(Executable::read);
+
+	/// Where `address` lies in the executable, with the name of the symbol
+	/// it is in; `None` outside the executable's code, or when its tables
+	/// do not parse.
+	pub(super) fn symbol(address: usize) -> Option<Symbol> {
+		EXECUTABLE.as_ref()?.symbol(address)
+	}
+
+	/// `N` bytes of `bytes` at `at`.
+	fn bytes<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
+		bytes.get(at..)?.first_chunk().copied()
+	}
+
+	fn u32_at(data: &[u8], at: usize) -> Option<u32> {
+		bytes(data, at).map(u32::from_ne_bytes)
+	}
+
+	fn u64_at(data: &[u8], at: usize) -> Option<usize> {
+		usize::try_from(u64::from_ne_bytes(bytes(data, at)?)).ok()
+	}
+
+	/// `len` bytes of memory at `address`.
+	///
+	/// # Safety
+	/// They lie in one of the executable's segments, which dyld maps for as
+	/// long as the process runs.
+	const unsafe fn mapped(address: usize, len: usize) -> &'static [u8] {
+		// SAFETY: the caller's.
+		unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance(address), len) }
+	}
+
+	impl Executable {
+		/// Reads image 0, the executable, where dyld mapped it: its load
+		/// commands, then its symbol table; `None` when they do not parse.
+		fn read() -> Option<Self> {
+			// SAFETY: image 0 is the executable, loaded before any code runs
+			// and never unloaded.
+			let header = unsafe { _dyld_get_image_header(0) };
+			if header.is_null() {
+				return None;
+			}
+			let base = header.addr();
+			// SAFETY: a Mach-O header, its load commands right behind it, in
+			// the executable's first segment.
+			let head = unsafe { mapped(base, HEADER_SIZE) };
+			if u32_at(head, 0)? != MAGIC || u32_at(head, 12)? != EXECUTE {
+				return None;
+			}
+			let (count, size) = (u32_at(head, 16)?, usize::try_from(u32_at(head, 20)?).ok()?);
+			// SAFETY: as the header's.
+			let mut commands = unsafe { mapped(base + HEADER_SIZE, size) };
+			let (mut text, mut linkedit, mut symtab) = (None, None, None);
+			for _ in 0..count {
+				let len = usize::try_from(u32_at(commands, 4)?).ok()?.max(8);
+				let (command, rest) = commands.split_at_checked(len)?;
+				match u32_at(command, 0)? {
+					SEGMENT => {
+						let segment = Segment {
+							vmaddr:   u64_at(command, 24)?,
+							vmsize:   u64_at(command, 32)?,
+							fileoff:  u64_at(command, 40)?,
+							filesize: u64_at(command, 48)?,
+						};
+						match command.get(8..24)?.split(|&byte| byte == 0).next()? {
+							b"__TEXT" => text = Some(segment),
+							b"__LINKEDIT" => linkedit = Some(segment),
+							_ => {},
+						}
+					},
+					SYMTAB => symtab = Some(command),
+					_ => {},
+				}
+				commands = rest;
+			}
+			let text = text?;
+			// SAFETY: image 0's path, a C string dyld keeps while it is
+			// loaded.
+			let path = unsafe { _dyld_get_image_name(0) };
+			let module = if path.is_null() {
+				String::new()
+			} else {
+				// SAFETY: as above.
+				module_name(unsafe { CStr::from_ptr(path) })
+			};
+			let table = if cfg!(stencil_shipping) {
+				None
+			} else {
+				Some(Table::read(base, &text, &linkedit?, symtab?)?)
+			};
+			Some(Self { base, text: text.vmsize, module, table })
+		}
+
+		/// Where `address` lies in the executable's code, and its symbol.
+		fn symbol(&self, address: usize) -> Option<Symbol> {
+			let offset = address
+				.checked_sub(self.base)
+				.filter(|&offset| offset < self.text)?;
+			let name = self.table.as_ref().and_then(|table| table.name(offset));
+			Some(Symbol { module: self.module.clone(), offset, name })
+		}
+	}
+
+	impl Table {
+		/// The symbols in `text` of the executable loaded at `base`, from
+		/// its `LC_SYMTAB` command `symtab`, whose tables lie in `linkedit`.
+		fn read(base: usize, text: &Segment, linkedit: &Segment, symtab: &[u8]) -> Option<Self> {
+			let loaded = base.wrapping_sub(text.vmaddr).wrapping_add(linkedit.vmaddr);
+			// `len` bytes at file offset `offset`, inside `__LINKEDIT`.
+			let linked = |offset: u32, len: usize| {
+				let at = usize::try_from(offset)
+					.ok()?
+					.checked_sub(linkedit.fileoff)?;
+				// SAFETY: inside `__LINKEDIT`, mapped while the process runs.
+				(at.checked_add(len)? <= linkedit.filesize).then(|| unsafe { mapped(loaded + at, len) })
+			};
+			let count = usize::try_from(u32_at(symtab, 12)?).ok()?;
+			let symbols = linked(u32_at(symtab, 8)?, count.checked_mul(NLIST_SIZE)?)?;
+			let names = linked(u32_at(symtab, 16)?, usize::try_from(u32_at(symtab, 20)?).ok()?)?;
+			let mut functions: Vec<Function> = symbols
+				.as_chunks::<NLIST_SIZE>()
+				.0
+				.iter()
+				.filter_map(|entry| {
+					let kind = entry[4];
+					if kind & STAB != 0 || kind & TYPE != SECT {
+						return None;
+					}
+					let offset = u64_at(entry, 8)?
+						.checked_sub(text.vmaddr)
+						.filter(|&offset| offset < text.vmsize)?;
+					Some(Function { offset: u32::try_from(offset).ok()?, name: u32_at(entry, 0)? })
+				})
+				.collect();
+			functions.sort_unstable_by_key(|function| function.offset);
+			Some(Self { functions, names })
+		}
+
+		/// The name of the nearest symbol at or before `offset`, without the
+		/// underscore Mach-O puts before C names (as `dladdr` gives it).
+		fn name(&self, offset: usize) -> Option<String> {
+			let offset = u32::try_from(offset).ok()?;
+			let index = self
+				.functions
+				.partition_point(|function| function.offset <= offset)
+				.checked_sub(1)?;
+			let name = self
+				.names
+				.get(usize::try_from(self.functions[index].name).ok()?..)?;
+			let name = CStr::from_bytes_until_nul(name).ok()?.to_bytes();
+			Some(String::from_utf8_lossy(name.strip_prefix(b"_").unwrap_or(name)).into_owned())
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The executable's own table names its code as `dladdr` does, and
+	/// leaves everything else to `dladdr`.
+	#[test]
+	fn the_executable_table_names_code_as_dladdr_does() {
+		let code = [
+			(crate::image_base as *const (), "stencil_trace::native::image_base"),
+			(crate::profile::now as *const (), "stencil_trace::profile::now"),
+			(crate::sample::take as *const (), "stencil_trace::sample::take"),
+		];
+		for (function, name) in code {
+			// A function's entry and an instruction inside it.
+			for address in [function.addr(), function.addr() + 4] {
+				let ours = crate::sample::symbol(address).expect("the executable's code");
+				let theirs = crate::sample::dladdr_symbol(address).expect("a module's code");
+				assert_eq!((&ours.module, ours.offset), (&theirs.module, theirs.offset));
+				assert_eq!(ours.name.as_deref(), Some(name), "{address:#x}");
+			}
+		}
+		let stack = (&raw const code).addr();
+		assert_eq!(executable::symbol(stack), None, "not the executable's code");
+	}
 }

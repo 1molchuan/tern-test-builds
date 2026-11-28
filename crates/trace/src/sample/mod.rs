@@ -23,9 +23,12 @@
 //! (some system libraries) ends a walk early or skips frames. The writer
 //! ([`crate::profile`]) names each address once per profile ([`symbol`]): the
 //! module it lies in and its offset there, and the symbol where the module
-//! has one (`dladdr`; a shipped executable has none: its offsets resolve
-//! against the build's symbols, as crash reports' frames do).
+//! has one (the executable's own symbol table, else `dladdr`; a shipped
+//! executable has none: its offsets resolve against the build's symbols, as
+//! crash reports' frames do).
 
+#[cfg(unix)]
+use std::ffi::CStr;
 use std::{
 	io,
 	sync::{
@@ -238,8 +241,6 @@ fn demangle(name: &str) -> String {
 /// the nearest exported one, unrelated), so its addresses stay unnamed.
 #[cfg(unix)]
 fn dladdr_symbol(address: usize) -> Option<Symbol> {
-	use std::ffi::CStr;
-
 	let mut info = std::mem::MaybeUninit::<libc::Dl_info>::zeroed();
 	// SAFETY: `info` is writable; `dladdr` only reads the loader's tables
 	// and fills it.
@@ -259,10 +260,7 @@ fn dladdr_symbol(address: usize) -> Option<Symbol> {
 		// SAFETY: `dladdr` points `dli_fname` at the module's path, a C
 		// string the loader keeps while the module is loaded.
 		.then(|| unsafe { CStr::from_ptr(info.dli_fname) })
-		.map_or_default(|path| {
-			let path = path.to_string_lossy();
-			path.rsplit('/').next().unwrap_or(&path).to_owned()
-		});
+		.map_or_default(module_name);
 	let stripped = cfg!(stencil_shipping) && base == crate::image_base();
 	let name = (!stripped && !info.dli_sname.is_null()).then(|| {
 		// SAFETY: as `dli_fname`, for the symbol's name.
@@ -270,6 +268,13 @@ fn dladdr_symbol(address: usize) -> Option<Symbol> {
 		name.to_string_lossy().into_owned()
 	});
 	Some(Symbol { module, offset: address - base, name })
+}
+
+/// The file name of a module's `path` (`libsystem_kernel.dylib`).
+#[cfg(unix)]
+fn module_name(path: &CStr) -> String {
+	let path = path.to_string_lossy();
+	path.rsplit('/').next().unwrap_or(&path).to_owned()
 }
 
 #[cfg(test)]
