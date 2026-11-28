@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - The mouse wheel and trackpad scroll a zoomed browser block again
 - Previewing a PDF in `tern web serve` no longer freezes the browser tab
 - Dragging at the right edge of the window moves an omp chat's or terminal's scrollbar
+- Panes open in a large git checkout on a slow disk no longer keep the disk busy re-reading the checkout for its branch and changes
 
 #### omp & agent chats
 

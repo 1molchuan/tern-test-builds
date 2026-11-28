@@ -4,16 +4,22 @@
 //!
 //! [`stencil_vcs`] finds the checkout (a filesystem walk, so a directory
 //! outside any repository never runs git, and a pure Jujutsu workspace shows
-//! no git part) and summarizes it (`GitRepo::summary`: one `git status`).
-//! One worker thread does the reading. The session tells it which
-//! directories are on screen once per poll ([`GitInfo::watch`]); one coming
-//! into sight reuses a recent read, otherwise it is read then. A
-//! command finishing marks its directory to read again
-//! ([`GitInfo::refresh`]), and the mark travels with the next watch, so one
-//! poll's reasons for reading a directory cost one `git status`. The worker
-//! also reads every watched directory each [`POLL`] (edits from an editor
-//! or another window). Recent hidden directories are retained without polling
-//! for [`GRACE`]. A directory coming into sight is always sent, after
+//! no git part) and summarizes it (`GitRepo::summary`: one `git status` of
+//! the whole checkout, which every directory in it shares). One worker
+//! thread does the reading. The session tells it which directories are on
+//! screen once per poll ([`GitInfo::watch`]); one coming into sight reuses a
+//! recent read of its checkout, otherwise it is read then. A command
+//! finishing marks its directory to read again ([`GitInfo::refresh`]), and
+//! the mark travels with the next watch, so one poll's reasons for reading a
+//! checkout cost one `git status`. The worker also reads every watched
+//! checkout each [`POLL`] (edits from an editor or another window).
+//!
+//! Reads are spaced by what they cost: a checkout whose last `git status`
+//! took `t` (one that timed out included) is polled again no sooner than
+//! `t × POLL_SHARE` after it ended, and read for a mark no sooner than
+//! `t × REST` after, so a large tree on a slow disk is not scanned back to
+//! back. Recent hidden directories are retained without polling for
+//! [`GRACE`]. A directory coming into sight is always sent, after
 //! that only a result that differs from the last one; a send wakes the
 //! window, and [`GitInfo::poll`] takes it on the UI thread.
 //!
@@ -36,6 +42,8 @@ use flume::{Receiver, RecvTimeoutError, Sender};
 #[cfg(native)]
 use stencil_thread::Wake;
 pub use stencil_vcs::WorktreeSummary as Summary;
+#[cfg(native)]
+use stencil_vcs::git::GitRepo;
 use web_time::Instant;
 
 /// What a directory in a git checkout shows.
@@ -74,8 +82,20 @@ pub fn chip(summary: &Summary) -> stencil_surface::Checkout {
 	}
 }
 
-/// How often the worker reads the watched directories again.
+/// How often the worker reads a watched checkout again, at most.
 pub const POLL: Duration = Duration::from_secs(10);
+
+/// A checkout's polls take at most `1 / POLL_SHARE` of the time: one whose
+/// last read took `t` is polled again no sooner than `t × POLL_SHARE` after
+/// it ended (a `git status` timed out at 5 s, every 100 s).
+#[cfg(native)]
+const POLL_SHARE: u32 = 20;
+
+/// A mark reads a checkout again no sooner than this many times its last
+/// read's duration after that read ended, as the Files pane spaces its
+/// status runs.
+#[cfg(native)]
+const REST: u32 = 4;
 
 /// Past this many remembered directories, the ones out of sight are
 /// forgotten.
@@ -86,10 +106,49 @@ const GRACE: Duration = Duration::from_secs(30);
 
 #[cfg(native)]
 struct Cached {
-	checkout:  Option<Checkout>,
+	/// What it shows (`None`: outside a checkout), once `known`.
+	shows:     Option<Checkout>,
+	/// A read of it worked: `shows` holds its result.
+	known:     bool,
+	/// The root of the checkout holding it, as last found.
+	root:      Option<PathBuf>,
+	/// When it was last looked at.
 	read_at:   Instant,
 	hidden_at: Option<Instant>,
+	/// A finished command asked to read it again.
 	stale:     bool,
+}
+
+#[cfg(native)]
+impl Cached {
+	/// A directory not read yet, `stale` when a mark asks for it.
+	const fn new(now: Instant, stale: bool) -> Self {
+		Self { shows: None, known: false, root: None, read_at: now, hidden_at: None, stale }
+	}
+}
+
+/// One checkout's last read, which its directories share.
+#[cfg(native)]
+struct Run {
+	/// What it showed at the last read that worked; `None` before one did.
+	checkout: Option<Checkout>,
+	/// When the last read ended, whether or not it worked.
+	ended:    Instant,
+	/// How long that read took.
+	took:     Duration,
+}
+
+#[cfg(native)]
+impl Run {
+	/// When a mark may read it again ([`REST`]).
+	fn rested(&self) -> Instant {
+		self.ended + self.took * REST
+	}
+
+	/// When it is read again unasked ([`POLL`], [`POLL_SHARE`]).
+	fn next_poll(&self) -> Instant {
+		self.ended + POLL.max(self.took * POLL_SHARE)
+	}
 }
 
 /// Scheduling state, separate from I/O so transitions can be tested with
@@ -99,11 +158,15 @@ struct Cached {
 struct Reads {
 	watched: Vec<PathBuf>,
 	last:    HashMap<PathBuf, Cached>,
+	/// The checkouts of the remembered directories, by root.
+	runs:    HashMap<PathBuf, Run>,
 }
 
 #[cfg(native)]
 impl Reads {
-	fn watch(&mut self, ask: Ask, now: Instant) -> (Vec<PathBuf>, Vec<Found>) {
+	/// Takes `ask`'s directories on screen and read-again marks; returns
+	/// what those coming into sight showed when last read.
+	fn watch(&mut self, ask: Ask, now: Instant) -> Vec<Found> {
 		for (dir, entry) in &mut self.last {
 			if ask.watched.contains(dir) {
 				entry.hidden_at = None;
@@ -112,22 +175,141 @@ impl Reads {
 			}
 			entry.stale |= ask.stale.contains(dir);
 		}
-		self.prune(now);
-		let mut due = Vec::new();
-		let mut cached = Vec::new();
-		for dir in &ask.watched {
-			let new = !self.watched.contains(dir);
-			if new && let Some(entry) = self.last.get(dir) {
-				cached.push((dir.clone(), entry.checkout.clone()));
-			}
-			match self.last.get(dir) {
-				Some(entry) if !entry.stale && now < entry.read_at + POLL => {},
-				_ if new || ask.stale.contains(dir) => due.push(dir.clone()),
-				_ => {},
+		// A mark on a directory new here: its checkout's last read may predate
+		// the command.
+		for dir in &ask.stale {
+			if ask.watched.contains(dir) && !self.last.contains_key(dir) {
+				self.last.insert(dir.clone(), Cached::new(now, true));
 			}
 		}
+		self.prune(now);
+		let cached = ask
+			.watched
+			.iter()
+			.filter(|dir| !self.watched.contains(dir))
+			.filter_map(|dir| {
+				let entry = self.last.get(dir).filter(|entry| entry.known)?;
+				Some((dir.clone(), entry.shows.clone()))
+			})
+			.collect();
 		self.watched = ask.watched;
-		(due, cached)
+		cached
+	}
+
+	/// When watched `dir` is read next: at once before its first read, and
+	/// when marked outside a checkout; marked, once its checkout rested;
+	/// otherwise at its checkout's next poll ([`POLL`] after the last look
+	/// outside one).
+	fn due_at(&self, dir: &Path, now: Instant) -> Instant {
+		let Some(entry) = self.last.get(dir) else {
+			return now;
+		};
+		match (entry.root.as_ref().and_then(|root| self.runs.get(root)), entry.stale) {
+			(Some(run), true) => run.rested(),
+			(Some(run), false) => run.next_poll(),
+			(None, true) => now,
+			(None, false) => entry.read_at + POLL,
+		}
+	}
+
+	/// When the next watched directory falls due; `None` with none watched.
+	fn next_due(&self, now: Instant) -> Option<Instant> {
+		self.watched.iter().map(|dir| self.due_at(dir, now)).min()
+	}
+
+	/// Whether every read a mark asked of a watched directory was done.
+	fn answered(&self) -> bool {
+		self
+			.watched
+			.iter()
+			.all(|dir| self.last.get(dir).is_none_or(|entry| !entry.stale))
+	}
+
+	/// Reads the watched directories due at `now`: `locate` finds each one's
+	/// checkout (its root, and what `summarize` reads), and each checkout is
+	/// read once, unless its last read is fresh and none of its directories
+	/// is marked. `summarize` says how long its read took. Returns the
+	/// watched directories that show something new.
+	fn read_due<R>(
+		&mut self,
+		now: Instant,
+		locate: impl Fn(&Path) -> Result<Option<(PathBuf, R)>, ()>,
+		mut summarize: impl FnMut(&R) -> (Result<Checkout, ()>, Duration),
+	) -> Vec<Found> {
+		let due: Vec<PathBuf> = self
+			.watched
+			.iter()
+			.filter(|dir| self.due_at(dir, now) <= now)
+			.cloned()
+			.collect();
+		let mut found = Vec::new();
+		// Each checkout to read: its root, what reads it, whether marked.
+		let mut checkouts: Vec<(PathBuf, R, bool)> = Vec::new();
+		for dir in due {
+			let located = locate(&dir);
+			let entry = self
+				.last
+				.entry(dir.clone())
+				.or_insert_with(|| Cached::new(now, false));
+			let marked = std::mem::take(&mut entry.stale);
+			entry.read_at = now;
+			match located {
+				Ok(Some((root, repo))) => {
+					entry.root = Some(root.clone());
+					match checkouts.iter_mut().find(|(known, ..)| *known == root) {
+						Some((.., any)) => *any |= marked,
+						None => checkouts.push((root, repo, marked)),
+					}
+				},
+				Ok(None) => {
+					entry.root = None;
+					if !entry.known || entry.shows.is_some() {
+						entry.known = true;
+						entry.shows = None;
+						found.push((dir, None));
+					}
+				},
+				// Looked for again at the next poll.
+				Err(()) => {},
+			}
+		}
+		let mut clock = now;
+		for (root, repo, marked) in checkouts {
+			let fresh = self
+				.runs
+				.get(&root)
+				.is_some_and(|run| !marked && now < run.next_poll());
+			if !fresh {
+				let (result, took) = summarize(&repo);
+				clock += took;
+				// A failed read keeps the last result.
+				let checkout = result
+					.ok()
+					.or_else(|| self.runs.get(&root).and_then(|run| run.checkout.clone()));
+				self
+					.runs
+					.insert(root.clone(), Run { checkout, ended: clock, took });
+			}
+			let shows = self.runs.get(&root).and_then(|run| run.checkout.clone());
+			for (dir, entry) in &mut self.last {
+				if entry.root.as_ref() != Some(&root) {
+					continue;
+				}
+				// Marks made before this read are answered by it.
+				entry.stale &= fresh;
+				if let Some(checkout) = &shows
+					&& (!entry.known || entry.shows.as_ref() != Some(checkout))
+				{
+					entry.known = true;
+					entry.shows = Some(checkout.clone());
+					if self.watched.contains(dir) {
+						found.push((dir.clone(), Some(checkout.clone())));
+					}
+				}
+			}
+		}
+		self.prune(now);
+		found
 	}
 
 	fn prune(&mut self, now: Instant) {
@@ -146,18 +328,10 @@ impl Reads {
 			};
 			self.last.remove(&dir);
 		}
-	}
-
-	fn record(&mut self, dir: PathBuf, checkout: Option<Checkout>, now: Instant) -> bool {
-		let changed = self
-			.last
-			.get(&dir)
-			.is_none_or(|entry| entry.checkout != checkout);
-		let hidden_at = (!self.watched.contains(&dir)).then_some(now);
+		let last = &self.last;
 		self
-			.last
-			.insert(dir, Cached { checkout, read_at: now, hidden_at, stale: false });
-		changed
+			.runs
+			.retain(|root, _| last.values().any(|entry| entry.root.as_ref() == Some(root)));
 	}
 }
 
@@ -284,9 +458,10 @@ impl GitInfo {
 		self.has_read(dir) && !pending
 	}
 
-	/// Names the directories on screen: recent summaries are reused; new,
-	/// expired or [`Self::refresh`]-marked directories are read now. Only
-	/// those on screen are read every [`POLL`].
+	/// Names the directories on screen: recent summaries of their checkouts
+	/// are reused; new and expired directories are read now, and
+	/// [`Self::refresh`]-marked ones once their checkout's last read rested.
+	/// Only those on screen are polled ([`POLL`], less often when slow).
 	pub fn watch(&mut self, mut dirs: Vec<PathBuf>) {
 		dirs.sort();
 		dirs.dedup();
@@ -373,62 +548,42 @@ impl GitInfo {
 	}
 }
 
-/// The worker: reads what is asked for, and the watched directories every
-/// [`POLL`], sending what changed; stops when the view goes.
+/// The worker: reads what is asked for, and the watched checkouts as they
+/// fall due ([`Reads::read_due`]), sending what changed; stops when the
+/// view goes.
 #[cfg(native)]
 fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &AtomicU64) {
 	let mut reads = Reads::default();
-	let mut next = Instant::now() + POLL;
+	let mut asked = 0;
 	loop {
-		let mut due: Vec<PathBuf> = Vec::new();
-		let first = match asks.recv_timeout(next.saturating_duration_since(Instant::now())) {
-			Ok(ask) => Some(ask),
-			Err(RecvTimeoutError::Timeout) => None,
-			Err(RecvTimeoutError::Disconnected) => return,
+		let first = match reads.next_due(Instant::now()) {
+			Some(at) => match asks.recv_timeout(at.saturating_duration_since(Instant::now())) {
+				Ok(ask) => Some(ask),
+				Err(RecvTimeoutError::Timeout) => None,
+				Err(RecvTimeoutError::Disconnected) => return,
+			},
+			None => match asks.recv() {
+				Ok(ask) => Some(ask),
+				Err(_) => return,
+			},
 		};
-		if first.is_none() {
-			due.clone_from(&reads.watched);
-			next = Instant::now() + POLL;
-		}
+		let mut found = Vec::new();
 		// Whatever queued up meanwhile joins this round.
-		let mut queued: Vec<Ask> = first.into_iter().collect();
-		while let Ok(ask) = asks.try_recv() {
-			queued.push(ask);
+		for ask in first.into_iter().chain(asks.try_iter()) {
+			asked = ask.seq;
+			found.extend(reads.watch(ask, Instant::now()));
 		}
-		let mut sent = false;
-		let mut answers = None;
-		for ask in queued {
-			answers = Some(ask.seq);
-			let (fresh, cached) = reads.watch(ask, Instant::now());
-			due.extend(fresh);
-			for found in cached {
-				if results.send(found).is_err() {
-					return;
-				}
-				sent = true;
-			}
-		}
-		reads.prune(Instant::now());
-		due.retain(|dir| reads.watched.contains(dir));
-		due.sort();
-		due.dedup();
-		for dir in due {
-			// A failed read (git missing, timed out) keeps the last result.
-			let Ok(checkout) = read(&dir) else {
-				continue;
-			};
-			if !reads.record(dir.clone(), checkout.clone(), Instant::now()) {
-				continue;
-			}
-			if results.send((dir, checkout)).is_err() {
+		found.extend(reads.read_due(Instant::now(), locate, |repo: &Arc<GitRepo>| summarize(repo)));
+		let sent = !found.is_empty();
+		for found in found {
+			if results.send(found).is_err() {
 				return;
 			}
-			sent = true;
 		}
-		reads.prune(Instant::now());
 		// After the results: a reader seeing the number finds them queued.
-		if let Some(seq) = answers {
-			done.store(seq, Ordering::Release);
+		// A mark waiting for its checkout to rest holds it back.
+		if reads.answered() {
+			done.store(asked, Ordering::Release);
 		}
 		if sent {
 			wake.wake();
@@ -436,23 +591,13 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake, done: &Atomi
 	}
 }
 
-/// What `dir` shows: `Ok(None)` outside a git checkout, `Err` (already
-/// logged) when the read failed.
+/// The git checkout holding `dir`: its root and repository; `Ok(None)`
+/// outside one (a pure Jujutsu workspace included), `Err` (already logged)
+/// when it could not be looked for.
 #[cfg(native)]
-fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
-	let _span = tracing::debug_span!("git_summary", path = %dir.display()).entered();
+fn locate(dir: &Path) -> Result<Option<(PathBuf, Arc<GitRepo>)>, ()> {
 	match stencil_vcs::detect(dir) {
-		Ok(Some(stencil_vcs::Repo::Git(repo))) => {
-			let summary = repo.summary().map_err(|error| {
-				tracing::debug!(path = %dir.display(), error = %error, "cannot read git summary");
-			})?;
-			let info = repo.info();
-			let worktree = info.primary_root().map(|primary| Worktree {
-				root:    info.repo_root.clone(),
-				primary: primary.to_owned(),
-			});
-			Ok(Some(Checkout { summary, worktree }))
-		},
+		Ok(Some(stencil_vcs::Repo::Git(repo))) => Ok(Some((repo.root().to_path_buf(), repo))),
 		Ok(_) => Ok(None),
 		Err(error) => {
 			tracing::debug!(path = %dir.display(), error = %error, "cannot detect repository");
@@ -461,38 +606,146 @@ fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
 	}
 }
 
+/// What `repo` shows (one `git status`), `Err` (already logged) when the
+/// read failed or timed out; and how long reading took.
+#[cfg(native)]
+fn summarize(repo: &GitRepo) -> (Result<Checkout, ()>, Duration) {
+	let root = repo.root();
+	let _span = tracing::debug_span!("git_summary", path = %root.display()).entered();
+	let started = Instant::now();
+	let summary = repo.summary();
+	let took = started.elapsed();
+	let checkout = summary
+		.map(|summary| {
+			let info = repo.info();
+			let worktree = info.primary_root().map(|primary| Worktree {
+				root:    info.repo_root.clone(),
+				primary: primary.to_owned(),
+			});
+			Checkout { summary, worktree }
+		})
+		.map_err(|error| {
+			tracing::debug!(path = %root.display(), error = %error, "cannot read git summary");
+		});
+	(checkout, took)
+}
+
 #[cfg(all(test, native))]
 mod tests {
 	use std::process::Command;
 
 	use super::*;
 
+	fn checkout() -> Checkout {
+		Checkout { summary: Summary::default(), worktree: None }
+	}
+
+	/// Each directory its own checkout.
+	fn own(dir: &Path) -> PathBuf {
+		dir.to_path_buf()
+	}
+
+	/// A round of [`Reads::read_due`] at `at`, `root` naming each
+	/// directory's checkout and every read answering `read`; the checkouts
+	/// read.
+	fn round(
+		reads: &mut Reads,
+		at: Instant,
+		root: fn(&Path) -> PathBuf,
+		read: &(Result<Checkout, ()>, Duration),
+	) -> Vec<PathBuf> {
+		let mut summarized = Vec::new();
+		reads.read_due(
+			at,
+			|dir| Ok(Some((root(dir), root(dir)))),
+			|checkout: &PathBuf| {
+				summarized.push(checkout.clone());
+				read.clone()
+			},
+		);
+		summarized
+	}
+
 	#[test]
 	fn rapid_switch_reuses_summaries_but_stale_and_expired_reads_refresh() {
 		let now = Instant::now();
+		let at = |secs| now + Duration::from_secs(secs);
 		let a = PathBuf::from("/a");
 		let b = PathBuf::from("/b");
 		let mut reads = Reads::default();
-		let ask = |dir: &PathBuf| Ask { watched: vec![dir.clone()], stale: Vec::new(), seq: 0 };
-		assert_eq!(reads.watch(ask(&a), now).0, vec![a.clone()]);
-		reads.record(a.clone(), None, now);
-		reads.watch(ask(&b), now + Duration::from_secs(1));
-		let (due, cached) = reads.watch(ask(&a), now + Duration::from_secs(2));
-		assert!(due.is_empty());
-		assert_eq!(cached, vec![(a.clone(), None)]);
-		reads.watch(ask(&b), now + Duration::from_secs(3));
-		reads.watch(
-			Ask { watched: vec![b.clone()], stale: vec![a.clone()], seq: 0 },
-			now + Duration::from_secs(3),
-		);
-		assert_eq!(reads.watch(ask(&a), now + Duration::from_secs(4)).0, vec![a.clone()]);
-		reads.record(a.clone(), None, now + Duration::from_secs(4));
-		reads.watch(ask(&b), now + Duration::from_secs(5));
-		assert_eq!(reads.watch(ask(&a), now + POLL + Duration::from_secs(4)).0, vec![a.clone()]);
-		reads.watch(ask(&b), now + POLL + Duration::from_secs(5));
-		reads.prune(now + POLL + Duration::from_secs(5) + GRACE);
+		let ask = |dir: &PathBuf, stale: &[PathBuf]| Ask {
+			watched: vec![dir.clone()],
+			stale:   stale.to_vec(),
+			seq:     0,
+		};
+		let quick = (Ok(checkout()), Duration::ZERO);
+		reads.watch(ask(&a, &[]), now);
+		assert_eq!(round(&mut reads, now, own, &quick), vec![a.clone()]);
+		reads.watch(ask(&b, &[]), at(1));
+		assert_eq!(round(&mut reads, at(1), own, &quick), vec![b.clone()]);
+		assert_eq!(reads.watch(ask(&a, &[]), at(2)), vec![(a.clone(), Some(checkout()))]);
+		assert!(round(&mut reads, at(2), own, &quick).is_empty());
+		reads.watch(ask(&b, std::slice::from_ref(&a)), at(3));
+		assert!(round(&mut reads, at(3), own, &quick).is_empty(), "a hidden mark waits");
+		reads.watch(ask(&a, &[]), at(4));
+		assert_eq!(round(&mut reads, at(4), own, &quick), vec![a.clone()]);
+		reads.watch(ask(&b, &[]), at(5));
+		assert!(round(&mut reads, at(5), own, &quick).is_empty());
+		reads.watch(ask(&a, &[]), at(4) + POLL);
+		assert_eq!(round(&mut reads, at(4) + POLL, own, &quick), vec![a.clone()]);
+		reads.watch(ask(&b, &[]), at(5) + POLL);
+		reads.prune(at(5) + POLL + GRACE);
 		assert!(!reads.last.contains_key(&a));
 		assert_eq!(reads.watched, vec![b]);
+	}
+
+	#[test]
+	fn a_slow_checkout_is_read_once_for_all_its_panes_and_spaced_by_its_cost() {
+		// Three panes in one checkout whose `git status` times out at 5 s,
+		// as a large tree on a slow disk does.
+		let now = Instant::now();
+		let secs = Duration::from_secs;
+		let tmp = PathBuf::from("/tmp");
+		let panes = vec![tmp.clone(), tmp.join("a"), tmp.join("b")];
+		let in_tmp = |_: &Path| PathBuf::from("/tmp");
+		let timeout = (Err(()), secs(5));
+		let mut reads = Reads::default();
+		reads.watch(Ask { watched: panes.clone(), stale: Vec::new(), seq: 1 }, now);
+		assert_eq!(round(&mut reads, now, in_tmp, &timeout), vec![tmp.clone()]);
+		let ended = now + secs(5);
+		assert_eq!(reads.next_due(ended), Some(ended + secs(100)), "polled 5 % of the time");
+		assert!(round(&mut reads, ended + POLL, in_tmp, &timeout).is_empty());
+		// A command finishing in one pane reads it once the checkout rested.
+		reads.watch(Ask { watched: panes.clone(), stale: vec![panes[1].clone()], seq: 2 }, ended);
+		assert!(round(&mut reads, ended + secs(1), in_tmp, &timeout).is_empty());
+		assert!(!reads.answered(), "the mark is still owed");
+		assert_eq!(reads.next_due(ended + secs(1)), Some(ended + secs(20)));
+		assert_eq!(round(&mut reads, ended + secs(20), in_tmp, &timeout), vec![tmp]);
+		assert!(reads.answered());
+	}
+
+	#[test]
+	fn a_pane_moving_in_a_checkout_reuses_its_read_unless_a_command_marked_it() {
+		let now = Instant::now();
+		let later = now + Duration::from_secs(1);
+		let repo = PathBuf::from("/r");
+		let (sub, deeper) = (repo.join("sub"), repo.join("sub/x"));
+		let in_repo = |_: &Path| PathBuf::from("/r");
+		let quick = (Ok(checkout()), Duration::ZERO);
+		let mut reads = Reads::default();
+		let ask = |pane: &PathBuf, stale: Vec<PathBuf>| Ask {
+			watched: vec![repo.clone(), pane.clone()],
+			stale,
+			seq: 0,
+		};
+		reads.watch(Ask { watched: vec![repo.clone()], stale: Vec::new(), seq: 0 }, now);
+		assert_eq!(round(&mut reads, now, in_repo, &quick), vec![repo.clone()]);
+		assert!(reads.watch(ask(&sub, Vec::new()), later).is_empty());
+		assert!(round(&mut reads, later, in_repo, &quick).is_empty(), "`cd sub` runs no git");
+		// `cd x && git commit`: the new directory is marked before its first
+		// read.
+		reads.watch(ask(&deeper, vec![deeper.clone()]), later);
+		assert_eq!(round(&mut reads, later, in_repo, &quick), vec![repo]);
 	}
 
 	#[test]
@@ -515,9 +768,8 @@ mod tests {
 		for i in 0..KEEP + 2 {
 			let dir = PathBuf::from(format!("/{i}"));
 			let at = now + Duration::from_millis(i as u64);
-			reads.watch(Ask { watched: vec![dir.clone()], stale: Vec::new(), seq: 0 }, at);
-			reads.record(dir, None, at);
-			reads.prune(at);
+			reads.watch(Ask { watched: vec![dir], stale: Vec::new(), seq: 0 }, at);
+			round(&mut reads, at, own, &(Ok(checkout()), Duration::ZERO));
 		}
 		assert_eq!(reads.last.len(), KEEP);
 		assert!(!reads.last.contains_key(Path::new("/0")));
