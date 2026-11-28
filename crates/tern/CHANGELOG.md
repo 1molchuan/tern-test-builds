@@ -15,98 +15,84 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Ask omp from the terminal**: a line starting with `?` asks omp
-- Place new blocks setting (Settings › General › Tabs and splits): new blocks open always to the right, always below, or where they fit
-- Plugins can leave Copy out of a context menu with `{ id = "copy", hidden = true }` in `actions.menu`; any menu item with `hidden = true` is left out
+- **Ask omp from the terminal**: start a line with `?` to ask omp
+- Place new blocks setting (Settings › General › Tabs and splits): open new blocks to the right, below, or wherever they fit
+- Plugins can hide any context menu item, Copy included, with `hidden = true` in `actions.menu`
 
 ### Changed
 
-- **Refined look**: Tern's interface is set in the system's sans-serif font.
-- **Smoother motion**: panes, tabs, peek and Mission Control move on springs that continue from where they are when interrupted.
-- **Retuned themes**: familiar editor themes keep their syntax colors, selected rows use the theme’s own surface, and light palettes distinguish normal from bright terminal text
-- Copying a selection in an omp chat or Markdown view copies just the selected text, without Markdown syntax; right-click › Copy as Markdown copies its Markdown
+- **Refined look**: a cleaner interface set in the system's sans-serif font
+- **Smoother motion**: panes, tabs, peek and Mission Control move naturally and pick up where they are when interrupted
+- Copying from an omp chat or Markdown view copies plain text; right-click › Copy as Markdown keeps the formatting
 
 #### omp & agent chats
 
-- **@ mention search bar**: `@` in omp's composer opens a search bar above it that takes what you type
-- omp's per-request usage lines (time, tokens, ttft, tok/s) show when you hover the block above them instead of taking a row each, and no longer break up folded tool calls
+- **@ mention search**: `@` in omp's composer opens a search bar for files, models, agents and more
 
 #### iOS & Android
 
-- Touch and hold presses in under your finger and springs back with a tap of haptics as its menu opens, on tabs, rows, cards, chat bubbles and buttons alike
-- The key row on phones shows all four arrow keys at a prompt too, in place of `|` and `~`
-- Bars, sheets and the chat composer are frosted on Android again instead of opaque
+- Touch and hold responds with a press and a haptic tap before its menu opens
+- The phone key row shows all four arrow keys at a prompt
+- Bars, sheets and the chat composer are frosted glass on Android, as on other platforms
 
 ### Fixed
 
-- Tern no longer crashes when you hover or Ctrl/⌘-point at text next to a non-breaking or full-width space
-- Closing a session or block note no longer deletes its saved text
-- Settings such as widget bar changes are no longer lost when another Tern window saves its settings
+- Tern no longer crashes when pointing at text next to some kinds of spaces, or when a screen reader catches up on a busy tab
+- `tern` commands no longer crash when their output is piped into a program that exits early
+- Notes on a session or block are no longer lost when it closes
+- Settings changed in one window are no longer lost when another window saves
 - Park pane (⌃⇧↓) works on rendered Markdown blocks
-- Notebook code cells no longer show blank
-- Transparent images sit on the theme's background in file blocks and the lightbox, instead of on a dark board or the desktop
-- Tern no longer crashes when a screen reader or another app reading the window catches up after many changes, such as when you switch back to a busy tab
-- `tern serve`, `tern ctl` and the `tern remote` commands no longer crash when whatever reads their output closes the pipe
-- Clawdi shows its thinking dots while an omp session works without subagents
-- bash: Tab after a history search (Ctrl+R) keeps the command it found instead of clearing the line
-- `oklch(…)` and `lab(…)` colors no longer turn grays far too light, or vivid colors into a brighter color of a different hue
-- Focus tab list no longer loses focus as soon as a program in a pane finishes
-- Browser blocks no longer look blurred while another pane has focus
-- The mouse wheel and trackpad scroll a zoomed browser block again
-- Previewing a PDF in `tern web serve` no longer freezes the browser tab
-- Dragging at the right edge of the window moves an omp chat's or terminal's scrollbar
-- Panes open in a large git checkout on a slow disk no longer keep the disk busy re-reading the checkout for its branch and changes
+- Notebook code cells show their code again
+- Transparent images show on the theme's background instead of a dark board
+- Clawdi shows that it's thinking while omp works
+- bash: Tab after a history search (Ctrl+R) keeps the command it found
+- Focus tab list keeps focus when a program in a pane finishes
+- Browser blocks stay sharp when another pane has focus and scroll again when zoomed
+- PDF previews in `tern web serve` no longer freeze the browser tab
+- Scrollbars at the window's right edge can be dragged again
 
 #### omp & agent chats
 
-- Scrolling through long omp chats with lots of tool calls is smoother
-- With Fold tool calls on, every tool call of an omp answer folds under its one "Worked for …" row, instead of some staying outside it or starting a second row
-- omp's composer bar keeps the session cost and the folder in a narrow pane; its other facts make room first
-- In an omp pane you aren't typing in, the session cost no longer sits above the chat's name and the microphone in the folded composer
-- omp no longer slows to one update every 5 seconds after its window was covered, minimized or moved to another Space
-- The "Copied" chip no longer hides behind omp's overlays, such as plan review, Agents and Context
-- Double-clicking a plan in plan review edits it instead of selecting a word and copying it
-- Plan review draws Mermaid diagrams and puts comments right beside the text, with their × centred
-- Splitting, closing or resizing blocks next to a long agent chat no longer freezes the window for a moment
-- Enter on an answer in omp's Ask with several questions shows the next question from its top
-- Up and Down in omp's Ask no longer jump the chat to its end
-- omp's Ask questions no longer dim while a draft in the composer would skip them
-- A `/btw` note taller than the pane keeps its title, copy and × at the top while you scroll
-- The `/` command list shows commands' full descriptions instead of cutting them off
-- Reopening Tern or reconnecting a phone no longer replays old notices from agent chats
-- The composer's stop button shows its square clearly in a see-through window instead of a faint smudge
+- Long chats scroll more smoothly, and resizing blocks beside them no longer freezes the window
+- omp keeps up to speed after its window was covered, minimized or moved to another Space
+- The composer bar fits narrow and unfocused panes, and its stop button stays clear on see-through windows
+- The "Copied" chip shows above omp's overlays
+- Plan review renders Mermaid diagrams, keeps comments beside the text, and double-clicking edits the plan
+- Ask's questions keep their place as you answer and move between them, and no longer dim while you have a draft
+- Tall `/btw` notes keep their header in view while scrolling
+- The `/` command list shows full descriptions
+- Reopening Tern or reconnecting a phone no longer replays old notices
 
 #### Plugins
 
-- `actions.outside` fires for a modal overlay's own nodes, so a press on its backdrop can close it
-- Esc closes a plugin canvas opened as a glimpse, and the glimpse takes the keys when it opens
+- Clicking a modal overlay's backdrop reaches `actions.outside`, so the plugin can close it
+- Esc closes a plugin canvas opened as a glimpse, and the glimpse takes the keyboard when it opens
 
 #### Remote
 
-- Add remote host works without a Mac desktop login; `tern remote install --user --at-boot` keeps your host reachable after a reboot without `sudo`
-- In a WSL pane on a remote Windows host, file links open the file instead of an empty one in a folder that doesn't exist, and the Files pane shows the pane's folder
+- File links and the Files pane work in WSL panes on remote Windows hosts
 
 #### macOS
 
-- Pressing the trackpad to right-click no longer opens the context menu and closes it at once
-- Animations and timers no longer freeze for seconds while you leave the window alone
-- Programs that keep running through a daemon restart, such as after an update, keep Local Network and other permissions
+- Right-clicking with a trackpad press keeps the context menu open
+- Animations no longer stall while the window sits idle
+- Programs that keep running through an update keep their Local Network and other permissions
 
 #### Windows
 
-- Tern no longer crashes at launch on Windows 7; its window opens opaque there
+- Tern no longer crashes at launch on Windows 7
 
 #### Linux
 
-- The Tern daemon no longer crashes when a terminal fails to start under PRoot (Termux) on older Android kernels
-- The quick terminal no longer opens behind other windows on niri and other Smithay-based compositors
-- On X11 tiling window managers, the window's edges no longer swallow clicks
+- The Tern daemon no longer crashes when a terminal fails to start in Termux
+- The quick terminal opens in front on niri and other Smithay-based compositors
+- Window edges no longer swallow clicks on X11 tiling window managers
 
 #### iOS & Android
 
-- Holding a message in an agent chat previews that message where it was, whole and scrollable, instead of the turn's opening lines or its thinking
-- Tern on Android no longer crashes at launch on Android 12 and older
-- Links open and Share works on Android instead of saying "not supported on this platform"
+- Holding a message in an agent chat previews the whole message
+- Tern on Android 12 and older no longer crashes at launch
+- Links and Share work on Android
 
 ## 0.9.37
 
