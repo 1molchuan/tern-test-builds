@@ -405,7 +405,10 @@ impl Bar {
 	fn rebuild<A: 'static>(&mut self, ui: &mut Ui<A>, scopes: &[Props<'_>]) {
 		let body = self.now(ui);
 		self.stop(ui);
-		let d = self.rest.as_ref().map_or_else(|| f64::from(HEIGHT), |r| r.d);
+		let d = self
+			.rest
+			.as_ref()
+			.map_or_else(|| f64::from(HEIGHT), |r| r.d);
 		let end = Blob { x: Spring::at(body.pill.x - d / 2.0), s: Spring::at(PARKED) };
 		let active = self.active.map(|i| self.scopes[i].id.clone());
 		let old = std::mem::take(&mut self.scopes);
