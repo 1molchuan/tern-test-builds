@@ -11,7 +11,7 @@
 	flex: 1 1 0;
 	flex-direction: column;
 	min-height: 0;
-	font-size: 11.5px;
+	font-size: 12px;
 
 	[data-kind='css'] {
 		--an-c: var(--an-css);
@@ -60,7 +60,7 @@
 			border-radius: 4px;
 			background: transparent;
 			color: var(--t3);
-			font: 400 10.5px/16px var(--mono);
+			font: 400 11px/16px var(--sans);
 			font-variant-numeric: tabular-nums;
 			transition: color 0.15s var(--ease);
 			&:hover,
@@ -79,13 +79,14 @@
 			box-shadow:
 				0 1px 2px rgb(0 0 0 / 8%),
 				0 0 0 1px var(--l1);
+			transform: translateX(var(--seg-x, 0%));
 			transition: transform 0.3s var(--out);
 		}
 	}
 	.an-count {
 		margin-right: 4px;
 		color: var(--t3);
-		font: 400 10.5px/16px var(--mono);
+		font: 400 11px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -153,7 +154,7 @@
 		}
 	}
 	.an-cap {
-		font: 400 10.5px/12px var(--mono);
+		font: 400 11px/12px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
@@ -209,7 +210,7 @@
 	.an-clock {
 		margin-left: 4px;
 		color: var(--t3);
-		font: 400 10.5px/16px var(--mono);
+		font: 400 11px/16px var(--sans);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 	}
@@ -254,7 +255,7 @@
 			top: -11px;
 			left: 3px;
 			color: var(--t3);
-			font: 400 10px/12px var(--mono);
+			font: 400 10px/12px var(--sans);
 			font-variant-numeric: tabular-nums;
 			white-space: nowrap;
 		}
@@ -301,7 +302,7 @@
 		padding: 0;
 		background-image: none;
 		color: var(--t2);
-		font-size: 11.5px;
+		font-size: 12px;
 		.an-who {
 			align-self: stretch;
 		}
@@ -315,7 +316,7 @@
 		border: 0;
 		border-radius: 4px;
 		background: transparent;
-		font: 400 var(--dt-code) / 18px var(--mono);
+		font: 400 var(--fs-meta, 12px) / 18px var(--sans);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		cursor: pointer;
@@ -333,7 +334,7 @@
 		min-width: 0;
 		overflow: hidden;
 		color: var(--t3);
-		font: 400 var(--dt-code) / 18px var(--mono);
+		font: 400 var(--fs-meta, 12px) / 18px var(--sans);
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}

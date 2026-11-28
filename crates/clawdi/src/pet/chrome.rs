@@ -206,6 +206,9 @@ impl Chrome {
 		}
 		let scale = cat.w / 50.0;
 		let mid_x = cat.center().x;
+		// Pills already placed this frame (center, size): a later pill keeps
+		// `POP_GAP` clear of them vertically where they overlap across.
+		let mut placed: Vec<(f64, f64, DSize)> = Vec::with_capacity(self.pops.len());
 		for (node, pop) in self.pops.iter().zip(&s.edit_pops) {
 			let q = s.time - pop.spawned_at;
 			let landed = (q - pop.flight_time).max(0.0);
@@ -232,7 +235,13 @@ impl Chrome {
 			let x = mid_x + range * f;
 			let spawn_y = cat.y + 20.0 * scale;
 			let ceiling = size.h / 2.0 + 2.0;
-			let y = ceiling.max(spawn_y - 4.0 * f * (1.0 - f) * apex);
+			let mut y = ceiling.max(spawn_y - 4.0 * f * (1.0 - f) * apex);
+			for &(px, py, ps) in &placed {
+				if (x - px).abs() < f64::midpoint(size.w, ps.w) && (y - py).abs() < POP_GAP {
+					y = if y <= py { py - POP_GAP } else { py + POP_GAP };
+				}
+			}
+			placed.push((x, y, size));
 			ui.style(node.el)
 				.set(P::Left, x as f32)
 				.set(P::Top, y as f32)
@@ -241,6 +250,10 @@ impl Chrome {
 		}
 	}
 }
+
+/// Minimum vertical distance between the centers of two live edit pills
+/// that overlap horizontally, so none hides behind another.
+const POP_GAP: f64 = 22.0;
 
 /// The dots hide while the cat types, scrolls or stretches.
 const fn thinking_shows(s: &RenderState) -> bool {
@@ -323,15 +336,25 @@ fn place(ui: &mut Ui<Pet>, el: NodeId, x: f64, y: f64) {
 /// A `project>file +a -r` pill.
 fn mount_pop(ui: &mut Ui<Pet>, parent: NodeId, pop: &EditPop) -> NodeId {
 	let el = div(ui, parent, "kit-chip pill stowed");
-	let label = ui.create(Tag::Span);
-	ui.append(el, label);
-	ui.set_text(label, &pop.label);
+	// `project>file`: the project dims behind a thin chevron.
+	if let Some((project, file)) = pop.label.split_once('>') {
+		for (text, class) in [(project, "proj"), ("\u{203a}", "sep"), (file, "file")] {
+			let span = ui.create(Tag::Span);
+			ui.add_class(span, class);
+			ui.append(el, span);
+			ui.set_text(span, text);
+		}
+	} else {
+		let label = ui.create(Tag::Span);
+		ui.append(el, label);
+		ui.set_text(label, &pop.label);
+	}
 	for (count, class, sign) in [(pop.added, "add", '+'), (pop.removed, "rem", '-')] {
 		if count > 0 {
 			let run = ui.create(Tag::Span);
 			ui.add_class(run, class);
 			ui.append(el, run);
-			ui.set_text(run, &format!(" {sign}{count}"));
+			ui.set_text(run, &format!("{sign}{count}"));
 		}
 	}
 	el

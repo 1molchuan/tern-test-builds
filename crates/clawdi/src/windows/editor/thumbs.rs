@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc};
 use stencil_math::Mat4;
 use stencil_ui::{
 	PaintCx, Painted,
-	gfx::{Rect, Size, Vec2},
+	gfx::{Radii, Rect, Size, Vec2},
 };
 
 use crate::{
@@ -14,13 +14,14 @@ use crate::{
 	render::{Frame, PresetPreview},
 };
 
-/// Padding inside the thumbnail box (`.ed-thumb`, 52 px).
+/// Padding inside the thumbnail box (`.ed-thumb`, 44 px).
 const PAD: f32 = 4.0;
-/// The cat's longer side as recorded, logical px: the box less its padding.
-const SIDE: f32 = 52.0 - 2.0 * PAD;
+/// The cat's longer side as drawn, logical px: the box less its padding.
+const SIDE: f32 = 44.0 - 2.0 * PAD;
 
-/// A thumbnail node's content: its frame aspect-fit inside the node, inset
-/// by the box padding, with its outline.
+/// A thumbnail node's content: the cat in its frame aspect-fit inside the
+/// node, inset by the box padding (the frame's empty margin around the cat
+/// cropped away, so the cat fills its tile), with its outline.
 pub struct Thumb(pub Arc<Frame>);
 
 impl Painted for Thumb {
@@ -33,11 +34,20 @@ impl Painted for Thumb {
 		if w <= 0.0 || h <= 0.0 || fw <= 0.0 || fh <= 0.0 {
 			return;
 		}
-		let fit = (w / fw).min(h / fh);
+		// Crop to what the frame draws: its view box leaves room around the cat.
+		let ink = frame.ink();
+		if ink.w <= 0.0 || ink.h <= 0.0 {
+			return;
+		}
+		let (cx0, cy0, cw, ch) = (ink.x / fw, ink.y / fh, ink.w / fw, ink.h / fh);
+		let fit = (w / (fw * cw)).min(h / (fh * ch));
 		let (iw, ih) = (fw * fit, fh * fit);
-		let half = Vec2::new((w - iw) / 2.0, (h - ih) / 2.0);
-		let rect = Rect::from_origin_size(area.origin() + Vec2::splat(PAD) + half, Size::new(iw, ih));
+		// Center the cat's box in the padded area.
+		let at = Vec2::new((w - iw * cw) / 2.0 - iw * cx0, (h - ih * ch) / 2.0 - ih * cy0);
+		let rect = Rect::from_origin_size(area.origin() + Vec2::splat(PAD) + at, Size::new(iw, ih));
+		cx.scene.push_clip(area, Radii::all(6.0));
 		frame.draw(cx.scene, rect, Mat4::IDENTITY);
+		cx.scene.pop_clip();
 	}
 }
 
@@ -58,12 +68,12 @@ impl Thumbs {
 	/// `preset`'s thumbnail, recorded on first use.
 	pub fn get(&mut self, preset: &PatternPreset) -> Arc<Frame> {
 		let preview = &self.preview;
-		Arc::clone(
-			self
-				.frames
-				.entry(look_key(preset))
-				.or_insert_with(|| preview.frame(&preset.pattern, SIDE)),
-		)
+		Arc::clone(self.frames.entry(look_key(preset)).or_insert_with(|| {
+			// Recorded at the size it is drawn: the cat, not its frame, fills
+			// SIDE.
+			let share = preview.ink_share();
+			preview.frame(&preset.pattern, SIDE / share.w.max(share.h).max(0.1))
+		}))
 	}
 
 	/// Drops the thumbnails of looks no preset in `presets` has any more.

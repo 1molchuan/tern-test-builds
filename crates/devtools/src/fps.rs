@@ -44,7 +44,7 @@ const CSS: &str = r#"[data-devtools="fps"] {
 	pointer-events: none;
 	display: flex;
 	align-items: center;
-	font: 600 11px monospace;
+	font: 600 11px var(--sans, system-ui);
 	color: #fff;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;

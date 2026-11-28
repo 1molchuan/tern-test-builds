@@ -230,10 +230,12 @@ impl Pair {
 		self.settle();
 	}
 
-	/// The menus open in the devtools window, by their top-left corner.
+	/// The menus open in the devtools window, by their top-left corner; not
+	/// one still drawn for its exit ([`stencil_kit::motion::leave`]).
 	pub fn menus(&mut self) -> Vec<Vec2> {
 		let ui = &mut self.front.ui;
-		let menus = ui.query_all("body > .pop").unwrap_or_default();
+		let mut menus = ui.query_all("body > .pop").unwrap_or_default();
+		menus.retain(|&m| !stencil_kit::motion::leaving(ui, m));
 		menus.into_iter().map(|m| ui.rect(m).origin()).collect()
 	}
 

@@ -53,8 +53,12 @@ impl Painted for GridLook {
 			let opacity = if cell.paintable { 1.0 } else { DIMMED };
 			let fill = Rgba::from(cell.color).with_alpha(cell.alpha * opacity);
 			cx.scene.fill(rect, Radii::ZERO, &Paint::Solid(fill));
-			cx.scene
-				.ring(rect, Radii::ZERO, 1.0, &Paint::Solid(LINE.fade(opacity)));
+			// Painted cells show their true color; only empty ones get the
+			// cell outline.
+			if cell.alpha < 1.0 {
+				cx.scene
+					.ring(rect, Radii::ZERO, 1.0, &Paint::Solid(LINE.fade(opacity)));
+			}
 		}
 	}
 }

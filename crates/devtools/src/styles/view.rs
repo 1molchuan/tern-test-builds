@@ -621,9 +621,10 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			el(ui, row, Tag::Span, "dt-st-gap");
 			text_el(ui, row, Tag::Span, "dt-st-name", &v.name);
 			text_el(ui, row, Tag::Span, "dt-st-p", ": ");
-			let value = el(ui, row, Tag::Span, "dt-st-val");
+			let wrap = el(ui, row, Tag::Span, "dt-st-vw");
+			let value = el(ui, wrap, Tag::Span, "dt-st-val");
 			fill_value(ui, value, &v.value, None);
-			text_el(ui, row, Tag::Span, "dt-st-p", ";");
+			text_el(ui, wrap, Tag::Span, "dt-st-p", ";");
 		}
 		text_el(ui, host, Tag::Div, "dt-st-close", "}");
 		return Shown { entry, el: host, rows: Vec::new(), selector: None, decls: None };
@@ -820,12 +821,15 @@ fn build_row(
 	}
 	let name = text_el(ui, row, Tag::Span, "dt-st-name", &d.name);
 	text_el(ui, row, Tag::Span, "dt-st-p", ": ");
-	let value = el(ui, row, Tag::Span, "dt-st-val");
+	// The value, `!important` and `;` share one inline run, so a wrapped
+	// value ends with its `;` rather than leaving it at the first line's end.
+	let wrap = el(ui, row, Tag::Span, "dt-st-vw");
+	let value = el(ui, wrap, Tag::Span, "dt-st-val");
 	fill_value(ui, value, &d.value, block.map(|_| (sec, index)));
 	if d.important {
-		text_el(ui, row, Tag::Span, "dt-st-imp", " !important");
+		text_el(ui, wrap, Tag::Span, "dt-st-imp", " !important");
 	}
-	text_el(ui, row, Tag::Span, "dt-st-p", ";");
+	text_el(ui, wrap, Tag::Span, "dt-st-p", ";");
 	if d.status == Status::Invalid {
 		let warn = el(ui, row, Tag::Span, "dt-st-warn");
 		ui.set_attr(warn, "aria-label", "Invalid property or value");
@@ -843,9 +847,10 @@ fn build_row(
 			let r = el(ui, long, Tag::Div, status_class(l.status));
 			text_el(ui, r, Tag::Span, "dt-st-name", &l.name);
 			text_el(ui, r, Tag::Span, "dt-st-p", ": ");
-			let v = el(ui, r, Tag::Span, "dt-st-val");
+			let wrap = el(ui, r, Tag::Span, "dt-st-vw");
+			let v = el(ui, wrap, Tag::Span, "dt-st-val");
 			fill_value(ui, v, &l.value, None);
-			text_el(ui, r, Tag::Span, "dt-st-p", ";");
+			text_el(ui, wrap, Tag::Span, "dt-st-p", ";");
 		}
 	}
 	RowEls { name, value }

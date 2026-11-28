@@ -301,7 +301,7 @@ impl Geometry {
 			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;gap:\
 			 8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px \
 			 rgba(0,0,0,.12),0 6px 16px -6px rgba(0,0,0,.4);font:500 11px/1 \
-			 var(--mono,monospace);white-space:nowrap",
+			 var(--sans,system-ui);white-space:nowrap",
 			z(x),
 			z(y),
 			z(h),
@@ -377,7 +377,7 @@ fn mark_style(mark: &Mark, zoom: f32) -> String {
 	let Rect { x, y, w, h } = mark.rect;
 	let mut style = format!(
 		"position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;font:500 \
-		 10px/14px var(--mono,monospace);color:#fff;padding:0 \
+		 10px/14px var(--sans,system-ui);color:#fff;padding:0 \
 		 3px;white-space:nowrap;overflow:visible",
 		z(x),
 		z(y),

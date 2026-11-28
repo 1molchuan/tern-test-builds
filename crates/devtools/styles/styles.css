@@ -4,13 +4,16 @@
 	padding: 3px;
 	border-radius: 7px;
 	background: var(--pop-bg);
-	box-shadow: 0 0 0 1px var(--l2), 0 10px 30px -8px rgba(0, 0, 0, 0.3);
+	box-shadow: var(--pop-shadow);
 	backdrop-filter: blur(20px);
 	.cmpl-row {
 		padding: 0 6px;
 		border-radius: 4px;
 		color: var(--t1);
 		font: 400 var(--dt-code) / 20px var(--mono);
+		.cmpl-w {
+			font: inherit;
+		}
 		&.sel {
 			background: var(--accent-fill);
 			color: #fff;
@@ -65,7 +68,7 @@
 		border: 0;
 		background: transparent;
 		color: var(--t1);
-		font: 400 11.5px/20px var(--sans);
+		font: 400 12px/20px var(--sans);
 		outline: none;
 	}
 	.dt-st-btn {
@@ -76,7 +79,7 @@
 		border-radius: 5px;
 		background: transparent;
 		color: var(--t2);
-		font: 500 11.5px/20px var(--mono);
+		font: 500 12px/20px var(--sans);
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
@@ -103,7 +106,7 @@
 			white-space: nowrap;
 			min-height: 20px;
 			gap: 6px;
-			font: 400 11.5px/16px var(--mono);
+			font: 400 12px/16px var(--sans);
 		}
 		.cbx-box {
 			width: 13px;
@@ -113,7 +116,7 @@
 	}
 	.dt-st-pane-title {
 		color: var(--t3);
-		font-size: 11.5px;
+		font-size: 12px;
 	}
 	.dt-st-states,
 	.dt-st-classes {
@@ -132,7 +135,7 @@
 		background: var(--well);
 		box-shadow: inset 0 0 0 1px var(--l2);
 		color: var(--t1);
-		font: 400 11.5px/22px var(--mono);
+		font: 400 12px/22px var(--sans);
 		outline: none;
 		&:focus {
 			box-shadow: inset 0 0 0 1px var(--accent);
@@ -177,7 +180,7 @@
 			inset 0 -1px 0 var(--l1),
 			inset 0 1px 0 var(--l1);
 		color: var(--t3);
-		font: 400 11.5px/16px var(--sans);
+		font: 400 12px/16px var(--sans);
 		.dt-st-node {
 			padding: 0;
 			border: 0;
@@ -234,7 +237,7 @@
 		border: 0;
 		background: none;
 		color: var(--t3);
-		font: 400 11px/var(--dt-row) var(--mono);
+		font: 400 11px/var(--dt-row) var(--sans);
 		white-space: nowrap;
 		&.ua {
 			font-family: var(--sans);
@@ -257,12 +260,32 @@
 	.dt-st-decl {
 		position: relative;
 		display: flex;
-		flex-wrap: wrap;
+		/* one line per declaration: a long value wraps inside its own box,
+		   hanging under the value column rather than back at column 0 */
+		flex-wrap: nowrap;
 		align-items: baseline;
 		min-height: var(--dt-row);
 		padding-left: 2px;
-		overflow-wrap: anywhere;
 		cursor: default;
+		/* the name and its colon never break; the value wraps at word
+		   boundaries inside its own column */
+		.dt-st-name,
+		.dt-st-p,
+		.dt-st-chk,
+		.dt-st-gap {
+			flex: none;
+			/* pre: the colon's trailing space survives at the item's end */
+			white-space: pre;
+			overflow-wrap: normal;
+		}
+		/* value, `!important` and `;` as one inline run that wraps only at the
+		   value's own spaces, never inside a token */
+		.dt-st-vw {
+			min-width: 0;
+			flex: 0 1 auto;
+			overflow-wrap: normal;
+			word-break: normal;
+		}
 		&.over .dt-st-name,
 		&.over .dt-st-val,
 		&.over .dt-st-imp,
@@ -482,7 +505,7 @@
 			flex: none;
 			min-height: 20px;
 			gap: 6px;
-			font-size: 11.5px;
+			font-size: 12px;
 		}
 		.cbx-box {
 			width: 13px;
@@ -495,7 +518,7 @@
 		flex: none;
 		justify-content: center;
 		padding: 12px 10px;
-		font: 400 10.5px/14px var(--mono);
+		font: 400 11px/14px var(--sans);
 		font-variant-numeric: tabular-nums;
 		color: #1d1d1f;
 		&.hid {
