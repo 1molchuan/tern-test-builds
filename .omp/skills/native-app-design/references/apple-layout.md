@@ -1,6 +1,6 @@
 # Apple layout and composition
 
-How Apple composes a surface: where things go, how far apart they are, and how each kind of window or modal grows. `apple-craft.md` explains why Apple surfaces look expensive (light, shadow, material, type); this file covers the other half, why they look *composed*. `apple-practices.md` catalogues the rules (§3 layout, §10 presentation, §17 runtime numbers, §18 Stencil's departures); this file collects the geometry behind them, surface by surface, with the sources reconciled. `layout-type.md` maps the control, row and type metrics to Geist. The house rules that use all this are SKILL §5 "Modal composition"; the reasons ours look generic are apple-craft §13.
+How Apple composes a surface: where things go, how far apart they are, and how each kind of window or modal grows. `apple-craft.md` explains why Apple surfaces look expensive (light, shadow, material, type); this file covers the other half, why they look *composed*. `apple-practices.md` distils Apple's practice (§3 layout, §10 presentation, §17 runtime numbers, §18 Stencil's departures); this file collects the geometry behind them, surface by surface, with the sources reconciled. `layout-type.md` maps the control, row and type metrics to Geist. The house rules that use all this are SKILL §5 "Modal composition"; the reasons ours look generic are apple-craft §13.
 
 Everything here is **Apple evidence**, not Stencil policy. Where a line says what Stencil does, it says "Stencil" or "house".
 
@@ -45,7 +45,7 @@ Contents: 0 Where the sources disagree · 1 Principles · 2 The spacing ladder �
 | Grouped section gap | 30 from a footer or card to the next header [Runtime] | — | — | — | 30 (layout-type §6 said ~9: superseded) |
 | Popover arrow | 27.5 × 13 (`anchorSize`) [Runtime] | 46 × 10.5 [Kit mac › Popovers] | — | — | runtime, tentative |
 | Popover radius | 20, tentative (SDF element mid-transform) [Runtime] | 20 [Kit mac › Popovers] | — | — | 20 |
-| Window radius | 16 for every titled style, utility panels included [Runtime] | 16; utility panel 15; Forms example window 26 [Kit mac › Windows, › Forms] | — | per-style 26/20/16/15 on 26.x (practices §17) | 16 |
+| Window radius | 16 for every titled style, utility panels included [Runtime] | 16; utility panel 15; Forms example window 26 [Kit mac › Windows, › Forms] | — | per-style 26/20/16/15 on 26.x (apple-evidence §2.2) | 16 |
 | Expanded toolbar | 68 = 32 + 36 [Runtime] | 77 = 33 + 44 [Kit mac › Windows] | — | — | 68 |
 | Titled bar, no toolbar | 32 [Runtime] | 33 [Kit mac › Windows] | — | — | 32 |
 | iOS alert | — | 300 wide, radius 34, text 22 in [Kit iOS › Alerts] | — | 320 wide, text 30 in, iOS 26 (practices §16) | kit |
@@ -393,7 +393,7 @@ Lists suit a few items and long text, collections suit many images [WWDC25 359 @
 | Preference | **88** = 32 + 56 | (9, 9) | centered, 13 | 48 platters + 14 label | [Runtime] |
 | Utility panel | **24** | 10 at (8, 8), 7 apart | centered, 11 | — | [Runtime] |
 
-- **Radius 16 for every titled window, toolbar or not,** in both appearances; sheets and open/save panels 16, alerts 26, borderless 0. [Runtime] (practices §17 records 26.x's per-style table)
+- **Radius 16 for every titled window, toolbar or not,** in both appearances; sheets and open/save panels 16, alerts 26, borderless 0. [Runtime] (apple-evidence §2.2 records 26.x's per-style table)
 - **Toolbar item gap:** 8 (unified), 12 (compact); group buttons in one glass capsule. [Kit mac › Windows] · [WWDC25 310 @1:34–2:16]
 - **Content under a full-size toolbar** starts 20 below the bar in a grouped form; table content 10. [Runtime]
 - **Sidebar with a window:** left pane 256, glass, pad 8 for a floating sidebar. [Kit mac › Windows]
