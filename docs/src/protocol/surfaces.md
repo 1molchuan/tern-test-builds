@@ -424,7 +424,7 @@ omp's transcript and composer carry three more roles that Tern styles:
 - `omp.fleet.receipt` (a `col`, `ref`, `status` in the tray's grammar): what
   a background agent left when it finished, failed or stopped: its glyph,
   name and verb, a meta line (`+a −b`, time, cost), a summary, then its
-  `button`s (Unfold, Retry).
+  `button`s (Goto, `tray.open`: the agent's chat; Retry).
 - `omp.fleet.sent` (a `row`, `ref`): a message the user addressed to an
   agent, "You → name: text".
 - `omp.composer.to` (a `row` in the composer, `ref`, `status`): the agent a
