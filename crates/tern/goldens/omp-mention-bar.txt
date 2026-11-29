@@ -4,7 +4,7 @@
 # shows the `@` alone and no caret: what is typed goes to the pill), every scope a bubble. First ⇥ (Files): the pill
 # reaches over the first bubble and takes it in, its ring arriving in the scope's hue from that end (60 ms in). Second
 # ⇥ (Models): the Models bubble necks into the pill, the ring following the neck and its hue wiping over the old one,
-# the row closing up and Files budding off its end (50, 110, 200 ms in). Then Agents at rest, and the scope given up
+# the row closing up and Files budding off its end (50, 110, 200 ms in). Then Chat at rest, and the scope given up
 # for a typed query: the pill reaches over the row and takes the whole bar (90 ms in, then at rest), every category in
 # the list. The query emptied: the pill draws back and the bubbles bud where it uncovers them (120 ms in). Last,
 # with a scope far down the row (SSH), a pane too narrow for every bubble cuts them from the row's end, and a query
