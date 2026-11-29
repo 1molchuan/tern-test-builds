@@ -67,6 +67,31 @@
 }
 
 /* ---------- search */
+.kg-find {
+	display: flex;
+	align-items: center;
+	align-self: flex-start;
+	gap: 6px;
+	flex: none;
+	height: 30px;
+	margin: 8px 10px 4px;
+	padding: 0 10px;
+	border-radius: 9px;
+	background: var(--l1);
+	font: 13px var(--sans);
+	color: var(--t2);
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+	}
+	.ico {
+		width: 13px;
+		height: 13px;
+	}
+	.kg.searching & {
+		display: none;
+	}
+}
 .kg-search {
 	display: none;
 	flex: none;

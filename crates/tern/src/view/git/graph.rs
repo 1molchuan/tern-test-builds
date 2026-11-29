@@ -620,6 +620,12 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="kg">
+			<button class="kg-find" title={super::titled(&tr!("git.graph.find_commits"), crate::view::keymap::GitKey::Find)}
+				on:click={move |app: &mut Tern, _| {
+					super::with_repo(app, id, |repo, _| repo.open_search());
+					app.render();
+					focus_search(app, id);
+				}}><i:search/><span>{tr!("git.graph.find_commits")}</span></button>
 			<div class="kg-search">
 				<i:search/>
 				<input ref=input placeholder={tr!("git.graph.search_commits_by_message_author_or")} autocomplete="off" spellcheck="false"

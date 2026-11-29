@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
 - **Files & Editor settings**: one Settings page gathers the Files pane, how Markdown opens, line numbers, wrapping, auto-save and your external editor
 - Send to Agent… in a file's ⋯ menu, its context menu and the Files pane puts the file's path in an agent's prompt, unsent; with several agents you pick which
+- Find commits in the commit graph opens the commit search
 - A code file's toolbar shows its encoding and line endings, and its size and modified time on hover
 - Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
 
@@ -43,6 +44,7 @@ versions (`src/changelog.rs`).
 - Account and host popovers, menus, the tab bar's tools and the palette's section headings are grouped and spaced more like a Mac's
 - The CPU card's history graph is taller and drops its dotted average line, the task manager's CPU and GPU figures stand out, and a database plot leaves more room for its column list
 - Shortcut rows in Settings show only where they apply, with the keymap name on hover, and Lenses is now called Command views
+- Reviewed files in the changes list carry a labeled Reviewed mark instead of the checkbox used for staging
 
 #### iOS & Android
 

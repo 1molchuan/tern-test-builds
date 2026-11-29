@@ -996,9 +996,6 @@ fn mount_row(
 					if checks {
 						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label={tr!("git.changes_files.select_file")} title={tr!("git.changes_files.select_file_space")}><i:check/></button>
 					}
-					if review {
-						<button ref=rv class="ki-cb gr-rv" class:on={read} tabindex="-1" role="checkbox" aria-checked={if read { "true" } else { "false" }} aria-label={tr!("git.changes_files.reviewed")} title={tr!("git.changes_files.reviewed_v")}><i:check/></button>
-					}
 					<span ref=st class="ki-st"/>
 					<span class="ki-path">
 						if !dir.is_empty() { <span class="ki-dir">{dir.to_owned()}</span> }
@@ -1009,6 +1006,9 @@ fn mount_row(
 						<span class="ki-notes" title={tr!("git.changes_files.count_plural_one_comment_other_comments", count = notes)}><i:message/>{notes.to_string()}</span>
 					}
 					<span ref=stat class="ki-stat"/>
+					if review {
+						<button ref=rv class="gr-rv" class:on={read} tabindex="-1" aria-pressed={if read { "true" } else { "false" }} aria-label={tr!("git.changes_files.reviewed")} title={tr!("git.changes_files.reviewed_v")}><i:check/>{if read { tr!("git.changes_files.reviewed") } else { tr!("git.changes_files.mark_reviewed") }}</button>
+					}
 					<span ref=acts class="ki-acts"/>
 				</div>
 			);
