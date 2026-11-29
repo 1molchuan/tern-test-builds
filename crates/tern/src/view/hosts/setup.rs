@@ -24,11 +24,11 @@ use crate::{
 /// The steps in order, with what the dialog calls them.
 fn steps() -> [(SetupStep, std::borrow::Cow<'static, str>); 5] {
 	[
-	(SetupStep::Login, tr!("blocks.hosts.log_in")),
-	(SetupStep::Inspect, tr!("blocks.hosts.check_the_host")),
-	(SetupStep::Install, tr!("blocks.hosts.install_tern")),
-	(SetupStep::Service, tr!("blocks.hosts.start_the_service")),
-	(SetupStep::Route, tr!("blocks.hosts.connect")),
+		(SetupStep::Login, tr!("blocks.hosts.log_in")),
+		(SetupStep::Inspect, tr!("blocks.hosts.check_the_host")),
+		(SetupStep::Install, tr!("blocks.hosts.install_tern")),
+		(SetupStep::Service, tr!("blocks.hosts.start_the_service")),
+		(SetupStep::Route, tr!("blocks.hosts.connect")),
 	]
 }
 
@@ -277,7 +277,8 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 			SetupEvent::Done(SetupDone { spec, name }) => {
 				run.setup = None;
 				view.step = SetupStep::Route;
-				view.note = tr!("blocks.hosts.connecting_to_name", name = stencil_i18n::Arg::display(&name));
+				view.note =
+					tr!("blocks.hosts.connecting_to_name", name = stencil_i18n::Arg::display(&name));
 				match app.session.add_set_up_host(&spec, &name) {
 					Ok(id) => {
 						view.done = true;

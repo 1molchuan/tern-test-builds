@@ -93,7 +93,9 @@ impl Pick {
 
 /// A command's name on the phone, where it has one, and the desktop's it
 /// stands for.
-fn renamed(command: Command) -> Option<(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
+fn renamed(
+	command: Command,
+) -> Option<(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 	match command {
 		Command::SplitRight | Command::SplitDown => Some((tr!("phone.search.add_pane_to_this_tab"), tr!("phone.search.split"))),
 		Command::Pip => Some((tr!("phone.search.watch_in_corner"), tr!("phone.search.picture_in_picture"))),

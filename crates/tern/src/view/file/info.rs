@@ -56,7 +56,11 @@ pub(super) fn info(app: &mut Tern, id: u64) {
 		let ui = &mut app.ui;
 		match facts {
 			Facts::Image(rows) => {
-				let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.file_info.facts"));
+				let group = phone_sheet::group(
+					ui,
+					parts.page,
+					&stencil_i18n::tr!("files_carly.file_info.facts"),
+				);
 				for (label, value) in rows {
 					Row::new(label).value(value).mount(ui, group);
 				}
@@ -75,7 +79,14 @@ fn image_rows(f: &ImageFacts) -> Vec<(std::borrow::Cow<'static, str>, String)> {
 		(stencil_i18n::tr!("files_carly.file_info.file_size"), human_size(f.bytes)),
 	];
 	if f.depth > 0 {
-		rows.push((stencil_i18n::tr!("files_carly.file_info.color"), stencil_i18n::tr!("files_carly.file_info.color_depth_bit", color = f.color, depth = f.depth)));
+		rows.push((
+			stencil_i18n::tr!("files_carly.file_info.color"),
+			stencil_i18n::tr!(
+				"files_carly.file_info.color_depth_bit",
+				color = f.color,
+				depth = f.depth
+			),
+		));
 	}
 	if let Some((_, of)) = f.frame {
 		rows.push((stencil_i18n::tr!("files_carly.file_info.frames"), of.to_string()));
@@ -87,11 +98,16 @@ fn image_rows(f: &ImageFacts) -> Vec<(std::borrow::Cow<'static, str>, String)> {
 fn model(ui: &mut Ui<Tern>, page: NodeId, f: &ModelFacts, details: &ModelDetails) {
 	let tiles = ui!(ui, page => <div class="fo-stats" role="list" aria-label={stencil_i18n::tr!("files_carly.file_info.geometry")}/>).root;
 	let thousands = stencil_code::find::thousands;
-	let mut stats = vec![(thousands(f.vertices), stencil_i18n::tr!("files_carly.file_info.vertices"))];
+	let mut stats =
+		vec![(thousands(f.vertices), stencil_i18n::tr!("files_carly.file_info.vertices"))];
 	if f.faces > 0 {
 		stats.push((thousands(f.faces), stencil_i18n::tr!("files_carly.file_info.faces")));
 	}
-	for (n, label) in [(f.triangles, stencil_i18n::tr!("files_carly.file_info.triangles")), (f.lines, stencil_i18n::tr!("files_carly.file_info.lines")), (f.points, stencil_i18n::tr!("files_carly.file_info.points"))] {
+	for (n, label) in [
+		(f.triangles, stencil_i18n::tr!("files_carly.file_info.triangles")),
+		(f.lines, stencil_i18n::tr!("files_carly.file_info.lines")),
+		(f.points, stencil_i18n::tr!("files_carly.file_info.points")),
+	] {
 		if n > 0 {
 			stats.push((thousands(n), label));
 		}

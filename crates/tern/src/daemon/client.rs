@@ -706,10 +706,8 @@ impl Client {
 	pub fn launch() -> Result<(), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-		start_daemon(&exe, &path).map_err(|e| stencil_i18n::tr!(
-			"daemon.client.start",
-			e = stencil_i18n::Arg::display(&e),
-		))
+		start_daemon(&exe, &path)
+			.map_err(|e| stencil_i18n::tr!("daemon.client.start", e = stencil_i18n::Arg::display(&e),))
 	}
 
 	/// Connects window key `window` to a daemon [`Client::launch`] started,
@@ -845,11 +843,12 @@ impl Client {
 		if !gone_within(&path, STOP) {
 			return Err(RestartError::Failed(String::from("the session daemon did not stop")));
 		}
-		start_daemon(&exe, &path)
-			.map_err(|e| RestartError::Failed(stencil_i18n::tr!(
+		start_daemon(&exe, &path).map_err(|e| {
+			RestartError::Failed(stencil_i18n::tr!(
 				"daemon.client.start",
 				e = stencil_i18n::Arg::display(&e),
-			)))?;
+			))
+		})?;
 		Ok(Restart::Restored)
 	}
 
@@ -969,9 +968,9 @@ impl Client {
 		match self.ask(|id| Request::Upgrade { id, exe, handover }, Some(within)) {
 			Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => Ok(()),
 			Err(error) => Err(error),
-			Ok(_) => Err(io::Error::other(stencil_i18n::tr!(
-				"daemon.client.session_answered_upgrade",
-			).into_owned())),
+			Ok(_) => Err(io::Error::other(
+				stencil_i18n::tr!("daemon.client.session_answered_upgrade",).into_owned(),
+			)),
 		}
 	}
 
@@ -988,10 +987,9 @@ impl Client {
 		window: &str,
 		attach: Attach,
 	) -> Result<(Self, Welcome), String> {
-		start_daemon(exe, socket).map_err(|e| stencil_i18n::tr!(
-			"daemon.client.start",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		start_daemon(exe, socket).map_err(|e| {
+			stencil_i18n::tr!("daemon.client.start", e = stencil_i18n::Arg::display(&e),)
+		})?;
 		Self::await_daemon(socket, window, STARTUP, attach).map_err(|e| e.to_string())
 	}
 
@@ -1163,9 +1161,10 @@ impl Client {
 			room,
 		} = first
 		else {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
-				"daemon.client.did_say_hello",
-			).into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				stencil_i18n::tr!("daemon.client.did_say_hello",).into_owned(),
+			));
 		};
 		let shared = Arc::new(Shared::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?));
 		shared.welcomed(conn, version, room);
@@ -1271,9 +1270,10 @@ impl Client {
 	/// When the daemon is older than [`wire::RECORD_LEVEL`].
 	pub fn record(&self, pane: u64, action: wire::RecordAction) -> io::Result<()> {
 		if self.shared.level() < wire::RECORD_LEVEL {
-			return Err(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
-				"daemon.client.session_too_old_record_panes_restart",
-			).into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				stencil_i18n::tr!("daemon.client.session_too_old_record_panes_restart",).into_owned(),
+			));
 		}
 		self.shared.send(&Request::Record { pane, action });
 		Ok(())
@@ -1538,10 +1538,9 @@ impl Client {
 	/// # Errors
 	/// When `combo` names no key.
 	pub fn key(&self, pane: u64, combo: &str) -> Result<(), String> {
-		let (key, mods) = wire::parse_combo(combo).ok_or_else(|| stencil_i18n::tr!(
-			"daemon.client.unknown_key",
-			combo = stencil_i18n::Arg::display(&combo),
-		))?;
+		let (key, mods) = wire::parse_combo(combo).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.client.unknown_key", combo = stencil_i18n::Arg::display(&combo),)
+		})?;
 		self.shared.send(&Request::Key { pane, key, mods });
 		Ok(())
 	}
@@ -2092,9 +2091,10 @@ impl Client {
 	) -> io::Result<Reply> {
 		self.ask_within(request, timeout)?.ok_or_else(|| {
 			tracing::warn!("daemon request timed out");
-			io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
-				"daemon.client.session_did_answer_2",
-			).into_owned())
+			io::Error::new(
+				io::ErrorKind::TimedOut,
+				stencil_i18n::tr!("daemon.client.session_did_answer_2",).into_owned(),
+			)
 		})
 	}
 
@@ -2109,9 +2109,10 @@ impl Client {
 	) -> io::Result<Option<Reply>> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
 		if !self.shared.transport.answers() {
-			return Err(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
-				"daemon.client.replayed_recording_answers_nothing",
-			).into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::Unsupported,
+				stencil_i18n::tr!("daemon.client.replayed_recording_answers_nothing",).into_owned(),
+			));
 		}
 		let (tx, rx) = flume::unbounded();
 		let id = self.shared.subsystems().answers.insert(tx);
@@ -2501,9 +2502,10 @@ pub fn wait_timed_out(pane: u64, until: Until, after: Duration) -> io::Error {
 
 /// An answer of another kind than the question's.
 fn unexpected() -> io::Error {
-	io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
-		"daemon.client.session_answered_another_question",
-	).into_owned())
+	io::Error::new(
+		io::ErrorKind::InvalidData,
+		stencil_i18n::tr!("daemon.client.session_answered_another_question",).into_owned(),
+	)
 }
 
 /// The answers to a [`Client::relay_open`], as the window sends them;

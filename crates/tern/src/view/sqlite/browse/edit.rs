@@ -16,7 +16,6 @@
 //! completion threshold, the column's distinct non-empty values filtered
 //! by what is typed; ↑↓ pick, ⏎ commits.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	Value,
 	conn::coerce_edit,
@@ -25,6 +24,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply, Ticket},
 	query::rowid_value,
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem, ToastLevel,
 	grid::{EditStart, Pos},
@@ -202,7 +202,12 @@ pub fn denied(app: &mut Tern, id: u64, row: usize, col: usize) {
 	} else {
 		tr!("sqlite.browse_edit.this_cell_can_t_be_edited")
 	};
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.browse_edit.read_only_cell"), &reason);
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("sqlite.browse_edit.read_only_cell"),
+		&reason,
+	);
 }
 
 /// The inline editor opened on (`row`, `col`): loads its list (foreign
@@ -497,7 +502,10 @@ pub fn write_to(
 			&mut app.ui,
 			ToastLevel::Error,
 			&tr!("sqlite.browse_edit.couldn_t_apply_the_edit"),
-			&tr!("sqlite.browse_edit.table_is_no_longer_open_in_browse", table = stencil_i18n::Arg::display(&(table))),
+			&tr!(
+				"sqlite.browse_edit.table_is_no_longer_open_in_browse",
+				table = stencil_i18n::Arg::display(&(table))
+			),
 		);
 		return;
 	};
@@ -570,8 +578,15 @@ fn write_in(app: &mut Tern, id: u64, at: usize, writes: Vec<Write>, done: Option
 		jobs.push((meta.name, rowid, value));
 	}
 	let done = done.unwrap_or_else(|| match jobs.as_slice() {
-		[(column, _, value)] => tr!("sqlite.browse_edit.set_column_to_value", column = stencil_i18n::Arg::display(&(column)), value = stencil_i18n::Arg::display(&(short(value)))),
-		many => tr!("sqlite.browse_edit.updated_value_cells", value = stencil_i18n::Arg::display(&(many.len()))),
+		[(column, _, value)] => tr!(
+			"sqlite.browse_edit.set_column_to_value",
+			column = stencil_i18n::Arg::display(&(column)),
+			value = stencil_i18n::Arg::display(&(short(value)))
+		),
+		many => tr!(
+			"sqlite.browse_edit.updated_value_cells",
+			value = stencil_i18n::Arg::display(&(many.len()))
+		),
 	});
 	super::super::phone::noted_writes(view, &table, &jobs, &done);
 	view.submit(done, true, Op::SetCells {
@@ -639,7 +654,10 @@ pub fn set_null(app: &mut Tern, id: u64) {
 			&mut app.ui,
 			ToastLevel::Error,
 			&tr!("sqlite.browse_edit.can_t_set_the_selection_to_null"),
-			&tr!("sqlite.browse_edit.column_name_has_a_not_null_constraint", name = stencil_i18n::Arg::display(&(name))),
+			&tr!(
+				"sqlite.browse_edit.column_name_has_a_not_null_constraint",
+				name = stencil_i18n::Arg::display(&(name))
+			),
 		);
 		return;
 	}
@@ -723,7 +741,16 @@ pub fn cut(app: &mut Tern, id: u64) {
 		})
 		.collect();
 	let n = writes.len();
-	write_many(app, id, writes, Some(tr!("sqlite.browse_edit.cut_n_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "cell" } else { "cells" })))));
+	write_many(
+		app,
+		id,
+		writes,
+		Some(tr!(
+			"sqlite.browse_edit.cut_n_value",
+			n = stencil_i18n::Arg::display(&n),
+			value = stencil_i18n::Arg::display(&(if n == 1 { "cell" } else { "cells" }))
+		)),
+	);
 }
 
 /// Copy cell above (⌘'): binary values are copied at once; text opens
@@ -821,8 +848,13 @@ pub fn paste(app: &mut Tern, id: u64, data: stencil_window::ClipboardData) -> bo
 			kind:     stencil_system::MessageKind::Question,
 			title:    Some(tr!("sqlite.browse_edit.paste_anyway").into_owned()),
 			message:  tr!("sqlite.browse_edit.the_clipboard_holds_more_cells_than_the").into_owned(),
-			detail:   Some(tr!("sqlite.browse_edit.pasting_writes_past_the_selection_from_its").into_owned()),
-			buttons:  vec![tr!("sqlite.browse_edit.paste").into_owned(), tr!("sqlite.browse_edit.cancel").into_owned()],
+			detail:   Some(
+				tr!("sqlite.browse_edit.pasting_writes_past_the_selection_from_its").into_owned(),
+			),
+			buttons:  vec![
+				tr!("sqlite.browse_edit.paste").into_owned(),
+				tr!("sqlite.browse_edit.cancel").into_owned(),
+			],
 			default:  0,
 			cancel:   Some(1),
 			checkbox: None,
@@ -862,7 +894,11 @@ pub fn write_plan(app: &mut Tern, id: u64, plan: clipboard::Plan) {
 		app,
 		id,
 		writes,
-		Some(tr!("sqlite.browse_edit.pasted_n_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "cell" } else { "cells" })))),
+		Some(tr!(
+			"sqlite.browse_edit.pasted_n_value",
+			n = stencil_i18n::Arg::display(&n),
+			value = stencil_i18n::Arg::display(&(if n == 1 { "cell" } else { "cells" }))
+		)),
 	);
 }
 
@@ -936,11 +972,19 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 					app,
 					id,
 					vec![(row, col, rowid, value)],
-					Some(tr!("sqlite.browse_edit.put_name_in_the_cell", name = stencil_i18n::Arg::display(&(name)))),
+					Some(tr!(
+						"sqlite.browse_edit.put_name_in_the_cell",
+						name = stencil_i18n::Arg::display(&(name))
+					)),
 				);
 			},
 			Err(e) => {
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.browse_edit.couldn_t_read_the_file"), &e);
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&tr!("sqlite.browse_edit.couldn_t_read_the_file"),
+					&e,
+				);
 			},
 		}
 		return;

@@ -11,13 +11,13 @@
 //! click on a day copies its date; both go through [`Shared`], the state the
 //! card's handlers and the card keep together.
 
-use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	rc::Rc,
 };
 
 use jiff::{Timestamp, ToSpan, Zoned, civil::Date, tz::TimeZone};
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
@@ -370,7 +370,15 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 	step(ui, cal.here, shared, None);
 	step(ui, cal.next, shared, Some(1));
 	ui!(ui, cal.grid => <span class="wgc-clock-wk wgc-clock-wd" aria-hidden="true"/>);
-	for name in [tr!("widgets.cards_clock.mo"), tr!("widgets.cards_clock.tu"), tr!("widgets.cards_clock.we"), tr!("widgets.cards_clock.th"), tr!("widgets.cards_clock.fr"), tr!("widgets.cards_clock.sa"), tr!("widgets.cards_clock.su")] {
+	for name in [
+		tr!("widgets.cards_clock.mo"),
+		tr!("widgets.cards_clock.tu"),
+		tr!("widgets.cards_clock.we"),
+		tr!("widgets.cards_clock.th"),
+		tr!("widgets.cards_clock.fr"),
+		tr!("widgets.cards_clock.sa"),
+		tr!("widgets.cards_clock.su"),
+	] {
 		ui!(ui, cal.grid => <span class="wgc-clock-wd" role="columnheader">{name}</span>);
 	}
 	let mut weeks = Vec::with_capacity(WEEKS);

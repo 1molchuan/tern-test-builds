@@ -22,7 +22,6 @@
 mod control;
 mod watch;
 
-use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	collections::BTreeMap,
@@ -35,6 +34,7 @@ use stencil_clawdi::{
 	agents::AgentNews,
 	pet::{Pet, world::Request},
 };
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_platform::{Host, Window};
 use stencil_ui::gfx::RenderOptions;
@@ -182,7 +182,12 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	} else if wanted && !open {
 		if let Err(why) = bring_out(app, host) {
 			tracing::error!(%why, "desktop pet not opened");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("widgets.clawdi.no_desktop_pet"), &why);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("widgets.clawdi.no_desktop_pet"),
+				&why,
+			);
 			app.session.set_clawdi(false);
 		}
 	} else if !wanted && open {
@@ -243,7 +248,8 @@ fn report(app: &mut Tern) {
 
 /// Opens the pet's window over its data in Tern's configuration directory.
 fn bring_out(app: &Tern, host: &mut Host) -> Result<(), String> {
-	let dir = crate::settings::config_dir().ok_or_else(|| tr!("widgets.clawdi.tern_has_no_configuration_directory").into_owned())?;
+	let dir = crate::settings::config_dir()
+		.ok_or_else(|| tr!("widgets.clawdi.tern_has_no_configuration_directory").into_owned())?;
 	let shared = stencil_clawdi::open_data(&dir.join("clawdi")).map_err(|err| err.to_string())?;
 	let (hidden, options) = PET.with_borrow(|p| {
 		p.options.set(app.session.settings.render_options());

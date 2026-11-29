@@ -647,8 +647,14 @@ impl Files {
 			.is_some_and(|t| t.read_on().is_some());
 		match self.links.get(&host) {
 			Some(link) if link.up() || !read => link.send(request),
-			Some(_) => self.fail(ticket, Error::Io(stencil_i18n::tr!("cli.files_client.the_host_s_link_is_down").into_owned())),
-			None => self.fail(ticket, Error::Io(stencil_i18n::tr!("cli.files_client.the_host_is_not_connected").into_owned())),
+			Some(_) => self.fail(
+				ticket,
+				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_s_link_is_down").into_owned()),
+			),
+			None => self.fail(
+				ticket,
+				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_is_not_connected").into_owned()),
+			),
 		}
 	}
 

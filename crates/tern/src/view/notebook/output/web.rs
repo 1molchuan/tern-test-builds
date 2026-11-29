@@ -6,7 +6,6 @@
 //! it (360 px until then, and where no page runs), until its bottom grip is
 //! dragged; a double-click on the grip goes back to following it.
 
-use stencil_i18n::tr;
 use std::{cell::Cell, fmt::Write as _, rc::Rc};
 #[cfg(native)]
 use std::{
@@ -14,6 +13,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_ui::{EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P};
 use stencil_webview::{WebDocument as _, WebEvent};
 
@@ -147,7 +147,10 @@ impl Blob {
 	/// The browser made no blob or URL for it.
 	pub fn new(content: Content<'_>, dark: bool) -> Result<Self, String> {
 		use wasm_bindgen::JsValue;
-		let why = |e: JsValue| e.as_string().unwrap_or_else(|| tr!("blocks.notebook.e", e = format!("{e:?}")));
+		let why = |e: JsValue| {
+			e.as_string()
+				.unwrap_or_else(|| tr!("blocks.notebook.e", e = format!("{e:?}")))
+		};
 		let parts = js_sys::Array::of1(&JsValue::from_str(&page(content, dark)));
 		let options = web_sys::BlobPropertyBag::new();
 		options.set_type("text/html");

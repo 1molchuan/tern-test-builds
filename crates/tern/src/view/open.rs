@@ -146,10 +146,12 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 			how,
 		)
 		.map(|id| vec![Watch::new(id, &db.path)])
-		.ok_or_else(|| tr!(
-			"stage.open.cannot_open_in_a_sqlite_block",
-			db_path = stencil_i18n::Arg::display(&db.path),
-		));
+		.ok_or_else(|| {
+			tr!(
+				"stage.open.cannot_open_in_a_sqlite_block",
+				db_path = stencil_i18n::Arg::display(&db.path),
+			)
+		});
 	}
 	if request.place == Place::Preview && request.files.len() > 1 {
 		return Err(tr!("stage.open.a_preview_shows_one_file").into_owned());

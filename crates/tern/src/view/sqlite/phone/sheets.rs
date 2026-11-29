@@ -10,13 +10,13 @@
 //! - **Columns**: a switch per column, and the pinned column's.
 //! - **Go to row**: a row number (the index chip's tap).
 
-use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc};
 
 use stencil_db::sqlite::{
 	Class, Value,
 	ops::{Op, Reply},
 };
+use stencil_i18n::tr;
 use stencil_kit::Segmented;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, EventKind, NodeId, ui};
@@ -190,13 +190,19 @@ fn cell_closed(app: &mut Tern, id: u64) {
 		app.render();
 		return;
 	};
-	let question = tr!("sqlite.phone_sheets.discard_your_edit_to_value", value = stencil_i18n::Arg::display(&(cell.name)));
+	let question = tr!(
+		"sqlite.phone_sheets.discard_your_edit_to_value",
+		value = stencil_i18n::Arg::display(&(cell.name))
+	);
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Question,
 		title:    Some(question.clone()),
 		message:  question,
 		detail:   Some(tr!("sqlite.phone_sheets.the_new_value_wasn_t_applied_to").into_owned()),
-		buttons:  vec![tr!("sqlite.phone_sheets.discard").into_owned(), tr!("sqlite.phone_sheets.keep_editing").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.phone_sheets.discard").into_owned(),
+			tr!("sqlite.phone_sheets.keep_editing").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -390,7 +396,10 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>, text: Option<Str
 				}
 			})
 			.mount(ui, group);
-		let go = phone_sheet::primary(ui, parts.foot, &tr!("sqlite.phone_sheets.show_rows"), move |app| apply_filter(app, id));
+		let go =
+			phone_sheet::primary(ui, parts.foot, &tr!("sqlite.phone_sheets.show_rows"), move |app| {
+				apply_filter(app, id)
+			});
 		if let Some(view) = app.stage.sqlite_mut(id) {
 			view.phone.sheets.filter =
 				Some(Filter { col, op, color: false, chips, input, ty: v.ty, go, seq: 0 });
@@ -497,7 +506,11 @@ fn recount(app: &mut Tern, id: u64) {
 		let label = match reply {
 			Reply::Value(Ok(Value::Integer(1))) => tr!("sqlite.phone_sheets.show_1_row").into_owned(),
 			Reply::Value(Ok(Value::Integer(n))) => {
-				tr!("sqlite.phone_sheets.show_value_rows", value = stencil_i18n::Arg::display(&(browse::thousands(usize::try_from(n).unwrap_or(0)))))
+				tr!(
+					"sqlite.phone_sheets.show_value_rows",
+					value =
+						stencil_i18n::Arg::display(&(browse::thousands(usize::try_from(n).unwrap_or(0))))
+				)
 			},
 			_ => tr!("sqlite.phone_sheets.show_rows").into_owned(),
 		};
@@ -567,9 +580,12 @@ pub fn open_columns(app: &mut Tern, id: u64) {
 			let name = cols.get(p - 1).map_or_default(|c| c.1.clone());
 			let group = phone_sheet::group(ui, parts.page, "Pinned");
 			let t = table.clone();
-			Row::new(tr!("sqlite.phone_sheets.pin_name_first", name = stencil_i18n::Arg::display(&(name))))
-				.switch(pinned, move |app, on| set_pinned(app, id, &t, on))
-				.mount(ui, group);
+			Row::new(tr!(
+				"sqlite.phone_sheets.pin_name_first",
+				name = stencil_i18n::Arg::display(&(name))
+			))
+			.switch(pinned, move |app, on| set_pinned(app, id, &t, on))
+			.mount(ui, group);
 		}
 		phone_sheet::section(ui, parts.page, "Shown");
 		let group = phone_sheet::group(ui, parts.page, "Shown");

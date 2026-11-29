@@ -13,7 +13,6 @@
 //! command (`sed`, `git checkout`) is not known here, and neither are the
 //! oldest turns of a long transcript, which the terminal no longer holds.
 
-use stencil_i18n::tr;
 use std::{
 	cmp::Reverse,
 	path::{Path, PathBuf},
@@ -23,6 +22,7 @@ use std::{
 use jiff::Timestamp;
 use serde_json::Value as Json;
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_term::{
 	ProgressState,
 	status::Blocker,
@@ -728,7 +728,14 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 						} else {
 							"done"
 						};
-						(tr!("blocks.park.title_how", title = stencil_i18n::Arg::display(&title), how = stencil_i18n::Arg::display(&how)), target.clone())
+						(
+							tr!(
+								"blocks.park.title_how",
+								title = stencil_i18n::Arg::display(&title),
+								how = stencil_i18n::Arg::display(&how)
+							),
+							target.clone(),
+						)
 					},
 					None if read.is_some() => (String::from("working"), message.unwrap_or_default()),
 					None => (String::from("running"), command().or(message).unwrap_or_default()),

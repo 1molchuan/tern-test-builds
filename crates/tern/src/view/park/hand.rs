@@ -47,10 +47,10 @@
 //! While it is open the hand reads its panes again every [`REFRESH_MS`]: a
 //! chat is read once per version of its document ([`Chat`]).
 
-use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_kit::{Kbd, motion::OUT};
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
@@ -1108,7 +1108,12 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 	ui.set_text(parts.label, &plan.label);
 	// The block.
 	ui.set_text(parts.head, &digest.head);
-	ui.set_text(parts.percent, &digest.percent.map_or_default(|p| tr!("blocks.park.p", p = p)));
+	ui.set_text(
+		parts.percent,
+		&digest
+			.percent
+			.map_or_default(|p| tr!("blocks.park.p", p = p)),
+	);
 	ui.set_text(parts.line, &digest.line);
 	ui.set_attr(parts.line, "title", digest.line.clone());
 	// The trail.

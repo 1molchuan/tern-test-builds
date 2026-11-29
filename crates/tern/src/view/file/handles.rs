@@ -227,11 +227,12 @@ pub(super) fn flush_handles(app: &mut Tern) -> bool {
 		// Why it cannot take them, if it cannot.
 		let refused = match &doc.load {
 			Load::Opening | Load::Loading { .. } => continue,
-			Load::Failed(_) => Some(
-				doc.error
-					.as_ref()
-					.map_or_else(|| stencil_i18n::tr!("files_carly.file_handles.the_file_could_not_be_read").into_owned(), ToString::to_string),
-			),
+			Load::Failed(_) => Some(doc.error.as_ref().map_or_else(
+				|| {
+					stencil_i18n::tr!("files_carly.file_handles.the_file_could_not_be_read").into_owned()
+				},
+				ToString::to_string,
+			)),
 			Load::Ready if doc.text.is_none() => Some(stencil_i18n::tr!("files_carly.file_handles.the_file_is_not_text").into_owned()),
 			Load::Ready => doc.read_only.clone(),
 		};

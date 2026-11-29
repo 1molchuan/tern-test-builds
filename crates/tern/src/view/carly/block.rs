@@ -238,7 +238,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 	);
 	Empty::<Tern>::default()
 		.skin(stencil_kit::EmptySkin { root: "cb-empty", ..Default::default() })
-		.body(stencil_i18n::tr!("files_carly.carly_block.ask_about_what_s_on_screen_or_have_her_open_read_and_ty"))
+		.body(stencil_i18n::tr!(
+			"files_carly.carly_block.ask_about_what_s_on_screen_or_have_her_open_read_and_ty"
+		))
 		.mount_into(ui, r.empty);
 	let input = super::composer(ui, r.editor, Some(id));
 	ui.on(r.log, EventKind::Scroll, move |app: &mut Tern, _| {
@@ -473,7 +475,10 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 	let past = match &chrome.past {
 		Past::Loading => Some(stencil_i18n::tr!("files_carly.carly_block.loading_earlier_messages").into_owned()),
-		Past::Failed(why) => Some(stencil_i18n::tr!("files_carly.carly_block.earlier_messages_didn_t_load_why", why = stencil_i18n::Arg::display(&why))),
+		Past::Failed(why) => Some(stencil_i18n::tr!(
+			"files_carly.carly_block.earlier_messages_didn_t_load_why",
+			why = stencil_i18n::Arg::display(&why)
+		)),
 		Past::Unasked | Past::Loaded => None,
 	};
 	ui.set_attr(view.past, "hidden", past.is_none());
@@ -766,8 +771,14 @@ fn when(at: Timestamp, now: &Zoned) -> String {
 		.since(at.date())
 		.map_or(i64::MAX, |s| i64::from(s.get_days()));
 	match days {
-		0 => stencil_i18n::tr!("files_carly.carly_block.today_time", time = at.strftime("%H:%M").to_string()),
-		1 => stencil_i18n::tr!("files_carly.carly_block.yesterday_time", time = at.strftime("%H:%M").to_string()),
+		0 => stencil_i18n::tr!(
+			"files_carly.carly_block.today_time",
+			time = at.strftime("%H:%M").to_string()
+		),
+		1 => stencil_i18n::tr!(
+			"files_carly.carly_block.yesterday_time",
+			time = at.strftime("%H:%M").to_string()
+		),
 		2..=6 => at.strftime("%A %H:%M").to_string(),
 		_ => at.strftime("%a, %-d %b at %H:%M").to_string(),
 	}

@@ -61,12 +61,12 @@ mod sheets;
 mod variables;
 mod views;
 
-use stencil_i18n::tr;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::{CellKind, store::Export};
 use stencil_tern_icons::Icon;
@@ -890,7 +890,11 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 	}
 	ui.set_text(view.chip_label, label);
 	ui.set_attr(view.chip, "title", title.clone());
-	ui.set_attr(view.chip, "aria-label", tr!("blocks.notebook.kernel_title", title = stencil_i18n::Arg::display(&title)));
+	ui.set_attr(
+		view.chip,
+		"aria-label",
+		tr!("blocks.notebook.kernel_title", title = stencil_i18n::Arg::display(&title)),
+	);
 	view.kind_select.set_value(ui, shown.kind);
 	let ready = shown.phase == Phase::Ready;
 	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
@@ -957,7 +961,10 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 		Phase::Failed(message) => {
 			let state = stencil_kit::Empty::default()
 				.icon(Icon::Warn)
-				.title(tr!("blocks.notebook.couldn_t_open_name", name = stencil_i18n::Arg::display(&name)))
+				.title(tr!(
+					"blocks.notebook.couldn_t_open_name",
+					name = stencil_i18n::Arg::display(&name)
+				))
 				.kind(stencil_kit::EmptyKind::Error)
 				.skin(stencil_kit::EmptySkin {
 					root: "nb-card",
@@ -2073,12 +2080,13 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 	let cell = code_of(id).is_some_and(|(_, key)| !properties::owns(key));
 	use stencil_code::keys::Chord as CodeChord;
 	use stencil_ui::EditCommand;
-	let item = |label: std::borrow::Cow<'static, str>, keys: &str, disabled: bool, cmd: EditCommand| {
-		MenuItem::new(label)
-			.sub(crate::view::menus::glyphs(keys))
-			.disabled(disabled)
-			.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
-	};
+	let item =
+		|label: std::borrow::Cow<'static, str>, keys: &str, disabled: bool, cmd: EditCommand| {
+			MenuItem::new(label)
+				.sub(crate::view::menus::glyphs(keys))
+				.disabled(disabled)
+				.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
+		};
 	let code_chord = |label: std::borrow::Cow<'static, str>, keys: &str, c: CodeChord| {
 		MenuItem::new(label)
 			.sub(crate::view::menus::glyphs(keys))

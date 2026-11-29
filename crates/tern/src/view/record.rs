@@ -22,8 +22,8 @@
 
 use std::time::Duration;
 
-use stencil_i18n::tr;
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, TimerId, Ui, ui};
@@ -368,7 +368,12 @@ fn finished(app: &mut Tern, id: u64, recorded: Recorded) {
 		},
 		Err(error) => {
 			tracing::warn!(pane = id, %error, "pane recording failed");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.record.recording_failed"), &error);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.record.recording_failed"),
+				&error,
+			);
 		},
 	}
 }
@@ -416,7 +421,12 @@ fn upload(app: &mut Tern, id: u64, cast: bytes::Bytes) {
 		.map(Bearer::Access)
 		.or_else(|| super::account::scripted_in(app).then_some(Bearer::Scripted));
 	let Some(bearer) = bearer else {
-		failed_upload(app, id, &cast, tr!("stage.record.sign_in_to_stencil_to_upload_recordings").into_owned());
+		failed_upload(
+			app,
+			id,
+			&cast,
+			tr!("stage.record.sign_in_to_stencil_to_upload_recordings").into_owned(),
+		);
 		return;
 	};
 	let (tx, rx) = flume::bounded(1);
@@ -455,7 +465,12 @@ fn failed_upload(app: &mut Tern, id: u64, cast: &[u8], error: String) {
 /// toast says where.
 #[cfg(all(native, not(desktop)))]
 fn upload(app: &mut Tern, id: u64, cast: bytes::Bytes) {
-	failed_upload(app, id, &cast, tr!("stage.record.uploading_recordings_needs_tern_for_the_desktop").into_owned());
+	failed_upload(
+		app,
+		id,
+		&cast,
+		tr!("stage.record.uploading_recordings_needs_tern_for_the_desktop").into_owned(),
+	);
 }
 
 /// A browser tab keeps no files: the clip is dropped, and a toast says so.
@@ -492,20 +507,21 @@ fn post(bearer: &Bearer, cast: &[u8]) -> Result<String, String> {
 		.header("Content-Encoding", "gzip")
 		.header("Accept", "application/json")
 		.send(cast)
-		.map_err(|e| tr!(
-			"stage.record.could_not_reach",
-			origin = AsRef::<str>::as_ref(&origin),
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		.map_err(|e| {
+			tr!(
+				"stage.record.could_not_reach",
+				origin = AsRef::<str>::as_ref(&origin),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 	let status = response.status().as_u16();
-	let body = response
-		.body_mut()
-		.read_to_vec()
-		.map_err(|e| tr!(
+	let body = response.body_mut().read_to_vec().map_err(|e| {
+		tr!(
 			"stage.record.could_not_read_the_answer_from",
 			origin = AsRef::<str>::as_ref(&origin),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	answer(status, &body)
 }
 
@@ -526,10 +542,10 @@ fn answer(status: u16, body: &[u8]) -> Result<String, String> {
 			.filter(|url| url.starts_with("https://") || url.starts_with("http://"))
 			.ok_or_else(|| tr!("stage.record.the_clip_service_gave_no_link").into_owned());
 	}
-	Err(field("error").unwrap_or_else(|| tr!(
-		"stage.record.the_clip_service_answered",
-		status = status,
-	)))
+	Err(
+		field("error")
+			.unwrap_or_else(|| tr!("stage.record.the_clip_service_answered", status = status,)),
+	)
 }
 
 /// Saves clip `cast` under the state directory's `recordings/`: its path.
@@ -608,7 +624,12 @@ fn report(app: &mut Tern, id: u64, clip: Clip) {
 					why = stencil_i18n::Arg::display(&why),
 				),
 			};
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.record.couldn_t_upload_the_clip"), &sub);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.record.couldn_t_upload_the_clip"),
+				&sub,
+			);
 		},
 	}
 }

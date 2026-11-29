@@ -68,7 +68,6 @@ pub mod structure;
 pub mod tools;
 pub mod world;
 
-use stencil_i18n::tr;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
@@ -85,6 +84,7 @@ use stencil_db::sqlite::{
 	project::Project,
 	schema::Schema,
 };
+use stencil_i18n::tr;
 use stencil_kit::{Chip, Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, Toolbar};
 use stencil_math::Vec2;
 use stencil_system::{
@@ -881,10 +881,18 @@ pub(crate) fn project_read(app: &mut Tern, id: u64, path: &Path, read: Result<St
 		},
 		Err(e) => {
 			tracing::warn!(id, path = %path.display(), error = %e, "couldn't read the project");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.database.couldn_t_read_the_project"), &e);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.database.couldn_t_read_the_project"),
+				&e,
+			);
 			if placeholder {
 				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.phase = Phase::Failed(tr!("sqlite.database.couldn_t_read_the_project_e", e = stencil_i18n::Arg::display(&(e))));
+					view.phase = Phase::Failed(tr!(
+						"sqlite.database.couldn_t_read_the_project_e",
+						e = stencil_i18n::Arg::display(&(e))
+					));
 				}
 				return;
 			}
@@ -953,7 +961,10 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = stage.sqlite_mut(id) else {
 		return false;
 	};
-	let name = session.host(host).map_or_else(|| tr!("sqlite.database.the_host"), |h| std::borrow::Cow::Borrowed(h.name.as_str()));
+	let name = session.host(host).map_or_else(
+		|| tr!("sqlite.database.the_host"),
+		|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+	);
 	match session.screen_client(host) {
 		Some(client) if client.runs_sqlite() => {
 			tracing::debug!(id, host, "database session opening");
@@ -968,12 +979,17 @@ fn connect(app: &mut Tern, id: u64) -> bool {
 			false
 		},
 		None => {
-			let state = session
-				.host(host)
-				.map_or_else(|| tr!("sqlite.database.not_connected").into_owned(), |h| h.link.state.describe());
+			let state = session.host(host).map_or_else(
+				|| tr!("sqlite.database.not_connected").into_owned(),
+				|h| h.link.state.describe(),
+			);
 			view.phase = Phase::Unhosted(
 				tr!("sqlite.database.name_isn_t_connected", name = stencil_i18n::Arg::display(&(name))),
-				tr!("sqlite.database.state_the_database_opens_once_name_is", state = stencil_i18n::Arg::display(&(state)), name = stencil_i18n::Arg::display(&(name))),
+				tr!(
+					"sqlite.database.state_the_database_opens_once_name_is",
+					state = stencil_i18n::Arg::display(&(state)),
+					name = stencil_i18n::Arg::display(&(name))
+				),
 			);
 			false
 		},
@@ -986,11 +1002,14 @@ fn warn_extensions(app: &mut Tern, host: hosts::HostId) {
 	if std::mem::replace(&mut app.sqlite.warned, true) {
 		return;
 	}
-	let name = app
-		.session
-		.host(host)
-		.map_or_else(|| tr!("sqlite.database.the_host"), |h| std::borrow::Cow::Borrowed(h.name.as_str()));
-	let detail = tr!("sqlite.database.name_opens_databases_without_the_extensions_preferences", name = stencil_i18n::Arg::display(&(name)));
+	let name = app.session.host(host).map_or_else(
+		|| tr!("sqlite.database.the_host"),
+		|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+	);
+	let detail = tr!(
+		"sqlite.database.name_opens_databases_without_the_extensions_preferences",
+		name = stencil_i18n::Arg::display(&(name))
+	);
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -1090,11 +1109,14 @@ fn poll_host(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	tracing::warn!(id, host, why = %why, "the host lost the database's unwritten changes");
-	let name = app
-		.session
-		.host(host)
-		.map_or_else(|| tr!("sqlite.database.the_host"), |h| std::borrow::Cow::Borrowed(h.name.as_str()));
-	let title = tr!("sqlite.database.name_lost_this_database_s_unwritten_changes", name = stencil_i18n::Arg::display(&(name)));
+	let name = app.session.host(host).map_or_else(
+		|| tr!("sqlite.database.the_host"),
+		|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+	);
+	let title = tr!(
+		"sqlite.database.name_lost_this_database_s_unwritten_changes",
+		name = stencil_i18n::Arg::display(&(name))
+	);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &why);
 	begin_open(app, id);
 	true
@@ -1215,7 +1237,11 @@ fn ask_collation(app: &mut Tern, id: u64) {
 			 application can't provide without further knowledge."
 		),
 		detail:   Some(tr!("sqlite.database.if_you_choose_to_proceed_be_aware").into_owned()),
-		buttons:  vec![tr!("sqlite.database.yes_don_t_ask_again").into_owned(), tr!("sqlite.database.yes").into_owned(), tr!("sqlite.database.no").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.database.yes_don_t_ask_again").into_owned(),
+			tr!("sqlite.database.yes").into_owned(),
+			tr!("sqlite.database.no").into_owned(),
+		],
 		default:  2,
 		cancel:   Some(2),
 		checkbox: None,
@@ -1328,11 +1354,11 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 		match read {
 			Ok(sql) => {
 				if let Some(view) = app.stage.sqlite_mut(id) {
-					view.submit(tr!("sqlite.database.ran_name", name = stencil_i18n::Arg::display(&(name))), true, Op::Batch {
-						sql,
-						mode: stencil_db::sqlite::run::Batch::Clean,
-						undo_point: false,
-					});
+					view.submit(
+						tr!("sqlite.database.ran_name", name = stencil_i18n::Arg::display(&(name))),
+						true,
+						Op::Batch { sql, mode: stencil_db::sqlite::run::Batch::Clean, undo_point: false },
+					);
 				}
 			},
 			Err(e) => {
@@ -1340,7 +1366,10 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&tr!("sqlite.database.couldn_t_read_name", name = stencil_i18n::Arg::display(&(name))),
+					&tr!(
+						"sqlite.database.couldn_t_read_name",
+						name = stencil_i18n::Arg::display(&(name))
+					),
 					&e,
 				);
 			},
@@ -1538,7 +1567,10 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 			if let Some(first) = warnings.first() {
 				let more = match warnings.len() {
 					1 => String::new(),
-					n => tr!("sqlite.database.and_value_more", value = stencil_i18n::Arg::display(&(n - 1))),
+					n => tr!(
+						"sqlite.database.and_value_more",
+						value = stencil_i18n::Arg::display(&(n - 1))
+					),
 				};
 				stencil_kit::toast_level(
 					&mut app.ui,
@@ -1851,7 +1883,11 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown:
 		.var("--sq-sheet-w", Length::Px(f32::from(block.sheet_width)));
 	ui.toggle_class(view.root, "logged", block.log_open);
 	ui.toggle_class(view.root, "ro", open && status.read_only);
-	ui.set_attr(view.root, "aria-label", tr!("sqlite.database.sqlite_database_name", name = stencil_i18n::Arg::display(&(name))));
+	ui.set_attr(
+		view.root,
+		"aria-label",
+		tr!("sqlite.database.sqlite_database_name", name = stencil_i18n::Arg::display(&(name))),
+	);
 	sync_state(ui, view, block, &shown.phase);
 }
 
@@ -2358,9 +2394,15 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("sqlite.database.revert_changes_2").into_owned()),
-		message:  tr!("sqlite.database.revert_the_changes_to_name", name = stencil_i18n::Arg::display(&(name))),
+		message:  tr!(
+			"sqlite.database.revert_the_changes_to_name",
+			name = stencil_i18n::Arg::display(&(name))
+		),
 		detail:   Some(tr!("sqlite.database.everything_since_the_last_write_goes_back").into_owned()),
-		buttons:  vec![tr!("sqlite.database.revert").into_owned(), tr!("sqlite.database.cancel").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.database.revert").into_owned(),
+			tr!("sqlite.database.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -2583,9 +2625,16 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	let ids: Vec<u64> = asking.iter().map(|(id, ..)| *id).collect();
 	let (message, detail, buttons) = match asking.as_slice() {
 		[(_, name, true)] => (
-			tr!("sqlite.database.write_the_changes_to_name_before_closing", name = stencil_i18n::Arg::display(&(name))),
+			tr!(
+				"sqlite.database.write_the_changes_to_name_before_closing",
+				name = stencil_i18n::Arg::display(&(name))
+			),
 			tr!("sqlite.database.discarding_them_leaves_the_file_as_it"),
-			vec![tr!("sqlite.database.write_changes"), tr!("sqlite.database.discard"), tr!("sqlite.database.cancel")],
+			vec![
+				tr!("sqlite.database.write_changes"),
+				tr!("sqlite.database.discard"),
+				tr!("sqlite.database.cancel"),
+			],
 		),
 		[(_, _, false)] => {
 			(tr!("sqlite.database.close_this_in_memory_database").into_owned(), tr!("sqlite.database.all_of_its_data_is_lost"), vec![
@@ -2593,9 +2642,16 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 			])
 		},
 		many if writes => (
-			tr!("sqlite.database.value_databases_have_unwritten_changes_write_them", value = stencil_i18n::Arg::display(&(many.len()))),
+			tr!(
+				"sqlite.database.value_databases_have_unwritten_changes_write_them",
+				value = stencil_i18n::Arg::display(&(many.len()))
+			),
 			tr!("sqlite.database.discarding_leaves_each_file_as_it_was"),
-			vec![tr!("sqlite.database.write_changes"), tr!("sqlite.database.discard"), tr!("sqlite.database.cancel")],
+			vec![
+				tr!("sqlite.database.write_changes"),
+				tr!("sqlite.database.discard"),
+				tr!("sqlite.database.cancel"),
+			],
 		),
 		many => {
 			(tr!("sqlite.database.close_value_in_memory_databases", value = stencil_i18n::Arg::display(&(many.len()))), tr!("sqlite.database.all_of_their_data_is_lost"), vec![
@@ -2606,14 +2662,20 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	let cancel = buttons.len() - 1;
 	let message = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some((if writes {
-			tr!("sqlite.database.unwritten_changes")
-		} else {
-			tr!("sqlite.database.close_database_2")
-		}).into_owned()),
+		title: Some(
+			(if writes {
+				tr!("sqlite.database.unwritten_changes")
+			} else {
+				tr!("sqlite.database.close_database_2")
+			})
+			.into_owned(),
+		),
 		message,
 		detail: Some(detail.into_owned()),
-		buttons: buttons.into_iter().map(std::borrow::Cow::into_owned).collect(),
+		buttons: buttons
+			.into_iter()
+			.map(std::borrow::Cow::into_owned)
+			.collect(),
 		default: 0,
 		cancel: Some(cancel),
 		checkbox: None,
@@ -2827,7 +2889,10 @@ fn settings_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 }
 
 fn all_files() -> FileFilter {
-	FileFilter { name: tr!("sqlite.database.all_files").into_owned(), extensions: vec![String::from("*")] }
+	FileFilter {
+		name:       tr!("sqlite.database.all_files").into_owned(),
+		extensions: vec![String::from("*")],
+	}
 }
 
 /// What Open database… offers: the settings' database file types, each
@@ -2846,7 +2911,10 @@ fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 		}
 	}));
 	filters.push(FileFilter {
-		name:       tr!("sqlite.database.sqlite_project_files_value", value = stencil_i18n::Arg::display(&(prefs::PROJECT_EXTENSION))),
+		name:       tr!(
+			"sqlite.database.sqlite_project_files_value",
+			value = stencil_i18n::Arg::display(&(prefs::PROJECT_EXTENSION))
+		),
 		extensions: vec![String::from(prefs::PROJECT_EXTENSION)],
 	});
 	filters.push(all_files());
@@ -3496,7 +3564,8 @@ fn database_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(tr!("sqlite.database.open_database_2"))
 			.lead(Icon::Open)
 			.on_click(|app: &mut Tern| open_dialog(app, false)),
-		MenuItem::new(tr!("sqlite.database.open_database_read_only")).on_click(|app: &mut Tern| open_dialog(app, true)),
+		MenuItem::new(tr!("sqlite.database.open_database_read_only"))
+			.on_click(|app: &mut Tern| open_dialog(app, true)),
 		MenuItem::submenu(tr!("sqlite.database.open_recent"), recent_items(app)),
 		// DB4S disables it while changes wait for Write Changes.
 		chord_item(

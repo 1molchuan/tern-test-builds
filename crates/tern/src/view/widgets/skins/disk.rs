@@ -15,9 +15,9 @@
 //!
 //! Styles: `styles/skins/disk.css`.
 
-use stencil_i18n::tr;
 use std::f64::consts::TAU;
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
 

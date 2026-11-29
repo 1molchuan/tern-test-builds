@@ -107,10 +107,10 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Parts {
 
 /// The header's title and line for `block`.
 pub fn head(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
-	ui.set_text(view.phone.title, &tr!(
-		"widgets.profiler_phone.profile",
-		value = stencil_i18n::Arg::display(&block.process),
-	));
+	ui.set_text(
+		view.phone.title,
+		&tr!("widgets.profiler_phone.profile", value = stencil_i18n::Arg::display(&block.process),),
+	);
 	let mut sub = Vec::new();
 	if block.pid != 0 {
 		sub.push(tr!("widgets.profiler_phone.pid", value = stencil_i18n::Arg::display(&block.pid)));
@@ -139,7 +139,9 @@ pub fn read(ui: &mut Ui<Tern>, view: &mut ProfilerView, selected: Option<u32>) {
 			let share = tr!(
 				"widgets.profiler_phone.of_total",
 				value1 = stencil_i18n::Arg::display(&(functions::share(node.total, whole))),
-				value2 = stencil_i18n::Arg::display(&(functions::weight(node.total, profile.meta.time_weighted))),
+				value2 = stencil_i18n::Arg::display(
+					&(functions::weight(node.total, profile.meta.time_weighted))
+				),
 			);
 			(share, from)
 		}),
@@ -194,7 +196,12 @@ fn fit(app: &mut Tern, id: u64) {
 /// Copy Symbol: the picked frame's full name.
 fn copy(app: &mut Tern, id: u64) {
 	if super::copy(app, id) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &tr!("widgets.profiler_phone.copied_the_symbol"), "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Success,
+			&tr!("widgets.profiler_phone.copied_the_symbol"),
+			"",
+		);
 	}
 }
 
@@ -221,7 +228,8 @@ fn more(app: &mut Tern, id: u64, anchor: NodeId) {
 		),
 		MenuItem::separator(),
 		check(
-			MenuItem::new(tr!("widgets.profiler_phone.show_idle")).on_click(move |app: &mut Tern| input::toggle_idle(app, id)),
+			MenuItem::new(tr!("widgets.profiler_phone.show_idle"))
+				.on_click(move |app: &mut Tern| input::toggle_idle(app, id)),
 			block.show_idle,
 		),
 	];

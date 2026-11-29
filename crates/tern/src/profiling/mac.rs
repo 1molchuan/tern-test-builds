@@ -109,7 +109,9 @@ fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 		return Err(failure(&stderr, status.code()));
 	}
 	if !job.out.exists() {
-		return Err(Error::Failed(stencil_i18n::tr!("cli.profiling_mac.sample_wrote_no_report").into_owned()));
+		return Err(Error::Failed(
+			stencil_i18n::tr!("cli.profiling_mac.sample_wrote_no_report").into_owned(),
+		));
 	}
 	Ok(())
 }
@@ -173,7 +175,9 @@ fn failure(stderr: &str, code: Option<i32>) -> Error {
 	if message.is_empty() {
 		return Error::Failed(stencil_i18n::tr!(
 			"cli.profiling_mac.sample_exited_with_status",
-			value_1 = stencil_i18n::Arg::display(&(code.map_or_else(|| String::from("unknown"), |c| c.to_string()))),
+			value_1 = stencil_i18n::Arg::display(
+				&(code.map_or_else(|| String::from("unknown"), |c| c.to_string()))
+			),
 		));
 	}
 	Error::Failed(message.to_owned())

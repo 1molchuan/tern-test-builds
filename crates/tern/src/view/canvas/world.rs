@@ -7,7 +7,6 @@
 //! until every edit reached the host. Points are the canvas's view px, from
 //! its top-left. `state.canvas_blocks` describes the blocks.
 
-use stencil_i18n::tr;
 use std::{fmt, str::FromStr};
 
 use stencil_canvas::{
@@ -16,6 +15,7 @@ use stencil_canvas::{
 	view::CanvasView,
 };
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_math::{DVec2, Vec2};
 use stencil_ui::{Key, Modifiers, PointerType};
 use stencil_window::grammar::{Arg, Grammar};
@@ -272,7 +272,9 @@ impl Script {
 					.ok_or_else(gone)?;
 				app.session
 					.open_canvas(hosts::host_of(id), CanvasBlock::new(block.canvas), Where::Beside)
-					.ok_or_else(|| CommandError::Failed(tr!("blocks.canvas.the_host_is_not_attached").into_owned()))?;
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("blocks.canvas.the_host_is_not_attached").into_owned())
+					})?;
 				app.render();
 				return Ok(Settle::Until { done: ready, then: SETTLE_MS });
 			},
@@ -306,7 +308,9 @@ impl Script {
 					editing
 				});
 				if editing != Some(true) {
-					return Err(CommandError::Failed(tr!("blocks.canvas.the_click_started_no_text").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("blocks.canvas.the_click_started_no_text").into_owned(),
+					));
 				}
 			},
 			Self::Key(KeyName::Chord(Chord(chord))) => super::run_chord(app, *chord),
@@ -327,8 +331,9 @@ impl Script {
 
 /// The focused canvas block.
 fn focused(app: &Tern) -> Result<u64, CommandError> {
-	super::focused(app)
-		.ok_or_else(|| CommandError::Failed(tr!("blocks.canvas.no_canvas_block_has_focus").into_owned()))
+	super::focused(app).ok_or_else(|| {
+		CommandError::Failed(tr!("blocks.canvas.no_canvas_block_has_focus").into_owned())
+	})
 }
 
 /// The error for a focused canvas block whose view went away.

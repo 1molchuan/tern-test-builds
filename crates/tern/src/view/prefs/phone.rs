@@ -129,7 +129,10 @@ pub(super) fn groups() -> Vec<stencil_kit::prefs::Group<Page>> {
 		.into_iter()
 		.filter(|&p| p != Page::Hosts && !(cfg!(wasm) && p == Page::Keyboard))
 		.collect();
-	vec![Group::new(stencil_i18n::tr!("prefs.phone.connections"), vec![Page::Hosts]), Group::new(stencil_i18n::tr!("prefs.phone.app"), app)]
+	vec![
+		Group::new(stencil_i18n::tr!("prefs.phone.connections"), vec![Page::Hosts]),
+		Group::new(stencil_i18n::tr!("prefs.phone.app"), app),
+	]
 }
 
 /// A list row was built: Hosts reads as Computers and hosts, with who is

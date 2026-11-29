@@ -371,8 +371,12 @@ struct LatestFile {
 /// Reads the build service's answer, refusing names that could leave the
 /// updates folder.
 fn parse_offer(body: &[u8]) -> Result<Offer, String> {
-	let latest: Latest = serde_json::from_slice(body)
-		.map_err(|e| stencil_i18n::tr!("core.update.the_build_service_s_answer_is_not_a_build", e = stencil_i18n::Arg::display(&e)))?;
+	let latest: Latest = serde_json::from_slice(body).map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.the_build_service_s_answer_is_not_a_build",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let plain = |s: &str| {
 		!s.is_empty()
 			&& !s.starts_with('.')
@@ -381,11 +385,15 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 	};
 	if !plain(&latest.build.id) || !plain(&latest.file.name) {
-		return Err(stencil_i18n::tr!("core.update.the_build_service_named_a_build_or_file_tern").into_owned());
+		return Err(
+			stencil_i18n::tr!("core.update.the_build_service_named_a_build_or_file_tern").into_owned(),
+		);
 	}
 	let sha256 = latest.file.sha256.to_ascii_lowercase();
 	if !is_sha256(&sha256) {
-		return Err(stencil_i18n::tr!("core.update.the_build_service_sent_no_sha_256_for_the").into_owned());
+		return Err(
+			stencil_i18n::tr!("core.update.the_build_service_sent_no_sha_256_for_the").into_owned(),
+		);
 	}
 	Ok(Offer {
 		release: latest.build,
@@ -444,18 +452,35 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 		.header("Authorization", &format!("Bearer {token}"))
 		.header("Accept", "application/json")
 		.call()
-		.map_err(|e| stencil_i18n::tr!("core.update.could_not_reach_base_e", base = base, e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.could_not_reach_base_e",
+				base = base,
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 	let status = response.status().as_u16();
-	let body = response
-		.body_mut()
-		.read_to_vec()
-		.map_err(|e| stencil_i18n::tr!("core.update.could_not_read_the_answer_from_base_e", base = base, e = stencil_i18n::Arg::display(&e)))?;
+	let body = response.body_mut().read_to_vec().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.could_not_read_the_answer_from_base_e",
+			base = base,
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	match status {
 		200 => parse_offer(&body).map(Some),
 		404 => Ok(None),
-		401 => Err(stencil_i18n::tr!("core.update.the_build_service_did_not_accept_tern_s_sign").into_owned()),
-		403 => Err(stencil_i18n::tr!("core.update.this_stencil_account_has_no_access_to_tern_builds").into_owned()),
-		_ => Err(stencil_i18n::tr!("core.update.the_build_service_answered_status", status = stencil_i18n::Arg::display(&status))),
+		401 => Err(
+			stencil_i18n::tr!("core.update.the_build_service_did_not_accept_tern_s_sign").into_owned(),
+		),
+		403 => Err(
+			stencil_i18n::tr!("core.update.this_stencil_account_has_no_access_to_tern_builds")
+				.into_owned(),
+		),
+		_ => Err(stencil_i18n::tr!(
+			"core.update.the_build_service_answered_status",
+			status = stencil_i18n::Arg::display(&status)
+		)),
 	}
 }
 
@@ -466,8 +491,12 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 /// # Errors
 /// The service unreachable or refusing the token, or no build of `target`.
 pub(crate) fn newest(token: &str, target: &str) -> Result<Offer, String> {
-	latest(&build_url(), token, target, None)?
-		.ok_or_else(|| stencil_i18n::tr!("core.update.the_build_service_has_no_target_build_of_tern", target = stencil_i18n::Arg::display(&target)))
+	latest(&build_url(), token, target, None)?.ok_or_else(|| {
+		stencil_i18n::tr!(
+			"core.update.the_build_service_has_no_target_build_of_tern",
+			target = stencil_i18n::Arg::display(&target)
+		)
+	})
 }
 
 /// The build of `target` a cloud machine runs beside this window, with a
@@ -488,8 +517,12 @@ fn matching_at(base: &str, token: &str, target: &str, version: &str) -> Result<O
 		return Ok(offer);
 	}
 	tracing::info!(version, target, "no build of this version for the machine; using the newest");
-	latest(base, token, target, None)?
-		.ok_or_else(|| stencil_i18n::tr!("core.update.the_build_service_has_no_target_build_of_tern", target = stencil_i18n::Arg::display(&target)))
+	latest(base, token, target, None)?.ok_or_else(|| {
+		stencil_i18n::tr!(
+			"core.update.the_build_service_has_no_target_build_of_tern",
+			target = stencil_i18n::Arg::display(&target)
+		)
+	})
 }
 
 // ------------------------------------------------------------ installation
@@ -548,15 +581,22 @@ impl Install {
 				.and_then(Path::parent)
 				.and_then(Path::parent)
 				.filter(|b| b.extension().is_some_and(|e| e == "app"))
-				.ok_or_else(|| stencil_i18n::tr!("core.update.this_tern_isn_t_running_from_an_app_bundle").into_owned())?;
+				.ok_or_else(|| {
+					stencil_i18n::tr!("core.update.this_tern_isn_t_running_from_an_app_bundle")
+						.into_owned()
+				})?;
 			let name = bundle
 				.file_name()
 				.and_then(|n| n.to_str())
-				.ok_or_else(|| stencil_i18n::tr!("core.update.the_app_bundle_s_name_isn_t_utf_8").into_owned())?
+				.ok_or_else(|| {
+					stencil_i18n::tr!("core.update.the_app_bundle_s_name_isn_t_utf_8").into_owned()
+				})?
 				.to_owned();
 			let dir = bundle
 				.parent()
-				.ok_or_else(|| stencil_i18n::tr!("core.update.the_app_bundle_has_no_folder").into_owned())?
+				.ok_or_else(|| {
+					stencil_i18n::tr!("core.update.the_app_bundle_has_no_folder").into_owned()
+				})?
 				.to_path_buf();
 			return Ok(Self { dir, exe, bundle: Some(name) });
 		}
@@ -588,9 +628,15 @@ impl Install {
 		}
 		let folder = root.join("tern");
 		if !folder.join(PACKAGED_EXE).is_file() {
-			return Err(stencil_i18n::tr!("core.update.the_update_holds_no_tern_packaged_exe", PACKAGED_EXE = stencil_i18n::Arg::display(&PACKAGED_EXE)));
+			return Err(stencil_i18n::tr!(
+				"core.update.the_update_holds_no_tern_packaged_exe",
+				PACKAGED_EXE = stencil_i18n::Arg::display(&PACKAGED_EXE)
+			));
 		}
-		let exe_name = self.exe.file_name().ok_or_else(|| stencil_i18n::tr!("core.update.the_executable_has_no_name").into_owned())?;
+		let exe_name = self
+			.exe
+			.file_name()
+			.ok_or_else(|| stencil_i18n::tr!("core.update.the_executable_has_no_name").into_owned())?;
 		let mut pairs = Vec::new();
 		for entry in fs::read_dir(&folder).map_err(|e| e.to_string())? {
 			let name = entry.map_err(|e| e.to_string())?.file_name();
@@ -656,7 +702,12 @@ impl Install {
 			.arg(self.dir.join(bundle))
 			.stderr(Stdio::null())
 			.output()
-			.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_check_the_update_s_signature_e", e = stencil_i18n::Arg::display(&e)))?;
+			.map_err(|e| {
+				stencil_i18n::tr!(
+					"core.update.couldn_t_check_the_update_s_signature_e",
+					e = stencil_i18n::Arg::display(&e)
+				)
+			})?;
 		let Some(requirement) = String::from_utf8_lossy(&own.stdout)
 			.lines()
 			.find_map(|l| l.strip_prefix("designated => ").map(str::to_owned))
@@ -669,9 +720,18 @@ impl Install {
 			.arg(format!("={requirement}"))
 			.arg(staged_bundle(root)?)
 			.output()
-			.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_check_the_update_s_signature_e", e = stencil_i18n::Arg::display(&e)))?;
+			.map_err(|e| {
+				stencil_i18n::tr!(
+					"core.update.couldn_t_check_the_update_s_signature_e",
+					e = stencil_i18n::Arg::display(&e)
+				)
+			})?;
 		verified.status.success().ok_or_else(|| {
-			stencil_i18n::tr!("core.update.the_update_isn_t_signed_like_this_tern_value1", value1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&verified.stderr).trim())))
+			stencil_i18n::tr!(
+				"core.update.the_update_isn_t_signed_like_this_tern_value1",
+				value1 =
+					stencil_i18n::Arg::display(&(String::from_utf8_lossy(&verified.stderr).trim()))
+			)
 		})
 	}
 
@@ -721,16 +781,22 @@ impl Install {
 /// one this account can't change (`/Applications` for a standard user).
 fn unwritable(dir: &Path, bundle: bool, error: &io::Error) -> String {
 	if bundle && dir.to_string_lossy().contains("/AppTranslocation/") {
-		return stencil_i18n::tr!("core.update_recovery.macos_runs_this_tern_from_a_read_only_copy").into_owned();
+		return stencil_i18n::tr!("core.update_recovery.macos_runs_this_tern_from_a_read_only_copy")
+			.into_owned();
 	}
 	if bundle && dir.starts_with("/Volumes") && error.kind() == io::ErrorKind::ReadOnlyFilesystem {
-		return stencil_i18n::tr!("core.update.move_tern_to_the_applications_folder_to_keep_it").into_owned();
+		return stencil_i18n::tr!("core.update.move_tern_to_the_applications_folder_to_keep_it")
+			.into_owned();
 	}
-	let mut message = stencil_i18n::tr!("core.update.tern_can_t_update_itself_in_value1_error", value1 = stencil_i18n::Arg::display(&(dir.display())), error = stencil_i18n::Arg::display(&error));
+	let mut message = stencil_i18n::tr!(
+		"core.update.tern_can_t_update_itself_in_value1_error",
+		value1 = stencil_i18n::Arg::display(&(dir.display())),
+		error = stencil_i18n::Arg::display(&error)
+	);
 	if error.kind() == io::ErrorKind::PermissionDenied {
-		message.push_str(
-			&stencil_i18n::tr!("core.update_recovery.your_account_can_t_change_that_folder_update_tern"),
-		);
+		message.push_str(&stencil_i18n::tr!(
+			"core.update_recovery.your_account_can_t_change_that_folder_update_tern"
+		));
 	}
 	message
 }
@@ -755,7 +821,9 @@ fn staged_bundle(root: &Path) -> Result<PathBuf, String> {
 /// The process's installation, found once (on Linux the executable's path
 /// changes once an install renamed it aside: [`locate`] runs at launch).
 static INSTALLATION: LazyLock<Result<Install, String>> = LazyLock::new(|| {
-	let exe = std::env::current_exe().map_err(|e| stencil_i18n::tr!("core.update.tern_can_t_find_itself_e", e = stencil_i18n::Arg::display(&e)))?;
+	let exe = std::env::current_exe().map_err(|e| {
+		stencil_i18n::tr!("core.update.tern_can_t_find_itself_e", e = stencil_i18n::Arg::display(&e))
+	})?;
 	installation(&exe)
 });
 
@@ -767,7 +835,10 @@ static INSTALLATION: LazyLock<Result<Install, String>> = LazyLock::new(|| {
 /// read-only folder.
 pub fn installation(exe: &Path) -> Result<Install, String> {
 	if crate::commit().is_none() {
-		return Err(stencil_i18n::tr!("core.update.this_is_a_development_build_it_doesn_t_update").into_owned());
+		return Err(
+			stencil_i18n::tr!("core.update.this_is_a_development_build_it_doesn_t_update")
+				.into_owned(),
+		);
 	}
 	Install::locate(exe)
 }
@@ -866,7 +937,11 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 			&& let Err(e) = fs::rename(installed, aside)
 		{
 			undo(&done);
-			return Err(stencil_i18n::tr!("core.update.couldn_t_move_value1_aside_e", value1 = stencil_i18n::Arg::display(&(installed.display())), e = stencil_i18n::Arg::display(&e)));
+			return Err(stencil_i18n::tr!(
+				"core.update.couldn_t_move_value1_aside_e",
+				value1 = stencil_i18n::Arg::display(&(installed.display())),
+				e = stencil_i18n::Arg::display(&e)
+			));
 		}
 		if let Err(e) = place(staged, installed, stamp) {
 			if let Some(aside) = &aside
@@ -875,7 +950,11 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 				tracing::error!(path = %installed.display(), error = %error, "cannot restore installed entry");
 			}
 			undo(&done);
-			return Err(stencil_i18n::tr!("core.update.couldn_t_install_value1_e", value1 = stencil_i18n::Arg::display(&(installed.display())), e = stencil_i18n::Arg::display(&e)));
+			return Err(stencil_i18n::tr!(
+				"core.update.couldn_t_install_value1_e",
+				value1 = stencil_i18n::Arg::display(&(installed.display())),
+				e = stencil_i18n::Arg::display(&e)
+			));
 		}
 		done.push((installed.as_path(), aside));
 	}
@@ -905,14 +984,22 @@ fn unpack(archive: &Path, root: &Path) -> Result<(), String> {
 	let output = stencil_sys::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.output()
-		.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_unpack_the_update_e", e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.couldn_t_unpack_the_update_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 	tracing::debug!(
 		program = %command.get_program().display(),
 		status = %output.status,
 		"update unpacker exited"
 	);
 	output.status.success().ok_or_else(|| {
-		stencil_i18n::tr!("core.update.couldn_t_unpack_the_update_value1", value1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&output.stderr).trim())))
+		stencil_i18n::tr!(
+			"core.update.couldn_t_unpack_the_update_value1",
+			value1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&output.stderr).trim()))
+		)
 	})
 }
 
@@ -999,7 +1086,10 @@ impl Store {
 	fn open() -> Result<Self, String> {
 		let dir = Env::current()
 			.cache_dir("Tern")
-			.ok_or_else(|| stencil_i18n::tr!("core.update.tern_has_no_cache_folder_to_download_updates_to").into_owned())?
+			.ok_or_else(|| {
+				stencil_i18n::tr!("core.update.tern_has_no_cache_folder_to_download_updates_to")
+					.into_owned()
+			})?
 			.join("updates");
 		fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 		Ok(Self { dir })
@@ -1510,14 +1600,19 @@ pub(crate) fn download(
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_download", bytes = size).entered();
 	tracing::info!(bytes = size, "update download started");
-	let mut response = account::http_agent(None)
-		.get(url)
-		.call()
-		.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_download_the_update_e", e = stencil_i18n::Arg::display(&e)))?;
+	let mut response = account::http_agent(None).get(url).call().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.couldn_t_download_the_update_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let status = response.status().as_u16();
 	if status != 200 {
 		tracing::warn!(status, "update download rejected");
-		return Err(stencil_i18n::tr!("core.update.the_update_s_download_answered_status", status = stencil_i18n::Arg::display(&status)));
+		return Err(stencil_i18n::tr!(
+			"core.update.the_update_s_download_answered_status",
+			status = stencil_i18n::Arg::display(&status)
+		));
 	}
 	let mut reader = response.body_mut().with_config().limit(size + 1).reader();
 	let mut out = File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -1527,9 +1622,12 @@ pub(crate) fn download(
 	let mut reported = Instant::now();
 	progress(0, size);
 	loop {
-		let n = reader
-			.read(&mut buf)
-			.map_err(|e| stencil_i18n::tr!("core.update.the_update_s_download_broke_off_e", e = stencil_i18n::Arg::display(&e)))?;
+		let n = reader.read(&mut buf).map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.the_update_s_download_broke_off_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 		if n == 0 {
 			break;
 		}
@@ -1547,7 +1645,10 @@ pub(crate) fn download(
 	progress(received, size);
 	if received != size || hex::encode(&hasher.finalize()) != sha256 {
 		tracing::warn!(bytes = received, "update checksum verification failed");
-		return Err(stencil_i18n::tr!("core.update_recovery.the_downloaded_update_doesn_t_match_its_checksum").into_owned());
+		return Err(
+			stencil_i18n::tr!("core.update_recovery.the_downloaded_update_doesn_t_match_its_checksum")
+				.into_owned(),
+		);
 	}
 	tracing::info!(bytes = received, "update download verified");
 	Ok(())
@@ -1620,7 +1721,9 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 		return Ok(None);
 	};
 	swap(&pairs, now())?;
-	let stamp = Stamp::of(&install.exe).ok_or_else(|| stencil_i18n::tr!("core.update.the_installed_executable_can_t_be_read").into_owned())?;
+	let stamp = Stamp::of(&install.exe).ok_or_else(|| {
+		stencil_i18n::tr!("core.update.the_installed_executable_can_t_be_read").into_owned()
+	})?;
 	shared.ready = None;
 	shared.installed = Some(Installed { release: release.clone(), stamp });
 	store.prune(None);
@@ -1653,8 +1756,13 @@ pub fn install_newest(
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install_newest").entered();
-	let offer = latest(base, token, target(), crate::commit())?
-		.ok_or_else(|| stencil_i18n::tr!("core.update.base_has_no_tern_build_for_value2", base = base, value2 = stencil_i18n::Arg::display(&(target()))))?;
+	let offer = latest(base, token, target(), crate::commit())?.ok_or_else(|| {
+		stencil_i18n::tr!(
+			"core.update.base_has_no_tern_build_for_value2",
+			base = base,
+			value2 = stencil_i18n::Arg::display(&(target()))
+		)
+	})?;
 	if Some(offer.release.commit.as_str()) == crate::commit() {
 		return Ok(None);
 	}
@@ -1806,11 +1914,18 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 	// quits next, and the new Tern, its shells and a daemon it starts would
 	// lose Tern's privacy permissions with it.
 	#[cfg(target_os = "macos")]
-	stencil_os::responsibility::disclaim(&mut command)
-		.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_start_tern_again_e", e = stencil_i18n::Arg::display(&e)))?;
-	command
-		.spawn()
-		.map_err(|e| stencil_i18n::tr!("core.update.couldn_t_start_tern_again_e", e = stencil_i18n::Arg::display(&e)))?;
+	stencil_os::responsibility::disclaim(&mut command).map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.couldn_t_start_tern_again_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
+	command.spawn().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.update.couldn_t_start_tern_again_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	RELAUNCHED.store(true, Ordering::Relaxed);
 	Ok(())
 }

@@ -51,7 +51,11 @@ pub struct Act {
 
 impl Act {
 	/// An action labelled `label`, toned `tone`, running `run`.
-	pub fn new(label: impl Into<std::borrow::Cow<'static, str>>, tone: &'static str, run: impl Fn(&mut Tern) + 'static) -> Self {
+	pub fn new(
+		label: impl Into<std::borrow::Cow<'static, str>>,
+		tone: &'static str,
+		run: impl Fn(&mut Tern) + 'static,
+	) -> Self {
 		Self { label: label.into(), tone, run: Rc::new(run) }
 	}
 }

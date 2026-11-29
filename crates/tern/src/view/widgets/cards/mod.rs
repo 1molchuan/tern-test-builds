@@ -634,7 +634,11 @@ fn card_row(ui: &mut Ui<Tern>, sec: NodeId, owner: (&str, &str), row: &CardRow, 
 		.root;
 		if !acts {
 			ui.set_attr(b, "disabled", true);
-			ui.set_attr(b, "title", tr!("widgets.cards.update_tern_on_this_widget_s_host_to_use_its_buttons"));
+			ui.set_attr(
+				b,
+				"title",
+				tr!("widgets.cards.update_tern_on_this_widget_s_host_to_use_its_buttons"),
+			);
 			continue;
 		}
 		let (plugin, widget, row, act) =

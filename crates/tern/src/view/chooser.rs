@@ -62,7 +62,12 @@ impl Entry {
 			format!("{name}  {keys}")
 		};
 		let words = std::iter::once(command.label())
-			.chain(command.keywords().iter().map(|&key| std::borrow::Cow::Borrowed(key)))
+			.chain(
+				command
+					.keywords()
+					.iter()
+					.map(|&key| std::borrow::Cow::Borrowed(key)),
+			)
 			.collect::<Vec<_>>()
 			.join(" ");
 		Self {

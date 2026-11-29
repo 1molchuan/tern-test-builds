@@ -4,8 +4,8 @@
 //!   or solid) and the density (islands or compact). Arrowing previews the
 //!   highlighted option across the whole window, ↵ (or a click) keeps it, Esc
 //!   or a press outside restores what was there.
-//! - **Change language**: follow the system or choose an available
-//!   interface language by its native name, English name or tag. ↵ applies it.
+//! - **Change language**: follow the system or choose an available interface
+//!   language by its native name, English name or tag. ↵ applies it.
 //! - **Go to directory** (⇧⌘G) and **Insert path** (⌥⌘P): one file browser
 //!   ([`crate::browse`]) with two entry points. It starts in the focused pane's
 //!   directory. With no query it lists the directory's children; typing
@@ -553,8 +553,10 @@ pub(super) fn locale_changed(app: &mut Tern) {
 		return;
 	};
 	*choices = language_choices().into();
-	app.ui.set_attr(app.picker.card, "aria-label", tr!("language.command").into_owned());
-	app.ui.set_attr(app.picker.input, "placeholder", tr!("language.search").into_owned());
+	app.ui
+		.set_attr(app.picker.card, "aria-label", tr!("language.command").into_owned());
+	app.ui
+		.set_attr(app.picker.input, "placeholder", tr!("language.search").into_owned());
 	language_legend(app);
 	render(app);
 	if chosen.is_some() || app.ui.input_value(app.picker.input).is_empty() {
@@ -616,7 +618,11 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 			(&["↵"], &tr!("stage.picker.new_tab")),
 			(&["⌘", "↵"], "split"),
 		]),
-		Browse::Insert => legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["⌫"], &tr!("stage.picker.hint_up")), (&["↵"], &tr!("stage.picker.hint_insert"))]),
+		Browse::Insert => legend(app, &[
+			(&["/"], &tr!("stage.picker.open_folder")),
+			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&["↵"], &tr!("stage.picker.hint_insert")),
+		]),
 		Browse::Pick => {},
 	}
 	enter_dir(app, None);
@@ -630,8 +636,18 @@ pub fn open_move(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
 		return;
 	};
-	open(app, Mode::MoveTo(pane), Icon::Split, &tr!("stage.picker.move_pane_to_tab"), &tr!("stage.picker.move_the_pane_to"));
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	open(
+		app,
+		Mode::MoveTo(pane),
+		Icon::Split,
+		&tr!("stage.picker.move_pane_to_tab"),
+		&tr!("stage.picker.move_the_pane_to"),
+	);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], &tr!("stage.picker.hint_move")),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 }
 
 /// Opens Move pane to session for the focused pane.
@@ -640,8 +656,18 @@ pub fn open_move_to_session(app: &mut Tern) {
 		return;
 	};
 	let mode = Mode::MoveToSession(pane);
-	open(app, mode, Icon::Layers, &tr!("stage.picker.move_pane_to_session"), &tr!("stage.picker.move_the_pane_to_a_new_tab"));
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	open(
+		app,
+		mode,
+		Icon::Layers,
+		&tr!("stage.picker.move_pane_to_session"),
+		&tr!("stage.picker.move_the_pane_to_a_new_tab"),
+	);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], &tr!("stage.picker.hint_move")),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 }
 
 /// Opens Move pane to window… (or Move tab to window…) for `moving`.
@@ -651,7 +677,11 @@ pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
 		Moving::Tab(_) => (tr!("stage.picker.move_tab_to_window"), tr!("stage.picker.move_tab_placeholder")),
 	};
 	open(app, Mode::MoveToWindow(moving), Icon::Monitor, &label, &placeholder);
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], &tr!("stage.picker.hint_move")),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 }
 
 /// Opens Switch host window… for remote host `host`.
@@ -665,19 +695,27 @@ pub fn open_host_windows(app: &mut Tern, host: HostId) {
 	let feed = match app.session.follow_host_windows(host) {
 		Ok(feed) => feed,
 		Err(why) => {
-			let title = tr!(
-				"stage.picker.couldn_t_list_the_windows_of",
-				name = AsRef::<str>::as_ref(&name),
-			);
+			let title =
+				tr!("stage.picker.couldn_t_list_the_windows_of", name = AsRef::<str>::as_ref(&name),);
 			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, why);
 			return;
 		},
 	};
 	let label = tr!("stage.picker.windows_of", name = AsRef::<str>::as_ref(&name));
-	open(app, Mode::HostWindows(host), Icon::Monitor, &label, &tr!("stage.picker.show_the_host_s_window"));
+	open(
+		app,
+		Mode::HostWindows(host),
+		Icon::Monitor,
+		&label,
+		&tr!("stage.picker.show_the_host_s_window"),
+	);
 	app.picker.windows = Some(HostWindows { feed, summary: None });
 	app.picker.walking = true;
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], "show"), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], "show"),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 	render(app);
 }
 
@@ -686,16 +724,36 @@ pub fn open_pip_over(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
 		return;
 	};
-	open(app, Mode::PipOver(pane), Icon::Pip, &tr!("stage.picker.picture_in_picture_over"), &tr!("stage.picker.float_the_block_over"));
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], "float"), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	open(
+		app,
+		Mode::PipOver(pane),
+		Icon::Pip,
+		&tr!("stage.picker.picture_in_picture_over"),
+		&tr!("stage.picker.float_the_block_over"),
+	);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], "float"),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 }
 
 /// Opens Send selection to agent for `snippet`: the session's agent blocks
 /// ([`super::file::send::targets`]), the most recent highlighted.
 pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
 	let mode = Mode::SendTo(Rc::new(snippet));
-	open(app, mode, Icon::Send, &tr!("stage.picker.send_selection_to_agent"), &tr!("stage.picker.send_the_selection_to"));
-	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_send")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+	open(
+		app,
+		mode,
+		Icon::Send,
+		&tr!("stage.picker.send_selection_to_agent"),
+		&tr!("stage.picker.send_the_selection_to"),
+	);
+	legend(app, &[
+		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+		(&["↵"], &tr!("stage.picker.hint_send")),
+		(&["esc"], &tr!("stage.picker.hint_cancel")),
+	]);
 }
 
 /// Asks a plugin's question over the focused pane; `reply` takes the answer
@@ -724,7 +782,11 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 			app.ui.select_input(input);
 			legend(app, &[(&["↵"], &action), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 		},
-		None => legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &action), (&["esc"], &tr!("stage.picker.hint_cancel"))]),
+		None => legend(app, &[
+			(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
+			(&["↵"], &action),
+			(&["esc"], &tr!("stage.picker.hint_cancel")),
+		]),
 	}
 	app.ui.add_class(root, "anchored");
 	if !app
@@ -781,9 +843,17 @@ pub fn pick_path(
 	match &saving {
 		Some(name) => {
 			app.ui.set_input_value(input, name);
-			legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["↵"], &tr!("stage.picker.hint_save")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
+			legend(app, &[
+				(&["/"], &tr!("stage.picker.open_folder")),
+				(&["↵"], &tr!("stage.picker.hint_save")),
+				(&["esc"], &tr!("stage.picker.hint_cancel")),
+			]);
 		},
-		None => legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["⌫"], &tr!("stage.picker.hint_up")), (&["↵"], &tr!("stage.picker.hint_open"))]),
+		None => legend(app, &[
+			(&["/"], &tr!("stage.picker.open_folder")),
+			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&["↵"], &tr!("stage.picker.hint_open")),
+		]),
 	}
 	enter_dir(app, None);
 	if saving.is_some() {
@@ -1371,19 +1441,15 @@ fn save_row(host: &str, ask: &PathPick, exts: &[String], dir: &Path, typed: &str
 	let name = save_name(typed, exts)?;
 	let replacing = ask.replace.as_deref() == Some(dir.join(&name).as_path());
 	let (label, sub) = if replacing {
-		(tr!(
-			"stage.picker.replace",
-			name = AsRef::<str>::as_ref(&name),
-		), tr!("stage.picker.it_already_exists_replaces_it").into_owned())
+		(
+			tr!("stage.picker.replace", name = AsRef::<str>::as_ref(&name),),
+			tr!("stage.picker.it_already_exists_replaces_it").into_owned(),
+		)
 	} else {
-		(tr!(
-			"stage.picker.save_file",
-			name = &name,
-		), tr!(
-			"stage.picker.save_location",
-			host = host,
-			path = display_path(dir),
-		))
+		(
+			tr!("stage.picker.save_file", name = &name,),
+			tr!("stage.picker.save_location", host = host, path = display_path(dir),),
+		)
 	};
 	Some(Row {
 		pick: Pick::Save,
@@ -1469,12 +1535,12 @@ fn style_rows(current: Style, query: &str) -> Vec<Row> {
 	let layouts = Layout::ALL
 		.into_iter()
 		.map(|l| (StyleOption::Layout(l), tr!("stage.picker.layout_group"), l.label(), Icon::Layers));
-	let materials = Material::ALL
-		.into_iter()
-		.map(|m| (StyleOption::Material(m), tr!("stage.picker.material_group"), m.label(), Icon::Sparkle));
-	let densities = Density::ALL
-		.into_iter()
-		.map(|d| (StyleOption::Density(d), tr!("stage.picker.density_group"), d.label(), Icon::Split));
+	let materials = Material::ALL.into_iter().map(|m| {
+		(StyleOption::Material(m), tr!("stage.picker.material_group"), m.label(), Icon::Sparkle)
+	});
+	let densities = Density::ALL.into_iter().map(|d| {
+		(StyleOption::Density(d), tr!("stage.picker.density_group"), d.label(), Icon::Split)
+	});
 	layouts
 		.chain(materials)
 		.chain(densities)
@@ -1529,7 +1595,9 @@ pub(super) fn language_choices() -> Vec<SelectOption<LanguagePref>> {
 	let system = LanguagePref::Auto.resolve(&system_locales(), &locales);
 	let name = system.native_name().unwrap_or_else(|| system.tag());
 	let system = SelectOption::new(LanguagePref::Auto, tr!("language.system", name = name));
-	std::iter::once(system).chain(locales.into_iter().map(fixed_language_choice)).collect()
+	std::iter::once(system)
+		.chain(locales.into_iter().map(fixed_language_choice))
+		.collect()
 }
 
 /// A fixed language named in its own language, with an English name and tag.
@@ -1557,24 +1625,31 @@ fn language_rows(
 				fuzzy(query, sub)?;
 			}
 			Some(Row {
-				pick: Pick::Language(choice.value.clone()),
+				pick:  Pick::Language(choice.value.clone()),
 				group: Cow::Borrowed(""),
-				icon: if choice.value == LanguagePref::Auto { Icon::Laptop } else { Icon::Globe },
-				dim: String::new(),
+				icon:  if choice.value == LanguagePref::Auto {
+					Icon::Laptop
+				} else {
+					Icon::Globe
+				},
+				dim:   String::new(),
 				label: choice.label.clone(),
-				hits: hits.unwrap_or_default(),
-				sub: sub.to_owned(),
+				hits:  hits.unwrap_or_default(),
+				sub:   sub.to_owned(),
 				check: &choice.value == current,
-				deck: None,
+				deck:  None,
 			})
 		})
 		.collect();
-	// An exact name or tag beats a fuzzy match, including the resolved system label.
+	// An exact name or tag beats a fuzzy match, including the resolved system
+	// label.
 	if let Some(index) = rows.iter().position(|row| match &row.pick {
 		Pick::Language(LanguagePref::Fixed(locale)) => {
 			locale.tag().eq_ignore_ascii_case(query)
 				|| row.label.eq_ignore_ascii_case(query)
-				|| locale.english_name().is_some_and(|name| name.eq_ignore_ascii_case(query))
+				|| locale
+					.english_name()
+					.is_some_and(|name| name.eq_ignore_ascii_case(query))
 		},
 		_ => false,
 	}) {
@@ -1687,7 +1762,11 @@ fn agent_rows(app: &Tern, query: &str) -> Vec<Row> {
 			let sub = s.place(pane).label;
 			Some(Row {
 				pick: Pick::Block(id),
-				group: if i == 0 { tr!("stage.picker.used_last") } else { tr!("stage.picker.other_agents") },
+				group: if i == 0 {
+					tr!("stage.picker.used_last")
+				} else {
+					tr!("stage.picker.other_agents")
+				},
 				icon: pane.icon(),
 				dim: String::new(),
 				label,
@@ -1872,10 +1951,19 @@ fn host_window_rows(app: &Tern, host: HostId, query: &str) -> Vec<Row> {
 			if !named.is_empty() {
 				sub.push(named.join(", "));
 			}
-			sub.push(if open { tr!("stage.picker.window_open").into_owned() } else { tr!("stage.picker.no_window_open").into_owned() });
+			sub.push(if open {
+				tr!("stage.picker.window_open").into_owned()
+			} else {
+				tr!("stage.picker.no_window_open").into_owned()
+			});
 			let pick = Pick::HostWindow(key.to_owned());
-			let mut row =
-				window_row(pick, tr!("stage.picker.windows"), windows::name(key), sub.join(" · "), query)?;
+			let mut row = window_row(
+				pick,
+				tr!("stage.picker.windows"),
+				windows::name(key),
+				sub.join(" · "),
+				query,
+			)?;
 			row.check = key == shown;
 			Some(row)
 		})

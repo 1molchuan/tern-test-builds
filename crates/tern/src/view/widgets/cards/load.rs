@@ -23,9 +23,9 @@
 //! bar takes anyway; the card samples nothing itself. Where the OS keeps no
 //! load average (Windows) it says so.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::{Tasks, Vitals};
 use stencil_tern_icons::Icon;
@@ -190,26 +190,41 @@ const fn level(share: f64) -> Option<&'static str> {
 fn verdict(load: f64, cores: usize) -> (std::borrow::Cow<'static, str>, String) {
 	let share = load / cores as f64;
 	if share < 0.25 {
-		(tr!("widgets.cards_load.light"), tr!(
-			"widgets.cards_load.most_of_the_cores_sit_idle",
-			cores = stencil_i18n::Arg::display(&cores),
-		))
+		(
+			tr!("widgets.cards_load.light"),
+			tr!(
+				"widgets.cards_load.most_of_the_cores_sit_idle",
+				cores = stencil_i18n::Arg::display(&cores),
+			),
+		)
 	} else if share < WARN {
 		let busy = (load.round() as usize).max(1);
-		(tr!("widgets.cards_load.comfortable"), tr!(
-			"widgets.cards_load.work_for_about_of_cores_with_room_to_spare",
-			busy = stencil_i18n::Arg::display(&busy),
-			cores = stencil_i18n::Arg::display(&cores),
-		))
+		(
+			tr!("widgets.cards_load.comfortable"),
+			tr!(
+				"widgets.cards_load.work_for_about_of_cores_with_room_to_spare",
+				busy = stencil_i18n::Arg::display(&busy),
+				cores = stencil_i18n::Arg::display(&cores),
+			),
+		)
 	} else if share < BAD {
-		(tr!("widgets.cards_load.busy"), tr!("widgets.cards_load.work_for_nearly_every_core_little_headroom_left").into_owned())
+		(
+			tr!("widgets.cards_load.busy"),
+			tr!("widgets.cards_load.work_for_nearly_every_core_little_headroom_left").into_owned(),
+		)
 	} else if share < 1.5 {
-		(tr!("widgets.cards_load.saturated"), tr!("widgets.cards_load.more_work_than_cores_some_of_it_waits_its_turn").into_owned())
+		(
+			tr!("widgets.cards_load.saturated"),
+			tr!("widgets.cards_load.more_work_than_cores_some_of_it_waits_its_turn").into_owned(),
+		)
 	} else {
-		(tr!("widgets.cards_load.overloaded"), tr!(
-			"widgets.cards_load.the_work_the_cores_can_run_everything_slows_down",
-			share = format!("{:.1}", share),
-		))
+		(
+			tr!("widgets.cards_load.overloaded"),
+			tr!(
+				"widgets.cards_load.the_work_the_cores_can_run_everything_slows_down",
+				share = format!("{:.1}", share),
+			),
+		)
 	}
 }
 
@@ -443,10 +458,10 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shape: Shape) -> Mounted {
 		</div>
 	);
 	let every = super::super::feeds::EVERY.as_secs();
-	ui.set_text(f.every, &tr!(
-		"widgets.cards_load.sampled_every_s",
-		every = stencil_i18n::Arg::display(&every),
-	));
+	ui.set_text(
+		f.every,
+		&tr!("widgets.cards_load.sampled_every_s", every = stencil_i18n::Arg::display(&every),),
+	);
 	ui.on(f.open, EventKind::Click, |app: &mut Tern, ev| {
 		ev.stop();
 		super::close(app);
@@ -525,10 +540,10 @@ fn fill(ui: &mut Ui<Tern>, meta: NodeId, p: &Parts, r: &Ready, trend: Trend) {
 			value2 = stencil_i18n::Arg::display(&(figure(fifteen))),
 		),
 	);
-	ui.set_text(p.cap, &tr!(
-		"widgets.cards_load.of_capacity",
-		value = format!("{:.0}", share(one) * 100.0),
-	));
+	ui.set_text(
+		p.cap,
+		&tr!("widgets.cards_load.of_capacity", value = format!("{:.0}", share(one) * 100.0),),
+	);
 	let (word, sentence) = verdict(one, r.cores);
 	ui.set_text(p.say_w, &word);
 	ui.set_text(p.say_t, &sentence);
@@ -546,10 +561,10 @@ fn fill(ui: &mut Ui<Tern>, meta: NodeId, p: &Parts, r: &Ready, trend: Trend) {
 		.set(Property::Top, Length::Px(label as f32));
 	set_level(ui, p.graph, level(share(one)));
 
-	ui.set_text(p.fills_at, &tr!(
-		"widgets.cards_load.full_at",
-		value = stencil_i18n::Arg::display(&r.cores),
-	));
+	ui.set_text(
+		p.fills_at,
+		&tr!("widgets.cards_load.full_at", value = stencil_i18n::Arg::display(&r.cores),),
+	);
 	for (&(col, num, bar, pct), load) in p.avgs.iter().zip(r.load) {
 		let s = share(load);
 		ui.set_text(num, &figure(load));

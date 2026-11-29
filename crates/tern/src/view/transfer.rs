@@ -274,10 +274,8 @@ pub fn upload(
 	let client = match upload::client(app, host, "upload") {
 		Ok(client) => client,
 		Err(why) => {
-			let what = tr!(
-				"stage.transfer.couldn_t_upload_files_to",
-				name = AsRef::<str>::as_ref(&name),
-			);
+			let what =
+				tr!("stage.transfer.couldn_t_upload_files_to", name = AsRef::<str>::as_ref(&name),);
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
 			refuse(reply, &why);
 			return;
@@ -289,10 +287,12 @@ pub fn upload(
 		what_names = stencil_i18n::Arg::display(&(what(&names))),
 		name = AsRef::<str>::as_ref(&name),
 	);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
-		"stage.transfer.uploading",
-		label = AsRef::<str>::as_ref(&label),
-	), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("stage.transfer.uploading", label = AsRef::<str>::as_ref(&label),),
+		"",
+	);
 	let job = add(app, label, name, reply, None);
 	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
@@ -332,10 +332,8 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 	let name = upload::host_name(app, host);
 	let Some(client) = app.session.files_client(host) else {
 		let why = tr!("stage.transfer.isn_t_connected", name = AsRef::<str>::as_ref(&name));
-		let what = tr!(
-			"stage.transfer.couldn_t_download_files_from",
-			name = AsRef::<str>::as_ref(&name),
-		);
+		let what =
+			tr!("stage.transfer.couldn_t_download_files_from", name = AsRef::<str>::as_ref(&name),);
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
 		refuse(reply, &why);
 		return;
@@ -346,10 +344,12 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		what_names = stencil_i18n::Arg::display(&(what(&names))),
 		name = AsRef::<str>::as_ref(&name),
 	);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
-		"stage.transfer.downloading",
-		label = AsRef::<str>::as_ref(&label),
-	), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("stage.transfer.downloading", label = AsRef::<str>::as_ref(&label),),
+		"",
+	);
 	let fetch = Fetch {
 		host,
 		queue: VecDeque::new(),
@@ -408,11 +408,17 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 		shown_at: 0.0,
 		open:     true,
 	};
-	let job = add(app, tr!(
-		"stage.transfer.from_2",
-		name = AsRef::<str>::as_ref(&name),
-		host = AsRef::<str>::as_ref(&host),
-	), host, None, Some(fetch));
+	let job = add(
+		app,
+		tr!(
+			"stage.transfer.from_2",
+			name = AsRef::<str>::as_ref(&name),
+			host = AsRef::<str>::as_ref(&host),
+		),
+		host,
+		None,
+		Some(fetch),
+	);
 	let Some(to) = to else {
 		failed(app, job, Failure::new(&name, tr!("stage.transfer.cache_missing")));
 		return;
@@ -508,10 +514,11 @@ pub fn poll(app: &mut Tern) {
 					.first()
 					.and_then(|p| Path::new(p).parent())
 					.map_or_default(|p| p.to_string_lossy().into_owned());
-				stencil_kit::toast(&mut app.ui, &tr!(
-					"stage.transfer.uploaded",
-					j_label = j.label.as_str(),
-				), &into);
+				stencil_kit::toast(
+					&mut app.ui,
+					&tr!("stage.transfer.uploaded", j_label = j.label.as_str(),),
+					&into,
+				);
 				if let Some(reply) = j.reply.as_mut() {
 					reply.send(&Reply::Transferred { paths });
 				}

@@ -403,7 +403,8 @@ pub(super) fn open_fk(
 		.map(|(t, _)| {
 			let o = SelectOption::new(t.clone(), t.clone());
 			if *t == first {
-				o.detail(tr!("sqlite.dialogs_select_items.this_table")).icon(Icon::Grid)
+				o.detail(tr!("sqlite.dialogs_select_items.this_table"))
+					.icon(Icon::Grid)
 			} else {
 				o.icon(Icon::Grid)
 			}
@@ -460,7 +461,10 @@ pub(super) fn open_fk(
 /// Column choices of `table` among `tables`: the primary key (no column),
 /// then its columns.
 fn column_options(tables: &[(String, Vec<String>)], table: &str) -> Vec<SelectOption<String>> {
-	let mut out = vec![SelectOption::new(String::new(), tr!("sqlite.dialogs_select_items.primary_key")).detail("default")];
+	let mut out = vec![
+		SelectOption::new(String::new(), tr!("sqlite.dialogs_select_items.primary_key"))
+			.detail("default"),
+	];
 	if let Some((_, columns)) = tables.iter().find(|(t, _)| t == table) {
 		out.extend(
 			columns

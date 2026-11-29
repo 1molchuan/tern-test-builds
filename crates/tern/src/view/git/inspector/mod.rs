@@ -14,10 +14,10 @@
 
 mod detail;
 
-use stencil_i18n::tr;
 use std::{fmt, rc::Rc};
 
 use stencil_git::{model::WorktreeKind, repo::Selection, repos::Place};
+use stencil_i18n::tr;
 use stencil_kit::Chip;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};

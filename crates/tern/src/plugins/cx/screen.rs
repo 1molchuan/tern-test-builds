@@ -24,14 +24,20 @@ fn pane(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		_ => None,
 	};
 	id.filter(|id| app.session.pane(*id).is_some_and(|p| p.screen().is_some()))
-		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_screen.screen_pane_not_found").into_owned()))
+		.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_screen.screen_pane_not_found").into_owned(),
+			)
+		})
 }
 
 fn control(how: Option<&str>) -> mlua::Result<bool> {
 	match how.unwrap_or("view") {
 		"view" => Ok(false),
 		"control" => Ok(true),
-		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_screen.how_must_be_view_or_control").into_owned())),
+		_ => Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_screen.how_must_be_view_or_control").into_owned(),
+		)),
 	}
 }
 
@@ -77,7 +83,10 @@ impl UserData for ScreenCx<'_> {
 			#[cfg(not(desktop))]
 			{
 				let _ = (lua, cx);
-				Err::<mlua::AnyUserData, _>(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_screen.display_discovery_unavailable").into_owned()))
+				Err::<mlua::AnyUserData, _>(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_screen.display_discovery_unavailable")
+						.into_owned(),
+				))
 			}
 		});
 		methods.add_method("share", |_, cx, (display, opts): (Option<String>, Option<Table>)| {

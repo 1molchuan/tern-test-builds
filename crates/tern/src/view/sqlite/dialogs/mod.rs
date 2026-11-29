@@ -188,9 +188,21 @@ fn put(app: &mut Tern, id: u64, open: Open) {
 		return;
 	};
 	let sheet = match &open {
-		Open::Csv(_) => Some((tr!("sqlite.dialogs.import_csv"), tr!("sqlite.dialogs.a_table_from_csv_files"), tr!("sqlite.dialogs.import"))),
-		Open::Data(_) => Some((tr!("sqlite.dialogs.export_data"), tr!("sqlite.dialogs.csv_or_json_tables_and_views"), tr!("sqlite.dialogs.export_2"))),
-		Open::Sql(_) => Some((tr!("sqlite.dialogs.export_sql"), tr!("sqlite.dialogs.the_database_as_sql_statements"), tr!("sqlite.dialogs.export_2"))),
+		Open::Csv(_) => Some((
+			tr!("sqlite.dialogs.import_csv"),
+			tr!("sqlite.dialogs.a_table_from_csv_files"),
+			tr!("sqlite.dialogs.import"),
+		)),
+		Open::Data(_) => Some((
+			tr!("sqlite.dialogs.export_data"),
+			tr!("sqlite.dialogs.csv_or_json_tables_and_views"),
+			tr!("sqlite.dialogs.export_2"),
+		)),
+		Open::Sql(_) => Some((
+			tr!("sqlite.dialogs.export_sql"),
+			tr!("sqlite.dialogs.the_database_as_sql_statements"),
+			tr!("sqlite.dialogs.export_2"),
+		)),
 		Open::Table(_) | Open::Index(_) | Open::Record(_) => None,
 	};
 	let handle = open.handle();
@@ -608,7 +620,10 @@ pub fn dropped(app: &mut Tern, id: u64, files: Vec<PathBuf>) {
 		message:  if n == 1 {
 			tr!("sqlite.dialogs.what_should_happen_with_the_dropped_file").into_owned()
 		} else {
-			tr!("sqlite.dialogs.what_should_happen_with_the_n_dropped", n = stencil_i18n::Arg::display(&n))
+			tr!(
+				"sqlite.dialogs.what_should_happen_with_the_n_dropped",
+				n = stencil_i18n::Arg::display(&n)
+			)
 		},
 		detail:   Some(tr!("sqlite.dialogs.only_import_takes_more_than_one_file").into_owned()),
 		buttons:  ["Import CSV file(s)…", "Open Database or Project", "Attach Database…", "Cancel"]
@@ -777,7 +792,8 @@ fn deliver(
 		return result;
 	};
 	let Some(session) = app.stage.sqlite(id).and_then(|v| v.hosted.clone()) else {
-		return result.and_then(|_| Err(Some(tr!("sqlite.dialogs.the_database_closed").into_owned())));
+		return result
+			.and_then(|_| Err(Some(tr!("sqlite.dialogs.the_database_closed").into_owned())));
 	};
 	let bytes = session.take_download(transfer);
 	let rows = result?;
@@ -1036,7 +1052,12 @@ pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		MenuItem::submenu(tr!("sqlite.dialogs.import"), vec![
 			chord_item(app, id, &tr!("sqlite.dialogs.database_from_sql_file"), Chord::ImportSql),
 			chord_item(app, id, &tr!("sqlite.dialogs.table_from_csv_file"), Chord::ImportCsv),
-			chord_item(app, id, &tr!("sqlite.dialogs.table_from_csv_data_in_clipboard"), Chord::ImportCsvClipboard),
+			chord_item(
+				app,
+				id,
+				&tr!("sqlite.dialogs.table_from_csv_data_in_clipboard"),
+				Chord::ImportCsvClipboard,
+			),
 		]),
 		MenuItem::submenu(tr!("sqlite.dialogs.export"), vec![
 			chord_item(app, id, &tr!("sqlite.dialogs.database_to_sql_file"), Chord::ExportSql),
@@ -1250,7 +1271,12 @@ impl Script {
 				.browsables()
 				.into_iter()
 				.find(|o| o.to_string() == name)
-				.ok_or_else(|| failed(tr!("sqlite.dialogs.no_table_or_view_is_called_name", name = format!("{:?}", name))))
+				.ok_or_else(|| {
+					failed(tr!(
+						"sqlite.dialogs.no_table_or_view_is_called_name",
+						name = format!("{:?}", name)
+					))
+				})
 		};
 		match self {
 			Self::CreateTable => edit_table::open(app, id, None),
@@ -1276,7 +1302,12 @@ impl Script {
 							.contains_key(name)
 							.then(|| ObjectId::new(s.clone(), name.clone()))
 					})
-					.ok_or_else(|| failed(tr!("sqlite.dialogs.no_index_is_called_name", name = format!("{:?}", name))))?;
+					.ok_or_else(|| {
+						failed(tr!(
+							"sqlite.dialogs.no_index_is_called_name",
+							name = format!("{:?}", name)
+						))
+					})?;
 				edit_index::open(app, id, Some(found), None);
 			},
 			Self::AddRecord(name) => {
@@ -1342,7 +1373,8 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::handle);
-				let handle = handle.ok_or_else(|| failed(tr!("sqlite.dialogs.no_dialog_is_open").into_owned()))?;
+				let handle = handle
+					.ok_or_else(|| failed(tr!("sqlite.dialogs.no_dialog_is_open").into_owned()))?;
 				handle.close(&mut app.ui);
 				cancelled(app, id);
 			},
@@ -1372,9 +1404,13 @@ impl Script {
 /// `n` (from 1) as an index into `rows` for world commands.
 #[cfg(native)]
 fn row(n: NonZero<usize>, rows: usize) -> Result<usize, String> {
-	(n.get() <= rows)
-		.then(|| n.get() - 1)
-		.ok_or_else(|| tr!("sqlite.dialogs.row_n_isn_t_there_1_rows", n = stencil_i18n::Arg::display(&n), rows = stencil_i18n::Arg::display(&(rows))))
+	(n.get() <= rows).then(|| n.get() - 1).ok_or_else(|| {
+		tr!(
+			"sqlite.dialogs.row_n_isn_t_there_1_rows",
+			n = stencil_i18n::Arg::display(&n),
+			rows = stencil_i18n::Arg::display(&(rows))
+		)
+	})
 }
 
 /// The pane's block, for dialogs that read the block (its project).

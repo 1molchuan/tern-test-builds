@@ -519,7 +519,8 @@ impl Session {
 					n = stencil_i18n::Arg::display(&n),
 				)
 			},
-			sub:   stencil_i18n::tr!("cli.session_pip.another_window_left_them_in_no_tab").into_owned(),
+			sub:   stencil_i18n::tr!("cli.session_pip.another_window_left_them_in_no_tab")
+				.into_owned(),
 			pane:  None,
 		});
 	}

@@ -125,7 +125,10 @@ impl Reader {
 	/// [`Error::Unreadable`] when the report had no call graph.
 	pub(super) fn finish(mut self) -> Result<Profile, Error> {
 		if self.part == Part::Header {
-			return Err(Error::Unreadable(stencil_i18n::tr!("cli.profiling_sample.the_sample_report_has_no_call_graph").into_owned()));
+			return Err(Error::Unreadable(
+				stencil_i18n::tr!("cli.profiling_sample.the_sample_report_has_no_call_graph")
+					.into_owned(),
+			));
 		}
 		close(&mut self.builder, &mut self.open, &mut self.calls, self.thread, 0);
 		Ok(self.builder.finish())

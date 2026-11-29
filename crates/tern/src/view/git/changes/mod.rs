@@ -37,12 +37,12 @@ mod sheets;
 mod swipe;
 pub(super) mod wip;
 
-use stencil_i18n::tr;
 use stencil_git::{
 	ops::Op,
 	repo::Selection,
 	repos::{Opening, Place},
 };
+use stencil_i18n::tr;
 use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ui};
@@ -210,7 +210,13 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	if let Some((root, view)) = next {
 		// No branch tag: the pane is narrow, and the Refs tab and the
 		// block's toolbar name the branch.
-		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, &tr!("git.changes_mod.working_tree"), "");
+		let acts = inspector::eyebrow(
+			&mut app.ui,
+			head,
+			Icon::Diff,
+			&tr!("git.changes_mod.working_tree"),
+			"",
+		);
 		mount_view(app, Sheet::Changes, acts, root, view);
 	}
 	offset.restore(&mut app.ui);

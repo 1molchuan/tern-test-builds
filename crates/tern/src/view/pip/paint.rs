@@ -2,6 +2,7 @@
 //! put at rest.
 
 use stencil_i18n::tr;
+
 use super::*;
 
 /// Mounts the drag guides and the stash tabs' host into the stage, and the

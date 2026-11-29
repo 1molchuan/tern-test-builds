@@ -14,7 +14,6 @@
 //! when saving now would write something other than the file holds (DB4S
 //! "Do you want to save the changes made to the project file?").
 
-use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_db::sqlite::{
@@ -22,6 +21,7 @@ use stencil_db::sqlite::{
 	project::{self as sqbpro, Project},
 };
 use stencil_editor::Load;
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
@@ -208,7 +208,10 @@ fn filters() -> Vec<FileFilter> {
 			name:       tr!("sqlite.project.sqlite_project_files_sqbpro").into_owned(),
 			extensions: vec![PROJECT_EXTENSION.to_owned()],
 		},
-		FileFilter { name: tr!("sqlite.project.all_files").into_owned(), extensions: vec![String::from("*")] },
+		FileFilter {
+			name:       tr!("sqlite.project.all_files").into_owned(),
+			extensions: vec![String::from("*")],
+		},
 	]
 }
 
@@ -286,7 +289,12 @@ pub fn ask_save_as(app: &mut Tern, id: u64, close: bool) {
 		dir,
 		title: tr!("sqlite.project.save_project").into_owned(),
 		kind: PathKind::Save {
-			name: name.unwrap_or_else(|| tr!("sqlite.project.project_project_extension", PROJECT_EXTENSION = stencil_i18n::Arg::display(&(PROJECT_EXTENSION)))),
+			name: name.unwrap_or_else(|| {
+				tr!(
+					"sqlite.project.project_project_extension",
+					PROJECT_EXTENSION = stencil_i18n::Arg::display(&(PROJECT_EXTENSION))
+				)
+			}),
 			exts: vec![PROJECT_EXTENSION.to_owned()],
 		},
 		button: Some(tr!("sqlite.project.save").into_owned()),
@@ -442,9 +450,18 @@ pub fn ask_close(
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("sqlite.project.save_the_project").into_owned()),
-		message:  tr!("sqlite.project.do_you_want_to_save_the_changes", name = stencil_i18n::Arg::display(&(name))),
-		detail:   Some(tr!("sqlite.project.its_browse_settings_sql_tabs_layout_pragmas").into_owned()),
-		buttons:  vec![tr!("sqlite.project.save").into_owned(), tr!("sqlite.project.don_t_save").into_owned(), tr!("sqlite.project.cancel").into_owned()],
+		message:  tr!(
+			"sqlite.project.do_you_want_to_save_the_changes",
+			name = stencil_i18n::Arg::display(&(name))
+		),
+		detail:   Some(
+			tr!("sqlite.project.its_browse_settings_sql_tabs_layout_pragmas").into_owned(),
+		),
+		buttons:  vec![
+			tr!("sqlite.project.save").into_owned(),
+			tr!("sqlite.project.don_t_save").into_owned(),
+			tr!("sqlite.project.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
@@ -486,12 +503,24 @@ pub fn project_menu(app: &Tern, id: u64) -> MenuItem<Tern> {
 		.and_then(Pane::sqlite)
 		.is_some_and(|b| b.project_file.is_some());
 	let mut items = vec![
-		row(Chord::OpenProject, &tr!("sqlite.project.open_project_2"), Some(Icon::FolderOpen), true, id),
+		row(
+			Chord::OpenProject,
+			&tr!("sqlite.project.open_project_2"),
+			Some(Icon::FolderOpen),
+			true,
+			id,
+		),
 		row(Chord::SaveProject, &tr!("sqlite.project.save_project"), Some(Icon::Save), file, id),
 		row(Chord::SaveProjectAs, &tr!("sqlite.project.save_project_as"), None, file, id),
 		row(Chord::SaveAll, &tr!("sqlite.project.save_all"), None, file, id),
 		MenuItem::separator(),
-		row(Chord::CloseProject, &tr!("sqlite.project.close_project"), Some(Icon::X), has_project, id),
+		row(
+			Chord::CloseProject,
+			&tr!("sqlite.project.close_project"),
+			Some(Icon::X),
+			has_project,
+			id,
+		),
 	];
 	if let Some(path) = app
 		.session

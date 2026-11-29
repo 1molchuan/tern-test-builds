@@ -288,7 +288,8 @@ async fn open_cache() -> Option<Cache> {
 
 /// The response the browser's `fetch` gets for `url`, when it is a success.
 async fn fetch(url: &str) -> Result<Response, String> {
-	let window = web_sys::window().ok_or_else(|| stencil_i18n::tr!("cli.web_fonts.no_window").into_owned())?;
+	let window =
+		web_sys::window().ok_or_else(|| stencil_i18n::tr!("cli.web_fonts.no_window").into_owned())?;
 	let response: Response = JsFuture::from(window.fetch_with_str(url))
 		.await
 		.map_err(why)?

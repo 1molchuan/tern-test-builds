@@ -710,7 +710,10 @@ pub fn apply(app: &mut Tern) {
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
 			1 => String::new(),
-			n => stencil_i18n::tr!("core.keys.and_value1_more", value1 = stencil_i18n::Arg::display(&(n - 1))),
+			n => stencil_i18n::tr!(
+				"core.keys.and_value1_more",
+				value1 = stencil_i18n::Arg::display(&(n - 1))
+			),
 		};
 		stencil_kit::toast_level(
 			&mut app.ui,

@@ -35,7 +35,6 @@ pub mod script;
 #[cfg(native)]
 pub mod world;
 
-use stencil_i18n::tr;
 use std::cell::Ref;
 
 use serde_json::{Value, json};
@@ -50,6 +49,7 @@ use stencil_canvas::{
 		Options,
 	},
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
 use stencil_math::DVec2;
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
@@ -382,21 +382,35 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 			.iter()
 			.find(|l| l.1 == facts.look)
 			.map_or("clean", |l| l.0);
-		segment(ui, group, &tr!("blocks.canvas.look"), &look_options.map(|l| (l.0, l.2)), look, move |app, v| {
-			if let Some(&(_, look, _)) = looks().iter().find(|l| l.0 == v) {
-				CanvasView::run(app, key, Command::Look(look));
-			}
-		});
+		segment(
+			ui,
+			group,
+			&tr!("blocks.canvas.look"),
+			&look_options.map(|l| (l.0, l.2)),
+			look,
+			move |app, v| {
+				if let Some(&(_, look, _)) = looks().iter().find(|l| l.0 == v) {
+					CanvasView::run(app, key, Command::Look(look));
+				}
+			},
+		);
 		let paper_options = papers();
 		let paper = paper_options
 			.iter()
 			.find(|p| p.1 == facts.paper)
 			.map_or("dots", |p| p.0);
-		segment(ui, group, &tr!("blocks.canvas.paper"), &paper_options.map(|p| (p.0, p.2)), paper, move |app, v| {
-			if let Some(&(_, paper, _)) = papers().iter().find(|p| p.0 == v) {
-				CanvasView::run(app, key, Command::Paper(paper));
-			}
-		});
+		segment(
+			ui,
+			group,
+			&tr!("blocks.canvas.paper"),
+			&paper_options.map(|p| (p.0, p.2)),
+			paper,
+			move |app, v| {
+				if let Some(&(_, paper, _)) = papers().iter().find(|p| p.0 == v) {
+					CanvasView::run(app, key, Command::Paper(paper));
+				}
+			},
+		);
 		Row::new(tr!("blocks.canvas.keep_tool_after_drawing"))
 			.icon(Icon::Lock)
 			.switch(facts.locked, move |app, _| {
@@ -417,8 +431,10 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 				})
 				.mount(ui, group);
 		}
-		for (label, format) in [(tr!("blocks.canvas.copy_as_png"), ImageFormat::Png), (tr!("blocks.canvas.copy_as_svg"), ImageFormat::Svg)]
-		{
+		for (label, format) in [
+			(tr!("blocks.canvas.copy_as_png"), ImageFormat::Png),
+			(tr!("blocks.canvas.copy_as_svg"), ImageFormat::Svg),
+		] {
 			Row::new(label)
 				.icon(Icon::Copy)
 				.on_click(move |app| {
@@ -929,7 +945,11 @@ pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
 	match &view.phase {
 		Phase::Ready => Ok(view.view.editor()),
 		Phase::Loading => Err(tr!("blocks.canvas.canvas_block_id_is_still_opening", id = id)),
-		Phase::Failed(reason) => Err(tr!("blocks.canvas.canvas_block_id_can_t_open_reason", id = id, reason = stencil_i18n::Arg::display(&reason))),
+		Phase::Failed(reason) => Err(tr!(
+			"blocks.canvas.canvas_block_id_can_t_open_reason",
+			id = id,
+			reason = stencil_i18n::Arg::display(&reason)
+		)),
 	}
 }
 
@@ -1208,7 +1228,10 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 					Err(error) => stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Error,
-						&tr!("blocks.canvas.couldn_t_open_name", name = stencil_i18n::Arg::display(&name)),
+						&tr!(
+							"blocks.canvas.couldn_t_open_name",
+							name = stencil_i18n::Arg::display(&name)
+						),
 						&error.to_string(),
 					),
 				}
@@ -1242,9 +1265,24 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 #[cfg(native)]
 fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 	let (title, button, ext, kind) = match what {
-		Export::Png => (tr!("blocks.canvas.export_as_png_2").into_owned(), tr!("blocks.canvas.export").into_owned(), "png", tr!("blocks.canvas.png_image").into_owned()),
-		Export::Svg => (tr!("blocks.canvas.export_as_svg_2").into_owned(), tr!("blocks.canvas.export").into_owned(), "svg", tr!("blocks.canvas.svg_image").into_owned()),
-		Export::Canvas => (tr!("blocks.canvas.save_as_canvas_file_2").into_owned(), tr!("blocks.canvas.save").into_owned(), export::EXTENSION, tr!("blocks.canvas.canvas_file").into_owned()),
+		Export::Png => (
+			tr!("blocks.canvas.export_as_png_2").into_owned(),
+			tr!("blocks.canvas.export").into_owned(),
+			"png",
+			tr!("blocks.canvas.png_image").into_owned(),
+		),
+		Export::Svg => (
+			tr!("blocks.canvas.export_as_svg_2").into_owned(),
+			tr!("blocks.canvas.export").into_owned(),
+			"svg",
+			tr!("blocks.canvas.svg_image").into_owned(),
+		),
+		Export::Canvas => (
+			tr!("blocks.canvas.save_as_canvas_file_2").into_owned(),
+			tr!("blocks.canvas.save").into_owned(),
+			export::EXTENSION,
+			tr!("blocks.canvas.canvas_file").into_owned(),
+		),
 	};
 	let dialog = stencil_system::SaveDialog {
 		title:       Some(title),
@@ -1253,7 +1291,11 @@ fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 		directory:   Some(crate::session::home_dir()),
 		name:        Some(format!("{}.{ext}", model::TITLE)),
 		filters:     vec![FileFilter {
-			name:       tr!("blocks.canvas.kind_ext", kind = stencil_i18n::Arg::display(&kind), ext = stencil_i18n::Arg::display(&ext)),
+			name:       tr!(
+				"blocks.canvas.kind_ext",
+				kind = stencil_i18n::Arg::display(&kind),
+				ext = stencil_i18n::Arg::display(&ext)
+			),
 			extensions: vec![String::from(ext)],
 		}],
 		show_hidden: false,

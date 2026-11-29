@@ -29,13 +29,13 @@
 //!   desktop's screen-edge glow reads as Siri on a phone, so it stays off
 //!   there).
 
-use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	fmt::Write as _,
 	rc::Rc,
 };
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -250,7 +250,13 @@ pub fn open(app: &mut Tern, ask: bool) {
 	}
 	super::banners::stow(app);
 	if !is_open(app) {
-		phone_sheet::open(app, Spec::new(tr!("phone.attention.needs_you")).class("at-sheet").on_close(closed), build);
+		phone_sheet::open(
+			app,
+			Spec::new(tr!("phone.attention.needs_you"))
+				.class("at-sheet")
+				.on_close(closed),
+			build,
+		);
 		touch::haptic(app, Haptic::Light);
 	}
 	sync_sheet(app);
@@ -473,7 +479,8 @@ fn fill(app: &mut Tern, want: &List) {
 	} else {
 		for (group, items) in &want.groups {
 			let ui = &mut app.ui;
-			let title = tr!("phone.attention.group_count", heading = group.title(), count = items.len());
+			let title =
+				tr!("phone.attention.group_count", heading = group.title(), count = items.len());
 			ui!(ui, list => <h3 class="ps-section at-sec">{group.title().to_owned()}<span class="at-n">{items.len().to_string()}</span></h3>);
 			let g = phone_sheet::group(ui, list, &title);
 			for item in items {
@@ -624,7 +631,16 @@ fn mount_row(app: &mut Tern, group: NodeId, item: &Item) -> RowRef {
 	}
 	ui.set_text(r.ago, meta.trim());
 	ui.set_attr(r.root, "data-seq", row.seq.to_string());
-	ui.set_attr(r.face, "aria-label", tr!("phone.attention.item_accessibility", label = &label, line = &line, phrase = phrase(row.alert)));
+	ui.set_attr(
+		r.face,
+		"aria-label",
+		tr!(
+			"phone.attention.item_accessibility",
+			label = &label,
+			line = &line,
+			phrase = phrase(row.alert)
+		),
+	);
 	let (seq, pane) = (row.seq, row.pane);
 	let face = r.face;
 	ui.on(face, EventKind::Click, move |app: &mut Tern, _| tap(app, seq));

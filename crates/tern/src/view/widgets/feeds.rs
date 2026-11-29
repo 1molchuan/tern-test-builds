@@ -16,10 +16,10 @@
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
 
-use stencil_i18n::tr;
 use std::{collections::VecDeque, time::Duration};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_procs::Vitals;
 use stencil_ui::TimerId;
 

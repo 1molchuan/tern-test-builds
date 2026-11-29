@@ -36,8 +36,8 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 };
 
-use stencil_i18n::tr;
 use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;

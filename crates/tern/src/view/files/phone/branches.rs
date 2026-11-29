@@ -93,7 +93,12 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.iter()
 		.filter(|b| b.remote.is_none() && matches(&b.name, &q))
 		.collect();
-	let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.branches"), locals.len());
+	let group = section(
+		app,
+		list,
+		&stencil_i18n::tr!("files_carly.files_phone_branches.branches"),
+		locals.len(),
+	);
 	for b in locals {
 		branch_row(app, group, b);
 	}
@@ -102,7 +107,12 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.filter(|r| matches(r, &q) || q.is_empty())
 		.collect();
 	if !remotes.is_empty() {
-		let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.remotes"), remotes.len());
+		let group = section(
+			app,
+			list,
+			&stencil_i18n::tr!("files_carly.files_phone_branches.remotes"),
+			remotes.len(),
+		);
 		for remote in remotes {
 			let mine: Vec<&Branch> = branches
 				.iter()
@@ -141,7 +151,14 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 			ui.add_class(node, "tp-press");
 			ui.set_attr(node, "role", "listitem");
 			ui.set_attr(node, "tabindex", "0");
-			ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.tag_tag", tag = stencil_i18n::Arg::display(&tag)));
+			ui.set_attr(
+				node,
+				"aria-label",
+				stencil_i18n::tr!(
+					"files_carly.files_phone_branches.tag_tag",
+					tag = stencil_i18n::Arg::display(&tag)
+				),
+			);
 			ui.toggle_class(node, "new", k == 0);
 			ui.append(chips, node);
 			ui!(ui, node => <span class="fb-tag-c"><i:tag/><span>{tag.clone()}</span></span>);
@@ -154,7 +171,12 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.filter(|(_, m)| matches(m, &q))
 		.collect();
 	if !stashes.is_empty() {
-		let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.stashes"), stashes.len());
+		let group = section(
+			app,
+			list,
+			&stencil_i18n::tr!("files_carly.files_phone_branches.stashes"),
+			stashes.len(),
+		);
 		for (i, message) in stashes {
 			let (sub, title) = message
 				.split_once(": ")
@@ -171,7 +193,15 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 				format!("stash@{{{i}}} · {}", sub.to_lowercase())
 			};
 			ui!(ui, tx => <span class="fb-sb">{sub}</span>);
-			ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.stash_i_title", i = stencil_i18n::Arg::display(&i), title = stencil_i18n::Arg::display(&title)));
+			ui.set_attr(
+				node,
+				"aria-label",
+				stencil_i18n::tr!(
+					"files_carly.files_phone_branches.stash_i_title",
+					i = stencil_i18n::Arg::display(&i),
+					title = stencil_i18n::Arg::display(&title)
+				),
+			);
 		}
 	}
 	if extra == 0 && q.is_empty() {
@@ -246,7 +276,10 @@ fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
 		.rsplit_once('/')
 		.map_or((String::new(), short.clone()), |(p, l)| (format!("{p}/"), l.to_owned()));
 	let sub = match (&b.upstream, b.gone) {
-		(Some(up), true) => stencil_i18n::tr!("files_carly.files_phone_branches.up_gone", up = stencil_i18n::Arg::display(&up)),
+		(Some(up), true) => stencil_i18n::tr!(
+			"files_carly.files_phone_branches.up_gone",
+			up = stencil_i18n::Arg::display(&up)
+		),
 		(Some(up), false) => up.clone(),
 		(None, _) if b.remote.is_some() => b.name.clone(),
 		(None, _) => String::from("no upstream"),
@@ -293,8 +326,16 @@ pub fn bar(app: &mut Tern) {
 	let input = ui.create(stencil_ui::Tag::Input);
 	ui.add_class(input, "fb-sin");
 	ui.set_attr(input, "type", "search");
-	ui.set_attr(input, "placeholder", stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"));
-	ui.set_attr(input, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"));
+	ui.set_attr(
+		input,
+		"placeholder",
+		stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"),
+	);
+	ui.set_attr(
+		input,
+		"aria-label",
+		stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"),
+	);
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocapitalize", "off");
 	ui.append(pill, input);
@@ -353,12 +394,27 @@ pub fn confirm_delete(app: &mut Tern, name: &str) {
 		Some(b) if b.upstream.is_some() => {
 			format!("Everything on it is on {}.", b.upstream.as_deref().unwrap_or_default())
 		},
-		_ => stencil_i18n::tr!("files_carly.files_phone_branches.it_has_no_upstream_commits_only_on_it_can_be_lost").into_owned(),
+		_ => stencil_i18n::tr!(
+			"files_carly.files_phone_branches.it_has_no_upstream_commits_only_on_it_can_be_lost"
+		)
+		.into_owned(),
 	};
 	let name = name.to_owned();
-	confirm(app, stencil_i18n::tr!("files_carly.files_phone_branches.delete_branch_name", name = stencil_i18n::Arg::display(&name)), body, stencil_i18n::tr!("files_carly.files_phone_branches.delete_name", name = stencil_i18n::Arg::display(&name)), move |app| {
-		git::run(app, &o, Op::DeleteBranches(vec![name.clone()]));
-	});
+	confirm(
+		app,
+		stencil_i18n::tr!(
+			"files_carly.files_phone_branches.delete_branch_name",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		body,
+		stencil_i18n::tr!(
+			"files_carly.files_phone_branches.delete_name",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		move |app| {
+			git::run(app, &o, Op::DeleteBranches(vec![name.clone()]));
+		},
+	);
 }
 
 /// The small destructive confirm: `title`, `body`, one red row `action`
@@ -377,7 +433,11 @@ fn confirm(
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
 		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
-		let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_phone_branches.confirm"));
+		let group = phone_sheet::group(
+			ui,
+			parts.page,
+			&stencil_i18n::tr!("files_carly.files_phone_branches.confirm"),
+		);
 		phone_sheet::Row::new(action)
 			.icon(Icon::Trash)
 			.destructive()
@@ -489,7 +549,10 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				Rc::new(move |app| checkout(app, &a)),
 			));
 			v.push((
-				stencil_i18n::tr!("files_carly.files_phone_branches.merge_into_current", current = stencil_i18n::Arg::display(&current)),
+				stencil_i18n::tr!(
+					"files_carly.files_phone_branches.merge_into_current",
+					current = stencil_i18n::Arg::display(&current)
+				),
 				Icon::Merge,
 				false,
 				Rc::new(move |app| {
@@ -500,7 +563,10 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				}),
 			));
 			v.push((
-				stencil_i18n::tr!("files_carly.files_phone_branches.rebase_current_onto", current = stencil_i18n::Arg::display(&current)),
+				stencil_i18n::tr!(
+					"files_carly.files_phone_branches.rebase_current_onto",
+					current = stencil_i18n::Arg::display(&current)
+				),
 				Icon::Rebase,
 				false,
 				Rc::new(move |app| {
@@ -556,8 +622,15 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 					let n = b.clone();
 					confirm(
 						app,
-						stencil_i18n::tr!("files_carly.files_phone_branches.delete_tag_n", n = n.as_str()),
-						stencil_i18n::tr!("files_carly.files_phone_branches.only_this_repository_s_tag_goes_a_pushed_tag_stays_on_i").into_owned(),
+						stencil_i18n::tr!(
+							"files_carly.files_phone_branches.delete_tag_n",
+							n = n.as_str()
+						),
+						stencil_i18n::tr!(
+							"files_carly.files_phone_branches.\
+							 only_this_repository_s_tag_goes_a_pushed_tag_stays_on_i"
+						)
+						.into_owned(),
 						stencil_i18n::tr!("files_carly.files_phone_branches.delete_n", n = n.as_str()),
 						move |app| git::run(app, &o, Op::DeleteTag(n.clone())),
 					);
@@ -590,12 +663,20 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				false,
 				Rc::new(move |app| show_stash(app, i)),
 			));
-			v.push((stencil_i18n::tr!("files_carly.files_phone_branches.drop").into_owned(), Icon::Trash, true, Rc::new(move |app| stash_drop(app, i))));
+			v.push((
+				stencil_i18n::tr!("files_carly.files_phone_branches.drop").into_owned(),
+				Icon::Trash,
+				true,
+				Rc::new(move |app| stash_drop(app, i)),
+			));
 		},
 		Target::RemoteList(remote) => {
 			let r = remote.clone();
 			v.push((
-				stencil_i18n::tr!("files_carly.files_phone_branches.show_remote_s_branches", remote = stencil_i18n::Arg::display(&remote)),
+				stencil_i18n::tr!(
+					"files_carly.files_phone_branches.show_remote_s_branches",
+					remote = stencil_i18n::Arg::display(&remote)
+				),
 				Icon::Globe,
 				false,
 				Rc::new(move |app| {

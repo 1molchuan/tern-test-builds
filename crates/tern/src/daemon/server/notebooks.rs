@@ -130,13 +130,12 @@ impl Hosted {
 
 	/// What a window taking it over needs.
 	fn running(&self) -> Result<Running, String> {
-		let python = self
-			.python
-			.to_str()
-			.ok_or_else(|| stencil_i18n::tr!(
+		let python = self.python.to_str().ok_or_else(|| {
+			stencil_i18n::tr!(
 				"daemon.server_notebooks.isn_utf_8",
 				python = stencil_i18n::Arg::display(&self.python.display()),
-			))?;
+			)
+		})?;
 		Ok(Running {
 			python:      python.to_owned(),
 			info:        self.info.clone(),
@@ -333,12 +332,12 @@ fn send_notebook(tx: &Outbox, id: u64, reply: &NotebookReply) {
 /// `path` as the string payloads carry, or why it can't be.
 #[cfg(hosts)]
 fn path_string(path: PathBuf) -> Result<String, String> {
-	path
-		.into_string()
-		.map_err(|path| stencil_i18n::tr!(
+	path.into_string().map_err(|path| {
+		stencil_i18n::tr!(
 			"daemon.server_notebooks.isn_utf_8_2",
 			path = stencil_i18n::Arg::display(&path.display()),
-		))
+		)
+	})
 }
 
 #[cfg(hosts)]

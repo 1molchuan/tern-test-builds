@@ -250,5 +250,8 @@ pub fn doc(owner: &str, field: &str) -> String {
 			}
 		}
 	}
-	stencil_i18n::tr!("core.settings_schema.persisted_tern_preference_uses_the_same_validation_and_application").into_owned()
+	stencil_i18n::tr!(
+		"core.settings_schema.persisted_tern_preference_uses_the_same_validation_and_application"
+	)
+	.into_owned()
 }

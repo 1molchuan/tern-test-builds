@@ -57,14 +57,12 @@ impl Session {
 			.host_mut(host)
 			.filter(|h| !h.is_local())
 			.ok_or_else(|| stencil_i18n::tr!("cli.session_host_prefs.no_remote_host").into_owned())?;
-		let client = h
-			.link
-			.client
-			.as_ref()
-			.ok_or_else(|| stencil_i18n::tr!(
+		let client = h.link.client.as_ref().ok_or_else(|| {
+			stencil_i18n::tr!(
 				"cli.session_host_prefs.is_not_connected",
 				value_1 = stencil_i18n::Arg::display(&h.name),
-			))?;
+			)
+		})?;
 		if !client.host_settings(patch) {
 			return Err(stencil_i18n::tr!(
 				"cli.session_host_prefs.runs_a_tern_too_old_to_share",

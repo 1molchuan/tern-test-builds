@@ -114,10 +114,12 @@ impl Store {
 	/// # Errors
 	/// No state directory, unreadable state, or malformed JSON.
 	pub fn load() -> io::Result<Self> {
-		let dir = crate::daemon::state_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-				"daemon.cloud_machines.no_state_directory",
-			).into_owned()))?;
+		let dir = crate::daemon::state_dir().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("daemon.cloud_machines.no_state_directory",).into_owned(),
+			)
+		})?;
 		Self::at(dir.join("cloud/machines.json"))
 	}
 

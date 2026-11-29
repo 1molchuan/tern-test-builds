@@ -126,9 +126,9 @@ use std::{
 	str::FromStr,
 };
 
-use stencil_i18n::tr;
 use stencil_code::keys::Chord as CodeChord;
 use stencil_editor::markdown::keys::Chord as MarkdownChord;
+use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_termview::Keyboard;
 use stencil_ui::{EditCommand, Key, Modifiers, Shortcut, ShortcutError};
@@ -2148,13 +2148,11 @@ mod tests {
 			let action = Action::Run(command);
 			let keys = map.keys(&action).next().expect("bound on PCs");
 			let caps = caps_on(Keyboard::Windows, keys);
-			assert_eq!(
-				caps.first().map(Cow::as_ref),
-				Some("Ctrl"),
-				"{command:?}: {caps:?}"
-			);
+			assert_eq!(caps.first().map(Cow::as_ref), Some("Ctrl"), "{command:?}: {caps:?}");
 			assert!(
-				caps.iter().all(|cap| !["⌘", "⌥", "⌃", "⇧"].contains(&cap.as_ref())),
+				caps
+					.iter()
+					.all(|cap| !["⌘", "⌥", "⌃", "⇧"].contains(&cap.as_ref())),
 				"{command:?}: {caps:?}"
 			);
 		}

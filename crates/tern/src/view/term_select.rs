@@ -14,8 +14,8 @@
 //! (.96→1 and a fade), pages slide; it hides while a handle is dragged and
 //! comes back when it is let go or the selection is tapped.
 
-use stencil_i18n::tr;
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_platform::ShareData;
 use stencil_termview::{GridMenu, GridMut, TermHost, TouchSelect};
 use stencil_tern_icons::Icon;

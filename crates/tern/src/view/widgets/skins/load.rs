@@ -13,9 +13,9 @@
 //! (`data-level`), as its card does. Where the OS keeps no load average it
 //! is blank.
 
-use stencil_i18n::tr;
 use std::collections::VecDeque;
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;

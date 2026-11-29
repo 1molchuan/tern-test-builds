@@ -337,11 +337,19 @@ fn views(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.git.text_encoding"),
 		&stencil_i18n::tr!("prefs.git.how_blob_bytes_decode_to_text_in"),
-		&[(Encoding::Utf8, &stencil_i18n::tr!("prefs.git.utf_8")), (Encoding::Latin1, &stencil_i18n::tr!("prefs.git.latin_1_iso_8859_1"))],
+		&[
+			(Encoding::Utf8, &stencil_i18n::tr!("prefs.git.utf_8")),
+			(Encoding::Latin1, &stencil_i18n::tr!("prefs.git.latin_1_iso_8859_1")),
+		],
 		|s| s.git.encoding,
 		|s, v| s.git.encoding = v,
 	);
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.panel_sizes"), &stencil_i18n::tr!("prefs.git.the_graph_s_column_widths_and_the"));
+	let ctl = actions(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.git.panel_sizes"),
+		&stencil_i18n::tr!("prefs.git.the_graph_s_column_widths_and_the"),
+	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
@@ -447,7 +455,13 @@ fn profiles(app: &mut Tern) {
 			.push(Profile { name: n, identity: Identity { name: a, email: e } });
 		save(app, At::Client);
 	};
-	let button = kit::EditableList::add(ui, r.foot, Icon::Plus, &stencil_i18n::tr!("prefs.git.add_profile"), add);
+	let button = kit::EditableList::add(
+		ui,
+		r.foot,
+		Icon::Plus,
+		&stencil_i18n::tr!("prefs.git.add_profile"),
+		add,
+	);
 	ui.add_class(button, "accent");
 	for input in [name, author, email] {
 		ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
@@ -569,7 +583,12 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 		|s| s.git.ssh_public_key.clone(),
 		|s, v| s.git.ssh_public_key = v,
 	);
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.copy_public_key"), &stencil_i18n::tr!("prefs.git.puts_the_public_key_on_the_clipboard"));
+	let ctl = actions(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.git.copy_public_key"),
+		&stencil_i18n::tr!("prefs.git.puts_the_public_key_on_the_clipboard"),
+	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
@@ -826,7 +845,12 @@ fn gitflow(app: &mut Tern, prefs: Option<&RepoPrefs>) {
 		"".into()
 	};
 	let fields: [(&str, &str, Get<String>, Set<String>); 5] = [
-		(&stencil_i18n::tr!("prefs.git.production_branch"), "main", |s| s.git.gitflow.main.clone(), |s, v| s.git.gitflow.main = v),
+		(
+			&stencil_i18n::tr!("prefs.git.production_branch"),
+			"main",
+			|s| s.git.gitflow.main.clone(),
+			|s, v| s.git.gitflow.main = v,
+		),
 		(
 			&stencil_i18n::tr!("prefs.git.development_branch"),
 			"develop",
@@ -940,7 +964,12 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 			track(app, input);
 		}
 	});
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.objects"), &stencil_i18n::tr!("prefs.git.download_upload_or_clean_up_lfs_content"));
+	let ctl = actions(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.git.objects"),
+		&stencil_i18n::tr!("prefs.git.download_upload_or_clean_up_lfs_content"),
+	);
 	let ui = &mut app.ui;
 	let group = ui!(ui, ctl => <div class="pf-btns"/>).root;
 	for op in LfsOp::ALL {

@@ -121,19 +121,23 @@ impl Daemon {
 		self.saves.store.close();
 		let exe = Path::new(exe);
 		let passed = start(exe, &self.socket)
-			.map_err(|error| stencil_i18n::tr!(
-				"daemon.server_successor.start",
-				exe = stencil_i18n::Arg::display(&exe.display()),
-				error = stencil_i18n::Arg::display(&error),
-			))
+			.map_err(|error| {
+				stencil_i18n::tr!(
+					"daemon.server_successor.start",
+					exe = stencil_i18n::Arg::display(&exe.display()),
+					error = stencil_i18n::Arg::display(&error),
+				)
+			})
 			.and_then(|()| arrive(&waiting, &path, exe))
 			.and_then(|stream| {
 				offer(&stream, &mut packed)
 					.map(|()| stream)
-					.map_err(|error| stencil_i18n::tr!(
-						"daemon.server_successor.next_did_take",
-						error = stencil_i18n::Arg::display(&error),
-					))
+					.map_err(|error| {
+						stencil_i18n::tr!(
+							"daemon.server_successor.next_did_take",
+							error = stencil_i18n::Arg::display(&error),
+						)
+					})
 			});
 		let error = match passed {
 			Ok(stream) => {
@@ -423,10 +427,12 @@ fn arrive(waiting: &UnixListener, path: &Path, exe: &Path) -> Result<UnixStream,
 					.and_then(|()| stream.set_read_timeout(Some(STEP)))
 					.and_then(|()| stream.set_write_timeout(Some(STEP)))
 					.map(|()| stream)
-					.map_err(|error| stencil_i18n::tr!(
-						"daemon.server_successor.talk_next",
-						error = stencil_i18n::Arg::display(&error),
-					));
+					.map_err(|error| {
+						stencil_i18n::tr!(
+							"daemon.server_successor.talk_next",
+							error = stencil_i18n::Arg::display(&error),
+						)
+					});
 			},
 			Ok(_) => tracing::warn!("a process other than the next daemon came for the programs"),
 			Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -436,10 +442,12 @@ fn arrive(waiting: &UnixListener, path: &Path, exe: &Path) -> Result<UnixStream,
 				std::thread::sleep(Duration::from_millis(10));
 			},
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-			Err(error) => return Err(stencil_i18n::tr!(
-				"daemon.server_successor.wait_next",
-				error = stencil_i18n::Arg::display(&error),
-			)),
+			Err(error) => {
+				return Err(stencil_i18n::tr!(
+					"daemon.server_successor.wait_next",
+					error = stencil_i18n::Arg::display(&error),
+				));
+			},
 		}
 	}
 }
@@ -535,9 +543,10 @@ pub(super) fn receive(socket: &Path) -> Option<Handoff> {
 /// close again when anything fails first.
 fn take(stream: &UnixStream) -> io::Result<Handoff> {
 	if !stencil_sys::user::peer_uid(stream).is_ok_and(|peer| peer == stencil_sys::user::uid()) {
-		return Err(io::Error::new(io::ErrorKind::PermissionDenied, stencil_i18n::tr!(
-			"daemon.server_successor.another_user_s",
-		).into_owned()));
+		return Err(io::Error::new(
+			io::ErrorKind::PermissionDenied,
+			stencil_i18n::tr!("daemon.server_successor.another_user_s",).into_owned(),
+		));
 	}
 	stream.set_read_timeout(Some(STEP))?;
 	stream.set_write_timeout(Some(STEP))?;
@@ -608,9 +617,10 @@ fn expect(stream: &UnixStream, answer: u8) -> io::Result<()> {
 
 /// The other side does not follow the rendezvous.
 fn malformed() -> io::Error {
-	io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
-		"daemon.server_successor.handing_itself",
-	).into_owned())
+	io::Error::new(
+		io::ErrorKind::InvalidData,
+		stencil_i18n::tr!("daemon.server_successor.handing_itself",).into_owned(),
+	)
 }
 
 #[cfg(test)]

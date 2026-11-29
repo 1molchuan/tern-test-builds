@@ -66,7 +66,6 @@ use std::{
 };
 
 use smallvec::SmallVec;
-use stencil_i18n::tr;
 use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
 	EditorHost, ImageMut, MediaMut, MediaView, SNIFF_LEN,
@@ -79,6 +78,7 @@ use stencil_git::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
 use stencil_tern_icons::Icon;
@@ -550,10 +550,12 @@ pub(super) fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> 
 		.iter()
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
 		.map(|host| (host.id, p.dir.path.clone()))
-		.ok_or_else(|| tr!(
-			"stage.surface_media.it_is_on_which_is_not_attached",
-			name = AsRef::<str>::as_ref(&name),
-		))
+		.ok_or_else(|| {
+			tr!(
+				"stage.surface_media.it_is_on_which_is_not_attached",
+				name = AsRef::<str>::as_ref(&name),
+			)
+		})
 }
 
 /// (Re)loads viewer `at`'s file: resolves it, then asks its hub or its
@@ -782,7 +784,13 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 /// reader or player for the host's files (nor files of its own to copy
 /// them to).
 fn not_in_browser(app: &mut Tern, id: u64) {
-	card(app, id, Icon::File, &tr!("stage.surface_media.no_preview"), &tr!("stage.surface_media.files_on_the_host_don_t_open"));
+	card(
+		app,
+		id,
+		Icon::File,
+		&tr!("stage.surface_media.no_preview"),
+		&tr!("stage.surface_media.files_on_the_host_don_t_open"),
+	);
 }
 
 /// The "Too large" card for a file of `size` bytes.
@@ -808,8 +816,20 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	tracing::debug!(id, path, error = %error, "surface media unread");
 	match error {
 		wire::Error::NotFound => card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path),
-		wire::Error::Directory => card(app, id, Icon::Folder, &tr!("stage.surface_media.no_preview"), &tr!("stage.surface_media.a_folder")),
-		other => card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &other.to_string()),
+		wire::Error::Directory => card(
+			app,
+			id,
+			Icon::Folder,
+			&tr!("stage.surface_media.no_preview"),
+			&tr!("stage.surface_media.a_folder"),
+		),
+		other => card(
+			app,
+			id,
+			Icon::Warn,
+			&tr!("stage.surface_media.can_t_read_the_file"),
+			&other.to_string(),
+		),
 	}
 }
 
@@ -924,7 +944,13 @@ fn read_blob(app: &mut Tern, id: u64, root: Place) {
 	};
 	let spec = format!("{rev}:{rel}");
 	let Some(repo) = app.session.repos.get_mut(&root) else {
-		card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &tr!("stage.surface_media.the_repository_closed"));
+		card(
+			app,
+			id,
+			Icon::Warn,
+			&tr!("stage.surface_media.can_t_read_the_file"),
+			&tr!("stage.surface_media.the_repository_closed"),
+		);
 		return;
 	};
 	tracing::debug!(id, spec, "surface media reads a revision");
@@ -984,7 +1010,13 @@ pub fn poll(app: &mut Tern) {
 				Opening::Open(root) => read_blob(app, id, root),
 				Opening::Finding => {},
 				Opening::Failed(why) => {
-					card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why);
+					card(
+						app,
+						id,
+						Icon::Folder,
+						&tr!("stage.surface_media.not_in_a_git_repository"),
+						&why,
+					);
 				},
 			},
 			Load::Blob { root, ticket } => match app.session.repos.get_mut(&root) {
@@ -1019,11 +1051,9 @@ fn poll_assets(app: &mut Tern, id: u64) {
 	let mut answers = Vec::new();
 	match repo {
 		None => {
-			answers.extend(
-				h.assets
-					.drain(..)
-					.map(|(_, path)| (path, Err(tr!("stage.surface_media.the_repository_closed").into_owned()))),
-			);
+			answers.extend(h.assets.drain(..).map(|(_, path)| {
+				(path, Err(tr!("stage.surface_media.the_repository_closed").into_owned()))
+			}));
 		},
 		Some(repo) => h.assets.retain(|(ticket, path)| {
 			let Some(blob) = repo.take_blob(*ticket) else {

@@ -6,12 +6,12 @@
 //! quick actions (new branch, stash, pop, more), as compact icon buttons in
 //! `.gb-tools`. Fetch, pull and push spin while they run.
 
-use stencil_i18n::tr;
 use stencil_git::{
 	model::{Head, LfsOp, PullMode, short},
 	ops::Op,
 	repo::{PendingKind, RepoSession},
 };
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, Ui, ui};
@@ -145,7 +145,8 @@ fn tools(app: &Tern, id: u64) -> Tools {
 	Tools { back, head, ab, busy, undo }
 }
 
-/// Whether this repository's fetch, pull and push controls are busy, in that order.
+/// Whether this repository's fetch, pull and push controls are busy, in that
+/// order.
 pub(super) fn sync_running(repo: &RepoSession) -> (bool, bool, bool) {
 	let (mut fetch, mut pull, mut push) = (false, false, false);
 	for p in &repo.running {

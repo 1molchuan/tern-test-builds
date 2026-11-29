@@ -30,7 +30,6 @@
 //!
 //! Phone shell only: on the desktop nothing here mounts.
 
-use stencil_i18n::tr;
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_git::{
@@ -39,6 +38,7 @@ use stencil_git::{
 	repo::{PendingKind, Selection},
 };
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, ScrollBehavior, gfx, ui};
@@ -599,7 +599,11 @@ fn sync_bar(app: &mut Tern, id: u64) {
 			if next.ab.0 > 0 {
 				ui!(ui, branch => <span class="ab">{format!("↑{}", next.ab.0)}</span>);
 			}
-			ui.set_attr(branch, "aria-label", tr!("git.pages.branch_name_switch_branch", name = stencil_i18n::Arg::display(&name)));
+			ui.set_attr(
+				branch,
+				"aria-label",
+				tr!("git.pages.branch_name_switch_branch", name = stencil_i18n::Arg::display(&name)),
+			);
 		}
 		ui.clear_children(pull);
 		ui!(ui, pull => <span class="gp-ic"><i:pull/></span>);
@@ -1221,7 +1225,11 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			);
 			ui.toggle_class(r.chip, "new", *newest);
 			let when = date.map(|d| format!(" · {}", fmt::short_date(d, fmt::now())));
-			let latest = if *newest { tr!("git.pages.latest") } else { "".into() };
+			let latest = if *newest {
+				tr!("git.pages.latest")
+			} else {
+				"".into()
+			};
 			ui.set_text(r.sub, &format!("{}{latest}{}", short(target), when.unwrap_or_default()));
 			let t = target.clone();
 			ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
@@ -1498,7 +1506,13 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 		ui!(ui, r.lead => <span>{tr!("git.pages.sep_last_commit_value", sep = sep, value = fmt::short_date(t, now))}</span>);
 	}
 	if !m.current {
-		page_list(app, id, r.lists, &tr!("git.pages.only_on_full", full = stencil_i18n::Arg::display(&full)), &m.here);
+		page_list(
+			app,
+			id,
+			r.lists,
+			&tr!("git.pages.only_on_full", full = stencil_i18n::Arg::display(&full)),
+			&m.here,
+		);
 		page_list(app, id, r.lists, &tr!("git.pages.only_on_value", value = &m.head), &m.there);
 	}
 	let ui = &mut app.ui;
@@ -1863,7 +1877,11 @@ pub fn branch_actions_for(
 	let mut first = Vec::new();
 	if !current {
 		first.push(Act::new(tr!("git.pages.checkout"), Icon::Check, run(Op::Checkout(full.clone()))));
-		first.push(Act::new(tr!("git.pages.merge_into_head", head = stencil_i18n::Arg::display(&head)), Icon::Merge, merge(origin, &full, &head)));
+		first.push(Act::new(
+			tr!("git.pages.merge_into_head", head = stencil_i18n::Arg::display(&head)),
+			Icon::Merge,
+			merge(origin, &full, &head),
+		));
 	}
 	let mut second = Vec::new();
 	if !current {
@@ -1884,7 +1902,13 @@ pub fn branch_actions_for(
 				reach(&snap.commits, &index, t).contains(&index.get(h).copied().unwrap_or(usize::MAX))
 			})
 		});
-		let why = (!behind_only).then(|| tr!("git.pages.head_has_commits_full_doesn_t", head = stencil_i18n::Arg::display(&head), full = stencil_i18n::Arg::display(&full)));
+		let why = (!behind_only).then(|| {
+			tr!(
+				"git.pages.head_has_commits_full_doesn_t",
+				head = stencil_i18n::Arg::display(&head),
+				full = stencil_i18n::Arg::display(&full)
+			)
+		});
 		second.push(
 			Act::new(
 				tr!("git.pages.fast_forward_head_to_it", head = stencil_i18n::Arg::display(&head)),
@@ -1908,7 +1932,8 @@ pub fn branch_actions_for(
 	}
 	{
 		let f = full;
-		second.push(Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &f)));
+		second
+			.push(Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &f)));
 	}
 	let mut third = Vec::new();
 	if b.remote.is_none() && !current {
@@ -1916,7 +1941,12 @@ pub fn branch_actions_for(
 		third.push(
 			Act::new(tr!("git.pages.delete_branch"), Icon::Trash, move |app| {
 				let op = Op::DeleteBranches(vec![n.clone()]);
-				super::run_undoable(app, &o, op, tr!("git.pages.deleted_n", n = stencil_i18n::Arg::display(&n)));
+				super::run_undoable(
+					app,
+					&o,
+					op,
+					tr!("git.pages.deleted_n", n = stencil_i18n::Arg::display(&n)),
+				);
 				if let Some(id) = block
 					&& let Some(s) = state_mut(app, id)
 					&& s
@@ -1934,17 +1964,33 @@ pub fn branch_actions_for(
 	} else if let Some(r) = &b.remote {
 		let (o, r, n) = (origin.clone(), r.clone(), b.name.clone());
 		third.push(
-			Act::new(tr!("git.pages.delete_on_r", r = stencil_i18n::Arg::display(&r)), Icon::Trash, move |app| {
-				let op = Op::DeleteRemoteBranch { remote: r.clone(), name: n.clone() };
-				confirm(app, Confirm {
-					title:  tr!("git.pages.delete_r_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
-					body:   tr!("git.pages.runs_git_push_r_delete_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
-					lines:  Vec::new(),
-					action: tr!("git.pages.delete_r_n_2", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
-					op:     (o.clone(), op),
-					safer:  None,
-				});
-			})
+			Act::new(
+				tr!("git.pages.delete_on_r", r = stencil_i18n::Arg::display(&r)),
+				Icon::Trash,
+				move |app| {
+					let op = Op::DeleteRemoteBranch { remote: r.clone(), name: n.clone() };
+					confirm(app, Confirm {
+						title:  tr!(
+							"git.pages.delete_r_n",
+							r = stencil_i18n::Arg::display(&r),
+							n = stencil_i18n::Arg::display(&n)
+						),
+						body:   tr!(
+							"git.pages.runs_git_push_r_delete_n",
+							r = stencil_i18n::Arg::display(&r),
+							n = stencil_i18n::Arg::display(&n)
+						),
+						lines:  Vec::new(),
+						action: tr!(
+							"git.pages.delete_r_n_2",
+							r = stencil_i18n::Arg::display(&r),
+							n = stencil_i18n::Arg::display(&n)
+						),
+						op:     (o.clone(), op),
+						safer:  None,
+					});
+				},
+			)
 			.bad(),
 		);
 	}
@@ -1954,7 +2000,15 @@ pub fn branch_actions_for(
 /// Merges `rev` into `head` in `origin`'s repository, offering Undo once it
 /// lands.
 fn merge(origin: &Origin, rev: &str, head: &str) -> impl Fn(&mut Tern) + 'static {
-	let (o, rev, text) = (origin.clone(), rev.to_owned(), tr!("git.pages.merged_rev_into_head", rev = stencil_i18n::Arg::display(&rev), head = stencil_i18n::Arg::display(&head)));
+	let (o, rev, text) = (
+		origin.clone(),
+		rev.to_owned(),
+		tr!(
+			"git.pages.merged_rev_into_head",
+			rev = stencil_i18n::Arg::display(&rev),
+			head = stencil_i18n::Arg::display(&head)
+		),
+	);
 	move |app: &mut Tern| {
 		super::run_undoable(app, &o, Op::Merge(rev.clone()), text.clone());
 		touch::haptic(app, Haptic::Success);
@@ -2017,7 +2071,9 @@ fn stash_actions(app: &Tern, id: u64, index: usize) -> Vec<Vec<Act>> {
 			Act::new(tr!("git.pages.apply"), Icon::Download, run(Op::StashApply(index))),
 			Act::new(tr!("git.pages.pop"), Icon::Rewind, run(Op::StashPop(index))),
 		],
-		vec![Act::new(tr!("git.pages.drop"), Icon::Trash, move |app| drop_stash(app, id, index)).bad()],
+		vec![
+			Act::new(tr!("git.pages.drop"), Icon::Trash, move |app| drop_stash(app, id, index)).bad(),
+		],
 	]
 }
 
@@ -2043,14 +2099,22 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 		move |app: &mut Tern| super::dialog::open(app, &o, form.clone())
 	};
 	let make = vec![
-		Act::new(tr!("git.pages.checkout_this_commit"), Icon::Commit, run(Op::CheckoutDetached(c.clone())))
-			.off(is_head.then(|| tr!("git.pages.it_is_checked_out").into_owned())),
+		Act::new(
+			tr!("git.pages.checkout_this_commit"),
+			Icon::Commit,
+			run(Op::CheckoutDetached(c.clone())),
+		)
+		.off(is_head.then(|| tr!("git.pages.it_is_checked_out").into_owned())),
 		Act::new(
 			tr!("git.pages.create_branch_here"),
 			Icon::Branch,
 			open(Form::CreateBranch { at: Some(c.clone()) }),
 		),
-		Act::new(tr!("git.pages.create_tag_here"), Icon::Tag, open(Form::CreateTag { at: c.clone() })),
+		Act::new(
+			tr!("git.pages.create_tag_here"),
+			Icon::Tag,
+			open(Form::CreateTag { at: c.clone() }),
+		),
 	];
 	let mut rewrite = Vec::new();
 	if is_head {
@@ -2065,10 +2129,17 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			super::dialog::open(app, &o, Form::EditMessage { summary, body });
 		}));
 	}
-	rewrite.push(Act::new(tr!("git.pages.cherry_pick"), Icon::Cherry, run(Op::CherryPick(c.clone()))));
+	rewrite.push(Act::new(
+		tr!("git.pages.cherry_pick"),
+		Icon::Cherry,
+		run(Op::CherryPick(c.clone())),
+	));
 	rewrite.push(Act::new(tr!("git.pages.revert_commit"), Icon::Revert, run(Op::Revert(c.clone()))));
 	let hard = c.clone();
-	rewrite.push(Act::unfold(tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)), Icon::Rewind, vec![
+	rewrite.push(Act::unfold(
+		tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)),
+		Icon::Rewind,
+		vec![
 		Act::new(
 			tr!("git.pages.keep_all_changes"),
 			Icon::Check,
@@ -2100,7 +2171,11 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			})
 			.note(short(commit).to_owned())
 		},
-		Act::new(tr!("git.pages.save_as_patch"), Icon::Download, open(Form::SavePatch { id: c.clone() })),
+		Act::new(
+			tr!("git.pages.save_as_patch"),
+			Icon::Download,
+			open(Form::SavePatch { id: c.clone() }),
+		),
 		{
 			let o = origin.clone();
 			Act::new(tr!("git.pages.explain_with_ai"), Icon::Sparkle, move |app| {
@@ -2275,20 +2350,42 @@ pub fn reset_hard(app: &mut Tern, id: u64, to: &str) {
 		_ => None,
 	};
 	let moves = back.map_or_else(
-		|| tr!("git.pages.branch_moves_to_value", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
+		|| {
+			tr!(
+				"git.pages.branch_moves_to_value",
+				branch = stencil_i18n::Arg::display(&branch),
+				value = short(to)
+			)
+		},
 		|n| {
-			tr!("git.pages.branch_moves_back_count_undo_can", branch = stencil_i18n::Arg::display(&branch), count = n)
+			tr!(
+				"git.pages.branch_moves_back_count_undo_can",
+				branch = stencil_i18n::Arg::display(&branch),
+				count = n
+			)
 		},
 	);
 	let (title, body, action) = if lines.is_empty() {
 		(
-			tr!("git.pages.reset_branch_to_value", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
+			tr!(
+				"git.pages.reset_branch_to_value",
+				branch = stencil_i18n::Arg::display(&branch),
+				value = short(to)
+			),
 			moves,
-			tr!("git.pages.reset_branch_to_value_2", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
+			tr!(
+				"git.pages.reset_branch_to_value_2",
+				branch = stencil_i18n::Arg::display(&branch),
+				value = short(to)
+			),
 		)
 	} else {
 		(
-			tr!("git.pages.reset_branch_to_value_and_discard", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
+			tr!(
+				"git.pages.reset_branch_to_value_and_discard",
+				branch = stencil_i18n::Arg::display(&branch),
+				value = short(to)
+			),
 			tr!("git.pages.moves_these_uncommitted_changes_are_deleted", moves = &moves),
 			tr!("git.pages.discard_count_and_reset", count = lines.len()),
 		)
@@ -2338,7 +2435,11 @@ pub fn drop_stash(app: &mut Tern, id: u64, index: usize) {
 	};
 	confirm(app, Confirm {
 		title: tr!("git.pages.drop_stash_2", stash = format!("stash@{{{index}}}")),
-		body: tr!("git.pages.message_on_dropping_deletes_it_for", message = stencil_i18n::Arg::display(&message), on = stencil_i18n::Arg::display(&on)),
+		body: tr!(
+			"git.pages.message_on_dropping_deletes_it_for",
+			message = stencil_i18n::Arg::display(&message),
+			on = stencil_i18n::Arg::display(&on)
+		),
 		lines,
 		action: tr!("git.pages.drop_stash", stash = format!("stash@{{{index}}}")),
 		op: (origin, Op::StashDrop(index)),
@@ -2368,7 +2469,11 @@ pub fn branch_switcher(app: &mut Tern, origin: &Origin) {
 		.iter()
 		.find(|b| b.current)
 		.map_or_default(|b| (b.ahead, b.behind));
-	let mut sub = tr!("git.pages.value_on_head", value = &repo.snap.name, head = stencil_i18n::Arg::display(&head));
+	let mut sub = tr!(
+		"git.pages.value_on_head",
+		value = &repo.snap.name,
+		head = stencil_i18n::Arg::display(&head)
+	);
 	if ab.0 > 0 {
 		let _ = write!(sub, " ↑{}", ab.0);
 	}
@@ -2539,7 +2644,10 @@ fn fill_switcher(
 				app.ui.set_attr(ev.current, "aria-selected", "true");
 				*picked.borrow_mut() = Some(name.clone());
 				let leaf = name.rsplit('/').next().unwrap_or(&name).to_owned();
-				app.ui.set_text(go, &tr!("git.pages.checkout_leaf", leaf = stencil_i18n::Arg::display(&leaf)));
+				app.ui.set_text(
+					go,
+					&tr!("git.pages.checkout_leaf", leaf = stencil_i18n::Arg::display(&leaf)),
+				);
 				app.ui.remove_attr(go, "disabled");
 				app.ui.add_class(go, "on");
 				touch::haptic(app, Haptic::Selection);
@@ -2573,7 +2681,13 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 		.iter()
 		.find(|b| b.current)
 		.and_then(|b| b.upstream.clone());
-	let sub = tr!("git.pages.value_head_value3_ahead_value4_behind", value = &snap.name, head = stencil_i18n::Arg::display(&head), value3 = ab.0, value4 = ab.1);
+	let sub = tr!(
+		"git.pages.value_head_value3_ahead_value4_behind",
+		value = &snap.name,
+		head = stencil_i18n::Arg::display(&head),
+		value3 = ab.0,
+		value4 = ab.1
+	);
 	let remotes = snap.remotes.len();
 	let dirty = snap.working.files.len();
 	let undo = repo
@@ -2584,7 +2698,9 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 	let origin = origin.clone();
 	phone_sheet::open(
 		app,
-		Spec::new(tr!("git.pages.repository_actions")).sub(sub).class("gp-asheet"),
+		Spec::new(tr!("git.pages.repository_actions"))
+			.sub(sub)
+			.class("gp-asheet"),
 		move |app, parts| {
 			let page = parts.page;
 			let tiles = phone_sheet::tiles(&mut app.ui, page);
@@ -2737,7 +2853,9 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 						lines:  Vec::new(),
 						action: tr!("git.pages.force_push_to_target_2", target = &target),
 						op:     (o.clone(), Op::Push { force: true }),
-						safer:  Some((tr!("git.pages.push_normally").into_owned(), Op::Push { force: false })),
+						safer:  Some((tr!("git.pages.push_normally").into_owned(), Op::Push {
+							force: false,
+						})),
 					});
 				})
 				.mount(&mut app.ui, group);

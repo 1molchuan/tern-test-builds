@@ -383,11 +383,14 @@ fn grouped(n: u32) -> String {
 fn against_classic(cols: u16, rows: u16) -> (String, bool) {
 	let (c, r) = (i32::from(cols) - i32::from(CLASSIC.0), i32::from(rows) - i32::from(CLASSIC.1));
 	if c >= 0 && r >= 0 {
-		return (tr!(
-			"widgets.cards_size.cols_rows",
-			c = stencil_i18n::Arg::display(&c),
-			r = stencil_i18n::Arg::display(&r),
-		), false);
+		return (
+			tr!(
+				"widgets.cards_size.cols_rows",
+				c = stencil_i18n::Arg::display(&c),
+				r = stencil_i18n::Arg::display(&r),
+			),
+			false,
+		);
 	}
 	let short = match (c < 0, r < 0) {
 		(true, true) => tr!(
@@ -559,10 +562,13 @@ fn paint_grid(ui: &mut Ui<Tern>, p: &GridParts, g: &Grid) {
 	ui.set_text(p.meta, &meta);
 	ui.set_text(p.cols, &g.cols.to_string());
 	ui.set_text(p.rows, &g.rows.to_string());
-	ui.set_text(p.cells, &tr!(
-		"widgets.cards_size.cells",
-		value = stencil_i18n::Arg::display(&(grouped(u32::from(g.cols) * u32::from(g.rows)))),
-	));
+	ui.set_text(
+		p.cells,
+		&tr!(
+			"widgets.cards_size.cells",
+			value = stencil_i18n::Arg::display(&(grouped(u32::from(g.cols) * u32::from(g.rows)))),
+		),
+	);
 	paint_map(ui, p.map, g);
 	let (fit, short) = against_classic(g.cols, g.rows);
 	ui.set_text(p.fit_v, &fit);
@@ -571,26 +577,35 @@ fn paint_grid(ui: &mut Ui<Tern>, p: &GridParts, g: &Grid) {
 	ui.style(p.family).text(Property::FontFamily, &g.face);
 	ui.set_attr(p.family, "title", g.face.clone());
 	show(ui, p.stock, g.family.1);
-	ui.set_text(p.font, &tr!("widgets.cards_size.px_3", value = stencil_i18n::Arg::display(&g.font)));
+	ui.set_text(
+		p.font,
+		&tr!("widgets.cards_size.px_3", value = stencil_i18n::Arg::display(&g.font)),
+	);
 	let (min, max) = stencil_termview::FONT_RANGE;
 	ui.toggle_class(p.down, "off", g.font <= min);
 	ui.toggle_class(p.up, "off", g.font >= max);
 	show(ui, p.reset, g.font != DEFAULT_FONT);
-	let cell = g
-		.cell
-		.map_or_else(|| String::from("—"), |s| tr!(
-			"widgets.cards_size.px_2",
-			value1 = stencil_i18n::Arg::display(&(trim(s.w))),
-			value2 = stencil_i18n::Arg::display(&(trim(s.h))),
-		));
+	let cell = g.cell.map_or_else(
+		|| String::from("—"),
+		|s| {
+			tr!(
+				"widgets.cards_size.px_2",
+				value1 = stencil_i18n::Arg::display(&(trim(s.w))),
+				value2 = stencil_i18n::Arg::display(&(trim(s.h))),
+			)
+		},
+	);
 	ui.set_text(p.cell, &cell);
-	let pane = g
-		.px
-		.map_or_else(|| String::from("—"), |(w, h)| tr!(
-			"widgets.cards_size.px",
-			w = stencil_i18n::Arg::display(&w),
-			h = stencil_i18n::Arg::display(&h),
-		));
+	let pane = g.px.map_or_else(
+		|| String::from("—"),
+		|(w, h)| {
+			tr!(
+				"widgets.cards_size.px",
+				w = stencil_i18n::Arg::display(&w),
+				h = stencil_i18n::Arg::display(&h),
+			)
+		},
+	);
 	ui.set_text(p.pane, &pane);
 	show(ui, p.foot, g.count > 1);
 	let hint = if g.zoomed {

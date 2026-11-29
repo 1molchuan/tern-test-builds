@@ -27,7 +27,6 @@
 //! `PgDn` move a page and ⏎ moves focus into the inspector (Esc there comes
 //! back). Esc in the search field closes it, focus returning to the list.
 
-use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	path::{Path, PathBuf},
@@ -43,6 +42,7 @@ use stencil_git::{
 	repo::Selection,
 };
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_kit::{Empty, MenuItem, Theme};
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -509,7 +509,11 @@ impl Chip {
 			ChipKind::Local if self.remotes.is_empty() => {
 				tr!("git.graph.value_double_click_to_check_out", value = &self.name)
 			},
-			ChipKind::Local => tr!("git.graph.value_value2_double_click_to_check", value = &self.name, value2 = remotes()),
+			ChipKind::Local => tr!(
+				"git.graph.value_value2_double_click_to_check",
+				value = &self.name,
+				value2 = remotes()
+			),
 			ChipKind::Remote => tr!("git.graph.value_double_click_to_check_out", value = remotes()),
 			ChipKind::Tag => tr!("git.graph.tag_value_double_click_to_check", value = &self.name),
 			ChipKind::Worktree => tr!("git.graph.worktree_value_double_click_to_open", value = &self.name),
@@ -1397,7 +1401,11 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 			ui.set_attr(
 				slot.root,
 				"title",
-				tr!("git.graph.value_click_to_review_and_commit", value = stencil_i18n::Arg::display(&path.display()), what = &what),
+				tr!(
+					"git.graph.value_click_to_review_and_commit",
+					value = stencil_i18n::Arg::display(&path.display()),
+					what = &what
+				),
 			);
 		},
 	}

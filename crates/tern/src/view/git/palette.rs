@@ -18,7 +18,6 @@
 //! the graph's search) use the focused block, else reveal one
 //! ([`super::reveal`]).
 
-use stencil_i18n::tr;
 use std::borrow::Cow;
 
 use stencil_git::{
@@ -31,6 +30,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	repos::Place,
 };
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::{fuzzy, long_match};
 use stencil_ui::{NodeId, Shortcut, ui};
@@ -558,9 +558,14 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 				.keys("wrap long lines"),
 		);
 		items.push(
-			Item::new(g, tr!("git.palette.cycle_whitespace_handling"), Icon::Funnel, Action::CycleWhitespace)
-				.kbd(GitKey::Whitespace)
-				.keys("ignore whitespace formatting imports"),
+			Item::new(
+				g,
+				tr!("git.palette.cycle_whitespace_handling"),
+				Icon::Funnel,
+				Action::CycleWhitespace,
+			)
+			.kbd(GitKey::Whitespace)
+			.keys("ignore whitespace formatting imports"),
 		);
 	}
 	if open.mode != OpenMode::File {
@@ -570,9 +575,14 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 				.keys("show more unchanged lines around the change"),
 		);
 		items.push(
-			Item::new(g, tr!("git.palette.toggle_all_unchanged_lines"), Icon::Unfold, Action::AllContext)
-				.kbd(GitKey::AllContext)
-				.keys("expand collapse fold unfold full context"),
+			Item::new(
+				g,
+				tr!("git.palette.toggle_all_unchanged_lines"),
+				Icon::Unfold,
+				Action::AllContext,
+			)
+			.kbd(GitKey::AllContext)
+			.keys("expand collapse fold unfold full context"),
 		);
 	}
 	let (split_label, split_icon) = if ctx.split {
@@ -640,9 +650,14 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 		Some(false) => {
 			if open.picked {
 				items.push(
-					Item::new(g, tr!("git.palette.stage_selected_lines"), Icon::Plus, Action::Rows(RowAction::Stage))
-						.kbd(GitKey::Stage)
-						.keys("add hunk"),
+					Item::new(
+						g,
+						tr!("git.palette.stage_selected_lines"),
+						Icon::Plus,
+						Action::Rows(RowAction::Stage),
+					)
+					.kbd(GitKey::Stage)
+					.keys("add hunk"),
 				);
 				items.push(
 					Item::new(
@@ -656,7 +671,10 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 					.keys("revert"),
 				);
 			}
-			items.push(Item::new(g, tr!("git.palette.stage_file"), Icon::Plus, Action::StageOpen(true)).keys("add"));
+			items.push(
+				Item::new(g, tr!("git.palette.stage_file"), Icon::Plus, Action::StageOpen(true))
+					.keys("add"),
+			);
 		},
 		Some(true) => {
 			if open.picked {
@@ -670,17 +688,30 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 					.kbd(GitKey::Stage),
 				);
 			}
-			items.push(Item::new(g, tr!("git.palette.unstage_file"), Icon::Minus, Action::StageOpen(false)));
+			items.push(Item::new(
+				g,
+				tr!("git.palette.unstage_file"),
+				Icon::Minus,
+				Action::StageOpen(false),
+			));
 		},
 		None => {},
 	}
 	#[cfg(desktop)]
 	if ctx.repo.as_ref().is_some_and(|r| r.here) {
 		items.push(
-			Item::new(g, tr!("git.palette.open_file_in_external_editor"), Icon::Open, Action::EditOpen).keys("code"),
+			Item::new(
+				g,
+				tr!("git.palette.open_file_in_external_editor"),
+				Icon::Open,
+				Action::EditOpen,
+			)
+			.keys("code"),
 		);
 	}
-	items.push(Item::new(g, tr!("git.palette.close_diff"), Icon::X, Action::CloseDiff).chord("escape"));
+	items.push(
+		Item::new(g, tr!("git.palette.close_diff"), Icon::X, Action::CloseDiff).chord("escape"),
+	);
 	items
 }
 
@@ -692,8 +723,10 @@ fn commands(ctx: &Context<'_>) -> Vec<Item> {
 		repo_commands(ctx, repo, &mut items);
 	}
 	items.extend([
-		Item::new(g, tr!("git.palette.clone_repository"), Icon::Download, Action::CloneRepo).keys("git clone url"),
-		Item::new(g, tr!("git.palette.create_repository"), Icon::Plus, Action::InitRepo).keys("init new"),
+		Item::new(g, tr!("git.palette.clone_repository"), Icon::Download, Action::CloneRepo)
+			.keys("git clone url"),
+		Item::new(g, tr!("git.palette.create_repository"), Icon::Plus, Action::InitRepo)
+			.keys("init new"),
 	]);
 	items
 }
@@ -705,12 +738,16 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 	let unstaged = repo.files.iter().filter(|f| f.unstaged.is_some()).count();
 	let branch = repo.head.branch();
 	items.push(
-		Item::new(g, tr!("git.palette.fetch_all"), Icon::Fetch, Action::Fetch).keys("fetch all remotes sync update"),
+		Item::new(g, tr!("git.palette.fetch_all"), Icon::Fetch, Action::Fetch)
+			.keys("fetch all remotes sync update"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.pull"), Icon::Pull, Action::Pull(None)).keys("sync download merge integrate"),
+		Item::new(g, tr!("git.palette.pull"), Icon::Pull, Action::Pull(None))
+			.keys("sync download merge integrate"),
 	);
-	items.push(Item::new(g, tr!("git.palette.push"), Icon::Push, Action::Push).keys("upload publish sync"));
+	items.push(
+		Item::new(g, tr!("git.palette.push"), Icon::Push, Action::Push).keys("upload publish sync"),
+	);
 	if staged > 0 || repo.amend {
 		let label = if repo.amend {
 			tr!("git.palette.amend_last_commit")
@@ -723,7 +760,9 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 				.chord("cmd+enter")
 				.keys("commit staged changes"),
 		);
-		items.push(Item::new(g, tr!("git.palette.commit_and_push"), Icon::Push, Action::Commit { push: true }));
+		items.push(Item::new(g, tr!("git.palette.commit_and_push"), Icon::Push, Action::Commit {
+			push: true,
+		}));
 	}
 	if unstaged > 0 {
 		items.push(
@@ -739,8 +778,16 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 		);
 	}
 	if !repo.files.is_empty() {
-		items.push(Item::new(g, tr!("git.palette.stash_changes"), Icon::Stash, Action::Stash).keys("stash push save"));
-		items.push(Item::new(g, tr!("git.palette.stash_changes_with_message"), Icon::Stash, Action::StashMessage));
+		items.push(
+			Item::new(g, tr!("git.palette.stash_changes"), Icon::Stash, Action::Stash)
+				.keys("stash push save"),
+		);
+		items.push(Item::new(
+			g,
+			tr!("git.palette.stash_changes_with_message"),
+			Icon::Stash,
+			Action::StashMessage,
+		));
 	}
 	if repo.stashes > 0 {
 		items.push(
@@ -760,16 +807,32 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 			.keys("new branch"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.switch_branch"), Icon::Branch, Action::Scope(Scope::Branches)).keys("checkout"),
+		Item::new(g, tr!("git.palette.switch_branch"), Icon::Branch, Action::Scope(Scope::Branches))
+			.keys("checkout"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.view_working_directory_changes"), Icon::Diff, Action::SelectWip)
-			.kbd(GitKey::SelectWip)
-			.keys("wip working tree status"),
+		Item::new(
+			g,
+			tr!("git.palette.view_working_directory_changes"),
+			Icon::Diff,
+			Action::SelectWip,
+		)
+		.kbd(GitKey::SelectWip)
+		.keys("wip working tree status"),
 	);
 	if repo.open.is_none() && repo.file.is_some() {
-		items.push(Item::new(g, tr!("git.palette.view_diff"), Icon::Diff, Action::View(OpenMode::Diff)));
-		items.push(Item::new(g, tr!("git.palette.view_file"), Icon::File, Action::View(OpenMode::File)));
+		items.push(Item::new(
+			g,
+			tr!("git.palette.view_diff"),
+			Icon::Diff,
+			Action::View(OpenMode::Diff),
+		));
+		items.push(Item::new(
+			g,
+			tr!("git.palette.view_file"),
+			Icon::File,
+			Action::View(OpenMode::File),
+		));
 		items.push(
 			Item::new(g, tr!("git.palette.file_history"), Icon::History, Action::ToggleHistory)
 				.keys("toggle file history"),
@@ -788,10 +851,16 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 	};
 	items.push(Item::new(g, tree, Icon::Tree, Action::TogglePathTree).keys("toggle path tree"));
 	if let Some(label) = &repo.undo {
-		items.push(Item::new(g, tr!("git.palette.undo_label", label = label), Icon::Undo, Action::Undo).kbd(GitKey::Undo));
+		items.push(
+			Item::new(g, tr!("git.palette.undo_label", label = label), Icon::Undo, Action::Undo)
+				.kbd(GitKey::Undo),
+		);
 	}
 	if let Some(label) = &repo.redo {
-		items.push(Item::new(g, tr!("git.palette.redo_label", label = label), Icon::Redo, Action::Redo).kbd(GitKey::Redo));
+		items.push(
+			Item::new(g, tr!("git.palette.redo_label", label = label), Icon::Redo, Action::Redo)
+				.kbd(GitKey::Redo),
+		);
 	}
 	if repo.back {
 		items.push(
@@ -821,19 +890,27 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 	}
 	if staged > 0 {
 		items.push(
-			Item::new(g, tr!("git.palette.compose_commit_message_with_ai"), Icon::Sparkle, Action::ComposeAi)
-				.keys("ai write"),
+			Item::new(
+				g,
+				tr!("git.palette.compose_commit_message_with_ai"),
+				Icon::Sparkle,
+				Action::ComposeAi,
+			)
+			.keys("ai write"),
 		);
 	}
 	if unstaged > 0 {
 		items.push(
-			Item::new(g, tr!("git.palette.stage_with_ai"), Icon::Wand, Action::AiStage).keys("ai filter select stage"),
+			Item::new(g, tr!("git.palette.stage_with_ai"), Icon::Wand, Action::AiStage)
+				.keys("ai filter select stage"),
 		);
 	}
 	if let Some(op) = repo.operation {
 		let op = op.label();
-		items
-			.push(Item::new(g, tr!("git.palette.continue_op", op = &op), Icon::Play, Action::Continue).keys("resume"));
+		items.push(
+			Item::new(g, tr!("git.palette.continue_op", op = &op), Icon::Play, Action::Continue)
+				.keys("resume"),
+		);
 		items.push(
 			Item::new(g, tr!("git.palette.abort_op", op = &op), Icon::Stop, Action::Abort)
 				.danger()
@@ -853,34 +930,61 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 			.danger()
 			.keys("push force"),
 	);
-	items.push(Item::new(g, tr!("git.palette.add_remote"), Icon::Globe, Action::AddRemote).keys("github gitea url"));
+	items.push(
+		Item::new(g, tr!("git.palette.add_remote"), Icon::Globe, Action::AddRemote)
+			.keys("github gitea url"),
+	);
 	#[cfg(desktop)]
 	if repo.here {
 		items.push(
-			Item::new(g, tr!("git.palette.open_in_external_editor"), Icon::Open, Action::ExternalEditor).keys("code"),
+			Item::new(
+				g,
+				tr!("git.palette.open_in_external_editor"),
+				Icon::Open,
+				Action::ExternalEditor,
+			)
+			.keys("code"),
 		);
 	}
 	for lfs in LfsOp::ALL {
 		items.push(
-			Item::new(g, tr!("git.palette.lfs_value", value = lfs.as_str()), Icon::Database, Action::Lfs(lfs))
-				.keys("large files git-lfs"),
+			Item::new(
+				g,
+				tr!("git.palette.lfs_value", value = lfs.as_str()),
+				Icon::Database,
+				Action::Lfs(lfs),
+			)
+			.keys("large files git-lfs"),
 		);
 	}
 	items.push(
 		Item::new(g, tr!("git.palette.lfs_track_or_untrack_patterns"), Icon::Database, Action::Prefs)
 			.keys("large files"),
 	);
-	items.push(Item::new(g, tr!("git.palette.initialize_git_flow"), Icon::Flow, Action::Prefs).keys("gitflow"));
+	items.push(
+		Item::new(g, tr!("git.palette.initialize_git_flow"), Icon::Flow, Action::Prefs)
+			.keys("gitflow"),
+	);
 	items.push(Item::new(g, tr!("git.palette.sparse_checkout"), Icon::Funnel, Action::Prefs));
-	items.push(Item::new(g, tr!("git.palette.jump_to_head"), Icon::Commit, Action::JumpHead).keys("reveal current"));
+	items.push(
+		Item::new(g, tr!("git.palette.jump_to_head"), Icon::Commit, Action::JumpHead)
+			.keys("reveal current"),
+	);
 	if let Some(name) = branch {
 		items.push(
-			Item::new(g, tr!("git.palette.copy_branch_name"), Icon::Copy, Action::CopyBranch(name.to_owned()))
-				.sub(name.to_owned()),
+			Item::new(
+				g,
+				tr!("git.palette.copy_branch_name"),
+				Icon::Copy,
+				Action::CopyBranch(name.to_owned()),
+			)
+			.sub(name.to_owned()),
 		);
 	}
-	items
-		.push(Item::new(g, tr!("git.palette.refresh_repository"), Icon::Bolt, Action::Refresh).keys("reload status"));
+	items.push(
+		Item::new(g, tr!("git.palette.refresh_repository"), Icon::Bolt, Action::Refresh)
+			.keys("reload status"),
+	);
 	items.push(
 		Item::new(g, tr!("git.palette.git_preferences"), Icon::Sliders, Action::Prefs)
 			.keys("settings options profiles identity ssh signing ai"),
@@ -900,22 +1004,31 @@ fn selected_commands(repo: &RepoCtx<'_>, id: &str, items: &mut Vec<Item>) {
 			.keys("ai"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.checkout_this_commit"), Icon::Commit, Action::CheckoutCommit(oid()))
-			.sub(short.clone())
-			.keys("detach"),
+		Item::new(
+			g,
+			tr!("git.palette.checkout_this_commit"),
+			Icon::Commit,
+			Action::CheckoutCommit(oid()),
+		)
+		.sub(short.clone())
+		.keys("detach"),
 	);
 	items.push(
 		Item::new(g, tr!("git.palette.create_branch_here"), Icon::Branch, Action::BranchHere(oid()))
 			.sub(short.clone()),
 	);
-	items
-		.push(Item::new(g, tr!("git.palette.create_tag_here"), Icon::Tag, Action::TagHere(oid())).sub(short.clone()));
+	items.push(
+		Item::new(g, tr!("git.palette.create_tag_here"), Icon::Tag, Action::TagHere(oid()))
+			.sub(short.clone()),
+	);
 	items.push(
 		Item::new(g, tr!("git.palette.cherry_pick_commit"), Icon::Cherry, Action::CherryPick(oid()))
 			.sub(short.clone()),
 	);
-	items
-		.push(Item::new(g, tr!("git.palette.revert_commit"), Icon::Revert, Action::Revert(oid())).sub(short.clone()));
+	items.push(
+		Item::new(g, tr!("git.palette.revert_commit"), Icon::Revert, Action::Revert(oid()))
+			.sub(short.clone()),
+	);
 	for (mode, what) in [
 		(ResetMode::Soft, tr!("git.palette.keep_all_changes")),
 		(ResetMode::Mixed, tr!("git.palette.keep_working_copy")),
@@ -936,8 +1049,10 @@ fn selected_commands(repo: &RepoCtx<'_>, id: &str, items: &mut Vec<Item>) {
 		});
 	}
 	if is_head {
-		items
-			.push(Item::new(g, tr!("git.palette.edit_commit_message"), Icon::Pen, Action::EditMessage).keys("reword"));
+		items.push(
+			Item::new(g, tr!("git.palette.edit_commit_message"), Icon::Pen, Action::EditMessage)
+				.keys("reword"),
+		);
 	}
 	items.push(
 		Item::new(g, tr!("git.palette.copy_commit_sha"), Icon::Hash, Action::CopySha(oid()))
@@ -945,7 +1060,13 @@ fn selected_commands(repo: &RepoCtx<'_>, id: &str, items: &mut Vec<Item>) {
 			.keys("id hash"),
 	);
 	items.push(
-		Item::new(g, tr!("git.palette.save_commit_as_patch"), Icon::Download, Action::SavePatch(oid())).sub(short),
+		Item::new(
+			g,
+			tr!("git.palette.save_commit_as_patch"),
+			Icon::Download,
+			Action::SavePatch(oid()),
+		)
+		.sub(short),
 	);
 }
 
@@ -965,7 +1086,8 @@ fn branch_items(ctx: &Context<'_>) -> Vec<Item> {
 	ordered.sort_by_key(|b| !b.current);
 	for b in ordered {
 		let mut item = if b.current {
-			Item::new(g, b.name.clone(), Icon::Check, Action::Jump(b.target.clone())).note(tr!("git.palette.current"))
+			Item::new(g, b.name.clone(), Icon::Check, Action::Jump(b.target.clone()))
+				.note(tr!("git.palette.current"))
 		} else {
 			Item::new(g, b.name.clone(), Icon::Branch, Action::Checkout(b.name.clone()))
 		};
@@ -1490,11 +1612,13 @@ fn commit(app: &mut Tern, origin: &Origin, push: bool) {
 	}
 	with(app, origin, |repo, _| repo.close_file());
 	changes::focus_composer(app, origin);
-	let detail = tr!("git.palette.then_run_commit_again_or_press", value = keymap::chord_label("cmd+enter"));
-	app.session
-		.repos
-		.notes
-		.push(Level::Info, tr!("git.palette.write_a_commit_summary_first"), detail);
+	let detail =
+		tr!("git.palette.then_run_commit_again_or_press", value = keymap::chord_label("cmd+enter"));
+	app.session.repos.notes.push(
+		Level::Info,
+		tr!("git.palette.write_a_commit_summary_first"),
+		detail,
+	);
 }
 
 #[cfg(test)]

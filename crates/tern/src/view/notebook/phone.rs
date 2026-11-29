@@ -331,7 +331,11 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, shown: &Shown) {
 		ui.toggle_class(phone.kernel, class, on);
 	}
 	ui.set_text(phone.label, label);
-	ui.set_attr(phone.kernel, "aria-label", tr!("blocks.notebook.kernel_label_state", label = label, state = state(*chip)));
+	ui.set_attr(
+		phone.kernel,
+		"aria-label",
+		tr!("blocks.notebook.kernel_label_state", label = label, state = state(*chip)),
+	);
 	let run = if shown.busy {
 		Act::new(tr!("blocks.notebook.interrupt"))
 			.primary()
@@ -655,7 +659,12 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				if ops::copy(app, id, false) {
-					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("blocks.notebook.copied_the_cell"), "");
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Info,
+						&tr!("blocks.notebook.copied_the_cell"),
+						"",
+					);
 				}
 			}),
 	];
@@ -685,9 +694,13 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 				select(app, id, key);
 				chord_in(app, id, Chord::Delete);
 				touch::haptic(app, Haptic::Light);
-				phone_sheet::undo_toast(app, &tr!("blocks.notebook.deleted_what", what = stencil_i18n::Arg::display(&what)), move |app| {
-					chord_in(app, id, Chord::Undo);
-				});
+				phone_sheet::undo_toast(
+					app,
+					&tr!("blocks.notebook.deleted_what", what = stencil_i18n::Arg::display(&what)),
+					move |app| {
+						chord_in(app, id, Chord::Undo);
+					},
+				);
 			}),
 	]);
 	let mut r = app.ui.rect(cell);
@@ -760,7 +773,10 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 		.python
 		.as_ref()
 		.and_then(|p| p.file_name())
-		.map_or_else(|| tr!("blocks.notebook.automatic").into_owned(), |n| n.to_string_lossy().into_owned());
+		.map_or_else(
+			|| tr!("blocks.notebook.automatic").into_owned(),
+			|n| n.to_string_lossy().into_owned(),
+		);
 	let sub = match chip {
 		kernel::Chip::NotStarted => tr!("blocks.notebook.starts_on_the_first_run").into_owned(),
 		kernel::Chip::Starting => tr!("blocks.notebook.starting").into_owned(),
@@ -1042,7 +1058,12 @@ fn outline_key(view: &NotebookView) -> String {
 fn fill_outline(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 	let entries = view.model.as_ref().map_or_default(contents::model_entries);
 	if entries.is_empty() {
-		empty(ui, body, &tr!("blocks.notebook.no_headings"), &tr!("blocks.notebook.markdown_headings_list_here"));
+		empty(
+			ui,
+			body,
+			&tr!("blocks.notebook.no_headings"),
+			&tr!("blocks.notebook.markdown_headings_list_here"),
+		);
 		return;
 	}
 	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.outline"));
@@ -1069,7 +1090,12 @@ fn variables_key(view: &NotebookView, ins: &Inspector) -> String {
 /// The variables: name, type and size; a press pushes the value.
 fn fill_variables(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, ins: &Inspector) {
 	if !view.kernel.started() {
-		empty(ui, ins.body, &tr!("blocks.notebook.no_kernel_yet"), &tr!("blocks.notebook.run_a_cell_to_see_its_variables"));
+		empty(
+			ui,
+			ins.body,
+			&tr!("blocks.notebook.no_kernel_yet"),
+			&tr!("blocks.notebook.run_a_cell_to_see_its_variables"),
+		);
 		return;
 	}
 	let Some((_, vars)) = view.kernel.variables.as_ref() else {
@@ -1077,7 +1103,12 @@ fn fill_variables(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, ins: &Inspect
 		return;
 	};
 	if vars.is_empty() {
-		empty(ui, ins.body, &tr!("blocks.notebook.no_variables"), &tr!("blocks.notebook.run_a_cell_that_defines_some"));
+		empty(
+			ui,
+			ins.body,
+			&tr!("blocks.notebook.no_variables"),
+			&tr!("blocks.notebook.run_a_cell_that_defines_some"),
+		);
 		return;
 	}
 	let g = phone_sheet::group(ui, ins.body, &tr!("blocks.notebook.variables"));
@@ -1148,8 +1179,12 @@ fn fill_cell(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 		CellKind::Markdown => tr!("blocks.notebook.markdown"),
 		CellKind::Raw => tr!("blocks.notebook.raw"),
 	};
-	Row::new(tr!("blocks.notebook.type")).value(kind).mount(ui, g);
-	let row = Row::new(tr!("blocks.notebook.id_2")).value(cell.id.clone()).mount(ui, g);
+	Row::new(tr!("blocks.notebook.type"))
+		.value(kind)
+		.mount(ui, g);
+	let row = Row::new(tr!("blocks.notebook.id_2"))
+		.value(cell.id.clone())
+		.mount(ui, g);
 	ui.add_class(row, "nb-id");
 	phone_sheet::section(ui, body, &tr!("blocks.notebook.tags_2"));
 	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.tags_2"));

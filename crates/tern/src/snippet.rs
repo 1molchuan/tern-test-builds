@@ -232,18 +232,20 @@ fn spawn(
 			value_1 = stencil_i18n::Arg::display(&(cwd.display())),
 		));
 	}
-	let (reader, writer) = io::pipe().map_err(|e| stencil_i18n::tr!(
-		"cli.snippet.couldn_t_start",
-		program = stencil_i18n::Arg::display(&program),
-		e = stencil_i18n::Arg::display(&e),
-	))?;
-	let stderr = writer
-		.try_clone()
-		.map_err(|e| stencil_i18n::tr!(
+	let (reader, writer) = io::pipe().map_err(|e| {
+		stencil_i18n::tr!(
 			"cli.snippet.couldn_t_start",
 			program = stencil_i18n::Arg::display(&program),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
+	let stderr = writer.try_clone().map_err(|e| {
+		stencil_i18n::tr!(
+			"cli.snippet.couldn_t_start",
+			program = stencil_i18n::Arg::display(&program),
+			e = stencil_i18n::Arg::display(&e),
+		)
+	})?;
 	let mut command = Command::new(program);
 	command
 		.arg("-c")
@@ -264,13 +266,13 @@ fn spawn(
 			return Ok(None);
 		}
 	}
-	let child = command
-		.spawn()
-		.map_err(|e| stencil_i18n::tr!(
+	let child = command.spawn().map_err(|e| {
+		stencil_i18n::tr!(
 			"cli.snippet.couldn_t_start",
 			program = stencil_i18n::Arg::display(&program),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	let started = Instant::now();
 	// The write ends go with the command: the read end then sees EOF once
 	// the group closes its copies.

@@ -54,8 +54,12 @@ const fn entry_one(_id: &str) -> usize {
 }
 
 macro_rules! localized_keywords {
-	($id:expr, $key:literal) => { stencil_i18n::tr!($key) };
-	($id:expr) => { Cow::Borrowed("") };
+	($id:expr, $key:literal) => {
+		stencil_i18n::tr!($key)
+	};
+	($id:expr) => {
+		Cow::Borrowed("")
+	};
 }
 
 /// Declares [`Command`] and its single-source descriptor tables:
@@ -2777,7 +2781,11 @@ impl Command {
 			Self::ReloadConfig => {
 				s.reload_settings();
 				super::keys::apply(app);
-				stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("core.command_feedback.reloaded_settings"), "settings.json");
+				stencil_kit::toast(
+					&mut app.ui,
+					&stencil_i18n::tr!("core.command_feedback.reloaded_settings"),
+					"settings.json",
+				);
 			},
 			Self::ReloadPlugins => {
 				s.reload_plugins();
@@ -2845,10 +2853,8 @@ impl Command {
 						"core.command_feedback.was_before_rename_to_undo",
 						before = &before,
 					);
-					let title = stencil_i18n::tr!(
-						"core.command_feedback.tab_is_now_name",
-						name = &name,
-					);
+					let title =
+						stencil_i18n::tr!("core.command_feedback.tab_is_now_name", name = &name,);
 					stencil_kit::toast(&mut app.ui, &title, &sub);
 				}
 			},

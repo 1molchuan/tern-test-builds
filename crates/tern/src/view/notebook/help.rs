@@ -331,8 +331,14 @@ pub fn answer(app: &mut Tern, id: u64, request: RequestId, found: bool, data: Mi
 		view.help.found = Some(Found { text, named, serial });
 	} else if let Some(name) = named {
 		// Asked by name and nothing found: say so instead of a blank pane.
-		view.help.found =
-			Some(Found { text: tr!("blocks.notebook.no_help_found_for_name", name = stencil_i18n::Arg::display(&name)), named: Some(name), serial });
+		view.help.found = Some(Found {
+			text: tr!(
+				"blocks.notebook.no_help_found_for_name",
+				name = stencil_i18n::Arg::display(&name)
+			),
+			named: Some(name),
+			serial,
+		});
 	}
 	true
 }

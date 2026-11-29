@@ -736,7 +736,10 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 	use wasm_bindgen::{JsCast as _, JsValue};
 	use wasm_bindgen_futures::JsFuture;
-	let why = |e: JsValue| e.as_string().unwrap_or_else(|| tr!("blocks.notebook.e", e = format!("{e:?}")));
+	let why = |e: JsValue| {
+		e.as_string()
+			.unwrap_or_else(|| tr!("blocks.notebook.e", e = format!("{e:?}")))
+	};
 	let window = web_sys::window().ok_or_else(|| tr!("blocks.notebook.no_window").into_owned())?;
 	let response = JsFuture::from(window.fetch_with_str(url))
 		.await

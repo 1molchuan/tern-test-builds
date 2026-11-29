@@ -153,12 +153,10 @@ fn apply(app: &mut Tern, tool: &'static Tool, report: Report) {
 /// ([`Tool::after_update`]: ovnfs's daemon, ABKit's web views), else that
 /// Tern keeps the tool up to date.
 fn kept(tool: &Tool) -> String {
-	tool
-		.after_update
-		.map_or_else(|| tr!(
-			"stage.managed.tern_keeps_up_to_date",
-			tool_title = &*tool.title,
-		), String::from)
+	tool.after_update.map_or_else(
+		|| tr!("stage.managed.tern_keeps_up_to_date", tool_title = &*tool.title,),
+		String::from,
+	)
 }
 
 /// Offers omp once per machine (`tool`'s manager claimed it,
@@ -276,18 +274,23 @@ fn occupant_words(tool: &'static Tool, occupant: &Occupant, managed: bool) -> St
 			shown_to = shown(to),
 		),
 		Occupant::Unmanaged { version } => {
-			let what = version
-				.as_ref()
-				.map_or_else(|| tr!(
-					"stage.managed.the_at",
-					title = AsRef::<str>::as_ref(&title),
-					at = AsRef::<str>::as_ref(&at),
-				), |v| tr!(
-					"stage.managed.at",
-					title = AsRef::<str>::as_ref(&title),
-					v = AsRef::<str>::as_ref(&v),
-					at = AsRef::<str>::as_ref(&at),
-				));
+			let what = version.as_ref().map_or_else(
+				|| {
+					tr!(
+						"stage.managed.the_at",
+						title = AsRef::<str>::as_ref(&title),
+						at = AsRef::<str>::as_ref(&at),
+					)
+				},
+				|v| {
+					tr!(
+						"stage.managed.at",
+						title = AsRef::<str>::as_ref(&title),
+						v = AsRef::<str>::as_ref(&v),
+						at = AsRef::<str>::as_ref(&at),
+					)
+				},
+			);
 			if managed {
 				tr!("stage.managed.is_in_use_tern_takes_it_over", what = AsRef::<str>::as_ref(&what))
 			} else {
@@ -350,10 +353,7 @@ fn reach(tool: &'static Tool, report: &Report) -> String {
 	}
 	match (&report.other, &report.link) {
 		(Some(other), _) if other.ahead => {
-			tr!(
-				"stage.managed.still_comes_first_on_your_path",
-				other_words_other = other_words(other),
-			)
+			tr!("stage.managed.still_comes_first_on_your_path", other_words_other = other_words(other),)
 		},
 		(_, Some(link)) if cfg!(windows) => tr!(
 			"stage.managed.is_on_your_path",
@@ -431,11 +431,15 @@ fn answer(app: &mut Tern, tool: &'static Tool, asked: &Asked, report: &Report) {
 				Some(via) => format!("{} · {reach}", via_words(tool, via)),
 				None => reach,
 			};
-			(ToastLevel::Info, tr!(
-				"stage.managed.installed",
-				name = AsRef::<str>::as_ref(&name),
-				now = AsRef::<str>::as_ref(&now),
-			), sub)
+			(
+				ToastLevel::Info,
+				tr!(
+					"stage.managed.installed",
+					name = AsRef::<str>::as_ref(&name),
+					now = AsRef::<str>::as_ref(&now),
+				),
+				sub,
+			)
 		},
 	};
 	stencil_kit::toast_level(&mut app.ui, level, &text, &sub);
@@ -530,13 +534,12 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 			),
 			None => tr!("stage.managed.another_install_at", place_tool = place(tool)),
 		},
-		(None, _) => report
-			.other
-			.as_ref()
-			.map_or_default(|other| tr!(
+		(None, _) => report.other.as_ref().map_or_default(|other| {
+			tr!(
 				"stage.managed.on_path",
 				other_origin_label = stencil_i18n::Arg::display(&(other.origin.label())),
-			)),
+			)
+		}),
 	}
 }
 
@@ -553,10 +556,11 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 		};
 	};
 	if report.no_root {
-		return ("warn", Icon::Warn, tr!(
-			"stage.managed.tern_has_no_folder_to_install_in",
-			name = AsRef::<str>::as_ref(&name),
-		));
+		return (
+			"warn",
+			Icon::Warn,
+			tr!("stage.managed.tern_has_no_folder_to_install_in", name = AsRef::<str>::as_ref(&name),),
+		);
 	}
 	match &report.busy {
 		Some(Busy::Checking) => return ("", Icon::Fetch, tr!(
@@ -652,12 +656,16 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 			if report.managed
 				&& let Some(waiting) = &report.waiting =>
 		{
-			("", Icon::Clock, tr!(
-				"stage.managed.waits_for_its_patch_checked",
-				name = AsRef::<str>::as_ref(&name),
-				waiting = AsRef::<str>::as_ref(&waiting),
-				checked = AsRef::<str>::as_ref(&checked),
-			))
+			(
+				"",
+				Icon::Clock,
+				tr!(
+					"stage.managed.waits_for_its_patch_checked",
+					name = AsRef::<str>::as_ref(&name),
+					waiting = AsRef::<str>::as_ref(&waiting),
+					checked = AsRef::<str>::as_ref(&checked),
+				),
+			)
 		},
 		(None, _) if report.managed && report.no_build => (
 			"",
@@ -713,7 +721,8 @@ pub fn section(app: &mut Tern, tool: &'static Tool) {
 	let after = tool
 		.after_update
 		.map_or_default(|after| format!(" {after}."));
-	let buttons = actions(app, sec, &tr!("stage.managed.managed_by_tern"), &format!("{what}{after}"));
+	let buttons =
+		actions(app, sec, &tr!("stage.managed.managed_by_tern"), &format!("{what}{after}"));
 	side(app, tool).rows = Some(Rows { line, buttons, shown: None });
 	sync_rows(app, tool);
 }

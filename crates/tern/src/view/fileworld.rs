@@ -5,7 +5,6 @@
 //! highlighted unless `nowait`; `file wait` and `file wait loaded` fail when
 //! the tab has no file block.
 
-use stencil_i18n::tr;
 use std::{
 	fmt,
 	io::Write,
@@ -18,6 +17,7 @@ use serde_json::{Value, json};
 use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
 use stencil_harness::{Awaiting, CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_textbuf::{Selection, Selections};
 use stencil_window::grammar::{Arg, Grammar};

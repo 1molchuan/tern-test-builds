@@ -13,12 +13,12 @@
 //! `LibreOffice`'s SOH for tabs, one trailing line break dropped); an empty
 //! field is `NULL`.
 
-use stencil_i18n::tr;
 use std::{borrow::Cow, fmt::Write as _, ops::Range, sync::LazyLock};
 
 use regex::Regex;
 use stencil_db::sqlite::{ObjectId, Value, ident};
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_i18n::tr;
 use stencil_kit::grid::{Align, CellStyle, GridSelection};
 
 /// What a copy writes.

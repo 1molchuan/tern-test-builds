@@ -18,7 +18,6 @@
 //! discard an unstaged one. The row buttons are pointer shortcuts for
 //! these, out of the Tab order.
 
-use stencil_i18n::tr;
 use std::{collections::BTreeMap, rc::Rc};
 
 use stencil_diff::patch::Diffstat;
@@ -28,6 +27,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession},
 	repos::Place,
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	Segmented, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 };
@@ -1421,7 +1421,11 @@ fn row_actions(
 			}
 		}}><i:revert/></button>
 	);
-	let label = if conflict { tr!("git.changes_files.resolve") } else { tr!("git.changes_files.stage") };
+	let label = if conflict {
+		tr!("git.changes_files.resolve")
+	} else {
+		tr!("git.changes_files.stage")
+	};
 	let title = if conflict {
 		tr!("git.changes_files.mark_resolved_stage_s")
 	} else {
@@ -1449,11 +1453,14 @@ pub fn mount_mode(app: &mut Tern, parent: NodeId, compact: bool) {
 		.mount(&mut app.ui, parent);
 	app.ui.add_class(seg.root, "ki-seg");
 	app.ui.toggle_class(seg.root, "compact", compact);
-	app.ui.set_attr(seg.root, "aria-label", tr!("git.changes_files.file_list_layout"));
+	app.ui
+		.set_attr(seg.root, "aria-label", tr!("git.changes_files.file_list_layout"));
 	if !compact {
 		let buttons = app.ui.children(seg.root).to_vec();
-		app.ui.append_text(buttons[1], &tr!("git.changes_files.path"));
-		app.ui.append_text(buttons[2], &tr!("git.changes_files.tree"));
+		app.ui
+			.append_text(buttons[1], &tr!("git.changes_files.path"));
+		app.ui
+			.append_text(buttons[2], &tr!("git.changes_files.tree"));
 	}
 }
 

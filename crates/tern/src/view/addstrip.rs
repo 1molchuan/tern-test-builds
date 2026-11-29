@@ -263,7 +263,8 @@ fn close(app: &mut Tern) {
 	app.ui.set_attr(strip, "inert", true);
 	icon.show(&mut app.ui, Command::NewTab.icon());
 	app.ui.set_attr(button, "aria-expanded", "false");
-	app.ui.set_attr(button, "aria-label", tr!("stage.addstrip.new_tab"));
+	app.ui
+		.set_attr(button, "aria-label", tr!("stage.addstrip.new_tab"));
 	app.ui.set_attr(button, "title", Command::NewTab.title());
 	let add = &mut app.tabbar.add;
 	add.open = false;

@@ -19,7 +19,8 @@ stencil_i18n::catalog! {
 	],
 }
 
-/// Initializes localization for a live window or CLI, then applies its language preference.
+/// Initializes localization for a live window or CLI, then applies its language
+/// preference.
 pub fn init_locale(language: &LanguagePref) {
 	init();
 	#[cfg(native)]

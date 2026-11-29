@@ -208,7 +208,10 @@ impl Stored {
 				column = error.column(),
 				"cannot decode stored account session"
 			);
-			stencil_i18n::tr!("core.account.cannot_read_the_account_session_error", error = stencil_i18n::Arg::display(&error))
+			stencil_i18n::tr!(
+				"core.account.cannot_read_the_account_session_error",
+				error = stencil_i18n::Arg::display(&error)
+			)
 		})
 	}
 
@@ -302,9 +305,16 @@ pub fn classify(status: u16, body: &[u8]) -> TokenError {
 		.filter(|d| !d.is_empty())
 		.unwrap_or_else(|| {
 			if error.is_empty() {
-				stencil_i18n::tr!("core.account.the_sign_in_server_answered_status", status = stencil_i18n::Arg::display(&status))
+				stencil_i18n::tr!(
+					"core.account.the_sign_in_server_answered_status",
+					status = stencil_i18n::Arg::display(&status)
+				)
 			} else {
-				stencil_i18n::tr!("core.account.the_sign_in_server_answered_status_error", status = stencil_i18n::Arg::display(&status), error = stencil_i18n::Arg::display(&error))
+				stencil_i18n::tr!(
+					"core.account.the_sign_in_server_answered_status_error",
+					status = stencil_i18n::Arg::display(&status),
+					error = stencil_i18n::Arg::display(&error)
+				)
 			}
 		});
 	match error.as_str() {
@@ -326,9 +336,18 @@ pub fn claims(id_token: &str) -> Result<Account, String> {
 		.ok_or_else(|| stencil_i18n::tr!("core.account.the_id_token_is_not_a_jwt").into_owned())?;
 	let bytes = URL_SAFE_NO_PAD
 		.decode(payload.trim_end_matches('='))
-		.map_err(|e| stencil_i18n::tr!("core.account.the_id_token_s_payload_is_not_base64url_e", e = stencil_i18n::Arg::display(&e)))?;
-	let json: Value = serde_json::from_slice(&bytes)
-		.map_err(|e| stencil_i18n::tr!("core.account.the_id_token_s_payload_is_not_json_e", e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"core.account.the_id_token_s_payload_is_not_base64url_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
+	let json: Value = serde_json::from_slice(&bytes).map_err(|e| {
+		stencil_i18n::tr!(
+			"core.account.the_id_token_s_payload_is_not_json_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let text = |key: &str| {
 		json
 			.get(key)
@@ -386,13 +405,22 @@ fn post(origin: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Vec<u8>
 		.header("Content-Type", "application/x-www-form-urlencoded")
 		.header("Accept", "application/json")
 		.send(body)
-		.map_err(|e| stencil_i18n::tr!("core.account.could_not_reach_origin_e", origin = origin, e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"core.account.could_not_reach_origin_e",
+				origin = origin,
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 	let status = response.status().as_u16();
 	tracing::debug!(status, "account request answered");
-	let bytes = response
-		.body_mut()
-		.read_to_vec()
-		.map_err(|e| stencil_i18n::tr!("core.account.could_not_read_the_answer_from_origin_e", origin = origin, e = stencil_i18n::Arg::display(&e)))?;
+	let bytes = response.body_mut().read_to_vec().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.account.could_not_read_the_answer_from_origin_e",
+			origin = origin,
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	Ok((status, bytes))
 }
 
@@ -407,8 +435,12 @@ fn token_request(origin: &str, form: &[(&str, &str)]) -> Result<Tokens, TokenErr
 
 /// The tokens of a successful token response.
 fn tokens(body: &[u8]) -> Result<Tokens, TokenError> {
-	let json: Value = serde_json::from_slice(body)
-		.map_err(|e| TokenError::Transient(stencil_i18n::tr!("core.account.the_token_answer_is_not_json_e", e = stencil_i18n::Arg::display(&e))))?;
+	let json: Value = serde_json::from_slice(body).map_err(|e| {
+		TokenError::Transient(stencil_i18n::tr!(
+			"core.account.the_token_answer_is_not_json_e",
+			e = stencil_i18n::Arg::display(&e)
+		))
+	})?;
 	let text = |key: &str| {
 		json
 			.get(key)
@@ -495,8 +527,12 @@ pub fn device_code(origin: &str) -> Result<DeviceCode, String> {
 	if !(200..300).contains(&status) {
 		return Err(classify(status, &body).message().to_owned());
 	}
-	let json: Value = serde_json::from_slice(&body)
-		.map_err(|e| stencil_i18n::tr!("core.account.the_device_authorization_answer_is_not_json_e", e = stencil_i18n::Arg::display(&e)))?;
+	let json: Value = serde_json::from_slice(&body).map_err(|e| {
+		stencil_i18n::tr!(
+			"core.account.the_device_authorization_answer_is_not_json_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let text = |key: &str| {
 		json
 			.get(key)
@@ -511,7 +547,10 @@ pub fn device_code(origin: &str) -> Result<DeviceCode, String> {
 	let (Some(device_code), Some(user_code), Some(verify_url)) =
 		(text("device_code"), text("user_code"), verify_url)
 	else {
-		return Err(stencil_i18n::tr!("core.account.the_sign_in_server_s_device_authorization_is_incomplete").into_owned());
+		return Err(
+			stencil_i18n::tr!("core.account.the_sign_in_server_s_device_authorization_is_incomplete")
+				.into_owned(),
+		);
 	};
 	Ok(DeviceCode {
 		user_code,
@@ -531,7 +570,11 @@ pub fn device_code(origin: &str) -> Result<DeviceCode, String> {
 /// [`TokenError::Transient`]: the network or the server.
 pub fn device_token(origin: &str, code: &DeviceCode) -> Result<Tokens, TokenError> {
 	let _span = tracing::debug_span!("account_device_token").entered();
-	let expired = || TokenError::Invalid(stencil_i18n::tr!("core.account.the_code_expired_before_it_was_confirmed").into_owned());
+	let expired = || {
+		TokenError::Invalid(
+			stencil_i18n::tr!("core.account.the_code_expired_before_it_was_confirmed").into_owned(),
+		)
+	};
 	let mut interval = code.interval;
 	loop {
 		std::thread::sleep(interval);
@@ -675,7 +718,12 @@ impl Flow {
 				},
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(ACCEPT_POLL),
 				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				Err(e) => return SignIn::Failed(stencil_i18n::tr!("core.account.the_sign_in_listener_failed_e", e = stencil_i18n::Arg::display(&e))),
+				Err(e) => {
+					return SignIn::Failed(stencil_i18n::tr!(
+						"core.account.the_sign_in_listener_failed_e",
+						e = stencil_i18n::Arg::display(&e)
+					));
+				},
 			}
 		}
 	}
@@ -697,7 +745,12 @@ impl Flow {
 		let (method, target) = read_request(&mut stream)?;
 		match parse_callback(&method, &target, &self.state) {
 			Callback::Other => {
-				respond(&mut stream, "404 Not Found", &[], &stencil_i18n::tr!("core.account_browser.not_found"));
+				respond(
+					&mut stream,
+					"404 Not Found",
+					&[],
+					&stencil_i18n::tr!("core.account_browser.not_found"),
+				);
 				None
 			},
 			Callback::StateMismatch => {
@@ -715,9 +768,18 @@ impl Flow {
 				Some(SignIn::Waitlisted)
 			},
 			Callback::Error { code, description } => {
-				let message =
-					description.unwrap_or_else(|| stencil_i18n::tr!("core.account.the_sign_in_server_answered_code", code = code.as_str()));
-				respond_page(&mut stream, "400 Bad Request", &stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"), &message);
+				let message = description.unwrap_or_else(|| {
+					stencil_i18n::tr!(
+						"core.account.the_sign_in_server_answered_code",
+						code = code.as_str()
+					)
+				});
+				respond_page(
+					&mut stream,
+					"400 Bad Request",
+					&stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"),
+					&message,
+				);
 				Some(SignIn::Failed(message))
 			},
 			Callback::Code(code) => Some(self.finish(&mut stream, &code, secrets, session)),
@@ -733,7 +795,12 @@ impl Flow {
 		session: &mut Session,
 	) -> SignIn {
 		if let Err(message) = session.lock() {
-			respond_page(stream, "503 Service Unavailable", &stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"), &message);
+			respond_page(
+				stream,
+				"503 Service Unavailable",
+				&stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"),
+				&message,
+			);
 			return SignIn::Failed(message);
 		}
 		let outcome = self.finish_locked(stream, code, secrets, session);
@@ -758,13 +825,25 @@ impl Flow {
 			},
 			Err(e) => {
 				let message = e.message().to_owned();
-				respond_page(stream, "502 Bad Gateway", &stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"), &message);
+				respond_page(
+					stream,
+					"502 Bad Gateway",
+					&stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"),
+					&message,
+				);
 				return SignIn::Failed(message);
 			},
 		};
 		let (Some(refresh_token), Some(account)) = (tokens.refresh_token, tokens.account) else {
-			let message = stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_refresh_token_or").into_owned();
-			respond_page(stream, "502 Bad Gateway", &stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"), &message);
+			let message =
+				stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_refresh_token_or")
+					.into_owned();
+			respond_page(
+				stream,
+				"502 Bad Gateway",
+				&stencil_i18n::tr!("core.account_browser.couldn_t_sign_in_to_tern"),
+				&message,
+			);
 			return SignIn::Failed(message);
 		};
 		session.pending = Some(Stored {
@@ -849,7 +928,9 @@ pub fn parse_callback(method: &str, target: &str, state: &str) -> Callback {
 		(None, Some(code)) if !code.is_empty() => Callback::Code(code),
 		(None, _) => Callback::Error {
 			code:        String::from("invalid_request"),
-			description: Some(stencil_i18n::tr!("core.account.the_browser_came_back_without_a_code").into_owned()),
+			description: Some(
+				stencil_i18n::tr!("core.account.the_browser_came_back_without_a_code").into_owned(),
+			),
 		},
 	}
 }
@@ -1257,10 +1338,10 @@ impl Session {
 		if self.lock.is_some() {
 			return Ok(());
 		}
-		let dir = self
-			.directory
-			.as_ref()
-			.ok_or_else(|| stencil_i18n::tr!("core.account.cannot_lock_the_account_session_no_settings_directory").into_owned())?;
+		let dir = self.directory.as_ref().ok_or_else(|| {
+			stencil_i18n::tr!("core.account.cannot_lock_the_account_session_no_settings_directory")
+				.into_owned()
+		})?;
 		let acquire = || -> Result<File, String> {
 			fs::create_dir_all(dir).map_err(|error| error.to_string())?;
 			let file = File::options()
@@ -1272,8 +1353,12 @@ impl Session {
 			file.try_lock().map_err(|error| error.to_string())?;
 			Ok(file)
 		};
-		self.lock =
-			Some(acquire().map_err(|error| stencil_i18n::tr!("core.account.cannot_lock_the_account_session_error", error = stencil_i18n::Arg::display(&error)))?);
+		self.lock = Some(acquire().map_err(|error| {
+			stencil_i18n::tr!(
+				"core.account.cannot_lock_the_account_session_error",
+				error = stencil_i18n::Arg::display(&error)
+			)
+		})?);
 		Ok(())
 	}
 
@@ -1323,7 +1408,13 @@ fn check_locked(
 	session: &mut Session,
 ) -> (Check, Option<String>) {
 	if let Err(error) = session.persist(|stored| stored.save(secrets)) {
-		return (Check::Unreachable(stencil_i18n::tr!("core.account.cannot_store_the_account_session_error", error = stencil_i18n::Arg::display(&error))), None);
+		return (
+			Check::Unreachable(stencil_i18n::tr!(
+				"core.account.cannot_store_the_account_session_error",
+				error = stencil_i18n::Arg::display(&error)
+			)),
+			None,
+		);
 	}
 	// Another process may have rotated, dropped or replaced it meanwhile.
 	let stored = match Stored::load(secrets) {
@@ -1360,7 +1451,13 @@ fn check_locked(
 				Ok(None) => unreachable!("the refreshed session is pending"),
 				Err(error) => {
 					tracing::warn!(%error, "cannot store refreshed account session; retained in memory");
-					(Check::Unreachable(stencil_i18n::tr!("core.account.cannot_store_the_account_session_error", error = stencil_i18n::Arg::display(&error))), access)
+					(
+						Check::Unreachable(stencil_i18n::tr!(
+							"core.account.cannot_store_the_account_session_error",
+							error = stencil_i18n::Arg::display(&error)
+						)),
+						access,
+					)
 				},
 			};
 		},
@@ -1400,7 +1497,10 @@ fn sign_out(secrets: &Secrets, session: &mut Session) -> Result<Option<String>, 
 		tracing::warn!(%error, "cannot delete account session");
 		session.pending = stored;
 		session.release();
-		return Err(stencil_i18n::tr!("core.account.cannot_delete_the_account_session_error", error = stencil_i18n::Arg::display(&error)));
+		return Err(stencil_i18n::tr!(
+			"core.account.cannot_delete_the_account_session_error",
+			error = stencil_i18n::Arg::display(&error)
+		));
 	}
 	session.release();
 	Ok(stored.and_then(|s| s.refresh_token))

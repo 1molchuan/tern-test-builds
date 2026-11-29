@@ -43,8 +43,8 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
-use stencil_i18n::tr;
 use stencil_editor::Crumb;
+use stencil_i18n::tr;
 use stencil_icons::Entry as IconEntry;
 use stencil_kit::{
 	AttachedPopover, Empty, EmptySize, FieldHandle, ListboxRow, Popover, PopoverDismiss,

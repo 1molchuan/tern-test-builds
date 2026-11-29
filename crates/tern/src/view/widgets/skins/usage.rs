@@ -57,10 +57,13 @@ pub fn face(cx: &Cx<'_>, provider: &str, style: &str) -> Face {
 	if style == "text" || shown.is_empty() {
 		return generic;
 	}
-	let logo = El::icon("wg-ico", Glyph::Named(tr!(
-		"widgets.skins_usage.provider",
-		provider = stencil_i18n::Arg::display(&provider),
-	)));
+	let logo = El::icon(
+		"wg-ico",
+		Glyph::Named(tr!(
+			"widgets.skins_usage.provider",
+			provider = stencil_i18n::Arg::display(&provider),
+		)),
+	);
 	let mut els = vec![logo];
 	match style {
 		"bar" => els.extend(accounts(p, &shown, cx)),

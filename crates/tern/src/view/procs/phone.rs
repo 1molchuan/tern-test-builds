@@ -23,9 +23,9 @@
 //! row. The outcome plays a success or error haptic and an ended process's
 //! page goes back to the list ([`ended`]).
 
-use stencil_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_procs::{Proc, Snapshot, State};
 use stencil_sys::process::Signal;
@@ -267,10 +267,11 @@ pub fn set_on(ui: &mut Ui<Tern>, view: &mut ProcsView, on: bool) {
 			ui.set_attr(meter.root, "role", "button");
 			let label = super::table::label(column);
 			let label = label.trim_start_matches("% ");
-			ui.set_attr(meter.root, "aria-label", tr!(
-				"widgets.procs_phone.sort_by_2",
-				label = stencil_i18n::Arg::display(&label),
-			));
+			ui.set_attr(
+				meter.root,
+				"aria-label",
+				tr!("widgets.procs_phone.sort_by_2", label = stencil_i18n::Arg::display(&label),),
+			);
 		} else {
 			ui.remove_attr(meter.root, "role");
 			ui.remove_attr(meter.root, "aria-label");
@@ -317,7 +318,11 @@ pub fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, proc
 		let c = &view.phone.chips;
 		let filtering = !view.query.is_empty();
 		let typed = ui.input_value(view.filter).trim().to_owned();
-		let label = if filtering { std::borrow::Cow::Borrowed(typed.as_str()) } else { tr!("widgets.procs_phone.filter") };
+		let label = if filtering {
+			std::borrow::Cow::Borrowed(typed.as_str())
+		} else {
+			tr!("widgets.procs_phone.filter")
+		};
 		ui.set_text(c.label, &label);
 		ui.toggle_class(c.filter, "on", filtering);
 		ui.set_attr(
@@ -342,11 +347,15 @@ pub fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, proc
 		} else {
 			tr!("widgets.procs_phone.smallest_first")
 		};
-		ui.set_attr(c.sort, "aria-label", tr!(
-			"widgets.procs_phone.sort_by",
-			by = stencil_i18n::Arg::display(&by),
-			order = stencil_i18n::Arg::display(&order),
-		));
+		ui.set_attr(
+			c.sort,
+			"aria-label",
+			tr!(
+				"widgets.procs_phone.sort_by",
+				by = stencil_i18n::Arg::display(&by),
+				order = stencil_i18n::Arg::display(&order),
+			),
+		);
 		for (chip, on) in [(c.tree, block.tree), (c.list, !block.tree)] {
 			ui.toggle_class(chip, "on", on);
 			ui.set_attr(chip, "aria-pressed", if on { "true" } else { "false" });
@@ -375,15 +384,23 @@ pub fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, proc
 	view.phone.pilled = Some(key);
 	let acts = match key {
 		PillKey::List { paused, interval } => vec![
-			Act::new(if paused { tr!("widgets.procs_phone.resume") } else { tr!("widgets.procs_phone.pause") })
-				.icon(if paused { Icon::Play } else { Icon::Pause })
-				.key("pause")
-				.on_click(super::toggle_paused),
+			Act::new(if paused {
+				tr!("widgets.procs_phone.resume")
+			} else {
+				tr!("widgets.procs_phone.pause")
+			})
+			.icon(if paused { Icon::Play } else { Icon::Pause })
+			.key("pause")
+			.on_click(super::toggle_paused),
 			Act::new(every_label(INTERVALS[interval]))
 				.icon(Icon::Clock)
 				.key("interval")
 				.on_click(move |app| interval_menu(app, id)),
-			Act::note(if paused { tr!("widgets.procs_phone.paused") } else { tr!("widgets.procs_phone.updated_live") }),
+			Act::note(if paused {
+				tr!("widgets.procs_phone.paused")
+			} else {
+				tr!("widgets.procs_phone.updated_live")
+			}),
 		],
 		PillKey::Page { pid, stopped, gone } => {
 			let mut acts = vec![
@@ -398,14 +415,18 @@ pub fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, proc
 			];
 			if !cfg!(windows) {
 				acts.push(
-					Act::new(if stopped { tr!("widgets.procs_phone.continue") } else { tr!("widgets.procs_phone.stop") })
-						.icon(if stopped { Icon::Play } else { Icon::Pause })
-						.key("stop")
-						.off(gone)
-						.on_click(move |app| {
-							pick(app, id, pid);
-							super::pause_selected(app, id);
-						}),
+					Act::new(if stopped {
+						tr!("widgets.procs_phone.continue")
+					} else {
+						tr!("widgets.procs_phone.stop")
+					})
+					.icon(if stopped { Icon::Play } else { Icon::Pause })
+					.key("stop")
+					.off(gone)
+					.on_click(move |app| {
+						pick(app, id, pid);
+						super::pause_selected(app, id);
+					}),
 				);
 			}
 			acts.push(
@@ -448,10 +469,10 @@ pub fn sampled(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 	let Some(p) = snap.procs.iter().find(|p| p.pid == page.pid) else {
 		if !page.gone {
 			page.gone = true;
-			ui.set_text(page.sub, &tr!(
-				"widgets.procs_phone.pid_exited",
-				value = stencil_i18n::Arg::display(&page.pid),
-			));
+			ui.set_text(
+				page.sub,
+				&tr!("widgets.procs_phone.pid_exited", value = stencil_i18n::Arg::display(&page.pid),),
+			);
 			ui.add_class(page.root, "gone");
 		}
 		return;
@@ -470,11 +491,14 @@ fn fill_page(ui: &mut Ui<Tern>, page: &mut Page, p: &Proc, snap: &Snapshot) {
 	} else {
 		""
 	};
-	ui.set_text(page.sub, &tr!(
-		"widgets.procs_phone.pid_2",
-		value = stencil_i18n::Arg::display(&p.pid),
-		state = stencil_i18n::Arg::display(&state),
-	));
+	ui.set_text(
+		page.sub,
+		&tr!(
+			"widgets.procs_phone.pid_2",
+			value = stencil_i18n::Arg::display(&p.pid),
+			state = stencil_i18n::Arg::display(&state),
+		),
+	);
 	ui.set_text(page.value, &format!("{}%", units::share(p.cpu)));
 	draw_page(ui, page);
 	let helpers = descendants(&snap.procs, p.pid);
@@ -683,15 +707,15 @@ fn interval_menu(app: &mut Tern, id: u64) {
 		.iter()
 		.enumerate()
 		.map(|(i, &ms)| {
-			let mut item =
-				MenuItem::new(tr!(
-					"widgets.procs_phone.every",
-					value = stencil_i18n::Arg::display(&(every_label(ms))),
-				)).on_click(move |app: &mut Tern| {
-					app.procs.interval = i;
-					touch::haptic(app, Haptic::Selection);
-					super::sync(app);
-				});
+			let mut item = MenuItem::new(tr!(
+				"widgets.procs_phone.every",
+				value = stencil_i18n::Arg::display(&(every_label(ms))),
+			))
+			.on_click(move |app: &mut Tern| {
+				app.procs.interval = i;
+				touch::haptic(app, Haptic::Selection);
+				super::sync(app);
+			});
 			if i == app.procs.interval {
 				item = item.lead(Icon::Check);
 			}
@@ -1122,8 +1146,15 @@ pub fn open_page(app: &mut Tern, id: u64, pid: u32) {
 		</div>
 	);
 	let trace = Trace::mount(ui, r.card, PAGE_TRACE_H);
-	let facts = [tr!("widgets.procs_phone.memory"), tr!("widgets.procs_phone.helpers"), tr!("widgets.procs_phone.user"), tr!("widgets.procs_phone.state"), tr!("widgets.procs_phone.started"), tr!("widgets.procs_phone.threads")]
-		.map(|label| fact(ui, r.facts, &label));
+	let facts = [
+		tr!("widgets.procs_phone.memory"),
+		tr!("widgets.procs_phone.helpers"),
+		tr!("widgets.procs_phone.user"),
+		tr!("widgets.procs_phone.state"),
+		tr!("widgets.procs_phone.started"),
+		tr!("widgets.procs_phone.threads"),
+	]
+	.map(|label| fact(ui, r.facts, &label));
 	ui.on(r.root, EventKind::AnimationEnd, |app: &mut Tern, ev| {
 		if ev.animation.as_deref() == Some("prPush") || ev.animation.as_deref() == Some("prFade") {
 			app.ui.remove_class(ev.current, "pr-in");
@@ -1179,7 +1210,12 @@ fn copy_line(app: &mut Tern, id: u64) {
 		return;
 	};
 	app.ui.copy(line);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &tr!("widgets.procs_phone.copied_the_command_line"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Success,
+		&tr!("widgets.procs_phone.copied_the_command_line"),
+		"",
+	);
 }
 
 /// Closes block `id`'s page: the list shows as it was.

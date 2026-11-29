@@ -16,12 +16,12 @@
 //! [`word_at`] and [`candidates`] are the pure part (tested below); the
 //! rest mounts and drives the popover.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	keywords::{FUNCTIONS, KEYWORDS},
 	lexer::{self, Kind as TokenKind},
 	schema::Schema,
 };
+use stencil_i18n::tr;
 use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
 use stencil_tern_icons::Icon;
 use stencil_ui::Ui;

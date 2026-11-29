@@ -69,9 +69,9 @@
 //! output moved their window off everything it held while out of sight
 //! ([`stencil_surface::View::returned`]).
 
-use stencil_i18n::tr;
 use stencil_editor::FileView;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
@@ -3622,7 +3622,15 @@ fn sync_head(
 	if let Some(f) = head.file.as_ref().filter(|f| f.dirty || f.saving) {
 		let dot = ui!(ui, view.title => <span class="tn-dirty" role="img"/>).root;
 		ui.toggle_class(dot, "saving", f.saving);
-		ui.set_attr(dot, "aria-label", if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") });
+		ui.set_attr(
+			dot,
+			"aria-label",
+			if f.saving {
+				tr!("stage.stage.saving")
+			} else {
+				tr!("stage.stage.edited")
+			},
+		);
 		ui.set_attr(
 			dot,
 			"title",
@@ -3701,10 +3709,11 @@ fn sync_head(
 	ui.clear_children(view.pipb);
 	let pip = Command::Pip.shortcut();
 	let (icon, label, name) = if head.float.is_some() {
-		(stencil_tern_icons::Icon::PipExit, tr!(
-			"stage.stage.return_to_split",
-			pip = AsRef::<str>::as_ref(&pip),
-		), tr!("stage.stage.return_to_split_2"))
+		(
+			stencil_tern_icons::Icon::PipExit,
+			tr!("stage.stage.return_to_split", pip = AsRef::<str>::as_ref(&pip),),
+			tr!("stage.stage.return_to_split_2"),
+		)
 	} else {
 		(stencil_tern_icons::Icon::Pip, Command::Pip.title(), tr!("stage.stage.picture_in_picture"))
 	};
@@ -3760,7 +3769,11 @@ fn sync_card(
 			), cwd.clone(), tr!("stage.stage.restart"))
 		},
 		Card::Error(error, block) => (
-			if *block { tr!("stage.stage.could_not_start_block").into_owned() } else { tr!("stage.stage.could_not_start_shell").into_owned() },
+			if *block {
+				tr!("stage.stage.could_not_start_block").into_owned()
+			} else {
+				tr!("stage.stage.could_not_start_shell").into_owned()
+			},
 			error.clone(),
 			tr!("stage.stage.retry"),
 		),

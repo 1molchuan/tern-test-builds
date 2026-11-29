@@ -32,7 +32,6 @@
 //! from elsewhere (another block's tables) runs as SQL, as DB4S copies
 //! tables between databases.
 
-use stencil_i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use stencil_db::sqlite::{
@@ -44,6 +43,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
 	TreeSelectMode,
@@ -825,7 +825,12 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		(_, Some(kind)) => {
 			(tr!("sqlite.structure.modify_value", value = stencil_i18n::Arg::display(&(kind.code()))), tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))), writable, writable)
 		},
-		_ => (tr!("sqlite.structure.modify").into_owned(), tr!("sqlite.structure.delete").into_owned(), false, false),
+		_ => (
+			tr!("sqlite.structure.modify").into_owned(),
+			tr!("sqlite.structure.delete").into_owned(),
+			false,
+			false,
+		),
 	};
 	ui.set_text(modify_l, &m);
 	ui.set_text(delete_l, &d);
@@ -1704,7 +1709,11 @@ pub(crate) fn modify_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId)
 			let Some(sql) = object_sql(app, id, kind, oid) else {
 				return;
 			};
-			let title = tr!("sqlite.structure.edit_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name)));
+			let title = tr!(
+				"sqlite.structure.edit_value_1_value_2",
+				value_1 = stencil_i18n::Arg::display(&(kind.code())),
+				value_2 = stencil_i18n::Arg::display(&(oid.name))
+			);
 			execute::open_sql(app, id, &title, edit_sql(kind, oid, &sql), false);
 		},
 	}
@@ -1746,10 +1755,25 @@ pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 	let drop = format!("DROP {} {};", kind.object_kind().keyword(), oid.qualified());
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(tr!("sqlite.structure.delete_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name)))),
-		message:  tr!("sqlite.structure.are_you_sure_you_want_to_delete", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name))),
-		detail:   Some(tr!("sqlite.structure.consequence_undo_takes_it_back_until_you", consequence = stencil_i18n::Arg::display(&(consequence)), drop = stencil_i18n::Arg::display(&(drop)))),
-		buttons:  vec![tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))), tr!("sqlite.structure.cancel").into_owned()],
+		title:    Some(tr!(
+			"sqlite.structure.delete_value_1_value_2",
+			value_1 = stencil_i18n::Arg::display(&(kind.code())),
+			value_2 = stencil_i18n::Arg::display(&(oid.name))
+		)),
+		message:  tr!(
+			"sqlite.structure.are_you_sure_you_want_to_delete",
+			value_1 = stencil_i18n::Arg::display(&(kind.code())),
+			value_2 = stencil_i18n::Arg::display(&(oid.name))
+		),
+		detail:   Some(tr!(
+			"sqlite.structure.consequence_undo_takes_it_back_until_you",
+			consequence = stencil_i18n::Arg::display(&(consequence)),
+			drop = stencil_i18n::Arg::display(&(drop))
+		)),
+		buttons:  vec![
+			tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))),
+			tr!("sqlite.structure.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -1766,8 +1790,15 @@ pub fn drop_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 	let oid = oid.clone();
 	tools::run(
 		view,
-		tr!("sqlite.structure.deleted_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name))),
-		tr!("sqlite.structure.couldn_t_delete_the_value", value = stencil_i18n::Arg::display(&(kind.code()))),
+		tr!(
+			"sqlite.structure.deleted_value_1_value_2",
+			value_1 = stencil_i18n::Arg::display(&(kind.code())),
+			value_2 = stencil_i18n::Arg::display(&(oid.name))
+		),
+		tr!(
+			"sqlite.structure.couldn_t_delete_the_value",
+			value = stencil_i18n::Arg::display(&(kind.code()))
+		),
 		Reload::Schema,
 		Op::Drop { kind: kind.object_kind(), id: oid },
 		tools::Then::Nothing,
@@ -1788,7 +1819,12 @@ fn copy_create(app: &mut Tern, id: u64, sheet: bool) -> bool {
 		return false;
 	}
 	app.ui.copy(text);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &tr!("sqlite.structure.copied_the_create_statement"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Success,
+		&tr!("sqlite.structure.copied_the_create_statement"),
+		"",
+	);
 	true
 }
 
@@ -1901,9 +1937,13 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		Some(Item::Schema(name)) => {
 			let n = name.clone();
 			items.push(
-				item(tr!("sqlite.structure.detach_database_2"), Some(Icon::FolderMinus), Some(Chord::Delete))
-					.disabled(name == "temp" || !view.is_open())
-					.on_click(move |app: &mut Tern| tools::detach(app, id, &n)),
+				item(
+					tr!("sqlite.structure.detach_database_2"),
+					Some(Icon::FolderMinus),
+					Some(Chord::Delete),
+				)
+				.disabled(name == "temp" || !view.is_open())
+				.on_click(move |app: &mut Tern| tools::detach(app, id, &n)),
 			);
 		},
 		Some(Item::Object(kind, oid) | Item::Field(kind, oid, _)) => {
@@ -1911,8 +1951,15 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			if kind.browsable() {
 				let o = oid.clone();
 				items.push(
-					item(tr!("sqlite.structure.browse_value", value = stencil_i18n::Arg::display(&(kind.code()))), Some(Icon::Grid), Some(Chord::Browse))
-						.on_click(move |app: &mut Tern| browse::show_table(app, id, &o)),
+					item(
+						tr!(
+							"sqlite.structure.browse_value",
+							value = stencil_i18n::Arg::display(&(kind.code()))
+						),
+						Some(Icon::Grid),
+						Some(Chord::Browse),
+					)
+					.on_click(move |app: &mut Tern| browse::show_table(app, id, &o)),
 				);
 			}
 			let o = oid.clone();
@@ -1937,10 +1984,17 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			}
 			let o = oid;
 			items.push(
-				item(tr!("sqlite.structure.delete_value_2", value = stencil_i18n::Arg::display(&(kind.code()))), Some(Icon::Trash), Some(Chord::Delete))
-					.danger()
-					.disabled(!writable)
-					.on_click(move |app: &mut Tern| ask_delete(app, id, kind, &o)),
+				item(
+					tr!(
+						"sqlite.structure.delete_value_2",
+						value = stencil_i18n::Arg::display(&(kind.code()))
+					),
+					Some(Icon::Trash),
+					Some(Chord::Delete),
+				)
+				.danger()
+				.disabled(!writable)
+				.on_click(move |app: &mut Tern| ask_delete(app, id, kind, &o)),
 			);
 		},
 		None => {},
@@ -1949,10 +2003,14 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		items.push(MenuItem::separator());
 		items.push(
 			// In the sheet ⌘C copies as a drop would (its Copy row).
-			item(tr!("sqlite.structure.copy_create_statement"), Some(Icon::Copy), (!sheet).then_some(Chord::CopyCreate))
-				.on_click(move |app: &mut Tern| {
-					copy_create(app, id, sheet);
-				}),
+			item(
+				tr!("sqlite.structure.copy_create_statement"),
+				Some(Icon::Copy),
+				(!sheet).then_some(Chord::CopyCreate),
+			)
+			.on_click(move |app: &mut Tern| {
+				copy_create(app, id, sheet);
+			}),
 		);
 		items.push(
 			item(tr!("sqlite.structure.copy_name"), Some(Icon::Tag), Some(Chord::CopyName))
@@ -1988,8 +2046,11 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			);
 		}
 		items.push(
-			MenuItem::submenu(tr!("sqlite.structure.clipboard_and_drop_options"), tools::drop_items(app))
-				.lead(Icon::Sliders),
+			MenuItem::submenu(
+				tr!("sqlite.structure.clipboard_and_drop_options"),
+				tools::drop_items(app),
+			)
+			.lead(Icon::Sliders),
 		);
 	}
 	items
@@ -2247,7 +2308,10 @@ impl Script {
 				})
 				.map(|r| r.key.clone())
 				.ok_or_else(|| {
-					CommandError::Failed(tr!("sqlite.structure.no_row_is_called_name_unfold_its", name = format!("{:?}", name)))
+					CommandError::Failed(tr!(
+						"sqlite.structure.no_row_is_called_name_unfold_its",
+						name = format!("{:?}", name)
+					))
 				})
 		};
 		match self {
@@ -2272,7 +2336,9 @@ impl Script {
 				let node = listing(app, id, *sheet)
 					.and_then(|l| l.current())
 					.map(|r| r.node)
-					.ok_or_else(|| CommandError::Failed(tr!("sqlite.structure.nothing_is_selected").into_owned()))?;
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("sqlite.structure.nothing_is_selected").into_owned())
+					})?;
 				let r = app.ui.rect(node);
 				let z = crate::view::zoom::factor(app);
 				open_menu(app, id, *sheet, r.x + 120.0 * z, r.max().y);
@@ -2286,7 +2352,10 @@ impl Script {
 					.sqlite(id)
 					.is_some_and(|v| applies(app, v, *chord));
 				if !ready {
-					return Err(CommandError::Failed(tr!("sqlite.structure.value_can_t_run_now", value = stencil_i18n::Arg::display(&(chord.label())))));
+					return Err(CommandError::Failed(tr!(
+						"sqlite.structure.value_can_t_run_now",
+						value = stencil_i18n::Arg::display(&(chord.label()))
+					)));
 				}
 				self::chord(app, id, *chord);
 			},

@@ -98,12 +98,12 @@ impl Tunnels {
 		if let Some(proxy) = &*proxy {
 			return Ok(proxy.clone());
 		}
-		let runtime = self
-			.runtime
-			.get()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, stencil_i18n::tr!(
-				"daemon.remote_pages.link_running",
-			).into_owned()))?;
+		let runtime = self.runtime.get().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotConnected,
+				stencil_i18n::tr!("daemon.remote_pages.link_running",).into_owned(),
+			)
+		})?;
 		let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
 		listener.set_nonblocking(true)?;
 		let mut secret = [0u8; 16];
@@ -128,9 +128,10 @@ impl Tunnels {
 	/// Opens a tunnel to `host`'s TCP `port` from the host.
 	async fn dial(&self, host: &str, port: u16) -> io::Result<(SendStream, RecvStream)> {
 		let conn = self.conn.lock().clone().ok_or_else(|| {
-			io::Error::new(io::ErrorKind::NotConnected, stencil_i18n::tr!(
-				"daemon.remote_pages.connected_host_yet",
-			).into_owned())
+			io::Error::new(
+				io::ErrorKind::NotConnected,
+				stencil_i18n::tr!("daemon.remote_pages.connected_host_yet",).into_owned(),
+			)
 		})?;
 		tunnel::open(&conn, host, port).await
 	}
@@ -225,9 +226,10 @@ async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
 			return Ok((buf, rest));
 		}
 		if buf.len() > MAX_HEAD {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
-				"daemon.remote_pages.request_head_too_large",
-			).into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				stencil_i18n::tr!("daemon.remote_pages.request_head_too_large",).into_owned(),
+			));
 		}
 	}
 }

@@ -113,10 +113,9 @@ pub fn reconstruct(
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_tree_patch").entered();
 	let mut file = File::open(patch).map_err(|e| format!("{}: {e}", patch.display()))?;
-	let (entries, blobs) = read(&mut file).map_err(|e| stencil_i18n::tr!(
-		"cli.update_tree.the_update_s_patch",
-		e = stencil_i18n::Arg::display(&e),
-	))?;
+	let (entries, blobs) = read(&mut file).map_err(|e| {
+		stencil_i18n::tr!("cli.update_tree.the_update_s_patch", e = stencil_i18n::Arg::display(&e),)
+	})?;
 	let total = entries
 		.iter()
 		.filter_map(|entry| match entry {
@@ -155,14 +154,19 @@ pub fn reconstruct(
 						if len == *size && digest == *sha256 {
 							Ok(())
 						} else {
-							Err(stencil_i18n::tr!("cli.update_tree.it_doesn_t_match_its_checksum").into_owned())
+							Err(
+								stencil_i18n::tr!("cli.update_tree.it_doesn_t_match_its_checksum")
+									.into_owned(),
+							)
 						}
 					})
-					.map_err(|e| stencil_i18n::tr!(
-						"cli.update_tree.couldn_t_make_from_the_patch",
-						path = stencil_i18n::Arg::display(&path),
-						e = stencil_i18n::Arg::display(&e),
-					))?;
+					.map_err(|e| {
+						stencil_i18n::tr!(
+							"cli.update_tree.couldn_t_make_from_the_patch",
+							path = stencil_i18n::Arg::display(&path),
+							e = stencil_i18n::Arg::display(&e),
+						)
+					})?;
 				set_mode(&dest, *mode).map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
 		}
@@ -193,11 +197,12 @@ fn read(file: &mut File) -> Result<(Vec<Entry>, u64), String> {
 	}
 	let mut json = vec![0; size as usize];
 	file.read_exact(&mut json).map_err(|e| e.to_string())?;
-	let manifest: Manifest =
-		serde_json::from_slice(&json).map_err(|e| stencil_i18n::tr!(
+	let manifest: Manifest = serde_json::from_slice(&json).map_err(|e| {
+		stencil_i18n::tr!(
 			"cli.update_tree.its_manifest_is_invalid",
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	let blobs = 12 + u64::from(size);
 	check(&manifest.entries, len - blobs)?;
 	Ok((manifest.entries, blobs))
@@ -272,10 +277,12 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 							path = stencil_i18n::Arg::display(&path),
 						));
 					},
-					None if from.is_none() => return Err(stencil_i18n::tr!(
-						"cli.update_tree.has_no_contents",
-						path = stencil_i18n::Arg::display(&path),
-					)),
+					None if from.is_none() => {
+						return Err(stencil_i18n::tr!(
+							"cli.update_tree.has_no_contents",
+							path = stencil_i18n::Arg::display(&path),
+						));
+					},
 					_ => {},
 				}
 			},
@@ -308,11 +315,12 @@ fn write_file(
 ) -> Result<(u64, String), String> {
 	let old = match from {
 		Some(from) => {
-			let path =
-				source(&from.path).ok_or_else(|| stencil_i18n::tr!(
+			let path = source(&from.path).ok_or_else(|| {
+				stencil_i18n::tr!(
 					"cli.update_tree.isn_t_installed_here",
 					value_1 = stencil_i18n::Arg::display(&from.path),
-				))?;
+				)
+			})?;
 			let mut old = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 			let digest = sha256_of(&mut old).map_err(|e| format!("{}: {e}", path.display()))?;
 			if digest != from.sha256 {
@@ -346,7 +354,9 @@ fn write_file(
 		(Some(mut old), None) => {
 			io::copy(&mut old, &mut out).map_err(|e| e.to_string())?;
 		},
-		(None, None) => return Err(stencil_i18n::tr!("cli.update_tree.it_has_no_contents").into_owned()),
+		(None, None) => {
+			return Err(stencil_i18n::tr!("cli.update_tree.it_has_no_contents").into_owned());
+		},
 	}
 	out.flush().map_err(|e| e.to_string())?;
 	Ok((out.len, hex::encode(&out.hasher.finalize())))
@@ -452,7 +462,12 @@ impl Seek for Section<'_> {
 			SeekFrom::End(d) => self.len.checked_add_signed(d),
 			SeekFrom::Current(d) => self.pos.checked_add_signed(d),
 		}
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("cli.update_tree.seek_before_the_start").into_owned()))?;
+		.ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("cli.update_tree.seek_before_the_start").into_owned(),
+			)
+		})?;
 		if pos != self.pos {
 			self.pos = pos;
 			self.there = false;

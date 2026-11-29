@@ -598,7 +598,10 @@ impl PrefsApp for Tern {
 			.into_iter()
 			.filter(|p| !SYSTEM.contains(p))
 			.collect();
-		vec![Group::new(stencil_i18n::tr!("prefs.mod.app"), app), Group::new(stencil_i18n::tr!("prefs.mod.system"), SYSTEM.to_vec())]
+		vec![
+			Group::new(stencil_i18n::tr!("prefs.mod.app"), app),
+			Group::new(stencil_i18n::tr!("prefs.mod.system"), SYSTEM.to_vec()),
+		]
 	}
 
 	fn build(&mut self, page: Page) {
@@ -822,11 +825,11 @@ pub fn mount(app: &mut Tern) {
 		<div class="tn-pf-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}/>
 	)
 	.root;
-	kit::mount(
-		app,
-		stage,
-		kit::Options { title: stencil_i18n::tr!("prefs.mod.settings").into(), search: true, form: Form::Sheet },
-	);
+	kit::mount(app, stage, kit::Options {
+		title:  stencil_i18n::tr!("prefs.mod.settings").into(),
+		search: true,
+		form:   Form::Sheet,
+	});
 	let root = app.prefs.kit.root();
 	phone::mount(app, root);
 	let Some(close) = appearance::find(&app.ui, root, "pf-close") else {

@@ -187,7 +187,10 @@ fn mark(app: &mut Tern, ctl: NodeId, key: &str, side: Side) -> At {
 			<div class="tn-at pf-seg sm" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.remote.applies_at")}/>
 		)
 		.root;
-		for (choice, name) in [(At::Host, stencil_i18n::tr!("prefs.remote.at_host")), (At::Client, stencil_i18n::tr!("prefs.remote.at_client"))] {
+		for (choice, name) in [
+			(At::Host, stencil_i18n::tr!("prefs.remote.at_host")),
+			(At::Client, stencil_i18n::tr!("prefs.remote.at_client")),
+		] {
 			let key = key.clone();
 			let on = choice == at;
 			ui!(ui, seg =>

@@ -40,7 +40,10 @@ fn shell_hint() -> String {
 	if name.is_empty() {
 		stencil_i18n::tr!("prefs.pages.empty_runs_your_login_shell").into_owned()
 	} else {
-		stencil_i18n::tr!("prefs.pages.empty_runs_your_login_shell_name", name = stencil_i18n::Arg::display(&(name)))
+		stencil_i18n::tr!(
+			"prefs.pages.empty_runs_your_login_shell_name",
+			name = stencil_i18n::Arg::display(&(name))
+		)
 	}
 }
 
@@ -71,11 +74,17 @@ fn browser(app: &mut Tern) {
 	stack(app, ctl);
 	let profiles = app.session.settings.browser_profiles.clone();
 	let ui = &mut app.ui;
-	let list = stencil_kit::prefs::EditableList::mount(ui, ctl, profiles.len(), &stencil_i18n::tr!("prefs.pages.no_profiles_yet"));
+	let list = stencil_kit::prefs::EditableList::mount(
+		ui,
+		ctl,
+		profiles.len(),
+		&stencil_i18n::tr!("prefs.pages.no_profiles_yet"),
+	);
 	ui.set_attr(list.root, "aria-label", stencil_i18n::tr!("prefs.pages.profiles"));
 	for name in profiles {
 		let (del, tip) = (name.clone(), name.clone());
-		let title = stencil_i18n::tr!("prefs.pages.delete_name", name = stencil_i18n::Arg::display(&(name)));
+		let title =
+			stencil_i18n::tr!("prefs.pages.delete_name", name = stencil_i18n::Arg::display(&(name)));
 		let row = list.row(ui, "pf-web-prof");
 		ui!(ui, row => <i:user/>);
 		ui!(ui, row => <span class="pf-web-prof-t" title={tip}>{name}</span>);
@@ -122,7 +131,11 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.new_tabs_and_splits_open"),
-		&stencil_i18n::tr!("prefs.pages.what_new_tab_and_split_start", new_tab = stencil_i18n::Arg::display(&(key(Command::NewTab, "cmd+t"))), split = stencil_i18n::Arg::display(&(key(Command::SplitRight, "cmd+d")))),
+		&stencil_i18n::tr!(
+			"prefs.pages.what_new_tab_and_split_start",
+			new_tab = stencil_i18n::Arg::display(&(key(Command::NewTab, "cmd+t"))),
+			split = stencil_i18n::Arg::display(&(key(Command::SplitRight, "cmd+d")))
+		),
 		&[
 			(NewBlocks::Shell, &stencil_i18n::tr!("prefs.pages.shell")),
 			(NewBlocks::Agent, &stencil_i18n::tr!("prefs.pages.agent")),
@@ -136,7 +149,11 @@ pub fn general(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.pages.place_new_blocks"),
 		&stencil_i18n::tr!("prefs.pages.where_blocks_opened_beside_the_focused_one"),
-		&[(SplitDir::Auto, &stencil_i18n::tr!("prefs.pages.where_they_fit")), (SplitDir::Right, &stencil_i18n::tr!("prefs.pages.right")), (SplitDir::Below, &stencil_i18n::tr!("prefs.pages.below"))],
+		&[
+			(SplitDir::Auto, &stencil_i18n::tr!("prefs.pages.where_they_fit")),
+			(SplitDir::Right, &stencil_i18n::tr!("prefs.pages.right")),
+			(SplitDir::Below, &stencil_i18n::tr!("prefs.pages.below")),
+		],
 		|s| s.new_splits,
 		|s, v| s.new_splits = v,
 	);
@@ -145,7 +162,10 @@ pub fn general(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.pages.new_tabs_start_in"),
 		&stencil_i18n::tr!("prefs.pages.splits_start_in_the_directory_of_the"),
-		&[(TabDir::Focused, &stencil_i18n::tr!("prefs.pages.current_directory")), (TabDir::Home, &stencil_i18n::tr!("prefs.pages.start_folder"))],
+		&[
+			(TabDir::Focused, &stencil_i18n::tr!("prefs.pages.current_directory")),
+			(TabDir::Home, &stencil_i18n::tr!("prefs.pages.start_folder")),
+		],
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
@@ -156,7 +176,11 @@ pub fn general(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.pages.at_the_edge_of_a_tab"),
 		&stencil_i18n::tr!("prefs.pages.what_moving_focus_past_a_tab_s"),
-		&[(FocusEdge::Stop, &stencil_i18n::tr!("prefs.pages.stay")), (FocusEdge::Tab, &stencil_i18n::tr!("prefs.pages.next_tab")), (FocusEdge::Wrap, &stencil_i18n::tr!("prefs.pages.wrap_around"))],
+		&[
+			(FocusEdge::Stop, &stencil_i18n::tr!("prefs.pages.stay")),
+			(FocusEdge::Tab, &stencil_i18n::tr!("prefs.pages.next_tab")),
+			(FocusEdge::Wrap, &stencil_i18n::tr!("prefs.pages.wrap_around")),
+		],
 		|s| s.focus_edge,
 		|s, v| s.focus_edge = v,
 	);
@@ -193,14 +217,20 @@ pub fn general(app: &mut Tern) {
 		|s, v| s.middle_paste = v,
 	);
 
-	let command_click = stencil_i18n::tr!("prefs.pages.modifier_click", modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.primary))));
+	let command_click = stencil_i18n::tr!(
+		"prefs.pages.modifier_click",
+		modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.primary)))
+	);
 	let sec = section(app, &stencil_i18n::tr!("prefs.pages.links"));
 	segmented(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.open_links_with"),
 		&format!("{command_click} always opens a link; a drag still selects."),
-		&[(LinkClick::Click, &stencil_i18n::tr!("prefs.pages.click")), (LinkClick::Command, &command_click)],
+		&[
+			(LinkClick::Click, &stencil_i18n::tr!("prefs.pages.click")),
+			(LinkClick::Command, &command_click),
+		],
 		|s| s.link_click,
 		|s, v| s.link_click = v,
 	);
@@ -208,8 +238,14 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.open_web_links_in"),
-		&stencil_i18n::tr!("prefs.pages.modifier_with_the_click_opens_the_other", modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.alt)))),
-		&[(LinkTarget::Tern, &stencil_i18n::tr!("prefs.pages.tern")), (LinkTarget::Browser, &stencil_i18n::tr!("prefs.pages.default_browser"))],
+		&stencil_i18n::tr!(
+			"prefs.pages.modifier_with_the_click_opens_the_other",
+			modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.alt)))
+		),
+		&[
+			(LinkTarget::Tern, &stencil_i18n::tr!("prefs.pages.tern")),
+			(LinkTarget::Browser, &stencil_i18n::tr!("prefs.pages.default_browser")),
+		],
 		|s| s.link_target,
 		|s, v| s.link_target = v,
 	);
@@ -222,7 +258,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.show_hidden_files"),
-		&stencil_i18n::tr!("prefs.pages.dotfiles_show_in_files_shortcut_there", shortcut = stencil_i18n::Arg::display(&(chord_label("cmd+shift+.")))),
+		&stencil_i18n::tr!(
+			"prefs.pages.dotfiles_show_in_files_shortcut_there",
+			shortcut = stencil_i18n::Arg::display(&(chord_label("cmd+shift+.")))
+		),
 		|s| s.file_tree.hidden,
 		|s, v| s.file_tree.hidden = v,
 	);
@@ -238,7 +277,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.search_ignored_files"),
-		&stencil_i18n::tr!("prefs.pages.the_filter_shortcut_also_looks_inside_node", shortcut = stencil_i18n::Arg::display(&(key(Command::Find, "cmd+f")))),
+		&stencil_i18n::tr!(
+			"prefs.pages.the_filter_shortcut_also_looks_inside_node",
+			shortcut = stencil_i18n::Arg::display(&(key(Command::Find, "cmd+f")))
+		),
 		|s| s.file_tree.search_ignored,
 		|s, v| s.file_tree.search_ignored = v,
 	);
@@ -272,7 +314,10 @@ pub fn general(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.pages.auto_save"),
-		&stencil_i18n::tr!("prefs.pages.file_blocks_save_without_shortcut_never_over", shortcut = stencil_i18n::Arg::display(&(key(Command::Save, "cmd+s")))),
+		&stencil_i18n::tr!(
+			"prefs.pages.file_blocks_save_without_shortcut_never_over",
+			shortcut = stencil_i18n::Arg::display(&(key(Command::Save, "cmd+s")))
+		),
 		&[
 			(AutoSaveKind::Off, &stencil_i18n::tr!("prefs.pages.off")),
 			(AutoSaveKind::Delay, &stencil_i18n::tr!("prefs.pages.after_a_delay")),
@@ -318,8 +363,10 @@ pub fn general(app: &mut Tern) {
 fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
-	let hint =
-		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = hosts::this_machine().as_ref());
+	let hint = stencil_i18n::tr!(
+		"prefs.pages.where_new_windows_and_sessions_on_host",
+		host = hosts::this_machine().as_ref()
+	);
 	if app.prefs.kit.stacked() {
 		text(
 			app,
@@ -493,7 +540,12 @@ fn start_at_login(app: &mut Tern, on: bool) -> bool {
 	} else {
 		stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
 	};
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, &error.to_string());
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Error,
+		&title,
+		&error.to_string(),
+	);
 	false
 }
 
@@ -706,7 +758,12 @@ pub fn terminal(app: &mut Tern) {
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
 		(stencil_i18n::tr!("prefs.pages.fonts_after_yours"), faces),
-		(stencil_i18n::tr!("prefs.pages.row_height"), String::from(stencil_i18n::tr!("prefs.pages.the_font_s_own_line_height_then").into_owned())),
+		(
+			stencil_i18n::tr!("prefs.pages.row_height"),
+			String::from(
+				stencil_i18n::tr!("prefs.pages.the_font_s_own_line_height_then").into_owned(),
+			),
+		),
 		(
 			stencil_i18n::tr!("prefs.pages.bold_text"),
 			String::from(if profile::GRID.bold_is_bright {
@@ -833,7 +890,11 @@ pub fn sessions(app: &mut Tern) {
 	} else if app.session.is_ephemeral() {
 		("", Icon::Info, stencil_i18n::tr!("prefs.pages.off_in_headless_runs_programs_run_in"))
 	} else {
-		("warn", Icon::Warn, stencil_i18n::tr!("prefs.pages.unavailable_programs_here_end_with_this_window"))
+		(
+			"warn",
+			Icon::Warn,
+			stencil_i18n::tr!("prefs.pages.unavailable_programs_here_end_with_this_window"),
+		)
 	};
 	let ui = &mut app.ui;
 	let status = ui!(ui, sec => <div class="pf-status">{icon}<span>{line}</span></div>).root;
@@ -857,7 +918,12 @@ pub fn sessions(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.pages.this_window"));
 	let s = &app.session;
 	let blocks: usize = s.tabs.iter().map(|t| t.root.leaves().len()).sum();
-	let summary = stencil_i18n::tr!("prefs.pages.window_summary", sessions = s.spaces.len(), tabs = s.tabs.len(), blocks = blocks);
+	let summary = stencil_i18n::tr!(
+		"prefs.pages.window_summary",
+		sessions = s.spaces.len(),
+		tabs = s.tabs.len(),
+		blocks = blocks
+	);
 	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.pages.sessions"), &summary);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
@@ -873,7 +939,10 @@ pub fn sessions(app: &mut Tern) {
 			 the session switcher ({}) and the inbox always switch.",
 			key(Command::SwitchSession, "ctrl+cmd+k")
 		),
-		&[(CrossSessionClick::Switch, &stencil_i18n::tr!("prefs.pages.switch")), (CrossSessionClick::Stay, &stencil_i18n::tr!("prefs.pages.stay"))],
+		&[
+			(CrossSessionClick::Switch, &stencil_i18n::tr!("prefs.pages.switch")),
+			(CrossSessionClick::Stay, &stencil_i18n::tr!("prefs.pages.stay")),
+		],
 		|s| s.cross_session_click,
 		|s, v| s.cross_session_click = v,
 	);
@@ -1124,10 +1193,7 @@ fn rendering(app: &mut Tern) {
 				format!("CPU renderer: {gpu}"),
 			)
 		} else if fallback {
-			(
-				stencil_i18n::tr!("prefs.pages.glass_blurs_and_animation_cost_cpu_time"),
-				gpu.to_string(),
-			)
+			(stencil_i18n::tr!("prefs.pages.glass_blurs_and_animation_cost_cpu_time"), gpu.to_string())
 		} else {
 			(stencil_i18n::tr!("prefs.pages.the_gpu_and_graphics_api_the_window"), gpu.to_string())
 		};
@@ -1143,8 +1209,10 @@ fn rendering(app: &mut Tern) {
 		|s| s.antialias,
 		|s, v| s.antialias = v,
 	);
-	let labels = std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| Msaa::ALL[i].localized_label());
-	let levels = std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| (Msaa::ALL[i], labels[i].as_ref()));
+	let labels =
+		std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| Msaa::ALL[i].localized_label());
+	let levels =
+		std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| (Msaa::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
@@ -1154,8 +1222,12 @@ fn rendering(app: &mut Tern) {
 		|s| s.msaa,
 		|s, v| s.msaa = v,
 	);
-	let labels = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| FrameRate::ALL[i].localized_label());
-	let rates = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| (FrameRate::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| {
+		FrameRate::ALL[i].localized_label()
+	});
+	let rates = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| {
+		(FrameRate::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -1235,7 +1307,12 @@ fn hung_gpus(app: &mut Tern, sec: NodeId) {
 		 try again from the next start.",
 		hung.join(", "),
 	);
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.pages.graphics_cards_that_stopped_responding"), &hint);
+	let ctl = actions(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.graphics_cards_that_stopped_responding"),
+		&hint,
+	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="pf-btns">

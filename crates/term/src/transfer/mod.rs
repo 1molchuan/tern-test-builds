@@ -609,10 +609,16 @@ fn resolve_path(name: &str, home: &Path) -> Result<PathBuf, TransferError> {
 		return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.empty_path")));
 	}
 	if name.contains('\0') {
-		return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.path_contains_a_nul_byte")));
+		return Err(TransferError::new(
+			"EINVAL",
+			&stencil_i18n::tr!("transfer_mod.path_contains_a_nul_byte"),
+		));
 	}
 	if name.len() > MAX_PATH {
-		return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.path_is_longer_than_4096_bytes")));
+		return Err(TransferError::new(
+			"EINVAL",
+			&stencil_i18n::tr!("transfer_mod.path_is_longer_than_4096_bytes"),
+		));
 	}
 	let expanded = if name == "~" {
 		home.to_path_buf()
@@ -634,7 +640,10 @@ fn resolve_path(name: &str, home: &Path) -> Result<PathBuf, TransferError> {
 		if let Component::Normal(part) = component
 			&& part.as_encoded_bytes().len() > MAX_PATH_COMPONENT
 		{
-			return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.path_component_is_longer_than_255_bytes")));
+			return Err(TransferError::new(
+				"EINVAL",
+				&stencil_i18n::tr!("transfer_mod.path_component_is_longer_than_255_bytes"),
+			));
 		}
 	}
 	Ok(resolved)
@@ -844,8 +853,12 @@ fn set_times(path: &Path, nanos: i64, symlink: bool) -> io::Result<()> {
 #[cfg(unix)]
 fn path_to_c_string(path: &Path) -> io::Result<std::ffi::CString> {
 	use std::os::unix::ffi::OsStrExt as _;
-	std::ffi::CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("transfer_mod.path_contains_a_nul_byte_2").into_owned()))
+	std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("transfer_mod.path_contains_a_nul_byte_2").into_owned(),
+		)
+	})
 }
 
 /// Whether the remote may read the given path.
@@ -947,23 +960,20 @@ impl PatchSink {
 			self.temp_path = Some(temp_path);
 			self.patcher = Some(rsync::Patcher::new(src, out, block_size));
 		}
-		self
-			.patcher
-			.as_mut()
-			.ok_or_else(|| io::Error::other(stencil_i18n::tr!("transfer_mod.patcher_vanished").into_owned()))
+		self.patcher.as_mut().ok_or_else(|| {
+			io::Error::other(stencil_i18n::tr!("transfer_mod.patcher_vanished").into_owned())
+		})
 	}
 
 	/// Replaces the target with the patched file.
 	fn persist(&mut self) -> io::Result<()> {
-		let patcher = self
-			.patcher
-			.as_mut()
-			.ok_or_else(|| io::Error::other(stencil_i18n::tr!("transfer_mod.no_patched_file").into_owned()))?;
+		let patcher = self.patcher.as_mut().ok_or_else(|| {
+			io::Error::other(stencil_i18n::tr!("transfer_mod.no_patched_file").into_owned())
+		})?;
 		patcher.finish()?;
-		let temp_path = self
-			.temp_path
-			.clone()
-			.ok_or_else(|| io::Error::other(stencil_i18n::tr!("transfer_mod.no_temporary_file").into_owned()))?;
+		let temp_path = self.temp_path.clone().ok_or_else(|| {
+			io::Error::other(stencil_i18n::tr!("transfer_mod.no_temporary_file").into_owned())
+		})?;
 		// Dropping the patcher closes the temporary file before it is renamed.
 		self.patcher = None;
 		std::fs::rename(&temp_path, &self.target)?;
@@ -1167,7 +1177,10 @@ impl DestFile {
 	fn link_target(&self, files: &HashMap<String, Self>) -> io::Result<PathBuf> {
 		let text = String::from_utf8_lossy(&self.link_target);
 		let unknown = |what: &str| {
-			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("transfer_mod.unknown_link_target_type", what = what))
+			io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("transfer_mod.unknown_link_target_type", what = what),
+			)
 		};
 		if let Some(fid) = text.strip_prefix("fid:") {
 			let other = files.get(fid).ok_or_else(|| unknown(fid))?;
@@ -1240,7 +1253,10 @@ impl SourceFile {
 		let path = PathBuf::from(&ftc.name);
 		let meta = std::fs::symlink_metadata(&path)?;
 		if meta.is_dir() {
-			return Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("transfer_mod.cannot_send_a_directory").into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("transfer_mod.cannot_send_a_directory").into_owned(),
+			));
 		}
 		let mut file = Self {
 			file_id:               ftc.file_id.clone(),
@@ -1295,13 +1311,16 @@ impl SourceFile {
 				&stencil_i18n::tr!("transfer_mod.unexpected_signature", file_id = file_id),
 			));
 		};
-		differ
-			.add_signature_data(data)
-			.map_err(|err| TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_signature")))?;
+		differ.add_signature_data(data).map_err(|err| {
+			TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_signature"))
+		})?;
 		if is_last {
-			differ
-				.finish_signature_data()
-				.map_err(|err| TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_signature")))?;
+			differ.finish_signature_data().map_err(|err| {
+				TransferError::from_io(
+					&err,
+					&stencil_i18n::tr!("transfer_mod.failed_to_read_signature"),
+				)
+			})?;
 			self.waiting_for_signature = false;
 		}
 		Ok(())
@@ -1500,13 +1519,20 @@ impl ActiveSend {
 	/// revealing whether the path exists.
 	fn add_file(&mut self, ftc: &Ftc) -> Result<(), TransferError> {
 		if self.queued.len() > MAX_QUEUED_FILES {
-			return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.too_many_queued_files")));
+			return Err(TransferError::new(
+				"EINVAL",
+				&stencil_i18n::tr!("transfer_mod.too_many_queued_files"),
+			));
 		}
 		if !self.listed.contains(ftc.name.as_str()) {
-			return Err(TransferError::new("EPERM", &stencil_i18n::tr!("transfer_mod.file_was_not_in_the_approved_listing")));
+			return Err(TransferError::new(
+				"EPERM",
+				&stencil_i18n::tr!("transfer_mod.file_was_not_in_the_approved_listing"),
+			));
 		}
 		let file = SourceFile::new(ftc).map_err(|err| {
-			TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_add_send_file")).for_file(&ftc.file_id)
+			TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_add_send_file"))
+				.for_file(&ftc.file_id)
 		})?;
 		self.queued.retain(|queued| queued.file_id != ftc.file_id);
 		self.queued.push(file);
@@ -1764,9 +1790,11 @@ impl Transfers {
 		let (ack, errors) = (session.ack, session.errors);
 		if session.files.contains_key(&cmd.file_id) {
 			if errors {
-				let error =
-					TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.file_already_exists", file_id = &cmd.file_id))
-						.for_file(&cmd.file_id);
+				let error = TransferError::new(
+					"EINVAL",
+					&stencil_i18n::tr!("transfer_mod.file_already_exists", file_id = &cmd.file_id),
+				)
+				.for_file(&cmd.file_id);
 				out.reply(&error.reply(&cmd.id));
 			}
 			return;
@@ -1785,8 +1813,11 @@ impl Transfers {
 		if file.ftype == FileType::Directory {
 			if let Err(err) = std::fs::create_dir_all(&file.name) {
 				if errors {
-					let error =
-						TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_create_directory")).for_file(&cmd.file_id);
+					let error = TransferError::from_io(
+						&err,
+						&stencil_i18n::tr!("transfer_mod.failed_to_create_directory"),
+					)
+					.for_file(&cmd.file_id);
 					out.reply(&error.reply(&cmd.id));
 				}
 			} else if ack {
@@ -1836,9 +1867,11 @@ impl Transfers {
 		let (ack, errors) = (session.ack, session.errors);
 		let Some(mut file) = session.files.remove(&cmd.file_id) else {
 			if errors {
-				let error =
-					TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.cannot_write_to_a_file_without_first_starting_it"))
-						.for_file(&cmd.file_id);
+				let error = TransferError::new(
+					"EINVAL",
+					&stencil_i18n::tr!("transfer_mod.cannot_write_to_a_file_without_first_starting_it"),
+				)
+				.for_file(&cmd.file_id);
 				out.reply(&error.reply(&cmd.id));
 			}
 			return;
@@ -1872,8 +1905,11 @@ impl Transfers {
 				Err(err) => {
 					file.failed = true;
 					if errors {
-						let error =
-							TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_write_to_file")).for_file(&cmd.file_id);
+						let error = TransferError::from_io(
+							&err,
+							&stencil_i18n::tr!("transfer_mod.failed_to_write_to_file"),
+						)
+						.for_file(&cmd.file_id);
 						out.reply(&error.reply(&cmd.id));
 					}
 				},
@@ -1967,7 +2003,13 @@ impl Transfers {
 		}
 		if session.file_specs.len() > MAX_FILE_SPECS || session.spec_complete() {
 			if session.errors {
-				out.reply(&TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.too_many_file_specs")).reply(&cmd.id));
+				out.reply(
+					&TransferError::new(
+						"EINVAL",
+						&stencil_i18n::tr!("transfer_mod.too_many_file_specs"),
+					)
+					.reply(&cmd.id),
+				);
 			}
 			self.drop_send(&cmd.id, false, out);
 			return;
@@ -2161,8 +2203,11 @@ impl Transfers {
 							.as_ref()
 							.map_or_default(|file| file.file_id.clone());
 						if errors {
-							let error = TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_data_from_file"))
-								.for_file(&file_id);
+							let error = TransferError::from_io(
+								&err,
+								&stencil_i18n::tr!("transfer_mod.failed_to_read_data_from_file"),
+							)
+							.for_file(&file_id);
 							out.reply(&error.reply(id));
 						}
 						self.drop_send(id, false, out);
@@ -2204,8 +2249,11 @@ impl Transfers {
 				},
 				Err(err) => {
 					if session.errors {
-						let error = TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_open_file_to_read_signature"))
-							.for_file(&pending.file_id);
+						let error = TransferError::from_io(
+							&err,
+							&stencil_i18n::tr!("transfer_mod.failed_to_open_file_to_read_signature"),
+						)
+						.for_file(&pending.file_id);
 						out.reply(&error.reply(id));
 					}
 					return true;
@@ -2222,7 +2270,11 @@ impl Transfers {
 			session.signature = None;
 			session.scratch = scratch;
 			if errors {
-				let error = TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_signature")).for_file(&file_id);
+				let error = TransferError::from_io(
+					&err,
+					&stencil_i18n::tr!("transfer_mod.failed_to_read_signature"),
+				)
+				.for_file(&file_id);
 				out.reply(&error.reply(id));
 			}
 			return true;
@@ -2325,13 +2377,21 @@ fn list_files(specs: &[(String, String)], home: &Path) -> Vec<Result<Ftc, Transf
 		let meta = match std::fs::symlink_metadata(&path) {
 			Ok(meta) => meta,
 			Err(err) => {
-				errors.push(Err(TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_spec")).for_file(file_id)));
+				errors.push(Err(
+					TransferError::from_io(&err, &stencil_i18n::tr!("transfer_mod.failed_to_read_spec"))
+						.for_file(file_id),
+				));
 				continue;
 			},
 		};
 		if !is_readable(&path) {
-			errors
-				.push(Err(TransferError::new("EPERM", &stencil_i18n::tr!("transfer_mod.no_permission_to_read_spec")).for_file(file_id)));
+			errors.push(Err(
+				TransferError::new(
+					"EPERM",
+					&stencil_i18n::tr!("transfer_mod.no_permission_to_read_spec"),
+				)
+				.for_file(file_id),
+			));
 			continue;
 		}
 		if let Err(error) = listing.add(file_id, &path, &meta, "") {
@@ -2371,7 +2431,10 @@ impl Listing {
 		parent: &str,
 	) -> Result<(), TransferError> {
 		let Some(name) = path.to_str() else {
-			return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.path_is_not_valid_utf_8")));
+			return Err(TransferError::new(
+				"EINVAL",
+				&stencil_i18n::tr!("transfer_mod.path_is_not_valid_utf_8"),
+			));
 		};
 		let file_type = meta.file_type();
 		let ftype = if file_type.is_symlink() {
@@ -2381,7 +2444,10 @@ impl Listing {
 		} else if file_type.is_file() {
 			FileType::Regular
 		} else {
-			return Err(TransferError::new("EINVAL", &stencil_i18n::tr!("transfer_mod.not_a_valid_filetype")));
+			return Err(TransferError::new(
+				"EINVAL",
+				&stencil_i18n::tr!("transfer_mod.not_a_valid_filetype"),
+			));
 		};
 		let status = self.items.len().to_string();
 		let ftc = Ftc {

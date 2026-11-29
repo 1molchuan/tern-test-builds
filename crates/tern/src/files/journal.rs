@@ -121,10 +121,12 @@ fn compress(
 			Ok(status) => status,
 			// No progress possible: the input is used up.
 			Err(MZError::Buf) => MZStatus::Ok,
-			Err(error) => return Err(io::Error::other(stencil_i18n::tr!(
-				"cli.files_journal.deflate_failed",
-				error_formatted = format!("{:?}", error),
-			))),
+			Err(error) => {
+				return Err(io::Error::other(stencil_i18n::tr!(
+					"cli.files_journal.deflate_failed",
+					error_formatted = format!("{:?}", error),
+				)));
+			},
 		};
 		input = &input[result.bytes_consumed..];
 		out.write_all(&scratch[..result.bytes_written])?;
@@ -136,7 +138,9 @@ fn compress(
 			_ => {},
 		}
 		if result.bytes_consumed == 0 && result.bytes_written == 0 {
-			return Err(io::Error::other(stencil_i18n::tr!("cli.files_journal.deflate_made_no_progress").into_owned()));
+			return Err(io::Error::other(
+				stencil_i18n::tr!("cli.files_journal.deflate_made_no_progress").into_owned(),
+			));
 		}
 	}
 }
@@ -227,10 +231,12 @@ pub fn read(path: &Path) -> io::Result<Journal> {
 			match result.status {
 				Ok(MZStatus::StreamEnd) => return Ok(Journal { meta, rope: text.finish()? }),
 				Ok(_) | Err(MZError::Buf) => {},
-				Err(error) => return Err(invalid(&stencil_i18n::tr!(
-					"cli.files_journal.inflate_failed",
-					error_formatted = format!("{:?}", error),
-				))),
+				Err(error) => {
+					return Err(invalid(&stencil_i18n::tr!(
+						"cli.files_journal.inflate_failed",
+						error_formatted = format!("{:?}", error),
+					)));
+				},
 			}
 			let stalled = result.bytes_consumed == 0 && result.bytes_written == 0;
 			if stalled && eof {
@@ -255,7 +261,12 @@ struct Utf8Sink {
 impl Utf8Sink {
 	/// Adds `bytes`.
 	fn push(&mut self, mut bytes: &[u8]) -> io::Result<()> {
-		let not_utf8 = || io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("cli.files_journal.journal_is_not_utf").into_owned());
+		let not_utf8 = || {
+			io::Error::new(
+				io::ErrorKind::InvalidData,
+				stencil_i18n::tr!("cli.files_journal.journal_is_not_utf").into_owned(),
+			)
+		};
 		if let Some(&lead) = self.carry.first() {
 			// The carried character's length, from its lead byte.
 			let len = match lead {
@@ -292,7 +303,10 @@ impl Utf8Sink {
 	/// The rope; a character cut off at the end is an error.
 	fn finish(self) -> io::Result<Rope> {
 		if !self.carry.is_empty() {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("cli.files_journal.journal_ends_mid_character").into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				stencil_i18n::tr!("cli.files_journal.journal_ends_mid_character").into_owned(),
+			));
 		}
 		Ok(self.builder.finish())
 	}

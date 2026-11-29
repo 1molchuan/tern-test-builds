@@ -25,10 +25,10 @@
 //! on the way elsewhere (⇧⌘], a session switch) keep their alerts and
 //! entries.
 
-use stencil_i18n::tr;
 use std::time::Duration;
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
+use stencil_i18n::tr;
 use stencil_kit::{
 	Kbd, Kbds, Popover, PopoverAnchor, PopoverDismiss, PopoverFocus, PopoverHandle,
 	motion::{Frame, frames, timing},
@@ -432,12 +432,14 @@ fn settle_sight(app: &mut Tern) {
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
-		0 => (tr!("phone.inbox.nothing_needs_you_shortcut", keys = &keys), tr!("phone.inbox.inbox").into_owned()),
-		n => (tr!(
-			"phone.inbox.need_attention_shortcut",
-			count = n,
-			keys = &keys,
-		), tr!("phone.inbox.inbox_attention", count = n)),
+		0 => (
+			tr!("phone.inbox.nothing_needs_you_shortcut", keys = &keys),
+			tr!("phone.inbox.inbox").into_owned(),
+		),
+		n => (
+			tr!("phone.inbox.need_attention_shortcut", count = n, keys = &keys,),
+			tr!("phone.inbox.inbox_attention", count = n),
+		),
 	};
 	let text = if count > 99 {
 		String::from("99+")
@@ -655,12 +657,11 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 		ui!(ui, r.meta => <span>{ago.clone()}</span>);
 	}
 	ui.set_attr(r.root, "id", format!("tn-inbox-row-{}", row.seq));
-	ui.set_attr(r.root, "title", tr!(
-		"phone.inbox.item_title",
-		what = what,
-		label = &row.label,
-		detail = &detail,
-	));
+	ui.set_attr(
+		r.root,
+		"title",
+		tr!("phone.inbox.item_title", what = what, label = &row.label, detail = &detail,),
+	);
 	let (root, seq) = (r.root, row.seq);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = app.inbox.rows.iter().position(|&(n, ..)| n == root)

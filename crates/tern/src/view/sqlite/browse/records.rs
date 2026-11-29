@@ -9,11 +9,11 @@
 //! Deleting asks nothing: every record job sets an undo point first, so
 //! ⌘Z brings the rows back.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	ObjectId, Value,
 	ops::{Op, Reply, Ticket},
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
@@ -107,7 +107,10 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&tr!("sqlite.browse_records.couldn_t_value", value = stencil_i18n::Arg::display(&(job.done.to_lowercase()))),
+					&tr!(
+						"sqlite.browse_records.couldn_t_value",
+						value = stencil_i18n::Arg::display(&(job.done.to_lowercase()))
+					),
 					&message,
 				);
 			},
@@ -144,7 +147,9 @@ pub fn new_record(app: &mut Tern, id: u64) {
 		return;
 	}
 	let then = Then { select: true, fallback: Some(table.clone()) };
-	queue(app, id, tr!("sqlite.browse_records.added_a_record").into_owned(), then, Op::AddRecord { table });
+	queue(app, id, tr!("sqlite.browse_records.added_a_record").into_owned(), then, Op::AddRecord {
+		table,
+	});
 }
 
 /// Insert Values…: the Add Record dialog for the current table.
@@ -204,7 +209,8 @@ pub fn delete(app: &mut Tern, id: u64) {
 	let pseudo = tab.meta.pseudo_pk.clone();
 	let encoding = tab.query.encoding;
 	let n = rowids.len();
-	let done = tr!("sqlite.browse_records.deleted_value_records", count = n, shown = super::thousands(n));
+	let done =
+		tr!("sqlite.browse_records.deleted_value_records", count = n, shown = super::thousands(n));
 	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
 		for &row in rows.iter().rev() {
 			tab.model.erase_row(row);

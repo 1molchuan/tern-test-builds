@@ -33,11 +33,11 @@
 
 use std::sync::Arc;
 
-use stencil_i18n::tr;
 use stencil_editor::{
 	EditorHost, ImageMut, ImageView, Media, MediaMut, MediaView, Zoom,
 	media::{copy_color, copy_image},
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
@@ -288,7 +288,8 @@ pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
 /// click on a figure's drawing): a vector, so it pans and zooms sharp.
 pub fn open_figure(app: &mut Tern, svg: String, source: String) {
 	let name = if super::phone::on(app) {
-		stencil_diagram_view::figure::label(&source).unwrap_or_else(|| tr!("stage.lightbox.svg_figure").into_owned())
+		stencil_diagram_view::figure::label(&source)
+			.unwrap_or_else(|| tr!("stage.lightbox.svg_figure").into_owned())
 	} else {
 		tr!("stage.lightbox.svg_figure").into_owned()
 	};
@@ -370,10 +371,11 @@ fn show(app: &mut Tern, at: usize) {
 	view.focus(ui);
 	lb.view = Some(view);
 	ui.set_text(lb.name, &name);
-	ui.set_attr(lb.root, "aria-label", tr!(
-		"stage.lightbox.image_2",
-		name = AsRef::<str>::as_ref(&name),
-	));
+	ui.set_attr(
+		lb.root,
+		"aria-label",
+		tr!("stage.lightbox.image_2", name = AsRef::<str>::as_ref(&name),),
+	);
 	if lb.phone.is_some() {
 		phone::shown(app);
 		return;
@@ -526,7 +528,10 @@ pub fn tick(app: &mut Tern) -> bool {
 						.and_then(|s| s.source.as_ref())
 						.is_some_and(|f| f.lang == "mermaid");
 				let (title, detail) = if mermaid {
-					(tr!("stage.lightbox.mermaid_failed"), tr!("stage.lightbox.mermaid_source").into_owned())
+					(
+						tr!("stage.lightbox.mermaid_failed"),
+						tr!("stage.lightbox.mermaid_source").into_owned(),
+					)
 				} else {
 					(tr!("stage.lightbox.image_failed"), detail)
 				};

@@ -7,10 +7,10 @@
 //! drag), and write the file as another program would. `state.board_blocks`
 //! describes the blocks.
 
-use stencil_i18n::tr;
 use std::{fmt, path::PathBuf, str::FromStr};
 
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_ui::{NodeId, gfx::Vec2};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
@@ -187,12 +187,14 @@ impl Script {
 		};
 		if let Some(path) = opened {
 			let file = FileRef { host: hosts::LOCAL, path };
-			super::open_path(app, &file, Where::Beside)
-				.ok_or_else(|| CommandError::Failed(tr!("blocks.board.this_machine_is_not_attached").into_owned()))?;
+			super::open_path(app, &file, Where::Beside).ok_or_else(|| {
+				CommandError::Failed(tr!("blocks.board.this_machine_is_not_attached").into_owned())
+			})?;
 			return Ok(Settle::Until { done: loaded, then: SETTLE_MS });
 		}
-		let id = super::focused(app)
-			.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_board_block_has_focus").into_owned()))?;
+		let id = super::focused(app).ok_or_else(|| {
+			CommandError::Failed(tr!("blocks.board.no_board_block_has_focus").into_owned())
+		})?;
 		match self {
 			Self::Fixture(_) | Self::New | Self::Open(_) => {},
 			Self::View(view) => app.session.set_board_view(id, *view),
@@ -201,7 +203,10 @@ impl Script {
 			Self::Lane(lane) => {
 				let view = app.stage.board_mut(id).ok_or_else(gone)?;
 				if *lane >= view.board.lanes.len() {
-					return Err(CommandError::Failed(tr!("blocks.board.there_is_no_lane_lane", lane = stencil_i18n::Arg::display(&lane))));
+					return Err(CommandError::Failed(tr!(
+						"blocks.board.there_is_no_lane_lane",
+						lane = stencil_i18n::Arg::display(&lane)
+					)));
 				}
 				view.cursor = None;
 				view.lane = *lane;
@@ -229,7 +234,10 @@ impl Script {
 			},
 			Self::Fold(lane) => {
 				if !fold(app, id, *lane) {
-					return Err(CommandError::Failed(tr!("blocks.board.there_is_no_lane_lane", lane = stencil_i18n::Arg::display(&lane))));
+					return Err(CommandError::Failed(tr!(
+						"blocks.board.there_is_no_lane_lane",
+						lane = stencil_i18n::Arg::display(&lane)
+					)));
 				}
 			},
 			Self::Menu { lane } => {
@@ -241,9 +249,9 @@ impl Script {
 					let r = app.ui.rect(head);
 					ops::lane_menu(app, id, at, None, r.x + r.w - 24.0, r.y + r.h);
 				} else {
-					let card = view
-						.cursor
-						.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_card_is_selected").into_owned()))?;
+					let card = view.cursor.ok_or_else(|| {
+						CommandError::Failed(tr!("blocks.board.no_card_is_selected").into_owned())
+					})?;
 					let node = view.cards.get(&card).ok_or_else(gone)?.root;
 					let r = app.ui.rect(node);
 					ops::card_menu(app, id, card, r.x + r.w * 0.6, r.y + r.h * 0.6);
@@ -278,10 +286,9 @@ impl Script {
 			Self::MoveSheet => {
 				app.render();
 				let view = app.stage.board(id).ok_or_else(gone)?;
-				let card = view
-					.details
-					.or(view.cursor)
-					.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_card_is_selected").into_owned()))?;
+				let card = view.details.or(view.cursor).ok_or_else(|| {
+					CommandError::Failed(tr!("blocks.board.no_card_is_selected").into_owned())
+				})?;
 				super::phone::open_move(app, id, card);
 				return Ok(Settle::After(SETTLE_MS));
 			},
@@ -370,7 +377,12 @@ fn select(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 				.find(|c| c.text.contains(text))
 				.map(|c| (l, c.id))
 		})
-		.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_card_s_title_holds_text", text = format!("{text:?}"))))?;
+		.ok_or_else(|| {
+			CommandError::Failed(tr!(
+				"blocks.board.no_card_s_title_holds_text",
+				text = format!("{text:?}")
+			))
+		})?;
 	view.cursor = Some(card);
 	view.lane = lane;
 	view.reveal = true;
@@ -386,7 +398,9 @@ fn editing(app: &mut Tern, id: u64) -> Result<NodeId, CommandError> {
 		.board(id)
 		.and_then(|v| v.editor.as_ref())
 		.map(|e| e.input)
-		.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_inline_edit_is_under_way").into_owned()))
+		.ok_or_else(|| {
+			CommandError::Failed(tr!("blocks.board.no_inline_edit_is_under_way").into_owned())
+		})
 }
 
 /// Folds (or unfolds) section `lane` (List); whether there is one.
@@ -422,12 +436,19 @@ fn drag_card(
 		.flat_map(|l| &l.cards)
 		.find(|c| c.text.contains(text))
 		.map(|c| c.id)
-		.ok_or_else(|| CommandError::Failed(tr!("blocks.board.no_card_s_title_holds_text", text = format!("{text:?}"))))?;
+		.ok_or_else(|| {
+			CommandError::Failed(tr!(
+				"blocks.board.no_card_s_title_holds_text",
+				text = format!("{text:?}")
+			))
+		})?;
 	let node = view.cards.get(&card).ok_or_else(gone)?.root;
-	let lane_nodes = view
-		.lanes
-		.get(lane)
-		.ok_or_else(|| CommandError::Failed(tr!("blocks.board.there_is_no_lane_lane", lane = stencil_i18n::Arg::display(&lane))))?;
+	let lane_nodes = view.lanes.get(lane).ok_or_else(|| {
+		CommandError::Failed(tr!(
+			"blocks.board.there_is_no_lane_lane",
+			lane = stencil_i18n::Arg::display(&lane)
+		))
+	})?;
 	let (cards_el, lane_root) = (lane_nodes.cards, lane_nodes.root);
 	let others: Vec<NodeId> = view.visible[lane]
 		.iter()

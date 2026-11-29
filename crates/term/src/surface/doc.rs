@@ -938,7 +938,9 @@ impl Document {
 			Some("set") => {
 				let id = self.node_id(arg(1))?;
 				let Some(props) = arg(2).and_then(Value::as_object) else {
-					return Err(stencil_i18n::tr!("surface_doc.set_props_must_be_an_object").into_owned());
+					return Err(
+						stencil_i18n::tr!("surface_doc.set_props_must_be_an_object").into_owned(),
+					);
 				};
 				let node = self.nodes.get_mut(&id).expect("looked up");
 				for (key, value) in props {
@@ -986,7 +988,12 @@ impl Document {
 					Some("replace") => {
 						node.props.insert("text".into(), Value::String(text.into()));
 					},
-					_ => return Err(stencil_i18n::tr!("surface_doc.unknown_text_mode", mode = js_str(arg(2)))),
+					_ => {
+						return Err(stencil_i18n::tr!(
+							"surface_doc.unknown_text_mode",
+							mode = js_str(arg(2))
+						));
+					},
 				}
 				self.reweigh(&id);
 				self.unsettle(&id);
@@ -1025,7 +1032,11 @@ impl Document {
 				let (Some(start), Some(end)) =
 					(utf16_to_byte(current, at), utf16_to_byte(current, at + del))
 				else {
-					return Err(stencil_i18n::tr!("surface_doc.splice_range_splits_a_surrogate_pair", at = at, del = del));
+					return Err(stencil_i18n::tr!(
+						"surface_doc.splice_range_splits_a_surrogate_pair",
+						at = at,
+						del = del
+					));
 				};
 				let insert = js_str(arg(4));
 				let mut next = String::with_capacity(current.len() - (end - start) + insert.len());
@@ -1095,7 +1106,12 @@ impl Document {
 					Some("page-down") => ScrollBy::PageDown,
 					Some("start") => ScrollBy::Start,
 					Some("end") => ScrollBy::End,
-					_ => return Err(stencil_i18n::tr!("surface_doc.unknown_scroll_amount", amount = js_str(arg(2)))),
+					_ => {
+						return Err(stencil_i18n::tr!(
+							"surface_doc.unknown_scroll_amount",
+							amount = js_str(arg(2))
+						));
+					},
 				};
 				let (serial, steps) = match &self.scroll {
 					Some(s) if s.by == by && *s.id == *id => (s.serial + 1, s.steps + 1),
@@ -1141,7 +1157,11 @@ impl Document {
 	) -> Result<(), String> {
 		let wire_id = wire.and_then(Value::as_object).and_then(|o| o.get("id"));
 		if !js_strict_eq(wire_id, id) {
-			return Err(stencil_i18n::tr!("surface_doc.add_id_mismatch", id = js_str(id), node = js_str(wire_id)));
+			return Err(stencil_i18n::tr!(
+				"surface_doc.add_id_mismatch",
+				id = js_str(id),
+				node = js_str(wire_id)
+			));
 		}
 		let parent = self.node_id(parent)?;
 		let index = self.insert_index(&parent, before)?;
@@ -1209,11 +1229,19 @@ impl Document {
 				.and_then(|b| self.nodes.get(b))
 				.and_then(|n| n.parent.as_deref());
 			if sibling_parent != Some(&*target) {
-				return Err(stencil_i18n::tr!("surface_doc.not_a_child", before = js_str(before), parent = js_str(parent)));
+				return Err(stencil_i18n::tr!(
+					"surface_doc.not_a_child",
+					before = js_str(before),
+					parent = js_str(parent)
+				));
 			}
 		}
 		if self.depth(&target) + 1 + self.height(&node, MAX_DEPTH) > MAX_DEPTH {
-			return Err(stencil_i18n::tr!("surface_doc.move_of_exceeds_the_depth_limit", node = node.as_ref(), MAX_DEPTH = MAX_DEPTH));
+			return Err(stencil_i18n::tr!(
+				"surface_doc.move_of_exceeds_the_depth_limit",
+				node = node.as_ref(),
+				MAX_DEPTH = MAX_DEPTH
+			));
 		}
 		let old = self.nodes[&node].parent.clone().expect("not the root");
 		self.detach(&node, &old);
@@ -1257,10 +1285,17 @@ impl Document {
 			return Err(stencil_i18n::tr!("surface_doc.duplicate_id", id = id));
 		}
 		if self.nodes.len() + out.len() >= MAX_NODES {
-			return Err(stencil_i18n::tr!("surface_doc.surface_node_limit_reached", MAX_NODES = MAX_NODES));
+			return Err(stencil_i18n::tr!(
+				"surface_doc.surface_node_limit_reached",
+				MAX_NODES = MAX_NODES
+			));
 		}
 		if depth > MAX_DEPTH {
-			return Err(stencil_i18n::tr!("surface_doc.exceeds_the_depth_limit", id = id, MAX_DEPTH = MAX_DEPTH));
+			return Err(stencil_i18n::tr!(
+				"surface_doc.exceeds_the_depth_limit",
+				id = id,
+				MAX_DEPTH = MAX_DEPTH
+			));
 		}
 		let id: Arc<str> = Arc::from(id);
 		seen.insert(Arc::clone(&id));
@@ -1395,7 +1430,11 @@ impl Document {
 		let key = self.node_id(id)?;
 		let kind = self.nodes[&key].kind;
 		if !kind.has_text() {
-			return Err(stencil_i18n::tr!("surface_doc.no_primary_text", key = key.as_ref(), kind = kind.as_str()));
+			return Err(stencil_i18n::tr!(
+				"surface_doc.no_primary_text",
+				key = key.as_ref(),
+				kind = kind.as_str()
+			));
 		}
 		Ok(key)
 	}
@@ -1414,7 +1453,11 @@ impl Document {
 				.iter()
 				.position(|c| *c == sibling.id)
 				.expect("a child of its parent")),
-			_ => Err(stencil_i18n::tr!("surface_doc.not_a_child", before = js_str(before), parent = parent.as_ref())),
+			_ => Err(stencil_i18n::tr!(
+				"surface_doc.not_a_child",
+				before = js_str(before),
+				parent = parent.as_ref()
+			)),
 		}
 	}
 

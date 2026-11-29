@@ -218,7 +218,9 @@ pub fn send(app: &mut Tern) {
 			stencil_kit::toast(
 				&mut app.ui,
 				&stencil_i18n::tr!("files_carly.file_send.no_agent_block_to_send_to"),
-				&stencil_i18n::tr!("files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"),
+				&stencil_i18n::tr!(
+					"files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"
+				),
 			);
 		},
 		[only] => deliver(app, *only, &snippet),

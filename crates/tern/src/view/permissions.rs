@@ -22,8 +22,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_i18n::tr;
 use stencil_harness::Settle;
+use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle, DialogSize};
 use stencil_platform::Permission;
 use stencil_tern_icons::Icon;
@@ -266,15 +266,15 @@ fn show(app: &mut Tern) {
 			continue;
 		};
 		let (label, title) = if on {
-			(tr!("stage.permissions.granted"), tr!(
-				"stage.permissions.granted_detail",
-				permission = tr!(row.title),
-			))
+			(
+				tr!("stage.permissions.granted"),
+				tr!("stage.permissions.granted_detail", permission = tr!(row.title),),
+			)
 		} else {
-			(tr!("stage.permissions.not_yet"), tr!(
-				"stage.permissions.not_granted_detail",
-				permission = tr!(row.title),
-			))
+			(
+				tr!("stage.permissions.not_yet"),
+				tr!("stage.permissions.not_granted_detail", permission = tr!(row.title),),
+			)
 		};
 		let ui = &mut app.ui;
 		let chip = ui!(ui, slot =>

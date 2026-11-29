@@ -224,14 +224,24 @@ pub(super) fn shown(app: &mut Tern) {
 	if figure && ch.seg.is_none() {
 		let seg = Segmented::<Tern>::default()
 			.options(vec![
-				(String::from("diagram"), stencil_i18n::tr!("files_carly.lightbox_phone.diagram").into_owned()),
-				(String::from("source"), stencil_i18n::tr!("files_carly.lightbox_phone.source").into_owned()),
+				(
+					String::from("diagram"),
+					stencil_i18n::tr!("files_carly.lightbox_phone.diagram").into_owned(),
+				),
+				(
+					String::from("source"),
+					stencil_i18n::tr!("files_carly.lightbox_phone.source").into_owned(),
+				),
 			])
 			.value("diagram")
 			.on_change(|app: &mut Tern, v: &str| set_source(app, v == "source", true))
 			.mount(ui, ch.seg_slot);
 		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(seg.root, "aria-label", stencil_i18n::tr!("files_carly.lightbox_phone.show_the_drawing_or_its_source"));
+		ui.set_attr(
+			seg.root,
+			"aria-label",
+			stencil_i18n::tr!("files_carly.lightbox_phone.show_the_drawing_or_its_source"),
+		);
 		ch.seg = Some(seg);
 	}
 	if figure {
@@ -259,7 +269,11 @@ pub(super) fn shown(app: &mut Tern) {
 fn sub_line(shots: &[super::Shot], at: usize, view: Option<&ImageView>) -> String {
 	let mut parts = Vec::new();
 	if shots.len() > 1 {
-		parts.push(stencil_i18n::tr!("files_carly.lightbox_phone.position_of_total", position = at + 1, total = shots.len()));
+		parts.push(stencil_i18n::tr!(
+			"files_carly.lightbox_phone.position_of_total",
+			position = at + 1,
+			total = shots.len()
+		));
 	} else if let Some(fence) = shots.get(at).and_then(|s| s.source.as_ref()) {
 		parts.push(fence.lang.clone());
 	}
@@ -449,10 +463,12 @@ fn copy(app: &mut Tern) {
 		Some(text) => app.ui.copy(text),
 		None => copy_image(app, BLOCK),
 	}
-	app.ui.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copied"));
+	app.ui
+		.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copied"));
 	app.ui.after(COPIED_MS, move |app: &mut Tern| {
 		if app.ui.contains(label) {
-			app.ui.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copy"));
+			app.ui
+				.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copy"));
 		}
 	});
 }
@@ -749,7 +765,11 @@ pub(super) fn tick(app: &mut Tern) -> bool {
 			app.system.share(data, anchor);
 		},
 		Some((Err(why), ..)) => {
-			stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.lightbox_phone.can_t_share_this_image"), &why);
+			stencil_kit::toast(
+				&mut app.ui,
+				&stencil_i18n::tr!("files_carly.lightbox_phone.can_t_share_this_image"),
+				&why,
+			);
 		},
 		None => {},
 	}

@@ -119,9 +119,12 @@ impl Environments {
 				provider
 					.keepalive_api
 					.strip_suffix("/api/e2b")
-					.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
-						"daemon.cloud_environments.invalid_stencil_origin",
-					).into_owned()))?
+					.ok_or_else(|| {
+						EnvError::Http(
+							stencil_i18n::tr!("daemon.cloud_environments.invalid_stencil_origin",)
+								.into_owned(),
+						)
+					})?
 					.into(),
 				provider
 					.environment_auth
@@ -376,9 +379,14 @@ impl WireEnv {
 					.as_ref()
 					.and_then(|b| b.finished_at)
 					.or_else(|| self.active_build.as_ref().map(|b| b.finished_at))
-					.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
-						"daemon.cloud_environments.ready_build_has_no_completion_time",
-					).into_owned()))?;
+					.ok_or_else(|| {
+						EnvError::Http(
+							stencil_i18n::tr!(
+								"daemon.cloud_environments.ready_build_has_no_completion_time",
+							)
+							.into_owned(),
+						)
+					})?;
 				EnvStatus::Ready { built_at: timestamp(finished)? }
 			},
 			Some(other) if other != "superseded" && other != "dropped" => {
@@ -560,9 +568,11 @@ impl Cloud {
 		if status != 302 {
 			return Err(EnvError::Http(format!("Expected log redirect, got {status}")));
 		}
-		let location = location.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
-			"daemon.cloud_environments.missing_log_redirect",
-		).into_owned()))?;
+		let location = location.ok_or_else(|| {
+			EnvError::Http(
+				stencil_i18n::tr!("daemon.cloud_environments.missing_log_redirect",).into_owned(),
+			)
+		})?;
 		let url = url::Url::parse(&self.base)
 			.and_then(|base| base.join(&location))
 			.map_err(|e| EnvError::Http(e.to_string()))?;
@@ -570,9 +580,9 @@ impl Cloud {
 			|| !url.username().is_empty()
 			|| url.password().is_some()
 		{
-			return Err(EnvError::Http(stencil_i18n::tr!(
-				"daemon.cloud_environments.invalid_log_url",
-			).into_owned()));
+			return Err(EnvError::Http(
+				stencil_i18n::tr!("daemon.cloud_environments.invalid_log_url",).into_owned(),
+			));
 		}
 		// The R2 URL is already signed: never forward the account bearer.
 		let response = self

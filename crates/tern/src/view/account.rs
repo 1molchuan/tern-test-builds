@@ -312,7 +312,8 @@ fn build(
 			body(
 				ui,
 				&stencil_i18n::tr!("core.account_view.sign_in_to_stencil"),
-				stencil_i18n::tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps").into_owned(),
+				stencil_i18n::tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps")
+					.into_owned(),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
@@ -327,7 +328,10 @@ fn build(
 			body(
 				ui,
 				&stencil_i18n::tr!("core.account_view.finish_signing_in_in_your_browser"),
-				stencil_i18n::tr!("core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there", issuer = issuer.as_str()),
+				stencil_i18n::tr!(
+					"core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there",
+					issuer = issuer.as_str()
+				),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-wait" role="status">
@@ -356,15 +360,25 @@ fn build(
 			match handle {
 				Some(h) => {
 					ui!(ui, lead => <span class="who">{h}</span>);
-					ui.append_text(lead, &stencil_i18n::tr!("core.account_view.doesn_t_have_beta_access_yet"));
+					ui.append_text(
+						lead,
+						&stencil_i18n::tr!("core.account_view.doesn_t_have_beta_access_yet"),
+					);
 				},
 				None => {
-					ui.append_text(lead, &stencil_i18n::tr!("core.account_view.this_stencil_account_doesn_t_have_beta_access_yet"));
+					ui.append_text(
+						lead,
+						&stencil_i18n::tr!(
+							"core.account_view.this_stencil_account_doesn_t_have_beta_access_yet"
+						),
+					);
 				},
 			}
 			ui.append_text(
 				lead,
-				&stencil_i18n::tr!("core.account_view.tern_works_without_it_but_updates_and_stencil_cloud"),
+				&stencil_i18n::tr!(
+					"core.account_view.tern_works_without_it_but_updates_and_stencil_cloud"
+				),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
@@ -392,7 +406,8 @@ fn build(
 			body(
 				ui,
 				&stencil_i18n::tr!("core.account_view.couldn_t_sign_in"),
-				stencil_i18n::tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil").into_owned(),
+				stencil_i18n::tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil")
+					.into_owned(),
 			);
 			ui!(ui, card => <div class="tn-signin-err">{message}</div>);
 			ui!(ui, card =>
@@ -414,7 +429,9 @@ pub fn sign_in(app: &mut Tern, prompt_login: bool) {
 	#[cfg(not(desktop))]
 	{
 		let _ = prompt_login;
-		app.account.phase = Phase::Failed(stencil_i18n::tr!("core.account_view.signing_in_needs_tern_for_the_desktop").into_owned());
+		app.account.phase = Phase::Failed(
+			stencil_i18n::tr!("core.account_view.signing_in_needs_tern_for_the_desktop").into_owned(),
+		);
 	}
 	app.render();
 }
@@ -430,8 +447,9 @@ fn start(app: &mut Tern, prompt_login: bool) {
 		app.account.picture = None;
 	}
 	let Some(worker) = &app.account.worker else {
-		app.account.phase =
-			Phase::Failed(stencil_i18n::tr!("core.account_view.tern_isn_t_ready_to_sign_in_yet_try").into_owned());
+		app.account.phase = Phase::Failed(
+			stencil_i18n::tr!("core.account_view.tern_isn_t_ready_to_sign_in_yet_try").into_owned(),
+		);
 		return;
 	};
 	app.account.flow += 1;
@@ -450,8 +468,10 @@ fn start(app: &mut Tern, prompt_login: bool) {
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot listen for account sign in");
-			app.account.phase =
-				Phase::Failed(stencil_i18n::tr!("core.account_view.tern_couldn_t_listen_for_the_browser_on_127", e = stencil_i18n::Arg::display(&e)));
+			app.account.phase = Phase::Failed(stencil_i18n::tr!(
+				"core.account_view.tern_couldn_t_listen_for_the_browser_on_127",
+				e = stencil_i18n::Arg::display(&e)
+			));
 		},
 	}
 }
@@ -519,7 +539,12 @@ fn sign_out_finished(app: &mut Tern, outcome: Result<(), String>) {
 			app.account.signed_in = false;
 			app.account.handle = None;
 			app.account.picture = None;
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("core.account_view.signed_out_of_stencil"), "");
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				&stencil_i18n::tr!("core.account_view.signed_out_of_stencil"),
+				"",
+			);
 		},
 		Err(error) => {
 			stencil_kit::toast_level(
@@ -639,8 +664,14 @@ pub fn poll(app: &mut Tern) {
 				},
 				Check::Denied => {
 					app.account.signed_in = false;
-					let who = app.account.handle.as_deref().map_or_else(|| stencil_i18n::tr!("core.account_view.this_account"), std::borrow::Cow::Borrowed);
-					let why = stencil_i18n::tr!("core.account_view.who_no_longer_has_tern_access", who = who.as_ref());
+					let who = app.account.handle.as_deref().map_or_else(
+						|| stencil_i18n::tr!("core.account_view.this_account"),
+						std::borrow::Cow::Borrowed,
+					);
+					let why = stencil_i18n::tr!(
+						"core.account_view.who_no_longer_has_tern_access",
+						who = who.as_ref()
+					);
 					stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Info,
@@ -695,7 +726,12 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 			app.account.handle = account.handle();
 			app.account.picture = picture_of(&account);
 			let who = app.account.handle.clone().unwrap_or_default();
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("core.account_view.signed_in_to_stencil"), &who);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				&stencil_i18n::tr!("core.account_view.signed_in_to_stencil"),
+				&who,
+			);
 			if let Some(error) = saved {
 				tracing::warn!(error = %error, "cannot store account sign in");
 				stencil_kit::toast_level(

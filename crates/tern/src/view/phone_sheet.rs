@@ -27,10 +27,10 @@
 //! [`undo_toast`] puts an Undo toast at the bottom, over a terminal's key
 //! row or a chat's composer.
 
-use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc};
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_kit::{
 	ToastLevel,
 	motion::{

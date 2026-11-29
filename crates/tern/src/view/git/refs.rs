@@ -26,7 +26,6 @@
 //! goes back to that row. Each section rebuilds only when its content
 //! changes, focus staying on the row it was on.
 
-use stencil_i18n::tr;
 use std::{cmp::Ordering, path::PathBuf};
 
 use stencil_git::{
@@ -35,6 +34,7 @@ use stencil_git::{
 	repos::Place,
 };
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, NavGroup, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav, TreeNavAction,
 	TreeNavRow, TreeNodes, TreeSelectMode,
@@ -115,7 +115,9 @@ impl Kind {
 	}
 
 	/// The header action: icon, label, title.
-	fn action(self) -> Option<(Icon, std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
+	fn action(
+		self,
+	) -> Option<(Icon, std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 		match self {
 			Self::Branches => Some((Icon::Plus, tr!("git.refs.new_branch"), tr!("git.refs.new_branch"))),
 			Self::Remotes => Some((Icon::Plus, tr!("git.refs.add_remote"), tr!("git.refs.add_remote"))),
@@ -1321,7 +1323,11 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 	};
 	let full = match &row.item {
 		Item::Worktree { path, kind: WorktreeKind::Checkout } => {
-			tr!("git.refs.ovnfs_checkout_value_value2", value = &row.label, value2 = stencil_i18n::Arg::display(&path.display()))
+			tr!(
+				"git.refs.ovnfs_checkout_value_value2",
+				value = &row.label,
+				value2 = stencil_i18n::Arg::display(&path.display())
+			)
 		},
 		_ => format!("{}{}", row.dim, row.label),
 	};
@@ -1500,15 +1506,18 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 		Item::Folder { key, .. } if key.starts_with("r:") => {
 			let remote = key[2..].to_owned();
 			let items = vec![
-				stencil_kit::MenuItem::new(tr!("git.refs.fetch_remote", remote = stencil_i18n::Arg::display(&remote)))
-					.lead(Icon::Fetch)
-					.on_click({
-						let origin = origin.clone();
-						move |app: &mut Tern| {
-							app.session.repos.fetch(&origin.root);
-							app.render();
-						}
-					}),
+				stencil_kit::MenuItem::new(tr!(
+					"git.refs.fetch_remote",
+					remote = stencil_i18n::Arg::display(&remote)
+				))
+				.lead(Icon::Fetch)
+				.on_click({
+					let origin = origin.clone();
+					move |app: &mut Tern| {
+						app.session.repos.fetch(&origin.root);
+						app.render();
+					}
+				}),
 				stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
 					.lead(Icon::Globe)
 					.on_click({
@@ -1533,17 +1542,23 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 						}
 					}),
 				stencil_kit::MenuItem::separator(),
-				stencil_kit::MenuItem::new(tr!("git.refs.remove_remote", remote = stencil_i18n::Arg::display(&remote)))
-					.lead(Icon::Trash)
-					.on_click(move |app: &mut Tern| {
-						super::dialog::open(app, &origin, Form::Confirm {
-							title:  tr!("git.refs.remove_remote_remote", remote = stencil_i18n::Arg::display(&remote)),
-							body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
-							action: tr!("git.refs.remove").into_owned(),
-							danger: true,
-							op:     Op::RemoveRemote(remote.clone()),
-						});
-					}),
+				stencil_kit::MenuItem::new(tr!(
+					"git.refs.remove_remote",
+					remote = stencil_i18n::Arg::display(&remote)
+				))
+				.lead(Icon::Trash)
+				.on_click(move |app: &mut Tern| {
+					super::dialog::open(app, &origin, Form::Confirm {
+						title:  tr!(
+							"git.refs.remove_remote_remote",
+							remote = stencil_i18n::Arg::display(&remote)
+						),
+						body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
+						action: tr!("git.refs.remove").into_owned(),
+						danger: true,
+						op:     Op::RemoveRemote(remote.clone()),
+					});
+				}),
 			];
 			menus::open_at(app, x, y, items);
 		},
@@ -1604,9 +1619,17 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	};
 	let detail = format!("{base} · {commits}");
 	let fetched = k.fetched.map_or_default(|t| {
-		tr!("git.refs.fetched_value", value = stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT))
+		tr!(
+			"git.refs.fetched_value",
+			value = stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT)
+		)
 	});
-	let ab_title = tr!("git.refs.value_ahead_value2_behind_fetched", value = k.ab.0, value2 = k.ab.1, fetched = &fetched);
+	let ab_title = tr!(
+		"git.refs.value_ahead_value2_behind_fetched",
+		value = k.ab.0,
+		value2 = k.ab.1,
+		fetched = &fetched
+	);
 	let r = ui!(ui, card =>
 		<div class="gb-branch-body" style="display:contents">
 			<div class="r1" class:detached={k.detached} title={k.head.clone()}>
@@ -1640,7 +1663,6 @@ fn finish(app: &mut Tern, op: Op) {
 		app.render();
 	}
 }
-
 
 #[cfg(test)]
 mod tests {

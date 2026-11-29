@@ -4,10 +4,10 @@
 //! their skins (`super::skins`), which build on the generic faces here
 //! ([`builtin`], [`usage`]).
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_procs::Vitals;
 use stencil_term::status::State;
 use stencil_tern_icons::Icon;
@@ -202,7 +202,9 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 					"widgets.face.home_volume_used_of_free",
 					value1 = stencil_i18n::Arg::display(&(units::size(now.disk_used))),
 					value2 = stencil_i18n::Arg::display(&(units::size(now.disk_total))),
-					value3 = stencil_i18n::Arg::display(&(units::size(now.disk_total.saturating_sub(now.disk_used)))),
+					value3 = stencil_i18n::Arg::display(
+						&(units::size(now.disk_total.saturating_sub(now.disk_used)))
+					),
 				),
 				level: level(v, levels(b)),
 				..Meter::default()
@@ -363,7 +365,8 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 /// (`cards::usage`) tells each account's and refreshes.
 pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
-	let icon = Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
+	let icon =
+		Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
 	let Some(report) = &feeds.usage else {
 		let (text, title) = match &feeds.failed {
 			Some(why) => (String::from("—"), why.clone()),
@@ -418,10 +421,8 @@ pub fn usage_text(p: &Provider, now: Timestamp) -> String {
 /// with its share, accounts and reset; `failed`: why the last refresh
 /// brought nothing new.
 fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
-	let mut out = tr!(
-		"widgets.face.usage_as_omp_reports_it",
-		value = stencil_i18n::Arg::display(&p.name),
-	);
+	let mut out =
+		tr!("widgets.face.usage_as_omp_reports_it", value = stencil_i18n::Arg::display(&p.name),);
 	for w in &p.windows {
 		let name = match &w.meter {
 			Some(_) => format!("{} ({})", w.label, p.window_name(w, false)),

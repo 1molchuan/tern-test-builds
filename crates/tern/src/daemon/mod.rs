@@ -934,10 +934,13 @@ pub fn main() -> ExitCode {
 			"--login" => login = true,
 			"stop" => stop = true,
 			other => {
-				stencil_trace::errln!("{}", stencil_i18n::tr!(
-					"daemon.mod.unknown_argument_usage_socket_path_login",
-					other = stencil_i18n::Arg::display(&other),
-				));
+				stencil_trace::errln!(
+					"{}",
+					stencil_i18n::tr!(
+						"daemon.mod.unknown_argument_usage_socket_path_login",
+						other = stencil_i18n::Arg::display(&other),
+					)
+				);
 				return ExitCode::from(2);
 			},
 		}

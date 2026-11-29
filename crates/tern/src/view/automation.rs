@@ -60,12 +60,12 @@
 //! as the page refused its first call, and runtime ops fail with the
 //! headless error.
 
-use stencil_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 
 #[cfg(native)]
 use mlua::Lua;
 use serde_json::{Value as Json, json};
+use stencil_i18n::tr;
 use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
 #[cfg(native)]
@@ -513,7 +513,10 @@ fn reply(app: &Tern, to: &To, answer: Answer) {
 /// Runs `op` from `to`: its answer, or `None` when it comes later.
 fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	if matches!(to, To::Script(caller) if caller.host() != LOCAL) {
-		return Some(Err(Fail::new("unsupported", tr!("stage.automation.browser_automation_from_remote_hosts_is"))));
+		return Some(Err(Fail::new(
+			"unsupported",
+			tr!("stage.automation.browser_automation_from_remote_hosts_is"),
+		)));
 	}
 	if !DRIVES_PAGES {
 		return Some(Err(Fail::new(
@@ -928,9 +931,7 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		}),
 	};
 	if dock.is_some() && (corner.is_some() || !show) {
-		return Err(Fail::invalid(
-			tr!("stage.automation.open_corner_and_show_false_place"),
-		));
+		return Err(Fail::invalid(tr!("stage.automation.open_corner_and_show_false_place")));
 	}
 	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
 	if hosts::host_of(owner) != LOCAL {
@@ -1176,7 +1177,11 @@ pub fn forget_gone(app: &mut Tern) {
 		})
 		.collect();
 	for Opening { to, .. } in closed {
-		reply(app, &to, Err(Fail::new("failed", tr!("stage.automation.the_browser_block_closed_before_its"))));
+		reply(
+			app,
+			&to,
+			Err(Fail::new("failed", tr!("stage.automation.the_browser_block_closed_before_its"))),
+		);
 	}
 	for (to, block) in lost {
 		reply(app, &to, Err(no_block(block)));
@@ -1393,7 +1398,9 @@ fn clipboard(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	let write = match op.get("text") {
 		None | Some(Json::Null) => None,
 		Some(Json::String(text)) => Some(text.clone()),
-		Some(_) => return Some(Err(Fail::invalid(tr!("stage.automation.clipboard_text_must_be_a_string")))),
+		Some(_) => {
+			return Some(Err(Fail::invalid(tr!("stage.automation.clipboard_text_must_be_a_string"))));
+		},
 	};
 	app.automation.clips.push((to.clone(), write));
 	None

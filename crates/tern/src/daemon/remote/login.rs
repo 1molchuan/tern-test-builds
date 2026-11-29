@@ -62,10 +62,9 @@ const UPGRADE_KEY: &str = "tern-remote-login";
 /// # Errors
 /// When the name has a NUL or the list keeps growing.
 pub(super) fn groups(account: &Account) -> io::Result<Vec<libc::gid_t>> {
-	let name =
-		CString::new(account.name.as_str()).map_err(|_| io::Error::other(stencil_i18n::tr!(
-			"daemon.remote_login.nul_user_name",
-		).into_owned()))?;
+	let name = CString::new(account.name.as_str()).map_err(|_| {
+		io::Error::other(stencil_i18n::tr!("daemon.remote_login.nul_user_name",).into_owned())
+	})?;
 	let mut capacity: libc::c_int = 64;
 	loop {
 		let mut count = capacity;
@@ -96,9 +95,9 @@ pub(super) fn groups(account: &Account) -> io::Result<Vec<libc::gid_t>> {
 		};
 		if rc < 0 {
 			if capacity >= 1 << 16 {
-				return Err(io::Error::other(stencil_i18n::tr!(
-					"daemon.remote_login.too_many_groups",
-				).into_owned()));
+				return Err(io::Error::other(
+					stencil_i18n::tr!("daemon.remote_login.too_many_groups",).into_owned(),
+				));
 			}
 			capacity = capacity.saturating_mul(4).max(count);
 			continue;
@@ -222,10 +221,9 @@ fn start_daemon_as(
 	socket: &Path,
 ) -> io::Result<()> {
 	let exe = std::env::current_exe()?;
-	let name =
-		CString::new(account.name.as_str()).map_err(|_| io::Error::other(stencil_i18n::tr!(
-			"daemon.remote_login.nul_user_name",
-		).into_owned()))?;
+	let name = CString::new(account.name.as_str()).map_err(|_| {
+		io::Error::other(stencil_i18n::tr!("daemon.remote_login.nul_user_name",).into_owned())
+	})?;
 	let (uid, gid) = (account.uid, account.gid);
 	let mut command = Command::new(exe);
 	command
@@ -258,9 +256,9 @@ fn start_daemon_as(
 			}
 			// Dropping root must be for good.
 			if uid != 0 && libc::setuid(0) == 0 {
-				return Err(io::Error::other(stencil_i18n::tr!(
-					"daemon.remote_login.drop_root",
-				).into_owned()));
+				return Err(io::Error::other(
+					stencil_i18n::tr!("daemon.remote_login.drop_root",).into_owned(),
+				));
 			}
 			// The service's own open-file limit, not the one it raised to.
 			stencil_os::open_files::restore()?;
@@ -360,35 +358,38 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	let (mut user, mut from, mut identity, mut pam) = (None, None, None, Pam::Required);
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
-		let value = it.next().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.remote_login.needs_value",
-			arg = stencil_i18n::Arg::display(&arg),
-		))?;
+		let value = it.next().ok_or_else(|| {
+			stencil_i18n::tr!(
+				"daemon.remote_login.needs_value",
+				arg = stencil_i18n::Arg::display(&arg),
+			)
+		})?;
 		match arg.as_str() {
 			"--user" => user = Some(value.clone()),
 			"--from" => from = Some(value.clone()),
 			"--identity" => {
-				identity = Some(
-					serde_json::from_str::<Identity>(value).map_err(|e| stencil_i18n::tr!(
-						"daemon.remote_login.identity",
-						e = stencil_i18n::Arg::display(&e),
-					))?,
-				);
+				identity = Some(serde_json::from_str::<Identity>(value).map_err(|e| {
+					stencil_i18n::tr!("daemon.remote_login.identity", e = stencil_i18n::Arg::display(&e),)
+				})?);
 			},
 			"--pam" => {
 				pam = match value.as_str() {
 					"required" => Pam::Required,
 					"optional" => Pam::Optional,
-					other => return Err(stencil_i18n::tr!(
-						"daemon.remote_login.pam_neither_required_nor_optional",
-						other = stencil_i18n::Arg::display(&other),
-					)),
+					other => {
+						return Err(stencil_i18n::tr!(
+							"daemon.remote_login.pam_neither_required_nor_optional",
+							other = stencil_i18n::Arg::display(&other),
+						));
+					},
 				};
 			},
-			other => return Err(stencil_i18n::tr!(
-				"daemon.remote_login.unknown_argument",
-				other = stencil_i18n::Arg::display(&other),
-			)),
+			other => {
+				return Err(stencil_i18n::tr!(
+					"daemon.remote_login.unknown_argument",
+					other = stencil_i18n::Arg::display(&other),
+				));
+			},
 		}
 	}
 	Ok(Args {

@@ -30,9 +30,9 @@ mod run;
 mod script;
 mod tabs;
 
-use stencil_i18n::tr;
 use stencil_code::{CodeMut, MenuContext, keys::Chord as CodeChord};
 use stencil_db::sqlite::run::Scope;
+use stencil_i18n::tr;
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
 use stencil_system::DialogResult;
 use stencil_tern_icons::Icon;
@@ -913,7 +913,12 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 		chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo, read_only),
 		chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
 		stencil_kit::MenuItem::separator(),
-		item(&tr!("sqlite.execute.cut"), &["⌘", "X"], !selection || read_only, stencil_ui::EditCommand::Cut),
+		item(
+			&tr!("sqlite.execute.cut"),
+			&["⌘", "X"],
+			!selection || read_only,
+			stencil_ui::EditCommand::Cut,
+		),
 		item(&tr!("sqlite.execute.copy"), &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
 		stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
 			.sub(crate::view::menus::glyphs("⌘V"))
@@ -922,11 +927,26 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 				focus_editor(app, block);
 				app.input.paste = Some(super::super::Paste::Text);
 			}),
-		item(&tr!("sqlite.execute.delete"), &["⌫"], !selection || read_only, stencil_ui::EditCommand::DeleteBackward),
-		item(&tr!("sqlite.execute.select_all"), &["⌘", "A"], false, stencil_ui::EditCommand::SelectAll),
+		item(
+			&tr!("sqlite.execute.delete"),
+			&["⌫"],
+			!selection || read_only,
+			stencil_ui::EditCommand::DeleteBackward,
+		),
+		item(
+			&tr!("sqlite.execute.select_all"),
+			&["⌘", "A"],
+			false,
+			stencil_ui::EditCommand::SelectAll,
+		),
 		stencil_kit::MenuItem::separator(),
 		chord_item(&tr!("sqlite.execute.find"), &["⌘", "F"], CodeChord::Find(false), false),
-		chord_item(&tr!("sqlite.execute.find_and_replace"), &["⌥", "⌘", "F"], CodeChord::Find(true), read_only),
+		chord_item(
+			&tr!("sqlite.execute.find_and_replace"),
+			&["⌥", "⌘", "F"],
+			CodeChord::Find(true),
+			read_only,
+		),
 		chord_item(&tr!("sqlite.execute.toggle_comment"), &["⌘", "/"], CodeChord::Comment, read_only),
 		stencil_kit::MenuItem::separator(),
 		area(Chord::Execute, running),

@@ -47,7 +47,6 @@ mod phone;
 pub(crate) mod table;
 pub(crate) mod units;
 
-use stencil_i18n::tr;
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	fmt::Write as _,
@@ -57,6 +56,7 @@ use std::{
 
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, rows as vrows};
 use stencil_math::DVec2;
 use stencil_procs::{Proc, Snapshot};
@@ -946,7 +946,12 @@ fn connect(app: &mut Tern, host: HostId) {
 	}
 	let Tern { session, procs, .. } = app;
 	let feed = procs.feeds.entry(host).or_default();
-	let name = || session.host(host).map_or_else(|| tr!("widgets.procs.the_host_2"), |h| std::borrow::Cow::Borrowed(h.name.as_str()));
+	let name = || {
+		session.host(host).map_or_else(
+			|| tr!("widgets.procs.the_host_2"),
+			|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+		)
+	};
 	match session.screen_client(host) {
 		Some(client) if client.runs_procs() => {
 			if !matches!(feed.source, Source::Daemon(_)) {
@@ -965,9 +970,10 @@ fn connect(app: &mut Tern, host: HostId) {
 		// Out of reach: a session keeps its last sample until the link is
 		// back.
 		None if matches!(feed.source, Source::None) => {
-			let state = session
-				.host(host)
-				.map_or_else(|| tr!("widgets.procs.not_connected").into_owned(), |h| h.link.state.describe());
+			let state = session.host(host).map_or_else(
+				|| tr!("widgets.procs.not_connected").into_owned(),
+				|h| h.link.state.describe(),
+			);
 			feed.note = Some(format!("{}: {state}", name()));
 		},
 		None => {},
@@ -985,11 +991,9 @@ fn connect(app: &mut Tern, host: HostId) {
 /// Why the host's processes can't be read here.
 pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 	if hosts::on_this_machine(host) {
-		return app
-			.procs
-			.request_snapshot()
-			.map(|_| ())
-			.ok_or_else(|| tr!("widgets.procs.process_sampling_is_unavailable_on_this_platform").into_owned());
+		return app.procs.request_snapshot().map(|_| ()).ok_or_else(|| {
+			tr!("widgets.procs.process_sampling_is_unavailable_on_this_platform").into_owned()
+		});
 	}
 	app.procs.kept.insert(host, web_time::Instant::now() + KEEP);
 	connect(app, host);
@@ -997,10 +1001,9 @@ pub fn request(app: &mut Tern, host: HostId) -> Result<(), String> {
 	let feed = app.procs.feeds.entry(host).or_default();
 	if matches!(feed.source, Source::None) {
 		return Err(
-			feed
-				.note
-				.clone()
-				.unwrap_or_else(|| tr!("widgets.procs.the_host_s_processes_can_t_be_read").into_owned()),
+			feed.note.clone().unwrap_or_else(|| {
+				tr!("widgets.procs.the_host_s_processes_can_t_be_read").into_owned()
+			}),
 		);
 	}
 	feed.run(true, every);
@@ -1198,10 +1201,14 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &
 	};
 	view.heads.set_sort(ui, Some((index, direction)));
 	for (column, &head) in Column::ALL.into_iter().zip(&view.heads.headers) {
-		ui.set_attr(head, "title", tr!(
-			"widgets.procs.sort_by",
-			value = stencil_i18n::Arg::display(&(table::label(column).trim_start_matches("% "))),
-		));
+		ui.set_attr(
+			head,
+			"title",
+			tr!(
+				"widgets.procs.sort_by",
+				value = stencil_i18n::Arg::display(&(table::label(column).trim_start_matches("% "))),
+			),
+		);
 	}
 }
 
@@ -1223,11 +1230,15 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	let [cpu, mem, gpu] = &view.meters;
 	// The `%` is the meter's CSS, so the text rolls up or down as a number.
 	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
-	ui.set_attr(cpu.root, "title", tr!(
-		"widgets.procs.cpu_of_cores",
-		value1 = format!("{:.1}", t.cpu),
-		value2 = stencil_i18n::Arg::display(&(t.cores.len())),
-	));
+	ui.set_attr(
+		cpu.root,
+		"title",
+		tr!(
+			"widgets.procs.cpu_of_cores",
+			value1 = format!("{:.1}", t.cpu),
+			value2 = stencil_i18n::Arg::display(&(t.cores.len())),
+		),
+	);
 	draw_meters(ui, view, history);
 	// Until two samples give the traces width, the CPU and GPU cards show their
 	// share as a bar, the way memory does (procs.css `.pr-m.still`).
@@ -1263,11 +1274,15 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	} else {
 		String::new()
 	};
-	ui.set_attr(mem.root, "title", tr!(
-		"widgets.procs.memory",
-		used = stencil_i18n::Arg::display(&used),
-		swap = stencil_i18n::Arg::display(&swap),
-	));
+	ui.set_attr(
+		mem.root,
+		"title",
+		tr!(
+			"widgets.procs.memory",
+			used = stencil_i18n::Arg::display(&used),
+			swap = stencil_i18n::Arg::display(&swap),
+		),
+	);
 	match t.gpu {
 		Some(g) => {
 			ui.toggle_class(gpu.root, "none", false);
@@ -1276,10 +1291,8 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 		},
 		None => ui.toggle_class(gpu.root, "none", true),
 	}
-	let mut sum = tr!(
-		"widgets.procs.processes_3",
-		value = stencil_i18n::Arg::display(&(snap.procs.len())),
-	);
+	let mut sum =
+		tr!("widgets.procs.processes_3", value = stencil_i18n::Arg::display(&(snap.procs.len())),);
 	if let Some([one, five, fifteen]) = t.load {
 		let _ = write!(sum, " · load {one:.2} {five:.2} {fifteen:.2}");
 	}
@@ -1288,11 +1301,16 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 		ui.set_attr(
 			view.summary,
 			"title",
-			tr!("widgets.procs.up", value = stencil_i18n::Arg::display(&(stencil_time::ago(
-					i64::try_from(t.uptime).unwrap_or(i64::MAX),
-					0,
-					stencil_time::Format::COMPACT,
-				)))),
+			tr!(
+				"widgets.procs.up",
+				value = stencil_i18n::Arg::display(
+					&(stencil_time::ago(
+						i64::try_from(t.uptime).unwrap_or(i64::MAX),
+						0,
+						stencil_time::Format::COMPACT,
+					))
+				)
+			),
 		);
 	}
 }
@@ -1355,7 +1373,14 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 	let stopped = picked
 		.iter()
 		.all(|p| p.state == stencil_procs::State::Stopped);
-	ui.set_text(foot.pause, &if stopped { tr!("widgets.procs.continue") } else { tr!("widgets.procs.stop") });
+	ui.set_text(
+		foot.pause,
+		&if stopped {
+			tr!("widgets.procs.continue")
+		} else {
+			tr!("widgets.procs.stop")
+		},
+	);
 	ui.set_attr(
 		foot.pause,
 		"title",
@@ -1381,15 +1406,18 @@ fn sync_foot(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 	}
 	let cpu: f32 = picked.iter().map(|p| p.cpu).sum();
 	let memory: u64 = picked.iter().map(|p| p.memory).sum();
-	ui.set_text(foot.name, &tr!(
-		"widgets.procs.processes_3",
-		value = stencil_i18n::Arg::display(&(picked.len())),
-	));
-	ui.set_text(foot.facts, &tr!(
-		"widgets.procs.cpu",
-		value1 = stencil_i18n::Arg::display(&(units::share(cpu))),
-		value2 = stencil_i18n::Arg::display(&(units::size(memory))),
-	));
+	ui.set_text(
+		foot.name,
+		&tr!("widgets.procs.processes_3", value = stencil_i18n::Arg::display(&(picked.len())),),
+	);
+	ui.set_text(
+		foot.facts,
+		&tr!(
+			"widgets.procs.cpu",
+			value1 = stencil_i18n::Arg::display(&(units::share(cpu))),
+			value2 = stencil_i18n::Arg::display(&(units::size(memory))),
+		),
+	);
 	let names: Vec<&str> = picked.iter().take(12).map(|p| p.name.as_str()).collect();
 	ui.set_text(foot.cmd, &names.join(", "));
 	ui.set_attr(foot.cmd, "title", names.join(", "));
@@ -1414,14 +1442,17 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 	if let Some(user) = &p.user {
 		out.push(user.clone());
 	}
-	out.push((match p.state {
-		stencil_procs::State::Running => tr!("widgets.procs.state_running"),
-		stencil_procs::State::Sleeping => tr!("widgets.procs.state_sleeping"),
-		stencil_procs::State::Idle => tr!("widgets.procs.state_idle"),
-		stencil_procs::State::Stopped => tr!("widgets.procs.state_stopped"),
-		stencil_procs::State::Zombie => tr!("widgets.procs.state_zombie"),
-		stencil_procs::State::Other => tr!("widgets.procs.state_other"),
-	}).into_owned());
+	out.push(
+		(match p.state {
+			stencil_procs::State::Running => tr!("widgets.procs.state_running"),
+			stencil_procs::State::Sleeping => tr!("widgets.procs.state_sleeping"),
+			stencil_procs::State::Idle => tr!("widgets.procs.state_idle"),
+			stencil_procs::State::Stopped => tr!("widgets.procs.state_stopped"),
+			stencil_procs::State::Zombie => tr!("widgets.procs.state_zombie"),
+			stencil_procs::State::Other => tr!("widgets.procs.state_other"),
+		})
+		.into_owned(),
+	);
 	if p.started > 0 {
 		let ago = stencil_time::ago(
 			stencil_time::clock::now().as_second(),
@@ -1797,10 +1828,8 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 	}
 	let count = lines.len();
 	app.ui.copy(lines.join("\n"));
-	let what = tr!(
-		"widgets.procs.count_plural_one_copied_process_other_copied_processes",
-		count = count,
-	);
+	let what =
+		tr!("widgets.procs.count_plural_one_copied_process_other_copied_processes", count = count,);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &what, "");
 	true
 }
@@ -1968,7 +1997,8 @@ fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::
 		let why = match err.kind() {
 			std::io::ErrorKind::NotFound => tr!("widgets.procs.it_already_exited").into_owned(),
 			std::io::ErrorKind::PermissionDenied => {
-				tr!("widgets.procs.it_belongs_to_another_user_ending_it_needs_administrato").into_owned()
+				tr!("widgets.procs.it_belongs_to_another_user_ending_it_needs_administrato")
+					.into_owned()
 			},
 			std::io::ErrorKind::Unsupported => tr!("widgets.procs.this_system_can_t_send_that_signal").into_owned(),
 			_ => err.to_string(),
@@ -2012,16 +2042,23 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		items.push(
 			MenuItem::new(tr!("widgets.procs.profile"))
 				.lead(Icon::Flame)
-				.sub(tr!("widgets.procs.s", value = stencil_i18n::Arg::display(&(super::profiler::SECONDS))))
+				.sub(tr!(
+					"widgets.procs.s",
+					value = stencil_i18n::Arg::display(&(super::profiler::SECONDS))
+				))
 				.on_click(move |app: &mut Tern| profile_selected(app, id)),
 		);
 		items.push(MenuItem::separator());
 	}
 	items.extend([
-		MenuItem::new(if one { tr!("widgets.procs.quit_2") } else { tr!("widgets.procs.quit_processes") })
-			.lead(Icon::X)
-			.sub(crate::view::menus::glyphs("⌫"))
-			.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
+		MenuItem::new(if one {
+			tr!("widgets.procs.quit_2")
+		} else {
+			tr!("widgets.procs.quit_processes")
+		})
+		.lead(Icon::X)
+		.sub(crate::view::menus::glyphs("⌫"))
+		.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
 		MenuItem::new(if one {
 			tr!("widgets.procs.force_quit_2")
 		} else {
@@ -2033,19 +2070,27 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	]);
 	if !cfg!(windows) {
 		items.push(
-			MenuItem::new(if stopped { tr!("widgets.procs.continue") } else { tr!("widgets.procs.stop") })
-				.lead(if stopped { Icon::Play } else { Icon::Pause })
-				.on_click(move |app: &mut Tern| pause_selected(app, id)),
+			MenuItem::new(if stopped {
+				tr!("widgets.procs.continue")
+			} else {
+				tr!("widgets.procs.stop")
+			})
+			.lead(if stopped { Icon::Play } else { Icon::Pause })
+			.on_click(move |app: &mut Tern| pause_selected(app, id)),
 		);
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new(if one { tr!("widgets.procs.copy") } else { tr!("widgets.procs.copy_rows") })
-			.lead(Icon::Copy)
-			.sub(crate::view::menus::glyphs("⌘C"))
-			.on_click(move |app: &mut Tern| {
-				copy(app, id);
-			}),
+		MenuItem::new(if one {
+			tr!("widgets.procs.copy")
+		} else {
+			tr!("widgets.procs.copy_rows")
+		})
+		.lead(Icon::Copy)
+		.sub(crate::view::menus::glyphs("⌘C"))
+		.on_click(move |app: &mut Tern| {
+			copy(app, id);
+		}),
 	);
 	if one {
 		items.push(
@@ -2092,14 +2137,14 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 		.iter()
 		.enumerate()
 		.map(|(i, &ms)| {
-			let mut item =
-				MenuItem::new(tr!(
-					"widgets.procs.every",
-					value = stencil_i18n::Arg::display(&(every_label(ms))),
-				)).on_click(move |app: &mut Tern| {
-					app.procs.interval = i;
-					sync(app);
-				});
+			let mut item = MenuItem::new(tr!(
+				"widgets.procs.every",
+				value = stencil_i18n::Arg::display(&(every_label(ms))),
+			))
+			.on_click(move |app: &mut Tern| {
+				app.procs.interval = i;
+				sync(app);
+			});
 			if i == app.procs.interval {
 				item = item.lead(Icon::Check);
 			}
@@ -2194,7 +2239,9 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| focused(app))
-			.ok_or_else(|| CommandError::Failed(tr!("widgets.procs.no_task_manager_block_has_focus").into_owned()))?;
+			.ok_or_else(|| {
+				CommandError::Failed(tr!("widgets.procs.no_task_manager_block_has_focus").into_owned())
+			})?;
 		match self {
 			Self::Open => {},
 			Self::Sort(column) => app.session.sort_procs(id, *column),
@@ -2208,8 +2255,9 @@ impl Script {
 			},
 			Self::Select(_) | Self::SelectSelf => {
 				let own = stencil_procs::own_pid();
-				let (view, snap) = view_of(app, id)
-					.ok_or_else(|| CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned()))?;
+				let (view, snap) = view_of(app, id).ok_or_else(|| {
+					CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned())
+				})?;
 				let pid = view
 					.rows
 					.iter()
@@ -2238,11 +2286,14 @@ impl Script {
 			},
 			Self::Quit { force } => ask_quit(app, id, *force),
 			Self::Page | Self::Swipe => {
-				let (view, snap) = view_of(app, id)
-					.ok_or_else(|| CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned()))?;
+				let (view, snap) = view_of(app, id).ok_or_else(|| {
+					CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned())
+				})?;
 				let picked = view.picked(&snap);
 				let [p] = picked.as_slice() else {
-					return Err(CommandError::Failed(tr!("widgets.procs.select_one_process_first").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("widgets.procs.select_one_process_first").into_owned(),
+					));
 				};
 				let pid = p.pid;
 				if *self == Self::Page {
@@ -2252,21 +2303,18 @@ impl Script {
 				}
 			},
 			Self::Interval(ms) => {
-				app.procs.interval = INTERVALS
-					.iter()
-					.position(|i| i == ms)
-					.ok_or_else(|| CommandError::Failed(tr!(
+				app.procs.interval = INTERVALS.iter().position(|i| i == ms).ok_or_else(|| {
+					CommandError::Failed(tr!(
 						"widgets.procs.no_interval_of_ms",
 						ms = stencil_i18n::Arg::display(&ms),
-					)))?;
+					))
+				})?;
 				sync(app);
 			},
 			Self::Sample => {
-				let feed = app
-					.procs
-					.feeds
-					.get(&hosts::host_of(id))
-					.ok_or_else(|| CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned()))?;
+				let feed = app.procs.feeds.get(&hosts::host_of(id)).ok_or_else(|| {
+					CommandError::Failed(tr!("widgets.procs.no_sample_yet").into_owned())
+				})?;
 				let awaited = feed.latest().map_or(1, |s| s.seq + 1);
 				feed.refresh();
 				app.procs.awaited = awaited;

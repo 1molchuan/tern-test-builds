@@ -16,13 +16,13 @@
 //! index and a walk over the packed pages' sizes, none unpacked, so a read
 //! stays cheap on the UI thread.
 
-use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	fmt::Write as _,
 	rc::{Rc, Weak},
 };
 
+use stencil_i18n::tr;
 use stencil_term::Screen;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -445,7 +445,10 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	ui.set_text(p.unit, if k.lines == 1 { "line" } else { "lines" });
 	let full = k.lines >= k.limit;
 	let cap = if full {
-		tr!("widgets.cards_lines.full", value = stencil_i18n::Arg::display(&(grouped(k.limit as u64))))
+		tr!(
+			"widgets.cards_lines.full",
+			value = stencil_i18n::Arg::display(&(grouped(k.limit as u64)))
+		)
 	} else {
 		tr!(
 			"widgets.cards_lines.of",
@@ -493,10 +496,13 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	if let Some(c) = &k.commands {
 		ui.set_text(p.count, &grouped(c.run as u64));
 		ui.remove_class(p.count, "wgc-lines-dim");
-		ui.set_text(p.bad, &tr!(
-			"widgets.cards_lines.failed",
-			value = stencil_i18n::Arg::display(&(grouped(c.failed as u64))),
-		));
+		ui.set_text(
+			p.bad,
+			&tr!(
+				"widgets.cards_lines.failed",
+				value = stencil_i18n::Arg::display(&(grouped(c.failed as u64))),
+			),
+		);
 		ui.toggle_class(p.bad, "wgc-lines-gone", c.failed == 0);
 		ui.toggle_class(p.live, "wgc-lines-gone", !c.running);
 	} else {
@@ -507,10 +513,10 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	}
 	ui.set_text(p.memory, &k.memory);
 	ui.toggle_class(p.drop, "wgc-lines-gone", k.dropped == 0);
-	ui.set_text(p.dropped, &tr!(
-		"widgets.cards_lines.lines",
-		value = stencil_i18n::Arg::display(&(grouped(k.dropped))),
-	));
+	ui.set_text(
+		p.dropped,
+		&tr!("widgets.cards_lines.lines", value = stencil_i18n::Arg::display(&(grouped(k.dropped))),),
+	);
 	let scrolls = k.lines > 0 && !k.alt;
 	ui.toggle_class(p.top, "off", !scrolls || k.offset >= k.lines);
 	ui.toggle_class(p.end, "off", !scrolls || k.offset == 0);

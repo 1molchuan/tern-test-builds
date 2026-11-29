@@ -74,7 +74,11 @@ pub fn bar(app: &mut Tern) {
 	ui.add_class(input, "fb-sin");
 	ui.set_attr(input, "type", "search");
 	ui.set_attr(input, "placeholder", stencil_i18n::tr!("files_carly.files_phone_search.search"));
-	ui.set_attr(input, "aria-label", stencil_i18n::tr!("files_carly.files_phone_search.search_files"));
+	ui.set_attr(
+		input,
+		"aria-label",
+		stencil_i18n::tr!("files_carly.files_phone_search.search_files"),
+	);
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocapitalize", "off");
 	ui.set_attr(input, "enterkeyhint", "open");
@@ -128,26 +132,47 @@ fn chips(app: &mut Tern) {
 		ui.toggle_class(b, "on", on);
 		ui.set_attr(b, "aria-checked", if on { "true" } else { "false" });
 	};
-	add(ui, stencil_i18n::tr!("files_carly.files_phone_search.all_of_root", root = stencil_i18n::Arg::display(&root)), !here, |app| set_here(app, false));
+	add(
+		ui,
+		stencil_i18n::tr!(
+			"files_carly.files_phone_search.all_of_root",
+			root = stencil_i18n::Arg::display(&root)
+		),
+		!here,
+		|app| set_here(app, false),
+	);
 	if !at_root {
-		add(ui, stencil_i18n::tr!("files_carly.files_phone_search.in_folder", folder = stencil_i18n::Arg::display(&folder)), here, |app| set_here(app, true));
+		add(
+			ui,
+			stencil_i18n::tr!(
+				"files_carly.files_phone_search.in_folder",
+				folder = stencil_i18n::Arg::display(&folder)
+			),
+			here,
+			|app| set_here(app, true),
+		);
 	}
-	add(ui, stencil_i18n::tr!("files_carly.files_phone_search.ignored").into_owned(), ignored, |app| {
-		let s = &mut app.session.settings.file_tree;
-		s.search_ignored = !s.search_ignored;
-		app.session.save_settings();
-		filetree::rebuild_rows(&mut app.session);
-		let q = app
-			.session
-			.files
-			.root()
-			.and_then(|r| r.filter.as_ref())
-			.map_or_default(|f| f.query.clone());
-		filetree::set_filter(&mut app.session, &q);
-		app.tree.phone.built = None;
-		app.tree.phone.listed = None;
-		app.render();
-	});
+	add(
+		ui,
+		stencil_i18n::tr!("files_carly.files_phone_search.ignored").into_owned(),
+		ignored,
+		|app| {
+			let s = &mut app.session.settings.file_tree;
+			s.search_ignored = !s.search_ignored;
+			app.session.save_settings();
+			filetree::rebuild_rows(&mut app.session);
+			let q = app
+				.session
+				.files
+				.root()
+				.and_then(|r| r.filter.as_ref())
+				.map_or_default(|f| f.query.clone());
+			filetree::set_filter(&mut app.session, &q);
+			app.tree.phone.built = None;
+			app.tree.phone.listed = None;
+			app.render();
+		},
+	);
 }
 
 /// Searches the folder (`true`) or the whole root.
@@ -223,7 +248,10 @@ pub fn sync(app: &mut Tern) {
 	}
 	if found.is_empty() {
 		let text = if query.3 {
-			stencil_i18n::tr!("files_carly.files_phone_search.nothing_matches_q", q = stencil_i18n::Arg::display(&q))
+			stencil_i18n::tr!(
+				"files_carly.files_phone_search.nothing_matches_q",
+				q = stencil_i18n::Arg::display(&q)
+			)
 		} else {
 			stencil_i18n::tr!("files_carly.files_phone_search.searching").into_owned()
 		};
@@ -267,7 +295,15 @@ pub fn sync(app: &mut Tern) {
 		if k == 0 {
 			ui!(ui, slide => <span class="fb-tr"><span class="fb-kbd">{stencil_i18n::tr!("files_carly.files_phone_search.open")}</span></span>);
 		}
-		ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_search.name_in_parent", name = stencil_i18n::Arg::display(&name), parent = stencil_i18n::Arg::display(&parent)));
+		ui.set_attr(
+			node,
+			"aria-label",
+			stencil_i18n::tr!(
+				"files_carly.files_phone_search.name_in_parent",
+				name = stencil_i18n::Arg::display(&name),
+				parent = stencil_i18n::Arg::display(&parent)
+			),
+		);
 		app.tree
 			.phone
 			.targets

@@ -8,9 +8,9 @@
 //! into one, and the white Clone here at its foot hands the folder back to
 //! the form. Cancel leaves the form as it was.
 
-use stencil_i18n::tr;
 use std::{path::Path, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 

@@ -20,7 +20,6 @@
 //! (`view/file.rs`) hands the ids [`hosts`] claims to the functions here
 //! ([`editor`], [`menu`], [`action`], [`stage`], [`refused`], [`keeps`]).
 
-use stencil_i18n::tr;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -36,6 +35,7 @@ use stencil_git::{
 	notes::Level,
 	ops::Op,
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, cell::CellAdjust};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::encoding;
@@ -188,7 +188,8 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 			// The diff rows' rhythm, so Diff ⇄ File keeps its lines.
 			if let Some(code) = view.code_mut() {
 				code.set_line_height(ui, LINE_HEIGHT);
-				let name = tr!("git.editor.value_read_only", value = stencil_i18n::Arg::display(&file.path));
+				let name =
+					tr!("git.editor.value_read_only", value = stencil_i18n::Arg::display(&file.path));
 				if ui
 					.attr(code.root(), "aria-label")
 					.and_then(|v| v.text())
@@ -749,7 +750,10 @@ pub fn refused(app: &mut Tern, id: u64) {
 	let worktree = rev == Rev::Worktree;
 	let editable = Origin::block(app, id).is_some_and(|o| can_edit(app, &o, &path));
 	let (text, sub) = if worktree && editable {
-		(tr!("git.editor.read_only_view").into_owned(), tr!("git.editor.press_e_to_edit_the_file").into_owned())
+		(
+			tr!("git.editor.read_only_view").into_owned(),
+			tr!("git.editor.press_e_to_edit_the_file").into_owned(),
+		)
 	} else {
 		(tr!("git.editor.this_version_is_read_only").into_owned(), read_only_reason(&rev))
 	};

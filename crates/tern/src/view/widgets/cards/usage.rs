@@ -21,10 +21,10 @@
 //! the account cells update in place, and the sections are rebuilt only when
 //! the windows or accounts themselves change.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
@@ -277,10 +277,13 @@ impl Card for UsageCard {
 		ui.toggle_class(parts.refresh, "busy", m.busy);
 		match &m.failed {
 			Some(why) => {
-				ui.set_text(parts.foot, &tr!(
-					"widgets.cards_usage.last_refresh_failed",
-					why = stencil_i18n::Arg::display(&why),
-				));
+				ui.set_text(
+					parts.foot,
+					&tr!(
+						"widgets.cards_usage.last_refresh_failed",
+						why = stencil_i18n::Arg::display(&why),
+					),
+				);
 				ui.remove_attr(parts.foot, "hidden");
 			},
 			None => ui.set_attr(parts.foot, "hidden", ""),
@@ -317,11 +320,13 @@ fn read(cx: &Cx<'_>, id: &str) -> Model {
 	let (body, sub) = match (report, provider) {
 		(None, _) => match feeds.failed.as_deref() {
 			Some(why) if why.contains("isn't installed") => {
-				let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here").into_owned();
+				let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here")
+					.into_owned();
 				(Body::Empty(say, None), String::new())
 			},
 			Some(why) => {
-				let say = tr!("widgets.cards_usage.omp_didn_t_report_usage_refresh_to_ask_again").into_owned();
+				let say =
+					tr!("widgets.cards_usage.omp_didn_t_report_usage_refresh_to_ask_again").into_owned();
 				(Body::Empty(say, Some(why.to_owned())), String::new())
 			},
 			None => (Body::Loading, String::new()),
@@ -455,13 +460,9 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -> Row {
 	let (local, domain) = who(a.who.as_deref(), n);
 	let bind = a.binding(columns);
-	let mut title = a
-		.who
-		.clone()
-		.unwrap_or_else(|| tr!(
-			"widgets.cards_usage.account",
-			value = stencil_i18n::Arg::display(&(n + 1)),
-		));
+	let mut title = a.who.clone().unwrap_or_else(|| {
+		tr!("widgets.cards_usage.account", value = stencil_i18n::Arg::display(&(n + 1)),)
+	});
 	if let Some(plan) = &a.plan {
 		let _ = write!(title, " · {plan}");
 	}
@@ -495,7 +496,12 @@ fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -
 /// [`Provider::window_name`] says.
 fn window_name(p: &Provider, w: &Window, short: bool) -> String {
 	if w.duration.is_none() && w.meter.is_none() && w.label.eq_ignore_ascii_case("extra") {
-		if short { tr!("widgets.cards_usage.extra") } else { tr!("widgets.cards_usage.extra_usage") }.into_owned()
+		if short {
+			tr!("widgets.cards_usage.extra")
+		} else {
+			tr!("widgets.cards_usage.extra_usage")
+		}
+		.into_owned()
 	} else {
 		p.window_name(w, short)
 	}
@@ -523,7 +529,12 @@ fn other(p: &Provider, a: &Account, n: usize) -> Other {
 	} else {
 		have.join(" · ")
 	};
-	let title = format!("{}: {note}", a.who.as_deref().unwrap_or(&tr!("widgets.cards_usage.this_account")));
+	let title = format!(
+		"{}: {note}",
+		a.who
+			.as_deref()
+			.unwrap_or(&tr!("widgets.cards_usage.this_account"))
+	);
 	Other { local, domain, note, tone: None, title }
 }
 
@@ -679,10 +690,11 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, id: &str) -> Parts {
 			</div>
 		</div>
 	);
-	glyph_into(ui, h.ico, &Glyph::Named(tr!(
-		"widgets.cards_usage.provider",
-		id = stencil_i18n::Arg::display(&id),
-	)));
+	glyph_into(
+		ui,
+		h.ico,
+		&Glyph::Named(tr!("widgets.cards_usage.provider", id = stencil_i18n::Arg::display(&id),)),
+	);
 	ui.on(h.refresh, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
 		ev.stop();
 		super::super::act(app, &super::super::draw::Act::Refresh);

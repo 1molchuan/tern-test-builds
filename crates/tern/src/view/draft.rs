@@ -25,12 +25,12 @@
 //! [`Command::EditDraft`]: super::commands::Command::EditDraft
 
 use serde_json::{Value, json};
-use stencil_i18n::tr;
 use stencil_code::{DocMut, Document, FileMeta, Kind, MenuContext, Mode};
 use stencil_editor::{
 	ContextCommand, EditorHost, EditorMut, FileAction, FileView, Load, Position, Prefs, Status,
 	context_command,
 };
+use stencil_i18n::tr;
 use stencil_kit::{AttachedPopover, Kbd, MenuItem};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Selection};
@@ -442,10 +442,25 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 			let mut items = Vec::new();
 			if *selection {
 				items.push(edit(&tr!("stage.draft.cut"), Icon::Scissors, "cmd+x", ContextCommand::Cut));
-				items.push(edit(&tr!("stage.draft.copy"), Command::Copy.icon(), "cmd+c", ContextCommand::Copy));
+				items.push(edit(
+					&tr!("stage.draft.copy"),
+					Command::Copy.icon(),
+					"cmd+c",
+					ContextCommand::Copy,
+				));
 			}
-			items.push(edit(&tr!("stage.draft.paste"), Command::Paste.icon(), "cmd+v", ContextCommand::Paste));
-			items.push(edit(&tr!("stage.draft.select_all"), Icon::Selection, "cmd+a", ContextCommand::SelectAll));
+			items.push(edit(
+				&tr!("stage.draft.paste"),
+				Command::Paste.icon(),
+				"cmd+v",
+				ContextCommand::Paste,
+			));
+			items.push(edit(
+				&tr!("stage.draft.select_all"),
+				Icon::Selection,
+				"cmd+a",
+				ContextCommand::SelectAll,
+			));
 			if *selection {
 				items.push(MenuItem::separator());
 				items.push(edit(

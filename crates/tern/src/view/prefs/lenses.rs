@@ -16,7 +16,11 @@ pub fn build(app: &mut Tern) {
 		for lens in family.lenses {
 			let name = lens.name();
 			let ctl = row(app, sec, &name, &lens.commands());
-			let label = stencil_i18n::tr!("prefs.lenses.title_name", title = stencil_i18n::Arg::display(&(title)), name = stencil_i18n::Arg::display(&(name)));
+			let label = stencil_i18n::tr!(
+				"prefs.lenses.title_name",
+				title = stencil_i18n::Arg::display(&(title)),
+				name = stencil_i18n::Arg::display(&(name))
+			);
 			super::off_switch(app, ctl, &label, lens.id.to_owned(), |s| &mut s.lenses_disabled);
 		}
 	}

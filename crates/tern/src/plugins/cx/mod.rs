@@ -199,13 +199,21 @@ pub fn scoped<R>(
 /// The current scoped window, never a context saved by plugin code.
 pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 	lua.named_registry_value::<Option<AnyUserData>>("tern.window.cx")?
-		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.tern_carly_needs_a_scoped_window_callback").into_owned()))
+		.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_mod.tern_carly_needs_a_scoped_window_callback")
+					.into_owned(),
+			)
+		})
 }
 
 /// The window, unless the `cx` is already in use further up the stack.
 fn borrow<'b, 'a>(app: &'b Shared<'a>) -> mlua::Result<RefMut<'b, &'a mut Tern>> {
-	app.try_borrow_mut()
-		.map_err(|_| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.cx_is_already_in_use").into_owned()))
+	app.try_borrow_mut().map_err(|_| {
+		mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_mod.cx_is_already_in_use").into_owned(),
+		)
+	})
 }
 
 /// The pane string `spec` names: a Lua id written out ([`app_id`]: what
@@ -263,14 +271,16 @@ impl UserData for Cx<'_> {
 		});
 		methods.add_method("run", |_, cx, (pane, text): (i64, String)| {
 			let mut app = borrow(&cx.app)?;
-			let pane = app
-				.session
-				.pane_mut(app_id(pane))
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned()))?;
-			let term = pane
-				.term
-				.as_mut()
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned()))?;
+			let pane = app.session.pane_mut(app_id(pane)).ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned(),
+				)
+			})?;
+			let term = pane.term.as_mut().ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned(),
+				)
+			})?;
 			term.write(text.as_bytes());
 			// A line Carly submits to an agent is her prompt.
 			if cx.caller.is_carly() && text.ends_with('\r') && !text.trim().is_empty() {
@@ -295,11 +305,12 @@ impl UserData for Cx<'_> {
 			},
 		);
 		methods.add_method("command", |_, cx, id: String| {
-			let command = Command::from_id(&id)
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+			let command = Command::from_id(&id).ok_or_else(|| {
+				mlua::Error::runtime(stencil_i18n::tr!(
 					"cli.plugins_cx_mod.unknown_command",
 					id = stencil_i18n::Arg::display(&id),
-				)))?;
+				))
+			})?;
 			let mut app = borrow(&cx.app)?;
 			command.run(&mut app);
 			Ok(())
@@ -396,7 +407,10 @@ mod tests {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id: "test".into(), name: "Test".into(), dir: dir.0.clone(), ..Owner::default()
+				id: "test".into(),
+				name: "Test".into(),
+				dir: dir.0.clone(),
+				..Owner::default()
 			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,

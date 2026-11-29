@@ -187,10 +187,11 @@ impl Pipe {
 	/// # Errors
 	/// When clones still own the pipe, it is closed, or registration fails.
 	pub(super) fn into_async(self) -> io::Result<NamedPipeClient> {
-		let shared = Arc::try_unwrap(self.shared)
-			.map_err(|_| io::Error::other(stencil_i18n::tr!(
-				"daemon.transport_pipe.register_shared_pipe",
-			).into_owned()))?;
+		let shared = Arc::try_unwrap(self.shared).map_err(|_| {
+			io::Error::other(
+				stencil_i18n::tr!("daemon.transport_pipe.register_shared_pipe",).into_owned(),
+			)
+		})?;
 		let handle = shared.handle.into_inner().ok_or_else(closed)?;
 		// SAFETY: the unshared handle is owned here and transferred exactly once.
 		unsafe { NamedPipeClient::from_raw_handle(handle.into_raw_handle()) }
@@ -446,9 +447,10 @@ fn finish(
 
 /// The error of an operation on a pipe that was shut down.
 fn closed() -> io::Error {
-	io::Error::new(io::ErrorKind::BrokenPipe, stencil_i18n::tr!(
-		"daemon.transport_pipe.connection_shut_down",
-	).into_owned())
+	io::Error::new(
+		io::ErrorKind::BrokenPipe,
+		stencil_i18n::tr!("daemon.transport_pipe.connection_shut_down",).into_owned(),
+	)
 }
 
 /// `timeout` in milliseconds for a wait: [`INFINITE`] for none, at least 1.

@@ -27,11 +27,11 @@
 //! `.wgc-sec.wgc-cpu-top` (`.wgc-row.wgc-cpu-pr` rows), `.wgc-foot`
 //! (`.wgc-hint.wgc-cpu-up`, `button.wgc-btn`). Styles: `styles/cards/cpu.css`.
 
-use stencil_i18n::tr;
 use std::sync::LazyLock;
 #[cfg(desktop)]
 use std::time::Duration;
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::{Proc, Snapshot};
 use stencil_tern_icons::Icon;
@@ -586,10 +586,10 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		</div>
 	);
 	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Cpu.icon()));
-	ui.set_text(chart.span, &tr!(
-		"widgets.cards_cpu.last_s",
-		value = stencil_i18n::Arg::display(&(SPAN * STEP_SECS)),
-	));
+	ui.set_text(
+		chart.span,
+		&tr!("widgets.cards_cpu.last_s", value = stencil_i18n::Arg::display(&(SPAN * STEP_SECS)),),
+	);
 	ui.on(foot.open, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
 		ev.stop();
 		super::close(app);

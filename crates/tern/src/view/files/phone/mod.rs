@@ -361,8 +361,10 @@ fn shut(app: &mut Tern) -> bool {
 /// under Branches and Branches under a remote's list.
 pub fn phone_crumbs(app: &Tern, _pane: u64) -> Vec<Crumb> {
 	let p = &app.tree.phone;
-	let mut crumbs =
-		vec![Crumb { label: tabbar::active_title(app).unwrap_or_else(|| stencil_i18n::tr!("files_carly.files_phone_mod.tab").into_owned()) }];
+	let mut crumbs = vec![Crumb {
+		label: tabbar::active_title(app)
+			.unwrap_or_else(|| stencil_i18n::tr!("files_carly.files_phone_mod.tab").into_owned()),
+	}];
 	let parts = parts(&p.dir);
 	let root = root_name(app);
 	let folders = std::iter::once(root).chain(parts.iter().map(|s| (*s).to_owned()));
@@ -373,7 +375,9 @@ pub fn phone_crumbs(app: &Tern, _pane: u64) -> Vec<Crumb> {
 	}
 	crumbs.extend(names.into_iter().map(|label| Crumb { label }));
 	if matches!(p.over, Over::Branches(Some(_))) {
-		crumbs.push(Crumb { label: stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned() });
+		crumbs.push(Crumb {
+			label: stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned(),
+		});
 	}
 	crumbs
 }
@@ -515,7 +519,10 @@ fn root_name(app: &Tern) -> String {
 		.files
 		.root()
 		.and_then(|r| r.key.path.file_name())
-		.map_or_else(|| stencil_i18n::tr!("files_carly.files_phone_mod.files").into_owned(), |n| n.to_string_lossy().into_owned())
+		.map_or_else(
+			|| stencil_i18n::tr!("files_carly.files_phone_mod.files").into_owned(),
+			|n| n.to_string_lossy().into_owned(),
+		)
 }
 
 /// The title: the folder's name, Branches, a remote, or the selection's
@@ -905,13 +912,34 @@ fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
 	// Nav.
 	let back = crumbs.last().map_or_default(|c| c.label.clone());
 	ui.set_text(d.to, &back);
-	ui.set_attr(d.back, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.back_to_back", back = stencil_i18n::Arg::display(&back)));
-	ui.set_attr(d.back, "title", stencil_i18n::tr!("files_carly.files_phone_mod.back_to_back_hold_for_every_level", back = stencil_i18n::Arg::display(&back)));
+	ui.set_attr(
+		d.back,
+		"aria-label",
+		stencil_i18n::tr!(
+			"files_carly.files_phone_mod.back_to_back",
+			back = stencil_i18n::Arg::display(&back)
+		),
+	);
+	ui.set_attr(
+		d.back,
+		"title",
+		stencil_i18n::tr!(
+			"files_carly.files_phone_mod.back_to_back_hold_for_every_level",
+			back = stencil_i18n::Arg::display(&back)
+		),
+	);
 	ui.set_attr(d.back, "hidden", selecting);
 	ui.set_attr(d.all, "hidden", !selecting);
 	ui.set_text(d.name, &title);
 	ui.set_attr(d.chev, "hidden", !folder || selecting);
-	ui.set_attr(d.title, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.title_view_options", title = stencil_i18n::Arg::display(&title)));
+	ui.set_attr(
+		d.title,
+		"aria-label",
+		stencil_i18n::tr!(
+			"files_carly.files_phone_mod.title_view_options",
+			title = stencil_i18n::Arg::display(&title)
+		),
+	);
 	ui.toggle_class(d.title, "static", !folder || selecting);
 	ui.set_attr(d.more, "hidden", !folder || selecting || renaming.is_some());
 	ui.set_attr(d.done, "hidden", !selecting && renaming.is_none());
@@ -948,12 +976,22 @@ fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
 		}
 		ui.set_text(d.ab, &ab);
 		ui.set_attr(d.ab, "hidden", ab.is_empty());
-		ui.set_attr(d.branch, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.branch_name_branches", name = stencil_i18n::Arg::display(&name)));
+		ui.set_attr(
+			d.branch,
+			"aria-label",
+			stencil_i18n::tr!(
+				"files_carly.files_phone_mod.branch_name_branches",
+				name = stencil_i18n::Arg::display(&name)
+			),
+		);
 	}
 	let changed = repo.map_or(0, |r| changed::counts(app, r).0);
 	if let Some(seg) = app.tree.phone.dom.seg {
 		let label = if changed > 0 {
-			stencil_i18n::tr!("files_carly.files_phone_mod.changed_changed", changed = stencil_i18n::Arg::display(&changed))
+			stencil_i18n::tr!(
+				"files_carly.files_phone_mod.changed_changed",
+				changed = stencil_i18n::Arg::display(&changed)
+			)
 		} else {
 			stencil_i18n::tr!("files_carly.files_phone_mod.changed").into_owned()
 		};
@@ -1023,7 +1061,14 @@ fn sync_loc(app: &mut Tern) {
 			ui!(ui, strip => <button class="fb-c tp-press" type="button">{name.clone()}</button>).root;
 		// Up to folder `k`: the levels between it and here.
 		let up = deep - 1 - k + usize::from(over != Over::Folder);
-		ui.set_attr(c, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.up_to_name", name = stencil_i18n::Arg::display(&name)));
+		ui.set_attr(
+			c,
+			"aria-label",
+			stencil_i18n::tr!(
+				"files_carly.files_phone_mod.up_to_name",
+				name = stencil_i18n::Arg::display(&name)
+			),
+		);
 		ui.on(c, EventKind::Click, move |app: &mut Tern, _| {
 			let pane = app.tree.phone.pane;
 			crate::view::phone_nav::pop(app, pane, up);

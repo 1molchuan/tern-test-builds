@@ -17,7 +17,6 @@
 //! exports to PATH (the folder when several tables are selected) without
 //! asking.
 
-use stencil_i18n::tr;
 use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
@@ -33,6 +32,7 @@ use stencil_db::{
 		schema::Schema,
 	},
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Empty, EmptySize,
 	FieldHandle, Select, SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
@@ -164,7 +164,8 @@ impl Sep {
 	fn options() -> Vec<SelectOption<Self>> {
 		vec![
 			SelectOption::new(Self::Comma, tr!("sqlite.dialogs_export_data.comma")).detail(","),
-			SelectOption::new(Self::Semicolon, tr!("sqlite.dialogs_export_data.semicolon")).detail(";"),
+			SelectOption::new(Self::Semicolon, tr!("sqlite.dialogs_export_data.semicolon"))
+				.detail(";"),
 			SelectOption::new(Self::Tab, tr!("sqlite.dialogs_export_data.tab")).detail("\\t"),
 			SelectOption::new(Self::Pipe, tr!("sqlite.dialogs_export_data.pipe")).detail("|"),
 			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
@@ -206,8 +207,10 @@ impl Quote {
 	/// The Select's choices.
 	fn options() -> Vec<SelectOption<Self>> {
 		vec![
-			SelectOption::new(Self::Double, tr!("sqlite.dialogs_export_data.double_quote")).detail("\""),
-			SelectOption::new(Self::Single, tr!("sqlite.dialogs_export_data.single_quote")).detail("'"),
+			SelectOption::new(Self::Double, tr!("sqlite.dialogs_export_data.double_quote"))
+				.detail("\""),
+			SelectOption::new(Self::Single, tr!("sqlite.dialogs_export_data.single_quote"))
+				.detail("'"),
 			SelectOption::new(Self::None, tr!("sqlite.dialogs_export_data.none")),
 			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
 		]
@@ -241,7 +244,8 @@ impl Newline {
 	/// The Select's choices.
 	fn options() -> Vec<SelectOption<Self>> {
 		vec![
-			SelectOption::new(Self::Crlf, tr!("sqlite.dialogs_export_data.windows_cr_lf")).detail("\\r\\n"),
+			SelectOption::new(Self::Crlf, tr!("sqlite.dialogs_export_data.windows_cr_lf"))
+				.detail("\\r\\n"),
 			SelectOption::new(Self::Lf, tr!("sqlite.dialogs_export_data.unix_lf")).detail("\\n"),
 			SelectOption::new(Self::Other, tr!("sqlite.dialogs_export_data.other")),
 		]
@@ -381,7 +385,12 @@ pub(super) fn rows_text(n: u64) -> String {
 
 /// What held rows show where a query would: their count and columns.
 fn held_text(columns: &[String], rows: usize) -> String {
-	tr!("sqlite.dialogs_export_data.rows_row_value_1_as_fetched_value", rows = stencil_i18n::Arg::display(&(rows)), value_1 = stencil_i18n::Arg::display(&(if rows == 1 { "" } else { "s" })), value_2 = stencil_i18n::Arg::display(&(columns.join(", "))))
+	tr!(
+		"sqlite.dialogs_export_data.rows_row_value_1_as_fetched_value",
+		rows = stencil_i18n::Arg::display(&(rows)),
+		value_1 = stencil_i18n::Arg::display(&(if rows == 1 { "" } else { "s" })),
+		value_2 = stencil_i18n::Arg::display(&(columns.join(", ")))
+	)
 }
 
 /// The destination line under the options for `names` (the files the
@@ -389,10 +398,22 @@ fn held_text(columns: &[String], rows: usize) -> String {
 fn destination(names: &[String]) -> String {
 	match names {
 		[] => tr!("sqlite.dialogs_export_data.select_at_least_one_table_to_export").into_owned(),
-		[one] => tr!("sqlite.dialogs_export_data.saves_one_where_you_choose", one = stencil_i18n::Arg::display(&(one))),
-		[a, b] => tr!("sqlite.dialogs_export_data.saves_a_and_b_into_the_folder", a = stencil_i18n::Arg::display(&(a)), b = stencil_i18n::Arg::display(&(b))),
+		[one] => tr!(
+			"sqlite.dialogs_export_data.saves_one_where_you_choose",
+			one = stencil_i18n::Arg::display(&(one))
+		),
+		[a, b] => tr!(
+			"sqlite.dialogs_export_data.saves_a_and_b_into_the_folder",
+			a = stencil_i18n::Arg::display(&(a)),
+			b = stencil_i18n::Arg::display(&(b))
+		),
 		[a, b, rest @ ..] => {
-			tr!("sqlite.dialogs_export_data.saves_a_b_and_value_more_into", a = stencil_i18n::Arg::display(&(a)), b = stencil_i18n::Arg::display(&(b)), value = stencil_i18n::Arg::display(&(rest.len())))
+			tr!(
+				"sqlite.dialogs_export_data.saves_a_b_and_value_more_into",
+				a = stencil_i18n::Arg::display(&(a)),
+				b = stencil_i18n::Arg::display(&(b)),
+				value = stencil_i18n::Arg::display(&(rest.len()))
+			)
 		},
 	}
 }
@@ -554,7 +575,14 @@ impl Picker {
 		};
 		self.all.set_state(ui, state);
 		self.all.set_disabled(ui, all == 0);
-		ui.set_text(self.count, &tr!("sqlite.dialogs_export_data.n_of_all", n = stencil_i18n::Arg::display(&n), all = stencil_i18n::Arg::display(&(all))));
+		ui.set_text(
+			self.count,
+			&tr!(
+				"sqlite.dialogs_export_data.n_of_all",
+				n = stencil_i18n::Arg::display(&n),
+				all = stencil_i18n::Arg::display(&(all))
+			),
+		);
 	}
 
 	/// Checks or unchecks `oid`; false when it isn't listed.
@@ -625,9 +653,9 @@ impl Picker {
 			Check::All => self.set_all(ui, true),
 			Check::None => self.set_all(ui, false),
 			Check::Select { name, on } => {
-				let oid = self
-					.find(name)
-					.ok_or_else(|| tr!("sqlite.dialogs_export_data.name_isn_t_listed", name = format!("{:?}", name)))?;
+				let oid = self.find(name).ok_or_else(|| {
+					tr!("sqlite.dialogs_export_data.name_isn_t_listed", name = format!("{:?}", name))
+				})?;
 				self.set(ui, &oid, on.on());
 			},
 		}
@@ -832,7 +860,10 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 	};
 	// The query itself shows in full above the options.
 	let subtitle = if query.is_some() {
-		tr!("sqlite.dialogs_export_data.query_result_database", database = stencil_i18n::Arg::display(&(database)))
+		tr!(
+			"sqlite.dialogs_export_data.query_result_database",
+			database = stencil_i18n::Arg::display(&(database))
+		)
 	} else {
 		database
 	};
@@ -844,7 +875,9 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 		} else {
 			DialogSize::Lg
 		})
-		.primary(tr!("sqlite.dialogs_export_data.export"), move |app: &mut Tern| accept(app, id, None));
+		.primary(tr!("sqlite.dialogs_export_data.export"), move |app: &mut Tern| {
+			accept(app, id, None)
+		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -974,9 +1007,16 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		ui,
 		row.control,
 	);
-	let sep_other = other(ui, row.control, &tr!("sqlite.dialogs_export_data.other_field_separator"), &tr!("sqlite.dialogs_export_data.char"), &c.sep_other, |c, t| {
-		t.clone_into(&mut c.sep_other);
-	});
+	let sep_other = other(
+		ui,
+		row.control,
+		&tr!("sqlite.dialogs_export_data.other_field_separator"),
+		&tr!("sqlite.dialogs_export_data.char"),
+		&c.sep_other,
+		|c, t| {
+			t.clone_into(&mut c.sep_other);
+		},
+	);
 	ui.add_class(sep_other.root, "sq-ex-char");
 	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_data.quote_character"));
 	let quote = Component::mount(
@@ -988,10 +1028,16 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		ui,
 		row.control,
 	);
-	let quote_other =
-		other(ui, row.control, &tr!("sqlite.dialogs_export_data.other_quote_character"), &tr!("sqlite.dialogs_export_data.char"), &c.quote_other, |c, t| {
+	let quote_other = other(
+		ui,
+		row.control,
+		&tr!("sqlite.dialogs_export_data.other_quote_character"),
+		&tr!("sqlite.dialogs_export_data.char"),
+		&c.quote_other,
+		|c, t| {
 			t.clone_into(&mut c.quote_other);
-		});
+		},
+	);
 	ui.add_class(quote_other.root, "sq-ex-char");
 	let row = form::row(ui, rows, &tr!("sqlite.dialogs_export_data.new_lines"));
 	let newline = Component::mount(
@@ -1003,10 +1049,16 @@ fn mount_csv(ui: &mut Ui<Tern>, rows: NodeId, id: u64, c: &CsvChoices) -> CsvCon
 		ui,
 		row.control,
 	);
-	let newline_other =
-		other(ui, row.control, &tr!("sqlite.dialogs_export_data.other_new_line_characters"), &tr!("sqlite.dialogs_export_data.text"), &c.newline_other, |c, t| {
+	let newline_other = other(
+		ui,
+		row.control,
+		&tr!("sqlite.dialogs_export_data.other_new_line_characters"),
+		&tr!("sqlite.dialogs_export_data.text"),
+		&c.newline_other,
+		|c, t| {
 			t.clone_into(&mut c.newline_other);
-		});
+		},
+	);
 	ui.add_class(newline_other.root, "sq-ex-text");
 	CsvControls { header, sep, sep_other, quote, quote_other, newline, newline_other }
 }
@@ -1061,7 +1113,11 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 	let names = d.names();
 	let kind = d.kind;
 	if names.is_empty() {
-		super::error(app, id, Some(&tr!("sqlite.dialogs_export_data.please_select_at_least_1_table")));
+		super::error(
+			app,
+			id,
+			Some(&tr!("sqlite.dialogs_export_data.please_select_at_least_1_table")),
+		);
 		return;
 	}
 	let many = names.len() > 1;
@@ -1082,7 +1138,10 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 	if many {
 		let dialog = OpenDialog {
 			title: Some(tr!("sqlite.dialogs_export_data.choose_a_directory").into_owned()),
-			message: Some(tr!("sqlite.dialogs_export_data.each_of_the_value_tables_goes_to", value = stencil_i18n::Arg::display(&(names.len())))),
+			message: Some(tr!(
+				"sqlite.dialogs_export_data.each_of_the_value_tables_goes_to",
+				value = stencil_i18n::Arg::display(&(names.len()))
+			)),
 			button: Some(tr!("sqlite.dialogs_export_data.export_2").into_owned()),
 			pick: Pick::Directories,
 			..OpenDialog::default()
@@ -1108,7 +1167,9 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 			],
 		};
 		let dialog = SaveDialog {
-			title: Some(tr!("sqlite.dialogs_export_data.choose_a_filename_to_export_data").into_owned()),
+			title: Some(
+				tr!("sqlite.dialogs_export_data.choose_a_filename_to_export_data").into_owned(),
+			),
 			button: Some(tr!("sqlite.dialogs_export_data.export_2").into_owned()),
 			name: names.into_iter().next(),
 			filters,
@@ -1170,7 +1231,10 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 		let file = path
 			.file_name()
 			.map_or_default(|n| n.to_string_lossy().into_owned());
-		let title = tr!("sqlite.dialogs_export_data.exporting_file", file = stencil_i18n::Arg::display(&(file)));
+		let title = tr!(
+			"sqlite.dialogs_export_data.exporting_file",
+			file = stencil_i18n::Arg::display(&(file))
+		);
 		let given = match given {
 			Given::Sql(sql) => ops::Given::Sql(sql),
 			Given::Rows(held) => {
@@ -1185,13 +1249,18 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 				Reply::Exported(results) => results.into_iter().next(),
 				_ => None,
 			};
-			let result = result.unwrap_or_else(|| Err(Some(tr!("sqlite.dialogs_export_data.the_export_didn_t_run").into_owned())));
+			let result = result.unwrap_or_else(|| {
+				Err(Some(tr!("sqlite.dialogs_export_data.the_export_didn_t_run").into_owned()))
+			});
 			let result = super::deliver(app, id, transfer, &path, result);
 			landed_one(app, id, &path, result);
 		});
 	} else {
 		let files = files(&path, &tables, &format);
-		let title = tr!("sqlite.dialogs_export_data.exporting_value_tables", value = stencil_i18n::Arg::display(&(files.len())));
+		let title = tr!(
+			"sqlite.dialogs_export_data.exporting_value_tables",
+			value = stencil_i18n::Arg::display(&(files.len()))
+		);
 		let (dests, delivers): (Vec<_>, Vec<_>) = files
 			.into_iter()
 			.map(|(table, file)| {
@@ -1232,12 +1301,21 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<S
 			toast_level(
 				&mut app.ui,
 				ToastLevel::Success,
-				&tr!("sqlite.dialogs_export_data.exported_value_to_file", value = stencil_i18n::Arg::display(&(rows_text(rows))), file = stencil_i18n::Arg::display(&(file))),
+				&tr!(
+					"sqlite.dialogs_export_data.exported_value_to_file",
+					value = stencil_i18n::Arg::display(&(rows_text(rows))),
+					file = stencil_i18n::Arg::display(&(file))
+				),
 				&shown,
 			);
 		},
 		Err(None) => {
-			toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.dialogs_export_data.export_stopped"), &tr!("sqlite.dialogs_export_data.nothing_was_written"));
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Info,
+				&tr!("sqlite.dialogs_export_data.export_stopped"),
+				&tr!("sqlite.dialogs_export_data.nothing_was_written"),
+			);
 		},
 		Err(Some(message)) => {
 			tracing::warn!(path = %path.display(), "data export failed");
@@ -1247,7 +1325,10 @@ fn landed_one(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<S
 				toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&tr!("sqlite.dialogs_export_data.couldn_t_export_file", file = stencil_i18n::Arg::display(&(file))),
+					&tr!(
+						"sqlite.dialogs_export_data.couldn_t_export_file",
+						file = stencil_i18n::Arg::display(&(file))
+					),
 					&message,
 				);
 			}
@@ -1279,11 +1360,24 @@ fn landed_many(
 		.collect();
 	let shown = crate::session::display_path(dir);
 	if stopped {
-		let detail = tr!("sqlite.dialogs_export_data.exported_done_of_asked_tables_before_the", done = stencil_i18n::Arg::display(&done), asked = stencil_i18n::Arg::display(&asked));
-		toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.dialogs_export_data.export_stopped"), &detail);
+		let detail = tr!(
+			"sqlite.dialogs_export_data.exported_done_of_asked_tables_before_the",
+			done = stencil_i18n::Arg::display(&done),
+			asked = stencil_i18n::Arg::display(&asked)
+		);
+		toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("sqlite.dialogs_export_data.export_stopped"),
+			&detail,
+		);
 	} else if failed.is_empty() {
 		super::close(app, id);
-		let title = tr!("sqlite.dialogs_export_data.exported_done_tables_value", done = stencil_i18n::Arg::display(&done), value = stencil_i18n::Arg::display(&(rows_text(rows))));
+		let title = tr!(
+			"sqlite.dialogs_export_data.exported_done_tables_value",
+			done = stencil_i18n::Arg::display(&done),
+			value = stencil_i18n::Arg::display(&(rows_text(rows)))
+		);
 		toast_level(&mut app.ui, ToastLevel::Success, &title, &shown);
 	} else {
 		super::close(app, id);
@@ -1347,7 +1441,12 @@ enum Verb {
 impl ExportData {
 	/// Runs `verb`.
 	fn run(&mut self, ui: &mut Ui<Tern>, verb: Verb) -> Result<(), String> {
-		let csv_only = |what: &str| tr!("sqlite.dialogs_export_data.the_json_export_has_no_what", what = stencil_i18n::Arg::display(&(what)));
+		let csv_only = |what: &str| {
+			tr!(
+				"sqlite.dialogs_export_data.the_json_export_has_no_what",
+				what = stencil_i18n::Arg::display(&(what))
+			)
+		};
 		match verb {
 			Verb::Check(check) => {
 				let picker = self
@@ -1359,7 +1458,10 @@ impl ExportData {
 			},
 			Verb::Pretty(on) => {
 				let Controls::Json(check) = &self.controls else {
-					return Err(tr!("sqlite.dialogs_export_data.the_csv_export_has_no_pretty_printing").into_owned());
+					return Err(
+						tr!("sqlite.dialogs_export_data.the_csv_export_has_no_pretty_printing")
+							.into_owned(),
+					);
 				};
 				check.set_state(ui, on.on());
 				self.pretty = on.on();

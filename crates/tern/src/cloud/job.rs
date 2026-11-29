@@ -541,12 +541,9 @@ struct Watched<'a, 'w, R> {
 impl<R: Read> Read for Watched<'_, '_, R> {
 	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
 		// Not `Interrupted`: the client's chunk filler retries that kind.
-		self
-			.watch
-			.check()
-			.map_err(|_| io::Error::other(stencil_i18n::tr!(
-				"daemon.cloud_job.send_stopped",
-			).into_owned()))?;
+		self.watch.check().map_err(|_| {
+			io::Error::other(stencil_i18n::tr!("daemon.cloud_job.send_stopped",).into_owned())
+		})?;
 		self.inner.read(buf)
 	}
 }
@@ -639,11 +636,12 @@ fn send_tab(
 		Mode::Send => None,
 		Mode::Discover { fix } => {
 			let root = &order.plan.roots[primary];
-			let project = ProjectKey::of(&root.path)
-				.map_err(|error| stencil_i18n::tr!(
+			let project = ProjectKey::of(&root.path).map_err(|error| {
+				stencil_i18n::tr!(
 					"daemon.cloud_job.checkout_has_no_project_identity",
 					error = stencil_i18n::Arg::display(&error),
-				))?;
+				)
+			})?;
 			let fix = if fix {
 				Some(failed_build(&order.provider, &project)?)
 			} else {
@@ -904,16 +902,17 @@ fn send_tab(
 		.provider
 		.client
 		.read_file(&sandbox_ref, SENT_FILE)?
-		.ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_job.machine_said_nothing_about_where_tab",
-		).into_owned())
+		.ok_or_else(|| {
+			stencil_i18n::tr!("daemon.cloud_job.machine_said_nothing_about_where_tab",).into_owned()
+		})
 		.and_then(|bytes| {
-			serde_json::from_slice(&bytes)
-				.map_err(|error| stencil_i18n::tr!(
+			serde_json::from_slice(&bytes).map_err(|error| {
+				stencil_i18n::tr!(
 					"daemon.cloud_job.machine_s_unusable",
 					SENT = stencil_i18n::Arg::display(&SENT),
 					error = stencil_i18n::Arg::display(&error),
-				))
+				)
+			})
 		})?;
 	watch.check()?;
 	let mut warnings = landed.warnings.clone();
@@ -994,10 +993,12 @@ fn failed_build(provider: &Provider, project: &ProjectKey) -> Result<(Definition
 	let environment = environments
 		.lookup(project)
 		.map_err(|e| e.to_string())?
-		.ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_job.has_no_environment_fix",
-			project = stencil_i18n::Arg::display(&project),
-		))?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!(
+				"daemon.cloud_job.has_no_environment_fix",
+				project = stencil_i18n::Arg::display(&project),
+			)
+		})?;
 	let log = environments
 		.log(project)
 		.map_err(|e| e.to_string())?
@@ -1034,12 +1035,12 @@ fn end_conversations(
 ) -> Result<Vec<Ended>, Halt> {
 	let ids: Vec<u64> = plan.panes.iter().map(|p| p.id).collect();
 	let look = || -> Result<Vec<(Ended, bool)>, Halt> {
-		let inspect = local
-			.inspect()
-			.map_err(|error| stencil_i18n::tr!(
+		let inspect = local.inspect().map_err(|error| {
+			stencil_i18n::tr!(
 				"daemon.cloud_job.machine_s_session_didn_answer",
 				error = stencil_i18n::Arg::display(&error),
-			))?;
+			)
+		})?;
 		Ok(omp_panes(&ids, &inspect.panes))
 	};
 	let mut omp = look()?;
@@ -1081,9 +1082,9 @@ fn end_conversations(
 		while !stencil_sys::process::exited_within(pid, TICK) {
 			watch.check()?;
 			if Instant::now() >= deadline {
-				return Err(Halt::Failed(stencil_i18n::tr!(
-					"daemon.cloud_job.omp_didn_end_time_send_again",
-				).into_owned()));
+				return Err(Halt::Failed(
+					stencil_i18n::tr!("daemon.cloud_job.omp_didn_end_time_send_again",).into_owned(),
+				));
 			}
 		}
 	}
@@ -1183,11 +1184,13 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 			.create_new(true)
 			.open(&path)
 			.and_then(|mut file| io::Write::write_all(&mut file, &json))
-			.map_err(|error| stencil_i18n::tr!(
-				"daemon.cloud_job.write",
-				path = stencil_i18n::Arg::display(&path.display()),
-				error = stencil_i18n::Arg::display(&error),
-			))?;
+			.map_err(|error| {
+				stencil_i18n::tr!(
+					"daemon.cloud_job.write",
+					path = stencil_i18n::Arg::display(&path.display()),
+					error = stencil_i18n::Arg::display(&error),
+				)
+			})?;
 		packed.sign_ins = Some(path);
 	}
 	Ok(packed)
@@ -1196,18 +1199,17 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 /// Runs this machine's omp with `args` (`what` names the call): its
 /// standard output.
 fn omp(args: &[&OsStr], what: &str) -> Result<Vec<u8>, String> {
-	let mut command =
-		crate::omp::command().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_job.omp_isn_installed_computer",
-		).into_owned())?;
+	let mut command = crate::omp::command().ok_or_else(|| {
+		stencil_i18n::tr!("daemon.cloud_job.omp_isn_installed_computer",).into_owned()
+	})?;
 	command.args(args).stdin(Stdio::null());
-	let output = command
-		.output()
-		.map_err(|error| stencil_i18n::tr!(
+	let output = command.output().map_err(|error| {
+		stencil_i18n::tr!(
 			"daemon.cloud_job.run_omp",
 			what = stencil_i18n::Arg::display(&what),
 			error = stencil_i18n::Arg::display(&error),
-		))?;
+		)
+	})?;
 	if !output.status.success() {
 		return Err(stencil_i18n::tr!(
 			"daemon.cloud_job.omp_failed",
@@ -1314,9 +1316,9 @@ fn provision(
 	let token = created
 		.envd_access_token
 		.filter(|token| !token.is_empty())
-		.ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_job.sandbox_has_no_envd_access_token",
-		).into_owned())?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!("daemon.cloud_job.sandbox_has_no_envd_access_token",).into_owned()
+		})?;
 	let sandbox = stencil_e2b::SandboxRef { id: created.sandbox_id, envd_token: token };
 	emit(Event::Step(Step::Booting));
 	let boot = Boot {
@@ -1331,11 +1333,12 @@ fn provision(
 			}),
 		},
 	};
-	let json = serde_json::to_vec(&boot)
-		.map_err(|error| stencil_i18n::tr!(
+	let json = serde_json::to_vec(&boot).map_err(|error| {
+		stencil_i18n::tr!(
 			"daemon.cloud_job.encode_boot_request",
 			error = stencil_i18n::Arg::display(&error),
-		))?;
+		)
+	})?;
 	provider
 		.client
 		.write_file(&sandbox, BOOT_FILE, json.as_slice())?;
@@ -1343,9 +1346,9 @@ fn provision(
 	loop {
 		watch.check()?;
 		if Instant::now() >= deadline {
-			return Err(Halt::Failed(stencil_i18n::tr!(
-				"daemon.cloud_job.sandbox_did_boot",
-			).into_owned()));
+			return Err(Halt::Failed(
+				stencil_i18n::tr!("daemon.cloud_job.sandbox_did_boot",).into_owned(),
+			));
 		}
 		if let Some(bytes) = provider.client.read_file(&sandbox, HOST_KEY_FILE)? {
 			#[derive(serde::Deserialize)]
@@ -1353,27 +1356,26 @@ fn provision(
 				endpoint_id: String,
 				fingerprint: String,
 			}
-			let key: HostKey = serde_json::from_slice(&bytes)
-				.map_err(|error| stencil_i18n::tr!(
+			let key: HostKey = serde_json::from_slice(&bytes).map_err(|error| {
+				stencil_i18n::tr!(
 					"daemon.cloud_job.sandbox_s_host_key_unusable",
 					error = stencil_i18n::Arg::display(&error),
-				))?;
-			let spec: HostSpec = key
-				.endpoint_id
-				.parse()
-				.map_err(|error| stencil_i18n::tr!(
+				)
+			})?;
+			let spec: HostSpec = key.endpoint_id.parse().map_err(|error| {
+				stencil_i18n::tr!(
 					"daemon.cloud_job.sandbox_s_endpoint_id_unusable",
 					error = stencil_i18n::Arg::display(&error),
-				))?;
-			let endpoint = spec
-				.endpoint_id()
-				.ok_or_else(|| stencil_i18n::tr!(
-					"daemon.cloud_job.sandbox_s_host_key_has_no",
-				).into_owned())?;
+				)
+			})?;
+			let endpoint = spec.endpoint_id().ok_or_else(|| {
+				stencil_i18n::tr!("daemon.cloud_job.sandbox_s_host_key_has_no",).into_owned()
+			})?;
 			if stencil_net::NodeId(endpoint).fingerprint() != key.fingerprint {
-				return Err(Halt::Failed(stencil_i18n::tr!(
-					"daemon.cloud_job.sandbox_s_host_key_fingerprint_differs",
-				).into_owned()));
+				return Err(Halt::Failed(
+					stencil_i18n::tr!("daemon.cloud_job.sandbox_s_host_key_fingerprint_differs",)
+						.into_owned(),
+				));
 			}
 			return Ok((spec, sandbox));
 		}
@@ -1383,10 +1385,12 @@ fn provision(
 
 fn seed() -> Result<Seed, String> {
 	let mut bytes = [0; 32];
-	getrandom::fill(&mut bytes).map_err(|error| stencil_i18n::tr!(
-		"daemon.cloud_job.generate_boot_seed",
-		error = stencil_i18n::Arg::display(&error),
-	))?;
+	getrandom::fill(&mut bytes).map_err(|error| {
+		stencil_i18n::tr!(
+			"daemon.cloud_job.generate_boot_seed",
+			error = stencil_i18n::Arg::display(&error),
+		)
+	})?;
 	Ok(Seed(bytes))
 }
 
@@ -1395,11 +1399,12 @@ fn idempotency_key() -> Result<String, String> {
 	let mut key = String::with_capacity(32);
 	while key.len() < 32 {
 		let mut bytes = [0; 32];
-		getrandom::fill(&mut bytes)
-			.map_err(|error| stencil_i18n::tr!(
+		getrandom::fill(&mut bytes).map_err(|error| {
+			stencil_i18n::tr!(
 				"daemon.cloud_job.generate_sandbox_idempotency_key",
 				error = stencil_i18n::Arg::display(&error),
-			))?;
+			)
+		})?;
 		for byte in bytes {
 			// Rejection sampling avoids modulo bias.
 			if byte < 252 {
@@ -1423,9 +1428,8 @@ pub(crate) fn builds(access: Option<&Access>) -> Result<Builds, String> {
 			build
 		} else {
 			let access = access.ok_or_else(|| {
-				stencil_i18n::tr!(
-					"daemon.cloud_job.sign_stencil_so_install_itself_machine",
-				).into_owned()
+				stencil_i18n::tr!("daemon.cloud_job.sign_stencil_so_install_itself_machine",)
+					.into_owned()
 			})?;
 			// The machine reads what this window writes: the same version
 			// when it is published for the target.
@@ -1488,18 +1492,22 @@ fn upload_job(
 	let mut opened = Vec::with_capacity(files.len());
 	let mut total = 0;
 	for (name, path) in files {
-		let file = fs::File::open(path).map_err(|error| stencil_i18n::tr!(
-			"daemon.cloud_job.read",
-			name = stencil_i18n::Arg::display(&name),
-			error = stencil_i18n::Arg::display(&error),
-		))?;
-		let size = file
-			.metadata()
-			.map_err(|error| stencil_i18n::tr!(
+		let file = fs::File::open(path).map_err(|error| {
+			stencil_i18n::tr!(
 				"daemon.cloud_job.read",
 				name = stencil_i18n::Arg::display(&name),
 				error = stencil_i18n::Arg::display(&error),
-			))?
+			)
+		})?;
+		let size = file
+			.metadata()
+			.map_err(|error| {
+				stencil_i18n::tr!(
+					"daemon.cloud_job.read",
+					name = stencil_i18n::Arg::display(&name),
+					error = stencil_i18n::Arg::display(&error),
+				)
+			})?
 			.len();
 		total += size;
 		opened.push((name, file, size));
@@ -1509,11 +1517,12 @@ fn upload_job(
 		send(client, dir, TOKEN, token.as_bytes(), watch, &mut |_: u64| {})?;
 	}
 	if let Some(path) = secrets.sign_ins {
-		let file = fs::File::open(path)
-			.map_err(|error| stencil_i18n::tr!(
+		let file = fs::File::open(path).map_err(|error| {
+			stencil_i18n::tr!(
 				"daemon.cloud_job.read_model_sign_ins",
 				error = stencil_i18n::Arg::display(&error),
-			))?;
+			)
+		})?;
 		send(client, dir, SIGN_INS, file, watch, &mut |_: u64| {})?;
 	}
 	let mut done = 0;
@@ -1523,11 +1532,12 @@ fn upload_job(
 		})?;
 		done += size;
 	}
-	let json = serde_json::to_vec_pretty(manifest)
-		.map_err(|error| stencil_i18n::tr!(
+	let json = serde_json::to_vec_pretty(manifest).map_err(|error| {
+		stencil_i18n::tr!(
 			"daemon.cloud_job.encode_manifest",
 			error = stencil_i18n::Arg::display(&error),
-		))?;
+		)
+	})?;
 	send(client, dir, MANIFEST, json.as_slice(), watch, &mut |_: u64| {})
 }
 
@@ -1585,9 +1595,9 @@ fn applied(
 					)));
 				},
 				Update::Lost => {
-					return Err(Halt::Failed(stencil_i18n::tr!(
-						"daemon.cloud_job.connection_machine_lost",
-					).into_owned()));
+					return Err(Halt::Failed(
+						stencil_i18n::tr!("daemon.cloud_job.connection_machine_lost",).into_owned(),
+					));
 				},
 				_ => {},
 			}

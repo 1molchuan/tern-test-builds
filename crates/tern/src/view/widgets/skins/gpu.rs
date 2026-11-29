@@ -14,9 +14,9 @@
 //! Without a reading (no sample yet, a system without GPU figures) every
 //! style is the generic blank, which the bar hides.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_ui::Tag;
 
 use super::{BYTES_MAX, Cx, Face, StyleDef, reading};

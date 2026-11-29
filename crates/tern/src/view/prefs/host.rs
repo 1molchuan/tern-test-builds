@@ -194,9 +194,7 @@ fn list(app: &mut Tern) {
 		let ui = &mut app.ui;
 		Row::new(stencil_i18n::tr!("prefs.host.connection_notices"))
 			.icon(Icon::Bell)
-			.title(
-				stencil_i18n::tr!("prefs.host.say_when_a_remote_host_can_t"),
-			)
+			.title(stencil_i18n::tr!("prefs.host.say_when_a_remote_host_can_t"))
 			.key("host-notices")
 			.switch(on, |app, on| {
 				app.session.settings.host_notices = on;
@@ -312,9 +310,12 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 		MenuItem::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.lead(Icon::Plug)
 			.on_click(move |app: &mut Tern| confirm_disconnect(app, id)),
-		MenuItem::new(stencil_i18n::tr!("prefs.host.forget_name_ellipsis", name = stencil_i18n::Arg::display(&(name))))
-			.lead(Icon::Trash)
-			.on_click(move |app: &mut Tern| confirm_forget(app, id)),
+		MenuItem::new(stencil_i18n::tr!(
+			"prefs.host.forget_name_ellipsis",
+			name = stencil_i18n::Arg::display(&(name))
+		))
+		.lead(Icon::Trash)
+		.on_click(move |app: &mut Tern| confirm_forget(app, id)),
 	]);
 	menus::open_at(app, x, y, items);
 }
@@ -365,11 +366,14 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 			touch::haptic(app, Haptic::Medium);
 			let (spec, name) = (spec.clone(), label.clone());
 			let items = vec![
-				MenuItem::new(stencil_i18n::tr!("prefs.host.forget_name_ellipsis", name = stencil_i18n::Arg::display(&(name))))
-					.lead(Icon::Trash)
-					.on_click(move |app: &mut Tern| {
-						confirm_forget_saved(app, spec.clone(), name.clone());
-					}),
+				MenuItem::new(stencil_i18n::tr!(
+					"prefs.host.forget_name_ellipsis",
+					name = stencil_i18n::Arg::display(&(name))
+				))
+				.lead(Icon::Trash)
+				.on_click(move |app: &mut Tern| {
+					confirm_forget_saved(app, spec.clone(), name.clone());
+				}),
 			];
 			menus::open_at(app, ev.x, ev.y, items);
 		});
@@ -475,16 +479,19 @@ fn page(app: &mut Tern, item: &Item) {
 	let rows = section(app, &item.name);
 	let connected = item.state == HostState::Connected;
 	let ui = &mut app.ui;
-	Row::new(stencil_i18n::tr!("prefs.host.new_session_on_name", name = stencil_i18n::Arg::display(&(item.name))))
-		.icon(Icon::Plus)
-		.tall()
-		.disabled(!connected)
-		.on_click(move |app| {
-			app.session.new_space_on(id, None);
-			super::close(app);
-			app.render();
-		})
-		.mount(ui, rows);
+	Row::new(stencil_i18n::tr!(
+		"prefs.host.new_session_on_name",
+		name = stencil_i18n::Arg::display(&(item.name))
+	))
+	.icon(Icon::Plus)
+	.tall()
+	.disabled(!connected)
+	.on_click(move |app| {
+		app.session.new_space_on(id, None);
+		super::close(app);
+		app.render();
+	})
+	.mount(ui, rows);
 	Row::new(stencil_i18n::tr!("prefs.host.switch_host"))
 		.icon(Icon::Swap)
 		.tall()
@@ -546,13 +553,16 @@ fn page(app: &mut Tern, item: &Item) {
 			.key("disconnect")
 			.on_click(move |app| confirm_disconnect(app, id))
 			.mount(ui, rows);
-		Row::new(stencil_i18n::tr!("prefs.host.forget_name", name = stencil_i18n::Arg::display(&(item.name))))
-			.icon(Icon::Trash)
-			.tall()
-			.destructive()
-			.key("forget")
-			.on_click(move |app| confirm_forget(app, id))
-			.mount(ui, rows);
+		Row::new(stencil_i18n::tr!(
+			"prefs.host.forget_name",
+			name = stencil_i18n::Arg::display(&(item.name))
+		))
+		.icon(Icon::Trash)
+		.tall()
+		.destructive()
+		.key("forget")
+		.on_click(move |app| confirm_forget(app, id))
+		.mount(ui, rows);
 	}
 	if item.state.retryable() {
 		let ui = &mut app.ui;
@@ -595,7 +605,10 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 		HostState::Failed(error) => (
 			stencil_i18n::tr!("prefs.host.disconnected"),
 			Some(error.clone()),
-			Some(stencil_i18n::tr!("prefs.host.tern_stopped_retrying_retry_now_tries_again").into_owned()),
+			Some(
+				stencil_i18n::tr!("prefs.host.tern_stopped_retrying_retry_now_tries_again")
+					.into_owned(),
+			),
 		),
 	};
 	let rows = section(app, &stencil_i18n::tr!("prefs.host.connection"));
@@ -761,7 +774,10 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 	let tabs = tabs_of(app, id);
 	confirm(
 		app,
-		&stencil_i18n::tr!("prefs.host.disconnect_from_name_question", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!(
+			"prefs.host.disconnect_from_name_question",
+			name = stencil_i18n::Arg::display(&(name))
+		),
 		&stencil_i18n::tr!("prefs.host.disconnect_description", tabs = tabs, name = name.as_str()),
 		stencil_i18n::tr!("prefs.host.disconnect").into_owned(),
 		move |app| {
@@ -795,8 +811,15 @@ pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
 	};
 	confirm(
 		app,
-		&stencil_i18n::tr!("prefs.host.trust_name_s_new_key_question", name = stencil_i18n::Arg::display(&(name))),
-		&stencil_i18n::tr!("prefs.host.name_presented_another_key_than_the_one", name = stencil_i18n::Arg::display(&name), key = stencil_i18n::Arg::display(&key)),
+		&stencil_i18n::tr!(
+			"prefs.host.trust_name_s_new_key_question",
+			name = stencil_i18n::Arg::display(&(name))
+		),
+		&stencil_i18n::tr!(
+			"prefs.host.name_presented_another_key_than_the_one",
+			name = stencil_i18n::Arg::display(&name),
+			key = stencil_i18n::Arg::display(&key)
+		),
 		stencil_i18n::tr!("prefs.host.trust_and_connect").into_owned(),
 		move |app| {
 			#[cfg(native)]
@@ -817,8 +840,14 @@ pub(crate) fn confirm_forget_saved(
 	confirm(
 		app,
 		&format!("Forget {name}?"),
-		&stencil_i18n::tr!("prefs.host.removes_name_and_its_pinned_host_key", name = stencil_i18n::Arg::display(&name)),
-		stencil_i18n::tr!("prefs.host.forget_name_action", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!(
+			"prefs.host.removes_name_and_its_pinned_host_key",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		stencil_i18n::tr!(
+			"prefs.host.forget_name_action",
+			name = stencil_i18n::Arg::display(&(name))
+		),
 		move |app| hostview::forget_now(app, &spec, &name),
 	);
 }
@@ -832,9 +861,19 @@ pub(crate) fn confirm_forget(app: &mut Tern, id: HostId) {
 	let sessions = app.session.host_spaces(id).len();
 	confirm(
 		app,
-		&stencil_i18n::tr!("prefs.host.forget_name_question", name = stencil_i18n::Arg::display(&(name))),
-		&stencil_i18n::tr!("prefs.host.forget_connected_host_description_plural", sessions = sessions, name = name.as_str()),
-		stencil_i18n::tr!("prefs.host.forget_name_action", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!(
+			"prefs.host.forget_name_question",
+			name = stencil_i18n::Arg::display(&(name))
+		),
+		&stencil_i18n::tr!(
+			"prefs.host.forget_connected_host_description_plural",
+			sessions = sessions,
+			name = name.as_str()
+		),
+		stencil_i18n::tr!(
+			"prefs.host.forget_name_action",
+			name = stencil_i18n::Arg::display(&(name))
+		),
 		move |app| forget(app, id),
 	);
 }
@@ -855,27 +894,34 @@ fn forget(app: &mut Tern, id: HostId) {
 	#[cfg(native)]
 	let address = item.address;
 	let name = item.name;
-	phone_sheet::undo_toast(app, &stencil_i18n::tr!("prefs.host.forgot_name", name = stencil_i18n::Arg::display(&(name))), move |app| {
-		#[cfg(native)]
-		if let Some(known) = known(app) {
-			for (authority, fingerprint) in &pins {
-				if let Err(error) = known.trust(authority, fingerprint) {
-					tracing::warn!(error = %error, "cannot pin host key again");
+	phone_sheet::undo_toast(
+		app,
+		&stencil_i18n::tr!("prefs.host.forgot_name", name = stencil_i18n::Arg::display(&(name))),
+		move |app| {
+			#[cfg(native)]
+			if let Some(known) = known(app) {
+				for (authority, fingerprint) in &pins {
+					if let Err(error) = known.trust(authority, fingerprint) {
+						tracing::warn!(error = %error, "cannot pin host key again");
+					}
 				}
 			}
-		}
-		#[cfg(native)]
-		match app.session.add_host(&address) {
-			Ok(id) => app.session.rename_host(id, &name),
-			Err(error) => stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				&stencil_i18n::tr!("prefs.host.could_not_add_name_again", name = stencil_i18n::Arg::display(&(name))),
-				&error,
-			),
-		}
-		app.render();
-	});
+			#[cfg(native)]
+			match app.session.add_host(&address) {
+				Ok(id) => app.session.rename_host(id, &name),
+				Err(error) => stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					&stencil_i18n::tr!(
+						"prefs.host.could_not_add_name_again",
+						name = stencil_i18n::Arg::display(&(name))
+					),
+					&error,
+				),
+			}
+			app.render();
+		},
+	);
 }
 
 /// The pinned host keys, where Tern keeps them: the automation's fixture,

@@ -4,7 +4,6 @@
 //! the unchanged ones among them as context, a `@@` header per stretch the
 //! patch has in a row, the text as the patch has it (tabs kept).
 
-use stencil_i18n::tr;
 use std::{
 	collections::BTreeMap,
 	fmt::Write as _,
@@ -12,6 +11,7 @@ use std::{
 };
 
 use stencil_git::model::{DiffDoc, Line, RowKind, Scope, short};
+use stencil_i18n::tr;
 
 use super::model;
 use crate::{

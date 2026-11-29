@@ -3,11 +3,11 @@
 //! first two levels open, a click on a container row folds or unfolds it,
 //! and containers list [`PAGE`] children at a time.
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use serde_json::Value;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_ui::{EventKind, InlineStyle, NodeId, Tag, Ui};
 
 use crate::view::Tern;
@@ -221,7 +221,16 @@ fn render(ui: &mut Ui<Tern>, root: NodeId, value: &Value, state: &State) {
 						(false, 1) => "key",
 						(false, _) => "keys",
 					};
-					span(ui, el, "m", &tr!("blocks.notebook.count_noun", count = count, noun = stencil_i18n::Arg::display(&noun)));
+					span(
+						ui,
+						el,
+						"m",
+						&tr!(
+							"blocks.notebook.count_noun",
+							count = count,
+							noun = stencil_i18n::Arg::display(&noun)
+						),
+					);
 				}
 			},
 			Row::Close { array, .. } => {
@@ -236,7 +245,12 @@ fn render(ui: &mut Ui<Tern>, root: NodeId, value: &Value, state: &State) {
 				ui.add_class(el, "more");
 				span(ui, el, "m", &format!("{} more…", hidden.min(PAGE)));
 				if hidden > PAGE {
-					span(ui, el, "m", &tr!("blocks.notebook.of_hidden", hidden = stencil_i18n::Arg::display(&hidden)));
+					span(
+						ui,
+						el,
+						"m",
+						&tr!("blocks.notebook.of_hidden", hidden = stencil_i18n::Arg::display(&hidden)),
+					);
 				}
 			},
 		}

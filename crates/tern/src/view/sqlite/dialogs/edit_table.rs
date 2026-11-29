@@ -19,7 +19,6 @@
 
 mod phone;
 
-use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_db::sqlite::{
@@ -32,6 +31,7 @@ use stencil_db::sqlite::{
 		Field, ForeignKey, IndexedColumn, NotNull, PrimaryKey, Schema, Table, Unique, UniqueKey,
 	},
 };
+use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_kit::FieldHandle;
 use stencil_kit::{
@@ -823,7 +823,10 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 			&mut app.ui,
 			ToastLevel::Error,
 			&tr!("sqlite.dialogs_edit_table.can_t_modify"),
-			&tr!("sqlite.dialogs_edit_table.no_table_is_called_obj", obj = stencil_i18n::Arg::display(&(obj))),
+			&tr!(
+				"sqlite.dialogs_edit_table.no_table_is_called_obj",
+				obj = stencil_i18n::Arg::display(&(obj))
+			),
 		);
 		return;
 	}
@@ -842,9 +845,15 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 				MessageBox {
 					kind:     stencil_system::MessageKind::Question,
 					title:    Some(tr!("sqlite.dialogs_edit_table.modify_table").into_owned()),
-					message:  tr!("sqlite.dialogs_edit_table.editing_the_table_requires_to_save_all").into_owned(),
-					detail:   Some(tr!("sqlite.dialogs_edit_table.are_you_sure_you_want_to_save").into_owned()),
-					buttons:  vec![tr!("sqlite.dialogs_edit_table.save").into_owned(), tr!("sqlite.dialogs_edit_table.cancel").into_owned()],
+					message:  tr!("sqlite.dialogs_edit_table.editing_the_table_requires_to_save_all")
+						.into_owned(),
+					detail:   Some(
+						tr!("sqlite.dialogs_edit_table.are_you_sure_you_want_to_save").into_owned(),
+					),
+					buttons:  vec![
+						tr!("sqlite.dialogs_edit_table.save").into_owned(),
+						tr!("sqlite.dialogs_edit_table.cancel").into_owned(),
+					],
 					default:  0,
 					cancel:   Some(1),
 					checkbox: None,
@@ -868,10 +877,22 @@ fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 			Reply::Table(TableReply::Begun { failed, collations, schema }) => {
 				(failed, collations, schema)
 			},
-			other => (Some(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))), Vec::new(), Box::default()),
+			other => (
+				Some(tr!(
+					"sqlite.dialogs_edit_table.unexpected_reply_other",
+					other = format!("{:?}", other)
+				)),
+				Vec::new(),
+				Box::default(),
+			),
 		};
 		if let Some(e) = failed {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_edit_table.can_t_edit_the_table"), &e);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.dialogs_edit_table.can_t_edit_the_table"),
+				&e,
+			);
 			return;
 		}
 		build(app, id, table, &schema, savepoint, fk_on, collations);
@@ -943,7 +964,14 @@ fn build(
 				},
 			);
 		})
-		.primary(if new { tr!("sqlite.dialogs_edit_table.create") } else { tr!("sqlite.dialogs_edit_table.save") }, move |app: &mut Tern| accept(app, id));
+		.primary(
+			if new {
+				tr!("sqlite.dialogs_edit_table.create")
+			} else {
+				tr!("sqlite.dialogs_edit_table.save")
+			},
+			move |app: &mut Tern| accept(app, id),
+		);
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -1073,7 +1101,9 @@ fn mount_body(
 		opts.control,
 	);
 	let conflict_row = form::row(ui, right, &tr!("sqlite.dialogs_edit_table.on_conflict"));
-	let mut conflicts = vec![SelectOption::new(String::new(), tr!("sqlite.dialogs_edit_table.default")).detail("ABORT")];
+	let mut conflicts = vec![
+		SelectOption::new(String::new(), tr!("sqlite.dialogs_edit_table.default")).detail("ABORT"),
+	];
 	conflicts.extend(
 		Conflict::ALL
 			.iter()
@@ -1361,7 +1391,11 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			let cell = ui!(ui, row => <div class="c" data-k={format!("f{i}.{key}")}/>).root;
 			Component::mount(
 				Checkbox::<Tern>::default()
-					.aria_label(tr!("sqlite.dialogs_edit_table.label_name", label = &label, name = &f.name))
+					.aria_label(tr!(
+						"sqlite.dialogs_edit_table.label_name",
+						label = &label,
+						name = &f.name
+					))
 					.title(label)
 					.checked(d.model.flag(i, flag))
 					.on_change(move |app: &mut Tern, &on| set_flag(app, id, i, flag, on)),
@@ -1387,7 +1421,10 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			.map(|c| SelectOption::new(c.clone(), if c.is_empty() { "—" } else { c.as_str() }))
 			.collect();
 		if !d.collations.contains(&current) {
-			options.push(SelectOption::new(current.clone(), current.clone()).detail(tr!("sqlite.dialogs_edit_table.not_registered")));
+			options.push(
+				SelectOption::new(current.clone(), current.clone())
+					.detail(tr!("sqlite.dialogs_edit_table.not_registered")),
+			);
 		}
 		Component::mount(
 			Select::<Tern, String>::default()
@@ -1822,7 +1859,10 @@ fn set_flag(app: &mut Tern, id: u64, i: usize, flag: Flag, on: bool) {
 	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
 		let verdict = match reply {
 			Reply::Table(TableReply::Checked(verdict)) => verdict,
-			other => Err(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))),
+			other => Err(tr!(
+				"sqlite.dialogs_edit_table.unexpected_reply_other",
+				other = format!("{:?}", other)
+			)),
 		};
 		update(app, id, move |d| {
 			verdict?;
@@ -1872,9 +1912,17 @@ fn ask_remove(app: &mut Tern, id: u64) {
 		MessageBox {
 			kind:     stencil_system::MessageKind::Warning,
 			title:    Some(tr!("sqlite.dialogs_edit_table.remove_field").into_owned()),
-			message:  tr!("sqlite.dialogs_edit_table.are_you_sure_you_want_to_delete", name = stencil_i18n::Arg::display(&(name))),
-			detail:   Some(tr!("sqlite.dialogs_edit_table.all_data_currently_stored_in_this_field").into_owned()),
-			buttons:  vec![tr!("sqlite.dialogs_edit_table.delete").into_owned(), tr!("sqlite.dialogs_edit_table.cancel").into_owned()],
+			message:  tr!(
+				"sqlite.dialogs_edit_table.are_you_sure_you_want_to_delete",
+				name = stencil_i18n::Arg::display(&(name))
+			),
+			detail:   Some(
+				tr!("sqlite.dialogs_edit_table.all_data_currently_stored_in_this_field").into_owned(),
+			),
+			buttons:  vec![
+				tr!("sqlite.dialogs_edit_table.delete").into_owned(),
+				tr!("sqlite.dialogs_edit_table.cancel").into_owned(),
+			],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
@@ -2073,7 +2121,13 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
 		let (result, warning) = match reply {
 			Reply::Table(TableReply::Committed { result, warning }) => (result, warning),
-			other => (Err(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))), None),
+			other => (
+				Err(tr!(
+					"sqlite.dialogs_edit_table.unexpected_reply_other",
+					other = format!("{:?}", other)
+				)),
+				None,
+			),
 		};
 		match result {
 			Ok(altered) => {
@@ -2127,7 +2181,10 @@ pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditTable) {
 	super::query(app, id, op, |app: &mut Tern, id: u64, reply| {
 		let warning = match reply {
 			Reply::Table(TableReply::Cancelled(warning)) => warning,
-			other => Some(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))),
+			other => Some(tr!(
+				"sqlite.dialogs_edit_table.unexpected_reply_other",
+				other = format!("{:?}", other)
+			)),
 		};
 		if let Some(text) = warning {
 			notice_box(app, id, MessageKind::Warning, &text);
@@ -2406,7 +2463,8 @@ enum Verb {
 #[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
-	let d = super::get::<EditTable>(app, id).ok_or_else(|| tr!("sqlite.dialogs_edit_table.edit_table_isn_t_open").into_owned())?;
+	let d = super::get::<EditTable>(app, id)
+		.ok_or_else(|| tr!("sqlite.dialogs_edit_table.edit_table_isn_t_open").into_owned())?;
 	let fields = d.model.table.fields.len();
 	let kinds = [d.model.of_kind(0), d.model.of_kind(1), d.model.of_kind(2)];
 	let (name_input, card, rows_node) = (d.n.name.input, d.handle.card, d.n.rows);
@@ -2431,7 +2489,8 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 	let pick_columns = |app: &mut Tern, kind: usize, n| -> Result<(), String> {
 		let ci = nth(kind, n)?;
 		let key = format!("{}{}.cols", if kind == 0 { "k" } else { "fk" }, row(kind, n)?);
-		let anchor = find_key(&app.ui, card, &key).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
+		let anchor = find_key(&app.ui, card, &key)
+			.ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 		open_columns(app, id, Target::Columns(ci), anchor);
 		Ok(())
 	};
@@ -2442,7 +2501,10 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		},
 		Verb::Schema(s) => {
 			if !schemata.contains(&s) {
-				return Err(tr!("sqlite.dialogs_edit_table.no_schema_is_called_s", s = stencil_i18n::Arg::display(&(s))));
+				return Err(tr!(
+					"sqlite.dialogs_edit_table.no_schema_is_called_s",
+					s = stencil_i18n::Arg::display(&(s))
+				));
 			}
 			update(app, id, move |d| {
 				d.model.schema = s;
@@ -2530,13 +2592,14 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		Verb::PopoverFk(n) => {
 			let ci = nth(1, n)?;
 			let key = format!("fk{}.ref", row(1, n)?);
-			let anchor = find_key(&app.ui, card, &key).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
+			let anchor = find_key(&app.ui, card, &key)
+				.ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 			open_fk_target(app, id, ci, anchor);
 		},
 		Verb::PopoverFieldFk(n) => {
 			let i = field(n)?;
-			let anchor =
-				find_key(&app.ui, rows_node, &format!("f{i}.fk")).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
+			let anchor = find_key(&app.ui, rows_node, &format!("f{i}.fk"))
+				.ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 			open_field_fk(app, id, i, anchor);
 		},
 		Verb::Columns(columns) => {

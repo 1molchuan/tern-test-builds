@@ -58,9 +58,9 @@
 
 use std::cmp::Ordering;
 
-use stencil_i18n::tr;
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
+use stencil_i18n::tr;
 use stencil_icons::Entry;
 use stencil_kit::{
 	Completion, CompletionPointer, KeyOutcome, ListboxReveal, ListboxRow, mark_hits,

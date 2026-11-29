@@ -265,7 +265,18 @@ fn rename_row(app: &mut Tern, i: usize) {
 		.file_name()
 		.map_or_default(|n| n.to_string_lossy().into_owned());
 	super::scroll_to(app, i, false);
-	show_field(app, i, depth, &name, &stencil_i18n::tr!("files_carly.files_ops.rename_name", name = stencil_i18n::Arg::display(&name)), dir, Edit::Rename { from: path });
+	show_field(
+		app,
+		i,
+		depth,
+		&name,
+		&stencil_i18n::tr!(
+			"files_carly.files_ops.rename_name",
+			name = stencil_i18n::Arg::display(&name)
+		),
+		dir,
+		Edit::Rename { from: path },
+	);
 }
 
 /// Mounts the field over row `row` at indent `depth`.
@@ -351,7 +362,12 @@ fn problem(app: &Tern) -> Option<String> {
 			}
 			let old = from.file_name().map_or_default(|n| n.to_string_lossy());
 			let to = from.with_file_name(name);
-			(!old.eq_ignore_ascii_case(name) && taken(&to)).then(|| stencil_i18n::tr!("files_carly.files_ops.name_already_exists", name = stencil_i18n::Arg::display(&name)))
+			(!old.eq_ignore_ascii_case(name) && taken(&to)).then(|| {
+				stencil_i18n::tr!(
+					"files_carly.files_ops.name_already_exists",
+					name = stencil_i18n::Arg::display(&name)
+				)
+			})
 		},
 		Edit::New { parent, .. } => {
 			for part in name.split('/') {
@@ -359,7 +375,12 @@ fn problem(app: &Tern) -> Option<String> {
 					return Some(e.to_string());
 				}
 			}
-			taken(&parent.join(name)).then(|| stencil_i18n::tr!("files_carly.files_ops.name_already_exists", name = stencil_i18n::Arg::display(&name)))
+			taken(&parent.join(name)).then(|| {
+				stencil_i18n::tr!(
+					"files_carly.files_ops.name_already_exists",
+					name = stencil_i18n::Arg::display(&name)
+				)
+			})
 		},
 	}
 }
@@ -409,7 +430,10 @@ fn commit(app: &mut Tern) {
 				filetree::run_op(
 					&mut app.session,
 					Op::Rename { from, to },
-					stencil_i18n::tr!("files_carly.files_ops.rename_old", old = stencil_i18n::Arg::display(&old)),
+					stencil_i18n::tr!(
+						"files_carly.files_ops.rename_old",
+						old = stencil_i18n::Arg::display(&old)
+					),
 					false,
 					false,
 				);
@@ -421,7 +445,11 @@ fn commit(app: &mut Tern) {
 			filetree::run_op(
 				&mut app.session,
 				Op::Create { path, dir },
-				stencil_i18n::tr!("files_carly.files_ops.new_what_name", what = stencil_i18n::Arg::display(&what), name = stencil_i18n::Arg::display(&name)),
+				stencil_i18n::tr!(
+					"files_carly.files_ops.new_what_name",
+					what = stencil_i18n::Arg::display(&what),
+					name = stencil_i18n::Arg::display(&name)
+				),
 				!dir,
 				false,
 			);
@@ -468,7 +496,10 @@ fn count_label(paths: &[PathBuf]) -> String {
 		[one] => one
 			.file_name()
 			.map_or_default(|n| n.to_string_lossy().into_owned()),
-		many => stencil_i18n::tr!("files_carly.files_ops.count_plural_one_item_other_items", count = many.len()),
+		many => stencil_i18n::tr!(
+			"files_carly.files_ops.count_plural_one_item_other_items",
+			count = many.len()
+		),
 	}
 }
 
@@ -501,9 +532,13 @@ pub fn trash_selection(app: &mut Tern) {
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned()),
-		message:  stencil_i18n::tr!("files_carly.files_ops.trash_files_with_unsaved_changes").into_owned(),
+		message:  stencil_i18n::tr!("files_carly.files_ops.trash_files_with_unsaved_changes")
+			.into_owned(),
 		detail:   Some(format!("{}\n\nTheir unsaved changes are lost.", dirty.join("\n"))),
-		buttons:  vec![stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned(), stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned()],
+		buttons:  vec![
+			stencil_i18n::tr!("files_carly.files_ops.move_to_trash").into_owned(),
+			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -522,7 +557,8 @@ pub fn trash_paths(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 
 /// Runs the trash (a remote failure for want of a trash offers a delete).
 fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
-	let label = stencil_i18n::tr!("files_carly.files_ops.moved_items_to_trash", items = count_label(&items));
+	let label =
+		stencil_i18n::tr!("files_carly.files_ops.moved_items_to_trash", items = count_label(&items));
 	app.tree.ops.trashing = (host != hosts::LOCAL).then(|| (host, items.clone()));
 	filetree::run_op(&mut app.session, Op::Trash { items }, label, false, false);
 	super::sync(app);
@@ -533,27 +569,34 @@ fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 	if super::super::phone::on(app) {
 		let what = count_label(&items);
-		let spec = phone_sheet::Spec::new(stencil_i18n::tr!("files_carly.files_ops.delete_what_permanently", what = stencil_i18n::Arg::display(&what)))
-			.dismiss(phone_sheet::Dismiss::Cancel)
-			.at(phone_sheet::Detent::Medium)
-			.class("fb-confirm");
+		let spec = phone_sheet::Spec::new(stencil_i18n::tr!(
+			"files_carly.files_ops.delete_what_permanently",
+			what = stencil_i18n::Arg::display(&what)
+		))
+		.dismiss(phone_sheet::Dismiss::Cancel)
+		.at(phone_sheet::Detent::Medium)
+		.class("fb-confirm");
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
 			stencil_ui::ui!(ui, parts.page =>
 				<p class="fb-cf-body">{stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_so_this_can_t_be_undone")}</p>
 			);
-			let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_ops.delete"));
-			phone_sheet::Row::new(stencil_i18n::tr!("files_carly.files_ops.delete_what", what = stencil_i18n::Arg::display(&what)))
-				.icon(stencil_tern_icons::Icon::Trash)
-				.destructive()
-				.on_click(move |app: &mut Tern| {
-					phone_sheet::close(app);
-					answer(app, Ask::Delete(items.clone()), &DialogResult::Message {
-						button:  0,
-						checked: false,
-					});
-				})
-				.mount(ui, group);
+			let group =
+				phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_ops.delete"));
+			phone_sheet::Row::new(stencil_i18n::tr!(
+				"files_carly.files_ops.delete_what",
+				what = stencil_i18n::Arg::display(&what)
+			))
+			.icon(stencil_tern_icons::Icon::Trash)
+			.destructive()
+			.on_click(move |app: &mut Tern| {
+				phone_sheet::close(app);
+				answer(app, Ask::Delete(items.clone()), &DialogResult::Message {
+					button:  0,
+					checked: false,
+				});
+			})
+			.mount(ui, group);
 		});
 		touch::haptic(app, Haptic::Warning);
 		return;
@@ -561,9 +604,16 @@ fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(stencil_i18n::tr!("files_carly.files_ops.delete").into_owned()),
-		message:  stencil_i18n::tr!("files_carly.files_ops.delete_permanently_this_can_t_be_undone").into_owned(),
-		detail:   Some(stencil_i18n::tr!("files_carly.files_ops.this_host_has_no_trash_items", items = count_label(&items))),
-		buttons:  vec![stencil_i18n::tr!("files_carly.files_ops.delete").into_owned(), stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned()],
+		message:  stencil_i18n::tr!("files_carly.files_ops.delete_permanently_this_can_t_be_undone")
+			.into_owned(),
+		detail:   Some(stencil_i18n::tr!(
+			"files_carly.files_ops.this_host_has_no_trash_items",
+			items = count_label(&items)
+		)),
+		buttons:  vec![
+			stencil_i18n::tr!("files_carly.files_ops.delete").into_owned(),
+			stencil_i18n::tr!("files_carly.files_ops.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -583,7 +633,8 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	match ask {
 		Ask::TrashDirty(items) if yes => trash(app, host, items),
 		Ask::Delete(items) if yes => {
-			let label = stencil_i18n::tr!("files_carly.files_ops.deleted_items", items = count_label(&items));
+			let label =
+				stencil_i18n::tr!("files_carly.files_ops.deleted_items", items = count_label(&items));
 			filetree::run_op(&mut app.session, Op::Delete { items }, label, false, false);
 			super::sync(app);
 		},
@@ -665,7 +716,8 @@ pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
 			app.system.beep();
 			return;
 		}
-		let label = stencil_i18n::tr!("files_carly.files_ops.moved_items", items = count_label(&items));
+		let label =
+			stencil_i18n::tr!("files_carly.files_ops.moved_items", items = count_label(&items));
 		filetree::run_op(&mut app.session, Op::Move { items, into }, label, false, false);
 		super::sync(app);
 		return;
@@ -759,9 +811,15 @@ pub fn copy_paths(app: &mut Tern, relative: bool) {
 		.set_clipboard(ClipboardData { text: Some(join_paths(&paths)), ..ClipboardData::default() });
 	let what = if paths.len() == 1 { "path" } else { "paths" };
 	let text = if relative {
-		stencil_i18n::tr!("files_carly.files_ops.copied_relative_what", what = stencil_i18n::Arg::display(&what))
+		stencil_i18n::tr!(
+			"files_carly.files_ops.copied_relative_what",
+			what = stencil_i18n::Arg::display(&what)
+		)
 	} else {
-		stencil_i18n::tr!("files_carly.files_ops.copied_what", what = stencil_i18n::Arg::display(&what))
+		stencil_i18n::tr!(
+			"files_carly.files_ops.copied_what",
+			what = stencil_i18n::Arg::display(&what)
+		)
 	};
 	stencil_kit::toast(&mut app.ui, &text, &paths[0].to_string_lossy());
 }

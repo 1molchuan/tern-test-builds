@@ -472,14 +472,22 @@ pub fn main() -> ExitCode {
 			// A Windows host has no system service: it serves the user who
 			// runs it, `--user` or not.
 			#[cfg(windows)]
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.usage_serve_user_listen_addr_port",
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote.usage_serve_user_listen_addr_port",)
+			);
 			#[cfg(not(windows))]
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.usage_serve_user_listen_addr_port_2",
-				start = if cfg!(target_os = "macos") { "[--start | --at-boot]" } else { "[--start]" },
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote.usage_serve_user_listen_addr_port_2",
+					start = if cfg!(target_os = "macos") {
+						"[--start | --at-boot]"
+					} else {
+						"[--start]"
+					},
+				)
+			);
 			ExitCode::from(2)
 		},
 	}
@@ -533,10 +541,9 @@ pub(super) fn tailnet_identity(
 	{
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
-	let who = stencil_net::tailscale::whois(peer).map_err(|e| stencil_i18n::tr!(
-		"daemon.remote.tailscale_whois",
-		e = stencil_i18n::Arg::display(&e),
-	))?;
+	let who = stencil_net::tailscale::whois(peer).map_err(|e| {
+		stencil_i18n::tr!("daemon.remote.tailscale_whois", e = stencil_i18n::Arg::display(&e),)
+	})?;
 	let account =
 		stencil_sys::user::Account::current().ok_or("this user has no password database entry")?;
 	let privilege = stencil_net::policy::Privilege::of(account.uid);
@@ -576,20 +583,20 @@ fn forget_main(args: &[String]) -> ExitCode {
 	let spec = match address.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.forget",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote.forget", error = stencil_i18n::Arg::display(&error),)
+			);
 			return ExitCode::from(2);
 		},
 	};
 	match forget_host(&spec) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.forget",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote.forget", error = stencil_i18n::Arg::display(&error),)
+			);
 			ExitCode::FAILURE
 		},
 	}
@@ -601,28 +608,29 @@ fn forget_main(args: &[String]) -> ExitCode {
 #[cfg(native)]
 fn trust_main(args: &[String]) -> ExitCode {
 	let [host, fingerprint] = args else {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote.usage_trust_host_port_sha256_run",
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!("daemon.remote.usage_trust_host_port_sha256_run",)
+		);
 		return ExitCode::from(2);
 	};
 	let spec = match host.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.trust",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote.trust", error = stencil_i18n::Arg::display(&error),)
+			);
 			return ExitCode::from(2);
 		},
 	};
 	match trust(&spec, fingerprint) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote.trust",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote.trust", error = stencil_i18n::Arg::display(&error),)
+			);
 			ExitCode::FAILURE
 		},
 	}

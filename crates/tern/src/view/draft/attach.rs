@@ -32,12 +32,12 @@
 //! Pictures decode off the window's thread (once per blob while the editor
 //! is open; [`poll`] takes them in).
 
-use stencil_i18n::tr;
 use std::sync::Arc;
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
 use stencil_editor::Position;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_surface::{Attachment, AttachmentKind};
 use stencil_textbuf::{ChangeSet, EditKind, Selection, Selections, Transaction};

@@ -13,9 +13,9 @@
 //! the used share. The widget warns past 85% used or under elevated
 //! pressure, and alarms past 95% or under critical pressure.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_procs::{MemoryParts, Pressure, Vitals};
 
 use super::{
@@ -208,13 +208,12 @@ fn pressure(m: &Memory) -> Vec<El> {
 
 /// The tooltip: used of installed, the pressure, the parts.
 fn title(m: &Memory) -> String {
-	let mut title =
-		tr!(
-			"widgets.skins_memory.memory_in_use_of",
-			value1 = stencil_i18n::Arg::display(&(size(m.used))),
-			value2 = stencil_i18n::Arg::display(&(size(m.total))),
-			value3 = stencil_i18n::Arg::display(&(percent(m.used, m.total))),
-		);
+	let mut title = tr!(
+		"widgets.skins_memory.memory_in_use_of",
+		value1 = stencil_i18n::Arg::display(&(size(m.used))),
+		value2 = stencil_i18n::Arg::display(&(size(m.total))),
+		value3 = stencil_i18n::Arg::display(&(percent(m.used, m.total))),
+	);
 	if let Some(pressure) = m.pressure {
 		let word = match pressure {
 			Pressure::Normal => "normal",

@@ -273,10 +273,12 @@ mod runtime {
 	fn authorize(home: &Path, key: &str) -> Result<(), BootError> {
 		if key.is_empty() || key.contains(['\n', '\r']) {
 			return Err(
-				io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-					"daemon.remote_boot.authorized_key_must_one_nonempty_line",
-				).into_owned())
-					.into(),
+				io::Error::new(
+					io::ErrorKind::InvalidInput,
+					stencil_i18n::tr!("daemon.remote_boot.authorized_key_must_one_nonempty_line",)
+						.into_owned(),
+				)
+				.into(),
 			);
 		}
 		let dir = home.join(".ssh");
@@ -472,9 +474,13 @@ mod runtime {
 					let status = child.wait()?;
 					setup_ms = setup_started.elapsed().as_millis();
 					exit_code = status.code();
-					return Err(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
-						"daemon.remote_boot.setup_timed_out",
-					).into_owned()).into());
+					return Err(
+						io::Error::new(
+							io::ErrorKind::TimedOut,
+							stencil_i18n::tr!("daemon.remote_boot.setup_timed_out",).into_owned(),
+						)
+						.into(),
+					);
 				}
 				std::thread::sleep(Duration::from_millis(20));
 			};
@@ -516,18 +522,21 @@ mod runtime {
 		let run = || -> Result<ExitCode, BootError> {
 			let [file] = args else {
 				return Err(
-					io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-						"daemon.remote_boot.usage_boot_file",
-					).into_owned()).into(),
+					io::Error::new(
+						io::ErrorKind::InvalidInput,
+						stencil_i18n::tr!("daemon.remote_boot.usage_boot_file",).into_owned(),
+					)
+					.into(),
 				);
 			};
 			let path = Path::new(file);
 			let boot = read_boot(path)?;
-			let home = std::env::var_os("HOME")
-				.map(PathBuf::from)
-				.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-					"daemon.remote_boot.home_set",
-				).into_owned()))?;
+			let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+				io::Error::new(
+					io::ErrorKind::NotFound,
+					stencil_i18n::tr!("daemon.remote_boot.home_set",).into_owned(),
+				)
+			})?;
 			match boot.mode {
 				Mode::Send { authorized_key, keepalive } => {
 					send_files(&home, &boot.seed, &authorized_key, keepalive.as_ref())?;
@@ -548,10 +557,13 @@ mod runtime {
 		match run() {
 			Ok(code) => code,
 			Err(error) => {
-				stencil_trace::errln!("{}", stencil_i18n::tr!(
-					"daemon.remote_boot.boot",
-					error = stencil_i18n::Arg::display(&error),
-				));
+				stencil_trace::errln!(
+					"{}",
+					stencil_i18n::tr!(
+						"daemon.remote_boot.boot",
+						error = stencil_i18n::Arg::display(&error),
+					)
+				);
 				ExitCode::FAILURE
 			},
 		}

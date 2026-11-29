@@ -1,6 +1,7 @@
 //! The `pip` world command ([`Script`]) for scenarios and automation.
 
 use stencil_i18n::tr;
+
 use super::*;
 
 /// A `pip` world command (scenarios and automation). A command that takes
@@ -124,13 +125,16 @@ impl Script {
 		app: &mut Tern,
 	) -> Result<stencil_harness::Settle<Tern>, stencil_harness::CommandError> {
 		use stencil_harness::{CommandError, Settle};
-		let missing = || CommandError::Failed(tr!("blocks.pip.no_picture_in_picture_to_act_on").into_owned());
+		let missing =
+			|| CommandError::Failed(tr!("blocks.pip.no_picture_in_picture_to_act_on").into_owned());
 		app.render();
 		match self {
 			Self::Float(corner) => {
 				let id = app.session.focus_id().ok_or_else(missing)?;
 				if !app.session.float(id, None, *corner) {
-					return Err(CommandError::Failed(tr!("blocks.pip.the_focused_block_cannot_float_it_needs_a_second").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("blocks.pip.the_focused_block_cannot_float_it_needs_a_second").into_owned(),
+					));
 				}
 				app.render();
 			},
@@ -263,7 +267,9 @@ impl Script {
 #[cfg(native)]
 pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::CommandError> {
 	let fail = || {
-		stencil_harness::CommandError::Failed(tr!("blocks.pip.that_picture_in_picture_is_not_shown").into_owned())
+		stencil_harness::CommandError::Failed(
+			tr!("blocks.pip.that_picture_in_picture_is_not_shown").into_owned(),
+		)
 	};
 	let root = app.stage.pane_root(id).ok_or_else(fail)?;
 	let base = app

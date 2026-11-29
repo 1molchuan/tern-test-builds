@@ -39,7 +39,8 @@ impl Session {
 		self.set_surface_look(dark, self.looks.surfaces.hour12);
 	}
 
-	/// Updates the time convention offered to surface programs when the browser changes it.
+	/// Updates the time convention offered to surface programs when the browser
+	/// changes it.
 	#[cfg(wasm)]
 	pub(crate) fn set_surface_hour12(&mut self, hour12: bool) {
 		self.set_surface_look(self.looks.surfaces.dark, hour12);

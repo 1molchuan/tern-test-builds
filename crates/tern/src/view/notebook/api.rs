@@ -1,8 +1,8 @@
 //! The shared window API for notebook cells and asynchronous kernel work.
 
-use stencil_i18n::tr;
 use mlua::{AnyUserData, Lua};
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_notebook::{CellKind, Output};
 
 use super::{
@@ -130,7 +130,11 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 	let model = model(app, id).map_err(mlua::Error::runtime)?;
 	let keys: Vec<u32> = match key {
 		Some(key) if model.get(key).is_some() => vec![key],
-		Some(_) => return Err(mlua::Error::runtime(tr!("blocks.notebook.no_cell_with_that_id").into_owned())),
+		Some(_) => {
+			return Err(mlua::Error::runtime(
+				tr!("blocks.notebook.no_cell_with_that_id").into_owned(),
+			));
+		},
 		None => model.cells.iter().map(|cell| cell.key).collect(),
 	};
 	let generations: Vec<u64> = keys
@@ -142,7 +146,9 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 		.iter()
 		.any(|key| model.get(*key).is_some_and(|cell| cell.run != Run::Idle))
 	{
-		return Err(mlua::Error::runtime(tr!("blocks.notebook.cell_is_already_queued_or_running").into_owned()));
+		return Err(mlua::Error::runtime(
+			tr!("blocks.notebook.cell_is_already_queued_or_running").into_owned(),
+		));
 	}
 	kernel::run(app, id, &keys);
 	app.render();
@@ -156,7 +162,9 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 			return Some(Err(message.clone()));
 		}
 		if view.kernel.epoch != epoch {
-			return Some(Err(tr!("blocks.notebook.kernel_stopped_or_restarted_during_execution").into_owned()));
+			return Some(Err(
+				tr!("blocks.notebook.kernel_stopped_or_restarted_during_execution").into_owned(),
+			));
 		}
 		let Some(model) = &view.model else {
 			return None;

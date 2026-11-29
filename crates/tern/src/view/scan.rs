@@ -21,8 +21,8 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use stencil_i18n::tr;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
+use stencil_i18n::tr;
 use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
@@ -440,7 +440,8 @@ fn sync(app: &mut Tern) {
 	app.ui
 		.toggle_class(n.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
 	if app.scan.other.is_none() {
-		app.ui.set_text(n.hint, &tr!("stage.scan.hold_the_code_inside_the_frame"));
+		app.ui
+			.set_text(n.hint, &tr!("stage.scan.hold_the_code_inside_the_frame"));
 		app.ui.remove_class(n.hint, "other");
 	}
 	let retry = matches!(phase, Phase::Denied | Phase::Failed(_)) && camera::SUPPORTED;

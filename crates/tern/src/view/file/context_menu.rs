@@ -68,22 +68,57 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::Text { selection, target, read_only, block, diagram } => {
 			let mut items = Vec::new();
 			if *selection && !*read_only {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.cut"), Icon::Scissors, "cmd+x", C::Cut));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.cut"),
+					Icon::Scissors,
+					"cmd+x",
+					C::Cut,
+				));
 			}
 			if *selection || *block {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy"), Command::Copy.icon(), "cmd+c", C::Copy));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.copy"),
+					Command::Copy.icon(),
+					"cmd+c",
+					C::Copy,
+				));
 			}
 			if *diagram {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy_image"), Icon::Image, "", C::CopyImage));
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy_mermaid_source"), Icon::Copy, "", C::CopySource));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.copy_image"),
+					Icon::Image,
+					"",
+					C::CopyImage,
+				));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.copy_mermaid_source"),
+					Icon::Copy,
+					"",
+					C::CopySource,
+				));
 			}
 			if !*read_only {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.paste"), Command::Paste.icon(), "cmd+v", C::Paste));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.paste"),
+					Command::Paste.icon(),
+					"cmd+v",
+					C::Paste,
+				));
 			}
-			items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.select_all"), Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(edit(
+				&stencil_i18n::tr!("files_carly.file_context_menu.select_all"),
+				Icon::Selection,
+				"cmd+a",
+				C::SelectAll,
+			));
 			items.push(MenuItem::separator());
 			if *selection {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.use_selection_for_find"), Icon::Search, "cmd+e", C::FindSelection));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.use_selection_for_find"),
+					Icon::Search,
+					"cmd+e",
+					C::FindSelection,
+				));
 				if send::snippet(app, id).is_some() {
 					items.push(item(Command::SendSelectionToAgent));
 				}
@@ -109,16 +144,36 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::Hex { selection } => {
 			let mut items = Vec::new();
 			if *selection {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy"), Command::Copy.icon(), "cmd+c", C::Copy));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.copy"),
+					Command::Copy.icon(),
+					"cmd+c",
+					C::Copy,
+				));
 			}
-			items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.select_all"), Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(edit(
+				&stencil_i18n::tr!("files_carly.file_context_menu.select_all"),
+				Icon::Selection,
+				"cmd+a",
+				C::SelectAll,
+			));
 			items.push(item(Command::GoToLine));
 			(items, None)
 		},
 		MenuContext::Image { pixel } => {
-			let mut items = vec![edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy_image"), Icon::Copy, "cmd+c", C::CopyImage)];
+			let mut items = vec![edit(
+				&stencil_i18n::tr!("files_carly.file_context_menu.copy_image"),
+				Icon::Copy,
+				"cmd+c",
+				C::CopyImage,
+			)];
 			if pixel.is_some() {
-				items.push(edit(&stencil_i18n::tr!("files_carly.file_context_menu.copy_color"), Icon::Image, "shift+cmd+c", C::CopyColor));
+				items.push(edit(
+					&stencil_i18n::tr!("files_carly.file_context_menu.copy_color"),
+					Icon::Image,
+					"shift+cmd+c",
+					C::CopyColor,
+				));
 			}
 			items.push(item(Command::SaveAs));
 			(items, None)
@@ -164,12 +219,27 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	if !file.is_note() {
 		let local = crate::session::hosts::on_this_machine(file.host);
 		items.extend([
-			action_item(id, &stencil_i18n::tr!("files_carly.file_context_menu.copy_path"), Icon::Copy, FileAction::CopyPath),
-			action_item(id, &stencil_i18n::tr!("files_carly.file_context_menu.copy_relative_path"), Icon::Copy, FileAction::CopyRelativePath),
+			action_item(
+				id,
+				&stencil_i18n::tr!("files_carly.file_context_menu.copy_path"),
+				Icon::Copy,
+				FileAction::CopyPath,
+			),
+			action_item(
+				id,
+				&stencil_i18n::tr!("files_carly.file_context_menu.copy_relative_path"),
+				Icon::Copy,
+				FileAction::CopyRelativePath,
+			),
 			MenuItem::separator(),
 		]);
 		if local {
-			items.push(action_item(id, &stencil_platform::reveal_label(), Icon::FolderGo, FileAction::Reveal));
+			items.push(action_item(
+				id,
+				&stencil_platform::reveal_label(),
+				Icon::FolderGo,
+				FileAction::Reveal,
+			));
 		}
 		items.push(
 			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.reveal_in_files"))
@@ -178,7 +248,12 @@ pub(super) fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				.on_click(|app: &mut Tern| Command::RevealActiveFile.run(app)),
 		);
 		if local || OPENS_COPIES {
-			items.push(action_item(id, &stencil_i18n::tr!("files_carly.file_context_menu.open_in_default_app"), Icon::Open, FileAction::OpenOutside));
+			items.push(action_item(
+				id,
+				&stencil_i18n::tr!("files_carly.file_context_menu.open_in_default_app"),
+				Icon::Open,
+				FileAction::OpenOutside,
+			));
 		}
 		items.extend(
 			opener_items(app, file)
@@ -248,11 +323,17 @@ pub(super) fn folder_items(app: &mut Tern, id: u64, i: usize) -> Vec<MenuItem<Te
 			MenuItem::separator(),
 		]);
 	}
-	items.push(copy(&stencil_i18n::tr!("files_carly.file_context_menu.copy_path"), dir.to_string_lossy().into_owned()));
+	items.push(copy(
+		&stencil_i18n::tr!("files_carly.file_context_menu.copy_path"),
+		dir.to_string_lossy().into_owned(),
+	));
 	if let Ok(rel) = dir.strip_prefix(relative_base(app, &file))
 		&& !rel.is_empty()
 	{
-		items.push(copy(&stencil_i18n::tr!("files_carly.file_context_menu.copy_relative_path"), rel.to_string_lossy().into_owned()));
+		items.push(copy(
+			&stencil_i18n::tr!("files_carly.file_context_menu.copy_relative_path"),
+			rel.to_string_lossy().into_owned(),
+		));
 	}
 	items.push(MenuItem::separator());
 	if crate::session::hosts::on_this_machine(file.host) {
@@ -297,8 +378,11 @@ pub(super) fn opener_items(app: &Tern, file: &FileRef) -> Vec<MenuItem<Tern>> {
 		.enumerate()
 		.map(|(i, (_, block))| {
 			let file = file.clone();
-			MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.open_with_title", title = block.localized_title()))
-				.on_click(move |app: &mut Tern| open_with(app, &file, i))
+			MenuItem::new(stencil_i18n::tr!(
+				"files_carly.file_context_menu.open_with_title",
+				title = block.localized_title()
+			))
+			.on_click(move |app: &mut Tern| open_with(app, &file, i))
 		})
 		.collect()
 }
@@ -365,14 +449,19 @@ pub(super) const fn command_of(what: FileAction) -> Option<crate::view::commands
 /// (plugin, block): those of the Ready plugins on its host whose `files`
 /// globs match its name. None for a file on a host other than the current
 /// space's, where the block would start.
-pub(in crate::view) fn openers<'a>(app: &'a Tern, file: &FileRef) -> Vec<(&'a Entry, &'a BlockType)> {
+pub(in crate::view) fn openers<'a>(
+	app: &'a Tern,
+	file: &FileRef,
+) -> Vec<(&'a Entry, &'a BlockType)> {
 	if file.host != app.session.current_host() {
 		return Vec::new();
 	}
 	let Some(name) = file.path.file_name().map(|n| n.to_string_lossy()) else {
 		return Vec::new();
 	};
-	app.session.host(file.host).map_or_default(|h| h.plugins.catalog.openers(&name))
+	app.session
+		.host(file.host)
+		.map_or_default(|h| h.plugins.catalog.openers(&name))
 }
 
 /// Opens `file` in its `i`th [`openers`] block type, beside the focused

@@ -18,10 +18,10 @@
 //! selection as hex (the ASCII side: as text); a paste inserts hex digits
 //! in the hex side (else the text's bytes); ⌘Z/⇧⌘Z undo and redo.
 
-use stencil_i18n::tr;
 use std::{collections::VecDeque, ops::Range};
 
 use stencil_encoding::hex;
+use stencil_i18n::tr;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, Key, NodeId, PointerButton, Ui,
 	css::Property as P, ui,

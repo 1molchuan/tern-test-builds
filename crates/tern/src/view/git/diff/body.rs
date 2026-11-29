@@ -29,7 +29,6 @@
 //! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
 //! its row while the same file and side reload, and goes with them.
 
-use stencil_i18n::tr;
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	hash::{Hash, Hasher},
@@ -44,6 +43,7 @@ use stencil_git::{
 	repo::{Lines, Open, OpenMode, RowAction},
 };
 use stencil_highlight::{Grammar, Job, Spans, Token};
+use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -467,7 +467,10 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 		} else if doc.binary {
 			Show::Binary
 		} else if doc.rows.is_empty() {
-			Show::Empty(tr!("git.diff_body.no_textual_changes"), tr!("git.diff_body.only_the_file_mode_or_metadata"))
+			Show::Empty(
+				tr!("git.diff_body.no_textual_changes"),
+				tr!("git.diff_body.only_the_file_mode_or_metadata"),
+			)
 		} else {
 			Show::Diff(Rc::clone(doc))
 		}
@@ -482,7 +485,10 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 			if f.binary {
 				Show::Binary
 			} else if f.text.is_empty() {
-				Show::Empty(tr!("git.diff_body.empty_file"), tr!("git.diff_body.this_revision_of_the_file_has"))
+				Show::Empty(
+					tr!("git.diff_body.empty_file"),
+					tr!("git.diff_body.this_revision_of_the_file_has"),
+				)
 			} else {
 				Show::File(Rc::clone(f))
 			}
@@ -1263,7 +1269,9 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 			}
 		},
 		Show::Loading => {
-			let sk = ui!(ui, n.state => <div class="kd-skel" aria-label={tr!("git.diff_body.loading")}/>).root;
+			let sk =
+				ui!(ui, n.state => <div class="kd-skel" aria-label={tr!("git.diff_body.loading")}/>)
+					.root;
 			for (i, w) in
 				[62.0, 38.0, 74.0, 55.0, 0.0, 46.0, 68.0, 30.0, 58.0, 0.0, 71.0, 44.0, 36.0, 63.0, 52.0]
 					.iter()
@@ -1748,7 +1756,13 @@ fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 	let span = if old == new {
 		tr!("git.diff_body.lines_new_value", new = new, value = new + last)
 	} else {
-		tr!("git.diff_body.old_lines_old_value_new_lines", old = old, value = old + last, new = new, value4 = new + last)
+		tr!(
+			"git.diff_body.old_lines_old_value_new_lines",
+			old = old,
+			value = old + last,
+			new = new,
+			value4 = new + last
+		)
 	};
 	let r = ui!(ui, node =>
 		<span class="kd-w">

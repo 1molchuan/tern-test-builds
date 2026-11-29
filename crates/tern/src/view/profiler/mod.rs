@@ -45,9 +45,9 @@ mod input;
 mod phone;
 pub mod world;
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, Switch, ToastLevel, rows as vrows};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, Items, NodeId, TimerId, Ui, css::Property as P, ui};
@@ -153,13 +153,17 @@ enum Unhosted {
 /// Host `host`'s connection, when it records profiles.
 fn reach(app: &Tern, host: hosts::HostId) -> Result<&crate::daemon::client::Client, Unhosted> {
 	let name = || {
-		app.session
-			.host(host)
-			.map_or_else(|| tr!("widgets.profiler.the_host"), |h| std::borrow::Cow::Borrowed(h.name.as_str()))
+		app.session.host(host).map_or_else(
+			|| tr!("widgets.profiler.the_host"),
+			|h| std::borrow::Cow::Borrowed(h.name.as_str()),
+		)
 	};
 	match app.session.screen_client(host) {
 		Some(client) if client.runs_profiles() => Ok(client),
-		Some(_) => Err(Unhosted::TooOld(super::hosts::too_old(&name(), &tr!("widgets.profiler.profile_its_processes_here")))),
+		Some(_) => Err(Unhosted::TooOld(super::hosts::too_old(
+			&name(),
+			&tr!("widgets.profiler.profile_its_processes_here"),
+		))),
 		None => Err(Unhosted::Unreachable(name().into_owned())),
 	}
 }
@@ -627,7 +631,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	});
 	let flame = Rc::new(RefCell::new(Flame::default()));
 	ui.set_painted(r.canvas, flame::Canvas(Rc::clone(&flame)));
-	let labels = [tr!("widgets.profiler_functions.self"), tr!("widgets.profiler_functions.total"), tr!("widgets.profiler_functions.function")];
+	let labels = [
+		tr!("widgets.profiler_functions.self"),
+		tr!("widgets.profiler_functions.total"),
+		tr!("widgets.profiler_functions.function"),
+	];
 	let columns = functions::columns(&labels);
 	let table = stencil_kit::Table::mount(
 		ui,
@@ -735,7 +743,12 @@ fn remember(app: &mut Tern, origin: Option<u64>, id: u64) {
 /// block beside the focused pane there records it for up to [`SECONDS`].
 pub fn record(app: &mut Tern, host: hosts::HostId, pid: u32, process: &str) {
 	if let Err(error) = record_for(app, host, pid, process, SECONDS) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("widgets.profiler.couldn_t_profile"), &error);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("widgets.profiler.couldn_t_profile"),
+			&error,
+		);
 	}
 }
 
@@ -756,8 +769,9 @@ pub fn record_for(
 	tracing::debug!(host, pid, "profile recording");
 	#[cfg(native)]
 	if hosts::on_this_machine(host) {
-		let path = crate::daemon::profile::profile_path(process, pid, since)
-			.ok_or_else(|| tr!("widgets.profiler.tern_has_no_cache_folder_to_keep_the_profile_in").into_owned())?;
+		let path = crate::daemon::profile::profile_path(process, pid, since).ok_or_else(|| {
+			tr!("widgets.profiler.tern_has_no_cache_folder_to_keep_the_profile_in").into_owned()
+		})?;
 		let block =
 			ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds, false);
 		let id = app.session.new_profile(host, block);
@@ -769,10 +783,12 @@ pub fn record_for(
 	}
 	let session = match reach(app, host) {
 		Ok(client) => client.profile_session(),
-		Err(Unhosted::Unreachable(name)) => return Err(tr!(
-			"widgets.profiler.can_t_be_reached",
-			name = stencil_i18n::Arg::display(&name),
-		)),
+		Err(Unhosted::Unreachable(name)) => {
+			return Err(tr!(
+				"widgets.profiler.can_t_be_reached",
+				name = stencil_i18n::Arg::display(&name),
+			));
+		},
 		Err(Unhosted::TooOld(old)) => {
 			let mut block =
 				ProfileBlock::recording(PathBuf::new(), process.to_owned(), pid, since, seconds, false);
@@ -828,8 +844,14 @@ pub fn again(app: &mut Tern, id: u64) {
 		let session = match reach(app, host) {
 			Ok(client) => client.profile_session(),
 			Err(Unhosted::Unreachable(name)) => {
-				let why = tr!("widgets.profiler.can_t_be_reached", name = stencil_i18n::Arg::display(&name));
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("widgets.profiler.couldn_t_profile"), &why);
+				let why =
+					tr!("widgets.profiler.can_t_be_reached", name = stencil_i18n::Arg::display(&name));
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Error,
+					&tr!("widgets.profiler.couldn_t_profile"),
+					&why,
+				);
 				return;
 			},
 			Err(Unhosted::TooOld(old)) => {
@@ -1005,7 +1027,10 @@ fn poll_hosted(app: &mut Tern) -> bool {
 					}
 				},
 				ProfileReply::Refused(why) => {
-					let take = Take::Failed { title: tr!("widgets.profiler.couldn_t_profile").into_owned(), detail: why };
+					let take = Take::Failed {
+						title:  tr!("widgets.profiler.couldn_t_profile").into_owned(),
+						detail: why,
+					};
 					app.session.set_profile_take(id, take);
 				},
 			}
@@ -1524,7 +1549,9 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 	if tree.hidden > 0 {
 		facts.push(tr!(
 			"widgets.profiler.idle_hidden",
-			value = stencil_i18n::Arg::display(&(functions::share(tree.hidden, tree.hidden + tree.nodes[0].total))),
+			value = stencil_i18n::Arg::display(
+				&(functions::share(tree.hidden, tree.hidden + tree.nodes[0].total))
+			),
 		));
 	}
 	ui.set_text(view.facts, &facts.join(" · "));
@@ -1623,12 +1650,15 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 		tr!(
 			"widgets.profiler.total_2",
 			value1 = stencil_i18n::Arg::display(&(functions::share(node.total, whole))),
-			value2 = stencil_i18n::Arg::display(&(functions::weight(node.total, profile.meta.time_weighted))),
+			value2 = stencil_i18n::Arg::display(
+				&(functions::weight(node.total, profile.meta.time_weighted))
+			),
 		),
 		tr!(
 			"widgets.profiler.self_2",
 			value1 = stencil_i18n::Arg::display(&(functions::share(node.own, whole))),
-			value2 = stencil_i18n::Arg::display(&(functions::weight(node.own, profile.meta.time_weighted))),
+			value2 =
+				stencil_i18n::Arg::display(&(functions::weight(node.own, profile.meta.time_weighted))),
 		),
 	];
 	if let Label::Frame(f) = node.label {
@@ -1730,14 +1760,18 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 		},
 		Show::Interrupted(host) => {
 			let why = host.map_or_else(
-				|| tr!(
-					"widgets.profiler.the_window_profiling_closed_before_it_finished",
-					process = stencil_i18n::Arg::display(&process),
-				),
-				|host| tr!(
-					"widgets.profiler.s_tern_stopped_before_the_recording_finished",
-					host = stencil_i18n::Arg::display(&host),
-				),
+				|| {
+					tr!(
+						"widgets.profiler.the_window_profiling_closed_before_it_finished",
+						process = stencil_i18n::Arg::display(&process),
+					)
+				},
+				|host| {
+					tr!(
+						"widgets.profiler.s_tern_stopped_before_the_recording_finished",
+						host = stencil_i18n::Arg::display(&host),
+					)
+				},
 			);
 			let r = ui!(ui, view.state =>
 				<div class="fl-card">

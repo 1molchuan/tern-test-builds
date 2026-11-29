@@ -18,8 +18,8 @@
 //!
 //! Done, a swipe down, the scrim or Esc dismisses it.
 
-use stencil_i18n::tr;
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
@@ -158,15 +158,18 @@ fn restart(app: &mut Tern, name: &str, running: Option<&str>) {
 		Command::Restart.run(app);
 		return;
 	};
-	let ask =
-		term_run::Confirm::new(tr!("phone.term_actions.restart_shell_question"), tr!("phone.term_actions.restart", name = name), |app: &mut Tern| {
+	let ask = term_run::Confirm::new(
+		tr!("phone.term_actions.restart_shell_question"),
+		tr!("phone.term_actions.restart", name = name),
+		|app: &mut Tern| {
 			Command::Restart.run(app);
-		})
-		.prose(tr!("phone.term_actions.ends"))
-		.machine(line.to_owned())
-		.prose(tr!("phone.term_actions.which_is_still_running_and_starts_a_fresh"))
-		.machine(name.to_owned())
-		.prose(tr!("phone.term_actions.scrollback_stays"));
+		},
+	)
+	.prose(tr!("phone.term_actions.ends"))
+	.machine(line.to_owned())
+	.prose(tr!("phone.term_actions.which_is_still_running_and_starts_a_fresh"))
+	.machine(name.to_owned())
+	.prose(tr!("phone.term_actions.scrollback_stays"));
 	term_run::confirm(app, ask);
 }
 

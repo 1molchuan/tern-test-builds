@@ -2,6 +2,7 @@
 //! stash, the menu, state.
 
 use stencil_i18n::tr;
+
 use super::*;
 
 /// ⌃⌘P: pops the focused split pane out, or docks the focused `PiP` back.
@@ -227,7 +228,11 @@ pub fn new_browser(app: &mut Tern, url: &str) {
 	let _span = tracing::debug_span!("pip_browser_open").entered();
 	crate::view::browser::navigating(0, url);
 	if app.session.new_browser_pip(url).is_none() {
-		stencil_kit::toast(&mut app.ui, &tr!("blocks.pip.no_block_to_float_over"), &tr!("blocks.pip.open_a_tab_first_t"));
+		stencil_kit::toast(
+			&mut app.ui,
+			&tr!("blocks.pip.no_block_to_float_over"),
+			&tr!("blocks.pip.open_a_tab_first_t"),
+		);
 		return;
 	}
 	tracing::debug!("browser picture in picture opened");

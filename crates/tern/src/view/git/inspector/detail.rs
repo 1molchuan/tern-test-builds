@@ -8,7 +8,6 @@
 //! Apply / Pop / Drop. Range: the selected commits and their combined
 //! files.
 
-use stencil_i18n::tr;
 use std::rc::Rc;
 
 use stencil_git::{
@@ -17,6 +16,7 @@ use stencil_git::{
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -214,9 +214,10 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 	let ui = &mut app.ui;
 	let h = ui!(ui, head => <div class="gp-chead"><span class="gp-ctag">{tag}</span></div>).root;
 	if c.stash.is_none() && c.commit.is_some() {
-		for (label, icon, delta) in
-			[(tr!("git.inspector_detail.newer_commit"), Icon::ChevUp, -1), (tr!("git.inspector_detail.older_commit"), Icon::Chev, 1)]
-		{
+		for (label, icon, delta) in [
+			(tr!("git.inspector_detail.newer_commit"), Icon::ChevUp, -1),
+			(tr!("git.inspector_detail.older_commit"), Icon::Chev, 1),
+		] {
 			let b = ui!(ui, h => <button class="gp-step tp-press tp-btn" aria-label={label.clone()} title={label}/>).root;
 			stencil_kit::decorative_icon(ui, icon, b);
 			ui.on(b, EventKind::Click, move |app: &mut Tern, _| {
@@ -456,7 +457,11 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 	} else {
 		&d.parents[..]
 	};
-	let key = if stash { tr!("git.inspector_detail.base") } else { tr!("git.inspector_detail.parent") };
+	let key = if stash {
+		tr!("git.inspector_detail.base")
+	} else {
+		tr!("git.inspector_detail.parent")
+	};
 	let subjects: Vec<String> = shown
 		.iter()
 		.map(|p| {
@@ -654,7 +659,14 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	let _ = ui.rect(body);
 	let overflow = ui.max_scroll(body)[1] > 0.5;
 	ui.toggle_class(more, "show", open || overflow);
-	ui.set_text(more, &if open { tr!("git.inspector_detail.show_less") } else { tr!("git.inspector_detail.show_more") });
+	ui.set_text(
+		more,
+		&if open {
+			tr!("git.inspector_detail.show_less")
+		} else {
+			tr!("git.inspector_detail.show_more")
+		},
+	);
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 

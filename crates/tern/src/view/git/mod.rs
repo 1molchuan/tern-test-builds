@@ -59,7 +59,6 @@ pub mod review;
 pub mod toolbar;
 pub mod travel;
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, fmt::Write as _, path::PathBuf, time::Duration};
 
 use stencil_git::{
@@ -70,6 +69,7 @@ use stencil_git::{
 	repos::{Located, Opening, Place},
 	settings::GitSettings,
 };
+use stencil_i18n::tr;
 use stencil_kit::{Empty, Theme, ToastLevel};
 use stencil_math::Vec2;
 use stencil_ui::{Component, Event, NodeId, ScrollBehavior, Ui, css::Length, ui};
@@ -822,15 +822,20 @@ fn checkout(app: &mut Tern) -> Option<Result<Place, String>> {
 	let pane = app.session.focused()?;
 	let is_block = pane.git().is_some();
 	let dir = if is_block {
-		root(app, pane.id).ok_or_else(|| tr!("git.mod.the_git_block_shows_no_repository").into_owned())
+		root(app, pane.id)
+			.ok_or_else(|| tr!("git.mod.the_git_block_shows_no_repository").into_owned())
 	} else {
 		pane_dir(app)
 	};
 	app.git.root.take();
 	Some(dir.and_then(|dir| {
 		let dir = if crate::session::hosts::on_this_machine(dir.host) && !is_block {
-			focused_root(app)
-				.ok_or_else(|| tr!("git.mod.value_is_not_inside_a_git", value = stencil_i18n::Arg::display(&dir.root.display())))?
+			focused_root(app).ok_or_else(|| {
+				tr!(
+					"git.mod.value_is_not_inside_a_git",
+					value = stencil_i18n::Arg::display(&dir.root.display())
+				)
+			})?
 		} else {
 			dir
 		};
@@ -885,7 +890,11 @@ pub fn pane_dir(app: &Tern) -> Result<Place, String> {
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
 		.map(|host| Place::new(host.id, pane.dir.path.clone()))
 		.ok_or_else(|| {
-			tr!("git.mod.unattached_host", path = stencil_i18n::Arg::display(&pane.dir.path.display()), host = name)
+			tr!(
+				"git.mod.unattached_host",
+				path = stencil_i18n::Arg::display(&pane.dir.path.display()),
+				host = name
+			)
 		})
 }
 
@@ -1028,10 +1037,10 @@ pub fn branch_line(repo: &RepoSession) -> String {
 	let Some(name) = snap.head.branch() else {
 		return format!(
 			"⎇ {}",
-			snap
-				.head
-				.oid()
-				.map_or_else(|| tr!("git.mod.detached"), |oid| std::borrow::Cow::Borrowed(stencil_git::model::short(oid)))
+			snap.head.oid().map_or_else(
+				|| tr!("git.mod.detached"),
+				|oid| std::borrow::Cow::Borrowed(stencil_git::model::short(oid))
+			)
 		);
 	};
 	let mut line = format!("⎇ {name}");

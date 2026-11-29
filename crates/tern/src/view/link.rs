@@ -366,18 +366,18 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 		ui.set_text(n.say, &tr!("stage.link.reconnecting_to", w_name = w.name.as_str()));
 		let meta = w.attempt.map_or_else(
 			|| elapsed(w.secs as f64 * 1000.0),
-			|a| tr!(
-				"stage.link.try",
-				a = a,
-				value_2 = elapsed(w.secs as f64 * 1000.0),
-			),
+			|a| tr!("stage.link.try", a = a, value_2 = elapsed(w.secs as f64 * 1000.0),),
 		);
 		ui.set_text(n.meta, &meta);
-		ui.set_attr(n.pill, "aria-label", tr!(
-			"stage.link.reconnecting_to_2",
-			w_name = w.name.as_str(),
-			meta = AsRef::<str>::as_ref(&meta),
-		));
+		ui.set_attr(
+			n.pill,
+			"aria-label",
+			tr!(
+				"stage.link.reconnecting_to_2",
+				w_name = w.name.as_str(),
+				meta = AsRef::<str>::as_ref(&meta),
+			),
+		);
 	}
 	// The failure banner, until swiped away.
 	ui.set_attr(n.fail, "hidden", !failing || w.hid);
@@ -385,31 +385,41 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 		ui.set_text(n.host, &w.name);
 		ui.set_text(n.ago, &elapsed(w.secs as f64 * 1000.0));
 		ui.set_text(n.why, why);
-		ui.set_attr(n.fail, "aria-label", tr!(
-			"stage.link.disconnected_2",
-			w_name = w.name.as_str(),
-			why = AsRef::<str>::as_ref(&why),
-		));
+		ui.set_attr(
+			n.fail,
+			"aria-label",
+			tr!(
+				"stage.link.disconnected_2",
+				w_name = w.name.as_str(),
+				why = AsRef::<str>::as_ref(&why),
+			),
+		);
 	}
 	for (b, l) in [(n.retry, n.retry_l), (n.again, n.again_l)] {
 		ui.toggle_class(b, "busy", w.busy);
 		ui.set_attr(b, "aria-busy", if w.busy { "true" } else { "false" });
-		ui.set_text(l, &if w.busy { tr!("stage.link.retrying") } else { tr!("stage.link.retry") });
+		ui.set_text(
+			l,
+			&if w.busy {
+				tr!("stage.link.retrying")
+			} else {
+				tr!("stage.link.retry")
+			},
+		);
 	}
 	// The held keys.
 	ui.set_attr(n.keys, "hidden", w.held == 0);
 	if w.held > 0 {
 		let keys = tr!("stage.link.held_keys", count = w.held);
-		ui.set_text(n.count, &tr!(
-			"stage.link.typing_waits_for",
-			w_name = w.name.as_str(),
-			keys = &keys,
-		));
-		ui.set_attr(n.keys, "aria-label", tr!(
-			"stage.link.wait_for_send_or_drop_them",
-			keys = &keys,
-			w_name = w.name.as_str(),
-		));
+		ui.set_text(
+			n.count,
+			&tr!("stage.link.typing_waits_for", w_name = w.name.as_str(), keys = &keys,),
+		);
+		ui.set_attr(
+			n.keys,
+			"aria-label",
+			tr!("stage.link.wait_for_send_or_drop_them", keys = &keys, w_name = w.name.as_str(),),
+		);
 	}
 	let fails_now = failing && was.as_ref().is_none_or(|v| v.failed.is_none());
 	app.phone_ui.link.shown = want;

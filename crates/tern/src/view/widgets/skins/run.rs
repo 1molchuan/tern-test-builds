@@ -18,9 +18,9 @@
 //!
 //! Look: `styles/skins/run.css`.
 
-use stencil_i18n::tr;
 use std::time::Duration;
 
+use stencil_i18n::tr;
 use stencil_term::ProgressState;
 use stencil_ui::Tag;
 

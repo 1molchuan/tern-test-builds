@@ -1,7 +1,7 @@
 //! World commands for themes, scrolling and copying (see `world`).
 
-use stencil_i18n::tr;
 use stencil_harness::CommandError;
+use stencil_i18n::tr;
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, keys, theme_picker};

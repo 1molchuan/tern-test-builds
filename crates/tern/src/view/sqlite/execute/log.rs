@@ -12,7 +12,6 @@
 //! document and scroll into view, a switch of source or a Clear starts it
 //! over.
 
-use stencil_i18n::tr;
 use stencil_code::{
 	CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, MenuContext, WrapMode,
 	keys::Chord as CodeChord,
@@ -21,6 +20,7 @@ use stencil_db::sqlite::{
 	conn::{Entry, Source},
 	ops::Engine,
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::Rope;
@@ -142,20 +142,26 @@ fn sync_phone(
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Medium);
 			let (a, b, c) = (sql.clone(), sql.clone(), sql.clone());
 			let items = vec![
-				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.run_again")).on_click(move |app: &mut Tern| {
-					super::tabs::open_sql(app, id, "Log", a.clone(), true);
-					crate::view::sqlite::phone_query::open_sql(app, id);
-				}),
-				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.copy")).on_click(move |app: &mut Tern| {
-					app.system.set_clipboard(stencil_window::ClipboardData {
-						text: Some(b.clone()),
-						..stencil_window::ClipboardData::default()
-					});
-				}),
-				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.open_in_sql")).on_click(move |app: &mut Tern| {
-					super::tabs::open_sql(app, id, "Log", c.clone(), false);
-					crate::view::sqlite::phone_query::open_sql(app, id);
-				}),
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.run_again")).on_click(
+					move |app: &mut Tern| {
+						super::tabs::open_sql(app, id, "Log", a.clone(), true);
+						crate::view::sqlite::phone_query::open_sql(app, id);
+					},
+				),
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.copy")).on_click(
+					move |app: &mut Tern| {
+						app.system.set_clipboard(stencil_window::ClipboardData {
+							text: Some(b.clone()),
+							..stencil_window::ClipboardData::default()
+						});
+					},
+				),
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.open_in_sql")).on_click(
+					move |app: &mut Tern| {
+						super::tabs::open_sql(app, id, "Log", c.clone(), false);
+						crate::view::sqlite::phone_query::open_sql(app, id);
+					},
+				),
 			];
 			crate::view::menus::open_at(app, ev.x, ev.y, items);
 		});

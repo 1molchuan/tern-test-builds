@@ -26,7 +26,8 @@ use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, localized_prompt_style_label, prompt_style_label, start_folder_in,
+	SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars, prompt_segment_names,
+	prompt_style_label, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -1531,8 +1532,12 @@ impl Settings {
 	/// write comes later from [`save_failure`], waking `wake`.
 	#[cfg(native)]
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
-		let dir = config_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned()))?;
+		let dir = config_dir().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned(),
+			)
+		})?;
 		let changes = self.changes().map_err(io::Error::other)?;
 		writer::queue(writer::Save { dir, changes, wake });
 		Ok(())
@@ -1547,8 +1552,12 @@ impl Settings {
 	/// write.
 	#[cfg(native)]
 	pub fn save_now(&self) -> io::Result<()> {
-		let dir = config_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned()))?;
+		let dir = config_dir().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned(),
+			)
+		})?;
 		flush();
 		write(&dir, self.changes().map_err(io::Error::other)?)
 	}
@@ -1561,15 +1570,19 @@ impl Settings {
 	#[cfg(wasm)]
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let _ = wake;
-		let storage = local_storage()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_local_storage").into_owned()))?;
+		let storage = local_storage().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("core.settings_io.no_local_storage").into_owned(),
+			)
+		})?;
 		let old = storage.get_item(FILE).ok().flatten();
 		let changes = self.changes().map_err(io::Error::other)?;
 		let text = serde_json::to_string(&with_unread(changes, old.as_deref().map(str::as_bytes)))
 			.map_err(io::Error::other)?;
-		storage
-			.set_item(FILE, &text)
-			.map_err(|_| io::Error::other(stencil_i18n::tr!("core.settings_io.browser_refused").into_owned()))
+		storage.set_item(FILE, &text).map_err(|_| {
+			io::Error::other(stencil_i18n::tr!("core.settings_io.browser_refused").into_owned())
+		})
 	}
 }
 

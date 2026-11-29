@@ -13,8 +13,8 @@
 //! - A clean tree shows its one next step: Push when the branch is ahead, else
 //!   Fetch, with a quiet Back to the history.
 
-use stencil_i18n::tr;
 use stencil_git::{ops::Op, repo::PendingKind};
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, ui};
 
@@ -107,7 +107,11 @@ pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<
 			)
 		},
 		_ if remote => {
-			let label = if busy { tr!("git.changes_phone.fetching") } else { tr!("git.changes_phone.fetch") };
+			let label = if busy {
+				tr!("git.changes_phone.fetching")
+			} else {
+				tr!("git.changes_phone.fetch")
+			};
 			Some(
 				ui!(ui, r.acts =>
 					<button class="kp-primary tp-press tp-btn" on:click={move |app: &mut Tern, _| {

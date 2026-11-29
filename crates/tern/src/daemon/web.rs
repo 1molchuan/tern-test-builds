@@ -185,10 +185,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	};
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
-		let mut value = || it.next().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.web.needs_value",
-			arg = stencil_i18n::Arg::display(&arg),
-		));
+		let mut value = || {
+			it.next().ok_or_else(|| {
+				stencil_i18n::tr!("daemon.web.needs_value", arg = stencil_i18n::Arg::display(&arg),)
+			})
+		};
 		match arg.as_str() {
 			"--listen" => out.listen = value()?.parse().map_err(|e| stencil_i18n::tr!(
 				"daemon.web.listen",
@@ -200,10 +201,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
 				.allow_origin
 				.push(value()?.trim_end_matches('/').to_owned()),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
-			other => return Err(stencil_i18n::tr!(
-				"daemon.web.unknown_argument",
-				other = stencil_i18n::Arg::display(&other),
-			)),
+			other => {
+				return Err(stencil_i18n::tr!(
+					"daemon.web.unknown_argument",
+					other = stencil_i18n::Arg::display(&other),
+				));
+			},
 		}
 	}
 	if cfg!(not(unix)) && out.access.is_some() {
@@ -234,20 +237,23 @@ struct Server {
 fn serve_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "web server startup failed");
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.web.web_serve",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!("daemon.web.web_serve", message = stencil_i18n::Arg::display(&message),)
+		);
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			errln!("{}", stencil_i18n::tr!(
-				"daemon.web.web_serve_2",
-				error = stencil_i18n::Arg::display(&error),
-				USAGE = stencil_i18n::Arg::display(&usage()),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.web.web_serve_2",
+					error = stencil_i18n::Arg::display(&error),
+					USAGE = stencil_i18n::Arg::display(&usage()),
+				)
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -266,11 +272,13 @@ fn serve_main(args: &[String]) -> ExitCode {
 	};
 	let token = match load_or_create_token(&token_path) {
 		Ok(token) => token,
-		Err(error) => return fail(&stencil_i18n::tr!(
-			"daemon.web.token",
-			token_path = stencil_i18n::Arg::display(&token_path.display()),
-			error = stencil_i18n::Arg::display(&error),
-		)),
+		Err(error) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.web.token",
+				token_path = stencil_i18n::Arg::display(&token_path.display()),
+				error = stencil_i18n::Arg::display(&error),
+			));
+		},
 	};
 	let client = args
 		.assets
@@ -278,11 +286,13 @@ fn serve_main(args: &[String]) -> ExitCode {
 		.map_or_else(Client::builtin, Client::Dir);
 	let listener = match TcpListener::bind(args.listen) {
 		Ok(listener) => listener,
-		Err(error) => return fail(&stencil_i18n::tr!(
-			"daemon.web.listen_2",
-			listen = stencil_i18n::Arg::display(&args.listen),
-			error = stencil_i18n::Arg::display(&error),
-		)),
+		Err(error) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.web.listen_2",
+				listen = stencil_i18n::Arg::display(&args.listen),
+				error = stencil_i18n::Arg::display(&error),
+			));
+		},
 	};
 	if let Err(error) = listener.set_nonblocking(true) {
 		return fail(&stencil_i18n::tr!(
@@ -296,11 +306,14 @@ fn serve_main(args: &[String]) -> ExitCode {
 	outln!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();
 	let source = client.source();
-	errln!("{}", stencil_i18n::tr!(
-		"daemon.web.web_serve_open_web_client",
-		url = stencil_i18n::Arg::display(&url),
-		source = stencil_i18n::Arg::display(&source),
-	));
+	errln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.web.web_serve_open_web_client",
+			url = stencil_i18n::Arg::display(&url),
+			source = stencil_i18n::Arg::display(&source),
+		)
+	);
 	tracing::info!(address = %local, source = %source, "web server started");
 	let server = Arc::new(Server {
 		socket,
@@ -429,15 +442,18 @@ fn default_assets() -> PathBuf {
 fn log(peer: Option<SocketAddr>, message: &str) {
 	tracing::info!(peer = ?peer, "{message}");
 	match peer {
-		Some(peer) => errln!("{}", stencil_i18n::tr!(
-			"daemon.web.web_serve_3",
-			peer = stencil_i18n::Arg::display(&peer),
-			message = stencil_i18n::Arg::display(&message),
-		)),
-		None => errln!("{}", stencil_i18n::tr!(
-			"daemon.web.web_serve",
-			message = stencil_i18n::Arg::display(&message),
-		)),
+		Some(peer) => errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.web.web_serve_3",
+				peer = stencil_i18n::Arg::display(&peer),
+				message = stencil_i18n::Arg::display(&message),
+			)
+		),
+		None => errln!(
+			"{}",
+			stencil_i18n::tr!("daemon.web.web_serve", message = stencil_i18n::Arg::display(&message),)
+		),
 	}
 }
 
@@ -455,25 +471,25 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 		Ok(file) => {
 			#[cfg(unix)]
 			if file.metadata()?.permissions().mode() & 0o077 != 0 {
-				return Err(invalid(stencil_i18n::tr!(
-					"daemon.web.others_may_read_chmod_600",
-				).into_owned()));
+				return Err(invalid(
+					stencil_i18n::tr!("daemon.web.others_may_read_chmod_600",).into_owned(),
+				));
 			}
 			let mut text = String::new();
 			file.take(1024).read_to_string(&mut text)?;
 			let token = text.trim();
 			if token.len() < 16 {
-				return Err(invalid(stencil_i18n::tr!(
-					"daemon.web.token_has_least_16_characters",
-				).into_owned()));
+				return Err(invalid(
+					stencil_i18n::tr!("daemon.web.token_has_least_16_characters",).into_owned(),
+				));
 			}
 			if !token
 				.bytes()
 				.all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
 			{
-				return Err(invalid(stencil_i18n::tr!(
-					"daemon.web.token_letters_digits_only",
-				).into_owned()));
+				return Err(invalid(
+					stencil_i18n::tr!("daemon.web.token_letters_digits_only",).into_owned(),
+				));
 			}
 			Ok(token.to_owned())
 		},
@@ -741,7 +757,8 @@ struct InstallCopy {
 	manifest:    OnceLock<Bytes>,
 }
 
-/// The packaged page opts in by adding its negotiated locale to the manifest URL.
+/// The packaged page opts in by adding its negotiated locale to the manifest
+/// URL.
 fn boot_manifest(head: &Head) -> Option<Response> {
 	if head.path != "/manifest.webmanifest" {
 		return None;
@@ -1193,7 +1210,11 @@ mod tests {
 		let request = b"GET /manifest.webmanifest?language=ar HTTP/1.1\r\n\r\n";
 		let head = read_head(&mut request.as_slice()).await.unwrap();
 		let response = boot_manifest(&head).unwrap();
-		assert!(response.head.contains("Content-Type: application/manifest+json\r\n"));
+		assert!(
+			response
+				.head
+				.contains("Content-Type: application/manifest+json\r\n")
+		);
 		let Some(Body::Bytes(body)) = response.body else {
 			panic!("expected a manifest body");
 		};

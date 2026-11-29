@@ -20,9 +20,9 @@
 //! cells selected the sheet shows their common kind and tags (adding or
 //! removing a tag changes every one) and a note instead of the metadata.
 
-use stencil_i18n::tr;
 use serde_json::{Map, Value};
 use stencil_code::{CodeView, Document, Layout, WrapMode};
+use stencil_i18n::tr;
 use stencil_kit::{Select, SelectHandle, SelectOption};
 use stencil_notebook::CellKind;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
@@ -359,7 +359,10 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	let now = shown(model);
 	if pane.shown.as_ref() != Some(&now) {
 		let title = if now.count > 1 {
-			tr!("blocks.notebook.count_plural_one_cell_selected_other_cells_selected", count = now.count)
+			tr!(
+				"blocks.notebook.count_plural_one_cell_selected_other_cells_selected",
+				count = now.count
+			)
 		} else {
 			tr!("blocks.notebook.cell").into_owned()
 		};
@@ -380,9 +383,12 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 			let chip = stencil_kit::Chip::default()
 				.class("nb-tag")
 				.label(tag)
-				.on_dismiss(tr!("blocks.notebook.remove_tag_tag", tag = stencil_i18n::Arg::display(&tag)), move |app: &mut Tern| {
-					remove_tag(app, id, &t);
-				})
+				.on_dismiss(
+					tr!("blocks.notebook.remove_tag_tag", tag = stencil_i18n::Arg::display(&tag)),
+					move |app: &mut Tern| {
+						remove_tag(app, id, &t);
+					},
+				)
 				.mount(ui, pane.chips);
 			ui.add_class(chip.root, "nb-pp-tag");
 		}

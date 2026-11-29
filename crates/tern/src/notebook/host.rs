@@ -45,7 +45,8 @@ pub fn start(
 	let python = python
 		.or_else(|| python::default_for(&cwd, env.as_deref()))
 		.ok_or_else(|| {
-			stencil_i18n::tr!("cli.notebook_host.no_python_interpreter_found_install_python_or").into_owned()
+			stencil_i18n::tr!("cli.notebook_host.no_python_interpreter_found_install_python_or")
+				.into_owned()
 		})?;
 	python::probe(&python, env.as_deref()).map_err(|e| format!("{}: {e}", python.display()))?;
 	let spec =

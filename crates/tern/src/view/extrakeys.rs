@@ -47,8 +47,8 @@
 //! `styles/extrakeys.css`). A press on it keeps typing engaged and the
 //! pane's input focused, so the keyboard stays up (`softkeys::types`).
 
-use stencil_i18n::tr;
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_platform::Key;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -643,7 +643,11 @@ fn paint(app: &mut Tern) {
 fn label(look: Look, i: usize) -> String {
 	match chord(look, i) {
 		Some(chord) if look.held.ctrl => {
-			tr!("phone.extrakeys.control_chord", letter = chord.letter.to_ascii_uppercase().to_string(), name = crate::i18n::t(chord.name))
+			tr!(
+				"phone.extrakeys.control_chord",
+				letter = chord.letter.to_ascii_uppercase().to_string(),
+				name = crate::i18n::t(chord.name)
+			)
 		},
 		_ if i == CTRL && look.locked => tr!("phone.extrakeys.control_locked").into_owned(),
 		_ if history_on(look, i) => tr!("phone.extrakeys.hold_for_history", key = crate::i18n::t(ROW[i].name)),

@@ -2,8 +2,8 @@
 //! and close the editor, and lay out fixed data for the meters, usage and
 //! clock so scenarios shoot the same pixels every run.
 
-use stencil_i18n::tr;
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Tern, done, edit, editing};

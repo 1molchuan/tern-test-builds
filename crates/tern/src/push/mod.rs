@@ -619,13 +619,12 @@ impl<S: Store> Machine<S> {
 		if self.state.is_some() {
 			return Ok(());
 		}
-		let bytes = self
-			.store
-			.read()
-			.map_err(|e| stencil_i18n::tr!(
+		let bytes = self.store.read().map_err(|e| {
+			stencil_i18n::tr!(
 				"cli.push_mod.cannot_read_the_push_state",
 				e = stencil_i18n::Arg::display(&e),
-			))?;
+			)
+		})?;
 		let stored = bytes.map_or_else(Stored::default, |bytes| {
 			serde_json::from_slice(&bytes).unwrap_or_else(|error| {
 				tracing::warn!(%error, "the stored push state does not parse; starting over");
@@ -647,13 +646,12 @@ impl<S: Store> Machine<S> {
 			return Ok(());
 		};
 		let bytes = serde_json::to_vec(state).map_err(|e| e.to_string())?;
-		self
-			.store
-			.write(&bytes)
-			.map_err(|e| stencil_i18n::tr!(
+		self.store.write(&bytes).map_err(|e| {
+			stencil_i18n::tr!(
 				"cli.push_mod.cannot_keep_the_push_state",
 				e = stencil_i18n::Arg::display(&e),
-			))
+			)
+		})
 	}
 
 	/// Sets a registration aside that `want` no longer fits (another
@@ -863,10 +861,12 @@ impl<S: Store> Machine<S> {
 	/// Keeps the grant `minted` for `host` with a fresh random key.
 	fn keep<L>(&mut self, host: &HostWant<L>, minted: gateway::Made) -> Result<(), String> {
 		let mut key = [0; 32];
-		getrandom::fill(&mut key).map_err(|e| stencil_i18n::tr!(
-			"cli.push_mod.cannot_make_a_push_key",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		getrandom::fill(&mut key).map_err(|e| {
+			stencil_i18n::tr!(
+				"cli.push_mod.cannot_make_a_push_key",
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 		self.state().grants.push(Grant {
 			host: host.address.clone(),
 			label: host.label.clone(),

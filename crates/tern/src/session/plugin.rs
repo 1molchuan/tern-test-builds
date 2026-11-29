@@ -354,10 +354,7 @@ impl Session {
 			.collect();
 		let toast = problems.first().map(|first| Toast {
 			level: ToastLevel::Error,
-			text:  stencil_i18n::tr!(
-				"cli.session_plugin.catalog_problems",
-				count = problems.len(),
-			),
+			text:  stencil_i18n::tr!("cli.session_plugin.catalog_problems", count = problems.len(),),
 			sub:   first.lines().next().unwrap_or_default().to_owned(),
 			pane:  None,
 		});
@@ -711,7 +708,8 @@ impl Session {
 				pane.error = Some(error.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  stencil_i18n::tr!("cli.session_plugin.could_not_start_the_block").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_plugin.could_not_start_the_block")
+						.into_owned(),
 					sub:   error,
 					pane:  Some(id),
 				});

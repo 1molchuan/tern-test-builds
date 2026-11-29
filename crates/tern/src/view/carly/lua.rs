@@ -1252,9 +1252,9 @@ mod tests {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id:   String::from("carly"),
+				id: String::from("carly"),
 				name: String::from("Carly"),
-				dir:  dir.path().to_path_buf(),
+				dir: dir.path().to_path_buf(),
 				..Owner::default()
 			},
 			profile: Profile::Carly,

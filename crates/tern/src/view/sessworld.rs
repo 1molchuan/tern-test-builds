@@ -1,7 +1,7 @@
 //! World commands for sessions and blocks (see `world`).
 
-use stencil_i18n::tr;
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, palette, world};
@@ -101,10 +101,9 @@ impl Sess {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::EndOnSuccess => {
-				let pane = s
-					.focus_id()
-					.and_then(|id| s.pane_mut(id))
-					.ok_or_else(|| CommandError::Failed(tr!("stage.sessworld.no_focused_block").into_owned()))?;
+				let pane = s.focus_id().and_then(|id| s.pane_mut(id)).ok_or_else(|| {
+					CommandError::Failed(tr!("stage.sessworld.no_focused_block").into_owned())
+				})?;
 				pane.end_on_success = true;
 			},
 			Self::ConfirmClose(policy) => s.settings.confirm_close = *policy,

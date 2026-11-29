@@ -387,7 +387,12 @@ fn restart_daemon(
 /// # Errors
 /// Tern could not start; the message to log.
 pub fn launch() -> Result<(), String> {
-	let exe = std::env::current_exe().map_err(|e| stencil_i18n::tr!("core.tray_act.tern_can_t_find_itself_e", e = stencil_i18n::Arg::display(&e)))?;
+	let exe = std::env::current_exe().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.tray_act.tern_can_t_find_itself_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let tern = <crate::view::Tern as stencil_window::App>::identity();
 	let exe = stencil_platform::app_program(&tern, &exe);
 	#[cfg(target_os = "macos")]
@@ -411,11 +416,20 @@ pub fn launch() -> Result<(), String> {
 	// than answering for its privacy permissions as the daemon that started
 	// this helper.
 	#[cfg(target_os = "macos")]
-	stencil_os::responsibility::disclaim(&mut command)
-		.map_err(|e| stencil_i18n::tr!("core.tray_act.couldn_t_start_value1_e", value1 = stencil_i18n::Arg::display(&(exe.display())), e = stencil_i18n::Arg::display(&e)))?;
-	let mut child = command
-		.spawn()
-		.map_err(|e| stencil_i18n::tr!("core.tray_act.couldn_t_start_value1_e", value1 = stencil_i18n::Arg::display(&(exe.display())), e = stencil_i18n::Arg::display(&e)))?;
+	stencil_os::responsibility::disclaim(&mut command).map_err(|e| {
+		stencil_i18n::tr!(
+			"core.tray_act.couldn_t_start_value1_e",
+			value1 = stencil_i18n::Arg::display(&(exe.display())),
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
+	let mut child = command.spawn().map_err(|e| {
+		stencil_i18n::tr!(
+			"core.tray_act.couldn_t_start_value1_e",
+			value1 = stencil_i18n::Arg::display(&(exe.display())),
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	tracing::debug!(program = "tern", pid = child.id(), "window process spawned");
 	// A launch handed to a running Tern exits at once: reaped, it leaves no
 	// zombie for as long as the helper runs.

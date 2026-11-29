@@ -30,7 +30,6 @@
 //! which [`owner`] maps back to the block for Tern's
 //! [`EditorHost`](stencil_editor::EditorHost).
 
-use stencil_i18n::tr;
 use std::{path::Path, sync::Arc};
 
 use stencil_code::Kind;
@@ -44,6 +43,7 @@ use stencil_git::{
 	model::{LfsOp, short},
 	ops::Op,
 };
+use stencil_i18n::tr;
 use stencil_kit::{Empty, MenuItem};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
@@ -326,7 +326,11 @@ fn side(
 	}
 	match side {
 		Side::Empty => {
-			let text = if new { tr!("git.diff_media.deleted") } else { tr!("git.diff_media.did_not_exist") };
+			let text = if new {
+				tr!("git.diff_media.deleted")
+			} else {
+				tr!("git.diff_media.did_not_exist")
+			};
 			let hint = if new {
 				tr!("git.diff_media.the_file_is_gone_on_this")
 			} else {
@@ -382,7 +386,11 @@ fn side(
 			let card = Empty::default()
 				.icon(Icon::Warn)
 				.title(tr!("git.diff_media.too_large_to_show"))
-				.body(tr!("git.diff_media.value_is_over_the_value2_limit", value = bytes(*size), value2 = bytes(MAX_FILE_BYTES)))
+				.body(tr!(
+					"git.diff_media.value_is_over_the_value2_limit",
+					value = bytes(*size),
+					value2 = bytes(MAX_FILE_BYTES)
+				))
 				.skin(stencil_kit::EmptySkin {
 					root: "kd-mcard",
 					icon: "kd-card-ic",

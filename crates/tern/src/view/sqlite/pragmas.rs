@@ -159,7 +159,11 @@ const GROUPS: [(CopyText, &[Pragma]); 4] = [
 			name:    "max_page_count",
 			label:   || tr!("sqlite.pragmas.max_page_count"),
 			help:    || tr!("sqlite.pragmas.the_most_pages_the_database_file_may"),
-			control: Control::Number { min: 0, max: 4_294_967_294, unit: || tr!("sqlite.pragmas.pages") },
+			control: Control::Number {
+				min:  0,
+				max:  4_294_967_294,
+				unit: || tr!("sqlite.pragmas.pages"),
+			},
 		},
 		Pragma {
 			name:    "temp_store",
@@ -741,7 +745,10 @@ pub fn save(app: &mut Tern, id: u64) {
 		title:    Some(tr!("sqlite.pragmas.commit_your_changes").into_owned()),
 		message:  tr!("sqlite.pragmas.setting_pragma_values_will_commit_your_current").into_owned(),
 		detail:   Some(tr!("sqlite.pragmas.every_change_since_the_last_write_is").into_owned()),
-		buttons:  vec![tr!("sqlite.pragmas.commit_and_save").into_owned(), tr!("sqlite.pragmas.cancel").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.pragmas.commit_and_save").into_owned(),
+			tr!("sqlite.pragmas.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -851,10 +858,16 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Set(name, value) => {
-				let p = pragma(name)
-					.ok_or_else(|| CommandError::Failed(tr!("sqlite.pragmas.no_pragma_name_in_the_form", name = stencil_i18n::Arg::display(&(name)))))?;
+				let p = pragma(name).ok_or_else(|| {
+					CommandError::Failed(tr!(
+						"sqlite.pragmas.no_pragma_name_in_the_form",
+						name = stencil_i18n::Arg::display(&(name))
+					))
+				})?;
 				if !app.stage.sqlite(id).is_some_and(SqliteView::writable) {
-					return Err(CommandError::Failed(tr!("sqlite.pragmas.the_database_is_read_only").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("sqlite.pragmas.the_database_is_read_only").into_owned(),
+					));
 				}
 				let value = match p.control {
 					Control::Choice(choices) => choices
@@ -862,7 +875,10 @@ impl Script {
 						.find(|(v, l)| v.eq_ignore_ascii_case(value) || l.eq_ignore_ascii_case(value))
 						.map(|(v, _)| (*v).to_owned())
 						.ok_or_else(|| {
-							CommandError::Failed(tr!("sqlite.pragmas.name_takes_one_of_its_choices", name = stencil_i18n::Arg::display(&(name))))
+							CommandError::Failed(tr!(
+								"sqlite.pragmas.name_takes_one_of_its_choices",
+								name = stencil_i18n::Arg::display(&(name))
+							))
 						})?,
 					Control::Check => String::from(if matches!(value.as_str(), "1" | "on" | "true") {
 						"1"

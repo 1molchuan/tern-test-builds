@@ -150,8 +150,13 @@ struct Qr {
 impl Qr {
 	/// `text` as a QR code (medium error correction).
 	fn encode(text: &str) -> Result<Self, String> {
-		let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium)
-			.map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_code_does_not_fit_a_qr_code_error", error = format!("{e:?}")))?;
+		let code =
+			qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|e| {
+				stencil_i18n::tr!(
+					"files_carly.pair_sheet.the_code_does_not_fit_a_qr_code_error",
+					error = format!("{e:?}")
+				)
+			})?;
 		let side = code.size();
 		let size = usize::try_from(side).map_err(|e| e.to_string())?;
 		let dark = (0..side)
@@ -201,7 +206,11 @@ fn mount_dialog(app: &mut Tern) {
 	} else {
 		std::borrow::Cow::Borrowed("")
 	};
-	let off_text = stencil_i18n::tr!("files_carly.pair_sheet.your_iphone_reaches_device_through_tern_s_remote_servic", device = device, starts = starts);
+	let off_text = stencil_i18n::tr!(
+		"files_carly.pair_sheet.your_iphone_reaches_device_through_tern_s_remote_servic",
+		device = device,
+		starts = starts
+	);
 	let nodes = Rc::new(Cell::new(Nodes::default()));
 	let built = Rc::clone(&nodes);
 	let scope = app.ui.body();
@@ -411,7 +420,10 @@ fn prepare(job: Job) -> Prepared {
 		pair::restart_replaced_service();
 	}
 	let Some(dir) = pair::service_dir() else {
-		return Prepared::Failed(stencil_i18n::tr!("files_carly.pair_sheet.there_is_no_config_directory_for_tern_s_state").into_owned());
+		return Prepared::Failed(
+			stencil_i18n::tr!("files_carly.pair_sheet.there_is_no_config_directory_for_tern_s_state")
+				.into_owned(),
+		);
 	};
 	match mint(dir) {
 		Ok(code) => Prepared::Code(Box::new(code)),
@@ -422,8 +434,15 @@ fn prepare(job: Job) -> Prepared {
 /// A fresh offer in `dir` and the code showing it. Blocks.
 fn mint(dir: PathBuf) -> Result<Code, String> {
 	let now = jiff::Timestamp::now().as_second();
-	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e)))?;
-	let offer = pair::mint(&dir, now).map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_pairing_code_e", e = stencil_i18n::Arg::display(&e)))?;
+	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| {
+		stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e))
+	})?;
+	let offer = pair::mint(&dir, now).map_err(|e| {
+		stencil_i18n::tr!(
+			"files_carly.pair_sheet.the_pairing_code_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	let unknown = if cfg!(windows) {
 		stencil_i18n::tr!("files_carly.pair_sheet.this_user_s_name_is_unknown_username_is_not_set")
 	} else {

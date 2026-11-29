@@ -33,7 +33,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 	"#;
 	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
 	let package = Package {
-		dir:      dir.path().to_path_buf(),
+		dir: dir.path().to_path_buf(),
 		manifest: manifest::Manifest {
 			schema: 1,
 			id: String::from("probe"),
@@ -87,8 +87,9 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 	assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
 }
 
-/// Locale callbacks get a fresh context and can replace localized registrations;
-/// the next formatter call uses the new locale even if nothing re-registered.
+/// Locale callbacks get a fresh context and can replace localized
+/// registrations; the next formatter call uses the new locale even if nothing
+/// re-registered.
 #[test]
 fn locale_change_updates_lua_and_invalidates_cached_chrome() {
 	let dir = tempfile::tempdir().expect("tmp");
@@ -159,7 +160,7 @@ fn the_tab_title_formatter_titles_the_vertical_sidebar() {
 	"#;
 	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
 	let package = Package {
-		dir:      dir.path().to_path_buf(),
+		dir: dir.path().to_path_buf(),
 		manifest: manifest::Manifest {
 			schema: 1,
 			id: String::from("titles"),
@@ -213,7 +214,7 @@ fn program_icons_reach_the_session_first_plugin_first() {
 		std::fs::create_dir_all(&root).expect("dir");
 		std::fs::write(root.join("window.luau"), entry).expect("entry");
 		let package = Package {
-			dir:      root.clone(),
+			dir: root.clone(),
 			manifest: manifest::Manifest {
 				schema: 1,
 				id: id.to_owned(),
@@ -295,7 +296,7 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 	"#;
 	std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
 	let package = Package {
-		dir:      dir.path().to_path_buf(),
+		dir: dir.path().to_path_buf(),
 		manifest: manifest::Manifest {
 			schema: 1,
 			id: String::from("probe"),

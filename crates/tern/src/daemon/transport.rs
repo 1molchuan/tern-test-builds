@@ -360,9 +360,10 @@ pub(in crate::daemon) fn adopt(
 	// owns them: the image before `exec` handed them over, by number.
 	let (lock, listener) = unsafe { (File::from_raw_fd(lock), UnixListener::from_raw_fd(listener)) };
 	if listener.local_addr()?.as_pathname() != Some(socket) {
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"daemon.transport.handed_socket_listens_elsewhere",
-		).into_owned()));
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("daemon.transport.handed_socket_listens_elsewhere",).into_owned(),
+		));
 	}
 	let meta = std::fs::symlink_metadata(socket)?;
 	let stop = Arc::new(Notify::new());

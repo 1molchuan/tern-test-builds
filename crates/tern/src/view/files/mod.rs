@@ -491,7 +491,11 @@ fn mount(app: &mut Tern) {
 
 /// What the Files toggles do now: "Hide Files" while the pane shows.
 pub fn toggle_label(open: bool) -> std::borrow::Cow<'static, str> {
-	if open { stencil_i18n::tr!("files_carly.files_mod.hide_files") } else { stencil_i18n::tr!("files_carly.files_mod.show_files") }
+	if open {
+		stencil_i18n::tr!("files_carly.files_mod.hide_files")
+	} else {
+		stencil_i18n::tr!("files_carly.files_mod.show_files")
+	}
 }
 
 /// A Files toggle's tooltip: its label and ⌃⌘E.
@@ -1018,14 +1022,22 @@ fn sync_head(app: &mut Tern) {
 			// "No folder" (dim, files.css) until a root shows; the folder's
 			// name while its project is on its way.
 			let name = app.tree.name;
-			app.ui
-				.set_text(name, pending.as_deref().unwrap_or(&stencil_i18n::tr!("files_carly.files_mod.no_folder")));
+			app.ui.set_text(
+				name,
+				pending
+					.as_deref()
+					.unwrap_or(&stencil_i18n::tr!("files_carly.files_mod.no_folder")),
+			);
 			app.ui.toggle_class(name, "none", pending.is_none());
 			if app.tree.head.is_some() {
 				app.tree.head = None;
 				let t = &app.tree;
 				let (foot, git, meta, host) = (t.foot, t.git, t.meta, t.host);
-				app.ui.set_attr(app.tree.body, "aria-label", stencil_i18n::tr!("files_carly.files_mod.files"));
+				app.ui.set_attr(
+					app.tree.body,
+					"aria-label",
+					stencil_i18n::tr!("files_carly.files_mod.files"),
+				);
 				git.sync(&mut app.ui, None);
 				app.ui.set_text(meta, "");
 				app.ui.remove_class(foot, "on");
@@ -1083,14 +1095,21 @@ fn sync_head(app: &mut Tern) {
 	}
 	ui.set_attr(name, "title", key.name.clone());
 	// "Files · stencil": the tree says whose files it holds.
-	ui.set_attr(t.body, "aria-label", stencil_i18n::tr!("files_carly.files_mod.files_name", name = key.name.as_str()));
+	ui.set_attr(
+		t.body,
+		"aria-label",
+		stencil_i18n::tr!("files_carly.files_mod.files_name", name = key.name.as_str()),
+	);
 	ui.set_text(host, &key.host);
 	ui.toggle_class(host, "on", !key.host.is_empty());
 	ui.toggle_class(host, "off", key.offline);
 	let summary = key.git.as_ref().filter(|_| key.selected <= 1);
 	git.sync(ui, summary);
 	let meta_text = if key.selected > 1 {
-		stencil_i18n::tr!("files_carly.files_mod.count_selected", count = stencil_i18n::Arg::display(&key.selected))
+		stencil_i18n::tr!(
+			"files_carly.files_mod.count_selected",
+			count = stencil_i18n::Arg::display(&key.selected)
+		)
 	} else if !key.live {
 		stencil_i18n::tr!("files_carly.files_mod.not_live").into_owned()
 	} else {
@@ -1193,7 +1212,10 @@ fn sync_filter(app: &mut Tern) {
 		.and_then(|r| r.filter.as_ref())
 		.map(|f| {
 			let text = if !f.done && f.indexed > 0 {
-				stencil_i18n::tr!("files_carly.files_mod.indexing_count", count = compact_count(f.indexed))
+				stencil_i18n::tr!(
+					"files_carly.files_mod.indexing_count",
+					count = compact_count(f.indexed)
+				)
 			} else if f.answered {
 				f.total.to_string()
 			} else {

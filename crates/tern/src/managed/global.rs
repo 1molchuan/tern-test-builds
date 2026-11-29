@@ -677,8 +677,11 @@ mod registry {
 
 		fn write(&self, path: &str) -> io::Result<()> {
 			let (key, name, value) = (wide(USER), wide("Path"), wide(path));
-			let size =
-				u32::try_from(value.len() * 2).map_err(|_| io::Error::other(stencil_i18n::tr!("cli.managed_global.the_path_is_too_long").into_owned()))?;
+			let size = u32::try_from(value.len() * 2).map_err(|_| {
+				io::Error::other(
+					stencil_i18n::tr!("cli.managed_global.the_path_is_too_long").into_owned(),
+				)
+			})?;
 			// SAFETY: the strings are NUL-terminated; `value` holds `size`
 			// bytes.
 			let status = unsafe {

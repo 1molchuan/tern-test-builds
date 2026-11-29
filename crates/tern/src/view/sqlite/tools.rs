@@ -14,7 +14,6 @@
 //! refreshes dirty/undo and the schema, then does what [`Then`] says.
 //! Confirmations run their action through [`confirm`]'s continuation.
 
-use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_db::sqlite::{
@@ -23,6 +22,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
 	ToastLevel, form,
@@ -439,7 +439,12 @@ pub fn row_counts(app: &mut Tern, id: u64) {
 	};
 	match sql {
 		Some(sql) => in_new_tab(app, id, &tr!("sqlite.tools.row_counts"), &format!("{sql};")),
-		None => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.tools.no_tables_to_count"), ""),
+		None => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("sqlite.tools.no_tables_to_count"),
+			"",
+		),
 	}
 }
 
@@ -462,7 +467,10 @@ pub fn ask_extension(app: &mut Tern, id: u64) {
 				name:       tr!("sqlite.tools.extensions_so_dylib_dll").into_owned(),
 				extensions: ["so", "dylib", "dll"].map(String::from).to_vec(),
 			},
-			FileFilter { name: tr!("sqlite.tools.all_files").into_owned(), extensions: vec![String::from("*")] },
+			FileFilter {
+				name:       tr!("sqlite.tools.all_files").into_owned(),
+				extensions: vec![String::from("*")],
+			},
 		],
 	};
 	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
@@ -641,10 +649,21 @@ pub fn detach(app: &mut Tern, id: u64, alias: &str) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(tr!("sqlite.tools.detach_alias", alias = stencil_i18n::Arg::display(&(alias)))),
-		message:  tr!("sqlite.tools.detach_the_database_attached_as_alias", alias = stencil_i18n::Arg::display(&(alias))),
-		detail:   Some(tr!("sqlite.tools.your_pending_changes_are_written_first_sqlite_2").into_owned()),
-		buttons:  vec![tr!("sqlite.tools.write_and_detach").into_owned(), tr!("sqlite.tools.cancel").into_owned()],
+		title:    Some(tr!(
+			"sqlite.tools.detach_alias",
+			alias = stencil_i18n::Arg::display(&(alias))
+		)),
+		message:  tr!(
+			"sqlite.tools.detach_the_database_attached_as_alias",
+			alias = stencil_i18n::Arg::display(&(alias))
+		),
+		detail:   Some(
+			tr!("sqlite.tools.your_pending_changes_are_written_first_sqlite_2").into_owned(),
+		),
+		buttons:  vec![
+			tr!("sqlite.tools.write_and_detach").into_owned(),
+			tr!("sqlite.tools.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -719,7 +738,8 @@ pub fn drop_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 	vec![
 		MenuItem::section(tr!("sqlite.tools.dropped_or_copied")),
 		row(Chord::DropSelect, &tr!("sqlite.tools.select_statement")).radio(d.select_query),
-		row(Chord::DropInsert, &tr!("sqlite.tools.insert_statement")).radio(!d.select_query && d.insert),
+		row(Chord::DropInsert, &tr!("sqlite.tools.insert_statement"))
+			.radio(!d.select_query && d.insert),
 		row(Chord::DropNames, &tr!("sqlite.tools.just_names")).radio(!d.select_query && !d.insert),
 		MenuItem::separator(),
 		row(Chord::DropQualified, &tr!("sqlite.tools.qualified_names")).checked(d.qualified),
@@ -750,7 +770,13 @@ fn chord_row(
 /// The ⋯ Database menu's Attach database… row.
 pub fn attach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
 	let open = app.stage.sqlite(id).is_some_and(SqliteView::is_open);
-	chord_row(Chord::Attach, &tr!("sqlite.tools.attach_database_2"), Some(Icon::FolderPlus), open, id)
+	chord_row(
+		Chord::Attach,
+		&tr!("sqlite.tools.attach_database_2"),
+		Some(Icon::FolderPlus),
+		open,
+		id,
+	)
 }
 
 /// The ⋯ Database menu's Detach ▸ submenu: each attached database.
@@ -780,15 +806,39 @@ pub fn tools_menu(app: &Tern, id: u64) -> MenuItem<Tern> {
 	let open = view.is_some_and(SqliteView::is_open);
 	let writable = view.is_some_and(SqliteView::writable);
 	MenuItem::submenu(tr!("sqlite.tools.tools"), vec![
-		chord_row(Chord::Compact, &tr!("sqlite.tools.compact_database_2"), Some(Icon::Shrink), writable, id),
+		chord_row(
+			Chord::Compact,
+			&tr!("sqlite.tools.compact_database_2"),
+			Some(Icon::Shrink),
+			writable,
+			id,
+		),
 		MenuItem::separator(),
-		chord_row(Chord::IntegrityCheck, &tr!("sqlite.tools.integrity_check"), Some(Icon::ListChecks), open, id),
+		chord_row(
+			Chord::IntegrityCheck,
+			&tr!("sqlite.tools.integrity_check"),
+			Some(Icon::ListChecks),
+			open,
+			id,
+		),
 		chord_row(Chord::QuickCheck, &tr!("sqlite.tools.quick_integrity_check"), None, open, id),
-		chord_row(Chord::ForeignKeyCheck, &tr!("sqlite.tools.foreign_key_check"), Some(Icon::Link), open, id),
+		chord_row(
+			Chord::ForeignKeyCheck,
+			&tr!("sqlite.tools.foreign_key_check"),
+			Some(Icon::Link),
+			open,
+			id,
+		),
 		chord_row(Chord::Optimize, &tr!("sqlite.tools.optimize"), Some(Icon::Gauge), open, id),
 		chord_row(Chord::RowCounts, &tr!("sqlite.tools.show_row_counts"), Some(Icon::Hash), open, id),
 		MenuItem::separator(),
-		chord_row(Chord::LoadExtension, &tr!("sqlite.tools.load_extension_2"), Some(Icon::Plug), open, id),
+		chord_row(
+			Chord::LoadExtension,
+			&tr!("sqlite.tools.load_extension_2"),
+			Some(Icon::Plug),
+			open,
+			id,
+		),
 	])
 	.lead(Icon::Wrench)
 }
@@ -1034,7 +1084,10 @@ impl Script {
 		let run_ready = |app: &mut Tern, chord: Chord| {
 			let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, chord));
 			if !ready {
-				return Err(failed(&tr!("sqlite.tools.value_can_t_run_now", value = stencil_i18n::Arg::display(&(chord.label())))));
+				return Err(failed(&tr!(
+					"sqlite.tools.value_can_t_run_now",
+					value = stencil_i18n::Arg::display(&(chord.label()))
+				)));
 			}
 			run_chord(app, id, chord);
 			Ok(())

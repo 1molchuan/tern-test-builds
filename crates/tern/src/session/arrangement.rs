@@ -479,7 +479,9 @@ impl Session {
 	/// failed.
 	pub fn build_tab(&mut self, space: u64, spec: &TabSpec) -> (Option<u64>, Vec<String>) {
 		if self.space_of(space).is_none() {
-			return (None, vec![stencil_i18n::tr!("cli.session_arrangement.unknown_session").into_owned()]);
+			return (None, vec![
+				stencil_i18n::tr!("cli.session_arrangement.unknown_session").into_owned(),
+			]);
 		}
 		let old_space = self.space;
 		self.space = space;
@@ -606,7 +608,10 @@ impl Session {
 					.map(|t| t.id)
 			});
 			if chosen.is_none() && group.blocks.is_empty() {
-				return Err(stencil_i18n::tr!("cli.session_arrangement.an_empty_group_needs_an_existing_tab").into_owned());
+				return Err(
+					stencil_i18n::tr!("cli.session_arrangement.an_empty_group_needs_an_existing_tab")
+						.into_owned(),
+				);
 			}
 			if let Some(id) = chosen {
 				targets.insert(id);

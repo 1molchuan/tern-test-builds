@@ -20,9 +20,9 @@
 //! For a remote host the speeds are the host's; the header names the host,
 //! and the link (this machine's) and the settings button hide.
 
-use stencil_i18n::tr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
@@ -122,7 +122,10 @@ struct Link {
 impl Link {
 	/// Its name: the settings' label, else its kind's.
 	fn name(&self) -> std::borrow::Cow<'_, str> {
-		self.label.as_deref().map_or_else(|| self.kind.word(), std::borrow::Cow::Borrowed)
+		self
+			.label
+			.as_deref()
+			.map_or_else(|| self.kind.word(), std::borrow::Cow::Borrowed)
 	}
 
 	/// The address worth copying: IPv4, else IPv6.
@@ -412,17 +415,20 @@ impl Network {
 			ui.set_text(*a, &x);
 			ui.set_text(*b, &y);
 		}
-		ui.set_text(p.window, &tr!(
-			"widgets.cards_network.last",
-			value = stencil_i18n::Arg::display(&(span(t.span))),
-		));
+		ui.set_text(
+			p.window,
+			&tr!("widgets.cards_network.last", value = stencil_i18n::Arg::display(&(span(t.span))),),
+		);
 		let every = EVERY.as_secs();
 		ui.set_text(
 			p.note,
 			&if none {
 				tr!("widgets.cards_network.waiting_for_the_first_reading").into_owned()
 			} else {
-				tr!("widgets.cards_network.measured_every_s", every = stencil_i18n::Arg::display(&every))
+				tr!(
+					"widgets.cards_network.measured_every_s",
+					every = stencil_i18n::Arg::display(&every)
+				)
 			},
 		);
 	}
@@ -495,11 +501,13 @@ impl Network {
 				ev.stop();
 				app.ui.copy(text.clone());
 				app.ui.add_class(copy, "done");
-				app.ui.set_attr(copy, "title", tr!("widgets.cards_network.copied"));
+				app.ui
+					.set_attr(copy, "title", tr!("widgets.cards_network.copied"));
 			});
 			ui.on(copy, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
 				app.ui.remove_class(copy, "done");
-				app.ui.set_attr(copy, "title", tr!("widgets.cards_network.copy_ip_address"));
+				app.ui
+					.set_attr(copy, "title", tr!("widgets.cards_network.copy_ip_address"));
 			});
 		}
 		if let Some(router) = link.router {

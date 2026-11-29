@@ -440,9 +440,9 @@ impl ConnectError {
 /// When there is no config directory, the fingerprint is malformed or the
 /// file cannot be written.
 pub fn trust(spec: &HostSpec, fingerprint: &str) -> io::Result<()> {
-	let path = super::known_hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
-		"daemon.remote_client.no_config_directory",
-	).into_owned()))?;
+	let path = super::known_hosts_path().ok_or_else(|| {
+		io::Error::other(stencil_i18n::tr!("daemon.remote_client.no_config_directory",).into_owned())
+	})?;
 	KnownHosts::at(path).trust(&spec.authority(), fingerprint)
 }
 

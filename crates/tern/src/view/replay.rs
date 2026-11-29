@@ -15,8 +15,6 @@
 //! lines). The input the recording took is the scenario's: the bench turns
 //! `input.jsonl` into scenario lines.
 
-use stencil_i18n::tr;
-
 use std::{
 	collections::{HashMap, VecDeque},
 	path::{Path, PathBuf},
@@ -24,6 +22,7 @@ use std::{
 
 use bytes::Bytes;
 use serde::Deserialize;
+use stencil_i18n::tr;
 
 use super::Tern;
 use crate::{

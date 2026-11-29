@@ -310,7 +310,9 @@ fn ask_daemon(app: &mut Tern, link: Link) {
 /// tray may ask, so the worker connects as one). Blocks.
 fn look_up(link: &Link) -> Found {
 	let Some(socket) = crate::daemon::socket_path() else {
-		return Found::Failed(tr!("stage.session_link.no_directory_for_the_daemon_s_socket").into_owned());
+		return Found::Failed(
+			tr!("stage.session_link.no_directory_for_the_daemon_s_socket").into_owned(),
+		);
 	};
 	let client = match Client::connect_as(&socket, ClientKind::Cli, "") {
 		Ok((client, _)) => client,
@@ -447,7 +449,11 @@ pub fn resume_confirmed(app: &mut Tern, host: HostId, file: &str) {
 	}
 	app.session
 		.new_tab_with(Launch { command: Some(line), ..Launch::default() });
-	stencil_kit::toast(&mut app.ui, &tr!("stage.session_link.resumed_the_session"), &tr!("stage.session_link.its_block_had_closed"));
+	stencil_kit::toast(
+		&mut app.ui,
+		&tr!("stage.session_link.resumed_the_session"),
+		&tr!("stage.session_link.its_block_had_closed"),
+	);
 	super::notices::bring_forward(app, None);
 }
 
@@ -461,11 +467,15 @@ fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, S
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, why);
 	};
 	if host == LOCAL && !Path::new(file).is_file() {
-		fail(app, &tr!("stage.session_link.the_session_is_gone"), &tr!(
-			"stage.session_link.is_no_longer_on",
-			file = stencil_i18n::Arg::display(&file),
-			on = AsRef::<str>::as_ref(&on),
-		));
+		fail(
+			app,
+			&tr!("stage.session_link.the_session_is_gone"),
+			&tr!(
+				"stage.session_link.is_no_longer_on",
+				file = stencil_i18n::Arg::display(&file),
+				on = AsRef::<str>::as_ref(&on),
+			),
+		);
 		return None;
 	}
 	let space = if hosts::host_of(app.session.space) == host {

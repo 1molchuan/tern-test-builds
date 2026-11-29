@@ -23,7 +23,10 @@ pub fn inflate_zlib(data: &[u8], expected: usize) -> Result<Vec<u8>, (Code, Stri
 			if out.len() != expected {
 				return Err((
 					Code::EInval,
-					stencil_i18n::tr!("graphics_media.image_data_size_post_inflation_does_not_match_expected_size").into_owned(),
+					stencil_i18n::tr!(
+						"graphics_media.image_data_size_post_inflation_does_not_match_expected_size"
+					)
+					.into_owned(),
 				));
 			}
 			Ok(out)
@@ -35,7 +38,13 @@ pub fn inflate_zlib(data: &[u8], expected: usize) -> Result<Vec<u8>, (Code, Stri
 				miniz_oxide::inflate::TINFLStatus::HasMoreOutput => "Z_BUF_ERROR",
 				_ => "Z_DATA_ERROR",
 			};
-			Err((Code::EInval, stencil_i18n::tr!("graphics_media.failed_to_inflate_image_data_with_error", name = name)))
+			Err((
+				Code::EInval,
+				stencil_i18n::tr!(
+					"graphics_media.failed_to_inflate_image_data_with_error",
+					name = name
+				),
+			))
 		},
 	}
 }
@@ -115,7 +124,10 @@ fn read_file(name: &str, offset: u32, size: u32, limit: usize) -> Result<Vec<u8>
 	let meta = std::fs::metadata(path).map_err(|e| open_error(&e))?;
 	if !meta.is_file() {
 		tracing::debug!(kind = "kitty_graphics", reason = "not a regular file", "image read denied");
-		return Err((Code::EPerm, stencil_i18n::tr!("graphics_media.permission_denied_to_read_image_file").into_owned()));
+		return Err((
+			Code::EPerm,
+			stencil_i18n::tr!("graphics_media.permission_denied_to_read_image_file").into_owned(),
+		));
 	}
 	if !readable_path(path) {
 		tracing::debug!(
@@ -123,7 +135,10 @@ fn read_file(name: &str, offset: u32, size: u32, limit: usize) -> Result<Vec<u8>
 			reason = "path outside allowed directories",
 			"image read denied"
 		);
-		return Err((Code::EPerm, stencil_i18n::tr!("graphics_media.permission_denied_to_read_image_file").into_owned()));
+		return Err((
+			Code::EPerm,
+			stencil_i18n::tr!("graphics_media.permission_denied_to_read_image_file").into_owned(),
+		));
 	}
 	let (start, count) = span(meta.len(), offset, size, limit)?;
 	let mut file = std::fs::File::open(path).map_err(|e| open_error(&e))?;
@@ -145,7 +160,10 @@ fn read_file(name: &str, offset: u32, size: u32, limit: usize) -> Result<Vec<u8>
 fn open_error(e: &std::io::Error) -> (Code, String) {
 	(
 		Code::EBadF,
-		stencil_i18n::tr!("graphics_media.failed_to_open_file_for_graphics_transmission_with_error", os_error_e = os_error(e)),
+		stencil_i18n::tr!(
+			"graphics_media.failed_to_open_file_for_graphics_transmission_with_error",
+			os_error_e = os_error(e)
+		),
 	)
 }
 
@@ -153,7 +171,10 @@ fn open_error(e: &std::io::Error) -> (Code, String) {
 fn read_error(e: &std::io::Error) -> (Code, String) {
 	(
 		Code::EBadF,
-		stencil_i18n::tr!("graphics_media.failed_to_read_file_for_graphics_transmission_with_error", os_error_e = os_error(e)),
+		stencil_i18n::tr!(
+			"graphics_media.failed_to_read_file_for_graphics_transmission_with_error",
+			os_error_e = os_error(e)
+		),
 	)
 }
 
@@ -255,7 +276,9 @@ fn mapped(
 	if count == 0 {
 		return Ok(Vec::new());
 	}
-	let len = usize::try_from(len).map_err(|_| read_error(&std::io::Error::other(stencil_i18n::tr!("graphics_media.too_large").into_owned())))?;
+	let len = usize::try_from(len).map_err(|_| {
+		read_error(&std::io::Error::other(stencil_i18n::tr!("graphics_media.too_large").into_owned()))
+	})?;
 	// `start + count` is at most `len`, which fits.
 	let start = start as usize;
 	let end = start + count;
@@ -283,7 +306,11 @@ fn read_shm(
 	_size: u32,
 	_limit: usize,
 ) -> Result<Vec<u8>, (Code, String)> {
-	Err((Code::ENotSup, stencil_i18n::tr!("graphics_media.posix_shared_memory_is_not_supported_on_this_platform").into_owned()))
+	Err((
+		Code::ENotSup,
+		stencil_i18n::tr!("graphics_media.posix_shared_memory_is_not_supported_on_this_platform")
+			.into_owned(),
+	))
 }
 
 /// Create a POSIX shared memory object holding `data`, for tests.

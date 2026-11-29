@@ -7,7 +7,6 @@
 //! clean tree shows a calm empty state. The composer sits under the lists
 //! ([`super::composer`]).
 
-use stencil_i18n::tr;
 use std::hash::{Hash, Hasher};
 
 use stencil_git::{
@@ -15,6 +14,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{Only, RepoSession},
 };
+use stencil_i18n::tr;
 use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ui};
@@ -254,7 +254,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 					tr!("git.changes_wip.stage_every_label_file", label = &label),
 				)
 			},
-			None => (Op::StageAll, tr!("git.changes_wip.stage_all").into_owned(), tr!("git.changes_wip.stage_every_change").into_owned()),
+			None => (
+				Op::StageAll,
+				tr!("git.changes_wip.stage_all").into_owned(),
+				tr!("git.changes_wip.stage_every_change").into_owned(),
+			),
 		};
 		ui!(&mut app.ui, r.tools =>
 			<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
@@ -297,7 +301,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 				tr!("git.changes_wip.unstage_every_label_file", label = &label),
 			)
 		},
-		None => (Op::UnstageAll, tr!("git.changes_wip.unstage_all").into_owned(), tr!("git.changes_wip.unstage_everything").into_owned()),
+		None => (
+			Op::UnstageAll,
+			tr!("git.changes_wip.unstage_all").into_owned(),
+			tr!("git.changes_wip.unstage_everything").into_owned(),
+		),
 	};
 	ui!(&mut app.ui, r.tools =>
 		<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {

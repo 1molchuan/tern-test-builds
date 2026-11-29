@@ -182,11 +182,13 @@ pub fn prepare(
 	let repo = Repo::open(root, git.clone()).map_err(|error| error.to_string())?;
 	let commit = repo
 		.git(&["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")])
-		.map_err(|error| stencil_i18n::tr!(
-			"daemon.cloud_discover.has_no_commit",
-			branch = stencil_i18n::Arg::display(&branch),
-			error = stencil_i18n::Arg::display(&error),
-		))?
+		.map_err(|error| {
+			stencil_i18n::tr!(
+				"daemon.cloud_discover.has_no_commit",
+				branch = stencil_i18n::Arg::display(&branch),
+				error = stencil_i18n::Arg::display(&error),
+			)
+		})?
 		.trim()
 		.to_owned();
 	let prompt = render(&project, dir, fix);

@@ -12,12 +12,12 @@
 //! A device the system removed or reset ([`stencil_window::Doc::gpu_lost`])
 //! draws nothing more: [`lost`] asks once per process whether to restart.
 
-use stencil_i18n::tr;
 use std::{
 	path::PathBuf,
 	sync::atomic::{AtomicBool, Ordering},
 };
 
+use stencil_i18n::tr;
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_ui::gfx::GpuInfo;
 use stencil_window::HungGpus;
@@ -106,7 +106,10 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 		title:    Some(tr!("stage.hangs.stopped_title").into_owned()),
 		message:  tr!("stage.hangs.stopped_message").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.hangs.restart_now").into_owned(), tr!("stage.hangs.later").into_owned()],
+		buttons:  vec![
+			tr!("stage.hangs.restart_now").into_owned(),
+			tr!("stage.hangs.later").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -131,7 +134,10 @@ pub fn lost(app: &mut Tern, info: &GpuInfo, reason: Option<&str>) {
 		title:    Some(tr!("stage.hangs.cannot_draw").into_owned()),
 		message:  tr!("stage.hangs.device_lost").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.hangs.restart_now").into_owned(), tr!("stage.hangs.later").into_owned()],
+		buttons:  vec![
+			tr!("stage.hangs.restart_now").into_owned(),
+			tr!("stage.hangs.later").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,

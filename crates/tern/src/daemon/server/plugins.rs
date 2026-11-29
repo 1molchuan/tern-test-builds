@@ -85,9 +85,8 @@ impl Daemon {
 				.plugin_locale
 				.clone()
 				.unwrap_or_else(stencil_i18n::active_locale);
-			self.hubs.plugins = Some(stencil_i18n::with_locale(locale, || {
-				Runtime::load(paths, switches, wake, clock)
-			}));
+			self.hubs.plugins =
+				Some(stencil_i18n::with_locale(locale, || Runtime::load(paths, switches, wake, clock)));
 		}
 		#[cfg(not(hosts))]
 		let _ = settings;
@@ -103,8 +102,7 @@ impl Daemon {
 				.clients
 				.get(&from)
 				.is_some_and(|c| c.conn.kind.is_window() && !c.key.closed);
-			if !window || !self.sets_looks(from) || self.hubs.plugin_locale.as_ref() == Some(&locale)
-			{
+			if !window || !self.sets_looks(from) || self.hubs.plugin_locale.as_ref() == Some(&locale) {
 				return;
 			}
 			if let Some(plugins) = &self.hubs.plugins {

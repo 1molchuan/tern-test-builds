@@ -293,7 +293,9 @@ fn call(
 		status => Err(GatewayError::Unavailable(stencil_i18n::tr!(
 			"cli.push_gateway.the_push_gateway_answered",
 			status = stencil_i18n::Arg::display(&status),
-			value_2 = stencil_i18n::Arg::display(&(code(&reply.body).map_or_default(|code| format!(" ({code})")))),
+			value_2 = stencil_i18n::Arg::display(
+				&(code(&reply.body).map_or_default(|code| format!(" ({code})")))
+			),
 		))),
 	}
 }
@@ -381,20 +383,24 @@ impl Transport for Http {
 				call.send(body)
 			},
 		};
-		let mut response = answer.map_err(|e| stencil_i18n::tr!(
-			"cli.push_gateway.could_not_reach_the_push_gateway",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		let mut response = answer.map_err(|e| {
+			stencil_i18n::tr!(
+				"cli.push_gateway.could_not_reach_the_push_gateway",
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 		let status = response.status().as_u16();
 		let body = response
 			.body_mut()
 			.with_config()
 			.limit(MAX_REPLY)
 			.read_to_vec()
-			.map_err(|e| stencil_i18n::tr!(
-				"cli.push_gateway.could_not_read_the_push_gateway_s",
-				e = stencil_i18n::Arg::display(&e),
-			))?;
+			.map_err(|e| {
+				stencil_i18n::tr!(
+					"cli.push_gateway.could_not_read_the_push_gateway_s",
+					e = stencil_i18n::Arg::display(&e),
+				)
+			})?;
 		Ok(Reply { status, body })
 	}
 }

@@ -13,13 +13,13 @@
 //! command that does it from the palette and the desktop's menus; a row that
 //! opens more UI closes the sheet first.
 
-use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	num::{NonZeroU16, NonZeroU32},
 	rc::Rc,
 };
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, Ui, ui};
 
@@ -44,7 +44,8 @@ pub fn open(app: &mut Tern) {
 	let Some(tab) = s.tab() else {
 		let name = s.current_space().name.clone();
 		phone_sheet::open(app, Spec::new(name).large_only(), |app, parts| {
-			let group = phone_sheet::group(&mut app.ui, parts.page, &tr!("phone.actions.this_session"));
+			let group =
+				phone_sheet::group(&mut app.ui, parts.page, &tr!("phone.actions.this_session"));
 			command_row(Command::NewTab).mount(&mut app.ui, group);
 		});
 		return;
@@ -117,7 +118,9 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 				.map(|(mark, n)| format!("{mark}{n}"))
 				.collect();
 			if counts.is_empty() {
-				g.branch.clone().unwrap_or_else(|| tr!("phone.actions.clean").into_owned())
+				g.branch
+					.clone()
+					.unwrap_or_else(|| tr!("phone.actions.clean").into_owned())
 			} else {
 				counts.join(" ")
 			}
@@ -368,7 +371,8 @@ fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>)
 	ui.add_class(row, "ps-colors");
 	let dots = ui!(ui, row => <span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>).root;
 	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
-		let (key, label) = color.map_or(("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
+		let (key, label) =
+			color.map_or(("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
 		let on = color == current;
 		let dot = ui!(ui, dots =>
 			<button class="ps-dot" class:on={on} type="button" data-tc={key} role="radio"
@@ -392,7 +396,9 @@ fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>)
 /// What a tab's limits read as in its row: `2 vCPU · 8 GB`, or Off.
 fn limits_text(limits: Limits) -> String {
 	let parts: Vec<String> = [
-		limits.cpus.map(|c| tr!("phone.actions.vcpu_count", count = c.get())),
+		limits
+			.cpus
+			.map(|c| tr!("phone.actions.vcpu_count", count = c.get())),
 		limits.memory_mib.map(|m| tabbar::memory_text(m.get())),
 	]
 	.into_iter()

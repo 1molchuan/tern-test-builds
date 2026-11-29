@@ -328,9 +328,10 @@ impl Control {
 			runtime.spawn(async move {
 				let _ = child.wait().await;
 			});
-			return Err(io::Error::other(stencil_i18n::tr!(
-				"daemon.tmux_control.tmux_control_client_without_pipes",
-			).into_owned()));
+			return Err(io::Error::other(
+				stencil_i18n::tr!("daemon.tmux_control.tmux_control_client_without_pipes",)
+					.into_owned(),
+			));
 		};
 		let (tx, rx) = flume::unbounded::<Vec<u8>>();
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));

@@ -129,6 +129,11 @@ fn reason(left: &VecDeque<String>) -> String {
 		.find(|line| !line.is_empty())
 		.map_or_else(
 			|| String::from(stencil_i18n::tr!("error.stopped")),
-			|line| stencil_i18n::tr!("error.stop_detail", error = line.strip_prefix("Error: ").unwrap_or(line)),
+			|line| {
+				stencil_i18n::tr!(
+					"error.stop_detail",
+					error = line.strip_prefix("Error: ").unwrap_or(line)
+				)
+			},
 		)
 }

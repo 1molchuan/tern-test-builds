@@ -83,9 +83,9 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_surface::{
 	Chat, ChatWidth, Env, Hosts, Intro, Output, Ran, RunId, Shell, View,

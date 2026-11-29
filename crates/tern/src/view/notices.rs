@@ -53,9 +53,9 @@
 //! this process posted a notification about and has not shown since
 //! ([`own`]).
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
+use stencil_i18n::tr;
 use stencil_system::{AppPhase, Notification, NotificationAction, NotificationChannel};
 
 use super::{Tern, inbox::Row};

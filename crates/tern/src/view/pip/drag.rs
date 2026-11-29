@@ -2,6 +2,7 @@
 //! dodging the caret while typing.
 
 use stencil_i18n::tr;
+
 use super::*;
 
 /// A press on `PiP` `id` (`head`: on its head strip): a glance card lifts
@@ -368,7 +369,10 @@ pub(super) fn set_armed(app: &mut Tern, armed: Option<(u64, Dir, f32)>) {
 		};
 		Some((z, label))
 	});
-	crate::view::panedrag::show_zone(app, zone.as_ref().map(|(rect, label)| (*rect, label.as_ref())));
+	crate::view::panedrag::show_zone(
+		app,
+		zone.as_ref().map(|(rect, label)| (*rect, label.as_ref())),
+	);
 }
 
 /// The press on `PiP` `id` ends: a click, or a throw that lands somewhere.

@@ -191,10 +191,13 @@ pub(super) fn serve() -> ExitCode {
 	match listen() {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			errln!("{}", stencil_i18n::tr!(
-				"cli.sandbox_helper.tern_sandbox_helper",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.sandbox_helper.tern_sandbox_helper",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 			ExitCode::FAILURE
 		},
 	}
@@ -225,10 +228,13 @@ fn listen() -> io::Result<()> {
 			},
 		);
 		if let Err(error) = served {
-			errln!("{}", stencil_i18n::tr!(
-				"cli.sandbox_helper.tern_sandbox_helper_can_t_serve_a",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.sandbox_helper.tern_sandbox_helper_can_t_serve_a",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 		}
 	}
 }
@@ -362,7 +368,8 @@ fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
 fn apply(request: Request, uid: libc::uid_t) -> Result<(), String> {
 	let (pid, start) = request.process();
 	owned(pid, start, uid)?;
-	let pid = libc::pid_t::try_from(pid).map_err(|_| stencil_i18n::tr!("cli.sandbox_helper.no_such_process").into_owned())?;
+	let pid = libc::pid_t::try_from(pid)
+		.map_err(|_| stencil_i18n::tr!("cli.sandbox_helper.no_such_process").into_owned())?;
 	let done = match request {
 		Request::Cpu { percent, .. } => {
 			let mut usage = CpuUsage {
@@ -420,15 +427,20 @@ fn apply(request: Request, uid: libc::uid_t) -> Result<(), String> {
 /// Checks that process `pid` is user `uid`'s own and started at `start`
 /// ([`super::macos::start`]); why not otherwise.
 fn owned(pid: u32, start: u64, uid: libc::uid_t) -> Result<(), String> {
-	let info = bsd_info(pid).ok_or_else(|| stencil_i18n::tr!("cli.sandbox_helper.no_such_process").into_owned())?;
+	let info = bsd_info(pid)
+		.ok_or_else(|| stencil_i18n::tr!("cli.sandbox_helper.no_such_process").into_owned())?;
 	if info.pbi_uid != uid || info.pbi_ruid != uid || info.pbi_svuid != uid {
 		return Err(stencil_i18n::tr!("cli.sandbox_helper.not_your_process").into_owned());
 	}
 	if info.pbi_flags & (SYSTEM | SUGID) != 0 {
-		return Err(stencil_i18n::tr!("cli.sandbox_helper.a_system_process_or_one_that_changed").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.sandbox_helper.a_system_process_or_one_that_changed").into_owned(),
+		);
 	}
 	if super::macos::start(&info) != start {
-		return Err(stencil_i18n::tr!("cli.sandbox_helper.another_process_has_that_id_now").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.sandbox_helper.another_process_has_that_id_now").into_owned(),
+		);
 	}
 	Ok(())
 }

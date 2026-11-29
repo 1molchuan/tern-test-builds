@@ -21,7 +21,9 @@ pub(super) fn resolve(app: &Tern, pane: Value) -> mlua::Result<Option<u64>> {
 			Ok(Some(app_id(id as i64)))
 		},
 		Value::String(spec) => Ok(resolve_spec(&app.session, &spec.to_str()?)),
-		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_read.pane_must_be_an_id_or_resolve").into_owned())),
+		_ => Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_read.pane_must_be_an_id_or_resolve").into_owned(),
+		)),
 	}
 }
 
@@ -103,7 +105,9 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 	methods.add_method("event", |_, cx, (spec, event): (Value, Table)| {
 		let event = json::to_json(&Value::Table(event))?;
 		let mut app = borrow(&cx.app)?;
-		let id = resolve(&app, spec)?.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_read.pane_not_found").into_owned()))?;
+		let id = resolve(&app, spec)?.ok_or_else(|| {
+			mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_read.pane_not_found").into_owned())
+		})?;
 		// A canvas has no program: its actions go to the owner's handlers,
 		// as a click's do, once this call has returned.
 		if app
@@ -126,7 +130,11 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 			.session
 			.pane_mut(id)
 			.and_then(|pane| pane.term.as_mut())
-			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_read.no_program_runs_in_that_pane").into_owned()))?;
+			.ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_read.no_program_runs_in_that_pane").into_owned(),
+				)
+			})?;
 		term.respond(|screen| screen.surface_event(&event));
 		Ok(())
 	});

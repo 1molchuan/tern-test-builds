@@ -8,8 +8,8 @@
 //! the grid's look and the next serial background, Reset (after a
 //! confirmation) empties the list. Nothing changes until Save.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::format::{self, Align, CondFormat};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
 	SelectOption, Side, form,
@@ -72,27 +72,35 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.and_then(|s| s.cond_formats.get(&col).cloned())
 		.unwrap_or_default();
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_condformats.conditional_formats_for_name", name = stencil_i18n::Arg::display(&(name))))
-		.subtitle(tr!("sqlite.browse_condformats.value_first_matching_format_wins", value = stencil_i18n::Arg::display(&(table.name))))
-		.icon(stencil_tern_icons::Icon::Palette)
-		.size(DialogSize::Lg)
-		.primary(tr!("sqlite.browse_condformats.save"), move |app: &mut Tern| save(app, id))
-		.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |app: &mut Tern| add(app, id))
-		.button_titled(
-			tr!("sqlite.browse_condformats.reset"),
-			tr!("sqlite.browse_condformats.remove_every_format_of_this_column"),
-			Side::Lead,
-			move |app: &mut Tern| {
-				ask_reset(app, id);
-			},
-		)
-		.cancel(tr!("sqlite.browse_condformats.cancel"))
-		.on_close(move |app: &mut Tern| {
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.browse.columns.condfmt = None;
-			}
-		})
-		.open(&mut app.ui, root);
+	let dialog = Dialog::<Tern>::new(tr!(
+		"sqlite.browse_condformats.conditional_formats_for_name",
+		name = stencil_i18n::Arg::display(&(name))
+	))
+	.subtitle(tr!(
+		"sqlite.browse_condformats.value_first_matching_format_wins",
+		value = stencil_i18n::Arg::display(&(table.name))
+	))
+	.icon(stencil_tern_icons::Icon::Palette)
+	.size(DialogSize::Lg)
+	.primary(tr!("sqlite.browse_condformats.save"), move |app: &mut Tern| save(app, id))
+	.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |app: &mut Tern| {
+		add(app, id)
+	})
+	.button_titled(
+		tr!("sqlite.browse_condformats.reset"),
+		tr!("sqlite.browse_condformats.remove_every_format_of_this_column"),
+		Side::Lead,
+		move |app: &mut Tern| {
+			ask_reset(app, id);
+		},
+	)
+	.cancel(tr!("sqlite.browse_condformats.cancel"))
+	.on_close(move |app: &mut Tern| {
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.browse.columns.condfmt = None;
+		}
+	})
+	.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let list = ui!(ui, dialog.body => <div class="sq-cf-list" role="list" aria-label={tr!("sqlite.browse_condformats.conditional_formats")}/>).root;
 	form::help(
@@ -411,29 +419,27 @@ fn ask_reset(app: &mut Tern, id: u64) {
 	{
 		return;
 	}
-	let confirm = Dialog::<Tern>::new(tr!("sqlite.browse_condformats.clear_all_conditional_formats_of_this_column"))
-		.size(DialogSize::Sm)
-		.danger(true)
-		.primary(tr!("sqlite.browse_condformats.clear_all"), move |app: &mut Tern| {
-			let mut handle = None;
-			edit(app, id, |e| {
-				e.formats.clear();
-				handle = e.confirm.take();
-			});
-			if let Some(h) = handle {
-				h.close(&mut app.ui);
-			}
-			render(app, id);
-		})
-		.on_close(move |app: &mut Tern| edit(app, id, |e| e.confirm = None))
-		.body(|ui, body| {
-			form::help(
-				ui,
-				body,
-				&tr!("sqlite.browse_condformats.every_format_in_the_list_goes_nothing"),
-			);
-		})
-		.open(&mut app.ui, root);
+	let confirm = Dialog::<Tern>::new(tr!(
+		"sqlite.browse_condformats.clear_all_conditional_formats_of_this_column"
+	))
+	.size(DialogSize::Sm)
+	.danger(true)
+	.primary(tr!("sqlite.browse_condformats.clear_all"), move |app: &mut Tern| {
+		let mut handle = None;
+		edit(app, id, |e| {
+			e.formats.clear();
+			handle = e.confirm.take();
+		});
+		if let Some(h) = handle {
+			h.close(&mut app.ui);
+		}
+		render(app, id);
+	})
+	.on_close(move |app: &mut Tern| edit(app, id, |e| e.confirm = None))
+	.body(|ui, body| {
+		form::help(ui, body, &tr!("sqlite.browse_condformats.every_format_in_the_list_goes_nothing"));
+	})
+	.open(&mut app.ui, root);
 	edit(app, id, |e| e.confirm = Some(confirm));
 }
 

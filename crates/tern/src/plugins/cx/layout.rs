@@ -125,10 +125,12 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		if !reveal {
 			shown.restore(&mut app.session);
 		}
-		let error = (!missing.is_empty()).then(|| stencil_i18n::tr!(
-			"cli.plugins_cx_layout.could_not_start",
-			value_1 = stencil_i18n::Arg::display(&(missing.join(", "))),
-		));
+		let error = (!missing.is_empty()).then(|| {
+			stencil_i18n::tr!(
+				"cli.plugins_cx_layout.could_not_start",
+				value_1 = stencil_i18n::Arg::display(&(missing.join(", "))),
+			)
+		});
 		Ok((tab.map(lua_id), error))
 	});
 }

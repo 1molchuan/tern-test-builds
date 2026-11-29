@@ -608,7 +608,10 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		),
 	};
 	if id == TaskId(0) {
-		return Err(stencil_i18n::tr!("files_carly.carly_tasks.id_heartbeat_is_edited_in_settings").into_owned());
+		return Err(
+			stencil_i18n::tr!("files_carly.carly_tasks.id_heartbeat_is_edited_in_settings")
+				.into_owned(),
+		);
 	}
 	let boolean = |key: &str, default: bool| -> Result<bool, String> {
 		object.get(key).map_or(Ok(default), |v| {

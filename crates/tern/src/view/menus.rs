@@ -399,7 +399,12 @@ pub(super) fn keycaps(command: Command) -> Fragment<Tern> {
 /// menu row's trailing slot, drawn as [`keycaps`] draws a command's; nothing
 /// when empty.
 pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> Fragment<Tern> {
-	chord_fragment(caps.iter().map(|cap| Cow::Owned(cap.as_ref().to_owned())).collect())
+	chord_fragment(
+		caps
+			.iter()
+			.map(|cap| Cow::Owned(cap.as_ref().to_owned()))
+			.collect(),
+	)
 }
 
 /// Paints already-owned or static keycaps in a menu row.
@@ -515,11 +520,26 @@ pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		items.push(row(&stencil_i18n::tr!("core.menus.cut"), Icon::Scissors, "cmd+x", E::Cut));
 	}
 	if applies(E::Copy) {
-		items.push(row(&stencil_i18n::tr!("core.menus.copy"), Command::Copy.icon(), "cmd+c", E::Copy));
+		items.push(row(
+			&stencil_i18n::tr!("core.menus.copy"),
+			Command::Copy.icon(),
+			"cmd+c",
+			E::Copy,
+		));
 	}
-	items.push(row(&stencil_i18n::tr!("core.menus.paste"), Command::Paste.icon(), "cmd+v", E::Paste));
+	items.push(row(
+		&stencil_i18n::tr!("core.menus.paste"),
+		Command::Paste.icon(),
+		"cmd+v",
+		E::Paste,
+	));
 	if applies(E::SelectAll) {
-		items.push(row(&stencil_i18n::tr!("core.menus.select_all"), Icon::Selection, "cmd+a", E::SelectAll));
+		items.push(row(
+			&stencil_i18n::tr!("core.menus.select_all"),
+			Icon::Selection,
+			"cmd+a",
+			E::SelectAll,
+		));
 	}
 	let menu = open(app, x, y, None, items);
 	at_pointer(app, menu, None);
@@ -670,26 +690,30 @@ fn open_pane_menu(
 			items.push(copy_item(&stencil_i18n::tr!("core.menus.copy"), block.markdown));
 		}
 		if let Some(table) = block.table {
-			items.push(MenuItem::new(stencil_i18n::tr!("core.menus.copy_table")).lead(Icon::Copy).on_click(
-				move |app: &mut Tern| {
-					app.system.set_clipboard(stencil_window::ClipboardData {
-						text: Some(table.text.clone()),
-						html: Some(table.html.clone()),
-						..stencil_window::ClipboardData::default()
-					});
-				},
-			));
+			items.push(
+				MenuItem::new(stencil_i18n::tr!("core.menus.copy_table"))
+					.lead(Icon::Copy)
+					.on_click(move |app: &mut Tern| {
+						app.system.set_clipboard(stencil_window::ClipboardData {
+							text: Some(table.text.clone()),
+							html: Some(table.html.clone()),
+							..stencil_window::ClipboardData::default()
+						});
+					}),
+			);
 		}
 		if let Some(tex) = block.tex {
 			items.push(copy_item(&stencil_i18n::tr!("core.menus.copy_tex"), tex));
 		}
 		if let Some(diagram) = block.diagram {
 			let source = diagram.clone();
-			items.push(MenuItem::new(stencil_i18n::tr!("core.menus.copy_image")).lead(Icon::Image).on_click(
-				move |app: &mut Tern| {
-					stencil_editor::media::copy_diagram(app, id, &source);
-				},
-			));
+			items.push(
+				MenuItem::new(stencil_i18n::tr!("core.menus.copy_image"))
+					.lead(Icon::Image)
+					.on_click(move |app: &mut Tern| {
+						stencil_editor::media::copy_diagram(app, id, &source);
+					}),
+			);
 			items.push(copy_item(&stencil_i18n::tr!("core.menus.copy_mermaid_source"), diagram));
 		}
 		if let Some((source, palette)) = block.figure {
@@ -856,9 +880,15 @@ pub(super) fn link_items(
 			.map(|((written, ..), (path, ..))| (written, path)),
 	};
 	let copy = if let Some((written, path)) = path {
-		items.push(open_item(stencil_i18n::tr!("core.menus.open_file"), Icon::File, &url, hyperlink, move |app, url| {
-			app.open_url(id, &url, Modifiers::default());
-		}));
+		items.push(open_item(
+			stencil_i18n::tr!("core.menus.open_file"),
+			Icon::File,
+			&url,
+			hyperlink,
+			move |app, url| {
+				app.open_url(id, &url, Modifiers::default());
+			},
+		));
 		if crate::session::hosts::on_this_machine(host) {
 			let shown = path.clone();
 			items.push(open_item(
@@ -878,24 +908,41 @@ pub(super) fn link_items(
 		}
 		copy_item(&stencil_i18n::tr!("core.menus.copy_path"), written)
 	} else if browser::is_web(&url) {
-		let outside =
-			open_item(stencil_i18n::tr!("core.menus.open_link_in_browser"), Icon::Open, &url, hyperlink, move |app, url| {
+		let outside = open_item(
+			stencil_i18n::tr!("core.menus.open_link_in_browser"),
+			Icon::Open,
+			&url,
+			hyperlink,
+			move |app, url| {
 				if !super::routed_link(app, id, &url, Modifiers::default()) {
 					app.system.open_url(url);
 				}
-			});
-		let inside = open_item(stencil_i18n::tr!("core.menus.open_link_in_tern"), Icon::Globe, &url, hyperlink, |app, url| {
-			browser::open(app, &url);
-		});
+			},
+		);
+		let inside = open_item(
+			stencil_i18n::tr!("core.menus.open_link_in_tern"),
+			Icon::Globe,
+			&url,
+			hyperlink,
+			|app, url| {
+				browser::open(app, &url);
+			},
+		);
 		match target {
 			LinkTarget::Tern => items.extend([inside, outside]),
 			LinkTarget::Browser => items.extend([outside, inside]),
 		}
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
 	} else {
-		items.push(open_item(stencil_i18n::tr!("core.menus.open_link"), Icon::Open, &url, hyperlink, move |app, url| {
-			app.open_url(id, &url, Modifiers::default());
-		}));
+		items.push(open_item(
+			stencil_i18n::tr!("core.menus.open_link"),
+			Icon::Open,
+			&url,
+			hyperlink,
+			move |app, url| {
+				app.open_url(id, &url, Modifiers::default());
+			},
+		));
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
 	};
 	items.push(copy);
@@ -959,7 +1006,10 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	if Command::CopySessionLink.available(app) {
 		items.push(item(Command::CopySessionLink));
 	}
-	items.extend([MenuItem::row(stencil_i18n::tr!("core.menus.color"), swatches).lead(Icon::Palette), MenuItem::separator()]);
+	items.extend([
+		MenuItem::row(stencil_i18n::tr!("core.menus.color"), swatches).lead(Icon::Palette),
+		MenuItem::separator(),
+	]);
 	items.extend(limit_rows(app, id));
 	#[cfg(cloud)]
 	let (send, tiles) = send_row(app, limits);
@@ -1055,7 +1105,9 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	if local && why.is_none() && crate::limits::helper_held_back() {
 		rows.push(
 			MenuItem::new(stencil_i18n::tr!("core.menus.allow_the_limits_helper_in_login_items"))
-				.detail(stencil_i18n::tr!("core.menus.the_kernel_then_holds_limits_without_it_tern_pauses"))
+				.detail(stencil_i18n::tr!(
+					"core.menus.the_kernel_then_holds_limits_without_it_tern_pauses"
+				))
 				.on_click(|_| crate::limits::allow_helper()),
 		);
 	}
@@ -1115,9 +1167,15 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 #[cfg(cloud)]
 fn size_name(size: MachineSize) -> std::borrow::Cow<'static, str> {
 	match size {
-		MachineSize::Small => {stencil_i18n::tr!("core.menus.small")},
-		MachineSize::Default => {stencil_i18n::tr!("core.menus.default")},
-		MachineSize::Large => {stencil_i18n::tr!("core.menus.large")},
+		MachineSize::Small => {
+			stencil_i18n::tr!("core.menus.small")
+		},
+		MachineSize::Default => {
+			stencil_i18n::tr!("core.menus.default")
+		},
+		MachineSize::Large => {
+			stencil_i18n::tr!("core.menus.large")
+		},
 	}
 }
 
@@ -1126,11 +1184,20 @@ fn size_name(size: MachineSize) -> std::borrow::Cow<'static, str> {
 #[cfg(cloud)]
 fn mark(ui: &mut Ui<Tern>, tile: NodeId, size: MachineSize, rec: bool) {
 	ui.toggle_class(tile, "rec", rec);
-	let cue = if rec { stencil_i18n::tr!("core.menus.recommended") } else { "".into() };
+	let cue = if rec {
+		stencil_i18n::tr!("core.menus.recommended")
+	} else {
+		"".into()
+	};
 	ui.set_attr(
 		tile,
 		"aria-label",
-		stencil_i18n::tr!("core.menus.send_to_cloud_on_a_value1_machine_value2_cue", value1 = stencil_i18n::Arg::display(&(size_name(size))), value2 = stencil_i18n::Arg::from(size.localized_label()), cue = cue.as_ref()),
+		stencil_i18n::tr!(
+			"core.menus.send_to_cloud_on_a_value1_machine_value2_cue",
+			value1 = stencil_i18n::Arg::display(&(size_name(size))),
+			value2 = stencil_i18n::Arg::from(size.localized_label()),
+			cue = cue.as_ref()
+		),
 	);
 }
 
@@ -1262,7 +1329,8 @@ pub fn overview_tab(app: &mut Tern, id: u64, anchor: NodeId, x: f32, y: f32) {
 		MenuItem::new(stencil_i18n::tr!("core.menus.rename_tab"))
 			.lead(Icon::Pen)
 			.on_click(move |app: &mut Tern| rename_tab(app, id, anchor)),
-		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations).disabled(no_destination),
+		MenuItem::submenu(stencil_i18n::tr!("core.menus.move_tab_to_session"), destinations)
+			.disabled(no_destination),
 		MenuItem::separator(),
 	];
 	items.extend(limit_rows(app, id));
@@ -1326,7 +1394,13 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 		return;
 	};
 	let current = app.session.tab_title(tab);
-	open_rename(app, &stencil_i18n::tr!("core.menus.rename_tab_2"), &current, &stencil_i18n::tr!("core.menus.empty_follows_the_pane"), anchor);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("core.menus.rename_tab_2"),
+		&current,
+		&stencil_i18n::tr!("core.menus.empty_follows_the_pane"),
+		anchor,
+	);
 	app.menus.target = Renaming::Tab(id);
 }
 
@@ -1338,7 +1412,13 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 	let Some(current) = app.session.space_of(id).map(|s| s.name.clone()) else {
 		return;
 	};
-	open_rename(app, &stencil_i18n::tr!("core.menus.rename_session"), &current, &stencil_i18n::tr!("core.menus.empty_keeps_the_name"), anchor);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("core.menus.rename_session"),
+		&current,
+		&stencil_i18n::tr!("core.menus.empty_keeps_the_name"),
+		anchor,
+	);
 	app.menus.target = Renaming::Session(id);
 }
 
@@ -1353,7 +1433,13 @@ pub fn rename_host(
 	current: &str,
 ) {
 	close(app);
-	open_rename(app, &stencil_i18n::tr!("core.menus.rename_host"), current, &stencil_i18n::tr!("core.menus.empty_shows_the_host_name"), anchor);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("core.menus.rename_host"),
+		current,
+		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
+		anchor,
+	);
 	app.menus.target = Renaming::Host(id);
 }
 
@@ -1367,7 +1453,13 @@ pub fn rename_saved_host(
 	current: &str,
 ) {
 	close(app);
-	open_rename(app, &stencil_i18n::tr!("core.menus.rename_host"), current, &stencil_i18n::tr!("core.menus.empty_shows_the_host_name"), anchor);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("core.menus.rename_host"),
+		current,
+		&stencil_i18n::tr!("core.menus.empty_shows_the_host_name"),
+		anchor,
+	);
 	app.menus.target = Renaming::Saved(spec);
 }
 
@@ -1375,7 +1467,13 @@ pub fn rename_saved_host(
 /// website data profile, which browser block `id` moves to.
 pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 	close(app);
-	open_rename(app, &stencil_i18n::tr!("core.menus.new_profile"), "", &stencil_i18n::tr!("core.menus.empty_cancels"), anchor);
+	open_rename(
+		app,
+		&stencil_i18n::tr!("core.menus.new_profile"),
+		"",
+		&stencil_i18n::tr!("core.menus.empty_cancels"),
+		anchor,
+	);
 	app.menus.target = Renaming::Profile(id);
 }
 

@@ -99,7 +99,10 @@ pub fn ask(app: &mut Tern) {
 		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
 		message:  tr!("stage.daemon.replace_the_session_daemon_from_an_older").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.daemon.replace").into_owned(), tr!("stage.daemon.keep").into_owned()],
+		buttons:  vec![
+			tr!("stage.daemon.replace").into_owned(),
+			tr!("stage.daemon.keep").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -272,7 +275,10 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
 		message:  tr!("stage.daemon.restart_the_session_daemon_to_finish_updating").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.later").into_owned()],
+		buttons:  vec![
+			tr!("stage.daemon.restart").into_owned(),
+			tr!("stage.daemon.later").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -295,17 +301,17 @@ fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 			"It couldn't switch to this build and keep them ({why}), so it kept running as it was. \
 			 {ends}"
 		),
-		None => tr!(
-			"stage.daemon.it_can_t_switch_to_this_build",
-			ENDS = ends,
-		),
+		None => tr!("stage.daemon.it_can_t_switch_to_this_build", ENDS = ends,),
 	};
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
 		message:  tr!("stage.daemon.restart_the_session_daemon_and_end_its").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.cancel").into_owned()],
+		buttons:  vec![
+			tr!("stage.daemon.restart").into_owned(),
+			tr!("stage.daemon.cancel").into_owned(),
+		],
 		// Cancel: the Return that chose the restart can't also end them.
 		default:  1,
 		cancel:   Some(1),
@@ -497,7 +503,10 @@ fn renew_ending(app: &mut Tern, kept: Option<&str>) {
 		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
 		message:  tr!("stage.daemon.restart_the_session_daemon_and_end_its").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.cancel").into_owned()],
+		buttons:  vec![
+			tr!("stage.daemon.restart").into_owned(),
+			tr!("stage.daemon.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,

@@ -17,7 +17,6 @@
 //! `Result: 3 rows returned in 12ms` / `At line 1:` / the statement); the
 //! user's SQL log gets the run as one entry once it ends.
 
-use stencil_i18n::tr;
 use std::time::Duration;
 
 use stencil_code::Diagnostic;
@@ -26,6 +25,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Paused, Reply, Ticket},
 	run::{self, Outcome, Scope, Statement, Step},
 };
+use stencil_i18n::tr;
 use stencil_system::{MessageBox, MessageKind};
 
 use super::{Asked, results};
@@ -107,9 +107,13 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 			MessageBox {
 				kind:     MessageKind::Warning,
 				title:    Some(tr!("sqlite.execute_run.already_executing").into_owned()),
-				message:  tr!("sqlite.execute_run.you_are_already_executing_sql_statements_do").into_owned(),
+				message:  tr!("sqlite.execute_run.you_are_already_executing_sql_statements_do")
+					.into_owned(),
 				detail:   None,
-				buttons:  vec![tr!("sqlite.execute_run.stop_and_execute").into_owned(), tr!("sqlite.execute_run.cancel").into_owned()],
+				buttons:  vec![
+					tr!("sqlite.execute_run.stop_and_execute").into_owned(),
+					tr!("sqlite.execute_run.cancel").into_owned(),
+				],
 				default:  1,
 				cancel:   Some(1),
 				checkbox: None,
@@ -143,7 +147,8 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	let _ = error_indicators;
 	tab.message = results::Message::default();
 	tab.results.clear();
-	tab.doc.meta.read_only = Some(tr!("sqlite.execute_run.statements_are_executing_in_this_tab").into_owned());
+	tab.doc.meta.read_only =
+		Some(tr!("sqlite.execute_run.statements_are_executing_in_this_tab").into_owned());
 	x.res.shown = None;
 	let header = scope.header(&tab.title);
 	let key = tab.key;
@@ -276,7 +281,10 @@ fn apply(app: &mut Tern, id: u64, paused: Paused) {
 			tracing::warn!(block = id, error = %message, "sql run step failed");
 			if let Some(i) = view.execute.index(tab) {
 				view.execute.tabs[i].message = results::Message {
-					text:  tr!("sqlite.execute_run.execution_finished_with_errors_message", message = stencil_i18n::Arg::display(&(message))),
+					text:  tr!(
+						"sqlite.execute_run.execution_finished_with_errors_message",
+						message = stencil_i18n::Arg::display(&(message))
+					),
 					error: true,
 				};
 			}
@@ -292,9 +300,13 @@ fn apply(app: &mut Tern, id: u64, paused: Paused) {
 				MessageBox {
 					kind:     MessageKind::Question,
 					title:    Some(tr!("sqlite.execute_run.commit_changes").into_owned()),
-					message:  tr!("sqlite.execute_run.setting_pragma_values_or_vacuuming_will_commit").into_owned(),
+					message:  tr!("sqlite.execute_run.setting_pragma_values_or_vacuuming_will_commit")
+						.into_owned(),
 					detail:   None,
-					buttons:  vec![tr!("sqlite.execute_run.yes").into_owned(), tr!("sqlite.execute_run.no").into_owned()],
+					buttons:  vec![
+						tr!("sqlite.execute_run.yes").into_owned(),
+						tr!("sqlite.execute_run.no").into_owned(),
+					],
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,

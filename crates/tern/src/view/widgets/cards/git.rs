@@ -27,10 +27,10 @@
 //! result wakes the window ([`super::super::feeds::Feeds::wake`]) and the
 //! next [`Card::read`] takes it.
 
-use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, Ui, ui};
 
@@ -634,7 +634,10 @@ fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
 		);
 		return;
 	}
-	for (n, what, push) in [(v.ahead, tr!("widgets.cards_git.to_push"), true), (v.behind, tr!("widgets.cards_git.to_pull"), false)] {
+	for (n, what, push) in [
+		(v.ahead, tr!("widgets.cards_git.to_push"), true),
+		(v.behind, tr!("widgets.cards_git.to_pull"), false),
+	] {
 		if n == 0 {
 			continue;
 		}

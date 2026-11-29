@@ -24,13 +24,13 @@
 //! command mode) takes a Replace back, and a Replace all, however many
 //! cells it changed, in one step. Output matches are found, never replaced.
 
-use stencil_i18n::tr;
 use std::ops::Range;
 
 use stencil_code::find::{
 	FindBar, FindDirection, FindOption, FindSkin, FindTarget, ReplaceScope, thousands,
 };
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{

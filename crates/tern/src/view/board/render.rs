@@ -7,10 +7,10 @@
 //! syncs, so a moved card is the same node re-inserted, and [`glide`] glides
 //! it (and the cards making room) from where it was.
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_board::{Board, Card, CardId, Date, LaneId, Span};
+use stencil_i18n::tr;
 use stencil_kit::{
 	FieldHandle, SearchField, Segmented, SegmentedHandle, SubmitPolicy, TextArea, motion,
 };
@@ -692,7 +692,11 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		ui.toggle_class(nodes.root, "folded", view.folded.contains(&lane.id));
 		ui.toggle_class(nodes.root, "cur", view.cursor.is_none() && view.lane == l);
 		ui.toggle_class(nodes.root, "vacant", shown.is_empty());
-		ui.set_attr(nodes.root, "aria-label", tr!("blocks.board.title_count_cards", title = &title, count = shown.len()));
+		ui.set_attr(
+			nodes.root,
+			"aria-label",
+			tr!("blocks.board.title_count_cards", title = &title, count = shown.len()),
+		);
 		let mut kids = Vec::with_capacity(shown.len() + 1);
 		for &card in shown {
 			let Some(c) = lane.cards.iter().find(|c| c.id == card) else {
@@ -822,7 +826,11 @@ fn fill_card(ui: &mut Ui<Tern>, nodes: &mut CardNodes, card: &Card, today: Date)
 			&tr!("blocks.board.done_all", done = done, all = all),
 		);
 		ui.toggle_class(chip, "all", done == all);
-		ui.set_attr(chip, "title", tr!("blocks.board.done_of_all_subtasks_done", done = done, all = all));
+		ui.set_attr(
+			chip,
+			"title",
+			tr!("blocks.board.done_of_all_subtasks_done", done = done, all = all),
+		);
 	}
 	if key.notes {
 		let chip = chip(ui, nodes.meta, "bd-notes", Some(stencil_tern_icons::Icon::Note), "");
@@ -900,7 +908,11 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 		ui.toggle_class(node, "late", days < 0);
 		ui.toggle_class(node, "today", days == 0);
 		ui.toggle_class(node, "soon", (1..=2).contains(&days));
-		ui.set_attr(node, "title", tr!("blocks.board.due_due", due = stencil_i18n::Arg::display(&due)));
+		ui.set_attr(
+			node,
+			"title",
+			tr!("blocks.board.due_due", due = stencil_i18n::Arg::display(&due)),
+		);
 	}
 }
 

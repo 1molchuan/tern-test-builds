@@ -309,7 +309,10 @@ impl super::Session {
 		let noted = !notes.is_empty();
 		for note in notes {
 			if let Some((place, commit)) = note.commit {
-				self.out.commit_toasts.push((self.out.toasts.len(), place, commit));
+				self
+					.out
+					.commit_toasts
+					.push((self.out.toasts.len(), place, commit));
 			}
 			self.out.toasts.push(super::Toast {
 				level: match note.level {

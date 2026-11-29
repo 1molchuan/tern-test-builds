@@ -52,9 +52,8 @@ use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, gfx::Size, ui};
 use super::Tern;
 use crate::{
 	settings::{
-		Settings,
+		Settings, localized_prompt_style_label,
 		prompt::{Part, Pick, with},
-		localized_prompt_style_label,
 	},
 	view::zoom,
 };
@@ -480,7 +479,10 @@ fn refresh(app: &mut Tern) {
 	if let Some(state) = picker.state {
 		ui.clear_children(state);
 		if custom && !imported {
-			let reset = stencil_i18n::tr!("prefs.prompt.reset_to_label", label = stencil_i18n::Arg::display(&(label)));
+			let reset = stencil_i18n::tr!(
+				"prefs.prompt.reset_to_label",
+				label = stencil_i18n::Arg::display(&(label))
+			);
 			ui!(ui, state =>
 				<span class="cap">{stencil_i18n::tr!("prefs.prompt.your_parts_over_label", label = stencil_i18n::Arg::display(&(label)))}</span>
 			);

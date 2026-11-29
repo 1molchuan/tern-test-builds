@@ -451,7 +451,10 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let mut lists = [None; 2];
 	let mut counts = [None; 2];
 	for each in Side::BOTH {
-		let label = stencil_i18n::tr!("prefs.segments.side_segments", side = stencil_i18n::Arg::display(&(each.label())));
+		let label = stencil_i18n::tr!(
+			"prefs.segments.side_segments",
+			side = stencil_i18n::Arg::display(&(each.label()))
+		);
 		let c = ui!(ui, r.cols =>
 			<div class="tn-sd-side" data-side={each.key()}>
 				<div class="tn-sd-sh"><span>{each.label()}</span><span ref=n class="n"/></div>
@@ -696,7 +699,14 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 		let names = side.of(&layout);
 		ui.set_text(count, names.len().format_into(&mut std::fmt::NumBuffer::new()));
 		if let Some(tab) = tabs[side.index()] {
-			ui.set_text(tab, &stencil_i18n::tr!("prefs.segments.side_side_count", side = stencil_i18n::Arg::display(&(side.label())), count = stencil_i18n::Arg::display(&(names.len()))));
+			ui.set_text(
+				tab,
+				&stencil_i18n::tr!(
+					"prefs.segments.side_side_count",
+					side = stencil_i18n::Arg::display(&(side.label())),
+					count = stencil_i18n::Arg::display(&(names.len()))
+				),
+			);
 		}
 		ui.clear_children(list);
 		for (at, name) in names.iter().enumerate() {
@@ -708,7 +718,10 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 			}
 		}
 		if names.is_empty() {
-			let none = stencil_i18n::tr!("prefs.segments.nothing_on_the_side", side = stencil_i18n::Arg::display(&(side.label().to_lowercase())));
+			let none = stencil_i18n::tr!(
+				"prefs.segments.nothing_on_the_side",
+				side = stencil_i18n::Arg::display(&(side.label().to_lowercase()))
+			);
 			ui!(ui, list => <div class="tn-sd-none" aria-hidden="true">{none}</div>);
 		}
 		focus::rove(ui, list);
@@ -743,7 +756,10 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 				<span class="cap">{stencil_i18n::tr!("prefs.segments.your_p10k_config_picks_its_own_segments")}</span>
 			);
 		} else if custom {
-			let reset = stencil_i18n::tr!("prefs.segments.reset_to_label_s_segments", label = stencil_i18n::Arg::display(&(label)));
+			let reset = stencil_i18n::tr!(
+				"prefs.segments.reset_to_label_s_segments",
+				label = stencil_i18n::Arg::display(&(label))
+			);
 			ui!(ui, foot =>
 				<button class="btn sm" title={reset.clone()} on:click={|app: &mut Tern, _| reset_layout(app)}>
 					<i:undo/>{reset}
@@ -773,7 +789,10 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 /// Mounts the item for segment `name` at index `at` of `side`'s `list`.
 fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
 	let (title, about, family) = describe(name);
-	let remove_label = stencil_i18n::tr!("prefs.segments.remove_title", title = stencil_i18n::Arg::display(&(title)));
+	let remove_label = stencil_i18n::tr!(
+		"prefs.segments.remove_title",
+		title = stencil_i18n::Arg::display(&(title))
+	);
 	let other = format!("{}  ⌥{}", side.other().label(), if side == Side::Left { "→" } else { "←" });
 	let r = ui!(ui, list =>
 		<div class="tn-sd-it" role="option" aria-selected="false" tabindex="-1"

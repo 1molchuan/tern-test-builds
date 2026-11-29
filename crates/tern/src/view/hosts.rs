@@ -412,13 +412,9 @@ pub fn sync(app: &mut Tern) {
 		let ui = &mut app.ui;
 		ui.set_attr(button, "hidden", next.0.is_none());
 		ui.set_attr(button, "title", title);
-		let label = next
-			.0
-			.as_ref()
-			.map_or_default(|(name, _)| tr!(
-				"stage.hosts.host_named",
-				name = AsRef::<str>::as_ref(&name),
-			));
+		let label = next.0.as_ref().map_or_default(|(name, _)| {
+			tr!("stage.hosts.host_named", name = AsRef::<str>::as_ref(&name),)
+		});
 		ui.set_attr(button, "aria-label", label);
 		if let Some((name, state)) = &next.0 {
 			set_dot(ui, dot, state);
@@ -635,14 +631,22 @@ fn render_account(ui: &mut stencil_ui::Ui<Tern>, picture: &Picture, card: NodeId
 		close_popover(app);
 		app.system.open_url(url.clone());
 	});
-	ui.set_attr(go, "title", tr!(
-		"stage.hosts.opens_your_account_on",
-		host = AsRef::<str>::as_ref(&host),
-	));
-	action(ui, r.acts, Icon::Sliders, &tr!("stage.hosts.settings"), &Command::Preferences.keys(), |app| {
-		close_popover(app);
-		Command::Preferences.run(app);
-	});
+	ui.set_attr(
+		go,
+		"title",
+		tr!("stage.hosts.opens_your_account_on", host = AsRef::<str>::as_ref(&host),),
+	);
+	action(
+		ui,
+		r.acts,
+		Icon::Sliders,
+		&tr!("stage.hosts.settings"),
+		&Command::Preferences.keys(),
+		|app| {
+			close_popover(app);
+			Command::Preferences.run(app);
+		},
+	);
 	let out = action(ui, r.acts, Icon::LogOut, &tr!("stage.hosts.sign_out"), &[], |app| {
 		close_popover(app);
 		account::sign_out(app);
@@ -656,7 +660,8 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 		return;
 	}
 	ui!(ui, card => <div class="tn-hp-sec" title={tr!("stage.hosts.clients_attached_to_this_host_from_other")}>{tr!("stage.hosts.also_attached_here")}</div>);
-	let list = ui!(ui, card => <ul class="tn-hp-peers" aria-label={tr!("stage.hosts.also_attached")}/>).root;
+	let list =
+		ui!(ui, card => <ul class="tn-hp-peers" aria-label={tr!("stage.hosts.also_attached")}/>).root;
 	for other in others {
 		let mut when = other.since.clone();
 		if other.windows > 1 {
@@ -952,10 +957,17 @@ fn render_popover(app: &mut Tern) {
 			app.render();
 		});
 	}
-	action(ui, acts, Icon::Server, &tr!("stage.hosts.switch_host"), &Command::SwitchHost.keys(), |app| {
-		close_popover(app);
-		Command::SwitchHost.run(app);
-	});
+	action(
+		ui,
+		acts,
+		Icon::Server,
+		&tr!("stage.hosts.switch_host"),
+		&Command::SwitchHost.keys(),
+		|app| {
+			close_popover(app);
+			Command::SwitchHost.run(app);
+		},
+	);
 	if !local {
 		let r = action(ui, acts, Icon::X, &tr!("stage.hosts.disconnect"), &[], move |app| {
 			close_popover(app);
@@ -1199,7 +1211,10 @@ pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpe
 			"Removes {who} from your saved hosts and un-pins its host key. What runs on {name} keeps \
 			 running; add the host again to see it."
 		)),
-		buttons:  vec![tr!("stage.hosts.forget_2").into_owned(), tr!("stage.hosts.cancel").into_owned()],
+		buttons:  vec![
+			tr!("stage.hosts.forget_2").into_owned(),
+			tr!("stage.hosts.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -1253,41 +1268,42 @@ pub(crate) fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec,
 	stencil_kit::prefs::refresh(app);
 	app.render();
 	let (spec, name) = (spec.clone(), name.to_owned());
-	super::phone_sheet::undo_toast(app, &tr!(
-		"stage.hosts.forgot",
-		name = AsRef::<str>::as_ref(&name),
-	), move |app| {
-		if let Some(known) = known_hosts(app) {
-			for (authority, fingerprint) in &pins {
-				if let Err(error) = known.trust(authority, fingerprint) {
-					tracing::warn!(error = %error, "cannot pin host key again");
+	super::phone_sheet::undo_toast(
+		app,
+		&tr!("stage.hosts.forgot", name = AsRef::<str>::as_ref(&name),),
+		move |app| {
+			if let Some(known) = known_hosts(app) {
+				for (authority, fingerprint) in &pins {
+					if let Err(error) = known.trust(authority, fingerprint) {
+						tracing::warn!(error = %error, "cannot pin host key again");
+					}
 				}
 			}
-		}
-		let again = match shown {
-			Some(_) => app
-				.session
-				.add_host(&address)
-				.map(|id| app.session.rename_host(id, &name)),
-			None => remote::add_host(&spec)
-				.and_then(|()| remote::rename_host(&spec, stored.as_deref()))
-				.map_err(|error| error.to_string()),
-		}
-		.and_then(|()| {
-			at.map_or(Ok(()), |at| remote::move_host(&spec, at))
-				.map_err(|error| error.to_string())
-		});
-		if let Err(error) = again {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				&tr!("stage.hosts.could_not_add_again", name = AsRef::<str>::as_ref(&name)),
-				&error,
-			);
-		}
-		stencil_kit::prefs::refresh(app);
-		app.render();
-	});
+			let again = match shown {
+				Some(_) => app
+					.session
+					.add_host(&address)
+					.map(|id| app.session.rename_host(id, &name)),
+				None => remote::add_host(&spec)
+					.and_then(|()| remote::rename_host(&spec, stored.as_deref()))
+					.map_err(|error| error.to_string()),
+			}
+			.and_then(|()| {
+				at.map_or(Ok(()), |at| remote::move_host(&spec, at))
+					.map_err(|error| error.to_string())
+			});
+			if let Err(error) = again {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					&tr!("stage.hosts.could_not_add_again", name = AsRef::<str>::as_ref(&name)),
+					&error,
+				);
+			}
+			stencil_kit::prefs::refresh(app);
+			app.render();
+		},
+	);
 }
 
 /// Tern's pinned host keys (none in a session that saves nothing).
@@ -1625,7 +1641,12 @@ fn copy_print(app: &mut Tern) {
 		return;
 	};
 	app.ui.copy(print);
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, &tr!("stage.hosts.copied"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		&tr!("stage.hosts.copied"),
+		"",
+	);
 }
 
 /// `fingerprint` (`SHA256:Vn8Rt2Lw…`) in the 4-character blocks the phone
@@ -1658,10 +1679,8 @@ pub fn open_verify(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
 	};
-	let (address, title) = (host.address().to_owned(), tr!(
-		"stage.hosts.verify",
-		host_name = host.name.as_str(),
-	));
+	let (address, title) =
+		(host.address().to_owned(), tr!("stage.hosts.verify", host_name = host.name.as_str(),));
 	open_titled(app, &address, &title);
 	follow(app, id);
 }
@@ -1792,7 +1811,11 @@ fn discover(app: &mut Tern) {
 					let detail = match &p.source {
 						crate::daemon::remote::PeerSource::Configured => tr!("stage.hosts.connection_configured").into_owned(),
 						crate::daemon::remote::PeerSource::Tailscale { os, login, online } => {
-							let seen = if *online { std::borrow::Cow::Borrowed("") } else { tr!("stage.hosts.connection_offline") };
+							let seen = if *online {
+								std::borrow::Cow::Borrowed("")
+							} else {
+								tr!("stage.hosts.connection_offline")
+							};
 							tr!(
 								"stage.hosts.tailnet",
 								os = AsRef::<str>::as_ref(&os),
@@ -2360,10 +2383,10 @@ fn sync_dialog(app: &mut Tern) {
 	match state {
 		Some(HostState::Verify(fingerprint)) => {
 			if let Some(s) = sheet {
-				ui.set_text(vtitle, &tr!(
-					"stage.hosts.check_s_key",
-					name = AsRef::<str>::as_ref(&name),
-				));
+				ui.set_text(
+					vtitle,
+					&tr!("stage.hosts.check_s_key", name = AsRef::<str>::as_ref(&name),),
+				);
 				ui.set_text(
 					s.doubt,
 					&tr!(
@@ -2381,10 +2404,10 @@ fn sync_dialog(app: &mut Tern) {
 					);
 				}
 			} else {
-				ui.set_text(vtitle, &tr!(
-					"stage.hosts.verify_s_host_key",
-					name = AsRef::<str>::as_ref(&name),
-				));
+				ui.set_text(
+					vtitle,
+					&tr!("stage.hosts.verify_s_host_key", name = AsRef::<str>::as_ref(&name),),
+				);
 				// In 4-character groups, so it wraps between groups and balances
 				// over even lines.
 				let algorithm = fingerprint

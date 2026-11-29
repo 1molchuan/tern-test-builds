@@ -138,9 +138,16 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 	let expanded = app.prefs.carly.expanded.contains(&id);
 	let editing = app.prefs.carly.editor.as_ref().is_some_and(|e| e.id == id);
 	let line = row.state.clone().unwrap_or_else(|| {
-		row.next
-			.as_ref()
-			.map_or_else(|| row.trigger.clone(), |n| stencil_i18n::tr!("prefs.carly.trigger_next_n", trigger = stencil_i18n::Arg::display(&(row.trigger)), n = stencil_i18n::Arg::display(&(n))))
+		row.next.as_ref().map_or_else(
+			|| row.trigger.clone(),
+			|n| {
+				stencil_i18n::tr!(
+					"prefs.carly.trigger_next_n",
+					trigger = stencil_i18n::Arg::display(&(row.trigger)),
+					n = stencil_i18n::Arg::display(&(n))
+				)
+			},
+		)
 	});
 	if super::super::phone::on(app) {
 		let details = phone_card(app, list, &row, &line, expanded);
@@ -290,14 +297,18 @@ fn more_menu(app: &mut Tern, anchor: NodeId, id: TaskId, expanded: bool) {
 		app.render();
 	})];
 	if id != TaskId(0) {
-		items.push(MenuItem::new(stencil_i18n::tr!("prefs.carly.delete_title_ellipsis", title = stencil_i18n::Arg::display(&(title)))).on_click(
-			move |app: &mut Tern| {
+		items.push(
+			MenuItem::new(stencil_i18n::tr!(
+				"prefs.carly.delete_title_ellipsis",
+				title = stencil_i18n::Arg::display(&(title))
+			))
+			.on_click(move |app: &mut Tern| {
 				touch::haptic(app, Haptic::Warning);
 				app.prefs.carly.deleting = Some(id);
 				stencil_kit::prefs::refresh(app);
 				app.render();
-			},
-		));
+			}),
+		);
 	}
 	menus::toggle_below(app, anchor, items);
 }
@@ -378,10 +389,15 @@ fn editor(app: &mut Tern, parent: NodeId) {
 	let values = [e.title.clone(), e.when.clone(), e.prompt.clone(), e.check.clone()];
 	let error = e.error.clone();
 	let form = ui!(&mut app.ui, parent => <div class="tn-ct-editor"/>).root;
-	for (index, (label, value)) in [stencil_i18n::tr!("prefs.carly.title"), stencil_i18n::tr!("prefs.carly.when"), stencil_i18n::tr!("prefs.carly.prompt"), stencil_i18n::tr!("prefs.carly.check")]
-		.into_iter()
-		.zip(values)
-		.enumerate()
+	for (index, (label, value)) in [
+		stencil_i18n::tr!("prefs.carly.title"),
+		stencil_i18n::tr!("prefs.carly.when"),
+		stencil_i18n::tr!("prefs.carly.prompt"),
+		stencil_i18n::tr!("prefs.carly.check"),
+	]
+	.into_iter()
+	.zip(values)
+	.enumerate()
 	{
 		let wrap = ui!(&mut app.ui, form =>
 			<label class="tn-ct-field"><span>{label.as_ref()}</span></label>

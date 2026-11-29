@@ -15,9 +15,9 @@
 //! `tern remote update` (with `sudo` for the system service), where it
 //! signs in and asks for the password.
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::{Tern, account};
@@ -175,7 +175,11 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 			UpdateEvent::Installed(build) => {
 				stencil_kit::toast(
 					&mut app.ui,
-					&tr!("blocks.hosts.updated_name_to_tern_build", name = stencil_i18n::Arg::display(&name), build = stencil_i18n::Arg::display(&build)),
+					&tr!(
+						"blocks.hosts.updated_name_to_tern_build",
+						name = stencil_i18n::Arg::display(&name),
+						build = stencil_i18n::Arg::display(&build)
+					),
 					&tr!("blocks.hosts.its_service_starts_again_as_the_new_build_your"),
 				);
 				let version = build.split(' ').next().unwrap_or_default().to_owned();
@@ -185,7 +189,10 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 				stencil_kit::toast(
 					&mut app.ui,
 					&tr!("blocks.hosts.name_is_up_to_date", name = stencil_i18n::Arg::display(&name)),
-					&tr!("blocks.hosts.it_runs_tern_build_the_newest_build", build = stencil_i18n::Arg::display(&build)),
+					&tr!(
+						"blocks.hosts.it_runs_tern_build_the_newest_build",
+						build = stencil_i18n::Arg::display(&build)
+					),
 				);
 				None
 			},
@@ -224,11 +231,19 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 /// The row's line while the host downloads `build`.
 fn downloading(build: &str, downloaded: u64, size: u64) -> String {
 	if downloaded == 0 || size == 0 {
-		return tr!("blocks.hosts.downloading_tern_build_there", build = stencil_i18n::Arg::display(&build));
+		return tr!(
+			"blocks.hosts.downloading_tern_build_there",
+			build = stencil_i18n::Arg::display(&build)
+		);
 	}
 	#[expect(clippy::cast_precision_loss, reason = "sizes in MB for people")]
 	let (done, total) = (downloaded as f64 / 1e6, size as f64 / 1e6);
-	tr!("blocks.hosts.downloading_tern_build_there_done_of_total_mb", build = stencil_i18n::Arg::display(&build), done = format!("{done:.1}"), total = format!("{total:.1}"))
+	tr!(
+		"blocks.hosts.downloading_tern_build_there_done_of_total_mb",
+		build = stencil_i18n::Arg::display(&build),
+		done = format!("{done:.1}"),
+		total = format!("{total:.1}")
+	)
 }
 
 /// What the row says under the host's name for `status`.
@@ -236,7 +251,10 @@ pub fn describe(status: &Status) -> String {
 	match status {
 		Status::Running(note) => note.clone(),
 		Status::Installed(version) => {
-			tr!("blocks.hosts.installed_tern_version_its_service_is_starting_again", version = stencil_i18n::Arg::display(&version))
+			tr!(
+				"blocks.hosts.installed_tern_version_its_service_is_starting_again",
+				version = stencil_i18n::Arg::display(&version)
+			)
 		},
 		Status::Failed(why) => tr!("blocks.hosts.update_failed_why", why = stencil_i18n::Arg::display(&why)),
 	}

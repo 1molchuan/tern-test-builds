@@ -513,11 +513,12 @@ impl Exe {
 	/// When the process cannot tell where it is installed, or the file
 	/// there does not read.
 	pub(super) fn current() -> Result<Self, String> {
-		let path = std::env::current_exe()
-			.map_err(|e| stencil_i18n::tr!(
+		let path = std::env::current_exe().map_err(|e| {
+			stencil_i18n::tr!(
 				"daemon.server_restart.tell_where_installed",
 				e = stencil_i18n::Arg::display(&e),
-			))?;
+			)
+		})?;
 		Self::at(path)
 	}
 
@@ -526,11 +527,13 @@ impl Exe {
 	/// # Errors
 	/// When the file there does not read.
 	fn at(path: PathBuf) -> Result<Self, String> {
-		let file = Stamp::of(&path).map_err(|e| stencil_i18n::tr!(
-			"daemon.server_restart.read",
-			path = stencil_i18n::Arg::display(&path.display()),
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		let file = Stamp::of(&path).map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.server_restart.read",
+				path = stencil_i18n::Arg::display(&path.display()),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 		Ok(Self { path, file })
 	}
 

@@ -48,9 +48,9 @@ mod paint;
 #[cfg(native)]
 pub mod world;
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
 use stencil_math::Vec2;
 use stencil_screen::{
@@ -565,11 +565,10 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 					view.link = Some(Link::Local(Box::new(Local { server, mirror: Mirror::new() })));
 				},
 				Err(error) => {
-					view.phase =
-						Phase::Failed(Failure::new(FailureKind::Other, tr!(
-							"widgets.screen.cannot_start",
-							error = stencil_i18n::Arg::display(&error),
-						)));
+					view.phase = Phase::Failed(Failure::new(
+						FailureKind::Other,
+						tr!("widgets.screen.cannot_start", error = stencil_i18n::Arg::display(&error),),
+					));
 					return;
 				},
 			}
@@ -944,14 +943,16 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 	let before = view.face.take();
 	let was = |f: fn(&Face) -> bool| before.as_ref().map(f);
 	ui.set_text(view.picked, &face.display);
-	ui.set_attr(view.pick, "title", tr!(
-		"widgets.screen.display_2",
-		value = stencil_i18n::Arg::display(&face.display),
-	));
-	ui.set_attr(view.pick, "aria-label", tr!(
-		"widgets.screen.display_2",
-		value = stencil_i18n::Arg::display(&face.display),
-	));
+	ui.set_attr(
+		view.pick,
+		"title",
+		tr!("widgets.screen.display_2", value = stencil_i18n::Arg::display(&face.display),),
+	);
+	ui.set_attr(
+		view.pick,
+		"aria-label",
+		tr!("widgets.screen.display_2", value = stencil_i18n::Arg::display(&face.display),),
+	);
 	ui.set_text(view.status, &face.status);
 	ui.set_attr(view.status, "title", face.status.clone());
 	if was(|f| f.actual) != Some(face.actual) {
@@ -974,7 +975,11 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 			};
 			(Icon::Cursor, tr!("widgets.screen.control"), title)
 		} else {
-			(Icon::Eye, tr!("widgets.screen.view_only"), tr!("widgets.screen.view_only_the_pointer_and_keys_stay_here").into_owned())
+			(
+				Icon::Eye,
+				tr!("widgets.screen.view_only"),
+				tr!("widgets.screen.view_only_the_pointer_and_keys_stay_here").into_owned(),
+			)
 		};
 		ui.clear_children(view.glyph);
 		Component::<Tern>::mount(icon, ui, view.glyph);
@@ -1119,7 +1124,10 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 			fix(&tr!("widgets.screen.allow_tern_in_system_settings_privacy_security_screen_s")),
 		),
 		FailureKind::CapturePermission => (
-			tr!("widgets.screen.declined_to_share_its_screen", host = stencil_i18n::Arg::display(&host)),
+			tr!(
+				"widgets.screen.declined_to_share_its_screen",
+				host = stencil_i18n::Arg::display(&host)
+			),
 			fix(&tr!("widgets.screen.accept_the_screen_sharing_request_or_allow_screen_captu")),
 		),
 		FailureKind::InputPermission if mac => (

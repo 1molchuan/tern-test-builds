@@ -178,7 +178,8 @@ fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp,
 	.map(String::from)
 	.to_vec();
 	command.current_dir(&cwd);
-	let mut omp = Omp::start(command, &args, wake).map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))?;
+	let mut omp = Omp::start(command, &args, wake)
+		.map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))?;
 	omp.send(&json!({ "type": "set_host_tools", "tools": [drive::definition()] }));
 	omp.send(&json!({ "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta" }));
 	Ok(omp)

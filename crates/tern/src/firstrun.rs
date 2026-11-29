@@ -72,11 +72,20 @@ pub enum Integration {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn integration_switch() -> (std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>) {
 	#[cfg(target_os = "macos")]
-	let labels = (stencil_i18n::tr!("core.firstrun.command_line"), stencil_i18n::tr!("core.firstrun.command_line_hint"));
+	let labels = (
+		stencil_i18n::tr!("core.firstrun.command_line"),
+		stencil_i18n::tr!("core.firstrun.command_line_hint"),
+	);
 	#[cfg(target_os = "linux")]
-	let labels = (stencil_i18n::tr!("core.firstrun.desktop_integration"), stencil_i18n::tr!("core.firstrun.desktop_integration_hint"));
+	let labels = (
+		stencil_i18n::tr!("core.firstrun.desktop_integration"),
+		stencil_i18n::tr!("core.firstrun.desktop_integration_hint"),
+	);
 	#[cfg(windows)]
-	let labels = (stencil_i18n::tr!("core.firstrun.explorer_integration"), stencil_i18n::tr!("core.firstrun.explorer_integration_hint"));
+	let labels = (
+		stencil_i18n::tr!("core.firstrun.explorer_integration"),
+		stencil_i18n::tr!("core.firstrun.explorer_integration_hint"),
+	);
 	labels
 }
 
@@ -128,16 +137,28 @@ impl Relocation {
 	/// rename failed (nothing changed then).
 	pub fn run(&self) -> Result<PathBuf, String> {
 		let _span = tracing::debug_span!("bundle_relocation").entered();
-		let home = stencil_sys::user::home().ok_or_else(|| stencil_i18n::tr!("core.firstrun.tern_can_t_find_your_home_folder").into_owned())?;
-		let dir = applications(Path::new("/Applications"), &home, writable)
-			.map_err(|e| stencil_i18n::tr!("core.firstrun.can_t_create_value1_e", value1 = stencil_i18n::Arg::display(&(home.join("Applications").display())), e = stencil_i18n::Arg::display(&e)))?;
+		let home = stencil_sys::user::home().ok_or_else(|| {
+			stencil_i18n::tr!("core.firstrun.tern_can_t_find_your_home_folder").into_owned()
+		})?;
+		let dir = applications(Path::new("/Applications"), &home, writable).map_err(|e| {
+			stencil_i18n::tr!(
+				"core.firstrun.can_t_create_value1_e",
+				value1 = stencil_i18n::Arg::display(&(home.join("Applications").display())),
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 		let dest = dir.join(BUNDLE);
-		let id = bundle_id(&self.bundle).ok_or_else(|| stencil_i18n::tr!("core.firstrun.this_tern_s_bundle_names_no_identifier").into_owned())?;
+		let id = bundle_id(&self.bundle).ok_or_else(|| {
+			stencil_i18n::tr!("core.firstrun.this_tern_s_bundle_names_no_identifier").into_owned()
+		})?;
 		let older = match occupant(&dest, &id, bundle_id) {
 			Occupant::Free => false,
 			Occupant::Older => true,
 			Occupant::Other => {
-				return Err(stencil_i18n::tr!("core.firstrun.value1_is_another_app_or_file_move_or_rename", value1 = stencil_i18n::Arg::display(&(dest.display()))));
+				return Err(stencil_i18n::tr!(
+					"core.firstrun.value1_is_another_app_or_file_move_or_rename",
+					value1 = stencil_i18n::Arg::display(&(dest.display()))
+				));
 			},
 		};
 		let staged = dir.join(format!(".{BUNDLE}.moving-{}", std::process::id()));
@@ -147,11 +168,19 @@ impl Relocation {
 		}
 		if older && let Err(error) = set_aside(&dest) {
 			let _ = fs::remove_dir_all(&staged);
-			return Err(stencil_i18n::tr!("core.firstrun.can_t_replace_the_tern_in_value1_error", value1 = stencil_i18n::Arg::display(&(dir.display())), error = stencil_i18n::Arg::display(&error)));
+			return Err(stencil_i18n::tr!(
+				"core.firstrun.can_t_replace_the_tern_in_value1_error",
+				value1 = stencil_i18n::Arg::display(&(dir.display())),
+				error = stencil_i18n::Arg::display(&error)
+			));
 		}
 		if let Err(error) = stencil_sys::trash::rename_new(&staged, &dest) {
 			let _ = fs::remove_dir_all(&staged);
-			return Err(stencil_i18n::tr!("core.firstrun.can_t_move_tern_into_value1_error", value1 = stencil_i18n::Arg::display(&(dir.display())), error = stencil_i18n::Arg::display(&error)));
+			return Err(stencil_i18n::tr!(
+				"core.firstrun.can_t_move_tern_into_value1_error",
+				value1 = stencil_i18n::Arg::display(&(dir.display())),
+				error = stencil_i18n::Arg::display(&error)
+			));
 		}
 		if self.origin == Origin::Downloads
 			&& let Some(Err(error)) =
@@ -178,10 +207,20 @@ pub fn open(bundle: &Path) -> Result<(), String> {
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
 		.status()
-		.map_err(|e| stencil_i18n::tr!("core.firstrun.couldn_t_start_value1_e", value1 = stencil_i18n::Arg::display(&(bundle.display())), e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"core.firstrun.couldn_t_start_value1_e",
+				value1 = stencil_i18n::Arg::display(&(bundle.display())),
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
 	tracing::debug!(program = "open", status = %status, "bundle launcher exited");
 	if !status.success() {
-		return Err(stencil_i18n::tr!("core.firstrun.couldn_t_start_value1_status", value1 = stencil_i18n::Arg::display(&(bundle.display())), status = stencil_i18n::Arg::display(&status)));
+		return Err(stencil_i18n::tr!(
+			"core.firstrun.couldn_t_start_value1_status",
+			value1 = stencil_i18n::Arg::display(&(bundle.display())),
+			status = stencil_i18n::Arg::display(&status)
+		));
 	}
 	Ok(())
 }
@@ -291,10 +330,15 @@ fn ditto(from: &Path, to: &Path) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.output()
-		.map_err(|e| stencil_i18n::tr!("core.firstrun.couldn_t_copy_tern_e", e = stencil_i18n::Arg::display(&e)))?;
+		.map_err(|e| {
+			stencil_i18n::tr!("core.firstrun.couldn_t_copy_tern_e", e = stencil_i18n::Arg::display(&e))
+		})?;
 	tracing::debug!(program = "ditto", status = %output.status, "bundle copy exited");
 	output.status.success().ok_or_else(|| {
-		stencil_i18n::tr!("core.firstrun.couldn_t_copy_tern_value1", value1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&output.stderr).trim())))
+		stencil_i18n::tr!(
+			"core.firstrun.couldn_t_copy_tern_value1",
+			value1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&output.stderr).trim()))
+		)
 	})
 }
 

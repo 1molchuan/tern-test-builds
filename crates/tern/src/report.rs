@@ -179,7 +179,9 @@ pub fn folder() -> Option<PathBuf> {
 pub fn file(draft: Draft, token: impl FnOnce() -> Option<String>) -> Filed {
 	let _span = tracing::debug_span!("report_file", kind = draft.kind.id()).entered();
 	let Some(root) = folder() else {
-		return Filed::Lost(stencil_i18n::tr!("cli.report.tern_keeps_no_logs_on_this_machine").into_owned());
+		return Filed::Lost(
+			stencil_i18n::tr!("cli.report.tern_keeps_no_logs_on_this_machine").into_owned(),
+		);
 	};
 	let dir = match save(&root, draft) {
 		Ok(dir) => dir,
@@ -384,7 +386,10 @@ fn deliver(agent: &ureq::Agent, url: &str, token: Option<&str>, dir: &Path) -> S
 fn form(dir: &Path) -> io::Result<Form> {
 	let mut form = Form::new()?;
 	if !form.file("report", "application/json", &dir.join(REPORT))? {
-		return Err(io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("cli.report.the_report_has_no_fields").into_owned()));
+		return Err(io::Error::new(
+			io::ErrorKind::NotFound,
+			stencil_i18n::tr!("cli.report.the_report_has_no_fields").into_owned(),
+		));
 	}
 	form.file("trace", "application/gzip", &dir.join(TRACE))?;
 	form.file("screenshot", "image/png", &dir.join(SCREENSHOT))?;
@@ -411,11 +416,14 @@ fn settle(dir: PathBuf, sent: Sent) -> Filed {
 		},
 		Sent::Answered { status, .. } if crash::keep(Some(status)) => {
 			tracing::info!(report = %name, status, "report not sent; kept for later");
-			return Filed::Later(dir, stencil_i18n::tr!(
-				"cli.report.answered",
-				value_1 = stencil_i18n::Arg::display(&(update::build_url())),
-				status = stencil_i18n::Arg::display(&status),
-			));
+			return Filed::Later(
+				dir,
+				stencil_i18n::tr!(
+					"cli.report.answered",
+					value_1 = stencil_i18n::Arg::display(&(update::build_url())),
+					status = stencil_i18n::Arg::display(&status),
+				),
+			);
 		},
 		Sent::Answered { status, id } => (status, id),
 	};

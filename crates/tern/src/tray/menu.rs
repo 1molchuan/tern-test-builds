@@ -230,7 +230,11 @@ fn tooltip(summary: &Summary) -> String {
 	if parts.is_empty() {
 		stencil_i18n::tr!("core.tray.name_nothing_running", NAME = NAME)
 	} else {
-		stencil_i18n::tr!("core.tray.name_value2", NAME = NAME, value2 = stencil_i18n::Arg::display(&(parts.join(", "))))
+		stencil_i18n::tr!(
+			"core.tray.name_value2",
+			NAME = NAME,
+			value2 = stencil_i18n::Arg::display(&(parts.join(", ")))
+		)
 	}
 }
 
@@ -352,7 +356,10 @@ pub(super) fn stop_question(programs: u32, working: u32) -> MessageBox {
 		title:    Some(String::from(NAME)),
 		message:  stencil_i18n::tr!("core.tray.stop_programs", count = programs),
 		detail:   Some(detail),
-		buttons:  vec![stencil_i18n::tr!("core.tray.stop").into_owned(), stencil_i18n::tr!("core.tray.cancel").into_owned()],
+		buttons:  vec![
+			stencil_i18n::tr!("core.tray.stop").into_owned(),
+			stencil_i18n::tr!("core.tray.cancel").into_owned(),
+		],
 		default:  CANCEL_BUTTON,
 		cancel:   Some(CANCEL_BUTTON),
 		checkbox: None,
@@ -366,9 +373,16 @@ pub(super) fn restart_question(why: &str) -> MessageBox {
 	MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from(NAME)),
-		message:  stencil_i18n::tr!("core.tray.restart_the_session_daemon_and_end_its_programs").into_owned(),
-		detail:   Some(stencil_i18n::tr!("core.tray.it_couldn_t_become_this_build_in_place_why", why = why)),
-		buttons:  vec![stencil_i18n::tr!("core.tray.restart").into_owned(), stencil_i18n::tr!("core.tray.cancel").into_owned()],
+		message:  stencil_i18n::tr!("core.tray.restart_the_session_daemon_and_end_its_programs")
+			.into_owned(),
+		detail:   Some(stencil_i18n::tr!(
+			"core.tray.it_couldn_t_become_this_build_in_place_why",
+			why = why
+		)),
+		buttons:  vec![
+			stencil_i18n::tr!("core.tray.restart").into_owned(),
+			stencil_i18n::tr!("core.tray.cancel").into_owned(),
+		],
 		default:  CANCEL_BUTTON,
 		cancel:   Some(CANCEL_BUTTON),
 		checkbox: None,
@@ -403,7 +417,10 @@ pub(super) fn refusal(reason: &str) -> MessageBox {
 
 /// What Stop Sessions… says when the daemon did not answer.
 pub(super) fn unreachable() -> MessageBox {
-	notice(&stencil_i18n::tr!("core.tray.the_sessions_could_not_be_reached"), &stencil_i18n::tr!("core.tray.nothing_was_stopped"))
+	notice(
+		&stencil_i18n::tr!("core.tray.the_sessions_could_not_be_reached"),
+		&stencil_i18n::tr!("core.tray.nothing_was_stopped"),
+	)
 }
 
 #[cfg(test)]

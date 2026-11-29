@@ -23,11 +23,11 @@
 //! folds it back, the draft kept. A commit folds it, and its toast offers
 //! Push.
 
-use stencil_i18n::tr;
 use stencil_git::{
 	ops::Op,
 	repo::{AiAsk, AiState, PendingKind, RepoSession},
 };
+use stencil_i18n::tr;
 use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea, TextAreaHandle};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
@@ -167,15 +167,12 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 		can:      repo.can_commit(),
 		staged:   repo.snap.working.staged().count(),
 		dirty:    repo.snap.working.is_dirty(),
-		busy:     repo
-			.running
-			.iter()
-			.any(|p| {
-				matches!(
-					repo.pending_kind(p.ticket),
-					Some(PendingKind::Commit | PendingKind::CommitAndPush)
-				)
-			}),
+		busy:     repo.running.iter().any(|p| {
+			matches!(
+				repo.pending_kind(p.ticket),
+				Some(PendingKind::Commit | PendingKind::CommitAndPush)
+			)
+		}),
 		ai:       ai.is_some_and(|a| a.state == AiState::Loading),
 		error:    ai.and_then(|a| match &a.state {
 			AiState::Failed(e) => Some(e.clone()),
@@ -271,7 +268,11 @@ fn committed(app: &mut Tern, sheet: Sheet) {
 		return;
 	};
 	let branch = repo.snap.head.branch().unwrap_or("HEAD").to_owned();
-	let verb = if commit.amend { tr!("git.changes_composer.amended") } else { tr!("git.changes_composer.committed") };
+	let verb = if commit.amend {
+		tr!("git.changes_composer.amended")
+	} else {
+		tr!("git.changes_composer.committed")
+	};
 	let title = if commit.push == Some(true) {
 		tr!("git.changes_composer.verb_and_pushed_to_branch", verb = &verb, branch = &branch)
 	} else {
@@ -430,7 +431,12 @@ fn pill(ui: &mut stencil_ui::Ui<Tern>, p: Pill, s: &State, m: &Meter) {
 	let staged = if s.staged == 0 {
 		tr!("git.changes_composer.nothing_staged").into_owned()
 	} else {
-		tr!("git.changes_composer.value_staged_value2_value3", value = s.staged, value2 = m.lines.0, value3 = m.lines.1)
+		tr!(
+			"git.changes_composer.value_staged_value2_value3",
+			value = s.staged,
+			value2 = m.lines.0,
+			value3 = m.lines.1
+		)
 	};
 	ui.set_text(p.staged, &staged);
 	ui.toggle_class(p.staged, "on", s.staged > 0);

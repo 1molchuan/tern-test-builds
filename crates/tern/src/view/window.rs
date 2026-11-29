@@ -280,11 +280,23 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			Menu::new()
 				.item(cmd_item(Command::NewTab))
 				.item(
-					named_cmd_item(NEW_WINDOW_ITEM, stencil_i18n::tr!("core.window.new_window"), Command::NewWindow)
-						.enabled(super::windows::can_open(app)),
+					named_cmd_item(
+						NEW_WINDOW_ITEM,
+						stencil_i18n::tr!("core.window.new_window"),
+						Command::NewWindow,
+					)
+					.enabled(super::windows::can_open(app)),
 				)
-				.item(named_cmd_item(NEW_NOTE_ITEM, stencil_i18n::tr!("core.window.new_note"), Command::NewNote))
-				.item(named_cmd_item(REOPEN_TAB_ITEM, stencil_i18n::tr!("core.window.reopen_closed_tab"), Command::ReopenClosedTab))
+				.item(named_cmd_item(
+					NEW_NOTE_ITEM,
+					stencil_i18n::tr!("core.window.new_note"),
+					Command::NewNote,
+				))
+				.item(named_cmd_item(
+					REOPEN_TAB_ITEM,
+					stencil_i18n::tr!("core.window.reopen_closed_tab"),
+					Command::ReopenClosedTab,
+				))
 				.separator(),
 		),
 	)
@@ -339,13 +351,21 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			named_cmd_item(FILES_ITEM, super::files::toggle_label(files), Command::Files)
 				.checked(files),
 		)
-		.item(named_cmd_item(REVEAL_ITEM, stencil_i18n::tr!("core.window.reveal_active_file"), Command::RevealActiveFile))
+		.item(named_cmd_item(
+			REVEAL_ITEM,
+			stencil_i18n::tr!("core.window.reveal_active_file"),
+			Command::RevealActiveFile,
+		))
 		.separator()
 		.item(named_cmd_item(CARLY_ITEM, Command::Carly.label(), Command::Carly))
 		.separator()
 		.role(Role::ToggleFullScreen);
 
-	let mut help_menu = Menu::new().item(named_cmd_item(HELP_ITEM, stencil_i18n::tr!("core.window.tern_help"), Command::Help));
+	let mut help_menu = Menu::new().item(named_cmd_item(
+		HELP_ITEM,
+		stencil_i18n::tr!("core.window.tern_help"),
+		Command::Help,
+	));
 	if !mac && let Some(update) = update_item(app) {
 		help_menu = help_menu.separator().item(update);
 	}
@@ -837,9 +857,12 @@ impl Doc for Tern {
 
 	#[cfg(wasm)]
 	fn browser_languages_changed(&mut self) {
-		// A fixed interface language still keeps the browser's regional conventions.
+		// A fixed interface language still keeps the browser's regional
+		// conventions.
 		stencil_i18n::apply_preference(&self.session.settings.language);
-		self.session.set_surface_hour12(stencil_platform::hour12().unwrap_or(false));
+		self
+			.session
+			.set_surface_hour12(stencil_platform::hour12().unwrap_or(false));
 	}
 
 	fn locale_changed(&mut self) {
@@ -1403,7 +1426,10 @@ impl GpuPolicy for Tern {
 			&mut self.ui,
 			stencil_kit::ToastLevel::Error,
 			&stencil_i18n::tr!("core.window.a_window_couldn_t_open"),
-			&stencil_i18n::tr!("core.window.why_its_sessions_keep_running_and_reopen_at_the", why = why.as_ref()),
+			&stencil_i18n::tr!(
+				"core.window.why_its_sessions_keep_running_and_reopen_at_the",
+				why = why.as_ref()
+			),
 		);
 	}
 

@@ -106,12 +106,18 @@ fn title(values: &[String]) -> String {
 	filled()
 		.find(|v| v.parse::<f64>().is_err())
 		.or_else(|| filled().next())
-		.map_or_else(|| stencil_i18n::tr!("files_carly.file_record.new_row").into_owned(), |v| v.lines().next().unwrap_or(v).to_owned())
+		.map_or_else(
+			|| stencil_i18n::tr!("files_carly.file_record.new_row").into_owned(),
+			|v| v.lines().next().unwrap_or(v).to_owned(),
+		)
 }
 
 /// The line under the title.
 fn sub(at: Option<usize>, of: usize) -> String {
-	at.map_or_else(|| stencil_i18n::tr!("files_carly.file_record.of_rows", of = of), |at| stencil_i18n::tr!("files_carly.file_record.row_row_of_total", row = at + 1, total = of))
+	at.map_or_else(
+		|| stencil_i18n::tr!("files_carly.file_record.of_rows", of = of),
+		|at| stencil_i18n::tr!("files_carly.file_record.row_row_of_total", row = at + 1, total = of),
+	)
 }
 
 /// Opens record `record` of file block `id`'s table as the record sheet

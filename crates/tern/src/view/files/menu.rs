@@ -42,10 +42,26 @@ fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -
 /// Copy Path and Copy Relative Path (`Paths` for several entries).
 fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
 	[
-		row(&stencil_i18n::tr!("files_carly.files_menu.many_select_true_copy_paths_other_copy_path", many = many), Icon::Copy, "alt+cmd+c", |app| ops::copy_paths(app, false)),
-		row(&stencil_i18n::tr!("files_carly.files_menu.many_select_true_copy_relative_paths_other_copy_relativ", many = many), Icon::Copy, "alt+shift+cmd+c", |app| {
-			ops::copy_paths(app, true);
-		}),
+		row(
+			&stencil_i18n::tr!(
+				"files_carly.files_menu.many_select_true_copy_paths_other_copy_path",
+				many = many
+			),
+			Icon::Copy,
+			"alt+cmd+c",
+			|app| ops::copy_paths(app, false),
+		),
+		row(
+			&stencil_i18n::tr!(
+				"files_carly.files_menu.many_select_true_copy_relative_paths_other_copy_relativ",
+				many = many
+			),
+			Icon::Copy,
+			"alt+shift+cmd+c",
+			|app| {
+				ops::copy_paths(app, true);
+			},
+		),
 	]
 }
 
@@ -57,9 +73,19 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 	if !local {
 		items.push(MenuItem::separator());
 		if folder {
-			items.push(row(&stencil_i18n::tr!("files_carly.files_menu.upload_files"), Icon::ArrowUp, "", |app| ops::upload_files(app, true)));
+			items.push(row(
+				&stencil_i18n::tr!("files_carly.files_menu.upload_files"),
+				Icon::ArrowUp,
+				"",
+				|app| ops::upload_files(app, true),
+			));
 		}
-		items.push(row(&stencil_i18n::tr!("files_carly.files_menu.download"), Icon::Download, "", ops::download));
+		items.push(row(
+			&stencil_i18n::tr!("files_carly.files_menu.download"),
+			Icon::Download,
+			"",
+			ops::download,
+		));
 	}
 	#[cfg(not(desktop))]
 	let _ = (local, folder);
@@ -125,33 +151,58 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				row(&stencil_i18n::tr!("files_carly.files_menu.open"), Icon::File, "enter", |app| {
 					input::open_selection(app, Where::Default, true);
 				}),
-				row(&stencil_i18n::tr!("files_carly.files_menu.open_to_the_side"), Icon::Split, "cmd+enter", |app| {
-					input::open_selection(app, Where::Beside, true);
-				}),
-				row(&stencil_i18n::tr!("files_carly.files_menu.open_in_new_tab"), Command::NewTab.icon(), "alt+cmd+enter", |app| {
-					input::open_selection(app, Where::Tab, true);
-				}),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.open_to_the_side"),
+					Icon::Split,
+					"cmd+enter",
+					|app| {
+						input::open_selection(app, Where::Beside, true);
+					},
+				),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.open_in_new_tab"),
+					Command::NewTab.icon(),
+					"alt+cmd+enter",
+					|app| {
+						input::open_selection(app, Where::Tab, true);
+					},
+				),
 			]);
 			if let Some((host, path, _)) = rows.first().and_then(|&i| super::row_path(app, i)) {
 				if local {
 					let path = path.clone();
-					items.push(row(&stencil_i18n::tr!("files_carly.files_menu.open_with_default_app"), Icon::Open, "", move |app| {
-						app.system.open_path(path.clone());
-					}));
+					items.push(row(
+						&stencil_i18n::tr!("files_carly.files_menu.open_with_default_app"),
+						Icon::Open,
+						"",
+						move |app| {
+							app.system.open_path(path.clone());
+						},
+					));
 				}
 				let file = FileRef { host, path };
 				for (i, (_, block)) in super::file::openers(app, &file).into_iter().enumerate() {
 					let title = block.localized_title();
 					let file = file.clone();
-					items.push(row(&stencil_i18n::tr!("files_carly.files_menu.open_with_title", title = title), Icon::Puzzle, "", move |app| {
-						super::file::open_with(app, &file, i);
-					}));
+					items.push(row(
+						&stencil_i18n::tr!("files_carly.files_menu.open_with_title", title = title),
+						Icon::Puzzle,
+						"",
+						move |app| {
+							super::file::open_with(app, &file, i);
+						},
+					));
 				}
 			}
 			items.push(MenuItem::separator());
 			items.push(
-				row(&stencil_i18n::tr!("files_carly.files_menu.insert_path"), Icon::PathInsert, "alt+enter", ops::insert_paths)
-					.disabled(!terminal),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.insert_path"),
+					Icon::PathInsert,
+					"alt+enter",
+					ops::insert_paths,
+				)
+				.disabled(!terminal),
 			);
 			items.extend(copy_rows(false));
 			if local {
@@ -166,15 +217,52 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				})
 			});
 			items.extend([
-				row(&stencil_i18n::tr!("files_carly.files_menu.new_file"), Icon::FilePlus, "cmd+n", |app| ops::new_entry(app, false)),
-				row(&stencil_i18n::tr!("files_carly.files_menu.new_folder"), Icon::FolderPlus, "shift+cmd+n", |app| ops::new_entry(app, true)),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.new_file"),
+					Icon::FilePlus,
+					"cmd+n",
+					|app| ops::new_entry(app, false),
+				),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.new_folder"),
+					Icon::FolderPlus,
+					"shift+cmd+n",
+					|app| ops::new_entry(app, true),
+				),
 				MenuItem::separator(),
-				row(&stencil_i18n::tr!("files_carly.files_menu.new_tab_here"), Command::NewTab.icon(), "cmd+t", ops::new_tab_here),
-				row(&stencil_i18n::tr!("files_carly.files_menu.split_here"), Icon::Split, "", ops::split_here),
-				row(&stencil_i18n::tr!("files_carly.files_menu.cd_here"), Icon::Terminal, "shift+enter", ops::cd_here).disabled(!terminal),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.new_tab_here"),
+					Command::NewTab.icon(),
+					"cmd+t",
+					ops::new_tab_here,
+				),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.split_here"),
+					Icon::Split,
+					"",
+					ops::split_here,
+				),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.cd_here"),
+					Icon::Terminal,
+					"shift+enter",
+					ops::cd_here,
+				)
+				.disabled(!terminal),
 				MenuItem::separator(),
-				row(&stencil_i18n::tr!("files_carly.files_menu.expand_all"), Icon::Unfold, "alt+right", |app| fold(app, true)),
-				row(&stencil_i18n::tr!("files_carly.files_menu.collapse"), Icon::FolderMinus, "alt+left", |app| fold(app, false)).disabled(!open),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.expand_all"),
+					Icon::Unfold,
+					"alt+right",
+					|app| fold(app, true),
+				),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.collapse"),
+					Icon::FolderMinus,
+					"alt+left",
+					|app| fold(app, false),
+				)
+				.disabled(!open),
 				row(&stencil_i18n::tr!("files_carly.files_menu.pin_as_root"), Icon::Pin, "", pin_here),
 				MenuItem::separator(),
 			]);
@@ -190,13 +278,23 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					input::open_selection(app, Where::Default, true);
 				})
 				.disabled(!files),
-				row(&stencil_i18n::tr!("files_carly.files_menu.open_to_the_side"), Icon::Split, "cmd+enter", |app| {
-					input::open_selection(app, Where::Beside, true);
-				})
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.open_to_the_side"),
+					Icon::Split,
+					"cmd+enter",
+					|app| {
+						input::open_selection(app, Where::Beside, true);
+					},
+				)
 				.disabled(!files),
 				MenuItem::separator(),
-				row(&stencil_i18n::tr!("files_carly.files_menu.insert_paths"), Icon::PathInsert, "alt+enter", ops::insert_paths)
-					.disabled(!terminal),
+				row(
+					&stencil_i18n::tr!("files_carly.files_menu.insert_paths"),
+					Icon::PathInsert,
+					"alt+enter",
+					ops::insert_paths,
+				)
+				.disabled(!terminal),
 			]);
 			items.extend(copy_rows(true));
 			if local {
@@ -208,13 +306,37 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 	let one = !matches!(target, Target::Many(_));
 	items.extend([
 		MenuItem::separator(),
-		row(&stencil_i18n::tr!("files_carly.files_menu.rename"), Command::Rename.icon(), "f2", ops::rename_cursor).disabled(!one),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.rename"),
+			Command::Rename.icon(),
+			"f2",
+			ops::rename_cursor,
+		)
+		.disabled(!one),
 		row(&stencil_i18n::tr!("files_carly.files_menu.duplicate"), Icon::Stack, "", ops::duplicate),
-		row(&stencil_i18n::tr!("files_carly.files_menu.cut"), Icon::Scissors, "cmd+x", |app| ops::copy(app, true)),
-		row(&stencil_i18n::tr!("files_carly.files_menu.copy"), Command::Copy.icon(), "cmd+c", |app| ops::copy(app, false)),
-		row(&stencil_i18n::tr!("files_carly.files_menu.paste"), Command::Paste.icon(), "cmd+v", ops::paste).disabled(!(paste && one)),
+		row(&stencil_i18n::tr!("files_carly.files_menu.cut"), Icon::Scissors, "cmd+x", |app| {
+			ops::copy(app, true)
+		}),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.copy"),
+			Command::Copy.icon(),
+			"cmd+c",
+			|app| ops::copy(app, false),
+		),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.paste"),
+			Command::Paste.icon(),
+			"cmd+v",
+			ops::paste,
+		)
+		.disabled(!(paste && one)),
 		MenuItem::separator(),
-		row(&stencil_i18n::tr!("files_carly.files_menu.move_to_trash"), Icon::Trash, "cmd+backspace", ops::trash_selection),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.move_to_trash"),
+			Icon::Trash,
+			"cmd+backspace",
+			ops::trash_selection,
+		),
 	]);
 	menus::open_at(app, x, y, items);
 }
@@ -249,15 +371,41 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 	let mut items = vec![
 		row(&stencil_i18n::tr!("files_carly.files_menu.new_file"), Icon::FilePlus, "cmd+n", |app| ops::new_entry(app, false))
 			.disabled(!has_root),
-		row(&stencil_i18n::tr!("files_carly.files_menu.new_folder"), Icon::FolderPlus, "shift+cmd+n", |app| ops::new_entry(app, true))
-			.disabled(!has_root),
-		row(&stencil_i18n::tr!("files_carly.files_menu.paste"), Command::Paste.icon(), "cmd+v", ops::paste).disabled(!can_paste(app)),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.new_folder"),
+			Icon::FolderPlus,
+			"shift+cmd+n",
+			|app| ops::new_entry(app, true),
+		)
+		.disabled(!has_root),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.paste"),
+			Command::Paste.icon(),
+			"cmd+v",
+			ops::paste,
+		)
+		.disabled(!can_paste(app)),
 		MenuItem::separator(),
-		row(&stencil_i18n::tr!("files_carly.files_menu.collapse_all"), Icon::FolderMinus, "cmd+left", super::collapse_all).disabled(!has_root),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.collapse_all"),
+			Icon::FolderMinus,
+			"cmd+left",
+			super::collapse_all,
+		)
+		.disabled(!has_root),
 		row(&pin, Icon::Pin, "", super::toggle_pin).disabled(!has_root),
-		row(&stencil_i18n::tr!("files_carly.files_menu.open_folder"), Icon::FolderGo, "", super::open_folder),
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.open_folder"),
+			Icon::FolderGo,
+			"",
+			super::open_folder,
+		),
 		MenuItem::separator(),
-		row(&stencil_i18n::tr!("files_carly.files_menu.show_hidden_files"), Icon::EyeOff, "shift+cmd+.", |app| {
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.show_hidden_files"),
+			Icon::EyeOff,
+			"shift+cmd+.",
+			|app| {
 			toggle(app, |s| s.hidden = !s.hidden);
 		})
 		.checked(s.hidden),
@@ -277,14 +425,23 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 	if local(app) {
 		items.extend([
 			MenuItem::separator(),
-			row(&stencil_platform::in_file_manager_label(&stencil_i18n::tr!("files_carly.files_menu.reveal_root")), Icon::FolderGo, "", reveal_root)
-				.disabled(!has_root),
+			row(
+				&stencil_platform::in_file_manager_label(&stencil_i18n::tr!(
+					"files_carly.files_menu.reveal_root"
+				)),
+				Icon::FolderGo,
+				"",
+				reveal_root,
+			)
+			.disabled(!has_root),
 		]);
 	} else if has_root {
 		#[cfg(desktop)]
 		items.extend([
 			MenuItem::separator(),
-			row(&stencil_i18n::tr!("files_carly.files_menu.upload_files"), Icon::ArrowUp, "", |app| ops::upload_files(app, false)),
+			row(&stencil_i18n::tr!("files_carly.files_menu.upload_files"), Icon::ArrowUp, "", |app| {
+				ops::upload_files(app, false)
+			}),
 		]);
 	}
 	items

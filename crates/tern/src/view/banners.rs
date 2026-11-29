@@ -520,11 +520,11 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	} else {
 		ui.set_text(body, &line);
 	}
-	ui.set_attr(card, "aria-label", tr!(
-		"phone.banners.notification_item",
-		label = &label,
-		line = &line,
-	));
+	ui.set_attr(
+		card,
+		"aria-label",
+		tr!("phone.banners.notification_item", label = &label, line = &line,),
+	);
 	if let Some(b) = app.banners.stack.get_mut(slot) {
 		b.data.shown = Some(want);
 	}

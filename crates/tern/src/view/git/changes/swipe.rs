@@ -13,8 +13,8 @@
 //! engine pans the list then and the row only sees a cancel; a sideways
 //! move stays the row's.
 
-use stencil_i18n::tr;
 use stencil_git::ops::Op;
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};

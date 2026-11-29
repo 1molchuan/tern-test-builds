@@ -2,9 +2,9 @@
 //! its self and total share, the most self time first (or the most total),
 //! filtered by the search. A row is a virtual container item ([`Fill`]).
 
-use stencil_i18n::tr;
 use std::cmp::Reverse;
 
+use stencil_i18n::tr;
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
 use stencil_window::grammar::Grammar;
 
@@ -87,7 +87,9 @@ pub fn weight(value: u64, time_weighted: bool) -> String {
 }
 
 /// The shared functions-table column declarations.
-pub fn columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 3]) -> [stencil_kit::table::Column<'a>; 3] {
+pub fn columns<'a>(
+	labels: &'a [std::borrow::Cow<'static, str>; 3],
+) -> [stencil_kit::table::Column<'a>; 3] {
 	[
 		stencil_kit::table::Column {
 			label:    &labels[0],

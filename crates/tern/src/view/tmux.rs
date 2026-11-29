@@ -193,11 +193,8 @@ fn fill_windows(ui: &mut Ui<Tern>, list: NodeId, host: u64, windows: &[TmuxWindo
 	for w in windows {
 		let window = w.id;
 		let label = format!("{}:{}", w.index, w.name);
-		let title = tr!(
-			"stage.tmux.window",
-			w_index = w.index,
-			w_name = AsRef::<str>::as_ref(&w.name),
-		);
+		let title =
+			tr!("stage.tmux.window", w_index = w.index, w_name = AsRef::<str>::as_ref(&w.name),);
 		let extra = marks(&w.flags);
 		let unmarked = extra.is_empty();
 		let super::tabrow::Row::Tmux { root, title: label_node, meta } =

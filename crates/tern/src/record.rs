@@ -250,7 +250,10 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 	if dir.join("meta.json").exists() {
 		return Err(RecordError::Write {
 			path:   dir.join("meta.json"),
-			source: io::Error::new(io::ErrorKind::AlreadyExists, stencil_i18n::tr!("cli.record.a_recording_is_there_already").into_owned()),
+			source: io::Error::new(
+				io::ErrorKind::AlreadyExists,
+				stencil_i18n::tr!("cli.record.a_recording_is_there_already").into_owned(),
+			),
 		});
 	}
 	// The mirrors now, which the saver replaces with their daemons' saves.
@@ -318,9 +321,11 @@ pub fn stop() -> Result<PathBuf, RecordError> {
 	};
 	drop(tx);
 	let joined = |thread: JoinHandle<io::Result<()>>| {
-		thread
-			.join()
-			.unwrap_or_else(|_| Err(io::Error::other(stencil_i18n::tr!("cli.record.a_recording_thread_panicked").into_owned())))
+		thread.join().unwrap_or_else(|_| {
+			Err(io::Error::other(
+				stencil_i18n::tr!("cli.record.a_recording_thread_panicked").into_owned(),
+			))
+		})
 	};
 	let (saved, written) = (joined(saver), joined(writer));
 	saved

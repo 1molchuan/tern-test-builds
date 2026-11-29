@@ -797,7 +797,8 @@ impl Session {
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
 			text:  stencil_i18n::tr!("cli.session_attach.waiting_for_the_session_daemon").into_owned(),
-			sub:   stencil_i18n::tr!("cli.session_attach.it_is_busy_this_window_s_sessions").into_owned(),
+			sub:   stencil_i18n::tr!("cli.session_attach.it_is_busy_this_window_s_sessions")
+				.into_owned(),
 			pane:  None,
 		});
 	}
@@ -1021,7 +1022,8 @@ impl Session {
 				};
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
-					text:  stencil_i18n::tr!("cli.session_attach.restarted_the_session_daemon").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_attach.restarted_the_session_daemon")
+						.into_owned(),
 					sub:   String::from(sub),
 					pane:  None,
 				});
@@ -1030,7 +1032,8 @@ impl Session {
 				tracing::warn!(why = %why, "session daemon kept running its build");
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_couldn_t_switch_to").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_couldn_t_switch_to")
+						.into_owned(),
 					sub:   stencil_i18n::tr!(
 						"cli.session_attach.every_program_kept_running",
 						why = stencil_i18n::Arg::display(&why),
@@ -1043,7 +1046,8 @@ impl Session {
 				tracing::warn!(error = %error, "cannot restart session daemon");
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_the_session_daemon").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_the_session_daemon")
+						.into_owned(),
 					sub:   error,
 					pane:  None,
 				});
@@ -1206,8 +1210,10 @@ impl Session {
 			if self.attached.reopen.welcome(&self.window_key, kept) {
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Info,
-					text:  stencil_i18n::tr!("cli.session_attach.only_one_saved_window_was_opened").into_owned(),
-					sub:   stencil_i18n::tr!("cli.session_attach.your_other_sessions_are_kept_use_tern").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_attach.only_one_saved_window_was_opened")
+						.into_owned(),
+					sub:   stencil_i18n::tr!("cli.session_attach.your_other_sessions_are_kept_use_tern")
+						.into_owned(),
 					pane:  None,
 				});
 			}
@@ -2391,7 +2397,8 @@ impl Session {
 						}
 						self.out.toasts.push(Toast {
 							level: ToastLevel::Error,
-							text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_tern").into_owned(),
+							text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_tern")
+								.into_owned(),
 							sub:   error,
 							pane:  None,
 						});
@@ -2496,7 +2503,8 @@ impl Session {
 		} else {
 			(
 				stencil_i18n::tr!("cli.session_attach.lost", name = stencil_i18n::Arg::display(&name)),
-				stencil_i18n::tr!("cli.session_attach.its_programs_keep_running_there_retry_from").into_owned(),
+				stencil_i18n::tr!("cli.session_attach.its_programs_keep_running_there_retry_from")
+					.into_owned(),
 			)
 		};
 		self
@@ -2577,16 +2585,17 @@ impl Session {
 				self.attach(client, welcome);
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
-					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_answered").into_owned(),
-					sub:   stencil_i18n::tr!("cli.session_attach.this_window_s_sessions_are_open").into_owned(),
+					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_answered")
+						.into_owned(),
+					sub:   stencil_i18n::tr!("cli.session_attach.this_window_s_sessions_are_open")
+						.into_owned(),
 					pane:  None,
 				});
 			},
-			None => self
-				.no_daemon(&stencil_i18n::tr!(
-					"cli.session_attach.the_session_daemon_did_not_answer_within",
-					value_1 = stencil_i18n::Arg::display(&(AWAIT.as_secs())),
-				)),
+			None => self.no_daemon(&stencil_i18n::tr!(
+				"cli.session_attach.the_session_daemon_did_not_answer_within",
+				value_1 = stencil_i18n::Arg::display(&(AWAIT.as_secs())),
+			)),
 		}
 		self.start_waiting();
 		self.touch();

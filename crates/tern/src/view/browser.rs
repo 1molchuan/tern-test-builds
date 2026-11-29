@@ -46,9 +46,9 @@ use std::time::Duration;
 
 #[cfg(native)]
 use flume::{Receiver, Sender};
-use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_kit::browser::predictions;
 use stencil_kit::{
@@ -888,7 +888,9 @@ impl Script {
 					Some((id, *app.ui.children(bar).last()?))
 				});
 				let Some((id, more)) = more else {
-					return Err(CommandError::Failed(tr!("stage.browser.no_browser_block_has_focus").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("stage.browser.no_browser_block_has_focus").into_owned(),
+					));
 				};
 				actions(app, id, more);
 			},

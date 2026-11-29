@@ -213,7 +213,10 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	if let Some(upgrade) = upgrade {
 		let id = row.id;
 		let title = match upgrade.command() {
-			None => stencil_i18n::tr!("prefs.hosts.install_the_newest_tern_on_name_its", name = stencil_i18n::Arg::display(&name)),
+			None => stencil_i18n::tr!(
+				"prefs.hosts.install_the_newest_tern_on_name_its",
+				name = stencil_i18n::Arg::display(&name)
+			),
 			Some(command) => stencil_i18n::tr!(
 				"prefs.hosts.run_command_on_host",
 				command = command,
@@ -242,13 +245,25 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 	let quiet = app.session.host_quiet(address);
 	let (label, title) = if quiet {
 		(
-			stencil_i18n::tr!("prefs.hosts.show_notices_for_name", name = stencil_i18n::Arg::display(&(name))),
-			stencil_i18n::tr!("prefs.hosts.name_s_notices_are_quiet_its_status", name = stencil_i18n::Arg::display(&(name))),
+			stencil_i18n::tr!(
+				"prefs.hosts.show_notices_for_name",
+				name = stencil_i18n::Arg::display(&(name))
+			),
+			stencil_i18n::tr!(
+				"prefs.hosts.name_s_notices_are_quiet_its_status",
+				name = stencil_i18n::Arg::display(&(name))
+			),
 		)
 	} else {
 		(
-			stencil_i18n::tr!("prefs.hosts.quiet_notices_for_name", name = stencil_i18n::Arg::display(&(name))),
-			stencil_i18n::tr!("prefs.hosts.quiet_name_s_notices_no_notice_when", name = stencil_i18n::Arg::display(&(name))),
+			stencil_i18n::tr!(
+				"prefs.hosts.quiet_notices_for_name",
+				name = stencil_i18n::Arg::display(&(name))
+			),
+			stencil_i18n::tr!(
+				"prefs.hosts.quiet_name_s_notices_no_notice_when",
+				name = stencil_i18n::Arg::display(&(name))
+			),
 		)
 	};
 	let target = address.to_owned();
@@ -271,7 +286,10 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 		let private = app.session.host_private(address);
 		let (label, title) = if private {
 			(
-				stencil_i18n::tr!("prefs.hosts.share_name_with_devices_that_connect_here", name = stencil_i18n::Arg::display(&(name))),
+				stencil_i18n::tr!(
+					"prefs.hosts.share_name_with_devices_that_connect_here",
+					name = stencil_i18n::Arg::display(&(name))
+				),
 				format!(
 					"{name} stays on {}: phones and computers that connect here aren't offered it",
 					crate::session::hosts::THIS_MACHINE
@@ -280,7 +298,10 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 		} else {
 			(
 				format!("Keep {name} to {}", crate::session::hosts::THIS_MACHINE),
-				stencil_i18n::tr!("prefs.hosts.phones_and_computers_that_connect_here_are", name = stencil_i18n::Arg::display(&name)),
+				stencil_i18n::tr!(
+					"prefs.hosts.phones_and_computers_that_connect_here_are",
+					name = stencil_i18n::Arg::display(&name)
+				),
 			)
 		};
 		let target = address.to_owned();
@@ -343,8 +364,13 @@ fn shared(app: &mut Tern) {
 /// A remote host's Trust key / Retry and Disconnect buttons.
 #[cfg(native)]
 fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state: &HostState) {
-	let (label, icon_title) =
-		(stencil_i18n::tr!("prefs.hosts.disconnect_name", name = stencil_i18n::Arg::display(&(name))), stencil_i18n::tr!("prefs.hosts.disconnect_name_and_forget_it", name = stencil_i18n::Arg::display(&(name))));
+	let (label, icon_title) = (
+		stencil_i18n::tr!("prefs.hosts.disconnect_name", name = stencil_i18n::Arg::display(&(name))),
+		stencil_i18n::tr!(
+			"prefs.hosts.disconnect_name_and_forget_it",
+			name = stencil_i18n::Arg::display(&(name))
+		),
+	);
 	match state {
 		HostState::Verify(_) => {
 			ui!(ui, acts =>
@@ -405,10 +431,14 @@ fn saved(app: &mut Tern, list: NodeId) {
 			</div>
 		);
 		let current = name.clone();
-		let label = stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&(name)));
-		let forget = stencil_i18n::tr!("prefs.hosts.forget_name", name = stencil_i18n::Arg::display(&(name)));
-		let forget_title =
-			stencil_i18n::tr!("prefs.hosts.forget_it_leaves_your_saved_hosts_and", forget = stencil_i18n::Arg::display(&(forget)));
+		let label =
+			stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&(name)));
+		let forget =
+			stencil_i18n::tr!("prefs.hosts.forget_name", name = stencil_i18n::Arg::display(&(name)));
+		let forget_title = stencil_i18n::tr!(
+			"prefs.hosts.forget_it_leaves_your_saved_hosts_and",
+			forget = stencil_i18n::Arg::display(&(forget))
+		);
 		let (gone, gone_name) = (spec.clone(), name.clone());
 		let target = spec;
 		toggles(app, r.acts, &address, &name);
@@ -719,7 +749,13 @@ fn known(app: &mut Tern) {
 		&stencil_i18n::tr!("prefs.hosts.no_keys_pinned_yet_tern_shows_a"),
 	);
 	for (authority, fingerprint) in entries {
-		let (label, forget) = (stencil_i18n::tr!("prefs.hosts.forget_the_key_of_authority", authority = stencil_i18n::Arg::display(&(authority))), authority.clone());
+		let (label, forget) = (
+			stencil_i18n::tr!(
+				"prefs.hosts.forget_the_key_of_authority",
+				authority = stencil_i18n::Arg::display(&(authority))
+			),
+			authority.clone(),
+		);
 		let path = path.clone();
 		let row = list.row(ui, "tn-pk");
 		ui!(ui, row => <i:key/>);

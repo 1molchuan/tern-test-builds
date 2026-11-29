@@ -18,9 +18,9 @@
 //! when empty), so the bar updates in place; only an app icon changing
 //! mounts the tiles again.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 
 use super::{Cx, Face, StyleDef};

@@ -65,11 +65,14 @@ pub fn run(job: &Path) -> ExitCode {
 	let job = match std::path::absolute(job) {
 		Ok(job) => job,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.cloud_apply.resolve",
-				job = stencil_i18n::Arg::display(&job.display()),
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.cloud_apply.resolve",
+					job = stencil_i18n::Arg::display(&job.display()),
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 			return ExitCode::FAILURE;
 		},
 	};
@@ -114,11 +117,13 @@ fn apply(job: &Path) -> Result<Vec<PathBuf>, Stop> {
 	let manifest: Manifest = fs::read(&path)
 		.map_err(|e| e.to_string())
 		.and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
-		.map_err(|why| stencil_i18n::tr!(
-			"daemon.cloud_apply.read",
-			path = stencil_i18n::Arg::display(&path.display()),
-			why = stencil_i18n::Arg::display(&why),
-		))?;
+		.map_err(|why| {
+			stencil_i18n::tr!(
+				"daemon.cloud_apply.read",
+				path = stencil_i18n::Arg::display(&path.display()),
+				why = stencil_i18n::Arg::display(&why),
+			)
+		})?;
 	let home = crate::session::home_dir();
 	let dests = destinations(&home, &manifest.checkouts)?;
 	if manifest.github {
@@ -242,9 +247,11 @@ fn rebuild(
 			.output()
 			.map_err(|e| e.to_string())?;
 		if !remotes.status.success() {
-			return Err(stencil_i18n::tr!(
-				"daemon.cloud_apply.read_prepared_checkout_s_remotes",
-			).into_owned().into());
+			return Err(
+				stencil_i18n::tr!("daemon.cloud_apply.read_prepared_checkout_s_remotes",)
+					.into_owned()
+					.into(),
+			);
 		}
 		for remote in String::from_utf8_lossy(&remotes.stdout).lines() {
 			execute(git(Some(dest), &["remote", "remove", remote]))?;
@@ -319,11 +326,14 @@ fn rebuild(
 					.status()
 					.map_err(|e| e.to_string())?;
 			if !status.success() && status.code() != Some(5) {
-				return Err(stencil_i18n::tr!(
-					"daemon.cloud_apply.clear_branch",
-					branch = stencil_i18n::Arg::display(&branch),
-					key = stencil_i18n::Arg::display(&key),
-				).into());
+				return Err(
+					stencil_i18n::tr!(
+						"daemon.cloud_apply.clear_branch",
+						branch = stencil_i18n::Arg::display(&branch),
+						key = stencil_i18n::Arg::display(&key),
+					)
+					.into(),
+				);
 			}
 		}
 	}
@@ -380,12 +390,11 @@ fn apply_environments(
 				name_2 = stencil_i18n::Arg::display(&checkout.name),
 			));
 			let result = (|| {
-				let logs = home.join(super::JOB_DIR).join(
-					job.file_name()
-						.ok_or_else(|| stencil_i18n::tr!(
-							"daemon.cloud_apply.job_has_no_name",
-						).into_owned())?,
-				);
+				let logs = home
+					.join(super::JOB_DIR)
+					.join(job.file_name().ok_or_else(|| {
+						stencil_i18n::tr!("daemon.cloud_apply.job_has_no_name",).into_owned()
+					})?);
 				fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
 				let output = fs::OpenOptions::new()
 					.create(true)
@@ -417,9 +426,11 @@ fn apply_environments(
 		.get(manifest.primary)
 		.zip(dests.get(manifest.primary))
 	else {
-		return Err(stencil_i18n::tr!(
-			"daemon.cloud_apply.manifest_primary_checkout_missing",
-		).into_owned().into());
+		return Err(
+			stencil_i18n::tr!("daemon.cloud_apply.manifest_primary_checkout_missing",)
+				.into_owned()
+				.into(),
+		);
 	};
 	if let Some(environment) = &checkout.environment {
 		let path = home.join(".config/tern/environment.json");
@@ -545,13 +556,9 @@ fn environment_destination(home: &Path, dir: &str, prepared: bool) -> Result<Pat
 			path = stencil_i18n::Arg::display(&path.display()),
 		));
 	} else {
-		fs::create_dir_all(
-			path
-				.parent()
-				.ok_or_else(|| stencil_i18n::tr!(
-					"daemon.cloud_apply.destination_has_no_parent",
-				).into_owned())?,
-		)
+		fs::create_dir_all(path.parent().ok_or_else(|| {
+			stencil_i18n::tr!("daemon.cloud_apply.destination_has_no_parent",).into_owned()
+		})?)
 		.map_err(|e| e.to_string())?;
 	}
 	Ok(path)
@@ -572,15 +579,17 @@ impl Omp {
 	fn install(&self, version: &str) -> Result<PathBuf, String> {
 		match self {
 			Self::Managed => crate::managed::Root::locate(&crate::managed::OMP)
-				.ok_or_else(|| stencil_i18n::tr!(
-					"daemon.cloud_apply.no_folder_install_omp",
-				).into_owned())?
+				.ok_or_else(|| {
+					stencil_i18n::tr!("daemon.cloud_apply.no_folder_install_omp",).into_owned()
+				})?
 				.install_pinned(version)
-				.map_err(|why| stencil_i18n::tr!(
-					"daemon.cloud_apply.install_omp",
-					version = stencil_i18n::Arg::display(&version),
-					why = stencil_i18n::Arg::display(&why),
-				)),
+				.map_err(|why| {
+					stencil_i18n::tr!(
+						"daemon.cloud_apply.install_omp",
+						version = stencil_i18n::Arg::display(&version),
+						why = stencil_i18n::Arg::display(&why),
+					)
+				}),
 			#[cfg(test)]
 			Self::Fixed(file) => Ok(file.clone()),
 		}
@@ -673,10 +682,12 @@ fn arrive(
 				error = stencil_i18n::Arg::display(&error),
 			));
 		}
-		imported.map_err(|why| stencil_i18n::tr!(
-			"daemon.cloud_apply.model_sign_ins_were_imported",
-			why = stencil_i18n::Arg::display(&why),
-		))?;
+		imported.map_err(|why| {
+			stencil_i18n::tr!(
+				"daemon.cloud_apply.model_sign_ins_were_imported",
+				why = stencil_i18n::Arg::display(&why),
+			)
+		})?;
 	}
 	let shell = std::env::var("SHELL").unwrap_or_default();
 	for conversation in &manifest.conversations {
@@ -705,18 +716,20 @@ fn arrive(
 		let parent = path.parent().expect("the prompt's folder");
 		fs::create_dir_all(parent)
 			.and_then(|()| fs::write(&path, &discovery.prompt))
-			.map_err(|e| stencil_i18n::tr!(
-				"daemon.cloud_apply.write",
-				path = stencil_i18n::Arg::display(&path.display()),
-				e = stencil_i18n::Arg::display(&e),
-			))?;
+			.map_err(|e| {
+				stencil_i18n::tr!(
+					"daemon.cloud_apply.write",
+					path = stencil_i18n::Arg::display(&path.display()),
+					e = stencil_i18n::Arg::display(&e),
+				)
+			})?;
 		let pane = manifest
 			.panes
 			.first()
 			.and_then(|pane| panes.get_mut(&pane.key))
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.cloud_apply.discovery_has_no_pane",
-			).into_owned())?;
+			.ok_or_else(|| {
+				stencil_i18n::tr!("daemon.cloud_apply.discovery_has_no_pane",).into_owned()
+			})?;
 		pane.typed = Some(String::from(discover::TYPED));
 	}
 	Ok(Landed { checkouts, panes, warnings: Vec::new() })
@@ -733,12 +746,12 @@ fn unpack(exe: &Path, archive: &Path, cwd: &Path) -> Result<String, String> {
 		.arg(cwd)
 		.stdin(Stdio::null())
 		.stderr(Stdio::inherit());
-	let output = command
-		.output()
-		.map_err(|e| stencil_i18n::tr!(
+	let output = command.output().map_err(|e| {
+		stencil_i18n::tr!(
 			"daemon.cloud_apply.run_omp_session_unpack",
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	if !output.status.success() {
 		return Err(stencil_i18n::tr!(
 			"daemon.cloud_apply.omp_session_unpack_failed",
@@ -750,9 +763,9 @@ fn unpack(exe: &Path, archive: &Path, cwd: &Path) -> Result<String, String> {
 		.lines()
 		.map(str::trim)
 		.rfind(|line| !line.is_empty())
-		.ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_apply.omp_session_unpack_printed_no_session",
-		).into_owned())?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!("daemon.cloud_apply.omp_session_unpack_printed_no_session",).into_owned()
+		})?;
 	if !Path::new(file).is_absolute() || !Path::new(file).is_file() {
 		return Err(stencil_i18n::tr!(
 			"daemon.cloud_apply.omp_session_unpack_printed_which_no",
@@ -821,10 +834,12 @@ fn destination(home: &Path, dir: &str) -> Result<PathBuf, String> {
 	let relative = dir
 		.strip_prefix("~/")
 		.filter(|path| !path.is_empty())
-		.ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_apply.invalid_destination_expected_project",
-			dir = format!("{:?}", dir),
-		))?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!(
+				"daemon.cloud_apply.invalid_destination_expected_project",
+				dir = format!("{:?}", dir),
+			)
+		})?;
 	if relative
 		.split('/')
 		.any(|part| part.is_empty() || part == "." || part == ".." || part.contains('\0'))
@@ -834,13 +849,13 @@ fn destination(home: &Path, dir: &str) -> Result<PathBuf, String> {
 			dir = format!("{:?}", dir),
 		));
 	}
-	let home = home
-		.canonicalize()
-		.map_err(|e| stencil_i18n::tr!(
+	let home = home.canonicalize().map_err(|e| {
+		stencil_i18n::tr!(
 			"daemon.cloud_apply.resolve_home",
 			home = stencil_i18n::Arg::display(&home.display()),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	let dest = home.join(relative);
 	if fs::symlink_metadata(&dest).is_ok() {
 		return Err(stencil_i18n::tr!(
@@ -858,19 +873,21 @@ fn destination(home: &Path, dir: &str) -> Result<PathBuf, String> {
 		match fs::create_dir(&parent) {
 			Ok(()) => {},
 			Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
-			Err(e) => return Err(stencil_i18n::tr!(
-				"daemon.cloud_apply.create",
-				parent = stencil_i18n::Arg::display(&parent.display()),
-				e = stencil_i18n::Arg::display(&e),
-			)),
+			Err(e) => {
+				return Err(stencil_i18n::tr!(
+					"daemon.cloud_apply.create",
+					parent = stencil_i18n::Arg::display(&parent.display()),
+					e = stencil_i18n::Arg::display(&e),
+				));
+			},
 		}
-		let resolved = parent
-			.canonicalize()
-			.map_err(|e| stencil_i18n::tr!(
+		let resolved = parent.canonicalize().map_err(|e| {
+			stencil_i18n::tr!(
 				"daemon.cloud_apply.resolve_2",
 				parent = stencil_i18n::Arg::display(&parent.display()),
 				e = stencil_i18n::Arg::display(&e),
-			))?;
+			)
+		})?;
 		if !resolved.starts_with(&home) || !resolved.is_dir() {
 			return Err(stencil_i18n::tr!(
 				"daemon.cloud_apply.unsafe_destination_parent",
@@ -888,11 +905,13 @@ fn github(job: &Path) {
 	step("signing in to GitHub");
 	let token = job.join(TOKEN);
 	let signed_in = File::open(&token)
-		.map_err(|e| stencil_i18n::tr!(
-			"daemon.cloud_apply.read_2",
-			token = stencil_i18n::Arg::display(&token.display()),
-			e = stencil_i18n::Arg::display(&e),
-		))
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.cloud_apply.read_2",
+				token = stencil_i18n::Arg::display(&token.display()),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})
 		.and_then(|file| {
 			let mut login = Command::new("gh");
 			login

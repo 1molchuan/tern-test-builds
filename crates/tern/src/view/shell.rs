@@ -24,7 +24,8 @@ pub fn mount(app: &mut Tern) {
 	// paints the whole window again.
 	ui.set_retention(body, Retention::FRAGMENT);
 	ui!(ui, body => <div id="ambient"/>);
-	let sidebar = ui!(ui, body => <aside id="sidebar" aria-label={stencil_i18n::tr!("core.shell.tabs")}/>).root;
+	let sidebar =
+		ui!(ui, body => <aside id="sidebar" aria-label={stencil_i18n::tr!("core.shell.tabs")}/>).root;
 	// The tab column paints into a retained fragment (see `tabbar::mount`).
 	ui.set_retention(sidebar, Retention::FRAGMENT);
 	let panel = ui!(ui, body => <main id="panel"/>).root;

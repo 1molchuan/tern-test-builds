@@ -240,10 +240,10 @@ pub fn sync(app: &mut Tern) {
 	{
 		return;
 	}
-	let here = next
-		.iter()
-		.find(|h| h.current)
-		.map_or_else(|| tr!("phone.hosts.this_host").into_owned(), |h| tr!("phone.hosts.on_host", host = &h.name));
+	let here = next.iter().find(|h| h.current).map_or_else(
+		|| tr!("phone.hosts.this_host").into_owned(),
+		|h| tr!("phone.hosts.on_host", host = &h.name),
+	);
 	let (list, head) = (app.phone_ui.bar.hosts.list, app.phone_ui.bar.hosts.here_head);
 	let ui = &mut app.ui;
 	ui.set_text(head, &here);
@@ -291,7 +291,9 @@ fn offers(app: &mut Tern, list: NodeId) {
 		.into_iter()
 		.map(Offer::Shared)
 		.collect();
-	for (head, offers) in [(tr!("phone.hosts.saved"), saved), (tr!("phone.hosts.from_your_hosts"), shared)] {
+	for (head, offers) in
+		[(tr!("phone.hosts.saved"), saved), (tr!("phone.hosts.from_your_hosts"), shared)]
+	{
 		if offers.is_empty() {
 			continue;
 		}

@@ -232,10 +232,13 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 				Some(quota == u64::from(cpus.get()) * period)
 			});
 		if enforced != Some(true) {
-			errln!("{}", stencil_i18n::tr!(
-				"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let",
-				cpus = stencil_i18n::Arg::display(&cpus),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let",
+					cpus = stencil_i18n::Arg::display(&cpus),
+				)
+			);
 		}
 	}
 	if let Some(memory) = limits.memory_mib {
@@ -244,10 +247,13 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 			.and_then(|max| max.trim().parse::<u64>().ok())
 			== Some(u64::from(memory.get()) << 20);
 		if !enforced {
-			errln!("{}", stencil_i18n::tr!(
-				"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let_2",
-				memory = stencil_i18n::Arg::display(&memory),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let_2",
+					memory = stencil_i18n::Arg::display(&memory),
+				)
+			);
 		}
 	}
 	Ok(())

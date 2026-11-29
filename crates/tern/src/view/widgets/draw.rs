@@ -303,10 +303,11 @@ fn fill(ui: &mut Ui<super::Tern>, root: NodeId, parts: Parts, was: Option<&Face>
 	match (parts, face) {
 		(Parts::Text(node), Face::Blank(name)) => {
 			ui.set_text(node, name);
-			ui.set_attr(root, "title", tr!(
-				"widgets.draw.not_available",
-				name = stencil_i18n::Arg::display(&name),
-			));
+			ui.set_attr(
+				root,
+				"title",
+				tr!("widgets.draw.not_available", name = stencil_i18n::Arg::display(&name),),
+			);
 		},
 		(Parts::Text(node), Face::Cwd(line)) => {
 			ui.set_text(node, &line.text);

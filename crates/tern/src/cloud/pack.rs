@@ -97,9 +97,9 @@ pub fn run(dir: &Path) -> ExitCode {
 /// `back.json`.
 pub fn execute(dir: &Path) -> Result<Back, String> {
 	execute_with(dir, &crate::session::home_dir(), || {
-		crate::omp::command().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.cloud_pack.omp_isn_installed_machine",
-		).into_owned())
+		crate::omp::command().ok_or_else(|| {
+			stencil_i18n::tr!("daemon.cloud_pack.omp_isn_installed_machine",).into_owned()
+		})
 	})
 }
 
@@ -108,34 +108,40 @@ fn execute_with(
 	home: &Path,
 	omp: impl Fn() -> Result<Command, String>,
 ) -> Result<Back, String> {
-	let dir = std::path::absolute(expand(home, dir))
-		.map_err(|e| stencil_i18n::tr!(
+	let dir = std::path::absolute(expand(home, dir)).map_err(|e| {
+		stencil_i18n::tr!(
 			"daemon.cloud_pack.resolve",
 			dir = stencil_i18n::Arg::display(&dir.display()),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	let marker = dir.join(BACK);
 	match fs::remove_file(&marker) {
 		Ok(()) => {},
 		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
-		Err(e) => return Err(stencil_i18n::tr!(
-			"daemon.cloud_pack.remove",
-			marker = stencil_i18n::Arg::display(&marker.display()),
-			e = stencil_i18n::Arg::display(&e),
-		)),
+		Err(e) => {
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_pack.remove",
+				marker = stencil_i18n::Arg::display(&marker.display()),
+				e = stencil_i18n::Arg::display(&e),
+			));
+		},
 	}
 	let path = dir.join(REQUEST);
-	let bytes = fs::read(&path).map_err(|e| stencil_i18n::tr!(
-		"daemon.cloud_pack.read",
-		path = stencil_i18n::Arg::display(&path.display()),
-		e = stencil_i18n::Arg::display(&e),
-	))?;
-	let request: Request =
-		serde_json::from_slice(&bytes).map_err(|e| stencil_i18n::tr!(
+	let bytes = fs::read(&path).map_err(|e| {
+		stencil_i18n::tr!(
 			"daemon.cloud_pack.read",
 			path = stencil_i18n::Arg::display(&path.display()),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
+	let request: Request = serde_json::from_slice(&bytes).map_err(|e| {
+		stencil_i18n::tr!(
+			"daemon.cloud_pack.read",
+			path = stencil_i18n::Arg::display(&path.display()),
+			e = stencil_i18n::Arg::display(&e),
+		)
+	})?;
 	let mut back = Back {
 		checkouts:     Vec::with_capacity(request.checkouts.len()),
 		conversations: Vec::with_capacity(request.conversations.len()),
@@ -154,14 +160,12 @@ fn execute_with(
 			"--end-of-options",
 			&format!("{}^{{commit}}", requested.head),
 		])?;
-		let head = captured
-			.checkout
-			.head
-			.clone()
-			.ok_or_else(|| stencil_i18n::tr!(
+		let head = captured.checkout.head.clone().ok_or_else(|| {
+			stencil_i18n::tr!(
 				"daemon.cloud_pack.has_no_committed_head",
 				root = stencil_i18n::Arg::display(&root.display()),
-			))?;
+			)
+		})?;
 		git(&repo, &["update-ref", REF, &captured.checkout.worktree])?;
 		let created = (|| {
 			let mut command = repo
@@ -169,12 +173,15 @@ fn execute_with(
 				.map_err(|e| e.to_string())?;
 			command.arg(&path).arg(REF);
 			command.arg(format!("^{prerequisite}"));
-			stencil_git::run(command, &repo.config.program, &["bundle", "create"], None)
-				.map_err(|e| stencil_i18n::tr!(
-					"daemon.cloud_pack.pack",
-					root = stencil_i18n::Arg::display(&root.display()),
-					e = stencil_i18n::Arg::display(&e),
-				))?;
+			stencil_git::run(command, &repo.config.program, &["bundle", "create"], None).map_err(
+				|e| {
+					stencil_i18n::tr!(
+						"daemon.cloud_pack.pack",
+						root = stencil_i18n::Arg::display(&root.display()),
+						e = stencil_i18n::Arg::display(&e),
+					)
+				},
+			)?;
 			Ok::<(), String>(())
 		})();
 		let removed = git(&repo, &["update-ref", "-d", REF]);
@@ -199,13 +206,13 @@ fn execute_with(
 			.arg(&file)
 			.arg(dir.join(&archive))
 			.stdin(Stdio::null());
-		let output = command
-			.output()
-			.map_err(|e| stencil_i18n::tr!(
+		let output = command.output().map_err(|e| {
+			stencil_i18n::tr!(
 				"daemon.cloud_pack.run_omp_session_pack",
 				file = stencil_i18n::Arg::display(&file.display()),
 				e = stencil_i18n::Arg::display(&e),
-			))?;
+			)
+		})?;
 		if !output.status.success() {
 			return Err(stencil_i18n::tr!(
 				"daemon.cloud_pack.omp_session_pack_failed",
@@ -224,15 +231,16 @@ fn execute_with(
 			.conversations
 			.push(Conversation { pane: conversation.pane, archive });
 	}
-	let bytes = serde_json::to_vec(&back).map_err(|e| stencil_i18n::tr!(
-		"daemon.cloud_pack.encode_back_json",
-		e = stencil_i18n::Arg::display(&e),
-	))?;
-	fs::write(&marker, bytes).map_err(|e| stencil_i18n::tr!(
-		"daemon.cloud_pack.write",
-		marker = stencil_i18n::Arg::display(&marker.display()),
-		e = stencil_i18n::Arg::display(&e),
-	))?;
+	let bytes = serde_json::to_vec(&back).map_err(|e| {
+		stencil_i18n::tr!("daemon.cloud_pack.encode_back_json", e = stencil_i18n::Arg::display(&e),)
+	})?;
+	fs::write(&marker, bytes).map_err(|e| {
+		stencil_i18n::tr!(
+			"daemon.cloud_pack.write",
+			marker = stencil_i18n::Arg::display(&marker.display()),
+			e = stencil_i18n::Arg::display(&e),
+		)
+	})?;
 	Ok(back)
 }
 
@@ -250,12 +258,14 @@ fn git(repo: &Repo, args: &[&str]) -> Result<String, String> {
 	let command = repo.command(args).map_err(|e| e.to_string())?;
 	stencil_git::run(command, &repo.config.program, args, None)
 		.map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
-		.map_err(|e| stencil_i18n::tr!(
-			"daemon.cloud_pack.git",
-			value_1 = stencil_i18n::Arg::display(&(args[0])),
-			root = stencil_i18n::Arg::display(&repo.root.display()),
-			e = stencil_i18n::Arg::display(&e),
-		))
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.cloud_pack.git",
+				value_1 = stencil_i18n::Arg::display(&(args[0])),
+				root = stencil_i18n::Arg::display(&repo.root.display()),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})
 }
 
 #[cfg(test)]

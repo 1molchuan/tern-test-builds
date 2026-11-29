@@ -40,13 +40,20 @@ impl UserData for WhiteboardCx<'_> {
 			let reveal = layout_ext::reveal(opts.as_ref())?;
 			let mut app = borrow(&cx.app)?;
 			let place = how(placement.as_deref().unwrap_or("beside"), app.session.focus_id())
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_whiteboard.unknown_whiteboard_placement").into_owned()))?;
+				.ok_or_else(|| {
+					mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_whiteboard.unknown_whiteboard_placement")
+							.into_owned(),
+					)
+				})?;
 			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let shown = layout_ext::Shown::capture(&app.session);
-			let id = app
-				.session
-				.new_canvas(place)
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_whiteboard.this_host_is_not_attached").into_owned()))?;
+			let id = app.session.new_canvas(place).ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_whiteboard.this_host_is_not_attached")
+						.into_owned(),
+				)
+			})?;
 			if !reveal {
 				shown.restore(&mut app.session);
 			}
@@ -66,7 +73,12 @@ impl UserData for WhiteboardCx<'_> {
 				None => Map::new(),
 				Some(Json::Object(fields)) => fields,
 				Some(Json::Array(list)) if list.is_empty() => Map::new(),
-				Some(_) => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_whiteboard.read_options_are_a_table_of_fields").into_owned())),
+				Some(_) => {
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_whiteboard.read_options_are_a_table_of_fields")
+							.into_owned(),
+					));
+				},
 			};
 			let mut app = borrow(&cx.app)?;
 			let id = target(&app, pane)?;
@@ -78,7 +90,12 @@ impl UserData for WhiteboardCx<'_> {
 			let edits = match luajson::to_json(&Value::Table(edits))? {
 				Json::Array(edits) => edits,
 				Json::Object(fields) if fields.is_empty() => Vec::new(),
-				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_whiteboard.edits_are_a_list_of_edit_tables").into_owned())),
+				_ => {
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_whiteboard.edits_are_a_list_of_edit_tables")
+							.into_owned(),
+					));
+				},
 			};
 			let mut app = borrow(&cx.app)?;
 			let id = target(&app, pane)?;
@@ -93,7 +110,11 @@ impl UserData for WhiteboardCx<'_> {
 fn target(app: &Tern, pane: Value) -> mlua::Result<u64> {
 	let pane = match pane {
 		Value::Nil => None,
-		pane => Some(resolve(app, pane)?.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_whiteboard.pane_not_found").into_owned()))?),
+		pane => Some(resolve(app, pane)?.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_whiteboard.pane_not_found").into_owned(),
+			)
+		})?),
 	};
 	script::block(app, pane).map_err(mlua::Error::runtime)
 }

@@ -528,7 +528,11 @@ pub fn keep_as_tab(app: &mut Tern, id: u64) -> bool {
 	}
 	app.files.pages.backs.retain(|(page, _)| *page != id);
 	touch::haptic(app, Haptic::Success);
-	stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_phone.kept_as_a_tab"), "in the drawer");
+	stencil_kit::toast(
+		&mut app.ui,
+		&stencil_i18n::tr!("files_carly.file_phone.kept_as_a_tab"),
+		"in the drawer",
+	);
 	app.render();
 	true
 }
@@ -603,13 +607,38 @@ mod tests {
 	fn save_line_walks_the_cycle() {
 		let slow = super::super::SAVING_MS;
 		// Typing with auto-save on, then off (Save waits for the person).
-		assert_eq!(save_line(true, true, None, None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Edited", Some("warn"))));
-		assert_eq!(save_line(true, false, None, None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Unsaved edits", Some("warn"))));
+		assert_eq!(
+			save_line(true, true, None, None)
+				.as_ref()
+				.map(|(label, tone)| (label.as_ref(), *tone)),
+			Some(("● Edited", Some("warn")))
+		);
+		assert_eq!(
+			save_line(true, false, None, None)
+				.as_ref()
+				.map(|(label, tone)| (label.as_ref(), *tone)),
+			Some(("● Unsaved edits", Some("warn")))
+		);
 		// A quick save never flashes Saving…; a slow one says so.
-		assert_eq!(save_line(true, true, Some(40.0), None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Edited", Some("warn"))));
-		assert_eq!(save_line(true, true, Some(slow), None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("Saving…", None)));
+		assert_eq!(
+			save_line(true, true, Some(40.0), None)
+				.as_ref()
+				.map(|(label, tone)| (label.as_ref(), *tone)),
+			Some(("● Edited", Some("warn")))
+		);
+		assert_eq!(
+			save_line(true, true, Some(slow), None)
+				.as_ref()
+				.map(|(label, tone)| (label.as_ref(), *tone)),
+			Some(("Saving…", None))
+		);
 		// Written: Saved for a while, then the folder again.
-		assert_eq!(save_line(false, true, None, Some(200.0)).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("✓ Saved", Some("ok"))));
+		assert_eq!(
+			save_line(false, true, None, Some(200.0))
+				.as_ref()
+				.map(|(label, tone)| (label.as_ref(), *tone)),
+			Some(("✓ Saved", Some("ok")))
+		);
 		assert_eq!(save_line(false, true, None, Some(SAVED_MS)), None);
 	}
 }

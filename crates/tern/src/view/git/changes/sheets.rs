@@ -13,7 +13,6 @@
 //! - [`ai_stage`]: describe what to stage, then Stage matching
 //!   (git-changes-13); the outcome lands as the list's banner with Undo.
 
-use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_git::{
@@ -22,6 +21,7 @@ use stencil_git::{
 	repo::OpenMode,
 	repos::Place,
 };
+use stencil_i18n::tr;
 use stencil_ui::{EventKind, NodeId, ui};
 
 use super::files::{ListKind, Sheet};
@@ -180,7 +180,11 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 		});
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let side = if staged { tr!("git.changes_sheets.staged") } else { tr!("git.changes_sheets.unstaged") };
+		let side = if staged {
+			tr!("git.changes_sheets.staged")
+		} else {
+			tr!("git.changes_sheets.unstaged")
+		};
 		let what = change.map_or_else(|| tr!("git.changes_sheets.changed"), status);
 		let r = ui!(ui, parts.page =>
 			<div class="kp-peek">
@@ -417,7 +421,11 @@ fn first_hunk(doc: &DiffDoc) -> Result<Vec<(&'static str, &'static str, String)>
 	lines.push(("hd", "", hunk.header.clone()));
 	lines.extend(body);
 	if rest > 0 {
-		lines.push(("more", "", tr!("git.changes_sheets.count_plural_one_more_line_other", count = rest)));
+		lines.push((
+			"more",
+			"",
+			tr!("git.changes_sheets.count_plural_one_more_line_other", count = rest),
+		));
 	}
 	Ok(lines)
 }

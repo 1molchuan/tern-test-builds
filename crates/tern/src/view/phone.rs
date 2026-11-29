@@ -63,10 +63,10 @@
 //! The bell and the settings sheet move into place when the shell comes and
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
 
-use stencil_i18n::tr;
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	DotState, StatusDot,
 	motion::{
@@ -1252,9 +1252,11 @@ fn sync_drawer(app: &mut Tern) {
 	ui.set_text(d.pcount, next.parked.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(d.fmeta, next.files.as_deref().unwrap_or_default());
 	ui.clear_children(d.theme);
-	for (pref, label) in
-		[(ThemePref::System, tr!("phone.shell.auto")), (ThemePref::Dark, tr!("phone.shell.dark")), (ThemePref::Light, tr!("phone.shell.light"))]
-	{
+	for (pref, label) in [
+		(ThemePref::System, tr!("phone.shell.auto")),
+		(ThemePref::Dark, tr!("phone.shell.dark")),
+		(ThemePref::Light, tr!("phone.shell.light")),
+	] {
 		let on = next.theme == pref;
 		ui!(ui, d.theme =>
 			<button class="dw-th tp-press" class:on={on} role="radio"

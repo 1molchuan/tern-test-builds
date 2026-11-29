@@ -618,26 +618,39 @@ impl scenario::World for World {
 				return Ok(Settle::Until { done: link_read, then: 100.0 });
 			},
 			Self::LinkHold(text) => {
-				let id = s
-					.focus_id()
-					.ok_or_else(|| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.link_hold_no_pane_has_focus").into_owned()))?;
+				let id = s.focus_id().ok_or_else(|| {
+					CommandError::Failed(
+						stencil_i18n::tr!("core.world_scenario.link_hold_no_pane_has_focus").into_owned(),
+					)
+				})?;
 				let held = super::termlinks::mark_point(app, id, text)
 					.is_some_and(|p| super::path_preview::hold(app, id, p.x, p.y));
 				if !held {
-					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.link_hold_no_match", text = format!("{text:?}"))));
+					return Err(CommandError::Failed(stencil_i18n::tr!(
+						"core.world_scenario.link_hold_no_match",
+						text = format!("{text:?}")
+					)));
 				}
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Run { command: line, done } => {
-				let no_shell = || CommandError::Failed(stencil_i18n::tr!("core.world_scenario.no_running_shell_has_focus").into_owned());
+				let no_shell = || {
+					CommandError::Failed(
+						stencil_i18n::tr!("core.world_scenario.no_running_shell_has_focus").into_owned(),
+					)
+				};
 				let id = s.focus_id().ok_or_else(no_shell)?;
 				#[allow(
 					clippy::literal_string_with_formatting_args,
 					reason = "`{fixtures}` is the scenario command's own placeholder"
 				)]
 				let line = if line.contains("{fixtures}") {
-					let fixtures = staged_fixtures(line)
-						.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.staging_fixtures_e", e = stencil_i18n::Arg::display(&(e)))))?;
+					let fixtures = staged_fixtures(line).map_err(|e| {
+						CommandError::Failed(stencil_i18n::tr!(
+							"core.world_scenario.staging_fixtures_e",
+							e = stencil_i18n::Arg::display(&(e))
+						))
+					})?;
 					// Below the home as `$HOME/…`, which the shell expands and a
 					// title shows the same in every session.
 					let home = crate::session::home_dir();
@@ -656,7 +669,10 @@ impl scenario::World for World {
 			},
 			Self::Expect(text) | Self::ExpectGone(text) | Self::ExpectCursor(text) => {
 				if s.focused().and_then(|p| p.term.as_ref()).is_none() {
-					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.expect_no_terminal_has_focus").into_owned()));
+					return Err(CommandError::Failed(
+						stencil_i18n::tr!("core.world_scenario.expect_no_terminal_has_focus")
+							.into_owned(),
+					));
 				}
 				app.script.expect = Some(text.clone());
 				let done: fn(&Tern) -> bool = match self {
@@ -711,8 +727,12 @@ impl scenario::World for World {
 					reason = "`{fixtures}` is the scenario command's own placeholder"
 				)]
 				let query = if query.contains("{fixtures}") {
-					let fixtures = staged_fixtures(query)
-						.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.staging_fixtures_e", e = stencil_i18n::Arg::display(&(e)))))?;
+					let fixtures = staged_fixtures(query).map_err(|e| {
+						CommandError::Failed(stencil_i18n::tr!(
+							"core.world_scenario.staging_fixtures_e",
+							e = stencil_i18n::Arg::display(&(e))
+						))
+					})?;
 					// Typed as a person would: `~/…`.
 					let shown = crate::session::display_path(&fixtures);
 					std::borrow::Cow::Owned(query.replace("{fixtures}", &shown))
@@ -820,7 +840,9 @@ impl scenario::World for World {
 			},
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 			Self::Quick(_) => {
-				return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.quick_no_quick_terminal_here").into_owned()));
+				return Err(CommandError::Failed(
+					stencil_i18n::tr!("core.world_scenario.quick_no_quick_terminal_here").into_owned(),
+				));
 			},
 			Self::Alert(seed) => seed.apply(app).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
@@ -849,7 +871,10 @@ impl scenario::World for World {
 			},
 			Self::CrashPane(pane) => {
 				let pane = pane.or_else(|| s.focus_id()).ok_or_else(|| {
-					CommandError::Failed(stencil_i18n::tr!("core.world_scenario.crash_pane_no_pane_has_focus").into_owned())
+					CommandError::Failed(
+						stencil_i18n::tr!("core.world_scenario.crash_pane_no_pane_has_focus")
+							.into_owned(),
+					)
 				})?;
 				super::stage::crash_pane(app, pane, "Developer-triggered pane crash")
 					.map_err(CommandError::Failed)?;
@@ -857,7 +882,10 @@ impl scenario::World for World {
 			},
 			Self::GpuHang(adapter) => {
 				let mut info = super::prefs::gpu(app).cloned().ok_or_else(|| {
-					CommandError::Failed(stencil_i18n::tr!("core.world_scenario.gpu_hang_no_device_reported_yet").into_owned())
+					CommandError::Failed(
+						stencil_i18n::tr!("core.world_scenario.gpu_hang_no_device_reported_yet")
+							.into_owned(),
+					)
 				})?;
 				info.name.clone_from(adapter);
 				info.software = false;
@@ -866,11 +894,20 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::RecordStart(dir) => {
-				let failed = |why: String| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_record_why", why = stencil_i18n::Arg::display(&(why))));
+				let failed = |why: String| {
+					CommandError::Failed(stencil_i18n::tr!(
+						"core.world_scenario.session_record_why",
+						why = stencil_i18n::Arg::display(&(why))
+					))
+				};
 				let dir = match dir {
 					Some(dir) => std::path::PathBuf::from(dir),
-					None => crate::record::default_dir()
-						.ok_or_else(|| failed(stencil_i18n::tr!("core.world_scenario.no_state_directory_to_record_into").into_owned()))?,
+					None => crate::record::default_dir().ok_or_else(|| {
+						failed(
+							stencil_i18n::tr!("core.world_scenario.no_state_directory_to_record_into")
+								.into_owned(),
+						)
+					})?,
 				};
 				let (hosts, panes) = app.session.recording_start();
 				let s = &app.session;
@@ -887,14 +924,22 @@ impl scenario::World for World {
 				return Ok(Settle::After(0.0));
 			},
 			Self::RecordStop => {
-				crate::record::stop()
-					.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_record_e", e = stencil_i18n::Arg::display(&(e)))))?;
+				crate::record::stop().map_err(|e| {
+					CommandError::Failed(stencil_i18n::tr!(
+						"core.world_scenario.session_record_e",
+						e = stencil_i18n::Arg::display(&(e))
+					))
+				})?;
 				return Ok(Settle::After(0.0));
 			},
 			#[cfg(native)]
 			Self::Replay(dir) => {
-				super::replay::start(app, dir.path())
-					.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_replay_e", e = stencil_i18n::Arg::display(&(e)))))?;
+				super::replay::start(app, dir.path()).map_err(|e| {
+					CommandError::Failed(stencil_i18n::tr!(
+						"core.world_scenario.session_replay_e",
+						e = stencil_i18n::Arg::display(&(e))
+					))
+				})?;
 				app.render();
 				return Ok(Settle::Until { done: ready, then: 0.0 });
 			},
@@ -980,7 +1025,12 @@ impl scenario::World for World {
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
-					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.plugins_fixtures_a_daemon_runs_this_machine_s_panes").into_owned()));
+					return Err(CommandError::Failed(
+						stencil_i18n::tr!(
+							"core.world_scenario.plugins_fixtures_a_daemon_runs_this_machine_s_panes"
+						)
+						.into_owned(),
+					));
 				}
 				let fixtures = stencil_harness::fixture_root!()
 					.map_err(|e| CommandError::Failed(e.to_string()))?

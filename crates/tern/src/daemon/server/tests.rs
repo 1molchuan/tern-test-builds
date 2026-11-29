@@ -88,7 +88,7 @@ fn only_windows_that_own_host_looks_change_the_plugin_locale() {
 			version: wire::VERSION,
 			identity,
 			kind,
-			window:  id.to_string(),
+			window: id.to_string(),
 			fresh:   false,
 		});
 		frames

@@ -20,10 +20,10 @@
 //! sets the baseline. The walk for tool cards visits only the subtrees that
 //! changed since the last look ([`Node::subtree`] stamps).
 
-use stencil_i18n::tr;
 use std::collections::{HashSet, hash_map::Entry};
 
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
+use stencil_i18n::tr;
 use stencil_term::{
 	status::{Blocker, State},
 	surface::{Document, Kind, Node, SurfaceId, part},

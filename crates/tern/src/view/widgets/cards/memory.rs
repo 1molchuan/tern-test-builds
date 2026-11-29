@@ -21,9 +21,9 @@
 //! apps; [`MemoryCard::read`] turns them into the strings it shows and
 //! [`MemoryCard::paint`] updates the nodes it mounted once.
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::{MemoryParts, Pressure, Proc, Vitals};
 use stencil_tern_icons::Icon;
@@ -354,10 +354,14 @@ fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
 			};
 			ui.remove_attr(p.press, "hidden");
 			ui.set_attr(p.press, "data-p", attr);
-			ui.set_attr(p.press, "title", tr!(
-				"widgets.cards_memory.memory_pressure",
-				value = stencil_i18n::Arg::display(&(word.to_lowercase())),
-			));
+			ui.set_attr(
+				p.press,
+				"title",
+				tr!(
+					"widgets.cards_memory.memory_pressure",
+					value = stencil_i18n::Arg::display(&(word.to_lowercase())),
+				),
+			);
 			ui.set_text(p.word, &word);
 		},
 		None => ui.set_attr(p.press, "hidden", ""),
@@ -417,10 +421,10 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 		Apps::Top(list, procs) => {
 			ui.remove_attr(p.apps, "hidden");
 			ui.set_attr(p.pending, "hidden", "");
-			ui.set_text(p.procs, &tr!(
-				"widgets.cards_memory.processes",
-				procs = stencil_i18n::Arg::display(&procs),
-			));
+			ui.set_text(
+				p.procs,
+				&tr!("widgets.cards_memory.processes", procs = stencil_i18n::Arg::display(&procs),),
+			);
 			for (i, &[row, name, count, fill, value]) in p.rows.iter().enumerate() {
 				let Some(app) = list.get(i) else {
 					ui.set_attr(row, "hidden", "");

@@ -23,8 +23,8 @@
 //! the editor. Haptics: light as a run starts, the error notification when
 //! it fails, light at each detent the sheet reaches.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::run::Scope;
+use stencil_i18n::tr;
 use stencil_kit::motion::fling::{VelocityTracker, project};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, Ui, ui};
@@ -307,7 +307,10 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 		},
 		None => ui.set_attr(p.err, "hidden", ""),
 	}
-	ui.set_text(p.head.sub, &tr!("sqlite.execute_phone.main_value", value = stencil_i18n::Arg::display(&(shown.tab))));
+	ui.set_text(
+		p.head.sub,
+		&tr!("sqlite.execute_phone.main_value", value = stencil_i18n::Arg::display(&(shown.tab))),
+	);
 	if was.as_ref().is_none_or(|w| w.running != running) {
 		let acts = if running {
 			vec![
@@ -336,9 +339,24 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 			.copied()
 			.find(|&n| ui.has_class(n, "sqq-krun-l"));
 		if let Some(label) = label {
-			ui.set_text(label, &if running { tr!("sqlite.execute_phone.stop") } else { tr!("sqlite.execute_phone.run") });
+			ui.set_text(
+				label,
+				&if running {
+					tr!("sqlite.execute_phone.stop")
+				} else {
+					tr!("sqlite.execute_phone.run")
+				},
+			);
 		}
-		ui.set_attr(p.run_key, "aria-label", if running { tr!("sqlite.execute_phone.stop") } else { tr!("sqlite.execute_phone.run_all") });
+		ui.set_attr(
+			p.run_key,
+			"aria-label",
+			if running {
+				tr!("sqlite.execute_phone.stop")
+			} else {
+				tr!("sqlite.execute_phone.run_all")
+			},
+		);
 		ui.toggle_class(p.run_key, "stop", running);
 	}
 	tick(ui, id, p);
@@ -363,7 +381,14 @@ fn tick(ui: &mut Ui<Tern>, id: u64, p: &mut Phone) {
 			ui.add_class(note, "sqq-elapsed");
 			// Spoken once as the run starts, not every second.
 			ui.set_attr(note, "aria-live", "off");
-			ui.set_attr(note, "aria-label", tr!("sqlite.execute_phone.running_for_secs_seconds", secs = stencil_i18n::Arg::display(&secs)));
+			ui.set_attr(
+				note,
+				"aria-label",
+				tr!(
+					"sqlite.execute_phone.running_for_secs_seconds",
+					secs = stencil_i18n::Arg::display(&secs)
+				),
+			);
 			ui.set_text(note, &elapsed_text(secs));
 		}
 	}

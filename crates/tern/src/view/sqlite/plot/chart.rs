@@ -12,13 +12,13 @@
 //! 50 000-row line draws about four points per pixel with the same
 //! envelope; markers keep one per pixel.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_db::sqlite::{
 	Value,
 	project::{LineStyle, PointShape},
 };
+use stencil_i18n::tr;
 use stencil_kit::meter::{
 	Range, Scale, civil_from_days, days_from_civil, extent, log_ticks, nice_ticks, padded,
 	time_ticks,

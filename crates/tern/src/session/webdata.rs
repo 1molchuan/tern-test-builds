@@ -199,11 +199,10 @@ impl Session {
 			Store::Repository { root, .. } => root
 				.file_name()
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()),
-			Store::Session(key) => self
-				.spaces
-				.iter()
-				.find(|s| s.key == *key)
-				.map_or_else(|| stencil_i18n::tr!("cli.session_webdata.session").into_owned(), |s| s.name.clone()),
+			Store::Session(key) => self.spaces.iter().find(|s| s.key == *key).map_or_else(
+				|| stencil_i18n::tr!("cli.session_webdata.session").into_owned(),
+				|s| s.name.clone(),
+			),
 			Store::Named(name) | Store::Other(name) => name.clone(),
 		}
 	}

@@ -19,7 +19,6 @@
 //! - Find column: a bar matching column names (case option), ⏎ / ⇧⏎ or the
 //!   arrows step with wrap-around, the match is selected and scrolled to.
 
-use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_db::sqlite::{
@@ -31,6 +30,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
 	SearchField, TextField, form,
@@ -408,9 +408,10 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 			Some(ty) => format!("{name} · {}", ty.to_uppercase()),
 			None => name.clone(),
 		}));
-		for (label, desc, icon) in
-			[(tr!("sqlite.browse_columns.sort_ascending"), false, Icon::ArrowUp), (tr!("sqlite.browse_columns.sort_descending"), true, Icon::ArrowDown)]
-		{
+		for (label, desc, icon) in [
+			(tr!("sqlite.browse_columns.sort_ascending"), false, Icon::ArrowUp),
+			(tr!("sqlite.browse_columns.sort_descending"), true, Icon::ArrowDown),
+		] {
 			let sort = name.clone();
 			items.push(
 				MenuItem::new(label)
@@ -597,7 +598,12 @@ pub fn resized(app: &mut Tern, id: u64, widths: &[(usize, f32)]) {
 /// Clear Sorting.
 fn clear_sort(app: &mut Tern, id: u64) {
 	update(app, id, |s| s.sort.clear());
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_columns.cleared_sorting"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		&tr!("sqlite.browse_columns.cleared_sorting"),
+		"",
+	);
 }
 
 /// The Save Table As menu (DB4S `actionSaveFilterAsPopup`).
@@ -681,7 +687,10 @@ fn ask_view(app: &mut Tern, id: u64) {
 	};
 	let sub = tab.table.name.clone();
 	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_columns.save_as_view"))
-		.subtitle(tr!("sqlite.browse_columns.the_filtered_sorted_rows_of_sub_as", sub = stencil_i18n::Arg::display(&(sub))))
+		.subtitle(tr!(
+			"sqlite.browse_columns.the_filtered_sorted_rows_of_sub_as",
+			sub = stencil_i18n::Arg::display(&(sub))
+		))
 		.icon(stencil_tern_icons::Icon::Layers)
 		.size(DialogSize::Sm)
 		.primary(tr!("sqlite.browse_columns.create_view"), move |app: &mut Tern| {
@@ -800,7 +809,14 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 		set_encoding(app, id, text.trim(), all);
 	});
 	prompt(app, id, dialog, move |ui, body| {
-		form::help(ui, body, &tr!("sqlite.browse_columns.lead_leave_it_empty_to_use_the", lead = stencil_i18n::Arg::display(&(lead))));
+		form::help(
+			ui,
+			body,
+			&tr!(
+				"sqlite.browse_columns.lead_leave_it_empty_to_use_the",
+				lead = stencil_i18n::Arg::display(&(lead))
+			),
+		);
 		let rows = form::section(ui, body, None);
 		let row = form::row(ui, rows, &tr!("sqlite.browse_columns.encoding"));
 		let combo = Combo::<Tern>::default()
@@ -850,7 +866,12 @@ pub fn set_encoding(app: &mut Tern, id: u64, name: &str, all: bool) {
 	} else {
 		name
 	};
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_columns.set_encoding"), &detail);
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		&tr!("sqlite.browse_columns.set_encoding"),
+		&detail,
+	);
 }
 
 /// Unlock view editing (DB4S `unlockViewEditing`): locks an unlocked
@@ -1310,7 +1331,9 @@ impl Col {
 					.ok()
 					.filter(|&n| n >= 1 && n <= count)
 			})
-			.ok_or_else(|| tr!("sqlite.browse_columns.no_column_value", value = format!("{:?}", self.0)))
+			.ok_or_else(|| {
+				tr!("sqlite.browse_columns.no_column_value", value = format!("{:?}", self.0))
+			})
 	}
 }
 
@@ -1364,7 +1387,10 @@ impl ColumnChord {
 	pub fn run(self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let Self(c) = self;
 		if !app.stage.sqlite(id).is_some_and(|v| applies(app, v, c)) {
-			return Err(CommandError::Failed(tr!("sqlite.browse_columns.value_can_t_run_now", value = stencil_i18n::Arg::display(&(c.label())))));
+			return Err(CommandError::Failed(tr!(
+				"sqlite.browse_columns.value_can_t_run_now",
+				value = stencil_i18n::Arg::display(&(c.label()))
+			)));
 		}
 		chord(app, id, c);
 		app.render();

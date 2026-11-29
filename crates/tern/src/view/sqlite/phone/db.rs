@@ -4,8 +4,8 @@
 //! table swipes left to Export and Drop (the long-press menu holds both);
 //! the pill holds ⋯ (the database sheet), New and **Run SQL**.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{ObjectId, schema::Objects};
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -157,7 +157,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		.values()
 		.map(|o| o.tables.len() + o.views.len() + o.indices.len() + o.triggers.len())
 		.sum();
-	ui.set_attr(page.filter, "placeholder", tr!("sqlite.phone_db.filter_total_objects", total = stencil_i18n::Arg::display(&total)));
+	ui.set_attr(
+		page.filter,
+		"placeholder",
+		tr!("sqlite.phone_db.filter_total_objects", total = stencil_i18n::Arg::display(&total)),
+	);
 	let hit = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
 	let empty = Objects::default();
 	let objects = main.unwrap_or(&empty);
@@ -670,11 +674,13 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 				}),
 		);
 		let name = oid.name.clone();
-		items.push(MenuItem::new(tr!("sqlite.phone_db.copy_name")).lead(Icon::Clipboard).on_click(
-			move |app: &mut Tern| {
-				app.ui.copy(name.clone());
-			},
-		));
+		items.push(
+			MenuItem::new(tr!("sqlite.phone_db.copy_name"))
+				.lead(Icon::Clipboard)
+				.on_click(move |app: &mut Tern| {
+					app.ui.copy(name.clone());
+				}),
+		);
 	}
 	if let Obj::Table(oid) | Obj::View(oid) = obj {
 		let o = oid.clone();
@@ -738,13 +744,21 @@ fn ask_drop(app: &mut Tern, id: u64, oid: &ObjectId) {
 		.structure
 		.row_count(&oid.name)
 		.map_or_default(|n| format!(" ({n} rows)"));
-	let question = tr!("sqlite.phone_db.drop_table_value_1_rows_from_value", value_1 = stencil_i18n::Arg::display(&(oid.name)), rows = stencil_i18n::Arg::display(&(rows)), value_2 = stencil_i18n::Arg::display(&(oid.schema)));
+	let question = tr!(
+		"sqlite.phone_db.drop_table_value_1_rows_from_value",
+		value_1 = stencil_i18n::Arg::display(&(oid.name)),
+		rows = stencil_i18n::Arg::display(&(rows)),
+		value_2 = stencil_i18n::Arg::display(&(oid.schema))
+	);
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Warning,
 		title:    Some(question.clone()),
 		message:  question,
 		detail:   Some(tr!("sqlite.phone_db.undo_takes_it_back_until_you_write").into_owned()),
-		buttons:  vec![tr!("sqlite.phone_db.drop_table").into_owned(), tr!("sqlite.phone_db.cancel").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.phone_db.drop_table").into_owned(),
+			tr!("sqlite.phone_db.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -753,7 +767,11 @@ fn ask_drop(app: &mut Tern, id: u64, oid: &ObjectId) {
 	tools::confirm(app, message, move |app| {
 		structure::drop_object(app, id, structure::Kind::Table, &oid);
 		if let Some(view) = app.stage.sqlite_mut(id) {
-			super::noted_change(view, &oid, tr!("sqlite.phone_db.dropped_value", value = stencil_i18n::Arg::display(&(oid.name))));
+			super::noted_change(
+				view,
+				&oid,
+				tr!("sqlite.phone_db.dropped_value", value = stencil_i18n::Arg::display(&(oid.name))),
+			);
 		}
 	});
 }

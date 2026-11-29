@@ -160,11 +160,13 @@ impl Reader {
 			}
 			return Ok(());
 		}
-		let bad = || Error::Unreadable(stencil_i18n::tr!(
-			"cli.profiling_folded.line_is_not_folded_stacks",
-			value_1 = stencil_i18n::Arg::display(&(n + 1)),
-			line = stencil_i18n::Arg::display(&line),
-		));
+		let bad = || {
+			Error::Unreadable(stencil_i18n::tr!(
+				"cli.profiling_folded.line_is_not_folded_stacks",
+				value_1 = stencil_i18n::Arg::display(&(n + 1)),
+				line = stencil_i18n::Arg::display(&line),
+			))
+		};
 		let (stack, weight) = line.rsplit_once(' ').ok_or_else(bad)?;
 		let weight: u64 = weight.parse().map_err(|_| bad())?;
 		let mut frames = stack.split(';');

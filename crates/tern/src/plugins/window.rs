@@ -132,7 +132,9 @@ impl Registry {
 
 	/// The localized manifest name, or the VM's name for an in-memory plugin.
 	fn plugin_name<'a>(&'a self, plugin: &'a WindowPlugin) -> &'a str {
-		self.entry(plugin).map_or_else(|| plugin.vm.name(), Entry::localized_name)
+		self
+			.entry(plugin)
+			.map_or_else(|| plugin.vm.name(), Entry::localized_name)
 	}
 }
 
@@ -512,10 +514,16 @@ impl Window {
 				.transpose()
 		};
 		self
-			.format(p, &stencil_i18n::tr!(
-				"cli.plugins_window.widget",
-				widget = stencil_i18n::Arg::display(&widget),
-			), &func, input, |_, v| widget::view(v))
+			.format(
+				p,
+				&stencil_i18n::tr!(
+					"cli.plugins_window.widget",
+					widget = stencil_i18n::Arg::display(&widget),
+				),
+				&func,
+				input,
+				|_, v| widget::view(v),
+			)
 			.flatten()
 	}
 
@@ -556,8 +564,14 @@ impl Window {
 			h.changed = false;
 			let name = self.registry.plugin_name(p);
 			let id = p.vm.id();
-			self.contrib.binds.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
-			self.contrib.commands.extend(h.commands.iter().map(|d| d.command(id, name)));
+			self
+				.contrib
+				.binds
+				.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
+			self
+				.contrib
+				.commands
+				.extend(h.commands.iter().map(|d| d.command(id, name)));
 			self
 				.contrib
 				.files
@@ -697,7 +711,13 @@ fn install(
 				None => h.commands.push(row),
 			}
 			let owned = |b: &Binding| b.command && b.action == action;
-			if !h.binds.iter().filter(|b| owned(b)).map(|b| &b.chord).eq(&keys) {
+			if !h
+				.binds
+				.iter()
+				.filter(|b| owned(b))
+				.map(|b| &b.chord)
+				.eq(&keys)
+			{
 				h.binds.retain(|b| !owned(b));
 				h.binds.extend(keys.into_iter().map(|chord| Binding {
 					chord,
@@ -722,9 +742,15 @@ fn install(
 					h.funcs.push(f);
 					format!("plugin.{id}.bind.{}", h.funcs.len() - 1)
 				},
-				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_bind_the_action_is_a_name").into_owned())),
+				_ => {
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_window.tern_bind_the_action_is_a_name")
+							.into_owned(),
+					));
+				},
 			};
-			h.binds.push(Binding { chord, action: name, command: false });
+			h.binds
+				.push(Binding { chord, action: name, command: false });
 			h.changed = true;
 			Ok(())
 		})?,
@@ -807,7 +833,10 @@ fn install(
 		lua.create_function(move |_, (program, icon): (String, Option<String>)| {
 			let key = program.trim().to_lowercase();
 			if key.is_empty() {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_chrome_program_icon_empty_program").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_window.tern_chrome_program_icon_empty_program")
+						.into_owned(),
+				));
 			}
 			let icon = icon
 				.map(|name| {
@@ -834,7 +863,10 @@ fn install(
 		lua.create_function(move |_, ()| {
 			let mut h = h.borrow_mut();
 			if h.formatting {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_chrome_refresh_not_from_a_formatter").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_window.tern_chrome_refresh_not_from_a_formatter")
+						.into_owned(),
+				));
 			}
 			h.refresh = true;
 			drop(h);
@@ -949,7 +981,9 @@ fn title(_: &Lua, value: Value) -> mlua::Result<Option<String>> {
 	match value {
 		Value::Nil => Ok(None),
 		Value::String(s) => Ok(Some(s.to_str()?.to_owned()).filter(|t| !t.is_empty())),
-		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_title_formatter_returns_a_string_or").into_owned())),
+		_ => Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_window.a_title_formatter_returns_a_string_or").into_owned(),
+		)),
 	}
 }
 
@@ -958,7 +992,10 @@ fn segments(plugin: &str, value: Value) -> mlua::Result<Vec<Segment>> {
 	let Value::Table(list) = value else {
 		return match value {
 			Value::Nil => Ok(Vec::new()),
-			_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_status_formatter_returns_a_list_of").into_owned())),
+			_ => Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_window.a_status_formatter_returns_a_list_of")
+					.into_owned(),
+			)),
 		};
 	};
 	list
@@ -986,7 +1023,12 @@ fn decision(value: Value) -> mlua::Result<Option<Decision>> {
 	let table = match value {
 		Value::Nil => return Ok(None),
 		Value::Table(table) => table,
-		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_route_returns_a_decision_table_or").into_owned())),
+		_ => {
+			return Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_window.a_route_returns_a_decision_table_or")
+					.into_owned(),
+			));
+		},
 	};
 	if let Some(kind) = table.get::<Option<String>>("block")? {
 		let args: Option<Vec<String>> = table.get("args")?;
@@ -1010,7 +1052,9 @@ fn decision(value: Value) -> mlua::Result<Option<Decision>> {
 	if table.get::<Option<bool>>("handled")? == Some(true) {
 		return Ok(Some(Decision::Handled));
 	}
-	Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_route_decision_sets_block_url_path").into_owned()))
+	Err(mlua::Error::runtime(
+		stencil_i18n::tr!("cli.plugins_window.a_route_decision_sets_block_url_path").into_owned(),
+	))
 }
 
 /// Tab `tab` as `tern.chrome.tab_title` and `cx.session:tabs()` see it.
@@ -1049,7 +1093,9 @@ pub(super) fn pane_table(lua: &Lua, pane: &PaneInput) -> mlua::Result<Table> {
 /// Converts a pane projection while keeping Lua ids exact.
 fn pane_value(lua: &Lua, pane: &PaneInput, value: &serde_json::Value) -> mlua::Result<Table> {
 	let Value::Table(t) = stencil_plugins::api::json::from_json(lua, value)? else {
-		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.pane_information_is_not_a_table").into_owned()));
+		return Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_window.pane_information_is_not_a_table").into_owned(),
+		));
 	};
 	t.set("pane", lua_id(pane.pane))?;
 	t.set("tab", pane.tab.map(lua_id))?;
@@ -1599,7 +1645,10 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 						.and_then(|n| h.funcs.get(n).cloned()),
 				),
 				None => (
-					stencil_i18n::tr!("cli.plugins_window.command", what = stencil_i18n::Arg::display(&what)),
+					stencil_i18n::tr!(
+						"cli.plugins_window.command",
+						what = stencil_i18n::Arg::display(&what)
+					),
 					h.commands
 						.iter()
 						.find(|d| d.id == what)
@@ -1669,10 +1718,8 @@ pub fn override_command(app: &mut Tern, id: &str) -> bool {
 		return false;
 	}
 	with(app, true, |w, app| {
-		let hook = stencil_i18n::tr!(
-			"cli.plugins_window.override",
-			id = stencil_i18n::Arg::display(&id),
-		);
+		let hook =
+			stencil_i18n::tr!("cli.plugins_window.override", id = stencil_i18n::Arg::display(&id),);
 		w.registry.plugins.iter().any(|p| {
 			let funcs: Vec<Function> = p
 				.handlers
@@ -2059,7 +2106,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) {
 	std::fs::write(dir.join("window.luau"), entry).expect("entry");
 	let package = Package {
-		dir:      dir.to_path_buf(),
+		dir: dir.to_path_buf(),
 		manifest: manifest::Manifest {
 			schema: 1,
 			id: id.to_owned(),

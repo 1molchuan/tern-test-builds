@@ -1,13 +1,13 @@
 //! `tern ctl clawdi`: lifecycle commands run on Tern's window, and other
 //! requests are answered by the pet's own window.
 
-use stencil_i18n::tr;
 use flume::{Receiver, TryRecvError};
 use serde_json::{Value, json};
 use stencil_clawdi::pet::{
 	World,
 	world::{Control, Request},
 };
+use stencil_i18n::tr;
 use stencil_math::DVec2;
 use stencil_window::{
 	Driver, Extension,
@@ -64,14 +64,17 @@ impl<D: 'static> Extension<D> for Commands {
 		words: &[Token],
 	) -> Result<Option<Value>, String> {
 		self.pending = None;
-		let command = Command::from_tokens(words).ok_or(tr!("widgets.clawdi_control.expected_a_clawdi_command").into_owned())??;
+		let command = Command::from_tokens(words)
+			.ok_or(tr!("widgets.clawdi_control.expected_a_clawdi_command").into_owned())??;
 		if matches!(command, Command::Help) {
 			return Ok(Some(json!({"commands": Command::usage().map(|form| json!({
 				"syntax": form.to_string(), "description": form.help(),
 			})).collect::<Vec<_>>() })));
 		}
 		let mut synced = driver.synced();
-		let host = synced.host.ok_or(tr!("widgets.clawdi_control.clawdi_requires_a_desktop_tern_window").into_owned())?;
+		let host = synced
+			.host
+			.ok_or(tr!("widgets.clawdi_control.clawdi_requires_a_desktop_tern_window").into_owned())?;
 		let app = synced
 			.doc
 			.any()
@@ -102,7 +105,9 @@ impl<D: 'static> Extension<D> for Commands {
 			Command::Move { x, y } => {
 				let at = DVec2::new(x, y);
 				if !at.is_finite() {
-					return Err(tr!("widgets.clawdi_control.clawdi_coordinates_must_be_finite").into_owned());
+					return Err(
+						tr!("widgets.clawdi_control.clawdi_coordinates_must_be_finite").into_owned(),
+					);
 				}
 				Control::Move(at)
 			},
@@ -112,11 +117,10 @@ impl<D: 'static> Extension<D> for Commands {
 		};
 		let (reply, pending) = flume::bounded(1);
 		PET.with_borrow(|pet| {
-			let out = pet
-				.out
-				.as_ref()
-				.filter(|out| out.window.is_open())
-				.ok_or(tr!("widgets.clawdi_control.clawdi_is_hidden_run_tern_ctl_clawdi_show_first").into_owned())?;
+			let out = pet.out.as_ref().filter(|out| out.window.is_open()).ok_or(
+				tr!("widgets.clawdi_control.clawdi_is_hidden_run_tern_ctl_clawdi_show_first")
+					.into_owned(),
+			)?;
 			out.controls
 				.send(Request { command, reply })
 				.map_err(|_| tr!("widgets.clawdi_control.clawdi_closed").into_owned())?;

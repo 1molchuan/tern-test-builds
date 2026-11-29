@@ -151,7 +151,12 @@ impl Decompressor {
 				// `Buf` also reports a full output buffer, which just means
 				// another round is needed, so the checks below decide.
 				Err(MZError::Buf) => MZStatus::Ok,
-				Err(err) => return Err(invalid(&stencil_i18n::tr!("transfer_zlib.zlib_inflate_error", err = format!("{:?}", err)))),
+				Err(err) => {
+					return Err(invalid(&stencil_i18n::tr!(
+						"transfer_zlib.zlib_inflate_error",
+						err = format!("{:?}", err)
+					)));
+				},
 			};
 			let (consumed, written) = (res.bytes_consumed, res.bytes_written);
 			pos += consumed;
@@ -166,7 +171,9 @@ impl Decompressor {
 			}
 			if consumed == 0 && written == 0 {
 				if pos != input.len() {
-					return Err(invalid(&stencil_i18n::tr!("transfer_zlib.zlib_stream_made_no_progress")));
+					return Err(invalid(&stencil_i18n::tr!(
+						"transfer_zlib.zlib_stream_made_no_progress"
+					)));
 				}
 				break;
 			}
@@ -181,8 +188,15 @@ impl Decompressor {
 			let written = res.bytes_written;
 			let status = match res.status {
 				Ok(status) => status,
-				Err(MZError::Buf) => return Err(invalid(&stencil_i18n::tr!("transfer_zlib.truncated_zlib_stream"))),
-				Err(err) => return Err(invalid(&stencil_i18n::tr!("transfer_zlib.zlib_inflate_error", err = format!("{:?}", err)))),
+				Err(MZError::Buf) => {
+					return Err(invalid(&stencil_i18n::tr!("transfer_zlib.truncated_zlib_stream")));
+				},
+				Err(err) => {
+					return Err(invalid(&stencil_i18n::tr!(
+						"transfer_zlib.zlib_inflate_error",
+						err = format!("{:?}", err)
+					)));
+				},
 			};
 			sink(&buf[..written])?;
 			if status == MZStatus::StreamEnd {

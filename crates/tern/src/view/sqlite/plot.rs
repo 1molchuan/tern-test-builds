@@ -37,7 +37,6 @@ pub mod chart;
 pub mod pdf;
 mod phone;
 
-use stencil_i18n::tr;
 use std::{
 	fmt,
 	num::NonZero,
@@ -53,6 +52,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Chip, ColorPicker, ColorPickerHandle, Empty, MenuItem, Select, SelectHandle, SelectOption,
 	ToastLevel,
@@ -735,11 +735,23 @@ fn show(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	};
 	let (loaded, total) = plot.loaded;
 	let rows = match total {
-		Some(total) if total > loaded => tr!("sqlite.plot.loaded_of_total_rows", loaded = stencil_i18n::Arg::display(&(loaded)), total = stencil_i18n::Arg::display(&total)),
+		Some(total) if total > loaded => tr!(
+			"sqlite.plot.loaded_of_total_rows",
+			loaded = stencil_i18n::Arg::display(&(loaded)),
+			total = stencil_i18n::Arg::display(&total)
+		),
 		_ => tr!("sqlite.plot.loaded_row_value", loaded = loaded),
 	};
 	ui.set_text(plot.caption, &format!("{source} · {rows}"));
-	ui.set_attr(plot.caption, "title", tr!("sqlite.plot.source_plotting_rows", source = stencil_i18n::Arg::display(&(source)), rows = stencil_i18n::Arg::display(&(rows))));
+	ui.set_attr(
+		plot.caption,
+		"title",
+		tr!(
+			"sqlite.plot.source_plotting_rows",
+			source = stencil_i18n::Arg::display(&(source)),
+			rows = stencil_i18n::Arg::display(&(rows))
+		),
+	);
 	let partial = total.is_some_and(|t| t > loaded);
 	ui.toggle_class(plot.load, "warn", partial);
 	ui.set_attr(
@@ -1277,7 +1289,12 @@ pub fn set_line(app: &mut Tern, id: u64, style: LineStyle) {
 		v.plot.data.as_ref().is_some_and(|d| !d.sorted && !d.bars())
 	});
 	if unsorted && !matches!(style, LineStyle::None | LineStyle::Line) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.plot.curves_keep_row_order"), CURVES);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("sqlite.plot.curves_keep_row_order"),
+			CURVES,
+		);
 	}
 	remember(app, Some(style), None);
 	edit(app, id, move |s| {
@@ -1915,11 +1932,20 @@ fn saved(app: &mut Tern, path: &Path, result: Result<(), String>) {
 	match result {
 		Ok(()) => {
 			tracing::debug!(path = %path.display(), "plot saved");
-			stencil_kit::toast(&mut app.ui, &tr!("sqlite.plot.saved_the_plot"), &path.to_string_lossy());
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("sqlite.plot.saved_the_plot"),
+				&path.to_string_lossy(),
+			);
 		},
 		Err(e) => {
 			tracing::error!(path = %path.display(), error = %e, "cannot save the plot");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.plot.couldn_t_save_the_plot"), &e);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.plot.couldn_t_save_the_plot"),
+				&e,
+			);
 		},
 	}
 }
@@ -2209,7 +2235,12 @@ impl Script {
 			app.stage
 				.sqlite(id)
 				.is_some_and(|v| v.plot.columns.iter().any(|c| c.name == name))
-				.ok_or_else(|| CommandError::Failed(tr!("sqlite.plot.the_plot_has_no_column_name", name = format!("{:?}", name))))
+				.ok_or_else(|| {
+					CommandError::Failed(tr!(
+						"sqlite.plot.the_plot_has_no_column_name",
+						name = format!("{:?}", name)
+					))
+				})
 		};
 		match self {
 			Self::X(name) => {
@@ -2235,7 +2266,10 @@ impl Script {
 			Self::Toggle(toggle, on) => set_toggle(app, id, *toggle, Some(on.on())),
 			Self::LoadAll => load_all(app, id),
 			Self::Hover(row) | Self::Pick(row) => {
-				let view = app.stage.sqlite_mut(id).ok_or_else(|| failed(&tr!("sqlite.plot.no_plot")))?;
+				let view = app
+					.stage
+					.sqlite_mut(id)
+					.ok_or_else(|| failed(&tr!("sqlite.plot.no_plot")))?;
 				let at = view
 					.plot
 					.rows

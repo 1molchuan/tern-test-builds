@@ -49,11 +49,12 @@ pub fn install(window: bool) {
 		// too: that view shows a notice instead.
 		let caught = crate::unwind::isolating() || stencil_surface::view::isolating();
 		if window && !caught && std::thread::current().name() == Some("main") {
-			let report = logged
-				.map_or_default(|path| stencil_i18n::tr!(
+			let report = logged.map_or_default(|path| {
+				stencil_i18n::tr!(
 					"cli.crashlog.the_details_were_written_to",
 					value_1 = stencil_i18n::Arg::display(&(path.display())),
-				));
+				)
+			});
 			let message = stencil_i18n::tr!(
 				"cli.crashlog.tern_stopped_unexpectedly",
 				info = stencil_i18n::Arg::display(&info),

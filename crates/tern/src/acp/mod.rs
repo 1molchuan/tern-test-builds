@@ -104,10 +104,10 @@ pub fn main() -> ExitCode {
 		Ok(Invocation::Typed { cli, args }) => typed::run(&cli, &args),
 		Ok(Invocation::Direct { agent, chat }) => direct(&agent, chat),
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"cli.acp_mod.tern_acp",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("cli.acp_mod.tern_acp", error = stencil_i18n::Arg::display(&error),)
+			);
 			ExitCode::from(2)
 		},
 	}
@@ -123,10 +123,13 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 	let settings = Settings::load();
 	let agents = detect(&settings, &dirs, &path);
 	let Some(agent) = agents.iter().find(|agent| agent.id == id).cloned() else {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"cli.acp_mod.tern_acp_no_agent_named_settings_agents",
-			id = stencil_i18n::Arg::display(&id),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"cli.acp_mod.tern_acp_no_agent_named_settings_agents",
+				id = stencil_i18n::Arg::display(&id),
+			)
+		);
 		return ExitCode::from(2);
 	};
 	let (name, cli) = (agent.name.clone(), agent.cli.clone());
@@ -134,20 +137,26 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 		Exit::Quit(code) => exit_code(code),
 		Exit::Switch(target) => switch(target),
 		Exit::NoTsp => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"cli.acp_mod.tern_acp_s_chat_needs_a_tern",
-				name = stencil_i18n::Arg::display(&name),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.acp_mod.tern_acp_s_chat_needs_a_tern",
+					name = stencil_i18n::Arg::display(&name),
+				)
+			);
 			ExitCode::FAILURE
 		},
 		Exit::Passthrough => {
 			if let Some(cli) = cli {
 				return passthrough(&cli, &[] as &[&str]);
 			}
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"cli.acp_mod.tern_acp_has_no_interface_of_its",
-				name = stencil_i18n::Arg::display(&name),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.acp_mod.tern_acp_has_no_interface_of_its",
+					name = stencil_i18n::Arg::display(&name),
+				)
+			);
 			ExitCode::FAILURE
 		},
 	}
@@ -240,10 +249,13 @@ fn run_chat(
 	let cwd = match std::env::current_dir() {
 		Ok(cwd) => cwd,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"cli.acp_mod.tern_acp_no_working_directory",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.acp_mod.tern_acp_no_working_directory",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 			return Exit::Quit(1);
 		},
 	};
@@ -340,10 +352,13 @@ fn switch(target: Target) -> ExitCode {
 				replace(command, "tern")
 			},
 			Err(error) => {
-				stencil_trace::errln!("{}", stencil_i18n::tr!(
-					"cli.acp_mod.tern_acp_cannot_find_tern_itself",
-					error = stencil_i18n::Arg::display(&error),
-				));
+				stencil_trace::errln!(
+					"{}",
+					stencil_i18n::tr!(
+						"cli.acp_mod.tern_acp_cannot_find_tern_itself",
+						error = stencil_i18n::Arg::display(&error),
+					)
+				);
 				ExitCode::FAILURE
 			},
 		},
@@ -357,10 +372,13 @@ fn switch(target: Target) -> ExitCode {
 fn passthrough(cli: &str, args: &[impl AsRef<OsStr>]) -> ExitCode {
 	let path = std::env::var_os("PATH").unwrap_or_default();
 	let Some(program) = stencil_os::path::which(cli, &path, None) else {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"cli.acp_mod.tern_command_not_found",
-			cli = stencil_i18n::Arg::display(&cli),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"cli.acp_mod.tern_command_not_found",
+				cli = stencil_i18n::Arg::display(&cli),
+			)
+		);
 		return ExitCode::from(127);
 	};
 	let mut command = Command::new(program);

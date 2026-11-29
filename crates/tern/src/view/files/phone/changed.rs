@@ -75,7 +75,10 @@ pub fn counts(app: &Tern, place: &Place) -> (usize, usize) {
 }
 
 /// The sections of the shown folder: (title, staged side, files).
-fn sections(files: &[WorkingFile], prefix: &str) -> [(std::borrow::Cow<'static, str>, bool, Vec<WorkingFile>); 3] {
+fn sections(
+	files: &[WorkingFile],
+	prefix: &str,
+) -> [(std::borrow::Cow<'static, str>, bool, Vec<WorkingFile>); 3] {
 	let mut c = Vec::new();
 	let mut u = Vec::new();
 	let mut s = Vec::new();
@@ -91,7 +94,11 @@ fn sections(files: &[WorkingFile], prefix: &str) -> [(std::borrow::Cow<'static, 
 			s.push(f.clone());
 		}
 	}
-	[(stencil_i18n::tr!("files_carly.files_phone_changed.conflicted"), false, c), (stencil_i18n::tr!("files_carly.files_phone_changed.unstaged"), false, u), (stencil_i18n::tr!("files_carly.files_phone_changed.staged"), true, s)]
+	[
+		(stencil_i18n::tr!("files_carly.files_phone_changed.conflicted"), false, c),
+		(stencil_i18n::tr!("files_carly.files_phone_changed.unstaged"), false, u),
+		(stencil_i18n::tr!("files_carly.files_phone_changed.staged"), true, s),
+	]
 }
 
 /// Rebuilds the scope's list when the working tree or the folder changed.
@@ -145,7 +152,11 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		)
 		.root;
 		if index != 0 {
-			let label = if staged { stencil_i18n::tr!("files_carly.files_phone_changed.unstage_all") } else { stencil_i18n::tr!("files_carly.files_phone_changed.stage_all") };
+			let label = if staged {
+				stencil_i18n::tr!("files_carly.files_phone_changed.unstage_all")
+			} else {
+				stencil_i18n::tr!("files_carly.files_phone_changed.stage_all")
+			};
 			let all = place.clone();
 			ui!(ui, head =>
 				<button class="fb-sect-a tp-press" type="button" on:click={move |app: &mut Tern, _| {
@@ -296,7 +307,10 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 			format!(
 				"{name} is new and untracked: discarding deletes it. The Trash can't bring it back."
 			),
-			stencil_i18n::tr!("files_carly.files_phone_changed.delete_name", name = stencil_i18n::Arg::display(&name)),
+			stencil_i18n::tr!(
+				"files_carly.files_phone_changed.delete_name",
+				name = stencil_i18n::Arg::display(&name)
+			),
 		),
 		Some((a, d)) => (
 			format!(
@@ -307,19 +321,33 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 			format!("Discard {} in {name}", rows::count((a + d) as usize, "line", "lines")),
 		),
 		None => (
-			stencil_i18n::tr!("files_carly.files_phone_changed.its_changes_go_back_to_the_last_commit_the_trash_can_t").into_owned(),
-			stencil_i18n::tr!("files_carly.files_phone_changed.discard_changes_to_name", name = stencil_i18n::Arg::display(&name)),
+			stencil_i18n::tr!(
+				"files_carly.files_phone_changed.\
+				 its_changes_go_back_to_the_last_commit_the_trash_can_t"
+			)
+			.into_owned(),
+			stencil_i18n::tr!(
+				"files_carly.files_phone_changed.discard_changes_to_name",
+				name = stencil_i18n::Arg::display(&name)
+			),
 		),
 	};
-	let spec = Spec::new(stencil_i18n::tr!("files_carly.files_phone_changed.discard_changes_to_path", path = stencil_i18n::Arg::display(&path)))
-		.dismiss(Dismiss::Cancel)
-		.at(Detent::Medium)
-		.class("fb-confirm");
+	let spec = Spec::new(stencil_i18n::tr!(
+		"files_carly.files_phone_changed.discard_changes_to_path",
+		path = stencil_i18n::Arg::display(&path)
+	))
+	.dismiss(Dismiss::Cancel)
+	.at(Detent::Medium)
+	.class("fb-confirm");
 	let path = path.to_owned();
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
 		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
-		let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_phone_changed.discard"));
+		let group = phone_sheet::group(
+			ui,
+			parts.page,
+			&stencil_i18n::tr!("files_carly.files_phone_changed.discard"),
+		);
 		let root = root.clone();
 		phone_sheet::Row::new(action)
 			.icon(Icon::Undo)
@@ -394,9 +422,19 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 	{
 		let p = p.clone();
 		v.push(if staged {
-			(stencil_i18n::tr!("files_carly.files_phone_changed.unstage").into_owned(), Icon::Minus, false, Rc::new(move |app: &mut Tern| stage(app, &p, false)))
+			(
+				stencil_i18n::tr!("files_carly.files_phone_changed.unstage").into_owned(),
+				Icon::Minus,
+				false,
+				Rc::new(move |app: &mut Tern| stage(app, &p, false)),
+			)
 		} else {
-			(stencil_i18n::tr!("files_carly.files_phone_changed.stage").into_owned(), Icon::Plus, false, Rc::new(move |app: &mut Tern| stage(app, &p, true)))
+			(
+				stencil_i18n::tr!("files_carly.files_phone_changed.stage").into_owned(),
+				Icon::Plus,
+				false,
+				Rc::new(move |app: &mut Tern| stage(app, &p, true)),
+			)
 		});
 	}
 	{
@@ -444,7 +482,11 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 					..Default::default()
 				});
 				touch::haptic(app, Haptic::Success);
-				stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.files_phone_changed.copied_path"), &p);
+				stencil_kit::toast(
+					&mut app.ui,
+					&stencil_i18n::tr!("files_carly.files_phone_changed.copied_path"),
+					&p,
+				);
 			}),
 		));
 	}

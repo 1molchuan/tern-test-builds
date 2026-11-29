@@ -4,7 +4,6 @@
 //!
 //! `state.git_blocks.blocks[]` describes the blocks ([`state`]).
 
-use stencil_i18n::tr;
 use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
@@ -16,6 +15,7 @@ use stencil_git::{
 	repo::{AiAsk, AiPanel, AiStaging, AiState, Open, OpenMode, RepoSession, Selection, Travel},
 };
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use super::{
@@ -400,7 +400,9 @@ impl Git {
 				let mode = git::repo(app, id)
 					.and_then(|r| r.open.as_ref())
 					.map(|o| o.mode)
-					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_find_no_file_is_open").into_owned()))?;
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("stage.gitworld.git_find_no_file_is_open").into_owned())
+					})?;
 				if mode == OpenMode::File {
 					editor::search(app, id, query);
 					// The match count runs on a worker.
@@ -415,7 +417,9 @@ impl Git {
 					.and_then(|r| r.open.as_ref())
 					.and_then(|o| o.doc.as_deref())
 					.map(|doc| changed_rows(doc, *n))
-					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_pick_no_diff_is_open").into_owned()))?;
+					.ok_or_else(|| {
+						CommandError::Failed(tr!("stage.gitworld.git_pick_no_diff_is_open").into_owned())
+					})?;
 				git::with_repo(app, id, |repo, _| {
 					for row in rows {
 						repo.pick_row(row, false, true);
@@ -430,7 +434,9 @@ impl Git {
 			},
 			Self::ContextMore | Self::ContextAll => {
 				if git::repo(app, id).and_then(|r| r.open.as_ref()).is_none() {
-					return Err(CommandError::Failed(tr!("stage.gitworld.git_context_no_diff_is_open").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("stage.gitworld.git_context_no_diff_is_open").into_owned(),
+					));
 				}
 				if matches!(self, Self::ContextAll) {
 					diff::toggle_all_context(app, id);
@@ -481,8 +487,9 @@ impl Git {
 			},
 			Self::Peek => {
 				app.render();
-				let commit = shown_commit(app, id)
-					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_peek_no_commits").into_owned()))?;
+				let commit = shown_commit(app, id).ok_or_else(|| {
+					CommandError::Failed(tr!("stage.gitworld.git_peek_no_commits").into_owned())
+				})?;
 				let row = graph::row_of(app, id, &commit).ok_or_else(|| {
 					CommandError::Failed(tr!("stage.gitworld.git_peek_the_commit_s_row").into_owned())
 				})?;
@@ -518,7 +525,9 @@ fn block(app: &Tern) -> Option<u64> {
 fn need(app: &Tern) -> Result<(u64, Origin), CommandError> {
 	block(app)
 		.and_then(|id| Origin::block(app, id).map(|origin| (id, origin)))
-		.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.no_git_block_git_open_first").into_owned()))
+		.ok_or_else(|| {
+			CommandError::Failed(tr!("stage.gitworld.no_git_block_git_open_first").into_owned())
+		})
 }
 
 /// What `git review` asks of `repo` reviews (`None`: its working tree).
@@ -535,7 +544,9 @@ fn review_source(repo: &RepoSession, of: &ReviewOf) -> Result<Option<ReviewSourc
 		ReviewOf::Wip => None,
 		ReviewOf::Branch => {
 			let tip = repo.snap.head.branch().ok_or_else(|| {
-				CommandError::Failed(tr!("stage.gitworld.git_review_branch_head_is_detached").into_owned())
+				CommandError::Failed(
+					tr!("stage.gitworld.git_review_branch_head_is_detached").into_owned(),
+				)
 			})?;
 			Some(ReviewSource::Branch { tip: tip.to_owned(), base: None })
 		},
@@ -751,7 +762,9 @@ fn ai(app: &mut Tern, id: u64, origin: &Origin, canned: Ai) -> Result<Settle<Ter
 	};
 	let head = git::repo(app, id)
 		.and_then(|r| r.snap.head.oid().map(str::to_owned))
-		.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_ai_head_has_no_commit").into_owned()))?;
+		.ok_or_else(|| {
+			CommandError::Failed(tr!("stage.gitworld.git_ai_head_has_no_commit").into_owned())
+		})?;
 	git::with_repo(app, id, |repo, _| {
 		repo.close_file();
 		repo.select_commit(&head, false, false);

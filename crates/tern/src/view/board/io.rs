@@ -15,11 +15,11 @@
 //! writer changed since, and is saved at once; a save that finds the file
 //! changed on disk merges the board's change into it once.
 
-use stencil_i18n::tr;
 use std::borrow::Cow;
 
 use stencil_board::Board;
 use stencil_editor::Load;
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_system::FileFilter;
 use stencil_textbuf::{ChangeSet, Rope, Side};
@@ -250,9 +250,11 @@ fn apply(view: &mut BoardView, mut board: Board, text: Rope, version: u64, missi
 /// or it hasn't loaded).
 pub(super) fn read_only(app: &Tern, id: u64) -> Option<String> {
 	let state = file::document(app, handle(app, id)?)?;
-	state
-		.read_only
-		.or_else(|| state.lossy.then(|| tr!("blocks.board.some_of_its_bytes_aren_t_text_in_its").into_owned()))
+	state.read_only.or_else(|| {
+		state
+			.lossy
+			.then(|| tr!("blocks.board.some_of_its_bytes_aren_t_text_in_its").into_owned())
+	})
 }
 
 /// Whether block `id`'s file takes changes; one that doesn't says why in a
@@ -307,8 +309,14 @@ pub(super) fn write(app: &mut Tern, id: u64) -> Result<bool, String> {
 	let state = file::document(app, h)
 		.filter(|s| s.load == Load::Ready)
 		.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
-	let current = state.text.clone().ok_or(tr!("blocks.board.board_has_not_loaded"))?;
-	let view = app.stage.board(id).ok_or(tr!("blocks.board.board_view_disappeared"))?;
+	let current = state
+		.text
+		.clone()
+		.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+	let view = app
+		.stage
+		.board(id)
+		.ok_or(tr!("blocks.board.board_view_disappeared"))?;
 	if view.phase != Phase::Ready {
 		return Err(tr!("blocks.board.board_has_not_loaded").into());
 	}
@@ -426,7 +434,10 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 			stencil_kit::toast_action(
 				&mut app.ui,
 				ToastLevel::Error,
-				&tr!("blocks.board.name_changed_on_disk_open_it_as_markdown_to", name = stencil_i18n::Arg::display(&name)),
+				&tr!(
+					"blocks.board.name_changed_on_disk_open_it_as_markdown_to",
+					name = stencil_i18n::Arg::display(&name)
+				),
 				&sub,
 				&tr!("blocks.board.open_as_markdown"),
 				"",
@@ -546,7 +557,10 @@ pub(super) fn open_dialog(app: &mut Tern) {
 			kind: PathKind::Open { exts: markdown.clone() },
 			button: Some(tr!("blocks.board.open").into_owned()),
 			filters: vec![
-				FileFilter { name: tr!("blocks.board.markdown_md").into_owned(), extensions: markdown },
+				FileFilter {
+					name:       tr!("blocks.board.markdown_md").into_owned(),
+					extensions: markdown,
+				},
 				FileFilter {
 					name:       tr!("blocks.board.all_files").into_owned(),
 					extensions: vec![String::from("*")],

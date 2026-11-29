@@ -175,10 +175,13 @@ unsafe extern "C" fn converse(
 		if !msg.text.is_null() {
 			// SAFETY: a valid C string from the module.
 			let text = unsafe { CStr::from_ptr(msg.text) }.to_string_lossy();
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_pam.login_pam",
-				value_1 = stencil_i18n::Arg::display(&crate::daemon::identity::sanitize(&text)),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_pam.login_pam",
+					value_1 = stencil_i18n::Arg::display(&crate::daemon::identity::sanitize(&text)),
+				)
+			);
 		}
 	}
 	// libpam frees the responses with free(): allocate them with calloc.

@@ -5,6 +5,7 @@
 //! The phone's top bar reads the same pane status ([`status`]).
 
 use stencil_i18n::tr;
+
 use super::Tern;
 use crate::session::{Session, duration, place::Place};
 
@@ -167,11 +168,14 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 fn image_facts(pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
 	let (text, title) = match (facts.readout(), facts.frame) {
 		(Some(readout), _) => (readout, "Pixel under the pointer  ⇧⌘C copies its color"),
-		(None, Some((at, of))) => (tr!(
-			"widgets.pane.frame",
-			at = stencil_i18n::Arg::display(&at),
-			of = stencil_i18n::Arg::display(&of),
-		), "Frame"),
+		(None, Some((at, of))) => (
+			tr!(
+				"widgets.pane.frame",
+				at = stencil_i18n::Arg::display(&at),
+				of = stencil_i18n::Arg::display(&of),
+			),
+			"Frame",
+		),
 		(None, None) => (String::new(), ""),
 	};
 	Facts {

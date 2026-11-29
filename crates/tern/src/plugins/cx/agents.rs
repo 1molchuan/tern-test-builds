@@ -206,9 +206,13 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 			));
 		},
 	}
-	.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_not_found").into_owned()))?;
+	.ok_or_else(|| {
+		mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_not_found").into_owned())
+	})?;
 	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
-		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned()));
+		return Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned(),
+		));
 	}
 	Ok(id)
 }
@@ -252,7 +256,10 @@ impl UserData for AgentsCx<'_> {
 			}
 			let message = message.trim();
 			if message.is_empty() {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.tocarly_message_must_not_be_blank").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_agents.tocarly_message_must_not_be_blank")
+						.into_owned(),
+				));
 			}
 			let mut app = borrow(&cx.app)?;
 			let pane = resolve(&app, spec)?;
@@ -298,7 +305,11 @@ impl UserData for AgentsCx<'_> {
 				.pane_mut(id)
 				.filter(|pane| pane.alive())
 				.and_then(|pane| pane.term.as_mut())
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned()))?;
+				.ok_or_else(|| {
+					mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned(),
+					)
+				})?;
 			term.write(b"\x03");
 			Ok(())
 		});
@@ -357,7 +368,11 @@ fn wait_idle(
 ) -> mlua::Result<mlua::AnyUserData> {
 	let deadline = Instant::now()
 		.checked_add(Duration::from_millis(timeout))
-		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.timeout_is_too_large").into_owned()))?;
+		.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_agents.timeout_is_too_large").into_owned(),
+			)
+		})?;
 	let awaiting_submission = app
 		.session
 		.pane(id)
@@ -391,7 +406,10 @@ fn wait_idle(
 				}
 				Some(Ok(json!(message)))
 			},
-			"exited" => Some(Err(stencil_i18n::tr!("cli.plugins_cx_agents.agent_exited_before_becoming_idle").into_owned())),
+			"exited" => Some(Err(
+				stencil_i18n::tr!("cli.plugins_cx_agents.agent_exited_before_becoming_idle")
+					.into_owned(),
+			)),
 			_ => None,
 		}
 	})
@@ -1016,7 +1034,10 @@ mod tests {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id: "test".into(), name: "Test".into(), dir: dir.0.clone(), ..Owner::default()
+				id: "test".into(),
+				name: "Test".into(),
+				dir: dir.0.clone(),
+				..Owner::default()
 			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,

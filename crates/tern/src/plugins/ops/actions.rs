@@ -86,10 +86,12 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 					action = stencil_i18n::Arg::display(&action),
 				));
 			},
-			_ => return Err(stencil_i18n::tr!(
-				"cli.plugins_ops_actions.ambiguous_action_label_use_its_id",
-				action = stencil_i18n::Arg::display(&action),
-			)),
+			_ => {
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_actions.ambiguous_action_label_use_its_id",
+					action = stencil_i18n::Arg::display(&action),
+				));
+			},
 		}
 	};
 	let id = row["id"].as_str().unwrap_or_default();

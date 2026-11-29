@@ -18,9 +18,9 @@
 //! its pane is the one on the screen. The ⋯ sheet's Watch and the search's
 //! Watch in corner start it ([`watch`]).
 
-use stencil_i18n::tr;
 use std::hash::{Hash, Hasher};
 
+use stencil_i18n::tr;
 use stencil_math::{Rect, Size, Vec2};
 use stencil_ui::{
 	Event, InlineStyle, NodeId, PointerButton, Ui,

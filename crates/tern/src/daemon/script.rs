@@ -458,9 +458,10 @@ impl Script {
 	/// When no daemon answers there.
 	pub fn connect(window: &str) -> io::Result<Self> {
 		let socket = socket().ok_or_else(|| {
-			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-				"daemon.script.no_directory_s_socket",
-			).into_owned())
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("daemon.script.no_directory_s_socket",).into_owned(),
+			)
 		})?;
 		Self::connect_in(&socket, window)
 	}
@@ -481,9 +482,10 @@ impl Script {
 	/// When no daemon answers there.
 	pub fn connect_here() -> io::Result<Self> {
 		let socket = socket().ok_or_else(|| {
-			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-				"daemon.script.no_directory_s_socket",
-			).into_owned())
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("daemon.script.no_directory_s_socket",).into_owned(),
+			)
 		})?;
 		Self::connect_here_in(&socket)
 	}
@@ -803,9 +805,12 @@ impl Script {
 			.find(|x| x.id == s.space)
 			.or_else(|| s.spaces.first())
 			.map(|x| x.id)
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-				"daemon.script.there_no_session",
-			).into_owned()))
+			.ok_or_else(|| {
+				io::Error::new(
+					io::ErrorKind::NotFound,
+					stencil_i18n::tr!("daemon.script.there_no_session",).into_owned(),
+				)
+			})
 	}
 
 	/// Every block with the names it goes by; with `processes`, the daemon
@@ -1003,9 +1008,11 @@ impl Script {
 					}
 				},
 				Ok(false) => {
-					let error = io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
-						"daemon.script.other_clients_kept_changing_sessions_so",
-					).into_owned());
+					let error = io::Error::new(
+						io::ErrorKind::TimedOut,
+						stencil_i18n::tr!("daemon.script.other_clients_kept_changing_sessions_so",)
+							.into_owned(),
+					);
 					return Err(self.abandon(started, error));
 				},
 				Err(error) => return Err(self.abandon(started, error)),
@@ -1277,9 +1284,10 @@ impl Script {
 			return Err(invalid(format!("the block is already in window {}", spell_window(key))));
 		}
 		if !self.client.hands_off() {
-			return Err(io::Error::other(stencil_i18n::tr!(
-				"daemon.script.session_predates_moving_blocks_between_windows",
-			).into_owned()));
+			return Err(io::Error::other(
+				stencil_i18n::tr!("daemon.script.session_predates_moving_blocks_between_windows",)
+					.into_owned(),
+			));
 		}
 		let mut to = Self::connect_in(&self.socket, key)?;
 		to.check_window(key)?;
@@ -1985,9 +1993,10 @@ impl Script {
 				None => feed.recv().is_some(),
 			};
 			if !heard {
-				return Err(io::Error::new(io::ErrorKind::ConnectionAborted, stencil_i18n::tr!(
-					"daemon.script.session_went_away",
-				).into_owned()));
+				return Err(io::Error::new(
+					io::ErrorKind::ConnectionAborted,
+					stencil_i18n::tr!("daemon.script.session_went_away",).into_owned(),
+				));
 			}
 		}
 	}
@@ -2457,12 +2466,9 @@ impl Structure {
 	/// own, with its panes' saved entries, for another structure
 	/// ([`Self::land_tab`]); a tab it leaves empty closes.
 	fn take_block(&mut self, pane: u64, tab: u64) -> Result<(SavedTab, Vec<SavedPane>), String> {
-		let at = self
-			.tab_of(pane)
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.block_no_tab",
-				pane = stencil_i18n::Arg::display(&pane),
-			))?;
+		let at = self.tab_of(pane).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.script.block_no_tab", pane = stencil_i18n::Arg::display(&pane),)
+		})?;
 		let space = self.tabs[at].space;
 		let pips = self.detach(pane);
 		let taken = SavedTab { pips, ..SavedTab::alone(tab, space, pane) };
@@ -2473,12 +2479,9 @@ impl Structure {
 	/// Takes pane `pane`'s whole tab out (as [`Self::drop_tab`]), with its
 	/// panes' saved entries, for another structure ([`Self::land_tab`]).
 	fn take_tab(&mut self, pane: u64) -> Result<(SavedTab, Vec<SavedPane>), String> {
-		let at = self
-			.tab_of(pane)
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.block_no_tab",
-				pane = stencil_i18n::Arg::display(&pane),
-			))?;
+		let at = self.tab_of(pane).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.script.block_no_tab", pane = stencil_i18n::Arg::display(&pane),)
+		})?;
 		let taken = self.drop_tab(at);
 		let panes = self.take_panes(&taken.blocks());
 		Ok((taken, panes))
@@ -2585,20 +2588,19 @@ impl Structure {
 	/// that tab's focused leaf (a focused `PiP`'s owner) on its right, as
 	/// split `split`.
 	fn move_to_tab(&mut self, pane: u64, number: usize, split: u64) -> Result<(), String> {
-		let at = self
-			.tab_of(pane)
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.block_no_tab",
-				pane = stencil_i18n::Arg::display(&pane),
-			))?;
+		let at = self.tab_of(pane).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.script.block_no_tab", pane = stencil_i18n::Arg::display(&pane),)
+		})?;
 		let to = self
 			.space_tabs(self.tabs[at].space)
 			.get(number.wrapping_sub(1))
 			.copied()
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.session_has_no_tab",
-				number = stencil_i18n::Arg::display(&number),
-			))?;
+			.ok_or_else(|| {
+				stencil_i18n::tr!(
+					"daemon.script.session_has_no_tab",
+					number = stencil_i18n::Arg::display(&number),
+				)
+			})?;
 		if to == at {
 			return Err(String::from("the block is already in that tab"));
 		}
@@ -2609,12 +2611,9 @@ impl Structure {
 	/// Moves pane `pane` out into tab `tab` of its own in its session, with
 	/// its `PiPs`.
 	fn move_to_new_tab(&mut self, pane: u64, tab: u64) -> Result<(), String> {
-		let at = self
-			.tab_of(pane)
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.block_no_tab",
-				pane = stencil_i18n::Arg::display(&pane),
-			))?;
+		let at = self.tab_of(pane).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.script.block_no_tab", pane = stencil_i18n::Arg::display(&pane),)
+		})?;
 		if self.tabs[at].root == Node::Leaf(pane) {
 			return Err(String::from("the block is its tab's only block"));
 		}
@@ -2729,12 +2728,9 @@ impl Structure {
 	/// `dir`, beside its owner on that side, taking half its area; as split
 	/// `split`.
 	fn dock(&mut self, pip: u64, dir: Option<Dir>, split: u64) -> Result<(), String> {
-		let at = self
-			.tab_of(pip)
-			.ok_or_else(|| stencil_i18n::tr!(
-				"daemon.script.block_no_tab_2",
-				pip = stencil_i18n::Arg::display(&pip),
-			))?;
+		let at = self.tab_of(pip).ok_or_else(|| {
+			stencil_i18n::tr!("daemon.script.block_no_tab_2", pip = stencil_i18n::Arg::display(&pip),)
+		})?;
 		let tab = &mut self.tabs[at];
 		if !layout::dock(&mut tab.root, &mut tab.pips, pip, None, dir, None, split) {
 			return Err(String::from("the block is not a picture in picture"));

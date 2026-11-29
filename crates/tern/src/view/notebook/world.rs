@@ -9,10 +9,10 @@
 //! `notebook wait` acts on the focused notebook block;
 //! `state.notebook_blocks` describes them.
 
-use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, path::PathBuf, str::FromStr};
 
 use stencil_harness::{Awaiting, CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_notebook::CellKind;
 use stencil_window::grammar::{self, Arg, Grammar, Token};
 
@@ -292,8 +292,9 @@ impl Script {
 			},
 			Self::Wait => return Ok(settle),
 			Self::Disk(name) => {
-				let id = super::focused(app)
-					.ok_or_else(|| CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned()))?;
+				let id = super::focused(app).ok_or_else(|| {
+					CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned())
+				})?;
 				let path = app
 					.session
 					.pane(id)
@@ -307,8 +308,9 @@ impl Script {
 			},
 			_ => {},
 		}
-		let id = super::focused(app)
-			.ok_or_else(|| CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned()))?;
+		let id = super::focused(app).ok_or_else(|| {
+			CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned())
+		})?;
 		let chord = |app: &mut Tern, chord: NotebookChord| super::chord_in(app, id, chord);
 		match self {
 			Self::Fixture(_) | Self::New | Self::Open(_) | Self::Wait | Self::Disk(_) => {},
@@ -397,7 +399,9 @@ impl Script {
 			},
 			Self::Accept => {
 				if app.stage.notebook(id).is_none_or(|v| !v.complete.is_open()) {
-					return Err(CommandError::Failed(tr!("blocks.notebook.no_completion_list_is_open").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("blocks.notebook.no_completion_list_is_open").into_owned(),
+					));
 				}
 				super::complete::tab(app, id);
 				app.render();
@@ -456,7 +460,9 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 		.notebook(id)
 		.and_then(|v| v.editing(&app.ui))
 		.ok_or_else(|| {
-			CommandError::Failed(tr!("blocks.notebook.no_cell_is_being_edited_notebook_edit").into_owned())
+			CommandError::Failed(
+				tr!("blocks.notebook.no_cell_is_being_edited_notebook_edit").into_owned(),
+			)
 		})?;
 	let code = super::code_id(id, key);
 	let tx = {

@@ -25,10 +25,10 @@
 //!
 //! Its look: `styles/cards/run.css` (`.wgc-run-*`).
 
-use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_kit::{DotState, StatusDot};
 use stencil_term::ProgressState;
 use stencil_tern_icons::Icon;
@@ -522,7 +522,12 @@ fn line_into(ui: &mut Ui<Tern>, node: NodeId, line: &str) {
 
 /// Shows the three facts `cells` under the command line, the first value in
 /// `tone` (the exit status).
-fn stats_into(ui: &mut Ui<Tern>, p: &Parts, cells: &[(std::borrow::Cow<'static, str>, &str); 3], tone: Option<Tone>) {
+fn stats_into(
+	ui: &mut Ui<Tern>,
+	p: &Parts,
+	cells: &[(std::borrow::Cow<'static, str>, &str); 3],
+	tone: Option<Tone>,
+) {
 	for (i, (k, v)) in cells.iter().enumerate() {
 		ui.set_text(p.keys[i], k);
 		ui.set_text(p.vals[i], v);
@@ -697,7 +702,11 @@ fn copy_output(app: &mut Tern) {
 			app.ui.copy(text);
 			stencil_kit::toast(&mut app.ui, &tr!("widgets.cards_run.copied"), &sub);
 		},
-		None => stencil_kit::toast(&mut app.ui, &tr!("widgets.cards_run.no_output_to_copy"), &tr!("widgets.cards_run.the_command_printed_nothing")),
+		None => stencil_kit::toast(
+			&mut app.ui,
+			&tr!("widgets.cards_run.no_output_to_copy"),
+			&tr!("widgets.cards_run.the_command_printed_nothing"),
+		),
 	}
 }
 

@@ -106,12 +106,13 @@ pub(super) fn fetch(
 	let fail = |what: &Path, e: io::Error| format!("{}: {e}", what.display());
 	let made = (|| {
 		update::download(&offer.download, offer.size, &offer.sha256, &archive, progress)?;
-		unpack(&archive, FORMAT, &staged, root.tool.exe)
-			.map_err(|e| stencil_i18n::tr!(
+		unpack(&archive, FORMAT, &staged, root.tool.exe).map_err(|e| {
+			stencil_i18n::tr!(
 				"cli.managed_unpack.the_build_can_t_be_installed",
 				title = stencil_i18n::Arg::display(&title),
 				e = stencil_i18n::Arg::display(&e),
-			))?;
+			)
+		})?;
 		let version = staged.join("VERSION");
 		match fs::remove_file(&version) {
 			Err(error) if error.kind() != io::ErrorKind::NotFound => {

@@ -122,10 +122,11 @@ impl fmt::Display for Check {
 		};
 		write!(f, "{status} {:<12} {}", self.name, self.detail)?;
 		match &self.fix {
-			Some(fix) => write!(f, "{}", stencil_i18n::tr!(
-				"daemon.remote_doctor.fix",
-				fix = stencil_i18n::Arg::display(&fix),
-			)),
+			Some(fix) => write!(
+				f,
+				"{}",
+				stencil_i18n::tr!("daemon.remote_doctor.fix", fix = stencil_i18n::Arg::display(&fix),)
+			),
 			None => Ok(()),
 		}
 	}
@@ -208,10 +209,13 @@ fn client_main(target: &str) -> ExitCode {
 	{
 		Ok(runtime) => runtime,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_doctor.doctor",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.doctor",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 			return ExitCode::FAILURE;
 		},
 	};
@@ -221,9 +225,10 @@ fn client_main(target: &str) -> ExitCode {
 	// What the host presents: reached by endpoint id, the id is the key.
 	let seen = match (by_id, addr) {
 		(Some(id), _) => {
-			report.add(Check::skip("udp", stencil_i18n::tr!(
-				"daemon.remote_doctor.reached_endpoint_id_through_relay_udp",
-			)));
+			report.add(Check::skip(
+				"udp",
+				stencil_i18n::tr!("daemon.remote_doctor.reached_endpoint_id_through_relay_udp",),
+			));
 			Some(NodeId(id).fingerprint())
 		},
 		(None, Some(addr)) => {
@@ -261,10 +266,10 @@ fn client_main(target: &str) -> ExitCode {
 			report.add(direct);
 		}
 	} else {
-		report
-			.add(Check::skip("auth", stencil_i18n::tr!(
-				"daemon.remote_doctor.tried_host_key_must_pinned_vouched",
-			)));
+		report.add(Check::skip(
+			"auth",
+			stencil_i18n::tr!("daemon.remote_doctor.tried_host_key_must_pinned_vouched",),
+		));
 	}
 	report.exit()
 }
@@ -282,49 +287,59 @@ fn resolve(
 			.is_some_and(|n| n.eq_ignore_ascii_case(target))
 	});
 	let (spec, via) = match saved {
-		Some(saved) => (saved.spec, stencil_i18n::tr!(
-			"daemon.remote_doctor.saved_host",
-			target = format!("{:?}", target),
-		)),
+		Some(saved) => (
+			saved.spec,
+			stencil_i18n::tr!("daemon.remote_doctor.saved_host", target = format!("{:?}", target),),
+		),
 		None => match target.parse::<HostSpec>() {
 			Ok(spec) => (spec, String::new()),
 			Err(error) => {
-				report.add(
-					Check::fail("spec", format!("{target:?}: {error}"))
-						.fix(stencil_i18n::tr!("daemon.remote_doctor.name_user_host_port_user_endpoint")),
-				);
+				report
+					.add(Check::fail("spec", format!("{target:?}: {error}")).fix(stencil_i18n::tr!(
+						"daemon.remote_doctor.name_user_host_port_user_endpoint"
+					)));
 				return None;
 			},
 		},
 	};
 	if spec.endpoint_id().is_some() {
-		report.add(Check::ok("spec", stencil_i18n::tr!(
-			"daemon.remote_doctor.endpoint_id_reached_through_relay",
-			spec = stencil_i18n::Arg::display(&spec),
-			via = stencil_i18n::Arg::display(&via),
-		)));
+		report.add(Check::ok(
+			"spec",
+			stencil_i18n::tr!(
+				"daemon.remote_doctor.endpoint_id_reached_through_relay",
+				spec = stencil_i18n::Arg::display(&spec),
+				via = stencil_i18n::Arg::display(&via),
+			),
+		));
 		return Some((spec, None, None));
 	}
 	let first = (spec.host.as_str(), spec.port)
 		.to_socket_addrs()
 		.map_err(|e| e.to_string())
-		.and_then(|mut addrs| addrs.next().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.remote_doctor.no_address",
-		).into_owned()));
+		.and_then(|mut addrs| {
+			addrs
+				.next()
+				.ok_or_else(|| stencil_i18n::tr!("daemon.remote_doctor.no_address",).into_owned())
+		});
 	match first {
 		Ok(addr) => {
 			let network = Interfaces::current().toward(addr);
-			let over = network.map_or_default(|network| stencil_i18n::tr!(
-				"daemon.remote_doctor.message",
-				network = stencil_i18n::Arg::display(&network),
+			let over = network.map_or_default(|network| {
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.message",
+					network = stencil_i18n::Arg::display(&network),
+				)
+			});
+			report.add(Check::ok(
+				"spec",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.reached_udp",
+					spec = stencil_i18n::Arg::display(&spec),
+					via = stencil_i18n::Arg::display(&via),
+					addr = stencil_i18n::Arg::display(&addr),
+					over = stencil_i18n::Arg::display(&over),
+				),
 			));
-			report.add(Check::ok("spec", stencil_i18n::tr!(
-				"daemon.remote_doctor.reached_udp",
-				spec = stencil_i18n::Arg::display(&spec),
-				via = stencil_i18n::Arg::display(&via),
-				addr = stencil_i18n::Arg::display(&addr),
-				over = stencil_i18n::Arg::display(&over),
-			)));
 			Some((spec, Some(addr), network))
 		},
 		Err(why) => {
@@ -336,13 +351,15 @@ fn resolve(
 
 /// A host name that resolves to nothing.
 fn unresolved(spec: &HostSpec, why: &str) -> Check {
-	Check::fail("spec", stencil_i18n::tr!(
-		"daemon.remote_doctor.resolve",
-		host = stencil_i18n::Arg::display(&spec.host),
-		why = stencil_i18n::Arg::display(&why),
-	)).fix(
-		stencil_i18n::tr!("daemon.remote_doctor.looks_names_up_dns_ssh_config"),
+	Check::fail(
+		"spec",
+		stencil_i18n::tr!(
+			"daemon.remote_doctor.resolve",
+			host = stencil_i18n::Arg::display(&spec.host),
+			why = stencil_i18n::Arg::display(&why),
+		),
 	)
+	.fix(stencil_i18n::tr!("daemon.remote_doctor.looks_names_up_dns_ssh_config"))
 }
 
 /// The keys this machine offers `spec`'s host (over `network` when reached
@@ -356,11 +373,14 @@ fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
 			"daemon.remote_doctor.no_ssh_agent_ssh_auth_sock",
 		)),
 		Some(path) => match agent::connect(path).and_then(|mut a| a.identities()) {
-			Ok(keys) => Check::ok("agent", stencil_i18n::tr!(
-				"daemon.remote_doctor.answers_keys",
-				path = stencil_i18n::Arg::display(&path.display()),
-				keys = stencil_i18n::Arg::display(&keys.len()),
-			)),
+			Ok(keys) => Check::ok(
+				"agent",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.answers_keys",
+					path = stencil_i18n::Arg::display(&path.display()),
+					keys = stencil_i18n::Arg::display(&keys.len()),
+				),
+			),
 			Err(error) => Check::warn("agent", format!("{}: {error}", path.display())).fix(
 				stencil_i18n::tr!("daemon.remote_doctor.socket_stale_tmux_after_reattaching_eval"),
 			),
@@ -391,13 +411,15 @@ fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
 	// The agent itself, unreachable, has its line above.
 	for skipped in skipped.iter().filter(|s| s.key != "ssh-agent") {
 		report.add(
-			Check::warn("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.offered",
-				key = stencil_i18n::Arg::display(&skipped.key),
-				reason = stencil_i18n::Arg::display(&skipped.reason),
-			)).fix(
-				stencil_i18n::tr!("daemon.remote_doctor.use_ed25519_ecdsa_rsa_2048_bits"),
-			),
+			Check::warn(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.offered",
+					key = stencil_i18n::Arg::display(&skipped.key),
+					reason = stencil_i18n::Arg::display(&skipped.reason),
+				),
+			)
+			.fix(stencil_i18n::tr!("daemon.remote_doctor.use_ed25519_ecdsa_rsa_2048_bits")),
 		);
 	}
 	if credentials.is_empty() {
@@ -479,19 +501,22 @@ fn udp_check(
 	let instead = match id {
 		Some(id) => stencil_i18n::tr!(
 			"daemon.remote_doctor.reach_endpoint_id_through_relay_instead",
-			value_1 = stencil_i18n::Arg::display(&(spec.user.as_deref().map_or_default(|u| format!("{u}@")))),
+			value_1 =
+				stencil_i18n::Arg::display(&(spec.user.as_deref().map_or_default(|u| format!("{u}@")))),
 			id = stencil_i18n::Arg::display(&id),
 		),
-		None => stencil_i18n::tr!(
-			"daemon.remote_doctor.reach_endpoint_id_through_relay_instead_2",
-		).into_owned(),
+		None => stencil_i18n::tr!("daemon.remote_doctor.reach_endpoint_id_through_relay_instead_2",)
+			.into_owned(),
 	};
 	match answer {
-		Ok(_) => Check::ok("udp", stencil_i18n::tr!(
-			"daemon.remote_doctor.answers_udp_quic",
-			addr = stencil_i18n::Arg::display(&addr),
-			port = stencil_i18n::Arg::display(&port),
-		)),
+		Ok(_) => Check::ok(
+			"udp",
+			stencil_i18n::tr!(
+				"daemon.remote_doctor.answers_udp_quic",
+				addr = stencil_i18n::Arg::display(&addr),
+				port = stencil_i18n::Arg::display(&port),
+			),
+		),
 		Err(why) if why == "timeout" && network == Some(Network::Mesh) => Check::fail(
 			"udp",
 			stencil_i18n::tr!(
@@ -520,12 +545,16 @@ fn udp_check(
 			instead = stencil_i18n::Arg::display(&instead),
 			port = stencil_i18n::Arg::display(&port),
 		)),
-		Err(why) => Check::fail("udp", stencil_i18n::tr!(
-			"daemon.remote_doctor.udp",
-			port = stencil_i18n::Arg::display(&port),
-			addr = stencil_i18n::Arg::display(&addr),
-			why = stencil_i18n::Arg::display(&why),
-		)).fix(instead),
+		Err(why) => Check::fail(
+			"udp",
+			stencil_i18n::tr!(
+				"daemon.remote_doctor.udp",
+				port = stencil_i18n::Arg::display(&port),
+				addr = stencil_i18n::Arg::display(&addr),
+				why = stencil_i18n::Arg::display(&why),
+			),
+		)
+		.fix(instead),
 	}
 }
 
@@ -564,10 +593,13 @@ fn relay_checks(
 	let client = match super::relay::client() {
 		Ok(client) => client,
 		Err(error) => {
-			report.add(Check::warn("linked", stencil_i18n::tr!(
-				"daemon.remote_doctor.no_relay_client",
-				error = stencil_i18n::Arg::display(&error),
-			)));
+			report.add(Check::warn(
+				"linked",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.no_relay_client",
+					error = stencil_i18n::Arg::display(&error),
+				),
+			));
 			return;
 		},
 	};
@@ -595,12 +627,10 @@ fn bad(needed: bool, name: &'static str, detail: String) -> Check {
 
 /// The relay `infra` names, for the lines: its URL, or that there is none.
 fn relay_name(infra: &Infra) -> String {
-	infra
-		.relay
-		.as_ref()
-		.map_or_else(|| stencil_i18n::tr!(
-			"daemon.remote_doctor.no_relay",
-		).into_owned(), |target| target.url.to_string())
+	infra.relay.as_ref().map_or_else(
+		|| stencil_i18n::tr!("daemon.remote_doctor.no_relay",).into_owned(),
+		|target| target.url.to_string(),
+	)
 }
 
 /// `error` with its causes: the relay's errors name the step that failed,
@@ -638,11 +668,14 @@ fn relay_check(infra: &Infra, probed: &Result<(), RelayError>, needed: bool) -> 
 				},
 				_ => String::from("directly"),
 			};
-			Check::ok("relay", stencil_i18n::tr!(
-				"daemon.remote_doctor.reachable_https",
-				name = stencil_i18n::Arg::display(&name),
-				way = stencil_i18n::Arg::display(&way),
-			))
+			Check::ok(
+				"relay",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.reachable_https",
+					name = stencil_i18n::Arg::display(&name),
+					way = stencil_i18n::Arg::display(&way),
+				),
+			)
 		},
 		Err(error) => {
 			bad(needed, "relay", format!("{name}: {}", explain(error)))
@@ -662,11 +695,14 @@ fn linked_check(
 	needed: bool,
 ) -> Check {
 	match reached {
-		Ok(_) => Check::ok("linked", stencil_i18n::tr!(
-			"daemon.remote_doctor.endpoint_id_linked",
-			id = stencil_i18n::Arg::display(&id),
-			url = stencil_i18n::Arg::display(&url),
-		)),
+		Ok(_) => Check::ok(
+			"linked",
+			stencil_i18n::tr!(
+				"daemon.remote_doctor.endpoint_id_linked",
+				id = stencil_i18n::Arg::display(&id),
+				url = stencil_i18n::Arg::display(&url),
+			),
+		),
 		Err(RelayError::NoPeer(_)) => bad(
 			needed,
 			"linked",
@@ -675,9 +711,7 @@ fn linked_check(
 				url = stencil_i18n::Arg::display(&url),
 			),
 		)
-		.fix(
-			stencil_i18n::tr!("daemon.remote_doctor.run_doctor_host_there_relay_check"),
-		),
+		.fix(stencil_i18n::tr!("daemon.remote_doctor.run_doctor_host_there_relay_check")),
 		Err(error) => {
 			Check::warn("linked", format!("{url}: {}", explain(error)))
 				.fix(diag::hint_localized(error))
@@ -727,10 +761,14 @@ fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Ch
 					id = stencil_i18n::Arg::display(&id),
 				))
 			},
-			None => Check::warn("host key", stencil_i18n::tr!(
-				"daemon.remote_doctor.pinned_yet",
-				seen = stencil_i18n::Arg::display(&seen),
-			)).fix(stencil_i18n::tr!(
+			None => Check::warn(
+				"host key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.pinned_yet",
+					seen = stencil_i18n::Arg::display(&seen),
+				),
+			)
+			.fix(stencil_i18n::tr!(
 				"daemon.remote_doctor.check_what_host_key_prints_host",
 				authority = stencil_i18n::Arg::display(&authority),
 				seen = stencil_i18n::Arg::display(&seen),
@@ -758,7 +796,8 @@ fn direct_check(seen: &client::PathSeen, within: Duration) -> Check {
 			Check::warn("direct", stencil_i18n::tr!(
 				"daemon.remote_doctor.still_relay_s_after_login",
 				as_secs = stencil_i18n::Arg::display(&within.as_secs()),
-			))
+			),
+		)
 				.fix(DIRECT_HINT)
 		},
 	}
@@ -772,10 +811,13 @@ fn auth_check(spec: &HostSpec, by_id: bool) -> (Check, Option<Check>) {
 	let watch = by_id.then_some(DIRECT_WAIT);
 	let error = match client::probe_with(spec, &options, watch) {
 		Ok((identity, seen)) => {
-			let auth = Check::ok("auth", stencil_i18n::tr!(
-				"daemon.remote_doctor.accepted",
-				acting = stencil_i18n::Arg::display(&identity.acting()),
-			));
+			let auth = Check::ok(
+				"auth",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.accepted",
+					acting = stencil_i18n::Arg::display(&identity.acting()),
+				),
+			);
 			return (auth, seen.map(|seen| direct_check(&seen, DIRECT_WAIT)));
 		},
 		Err(error) => error,
@@ -794,15 +836,20 @@ fn auth_failed(error: &ConnectError) -> Check {
 				},
 				DenialStage::Proof { .. } => (
 					"refused the proof",
-					Some(stencil_i18n::tr!(
-						"daemon.remote_doctor.agent_declined_sign_confirmation_hardware_key",
-					).into_owned()),
+					Some(
+						stencil_i18n::tr!(
+							"daemon.remote_doctor.agent_declined_sign_confirmation_hardware_key",
+						)
+						.into_owned(),
+					),
 				),
 				DenialStage::Session { user, .. } => (
 					"refused at login",
 					Some(stencil_i18n::tr!(
 						"daemon.remote_doctor.host_sudo_doctor_host_checks_pam",
-						value_1 = stencil_i18n::Arg::display(&(user.as_deref().map_or_default(|u| format!(" --user {u}")))),
+						value_1 = stencil_i18n::Arg::display(
+							&(user.as_deref().map_or_default(|u| format!(" --user {u}")))
+						),
 					)),
 				),
 			};
@@ -817,9 +864,8 @@ fn auth_failed(error: &ConnectError) -> Check {
 				"daemon.remote_doctor.ssh_add_key_host_authorizes",
 			))
 		},
-		_ => Check::fail("auth", error.to_string()).fix(stencil_i18n::tr!(
-			"daemon.remote_doctor.see_failing_warning_checks_above",
-		)),
+		_ => Check::fail("auth", error.to_string())
+			.fix(stencil_i18n::tr!("daemon.remote_doctor.see_failing_warning_checks_above",)),
 	}
 }
 
@@ -883,12 +929,12 @@ mod host {
 		let mut it = args.iter();
 		while let Some(arg) = it.next() {
 			let mut value = || {
-				it.next()
-					.cloned()
-					.ok_or_else(|| stencil_i18n::tr!(
+				it.next().cloned().ok_or_else(|| {
+					stencil_i18n::tr!(
 						"daemon.remote_doctor.needs_value",
 						arg = stencil_i18n::Arg::display(&arg),
-					))
+					)
+				})
 			};
 			match arg.as_str() {
 				"--mode" => {
@@ -902,10 +948,12 @@ mod host {
 								"--mode system: a Windows host has the user service only",
 							));
 						},
-						other => return Err(stencil_i18n::tr!(
-							"daemon.remote_doctor.mode_neither_system_nor_user",
-							other = format!("{:?}", other),
-						)),
+						other => {
+							return Err(stencil_i18n::tr!(
+								"daemon.remote_doctor.mode_neither_system_nor_user",
+								other = format!("{:?}", other),
+							));
+						},
 					});
 				},
 				"--state-dir" => out.state_dir = Some(PathBuf::from(value()?)),
@@ -949,23 +997,28 @@ mod host {
 		let args = match parse(args) {
 			Ok(args) => args,
 			Err(error) => {
-				stencil_trace::errln!("{}", stencil_i18n::tr!(
-					"daemon.remote_doctor.doctor_2",
-					error = stencil_i18n::Arg::display(&error),
-					usage = super::usage(),
-				));
+				stencil_trace::errln!(
+					"{}",
+					stencil_i18n::tr!(
+						"daemon.remote_doctor.doctor_2",
+						error = stencil_i18n::Arg::display(&error),
+						usage = super::usage(),
+					)
+				);
 				return ExitCode::from(2);
 			},
 		};
 		let Some(me) = Account::current() else {
 			#[cfg(unix)]
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_doctor.doctor_user_has_no_password_database",
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote_doctor.doctor_user_has_no_password_database",)
+			);
 			#[cfg(windows)]
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_doctor.doctor_username_userprofile_set",
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("daemon.remote_doctor.doctor_username_userprofile_set",)
+			);
 			return ExitCode::FAILURE;
 		};
 		#[cfg(unix)]
@@ -1058,33 +1111,40 @@ mod host {
 			return user_mode_check(&layout.me);
 		}
 		if root {
-			Check::ok("mode", stencil_i18n::tr!(
-				"daemon.remote_doctor.system_service_logins_through_pam",
-			))
+			Check::ok(
+				"mode",
+				stencil_i18n::tr!("daemon.remote_doctor.system_service_logins_through_pam",),
+			)
 		} else {
-			Check::warn("mode", stencil_i18n::tr!(
-				"daemon.remote_doctor.system_service_checked_without_root_some",
-			))
-				.fix(stencil_i18n::tr!("daemon.remote_doctor.run_root_sudo_doctor_host"))
+			Check::warn(
+				"mode",
+				stencil_i18n::tr!("daemon.remote_doctor.system_service_checked_without_root_some",),
+			)
+			.fix(stencil_i18n::tr!("daemon.remote_doctor.run_root_sudo_doctor_host"))
 		}
 	}
 
 	/// The user service of `me`, which refuses to start while sharing
 	/// sessions is off.
 	fn user_mode_check(me: &Account) -> Check {
-		let check =
-			Check::ok("mode", stencil_i18n::tr!(
+		let check = Check::ok(
+			"mode",
+			stencil_i18n::tr!(
 				"daemon.remote_doctor.user_service_serve_user",
 				name = stencil_i18n::Arg::display(&me.name),
-			));
+			),
+		);
 		match crate::daemon::remote::ensure_sharing_on() {
 			Ok(()) => check,
-			Err(why) => Check::fail("mode", stencil_i18n::tr!(
-				"daemon.remote_doctor.user_service",
-				name = stencil_i18n::Arg::display(&me.name),
-				why = stencil_i18n::Arg::display(&why),
-			))
-				.fix(stencil_i18n::tr!("daemon.remote_doctor.turn_settings_hosts_share_sessions")),
+			Err(why) => Check::fail(
+				"mode",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.user_service",
+					name = stencil_i18n::Arg::display(&me.name),
+					why = stencil_i18n::Arg::display(&why),
+				),
+			)
+			.fix(stencil_i18n::tr!("daemon.remote_doctor.turn_settings_hosts_share_sessions")),
 		}
 	}
 
@@ -1093,16 +1153,21 @@ mod host {
 	#[cfg(unix)]
 	fn state_check(dir: &Path, access: &Path) -> Check {
 		match serve::root_only(dir).and_then(|_| serve::root_only(access)) {
-			Ok(_) => Check::ok("state", stencil_i18n::tr!(
-				"daemon.remote_doctor.only_root_change",
-				dir = stencil_i18n::Arg::display(&dir.display()),
-			)),
-			Err(why) => Check::fail("state", stencil_i18n::tr!(
-				"daemon.remote_doctor.service_refuses_start",
-				why = stencil_i18n::Arg::display(&why),
-			)).fix(
-				stencil_i18n::tr!("daemon.remote_doctor.chown_root_chmod_go_w_every"),
+			Ok(_) => Check::ok(
+				"state",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.only_root_change",
+					dir = stencil_i18n::Arg::display(&dir.display()),
+				),
 			),
+			Err(why) => Check::fail(
+				"state",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.service_refuses_start",
+					why = stencil_i18n::Arg::display(&why),
+				),
+			)
+			.fix(stencil_i18n::tr!("daemon.remote_doctor.chown_root_chmod_go_w_every")),
 		}
 	}
 
@@ -1147,9 +1212,10 @@ mod host {
 		target: Option<&str>,
 	) -> Check {
 		let Some(key) = key else {
-			return Check::skip("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.pass_key_sha256_follow_one_key",
-			));
+			return Check::skip(
+				"key",
+				stencil_i18n::tr!("daemon.remote_doctor.pass_key_sha256_follow_one_key",),
+			);
 		};
 		user_key_check(policy, &layout.me, &layout.authorized, key, target)
 	}
@@ -1164,9 +1230,10 @@ mod host {
 		target: Option<&str>,
 	) -> Check {
 		let Some(key) = key else {
-			return Check::skip("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.pass_key_sha256_user_name_follow",
-			));
+			return Check::skip(
+				"key",
+				stencil_i18n::tr!("daemon.remote_doctor.pass_key_sha256_user_name_follow",),
+			);
 		};
 		if layout.user {
 			return user_key_check(policy, &layout.me, &layout.authorized, key, target);
@@ -1175,10 +1242,13 @@ mod host {
 			.into_iter()
 			.next()
 		else {
-			return Check::fail("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.key_fingerprint",
-				key = stencil_i18n::Arg::display(&key),
-			));
+			return Check::fail(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.key_fingerprint",
+					key = stencil_i18n::Arg::display(&key),
+				),
+			);
 		};
 		let line = check.to_string();
 		let rule = |user: &str| {
@@ -1247,10 +1317,14 @@ mod host {
 			} else {
 				"connect as that user, or use the system service"
 			};
-			return Check::fail("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.user_service_serves_only",
-				name = stencil_i18n::Arg::display(&me.name),
-			)).fix(fix);
+			return Check::fail(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.user_service_serves_only",
+					name = stencil_i18n::Arg::display(&me.name),
+				),
+			)
+			.fix(fix);
 		}
 		#[cfg(unix)]
 		let privilege = Privilege::of(me.uid);
@@ -1264,33 +1338,42 @@ mod host {
 			.iter()
 			.any(|entry| proof::ssh::fingerprint(&entry.key) == fingerprint);
 		if !policy.allows(Method::SshKey, &fingerprint, &me.name, privilege) {
-			return Check::fail("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.no_rule_lets_act",
-				fingerprint = stencil_i18n::Arg::display(&fingerprint),
-				name = stencil_i18n::Arg::display(&me.name),
-			))
-				.fix(stencil_i18n::tr!(
-					"daemon.remote_doctor.allow_rule_user",
+			return Check::fail(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.no_rule_lets_act",
 					fingerprint = stencil_i18n::Arg::display(&fingerprint),
 					name = stencil_i18n::Arg::display(&me.name),
-				));
-		}
-		if listed {
-			Check::ok("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.may_act",
+				),
+			)
+			.fix(stencil_i18n::tr!(
+				"daemon.remote_doctor.allow_rule_user",
 				fingerprint = stencil_i18n::Arg::display(&fingerprint),
 				name = stencil_i18n::Arg::display(&me.name),
-			))
+			));
+		}
+		if listed {
+			Check::ok(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.may_act",
+					fingerprint = stencil_i18n::Arg::display(&fingerprint),
+					name = stencil_i18n::Arg::display(&me.name),
+				),
+			)
 		} else {
-			Check::fail("key", stencil_i18n::tr!(
-				"daemon.remote_doctor.message_3",
-				fingerprint = stencil_i18n::Arg::display(&fingerprint),
+			Check::fail(
+				"key",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.message_3",
+					fingerprint = stencil_i18n::Arg::display(&fingerprint),
+					authorized = stencil_i18n::Arg::display(&authorized.display()),
+				),
+			)
+			.fix(stencil_i18n::tr!(
+				"daemon.remote_doctor.append_public_key",
 				authorized = stencil_i18n::Arg::display(&authorized.display()),
 			))
-				.fix(stencil_i18n::tr!(
-					"daemon.remote_doctor.append_public_key",
-					authorized = stencil_i18n::Arg::display(&authorized.display()),
-				))
 		}
 	}
 
@@ -1301,21 +1384,26 @@ mod host {
 		match (std::fs::File::open(&key), cert.exists()) {
 			(Ok(_), true) => {},
 			(Ok(_), false) => {
-				return Check::fail("host key", stencil_i18n::tr!(
-					"daemon.remote_doctor.missing",
-					cert = stencil_i18n::Arg::display(&cert.display()),
-				))
-					.fix(stencil_i18n::tr!(
-						"daemon.remote_doctor.restart_service_rewrites_certificate_same_key",
-					));
+				return Check::fail(
+					"host key",
+					stencil_i18n::tr!(
+						"daemon.remote_doctor.missing",
+						cert = stencil_i18n::Arg::display(&cert.display()),
+					),
+				)
+				.fix(stencil_i18n::tr!(
+					"daemon.remote_doctor.restart_service_rewrites_certificate_same_key",
+				));
 			},
 			(Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => {
-				return Check::fail("host key", stencil_i18n::tr!(
-					"daemon.remote_doctor.no_host_key",
-					dir = stencil_i18n::Arg::display(&dir.display()),
-				)).fix(
-					stencil_i18n::tr!("daemon.remote_doctor.start_service_once_make_one_if"),
-				);
+				return Check::fail(
+					"host key",
+					stencil_i18n::tr!(
+						"daemon.remote_doctor.no_host_key",
+						dir = stencil_i18n::Arg::display(&dir.display()),
+					),
+				)
+				.fix(stencil_i18n::tr!("daemon.remote_doctor.start_service_once_make_one_if"));
 			},
 			(Err(error), _) => {
 				return Check::fail("host key", format!("{}: {error}", key.display()))
@@ -1415,7 +1503,8 @@ mod host {
 				Check::fail("service", stencil_i18n::tr!(
 					"daemon.remote_doctor.installed_but_running",
 					entry = stencil_i18n::Arg::display(&entry),
-				))
+				),
+			)
 					.fix(stencil_i18n::tr!("daemon.remote_doctor.install_user_keeps_files_exist_starts"))
 			},
 		}
@@ -1436,10 +1525,13 @@ mod host {
 	#[cfg(windows)]
 	fn port_check(port: u16, service: &Service) -> Check {
 		if !port_taken(port) {
-			let check = Check::fail("udp", stencil_i18n::tr!(
-				"daemon.remote_doctor.nothing_listens_udp",
-				port = stencil_i18n::Arg::display(&port),
-			));
+			let check = Check::fail(
+				"udp",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.nothing_listens_udp",
+					port = stencil_i18n::Arg::display(&port),
+				),
+			);
 			return if service.found == Found::Nothing {
 				check.fix(stencil_i18n::tr!("daemon.remote_doctor.start_service_see_above"))
 			} else {
@@ -1464,7 +1556,8 @@ mod host {
 				Check::warn("udp", stencil_i18n::tr!(
 					"daemon.remote_doctor.udp_use_while_service_running",
 					port = stencil_i18n::Arg::display(&port),
-				))
+				),
+			)
 					.fix(stencil_i18n::tr!(
 						"daemon.remote_doctor.service_bind_while_another_program_holds",
 						port = stencil_i18n::Arg::display(&port),
@@ -1525,10 +1618,16 @@ mod host {
 			"sudo tern remote install (copies Tern to {} and points the service there)",
 			install::SYSTEM_COPY_DIR
 		);
-		Some(Check::warn("service program", stencil_i18n::tr!(
-			"daemon.remote_doctor.others_change",
-			why = stencil_i18n::Arg::display(&why),
-		)).fix(fix))
+		Some(
+			Check::warn(
+				"service program",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.others_change",
+					why = stencil_i18n::Arg::display(&why),
+				),
+			)
+			.fix(fix),
+		)
 	}
 
 	/// Whether the service is installed and running.
@@ -1541,23 +1640,22 @@ mod host {
 					"no user service installed (fine when you run `tern remote serve --user` yourself)",
 				)
 			} else {
-				Check::fail("service", stencil_i18n::tr!(
-					"daemon.remote_doctor.installed",
-				)).fix(stencil_i18n::tr!(
-					"daemon.remote_doctor.sudo_install",
-				))
+				Check::fail("service", stencil_i18n::tr!("daemon.remote_doctor.installed",))
+					.fix(stencil_i18n::tr!("daemon.remote_doctor.sudo_install",))
 			};
 		};
 		if service.active {
-			let pid = service.pid.map_or_default(|pid| stencil_i18n::tr!(
-				"daemon.remote_doctor.pid",
-				pid = stencil_i18n::Arg::display(&pid),
-			));
-			return Check::ok("service", stencil_i18n::tr!(
-				"daemon.remote_doctor.running",
-				unit = stencil_i18n::Arg::display(&unit.display()),
-				pid = stencil_i18n::Arg::display(&pid),
-			));
+			let pid = service.pid.map_or_default(|pid| {
+				stencil_i18n::tr!("daemon.remote_doctor.pid", pid = stencil_i18n::Arg::display(&pid),)
+			});
+			return Check::ok(
+				"service",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.running",
+					unit = stencil_i18n::Arg::display(&unit.display()),
+					pid = stencil_i18n::Arg::display(&pid),
+				),
+			);
 		}
 		let state = service
 			.state
@@ -1579,21 +1677,28 @@ mod host {
 				 {SYSTEMD_UNIT} -n 50"
 			),
 		};
-		Check::fail("service", stencil_i18n::tr!(
-			"daemon.remote_doctor.installed_but",
-			unit = stencil_i18n::Arg::display(&unit.display()),
-			state = stencil_i18n::Arg::display(&state),
-		)).fix(fix)
+		Check::fail(
+			"service",
+			stencil_i18n::tr!(
+				"daemon.remote_doctor.installed_but",
+				unit = stencil_i18n::Arg::display(&unit.display()),
+				state = stencil_i18n::Arg::display(&state),
+			),
+		)
+		.fix(fix)
 	}
 
 	/// Who holds UDP `port`, against what the service manager says.
 	#[cfg(unix)]
 	fn port_check(port: u16, service: &Service, user: bool) -> Check {
 		if !port_taken(port) {
-			let check = Check::fail("udp", stencil_i18n::tr!(
-				"daemon.remote_doctor.nothing_listens_udp",
-				port = stencil_i18n::Arg::display(&port),
-			));
+			let check = Check::fail(
+				"udp",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.nothing_listens_udp",
+					port = stencil_i18n::Arg::display(&port),
+				),
+			);
 			return if service.active {
 				check.fix(stencil_i18n::tr!("daemon.remote_doctor.service_runs_but_did_bind_see"))
 			} else {
@@ -1604,11 +1709,13 @@ mod host {
 		let named = |holders: &[(u32, String)]| {
 			holders
 				.iter()
-				.map(|(pid, command)| stencil_i18n::tr!(
-					"daemon.remote_doctor.pid_2",
-					pid = stencil_i18n::Arg::display(&pid),
-					command = stencil_i18n::Arg::display(&command),
-				))
+				.map(|(pid, command)| {
+					stencil_i18n::tr!(
+						"daemon.remote_doctor.pid_2",
+						pid = stencil_i18n::Arg::display(&pid),
+						command = stencil_i18n::Arg::display(&command),
+					)
+				})
 				.collect::<Vec<_>>()
 				.join(", ")
 		};
@@ -1657,11 +1764,14 @@ mod host {
 					port = stencil_i18n::Arg::display(&port),
 				),
 			),
-			_ => Check::ok("udp", stencil_i18n::tr!(
-				"daemon.remote_doctor.udp_held",
-				port = stencil_i18n::Arg::display(&port),
-				named = stencil_i18n::Arg::display(&named(&holders)),
-			)),
+			_ => Check::ok(
+				"udp",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.udp_held",
+					port = stencil_i18n::Arg::display(&port),
+					named = stencil_i18n::Arg::display(&named(&holders)),
+				),
+			),
 		}
 	}
 
@@ -1672,10 +1782,14 @@ mod host {
 			return proc_holders(port);
 		}
 		let Ok(output) = Command::new("lsof")
-			.args(["-nP", &stencil_i18n::tr!(
-				"daemon.remote_doctor.iudp",
-				port = stencil_i18n::Arg::display(&port),
-			), "-Fpc"])
+			.args([
+				"-nP",
+				&stencil_i18n::tr!(
+					"daemon.remote_doctor.iudp",
+					port = stencil_i18n::Arg::display(&port),
+				),
+				"-Fpc",
+			])
 			.stdin(Stdio::null())
 			.stderr(Stdio::null())
 			.output()
@@ -1756,10 +1870,13 @@ mod host {
 	fn pam_check() -> Check {
 		let path = Path::new("/").join(install::PAM_PATH);
 		if path.exists() {
-			Check::ok("pam", stencil_i18n::tr!(
-				"daemon.remote_doctor.present",
-				path = stencil_i18n::Arg::display(&path.display()),
-			))
+			Check::ok(
+				"pam",
+				stencil_i18n::tr!(
+					"daemon.remote_doctor.present",
+					path = stencil_i18n::Arg::display(&path.display()),
+				),
+			)
 		} else {
 			Check::fail(
 				"pam",

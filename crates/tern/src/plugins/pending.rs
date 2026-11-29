@@ -80,7 +80,11 @@ pub fn cancel(app: &mut Tern, lua: &Lua) {
 	let pending = std::mem::take(&mut app.carly.pending);
 	for pending in pending {
 		if pending.lua.current_thread() == lua.current_thread() {
-			Awaitable::settle(&pending.lua, pending.id, Err(stencil_i18n::tr!("cli.plugins_pending.lua_state_reset").into_owned()));
+			Awaitable::settle(
+				&pending.lua,
+				pending.id,
+				Err(stencil_i18n::tr!("cli.plugins_pending.lua_state_reset").into_owned()),
+			);
 		} else {
 			app.carly.pending.push(pending);
 		}

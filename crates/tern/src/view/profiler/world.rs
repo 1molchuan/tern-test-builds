@@ -138,7 +138,11 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| super::focused(app))
-			.ok_or_else(|| CommandError::Failed(tr!("widgets.profiler_world.no_profile_block_has_focus").into_owned()))?;
+			.ok_or_else(|| {
+				CommandError::Failed(
+					tr!("widgets.profiler_world.no_profile_block_has_focus").into_owned(),
+				)
+			})?;
 		match self {
 			Self::Fixture(_) | Self::Open(_) | Self::Record => {},
 			Self::Stop => {
@@ -179,10 +183,12 @@ impl Script {
 					.and_then(|v| v.profile.as_ref())
 					.and_then(|p| p.threads.iter().position(|t| t == name))
 					.and_then(|t| u32::try_from(t).ok())
-					.ok_or_else(|| CommandError::Failed(tr!(
-						"widgets.profiler_world.unknown_thread",
-						name = format!("{name:?}"),
-					)))?;
+					.ok_or_else(|| {
+						CommandError::Failed(tr!(
+							"widgets.profiler_world.unknown_thread",
+							name = format!("{name:?}"),
+						))
+					})?;
 				input::set_thread(app, id, Some(thread));
 			},
 			Self::Sort(by) => input::sort(app, id, *by),
@@ -209,7 +215,11 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 		.stage
 		.profiler(id)
 		.filter(|v| v.show == Show::Ready)
-		.ok_or_else(|| CommandError::Failed(tr!("widgets.profiler_world.the_profile_isn_t_shown_yet").into_owned()))?;
+		.ok_or_else(|| {
+			CommandError::Failed(
+				tr!("widgets.profiler_world.the_profile_isn_t_shown_yet").into_owned(),
+			)
+		})?;
 	let profile = view
 		.profile
 		.as_ref()
@@ -225,10 +235,12 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	named(&|n| n == name)
 		.or_else(|| named(&|n| crate::profiling::short(n) == name))
 		.or_else(|| named(&|n| n.contains(name)))
-		.ok_or_else(|| CommandError::Failed(tr!(
-			"widgets.profiler_world.unknown_function",
-			name = format!("{name:?}"),
-		)))
+		.ok_or_else(|| {
+			CommandError::Failed(tr!(
+				"widgets.profiler_world.unknown_function",
+				name = format!("{name:?}"),
+			))
+		})
 }
 
 /// The heaviest box of the function [`frame`] names in block `id`.
@@ -238,10 +250,12 @@ fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	app.stage
 		.profiler(id)
 		.and_then(|v| v.heaviest(frame))
-		.ok_or_else(|| CommandError::Failed(tr!(
-			"widgets.profiler_world.no_function_box",
-			name = format!("{name:?}"),
-		)))
+		.ok_or_else(|| {
+			CommandError::Failed(tr!(
+				"widgets.profiler_world.no_function_box",
+				name = format!("{name:?}"),
+			))
+		})
 }
 
 /// Puts block `id`'s pointer over `node`: it lights and its hover card

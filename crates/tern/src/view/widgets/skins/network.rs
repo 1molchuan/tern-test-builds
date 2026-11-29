@@ -17,9 +17,9 @@
 //! points and columns), so the bar updates in place. Nothing sampled yet,
 //! the widget is blank.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;

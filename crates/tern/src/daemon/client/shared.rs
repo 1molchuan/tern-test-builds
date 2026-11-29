@@ -281,25 +281,25 @@ pub(super) struct SessionState {
 /// State shared by the client, its reader and every link.
 pub(in crate::daemon) struct Shared {
 	/// Where requests go.
-	pub(super) transport:  Box<dyn Transport>,
+	pub(super) transport:        Box<dyn Transport>,
 	/// Its number in a `tern record` recording ([`crate::record`]), kept
 	/// across reconnects.
-	pub(super) recording:  u64,
+	pub(super) recording:        u64,
 	/// The daemon's process, as the local socket's peer said at the
 	/// handshake (unset over a network link), for
 	/// [`Client::moves_to_agent`].
 	#[cfg(target_os = "macos")]
-	pub(super) daemon_pid: std::sync::OnceLock<u32>,
+	pub(super) daemon_pid:       std::sync::OnceLock<u32>,
 	/// The headless callback or the window's source-tagged wake routes.
-	pub(super) wakes:      Mutex<Option<WakeRoute>>,
+	pub(super) wakes:            Mutex<Option<WakeRoute>>,
 	/// What any thread reads without a lock.
-	pub(super) meta:       ConnMeta,
+	pub(super) meta:             ConnMeta,
 	/// What the connection keeps per pane. This lock inherits priority so
 	/// the UI thread, which takes it every frame, can lend priority to the
 	/// lower-QoS reader and parser threads that share it.
-	pub(super) panes:      PriorityMutex<Panes>,
+	pub(super) panes:            PriorityMutex<Panes>,
 	/// The session's queues, feeds and settings.
-	pub(super) session:    Mutex<SessionState>,
+	pub(super) session:          Mutex<SessionState>,
 	/// Every session registry ([`Shared::subsystems`]).
 	subsystems:            Mutex<Subsystems>,
 }

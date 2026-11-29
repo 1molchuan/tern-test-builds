@@ -42,11 +42,11 @@ mod phone;
 mod sheets;
 mod snippet;
 
-use stencil_i18n::tr;
 use stencil_git::{
 	model::Scope,
 	repo::{Open, OpenMode},
 };
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 

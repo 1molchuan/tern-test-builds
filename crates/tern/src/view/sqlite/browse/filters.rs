@@ -12,11 +12,11 @@
 //! in any column. Filters live in the table's project settings (`filters`
 //! by column name, `global_filters`), so they come back with the table.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	Value,
 	filter::{self, CellFilter},
 };
+use stencil_i18n::tr;
 use stencil_kit::{FieldHandle, MenuItem, SearchField, TextField};
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, css::Property as P, ui,
@@ -159,8 +159,19 @@ fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
 	field.set_invalid(ui, error.is_some());
 	ui.toggle_class(field.root, "has-text", !text.is_empty());
 	match error {
-		Some(e) => ui.set_attr(field.input, "title", tr!("sqlite.browse_filters.invalid_regular_expression_e", e = stencil_i18n::Arg::display(&(e)))),
-		None => ui.set_attr(field.input, "title", tr!("sqlite.browse_filters.filter_f_right_click_for_expressions")),
+		Some(e) => ui.set_attr(
+			field.input,
+			"title",
+			tr!(
+				"sqlite.browse_filters.invalid_regular_expression_e",
+				e = stencil_i18n::Arg::display(&(e))
+			),
+		),
+		None => ui.set_attr(
+			field.input,
+			"title",
+			tr!("sqlite.browse_filters.filter_f_right_click_for_expressions"),
+		),
 	}
 }
 
@@ -539,8 +550,10 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				.map(|f| f.handle)
 		})
 		.map_or_default(|h| h.value(&app.ui));
-	let mut expr =
-		vec![MenuItem::new(tr!("sqlite.browse_filters.what_s_this")).on_click(move |app: &mut Tern| help(app, id, x, y))];
+	let mut expr = vec![
+		MenuItem::new(tr!("sqlite.browse_filters.what_s_this"))
+			.on_click(move |app: &mut Tern| help(app, id, x, y)),
+	];
 	if let Some(col) = col {
 		expr.push(MenuItem::separator());
 		for t in filter::PRESETS.iter().chain(&filter::HELPERS) {
@@ -548,12 +561,11 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 				expr.push(MenuItem::separator());
 			}
 			let t = *t;
-			expr.push(
-				MenuItem::new(t.label()).on_click(move |app: &mut Tern| put(app, id, col, &t)),
-			);
+			expr.push(MenuItem::new(t.label()).on_click(move |app: &mut Tern| put(app, id, col, &t)));
 		}
 	}
-	let mut items = vec![MenuItem::submenu(tr!("sqlite.browse_filters.set_filter_expression"), expr)];
+	let mut items =
+		vec![MenuItem::submenu(tr!("sqlite.browse_filters.set_filter_expression"), expr)];
 	if let Some(col) = col {
 		items.push(MenuItem::separator());
 		if text.is_empty() {
@@ -563,9 +575,13 @@ pub fn menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) {
 			);
 		} else {
 			let t = text;
-			items.push(MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(move |app: &mut Tern| {
-				super::condformats::add_from_filter(app, id, col, &t);
-			}));
+			items.push(
+				MenuItem::new(tr!("sqlite.browse_filters.use_for_conditional_format")).on_click(
+					move |app: &mut Tern| {
+						super::condformats::add_from_filter(app, id, col, &t);
+					},
+				),
+			);
 		}
 		items.push(
 			MenuItem::new(tr!("sqlite.browse_filters.edit_conditional_formats"))

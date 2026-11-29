@@ -28,8 +28,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_i18n::tr;
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, TimerId, ui};
@@ -303,7 +303,8 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 			app.desktop.cloud.back = Some(job);
 			app.desktop.cloud.scripted = None;
 			app.desktop.cloud.returning = Some((id, discard, machine));
-			app.desktop.cloud.step = Some(tr!("stage.cloud.bringing_tab_back_from_cloud").into_owned());
+			app.desktop.cloud.step =
+				Some(tr!("stage.cloud.bringing_tab_back_from_cloud").into_owned());
 		},
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
@@ -371,7 +372,12 @@ pub fn start(app: &mut Tern) {
 pub fn start_sized(app: &mut Tern, picked: Option<MachineSize>) {
 	app.desktop.cloud.picked = picked;
 	if let Some(why) = unavailable(app) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.cloud.couldn_t_send_to_cloud"), &why);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("stage.cloud.couldn_t_send_to_cloud"),
+			&why,
+		);
 		return;
 	}
 	let Some(id) = app.session.tab().map(|t| t.id) else {
@@ -1301,10 +1307,9 @@ pub fn sync(app: &mut Tern) {
 		.as_ref()
 		.map(|job| job.name())
 		.or(name);
-	let title = name.map_or_default(|n| tr!(
-		"stage.cloud.cloud_transfer_click_to_stop",
-		n = AsRef::<str>::as_ref(&n),
-	));
+	let title = name.map_or_default(|n| {
+		tr!("stage.cloud.cloud_transfer_click_to_stop", n = AsRef::<str>::as_ref(&n),)
+	});
 	let running = name.is_some() && !account::is_shown(app);
 	if running != app.ui.has_class(html, "tn-cloud") {
 		app.ui.toggle_class(html, "tn-cloud", running);

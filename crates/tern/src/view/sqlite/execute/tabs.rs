@@ -14,12 +14,12 @@
 //! the file and holds no edits, else asks (Yes / Yes to All / No / No to
 //! All, as DB4S).
 
-use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_code::{CodeView, Document, FileMeta, Kind, Layout};
 use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_editor::Load;
+use stencil_i18n::tr;
 use stencil_kit::{InlineEdit, ToastLevel};
 use stencil_system::{FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
@@ -155,7 +155,11 @@ fn make(app: &mut Tern, id: u64, title: String, text: &str, cursor: usize) -> Op
 	x.next_key += 1;
 	let host = ui!(ui, x.eds => <div class="sq-x-ed"/>).root;
 	let mut code = CodeView::mount(ui, host, super::super::code_id(id, key), 0, Layout::Block);
-	ui.set_attr(code.root(), "aria-label", tr!("sqlite.execute_tabs.sql_editor_title", title = stencil_i18n::Arg::display(&(title))));
+	ui.set_attr(
+		code.root(),
+		"aria-label",
+		tr!("sqlite.execute_tabs.sql_editor_title", title = stencil_i18n::Arg::display(&(title))),
+	);
 	code.set_caret(ui, &doc, cursor.min(doc.text.len()));
 	let mut tab = Tab {
 		key,
@@ -527,7 +531,10 @@ pub fn rename(app: &mut Tern, id: u64, key: u32, title: &str) {
 			&& !title.is_empty()
 		{
 			title.clone_into(&mut x.tabs[i].title);
-			let label = tr!("sqlite.execute_tabs.sql_editor_title", title = stencil_i18n::Arg::display(&(title)));
+			let label = tr!(
+				"sqlite.execute_tabs.sql_editor_title",
+				title = stencil_i18n::Arg::display(&(title))
+			);
 			let root = x.tabs[i].code.root();
 			app.ui.set_attr(root, "aria-label", label);
 		}
@@ -569,7 +576,10 @@ pub fn ask_close(app: &mut Tern, id: u64, key: Option<u32>) {
 					 you sure you want to close the tab?"
 				),
 				detail:   None,
-				buttons:  vec![tr!("sqlite.execute_tabs.close_tab").into_owned(), tr!("sqlite.execute_tabs.cancel").into_owned()],
+				buttons:  vec![
+					tr!("sqlite.execute_tabs.close_tab").into_owned(),
+					tr!("sqlite.execute_tabs.cancel").into_owned(),
+				],
 				default:  1,
 				cancel:   Some(1),
 				checkbox: None,
@@ -583,9 +593,15 @@ pub fn ask_close(app: &mut Tern, id: u64, key: Option<u32>) {
 	if unsaved {
 		let message = match &tab.file {
 			Some(path) => {
-				tr!("sqlite.execute_tabs.do_you_want_to_save_the_changes", value = stencil_i18n::Arg::display(&(file_title(path))))
+				tr!(
+					"sqlite.execute_tabs.do_you_want_to_save_the_changes",
+					value = stencil_i18n::Arg::display(&(file_title(path)))
+				)
 			},
-			None => tr!("sqlite.execute_tabs.do_you_want_to_save_the_sql", title = stencil_i18n::Arg::display(&(title))),
+			None => tr!(
+				"sqlite.execute_tabs.do_you_want_to_save_the_sql",
+				title = stencil_i18n::Arg::display(&(title))
+			),
 		};
 		super::ask(
 			app,
@@ -594,7 +610,9 @@ pub fn ask_close(app: &mut Tern, id: u64, key: Option<u32>) {
 				kind: MessageKind::Warning,
 				title: Some(tr!("sqlite.execute_tabs.unsaved_sql").into_owned()),
 				message,
-				detail: Some(tr!("sqlite.execute_tabs.closing_the_tab_without_saving_loses_its").into_owned()),
+				detail: Some(
+					tr!("sqlite.execute_tabs.closing_the_tab_without_saving_loses_its").into_owned(),
+				),
 				buttons: vec![
 					String::from(if tab.file.is_some() {
 						"Save"
@@ -723,7 +741,10 @@ fn sql_filters() -> Vec<FileFilter> {
 			name:       tr!("sqlite.execute_tabs.text_files_txt").into_owned(),
 			extensions: vec![String::from("txt")],
 		},
-		FileFilter { name: tr!("sqlite.execute_tabs.all_files").into_owned(), extensions: vec![String::from("*")] },
+		FileFilter {
+			name:       tr!("sqlite.execute_tabs.all_files").into_owned(),
+			extensions: vec![String::from("*")],
+		},
 	]
 }
 
@@ -780,7 +801,11 @@ pub fn drop_file(app: &mut Tern, id: u64, path: &Path) {
 				&mut app.ui,
 				ToastLevel::Error,
 				&tr!("sqlite.execute_tabs.couldn_t_read_the_dropped_file"),
-				&tr!("sqlite.execute_tabs.couldn_t_read_file_value_e", value = stencil_i18n::Arg::display(&(path.display())), e = stencil_i18n::Arg::display(&(e))),
+				&tr!(
+					"sqlite.execute_tabs.couldn_t_read_file_value_e",
+					value = stencil_i18n::Arg::display(&(path.display())),
+					e = stencil_i18n::Arg::display(&(e))
+				),
 			);
 		},
 	}
@@ -930,7 +955,10 @@ fn saved(app: &mut Tern, id: u64, key: u32, state: SaveState) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Success,
-				&tr!("sqlite.execute_tabs.saved_value", value = stencil_i18n::Arg::display(&(file_title(&s.path)))),
+				&tr!(
+					"sqlite.execute_tabs.saved_value",
+					value = stencil_i18n::Arg::display(&(file_title(&s.path)))
+				),
 				&s.path.to_string_lossy(),
 			);
 			persist(app, id);
@@ -951,7 +979,10 @@ fn saved(app: &mut Tern, id: u64, key: u32, state: SaveState) {
 				&mut app.ui,
 				ToastLevel::Error,
 				&tr!("sqlite.execute_tabs.couldn_t_save_the_sql_file"),
-				&tr!("sqlite.execute_tabs.couldn_t_save_file_message", message = stencil_i18n::Arg::display(&(message))),
+				&tr!(
+					"sqlite.execute_tabs.couldn_t_save_file_message",
+					message = stencil_i18n::Arg::display(&(message))
+				),
 			);
 			super::close::file_unsaved(app, id, key);
 		},
@@ -1529,12 +1560,10 @@ fn poll_load(app: &mut Tern, id: u64, key: u32) -> bool {
 				.as_ref()
 				.map_or_else(|| failure.detail.clone(), ToString::to_string),
 		),
-		(Load::Ready, None) => Err(
-			state
-				.failed
-				.as_ref()
-				.map_or_else(|| tr!("sqlite.execute_tabs.it_isn_t_text").into_owned(), ToString::to_string),
-		),
+		(Load::Ready, None) => Err(state.failed.as_ref().map_or_else(
+			|| tr!("sqlite.execute_tabs.it_isn_t_text").into_owned(),
+			ToString::to_string,
+		)),
 		(Load::Ready, Some(text)) => Ok(text.to_string()),
 	};
 	if let Some(view) = app.stage.sqlite_mut(id) {
@@ -1568,7 +1597,11 @@ fn poll_load(app: &mut Tern, id: u64, key: u32) -> bool {
 				&mut app.ui,
 				ToastLevel::Error,
 				&title,
-				&tr!("sqlite.execute_tabs.couldn_t_read_file_value_e", value = stencil_i18n::Arg::display(&(path.display())), e = stencil_i18n::Arg::display(&(e))),
+				&tr!(
+					"sqlite.execute_tabs.couldn_t_read_file_value_e",
+					value = stencil_i18n::Arg::display(&(path.display())),
+					e = stencil_i18n::Arg::display(&(e))
+				),
 			);
 		},
 	}
@@ -1616,7 +1649,11 @@ fn poll_disk(app: &mut Tern, id: u64, key: u32) -> bool {
 		MessageBox {
 			kind:     MessageKind::Question,
 			title:    Some(tr!("sqlite.execute_tabs.file_changed").into_owned()),
-			message:  tr!("sqlite.execute_tabs.the_file_value_was_modified_by_another", value = stencil_i18n::Arg::display(&(path.display())), lost = stencil_i18n::Arg::display(&(lost))),
+			message:  tr!(
+				"sqlite.execute_tabs.the_file_value_was_modified_by_another",
+				value = stencil_i18n::Arg::display(&(path.display())),
+				lost = stencil_i18n::Arg::display(&(lost))
+			),
 			detail:   Some(tr!("sqlite.execute_tabs.answer_yes_to_all_to_reload_the").into_owned()),
 			buttons:  vec![
 				tr!("sqlite.execute_tabs.yes").into_owned(),

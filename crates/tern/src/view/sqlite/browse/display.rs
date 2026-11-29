@@ -2,11 +2,11 @@
 //! is shown (and filtered) through an SQL expression, one of DB4S's
 //! presets or a custom one the database vets before it is used.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	format,
 	ops::{Op, Reply},
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle, SelectOption, TextField,
 	form,
@@ -32,7 +32,11 @@ pub struct Editor {
 /// The choices in DB4S's order: Default, the presets, Custom.
 fn options() -> Vec<SelectOption<&'static str>> {
 	let mut v = vec![SelectOption::new(format::DEFAULT, format::default_label())];
-	v.extend(format::PRESETS.iter().map(|p| SelectOption::new(p.key, p.label())));
+	v.extend(
+		format::PRESETS
+			.iter()
+			.map(|p| SelectOption::new(p.key, p.label())),
+	);
 	v.push(SelectOption::new(format::CUSTOM, format::custom_label()));
 	v
 }
@@ -59,18 +63,24 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.unwrap_or_default();
 	let shown = format::recognize(&name, &stored);
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_display.display_format_of_name", name = stencil_i18n::Arg::display(&(name))))
-		.subtitle(tr!("sqlite.browse_display.value_cells_show_and_filters_match_the", value = stencil_i18n::Arg::display(&(table.name))))
-		.icon(stencil_tern_icons::Icon::Type)
-		.size(DialogSize::Md)
-		.primary(tr!("sqlite.browse_display.apply"), move |app: &mut Tern| apply(app, id))
-		.cancel(tr!("sqlite.browse_display.cancel"))
-		.on_close(move |app: &mut Tern| {
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.browse.columns.display = None;
-			}
-		})
-		.open(&mut app.ui, root);
+	let dialog = Dialog::<Tern>::new(tr!(
+		"sqlite.browse_display.display_format_of_name",
+		name = stencil_i18n::Arg::display(&(name))
+	))
+	.subtitle(tr!(
+		"sqlite.browse_display.value_cells_show_and_filters_match_the",
+		value = stencil_i18n::Arg::display(&(table.name))
+	))
+	.icon(stencil_tern_icons::Icon::Type)
+	.size(DialogSize::Md)
+	.primary(tr!("sqlite.browse_display.apply"), move |app: &mut Tern| apply(app, id))
+	.cancel(tr!("sqlite.browse_display.cancel"))
+	.on_close(move |app: &mut Tern| {
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.browse.columns.display = None;
+		}
+	})
+	.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let rows = form::section(ui, dialog.body, None);
 	let row = form::row(ui, rows, &tr!("sqlite.browse_display.format"));
@@ -88,11 +98,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.on_input(move |app: &mut Tern, _: &str| typed(app, id))
 		.mount(ui, row.control);
 	ui.set_attr(expr.input, "spellcheck", "false");
-	form::help(
-		ui,
-		dialog.body,
-		&tr!("sqlite.browse_display.a_custom_format_must_apply_a_function"),
-	);
+	form::help(ui, dialog.body, &tr!("sqlite.browse_display.a_custom_format_must_apply_a_function"));
 	dialog.focus_first(ui);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.browse.columns.display = Some(Editor { col, name, dialog, choice, expr });

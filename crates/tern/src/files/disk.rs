@@ -371,7 +371,9 @@ pub fn target(path: &Path) -> io::Result<PathBuf> {
 			Err(e) => return Err(e),
 		}
 	}
-	Err(io::Error::other(stencil_i18n::tr!("cli.files_disk.too_many_levels_of_symbolic_links").into_owned()))
+	Err(io::Error::other(
+		stencil_i18n::tr!("cli.files_disk.too_many_levels_of_symbolic_links").into_owned(),
+	))
 }
 
 /// How a save of `target` (from [`target`]) will write it.
@@ -434,9 +436,9 @@ pub fn save<'a>(
 	let _span = tracing::debug_span!("disk_save", path = %path.display()).entered();
 	let target = target(path)?;
 	let how = how(&target)?;
-	let dir = target
-		.parent()
-		.ok_or_else(|| io::Error::other(stencil_i18n::tr!("cli.files_disk.no_directory").into_owned()))?;
+	let dir = target.parent().ok_or_else(|| {
+		io::Error::other(stencil_i18n::tr!("cli.files_disk.no_directory").into_owned())
+	})?;
 	if how == How::InPlace {
 		return in_place(&target, pieces);
 	}

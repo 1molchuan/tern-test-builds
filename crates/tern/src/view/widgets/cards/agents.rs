@@ -22,10 +22,10 @@
 //! remounting the tiles, whose working pips keep breathing), and rebuilds
 //! the list when one comes, goes or changes group.
 
-use stencil_i18n::tr;
 use std::{borrow::Cow, fmt::Write as _};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_term::status::Blocker;
 use stencil_tern_icons::Icon;

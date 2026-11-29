@@ -19,7 +19,6 @@
 
 #[cfg(feature = "bench")]
 pub mod bench;
-mod i18n;
 mod cell;
 mod clipboard;
 mod colors;
@@ -28,6 +27,7 @@ mod config;
 mod dnd;
 mod events;
 mod graphics;
+mod i18n;
 mod keys;
 mod kitten;
 mod lens;

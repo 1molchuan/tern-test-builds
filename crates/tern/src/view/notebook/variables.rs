@@ -19,12 +19,12 @@
 //! `PgUp` `PgDn` move between them, ↑ on the first goes back to the filter, ⏎
 //! or Space opens the row's menu.
 
-use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	rc::Rc,
 };
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	Empty, EmptyKind, MenuItem, SearchField, Table,
 	table::{self, Align, Column},
@@ -322,15 +322,28 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	let vars: Vec<Variable> =
 		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).cloned().collect());
 	let total = listing.map_or_default(|(_, v)| v.len());
-	ui.set_text(pane.count, &if total == 0 { String::new() } else { tr!("blocks.notebook.count_plural_one_variable_other_variables", count = total) });
+	ui.set_text(
+		pane.count,
+		&if total == 0 {
+			String::new()
+		} else {
+			tr!("blocks.notebook.count_plural_one_variable_other_variables", count = total)
+		},
+	);
 	let (title, line) = if !started {
 		(tr!("blocks.notebook.no_kernel_yet"), tr!("blocks.notebook.run_a_cell_to_see_its_variables"))
 	} else if listing.is_none() {
 		(tr!("blocks.notebook.loading_variables"), std::borrow::Cow::Borrowed(""))
 	} else if total == 0 {
-		(tr!("blocks.notebook.no_variables_yet"), tr!("blocks.notebook.run_a_cell_to_see_its_variables"))
+		(
+			tr!("blocks.notebook.no_variables_yet"),
+			tr!("blocks.notebook.run_a_cell_to_see_its_variables"),
+		)
 	} else if vars.is_empty() {
-		(tr!("blocks.notebook.no_matches"), tr!("blocks.notebook.no_variable_s_name_or_type_has_that_text"))
+		(
+			tr!("blocks.notebook.no_matches"),
+			tr!("blocks.notebook.no_variable_s_name_or_type_has_that_text"),
+		)
 	} else {
 		(std::borrow::Cow::Borrowed(""), std::borrow::Cow::Borrowed(""))
 	};

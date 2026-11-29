@@ -35,7 +35,9 @@ impl NotificationFilter {
 		let mut parser = Parser { tokens: lex(rule)?, at: 0 };
 		let expr = parser.or()?;
 		if parser.at < parser.tokens.len() {
-			return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.extra_characters_at_the_end_of_the_rule")));
+			return Err(FilterError::Syntax(stencil_i18n::tr!(
+				"notify_filter.extra_characters_at_the_end_of_the_rule"
+			)));
 		}
 		Ok(Self(expr))
 	}
@@ -160,7 +162,11 @@ fn lex(rule: &str) -> Result<Vec<Token>, FilterError> {
 				let mut text = String::new();
 				loop {
 					match chars.next() {
-						None => return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_quote_is_not_closed"))),
+						None => {
+							return Err(FilterError::Syntax(stencil_i18n::tr!(
+								"notify_filter.a_quote_is_not_closed"
+							)));
+						},
 						Some('"') => break,
 						Some('\\') => text.push(escaped(&mut chars)),
 						Some(c) => text.push(c),
@@ -245,10 +251,9 @@ impl Parser {
 
 	/// `'(' or ')' | field:regex | field: "regex"`.
 	fn term(&mut self) -> Result<Expr, FilterError> {
-		let token = self
-			.peek()
-			.cloned()
-			.ok_or_else(|| FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_field_or_is_missing")))?;
+		let token = self.peek().cloned().ok_or_else(|| {
+			FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_field_or_is_missing"))
+		})?;
 		self.at += 1;
 		let word = match token {
 			Token::Open => {
@@ -259,7 +264,9 @@ impl Parser {
 				self.at += 1;
 				return Ok(expr);
 			},
-			Token::Close => return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_has_no_matching"))),
+			Token::Close => {
+				return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_has_no_matching")));
+			},
 			Token::Quoted(text) => return Err(FilterError::NoField(text)),
 			Token::Word(word) => word,
 		};

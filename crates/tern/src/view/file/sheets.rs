@@ -65,7 +65,8 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 	let auto = app.session.settings.files.auto_save;
 	let ui = &mut app.ui;
 
-	let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.this_file"));
+	let group =
+		phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.this_file"));
 	if covered {
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.keep_as_tab"))
 			.icon(Icon::Pin)
@@ -122,18 +123,22 @@ pub fn phone_more(app: &mut Tern, pane: u64, page: NodeId) {
 		.map_or((false, false), |v| (v.conflicts().is_some(), v.raw_conflicts()));
 	let ui = &mut app.ui;
 	if merging || raw {
-		Row::new(if raw { stencil_i18n::tr!("files_carly.file_sheets.resolve_conflicts") } else { stencil_i18n::tr!("files_carly.file_sheets.edit_raw") })
-			.icon(Icon::Code)
-			.key("file-raw")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				let Tern { ui, stage, .. } = app;
-				if let Some(view) = stage.file_mut(pane) {
-					view.set_raw_conflicts(ui, !raw);
-				}
-				app.render();
-			})
-			.mount(ui, view);
+		Row::new(if raw {
+			stencil_i18n::tr!("files_carly.file_sheets.resolve_conflicts")
+		} else {
+			stencil_i18n::tr!("files_carly.file_sheets.edit_raw")
+		})
+		.icon(Icon::Code)
+		.key("file-raw")
+		.on_click(move |app| {
+			phone_sheet::close(app);
+			let Tern { ui, stage, .. } = app;
+			if let Some(view) = stage.file_mut(pane) {
+				view.set_raw_conflicts(ui, !raw);
+			}
+			app.render();
+		})
+		.mount(ui, view);
 	}
 	let (label, action) = if mode == Mode::Hex {
 		(stencil_i18n::tr!("files_carly.file_sheets.view_as_text"), FileAction::ViewAsText)
@@ -247,28 +252,40 @@ fn copy_page(app: &mut Tern, pane: u64) {
 		.to_string_lossy()
 		.into_owned();
 	let abs = file.path.to_string_lossy().into_owned();
-	phone_sheet::push(app, stencil_i18n::tr!("files_carly.file_sheets.copy_path"), move |app, page| {
-		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.copy_path"));
-		for (label, path) in [(stencil_i18n::tr!("files_carly.file_sheets.relative"), rel), (stencil_i18n::tr!("files_carly.file_sheets.absolute"), abs)] {
-			let copy = path.clone();
-			Row::new(label)
-				.value(path)
-				.tall()
-				.on_click(move |app| {
-					phone_sheet::close(app);
-					touch::haptic(app, Haptic::Success);
-					super::copy_text(app, &copy);
-				})
-				.mount(ui, group);
-		}
-	});
+	phone_sheet::push(
+		app,
+		stencil_i18n::tr!("files_carly.file_sheets.copy_path"),
+		move |app, page| {
+			let ui = &mut app.ui;
+			let group =
+				phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.copy_path"));
+			for (label, path) in [
+				(stencil_i18n::tr!("files_carly.file_sheets.relative"), rel),
+				(stencil_i18n::tr!("files_carly.file_sheets.absolute"), abs),
+			] {
+				let copy = path.clone();
+				Row::new(label)
+					.value(path)
+					.tall()
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						touch::haptic(app, Haptic::Success);
+						super::copy_text(app, &copy);
+					})
+					.mount(ui, group);
+			}
+		},
+	);
 }
 
 /// Line endings' (`eol`) or Encoding's page: the choices, the current one
 /// checked.
 fn entries_page(app: &mut Tern, pane: u64, eol: bool) {
-	let title = if eol { stencil_i18n::tr!("files_carly.file_sheets.line_endings") } else { stencil_i18n::tr!("files_carly.file_sheets.encoding") };
+	let title = if eol {
+		stencil_i18n::tr!("files_carly.file_sheets.line_endings")
+	} else {
+		stencil_i18n::tr!("files_carly.file_sheets.encoding")
+	};
 	let stored = app
 		.files
 		.doc_of_block(pane)
@@ -302,26 +319,37 @@ fn entries_page(app: &mut Tern, pane: u64, eol: bool) {
 /// Auto-save's page: Off, after a second, on leaving the file.
 fn auto_save_page(app: &mut Tern) {
 	let now = app.session.settings.files.auto_save;
-	phone_sheet::push(app, stencil_i18n::tr!("files_carly.file_sheets.auto_save"), move |app, page| {
-		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.auto_save"));
-		for (label, value) in [
-			(stencil_i18n::tr!("files_carly.file_sheets.off"), AutoSave::Off),
-			(stencil_i18n::tr!("files_carly.file_sheets.a_second_after_typing_stops"), AutoSave::AfterDelay(AUTO_SAVE_MS)),
-			(stencil_i18n::tr!("files_carly.file_sheets.on_leaving_the_file"), AutoSave::OnFocusChange),
-		] {
-			let mut row = Row::new(label).on_click(move |app| {
-				touch::haptic(app, Haptic::Selection);
-				app.session.settings.files.auto_save = value;
-				phone_sheet::pop(app);
-				app.render();
-			});
-			if now == value {
-				row = row.value("✓");
+	phone_sheet::push(
+		app,
+		stencil_i18n::tr!("files_carly.file_sheets.auto_save"),
+		move |app, page| {
+			let ui = &mut app.ui;
+			let group =
+				phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_sheets.auto_save"));
+			for (label, value) in [
+				(stencil_i18n::tr!("files_carly.file_sheets.off"), AutoSave::Off),
+				(
+					stencil_i18n::tr!("files_carly.file_sheets.a_second_after_typing_stops"),
+					AutoSave::AfterDelay(AUTO_SAVE_MS),
+				),
+				(
+					stencil_i18n::tr!("files_carly.file_sheets.on_leaving_the_file"),
+					AutoSave::OnFocusChange,
+				),
+			] {
+				let mut row = Row::new(label).on_click(move |app| {
+					touch::haptic(app, Haptic::Selection);
+					app.session.settings.files.auto_save = value;
+					phone_sheet::pop(app);
+					app.render();
+				});
+				if now == value {
+					row = row.value("✓");
+				}
+				row.mount(ui, group);
 			}
-			row.mount(ui, group);
-		}
-	});
+		},
+	);
 }
 
 /// Reverts file block `id` to the saved file (one undoable edit) and offers
@@ -339,7 +367,11 @@ pub fn revert(app: &mut Tern, id: u64) {
 		.map_or_default(|b| b.name().to_owned());
 	touch::haptic(app, Haptic::Warning);
 	super::action(app, id, FileAction::Revert);
-	let text = stencil_i18n::tr!("files_carly.file_sheets.reverted_edits_in_name", edits = edits_text(n), name = stencil_i18n::Arg::display(&name));
+	let text = stencil_i18n::tr!(
+		"files_carly.file_sheets.reverted_edits_in_name",
+		edits = edits_text(n),
+		name = stencil_i18n::Arg::display(&name)
+	);
 	phone_sheet::undo_toast(app, &text, move |app| {
 		stencil_editor::file::undo(app, id, false);
 		app.render();
@@ -366,13 +398,17 @@ pub fn ask_leave(app: &mut Tern, id: u64) {
 	};
 	touch::haptic(app, Haptic::Warning);
 	let spec = Spec::new(title)
-		.sub(stencil_i18n::tr!("files_carly.file_sheets.name_auto_save_is_off", name = stencil_i18n::Arg::display(&name)))
+		.sub(stencil_i18n::tr!(
+			"files_carly.file_sheets.name_auto_save_is_off",
+			name = stencil_i18n::Arg::display(&name)
+		))
 		.dismiss(Dismiss::Cancel)
 		.class("fp-leave")
 		.at(Detent::Medium);
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.file_sheets.leave"));
+		let group =
+			phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.file_sheets.leave"));
 		Row::new(stencil_i18n::tr!("files_carly.file_sheets.save_and_go_back"))
 			.icon(Icon::Save)
 			.key("leave-save")
@@ -438,7 +474,12 @@ pub fn jump(app: &mut Tern, pane: u64) {
 	let sub = if hex {
 		name
 	} else {
-		stencil_i18n::tr!("files_carly.file_sheets.name_line_line_of_lines", name = stencil_i18n::Arg::display(&name), line = line + 1, lines = lines)
+		stencil_i18n::tr!(
+			"files_carly.file_sheets.name_line_line_of_lines",
+			name = stencil_i18n::Arg::display(&name),
+			line = line + 1,
+			lines = lines
+		)
 	};
 	let spec = Spec::new(stencil_i18n::tr!("files_carly.file_sheets.jump"))
 		.sub(sub)
@@ -475,7 +516,11 @@ pub fn jump(app: &mut Tern, pane: u64) {
 		let mut rows = Vec::new();
 		if !symbols.is_empty() {
 			phone_sheet::section(ui, parts.page, &format!("Outline {}", symbols.len()));
-			let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.file_sheets.outline"));
+			let group = phone_sheet::group(
+				ui,
+				parts.page,
+				&stencil_i18n::tr!("files_carly.file_sheets.outline"),
+			);
 			for (i, s) in symbols.iter().enumerate() {
 				let at = s.line;
 				let row = ui!(ui, group =>

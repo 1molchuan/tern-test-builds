@@ -22,9 +22,9 @@
 //!
 //! Styles: `styles/skins/cwd.css`.
 
-use stencil_i18n::tr;
 use std::path::Path;
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 
 use super::{Cx, Face, StyleDef};

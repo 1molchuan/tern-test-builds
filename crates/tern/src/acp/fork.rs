@@ -363,22 +363,26 @@ mod unix {
 	pub(super) fn fork(socket: &Path, block: u64, token: Option<&str>) -> Result<(), String> {
 		let _span = tracing::debug_span!("acp_fork", block).entered();
 		let deadline = Instant::now() + CONNECT_TIMEOUT;
-		let mut stream =
-			UnixStream::connect(socket).map_err(|error| stencil_i18n::tr!(
+		let mut stream = UnixStream::connect(socket).map_err(|error| {
+			stencil_i18n::tr!(
 				"cli.acp_fork.can_t_reach_tern",
 				error = stencil_i18n::Arg::display(&error),
-			))?;
+			)
+		})?;
 		stream
 			.set_write_timeout(Some(CONNECT_TIMEOUT))
-			.map_err(|error| stencil_i18n::tr!(
-				"cli.acp_fork.can_t_reach_tern",
-				error = stencil_i18n::Arg::display(&error),
-			))?;
-		send(&mut stream, &json!({ "hello": {} }))
-			.map_err(|error| stencil_i18n::tr!(
+			.map_err(|error| {
+				stencil_i18n::tr!(
+					"cli.acp_fork.can_t_reach_tern",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			})?;
+		send(&mut stream, &json!({ "hello": {} })).map_err(|error| {
+			stencil_i18n::tr!(
 				"cli.acp_fork.can_t_reach_tern_2",
 				value_1 = stencil_i18n::Arg::display(&(describe(&error))),
-			))?;
+			)
+		})?;
 		let ops = loop {
 			let reply = receive(&mut stream, deadline).map_err(|error| match error.kind() {
 				// A daemon from before the JSON protocol hangs up on the hello.
@@ -402,18 +406,20 @@ mod unix {
 		if let Some(token) = token {
 			op["handoff"] = token.into();
 		}
-		send(&mut stream, &json!({ "id": 1, "fork": op }))
-			.map_err(|error| stencil_i18n::tr!(
+		send(&mut stream, &json!({ "id": 1, "fork": op })).map_err(|error| {
+			stencil_i18n::tr!(
 				"cli.acp_fork.can_t_reach_tern_2",
 				value_1 = stencil_i18n::Arg::display(&(describe(&error))),
-			))?;
+			)
+		})?;
 		let deadline = Instant::now() + ANSWER_TIMEOUT;
 		loop {
-			let reply = receive(&mut stream, deadline)
-				.map_err(|error| stencil_i18n::tr!(
+			let reply = receive(&mut stream, deadline).map_err(|error| {
+				stencil_i18n::tr!(
 					"cli.acp_fork.tern_didn_t_answer_the_fork",
 					value_1 = stencil_i18n::Arg::display(&(describe(&error))),
-				))?;
+				)
+			})?;
 			let Some(answer) = reply
 				.get("fork")
 				.filter(|_| reply.get("id").and_then(Value::as_u64) == Some(1))
@@ -459,7 +465,10 @@ mod unix {
 		let value: Value = serde_json::from_slice(&payload)
 			.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 		if !value.is_object() {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("cli.acp_fork.not_a_json_object").into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				stencil_i18n::tr!("cli.acp_fork.not_a_json_object").into_owned(),
+			));
 		}
 		Ok(value)
 	}

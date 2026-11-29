@@ -47,7 +47,9 @@ impl Location {
 		match self {
 			Self::Remember => stencil_i18n::tr!("core.settings_location_label.remember_last_location"),
 			Self::Always => stencil_i18n::tr!("core.settings_location_label.always_use_this_location"),
-			Self::Session => stencil_i18n::tr!("core.settings_location_label.remember_last_location_for_this_session"),
+			Self::Session => stencil_i18n::tr!(
+				"core.settings_location_label.remember_last_location_for_this_session"
+			),
 		}
 	}
 

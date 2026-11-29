@@ -196,7 +196,11 @@ pub(super) fn status(
 	let tier = doc.text.as_ref().map(|t| t.borrow().meta.tier());
 	let large = tier.and_then(|t| t.reason()).map(Cow::into_owned);
 	let read_only = doc.read_only.clone().or_else(|| {
-		if tier.is_some_and(|t| !t.editable()) { large.clone() } else { None }
+		if tier.is_some_and(|t| !t.editable()) {
+			large.clone()
+		} else {
+			None
+		}
 	});
 	let fallback = doc.text.as_ref().and_then(|t| {
 		let t = t.borrow();

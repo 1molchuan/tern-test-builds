@@ -115,10 +115,12 @@ fn sample(job: &Job, perf: &Path, data: &Path) -> Result<Duration, Error> {
 		}
 	};
 	let stderr = collect(stderr);
-	let status = status.map_err(|err| Error::Failed(stencil_i18n::tr!(
-		"cli.profiling_linux.perf_record",
-		err = stencil_i18n::Arg::display(&err),
-	)))?;
+	let status = status.map_err(|err| {
+		Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_linux.perf_record",
+			err = stencil_i18n::Arg::display(&err),
+		))
+	})?;
 	let finished = status.success() || (interrupted && status.signal() == Some(libc::SIGINT));
 	if !finished {
 		return Err(failure(&stderr, status));
@@ -154,14 +156,18 @@ fn script(perf: &Path, data: &Path, folder: &mut Folder) -> Result<(), Error> {
 	}
 	let status = child.wait();
 	let stderr = collect(stderr);
-	let samples = read.map_err(|err| Error::Failed(stencil_i18n::tr!(
-		"cli.profiling_linux.cannot_read_perf_script",
-		err = stencil_i18n::Arg::display(&err),
-	)))?;
-	let status = status.map_err(|err| Error::Failed(stencil_i18n::tr!(
-		"cli.profiling_linux.perf_script",
-		err = stencil_i18n::Arg::display(&err),
-	)))?;
+	let samples = read.map_err(|err| {
+		Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_linux.cannot_read_perf_script",
+			err = stencil_i18n::Arg::display(&err),
+		))
+	})?;
+	let status = status.map_err(|err| {
+		Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_linux.perf_script",
+			err = stencil_i18n::Arg::display(&err),
+		))
+	})?;
 	if !status.success() {
 		if samples == 0 {
 			return Err(failure(&stderr, status));

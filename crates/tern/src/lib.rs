@@ -184,10 +184,12 @@ pub fn short_commit(commit: &str) -> &str {
 /// baked commit ([`commit`]).
 pub fn this_build() -> String {
 	commit().map_or_else(
-		|| stencil_i18n::tr!(
-			"cli.lib.development_build",
-			VERSION = stencil_i18n::Arg::display(&VERSION),
-		),
+		|| {
+			stencil_i18n::tr!(
+				"cli.lib.development_build",
+				VERSION = stencil_i18n::Arg::display(&VERSION),
+			)
+		},
 		|commit| format!("{VERSION} ({})", short_commit(commit)),
 	)
 }

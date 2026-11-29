@@ -45,7 +45,9 @@ impl Placement {
 		};
 		let ratio = opts.get::<Option<f64>>("ratio")?;
 		if ratio.is_some_and(|r| r.is_nan() || r <= 0.0 || r >= 1.0) {
-			return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.ratio_must_be_between_and").into_owned()));
+			return Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_layout_ext.ratio_must_be_between_and").into_owned(),
+			));
 		}
 		Ok(Self {
 			target: opts.get::<Option<i64>>("target")?.map(app_id),
@@ -68,9 +70,12 @@ impl Placement {
 		}
 		let target = match self.target {
 			Some(target) => target,
-			None => session
-				.focus_id()
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.no_focused_pane_to_open_beside").into_owned()))?,
+			None => session.focus_id().ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.no_focused_pane_to_open_beside")
+						.into_owned(),
+				)
+			})?,
 		};
 		if session.tab_of(target).is_none() {
 			return Err(mlua::Error::runtime(stencil_i18n::tr!(
@@ -82,7 +87,8 @@ impl Placement {
 			Where::Over(_) if self.side.is_none() => Ok(Where::Over(target)),
 			Where::Tab | Where::Below | Where::Pip | Where::Over(_) | Where::Glimpse => {
 				Err(mlua::Error::runtime(
-					stencil_i18n::tr!("cli.plugins_cx_layout_ext.target_and_dir_open_a_split_beside").into_owned(),
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.target_and_dir_open_a_split_beside")
+						.into_owned(),
 				))
 			},
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) | Where::Split(..) => {
@@ -170,7 +176,10 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			Ok((
 				tab,
 				(!ok).then(|| {
-					stencil_i18n::tr!("cli.plugins_cx_layout_ext.unknown_block_session_sole_block_already_there").into_owned()
+					stencil_i18n::tr!(
+						"cli.plugins_cx_layout_ext.unknown_block_session_sole_block_already_there"
+					)
+					.into_owned()
 				}),
 			))
 		},
@@ -475,19 +484,28 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 	let session = table
 		.get::<Option<Value>>("session")?
 		.map(|v| match v {
-			Value::String(name) => s
-				.find_space(&name.to_str()?)
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.unknown_session").into_owned())),
+			Value::String(name) => s.find_space(&name.to_str()?).ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.unknown_session").into_owned(),
+				)
+			}),
 			Value::Integer(id) => Ok(app_id(id)),
 			Value::Number(id) => Ok(app_id(id as i64)),
-			_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.session_must_be_an_id_or_name").into_owned())),
+			_ => Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_layout_ext.session_must_be_an_id_or_name")
+					.into_owned(),
+			)),
 		})
 		.transpose()?;
 	let space = session.unwrap_or(s.space);
 	let rest = match table.get::<Option<String>>("rest")?.as_deref() {
 		None | Some("keep") => Rest::Keep,
 		Some("last") => Rest::Last,
-		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.rest_must_be_keep_or_last").into_owned())),
+		_ => {
+			return Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_layout_ext.rest_must_be_keep_or_last").into_owned(),
+			));
+		},
 	};
 	let mut tabs = Vec::new();
 	for group in table.get::<Table>("tabs")?.sequence_values::<Table>() {
@@ -502,7 +520,9 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 				},
 				Value::Integer(id) => Ok(app_id(id)),
 				Value::Number(id) => Ok(app_id(id as i64)),
-				_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.tab_must_be_an_id_or_tab").into_owned())),
+				_ => Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.tab_must_be_an_id_or_tab").into_owned(),
+				)),
 			})
 			.transpose()?;
 		let mut blocks = Vec::new();
@@ -514,7 +534,14 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 					let name = name.to_str()?;
 					resolve_spec(s, &name).ok_or_else(|| mlua::Error::runtime(s.no_block(&name)))?
 				},
-				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.blocks_must_contain_ids_or_block_specs").into_owned())),
+				_ => {
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!(
+							"cli.plugins_cx_layout_ext.blocks_must_contain_ids_or_block_specs"
+						)
+						.into_owned(),
+					));
+				},
 			});
 		}
 		let split = group
@@ -743,9 +770,9 @@ mod tests {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id:   String::from("test"),
+				id: String::from("test"),
 				name: String::from("Test"),
-				dir:  dir.0.clone(),
+				dir: dir.0.clone(),
 				..Owner::default()
 			},
 			data:    dir.0.join("data"),
@@ -782,7 +809,8 @@ mod tests {
 			]),
 			(Locale::parse("ja").unwrap(), [
 				"ピクチャ・イン・ピクチャには、同じホスト上に別のタイル表示のブロックが必要です",
-				"ブロックがフローティング表示されていないか、移動先が同じタブの末端ブロックではありません",
+				"ブロックがフローティング表示されていないか、\
+				 移動先が同じタブの末端ブロックではありません",
 			]),
 		] {
 			with_locale(locale, || {

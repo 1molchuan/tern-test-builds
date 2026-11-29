@@ -15,7 +15,10 @@ use crate::{view::widgets::face, widgets::Style};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] =
-	&[StyleDef { word: "text", label: "widgets.skins_version.version" }, StyleDef { word: "build", label: "widgets.skins_version.build" }];
+	&[StyleDef { word: "text", label: "widgets.skins_version.version" }, StyleDef {
+		word:  "build",
+		label: "widgets.skins_version.build",
+	}];
 
 /// What it shows in style `style` (a word of [`STYLES`]).
 pub fn face(cx: &Cx<'_>, style: &str) -> Face {

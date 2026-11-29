@@ -149,18 +149,22 @@ pub(super) fn use_disk(app: &mut Tern, id: u64) {
 	let Some(mine) = mine else {
 		return;
 	};
-	phone_sheet::undo_toast(app, &stencil_i18n::tr!("files_carly.file_disk.using_the_disk_version"), move |app| {
-		let Some(len) = app
-			.files
-			.doc_of_block(id)
-			.and_then(|d| d.text.as_ref())
-			.map(|t| t.borrow().text.len())
-		else {
-			return;
-		};
-		let changes = ChangeSet::replace(len, 0..len, Arc::clone(&mine));
-		stencil_editor::apply_edit(app, id, changes, EditKind::Other);
-	});
+	phone_sheet::undo_toast(
+		app,
+		&stencil_i18n::tr!("files_carly.file_disk.using_the_disk_version"),
+		move |app| {
+			let Some(len) = app
+				.files
+				.doc_of_block(id)
+				.and_then(|d| d.text.as_ref())
+				.map(|t| t.borrow().text.len())
+			else {
+				return;
+			};
+			let changes = ChangeSet::replace(len, 0..len, Arc::clone(&mine));
+			stencil_editor::apply_edit(app, id, changes, EditKind::Other);
+		},
+	);
 }
 
 /// `✓ Stage Resolved`: saves block `id`'s text when it has unsaved
@@ -195,24 +199,37 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 		touch::haptic(app, Haptic::Error);
 		app.session.out.toast(Toast {
 			level: ToastLevel::Error,
-			text:  stencil_i18n::tr!("files_carly.file_disk.couldn_t_stage_name", name = stencil_i18n::Arg::display(&name)),
+			text:  stencil_i18n::tr!(
+				"files_carly.file_disk.couldn_t_stage_name",
+				name = stencil_i18n::Arg::display(&name)
+			),
 			sub:   why,
 			pane:  Some(id),
 		});
 	};
 	if !crate::session::hosts::on_this_machine(file.host) {
-		fail(app, stencil_i18n::tr!("files_carly.file_disk.stage_it_from_changes_on_its_host").into_owned());
+		fail(
+			app,
+			stencil_i18n::tr!("files_carly.file_disk.stage_it_from_changes_on_its_host").into_owned(),
+		);
 		return;
 	}
 	let Some(root) = crate::gitinfo::root_of(&file.path) else {
-		fail(app, stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_a_git_repository").into_owned());
+		fail(
+			app,
+			stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_a_git_repository").into_owned(),
+		);
 		return;
 	};
 	// Spelled as the repositories resolve roots (symlinks followed).
 	let root = dunce::canonicalize(&root).unwrap_or(root);
 	let path = dunce::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
 	let Ok(rel) = path.strip_prefix(&root) else {
-		fail(app, stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_its_repository_s_worktree").into_owned());
+		fail(
+			app,
+			stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_its_repository_s_worktree")
+				.into_owned(),
+		);
 		return;
 	};
 	let rel = rel.to_string_lossy().replace('\\', "/");
@@ -220,7 +237,13 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 	let root = match app.session.repos.open(&place) {
 		Opening::Open(root) => root,
 		Opening::Finding => {
-			fail(app, stencil_i18n::tr!("files_carly.file_disk.its_repository_is_still_being_opened_try_again").into_owned());
+			fail(
+				app,
+				stencil_i18n::tr!(
+					"files_carly.file_disk.its_repository_is_still_being_opened_try_again"
+				)
+				.into_owned(),
+			);
 			return;
 		},
 		Opening::Failed(why) => {
@@ -238,7 +261,10 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 	touch::haptic(app, Haptic::Success);
 	app.session.out.toast(Toast {
 		level: ToastLevel::Success,
-		text:  stencil_i18n::tr!("files_carly.file_disk.name_resolved_staged", name = stencil_i18n::Arg::display(&name)),
+		text:  stencil_i18n::tr!(
+			"files_carly.file_disk.name_resolved_staged",
+			name = stencil_i18n::Arg::display(&name)
+		),
 		sub:   String::new(),
 		pane:  None,
 	});
@@ -266,7 +292,11 @@ pub fn subtitle(app: &Tern, id: u64) -> Option<String> {
 		n => stencil_i18n::tr!("files_carly.file_disk.n_conflicts", n = n),
 	};
 	Some(if resolved > 0 {
-		stencil_i18n::tr!("files_carly.file_disk.left_resolved_resolved", left = stencil_i18n::Arg::display(&left), resolved = resolved)
+		stencil_i18n::tr!(
+			"files_carly.file_disk.left_resolved_resolved",
+			left = stencil_i18n::Arg::display(&left),
+			resolved = resolved
+		)
 	} else {
 		left
 	})

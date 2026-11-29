@@ -178,9 +178,15 @@ fn announce(app: &mut Tern, release: &Release) {
 		ToastLevel::Info,
 		&stencil_i18n::tr!("core.update_view.update_ready"),
 		&if app.session.settings.auto_update {
-			stencil_i18n::tr!("core.update_view.tern_value1_installs_when_you_quit", value1 = stencil_i18n::Arg::display(&(release.label())))
+			stencil_i18n::tr!(
+				"core.update_view.tern_value1_installs_when_you_quit",
+				value1 = stencil_i18n::Arg::display(&(release.label()))
+			)
 		} else {
-			stencil_i18n::tr!("core.update_view.restart_to_install_tern_value1", value1 = stencil_i18n::Arg::display(&(release.label())))
+			stencil_i18n::tr!(
+				"core.update_view.restart_to_install_tern_value1",
+				value1 = stencil_i18n::Arg::display(&(release.label()))
+			)
 		},
 		&stencil_i18n::tr!("core.update_view.restart"),
 		"",
@@ -196,13 +202,21 @@ fn answer(app: &mut Tern) {
 			stencil_i18n::tr!("core.update_view.tern_can_t_check_for_updates"),
 			stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window").into_owned(),
 		),
-		Some(Status::Idle { .. }) => (ToastLevel::Info, stencil_i18n::tr!("core.update_view.tern_is_up_to_date"), crate::this_build()),
+		Some(Status::Idle { .. }) => (
+			ToastLevel::Info,
+			stencil_i18n::tr!("core.update_view.tern_is_up_to_date"),
+			crate::this_build(),
+		),
 		Some(Status::Waiting) => (
 			ToastLevel::Info,
 			stencil_i18n::tr!("core.update_view.an_update_is_on_its_way"),
 			stencil_i18n::tr!("core.update_view.tern_downloads_it_in_a_few_minutes").into_owned(),
 		),
-		Some(Status::Failed(message)) => (ToastLevel::Error, stencil_i18n::tr!("core.update_view.couldn_t_check_for_updates"), message),
+		Some(Status::Failed(message)) => (
+			ToastLevel::Error,
+			stencil_i18n::tr!("core.update_view.couldn_t_check_for_updates"),
+			message,
+		),
 		Some(Status::Unsupported(message)) => (ToastLevel::Info, stencil_i18n::tr!("core.update_view.updates_aren_t_available"), message),
 		Some(Status::Ready(release) | Status::Installed(release)) => {
 			announce(app, &release);
@@ -351,10 +365,12 @@ pub fn sync(app: &mut Tern) {
 	}
 	let shown = (applies(app), pending(app).map(Release::label));
 	if app.desktop.update.shown != shown {
-		let title = shown
-			.1
-			.as_ref()
-			.map_or_default(|l| stencil_i18n::tr!("core.update_view.tern_l_is_ready_restart_to_update", l = stencil_i18n::Arg::display(&l)));
+		let title = shown.1.as_ref().map_or_default(|l| {
+			stencil_i18n::tr!(
+				"core.update_view.tern_l_is_ready_restart_to_update",
+				l = stencil_i18n::Arg::display(&l)
+			)
+		});
 		for &pill in &app.desktop.update.pills {
 			app.ui.set_attr(pill, "title", title.clone());
 		}
@@ -403,11 +419,16 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 		Some(Status::Idle { checked }) => (
 			"ok",
 			Icon::Check,
-			stencil_i18n::tr!("core.update_view.up_to_date_checked_value1", value1 = stencil_i18n::Arg::display(&(stencil_time::ago(
-					i64::try_from(crate::account::now().saturating_sub(*checked)).unwrap_or(i64::MAX),
-					0,
-					stencil_time::Format::PROSE,
-				)))),
+			stencil_i18n::tr!(
+				"core.update_view.up_to_date_checked_value1",
+				value1 = stencil_i18n::Arg::display(
+					&(stencil_time::ago(
+						i64::try_from(crate::account::now().saturating_sub(*checked)).unwrap_or(i64::MAX),
+						0,
+						stencil_time::Format::PROSE,
+					))
+				)
+			),
 		),
 		Some(Status::Checking) => ("", Icon::Fetch, stencil_i18n::tr!("core.update_view.checking_for_updates").into_owned()),
 		Some(Status::Waiting) => {
@@ -415,15 +436,29 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 		},
 		Some(Status::Downloading { release, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
-				Some(percent) => stencil_i18n::tr!("core.update_view.downloading_value1_value2", value1 = stencil_i18n::Arg::display(&(release.label())), value2 = stencil_i18n::Arg::display(&(percent.min(100)))),
-				None => stencil_i18n::tr!("core.update_view.downloading_value1", value1 = stencil_i18n::Arg::display(&(release.label()))),
+				Some(percent) => stencil_i18n::tr!(
+					"core.update_view.downloading_value1_value2",
+					value1 = stencil_i18n::Arg::display(&(release.label())),
+					value2 = stencil_i18n::Arg::display(&(percent.min(100)))
+				),
+				None => stencil_i18n::tr!(
+					"core.update_view.downloading_value1",
+					value1 = stencil_i18n::Arg::display(&(release.label()))
+				),
 			};
 			("", Icon::Download, words)
 		},
 		Some(Status::Preparing { release, done, total }) => {
 			let words = match done.saturating_mul(100).checked_div(*total) {
-				Some(percent) => stencil_i18n::tr!("core.update_view.preparing_value1_value2", value1 = stencil_i18n::Arg::display(&(release.label())), value2 = stencil_i18n::Arg::display(&(percent.min(100)))),
-				None => stencil_i18n::tr!("core.update_view.preparing_value1", value1 = stencil_i18n::Arg::display(&(release.label()))),
+				Some(percent) => stencil_i18n::tr!(
+					"core.update_view.preparing_value1_value2",
+					value1 = stencil_i18n::Arg::display(&(release.label())),
+					value2 = stencil_i18n::Arg::display(&(percent.min(100)))
+				),
+				None => stencil_i18n::tr!(
+					"core.update_view.preparing_value1",
+					value1 = stencil_i18n::Arg::display(&(release.label()))
+				),
 			};
 			("", Icon::Download, words)
 		},
@@ -444,7 +479,10 @@ pub fn section(app: &mut Tern) {
 	let ctl = actions(
 		app,
 		sec,
-		&stencil_i18n::tr!("core.update_view.tern_value1", value1 = stencil_i18n::Arg::display(&(crate::this_build()))),
+		&stencil_i18n::tr!(
+			"core.update_view.tern_value1",
+			value1 = stencil_i18n::Arg::display(&(crate::this_build()))
+		),
 		&stencil_i18n::tr!("core.update_view.new_builds_come_from_build_stencil_so_restart_to"),
 	);
 	let ui = &mut app.ui;
@@ -521,7 +559,11 @@ fn sync_rows(app: &mut Tern) {
 		_ => (None, None),
 	};
 	if let Some(fraction) = progress {
-		let _ = Component::<Tern>::mount(stencil_kit::Meter::new(&stencil_i18n::tr!("core.update_view.download"), fraction), ui, line);
+		let _ = Component::<Tern>::mount(
+			stencil_kit::Meter::new(&stencil_i18n::tr!("core.update_view.download"), fraction),
+			ui,
+			line,
+		);
 	}
 	let is_busy = busy.is_some() && !restart;
 	let (icon, label) = if restart {

@@ -465,10 +465,10 @@ fn name(app: &Tern, placed: &Placed) -> String {
 			.usage
 			.as_ref()
 			.and_then(|r| r.provider(id))
-			.map_or_else(|| tr!("widgets.mod.usage_2", id = stencil_i18n::Arg::display(&id)), |p| tr!(
-				"widgets.mod.usage",
-				value = stencil_i18n::Arg::display(&p.name),
-			)),
+			.map_or_else(
+				|| tr!("widgets.mod.usage_2", id = stencil_i18n::Arg::display(&id)),
+				|p| tr!("widgets.mod.usage", value = stencil_i18n::Arg::display(&p.name),),
+			),
 		Some(Kind::Plugin { plugin, widget }) => crate::plugins::widgets(app)
 			.into_iter()
 			.find(|d| d.plugin == plugin && d.id == widget)
@@ -598,11 +598,11 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 					Some(Kind::Builtin(_) | Kind::Usage(_)) => crate::i18n::t(style.label),
 					_ => std::borrow::Cow::Borrowed(style.label),
 				})
-					.radio(style == current)
-					.on_highlight(move |app: &mut Tern, on| {
-						preview(app, key, on.then_some(style.word));
-					})
-					.on_click(move |app: &mut Tern| restyle(app, key, style)),
+				.radio(style == current)
+				.on_highlight(move |app: &mut Tern, on| {
+					preview(app, key, on.then_some(style.word));
+				})
+				.on_click(move |app: &mut Tern| restyle(app, key, style)),
 			);
 		}
 		items.push(MenuItem::separator());

@@ -19,8 +19,8 @@
 //! a fiftieth of it, with a rigid tap at either limit; the Reset zoom chip is
 //! its twin.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::project::{LineStyle, PointShape};
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, PointerButton, Ui, ui};
@@ -110,9 +110,15 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Phone {
 	let head = phone_query::head(ui, r.root, "Plot", "");
 	let first = ui.children(r.root).first().copied();
 	ui.insert_before(r.root, head.root, first);
-	phone_query::head_button(ui, head, Icon::More, &tr!("sqlite.plot_phone.plot_options"), move |app, ev| {
-		super::options_menu(app, id, ev);
-	});
+	phone_query::head_button(
+		ui,
+		head,
+		Icon::More,
+		&tr!("sqlite.plot_phone.plot_options"),
+		move |app, ev| {
+			super::options_menu(app, id, ev);
+		},
+	);
 	let pill = block_pill::mount(ui, r.root);
 	phone_query::pushable(ui, root);
 	Phone {
@@ -156,8 +162,16 @@ pub fn sync(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	plot.phone.shown = Some(key);
 	let (loaded, total) = plot.loaded;
 	let rows = match total {
-		Some(t) if t > loaded => tr!("sqlite.plot_phone.loaded_of_t_rows", loaded = stencil_i18n::Arg::display(&(loaded)), t = stencil_i18n::Arg::display(&(t))),
-		_ => tr!("sqlite.plot_phone.loaded_row_value", loaded = stencil_i18n::Arg::display(&(loaded)), value = stencil_i18n::Arg::display(&(if loaded == 1 { "" } else { "s" }))),
+		Some(t) if t > loaded => tr!(
+			"sqlite.plot_phone.loaded_of_t_rows",
+			loaded = stencil_i18n::Arg::display(&(loaded)),
+			t = stencil_i18n::Arg::display(&(t))
+		),
+		_ => tr!(
+			"sqlite.plot_phone.loaded_row_value",
+			loaded = stencil_i18n::Arg::display(&(loaded)),
+			value = stencil_i18n::Arg::display(&(if loaded == 1 { "" } else { "s" }))
+		),
 	};
 	ui.set_text(plot.phone.head.sub, &rows);
 	ui.toggle_class(plot.phone.root, "sideways", bars);

@@ -9,7 +9,6 @@
 //!   changed file, Unstaged | Staged with a filter; the open one is marked, a
 //!   tap opens another.
 
-use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc};
 
 use stencil_git::{
@@ -17,6 +16,7 @@ use stencil_git::{
 	ops::Op,
 	repo::OpenMode,
 };
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ui};
 
@@ -86,7 +86,11 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			ui,
 			group,
 			&tr!("git.diff_sheets.show"),
-			&[("diff", tr!("git.diff_sheets.diff")), ("file", tr!("git.diff_sheets.whole_file")), ("history", tr!("git.diff_sheets.history"))],
+			&[
+				("diff", tr!("git.diff_sheets.diff")),
+				("file", tr!("git.diff_sheets.whole_file")),
+				("history", tr!("git.diff_sheets.history")),
+			],
 			shown,
 			move |app, v| {
 				let mode = match v {
@@ -106,7 +110,11 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			ui,
 			group,
 			&tr!("git.diff_sheets.whitespace"),
-			&[("exact", tr!("git.diff_sheets.exact")), ("space", tr!("git.diff_sheets.ignore_space")), ("format", tr!("git.diff_sheets.ignore_format"))],
+			&[
+				("exact", tr!("git.diff_sheets.exact")),
+				("space", tr!("git.diff_sheets.ignore_space")),
+				("format", tr!("git.diff_sheets.ignore_format")),
+			],
 			shown,
 			move |app, v| {
 				app.session.settings.git.diff_whitespace = match v {

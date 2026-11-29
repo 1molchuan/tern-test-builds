@@ -1420,7 +1420,8 @@ fn daemons_get_the_resolved_plugin_locale_on_attachment_and_on_changes() {
 		sent
 	};
 	let locales = |sent: &parking_lot::Mutex<Vec<Request>>| {
-		sent.lock()
+		sent
+			.lock()
 			.iter()
 			.filter_map(|request| match request {
 				Request::PluginLocale(locale) => Some(locale.clone()),

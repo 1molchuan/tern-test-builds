@@ -69,7 +69,6 @@
 //! [`Batch::repaint`]: stencil_canvas::editor::Batch::repaint
 
 use serde_json::{Value, json};
-use stencil_i18n::tr;
 use stencil_canvas::{
 	camera::{Camera, Frame},
 	doc::Doc,
@@ -84,6 +83,7 @@ use stencil_canvas::{
 };
 use stencil_color::{Rgba, Rgba8};
 use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_i18n::tr;
 use stencil_image::Bitmap;
 use stencil_kit::{IconButton, Popover, PopoverDismiss, PopoverFocus, PopoverHandle, ToastLevel};
 use stencil_math::{DVec2, Vec2};
@@ -308,11 +308,10 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 	} else {
 		tr!("stage.annotate.annotate", name = AsRef::<str>::as_ref(&name))
 	};
-	let done_title =
-		tr!(
-			"stage.annotate.attach_the_annotated_image",
-			shortcut = super::keymap::chord_label("cmd+enter"),
-		);
+	let done_title = tr!(
+		"stage.annotate.attach_the_annotated_image",
+		shortcut = super::keymap::chord_label("cmd+enter"),
+	);
 	let r = ui!(ui, layer.root =>
 		<div class="tn-an" role="dialog" aria-label={title} data-theme="dark" tabindex="-1"
 			on:keydown={key}>
@@ -995,7 +994,12 @@ fn redact(app: &mut Tern, area: DRect) {
 	});
 	if let Some(Err(error)) = done {
 		tracing::warn!(%error, "the picture was not redacted");
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.annotate.can_t_redact_the_picture"), &error);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("stage.annotate.can_t_redact_the_picture"),
+			&error,
+		);
 	}
 }
 
@@ -1130,7 +1134,8 @@ pub fn escape(app: &mut Tern) -> bool {
 	let drawn = shown.view.editor().history().can_undo();
 	if drawn && !shown.discard {
 		shown.discard = true;
-		app.ui.set_text(shown.cancel, &tr!("stage.annotate.discard"));
+		app.ui
+			.set_text(shown.cancel, &tr!("stage.annotate.discard"));
 		app.ui.add_class(shown.cancel, "armed");
 		return true;
 	}

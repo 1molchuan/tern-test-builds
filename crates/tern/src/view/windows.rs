@@ -518,7 +518,12 @@ fn accelerator(app: &mut Tern, spelled: &str) -> Option<Accelerator> {
 	});
 	parsed
 		.inspect_err(|why| {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.windows.no_global_hotkey"), why);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.windows.no_global_hotkey"),
+				why,
+			);
 		})
 		.ok()
 }
@@ -753,7 +758,12 @@ pub fn move_to(app: &mut Tern, moving: Moving, to: Target) {
 				tr!("stage.windows.only_a_tab_of_terminals_running_on")
 			},
 		};
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.windows.couldn_t_move_it"), &what);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("stage.windows.couldn_t_move_it"),
+			&what,
+		);
 		return;
 	};
 	match (to, wake) {
@@ -1003,7 +1013,12 @@ fn refuse(app: &mut Tern) {
 	} else {
 		tr!("stage.windows.a_window_s_sessions_need_this_machine")
 	};
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.windows.couldn_t_open_a_new_window"), &why);
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("stage.windows.couldn_t_open_a_new_window"),
+		&why,
+	);
 }
 
 /// The lowest window key from 2 up that `taken` lacks.

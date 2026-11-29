@@ -643,7 +643,11 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		let group_view = NavGroup::<Tern>::default()
 			.key(if group.current { "sp-cur" } else { "sp" })
 			.label(&group.name)
-			.action((Icon::Plus, &stencil_i18n::tr!("core.vtabs.new_tab"), &stencil_i18n::tr!("core.vtabs.new_tab_in_this_session")))
+			.action((
+				Icon::Plus,
+				&stencil_i18n::tr!("core.vtabs.new_tab"),
+				&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
+			))
 			.on_action(move |app: &mut Tern| {
 				app.session.switch_space(space);
 				app.session.new_tab();
@@ -741,7 +745,8 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		mount_head(ui, list, head);
 	}
 	if shown.groups.is_empty() {
-		let text = stencil_i18n::tr!("core.vtabs.no_tabs_match_value1", value1 = shown.query.as_str());
+		let text =
+			stencil_i18n::tr!("core.vtabs.no_tabs_match_value1", value1 = shown.query.as_str());
 		ui!(ui, list => <div class="tn-vt-none">{text}</div>);
 	}
 	// One Tab stop: the active row (else the first item); ↑↓ move inside.
@@ -927,7 +932,11 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 		HostState::Verify(_) => ("tn-vt-host", stencil_i18n::tr!("core.vtabs.verify_its_key").into_owned()),
 		HostState::Failed(_) => ("tn-vt-host failed", stencil_i18n::tr!("core.vtabs.disconnected").into_owned()),
 	};
-	let title = stencil_i18n::tr!("core.vtabs.value1_value2_host_details", value1 = head.name.as_str(), value2 = stencil_i18n::Arg::display(&(head.state.describe())));
+	let title = stencil_i18n::tr!(
+		"core.vtabs.value1_value2_host_details",
+		value1 = head.name.as_str(),
+		value2 = stencil_i18n::Arg::display(&(head.state.describe()))
+	);
 	let r = ui!(ui, list =>
 		<div class="tn-vt-host">
 			<button class="tn-vt-host-name" title={title} aria-label={stencil_i18n::tr!("core.vtabs.host_value1", value1 = head.name.as_str())} aria-haspopup="dialog"

@@ -7,11 +7,11 @@
 //! A tap on a row pushes its row page; a tap on a header steps its sort
 //! (↑ ↓ off); a long press on a header lifts the column menu.
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	ObjectId,
 	query::{Direction, OrderBy},
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, grid::Pos};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui, css::Length, ui};
@@ -173,7 +173,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 	let filtered = !tab.settings.filters.is_empty() || !tab.settings.global_filters.is_empty();
 	let sub = match (shown, total) {
 		(Some(n), Some(t)) if filtered && t as usize != n => {
-			tr!("sqlite.phone_table.value_1_of_value_2_rows", value_1 = stencil_i18n::Arg::display(&(browse::thousands(n))), value_2 = stencil_i18n::Arg::display(&(browse::thousands(t as usize))))
+			tr!(
+				"sqlite.phone_table.value_1_of_value_2_rows",
+				value_1 = stencil_i18n::Arg::display(&(browse::thousands(n))),
+				value_2 = stencil_i18n::Arg::display(&(browse::thousands(t as usize)))
+			)
 		},
 		(Some(n), _) => format!("{} rows", browse::thousands(n)),
 		(None, _) => tr!("sqlite.phone_table.counting_rows").into_owned(),

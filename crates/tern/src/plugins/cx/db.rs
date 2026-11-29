@@ -78,7 +78,11 @@ fn database(lua: &Lua, id: u64) -> mlua::Result<Rc<Database>> {
 		.open
 		.get(&id)
 		.cloned()
-		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_db.db_unknown_connection_in_this_vm").into_owned()))
+		.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_db.db_unknown_connection_in_this_vm").into_owned(),
+			)
+		})
 }
 
 impl UserData for DbCx<'_> {
@@ -108,7 +112,9 @@ impl UserData for DbCx<'_> {
 			let id = {
 				let mut connections = dbs.0.borrow_mut();
 				if connections.next >= (1_u64 << 53) - 1 {
-					return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_db.db_connection_ids_exhausted").into_owned()));
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_db.db_connection_ids_exhausted").into_owned(),
+					));
 				}
 				connections.next += 1;
 				connections.next
@@ -151,7 +157,10 @@ impl UserData for DbCx<'_> {
 						Ok(json!(id))
 					},
 					Reply::Opened(Err(error)) => Err(error),
-					_ => Err(stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else").into_owned()),
+					_ => Err(
+						stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else")
+							.into_owned(),
+					),
 				})
 			})
 		});
@@ -180,7 +189,10 @@ impl UserData for DbCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			hold(lua, &mut app, db, Op::Value { sql }, move |reply| {
 				let Reply::Value(value) = reply else {
-					return Err(stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else").into_owned());
+					return Err(
+						stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else")
+							.into_owned(),
+					);
 				};
 				let value = value?;
 				if value.is_null() {
@@ -214,7 +226,10 @@ impl UserData for DbCx<'_> {
 			let mut app = borrow(&cx.app)?;
 			hold(lua, &mut app, db, op, |reply| match reply {
 				Reply::Landed(landed) => landed.result.map(|_| Json::Null),
-				_ => Err(stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else").into_owned()),
+				_ => Err(
+					stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else")
+						.into_owned(),
+				),
 			})
 		});
 	}
@@ -237,7 +252,9 @@ fn hold(
 fn rows(reply: Reply) -> Result<Rows, String> {
 	match reply {
 		Reply::Rows(rows) => rows,
-		_ => Err(stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else").into_owned()),
+		_ => Err(
+			stencil_i18n::tr!("cli.plugins_cx_db.db_the_engine_answered_something_else").into_owned(),
+		),
 	}
 }
 
@@ -339,9 +356,9 @@ mod tests {
 		Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id:   String::from("test"),
+				id: String::from("test"),
 				name: String::from("Test"),
-				dir:  dir.to_path_buf(),
+				dir: dir.to_path_buf(),
 				..Owner::default()
 			},
 			data:    dir.join("data"),
@@ -374,13 +391,15 @@ mod tests {
 			),
 		)
 		.expect("writes");
-		let Value::Table(rows) =
-			call(&vm, &mut app, &stencil_i18n::tr!(
+		let Value::Table(rows) = call(
+			&vm,
+			&mut app,
+			&stencil_i18n::tr!(
 				"cli.plugins_cx_db.return_cx_db_query_select_a_from",
 				id = stencil_i18n::Arg::display(&id),
-			))
-				.expect("queries")
-		else {
+			),
+		)
+		.expect("queries") else {
 			panic!("a result table");
 		};
 		let first: mlua::Table = rows

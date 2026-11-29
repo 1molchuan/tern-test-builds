@@ -398,10 +398,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	let mut ca = None;
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
-		let mut value = || it.next().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.remote_serve.needs_value",
-			arg = stencil_i18n::Arg::display(&arg),
-		));
+		let mut value = || {
+			it.next().ok_or_else(|| {
+				stencil_i18n::tr!(
+					"daemon.remote_serve.needs_value",
+					arg = stencil_i18n::Arg::display(&arg),
+				)
+			})
+		};
 		match arg.as_str() {
 			"--user" => out.user = true,
 			"--listen" => out.listen = Some(value()?.parse().map_err(|e| stencil_i18n::tr!(
@@ -423,10 +427,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
 				};
 			},
 			"--relay-ca" => ca = Some(relay_ca(Path::new(value()?))?),
-			other => return Err(stencil_i18n::tr!(
-				"daemon.remote_serve.unknown_argument",
-				other = stencil_i18n::Arg::display(&other),
-			)),
+			other => {
+				return Err(stencil_i18n::tr!(
+					"daemon.remote_serve.unknown_argument",
+					other = stencil_i18n::Arg::display(&other),
+				));
+			},
 		}
 	}
 	if let Some(ca) = ca {
@@ -474,10 +480,13 @@ fn relay_ca(path: &Path) -> Result<CertificateDer<'static>, String> {
 /// `--user` or not.
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_serve.host_key",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_serve.host_key",
+				message = stencil_i18n::Arg::display(&message),
+			)
+		);
 		ExitCode::FAILURE
 	};
 	let (user, flag) = match args {
@@ -510,11 +519,13 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	};
 	let key = match NodeKey::load_or_create(&dir, KeyFiles::TERN) {
 		Ok(key) => key,
-		Err(error) => return fail(&stencil_i18n::tr!(
-			"daemon.remote_serve.host_key_2",
-			dir = stencil_i18n::Arg::display(&dir.display()),
-			error = stencil_i18n::Arg::display(&error),
-		)),
+		Err(error) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.remote_serve.host_key_2",
+				dir = stencil_i18n::Arg::display(&dir.display()),
+				error = stencil_i18n::Arg::display(&error),
+			));
+		},
 	};
 	outln!(
 		"{}",
@@ -566,19 +577,25 @@ fn key_service(
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "remote server startup failed");
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_serve.serve",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_serve.serve",
+				message = stencil_i18n::Arg::display(&message),
+			)
+		);
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_serve.serve_2",
-				error = stencil_i18n::Arg::display(&error),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_serve.serve_2",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -600,18 +617,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let mut held = match control::claim() {
 		Ok(Some(held)) => held,
 		Ok(None) => return fail(&running_already(control::find())),
-		Err(error) => return fail(&stencil_i18n::tr!(
-			"daemon.remote_serve.service_s_control_pipe",
-			error = stencil_i18n::Arg::display(&error),
-		)),
+		Err(error) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.remote_serve.service_s_control_pipe",
+				error = stencil_i18n::Arg::display(&error),
+			));
+		},
 	};
 	let host = match NodeKey::load_or_create(&key_dir, KeyFiles::TERN) {
 		Ok(host) => host,
-		Err(error) => return fail(&stencil_i18n::tr!(
-			"daemon.remote_serve.host_key_3",
-			key_dir = stencil_i18n::Arg::display(&key_dir.display()),
-			error = stencil_i18n::Arg::display(&error),
-		)),
+		Err(error) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.remote_serve.host_key_3",
+				key_dir = stencil_i18n::Arg::display(&key_dir.display()),
+				error = stencil_i18n::Arg::display(&error),
+			));
+		},
 	};
 	// Found before any install renames this executable aside.
 	let takes = std::env::current_exe()
@@ -674,10 +695,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let asked = asked_to_stop(pipe);
 		let asked = match asked {
 			Ok(asked) => asked,
-			Err(error) => return Err(fail(&stencil_i18n::tr!(
-				"daemon.remote_serve.signals",
-				error = stencil_i18n::Arg::display(&error),
-			))),
+			Err(error) => {
+				return Err(fail(&stencil_i18n::tr!(
+					"daemon.remote_serve.signals",
+					error = stencil_i18n::Arg::display(&error),
+				)));
+			},
 		};
 		let bound = std::env::var_os(CHALLENGE_ONLY_ENV).is_none();
 		let config = match tls::server_config(&host, &profile::tls(IDLE, bound)) {
@@ -735,10 +758,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				Ok(endpoint) => Some(endpoint),
 				Err(error) => {
 					tracing::warn!(error = %error, "no iroh endpoint for older clients");
-					errln!("{}", stencil_i18n::tr!(
-						"daemon.remote_serve.serve_no_iroh_endpoint_older_clients",
-						error = stencil_i18n::Arg::display(&error),
-					));
+					errln!(
+						"{}",
+						stencil_i18n::tr!(
+							"daemon.remote_serve.serve_no_iroh_endpoint_older_clients",
+							error = stencil_i18n::Arg::display(&error),
+						)
+					);
 					None
 				},
 			}
@@ -750,25 +776,34 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			(Some(url), None) => format!("relay {url}"),
 			(None, _) => String::from("no relay"),
 		};
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_serve.serve_listening_host_key_endpoint_id",
-			local = stencil_i18n::Arg::display(&local),
-			fingerprint = stencil_i18n::Arg::display(&host.fingerprint()),
-			id = stencil_i18n::Arg::display(&id),
-			via = stencil_i18n::Arg::display(&via),
-		));
-		if let Some(url) = &relay_url {
-			errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_serve.serve_clients_connect_udp_here_lan",
-				port = stencil_i18n::Arg::display(&port),
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_serve.serve_listening_host_key_endpoint_id",
+				local = stencil_i18n::Arg::display(&local),
+				fingerprint = stencil_i18n::Arg::display(&host.fingerprint()),
 				id = stencil_i18n::Arg::display(&id),
-				url = stencil_i18n::Arg::display(&url),
-			));
+				via = stencil_i18n::Arg::display(&via),
+			)
+		);
+		if let Some(url) = &relay_url {
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_serve.serve_clients_connect_udp_here_lan",
+					port = stencil_i18n::Arg::display(&port),
+					id = stencil_i18n::Arg::display(&id),
+					url = stencil_i18n::Arg::display(&url),
+				)
+			);
 		} else {
-			errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_serve.serve_clients_need_udp_reachable_here",
-				port = stencil_i18n::Arg::display(&port),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_serve.serve_clients_need_udp_reachable_here",
+					port = stencil_i18n::Arg::display(&port),
+				)
+			);
 		}
 		tracing::info!(address = %local, "remote server started");
 		if let (Some(link), Some(url)) = (&link, relay_url) {
@@ -939,20 +974,26 @@ async fn watch_relay(link: RelayLink, url: url::Url) {
 	}
 	if link.is_up() {
 		tracing::info!(relay = %url, "relay link up");
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_serve.serve_relay_link_up",
-			url = stencil_i18n::Arg::display(&url),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_serve.serve_relay_link_up",
+				url = stencil_i18n::Arg::display(&url),
+			)
+		);
 	} else {
 		let error = link.last_error().unwrap_or(RelayError::Timeout(RELAY_UP));
 		let hint = relay::diag::hint_localized(&error);
 		tracing::warn!(relay = %url, error = %error, "relay link not up: {hint}");
-		errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_serve.serve_relay_clients_endpoint_id_reach",
-			url = stencil_i18n::Arg::display(&url),
-			error = stencil_i18n::Arg::display(&error),
-			hint = stencil_i18n::Arg::display(&hint),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_serve.serve_relay_clients_endpoint_id_reach",
+				url = stencil_i18n::Arg::display(&url),
+				error = stencil_i18n::Arg::display(&error),
+				hint = stencil_i18n::Arg::display(&hint),
+			)
+		);
 	}
 }
 
@@ -984,11 +1025,14 @@ fn log(peer: &PeerAddr, message: &str) {
 		.map(|c| if c.is_control() { '?' } else { c })
 		.collect();
 	tracing::info!(peer, "{message}");
-	errln!("{}", stencil_i18n::tr!(
-		"daemon.remote_serve.serve_3",
-		peer = stencil_i18n::Arg::display(&peer),
-		message = stencil_i18n::Arg::display(&message),
-	));
+	errln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_serve.serve_3",
+			peer = stencil_i18n::Arg::display(&peer),
+			message = stencil_i18n::Arg::display(&message),
+		)
+	);
 }
 
 /// What the service makes of one offered key: whether the user's

@@ -91,9 +91,12 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			d.mtime = meta.disk.map(|disk| disk.mtime);
 			let tier = stencil_code::limits::Tier::of(size);
 			d.read_only = if tier.editable() {
-				meta
-					.read_only
-					.then(|| stencil_i18n::tr!("files_carly.file_events.you_don_t_have_permission_to_change_this_file").into_owned())
+				meta.read_only.then(|| {
+					stencil_i18n::tr!(
+						"files_carly.file_events.you_don_t_have_permission_to_change_this_file"
+					)
+					.into_owned()
+				})
 			} else {
 				tier.reason().map(Cow::into_owned)
 			};
@@ -414,8 +417,17 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						let message = MessageBox {
 							kind:     MessageKind::Warning,
 							title:    Some(stencil_i18n::tr!("files_carly.file_events.save").into_owned()),
-							message:  stencil_i18n::tr!("files_carly.file_events.name_changed_on_disk_since_you_opened_it_overwrite", name = stencil_i18n::Arg::display(&name)),
-							detail:   Some(stencil_i18n::tr!("files_carly.file_events.compare_shows_the_disk_version_beside_yours").into_owned()),
+							message:  stencil_i18n::tr!(
+								"files_carly.file_events.\
+								 name_changed_on_disk_since_you_opened_it_overwrite",
+								name = stencil_i18n::Arg::display(&name)
+							),
+							detail:   Some(
+								stencil_i18n::tr!(
+									"files_carly.file_events.compare_shows_the_disk_version_beside_yours"
+								)
+								.into_owned(),
+							),
 							buttons:  vec![
 								stencil_i18n::tr!("files_carly.file_events.overwrite").into_owned(),
 								stencil_i18n::tr!("files_carly.file_events.compare").into_owned(),
@@ -512,10 +524,18 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 			}
 			match staged {
-				Some(Ok(())) => stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_events.staged_change"), &name),
+				Some(Ok(())) => stencil_kit::toast(
+					&mut app.ui,
+					&stencil_i18n::tr!("files_carly.file_events.staged_change"),
+					&name,
+				),
 				Some(Err(why)) => {
 					tracing::warn!(id = doc, error = %why, "cannot stage file change");
-					stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_events.couldn_t_stage_the_change"), &why);
+					stencil_kit::toast(
+						&mut app.ui,
+						&stencil_i18n::tr!("files_carly.file_events.couldn_t_stage_the_change"),
+						&why,
+					);
 				},
 				None => {},
 			}

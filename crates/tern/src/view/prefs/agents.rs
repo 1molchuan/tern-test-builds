@@ -144,12 +144,16 @@ fn default(app: &mut Tern) {
 	let command = app.session.settings.agent_command.clone();
 	let choice = chosen(&choices, &command);
 	let custom = choice.is_none();
-	let shown = choice.map_or_else(|| stencil_i18n::tr!("prefs.agents.custom").into_owned(), str::to_owned);
+	let shown =
+		choice.map_or_else(|| stencil_i18n::tr!("prefs.agents.custom").into_owned(), str::to_owned);
 	let ctl = row(
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.agent"),
-		&stencil_i18n::tr!("prefs.agents.what_agent_blocks_shortcut_run", shortcut = stencil_i18n::Arg::display(&(key(Command::NewAgentBlock, "cmd+shift+a")))),
+		&stencil_i18n::tr!(
+			"prefs.agents.what_agent_blocks_shortcut_run",
+			shortcut = stencil_i18n::Arg::display(&(key(Command::NewAgentBlock, "cmd+shift+a")))
+		),
 	);
 	let choices: Rc<[(String, String, String)]> = choices.into();
 	let ui = &mut app.ui;
@@ -309,12 +313,20 @@ fn acp_chats(app: &mut Tern) {
 		.cloned()
 		.collect();
 	for agent in builtins {
-		let found = agent
-			.cli_path
-			.as_ref()
-			.map_or_else(|| stencil_i18n::tr!("prefs.agents.not_installed").into_owned(), |p| stencil_i18n::tr!("prefs.agents.found_at_path", path = stencil_i18n::Arg::display(&(p.display()))));
+		let found = agent.cli_path.as_ref().map_or_else(
+			|| stencil_i18n::tr!("prefs.agents.not_installed").into_owned(),
+			|p| {
+				stencil_i18n::tr!(
+					"prefs.agents.found_at_path",
+					path = stencil_i18n::Arg::display(&(p.display()))
+				)
+			},
+		);
 		let adapter = match (&agent.launch, &agent.installed) {
-			(Launch::Npm { .. }, Some(installed)) => stencil_i18n::tr!("prefs.agents.adapter_version", version = stencil_i18n::Arg::display(&(installed.version))),
+			(Launch::Npm { .. }, Some(installed)) => stencil_i18n::tr!(
+				"prefs.agents.adapter_version",
+				version = stencil_i18n::Arg::display(&(installed.version))
+			),
 			(Launch::Npm { .. }, None) => stencil_i18n::tr!("prefs.agents.adapter_installs_on_first_use").into_owned(),
 			_ => String::new(),
 		};
@@ -322,12 +334,19 @@ fn acp_chats(app: &mut Tern) {
 		let sec = section(app, name);
 		let ctl = agent_row(app, sec, &agent, &format!("{found}{adapter}"));
 		super::remote::place_key(app, ctl, "agents.keep_tui");
-		let label = stencil_i18n::tr!("prefs.agents.open_name_as_an_acp_chat", name = stencil_i18n::Arg::display(&(name)));
+		let label = stencil_i18n::tr!(
+			"prefs.agents.open_name_as_an_acp_chat",
+			name = stencil_i18n::Arg::display(&(name))
+		);
 		let ctl = row(
 			app,
 			sec,
 			&label,
-			&stencil_i18n::tr!("prefs.agents.typing_command_in_a_new_tern_shell", command = stencil_i18n::Arg::display(&(agent.id)), name = stencil_i18n::Arg::display(&(name))),
+			&stencil_i18n::tr!(
+				"prefs.agents.typing_command_in_a_new_tern_shell",
+				command = stencil_i18n::Arg::display(&(agent.id)),
+				name = stencil_i18n::Arg::display(&(name))
+			),
 		);
 		super::remote::place_key(app, ctl, "agents.keep_tui");
 		let on = !host_agents(app).keep_tui.contains(&agent.id);
@@ -352,8 +371,14 @@ fn acp_chats(app: &mut Tern) {
 		let ctl = row(
 			app,
 			sec,
-			&stencil_i18n::tr!("prefs.agents.use_name_s_own_file_and_terminal", name = stencil_i18n::Arg::display(&(name))),
-			&stencil_i18n::tr!("prefs.agents.in_its_acp_chat_name_reads_and", name = stencil_i18n::Arg::display(&name)),
+			&stencil_i18n::tr!(
+				"prefs.agents.use_name_s_own_file_and_terminal",
+				name = stencil_i18n::Arg::display(&(name))
+			),
+			&stencil_i18n::tr!(
+				"prefs.agents.in_its_acp_chat_name_reads_and",
+				name = stencil_i18n::Arg::display(&name)
+			),
 		);
 		super::remote::place_key(app, ctl, "agents.own_tools");
 		let own = host_agents(app).own_tools.contains(&agent.id);
@@ -376,7 +401,10 @@ fn own_tools_switch(
 	on: bool,
 	flip: impl Fn(&mut AgentSettings) -> Option<bool> + 'static,
 ) {
-	let label = stencil_i18n::tr!("prefs.agents.use_name_s_own_file_and_terminal", name = stencil_i18n::Arg::display(&(name)));
+	let label = stencil_i18n::tr!(
+		"prefs.agents.use_name_s_own_file_and_terminal",
+		name = stencil_i18n::Arg::display(&(name))
+	);
 	stencil_ui::Component::mount(
 		stencil_kit::Switch::default()
 			.checked(on)
@@ -469,23 +497,34 @@ fn custom_list(app: &mut Tern) {
 	}
 	let claims = Rc::new(RefCell::new(claims));
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.agents.add"), |app: &mut Tern| {
-		let custom = &mut host_agents(app).custom;
-		let id = (1..=custom.len() + 1)
-			.map(|n| format!("agent-{n}"))
-			.find(|id| !custom.iter().any(|a| a.id == *id))
-			.unwrap_or_default();
-		custom.push(CustomAgent {
-			id,
-			name: stencil_i18n::tr!("prefs.agents.my_agent").into_owned(),
-			command: String::new(),
-			args: Vec::new(),
-			env: BTreeMap::new(),
-		});
-		kit::refresh(app);
-		kit::save(app, At::Host);
-	});
-	let list = kit::EditableList::mount(ui, sec, agents.len(), &stencil_i18n::tr!("prefs.agents.no_custom_agents"));
+	kit::EditableList::add(
+		ui,
+		ctl,
+		Icon::Plus,
+		&stencil_i18n::tr!("prefs.agents.add"),
+		|app: &mut Tern| {
+			let custom = &mut host_agents(app).custom;
+			let id = (1..=custom.len() + 1)
+				.map(|n| format!("agent-{n}"))
+				.find(|id| !custom.iter().any(|a| a.id == *id))
+				.unwrap_or_default();
+			custom.push(CustomAgent {
+				id,
+				name: stencil_i18n::tr!("prefs.agents.my_agent").into_owned(),
+				command: String::new(),
+				args: Vec::new(),
+				env: BTreeMap::new(),
+			});
+			kit::refresh(app);
+			kit::save(app, At::Host);
+		},
+	);
+	let list = kit::EditableList::mount(
+		ui,
+		sec,
+		agents.len(),
+		&stencil_i18n::tr!("prefs.agents.no_custom_agents"),
+	);
 	ui.add_class(list.root, "pf-db-list");
 	for (i, agent) in agents.iter().enumerate() {
 		let (claims_id, claims_remove) = (Rc::clone(&claims), Rc::clone(&claims));
@@ -524,13 +563,20 @@ fn custom_list(app: &mut Tern) {
 					<div ref=btns class="pf-btns"/>
 				</div>
 		);
-		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.agents.remove"), &stencil_i18n::tr!("prefs.agents.remove"), move |app: &mut Tern| {
-			let agents = host_agents(app);
-			if claims_remove.borrow_mut().remove(agents, i) {
-				kit::refresh(app);
-				kit::save(app, At::Host);
-			}
-		});
+		kit::EditableList::action(
+			ui,
+			row,
+			Icon::Trash,
+			&stencil_i18n::tr!("prefs.agents.remove"),
+			&stencil_i18n::tr!("prefs.agents.remove"),
+			move |app: &mut Tern| {
+				let agents = host_agents(app);
+				if claims_remove.borrow_mut().remove(agents, i) {
+					kit::refresh(app);
+					kit::save(app, At::Host);
+				}
+			},
+		);
 		let name = if agent.name.trim().is_empty() {
 			stencil_i18n::tr!("prefs.agents.unnamed_agent")
 		} else {
@@ -568,26 +614,37 @@ fn mcp_list(app: &mut Tern) {
 		.collect::<Vec<_>>()
 		.into();
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.agents.add"), |app: &mut Tern| {
-		let mcp = &mut host_agents(app).mcp;
-		let name = (1..=mcp.len() + 1)
-			.map(|n| format!("server-{n}"))
-			.find(|name| !mcp.iter().any(|s| s.name == *name))
-			.unwrap_or_default();
-		mcp.push(McpServer {
-			name,
-			enabled: true,
-			agents: Vec::new(),
-			transport: McpTransport::Stdio {
-				command: String::new(),
-				args:    Vec::new(),
-				env:     BTreeMap::new(),
-			},
-		});
-		kit::refresh(app);
-		kit::save(app, At::Host);
-	});
-	let list = kit::EditableList::mount(ui, sec, servers.len(), &stencil_i18n::tr!("prefs.agents.no_mcp_servers"));
+	kit::EditableList::add(
+		ui,
+		ctl,
+		Icon::Plus,
+		&stencil_i18n::tr!("prefs.agents.add"),
+		|app: &mut Tern| {
+			let mcp = &mut host_agents(app).mcp;
+			let name = (1..=mcp.len() + 1)
+				.map(|n| format!("server-{n}"))
+				.find(|name| !mcp.iter().any(|s| s.name == *name))
+				.unwrap_or_default();
+			mcp.push(McpServer {
+				name,
+				enabled: true,
+				agents: Vec::new(),
+				transport: McpTransport::Stdio {
+					command: String::new(),
+					args:    Vec::new(),
+					env:     BTreeMap::new(),
+				},
+			});
+			kit::refresh(app);
+			kit::save(app, At::Host);
+		},
+	);
+	let list = kit::EditableList::mount(
+		ui,
+		sec,
+		servers.len(),
+		&stencil_i18n::tr!("prefs.agents.no_mcp_servers"),
+	);
 	ui.add_class(list.root, "pf-db-list");
 	for (i, server) in servers.iter().enumerate() {
 		let on = server.enabled;
@@ -602,14 +659,21 @@ fn mcp_list(app: &mut Tern) {
 						}}/>
 				</div>
 		);
-		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.agents.remove"), &stencil_i18n::tr!("prefs.agents.remove"), move |app: &mut Tern| {
-			let mcp = &mut host_agents(app).mcp;
-			if i < mcp.len() {
-				mcp.remove(i);
-				kit::refresh(app);
-				kit::save(app, At::Host);
-			}
-		});
+		kit::EditableList::action(
+			ui,
+			row,
+			Icon::Trash,
+			&stencil_i18n::tr!("prefs.agents.remove"),
+			&stencil_i18n::tr!("prefs.agents.remove"),
+			move |app: &mut Tern| {
+				let mcp = &mut host_agents(app).mcp;
+				if i < mcp.len() {
+					mcp.remove(i);
+					kit::refresh(app);
+					kit::save(app, At::Host);
+				}
+			},
+		);
 		ui.set_input_value(r.name, &server.name);
 		let fields = r.fields;
 		match &server.transport {
@@ -1004,7 +1068,10 @@ mod tests {
 
 	#[test]
 	fn mcp_transport_changes_keep_what_carries_over() {
-		let headers = BTreeMap::from([(stencil_i18n::tr!("prefs.agents.authorization").into_owned(), stencil_i18n::tr!("prefs.agents.bearer_x").into_owned())]);
+		let headers = BTreeMap::from([(
+			stencil_i18n::tr!("prefs.agents.authorization").into_owned(),
+			stencil_i18n::tr!("prefs.agents.bearer_x").into_owned(),
+		)]);
 		let http =
 			McpTransport::Http { url: "https://a.example/mcp".into(), headers: headers.clone() };
 		assert_eq!(retransport(&http, "sse"), McpTransport::Sse {
@@ -1031,7 +1098,8 @@ mod tests {
 
 	#[test]
 	fn mcp_agents_toggle_and_read_by_name() {
-		let catalog = [(String::from("claude"), stencil_i18n::tr!("prefs.agents.claude_code").into_owned())];
+		let catalog =
+			[(String::from("claude"), stencil_i18n::tr!("prefs.agents.claude_code").into_owned())];
 		let mut agents = Vec::new();
 		assert_eq!(served(&agents, &catalog), "All agents");
 		toggle_agent(&mut agents, "claude");

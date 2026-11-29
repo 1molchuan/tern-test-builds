@@ -45,7 +45,8 @@ pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	let text = value
 		.as_str()
 		.ok_or(tr!("blocks.board.expected_a_card_or_lane_id_from_board_read"))?;
-	serde_json::from_str(text).map_err(|_| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read").into())
+	serde_json::from_str(text)
+		.map_err(|_| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read").into())
 }
 
 /// The mounted block showing this path on this machine (where string paths
@@ -83,7 +84,10 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		.ok_or(tr!("blocks.board.no_such_board_pane"))?
 		.path
 		.clone();
-	let view = app.stage.board(id).ok_or(tr!("blocks.board.board_is_not_mounted"))?;
+	let view = app
+		.stage
+		.board(id)
+		.ok_or(tr!("blocks.board.board_is_not_mounted"))?;
 	if view.phase != Phase::Ready {
 		return Err(match &view.phase {
 			Phase::Failed(e) => e.clone(),
@@ -96,13 +100,21 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		return Ok((references(value, &path, generation), false));
 	}
 	if let Some(why) = io::read_only(app, id) {
-		return Err(tr!("blocks.board.board_file_takes_no_changes_why", why = stencil_i18n::Arg::display(&why)));
+		return Err(tr!(
+			"blocks.board.board_file_takes_no_changes_why",
+			why = stencil_i18n::Arg::display(&why)
+		));
 	}
 	let (result, saving) =
 		ops::change_result(app, id, |board| apply(board, &path, generation, op, args))
 			.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
 	app.render();
-	let saving = saving.map_err(|e| tr!("blocks.board.board_changed_in_memory_but_autosave_failed_e", e = stencil_i18n::Arg::display(&e)))?;
+	let saving = saving.map_err(|e| {
+		tr!(
+			"blocks.board.board_changed_in_memory_but_autosave_failed_e",
+			e = stencil_i18n::Arg::display(&e)
+		)
+	})?;
 	Ok((result?, saving))
 }
 
@@ -110,8 +122,14 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 /// `None` while it runs, else written or why not.
 #[cfg(native)]
 pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
-	io::saved(app, id)
-		.map(|saved| saved.map_err(|e| tr!("blocks.board.board_changed_in_memory_but_autosave_failed_e", e = stencil_i18n::Arg::display(&e))))
+	io::saved(app, id).map(|saved| {
+		saved.map_err(|e| {
+			tr!(
+				"blocks.board.board_changed_in_memory_but_autosave_failed_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})
+	})
 }
 
 /// Writes `bytes` to `path` as the file hub saves (symlinks followed, the
@@ -212,7 +230,9 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 			.position(|l| l.id.0 == id)
 			.ok_or_else(|| tr!("blocks.board.no_such_lane").into());
 	}
-	let title = spec.as_str().ok_or(tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
+	let title = spec
+		.as_str()
+		.ok_or(tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
 	let mut found = board
 		.lanes
 		.iter()
@@ -266,7 +286,9 @@ fn apply(
 		},
 		"check" => {
 			let id = card()?;
-			let done = args["done"].as_bool().ok_or(tr!("blocks.board.done_must_be_boolean"))?;
+			let done = args["done"]
+				.as_bool()
+				.ok_or(tr!("blocks.board.done_must_be_boolean"))?;
 			board.set_done(id, done);
 			Ok(json!(true))
 		},
@@ -313,7 +335,12 @@ fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 	args[key]
 		.as_str()
 		.filter(|s| !s.trim().is_empty() && !s.contains(['\n', '\r']))
-		.ok_or_else(|| tr!("blocks.board.key_must_be_nonempty_single_line_text", key = stencil_i18n::Arg::display(&key)))
+		.ok_or_else(|| {
+			tr!(
+				"blocks.board.key_must_be_nonempty_single_line_text",
+				key = stencil_i18n::Arg::display(&key)
+			)
+		})
 }
 
 /// Optional insertion position, one-based and counted without the moved card.
@@ -336,7 +363,9 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 	let tags = args
 		.get("tags")
 		.map(|v| {
-			let values = v.as_array().ok_or(tr!("blocks.board.tags_must_be_an_array"))?;
+			let values = v
+				.as_array()
+				.ok_or(tr!("blocks.board.tags_must_be_an_array"))?;
 			values
 				.iter()
 				.map(|v| {
@@ -391,7 +420,9 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 						return Err(tr!("blocks.board.subtask_must_be_single_line_text").into());
 					}
 					let done = match v.get("done") {
-						Some(v) => v.as_bool().ok_or(tr!("blocks.board.subtask_done_must_be_boolean"))?,
+						Some(v) => v
+							.as_bool()
+							.ok_or(tr!("blocks.board.subtask_done_must_be_boolean"))?,
 						None => false,
 					};
 					Ok(format!("- [{}] {text}", if done { 'x' } else { ' ' }))

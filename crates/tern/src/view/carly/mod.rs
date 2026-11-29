@@ -954,7 +954,10 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 		// Headless windows play her side with `carly …`; a desktop window
 		// without one had no folder to keep her state in.
 		None if !app.session.ephemeral() => {
-			let why = stencil_i18n::tr!("files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders").into_owned();
+			let why = stencil_i18n::tr!(
+				"files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders"
+			)
+			.into_owned();
 			apply(app, Event::Failed(why));
 		},
 		None => {},
@@ -996,7 +999,8 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 	let context = tools::context(app, Some(pane));
 	app.carly.target = Some(pane);
 	app.carly.notice = None;
-	let mut turn = Turn::new(Kind::Asked, stencil_i18n::tr!("files_carly.carly_mod.canvas_action").into_owned());
+	let mut turn =
+		Turn::new(Kind::Asked, stencil_i18n::tr!("files_carly.carly_mod.canvas_action").into_owned());
 	turn.context = format!("{context}\n\n{payload}");
 	push(app, turn);
 	match &mut app.carly.brain {
@@ -1006,7 +1010,12 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 		},
 		None => apply(
 			app,
-			Event::Failed(stencil_i18n::tr!("files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders").into_owned()),
+			Event::Failed(
+				stencil_i18n::tr!(
+					"files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders"
+				)
+				.into_owned(),
+			),
 		),
 	}
 	sync(app);
@@ -1257,7 +1266,12 @@ fn remembered(e: Exchange) -> Turn {
 			let kind = if quiet { Kind::Task } else { Kind::Alert };
 			(kind, title, format!("{}\n\n{}", request.context, request.text), Some(id))
 		},
-		Asked::Flush => (Kind::Flush, stencil_i18n::tr!("files_carly.carly_mod.memory_saved").into_owned(), request.text, None),
+		Asked::Flush => (
+			Kind::Flush,
+			stencil_i18n::tr!("files_carly.carly_mod.memory_saved").into_owned(),
+			request.text,
+			None,
+		),
 	};
 	let quiet = matches!(kind, Kind::Task | Kind::Flush);
 	let mut turn = Turn::new(kind, asked);
@@ -1553,9 +1567,15 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 	turn.touch();
 	if !shown && asked {
 		let sub = summary(turn);
-		stencil_kit::toast_click(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("files_carly.carly_mod.carly"), &sub, |app: &mut Tern| {
-			open(app);
-		});
+		stencil_kit::toast_click(
+			&mut app.ui,
+			ToastLevel::Info,
+			&stencil_i18n::tr!("files_carly.carly_mod.carly"),
+			&sub,
+			|app: &mut Tern| {
+				open(app);
+			},
+		);
 	}
 }
 
@@ -1611,7 +1631,9 @@ fn toggle_voice(app: &mut Tern) {
 			return;
 		}
 	}
-	app.carly.notice = Some(stencil_i18n::tr!("files_carly.carly_mod.carly_s_voice_needs_a_desktop_window").into_owned());
+	app.carly.notice = Some(
+		stencil_i18n::tr!("files_carly.carly_mod.carly_s_voice_needs_a_desktop_window").into_owned(),
+	);
 	sync(app);
 }
 
@@ -1752,7 +1774,11 @@ pub fn sync(app: &mut Tern) {
 				stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")
 			},
 		);
-		let orb = if working(app) { stencil_i18n::tr!("files_carly.carly_mod.stop_carly") } else { stencil_i18n::tr!("files_carly.carly_mod.carly") };
+		let orb = if working(app) {
+			stencil_i18n::tr!("files_carly.carly_mod.stop_carly")
+		} else {
+			stencil_i18n::tr!("files_carly.carly_mod.carly")
+		};
 		app.ui.set_attr(n.orb, "title", orb);
 		app.carly.shown = Some(shown);
 	}
@@ -1909,7 +1935,10 @@ fn run_in(app: &mut Tern, fences: Vec<Fence>) {
 			Button::default()
 				.label(format!("Run in {}", clip(&name, 16)))
 				.icon(Some(Icon::Play))
-				.title(stencil_i18n::tr!("files_carly.carly_mod.run_in_name", name = stencil_i18n::Arg::display(&name)))
+				.title(stencil_i18n::tr!(
+					"files_carly.carly_mod.run_in_name",
+					name = stencil_i18n::Arg::display(&name)
+				))
 				.sm(true)
 				.quiet(true),
 			ui,
@@ -2014,7 +2043,10 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool
 		.filter(|s| s.state == ToolState::Failed)
 		.count();
 	ui.set_attr(dom.failed, "hidden", failed == 0);
-	ui.set_text(dom.failed, &stencil_i18n::tr!("files_carly.carly_mod.failed_failed", failed = failed));
+	ui.set_text(
+		dom.failed,
+		&stencil_i18n::tr!("files_carly.carly_mod.failed_failed", failed = failed),
+	);
 	let (expanded, title) = if unfolded {
 		("true", stencil_i18n::tr!("files_carly.carly_mod.hide_the_steps"))
 	} else {

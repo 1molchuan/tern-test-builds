@@ -303,11 +303,10 @@ fn rows_to_map(rows: &[(String, String)]) -> Result<BTreeMap<String, String>, Ro
 /// the limit: UTF-8 bytes, as [`Definition::validate`] counts them.
 fn notes_count(notes: &str) -> (String, bool) {
 	let n = notes.len();
-	(tr!(
-		"stage.cloud_env.bytes",
-		grouped_n = grouped(n),
-		grouped_notes_max = grouped(NOTES_MAX),
-	), n > NOTES_MAX)
+	(
+		tr!("stage.cloud_env.bytes", grouped_n = grouped(n), grouped_notes_max = grouped(NOTES_MAX),),
+		n > NOTES_MAX,
+	)
 }
 
 /// `n` with thousands separators.
@@ -632,7 +631,10 @@ pub fn poll(app: &mut Tern) {
 					open.busy = None;
 					let handle = open.handle;
 					handle.set_busy(&mut app.ui, false);
-					handle.set_error(&mut app.ui, Some(&tr!("stage.cloud_env.the_cloud_environment_worker_stopped")));
+					handle.set_error(
+						&mut app.ui,
+						Some(&tr!("stage.cloud_env.the_cloud_environment_worker_stopped")),
+					);
 					sync(app);
 				}
 				return;
@@ -667,8 +669,10 @@ fn apply(app: &mut Tern, reply: Reply) {
 		},
 		Reply::Opened(Err(error)) => {
 			tracing::warn!(%error, "cloud environment: cannot read the project's environment");
-			app.ui
-				.set_text(open.nodes.loading, &tr!("stage.cloud_env.couldn_t_read_this_project_s_environment"));
+			app.ui.set_text(
+				open.nodes.loading,
+				&tr!("stage.cloud_env.couldn_t_read_this_project_s_environment"),
+			);
 			handle.set_error(&mut app.ui, Some(&error));
 			return;
 		},

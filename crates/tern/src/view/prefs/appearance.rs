@@ -185,8 +185,11 @@ pub fn build(app: &mut Tern) {
 	if !phone {
 		window_style(app, sec);
 	}
-	let labels = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| Density::ALL[i].localized_label());
-	let densities = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| (Density::ALL[i], labels[i].as_ref()));
+	let labels =
+		std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| Density::ALL[i].localized_label());
+	let densities = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| {
+		(Density::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -213,8 +216,12 @@ pub fn build(app: &mut Tern) {
 	// directory and branch have one home — the widget bar while it holds the
 	// Directory widget, else the pane headers.
 	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.panes"));
-	let labels = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| PaneHeaders::ALL[i].localized_label());
-	let heads = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| (PaneHeaders::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| {
+		PaneHeaders::ALL[i].localized_label()
+	});
+	let heads = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| {
+		(PaneHeaders::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -281,7 +288,11 @@ fn appearance(app: &mut Tern, sec: NodeId) -> NodeId {
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.appearance"),
 		&stencil_i18n::tr!("prefs.appearance.light_dark_or_following_the_system"),
-		&[(ThemePref::System, &ThemePref::System.localized_label()), (ThemePref::Light, &ThemePref::Light.localized_label()), (ThemePref::Dark, &ThemePref::Dark.localized_label())],
+		&[
+			(ThemePref::System, &ThemePref::System.localized_label()),
+			(ThemePref::Light, &ThemePref::Light.localized_label()),
+			(ThemePref::Dark, &ThemePref::Dark.localized_label()),
+		],
 		|s| s.theme,
 		|s, v| s.theme = v,
 	)
@@ -290,8 +301,10 @@ fn appearance(app: &mut Tern, sec: NodeId) -> NodeId {
 /// The window's own style (not on the phone): the layout, the material,
 /// its opacity and blur.
 fn window_style(app: &mut Tern, sec: NodeId) {
-	let labels = std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| Layout::ALL[i].localized_label());
-	let layouts = std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| (Layout::ALL[i], labels[i].as_ref()));
+	let labels =
+		std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| Layout::ALL[i].localized_label());
+	let layouts =
+		std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| (Layout::ALL[i], labels[i].as_ref()));
 	let ctl = segmented(
 		app,
 		sec,
@@ -313,8 +326,11 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 		|s| s.tab_slide,
 		|s, v| s.tab_slide = v,
 	);
-	let labels = std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| Material::ALL[i].localized_label());
-	let materials = std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| (Material::ALL[i], labels[i].as_ref()));
+	let labels =
+		std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| Material::ALL[i].localized_label());
+	let materials = std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| {
+		(Material::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -370,7 +386,10 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 			"Along the top, or down the side with every session's tabs ({}).",
 			keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s")
 		),
-		&[(TabOrientation::Horizontal, &stencil_i18n::tr!("prefs.appearance.top")), (TabOrientation::Vertical, &stencil_i18n::tr!("prefs.appearance.side"))],
+		&[
+			(TabOrientation::Horizontal, &stencil_i18n::tr!("prefs.appearance.top")),
+			(TabOrientation::Vertical, &stencil_i18n::tr!("prefs.appearance.side")),
+		],
 		|s| s.tabs,
 		|s, v| s.tabs = v,
 	);
@@ -448,8 +467,12 @@ fn programs(app: &mut Tern) {
 		|s| s.chat_width,
 		|s, v| s.chat_width = v,
 	);
-	let labels = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| WelcomeIntro::ALL[i].localized_label());
-	let intros = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| (WelcomeIntro::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| {
+		WelcomeIntro::ALL[i].localized_label()
+	});
+	let intros = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| {
+		(WelcomeIntro::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -459,8 +482,12 @@ fn programs(app: &mut Tern) {
 		|s| s.welcome_intro,
 		|s, v| s.welcome_intro = v,
 	);
-	let labels = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| ProgramSettings::ALL[i].localized_label());
-	let windows = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| (ProgramSettings::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| {
+		ProgramSettings::ALL[i].localized_label()
+	});
+	let windows = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| {
+		(ProgramSettings::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -548,7 +575,10 @@ fn programs(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.edits"),
 		&stencil_i18n::tr!("prefs.appearance.how_native_surfaces_show_diffs_split_puts"),
-		&[(DiffLayout::Inline, &DiffLayout::Inline.localized_label()), (DiffLayout::Split, &DiffLayout::Split.localized_label())],
+		&[
+			(DiffLayout::Inline, &DiffLayout::Inline.localized_label()),
+			(DiffLayout::Split, &DiffLayout::Split.localized_label()),
+		],
 		|s| s.surface_diffs,
 		|s, v| s.surface_diffs = v,
 	);
@@ -678,7 +708,10 @@ fn cursor(app: &mut Tern, phone: bool) {
 		sec,
 		&stencil_i18n::tr!("prefs.appearance.pointer"),
 		&stencil_i18n::tr!("prefs.appearance.the_mouse_pointer_over_terminals_links_a"),
-		&[(PointerShape::Text, &stencil_i18n::tr!("prefs.appearance.i_beam")), (PointerShape::Arrow, &stencil_i18n::tr!("prefs.appearance.arrow"))],
+		&[
+			(PointerShape::Text, &stencil_i18n::tr!("prefs.appearance.i_beam")),
+			(PointerShape::Arrow, &stencil_i18n::tr!("prefs.appearance.arrow")),
+		],
 		|s| s.pointer_shape,
 		|s, v| s.pointer_shape = v,
 	);
@@ -951,11 +984,7 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 			if style == FontStyle::Regular {
 				tr!("prefs.appearance.font_grid_default", fallback = fallback)
 			} else {
-				tr!(
-					"prefs.appearance.font_style_default",
-					subject = tr!(subject),
-					fallback = fallback,
-				)
+				tr!("prefs.appearance.font_style_default", subject = tr!(subject), fallback = fallback,)
 			}
 		},
 		None => {
@@ -1479,7 +1508,12 @@ fn theme_list(app: &mut Tern, sec: NodeId) {
 		.flatten()
 		.chain(rows.into_iter().filter_map(|(i, recent)| {
 			let t = themes.get(i)?;
-			Some((Some(i), t.name.clone(), recent.then(|| stencil_i18n::tr!("prefs.appearance.recent").into_owned()), t.variant))
+			Some((
+				Some(i),
+				t.name.clone(),
+				recent.then(|| stencil_i18n::tr!("prefs.appearance.recent").into_owned()),
+				t.variant,
+			))
 		}))
 		.collect();
 
@@ -1633,7 +1667,11 @@ fn peek(app: &mut Tern, index: usize) {
 				.lead(Icon::Copy)
 				.on_click(move |app: &mut Tern| {
 					app.ui.copy(copied.clone());
-					stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("prefs.appearance.copied"), &copied);
+					stencil_kit::toast(
+						&mut app.ui,
+						&stencil_i18n::tr!("prefs.appearance.copied"),
+						&copied,
+					);
 				}),
 		)
 		.on_close(end_peek)

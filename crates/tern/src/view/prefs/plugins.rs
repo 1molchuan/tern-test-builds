@@ -76,7 +76,8 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 	let ctl = row(app, sec, name, &hint);
 	let (tone, mut text) = badge(&entry.status);
 	if entry.status == Status::Ready && !entry.paused.is_empty() {
-		text = stencil_i18n::tr!("prefs.plugins.ready_paused_plugins", plugins = entry.paused.join(", "));
+		text =
+			stencil_i18n::tr!("prefs.plugins.ready_paused_plugins", plugins = entry.paused.join(", "));
 	}
 	let ui = &mut app.ui;
 	let b = ui!(ui, ctl => <span class="tn-pf-badge">{text}</span>).root;
@@ -268,7 +269,11 @@ pub fn poll(app: &mut Tern) {
 	match result {
 		Ok(added) => {
 			app.prefs.install.source.clear();
-			let title = stencil_i18n::tr!("prefs.plugins.installed_id_version", id = &added.id, version = added.version.to_string());
+			let title = stencil_i18n::tr!(
+				"prefs.plugins.installed_id_version",
+				id = &added.id,
+				version = added.version.to_string()
+			);
 			match &added.warning {
 				Some(warning) => {
 					stencil_kit::toast_level(

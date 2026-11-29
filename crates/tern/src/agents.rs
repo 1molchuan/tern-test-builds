@@ -239,14 +239,18 @@ impl Agents {
 			return;
 		};
 		let path = self.path.clone().unwrap_or_default();
-		self.spawn_job(id, stencil_i18n::tr!(
-			"cli.agents.installing",
-			value_1 = stencil_i18n::Arg::display(&agent.name),
-		), move |dirs, progress| {
-			install::ensure(&agent, dirs, &path, progress)
-				.map(drop)
-				.map_err(|e| e.to_string())
-		});
+		self.spawn_job(
+			id,
+			stencil_i18n::tr!(
+				"cli.agents.installing",
+				value_1 = stencil_i18n::Arg::display(&agent.name),
+			),
+			move |dirs, progress| {
+				install::ensure(&agent, dirs, &path, progress)
+					.map(drop)
+					.map_err(|e| e.to_string())
+			},
+		);
 	}
 
 	/// Removes what Tern installed for agent `id`, on a thread.

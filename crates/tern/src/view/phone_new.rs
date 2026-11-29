@@ -9,9 +9,9 @@
 //! it lives, with a light impact. A long press on `+` asks Carly instead, as
 //! one on the bell does (`super::phone`).
 
-use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
 
@@ -63,10 +63,14 @@ fn show(app: &mut Tern, in_tab: bool) {
 	app.phone_ui.bar.new.in_tab = in_tab;
 	app.phone_ui.bar.new.dir = None;
 	let name = app.session.current_space().name.clone();
-	phone_sheet::open(app, Spec::new(tr!("phone.new.new_in", name = &name)).class("pn-new"), |app, parts| {
-		app.phone_ui.bar.new.page = parts.page;
-		fill(app);
-	});
+	phone_sheet::open(
+		app,
+		Spec::new(tr!("phone.new.new_in", name = &name)).class("pn-new"),
+		|app, parts| {
+			app.phone_ui.bar.new.page = parts.page;
+			fill(app);
+		},
+	);
 }
 
 /// The folder a new block starts in: the chosen one, else the focused
@@ -109,7 +113,13 @@ fn fill(app: &mut Tern) {
 	}
 	let tiles = phone_sheet::tiles(ui, page);
 	let common = [
-		(tr!("phone.new.terminal"), Icon::TileShell, tr!("phone.new.login_shell").into_owned(), Kind::Terminal, "terminal"),
+		(
+			tr!("phone.new.terminal"),
+			Icon::TileShell,
+			tr!("phone.new.login_shell").into_owned(),
+			Kind::Terminal,
+			"terminal",
+		),
 		(
 			tr!("phone.new.agent"),
 			Icon::TileAgent,
@@ -122,8 +132,20 @@ fn fill(app: &mut Tern) {
 			"agent",
 		),
 		(tr!("phone.new.git"), Icon::TileGit, git, Kind::Block(Command::NewGitBlock), "git"),
-		(tr!("phone.new.files"), Icon::Files, tr!("phone.new.full_page_tree").into_owned(), Kind::Block(Command::Files), "files"),
-		(tr!("phone.new.note"), Icon::TileNote, tr!("phone.new.markdown").into_owned(), Kind::Block(Command::NewNote), "note"),
+		(
+			tr!("phone.new.files"),
+			Icon::Files,
+			tr!("phone.new.full_page_tree").into_owned(),
+			Kind::Block(Command::Files),
+			"files",
+		),
+		(
+			tr!("phone.new.note"),
+			Icon::TileNote,
+			tr!("phone.new.markdown").into_owned(),
+			Kind::Block(Command::NewNote),
+			"note",
+		),
 		(
 			tr!("phone.new.carly"),
 			Icon::TileCarly,
@@ -142,13 +164,33 @@ fn fill(app: &mut Tern) {
 	phone_sheet::section(ui, page, &tr!("phone.new.workspace_blocks"));
 	let group = phone_sheet::group(ui, page, &tr!("phone.new.workspace_blocks"));
 	let more = [
-		(tr!("phone.new.browser_preview"), Icon::Globe, tr!("phone.new.url_localhost"), Command::NewBrowserBlock),
+		(
+			tr!("phone.new.browser_preview"),
+			Icon::Globe,
+			tr!("phone.new.url_localhost"),
+			Command::NewBrowserBlock,
+		),
 		(tr!("phone.new.task_board"), Icon::TileBoard, "TODO.md".into(), Command::NewBoardBlock),
-		(tr!("phone.new.sqlite_database"), Icon::TileDatabase, tr!("phone.new.database_file_or_memory"), Command::NewDatabase),
+		(
+			tr!("phone.new.sqlite_database"),
+			Icon::TileDatabase,
+			tr!("phone.new.database_file_or_memory"),
+			Command::NewDatabase,
+		),
 		(tr!("phone.new.notebook"), Icon::TilePython, ".ipynb".into(), Command::NewNotebook),
 		(tr!("phone.new.canvas"), Icon::Canvas, tr!("phone.new.sketch"), Command::NewCanvasBlock),
-		(tr!("phone.new.processes"), Icon::TileMonitor, tr!("phone.new.task_manager"), Command::NewTaskManagerBlock),
-		(tr!("phone.new.remote_screen"), Icon::TileScreen, tr!("phone.new.live_display"), Command::NewScreenBlock),
+		(
+			tr!("phone.new.processes"),
+			Icon::TileMonitor,
+			tr!("phone.new.task_manager"),
+			Command::NewTaskManagerBlock,
+		),
+		(
+			tr!("phone.new.remote_screen"),
+			Icon::TileScreen,
+			tr!("phone.new.live_display"),
+			Command::NewScreenBlock,
+		),
 	];
 	for (label, icon, value, command) in more {
 		Row::new(label)

@@ -580,7 +580,12 @@ fn label(op: DropOp, items: &[PathBuf], dir: &Path) -> String {
 	let to = dir
 		.file_name()
 		.map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
-	stencil_i18n::tr!("files_carly.files_drag.verb_what_to_to", verb = stencil_i18n::Arg::display(&verb), what = stencil_i18n::Arg::display(&what), to = stencil_i18n::Arg::display(&to))
+	stencil_i18n::tr!(
+		"files_carly.files_drag.verb_what_to_to",
+		verb = stencil_i18n::Arg::display(&verb),
+		what = stencil_i18n::Arg::display(&what),
+		to = stencil_i18n::Arg::display(&to)
+	)
 }
 
 /// Whether every one of `items` is on `dir`'s volume (Finder's rule: a
@@ -745,7 +750,13 @@ fn pane_zone(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> (Place, Str
 			Dir::Up => "above",
 			Dir::Down => "below",
 		};
-		return (Place::Edge(dir), stencil_i18n::tr!("files_carly.files_drag.open_side", side = stencil_i18n::Arg::display(&side)));
+		return (
+			Place::Edge(dir),
+			stencil_i18n::tr!(
+				"files_carly.files_drag.open_side",
+				side = stencil_i18n::Arg::display(&side)
+			),
+		);
 	}
 	if app
 		.session

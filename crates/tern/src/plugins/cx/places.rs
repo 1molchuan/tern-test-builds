@@ -49,7 +49,12 @@ fn session_spec(value: LuaValue) -> mlua::Result<Option<Value>> {
 				)
 			}
 		},
-		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.session_needs_an_id_name_or_current").into_owned())),
+		_ => {
+			return Err(mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_places.session_needs_an_id_name_or_current")
+					.into_owned(),
+			));
+		},
 	})
 }
 
@@ -152,12 +157,19 @@ fn resolve_host(app: &Tern, value: LuaValue) -> mlua::Result<HostId> {
 		_ => None,
 	};
 	id.filter(|id| app.session.host(*id).is_some())
-		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.unknown_host_use_cx_hosts_list").into_owned()))
+		.ok_or_else(|| {
+			mlua::Error::runtime(
+				stencil_i18n::tr!("cli.plugins_cx_places.unknown_host_use_cx_hosts_list").into_owned(),
+			)
+		})
 }
 
 /// A host row with Lua-numbered membership and measured link latency.
 pub fn host_row(app: &Tern, id: HostId) -> Result<Value, String> {
-	let host = app.session.host(id).ok_or_else(|| stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned())?;
+	let host = app
+		.session
+		.host(id)
+		.ok_or_else(|| stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned())?;
 	let mut row = host_info(app, host);
 	row["sessions"] = json!(
 		app.session
@@ -226,15 +238,22 @@ impl UserData for HostsCx<'_> {
 					app.session.trust_host(id);
 					Ok(())
 				},
-				Some(HostState::Verify(_)) => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.fingerprint_does_not_match").into_owned())),
-				_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.host_is_not_waiting_for_key_verification").into_owned())),
+				Some(HostState::Verify(_)) => Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_places.fingerprint_does_not_match").into_owned(),
+				)),
+				_ => Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_places.host_is_not_waiting_for_key_verification")
+						.into_owned(),
+				)),
 			}
 		});
 		methods.add_method("disconnect", |_, cx, spec: LuaValue| {
 			let mut app = borrow(&cx.app)?;
 			let id = resolve_host(&app, spec)?;
 			if id == hosts::LOCAL {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.cannot_disconnect_local_host").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_places.cannot_disconnect_local_host").into_owned(),
+				));
 			}
 			app.session.disconnect_host(id);
 			Ok(())
@@ -258,7 +277,11 @@ impl UserData for HostsCx<'_> {
 			let pane = app
 				.session
 				.new_tab_with(Launch { cwd, command, block: None })
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_places.could_not_open_terminal").into_owned()))?;
+				.ok_or_else(|| {
+					mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_places.could_not_open_terminal").into_owned(),
+					)
+				})?;
 			Ok(lua_id(pane))
 		});
 	}
@@ -389,9 +412,9 @@ mod tests {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   Owner {
-				id:   String::from("test"),
+				id: String::from("test"),
 				name: String::from("Test"),
-				dir:  dir.0.clone(),
+				dir: dir.0.clone(),
 				..Owner::default()
 			},
 			data:    dir.0.join("data"),

@@ -65,7 +65,6 @@
 //!
 //! and `div.gr-empty` over the center, its card while there is no file.
 
-use stencil_i18n::tr;
 use std::{fmt::Write as _, path::Path, rc::Rc};
 
 use stencil_git::{
@@ -73,6 +72,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, adjacent},
 	repos::Place,
 };
+use stencil_i18n::tr;
 use stencil_kit::{Empty, Kbd, MenuItem, Segmented, ToastLevel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -720,7 +720,12 @@ pub(in crate::view::git) fn ask_agent(
 		},
 		Err(error) => {
 			tracing::warn!(id, error = %error, "review could not ask an agent");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("git.review.couldn_t_ask_the_agent"), &error);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("git.review.couldn_t_ask_the_agent"),
+				&error,
+			);
 			app.render();
 		},
 	}
@@ -878,11 +883,14 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	if let Some(branch) = repo.snap.head.branch() {
 		let source = ReviewSource::Branch { tip: branch.to_owned(), base: None };
 		items.push(
-			MenuItem::new(tr!("git.review.branch_branch", branch = stencil_i18n::Arg::display(&branch)))
-				.lead(Icon::Branch)
-				.detail(tr!("git.review.since_it_left_the_default_branch"))
-				.radio(now.as_ref() == Some(&source))
-				.on_click(pick(Some(source.clone()))),
+			MenuItem::new(tr!(
+				"git.review.branch_branch",
+				branch = stencil_i18n::Arg::display(&branch)
+			))
+			.lead(Icon::Branch)
+			.detail(tr!("git.review.since_it_left_the_default_branch"))
+			.radio(now.as_ref() == Some(&source))
+			.on_click(pick(Some(source.clone()))),
 		);
 		offered.push(Some(source));
 	}
@@ -936,7 +944,8 @@ fn source_label(app: &Tern, id: u64) -> (Icon, String, String) {
 		);
 	};
 	let detail = detail_of(app, id, &source);
-	let commits = detail.map(|d| tr!("git.review.count_plural_one_commit_other_commits", count = d.commits as usize));
+	let commits = detail
+		.map(|d| tr!("git.review.count_plural_one_commit_other_commits", count = d.commits as usize));
 	match &source {
 		ReviewSource::Branch { tip, .. } => {
 			let pull = pull_request(app, id).filter(|(_, _, s)| *s == source);

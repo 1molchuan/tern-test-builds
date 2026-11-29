@@ -21,9 +21,9 @@
 //! reading it costs a lookup; the card rebuilds its sections only when
 //! they change. Styles: `styles/cards/status.css`.
 
-use stencil_i18n::tr;
 use std::{borrow::Cow, path::Path};
 
+use stencil_i18n::tr;
 use stencil_kit::Kbds;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, Ui, ui};

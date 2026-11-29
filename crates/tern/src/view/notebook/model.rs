@@ -10,7 +10,6 @@
 //! cells with snapshots ([`Saved`]) or moves a run; its inverse is the same
 //! shape, so undo and redo are one function.
 
-use stencil_i18n::tr;
 use std::{
 	collections::{BTreeMap, VecDeque},
 	ops::{Deref, DerefMut, Range},
@@ -20,6 +19,7 @@ use std::{
 use serde_json::{Map, Value};
 use stencil_code::{Document, FileMeta, Kind};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Notebook, outputs::Outputs};
 use stencil_textbuf::{Rope, encoding};
 
@@ -405,9 +405,10 @@ impl Cell {
 	/// Collapses or expands its heading section.
 	pub fn set_heading_collapsed(&mut self, on: bool) {
 		if on {
-			self
-				.metadata
-				.insert(tr!("blocks.notebook.jp_markdownheadingcollapsed").into_owned(), Value::Bool(true));
+			self.metadata.insert(
+				tr!("blocks.notebook.jp_markdownheadingcollapsed").into_owned(),
+				Value::Bool(true),
+			);
 		} else {
 			self.metadata.remove("jp-MarkdownHeadingCollapsed");
 		}

@@ -1,12 +1,12 @@
 //! The process table's rows: which processes show, in what order and how
 //! deep ([`arrange`]), and how a pooled row shows one ([`Fill`]).
 
-use stencil_i18n::tr;
 use std::{
 	cmp::Ordering,
 	collections::{HashMap, HashSet},
 };
 
+use stencil_i18n::tr;
 use stencil_icons::IconHandle;
 use stencil_procs::{Proc, State};
 use stencil_tern_icons::Icon;
@@ -195,7 +195,9 @@ fn compare(procs: &[Proc], names: &[String], i: usize, j: usize, block: ProcsBlo
 }
 
 /// The shared process-table column declarations.
-pub fn columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 8]) -> [stencil_kit::table::Column<'a>; 8] {
+pub fn columns<'a>(
+	labels: &'a [std::borrow::Cow<'static, str>; 8],
+) -> [stencil_kit::table::Column<'a>; 8] {
 	std::array::from_fn(|i| stencil_kit::table::Column {
 		label:    &labels[i],
 		class:    "pr-h",

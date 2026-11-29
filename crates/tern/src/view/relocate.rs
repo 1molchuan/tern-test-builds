@@ -29,7 +29,10 @@ pub fn ask(app: &mut Tern, from: Relocation) {
 		title:    None,
 		message:  tr!("stage.relocate.move_tern_to_applications").into_owned(),
 		detail:   Some(tr!("stage.relocate.tern_keeps_itself_up_to_date_from").into_owned()),
-		buttons:  vec![tr!("stage.relocate.move_to_applications").into_owned(), tr!("stage.relocate.not_now").into_owned()],
+		buttons:  vec![
+			tr!("stage.relocate.move_to_applications").into_owned(),
+			tr!("stage.relocate.not_now").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: Some((tr!("stage.relocate.don_t_ask_again").into_owned(), false)),

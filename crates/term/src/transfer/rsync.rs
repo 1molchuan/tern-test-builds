@@ -274,11 +274,16 @@ impl Patcher {
 	/// Checks that the delta ended cleanly and that the checksum verified.
 	pub(crate) fn finish(&mut self) -> io::Result<()> {
 		if self.phase != Phase::Op {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.there_are_leftover_bytes_in_the_delta").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.there_are_leftover_bytes_in_the_delta").into_owned(),
+			));
 		}
 		if !self.checksum_verified {
 			return Err(invalid(
-				stencil_i18n::tr!("transfer_rsync.the_checksum_was_not_received_at_the_end_of_the_delta_data").into_owned(),
+				stencil_i18n::tr!(
+					"transfer_rsync.the_checksum_was_not_received_at_the_end_of_the_delta_data"
+				)
+				.into_owned(),
 			));
 		}
 		self.out.flush()
@@ -292,7 +297,12 @@ impl Patcher {
 			1 => 4,  // Data
 			2 => 2,  // Hash
 			3 => 12, // BlockRange
-			other => return Err(invalid(stencil_i18n::tr!("transfer_rsync.unknown_operation_type", other = other))),
+			other => {
+				return Err(invalid(stencil_i18n::tr!(
+					"transfer_rsync.unknown_operation_type",
+					other = other
+				)));
+			},
 		};
 		self.body_have = 0;
 		self.phase = Phase::Body;
@@ -331,7 +341,11 @@ impl Patcher {
 		if self.hash_have == self.hash_len {
 			let actual = canonical128(self.checksum.digest128());
 			if actual != self.hash {
-				return Err(invalid(stencil_i18n::tr!("transfer_rsync.failed_to_verify_overall_file_checksum_actual_expected", hex_encode_actual = hex::encode(&actual), hex_encode_self_hash = hex::encode(&self.hash))));
+				return Err(invalid(stencil_i18n::tr!(
+					"transfer_rsync.failed_to_verify_overall_file_checksum_actual_expected",
+					hex_encode_actual = hex::encode(&actual),
+					hex_encode_self_hash = hex::encode(&self.hash)
+				)));
 			}
 			self.checksum_verified = true;
 			self.phase = Phase::Op;
@@ -354,7 +368,11 @@ impl Patcher {
 					.checked_add(count)
 					.is_none_or(|last| last >= self.src_blocks)
 				{
-					return Err(invalid(stencil_i18n::tr!("transfer_rsync.block_range_is_outside_the_file_being_patched", index = index, index_saturating_add_count = index.saturating_add(count))));
+					return Err(invalid(stencil_i18n::tr!(
+						"transfer_rsync.block_range_is_outside_the_file_being_patched",
+						index = index,
+						index_saturating_add_count = index.saturating_add(count)
+					)));
 				}
 				for i in index..=index + count {
 					self.write_block(i)?;
@@ -372,7 +390,10 @@ impl Patcher {
 			_ => {
 				let len = usize::from(u16::from_le_bytes(self.body[..2].try_into().unwrap()));
 				if len != CHECKSUM_SIZE {
-					return Err(invalid(stencil_i18n::tr!("transfer_rsync.checksum_digest_not_the_correct_size").into_owned()));
+					return Err(invalid(
+						stencil_i18n::tr!("transfer_rsync.checksum_digest_not_the_correct_size")
+							.into_owned(),
+					));
 				}
 				self.hash_len = len;
 				self.hash_have = 0;
@@ -385,7 +406,10 @@ impl Patcher {
 	/// Copies one block of the old file to the output.
 	fn write_block(&mut self, index: u64) -> io::Result<()> {
 		if index >= self.src_blocks {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.block_index_is_outside_the_file_being_patched", index = index)));
+			return Err(invalid(stencil_i18n::tr!(
+				"transfer_rsync.block_index_is_outside_the_file_being_patched",
+				index = index
+			)));
 		}
 		self
 			.src
@@ -468,10 +492,16 @@ impl Differ {
 	/// Checks that the signature ended cleanly.
 	pub(crate) fn finish_signature_data(&mut self) -> io::Result<()> {
 		if !self.pending.is_empty() {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.there_were_leftover_bytes_in_the_signature_data", pending_len = self.pending.len())));
+			return Err(invalid(stencil_i18n::tr!(
+				"transfer_rsync.there_were_leftover_bytes_in_the_signature_data",
+				pending_len = self.pending.len()
+			)));
 		}
 		if !self.header_ok {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.no_header_was_found_in_the_signature_data").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.no_header_was_found_in_the_signature_data")
+					.into_owned(),
+			));
 		}
 		self.buf = vec![0; self.block_size * (DATA_SIZE_MULTIPLE + 1) + 1];
 		Ok(())
@@ -599,7 +629,10 @@ impl Differ {
 				self.flush_literals(out);
 				let drop = self.data_pos;
 				if drop == 0 {
-					return Err(invalid(stencil_i18n::tr!("transfer_rsync.internal_error_no_room_in_the_differ_buffer").into_owned()));
+					return Err(invalid(
+						stencil_i18n::tr!("transfer_rsync.internal_error_no_room_in_the_differ_buffer")
+							.into_owned(),
+					));
 				}
 				self.buf.copy_within(drop..self.buf_len, 0);
 				self.buf_len -= drop;
@@ -623,23 +656,40 @@ impl Differ {
 	fn read_header(&mut self) -> io::Result<()> {
 		let &header = self.pending.first_chunk::<HEADER_SIZE>().unwrap();
 		if u16::from_le_bytes(header[0..2].try_into().unwrap()) != 0 {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.invalid_version_in_signature_header").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.invalid_version_in_signature_header").into_owned(),
+			));
 		}
 		if u16::from_le_bytes(header[2..4].try_into().unwrap()) != 0 {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.invalid_checksum_type_in_signature_header").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.invalid_checksum_type_in_signature_header")
+					.into_owned(),
+			));
 		}
 		if u16::from_le_bytes(header[4..6].try_into().unwrap()) != 0 {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.invalid_strong_hash_in_signature_header").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.invalid_strong_hash_in_signature_header")
+					.into_owned(),
+			));
 		}
 		if u16::from_le_bytes(header[6..8].try_into().unwrap()) != 0 {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.invalid_weak_hash_in_signature_header").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.invalid_weak_hash_in_signature_header").into_owned(),
+			));
 		}
 		let block_size = u32::from_le_bytes(header[8..12].try_into().unwrap());
 		if block_size == 0 {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.rsync_signature_header_has_zero_block_size").into_owned()));
+			return Err(invalid(
+				stencil_i18n::tr!("transfer_rsync.rsync_signature_header_has_zero_block_size")
+					.into_owned(),
+			));
 		}
 		if block_size > MAX_BLOCK_SIZE {
-			return Err(invalid(stencil_i18n::tr!("transfer_rsync.rsync_signature_header_has_too_large_block_size", block_size = block_size, max_block_size = MAX_BLOCK_SIZE)));
+			return Err(invalid(stencil_i18n::tr!(
+				"transfer_rsync.rsync_signature_header_has_too_large_block_size",
+				block_size = block_size,
+				max_block_size = MAX_BLOCK_SIZE
+			)));
 		}
 		self.pending.drain(..HEADER_SIZE);
 		self.block_size = block_size as usize;
@@ -660,7 +710,10 @@ impl Differ {
 			used += BLOCK_HASH_SIZE;
 			self.num_blocks += 1;
 			if self.num_blocks as usize > MAX_SIGNATURE_BLOCKS {
-				result = Err(invalid(stencil_i18n::tr!("transfer_rsync.too_many_blocks_in_the_signature_data").into_owned()));
+				result = Err(invalid(
+					stencil_i18n::tr!("transfer_rsync.too_many_blocks_in_the_signature_data")
+						.into_owned(),
+				));
 				break;
 			}
 		}

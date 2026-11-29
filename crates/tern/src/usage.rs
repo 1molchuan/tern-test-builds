@@ -503,7 +503,9 @@ fn quiet(doc: &Map<String, Value>, id: &str, accounts: &[Account]) -> Vec<Quiet>
 	}
 	for e in entries("disabledCredentials") {
 		let who = text(e, "email");
-		let why = text(e, "cause").unwrap_or_else(|| stencil_i18n::tr!("cli.usage.omp_disabled_its_credentials").into_owned());
+		let why = text(e, "cause").unwrap_or_else(|| {
+			stencil_i18n::tr!("cli.usage.omp_disabled_its_credentials").into_owned()
+		});
 		if let Some(known) = out.iter_mut().find(|q| q.who.is_some() && q.who == who) {
 			known.disabled = Some(why);
 		} else {
@@ -920,7 +922,10 @@ mod fetcher {
 					let _ = child.wait();
 					return Err(if let Err(error) = ended {
 						tracing::warn!(%error, ?args, "lost track of omp");
-						stencil_i18n::tr!("cli.usage.can_t_run_omp_2", error = stencil_i18n::Arg::display(&error))
+						stencil_i18n::tr!(
+							"cli.usage.can_t_run_omp_2",
+							error = stencil_i18n::Arg::display(&error)
+						)
 					} else {
 						tracing::warn!(?args, "omp took over {LIMIT:?}; stopped it");
 						stencil_i18n::tr!("cli.usage.omp_didn_t_answer").into_owned()
@@ -938,10 +943,15 @@ mod fetcher {
 				err.lines()
 					.map(str::trim)
 					.find(|line| !line.is_empty())
-					.map_or_else(|| stencil_i18n::tr!(
-						"cli.usage.omp_failed",
-						status = stencil_i18n::Arg::display(&status),
-					), str::to_owned),
+					.map_or_else(
+						|| {
+							stencil_i18n::tr!(
+								"cli.usage.omp_failed",
+								status = stencil_i18n::Arg::display(&status),
+							)
+						},
+						str::to_owned,
+					),
 			);
 		}
 		Ok(out)

@@ -66,7 +66,9 @@ impl Local {
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
 		// waitpid(0) and kill(0) target a process group, not an adopted child.
 		if pid == 0 {
-			return Err(TermError::Io(stencil_i18n::tr!("pty_unix.the_adopted_process_id_must_be_positive").into_owned()));
+			return Err(TermError::Io(
+				stencil_i18n::tr!("pty_unix.the_adopted_process_id_must_be_positive").into_owned(),
+			));
 		}
 		stencil_os::fd::set_on_exec(&master, stencil_os::fd::OnExec::Close).map_err(io)?;
 		let local = Self::on(File::from(master), pid, status, wake)?;

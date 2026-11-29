@@ -25,8 +25,8 @@
 //! Back named for the level above ([`crumbs`], [`pop`]). Each pushed page
 //! slides in from the right on a smooth spring ([`push_in`]).
 
-use stencil_i18n::tr;
 use stencil_db::sqlite::ident::ObjectId;
+use stencil_i18n::tr;
 use stencil_kit::DialogHandle;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, Ui, ui};
@@ -343,7 +343,11 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 				.mount(ui, g);
 			Row::new(tr!("sqlite.phone_query.compact"))
 				.icon(Icon::Database)
-				.value(if pending { tr!("sqlite.phone_query.writes_changes") } else { std::borrow::Cow::Borrowed("") })
+				.value(if pending {
+					tr!("sqlite.phone_query.writes_changes")
+				} else {
+					std::borrow::Cow::Borrowed("")
+				})
 				.key("compact")
 				.disabled(!writable)
 				.title(tr!("sqlite.phone_query.vacuum_rebuilds_main_and_scratch"))
@@ -401,16 +405,23 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 		move |app, parts| {
 			let ui = &mut app.ui;
 			phone_sheet::section(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
-			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
+			let g =
+				phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
 			let note = ui!(ui, parts.page => <p class="sqq-note" role="status"/>).root;
 			let say = move |ui: &mut Ui<Tern>, picks: &[String]| {
 				let what = match picks {
 					[] => tr!("sqlite.phone_query.choose_a_database_to_compact").into_owned(),
 					[one] => tr!("sqlite.phone_query.compact_one", one = stencil_i18n::Arg::display(&(one))),
-					many => tr!("sqlite.phone_query.compact_value", value = stencil_i18n::Arg::display(&(many.join(" and ")))),
+					many => tr!(
+						"sqlite.phone_query.compact_value",
+						value = stencil_i18n::Arg::display(&(many.join(" and ")))
+					),
 				};
 				let text = if pending && !picks.is_empty() {
-					tr!("sqlite.phone_query.what_your_pending_changes_are_written_first", what = stencil_i18n::Arg::display(&(what)))
+					tr!(
+						"sqlite.phone_query.what_your_pending_changes_are_written_first",
+						what = stencil_i18n::Arg::display(&(what))
+					)
 				} else {
 					what
 				};

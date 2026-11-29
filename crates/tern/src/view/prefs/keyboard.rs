@@ -121,8 +121,12 @@ pub fn build(app: &mut Tern) {
 		input_method(app);
 	}
 	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.preset"));
-	let labels = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| KeymapPreset::ALL[i].localized_label());
-	let presets = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| (KeymapPreset::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| {
+		KeymapPreset::ALL[i].localized_label()
+	});
+	let presets = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| {
+		(KeymapPreset::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -220,8 +224,12 @@ fn cap_refs<'a>(caps: &'a [Cow<'static, str>]) -> SmallVec<[&'a str; 8]> {
 /// back for a keyboard the system swaps them on.
 fn modifiers(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.modifiers"));
-	let labels = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| OptionKey::ALL[i].localized_label());
-	let options = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| (OptionKey::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| {
+		OptionKey::ALL[i].localized_label()
+	});
+	let options = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| {
+		(OptionKey::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
@@ -328,7 +336,9 @@ fn set_hotkey(app: &mut Tern, hotkey: &Hotkey, presses: &[KeyPress]) -> Result<(
 	let settings = &mut app.session.settings;
 	let other = hotkey.other().spelled(settings);
 	if keymap::hotkey_chord(settings, other).and_then(Result::ok) == Some(chord) {
-		return Err(stencil_i18n::tr!("prefs.keyboard.the_other_global_hotkey_already_uses_it").into_owned());
+		return Err(
+			stencil_i18n::tr!("prefs.keyboard.the_other_global_hotkey_already_uses_it").into_owned(),
+		);
 	}
 	*hotkey.setting(settings) = spelled;
 	Ok(())
@@ -345,8 +355,12 @@ fn clear_hotkey(app: &mut Tern, hotkey: &Hotkey, _: usize) {
 /// desktop's own shortcut runs `tern quick`.
 fn quick_terminal(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.quick_terminal"));
-	let labels = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| QuickStyle::ALL[i].localized_label());
-	let styles = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| (QuickStyle::ALL[i], labels[i].as_ref()));
+	let labels = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| {
+		QuickStyle::ALL[i].localized_label()
+	});
+	let styles = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| {
+		(QuickStyle::ALL[i], labels[i].as_ref())
+	});
 	let how = if cfg!(target_os = "linux") {
 		tr!("prefs.keyboard.quick_shortcut_linux")
 	} else {
@@ -382,9 +396,7 @@ fn key_row(app: &mut Tern) {
 		.iter()
 		.filter_map(|spelled| keymap::extra_key(settings, spelled).err())
 		.collect();
-	let mut hint = String::from(
-		stencil_i18n::tr!("prefs.keyboard.keys_of_your_own_on_a_row"),
-	);
+	let mut hint = String::from(stencil_i18n::tr!("prefs.keyboard.keys_of_your_own_on_a_row"));
 	if !wrong.is_empty() {
 		hint.push_str(" Left off: ");
 		hint.push_str(&wrong.join("; "));
@@ -623,13 +635,17 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 	};
 	bindable(first)?;
 	if keymap::mixed(&keys) {
-		return Err(stencil_i18n::tr!("prefs.keyboard.a_modifier_tapped_alone_goes_only_with").into_owned());
+		return Err(
+			stencil_i18n::tr!("prefs.keyboard.a_modifier_tapped_alone_goes_only_with").into_owned(),
+		);
 	}
 	let keymap = keymap::current();
 	let binds: Vec<(Vec<Shortcut>, Action)> = match &row.target {
 		Target::One(action) => vec![(keys.clone(), action.clone())],
 		Target::Tabs => digit_row(press)
-			.ok_or_else(|| stencil_i18n::tr!("prefs.keyboard.hold_modifiers_and_type_a_digit").into_owned())?
+			.ok_or_else(|| {
+				stencil_i18n::tr!("prefs.keyboard.hold_modifiers_and_type_a_digit").into_owned()
+			})?
 			.into_iter()
 			.enumerate()
 			.map(|(n, key)| {
@@ -882,8 +898,20 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Sqlite(_) => (6, 0),
 		Action::Notebook(_) => (7, 0),
 		// After Notebooks.
-		Action::Board(_) => (TOPICS.iter().position(|&t| t == "topic_boards").unwrap_or(7), 0),
-		Action::Canvas(_) => (TOPICS.iter().position(|&t| t == "topic_canvases").unwrap_or(7), 0),
+		Action::Board(_) => (
+			TOPICS
+				.iter()
+				.position(|&t| t == "topic_boards")
+				.unwrap_or(7),
+			0,
+		),
+		Action::Canvas(_) => (
+			TOPICS
+				.iter()
+				.position(|&t| t == "topic_canvases")
+				.unwrap_or(7),
+			0,
+		),
 		Action::Git(_) => (TOPICS.iter().position(|&t| t == "topic_git").unwrap_or(9), 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}

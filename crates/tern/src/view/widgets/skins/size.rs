@@ -14,9 +14,9 @@
 //! an image or a 3D model in focus the widget shows its readout (zoom,
 //! primitives) as text instead.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_math::Size;
 use stencil_ui::Tag;
 

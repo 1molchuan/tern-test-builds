@@ -183,7 +183,12 @@ pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 pub fn associations() -> stencil_window::Associations {
 	use stencil_window::{FileRole, FileType, UrlScheme};
 	/// The OS's owned description for one kind of file.
-	fn kind(name: impl Into<String>, role: FileRole, extensions: &[&str], mime: &[&str]) -> FileType {
+	fn kind(
+		name: impl Into<String>,
+		role: FileRole,
+		extensions: &[&str],
+		mime: &[&str],
+	) -> FileType {
 		FileType {
 			name: name.into(),
 			extensions: extensions.iter().map(|&e| e.to_owned()).collect(),
@@ -199,10 +204,18 @@ pub fn associations() -> stencil_window::Associations {
 			name:   stencil_i18n::tr!("files_carly.file_opening.tern_link").into_owned(),
 		}],
 		file_types: vec![
-			kind(stencil_i18n::tr!("files_carly.file_opening.plain_text"), FileRole::Editor, &["txt", "text", "log"], &["text/plain"]),
-			kind(stencil_i18n::tr!("files_carly.file_opening.markdown"), FileRole::Editor, &["md", "markdown", "mdown", "mkd"], &[
-				"text/markdown",
-			]),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.plain_text"),
+				FileRole::Editor,
+				&["txt", "text", "log"],
+				&["text/plain"],
+			),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.markdown"),
+				FileRole::Editor,
+				&["md", "markdown", "mdown", "mkd"],
+				&["text/markdown"],
+			),
 			kind(
 				stencil_i18n::tr!("files_carly.file_opening.source_code"),
 				FileRole::Editor,
@@ -213,16 +226,36 @@ pub fn associations() -> stencil_window::Associations {
 				],
 				&["text/x-source"],
 			),
-			kind(stencil_i18n::tr!("files_carly.file_opening.image"), FileRole::Viewer, &["png", "jpg", "jpeg", "gif", "webp"], &[
-				"image/png",
-				"image/jpeg",
-				"image/gif",
-				"image/webp",
-			]),
-			kind(stencil_i18n::tr!("files_carly.file_opening.svg_drawing"), FileRole::Editor, &["svg"], &["image/svg+xml"]),
-			kind(stencil_i18n::tr!("files_carly.file_opening.sqlite_project"), FileRole::Editor, &["sqbpro"], &["application/x-sqbpro"]),
-			kind(stencil_i18n::tr!("files_carly.file_opening.jupyter_notebook"), FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
-			kind(stencil_i18n::tr!("files_carly.file_opening.cpu_profile"), FileRole::Viewer, &["cpuprofile"], &[]),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.image"),
+				FileRole::Viewer,
+				&["png", "jpg", "jpeg", "gif", "webp"],
+				&["image/png", "image/jpeg", "image/gif", "image/webp"],
+			),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.svg_drawing"),
+				FileRole::Editor,
+				&["svg"],
+				&["image/svg+xml"],
+			),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.sqlite_project"),
+				FileRole::Editor,
+				&["sqbpro"],
+				&["application/x-sqbpro"],
+			),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.jupyter_notebook"),
+				FileRole::Editor,
+				&["ipynb"],
+				&["application/x-ipynb+json"],
+			),
+			kind(
+				stencil_i18n::tr!("files_carly.file_opening.cpu_profile"),
+				FileRole::Viewer,
+				&["cpuprofile"],
+				&[],
+			),
 		]
 		.into_iter()
 		// What database blocks open: databases to edit, data files to view.

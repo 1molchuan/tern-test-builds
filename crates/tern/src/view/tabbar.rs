@@ -462,7 +462,9 @@ pub fn memory_text(mib: u32) -> String {
 
 /// What `limits` hold a tab to (`4 vCPU · 8 GB`); `None` without any.
 pub fn limits_text(limits: &Limits) -> Option<String> {
-	let cpus = limits.cpus.map(|n| stencil_i18n::tr!("core.tabbar.n_vcpu", n = stencil_i18n::Arg::display(&n)));
+	let cpus = limits
+		.cpus
+		.map(|n| stencil_i18n::tr!("core.tabbar.n_vcpu", n = stencil_i18n::Arg::display(&n)));
 	let memory = limits.memory_mib.map(|m| memory_text(m.get()));
 	match (cpus, memory) {
 		(Some(c), Some(m)) => Some(format!("{c} · {m}")),

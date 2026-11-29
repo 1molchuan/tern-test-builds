@@ -10,7 +10,7 @@ use crate::transcript::{Ask, Entry, Phase};
 #[derive(Debug)]
 pub struct Printer {
 	/// Entries printed whole.
-	shown:   usize,
+	shown:  usize,
 	/// Bytes of the streaming entry after them printed so far.
 	partial: usize,
 	/// ANSI styles go out (stdout is a terminal).

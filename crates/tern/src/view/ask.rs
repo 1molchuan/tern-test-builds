@@ -182,7 +182,10 @@ pub fn sync(app: &mut Tern) {
 				what = AsRef::<str>::as_ref(&what),
 			),
 			detail:   Some(preview(&text)),
-			buttons:  vec![tr!("stage.ask.copy").into_owned(), tr!("stage.ask.don_t_copy").into_owned()],
+			buttons:  vec![
+				tr!("stage.ask.copy").into_owned(),
+				tr!("stage.ask.don_t_copy").into_owned(),
+			],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
@@ -205,7 +208,11 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 				title:    Some(tr!("stage.ask.hyperlink_activated").into_owned()),
 				message:  tr!("stage.ask.open_this_link").into_owned(),
 				detail:   Some(paste::replace_controls(url)),
-				buttons:  vec![tr!("stage.ask.open").into_owned(), tr!("stage.ask.copy_link").into_owned(), tr!("stage.ask.cancel").into_owned()],
+				buttons:  vec![
+					tr!("stage.ask.open").into_owned(),
+					tr!("stage.ask.copy_link").into_owned(),
+					tr!("stage.ask.cancel").into_owned(),
+				],
 				default:  0,
 				cancel:   Some(2),
 				checkbox: None,
@@ -238,7 +245,11 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 			Paste::Dangerous { text, sanitized } => (
 				tr!("stage.ask.the_text_to_paste_holds_control_codes"),
 				tr!("stage.ask.a_program_that_does_not_expect_them"),
-				vec![tr!("stage.ask.sanitize_and_paste"), tr!("stage.ask.paste_anyway"), tr!("stage.ask.cancel")],
+				vec![
+					tr!("stage.ask.sanitize_and_paste"),
+					tr!("stage.ask.paste_anyway"),
+					tr!("stage.ask.cancel"),
+				],
 				vec![sanitized, text],
 			),
 			Paste::Large(text) => (
@@ -266,7 +277,11 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 /// `force` to force quit them: Quit (SIGTERM), Force Quit (SIGKILL) or
 /// Cancel; a force question offers only Force Quit and Cancel.
 pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bool) {
-	let verb = if force { tr!("stage.ask.force_quit") } else { tr!("stage.ask.quit") };
+	let verb = if force {
+		tr!("stage.ask.force_quit")
+	} else {
+		tr!("stage.ask.quit")
+	};
 	// A remote host's processes are named with it: the same id here is
 	// another process.
 	let on = app
@@ -294,12 +309,20 @@ pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bo
 	let buttons = if force {
 		vec![tr!("stage.ask.force_quit_2").into_owned(), tr!("stage.ask.cancel").into_owned()]
 	} else {
-		vec![tr!("stage.ask.quit").into_owned(), tr!("stage.ask.force_quit_2").into_owned(), tr!("stage.ask.cancel").into_owned()]
+		vec![
+			tr!("stage.ask.quit").into_owned(),
+			tr!("stage.ask.force_quit_2").into_owned(),
+			tr!("stage.ask.cancel").into_owned(),
+		]
 	};
 	let cancel = buttons.len() - 1;
 	let question = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(if force { tr!("stage.ask.force_quit_question").into_owned() } else { tr!("stage.ask.quit_question").into_owned() }),
+		title: Some(if force {
+			tr!("stage.ask.force_quit_question").into_owned()
+		} else {
+			tr!("stage.ask.quit_question").into_owned()
+		}),
 		message,
 		detail: Some(detail.into_owned()),
 		buttons,
@@ -373,16 +396,22 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 		tr!("stage.ask.apply_the_limits")
 	};
 	let (message, ends) = match running {
-		[one] => (tr!(
-			"stage.ask.restart_to",
-			one = AsRef::<str>::as_ref(&one),
-			goal = AsRef::<str>::as_ref(&goal),
-		), tr!("stage.ask.it_ends")),
-		many => (tr!(
-			"stage.ask.restart_programs_count",
-			many_len = many.len(),
-			goal = AsRef::<str>::as_ref(&goal),
-		), tr!("stage.ask.they_end")),
+		[one] => (
+			tr!(
+				"stage.ask.restart_to",
+				one = AsRef::<str>::as_ref(&one),
+				goal = AsRef::<str>::as_ref(&goal),
+			),
+			tr!("stage.ask.it_ends"),
+		),
+		many => (
+			tr!(
+				"stage.ask.restart_programs_count",
+				many_len = many.len(),
+				goal = AsRef::<str>::as_ref(&goal),
+			),
+			tr!("stage.ask.they_end"),
+		),
 	};
 	let list = if running.len() > 1 {
 		format!("{}\n\n", running.join("\n"))
@@ -441,7 +470,10 @@ pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 			 deleted."
 		),
 		detail:   None,
-		buttons:  vec![tr!("stage.ask.discard_machine_2").into_owned(), tr!("stage.ask.cancel").into_owned()],
+		buttons:  vec![
+			tr!("stage.ask.discard_machine_2").into_owned(),
+			tr!("stage.ask.cancel").into_owned(),
+		],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -537,7 +569,10 @@ pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 		title:    Some(tr!("stage.ask.set_up_cloud_environment").into_owned()),
 		message:  tr!("stage.ask.discover_consent").into_owned(),
 		detail:   None,
-		buttons:  vec![tr!("stage.ask.send_sign_ins").into_owned(), tr!("stage.ask.cancel").into_owned()],
+		buttons:  vec![
+			tr!("stage.ask.send_sign_ins").into_owned(),
+			tr!("stage.ask.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -631,10 +666,8 @@ pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 #[cfg(native)]
 pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 	let name = paste::replace_controls(&link.name);
-	let mut facts = vec![tr!(
-		"stage.ask.address",
-		link_spec = stencil_i18n::Arg::display(&(link.spec())),
-	)];
+	let mut facts =
+		vec![tr!("stage.ask.address", link_spec = stencil_i18n::Arg::display(&(link.spec())),)];
 	if !link.addrs.is_empty() {
 		let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
 		facts.push(tr!(
@@ -650,7 +683,12 @@ pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("stage.ask.pair_with_computer").into_owned()),
 		message:  tr!("stage.ask.pair_with", name = AsRef::<str>::as_ref(&name)),
-		detail:   Some(tr!("stage.ask.pairing_detail", facts = facts.join("\n"), name = &name, user = paste::replace_controls(&link.user))),
+		detail:   Some(tr!(
+			"stage.ask.pairing_detail",
+			facts = facts.join("\n"),
+			name = &name,
+			user = paste::replace_controls(&link.user)
+		)),
 		buttons:  vec![tr!("stage.ask.pair").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),

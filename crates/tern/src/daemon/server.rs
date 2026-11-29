@@ -512,25 +512,25 @@ struct Upgrading {
 struct Hubs {
 	/// The file hub: open files' buffers, saves, watching, journals
 	/// (`None` when its threads could not start).
-	files:      Option<Hub>,
+	files:         Option<Hub>,
 	/// The canvas hub: open canvases' records, autosaves (`None` when its
 	/// threads could not start).
-	canvases:   Option<canvas::hub::Hub>,
+	canvases:      Option<canvas::hub::Hub>,
 	/// The hubs were told which notes and canvases the structure names
 	/// (once: orphaned ones are looked for then).
-	notes_told: bool,
+	notes_told:    bool,
 	/// Scripts' browser ops in flight to windows, and which window each
 	/// automated browser block lives in; CLIs' opens in flight.
-	relay:      Relay,
+	relay:         Relay,
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(hosts)]
-	plugins:    Option<stencil_plugins::host::Runtime>,
+	plugins:       Option<stencil_plugins::host::Runtime>,
 	/// The last locale accepted from a window, also used if plugins load later.
 	#[cfg(hosts)]
 	plugin_locale: Option<stencil_i18n::Locale>,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
-	puts:       Option<Sender<PutJob>>,
+	puts:          Option<Sender<PutJob>>,
 }
 
 /// Why the loop ended.
@@ -2465,13 +2465,13 @@ impl Daemon {
 				let window = self.window_of(from);
 				let inspect = Inspect {
 					layout:   self.windows.layouts.get(&window).cloned(),
-					panes:    self
+					panes: self
 						.panes
 						.iter()
 						.filter(|(_, p)| p.window == window && p.shadow.is_none())
 						.map(|(&pane, p)| p.info(pane))
 						.collect(),
-					clients:  self
+					clients: self
 						.clients
 						.iter()
 						.filter(|(_, c)| c.conn.ready && c.conn.kind != ClientKind::Tray)

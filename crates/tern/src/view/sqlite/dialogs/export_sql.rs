@@ -21,7 +21,6 @@
 //! table list's `Check`'s among them; `sqlite dialogs accept PATH` writes
 //! PATH without asking.
 
-use stencil_i18n::tr;
 use std::{
 	fmt::Write as _,
 	path::{Path, PathBuf},
@@ -33,6 +32,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::Schema,
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectHandle, SelectOption,
 	ToastLevel,
@@ -348,7 +348,9 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		.subtitle(database)
 		.icon(Icon::Database)
 		.size(DialogSize::Lg)
-		.primary(tr!("sqlite.dialogs_export_sql.export"), move |app: &mut Tern| accept(app, id, None));
+		.primary(tr!("sqlite.dialogs_export_sql.export"), move |app: &mut Tern| {
+			accept(app, id, None)
+		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -372,9 +374,12 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		Select::<Tern, DumpWhat>::default()
 			.label(tr!("sqlite.dialogs_export_sql.what_to_export"))
 			.options(vec![
-				SelectOption::new(DumpWhat::Everything, tr!("sqlite.dialogs_export_sql.everything")).detail(tr!("sqlite.dialogs_export_sql.schema_and_data")),
-				SelectOption::new(DumpWhat::SchemaOnly, tr!("sqlite.dialogs_export_sql.schema_only")).detail("CREATE"),
-				SelectOption::new(DumpWhat::DataOnly, tr!("sqlite.dialogs_export_sql.data_only")).detail("INSERT"),
+				SelectOption::new(DumpWhat::Everything, tr!("sqlite.dialogs_export_sql.everything"))
+					.detail(tr!("sqlite.dialogs_export_sql.schema_and_data")),
+				SelectOption::new(DumpWhat::SchemaOnly, tr!("sqlite.dialogs_export_sql.schema_only"))
+					.detail("CREATE"),
+				SelectOption::new(DumpWhat::DataOnly, tr!("sqlite.dialogs_export_sql.data_only"))
+					.detail("INSERT"),
 			])
 			.value(choices.what)
 			.on_change(move |app: &mut Tern, w: &DumpWhat| edit(app, id, |c| c.what = *w)),
@@ -388,7 +393,8 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		Select::<Tern, bool>::default()
 			.label(tr!("sqlite.dialogs_export_sql.old_schema"))
 			.options(vec![
-				SelectOption::new(true, tr!("sqlite.dialogs_export_sql.keep_old_schema")).detail("CREATE TABLE IF NOT EXISTS"),
+				SelectOption::new(true, tr!("sqlite.dialogs_export_sql.keep_old_schema"))
+					.detail("CREATE TABLE IF NOT EXISTS"),
 				SelectOption::new(false, tr!("sqlite.dialogs_export_sql.overwrite_old_schema"))
 					.detail(tr!("sqlite.dialogs_export_sql.drop_table_then_create_table")),
 			])
@@ -429,7 +435,11 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		ui,
 		row.control,
 	);
-	form::help(ui, opts, &tr!("sqlite.dialogs_export_sql.views_are_always_included_indices_and_triggers"));
+	form::help(
+		ui,
+		opts,
+		&tr!("sqlite.dialogs_export_sql.views_are_always_included_indices_and_triggers"),
+	);
 	let s = ui!(ui, opts =>
 		<div class="sq-es-sketch">
 			<span class="sq-sql-label">{tr!("sqlite.dialogs_export_sql.script")}</span>
@@ -473,7 +483,11 @@ pub(super) fn accept(app: &mut Tern, id: u64, path: Option<PathBuf>) {
 	let tables = d.picked();
 	let all = tables.len() == d.picker.len();
 	if tables.is_empty() {
-		super::error(app, id, Some(&tr!("sqlite.dialogs_export_sql.please_select_at_least_one_table_or")));
+		super::error(
+			app,
+			id,
+			Some(&tr!("sqlite.dialogs_export_sql.please_select_at_least_one_table_or")),
+		);
 		return;
 	}
 	if let Some(path) = path {
@@ -544,15 +558,23 @@ fn start(app: &mut Tern, id: u64, path: PathBuf) {
 		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let (dest, transfer) = super::export_dest(app, id, &path);
 	let op = Op::Dump { options, dest };
-	super::job(app, id, &tr!("sqlite.dialogs_export_sql.exporting_file", file = stencil_i18n::Arg::display(&(file))), op, move |app: &mut Tern, id, reply| {
-		let result = match reply {
-			Reply::Exported(results) => results.into_iter().next(),
-			_ => None,
-		};
-		let result = result.unwrap_or_else(|| Err(Some(tr!("sqlite.dialogs_export_sql.the_export_didn_t_run").into_owned())));
-		let result = super::deliver(app, id, transfer, &path, result);
-		landed(app, id, &path, result);
-	});
+	super::job(
+		app,
+		id,
+		&tr!("sqlite.dialogs_export_sql.exporting_file", file = stencil_i18n::Arg::display(&(file))),
+		op,
+		move |app: &mut Tern, id, reply| {
+			let result = match reply {
+				Reply::Exported(results) => results.into_iter().next(),
+				_ => None,
+			};
+			let result = result.unwrap_or_else(|| {
+				Err(Some(tr!("sqlite.dialogs_export_sql.the_export_didn_t_run").into_owned()))
+			});
+			let result = super::deliver(app, id, transfer, &path, result);
+			landed(app, id, &path, result);
+		},
+	);
 }
 
 /// The dump finished (`Err(None)`: stopped).
@@ -578,7 +600,12 @@ fn landed(app: &mut Tern, id: u64, path: &Path, result: Result<u64, Option<Strin
 		Err(Some(message)) => {
 			tracing::warn!(path = %path.display(), "SQL export failed");
 			super::error(app, id, Some(&message));
-			toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_export_sql.export_cancelled_or_failed"), &message);
+			toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.dialogs_export_sql.export_cancelled_or_failed"),
+				&message,
+			);
 		},
 	}
 	app.render();
@@ -596,7 +623,9 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 				r
 			});
 			app.render();
-			return done.unwrap_or_else(|| Err(tr!("sqlite.dialogs_export_sql.export_sql_isn_t_open").into_owned()));
+			return done.unwrap_or_else(|| {
+				Err(tr!("sqlite.dialogs_export_sql.export_sql_isn_t_open").into_owned())
+			});
 		},
 		Verb::Everything => Box::new(|c| c.what = DumpWhat::Everything),
 		Verb::Schema => Box::new(|c| c.what = DumpWhat::SchemaOnly),

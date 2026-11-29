@@ -10,8 +10,8 @@
 
 use std::path::PathBuf;
 
-use stencil_i18n::tr;
 use stencil_color::{Oklch, Rgb8};
+use stencil_i18n::tr;
 use stencil_kit::Theme;
 use stencil_math::{Size, Vec2};
 use stencil_platform::{ClipboardData, Image};
@@ -177,7 +177,11 @@ fn taken(app: &mut Tern, image: gfx::Image) {
 				.unwrap_or_default()
 				.to_string_lossy()
 				.into_owned();
-			stencil_kit::toast(&mut app.ui, &tr!("stage.screenshot.screenshot_copied_and_saved"), &name);
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("stage.screenshot.screenshot_copied_and_saved"),
+				&name,
+			);
 		},
 		Some(Err(error)) => {
 			tracing::warn!(error = %error, "cannot save screenshot");

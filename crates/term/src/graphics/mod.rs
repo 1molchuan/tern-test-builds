@@ -325,7 +325,10 @@ impl Graphics {
 				reason = "both image id and image number",
 				"graphics request rejected"
 			);
-			reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.must_not_specify_both_image_id_and_image_number"));
+			reply.fail(
+				Code::EInval,
+				stencil_i18n::tr!("graphics_mod.must_not_specify_both_image_id_and_image_number"),
+			);
 			outcome.reply = reply.finish(ReplyHeader::from_command(&cmd), false);
 			return outcome;
 		}
@@ -734,7 +737,10 @@ impl Graphics {
 			if command.data_width > MAX_IMAGE_DIMENSION || command.data_height > MAX_IMAGE_DIMENSION {
 				reply.fail(
 					Code::EInval,
-					stencil_i18n::tr!("graphics_mod.image_too_large_width_or_height_greater_than", MAX_IMAGE_DIMENSION = MAX_IMAGE_DIMENSION),
+					stencil_i18n::tr!(
+						"graphics_mod.image_too_large_width_or_height_greater_than",
+						MAX_IMAGE_DIMENSION = MAX_IMAGE_DIMENSION
+					),
 				);
 				return None;
 			}
@@ -779,7 +785,10 @@ impl Graphics {
 				.expect("a continuation has a loading image");
 			if !self.images.contains_key(&loading_for.image) {
 				self.loading.loading_for = None;
-				reply.fail(Code::EIlseq, stencil_i18n::tr!("graphics_mod.more_payload_loading_refers_to_non_existent_image"));
+				reply.fail(
+					Code::EIlseq,
+					stencil_i18n::tr!("graphics_mod.more_payload_loading_refers_to_non_existent_image"),
+				);
 				return None;
 			}
 			loading_for.image
@@ -821,7 +830,13 @@ impl Graphics {
 		if self.loading.data_size != required {
 			reply.fail(
 				Code::EInval,
-				stencil_i18n::tr!("graphics_mod.image_dimensions_x_do_not_match_data_size_expected_size", width = width, height = height, loading_data_size = self.loading.data_size, required = required),
+				stencil_i18n::tr!(
+					"graphics_mod.image_dimensions_x_do_not_match_data_size_expected_size",
+					width = width,
+					height = height,
+					loading_data_size = self.loading.data_size,
+					required = required
+				),
 			);
 			return None;
 		}
@@ -892,7 +907,10 @@ impl Graphics {
 			FORMAT_RGB | FORMAT_RGBA => {
 				let size = cmd.data_width as usize * cmd.data_height as usize * (format / 8) as usize;
 				if size == 0 {
-					reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.zero_width_height_not_allowed"));
+					reply.fail(
+						Code::EInval,
+						stencil_i18n::tr!("graphics_mod.zero_width_height_not_allowed"),
+					);
 					return false;
 				}
 				self.loading.data_size = size;
@@ -901,7 +919,10 @@ impl Graphics {
 				self.loading.is_opaque = format == FORMAT_RGB;
 			},
 			other => {
-				reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.unknown_image_format", other = other));
+				reply.fail(
+					Code::EInval,
+					stencil_i18n::tr!("graphics_mod.unknown_image_format", other = other),
+				);
 				return false;
 			},
 		}
@@ -1017,7 +1038,11 @@ impl Graphics {
 		if self.loading.buf.len() < self.loading.data_size {
 			reply.fail(
 				Code::ENoData,
-				stencil_i18n::tr!("graphics_mod.insufficient_image_data", loading_buf_len = self.loading.buf.len(), loading_data_size = self.loading.data_size),
+				stencil_i18n::tr!(
+					"graphics_mod.insufficient_image_data",
+					loading_buf_len = self.loading.buf.len(),
+					loading_data_size = self.loading.data_size
+				),
 			);
 			self.loading.completed = false;
 			return false;
@@ -1062,14 +1087,20 @@ impl Graphics {
 		if cmd.unicode_placement && cmd.parent_id != 0 {
 			reply.fail(
 				Code::EInval,
-				stencil_i18n::tr!("graphics_mod.put_command_creating_a_virtual_placement_cannot_refer_to_a_p"),
+				stencil_i18n::tr!(
+					"graphics_mod.put_command_creating_a_virtual_placement_cannot_refer_to_a_p"
+				),
 			);
 			return cmd.id;
 		}
 		let Some(image_id) = image.or_else(|| self.lookup_image(cmd)) else {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.put_command_refers_to_non_existent_image_with_id_and_number", id = cmd.id, image_number = cmd.image_number),
+				stencil_i18n::tr!(
+					"graphics_mod.put_command_refers_to_non_existent_image_with_id_and_number",
+					id = cmd.id,
+					image_number = cmd.image_number
+				),
 			);
 			return cmd.id;
 		};
@@ -1077,7 +1108,10 @@ impl Graphics {
 		if !image.root_frame_data_loaded {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.put_command_refers_to_image_with_id_that_could_not_load_its_", id = cmd.id),
+				stencil_i18n::tr!(
+					"graphics_mod.put_command_refers_to_image_with_id_that_could_not_load_its_",
+					id = cmd.id
+				),
 			);
 			return image.client_id;
 		}
@@ -1089,14 +1123,20 @@ impl Graphics {
 			let Some(parent_image) = self.image_by_client_id(cmd.parent_id) else {
 				reply.fail(
 					Code::ENoParent,
-					stencil_i18n::tr!("graphics_mod.put_command_refers_to_a_parent_image_with_id_that_does_not_e", parent_id = cmd.parent_id),
+					stencil_i18n::tr!(
+						"graphics_mod.put_command_refers_to_a_parent_image_with_id_that_does_not_e",
+						parent_id = cmd.parent_id
+					),
 				);
 				return cmd.id;
 			};
 			if self.images[&parent_image].placements.is_empty() {
 				reply.fail(
 					Code::ENoParent,
-					stencil_i18n::tr!("graphics_mod.put_command_refers_to_a_parent_image_with_id_that_has_no_pla", parent_id = cmd.parent_id),
+					stencil_i18n::tr!(
+						"graphics_mod.put_command_refers_to_a_parent_image_with_id_that_has_no_pla",
+						parent_id = cmd.parent_id
+					),
 				);
 				return cmd.id;
 			}
@@ -1108,7 +1148,11 @@ impl Graphics {
 				else {
 					reply.fail(
 						Code::ENoParent,
-						stencil_i18n::tr!("graphics_mod.put_command_refers_to_a_parent_image_placement_with_id_and_p", parent_id = cmd.parent_id, parent_placement_id = cmd.parent_placement_id),
+						stencil_i18n::tr!(
+							"graphics_mod.put_command_refers_to_a_parent_image_placement_with_id_and_p",
+							parent_id = cmd.parent_id,
+							parent_placement_id = cmd.parent_placement_id
+						),
 					);
 					return cmd.id;
 				};
@@ -1137,7 +1181,12 @@ impl Graphics {
 				// rejected parent leaves the placement as it was.
 				if let Some((parent_image, parent_ref)) = parent {
 					if parent_image == image_id && parent_ref == existing_id {
-						reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.put_command_refers_to_itself_as_its_own_parent"));
+						reply.fail(
+							Code::EInval,
+							stencil_i18n::tr!(
+								"graphics_mod.put_command_refers_to_itself_as_its_own_parent"
+							),
+						);
 						return cmd.id;
 					}
 					let old_parent = {
@@ -1465,7 +1514,11 @@ impl Graphics {
 		else {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n", id = cmd.id, image_number = cmd.image_number),
+				stencil_i18n::tr!(
+					"graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n",
+					id = cmd.id,
+					image_number = cmd.image_number
+				),
 			);
 			outcome.reply = reply.finish(ReplyHeader::from_command(cmd), false);
 			return;
@@ -1504,7 +1557,10 @@ impl Graphics {
 			if cmd.data_width > MAX_IMAGE_DIMENSION || cmd.data_height > MAX_IMAGE_DIMENSION {
 				reply.fail(
 					Code::EInval,
-					stencil_i18n::tr!("graphics_mod.image_too_large_width_or_height_greater_than", MAX_IMAGE_DIMENSION = MAX_IMAGE_DIMENSION),
+					stencil_i18n::tr!(
+						"graphics_mod.image_too_large_width_or_height_greater_than",
+						MAX_IMAGE_DIMENSION = MAX_IMAGE_DIMENSION
+					),
 				);
 				outcome.reply = reply.finish(header, false);
 				return;
@@ -1535,7 +1591,11 @@ impl Graphics {
 		if width > image_width {
 			reply.fail(
 				Code::EInval,
-				stencil_i18n::tr!("graphics_mod.frame_width_larger_than_image_width", width = width, image_width = image_width),
+				stencil_i18n::tr!(
+					"graphics_mod.frame_width_larger_than_image_width",
+					width = width,
+					image_width = image_width
+				),
 			);
 			outcome.reply = reply.finish(header, false);
 			return;
@@ -1543,7 +1603,11 @@ impl Graphics {
 		if height > image_height {
 			reply.fail(
 				Code::EInval,
-				stencil_i18n::tr!("graphics_mod.frame_height_larger_than_image_height", height = height, image_height = image_height),
+				stencil_i18n::tr!(
+					"graphics_mod.frame_height_larger_than_image_height",
+					height = height,
+					image_height = image_height
+				),
 			);
 			outcome.reply = reply.finish(header, false);
 			return;
@@ -1568,7 +1632,10 @@ impl Graphics {
 				!img.root_frame_data_loaded || img.placements.is_empty()
 			});
 			if self.used_storage + image_size > self.storage_limit * 5 {
-				reply.fail(Code::ENoSpc, stencil_i18n::tr!("graphics_mod.cache_size_exceeded_cannot_add_new_frames"));
+				reply.fail(
+					Code::ENoSpc,
+					stencil_i18n::tr!("graphics_mod.cache_size_exceeded_cannot_add_new_frames"),
+				);
 				outcome.reply = reply.finish(header, false);
 				return;
 			}
@@ -1615,7 +1682,13 @@ impl Graphics {
 		let canvas = if cmd.num_cells != 0 {
 			let image = self.images.get(&image_id).expect("the image exists");
 			let Some(base) = image.frame_for_number(cmd.num_cells) else {
-				reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.no_frame_with_number_found", num_cells = cmd.num_cells));
+				reply.fail(
+					Code::EInval,
+					stencil_i18n::tr!(
+						"graphics_mod.no_frame_with_number_found",
+						num_cells = cmd.num_cells
+					),
+				);
 				outcome.reply = reply.finish(*header, false);
 				return;
 			};
@@ -1707,7 +1780,11 @@ impl Graphics {
 			let mut reply = Reply::new();
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n", id = cmd.id, image_number = cmd.image_number),
+				stencil_i18n::tr!(
+					"graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n",
+					id = cmd.id,
+					image_number = cmd.image_number
+				),
 			);
 			outcome.reply = reply.finish(ReplyHeader::from_command(cmd), false);
 			return;
@@ -1762,7 +1839,11 @@ impl Graphics {
 		let Some(image_id) = self.lookup_image(cmd) else {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n", id = cmd.id, image_number = cmd.image_number),
+				stencil_i18n::tr!(
+					"graphics_mod.animation_command_refers_to_non_existent_image_with_id_and_n",
+					id = cmd.id,
+					image_number = cmd.image_number
+				),
 			);
 			outcome.reply = reply.finish(header, true);
 			return;
@@ -1771,7 +1852,11 @@ impl Graphics {
 		let Some(source) = image.frame_for_number(cmd.num_lines) else {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.no_source_frame_number_exists_in_image_id", num_lines = cmd.num_lines, client_id = image.client_id),
+				stencil_i18n::tr!(
+					"graphics_mod.no_source_frame_number_exists_in_image_id",
+					num_lines = cmd.num_lines,
+					client_id = image.client_id
+				),
 			);
 			outcome.reply = reply.finish(header, true);
 			return;
@@ -1779,7 +1864,11 @@ impl Graphics {
 		let Some(destination) = image.frame_for_number(cmd.num_cells) else {
 			reply.fail(
 				Code::ENoEnt,
-				stencil_i18n::tr!("graphics_mod.no_destination_frame_number_exists_in_image_id", num_cells = cmd.num_cells, client_id = image.client_id),
+				stencil_i18n::tr!(
+					"graphics_mod.no_destination_frame_number_exists_in_image_id",
+					num_cells = cmd.num_cells,
+					client_id = image.client_id
+				),
 			);
 			outcome.reply = reply.finish(header, true);
 			return;
@@ -1800,12 +1889,18 @@ impl Graphics {
 		let (dest_x, dest_y) = (u64::from(cmd.x), u64::from(cmd.y));
 		let (src_x, src_y) = (u64::from(cmd.cell_x), u64::from(cmd.cell_y));
 		if dest_x + width > image_width || dest_y + height > image_height {
-			reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.the_destination_rectangle_is_out_of_bounds"));
+			reply.fail(
+				Code::EInval,
+				stencil_i18n::tr!("graphics_mod.the_destination_rectangle_is_out_of_bounds"),
+			);
 			outcome.reply = reply.finish(header, true);
 			return;
 		}
 		if src_x + width > image_width || src_y + height > image_height {
-			reply.fail(Code::EInval, stencil_i18n::tr!("graphics_mod.the_source_rectangle_is_out_of_bounds"));
+			reply.fail(
+				Code::EInval,
+				stencil_i18n::tr!("graphics_mod.the_source_rectangle_is_out_of_bounds"),
+			);
 			outcome.reply = reply.finish(header, true);
 			return;
 		}
@@ -1816,7 +1911,9 @@ impl Graphics {
 		{
 			reply.fail(
 				Code::EInval,
-				stencil_i18n::tr!("graphics_mod.the_source_and_destination_rectangles_overlap_and_the_src_an"),
+				stencil_i18n::tr!(
+					"graphics_mod.the_source_and_destination_rectangles_overlap_and_the_src_an"
+				),
 			);
 			outcome.reply = reply.finish(header, true);
 			return;

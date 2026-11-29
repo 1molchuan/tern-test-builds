@@ -8,10 +8,10 @@
 //! under the pointer as it moves and making the hunk there current. The
 //! whole file (File mode) hides it: the code view shows its own rail.
 
-use stencil_i18n::tr;
 use std::rc::Rc;
 
 use stencil_diff::layout::Vis;
+use stencil_i18n::tr;
 use stencil_kit::rail::{self, Drag, Hit, Mark, Tone};
 use stencil_ui::{Event, PointerButton, ScrollBehavior, Ui};
 

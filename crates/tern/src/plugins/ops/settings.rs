@@ -39,12 +39,12 @@ pub fn tree(settings: &Settings) -> Result<Value, String> {
 pub fn lookup<'a>(tree: &'a Value, key: &str) -> Result<&'a Value, String> {
 	let mut value = tree;
 	for part in key.split('.') {
-		value = value
-			.get(part)
-			.ok_or_else(|| stencil_i18n::tr!(
+		value = value.get(part).ok_or_else(|| {
+			stencil_i18n::tr!(
 				"cli.plugins_ops_settings.unknown_preference",
 				key = stencil_i18n::Arg::display(&key),
-			))?;
+			)
+		})?;
 	}
 	Ok(value)
 }
@@ -104,7 +104,10 @@ fn overview_where(
 	let (Value::Object(values), Value::Object(defaults)) =
 		(list(settings, prefix)?, list(&Settings::default(), prefix)?)
 	else {
-		return Err(stencil_i18n::tr!("cli.plugins_ops_settings.settings_must_serialize_as_an_object").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_settings.settings_must_serialize_as_an_object")
+				.into_owned(),
+		);
 	};
 	let mut entries = Map::new();
 	let mut changed = Vec::new();
@@ -228,12 +231,12 @@ fn effective_range(key: &str, range: Option<Value>) -> Result<Option<Value>, Str
 fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 	let mut slot = tree;
 	for part in key.split('.') {
-		slot = slot
-			.get_mut(part)
-			.ok_or_else(|| stencil_i18n::tr!(
+		slot = slot.get_mut(part).ok_or_else(|| {
+			stencil_i18n::tr!(
 				"cli.plugins_ops_settings.unknown_preference",
 				key = stencil_i18n::Arg::display(&key),
-			))?;
+			)
+		})?;
 	}
 	if key != "keybinds"
 		&& let Some(incoming) = value.as_object().filter(|_| slot.is_object())
@@ -287,7 +290,12 @@ fn validate_parts(parts: &Value) -> Result<(), String> {
 		let key = format!("prompt_parts.{part}");
 		match part.as_str() {
 			"collapse" if !value.is_boolean() => {
-				return Err(stencil_i18n::tr!("cli.plugins_ops_settings.prompt_parts_collapse_must_be_a_boolean").into_owned());
+				return Err(
+					stencil_i18n::tr!(
+						"cli.plugins_ops_settings.prompt_parts_collapse_must_be_a_boolean"
+					)
+					.into_owned(),
+				);
 			},
 			"line_end" | "icons" | "spaced" if !(value.is_null() || value.is_boolean()) => {
 				return Err(stencil_i18n::tr!(
@@ -391,7 +399,10 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		.ok_or("widgets must be a list of {id, style} objects")?;
 	for widget in widgets {
 		if widget["id"].as_str().is_none_or(str::is_empty) {
-			return Err(stencil_i18n::tr!("cli.plugins_ops_settings.each_widget_needs_a_non_empty_string").into_owned());
+			return Err(
+				stencil_i18n::tr!("cli.plugins_ops_settings.each_widget_needs_a_non_empty_string")
+					.into_owned(),
+			);
 		}
 		let style = &widget["style"];
 		if !style.is_null() && style.as_str().is_none_or(str::is_empty) {
@@ -413,7 +424,12 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		.as_str()
 		.is_none_or(|name| stencil_term::PromptStyle::parse(name).is_none())
 	{
-		return Err(stencil_i18n::tr!("cli.plugins_ops_settings.unknown_prompt_style_describe_lists_its_values").into_owned());
+		return Err(
+			stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_prompt_style_describe_lists_its_values"
+			)
+			.into_owned(),
+		);
 	}
 	validate_parts(&value["prompt_parts"])?;
 	for (key, previous) in [
@@ -615,10 +631,12 @@ fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, 
 					key = stencil_i18n::Arg::display(&key),
 				));
 			},
-			None => return Err(stencil_i18n::tr!(
-				"cli.plugins_ops_settings.unknown_preference",
-				key = stencil_i18n::Arg::display(&key),
-			)),
+			None => {
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_settings.unknown_preference",
+					key = stencil_i18n::Arg::display(&key),
+				));
+			},
 		}
 	}
 	check_ranges(&leaves)?;
@@ -631,10 +649,12 @@ fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, 
 				.entry(part)
 				.or_insert_with(|| Value::Object(Map::new()))
 				.as_object_mut()
-				.ok_or_else(|| stencil_i18n::tr!(
-					"cli.plugins_ops_settings.overlapping_preference",
-					key = stencil_i18n::Arg::display(&key),
-				))?;
+				.ok_or_else(|| {
+					stencil_i18n::tr!(
+						"cli.plugins_ops_settings.overlapping_preference",
+						key = stencil_i18n::Arg::display(&key),
+					)
+				})?;
 		}
 		slot.insert(last.to_owned(), value.clone());
 	}
@@ -763,15 +783,12 @@ impl HostWait {
 	/// answers): a patch counts as saved when the host holds its values.
 	fn answer(&self, name: &str, prefs: &HostPrefs) -> Result<Value, String> {
 		let Some(settings) = &prefs.settings else {
-			return Err(
-				prefs
-					.error
-					.clone()
-					.unwrap_or_else(|| stencil_i18n::tr!(
-						"cli.plugins_ops_settings.did_not_say_its_settings",
-						name = stencil_i18n::Arg::display(&name),
-					)),
-			);
+			return Err(prefs.error.clone().unwrap_or_else(|| {
+				stencil_i18n::tr!(
+					"cli.plugins_ops_settings.did_not_say_its_settings",
+					name = stencil_i18n::Arg::display(&name),
+				)
+			}));
 		};
 		let expected = match &self.want {
 			Want::Settings(prefix) => {

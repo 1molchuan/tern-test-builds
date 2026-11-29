@@ -5,7 +5,6 @@
 //! (instant, with Undo: nothing is written until Write). + Record pushes it
 //! empty, with Insert.
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_db::sqlite::{
@@ -13,6 +12,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply, Ticket},
 	schema::Affinity,
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
 	grid::{Pos, SelectMode},
@@ -188,7 +188,13 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	}
 	let page = &view.phone.row;
 	let (title, sub) = if level.new {
-		(tr!("sqlite.phone_row.new_record").into_owned(), tr!("sqlite.phone_row.value_not_inserted_yet", value = stencil_i18n::Arg::display(&(tab.table.name))))
+		(
+			tr!("sqlite.phone_row.new_record").into_owned(),
+			tr!(
+				"sqlite.phone_row.value_not_inserted_yet",
+				value = stencil_i18n::Arg::display(&(tab.table.name))
+			),
+		)
 	} else {
 		let rowid = tab
 			.model
@@ -198,7 +204,15 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			RowCount::Complete(n) | RowCount::Partial(n) => browse::thousands(n),
 			RowCount::Unknown => String::from("…"),
 		};
-		(title_of(tab, level.row), tr!("sqlite.phone_row.rowid_rowid_value_of_of", rowid = stencil_i18n::Arg::display(&(rowid)), value = stencil_i18n::Arg::display(&(level.row + 1)), of = stencil_i18n::Arg::display(&(of))))
+		(
+			title_of(tab, level.row),
+			tr!(
+				"sqlite.phone_row.rowid_rowid_value_of_of",
+				rowid = stencil_i18n::Arg::display(&(rowid)),
+				value = stencil_i18n::Arg::display(&(level.row + 1)),
+				of = stencil_i18n::Arg::display(&(of))
+			),
+		)
 	};
 	ui.set_text(page.title, &title);
 	ui.set_text(page.sub, &sub);
@@ -212,7 +226,14 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		}
 	}
 	let n = tab.meta.columns.len();
-	ui.set_text(page.count, &tr!("sqlite.phone_row.n_column_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" }))));
+	ui.set_text(
+		page.count,
+		&tr!(
+			"sqlite.phone_row.n_column_value",
+			n = stencil_i18n::Arg::display(&n),
+			value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" }))
+		),
+	);
 	let error = view
 		.phone
 		.draft
@@ -396,9 +417,15 @@ fn title_of(tab: &browse::Tab, row: usize) -> String {
 		.filter(|v| !v.is_null())
 		.map(|v| v.text().chars().take(60).collect::<String>());
 	text.unwrap_or_else(|| {
-		tr!("sqlite.phone_row.row_value", value = stencil_i18n::Arg::display(&(tab.model
-				.lead(row, 0)
-				.map_or_default(|v| v.text().into_owned()))))
+		tr!(
+			"sqlite.phone_row.row_value",
+			value = stencil_i18n::Arg::display(
+				&(tab
+					.model
+					.lead(row, 0)
+					.map_or_default(|v| v.text().into_owned()))
+			)
+		)
 	})
 }
 
@@ -555,7 +582,10 @@ pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
 	}
 	sub.push(tab.table.name.clone());
 	if !level.new {
-		sub.push(tr!("sqlite.phone_row.rowid_value", value = stencil_i18n::Arg::display(&(cell.key.text()))));
+		sub.push(tr!(
+			"sqlite.phone_row.rowid_value",
+			value = stencil_i18n::Arg::display(&(cell.key.text()))
+		));
 	}
 	let sub = sub.join(" · ");
 	if !level.new && level.jump.is_none() {
@@ -734,7 +764,12 @@ fn copy_sql(app: &mut Tern, id: u64) {
 		values.join(", ")
 	);
 	app.ui.copy(sql);
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.phone_row.copied_as_sql"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		&tr!("sqlite.phone_row.copied_as_sql"),
+		"",
+	);
 }
 
 /// Duplicate: a copy of the record (pending until Write).
@@ -786,7 +821,9 @@ fn delete(app: &mut Tern, id: u64) {
 	records::delete(app, id);
 	super::phone_pop(app, id, 1);
 	touch::haptic(app, Haptic::Light);
-	phone_sheet::undo_toast(app, &tr!("sqlite.phone_row.deleted_a_record"), move |app| super::super::undo(app, id));
+	phone_sheet::undo_toast(app, &tr!("sqlite.phone_row.deleted_a_record"), move |app| {
+		super::super::undo(app, id)
+	});
 }
 
 /// Insert: the new record's values go in (pending until Write); SQLite's

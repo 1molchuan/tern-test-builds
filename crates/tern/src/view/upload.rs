@@ -21,8 +21,8 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
-use stencil_i18n::tr;
 use stencil_hash::{StableHasher, stable_hash};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_ui::{Blob, NodeId};
 
@@ -210,10 +210,12 @@ fn begin(app: &mut Tern, host: HostId, files: Vec<Local>, target: Target) {
 	};
 	let tx = app.uploads.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
-		"stage.upload.uploading",
-		label = AsRef::<str>::as_ref(&label),
-	), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("stage.upload.uploading", label = AsRef::<str>::as_ref(&label),),
+		"",
+	);
 	let spawned =
 		stencil_thread::Builder::new("tern-upload", stencil_thread::Qos::User).spawn(move || {
 			let tell = |news: News| {
@@ -264,10 +266,11 @@ pub fn poll(app: &mut Tern) {
 				);
 			},
 			News::Done { label, target, paths } => {
-				stencil_kit::toast(&mut app.ui, &tr!(
-					"stage.upload.uploaded",
-					label = AsRef::<str>::as_ref(&label),
-				), "");
+				stencil_kit::toast(
+					&mut app.ui,
+					&tr!("stage.upload.uploaded", label = AsRef::<str>::as_ref(&label),),
+					"",
+				);
 				hand(app, target, &paths);
 			},
 			News::Failed { host, name, error } => stencil_kit::toast_level(
@@ -371,7 +374,10 @@ pub(super) fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<Entr
 			break;
 		}
 		if Instant::now() >= deadline {
-			return Err(io::Error::new(io::ErrorKind::TimedOut, tr!("stage.upload.host_timed_out").into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::TimedOut,
+				tr!("stage.upload.host_timed_out").into_owned(),
+			));
 		}
 		std::thread::sleep(LIST_POLL);
 	}

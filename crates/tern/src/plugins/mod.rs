@@ -344,7 +344,9 @@ pub(crate) fn canvas_table(
 			.serialize_unit_to_null(false),
 	)?
 	else {
-		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_mod.canvas_action_must_be_an_object").into_owned()));
+		return Err(mlua::Error::runtime(
+			stencil_i18n::tr!("cli.plugins_mod.canvas_action_must_be_an_object").into_owned(),
+		));
 	};
 	if let Some(pane) = event.get("pane").and_then(serde_json::Value::as_u64) {
 		table.set("pane", ops::lua_id(pane))?;

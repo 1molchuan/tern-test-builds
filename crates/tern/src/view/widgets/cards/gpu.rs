@@ -20,9 +20,9 @@
 //! names the host instead of an adapter, and the renderer, driver and
 //! rendering-settings gear (this window's) are hidden.
 
-use stencil_i18n::tr;
 use std::{collections::HashMap, fmt::Write as _};
 
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
@@ -534,10 +534,13 @@ fn paint_load(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Load>, load: &Load) {
 	ui.set_attr(p.area, "d", b.area.clone());
 	ui.set_attr(p.dot, "cx", format!("{:.1}", b.last.x.min(CHART.w - 3.0)));
 	ui.set_attr(p.dot, "cy", format!("{:.1}", b.last.y));
-	ui.set_text(p.since, &tr!(
-		"widgets.cards_gpu.s_ago",
-		value = stencil_i18n::Arg::display(&(b.span.max(EVERY.as_secs()))),
-	));
+	ui.set_text(
+		p.since,
+		&tr!(
+			"widgets.cards_gpu.s_ago",
+			value = stencil_i18n::Arg::display(&(b.span.max(EVERY.as_secs()))),
+		),
+	);
 }
 
 /// The facts' rows: memory, the renderer and its driver.

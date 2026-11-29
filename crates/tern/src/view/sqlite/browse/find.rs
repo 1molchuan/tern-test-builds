@@ -12,7 +12,6 @@
 //! A browser tab has no regex engine of its own: there Replace too runs on
 //! the engine, over the current cell.
 
-use stencil_i18n::tr;
 use stencil_code::find::{
 	FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode, ReplaceScope,
 };
@@ -26,6 +25,7 @@ use stencil_db::sqlite::{
 	find::{Options, Search},
 	ops::{Op, Reply, Ticket},
 };
+use stencil_i18n::tr;
 use stencil_kit::FieldHandle;
 use stencil_ui::{NodeId, Ui};
 
@@ -393,7 +393,11 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 	match matcher(app, id) {
 		Some(Ok(_)) => {},
 		Some(Err(e)) => {
-			set_failed(app, id, Some(tr!("sqlite.browse_find.bad_pattern_e", e = stencil_i18n::Arg::display(&(e)))));
+			set_failed(
+				app,
+				id,
+				Some(tr!("sqlite.browse_find.bad_pattern_e", e = stencil_i18n::Arg::display(&(e)))),
+			);
 			return;
 		},
 		None => return,

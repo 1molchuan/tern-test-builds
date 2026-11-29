@@ -54,7 +54,9 @@ impl Reply {
 			&& self.deadline.is_some_and(|due| due <= Instant::now())
 		{
 			self.finished = true;
-			self.result = Some(Err(stencil_i18n::tr!("cli.plugins_window_carly.plugin_export_timed_out").into_owned()));
+			self.result = Some(Err(
+				stencil_i18n::tr!("cli.plugins_window_carly.plugin_export_timed_out").into_owned(),
+			));
 		}
 		self.finished || self.result.is_some()
 	}
@@ -100,7 +102,9 @@ impl std::io::Write for ResultBytes {
 	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
 		self.0 += bytes.len();
 		if self.0 > MAX_RESULT {
-			return Err(std::io::Error::other(stencil_i18n::tr!("cli.plugins_window_carly.export_value_exceeds_mib").into_owned()));
+			return Err(std::io::Error::other(
+				stencil_i18n::tr!("cli.plugins_window_carly.export_value_exceeds_mib").into_owned(),
+			));
 		}
 		Ok(bytes.len())
 	}
@@ -140,10 +144,12 @@ fn cut(mut text: String) -> String {
 			c => c.len_utf8(),
 		}
 	}
-	let marker = |cut: usize| stencil_i18n::tr!(
-		"cli.plugins_window_carly.bytes_cut",
-		cut = stencil_i18n::Arg::display(&cut),
-	);
+	let marker = |cut: usize| {
+		stencil_i18n::tr!(
+			"cli.plugins_window_carly.bytes_cut",
+			cut = stencil_i18n::Arg::display(&cut),
+		)
+	};
 	// The quotes, and the longest marker this text can need.
 	let room = MAX_RESULT - 2 - marker(text.len()).chars().map(escaped).sum::<usize>();
 	let (mut total, mut end) = (0, None);
@@ -187,11 +193,17 @@ pub(super) fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>) -> mlua::Result
 			let sig: String = spec.get("sig")?;
 			let doc: String = spec.get("doc")?;
 			if sig.trim().is_empty() || doc.trim().is_empty() || sig.len() > 1024 || doc.len() > 1024 {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window_carly.tern_carly_export_sig_and_doc_need").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_window_carly.tern_carly_export_sig_and_doc_need")
+						.into_owned(),
+				));
 			}
 			let mut h = h.borrow_mut();
 			if h.carly_exports.len() >= 16 && !h.carly_exports.iter().any(|e| e.name == name) {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window_carly.tern_carly_export_at_most_exports_per").into_owned()));
+				return Err(mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_window_carly.tern_carly_export_at_most_exports_per")
+						.into_owned(),
+				));
 			}
 			h.carly_exports.retain(|e| e.name != name);
 			let info = func.info();
@@ -299,10 +311,12 @@ pub fn call(
 				.plugins
 				.iter()
 				.find(|p| p.vm.id() == id)
-				.ok_or_else(|| stencil_i18n::tr!(
-					"cli.plugins_window_carly.plugin_is_not_loaded",
-					id = stencil_i18n::Arg::display(&id),
-				))?;
+				.ok_or_else(|| {
+					stencil_i18n::tr!(
+						"cli.plugins_window_carly.plugin_is_not_loaded",
+						id = stencil_i18n::Arg::display(&id),
+					)
+				})?;
 			let (func, arity) = p
 				.handlers
 				.borrow()
@@ -310,11 +324,13 @@ pub fn call(
 				.iter()
 				.find(|e| e.name == name)
 				.map(|e| (e.func.clone(), e.args))
-				.ok_or_else(|| stencil_i18n::tr!(
-					"cli.plugins_window_carly.no_export_plugins",
-					id = stencil_i18n::Arg::display(&id),
-					name = stencil_i18n::Arg::display(&name),
-				))?;
+				.ok_or_else(|| {
+					stencil_i18n::tr!(
+						"cli.plugins_window_carly.no_export_plugins",
+						id = stencil_i18n::Arg::display(&id),
+						name = stencil_i18n::Arg::display(&name),
+					)
+				})?;
 			if arity.is_some_and(|arity| args.len() > arity) {
 				return Err(stencil_i18n::tr!(
 					"cli.plugins_window_carly.plugins_too_many_arguments",
@@ -322,27 +338,31 @@ pub fn call(
 					name = stencil_i18n::Arg::display(&name),
 				));
 			}
-			let result = p.vm.call(&stencil_i18n::tr!(
-				"cli.plugins_window_carly.export",
-				name = stencil_i18n::Arg::display(&name),
-			), CALL, |plugin_lua| {
-				let mut values = MultiValue::from_vec(
-					args
-						.iter()
-						.map(|v| from_json(plugin_lua, v))
-						.collect::<mlua::Result<Vec<_>>>()?,
-				);
-				while values.len() < arity.unwrap_or(0) {
-					values.push_back(Value::Nil);
-				}
-				cx::scoped(plugin_lua, app, caller, |cx| {
-					values.push_back(Value::UserData(cx));
-					values.push_back(Value::UserData(
-						plugin_lua.create_userdata(ExportCall(state.clone()))?,
-					));
-					func.call::<MultiValue>(values)
-				})
-			});
+			let result = p.vm.call(
+				&stencil_i18n::tr!(
+					"cli.plugins_window_carly.export",
+					name = stencil_i18n::Arg::display(&name),
+				),
+				CALL,
+				|plugin_lua| {
+					let mut values = MultiValue::from_vec(
+						args
+							.iter()
+							.map(|v| from_json(plugin_lua, v))
+							.collect::<mlua::Result<Vec<_>>>()?,
+					);
+					while values.len() < arity.unwrap_or(0) {
+						values.push_back(Value::Nil);
+					}
+					cx::scoped(plugin_lua, app, caller, |cx| {
+						values.push_back(Value::UserData(cx));
+						values.push_back(Value::UserData(
+							plugin_lua.create_userdata(ExportCall(state.clone()))?,
+						));
+						func.call::<MultiValue>(values)
+					})
+				},
+			);
 			match result {
 				Ok(values) => {
 					let mut reply = state.borrow_mut();
@@ -361,7 +381,12 @@ pub fn call(
 							return Ok(None);
 						}
 						reply.result = Some(if values.is_empty() {
-							Err(stencil_i18n::tr!("cli.plugins_window_carly.plugin_export_returned_no_answer").into_owned())
+							Err(
+								stencil_i18n::tr!(
+									"cli.plugins_window_carly.plugin_export_returned_no_answer"
+								)
+								.into_owned(),
+							)
 						} else if values.len() == 1 {
 							answer(values.front().expect("one value"), "result")
 						} else {
@@ -435,7 +460,12 @@ pub(super) fn poll(window: &Window) {
 				state
 					.deadline
 					.filter(|due| *due <= Instant::now())
-					.map(|_| Err(stencil_i18n::tr!("cli.plugins_window_carly.plugin_export_timed_out").into_owned()))
+					.map(|_| {
+						Err(
+							stencil_i18n::tr!("cli.plugins_window_carly.plugin_export_timed_out")
+								.into_owned(),
+						)
+					})
 			});
 			if let Some(result) = result {
 				state.finished = true;
@@ -458,7 +488,11 @@ pub fn cancel(app: &Tern, lua: &Lua, scope: Option<u64>) {
 				return true;
 			}
 			pending.state.borrow_mut().finished = true;
-			Awaitable::settle(&pending.lua, pending.id, Err(stencil_i18n::tr!("cli.plugins_window_carly.lua_call_cancelled").into_owned()));
+			Awaitable::settle(
+				&pending.lua,
+				pending.id,
+				Err(stencil_i18n::tr!("cli.plugins_window_carly.lua_call_cancelled").into_owned()),
+			);
 			false
 		});
 	}
@@ -592,7 +626,10 @@ mod tests {
 			Vm::new(Setup {
 				context: Context::Window,
 				owner:   Owner {
-					id: id.to_owned(), name: id.to_owned(), dir: dir.0.clone(), ..Owner::default()
+					id: id.to_owned(),
+					name: id.to_owned(),
+					dir: dir.0.clone(),
+					..Owner::default()
 				},
 				profile: Profile::Plugin,
 				data:    dir.0.join(id),

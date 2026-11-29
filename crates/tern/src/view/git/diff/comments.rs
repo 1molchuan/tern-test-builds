@@ -14,10 +14,10 @@
 //! ([`crate::reviews`]): every review of the same shows them, after
 //! restarts too.
 
-use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_git::{model::Scope, repo::OpenMode};
+use stencil_i18n::tr;
 use stencil_kit::{KeyHandled, SubmitPolicy, TextArea, TextAreaHandle};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Key, NodeId, ui};
@@ -153,7 +153,10 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 	};
 	let lines = Comment::lines_label(target.start, target.end);
 	let (title, action) = match editing {
-		Some(_) => (tr!("git.diff_comments.edit_comment_lines", lines = &lines), tr!("git.diff_comments.save")),
+		Some(_) => (
+			tr!("git.diff_comments.edit_comment_lines", lines = &lines),
+			tr!("git.diff_comments.save"),
+		),
 		None => (tr!("git.diff_comments.comment_lines", lines = &lines), tr!("git.diff_comments.comment")),
 	};
 	let file = fmt::split_path(&owner.0).1.to_owned();
@@ -302,7 +305,12 @@ fn question_prompt(
 	let lines = if target.start == target.end {
 		tr!("git.diff_comments.side_line_value", side = side, value = target.end)
 	} else {
-		tr!("git.diff_comments.side_lines_value_value3", side = side, value = target.start, value3 = target.end)
+		tr!(
+			"git.diff_comments.side_lines_value_value3",
+			side = side,
+			value = target.start,
+			value3 = target.end
+		)
 	};
 	match snippet {
 		Some(snippet) => {

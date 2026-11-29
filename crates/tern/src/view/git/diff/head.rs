@@ -1,12 +1,12 @@
 //! The surface header, the find bar and the floating bar for picked lines.
 
-use stencil_i18n::tr;
 use stencil_code::find::{FindDirection, FindOption, FindTarget};
 use stencil_git::{
 	model::{Scope, Whitespace},
 	ops::Op,
 	repo::{OpenMode, PendingKind, RowAction},
 };
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
 

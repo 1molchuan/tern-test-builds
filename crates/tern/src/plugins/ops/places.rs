@@ -90,7 +90,9 @@ pub fn change_session(app: &mut Tern, args: &Value, cwd: Option<PathBuf>) -> Res
 	if operation == "create" {
 		let name = args.get("name").and_then(Value::as_str).map(str::trim);
 		if name.is_some_and(str::is_empty) {
-			return Err(stencil_i18n::tr!("cli.plugins_ops_places.session_name_cannot_be_blank").into_owned());
+			return Err(
+				stencil_i18n::tr!("cli.plugins_ops_places.session_name_cannot_be_blank").into_owned(),
+			);
 		}
 		let id = app.session.new_space_in(name.map(str::to_owned), cwd);
 		return Ok(id);
@@ -105,15 +107,20 @@ pub fn change_session(app: &mut Tern, args: &Value, cwd: Option<PathBuf>) -> Res
 				.map(str::trim)
 				.filter(|name| !name.is_empty())
 			else {
-				return Err(stencil_i18n::tr!("cli.plugins_ops_places.rename_requires_a_nonblank_name").into_owned());
+				return Err(
+					stencil_i18n::tr!("cli.plugins_ops_places.rename_requires_a_nonblank_name")
+						.into_owned(),
+				);
 			};
 			app.session.rename_space(id, name.to_owned());
 		},
 		"close" => app.session.close_space(id),
-		_ => return Err(stencil_i18n::tr!(
-			"cli.plugins_ops_places.unknown_session_operation",
-			operation = stencil_i18n::Arg::display(&operation),
-		)),
+		_ => {
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_places.unknown_session_operation",
+				operation = stencil_i18n::Arg::display(&operation),
+			));
+		},
 	}
 	Ok(id)
 }
@@ -136,8 +143,10 @@ pub fn resolve_session(app: &Tern, value: Option<&Value>) -> Result<u64, String>
 	});
 	found
 		.filter(|id| app.session.space_of(*id).is_some())
-		.ok_or_else(|| stencil_i18n::tr!(
-			"cli.plugins_ops_places.unknown_session",
-			value = stencil_i18n::Arg::display(&value),
-		))
+		.ok_or_else(|| {
+			stencil_i18n::tr!(
+				"cli.plugins_ops_places.unknown_session",
+				value = stencil_i18n::Arg::display(&value),
+			)
+		})
 }

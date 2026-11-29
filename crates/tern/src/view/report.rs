@@ -176,7 +176,12 @@ pub fn performance(app: &mut Tern) {
 		Ok(profile) => profile,
 		Err(error) => {
 			tracing::warn!(%error, "cannot start profiling");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.report.can_t_profile_tern"), &error);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.report.can_t_profile_tern"),
+				&error,
+			);
 			return;
 		},
 	};
@@ -197,10 +202,8 @@ pub fn performance(app: &mut Tern) {
 				on:click={|app: &mut Tern, _| cancel(app)}><i:x/></button>
 		</div>
 	);
-	let lead = tr!(
-		"stage.report.tern_is_profiling_itself_for_seconds",
-		seconds = PROFILE_MS / 1000.0,
-	);
+	let lead =
+		tr!("stage.report.tern_is_profiling_itself_for_seconds", seconds = PROFILE_MS / 1000.0,);
 	let notice = ui!(ui, body =>
 		<div class="tn-perf-notice-layer">
 			<div class="tn-perf-notice" role="status" aria-live="polite">
@@ -679,7 +682,11 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 	};
 	match filed {
 		Filed::Sent(_) => {
-			stencil_kit::toast(&mut app.ui, &tr!("stage.report.report_sent"), &tr!("stage.report.thanks_for_helping_make_tern_better"));
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("stage.report.report_sent"),
+				&tr!("stage.report.thanks_for_helping_make_tern_better"),
+			);
 		},
 		Filed::Saved(dir) => {
 			let sub = dir.display().to_string();
@@ -695,10 +702,21 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 		},
 		Filed::Refused(dir, status) => {
 			let sub = tr!("stage.report.the_build_service_answered_it_is_saved", status = status);
-			reveal(app, ToastLevel::Error, &tr!("stage.report.the_report_was_not_accepted"), &sub, dir);
+			reveal(
+				app,
+				ToastLevel::Error,
+				&tr!("stage.report.the_report_was_not_accepted"),
+				&sub,
+				dir,
+			);
 		},
 		Filed::Lost(why) => {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.report.couldn_t_save_the_report"), &why);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.report.couldn_t_save_the_report"),
+				&why,
+			);
 		},
 	}
 }

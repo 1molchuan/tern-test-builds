@@ -172,12 +172,12 @@ pub(super) const PROXY_VARS: [&str; 8] = [
 /// The usage line.
 fn usage() -> std::borrow::Cow<'static, str> {
 	if cfg!(windows) {
-	stencil_i18n::tr!("daemon.remote_install.usage_1_1")
-} else if cfg!(target_os = "macos") {
-	stencil_i18n::tr!("daemon.remote_install.usage_1_2")
-} else {
-	stencil_i18n::tr!("daemon.remote_install.usage_1_3")
-}
+		stencil_i18n::tr!("daemon.remote_install.usage_1_1")
+	} else if cfg!(target_os = "macos") {
+		stencil_i18n::tr!("daemon.remote_install.usage_1_2")
+	} else {
+		stencil_i18n::tr!("daemon.remote_install.usage_1_3")
+	}
 }
 /// What a user service run detached ([`start_detached`]) printed since it
 /// started, in Tern's state directory (where `tern remote setup` logs one).
@@ -363,11 +363,14 @@ fn service_program(exe: &Path) -> Result<PathBuf, String> {
 		Program::Copy(why) => {
 			tracing::info!(%why, "copying Tern for the system service");
 			let copy = copy_for_service(exe)?;
-			stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.copied_service_runs_root_root_s",
-				copy = stencil_i18n::Arg::display(&copy.display()),
-				exe = stencil_i18n::Arg::display(&exe.display()),
-			));
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.copied_service_runs_root_root_s",
+					copy = stencil_i18n::Arg::display(&copy.display()),
+					exe = stencil_i18n::Arg::display(&exe.display()),
+				)
+			);
 			Ok(copy)
 		},
 	}
@@ -440,11 +443,10 @@ fn copy_for_service(exe: &Path) -> Result<PathBuf, String> {
 		let _ = fs::remove_dir_all(&aside);
 	}
 	let copied_exe = match bundle {
-		Some(_) => target
-			.join("Contents/MacOS")
-			.join(exe.file_name().ok_or_else(|| {
-				stencil_i18n::tr!("daemon.remote_install.s_executable_has_no_name")
-			})?),
+		Some(_) => target.join("Contents/MacOS").join(
+			exe.file_name()
+				.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.s_executable_has_no_name"))?,
+		),
 		None => target,
 	};
 	serve::root_only_exe(&copied_exe)
@@ -838,10 +840,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	let mut out = Args::default();
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
-		let mut value = || it.next().ok_or_else(|| stencil_i18n::tr!(
-			"daemon.remote_install.needs_value",
-			arg = stencil_i18n::Arg::display(&arg),
-		));
+		let mut value = || {
+			it.next().ok_or_else(|| {
+				stencil_i18n::tr!(
+					"daemon.remote_install.needs_value",
+					arg = stencil_i18n::Arg::display(&arg),
+				)
+			})
+		};
 		match arg.as_str() {
 			"--user" => out.user = true,
 			"--start" if cfg!(unix) => out.start = true,
@@ -870,10 +876,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
 				}
 				out.allow.push(user.clone());
 			},
-			other => return Err(stencil_i18n::tr!(
-				"daemon.remote_install.unknown_argument",
-				other = stencil_i18n::Arg::display(&other),
-			)),
+			other => {
+				return Err(stencil_i18n::tr!(
+					"daemon.remote_install.unknown_argument",
+					other = stencil_i18n::Arg::display(&other),
+				));
+			},
 		}
 	}
 	// Windows hosts have the user service alone, registered rather than
@@ -985,20 +993,24 @@ fn proxy_env() -> Vec<(String, String)> {
 /// # Errors
 /// The key could not be read or made.
 fn show_host_key(keys: &Path) -> Result<(), String> {
-	let host =
-		NodeKey::load_or_create(keys, KeyFiles::TERN).map_err(|e| stencil_i18n::tr!(
-			"daemon.remote_install.host_key",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.host_key_2",
-		fingerprint = stencil_i18n::Arg::display(&host.fingerprint()),
-		value_2 = stencil_i18n::Arg::display(&(keys.join("host_key").display())),
-	));
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.endpoint_id_clients_reach_user_endpoint",
-		id = stencil_i18n::Arg::display(&host.id()),
-	));
+	let host = NodeKey::load_or_create(keys, KeyFiles::TERN).map_err(|e| {
+		stencil_i18n::tr!("daemon.remote_install.host_key", e = stencil_i18n::Arg::display(&e),)
+	})?;
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_install.host_key_2",
+			fingerprint = stencil_i18n::Arg::display(&host.fingerprint()),
+			value_2 = stencil_i18n::Arg::display(&(keys.join("host_key").display())),
+		)
+	);
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_install.endpoint_id_clients_reach_user_endpoint",
+			id = stencil_i18n::Arg::display(&host.id()),
+		)
+	);
 	Ok(())
 }
 
@@ -1008,20 +1020,26 @@ fn show_host_key(keys: &Path) -> Result<(), String> {
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
 	let fail = |message: &str| {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.install",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.install",
+				message = stencil_i18n::Arg::display(&message),
+			)
+		);
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.install_2",
-				error = stencil_i18n::Arg::display(&error),
-				USAGE = stencil_i18n::Arg::display(&usage()),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.install_2",
+					error = stencil_i18n::Arg::display(&error),
+					USAGE = stencil_i18n::Arg::display(&usage()),
+				)
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -1101,10 +1119,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		if rewrites && file.path == service_file {
 			match refresh(&mut file, &service) {
 				Ok(true) => {
-					stencil_trace::outln!("{}", stencil_i18n::tr!(
-						"daemon.remote_install.rewrote",
-						path = stencil_i18n::Arg::display(&path.display()),
-					));
+					stencil_trace::outln!(
+						"{}",
+						stencil_i18n::tr!(
+							"daemon.remote_install.rewrote",
+							path = stencil_i18n::Arg::display(&path.display()),
+						)
+					);
 					rewrote = true;
 					continue;
 				},
@@ -1113,14 +1134,20 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			}
 		}
 		match install(&prefix, &file) {
-			Ok(true) => stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.wrote",
-				path = stencil_i18n::Arg::display(&path.display()),
-			)),
-			Ok(false) => stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.kept",
-				path = stencil_i18n::Arg::display(&path.display()),
-			)),
+			Ok(true) => stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.wrote",
+					path = stencil_i18n::Arg::display(&path.display()),
+				)
+			),
+			Ok(false) => stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.kept",
+					path = stencil_i18n::Arg::display(&path.display()),
+				)
+			),
 			Err(error) => return fail(&format!("{}: {error}", path.display())),
 		}
 	}
@@ -1129,10 +1156,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.service_gets_shell_s_relay",
-			names = stencil_i18n::Arg::display(&names.join(", ")),
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.service_gets_shell_s_relay",
+				names = stencil_i18n::Arg::display(&names.join(", ")),
+			)
+		);
 	}
 	if let Some(account) = &account {
 		if args.start {
@@ -1142,10 +1172,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			if let Err(why) = start_user(account) {
 				return fail(&why);
 			}
-			stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.started_service",
-				name = stencil_i18n::Arg::display(&account.name),
-			));
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.started_service",
+					name = stencil_i18n::Arg::display(&account.name),
+				)
+			);
 			#[cfg(target_os = "macos")]
 			if args.at_boot {
 				if let Err(error) = cron::register() {
@@ -1154,9 +1187,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 						error = stencil_i18n::Arg::display(&error),
 					));
 				}
-				stencil_trace::outln!("{}", stencil_i18n::tr!(
-					"daemon.remote_install.installed_boot_job_crontab_no_desktop",
-				));
+				stencil_trace::outln!(
+					"{}",
+					stencil_i18n::tr!("daemon.remote_install.installed_boot_job_crontab_no_desktop",)
+				);
 			}
 		} else {
 			user_next(account);
@@ -1165,9 +1199,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		system_next(&under(&prefix, &access), existing, &allow);
 	}
 	if rewrote && !args.start {
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.restart_running_service_change_apply",
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!("daemon.remote_install.restart_running_service_change_apply",)
+		);
 		if let Some(account) = &account {
 			let (job, _) = match launchd_service(Some(account.uid)) {
 				Ok(state) => state,
@@ -1195,20 +1230,26 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
 	let fail = |message: &str| {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.install",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.install",
+				message = stencil_i18n::Arg::display(&message),
+			)
+		);
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.install_2",
-				error = stencil_i18n::Arg::display(&error),
-				USAGE = stencil_i18n::Arg::display(&usage()),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.install_2",
+					error = stencil_i18n::Arg::display(&error),
+					USAGE = stencil_i18n::Arg::display(&usage()),
+				)
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -1229,26 +1270,35 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		));
 	}
 	match register(&exe, &state) {
-		Ok(true) => stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.wrote_2",
-			RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
-			RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
-		)),
-		Ok(false) => stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.kept_2",
-			RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
-			RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
-		)),
+		Ok(true) => stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.wrote_2",
+				RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
+				RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
+			)
+		),
+		Ok(false) => stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.kept_2",
+				RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
+				RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
+			)
+		),
 		Err(why) => return fail(&why),
 	}
 	if let Err(why) = show_host_key(&state) {
 		return fail(&why);
 	}
 	if let Err(why) = super::ensure_sharing_on() {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.warning_service_will_refuse_start",
-			why = stencil_i18n::Arg::display(&why),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.warning_service_will_refuse_start",
+				why = stencil_i18n::Arg::display(&why),
+			)
+		);
 	} else if let Err(why) = start_detached() {
 		return fail(&stencil_i18n::tr!(
 			"daemon.remote_install.service_did_start",
@@ -1260,10 +1310,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let env = proxy_env();
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.runs_now_shell_s_started_sign",
-			names = stencil_i18n::Arg::display(&names.join(", ")),
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.runs_now_shell_s_started_sign",
+				names = stencil_i18n::Arg::display(&names.join(", ")),
+			)
+		);
 	}
 	user_next(&account);
 	ExitCode::SUCCESS
@@ -1287,12 +1340,12 @@ fn register(exe: &Path, state: &Path) -> Result<bool, String> {
 	if sign_in_command().is_some() {
 		return Ok(false);
 	}
-	let state = state
-		.to_str()
-		.ok_or_else(|| stencil_i18n::tr!(
+	let state = state.to_str().ok_or_else(|| {
+		stencil_i18n::tr!(
 			"daemon.remote_install.state_directory_unicode",
 			state = stencil_i18n::Arg::display(&state.display()),
-		))?;
+		)
+	})?;
 	stencil_platform::register_login_command(RUN_VALUE, exe, &service_args(state))
 		.map(|()| true)
 		.map_err(|e| format!(r"{RUN_KEY}\{RUN_VALUE}: {e}"))
@@ -1307,26 +1360,35 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 		match &policy {
 			Ok(policy) => {
 				for user in allow.iter().filter(|u| !admits(policy, u)) {
-					stencil_trace::errln!("{}", stencil_i18n::tr!(
-						"daemon.remote_install.note_kept_does_let_s_keys",
-						access = stencil_i18n::Arg::display(&access.display()),
-						user = stencil_i18n::Arg::display(&user),
-						value_2 = stencil_i18n::Arg::display(&(indent(&rule(user, false)))),
-					));
+					stencil_trace::errln!(
+						"{}",
+						stencil_i18n::tr!(
+							"daemon.remote_install.note_kept_does_let_s_keys",
+							access = stencil_i18n::Arg::display(&access.display()),
+							user = stencil_i18n::Arg::display(&user),
+							value_2 = stencil_i18n::Arg::display(&(indent(&rule(user, false)))),
+						)
+					);
 				}
 			},
-			Err(error) => stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.warning_kept_policy_does_load",
-				error = stencil_i18n::Arg::display(&error),
-			)),
+			Err(error) => stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.warning_kept_policy_does_load",
+					error = stencil_i18n::Arg::display(&error),
+				)
+			),
 		}
 	}
 	for user in allow.iter().filter(|u| *u != "*") {
 		if Account::lookup(user).is_none() {
-			stencil_trace::errln!("{}", stencil_i18n::tr!(
-				"daemon.remote_install.note_there_no_user_host_rule",
-				user = stencil_i18n::Arg::display(&user),
-			));
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_install.note_there_no_user_host_rule",
+					user = stencil_i18n::Arg::display(&user),
+				)
+			);
 		}
 	}
 	let nobody = matches!(&policy, Ok(p) if p.is_empty());
@@ -1340,10 +1402,13 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 			.unwrap_or_else(|| String::from("alice"));
 		stencil_trace::errln!("{}", nobody_warning(access, &example));
 	} else {
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.who_may_log_login_needs_client",
-			access = stencil_i18n::Arg::display(&access.display()),
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.who_may_log_login_needs_client",
+				access = stencil_i18n::Arg::display(&access.display()),
+			)
+		);
 	}
 	stencil_trace::outln!("{}", stencil_i18n::tr!("daemon.remote_install.start_service"));
 	if cfg!(target_os = "macos") {
@@ -1353,9 +1418,10 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 			"  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}"
 		);
 	}
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.later_update_connected_s_settings_hosts",
-	));
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!("daemon.remote_install.later_update_connected_s_settings_hosts",)
+	);
 }
 
 /// Installs this user's own service as `tern remote install --user` does
@@ -1369,12 +1435,15 @@ pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
 	let exe = std::env::current_exe()
 		.and_then(|e| e.canonicalize())
-		.map_err(|e| stencil_i18n::tr!(
-			"daemon.remote_install.s_own_program",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
-	let account = Account::current()
-		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.user_has_no_password_database_entry"))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.remote_install.s_own_program",
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
+	let account = Account::current().ok_or_else(|| {
+		stencil_i18n::tr!("daemon.remote_install.user_has_no_password_database_entry")
+	})?;
 	let state = serve::state_dir(true, None)
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_config_directory_host_key"))?;
 	let env = proxy_env();
@@ -1400,10 +1469,9 @@ pub(super) fn enable_user() -> Result<(), String> {
 			Err(error) => return Err(format!("{}: {error}", file.path.display())),
 		}
 	}
-	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| stencil_i18n::tr!(
-		"daemon.remote_install.host_key",
-		e = stencil_i18n::Arg::display(&e),
-	))?;
+	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| {
+		stencil_i18n::tr!("daemon.remote_install.host_key", e = stencil_i18n::Arg::display(&e),)
+	})?;
 	start_user(&account)
 }
 
@@ -1419,19 +1487,20 @@ pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
 	let exe = std::env::current_exe()
 		.and_then(|e| e.canonicalize())
-		.map_err(|e| stencil_i18n::tr!(
-			"daemon.remote_install.s_own_program",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.remote_install.s_own_program",
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 	let state = serve::state_dir(true, None)
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_config_directory_host_key"))?;
 	if register(&exe, &state)? {
 		tracing::info!(value = RUN_VALUE, "remote service sign-in entry written");
 	}
-	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| stencil_i18n::tr!(
-		"daemon.remote_install.host_key",
-		e = stencil_i18n::Arg::display(&e),
-	))?;
+	NodeKey::load_or_create(&state, KeyFiles::TERN).map_err(|e| {
+		stencil_i18n::tr!("daemon.remote_install.host_key", e = stencil_i18n::Arg::display(&e),)
+	})?;
 	start_detached()
 }
 
@@ -1518,12 +1587,12 @@ fn start_detached(account: &Account) -> Result<(), String> {
 	let unit = user_service_path(&account.home);
 	let text = fs::read_to_string(&unit).map_err(|e| format!("{}: {e}", unit.display()))?;
 	let words = service_words(&text);
-	let (program, args) = words
-		.split_first()
-		.ok_or_else(|| stencil_i18n::tr!(
+	let (program, args) = words.split_first().ok_or_else(|| {
+		stencil_i18n::tr!(
 			"daemon.remote_install.names_no_program",
 			unit = stencil_i18n::Arg::display(&unit.display()),
-		))?;
+		)
+	})?;
 	run_detached(program, args)
 }
 
@@ -1543,19 +1612,20 @@ pub(super) fn start_detached() -> Result<(), String> {
 	if super::control::find() != super::control::Found::Nothing {
 		return Ok(());
 	}
-	let words = sign_in_command()
-		.ok_or_else(|| stencil_i18n::tr!(
+	let words = sign_in_command().ok_or_else(|| {
+		stencil_i18n::tr!(
 			"daemon.remote_install.missing_run_install",
 			RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
 			RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
-		))?;
-	let (program, args) = words
-		.split_first()
-		.ok_or_else(|| stencil_i18n::tr!(
+		)
+	})?;
+	let (program, args) = words.split_first().ok_or_else(|| {
+		stencil_i18n::tr!(
 			"daemon.remote_install.names_no_program_2",
 			RUN_KEY = stencil_i18n::Arg::display(&RUN_KEY),
 			RUN_VALUE = stencil_i18n::Arg::display(&RUN_VALUE),
-		))?;
+		)
+	})?;
 	run_detached(program, args)
 }
 
@@ -1606,10 +1676,12 @@ fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 		.spawn(move || {
 			let _ = child.wait();
 		})
-		.map_err(|e| stencil_i18n::tr!(
-			"daemon.remote_install.s_service_runs_but",
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"daemon.remote_install.s_service_runs_but",
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 	Ok(())
 }
 
@@ -1814,55 +1886,76 @@ fn runs_replaced(pid: u32, program: &Path) -> bool {
 /// [`start_detached`] started.
 #[cfg(windows)]
 fn user_next(account: &Account) {
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.who_may_log_keys_only",
-		value_1 = stencil_i18n::Arg::display(&(account.home.join(r".ssh\authorized_keys").display())),
-		name = stencil_i18n::Arg::display(&account.name),
-	));
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.starts_each_time_you_sign_windows",
-	));
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.windows_firewall_may_block_inbound_udp",
-		port = stencil_i18n::Arg::display(&port),
-	));
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.later_update_brings_newest_build",
-	));
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_install.who_may_log_keys_only",
+			value_1 =
+				stencil_i18n::Arg::display(&(account.home.join(r".ssh\authorized_keys").display())),
+			name = stencil_i18n::Arg::display(&account.name),
+		)
+	);
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!("daemon.remote_install.starts_each_time_you_sign_windows",)
+	);
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_install.windows_firewall_may_block_inbound_udp",
+			port = stencil_i18n::Arg::display(&port),
+		)
+	);
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!("daemon.remote_install.later_update_brings_newest_build",)
+	);
 }
 
 /// What to do after installing `account`'s user service.
 #[cfg(unix)]
 fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.warning_service_will_refuse_start",
-			why = stencil_i18n::Arg::display(&why),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.warning_service_will_refuse_start",
+				why = stencil_i18n::Arg::display(&why),
+			)
+		);
 	}
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.who_may_log_keys_only",
-		value_1 = stencil_i18n::Arg::display(&(account.home.join(".ssh/authorized_keys").display())),
-		name = stencil_i18n::Arg::display(&account.name),
-	));
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_install.who_may_log_keys_only",
+			value_1 =
+				stencil_i18n::Arg::display(&(account.home.join(".ssh/authorized_keys").display())),
+			name = stencil_i18n::Arg::display(&account.name),
+		)
+	);
 	stencil_trace::outln!("{}", stencil_i18n::tr!("daemon.remote_install.start"));
 	if cfg!(target_os = "macos") {
 		stencil_trace::outln!("  tern remote install --user --start");
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.start_now_boot_without_sudo_install",
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!("daemon.remote_install.start_now_boot_without_sudo_install",)
+		);
 	} else {
 		stencil_trace::outln!(
 			"  systemctl --user daemon-reload && systemctl --user enable --now {SYSTEMD_UNIT}"
 		);
-		stencil_trace::outln!("{}", stencil_i18n::tr!(
-			"daemon.remote_install.have_start_boot_without_logging_loginctl",
-			name = stencil_i18n::Arg::display(&account.name),
-		));
+		stencil_trace::outln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_install.have_start_boot_without_logging_loginctl",
+				name = stencil_i18n::Arg::display(&account.name),
+			)
+		);
 	}
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_install.later_update_brings_newest_build",
-	));
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!("daemon.remote_install.later_update_brings_newest_build",)
+	);
 }
 
 #[cfg(test)]

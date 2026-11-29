@@ -58,18 +58,18 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 /// What `tern remote update` says once it restarted the service.
 fn restarted() -> std::borrow::Cow<'static, str> {
 	if cfg!(windows) {
-	stencil_i18n::tr!("daemon.remote_update.restarted_1_1")
-} else {
-	stencil_i18n::tr!("daemon.remote_update.restarted_1_2")
-}
+		stencil_i18n::tr!("daemon.remote_update.restarted_1_1")
+	} else {
+		stencil_i18n::tr!("daemon.remote_update.restarted_1_2")
+	}
 }
 /// What `tern remote update` says when the service it updated is stopped.
 fn stopped() -> std::borrow::Cow<'static, str> {
 	if cfg!(windows) {
-	stencil_i18n::tr!("daemon.remote_update.stopped_1_1")
-} else {
-	stencil_i18n::tr!("daemon.remote_update.stopped_1_2")
-}
+		stencil_i18n::tr!("daemon.remote_update.stopped_1_1")
+	} else {
+		stencil_i18n::tr!("daemon.remote_update.stopped_1_2")
+	}
 }
 
 /// The installation a service running `exe` updates over the link: a
@@ -147,10 +147,13 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		return ExitCode::from(2);
 	}
 	let fail = |message: &str| {
-		stencil_trace::errln!("{}", stencil_i18n::tr!(
-			"daemon.remote_update.update",
-			message = stencil_i18n::Arg::display(&message),
-		));
+		stencil_trace::errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"daemon.remote_update.update",
+				message = stencil_i18n::Arg::display(&message),
+			)
+		);
 		ExitCode::FAILURE
 	};
 	// This user's own service (root's too), else, as root, the system's.
@@ -166,10 +169,12 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		}
 		let exe = std::env::current_exe()
 			.and_then(|exe| exe.canonicalize())
-			.map_err(|e| stencil_i18n::tr!(
-				"daemon.remote_update.find_itself",
-				e = stencil_i18n::Arg::display(&e),
-			));
+			.map_err(|e| {
+				stencil_i18n::tr!(
+					"daemon.remote_update.find_itself",
+					e = stencil_i18n::Arg::display(&e),
+				)
+			});
 		(user, exe)
 	};
 	// The user's own service alone, from the program its sign-in entry runs.
@@ -189,19 +194,27 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let origin = account::origin();
 	let code = match account::device_code(&origin) {
 		Ok(code) => code,
-		Err(why) => return fail(&stencil_i18n::tr!(
-			"daemon.remote_update.sign",
-			why = stencil_i18n::Arg::display(&why),
-		)),
+		Err(why) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.remote_update.sign",
+				why = stencil_i18n::Arg::display(&why),
+			));
+		},
 	};
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_update.sign_download_open",
-		verify_url = stencil_i18n::Arg::display(&code.verify_url),
-	));
-	stencil_trace::outln!("{}", stencil_i18n::tr!(
-		"daemon.remote_update.confirm_code",
-		user_code = stencil_i18n::Arg::display(&code.user_code),
-	));
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_update.sign_download_open",
+			verify_url = stencil_i18n::Arg::display(&code.verify_url),
+		)
+	);
+	stencil_trace::outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"daemon.remote_update.confirm_code",
+			user_code = stencil_i18n::Arg::display(&code.user_code),
+		)
+	);
 	let token = match account::device_token(&origin, &code) {
 		Ok(account::Tokens { access_token: Some(token), .. }) => token,
 		Ok(_) => return fail("the sign-in server sent no access token"),
@@ -223,27 +236,36 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 			let mb = size as f64 / 1e6;
-			stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_update.downloading_mb",
-				label = stencil_i18n::Arg::display(&release.label()),
-				mb = format!("{:.1}", mb),
-			));
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_update.downloading_mb",
+					label = stencil_i18n::Arg::display(&release.label()),
+					mb = format!("{:.1}", mb),
+				)
+			);
 		},
 		&mut |_, _| {},
 	);
 	match installed {
 		Ok(Some(release)) => {
-			stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_update.installed",
-				label = stencil_i18n::Arg::display(&release.label()),
-				current = stencil_i18n::Arg::display(&current),
-			))
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_update.installed",
+					label = stencil_i18n::Arg::display(&release.label()),
+					current = stencil_i18n::Arg::display(&current),
+				)
+			)
 		},
 		Ok(None) => {
-			stencil_trace::outln!("{}", stencil_i18n::tr!(
-				"daemon.remote_update.newest_build",
-				current = stencil_i18n::Arg::display(&current),
-			));
+			stencil_trace::outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"daemon.remote_update.newest_build",
+					current = stencil_i18n::Arg::display(&current),
+				)
+			);
 			return ExitCode::SUCCESS;
 		},
 		Err(why) => return fail(&why),
@@ -252,15 +274,19 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(false) => stencil_trace::outln!("{}", stopped()),
 		Ok(true) => match restart(user) {
 			Ok(()) => stencil_trace::outln!("{}", restarted()),
-			Err(why) => return fail(&stencil_i18n::tr!(
-				"daemon.remote_update.restart_service",
-				why = stencil_i18n::Arg::display(&why),
-			)),
+			Err(why) => {
+				return fail(&stencil_i18n::tr!(
+					"daemon.remote_update.restart_service",
+					why = stencil_i18n::Arg::display(&why),
+				));
+			},
 		},
-		Err(why) => return fail(&stencil_i18n::tr!(
-			"daemon.remote_update.restart_service_run_new_build",
-			why = stencil_i18n::Arg::display(&why),
-		)),
+		Err(why) => {
+			return fail(&stencil_i18n::tr!(
+				"daemon.remote_update.restart_service_run_new_build",
+				why = stencil_i18n::Arg::display(&why),
+			));
+		},
 	}
 	ExitCode::SUCCESS
 }
@@ -324,10 +350,12 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 	} else {
 		systemctl(user, &["restart"])
 	};
-	status(&mut command)?.ok_or_else(|| stencil_i18n::tr!(
-		"daemon.remote_update.failed",
-		value_1 = stencil_i18n::Arg::display(&(command.get_program().display())),
-	))
+	status(&mut command)?.ok_or_else(|| {
+		stencil_i18n::tr!(
+			"daemon.remote_update.failed",
+			value_1 = stencil_i18n::Arg::display(&(command.get_program().display())),
+		)
+	})
 }
 
 /// The systemd command about the service, through the user's manager for their

@@ -45,11 +45,11 @@
 
 use std::sync::Arc;
 
-use stencil_i18n::tr;
 use stencil_code::{DocMut, Document, FileMeta, Kind, Mode, OpenTarget, work};
 use stencil_editor::{
 	EditorMut, Failure, FileView, Load, Status, human_size as human, markdown::Parsed,
 };
+use stencil_i18n::tr;
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::{Rope, encoding};
 use stencil_ui::{
@@ -315,11 +315,13 @@ fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 		let meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
 		Ready::Text { text: decoded.rope, meta, size, cut }
 	} else {
-		let note = cut.then(|| tr!(
-			"stage.quicklook.the_first_of",
-			human_hex_bytes = human(HEX_BYTES),
-			human_size = human(size),
-		));
+		let note = cut.then(|| {
+			tr!(
+				"stage.quicklook.the_first_of",
+				human_hex_bytes = human(HEX_BYTES),
+				human_size = human(size),
+			)
+		});
 		Ready::Bytes(Arc::from(bytes), note)
 	}
 }
@@ -1130,12 +1132,13 @@ fn present_text(
 	// The view centers a line once it knows its height.
 	let now = app.ui.now;
 	app.ui.wake_at(now);
-	let note = cut
-		.then(|| tr!(
+	let note = cut.then(|| {
+		tr!(
 			"stage.quicklook.the_first_of_open_it_for_the",
 			human_text_bytes = human(TEXT_BYTES),
 			human_size = human(size),
-		));
+		)
+	});
 	status(app, Load::Ready, note);
 }
 

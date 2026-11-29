@@ -159,7 +159,9 @@ pub fn open(app: &mut Tern) {
 		.map(Program::of)
 		.filter(|p| p.is_chat_agent())
 		.map(|p| tr!("phone.peek.quote_in", pane = p.label()));
-	let spec = Spec::new(tr!("phone.peek.panes")).class("pe-sheet").on_close(unpeek);
+	let spec = Spec::new(tr!("phone.peek.panes"))
+		.class("pe-sheet")
+		.on_close(unpeek);
 	phone_sheet::open(app, spec, move |app, parts| {
 		build(app, parts, tab, chat, &rest, quote);
 	});
@@ -415,7 +417,12 @@ fn last_output(app: &Tern) -> Option<String> {
 fn copy(app: &mut Tern) {
 	let Some(out) = last_output(app) else {
 		touch::haptic(app, Haptic::Warning);
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("phone.peek.no_command_output_yet"), "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("phone.peek.no_command_output_yet"),
+			"",
+		);
 		return;
 	};
 	app.ui.copy(out);
@@ -439,7 +446,12 @@ fn quote_in(app: &mut Tern) {
 	};
 	let Some(out) = last_output(app) else {
 		touch::haptic(app, Haptic::Warning);
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("phone.peek.no_command_output_yet"), "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("phone.peek.no_command_output_yet"),
+			"",
+		);
 		return;
 	};
 	touch::haptic(app, Haptic::Light);
@@ -512,9 +524,17 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 		RunHow::Failed(why) => (ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why, Haptic::Error),
 	};
 	touch::haptic(app, feel);
-	stencil_kit::toast_action(&mut app.ui, level, &text, &sub, &tr!("phone.peek.peek"), "", move |app: &mut Tern| {
-		reveal_run(app, pane, surface, id);
-	});
+	stencil_kit::toast_action(
+		&mut app.ui,
+		level,
+		&text,
+		&sub,
+		&tr!("phone.peek.peek"),
+		"",
+		move |app: &mut Tern| {
+			reveal_run(app, pane, surface, id);
+		},
+	);
 	// One row under the top bar, Peek a thumb's target at its end.
 	if let Some(&toast) = app
 		.ui

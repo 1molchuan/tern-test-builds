@@ -3067,12 +3067,12 @@ impl Session {
 		let host = hosts::host_of(id);
 		let name = self.host(host).map_or_default(|h| h.name.clone());
 		match self.host(host).and_then(|h| h.link.client()) {
-			Some(client) if client.runs_limits() => client
-				.room()
-				.ok_or_else(|| stencil_i18n::tr!(
+			Some(client) if client.runs_limits() => client.room().ok_or_else(|| {
+				stencil_i18n::tr!(
 					"cli.session.runs_no_programs",
 					name = stencil_i18n::Arg::display(&name),
-				)),
+				)
+			}),
 			Some(_) if hosts::on_this_machine(host) => {
 				Err(stencil_i18n::tr!("cli.session.needs_a_newer_session_daemon_run_restart").into_owned())
 			},
@@ -4056,11 +4056,16 @@ fn finished_toast(id: u64, line: &str, status: i32, took: Duration) -> Toast {
 	} else {
 		(ToastLevel::Error, format!("{name} failed"))
 	};
-	Toast { level, text, sub: stencil_i18n::tr!(
-		"cli.session.exit",
-		status = stencil_i18n::Arg::display(&status),
-		value_2 = stencil_i18n::Arg::display(&(duration(took))),
-	), pane: Some(id) }
+	Toast {
+		level,
+		text,
+		sub: stencil_i18n::tr!(
+			"cli.session.exit",
+			status = stencil_i18n::Arg::display(&status),
+			value_2 = stencil_i18n::Arg::display(&(duration(took))),
+		),
+		pane: Some(id),
+	}
 }
 
 /// A short duration: `850ms`, `12.3s`, `4m 05s`, `1h 02m`.

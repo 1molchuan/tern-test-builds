@@ -13,9 +13,9 @@
 //! narrow, fixed shape. A pane without a terminal (an image or model block)
 //! shows what the generic face says of it, and an empty scrollback nothing.
 
-use stencil_i18n::tr;
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
 
@@ -207,10 +207,11 @@ fn text(k: &Kept) -> Vec<El> {
 		1 => tr!("widgets.skins_lines.label_1_line").into_owned(),
 		n => tr!("widgets.skins_lines.lines_2", n = stencil_i18n::Arg::display(&n)),
 	};
-	vec![reading("wg-lines-t", lines, tr!(
-		"widgets.skins_lines.lines",
-		value = stencil_i18n::Arg::display(&k.limit),
-	))]
+	vec![reading(
+		"wg-lines-t",
+		lines,
+		tr!("widgets.skins_lines.lines", value = stencil_i18n::Arg::display(&k.limit),),
+	)]
 }
 
 /// The count: the list icon, the compact count, and how far back the view
@@ -256,12 +257,11 @@ fn commands(k: &Kept) -> Vec<El> {
 /// The tooltip: the lines against the limit, where the view is, and the
 /// commands.
 fn title(k: &Kept) -> String {
-	let mut t =
-		tr!(
-			"widgets.skins_lines.scrollback",
-			value1 = stencil_i18n::Arg::display(&(grouped(k.lines))),
-			value2 = stencil_i18n::Arg::display(&(if k.lines == 1 { "line" } else { "lines" })),
-		);
+	let mut t = tr!(
+		"widgets.skins_lines.scrollback",
+		value1 = stencil_i18n::Arg::display(&(grouped(k.lines))),
+		value2 = stencil_i18n::Arg::display(&(if k.lines == 1 { "line" } else { "lines" })),
+	);
 	if k.lines >= k.limit {
 		let _ = write!(t, ", full at {} (the oldest go)", grouped(k.limit));
 	} else {

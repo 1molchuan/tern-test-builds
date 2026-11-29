@@ -11,7 +11,6 @@
 //! with a toast quoting what it said; one that dies again stays dead
 //! until a restart.
 
-use stencil_i18n::tr;
 use std::{
 	collections::HashMap,
 	fmt::Write as _,
@@ -20,6 +19,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_math::Vec2;
 #[cfg(desktop)]
@@ -95,7 +95,11 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 fn cant_start(app: &Tern, id: u64) -> Option<String> {
 	let host = host_of(id);
 	if let Some((title, detail)) = note(app, id) {
-		return Some(tr!("blocks.notebook.title_detail", title = stencil_i18n::Arg::display(&title), detail = stencil_i18n::Arg::display(&detail)));
+		return Some(tr!(
+			"blocks.notebook.title_detail",
+			title = stencil_i18n::Arg::display(&title),
+			detail = stencil_i18n::Arg::display(&detail)
+		));
 	}
 	if runs_here(host) || app.session.screen_client(host).is_some() {
 		return None;
@@ -104,7 +108,10 @@ fn cant_start(app: &Tern, id: u64) -> Option<String> {
 		.session
 		.host(host)
 		.map_or("The host", |h| h.name.as_str());
-	Some(tr!("blocks.notebook.name_isn_t_connected_cells_run_there_once_it", name = stencil_i18n::Arg::display(&name)))
+	Some(tr!(
+		"blocks.notebook.name_isn_t_connected_cells_run_there_once_it",
+		name = stencil_i18n::Arg::display(&name)
+	))
 }
 
 /// What the kernel chip shows.
@@ -310,7 +317,11 @@ impl Runner {
 			Chip::Busy => tr!("blocks.notebook.busy"),
 			Chip::Dead => tr!("blocks.notebook.dead_restart_to_go_on"),
 		};
-		let mut title = tr!("blocks.notebook.label_state", label = stencil_i18n::Arg::display(&label), state = stencil_i18n::Arg::display(&state));
+		let mut title = tr!(
+			"blocks.notebook.label_state",
+			label = stencil_i18n::Arg::display(&label),
+			state = stencil_i18n::Arg::display(&state)
+		);
 		if let Some(info) = &self.info {
 			let _ = write!(title, "\n{}", info.executable.display());
 		}
@@ -909,7 +920,12 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 			return Some(if message.trim().is_empty() {
 				code.map_or_else(
 					|| tr!("blocks.notebook.the_kernel_exited").into_owned(),
-					|c| tr!("blocks.notebook.the_kernel_exited_with_c", c = stencil_i18n::Arg::display(&c)),
+					|c| {
+						tr!(
+							"blocks.notebook.the_kernel_exited_with_c",
+							c = stencil_i18n::Arg::display(&c)
+						)
+					},
 				)
 			} else {
 				message
@@ -961,9 +977,19 @@ fn on_death(app: &mut Tern, id: u64, message: &str, was_running: bool) {
 		);
 		start(app, id);
 	} else if was_running {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.the_kernel_died_again"), &tail);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("blocks.notebook.the_kernel_died_again"),
+			&tail,
+		);
 	} else {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.the_kernel_didn_t_start"), &tail);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("blocks.notebook.the_kernel_didn_t_start"),
+			&tail,
+		);
 	}
 }
 
@@ -1028,15 +1054,26 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 		return;
 	}
 	let (message, button) = match after {
-		After::Nothing => (tr!("blocks.notebook.restart_the_kernel").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
-		After::Clear => (tr!("blocks.notebook.restart_the_kernel_and_clear_every_output").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
-		After::RunAll => (tr!("blocks.notebook.restart_the_kernel_and_run_every_cell").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
+		After::Nothing => (
+			tr!("blocks.notebook.restart_the_kernel").into_owned(),
+			tr!("blocks.notebook.restart_2").into_owned(),
+		),
+		After::Clear => (
+			tr!("blocks.notebook.restart_the_kernel_and_clear_every_output").into_owned(),
+			tr!("blocks.notebook.restart_2").into_owned(),
+		),
+		After::RunAll => (
+			tr!("blocks.notebook.restart_the_kernel_and_run_every_cell").into_owned(),
+			tr!("blocks.notebook.restart_2").into_owned(),
+		),
 	};
 	let dialog = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("blocks.notebook.restart_kernel").into_owned()),
 		message:  message.to_owned(),
-		detail:   Some(tr!("blocks.notebook.every_variable_the_notebook_defined_is_lost").into_owned()),
+		detail:   Some(
+			tr!("blocks.notebook.every_variable_the_notebook_defined_is_lost").into_owned(),
+		),
 		buttons:  vec![button, tr!("blocks.notebook.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
@@ -1149,7 +1186,9 @@ fn picker_items(
 			.checked(own.is_none())
 			.on_click(move |app: &mut Tern| set_python(app, id, None)),
 	);
-	items.push(MenuItem::new(tr!("blocks.notebook.choose")).on_click(move |app: &mut Tern| choose(app, id)));
+	items.push(
+		MenuItem::new(tr!("blocks.notebook.choose")).on_click(move |app: &mut Tern| choose(app, id)),
+	);
 	items
 }
 

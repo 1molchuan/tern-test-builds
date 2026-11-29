@@ -105,7 +105,9 @@ pub fn placement(how: &str) -> Result<AgentPlacement, String> {
 		"split" | "beside" => Ok(AgentPlacement::Split),
 		"tab" | "new_tab" => Ok(AgentPlacement::NewTab),
 		"replace_if_alone" => Ok(AgentPlacement::ReplaceIfAlone),
-		_ => Err(stencil_i18n::tr!("cli.plugins_ops_agents.how_must_be_split_tab_or_replace").into_owned()),
+		_ => Err(
+			stencil_i18n::tr!("cli.plugins_ops_agents.how_must_be_split_tab_or_replace").into_owned(),
+		),
 	}
 }
 
@@ -129,7 +131,10 @@ pub fn start(
 ) -> Result<u64, String> {
 	let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
 	if command.trim().is_empty() || cwd.is_empty() || prompt.trim().is_empty() {
-		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_command_cwd_and_prompt_must_not").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_agents.agent_command_cwd_and_prompt_must_not")
+				.into_owned(),
+		);
 	}
 	let id = app.session.new_agent(cwd, command, placement);
 	let pane = app.session.pane_mut(id).expect("new agent");
@@ -258,9 +263,14 @@ pub fn poll(session: &mut Session) -> bool {
 /// pending.
 pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 	if prompt.trim().is_empty() {
-		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_prompt_must_not_be_blank").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_agents.agent_prompt_must_not_be_blank").into_owned(),
+		);
 	}
-	let pane = app.session.pane_mut(id).ok_or_else(|| stencil_i18n::tr!("cli.plugins_ops_agents.agent_gone").into_owned())?;
+	let pane = app
+		.session
+		.pane_mut(id)
+		.ok_or_else(|| stencil_i18n::tr!("cli.plugins_ops_agents.agent_gone").into_owned())?;
 	if exited(pane) {
 		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_has_exited").into_owned());
 	}
@@ -268,7 +278,10 @@ pub fn submit(app: &mut Tern, id: u64, prompt: &str) -> Result<(), String> {
 		return Err(error.clone());
 	}
 	if pane.agent.prompt.is_some() || pane.agent.pending {
-		return Err(stencil_i18n::tr!("cli.plugins_ops_agents.agent_already_has_a_pending_prompt").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.plugins_ops_agents.agent_already_has_a_pending_prompt")
+				.into_owned(),
+		);
 	}
 	if let Some(delivery) = ready(pane, prompt)? {
 		type_prompt(pane, prompt, delivery);

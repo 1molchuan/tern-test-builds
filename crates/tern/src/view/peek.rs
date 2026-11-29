@@ -1575,10 +1575,11 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: Rect) {
 	super::place::path(ui, block.title, &key.title);
 	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(block.node, "aria-label", format!("{} in {}{state}", key.title, key.tab));
-	ui.set_attr(block.node, "title", tr!(
-		"stage.peek.tab_menu_f10",
-		key_title = AsRef::<str>::as_ref(&key.title),
-	));
+	ui.set_attr(
+		block.node,
+		"title",
+		tr!("stage.peek.tab_menu_f10", key_title = AsRef::<str>::as_ref(&key.title),),
+	);
 	ui.toggle_class(block.node, "cur", key.cur);
 	ui.toggle_class(block.node, "alert", key.alert);
 	let Rect { x, y, w, h } = key.rect;
@@ -1631,10 +1632,11 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	super::place::path(ui, card.title, &key.title);
 	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(card.node, "aria-label", format!("{}{state}", key.title));
-	ui.set_attr(card.node, "title", tr!(
-		"stage.peek.tab_menu_f10",
-		key_title = AsRef::<str>::as_ref(&key.title),
-	));
+	ui.set_attr(
+		card.node,
+		"title",
+		tr!("stage.peek.tab_menu_f10", key_title = AsRef::<str>::as_ref(&key.title),),
+	);
 	tabbar::color(ui, card.node, key.color);
 	ui.toggle_class(card.node, "cur", key.active);
 	ui.toggle_class(card.node, "alert", key.alert);

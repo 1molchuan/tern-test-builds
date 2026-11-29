@@ -25,10 +25,10 @@
 //! ([`super::termlinks::held`]); [`link`] for the URL the pane menu's
 //! route reports under one.
 
-use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_highlight::Grammar;
+use stencil_i18n::tr;
 use stencil_kit::{
 	AttachedPopover, Popover,
 	motion::{Pin, fling::SpringParams, reveal_spring},
@@ -478,15 +478,40 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 			};
 			let icon = if *dir { Icon::Folder } else { Icon::File };
 			rows.push((open, icon, false, Act::Open));
-			rows.push((tr!("phone.path_preview.insert_path_at_prompt").into_owned(), Icon::PathInsert, false, Act::Insert));
-			rows.push((tr!("phone.path_preview.copy_path").into_owned(), Icon::Copy, false, Act::Copy));
-			rows.push((tr!("phone.path_preview.show_in_files").into_owned(), Icon::Folder, true, Act::Reveal));
+			rows.push((
+				tr!("phone.path_preview.insert_path_at_prompt").into_owned(),
+				Icon::PathInsert,
+				false,
+				Act::Insert,
+			));
+			rows.push((
+				tr!("phone.path_preview.copy_path").into_owned(),
+				Icon::Copy,
+				false,
+				Act::Copy,
+			));
+			rows.push((
+				tr!("phone.path_preview.show_in_files").into_owned(),
+				Icon::Folder,
+				true,
+				Act::Reveal,
+			));
 			if SHARES {
-				rows.push((tr!("phone.path_preview.share").into_owned(), Icon::Share, false, Act::Share));
+				rows.push((
+					tr!("phone.path_preview.share").into_owned(),
+					Icon::Share,
+					false,
+					Act::Share,
+				));
 			}
 		},
 		Target::Url { url, .. } => {
-			rows.push((tr!("phone.path_preview.open_link").into_owned(), Icon::Open, false, Act::Open));
+			rows.push((
+				tr!("phone.path_preview.open_link").into_owned(),
+				Icon::Open,
+				false,
+				Act::Open,
+			));
 			if browser::is_web(url) {
 				rows.push(match app.session.settings.link_target {
 					LinkTarget::Tern => {
@@ -497,9 +522,19 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 					},
 				});
 			}
-			rows.push((tr!("phone.path_preview.copy_link").into_owned(), Icon::Copy, false, Act::Copy));
+			rows.push((
+				tr!("phone.path_preview.copy_link").into_owned(),
+				Icon::Copy,
+				false,
+				Act::Copy,
+			));
 			if SHARES {
-				rows.push((tr!("phone.path_preview.share").into_owned(), Icon::Share, true, Act::Share));
+				rows.push((
+					tr!("phone.path_preview.share").into_owned(),
+					Icon::Share,
+					true,
+					Act::Share,
+				));
 			}
 		},
 	}

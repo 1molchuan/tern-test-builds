@@ -65,11 +65,14 @@ pub fn main() -> ExitCode {
 	let args = match parse(std::env::args_os().skip(2)) {
 		Ok(args) => args,
 		Err(usage) => {
-			errln!("{}", stencil_i18n::tr!(
-				"cli.sandbox_mod.tern_sandbox",
-				usage = stencil_i18n::Arg::display(&usage),
-				USAGE = stencil_i18n::tr!("cli.sandbox_mod.usage").into_owned(),
-			));
+			errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.sandbox_mod.tern_sandbox",
+					usage = stencil_i18n::Arg::display(&usage),
+					USAGE = stencil_i18n::tr!("cli.sandbox_mod.usage").into_owned(),
+				)
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -80,10 +83,13 @@ pub fn main() -> ExitCode {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn run(args: Args) -> ExitCode {
 	host::run(args).unwrap_or_else(|error| {
-		errln!("{}", stencil_i18n::tr!(
-			"cli.sandbox_mod.tern_sandbox_2",
-			error = stencil_i18n::Arg::display(&error),
-		));
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"cli.sandbox_mod.tern_sandbox_2",
+				error = stencil_i18n::Arg::display(&error),
+			)
+		);
 		ExitCode::from(error.code())
 	})
 }

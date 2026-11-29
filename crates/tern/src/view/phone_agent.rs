@@ -67,18 +67,21 @@ pub fn title(app: &mut Tern) -> Option<Viewing> {
 	ui.toggle_class(top, "ph-agented", viewing.is_some());
 	ui.set_attr(p.root, "hidden", viewing.is_none());
 	if let Some(v) = &viewing {
-		let state = if v.running { tr!("phone.agent.running") } else { tr!("phone.agent.idle") };
+		let state = if v.running {
+			tr!("phone.agent.running")
+		} else {
+			tr!("phone.agent.idle")
+		};
 		ui.set_text(p.name, &v.agent);
 		ui.set_text(p.state, &state);
 		ui.set_text(p.model, v.model.as_deref().unwrap_or_default());
 		ui.toggle_class(p.root, "run", v.running);
 		let model = v.model.as_deref().map_or_default(|m| format!(", {m}"));
-		ui.set_attr(p.root, "aria-label", tr!(
-			"phone.agent.agent_accessibility",
-			agent = &v.agent,
-			state = &state,
-			model = &model,
-		));
+		ui.set_attr(
+			p.root,
+			"aria-label",
+			tr!("phone.agent.agent_accessibility", agent = &v.agent, state = &state, model = &model,),
+		);
 		ui.set_attr(p.root, "title", tr!("phone.agent.agents_title", agent = &v.agent));
 	}
 	app.phone_ui.agent.shown.clone_from(&viewing);
@@ -191,7 +194,11 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 			</div>
 		);
 	}
-	let state = if v.running { tr!("phone.agent.running") } else { tr!("phone.agent.idle") };
+	let state = if v.running {
+		tr!("phone.agent.running")
+	} else {
+		tr!("phone.agent.idle")
+	};
 	Row::new(tr!("phone.agent.status"))
 		.icon(Icon::Activity)
 		.value(state)
@@ -217,8 +224,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 			.icon(Icon::Layers)
 			.value(label.clone())
 			.mount(ui, facts);
-		let meter =
-			ui!(ui, row => <span class="pa-meter" role="meter" aria-label={tr!("phone.agent.context")}><i/></span>);
+		let meter = ui!(ui, row => <span class="pa-meter" role="meter" aria-label={tr!("phone.agent.context")}><i/></span>);
 		ui.set_attr(meter.root, "aria-valuenow", format!("{:.0}", fill * 100.0));
 		if let Some(&bar) = ui.children(meter.root).first() {
 			ui.style(bar)
@@ -288,29 +294,33 @@ fn has_hub(app: &Tern) -> bool {
 /// then the red Kill and Cancel.
 fn kill_page(app: &mut Tern, agent: String) {
 	touch::haptic(app, Haptic::Warning);
-	phone_sheet::push(app, tr!("phone.agent.kill_agent_question", agent = &agent), move |app, page| {
-		let ui = &mut app.ui;
-		ui!(ui, page =>
-			<p class="pa-warn">
-				{tr!("phone.agent.kill_warning", agent = &agent)}
-			</p>
-		);
-		let group = phone_sheet::group(ui, page, &tr!("phone.agent.kill"));
-		let name = agent.clone();
-		Row::new(tr!("phone.agent.kill_agent", agent = &agent))
-			.icon(Icon::XCircle)
-			.destructive()
-			.key("agent-kill-confirm")
-			.on_click(move |app| {
-				phone_sheet::close(app);
-				with_view(app, |v| v.kill(&name));
-			})
-			.mount(ui, group);
-		Row::new(tr!("phone.agent.cancel"))
-			.key("agent-kill-cancel")
-			.on_click(|app| {
-				phone_sheet::pop(app);
-			})
-			.mount(ui, group);
-	});
+	phone_sheet::push(
+		app,
+		tr!("phone.agent.kill_agent_question", agent = &agent),
+		move |app, page| {
+			let ui = &mut app.ui;
+			ui!(ui, page =>
+				<p class="pa-warn">
+					{tr!("phone.agent.kill_warning", agent = &agent)}
+				</p>
+			);
+			let group = phone_sheet::group(ui, page, &tr!("phone.agent.kill"));
+			let name = agent.clone();
+			Row::new(tr!("phone.agent.kill_agent", agent = &agent))
+				.icon(Icon::XCircle)
+				.destructive()
+				.key("agent-kill-confirm")
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					with_view(app, |v| v.kill(&name));
+				})
+				.mount(ui, group);
+			Row::new(tr!("phone.agent.cancel"))
+				.key("agent-kill-cancel")
+				.on_click(|app| {
+					phone_sheet::pop(app);
+				})
+				.mount(ui, group);
+		},
+	);
 }

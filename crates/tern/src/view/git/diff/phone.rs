@@ -17,12 +17,12 @@
 //! DOM: the row in `.kd-head` (`div.kp-dctl`), the pinned bar `.kp-hpin`
 //! over `.kd-cols`, the thumb bar in `.kd-foot` (`div.kp-thumb`).
 
-use stencil_i18n::tr;
 use stencil_git::{
 	model::{DiffRequest, Scope},
 	ops::Op,
 	repo::{OpenMode, PendingKind, RowAction},
 };
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, ui};
 

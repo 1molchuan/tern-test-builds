@@ -52,13 +52,13 @@ mod render;
 #[cfg(native)]
 pub mod world;
 
-use stencil_i18n::tr;
 use std::{
 	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
 };
 
 use stencil_board::{Board, CardId, History, LaneId};
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::Rope;

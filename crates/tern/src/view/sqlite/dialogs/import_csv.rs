@@ -612,7 +612,10 @@ impl GridModel for Model<'_> {
 			return Header::default();
 		};
 		if field.ty.is_empty() {
-			Header::new(field.name.as_str()).title(tr!("sqlite.dialogs_import_csv.value_no_type", value = stencil_i18n::Arg::display(&(field.name))))
+			Header::new(field.name.as_str()).title(tr!(
+				"sqlite.dialogs_import_csv.value_no_type",
+				value = stencil_i18n::Arg::display(&(field.name))
+			))
 		} else {
 			Header::new(format!("{} \u{b7} {}", field.name, field.ty))
 				.title(format!("{}: {}", field.name, field.ty))
@@ -762,7 +765,12 @@ pub(super) fn open_files(app: &mut Tern, id: u64, files: Vec<ImportFile>) {
 	}
 	if entries.is_empty() {
 		let detail = missing.unwrap_or_default();
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_csv.no_such_file_to_import"), &detail);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("sqlite.dialogs_import_csv.no_such_file_to_import"),
+			&detail,
+		);
 		return;
 	}
 	open(app, id, entries);
@@ -806,7 +814,10 @@ fn subtitle(files: &[Entry]) -> String {
 		},
 		[Entry { source: Source::File(path), .. }] => path.to_string_lossy().into_owned(),
 		[Entry { label, .. }] => label.clone(),
-		_ => tr!("sqlite.dialogs_import_csv.count_plural_one_count_file_other_count", count = files.len()),
+		_ => tr!(
+			"sqlite.dialogs_import_csv.count_plural_one_count_file_other_count",
+			count = files.len()
+		),
 	}
 }
 
@@ -971,7 +982,14 @@ fn build(
 	);
 	ui.set_attr(name_field.input, "spellcheck", "false");
 	let row = form::bare(ui, rows);
-	flags.push(flag(ui, row.control, Flag::Header, &tr!("sqlite.dialogs_import_csv.column_names_in_first_line"), "", opts.header));
+	flags.push(flag(
+		ui,
+		row.control,
+		Flag::Header,
+		&tr!("sqlite.dialogs_import_csv.column_names_in_first_line"),
+		"",
+		opts.header,
+	));
 
 	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.field_separator"));
 	let separator = char_controls(ui, id, row.control, Which::Separator, separator);
@@ -1002,7 +1020,11 @@ fn build(
 		row.control,
 	);
 	if text {
-		ui.set_attr(row.root, "title", tr!("sqlite.dialogs_import_csv.clipboard_text_is_read_as_it_is"));
+		ui.set_attr(
+			row.root,
+			"title",
+			tr!("sqlite.dialogs_import_csv.clipboard_text_is_read_as_it_is"),
+		);
 	}
 	let row = form::bare(ui, rows);
 	flags.push(flag(
@@ -1114,17 +1136,22 @@ fn char_controls(
 	let (label, mut options) = match which {
 		Which::Separator => (tr!("sqlite.dialogs_import_csv.field_separator"), vec![
 			SelectOption::new(CharPick::Char(','), ",").detail(tr!("sqlite.dialogs_import_csv.comma")),
-			SelectOption::new(CharPick::Char(';'), ";").detail(tr!("sqlite.dialogs_import_csv.semicolon")),
+			SelectOption::new(CharPick::Char(';'), ";")
+				.detail(tr!("sqlite.dialogs_import_csv.semicolon")),
 			SelectOption::new(CharPick::Char('\t'), tr!("sqlite.dialogs_import_csv.tab")),
 			SelectOption::new(CharPick::Char('|'), "|").detail(tr!("sqlite.dialogs_import_csv.pipe")),
 		]),
 		Which::Quote => (tr!("sqlite.dialogs_import_csv.quote_character"), vec![
-			SelectOption::new(CharPick::Char('"'), "\"").detail(tr!("sqlite.dialogs_import_csv.double")),
-			SelectOption::new(CharPick::Char('\''), "'").detail(tr!("sqlite.dialogs_import_csv.single")),
-			SelectOption::new(CharPick::None, tr!("sqlite.dialogs_import_csv.none")).detail(tr!("sqlite.dialogs_import_csv.quotes_are_data")),
+			SelectOption::new(CharPick::Char('"'), "\"")
+				.detail(tr!("sqlite.dialogs_import_csv.double")),
+			SelectOption::new(CharPick::Char('\''), "'")
+				.detail(tr!("sqlite.dialogs_import_csv.single")),
+			SelectOption::new(CharPick::None, tr!("sqlite.dialogs_import_csv.none"))
+				.detail(tr!("sqlite.dialogs_import_csv.quotes_are_data")),
 		]),
 	};
-	options.push(SelectOption::new(CharPick::Other, tr!("sqlite.dialogs_import_csv.other_printable")));
+	options
+		.push(SelectOption::new(CharPick::Other, tr!("sqlite.dialogs_import_csv.other_printable")));
 	options.push(SelectOption::new(CharPick::Code, tr!("sqlite.dialogs_import_csv.other_code")));
 	let select = Component::mount(
 		Select::<Tern, CharPick>::default()
@@ -1196,7 +1223,10 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 	ui.set_attr(r.table, "placeholder", default_table(&e.source));
 	let check = Component::mount(
 		Checkbox::<Tern>::default()
-			.aria_label(tr!("sqlite.dialogs_import_csv.import_value", value = stencil_i18n::Arg::display(&(e.label))))
+			.aria_label(tr!(
+				"sqlite.dialogs_import_csv.import_value",
+				value = stencil_i18n::Arg::display(&(e.label))
+			))
 			.checked(e.checked)
 			.on_change(move |app: &mut Tern, &on: &bool| set_file_checked(app, id, i, on)),
 		ui,
@@ -1239,7 +1269,14 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 		.iter()
 		.filter(|e| !e.state.done())
 		.all(|e| e.checked);
-	ui.set_text(c.toggle, &if all { tr!("sqlite.dialogs_import_csv.deselect_all") } else { tr!("sqlite.dialogs_import_csv.select_all") });
+	ui.set_text(
+		c.toggle,
+		&if all {
+			tr!("sqlite.dialogs_import_csv.deselect_all")
+		} else {
+			tr!("sqlite.dialogs_import_csv.select_all")
+		},
+	);
 	for (i, e) in d.files.iter().enumerate() {
 		let Some(row) = e.row else {
 			continue;
@@ -1272,7 +1309,10 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 		Some((_, table)) => {
 			ui.set_text(
 				c.ask_text,
-				&tr!("sqlite.dialogs_import_csv.there_is_already_a_table_named_table", table = stencil_i18n::Arg::display(&(table))),
+				&tr!(
+					"sqlite.dialogs_import_csv.there_is_already_a_table_named_table",
+					table = stencil_i18n::Arg::display(&(table))
+				),
 			);
 			show(ui, c.ask, true);
 		},
@@ -1307,7 +1347,10 @@ fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 				None,
 			)
 		},
-		(None, None) => (tr!("sqlite.dialogs_import_csv.file_reading", file = stencil_i18n::Arg::display(&(file))), None),
+		(None, None) => (
+			tr!("sqlite.dialogs_import_csv.file_reading", file = stencil_i18n::Arg::display(&(file))),
+			None,
+		),
 	};
 	ui.set_text(c.meta, &meta);
 	show(ui, c.gridbox, problem.is_none());
@@ -1719,7 +1762,10 @@ fn start(app: &mut Tern, id: u64, i: usize, table: String) {
 	else {
 		return;
 	};
-	let title = tr!("sqlite.dialogs_import_csv.importing_label", label = stencil_i18n::Arg::display(&(label)));
+	let title = tr!(
+		"sqlite.dialogs_import_csv.importing_label",
+		label = stencil_i18n::Arg::display(&(label))
+	);
 	let op = Op::CsvImport { source, table, opts };
 	let started = super::job(app, id, &title, op, move |app, id, reply| {
 		let result = match reply {
@@ -1761,7 +1807,11 @@ fn imported(app: &mut Tern, id: u64, i: usize, result: Result<Imported, Option<S
 			next(app, id);
 		},
 		Err(None) => {
-			finish(app, id, Some(tr!("sqlite.dialogs_import_csv.import_stopped_the_file_s_rows_were").into_owned()));
+			finish(
+				app,
+				id,
+				Some(tr!("sqlite.dialogs_import_csv.import_stopped_the_file_s_rows_were").into_owned()),
+			);
 		},
 		Err(Some(message)) => finish(app, id, Some(message)),
 	}
@@ -1773,7 +1823,15 @@ fn toast_done(app: &mut Tern, done: &[(String, u64)]) {
 	match done {
 		[] => {},
 		[(table, n)] => {
-			stencil_kit::toast(&mut app.ui, &tr!("sqlite.dialogs_import_csv.imported_value_into_table", value = stencil_i18n::Arg::display(&(rows_text(*n))), table = stencil_i18n::Arg::display(&(table))), "");
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!(
+					"sqlite.dialogs_import_csv.imported_value_into_table",
+					value = stencil_i18n::Arg::display(&(rows_text(*n))),
+					table = stencil_i18n::Arg::display(&(table))
+				),
+				"",
+			);
 		},
 		_ => {
 			let detail = done
@@ -1783,7 +1841,11 @@ fn toast_done(app: &mut Tern, done: &[(String, u64)]) {
 				.join(" \u{b7} ");
 			stencil_kit::toast(
 				&mut app.ui,
-				&tr!("sqlite.dialogs_import_csv.imported_value_1_into_value_2_tables", value_1 = stencil_i18n::Arg::display(&(rows_text(total))), value_2 = stencil_i18n::Arg::display(&(done.len()))),
+				&tr!(
+					"sqlite.dialogs_import_csv.imported_value_1_into_value_2_tables",
+					value_1 = stencil_i18n::Arg::display(&(rows_text(total))),
+					value_2 = stencil_i18n::Arg::display(&(done.len()))
+				),
 				&detail,
 			);
 		},

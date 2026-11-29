@@ -9,8 +9,8 @@
 //! once (a deliberate change cross-fades the whole window from a capture,
 //! [`Tern::show_theme`]).
 
-use stencil_i18n::tr;
 use stencil_color::Rgba;
+use stencil_i18n::tr;
 use stencil_kit::{
 	AttachedPopover, Empty, Kbd, Listbox, ListboxHandle, ListboxQuery, ListboxReveal, ListboxRow,
 	Popover, PopoverDismiss,
@@ -303,8 +303,14 @@ fn list(app: &mut Tern) {
 	}
 	let host = app.theme_picker.list;
 	app.theme_picker.drawn = Some(dark);
-	app.ui
-		.set_text(app.theme_picker.mode, &if dark { tr!("stage.theme_picker.dark") } else { tr!("stage.theme_picker.light") });
+	app.ui.set_text(
+		app.theme_picker.mode,
+		&if dark {
+			tr!("stage.theme_picker.dark")
+		} else {
+			tr!("stage.theme_picker.light")
+		},
+	);
 	app.ui.clear_children(host);
 	let handle = Listbox::new(rows)
 		.input(app.theme_picker.input)
@@ -371,7 +377,8 @@ fn list(app: &mut Tern) {
 		})
 		.mount(&mut app.ui, host);
 	app.ui.add_class(handle.root, "ck-list");
-	app.ui.set_attr(handle.root, "aria-label", tr!("stage.theme_picker.themes"));
+	app.ui
+		.set_attr(handle.root, "aria-label", tr!("stage.theme_picker.themes"));
 	app.theme_picker.rows = indices;
 	app.theme_picker.box_handle = Some(handle);
 }

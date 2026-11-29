@@ -170,8 +170,12 @@ impl Part {
 			Self::Palette => {
 				stencil_i18n::tr!("core.settings_part_hint.every_segment_s_colors_with_a_light_and_a")
 			},
-			Self::Fill => stencil_i18n::tr!("core.settings_part_hint.segments_as_colored_blocks_or_as_colored_text"),
-			Self::Shape => stencil_i18n::tr!("core.settings_part_hint.how_blocks_end_and_divide_applies_to_block_fill"),
+			Self::Fill => stencil_i18n::tr!(
+				"core.settings_part_hint.segments_as_colored_blocks_or_as_colored_text"
+			),
+			Self::Shape => stencil_i18n::tr!(
+				"core.settings_part_hint.how_blocks_end_and_divide_applies_to_block_fill"
+			),
 			Self::Frame => stencil_i18n::tr!("core.settings_part_hint.lines_tying_the_bar_to_the_input_line_below"),
 			Self::LineEnd => stencil_i18n::tr!("core.settings_part_hint.the_frame_s_right_ends_down_the_right_edge"),
 			Self::Gap => stencil_i18n::tr!("core.settings_part_hint.what_fills_the_room_between_the_bar_s_left"),

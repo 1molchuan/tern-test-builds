@@ -5,9 +5,8 @@
 //! ([`super::park`]) uses the same standings in its own order.
 //! [`span`] tells how long a pane has been at it, or how long ago it stopped.
 
-use stencil_i18n::tr;
-
 use jiff::Timestamp;
+use stencil_i18n::tr;
 
 use super::deck::Mark;
 use crate::session::Pane;

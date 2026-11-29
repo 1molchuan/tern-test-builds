@@ -152,9 +152,11 @@ pub fn title_menu(app: &mut Tern, anchor: NodeId) {
 			.on_click(|app: &mut Tern| view_toggle(app, |s| s.ignored = !s.ignored)),
 		MenuItem::separator(),
 	]);
-	for (label, by) in
-		[(stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_name"), Sort::Name), (stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_kind"), Sort::Kind), (stencil_i18n::tr!("files_carly.files_phone_acts.changes_first"), Sort::Changes)]
-	{
+	for (label, by) in [
+		(stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_name"), Sort::Name),
+		(stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_kind"), Sort::Kind),
+		(stencil_i18n::tr!("files_carly.files_phone_acts.changes_first"), Sort::Changes),
+	] {
 		items.push(
 			MenuItem::new(label)
 				.checked(sort == by)
@@ -386,7 +388,14 @@ pub fn sync_bar(app: &mut Tern, repo: Option<&stencil_git::repos::Place>) {
 		</button>
 	)
 	.root;
-	ui.set_attr(pill, "aria-label", stencil_i18n::tr!("files_carly.files_phone_acts.search_here", here = stencil_i18n::Arg::display(&here)));
+	ui.set_attr(
+		pill,
+		"aria-label",
+		stencil_i18n::tr!(
+			"files_carly.files_phone_acts.search_here",
+			here = stencil_i18n::Arg::display(&here)
+		),
+	);
 	if scope == Scope::Changed {
 		let label = if staged > 0 {
 			format!("Commit {}…", rows::count(staged, "file", "files"))
@@ -541,7 +550,9 @@ fn cd(app: &mut Tern, dir: &std::path::Path) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			&stencil_i18n::tr!("files_carly.files_phone_acts.busy_swipe_a_row_right_to_insert_its_path_instead"),
+			&stencil_i18n::tr!(
+				"files_carly.files_phone_acts.busy_swipe_a_row_right_to_insert_its_path_instead"
+			),
 			"",
 		);
 		return;
@@ -675,7 +686,10 @@ pub fn mount_rename(app: &mut Tern, row: NodeId) {
 	ui.clear_children(tx);
 	let input = InlineEdit::<Tern>::default()
 		.value(value.clone())
-		.label(stencil_i18n::tr!("files_carly.files_phone_acts.rename_value", value = stencil_i18n::Arg::display(&value)))
+		.label(stencil_i18n::tr!(
+			"files_carly.files_phone_acts.rename_value",
+			value = stencil_i18n::Arg::display(&value)
+		))
 		.class("fb-rn")
 		.selection(if dir {
 			InlineSelection::All
@@ -808,7 +822,10 @@ fn commit_rename(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Rename { from, to },
-		stencil_i18n::tr!("files_carly.files_phone_acts.rename_old", old = stencil_i18n::Arg::display(&old)),
+		stencil_i18n::tr!(
+			"files_carly.files_phone_acts.rename_old",
+			old = stencil_i18n::Arg::display(&old)
+		),
 		false,
 		false,
 	);
@@ -908,49 +925,88 @@ fn lift_items(app: &Tern, target: &Target) -> Vec<Item> {
 					super::gesture::activate(app, &Target::Entry { rel: r1.clone(), dir });
 				})];
 			v.push(if dir {
-				item(&stencil_i18n::tr!("files_carly.files_phone_acts.new_tab_here"), Icon::Plus, move |app| {
-					if let Some((_, p)) = super::abs(app, &r2) {
-						super::close(app);
-						app.session.new_tab_in(p);
-						app.render();
-					}
-				})
+				item(
+					&stencil_i18n::tr!("files_carly.files_phone_acts.new_tab_here"),
+					Icon::Plus,
+					move |app| {
+						if let Some((_, p)) = super::abs(app, &r2) {
+							super::close(app);
+							app.session.new_tab_in(p);
+							app.render();
+						}
+					},
+				)
 			} else {
-				item(&stencil_i18n::tr!("files_carly.files_phone_acts.open_in_new_tab"), Icon::Plus, move |app| {
-					if let Some((host, path)) = super::abs(app, &r2) {
-						super::close(app);
-						file::open_from(
-							app,
-							file::Open::new(FileRef { host, path }, file::Where::Tab),
-							crate::plugins::Origin::Files,
-						);
-						app.render();
-					}
-				})
+				item(
+					&stencil_i18n::tr!("files_carly.files_phone_acts.open_in_new_tab"),
+					Icon::Plus,
+					move |app| {
+						if let Some((host, path)) = super::abs(app, &r2) {
+							super::close(app);
+							file::open_from(
+								app,
+								file::Open::new(FileRef { host, path }, file::Where::Tab),
+								crate::plugins::Origin::Files,
+							);
+							app.render();
+						}
+					},
+				)
 			});
 			v.push(
-				item(&stencil_i18n::tr!("files_carly.files_phone_acts.insert_path_at_prompt"), Icon::PathInsert, move |app| {
-					insert(app, std::slice::from_ref(&r3), true);
-				})
+				item(
+					&stencil_i18n::tr!("files_carly.files_phone_acts.insert_path_at_prompt"),
+					Icon::PathInsert,
+					move |app| {
+						insert(app, std::slice::from_ref(&r3), true);
+					},
+				)
 				.gap(),
 			);
-			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| copy_menu(app, &r4)));
-			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.share"), Icon::Share, move |app| {
-				if let Some((_, p)) = super::abs(app, &r5) {
-					share(app, &[p], host);
-				}
-			}));
-			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.rename"), Icon::Pen, move |app| rename(app, r6.clone())).gap());
-			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.duplicate"), Icon::Copy, move |app| duplicate(app, &r7)));
-			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.move"), Icon::FolderGo, move |app| move_picker(app, vec![r8.clone()])));
+			v.push(item(
+				&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"),
+				Icon::Copy,
+				move |app| copy_menu(app, &r4),
+			));
+			v.push(item(
+				&stencil_i18n::tr!("files_carly.files_phone_acts.share"),
+				Icon::Share,
+				move |app| {
+					if let Some((_, p)) = super::abs(app, &r5) {
+						share(app, &[p], host);
+					}
+				},
+			));
+			v.push(
+				item(
+					&stencil_i18n::tr!("files_carly.files_phone_acts.rename"),
+					Icon::Pen,
+					move |app| rename(app, r6.clone()),
+				)
+				.gap(),
+			);
+			v.push(item(
+				&stencil_i18n::tr!("files_carly.files_phone_acts.duplicate"),
+				Icon::Copy,
+				move |app| duplicate(app, &r7),
+			));
+			v.push(item(
+				&stencil_i18n::tr!("files_carly.files_phone_acts.move"),
+				Icon::FolderGo,
+				move |app| move_picker(app, vec![r8.clone()]),
+			));
 			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.select"), Icon::Check, {
 				let r = rel.clone();
 				move |app| select(app, Some(r.clone()))
 			}));
 			v.push(
-				item(&stencil_i18n::tr!("files_carly.files_phone_acts.move_to_trash"), Icon::Trash, move |app| trash(app, vec![r9.clone()], None))
-					.bad()
-					.gap(),
+				item(
+					&stencil_i18n::tr!("files_carly.files_phone_acts.move_to_trash"),
+					Icon::Trash,
+					move |app| trash(app, vec![r9.clone()], None),
+				)
+				.bad()
+				.gap(),
 			);
 			v
 		},
@@ -1143,7 +1199,10 @@ pub fn move_picker(app: &mut Tern, rels: Vec<Vec<u8>>) {
 	let from = super::parent(&rels[0]).to_vec();
 	let title = match rels.as_slice() {
 		[one] => format!("Move {}", super::leaf(app, one)),
-		many => stencil_i18n::tr!("files_carly.files_phone_acts.count_plural_one_move_item_other_move_items", count = many.len()),
+		many => stencil_i18n::tr!(
+			"files_carly.files_phone_acts.count_plural_one_move_item_other_move_items",
+			count = many.len()
+		),
 	};
 	let from_label = format!("from {}/", super::leaf(app, &from));
 	let spec = Spec::new(title)
@@ -1155,7 +1214,12 @@ pub fn move_picker(app: &mut Tern, rels: Vec<Vec<u8>>) {
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		app.tree.phone.picker =
 			Some(Picker { moving: rels, dir: from, page: parts.page, stamp: 0 });
-		phone_sheet::primary(&mut app.ui, parts.foot, &stencil_i18n::tr!("files_carly.files_phone_acts.move_here"), |app: &mut Tern| move_here(app));
+		phone_sheet::primary(
+			&mut app.ui,
+			parts.foot,
+			&stencil_i18n::tr!("files_carly.files_phone_acts.move_here"),
+			|app: &mut Tern| move_here(app),
+		);
 		fill_picker(app);
 	});
 }
@@ -1288,7 +1352,10 @@ fn picker_new_folder(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Create { path, dir: true },
-		stencil_i18n::tr!("files_carly.files_phone_acts.new_folder_name", name = stencil_i18n::Arg::display(&name)),
+		stencil_i18n::tr!(
+			"files_carly.files_phone_acts.new_folder_name",
+			name = stencil_i18n::Arg::display(&name)
+		),
 		false,
 		false,
 	);
@@ -1401,8 +1468,12 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 				<i:folder/><span ref=path class="fb-new-p"/><span class="fb-chev" aria-hidden="true"><i:chev-r/></span>
 			</button>
 		);
-		let go =
-			phone_sheet::primary(&mut app.ui, parts.foot, &stencil_i18n::tr!("files_carly.files_phone_acts.create"), |app: &mut Tern| create(app));
+		let go = phone_sheet::primary(
+			&mut app.ui,
+			parts.foot,
+			&stencil_i18n::tr!("files_carly.files_phone_acts.create"),
+			|app: &mut Tern| create(app),
+		);
 		app.tree.phone.draft = Some(Draft { dir, into, field, msg, dest: dest.path, go });
 		show_dest(app);
 		app.ui.focus(field);
@@ -1502,7 +1573,11 @@ fn create(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Create { path, dir },
-		stencil_i18n::tr!("files_carly.files_phone_acts.new_what_name", what = stencil_i18n::Arg::display(&what), name = stencil_i18n::Arg::display(&name)),
+		stencil_i18n::tr!(
+			"files_carly.files_phone_acts.new_what_name",
+			what = stencil_i18n::Arg::display(&what),
+			name = stencil_i18n::Arg::display(&name)
+		),
 		false,
 		false,
 	);
@@ -1515,7 +1590,11 @@ fn choose_dest(app: &mut Tern) {
 	let Some(into) = app.tree.phone.draft.as_ref().map(|d| d.into.clone()) else {
 		return;
 	};
-	phone_sheet::push(app, stencil_i18n::tr!("files_carly.files_phone_acts.where"), move |app: &mut Tern, page| fill_dest(app, page, into));
+	phone_sheet::push(
+		app,
+		stencil_i18n::tr!("files_carly.files_phone_acts.where"),
+		move |app: &mut Tern, page| fill_dest(app, page, into),
+	);
 }
 
 /// Fills the destination page with folder `dir`'s folders.
@@ -1548,20 +1627,24 @@ fn fill_dest(app: &mut Tern, page: NodeId, dir: Vec<u8>) {
 	let label = super::leaf(app, &dir);
 	let ui = &mut app.ui;
 	ui.clear_children(page);
-	let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.files_phone_acts.folders"));
+	let group =
+		phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.files_phone_acts.folders"));
 	let here = dir.clone();
-	phone_sheet::Row::new(stencil_i18n::tr!("files_carly.files_phone_acts.use_label", label = stencil_i18n::Arg::display(&label)))
-		.icon(Icon::Check)
-		.on_click(move |app: &mut Tern| {
-			let here = here.clone();
-			if let Some(d) = app.tree.phone.draft.as_mut() {
-				d.into = here;
-			}
-			phone_sheet::pop(app);
-			show_dest(app);
-			check_new(app);
-		})
-		.mount(ui, group);
+	phone_sheet::Row::new(stencil_i18n::tr!(
+		"files_carly.files_phone_acts.use_label",
+		label = stencil_i18n::Arg::display(&label)
+	))
+	.icon(Icon::Check)
+	.on_click(move |app: &mut Tern| {
+		let here = here.clone();
+		if let Some(d) = app.tree.phone.draft.as_mut() {
+			d.into = here;
+		}
+		phone_sheet::pop(app);
+		show_dest(app);
+		check_new(app);
+	})
+	.mount(ui, group);
 	if !dir.is_empty() {
 		let up = super::parent(&dir).to_vec();
 		phone_sheet::Row::new(stencil_i18n::tr!("files_carly.files_phone_acts.up_a_folder"))
@@ -1569,7 +1652,11 @@ fn fill_dest(app: &mut Tern, page: NodeId, dir: Vec<u8>) {
 			.on_click(move |app: &mut Tern| fill_dest(app, page, up.clone()))
 			.mount(ui, group);
 	}
-	let list = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.files_phone_acts.in_this_folder"));
+	let list = phone_sheet::group(
+		ui,
+		page,
+		&stencil_i18n::tr!("files_carly.files_phone_acts.in_this_folder"),
+	);
 	for (name, rel) in folders {
 		phone_sheet::Row::new(name)
 			.icon(Icon::Folder)

@@ -17,9 +17,9 @@
 //! Its buttons carry the touch press feel ([`super::touch`]) and play no
 //! haptic of their own: the action's outcome does.
 
-use stencil_i18n::tr;
 use std::rc::Rc;
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, PointerButton, Ui, ui};
 

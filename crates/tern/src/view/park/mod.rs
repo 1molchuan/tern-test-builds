@@ -429,7 +429,10 @@ impl Op {
 				let size = f32::from(percent) / 100.0;
 				let (least, most) = PARK_PILE_SIZE_RANGE;
 				if !(least..=most).contains(&size) {
-					return Err(tr!("blocks.park.park_size_percent_outside_50_to_200", percent = percent));
+					return Err(tr!(
+						"blocks.park.park_size_percent_outside_50_to_200",
+						percent = percent
+					));
 				}
 				pile::size(app, size);
 			},

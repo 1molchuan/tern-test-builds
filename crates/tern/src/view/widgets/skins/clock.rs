@@ -16,8 +16,8 @@
 //! of the day; the card (`cards::clock`) tells the rest. Every style keeps
 //! one shape, so a minute's turn updates the text and hands in place.
 
-use stencil_i18n::tr;
 use jiff::{Zoned, tz::TimeZone};
+use stencil_i18n::tr;
 use stencil_ui::Tag;
 
 use super::{Cx, Face, StyleDef, reading};

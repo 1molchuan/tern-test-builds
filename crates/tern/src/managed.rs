@@ -825,12 +825,13 @@ fn parse_patch(patch: serde_json::Value) -> Option<FilePatch> {
 /// couldn't name a file in `versions`.
 fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
 	let name = tool.name;
-	let latest: Latest = serde_json::from_slice(body)
-		.map_err(|e| stencil_i18n::tr!(
+	let latest: Latest = serde_json::from_slice(body).map_err(|e| {
+		stencil_i18n::tr!(
 			"cli.managed.the_build_service_s_answer_is_not",
 			name = stencil_i18n::Arg::display(&name),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	if !plain(&latest.build.version) {
 		return Err(stencil_i18n::tr!(
 			"cli.managed.the_build_service_named_an_version_tern",
@@ -900,20 +901,21 @@ fn ask(
 		.query_pairs(query.iter().copied())
 		.header("Accept", "application/json")
 		.call()
-		.map_err(|e| stencil_i18n::tr!(
-			"cli.managed.could_not_reach",
-			base = stencil_i18n::Arg::display(&base),
-			e = stencil_i18n::Arg::display(&e),
-		))?;
+		.map_err(|e| {
+			stencil_i18n::tr!(
+				"cli.managed.could_not_reach",
+				base = stencil_i18n::Arg::display(&base),
+				e = stencil_i18n::Arg::display(&e),
+			)
+		})?;
 	let status = response.status().as_u16();
-	let body = response
-		.body_mut()
-		.read_to_vec()
-		.map_err(|e| stencil_i18n::tr!(
+	let body = response.body_mut().read_to_vec().map_err(|e| {
+		stencil_i18n::tr!(
 			"cli.managed.could_not_read_the_answer_from",
 			base = stencil_i18n::Arg::display(&base),
 			e = stencil_i18n::Arg::display(&e),
-		))?;
+		)
+	})?;
 	match status {
 		200 => parse_offer(tool, &body).map(Some),
 		404 => Ok(None),
@@ -968,7 +970,9 @@ fn written(out: Hashing<BufWriter<File>>, size: u64, offer: &Offer) -> Result<()
 	let file = inner.into_inner().map_err(|e| e.into_error().to_string())?;
 	file.sync_all().map_err(io)?;
 	if size != offer.size || hex::encode(&hasher.finalize()) != offer.sha256 {
-		return Err(stencil_i18n::tr!("cli.managed.the_executable_made_doesn_t_match_its").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.managed.the_executable_made_doesn_t_match_its").into_owned(),
+		);
 	}
 	Ok(())
 }
@@ -1254,13 +1258,14 @@ fn pin(
 	}
 	let lock_error = |e: io::Error| format!("{}: {e}", root.dir().display());
 	let _lock = root.lock(CHECK_LOCK).map_err(lock_error)?;
-	let offer = published(root.tool, base, target, version)?
-		.ok_or_else(|| stencil_i18n::tr!(
+	let offer = published(root.tool, base, target, version)?.ok_or_else(|| {
+		stencil_i18n::tr!(
 			"cli.managed.has_no_build_for",
 			tool = stencil_i18n::Arg::display(&tool),
 			version = stencil_i18n::Arg::display(&version),
 			target = stencil_i18n::Arg::display(&target),
-		))?;
+		)
+	})?;
 	let state = root.load();
 	let current = state
 		.installed

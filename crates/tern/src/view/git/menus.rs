@@ -8,7 +8,6 @@
 //! Tern's popovers ([`crate::view::menus`]): one is open at a time, and
 //! input outside it or Escape closes it.
 
-use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_git::{
@@ -17,6 +16,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{OpenMode, RowAction, Selection},
 };
+use stencil_i18n::tr;
 use stencil_kit::{MenuHandle, MenuItem};
 #[cfg(desktop)]
 use stencil_sys::console::windowless;
@@ -129,25 +129,27 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 			ResetMode::Hard => (tr!("git.menus.discard_all_changes"), "hard"),
 		};
 		let (o, to) = (origin.clone(), id.clone());
-		let entry = MenuItem::new(tr!("git.menus.reset_branch_here_label", branch = stencil_i18n::Arg::display(&branch), label = &label))
-			.lead(Icon::Rewind)
-			.sub(note)
-			.on_click(move |app: &mut Tern| {
-				let op = Op::Reset { to: to.clone(), mode };
-				if mode == ResetMode::Hard {
-					super::dialog::open(app, &o, Form::Confirm {
-						title: tr!("git.menus.reset_hard").into_owned(),
-						body: String::from(
-							tr!("git.menus.every_uncommitted_change_in_the_working"),
-						),
-						action: tr!("git.menus.reset_hard_2").into_owned(),
-						danger: true,
-						op,
-					});
-				} else {
-					run(app, &o, op);
-				}
-			});
+		let entry = MenuItem::new(tr!(
+			"git.menus.reset_branch_here_label",
+			branch = stencil_i18n::Arg::display(&branch),
+			label = &label
+		))
+		.lead(Icon::Rewind)
+		.sub(note)
+		.on_click(move |app: &mut Tern| {
+			let op = Op::Reset { to: to.clone(), mode };
+			if mode == ResetMode::Hard {
+				super::dialog::open(app, &o, Form::Confirm {
+					title: tr!("git.menus.reset_hard").into_owned(),
+					body: String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
+					action: tr!("git.menus.reset_hard_2").into_owned(),
+					danger: true,
+					op,
+				});
+			} else {
+				run(app, &o, op);
+			}
+		});
 		items.push(entry);
 	}
 	if is_head {
@@ -233,24 +235,38 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	}));
 	if !here {
 		let (o, f) = (origin.clone(), full.clone());
-		items.push(item(&tr!("git.menus.checkout"), Icon::Check, move |app| run(app, &o, Op::Checkout(f.clone()))));
+		items.push(item(&tr!("git.menus.checkout"), Icon::Check, move |app| {
+			run(app, &o, Op::Checkout(f.clone()))
+		}));
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.fast_forward_cur_to_full", cur = stencil_i18n::Arg::display(&cur), full = &full))
-				.lead(Icon::Push)
-				.on_click(move |app: &mut Tern| run(app, &o, Op::FastForward(f.clone()))),
+			MenuItem::new(tr!(
+				"git.menus.fast_forward_cur_to_full",
+				cur = stencil_i18n::Arg::display(&cur),
+				full = &full
+			))
+			.lead(Icon::Push)
+			.on_click(move |app: &mut Tern| run(app, &o, Op::FastForward(f.clone()))),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.merge_full_into_cur", full = &full, cur = stencil_i18n::Arg::display(&cur)))
-				.lead(Icon::Merge)
-				.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(f.clone()))),
+			MenuItem::new(tr!(
+				"git.menus.merge_full_into_cur",
+				full = &full,
+				cur = stencil_i18n::Arg::display(&cur)
+			))
+			.lead(Icon::Merge)
+			.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(f.clone()))),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.rebase_cur_onto_full", cur = stencil_i18n::Arg::display(&cur), full = &full))
-				.lead(Icon::Rebase)
-				.on_click(move |app: &mut Tern| run(app, &o, Op::Rebase(f.clone()))),
+			MenuItem::new(tr!(
+				"git.menus.rebase_cur_onto_full",
+				cur = stencil_i18n::Arg::display(&cur),
+				full = &full
+			))
+			.lead(Icon::Rebase)
+			.on_click(move |app: &mut Tern| run(app, &o, Op::Rebase(f.clone()))),
 		);
 		items.push(MenuItem::separator());
 	}
@@ -290,8 +306,16 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 		let (o, r, n) = (origin.clone(), r.to_owned(), name.to_owned());
 		items.push(item(&tr!("git.menus.delete_on_remote"), Icon::Trash, move |app| {
 			super::dialog::open(app, &o, Form::Confirm {
-				title:  tr!("git.menus.delete_r_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
-				body:   tr!("git.menus.runs_git_push_r_delete_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
+				title:  tr!(
+					"git.menus.delete_r_n",
+					r = stencil_i18n::Arg::display(&r),
+					n = stencil_i18n::Arg::display(&n)
+				),
+				body:   tr!(
+					"git.menus.runs_git_push_r_delete_n",
+					r = stencil_i18n::Arg::display(&r),
+					n = stencil_i18n::Arg::display(&n)
+				),
 				action: tr!("git.menus.delete").into_owned(),
 				danger: true,
 				op:     Op::DeleteRemoteBranch { remote: r.clone(), name: n.clone() },
@@ -398,7 +422,12 @@ fn confirm_delete(
 	let (title, deleted) = match names.as_slice() {
 		[one] => (tr!("git.menus.delete_one", one = one), tr!("git.menus.one_removed_undo", name = one)),
 		all => (
-			tr!("git.menus.delete_count_what_under_prefix", count = all.len(), what = what, prefix = prefix),
+			tr!(
+				"git.menus.delete_count_what_under_prefix",
+				count = all.len(),
+				what = what,
+				prefix = prefix
+			),
 			tr!("git.menus.value_are_removed_undo_restores_them", value = names_line(all)),
 		),
 	};
@@ -423,7 +452,11 @@ fn names_line(names: &[String]) -> String {
 		[] => String::new(),
 		[one] => one.clone(),
 		[init @ .., last] if names.len() <= SHOWN => tr!("git.menus.value_and_last", value = init.join(", "), last = last),
-		_ => tr!("git.menus.value_and_count_more", value = names[..SHOWN].join(", "), count = names.len() - SHOWN),
+		_ => tr!(
+			"git.menus.value_and_count_more",
+			value = names[..SHOWN].join(", "),
+			count = names.len() - SHOWN
+		),
 	}
 }
 
@@ -448,11 +481,14 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 	for remote in remotes {
 		let (o, n) = (origin.clone(), n.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.push_to_remote", remote = stencil_i18n::Arg::display(&remote)))
-				.lead(Icon::Push)
-				.on_click(move |app: &mut Tern| {
-					run(app, &o, Op::PushTag { remote: remote.clone(), name: n.clone() });
-				}),
+			MenuItem::new(tr!(
+				"git.menus.push_to_remote",
+				remote = stencil_i18n::Arg::display(&remote)
+			))
+			.lead(Icon::Push)
+			.on_click(move |app: &mut Tern| {
+				run(app, &o, Op::PushTag { remote: remote.clone(), name: n.clone() });
+			}),
 		);
 	}
 	items.extend([
@@ -529,7 +565,10 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 				let (o, p) = (origin.clone(), p.clone());
 				move |app| {
 					super::dialog::open(app, &o, Form::Confirm {
-						title:  tr!("git.menus.discard_changes_to_value", value = super::fmt::split_path(&p).1),
+						title:  tr!(
+							"git.menus.discard_changes_to_value",
+							value = super::fmt::split_path(&p).1
+						),
 						body:   String::from(
 							tr!("git.menus.the_file_returns_to_its_staged").into_owned(),
 						),
@@ -639,10 +678,14 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| open_default(app, &o, &p)
 	}));
-	items.push(item(&stencil_platform::in_file_manager_label(&tr!("git.menus.show")), Icon::Folder, {
-		let (o, p) = (origin.clone(), p.to_owned());
-		move |app| reveal_file(app, &o, &p)
-	}));
+	items.push(item(
+		&stencil_platform::in_file_manager_label(&tr!("git.menus.show")),
+		Icon::Folder,
+		{
+			let (o, p) = (origin.clone(), p.to_owned());
+			move |app| reveal_file(app, &o, &p)
+		},
+	));
 }
 
 // -------------------------------------------------------------------- drop
@@ -687,29 +730,41 @@ pub fn drop_ref(
 	if head.as_deref() == Some(t.as_str()) {
 		let (o, s) = (origin.clone(), s.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.merge_s_into_t", s = stencil_i18n::Arg::display(&s), t = stencil_i18n::Arg::display(&t)))
-				.lead(Icon::Merge)
-				.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(s.clone()))),
+			MenuItem::new(tr!(
+				"git.menus.merge_s_into_t",
+				s = stencil_i18n::Arg::display(&s),
+				t = stencil_i18n::Arg::display(&t)
+			))
+			.lead(Icon::Merge)
+			.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(s.clone()))),
 		);
 	}
 	if source_local {
 		let (o, s, t) = (origin.clone(), s.clone(), t.clone());
 		items.push(
-			MenuItem::new(tr!("git.menus.rebase_s_onto_t", s = stencil_i18n::Arg::display(&s), t = stencil_i18n::Arg::display(&t)))
-				.lead(Icon::Rebase)
-				.on_click(move |app: &mut Tern| {
-					run(app, &o, Op::RebaseOnto { source: s.clone(), target: t.clone() });
-				}),
+			MenuItem::new(tr!(
+				"git.menus.rebase_s_onto_t",
+				s = stencil_i18n::Arg::display(&s),
+				t = stencil_i18n::Arg::display(&t)
+			))
+			.lead(Icon::Rebase)
+			.on_click(move |app: &mut Tern| {
+				run(app, &o, Op::RebaseOnto { source: s.clone(), target: t.clone() });
+			}),
 		);
 	}
 	if target_local {
 		let o = origin.clone();
 		items.push(
-			MenuItem::new(tr!("git.menus.fast_forward_t_to_s", t = stencil_i18n::Arg::display(&t), s = stencil_i18n::Arg::display(&s)))
-				.lead(Icon::Push)
-				.on_click(move |app: &mut Tern| {
-					run(app, &o, Op::FastForwardTo { source: s.clone(), target: t.clone() });
-				}),
+			MenuItem::new(tr!(
+				"git.menus.fast_forward_t_to_s",
+				t = stencil_i18n::Arg::display(&t),
+				s = stencil_i18n::Arg::display(&s)
+			))
+			.lead(Icon::Push)
+			.on_click(move |app: &mut Tern| {
+				run(app, &o, Op::FastForwardTo { source: s.clone(), target: t.clone() });
+			}),
 		);
 	}
 	if items.is_empty() {
@@ -734,11 +789,26 @@ pub fn rows(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let mut items = Vec::new();
 	match open.request.scope {
 		Scope::Unstaged => {
-			items.push(apply_item(id, tr!("git.menus.stage_lines", lines = &lines), Icon::Plus, RowAction::Stage));
-			items.push(apply_item(id, tr!("git.menus.discard_lines", lines = &lines), Icon::Revert, RowAction::Discard));
+			items.push(apply_item(
+				id,
+				tr!("git.menus.stage_lines", lines = &lines),
+				Icon::Plus,
+				RowAction::Stage,
+			));
+			items.push(apply_item(
+				id,
+				tr!("git.menus.discard_lines", lines = &lines),
+				Icon::Revert,
+				RowAction::Discard,
+			));
 		},
 		Scope::Staged => {
-			items.push(apply_item(id, tr!("git.menus.unstage_lines", lines = &lines), Icon::Minus, RowAction::Unstage));
+			items.push(apply_item(
+				id,
+				tr!("git.menus.unstage_lines", lines = &lines),
+				Icon::Minus,
+				RowAction::Unstage,
+			));
 		},
 		_ => {},
 	}

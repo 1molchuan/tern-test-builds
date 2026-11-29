@@ -29,10 +29,10 @@
 #[cfg(desktop)]
 mod sampler;
 
-use stencil_i18n::tr;
 use std::{collections::VecDeque, path::PathBuf};
 
 use parking_lot::Mutex;
+use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{AttrValue, Event, EventKind, NodeId, Ui, ui};
@@ -240,7 +240,8 @@ impl DiskCard {
 		};
 		let (spark, peak) = self.spark.clone();
 		Model {
-			name: home.map_or_else(|| tr!("widgets.disk.home_volume").into_owned(), |h| h.name.clone()),
+			name: home
+				.map_or_else(|| tr!("widgets.disk.home_volume").into_owned(), |h| h.name.clone()),
 			sub: home.map_or_default(describe),
 			mount: home.map(|h| h.mount.clone()),
 			used,
@@ -497,9 +498,15 @@ impl Parts {
 				let free = units::size(m.total.saturating_sub(m.used));
 				let (num, unit) = free.split_once(' ').unwrap_or((free.as_str(), ""));
 				ui.set_text(self.num, num);
-				ui.set_text(self.unit, &tr!("widgets.disk.free_2", unit = stencil_i18n::Arg::display(&unit)));
+				ui.set_text(
+					self.unit,
+					&tr!("widgets.disk.free_2", unit = stencil_i18n::Arg::display(&unit)),
+				);
 				let share = share(m.used, m.total);
-				ui.set_text(self.cap, &tr!("widgets.disk.used_2", value = format!("{:.0}", share * 100.0)));
+				ui.set_text(
+					self.cap,
+					&tr!("widgets.disk.used_2", value = format!("{:.0}", share * 100.0)),
+				);
 				ui.style(self.fill).var("--v", fill_share(share));
 				level(ui, self.meter, share);
 				ui.set_text(self.used, &units::size(m.used));
@@ -516,10 +523,10 @@ impl Parts {
 		if new(&|w| w.activity != m.activity || w.rates != m.rates || w.spark != m.spark) {
 			ui.set_attr(self.io, "hidden", !m.activity);
 			let rate = |r: Option<u64>| {
-				r.map_or_else(|| String::from("–"), |r| tr!(
-					"widgets.disk.s",
-					value = stencil_i18n::Arg::display(&(units::size(r))),
-				))
+				r.map_or_else(
+					|| String::from("–"),
+					|r| tr!("widgets.disk.s", value = stencil_i18n::Arg::display(&(units::size(r))),),
+				)
 			};
 			ui.set_text(self.read, &rate(m.rates.map(|r| r[0])));
 			ui.set_text(self.write, &rate(m.rates.map(|r| r[1])));
@@ -547,18 +554,26 @@ impl Parts {
 				ui.append_text(self.note, "Shares space with ");
 				let names = ui!(ui, self.note => <span class="wgc-disk-names"/>).root;
 				ui.append_text(names, &list(&m.shared));
-				ui.set_attr(self.note, "title", tr!(
-					"widgets.disk.shares_space_with",
-					value = stencil_i18n::Arg::display(&(list(&m.shared))),
-				));
+				ui.set_attr(
+					self.note,
+					"title",
+					tr!(
+						"widgets.disk.shares_space_with",
+						value = stencil_i18n::Arg::display(&(list(&m.shared))),
+					),
+				);
 			} else if let Some(mount) = &m.mount {
 				ui.append_text(self.note, "Mounted at ");
 				let path = ui!(ui, self.note => <span class="wgc-disk-path"/>).root;
 				ui.append_text(path, &mount.display().to_string());
-				ui.set_attr(self.note, "title", tr!(
-					"widgets.disk.mounted_at",
-					value = stencil_i18n::Arg::display(&(mount.display())),
-				));
+				ui.set_attr(
+					self.note,
+					"title",
+					tr!(
+						"widgets.disk.mounted_at",
+						value = stencil_i18n::Arg::display(&(mount.display())),
+					),
+				);
 			}
 			let settings = cfg!(target_os = "macos") && m.host.is_none();
 			ui.set_attr(self.manage, "hidden", !settings);

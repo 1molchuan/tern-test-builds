@@ -32,9 +32,11 @@ impl UserData for SettingsCx<'_> {
 		});
 		methods.add_method("set_many", |lua, cx, values: Table| {
 			let value = lua_json::to_json(&LuaValue::Table(values))?;
-			let changes = value
-				.as_object()
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_settings.expected_a_table").into_owned()))?;
+			let changes = value.as_object().ok_or_else(|| {
+				mlua::Error::runtime(
+					stencil_i18n::tr!("cli.plugins_cx_settings.expected_a_table").into_owned(),
+				)
+			})?;
 			let mut app = borrow(&cx.app)?;
 			set_many(&mut app, changes).map_err(mlua::Error::runtime)?;
 			leaf_table(lua, &list(&app.session.settings, "").map_err(mlua::Error::runtime)?)

@@ -456,7 +456,11 @@ fn show_left_out(app: &mut Tern, left_out: usize) {
 	ui.toggle_class(node, "off", left_out == 0);
 	if left_out > 0 {
 		ui.set_text(node, &tr!("blocks.park.left_out", left_out = left_out));
-		ui.set_attr(node, "aria-label", tr!("blocks.park.left_out_more_parked_panes", left_out = left_out));
+		ui.set_attr(
+			node,
+			"aria-label",
+			tr!("blocks.park.left_out_more_parked_panes", left_out = left_out),
+		);
 		ui.set_attr(node, "title", Command::ParkedPanes.title());
 	}
 }

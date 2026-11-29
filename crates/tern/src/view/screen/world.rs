@@ -4,10 +4,10 @@
 //! input directly (in display px), waiting for the frames that answer.
 //! Headless runs share the synthetic test pattern, never the real screen.
 
-use stencil_i18n::tr;
 use std::{fmt, str::FromStr, time::Duration};
 
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
@@ -106,7 +106,9 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| focused(app))
-			.ok_or_else(|| CommandError::Failed(tr!("widgets.screen_world.no_screen_block_has_focus").into_owned()))?;
+			.ok_or_else(|| {
+				CommandError::Failed(tr!("widgets.screen_world.no_screen_block_has_focus").into_owned())
+			})?;
 		match self {
 			Self::Open | Self::Wait => {},
 			Self::MainDisplay => app.session.set_screen_display(id, None),
@@ -153,7 +155,9 @@ fn driven(app: &mut Tern, id: u64) -> Result<&mut ScreenView, CommandError> {
 		.screen_mut(id)
 		.filter(|v| v.live(control))
 		.ok_or_else(|| {
-			CommandError::Failed(tr!("widgets.screen_world.the_screen_block_isn_t_sharing_with_control").into_owned())
+			CommandError::Failed(
+				tr!("widgets.screen_world.the_screen_block_isn_t_sharing_with_control").into_owned(),
+			)
 		})
 }
 

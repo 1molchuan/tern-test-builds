@@ -33,7 +33,6 @@ pub mod formats;
 pub mod model;
 pub mod records;
 
-use stencil_i18n::tr;
 use std::{
 	fmt::{self, Write as _},
 	ops::Range,
@@ -50,6 +49,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Empty, MenuItem, PageAction, Pager, Select, SelectHandle, SelectOption, Tabs, TextField,
 	ToastLevel, Toolbar,
@@ -481,7 +481,11 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 		.sm(true)
 		.on_change(move |app: &mut Tern, table: &ObjectId| show_table(app, id, table))
 		.mount(ui, r.picker);
-	ui.set_attr(picker.root(), "title", format!("{}  ⌃⇞ ⌃⇟", tr!("sqlite.browse.table_or_view_to_browse")));
+	ui.set_attr(
+		picker.root(),
+		"title",
+		format!("{}  ⌃⇞ ⌃⇟", tr!("sqlite.browse.table_or_view_to_browse")),
+	);
 	let goto = TextField::<Tern>::default()
 		.placeholder(tr!("sqlite.browse.go_to_row"))
 		.sm(true)
@@ -786,7 +790,8 @@ impl GridModel for Cells<'_> {
 
 	fn header(&self, col: usize) -> Header<'_> {
 		let Some(meta) = self.meta.column(col) else {
-			return Header::new(self.query.rowid_header()).title(tr!("sqlite.browse.the_row_s_identity"));
+			return Header::new(self.query.rowid_header())
+				.title(tr!("sqlite.browse.the_row_s_identity"));
 		};
 		let mut header = Header::new(meta.name.as_str());
 		if let Some(sort) = columns::header_sort(self.query, col) {
@@ -796,9 +801,11 @@ impl GridModel for Cells<'_> {
 			header = header.underline();
 		}
 		if let Some((table, column)) = &meta.fk {
-			header = header
-				.italic()
-				.title(tr!("sqlite.browse.references_value_column_hold_and_click_to", value = stencil_i18n::Arg::display(&(table.name)), column = stencil_i18n::Arg::display(&(column))));
+			header = header.italic().title(tr!(
+				"sqlite.browse.references_value_column_hold_and_click_to",
+				value = stencil_i18n::Arg::display(&(table.name)),
+				column = stencil_i18n::Arg::display(&(column))
+			));
 		}
 		header
 	}
@@ -1270,7 +1277,12 @@ fn record_label(tab: &Tab) -> String {
 			format!("{} – {} of ≥ {}", thousands(from), thousands(to), thousands(n))
 		},
 		RowCount::Complete(n) => {
-			let mut text = tr!("sqlite.browse.value_1_value_2_of_value_3", value_1 = stencil_i18n::Arg::display(&(thousands(from))), value_2 = stencil_i18n::Arg::display(&(thousands(to))), value_3 = stencil_i18n::Arg::display(&(thousands(n))));
+			let mut text = tr!(
+				"sqlite.browse.value_1_value_2_of_value_3",
+				value_1 = stencil_i18n::Arg::display(&(thousands(from))),
+				value_2 = stencil_i18n::Arg::display(&(thousands(to))),
+				value_3 = stencil_i18n::Arg::display(&(thousands(n)))
+			);
 			if tab.model.clipped() {
 				write!(text, " (clipped at {} rows)", thousands(rows)).ok();
 			}
@@ -1521,10 +1533,19 @@ fn show_state(ui: &mut Ui<Tern>, browse: &BrowseView, state: &str, open: bool) {
 			tr!("sqlite.browse.no_tables_yet"),
 			tr!("sqlite.browse.create_one_in_execute_sql_with_create"),
 		),
-		"pick" => (tr!("sqlite.browse.pick_a_table_to_browse"), tr!("sqlite.browse.its_rows_show_here_ready_to_filter")),
-		"missing" => (tr!("sqlite.browse.this_table_is_gone"), tr!("sqlite.browse.it_was_dropped_or_renamed_pick_another")),
+		"pick" => (
+			tr!("sqlite.browse.pick_a_table_to_browse"),
+			tr!("sqlite.browse.its_rows_show_here_ready_to_filter"),
+		),
+		"missing" => (
+			tr!("sqlite.browse.this_table_is_gone"),
+			tr!("sqlite.browse.it_was_dropped_or_renamed_pick_another"),
+		),
 		"norows" => (tr!("sqlite.browse.no_rows_yet"), tr!("sqlite.browse.add_one_with_new_record_or_press")),
-		"nomatch" => (tr!("sqlite.browse.no_rows_match_the_filters"), tr!("sqlite.browse.clear_the_filters_to_see_every_row")),
+		"nomatch" => (
+			tr!("sqlite.browse.no_rows_match_the_filters"),
+			tr!("sqlite.browse.clear_the_filters_to_see_every_row"),
+		),
 		_ => return,
 	};
 	Empty::<Tern>::default()
@@ -1819,7 +1840,12 @@ fn goto_row(app: &mut Tern, id: u64, row: usize) {
 fn goto_text(app: &mut Tern, id: u64, text: &str) {
 	match text.trim().replace(',', "").parse::<usize>() {
 		Ok(n) => goto_row(app, id, n.saturating_sub(1)),
-		Err(_) => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.browse.type_a_row_number"), text),
+		Err(_) => stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Info,
+			&tr!("sqlite.browse.type_a_row_number"),
+			text,
+		),
 	}
 }
 
@@ -1884,7 +1910,12 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 			if path.exists() {
 				app.system.open_path(path);
 			} else {
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.browse.not_a_link_or_a_file"), &text);
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					&tr!("sqlite.browse.not_a_link_or_a_file"),
+					&text,
+				);
 			}
 		}
 	}
@@ -1955,19 +1986,19 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 	let adjust = view.browse.adjust_rows;
 	let items = vec![
 		MenuItem::new(tr!("sqlite.browse.duplicate_record", count = n))
-		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
-			keymap::SqliteChord::Browse(Chord::DuplicateRecord),
-		))))
-		.disabled(!can)
-		.on_click(move |app: &mut Tern| run(app, id, Chord::DuplicateRecord)),
+			.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+				keymap::SqliteChord::Browse(Chord::DuplicateRecord),
+			))))
+			.disabled(!can)
+			.on_click(move |app: &mut Tern| run(app, id, Chord::DuplicateRecord)),
 		MenuItem::new(tr!("sqlite.browse.delete_record", count = n))
-		.lead(Icon::Trash)
-		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
-			keymap::SqliteChord::Browse(Chord::DeleteRecords),
-		))))
-		.disabled(!can)
-		.danger()
-		.on_click(move |app: &mut Tern| run(app, id, Chord::DeleteRecords)),
+			.lead(Icon::Trash)
+			.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+				keymap::SqliteChord::Browse(Chord::DeleteRecords),
+			))))
+			.disabled(!can)
+			.danger()
+			.on_click(move |app: &mut Tern| run(app, id, Chord::DeleteRecords)),
 		MenuItem::separator(),
 		MenuItem::new(Chord::AdjustRows.label())
 			.checked(adjust)
@@ -2138,7 +2169,10 @@ fn select_all(app: &mut Tern, id: u64) {
 		title:    Some(tr!("sqlite.browse.load_every_row_first").into_owned()),
 		message:  tr!("sqlite.browse.not_all_rows_are_loaded_load_them").into_owned(),
 		detail:   Some(tr!("sqlite.browse.loading_a_big_table_can_take_a").into_owned()),
-		buttons:  vec![tr!("sqlite.browse.load_and_select_all").into_owned(), tr!("sqlite.browse.cancel").into_owned()],
+		buttons:  vec![
+			tr!("sqlite.browse.load_and_select_all").into_owned(),
+			tr!("sqlite.browse.cancel").into_owned(),
+		],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -2399,8 +2433,12 @@ impl FromStr for CellAt {
 	type Err = String;
 
 	fn from_str(s: &str) -> Result<Self, String> {
-		let (row, col) = s.split_once(':').ok_or_else(|| tr!("sqlite.browse.expected_row_column").into_owned())?;
-		let row: usize = row.parse().map_err(|_| tr!("sqlite.browse.bad_row_row", row = format!("{:?}", row)))?;
+		let (row, col) = s
+			.split_once(':')
+			.ok_or_else(|| tr!("sqlite.browse.expected_row_column").into_owned())?;
+		let row: usize = row
+			.parse()
+			.map_err(|_| tr!("sqlite.browse.bad_row_row", row = format!("{:?}", row)))?;
 		Ok(Self { row: row.max(1) - 1, col: col.to_owned() })
 	}
 }
@@ -2534,8 +2572,9 @@ impl Script {
 				.sqlite(id)
 				.and_then(tab)
 				.ok_or_else(|| fail(tr!("sqlite.browse.no_table_shows").into_owned()))?;
-			let col =
-				column_index(tab, &at.col).ok_or_else(|| fail(tr!("sqlite.browse.no_column_value", value = format!("{:?}", at.col))))?;
+			let col = column_index(tab, &at.col).ok_or_else(|| {
+				fail(tr!("sqlite.browse.no_column_value", value = format!("{:?}", at.col)))
+			})?;
 			Ok(Pos::new(at.row, col))
 		};
 		match self {
@@ -2551,7 +2590,12 @@ impl Script {
 							.into_iter()
 							.find(|t| t.name == *name || t.to_string() == *name)
 					})
-					.ok_or_else(|| fail(tr!("sqlite.browse.no_table_or_view_is_called_name", name = format!("{:?}", name))))?;
+					.ok_or_else(|| {
+						fail(tr!(
+							"sqlite.browse.no_table_or_view_is_called_name",
+							name = format!("{:?}", name)
+						))
+					})?;
 				show_table(app, id, &table);
 			},
 			Self::Select(a, b) => {
@@ -2585,7 +2629,9 @@ impl Script {
 				let chord = Chord::ALL
 					.into_iter()
 					.find(|c| c.id() == k)
-					.ok_or_else(|| fail(tr!("sqlite.browse.no_browse_chord_k", k = format!("{:?}", k))))?;
+					.ok_or_else(|| {
+						fail(tr!("sqlite.browse.no_browse_chord_k", k = format!("{:?}", k)))
+					})?;
 				focus_grid(app, id);
 				run(app, id, chord);
 			},

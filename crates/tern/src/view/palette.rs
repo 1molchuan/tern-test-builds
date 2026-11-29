@@ -465,7 +465,11 @@ impl PaletteSource<Tern> for Source {
 				choose_action(app, action, how);
 			})
 			.after(after);
-			row.group = if matches!(action, Action::Hit(_)) { item.group.into_owned() } else { display_group(&item.group).into_owned() };
+			row.group = if matches!(action, Action::Hit(_)) {
+				item.group.into_owned()
+			} else {
+				display_group(&item.group).into_owned()
+			};
 			row.icon = Some(item.icon.any());
 			row.detail = item.sub;
 			row.keys = item.keys.into_iter().map(Cow::into_owned).collect();
@@ -600,7 +604,8 @@ pub(super) fn locale_changed(app: &mut Tern) {
 	}
 	let bar = app.palette.scopes_bar;
 	if app.ui.contains(bar) {
-		app.ui.set_attr(bar, "aria-label", stencil_i18n::tr!("core.palette.scope_label"));
+		app.ui
+			.set_attr(bar, "aria-label", stencil_i18n::tr!("core.palette.scope_label"));
 	}
 	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
 		if app.ui.contains(tab) {
@@ -611,13 +616,16 @@ pub(super) fn locale_changed(app: &mut Tern) {
 	}
 	let [nav, run, close] = app.palette.foot_hints;
 	if app.ui.contains(nav) {
-		app.ui.set_text(nav, &stencil_i18n::tr!("core.palette.nav_hint"));
+		app.ui
+			.set_text(nav, &stencil_i18n::tr!("core.palette.nav_hint"));
 	}
 	if app.ui.contains(run) {
-		app.ui.set_text(run, &stencil_i18n::tr!("core.palette.run_hint"));
+		app.ui
+			.set_text(run, &stencil_i18n::tr!("core.palette.run_hint"));
 	}
 	if app.ui.contains(close) {
-		app.ui.set_text(close, &stencil_i18n::tr!("core.palette.close_hint"));
+		app.ui
+			.set_text(close, &stencil_i18n::tr!("core.palette.close_hint"));
 	}
 	app.palette.stale = true;
 	if app.palette.open {
@@ -952,7 +960,11 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			label:  h.name.clone(),
 			sub:    match (pick, h.service()) {
 				(super::hosts::Pick::Update, Some(service)) => {
-					stencil_i18n::tr!("core.palette.runs_value1_this_tern_is_value2", value1 = stencil_i18n::Arg::display(&(service.describe())), value2 = stencil_i18n::Arg::display(&(crate::this_build())))
+					stencil_i18n::tr!(
+						"core.palette.runs_value1_this_tern_is_value2",
+						value1 = stencil_i18n::Arg::display(&(service.describe())),
+						value2 = stencil_i18n::Arg::display(&(crate::this_build()))
+					)
 				},
 				_ => super::hosts::describe(app, h),
 			},
@@ -966,7 +978,10 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			group:  pick.group().into(),
 			icon:   Icon::Server,
 			label:  h.name.clone().unwrap_or_else(|| h.spec.name()),
-			sub:    stencil_i18n::tr!("core.palette.value1_saved_not_connected", value1 = stencil_i18n::Arg::display(&h.spec)),
+			sub:    stencil_i18n::tr!(
+				"core.palette.value1_saved_not_connected",
+				value1 = stencil_i18n::Arg::display(&h.spec)
+			),
 			keys:   Vec::new(),
 			danger: true,
 		}));
@@ -1027,7 +1042,11 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				action: Action::OpenUrl(place),
 				group:  "Open".into(),
 				icon:   glyph,
-				label:  stencil_i18n::tr!("core.palette.open_url_label", url = stencil_i18n::Arg::display(&url), label = label.as_ref()),
+				label:  stencil_i18n::tr!(
+					"core.palette.open_url_label",
+					url = stencil_i18n::Arg::display(&url),
+					label = label.as_ref()
+				),
 				sub:    String::new(),
 				keys:   Vec::new(),
 				danger: false,
@@ -1045,7 +1064,12 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				continue;
 			};
 			let place = match tab.pip(id) {
-				Some(p) => stencil_i18n::tr!("core.palette.picture_in_picture_over_value1", value1 = stencil_i18n::Arg::display(&(s.pane(p.owner).map_or_default(crate::session::Pane::label)))),
+				Some(p) => stencil_i18n::tr!(
+					"core.palette.picture_in_picture_over_value1",
+					value1 = stencil_i18n::Arg::display(
+						&(s.pane(p.owner).map_or_default(crate::session::Pane::label))
+					)
+				),
 				None => s.place(pane).label,
 			};
 			let label = super::deck::Card::of(s, pane).beside(pane.label());
@@ -1179,32 +1203,44 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.on")
 			} else {
 				stencil_i18n::tr!("core.palette.off")
-			}).into_owned(),
+			})
+			.into_owned(),
 			Command::NativeSurfaces => (if s.settings.native_surfaces {
 				stencil_i18n::tr!("core.palette.on")
 			} else {
 				stencil_i18n::tr!("core.palette.off")
-			}).into_owned(),
+			})
+			.into_owned(),
 			Command::SurfaceHeadings(None) if s.settings.surface_headings.is_none() => {
-				stencil_i18n::tr!("core.palette.current_value1", value1 = stencil_i18n::Arg::display(&(s.settings.headings().localized_label())))
+				stencil_i18n::tr!(
+					"core.palette.current_value1",
+					value1 = stencil_i18n::Arg::display(&(s.settings.headings().localized_label()))
+				)
 			},
 			Command::SurfaceHeadings(None) => crate::settings::Headings::of(s.settings.surface_chat)
 				.localized_label()
 				.into_owned(),
 			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => stencil_i18n::tr!("core.palette.current").into_owned(),
 			Command::SurfaceDiffs => s.settings.surface_diffs.localized_label().into_owned(),
-			Command::SurfaceFold => (if s.settings.surface_fold { stencil_i18n::tr!("core.palette.on") } else { stencil_i18n::tr!("core.palette.off") }).into_owned(),
+			Command::SurfaceFold => (if s.settings.surface_fold {
+				stencil_i18n::tr!("core.palette.on")
+			} else {
+				stencil_i18n::tr!("core.palette.off")
+			})
+			.into_owned(),
 			Command::ExpandThoughts => (if s.settings.expand_thoughts {
 				stencil_i18n::tr!("core.palette.on")
 			} else {
 				stencil_i18n::tr!("core.palette.off")
-			}).into_owned(),
+			})
+			.into_owned(),
 			Command::ComposerText => s.settings.composer_text.localized_label().into_owned(),
 			Command::NativePrompt => (if s.settings.native_prompt {
 				stencil_i18n::tr!("core.palette.on_new_blocks")
 			} else {
 				stencil_i18n::tr!("core.palette.off_new_blocks")
-			}).into_owned(),
+			})
+			.into_owned(),
 			Command::PromptStyle => {
 				crate::settings::localized_prompt_style_label(s.settings.prompt_style).into_owned()
 			},
@@ -1216,10 +1252,14 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.on")
 			} else {
 				stencil_i18n::tr!("core.palette.off")
-			}).into_owned(),
+			})
+			.into_owned(),
 			Command::PromptSegments => match &s.settings.prompt_parts.layout {
 				None => stencil_i18n::tr!("core.palette.the_style_s").into_owned(),
-				Some(layout) => stencil_i18n::tr!("core.palette.segment_count", count = layout.left.len() + layout.right.len()),
+				Some(layout) => stencil_i18n::tr!(
+					"core.palette.segment_count",
+					count = layout.left.len() + layout.right.len()
+				),
 			},
 			Command::NextLayout => s.settings.layout.localized_label().into_owned(),
 			Command::Layout(layout) if layout == s.settings.layout => stencil_i18n::tr!("core.palette.current").into_owned(),
@@ -1314,7 +1354,10 @@ fn block_items(app: &Tern) -> Vec<Item> {
 				action: Action::PluginBlock(kinds.len()),
 				group:  "Plugins".into(),
 				icon:   stencil_surface::icons::named(&block.icon).unwrap_or(Icon::Puzzle),
-				label:  stencil_i18n::tr!("core.palette.new_value1_block", value1 = stencil_i18n::Arg::display(&(block.localized_title()))),
+				label:  stencil_i18n::tr!(
+					"core.palette.new_value1_block",
+					value1 = stencil_i18n::Arg::display(&(block.localized_title()))
+				),
 				sub:    entry.localized_name().to_owned(),
 				keys:   Vec::new(),
 				danger: false,
@@ -1578,7 +1621,11 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		.into_iter()
 		.map(|(item, marks, ..)| Found {
 			action: item.action,
-			group: if matches!(item.action, Action::Hit(_)) { item.group.into_owned() } else { display_group(&item.group).into_owned() },
+			group: if matches!(item.action, Action::Hit(_)) {
+				item.group.into_owned()
+			} else {
+				display_group(&item.group).into_owned()
+			},
 			icon: item.icon,
 			label: item.label,
 			sub: item.sub,
@@ -1658,7 +1705,10 @@ fn decorate(app: &mut Tern, root: NodeId, index: usize) {
 /// (shown while it is selected or hovered). A press on them keeps the
 /// keyboard in the query field; a click acts without choosing the row.
 fn space_buttons(app: &mut Tern, root: NodeId, id: u64, name: &str) {
-	let rename = stencil_i18n::tr!("core.palette.rename_session_value1", value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(RENAME))));
+	let rename = stencil_i18n::tr!(
+		"core.palette.rename_session_value1",
+		value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(RENAME)))
+	);
 	let close = format!("{}  {}", Command::CloseSession.label(), super::keymap::chord_label(CLOSE));
 	let ui = &mut app.ui;
 	ui!(ui, root =>
@@ -1686,7 +1736,10 @@ fn host_buttons(app: &mut Tern, root: NodeId, id: crate::session::hosts::HostId,
 	if !disconnects(app, id) {
 		return;
 	}
-	let title = stencil_i18n::tr!("core.palette.disconnect_value1", value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(CLOSE))));
+	let title = stencil_i18n::tr!(
+		"core.palette.disconnect_value1",
+		value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(CLOSE)))
+	);
 	let ui = &mut app.ui;
 	ui!(ui, root =>
 		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
@@ -2024,26 +2077,39 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 	let name = file.name().to_owned();
 	let at = line.map_or_default(|l| format!(":{l}"));
 	set_targets(app, vec![(file, line, col)]);
-	[(false, stencil_i18n::tr!("core.palette.open_name_at", name = name.as_str(), at = at.as_str())), (true, stencil_i18n::tr!("core.palette.open_name_at_in_a_split", name = name.as_str(), at = at.as_str()))]
-		.into_iter()
-		.map(|(split, label)| Item {
-			action: Action::OpenFile(0, split),
-			group: "Open".into(),
-			icon: Icon::File,
-			label,
-			sub: if exists {
-				String::new()
-			} else {
-				stencil_i18n::tr!("core.palette.new_file").into_owned()
-			},
-			keys: if split {
-				vec!["⌘".into(), "↵".into()]
-			} else {
-				Vec::new()
-			},
-			danger: false,
-		})
-		.collect()
+	[
+		(
+			false,
+			stencil_i18n::tr!("core.palette.open_name_at", name = name.as_str(), at = at.as_str()),
+		),
+		(
+			true,
+			stencil_i18n::tr!(
+				"core.palette.open_name_at_in_a_split",
+				name = name.as_str(),
+				at = at.as_str()
+			),
+		),
+	]
+	.into_iter()
+	.map(|(split, label)| Item {
+		action: Action::OpenFile(0, split),
+		group: "Open".into(),
+		icon: Icon::File,
+		label,
+		sub: if exists {
+			String::new()
+		} else {
+			stencil_i18n::tr!("core.palette.new_file").into_owned()
+		},
+		keys: if split {
+			vec!["⌘".into(), "↵".into()]
+		} else {
+			Vec::new()
+		},
+		danger: false,
+	})
+	.collect()
 }
 
 /// Searches the focused pane's project (on its host) for the query, ending
@@ -2095,7 +2161,8 @@ fn search_status(app: &mut Tern) {
 		(None, Some(_)) if running => (stencil_i18n::tr!("core.palette.searching").into_owned(), String::new()),
 		(None, Some((.., query))) => (
 			stencil_i18n::tr!("core.palette.no_results_for_query", query = query),
-			stencil_i18n::tr!("core.palette.git_ignored_hidden_binary_and_large_files_are_not").into_owned(),
+			stencil_i18n::tr!("core.palette.git_ignored_hidden_binary_and_large_files_are_not")
+				.into_owned(),
 		),
 	};
 	let (lines, files) = (s.lines, s.files.len());
@@ -2158,7 +2225,10 @@ fn search_items(app: &Tern) -> Vec<Item> {
 					group: file.path.clone().into(),
 					icon,
 					label: line.text.clone(),
-					sub: stencil_i18n::tr!("core.palette.line_value1", value1 = stencil_i18n::Arg::display(&line.number)),
+					sub: stencil_i18n::tr!(
+						"core.palette.line_value1",
+						value1 = stencil_i18n::Arg::display(&line.number)
+					),
 					keys: Vec::new(),
 					danger: false,
 				});

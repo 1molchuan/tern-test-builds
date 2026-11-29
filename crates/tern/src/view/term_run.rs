@@ -717,15 +717,13 @@ fn close_menu(app: &mut Tern) {
 /// gets SIGKILL and the pill leaves until the next command.
 fn ask_kill(app: &mut Tern, id: u64, front: Front) {
 	let Front { group, pid, name } = front;
-	let c = Confirm::new(tr!(
-		"stage.term_run.kill_2",
-		name = AsRef::<str>::as_ref(&name),
-	), tr!(
-		"stage.term_run.kill_3",
-		name = AsRef::<str>::as_ref(&name),
-	), move |app: &mut Tern| {
-		kill(app, id, group);
-	})
+	let c = Confirm::new(
+		tr!("stage.term_run.kill_2", name = AsRef::<str>::as_ref(&name),),
+		tr!("stage.term_run.kill_3", name = AsRef::<str>::as_ref(&name),),
+		move |app: &mut Tern| {
+			kill(app, id, group);
+		},
+	)
 	.prose(tr!("stage.term_run.ends"))
 	.machine(name)
 	.prose(tr!("stage.term_run.pid_2"))
@@ -839,12 +837,13 @@ pub fn close_undoable(app: &mut Tern, id: u64) {
 	app.phone_ui.term_run.closing.push(id);
 	touch::haptic(app, Haptic::Light);
 	app.render();
-	super::phone_sheet::undo_toast(app, &tr!(
-		"stage.term_run.closed",
-		name = AsRef::<str>::as_ref(&name),
-	), move |app: &mut Tern| {
-		reopen(app, id);
-	});
+	super::phone_sheet::undo_toast(
+		app,
+		&tr!("stage.term_run.closed", name = AsRef::<str>::as_ref(&name),),
+		move |app: &mut Tern| {
+			reopen(app, id);
+		},
+	);
 	app.ui.after(UNDO_MS, move |app: &mut Tern| {
 		if take_closing(app, id) && app.session.parked(id) {
 			tracing::debug!(id, "closed block's undo ran out");
@@ -889,11 +888,18 @@ pub(super) fn exit_card(
 	let status = pane.exited.filter(|_| error.is_none());
 	let bad = error.is_some() || status.is_some_and(|s| s != 0);
 	let (title, primary) = match (status, error) {
-		(Some(_), _) | (None, None) => (tr!(
-			"stage.term_run.exited",
-			name = AsRef::<str>::as_ref(&name),
-		), tr!("stage.term_run.restart_shell")),
-		(None, Some(error)) => (error.to_owned(), if remote { tr!("stage.term_run.reconnect") } else { tr!("stage.term_run.retry") }),
+		(Some(_), _) | (None, None) => (
+			tr!("stage.term_run.exited", name = AsRef::<str>::as_ref(&name),),
+			tr!("stage.term_run.restart_shell"),
+		),
+		(None, Some(error)) => (
+			error.to_owned(),
+			if remote {
+				tr!("stage.term_run.reconnect")
+			} else {
+				tr!("stage.term_run.retry")
+			},
+		),
 	};
 	if let Some(status) = status {
 		let line = ui!(ui, host =>

@@ -348,7 +348,11 @@ impl Fill<'_> {
 		let meta = span(ui, "ft-meta");
 		let here = span(ui, "ft-here");
 		ui.set_attr(here, "aria-hidden", "true");
-		ui.set_attr(here, "title", stencil_i18n::tr!("files_carly.files_rows.the_focused_block_s_directory"));
+		ui.set_attr(
+			here,
+			"title",
+			stencil_i18n::tr!("files_carly.files_rows.the_focused_block_s_directory"),
+		);
 		Component::<Tern>::mount(Icon::Terminal, ui, here);
 		let st = span(ui, "ft-st");
 		ui.set_attr(st, "aria-hidden", "true");
@@ -526,7 +530,9 @@ impl Fill<'_> {
 		if dir && tree.load(tail) == Load::Loaded && bits & Bit::OPEN != 0 {
 			let shown = tree.kids(tail).len();
 			if shown == 0 {
-				self.text.push_str(&stencil_i18n::tr!("files_carly.files_rows.empty"));
+				self
+					.text
+					.push_str(&stencil_i18n::tr!("files_carly.files_rows.empty"));
 			} else if shown > HUGE {
 				self.text.push_str(&group(shown));
 			}

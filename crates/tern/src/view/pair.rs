@@ -89,11 +89,14 @@ fn read(app: &mut Tern, url: &str) -> Option<Link> {
 		Err(error) => {
 			tracing::warn!(error = %error, "not a pairing link Tern takes");
 			let why = capitalized(&error.to_string());
-			let sub = tr!(
-				"stage.pair.show_a_new_one_on_your_computer",
-				why = AsRef::<str>::as_ref(&why),
+			let sub =
+				tr!("stage.pair.show_a_new_one_on_your_computer", why = AsRef::<str>::as_ref(&why),);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("stage.pair.tern_can_t_use_this_code"),
+				&sub,
 			);
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.pair.tern_can_t_use_this_code"), &sub);
 			None
 		},
 	}

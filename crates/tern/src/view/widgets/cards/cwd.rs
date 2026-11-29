@@ -24,13 +24,13 @@
 //!
 //! Styles: `styles/cards/cwd.css` (`.wgc-cwd-*`).
 
-use stencil_i18n::tr;
 use std::{
 	path::{Path, PathBuf},
 	time::Duration,
 };
 
 use jiff::{SignedDuration, Timestamp};
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, Ui, ui};
 
@@ -326,7 +326,14 @@ impl Card for CwdCard {
 			ui.set_attr(nodes.tree_row, "hidden", repo.worktree.is_none());
 			ui.set_text(nodes.tree_v, repo.worktree.as_deref().unwrap_or_default());
 			let root = repo.at.is_empty();
-			ui.set_text(nodes.at_v, &if root { tr!("widgets.cards_cwd.root") } else { std::borrow::Cow::Borrowed(repo.at.as_str()) });
+			ui.set_text(
+				nodes.at_v,
+				&if root {
+					tr!("widgets.cards_cwd.root")
+				} else {
+					std::borrow::Cow::Borrowed(repo.at.as_str())
+				},
+			);
 			ui.toggle_class(nodes.at_v, "root", root);
 		}
 		ui.set_attr(nodes.git_row, "hidden", m.git.is_none());
@@ -598,8 +605,12 @@ fn repo(dir: &Path) -> Option<Repo> {
 fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 	let peek = match read {
 		Read::Peek(peek) => peek,
-		Read::Missing => return Contents::Note(tr!("widgets.cards_cwd.this_folder_no_longer_exists")),
-		Read::Denied => return Contents::Note(tr!("widgets.cards_cwd.tern_may_not_list_this_folder")),
+		Read::Missing => {
+			return Contents::Note(tr!("widgets.cards_cwd.this_folder_no_longer_exists"));
+		},
+		Read::Denied => {
+			return Contents::Note(tr!("widgets.cards_cwd.tern_may_not_list_this_folder"));
+		},
 		Read::Failed => return Contents::Note(tr!("widgets.cards_cwd.this_folder_couldn_t_be_read")),
 	};
 	let count = if peek.more {
@@ -706,7 +717,8 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 			</div>
 		</div>
 	);
-	let path = ui!(ui, body => <nav class="wgc-cwd-path" aria-label={tr!("widgets.cards_cwd.path")}/>).root;
+	let path =
+		ui!(ui, body => <nav class="wgc-cwd-path" aria-label={tr!("widgets.cards_cwd.path")}/>).root;
 	let repo = ui!(ui, body =>
 		<div class="wgc-sec wgc-cwd-repo">
 			<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_cwd.repository")}</span><span ref=repo_v class="wgc-v"/></div>

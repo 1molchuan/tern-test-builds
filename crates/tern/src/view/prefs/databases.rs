@@ -230,16 +230,26 @@ fn file_types(app: &mut Tern) {
 	);
 	let types = app.session.settings.sqlite.file_types.clone();
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.databases.add"), |app: &mut Tern| {
-		app.session.settings.sqlite.file_types.push(FileType {
-			description: stencil_i18n::tr!("prefs.databases.description").into_owned(),
-			patterns:    vec![stencil_i18n::tr!("prefs.databases.extension").into_owned()],
-		});
-		kit::refresh(app);
-		kit::save(app, At::Client);
-	});
-	let list =
-		kit::EditableList::mount(ui, sec, types.len(), &stencil_i18n::tr!("prefs.databases.no_file_types_the_dialogs_offer_all"));
+	kit::EditableList::add(
+		ui,
+		ctl,
+		Icon::Plus,
+		&stencil_i18n::tr!("prefs.databases.add"),
+		|app: &mut Tern| {
+			app.session.settings.sqlite.file_types.push(FileType {
+				description: stencil_i18n::tr!("prefs.databases.description").into_owned(),
+				patterns:    vec![stencil_i18n::tr!("prefs.databases.extension").into_owned()],
+			});
+			kit::refresh(app);
+			kit::save(app, At::Client);
+		},
+	);
+	let list = kit::EditableList::mount(
+		ui,
+		sec,
+		types.len(),
+		&stencil_i18n::tr!("prefs.databases.no_file_types_the_dialogs_offer_all"),
+	);
 	ui.add_class(list.root, "pf-db-list");
 	let last = types.len().saturating_sub(1);
 	for (i, t) in types.iter().enumerate() {
@@ -284,14 +294,21 @@ fn file_types(app: &mut Tern) {
 		);
 		ui.set_attr(up, "disabled", i == 0);
 		ui.set_attr(down, "disabled", i == last);
-		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.databases.remove"), &stencil_i18n::tr!("prefs.databases.remove"), move |app: &mut Tern| {
-			let types = &mut app.session.settings.sqlite.file_types;
-			if i < types.len() {
-				types.remove(i);
-				kit::refresh(app);
-				kit::save(app, At::Client);
-			}
-		});
+		kit::EditableList::action(
+			ui,
+			row,
+			Icon::Trash,
+			&stencil_i18n::tr!("prefs.databases.remove"),
+			&stencil_i18n::tr!("prefs.databases.remove"),
+			move |app: &mut Tern| {
+				let types = &mut app.session.settings.sqlite.file_types;
+				if i < types.len() {
+					types.remove(i);
+					kit::refresh(app);
+					kit::save(app, At::Client);
+				}
+			},
+		);
 		ui.set_input_value(r.name, &t.description);
 		ui.set_input_value(r.patterns, &t.patterns.join(" "));
 	}
@@ -535,10 +552,15 @@ fn browser(app: &mut Tern) {
 		(|s| s.sqlite.regular_colors.fg.clone(), |s, v| s.sqlite.regular_colors.fg = v),
 		(|s| s.sqlite.regular_colors.bg.clone(), |s, v| s.sqlite.regular_colors.bg = v),
 	]);
-	colors(app, sec, ("prefs.databases.formatted_cells", "prefs.databases.formatted_cells_about"), [
-		(|s| s.sqlite.formatted_colors.fg.clone(), |s, v| s.sqlite.formatted_colors.fg = v),
-		(|s| s.sqlite.formatted_colors.bg.clone(), |s, v| s.sqlite.formatted_colors.bg = v),
-	]);
+	colors(
+		app,
+		sec,
+		("prefs.databases.formatted_cells", "prefs.databases.formatted_cells_about"),
+		[
+			(|s| s.sqlite.formatted_colors.fg.clone(), |s, v| s.sqlite.formatted_colors.fg = v),
+			(|s| s.sqlite.formatted_colors.bg.clone(), |s, v| s.sqlite.formatted_colors.bg = v),
+		],
+	);
 
 	let sec = section(app, &stencil_i18n::tr!("prefs.databases.edit_cell"));
 	switch(
@@ -658,9 +680,8 @@ fn sql(app: &mut Tern) {
 		|s, v| s.sqlite.indent_tabs = v,
 	);
 	let labels = Wrap::ALL.map(Wrap::localized_label);
-	let wraps = std::array::from_fn::<_, { Wrap::ALL.len() }, _>(|i| {
-		(Wrap::ALL[i], labels[i].as_ref())
-	});
+	let wraps =
+		std::array::from_fn::<_, { Wrap::ALL.len() }, _>(|i| (Wrap::ALL[i], labels[i].as_ref()));
 	select(
 		app,
 		sec,
@@ -694,7 +715,10 @@ fn sql(app: &mut Tern) {
 		sec,
 		&stencil_i18n::tr!("prefs.databases.keyword_case"),
 		&stencil_i18n::tr!("prefs.databases.how_completion_writes_keywords"),
-		&[(KeywordCase::Upper, &stencil_i18n::tr!("prefs.databases.select")), (KeywordCase::Lower, "select")],
+		&[
+			(KeywordCase::Upper, &stencil_i18n::tr!("prefs.databases.select")),
+			(KeywordCase::Lower, "select"),
+		],
 		|s| s.sqlite.keyword_case,
 		|s, v| s.sqlite.keyword_case = v,
 	);
@@ -728,7 +752,12 @@ fn sql(app: &mut Tern) {
 /// `load_extension()`.
 fn extensions(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.databases.extensions"));
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.databases.extensions"), &stencil_i18n::tr!("prefs.databases.libraries_loaded_into_every_database_opened"));
+	let ctl = actions(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.databases.extensions"),
+		&stencil_i18n::tr!("prefs.databases.libraries_loaded_into_every_database_opened"),
+	);
 	let paths = app.session.settings.sqlite.extensions.clone();
 	let ui = &mut app.ui;
 	kit::EditableList::add(ui, ctl, Icon::Plus, "Add…", |app: &mut Tern| {
@@ -919,7 +948,12 @@ fn colors(app: &mut Tern, sec: NodeId, (label, about): (&str, &str), fields: [Co
 		phone_colors(app, sec, &label, &about, fields);
 		return;
 	}
-	let ctl = row(app, sec, &label, &stencil_i18n::tr!("prefs.databases.text_and_background_as_rrggbb_empty_keeps"));
+	let ctl = row(
+		app,
+		sec,
+		&label,
+		&stencil_i18n::tr!("prefs.databases.text_and_background_as_rrggbb_empty_keeps"),
+	);
 	stack(app, ctl);
 	for ((get, set), what) in fields.into_iter().zip(color_parts()) {
 		color(app, ctl, &color_label(&label, &what), &what, get, set);
@@ -969,9 +1003,10 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, about: &str, fields: [
 		}
 		ui.set_style(sw, style);
 		ui.toggle_class(sw, "none", f.is_none() && b.is_none());
-		let shown = f
-			.or(b)
-			.map_or_else(|| stencil_i18n::tr!("prefs.databases.theme").into_owned(), |c| c.to_uppercase());
+		let shown = f.or(b).map_or_else(
+			|| stencil_i18n::tr!("prefs.databases.theme").into_owned(),
+			|c| c.to_uppercase(),
+		);
 		ui.set_text(hex, &shown);
 	};
 	paint(app);

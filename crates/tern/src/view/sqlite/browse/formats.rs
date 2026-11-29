@@ -19,7 +19,6 @@
 //! selected cells, exactly as DB4S's `modifyFormat`; it reflects the
 //! current cell's format.
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use stencil_color::{Rgba, Rgba8};
@@ -30,6 +29,7 @@ use stencil_db::sqlite::{
 	project::BrowseSettings,
 };
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::{
 	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
 	grid::{Align as GridAlign, CellStyle},
@@ -878,7 +878,12 @@ fn clear_selection(app: &mut Tern, id: u64) {
 	app.session
 		.update_sqlite_project(id, |p| clear(p.settings_mut(&table), &full, &cells));
 	super::requery(app, id);
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_formats.cleared_formats"), "");
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		&tr!("sqlite.browse_formats.cleared_formats"),
+		"",
+	);
 }
 
 /// Reflects the current cell in the toolbar of block `id`'s view, when

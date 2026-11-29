@@ -482,7 +482,9 @@ impl HostLink {
 	pub(super) fn lose(&mut self, remote: bool) {
 		self.client = None;
 		if remote && !self.failed() {
-			self.state = HostState::Failed(stencil_i18n::tr!("cli.session_hosts.the_connection_closed").into_owned());
+			self.state = HostState::Failed(
+				stencil_i18n::tr!("cli.session_hosts.the_connection_closed").into_owned(),
+			);
 		}
 	}
 
@@ -1594,7 +1596,8 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot save remote host name");
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  stencil_i18n::tr!("cli.session_hosts.could_not_save_the_host_s_name").into_owned(),
+				text:  stencil_i18n::tr!("cli.session_hosts.could_not_save_the_host_s_name")
+					.into_owned(),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -2364,7 +2367,8 @@ impl Session {
 						tracing::warn!(host, error = %error, "cannot remember remote host");
 						self.out.toasts.push(Toast {
 							level: stencil_kit::ToastLevel::Error,
-							text:  stencil_i18n::tr!("cli.session_hosts.could_not_remember_the_host").into_owned(),
+							text:  stencil_i18n::tr!("cli.session_hosts.could_not_remember_the_host")
+								.into_owned(),
 							sub:   error.to_string(),
 							pane:  None,
 						});
@@ -2386,14 +2390,18 @@ impl Session {
 						reason = %denial.reason,
 						"pairing refused: no key taken for the code"
 					);
-					let why = stencil_i18n::tr!("cli.session_hosts.the_computer_refused_the_pairing_code").into_owned();
+					let why =
+						stencil_i18n::tr!("cli.session_hosts.the_computer_refused_the_pairing_code")
+							.into_owned();
 					if let Some(h) = self.host_mut(host) {
 						h.link.state = HostState::Failed(why);
 					}
 					self.out.toasts.push(Toast {
 						level: stencil_kit::ToastLevel::Error,
-						text:  stencil_i18n::tr!("cli.session_hosts.your_computer_refused_this_code").into_owned(),
-						sub:   stencil_i18n::tr!("cli.session_hosts.codes_work_once_for_minutes_if_a").into_owned(),
+						text:  stencil_i18n::tr!("cli.session_hosts.your_computer_refused_this_code")
+							.into_owned(),
+						sub:   stencil_i18n::tr!("cli.session_hosts.codes_work_once_for_minutes_if_a")
+							.into_owned(),
 						pane:  None,
 					});
 				},
@@ -2514,14 +2522,20 @@ fn cloud_recovery(
 		_ => false,
 	};
 	if !matches {
-		return Err(stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer")
+				.into_owned(),
+		);
 	}
 	let worker =
 		crate::account::Worker::start(secrets, Wake::Noop).map_err(|error| error.to_string())?;
 	let provider =
 		Provider::new(&settings, Some(worker.access())).map_err(|error| error.to_string())?;
 	if provider.id != machine.provider {
-		return Err(stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer")
+				.into_owned(),
+		);
 	}
 	let sandbox = machine.sandbox.clone();
 	Ok(Some(CloudRecovery { store, sandbox, provider }))

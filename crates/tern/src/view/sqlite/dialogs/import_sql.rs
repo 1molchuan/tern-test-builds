@@ -11,7 +11,6 @@
 //! violations while foreign keys are on, or `Error importing data` with
 //! the statement that failed.
 
-use stencil_i18n::tr;
 use std::path::PathBuf;
 
 use stencil_db::sqlite::{
@@ -19,6 +18,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	run::Batch,
 };
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_system::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
@@ -98,7 +98,9 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 				kind:     MessageKind::Question,
 				title:    Some(tr!("sqlite.dialogs_import_sql.import_sql").into_owned()),
 				message:  tr!("sqlite.dialogs_import_sql.do_you_want_to_create_a_new").into_owned(),
-				detail:   Some(tr!("sqlite.dialogs_import_sql.if_you_answer_no_we_will_attempt").into_owned()),
+				detail:   Some(
+					tr!("sqlite.dialogs_import_sql.if_you_answer_no_we_will_attempt").into_owned(),
+				),
 				buttons:  ["Yes", "No", "Cancel"].map(String::from).to_vec(),
 				default:  0,
 				cancel:   Some(2),
@@ -110,7 +112,9 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			let name = script.file_stem().map(|s| format!("{}.db", s.display()));
 			let filters = super::super::database_filters(&app.session.settings.sqlite);
 			let dialog = SaveDialog {
-				title: Some(tr!("sqlite.dialogs_import_sql.choose_a_filename_to_save_under").into_owned()),
+				title: Some(
+					tr!("sqlite.dialogs_import_sql.choose_a_filename_to_save_under").into_owned(),
+				),
 				button: Some(tr!("sqlite.dialogs_import_sql.create").into_owned()),
 				name,
 				filters,
@@ -137,7 +141,12 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 		&& !path.is_file()
 	{
 		let detail = path.to_string_lossy().into_owned();
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.no_such_file_to_import"), &detail);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("sqlite.dialogs_import_sql.no_such_file_to_import"),
+			&detail,
+		);
 		return;
 	}
 	let Some(db) = new else {
@@ -158,8 +167,10 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 		return;
 	};
 	if db.exists() {
-		let message =
-			tr!("sqlite.dialogs_import_sql.file_value_already_exists_please_choose_a", value = stencil_i18n::Arg::display(&(db.display())));
+		let message = tr!(
+			"sqlite.dialogs_import_sql.file_value_already_exists_please_choose_a",
+			value = stencil_i18n::Arg::display(&(db.display()))
+		);
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
@@ -218,11 +229,17 @@ fn run_script(app: &mut Tern, id: u64, script: ImportFile, mode: Batch) -> bool 
 	let source = match super::engine_source(app, id, &script) {
 		Ok(source) => source,
 		Err(why) => {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.couldn_t_read_the_file"), &why);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.dialogs_import_sql.couldn_t_read_the_file"),
+				&why,
+			);
 			return false;
 		},
 	};
-	let title = tr!("sqlite.dialogs_import_sql.importing_name", name = stencil_i18n::Arg::display(&(name)));
+	let title =
+		tr!("sqlite.dialogs_import_sql.importing_name", name = stencil_i18n::Arg::display(&(name)));
 	let op = Op::SqlImport { source, mode };
 	super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
 		let outcome = match reply {
@@ -245,9 +262,19 @@ fn landed(app: &mut Tern, id: u64, name: &str, outcome: Result<ImportOutcome, Op
 			&tr!("sqlite.dialogs_import_sql.please_fix_them_before_saving"),
 		),
 		Ok(_) => stencil_kit::toast(ui, &tr!("sqlite.dialogs_import_sql.import_completed"), name),
-		Err(None) => stencil_kit::toast_level(ui, ToastLevel::Info, &tr!("sqlite.dialogs_import_sql.import_stopped"), name),
+		Err(None) => stencil_kit::toast_level(
+			ui,
+			ToastLevel::Info,
+			&tr!("sqlite.dialogs_import_sql.import_stopped"),
+			name,
+		),
 		Err(Some(message)) => {
-			stencil_kit::toast_level(ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.error_importing_data"), &message);
+			stencil_kit::toast_level(
+				ui,
+				ToastLevel::Error,
+				&tr!("sqlite.dialogs_import_sql.error_importing_data"),
+				&message,
+			);
 		},
 	}
 	super::refresh(app, id);

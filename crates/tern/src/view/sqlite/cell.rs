@@ -43,7 +43,6 @@
 
 mod hex;
 
-use stencil_i18n::tr;
 use std::{
 	fmt::{self, Write as _},
 	num::ParseIntError,
@@ -63,6 +62,7 @@ use stencil_db::sqlite::{
 use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Chip, Empty, Kbds, MenuItem, Select, SelectHandle, SelectOption, SubmitPolicy, TextArea,
 	TextAreaHandle, ToastLevel, Toolbar,
@@ -780,7 +780,8 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 	let at = format!("row={}, column={}", cell.row + 1, cell.name);
 	cv.resolving = Some(Resolving { cell, next, then: then.into_iter().collect() });
 	tracing::debug!(block = id, cancel, "cell edits: asking apply or discard");
-	let mut buttons = vec![tr!("sqlite.cell.apply").into_owned(), tr!("sqlite.cell.discard").into_owned()];
+	let mut buttons =
+		vec![tr!("sqlite.cell.apply").into_owned(), tr!("sqlite.cell.discard").into_owned()];
 	if cancel {
 		buttons.push(tr!("sqlite.cell.cancel").into_owned());
 	}
@@ -924,7 +925,12 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 			),
 		},
 		Mode::Svg if matches!(kind, Kind::Image(_) | Kind::Binary) => {
-			note(cv, ui, &tr!("sqlite.cell.not_svg"), &tr!("sqlite.cell.this_data_isn_t_text_try_switching"));
+			note(
+				cv,
+				ui,
+				&tr!("sqlite.cell.not_svg"),
+				&tr!("sqlite.cell.this_data_isn_t_text_try_switching"),
+			);
 		},
 		Mode::RtlText | Mode::Text | Mode::Json | Mode::Xml | Mode::Evaluation
 			if matches!(kind, Kind::Image(_)) =>
@@ -939,7 +945,12 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		Mode::RtlText | Mode::Text | Mode::Json | Mode::Xml | Mode::Evaluation
 			if kind == Kind::Binary =>
 		{
-			note(cv, ui, &tr!("sqlite.cell.binary_data_can_t_be_viewed_in"), &tr!("sqlite.cell.try_switching_to_binary_mode"));
+			note(
+				cv,
+				ui,
+				&tr!("sqlite.cell.binary_data_can_t_be_viewed_in"),
+				&tr!("sqlite.cell.try_switching_to_binary_mode"),
+			);
 		},
 		Mode::RtlText => {
 			cv.bom = bom.to_vec();
@@ -987,8 +998,12 @@ const fn keys(settings: &SqliteSettings) -> json::Keys {
 /// Shows `bytes` in the image view.
 fn load_image(ui: &mut Ui<Tern>, cv: &mut CellView, bytes: &[u8], ext: &str) {
 	let waker = cv.waker.clone();
-	cv.image
-		.load(ui, Arc::from(bytes), &tr!("sqlite.cell.cell_ext", ext = stencil_i18n::Arg::display(&(ext))), &waker);
+	cv.image.load(
+		ui,
+		Arc::from(bytes),
+		&tr!("sqlite.cell.cell_ext", ext = stencil_i18n::Arg::display(&(ext))),
+		&waker,
+	);
 	cv.image.zoom(ui, Zoom::Fit, None);
 }
 
@@ -1033,11 +1048,28 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 		return;
 	};
 	let place = match (&cell.table, cell.source) {
-		(Some(t), _) => tr!("sqlite.cell.value_1_row_value_2_value_3", value_1 = stencil_i18n::Arg::display(&(t.name)), value_2 = stencil_i18n::Arg::display(&(cell.row + 1)), value_3 = stencil_i18n::Arg::display(&(cell.name))),
-		(None, _) => tr!("sqlite.cell.result_row_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(cell.row + 1)), value_2 = stencil_i18n::Arg::display(&(cell.name))),
+		(Some(t), _) => tr!(
+			"sqlite.cell.value_1_row_value_2_value_3",
+			value_1 = stencil_i18n::Arg::display(&(t.name)),
+			value_2 = stencil_i18n::Arg::display(&(cell.row + 1)),
+			value_3 = stencil_i18n::Arg::display(&(cell.name))
+		),
+		(None, _) => tr!(
+			"sqlite.cell.result_row_value_1_value_2",
+			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
+			value_2 = stencil_i18n::Arg::display(&(cell.name))
+		),
 	};
 	ui.set_text(cv.place, &place);
-	ui.set_attr(cv.place, "title", tr!("sqlite.cell.editing_row_value_1_column_value_2", value_1 = stencil_i18n::Arg::display(&(cell.row + 1)), value_2 = stencil_i18n::Arg::display(&(cell.name))));
+	ui.set_attr(
+		cv.place,
+		"title",
+		tr!(
+			"sqlite.cell.editing_row_value_1_column_value_2",
+			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
+			value_2 = stencil_i18n::Arg::display(&(cell.name))
+		),
+	);
 	ui.toggle_class(cv.ro, "on", cv.read_only);
 	ui.set_attr(cv.ro, "title", cv.why.clone());
 	cv.mode_sel.set_value(ui, Some(cv.mode));
@@ -1122,9 +1154,15 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 			ui.set_text(
 				cv.ext_t,
 				&if ext.changed {
-					tr!("sqlite.cell.name_changed_apply_the_saved_data_to", name = stencil_i18n::Arg::display(&(name)))
+					tr!(
+						"sqlite.cell.name_changed_apply_the_saved_data_to",
+						name = stencil_i18n::Arg::display(&(name))
+					)
 				} else {
-					tr!("sqlite.cell.opened_name_in_its_default_app_edit", name = stencil_i18n::Arg::display(&(name)))
+					tr!(
+						"sqlite.cell.opened_name_in_its_default_app_edit",
+						name = stencil_i18n::Arg::display(&(name))
+					)
 				},
 			);
 			ui.set_attr(cv.ext_t, "title", ext.path.to_string_lossy().into_owned());
@@ -1315,7 +1353,12 @@ pub const fn selection_changed(_app: &mut Tern, _id: u64) {}
 /// why.
 pub fn refused(app: &mut Tern, id: u64) {
 	let why = app.stage.sqlite(id).map_or("", |v| v.cell.why.as_ref());
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.cell.this_cell_is_read_only"), why);
+	stencil_kit::toast_level(
+		&mut app.ui,
+		ToastLevel::Info,
+		&tr!("sqlite.cell.this_cell_is_read_only"),
+		why,
+	);
 }
 
 /// The code view's context menu (`CodeHost::menu`).
@@ -1740,7 +1783,10 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 						"The cell contains invalid {what} data. Reason: {reason}. Do you really want to \
 						 apply it to the cell?"
 					)),
-					buttons:  vec![tr!("sqlite.cell.apply").into_owned(), tr!("sqlite.cell.cancel").into_owned()],
+					buttons:  vec![
+						tr!("sqlite.cell.apply").into_owned(),
+						tr!("sqlite.cell.cancel").into_owned(),
+					],
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,
@@ -1947,17 +1993,28 @@ fn load_cell(
 	rowid: i64,
 	column: String,
 ) -> Result<(), String> {
-	let view = app.stage.sqlite_mut(id).ok_or_else(|| tr!("sqlite.cell.no_sqlite_block").into_owned())?;
-	let db = view.db.as_ref().ok_or_else(|| tr!("sqlite.cell.the_database_isn_t_open").into_owned())?;
-	let found = view
-		.schema
-		.table(&table)
-		.ok_or_else(|| tr!("sqlite.cell.no_table_is_called_value", value = format!("{:?}", table.name)))?;
+	let view = app
+		.stage
+		.sqlite_mut(id)
+		.ok_or_else(|| tr!("sqlite.cell.no_sqlite_block").into_owned())?;
+	let db = view
+		.db
+		.as_ref()
+		.ok_or_else(|| tr!("sqlite.cell.the_database_isn_t_open").into_owned())?;
+	let found = view.schema.table(&table).ok_or_else(|| {
+		tr!("sqlite.cell.no_table_is_called_value", value = format!("{:?}", table.name))
+	})?;
 	let index = found
 		.fields
 		.iter()
 		.position(|f| f.name == column)
-		.ok_or_else(|| tr!("sqlite.cell.value_has_no_column_column", value = stencil_i18n::Arg::display(&(table.name)), column = format!("{:?}", column)))?;
+		.ok_or_else(|| {
+			tr!(
+				"sqlite.cell.value_has_no_column_column",
+				value = stencil_i18n::Arg::display(&(table.name)),
+				column = format!("{:?}", column)
+			)
+		})?;
 	let editable = view.writable() && !found.without_rowid;
 	let ticket = db.submit(Op::LoadCell { table: table.clone(), column: column.clone(), rowid });
 	let cell = CellRef {
@@ -2072,7 +2129,11 @@ fn take_contents(app: &mut Tern, id: u64, shown: &str, bytes: Vec<u8>) {
 	stencil_kit::toast(
 		&mut app.ui,
 		&tr!("sqlite.cell.imported_into_the_cell"),
-		&tr!("sqlite.cell.shown_size_apply_to_write_it", shown = stencil_i18n::Arg::display(&(shown)), size = stencil_i18n::Arg::display(&(size))),
+		&tr!(
+			"sqlite.cell.shown_size_apply_to_write_it",
+			shown = stencil_i18n::Arg::display(&(shown)),
+			size = stencil_i18n::Arg::display(&(size))
+		),
 	);
 	app.render();
 }
@@ -2406,7 +2467,11 @@ pub fn copy_hex_ascii(app: &mut Tern, id: u64) {
 	stencil_kit::toast(
 		&mut app.ui,
 		&tr!("sqlite.cell.copied_hex_and_ascii"),
-		&tr!("sqlite.cell.lines_line_value", lines = stencil_i18n::Arg::display(&(lines)), value = stencil_i18n::Arg::display(&(if lines == 1 { "" } else { "s" }))),
+		&tr!(
+			"sqlite.cell.lines_line_value",
+			lines = stencil_i18n::Arg::display(&(lines)),
+			value = stencil_i18n::Arg::display(&(if lines == 1 { "" } else { "s" }))
+		),
 	);
 }
 
@@ -2483,7 +2548,12 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 		},
 		(Asked::Saved, DialogResult::Written(Err(e))) => {
 			tracing::warn!(block = id, error = %e, "cell export failed");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.cell.couldn_t_export_the_cell"), &e);
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				&tr!("sqlite.cell.couldn_t_export_the_cell"),
+				&e,
+			);
 		},
 		_ => {},
 	}
@@ -2693,7 +2763,9 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let has_cell = app.stage.sqlite(id).is_some_and(|v| v.cell.cell.is_some());
 		if !matches!(self, Self::Load(..)) && !has_cell {
-			return Err(CommandError::Failed(tr!("sqlite.cell.the_edit_cell_sheet_has_no_cell").into_owned()));
+			return Err(CommandError::Failed(
+				tr!("sqlite.cell.the_edit_cell_sheet_has_no_cell").into_owned(),
+			));
 		}
 		match self {
 			Self::Load(table, rowid, column) => {
@@ -2719,7 +2791,11 @@ impl Script {
 							cv.image.set_svg_source(ui, text, &waker);
 						}
 					},
-					_ => return Err(CommandError::Failed(tr!("sqlite.cell.the_mode_has_no_text_editor").into_owned())),
+					_ => {
+						return Err(CommandError::Failed(
+							tr!("sqlite.cell.the_mode_has_no_text_editor").into_owned(),
+						));
+					},
 				}
 				cv.modified = true;
 				cv.null = false;
@@ -2738,7 +2814,9 @@ impl Script {
 					return Err(CommandError::Failed(tr!("sqlite.cell.no_sheet").into_owned()));
 				};
 				if cv.mode != Mode::Binary || cv.read_only {
-					return Err(CommandError::Failed(tr!("sqlite.cell.the_hex_editor_isn_t_editable").into_owned()));
+					return Err(CommandError::Failed(
+						tr!("sqlite.cell.the_hex_editor_isn_t_editable").into_owned(),
+					));
 				}
 				cv.hex.type_text(ui, digits);
 				cv.modified = true;

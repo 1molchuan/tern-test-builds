@@ -12,10 +12,10 @@
 //! message pane under it reads DB4S's status text in mono, tinted when
 //! the run failed.
 
-use stencil_i18n::tr;
 use std::{borrow::Cow, ops::Range};
 
 use stencil_db::sqlite::{Value, conn::Rows, ops::Engine};
+use stencil_i18n::tr;
 use stencil_kit::{
 	Grid, GridEvent, MenuItem,
 	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
@@ -740,12 +740,16 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 	);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.view_dialog = None;
-		view.submit(tr!("sqlite.execute_results.view_successfully_created"), true, stencil_db::sqlite::ops::Op::Exec {
-			sql:    create,
-			source: stencil_db::sqlite::conn::Source::App,
-			points: stencil_db::sqlite::ops::Points::Undo,
-			detail: name,
-		});
+		view.submit(
+			tr!("sqlite.execute_results.view_successfully_created"),
+			true,
+			stencil_db::sqlite::ops::Op::Exec {
+				sql:    create,
+				source: stencil_db::sqlite::conn::Source::App,
+				points: stencil_db::sqlite::ops::Points::Undo,
+				detail: name,
+			},
+		);
 	}
 	app.render();
 }
@@ -790,9 +794,21 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			})
 	};
 	let mut items = vec![
-		copy_row(&tr!("sqlite.execute_results.copy"), crate::view::menus::glyphs("⌘C"), CopyMode::Plain),
-		copy_row(&tr!("sqlite.execute_results.copy_with_headers"), super::chord_sub(Chord::CopyHeaders), CopyMode::Headers),
-		copy_row(&tr!("sqlite.execute_results.copy_as_sql"), super::chord_sub(Chord::CopySql), CopyMode::Sql),
+		copy_row(
+			&tr!("sqlite.execute_results.copy"),
+			crate::view::menus::glyphs("⌘C"),
+			CopyMode::Plain,
+		),
+		copy_row(
+			&tr!("sqlite.execute_results.copy_with_headers"),
+			super::chord_sub(Chord::CopyHeaders),
+			CopyMode::Headers,
+		),
+		copy_row(
+			&tr!("sqlite.execute_results.copy_as_sql"),
+			super::chord_sub(Chord::CopySql),
+			CopyMode::Sql,
+		),
 		MenuItem::separator(),
 	];
 	items.push(MenuItem::submenu(tr!("sqlite.execute_results.save_results"), save_items(app, id)));

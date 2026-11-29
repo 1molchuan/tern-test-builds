@@ -9,10 +9,10 @@
 //! the active tab in reading order from 1; the harness's `drop X Y text
 //! "tern-pane:<id>" move` drops the pane it picked up.
 
-use stencil_i18n::tr;
 use std::time::Instant;
 
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Tern, panedrag, picker, vtabs};

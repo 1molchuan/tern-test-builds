@@ -20,10 +20,10 @@
 //! [`CellView::sync`] compares what it shows ([`Shown`]) and touches only
 //! what changed; code views and outputs follow their own documents.
 
-use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_code::{CodeView, Layout, WrapMode};
+use stencil_i18n::tr;
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;

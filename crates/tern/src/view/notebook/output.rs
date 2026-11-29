@@ -32,7 +32,6 @@ mod stream;
 pub(super) mod text;
 mod web;
 
-use stencil_i18n::tr;
 use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
@@ -42,6 +41,7 @@ use std::{
 
 use serde_json::{Map, Value};
 use stencil_encoding::base64::decode_forgiving;
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, Picture};
 use stencil_notebook::{MimeBundle, Output, Stream, ansi, outputs::Outputs};
@@ -750,7 +750,11 @@ fn web_body(
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot write a notebook web page");
-			notice(ui, body, &tr!("blocks.notebook.interactive_output_needs_a_writable_runtime_folder"));
+			notice(
+				ui,
+				body,
+				&tr!("blocks.notebook.interactive_output_needs_a_writable_runtime_folder"),
+			);
 			if let Some(text) = &plain {
 				let (view, _) = text_body(ui, body, text);
 				return (Body::Text(view), copy(None));
@@ -922,7 +926,11 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 		})
 	} else {
 		stencil_image::Format::sniff(&bytes)
-			.ok_or_else(|| stencil_image::Error::Malformed(tr!("blocks.notebook.unknown_image_format").into_owned()))
+			.ok_or_else(|| {
+				stencil_image::Error::Malformed(
+					tr!("blocks.notebook.unknown_image_format").into_owned(),
+				)
+			})
 			.and_then(|f| stencil_image::decode(f, &bytes, stencil_image::Limits::NONE))
 	};
 	match bitmap {
@@ -938,7 +946,11 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 				}),
 				..stencil_window::ClipboardData::default()
 			});
-			stencil_kit::toast(&mut app.ui, &tr!("blocks.notebook.copied_the_image"), &tr!("blocks.notebook.w_h_px", w = w, h = h));
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("blocks.notebook.copied_the_image"),
+				&tr!("blocks.notebook.w_h_px", w = w, h = h),
+			);
 		},
 		Err(e) => {
 			stencil_kit::toast_level(
@@ -970,7 +982,12 @@ fn extension(mime: &str) -> (&'static str, std::borrow::Cow<'static, str>) {
 /// reports how it went.
 fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.couldn_t_read_the_output"), "");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("blocks.notebook.couldn_t_read_the_output"),
+			"",
+		);
 		return;
 	};
 	let (ext, name) = extension(mime);
@@ -980,7 +997,14 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let noun = if pdf { "PDF" } else { "image" };
 	app.system.save_file_then(
 		SaveDialog {
-			title: Some((if pdf { tr!("blocks.notebook.save_pdf_as_2") } else { tr!("blocks.notebook.save_image_as_2") }).into_owned()),
+			title: Some(
+				(if pdf {
+					tr!("blocks.notebook.save_pdf_as_2")
+				} else {
+					tr!("blocks.notebook.save_image_as_2")
+				})
+				.into_owned(),
+			),
 			button: Some(tr!("blocks.notebook.save").into_owned()),
 			directory,
 			name: Some(format!("output.{ext}")),
@@ -999,14 +1023,21 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 fn saved(app: &mut Tern, noun: &str, result: &DialogResult) {
 	match result {
 		DialogResult::Written(Ok(true)) => {
-			stencil_kit::toast(&mut app.ui, &tr!("blocks.notebook.saved_the_noun", noun = stencil_i18n::Arg::display(&noun)), "");
+			stencil_kit::toast(
+				&mut app.ui,
+				&tr!("blocks.notebook.saved_the_noun", noun = stencil_i18n::Arg::display(&noun)),
+				"",
+			);
 		},
 		DialogResult::Written(Err(e)) => {
 			tracing::error!(error = %e, "cannot save a notebook output");
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&tr!("blocks.notebook.couldn_t_save_the_noun", noun = stencil_i18n::Arg::display(&noun)),
+				&tr!(
+					"blocks.notebook.couldn_t_save_the_noun",
+					noun = stencil_i18n::Arg::display(&noun)
+				),
 				e,
 			);
 		},

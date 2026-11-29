@@ -8,11 +8,8 @@ pub struct Outbox {
 	/// Toasts to show, oldest first ([`Self::take_toasts`]).
 	pub(super) toasts:         Vec<Toast>,
 	/// Commit metadata keyed by the toast's position in `toasts`.
-	pub(super) commit_toasts: Vec<(
-		usize,
-		stencil_git::repos::Place,
-		stencil_git::ops::CommitOutcome,
-	)>,
+	pub(super) commit_toasts:
+		Vec<(usize, stencil_git::repos::Place, stencil_git::ops::CommitOutcome)>,
 	/// Text a program (or a view, [`Self::copy`]) copied for the view to put
 	/// on the clipboard ([`Self::take_clipboard`]).
 	pub(super) clipboard:      Option<String>,
@@ -145,7 +142,10 @@ impl Outbox {
 		&mut self,
 		place: &stencil_git::repos::Place,
 	) -> Option<stencil_git::ops::CommitOutcome> {
-		let index = self.commit_toasts.iter().position(|(_, root, _)| root == place)?;
+		let index = self
+			.commit_toasts
+			.iter()
+			.position(|(_, root, _)| root == place)?;
 		let (at, _, commit) = self.commit_toasts.remove(index);
 		self.toasts.remove(at);
 		for (next, _, _) in &mut self.commit_toasts[index..] {

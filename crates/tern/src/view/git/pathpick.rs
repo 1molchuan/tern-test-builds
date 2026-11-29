@@ -24,13 +24,13 @@
 //! arrive; `~` is that host's home, and repositories are not marked
 //! there).
 
-use stencil_i18n::tr;
 use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	Completion, CompletionPointer, Empty, EmptySize, ListboxReveal, ListboxRow, TextField,
 };
@@ -280,7 +280,10 @@ fn empty_note(kind: Kind, prefix: &str, missing: Option<String>) -> String {
 	} else if kind == Kind::File {
 		tr!("git.pathpick.prefix_is_a_new_file", prefix = stencil_i18n::Arg::display(&prefix))
 	} else {
-		tr!("git.pathpick.nothing_named_prefix_here_yet", prefix = stencil_i18n::Arg::display(&prefix))
+		tr!(
+			"git.pathpick.nothing_named_prefix_here_yet",
+			prefix = stencil_i18n::Arg::display(&prefix)
+		)
 	}
 }
 
@@ -313,8 +316,8 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 		.toggle_class(picker.root, "repo", target.is_dir() && is_repo(&target));
 	app.ui
 		.set_text(picker.here, &tilde(&dir_path, home.as_deref()));
-	let missing =
-		(!dir_path.is_dir()).then(|| tr!("git.pathpick.value_does_not_exist", value = tilde(&dir_path, home.as_deref())));
+	let missing = (!dir_path.is_dir())
+		.then(|| tr!("git.pathpick.value_does_not_exist", value = tilde(&dir_path, home.as_deref())));
 	render(app, picker, &prefix, || empty_note(picker.kind, &prefix, missing));
 }
 

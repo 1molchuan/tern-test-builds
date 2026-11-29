@@ -54,10 +54,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				.map(str::to_owned)
 				.or_else(|| rest.next())
 				.filter(|value| !value.is_empty())
-				.ok_or_else(|| stencil_i18n::tr!(
-					"cli.acp_args.needs_a_value",
-					flag = flag,
-				))
+				.ok_or_else(|| stencil_i18n::tr!("cli.acp_args.needs_a_value", flag = flag,))
 		};
 		match flag {
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
@@ -78,14 +75,12 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				}
 				chat.handoff = Some(token);
 			},
-			_ if arg.starts_with('-') => return Err(stencil_i18n::tr!(
-				"cli.acp_args.unknown_option",
-				arg = arg.as_str(),
-			)),
-			_ if agent.is_some() => return Err(stencil_i18n::tr!(
-				"cli.acp_args.unexpected_argument",
-				arg = arg.as_str(),
-			)),
+			_ if arg.starts_with('-') => {
+				return Err(stencil_i18n::tr!("cli.acp_args.unknown_option", arg = arg.as_str(),));
+			},
+			_ if agent.is_some() => {
+				return Err(stencil_i18n::tr!("cli.acp_args.unexpected_argument", arg = arg.as_str(),));
+			},
 			_ => agent = Some(arg),
 		}
 	}
@@ -117,7 +112,9 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 /// Sets `chat`'s start, unless an earlier flag set one.
 fn set_start(chat: &mut Chat, start: Start) -> Result<(), String> {
 	if chat.start != Start::New {
-		return Err(stencil_i18n::tr!("cli.acp_args.only_one_of_resume_fork_continue_and").into_owned());
+		return Err(
+			stencil_i18n::tr!("cli.acp_args.only_one_of_resume_fork_continue_and").into_owned(),
+		);
 	}
 	chat.start = start;
 	Ok(())

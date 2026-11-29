@@ -67,8 +67,12 @@ struct Origin {
 /// # Errors
 /// When this machine has no config directory.
 pub fn plugins_dir() -> io::Result<PathBuf> {
-	super::dir()
-		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("cli.plugins_cli.no_config_directory_for_plugins").into_owned()))
+	super::dir().ok_or_else(|| {
+		io::Error::new(
+			io::ErrorKind::NotFound,
+			stencil_i18n::tr!("cli.plugins_cli.no_config_directory_for_plugins").into_owned(),
+		)
+	})
 }
 
 /// The catalog of the daemon serving window `window` as it said hello,
@@ -118,8 +122,12 @@ pub fn local() -> Catalog {
 /// # Errors
 /// When no daemon runs, or it does not answer with a catalog.
 pub fn reload(window: &str, plugin: &str) -> io::Result<Catalog> {
-	let script = Script::connect(window)
-		.map_err(|_| io::Error::new(io::ErrorKind::NotConnected, stencil_i18n::tr!("cli.plugins_cli.no_daemon_running").into_owned()))?;
+	let script = Script::connect(window).map_err(|_| {
+		io::Error::new(
+			io::ErrorKind::NotConnected,
+			stencil_i18n::tr!("cli.plugins_cli.no_daemon_running").into_owned(),
+		)
+	})?;
 	let json = script.reload_plugins(plugin)?;
 	Catalog::from_json(&json).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
@@ -127,8 +135,8 @@ pub fn reload(window: &str, plugin: &str) -> io::Result<Catalog> {
 /// Reloads the daemon serving window `window` after a change to the
 /// plugins directory.
 ///
-/// Returns what to tell the user: whether there is no daemon, why the reload failed, the
-/// plugins that fail and the directory's problems, or nothing.
+/// Returns what to tell the user: whether there is no daemon, why the reload
+/// failed, the plugins that fail and the directory's problems, or nothing.
 pub fn apply(window: &str) -> String {
 	let Ok(script) = Script::connect(window) else {
 		return stencil_i18n::tr!("cli.plugins_cli.apply_next_start").into_owned();
@@ -163,16 +171,13 @@ pub fn text(catalog: &Catalog) -> String {
 		.plugins
 		.iter()
 		.map(line)
-		.chain(
-			catalog
-				.problems
-				.iter()
-				.map(|p| stencil_i18n::tr!(
-					"cli.plugins_cli.problem",
-					value_1 = stencil_i18n::Arg::display(&p.dir),
-					value_2 = stencil_i18n::Arg::display(&p.error),
-				)),
-		)
+		.chain(catalog.problems.iter().map(|p| {
+			stencil_i18n::tr!(
+				"cli.plugins_cli.problem",
+				value_1 = stencil_i18n::Arg::display(&p.dir),
+				value_2 = stencil_i18n::Arg::display(&p.error),
+			)
+		}))
 		.collect();
 	lines.join("\n")
 }
@@ -185,16 +190,13 @@ fn trouble(catalog: &Catalog) -> String {
 		.iter()
 		.filter(|entry| matches!(entry.status, Status::Failed(_)))
 		.map(line)
-		.chain(
-			catalog
-				.problems
-				.iter()
-				.map(|p| stencil_i18n::tr!(
-					"cli.plugins_cli.problem",
-					value_1 = stencil_i18n::Arg::display(&p.dir),
-					value_2 = stencil_i18n::Arg::display(&p.error),
-				)),
-		)
+		.chain(catalog.problems.iter().map(|p| {
+			stencil_i18n::tr!(
+				"cli.plugins_cli.problem",
+				value_1 = stencil_i18n::Arg::display(&p.dir),
+				value_2 = stencil_i18n::Arg::display(&p.error),
+			)
+		}))
 		.collect();
 	lines.join("\n")
 }
@@ -330,11 +332,15 @@ fn put(plugins: &Path, from: &Path, origin: Option<&Origin>, force: bool) -> io:
 pub fn remove(id: &str) -> io::Result<PathBuf> {
 	let plugins = plugins_dir()?;
 	named(id)?;
-	let linked =
-		|| io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"cli.plugins_cli.is_linked_use_unlink",
-			id = stencil_i18n::Arg::display(&id),
-		));
+	let linked = || {
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!(
+				"cli.plugins_cli.is_linked_use_unlink",
+				id = stencil_i18n::Arg::display(&id),
+			),
+		)
+	};
 	if plugins.join(format!("{id}.path")).is_file() {
 		return Err(linked());
 	}
@@ -385,10 +391,13 @@ pub fn link(dir: &str) -> io::Result<Added> {
 		));
 	}
 	let text = target.to_str().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"cli.plugins_cli.is_not_utf",
-			value_1 = stencil_i18n::Arg::display(&(target.display())),
-		))
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!(
+				"cli.plugins_cli.is_not_utf",
+				value_1 = stencil_i18n::Arg::display(&(target.display())),
+			),
+		)
 	})?;
 	fs::create_dir_all(&plugins)?;
 	let staging = sibling(&plugins, &id, "link");
@@ -555,20 +564,27 @@ fn remote(source: &str) -> Option<Git> {
 /// Directory `dir` of the clone at `root`, which may not lead out of it
 /// (through `..` or a symbolic link); `url` names the clone in errors.
 fn inside(root: &Path, dir: &str, url: &str) -> io::Result<PathBuf> {
-	let found = dunce::canonicalize(root.join(dir))
-		.map_err(|e| io::Error::new(e.kind(), stencil_i18n::tr!(
-			"cli.plugins_cli.no_directory_in",
-			dir = stencil_i18n::Arg::display(&dir),
-			url = stencil_i18n::Arg::display(&url),
-		)))?;
+	let found = dunce::canonicalize(root.join(dir)).map_err(|e| {
+		io::Error::new(
+			e.kind(),
+			stencil_i18n::tr!(
+				"cli.plugins_cli.no_directory_in",
+				dir = stencil_i18n::Arg::display(&dir),
+				url = stencil_i18n::Arg::display(&url),
+			),
+		)
+	})?;
 	if found.is_dir() && found.starts_with(dunce::canonicalize(root)?) {
 		Ok(found)
 	} else {
-		Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"cli.plugins_cli.is_not_a_directory_in",
-			dir = stencil_i18n::Arg::display(&dir),
-			url = stencil_i18n::Arg::display(&url),
-		)))
+		Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!(
+				"cli.plugins_cli.is_not_a_directory_in",
+				dir = stencil_i18n::Arg::display(&dir),
+				url = stencil_i18n::Arg::display(&url),
+			),
+		))
 	}
 }
 
@@ -602,7 +618,10 @@ fn git() -> Command {
 fn ran(output: io::Result<Output>, what: &str) -> io::Result<Output> {
 	let output = output.map_err(|error| {
 		if error.kind() == io::ErrorKind::NotFound {
-			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("cli.plugins_cli.installing_from_git_needs_git").into_owned())
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("cli.plugins_cli.installing_from_git_needs_git").into_owned(),
+			)
 		} else {
 			error
 		}
@@ -624,19 +643,26 @@ fn local_dir(path: &str) -> io::Result<PathBuf> {
 		},
 		_ => std::env::current_dir()?.join(path),
 	};
-	let dir = dunce::canonicalize(&dir)
-		.map_err(|e| io::Error::new(e.kind(), stencil_i18n::tr!(
-			"cli.plugins_cli.no_directory",
-			path = stencil_i18n::Arg::display(&path),
-			e = stencil_i18n::Arg::display(&e),
-		)))?;
+	let dir = dunce::canonicalize(&dir).map_err(|e| {
+		io::Error::new(
+			e.kind(),
+			stencil_i18n::tr!(
+				"cli.plugins_cli.no_directory",
+				path = stencil_i18n::Arg::display(&path),
+				e = stencil_i18n::Arg::display(&e),
+			),
+		)
+	})?;
 	if dir.is_dir() {
 		Ok(dir)
 	} else {
-		Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"cli.plugins_cli.is_not_a_directory",
-			path = stencil_i18n::Arg::display(&path),
-		)))
+		Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!(
+				"cli.plugins_cli.is_not_a_directory",
+				path = stencil_i18n::Arg::display(&path),
+			),
+		))
 	}
 }
 
@@ -659,21 +685,24 @@ fn validate(dir: &Path) -> io::Result<Manifest> {
 /// directory.
 fn named(id: &str) -> io::Result<()> {
 	if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\']) {
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-			"cli.plugins_cli.no_plugin_id",
-			id = stencil_i18n::Arg::display(&id),
-		)));
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("cli.plugins_cli.no_plugin_id", id = stencil_i18n::Arg::display(&id),),
+		));
 	}
 	Ok(())
 }
 
 /// No plugin `id` in `plugins`.
 fn not_found(id: &str, plugins: &Path) -> io::Error {
-	io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
-		"cli.plugins_cli.no_plugin_in",
-		id = stencil_i18n::Arg::display(&id),
-		value_2 = stencil_i18n::Arg::display(&(plugins.display())),
-	))
+	io::Error::new(
+		io::ErrorKind::NotFound,
+		stencil_i18n::tr!(
+			"cli.plugins_cli.no_plugin_in",
+			id = stencil_i18n::Arg::display(&id),
+			value_2 = stencil_i18n::Arg::display(&(plugins.display())),
+		),
+	)
 }
 
 /// Copies directory `from` to new directory `to`, following symbolic
