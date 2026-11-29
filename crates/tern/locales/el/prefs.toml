@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Θέμα"
 remove = "Αφαίρεση"
 double_quotes_standard_sql = "\"Διπλά εισαγωγικά\" — πρότυπο SQL"
-grave_accents_mysql = "`Βαρείες` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Αγκύλες] — SQL Server"
 
 [prefs.host]

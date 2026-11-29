@@ -691,7 +691,7 @@ could_not_connect_to = "Impossibile connettersi a {name}"
 [cli.session_pip]
 they_collapse_into_decks = "Si raggruppano in pile"
 they_collapse_into_decks_hides_them_all = "Si raggruppano in pile; {keys} li nasconde tutti"
-pictures_in_picture_over = "{n, plural, one {{n} finestra Picture-in-Picture sopra {name}} many {{n} finestre Picture-in-Picture sopra {name}} other {{n} finestre Picture-in-Picture sopra {name}}}"
+pictures_in_picture_over = "{n} finestre Picture-in-Picture sopra {name}"
 kept_as_a_block = "{name} mantenuto come blocco"
 kept_a_block_as_a_picture_in = "Un blocco è stato mantenuto in modalità Picture-in-Picture"
 kept_blocks_as_pictures_in_picture = "{n} blocchi sono stati mantenuti in modalità Picture-in-Picture"

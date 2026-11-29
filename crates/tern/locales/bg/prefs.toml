@@ -765,7 +765,7 @@ aa = "Аа"
 theme = "Тема"
 remove = "Премахни"
 double_quotes_standard_sql = "\"Двойни кавички\" — стандартен SQL"
-grave_accents_mysql = "`Обратни кавички` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Квадратни скоби] — SQL Server"
 
 [prefs.host]

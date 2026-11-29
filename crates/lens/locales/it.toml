@@ -239,8 +239,8 @@ system = "Sistema"
 viewers = "Visualizzatori"
 
 [files]
-directories = "{count} {count, plural, one {directory} other {directory}}"
-entries = "{count} {count, plural, one {voce} other {voci}}"
+directories = "{count} directory"
+entries = "{count} voci"
 file = "File"
 files = "{count} file"
 git = "Git"

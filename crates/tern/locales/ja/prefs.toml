@@ -765,7 +765,7 @@ aa = "Aa"
 theme = "テーマ"
 remove = "削除"
 double_quotes_standard_sql = "\"二重引用符\" — 標準SQL"
-grave_accents_mysql = "`バッククォート` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[角括弧] — SQL Server"
 
 [prefs.host]

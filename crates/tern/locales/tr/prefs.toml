@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Tema"
 remove = "Kaldır"
 double_quotes_standard_sql = "\"Çift tırnak\" — standart SQL"
-grave_accents_mysql = "`Ters tırnak` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Köşeli ayraçlar] — SQL Server"
 
 [prefs.host]

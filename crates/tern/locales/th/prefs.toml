@@ -765,7 +765,7 @@ aa = "Aa"
 theme = "ธีม"
 remove = "นำออก"
 double_quotes_standard_sql = "\"อัญประกาศคู่\" — SQL มาตรฐาน"
-grave_accents_mysql = "`แบ็กทิก` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[วงเล็บเหลี่ยม] — SQL Server"
 
 [prefs.host]

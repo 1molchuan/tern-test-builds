@@ -471,7 +471,7 @@ the_database_as_sql_statements = "Databáze v podobě příkazů SQL"
 the_database_closed = "Databáze byla zavřena"
 wait_for_it_or_stop_it_first = "Nejprve počkejte na dokončení nebo probíhající operaci zastavte."
 what_should_happen_with_the_dropped_file = "Co udělat s přetaženým souborem?"
-what_should_happen_with_the_n_dropped = "Co udělat s {n, plural, one {přetaženým souborem} few {{n} přetaženými soubory} other {{n} přetaženými soubory}}?"
+what_should_happen_with_the_n_dropped = "Co udělat s přetaženými soubory (počet: {n})?"
 
 [sqlite.dialogs_add_record]
 add_record = "Přidat záznam"

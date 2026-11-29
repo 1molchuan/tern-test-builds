@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Tema"
 remove = "Pašalinti"
 double_quotes_standard_sql = "\"Dvigubos kabutės\" — standartinis SQL"
-grave_accents_mysql = "`Apversti apostrofai` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Laužtiniai skliaustai] — SQL Server"
 
 [prefs.host]

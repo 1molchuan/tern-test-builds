@@ -765,7 +765,7 @@ aa = "Aa"
 theme = "Tema"
 remove = "Ta bort"
 double_quotes_standard_sql = "\"Dubbla citattecken\" — standard-SQL"
-grave_accents_mysql = "`Grava accenter` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Hakparenteser] — SQL Server"
 
 [prefs.host]

@@ -765,7 +765,7 @@ aa = "Aa"
 theme = "Motív"
 remove = "Odstrániť"
 double_quotes_standard_sql = "\"Dvojité úvodzovky\" — štandardné SQL"
-grave_accents_mysql = "`Spätné apostrofy` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Hranaté zátvorky] — SQL Server"
 
 [prefs.host]

@@ -765,7 +765,7 @@ aa = "Aa"
 theme = "थीम"
 remove = "हटाएँ"
 double_quotes_standard_sql = "\"दोहरे उद्धरण चिह्न\" — मानक SQL"
-grave_accents_mysql = "`बैकटिक` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[वर्गाकार कोष्ठक] — SQL Server"
 
 [prefs.host]

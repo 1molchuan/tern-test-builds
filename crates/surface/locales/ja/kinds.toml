@@ -322,10 +322,10 @@ more = "ほか"
 more_bare = "さらに表示"
 more_below_count = "下に{count}{items}あります。下にスクロール"
 more_below_scroll_down = "続きがあります。下にスクロール"
-more_noun = "{count, plural, other {残りの{plural}}}{singular, select, other {}}"
+more_noun = "{count, plural, one {残りの{singular}} other {残りの{plural}}}"
 new = "新着"
 new_count = "{count}{items}あります。最新の位置へ移動"
-new_noun = "{count, plural, other {新着の{plural}}}{singular, select, other {}}"
+new_noun = "{count, plural, one {新着の{singular}} other {新着の{plural}}}"
 scroll_down = "下にスクロール"
 
 [shell]

@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Tema"
 remove = "Alih keluar"
 double_quotes_standard_sql = "\"Tanda petik berganda\" — SQL standard"
-grave_accents_mysql = "`Tanda aksen gravis` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Kurungan siku] — SQL Server"
 
 [prefs.host]

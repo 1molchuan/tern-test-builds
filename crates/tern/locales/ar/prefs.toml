@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "السمة"
 remove = "إزالة"
 double_quotes_standard_sql = "\"علامتا اقتباس مزدوجتان\" — SQL القياسي"
-grave_accents_mysql = "`علامتا نبر غليظ` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[أقواس مربعة] — SQL Server"
 
 [prefs.host]

@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Motyw"
 remove = "Usuń"
 double_quotes_standard_sql = "\"Podwójne cudzysłowy\" — standardowy SQL"
-grave_accents_mysql = "`Apostrofy odwrotne` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Nawiasy kwadratowe] — SQL Server"
 
 [prefs.host]

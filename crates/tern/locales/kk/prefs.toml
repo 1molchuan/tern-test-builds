@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "Тақырып"
 remove = "Жою"
 double_quotes_standard_sql = "\"Қос тырнақша\" — стандартты SQL"
-grave_accents_mysql = "`Кері тырнақша` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[Тік жақша] — SQL Server"
 
 [prefs.host]

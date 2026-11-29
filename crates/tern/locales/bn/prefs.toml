@@ -763,7 +763,7 @@ aa = "Aa"
 theme = "থিম"
 remove = "সরান"
 double_quotes_standard_sql = "\"ডাবল কোটস\" — স্ট্যান্ডার্ড SQL"
-grave_accents_mysql = "`গ্রেভ অ্যাকসেন্ট` — MySQL"
+grave_accents_mysql = "`Grave accents` — MySQL"
 square_brackets_sql_server = "[স্কয়ার ব্র্যাকেট] — SQL Server"
 
 [prefs.host]

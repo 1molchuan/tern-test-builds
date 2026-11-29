@@ -469,7 +469,7 @@ changed = "Modificados"
 tab = "Pestaña"
 branches = "Ramas"
 select_items = "Seleccionar elementos"
-n_selected = "{n, plural, one {# seleccionado} other {# seleccionados}}"
+n_selected = "{n} seleccionados"
 back_to_back = "Volver a {back}"
 back_to_back_hold_for_every_level = "Volver a {back} · mantener para todos los niveles"
 title_view_options = "{title}, opciones de vista"
@@ -480,7 +480,7 @@ up_to_name = "Hasta {name}"
 [files_carly.files_phone_rows]
 new_untracked = "nuevo, no rastreado"
 ignored = "ignorado"
-changed_changed = "{changed, plural, one {# modificado} other {# modificados}}"
+changed_changed = "{changed} modificados"
 
 [files_carly.files_phone_search]
 results = "Resultados"
