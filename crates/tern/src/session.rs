@@ -1568,7 +1568,8 @@ impl Session {
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
-		let run = crate::daemon::own_acp(program, &args);
+		let run =
+			crate::daemon::own_acp(program, &args).or_else(|| crate::daemon::omp_note(program, &args));
 		let args: Vec<&str> = run
 			.as_ref()
 			.unwrap_or(&args)

@@ -41,6 +41,9 @@ versions (`src/changelog.rs`).
 - Screenshots agents take of a page in a small browser picture in picture are no longer blurry on Linux
 - The highlighted row in the palette, menus, completion lists and omp's pickers stands out again in every theme, without the palette's colored edge
 - Resizing the window no longer shows a program's half-drawn synchronized output: the last finished frame stays until the program ends its update (or two seconds pass)
+- Agents and other programs Tern starts on macOS and Linux find `tern` again, and run the Tern that started them rather than an older copy a `tern` link points at
+- On macOS, a `tern` command-line link to an older or moved Tern.app now moves to the Tern you launch
+- In fish, Enter on a `?` line with the cursor mid-line no longer breaks the question across two lines
 
 #### omp & agent chats
 

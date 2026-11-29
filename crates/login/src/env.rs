@@ -34,11 +34,17 @@
 //! until then such a program gets [`fallback_path`], which on Linux puts the
 //! Nix profiles first, where NixOS keeps nearly every program.
 //!
-//! On macOS an app bundle that asks for it ([`App::own_bin`]) has its
-//! bundle's `Contents/MacOS` at the end of its programs' `PATH` ([`own_bin`]),
-//! so its command-line tool runs in them even when no folder on the login
-//! shell's `PATH` took the command-line link; the login shell asked for its
-//! `PATH` never sees it.
+//! On Unix an app that asks for it ([`App::own_bin`]) has the folder of its
+//! command line ([`own_bin`]: a macOS app bundle's `Contents/MacOS`, else its
+//! executable's own, a development build's or an unpacked tarball's) first on
+//! its programs' `PATH`, so they run the build that started them even where
+//! no folder on the login shell's `PATH` took the command-line link, or where
+//! one ahead holds a link to another build. A `PATH` that runs that very
+//! executable already is left as it is: a package's `/usr/bin` must not go
+//! ahead of the user's folders. The login shell asked for its `PATH` never
+//! sees it, and an interactive one's startup files may put their folders
+//! ahead of it again, which a terminal can undo after them
+//! ([`own_bin_leading`]).
 //!
 //! A headless session's programs ([`pane`]) run in its private home
 //! ([`crate::home`]): `HOME`, `TMPDIR`, `ZDOTDIR` and the XDG base
@@ -91,8 +97,8 @@ pub struct App {
 	/// a daemon socket), so its command-line tool run by one of its programs
 	/// finds the same ones.
 	pub kept:    &'static [&'static str],
-	/// Whether a macOS app bundle's `Contents/MacOS` ends its programs'
-	/// `PATH` ([`own_bin`]).
+	/// Whether the folder of the app's command line goes first on its
+	/// programs' `PATH` (on Unix, [`own_bin`]).
 	pub own_bin: bool,
 	/// The variable set to `1` for the login shell while it is asked for its
 	/// environment ([`login_vars`]) and for nothing else, so its startup
@@ -314,9 +320,7 @@ pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, Strin
 			.first()
 			.is_some_and(|flag| matches!(*flag, "-l" | "--login"))
 		&& !args.contains(&"-c");
-	let env = if prompt { LOGIN.as_slice() } else { direct() };
-	#[cfg(target_os = "macos")]
-	let env = with_own_bin(env);
+	let env = with_own_bin(if prompt { LOGIN.as_slice() } else { direct() });
 	if let Some(home) = crate::home::current() {
 		let mut env = env.to_vec();
 		home.apply(&mut env);
@@ -332,37 +336,94 @@ pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, Strin
 	Some(Cow::Borrowed(env))
 }
 
-/// `env` ([`LOGIN`] or [`CAPTURED`]) with [`own_bin`] at the end of its
-/// `PATH`.
-#[cfg(target_os = "macos")]
+/// `env` ([`LOGIN`], [`CAPTURED`] or [`fallback`]'s) with [`own_bin`] first
+/// on its `PATH` ([`path_leading`]).
+#[cfg(unix)]
 fn with_own_bin(env: &'static [(String, String)]) -> &'static [(String, String)] {
+	/// `env` with it.
+	fn with(env: &[(String, String)]) -> Vec<(String, String)> {
+		own().map_or_else(|| env.to_vec(), |own| path_leading(env, own))
+	}
 	/// [`LOGIN`] with it.
-	static LOGIN_OWN: LazyLock<Vec<(String, String)>> =
-		LazyLock::new(|| own_bin().map_or_else(|| LOGIN.clone(), |dir| path_ending(&LOGIN, dir)));
+	static LOGIN_OWN: LazyLock<Vec<(String, String)>> = LazyLock::new(|| with(&LOGIN));
+	/// [`fallback`]'s with it, until the login shell answers.
+	static FALLBACK_OWN: LazyLock<Vec<(String, String)>> = LazyLock::new(|| with(fallback()));
 	/// [`CAPTURED`] with it, once the login shell has answered.
 	static CAPTURED_OWN: OnceLock<Vec<(String, String)>> = OnceLock::new();
-	let Some(dir) = own_bin() else {
+	if own().is_none() {
 		return env;
-	};
-	if std::ptr::eq(env, LOGIN.as_slice()) {
-		return LOGIN_OWN.as_slice();
 	}
-	CAPTURED_OWN.get_or_init(|| path_ending(env, dir))
+	if std::ptr::eq(env, LOGIN.as_slice()) {
+		&LOGIN_OWN
+	} else if std::ptr::eq(env, fallback()) {
+		&FALLBACK_OWN
+	} else {
+		CAPTURED_OWN.get_or_init(|| with(env))
+	}
 }
 
-/// The folder of a macOS app bundle's executable (`…/App.app/Contents/
-/// MacOS`, [`bundle_bin`]); `None` unless the app asks for it
-/// ([`App::own_bin`]) or outside a bundle.
-#[cfg(target_os = "macos")]
-fn own_bin() -> Option<&'static str> {
-	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
+/// The app's command line, as its programs run it ([`own_bin`]).
+#[cfg(unix)]
+#[derive(Debug)]
+struct OwnBin {
+	/// Its folder, which goes first on `PATH`.
+	dir:  String,
+	/// Its name there.
+	name: String,
+	/// The executable it is, canonical.
+	exe:  PathBuf,
+}
+
+/// The app's command line when it asks for it ([`App::own_bin`]).
+#[cfg(unix)]
+fn own() -> Option<&'static OwnBin> {
+	static OWN: LazyLock<Option<OwnBin>> = LazyLock::new(|| {
 		if !app().own_bin {
 			return None;
 		}
 		let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-		bundle_bin(&exe)?.into_os_string().into_string().ok()
+		let own = own_bin_of(&exe);
+		tracing::debug!(?own, "the app's command line on its programs' PATH");
+		own
 	});
-	DIR.as_deref()
+	OWN.as_ref()
+}
+
+/// The command line of the app whose executable is `exe` (canonical): its
+/// folder is a macOS app bundle's `Contents/MacOS` ([`bundle_bin`]: a
+/// helper's programs run the app's), else `exe`'s own. `None` for a folder
+/// a `PATH` can't name (not UTF-8, or holding `:`).
+#[cfg(unix)]
+fn own_bin_of(exe: &Path) -> Option<OwnBin> {
+	let name = exe.file_name()?.to_str()?.to_owned();
+	#[cfg(target_os = "macos")]
+	let dir = bundle_bin(exe).or_else(|| exe.parent().map(Path::to_path_buf))?;
+	#[cfg(not(target_os = "macos"))]
+	let dir = exe.parent()?.to_path_buf();
+	let exe = std::fs::canonicalize(dir.join(&name)).unwrap_or_else(|_| exe.to_path_buf());
+	let dir = dir.into_os_string().into_string().ok()?;
+	(!dir.contains(':')).then_some(OwnBin { dir, name, exe })
+}
+
+/// The folder of the app's command line.
+///
+/// Its programs have it first on their `PATH` unless that runs it already:
+/// a macOS app bundle's `Contents/MacOS`, else the folder of its executable.
+/// `None` unless the app asks for it ([`App::own_bin`]).
+#[cfg(unix)]
+pub fn own_bin() -> Option<&'static Path> {
+	own().map(|own| Path::new(&own.dir))
+}
+
+/// [`own_bin`] when `path` (a `PATH` value) starts with it.
+///
+/// That is where [`pane`] put it, the `PATH` running no command of its name
+/// or another build's. A terminal puts it first again after an interactive
+/// shell's startup files; `None` when it need not.
+#[cfg(unix)]
+pub fn own_bin_leading(path: &str) -> Option<&'static Path> {
+	let own = own()?;
+	(path.split(':').next() == Some(own.dir.as_str())).then(|| Path::new(&own.dir))
 }
 
 /// The `Contents/MacOS` of the app executable `exe` is of: its own folder,
@@ -383,21 +444,27 @@ fn bundle_bin(exe: &Path) -> Option<PathBuf> {
 	Some(app.unwrap_or_else(|| dir.to_owned()))
 }
 
-/// `env` with `dir` at the end of its `PATH`, unless it is on it already.
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn path_ending(env: &[(String, String)], dir: &str) -> Vec<(String, String)> {
+/// `env` with `own`'s folder first on its `PATH`, once, unless the command
+/// of its name that `PATH` runs is `own`'s executable already.
+#[cfg(unix)]
+fn path_leading(env: &[(String, String)], own: &OwnBin) -> Vec<(String, String)> {
 	let mut env = env.to_vec();
 	let path = env
 		.iter()
 		.find(|(key, _)| key == "PATH")
 		.map_or_default(|(_, path)| path.as_str());
-	if !path.split(':').any(|entry| entry == dir) {
-		let path = if path.is_empty() {
-			dir.to_owned()
-		} else {
-			format!("{path}:{dir}")
-		};
-		set(&mut env, "PATH", path);
+	let runs = which(&own.name, path.as_ref(), None)
+		.and_then(|found| std::fs::canonicalize(found).ok())
+		.is_some_and(|found| found == own.exe);
+	if !runs {
+		let mut leading = own.dir.clone();
+		if !path.is_empty() {
+			for entry in path.split(':').filter(|entry| *entry != own.dir) {
+				leading.push(':');
+				leading.push_str(entry);
+			}
+		}
+		set(&mut env, "PATH", leading);
 	}
 	env
 }
@@ -1137,18 +1204,58 @@ mod tests {
 	}
 
 	#[test]
-	fn the_own_bin_ends_the_path_once() {
-		let dir = "/Applications/Tern.app/Contents/MacOS";
-		let env = vec![
-			(String::from("HOME"), String::from("/Users/me")),
-			(String::from("PATH"), String::from(DEFAULT_PATH)),
-		];
-		let own = path_ending(&env, dir);
-		assert_eq!(own[0], env[0]);
-		assert_eq!(own[1].1, format!("{DEFAULT_PATH}:{dir}"));
-		assert_eq!(path_ending(&own, dir), own, "on it already");
-		let bare = path_ending(&env[..1], dir);
-		assert_eq!(bare[1], (String::from("PATH"), dir.to_owned()));
+	fn the_own_bin_leads_the_path_unless_it_runs_the_own_command_already() {
+		use std::os::unix::fs::{PermissionsExt as _, symlink};
+		let root = std::env::temp_dir().join(format!("stencil-login-own-{}", std::process::id()));
+		let (own_dir, old, linked) = (root.join("build"), root.join("old"), root.join("linked"));
+		for dir in [&own_dir, &old, &linked] {
+			std::fs::create_dir_all(dir).unwrap();
+		}
+		let exe = own_dir.join("app");
+		std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+		std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let root = std::fs::canonicalize(&root).unwrap();
+		let own = own_bin_of(&std::fs::canonicalize(&exe).unwrap()).expect("own bin");
+		let dir = own.dir.clone();
+		// A link to another build, ahead of the own folder.
+		let other = root.join("other-app");
+		std::fs::write(&other, "#!/bin/sh\n").unwrap();
+		std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+		symlink(&other, old.join("app")).unwrap();
+		symlink(&own.exe, linked.join("app")).unwrap();
+		let old = old.to_str().unwrap();
+		let linked = linked.to_str().unwrap();
+		let env = |path: Option<String>| {
+			let mut env = vec![(String::from("HOME"), String::from("/Users/me"))];
+			env.extend(path.map(|path| (String::from("PATH"), path)));
+			env
+		};
+		let path_of = |env: &[(String, String)]| {
+			env.iter()
+				.find(|(key, _)| key == "PATH")
+				.map(|(_, path)| path.clone())
+		};
+		let stale = env(Some(format!("{old}:{DEFAULT_PATH}:{dir}")));
+		let led = path_leading(&stale, &own);
+		assert_eq!(led[0], stale[0]);
+		assert_eq!(path_of(&led), Some(format!("{dir}:{old}:{DEFAULT_PATH}")), "once, first");
+		assert_eq!(path_leading(&led, &own), led, "runs it already");
+		// What a shell run under it finds.
+		let found = Command::new("/bin/sh")
+			.args(["-c", "command -v app"])
+			.env_clear()
+			.envs(led.iter().map(|(key, value)| (key, value)))
+			.output()
+			.unwrap();
+		assert_eq!(String::from_utf8_lossy(&found.stdout).trim(), format!("{dir}/app"));
+		let none = env(Some(String::from(DEFAULT_PATH)));
+		assert_eq!(path_of(&path_leading(&none, &own)), Some(format!("{dir}:{DEFAULT_PATH}")));
+		// A link to this very executable runs it: the PATH stays as it is.
+		let link = env(Some(format!("{linked}:{DEFAULT_PATH}")));
+		assert_eq!(path_leading(&link, &own), link);
+		assert_eq!(path_of(&path_leading(&env(None), &own)), Some(dir.clone()));
+		assert_eq!(own_bin_of(Path::new("/a:b/app")).map(|own| own.dir), None);
+		std::fs::remove_dir_all(&root).unwrap();
 	}
 
 	#[test]

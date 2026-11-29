@@ -214,3 +214,11 @@ from the capture (an `SSH_AUTH_SOCK` your session already has does: Tern
 passes it on as it is). A Tern too old to set `TERN_ENV_CAPTURE` can be
 told apart by the missing terminal: `[ -t 0 ]` is false in the capture and
 true at a prompt.
+
+On macOS and Linux every program Tern starts, your prompt included, runs
+the `tern` of the Tern that started it: the folder of its executable
+(`Tern.app/Contents/MacOS` on macOS) goes first on `PATH`, unless that
+`PATH` already runs the same `tern` (a package's `/usr/bin/tern`, the link
+Tern made). A `tern` link to another copy of Tern, or none at all, makes
+no difference, and the shell integration puts the folder first again after
+your startup files.

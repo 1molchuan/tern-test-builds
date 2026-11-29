@@ -1577,24 +1577,57 @@ const SYSTEM: Outside = Outside {
 
 // -------------------------------------------------------------- panes' PATH
 
-/// Puts each command Tern installed (omp, ovnfs: [`TOOLS`]' commands)
-/// first on a pane's `PATH`.
+/// Puts each command Tern installed (omp, ovnfs: [`TOOLS`]' commands), and
+/// this build's own `tern`, first on a pane's `PATH`.
 ///
 /// `env`, the spawn's variables over `base` (its starting environment;
 /// `None`: this process's), gets `PATH` with their `bin` folders first
-/// (once each, in [`TOOLS`]' order) and [`stencil_term::PATH_PREPEND_ENV`]
-/// naming them, which an integrated shell puts first again after its
-/// startup files.
+/// (once each, in [`TOOLS`]' order), then the folder of this build's `tern`
+/// where `base`'s `PATH` has it first
+/// ([`stencil_login::env::own_bin_leading`]: that `PATH` ran no `tern` or
+/// another build's), and [`stencil_term::PATH_PREPEND_ENV`] naming them,
+/// which an integrated shell puts first again after its startup files.
 pub fn pane_path(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>) {
-	let bins: Vec<PathBuf> = TOOLS
+	let mut bins: Vec<PathBuf> = TOOLS
 		.iter()
 		.filter(|tool| tool.command().is_some())
 		.filter_map(|tool| Root::locate(tool))
 		.filter(|root| root.current().is_file())
 		.map(|root| root.bin())
 		.collect();
+	#[cfg(unix)]
+	if let Some(own) = current_path(&[], base)
+		.as_deref()
+		.and_then(stencil_login::env::own_bin_leading)
+	{
+		bins.push(own.to_path_buf());
+	}
 	if !bins.is_empty() {
 		path_first(env, base, &bins);
+	}
+}
+
+/// The `PATH` in `env`, else in `base` (`None`: this process's).
+fn current_path(env: &[(String, String)], base: Option<&[(String, String)]>) -> Option<String> {
+	let find = |vars: &[(String, String)]| {
+		vars
+			.iter()
+			.rev()
+			.find(|(key, _)| is_path(key))
+			.map(|(_, value)| value.clone())
+	};
+	find(env).or_else(|| match base {
+		Some(base) => find(base),
+		None => std::env::var("PATH").ok(),
+	})
+}
+
+/// Whether `key` names `PATH` (in any case on Windows).
+fn is_path(key: &str) -> bool {
+	if cfg!(windows) {
+		key.eq_ignore_ascii_case("PATH")
+	} else {
+		key == "PATH"
 	}
 }
 
@@ -1606,25 +1639,7 @@ pub(crate) fn path_first(
 	base: Option<&[(String, String)]>,
 	dirs: &[PathBuf],
 ) {
-	let is_path = |key: &str| {
-		if cfg!(windows) {
-			key.eq_ignore_ascii_case("PATH")
-		} else {
-			key == "PATH"
-		}
-	};
-	let find = |vars: &[(String, String)]| {
-		vars
-			.iter()
-			.rev()
-			.find(|(key, _)| is_path(key))
-			.map(|(_, value)| value.clone())
-	};
-	let current = find(env).or_else(|| match base {
-		Some(base) => find(base),
-		None => std::env::var("PATH").ok(),
-	});
-	let rest = current.map_or_default(|path| {
+	let rest = current_path(env, base).map_or_default(|path| {
 		std::env::split_paths(&path)
 			.filter(|entry| !entry.is_empty() && !dirs.contains(entry))
 			.collect::<Vec<_>>()

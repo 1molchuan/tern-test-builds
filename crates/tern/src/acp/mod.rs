@@ -363,7 +363,7 @@ fn switch(target: Target) -> ExitCode {
 			},
 		},
 		// The pane's own `PATH` and environment, as typing `omp` would.
-		Target::Omp => passthrough("omp", &[] as &[&str]),
+		Target::Omp => passthrough("omp", &["--append-system-prompt", crate::omp::SYSTEM_NOTE]),
 	}
 }
 

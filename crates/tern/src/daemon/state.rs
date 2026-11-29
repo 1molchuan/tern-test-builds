@@ -449,6 +449,29 @@ pub fn own_acp(program: &str, args: &[String]) -> Option<Vec<String>> {
 	Some(own)
 }
 
+/// `args` of shell `program` with their `omp` command told it runs inside
+/// Tern: `--append-system-prompt` [`crate::omp::SYSTEM_NOTE`] after the
+/// `omp` it starts with, quoted for the shell.
+///
+/// The command is the `-c` one: an agent block's (Settings' agent command,
+/// `omp` unless changed), a relaunch's `omp --resume`. `None` when it starts
+/// with no `omp` word or `program` is a shell of no known [`Flavor`].
+/// Applied as a pane starts, as [`own_acp`] is.
+pub fn omp_note(program: &str, args: &[String]) -> Option<Vec<String>> {
+	let shell = Flavor::of(program)?;
+	let at = args.iter().position(|a| a == "-c")?;
+	let rest = args.get(at + 1)?.strip_prefix("omp")?;
+	if !(rest.is_empty() || rest.starts_with([' ', '\t'])) {
+		return None;
+	}
+	let mut line = String::from("omp --append-system-prompt ");
+	shell.quoted_into(crate::omp::SYSTEM_NOTE, &mut line);
+	line.push_str(rest);
+	let mut own = args.to_vec();
+	own[at + 1] = line;
+	Some(own)
+}
+
 /// Whether PowerShell reads `c` as a single quote: `'` and the typographic
 /// `‘`, `’`, `‚`, `‛`.
 const fn powershell_quote(c: char) -> bool {
@@ -2190,6 +2213,51 @@ mod tests {
 			assert_eq!(own_acp("/bin/zsh", &own(&["-l", "-c", command])), None, "{command:?}");
 		}
 		assert_eq!(own_acp("/usr/bin/xonsh", &own(&["-c", "tern acp gemini"])), None);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_omp_block_hears_it_runs_inside_tern_in_each_shell() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let dir = tempfile::tempdir().expect("tmp");
+		// Stands in for omp, printing its arguments.
+		let omp = dir.path().join("omp");
+		std::fs::write(&omp, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").expect("writes");
+		std::fs::set_permissions(&omp, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+		let path = format!("{}:{}", dir.path().display(), stencil_login::env::DEFAULT_PATH);
+		let want = format!("--append-system-prompt\n{}\n--model\nx\n", crate::omp::SYSTEM_NOTE);
+		for (shell, flags) in
+			[("/bin/sh", &["-c"][..]), ("fish", &["--no-config", "-c"]), ("nu", &["-n", "-c"])]
+		{
+			let args = own(&[flags, &["omp --model x"]].concat());
+			let ran = omp_note(shell, &args).expect("an omp block");
+			// Where the shell is installed, omp gets the note whole.
+			if let Ok(out) = std::process::Command::new(shell)
+				.args(&ran)
+				.env("PATH", &path)
+				.output()
+			{
+				assert_eq!(String::from_utf8(out.stdout).expect("UTF-8"), want, "{shell}: {ran:?}");
+			}
+		}
+		// A relaunch's resume keeps its positional file.
+		let relaunched = own(&["-l", "-c", "omp --resume \"$1\"", "tern", "/s.jsonl"]);
+		let ran = omp_note("/bin/sh", &relaunched).expect("a relaunch");
+		let out = std::process::Command::new("/bin/sh")
+			.args(&ran[1..])
+			.env("PATH", &path)
+			.output()
+			.expect("sh");
+		let want =
+			format!("--append-system-prompt\n{}\n--resume\n/s.jsonl\n", crate::omp::SYSTEM_NOTE);
+		assert_eq!(String::from_utf8(out.stdout).expect("UTF-8"), want);
+		assert_eq!(ran[3..], relaunched[3..]);
+		for command in ["ompx", "FOO=1 omp", "tern acp omp", "claude"] {
+			assert_eq!(omp_note("/bin/zsh", &own(&["-l", "-c", command])), None, "{command:?}");
+		}
+		assert_eq!(omp_note("/bin/zsh", &own(&["-l"])), None, "a prompt");
+		assert_eq!(omp_note("/usr/bin/xonsh", &own(&["-c", "omp"])), None);
 	}
 
 	#[test]

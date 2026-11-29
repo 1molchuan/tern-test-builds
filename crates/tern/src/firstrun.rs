@@ -14,7 +14,9 @@
 //! baked commit, marks an installed Tern) [`integrate`]s at each launch,
 //! off the UI thread: unless `tern` is on the login shell's `PATH`, it links
 //! itself as `tern` in the first of `~/.local/bin`, `~/bin`, `/usr/local/bin`
-//! and `/opt/homebrew/bin` on that `PATH` that takes the link.
+//! and `/opt/homebrew/bin` on that `PATH` that takes the link. A `tern` there
+//! that is a link to another copy of Tern (an older or moved bundle, by its
+//! bundle identifier) is moved onto this one ([`stale_link`]).
 //!
 //! Linux: a packaged Tern (a baked commit) runs from wherever its tarball
 //! was extracted and [`integrate`]s itself at each launch, off the UI
@@ -437,6 +439,19 @@ fn command_line(exe: &Path, home: &Path) {
 		return;
 	};
 	let placement = link_dirs(path, &dirs, "tern", exe, true);
+	// Another Tern's link runs ahead of this one's, if any: it points here now.
+	if let Some(other) = placement.other.as_deref()
+		&& placement.linked.as_ref().is_none_or(|(_, runs)| !runs)
+		&& let Some(at) = stale_link(other, exe, &dirs, bundle_id)
+	{
+		match replace_link(exe, at) {
+			Ok(()) => tracing::info!(path = %at.display(), "command line moved from another Tern"),
+			Err(error) => {
+				tracing::debug!(path = %at.display(), error = %error, "cannot move command line");
+			},
+		}
+		return;
+	}
 	if placement.other.is_some() || placement.linked.is_some() {
 		return;
 	}
@@ -455,6 +470,25 @@ fn command_line(exe: &Path, home: &Path) {
 		}
 	}
 	tracing::info!(candidates = dirs.len(), "no folder on PATH takes the command line");
+}
+
+/// `other`, the `tern` the login shell's `PATH` runs, when it is a link in
+/// one of `dirs` to another copy of the bundle `exe` is of: an older or
+/// moved Tern's (or a development bundle's) link, which [`command_line`]
+/// moves onto `exe`. Copies are the same app by their `CFBundleIdentifier`
+/// (`read_id`); a link to anything else is someone else's.
+#[cfg(target_os = "macos")]
+fn stale_link<'a>(
+	other: &'a Path,
+	exe: &Path,
+	dirs: &[PathBuf],
+	read_id: impl Fn(&Path) -> Option<String>,
+) -> Option<&'a Path> {
+	let dir = other.parent().filter(|dir| dirs.iter().any(|d| d == dir))?;
+	let to = dir.join(fs::read_link(other).ok()?);
+	let theirs = bundle_of(&to).filter(|_| to != exe)?;
+	let id = read_id(&bundle_of(exe)?)?;
+	(read_id(&theirs).as_deref() == Some(id.as_str())).then_some(other)
 }
 
 /// Removes every `tern` link to `exe` in [`bin_dirs`] (anything else there
@@ -629,7 +663,7 @@ pub fn registered() -> bool {
 /// The folder can't be created or the link can't be made there.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool> {
-	let (Some(bin), Some(name)) = (at.parent(), at.file_name()) else {
+	let (Some(bin), Some(_)) = (at.parent(), at.file_name()) else {
 		return Ok(false);
 	};
 	match link_action(at, exe, replace_dead) {
@@ -638,15 +672,25 @@ pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool
 			fs::create_dir_all(bin)?;
 			stencil_sys::fs::symlink(exe, at, LinkTo::File)?;
 		},
-		Link::Replace => {
-			// A new link renamed over the dead one: never a moment without.
-			let staged = bin.join(format!(".{}.link-{}", name.display(), std::process::id()));
-			let _ = fs::remove_file(&staged);
-			stencil_sys::fs::symlink(exe, &staged, LinkTo::File)?;
-			fs::rename(&staged, at)?;
-		},
+		Link::Replace => replace_link(exe, at)?,
 	}
 	Ok(true)
+}
+
+/// Replaces the link at `at` with one to `exe`: a new link renamed over the
+/// old one, never a moment without.
+///
+/// # Errors
+/// The new link can't be made or renamed into place.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn replace_link(exe: &Path, at: &Path) -> io::Result<()> {
+	let (Some(bin), Some(name)) = (at.parent(), at.file_name()) else {
+		return Err(io::ErrorKind::InvalidInput.into());
+	};
+	let staged = bin.join(format!(".{}.link-{}", name.display(), std::process::id()));
+	let _ = fs::remove_file(&staged);
+	stencil_sys::fs::symlink(exe, &staged, LinkTo::File)?;
+	fs::rename(&staged, at)
 }
 
 /// Removes the link at `at` when it is one to `exe` (anything else there
@@ -878,6 +922,43 @@ mod tests {
 		let placement = link_dirs(&path, &dirs, "omp", &exe, false);
 		assert_eq!(placement.linked, Some((local, true)));
 		assert_eq!(placement.other, Some(npm.join("omp")));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_link_to_another_copy_of_tern_is_moved_onto_the_running_one() {
+		use std::os::unix::fs::symlink;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let bundle = |name: &str, id: &str| {
+			let path = tmp.path().join(name);
+			fs::create_dir_all(path.join("Contents/MacOS")).expect("bundle");
+			fs::write(path.join("Contents/MacOS/tern"), "tern").expect("exe");
+			let plist = format!(
+				"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist \
+				 version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>{id}</string></dict></\
+				 plist>\n"
+			);
+			fs::write(path.join("Contents/Info.plist"), plist).expect("plist");
+			path.join("Contents/MacOS/tern")
+		};
+		let exe = bundle("Applications/Tern.app", "so.stencil.tern");
+		let old = bundle("Downloads/Tern.app", "so.stencil.tern");
+		let other = bundle("Other.app", "com.example.tern");
+		let (bin, off) = (tmp.path().join("bin"), tmp.path().join("off"));
+		fs::create_dir_all(&bin).expect("bin");
+		fs::create_dir_all(&off).expect("off");
+		let dirs = [bin.clone()];
+		let at = bin.join("tern");
+		symlink(&old, &at).expect("old link");
+		assert_eq!(stale_link(&at, &exe, &dirs, bundle_id), Some(at.as_path()));
+		replace_link(&exe, &at).expect("moved");
+		assert_eq!(fs::read_link(&at).expect("link"), exe);
+		assert_eq!(stale_link(&at, &exe, &dirs, bundle_id), None, "ours already");
+		fs::remove_file(&at).expect("rm");
+		symlink(&other, &at).expect("another app's");
+		assert_eq!(stale_link(&at, &exe, &dirs, bundle_id), None, "another app's stays");
+		symlink(&old, off.join("tern")).expect("outside the link folders");
+		assert_eq!(stale_link(&off.join("tern"), &exe, &dirs, bundle_id), None);
 	}
 
 	#[cfg(unix)]

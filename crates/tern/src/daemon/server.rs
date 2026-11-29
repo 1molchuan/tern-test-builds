@@ -3405,7 +3405,7 @@ impl Daemon {
 		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		// The pane keeps `args` as written: a restore reads them back.
-		let run = state::own_acp(&program, &args);
+		let run = state::own_acp(&program, &args).or_else(|| state::omp_note(&program, &args));
 		let argv: Vec<&str> = run
 			.as_ref()
 			.unwrap_or(&args)

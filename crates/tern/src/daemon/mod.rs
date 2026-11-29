@@ -755,7 +755,7 @@ pub(crate) use server::carly_for_tests;
 #[cfg(native)]
 pub use server::serve;
 #[cfg(native)]
-pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
+pub use state::{handoff_token, omp_note, own_acp, read_state, state_dir, window_journals};
 #[cfg(native)]
 use state::{held_marker, is_held};
 use stencil_platform::Agent;

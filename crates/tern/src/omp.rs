@@ -6,6 +6,17 @@ pub(crate) mod worktree;
 
 use crate::managed::{OMP, Root};
 
+/// What omp that Tern starts for an agent hears of Tern, its
+/// `--append-system-prompt`: it runs inside Tern, which the `tern` command
+/// line drives and documents. Carly has a system prompt of her own.
+pub const SYSTEM_NOTE: &str =
+	"You are running inside Tern, a terminal multiplexer. The `tern` command controls it from your \
+	 shell: `tern --help` lists its commands, `tern COMMAND --help` explains one (`tern ls` lists \
+	 sessions, tabs and blocks; `tern split BLOCK right -- COMMAND` opens a block beside one; \
+	 `tern open FILE` shows a file in a block; `tern run`, `tern send` and `tern capture` type \
+	 into and read other blocks). `tern docs search QUERY` searches Tern's documentation and `tern \
+	 docs PAGE` prints a page of it.";
+
 /// The version in `omp --version`'s output (`omp/18.8.6`, maybe more
 /// after it).
 pub fn version_in(out: &[u8]) -> Option<String> {
