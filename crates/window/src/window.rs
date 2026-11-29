@@ -39,6 +39,10 @@ use crate::{
 	translate,
 };
 
+/// How long after a frame that got no drawable ([`Presented::Late`]) the
+/// next one tries again (seconds): about a refresh.
+const LATE_RETRY_SECS: f64 = 1.0 / 60.0;
+
 /// How long after the user's last input the display keeps its full rate
 /// (ms of app time).
 ///
@@ -1488,7 +1492,9 @@ impl<D: Doc> DocWindow<D> {
 		host.startup_frame(presented == Presented::Shown);
 		if presented == Presented::Late {
 			self.perf.deferred();
-			host.request_frame();
+			// A frame callback may never come for a surface that committed
+			// nothing: retry on a timer, a refresh later.
+			host.request_frame_after(LATE_RETRY_SECS);
 		}
 		// Glyphs the atlas had no room for draw next frame, which makes
 		// room, and fragment canvases held at a coarse raster scale through a

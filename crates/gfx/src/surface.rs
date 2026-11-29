@@ -391,7 +391,7 @@ impl Surface {
 				gpu::Acquired::Ready(drawable) => return Acquired::Drawable(drawable),
 				gpu::Acquired::Occluded => return Acquired::Skip(Presented::Hidden),
 				gpu::Acquired::Timeout => {
-					tracing::trace!("no drawable in time");
+					tracing::debug!("no drawable in time");
 					return Acquired::Skip(Presented::Late);
 				},
 				gpu::Acquired::Outdated => {

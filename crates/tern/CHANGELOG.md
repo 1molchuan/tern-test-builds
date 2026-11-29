@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On Linux with ABKit installed, opening a web page (or an agent's browser) no longer freezes Tern and then closes it
+- On Linux with an NVIDIA GPU under KDE Plasma, Tern's windows no longer freeze while the compositor holds their frames
 
 ## 0.9.38
 

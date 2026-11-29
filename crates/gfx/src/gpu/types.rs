@@ -665,7 +665,7 @@ pub enum Acquired<D> {
 	Ready(D),
 	/// Nothing: the window shows nowhere.
 	Occluded,
-	/// Nothing in time (within a second at most): every drawable is still
+	/// Nothing in time (within about a refresh): every drawable is still
 	/// on its way to the screen.
 	Timeout,
 	/// Nothing: the surface no longer matches its window. Configure it

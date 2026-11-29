@@ -27,8 +27,15 @@ use parking_lot::Mutex;
 use super::{Vulkan, conv, device::Core, resources::Texture};
 use crate::gpu::{Acquired, Error, Pacing, SurfaceCaps, SurfaceConfig, SurfaceTarget, backend};
 
-/// How long an acquire waits for an image at most.
-const ACQUIRE_TIMEOUT_NS: u64 = 1_000_000_000;
+/// How long an acquire waits for an image at most: about a refresh, so a
+/// window whose images the compositor holds back drops a frame instead of
+/// stalling the thread every window draws on.
+const ACQUIRE_TIMEOUT_NS: u64 = 16_000_000;
+
+/// Acquires in a row that time out before the swapchain is replaced: a
+/// compositor that never releases its images (NVIDIA under KWin's explicit
+/// sync) would otherwise starve the window for good.
+const TIMEOUTS_BEFORE_REPLACING: u8 = 3;
 
 /// A `VkSurfaceKHR`, destroyed after every swapchain of it.
 pub struct SurfaceHandle {
@@ -112,6 +119,8 @@ struct SwapState {
 	/// It replaced a swapchain the driver called suboptimal: when it is
 	/// called so too, it stays.
 	after_suboptimal: bool,
+	/// Acquires in a row that got no image in time.
+	timeouts:         u8,
 }
 
 impl SwapState {
@@ -430,10 +439,14 @@ const fn pacing(mode: vk::PresentModeKHR) -> Option<Pacing> {
 	}
 }
 
-/// The swapchain image count for `latency` frames waiting to be shown,
-/// within the surface's `min` and `max` (0: no maximum).
-pub fn image_count(latency: u32, min: u32, max: u32) -> u32 {
-	let count = (latency + 1).max(min);
+/// The swapchain image count for `latency` frames waiting to be shown in
+/// present `mode`, within the surface's `min` and `max` (0: no maximum).
+/// Mailbox takes one more: the compositor holds the image on screen and the
+/// one queued to replace it, and with only those two nothing is left to
+/// draw into, nor anything newer to release them for.
+pub fn image_count(latency: u32, mode: vk::PresentModeKHR, min: u32, max: u32) -> u32 {
+	let spare = u32::from(mode == vk::PresentModeKHR::MAILBOX);
+	let count = (latency + 1 + spare).max(min);
 	if max == 0 { count } else { count.min(max) }
 }
 
@@ -594,6 +607,7 @@ impl backend::Surface<Vulkan> for Surface {
 			.surface(self.handle.raw)
 			.min_image_count(image_count(
 				config.latency,
+				mode,
 				capabilities.min_image_count,
 				capabilities.max_image_count,
 			))
@@ -713,10 +727,12 @@ impl backend::Surface<Vulkan> for Surface {
 		};
 		match acquired {
 			Ok((index, false)) => {
+				state.timeouts = 0;
 				drop(state);
 				Acquired::Ready(Self::drawable(&swapchain, index, semaphore))
 			},
 			Ok((index, true)) => {
+				state.timeouts = 0;
 				if !swapchain.turned(&mut state) {
 					state.suboptimal();
 				}
@@ -725,6 +741,14 @@ impl backend::Surface<Vulkan> for Surface {
 			},
 			Err(vk::Result::TIMEOUT | vk::Result::NOT_READY) => {
 				state.free.push(semaphore);
+				state.timeouts += 1;
+				if state.timeouts >= TIMEOUTS_BEFORE_REPLACING {
+					tracing::warn!(
+						timeouts = state.timeouts,
+						"no swapchain image in time; replacing the swapchain"
+					);
+					state.outdated = true;
+				}
 				Acquired::Timeout
 			},
 			Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -780,9 +804,13 @@ mod tests {
 
 	#[test]
 	fn latency_is_the_images_waiting_beside_the_one_drawn() {
-		assert_eq!(image_count(2, 2, 0), 3);
-		assert_eq!(image_count(1, 3, 8), 3);
-		assert_eq!(image_count(3, 2, 3), 3);
+		use ash::vk::PresentModeKHR as M;
+		assert_eq!(image_count(2, M::FIFO, 2, 0), 3);
+		assert_eq!(image_count(1, M::FIFO, 3, 8), 3);
+		assert_eq!(image_count(3, M::FIFO, 2, 3), 3);
+		// Mailbox keeps an image free beside the two the compositor holds.
+		assert_eq!(image_count(1, M::MAILBOX, 2, 0), 3);
+		assert_eq!(image_count(3, M::MAILBOX, 2, 4), 4);
 	}
 
 	#[test]
